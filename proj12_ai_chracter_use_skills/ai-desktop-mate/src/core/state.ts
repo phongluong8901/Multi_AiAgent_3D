@@ -10,6 +10,9 @@ import {
   createDefaultAutoBehaviors,
   FaceExpression,
   WeatherEffectMode,
+  WeatherSeasonSetting,
+  WeatherSkyCondition,
+  WeatherTimeSetting,
   WinRect,
 } from './types';
 
@@ -40,11 +43,6 @@ function loadInitialAutoBehaviors(): AutoBehaviorConfig {
   }
   return base;
 }
-
-export const PRESET_ALICIA_URL =
-  'https://cdn.jsdelivr.net/gh/vrm-c/UniVRM@master/Tests/Models/Alicia_solid/AliciaSolid.vrm';
-export const PRESET_VRM1_URL =
-  'https://cdn.jsdelivr.net/gh/pixiv/three-vrm@dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm';
 
 export function getDesktopFloorY(hOverride?: number): number {
   const winH = hOverride || appState?.H || window.innerHeight || 1080;
@@ -162,6 +160,35 @@ export class AppState {
   );
   weatherCustomLocation: string = localStorage.getItem('mate_weather_custom_loc') || 'Tùy chỉnh';
   weatherCustomDesc: string = localStorage.getItem('mate_weather_custom_desc') || 'Trời quang đãng';
+  weatherSeasonOverride: WeatherSeasonSetting =
+    (['auto', 'spring', 'summer', 'autumn', 'winter'].includes(
+      localStorage.getItem('mate_weather_season') || ''
+    )
+      ? (localStorage.getItem('mate_weather_season') as WeatherSeasonSetting)
+      : 'auto');
+  weatherTimeOverride: WeatherTimeSetting =
+    (['auto', 'dawn', 'day', 'sunset', 'night'].includes(
+      localStorage.getItem('mate_weather_time') || ''
+    )
+      ? (localStorage.getItem('mate_weather_time') as WeatherTimeSetting)
+      : 'auto');
+  weatherCustomSky: WeatherSkyCondition =
+    (['clear', 'cloudy', 'rain', 'storm', 'wind', 'humid_mist'].includes(
+      localStorage.getItem('mate_weather_custom_sky') || ''
+    )
+      ? (localStorage.getItem('mate_weather_custom_sky') as WeatherSkyCondition)
+      : 'clear');
+  weatherCustomWindKmh: number = Math.max(
+    0,
+    Math.min(
+      120,
+      Number.isFinite(Number(localStorage.getItem('mate_weather_custom_wind')))
+        ? Number(localStorage.getItem('mate_weather_custom_wind') ?? 10)
+        : 10
+    )
+  );
+  weatherRainbowTimer: number = 0;
+  weatherLastHadPrecip: boolean = false;
   chatDockSide: 'left' | 'right' =
     localStorage.getItem('mate_chat_dock_side') === 'left' ? 'left' : 'right';
   randomFeatureEnabled: boolean = true;

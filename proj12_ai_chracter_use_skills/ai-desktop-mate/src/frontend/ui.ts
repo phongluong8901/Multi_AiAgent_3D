@@ -14,7 +14,7 @@ import {
   switchWorkspaceTab,
   toggleWorkspaceModal,
 } from './features/workspaceChatUi';
-import { appState, PRESET_ALICIA_URL, PRESET_VRM1_URL } from '../core/state';
+import { appState } from '../core/state';
 import { applyRendererEcoQuality } from '../core/scene';
 import {
   CLIP_CATALOG,
@@ -23,6 +23,7 @@ import {
   getClipById,
   playRandomClipFromDeck,
   previewClip,
+  resetBindingsToDefault,
   stopLoopingClipById,
 } from '../core/animationBinder';
 import {
@@ -41,7 +42,14 @@ import {
   ToolForgeDraft,
   TranslateResult,
   WeatherEffectMode,
+  WeatherSeasonSetting,
+  WeatherSkyCondition,
+  WeatherTimeSetting,
 } from '../core/types';
+import {
+  describeTempTierVi,
+  triggerWeatherRainbow3D,
+} from '../core/weather3d';
 import {
   SPECIAL_3D_EFFECT_CATALOG,
   spawnParticles,
@@ -97,10 +105,17 @@ import {
   applyGlbScaleAndOffset,
 } from '../characters/vrmManager';
 import {
+  ACCESSORY_CATALOG,
+  type AccessoryType,
   createDetailedAnimeCharacter,
   createMicroDuckCharacter,
+  getAccessoryCatalogItem,
+  getCostumeSignatureByClipId,
+  registerAccessorySpeakCallback,
+  registerCostumeColorSyncCallback,
   switchBuiltinCharacterType,
   equipAccessory3D,
+  restoreSavedAccessory3D,
   rigRoot,
 } from '../characters/characterRig';
 import {
@@ -109,6 +124,7 @@ import {
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
+import { registerMapDuckSpeakCallback } from './features/mapWorld/mapDuckBridge';
 import {
   disconnectP2pRoom,
   emergencyReleaseP2pControl,
@@ -177,6 +193,7 @@ import {
   runSmartDbSupportBriefing,
   summarizeLastIngestedFile,
   syncLiveWeather3D,
+  mapCustomWeatherToEffectMode,
   translateCurrentEnglishLesson,
   translateTextWithAi,
   triggerRandomFeatureOrEffect,
@@ -397,8 +414,6 @@ let dockBtnMiniScreen!: HTMLButtonElement;
 let dockBtnStudio!: HTMLButtonElement;
 let dockBtnEdgePeek!: HTMLButtonElement;
 let btnCloseStudio!: HTMLButtonElement;
-let presetAlicia!: HTMLButtonElement;
-let presetVrm1!: HTMLButtonElement;
 let presetBuiltin!: HTMLButtonElement;
 let presetMicroduck!: HTMLButtonElement;
 let vrmUrlInput!: HTMLInputElement;
@@ -499,12 +514,17 @@ let inputCfgWeatherMin!: HTMLInputElement;
 let inputCfgAppMetricsMin!: HTMLInputElement;
 let inputCfgBtcMin!: HTMLInputElement;
 let selectCfgWeatherSource!: HTMLSelectElement;
+let selectCfgWeatherSeason!: HTMLSelectElement;
+let selectCfgWeatherTime!: HTMLSelectElement;
 let cfgWeatherApiBox!: HTMLDivElement;
 let cfgWeatherCustomBox!: HTMLDivElement;
 let inputCfgWeatherCity!: HTMLInputElement;
-let selectCfgWeatherCustomMode!: HTMLSelectElement;
+let selectCfgWeatherCustomSky!: HTMLSelectElement;
+let rangeCfgWeatherTemp!: HTMLInputElement;
+let badgeWeatherTempTier!: HTMLSpanElement;
 let inputCfgWeatherTemp!: HTMLInputElement;
 let inputCfgWeatherHum!: HTMLInputElement;
+let inputCfgWeatherWind!: HTMLInputElement;
 let inputCfgWeatherLoc!: HTMLInputElement;
 let inputCfgWeatherDesc!: HTMLInputElement;
 let studioOllamaStatus!: HTMLSpanElement;
@@ -620,8 +640,6 @@ function bindDomRefs() {
 
   studioPanel = document.getElementById('studio-panel') as HTMLDivElement;
   btnCloseStudio = document.getElementById('btn-close-studio') as HTMLButtonElement;
-  presetAlicia = document.getElementById('preset-alicia') as HTMLButtonElement;
-  presetVrm1 = document.getElementById('preset-vrm1') as HTMLButtonElement;
   presetBuiltin = document.getElementById('preset-builtin') as HTMLButtonElement;
   presetMicroduck = document.getElementById('preset-microduck') as HTMLButtonElement;
   vrmUrlInput = document.getElementById('vrm-url-input') as HTMLInputElement;
@@ -734,12 +752,17 @@ function bindDomRefs() {
   inputCfgAppMetricsMin = document.getElementById('input-cfg-app-metrics-min') as HTMLInputElement;
   inputCfgBtcMin = document.getElementById('input-cfg-btc-min') as HTMLInputElement;
   selectCfgWeatherSource = document.getElementById('select-cfg-weather-source') as HTMLSelectElement;
+  selectCfgWeatherSeason = document.getElementById('select-cfg-weather-season') as HTMLSelectElement;
+  selectCfgWeatherTime = document.getElementById('select-cfg-weather-time') as HTMLSelectElement;
   cfgWeatherApiBox = document.getElementById('cfg-weather-api-box') as HTMLDivElement;
   cfgWeatherCustomBox = document.getElementById('cfg-weather-custom-box') as HTMLDivElement;
   inputCfgWeatherCity = document.getElementById('input-cfg-weather-city') as HTMLInputElement;
-  selectCfgWeatherCustomMode = document.getElementById('select-cfg-weather-custom-mode') as HTMLSelectElement;
+  selectCfgWeatherCustomSky = document.getElementById('select-cfg-weather-custom-sky') as HTMLSelectElement;
+  rangeCfgWeatherTemp = document.getElementById('range-cfg-weather-temp') as HTMLInputElement;
+  badgeWeatherTempTier = document.getElementById('badge-weather-temp-tier') as HTMLSpanElement;
   inputCfgWeatherTemp = document.getElementById('input-cfg-weather-temp') as HTMLInputElement;
   inputCfgWeatherHum = document.getElementById('input-cfg-weather-hum') as HTMLInputElement;
+  inputCfgWeatherWind = document.getElementById('input-cfg-weather-wind') as HTMLInputElement;
   inputCfgWeatherLoc = document.getElementById('input-cfg-weather-loc') as HTMLInputElement;
   inputCfgWeatherDesc = document.getElementById('input-cfg-weather-desc') as HTMLInputElement;
   studioOllamaStatus = document.getElementById('studio-ollama-status') as HTMLSpanElement;
@@ -1966,14 +1989,27 @@ let currentStudioVrmUrl: string = '';
 function syncStudioAvatarActiveUi() {
   const isMicro = currentActiveCharType === 'microduck';
   const isIdol = currentActiveCharType === 'idol';
-  const isAlicia =
-    currentActiveCharType === 'custom_vrm' && currentStudioVrmUrl === PRESET_ALICIA_URL;
-  const isVrm1 =
-    currentActiveCharType === 'custom_vrm' && currentStudioVrmUrl === PRESET_VRM1_URL;
   presetMicroduck?.classList.toggle('active', isMicro);
   presetBuiltin?.classList.toggle('active', isIdol);
-  presetAlicia?.classList.toggle('active', isAlicia);
-  presetVrm1?.classList.toggle('active', isVrm1);
+  syncStudioCostumeActiveUi();
+}
+
+function syncStudioCostumeActiveUi() {
+  const cur = appState.activeAccessory || 'none';
+  const curMeta = getAccessoryCatalogItem(cur);
+  const sysBadge = document.getElementById('studio-sys-costume-badge');
+  if (sysBadge) {
+    sysBadge.textContent = cur === 'none' ? '[Mặc định]' : `[${curMeta.shortLabel}]`;
+  }
+  document.getElementById('btn-costume-captain')?.classList.toggle('active', cur === 'captain_america');
+  document.getElementById('btn-costume-thor')?.classList.toggle('active', cur === 'thor');
+  document.getElementById('btn-costume-spiderman')?.classList.toggle('active', cur === 'spiderman');
+  document.getElementById('btn-costume-ironman')?.classList.toggle('active', cur === 'ironman');
+  document.getElementById('btn-costume-santa')?.classList.toggle('active', cur === 'santa_claus');
+  document.getElementById('btn-costume-none')?.classList.toggle('active', cur === 'none');
+  document.querySelectorAll<HTMLButtonElement>('.studio-acc-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.equipAccessory === cur);
+  });
 }
 
 export async function saveStudioConfigToSqlite(
@@ -2163,6 +2199,8 @@ async function loadStudioConfigFromSqlite() {
       inputCfgWeatherCity.value = localStorage.getItem('mate_weather_city') || appState.weatherCityQuery || 'auto';
     }
 
+    if (selectCfgWeatherSeason) selectCfgWeatherSeason.value = appState.weatherSeasonOverride;
+    if (selectCfgWeatherTime) selectCfgWeatherTime.value = appState.weatherTimeOverride;
     if (
       cfg.weather_custom_mode &&
       (['clear', 'rain', 'hot', 'cold', 'wind', 'night'] as const).includes(
@@ -2172,13 +2210,22 @@ async function loadStudioConfigFromSqlite() {
       appState.weatherCustomMode = cfg.weather_custom_mode as WeatherEffectMode;
       localStorage.setItem('mate_weather_custom_mode', appState.weatherCustomMode);
     }
-    if (selectCfgWeatherCustomMode) selectCfgWeatherCustomMode.value = appState.weatherCustomMode;
+    if (selectCfgWeatherCustomSky) selectCfgWeatherCustomSky.value = appState.weatherCustomSky;
 
     if (typeof cfg.weather_custom_temp_c === 'number' && Number.isFinite(cfg.weather_custom_temp_c)) {
       appState.weatherCustomTempC = Math.max(-30, Math.min(55, cfg.weather_custom_temp_c));
       localStorage.setItem('mate_weather_custom_temp', String(appState.weatherCustomTempC));
     }
     if (inputCfgWeatherTemp) inputCfgWeatherTemp.value = String(appState.weatherCustomTempC);
+    if (rangeCfgWeatherTemp) {
+      rangeCfgWeatherTemp.value = String(
+        Math.max(0, Math.min(42, Math.round(appState.weatherCustomTempC)))
+      );
+    }
+    if (badgeWeatherTempTier) {
+      badgeWeatherTempTier.textContent = describeTempTierVi(appState.weatherCustomTempC);
+    }
+    if (inputCfgWeatherWind) inputCfgWeatherWind.value = String(appState.weatherCustomWindKmh);
 
     if (
       typeof cfg.weather_custom_humidity_pct === 'number' &&
@@ -2264,6 +2311,7 @@ async function loadStudioConfigFromSqlite() {
       createMicroDuckCharacter();
       if (btnActDuck) btnActDuck.textContent = 'Đổi Cyber Idol';
     }
+    restoreSavedAccessory3D();
     syncStudioAvatarActiveUi();
 
     if (rigRoot && !appState.currentVrm && !appState.currentGlbScene) {
@@ -3750,7 +3798,19 @@ function updateTarotCooldownCountdown() {
   }
 
   if (spreadPicker) {
-    spreadPicker.style.display = ready ? 'block' : 'none';
+    spreadPicker.style.display = ready && !cur ? 'block' : 'none';
+  }
+}
+
+function showTarotModalImmediate() {
+  appState.isTarotModalOpen = true;
+  closeOtherPopupModals('tarot');
+  setTarotTab('today');
+  if (tarotModal) {
+    tarotModal.style.display = 'block';
+  }
+  if (dockBtnTarot) {
+    dockBtnTarot.classList.add('active');
   }
 }
 
@@ -3769,14 +3829,18 @@ export async function refreshTarotStatusUi(): Promise<TarotStatusResponse | null
   }
 }
 
-function triggerDuckReactionForTarot(rec: TarotReadingRecord) {
+function triggerDuckReactionForTarot(
+  rec: TarotReadingRecord,
+  onEffectComplete?: () => void
+) {
   playTarotFlipSound(appState.posX, rec.fortune_code);
   triggerDuckTarot3DFlipEffect(
     rec.card_name_vi,
     rec.card_name,
     rec.fortune_code,
     rec.fortune_label,
-    rec.is_reversed
+    rec.is_reversed,
+    onEffectComplete
   );
 
   if (rec.fortune_code === 'dai_cat') {
@@ -3806,70 +3870,109 @@ function triggerDuckReactionForTarot(rec: TarotReadingRecord) {
   }
 }
 
+let tarotSafetyTimer: number | null = null;
+
 async function performTarotDrawAndFlip(force = false) {
   if (tarotDrawingInFlight) return;
   tarotDrawingInFlight = true;
+  if (tarotSafetyTimer !== null) {
+    window.clearTimeout(tarotSafetyTimer);
+    tarotSafetyTimer = null;
+  }
+
+  // Ẩn bảng thẻ bài trước để trình diễn trọn vẹn hiệu ứng làm phép lật thẻ 3D
+  toggleTarotModal(false);
   fireAnimationTrigger('tool', 'tarot', 'start');
+  speakMessage('[TAROT] Vịt đang xào bài & làm phép lật thẻ 3D...');
+
   let tarotOk = false;
   const drawBtn = document.getElementById('btn-tarot-draw-now') as HTMLButtonElement | null;
   const forceBtn = document.getElementById('btn-tarot-force-draw') as HTMLButtonElement | null;
   const replayBtn = document.getElementById('btn-tarot-replay-3d') as HTMLButtonElement | null;
   const aiDeepBtn = document.getElementById('btn-tarot-ai-deep') as HTMLButtonElement | null;
-  const pickBtns = Array.from(document.querySelectorAll('.tarot-pick-card')) as HTMLButtonElement[];
-  if (drawBtn) {
-    drawBtn.disabled = true;
-    drawBtn.textContent = 'Đang kết nối Tarot API & Lật Thẻ 3D...';
-  }
-  if (forceBtn) {
-    forceBtn.disabled = true;
-    forceBtn.textContent = 'Đang bốc quẻ...';
-  }
-  if (replayBtn) replayBtn.disabled = true;
-  if (aiDeepBtn) aiDeepBtn.disabled = true;
-  pickBtns.forEach((b) => {
-    b.disabled = true;
-  });
+
+  const setButtonsBusy = (busy: boolean) => {
+    if (drawBtn) {
+      drawBtn.disabled = busy;
+      drawBtn.textContent = busy ? 'Đang làm phép 3D...' : 'Bốc & Lật Thẻ Tarot 3D Ngay';
+    }
+    if (forceBtn) {
+      forceBtn.disabled = busy;
+      forceBtn.textContent = busy ? 'Đang bốc quẻ...' : 'Bốc Quẻ Mới Ngay';
+    }
+    if (replayBtn) replayBtn.disabled = busy;
+    if (aiDeepBtn) aiDeepBtn.disabled = busy;
+  };
+  setButtonsBusy(true);
+
   try {
     const res = await invoke<TarotStatusResponse>('tarot_draw_card', { force });
     cachedTarotStatus = res;
     renderTarotHistoryList(res.history || []);
     const rec = res.current_reading;
-    if (rec) {
-      tarotOk = true;
-      displayedTarotReading = rec;
+    if (!rec) {
+      throw new Error('Không nhận được kết quả thẻ Tarot.');
+    }
+
+    tarotOk = true;
+    displayedTarotReading = rec;
+
+    let revealed = false;
+    const revealCardAfterEffect = () => {
+      if (revealed) return;
+      revealed = true;
+      if (tarotSafetyTimer !== null) {
+        window.clearTimeout(tarotSafetyTimer);
+        tarotSafetyTimer = null;
+      }
+      showTarotModalImmediate();
       applyTarotReadingToModal(rec, true);
       updateTarotCooldownCountdown();
-      triggerDuckReactionForTarot(rec);
+      syncHitboxToRust(true);
+      fireAnimationTrigger('tool', 'tarot', 'success');
+
       const orientText = rec.is_reversed ? 'Ngược Chiều' : 'Thuận Chiều';
       if (res.already_drawn_in_window) {
         speakMessage(
-          `[TAROT 6H - ${rec.fortune_label}] Bạn vừa xem quẻ "${rec.card_name_vi}" (${orientText}, ${rec.luck_score}/100) trong chu kỳ 6 giờ này rồi! Bấm "Bốc Quẻ Mới Ngay" nếu muốn rút tiếp nhé.`
+          `[TAROT 6H - ${rec.fortune_label}] Quẻ "${rec.card_name_vi}" (${orientText}, ${rec.luck_score}/100) vừa được mở! Bấm "Bốc Quẻ Mới Ngay" nếu muốn rút tiếp.`
         );
       } else {
         speakMessage(
           `[TAROT 6H - ${rec.fortune_label}] Lá "${rec.card_name_vi}" (${orientText}, ${rec.luck_score}/100): ${rec.summary_vi}`
         );
       }
-    }
-    syncHitboxToRust(true);
+      tarotDrawingInFlight = false;
+      setButtonsBusy(false);
+    };
+
+    // Bảo hiểm phòng khi WebGL bị tạm dừng vẫn mở thẻ kết quả sau ~4.4s
+    tarotSafetyTimer = window.setTimeout(revealCardAfterEffect, 4400);
+    triggerDuckReactionForTarot(rec, revealCardAfterEffect);
   } catch (err) {
-    speakMessage(`[TAROT LỖI] Không thể bốc thẻ lúc này: ${String(err)}`);
-  } finally {
     fireAnimationTrigger('tool', 'tarot', tarotOk ? 'success' : 'error');
     tarotDrawingInFlight = false;
-    if (drawBtn) {
-      drawBtn.disabled = false;
-      drawBtn.textContent = 'Bốc & Lật Quẻ Tarot Ngay';
+    setButtonsBusy(false);
+    speakMessage(`[TAROT LỖI] Không thể bốc thẻ lúc này: ${String(err)}`);
+  }
+}
+
+async function handleTarotEntryClick() {
+  if (tarotDrawingInFlight) return;
+  try {
+    const res = await invoke<TarotStatusResponse>('tarot_get_status');
+    cachedTarotStatus = res;
+    if (res.can_draw || !res.current_reading) {
+      await performTarotDrawAndFlip(false);
+      return;
     }
-    if (forceBtn) {
-      forceBtn.disabled = false;
-      forceBtn.textContent = 'Bốc Quẻ Mới Ngay';
-    }
-    if (replayBtn) replayBtn.disabled = false;
-    if (aiDeepBtn) aiDeepBtn.disabled = false;
-    pickBtns.forEach((b) => {
-      b.disabled = false;
-    });
+    displayedTarotReading = res.current_reading;
+    renderTarotHistoryList(res.history || []);
+    showTarotModalImmediate();
+    applyTarotReadingToModal(res.current_reading, false);
+    updateTarotCooldownCountdown();
+    syncHitboxToRust(true);
+  } catch {
+    await performTarotDrawAndFlip(false);
   }
 }
 
@@ -3959,18 +4062,17 @@ export function toggleEnglishCoachModalLazy(
 }
 
 export function toggleTarotModal(forceState?: boolean) {
-  appState.isTarotModalOpen =
-    forceState !== undefined ? forceState : !appState.isTarotModalOpen;
-  if (appState.isTarotModalOpen) {
-    closeOtherPopupModals('tarot');
-    setTarotTab('today');
-    void refreshTarotStatusUi();
+  const next = forceState !== undefined ? forceState : !appState.isTarotModalOpen;
+  if (next) {
+    void handleTarotEntryClick();
+    return;
   }
+  appState.isTarotModalOpen = false;
   if (tarotModal) {
-    tarotModal.style.display = appState.isTarotModalOpen ? 'block' : 'none';
+    tarotModal.style.display = 'none';
   }
   if (dockBtnTarot) {
-    dockBtnTarot.classList.toggle('active', appState.isTarotModalOpen);
+    dockBtnTarot.classList.remove('active');
   }
   syncHitboxToRust(true);
 }
@@ -4566,6 +4668,13 @@ export function syncHitboxToRust(force = false) {
   if (dwsLightboxEl && isLightboxModalOpen()) {
     pushRect(dwsLightboxEl, true, true);
   }
+  const mapLauncherEl = document.getElementById('map-world-launcher');
+  if (mapLauncherEl) {
+    pushRect(mapLauncherEl, true);
+  }
+  document.querySelectorAll<HTMLElement>('.map-floating-window').forEach((winEl) => {
+    pushRect(winEl, true);
+  });
 
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
     invoke('set_manual_interactive', { interactive: false }).catch(() => { });
@@ -4755,6 +4864,34 @@ export function initUi() {
   dockBtnRight?.addEventListener('click', () => toggleRightPanel());
   dockBtnPcControl?.addEventListener('click', () => togglePcControlModal());
   dockBtnStudio.addEventListener('click', () => toggleStudioModal());
+  registerMapDuckSpeakCallback(speakMessage);
+  const dispatchMapWorld = (action: 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close') => {
+    void import('./features/mapWorld/MapWorldManager')
+      .then(({ triggerMapWorldAction }) => {
+        triggerMapWorldAction(action, { syncHitboxToRust, speakMessage });
+      })
+      .catch((err) => {
+        console.error('[MAP WORLD] Lazy load error:', err);
+      });
+  };
+  document.getElementById('dock-btn-map')?.addEventListener('click', () => {
+    dispatchMapWorld('toggle');
+  });
+  window.addEventListener('duck-open-map-world', (evt: Event) => {
+    const detail = (evt as CustomEvent<{ action?: 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close' }>).detail;
+    dispatchMapWorld(detail?.action || 'all');
+  });
+  window.addEventListener('duck-map-poi-search', (evt: Event) => {
+    const detail = (evt as CustomEvent<{ category?: 'cafe' | 'restaurant' | 'fuel' | 'atm' }>).detail;
+    const cat = detail?.category || 'cafe';
+    void import('./features/mapWorld/MapWorldManager')
+      .then(({ triggerMapPoiSearch }) => {
+        triggerMapPoiSearch(cat, { syncHitboxToRust, speakMessage });
+      })
+      .catch((err) => {
+        console.error('[MAP POI] Lazy load error:', err);
+      });
+  });
   dockBtnEdgePeek?.addEventListener('click', () => {
     void toggleEdgePeekMode();
   });
@@ -4943,39 +5080,139 @@ export function initUi() {
   if (inputCfgWeatherCity) {
     inputCfgWeatherCity.value = localStorage.getItem('mate_weather_city') || appState.weatherCityQuery || 'auto';
   }
-  if (selectCfgWeatherCustomMode) selectCfgWeatherCustomMode.value = appState.weatherCustomMode;
+  if (selectCfgWeatherSeason) selectCfgWeatherSeason.value = appState.weatherSeasonOverride;
+  if (selectCfgWeatherTime) selectCfgWeatherTime.value = appState.weatherTimeOverride;
+  if (selectCfgWeatherCustomSky) selectCfgWeatherCustomSky.value = appState.weatherCustomSky;
   if (inputCfgWeatherTemp) inputCfgWeatherTemp.value = String(appState.weatherCustomTempC);
+  if (rangeCfgWeatherTemp) {
+    rangeCfgWeatherTemp.value = String(
+      Math.max(0, Math.min(42, Math.round(appState.weatherCustomTempC)))
+    );
+  }
+  if (badgeWeatherTempTier) {
+    badgeWeatherTempTier.textContent = describeTempTierVi(appState.weatherCustomTempC);
+  }
   if (inputCfgWeatherHum) inputCfgWeatherHum.value = String(appState.weatherCustomHumidityPct);
+  if (inputCfgWeatherWind) inputCfgWeatherWind.value = String(appState.weatherCustomWindKmh);
   if (inputCfgWeatherLoc) inputCfgWeatherLoc.value = appState.weatherCustomLocation;
   if (inputCfgWeatherDesc) inputCfgWeatherDesc.value = appState.weatherCustomDesc;
 
+  const updateTempBadgeUi = (tempVal: number) => {
+    if (badgeWeatherTempTier) {
+      badgeWeatherTempTier.textContent = describeTempTierVi(tempVal);
+    }
+  };
+
   const applyCustomWeatherConfig = (interactive: boolean) => {
     appState.weatherSourceMode = 'custom';
-    appState.weatherCustomMode = (selectCfgWeatherCustomMode?.value || 'clear') as WeatherEffectMode;
+    appState.weatherCustomSky = (selectCfgWeatherCustomSky?.value || 'clear') as WeatherSkyCondition;
+    const rawTemp = parseFloat(inputCfgWeatherTemp?.value ?? '');
     appState.weatherCustomTempC = Math.max(
       -30,
-      Math.min(55, parseFloat(inputCfgWeatherTemp?.value || '28') || 28)
+      Math.min(55, Number.isFinite(rawTemp) ? rawTemp : 28)
     );
+    const rawHum = parseFloat(inputCfgWeatherHum?.value ?? '');
     appState.weatherCustomHumidityPct = Math.max(
       0,
-      Math.min(100, Math.round(parseFloat(inputCfgWeatherHum?.value || '68') || 68))
+      Math.min(100, Math.round(Number.isFinite(rawHum) ? rawHum : 68))
+    );
+    const rawWind = parseFloat(inputCfgWeatherWind?.value ?? '');
+    appState.weatherCustomWindKmh = Math.max(
+      0,
+      Math.min(120, Math.round(Number.isFinite(rawWind) ? rawWind : 10))
     );
     appState.weatherCustomLocation = inputCfgWeatherLoc?.value.trim() || 'Tùy chỉnh';
     appState.weatherCustomDesc = inputCfgWeatherDesc?.value.trim() || 'Thời tiết tùy chỉnh';
+    appState.weatherCustomMode = mapCustomWeatherToEffectMode(
+      appState.weatherCustomSky,
+      appState.weatherCustomTempC,
+      appState.weatherTimeOverride
+    );
 
     localStorage.setItem('mate_weather_source_mode', 'custom');
+    localStorage.setItem('mate_weather_custom_sky', appState.weatherCustomSky);
     localStorage.setItem('mate_weather_custom_mode', appState.weatherCustomMode);
     localStorage.setItem('mate_weather_custom_temp', String(appState.weatherCustomTempC));
     localStorage.setItem('mate_weather_custom_hum', String(appState.weatherCustomHumidityPct));
+    localStorage.setItem('mate_weather_custom_wind', String(appState.weatherCustomWindKmh));
     localStorage.setItem('mate_weather_custom_loc', appState.weatherCustomLocation);
     localStorage.setItem('mate_weather_custom_desc', appState.weatherCustomDesc);
 
+    updateTempBadgeUi(appState.weatherCustomTempC);
     syncWeatherSourceUiBoxes();
     const selWeatherFxLeft = document.getElementById('select-weather-fx') as HTMLSelectElement | null;
     if (selWeatherFxLeft) selWeatherFxLeft.value = appState.weatherCustomMode;
     void saveStudioConfigToSqlite();
     void syncLiveWeather3D('auto', interactive);
   };
+
+  selectCfgWeatherSeason?.addEventListener('change', () => {
+    appState.weatherSeasonOverride = (selectCfgWeatherSeason.value || 'auto') as WeatherSeasonSetting;
+    localStorage.setItem('mate_weather_season', appState.weatherSeasonOverride);
+    updateStudioWeatherPreviewUi();
+    if (appState.weatherSourceMode === 'custom') {
+      void syncLiveWeather3D('auto', false);
+    }
+  });
+
+  selectCfgWeatherTime?.addEventListener('change', () => {
+    appState.weatherTimeOverride = (selectCfgWeatherTime.value || 'auto') as WeatherTimeSetting;
+    localStorage.setItem('mate_weather_time', appState.weatherTimeOverride);
+    updateStudioWeatherPreviewUi();
+    if (appState.weatherSourceMode === 'custom') {
+      void syncLiveWeather3D('auto', false);
+    }
+  });
+
+  selectCfgWeatherCustomSky?.addEventListener('change', () => {
+    applyCustomWeatherConfig(false);
+  });
+
+  rangeCfgWeatherTemp?.addEventListener('input', () => {
+    const val = parseFloat(rangeCfgWeatherTemp.value || '28');
+    if (inputCfgWeatherTemp) inputCfgWeatherTemp.value = String(val);
+    appState.weatherSourceMode = 'custom';
+    appState.weatherCustomTempC = val;
+    appState.weatherCustomMode = mapCustomWeatherToEffectMode(
+      appState.weatherCustomSky,
+      val,
+      appState.weatherTimeOverride
+    );
+    appState.weatherMode = appState.weatherCustomMode;
+    updateTempBadgeUi(val);
+    updateStudioWeatherPreviewUi();
+  });
+
+  rangeCfgWeatherTemp?.addEventListener('change', () => {
+    applyCustomWeatherConfig(false);
+  });
+
+  inputCfgWeatherTemp?.addEventListener('input', () => {
+    const val = parseFloat(inputCfgWeatherTemp.value || '28');
+    if (Number.isFinite(val)) {
+      if (rangeCfgWeatherTemp) {
+        rangeCfgWeatherTemp.value = String(Math.max(0, Math.min(42, Math.round(val))));
+      }
+      updateTempBadgeUi(val);
+    }
+  });
+
+  inputCfgWeatherTemp?.addEventListener('change', () => {
+    applyCustomWeatherConfig(false);
+  });
+
+  inputCfgWeatherHum?.addEventListener('change', () => {
+    applyCustomWeatherConfig(false);
+  });
+
+  inputCfgWeatherWind?.addEventListener('change', () => {
+    applyCustomWeatherConfig(false);
+  });
+
+  document.getElementById('btn-cfg-trigger-rainbow')?.addEventListener('click', () => {
+    triggerWeatherRainbow3D(20);
+    updateStudioWeatherPreviewUi();
+  });
 
   selectCfgWeatherSource?.addEventListener('change', () => {
     appState.weatherSourceMode = selectCfgWeatherSource.value === 'custom' ? 'custom' : 'api';
@@ -5265,24 +5502,26 @@ export function initUi() {
   const btnPlayQuick3dFx = document.getElementById('btn-play-quick-3d-fx') as HTMLButtonElement | null;
 
   const applyClipMoodUi = (clip: { id: string; label: string; defaultDuration: number; description: string }) => {
-    const expr =
-      clip.id === 'dramatic_flop' ||
-        clip.id === 'shy_sit' ||
-        clip.id === 'sad' ||
-        clip.id === 'facepalm' ||
-        clip.id === 'head_shake'
+    const heroSig = getCostumeSignatureByClipId(clip.id);
+    const expr = heroSig
+      ? heroSig.expression
+      : clip.id === 'dramatic_flop' ||
+          clip.id === 'shy_sit' ||
+          clip.id === 'sad' ||
+          clip.id === 'facepalm' ||
+          clip.id === 'head_shake'
         ? 'sad'
         : clip.id === 'startled_hop' ||
-          clip.id === 'dizzy_spin' ||
-          clip.id === 'surprise' ||
-          clip.id === 'shiver' ||
-          clip.id === 'sneeze'
+            clip.id === 'dizzy_spin' ||
+            clip.id === 'surprise' ||
+            clip.id === 'shiver' ||
+            clip.id === 'sneeze'
           ? 'surprised'
           : 'happy';
     appState.setExpression(expr, clip.defaultDuration + 0.4);
     appState.changeMood(3);
     if (selQuick3dClip) selQuick3dClip.value = clip.id;
-    speakMessage(`[3D] ${clip.label}: ${clip.description}`);
+    speakMessage(heroSig ? heroSig.catchphrase : `[3D] ${clip.label}: ${clip.description}`);
   };
 
   const runQuick3dClip = (clipId: string) => {
@@ -6657,20 +6896,6 @@ export function initUi() {
     });
   }
 
-  presetAlicia.addEventListener('click', () => {
-    toggleStudioModal(false);
-    void saveStudioConfigToSqlite('custom_vrm', PRESET_ALICIA_URL);
-    syncStudioAvatarActiveUi();
-    void loadVrmFromUrl(PRESET_ALICIA_URL, 'Alicia Solid (.VRM)');
-  });
-
-  presetVrm1.addEventListener('click', () => {
-    toggleStudioModal(false);
-    void saveStudioConfigToSqlite('custom_vrm', PRESET_VRM1_URL);
-    syncStudioAvatarActiveUi();
-    void loadVrmFromUrl(PRESET_VRM1_URL, 'Avatar Sample A (.VRM 1.0)');
-  });
-
   presetBuiltin.addEventListener('click', async () => {
     await clearCachedVrm();
     createDetailedAnimeCharacter();
@@ -6691,6 +6916,76 @@ export function initUi() {
     syncStudioAvatarActiveUi();
     spawnParticles(appState.posX, appState.posY - 90, 14, 0x76b900);
     speakMessage('Quạc quạc! Đã kích hoạt NVIDIA MicroDuck (BDX Droid 3D)!');
+  });
+
+  registerAccessorySpeakCallback(speakMessage);
+  registerCostumeColorSyncCallback((bodyColor: string, accentColor: string) => {
+    appState.duckBodyColor = bodyColor;
+    appState.duckAccentColor = accentColor;
+    if (colorDuckBody) colorDuckBody.value = bodyColor;
+    if (colorDuckAccent) colorDuckAccent.value = accentColor;
+    if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
+      createMicroDuckCharacter();
+    }
+  });
+
+  const applyCostumePreset = (accId: AccessoryType) => {
+    clearTemporaryAccessoryTimer();
+    equipAccessory3D(accId, true);
+    syncStudioCostumeActiveUi();
+    void saveStudioConfigToSqlite();
+  };
+
+  document.getElementById('btn-costume-captain')?.addEventListener('click', () => {
+    applyCostumePreset('captain_america');
+  });
+  document.getElementById('btn-costume-thor')?.addEventListener('click', () => {
+    applyCostumePreset('thor');
+  });
+  document.getElementById('btn-costume-spiderman')?.addEventListener('click', () => {
+    applyCostumePreset('spiderman');
+  });
+  document.getElementById('btn-costume-ironman')?.addEventListener('click', () => {
+    applyCostumePreset('ironman');
+  });
+  document.getElementById('btn-costume-santa')?.addEventListener('click', () => {
+    applyCostumePreset('santa_claus');
+  });
+  document.getElementById('btn-costume-none')?.addEventListener('click', () => {
+    applyCostumePreset('none');
+  });
+
+  const accGrid = document.getElementById('studio-accessories-grid');
+  if (accGrid) {
+    accGrid.innerHTML = '';
+    for (const item of ACCESSORY_CATALOG.filter((x) => x.category === 'accessory')) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'action-btn studio-acc-btn';
+      btn.dataset.equipAccessory = item.id;
+      btn.textContent = item.shortLabel;
+      btn.title = item.label;
+      btn.addEventListener('click', () => {
+        equipAccessory3D(item.id, true);
+        syncStudioCostumeActiveUi();
+      });
+      accGrid.appendChild(btn);
+    }
+  }
+  syncStudioCostumeActiveUi();
+
+  window.addEventListener('duck-accessory-changed', () => {
+    syncStudioCostumeActiveUi();
+  });
+
+  document.getElementById('btn-cfg-open-anim-manager')?.addEventListener('click', () => {
+    toggleStudioModal(false);
+    window.dispatchEvent(new CustomEvent('duck-open-anim-manager', { detail: { tab: 'bind' } }));
+  });
+
+  document.getElementById('btn-cfg-reset-anim-bindings')?.addEventListener('click', () => {
+    resetBindingsToDefault();
+    speakMessage('[SYSTEM CONFIG] Đã đồng bộ & khôi phục toàn bộ quy tắc hoạt ảnh 3D mặc định!');
   });
 
   btnLoadUrl.addEventListener('click', () => {
@@ -7268,8 +7563,14 @@ export function initUi() {
   dockBtnP2p?.addEventListener('click', () => toggleP2pArenaModal());
   btnCloseP2p?.addEventListener('click', () => toggleP2pArenaModal(false));
 
-  // Hệ thống Tarot & Tử Vi 6 Giờ (nút ngoài cùng cạnh nút PK)
-  dockBtnTarot?.addEventListener('click', () => toggleTarotModal());
+  // Hệ thống Tarot & Tử Vi 6 Giờ (chạy hiệu ứng 3D trước -> kết thúc mới mở thẻ bài kết quả)
+  dockBtnTarot?.addEventListener('click', () => {
+    if (appState.isTarotModalOpen) {
+      toggleTarotModal(false);
+    } else {
+      void handleTarotEntryClick();
+    }
+  });
   document.getElementById('dock-btn-english')?.addEventListener('click', () => toggleEnglishCoachModalLazy());
   document.getElementById('btn-open-english-coach')?.addEventListener('click', () => toggleEnglishCoachModalLazy(true, { tab: 'learn' }));
   document.getElementById('btn-close-tarot')?.addEventListener('click', () => toggleTarotModal(false));
@@ -7277,11 +7578,6 @@ export function initUi() {
   document.getElementById('tab-btn-tarot-history')?.addEventListener('click', () => {
     setTarotTab('history');
     void refreshTarotStatusUi();
-  });
-  document.querySelectorAll('.tarot-pick-card').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      void performTarotDrawAndFlip();
-    });
   });
   document.getElementById('btn-tarot-draw-now')?.addEventListener('click', () => {
     void performTarotDrawAndFlip(false);
@@ -7291,10 +7587,14 @@ export function initUi() {
   });
   document.getElementById('btn-tarot-replay-3d')?.addEventListener('click', () => {
     const rec = displayedTarotReading || cachedTarotStatus?.current_reading;
-    if (rec) {
+    if (!rec) return;
+    toggleTarotModal(false);
+    triggerDuckReactionForTarot(rec, () => {
+      showTarotModalImmediate();
       applyTarotReadingToModal(rec, true);
-      triggerDuckReactionForTarot(rec);
-    }
+      updateTarotCooldownCountdown();
+      syncHitboxToRust(true);
+    });
   });
   document.getElementById('btn-tarot-ai-deep')?.addEventListener('click', async () => {
     const rec = displayedTarotReading || cachedTarotStatus?.current_reading;
@@ -7316,21 +7616,33 @@ Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Đ
     try {
       let aiReply = '';
       try {
-        aiReply = await invoke<string>('ask_gemini', {
-          apiKey: geminiApiKey || '',
-          model: geminiModel,
+        const routed = await invoke<{ reply: string }>('ask_9router', {
+          preferred: null,
+          apiKey: geminiApiKey || null,
           systemPrompt: 'Trả lời tiếng Việt tự nhiên, thực tế, không emoji, đúng 4 gạch đầu dòng.',
           messages: [{ role: 'user', content: prompt }],
           jsonMode: false,
+          maxOutputTokens: 1024,
         });
+        aiReply = routed.reply;
       } catch {
-        aiReply = await invoke<string>('ask_ollama', {
-          model: ollamaModel,
-          messages: [
-            { role: 'system', content: 'Trả lời tiếng Việt ngắn gọn, không emoji.' },
-            { role: 'user', content: prompt },
-          ],
-        });
+        try {
+          aiReply = await invoke<string>('ask_gemini', {
+            apiKey: geminiApiKey || '',
+            model: geminiModel,
+            systemPrompt: 'Trả lời tiếng Việt tự nhiên, thực tế, không emoji, đúng 4 gạch đầu dòng.',
+            messages: [{ role: 'user', content: prompt }],
+            jsonMode: false,
+          });
+        } catch {
+          aiReply = await invoke<string>('ask_ollama', {
+            model: ollamaModel,
+            messages: [
+              { role: 'system', content: 'Trả lời tiếng Việt ngắn gọn, không emoji.' },
+              { role: 'user', content: prompt },
+            ],
+          });
+        }
       }
 
       const cleaned = aiReply.trim();

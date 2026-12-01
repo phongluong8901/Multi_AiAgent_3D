@@ -33,37 +33,11 @@ export const tarotModalHtml = `
 
     <!-- PANE 1: BỐC & LẬT THẺ TAROT -->
     <div id="tarot-pane-today">
-      <!-- BỘ 3 LÁ ÚP ĐỂ CHỌN (hiện khi đủ 6 giờ) -->
-      <div id="tarot-spread-picker" class="tarot-spread-box">
-        <div class="tarot-spread-sub">Chọn 1 trong 3 lá bài hoặc nhấn Bốc Ngay để Vịt làm phép lật thẻ 3D định vận 6 giờ tới:</div>
-        <div class="tarot-pick-row">
-          <button class="tarot-pick-card" type="button" data-slot="0" title="Chọn lá bài Quẻ Trái">
-            <svg width="36" height="52" viewBox="0 0 48 68" fill="none">
-              <rect x="2" y="2" width="44" height="64" rx="5" fill="#1e1b4b" stroke="#fbbf24" stroke-width="2"/>
-              <circle cx="24" cy="34" r="11" stroke="#fde68a" stroke-width="1.5"/>
-              <polygon points="24,18 27,30 39,34 27,38 24,50 21,38 9,34 21,30" fill="rgba(251,191,36,0.35)" stroke="#fbbf24" stroke-width="1.2"/>
-            </svg>
-            <span>Lá I</span>
-          </button>
-          <button class="tarot-pick-card" type="button" data-slot="1" title="Chọn lá bài Quẻ Giữa">
-            <svg width="36" height="52" viewBox="0 0 48 68" fill="none">
-              <rect x="2" y="2" width="44" height="64" rx="5" fill="#1e1b4b" stroke="#fbbf24" stroke-width="2"/>
-              <circle cx="24" cy="34" r="11" stroke="#fde68a" stroke-width="1.5"/>
-              <polygon points="24,18 27,30 39,34 27,38 24,50 21,38 9,34 21,30" fill="rgba(251,191,36,0.35)" stroke="#fbbf24" stroke-width="1.2"/>
-            </svg>
-            <span>Lá II</span>
-          </button>
-          <button class="tarot-pick-card" type="button" data-slot="2" title="Chọn lá bài Quẻ Phải">
-            <svg width="36" height="52" viewBox="0 0 48 68" fill="none">
-              <rect x="2" y="2" width="44" height="64" rx="5" fill="#1e1b4b" stroke="#fbbf24" stroke-width="2"/>
-              <circle cx="24" cy="34" r="11" stroke="#fde68a" stroke-width="1.5"/>
-              <polygon points="24,18 27,30 39,34 27,38 24,50 21,38 9,34 21,30" fill="rgba(251,191,36,0.35)" stroke="#fbbf24" stroke-width="1.2"/>
-            </svg>
-            <span>Lá III</span>
-          </button>
-        </div>
+      <!-- TRẠNG THÁI CHỜ KHI CHƯA CÓ QUẺ NÀO -->
+      <div id="tarot-spread-picker" class="tarot-spread-box" style="display: none;">
+        <div class="tarot-spread-sub">Nhấn nút dưới để Vịt làm phép lật thẻ 3D trước, sau đó sẽ mở lá bài định vận 6 giờ tới:</div>
         <button id="btn-tarot-draw-now" class="studio-btn-primary" type="button" style="width: 100%; background: linear-gradient(135deg, #7c3aed, #2563eb);">
-          Bốc &amp; Lật Quẻ Tarot Ngay
+          Bốc &amp; Lật Thẻ Tarot 3D Ngay
         </button>
       </div>
 

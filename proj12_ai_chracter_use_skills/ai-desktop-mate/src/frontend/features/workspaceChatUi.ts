@@ -609,6 +609,21 @@ async function appendWorkspaceMessageDom(
   });
 
   // 1. Inline Images (charts, screenshots from outputs/)
+  if (animateReveal && meta) {
+    const usedNames = (meta.trace || []).map((t) => String(t.tool || '').toLowerCase()).join(' ');
+    const promptLower = String(meta.user_prompt || '').toLowerCase();
+    if (/đa vũ trụ|multiverse|phân thân|triệu hồi vịt/.test(promptLower)) {
+      fireAnimationTrigger('event', 'multiverse_rift', 'enter');
+    } else if (/nguyên tố|hóa học|bảng tuần hoàn|phi hành gia|vũ trụ|periodic|chemistry|astronaut/.test(promptLower)) {
+      fireAnimationTrigger('event', 'astro_chemistry', 'enter');
+    } else if ((meta.image_paths && meta.image_paths.length > 0) || /chart|excel|plot|visual|graph/.test(usedNames)) {
+      fireAnimationTrigger('event', 'chart_render', 'enter');
+    } else if (/clean|kill|process|fix|debug|repair/.test(usedNames)) {
+      fireAnimationTrigger('event', 'bug_squish_fix', 'enter');
+    } else if (/mail|email|zalo|notif|cloud/.test(usedNames)) {
+      fireAnimationTrigger('event', 'notif_incoming', 'enter');
+    }
+  }
   if (meta?.image_paths && meta.image_paths.length > 0) {
     const imgGrid = document.createElement('div');
     imgGrid.className = 'dws-img-grid';
@@ -685,7 +700,7 @@ async function appendWorkspaceMessageDom(
     quickBirthBtn.addEventListener('click', async () => {
       quickBirthBtn.disabled = true;
       quickBirthBtn.textContent = 'Đang đẻ code + Pytest...';
-      fireAnimationTrigger('tool', 'hologram_code', 'start');
+      fireAnimationTrigger('event', 'skill_evolve_start', 'enter');
       try {
         const evRes = await invoke<SkillEvolutionPayload>('evolver_evolve_skill', {
           mode: 'create',
@@ -774,6 +789,7 @@ async function appendWorkspaceMessageDom(
         healBtn.addEventListener('click', async () => {
           healBtn.disabled = true;
           healBtn.textContent = 'Đang tự vá + Pytest...';
+          fireAnimationTrigger('event', 'skill_evolve_start', 'enter');
           const errCtx = `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}\nLỗi: ${tr.error || ''}`;
           try {
             const evRes = await invoke<SkillEvolutionPayload>('evolver_evolve_skill', {
@@ -787,6 +803,7 @@ async function appendWorkspaceMessageDom(
               liveSmokeTest: true,
             });
             if (evRes.ok) {
+              fireAnimationTrigger('event', 'bug_squish_fix', 'enter');
               healBtn.textContent = `Đã vá (${evRes.version})! Đang chạy lại...`;
               if (meta.user_prompt) sendChatCallback?.(meta.user_prompt);
             } else {
@@ -1368,7 +1385,7 @@ export function initWorkspaceChatUi(opts: {
     if (logEl) {
       logEl.textContent = `[RUNNING] Mode=${studioMode.toUpperCase()} | Target=${targetPack}/${targetMod}\nĐang gọi 9Router sinh mã Python + Unit Test Pytest...`;
     }
-    fireAnimationTrigger('tool', 'hologram_code', 'start');
+    fireAnimationTrigger('event', 'skill_evolve_start', 'enter');
 
     try {
       const res = await invoke<SkillEvolutionPayload>('evolver_evolve_skill', {
@@ -1391,6 +1408,9 @@ export function initWorkspaceChatUi(opts: {
         logEl.textContent = `${res.logs.join('\n')}\n\n=== PYTEST & PROBE OUTPUT ===\n${res.pytest_output}`;
       }
       if (res.ok) {
+        if (studioMode === 'rewrite') {
+          fireAnimationTrigger('event', 'bug_squish_fix', 'enter');
+        }
         selectedPack = res.pack;
         selectedModule = res.module_name;
         await loadEditableSkillsIntoSelect();

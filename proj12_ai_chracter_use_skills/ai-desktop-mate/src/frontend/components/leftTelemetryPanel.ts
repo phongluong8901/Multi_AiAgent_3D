@@ -114,6 +114,7 @@ export const leftTelemetryPanelHtml = `
         <span id="val-weather-temp" class="dash-value" style="color: #fbbf24;">-- °C</span>
       </div>
       <div class="dash-sub" id="val-weather-loc" style="font-weight: 600; color: #e2e8f0;">Đang lấy vị trí...</div>
+      <div class="dash-sub" id="val-weather-season-time" style="font-size: 10px; color: #93c5fd; margin-bottom: 5px;">Mùa: Tự động | Khung giờ: Tự động</div>
       <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 10px; color: #cbd5e1; margin-bottom: 6px; background: rgba(2, 6, 23, 0.45); padding: 5px 7px; border-radius: 6px;">
         <span>Cảm giác: <b id="val-weather-feels" style="color: #fde68a;">-- °C</b></span>
         <span>Độ ẩm: <b id="val-weather-hum" style="color: #38bdf8;">--%</b></span>

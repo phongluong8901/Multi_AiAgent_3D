@@ -45,17 +45,69 @@ export function parseAccessoryCommand(
     lower.includes('bỏ mũ') ||
     lower.includes('tháo kính') ||
     lower.includes('tháo phụ kiện') ||
-    lower.includes('gỡ phụ kiện')
+    lower.includes('gỡ phụ kiện') ||
+    lower.includes('tháo trang phục') ||
+    lower.includes('bỏ trang phục') ||
+    lower.includes('cởi đồ')
   ) {
     return 'none';
   }
 
   const hasEquipCue =
-    /\b(?:đeo|deo|đội|doi|mặc|mac|gắn|gan|trang bị|trang bi|đổi|doi|bật|bat|cho vịt|cho vit|lên đầu|len dau|equip|wear)\b/i.test(
+    /\b(?:đeo|deo|đội|doi|mặc|mac|gắn|gan|trang bị|trang bi|đổi|doi|bật|bat|cho vịt|cho vit|lên đầu|len dau|equip|wear|biến hình|bien hinh|hóa thân|hoa than)\b/i.test(
       lower
     ) || words.length <= 3;
   if (!hasEquipCue) return null;
 
+  if (
+    lower.includes('captain') ||
+    lower.includes('đội trưởng mỹ') ||
+    lower.includes('doi truong my') ||
+    lower.includes('khiên') ||
+    lower.includes('khien')
+  ) {
+    return 'captain_america';
+  }
+  if (
+    lower.includes('thor') ||
+    lower.includes('thần sấm') ||
+    lower.includes('than sam') ||
+    lower.includes('mjolnir') ||
+    lower.includes('stormbreaker')
+  ) {
+    return 'thor';
+  }
+  if (
+    lower.includes('spiderman') ||
+    lower.includes('spider-man') ||
+    lower.includes('spider man') ||
+    lower.includes('người nhện') ||
+    lower.includes('nguoi nhen')
+  ) {
+    return 'spiderman';
+  }
+  if (
+    lower.includes('ironman') ||
+    lower.includes('iron-man') ||
+    lower.includes('iron man') ||
+    lower.includes('người sắt') ||
+    lower.includes('nguoi sat') ||
+    lower.includes('tony stark') ||
+    lower.includes('mark 85')
+  ) {
+    return 'ironman';
+  }
+  if (
+    lower.includes('noel') ||
+    lower.includes('santa') ||
+    lower.includes('giáng sinh') ||
+    lower.includes('giang sinh') ||
+    lower.includes('christmas') ||
+    lower.includes('ông già noel') ||
+    lower.includes('ong gia noel')
+  ) {
+    return 'santa_claus';
+  }
   if (lower.includes('vương miện') || lower.includes('vuong mien') || lower.includes('crown')) {
     return 'crown';
   }
@@ -439,4 +491,51 @@ export function parseClipboardCommand(
     return { action: 'summarize', text: '' };
   }
   return { action: 'read', text: '' };
+}
+
+export function parseMapCommand(
+  text: string
+): 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close' | null {
+  if (isQuestionOrMetaDiscussion(text)) return null;
+  const norm = stripDiacriticsLocal(text);
+  const hasMapWord = /\b(?:ban do|map|globe|dia cau)\b/.test(norm);
+  if (!hasMapWord) return null;
+
+  if (/\b(?:dong|tat|thoat|an)\b/.test(norm)) {
+    return 'close';
+  }
+  if (/\b(?:ca 3|tat ca|3 cua so|all)\b/.test(norm)) {
+    return 'all';
+  }
+  if (/\b(?:globe|dia cau|trai dat)\b/.test(norm)) {
+    return 'globe';
+  }
+  if (/\b2d\b/.test(norm)) {
+    return 'map2d';
+  }
+  if (/\b3d\b|\bbuilding\b|\btoa nha\b/.test(norm)) {
+    return 'map3d';
+  }
+  if (/\b(?:mo|bat|hien|xem|vao|di vao|open|show)\b/.test(norm) || norm.split(/\s+/).length <= 3) {
+    return 'all';
+  }
+  return null;
+}
+
+export function parseMapPoiCommand(
+  text: string
+): 'cafe' | 'restaurant' | 'fuel' | 'atm' | null {
+  if (isQuestionOrMetaDiscussion(text)) return null;
+  const norm = stripDiacriticsLocal(text);
+  const hasNearbyIntent =
+    /\b(?:gan day|quanh day|xung quanh|tim|kiem|o dau|nearby|around)\b/.test(norm);
+  if (!hasNearbyIntent) return null;
+
+  if (/\b(?:cafe|ca phe|coffee|tra sua)\b/.test(norm)) return 'cafe';
+  if (/\b(?:quan an|nha hang|an uong|do an|restaurant|food|com|pho|bun)\b/.test(norm)) {
+    return 'restaurant';
+  }
+  if (/\b(?:cay xang|tram xang|do xang|gas|fuel|petrol)\b/.test(norm)) return 'fuel';
+  if (/\b(?:atm|ngan hang|rut tien|bank)\b/.test(norm)) return 'atm';
+  return null;
 }

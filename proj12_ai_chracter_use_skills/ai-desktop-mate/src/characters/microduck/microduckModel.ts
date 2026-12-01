@@ -285,6 +285,7 @@ function buildMicroDuckHierarchy(
   });
 
   const torso = new THREE.Group();
+  torso.name = 'torso';
   torso.position.set(0, 6, 0);
   hips.add(torso);
   if (bindGlobalRig) {
@@ -375,6 +376,7 @@ function buildMicroDuckHierarchy(
   neck.add(cableLoop);
 
   const head = new THREE.Group();
+  head.name = 'head';
   head.position.set(0, 34, 4);
   neck.add(head);
   if (bindGlobalRig) {

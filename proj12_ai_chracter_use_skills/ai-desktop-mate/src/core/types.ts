@@ -29,7 +29,12 @@ export type AccessoryType =
   | 'halo'
   | 'sun_hat_glasses'
   | 'rain_umbrella'
-  | 'winter_beanie';
+  | 'winter_beanie'
+  | 'captain_america'
+  | 'thor'
+  | 'spiderman'
+  | 'ironman'
+  | 'santa_claus';
 
 export interface DesktopState {
   windows: WinRect[];
@@ -240,6 +245,13 @@ export interface ActiveWindowTask {
 
 export type WeatherEffectMode = 'clear' | 'rain' | 'hot' | 'cold' | 'wind' | 'night';
 
+export type WeatherSeason = 'spring' | 'summer' | 'autumn' | 'winter';
+export type WeatherSeasonSetting = 'auto' | WeatherSeason;
+export type WeatherTimeOfDay = 'dawn' | 'day' | 'sunset' | 'night';
+export type WeatherTimeSetting = 'auto' | WeatherTimeOfDay;
+export type WeatherSkyCondition = 'clear' | 'cloudy' | 'rain' | 'storm' | 'wind' | 'humid_mist';
+export type WeatherPrecipitationKind = 'none' | 'rain' | 'drizzle' | 'snow' | 'hail';
+
 export interface ClipboardHistoryEntry {
   id: number;
   content: string;
@@ -404,7 +416,19 @@ export type AutoBehaviorKey =
   | 'clip_cheer'
   | 'clip_weather_shiver'
   | 'clip_weather_breeze'
-  | 'clip_weather_sunbathe';
+  | 'clip_weather_sunbathe'
+  | 'clip_skill_forge_cast'
+  | 'clip_bug_squish'
+  | 'clip_mail_deliver'
+  | 'clip_chart_paint'
+  | 'clip_edge_peek_spy'
+  | 'clip_duck_multiverse'
+  | 'clip_astro_element_sphere'
+  | 'clip_hero_captain_endgame'
+  | 'clip_hero_thor_endgame'
+  | 'clip_hero_spiderman_web'
+  | 'clip_hero_ironman_snap'
+  | 'clip_hero_santa_sleigh';
 
 export type AutoBehaviorConfig = Record<AutoBehaviorKey, boolean>;
 
@@ -474,6 +498,18 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'clip_weather_shiver', label: 'Co Ro Trời Lạnh & Tuyết', group: 'clip3d', defaultEnabled: true, clipId: 'weather_shiver' },
   { key: 'clip_weather_breeze', label: 'Nghiêng Mình Đón Gió', group: 'clip3d', defaultEnabled: true, clipId: 'weather_breeze' },
   { key: 'clip_weather_sunbathe', label: 'Tắm Nắng Khoan Khoái', group: 'clip3d', defaultEnabled: true, clipId: 'weather_sunbathe' },
+  { key: 'clip_duck_multiverse', label: 'Đa Vũ Trụ 5 Biến Thể MicroDuck 3D', group: 'clip3d', defaultEnabled: true, clipId: 'duck_multiverse' },
+  { key: 'clip_astro_element_sphere', label: 'Vịt Phi Hành Gia & Hình Cầu Nguyên Tố 3D', group: 'clip3d', defaultEnabled: true, clipId: 'astro_element_sphere' },
+  { key: 'clip_skill_forge_cast', label: 'Phù Thủy Triệu Hồi Skill 3D', group: 'clip3d', defaultEnabled: true, clipId: 'skill_forge_cast' },
+  { key: 'clip_bug_squish', label: 'Đập Bug Búa 3D', group: 'clip3d', defaultEnabled: true, clipId: 'bug_squish' },
+  { key: 'clip_mail_deliver', label: 'Đưa Thư / Báo Tin 3D', group: 'clip3d', defaultEnabled: true, clipId: 'mail_deliver' },
+  { key: 'clip_chart_paint', label: 'Họa Sĩ Vẽ Chart 3D', group: 'clip3d', defaultEnabled: true, clipId: 'chart_paint' },
+  { key: 'clip_edge_peek_spy', label: 'Thò Đầu Rình Mép Màn Hình', group: 'clip3d', defaultEnabled: true, clipId: 'edge_peek_spy' },
+  { key: 'clip_hero_captain_endgame', label: 'Captain America: Avenger Tập Hợp', group: 'clip3d', defaultEnabled: true, clipId: 'hero_captain_endgame' },
+  { key: 'clip_hero_thor_endgame', label: 'Thor: Stormbreaker Nổ Sét', group: 'clip3d', defaultEnabled: true, clipId: 'hero_thor_endgame' },
+  { key: 'clip_hero_spiderman_web', label: 'Spider-Man: Đu Tơ Ôi Lưng Tôi', group: 'clip3d', defaultEnabled: true, clipId: 'hero_spiderman_web' },
+  { key: 'clip_hero_ironman_snap', label: 'Iron Man: Bay & Búng Tay Endgame', group: 'clip3d', defaultEnabled: true, clipId: 'hero_ironman_snap' },
+  { key: 'clip_hero_santa_sleigh', label: 'Ông Già Noel: Cưỡi Xe Vịt Qua Màn Hình', group: 'clip3d', defaultEnabled: true, clipId: 'hero_santa_sleigh' },
 
   // Nhóm Cơ bản (11)
   { key: 'walk_roam', label: 'Đi dạo quanh màn hình', group: 'basic', defaultEnabled: true },
@@ -671,7 +707,20 @@ export interface PublicVaultKeyInfo {
   label: string;
   masked_key: string;
   encryption: string;
+  account_id?: string;
+  model?: string;
+  base_url?: string;
   created_at: number;
+}
+
+export interface RouterKeyTestResult {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latency_ms: number;
+  reply_preview: string;
+  error: string;
+  resolved_account_id: string;
 }
 
 export interface RouterStatusPayload {

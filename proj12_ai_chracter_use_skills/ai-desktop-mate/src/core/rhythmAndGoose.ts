@@ -13,7 +13,7 @@ import {
   playSuccessChimeSound,
   playWhooshSound,
 } from './soundFx';
-import { equipAccessory3D } from '../characters/accessories3d';
+import { equipAccessory3D, isCostumeAccessory } from '../characters/accessories3d';
 import { createCloneMicroDuckMesh } from '../characters/characterRig';
 import { isDesktopIconTaskActive } from '../physics/desktopIconInteract';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
@@ -1095,7 +1095,11 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
       appState.setExpression('happy', 3.5);
       appState.changeMood(4);
       spawnParticles(appState.posX, appState.posY - 100, 10, 0x34d399);
-      if (appState.isAutoBehaviorEnabled('accessory_hat') && Math.random() < 0.35) {
+      if (
+        appState.isAutoBehaviorEnabled('accessory_hat') &&
+        !isCostumeAccessory(appState.activeAccessory) &&
+        Math.random() < 0.35
+      ) {
         equipAccessory3D('random', false);
         temporaryHatTimer = 45.0;
       }
@@ -1120,7 +1124,11 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
       appState.setExpression('happy', 4.0);
       appState.changeMood(5);
       spawnShockwave(appState.posX, appState.posY - 10, 0xf472b6);
-      if (appState.isAutoBehaviorEnabled('accessory_hat') && Math.random() < 0.35) {
+      if (
+        appState.isAutoBehaviorEnabled('accessory_hat') &&
+        !isCostumeAccessory(appState.activeAccessory) &&
+        Math.random() < 0.35
+      ) {
         equipAccessory3D('random', false);
         temporaryHatTimer = 45.0;
       }
@@ -1139,9 +1147,13 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     appState.state !== 'SWIMMING'
   ) {
     if (temporaryHatTimer > 0) {
-      temporaryHatTimer -= delta;
-      if (temporaryHatTimer <= 0 && appState.activeAccessory !== 'none') {
-        equipAccessory3D('none', false);
+      if (isCostumeAccessory(appState.activeAccessory)) {
+        temporaryHatTimer = 0;
+      } else {
+        temporaryHatTimer -= delta;
+        if (temporaryHatTimer <= 0 && appState.activeAccessory !== 'none') {
+          equipAccessory3D('none', false);
+        }
       }
     } else if (appState.activeAccessory === 'none') {
       ambientRoamHatElapsed += delta;

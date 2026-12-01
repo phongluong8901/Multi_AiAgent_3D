@@ -1654,6 +1654,572 @@ export const CLIP_CATALOG: AnimClipDef[] = [
       };
     },
   },
+  {
+    id: 'skill_forge_cast',
+    label: 'Phù Thủy Triệu Hồi Skill 3D',
+    group: 'special',
+    defaultDuration: 3.4,
+    featured: true,
+    defaultFx: 'prop_magic_circle',
+    description: 'Lơ lửng trên vòng ma thuật 3D xoay ngược chiều, giơ hai cánh tụ năng lượng triệu hồi skill mới',
+    phaseNote: 'Vòng ma thuật 3D | Lơ lửng niệm chú & bùng sáng',
+    soundCues: [
+      { atSec: 0.15, sound: 'whoosh' },
+      { atSec: 1.55, sound: 'chime' },
+      { atSec: 2.65, sound: 'chirp' },
+    ],
+    ledColor: (t) => (Math.sin(t * 9) > 0 ? 0xa855f7 : 0x38bdf8),
+    pose: (t, p) => {
+      const e = bell(p);
+      const hover = 14 + Math.sin(t * 5.2) * 5;
+      const chant = Math.sin(t * 10);
+      const climax = p > 0.65 && p < 0.88 ? Math.sin(((p - 0.65) / 0.23) * Math.PI) : 0;
+      return {
+        rootY: hover * e,
+        torsoX: (-0.14 - climax * 0.14) * e,
+        torsoZ: Math.sin(t * 3.4) * 0.08 * e,
+        neckX: (-0.18 - climax * 0.12) * e,
+        headX: (-0.12 + chant * 0.04) * e,
+        headY: Math.sin(t * 2.8) * 0.16 * e,
+        wingLZ: (-1.15 - Math.abs(chant) * 0.25 - climax * 0.22) * e,
+        wingRZ: (1.15 + Math.abs(chant) * 0.25 + climax * 0.22) * e,
+        wingLX: (-0.28 + chant * 0.14) * e,
+        wingRX: (-0.28 - chant * 0.14) * e,
+        legLX: 0.28 * e,
+        legRX: 0.28 * e,
+        shinLX: -0.45 * e,
+        shinRX: -0.45 * e,
+        tailY: Math.sin(t * 14) * 0.24 * e,
+        earZ: (0.14 + climax * 0.14) * e,
+        beak: (0.12 + climax * 0.22) * e,
+      };
+    },
+  },
+  {
+    id: 'bug_squish',
+    label: 'Đập Bug Búa 3D',
+    group: 'work',
+    defaultDuration: 2.6,
+    featured: true,
+    defaultFx: 'prop_hammer',
+    description: 'Vung búa 3D giáng hai cú dứt khoát đập bẹp con bug trước mặt kèm sóng xung kích',
+    phaseNote: 'Búa 3D + Bug xanh | 2 nhịp đập dứt khoát',
+    soundCues: [
+      { atSec: 0.35, sound: 'whoosh' },
+      { atSec: 0.88, sound: 'land' },
+      { atSec: 1.5, sound: 'whoosh' },
+      { atSec: 1.82, sound: 'land' },
+      { atSec: 2.15, sound: 'chime' },
+    ],
+    ledColor: (t) => (Math.sin(t * 14) > 0 ? 0xf59e0b : 0x22c55e),
+    pose: (_t, p) => {
+      const e = bell(p);
+      let torsoX = 0;
+      let wingRZ = 0.25;
+      let wingRX = 0;
+      let hipsY = 0;
+      let scaleY = 1;
+      let scaleX = 1;
+
+      if (p < 0.24) {
+        const k = p / 0.24;
+        torsoX = -0.26 * k;
+        wingRZ = 0.3 + 1.05 * k;
+        wingRX = -0.75 * k;
+        hipsY = 4 * k;
+      } else if (p < 0.38) {
+        const k = (p - 0.24) / 0.14;
+        torsoX = -0.26 + 0.64 * k;
+        wingRZ = 1.35 - 0.9 * k;
+        wingRX = -0.75 + 1.55 * k;
+        hipsY = 4 - 11 * k;
+        scaleY = 1 - 0.12 * k;
+        scaleX = 1 + 0.1 * k;
+      } else if (p < 0.56) {
+        const k = (p - 0.38) / 0.18;
+        torsoX = 0.38 - 0.66 * k;
+        wingRZ = 0.45 + 0.95 * k;
+        wingRX = 0.8 - 1.6 * k;
+        hipsY = -7 + 12 * k;
+      } else if (p < 0.72) {
+        const k = (p - 0.56) / 0.16;
+        torsoX = -0.28 + 0.72 * k;
+        wingRZ = 1.4 - 0.95 * k;
+        wingRX = -0.8 + 1.68 * k;
+        hipsY = 5 - 13 * k;
+        scaleY = 1 - 0.15 * k;
+        scaleX = 1 + 0.12 * k;
+      } else {
+        const k = (p - 0.72) / 0.28;
+        torsoX = 0.44 * (1 - k);
+        wingRZ = 0.45 * (1 - k) + 0.35 * k;
+        wingRX = 0.88 * (1 - k);
+        hipsY = -8 * (1 - k) + Math.sin(k * Math.PI) * 5;
+      }
+
+      return {
+        hipsY: hipsY * e,
+        scaleX: 1 + (scaleX - 1) * e,
+        scaleY: 1 + (scaleY - 1) * e,
+        torsoX: torsoX * e,
+        torsoZ: -0.08 * e,
+        neckX: torsoX * 0.45 * e,
+        wingLZ: -0.45 * e,
+        wingRZ: wingRZ * e,
+        wingRX: wingRX * e,
+        tailX: -torsoX * 0.5 * e,
+      };
+    },
+  },
+  {
+    id: 'mail_deliver',
+    label: 'Đưa Thư / Báo Tin 3D',
+    group: 'emotion',
+    defaultDuration: 2.8,
+    featured: true,
+    defaultFx: 'prop_envelope',
+    description: 'Ôm phong thư phát sáng chạy lạch bạch mang tin mới tới rồi bật nhảy tung thư hào hứng',
+    phaseNote: 'Phong thư 3D | Chạy báo tin & tung thư',
+    soundCues: [
+      { atSec: 0.15, sound: 'chirp' },
+      { atSec: 1.25, sound: 'jump' },
+      { atSec: 1.45, sound: 'chime' },
+    ],
+    ledColor: () => 0x38bdf8,
+    pose: (t, p) => {
+      const e = bell(p);
+      const waddle = Math.sin(t * 14);
+      const tossPhase = p > 0.45 ? Math.sin(((p - 0.45) / 0.55) * Math.PI) : 0;
+      return {
+        hipsY: (Math.abs(waddle) * 4 + tossPhase * 14) * e,
+        torsoX: (0.14 - tossPhase * 0.3) * e,
+        torsoZ: waddle * 0.14 * (1 - tossPhase * 0.6) * e,
+        neckX: (-0.08 - tossPhase * 0.16) * e,
+        headZ: -waddle * 0.12 * e,
+        wingLZ: (-0.32 - tossPhase * 0.92) * e,
+        wingRZ: (0.32 + tossPhase * 0.92) * e,
+        wingLX: (0.48 - tossPhase * 0.72) * e,
+        wingRX: (0.48 - tossPhase * 0.72) * e,
+        legLX: waddle * 0.32 * (1 - tossPhase) * e,
+        legRX: -waddle * 0.32 * (1 - tossPhase) * e,
+        tailY: Math.sin(t * 18) * 0.36 * e,
+        beak: (0.1 + tossPhase * 0.2) * e,
+      };
+    },
+  },
+  {
+    id: 'chart_paint',
+    label: 'Họa Sĩ Vẽ Chart 3D',
+    group: 'work',
+    defaultDuration: 3.2,
+    featured: true,
+    defaultFx: 'prop_easel',
+    description: 'Nghiêng đầu nghệ sĩ vung cọ vẽ từng cột biểu đồ 3D mọc lên trên giá vẽ rồi lùi lại ngắm thành quả',
+    phaseNote: 'Giá vẽ & Biểu đồ 3D | Quét cọ vẽ chart & ngắm nghía',
+    soundCues: [
+      { atSec: 0.25, sound: 'beak_tap' },
+      { atSec: 1.1, sound: 'beak_tap' },
+      { atSec: 2.35, sound: 'chime' },
+    ],
+    ledColor: (t) => (Math.sin(t * 6) > 0 ? 0x34d399 : 0xfbbf24),
+    pose: (t, p) => {
+      const e = bell(p);
+      const painting = p < 0.78 ? 1 : Math.max(0, 1 - (p - 0.78) / 0.22);
+      const admire = 1 - painting;
+      const stroke = Math.sin(t * 8.5);
+      const strokeY = Math.cos(t * 5.2);
+      return {
+        hipsY: (Math.abs(stroke) * 2.5 * painting + admire * 3) * e,
+        torsoX: (0.1 * painting - 0.12 * admire) * e,
+        torsoZ: (-0.08 + stroke * 0.07 * painting) * e,
+        headY: (-0.24 + stroke * 0.12 * painting) * e,
+        headZ: (0.16 * painting - 0.12 * admire) * e,
+        neckX: (-0.06 + strokeY * 0.06 * painting) * e,
+        wingLZ: (-0.28 - admire * 0.38) * e,
+        wingRZ: (0.68 + stroke * 0.32 * painting + admire * 0.2) * e,
+        wingRX: (-0.45 + strokeY * 0.34 * painting) * e,
+        tailY: Math.sin(t * 9) * 0.22 * e,
+        earZ: 0.12 * e,
+      };
+    },
+  },
+  {
+    id: 'edge_peek_spy',
+    label: 'Thò Đầu Rình Mép Màn Hình',
+    group: 'lifelike',
+    defaultDuration: 3.4,
+    featured: true,
+    defaultFx: 'none',
+    description: 'Nghiêng người ló đầu qua mép màn hình, liếc trái phải quan sát lén lút rồi rụt về tinh nghịch',
+    phaseNote: 'Ló đầu rình trộm | Liếc trái phải & rụt nhanh',
+    soundCues: [
+      { atSec: 0.25, sound: 'curious' },
+      { atSec: 2.55, sound: 'mutter' },
+    ],
+    ledColor: () => 0x60a5fa,
+    pose: (t, p) => {
+      const slideIn = Math.min(1, p / 0.22);
+      const retreat = p > 0.8 ? Math.max(0, 1 - (p - 0.8) / 0.2) : 1;
+      const env = slideIn * retreat;
+      const scan = p > 0.22 && p < 0.8 ? Math.sin(((p - 0.22) / 0.58) * Math.PI * 2.2) : 0;
+      return {
+        rootX: 28 * env,
+        hipsY: -10 * env,
+        torsoZ: -0.34 * env,
+        torsoX: 0.12 * env,
+        neckX: -0.14 * env,
+        headY: scan * 0.48 * env,
+        headZ: 0.22 * env,
+        wingLZ: -0.16 * env,
+        wingRZ: (0.42 + Math.abs(scan) * 0.18) * env,
+        legLX: 0.28 * env,
+        legRX: 0.28 * env,
+        shinLX: -0.45 * env,
+        shinRX: -0.45 * env,
+        earZ: (0.18 + Math.sin(t * 12) * 0.06) * env,
+        tailY: -0.25 * env,
+      };
+    },
+  },
+  {
+    id: 'duck_multiverse',
+    label: 'Đa Vũ Trụ Vịt 3D',
+    group: 'special',
+    defaultDuration: 6.8,
+    featured: true,
+    defaultFx: 'prop_multiverse_ducks',
+    description: 'Mở 5 cổng không gian triệu hồi 5 bản thể MicroDuck Đa Vũ Trụ (Captain America, Thor, Cyber Neon, Vua Vàng, Phù Thủy)',
+    phaseNote: '5 cổng Đa Vũ Trụ 3D | 5 bản thể MicroDuck BDX xuất hiện đồng loạt',
+    soundCues: [
+      { atSec: 0.15, sound: 'whoosh' },
+      { atSec: 1.2, sound: 'chirp' },
+      { atSec: 2.8, sound: 'quack' },
+      { atSec: 4.6, sound: 'chime' },
+    ],
+    ledColor: (t) => {
+      const cols = [0x2563eb, 0x38bdf8, 0x06b6d4, 0xf59e0b, 0xa855f7];
+      return cols[Math.floor(t * 3.5) % cols.length];
+    },
+    pose: (t, p) => {
+      const e = bell(p);
+      const look = Math.sin(t * 2.6);
+      const bounce = Math.abs(Math.sin(t * 6.0));
+      return {
+        rootY: (8 + bounce * 6) * e,
+        torsoX: -0.08 * e,
+        torsoZ: look * 0.12 * e,
+        headY: look * 0.55 * e,
+        headZ: -look * 0.14 * e,
+        neckX: (-0.14 + Math.sin(t * 4.2) * 0.06) * e,
+        wingLZ: (-0.75 - bounce * 0.45) * e,
+        wingRZ: (0.75 + bounce * 0.45) * e,
+        wingLX: -0.22 * e,
+        wingRX: -0.22 * e,
+        tailY: Math.sin(t * 16) * 0.38 * e,
+        earZ: 0.2 * e,
+        beak: (0.14 + bounce * 0.18) * e,
+      };
+    },
+  },
+  {
+    id: 'astro_element_sphere',
+    label: 'Vịt Phi Hành Gia & Hình Cầu Nguyên Tố 3D',
+    group: 'special',
+    defaultDuration: 12.0,
+    featured: true,
+    defaultFx: 'prop_element_sphere',
+    description: 'Mặc đồ phi hành gia NASA với balo ion & đèn đội đầu, trôi không trọng lực lâu 12s trong hình cầu 24 nguyên tố hóa học nối liên kết cộng hóa trị & trường sao vũ trụ',
+    phaseNote: 'Hình cầu 24 Nguyên Tố & Liên Kết 3D | Bay không trọng lực 12s',
+    soundCues: [
+      { atSec: 0.2, sound: 'whoosh' },
+      { atSec: 3.2, sound: 'chime' },
+      { atSec: 6.8, sound: 'chirp' },
+      { atSec: 9.8, sound: 'chime' },
+    ],
+    ledColor: (t) => (Math.sin(t * 4.5) > 0 ? 0x38bdf8 : 0x34d399),
+    pose: (t, p) => {
+      // Khớp tuyệt đối đường bao plateau & quỹ đạo của astroGear trong prop_element_sphere
+      const e = Math.min(1, p / 0.12, (1 - p) / 0.12);
+      const driftX = Math.sin(t * 1.05) * 145 * e;
+      const driftY = (105 + Math.sin(t * 1.75) * 72) * e;
+      const paddle = Math.sin(t * 3.8);
+      const kick = Math.cos(t * 3.2);
+      return {
+        rootX: driftX,
+        rootY: driftY,
+        rootRotX: Math.sin(t * 1.2) * 0.16 * e,
+        rootRotZ: -Math.cos(t * 1.05) * 0.24 * e,
+        rootRotY: Math.sin(t * 0.85) * 0.45 * e,
+        torsoX: (0.12 + Math.sin(t * 2.0) * 0.08) * e,
+        neckX: (-0.12 + Math.cos(t * 2.2) * 0.06) * e,
+        headY: Math.sin(t * 1.9) * 0.28 * e,
+        wingLZ: (-0.52 - paddle * 0.36) * e,
+        wingRZ: (0.52 - paddle * 0.36) * e,
+        wingLX: paddle * 0.28 * e,
+        wingRX: -paddle * 0.28 * e,
+        legLX: (0.34 + kick * 0.28) * e,
+        legRX: (0.34 - kick * 0.28) * e,
+        shinLX: (-0.42 - Math.max(0, kick) * 0.24) * e,
+        shinRX: (-0.42 - Math.max(0, -kick) * 0.24) * e,
+        tailY: Math.sin(t * 5.2) * 0.22 * e,
+      };
+    },
+  },
+  {
+    id: 'hero_captain_endgame',
+    label: 'Captain America: Quăng Khiên & Bắt Búa Mjolnir',
+    group: 'special',
+    defaultDuration: 5.2,
+    featured: true,
+    defaultFx: 'prop_captain_endgame',
+    description: 'Quăng khiên Vibranium boomerang vòng cung rồi triệu hồi & bắt gọn búa Mjolnir của Thor nổ sét ("Avenger... tập hợp!")',
+    phaseNote: 'Endgame Signature | Sét xanh + Động tác bắt búa',
+    soundCues: [
+      { atSec: 0.35, sound: 'whoosh' },
+      { atSec: 2.1, sound: 'whoosh' },
+      { atSec: 2.8, sound: 'chime' },
+    ],
+    ledColor: (t) => (t >= 2.75 ? (Math.sin(t * 28) > 0 ? 0x38bdf8 : 0xe0f2fe) : 0x1d4ed8),
+    pose: (t, p) => {
+      if (p < 0.52) {
+        const u = p / 0.52;
+        const throwWind = u < 0.28 ? seg(u, 0, 0.28) : 1 - seg(u, 0.28, 0.72);
+        return {
+          torsoZ: 0.22 * throwWind,
+          rootRotY: -0.42 * Math.sin(u * Math.PI),
+          wingLZ: -0.85 * Math.sin(u * Math.PI),
+          wingLX: 0.55 * throwWind,
+          hipsY: -6 * Math.sin(u * Math.PI),
+          legLX: 0.18 * throwWind,
+          legRX: -0.18 * throwWind,
+        };
+      }
+      const u2 = (p - 0.52) / 0.48;
+      const catchImpact = u2 < 0.22 ? Math.sin((u2 / 0.22) * Math.PI) : 0;
+      const rally = Math.min(1, u2 / 0.25) * (1 - seg(u2, 0.85, 1.0));
+      return {
+        rootY: catchImpact * 16,
+        hipsY: -4 * catchImpact,
+        torsoX: -0.16 * rally,
+        neckX: -0.14 * rally,
+        headY: -0.18 * catchImpact,
+        wingRZ: -0.95 * rally,
+        wingRX: -0.45 * rally,
+        wingLZ: 0.42 * rally,
+        beak: (0.28 + Math.max(0, Math.sin(t * 9)) * 0.14) * rally,
+        beakUpper: -0.14 * rally,
+      };
+    },
+  },
+  {
+    id: 'hero_thor_endgame',
+    label: 'Thor Endgame: Rìu Stormbreaker Bổ Sét',
+    group: 'special',
+    defaultDuration: 5.2,
+    featured: true,
+    defaultFx: 'prop_thor_endgame',
+    description: 'Bật nhảy cao vung rìu Stormbreaker bổ thẳng xuống đất tạo vụ nổ sấm sét vang trời ("Aaa... Thanos!")',
+    phaseNote: 'Endgame Signature | Sóng nổ sấm sét toàn thân',
+    soundCues: [
+      { atSec: 0.4, sound: 'jump' },
+      { atSec: 2.05, sound: 'whoosh' },
+      { atSec: 2.82, sound: 'land' },
+      { atSec: 2.88, sound: 'alert' },
+    ],
+    ledColor: (t) => (t >= 2.75 ? (Math.sin(t * 34) > 0 ? 0xe0f2fe : 0x38bdf8) : 0x0284c7),
+    pose: (t, p) => {
+      if (p < 0.4) {
+        const u = p / 0.4;
+        const crouch = u < 0.22 ? seg(u, 0, 0.22) : 0;
+        const jump = u >= 0.2 ? Math.sin(clamp01((u - 0.2) / 0.8) * Math.PI * 0.65) : 0;
+        return {
+          hipsY: -16 * crouch,
+          rootY: 88 * jump,
+          torsoX: -0.24 * jump,
+          neckX: -0.22 * jump,
+          wingLZ: -0.92 * Math.max(crouch, jump),
+          wingRZ: 0.92 * Math.max(crouch, jump),
+          beak: 0.35 * jump,
+          beakUpper: -0.18 * jump,
+        };
+      }
+      if (p < 0.56) {
+        const u = (p - 0.4) / 0.16;
+        const drop = 1 - u * u;
+        return {
+          rootY: 75 * drop,
+          hipsY: -18 * (1 - drop),
+          torsoX: 0.48 * (1 - drop),
+          neckX: 0.22 * (1 - drop),
+          legLX: 0.44 * (1 - drop),
+          legRX: 0.44 * (1 - drop),
+          shinLX: -0.85 * (1 - drop),
+          shinRX: -0.85 * (1 - drop),
+          wingRZ: -0.35 * (1 - drop),
+          beak: 0.42,
+        };
+      }
+      const u3 = (p - 0.56) / 0.44;
+      const relax = 1 - seg(u3, 0.72, 1.0);
+      const quake = u3 < 0.3 ? Math.sin(t * 48) * (1 - u3 / 0.3) * 0.08 : 0;
+      return {
+        hipsY: -14 * relax,
+        torsoX: 0.32 * relax,
+        torsoZ: quake,
+        rootRotZ: quake * 0.6,
+        legLX: 0.35 * relax,
+        legRX: 0.35 * relax,
+        shinLX: -0.68 * relax,
+        shinRX: -0.68 * relax,
+        wingRZ: -0.4 * relax,
+        wingLZ: 0.35 * relax,
+      };
+    },
+  },
+  {
+    id: 'hero_spiderman_web',
+    label: 'Spider-Man: Đu Mạng Nhện & Ôi Lưng Tôi',
+    group: 'special',
+    defaultDuration: 5.2,
+    featured: true,
+    defaultFx: 'prop_spiderman_web',
+    description: 'Bắn tơ đu lượn qua lại như Spider-Man rồi tiếp đất trẹo lưng hài hước ("Ôi lưng tôi!")',
+    phaseNote: 'Web Swing -> Hài hước ôm lưng',
+    soundCues: [
+      { atSec: 0.35, sound: 'whoosh' },
+      { atSec: 1.55, sound: 'whoosh' },
+      { atSec: 2.9, sound: 'land' },
+      { atSec: 3.15, sound: 'squawk' },
+    ],
+    ledColor: (t) => (t >= 2.9 ? (Math.sin(t * 16) > 0 ? 0xef4444 : 0xf59e0b) : 0xdc2626),
+    pose: (t, p) => {
+      if (p < 0.56) {
+        const u = p / 0.56;
+        const fade = Math.min(1, u / 0.14, (0.56 - p) / 0.08);
+        const swingX = Math.sin(u * Math.PI * 2.2) * 68;
+        const swingY = Math.sin(u * Math.PI) * 62 * fade;
+        const bank = -Math.cos(u * Math.PI * 2.2) * 0.34 * fade;
+        return {
+          rootX: swingX,
+          rootY: swingY,
+          rootRotZ: bank,
+          torsoX: 0.18 * fade,
+          wingLZ: -0.95 * fade,
+          wingRZ: 0.95 * fade,
+          legLX: 0.42 * fade,
+          legRX: -0.25 * fade,
+          shinLX: -0.78 * fade,
+        };
+      }
+      const u2 = (p - 0.56) / 0.44;
+      const arch = Math.min(1, u2 / 0.18) * (1 - seg(u2, 0.78, 1.0));
+      const shiver = Math.sin(t * 28) * 0.06 * arch;
+      return {
+        hipsY: -11 * arch,
+        torsoX: -0.34 * arch,
+        torsoZ: shiver,
+        neckX: 0.25 * arch,
+        headX: 0.22 * arch,
+        headZ: 0.24 * Math.sin(t * 4) * arch,
+        wingLZ: 0.55 * arch,
+        wingRZ: -0.55 * arch,
+        wingLX: -0.45 * arch,
+        wingRX: -0.45 * arch,
+        legLX: 0.28 * arch,
+        legRX: 0.28 * arch,
+        shinLX: -0.52 * arch,
+        shinRX: -0.52 * arch,
+        beak: (0.24 + Math.abs(Math.sin(t * 10)) * 0.18) * arch,
+      };
+    },
+  },
+  {
+    id: 'hero_ironman_snap',
+    label: 'Iron Man Endgame: Bay Lượn & Búng Tay',
+    group: 'special',
+    defaultDuration: 5.6,
+    featured: true,
+    defaultFx: 'prop_ironman_snap',
+    description: 'Khởi động phản lực bay lượn trên không rồi quỳ đáp đất giơ Găng Tay Nano 6 Đá Vô Cực búng tay ("I... am Iron Man!")',
+    phaseNote: 'Endgame Snap | 6 Đá Vô Cực & Chớp Vàng',
+    soundCues: [
+      { atSec: 0.3, sound: 'whoosh' },
+      { atSec: 1.45, sound: 'whoosh' },
+      { atSec: 2.58, sound: 'land' },
+      { atSec: 4.05, sound: 'chime' },
+    ],
+    ledColor: (t) => (t >= 4.0 ? (Math.sin(t * 26) > 0 ? 0xfacc15 : 0xfef9c3) : 0x38bdf8),
+    pose: (t, p) => {
+      if (p < 0.46) {
+        const u = p / 0.46;
+        const fade = Math.min(1, u / 0.14, (0.46 - p) / 0.08);
+        const hoverX = Math.sin(u * Math.PI * 2) * 52;
+        const hoverY = Math.sin(u * Math.PI) * 74;
+        const bank = -Math.cos(u * Math.PI * 2) * 0.24 * fade;
+        return {
+          rootX: hoverX,
+          rootY: hoverY,
+          rootRotZ: bank,
+          torsoX: 0.16 * fade,
+          neckX: -0.14 * fade,
+          wingLZ: 0.38 * fade,
+          wingRZ: -0.38 * fade,
+          legLX: -0.12 * fade,
+          legRX: -0.12 * fade,
+        };
+      }
+      const u2 = (p - 0.46) / 0.54;
+      const kneel = Math.min(1, u2 / 0.18) * (1 - seg(u2, 0.84, 1.0));
+      const raiseArm = Math.min(1, Math.max(0, (u2 - 0.12) / 0.22)) * (1 - seg(u2, 0.84, 1.0));
+      const snapRecoil = p >= 0.72 && p < 0.84 ? Math.sin(((p - 0.72) / 0.12) * Math.PI) : 0;
+      return {
+        hipsY: -17 * kneel,
+        torsoX: (0.14 - 0.18 * snapRecoil) * kneel,
+        neckX: (-0.16 - 0.12 * snapRecoil) * kneel,
+        legLX: 0.68 * kneel,
+        shinLX: -1.18 * kneel,
+        legRX: 0.24 * kneel,
+        shinRX: -0.42 * kneel,
+        wingRZ: (-0.88 - 0.22 * snapRecoil) * raiseArm,
+        wingRX: -0.45 * raiseArm,
+        wingLZ: 0.26 * kneel,
+        beak: (0.18 + Math.max(0, Math.sin(t * 7)) * 0.12) * raiseArm,
+      };
+    },
+  },
+  {
+    id: 'hero_santa_sleigh',
+    label: 'Ông Già Noel: Cưỡi Xe Vịt Qua Màn Hình',
+    group: 'special',
+    defaultDuration: 5.8,
+    featured: true,
+    defaultFx: 'prop_santa_duck_sleigh',
+    description: 'Ông Già Noel cưỡi xe trượt tuyết do 2 vịt tuần lộc kéo bay qua bên kia màn hình cùng mưa tuyết & quà Giáng Sinh',
+    phaseNote: 'Santa Sleigh | Di chuyển ngang toàn màn hình',
+    soundCues: [
+      { atSec: 0.2, sound: 'chime' },
+      { atSec: 0.8, sound: 'whoosh' },
+      { atSec: 2.6, sound: 'chirp' },
+      { atSec: 4.6, sound: 'chime' },
+    ],
+    ledColor: (t) => (Math.floor(t * 4) % 2 === 0 ? 0xef4444 : 0x22c55e),
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.1, (1 - p) / 0.12);
+      const wave = Math.sin(t * 7.5);
+      return {
+        hipsY: 16 * e,
+        torsoX: (-0.08 + Math.sin(t * 4.5) * 0.06) * e,
+        headY: Math.sin(t * 3.2) * 0.18 * e,
+        wingRZ: (-0.75 + wave * 0.28) * e,
+        wingLZ: 0.35 * e,
+        legLX: 0.35 * e,
+        legRX: 0.35 * e,
+        shinLX: -0.65 * e,
+        shinRX: -0.65 * e,
+        beak: (0.2 + Math.max(0, Math.sin(t * 8)) * 0.18) * e,
+      };
+    },
+  },
 ];
 
 const CLIP_MAP = new Map(CLIP_CATALOG.map((c) => [c.id, c]));
@@ -1783,6 +2349,17 @@ export const EVENT_TRIGGER_CATALOG: Array<{ key: string; label: string }> = [
   { key: 'tarot_bad', label: 'Bốc quẻ Tarot Tiểu Hung / Đại Hung' },
   { key: 'cloud_login', label: 'Đăng nhập Google Cloud Hub' },
   { key: 'file_drop', label: 'Thả file vào Vịt' },
+  { key: 'skill_evolve_start', label: 'SkillEvolver: Bắt đầu triệu hồi & sinh Skill mới' },
+  { key: 'bug_squish_fix', label: 'Sửa lỗi / Vá Skill / Dọn Bug thành công' },
+  { key: 'chart_render', label: 'Vẽ biểu đồ & Phân tích dữ liệu Excel' },
+  { key: 'idle_edge_peek', label: 'Rình mép màn hình khi người dùng rảnh' },
+  { key: 'multiverse_rift', label: 'Đa Vũ Trụ Vịt: Triệu hồi nhiều phiên bản Vịt' },
+  { key: 'astro_chemistry', label: 'Phi Hành Gia & Hình Cầu Nguyên Tố Hóa Học' },
+  { key: 'hero_captain_endgame', label: 'Captain America: Avenger Tập Hợp (Endgame)' },
+  { key: 'hero_thor_endgame', label: 'Thor: Stormbreaker Nổ Sét (Endgame)' },
+  { key: 'hero_spiderman_web', label: 'Spider-Man: Đu Tơ & Ôi Lưng Tôi' },
+  { key: 'hero_ironman_snap', label: 'Iron Man: Bay Lượn & Búng Tay (Endgame)' },
+  { key: 'hero_santa_sleigh', label: 'Ông Già Noel: Cưỡi Xe Vịt Qua Màn Hình' },
   { key: 'weather:clear', label: 'Thời tiết: Trời Quang' },
   { key: 'weather:rain', label: 'Thời tiết: Mưa & Dông' },
   { key: 'weather:hot', label: 'Thời tiết: Nắng Nóng' },
@@ -1824,6 +2401,17 @@ export const FX_CATALOG: Array<{ id: AnimFxId; label: string }> = [
   { id: 'prop_camera_flash', label: 'Máy Ảnh & Chớp Flash 3D' },
   { id: 'prop_crown_aura', label: 'Hào Quang Vương Miện & Kim Cương 3D' },
   { id: 'prop_lightning_aura', label: 'Siêu Năng Lượng Sấm Sét 3D' },
+  { id: 'prop_magic_circle', label: 'Vòng Ma Thuật Triệu Hồi 3D' },
+  { id: 'prop_hammer', label: 'Búa Đập Bug 3D' },
+  { id: 'prop_envelope', label: 'Phong Thư Phát Sáng 3D' },
+  { id: 'prop_easel', label: 'Giá Vẽ & Biểu Đồ 3D' },
+  { id: 'prop_multiverse_ducks', label: 'Đa Vũ Trụ 5 Biến Thể Vịt 3D' },
+  { id: 'prop_element_sphere', label: 'Hình Cầu Nguyên Tố Hóa Học & Phi Hành Gia 3D' },
+  { id: 'prop_captain_endgame', label: 'Captain America: Khiên Vibranium & Búa Mjolnir 3D' },
+  { id: 'prop_thor_endgame', label: 'Thor: Rìu Stormbreaker & Vụ Nổ Sấm Sét 3D' },
+  { id: 'prop_spiderman_web', label: 'Spider-Man: Dây Tơ Nhện 3D' },
+  { id: 'prop_ironman_snap', label: 'Iron Man: Phản Lực & Găng Tay Nano 6 Đá Vô Cực 3D' },
+  { id: 'prop_santa_duck_sleigh', label: 'Xe Trượt Tuyết & Vịt Tuần Lộc Noel 3D' },
   { id: 'sparkle', label: 'Lấp lánh xanh' },
   { id: 'confetti', label: 'Pháo giấy nhiều màu' },
   { id: 'hearts', label: 'Bụi hồng trái tim' },
@@ -1871,7 +2459,7 @@ export const EXPRESSION_CATALOG: Array<{ id: FaceExpression | 'none'; label: str
 const STORAGE_KEY = 'mate_anim_bindings_v1';
 const MASTER_KEY = 'mate_anim_binder_enabled';
 const SCHEMA_KEY = 'mate_anim_bindings_schema';
-const SCHEMA_VERSION = '5';
+const SCHEMA_VERSION = '11';
 
 let bindings: AnimBinding[] = [];
 let masterEnabled = localStorage.getItem(MASTER_KEY) !== 'false';
@@ -1932,6 +2520,7 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('event', 'food_spawn', 'enter', 'stalking_crouch', 'none', 'none', 'clip', { cooldownSec: 1.5 }),
     mk('event', 'food_eat', 'enter', 'chomp', 'confetti', 'happy', 'none', { cooldownSec: 1.5 }),
     mk('event', 'schedule_alarm', 'enter', 'startled_hop', 'prop_exclamation', 'surprised', 'clip', { cooldownSec: 1.5 }),
+    mk('event', 'notif_incoming', 'enter', 'mail_deliver', 'prop_envelope', 'happy', 'clip', { cooldownSec: 2.0 }),
     mk('event', 'notif_incoming', 'enter', 'surprise', 'prop_exclamation', 'surprised', 'none', { cooldownSec: 2.0 }),
     mk('event', 'hw_high_alert', 'enter', 'shiver', 'alert', 'surprised', 'none', { cooldownSec: 3.0 }),
     mk('event', 'p2p_victory', 'enter', 'celebrate_backhop', 'prop_trophy', 'happy', 'clip', { cooldownSec: 2.0 }),
@@ -1939,6 +2528,17 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('event', 'tarot_good', 'enter', 'royal_parade', 'prop_crown_aura', 'happy', 'clip', { cooldownSec: 1.5 }),
     mk('event', 'tarot_bad', 'enter', 'facepalm', 'alert', 'sad', 'none', { cooldownSec: 1.5 }),
     mk('event', 'file_drop', 'enter', 'reading_study', 'prop_books', 'surprised', 'none'),
+    mk('event', 'skill_evolve_start', 'enter', 'skill_forge_cast', 'prop_magic_circle', 'happy', 'clip', { cooldownSec: 2.0 }),
+    mk('event', 'bug_squish_fix', 'enter', 'bug_squish', 'prop_hammer', 'happy', 'clip', { cooldownSec: 2.0 }),
+    mk('event', 'chart_render', 'enter', 'chart_paint', 'prop_easel', 'happy', 'clip', { cooldownSec: 2.0 }),
+    mk('event', 'idle_edge_peek', 'enter', 'edge_peek_spy', 'none', 'none', 'clip', { cooldownSec: 45.0 }),
+    mk('event', 'multiverse_rift', 'enter', 'duck_multiverse', 'prop_multiverse_ducks', 'happy', 'clip', { cooldownSec: 3.0 }),
+    mk('event', 'astro_chemistry', 'enter', 'astro_element_sphere', 'prop_element_sphere', 'happy', 'clip', { cooldownSec: 3.0 }),
+    mk('event', 'hero_captain_endgame', 'enter', 'hero_captain_endgame', 'prop_captain_endgame', 'happy', 'clip', { cooldownSec: 2.5 }),
+    mk('event', 'hero_thor_endgame', 'enter', 'hero_thor_endgame', 'prop_thor_endgame', 'surprised', 'clip', { cooldownSec: 2.5 }),
+    mk('event', 'hero_spiderman_web', 'enter', 'hero_spiderman_web', 'prop_spiderman_web', 'sad', 'clip', { cooldownSec: 2.5 }),
+    mk('event', 'hero_ironman_snap', 'enter', 'hero_ironman_snap', 'prop_ironman_snap', 'happy', 'clip', { cooldownSec: 2.5 }),
+    mk('event', 'hero_santa_sleigh', 'enter', 'hero_santa_sleigh', 'prop_santa_duck_sleigh', 'happy', 'clip', { cooldownSec: 3.0 }),
 
     // Thời tiết 3D
     mk('event', 'weather:clear', 'enter', 'weather_sunbathe', 'none', 'happy', 'none'),
@@ -1951,16 +2551,16 @@ export function createDefaultBindings(): AnimBinding[] {
     // Mở các Trang / Dialog ứng dụng
     mk('event', 'panel:studio-panel', 'enter', 'bow', 'sparkle', 'happy', 'none'),
     mk('event', 'panel:tarot-modal', 'enter', 'levitate', 'stars', 'none', 'none'),
-    mk('event', 'panel:tool-forge-modal', 'enter', 'pipe_ponder', 'prop_pipe', 'none', 'none'),
+    mk('event', 'panel:tool-forge-modal', 'enter', 'skill_forge_cast', 'prop_magic_circle', 'happy', 'clip'),
     mk('event', 'panel:mini-screen-panel', 'enter', 'paparazzi_pose', 'prop_camera_flash', 'happy', 'none'),
-    mk('event', 'panel:notification-panel', 'enter', 'peek', 'none', 'none', 'none'),
+    mk('event', 'panel:notification-panel', 'enter', 'mail_deliver', 'prop_envelope', 'happy', 'none'),
     mk('event', 'panel:p2p-arena-panel', 'enter', 'cyber_salute', 'prop_crown_aura', 'happy', 'none'),
     mk('event', 'panel:pc-control-modal', 'enter', 'hologram_code', 'prop_hologram', 'none', 'none'),
     mk('event', 'panel:long-memory-panel', 'enter', 'reading_study', 'prop_books', 'none', 'none'),
     mk('event', 'panel:ocr-translate-modal', 'enter', 'detective_scan', 'prop_magnifier', 'none', 'none'),
     mk('event', 'panel:right-action-panel', 'enter', 'stretch', 'none', 'happy', 'none'),
     mk('event', 'panel:left-telemetry-panel', 'enter', 'gym_pump', 'prop_dumbbell', 'none', 'none'),
-    mk('event', 'panel:file-dashboard-modal', 'enter', 'detective_scan', 'prop_magnifier', 'none', 'none'),
+    mk('event', 'panel:file-dashboard-modal', 'enter', 'chart_paint', 'prop_easel', 'happy', 'clip'),
     mk('event', 'panel:anim-manager-modal', 'enter', 'hologram_code', 'prop_hologram', 'none', 'none'),
     mk('event', 'panel:sticky-notes-widget', 'enter', 'coffee_sip', 'prop_coffee', 'happy', 'none'),
     mk('event', 'panel:english-coach-modal', 'enter', 'reading_study', 'prop_books', 'happy', 'none'),
@@ -1987,7 +2587,7 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('tool', 'english', 'success', 'cheer', 'confetti', 'happy', 'none'),
     mk('tool', 'git_status', 'start', 'typing', 'none', 'none', 'none'),
     mk('tool', 'port_manager', 'start', 'typing', 'none', 'none', 'none'),
-    mk('tool', 'process_manager', 'start', 'typing', 'none', 'none', 'none'),
+    mk('tool', 'process_manager', 'start', 'bug_squish', 'prop_hammer', 'none', 'clip'),
     mk('tool', 'clipboard', 'start', 'typing', 'none', 'none', 'none'),
     mk('tool', 'clipboard', 'success', 'nod', 'sparkle', 'happy', 'none'),
     mk('tool', 'clipboard_history', 'start', 'typing', 'none', 'none', 'none'),
@@ -1997,22 +2597,23 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('tool', 'control_window', 'start', 'focus_guard', 'none', 'none', 'none'),
     mk('tool', 'window_layout', 'start', 'stretch', 'none', 'happy', 'none'),
     mk('tool', 'macro', 'start', 'super_saiyan_charge', 'prop_lightning_aura', 'none', 'clip'),
-    mk('tool', 'workspace', 'start', 'reading_study', 'prop_books', 'none', 'none'),
+    mk('tool', 'workspace', 'start', 'chart_paint', 'prop_easel', 'none', 'clip'),
     mk('tool', 'workspace', 'success', 'proud_carry', 'prop_trophy', 'happy', 'none'),
-    mk('tool', 'forge_tool', 'start', 'hologram_code', 'prop_hologram', 'none', 'clip'),
+    mk('tool', 'forge_tool', 'start', 'skill_forge_cast', 'prop_magic_circle', 'none', 'clip'),
     mk('tool', 'forge_tool', 'success', 'super_saiyan_charge', 'prop_lightning_aura', 'happy', 'clip'),
     mk('tool', 'cloud_hub', 'start', 'hologram_code', 'prop_hologram', 'none', 'none'),
-    mk('tool', 'cloud_hub', 'success', 'royal_parade', 'prop_crown_aura', 'happy', 'clip'),
+    mk('tool', 'cloud_hub', 'success', 'mail_deliver', 'prop_envelope', 'happy', 'clip'),
     mk('tool', 'p2p_arena', 'start', 'cyber_salute', 'prop_crown_aura', 'none', 'clip'),
     mk('tool', 'long_memory', 'start', 'focus_guard', 'none', 'none', 'none'),
     mk('tool', 'file_cleanup', 'start', 'scan_look', 'scan', 'none', 'none'),
+    mk('tool', 'file_cleanup', 'success', 'bug_squish', 'prop_hammer', 'happy', 'clip'),
     mk('tool', 'desktop_icon', 'start', 'scan_look', 'none', 'none', 'none'),
     mk('tool', 'accessory', 'start', 'twirl', 'sparkle', 'happy', 'none'),
     mk('tool', 'swim', 'start', 'twirl', 'sparkle', 'happy', 'none'),
     mk('tool', 'goose_mode', 'start', 'front_flip', 'shockwave', 'happy', 'none'),
     mk('tool', 'beat_dance', 'start', 'groove', 'prop_music', 'happy', 'none'),
     mk('tool', 'random_fx', 'start', 'front_flip', 'shockwave', 'happy', 'none'),
-    mk('tool', 'edge_peek', 'start', 'peek', 'none', 'none', 'none'),
+    mk('tool', 'edge_peek', 'start', 'edge_peek_spy', 'none', 'none', 'clip'),
     mk('tool', 'edge_peek', 'success', 'focus_guard', 'none', 'none', 'none', { loop: true, cooldownSec: 3.0 }),
     mk('tool', '*', 'success', 'wing_flutter_joy', 'sparkle', 'happy', 'none', { cooldownSec: 1.8 }),
     mk('tool', '*', 'success', 'celebrate_backhop', 'confetti', 'happy', 'clip', { cooldownSec: 1.8 }),
@@ -2048,8 +2649,8 @@ function sanitizeBinding(raw: Partial<AnimBinding>): AnimBinding | null {
     raw.phase === 'start' || raw.phase === 'success' || raw.phase === 'error' || raw.phase === 'enter'
       ? raw.phase
       : tt === 'tool' || tt === 'skill'
-      ? 'start'
-      : 'enter';
+        ? 'start'
+        : 'enter';
   const rawKey = String(raw.triggerKey || '*');
   const normalizedKey = tt === 'tool' ? normalizeToolTriggerKey(rawKey) : rawKey;
   return {
@@ -2059,7 +2660,7 @@ function sanitizeBinding(raw: Partial<AnimBinding>): AnimBinding | null {
     triggerKey: normalizedKey || '*',
     phase,
     clipId,
-    durationSec: THREE.MathUtils.clamp(Number(raw.durationSec) || 1.5, 0.4, 12),
+    durationSec: THREE.MathUtils.clamp(Number(raw.durationSec) || 1.5, 0.4, 24),
     fx: (FX_CATALOG.some((f) => f.id === raw.fx) ? raw.fx : 'none') as AnimFxId,
     expression: (EXPRESSION_CATALOG.some((e) => e.id === raw.expression)
       ? raw.expression
@@ -2086,6 +2687,48 @@ function migrateLegacyBindings() {
     ) {
       b.fx = 'none';
       b.sound = 'none';
+      dirty = true;
+    }
+    // Nâng cấp tự động các quy tắc cũ sang 5 hoạt ảnh 3D mới (Schema v7)
+    if (b.triggerType === 'tool' && b.triggerKey === 'forge_tool' && b.phase === 'start' && b.clipId === 'hologram_code') {
+      b.clipId = 'skill_forge_cast';
+      b.fx = 'prop_magic_circle';
+      b.durationSec = 3.4;
+      b.sound = 'clip';
+      dirty = true;
+    }
+    if (b.triggerType === 'event' && b.triggerKey === 'panel:tool-forge-modal' && b.clipId === 'pipe_ponder') {
+      b.clipId = 'skill_forge_cast';
+      b.fx = 'prop_magic_circle';
+      b.durationSec = 3.4;
+      b.sound = 'clip';
+      dirty = true;
+    }
+    if (b.triggerType === 'event' && b.triggerKey === 'panel:file-dashboard-modal' && b.clipId === 'detective_scan') {
+      b.clipId = 'chart_paint';
+      b.fx = 'prop_easel';
+      b.durationSec = 3.2;
+      b.sound = 'clip';
+      dirty = true;
+    }
+    if (b.triggerType === 'event' && b.triggerKey === 'panel:notification-panel' && b.clipId === 'peek') {
+      b.clipId = 'mail_deliver';
+      b.fx = 'prop_envelope';
+      b.durationSec = 2.8;
+      dirty = true;
+    }
+    if (b.triggerType === 'tool' && b.triggerKey === 'edge_peek' && b.phase === 'start' && b.clipId === 'peek') {
+      b.clipId = 'edge_peek_spy';
+      b.durationSec = 3.4;
+      b.sound = 'clip';
+      dirty = true;
+    }
+    if (b.triggerType === 'event' && b.triggerKey === 'astro_chemistry' && b.clipId === 'astro_element_sphere' && b.durationSec < 12.0) {
+      b.durationSec = 12.0;
+      dirty = true;
+    }
+    if (b.triggerType === 'event' && b.triggerKey === 'multiverse_rift' && b.clipId === 'duck_multiverse' && b.durationSec < 6.8) {
+      b.durationSec = 6.8;
       dirty = true;
     }
   }
@@ -2263,7 +2906,7 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
   if (!clip) return false;
   const opts: PlayClipOptions =
     typeof durationOrOpts === 'number' ? { durationSec: durationOrOpts } : durationOrOpts || {};
-  const duration = THREE.MathUtils.clamp(opts.durationSec ?? clip.defaultDuration, 0.4, 12);
+  const duration = THREE.MathUtils.clamp(opts.durationSec ?? clip.defaultDuration, 0.4, 24);
   const loop = opts.loop === true;
   const boundState = opts.boundState ?? null;
   const useClipAudio = opts.useClipAudio === true;
@@ -2277,6 +2920,10 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
     existing.boundState = boundState;
     existing.useClipAudio = useClipAudio;
     existing.firedCues.clear();
+    showHeroShoutBanner(clip.id, Math.round(duration * 850));
+    if (clip.id === 'hero_santa_sleigh' && santaSleighRideCb) {
+      santaSleighRideCb();
+    }
     return true;
   }
   // Làm mờ mượt (crossfade 0.18s) các hoạt ảnh cũ thay vì cắt cụt đột ngột gây giật khung xương
@@ -2296,6 +2943,10 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
     useClipAudio,
     firedCues: new Set<number>(),
   });
+  showHeroShoutBanner(clip.id, Math.round(duration * 850));
+  if (clip.id === 'hero_santa_sleigh' && santaSleighRideCb) {
+    santaSleighRideCb();
+  }
   return true;
 }
 
@@ -2419,6 +3070,154 @@ function playSound(id: AnimSoundId) {
   }
 }
 
+interface HeroShoutConfig {
+  text: string;
+  bg: string;
+  border: string;
+  glow: string;
+  color: string;
+}
+
+const HERO_SHOUT_CONFIGS: Record<string, HeroShoutConfig> = {
+  hero_captain_endgame: {
+    text: 'AVENGER... TAP HOP!',
+    bg: 'linear-gradient(135deg, rgba(15, 23, 42, 0.96), rgba(30, 58, 138, 0.95))',
+    border: '2px solid rgba(96, 165, 250, 0.95)',
+    glow: '0 10px 28px rgba(37, 99, 235, 0.55)',
+    color: '#e0f2fe',
+  },
+  hero_thor_endgame: {
+    text: 'AAA... THANOS!',
+    bg: 'linear-gradient(135deg, rgba(12, 74, 110, 0.96), rgba(2, 132, 199, 0.95))',
+    border: '2px solid rgba(125, 211, 252, 0.98)',
+    glow: '0 10px 30px rgba(56, 189, 248, 0.65)',
+    color: '#f0f9ff',
+  },
+  hero_spiderman_web: {
+    text: 'OI LUNG TOI!',
+    bg: 'linear-gradient(135deg, rgba(127, 29, 29, 0.96), rgba(185, 28, 28, 0.94))',
+    border: '2px solid rgba(250, 204, 21, 0.92)',
+    glow: '0 10px 28px rgba(239, 68, 68, 0.55)',
+    color: '#fef08a',
+  },
+  hero_ironman_snap: {
+    text: 'I... AM IRON MAN!',
+    bg: 'linear-gradient(135deg, rgba(127, 29, 29, 0.96), rgba(161, 98, 7, 0.95))',
+    border: '2px solid rgba(253, 224, 71, 0.98)',
+    glow: '0 10px 32px rgba(250, 204, 21, 0.68)',
+    color: '#fef9c3',
+  },
+  hero_santa_sleigh: {
+    text: 'HO HO HO! GIÁNG SINH AN LÀNH!',
+    bg: 'linear-gradient(135deg, rgba(153, 27, 27, 0.96), rgba(21, 128, 61, 0.95))',
+    border: '2px solid rgba(253, 224, 71, 0.96)',
+    glow: '0 10px 30px rgba(239, 68, 68, 0.58)',
+    color: '#fef9c3',
+  },
+};
+
+const HERO_SHOUT_TEXT_VN: Record<string, string> = {
+  hero_captain_endgame: 'AVENGER... TẬP HỢP!',
+  hero_thor_endgame: 'AAA... THANOS!',
+  hero_spiderman_web: 'ÔI LƯNG TÔI!',
+  hero_ironman_snap: 'I... AM IRON MAN!',
+  hero_santa_sleigh: 'HO HO HO! GIÁNG SINH AN LÀNH!',
+};
+
+let santaSleighRideCb: (() => void) | null = null;
+export function registerSantaSleighRideTrigger(cb: () => void) {
+  santaSleighRideCb = cb;
+}
+
+let heroShoutTimer: number | null = null;
+let heroShoutFadeTimer: number | null = null;
+let heroShoutRafId: number | null = null;
+
+/** Hiện nhãn chữ nhỏ gọn (~1/3) kiểu mây/pill bay bám theo nhân vật cho các hoạt ảnh trang phục */
+export function showHeroShoutBanner(clipId: string, durationMs = 3600) {
+  const cfg = HERO_SHOUT_CONFIGS[clipId];
+  if (!cfg || typeof document === 'undefined') return;
+  if (heroShoutTimer !== null) window.clearTimeout(heroShoutTimer);
+  if (heroShoutFadeTimer !== null) window.clearTimeout(heroShoutFadeTimer);
+  if (heroShoutRafId !== null) {
+    cancelAnimationFrame(heroShoutRafId);
+    heroShoutRafId = null;
+  }
+  document.getElementById('hero-shout-banner')?.remove();
+
+  const root = document.getElementById('app-ui') || document.body;
+  const el = document.createElement('div');
+  el.id = 'hero-shout-banner';
+  el.textContent = HERO_SHOUT_TEXT_VN[clipId] || cfg.text;
+  el.style.cssText = [
+    'position: fixed',
+    'left: 0px',
+    'top: 0px',
+    'padding: 3.5px 10px',
+    'border-radius: 999px',
+    `background: ${cfg.bg}`,
+    `border: 1px solid ${cfg.border.replace(/^2px\s+solid\s+/i, '')}`,
+    'box-shadow: 0 4px 12px rgba(2, 6, 23, 0.45)',
+    `color: ${cfg.color}`,
+    'font-size: 10.5px',
+    'font-weight: 800',
+    'letter-spacing: 0.45px',
+    'backdrop-filter: blur(6px)',
+    'text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7)',
+    'white-space: nowrap',
+    'z-index: 9999',
+    'pointer-events: none',
+    'transform: translateX(-50%) scale(0.85)',
+    'opacity: 0',
+    'transition: opacity 0.22s ease',
+  ].join(';');
+
+  const updatePos = (nowMs: number, scale: number) => {
+    const vw = appState.W || window.innerWidth || 1280;
+    const vh = appState.H || window.innerHeight || 720;
+    const s = appState.modelScale || 1.0;
+    const x = appState.posX || vw * 0.5;
+    const y = appState.posY || vh * 0.6;
+    const bob = Math.sin(nowMs * 0.0048) * 3.5;
+    const clampedX = Math.max(75, Math.min(vw - 75, Math.round(x)));
+    const clampedY = Math.max(14, Math.min(vh - 44, Math.round(y - 188 * s + bob)));
+    el.style.left = `${clampedX}px`;
+    el.style.top = `${clampedY}px`;
+    el.style.transform = `translateX(-50%) scale(${scale})`;
+  };
+
+  root.appendChild(el);
+  updatePos(performance.now(), 0.88);
+
+  let closing = false;
+  requestAnimationFrame(() => {
+    el.style.opacity = '1';
+  });
+
+  const tick = (nowMs: number) => {
+    if (!el.isConnected) {
+      heroShoutRafId = null;
+      return;
+    }
+    updatePos(nowMs, closing ? 0.92 : 1.0);
+    heroShoutRafId = requestAnimationFrame(tick);
+  };
+  heroShoutRafId = requestAnimationFrame(tick);
+
+  heroShoutFadeTimer = window.setTimeout(() => {
+    closing = true;
+    el.style.opacity = '0';
+  }, Math.max(900, durationMs - 400));
+
+  heroShoutTimer = window.setTimeout(() => {
+    if (heroShoutRafId !== null) {
+      cancelAnimationFrame(heroShoutRafId);
+      heroShoutRafId = null;
+    }
+    el.remove();
+  }, durationMs);
+}
+
 /** Chạy trực tiếp một binding (dùng cho nút Preview trong Manager hoặc từ Trigger). */
 export function runBinding(b: AnimBinding, force = false): boolean {
   const clip = getClipById(b.clipId);
@@ -2494,10 +3293,10 @@ export function playRandomClipFromDeck(filterFn?: (c: AnimClipDef) => boolean): 
       picked.group === 'emotion'
         ? 'hearts'
         : picked.group === 'special'
-        ? 'confetti'
-        : picked.group === 'motion'
-        ? 'stars'
-        : 'sparkle';
+          ? 'confetti'
+          : picked.group === 'motion'
+            ? 'stars'
+            : 'sparkle';
     spawnFx(accentFx, picked.defaultDuration);
   }
   return picked;
@@ -2846,4 +3645,16 @@ export function initAnimationBinder() {
       fireAnimationTrigger('state', 'IDLE', 'enter');
     }
   }, 4500);
+
+  // Tự động kích hoạt "Thò đầu rình mép màn hình" khi người dùng rảnh lâu (>= 45s)
+  window.setInterval(() => {
+    if (!masterEnabled) return;
+    if (
+      (appState.cursorIdleMs ?? 0) >= 45_000 &&
+      (appState.state === 'IDLE' || appState.state === 'SITTING_WINDOW') &&
+      players.length === 0
+    ) {
+      fireAnimationTrigger('event', 'idle_edge_peek', 'enter');
+    }
+  }, 15_000);
 }

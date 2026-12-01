@@ -40,6 +40,16 @@ export default defineConfig(() => ({
               priority: 40,
             },
             {
+              name: "vendor-maplibre",
+              test: /node_modules[\\/](maplibre-gl|react-map-gl|@maplibre)/,
+              priority: 38,
+            },
+            {
+              name: "vendor-deckgl",
+              test: /node_modules[\\/](@deck\.gl|@luma\.gl|@loaders\.gl|@math\.gl)/,
+              priority: 36,
+            },
+            {
               name: "vendor-three-addons",
               test: /node_modules[\\/]three[\\/]examples[\\/]/,
               priority: 35,

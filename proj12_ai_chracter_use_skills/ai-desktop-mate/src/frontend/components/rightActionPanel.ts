@@ -127,6 +127,18 @@ export const rightActionControlsInnerHtml = `
         <span>Kho Hoạt Ảnh &amp; Hiệu Ứng 3D Mới</span>
       </div>
       <div class="action-grid" style="margin-bottom: 7px;">
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="hero_captain_endgame" style="background: rgba(29, 78, 216, 0.24); border-color: rgba(59, 130, 246, 0.55); color: #bfdbfe; font-weight: 600;">Captain: Avenger Tập Hợp</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="hero_thor_endgame" style="background: rgba(14, 165, 233, 0.24); border-color: rgba(56, 189, 248, 0.55); color: #e0f2fe; font-weight: 600;">Thor: Stormbreaker Sấm Sét</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="hero_spiderman_web" style="background: rgba(220, 38, 38, 0.22); border-color: rgba(248, 113, 113, 0.52); color: #fecaca; font-weight: 600;">Spider-Man: Đu Tơ Ôi Lưng Tôi</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="hero_ironman_snap" style="background: rgba(234, 179, 8, 0.22); border-color: rgba(250, 204, 21, 0.55); color: #fef08a; font-weight: 600;">Iron Man: Bay &amp; Búng Tay</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="hero_santa_sleigh" style="grid-column: span 2; background: linear-gradient(135deg, rgba(220, 38, 38, 0.24), rgba(22, 163, 74, 0.24)); border-color: rgba(250, 204, 21, 0.55); color: #fef08a; font-weight: 600;">Ông Già Noel: Cưỡi Xe Vịt Qua Màn Hình</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="duck_multiverse" style="background: rgba(139, 92, 246, 0.24); border-color: rgba(167, 139, 250, 0.52); color: #ede9fe; font-weight: 600;">Đa Vũ Trụ Vịt 3D</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="astro_element_sphere" style="background: rgba(14, 165, 233, 0.24); border-color: rgba(56, 189, 248, 0.52); color: #e0f2fe; font-weight: 600;">Phi Hành Gia Nguyên Tố</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="skill_forge_cast" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.48); color: #e9d5ff;">Phù Thủy Triệu Hồi 3D</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="bug_squish" style="background: rgba(34, 197, 94, 0.18); border-color: rgba(74, 222, 128, 0.45); color: #bbf7d0;">Đập Bug Búa 3D</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="mail_deliver" style="background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đưa Thư Báo Tin 3D</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="chart_paint" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Họa Sĩ Vẽ Chart 3D</button>
+        <button class="action-btn quick-clip-btn" type="button" data-play-clip="edge_peek_spy" style="grid-column: span 2; background: rgba(96, 165, 250, 0.18); border-color: rgba(96, 165, 250, 0.45); color: #dbeafe;">Thò Đầu Rình Mép Màn Hình</button>
         <button class="action-btn quick-clip-btn" type="button" data-play-clip="ai_thinking_orbit">Suy Luận Hologram</button>
         <button class="action-btn quick-clip-btn" type="button" data-play-clip="chat_explain">Giảng Giải Vẫy Cánh</button>
         <button class="action-btn quick-clip-btn" type="button" data-play-clip="wing_flutter_joy">Vỗ Cánh Phấn Khích</button>

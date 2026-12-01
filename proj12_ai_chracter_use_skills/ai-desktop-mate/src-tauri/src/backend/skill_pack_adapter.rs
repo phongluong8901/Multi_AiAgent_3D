@@ -177,6 +177,13 @@ fn find_skills_root() -> Option<PathBuf> {
 
 fn find_python_exe(skills_root: Option<&Path>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    // Ưu tiên Python Embeddable đóng gói kèm bộ cài đặt .exe (chạy trên máy trắng không cần cài Python)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("python_embed").join("python.exe"));
+            candidates.push(dir.join("resources").join("python_embed").join("python.exe"));
+        }
+    }
     if let Some(sr) = skills_root {
         if let Some(proj_root) = sr.parent() {
             candidates.push(proj_root.join(".venv").join("Scripts").join("python.exe"));

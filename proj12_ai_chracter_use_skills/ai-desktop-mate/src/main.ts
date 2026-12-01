@@ -25,6 +25,7 @@ import {
   animateGlbCharacter,
 } from './characters/vrmManager';
 import { registerPhysicsSpeakCallback, stepPhysicsAndRoam } from './physics/physics';
+import { getMapDuckPose3D } from './frontend/features/mapWorld/mapDuckBridge';
 import { registerWindowSpeakCallback } from './physics/windowInteract';
 import { isWindowSwingActive, registerWindowSwingSpeakCallback } from './physics/windowSwing';
 import { isDesktopIconTaskActive } from './physics/desktopIconInteract';
@@ -300,22 +301,50 @@ function animate() {
   updateP2pArena(delta, elapsed);
   trackCharacterStateTransition();
 
-  let targetFacing = 0;
-  if (appState.state === 'PUSHING' || appState.state === 'PULLING') {
-    targetFacing = appState.walkDir * 1.15;
-  } else if (appState.state === 'WALKING') {
-    targetFacing = appState.walkDir * 0.65;
-  } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
-    targetFacing = THREE.MathUtils.clamp((appState.globalCursorX - appState.posX) / 900, -0.25, 0.25);
+  const mapPose = getMapDuckPose3D();
+  if (mapPose.active) {
+    appState.avatarGroup.visible = mapPose.visibleInViewport;
+    let dYaw = mapPose.yawRad - appState.facingAngle;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    appState.facingAngle += dYaw * Math.min(1, delta * 12);
+    while (appState.facingAngle > Math.PI) appState.facingAngle -= Math.PI * 2;
+    while (appState.facingAngle < -Math.PI) appState.facingAngle += Math.PI * 2;
+    appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
+      appState.avatarGroup.rotation.x,
+      mapPose.pitchRad,
+      Math.min(1, delta * 10)
+    );
+  } else {
+    appState.avatarGroup.visible = true;
+    appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
+      appState.avatarGroup.rotation.x,
+      0,
+      Math.min(1, delta * 10)
+    );
+    let targetFacing = 0;
+    if (appState.state === 'PUSHING' || appState.state === 'PULLING') {
+      targetFacing = appState.walkDir * 1.15;
+    } else if (appState.state === 'WALKING') {
+      targetFacing = appState.walkDir * 0.65;
+    } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
+      targetFacing = THREE.MathUtils.clamp((appState.globalCursorX - appState.posX) / 900, -0.25, 0.25);
+    }
+
+    appState.facingAngle = THREE.MathUtils.lerp(
+      appState.facingAngle,
+      targetFacing,
+      Math.min(1, delta * 9)
+    );
   }
 
-  appState.facingAngle = THREE.MathUtils.lerp(
-    appState.facingAngle,
-    targetFacing,
-    Math.min(1, delta * 9)
-  );
-
-  appState.avatarGroup.position.set(appState.posX, -appState.posY, appState.posZ || 0);
+  const activeTempC =
+    appState.weatherSourceMode === 'custom' ? appState.weatherCustomTempC : appState.weatherTempC;
+  const coldShiverX =
+    activeTempC < 10 && appState.state === 'IDLE'
+      ? Math.sin(performance.now() * 0.048) * 1.15
+      : 0;
+  appState.avatarGroup.position.set(appState.posX + coldShiverX, -appState.posY, appState.posZ || 0);
   appState.avatarGroup.rotation.y = appState.facingAngle;
 
   // Lò xo đàn hồi (Spring Squash & Stretch) cho các cú bật nhảy, chọc vui & tiếp đất
@@ -342,7 +371,13 @@ function animate() {
   );
   updateGroundAura(elapsed, delta);
 
-  if (appState.state === 'DRAGGING') {
+  if (mapPose.active) {
+    appState.avatarGroup.rotation.z = THREE.MathUtils.lerp(
+      appState.avatarGroup.rotation.z,
+      mapPose.rollRad,
+      Math.min(1, delta * 10)
+    );
+  } else if (appState.state === 'DRAGGING') {
     appState.avatarGroup.rotation.z = THREE.MathUtils.lerp(
       appState.avatarGroup.rotation.z,
       appState.dragSway + Math.sin(elapsed * 12) * 0.08,

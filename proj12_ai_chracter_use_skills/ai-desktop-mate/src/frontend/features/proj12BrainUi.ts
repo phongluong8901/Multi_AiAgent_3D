@@ -4,17 +4,114 @@ import {
   PackCatalogSummary,
   PackExecResult,
   PackRouteResult,
+  RouterKeyTestResult,
   RouterStatusPayload,
   SleepConsolidationResult,
 } from '../../core/types';
 
 let cachedPackCatalog: PackCatalogSummary | null = null;
 
+interface ProviderPresetMeta {
+  defaultModel: string;
+  models: string[];
+  placeholder: string;
+  needsAccountId?: boolean;
+  needsBaseUrl?: boolean;
+}
+
+const PROVIDER_PRESETS: Record<string, ProviderPresetMeta> = {
+  gemini: {
+    defaultModel: 'gemini-3.5-flash',
+    models: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+    placeholder: 'AIzaSy... (1 hoặc nhiều key, ngăn cách dấu phẩy)',
+  },
+  groq: {
+    defaultModel: 'llama-3.3-70b-versatile',
+    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'],
+    placeholder: 'gsk_... (Groq API Key)',
+  },
+  cloudflare: {
+    defaultModel: '@cf/meta/llama-3.3-70b-instruct-fp8-fast',
+    models: ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/google/gemma-3-12b-it'],
+    placeholder: 'Cloudflare Workers AI Token...',
+    needsAccountId: true,
+  },
+  openai: {
+    defaultModel: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
+    placeholder: 'sk-... (OpenAI API Key)',
+  },
+  openrouter: {
+    defaultModel: 'google/gemini-2.5-flash',
+    models: ['google/gemini-2.5-flash', 'anthropic/claude-3.5-sonnet', 'deepseek/deepseek-chat'],
+    placeholder: 'sk-or-v1-... (OpenRouter API Key)',
+  },
+  deepseek: {
+    defaultModel: 'deepseek-chat',
+    models: ['deepseek-chat', 'deepseek-reasoner'],
+    placeholder: 'sk-... (DeepSeek API Key)',
+  },
+  custom: {
+    defaultModel: 'gpt-4o-mini',
+    models: ['gpt-4o-mini', 'qwen2.5-72b-instruct'],
+    placeholder: 'API Key cho endpoint OpenAI-compatible...',
+    needsBaseUrl: true,
+  },
+};
+
+function renderTestResultBanner(el: HTMLElement | null, res: RouterKeyTestResult) {
+  if (!el) return;
+  el.style.display = 'block';
+  if (res.ok) {
+    el.style.borderColor = 'rgba(52, 211, 153, 0.55)';
+    el.style.background = 'rgba(6, 78, 59, 0.35)';
+    el.style.color = '#6ee7b7';
+    el.textContent = `[PASS] ${res.provider.toUpperCase()} (${res.model}) thông kết nối trong ${res.latency_ms}ms | Reply: "${res.reply_preview}"`;
+  } else {
+    el.style.borderColor = 'rgba(248, 113, 113, 0.55)';
+    el.style.background = 'rgba(127, 29, 29, 0.35)';
+    el.style.color = '#fca5a5';
+    el.textContent = `[FAIL] ${res.provider.toUpperCase()} (${res.model}) (${res.latency_ms}ms): ${res.error}`;
+  }
+}
+
+export function sync9RouterFormForProvider(provRaw?: string) {
+  const provSel = document.getElementById('select-9router-provider') as HTMLSelectElement | null;
+  const prov = (provRaw || provSel?.value || 'gemini').toLowerCase();
+  const preset = PROVIDER_PRESETS[prov] || PROVIDER_PRESETS.gemini;
+
+  const keyInput = document.getElementById('input-9router-keys') as HTMLInputElement | null;
+  const modelInput = document.getElementById('input-9router-model') as HTMLInputElement | null;
+  const chipsEl = document.getElementById('studio-9router-model-chips');
+  const accRow = document.getElementById('row-9router-account-id');
+  const urlRow = document.getElementById('row-9router-base-url');
+
+  if (keyInput) keyInput.placeholder = preset.placeholder;
+  if (modelInput) modelInput.value = preset.defaultModel;
+  if (accRow) accRow.style.display = preset.needsAccountId ? 'flex' : 'none';
+  if (urlRow) urlRow.style.display = preset.needsBaseUrl ? 'flex' : 'none';
+
+  if (chipsEl) {
+    chipsEl.innerHTML = '';
+    for (const mdl of preset.models) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chat-chip';
+      chip.textContent = mdl;
+      chip.addEventListener('click', () => {
+        if (modelInput) modelInput.value = mdl;
+      });
+      chipsEl.appendChild(chip);
+    }
+  }
+}
+
 export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | null> {
   const badge = document.getElementById('studio-9router-badge');
   const box = document.getElementById('studio-9router-endpoints');
   const chips = document.getElementById('studio-9router-vault-keys');
   const stratSelect = document.getElementById('select-9router-strategy') as HTMLSelectElement | null;
+  const testBanner = document.getElementById('studio-9router-test-result');
 
   try {
     const status = await invoke<RouterStatusPayload>('router_get_status');
@@ -28,7 +125,7 @@ export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | nu
     if (box) {
       if (status.endpoints.length === 0) {
         box.textContent =
-          '[9ROUTER] Chưa có API Key nào trong .env hoặc DPAPI Vault. Hãy nhập Gemini / Groq / Cloudflare Key ở ô trên.';
+          '[9ROUTER] Chưa có API Key nào trong .env hoặc DPAPI Vault. Hãy chọn Provider và thêm API Key ở trên.';
       } else {
         box.textContent = status.endpoints
           .map((ep) => {
@@ -48,16 +145,76 @@ export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | nu
     if (chips) {
       chips.innerHTML = '';
       for (const vk of status.vault_keys) {
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'chat-chip';
-        btn.title = `Bấm để xóa key ${vk.label} khỏi Windows DPAPI Vault`;
-        btn.textContent = `[DPAPI] ${vk.provider.toUpperCase()}: ${vk.masked_key} (Xóa)`;
-        btn.addEventListener('click', async () => {
-          await invoke('router_delete_api_key', { keyId: vk.id }).catch(() => {});
+        const row = document.createElement('div');
+        row.style.cssText =
+          'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 7px;border-radius:7px;background:rgba(15,23,42,0.72);border:1px solid rgba(148,163,184,0.22);font-size:10.5px;';
+
+        const info = document.createElement('span');
+        info.style.cssText = 'color:#e2e8f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        const mdlTag = vk.model ? ` | ${vk.model}` : '';
+        info.textContent = `[${vk.provider.toUpperCase()}] ${vk.label} (${vk.masked_key}${mdlTag})`;
+        info.title = vk.base_url ? `URL: ${vk.base_url}` : vk.account_id ? `Account: ${vk.account_id}` : vk.label;
+
+        const actions = document.createElement('div');
+        actions.style.cssText = 'display:flex;gap:4px;align-items:center;flex-shrink:0;';
+
+        const statusTag = document.createElement('span');
+        statusTag.style.cssText = 'font-size:9.5px;color:#94a3b8;';
+
+        const testBtn = document.createElement('button');
+        testBtn.type = 'button';
+        testBtn.className = 'action-btn';
+        testBtn.style.cssText = 'padding:2px 7px;font-size:10px;border-color:rgba(52,211,153,0.42);color:#6ee7b7;';
+        testBtn.textContent = 'Test';
+        testBtn.addEventListener('click', async () => {
+          testBtn.disabled = true;
+          testBtn.textContent = '...';
+          statusTag.textContent = 'Đang ping...';
+          statusTag.style.color = '#93c5fd';
+          try {
+            const res = await invoke<RouterKeyTestResult>('router_test_api_key', {
+              keyId: vk.id,
+              provider: null,
+              apiKey: null,
+              model: null,
+              accountId: null,
+              baseUrl: null,
+            });
+            renderTestResultBanner(testBanner, res);
+            if (res.ok) {
+              statusTag.textContent = `OK ${res.latency_ms}ms`;
+              statusTag.style.color = '#6ee7b7';
+            } else {
+              statusTag.textContent = 'ERR';
+              statusTag.style.color = '#fca5a5';
+            }
+          } catch (e) {
+            statusTag.textContent = 'ERR';
+            statusTag.style.color = '#fca5a5';
+            if (testBanner) {
+              testBanner.style.display = 'block';
+              testBanner.style.color = '#fca5a5';
+              testBanner.textContent = `[FAIL] ${String(e)}`;
+            }
+          } finally {
+            testBtn.disabled = false;
+            testBtn.textContent = 'Test';
+          }
+        });
+
+        const delBtn = document.createElement('button');
+        delBtn.type = 'button';
+        delBtn.className = 'action-btn';
+        delBtn.style.cssText = 'padding:2px 7px;font-size:10px;border-color:rgba(248,113,113,0.4);color:#fca5a5;';
+        delBtn.textContent = 'Xóa';
+        delBtn.addEventListener('click', async () => {
+          await invoke('router_delete_api_key', { keyId: vk.id }).catch(() => { });
           await refresh9RouterStudioUi();
         });
-        chips.appendChild(btn);
+
+        actions.append(statusTag, testBtn, delBtn);
+        row.append(info, actions);
+        chips.appendChild(row);
       }
     }
     window.dispatchEvent(
@@ -202,19 +359,113 @@ function renderPackEntriesList(
 }
 
 export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
+  sync9RouterFormForProvider();
+
+  document.getElementById('select-9router-provider')?.addEventListener('change', (ev) => {
+    sync9RouterFormForProvider((ev.target as HTMLSelectElement).value);
+  });
+
+  document.getElementById('btn-toggle-9router-key')?.addEventListener('click', (ev) => {
+    const inp = document.getElementById('input-9router-keys') as HTMLInputElement | null;
+    const btn = ev.currentTarget as HTMLButtonElement;
+    if (!inp) return;
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Ẩn' : 'Hiện';
+  });
+
+  document.getElementById('btn-9router-test-draft')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const prov =
+      (document.getElementById('select-9router-provider') as HTMLSelectElement | null)?.value ||
+      'gemini';
+    const raw =
+      (document.getElementById('input-9router-keys') as HTMLInputElement | null)?.value.trim() ||
+      '';
+    const firstKey = raw.split(/[,;\n\r]+/).map((s) => s.trim()).find(Boolean) || '';
+    const model =
+      (document.getElementById('input-9router-model') as HTMLInputElement | null)?.value.trim() ||
+      null;
+    const accInput = document.getElementById('input-9router-account-id') as HTMLInputElement | null;
+    const accountId = accInput?.value.trim() || null;
+    const baseUrl =
+      (document.getElementById('input-9router-base-url') as HTMLInputElement | null)?.value.trim() ||
+      null;
+    const testBanner = document.getElementById('studio-9router-test-result');
+
+    if (!firstKey) {
+      if (testBanner) {
+        testBanner.style.display = 'block';
+        testBanner.style.borderColor = 'rgba(251, 191, 36, 0.5)';
+        testBanner.style.color = '#fde68a';
+        testBanner.textContent = '[WARN] Vui lòng dán API Key cần kiểm tra vào ô trên trước khi bấm Test Thông.';
+      }
+      return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = 'Đang Test Thông...';
+    if (testBanner) {
+      testBanner.style.display = 'block';
+      testBanner.style.borderColor = 'rgba(56, 189, 248, 0.45)';
+      testBanner.style.color = '#93c5fd';
+      testBanner.textContent = `[PING] Đang gọi thử ${prov.toUpperCase()} (${model || 'mặc định'})...`;
+    }
+    try {
+      const res = await invoke<RouterKeyTestResult>('router_test_api_key', {
+        keyId: null,
+        provider: prov,
+        apiKey: firstKey,
+        model,
+        accountId,
+        baseUrl,
+      });
+      if (accInput && res.resolved_account_id && !accInput.value.trim()) {
+        accInput.value = res.resolved_account_id;
+      }
+      renderTestResultBanner(testBanner, res);
+      if (res.ok) {
+        onSpeak?.(`[TEST API PASS] ${res.provider.toUpperCase()} thông kết nối (${res.latency_ms}ms)!`);
+      }
+    } catch (err) {
+      if (testBanner) {
+        testBanner.style.display = 'block';
+        testBanner.style.color = '#fca5a5';
+        testBanner.textContent = `[FAIL] ${String(err)}`;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Test Thông Key';
+    }
+  });
+
   document.getElementById('btn-9router-add-key')?.addEventListener('click', async () => {
     const prov =
       (document.getElementById('select-9router-provider') as HTMLSelectElement | null)?.value ||
       'gemini';
     const input = document.getElementById('input-9router-keys') as HTMLInputElement | null;
     const raw = input?.value.trim() || '';
+    const model =
+      (document.getElementById('input-9router-model') as HTMLInputElement | null)?.value.trim() ||
+      null;
+    const label =
+      (document.getElementById('input-9router-label') as HTMLInputElement | null)?.value.trim() ||
+      null;
+    const accountId =
+      (document.getElementById('input-9router-account-id') as HTMLInputElement | null)?.value.trim() ||
+      null;
+    const baseUrl =
+      (document.getElementById('input-9router-base-url') as HTMLInputElement | null)?.value.trim() ||
+      null;
     if (!raw) return;
     try {
       await invoke('router_add_api_keys', {
         provider: prov,
         rawKeys: raw,
-        label: null,
-        accountId: null,
+        label,
+        accountId,
+        model,
+        baseUrl,
       });
       if (input) input.value = '';
       await refresh9RouterStudioUi();
@@ -227,12 +478,12 @@ export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
 
   document.getElementById('select-9router-strategy')?.addEventListener('change', async (ev) => {
     const val = (ev.target as HTMLSelectElement).value;
-    await invoke('router_set_strategy', { strategy: val }).catch(() => {});
+    await invoke('router_set_strategy', { strategy: val }).catch(() => { });
     await refresh9RouterStudioUi();
   });
 
   document.getElementById('btn-9router-reload')?.addEventListener('click', async () => {
-    await invoke('router_reload_pool').catch(() => {});
+    await invoke('router_reload_pool').catch(() => { });
     await refresh9RouterStudioUi();
   });
 

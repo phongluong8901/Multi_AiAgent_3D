@@ -29,7 +29,8 @@
     "active": true,
     "targets": "all",
     "resources": {
-      "../../skills": "skills"
+      "../../skills": "skills",
+      "resources/python_embed": "python_embed"
     },
     "icon": [
       "icons/32x32.png",

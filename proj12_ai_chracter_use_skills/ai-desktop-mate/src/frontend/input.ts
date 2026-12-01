@@ -94,6 +94,8 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (target instanceof Element && target.closest('#smart-dropzone-modal')) return true;
   if (target instanceof Element && target.closest('#anim-manager-modal')) return true;
   if (target instanceof Element && target.closest('#p2p-ultraview-modal')) return true;
+  if (target instanceof Element && target.closest('.map-floating-window')) return true;
+  if (target instanceof Element && target.closest('#map-world-launcher')) return true;
   return false;
 }
 

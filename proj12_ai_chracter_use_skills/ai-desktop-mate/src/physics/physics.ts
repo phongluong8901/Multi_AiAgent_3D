@@ -5,10 +5,16 @@ import {
   getClipById,
   isAnimationOverlayActive,
   previewClip,
+  registerSantaSleighRideTrigger,
 } from '../core/animationBinder';
 import { AUTO_BEHAVIOR_CATALOG, AutoBehaviorKey, FrameZone } from '../core/types';
 import { createMicroDuckCharacter } from '../characters/characterRig';
-import { equipAccessory3D } from '../characters/accessories3d';
+import {
+  equipAccessory3D,
+  getCostumeSignatureByAccessory,
+  getCostumeSignatureByClipId,
+  isCostumeAccessory,
+} from '../characters/accessories3d';
 import { clearCachedVrm } from '../characters/vrmManager';
 import {
   clearFoodItem,
@@ -52,6 +58,7 @@ import {
   startDragDesktopIcon,
   stepDesktopIconDrag,
 } from './desktopIconInteract';
+import { stepDuckMapInfiltration } from '../frontend/features/mapWorld/mapDuckBridge';
 import {
   clearTemporaryAccessoryTimer,
   isGooseModeActive,
@@ -134,10 +141,67 @@ export function setIgnoreWindowCollision(hwnd: number, duration = 1.5) {
   ignoreWindowTimer = duration;
 }
 
+interface SantaSleighRideState {
+  startX: number;
+  startY: number;
+  targetX: number;
+  targetY: number;
+  dir: number;
+  elapsed: number;
+  duration: number;
+  snowTimer: number;
+}
+
+let activeSantaSleighRide: SantaSleighRideState | null = null;
+
+export function triggerSantaSleighRide(interactive = false) {
+  if (activeSantaSleighRide || appState.isEdgePeekMode || appState.isMigratedOut || isP2pSessionActive()) {
+    return;
+  }
+  cancelWindowSwing();
+  clearLadder();
+  showParachute(false);
+  showJetpack(false);
+  activeRocketFlight = null;
+  appState.activeWindowTask = null;
+  appState.attachedWindowHwnd = null;
+  appState.attachedLedgeOffsetY = 0;
+
+  const startX = appState.posX;
+  const startY = appState.posY;
+  const dir = startX > appState.W * 0.5 ? -1 : 1;
+  const margin = 95;
+  const targetX = dir > 0 ? Math.max(margin, appState.W - margin) : margin;
+  const targetY = getDesktopFloorY();
+
+  appState.walkDir = dir;
+  appState.facingAngle = dir * 0.48;
+  appState.velX = 0;
+  appState.velY = 0;
+  appState.setState('FLYING_ROCKET');
+  appState.setExpression('happy', 5.8);
+
+  activeSantaSleighRide = {
+    startX,
+    startY,
+    targetX,
+    targetY,
+    dir,
+    elapsed: 0,
+    duration: 5.8,
+    snowTimer: 0,
+  };
+
+  if (interactive) {
+    speak('Ho Ho Ho! Ông Già Noel cưỡi xe vịt phát quà ngang qua màn hình đây!');
+  }
+}
+
 export function registerPhysicsSpeakCallback(cb: (msg: string) => void) {
   uiSpeakCallback = cb;
   registerWaterPoolSpeakCallback(cb);
   registerDesktopIconSpeakCallback(cb);
+  registerSantaSleighRideTrigger(() => triggerSantaSleighRide(false));
 }
 
 function speak(msg: string) {
@@ -485,6 +549,10 @@ export function stepPhysicsAndRoam(delta: number) {
     return;
   }
 
+  if (stepDuckMapInfiltration(delta)) {
+    return;
+  }
+
   // Chế độ Nấp Mép Màn Hình (Screen Edge Peek / Focus Mode)
   if (appState.isEdgePeekMode && appState.state !== 'DRAGGING') {
     cancelWindowSwing();
@@ -512,9 +580,39 @@ export function stepPhysicsAndRoam(delta: number) {
     showJetpack(false);
     clearLadder();
     activeRocketFlight = null;
+    activeSantaSleighRide = null;
     if (isWaterPoolActive()) {
       triggerStopSwimming(false);
     }
+  } else if (activeSantaSleighRide) {
+    const s = activeSantaSleighRide;
+    s.elapsed += delta;
+    s.snowTimer += delta;
+    const p = Math.min(1, s.elapsed / s.duration);
+    const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
+    const arcLift = Math.sin(p * Math.PI) * Math.min(220, appState.H * 0.28);
+    appState.posX = s.startX + (s.targetX - s.startX) * ease;
+    appState.posY = s.startY + (s.targetY - s.startY) * ease - arcLift;
+    appState.walkDir = s.dir;
+    appState.facingAngle = s.dir * 0.48;
+    appState.velX = 0;
+    appState.velY = 0;
+
+    if (s.snowTimer >= 0.06) {
+      s.snowTimer = 0;
+      const tailX = appState.posX - s.dir * 45 * appState.modelScale;
+      spawnParticles(tailX, appState.posY - 18, 2, 0xe0f2fe);
+      spawnParticles(tailX, appState.posY - 28, 1, 0xfacc15);
+    }
+
+    if (p >= 1) {
+      activeSantaSleighRide = null;
+      appState.posX = s.targetX;
+      appState.posY = s.targetY;
+      appState.nextRoamDuration = appState.getAutoActionDelay();
+      appState.setState('IDLE');
+    }
+    return;
   }
 
   if (
@@ -1061,6 +1159,15 @@ export function stepPhysicsAndRoam(delta: number) {
       enabledClipKeys.push(item.key);
     }
 
+    const maybePickCostumeSignature = (): AutoBehaviorKey | null => {
+      const sig = getCostumeSignatureByAccessory(appState.activeAccessory);
+      if (!sig) return null;
+      if (!enabledClipKeys.includes(sig.autoBehaviorKey)) return null;
+      if (lastAutoBehaviorKey === sig.autoBehaviorKey) return null;
+      // Ưu tiên tăng thêm ~8.5% xác suất (trong khoảng 5-10%) cho hoạt ảnh đặc trưng của trang phục đang mặc
+      return Math.random() < 0.085 ? sig.autoBehaviorKey : null;
+    };
+
     // Diễn xen kẽ 1 hoạt ảnh nhẹ trong lúc đứng/ngồi chờ giữa các chu kỳ auto-roam dài
     ambientClipTimer += delta;
     if (
@@ -1071,7 +1178,9 @@ export function stepPhysicsAndRoam(delta: number) {
       enabledClipKeys.length > 0
     ) {
       ambientClipTimer = 0;
-      const ambientPick = drawFromBehaviorDeck(roamClipDeck, enabledClipKeys, lastAutoBehaviorKey);
+      const ambientPick =
+        maybePickCostumeSignature() ||
+        drawFromBehaviorDeck(roamClipDeck, enabledClipKeys, lastAutoBehaviorKey);
       if (ambientPick) {
         lastAutoBehaviorKey = ambientPick;
         triggerAutoBehaviorNow(ambientPick, false);
@@ -1097,6 +1206,9 @@ export function stepPhysicsAndRoam(delta: number) {
       for (const item of AUTO_BEHAVIOR_CATALOG) {
         if (item.group === 'clip3d') continue;
         if (!appState.isAutoBehaviorEnabled(item.key)) continue;
+        if (item.key === 'accessory_hat' && isCostumeAccessory(appState.activeAccessory)) {
+          continue;
+        }
         if (
           (item.key === 'jump_window' || item.key === 'window_swing') &&
           floatingWins.length === 0
@@ -1122,11 +1234,14 @@ export function stepPhysicsAndRoam(delta: number) {
         return;
       }
 
+      const heroPriorityPick = maybePickCostumeSignature();
       const preferClip =
         enabledClipKeys.length > 0 && (actionKeys.length === 0 || Math.random() < 0.58);
-      const chosen = preferClip
-        ? drawFromBehaviorDeck(roamClipDeck, enabledClipKeys, lastAutoBehaviorKey)
-        : drawFromBehaviorDeck(roamActionDeck, actionKeys, lastAutoBehaviorKey);
+      const chosen =
+        heroPriorityPick ||
+        (preferClip
+          ? drawFromBehaviorDeck(roamClipDeck, enabledClipKeys, lastAutoBehaviorKey)
+          : drawFromBehaviorDeck(roamActionDeck, actionKeys, lastAutoBehaviorKey));
       if (!chosen) return;
       lastAutoBehaviorKey = chosen;
       triggerAutoBehaviorNow(chosen, false);
@@ -1138,24 +1253,28 @@ export function triggerAutoBehaviorNow(key: AutoBehaviorKey, interactive = false
   const meta = AUTO_BEHAVIOR_CATALOG.find((x) => x.key === key);
   if (meta?.clipId) {
     const clip = getClipById(meta.clipId);
+    const heroSig = getCostumeSignatureByClipId(meta.clipId);
     previewClip(meta.clipId);
-    const expr =
-      meta.clipId === 'dramatic_flop' ||
-        meta.clipId === 'shy_sit' ||
-        meta.clipId === 'sad' ||
-        meta.clipId === 'facepalm' ||
-        meta.clipId === 'head_shake'
+    const expr = heroSig
+      ? heroSig.expression
+      : meta.clipId === 'dramatic_flop' ||
+          meta.clipId === 'shy_sit' ||
+          meta.clipId === 'sad' ||
+          meta.clipId === 'facepalm' ||
+          meta.clipId === 'head_shake'
         ? 'sad'
         : meta.clipId === 'startled_hop' ||
-          meta.clipId === 'dizzy_spin' ||
-          meta.clipId === 'surprise' ||
-          meta.clipId === 'shiver' ||
-          meta.clipId === 'sneeze'
+            meta.clipId === 'dizzy_spin' ||
+            meta.clipId === 'surprise' ||
+            meta.clipId === 'shiver' ||
+            meta.clipId === 'sneeze'
           ? 'surprised'
           : 'happy';
     appState.setExpression(expr, (clip?.defaultDuration ?? 2.6) + 0.4);
     appState.changeMood(3);
-    if (interactive && clip) {
+    if (interactive && heroSig) {
+      speak(heroSig.catchphrase);
+    } else if (interactive && clip) {
       speak(`[HOẠT ẢNH 3D] ${clip.label}: ${clip.description}`);
     }
     return;

@@ -33,8 +33,8 @@ use crate::backend::llm::{
 };
 use crate::backend::llm_router::{
     ask_9router, router_add_api_keys, router_delete_api_key, router_get_status, router_reload_pool,
-    router_set_strategy, vault_delete_web_credential, vault_list_web_credentials,
-    vault_save_web_credential, RouterState,
+    router_set_strategy, router_test_api_key, vault_delete_web_credential,
+    vault_list_web_credentials, vault_save_web_credential, RouterState,
 };
 use crate::backend::memory::{
     auto_rule_delete, auto_rule_list, auto_rule_mark_ran, auto_rule_toggle, auto_rule_upsert,
@@ -299,6 +299,7 @@ pub fn run() {
             router_set_strategy,
             router_add_api_keys,
             router_delete_api_key,
+            router_test_api_key,
             ask_9router,
             vault_list_web_credentials,
             vault_save_web_credential,

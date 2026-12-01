@@ -53,6 +53,17 @@ export const studioModalHtml = `
           </label>
         </div>
 
+        <div class="studio-subcard" style="margin-top: 4px; margin-bottom: 6px;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Đồng Bộ Hoạt Ảnh, Trang Phục &amp; Sự Kiện Hệ Thống</span>
+            <span id="studio-sys-costume-badge" class="badge" style="font-size: 9px; text-transform: none;">[Mặc định]</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+            <button id="btn-cfg-open-anim-manager" class="studio-btn-primary" type="button" style="font-size: 11px;">Quản Lý Hoạt Ảnh &amp; Sự Kiện</button>
+            <button id="btn-cfg-reset-anim-bindings" class="action-btn" type="button" style="font-size: 11px;">Khôi Phục Quy Tắc Hoạt Ảnh</button>
+          </div>
+        </div>
+
         <div class="studio-subcard" style="margin-top: 4px;">
           <div class="studio-subcard-title">Âm Thanh (Sound &amp; Voice TTS)</div>
           <label class="toggle-row">
@@ -110,14 +121,31 @@ export const studioModalHtml = `
       </div>
 
       <div class="studio-section" style="margin-bottom: 0;">
-        <div class="studio-section-title">Thời Tiết &amp; Độ Ẩm (API / Custom)</div>
+        <div class="studio-section-title">Thời Tiết, Nhiệt Độ &amp; 4 Mùa Việt Nam (3D)</div>
         <select id="select-cfg-weather-source" class="studio-input" style="width: 100%; margin-bottom: 7px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
           <option value="api">Đồng bộ tự động theo API Thời tiết (wttr / Open-Meteo)</option>
-          <option value="custom">Tự đặt Thời tiết &amp; Độ ẩm (Custom thủ công)</option>
+          <option value="custom">Tự đặt Thời tiết, Nhiệt độ &amp; Độ ẩm (Custom 4 tầng)</option>
         </select>
 
         <div id="studio-weather-live-preview" style="font-size: 10.5px; color: #bae6fd; background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 7px; padding: 6px 8px; margin-bottom: 7px;">
           [WEATHER] Chưa cập nhật dữ liệu thời tiết.
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
+          <select id="select-cfg-weather-season" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Mùa: Tự động theo tháng</option>
+            <option value="spring">Mùa Xuân (Hoa Đào/Mai &amp; Bướm)</option>
+            <option value="summer">Mùa Hạ (Bãi Cát/Phượng &amp; Đom Đóm)</option>
+            <option value="autumn">Mùa Thu (Lá Rơi &amp; Đèn Lồng)</option>
+            <option value="winter">Mùa Đông (Băng Tuyết &amp; Người Tuyết)</option>
+          </select>
+          <select id="select-cfg-weather-time" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Khung giờ: Tự động</option>
+            <option value="dawn">Bình minh (5h-8h)</option>
+            <option value="day">Ban ngày (9h-16h)</option>
+            <option value="sunset">Hoàng hôn (17h-18h)</option>
+            <option value="night">Ban đêm (19h-4h)</option>
+          </select>
         </div>
 
         <div id="cfg-weather-api-box" class="url-row" style="margin-bottom: 0;">
@@ -126,15 +154,22 @@ export const studioModalHtml = `
         </div>
 
         <div id="cfg-weather-custom-box" style="display: none;">
-          <select id="select-cfg-weather-custom-mode" class="studio-input" style="width: 100%; margin-bottom: 6px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
-            <option value="clear">Chế độ 3D: Trời quang đãng (Clear)</option>
-            <option value="hot">Chế độ 3D: Nắng nóng + Mặt Trời (Hot)</option>
-            <option value="rain">Chế độ 3D: Mưa + Mây Sấm Sét (Rain)</option>
-            <option value="cold">Chế độ 3D: Tuyết rơi + Người Tuyết (Cold)</option>
-            <option value="wind">Chế độ 3D: Gió xoáy 3D (Wind)</option>
-            <option value="night">Chế độ 3D: Ban Đêm + Trăng Sao (Night)</option>
+          <select id="select-cfg-weather-custom-sky" class="studio-input" style="width: 100%; margin-bottom: 6px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="clear">Bầu trời: Quang đãng (Nắng / Trăng sao theo giờ)</option>
+            <option value="cloudy">Bầu trời: Nhiều mây / Âm u</option>
+            <option value="rain">Bầu trời: Có Mưa (Tự đổi Đá/Tuyết/Mưa theo °C)</option>
+            <option value="storm">Bầu trời: Giông Bão + Sấm Sét 3D</option>
+            <option value="wind">Bầu trời: Gió Mùa Mạnh (Hạt xiên + Lốc xoáy)</option>
+            <option value="humid_mist">Bầu trời: Nồm Ẩm Miền Bắc (Sương mù thấp)</option>
           </select>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+          <div style="margin-bottom: 6px;">
+            <div class="slider-label" style="margin-bottom: 3px; justify-content: space-between;">
+              <span>Thanh kéo Nhiệt độ (0°C - 42°C)</span>
+              <span id="badge-weather-temp-tier" style="color: #fbbf24; font-weight: 600;">25-32°C: Ấm áp / Mưa rào</span>
+            </div>
+            <input id="range-cfg-weather-temp" type="range" min="0" max="42" step="1" value="28" style="width: 100%; accent-color: #38bdf8;" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 6px;">
             <div>
               <div class="slider-label" style="margin-bottom: 3px;"><span>Nhiệt độ (°C)</span></div>
               <input id="input-cfg-weather-temp" class="studio-input" type="number" min="-30" max="55" step="0.5" value="28" />
@@ -143,14 +178,23 @@ export const studioModalHtml = `
               <div class="slider-label" style="margin-bottom: 3px;"><span>Độ ẩm (%)</span></div>
               <input id="input-cfg-weather-hum" class="studio-input" type="number" min="0" max="100" step="1" value="68" />
             </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Gió (km/h)</span></div>
+              <input id="input-cfg-weather-wind" class="studio-input" type="number" min="0" max="120" step="1" value="10" />
+            </div>
           </div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
             <input id="input-cfg-weather-loc" class="studio-input" type="text" value="Tùy chỉnh" placeholder="Khu vực (vd: Hà Nội)" />
             <input id="input-cfg-weather-desc" class="studio-input" type="text" value="Trời quang đãng" placeholder="Mô tả thời tiết..." />
           </div>
-          <button id="btn-cfg-apply-weather-custom" class="studio-btn-full" type="button" style="margin-bottom: 0;">
-            Áp Dụng Thời Tiết &amp; Độ Ẩm Custom
-          </button>
+          <div style="display: flex; gap: 6px;">
+            <button id="btn-cfg-apply-weather-custom" class="studio-btn-full" type="button" style="flex: 1; margin-bottom: 0;">
+              Áp Dụng Thời Tiết Custom
+            </button>
+            <button id="btn-cfg-trigger-rainbow" class="action-btn" type="button" style="white-space: nowrap; padding: 6px 10px; font-size: 11px;">
+              Cầu Vồng 3D
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -167,14 +211,6 @@ export const studioModalHtml = `
           <button id="preset-builtin" class="preset-btn" type="button">
             <span>Cyber Idol 3D (Built-in Anime Rig)</span>
             <span class="preset-tag">Offline 3D</span>
-          </button>
-          <button id="preset-alicia" class="preset-btn" type="button">
-            <span>Alicia Solid (.VRM Chuẩn Anime)</span>
-            <span class="preset-tag">CDN VRM 0.0</span>
-          </button>
-          <button id="preset-vrm1" class="preset-btn" type="button">
-            <span>Avatar Sample A (.VRM 1.0)</span>
-            <span class="preset-tag">CDN VRM 1.0</span>
           </button>
         </div>
 
@@ -199,6 +235,37 @@ export const studioModalHtml = `
               <input id="color-duck-accent" type="color" value="#f97316" style="width: 100%; height: 28px; border: 1px solid rgba(148,163,184,0.25); border-radius: 6px; cursor: pointer; background: rgba(15,23,42,0.7); padding: 2px;" />
             </div>
           </div>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 8px;">
+          <div class="studio-subcard-title">Trang Phục Siêu Anh Hùng &amp; Phụ Kiện 3D</div>
+          <div class="preset-list" style="margin-bottom: 8px;">
+            <button id="btn-costume-captain" class="preset-btn" type="button" data-costume-id="captain_america">
+              <span>Captain America (Mặt Nạ A &amp; Khiên Vibranium)</span>
+              <span class="preset-tag" style="background: rgba(29, 78, 216, 0.25); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45);">Avenger</span>
+            </button>
+            <button id="btn-costume-thor" class="preset-btn" type="button" data-costume-id="thor">
+              <span>Thần Sấm Thor (Mũ Cánh, Áo Choàng &amp; Búa Mjolnir)</span>
+              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.22); color: #fca5a5; border-color: rgba(248, 113, 113, 0.45);">Asgard</span>
+            </button>
+            <button id="btn-costume-spiderman" class="preset-btn" type="button" data-costume-id="spiderman">
+              <span>Spider-Man (Mặt Nạ Nhện &amp; Bắn Tơ)</span>
+              <span class="preset-tag" style="background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(248, 113, 113, 0.45);">Web-Slinger</span>
+            </button>
+            <button id="btn-costume-ironman" class="preset-btn" type="button" data-costume-id="ironman">
+              <span>Iron Man Mark 85 (Mặt Nạ Vàng Đỏ &amp; Arc)</span>
+              <span class="preset-tag" style="background: rgba(250, 204, 21, 0.22); color: #fef08a; border-color: rgba(250, 204, 21, 0.45);">Stark Tech</span>
+            </button>
+            <button id="btn-costume-santa" class="preset-btn" type="button" data-costume-id="santa_claus">
+              <span>Ông Già Noel (Mũ, Râu, Tất Đỏ, Túi Quà &amp; Vịt Xanh)</span>
+              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.24); color: #bbf7d0; border-color: rgba(34, 197, 94, 0.52);">Noel</span>
+            </button>
+            <button id="btn-costume-none" class="preset-btn" type="button" data-costume-id="none">
+              <span>Vịt Nguyên Bản (Tháo Trang Phục)</span>
+              <span class="preset-tag">Mặc định</span>
+            </button>
+          </div>
+          <div id="studio-accessories-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;"></div>
         </div>
       </div>
     </div>
@@ -284,58 +351,47 @@ export const studioModalHtml = `
     <!-- TAB 3: AI ENGINE & CẢNH BÁO -->
     <div id="studio-tab-llm" class="studio-tab-pane" style="display: none;">
       <div class="studio-section" style="margin-bottom: 10px;">
-        <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center;">
-          <span>Local Ollama &amp; Gemini API</span>
-          <div style="display: flex; gap: 4px;">
-            <span id="studio-ollama-status" class="badge" style="font-size: 9px;">[OLLAMA: ...]</span>
-            <span id="studio-gemini-status" class="badge" style="font-size: 9px;">[GEMINI: ...]</span>
-          </div>
-        </div>
-
-        <div class="url-row" style="margin-bottom: 5px;">
-          <input id="input-ollama-model" class="studio-input" type="text" value="qwen2.5:1.5b" placeholder="Tên model Ollama (vd: qwen2.5:1.5b)" />
-          <button id="btn-scan-ollama-models" class="studio-btn-primary" type="button" style="white-space: nowrap;">Quét Model Ollama</button>
-        </div>
-        <div id="ollama-models-chips" class="studio-chip-group" style="margin-bottom: 8px;"></div>
-
-        <div class="url-row" style="margin-bottom: 5px;">
-          <input id="input-gemini-key" class="studio-input" type="password" placeholder="Gemini API Key (đọc &amp; lưu trực tiếp tại file .env)" />
-          <button id="btn-toggle-gemini-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện Key</button>
-          <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.5-flash)" />
-        </div>
-        <div class="studio-chip-group" style="margin-bottom: 5px;">
-          <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash">gemini-3.5-flash</button>
-          <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
-          <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
-        </div>
-        <div style="font-size: 10px; color: #94a3b8; margin-bottom: 8px; line-height: 1.35;">
-          API Key được đọc/lưu tại file <code>.env</code> (nằm trong <code>.gitignore</code>, không lưu vào SQLite hay push lên Git).
-        </div>
-
-        <div class="url-row" style="margin-bottom: 0;">
-          <select id="select-llm-route" class="studio-input" style="width: 100%; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
-            <option value="auto">Phân luồng Tự động (9Router Multi-API + Local Ollama)</option>
-            <option value="gemini">Ưu tiên 9Router Cloud Pool (Gemini / Groq / Cloudflare)</option>
-            <option value="colab">Ưu tiên Colab GPU Cloud (Cloudflare -&gt; Fallback)</option>
-            <option value="local">Chỉ dùng Local Ollama (Offline 100%)</option>
-          </select>
-        </div>
-      </div>
-
-      <div class="studio-section" style="margin-bottom: 10px;">
         <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
-          <span>9Router Xoay Vòng Đa API &amp; Kho Mã Hóa DPAPI</span>
+          <span>Kho Đa API Key (9Router + Mã Hóa DPAPI)</span>
           <span id="studio-9router-badge" class="badge" style="font-size: 9px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc;">[9ROUTER: ...]</span>
         </div>
-        <div style="display: grid; grid-template-columns: 115px 1fr auto; gap: 5px; margin-bottom: 6px;">
+
+        <div style="display: grid; grid-template-columns: 150px 1fr auto; gap: 5px; margin-bottom: 6px;">
           <select id="select-9router-provider" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc; font-size: 11px;">
-            <option value="gemini">Gemini API</option>
+            <option value="gemini">Gemini (Google AI)</option>
             <option value="groq">Groq API</option>
-            <option value="cloudflare">Cloudflare AI</option>
+            <option value="cloudflare">Cloudflare Workers AI</option>
+            <option value="openai">OpenAI API</option>
+            <option value="openrouter">OpenRouter API</option>
+            <option value="deepseek">DeepSeek API</option>
+            <option value="custom">Custom OpenAI URL</option>
           </select>
-          <input id="input-9router-keys" class="studio-input" type="password" placeholder="Nhập 1 hoặc nhiều key (ngăn cách dấu phẩy) -> Mã hóa DPAPI" />
-          <button id="btn-9router-add-key" class="studio-btn-primary" type="button" style="white-space: nowrap; padding: 5px 10px;">Thêm Key</button>
+          <input id="input-9router-keys" class="studio-input" type="password" placeholder="Dán 1 hoặc nhiều API Key (ngăn cách dấu phẩy)..." />
+          <button id="btn-toggle-9router-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện</button>
         </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 125px; gap: 5px; margin-bottom: 5px;">
+          <input id="input-9router-model" class="studio-input" type="text" value="gemini-3.5-flash" placeholder="Tên model ưu tiên cho key này..." />
+          <input id="input-9router-label" class="studio-input" type="text" placeholder="Nhãn (tùy chọn)" />
+        </div>
+        <div id="studio-9router-model-chips" class="studio-chip-group" style="margin-bottom: 6px;"></div>
+
+        <div id="row-9router-account-id" class="url-row" style="display: none; margin-bottom: 6px;">
+          <input id="input-9router-account-id" class="studio-input" type="text" placeholder="Cloudflare Account ID (bỏ trống sẽ tự dò từ API Token)" />
+        </div>
+        <div id="row-9router-base-url" class="url-row" style="display: none; margin-bottom: 6px;">
+          <input id="input-9router-base-url" class="studio-input" type="text" placeholder="Custom Base URL (vd: https://api.together.xyz/v1)" />
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+          <button id="btn-9router-test-draft" class="action-btn" type="button" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; font-weight: 600;">Test Thông Key</button>
+          <button id="btn-9router-add-key" class="studio-btn-primary" type="button">Thêm &amp; Lưu Key</button>
+        </div>
+
+        <div id="studio-9router-test-result" style="display: none; font-size: 10.5px; padding: 6px 8px; border-radius: 7px; margin-bottom: 6px; border: 1px solid rgba(148,163,184,0.28); background: rgba(15, 23, 42, 0.72);"></div>
+
+        <div id="studio-9router-vault-keys" style="display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px;"></div>
+
         <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px;">
           <select id="select-9router-strategy" class="studio-input" style="flex: 1; background: rgba(15, 23, 42, 0.88); color: #f8fafc; font-size: 11px;">
             <option value="priority">Chiến lược: Adaptive EWMA + Cooldown (Priority)</option>
@@ -347,7 +403,45 @@ export const studioModalHtml = `
         <div id="studio-9router-endpoints" class="tf-report-box" style="max-height: 115px; overflow-y: auto; font-size: 10px; margin-top: 0;">
           [9ROUTER] Đang kiểm tra danh sách Endpoint &amp; khóa DPAPI Vault...
         </div>
-        <div id="studio-9router-vault-keys" class="studio-chip-group" style="margin-top: 5px; margin-bottom: 0;"></div>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center;">
+          <span>Phân Luồng AI, Local Ollama &amp; File .env</span>
+          <div style="display: flex; gap: 4px;">
+            <span id="studio-ollama-status" class="badge" style="font-size: 9px;">[OLLAMA: ...]</span>
+            <span id="studio-gemini-status" class="badge" style="font-size: 9px;">[GEMINI: ...]</span>
+          </div>
+        </div>
+
+        <div class="url-row" style="margin-bottom: 6px;">
+          <select id="select-llm-route" class="studio-input" style="width: 100%; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Phân luồng Tự động (9Router Multi-API + Local Ollama)</option>
+            <option value="gemini">Ưu tiên 9Router Cloud Pool (Gemini / Groq / Cloudflare / OpenAI)</option>
+            <option value="colab">Ưu tiên Colab GPU Cloud (Cloudflare -&gt; Fallback)</option>
+            <option value="local">Chỉ dùng Local Ollama (Offline 100%)</option>
+          </select>
+        </div>
+
+        <div class="url-row" style="margin-bottom: 5px;">
+          <input id="input-ollama-model" class="studio-input" type="text" value="qwen2.5:1.5b" placeholder="Tên model Ollama (vd: qwen2.5:1.5b)" />
+          <button id="btn-scan-ollama-models" class="studio-btn-primary" type="button" style="white-space: nowrap;">Quét Model Ollama</button>
+        </div>
+        <div id="ollama-models-chips" class="studio-chip-group" style="margin-bottom: 6px;"></div>
+
+        <details style="font-size: 10.5px; color: #94a3b8;">
+          <summary style="cursor: pointer; color: #cbd5e1; margin-bottom: 5px;">Cấu hình Gemini Key dự phòng trực tiếp file .env</summary>
+          <div class="url-row" style="margin-bottom: 5px;">
+            <input id="input-gemini-key" class="studio-input" type="password" placeholder="Gemini API Key (đọc &amp; lưu trực tiếp tại file .env)" />
+            <button id="btn-toggle-gemini-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện Key</button>
+            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.5-flash)" />
+          </div>
+          <div class="studio-chip-group" style="margin-bottom: 4px;">
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash">gemini-3.5-flash</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
+          </div>
+        </details>
       </div>
 
       <div class="studio-section" style="margin-bottom: 10px;">

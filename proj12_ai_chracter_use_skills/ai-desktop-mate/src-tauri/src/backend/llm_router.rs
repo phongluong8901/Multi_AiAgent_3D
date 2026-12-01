@@ -271,6 +271,10 @@ struct StoredApiKeyRecord {
     key_enc: String,
     #[serde(default)]
     account_id: String,
+    #[serde(default)]
+    model: String,
+    #[serde(default)]
+    base_url: String,
     created_at: u64,
 }
 
@@ -289,7 +293,21 @@ pub struct PublicVaultKeyInfo {
     pub label: String,
     pub masked_key: String,
     pub encryption: String,
+    pub account_id: String,
+    pub model: String,
+    pub base_url: String,
     pub created_at: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RouterKeyTestResult {
+    pub ok: bool,
+    pub provider: String,
+    pub model: String,
+    pub latency_ms: u64,
+    pub reply_preview: String,
+    pub error: String,
+    pub resolved_account_id: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -316,10 +334,11 @@ pub struct PublicWebCredential {
 #[derive(Clone, Debug)]
 pub struct ProviderEndpoint {
     pub endpoint_id: String,
-    pub provider: String, // "gemini" | "groq" | "cloudflare"
+    pub provider: String, // "gemini" | "groq" | "cloudflare" | "openai" | "openrouter" | "deepseek" | "custom"
     pub model: String,
     pub api_key: String,
     pub account_id: String,
+    pub base_url: String,
     pub priority: i32,
     pub status: String, // "healthy" | "cooldown" | "disabled"
     pub cooldown_until: u64,
@@ -498,22 +517,47 @@ fn discover_cloudflare_account_id(api_token: &str) -> String {
     String::new()
 }
 
+fn is_supported_provider(prov: &str) -> bool {
+    matches!(
+        prov,
+        "gemini" | "groq" | "cloudflare" | "openai" | "openrouter" | "deepseek" | "custom"
+    )
+}
+
+fn default_model_for_provider(prov: &str) -> &'static str {
+    match prov {
+        "gemini" => "gemini-3.5-flash",
+        "groq" => "llama-3.3-70b-versatile",
+        "cloudflare" => "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        "openai" => "gpt-4o-mini",
+        "openrouter" => "google/gemini-2.5-flash",
+        "deepseek" => "deepseek-chat",
+        _ => "gpt-4o-mini",
+    }
+}
+
+fn normalize_openai_chat_url(raw: &str) -> String {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.ends_with("/chat/completions") {
+        trimmed.to_string()
+    } else if trimmed.ends_with("/v1") || trimmed.ends_with("/openai/v1") {
+        format!("{trimmed}/chat/completions")
+    } else {
+        format!("{trimmed}/v1/chat/completions")
+    }
+}
+
 fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint> {
     let mut endpoints = Vec::new();
     let mut seen_gemini = HashSet::new();
-    let mut gemini_keys = Vec::new();
+    let mut gemini_entries: Vec<(String, String)> = Vec::new();
 
-    if let Some(k) = read_env_value("GEMINI_API_KEY") {
-        for item in split_keys_csv(&k) {
-            if seen_gemini.insert(item.clone()) {
-                gemini_keys.push(item);
-            }
-        }
-    }
-    if let Some(ks) = read_env_value("GEMINI_API_KEYS") {
-        for item in split_keys_csv(&ks) {
-            if seen_gemini.insert(item.clone()) {
-                gemini_keys.push(item);
+    for env_name in ["GEMINI_API_KEY", "GEMINI_API_KEYS"] {
+        if let Some(k) = read_env_value(env_name) {
+            for item in split_keys_csv(&k) {
+                if seen_gemini.insert(item.clone()) {
+                    gemini_entries.push((item, String::new()));
+                }
             }
         }
     }
@@ -522,7 +566,7 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
             if let Ok(dec) = dpapi_decrypt(&rec.key_enc) {
                 let clean = dec.trim().to_string();
                 if clean.len() >= 12 && seen_gemini.insert(clean.clone()) {
-                    gemini_keys.push(clean);
+                    gemini_entries.push((clean, rec.model.trim().to_string()));
                 }
             }
         }
@@ -533,15 +577,38 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
         ("gemini-2.5-flash", 28),
         ("gemini-2.0-flash", 46),
     ];
-    for (idx, gkey) in gemini_keys.iter().enumerate() {
+    for (idx, (gkey, custom_model)) in gemini_entries.iter().enumerate() {
         let key_num = idx + 1;
+        if !custom_model.is_empty() {
+            endpoints.push(ProviderEndpoint {
+                endpoint_id: format!("gemini#{key_num}:{custom_model}"),
+                provider: "gemini".to_string(),
+                model: custom_model.clone(),
+                api_key: gkey.clone(),
+                account_id: String::new(),
+                base_url: String::new(),
+                priority: 8 + ((idx as i32) * 2),
+                status: "healthy".to_string(),
+                cooldown_until: 0,
+                requests: 0,
+                successes: 0,
+                errors: 0,
+                last_error: String::new(),
+                last_latency_ms: 0,
+                ewma_latency_ms: 0.0,
+            });
+        }
         for (model, base_prio) in gemini_models {
+            if model == custom_model {
+                continue;
+            }
             endpoints.push(ProviderEndpoint {
                 endpoint_id: format!("gemini#{key_num}:{model}"),
                 provider: "gemini".to_string(),
                 model: model.to_string(),
                 api_key: gkey.clone(),
                 account_id: String::new(),
+                base_url: String::new(),
                 priority: base_prio + ((idx as i32) * 2),
                 status: "healthy".to_string(),
                 cooldown_until: 0,
@@ -557,12 +624,12 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
 
     // Groq Free Tier Pool (OpenAI-compatible)
     let mut seen_groq = HashSet::new();
-    let mut groq_keys = Vec::new();
+    let mut groq_entries: Vec<(String, String)> = Vec::new();
     for env_name in ["GROQ_API_KEY", "GROQ_API_KEYS"] {
         if let Some(raw) = read_env_value(env_name) {
             for item in split_keys_csv(&raw) {
                 if seen_groq.insert(item.clone()) {
-                    groq_keys.push(item);
+                    groq_entries.push((item, String::new()));
                 }
             }
         }
@@ -572,7 +639,7 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
             if let Ok(dec) = dpapi_decrypt(&rec.key_enc) {
                 let clean = dec.trim().to_string();
                 if clean.len() >= 12 && seen_groq.insert(clean.clone()) {
-                    groq_keys.push(clean);
+                    groq_entries.push((clean, rec.model.trim().to_string()));
                 }
             }
         }
@@ -583,15 +650,38 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
         ("openai/gpt-oss-120b", 24),
         ("llama-3.1-8b-instant", 38),
     ];
-    for (idx, grkey) in groq_keys.iter().enumerate() {
+    for (idx, (grkey, custom_model)) in groq_entries.iter().enumerate() {
         let key_num = idx + 1;
+        if !custom_model.is_empty() {
+            endpoints.push(ProviderEndpoint {
+                endpoint_id: format!("groq#{key_num}:{custom_model}"),
+                provider: "groq".to_string(),
+                model: custom_model.clone(),
+                api_key: grkey.clone(),
+                account_id: String::new(),
+                base_url: String::new(),
+                priority: 15 + ((idx as i32) * 2),
+                status: "healthy".to_string(),
+                cooldown_until: 0,
+                requests: 0,
+                successes: 0,
+                errors: 0,
+                last_error: String::new(),
+                last_latency_ms: 0,
+                ewma_latency_ms: 0.0,
+            });
+        }
         for (model, base_prio) in groq_models {
+            if model == custom_model {
+                continue;
+            }
             endpoints.push(ProviderEndpoint {
                 endpoint_id: format!("groq#{key_num}:{model}"),
                 provider: "groq".to_string(),
                 model: model.to_string(),
                 api_key: grkey.clone(),
                 account_id: String::new(),
+                base_url: String::new(),
                 priority: base_prio + ((idx as i32) * 2),
                 status: "healthy".to_string(),
                 cooldown_until: 0,
@@ -606,11 +696,11 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
     }
 
     // Cloudflare Workers AI Pool
-    let mut cf_tokens: Vec<(String, String)> = Vec::new();
+    let mut cf_tokens: Vec<(String, String, String)> = Vec::new();
     let env_cf_acc = read_env_value("CLOUDFLARE_ACCOUNT_ID").unwrap_or_default();
     if let Some(tok) = read_env_value("CLOUDFLARE_API_TOKEN") {
         for t in split_keys_csv(&tok) {
-            cf_tokens.push((t, env_cf_acc.clone()));
+            cf_tokens.push((t, env_cf_acc.clone(), String::new()));
         }
     }
     for rec in &vault.keys {
@@ -623,7 +713,7 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
                     } else {
                         env_cf_acc.clone()
                     };
-                    cf_tokens.push((clean, acc));
+                    cf_tokens.push((clean, acc, rec.model.trim().to_string()));
                 }
             }
         }
@@ -633,38 +723,150 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
         ("@cf/meta/llama-3.3-70b-instruct-fp8-fast", 34),
         ("@cf/google/gemma-3-12b-it", 52),
     ];
-    for (idx, (tok, mut acc)) in cf_tokens.into_iter().enumerate() {
+    for (idx, (tok, mut acc, custom_model)) in cf_tokens.into_iter().enumerate() {
         if acc.is_empty() {
             acc = discover_cloudflare_account_id(&tok);
         }
         let key_num = idx + 1;
+        let has_acc = !acc.is_empty();
+        let st = if has_acc { "healthy" } else { "disabled" }.to_string();
+        let err = if has_acc {
+            String::new()
+        } else {
+            "Thiếu CLOUDFLARE_ACCOUNT_ID trong .env hoặc cấu hình Vault.".to_string()
+        };
+        if !custom_model.is_empty() {
+            let short = custom_model.rsplit('/').next().unwrap_or(&custom_model);
+            endpoints.push(ProviderEndpoint {
+                endpoint_id: format!("cloudflare#{key_num}:{short}"),
+                provider: "cloudflare".to_string(),
+                model: custom_model.clone(),
+                api_key: tok.clone(),
+                account_id: acc.clone(),
+                base_url: String::new(),
+                priority: 30 + ((idx as i32) * 2),
+                status: st.clone(),
+                cooldown_until: 0,
+                requests: 0,
+                successes: 0,
+                errors: 0,
+                last_error: err.clone(),
+                last_latency_ms: 0,
+                ewma_latency_ms: 0.0,
+            });
+        }
         for (model, base_prio) in cf_models {
+            if model == custom_model {
+                continue;
+            }
             let short = model.rsplit('/').next().unwrap_or(model);
-            let has_acc = !acc.is_empty();
             endpoints.push(ProviderEndpoint {
                 endpoint_id: format!("cloudflare#{key_num}:{short}"),
                 provider: "cloudflare".to_string(),
                 model: model.to_string(),
                 api_key: tok.clone(),
                 account_id: acc.clone(),
+                base_url: String::new(),
                 priority: base_prio + ((idx as i32) * 2),
-                status: if has_acc {
-                    "healthy".to_string()
-                } else {
-                    "disabled".to_string()
-                },
+                status: st.clone(),
                 cooldown_until: 0,
                 requests: 0,
                 successes: 0,
                 errors: 0,
-                last_error: if has_acc {
-                    String::new()
-                } else {
-                    "Thiếu CLOUDFLARE_ACCOUNT_ID trong .env hoặc cấu hình Vault.".to_string()
-                },
+                last_error: err.clone(),
                 last_latency_ms: 0,
                 ewma_latency_ms: 0.0,
             });
+        }
+    }
+
+    // OpenAI / OpenRouter / DeepSeek / Custom OpenAI-compatible Pools
+    let oai_specs: [(&str, &str, i32); 3] = [
+        ("openai", "OPENAI_API_KEY", 20),
+        ("openrouter", "OPENROUTER_API_KEY", 26),
+        ("deepseek", "DEEPSEEK_API_KEY", 30),
+    ];
+    for (prov, env_key, base_prio) in oai_specs {
+        let mut seen = HashSet::new();
+        let mut entries: Vec<(String, String, String)> = Vec::new();
+        if let Some(raw) = read_env_value(env_key) {
+            for item in split_keys_csv(&raw) {
+                if seen.insert(item.clone()) {
+                    entries.push((item, default_model_for_provider(prov).to_string(), String::new()));
+                }
+            }
+        }
+        for rec in &vault.keys {
+            if rec.provider == prov {
+                if let Ok(dec) = dpapi_decrypt(&rec.key_enc) {
+                    let clean = dec.trim().to_string();
+                    if clean.len() >= 12 {
+                        let mdl = if rec.model.trim().is_empty() {
+                            default_model_for_provider(prov).to_string()
+                        } else {
+                            rec.model.trim().to_string()
+                        };
+                        let sig = format!("{clean}:{mdl}");
+                        if seen.insert(sig) {
+                            entries.push((clean, mdl, rec.base_url.trim().to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        for (idx, (api_key, mdl, burl)) in entries.into_iter().enumerate() {
+            endpoints.push(ProviderEndpoint {
+                endpoint_id: format!("{prov}#{}:{}", idx + 1, mdl),
+                provider: prov.to_string(),
+                model: mdl,
+                api_key,
+                account_id: String::new(),
+                base_url: burl,
+                priority: base_prio + ((idx as i32) * 2),
+                status: "healthy".to_string(),
+                cooldown_until: 0,
+                requests: 0,
+                successes: 0,
+                errors: 0,
+                last_error: String::new(),
+                last_latency_ms: 0,
+                ewma_latency_ms: 0.0,
+            });
+        }
+    }
+
+    let mut custom_idx = 0usize;
+    for rec in &vault.keys {
+        if rec.provider == "custom" {
+            if let Ok(dec) = dpapi_decrypt(&rec.key_enc) {
+                let clean = dec.trim().to_string();
+                let burl = rec.base_url.trim().to_string();
+                if clean.len() >= 12 && !burl.is_empty() {
+                    custom_idx += 1;
+                    let mdl = if rec.model.trim().is_empty() {
+                        "gpt-4o-mini".to_string()
+                    } else {
+                        rec.model.trim().to_string()
+                    };
+                    endpoints.push(ProviderEndpoint {
+                        endpoint_id: format!("custom#{custom_idx}:{mdl}"),
+                        provider: "custom".to_string(),
+                        model: mdl,
+                        api_key: clean,
+                        account_id: String::new(),
+                        base_url: burl,
+                        priority: 36 + ((custom_idx as i32) * 2),
+                        status: "healthy".to_string(),
+                        cooldown_until: 0,
+                        requests: 0,
+                        successes: 0,
+                        errors: 0,
+                        last_error: String::new(),
+                        last_latency_ms: 0,
+                        ewma_latency_ms: 0.0,
+                    });
+                }
+            }
         }
     }
 
@@ -743,6 +945,7 @@ impl RouterState {
                         model: "gemini-3.5-flash".to_string(),
                         api_key: trimmed.to_string(),
                         account_id: String::new(),
+                        base_url: String::new(),
                         priority: 5,
                         status: "healthy".to_string(),
                         cooldown_until: 0,
@@ -1078,6 +1281,100 @@ fn call_openai_compat_endpoint(
     Ok(text)
 }
 
+fn call_provider_endpoint(
+    ep: &ProviderEndpoint,
+    system_prompt: &str,
+    messages: &[OllamaMessage],
+    json_mode: bool,
+    max_output_tokens: u32,
+    thinking_budget: Option<u32>,
+    timeout_str: &str,
+) -> Result<String, String> {
+    match ep.provider.as_str() {
+        "gemini" => call_gemini_endpoint(
+            ep,
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            thinking_budget,
+            timeout_str,
+        ),
+        "groq" => call_openai_compat_endpoint(
+            ep,
+            "https://api.groq.com/openai/v1/chat/completions",
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            timeout_str,
+        ),
+        "cloudflare" => {
+            if ep.account_id.trim().is_empty() {
+                Err("Thiếu CLOUDFLARE_ACCOUNT_ID".to_string())
+            } else {
+                let cf_url = format!(
+                    "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1/chat/completions",
+                    ep.account_id.trim()
+                );
+                call_openai_compat_endpoint(
+                    ep,
+                    &cf_url,
+                    system_prompt,
+                    messages,
+                    json_mode,
+                    max_output_tokens,
+                    timeout_str,
+                )
+            }
+        }
+        "openai" => call_openai_compat_endpoint(
+            ep,
+            "https://api.openai.com/v1/chat/completions",
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            timeout_str,
+        ),
+        "openrouter" => call_openai_compat_endpoint(
+            ep,
+            "https://openrouter.ai/api/v1/chat/completions",
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            timeout_str,
+        ),
+        "deepseek" => call_openai_compat_endpoint(
+            ep,
+            "https://api.deepseek.com/v1/chat/completions",
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            timeout_str,
+        ),
+        "custom" => {
+            if ep.base_url.trim().is_empty() {
+                Err("Thiếu Base URL cho Custom OpenAI-Compatible Endpoint.".to_string())
+            } else {
+                let url = normalize_openai_chat_url(&ep.base_url);
+                call_openai_compat_endpoint(
+                    ep,
+                    &url,
+                    system_prompt,
+                    messages,
+                    json_mode,
+                    max_output_tokens,
+                    timeout_str,
+                )
+            }
+        }
+        other => Err(format!("Provider không hỗ trợ: {other}")),
+    }
+}
+
 pub fn execute_9router_sync(
     router: &RouterState,
     preferred: Option<&str>,
@@ -1091,7 +1388,7 @@ pub fn execute_9router_sync(
     let candidates = router.select_candidates(preferred, override_api_key);
     if candidates.is_empty() {
         return Err(
-            "Chưa có API Key nào khả dụng trong 9Router (.env hoặc DPAPI Vault). Hãy thêm GEMINI_API_KEY / GROQ_API_KEY trong Studio 3D -> AI.".to_string(),
+            "Chưa có API Key nào khả dụng trong 9Router (.env hoặc DPAPI Vault). Hãy thêm API Key trong Studio 3D -> AI.".to_string(),
         );
     }
 
@@ -1104,46 +1401,15 @@ pub fn execute_9router_sync(
     let mut last_err = String::new();
     for (idx, ep) in candidates.iter().enumerate() {
         let t0 = Instant::now();
-        let res = match ep.provider.as_str() {
-            "gemini" => call_gemini_endpoint(
-                ep,
-                system_prompt,
-                messages,
-                json_mode,
-                max_output_tokens,
-                thinking_budget,
-                timeout_str,
-            ),
-            "groq" => call_openai_compat_endpoint(
-                ep,
-                "https://api.groq.com/openai/v1/chat/completions",
-                system_prompt,
-                messages,
-                json_mode,
-                max_output_tokens,
-                timeout_str,
-            ),
-            "cloudflare" => {
-                if ep.account_id.trim().is_empty() {
-                    Err("Thiếu CLOUDFLARE_ACCOUNT_ID".to_string())
-                } else {
-                    let cf_url = format!(
-                        "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1/chat/completions",
-                        ep.account_id.trim()
-                    );
-                    call_openai_compat_endpoint(
-                        ep,
-                        &cf_url,
-                        system_prompt,
-                        messages,
-                        json_mode,
-                        max_output_tokens,
-                        timeout_str,
-                    )
-                }
-            }
-            other => Err(format!("Provider không hỗ trợ: {other}")),
-        };
+        let res = call_provider_endpoint(
+            ep,
+            system_prompt,
+            messages,
+            json_mode,
+            max_output_tokens,
+            thinking_budget,
+            timeout_str,
+        );
 
         let elapsed_ms = t0.elapsed().as_millis() as u64;
         match res {
@@ -1194,6 +1460,9 @@ fn collect_status_snapshot(guard: &mut RouterInner) -> RouterStatusPayload {
             } else {
                 "Base64".to_string()
             },
+            account_id: k.account_id,
+            model: k.model,
+            base_url: k.base_url,
             created_at: k.created_at,
         })
         .collect();
@@ -1249,26 +1518,42 @@ pub fn router_add_api_keys(
     raw_keys: String,
     label: Option<String>,
     account_id: Option<String>,
+    model: Option<String>,
+    base_url: Option<String>,
 ) -> Result<RouterStatusPayload, String> {
     let prov = provider.trim().to_ascii_lowercase();
-    if prov != "gemini" && prov != "groq" && prov != "cloudflare" {
-        return Err("Chỉ hỗ trợ provider 'gemini', 'groq' hoặc 'cloudflare'.".to_string());
+    if !is_supported_provider(&prov) {
+        return Err(
+            "Provider chỉ hỗ trợ: gemini, groq, cloudflare, openai, openrouter, deepseek hoặc custom."
+                .to_string(),
+        );
+    }
+    let clean_base_url = base_url.unwrap_or_default().trim().to_string();
+    if prov == "custom"
+        && !clean_base_url.starts_with("http://")
+        && !clean_base_url.starts_with("https://")
+    {
+        return Err("Custom Provider yêu cầu Base URL hợp lệ (bắt đầu bằng http:// hoặc https://).".to_string());
     }
     let parts = split_keys_csv(&raw_keys);
     if parts.is_empty() {
         return Err("Vui lòng nhập ít nhất 1 API Key hợp lệ (>= 12 ký tự).".to_string());
     }
 
+    let clean_model = model.unwrap_or_default().trim().to_string();
     let mut guard = router.inner.lock().map_err(|e| e.to_string())?;
     let path = guard.vault_dir.join("api_keys.enc.json");
     let mut vault = read_vault_file(&path);
     let existing_hashes: HashSet<String> = vault.keys.iter().map(|k| k.key_hash.clone()).collect();
     let now = now_unix_sec();
     let base_label = label.unwrap_or_default().trim().to_string();
-    let cf_acc = account_id.unwrap_or_default().trim().to_string();
+    let mut cf_acc = account_id.unwrap_or_default().trim().to_string();
+    if prov == "cloudflare" && cf_acc.is_empty() {
+        cf_acc = discover_cloudflare_account_id(&parts[0]);
+    }
 
     for (idx, k) in parts.iter().enumerate() {
-        let digest = sha256_bytes(format!("{prov}:{k}").as_bytes());
+        let digest = sha256_bytes(format!("{prov}:{k}:{clean_model}:{clean_base_url}").as_bytes());
         let khash: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
         if existing_hashes.contains(&khash) {
             continue;
@@ -1292,6 +1577,8 @@ pub fn router_add_api_keys(
             key_hash: khash,
             key_enc: enc,
             account_id: cf_acc.clone(),
+            model: clean_model.clone(),
+            base_url: clean_base_url.clone(),
             created_at: now,
         });
     }
@@ -1299,6 +1586,144 @@ pub fn router_add_api_keys(
     write_vault_file(&path, &vault)?;
     guard.endpoints = build_endpoints_from_sources(&vault);
     Ok(collect_status_snapshot(&mut guard))
+}
+
+#[tauri::command]
+pub async fn router_test_api_key(
+    router: State<'_, RouterState>,
+    key_id: Option<String>,
+    provider: Option<String>,
+    api_key: Option<String>,
+    model: Option<String>,
+    account_id: Option<String>,
+    base_url: Option<String>,
+) -> Result<RouterKeyTestResult, String> {
+    let mut prov = provider.unwrap_or_default().trim().to_ascii_lowercase();
+    let mut raw_key = api_key.unwrap_or_default().trim().to_string();
+    let mut mdl = model.unwrap_or_default().trim().to_string();
+    let mut acc = account_id.unwrap_or_default().trim().to_string();
+    let mut burl = base_url.unwrap_or_default().trim().to_string();
+
+    if let Some(kid) = key_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let vault = {
+            let guard = router.inner.lock().map_err(|e| e.to_string())?;
+            read_vault_file(&guard.vault_dir.join("api_keys.enc.json"))
+        };
+        let rec = vault
+            .keys
+            .into_iter()
+            .find(|k| k.id == kid)
+            .ok_or_else(|| format!("Không tìm thấy API Key '{kid}' trong DPAPI Vault."))?;
+        prov = rec.provider.trim().to_ascii_lowercase();
+        raw_key = dpapi_decrypt(&rec.key_enc)?;
+        if mdl.is_empty() {
+            mdl = rec.model.trim().to_string();
+        }
+        if acc.is_empty() {
+            acc = rec.account_id.trim().to_string();
+        }
+        if burl.is_empty() {
+            burl = rec.base_url.trim().to_string();
+        }
+    }
+
+    if !is_supported_provider(&prov) {
+        return Ok(RouterKeyTestResult {
+            ok: false,
+            provider: prov,
+            model: mdl,
+            latency_ms: 0,
+            reply_preview: String::new(),
+            error: "Provider chưa hợp lệ.".to_string(),
+            resolved_account_id: acc,
+        });
+    }
+    if raw_key.len() < 12 {
+        return Ok(RouterKeyTestResult {
+            ok: false,
+            provider: prov,
+            model: mdl,
+            latency_ms: 0,
+            reply_preview: String::new(),
+            error: "API Key quá ngắn hoặc bị trống.".to_string(),
+            resolved_account_id: acc,
+        });
+    }
+    if mdl.is_empty() {
+        mdl = default_model_for_provider(&prov).to_string();
+    }
+
+    let mdl_ret = mdl.clone();
+    let t0 = Instant::now();
+    let res_pair = tauri::async_runtime::spawn_blocking(move || {
+        let mut resolved_acc = acc;
+        if prov == "cloudflare" && resolved_acc.is_empty() {
+            resolved_acc = discover_cloudflare_account_id(&raw_key);
+        }
+        if prov == "cloudflare" && resolved_acc.is_empty() {
+            return (
+                resolved_acc,
+                prov,
+                Err("Không tìm thấy Cloudflare Account ID. Hãy điền tay Account ID.".to_string()),
+            );
+        }
+        let ep = ProviderEndpoint {
+            endpoint_id: format!("test#{prov}:{mdl}"),
+            provider: prov,
+            model: mdl,
+            api_key: raw_key,
+            account_id: resolved_acc.clone(),
+            base_url: burl,
+            priority: 1,
+            status: "healthy".to_string(),
+            cooldown_until: 0,
+            requests: 0,
+            successes: 0,
+            errors: 0,
+            last_error: String::new(),
+            last_latency_ms: 0,
+            ewma_latency_ms: 0.0,
+        };
+        let msgs = vec![OllamaMessage {
+            role: "user".to_string(),
+            content: "Reply with exactly OK".to_string(),
+        }];
+        let call_res = call_provider_endpoint(
+            &ep,
+            "You are a concise health-check responder.",
+            &msgs,
+            false,
+            32,
+            if ep.provider == "gemini" { Some(0) } else { None },
+            "15",
+        );
+        (resolved_acc, ep.provider, call_res)
+    })
+    .await
+    .map_err(|e| format!("Lỗi luồng kiểm tra API Key: {e}"))?;
+
+    let latency_ms = t0.elapsed().as_millis() as u64;
+    let (resolved_acc, final_prov, call_res) = res_pair;
+    match call_res {
+        Ok(reply) => Ok(RouterKeyTestResult {
+            ok: true,
+            provider: final_prov,
+            model: mdl_ret,
+            latency_ms,
+            reply_preview: reply.chars().take(120).collect(),
+            error: String::new(),
+            resolved_account_id: resolved_acc,
+        }),
+        Err(err) => Ok(RouterKeyTestResult {
+            ok: false,
+            provider: final_prov,
+            model: mdl_ret,
+            latency_ms,
+            reply_preview: String::new(),
+            error: err,
+            resolved_account_id: resolved_acc,
+        }),
+    }
 }
 
 #[tauri::command]
@@ -1350,8 +1775,8 @@ pub async fn ask_9router(
         let msgs_clone = messages.clone();
         let t0 = Instant::now();
 
-        let call_res = tauri::async_runtime::spawn_blocking(move || match ep_clone.provider.as_str() {
-            "gemini" => call_gemini_endpoint(
+        let call_res = tauri::async_runtime::spawn_blocking(move || {
+            call_provider_endpoint(
                 &ep_clone,
                 &sys_clone,
                 &msgs_clone,
@@ -1359,36 +1784,7 @@ pub async fn ask_9router(
                 out_toks,
                 thinking_budget,
                 timeout_str,
-            ),
-            "groq" => call_openai_compat_endpoint(
-                &ep_clone,
-                "https://api.groq.com/openai/v1/chat/completions",
-                &sys_clone,
-                &msgs_clone,
-                use_json,
-                out_toks,
-                timeout_str,
-            ),
-            "cloudflare" => {
-                if ep_clone.account_id.trim().is_empty() {
-                    Err("Thiếu CLOUDFLARE_ACCOUNT_ID".to_string())
-                } else {
-                    let cf_url = format!(
-                        "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1/chat/completions",
-                        ep_clone.account_id.trim()
-                    );
-                    call_openai_compat_endpoint(
-                        &ep_clone,
-                        &cf_url,
-                        &sys_clone,
-                        &msgs_clone,
-                        use_json,
-                        out_toks,
-                        timeout_str,
-                    )
-                }
-            }
-            other => Err(format!("Provider không hỗ trợ: {other}")),
+            )
         })
         .await
         .map_err(|e| format!("Lỗi luồng 9Router: {e}"))?;
@@ -1443,8 +1839,8 @@ pub async fn ask_9router_ref(
         let msgs_clone = messages.clone();
         let t0 = Instant::now();
 
-        let call_res = tauri::async_runtime::spawn_blocking(move || match ep_clone.provider.as_str() {
-            "gemini" => call_gemini_endpoint(
+        let call_res = tauri::async_runtime::spawn_blocking(move || {
+            call_provider_endpoint(
                 &ep_clone,
                 &sys_clone,
                 &msgs_clone,
@@ -1452,36 +1848,7 @@ pub async fn ask_9router_ref(
                 out_toks,
                 None,
                 timeout_str,
-            ),
-            "groq" => call_openai_compat_endpoint(
-                &ep_clone,
-                "https://api.groq.com/openai/v1/chat/completions",
-                &sys_clone,
-                &msgs_clone,
-                false,
-                out_toks,
-                timeout_str,
-            ),
-            "cloudflare" => {
-                if ep_clone.account_id.trim().is_empty() {
-                    Err("Thiếu CLOUDFLARE_ACCOUNT_ID".to_string())
-                } else {
-                    let cf_url = format!(
-                        "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1/chat/completions",
-                        ep_clone.account_id.trim()
-                    );
-                    call_openai_compat_endpoint(
-                        &ep_clone,
-                        &cf_url,
-                        &sys_clone,
-                        &msgs_clone,
-                        false,
-                        out_toks,
-                        timeout_str,
-                    )
-                }
-            }
-            other => Err(format!("Provider không hỗ trợ: {other}")),
+            )
         })
         .await
         .map_err(|e| format!("Lỗi luồng 9Router: {e}"))?;
@@ -1666,6 +2033,7 @@ mod tests {
                         model: "gemini-3.5-flash".to_string(),
                         api_key: "key_one_1234567890".to_string(),
                         account_id: String::new(),
+                        base_url: String::new(),
                         priority: 10,
                         status: "healthy".to_string(),
                         cooldown_until: 0,
@@ -1682,6 +2050,7 @@ mod tests {
                         model: "llama-3.3-70b-versatile".to_string(),
                         api_key: "gsk_two_1234567890".to_string(),
                         account_id: String::new(),
+                        base_url: String::new(),
                         priority: 18,
                         status: "healthy".to_string(),
                         cooldown_until: 0,

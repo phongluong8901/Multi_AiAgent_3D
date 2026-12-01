@@ -105,7 +105,14 @@ fn resolve_proj12_root() -> Option<PathBuf> {
 }
 
 fn resolve_python_for_proj12(proj12_root: &Path) -> Option<PathBuf> {
-    let mut candidates = vec![proj12_root.join(".venv").join("Scripts").join("python.exe")];
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("python_embed").join("python.exe"));
+            candidates.push(dir.join("resources").join("python_embed").join("python.exe"));
+        }
+    }
+    candidates.push(proj12_root.join(".venv").join("Scripts").join("python.exe"));
     if let Some(ws) = proj12_root.parent() {
         candidates.push(
             ws.join("proj11_AI_use_Skills")

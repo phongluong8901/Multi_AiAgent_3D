@@ -55,6 +55,8 @@ import {
   parseClipboardCommand,
   parseDeepSystemCommand,
   parseDesktopIconCommand,
+  parseMapCommand,
+  parseMapPoiCommand,
   parseProcessCommand,
   parseStickyNoteCommand,
   parseTimerCommand,
@@ -157,7 +159,13 @@ import {
   TranslateResult,
   WeatherEffectMode,
   WeatherInfo,
+  WeatherSkyCondition,
+  WeatherTimeSetting,
 } from '../core/types';
+import {
+  getResolvedWeatherSummary,
+  triggerWeatherRainbow3D,
+} from '../core/weather3d';
 import {
   playCastRodSound,
   playSuccessChimeSound,
@@ -175,7 +183,12 @@ import {
   arrangeDesktopIcons,
   startDragDesktopIcon,
 } from '../physics/desktopIconInteract';
-import { AccessoryType, equipAccessory3D } from '../characters/accessories3d';
+import {
+  AccessoryType,
+  equipAccessory3D,
+  getCostumeSignatureByAccessory,
+  isCostumeAccessory,
+} from '../characters/accessories3d';
 import {
   clearTemporaryAccessoryTimer,
   triggerGooseMischiefMode,
@@ -897,8 +910,8 @@ function resolveWeatherModeFromInfo(w: WeatherInfo): WeatherEffectMode {
     code === 85 ||
     code === 86 ||
     /tuyết|tuyet|băng|rét|sương giá|snow|sleet|ice|frost|blizzard/.test(desc) ||
-    w.temp_c <= 18 ||
-    w.feels_like_c <= 17
+    w.temp_c <= 16 ||
+    w.feels_like_c <= 15
   ) {
     return 'cold';
   }
@@ -909,17 +922,41 @@ function resolveWeatherModeFromInfo(w: WeatherInfo): WeatherEffectMode {
   ) {
     return 'wind';
   }
-  if (w.is_day === false || (w.is_day === undefined && (hour >= 18 || hour < 6))) {
+  if (w.is_day === false || (w.is_day === undefined && (hour >= 19 || hour < 5))) {
     return 'night';
   }
   if (
-    w.temp_c >= 31 ||
-    w.feels_like_c >= 33 ||
-    (/nắng|nang\b|sunny|hot/.test(desc) && w.temp_c >= 28)
+    w.temp_c >= 33 ||
+    w.feels_like_c >= 34 ||
+    (/nắng|nang\b|sunny|hot/.test(desc) && w.temp_c >= 31)
   ) {
     return 'hot';
   }
   return 'clear';
+}
+
+export function mapCustomWeatherToEffectMode(
+  sky: WeatherSkyCondition,
+  tempC: number,
+  timeOverride: WeatherTimeSetting
+): WeatherEffectMode {
+  if (sky === 'rain' || sky === 'storm') {
+    return tempC <= 16 ? 'cold' : 'rain';
+  }
+  if (sky === 'wind') return 'wind';
+  if (timeOverride === 'night') return 'night';
+  if (tempC <= 16) return 'cold';
+  if (tempC >= 33) return 'hot';
+  return 'clear';
+}
+
+function checkPostRainRainbowTransition() {
+  const summary = getResolvedWeatherSummary();
+  const hasPrecip = summary.precip !== 'none';
+  if (appState.weatherLastHadPrecip && !hasPrecip && summary.timeOfDay !== 'night') {
+    triggerWeatherRainbow3D(20);
+  }
+  appState.weatherLastHadPrecip = hasPrecip;
 }
 
 const WEATHER_ACCESSORY_SET = new Set<AccessoryType>([
@@ -931,6 +968,10 @@ const WEATHER_ACCESSORY_SET = new Set<AccessoryType>([
 ]);
 
 function applyWeatherAccessory(mode: WeatherEffectMode) {
+  // Không tự ý tháo/đè trang phục Siêu Anh Hùng (Captain America, Thor, Spider-Man, Iron Man)
+  if (isCostumeAccessory(appState.activeAccessory)) {
+    return;
+  }
   const desired: AccessoryType =
     mode === 'hot'
       ? 'sun_hat_glasses'
@@ -985,6 +1026,7 @@ export async function runWeatherCheck(city?: string, interactive = true): Promis
       const nextMode = resolveWeatherModeFromInfo(w);
       appState.weatherMode = nextMode;
       applyWeatherAccessory(nextMode);
+      checkPostRainRainbowTransition();
       updateStudioWeatherPreviewUi();
       syncWeatherUiAndTriggerEvent(nextMode, 'auto', interactive || nextMode !== prevMode);
       const summary = `Thời tiết ${w.location}: ${w.temp_c}°C (cảm giác ${w.feels_like_c}°C), ${w.description}, độ ẩm ${w.humidity_pct}%, gió ${w.wind_kmh} km/h (${nextMode})`;
@@ -2632,15 +2674,36 @@ export function updateWeatherDashboard(w: WeatherInfo) {
   setTxt('val-weather-hum', `${w.humidity_pct}%`);
   setTxt('val-weather-wind', `${w.wind_kmh.toFixed(1)} km/h`);
   setTxt('val-weather-desc', w.description);
+  const summary = getResolvedWeatherSummary();
+  const fxTag = summary.precip !== 'none' ? summary.precipLabelVi : summary.skyLabelVi;
+  setTxt(
+    'val-weather-season-time',
+    `${summary.seasonLabelVi} | ${summary.timeLabelVi} | ${fxTag}`
+  );
 }
 
 export function updateStudioWeatherPreviewUi() {
   const preview = document.getElementById('studio-weather-live-preview');
+  const summary = getResolvedWeatherSummary();
+  const fxTag = summary.precip !== 'none' ? summary.precipLabelVi : summary.skyLabelVi;
+  const extraFlags = [
+    summary.isHumidMist ? 'Nồm ẩm' : '',
+    summary.isMonsoonWind ? 'Gió mùa' : '',
+    summary.isBlazingHot ? 'Sóng nhiệt' : '',
+    summary.hasRainbow ? 'Cầu vồng 3D' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+  const extraTxt = extraFlags ? ` [${extraFlags}]` : '';
+  const seasonTxt = `${summary.seasonLabelVi} | ${summary.timeLabelVi} | ${fxTag}${extraTxt}`;
+  const seasonSub = document.getElementById('val-weather-season-time');
+  if (seasonSub) seasonSub.textContent = seasonTxt;
+
   if (!preview) return;
   if (appState.weatherSourceMode === 'custom') {
-    preview.textContent = `[CUSTOM] ${appState.weatherCustomLocation}: ${appState.weatherCustomTempC.toFixed(1)}°C | Độ ẩm ${appState.weatherCustomHumidityPct}% | ${appState.weatherCustomDesc} (${appState.weatherCustomMode})`;
+    preview.textContent = `[CUSTOM] ${appState.weatherCustomLocation}: ${appState.weatherCustomTempC.toFixed(1)}°C | Ẩm ${appState.weatherCustomHumidityPct}% | Gió ${appState.weatherCustomWindKmh.toFixed(0)} km/h -> ${seasonTxt}`;
   } else {
-    preview.textContent = `[API LIVE] ${appState.weatherLocation}: ${appState.weatherTempC.toFixed(1)}°C | Độ ẩm ${appState.weatherHumidity}% | ${appState.weatherDesc} (${appState.weatherMode})`;
+    preview.textContent = `[API LIVE] ${appState.weatherLocation}: ${appState.weatherTempC.toFixed(1)}°C | Ẩm ${appState.weatherHumidity}% | Gió ${appState.weatherWindKmh.toFixed(0)} km/h -> ${seasonTxt}`;
   }
 }
 
@@ -2660,21 +2723,29 @@ export async function syncLiveWeather3D(
     }
 
     if (overrideMode === 'auto' && appState.weatherSourceMode === 'custom' && cityOverride === undefined) {
-      const customMode = appState.weatherCustomMode || 'clear';
+      const customMode = mapCustomWeatherToEffectMode(
+        appState.weatherCustomSky,
+        appState.weatherCustomTempC,
+        appState.weatherTimeOverride
+      );
+      appState.weatherCustomMode = customMode;
       const customInfo: WeatherInfo = {
         location: appState.weatherCustomLocation || 'Tùy chỉnh',
         temp_c: appState.weatherCustomTempC,
         feels_like_c: appState.weatherCustomTempC,
         humidity_pct: appState.weatherCustomHumidityPct,
-        wind_kmh: customMode === 'wind' ? 28 : 8,
+        wind_kmh: appState.weatherCustomWindKmh,
         description: appState.weatherCustomDesc || 'Thời tiết tùy chỉnh',
       };
       updateWeatherDashboard(customInfo);
       appState.weatherMode = customMode;
       applyWeatherAccessory(customMode);
+      checkPostRainRainbowTransition();
       updateStudioWeatherPreviewUi();
       syncWeatherUiAndTriggerEvent(customMode, 'auto', interactive || customMode !== prevMode);
-      const msg = `[THỜI TIẾT CUSTOM] ${customInfo.location}: ${customInfo.temp_c.toFixed(1)}°C, Độ ẩm ${customInfo.humidity_pct}% - ${customInfo.description}. Hiệu ứng 3D: "${customMode}".`;
+      const summary = getResolvedWeatherSummary();
+      const fxTag = summary.precip !== 'none' ? summary.precipLabelVi : summary.skyLabelVi;
+      const msg = `[THỜI TIẾT CUSTOM] ${customInfo.location}: ${customInfo.temp_c.toFixed(1)}°C, Ẩm ${customInfo.humidity_pct}%, Gió ${customInfo.wind_kmh.toFixed(0)} km/h | ${summary.seasonLabelVi} - ${summary.timeLabelVi} - ${fxTag}.`;
       if (interactive) {
         showTelemetrySection('weather');
         pushDashboardAlert(msg);
@@ -2686,6 +2757,7 @@ export async function syncLiveWeather3D(
     if (overrideMode !== 'auto') {
       appState.weatherMode = overrideMode;
       applyWeatherAccessory(overrideMode);
+      checkPostRainRainbowTransition();
       updateStudioWeatherPreviewUi();
       syncWeatherUiAndTriggerEvent(overrideMode, overrideMode, interactive || overrideMode !== prevMode);
       const labels: Record<WeatherEffectMode, string> = {
@@ -2711,9 +2783,12 @@ export async function syncLiveWeather3D(
       const mode = resolveWeatherModeFromInfo(w);
       appState.weatherMode = mode;
       applyWeatherAccessory(mode);
+      checkPostRainRainbowTransition();
       updateStudioWeatherPreviewUi();
       syncWeatherUiAndTriggerEvent(mode, 'auto', interactive || mode !== prevMode);
-      const msg = `[THỜI TIẾT LIVE] ${w.location}: ${w.temp_c.toFixed(1)}°C (cảm giác ${w.feels_like_c.toFixed(1)}°C), Độ ẩm ${w.humidity_pct}%, Gió ${w.wind_kmh.toFixed(1)} km/h - ${w.description}. Hiệu ứng 3D: "${mode}".`;
+      const summary = getResolvedWeatherSummary();
+      const fxTag = summary.precip !== 'none' ? summary.precipLabelVi : summary.skyLabelVi;
+      const msg = `[THỜI TIẾT LIVE] ${w.location}: ${w.temp_c.toFixed(1)}°C (cảm giác ${w.feels_like_c.toFixed(1)}°C), Độ ẩm ${w.humidity_pct}%, Gió ${w.wind_kmh.toFixed(1)} km/h - ${w.description} | ${summary.seasonLabelVi} - ${summary.timeLabelVi} - ${fxTag}.`;
       if (interactive) {
         showTelemetrySection('weather');
         pushDashboardAlert(msg);
@@ -2722,9 +2797,10 @@ export async function syncLiveWeather3D(
       return msg;
     } catch {
       const hour = new Date().getHours();
-      const fallbackMode: WeatherEffectMode = hour >= 18 || hour < 6 ? 'night' : 'clear';
+      const fallbackMode: WeatherEffectMode = hour >= 19 || hour < 5 ? 'night' : 'clear';
       appState.weatherMode = fallbackMode;
       applyWeatherAccessory(fallbackMode);
+      checkPostRainRainbowTransition();
       updateStudioWeatherPreviewUi();
       syncWeatherUiAndTriggerEvent(fallbackMode, 'auto', interactive || fallbackMode !== prevMode);
       const msg = `[THỜI TIẾT 3D] Offline -> tự động đặt chế độ "${fallbackMode}".`;
@@ -3282,6 +3358,14 @@ export async function triggerRandomFeatureOrEffect(interactive = true): Promise<
     return msg;
   }
   if (roll < 0.56) {
+    const heroSig = getCostumeSignatureByAccessory(appState.activeAccessory);
+    if (heroSig) {
+      previewClip(heroSig.clipId);
+      appState.setExpression(heroSig.expression, 4.8);
+      const msg = heroSig.catchphrase;
+      if (interactive) speak(msg);
+      return msg;
+    }
     const hats: AccessoryType[] = ['crown', 'cyber_visor', 'headset', 'propeller', 'halo'];
     const randomHat = hats[Math.floor(Math.random() * hats.length)];
     clearTemporaryAccessoryTimer();
@@ -5329,7 +5413,7 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
     pushChatHistory('user', text);
     toggleTarotModal(true);
     const msg =
-      '[TAROT & TỬ VI 6H] Tớ đã mở bàn trải bài Tarot cho bạn! Chọn 1 trong 3 lá bài hoặc nhấn "Bốc & Lật Quẻ Tarot Ngay" để Vịt làm phép lật thẻ 3D định vận Cát/Hung nhé.';
+      '[TAROT & TỬ VI 6H] Vịt đang làm phép lật thẻ 3D định vận Cát/Hung, kết thúc sẽ hiện thẻ bài kết quả ngay!';
     speak(msg);
     pushChatHistory('assistant', msg);
     return true;
@@ -5530,7 +5614,36 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
     return true;
   }
 
-  // 0b. Phụ kiện 3D, Vịt Tinh Nghịch & Nhảy Theo Nhạc
+  // 0b. Phụ kiện 3D, Vịt Tinh Nghịch, Nhảy Theo Nhạc & Bản Đồ 2D/3D/Globe + Tìm POI quanh đây
+  const poiCmd = parseMapPoiCommand(text);
+  if (poiCmd !== null) {
+    pushChatHistory('user', text);
+    window.dispatchEvent(new CustomEvent('duck-map-poi-search', { detail: { category: poiCmd } }));
+    const poiLabels = {
+      cafe: 'Quán Cafe',
+      restaurant: 'Quán Ăn',
+      fuel: 'Cây Xăng',
+      atm: 'ATM / Ngân Hàng',
+    };
+    const reply = `[MAP POI] Đang mở bản đồ và quét ${poiLabels[poiCmd]} gần vị trí hiện tại!`;
+    pushChatHistory('assistant', reply);
+    speak(reply);
+    return true;
+  }
+
+  const mapCmd = parseMapCommand(text);
+  if (mapCmd !== null) {
+    pushChatHistory('user', text);
+    window.dispatchEvent(new CustomEvent('duck-open-map-world', { detail: { action: mapCmd } }));
+    const reply =
+      mapCmd === 'close'
+        ? '[MAP WORLD] Đã đóng toàn bộ cửa sổ bản đồ!'
+        : `[MAP WORLD] Đang mở chế độ bản đồ (${mapCmd === 'all' ? '2D + 3D Buildings + Globe' : mapCmd})!`;
+    pushChatHistory('assistant', reply);
+    speak(reply);
+    return true;
+  }
+
   const accCmd = parseAccessoryCommand(text);
   if (accCmd !== null) {
     pushChatHistory('user', text);
