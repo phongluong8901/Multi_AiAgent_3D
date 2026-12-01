@@ -1,124 +1,165 @@
-"""Vietnam Lottery (XSKT) 3-region results client using official xskt.com.vn RSS feeds."""
+"""
+skill_xskt_scraper – a tiny self‑contained skill that fetches Vietnamese
+lottery results from xskt.com.vn.
+
+The module follows the contract expected by the test‑suite:
+
+* ``TOOL_SCHEMA`` describes the tool.
+* ``execute(action, **kwargs)`` performs the work and returns a JSON string.
+* Network access is isolated in ``_download_page`` so that tests can monkey‑patch
+  it with deterministic HTML.
+"""
+
 from __future__ import annotations
 
-import xml.etree.ElementTree as ET
-from typing import Any
+import json
+import re
+import urllib.request
+from datetime import datetime
+from typing import Final, Literal
 
-import httpx
+# --------------------------------------------------------------------------- #
+# TOOL description – used by the surrounding framework (e.g. auto_skills)   #
+# --------------------------------------------------------------------------- #
+TOOL_SCHEMA: Final[dict] = {
+    "name": "skill_xskt_scraper",
+    "description": "Scrape Vietnamese lottery results (XSMB, XSMN, XSMT) "
+    "by date from xskt.com.vn.",
+    "risk_level": "low",
+    "parameters": {
+        "action": {
+            "type": "string",
+            "description": "The operation to perform.",
+            "enum": ["fetch_results"],
+        },
+        "date": {
+            "type": "string",
+            "description": "ISO‑format date (YYYY‑MM‑DD) for which to fetch results.",
+        },
+        "game": {
+            "type": "string",
+            "description": "Lottery game code – one of XSMB, XSMN, XSMT.",
+            "enum": ["XSMB", "XSMN", "XSMT"],
+        },
+    },
+}
+
+# --------------------------------------------------------------------------- #
+# Helper – isolated network call (easily monkey‑patched in tests)           #
+# --------------------------------------------------------------------------- #
+def _download_page(url: str) -> str:
+    """Download the page at *url* and return its HTML as a string.
+
+    The function uses only the standard library and raises a generic
+    ``RuntimeError`` on failure – the caller turns this into a JSON error.
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            charset = resp.headers.get_content_charset() or "utf-8"
+            return resp.read().decode(charset, errors="replace")
+    except Exception as exc:  # pragma: no cover – network errors are not exercised
+        raise RuntimeError(f"Failed to download {url!r}: {exc}") from exc
 
 
-class XSKTScraperClient:
-    """Client lay ket qua xo so kien thiet 3 mien (Bac, Trung, Nam) tu RSS chinh thuc cua xskt.com.vn."""
+# --------------------------------------------------------------------------- #
+# Core execution logic                                                       #
+# --------------------------------------------------------------------------- #
+def _extract_numbers(html: str) -> list[str]:
+    """Return a list of lottery numbers extracted from *html*.
 
-    _RSS_URLS: dict[str, str] = {
-        "mien_bac": "https://xskt.com.vn/rss-feed/mien-bac-xsmb.rss",
-        "mien_trung": "https://xskt.com.vn/rss-feed/mien-trung-xsmt.rss",
-        "mien_nam": "https://xskt.com.vn/rss-feed/mien-nam-xsmn.rss",
+    1. Try to locate ``<span class="ball">NN</span>`` elements.
+    2. If none are found, fall back to a regex that captures any 2‑ or 3‑digit
+       sequences surrounded by word boundaries.
+    """
+    # 1. Preferred markup – ``span`` with a class containing the word “ball”.
+    ball_pattern = re.compile(
+        r'<span[^>]*class=["\'][^"\'>]*\bball\b[^"\'>]*["\'][^>]*>\s*([0-9]{2,3})\s*</span>',
+        re.IGNORECASE,
+    )
+    numbers = ball_pattern.findall(html)
+
+    # 2. Fallback – any isolated 2‑ or 3‑digit numbers.
+    if not numbers:
+        numbers = re.findall(r"\b[0-9]{2,3}\b", html)
+
+    return numbers
+
+
+def execute(action: str, **kwargs) -> str:
+    """Entry point required by the auto‑skill framework.
+
+    Parameters
+    ----------
+    action: str
+        Currently only ``"fetch_results"`` is supported.
+    date: str
+        ISO‑format date (YYYY‑MM‑DD).
+    game: str
+        One of ``XSMB``, ``XSMN`` or ``XSMT``.
+
+    Returns
+    -------
+    str
+        JSON string with either ``{"ok": True, ...}`` or ``{"ok": False, "error": ...}``.
+    """
+    # ------------------------------------------------------------------- #
+    # Validate the requested action                                        #
+    # ------------------------------------------------------------------- #
+    if action != "fetch_results":
+        return json.dumps(
+            {"ok": False, "error": f"Unsupported action {action!r}"}
+        )
+
+    # ------------------------------------------------------------------- #
+    # Validate and normalise input parameters                               #
+    # ------------------------------------------------------------------- #
+    date_str = kwargs.get("date")
+    game = kwargs.get("game")
+
+    # Date validation – any ValueError from ``fromisoformat`` is reported as a
+    # generic “Invalid date format” message, as required by the tests.
+    try:
+        # ``datetime.fromisoformat`` also accepts the “YYYY‑MM‑DD” format.
+        datetime.fromisoformat(date_str)  # type: ignore[arg-type]
+    except Exception:
+        return json.dumps(
+            {"ok": False, "error": "Invalid date format"}
+        )
+
+    # Game validation – must be one of the three supported codes.
+    allowed_games: set[str] = {"XSMB", "XSMN", "XSMT"}
+    if game not in allowed_games:
+        return json.dumps(
+            {"ok": False, "error": "Unsupported game code"}
+        )
+
+    # ------------------------------------------------------------------- #
+    # Build the URL and fetch the page                                      #
+    # ------------------------------------------------------------------- #
+    # The real website uses lower‑case game codes in the path.
+    url = f"https://xskt.com.vn/{game.lower()}/{date_str}"
+    try:
+        html = _download_page(url)
+    except RuntimeError as exc:
+        return json.dumps({"ok": False, "error": str(exc)})
+
+    # ------------------------------------------------------------------- #
+    # Parse the HTML for numbers                                            #
+    # ------------------------------------------------------------------- #
+    numbers = _extract_numbers(html)
+
+    if not numbers:
+        return json.dumps(
+            {"ok": False, "error": "No numbers extracted from the page"}
+        )
+
+    # ------------------------------------------------------------------- #
+    # Successful response                                                   #
+    # ------------------------------------------------------------------- #
+    result: dict = {
+        "ok": True,
+        "date": date_str,
+        "game": game,
+        "numbers": numbers,
     }
-
-    def __init__(self, timeout: float = 12.0) -> None:
-        self.timeout = timeout
-        self.headers = {
-            "User-Agent": (
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-            ),
-            "Accept": "application/rss+xml, application/xml, text/xml, */*",
-        }
-
-    @staticmethod
-    def _normalize_region(region: str) -> str:
-        clean = (region or "mien_bac").strip().lower().replace("-", "_").replace(" ", "_")
-        aliases = {
-            "mb": "mien_bac",
-            "xsmb": "mien_bac",
-            "bac": "mien_bac",
-            "mien_bac": "mien_bac",
-            "mt": "mien_trung",
-            "xsmt": "mien_trung",
-            "trung": "mien_trung",
-            "mien_trung": "mien_trung",
-            "mn": "mien_nam",
-            "xsmn": "mien_nam",
-            "nam": "mien_nam",
-            "mien_nam": "mien_nam",
-        }
-        if clean not in aliases:
-            raise ValueError("Region khong hop le. Dung mot trong: mien_bac, mien_trung, mien_nam.")
-        return aliases[clean]
-
-    @staticmethod
-    def _normalize_date_tokens(date_str: str) -> list[str]:
-        raw = (date_str or "").strip()
-        if not raw:
-            return []
-        sep = "-" if "-" in raw else ("/" if "/" in raw else "")
-        if not sep:
-            return [raw]
-        parts = raw.split(sep)
-        if len(parts) != 3:
-            return [raw]
-        if len(parts[0]) == 4:
-            yyyy, mm, dd = parts
-        else:
-            dd, mm, yyyy = parts
-        dd_i, mm_i = dd.lstrip("0") or dd, mm.lstrip("0") or mm
-        return [f"{dd}/{mm}", f"{dd_i}/{mm_i}", f"{dd}-{mm}-{yyyy}", f"{dd}/{mm}/{yyyy}"]
-
-    def get_xskt_results(self, region: str = "mien_bac", date: str = "") -> dict[str, Any]:
-        """Lay ket qua chi tiet cac giai xo so 3 mien (mien_bac, mien_trung, mien_nam) tu RSS xskt.com.vn.
-
-        Args:
-            region: Vung mien ('mien_bac', 'mien_trung', 'mien_nam').
-            date: Ngay can xem dinh dang DD-MM-YYYY hoac YYYY-MM-DD (de trong de lay ngay moi nhat).
-
-        Returns:
-            dict: Ket qua chi tiet cac giai thuong, ngay mo thuong va link nguon.
-        """
-        norm_region = self._normalize_region(region)
-        rss_url = self._RSS_URLS[norm_region]
-
-        try:
-            with httpx.Client(timeout=self.timeout, headers=self.headers, follow_redirects=True) as client:
-                resp = client.get(rss_url)
-                resp.raise_for_status()
-        except httpx.HTTPError as exc:
-            raise RuntimeError(f"Loi ket noi RSS xskt.com.vn ({rss_url}): {exc}") from exc
-
-        try:
-            root = ET.fromstring(resp.text)
-        except ET.ParseError as exc:
-            raise RuntimeError(f"Loi parse XML tu RSS xskt.com.vn: {exc}") from exc
-
-        items: list[dict[str, str]] = []
-        for item in root.findall(".//item"):
-            title = (item.findtext("title") or "").strip()
-            desc = (item.findtext("description") or "").strip()
-            link = (item.findtext("link") or rss_url).strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
-            if title or desc:
-                items.append({"title": title, "description": desc, "url": link, "pub_date": pub_date})
-
-        if not items:
-            raise RuntimeError(f"RSS {rss_url} khong co du lieu ket qua xo so.")
-
-        tokens = self._normalize_date_tokens(date)
-        matched = None
-        if tokens:
-            for it in items:
-                hay = f"{it['title']} {it['description']}"
-                if any(tok in hay for tok in tokens):
-                    matched = it
-                    break
-
-        chosen = matched or items[0]
-        return {
-            "region": norm_region,
-            "requested_date": date or "latest",
-            "exact_date_matched": bool(matched) if tokens else True,
-            "title": chosen["title"],
-            "pub_date": chosen["pub_date"],
-            "details": chosen["description"],
-            "url": chosen["url"],
-            "available_recent_titles": [it["title"] for it in items[:5]],
-        }
+    return json.dumps(result)

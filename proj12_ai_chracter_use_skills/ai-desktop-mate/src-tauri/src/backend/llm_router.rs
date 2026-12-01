@@ -1,12 +1,12 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::os::raw::{c_char, c_int, c_uchar, c_ulong, c_void};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::io::Write;
 use std::sync::Mutex;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use tauri::State;
+use tauri::{Emitter, State};
 
 use crate::backend::cloud_hub::sha256_bytes;
 use crate::backend::llm::{parse_gemini_candidate_text, read_env_value, OllamaMessage};
@@ -383,6 +383,36 @@ pub struct RouterChatResponse {
     pub endpoint_id: String,
     pub latency_ms: u64,
     pub rotated_attempts: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RouterToolDecl {
+    pub name: String,
+    pub description: String,
+    #[serde(default)]
+    pub parameters: serde_json::Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RouterToolCall {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct RouterAgentResponse {
+    pub reply: String,
+    pub tool_calls: Vec<RouterToolCall>,
+    pub provider: String,
+    pub model: String,
+    pub endpoint_id: String,
+    pub latency_ms: u64,
+    pub rotated_attempts: usize,
+    pub used_native_tools: bool,
+    pub streamed: bool,
+    pub transport: String,
 }
 
 impl ProviderEndpoint {
@@ -1058,12 +1088,365 @@ impl RouterState {
     }
 }
 
+// ============================================================================
+// Native WinHTTP Keep-Alive + Real-Time SSE Streaming Client (Zero-Crate)
+// Falls back to curl.exe automatically if winhttp.dll is unavailable.
+// ============================================================================
+
+#[cfg(windows)]
+mod winhttp_native {
+    use super::{LoadLibraryA, GetProcAddress};
+    use std::ffi::c_void;
+    use std::os::raw::c_char;
+    use std::sync::OnceLock;
+
+    type HInternet = *mut c_void;
+
+    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
+    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
+    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+    const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
+    const WINHTTP_ADDREQ_FLAG_REPLACE: u32 = 0x8000_0000;
+
+    type FnWinHttpOpen = unsafe extern "system" fn(
+        *const u16, u32, *const u16, *const u16, u32,
+    ) -> HInternet;
+    type FnWinHttpConnect = unsafe extern "system" fn(
+        HInternet, *const u16, u16, u32,
+    ) -> HInternet;
+    type FnWinHttpOpenRequest = unsafe extern "system" fn(
+        HInternet, *const u16, *const u16, *const u16, *const u16, *const *const u16, u32,
+    ) -> HInternet;
+    type FnWinHttpAddRequestHeaders = unsafe extern "system" fn(
+        HInternet, *const u16, u32, u32,
+    ) -> i32;
+    type FnWinHttpSendRequest = unsafe extern "system" fn(
+        HInternet, *const u16, u32, *const c_void, u32, u32, usize,
+    ) -> i32;
+    type FnWinHttpReceiveResponse = unsafe extern "system" fn(HInternet, *mut c_void) -> i32;
+    type FnWinHttpQueryDataAvailable = unsafe extern "system" fn(HInternet, *mut u32) -> i32;
+    type FnWinHttpReadData = unsafe extern "system" fn(HInternet, *mut c_void, u32, *mut u32) -> i32;
+    type FnWinHttpSetTimeouts = unsafe extern "system" fn(HInternet, i32, i32, i32, i32) -> i32;
+    type FnWinHttpCloseHandle = unsafe extern "system" fn(HInternet) -> i32;
+
+    pub struct WinHttpClient {
+        session: usize, // HINTERNET stored as usize for Send+Sync (WinHTTP session handle is thread-safe)
+        connect: FnWinHttpConnect,
+        open_request: FnWinHttpOpenRequest,
+        add_headers: FnWinHttpAddRequestHeaders,
+        send_request: FnWinHttpSendRequest,
+        receive_response: FnWinHttpReceiveResponse,
+        query_available: FnWinHttpQueryDataAvailable,
+        read_data: FnWinHttpReadData,
+        set_timeouts: FnWinHttpSetTimeouts,
+        close_handle: FnWinHttpCloseHandle,
+    }
+
+    unsafe impl Send for WinHttpClient {}
+    unsafe impl Sync for WinHttpClient {}
+
+    static CLIENT: OnceLock<Option<WinHttpClient>> = OnceLock::new();
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    struct ParsedUrl {
+        host: String,
+        port: u16,
+        path_and_query: String,
+        is_https: bool,
+    }
+
+    fn parse_url(url: &str) -> Result<ParsedUrl, String> {
+        let trimmed = url.trim();
+        let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
+            (true, r)
+        } else if let Some(r) = trimmed.strip_prefix("http://") {
+            (false, r)
+        } else {
+            return Err(format!("URL không hợp lệ: {trimmed}"));
+        };
+        let (authority, path_and_query) = match rest.find('/') {
+            Some(i) => (&rest[..i], rest[i..].to_string()),
+            None => (rest, "/".to_string()),
+        };
+        let (host, port) = match authority.rfind(':') {
+            Some(i) => {
+                if let Ok(p) = authority[i + 1..].parse::<u16>() {
+                    (authority[..i].to_string(), p)
+                } else {
+                    (authority.to_string(), if is_https { 443 } else { 80 })
+                }
+            }
+            None => (authority.to_string(), if is_https { 443 } else { 80 }),
+        };
+        if host.is_empty() {
+            return Err(format!("Thiếu host trong URL: {trimmed}"));
+        }
+        Ok(ParsedUrl {
+            host,
+            port,
+            path_and_query,
+            is_https,
+        })
+    }
+
+    pub fn get_client() -> Option<&'static WinHttpClient> {
+        CLIENT
+            .get_or_init(|| unsafe {
+                let hmod = LoadLibraryA(b"winhttp.dll\0".as_ptr() as *const c_char);
+                if hmod.is_null() {
+                    return None;
+                }
+                macro_rules! sym {
+                    ($name:literal, $ty:ty) => {{
+                        let p = GetProcAddress(hmod, concat!($name, "\0").as_ptr() as *const c_char);
+                        if p.is_null() {
+                            return None;
+                        }
+                        std::mem::transmute::<*mut c_void, $ty>(p)
+                    }};
+                }
+                let open = sym!("WinHttpOpen", FnWinHttpOpen);
+                let connect = sym!("WinHttpConnect", FnWinHttpConnect);
+                let open_request = sym!("WinHttpOpenRequest", FnWinHttpOpenRequest);
+                let add_headers = sym!("WinHttpAddRequestHeaders", FnWinHttpAddRequestHeaders);
+                let send_request = sym!("WinHttpSendRequest", FnWinHttpSendRequest);
+                let receive_response = sym!("WinHttpReceiveResponse", FnWinHttpReceiveResponse);
+                let query_available = sym!("WinHttpQueryDataAvailable", FnWinHttpQueryDataAvailable);
+                let read_data = sym!("WinHttpReadData", FnWinHttpReadData);
+                let set_timeouts = sym!("WinHttpSetTimeouts", FnWinHttpSetTimeouts);
+                let close_handle = sym!("WinHttpCloseHandle", FnWinHttpCloseHandle);
+
+                let ua = to_wide("DuckAIManager/2.0");
+                let mut session = open(
+                    ua.as_ptr(),
+                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                    std::ptr::null(),
+                    std::ptr::null(),
+                    0,
+                );
+                if session.is_null() {
+                    session = open(
+                        ua.as_ptr(),
+                        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                        std::ptr::null(),
+                        std::ptr::null(),
+                        0,
+                    );
+                }
+                if session.is_null() {
+                    return None;
+                }
+                Some(WinHttpClient {
+                    session: session as usize,
+                    connect,
+                    open_request,
+                    add_headers,
+                    send_request,
+                    receive_response,
+                    query_available,
+                    read_data,
+                    set_timeouts,
+                    close_handle,
+                })
+            })
+            .as_ref()
+    }
+
+    pub fn is_available() -> bool {
+        get_client().is_some()
+    }
+
+    struct HandleGuard {
+        h: HInternet,
+        close: FnWinHttpCloseHandle,
+    }
+    impl Drop for HandleGuard {
+        fn drop(&mut self) {
+            if !self.h.is_null() {
+                unsafe {
+                    (self.close)(self.h);
+                }
+            }
+        }
+    }
+
+    pub fn post_streaming<F>(
+        url: &str,
+        headers: &[(&str, String)],
+        payload_bytes: &[u8],
+        timeout_ms: i32,
+        mut on_chunk: F,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&[u8]),
+    {
+        let client = get_client().ok_or_else(|| "winhttp.dll không khả dụng".to_string())?;
+        let parsed = parse_url(url)?;
+        let host_w = to_wide(&parsed.host);
+        let method_w = to_wide("POST");
+        let path_w = to_wide(&parsed.path_and_query);
+
+        unsafe {
+            let h_conn = (client.connect)(client.session as HInternet, host_w.as_ptr(), parsed.port, 0);
+            if h_conn.is_null() {
+                return Err(format!("WinHttpConnect thất bại tới {}", parsed.host));
+            }
+            let _conn_guard = HandleGuard { h: h_conn, close: client.close_handle };
+
+            let flags = if parsed.is_https { WINHTTP_FLAG_SECURE } else { 0 };
+            let h_req = (client.open_request)(
+                h_conn,
+                method_w.as_ptr(),
+                path_w.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null(),
+                flags,
+            );
+            if h_req.is_null() {
+                return Err("WinHttpOpenRequest thất bại".to_string());
+            }
+            let _req_guard = HandleGuard { h: h_req, close: client.close_handle };
+
+            let _ = (client.set_timeouts)(h_req, 10_000, 10_000, timeout_ms, timeout_ms);
+
+            let mut hdr_block = String::from("Content-Type: application/json\r\nConnection: keep-alive\r\n");
+            for (k, v) in headers {
+                hdr_block.push_str(k);
+                hdr_block.push_str(": ");
+                hdr_block.push_str(v);
+                hdr_block.push_str("\r\n");
+            }
+            let hdr_w = to_wide(&hdr_block);
+            let _ = (client.add_headers)(
+                h_req,
+                hdr_w.as_ptr(),
+                (hdr_w.len().saturating_sub(1)) as u32,
+                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
+            );
+
+            let body_ptr = if payload_bytes.is_empty() {
+                std::ptr::null()
+            } else {
+                payload_bytes.as_ptr() as *const c_void
+            };
+            let body_len = payload_bytes.len() as u32;
+            let sent = (client.send_request)(
+                h_req,
+                std::ptr::null(),
+                0,
+                body_ptr,
+                body_len,
+                body_len,
+                0,
+            );
+            if sent == 0 {
+                return Err("WinHttpSendRequest thất bại (lỗi kết nối mạng hoặc TLS)".to_string());
+            }
+
+            if (client.receive_response)(h_req, std::ptr::null_mut()) == 0 {
+                return Err("WinHttpReceiveResponse thất bại (timeout hoặc mất kết nối)".to_string());
+            }
+
+            let mut buf = vec![0u8; 8192];
+            loop {
+                let mut avail: u32 = 0;
+                if (client.query_available)(h_req, &mut avail) == 0 {
+                    break;
+                }
+                if avail == 0 {
+                    break;
+                }
+                let to_read = (avail as usize).min(buf.len()) as u32;
+                let mut read: u32 = 0;
+                if (client.read_data)(h_req, buf.as_mut_ptr() as *mut c_void, to_read, &mut read) == 0 {
+                    break;
+                }
+                if read == 0 {
+                    break;
+                }
+                on_chunk(&buf[..read as usize]);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn post_bytes(
+        url: &str,
+        headers: &[(&str, String)],
+        payload_bytes: &[u8],
+        timeout_ms: i32,
+    ) -> Result<Vec<u8>, String> {
+        let mut out = Vec::with_capacity(4096);
+        post_streaming(url, headers, payload_bytes, timeout_ms, |chunk| {
+            out.extend_from_slice(chunk);
+        })?;
+        Ok(out)
+    }
+}
+
+pub fn is_winhttp_keepalive_active() -> bool {
+    #[cfg(windows)]
+    {
+        winhttp_native::is_available()
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+fn parse_http_json_response(raw_text: &str) -> Result<serde_json::Value, String> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return Err("Endpoint không phản hồi (body rỗng).".to_string());
+    }
+    let v: serde_json::Value = serde_json::from_str(trimmed).map_err(|_| {
+        format!(
+            "Phản hồi không phải JSON hợp lệ: {}",
+            trimmed.chars().take(120).collect::<String>()
+        )
+    })?;
+
+    if let Some(err_msg) = v["error"]["message"].as_str() {
+        let code = v["error"]["code"]
+            .as_i64()
+            .map(|c| c.to_string())
+            .or_else(|| v["error"]["status"].as_str().map(|s| s.to_string()))
+            .unwrap_or_default();
+        return Err(format!("HTTP {code}: {err_msg}"));
+    }
+    if let Some(errs) = v["errors"].as_array() {
+        if let Some(first_msg) = errs.first().and_then(|e| e["message"].as_str()) {
+            return Err(format!("Cloudflare AI Error: {first_msg}"));
+        }
+    }
+    Ok(v)
+}
+
 fn post_http_json_with_headers(
     url: &str,
     headers: &[(&str, String)],
     payload_str: &str,
     timeout_secs: &str,
 ) -> Result<serde_json::Value, String> {
+    let timeout_ms = timeout_secs.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
+
+    // 1. Primary: Native WinHTTP persistent Keep-Alive session (0 process spawn overhead)
+    #[cfg(windows)]
+    {
+        if let Ok(bytes) = winhttp_native::post_bytes(url, headers, payload_str.as_bytes(), timeout_ms) {
+            if !bytes.is_empty() {
+                let text = String::from_utf8_lossy(&bytes);
+                return parse_http_json_response(&text);
+            }
+        }
+    }
+
+    // 2. Fallback: curl.exe
     let mut cmd = Command::new("curl.exe");
     cmd.args([
         "-sS",
@@ -1102,23 +1485,7 @@ fn post_http_json_with_headers(
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!("Endpoint không phản hồi ({stderr})."));
     }
-    let v: serde_json::Value = serde_json::from_str(stdout.trim())
-        .map_err(|_| format!("Phản hồi không phải JSON hợp lệ: {}", stdout.chars().take(120).collect::<String>()))?;
-
-    if let Some(err_msg) = v["error"]["message"].as_str() {
-        let code = v["error"]["code"]
-            .as_i64()
-            .map(|c| c.to_string())
-            .or_else(|| v["error"]["status"].as_str().map(|s| s.to_string()))
-            .unwrap_or_default();
-        return Err(format!("HTTP {code}: {err_msg}"));
-    }
-    if let Some(errs) = v["errors"].as_array() {
-        if let Some(first_msg) = errs.first().and_then(|e| e["message"].as_str()) {
-            return Err(format!("Cloudflare AI Error: {first_msg}"));
-        }
-    }
-    Ok(v)
+    parse_http_json_response(&stdout)
 }
 
 fn call_gemini_endpoint(
@@ -1810,6 +2177,822 @@ pub async fn ask_9router(
     }
 
     Err(format!("9Router đã thử xoay vòng tất cả endpoint nhưng đều lỗi: {last_err}"))
+}
+
+fn load_vision_parts_from_paths(image_paths: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for raw_path in image_paths.iter().take(3) {
+        let p = std::path::Path::new(raw_path.trim());
+        if !p.is_file() {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(p) else {
+            continue;
+        };
+        if meta.len() == 0 || meta.len() > 4 * 1024 * 1024 {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(p) else {
+            continue;
+        };
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("png")
+            .to_ascii_lowercase();
+        let mime = match ext.as_str() {
+            "jpg" | "jpeg" => "image/jpeg",
+            "webp" => "image/webp",
+            "gif" => "image/gif",
+            _ => "image/png",
+        };
+        out.push((mime.to_string(), b64_encode(&bytes)));
+    }
+    out
+}
+
+fn sanitize_schema_for_gemini(val: &serde_json::Value) -> serde_json::Value {
+    match val {
+        serde_json::Value::Object(map) => {
+            let mut clean = serde_json::Map::new();
+            for (k, v) in map {
+                if matches!(
+                    k.as_str(),
+                    "additionalProperties" | "$schema" | "default" | "title" | "examples"
+                ) {
+                    continue;
+                }
+                clean.insert(k.clone(), sanitize_schema_for_gemini(v));
+            }
+            if !clean.contains_key("type") && clean.contains_key("properties") {
+                clean.insert("type".to_string(), serde_json::json!("object"));
+            }
+            serde_json::Value::Object(clean)
+        }
+        serde_json::Value::Array(arr) => {
+            serde_json::Value::Array(arr.iter().map(sanitize_schema_for_gemini).collect())
+        }
+        other => other.clone(),
+    }
+}
+
+fn build_gemini_tools_payload(tools: &[RouterToolDecl]) -> serde_json::Value {
+    let decls: Vec<serde_json::Value> = tools
+        .iter()
+        .take(24)
+        .map(|t| {
+            let params = if t.parameters.is_object() && !t.parameters.as_object().unwrap().is_empty() {
+                sanitize_schema_for_gemini(&t.parameters)
+            } else {
+                serde_json::json!({ "type": "object", "properties": {} })
+            };
+            serde_json::json!({
+                "name": t.name,
+                "description": t.description.chars().take(280).collect::<String>(),
+                "parameters": params
+            })
+        })
+        .collect();
+    serde_json::json!([{ "function_declarations": decls }])
+}
+
+fn build_openai_tools_payload(tools: &[RouterToolDecl]) -> serde_json::Value {
+    let arr: Vec<serde_json::Value> = tools
+        .iter()
+        .take(24)
+        .map(|t| {
+            let params = if t.parameters.is_object() && !t.parameters.as_object().unwrap().is_empty() {
+                t.parameters.clone()
+            } else {
+                serde_json::json!({ "type": "object", "properties": {} })
+            };
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": t.name,
+                    "description": t.description.chars().take(280).collect::<String>(),
+                    "parameters": params
+                }
+            })
+        })
+        .collect();
+    serde_json::Value::Array(arr)
+}
+
+fn parse_gemini_parts_from_value(
+    v: &serde_json::Value,
+    out_text: &mut String,
+    out_calls: &mut Vec<RouterToolCall>,
+    on_token: &mut Option<&mut dyn FnMut(&str)>,
+) {
+    let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() else {
+        return;
+    };
+    for part in parts {
+        if part.get("thought").and_then(|b| b.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        if let Some(txt) = part["text"].as_str() {
+            if !txt.is_empty() {
+                out_text.push_str(txt);
+                if let Some(cb) = on_token.as_mut() {
+                    cb(txt);
+                }
+            }
+        }
+        if let Some(fc) = part.get("functionCall").and_then(|f| f.as_object()) {
+            if let Some(name) = fc.get("name").and_then(|n| n.as_str()) {
+                let args = fc
+                    .get("args")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!({}));
+                let call_id = format!("fc_{}_{}", out_calls.len() + 1, name);
+                out_calls.push(RouterToolCall {
+                    id: call_id,
+                    name: name.to_string(),
+                    args,
+                });
+            }
+        }
+    }
+}
+
+struct AgentCallOutcome {
+    reply: String,
+    tool_calls: Vec<RouterToolCall>,
+    used_native_tools: bool,
+    streamed: bool,
+    transport: String,
+}
+
+fn call_gemini_agent_endpoint(
+    ep: &ProviderEndpoint,
+    system_prompt: &str,
+    messages: &[OllamaMessage],
+    tools: &[RouterToolDecl],
+    vision_parts: &[(String, String)],
+    max_output_tokens: u32,
+    thinking_budget: Option<u32>,
+    timeout_str: &str,
+    stream_tokens: bool,
+    mut on_token: Option<&mut dyn FnMut(&str)>,
+) -> Result<AgentCallOutcome, String> {
+    let mut contents: Vec<serde_json::Value> = Vec::new();
+    for m in messages {
+        if m.content.trim().is_empty() || m.role == "system" {
+            continue;
+        }
+        let role = if m.role == "assistant" { "model" } else { "user" };
+        contents.push(serde_json::json!({
+            "role": role,
+            "parts": [{ "text": m.content }]
+        }));
+    }
+    if contents.is_empty() {
+        contents.push(serde_json::json!({
+            "role": "user",
+            "parts": [{ "text": "Xin chào" }]
+        }));
+    }
+    // Attach Vision Feedback images to the latest user message
+    if !vision_parts.is_empty() {
+        if let Some(last_user) = contents.iter_mut().rev().find(|c| c["role"] == "user") {
+            if let Some(parts_arr) = last_user["parts"].as_array_mut() {
+                for (mime, b64) in vision_parts {
+                    parts_arr.push(serde_json::json!({
+                        "inline_data": { "mime_type": mime, "data": b64 }
+                    }));
+                }
+            }
+        }
+    }
+
+    let mut gen_map = serde_json::Map::new();
+    gen_map.insert("temperature".to_string(), serde_json::json!(0.45));
+    gen_map.insert("maxOutputTokens".to_string(), serde_json::json!(max_output_tokens));
+    if let Some(tb) = thinking_budget {
+        gen_map.insert(
+            "thinkingConfig".to_string(),
+            serde_json::json!({ "thinkingBudget": tb }),
+        );
+    }
+
+    let has_tools = !tools.is_empty();
+    let mut body = serde_json::Map::new();
+    body.insert(
+        "system_instruction".to_string(),
+        serde_json::json!({ "parts": [{ "text": system_prompt }] }),
+    );
+    body.insert("contents".to_string(), serde_json::Value::Array(contents.clone()));
+    body.insert("generationConfig".to_string(), serde_json::Value::Object(gen_map));
+    if has_tools {
+        body.insert("tools".to_string(), build_gemini_tools_payload(tools));
+    }
+
+    let payload_str = serde_json::Value::Object(body).to_string();
+    let timeout_ms = timeout_str.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
+
+    // 1. Real-Time SSE Streaming over Native WinHTTP Keep-Alive
+    #[cfg(windows)]
+    if stream_tokens && winhttp_native::is_available() {
+        let sse_url = format!(
+            "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}",
+            ep.model, ep.api_key
+        );
+        let mut full_text = String::new();
+        let mut tool_calls: Vec<RouterToolCall> = Vec::new();
+        let mut line_buf = String::new();
+        let mut raw_all = String::new();
+        let mut sse_err: Option<String> = None;
+
+        let stream_res = winhttp_native::post_streaming(
+            &sse_url,
+            &[],
+            payload_str.as_bytes(),
+            timeout_ms,
+            |chunk| {
+                let s = String::from_utf8_lossy(chunk);
+                if raw_all.len() < 4096 {
+                    raw_all.push_str(&s);
+                }
+                line_buf.push_str(&s);
+                while let Some(nl) = line_buf.find('\n') {
+                    let line = line_buf[..nl].trim().to_string();
+                    line_buf.drain(..=nl);
+                    if let Some(data_str) = line.strip_prefix("data:") {
+                        let json_str = data_str.trim();
+                        if json_str.is_empty() || json_str == "[DONE]" {
+                            continue;
+                        }
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
+                            if let Some(em) = v["error"]["message"].as_str() {
+                                sse_err = Some(format!("HTTP {}: {}", v["error"]["code"], em));
+                            } else {
+                                parse_gemini_parts_from_value(
+                                    &v,
+                                    &mut full_text,
+                                    &mut tool_calls,
+                                    &mut on_token,
+                                );
+                            }
+                        }
+                    }
+                }
+            },
+        );
+
+        match stream_res {
+            Ok(()) => {
+                if let Some(err) = sse_err {
+                    // Retry below if unsupported field (thinking/tools)
+                    let low = err.to_ascii_lowercase();
+                    if !low.contains("thinking") && !low.contains("unknown name") && !low.contains("function_declarations") {
+                        return Err(err);
+                    }
+                } else if !full_text.is_empty() || !tool_calls.is_empty() {
+                    return Ok(AgentCallOutcome {
+                        reply: full_text.trim().to_string(),
+                        tool_calls,
+                        used_native_tools: has_tools,
+                        streamed: true,
+                        transport: "winhttp-sse".to_string(),
+                    });
+                } else if let Ok(err_v) = serde_json::from_str::<serde_json::Value>(raw_all.trim()) {
+                    if let Some(em) = err_v["error"]["message"].as_str() {
+                        let low = em.to_ascii_lowercase();
+                        if !low.contains("thinking") && !low.contains("unknown name") && !low.contains("function_declarations") {
+                            return Err(format!("HTTP {}: {}", err_v["error"]["code"], em));
+                        }
+                    }
+                }
+            }
+            Err(net_err) => {
+                // Fail fast on network/timeout errors so 9Router rotates immediately instead of double-waiting
+                return Err(net_err);
+            }
+        }
+    }
+
+    // 2. Non-streaming WinHTTP Keep-Alive (with curl fallback)
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        ep.model, ep.api_key
+    );
+    let transport = if is_winhttp_keepalive_active() {
+        "winhttp-keepalive"
+    } else {
+        "curl"
+    };
+    match post_http_json_with_headers(&url, &[], &payload_str, timeout_str) {
+        Ok(v) => {
+            let mut full_text = String::new();
+            let mut tool_calls = Vec::new();
+            parse_gemini_parts_from_value(&v, &mut full_text, &mut tool_calls, &mut on_token);
+            if !full_text.is_empty() || !tool_calls.is_empty() {
+                return Ok(AgentCallOutcome {
+                    reply: full_text.trim().to_string(),
+                    tool_calls,
+                    used_native_tools: has_tools,
+                    streamed: false,
+                    transport: transport.to_string(),
+                });
+            }
+            Err(format!("Gemini ({}) không trả về nội dung.", ep.model))
+        }
+        Err(e) => {
+            let low = e.to_ascii_lowercase();
+            if low.contains("thinking") || low.contains("unknown name") || low.contains("function_declarations") {
+                let simple_payload = serde_json::json!({
+                    "system_instruction": { "parts": [{ "text": system_prompt }] },
+                    "contents": contents,
+                    "generationConfig": {
+                        "temperature": 0.45,
+                        "maxOutputTokens": max_output_tokens.min(8192)
+                    }
+                });
+                let v2 = post_http_json_with_headers(&url, &[], &simple_payload.to_string(), timeout_str)?;
+                let mut full_text = String::new();
+                let mut tool_calls = Vec::new();
+                parse_gemini_parts_from_value(&v2, &mut full_text, &mut tool_calls, &mut on_token);
+                if !full_text.is_empty() {
+                    return Ok(AgentCallOutcome {
+                        reply: full_text.trim().to_string(),
+                        tool_calls,
+                        used_native_tools: false,
+                        streamed: false,
+                        transport: transport.to_string(),
+                    });
+                }
+            }
+            Err(e)
+        }
+    }
+}
+
+fn call_openai_compat_agent_endpoint(
+    ep: &ProviderEndpoint,
+    base_url: &str,
+    system_prompt: &str,
+    messages: &[OllamaMessage],
+    tools: &[RouterToolDecl],
+    vision_parts: &[(String, String)],
+    max_output_tokens: u32,
+    timeout_str: &str,
+    stream_tokens: bool,
+    mut on_token: Option<&mut dyn FnMut(&str)>,
+) -> Result<AgentCallOutcome, String> {
+    let mut oai_msgs: Vec<serde_json::Value> = Vec::new();
+    if !system_prompt.trim().is_empty() {
+        oai_msgs.push(serde_json::json!({ "role": "system", "content": system_prompt }));
+    }
+    let last_user_idx = messages.iter().rposition(|m| m.role == "user");
+    for (idx, m) in messages.iter().enumerate() {
+        if m.content.trim().is_empty() || m.role == "system" {
+            continue;
+        }
+        let mut content = m.content.clone();
+        if ep.provider == "groq" && content.len() > 6000 {
+            content = format!("{}... [truncated]", content.chars().take(5800).collect::<String>());
+        }
+        if Some(idx) == last_user_idx && !vision_parts.is_empty() && ep.provider != "groq" {
+            let mut parts = vec![serde_json::json!({ "type": "text", "text": content })];
+            for (mime, b64) in vision_parts {
+                parts.push(serde_json::json!({
+                    "type": "image_url",
+                    "image_url": { "url": format!("data:{mime};base64,{b64}") }
+                }));
+            }
+            oai_msgs.push(serde_json::json!({ "role": "user", "content": parts }));
+        } else {
+            oai_msgs.push(serde_json::json!({
+                "role": if m.role == "assistant" { "assistant" } else { "user" },
+                "content": content
+            }));
+        }
+    }
+    if oai_msgs.len() <= 1 {
+        oai_msgs.push(serde_json::json!({ "role": "user", "content": "Xin chào" }));
+    }
+
+    let has_tools = !tools.is_empty() && ep.provider != "cloudflare";
+    let mut body = serde_json::Map::new();
+    body.insert("model".to_string(), serde_json::json!(ep.model));
+    body.insert("messages".to_string(), serde_json::Value::Array(oai_msgs));
+    body.insert("temperature".to_string(), serde_json::json!(0.45));
+    body.insert("max_tokens".to_string(), serde_json::json!(max_output_tokens.min(8192)));
+    if has_tools {
+        body.insert("tools".to_string(), build_openai_tools_payload(tools));
+        body.insert("tool_choice".to_string(), serde_json::json!("auto"));
+    }
+
+    let headers = [("Authorization", format!("Bearer {}", ep.api_key))];
+    let timeout_ms = timeout_str.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
+
+    // 1. Real-Time SSE Streaming over Native WinHTTP Keep-Alive
+    #[cfg(windows)]
+    if stream_tokens && winhttp_native::is_available() {
+        let mut stream_body = body.clone();
+        stream_body.insert("stream".to_string(), serde_json::json!(true));
+        let payload_str = serde_json::Value::Object(stream_body).to_string();
+
+        let mut full_text = String::new();
+        let mut tc_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+        let mut line_buf = String::new();
+        let mut raw_all = String::new();
+
+        let stream_res = winhttp_native::post_streaming(
+            base_url,
+            &headers,
+            payload_str.as_bytes(),
+            timeout_ms,
+            |chunk| {
+                let s = String::from_utf8_lossy(chunk);
+                if raw_all.len() < 4096 {
+                    raw_all.push_str(&s);
+                }
+                line_buf.push_str(&s);
+                while let Some(nl) = line_buf.find('\n') {
+                    let line = line_buf[..nl].trim().to_string();
+                    line_buf.drain(..=nl);
+                    if let Some(data_str) = line.strip_prefix("data:") {
+                        let json_str = data_str.trim();
+                        if json_str.is_empty() || json_str == "[DONE]" {
+                            continue;
+                        }
+                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
+                            let delta = &v["choices"][0]["delta"];
+                            if let Some(txt) = delta["content"].as_str() {
+                                if !txt.is_empty() {
+                                    full_text.push_str(txt);
+                                    if let Some(cb) = on_token.as_mut() {
+                                        cb(txt);
+                                    }
+                                }
+                            }
+                            if let Some(tcs) = delta["tool_calls"].as_array() {
+                                for tc in tcs {
+                                    let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                                    let entry = tc_acc.entry(idx).or_insert_with(|| {
+                                        (format!("tc_{idx}"), String::new(), String::new())
+                                    });
+                                    if let Some(id) = tc["id"].as_str() {
+                                        if !id.is_empty() {
+                                            entry.0 = id.to_string();
+                                        }
+                                    }
+                                    if let Some(name) = tc["function"]["name"].as_str() {
+                                        entry.1.push_str(name);
+                                    }
+                                    if let Some(args) = tc["function"]["arguments"].as_str() {
+                                        entry.2.push_str(args);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        );
+
+        if stream_res.is_ok() {
+            let tool_calls: Vec<RouterToolCall> = tc_acc
+                .into_values()
+                .filter(|(_, name, _)| !name.is_empty())
+                .map(|(id, name, args_str)| {
+                    let args = serde_json::from_str(&args_str).unwrap_or_else(|_| serde_json::json!({}));
+                    RouterToolCall { id, name, args }
+                })
+                .collect();
+            if !full_text.is_empty() || !tool_calls.is_empty() {
+                return Ok(AgentCallOutcome {
+                    reply: full_text.trim().to_string(),
+                    tool_calls,
+                    used_native_tools: has_tools,
+                    streamed: true,
+                    transport: "winhttp-sse".to_string(),
+                });
+            }
+        }
+    }
+
+    // 2. Non-streaming WinHTTP Keep-Alive
+    let transport = if is_winhttp_keepalive_active() {
+        "winhttp-keepalive"
+    } else {
+        "curl"
+    };
+    let v = match post_http_json_with_headers(
+        base_url,
+        &headers,
+        &serde_json::Value::Object(body.clone()).to_string(),
+        timeout_str,
+    ) {
+        Ok(val) => val,
+        Err(e) if has_tools => {
+            // Retry without native tools if provider rejects tool schema
+            body.remove("tools");
+            body.remove("tool_choice");
+            post_http_json_with_headers(
+                base_url,
+                &headers,
+                &serde_json::Value::Object(body).to_string(),
+                timeout_str,
+            )
+            .map_err(|_| e)?
+        }
+        Err(e) => return Err(e),
+    };
+
+    let msg = &v["choices"][0]["message"];
+    let reply = msg["content"]
+        .as_str()
+        .or_else(|| v["result"]["response"].as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mut tool_calls = Vec::new();
+    if let Some(arr) = msg["tool_calls"].as_array() {
+        for (i, tc) in arr.iter().enumerate() {
+            if let Some(name) = tc["function"]["name"].as_str() {
+                let id = tc["id"]
+                    .as_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| format!("tc_{i}"));
+                let args = match &tc["function"]["arguments"] {
+                    serde_json::Value::String(s) => {
+                        serde_json::from_str(s).unwrap_or_else(|_| serde_json::json!({}))
+                    }
+                    other => other.clone(),
+                };
+                tool_calls.push(RouterToolCall {
+                    id,
+                    name: name.to_string(),
+                    args,
+                });
+            }
+        }
+    }
+    if reply.is_empty() && tool_calls.is_empty() {
+        return Err(format!("{} ({}) trả về chuỗi rỗng.", ep.provider, ep.model));
+    }
+    Ok(AgentCallOutcome {
+        reply,
+        tool_calls,
+        used_native_tools: has_tools,
+        streamed: false,
+        transport: transport.to_string(),
+    })
+}
+
+fn call_provider_agent_endpoint(
+    ep: &ProviderEndpoint,
+    system_prompt: &str,
+    messages: &[OllamaMessage],
+    tools: &[RouterToolDecl],
+    vision_parts: &[(String, String)],
+    max_output_tokens: u32,
+    thinking_budget: Option<u32>,
+    timeout_str: &str,
+    stream_tokens: bool,
+    on_token: Option<&mut dyn FnMut(&str)>,
+) -> Result<AgentCallOutcome, String> {
+    match ep.provider.as_str() {
+        "gemini" => call_gemini_agent_endpoint(
+            ep,
+            system_prompt,
+            messages,
+            tools,
+            vision_parts,
+            max_output_tokens,
+            thinking_budget,
+            timeout_str,
+            stream_tokens,
+            on_token,
+        ),
+        "groq" => call_openai_compat_agent_endpoint(
+            ep,
+            "https://api.groq.com/openai/v1/chat/completions",
+            system_prompt,
+            messages,
+            tools,
+            vision_parts,
+            max_output_tokens,
+            timeout_str,
+            stream_tokens,
+            on_token,
+        ),
+        "cloudflare" => {
+            if ep.account_id.trim().is_empty() {
+                Err("Thiếu CLOUDFLARE_ACCOUNT_ID".to_string())
+            } else {
+                let cf_url = format!(
+                    "https://api.cloudflare.com/client/v4/accounts/{}/ai/v1/chat/completions",
+                    ep.account_id.trim()
+                );
+                call_openai_compat_agent_endpoint(
+                    ep,
+                    &cf_url,
+                    system_prompt,
+                    messages,
+                    tools,
+                    vision_parts,
+                    max_output_tokens,
+                    timeout_str,
+                    stream_tokens,
+                    on_token,
+                )
+            }
+        }
+        "openai" => call_openai_compat_agent_endpoint(
+            ep,
+            "https://api.openai.com/v1/chat/completions",
+            system_prompt,
+            messages,
+            tools,
+            vision_parts,
+            max_output_tokens,
+            timeout_str,
+            stream_tokens,
+            on_token,
+        ),
+        "openrouter" => call_openai_compat_agent_endpoint(
+            ep,
+            "https://openrouter.ai/api/v1/chat/completions",
+            system_prompt,
+            messages,
+            tools,
+            vision_parts,
+            max_output_tokens,
+            timeout_str,
+            stream_tokens,
+            on_token,
+        ),
+        "deepseek" => call_openai_compat_agent_endpoint(
+            ep,
+            "https://api.deepseek.com/v1/chat/completions",
+            system_prompt,
+            messages,
+            tools,
+            vision_parts,
+            max_output_tokens,
+            timeout_str,
+            stream_tokens,
+            on_token,
+        ),
+        "custom" => {
+            if ep.base_url.trim().is_empty() {
+                Err("Thiếu Base URL cho Custom OpenAI-Compatible Endpoint.".to_string())
+            } else {
+                let url = normalize_openai_chat_url(&ep.base_url);
+                call_openai_compat_agent_endpoint(
+                    ep,
+                    &url,
+                    system_prompt,
+                    messages,
+                    tools,
+                    vision_parts,
+                    max_output_tokens,
+                    timeout_str,
+                    stream_tokens,
+                    on_token,
+                )
+            }
+        }
+        other => Err(format!("Provider không hỗ trợ: {other}")),
+    }
+}
+
+#[tauri::command]
+pub async fn ask_9router_agent(
+    window: tauri::Window,
+    router: State<'_, RouterState>,
+    preferred: Option<String>,
+    api_key: Option<String>,
+    system_prompt: String,
+    messages: Vec<OllamaMessage>,
+    tools: Option<Vec<RouterToolDecl>>,
+    image_paths: Option<Vec<String>>,
+    max_output_tokens: Option<u32>,
+    thinking_budget: Option<u32>,
+    stream_tokens: Option<bool>,
+) -> Result<RouterAgentResponse, String> {
+    let out_toks = max_output_tokens.unwrap_or(4096).clamp(512, 32768);
+    let do_stream = stream_tokens.unwrap_or(true);
+    let tool_list = tools.unwrap_or_default();
+    let vision_parts = load_vision_parts_from_paths(&image_paths.unwrap_or_default());
+
+    let mut candidates = router.select_candidates(preferred.as_deref(), api_key.as_deref());
+    if candidates.is_empty() {
+        return Err(
+            "Chưa có API Key nào khả dụng trong 9Router (.env hoặc DPAPI Vault). Hãy thêm GEMINI_API_KEY / GROQ_API_KEY trong Studio 3D -> AI.".to_string(),
+        );
+    }
+    // Khi có ảnh đính kèm (Vision), ưu tiên tuyệt đối các endpoint hỗ trợ Vision (Gemini / multimodal) lên đầu
+    if !vision_parts.is_empty() {
+        let is_vision_ep = |ep: &ProviderEndpoint| -> bool {
+            let p = ep.provider.to_ascii_lowercase();
+            let m = ep.model.to_ascii_lowercase();
+            p == "gemini"
+                || m.contains("vision")
+                || m.contains("scout")
+                || m.contains("maverick")
+                || m.contains("gpt-4o")
+                || m.contains("claude")
+                || m.contains("pixtral")
+                || m.contains("llava")
+        };
+        let (mut vis, mut non_vis): (Vec<_>, Vec<_>) =
+            candidates.into_iter().partition(|ep| is_vision_ep(ep));
+        if !vis.is_empty() {
+            vis.append(&mut non_vis);
+            candidates = vis;
+        } else {
+            candidates = non_vis;
+        }
+    }
+
+    let timeout_str = if out_toks >= 12000 {
+        "60"
+    } else if !tool_list.is_empty() || out_toks > 2048 {
+        "25"
+    } else {
+        "14"
+    };
+    let mut last_err = String::new();
+    let total_candidates = candidates.len();
+
+    for (idx, ep) in candidates.into_iter().enumerate() {
+        let _ = window.emit(
+            "llm_router_status",
+            format!("Thử {}/{}: {}...", idx + 1, total_candidates, ep.endpoint_id),
+        );
+        let ep_clone = ep.clone();
+        let sys_clone = system_prompt.clone();
+        let msgs_clone = messages.clone();
+        let tools_clone = tool_list.clone();
+        let vision_clone = vision_parts.clone();
+        let win_clone = window.clone();
+        let t0 = Instant::now();
+
+        let call_res = tauri::async_runtime::spawn_blocking(move || {
+            let mut emit_cb = |delta: &str| {
+                if !delta.is_empty() {
+                    let _ = win_clone.emit("llm_stream_token", delta);
+                }
+            };
+            call_provider_agent_endpoint(
+                &ep_clone,
+                &sys_clone,
+                &msgs_clone,
+                &tools_clone,
+                &vision_clone,
+                out_toks,
+                thinking_budget,
+                timeout_str,
+                do_stream,
+                if do_stream { Some(&mut emit_cb) } else { None },
+            )
+        })
+        .await
+        .map_err(|e| format!("Lỗi luồng 9Router Agent: {e}"))?;
+
+        let elapsed_ms = t0.elapsed().as_millis() as u64;
+        match call_res {
+            Ok(outcome) => {
+                router.record_success(&ep.endpoint_id, elapsed_ms);
+                return Ok(RouterAgentResponse {
+                    reply: outcome.reply,
+                    tool_calls: outcome.tool_calls,
+                    provider: ep.provider,
+                    model: ep.model,
+                    endpoint_id: ep.endpoint_id,
+                    latency_ms: elapsed_ms,
+                    rotated_attempts: idx,
+                    used_native_tools: outcome.used_native_tools,
+                    streamed: outcome.streamed,
+                    transport: outcome.transport,
+                });
+            }
+            Err(err) => {
+                router.record_failure(&ep.endpoint_id, &err);
+                let short_err: String = err.chars().take(64).collect();
+                let _ = window.emit(
+                    "llm_router_status",
+                    format!(
+                        "{} lỗi ({:.1}s: {}) -> xoay endpoint...",
+                        ep.endpoint_id,
+                        elapsed_ms as f64 / 1000.0,
+                        short_err
+                    ),
+                );
+                last_err = format!("[{}] {}", ep.endpoint_id, err);
+            }
+        }
+    }
+
+    Err(format!(
+        "9Router Agent đã thử xoay vòng tất cả endpoint nhưng đều lỗi: {last_err}"
+    ))
 }
 
 pub async fn ask_9router_ref(

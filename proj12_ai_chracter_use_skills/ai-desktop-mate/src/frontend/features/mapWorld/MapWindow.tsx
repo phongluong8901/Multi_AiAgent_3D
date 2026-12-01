@@ -12,6 +12,8 @@ import * as maplibregl from 'maplibre-gl';
 import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import MaplibreGeocoder from '@maplibre/maplibre-gl-geocoder';
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
   Building2,
   Coffee,
   Compass,
@@ -19,6 +21,7 @@ import {
   Eye,
   Footprints,
   Fuel,
+  Gauge,
   Gift,
   Globe2,
   Landmark,
@@ -29,6 +32,8 @@ import {
   LogOut,
   Map as MapIcon,
   MapPin,
+  Maximize2,
+  Minimize2,
   Navigation,
   Navigation2,
   Rocket,
@@ -44,11 +49,13 @@ import '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.css';
 import {
   formatDistanceVi,
   lerpAngleDeg,
+  MAP_ATMOSPHERE_THEMES,
   MAP_BASE_STYLES,
   nominatimGeocoderApi,
   POI_CATEGORY_META,
   type DuckTravelStyle,
   type LngLatPoint,
+  type MapAtmosphereTheme,
   type MapBaseStyleId,
   type OsrmRouteResult,
   type PoiCategory,
@@ -56,18 +63,22 @@ import {
   type TreasureStarItem,
 } from './mapData';
 import {
+  adjustDuckFlightAltitude,
   commandDuckMoveInMap,
   enterMapInfiltration,
   exitMapInfiltration,
+  registerMapBuildingCollisionChecker,
   setDuckMapAutoRoam,
   setDuckMapAutoScale,
   setDuckMapChaseCamera,
   setDuckMapScale,
   setDuckMapTravelStyle,
+  triggerDuckMapJump,
   updateMapWindowProjection,
   type MapInfiltrationState,
   type MapWindowKind,
 } from './mapDuckBridge';
+import { createDuck3dMapLayer } from './duck3dMapLayer';
 
 // Dang ky URL worker MapLibre v6 cho Vite & Tauri WebView2
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
@@ -96,6 +107,8 @@ export interface SyncedCameraPayload {
 export interface MapWindowProps {
   kind: MapWindowKind;
   box: WindowBoxGeometry;
+  isMaximized?: boolean;
+  atmosphere?: MapAtmosphereTheme;
   userLocation: LngLatPoint;
   duckGeo: { lng: number; lat: number; headingDeg: number } | null;
   infiltration: Readonly<MapInfiltrationState>;
@@ -109,6 +122,7 @@ export interface MapWindowProps {
   treasures: TreasureStarItem[];
   treasureActive: boolean;
   onFocus: (kind: MapWindowKind) => void;
+  onToggleMaximize?: (kind: MapWindowKind) => void;
   onBoxChange: (kind: MapWindowKind, next: WindowBoxGeometry) => void;
   onClose: (kind: MapWindowKind) => void;
   onLocationChange: (loc: LngLatPoint) => void;
@@ -159,7 +173,44 @@ function GeocoderControl({
   return null;
 }
 
-function ensure3DBuildingsLayer(map: maplibregl.Map, enabled: boolean, isDark: boolean) {
+function buildExtrusionColorExpr(isDark: boolean, themeId: MapAtmosphereTheme) {
+  if (!isDark) {
+    return [
+      'interpolate',
+      ['linear'],
+      ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
+      0,
+      '#e2e8f0',
+      22,
+      '#cbd5e1',
+      55,
+      '#94a3b8',
+      115,
+      '#64748b',
+    ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<string>;
+  }
+  const stops = MAP_ATMOSPHERE_THEMES[themeId].buildingStops;
+  return [
+    'interpolate',
+    ['linear'],
+    ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
+    stops[0],
+    stops[1],
+    stops[2],
+    stops[3],
+    stops[4],
+    stops[5],
+    stops[6],
+    stops[7],
+  ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<string>;
+}
+
+function ensure3DBuildingsLayer(
+  map: maplibregl.Map,
+  enabled: boolean,
+  isDark: boolean,
+  themeId: MapAtmosphereTheme = 'cyber_night'
+) {
   const style = map.getStyle();
   if (!style || !style.sources) return;
 
@@ -176,6 +227,13 @@ function ensure3DBuildingsLayer(map: maplibregl.Map, enabled: boolean, isDark: b
 
   if (map.getLayer('3d-buildings-extrusion')) {
     map.setLayoutProperty('3d-buildings-extrusion', 'visibility', enabled ? 'visible' : 'none');
+    if (enabled) {
+      map.setPaintProperty(
+        '3d-buildings-extrusion',
+        'fill-extrusion-color',
+        buildExtrusionColorExpr(isDark, themeId)
+      );
+    }
     return;
   }
   if (!enabled) return;
@@ -216,33 +274,7 @@ function ensure3DBuildingsLayer(map: maplibregl.Map, enabled: boolean, isDark: b
       type: 'fill-extrusion',
       minzoom: 12,
       paint: {
-        'fill-extrusion-color': isDark
-          ? [
-            'interpolate',
-            ['linear'],
-            ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
-            0,
-            '#1e293b',
-            22,
-            '#334155',
-            55,
-            '#475569',
-            115,
-            '#0ea5e9',
-          ]
-          : [
-            'interpolate',
-            ['linear'],
-            ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
-            0,
-            '#e2e8f0',
-            22,
-            '#cbd5e1',
-            55,
-            '#94a3b8',
-            115,
-            '#64748b',
-          ],
+        'fill-extrusion-color': buildExtrusionColorExpr(isDark, themeId),
         'fill-extrusion-height': [
           'max',
           12,
@@ -269,7 +301,7 @@ function renderPoiIcon(category: PoiCategory) {
   return <Landmark size={11} color="#ffffff" />;
 }
 
-const STYLE_CYCLE: MapBaseStyleId[] = ['dark_matter', 'fiord', 'liberty'];
+const STYLE_CYCLE: MapBaseStyleId[] = ['dark_matter', 'satellite', 'fiord', 'liberty'];
 
 const WINDOW_TITLES: Record<MapWindowKind, string> = {
   map2d: 'Map 2D (Phẳng)',
@@ -281,6 +313,8 @@ const WINDOW_TITLES: Record<MapWindowKind, string> = {
 export const MapWindow: React.FC<MapWindowProps> = ({
   kind,
   box,
+  isMaximized,
+  atmosphere = 'cyber_night',
   userLocation,
   duckGeo,
   infiltration,
@@ -294,6 +328,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
   treasures,
   treasureActive,
   onFocus,
+  onToggleMaximize,
   onBoxChange,
   onClose,
   onLocationChange,
@@ -362,7 +397,8 @@ export const MapWindow: React.FC<MapWindowProps> = ({
 
     setViewState((prev) => {
       if (kind === 'fpv') {
-        const fpvZoom = infiltration.travelStyle === 'ironman' ? 17.8 : 18.6;
+        const altZoomOffset = Math.min(1.6, Math.max(0, infiltration.altitudeM) * 0.01);
+        const fpvZoom = (infiltration.travelStyle === 'ironman' ? 17.8 : 18.6) - altZoomOffset;
         const nextBearing =
           typeof syncedCamera.bearing === 'number'
             ? lerpAngleDeg(prev.bearing, syncedCamera.bearing, 0.35)
@@ -472,6 +508,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
     (inst: maplibregl.Map, styleOverride?: MapBaseStyleId) => {
       const styleId = styleOverride ?? baseStyle;
       const isDark = MAP_BASE_STYLES[styleId].dark;
+      const theme = MAP_ATMOSPHERE_THEMES[atmosphere];
       if (kind === 'globe') {
         try {
           inst.setProjection({ type: 'globe' });
@@ -481,9 +518,9 @@ export const MapWindow: React.FC<MapWindowProps> = ({
         try {
           const mapWithSky = inst as maplibregl.Map & { setSky?: (sky: Record<string, unknown>) => void };
           mapWithSky.setSky?.({
-            'sky-color': '#050814',
-            'horizon-color': '#1e293b',
-            'fog-color': '#020617',
+            'sky-color': theme.skyColor,
+            'horizon-color': theme.horizonColor,
+            'fog-color': theme.fogColor,
           });
         } catch {
           // optional sky API
@@ -494,23 +531,81 @@ export const MapWindow: React.FC<MapWindowProps> = ({
         } catch {
           // ignore
         }
-        if (kind === 'fpv') {
+        if (kind === 'fpv' || kind === 'map3d') {
           try {
             const mapWithSky = inst as maplibregl.Map & { setSky?: (sky: Record<string, unknown>) => void };
             mapWithSky.setSky?.({
-              'sky-color': '#091224',
-              'horizon-color': '#1e3a5f',
-              'fog-color': '#0b1324',
+              'sky-color': theme.skyColor,
+              'horizon-color': theme.horizonColor,
+              'fog-color': theme.fogColor,
             });
           } catch {
             // optional sky API
           }
         }
       }
-      ensure3DBuildingsLayer(inst, buildings3d, isDark);
+      ensure3DBuildingsLayer(inst, buildings3d, isDark, atmosphere);
+      if (kind === 'map2d' || kind === 'map3d') {
+        const duckLayerId = `duck-3d-world-avatar-${kind}`;
+        if (!inst.getLayer(duckLayerId)) {
+          try {
+            inst.addLayer(createDuck3dMapLayer(kind, duckLayerId));
+          } catch {
+            // ignore if style not ready
+          }
+        }
+      }
     },
-    [kind, buildings3d, baseStyle]
+    [kind, buildings3d, baseStyle, atmosphere]
   );
+
+  useEffect(() => {
+    const inst = mapRef.current?.getMap();
+    if (!inst) return;
+    try {
+      configureLoadedStyle(inst);
+    } catch {
+      // ignore if style loading
+    }
+  }, [atmosphere, configureLoadedStyle]);
+
+  // Kích hoạt kiểm tra va chạm tòa nhà 3D thực tế & repaint WebGL CustomLayer khi Vịt ở trong Map
+  useEffect(() => {
+    if (!isDuckInsideThis) return;
+    if (kind === 'map3d') {
+      registerMapBuildingCollisionChecker((lng, lat) => {
+        const inst = mapRef.current?.getMap();
+        if (!inst || !inst.getLayer('3d-buildings-extrusion')) return false;
+        try {
+          const pt = inst.project([lng, lat]);
+          const hits = inst.queryRenderedFeatures(
+            [
+              [pt.x - 4, pt.y - 4],
+              [pt.x + 4, pt.y + 4],
+            ],
+            { layers: ['3d-buildings-extrusion'] }
+          );
+          return hits.some((f) => {
+            const h = Number(
+              f.properties?.render_height ?? f.properties?.height ?? 16
+            );
+            return Number.isFinite(h) && h > 4;
+          });
+        } catch {
+          return false;
+        }
+      });
+    } else {
+      registerMapBuildingCollisionChecker(null);
+    }
+    const inst = mapRef.current?.getMap();
+    inst?.triggerRepaint();
+    return () => {
+      if (kind === 'map3d') {
+        registerMapBuildingCollisionChecker(null);
+      }
+    };
+  }, [isDuckInsideThis, kind]);
 
   const cycleBaseStyle = () => {
     const nextIdx = (STYLE_CYCLE.indexOf(baseStyle) + 1) % STYLE_CYCLE.length;
@@ -657,7 +752,11 @@ export const MapWindow: React.FC<MapWindowProps> = ({
       onMouseDown={() => onFocus(kind)}
     >
       {/* Window Titlebar */}
-      <div className="map-win-header" onMouseDown={startHeaderDrag}>
+      <div
+        className="map-win-header"
+        onMouseDown={startHeaderDrag}
+        onDoubleClick={() => onToggleMaximize?.(kind)}
+      >
         <div className="map-win-title-wrap">
           {kind === 'globe' ? (
             <Globe2 size={14} color="#38bdf8" />
@@ -670,9 +769,19 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           )}
           <span className="map-win-title">{WINDOW_TITLES[kind]}</span>
           {kind === 'fpv' && <span className="map-win-badge">FPV CAM</span>}
-          {isDuckInsideThis && <span className="map-win-badge duck">DUCK INSIDE</span>}
+          {isDuckInsideThis && <span className="map-win-badge duck">3D IN MAP</span>}
         </div>
         <div className="map-win-actions">
+          {onToggleMaximize && (
+            <button
+              type="button"
+              className="map-icon-btn"
+              title={isMaximized ? 'Thu nhỏ về lưới 4 góc' : 'Phóng to bản đồ (Focus)'}
+              onClick={() => onToggleMaximize(kind)}
+            >
+              {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+          )}
           <button
             type="button"
             className="map-icon-btn"
@@ -827,7 +936,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
             }
           }}
           onClick={handleMapClick}
-          mapStyle={MAP_BASE_STYLES[baseStyle].url}
+          mapStyle={MAP_BASE_STYLES[baseStyle].style}
           style={{ width: '100%', height: '100%' }}
         >
           {kind !== 'fpv' && (
@@ -961,24 +1070,27 @@ export const MapWindow: React.FC<MapWindowProps> = ({
             </div>
           </Marker>
 
-          {/* Bóng chân tiếp đất (trên Map đang chứa Vịt 3D) hoặc Con trỏ hướng Vịt đồng bộ (trên các Map còn lại) */}
-          {infiltration.active && duckGeo && kind !== 'fpv' && (
-            <Marker longitude={duckGeo.lng} latitude={duckGeo.lat} anchor="center">
-              <div
-                className={isDuckInsideThis ? 'map-duck-ground-anchor' : 'map-duck-remote-marker'}
-                style={{
-                  transform: `rotate(${Math.round(duckGeo.headingDeg - viewState.bearing)}deg)`,
-                }}
-                title="Vị trí thực tế của MicroDuck"
-              >
-                <Navigation2
-                  size={isDuckInsideThis ? 14 : 13}
-                  color={isDuckInsideThis ? '#38bdf8' : '#fef08a'}
-                  fill={isDuckInsideThis ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.5)'}
-                />
-              </div>
-            </Marker>
-          )}
+          {/* Bóng chân tiếp đất (Globe) hoặc Con trỏ hướng Vịt đồng bộ (trên các Map còn lại) */}
+          {infiltration.active &&
+            duckGeo &&
+            kind !== 'fpv' &&
+            (!isDuckInsideThis || kind === 'globe') && (
+              <Marker longitude={duckGeo.lng} latitude={duckGeo.lat} anchor="center">
+                <div
+                  className={isDuckInsideThis ? 'map-duck-ground-anchor' : 'map-duck-remote-marker'}
+                  style={{
+                    transform: `rotate(${Math.round(duckGeo.headingDeg - viewState.bearing)}deg)`,
+                  }}
+                  title="Vị trí thực tế của MicroDuck"
+                >
+                  <Navigation2
+                    size={isDuckInsideThis ? 14 : 13}
+                    color={isDuckInsideThis ? '#38bdf8' : '#fef08a'}
+                    fill={isDuckInsideThis ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.5)'}
+                  />
+                </div>
+              </Marker>
+            )}
         </Map>
 
         {/* HUD Buồng lái Góc Nhìn Thứ Nhất (FPV) */}
@@ -1031,20 +1143,35 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           )}
         </div>
 
-        {/* Badge Mini-game & hướng dẫn WASD khi Vịt đang ở trong map này */}
+        {/* Cụm Đồng Hồ Game Telemetry & Hướng dẫn phím khi Vịt nhập vai vào Map */}
         {isDuckInsideThis && (
-          <div className="map-drive-hint-pill">
-            <span>
-              {kind === 'map3d'
-                ? 'W/S: Tiến-Lùi | A/D: Rẽ trái-phải | Shift: Tăng tốc'
-                : 'WASD / Mũi tên: Di chuyển 8 hướng | Shift: Tăng tốc'}
-            </span>
-            {treasureActive && (
-              <span className="map-treasure-score">
-                <Star size={10} fill="#facc15" color="#fef08a" />
-                {collectedStars}/{treasures.length}
+          <div className="map-game-telemetry">
+            <div className="map-telemetry-row">
+              <span className="map-telemetry-stat speed">
+                <Gauge size={11} />
+                {Math.round(Math.abs(infiltration.speedMps || 0) * 3.6)} km/h
               </span>
-            )}
+              {infiltration.boostActive && <span className="map-turbo-pill">TURBO</span>}
+              <span className="map-telemetry-stat">
+                ALT {Math.round(Math.max(0, infiltration.altitudeM || 0))} m
+              </span>
+              <span className="map-telemetry-stat">
+                HDG {String(Math.round(((infiltration.duckHeadingDeg % 360) + 360) % 360)).padStart(3, '0')}°
+              </span>
+              {treasureActive && (
+                <span className="map-treasure-score">
+                  <Star size={10} fill="#facc15" color="#fef08a" />
+                  {collectedStars}/{treasures.length}
+                </span>
+              )}
+            </div>
+            <div className="map-telemetry-sub">
+              {kind === 'map3d'
+                ? infiltration.travelStyle === 'walk'
+                  ? 'W/S: Tiến-Lùi | A/D: Rẽ | Space: Nhảy | Shift: Turbo'
+                  : 'W/S: Tiến-Lùi | A/D: Rẽ | Space/E: Bay cao | C: Hạ độ cao'
+                : 'WASD: Di chuyển | Space: Nhảy/Bay | Shift: Turbo'}
+            </div>
           </div>
         )}
 
@@ -1058,7 +1185,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                 onClick={handleToggleDuckInfiltration}
               >
                 {isDuckInsideThis ? <LogOut size={12} /> : <LogIn size={12} />}
-                <span>{isDuckInsideThis ? 'Thoát Map' : 'Đưa Vịt Vào Map'}</span>
+                <span>{isDuckInsideThis ? 'Thoát Game' : 'Nhập Vai Vịt 3D'}</span>
               </button>
               {isDuckInsideThis && (
                 <>
@@ -1086,6 +1213,30 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                     >
                       <Video size={11} />
                       <span>Cam Bám</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="map-hud-btn"
+                    title={
+                      infiltration.travelStyle === 'walk'
+                        ? 'Nhảy qua vật cản (Phím Space)'
+                        : 'Bay vọt lên trên nóc tòa nhà (Phím Space / E)'
+                    }
+                    onClick={() => triggerDuckMapJump()}
+                  >
+                    <ArrowUpFromLine size={11} />
+                    <span>{infiltration.travelStyle === 'walk' ? 'Nhảy' : 'Bay Lên'}</span>
+                  </button>
+                  {infiltration.travelStyle !== 'walk' && infiltration.altitudeM > 16 && (
+                    <button
+                      type="button"
+                      className="map-hud-btn"
+                      title="Hạ độ cao xuống mặt phố (Phím C)"
+                      onClick={() => adjustDuckFlightAltitude(-1, 0.45)}
+                    >
+                      <ArrowDownToLine size={11} />
+                      <span>Hạ</span>
                     </button>
                   )}
                   <button

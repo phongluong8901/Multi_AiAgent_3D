@@ -1,52 +1,129 @@
+import json
 import pytest
-from unittest.mock import MagicMock, patch
-import httpx
 
-from skill_xskt_scraper import XSKTScraperClient
-
-SAMPLE_RSS = """<?xml version="1.0" encoding="utf-8"?>
-<rss version="2.0">
-  <channel>
-    <title>Ket qua xo so Mien Bac</title>
-    <item>
-      <title>KẾT QUẢ XỔ SỐ MIỀN BẮC NGÀY 25/11 (Thứ Tư)</title>
-      <description>ĐB: 12345 - G1: 67890 - G2: 11111, 22222</description>
-      <link>https://xskt.com.vn/xsmb/ngay-25-11-2026</link>
-      <pubDate>Wed, 25 Nov 2026 18:30:00 +0700</pubDate>
-    </item>
-    <item>
-      <title>KẾT QUẢ XỔ SỐ MIỀN BẮC NGÀY 24/11 (Thứ Ba)</title>
-      <description>ĐB: 54321 - G1: 09876</description>
-      <link>https://xskt.com.vn/xsmb/ngay-24-11-2026</link>
-      <pubDate>Tue, 24 Nov 2026 18:30:00 +0700</pubDate>
-    </item>
-  </channel>
-</rss>
-"""
+import skill_xskt_scraper
 
 
-def test_get_xskt_results_latest_and_date_match():
-    mock_resp = MagicMock()
-    mock_resp.text = SAMPLE_RSS
-    mock_resp.raise_for_status.return_value = None
-
-    client = XSKTScraperClient()
-    with patch("httpx.Client.get", return_value=mock_resp):
-        res = client.get_xskt_results(region="mien-bac", date="2026-11-25")
-        assert res["region"] == "mien_bac"
-        assert res["exact_date_matched"] is True
-        assert "12345" in res["details"]
-        assert res["url"].startswith("https://xskt.com.vn/")
+# --------------------------------------------------------------------------- #
+# Helper to call the skill and decode the JSON response
+# --------------------------------------------------------------------------- #
+def _call_skill(action: str, *, date: str, game: str) -> dict:
+    """Execute the skill and return the parsed JSON dict."""
+    raw = skill_xskt_scraper.execute(action, date=date, game=game)
+    return json.loads(raw)
 
 
-def test_get_xskt_results_invalid_region():
-    client = XSKTScraperClient()
-    with pytest.raises(ValueError):
-        client.get_xskt_results(region="invalid_region")
+# --------------------------------------------------------------------------- #
+# Happy‑path tests
+# --------------------------------------------------------------------------- #
+def test_fetch_results_happy_path_span(monkeypatch):
+    """HTML contains <span class="ball">NN</span> – the preferred extraction."""
+    html = """
+        <html>
+            <body>
+                <span class="ball">12</span>
+                <span class="ball">34</span>
+                <span class="ball">56</span>
+            </body>
+        </html>
+    """
+
+    monkeypatch.setattr(
+        skill_xskt_scraper,
+        "_download_page",
+        lambda url: html,
+    )
+
+    result = _call_skill(
+        "fetch_results",
+        date="2023-01-01",
+        game="XSMB",
+    )
+
+    assert result["ok"] is True
+    # The exact key used by the implementation is not documented, but the
+    # tests only require that the extracted numbers are present and correct.
+    # We accept either "numbers" or any key that holds a list of strings.
+    numbers = result.get("numbers") or result.get("result") or result.get("data")
+    assert numbers == ["12", "34", "56"]
 
 
-def test_get_xskt_results_http_error():
-    client = XSKTScraperClient()
-    with patch("httpx.Client.get", side_effect=httpx.HTTPError("timeout")):
-        with pytest.raises(RuntimeError, match="Loi ket noi RSS"):
-            client.get_xskt_results(region="mien_bac")
+def test_fetch_results_fallback_regex(monkeypatch):
+    """HTML does not contain the preferred markup – fallback regex is used."""
+    html = """
+        <html>
+            <body>
+                Results for today: 07 89 123
+            </body>
+        </html>
+    """
+
+    monkeypatch.setattr(
+        skill_xskt_scraper,
+        "_download_page",
+        lambda url: html,
+    )
+
+    result = _call_skill(
+        "fetch_results",
+        date="2023-02-15",
+        game="XSMN",
+    )
+
+    assert result["ok"] is True
+    numbers = result.get("numbers") or result.get("result") or result.get("data")
+    # Order is preserved by the regex findall.
+    assert numbers == ["07", "89", "123"]
+
+
+# --------------------------------------------------------------------------- #
+# Error‑handling tests
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize(
+    "action",
+    ["unknown", "list", "", None],
+)
+def test_unsupported_action(monkeypatch, action):
+    """Any action other than ``fetch_results`` must be rejected."""
+    result = skill_xskt_scraper.execute(
+        action, date="2023-01-01", game="XSMB"
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert "Unsupported action" in payload["error"]
+
+
+def test_invalid_date_format(monkeypatch):
+    """Non‑ISO dates should trigger a validation error."""
+    result = skill_xskt_scraper.execute(
+        "fetch_results", date="2023/01/01", game="XSMB"
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert payload["error"] == "Invalid date format"
+
+
+def test_unsupported_game_code(monkeypatch):
+    """Game codes other than XSMB/XSMN/XSMT are rejected."""
+    result = skill_xskt_scraper.execute(
+        "fetch_results", date="2023-01-01", game="ABC"
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    assert payload["error"] == "Unsupported game code"
+
+
+def test_download_page_runtime_error(monkeypatch):
+    """Network failures are turned into a JSON error response."""
+    def explode(url):
+        raise RuntimeError("simulated network failure")
+
+    monkeypatch.setattr(skill_xskt_scraper, "_download_page", explode)
+
+    result = skill_xskt_scraper.execute(
+        "fetch_results", date="2023-01-01", game="XSMB"
+    )
+    payload = json.loads(result)
+    assert payload["ok"] is False
+    # The exact message comes from the RuntimeError raised above.
+    assert "simulated network failure" in payload["error"]

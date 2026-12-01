@@ -430,6 +430,14 @@ impl MemoryDb {
                 created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_ws_msgs_sess ON ws_chat_messages(session_id, id);
+            CREATE TABLE IF NOT EXISTS tool_result_cache (
+                cache_key TEXT PRIMARY KEY,
+                tool_name TEXT NOT NULL,
+                result_json TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                ttl_sec INTEGER NOT NULL DEFAULT 180
+            );
+            CREATE INDEX IF NOT EXISTS idx_tool_cache_exp ON tool_result_cache(created_at);
             ",
         )?;
 

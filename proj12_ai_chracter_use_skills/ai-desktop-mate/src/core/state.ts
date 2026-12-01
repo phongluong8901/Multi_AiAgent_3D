@@ -221,6 +221,7 @@ export class AppState {
   isEnglishCoachOpen: boolean = false;
   isMiniScreenOpen: boolean = false;
   isMigratedOut: boolean = false;
+  isMapInfiltrationActive: boolean = false;
   blackHoleWarpMode: boolean = false;
   isFileDragHovering: boolean = false;
 

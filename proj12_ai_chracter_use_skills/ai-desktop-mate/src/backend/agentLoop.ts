@@ -11,9 +11,6 @@ export interface AgentLoopContext {
   getGeminiModel: () => string;
   getOllamaModel: () => string;
   isOllamaOnline: () => boolean;
-  isColabOnline: () => boolean;
-  getColabUrl: () => string;
-  getColabModel: () => string;
   onProgress: (text: string) => void;
 }
 
@@ -77,17 +74,6 @@ async function askAgentBrain(prompt: string, ctx: AgentLoopContext): Promise<str
     'You are an autonomous Windows & Chrome CDP Desktop Agent. Output strictly ONE valid JSON object for the next action.';
   const msg = [{ role: 'user', content: prompt }];
 
-  if (ctx.isColabOnline()) {
-    try {
-      return await invoke<string>('ask_colab_cloud_stream', {
-        tunnelUrl: ctx.getColabUrl() || null,
-        model: ctx.getColabModel(),
-        messages: [{ role: 'system', content: sys }, ...msg],
-      });
-    } catch {
-      // fallback below
-    }
-  }
   if (ctx.getGeminiKey().trim()) {
     return invoke<string>('ask_gemini', {
       apiKey: ctx.getGeminiKey(),
@@ -103,7 +89,7 @@ async function askAgentBrain(prompt: string, ctx: AgentLoopContext): Promise<str
       messages: [{ role: 'system', content: sys }, ...msg],
     });
   }
-  throw new Error('Chưa có LLM nào khả dụng (Gemini / Colab / Local Ollama) để chạy Agent đa bước.');
+  throw new Error('Chưa có LLM nào khả dụng (Gemini / Local Ollama) để chạy Agent đa bước.');
 }
 
 export interface AgentTraceStep {

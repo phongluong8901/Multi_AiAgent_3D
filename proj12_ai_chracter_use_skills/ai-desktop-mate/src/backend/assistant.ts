@@ -153,8 +153,11 @@ import {
   PackRouteResult,
   RichToolTraceItem,
   RichTurnMeta,
+  RouterAgentResponse,
   RouterChatResponse,
   RouterStatusPayload,
+  RouterToolCall,
+  RouterToolDecl,
   ScheduledNoteEntry,
   TranslateResult,
   WeatherEffectMode,
@@ -258,59 +261,7 @@ function speak(msg: string) {
   }
 }
 
-export type LlmRouteMode = 'auto' | 'colab' | 'gemini' | 'local';
-
-export interface ColabScanResult {
-  online: boolean;
-  tunnel_url: string;
-  default_model: string;
-  enabled: boolean;
-  models: string[];
-  error: string;
-}
-
-export let colabCloudOnline = false;
-export let colabCloudUrl = '';
-export let colabCloudModel = localStorage.getItem('mate_colab_model') || 'qwen2.5-coder:14b';
-
-export function setColabCloudModel(modelName: string) {
-  const clean = modelName.trim();
-  if (!clean) return;
-  colabCloudModel = clean;
-  localStorage.setItem('mate_colab_model', clean);
-}
-
-export async function scanColabCloudModels(customUrl?: string): Promise<ColabScanResult> {
-  const res = await invoke<ColabScanResult>('colab_cloud_scan', {
-    customUrl: customUrl ?? null,
-  });
-  colabCloudOnline = Boolean(res.online);
-  if (res.tunnel_url) colabCloudUrl = res.tunnel_url;
-  if (res.online && res.models.length > 0 && !res.models.includes(colabCloudModel)) {
-    colabCloudModel = res.models[0];
-  }
-  updateLlmBadge(isOllamaOnline);
-  return res;
-}
-
-export async function saveColabCloudConfig(
-  tunnelUrl: string,
-  defaultModel: string,
-  enabled = true
-): Promise<ColabScanResult> {
-  const res = await invoke<ColabScanResult>('colab_cloud_save_config', {
-    tunnelUrl,
-    defaultModel,
-    enabled,
-  });
-  colabCloudOnline = Boolean(res.online);
-  colabCloudUrl = res.tunnel_url;
-  if (defaultModel.trim()) {
-    setColabCloudModel(defaultModel);
-  }
-  updateLlmBadge(isOllamaOnline);
-  return res;
-}
+export type LlmRouteMode = 'auto' | 'gemini' | 'local';
 
 export let ollamaModel = localStorage.getItem('mate_ollama_model') || 'qwen2.5:1.5b';
 export let geminiApiKey = '';
@@ -323,14 +274,71 @@ export let geminiModel =
 if (!rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash') {
   localStorage.setItem('mate_gemini_model', 'gemini-3.5-flash');
 }
+const savedLlmRoute = localStorage.getItem('mate_llm_route_mode');
 export let llmRouteMode: LlmRouteMode =
-  (localStorage.getItem('mate_llm_route_mode') as LlmRouteMode) || 'auto';
+  savedLlmRoute === 'gemini' || savedLlmRoute === 'local' ? savedLlmRoute : 'auto';
+localStorage.removeItem('mate_colab_model');
 export let autoCheckEnabled = localStorage.getItem('mate_autocheck') !== 'false';
 export let cpuAlertPct = Number(localStorage.getItem('mate_alert_cpu_pct') || '85') || 85;
 export let ramAlertGb = Number(localStorage.getItem('mate_alert_ram_gb') || '12') || 12;
 
 let isOllamaOnline = false;
 let isBusy = false;
+let activeTurnSeq = 0;
+let activeTurnAbortReject: ((reason?: unknown) => void) | null = null;
+
+function emitTurnStatus(phase: string, detail: string) {
+  window.dispatchEvent(
+    new CustomEvent('duck-ws-turn-status', { detail: { phase, detail } })
+  );
+}
+
+function raceWithTimeoutAndAbort<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  label: string,
+  turnId: number
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (turnId !== activeTurnSeq) {
+      reject(new Error('USER_ABORTED'));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      reject(new Error(`[TIMEOUT ${Math.round(timeoutMs / 1000)}s] Quá thời gian chờ khi ${label}.`));
+    }, timeoutMs);
+
+    const prevAbort = activeTurnAbortReject;
+    activeTurnAbortReject = (reason?: unknown) => {
+      window.clearTimeout(timer);
+      prevAbort?.(reason);
+      reject(reason instanceof Error ? reason : new Error('USER_ABORTED'));
+    };
+
+    promise.then(
+      (val) => {
+        window.clearTimeout(timer);
+        if (turnId !== activeTurnSeq) {
+          reject(new Error('USER_ABORTED'));
+        } else {
+          resolve(val);
+        }
+      },
+      (err) => {
+        window.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+window.addEventListener('duck-ws-abort-turn', () => {
+  if (!isBusy) return;
+  activeTurnSeq += 1;
+  const rej = activeTurnAbortReject;
+  activeTurnAbortReject = null;
+  rej?.(new Error('USER_ABORTED'));
+});
 export let routerHealthyCount = 0;
 export let lastRouterEndpointLabel = '';
 const executedToolsThisTurn: string[] = [];
@@ -409,26 +417,9 @@ async function askHybridLlm(
   preferGemini: boolean,
   thinkingBudget = 0,
   maxOutputTokens = 2048
-): Promise<{ reply: string; engine: 'Gemini' | 'Local' | 'Colab' }> {
+): Promise<{ reply: string; engine: 'Gemini' | 'Local' }> {
   const localMessages = messages.slice(-4);
-  const colabMessages = messages.slice(-8);
   const hasCloudPool = Boolean(geminiApiKey.trim()) || routerHealthyCount > 0;
-
-  if (colabCloudOnline && (llmRouteMode === 'colab' || (preferGemini && !hasCloudPool))) {
-    try {
-      activeStreamEngine = 'Local';
-      const reply = await invoke<string>('ask_colab_cloud_stream', {
-        tunnelUrl: colabCloudUrl || null,
-        model: colabCloudModel,
-        messages: [{ role: 'system', content: geminiSystemPrompt }, ...colabMessages],
-      });
-      updateLlmBadge(isOllamaOnline, 'Colab');
-      return { reply, engine: 'Colab' };
-    } catch {
-      colabCloudOnline = false;
-      updateLlmBadge(isOllamaOnline);
-    }
-  }
 
   if (preferGemini && hasCloudPool) {
     try {
@@ -444,20 +435,6 @@ async function askHybridLlm(
       lastRouterEndpointLabel = rRes.endpoint_id;
       return { reply: rRes.reply, engine: 'Gemini' };
     } catch (err) {
-      if (colabCloudOnline) {
-        try {
-          activeStreamEngine = 'Local';
-          const reply = await invoke<string>('ask_colab_cloud_stream', {
-            tunnelUrl: colabCloudUrl || null,
-            model: colabCloudModel,
-            messages: [{ role: 'system', content: geminiSystemPrompt }, ...colabMessages],
-          });
-          updateLlmBadge(isOllamaOnline, 'Colab');
-          return { reply, engine: 'Colab' };
-        } catch {
-          colabCloudOnline = false;
-        }
-      }
       if (isOllamaOnline) {
         activeStreamEngine = 'Local';
         const reply = await invoke<string>('ask_ollama_stream', {
@@ -481,20 +458,6 @@ async function askHybridLlm(
     return { reply, engine: 'Local' };
   } catch (err) {
     updateLlmBadge(false);
-    if (colabCloudOnline) {
-      try {
-        activeStreamEngine = 'Local';
-        const reply = await invoke<string>('ask_colab_cloud_stream', {
-          tunnelUrl: colabCloudUrl || null,
-          model: colabCloudModel,
-          messages: [{ role: 'system', content: geminiSystemPrompt }, ...colabMessages],
-        });
-        updateLlmBadge(false, 'Colab');
-        return { reply, engine: 'Colab' };
-      } catch {
-        colabCloudOnline = false;
-      }
-    }
     if (hasCloudPool) {
       const rRes = await invoke<RouterChatResponse>('ask_9router', {
         preferred: geminiModel,
@@ -507,6 +470,182 @@ async function askHybridLlm(
       });
       lastRouterEndpointLabel = rRes.endpoint_id;
       return { reply: rRes.reply, engine: 'Gemini' };
+    }
+    throw err;
+  }
+}
+
+function buildNativeToolDecls(routedSkills: PackRouteResult['routed'] | undefined): RouterToolDecl[] {
+  const decls: RouterToolDecl[] = [];
+  const seen = new Set<string>();
+
+  for (const sk of routedSkills || []) {
+    if (!sk.tool_name || seen.has(sk.tool_name)) continue;
+    seen.add(sk.tool_name);
+    const props: Record<string, unknown> = {};
+    const required: string[] = [];
+    for (const p of sk.params || []) {
+      const pType =
+        p.param_type === 'integer' || p.param_type === 'number' || p.param_type === 'boolean' || p.param_type === 'array' || p.param_type === 'object'
+          ? p.param_type
+          : 'string';
+      const propObj: Record<string, unknown> = {
+        type: pType,
+        description: (p.description || p.name).slice(0, 140),
+      };
+      if (p.enum_values && p.enum_values.length > 0) {
+        propObj.enum = p.enum_values.slice(0, 12);
+      }
+      props[p.name] = propObj;
+      if (p.required) required.push(p.name);
+    }
+    decls.push({
+      name: sk.tool_name,
+      description: `[${sk.pack}] ${sk.description || sk.tool_name}${sk.antipattern_hint ? ` | Tránh lỗi: ${sk.antipattern_hint}` : ''}`.slice(0, 260),
+      parameters: {
+        type: 'object',
+        properties: props,
+        ...(required.length > 0 ? { required } : {}),
+      },
+    });
+  }
+
+  decls.push({
+    name: 'discover_tools',
+    description: 'Tìm và mở khóa thêm các skill/tool chuyên biệt trong kho 209+ tools nếu chưa có tool phù hợp trong danh sách hiện tại.',
+    parameters: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Từ khóa mô tả tác vụ cần tìm tool' },
+      },
+      required: ['query'],
+    },
+  });
+
+  decls.push({
+    name: 'pack_pipeline',
+    description: 'Chạy chuỗi nhiều skill liên tiếp và truyền dữ liệu qua biến $mem_1, $mem_2.',
+    parameters: {
+      type: 'object',
+      properties: {
+        steps: {
+          type: 'array',
+          description: 'Danh sách bước: [{tool, args, save_as}]',
+          items: { type: 'object' },
+        },
+      },
+      required: ['steps'],
+    },
+  });
+
+  return decls;
+}
+
+function buildContextualDesktopPrompt(userText: string): string {
+  const needsFullDesktop3d =
+    /cửa sổ|cua so|window|màn hình|man hinh|desktop|3d|vịt|vit|nhảy|nhay|bơi|boi|múa|mua|đấu kiếm|ufo|hulk|radar|phụ kiện|phu kien|mũ|kính|áo|tarot|bói|thời tiết 3d|hiệu ứng|hieu ung|biểu cảm|mini screen|p2p|ghim|clipboard|port|ram|cpu|tắt máy|khóa máy|âm lượng|macro|lịch hẹn|nhắc nhở/i.test(
+      userText
+    );
+  if (needsFullDesktop3d) {
+    return DESKTOP_TOOLSET_PROMPT;
+  }
+  return `[DESKTOP TOOLS RÚT GỌN]
+- Ưu tiên gọi trực tiếp các công cụ Native Function Calling đã cung cấp (kho 209+ skills) hoặc \`discover_tools\` để tìm thêm tool khi cần.
+- Nếu cần thao tác desktop Windows nhanh (mở app/web, chụp ảnh màn hình, kiểm tra CPU/RAM, ghi chú lịch hẹn), có thể dùng thẻ [TOOL:pc_open:{"target":"..."}], [TOOL:screenshot:{}], [TOOL:hardware:{}], [TOOL:schedule_note:{"content":"..."}].`;
+}
+
+async function askHybridAgentLlm(
+  localSystemPrompt: string,
+  geminiSystemPrompt: string,
+  messages: OllamaMessage[],
+  preferGemini: boolean,
+  tools: RouterToolDecl[],
+  imagePaths: string[],
+  thinkingBudget = 0,
+  maxOutputTokens = 2048,
+  preferredOverride?: string
+): Promise<{
+  reply: string;
+  nativeToolCalls: RouterToolCall[];
+  engine: 'Gemini' | 'Local';
+  transport?: string;
+}> {
+  const localMessages = messages.slice(-6);
+  const hasCloudPool = Boolean(geminiApiKey.trim()) || routerHealthyCount > 0;
+
+  if (preferGemini && hasCloudPool) {
+    try {
+      const rRes = await invoke<RouterAgentResponse>('ask_9router_agent', {
+        preferred: preferredOverride || geminiModel,
+        apiKey: geminiApiKey || null,
+        systemPrompt: geminiSystemPrompt,
+        messages,
+        tools: tools.length > 0 ? tools : null,
+        imagePaths: imagePaths.length > 0 ? imagePaths : null,
+        maxOutputTokens,
+        thinkingBudget:
+          thinkingBudget > 0
+            ? Math.floor(thinkingBudget)
+            : /2\.5-flash/i.test(preferredOverride || geminiModel)
+              ? 0
+              : null,
+        streamTokens: true,
+      });
+      lastRouterEndpointLabel = `${rRes.endpoint_id} (${rRes.transport})`;
+      return {
+        reply: rRes.reply,
+        nativeToolCalls: rRes.tool_calls || [],
+        engine: 'Gemini',
+        transport: rRes.transport,
+      };
+    } catch (err) {
+      if (isOllamaOnline) {
+        activeStreamEngine = 'Local';
+        const reply = await invoke<string>('ask_ollama_stream', {
+          model: ollamaModel,
+          messages: [{ role: 'system', content: localSystemPrompt }, ...localMessages],
+        });
+        updateLlmBadge(true, 'Local');
+        return { reply, nativeToolCalls: [], engine: 'Local', transport: 'ollama-stream' };
+      }
+      throw err;
+    }
+  }
+
+  try {
+    activeStreamEngine = 'Local';
+    const reply = await invoke<string>('ask_ollama_stream', {
+      model: ollamaModel,
+      messages: [{ role: 'system', content: localSystemPrompt }, ...localMessages],
+    });
+    updateLlmBadge(true, 'Local');
+    return { reply, nativeToolCalls: [], engine: 'Local', transport: 'ollama-stream' };
+  } catch (err) {
+    updateLlmBadge(false);
+    if (hasCloudPool) {
+      const rRes = await invoke<RouterAgentResponse>('ask_9router_agent', {
+        preferred: preferredOverride || geminiModel,
+        apiKey: geminiApiKey || null,
+        systemPrompt: geminiSystemPrompt,
+        messages,
+        tools: tools.length > 0 ? tools : null,
+        imagePaths: imagePaths.length > 0 ? imagePaths : null,
+        maxOutputTokens,
+        thinkingBudget:
+          thinkingBudget > 0
+            ? Math.floor(thinkingBudget)
+            : /2\.5-flash/i.test(preferredOverride || geminiModel)
+              ? 0
+              : null,
+        streamTokens: true,
+      });
+      lastRouterEndpointLabel = `${rRes.endpoint_id} (${rRes.transport})`;
+      return {
+        reply: rRes.reply,
+        nativeToolCalls: rRes.tool_calls || [],
+        engine: 'Gemini',
+        transport: rRes.transport,
+      };
     }
     throw err;
   }
@@ -796,7 +935,7 @@ function updateBitcoinDashboard(btc: BitcoinInfo) {
   }
 }
 
-function updateLlmBadge(online: boolean, activeEngine?: 'Gemini' | 'Local' | 'Colab') {
+function updateLlmBadge(online: boolean, activeEngine?: 'Gemini' | 'Local') {
   isOllamaOnline = online;
   const badge = document.getElementById('llm-badge');
   if (!badge) return;
@@ -804,12 +943,7 @@ function updateLlmBadge(online: boolean, activeEngine?: 'Gemini' | 'Local' | 'Co
   const hasGemini = geminiApiKey.trim().length > 0 || routerHealthyCount > 0;
   const routerTag = lastRouterEndpointLabel || `9Router(${routerHealthyCount || 1})`;
   const routerDisplay = /9router/i.test(routerTag) ? `[${routerTag}]` : `[9ROUTER: ${routerTag}]`;
-  if (activeEngine === 'Colab' || (colabCloudOnline && llmRouteMode === 'colab')) {
-    badge.textContent = `[COLAB: ${colabCloudModel}]`;
-    badge.style.color = '#fde68a';
-    badge.style.borderColor = 'rgba(245, 158, 11, 0.5)';
-    badge.style.background = 'rgba(245, 158, 11, 0.16)';
-  } else if (activeEngine === 'Gemini' && hasGemini) {
+  if (activeEngine === 'Gemini' && hasGemini) {
     badge.textContent = `[9ROUTER: ${routerTag}]`;
     badge.textContent = routerDisplay;
     badge.style.color = '#93c5fd';
@@ -4253,22 +4387,32 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
               targetTool
             );
           setStreamSpeechText(`[PACK SKILL] Đang thực thi ${targetTool}...`);
+          emitTurnStatus('TOOL', `Đang chạy skill: ${targetTool}...`);
           if (needsClearScreen) {
             window.dispatchEvent(new CustomEvent('duck-overlay-temp-hide', { detail: { hide: true } }));
             await new Promise((r) => setTimeout(r, 120));
           }
           let res: PackExecResult;
           try {
-            res = await invoke<PackExecResult>('pack_execute_skill', {
-              toolName: targetTool,
-              argsJson: JSON.stringify(rawArgsObj),
-              userQuery: lastUserMsg || null,
-            });
+            res = await raceWithTimeoutAndAbort(
+              invoke<PackExecResult>('pack_execute_skill', {
+                toolName: targetTool,
+                argsJson: JSON.stringify(rawArgsObj),
+                userQuery: lastUserMsg || null,
+              }),
+              40000,
+              `chạy skill ${targetTool}`,
+              activeTurnSeq
+            );
           } finally {
             if (needsClearScreen) {
               window.dispatchEvent(new CustomEvent('duck-overlay-temp-hide', { detail: { hide: false } }));
             }
           }
+          emitTurnStatus(
+            'TOOL_DONE',
+            `${res.ok ? 'Xong' : 'Lỗi'} ${res.tool_name} (${res.duration_ms}ms)`
+          );
           executedToolsThisTurn.push(res.tool_name);
           const basePrefix = res.tool_name.split('__')[0] || res.tool_name;
           richTraceThisTurn.push({
@@ -4410,9 +4554,6 @@ export async function runDesktopAgentGoal(
     getGeminiModel: () => geminiModel,
     getOllamaModel: () => ollamaModel,
     isOllamaOnline: () => isOllamaOnline,
-    isColabOnline: () => colabCloudOnline,
-    getColabUrl: () => colabCloudUrl,
-    getColabModel: () => colabCloudModel,
     onProgress: (txt) => {
       setStreamSpeechText(txt);
       onProgress?.(txt);
@@ -5920,19 +6061,39 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
     return true;
   }
 
-  // 6. Mở app
-  const appMatch = lower.match(/^(?:mở|bật|chạy|open)\s+(chrome|notepad|calculator|calc|vscode|code|cmd|terminal|youtube)/i);
+  // 6. Mở app nhanh (chỉ khớp khi người dùng chỉ yêu cầu mở đúng app đó, không kèm tác vụ phụ)
+  const appMatch = lower.match(
+    /^(?:mở|bật|chạy|open)\s+(?:ứng dụng\s+|app\s+)?(zalo|chrome|edge|notepad|calculator|calc|vscode|code|cmd|terminal|youtube|discord|telegram|spotify|explorer|word|excel)(?:\s+(?:app|pc|desktop|lên|giúp|nhé|đi))?$/i
+  );
   if (appMatch?.[1]) {
     const app = appMatch[1].toLowerCase();
     const target = app === 'calc' || app === 'calculator' ? 'calc'
       : app === 'vscode' || app === 'code' ? 'code'
         : app === 'youtube' ? 'https://www.youtube.com'
-          : app;
+          : app === 'edge' ? 'msedge'
+            : app === 'word' ? 'winword'
+              : app;
     void runPcOpen(target, app);
     pushChatHistory('user', text);
-    const reply = `Tớ mở ${app} cho bạn ngay đây nhé!`;
+    const reply = `Đã mở ${app} cho bạn ngay!`;
     pushChatHistory('assistant', reply);
     speak(`[FAST-PATH] ${reply}`);
+    window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text } }));
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: reply,
+          meta: {
+            engine: 'Fast-Path',
+            elapsed_ms: 5,
+            routed_tools: [`open_web_or_app(${target})`],
+            trace: [],
+            image_paths: [],
+            user_prompt: text,
+          },
+        },
+      })
+    );
     return true;
   }
 
@@ -6056,22 +6217,59 @@ export async function chatWithLocalLlm(userText: string) {
   void extractAndSaveUserFacts(userText).catch(() => { });
 
   const isLlmAvailable =
-    isOllamaOnline || colabCloudOnline || Boolean(geminiApiKey.trim()) || routerHealthyCount > 0;
+    isOllamaOnline || Boolean(geminiApiKey.trim()) || routerHealthyCount > 0;
 
-  // Nếu người dùng không bật Ollama, Colab và chưa nhập Gemini API Key -> dùng bộ heuristic xử lý offline
+  // Nếu người dùng không bật Ollama và chưa nhập Gemini API Key -> dùng bộ heuristic xử lý offline
   if (!isLlmAvailable) {
     const handled = await fallbackHeuristicCommandHandler(userText);
-    if (handled) return;
+    if (handled) {
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: lastToolOutputSummary || 'Đã thực thi lệnh offline.',
+            meta: {
+              engine: 'Offline',
+              elapsed_ms: Math.round(performance.now() - turnStartMs),
+              routed_tools: [],
+              trace: [],
+              image_paths: [],
+              user_prompt: userText,
+            },
+          },
+        })
+      );
+      return;
+    }
     if (hasPinnedFiles) {
       await summarizeLastIngestedFile(pinnedFiles[pinnedFiles.length - 1].analysis);
       return;
     }
-    speak('[LLM OFFLINE] Hãy bật Ollama ("ollama serve") hoặc nhập Gemini API Key trong Studio 3D để trò chuyện tự do nhé!');
+    const offlineMsg =
+      '[LLM OFFLINE] Hãy bật Ollama ("ollama serve") hoặc nhập Gemini API Key trong Studio 3D để trò chuyện tự do nhé!';
+    speak(offlineMsg);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: offlineMsg,
+          meta: {
+            engine: 'Offline',
+            elapsed_ms: Math.round(performance.now() - turnStartMs),
+            routed_tools: [],
+            trace: [],
+            image_paths: [],
+            user_prompt: userText,
+          },
+        },
+      })
+    );
     return;
   }
 
   isBusy = true;
+  const myTurnId = ++activeTurnSeq;
+  activeTurnAbortReject = null;
   const useGemini = shouldRouteToGemini(userText, hasPinnedFiles);
+  emitTurnStatus('ROUTE', 'Đang chuẩn bị ngữ cảnh & định tuyến công cụ...');
 
   // Bật chế độ nhận Token Stream thời gian thực
   activeStreamEngine = useGemini ? geminiModel : ollamaModel;
@@ -6094,18 +6292,34 @@ export async function chatWithLocalLlm(userText: string) {
 
   const looksLikeToolTask =
     hasPinnedFiles ||
-    /vẽ|ve |chart|biểu đồ|bieu do|file|tệp|desktop|phân tích|phan tich|doanh thu|tìm|tim |mở|mo |gửi|gui |đọc|doc |tạo|tao |xuất|xuat |zalo|mail|excel|csv|pdf|code|git|ram|cpu|port|xổ số|xo so|nhạc|nhac|thời tiết|thoi tiet|giá|gia /i.test(
+    /vẽ|ve |chart|biểu đồ|bieu do|file|tệp|desktop|phân tích|phan tich|doanh thu|tìm|tim |mở|mo |gửi|gui |đọc|doc |tạo|tao |xuất|xuat |zalo|mail|excel|csv|pdf|code|git|ram|cpu|port|xổ số|xo so|nhạc|nhac|thời tiết|thoi tiet|giá|gia |mấy giờ|may gio|hôm nay|hom nay|ngày mấy|ngay may/i.test(
       userText
     );
-  const routeTopK = looksLikeToolTask || userText.trim().length >= 48 ? 6 : 3;
+  const isCasualChat =
+    !looksLikeToolTask &&
+    !hasPinnedFiles &&
+    userText.trim().length < 48 &&
+    !/^(?:hãy|hay|làm|lam|viết|viet|kiểm tra|kiem tra|chạy|chay|tính|tinh|xem|tra|lấy|lay)\b/i.test(
+      userText.trim()
+    );
+  const routeTopK = isCasualChat ? 0 : looksLikeToolTask || userText.trim().length >= 48 ? 6 : 3;
   const [insights, longMemoryBlock, schedules, semanticHits, cogContext, packRoute] =
     await Promise.all([
-      runMemoryCheck(false),
-      buildLongMemoryPromptBlock(),
-      invoke<ScheduledNoteEntry[]>('schedule_note_list').catch(() => [] as ScheduledNoteEntry[]),
-      isOllamaOnline ? withTimeout(searchSemanticMemory(userText), 1200, [] as string[]) : Promise.resolve([] as string[]),
-      withTimeout(invoke<CognitiveContextBundle>('cog_build_context', { query: userText }), 1500, null),
-      withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK: routeTopK }), 1500, null),
+      withTimeout(runMemoryCheck(false), 500, null),
+      withTimeout(buildLongMemoryPromptBlock(), 500, ''),
+      withTimeout(
+        invoke<ScheduledNoteEntry[]>('schedule_note_list').catch(() => [] as ScheduledNoteEntry[]),
+        500,
+        [] as ScheduledNoteEntry[]
+      ),
+      // Chỉ dùng Ollama embedding khi chạy tuyến Local; tuyến Cloud đã có Hybrid SQLite cog_build_context (<10ms)
+      !useGemini && isOllamaOnline
+        ? withTimeout(searchSemanticMemory(userText), 600, [] as string[])
+        : Promise.resolve([] as string[]),
+      withTimeout(invoke<CognitiveContextBundle>('cog_build_context', { query: userText }), 700, null),
+      routeTopK > 0
+        ? withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK: routeTopK }), 1000, null)
+        : Promise.resolve(null),
     ]);
 
   const memoryLines: string[] = [];
@@ -6162,14 +6376,17 @@ YÊU CẦU:
 - Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng kho 209 tools, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
 - Nếu người dùng yêu cầu một tác vụ chuyên biệt mà kho công cụ hiện tại CHƯA CÓ skill phù hợp (ví dụ lấy dữ liệu API đặc thù mới), hãy giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-  const geminiSystemPrompt = `Bạn là Duck AI Manager - trợ lý 3D đồng hành trên Windows.
-${DESKTOP_TOOLSET_PROMPT}${customSkillsBlock}${longMemoryBlock}
+  const contextualDesktopPrompt = buildContextualDesktopPrompt(userText);
+  const geminiSystemPrompt = `Bạn là Duck AI Manager - trợ lý AI đồng hành thông minh trên Windows (hỗ trợ Multi-Step ReAct Tool Calling).
+${contextualDesktopPrompt}${customSkillsBlock}${longMemoryBlock}
 ${temporalStr}${memoryBlock}${pinnedRichBlock}
 YÊU CẦU:
-- Chủ động tận dụng lịch hẹn, thói quen, quy tắc, CUSTOM SKILLS, FILE ĐANG GHIM và ngữ cảnh đã lưu trong SQLite để hỗ trợ thông minh (${lengthRule}).
+- CHỈ thực thi ĐÚNG yêu cầu trong tin nhắn MỚI NHẤT của người dùng. TUYỆT ĐỐI KHÔNG tự ý chạy lại tác vụ hoặc gọi thêm công cụ từ các lượt trò chuyện cũ (ví dụ người dùng chỉ yêu cầu "mở app X" thì chỉ mở app X, không tự gọi thêm tool kiểm tra/đếm dữ liệu cũ) trừ khi người dùng yêu cầu rõ ràng.
+- Chủ động tận dụng lịch hẹn, thói quen, quy tắc, CUSTOM SKILLS, FILE ĐANG GHIM và ngữ cảnh Cognitive Memory để hỗ trợ thông minh (${lengthRule}).
 - TUYỆT ĐỐI KHÔNG dùng emoji.
-- Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng kho 209 tools, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
-- Nếu người dùng yêu cầu một tác vụ chuyên biệt mà kho công cụ hiện tại CHƯA CÓ skill phù hợp (ví dụ lấy dữ liệu API đặc thù mới), hãy giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
+- Khi cần lấy dữ liệu thật, xử lý file, vẽ biểu đồ, tra cứu web hay thao tác hệ thống: hãy gọi trực tiếp công cụ (Native Function Calling) hoặc gắn thẻ [TOOL:tên_tool:{...}]. Sau khi nhận kết quả tool, hãy phân tích dữ liệu thật đó và trình bày rõ ràng (dùng bảng Markdown khi có nhiều dòng số liệu).
+- Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong kho 209+ tools.
+- Nếu kho công cụ thực sự CHƯA CÓ skill chuyên biệt phù hợp, giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
   const messagesToSend = buildCompactedHistoryWindow(
     chatHistory,
@@ -6180,40 +6397,288 @@ YÊU CẦU:
   try {
     const isComplexPrompt =
       hasPinnedFiles ||
-      userText.length > 140 ||
-      /phân tích|tạo skill|viết code|refactor|kiến trúc|so sánh|báo cáo|biểu đồ|pipeline|sau đó|rồi /i.test(userText);
-    const { reply: rawReply, engine } = await askHybridLlm(
-      localSystemPrompt,
-      geminiSystemPrompt,
-      messagesToSend,
-      useGemini,
-      isComplexPrompt ? 1024 : 0,
-      isComplexPrompt ? 4096 : 1536
-    );
-    updateLlmBadge(isOllamaOnline, engine);
-    isStreamingActive = false;
+      userText.length > 180 ||
+      /phân tích sâu|tạo skill|viết code|refactor|kiến trúc|so sánh chi tiết|báo cáo tổng hợp|pipeline/i.test(userText);
 
-    const { cleanText, toolCalls } = parseAiToolCalls(rawReply);
-    let finalCleanText = cleanText ? applyAutoEmotionFromText(cleanText) : '';
+    const MAX_REACT_STEPS = 5;
+    const loopMessages: OllamaMessage[] = [...messagesToSend];
+    let activeToolDecls: RouterToolDecl[] =
+      useGemini && !isCasualChat ? buildNativeToolDecls(packRoute?.routed) : [];
+    const activeToolNames = new Set(activeToolDecls.map((t) => t.name));
+    const packToolNameSet = new Set((packRoute?.routed || []).map((r) => r.tool_name));
 
-    // Dispatch tool calls từ LLM tuần tự với độ trễ chuyển động vật lý
+    let engine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
+    let finalCleanText = '';
     let executedTool = false;
+    let consecutiveToolFailures = 0;
+    let didSelfVerifyRetry = false;
+    let escalatedModelOverride: string | undefined;
+    let pendingVisionPaths: string[] = [];
+    const seenVisionPaths = new Set<string>();
     lastToolOutputSummary = '';
-    if (toolCalls.length > 0) {
-      for (let i = 0; i < toolCalls.length; i++) {
-        const tc = toolCalls[i];
-        executedTool = (await dispatchAiToolCall(tc)) || executedTool;
-        if (i < toolCalls.length - 1) {
-          await new Promise((r) => setTimeout(r, 1350));
+
+    const isParallelSafeTool = (toolName: string): boolean => {
+      const low = toolName.toLowerCase();
+      return (
+        low === 'pack_skill' ||
+        low === 'pack_pipeline' ||
+        low === 'discover_tools' ||
+        low.includes('__') ||
+        low === 'weather' ||
+        low === 'news' ||
+        low === 'bitcoin' ||
+        low === 'hardware' ||
+        low === 'network' ||
+        low === 'git_status'
+      );
+    };
+
+    for (let step = 1; step <= MAX_REACT_STEPS; step++) {
+      isStreamingActive = true;
+      streamingBuffer = '';
+      if (step > 1) {
+        setBubbleThinkingState(
+          true,
+          `[${escalatedModelOverride || activeStreamEngine}] Bước ${step}/${MAX_REACT_STEPS} đang tổng hợp...`
+        );
+      }
+
+      emitTurnStatus(
+        'LLM',
+        `Đang gọi ${escalatedModelOverride || activeStreamEngine} (Bước ${step}/${MAX_REACT_STEPS})...`
+      );
+      const stepRes = await raceWithTimeoutAndAbort(
+        askHybridAgentLlm(
+          localSystemPrompt,
+          geminiSystemPrompt,
+          loopMessages,
+          useGemini,
+          activeToolDecls,
+          pendingVisionPaths,
+          isComplexPrompt && step === 1 ? 512 : 0,
+          isComplexPrompt ? 4096 : 2048,
+          escalatedModelOverride
+        ),
+        55000,
+        `gọi LLM ${escalatedModelOverride || activeStreamEngine} (Bước ${step})`,
+        myTurnId
+      );
+      engine = stepRes.engine;
+      updateLlmBadge(isOllamaOnline, engine);
+      isStreamingActive = false;
+      pendingVisionPaths = [];
+
+      const parsed = parseAiToolCalls(stepRes.reply || '');
+      const stepCleanText = parsed.cleanText ? applyAutoEmotionFromText(parsed.cleanText) : '';
+
+      // Gộp Native Function Calling (A2) + Text-tag [TOOL:...] fallback
+      const stepToolCalls: ToolCallItem[] = [];
+      for (const ntc of stepRes.nativeToolCalls || []) {
+        if (ntc.name === 'discover_tools' || ntc.name === 'pack_pipeline' || ntc.name === 'pack_skill') {
+          stepToolCalls.push({ tool: ntc.name, params: ntc.args || {} });
+        } else if (packToolNameSet.has(ntc.name) || ntc.name.includes('__')) {
+          stepToolCalls.push({
+            tool: 'pack_skill',
+            params: { tool: ntc.name, args: ntc.args || {} },
+          });
+        } else {
+          stepToolCalls.push({ tool: ntc.name, params: ntc.args || {} });
         }
+      }
+      for (const ttc of parsed.toolCalls) {
+        const dup = stepToolCalls.some(
+          (x) =>
+            x.tool === ttc.tool &&
+            JSON.stringify(x.params || {}) === JSON.stringify(ttc.params || {})
+        );
+        if (!dup) stepToolCalls.push(ttc);
+      }
+
+      // Không có tool call -> kiểm tra Self-Verification Retry (A3) trước khi kết thúc
+      if (stepToolCalls.length === 0) {
+        const honestyCheck = verifyActionHonesty(userText, stepCleanText, executedTool);
+        if (
+          honestyCheck.spoofDetected &&
+          !didSelfVerifyRetry &&
+          step < MAX_REACT_STEPS &&
+          packRoute &&
+          packRoute.routed.length > 0
+        ) {
+          didSelfVerifyRetry = true;
+          loopMessages.push({ role: 'assistant', content: stepRes.reply || stepCleanText });
+          loopMessages.push({
+            role: 'user',
+            content: `[SYSTEM SELF-VERIFY] Bạn vừa trả lời như thể đã thực hiện tác vụ nhưng CHƯA gọi bất kỳ công cụ nào. Hãy thực sự gọi công cụ phù hợp (gợi ý: ${packRoute.routed
+              .slice(0, 3)
+              .map((r) => r.tool_name)
+              .join(', ')}) để lấy dữ liệu thật ngay bây giờ.`,
+          });
+          continue;
+        }
+        finalCleanText = stepCleanText;
+        break;
+      }
+
+      // Có tool call -> chạy song song các tool dữ liệu/pack (B6), tuần tự ngắn cho tool 3D/cửa sổ
+      const parallelBatch: ToolCallItem[] = [];
+      const sequentialBatch: ToolCallItem[] = [];
+      for (const tc of stepToolCalls) {
+        if (isParallelSafeTool(tc.tool)) {
+          parallelBatch.push(tc);
+        } else {
+          sequentialBatch.push(tc);
+        }
+      }
+
+      const stepObservations: string[] = [];
+      let stepHadFailure = false;
+      let stepHadSuccess = false;
+
+      const runOneToolAndCapture = async (tc: ToolCallItem): Promise<void> => {
+        // Đặc biệt: xử lý discover_tools trực tiếp để mở khóa schema cho bước kế tiếp!
+        if (tc.tool === 'discover_tools') {
+          const q = String(tc.params.query || tc.params.q || userText).trim();
+          try {
+            const disc = await invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 6 });
+            const unlockedNames: string[] = [];
+            for (const sk of disc.routed || []) {
+              packToolNameSet.add(sk.tool_name);
+              if (!activeToolNames.has(sk.tool_name)) {
+                activeToolNames.add(sk.tool_name);
+                const extra = buildNativeToolDecls([sk]).find((d) => d.name === sk.tool_name);
+                if (extra) activeToolDecls.push(extra);
+                unlockedNames.push(sk.tool_name);
+              }
+            }
+            executedTool = true;
+            stepHadSuccess = true;
+            stepObservations.push(
+              `[TOOL_RESULT discover_tools ok=true] Đã mở khóa thêm ${unlockedNames.length} tools mới vào danh sách gọi trực tiếp: ${
+                (disc.routed || []).map((r) => `${r.tool_name} (${r.description.slice(0, 80)})`).join(' ; ') || 'không tìm thấy thêm'
+              }`
+            );
+          } catch (e) {
+            stepHadFailure = true;
+            stepObservations.push(`[TOOL_RESULT discover_tools ok=false] Lỗi: ${String(e)}`);
+          }
+          return;
+        }
+
+        const traceBefore = richTraceThisTurn.length;
+        const imgsBefore = createdImagesThisTurn.length;
+        const ok = await dispatchAiToolCall(tc);
+        executedTool = ok || executedTool;
+
+        const newTraces = richTraceThisTurn.slice(traceBefore);
+        const newImgs = createdImagesThisTurn.slice(imgsBefore);
+        for (const imgPath of newImgs) {
+          if (!seenVisionPaths.has(imgPath)) {
+            seenVisionPaths.add(imgPath);
+            pendingVisionPaths.push(imgPath);
+          }
+        }
+
+        if (newTraces.length > 0) {
+          for (const tr of newTraces) {
+            if (tr.ok) {
+              stepHadSuccess = true;
+            } else {
+              stepHadFailure = true;
+            }
+          }
+        } else if (ok) {
+          stepHadSuccess = true;
+        } else {
+          stepHadFailure = true;
+        }
+
+        const toolLabel =
+          tc.tool === 'pack_skill' ? String(tc.params.tool || 'pack_skill') : tc.tool;
+        const snippet = (lastToolOutputSummary || (ok ? 'Thực thi thành công.' : 'Thực thi thất bại.'))
+          .slice(0, 1800);
+        stepObservations.push(`[TOOL_RESULT ${toolLabel} ok=${ok}] ${snippet}`);
+      };
+
+      if (parallelBatch.length > 0) {
+        await Promise.all(parallelBatch.map((tc) => runOneToolAndCapture(tc)));
+      }
+      for (let i = 0; i < sequentialBatch.length; i++) {
+        await runOneToolAndCapture(sequentialBatch[i]);
+        if (i < sequentialBatch.length - 1) {
+          await new Promise((r) => setTimeout(r, 450));
+        }
+      }
+
+      if (stepHadFailure && !stepHadSuccess) {
+        consecutiveToolFailures += 1;
+      } else if (stepHadSuccess) {
+        consecutiveToolFailures = 0;
+      }
+
+      // Mid-Turn Escalation & Fail-to-Backup (A4): lỗi liên tiếp >= 2 -> nâng model + tìm tool dự phòng
+      let escalationHint = '';
+      if (consecutiveToolFailures >= 2 && step < MAX_REACT_STEPS) {
+        escalatedModelOverride = 'gemini-2.5-flash';
+        try {
+          const backupRoute = await invoke<PackRouteResult>('pack_route_skills', {
+            query: `${userText} backup alternative`,
+            topK: 6,
+          });
+          const backupAdded: string[] = [];
+          for (const sk of backupRoute.routed || []) {
+            packToolNameSet.add(sk.tool_name);
+            if (!activeToolNames.has(sk.tool_name)) {
+              activeToolNames.add(sk.tool_name);
+              const extra = buildNativeToolDecls([sk]).find((d) => d.name === sk.tool_name);
+              if (extra) activeToolDecls.push(extra);
+              backupAdded.push(sk.tool_name);
+            }
+          }
+          if (backupAdded.length > 0) {
+            escalationHint = `\n[AUTO-ESCALATION] Đã nâng cấp model ưu tiên lên gemini-2.5-flash và nạp thêm tool dự phòng: ${backupAdded.join(', ')}. Hãy thử cách tiếp cận khác.`;
+          }
+        } catch {
+          // ignore backup routing error
+        }
+      }
+
+      // Nếu chỉ chạy tool 3D / thao tác cửa sổ thuần túy (không phải tool lấy dữ liệu / pack_skill) và LLM đã viết câu trả lời gọn -> không cần tốn thêm 1 vòng LLM
+      const onlyPureDesktopAction =
+        parallelBatch.length === 0 &&
+        sequentialBatch.length > 0 &&
+        stepCleanText.length >= 12 &&
+        pendingVisionPaths.length === 0;
+      if (onlyPureDesktopAction) {
+        finalCleanText = stepCleanText;
+        break;
+      }
+
+      // Đưa kết quả tool thực tế (và ảnh Vision nếu có) quay lại cho LLM phân tích ở bước tiếp theo!
+      loopMessages.push({
+        role: 'assistant',
+        content:
+          stepCleanText ||
+          `Đã gọi công cụ: ${stepToolCalls
+            .map((t) => (t.tool === 'pack_skill' ? String(t.params.tool || 'pack_skill') : t.tool))
+            .join(', ')}`,
+      });
+      const visionNote =
+        pendingVisionPaths.length > 0
+          ? `\n[VISION FEEDBACK] Đã đính kèm ${pendingVisionPaths.length} ảnh kết quả vừa tạo; hãy quan sát trực tiếp hình ảnh/biểu đồ để nhận xét chính xác.`
+          : '';
+      loopMessages.push({
+        role: 'user',
+        content: `${stepObservations.join('\n')}${visionNote}${escalationHint}\n\nHãy dựa trên kết quả thực tế ở trên để trả lời hoàn chỉnh cho người dùng (hoặc gọi bước công cụ tiếp theo nếu vẫn còn thiếu dữ liệu).`,
+      });
+
+      if (step === MAX_REACT_STEPS) {
+        finalCleanText = stepCleanText || lastToolOutputSummary || 'Tớ đã thực hiện yêu cầu của bạn ngay đây!';
       }
     }
 
     if (!finalCleanText) {
       finalCleanText = lastToolOutputSummary || 'Tớ đã thực hiện yêu cầu của bạn ngay đây!';
       applyAutoEmotionFromText(finalCleanText);
-    } else if (lastToolOutputSummary && !finalCleanText.includes(lastToolOutputSummary.slice(0, 12))) {
-      finalCleanText = `${finalCleanText} ${lastToolOutputSummary}`;
     }
 
     // Safety fallback: Chỉ kích hoạt nếu không phải câu hỏi/than phiền và có mục đích gửi tin rõ ràng hoặc không ghim file
@@ -6303,15 +6768,39 @@ YÊU CẦU:
   } catch (err) {
     stopAllThinkingClips();
     setBubbleThinkingState(false);
-    updateLlmBadge(false);
-    // Nếu LLM lỗi mạng/offline, tự động chạy heuristic handler dự phòng
-    const handled = await fallbackHeuristicCommandHandler(userText);
-    if (!handled) {
-      speak(
-        `[LLM LỖI] ${String(err)}. Hãy kiểm tra mạng hoặc bật Ollama nhé!`
-      );
+    const isUserAbort = err instanceof Error && err.message === 'USER_ABORTED';
+    let errReply: string;
+    if (isUserAbort) {
+      errReply = '[ĐÃ HỦY] Bạn đã dừng lệnh đang chạy.';
+      speak(errReply);
+    } else {
+      updateLlmBadge(false);
+      // Nếu LLM lỗi mạng/offline, tự động chạy heuristic handler dự phòng
+      const handled = await fallbackHeuristicCommandHandler(userText);
+      errReply = handled
+        ? lastToolOutputSummary || 'Đã xử lý bằng chế độ dự phòng offline.'
+        : `[LLM LỖI] ${err instanceof Error ? err.message : String(err)}`;
+      if (!handled) {
+        speak(errReply);
+      }
     }
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: errReply,
+          meta: {
+            engine: isUserAbort ? 'Cancelled' : 'Error',
+            elapsed_ms: Math.round(performance.now() - turnStartMs),
+            routed_tools: [],
+            trace: [...richTraceThisTurn],
+            image_paths: [],
+            user_prompt: userText,
+          },
+        },
+      })
+    );
   } finally {
+    activeTurnAbortReject = null;
     stopAllThinkingClips();
     setBubbleThinkingState(false);
     isStreamingActive = false;
@@ -6787,6 +7276,14 @@ export function initAssistant() {
         void syncChatStreamChunkToCloud('live', delta, false).catch(() => { });
       }
     };
+
+    void listen<string>('llm_router_status', (event) => {
+      if (!isBusy) return;
+      const msg = (event.payload || '').trim();
+      if (msg) {
+        emitTurnStatus('9ROUTER', msg);
+      }
+    });
 
     void listen<string>('llm_stream_token', (event) => {
       if (!isStreamingActive) return;

@@ -1,13 +1,16 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Instant, UNIX_EPOCH};
 use tauri::State;
 
+use crate::backend::cloud_hub::sha256_bytes;
 use crate::backend::cognitive_memory::{
-    cog_record_tool_outcome, normalize_vi_ascii, read_antipatterns_for_tools, tokenize_vi_set,
+    cog_record_tool_outcome, cosine_sim_128, embed_text_128, normalize_vi_ascii,
+    read_antipatterns_for_tools, tokenize_vi_set, tool_cache_get_db, tool_cache_put_db,
 };
 use crate::backend::llm::read_env_value;
 use crate::backend::memory::MemoryState;
@@ -177,7 +180,8 @@ fn find_skills_root() -> Option<PathBuf> {
 
 fn find_python_exe(skills_root: Option<&Path>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    // Ưu tiên Python Embeddable đóng gói kèm bộ cài đặt .exe (chạy trên máy trắng không cần cài Python)
+    // Bản release (.exe): ưu tiên Python Embeddable đóng gói kèm bộ cài đặt
+    #[cfg(not(debug_assertions))]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("python_embed").join("python.exe"));
@@ -213,6 +217,13 @@ fn find_python_exe(skills_root: Option<&Path>) -> Option<PathBuf> {
                 candidates.push(dev_ws.join(".venv").join("Scripts").join("python.exe"));
             }
         }
+        candidates.push(
+            app_root
+                .join("src-tauri")
+                .join("resources")
+                .join("python_embed")
+                .join("python.exe"),
+        );
     }
     for cand in candidates {
         if cand.is_file() {
@@ -646,10 +657,11 @@ pub fn route_entries_bm25(
     let linux_ok = has_linux_context(&full_norm);
     let sub_goals = split_sub_goals(query);
 
-    // Pre-tokenize documents and compute IDF
+    // Pre-tokenize documents, compute IDF, and build 128-dim Hybrid Semantic Vectors
     let n_docs = entries.len() as f64;
     let mut df: HashMap<String, usize> = HashMap::new();
     let mut doc_tokens: Vec<HashSet<String>> = Vec::with_capacity(entries.len());
+    let mut doc_vecs: Vec<[f32; 128]> = Vec::with_capacity(entries.len());
 
     for e in entries {
         let param_names: Vec<&str> = e.params.iter().map(|p| p.name.as_str()).collect();
@@ -672,6 +684,7 @@ pub fn route_entries_bm25(
             *df.entry(t.clone()).or_insert(0) += 1;
         }
         doc_tokens.push(toks);
+        doc_vecs.push(embed_text_128(&corpus));
     }
 
     let per_goal_quota = (top_k.max(4) / sub_goals.len().max(1)).max(2);
@@ -679,6 +692,7 @@ pub fn route_entries_bm25(
 
     for goal in &sub_goals {
         let g_toks = tokenize_vi_set(goal);
+        let g_vec = embed_text_128(goal);
         let mut goal_ranked: Vec<(usize, f64)> = Vec::new();
 
         for (idx, e) in entries.iter().enumerate() {
@@ -695,6 +709,11 @@ pub fn route_entries_bm25(
                     let idf = ((n_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln();
                     score += idf * 1.65;
                 }
+            }
+            // Hybrid Semantic Vector Cosine Boost (bridges bilingual synonyms even with 0 keyword overlap)
+            let sem_sim = cosine_sim_128(&g_vec, &doc_vecs[idx]).max(0.0) as f64;
+            if sem_sim >= 0.24 {
+                score += sem_sim * 5.2;
             }
             if score > 0.4 && e.pack == "auto_skills" {
                 score += 1.8;
@@ -752,6 +771,7 @@ pub fn pack_get_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCat
 
 #[tauri::command]
 pub fn pack_reload_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCatalogSummary, String> {
+    reset_warm_python_worker();
     let mut guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
     let _ = std::fs::remove_file(&guard.manifest_cache_path);
     guard.skills_root = find_skills_root();
@@ -949,6 +969,266 @@ fn resolve_and_repair_args(
     serde_json::Value::Object(obj)
 }
 
+const PYTHON_WARM_WORKER: &str = r#"
+import contextlib, importlib.util, inspect, json, os, sys, traceback
+from pathlib import Path
+
+skills_root = Path(sys.argv[1]).resolve()
+outputs_dir = Path(sys.argv[2]).resolve()
+outputs_dir.mkdir(parents=True, exist_ok=True)
+if str(skills_root) not in sys.path:
+    sys.path.insert(0, str(skills_root))
+
+mod_cache = {}
+orig_stdout = sys.stdout
+
+def run_job(job):
+    pack_name = job["pack"]
+    mod_name = job["module_name"]
+    kind = job["kind"]
+    cls_name = job.get("class_name") or ""
+    method_name = job.get("method_name") or ""
+    args = job.get("args") or {}
+
+    pack_dir = skills_root / pack_name
+    if str(pack_dir) not in sys.path:
+        sys.path.insert(0, str(pack_dir))
+
+    before_files = {p.name: p.stat().st_mtime for p in outputs_dir.glob("*") if p.is_file()}
+    fp = pack_dir / f"{mod_name}.py"
+    mtime = fp.stat().st_mtime if fp.exists() else 0.0
+    mkey = f"duck_warm_{pack_name}_{mod_name}"
+
+    cached = mod_cache.get(mkey)
+    if cached and cached[0] == mtime:
+        mod = cached[1]
+    else:
+        spec = importlib.util.spec_from_file_location(mkey, fp)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mkey] = mod
+        spec.loader.exec_module(mod)
+        mod_cache[mkey] = (mtime, mod)
+
+    with contextlib.redirect_stdout(sys.stderr):
+        if kind == "schema_execute":
+            fn = getattr(mod, "execute")
+            sig = inspect.signature(fn)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+            res = fn(**call_args)
+        else:
+            cls_ref = getattr(mod, cls_name)
+            init_sig = inspect.signature(cls_ref.__init__)
+            inst = cls_ref(output_dir=str(outputs_dir)) if "output_dir" in init_sig.parameters else cls_ref()
+            fn = getattr(inst, method_name)
+            sig = inspect.signature(fn)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+            res = fn(**call_args)
+
+    created = []
+    for p in outputs_dir.glob("*"):
+        if p.is_file() and (p.name not in before_files or p.stat().st_mtime > before_files[p.name]):
+            created.append(str(p))
+
+    if isinstance(res, dict) and "ok" in res:
+        ok_flag = bool(res.get("ok"))
+        payload = res.get("data", res)
+        err_txt = str(res.get("error") or "")
+    else:
+        ok_flag = True
+        payload = res
+        err_txt = ""
+
+    return {"ok": ok_flag, "data": payload, "created_files": created, "error": err_txt}
+
+for raw_line in sys.stdin:
+    line = raw_line.strip()
+    if not line:
+        continue
+    if line == "__QUIT__":
+        break
+    try:
+        job = json.loads(line)
+        out = run_job(job)
+    except Exception as exc:
+        out = {
+            "ok": False,
+            "data": None,
+            "created_files": [],
+            "error": f"{type(exc).__name__}: {exc}",
+            "traceback": traceback.format_exc()[-600:],
+        }
+    orig_stdout.write("__DUCK_WARM_RES__" + json.dumps(out, ensure_ascii=False, default=str) + "\n")
+    orig_stdout.flush()
+"#;
+
+struct WarmPythonWorker {
+    child: Child,
+    stdin: ChildStdin,
+    stdout: BufReader<ChildStdout>,
+    skills_root: PathBuf,
+    python_exe: PathBuf,
+    last_used: Instant,
+}
+
+static WARM_PY_WORKER: Mutex<Option<WarmPythonWorker>> = Mutex::new(None);
+
+pub fn reset_warm_python_worker() {
+    if let Ok(mut guard) = WARM_PY_WORKER.lock() {
+        if let Some(mut w) = guard.take() {
+            let _ = w.stdin.write_all(b"__QUIT__\n");
+            let _ = w.stdin.flush();
+            let _ = w.child.kill();
+            let _ = w.child.wait();
+        }
+    }
+}
+
+fn try_execute_via_warm_worker(
+    python_exe: &Path,
+    skills_root: &Path,
+    outputs_dir: &Path,
+    entry: &PackSkillEntry,
+    repaired_args: &serde_json::Value,
+) -> Option<serde_json::Value> {
+    let mut guard = WARM_PY_WORKER.lock().ok()?;
+
+    // Reap worker if idle > 5 minutes, exited, or paths changed
+    let needs_spawn = match guard.as_mut() {
+        None => true,
+        Some(w) => {
+            let expired = w.last_used.elapsed().as_secs() > 300;
+            let exited = w.child.try_wait().ok().flatten().is_some();
+            let path_changed = w.skills_root != skills_root || w.python_exe != python_exe;
+            if expired || exited || path_changed {
+                let _ = w.child.kill();
+                let _ = w.child.wait();
+                true
+            } else {
+                false
+            }
+        }
+    };
+
+    if needs_spawn {
+        *guard = None;
+        let mut cmd = Command::new(python_exe);
+        cmd.args([
+            "-u",
+            "-c",
+            PYTHON_WARM_WORKER,
+            &skills_root.to_string_lossy(),
+            &outputs_dir.to_string_lossy(),
+        ])
+        .current_dir(skills_root.parent().unwrap_or(skills_root))
+        .env("PYTHONIOENCODING", "utf-8")
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("GEMINI_API_KEYS")
+        .env_remove("GROQ_API_KEY")
+        .env_remove("GROQ_API_KEYS")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+        for mail_var in ["GMAIL_USER", "GMAIL_APP_PASSWORD"] {
+            if let Some(v) = read_env_value(mail_var) {
+                cmd.env(mail_var, v);
+            }
+        }
+        apply_no_window(&mut cmd);
+
+        let mut child = cmd.spawn().ok()?;
+        let stdin = child.stdin.take()?;
+        let stdout = BufReader::new(child.stdout.take()?);
+        *guard = Some(WarmPythonWorker {
+            child,
+            stdin,
+            stdout,
+            skills_root: skills_root.to_path_buf(),
+            python_exe: python_exe.to_path_buf(),
+            last_used: Instant::now(),
+        });
+    }
+
+    let worker = guard.as_mut()?;
+    let job_json = serde_json::json!({
+        "pack": entry.pack,
+        "module_name": entry.module_name,
+        "kind": entry.kind,
+        "class_name": entry.class_name,
+        "method_name": entry.method_name,
+        "args": repaired_args,
+    })
+    .to_string();
+
+    if worker.stdin.write_all(job_json.as_bytes()).is_err()
+        || worker.stdin.write_all(b"\n").is_err()
+        || worker.stdin.flush().is_err()
+    {
+        if let Some(mut w) = guard.take() {
+            let _ = w.child.kill();
+            let _ = w.child.wait();
+        }
+        return None;
+    }
+
+    let mut line = String::new();
+    match worker.stdout.read_line(&mut line) {
+        Ok(n) if n > 0 => {
+            worker.last_used = Instant::now();
+            let marker = "__DUCK_WARM_RES__";
+            if let Some(pos) = line.rfind(marker) {
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(line[pos + marker.len()..].trim()) {
+                    return Some(v);
+                }
+            }
+            None
+        }
+        _ => {
+            if let Some(mut w) = guard.take() {
+                let _ = w.child.kill();
+                let _ = w.child.wait();
+            }
+            None
+        }
+    }
+}
+
+fn cache_ttl_for_tool(tool_name: &str, args_json: &str) -> Option<i64> {
+    let low = tool_name.to_ascii_lowercase();
+    let args_low = args_json.to_ascii_lowercase();
+    // Never cache mutating / side-effect tools
+    for deny in [
+        "send", "delete", "remove", "write", "create", "save", "update", "post", "click",
+        "type", "open", "close", "kill", "run_code", "exec", "screenshot", "capture", "chart",
+        "plot", "draw", "export", "upload", "download", "append", "set_", "modify",
+    ] {
+        if low.contains(deny) || args_low.contains(&format!("\"action\":\"{deny}")) {
+            return None;
+        }
+    }
+    // Short TTL (180s) for live data lookups
+    for live_kw in ["weather", "price", "stock", "gold", "btc", "crypto", "news", "lottery", "search", "web", "fetch"] {
+        if low.contains(live_kw) {
+            return Some(180);
+        }
+    }
+    // Medium TTL (600s) for static read/info queries
+    for read_kw in ["read", "list", "info", "lookup", "wiki", "translate", "get_", "check_", "query", "stats"] {
+        if low.contains(read_kw) {
+            return Some(600);
+        }
+    }
+    None
+}
+
+fn make_tool_cache_key(tool_name: &str, repaired_args: &serde_json::Value) -> String {
+    let raw = format!("{}::{}", tool_name.to_ascii_lowercase(), repaired_args);
+    let digest = sha256_bytes(raw.as_bytes());
+    let hex: String = digest.iter().take(12).map(|b| format!("{b:02x}")).collect();
+    format!("tc_{hex}")
+}
+
 const PYTHON_EXEC_WRAPPER: &str = r#"
 import importlib.util, inspect, json, os, sys, traceback
 from pathlib import Path
@@ -1064,65 +1344,78 @@ pub fn execute_single_pack_tool_sync(
     };
 
     let t0 = Instant::now();
-    let mut cmd = Command::new(&python_exe);
-    cmd.args([
-        "-c",
-        PYTHON_EXEC_WRAPPER,
-        &skills_root.to_string_lossy(),
-        &entry.pack,
-        &entry.module_name,
-        &entry.kind,
-        &entry.class_name,
-        &entry.method_name,
-        &outputs_dir.to_string_lossy(),
-    ])
-    .current_dir(skills_root.parent().unwrap_or(&skills_root))
-    .env("PYTHONIOENCODING", "utf-8")
-    .env("DUCK_PACK_ARGS_JSON", repaired_args.to_string())
-    // Scrub LLM API keys so skills cannot leak them
-    .env_remove("GEMINI_API_KEY")
-    .env_remove("GEMINI_API_KEYS")
-    .env_remove("GROQ_API_KEY")
-    .env_remove("GROQ_API_KEYS")
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped());
+    // 1. Primary: Persistent Python Warm Worker Daemon (0 cold-start overhead on 2nd+ calls)
+    let v: serde_json::Value = if let Some(warm_val) = try_execute_via_warm_worker(
+        &python_exe,
+        &skills_root,
+        &outputs_dir,
+        &entry,
+        &repaired_args,
+    ) {
+        warm_val
+    } else {
+        // 2. Fallback: One-shot isolated subprocess
+        let mut cmd = Command::new(&python_exe);
+        cmd.args([
+            "-c",
+            PYTHON_EXEC_WRAPPER,
+            &skills_root.to_string_lossy(),
+            &entry.pack,
+            &entry.module_name,
+            &entry.kind,
+            &entry.class_name,
+            &entry.method_name,
+            &outputs_dir.to_string_lossy(),
+        ])
+        .current_dir(skills_root.parent().unwrap_or(&skills_root))
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("DUCK_PACK_ARGS_JSON", repaired_args.to_string())
+        // Scrub LLM API keys so skills cannot leak them
+        .env_remove("GEMINI_API_KEY")
+        .env_remove("GEMINI_API_KEYS")
+        .env_remove("GROQ_API_KEY")
+        .env_remove("GROQ_API_KEYS")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
 
-    // Pass Gmail/Workspace non-LLM env vars if configured in .env
-    for mail_var in ["GMAIL_USER", "GMAIL_APP_PASSWORD"] {
-        if let Some(v) = read_env_value(mail_var) {
-            cmd.env(mail_var, v);
+        // Pass Gmail/Workspace non-LLM env vars if configured in .env
+        for mail_var in ["GMAIL_USER", "GMAIL_APP_PASSWORD"] {
+            if let Some(v) = read_env_value(mail_var) {
+                cmd.env(mail_var, v);
+            }
         }
-    }
-    apply_no_window(&mut cmd);
+        apply_no_window(&mut cmd);
 
-    let out = cmd
-        .output()
-        .map_err(|e| format!("Lỗi khởi chạy Python cho `{}`: {e}", entry.tool_name))?;
-    let duration_ms = t0.elapsed().as_millis() as u64;
-    let stdout = String::from_utf8_lossy(&out.stdout);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Lỗi khởi chạy Python cho `{}`: {e}", entry.tool_name))?;
+        let duration_ms = t0.elapsed().as_millis() as u64;
+        let stdout = String::from_utf8_lossy(&out.stdout);
 
-    let marker = "__DUCK_PACK_JSON__";
-    let Some(pos) = stdout.rfind(marker) else {
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        return Ok(PackExecResult {
-            ok: false,
-            tool_name: entry.tool_name,
-            pack: entry.pack,
-            mem_ref: String::new(),
-            duration_ms,
-            summary_text: String::new(),
-            data_json: String::new(),
-            created_files: Vec::new(),
-            error: format!(
-                "Skill kết thúc bất thường: {}",
-                stderr.chars().take(240).collect::<String>()
-            ),
-        });
+        let marker = "__DUCK_PACK_JSON__";
+        let Some(pos) = stdout.rfind(marker) else {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            return Ok(PackExecResult {
+                ok: false,
+                tool_name: entry.tool_name,
+                pack: entry.pack,
+                mem_ref: String::new(),
+                duration_ms,
+                summary_text: String::new(),
+                data_json: String::new(),
+                created_files: Vec::new(),
+                error: format!(
+                    "Skill kết thúc bất thường: {}",
+                    stderr.chars().take(240).collect::<String>()
+                ),
+            });
+        };
+
+        let json_slice = stdout[pos + marker.len()..].trim();
+        serde_json::from_str(json_slice)
+            .map_err(|e| format!("Phản hồi JSON từ skill lỗi: {e}"))?
     };
-
-    let json_slice = stdout[pos + marker.len()..].trim();
-    let v: serde_json::Value = serde_json::from_str(json_slice)
-        .map_err(|e| format!("Phản hồi JSON từ skill lỗi: {e}"))?;
+    let duration_ms = t0.elapsed().as_millis() as u64;
 
     let ok = v["ok"].as_bool().unwrap_or(false);
     let data_val = v.get("data").cloned().unwrap_or(serde_json::Value::Null);
@@ -1194,10 +1487,49 @@ pub async fn pack_execute_skill(
     args_json: String,
     user_query: Option<String>,
 ) -> Result<PackExecResult, String> {
-    // Note: execute synchronously inside blocking thread using state references safely
-    // Since Tauri State wraps Arc internally, we extract inner data before blocking only where needed;
-    // execute_single_pack_tool_sync locks Mutex only for microseconds around HashMap access!
+    // 1. Check SQLite TTL Tool Cache for deterministic read tools (0ms hit)
+    let ttl_opt = cache_ttl_for_tool(&tool_name, &args_json);
+    let cache_key_opt = ttl_opt.map(|_| {
+        let parsed: serde_json::Value = serde_json::from_str(args_json.trim())
+            .unwrap_or_else(|_| serde_json::json!({}));
+        make_tool_cache_key(&tool_name, &parsed)
+    });
+
+    if let Some(ck) = &cache_key_opt {
+        if let Ok(guard) = mem_state.inner.lock() {
+            if let Some(db) = guard.as_ref() {
+                if let Some(cached_json) = tool_cache_get_db(db, ck) {
+                    if let Ok(mut cached_res) = serde_json::from_str::<PackExecResult>(&cached_json) {
+                        cached_res.duration_ms = 0;
+                        if !cached_res.summary_text.contains("[CACHE HIT]") {
+                            cached_res.summary_text =
+                                format!("[CACHE HIT] {}", cached_res.summary_text);
+                        }
+                        return Ok(cached_res);
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Execute via Warm Python Worker Daemon (or subprocess fallback)
     let res = execute_single_pack_tool_sync(&pack_state, &tool_name, &args_json, None)?;
+
+    // 3. Store in SQLite TTL cache if read-only & succeeded without creating new files
+    if res.ok && res.created_files.is_empty() {
+        if let (Some(ttl), Some(ck)) = (ttl_opt, &cache_key_opt) {
+            if let Ok(serialized) = serde_json::to_string(&res) {
+                if serialized.len() <= 120_000 {
+                    if let Ok(guard) = mem_state.inner.lock() {
+                        if let Some(db) = guard.as_ref() {
+                            tool_cache_put_db(db, ck, &res.tool_name, &serialized, ttl);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     let _ = cog_record_tool_outcome(
         mem_state,
         res.tool_name.clone(),

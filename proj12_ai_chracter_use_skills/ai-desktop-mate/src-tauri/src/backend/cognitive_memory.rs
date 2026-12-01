@@ -132,6 +132,230 @@ pub fn tokenize_vi_set(raw: &str) -> HashSet<String> {
         .collect()
 }
 
+// ============================================================================
+// Hybrid Semantic Vectorizer (128-dim Signed Random Projection + Bilingual
+// Synonym Expansion + Char 3-Gram Hashing) — 0ms, 0 API Cost
+// ============================================================================
+
+const SEMANTIC_CONCEPT_CLUSTERS: &[(&str, &[&str])] = &[
+    ("concept_chart", &["bieu do", "do thi", "chart", "plot", "graph", "histogram", "pie", "bar", "line", "ve", "truc quan", "matplotlib", "visualize"]),
+    ("concept_weather", &["thoi tiet", "nhiet do", "mua", "nang", "du bao", "weather", "forecast", "temperature", "climate", "gio"]),
+    ("concept_finance", &["chung khoan", "co phieu", "gia vang", "vang", "btc", "bitcoin", "crypto", "ty gia", "usd", "stock", "price", "market", "doanh thu", "loi nhuan"]),
+    ("concept_search", &["tim kiem", "tra cuu", "google", "search", "web", "tin tuc", "news", "bao chi", "lookup", "thong tin", "wiki"]),
+    ("concept_sheet", &["excel", "xlsx", "csv", "sheet", "bang tinh", "google sheet", "bang du lieu", "table", "spreadsheet", "bao cao"]),
+    ("concept_mail", &["email", "gmail", "thu dien tu", "gui mail", "hop thu", "inbox", "mail", "soan thu"]),
+    ("concept_chat", &["zalo", "messenger", "telegram", "nhan tin", "gui tin", "chat", "tin nhan", "message"]),
+    ("concept_file", &["file", "tep", "tap tin", "thu muc", "folder", "pdf", "docx", "word", "doc file", "mo file", "luu file", "xuat file"]),
+    ("concept_code", &["code", "lap trinh", "python", "rust", "typescript", "git", "github", "debug", "bug", "test", "pytest", "script", "refactor", "api"]),
+    ("concept_system", &["cpu", "ram", "o cung", "disk", "gpu", "pin", "battery", "he thong", "system", "process", "port", "mang", "wifi", "ping", "phan cung"]),
+    ("concept_screen", &["man hinh", "screenshot", "chup anh", "ocr", "cua so", "window", "click", "chuot", "ban phim", "automation", "trinh duyet", "chrome"]),
+    ("concept_media", &["nhac", "youtube", "spotify", "video", "am thanh", "phat nhac", "audio", "mp3", "mp4", "tai video"]),
+    ("concept_schedule", &["lich hen", "nhac nho", "reminder", "calendar", "ghi chu", "note", "todo", "viec can lam", "bao thuc", "hen gio"]),
+    ("concept_translate", &["dich", "translate", "tieng anh", "english", "tu vung", "vocab", "ngu phap", "phat am"]),
+    ("concept_lottery", &["xo so", "vietlott", "kqxsmb", "ket qua xo so", "lottery", "de", "lo"]),
+];
+
+#[inline]
+fn fnv1a_hash(bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+pub fn embed_text_128(raw: &str) -> [f32; 128] {
+    let mut vec = [0.0f32; 128];
+    let norm = normalize_vi_ascii(raw);
+    if norm.trim().is_empty() {
+        return vec;
+    }
+
+    let mut add_feature = |feat: &str, weight: f32| {
+        let h1 = fnv1a_hash(feat.as_bytes());
+        let h2 = fnv1a_hash(format!("s:{feat}").as_bytes());
+        let idx1 = (h1 as usize) & 127;
+        let idx2 = (h2 as usize) & 127;
+        let sign1 = if (h1 >> 63) == 0 { 1.0 } else { -1.0 };
+        let sign2 = if (h2 >> 63) == 0 { 1.0 } else { -1.0 };
+        vec[idx1] += sign1 * weight;
+        vec[idx2] += sign2 * (weight * 0.65);
+    };
+
+    let words: Vec<&str> = norm
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| w.len() >= 2)
+        .collect();
+    for &w in &words {
+        add_feature(w, 1.4);
+        let b = w.as_bytes();
+        if b.len() >= 4 {
+            for i in 0..=(b.len() - 3) {
+                if let Ok(g) = std::str::from_utf8(&b[i..i + 3]) {
+                    add_feature(g, 0.35);
+                }
+            }
+        }
+    }
+    for pair in words.windows(2) {
+        let bg = format!("{}_{}", pair[0], pair[1]);
+        add_feature(&bg, 1.8);
+    }
+
+    for (concept, aliases) in SEMANTIC_CONCEPT_CLUSTERS {
+        let mut hits = 0usize;
+        for alias in *aliases {
+            if norm.contains(alias) {
+                hits += 1;
+            }
+        }
+        if hits > 0 {
+            let w = (2.6 + (hits.min(3) as f32) * 0.6).min(4.4);
+            add_feature(concept, w);
+        }
+    }
+
+    let norm_sq: f32 = vec.iter().map(|v| v * v).sum();
+    if norm_sq > 1e-8 {
+        let inv = 1.0 / norm_sq.sqrt();
+        for v in &mut vec {
+            *v *= inv;
+        }
+    }
+    vec
+}
+
+pub fn cosine_sim_128(a: &[f32; 128], b: &[f32; 128]) -> f32 {
+    let mut dot = 0.0f32;
+    for i in 0..128 {
+        dot += a[i] * b[i];
+    }
+    dot.clamp(-1.0, 1.0)
+}
+
+// ============================================================================
+// SQLite TTL Tool Result Cache (0ms deterministic read cache)
+// ============================================================================
+
+pub fn tool_cache_get_db(db: &MemoryDb, cache_key: &str) -> Option<String> {
+    let now = now_unix();
+    let stmt = db
+        .prepare(
+            "SELECT result_json, created_at, ttl_sec FROM tool_result_cache WHERE cache_key = ?1 LIMIT 1",
+        )
+        .ok()?;
+    db.bind_str(stmt, 1, cache_key);
+    let mut hit: Option<String> = None;
+    unsafe {
+        if (db.api.step)(stmt) == SQLITE_ROW {
+            let res = db.col_str(stmt, 0);
+            let created_at = (db.api.column_int64)(stmt, 1);
+            let ttl_sec = (db.api.column_int64)(stmt, 2).max(15);
+            if now.saturating_sub(created_at) <= ttl_sec && !res.trim().is_empty() {
+                hit = Some(res);
+            }
+        }
+        (db.api.finalize)(stmt);
+    }
+    hit
+}
+
+pub fn tool_cache_put_db(
+    db: &MemoryDb,
+    cache_key: &str,
+    tool_name: &str,
+    result_json: &str,
+    ttl_sec: i64,
+) {
+    let now = now_unix();
+    if let Ok(stmt) = db.prepare(
+        "INSERT INTO tool_result_cache (cache_key, tool_name, result_json, created_at, ttl_sec)
+         VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT(cache_key) DO UPDATE SET
+            result_json = excluded.result_json,
+            created_at = excluded.created_at,
+            ttl_sec = excluded.ttl_sec",
+    ) {
+        db.bind_str(stmt, 1, cache_key);
+        db.bind_str(stmt, 2, tool_name);
+        db.bind_str(stmt, 3, result_json);
+        unsafe {
+            (db.api.bind_int64)(stmt, 4, now);
+            (db.api.bind_int64)(stmt, 5, ttl_sec.max(15));
+            (db.api.step)(stmt);
+            (db.api.finalize)(stmt);
+        }
+    }
+    if let Ok(clean_stmt) = db.prepare("DELETE FROM tool_result_cache WHERE (?1 - created_at) > ttl_sec * 4") {
+        unsafe {
+            (db.api.bind_int64)(clean_stmt, 1, now);
+            (db.api.step)(clean_stmt);
+            (db.api.finalize)(clean_stmt);
+        }
+    }
+}
+
+fn read_cross_session_faint_memories(db: &MemoryDb, q_vec: &[f32; 128]) -> Vec<String> {
+    let mut candidates: Vec<(f32, String)> = Vec::new();
+    if let Ok(stmt) = db.prepare(
+        "SELECT user_prompt, tools_csv, summary FROM episodic_logs ORDER BY created_at DESC LIMIT 80",
+    ) {
+        unsafe {
+            while (db.api.step)(stmt) == SQLITE_ROW {
+                let up = db.col_str(stmt, 0);
+                let tools = db.col_str(stmt, 1);
+                let sum = db.col_str(stmt, 2);
+                let text = format!("{up} {tools} {sum}");
+                let sim = cosine_sim_128(q_vec, &embed_text_128(&text));
+                if sim >= 0.34 {
+                    let snippet = format!(
+                        "Từng hỏi '{}' -> {} ({})",
+                        up.chars().take(65).collect::<String>(),
+                        sum.chars().take(90).collect::<String>(),
+                        if tools.is_empty() { "chat" } else { &tools }
+                    );
+                    candidates.push((sim, snippet));
+                }
+            }
+            (db.api.finalize)(stmt);
+        }
+    }
+    if let Ok(stmt) = db.prepare(
+        "SELECT role, content FROM ws_chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT 60",
+    ) {
+        unsafe {
+            while (db.api.step)(stmt) == SQLITE_ROW {
+                let content = db.col_str(stmt, 1);
+                if content.trim().len() < 12 {
+                    continue;
+                }
+                let sim = cosine_sim_128(q_vec, &embed_text_128(&content));
+                if sim >= 0.38 {
+                    candidates.push((
+                        sim * 0.92,
+                        format!("Phiên cũ từng đề cập: '{}'", content.chars().take(95).collect::<String>()),
+                    ));
+                }
+            }
+            (db.api.finalize)(stmt);
+        }
+    }
+    candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for (_, s) in candidates {
+        let key = normalize_vi_ascii(&s).chars().take(36).collect::<String>();
+        if seen.insert(key) {
+            out.push(s);
+            if out.len() >= 2 {
+                break;
+            }
+        }
+    }
+    out
+}
+
 pub fn compute_decay_score(importance: i64, last_accessed_at: i64, access_count: i64, now: i64) -> f64 {
     let days = ((now - last_accessed_at).max(0) as f64) / 86_400.0;
     let imp = ((importance.max(10)) as f64) / 100.0;
@@ -614,24 +838,28 @@ pub fn cog_build_context(
     let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
 
     let q_tokens = tokenize_vi_set(&query);
+    let q_vec = embed_text_128(&query);
     let all_facts = read_all_facts(db);
 
-    // Score facts: always keep CORE_PROFILE_KEYS + top semantic/lexical relevance * effective_score
+    // Hybrid score facts: CORE_PROFILE_KEYS + blended lexical overlap & 128-dim semantic cosine
     let mut scored_facts: Vec<(f64, CognitiveFact)> = all_facts
         .into_iter()
         .map(|f| {
             let is_core = CORE_PROFILE_KEYS.contains(&f.key.as_str());
-            let f_tokens = tokenize_vi_set(&format!("{} {} {}", f.key, f.value, f.category));
+            let fact_text = format!("{} {} {}", f.key, f.value, f.category);
+            let f_tokens = tokenize_vi_set(&fact_text);
             let overlap = if q_tokens.is_empty() || f_tokens.is_empty() {
                 0.0
             } else {
                 let inter = q_tokens.intersection(&f_tokens).count() as f64;
                 inter / (q_tokens.len().min(5).max(1) as f64)
             };
+            let sem_sim = cosine_sim_128(&q_vec, &embed_text_128(&fact_text)).max(0.0) as f64;
+            let hybrid_rel = 0.58 * overlap + 0.42 * sem_sim;
             let priority = if is_core {
                 100.0 + f.effective_score
             } else {
-                f.effective_score * (1.0 + 3.0 * overlap)
+                f.effective_score * (1.0 + 3.5 * hybrid_rel)
             };
             (priority, f)
         })
@@ -643,19 +871,36 @@ pub fn cog_build_context(
 
     let active_rules = read_all_rules(db, true);
     let playbooks = read_all_playbooks(db);
-    let matched_playbooks: Vec<ToolPlaybook> = playbooks
+    let mut scored_playbooks: Vec<(f64, ToolPlaybook)> = playbooks
         .into_iter()
-        .filter(|pb| {
+        .filter_map(|pb| {
             if q_tokens.is_empty() {
-                return false;
+                return None;
             }
-            let pb_toks = tokenize_vi_set(&format!("{} {}", pb.trigger_keywords, pb.strategy_hint));
-            q_tokens.intersection(&pb_toks).count() >= 2
+            let pb_text = format!("{} {}", pb.trigger_keywords, pb.strategy_hint);
+            let pb_toks = tokenize_vi_set(&pb_text);
+            let lex_hits = q_tokens.intersection(&pb_toks).count();
+            let sem_sim = cosine_sim_128(&q_vec, &embed_text_128(&pb_text)) as f64;
+            if lex_hits >= 2 || sem_sim >= 0.36 {
+                Some(((lex_hits as f64) * 0.45 + sem_sim * 2.0, pb))
+            } else {
+                None
+            }
         })
+        .collect();
+    scored_playbooks.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let matched_playbooks: Vec<ToolPlaybook> = scored_playbooks
+        .into_iter()
         .take(3)
+        .map(|(_, pb)| pb)
         .collect();
 
     let recent_entities = read_recent_entities(db, 5);
+    let faint_memories = if query.trim().len() >= 10 {
+        read_cross_session_faint_memories(db, &q_vec)
+    } else {
+        Vec::new()
+    };
 
     let mut lines = Vec::new();
     if !matched_facts.is_empty() {
@@ -687,6 +932,12 @@ pub fn cog_build_context(
             .map(|e| format!("{}: {}", e.label, e.uri_or_path))
             .collect();
         lines.push(format!("[RECENT RESOURCES] {}", ent_txt.join(" | ")));
+    }
+    if !faint_memories.is_empty() {
+        lines.push(format!(
+            "[FAINT CROSS-SESSION MEMORY] {}",
+            faint_memories.join(" | ")
+        ));
     }
 
     Ok(CognitiveContextBundle {

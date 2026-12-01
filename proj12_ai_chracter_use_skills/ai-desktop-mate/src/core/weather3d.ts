@@ -200,6 +200,7 @@ export function triggerWeatherRainbow3D(durationSec = 20) {
 interface WeatherSceneRefs {
   skyAnchor: THREE.Group;
   groundCarpet: THREE.Group;
+  mascotAnchor: THREE.Group;
   rainbowGroup: THREE.Group;
   rainbowMats: THREE.MeshBasicMaterial[];
   cloud: THREE.Object3D | null;
@@ -224,10 +225,16 @@ let weatherFollowY = 0;
 let weatherVelX = 0;
 let weatherVelY = 0;
 let weatherFollowInit = false;
+let mascotFollowX = 0;
+let mascotFollowY = 0;
+let mascotVelX = 0;
+let mascotVelY = 0;
+let mascotFollowInit = false;
 let breathMistCooldown = 0;
 
 export function disposeWeather3D() {
   weatherFollowInit = false;
+  mascotFollowInit = false;
   if (!weatherPropGroup) return;
   scene.remove(weatherPropGroup);
   const geometries = new Set<THREE.BufferGeometry>();
@@ -459,7 +466,7 @@ function buildUnderCloudPrecip3D(
 function buildMiniSnowman3D(s: number): THREE.Group {
   const snowman = new THREE.Group();
   snowman.name = 'snowman';
-  snowman.position.set(-60 * s, 0, -4);
+  snowman.position.set(0, 0, 0);
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
   const coalMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
   const carrotMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
@@ -502,6 +509,123 @@ function buildMiniSnowman3D(s: number): THREE.Group {
 
   snowman.add(bodyLower, bodyHead, scarf, btn1, btn2, armL, armR, nose, eyeL, eyeR, hatBrim, hatTop);
   return snowman;
+}
+
+function buildSeasonalMascot3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
+  const anchor = new THREE.Group();
+  anchor.name = 'mascotAnchor';
+  const { season, isCold, precip } = summary;
+  const isWinterPad = season === 'winter' || isCold || precip === 'snow' || precip === 'hail';
+
+  // Soft 3D circular shadow ring right under the mascot
+  const shadowRing = new THREE.Mesh(
+    new THREE.CircleGeometry(14 * s, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+    })
+  );
+  shadowRing.rotation.x = -Math.PI / 2 + 0.52;
+  shadowRing.position.y = 1 * s;
+  anchor.add(shadowRing);
+
+  if (isWinterPad) {
+    const sm = buildMiniSnowman3D(s * 0.82);
+    anchor.add(sm);
+    return anchor;
+  }
+
+  const mascot = new THREE.Group();
+  mascot.name = 'snowman';
+  const darkMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+
+  if (season === 'spring') {
+    // 3D Cute Golden Blossom Chick
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.55 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+    const blushMat = new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.75 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(12.5 * s, 16, 14), bodyMat);
+    body.position.y = 12.5 * s;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(9.2 * s, 16, 14), bodyMat);
+    head.position.y = 26 * s;
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(2.6 * s, 5.5 * s, 8), beakMat);
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 25.5 * s, 9.5 * s);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 8, 8), darkMat);
+    eyeL.position.set(-3.4 * s, 28 * s, 8.2 * s);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 8, 8), darkMat);
+    eyeR.position.set(3.4 * s, 28 * s, 8.2 * s);
+    const cheekL = new THREE.Mesh(new THREE.SphereGeometry(1.7 * s, 8, 8), blushMat);
+    cheekL.position.set(-5.8 * s, 25.2 * s, 7.2 * s);
+    const cheekR = new THREE.Mesh(new THREE.SphereGeometry(1.7 * s, 8, 8), blushMat);
+    cheekR.position.set(5.8 * s, 25.2 * s, 7.2 * s);
+    const flowerHat = buildBlossomCluster3D(0xf472b6, s * 0.95);
+    flowerHat.position.set(0, 35 * s, 0);
+    mascot.add(body, head, beak, eyeL, eyeR, cheekL, cheekR, flowerHat);
+  } else if (season === 'summer') {
+    // 3D Cute Coral Beach Crab
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.38 });
+    const bellyMat = new THREE.MeshStandardMaterial({ color: 0xfecdd3, roughness: 0.6 });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(13 * s, 16, 12), shellMat);
+    shell.scale.set(1.22, 0.72, 0.92);
+    shell.position.y = 11 * s;
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(9.5 * s, 12, 10), bellyMat);
+    belly.scale.set(1.1, 0.55, 0.7);
+    belly.position.set(0, 9.5 * s, 5.5 * s);
+    const stalkGeo = new THREE.CylinderGeometry(1.1 * s, 1.3 * s, 6.5 * s, 8);
+    const stalkL = new THREE.Mesh(stalkGeo, shellMat);
+    stalkL.position.set(-4.5 * s, 20.5 * s, 4 * s);
+    const stalkR = new THREE.Mesh(stalkGeo, shellMat);
+    stalkR.position.set(4.5 * s, 20.5 * s, 4 * s);
+    const eyeBallMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const eL = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s, 10, 10), eyeBallMat);
+    eL.position.set(-4.5 * s, 24 * s, 4.5 * s);
+    const eR = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s, 10, 10), eyeBallMat);
+    eR.position.set(4.5 * s, 24 * s, 4.5 * s);
+    const pL = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    pL.position.set(-4.5 * s, 24.2 * s, 6.6 * s);
+    const pR = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    pR.position.set(4.5 * s, 24.2 * s, 6.6 * s);
+    const clawL = new THREE.Mesh(new THREE.SphereGeometry(4.5 * s, 10, 10), shellMat);
+    clawL.position.set(-15.5 * s, 15 * s, 6 * s);
+    const clawR = new THREE.Mesh(new THREE.SphereGeometry(4.5 * s, 10, 10), shellMat);
+    clawR.position.set(15.5 * s, 15 * s, 6 * s);
+    mascot.add(shell, belly, stalkL, stalkR, eL, eR, pL, pR, clawL, clawR);
+  } else {
+    // 3D Cute Autumn Moon Rabbit
+    const furMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 });
+    const earInnerMat = new THREE.MeshBasicMaterial({ color: 0xfda4af });
+    const moonOrbMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(11.5 * s, 14, 12), furMat);
+    body.position.y = 11.5 * s;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(9 * s, 14, 12), furMat);
+    head.position.y = 25 * s;
+    const earGeo = new THREE.CapsuleGeometry(2.3 * s, 9 * s, 4, 8);
+    const earL = new THREE.Mesh(earGeo, furMat);
+    earL.position.set(-3.8 * s, 36 * s, 0);
+    earL.rotation.z = 0.16;
+    const earR = new THREE.Mesh(earGeo, furMat);
+    earR.position.set(3.8 * s, 36 * s, 0);
+    earR.rotation.z = -0.16;
+    const inL = new THREE.Mesh(new THREE.CapsuleGeometry(1.1 * s, 6 * s, 4, 6), earInnerMat);
+    inL.position.set(-3.8 * s, 36 * s, 1.4 * s);
+    inL.rotation.z = 0.16;
+    const inR = new THREE.Mesh(new THREE.CapsuleGeometry(1.1 * s, 6 * s, 4, 6), earInnerMat);
+    inR.position.set(3.8 * s, 36 * s, 1.4 * s);
+    inR.rotation.z = -0.16;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    eyeL.position.set(-3.2 * s, 26.5 * s, 8.2 * s);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    eyeR.position.set(3.2 * s, 26.5 * s, 8.2 * s);
+    const moonOrb = new THREE.Mesh(new THREE.SphereGeometry(4 * s, 12, 12), moonOrbMat);
+    moonOrb.position.set(0, 14 * s, 11 * s);
+    mascot.add(body, head, earL, earR, inL, inR, eyeL, eyeR, moonOrb);
+  }
+
+  anchor.add(mascot);
+  return anchor;
 }
 
 function buildBlossomCluster3D(petalHex: number, s: number): THREE.Group {
@@ -573,78 +697,14 @@ function buildRainbow3D(s: number): { rainbowGroup: THREE.Group; rainbowMats: TH
 }
 
 function buildGroundCarpet3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
+  // Ground background pad/ring removed per user preference: the 3D trailing mascot + floating ambient particles indicate the season cleanly.
   const carpet = new THREE.Group();
   carpet.name = 'groundCarpet';
-  carpet.position.set(0, -2 * s, -6);
+  carpet.position.set(0, 0, -6);
 
-  const { season, timeOfDay, precip, isBlazingHot, isCold, isHumidMist } = summary;
-  const isWinterPad = season === 'winter' || isCold || precip === 'snow' || precip === 'hail';
+  const { season, timeOfDay, isBlazingHot, isHumidMist } = summary;
 
-  let padColor = 0x22c55e;
-  let rimColor = 0x4ade80;
-  if (isWinterPad) {
-    padColor = 0xf1f5f9;
-    rimColor = 0xbae6fd;
-  } else if (season === 'summer') {
-    padColor = 0xfde68a;
-    rimColor = 0x38bdf8;
-  } else if (season === 'autumn') {
-    padColor = 0xd97706;
-    rimColor = 0x92400e;
-  }
-
-  const baseDisc = new THREE.Mesh(
-    new THREE.CylinderGeometry(54 * s, 60 * s, 3.8 * s, 26),
-    new THREE.MeshStandardMaterial({
-      color: padColor,
-      roughness: isWinterPad ? 0.5 : 0.85,
-      transparent: true,
-      opacity: 0.88,
-    })
-  );
-  carpet.add(baseDisc);
-
-  const rimRing = new THREE.Mesh(
-    new THREE.TorusGeometry(55 * s, 1.5 * s, 6, 28),
-    new THREE.MeshBasicMaterial({
-      color: rimColor,
-      transparent: true,
-      opacity: 0.65,
-    })
-  );
-  rimRing.rotation.x = Math.PI / 2;
-  rimRing.position.y = 1.6 * s;
-  carpet.add(rimRing);
-
-  if (isWinterPad) {
-    const iceMat = new THREE.MeshStandardMaterial({
-      color: 0xbae6fd,
-      emissive: 0x0284c7,
-      emissiveIntensity: 0.22,
-      roughness: 0.15,
-      transparent: true,
-      opacity: 0.86,
-    });
-    const crystalGeo = new THREE.ConeGeometry(3.5 * s, 13 * s, 5);
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2 + 0.3;
-      const dist = 44 * s;
-      const spire = new THREE.Mesh(crystalGeo, iceMat);
-      spire.position.set(Math.cos(ang) * dist, 6 * s, Math.sin(ang) * dist);
-      spire.rotation.z = (Math.random() - 0.5) * 0.25;
-      carpet.add(spire);
-    }
-    const snowman = buildMiniSnowman3D(s);
-    carpet.add(snowman);
-  } else if (season === 'spring') {
-    for (let i = 0; i < 8; i++) {
-      const ang = (i / 8) * Math.PI * 2;
-      const dist = (32 + (i % 2) * 14) * s;
-      const petalHex = i % 2 === 0 ? 0xf472b6 : 0xfacc15;
-      const fl = buildBlossomCluster3D(petalHex, s);
-      fl.position.set(Math.cos(ang) * dist, 2.2 * s, Math.sin(ang) * dist);
-      carpet.add(fl);
-    }
+  if (season === 'spring') {
     const butterflies = new THREE.Group();
     butterflies.name = 'butterflies';
     const b1 = buildButterfly3D(0xf472b6, s);
@@ -654,25 +714,6 @@ function buildGroundCarpet3D(summary: ResolvedWeatherSummary, s: number): THREE.
     butterflies.add(b1, b2);
     carpet.add(butterflies);
   } else if (season === 'summer') {
-    for (let i = 0; i < 4; i++) {
-      const ang = (i / 4) * Math.PI * 2 + 0.4;
-      const fl = buildBlossomCluster3D(0xef4444, s * 1.15);
-      fl.position.set(Math.cos(ang) * 42 * s, 2.2 * s, Math.sin(ang) * 42 * s);
-      carpet.add(fl);
-    }
-    const shellMat = new THREE.MeshStandardMaterial({ color: 0xfecdd3, roughness: 0.5 });
-    for (let i = 0; i < 2; i++) {
-      const shell = new THREE.Mesh(new THREE.SphereGeometry(3.2 * s, 8, 6, 0, Math.PI), shellMat);
-      shell.position.set((-28 + i * 56) * s, 2.4 * s, 24 * s);
-      carpet.add(shell);
-    }
-    const starMesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(4.5 * s, 4.5 * s, 1.4 * s, 5),
-      new THREE.MeshBasicMaterial({ color: 0xf97316 })
-    );
-    starMesh.position.set(34 * s, 2.5 * s, -20 * s);
-    carpet.add(starMesh);
-
     if (isBlazingHot) {
       const heatHaze = new THREE.Group();
       heatHaze.name = 'heatHaze';
@@ -704,19 +745,6 @@ function buildGroundCarpet3D(summary: ResolvedWeatherSummary, s: number): THREE.
       carpet.add(fireflies);
     }
   } else if (season === 'autumn') {
-    const leafColors = [0xdc2626, 0xea580c, 0xfacc15];
-    const leafGeo = new THREE.BoxGeometry(6.5 * s, 0.7 * s, 3.8 * s);
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2 + 0.2;
-      const dist = (24 + (i % 3) * 11) * s;
-      const leaf = new THREE.Mesh(
-        leafGeo,
-        new THREE.MeshBasicMaterial({ color: leafColors[i % leafColors.length] })
-      );
-      leaf.position.set(Math.cos(ang) * dist, 2.2 * s, Math.sin(ang) * dist);
-      leaf.rotation.y = ang * 1.7;
-      carpet.add(leaf);
-    }
     if (timeOfDay === 'night') {
       const lanterns = new THREE.Group();
       lanterns.name = 'lanterns';
@@ -911,9 +939,10 @@ function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
 
   const skyAnchor = buildSkyAnchor3D(summary, s);
   const groundCarpet = buildGroundCarpet3D(summary, s);
+  const mascotAnchor = buildSeasonalMascot3D(summary, s);
   const { rainbowGroup, rainbowMats } = buildRainbow3D(s);
 
-  group.add(rainbowGroup, groundCarpet, skyAnchor);
+  group.add(rainbowGroup, groundCarpet, mascotAnchor, skyAnchor);
 
   const initScale = appState.modelScale || 1.0;
   group.scale.setScalar(initScale);
@@ -924,12 +953,13 @@ function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
   weatherRefs = {
     skyAnchor,
     groundCarpet,
+    mascotAnchor,
     rainbowGroup,
     rainbowMats,
     cloud: skyAnchor.getObjectByName('cloudFloat') ?? null,
     sunRays: skyAnchor.getObjectByName('sunRays') ?? null,
     lightning: skyAnchor.getObjectByName('lightning') ?? null,
-    snowman: groundCarpet.getObjectByName('snowman') ?? null,
+    snowman: mascotAnchor.getObjectByName('snowman') ?? null,
     vortex: skyAnchor.getObjectByName('windVortex') ?? null,
     stars: skyAnchor.getObjectByName('nightStars') ?? null,
     precipDrops: skyAnchor.getObjectByName('precipDrops') ?? null,
@@ -953,8 +983,9 @@ function animateWeatherMeshes(
 
   const dt = Math.min(0.05, Math.max(0.001, delta));
   const trailDir = appState.walkDir >= 0 ? -1 : 1;
-  const targetX = appState.posX + trailDir * 48 * s;
-  const targetY = appState.posY - 168 * s;
+  // Cloud floats comfortably above the character's head
+  const targetX = appState.posX + trailDir * 52 * s;
+  const targetY = appState.posY - 210 * s;
 
   if (!weatherFollowInit) {
     weatherFollowX = targetX;
@@ -973,9 +1004,30 @@ function animateWeatherMeshes(
     weatherFollowY += weatherVelY * dt;
   }
 
+  // 3D Companion Mascot trails slower behind the character at ground level
+  const mascotTargetX = appState.posX + trailDir * 68 * s;
+  const mascotTargetY = appState.posY + 4 * s;
+  if (!mascotFollowInit) {
+    mascotFollowX = mascotTargetX;
+    mascotFollowY = mascotTargetY;
+    mascotVelX = 0;
+    mascotVelY = 0;
+    mascotFollowInit = true;
+  } else {
+    const mStiff = 7.5;
+    const mDamp = 4.9;
+    const max = (mascotTargetX - mascotFollowX) * mStiff - mascotVelX * mDamp;
+    const may = (mascotTargetY - mascotFollowY) * mStiff - mascotVelY * mDamp;
+    mascotVelX += max * dt;
+    mascotVelY += may * dt;
+    mascotFollowX += mascotVelX * dt;
+    mascotFollowY += mascotVelY * dt;
+  }
+
   const {
     skyAnchor,
     groundCarpet,
+    mascotAnchor,
     rainbowGroup,
     rainbowMats,
     cloud,
@@ -999,6 +1051,18 @@ function animateWeatherMeshes(
     0
   );
   skyAnchor.rotation.z = THREE.MathUtils.clamp(-weatherVelX * 0.00055, -0.22, 0.22);
+
+  // Position & animate 3D trailing mascot
+  const mascotSpeed = Math.abs(mascotVelX);
+  const mascotHop = Math.abs(Math.sin(tNow * 8.5)) * Math.min(7.5, mascotSpeed * 0.038);
+  mascotAnchor.position.set(
+    (mascotFollowX - appState.posX) / Math.max(0.25, s),
+    (appState.posY - mascotFollowY) / Math.max(0.25, s) + mascotHop,
+    -6
+  );
+  mascotAnchor.rotation.z = THREE.MathUtils.clamp(-mascotVelX * 0.0009, -0.18, 0.18);
+  const targetYaw = trailDir < 0 ? 0.35 : -0.35;
+  mascotAnchor.rotation.y += (targetYaw - mascotAnchor.rotation.y) * Math.min(1, dt * 4.5);
 
   // Hide grounded carpet when duck is flying/falling/climbing in mid-air
   const isAirborne =

@@ -262,7 +262,7 @@ const ringColorTarget = new THREE.Color();
 export function updateGroundAura(elapsed: number, delta = 1 / 60) {
   if (!groundGroup || !groundRingMat || !groundDiscMat) return;
 
-  if (appState.state === 'SWIMMING') {
+  if (appState.state === 'SWIMMING' || appState.isMapInfiltrationActive) {
     groundRingMat.opacity = 0;
     groundDiscMat.opacity = 0;
     if (eqBarsVisible) {

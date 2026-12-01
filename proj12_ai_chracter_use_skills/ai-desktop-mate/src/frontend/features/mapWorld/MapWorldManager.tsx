@@ -5,6 +5,7 @@ import {
   Coffee,
   Eye,
   Fuel,
+  Gamepad2,
   Globe2,
   Landmark,
   LayoutGrid,
@@ -22,27 +23,34 @@ import {
   computeBearingDeg,
   DEFAULT_USER_LOCATION,
   detectUserLocation,
+  FAMOUS_GAME_ZONES,
   fetchNearbyPoisOverpass,
   fetchOsrmStreetRoute,
   formatDistanceVi,
+  formatDurationVi,
   haversineDistanceMeters,
   lerpAngleDeg,
+  MAP_ATMOSPHERE_THEMES,
   POI_CATEGORY_META,
   spawnTreasureStarsAround,
   type LngLatPoint,
+  type MapAtmosphereTheme,
   type OsrmRouteResult,
   type PoiCategory,
   type PoiItem,
   type TreasureStarItem,
 } from './mapData';
 import {
+  adjustDuckFlightAltitude,
   enterMapInfiltration,
   exitMapInfiltration,
   getMapInfiltrationState,
   onMapInfiltrationChange,
   registerMapDuckGeoSyncCallback,
+  resolveMapGeoStepWithWallSlide,
   setDuckMapRouteMotion,
   setDuckMapWasdMotion,
+  triggerDuckMapJump,
   triggerDuckMapTreasureCollectFx,
   type MapInfiltrationState,
   type MapWindowKind,
@@ -104,7 +112,16 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
   const [routeStart, setRouteStart] = useState<LngLatPoint | null>(null);
   const [routeEnd, setRouteEnd] = useState<LngLatPoint | null>(null);
   const [activeRoute, setActiveRoute] = useState<OsrmRouteResult | null>(null);
+  const [routeTelemetry, setRouteTelemetry] = useState<{
+    remainingM: number;
+    etaSec: number;
+  } | null>(null);
   const routeRafRef = useRef<number | null>(null);
+
+  // Maximize / Focus window state + 3D Atmosphere lighting
+  const [maximizedKind, setMaximizedKind] = useState<MapWindowKind | null>(null);
+  const [atmosphere, setAtmosphere] = useState<MapAtmosphereTheme>('cyber_night');
+  const savedBoxesBeforeMaxRef = useRef<OpenWindowsMap | null>(null);
 
   // 3. Nearby POI Search state
   const [pois, setPois] = useState<PoiItem[]>([]);
@@ -291,6 +308,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         if (traveledM >= totalMeters) {
           const endPt = coords[coords.length - 1];
           setDuckMapRouteMotion(true, endPt[0], endPt[1], fpvBearingRef.current, 0);
+          setRouteTelemetry(null);
           broadcastCamera('system', endPt[0], endPt[1], activeZoomRef.current, {
             bearing: fpvBearingRef.current,
             speedKmh: 0,
@@ -326,11 +344,16 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           Math.min(1, dt * 7.5)
         );
 
+        const remainM = Math.max(0, totalMeters - traveledM);
+        setRouteTelemetry({
+          remainingM: remainM,
+          etaSec: remainM / Math.max(1, speedMps),
+        });
         setDuckMapRouteMotion(true, curLng, curLat, fpvBearingRef.current, speedMps);
         broadcastCamera('system', curLng, curLat, activeZoomRef.current, {
           bearing: fpvBearingRef.current,
           speedKmh: speedMps * 3.6,
-          remainingM: Math.max(0, totalMeters - traveledM),
+          remainingM: remainM,
           chase: true,
         });
         checkTreasureCollision(curLng, curLat);
@@ -431,6 +454,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
     setRouteStart(null);
     setRouteEnd(null);
     setActiveRoute(null);
+    setRouteTelemetry(null);
   }, [stopRoutePlayback]);
 
   const handleRouteToPoi = useCallback(
@@ -546,6 +570,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
       'KeyA',
       'KeyS',
       'KeyD',
+      'KeyE',
+      'KeyC',
       'ArrowUp',
       'ArrowDown',
       'ArrowLeft',
@@ -574,10 +600,16 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
 
       let steer = 0;
       let throttle = 0;
+      let climbDir: -1 | 0 | 1 = 0;
       if (keys.has('KeyA') || keys.has('ArrowLeft')) steer -= 1;
       if (keys.has('KeyD') || keys.has('ArrowRight')) steer += 1;
       if (keys.has('KeyW') || keys.has('ArrowUp')) throttle += 1;
       if (keys.has('KeyS') || keys.has('ArrowDown')) throttle -= 1;
+      if (keys.has('KeyE')) climbDir = 1;
+      if (keys.has('KeyC')) climbDir = -1;
+      if (climbDir !== 0) {
+        adjustDuckFlightAltitude(climbDir, dt);
+      }
 
       const zoom = activeZoomRef.current || 15.8;
       const baseMps =
@@ -609,9 +641,12 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         const stepM = driveSpeedRef.current * dt;
         const rad = (fpvBearingRef.current * Math.PI) / 180;
         const cosLat = Math.max(0.2, Math.cos((cur.lat * Math.PI) / 180));
-        const nextLat = Math.max(-84, Math.min(84, cur.lat + (Math.cos(rad) * stepM) / 111320));
-        const nextLng =
+        const candLat = Math.max(-84, Math.min(84, cur.lat + (Math.cos(rad) * stepM) / 111320));
+        const candLng =
           ((cur.lng + (Math.sin(rad) * stepM) / (111320 * cosLat) + 180) % 360) - 180;
+        const stepped = resolveMapGeoStepWithWallSlide(cur.lng, cur.lat, candLng, candLat);
+        const nextLat = stepped.lat;
+        const nextLng = stepped.lng;
 
         setDuckMapWasdMotion(
           true,
@@ -619,7 +654,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           nextLat,
           fpvBearingRef.current,
           driveSpeedRef.current,
-          steer
+          steer,
+          shiftPressedRef.current
         );
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
@@ -659,9 +695,12 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         const stepM = driveSpeedRef.current * dt;
         const rad = (fpvBearingRef.current * Math.PI) / 180;
         const cosLat = Math.max(0.2, Math.cos((cur.lat * Math.PI) / 180));
-        const nextLat = Math.max(-84, Math.min(84, cur.lat + (Math.cos(rad) * stepM) / 111320));
-        const nextLng =
+        const candLat = Math.max(-84, Math.min(84, cur.lat + (Math.cos(rad) * stepM) / 111320));
+        const candLng =
           ((cur.lng + (Math.sin(rad) * stepM) / (111320 * cosLat) + 180) % 360) - 180;
+        const stepped = resolveMapGeoStepWithWallSlide(cur.lng, cur.lat, candLng, candLat);
+        const nextLat = stepped.lat;
+        const nextLng = stepped.lng;
 
         setDuckMapWasdMotion(
           true,
@@ -669,7 +708,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           nextLat,
           fpvBearingRef.current,
           driveSpeedRef.current,
-          steer * 0.6
+          steer * 0.6,
+          shiftPressedRef.current
         );
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
@@ -687,7 +727,6 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         shiftPressedRef.current = true;
         return;
       }
-      if (!DRIVE_KEYS.has(ev.code)) return;
       const inf = getMapInfiltrationState();
       if (!inf.active) return;
       const activeEl = document.activeElement as HTMLElement | null;
@@ -700,6 +739,12 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
       ) {
         return;
       }
+      if (ev.code === 'Space') {
+        ev.preventDefault();
+        triggerDuckMapJump();
+        return;
+      }
+      if (!DRIVE_KEYS.has(ev.code)) return;
       ev.preventDefault();
       if (routeRafRef.current !== null) {
         stopRoutePlayback();
@@ -765,6 +810,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
 
   const handleOpenTarget = useCallback((target: MapWindowKind | 'all') => {
     const defaults = createInitialBoxes();
+    setMaximizedKind(null);
+    savedBoxesBeforeMaxRef.current = null;
     setLauncherVisible(true);
     setOpenWindows((prev) => {
       if (target === 'all') {
@@ -787,6 +834,95 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         ...prev,
         [target]: { ...defaults[target], zIndex: topZRef.current },
       };
+    });
+  }, []);
+
+  const handleStartGameArena = useCallback(() => {
+    const vw = Math.max(980, window.innerWidth || 1440);
+    const vh = Math.max(660, window.innerHeight || 900);
+    const pad = 12;
+    const gap = 10;
+    const topY = 74;
+    const mainW = Math.max(460, Math.min(720, Math.floor((vw - pad * 2 - gap) * 0.54)));
+    const mainH = Math.max(420, Math.min(740, vh - topY - 24));
+    const sideW = Math.max(280, Math.min(390, Math.floor((vw - pad * 2 - gap - mainW) * 0.62)));
+    const sideH = Math.floor((mainH - gap) * 0.5);
+
+    setMaximizedKind(null);
+    savedBoxesBeforeMaxRef.current = null;
+    setLauncherVisible(true);
+    topZRef.current += 3;
+
+    const map3dBox: WindowBoxGeometry = {
+      x: pad,
+      y: topY,
+      width: mainW,
+      height: mainH,
+      zIndex: topZRef.current - 2,
+    };
+    const nextWindows: OpenWindowsMap = {
+      map3d: map3dBox,
+      map2d: { x: pad + mainW + gap, y: topY, width: sideW, height: sideH, zIndex: topZRef.current - 1 },
+      fpv: {
+        x: pad + mainW + gap,
+        y: topY + sideH + gap,
+        width: sideW,
+        height: mainH - sideH - gap,
+        zIndex: topZRef.current,
+      },
+    };
+    setOpenWindows(nextWindows);
+
+    window.setTimeout(() => {
+      const origin = duckGeoRef.current || userLocationRef.current;
+      enterMapInfiltration(
+        'map3d',
+        {
+          left: map3dBox.x,
+          top: map3dBox.y + 38,
+          width: map3dBox.width,
+          height: Math.max(200, map3dBox.height - 38),
+        },
+        16.4,
+        { lng: origin.lng, lat: origin.lat }
+      );
+      broadcastCamera('system', origin.lng, origin.lat, 16.4, {
+        forceZoom: true,
+        chase: true,
+      });
+    }, 90);
+  }, [broadcastCamera]);
+
+  const handleToggleMaximize = useCallback((kind: MapWindowKind) => {
+    setMaximizedKind((prevMax) => {
+      if (prevMax === kind) {
+        if (savedBoxesBeforeMaxRef.current) {
+          setOpenWindows(savedBoxesBeforeMaxRef.current);
+          savedBoxesBeforeMaxRef.current = null;
+        }
+        return null;
+      }
+      const vw = Math.max(960, window.innerWidth || 1440);
+      const vh = Math.max(640, window.innerHeight || 900);
+      setOpenWindows((prev) => {
+        if (!savedBoxesBeforeMaxRef.current) {
+          savedBoxesBeforeMaxRef.current = { ...prev };
+        }
+        const cur = prev[kind];
+        if (!cur) return prev;
+        topZRef.current += 1;
+        return {
+          ...prev,
+          [kind]: {
+            x: 16,
+            y: 74,
+            width: Math.max(520, Math.floor(vw * 0.72)),
+            height: Math.max(400, vh - 96),
+            zIndex: topZRef.current,
+          },
+        };
+      });
+      return kind;
     });
   }, []);
 
@@ -919,6 +1055,15 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
             >
               <Eye size={13} />
               <span>Góc nhìn 1</span>
+            </button>
+            <button
+              type="button"
+              className="map-launch-btn arena"
+              title="Mở bố cục Chế độ Game (Map 3D lớn + Radar Mini-map + Góc nhìn 1) và đưa Vịt vào phố"
+              onClick={handleStartGameArena}
+            >
+              <Gamepad2 size={13} />
+              <span>Chế độ Game 3D</span>
             </button>
             <button
               type="button"
@@ -1069,6 +1214,57 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
                 <span>Xóa ({pois.length})</span>
               </button>
             )}
+            <select
+              className="map-cmd-select"
+              title="Dịch chuyển nhanh Vịt tới khu vực 3D nổi tiếng"
+              defaultValue=""
+              onChange={(ev) => {
+                const zone = FAMOUS_GAME_ZONES.find((z) => z.id === ev.target.value);
+                if (!zone) return;
+                ev.target.value = '';
+                duckGeoRef.current = { lng: zone.lng, lat: zone.lat };
+                setDuckMapWasdMotion(
+                  getMapInfiltrationState().active,
+                  zone.lng,
+                  zone.lat,
+                  fpvBearingRef.current,
+                  0,
+                  0,
+                  false
+                );
+                broadcastCamera('system', zone.lng, zone.lat, zone.zoom, {
+                  forceZoom: true,
+                  chase: false,
+                });
+                deps.speakMessage(`[TELEPORT] Đã dịch chuyển tới ${zone.label}!`);
+              }}
+            >
+              <option value="" disabled>
+                Dịch chuyển 3D...
+              </option>
+              {FAMOUS_GAME_ZONES.map((z) => (
+                <option key={z.id} value={z.id}>
+                  {z.label}
+                </option>
+              ))}
+            </select>
+            <select
+              className="map-cmd-select"
+              title="Đổi ánh sáng bầu trời & màu tòa nhà 3D"
+              value={atmosphere}
+              onChange={(ev) => setAtmosphere(ev.target.value as MapAtmosphereTheme)}
+            >
+              {(Object.keys(MAP_ATMOSPHERE_THEMES) as MapAtmosphereTheme[]).map((themeKey) => (
+                <option key={themeKey} value={themeKey}>
+                  {MAP_ATMOSPHERE_THEMES[themeKey].label}
+                </option>
+              ))}
+            </select>
+            {routeTelemetry && (
+              <span className="map-poi-status" style={{ color: '#34d399' }}>
+                Còn {formatDistanceVi(routeTelemetry.remainingM)} ({formatDurationVi(routeTelemetry.etaSec)})
+              </span>
+            )}
           </div>
 
           {(poiLoading || pois.length > 0 || poiStatusText) && (
@@ -1133,6 +1329,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
             key={k}
             kind={k}
             box={box}
+            isMaximized={maximizedKind === k}
+            atmosphere={atmosphere}
             userLocation={userLocation}
             duckGeo={duckGeoState}
             infiltration={infiltration}
@@ -1146,6 +1344,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
             treasures={treasures}
             treasureActive={treasureActive}
             onFocus={handleFocus}
+            onToggleMaximize={handleToggleMaximize}
             onBoxChange={handleBoxChange}
             onClose={handleCloseWindow}
             onLocationChange={(loc) => {

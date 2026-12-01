@@ -121,3 +121,69 @@ fn test_skill_evolver_bridge_and_image_data_url() {
     assert!(durl.starts_with("data:image/png;base64,"));
     let _ = std::fs::remove_file(&tmp_png);
 }
+
+#[test]
+fn test_winhttp_hybrid_vectors_ttl_cache_and_warm_worker() {
+    use ai_desktop_mate_lib::backend::cognitive_memory::{
+        cosine_sim_128, embed_text_128, tool_cache_get_db, tool_cache_put_db,
+    };
+    use ai_desktop_mate_lib::backend::llm_router::is_winhttp_keepalive_active;
+    use ai_desktop_mate_lib::backend::memory::init_memory_state;
+    use ai_desktop_mate_lib::backend::skill_pack_adapter::{
+        execute_single_pack_tool_sync, SkillPackState,
+    };
+
+    // 1. Native WinHTTP Keep-Alive client must be active on Windows
+    assert!(
+        is_winhttp_keepalive_active(),
+        "WinHTTP native keep-alive client should load winhttp.dll on Windows"
+    );
+
+    // 2. 128-dim Hybrid Semantic Vectorizer bridges Vietnamese <-> English synonyms (0 keyword overlap)
+    let v_vi = embed_text_128("vẽ đồ thị trực quan hóa doanh thu");
+    let v_en = embed_text_128("matplotlib chart plot graph visualize");
+    let v_unrelated = embed_text_128("giải phóng ram tắt tiến trình cpu");
+    let sim_match = cosine_sim_128(&v_vi, &v_en);
+    let sim_other = cosine_sim_128(&v_vi, &v_unrelated);
+    assert!(
+        sim_match > 0.30 && sim_match > sim_other + 0.15,
+        "Expected strong bilingual semantic match: match={sim_match:.3}, unrelated={sim_other:.3}"
+    );
+
+    // 3. SQLite TTL Tool Result Cache roundtrip
+    let tmp_dir = std::env::temp_dir().join(format!("duck_ttl_cache_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+    let mem_state = init_memory_state(Some(tmp_dir.clone()));
+    {
+        let guard = mem_state.inner.lock().unwrap();
+        let db = guard.as_ref().expect("SQLite DB should init");
+        tool_cache_put_db(db, "tc_demo_weather", "weather__execute", "{\"temp\":28}", 180);
+        let hit = tool_cache_get_db(db, "tc_demo_weather");
+        assert_eq!(hit.as_deref(), Some("{\"temp\":28}"));
+    }
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    // 4. Persistent Python Warm Worker Daemon: 2nd execution reuses warm interpreter
+    let pack_state = SkillPackState::new(None);
+    let r1 = execute_single_pack_tool_sync(
+        &pack_state,
+        "calculator__evaluate",
+        "{\"expression\": \"12 * 12\"}",
+        None,
+    )
+    .expect("1st warm-worker call should succeed");
+    assert!(r1.ok && r1.data_json.contains("144"));
+
+    let r2 = execute_single_pack_tool_sync(
+        &pack_state,
+        "calculator__evaluate",
+        "{\"expression\": \"25 * 4\"}",
+        None,
+    )
+    .expect("2nd warm-worker call should succeed");
+    assert!(r2.ok && r2.data_json.contains("100"));
+    println!(
+        "[WARM WORKER BENCHMARK] call1={}ms, call2={}ms, semantic_sim={:.3}",
+        r1.duration_ms, r2.duration_ms, sim_match
+    );
+}

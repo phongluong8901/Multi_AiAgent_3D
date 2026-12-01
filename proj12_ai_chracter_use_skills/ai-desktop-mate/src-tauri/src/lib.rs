@@ -27,13 +27,12 @@ use crate::backend::desktop_icons::{
     place_desktop_icon,
 };
 use crate::backend::llm::{
-    ask_colab_cloud_stream, ask_gemini, ask_gemini_vision, ask_ollama, ask_ollama_stream,
-    colab_cloud_save_config, colab_cloud_scan, embed_ollama, list_ollama_models,
+    ask_gemini, ask_gemini_vision, ask_ollama, ask_ollama_stream, embed_ollama, list_ollama_models,
     save_gemini_api_key_env,
 };
 use crate::backend::llm_router::{
-    ask_9router, router_add_api_keys, router_delete_api_key, router_get_status, router_reload_pool,
-    router_set_strategy, router_test_api_key, vault_delete_web_credential,
+    ask_9router, ask_9router_agent, router_add_api_keys, router_delete_api_key, router_get_status,
+    router_reload_pool, router_set_strategy, router_test_api_key, vault_delete_web_credential,
     vault_list_web_credentials, vault_save_web_credential, RouterState,
 };
 use crate::backend::memory::{
@@ -152,9 +151,6 @@ pub fn run() {
             fetch_vietnamese_tts_audio,
             ask_ollama,
             ask_ollama_stream,
-            ask_colab_cloud_stream,
-            colab_cloud_scan,
-            colab_cloud_save_config,
             list_ollama_models,
             ask_gemini,
             ask_gemini_vision,
@@ -301,6 +297,7 @@ pub fn run() {
             router_delete_api_key,
             router_test_api_key,
             ask_9router,
+            ask_9router_agent,
             vault_list_web_credentials,
             vault_save_web_credential,
             vault_delete_web_credential,

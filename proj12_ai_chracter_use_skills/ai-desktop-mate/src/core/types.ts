@@ -789,7 +789,16 @@ export interface PackRouteResult {
     pack: string;
     module_name: string;
     description: string;
+    risk_level?: string;
     score: number;
+    params?: Array<{
+      name: string;
+      param_type: string;
+      required: boolean;
+      description: string;
+      enum_values: string[];
+    }>;
+    antipattern_hint?: string;
   }>;
   prompt_block: string;
   python_available: boolean;
@@ -849,6 +858,31 @@ export interface WsChatMessageRecord {
   content: string;
   meta_json: string;
   created_at: number;
+}
+
+export interface RouterToolDecl {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface RouterToolCall {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+}
+
+export interface RouterAgentResponse {
+  reply: string;
+  tool_calls: RouterToolCall[];
+  provider: string;
+  model: string;
+  endpoint_id: string;
+  latency_ms: number;
+  rotated_attempts: number;
+  used_native_tools: boolean;
+  streamed: boolean;
+  transport: string;
 }
 
 export interface EditableSkillFileInfo {

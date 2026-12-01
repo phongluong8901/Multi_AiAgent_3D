@@ -4,6 +4,7 @@ import type {
   MaplibreGeocoderApiConfig,
   MaplibreGeocoderFeatureResults,
 } from '@maplibre/maplibre-gl-geocoder';
+import type { StyleSpecification } from 'maplibre-gl';
 
 export interface LngLatPoint {
   lng: number;
@@ -65,28 +66,58 @@ export interface MapDatasetBundle {
   trips: TripPathItem[];
 }
 
-export type MapBaseStyleId = 'dark_matter' | 'fiord' | 'liberty';
+export type MapBaseStyleId = 'dark_matter' | 'satellite' | 'fiord' | 'liberty';
+
+const SATELLITE_STYLE_SPEC: StyleSpecification = {
+  version: 8,
+  sources: {
+    'esri-satellite': {
+      type: 'raster',
+      tiles: [
+        'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+      ],
+      tileSize: 256,
+      maxzoom: 19,
+      attribution: 'Tiles © Esri World Imagery',
+    },
+  },
+  layers: [
+    {
+      id: 'esri-satellite-base',
+      type: 'raster',
+      source: 'esri-satellite',
+      minzoom: 0,
+      maxzoom: 22,
+    },
+  ],
+};
 
 export const MAP_BASE_STYLES: Record<
   MapBaseStyleId,
-  { id: MapBaseStyleId; label: string; url: string; dark: boolean }
+  { id: MapBaseStyleId; label: string; style: string | StyleSpecification; dark: boolean }
 > = {
   dark_matter: {
     id: 'dark_matter',
-    label: 'CARTO Dark Matter (Tối)',
-    url: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    label: 'Dark Matter (Tối)',
+    style: 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json',
+    dark: true,
+  },
+  satellite: {
+    id: 'satellite',
+    label: 'Vệ Tinh Thực Tế (Esri)',
+    style: SATELLITE_STYLE_SPEC,
     dark: true,
   },
   fiord: {
     id: 'fiord',
-    label: 'OpenFreeMap Fiord (Xanh Tối)',
-    url: 'https://tiles.openfreemap.org/styles/fiord',
+    label: 'Fiord (Xanh Đêm)',
+    style: 'https://tiles.openfreemap.org/styles/fiord',
     dark: true,
   },
   liberty: {
     id: 'liberty',
-    label: 'OpenFreeMap Liberty (Sáng)',
-    url: 'https://tiles.openfreemap.org/styles/liberty',
+    label: 'Liberty (Ban Ngày)',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
     dark: false,
   },
 };
@@ -430,6 +461,15 @@ export function formatDistanceVi(meters: number): string {
   return `${(meters / 1000).toFixed(2)} km`;
 }
 
+export function formatDurationVi(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0s';
+  const totalSec = Math.round(seconds);
+  if (totalSec < 60) return `${totalSec}s`;
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return secs > 0 ? `${mins}p${secs}s` : `${mins}p`;
+}
+
 /** Tính góc hướng di chuyển (0 = Bắc, 90 = Đông, 180 = Nam, 270 = Tây) cho camera góc nhìn thứ nhất */
 export function computeBearingDeg(
   lng1: number,
@@ -756,3 +796,61 @@ export function spawnTreasureStarsAround(
   }
   return stars;
 }
+
+export type MapAtmosphereTheme = 'cyber_night' | 'sunset_gold' | 'day_clear';
+
+export const MAP_ATMOSPHERE_THEMES: Record<
+  MapAtmosphereTheme,
+  {
+    id: MapAtmosphereTheme;
+    label: string;
+    skyColor: string;
+    horizonColor: string;
+    fogColor: string;
+    buildingStops: [number, string, number, string, number, string, number, string];
+  }
+> = {
+  cyber_night: {
+    id: 'cyber_night',
+    label: 'Đêm Cyberpunk',
+    skyColor: '#050816',
+    horizonColor: '#1e1b4b',
+    fogColor: '#020617',
+    buildingStops: [0, '#1e293b', 22, '#334155', 55, '#2563eb', 115, '#a855f7'],
+  },
+  sunset_gold: {
+    id: 'sunset_gold',
+    label: 'Hoàng Hôn Vàng',
+    skyColor: '#1c1917',
+    horizonColor: '#9a3412',
+    fogColor: '#292524',
+    buildingStops: [0, '#292524', 22, '#57534e', 55, '#d97706', 115, '#fbbf24'],
+  },
+  day_clear: {
+    id: 'day_clear',
+    label: 'Trời Quang 3D',
+    skyColor: '#0c4a6e',
+    horizonColor: '#38bdf8',
+    fogColor: '#0f172a',
+    buildingStops: [0, '#334155', 22, '#475569', 55, '#64748b', 115, '#38bdf8'],
+  },
+};
+
+export interface FamousGameZone {
+  id: string;
+  label: string;
+  lng: number;
+  lat: number;
+  zoom: number;
+}
+
+export const FAMOUS_GAME_ZONES: FamousGameZone[] = [
+  { id: 'hn_lotte', label: 'Hà Nội - Lotte / Ba Đình', lng: 105.8123, lat: 21.0321, zoom: 16.5 },
+  { id: 'hn_hoankiem', label: 'Hà Nội - Hồ Gươm', lng: 105.8525, lat: 21.0287, zoom: 16.5 },
+  { id: 'hcm_q1', label: 'TP.HCM - Quận 1 / Bitexco', lng: 106.7042, lat: 10.7716, zoom: 16.6 },
+  { id: 'hcm_lm81', label: 'TP.HCM - Landmark 81', lng: 106.7218, lat: 10.795, zoom: 16.5 },
+  { id: 'dn_dragon', label: 'Đà Nẵng - Cầu Rồng', lng: 108.227, lat: 16.0611, zoom: 16.4 },
+  { id: 'tokyo_shinjuku', label: 'Tokyo - Shinjuku 3D', lng: 139.6917, lat: 35.6895, zoom: 16.6 },
+  { id: 'nyc_midtown', label: 'New York - Manhattan 3D', lng: -73.9855, lat: 40.758, zoom: 16.5 },
+  { id: 'paris_defense', label: 'Paris - La Défense 3D', lng: 2.2381, lat: 48.8919, zoom: 16.4 },
+];

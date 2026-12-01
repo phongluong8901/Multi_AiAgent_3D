@@ -43,7 +43,6 @@ proj12_ai_chracter_use_skills/
 │   ├── auto_skills/               # 17 tools (Chart Visualizer, ZingMP3, XSKT, Mouse Controller...)
 │   └── new_skills/                # 11 tools (Datetime, AST Calculator, Workspace, Memory...)
 ├── agent_runtime/                 # Thư viện Python tham chiếu & tiện ích bổ trợ từ proj11
-├── model_local_cloud/             # Cấu hình kết nối Colab GPU Cloud Tunnel
 └── requirements.txt               # Thư viện Python cho kho 209 tools
 ```
 
@@ -88,3 +87,23 @@ cd ..
 npm install
 npm run tauri dev
 ```
+
+# ---
+# Chỉ đồng bộ .venv (dev)
+powershell -ExecutionPolicy Bypass -File .\sync_python_libs.ps1 -Target venv
+
+# Chỉ đồng bộ python_embed (build)
+powershell -ExecutionPolicy Bypass -File .\sync_python_libs.ps1 -Target embed
+
+# Đồng bộ cả 2
+powershell -ExecutionPolicy Bypass -File .\sync_python_libs.ps1
+
+# --- build 
+npm --prefix ai-desktop-mate run tauri build
+
+3. Lấy file cài đặt gửi sang máy khác
+
+Sau khi build xong, file cài đặt nằm ở:
+
+File cài đặt .exe (khuyến nghị gửi máy khác): ai-desktop-mate\src-tauri\target\release\bundle\nsis\Duck ai Manager_1.0.0_x64-setup.exe
+File cài đặt .msi: ai-desktop-mate\src-tauri\target\release\bundle\msi\Duck ai Manager_1.0.0_x64_en-US.msi

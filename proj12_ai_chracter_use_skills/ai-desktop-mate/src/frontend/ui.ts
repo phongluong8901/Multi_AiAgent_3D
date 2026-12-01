@@ -199,10 +199,7 @@ import {
   triggerRandomFeatureOrEffect,
   triggerScheduledContentNow,
   saveLongMemoryEntry,
-  saveColabCloudConfig,
-  scanColabCloudModels,
   setAutoCheckEnabled,
-  setColabCloudModel,
   setCpuAlertPct,
   setGeminiApiKey,
   setGeminiModel,
@@ -210,7 +207,6 @@ import {
   setOllamaModel,
   setRamAlertGb,
   updateStudioWeatherPreviewUi,
-  colabCloudModel,
   LlmRouteMode,
 } from '../backend/assistant';
 import {
@@ -2728,7 +2724,7 @@ export function toggleOcrTranslateModal(forceState?: boolean) {
 function setToolForgeTab(tab: 'forge' | 'skills' | 'packs' | 'cloud' | 'auto') {
   if (tab === 'forge') {
     switchWorkspaceTab('studio');
-    setStudioEngine('sandbox');
+    setStudioEngine('python');
     syncHitboxToRust(true);
     return;
   }
@@ -3592,7 +3588,7 @@ export function toggleToolForgeModal(forceState?: boolean) {
     forceState !== undefined ? forceState : !(isWorkspaceModalOpen() && appState.isToolForgeOpen);
   appState.isToolForgeOpen = next;
   if (next) {
-    toggleWorkspaceModal(true, 'studio', 'sandbox');
+    toggleWorkspaceModal(true, 'studio', 'python');
     void refreshCustomSkills().then(() => renderToolForgeSkillsList());
     void refreshCloudHubUi().then(() => {
       if (cachedCloudAuth?.logged_in) {
@@ -7178,91 +7174,6 @@ export function initUi() {
   btnScanOllamaModels?.addEventListener('click', () => {
     void refreshStudioLlmUi();
   });
-
-  const renderColabScanUi = (res: {
-    online: boolean;
-    tunnel_url: string;
-    default_model: string;
-    models: string[];
-    error: string;
-  }) => {
-    const colabStatusBadge = document.getElementById('studio-colab-status');
-    const colabUrlInp = document.getElementById('input-colab-url') as HTMLInputElement | null;
-    const colabModelInp = document.getElementById('input-colab-model') as HTMLInputElement | null;
-    const chipsBox = document.getElementById('colab-models-chips');
-
-    if (colabUrlInp && document.activeElement !== colabUrlInp && res.tunnel_url) {
-      colabUrlInp.value = res.tunnel_url;
-    }
-    if (colabModelInp && document.activeElement !== colabModelInp) {
-      colabModelInp.value = colabCloudModel || res.default_model;
-    }
-    if (colabStatusBadge) {
-      if (res.online) {
-        colabStatusBadge.className = 'badge tf-badge-pass';
-        colabStatusBadge.textContent = `[COLAB: ONLINE (${res.models.length})]`;
-      } else {
-        colabStatusBadge.className = 'badge tf-badge-warn';
-        colabStatusBadge.textContent = '[COLAB: OFFLINE]';
-      }
-    }
-    if (chipsBox) {
-      chipsBox.innerHTML = '';
-      if (res.online && res.models.length > 0) {
-        res.models.forEach((m) => {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `chat-chip${m === colabCloudModel ? ' active' : ''}`;
-          btn.textContent = m;
-          btn.addEventListener('click', () => {
-            setColabCloudModel(m);
-            if (colabModelInp) colabModelInp.value = m;
-            void saveColabCloudConfig(colabUrlInp?.value || res.tunnel_url, m, true);
-            renderColabScanUi(res);
-          });
-          chipsBox.appendChild(btn);
-        });
-      } else if (res.error) {
-        const note = document.createElement('span');
-        note.style.cssText = 'font-size:10px;color:#94a3b8;';
-        note.textContent = res.error;
-        chipsBox.appendChild(note);
-      }
-    }
-  };
-
-  document.getElementById('btn-scan-colab')?.addEventListener('click', async () => {
-    const btn = document.getElementById('btn-scan-colab') as HTMLButtonElement | null;
-    const colabUrlInp = document.getElementById('input-colab-url') as HTMLInputElement | null;
-    const colabModelInp = document.getElementById('input-colab-model') as HTMLInputElement | null;
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Đang quét...';
-    }
-    try {
-      const urlVal = colabUrlInp?.value.trim() || '';
-      const modVal = colabModelInp?.value.trim() || colabCloudModel;
-      const res = urlVal
-        ? await saveColabCloudConfig(urlVal, modVal, true)
-        : await scanColabCloudModels();
-      renderColabScanUi(res);
-      if (res.online) {
-        speakMessage(`[COLAB GPU] Đã quét thấy ${res.models.length} model trên Colab (${res.models[0]}).`);
-      }
-    } catch {
-      // silent when offline
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Quét GPU Colab';
-      }
-    }
-  });
-
-  // Quét ngầm Colab GPU khi khởi động: có thì dùng, không bật Colab thì bỏ qua êm
-  void scanColabCloudModels()
-    .then((res) => renderColabScanUi(res))
-    .catch(() => { });
 
   btnToggleGeminiKey?.addEventListener('click', () => {
     if (!inputGeminiKey) return;

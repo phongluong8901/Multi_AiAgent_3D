@@ -106,6 +106,7 @@ fn resolve_proj12_root() -> Option<PathBuf> {
 
 fn resolve_python_for_proj12(proj12_root: &Path) -> Option<PathBuf> {
     let mut candidates = Vec::new();
+    #[cfg(not(debug_assertions))]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             candidates.push(dir.join("python_embed").join("python.exe"));
@@ -136,6 +137,13 @@ fn resolve_python_for_proj12(proj12_root: &Path) -> Option<PathBuf> {
                 candidates.push(dev_ws.join(".venv").join("Scripts").join("python.exe"));
             }
         }
+        candidates.push(
+            app_root
+                .join("src-tauri")
+                .join("resources")
+                .join("python_embed")
+                .join("python.exe"),
+        );
     }
     for c in candidates {
         if c.is_file() {

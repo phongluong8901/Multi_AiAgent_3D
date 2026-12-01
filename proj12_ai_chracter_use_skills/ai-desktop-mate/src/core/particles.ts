@@ -1669,8 +1669,13 @@ export function updateParticles(delta: number) {
     (f.mesh.material as THREE.LineBasicMaterial).opacity = 0.95 * (1 - progress);
   }
 
-  // Môi trường Thời Tiết & Mùa 3D 4 tầng (Khung giờ, 4 mùa VN, Ngưỡng nhiệt độ, Gió mùa/Nồm ẩm/Cầu vồng)
-  if (appState.state !== 'SWIMMING' && !appState.isEdgePeekMode && !isP2pSessionActive()) {
+  // Môi trường Thời Tiết & Mùa 3D 4 tầng (tự tắt khi Vịt đã nhập vai vào Map để không che phố)
+  if (
+    !appState.isMapInfiltrationActive &&
+    appState.state !== 'SWIMMING' &&
+    !appState.isEdgePeekMode &&
+    !isP2pSessionActive()
+  ) {
     updateWeather3D(delta, s, emitWeatherParticle, emitWeatherRipple);
   } else {
     disposeWeather3D();

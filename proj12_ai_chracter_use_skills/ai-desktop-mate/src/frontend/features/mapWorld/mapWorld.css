@@ -121,6 +121,24 @@ body.duck-map-infiltration #canvas-container {
   color: #f8fafc;
 }
 
+.map-launch-btn.arena {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.48), rgba(14, 165, 233, 0.44));
+  border-color: rgba(52, 211, 153, 0.85);
+  color: #ecfdf5;
+}
+
+.map-cmd-select {
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: rgba(15, 23, 42, 0.9);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
 .map-floating-window {
   position: fixed;
   pointer-events: auto;
@@ -894,4 +912,89 @@ body.duck-map-infiltration #canvas-container {
 .map-poi-result-route:hover {
   background: rgba(16, 185, 129, 0.65);
   color: #ffffff;
+}
+
+/* Game Arena Button & Tactical Selectors */
+.map-launch-btn.arena {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.45), rgba(14, 165, 233, 0.45));
+  border-color: rgba(52, 211, 153, 0.85);
+  color: #ecfdf5;
+  box-shadow: 0 0 14px rgba(16, 185, 129, 0.28);
+}
+
+.map-launch-btn.arena:hover {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.65), rgba(14, 165, 233, 0.65));
+  border-color: #6ee7b7;
+}
+
+.map-cmd-select {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  background: rgba(15, 23, 42, 0.92);
+  color: #e0f2fe;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.map-cmd-select:hover {
+  border-color: #38bdf8;
+}
+
+/* RPG / 3D City Game Telemetry Card */
+.map-game-telemetry {
+  position: absolute;
+  left: 10px;
+  bottom: 46px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: linear-gradient(155deg, rgba(9, 14, 28, 0.92), rgba(15, 23, 42, 0.86));
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  box-shadow: 0 10px 24px rgba(2, 6, 23, 0.65);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+}
+
+.map-telemetry-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.map-telemetry-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.2px;
+}
+
+.map-telemetry-stat.speed {
+  color: #38bdf8;
+  font-size: 11px;
+}
+
+.map-turbo-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f97316, #ef4444);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+}
+
+.map-telemetry-sub {
+  font-size: 9.5px;
+  color: #94a3b8;
+  font-weight: 500;
 }

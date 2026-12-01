@@ -603,24 +603,9 @@ export const workspaceChatModalHtml = `
       </main>
     </div>
 
-    <!-- TAB 2: UNIFIED SKILL & TOOL STUDIO (PYTHON EVOLVER + QUICK SANDBOX FORGE) -->
+    <!-- TAB 2: UNIFIED PYTHON SKILL STUDIO (AST + PYTEST + HOT-RELOAD + CLOUD SYNC) -->
     <div id="dws-view-studio" class="dws-view">
       <div class="dws-studio-shell">
-        <div class="dws-engine-bar">
-          <div class="dws-engine-seg">
-            <button id="btn-dws-engine-python" class="dws-engine-btn active" type="button">
-              1. Python Skill Chuẩn (AST + Pytest + Hot-Reload)
-            </button>
-            <button id="btn-dws-engine-sandbox" class="dws-engine-btn" type="button">
-              2. Script Nhanh &amp; Sandbox (PowerShell / Python)
-            </button>
-          </div>
-          <span style="font-size: 11px; color: #94a3b8;">
-            Tự sinh mã nguồn, kiểm thử tự động trước khi nạp vào bộ công cụ của Vịt AI
-          </span>
-        </div>
-
-        <!-- ENGINE 1: PYTHON SKILL EVOLVER (PROJ11/12) -->
         <div id="dws-studio-python-wrap" class="dws-studio-split">
           <aside class="dws-studio-left">
             <div>
@@ -680,7 +665,7 @@ export const workspaceChatModalHtml = `
                 </select>
                 <button id="btn-dws-activate-ver" class="action-btn" type="button" style="padding: 4px 9px; font-size: 11px;" disabled>Kích Hoạt Ver</button>
                 <button id="btn-dws-manual-save" class="action-btn" type="button" style="padding: 4px 10px; font-size: 11px; border-color: rgba(16, 185, 129, 0.5); color: #6ee7b7;">Lưu Mới + Pytest</button>
-                <button id="btn-dws-publish-cloud" class="action-btn" type="button" style="padding: 4px 10px; font-size: 11px; border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;">Đẩy lên MongoDB</button>
+                <button id="btn-dws-publish-cloud" class="action-btn" type="button" style="padding: 4px 10px; font-size: 11px; border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc;" title="Đẩy Python Skill lên Cloud Hub (MongoDB) để đồng bộ và chia sẻ">Đẩy lên Cloud</button>
                 <button id="btn-dws-hot-reload" class="action-btn" type="button" style="padding: 4px 9px; font-size: 11px;">Hot-Reload</button>
                 <button id="btn-dws-delete-skill" class="action-btn" type="button" style="padding: 4px 9px; font-size: 11px; border-color: rgba(239, 68, 68, 0.45); color: #fca5a5;">Xóa Skill</button>
               </div>
@@ -692,88 +677,6 @@ export const workspaceChatModalHtml = `
             <div>
               <div class="dws-sec-label">Terminal Kiểm Chứng (Coder / AST / Pytest / Smoke Probe)</div>
               <div id="dws-studio-log" class="dws-terminal">[READY] Nhập mô tả để AI tự đẻ Skill Python mới vào skills/auto_skills/ hoặc chọn 1 Skill có sẵn để nâng cấp.</div>
-            </div>
-          </main>
-        </div>
-
-        <!-- ENGINE 2: QUICK SCRIPT SANDBOX FORGE (POWERSHELL / PYTHON + SELF-HEAL) -->
-        <div id="dws-studio-sandbox-wrap" class="dws-studio-split" style="display: none;">
-          <aside class="dws-studio-left">
-            <div id="tf-pane-forge">
-              <div>
-                <div class="dws-sec-label">1. Mô Tả Tool Nhanh (PowerShell / Python)</div>
-                <textarea id="tf-request-input" class="studio-input" rows="4" style="resize: vertical; font-size: 12px; margin-bottom: 7px;" placeholder="Ví dụ: Tạo tool kiểm tra và đóng tiến trình đang chiếm port (vd Port 3000)..."></textarea>
-                <div style="display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap;">
-                  <select id="select-tf-lang" class="studio-input" style="width: 145px; background: #0b1120; color: #f8fafc;">
-                    <option value="auto">Ngôn ngữ: Tự chọn</option>
-                    <option value="powershell">PowerShell (.ps1)</option>
-                    <option value="python">Python (.py)</option>
-                  </select>
-                  <button id="btn-tf-new-manual" class="action-btn" type="button" style="flex: 1;">Soạn Thủ Công</button>
-                </div>
-                <button id="btn-tf-generate" class="studio-btn-primary" type="button" style="width: 100%; padding: 9px; font-weight: 700;">
-                  AI Viết Script &amp; Kiểm Nghiệm Sandbox
-                </button>
-              </div>
-
-              <div style="margin-top: 10px;">
-                <div class="dws-sec-label">Tiến Trình Kiến Trúc &amp; Sandbox</div>
-                <div id="tf-pipeline-log" class="tf-pipeline-log" style="max-height: 180px;">
-                  [READY] Nhập yêu cầu tạo script nhanh hoặc đóng gói từ lịch sử chạy của Agent. Script bắt buộc vượt qua Sandbox trước khi lưu.
-                </div>
-              </div>
-            </div>
-          </aside>
-
-          <main class="dws-studio-right">
-            <div id="tf-draft-section" style="display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0;">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
-                <span class="dws-sec-label" style="margin: 0;">2. Cấu Hình Script &amp; Cổng Kiểm Chứng Bắt Buộc</span>
-                <div style="display: flex; gap: 6px; align-items: center;">
-                  <span id="tf-draft-lang-tag" class="badge" style="color: #7dd3fc;">[POWERSHELL]</span>
-                  <span id="tf-verify-badge" class="badge tf-badge-fail">[CHƯA KIỂM CHỨNG]</span>
-                </div>
-              </div>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
-                <input id="tf-draft-name" class="studio-input" type="text" placeholder="Tên Skill (vd: Kiểm tra &amp; Dọn Port)" />
-                <input id="tf-draft-id" class="studio-input" type="text" placeholder="Mã ID slug (vd: port_cleaner)" />
-              </div>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px;">
-                <input id="tf-draft-triggers" class="studio-input" type="text" placeholder="Từ khóa gọi (vd: port, dọn port)" />
-                <input id="tf-draft-keywords" class="studio-input" type="text" placeholder="Output mong đợi (vd: PORT)" />
-                <input id="tf-draft-test-args" class="studio-input" type="text" placeholder='Args Sandbox: {"port": 59999}' />
-              </div>
-
-              <textarea id="tf-code-editor" class="dws-code-editor" spellcheck="false" style="min-height: 155px;" placeholder="# Mã nguồn PowerShell / Python sẽ xuất hiện tại đây..."></textarea>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
-                <div id="tf-sandbox-report" class="tf-report-box" style="margin: 0; max-height: 105px; overflow-y: auto;">
-                  [SANDBOX] Chưa có kết quả chạy kiểm nghiệm.
-                </div>
-                <div id="tf-live-test-box" class="tf-live-test-box" style="margin: 0; padding: 7px 9px;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px;">
-                    <span style="font-size: 10.5px; font-weight: 700; color: #6ee7b7;">Test Chạy Thật Trên Máy</span>
-                    <span id="tf-live-test-badge" class="badge tf-badge-warn" style="font-size: 9px;">[CHƯA TEST]</span>
-                  </div>
-                  <div class="url-row" style="margin-bottom: 5px;">
-                    <input id="tf-live-test-args" class="studio-input" type="text" style="padding: 4px 7px; font-size: 11px;" placeholder='JSON args thực tế, vd {"port": 3000}' />
-                    <button id="btn-tf-run-live-test" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px; border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7;">Test Thật</button>
-                  </div>
-                  <div id="tf-live-test-report" style="font-size: 10.5px; color: #cbd5e1; max-height: 48px; overflow-y: auto;">
-                    Chưa chạy kiểm nghiệm thực tế.
-                  </div>
-                </div>
-              </div>
-
-              <div style="display: grid; grid-template-columns: 1fr 1fr 1.4fr; gap: 8px;">
-                <button id="btn-tf-run-sandbox" class="action-btn" type="button" style="border-color: rgba(56, 189, 248, 0.5); color: #bae6fd;">Chạy Sandbox</button>
-                <button id="btn-tf-self-heal" class="action-btn" type="button" style="border-color: rgba(250, 204, 21, 0.5); color: #fde68a;">Tự Vá Lỗi (AI)</button>
-                <button id="btn-tf-confirm-save" class="studio-btn-primary" type="button" disabled style="background: linear-gradient(135deg, #059669, #0284c7); opacity: 0.45;">
-                  Xác Nhận &amp; Đóng Gói Skill
-                </button>
-              </div>
             </div>
           </main>
         </div>
