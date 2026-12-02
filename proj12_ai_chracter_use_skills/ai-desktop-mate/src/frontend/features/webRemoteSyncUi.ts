@@ -142,6 +142,27 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
     return false;
   };
 
+  const pendingWebQueue: string[] = [];
+  let drainingWebQueue = false;
+
+  const drainPendingWebQueue = async () => {
+    if (drainingWebQueue) return;
+    drainingWebQueue = true;
+    try {
+      while (pendingWebQueue.length > 0) {
+        if (appState.isChatting) {
+          await new Promise((r) => window.setTimeout(r, 400));
+          continue;
+        }
+        const nextMsg = pendingWebQueue.shift();
+        if (!nextMsg) continue;
+        await chatWithLocalLlm(nextMsg, { fromWeb: true });
+      }
+    } finally {
+      drainingWebQueue = false;
+    }
+  };
+
   const pullSyncedWebChatMessages = async () => {
     if (!isLoggedIn) return;
     try {
@@ -156,11 +177,8 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
           const handledCmd = await handleRemoteSlashCommand(m.content);
           if (handledCmd) continue;
 
-          if (!appState.isChatting) {
-            void chatWithLocalLlm(m.content);
-          } else {
-            deps.appendChatMessage('user', `[WEB] ${m.content}`);
-          }
+          pendingWebQueue.push(m.content);
+          void drainPendingWebQueue();
         }
       }
     } catch {

@@ -83,25 +83,29 @@ export const pcControlModalHtml = `
     <div id="pc-pane-qr" style="display: none;">
       <div class="studio-section" style="margin-bottom: 0; text-align: center;">
         <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center;">
-          <span>Quét Mã QR Điều Khiển PC &amp; Học Từ Vựng Trên Điện Thoại</span>
-          <span id="pc-qr-pin-badge" class="badge" style="color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45);">PIN: ------</span>
+          <span>Mobile QR Deck &amp; Web Chat Đồng Bộ</span>
+          <span id="pc-qr-pin-badge" class="badge" style="color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45);">CLOUD</span>
         </div>
-        <div class="dash-sub" style="margin-bottom: 8px;">
-          Đảm bảo điện thoại bắt chung Wi-Fi với máy tính rồi mở Camera quét mã bên dưới (không cần cài thêm app):
+        <div class="studio-tabs" style="margin-bottom: 8px;">
+          <button id="btn-pc-qr-mode-cloud" class="studio-tab-btn active" type="button">Cloud Web Chat (4G/Wi-Fi)</button>
+          <button id="btn-pc-qr-mode-lan" class="studio-tab-btn" type="button">LAN Deck (Cùng Wi-Fi)</button>
+        </div>
+        <div id="pc-qr-mode-desc" class="dash-sub" style="margin-bottom: 8px;">
+          Quét mã QR để mở Web Mobile Chat &amp; PC Deck đồng bộ trực tiếp với Duck Desktop (dùng được qua cả 4G lẫn Wi-Fi):
         </div>
         <div id="pc-qr-svg-box" style="padding: 10px; display: inline-block; border-radius: 12px; background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(56, 189, 248, 0.35); margin-bottom: 8px;"></div>
-        <div class="url-row" style="margin-bottom: 7px; align-items: center;">
+        <div id="pc-qr-lan-row" class="url-row" style="display: none; margin-bottom: 7px; align-items: center;">
           <span style="font-size: 11px; color: #94a3b8; white-space: nowrap;">IP Mạng LAN:</span>
           <select id="select-pc-qr-ip" class="studio-input" style="flex: 1; background: rgba(15, 23, 42, 0.9); color: #f8fafc;"></select>
         </div>
         <div id="pc-qr-url-label" style="font-size: 11px; font-family: ui-monospace, monospace; color: #7dd3fc; background: rgba(2, 6, 23, 0.72); border: 1px solid rgba(56, 189, 248, 0.24); border-radius: 7px; padding: 6px 8px; margin-bottom: 8px; word-break: break-all;">
-          http://127.0.0.1:39282/deck?pin=------
+          https://your-cloud-hub.onrender.com/
         </div>
         <div class="action-grid" style="grid-template-columns: repeat(2, 1fr);">
           <button id="btn-pc-qr-copy" class="action-btn" type="button" style="border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;">Copy Link Mobile</button>
-          <button id="btn-pc-qr-open" class="action-btn" type="button">Mở Thử Trên PC</button>
-          <button id="btn-pc-qr-regen" class="action-btn" type="button">Đổi Mã PIN Mới</button>
-          <button id="btn-pc-qr-firewall" class="action-btn" type="button" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">Mở Cổng Firewall LAN</button>
+          <button id="btn-pc-qr-open" class="action-btn" type="button">Mở Web Chat (Tự Đăng Nhập)</button>
+          <button id="btn-pc-qr-regen" class="action-btn" type="button" style="display: none;">Đổi Mã PIN Mới</button>
+          <button id="btn-pc-qr-firewall" class="action-btn" type="button" style="display: none; border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">Mở Cổng Firewall LAN</button>
         </div>
       </div>
     </div>

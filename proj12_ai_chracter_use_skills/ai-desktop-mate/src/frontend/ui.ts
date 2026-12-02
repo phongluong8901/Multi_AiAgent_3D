@@ -2626,8 +2626,61 @@ function scoreLanIpCandidate(ip: string): number {
   return 3;
 }
 
+let pcQrMode: 'cloud' | 'lan' = 'cloud';
+
 async function refreshPcQrDeckUi(preferredIp?: string) {
   try {
+    const cloudBtn = document.getElementById('btn-pc-qr-mode-cloud');
+    const lanBtn = document.getElementById('btn-pc-qr-mode-lan');
+    const descEl = document.getElementById('pc-qr-mode-desc');
+    const lanRow = document.getElementById('pc-qr-lan-row');
+    const regenBtn = document.getElementById('btn-pc-qr-regen');
+    const fwBtn = document.getElementById('btn-pc-qr-firewall');
+    const openBtn = document.getElementById('btn-pc-qr-open');
+    const pinBadge = document.getElementById('pc-qr-pin-badge');
+    const urlLbl = document.getElementById('pc-qr-url-label');
+    const qrBox = document.getElementById('pc-qr-svg-box');
+
+    cloudBtn?.classList.toggle('active', pcQrMode === 'cloud');
+    lanBtn?.classList.toggle('active', pcQrMode === 'lan');
+
+    if (pcQrMode === 'cloud') {
+      if (lanRow) lanRow.style.display = 'none';
+      if (regenBtn) regenBtn.style.display = 'none';
+      if (fwBtn) fwBtn.style.display = 'none';
+      if (openBtn) openBtn.textContent = 'Mở Web Chat (Tự Đăng Nhập)';
+      const [cfg, auth] = await Promise.all([
+        getCloudHubConfig().catch(() => null),
+        getCloudAuthStatus().catch(() => null),
+      ]);
+      const base = (cfg?.cloud_hub_api_url || '').trim().replace(/\/+$/, '');
+      const cloudUrl = base ? `${base}/` : '';
+      cachedQrDeckUrl = cloudUrl;
+      if (pinBadge) {
+        pinBadge.textContent = auth?.logged_in ? '[CLOUD SYNCED]' : '[CHƯA ĐĂNG NHẬP]';
+      }
+      if (descEl) {
+        descEl.textContent = auth?.logged_in
+          ? `Quét mã QR để mở Web Mobile Chat & PC Deck đồng bộ với tài khoản ${auth.email} (dùng được qua cả 4G lẫn Wi-Fi):`
+          : 'Hãy đăng nhập Google trong Duck Workspace trước, sau đó quét mã QR để đồng bộ Chat & PC Deck từ điện thoại:';
+      }
+      if (urlLbl) urlLbl.textContent = cloudUrl || 'Chưa cấu hình CLOUD_HUB_API_URL trong .env';
+      if (qrBox) {
+        qrBox.innerHTML = cloudUrl ? renderQrCodeSvg(cloudUrl, 172) : '';
+      }
+      syncHitboxToRust(true);
+      return;
+    }
+
+    if (lanRow) lanRow.style.display = 'flex';
+    if (regenBtn) regenBtn.style.display = 'inline-flex';
+    if (fwBtn) fwBtn.style.display = 'inline-flex';
+    if (openBtn) openBtn.textContent = 'Mở Thử Trên PC';
+    if (descEl) {
+      descEl.textContent =
+        'Đảm bảo điện thoại bắt chung Wi-Fi với máy tính rồi mở Camera quét mã bên dưới (không cần Internet):';
+    }
+
     const st = await invoke<P2pStatus>('p2p_get_status');
     const rawIps = [...(st.lan_ips || []), st.local_ip].filter(Boolean);
     const uniqueIps = Array.from(new Set(rawIps)).sort(
@@ -2659,13 +2712,8 @@ async function refreshPcQrDeckUi(preferredIp?: string) {
     const deckUrl = `http://${chosenIp}:${st.listen_port}/deck?pin=${st.room_code}`;
     cachedQrDeckUrl = deckUrl;
 
-    const pinBadge = document.getElementById('pc-qr-pin-badge');
     if (pinBadge) pinBadge.textContent = `PIN: ${st.room_code}`;
-
-    const urlLbl = document.getElementById('pc-qr-url-label');
     if (urlLbl) urlLbl.textContent = deckUrl;
-
-    const qrBox = document.getElementById('pc-qr-svg-box');
     if (qrBox) {
       qrBox.innerHTML = renderQrCodeSvg(deckUrl, 172);
     }
@@ -6149,6 +6197,14 @@ export function initUi() {
   document.getElementById('tab-btn-pc-qr')?.addEventListener('click', () => {
     setPcControlTab('qr');
   });
+  document.getElementById('btn-pc-qr-mode-cloud')?.addEventListener('click', () => {
+    pcQrMode = 'cloud';
+    void refreshPcQrDeckUi();
+  });
+  document.getElementById('btn-pc-qr-mode-lan')?.addEventListener('click', () => {
+    pcQrMode = 'lan';
+    void refreshPcQrDeckUi();
+  });
   document.getElementById('select-pc-qr-ip')?.addEventListener('change', (ev) => {
     const ip = (ev.currentTarget as HTMLSelectElement | null)?.value || '';
     void refreshPcQrDeckUi(ip);
@@ -6167,6 +6223,12 @@ export function initUi() {
     });
   });
   document.getElementById('btn-pc-qr-open')?.addEventListener('click', () => {
+    if (pcQrMode === 'cloud') {
+      void openWebChatCompanion().catch((err) => {
+        speakMessage(`[WEB CHAT ERR] ${String(err)}`);
+      });
+      return;
+    }
     const testUrl = cachedQrDeckUrl || 'http://127.0.0.1:39282/deck';
     void invoke('open_web_or_app', { target: testUrl }).catch(() => { });
   });

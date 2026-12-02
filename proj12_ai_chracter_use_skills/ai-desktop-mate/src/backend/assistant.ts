@@ -286,11 +286,21 @@ let isOllamaOnline = false;
 let isBusy = false;
 let activeTurnSeq = 0;
 let activeTurnAbortReject: ((reason?: unknown) => void) | null = null;
+let activeCloudStreamId = 'live';
+let lastCloudPhaseSentAt = 0;
+let webStreamTimerRef: number | null = null;
+let skipNextCloudUserPush = false;
 
 function emitTurnStatus(phase: string, detail: string) {
   window.dispatchEvent(
     new CustomEvent('duck-ws-turn-status', { detail: { phase, detail } })
   );
+  const now = Date.now();
+  if (now - lastCloudPhaseSentAt >= 120) {
+    lastCloudPhaseSentAt = now;
+    const payload = `__PHASE__:${JSON.stringify({ phase, detail })}`;
+    void syncChatStreamChunkToCloud(activeCloudStreamId, payload, false).catch(() => { });
+  }
 }
 
 function raceWithTimeoutAndAbort<T>(
@@ -1749,6 +1759,17 @@ function pushChatHistory(role: 'user' | 'assistant', content: string) {
   }
   appendChatMessage(role, content);
   void invoke('memory_save_chat', { role, content }).catch(() => { });
+  if (role === 'user' && skipNextCloudUserPush) {
+    skipNextCloudUserPush = false;
+    return;
+  }
+  if (role === 'assistant') {
+    if (webStreamTimerRef !== null) {
+      window.clearTimeout(webStreamTimerRef);
+      webStreamTimerRef = null;
+    }
+    void syncChatStreamChunkToCloud(activeCloudStreamId, '', true).catch(() => { });
+  }
   const syncMsgId = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   void syncChatPushToCloud(syncMsgId, role, content, Date.now()).catch(() => { });
 }
@@ -6194,17 +6215,21 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
   return false;
 }
 
-export async function chatWithLocalLlm(userText: string) {
+export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: boolean }) {
   appState.isChatting = true;
   if (isBusy) {
     speak('[CHỜ CHÚT] Tớ đang suy nghĩ câu trước, đợi xíu nhé...');
     return;
   }
+  activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  skipNextCloudUserPush = Boolean(opts?.fromWeb);
   hideSuggestionButtons();
 
   // Zero-Latency Fast Path: Xử lý tức thì các thao tác máy tính trong 5ms không cần đợi LLM
   const fastHandled = await tryZeroLatencyFastPath(userText);
   if (fastHandled) {
+    skipNextCloudUserPush = false;
+    appState.isChatting = false;
     return;
   }
 
@@ -6247,10 +6272,12 @@ export async function chatWithLocalLlm(userText: string) {
           },
         })
       );
+      appState.isChatting = false;
       return;
     }
     if (hasPinnedFiles) {
       await summarizeLastIngestedFile(pinnedFiles[pinnedFiles.length - 1].analysis);
+      appState.isChatting = false;
       return;
     }
     const offlineMsg =
@@ -6810,10 +6837,17 @@ YÊU CẦU:
     );
   } finally {
     activeTurnAbortReject = null;
+    skipNextCloudUserPush = false;
+    if (webStreamTimerRef !== null) {
+      window.clearTimeout(webStreamTimerRef);
+      webStreamTimerRef = null;
+    }
+    void syncChatStreamChunkToCloud(activeCloudStreamId, '', true).catch(() => { });
     stopAllThinkingClips();
     setBubbleThinkingState(false);
     isStreamingActive = false;
     isBusy = false;
+    appState.isChatting = false;
   }
 }
 
@@ -7271,18 +7305,14 @@ export function initAssistant() {
     void refreshLlmStatus();
 
     // Lắng nghe Token Stream thời gian thực từ Local LLM / Rust và lọc sạch thẻ [TOOL:...] + đồng bộ cảm xúc câu đầu
-    let webStreamSentLen = 0;
-    let webStreamTimer: number | null = null;
+    let lastWebFullSent = '';
     const flushWebStreamChunk = () => {
-      webStreamTimer = null;
+      webStreamTimerRef = null;
+      if (!isStreamingActive) return;
       const cleanFull = sanitizeStreamingText(streamingBuffer);
-      if (cleanFull.length < webStreamSentLen) {
-        webStreamSentLen = 0;
-      }
-      if (cleanFull.length > webStreamSentLen) {
-        const delta = cleanFull.slice(webStreamSentLen);
-        webStreamSentLen = cleanFull.length;
-        void syncChatStreamChunkToCloud('live', delta, false).catch(() => { });
+      if (cleanFull && cleanFull !== lastWebFullSent) {
+        lastWebFullSent = cleanFull;
+        void syncChatStreamChunkToCloud(activeCloudStreamId, `__FULL__:${cleanFull}`, false).catch(() => { });
       }
     };
 
@@ -7307,8 +7337,8 @@ export function initAssistant() {
           applyAutoEmotionFromText(cleanPartial);
         }
         setStreamSpeechText(`[${activeStreamEngine}] ${cleanPartial}`);
-        if (webStreamTimer === null) {
-          webStreamTimer = window.setTimeout(flushWebStreamChunk, 85);
+        if (webStreamTimerRef === null) {
+          webStreamTimerRef = window.setTimeout(flushWebStreamChunk, 140);
         }
       }
     });
