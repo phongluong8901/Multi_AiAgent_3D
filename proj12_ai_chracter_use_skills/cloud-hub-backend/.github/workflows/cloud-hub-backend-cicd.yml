@@ -7,18 +7,18 @@ name: CI/CD Cloud Hub Backend (Render)
 on:
   push:
     branches:
-      - p11_advanced_proj
+      - p12_proj_useSkillGPU
       - main
     paths:
-      - "proj10_ai_charater/cloud-hub-backend/**"
+      - "proj12_ai_chracter_use_skills/cloud-hub-backend/**"
       - ".github/workflows/cloud-hub-backend-cicd.yml"
       - "render.yaml"
   pull_request:
     branches:
-      - p11_advanced_proj
+      - p12_proj_useSkillGPU
       - main
     paths:
-      - "proj10_ai_charater/cloud-hub-backend/**"
+      - "proj12_ai_chracter_use_skills/cloud-hub-backend/**"
       - ".github/workflows/cloud-hub-backend-cicd.yml"
       - "render.yaml"
   workflow_dispatch:
@@ -33,7 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     defaults:
       run:
-        working-directory: proj10_ai_charater/cloud-hub-backend
+        working-directory: proj12_ai_chracter_use_skills/cloud-hub-backend
 
     steps:
       - name: Checkout repository
@@ -44,7 +44,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: proj10_ai_charater/cloud-hub-backend/package-lock.json
+          cache-dependency-path: proj12_ai_chracter_use_skills/cloud-hub-backend/package-lock.json
 
       - name: Ensure .env secret files are not tracked in Git
         run: |
@@ -90,7 +90,7 @@ jobs:
   cd-deploy-render:
     name: Deploy to Render via Deploy Hook
     needs: ci-test-and-build
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/p11_advanced_proj' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/p12_proj_useSkillGPU' || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
 
     steps:

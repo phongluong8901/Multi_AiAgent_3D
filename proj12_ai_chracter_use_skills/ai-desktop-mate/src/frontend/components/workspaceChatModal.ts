@@ -596,6 +596,14 @@ export const workspaceChatModalHtml = `
         </div>
         <div class="dws-input-bar">
           <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI (vd: phân tích file, vẽ biểu đồ, đọc mail, tạo tool kiểm tra port)... Enter để gửi"></textarea>
+          <button id="btn-dws-voice-ptt" class="action-btn" type="button" style="height: 42px; width: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-color: rgba(192, 132, 252, 0.45); color: #c084fc;" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp (Ctrl+Space)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+              <line x1="12" y1="19" x2="12" y2="23"></line>
+              <line x1="8" y1="23" x2="16" y2="23"></line>
+            </svg>
+          </button>
           <button id="btn-dws-send" class="studio-btn-primary" type="button" style="height: 42px; padding: 0 18px; font-weight: 600;">
             Gửi Lệnh
           </button>

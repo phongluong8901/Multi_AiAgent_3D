@@ -4512,18 +4512,27 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
       case 'forge_tool': {
         const reqText = String(params.request || params.description || params.prompt || '').trim();
         if (reqText) {
-          window.dispatchEvent(
-            new CustomEvent('duck-open-tool-forge', { detail: { generatingRequest: reqText } })
-          );
-          const draft = await forgeNewToolFromRequest(reqText, 'auto', (line) => {
-            setStreamSpeechText(line);
-          });
-          window.dispatchEvent(new CustomEvent('duck-open-tool-forge', { detail: { draft } }));
-          if (draft.sandbox?.verified) {
-            lastToolOutputSummary = `[TOOL FORGE PASS] Gemini đã viết skill "${draft.name}" và kiểm nghiệm Sandbox thành công (${draft.sandbox.duration_ms}ms). Hãy bấm "Xác Nhận & Đóng Gói Skill" trong Xưởng Skill để lưu cho Local LLM!`;
-          } else {
-            lastToolOutputSummary = `[TOOL FORGE] Đã mở Xưởng Skill cho "${draft.name}" nhưng Sandbox chưa pass (${draft.sandbox?.failure_reason || 'Cần kiểm tra'}). Chưa đóng gói cho tới khi kiểm chứng đạt.`;
+          // Guard: check if an existing skill in the active catalog already handles this request
+          try {
+            const routed = await invoke<PackRouteResult>('pack_route_skills', {
+              query: reqText,
+              topK: 4,
+            });
+            const strongMatches = (routed?.routed || []).filter((t) => Number(t.score || 0) >= 2.8);
+            if (strongMatches.length > 0) {
+              lastToolOutputSummary = `[SKILL DA CO SAN - KHONG CAN TAO MOI] He thong da co san skill phu hop: ${strongMatches
+                .map((t) => `${t.tool_name} (${t.pack}) — ${t.description}`)
+                .join('; ')}. Hay goi truc tiep tool nay bang [TOOL:pack_exec:{"tool":"${strongMatches[0].tool_name}","args":{...}}] ngay bay gio thay vi goi forge_tool!\n${routed.prompt_block || ''}`;
+              return true;
+            }
+          } catch {
+            // ignore route check error and fall back to opening Xưởng Skill
           }
+
+          window.dispatchEvent(
+            new CustomEvent('duck-open-tool-forge', { detail: { requestText: reqText } })
+          );
+          lastToolOutputSummary = `[XUONG SKILL] Da mo Xuong Skill Python va dien san mo ta yeu cau: "${reqText}". Chua tao code tu dong — hay thong bao nguoi dung bam nut "AI Tu De Code + Pytest + Hot-Reload" trong Xuong Skill neu muon tao skill moi.`;
           return true;
         }
         break;

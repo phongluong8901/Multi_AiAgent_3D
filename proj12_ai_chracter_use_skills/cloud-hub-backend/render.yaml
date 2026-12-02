@@ -8,11 +8,10 @@ services:
     runtime: node
     plan: free
     region: singapore
-    branch: p11_advanced_proj
-    rootDir: proj10_ai_charater/cloud-hub-backend
-    # Chi deploy sau khi GitHub Actions CI pass va goi RENDER_DEPLOY_HOOK_URL.
-    # Doi thanh true neu ban muon Render tu deploy moi khi git push khong can GitHub Secrets.
-    autoDeploy: false
+    branch: p12_proj_useSkillGPU
+    rootDir: proj12_ai_chracter_use_skills/cloud-hub-backend
+    # Tu dong deploy moi khi git push len nhanh p12_proj_useSkillGPU
+    autoDeploy: true
     buildCommand: npm ci --include=dev && npm run build
     startCommand: npm start
     healthCheckPath: /api/health

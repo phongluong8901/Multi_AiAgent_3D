@@ -51,7 +51,7 @@ test('buildSkillFilter builds MongoDB filter for language and search query', () 
   const filtered = buildSkillFilter({ query: 'port.3000', language: 'python' });
   assert.equal(filtered.language, 'python');
   assert.equal(Array.isArray(filtered.$or), true);
-  assert.equal((filtered.$or as unknown[]).length, 5);
+  assert.equal((filtered.$or as unknown[]).length, 7);
 });
 
 test('isSkillOwner and validateChatPayload enforce ownership and chat format', () => {

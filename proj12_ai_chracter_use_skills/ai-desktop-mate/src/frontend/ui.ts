@@ -224,10 +224,8 @@ import {
 import { mountUi } from './components/mountUi';
 import { renderQrCodeSvg } from './components/qrCodeSvg';
 import { DialogInteractOptions, makeDialogDraggable } from './dialogs/dragHelper';
-import {
-  initProactiveErrorWatcher,
-  initVoicePushToTalk,
-} from './features/voiceAndErrorWatcher';
+import { initProactiveErrorWatcher } from './features/voiceAndErrorWatcher';
+import { initSiriVoiceOverlay, isSiriVoiceOverlayOpen } from './features/siriVoiceUi';
 import {
   initAutomationRulesUi,
   refreshAutomationRulesUi,
@@ -1681,7 +1679,13 @@ export function renderDashboardAiSummary(fileName: string, summaryText: string) 
   }
 }
 
+let fileDragHoverWatchdog: number | null = null;
+
 export function setFileDragHoverMode(active: boolean, fileNameHint = '') {
+  if (fileDragHoverWatchdog !== null) {
+    window.clearTimeout(fileDragHoverWatchdog);
+    fileDragHoverWatchdog = null;
+  }
   appState.isFileDragHovering = active;
   const hud = document.getElementById('file-ingest-mouth-hud') as HTMLDivElement | null;
   const sub = document.getElementById('ingest-portal-sub');
@@ -1692,6 +1696,13 @@ export function setFileDragHoverMode(active: boolean, fileNameHint = '') {
     }
     if (hud) hud.style.display = 'flex';
     void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
+    // Failsafe: auto-release click-through if WebView2 misses dragleave/drop
+    fileDragHoverWatchdog = window.setTimeout(() => {
+      fileDragHoverWatchdog = null;
+      if (appState.isFileDragHovering) {
+        setFileDragHoverMode(false);
+      }
+    }, 1800);
   } else {
     if (hud) hud.style.display = 'none';
     if (!appState.blackHoleWarpMode) {
@@ -4664,6 +4675,12 @@ export function syncHitboxToRust(force = false) {
   if (dwsLightboxEl && isLightboxModalOpen()) {
     pushRect(dwsLightboxEl, true, true);
   }
+  if (isSiriVoiceOverlayOpen()) {
+    const siriCaptionEl = document.getElementById('siri-caption-pill');
+    const siriOrbControlsEl = document.getElementById('siri-orb-controls');
+    if (siriCaptionEl && siriCaptionEl.style.display !== 'none') pushRect(siriCaptionEl, true);
+    if (siriOrbControlsEl) pushRect(siriOrbControlsEl, true);
+  }
   const mapLauncherEl = document.getElementById('map-world-launcher');
   if (mapLauncherEl) {
     pushRect(mapLauncherEl, true);
@@ -4729,6 +4746,7 @@ let uiFollowX = appState.posX;
 let uiFollowY = appState.posY;
 let lastBubbleLayoutW = 0;
 let lastBubbleLayoutH = 0;
+let lastSiriLayoutSig = '';
 
 export function initUi() {
   mountUi();
@@ -4737,6 +4755,20 @@ export function initUi() {
 
   window.addEventListener('duck-close-other-modals', () => {
     closeOtherPopupModals('anim');
+    syncHitboxToRust(true);
+  });
+
+  // Failsafe: if window loses focus mid-drag or mid-file-hover, release click-blocking state immediately
+  window.addEventListener('blur', () => {
+    if (appState.state === 'DRAGGING') {
+      appState.state = 'IDLE';
+    }
+    if (appState.isFileDragHovering) {
+      setFileDragHoverMode(false);
+    }
+    if (!appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
+      void invoke('set_manual_interactive', { interactive: false }).catch(() => { });
+    }
     syncHitboxToRust(true);
   });
 
@@ -5502,16 +5534,16 @@ export function initUi() {
     const expr = heroSig
       ? heroSig.expression
       : clip.id === 'dramatic_flop' ||
-          clip.id === 'shy_sit' ||
-          clip.id === 'sad' ||
-          clip.id === 'facepalm' ||
-          clip.id === 'head_shake'
+        clip.id === 'shy_sit' ||
+        clip.id === 'sad' ||
+        clip.id === 'facepalm' ||
+        clip.id === 'head_shake'
         ? 'sad'
         : clip.id === 'startled_hop' ||
-            clip.id === 'dizzy_spin' ||
-            clip.id === 'surprise' ||
-            clip.id === 'shiver' ||
-            clip.id === 'sneeze'
+          clip.id === 'dizzy_spin' ||
+          clip.id === 'surprise' ||
+          clip.id === 'shiver' ||
+          clip.id === 'sneeze'
           ? 'surprised'
           : 'happy';
     appState.setExpression(expr, clip.defaultDuration + 0.4);
@@ -6040,15 +6072,16 @@ export function initUi() {
       | undefined;
     toggleToolForgeModal(true);
     setToolForgeTab('forge');
-    const reqInp = document.getElementById('tf-request-input') as HTMLTextAreaElement | null;
-    if (detail?.requestText && reqInp) {
-      reqInp.value = detail.requestText;
+    const prefillText = (detail?.requestText || detail?.generatingRequest || '').trim();
+    const seReqInp = document.getElementById('se-request-input') as HTMLTextAreaElement | null;
+    const seCreateBtn = document.getElementById('se-mode-create') as HTMLButtonElement | null;
+    if (prefillText) {
+      if (seCreateBtn) seCreateBtn.click();
+      if (seReqInp) seReqInp.value = prefillText;
     }
-    if (detail?.generatingRequest) {
-      if (reqInp) reqInp.value = detail.generatingRequest;
-      setToolForgePipelineLog(
-        `[1/4] Local LLM không có tool phù hợp & không tự viết code -> Chuyển yêu cầu sang Gemini Architect...\nYêu cầu: "${detail.generatingRequest}"`
-      );
+    const reqInp = document.getElementById('tf-request-input') as HTMLTextAreaElement | null;
+    if (prefillText && reqInp) {
+      reqInp.value = prefillText;
     }
     if (detail?.draft) {
       setLatestToolForgeDraft(detail.draft);
@@ -6506,7 +6539,16 @@ export function initUi() {
     toggleBubbleVisibility,
     showSuggestionButtons,
   };
-  initVoicePushToTalk(voiceAndWatcherCb);
+  initSiriVoiceOverlay({
+    onSendVoiceMessage: (text) => {
+      void chatWithLocalLlm(text);
+    },
+    onSyncHitbox: () => syncHitboxToRust(true),
+    onSyncPosition: () => {
+      updateUiPosition(false);
+      syncHitboxToRust(true);
+    },
+  });
   initProactiveErrorWatcher(voiceAndWatcherCb);
 
   // Web <-> Desktop Chat & Remote Agent/Rule Sync (chỉ chạy khi đã đăng nhập Google)
@@ -8323,6 +8365,12 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
   const curBubbleH = appState.isBubbleVisible && speechBubble ? speechBubble.offsetHeight : 0;
   const bubbleSizeChanged =
     curBubbleW !== lastBubbleLayoutW || curBubbleH !== lastBubbleLayoutH;
+  const siriOverlayEl = document.getElementById('siri-voice-overlay');
+  const siriOpen = Boolean(siriOverlayEl && isSiriVoiceOverlayOpen());
+  const curSiriW = siriOpen && siriOverlayEl ? siriOverlayEl.offsetWidth : 0;
+  const curSiriH = siriOpen && siriOverlayEl ? siriOverlayEl.offsetHeight : 0;
+  const siriLayoutSig = siriOpen ? `1:${curSiriW}x${curSiriH}` : '0';
+  const siriLayoutChanged = siriLayoutSig !== lastSiriLayoutSig;
 
   const needsMove =
     !fromAnimLoop ||
@@ -8330,6 +8378,7 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     Math.abs(appState.posY - uiFollowY) > 0.15 ||
     appState.isFileDragHovering ||
     bubbleSizeChanged ||
+    siriLayoutChanged ||
     isCompanionOrbSettling();
   if (!needsMove) {
     return;
@@ -8407,7 +8456,41 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     lastBubbleLayoutH = 0;
   }
 
-  if (bubbleSizeChanged) {
+  if (siriOpen && siriOverlayEl) {
+    const siriW = curSiriW || 240;
+    const siriH = curSiriH || 156;
+    const sideGap = Math.round(62 * s);
+    // Float opposite the speech bubble if bubble is open, otherwise follow appState.chatDockSide
+    const preferRight = appState.isBubbleVisible
+      ? actualBubbleSide === 'left'
+      : appState.chatDockSide !== 'left';
+    const rightCand = uiFollowX + sideGap;
+    const leftCand = uiFollowX - sideGap - siriW;
+    let siriLeft: number;
+    if (preferRight) {
+      siriLeft =
+        rightCand + siriW <= viewportW - 12
+          ? rightCand
+          : leftCand >= 12
+            ? leftCand
+            : Math.max(12, Math.min(viewportW - siriW - 12, rightCand));
+    } else {
+      siriLeft =
+        leftCand >= 12
+          ? leftCand
+          : rightCand + siriW <= viewportW - 12
+            ? rightCand
+            : Math.max(12, Math.min(viewportW - siriW - 12, leftCand));
+    }
+    const siriDesiredTop = uiFollowY - Math.round(138 * s) - siriH * 0.55;
+    const siriTop = Math.max(12, Math.min(Math.max(12, viewportH - siriH - 54), siriDesiredTop));
+    setPosIfChanged(siriOverlayEl, siriLeft, siriTop);
+    lastSiriLayoutSig = siriLayoutSig;
+  } else {
+    lastSiriLayoutSig = '0';
+  }
+
+  if (bubbleSizeChanged || siriLayoutChanged) {
     syncHitboxToRust(true);
   }
 

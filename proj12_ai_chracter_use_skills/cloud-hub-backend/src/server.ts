@@ -441,16 +441,24 @@ app.get('/api/chat', requireAuth, requireMongo, async (req: AuthedRequest, res: 
   try {
     const userSub = req.googleUser!.sub || req.googleUser!.email;
     const sinceMs = Number(req.query.since_ms || 0) || 0;
-    const items = await chatCollection!
-      .find(
-        sinceMs > 0
-          ? { user_sub: userSub, created_at_ms: { $gt: sinceMs } }
-          : { user_sub: userSub },
-        { projection: { _id: 0, user_sub: 0 } }
-      )
-      .sort({ created_at_ms: 1 })
-      .limit(80)
-      .toArray();
+    let items: Omit<ChatSyncDocument, 'user_sub'>[];
+    if (sinceMs > 0) {
+      items = await chatCollection!
+        .find(
+          { user_sub: userSub, created_at_ms: { $gt: sinceMs } },
+          { projection: { _id: 0, user_sub: 0 } }
+        )
+        .sort({ created_at_ms: 1 })
+        .limit(80)
+        .toArray();
+    } else {
+      const latest = await chatCollection!
+        .find({ user_sub: userSub }, { projection: { _id: 0, user_sub: 0 } })
+        .sort({ created_at_ms: -1 })
+        .limit(80)
+        .toArray();
+      items = latest.reverse();
+    }
     res.json({ ok: true, email: req.googleUser!.email, items });
   } catch (err) {
     res.status(500).json({ ok: false, error: (err as Error).message });
@@ -543,6 +551,7 @@ app.delete('/api/chat', requireAuth, requireMongo, async (req: AuthedRequest, re
   try {
     const userSub = req.googleUser!.sub || req.googleUser!.email;
     await chatCollection!.deleteMany({ user_sub: userSub });
+    broadcastSse(userSub, 'cleared', { ok: true });
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ ok: false, error: (err as Error).message });

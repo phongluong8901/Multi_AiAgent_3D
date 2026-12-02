@@ -78,7 +78,21 @@ fn acquire_audio_meter() -> Option<windows::Win32::Media::Audio::Endpoints::IAud
     }
 }
 
+#[cfg(windows)]
+fn hwnd_has_transparent_clickthrough(window: &WebviewWindow) -> Option<bool> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, GWL_EXSTYLE, WS_EX_TRANSPARENT,
+    };
+
+    let raw_hwnd = window.hwnd().ok()?;
+    let hwnd = HWND(raw_hwnd.0);
+    let ex_style = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) };
+    Some((ex_style & (WS_EX_TRANSPARENT.0 as isize)) != 0)
+}
+
 pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
+    let _ = window.set_ignore_cursor_events(true);
     std::thread::spawn(move || {
         #[cfg(windows)]
         let mut audio_meter = {
@@ -319,6 +333,12 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
             } else if !should_interact && !currently_ignoring {
                 let _ = window.set_ignore_cursor_events(true);
                 currently_ignoring = true;
+            } else if !should_interact && currently_ignoring && tick_count % 20 == 0 {
+                // Self-heal if Windows/WebView2 focus or maximize stripped WS_EX_TRANSPARENT
+                #[cfg(windows)]
+                if hwnd_has_transparent_clickthrough(&window) == Some(false) {
+                    let _ = window.set_ignore_cursor_events(true);
+                }
             }
         }
     });

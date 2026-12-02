@@ -138,7 +138,7 @@ export function buildCustomSkillsPromptBlock(): string {
     lines.push('Cach goi Custom Skill: [TOOL:custom_skill:{"id":"<id>","args":{...}}]');
   }
   lines.push(
-    'Neu nguoi dung yeu cau 1 tool/tinh nang he thong moi ma khong co san (vi du tao tool kiem tra & dong port, tool xu ly file...), Local LLM KHONG tu viet code ma goi ngay: [TOOL:forge_tool:{"request":"<nguyen van yeu cau>"}] de chuyen sang Gemini + Sandbox kiem nghiem.'
+    'QUAN TRONG: TUYET DOI KHONG goi forge_tool khi nguoi dung chi muon thuc thi tac vu (ping, ipconfig, kiem tra mang, firewall, file, registry, wsl...) — hay goi skill co san hoac discover_tools truoc. CHI goi [TOOL:forge_tool:{"request":"<nguyen van yeu cau>"}] khi nguoi dung YEU CAU RO RANG tao/viet mot skill/tool moi ma he thong chua co.'
   );
   return `\n${lines.join('\n')}`;
 }

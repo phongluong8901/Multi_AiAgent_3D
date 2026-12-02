@@ -125,7 +125,7 @@ export const speechBubbleHtml = `
           <line x1="12" y1="3" x2="12" y2="15"></line>
         </svg>
       </button>
-      <button id="btn-voice-ptt" class="bubble-btn-file" type="button" title="Push-to-Talk: Bấm để nói lệnh giọng nói (Ctrl+Space)">
+      <button id="btn-voice-ptt" class="bubble-btn-file" type="button" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp với Vịt AI (Ctrl+Space)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
@@ -244,6 +244,14 @@ export const speechBubbleHtml = `
       <button id="dock-btn-chat" class="dock-btn" type="button" title="Trung Tâm Hội Thoại, Lịch Sử &amp; Xưởng Skill AI">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+      </button>
+      <button id="dock-btn-voice-siri" class="dock-btn dock-btn-siri" type="button" title="Push-to-Talk Giọng Nói Trực Tiếp kiểu Siri (Ctrl+Space)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+          <line x1="12" y1="19" x2="12" y2="23"></line>
+          <line x1="8" y1="23" x2="16" y2="23"></line>
         </svg>
       </button>
       <span class="dock-sep" aria-hidden="true"></span>

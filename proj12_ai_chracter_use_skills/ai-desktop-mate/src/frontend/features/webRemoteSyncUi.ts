@@ -7,7 +7,7 @@ import {
   syncChatPushToCloud,
   syncChatStreamChunkToCloud,
 } from '../../backend/toolForge';
-import { runDesktopAgentGoal } from '../../backend/assistant';
+import { chatWithLocalLlm, runDesktopAgentGoal } from '../../backend/assistant';
 import {
   AutomationUiDeps,
   refreshAutomationRulesUi,
@@ -156,12 +156,8 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
           const handledCmd = await handleRemoteSlashCommand(m.content);
           if (handledCmd) continue;
 
-          if (!appState.isBubbleVisible) deps.toggleBubbleVisibility(true);
-          const bubbleInput = deps.getBubbleInput();
-          const btnSendMsg = deps.getBtnSendMsg();
-          if (!appState.isChatting && bubbleInput && btnSendMsg) {
-            bubbleInput.value = m.content;
-            btnSendMsg.click();
+          if (!appState.isChatting) {
+            void chatWithLocalLlm(m.content);
           } else {
             deps.appendChatMessage('user', `[WEB] ${m.content}`);
           }

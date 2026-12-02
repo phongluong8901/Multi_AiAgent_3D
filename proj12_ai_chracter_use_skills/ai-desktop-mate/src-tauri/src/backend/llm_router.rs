@@ -3188,6 +3188,288 @@ pub fn vault_delete_web_credential(
     Ok(removed)
 }
 
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity((input.len() * 3) / 4);
+    let mut val: u32 = 0;
+    let mut valb: i32 = -8;
+    for b in input.bytes() {
+        if b.is_ascii_whitespace() {
+            continue;
+        }
+        if b == b'=' {
+            break;
+        }
+        let d = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            _ => return Err("Dữ liệu base64 âm thanh không hợp lệ.".to_string()),
+        };
+        val = (val << 6) | (d as u32);
+        valb += 6;
+        if valb >= 0 {
+            out.push(((val >> valb) & 0xFF) as u8);
+            valb -= 8;
+        }
+    }
+    Ok(out)
+}
+
+fn is_whisper_silence_hallucination(text: &str, audio_len: usize) -> bool {
+    let low = text.trim().to_ascii_lowercase();
+    if low.is_empty() {
+        return true;
+    }
+    if audio_len < 16_000 {
+        let common = [
+            "thank you.",
+            "thank you",
+            "thanks for watching",
+            "thank you for watching",
+            "cảm ơn các bạn đã theo dõi",
+            "cảm ơn các bạn đã xem",
+            "hẹn gặp lại các bạn",
+            "subscribe",
+            "you",
+            ".",
+        ];
+        if common.iter().any(|c| low == *c || low.trim_matches('.').trim() == *c) {
+            return true;
+        }
+    }
+    false
+}
+
+fn transcribe_with_groq_whisper(
+    api_key: &str,
+    audio_bytes: &[u8],
+    mime_type: &str,
+    lang: &str,
+) -> Result<String, String> {
+    let low_mime = mime_type.to_ascii_lowercase();
+    let ext = if low_mime.contains("wav") {
+        "wav"
+    } else if low_mime.contains("ogg") {
+        "ogg"
+    } else if low_mime.contains("mp4") || low_mime.contains("m4a") {
+        "mp4"
+    } else {
+        "webm"
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_path = std::env::temp_dir().join(format!(
+        "duck_stt_{}_{}.{}",
+        std::process::id(),
+        nanos,
+        ext
+    ));
+    std::fs::write(&tmp_path, audio_bytes)
+        .map_err(|e| format!("Không thể ghi file âm thanh tạm: {e}"))?;
+
+    let auth_header = format!("Authorization: Bearer {}", api_key.trim());
+    let file_arg = format!("file=@{}", tmp_path.to_string_lossy());
+    let lang_arg = format!("language={}", if lang.trim().is_empty() { "vi" } else { lang.trim() });
+
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-sS",
+        "-m",
+        "20",
+        "-H",
+        &auth_header,
+        "-F",
+        &file_arg,
+        "-F",
+        "model=whisper-large-v3-turbo",
+        "-F",
+        &lang_arg,
+        "-F",
+        "response_format=json",
+        "-F",
+        "temperature=0",
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+    ]);
+    apply_no_window(&mut cmd);
+
+    let out = cmd.output();
+    let _ = std::fs::remove_file(&tmp_path);
+
+    let output = out.map_err(|e| format!("Không thể gọi Groq Whisper STT: {e}"))?;
+    let stdout_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr_str = String::from_utf8_lossy(&output.stderr).trim().to_string();
+
+    if !output.status.success() && stdout_str.is_empty() {
+        return Err(format!("Groq STT lỗi mạng: {stderr_str}"));
+    }
+
+    let v: serde_json::Value = serde_json::from_str(&stdout_str)
+        .map_err(|_| format!("Phản hồi Groq STT không hợp lệ: {}", &stdout_str[..stdout_str.len().min(160)]))?;
+
+    if let Some(err_msg) = v["error"]["message"].as_str() {
+        return Err(format!("Groq Whisper lỗi: {err_msg}"));
+    }
+    let text = v["text"].as_str().unwrap_or("").trim().to_string();
+    Ok(text)
+}
+
+fn transcribe_with_gemini_audio(
+    api_key: &str,
+    model: &str,
+    audio_base64: &str,
+    mime_type: &str,
+    lang: &str,
+) -> Result<String, String> {
+    let clean_mime = mime_type
+        .split(';')
+        .next()
+        .unwrap_or("audio/webm")
+        .trim();
+    let use_model = if model.trim().is_empty() {
+        "gemini-2.5-flash"
+    } else {
+        model.trim()
+    };
+    let lang_label = if lang.to_ascii_lowercase().starts_with("en") {
+        "English"
+    } else {
+        "Vietnamese (or mixed Vietnamese/English if spoken)"
+    };
+    let prompt = format!(
+        "Transcribe the spoken user audio verbatim into {}. Return ONLY the plain spoken text with punctuation, no explanation, no quotes, no speaker labels. If there is only silence or background noise with no clear speech, return an empty string.",
+        lang_label
+    );
+
+    let payload = serde_json::json!({
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {
+                    "inline_data": {
+                        "mime_type": clean_mime,
+                        "data": audio_base64.trim()
+                    }
+                },
+                { "text": prompt }
+            ]
+        }],
+        "generationConfig": {
+            "temperature": 0.0,
+            "maxOutputTokens": 512
+        }
+    });
+
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
+        use_model,
+        api_key.trim()
+    );
+    let v = post_http_json_with_headers(&url, &[], &payload.to_string(), "20")?;
+    let mut text = parse_gemini_candidate_text(&v)
+        .map(|(ans, _reason)| ans)
+        .unwrap_or_default();
+    if text.is_empty() {
+        if let Some(parts) = v["candidates"][0]["content"]["parts"].as_array() {
+            for p in parts {
+                if !p.get("thought").and_then(|b| b.as_bool()).unwrap_or(false) {
+                    if let Some(t) = p["text"].as_str() {
+                        text.push_str(t);
+                    }
+                }
+            }
+        }
+    }
+    Ok(text.trim().to_string())
+}
+
+#[tauri::command]
+pub async fn transcribe_audio_9router(
+    router: State<'_, RouterState>,
+    audio_base64: String,
+    mime_type: String,
+    lang: Option<String>,
+) -> Result<String, String> {
+    let candidates = router.select_candidates(None, None);
+    if candidates.is_empty() {
+        return Err(
+            "Chưa có API Key trong 9Router (.env / Vault) để nhận diện giọng nói.".to_string(),
+        );
+    }
+
+    let mut groq_keys: Vec<String> = Vec::new();
+    let mut seen_groq: HashSet<String> = HashSet::new();
+    let mut gemini_eps: Vec<(String, String)> = Vec::new();
+    let mut seen_gem: HashSet<String> = HashSet::new();
+
+    for ep in candidates {
+        let p = ep.provider.to_ascii_lowercase();
+        if p == "groq" && !ep.api_key.trim().is_empty() && seen_groq.insert(ep.api_key.clone()) {
+            groq_keys.push(ep.api_key);
+        } else if p == "gemini" && !ep.api_key.trim().is_empty() && seen_gem.insert(ep.api_key.clone()) {
+            gemini_eps.push((ep.api_key, ep.model));
+        }
+    }
+
+    let lang_str = lang.unwrap_or_else(|| "vi".to_string());
+    let b64_clean: String = audio_base64.chars().filter(|c| !c.is_whitespace()).collect();
+    if b64_clean.is_empty() {
+        return Ok(String::new());
+    }
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let audio_bytes = decode_base64_bytes(&b64_clean)?;
+        let audio_len = audio_bytes.len();
+        let mut last_err = String::new();
+
+        for key in &groq_keys {
+            match transcribe_with_groq_whisper(key, &audio_bytes, &mime_type, &lang_str) {
+                Ok(text) => {
+                    if is_whisper_silence_hallucination(&text, audio_len) {
+                        return Ok(String::new());
+                    }
+                    return Ok(text);
+                }
+                Err(e) => {
+                    last_err = e;
+                }
+            }
+        }
+
+        for (key, model) in &gemini_eps {
+            let gem_model = if model.contains("2.5-flash") || model.contains("2.0-flash") {
+                model.as_str()
+            } else {
+                "gemini-2.5-flash"
+            };
+            match transcribe_with_gemini_audio(key, gem_model, &b64_clean, &mime_type, &lang_str)
+                .or_else(|_| transcribe_with_gemini_audio(key, model, &b64_clean, &mime_type, &lang_str))
+            {
+                Ok(text) => {
+                    if is_whisper_silence_hallucination(&text, audio_len) {
+                        return Ok(String::new());
+                    }
+                    return Ok(text);
+                }
+                Err(e) => {
+                    last_err = e;
+                }
+            }
+        }
+
+        if last_err.is_empty() {
+            Err("Không tìm thấy Groq hoặc Gemini API Key hỗ trợ chuyển giọng nói thành chữ.".to_string())
+        } else {
+            Err(last_err)
+        }
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ nhận diện giọng nói: {e}"))?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

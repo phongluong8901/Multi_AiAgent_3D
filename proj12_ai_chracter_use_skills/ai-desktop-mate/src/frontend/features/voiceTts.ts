@@ -5,6 +5,15 @@ import { getSoundVolume } from '../../core/soundFx';
 let duckVoiceMuted = localStorage.getItem('mate_duck_voice_muted') === 'true';
 let duckVoiceSessionId = 0;
 let activeDuckTtsAudio: HTMLAudioElement | null = null;
+let duckTtsActiveSpeaking = false;
+
+export function isDuckVoiceSpeaking(): boolean {
+  return duckTtsActiveSpeaking;
+}
+
+export function getLiveVoiceAudioLevel(): number {
+  return appState.speechAudioLevel || 0;
+}
 
 let sharedAudioCtx: AudioContext | null = null;
 let sharedAnalyser: AnalyserNode | null = null;
@@ -75,6 +84,8 @@ export function setDuckVoiceMuted(muted: boolean) {
 }
 
 export function stopDuckVoiceTts() {
+  const wasSpeaking = duckTtsActiveSpeaking;
+  duckTtsActiveSpeaking = false;
   duckVoiceSessionId++;
   syntheticSpeechActive = false;
   syntheticBoundaryPulse = 0;
@@ -94,6 +105,9 @@ export function stopDuckVoiceTts() {
   appState.isRealAudioLipSync = false;
   appState.speechAudioLevel = 0;
   appState.speechFormantSharpness = 0;
+  if (wasSpeaking && typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('duck-tts-ended', { detail: { aborted: true } }));
+  }
 }
 
 export function sampleActiveVoiceLipSync(delta: number) {
@@ -295,29 +309,58 @@ function playEncodedAudioChunk(
 }
 
 export async function speakVietnameseTts(rawText: string) {
-  if (duckVoiceMuted) return;
+  if (duckVoiceMuted) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('duck-tts-ended', { detail: { aborted: false, muted: true } })
+      );
+    }
+    return;
+  }
   const chunks = splitVietnameseTtsChunks(rawText);
-  if (chunks.length === 0) return;
+  if (chunks.length === 0) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(
+        new CustomEvent('duck-tts-ended', { detail: { aborted: false, muted: false } })
+      );
+    }
+    return;
+  }
 
   stopDuckVoiceTts();
   const mySession = duckVoiceSessionId;
+  duckTtsActiveSpeaking = true;
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('duck-tts-started', { detail: { lang: 'vi-VN' } }));
+  }
 
-  for (const chunk of chunks) {
-    if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
-    let played = false;
-    try {
-      const dataUri = await invoke<string>('fetch_vietnamese_tts_audio', { text: chunk });
+  try {
+    for (const chunk of chunks) {
       if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
-      appState.speechLipSyncTimer = Math.max(
-        appState.speechLipSyncTimer,
-        Math.min(4.0, chunk.length * 0.075)
-      );
-      played = await playEncodedAudioChunk(dataUri, mySession, 1.0);
-    } catch {
-      played = false;
+      let played = false;
+      try {
+        const dataUri = await invoke<string>('fetch_vietnamese_tts_audio', { text: chunk });
+        if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
+        appState.speechLipSyncTimer = Math.max(
+          appState.speechLipSyncTimer,
+          Math.min(4.0, chunk.length * 0.075)
+        );
+        played = await playEncodedAudioChunk(dataUri, mySession, 1.0);
+      } catch {
+        played = false;
+      }
+      if (!played && !duckVoiceMuted && mySession === duckVoiceSessionId) {
+        await speakBrowserFallback(chunk, 'vi-VN', 1.02, mySession);
+      }
     }
-    if (!played && !duckVoiceMuted && mySession === duckVoiceSessionId) {
-      await speakBrowserFallback(chunk, 'vi-VN', 1.02, mySession);
+  } finally {
+    if (mySession === duckVoiceSessionId) {
+      duckTtsActiveSpeaking = false;
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(
+          new CustomEvent('duck-tts-ended', { detail: { aborted: false } })
+        );
+      }
     }
   }
 }
