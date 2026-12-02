@@ -588,19 +588,13 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("youtube_web_controller", &["youtube", "phu de youtube", "transcript"], 4.5),
         ("xskt_scraper", &["xo so", "xskt", "ket qua xo so"], 5.5),
         ("zingmp3_crawler", &["zingmp3", "zing mp3", "bxh nhac"], 5.5),
-        ("dev_code_search_grep", &["grep", "tim code", "tim ham", "search code", "find symbol"], 4.8),
-        ("dev_code_security_auditor", &["security audit", "bao mat code", "lo hong", "hardcode secret"], 4.8),
-        ("dev_syntax_lint_checker", &["lint", "syntax", "kiem tra cu phap", "ast check"], 4.8),
-        ("dev_test_runner_diag", &["pytest", "unittest", "chay test", "unit test"], 4.8),
-        ("dev_git_version_ops", &["git status", "git diff", "git log", "commit", "branch"], 4.8),
-        ("dev_repo_map_indexer", &["repo map", "cau truc repo", "so do code", "index repo"], 4.6),
-        ("dev_safe_patch_applier", &["patch", "sua code", "diff apply"], 4.6),
-        ("dev_react_vite_scaffolder", &["react", "vite", "tao app react", "scaffold react"], 4.6),
-        ("dev_python_tool_scaffolder", &["tao tool python", "scaffold python", "python cli"], 4.6),
-        ("dev_api_client_generator", &["api client", "json schema", "mock server"], 4.6),
-        ("dev_dashboard_ui_builder", &["dashboard html", "skills explorer", "monitor card"], 4.6),
-        ("dev_sqlite_state_scaffolder", &["sqlite", "schema sql", "migration"], 4.6),
-        ("dev_docker_deploy_scaffolder", &["dockerfile", "docker compose", "deploy"], 4.6),
+        ("code_repo_context", &["repo map", "cau truc repo", "so do code", "outline", "doc file code", "ngu canh code", "tom tat code"], 5.0),
+        ("code_fast_search", &["grep", "tim code", "tim ham", "search code", "find symbol", "tim file code"], 5.0),
+        ("code_patch_editor", &["patch", "sua code", "diff apply", "sua file code", "cap nhat code"], 5.0),
+        ("code_template_library", &["mau code", "template", "boilerplate", "scaffold", "tim mau", "khoi tao du an", "starter", "duckui"], 5.0),
+        ("code_quality_verify", &["lint", "syntax", "kiem tra cu phap", "pytest", "chay test", "unit test", "audit code", "bao mat code"], 5.0),
+        ("code_shell_runner", &["chay lenh", "detect stack", "kiem tra port", "npm run", "build project"], 4.8),
+        ("code_git_ops", &["git status", "git diff", "git log", "commit", "branch"], 4.8),
         ("win_acl_symlink_ops", &["icacls", "acl", "symlink", "mklink", "phan quyen file", "attrib"], 4.8),
         ("win_cmd_batch_orchestrator", &["batch", ".bat", "cmd step", "chay lenh cmd"], 4.6),
         ("win_defender_exclusions", &["defender", "windows defender", "exclusion", "quet virus"], 5.0),
@@ -1527,6 +1521,135 @@ pub fn execute_single_pack_tool_sync(
         created_files,
         error: err_str,
     })
+}
+
+pub fn is_web_bridge_safe_skill(entry: &PackSkillEntry) -> bool {
+    if !entry.risk_level.eq_ignore_ascii_case("safe") {
+        return false;
+    }
+    let mod_low = entry.module_name.to_ascii_lowercase();
+    if entry.pack == "search_skills" || entry.pack == "search_skills_2" {
+        const BLOCKED_MODULES: &[&str] = &[
+            "report_exporter",
+            "local_crawl_cache",
+            "browser_reader",
+            "network_inspector",
+            "stealth_fetcher",
+            "universal_ingestor",
+            "thread_pool",
+        ];
+        return !BLOCKED_MODULES.iter().any(|b| mod_low.contains(b));
+    }
+    matches!(
+        mod_low.as_str(),
+        "skill_calculator"
+            | "skill_datetime_client"
+            | "skill_xskt_scraper"
+            | "skill_zingmp3_crawler"
+            | "skill_system_monitor"
+    )
+}
+
+pub fn list_safe_web_skills(pack_state: &SkillPackState) -> Vec<serde_json::Value> {
+    let Ok(guard) = pack_state.inner.lock() else {
+        return Vec::new();
+    };
+    guard
+        .entries
+        .iter()
+        .filter(|e| is_web_bridge_safe_skill(e))
+        .map(|e| {
+            let params: Vec<serde_json::Value> = e
+                .params
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "name": p.name,
+                        "param_type": p.param_type,
+                        "required": p.required,
+                        "enum_values": p.enum_values,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "tool_name": e.tool_name,
+                "pack": e.pack,
+                "module_name": e.module_name,
+                "description": e.description,
+                "params": params,
+            })
+        })
+        .collect()
+}
+
+pub fn execute_safe_web_skill_sync(
+    pack_state: &SkillPackState,
+    mem_state: Option<&MemoryState>,
+    tool_name: &str,
+    raw_args_json: &str,
+) -> Result<PackExecResult, String> {
+    let entry = {
+        let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+        guard
+            .entries
+            .iter()
+            .find(|e| {
+                e.tool_name.eq_ignore_ascii_case(tool_name)
+                    || e.module_name.eq_ignore_ascii_case(tool_name)
+                    || e.tool_name
+                        .split("__")
+                        .next()
+                        .map(|p| p.eq_ignore_ascii_case(tool_name))
+                        .unwrap_or(false)
+            })
+            .cloned()
+            .ok_or_else(|| format!("Không tìm thấy skill `{tool_name}`."))?
+    };
+
+    if !is_web_bridge_safe_skill(&entry) {
+        return Err(format!(
+            "FORBIDDEN: Skill `{}` không nằm trong danh sách read-only an toàn cho Live Web App.",
+            entry.tool_name
+        ));
+    }
+
+    let ttl_opt = cache_ttl_for_tool(&entry.tool_name, raw_args_json);
+    let cache_key_opt = ttl_opt.map(|_| {
+        let parsed: serde_json::Value = serde_json::from_str(raw_args_json.trim())
+            .unwrap_or_else(|_| serde_json::json!({}));
+        make_tool_cache_key(&entry.tool_name, &parsed)
+    });
+
+    if let (Some(ms), Some(ck)) = (mem_state, &cache_key_opt) {
+        if let Ok(guard) = ms.inner.lock() {
+            if let Some(db) = guard.as_ref() {
+                if let Some(cached_json) = tool_cache_get_db(db, ck) {
+                    if let Ok(mut cached_res) = serde_json::from_str::<PackExecResult>(&cached_json) {
+                        cached_res.duration_ms = 0;
+                        return Ok(cached_res);
+                    }
+                }
+            }
+        }
+    }
+
+    let res = execute_single_pack_tool_sync(pack_state, &entry.tool_name, raw_args_json, None)?;
+
+    if res.ok && res.created_files.is_empty() {
+        if let (Some(ms), Some(ttl), Some(ck)) = (mem_state, ttl_opt, &cache_key_opt) {
+            if let Ok(serialized) = serde_json::to_string(&res) {
+                if serialized.len() <= 120_000 {
+                    if let Ok(guard) = ms.inner.lock() {
+                        if let Some(db) = guard.as_ref() {
+                            tool_cache_put_db(db, ck, &res.tool_name, &serialized, ttl);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(res)
 }
 
 #[tauri::command]

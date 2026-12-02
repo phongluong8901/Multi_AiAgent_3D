@@ -26,7 +26,21 @@ import {
   previewClip,
   stopAllThinkingClips,
 } from '../core/animationBinder';
-import { syncChatPushToCloud, syncChatStreamChunkToCloud } from './toolForge';
+import { syncChatPushToCloud } from './toolForge';
+import {
+  broadcastMobileFullText,
+  broadcastMobilePhase,
+  broadcastMobileStreamDone,
+} from './mobileStreamBridge';
+import {
+  buildContextualDesktopPrompt,
+  buildNativeToolDecls,
+} from './assistantToolHelpers';
+import {
+  isParallelSafeTool,
+  repairToolArgs,
+  ToolCircuitBreaker,
+} from './reactGuards';
 import {
   buildPinnedFilesPromptContext,
   clearPinnedChatFiles,
@@ -40,9 +54,21 @@ import { speakEnglishTts } from '../frontend/features/voiceTts';
 import { runMultiStepDesktopAgent } from './agentLoop';
 import {
   buildCompactedHistoryWindow,
+  compactOverflowTurnsToSummary,
   extractSuggestedSkillFromTurn,
   verifyActionHonesty,
 } from './contextCompactor';
+import {
+  applySearchReplaceBlocks,
+  injectDuckAppRuntimeShim,
+  LIVE_WEB_ARCHITECT_PROMPT,
+  LIVE_WEB_PATCH_PROMPT,
+  LIVE_WEB_REFINE_PROMPT,
+  parseSearchReplaceBlocks,
+  shouldUsePatchMode,
+  stripDuckRuntimeShim,
+  validateGeneratedWebAppHtml,
+} from './liveWebQualityGate';
 import {
   COMPACT_LOCAL_TOOLSET_PROMPT,
   DESKTOP_TOOLSET_PROMPT,
@@ -142,6 +168,7 @@ import {
   EnglishVocabItem,
   HardwareInfo,
   IngestedFileAnalysis,
+  LiveWebAppRecord,
   LongMemoryEntry,
   MacroEntry,
   MemoryInsights,
@@ -287,7 +314,6 @@ let isBusy = false;
 let activeTurnSeq = 0;
 let activeTurnAbortReject: ((reason?: unknown) => void) | null = null;
 let activeCloudStreamId = 'live';
-let lastCloudPhaseSentAt = 0;
 let webStreamTimerRef: number | null = null;
 let skipNextCloudUserPush = false;
 
@@ -295,12 +321,7 @@ function emitTurnStatus(phase: string, detail: string) {
   window.dispatchEvent(
     new CustomEvent('duck-ws-turn-status', { detail: { phase, detail } })
   );
-  const now = Date.now();
-  if (now - lastCloudPhaseSentAt >= 120) {
-    lastCloudPhaseSentAt = now;
-    const payload = `__PHASE__:${JSON.stringify({ phase, detail })}`;
-    void syncChatStreamChunkToCloud(activeCloudStreamId, payload, false).catch(() => { });
-  }
+  broadcastMobilePhase(activeCloudStreamId, phase, detail);
 }
 
 function raceWithTimeoutAndAbort<T>(
@@ -343,6 +364,7 @@ function raceWithTimeoutAndAbort<T>(
 }
 
 window.addEventListener('duck-ws-abort-turn', () => {
+  void invoke('router_cancel_active_turn').catch(() => {});
   if (!isBusy) return;
   activeTurnSeq += 1;
   const rej = activeTurnAbortReject;
@@ -371,6 +393,7 @@ let lastHwAlertAt = 0;
 let proactiveStep = 0;
 
 const chatHistory: OllamaMessage[] = [];
+let sessionRollingSummary = '';
 
 export function setOllamaModel(model: string) {
   const cleaned = model.trim() || 'qwen2.5:1.5b';
@@ -483,85 +506,6 @@ async function askHybridLlm(
     }
     throw err;
   }
-}
-
-function buildNativeToolDecls(routedSkills: PackRouteResult['routed'] | undefined): RouterToolDecl[] {
-  const decls: RouterToolDecl[] = [];
-  const seen = new Set<string>();
-
-  for (const sk of routedSkills || []) {
-    if (!sk.tool_name || seen.has(sk.tool_name)) continue;
-    seen.add(sk.tool_name);
-    const props: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const p of sk.params || []) {
-      const pType =
-        p.param_type === 'integer' || p.param_type === 'number' || p.param_type === 'boolean' || p.param_type === 'array' || p.param_type === 'object'
-          ? p.param_type
-          : 'string';
-      const propObj: Record<string, unknown> = {
-        type: pType,
-        description: (p.description || p.name).slice(0, 140),
-      };
-      if (p.enum_values && p.enum_values.length > 0) {
-        propObj.enum = p.enum_values.slice(0, 12);
-      }
-      props[p.name] = propObj;
-      if (p.required) required.push(p.name);
-    }
-    decls.push({
-      name: sk.tool_name,
-      description: `[${sk.pack}] ${sk.description || sk.tool_name}${sk.antipattern_hint ? ` | Tránh lỗi: ${sk.antipattern_hint}` : ''}`.slice(0, 260),
-      parameters: {
-        type: 'object',
-        properties: props,
-        ...(required.length > 0 ? { required } : {}),
-      },
-    });
-  }
-
-  decls.push({
-    name: 'discover_tools',
-    description: 'Tìm và mở khóa thêm các skill/tool chuyên biệt trong kho 209+ tools nếu chưa có tool phù hợp trong danh sách hiện tại.',
-    parameters: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Từ khóa mô tả tác vụ cần tìm tool' },
-      },
-      required: ['query'],
-    },
-  });
-
-  decls.push({
-    name: 'pack_pipeline',
-    description: 'Chạy chuỗi nhiều skill liên tiếp và truyền dữ liệu qua biến $mem_1, $mem_2.',
-    parameters: {
-      type: 'object',
-      properties: {
-        steps: {
-          type: 'array',
-          description: 'Danh sách bước: [{tool, args, save_as}]',
-          items: { type: 'object' },
-        },
-      },
-      required: ['steps'],
-    },
-  });
-
-  return decls;
-}
-
-function buildContextualDesktopPrompt(userText: string): string {
-  const needsFullDesktop3d =
-    /cửa sổ|cua so|window|màn hình|man hinh|desktop|3d|vịt|vit|nhảy|nhay|bơi|boi|múa|mua|đấu kiếm|ufo|hulk|radar|phụ kiện|phu kien|mũ|kính|áo|tarot|bói|thời tiết 3d|hiệu ứng|hieu ung|biểu cảm|mini screen|p2p|ghim|clipboard|port|ram|cpu|tắt máy|khóa máy|âm lượng|macro|lịch hẹn|nhắc nhở/i.test(
-      userText
-    );
-  if (needsFullDesktop3d) {
-    return DESKTOP_TOOLSET_PROMPT;
-  }
-  return `[DESKTOP TOOLS RÚT GỌN]
-- Ưu tiên gọi trực tiếp các công cụ Native Function Calling đã cung cấp (kho 209+ skills) hoặc \`discover_tools\` để tìm thêm tool khi cần.
-- Nếu cần thao tác desktop Windows nhanh (mở app/web, chụp ảnh màn hình, kiểm tra CPU/RAM, ghi chú lịch hẹn), có thể dùng thẻ [TOOL:pc_open:{"target":"..."}], [TOOL:screenshot:{}], [TOOL:hardware:{}], [TOOL:schedule_note:{"content":"..."}].`;
 }
 
 async function askHybridAgentLlm(
@@ -1745,6 +1689,7 @@ export async function clearLocalMemory() {
   try {
     await invoke('memory_clear_all');
     chatHistory.length = 0;
+    sessionRollingSummary = '';
     await runMemoryCheck(true);
     speak('[ĐÃ XÓA] Tớ đã làm mới toàn bộ bộ nhớ SQLite cục bộ.');
   } catch (err) {
@@ -1754,8 +1699,10 @@ export async function clearLocalMemory() {
 
 function pushChatHistory(role: 'user' | 'assistant', content: string) {
   chatHistory.push({ role, content });
-  if (chatHistory.length > 8) {
-    chatHistory.splice(0, chatHistory.length - 8);
+  if (chatHistory.length > 30) {
+    const overflowCount = chatHistory.length - 30;
+    const dropped = chatHistory.splice(0, overflowCount);
+    sessionRollingSummary = compactOverflowTurnsToSummary(sessionRollingSummary, dropped);
   }
   appendChatMessage(role, content);
   void invoke('memory_save_chat', { role, content }).catch(() => { });
@@ -1768,7 +1715,7 @@ function pushChatHistory(role: 'user' | 'assistant', content: string) {
       window.clearTimeout(webStreamTimerRef);
       webStreamTimerRef = null;
     }
-    void syncChatStreamChunkToCloud(activeCloudStreamId, '', true).catch(() => { });
+    broadcastMobileStreamDone(activeCloudStreamId);
   }
   const syncMsgId = `desk_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
   void syncChatPushToCloud(syncMsgId, role, content, Date.now()).catch(() => { });
@@ -3478,12 +3425,14 @@ export function setCurrentEnglishVocabItem(item: EnglishVocabItem | null) {
 export async function askEnglishCoachAi(
   scenario: string,
   userText: string,
-  history: Array<{ role: 'user' | 'assistant'; content: string }> = []
+  history: Array<{ role: 'user' | 'assistant'; content: string }> = [],
+  customSystemPrompt?: string
 ): Promise<{ reply: string; engine: string }> {
   const systemPrompt =
+    customSystemPrompt ||
     `You are Duck English Coach tutoring a Vietnamese learner in "${scenario}". ` +
-    `Reply warmly in concise natural English (under 45 words), then optionally add one short Vietnamese tip after "VN_HINT: ". ` +
-    `Gently fix any major grammar mistake if present.`;
+      `Reply warmly in concise natural English (under 45 words), then optionally add one short Vietnamese tip after "VN_HINT: ". ` +
+      `Gently fix any major grammar mistake if present.`;
   const msgs: OllamaMessage[] = [
     ...history.map((h) => ({ role: h.role, content: h.content })),
     { role: 'user', content: userText },
@@ -3810,27 +3759,57 @@ async function generateDailySummary(ins: MemoryInsights): Promise<string> {
 
 let lastToolOutputSummary = '';
 
+interface ToolCallCapture {
+  summary: string;
+  okOverride?: boolean;
+}
+
+/**
+ * Điều phối Tool kèm kết quả & tóm tắt cô lập theo từng lời gọi
+ * (an toàn khi chạy song song Promise.all, không ghi đè summary lẫn nhau).
+ */
+export async function dispatchAiToolCallWithSummary(
+  toolCall: ToolCallItem
+): Promise<{ executed: boolean; ok: boolean; summary: string }> {
+  const toolName = String(toolCall.tool || '').toLowerCase().trim();
+  fireAnimationTrigger('tool', toolName, 'start');
+  activeToolAnimDepth++;
+  const capture: ToolCallCapture = { summary: '' };
+  let executed = false;
+  let ok = false;
+  try {
+    executed = await dispatchAiToolCallInner(toolCall, capture);
+    ok = capture.okOverride !== undefined ? capture.okOverride : executed;
+  } finally {
+    activeToolAnimDepth = Math.max(0, activeToolAnimDepth - 1);
+    fireAnimationTrigger('tool', toolName, ok ? 'success' : 'error');
+  }
+  const summary = capture.summary || lastToolOutputSummary || (ok ? 'Thực thi thành công.' : 'Thực thi thất bại.');
+  return { executed, ok, summary };
+}
+
 /**
  * Bọc lớp điều phối Tool để phát trigger hoạt ảnh (start / success / error)
  * cho Animation Binder mà không chạm vào logic từng tool.
  */
 export async function dispatchAiToolCall(toolCall: ToolCallItem): Promise<boolean> {
-  const toolName = String(toolCall.tool || '').toLowerCase().trim();
-  fireAnimationTrigger('tool', toolName, 'start');
-  activeToolAnimDepth++;
-  let ok = false;
-  try {
-    ok = await dispatchAiToolCallInner(toolCall);
-  } finally {
-    activeToolAnimDepth = Math.max(0, activeToolAnimDepth - 1);
-    fireAnimationTrigger('tool', toolName, ok ? 'success' : 'error');
-  }
-  return ok;
+  const res = await dispatchAiToolCallWithSummary(toolCall);
+  return res.executed;
 }
 
-async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean> {
+async function dispatchAiToolCallInner(
+  toolCall: ToolCallItem,
+  capture?: ToolCallCapture
+): Promise<boolean> {
   const { tool, params } = toolCall;
   const toolName = tool.toLowerCase().trim();
+  const setSummary = (s: string, okOverride?: boolean) => {
+    lastToolOutputSummary = s;
+    if (capture) {
+      capture.summary = s;
+      if (okOverride !== undefined) capture.okOverride = okOverride;
+    }
+  };
 
   try {
     switch (toolName) {
@@ -4023,26 +4002,26 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
           const hw = await runHardwareCheck(false);
           showTelemetrySection('hw');
           pushDashboardAlert(hw);
-          lastToolOutputSummary = hw;
+          setSummary(hw);
         } else if (type === 'network' || type === 'ping' || type === 'wifi') {
           const net = await runNetworkCheck(false);
           showTelemetrySection('net');
           pushDashboardAlert(net);
-          lastToolOutputSummary = net;
+          setSummary(net);
         } else if (type === 'app_metrics' || type === 'metrics' || type === 'app') {
           const am = await runCheckAppMetrics(false);
           showTelemetrySection('app_metrics');
           pushDashboardAlert(am);
-          lastToolOutputSummary = am;
+          setSummary(am);
         } else if (type === 'bitcoin' || type === 'btc' || type === 'coin') {
           const btc = await runBitcoinCheck(false);
           showTelemetrySection('btc');
           pushDashboardAlert(btc);
-          lastToolOutputSummary = btc;
+          setSummary(btc);
         } else if (type === 'weather') {
           const wt = await runWeatherCheck(params.city, false);
           pushDashboardAlert(wt);
-          lastToolOutputSummary = wt;
+          setSummary(wt);
         }
         return true;
       }
@@ -4055,16 +4034,16 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
           ''
         ).toLowerCase().trim();
         if (action === 'clean_ram') {
-          lastToolOutputSummary = await runHardwareAction('clean_ram', false);
+          setSummary(await runHardwareAction('clean_ram', false));
         } else if (action === 'brightness_up') {
-          lastToolOutputSummary = await runHardwareAction('brightness_up', false);
+          setSummary(await runHardwareAction('brightness_up', false));
         } else if (action === 'brightness_down') {
-          lastToolOutputSummary = await runHardwareAction('brightness_down', false);
+          setSummary(await runHardwareAction('brightness_down', false));
         } else if (action === 'taskmgr') {
-          lastToolOutputSummary = await runHardwareAction('taskmgr', false);
+          setSummary(await runHardwareAction('taskmgr', false));
         } else if (action === 'lock_screen' || action === 'lock') {
           await invoke('lock_pc_screen').catch(() => { });
-          lastToolOutputSummary = 'Đã khóa màn hình Windows.';
+          setSummary('Đã khóa màn hình Windows.');
         }
         return true;
       }
@@ -4263,7 +4242,7 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
       case 'git_status':
       case 'git': {
         const dirPath = String(params.path || '').trim();
-        lastToolOutputSummary = await runGitStatusCheck(dirPath, false);
+        setSummary(await runGitStatusCheck(dirPath, false));
         return true;
       }
       case 'clipboard_history': {
@@ -4296,7 +4275,7 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
         const city = params.city ? String(params.city).trim() : undefined;
         const validModes = ['auto', 'clear', 'rain', 'hot', 'cold', 'wind', 'night'];
         const mode = (validModes.includes(rawMode) ? rawMode : 'auto') as WeatherEffectMode | 'auto';
-        lastToolOutputSummary = await syncLiveWeather3D(mode, true, city);
+        setSummary(await syncLiveWeather3D(mode, true, city));
         return true;
       }
       case 'tarot': {
@@ -4312,7 +4291,7 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
       case 'news':
       case 'read_news': {
         const src = String(params.source || params.url || '').trim();
-        lastToolOutputSummary = await loadAndSpeakLiveNews(src || undefined, true);
+        setSummary(await loadAndSpeakLiveNews(src || undefined, true));
         return true;
       }
       case 'english':
@@ -4452,7 +4431,7 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
               createdImagesThisTurn.push(fp);
             }
           }
-          lastToolOutputSummary = res.summary_text;
+          setSummary(res.summary_text, res.ok);
           return true;
         }
         break;
@@ -4511,7 +4490,8 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
               }
             }
           }
-          lastToolOutputSummary = results.map((r) => r.summary_text).join('\n');
+          const allOk = results.length > 0 && results.every((r) => r.ok);
+          setSummary(results.map((r) => r.summary_text).join('\n'), allOk);
           return true;
         }
         break;
@@ -4523,9 +4503,12 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
             query: q,
             topK: Number(params.top_k || 5) || 5,
           });
-          lastToolOutputSummary = `[DISCOVER TOOLS] Đã mở khóa ${routed.routed.length} tools: ${routed.routed
-            .map((t) => `${t.tool_name} (${t.pack})`)
-            .join(', ')}`;
+          setSummary(
+            `[DISCOVER TOOLS] Đã mở khóa ${routed.routed.length} tools: ${routed.routed
+              .map((t) => `${t.tool_name} (${t.pack})`)
+              .join(', ')}`,
+            true
+          );
           return true;
         }
         break;
@@ -4567,6 +4550,45 @@ async function dispatchAiToolCallInner(toolCall: ToolCallItem): Promise<boolean>
           return true;
         }
         break;
+      }
+      case 'create_live_web_app': {
+        const rawHtml = String(
+          params.html || params.html_content || params.code || params.raw || ''
+        ).trim();
+        const title = String(params.title || params.name || 'Duck Live Web App').trim();
+        const summary = String(params.summary || params.description || 'Ứng dụng Web tương tác chạy cục bộ').trim();
+        const accentColor = params.accent_color ? String(params.accent_color).trim() : '#38bdf8';
+        if (!rawHtml) {
+          setSummary('[LIVE WEB ERR] Thiếu mã HTML để khởi chạy Web App.', false);
+          return true;
+        }
+        try {
+          const rec = await invoke<LiveWebAppRecord>('live_app_publish', {
+            title,
+            summary,
+            htmlContent: rawHtml,
+            accentColor,
+          });
+          appState.velY = -7;
+          appState.triggerSquash(0.84, 1.18);
+          appState.setState('JUMPING');
+          appState.setExpression('happy', 3.2);
+          spawnParticles(appState.posX, appState.posY - 45, 16, 0x38bdf8);
+          playSuccessChimeSound();
+          window.dispatchEvent(
+            new CustomEvent('duck-hatch-web-egg', {
+              detail: { app: rec, autoOpen: true },
+            })
+          );
+          setSummary(
+            `[LIVE WEB APP] Đã tạo và chạy thật "${rec.title}" tại ${rec.url} (LAN: ${rec.lan_url}). Vịt đã đẻ quả trứng đi theo sau — bấm vào trứng để mở lại bất cứ lúc nào!`,
+            true
+          );
+          return true;
+        } catch (pubErr) {
+          setSummary(`[LIVE WEB ERR] ${String(pubErr)}`, false);
+          return true;
+        }
       }
     }
   } catch (err) {
@@ -6215,7 +6237,1101 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
   return false;
 }
 
-export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: boolean }) {
+function isLiveWebAppRequest(userText: string): boolean {
+  const t = userText.toLowerCase();
+  const hasCreatePhrase =
+    /(?:tạo|tao|làm|lam|viết|viet|xây|xay|thiết kế|thiet ke|code|build|create|make|generate|thêm|them)\s+(?:cho\s+(?:t|tớ|to|tôi|toi|mình|minh|m)\s+)?(?:thêm\s+)?(?:1|một|mot|cái|cai|trang|app|ứng dụng|ung dung|web|website|landing page|dashboard|bảng điều khiển|mini\s*game|game|máy tính|may tinh|đồng hồ|dong ho|pomodoro|todo|to-do|kanban|flashcard|biểu đồ|bieu do|cv|portfolio)\b/i.test(
+      t
+    );
+  const hasWebKeyword =
+    /(?:web|app|ứng dụng|ung dung|trang|game|dashboard|landing|html|giao diện|giao dien|pomodoro|kanban|todo|to-do|máy tính|may tinh|portfolio)/i.test(
+      t
+    );
+  return hasCreatePhrase && hasWebKeyword;
+}
+
+function extractHtmlBlockFromReply(raw: string): string {
+  const txt = (raw || '').trim();
+  if (!txt) return '';
+  const fenced = txt.match(/```(?:html|htm)?\s*\n([\s\S]*?)```/i);
+  const candidate = (fenced?.[1] || txt).trim();
+  const low = candidate.toLowerCase();
+  if (low.includes('<!doctype') || (low.includes('<html') && low.includes('</html>'))) {
+    return candidate;
+  }
+  if (low.includes('<style') && low.includes('<body') && low.includes('<script')) {
+    return candidate;
+  }
+  return '';
+}
+
+let lastActiveLiveWebApp: LiveWebAppRecord | null = null;
+let pendingLiveWebAppPrompt: string | null = null;
+let pendingLiveWebAppFromWeb = false;
+let pendingLiveWebAppRefine: {
+  app: LiveWebAppRecord;
+  instruction: string;
+  fromWeb: boolean;
+} | null = null;
+let suppressRawHtmlStreamPreview = false;
+let lastWebBuildPhaseChars = 0;
+let activeWebBuildPhaseLabel = 'Đang viết mã nguồn HTML/CSS/JS';
+let activeRefineAppId: string | null = null;
+const liveWebHtmlCache = new Map<string, string>();
+
+window.addEventListener('duck-ws-session-changed', (ev: Event) => {
+  const det = (
+    ev as CustomEvent<{ sessionId?: string; liveWebApp?: LiveWebAppRecord | null }>
+  ).detail;
+  lastActiveLiveWebApp = det?.liveWebApp || null;
+  pendingLiveWebAppPrompt = null;
+  pendingLiveWebAppFromWeb = false;
+  pendingLiveWebAppRefine = null;
+});
+
+window.addEventListener('duck-live-app-active-changed', (ev: Event) => {
+  const det = (
+    ev as CustomEvent<{
+      app?: LiveWebAppRecord | null;
+      source?: 'startup' | 'open' | 'hatch' | 'delete';
+      deletedId?: string;
+    }>
+  ).detail;
+  if (det?.source === 'startup') {
+    return;
+  }
+  if (det?.source === 'delete') {
+    if (det.deletedId && lastActiveLiveWebApp?.id === det.deletedId) {
+      lastActiveLiveWebApp = null;
+    }
+    return;
+  }
+  lastActiveLiveWebApp = det?.app || null;
+});
+
+function isLiveWebAppRefineRequest(userText: string): boolean {
+  if (!lastActiveLiveWebApp) return false;
+  const t = userText.toLowerCase().trim();
+  if (!t) return false;
+
+  // 1. Loại trừ rõ ràng yêu cầu TẠO MỚI một app/web khác ("thêm cho t 1 web app...", "tạo 1 app mới...")
+  if (
+    /(?:tạo|tao|làm|lam|viết|viet|xây|xay|thêm|them|build|create|make|generate)\s+(?:cho\s+(?:t|tớ|to|tôi|toi|mình|minh|m)\s+)?(?:thêm\s+)?(?:1|một|mot|cái|cai)\s+(?:web|app|ứng dụng|ung dung|trang|game|dashboard|bảng|bang)\b/i.test(
+      t
+    ) ||
+    /(?:tạo|tao|làm|lam|build|create)\s+(?:thêm\s+)?(?:web|app|game|ứng dụng|ung dung).*(?:mới|moi|khác|khac)/i.test(
+      t
+    )
+  ) {
+    return false;
+  }
+
+  // 2. Tránh nhận nhầm các tác vụ hệ thống / skill Python / file desktop / chat thường
+  if (
+    /(?:skill\b|python|pytest|file\s+(?:excel|csv|pdf|word)|trên desktop|zalo|gmail|dọn ram|kiểm tra cpu|port\s+\d|git\b)/i.test(
+      t
+    )
+  ) {
+    return false;
+  }
+
+  const hasEditVerb =
+    /(?:sửa|sua|chỉnh|chinh|nâng cấp|nang cap|cải thiện|cai thien|tối ưu|toi uu|làm đẹp|lam dep|đổi|doi|thay đổi|thay doi|bổ sung|bo sung|thêm|them|xóa|xoa|bỏ|bo|fix|refactor|refine|update|cập nhật|cap nhat|tút lại|tut lai|thiết kế lại|thiet ke lai|viết lại|viet lai|làm lại|lam lai|chuyển sang|chuyen sang)/i.test(
+      t
+    );
+  if (!hasEditVerb) return false;
+
+  const activeTitleLow = (lastActiveLiveWebApp.title || '').toLowerCase().trim();
+  const mentionsActiveTitle =
+    activeTitleLow.length >= 4 && t.includes(activeTitleLow);
+
+  const hasSpecificRef =
+    /(?:web\s*(?:này|nay|vừa|vua|đó|do|hiện tại|hien tai)|app\s*(?:này|nay|vừa|vua|đó|do|hiện tại|hien tai)|ứng dụng\s*(?:này|nay|vừa|vua|hiện tại|hien tai)|trang\s*(?:này|nay)|cái\s*(?:này|nay)|trứng\s*(?:này|nay)|code\s*(?:này|nay|cho đẹp|để|de)|giao diện\s*(?:này|nay|đẹp hơn|thoáng hơn)|vừa tạo|vua tao|vừa làm|vua lam|hiện tại|hien tai|sang duckui|vào\s*(?:web|app|ứng dụng|bảng|trang))/i.test(
+      t
+    ) ||
+    /(?:đẹp hơn|dep hon|thoáng hơn|thoang hon|mượt hơn|muot hon|rõ hơn|ro hon|chuyên nghiệp hơn|chuyen nghiep hon|sắc nét hơn|sac net hon|dark\s*mode|light\s*mode)/i.test(
+      t
+    ) ||
+    mentionsActiveTitle;
+
+  return hasSpecificRef;
+}
+
+function parseLiveWebHeaderFields(rawText: string, fallbackPrompt: string): {
+  title: string;
+  summary: string;
+  accentColor: string;
+} {
+  const beforeCode = (rawText || '').split('```')[0] || '';
+  const titleMatch = beforeCode.match(/^TITLE:\s*(.+)$/im);
+  const summaryMatch = beforeCode.match(/^SUMMARY:\s*(.+)$/im);
+  const accentMatch = beforeCode.match(/^ACCENT:\s*(#[0-9a-fA-F]{3,6})\b/im);
+  const cleanTitle = (
+    titleMatch?.[1] ||
+    fallbackPrompt
+      .replace(/^(?:hãy|giúp\s+tớ|tạo|làm|viết|build|create)\s+(?:cho\s+\S+\s+)?(?:1|một|cái)?\s*/i, '')
+      .trim()
+      .slice(0, 48) ||
+    'Duck Live Web App'
+  ).trim();
+  const cleanSummary = (
+    summaryMatch?.[1] || `Ứng dụng Web chạy thật từ yêu cầu: ${fallbackPrompt.slice(0, 120)}`
+  ).trim();
+  const accentColor = (accentMatch?.[1] || '#38bdf8').trim();
+  return { title: cleanTitle, summary: cleanSummary, accentColor };
+}
+
+async function publishOrFallbackLiveApp(
+  cleanHtml: string,
+  metaFields: { title: string; summary: string; accentColor: string },
+  existingApp?: LiveWebAppRecord
+): Promise<LiveWebAppRecord> {
+  const cleanStripped = stripDuckRuntimeShim(cleanHtml);
+  const fallbackId = existingApp?.id || `app_${Date.now()}`;
+  const runnableHtml = injectDuckAppRuntimeShim(
+    cleanStripped,
+    fallbackId,
+    metaFields.accentColor
+  );
+
+  try {
+    const rec = await invoke<LiveWebAppRecord>('live_app_publish', {
+      title: metaFields.title,
+      summary: metaFields.summary,
+      htmlContent: runnableHtml,
+      accentColor: metaFields.accentColor,
+      existingId: existingApp && !existingApp.id.startsWith('blob_') ? existingApp.id : null,
+    });
+    liveWebHtmlCache.set(rec.id, cleanStripped);
+    return rec;
+  } catch {
+    if (existingApp?.url.startsWith('blob:')) {
+      try {
+        URL.revokeObjectURL(existingApp.url);
+      } catch {
+        // ignore revoke error
+      }
+    }
+    const id = existingApp?.id || `blob_${Date.now()}`;
+    const blobUrl = URL.createObjectURL(
+      new Blob([runnableHtml], { type: 'text/html;charset=utf-8' })
+    );
+    liveWebHtmlCache.set(id, cleanStripped);
+    return {
+      id,
+      title: metaFields.title,
+      summary: metaFields.summary,
+      accent_color: metaFields.accentColor,
+      created_at_ms: existingApp?.created_at_ms || Date.now(),
+      url: blobUrl,
+      lan_url: '',
+      file_path: 'memory://blob',
+    };
+  }
+}
+
+const WEB_BRIDGE_BLOCKED_MODULES = [
+  'report_exporter',
+  'local_crawl_cache',
+  'browser_reader',
+  'network_inspector',
+  'stealth_fetcher',
+  'universal_ingestor',
+  'thread_pool',
+];
+
+const WEB_BRIDGE_VETTED_EXTRAS = new Set([
+  'skill_calculator',
+  'skill_datetime_client',
+  'skill_xskt_scraper',
+  'skill_zingmp3_crawler',
+  'skill_system_monitor',
+]);
+
+function isSafeLiveWebBridgeSkill(item: PackRouteResult['routed'][number]): boolean {
+  const risk = (item.risk_level || 'safe').toLowerCase();
+  if (risk !== 'safe') return false;
+  const modLow = (item.module_name || '').toLowerCase();
+  if (item.pack === 'search_skills' || item.pack === 'search_skills_2') {
+    return !WEB_BRIDGE_BLOCKED_MODULES.some((b) => modLow.includes(b));
+  }
+  return WEB_BRIDGE_VETTED_EXTRAS.has(modLow);
+}
+
+async function buildSafeLiveSkillsPromptBlock(
+  query: string
+): Promise<{ block: string; skillNames: string[] }> {
+  const q = query.trim();
+  if (!q) return { block: '', skillNames: [] };
+  const routed = await Promise.race<PackRouteResult | null>([
+    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 6 }).catch(() => null),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+  ]);
+  if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
+    return { block: '', skillNames: [] };
+  }
+  const safeList = routed.routed.filter(isSafeLiveWebBridgeSkill).slice(0, 4);
+  if (safeList.length === 0) {
+    return { block: '', skillNames: [] };
+  }
+  const lines = safeList.map((s) => {
+    const paramSpec = (s.params || [])
+      .slice(0, 6)
+      .map((p) => {
+        const req = p.required ? '*' : '';
+        return p.enum_values && p.enum_values.length > 0
+          ? `${p.name}${req}:[${p.enum_values.slice(0, 6).join('|')}]`
+          : `${p.name}${req}:${p.param_type}`;
+      })
+      .join(', ');
+    return `- "${s.tool_name}": ${s.description} | args: {${paramSpec}}`;
+  });
+  const firstSkill = safeList[0];
+  const sampleArgsObj: Record<string, string> = {};
+  for (const p of (firstSkill.params || []).slice(0, 2)) {
+    if (p.param_type === 'integer' || p.param_type === 'number') {
+      sampleArgsObj[p.name] = p.name.includes('day') ? '7' : '1';
+    } else if (p.name.includes('city')) {
+      sampleArgsObj[p.name] = 'Hanoi';
+    } else {
+      sampleArgsObj[p.name] = '...';
+    }
+  }
+  const block = [
+    '',
+    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào các skill Python thật sau — hãy gọi chúng để lấy dữ liệu thật và dùng DEFAULT_STATE làm fallback khi offline):',
+    ...lines,
+    `Ví dụ gọi trong JS: const res = await window.DuckSkills.run(${JSON.stringify(firstSkill.tool_name)}, ${JSON.stringify(sampleArgsObj)}); if (res && res.ok && res.data && !res.data.error) { /* cập nhật state & render() */ }`,
+  ].join('\n');
+  return { block, skillNames: safeList.map((s) => s.tool_name) };
+}
+
+async function runConfirmedLiveWebAppBuild(
+  reqPrompt: string,
+  opts?: { fromWeb?: boolean }
+) {
+  const cleanReq = reqPrompt.trim();
+  if (!cleanReq) return;
+  if (isBusy) {
+    speak('[CHỜ CHÚT] Duck AI đang xử lý tác vụ trước, vui lòng đợi xong nhé...');
+    return;
+  }
+
+  appState.isChatting = true;
+  isBusy = true;
+  const myTurnId = ++activeTurnSeq;
+  activeTurnAbortReject = null;
+  activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  skipNextCloudUserPush = Boolean(opts?.fromWeb);
+  suppressRawHtmlStreamPreview = true;
+  lastWebBuildPhaseChars = 0;
+  activeWebBuildPhaseLabel = 'Đang viết mã nguồn HTML/CSS/JS';
+  activeRefineAppId = null;
+
+  const turnStartMs = performance.now();
+  const useGemini = shouldRouteToGemini(cleanReq, false);
+  activeStreamEngine = useGemini ? geminiModel : ollamaModel;
+
+  window.dispatchEvent(
+    new CustomEvent('duck-ws-user-message', {
+      detail: { text: `[XÁC NHẬN TẠO WEB] ${cleanReq}` },
+    })
+  );
+
+  let liveSkillsCtx: { block: string; skillNames: string[] } = { block: '', skillNames: [] };
+
+  try {
+    clearSpeechMessage();
+    setBubbleThinkingState(true, '[LIVE WEB 1/4] Đang thiết kế kiến trúc giao diện & state...');
+    emitTurnStatus('WEB_BUILD', 'Bước 1/4: Architect đang thiết kế UI & logic tương tác...');
+    fireAnimationTrigger('event', 'ai_thinking', 'enter');
+
+    liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(cleanReq);
+    const liveSkillAppendix = liveSkillsCtx.block ? `\n${liveSkillsCtx.block}` : '';
+
+    let extractedHtml = '';
+    let lastRawReply = '';
+    let usedEngine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
+    let lastIssues: string[] = [];
+
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      isStreamingActive = true;
+      streamingBuffer = '';
+      streamEmotionApplied = false;
+      lastWebBuildPhaseChars = 0;
+
+      if (attempt === 2) {
+        const reasonText =
+          lastIssues.length > 0
+            ? `AI đang tự sửa ${lastIssues.length} lỗi: ${lastIssues[0].slice(0, 60)}`
+            : 'Yêu cầu xuất đầy đủ khối HTML5 hoàn chỉnh';
+        emitTurnStatus('WEB_VERIFY', `Bước 2/4 (Tự kiểm định): ${reasonText}...`);
+        setBubbleThinkingState(true, `[LIVE WEB 2/4] ${reasonText}...`);
+      }
+
+      const promptMsgs: OllamaMessage[] =
+        attempt === 1
+          ? [
+              {
+                role: 'user',
+                content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh, thẩm mỹ cao và logic đầy đủ cho yêu cầu:\n${cleanReq}${liveSkillAppendix}`,
+              },
+            ]
+          : [
+              {
+                role: 'user',
+                content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh cho yêu cầu:\n${cleanReq}${liveSkillAppendix}`,
+              },
+              {
+                role: 'assistant',
+                content: (extractedHtml || lastRawReply).slice(0, 9500),
+              },
+              {
+                role: 'user',
+                content:
+                  lastIssues.length > 0
+                    ? `Bộ kiểm định code vừa phát hiện các vấn đề sau:\n- ${lastIssues.join('\n- ')}\nHãy sửa TRIỆT ĐỂ mọi lỗi trên và xuất lại TOÀN BỘ khối HTML5 hoàn chỉnh (không cắt bớt, không emoji, dùng window.DuckAppDB).`
+                    : 'Câu trả lời vừa rồi CHƯA có khối ```html <!DOCTYPE html>...</html> ``` đầy đủ. Hãy xuất NGAY khối HTML5 hoàn chỉnh chạy được ngay!',
+              },
+            ];
+
+      const stepRes = await raceWithTimeoutAndAbort(
+        askHybridAgentLlm(
+          LIVE_WEB_ARCHITECT_PROMPT,
+          LIVE_WEB_ARCHITECT_PROMPT,
+          promptMsgs,
+          useGemini,
+          [],
+          [],
+          1024,
+          16384
+        ),
+        95000,
+        `dựng Web App (${attempt}/2)`,
+        myTurnId
+      );
+      isStreamingActive = false;
+      usedEngine = stepRes.engine;
+      lastRawReply = stepRes.reply || '';
+      extractedHtml = extractHtmlBlockFromReply(lastRawReply);
+      if (!extractedHtml) {
+        lastIssues = ['Chưa thấy thẻ <!DOCTYPE html> / <html> hoàn chỉnh.'];
+        continue;
+      }
+
+      const check = validateGeneratedWebAppHtml(extractedHtml);
+      lastIssues = check.issues;
+      if (check.ok) {
+        break;
+      }
+    }
+
+    if (!extractedHtml) {
+      throw new Error(
+        'Model chưa xuất ra được mã HTML5 hợp lệ sau 2 lần kiểm định. Bạn hãy thử mô tả cụ thể hơn hoặc bấm Thử lại nhé!'
+      );
+    }
+
+    emitTurnStatus('WEB_PUBLISH', 'Bước 3/4: Đang nạp DuckAppDB & khởi chạy Web Server...');
+    setBubbleThinkingState(true, '[LIVE WEB 3/4] Đang khởi chạy server & lưu database...');
+
+    const metaFields = parseLiveWebHeaderFields(lastRawReply, cleanReq);
+    const rec = await publishOrFallbackLiveApp(extractedHtml, metaFields);
+    lastActiveLiveWebApp = rec;
+
+    emitTurnStatus('WEB_HATCH', 'Bước 4/4: Vịt đang đẻ quả trứng & mở Web App chạy thật!');
+    appState.velY = -7;
+    appState.triggerSquash(0.84, 1.18);
+    appState.setState('JUMPING');
+    appState.setExpression('happy', 3.4);
+    spawnParticles(appState.posX, appState.posY - 45, 18, 0x38bdf8);
+    playSuccessChimeSound();
+
+    window.dispatchEvent(
+      new CustomEvent('duck-hatch-web-egg', {
+        detail: { app: rec, autoOpen: true },
+      })
+    );
+
+    const checkSummary =
+      lastIssues.length === 0
+        ? 'JS Syntax Check: PASS'
+        : `Cảnh báo kiểm định (${lastIssues.length}): ${lastIssues[0]}`;
+    const urlInfo = rec.url.startsWith('blob:')
+      ? 'Chạy trực tiếp trên RAM (restart tauri dev để lưu đĩa vĩnh viễn + mở qua LAN)'
+      : `URL: ${rec.url}${rec.lan_url ? ` | LAN: ${rec.lan_url}` : ''}`;
+    const finalMsg = `[LIVE WEB APP] Đã dựng & chạy thật "${rec.title}" (${urlInfo} | ${checkSummary}). Bạn có thể sửa tiếp hoặc tải code .html ngay trong cửa sổ Web App.`;
+
+    pushChatHistory('assistant', finalMsg);
+    speak(finalMsg);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: finalMsg,
+          meta: {
+            engine: usedEngine === 'Gemini' ? lastRouterEndpointLabel || geminiModel : usedEngine,
+            elapsed_ms: Math.round(performance.now() - turnStartMs),
+            routed_tools: ['create_live_web_app', ...liveSkillsCtx.skillNames],
+            trace: [
+              {
+                tool: 'create_live_web_app',
+                pack: 'live_web',
+                module_name: 'live_web_apps',
+                args: { title: rec.title, chars: extractedHtml.length, syntax_ok: lastIssues.length === 0 },
+                ok: lastIssues.length === 0,
+                elapsed_ms: Math.round(performance.now() - turnStartMs),
+              },
+            ],
+            image_paths: [],
+            suggested_skill: null,
+            user_prompt: cleanReq,
+            live_web_app: rec,
+          },
+        },
+      })
+    );
+  } catch (err) {
+    const isAbort = err instanceof Error && err.message === 'USER_ABORTED';
+    const errText = isAbort
+      ? '[ĐÃ HỦY] Bạn đã dừng quá trình tạo Web App.'
+      : `[LỖI TẠO WEB APP] ${err instanceof Error ? err.message : String(err)}`;
+    pushChatHistory('assistant', errText);
+    speak(errText);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: errText,
+          meta: {
+            engine: isAbort ? 'Cancelled' : 'Error',
+            elapsed_ms: Math.round(performance.now() - turnStartMs),
+            routed_tools: ['create_live_web_app', ...liveSkillsCtx.skillNames],
+            trace: [],
+            image_paths: [],
+            suggested_skill: null,
+            user_prompt: cleanReq,
+          },
+        },
+      })
+    );
+  } finally {
+    suppressRawHtmlStreamPreview = false;
+    activeTurnAbortReject = null;
+    skipNextCloudUserPush = false;
+    if (webStreamTimerRef !== null) {
+      window.clearTimeout(webStreamTimerRef);
+      webStreamTimerRef = null;
+    }
+    broadcastMobileStreamDone(activeCloudStreamId);
+    stopAllThinkingClips();
+    setBubbleThinkingState(false);
+    isStreamingActive = false;
+    isBusy = false;
+    appState.isChatting = false;
+  }
+}
+
+async function runLiveWebAppRefine(
+  appRec: LiveWebAppRecord,
+  instruction: string,
+  runtimeError?: string,
+  opts?: { fromChatSession?: boolean; fromWeb?: boolean }
+) {
+  const cleanInst = instruction.trim();
+  const fromChat = Boolean(opts?.fromChatSession);
+  if (!cleanInst && !runtimeError) return;
+  if (isBusy) {
+    window.dispatchEvent(
+      new CustomEvent('duck-live-app-refine-status', {
+        detail: {
+          appId: appRec.id,
+          busy: false,
+          ok: false,
+          message: '[CHỜ CHÚT] AI đang xử lý tác vụ khác, vui lòng đợi xong rồi bấm lại.',
+        },
+      })
+    );
+    if (fromChat) {
+      speak('[CHỜ CHÚT] Duck AI đang xử lý tác vụ trước, vui lòng đợi xong nhé...');
+    }
+    return;
+  }
+
+  let currentHtml = liveWebHtmlCache.get(appRec.id) || '';
+  if (!currentHtml && !appRec.id.startsWith('blob_')) {
+    currentHtml = await invoke<string>('live_app_get_source', { id: appRec.id }).catch(() => '');
+  }
+  currentHtml = stripDuckRuntimeShim(currentHtml);
+  if (!currentHtml) {
+    const errMsg = `[LỖI] Không đọc được mã nguồn hiện tại của Web App "${appRec.title}".`;
+    window.dispatchEvent(
+      new CustomEvent('duck-live-app-refine-status', {
+        detail: {
+          appId: appRec.id,
+          busy: false,
+          ok: false,
+          message: errMsg,
+        },
+      })
+    );
+    if (fromChat) {
+      pushChatHistory('assistant', errMsg);
+      speak(errMsg);
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: errMsg,
+            meta: {
+              engine: 'Error',
+              elapsed_ms: 0,
+              routed_tools: ['refine_live_web_app'],
+              trace: [],
+              image_paths: [],
+              suggested_skill: null,
+              user_prompt: cleanInst,
+            },
+          },
+        })
+      );
+    }
+    return;
+  }
+
+  appState.isChatting = true;
+  isBusy = true;
+  const myTurnId = ++activeTurnSeq;
+  activeTurnAbortReject = null;
+  const turnStartMs = performance.now();
+  if (fromChat) {
+    activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    skipNextCloudUserPush = Boolean(opts?.fromWeb);
+  }
+  suppressRawHtmlStreamPreview = true;
+  lastWebBuildPhaseChars = 0;
+  activeRefineAppId = appRec.id;
+  activeWebBuildPhaseLabel = `Đang nâng cấp "${appRec.title}"`;
+
+  const initialStatusText = runtimeError
+    ? 'AI đang phân tích lỗi JS và tự vá trực tiếp...'
+    : `AI đang nâng cấp giao diện & logic cho "${appRec.title}"...`;
+
+  window.dispatchEvent(
+    new CustomEvent('duck-live-app-refine-status', {
+      detail: {
+        appId: appRec.id,
+        busy: true,
+        message: initialStatusText,
+      },
+    })
+  );
+
+  if (fromChat) {
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-user-message', {
+        detail: { text: `[XÁC NHẬN SỬA WEB: ${appRec.title}] ${cleanInst}` },
+      })
+    );
+    clearSpeechMessage();
+    setBubbleThinkingState(true, `[LIVE WEB REFINE] ${initialStatusText}`);
+    emitTurnStatus('WEB_REFINE', `Bước 1/3: ${initialStatusText}`);
+    fireAnimationTrigger('event', 'ai_thinking', 'enter');
+  }
+
+  try {
+    const useGemini = shouldRouteToGemini(cleanInst || runtimeError || '', false);
+    if (fromChat) {
+      activeStreamEngine = useGemini ? geminiModel : ollamaModel;
+    }
+    const liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(`${appRec.title} ${cleanInst}`);
+    const liveSkillAppendix = liveSkillsCtx.block ? `\n${liveSkillsCtx.block}` : '';
+    const errorSection = runtimeError
+      ? `\n\nLỖI RUNTIME CẦN SỬA TRIỆT ĐỂ:\n${runtimeError}`
+      : '';
+    const baseUserMsg = `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
+      0,
+      16000
+    )}\n\`\`\`\n\nYÊU CẦU NÂNG CẤP / SỬA LỖI:${errorSection}\n${
+      cleanInst ||
+      'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
+    }${liveSkillAppendix}`;
+
+    let nextHtml = '';
+    let lastRawReply = '';
+    let usedEngine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
+    let lastIssues: string[] = [];
+    let mode: 'patch' | 'full' = 'full';
+    let patched = false;
+
+    if (shouldUsePatchMode(cleanInst || runtimeError || '', currentHtml)) {
+      activeWebBuildPhaseLabel = `Đang vá nhanh "${appRec.title}" (Patch)`;
+      const patchInitMsg = `Đang vá nhanh "${appRec.title}" (Chế độ Patch tiết kiệm token)...`;
+      window.dispatchEvent(
+        new CustomEvent('duck-live-app-refine-status', {
+          detail: {
+            appId: appRec.id,
+            busy: true,
+            message: patchInitMsg,
+          },
+        })
+      );
+      if (fromChat) {
+        emitTurnStatus('WEB_PATCH', `Bước 1/3: ${patchInitMsg}`);
+        setBubbleThinkingState(true, `[LIVE WEB PATCH] ${patchInitMsg}`);
+      }
+      try {
+        isStreamingActive = true;
+        streamingBuffer = '';
+        streamEmotionApplied = false;
+        lastWebBuildPhaseChars = 0;
+
+        const patchUserMsg = `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
+          0,
+          24000
+        )}\n\`\`\`\n\nYÊU CẦU:${errorSection}\n${
+          cleanInst ||
+          'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
+        }${liveSkillAppendix}`;
+
+        const patchRes = await raceWithTimeoutAndAbort(
+          askHybridAgentLlm(
+            LIVE_WEB_PATCH_PROMPT,
+            LIVE_WEB_PATCH_PROMPT,
+            [{ role: 'user', content: patchUserMsg }],
+            useGemini,
+            [],
+            [],
+            512,
+            6144
+          ),
+          60000,
+          `vá Web App "${appRec.title}"`,
+          myTurnId
+        );
+        isStreamingActive = false;
+        const patchReply = patchRes.reply || '';
+        const blocks = parseSearchReplaceBlocks(patchReply);
+
+        if (blocks.length > 0) {
+          const r = applySearchReplaceBlocks(currentHtml, blocks);
+          if (r.ok && validateGeneratedWebAppHtml(r.html).ok) {
+            nextHtml = r.html;
+            lastRawReply = patchReply;
+            usedEngine = patchRes.engine;
+            lastIssues = [];
+            patched = true;
+            mode = 'patch';
+          }
+        } else {
+          const maybeFull = extractHtmlBlockFromReply(patchReply);
+          if (maybeFull && validateGeneratedWebAppHtml(maybeFull).ok) {
+            nextHtml = maybeFull;
+            lastRawReply = patchReply;
+            usedEngine = patchRes.engine;
+            lastIssues = [];
+            patched = true;
+            mode = 'full';
+          }
+        }
+
+        if (!patched) {
+          window.dispatchEvent(
+            new CustomEvent('duck-live-app-refine-status', {
+              detail: {
+                appId: appRec.id,
+                busy: true,
+                message: 'Patch không khớp, chuyển sang viết lại toàn bộ...',
+              },
+            })
+          );
+          if (fromChat) {
+            emitTurnStatus('WEB_REFINE', 'Patch không khớp hoàn toàn, chuyển sang viết lại toàn bộ...');
+          }
+        }
+      } catch (patchErr) {
+        isStreamingActive = false;
+        if (patchErr instanceof Error && patchErr.message === 'USER_ABORTED') {
+          throw patchErr;
+        }
+        window.dispatchEvent(
+          new CustomEvent('duck-live-app-refine-status', {
+            detail: {
+              appId: appRec.id,
+              busy: true,
+              message: 'Patch chưa hoàn tất, chuyển sang viết lại toàn bộ...',
+            },
+          })
+        );
+      }
+    }
+
+    if (!patched) {
+      activeWebBuildPhaseLabel = `Đang nâng cấp "${appRec.title}"`;
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        isStreamingActive = true;
+        streamingBuffer = '';
+        streamEmotionApplied = false;
+        lastWebBuildPhaseChars = 0;
+
+        if (attempt === 2) {
+          const reasonText =
+            lastIssues.length > 0
+              ? `AI đang tự vá ${lastIssues.length} lỗi: ${lastIssues[0].slice(0, 60)}`
+              : 'Yêu cầu xuất đầy đủ khối HTML5 hoàn chỉnh sau khi sửa';
+          window.dispatchEvent(
+            new CustomEvent('duck-live-app-refine-status', {
+              detail: {
+                appId: appRec.id,
+                busy: true,
+                message: `Kiểm định 2/2: ${reasonText}...`,
+              },
+            })
+          );
+          if (fromChat) {
+            emitTurnStatus('WEB_VERIFY', `Bước 2/3 (Tự kiểm định): ${reasonText}...`);
+            setBubbleThinkingState(true, `[LIVE WEB REFINE 2/3] ${reasonText}...`);
+          }
+        }
+
+        const promptMsgs: OllamaMessage[] =
+          attempt === 1
+            ? [{ role: 'user', content: baseUserMsg }]
+            : [
+                { role: 'user', content: baseUserMsg },
+                {
+                  role: 'assistant',
+                  content: (nextHtml || lastRawReply).slice(0, 9500),
+                },
+                {
+                  role: 'user',
+                  content:
+                    lastIssues.length > 0
+                      ? `Bộ kiểm định code vừa phát hiện các vấn đề sau:\n- ${lastIssues.join(
+                          '\n- '
+                        )}\nHãy sửa TRIỆT ĐỂ mọi lỗi trên, giữ nguyên schema window.DuckAppDB và xuất lại TOÀN BỘ khối HTML5 hoàn chỉnh.`
+                      : 'Câu trả lời vừa rồi CHƯA có khối ```html <!DOCTYPE html>...</html> ``` đầy đủ. Hãy xuất NGAY toàn bộ khối HTML5 hoàn chỉnh sau khi nâng cấp!',
+                },
+              ];
+
+        const res = await raceWithTimeoutAndAbort(
+          askHybridAgentLlm(
+            LIVE_WEB_REFINE_PROMPT,
+            LIVE_WEB_REFINE_PROMPT,
+            promptMsgs,
+            useGemini,
+            [],
+            [],
+            1024,
+            16384
+          ),
+          95000,
+          `sửa Web App "${appRec.title}" (${attempt}/2)`,
+          myTurnId
+        );
+        isStreamingActive = false;
+        usedEngine = res.engine;
+        lastRawReply = res.reply || '';
+
+        nextHtml = extractHtmlBlockFromReply(lastRawReply);
+        if (!nextHtml) {
+          lastIssues = ['Chưa thấy thẻ <!DOCTYPE html> / <html> hoàn chỉnh sau khi sửa.'];
+          continue;
+        }
+
+        const check = validateGeneratedWebAppHtml(nextHtml);
+        lastIssues = check.issues;
+        if (check.ok) {
+          break;
+        }
+      }
+    }
+
+    if (!nextHtml) {
+      throw new Error('AI chưa trả về mã HTML5 hoàn chỉnh sau 2 lần kiểm định.');
+    }
+
+    if (fromChat) {
+      emitTurnStatus('WEB_PUBLISH', 'Bước 3/3: Đang nạp lại server & giữ nguyên dữ liệu đã lưu...');
+      setBubbleThinkingState(true, '[LIVE WEB REFINE 3/3] Đang cập nhật & nạp lại ứng dụng...');
+    }
+
+    const parsedMeta = parseLiveWebHeaderFields(lastRawReply, appRec.title);
+    const beforeCode = lastRawReply.split('```')[0] || '';
+    const hasExplicitTitle = /^TITLE:\s*.+$/im.test(beforeCode);
+    const hasExplicitSummary = /^SUMMARY:\s*.+$/im.test(beforeCode);
+    const hasExplicitAccent = /^ACCENT:\s*#[0-9a-fA-F]{3,6}\b/im.test(beforeCode);
+    const metaFields = {
+      title: hasExplicitTitle ? parsedMeta.title : appRec.title,
+      summary: hasExplicitSummary ? parsedMeta.summary : appRec.summary,
+      accentColor: hasExplicitAccent
+        ? parsedMeta.accentColor
+        : appRec.accent_color || '#38bdf8',
+    };
+    const updatedRec = await publishOrFallbackLiveApp(nextHtml, metaFields, appRec);
+    lastActiveLiveWebApp = updatedRec;
+
+    const modeLabel = mode === 'patch' ? 'Patch nhanh' : 'Viết lại toàn bộ';
+    const statusMsg = runtimeError
+      ? `[SELF-HEAL PASS] Đã tự sửa lỗi (${modeLabel}) và nạp lại ứng dụng!`
+      : `[ĐÃ CẬP NHẬT] Đã nâng cấp "${updatedRec.title}" (${modeLabel} | giữ nguyên dữ liệu đã lưu)!`;
+
+    playSuccessChimeSound();
+    spawnParticles(appState.posX, appState.posY - 50, 14, 0x34d399);
+    window.dispatchEvent(
+      new CustomEvent('duck-live-app-updated', {
+        detail: {
+          app: updatedRec,
+          message: statusMsg,
+          autoOpen: fromChat,
+        },
+      })
+    );
+
+    if (fromChat) {
+      const checkSummary =
+        lastIssues.length === 0
+          ? 'JS Syntax Check: PASS'
+          : `Cảnh báo kiểm định (${lastIssues.length}): ${lastIssues[0]}`;
+      const finalMsg = `[LIVE WEB UPDATED] Đã nâng cấp "${updatedRec.title}" (Chế độ: ${modeLabel} | ${checkSummary} | giữ nguyên dữ liệu đã lưu). Cửa sổ Web App và Trứng đã được nạp lại phiên bản mới!`;
+      pushChatHistory('assistant', finalMsg);
+      speak(finalMsg);
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: finalMsg,
+            meta: {
+              engine:
+                usedEngine === 'Gemini'
+                  ? lastRouterEndpointLabel || geminiModel
+                  : usedEngine,
+              elapsed_ms: Math.round(performance.now() - turnStartMs),
+              routed_tools: ['refine_live_web_app'],
+              trace: [
+                {
+                  tool: 'refine_live_web_app',
+                  pack: 'live_web',
+                  module_name: 'live_web_apps',
+                  args: {
+                    title: updatedRec.title,
+                    chars: nextHtml.length,
+                    syntax_ok: lastIssues.length === 0,
+                    mode,
+                  },
+                  ok: lastIssues.length === 0,
+                  elapsed_ms: Math.round(performance.now() - turnStartMs),
+                },
+              ],
+              image_paths: [],
+              suggested_skill: null,
+              user_prompt: cleanInst,
+              live_web_app: updatedRec,
+            },
+          },
+        })
+      );
+    }
+  } catch (err) {
+    const isAbort = err instanceof Error && err.message === 'USER_ABORTED';
+    const errText = isAbort
+      ? '[ĐÃ HỦY] Bạn đã dừng quá trình sửa Web App.'
+      : `[LỖI SỬA WEB APP] ${err instanceof Error ? err.message : String(err)}`;
+    window.dispatchEvent(
+      new CustomEvent('duck-live-app-refine-status', {
+        detail: {
+          appId: appRec.id,
+          busy: false,
+          ok: false,
+          message: errText,
+        },
+      })
+    );
+    if (fromChat) {
+      pushChatHistory('assistant', errText);
+      speak(errText);
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: errText,
+            meta: {
+              engine: isAbort ? 'Cancelled' : 'Error',
+              elapsed_ms: Math.round(performance.now() - turnStartMs),
+              routed_tools: ['refine_live_web_app'],
+              trace: [],
+              image_paths: [],
+              suggested_skill: null,
+              user_prompt: cleanInst,
+            },
+          },
+        })
+      );
+    }
+  } finally {
+    suppressRawHtmlStreamPreview = false;
+    activeRefineAppId = null;
+    activeWebBuildPhaseLabel = 'Đang viết mã nguồn HTML/CSS/JS';
+    activeTurnAbortReject = null;
+    if (fromChat) {
+      skipNextCloudUserPush = false;
+      if (webStreamTimerRef !== null) {
+        window.clearTimeout(webStreamTimerRef);
+        webStreamTimerRef = null;
+      }
+      broadcastMobileStreamDone(activeCloudStreamId);
+    }
+    stopAllThinkingClips();
+    setBubbleThinkingState(false);
+    isStreamingActive = false;
+    isBusy = false;
+    appState.isChatting = false;
+  }
+}
+
+window.addEventListener('duck-refine-live-web-app', (ev: Event) => {
+  const det = (
+    ev as CustomEvent<{
+      app?: LiveWebAppRecord;
+      instruction?: string;
+      runtimeError?: string;
+    }>
+  ).detail;
+  if (det?.app) {
+    void runLiveWebAppRefine(det.app, det.instruction || '', det.runtimeError);
+  }
+});
+
+window.addEventListener('duck-request-live-app-source', (ev: Event) => {
+  const det = (
+    ev as CustomEvent<{
+      appId?: string;
+      onReady?: (html: string) => void;
+    }>
+  ).detail;
+  if (!det?.appId || !det.onReady) return;
+  const cached = liveWebHtmlCache.get(det.appId);
+  if (cached) {
+    det.onReady(cached);
+    return;
+  }
+  if (!det.appId.startsWith('blob_')) {
+    void invoke<string>('live_app_get_source', { id: det.appId })
+      .then((raw) => {
+        const clean = stripDuckRuntimeShim(raw || '');
+        if (clean) liveWebHtmlCache.set(det.appId!, clean);
+        det.onReady?.(clean);
+      })
+      .catch(() => det.onReady?.(''));
+  } else {
+    det.onReady('');
+  }
+});
+
+function approvePendingLiveWebApp(explicitPrompt?: string) {
+  const req = (explicitPrompt || pendingLiveWebAppPrompt || '').trim();
+  const fromWeb = Boolean(
+    pendingLiveWebAppFromWeb || pendingLiveWebAppRefine?.fromWeb
+  );
+  pendingLiveWebAppPrompt = null;
+  pendingLiveWebAppFromWeb = false;
+  pendingLiveWebAppRefine = null;
+  hideSuggestionButtons();
+  if (req) {
+    void runConfirmedLiveWebAppBuild(req, { fromWeb });
+  }
+}
+
+function cancelPendingLiveWebApp() {
+  pendingLiveWebAppPrompt = null;
+  pendingLiveWebAppFromWeb = false;
+  hideSuggestionButtons();
+  const cancelMsg = '[ĐÃ HỦY] Đã hủy yêu cầu tạo Web App.';
+  pushChatHistory('assistant', cancelMsg);
+  speak(cancelMsg);
+  window.dispatchEvent(
+    new CustomEvent('duck-ws-assistant-message', {
+      detail: {
+        content: cancelMsg,
+        meta: {
+          engine: 'Cancelled',
+          elapsed_ms: 0,
+          routed_tools: [],
+          trace: [],
+          image_paths: [],
+          suggested_skill: null,
+          user_prompt: '',
+        },
+      },
+    })
+  );
+}
+
+function approvePendingLiveWebAppRefine(explicitInstruction?: string, targetAppId?: string) {
+  const pending = pendingLiveWebAppRefine;
+  const inst = (explicitInstruction || pending?.instruction || '').trim();
+  const fromWeb = Boolean(pending?.fromWeb);
+  let targetApp: LiveWebAppRecord | null = pending?.app || lastActiveLiveWebApp;
+  if (targetAppId && lastActiveLiveWebApp?.id === targetAppId) {
+    targetApp = lastActiveLiveWebApp;
+  }
+  pendingLiveWebAppRefine = null;
+  hideSuggestionButtons();
+  if (targetApp && inst) {
+    void runLiveWebAppRefine(targetApp, inst, undefined, {
+      fromChatSession: true,
+      fromWeb,
+    });
+  }
+}
+
+function cancelPendingLiveWebAppRefine() {
+  pendingLiveWebAppRefine = null;
+  hideSuggestionButtons();
+  const cancelMsg = '[ĐÃ HỦY] Đã hủy yêu cầu chỉnh sửa Web App.';
+  pushChatHistory('assistant', cancelMsg);
+  speak(cancelMsg);
+  window.dispatchEvent(
+    new CustomEvent('duck-ws-assistant-message', {
+      detail: {
+        content: cancelMsg,
+        meta: {
+          engine: 'Cancelled',
+          elapsed_ms: 0,
+          routed_tools: [],
+          trace: [],
+          image_paths: [],
+          suggested_skill: null,
+          user_prompt: '',
+        },
+      },
+    })
+  );
+}
+
+window.addEventListener('duck-web-app-confirm-decision', (ev: Event) => {
+  const det = (
+    ev as CustomEvent<{
+      approved?: boolean;
+      prompt?: string;
+      mode?: 'create' | 'refine';
+      targetAppId?: string;
+    }>
+  ).detail;
+  if (det?.mode === 'refine') {
+    if (det.approved) {
+      approvePendingLiveWebAppRefine(det.prompt, det.targetAppId);
+    } else {
+      cancelPendingLiveWebAppRefine();
+    }
+    return;
+  }
+  if (det?.approved) {
+    approvePendingLiveWebApp(det.prompt);
+  } else {
+    cancelPendingLiveWebApp();
+  }
+});
+
+export async function chatWithLocalLlm(
+  userText: string,
+  opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean }
+) {
   appState.isChatting = true;
   if (isBusy) {
     speak('[CHỜ CHÚT] Tớ đang suy nghĩ câu trước, đợi xíu nhé...');
@@ -6224,6 +7340,201 @@ export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: bool
   activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   skipNextCloudUserPush = Boolean(opts?.fromWeb);
   hideSuggestionButtons();
+
+  // Xử lý phản hồi xác nhận sửa Web App bằng tin nhắn chữ
+  if (pendingLiveWebAppRefine && !opts?.confirmedLiveWebApp) {
+    const trimmedCmd = userText.trim();
+    if (
+      /^(?:đồng ý|dong y|ok|oke|okela|yes|có|co|sửa đi|sua di|chỉnh đi|chinh di|cập nhật đi|cap nhat di|xác nhận|xac nhan|confirm|triển|trien|làm đi|lam di)[!.\s]*$/i.test(
+        trimmedCmd
+      )
+    ) {
+      const confirmedRefine = pendingLiveWebAppRefine;
+      const useFromWeb = Boolean(opts?.fromWeb || confirmedRefine.fromWeb);
+      pendingLiveWebAppRefine = null;
+      appState.isChatting = false;
+      skipNextCloudUserPush = false;
+      await runLiveWebAppRefine(confirmedRefine.app, confirmedRefine.instruction, undefined, {
+        fromChatSession: true,
+        fromWeb: useFromWeb,
+      });
+      return;
+    }
+    if (
+      /^(?:hủy|huy|không|khong|thôi|thoi|bỏ|bo|cancel|no|để sau|de sau)[!.\s]*$/i.test(
+        trimmedCmd
+      )
+    ) {
+      pendingLiveWebAppRefine = null;
+      pushChatHistory('user', userText);
+      window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text: userText } }));
+      const cancelMsg = '[ĐÃ HỦY] Đã hủy yêu cầu chỉnh sửa Web App.';
+      pushChatHistory('assistant', cancelMsg);
+      speak(cancelMsg);
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: cancelMsg,
+            meta: {
+              engine: 'Cancelled',
+              elapsed_ms: 0,
+              routed_tools: [],
+              trace: [],
+              image_paths: [],
+              suggested_skill: null,
+              user_prompt: userText,
+            },
+          },
+        })
+      );
+      appState.isChatting = false;
+      skipNextCloudUserPush = false;
+      return;
+    }
+    pendingLiveWebAppRefine = null;
+  }
+
+  // Xử lý phản hồi xác nhận bằng tin nhắn chữ (hỗ trợ cả Desktop Bubble & Mobile 4G/LAN)
+  if (pendingLiveWebAppPrompt && !opts?.confirmedLiveWebApp) {
+    const trimmedCmd = userText.trim();
+    if (
+      /^(?:đồng ý|dong y|ok|oke|okela|yes|có|co|chạy đi|chay di|tạo đi|tao di|xác nhận|xac nhan|confirm|triển|trien|làm đi|lam di)[!.\s]*$/i.test(
+        trimmedCmd
+      )
+    ) {
+      const confirmedReq = pendingLiveWebAppPrompt;
+      const useFromWeb = Boolean(opts?.fromWeb || pendingLiveWebAppFromWeb);
+      pendingLiveWebAppPrompt = null;
+      pendingLiveWebAppFromWeb = false;
+      appState.isChatting = false;
+      skipNextCloudUserPush = false;
+      await runConfirmedLiveWebAppBuild(confirmedReq, { fromWeb: useFromWeb });
+      return;
+    }
+    if (
+      /^(?:hủy|huy|không|khong|thôi|thoi|bỏ|bo|cancel|no|để sau|de sau)[!.\s]*$/i.test(
+        trimmedCmd
+      )
+    ) {
+      pendingLiveWebAppPrompt = null;
+      pendingLiveWebAppFromWeb = false;
+      pushChatHistory('user', userText);
+      window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text: userText } }));
+      const cancelMsg = '[ĐÃ HỦY] Đã hủy yêu cầu tạo Web App.';
+      pushChatHistory('assistant', cancelMsg);
+      speak(cancelMsg);
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-assistant-message', {
+          detail: {
+            content: cancelMsg,
+            meta: {
+              engine: 'Cancelled',
+              elapsed_ms: 0,
+              routed_tools: [],
+              trace: [],
+              image_paths: [],
+              suggested_skill: null,
+              user_prompt: userText,
+            },
+          },
+        })
+      );
+      appState.isChatting = false;
+      skipNextCloudUserPush = false;
+      return;
+    }
+    pendingLiveWebAppPrompt = null;
+    pendingLiveWebAppFromWeb = false;
+  }
+
+  // Confirm Gate trước khi sửa / làm đẹp Web App đang có từ trong Session Chat
+  if (!opts?.confirmedLiveWebApp && lastActiveLiveWebApp && isLiveWebAppRefineRequest(userText)) {
+    const targetApp = lastActiveLiveWebApp;
+    const cleanReq = userText.trim();
+    pendingLiveWebAppRefine = {
+      app: targetApp,
+      instruction: cleanReq,
+      fromWeb: Boolean(opts?.fromWeb),
+    };
+    pushChatHistory('user', cleanReq);
+    window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text: cleanReq } }));
+    const confirmMsg = `[XÁC NHẬN SỬA WEB] Bạn có muốn tớ sửa/nâng cấp ứng dụng "${targetApp.title}" (giữ nguyên dữ liệu đã lưu) theo yêu cầu: "${cleanReq}" không? Bấm "Xác Nhận Sửa Web" hoặc nhắn "Đồng ý" để cập nhật ngay.`;
+    pushChatHistory('assistant', confirmMsg);
+    speak(confirmMsg);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: confirmMsg,
+          meta: {
+            engine: 'Confirm',
+            elapsed_ms: 0,
+            routed_tools: ['refine_live_web_app'],
+            trace: [],
+            image_paths: [],
+            suggested_skill: null,
+            user_prompt: cleanReq,
+            web_app_confirm_prompt: cleanReq,
+            web_app_confirm_mode: 'refine',
+            web_app_confirm_target_id: targetApp.id,
+            web_app_confirm_target_title: targetApp.title,
+          },
+        },
+      })
+    );
+    showSuggestionButtons(
+      () => approvePendingLiveWebAppRefine(cleanReq, targetApp.id),
+      () => cancelPendingLiveWebAppRefine(),
+      'Xác Nhận Sửa Web',
+      'Hủy'
+    );
+    appState.isChatting = false;
+    skipNextCloudUserPush = false;
+    return;
+  }
+
+  // Confirm Gate trước khi tạo Web App & đẻ Trứng
+  if (!opts?.confirmedLiveWebApp && isLiveWebAppRequest(userText)) {
+    const cleanReq = userText.trim();
+    pendingLiveWebAppPrompt = cleanReq;
+    pendingLiveWebAppFromWeb = Boolean(opts?.fromWeb);
+    pushChatHistory('user', cleanReq);
+    window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text: cleanReq } }));
+    const confirmMsg = `[XÁC NHẬN TẠO WEB APP] Bạn có muốn tớ dựng và chạy thật Web App cho yêu cầu: "${cleanReq}" (Vịt sẽ đẻ quả trứng bay theo sau) không? Bấm "Xác Nhận Tạo Web" hoặc nhắn "Đồng ý" để bắt đầu, hoặc "Hủy" để bỏ qua.`;
+    pushChatHistory('assistant', confirmMsg);
+    speak(confirmMsg);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-assistant-message', {
+        detail: {
+          content: confirmMsg,
+          meta: {
+            engine: 'Confirm',
+            elapsed_ms: 0,
+            routed_tools: ['create_live_web_app'],
+            trace: [],
+            image_paths: [],
+            suggested_skill: null,
+            user_prompt: cleanReq,
+            web_app_confirm_prompt: cleanReq,
+          },
+        },
+      })
+    );
+    showSuggestionButtons(
+      () => approvePendingLiveWebApp(cleanReq),
+      () => cancelPendingLiveWebApp(),
+      'Xác Nhận Tạo Web',
+      'Hủy'
+    );
+    appState.isChatting = false;
+    skipNextCloudUserPush = false;
+    return;
+  }
+
+  if (opts?.confirmedLiveWebApp) {
+    appState.isChatting = false;
+    await runConfirmedLiveWebAppBuild(userText, { fromWeb: opts.fromWeb });
+    return;
+  }
 
   // Zero-Latency Fast Path: Xử lý tức thì các thao tác máy tính trong 5ms không cần đợi LLM
   const fastHandled = await tryZeroLatencyFastPath(userText);
@@ -6326,8 +7637,10 @@ export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: bool
   const withTimeout = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
     Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
 
+  const wantLiveWebApp = Boolean(opts?.confirmedLiveWebApp);
   const looksLikeToolTask =
     hasPinnedFiles ||
+    wantLiveWebApp ||
     /vẽ|ve |chart|biểu đồ|bieu do|file|tệp|desktop|phân tích|phan tich|doanh thu|tìm|tim |mở|mo |gửi|gui |đọc|doc |tạo|tao |xuất|xuat |zalo|mail|excel|csv|pdf|code|git|ram|cpu|port|xổ số|xo so|nhạc|nhac|thời tiết|thoi tiet|giá|gia |mấy giờ|may gio|hôm nay|hom nay|ngày mấy|ngay may/i.test(
       userText
     );
@@ -6339,7 +7652,7 @@ export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: bool
       userText.trim()
     );
   const routeTopK = isCasualChat ? 0 : looksLikeToolTask || userText.trim().length >= 48 ? 6 : 3;
-  const [insights, longMemoryBlock, schedules, semanticHits, cogContext, packRoute] =
+  const [insights, longMemoryBlock, schedules, ollamaSemHits, hybridHits, cogContext, packRoute] =
     await Promise.all([
       withTimeout(runMemoryCheck(false), 500, null),
       withTimeout(buildLongMemoryPromptBlock(), 500, ''),
@@ -6348,15 +7661,23 @@ export async function chatWithLocalLlm(userText: string, opts?: { fromWeb?: bool
         500,
         [] as ScheduledNoteEntry[]
       ),
-      // Chỉ dùng Ollama embedding khi chạy tuyến Local; tuyến Cloud đã có Hybrid SQLite cog_build_context (<10ms)
+      // Dùng Ollama embedding khi chạy tuyến Local; tuyến Cloud dùng SQLite Hybrid Search 0ms bên cạnh
       !useGemini && isOllamaOnline
         ? withTimeout(searchSemanticMemory(userText), 600, [] as string[])
         : Promise.resolve([] as string[]),
+      withTimeout(
+        invoke<string[]>('memory_search_hybrid', { query: userText, topK: 4 }).catch(
+          () => [] as string[]
+        ),
+        500,
+        [] as string[]
+      ),
       withTimeout(invoke<CognitiveContextBundle>('cog_build_context', { query: userText }), 700, null),
       routeTopK > 0
         ? withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK: routeTopK }), 1000, null)
         : Promise.resolve(null),
     ]);
+  const semanticHits = Array.from(new Set([...hybridHits, ...ollamaSemHits])).slice(0, 5);
 
   const memoryLines: string[] = [];
   if (insights && insights.profile_facts.length > 0) {
@@ -6420,26 +7741,32 @@ YÊU CẦU:
 - CHỈ thực thi ĐÚNG yêu cầu trong tin nhắn MỚI NHẤT của người dùng. TUYỆT ĐỐI KHÔNG tự ý chạy lại tác vụ hoặc gọi thêm công cụ từ các lượt trò chuyện cũ (ví dụ người dùng chỉ yêu cầu "mở app X" thì chỉ mở app X, không tự gọi thêm tool kiểm tra/đếm dữ liệu cũ) trừ khi người dùng yêu cầu rõ ràng.
 - Chủ động tận dụng lịch hẹn, thói quen, quy tắc, CUSTOM SKILLS, FILE ĐANG GHIM và ngữ cảnh Cognitive Memory để hỗ trợ thông minh (${lengthRule}).
 - TUYỆT ĐỐI KHÔNG dùng emoji.
-- Khi cần lấy dữ liệu thật, xử lý file, vẽ biểu đồ, tra cứu web hay thao tác hệ thống: hãy gọi trực tiếp công cụ (Native Function Calling) hoặc gắn thẻ [TOOL:tên_tool:{...}]. Sau khi nhận kết quả tool, hãy phân tích dữ liệu thật đó và trình bày rõ ràng (dùng bảng Markdown khi có nhiều dòng số liệu).
+- Khi cần lấy dữ liệu thật, xử lý file, vẽ biểu đồ, tra cứu web hay thao tác hệ thống: hãy gọi trực tiếp công cụ (Native Function Calling) hoặc gắn thẻ [TOOL:tên_tool:{...}]. Sau khi nhận kết quả tool, hãy phân tích dữ liệu thật đó và trình bày rõ ràng (dùng bảng Markdown khi có nhiều dòng số liệu).${
+      wantLiveWebApp
+        ? '\n- Yêu cầu tạo Web App đã được người dùng XÁC NHẬN: hãy gọi trực tiếp tool `create_live_web_app` với mã HTML5+CSS+JS hoàn chỉnh, tự chạy 100%, giao diện đẹp (KHÔNG dùng emoji, dùng SVG) để hệ thống hiển thị chạy thật ngay và Vịt đẻ quả trứng bay theo sau.'
+        : ''
+    }
 - Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong kho 209+ tools.
 - Nếu kho công cụ thực sự CHƯA CÓ skill chuyên biệt phù hợp, giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
   const messagesToSend = buildCompactedHistoryWindow(
     chatHistory,
     userText,
-    useGemini ? 10 : 4,
-    useGemini ? 4 : 2
+    useGemini ? 14 : 6,
+    useGemini ? 5 : 2,
+    sessionRollingSummary
   );
   try {
     const isComplexPrompt =
       hasPinnedFiles ||
+      wantLiveWebApp ||
       userText.length > 180 ||
       /phân tích sâu|tạo skill|viết code|refactor|kiến trúc|so sánh chi tiết|báo cáo tổng hợp|pipeline/i.test(userText);
 
     const MAX_REACT_STEPS = 5;
     const loopMessages: OllamaMessage[] = [...messagesToSend];
     let activeToolDecls: RouterToolDecl[] =
-      useGemini && !isCasualChat ? buildNativeToolDecls(packRoute?.routed) : [];
+      useGemini && !isCasualChat ? buildNativeToolDecls(packRoute?.routed, wantLiveWebApp) : [];
     const activeToolNames = new Set(activeToolDecls.map((t) => t.name));
     const packToolNameSet = new Set((packRoute?.routed || []).map((r) => r.tool_name));
 
@@ -6451,23 +7778,8 @@ YÊU CẦU:
     let escalatedModelOverride: string | undefined;
     let pendingVisionPaths: string[] = [];
     const seenVisionPaths = new Set<string>();
+    const circuitBreaker = new ToolCircuitBreaker();
     lastToolOutputSummary = '';
-
-    const isParallelSafeTool = (toolName: string): boolean => {
-      const low = toolName.toLowerCase();
-      return (
-        low === 'pack_skill' ||
-        low === 'pack_pipeline' ||
-        low === 'discover_tools' ||
-        low.includes('__') ||
-        low === 'weather' ||
-        low === 'news' ||
-        low === 'bitcoin' ||
-        low === 'hardware' ||
-        low === 'network' ||
-        low === 'git_status'
-      );
-    };
 
     for (let step = 1; step <= MAX_REACT_STEPS; step++) {
       isStreamingActive = true;
@@ -6492,7 +7804,7 @@ YÊU CẦU:
           activeToolDecls,
           pendingVisionPaths,
           isComplexPrompt && step === 1 ? 512 : 0,
-          isComplexPrompt ? 4096 : 2048,
+          wantLiveWebApp ? 8192 : isComplexPrompt ? 4096 : 2048,
           escalatedModelOverride
         ),
         55000,
@@ -6600,12 +7912,40 @@ YÊU CẦU:
           return;
         }
 
-        const traceBefore = richTraceThisTurn.length;
-        const imgsBefore = createdImagesThisTurn.length;
-        const ok = await dispatchAiToolCall(tc);
-        executedTool = ok || executedTool;
+        const targetToolName =
+          tc.tool === 'pack_skill'
+            ? String(tc.params.tool || tc.params.name || tc.params.id || '').trim()
+            : tc.tool;
+        const decl = activeToolDecls.find((d) => d.name === targetToolName);
+        const rawInnerArgs =
+          tc.tool === 'pack_skill'
+            ? ((tc.params.args && typeof tc.params.args === 'object'
+                ? tc.params.args
+                : {}) as Record<string, unknown>)
+            : (tc.params || {});
+        const repairedArgs = repairToolArgs(rawInnerArgs, decl);
+        const repairedTc: ToolCallItem =
+          tc.tool === 'pack_skill'
+            ? { tool: 'pack_skill', params: { ...tc.params, args: repairedArgs } }
+            : { tool: tc.tool, params: repairedArgs };
 
-        const newTraces = richTraceThisTurn.slice(traceBefore);
+        const guardCheck = circuitBreaker.checkBeforeRun(
+          targetToolName || tc.tool,
+          repairedArgs,
+          decl
+        );
+        if (guardCheck.blocked) {
+          stepHadFailure = true;
+          stepObservations.push(
+            `[TOOL_RESULT ${targetToolName || tc.tool} ok=false] ${guardCheck.reason}`
+          );
+          return;
+        }
+
+        const imgsBefore = createdImagesThisTurn.length;
+        const callRes = await dispatchAiToolCallWithSummary(repairedTc);
+        executedTool = callRes.executed || executedTool;
+
         const newImgs = createdImagesThisTurn.slice(imgsBefore);
         for (const imgPath of newImgs) {
           if (!seenVisionPaths.has(imgPath)) {
@@ -6614,25 +7954,16 @@ YÊU CẦU:
           }
         }
 
-        if (newTraces.length > 0) {
-          for (const tr of newTraces) {
-            if (tr.ok) {
-              stepHadSuccess = true;
-            } else {
-              stepHadFailure = true;
-            }
-          }
-        } else if (ok) {
+        if (callRes.ok) {
           stepHadSuccess = true;
         } else {
           stepHadFailure = true;
         }
 
-        const toolLabel =
-          tc.tool === 'pack_skill' ? String(tc.params.tool || 'pack_skill') : tc.tool;
-        const snippet = (lastToolOutputSummary || (ok ? 'Thực thi thành công.' : 'Thực thi thất bại.'))
-          .slice(0, 1800);
-        stepObservations.push(`[TOOL_RESULT ${toolLabel} ok=${ok}] ${snippet}`);
+        const toolLabel = targetToolName || tc.tool;
+        const snippet = callRes.summary.slice(0, 1800);
+        circuitBreaker.recordOutcome(toolLabel, repairedArgs, callRes.ok, snippet);
+        stepObservations.push(`[TOOL_RESULT ${toolLabel} ok=${callRes.ok}] ${snippet}`);
       };
 
       if (parallelBatch.length > 0) {
@@ -6715,6 +8046,30 @@ YÊU CẦU:
     if (!finalCleanText) {
       finalCleanText = lastToolOutputSummary || 'Tớ đã thực hiện yêu cầu của bạn ngay đây!';
       applyAutoEmotionFromText(finalCleanText);
+    }
+
+    // Auto-Detect HTML Fallback: nếu model trả nguyên code HTML thay vì gọi create_live_web_app -> tự publish & đẻ trứng chạy thật
+    if (!executedTool && wantLiveWebApp) {
+      const detectedHtml = extractHtmlBlockFromReply(finalCleanText);
+      if (detectedHtml) {
+        const autoTitle =
+          userText
+            .replace(/^(?:hãy|giúp tớ|tạo|làm|viết|build|create)\s+/i, '')
+            .trim()
+            .slice(0, 46) || 'Duck Live Web App';
+        const autoRes = await dispatchAiToolCallWithSummary({
+          tool: 'create_live_web_app',
+          params: {
+            title: autoTitle,
+            summary: `Tự động dựng chạy từ yêu cầu: ${userText.slice(0, 120)}`,
+            html: detectedHtml,
+          },
+        });
+        if (autoRes.executed && autoRes.ok) {
+          executedTool = true;
+          finalCleanText = autoRes.summary;
+        }
+      }
     }
 
     // Safety fallback: Chỉ kích hoạt nếu không phải câu hỏi/than phiền và có mục đích gửi tin rõ ràng hoặc không ghim file
@@ -6842,7 +8197,7 @@ YÊU CẦU:
       window.clearTimeout(webStreamTimerRef);
       webStreamTimerRef = null;
     }
-    void syncChatStreamChunkToCloud(activeCloudStreamId, '', true).catch(() => { });
+    broadcastMobileStreamDone(activeCloudStreamId);
     stopAllThinkingClips();
     setBubbleThinkingState(false);
     isStreamingActive = false;
@@ -7312,7 +8667,7 @@ export function initAssistant() {
       const cleanFull = sanitizeStreamingText(streamingBuffer);
       if (cleanFull && cleanFull !== lastWebFullSent) {
         lastWebFullSent = cleanFull;
-        void syncChatStreamChunkToCloud(activeCloudStreamId, `__FULL__:${cleanFull}`, false).catch(() => { });
+        broadcastMobileFullText(activeCloudStreamId, cleanFull);
       }
     };
 
@@ -7328,6 +8683,32 @@ export function initAssistant() {
       if (!isStreamingActive) return;
       const token = event.payload;
       streamingBuffer += token;
+      if (suppressRawHtmlStreamPreview) {
+        stopAllThinkingClips();
+        const chars = streamingBuffer.length;
+        const statusMsg = `[LIVE WEB] ${activeWebBuildPhaseLabel}... (${chars} ký tự)`;
+        setBubbleThinkingState(true, statusMsg);
+        setStreamSpeechText(statusMsg);
+        if (chars - lastWebBuildPhaseChars >= 350) {
+          lastWebBuildPhaseChars = chars;
+          emitTurnStatus(
+            activeRefineAppId ? 'WEB_REFINE' : 'WEB_BUILD',
+            `${activeWebBuildPhaseLabel}... (${chars} ký tự)`
+          );
+          if (activeRefineAppId) {
+            window.dispatchEvent(
+              new CustomEvent('duck-live-app-refine-status', {
+                detail: {
+                  appId: activeRefineAppId,
+                  busy: true,
+                  message: `${activeWebBuildPhaseLabel}... (${chars} ký tự)`,
+                },
+              })
+            );
+          }
+        }
+        return;
+      }
       const cleanPartial = sanitizeStreamingText(streamingBuffer);
       if (cleanPartial) {
         stopAllThinkingClips();
@@ -7343,8 +8724,8 @@ export function initAssistant() {
       }
     });
 
-    // Khôi phục lịch sử hội thoại gần nhất từ SQLite (giới hạn 4 tin nhắn để tiết kiệm token)
-    void invoke<ChatEntry[]>('memory_get_recent_chats', { limit: 4 })
+    // Khôi phục lịch sử hội thoại gần nhất từ SQLite (kết hợp Topic-Clustered Compactor giữ ngữ cảnh dài)
+    void invoke<ChatEntry[]>('memory_get_recent_chats', { limit: 16 })
       .then((entries) => {
         for (const e of entries) {
           if (e.role === 'user' || e.role === 'assistant') {

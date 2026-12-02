@@ -1450,6 +1450,21 @@ pub async fn cloud_sync_chat_stream_chunk(
 }
 
 #[tauri::command]
+pub fn cloud_get_chat_sse_url(mem_state: State<'_, MemoryState>) -> Result<String, String> {
+    let sess = ensure_valid_session_for_cloud(&mem_state)?;
+    let cfg = load_effective_cloud_config(&mem_state);
+    let base = cfg.cloud_hub_api_url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err("Chưa cấu hình CLOUD_HUB_API_URL.".to_string());
+    }
+    let tok = session_bearer(&sess);
+    Ok(format!(
+        "{base}/api/chat/stream?token={}",
+        url_encode_component(tok)
+    ))
+}
+
+#[tauri::command]
 pub fn cloud_open_web_companion(mem_state: State<'_, MemoryState>) -> Result<String, String> {
     let cfg = load_effective_cloud_config(&mem_state);
     let base = cfg.cloud_hub_api_url.trim().trim_end_matches('/');

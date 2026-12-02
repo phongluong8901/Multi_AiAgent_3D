@@ -1,8 +1,9 @@
 use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 
@@ -167,9 +168,50 @@ struct P2pInner {
     remote_cursor_y: f64,
 }
 
+#[derive(Serialize, Clone, Debug)]
+struct DeckStreamEvent {
+    seq: u64,
+    stream_id: String,
+    token: String,
+    done: bool,
+}
+
+struct DeckStreamBus {
+    events: Mutex<VecDeque<DeckStreamEvent>>,
+    next_seq: AtomicU64,
+    notify: Condvar,
+}
+
+impl DeckStreamBus {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            events: Mutex::new(VecDeque::with_capacity(80)),
+            next_seq: AtomicU64::new(0),
+            notify: Condvar::new(),
+        })
+    }
+
+    fn push(&self, stream_id: String, token: String, done: bool) {
+        let seq = self.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut guard) = self.events.lock() {
+            if guard.len() >= 80 {
+                guard.pop_front();
+            }
+            guard.push_back(DeckStreamEvent {
+                seq,
+                stream_id,
+                token,
+                done,
+            });
+            self.notify.notify_all();
+        }
+    }
+}
+
 pub struct P2pState {
     inner: Arc<Mutex<P2pInner>>,
     jitter_cancel: Arc<AtomicBool>,
+    deck_bus: Arc<DeckStreamBus>,
 }
 
 fn is_virtual_adapter_name(name: &str) -> bool {
@@ -1097,6 +1139,7 @@ fn handle_http_client(
     peer_addr_str: &str,
     inner_arc: &Arc<Mutex<P2pInner>>,
     jitter_cancel: &Arc<AtomicBool>,
+    deck_bus: &Arc<DeckStreamBus>,
 ) {
     let parts: Vec<&str> = first_line.trim().split_whitespace().collect();
     if parts.len() < 2 {
@@ -1118,7 +1161,7 @@ fn handle_http_client(
                 }
                 if let Some((k, v)) = t.split_once(':') {
                     if k.trim().eq_ignore_ascii_case("Content-Length") {
-                        content_length = v.trim().parse::<usize>().unwrap_or(0).min(131_072);
+                        content_length = v.trim().parse::<usize>().unwrap_or(0).min(524_288);
                     }
                 }
             }
@@ -1340,6 +1383,63 @@ fn handle_http_client(
             return;
         }
 
+        if method == "GET" && path == "/api/deck/stream" {
+            let _ = write_stream.set_write_timeout(Some(Duration::from_secs(5)));
+            let init_payload = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\nevent: ready\ndata: {\"ok\":true}\n\n";
+            if write_stream.write_all(init_payload.as_bytes()).is_err()
+                || write_stream.flush().is_err()
+            {
+                return;
+            }
+            let mut last_seq = deck_bus.next_seq.load(Ordering::Relaxed);
+            loop {
+                let pending: Vec<DeckStreamEvent> = {
+                    let guard = match deck_bus.events.lock() {
+                        Ok(g) => g,
+                        Err(_) => break,
+                    };
+                    let mut batch: Vec<DeckStreamEvent> =
+                        guard.iter().filter(|ev| ev.seq > last_seq).cloned().collect();
+                    if batch.is_empty() {
+                        let (g2, _) = match deck_bus
+                            .notify
+                            .wait_timeout(guard, Duration::from_secs(12))
+                        {
+                            Ok(res) => res,
+                            Err(_) => break,
+                        };
+                        batch = g2.iter().filter(|ev| ev.seq > last_seq).cloned().collect();
+                    }
+                    batch
+                };
+                if pending.is_empty() {
+                    if write_stream.write_all(b": ping\n\n").is_err()
+                        || write_stream.flush().is_err()
+                    {
+                        break;
+                    }
+                    continue;
+                }
+                let mut write_failed = false;
+                for ev in pending {
+                    if ev.seq > last_seq {
+                        last_seq = ev.seq;
+                    }
+                    if let Ok(json_str) = serde_json::to_string(&ev) {
+                        let frame = format!("event: chunk\ndata: {json_str}\n\n");
+                        if write_stream.write_all(frame.as_bytes()).is_err() {
+                            write_failed = true;
+                            break;
+                        }
+                    }
+                }
+                if write_failed || write_stream.flush().is_err() {
+                    break;
+                }
+            }
+            return;
+        }
+
         if method == "GET" && path == "/api/deck/chat" {
             let mem_state = app_handle.state::<crate::backend::memory::MemoryState>();
             let items =
@@ -1406,6 +1506,194 @@ fn handle_http_client(
             );
             return;
         }
+    }
+
+    if method == "GET" && path == "/api/apps/skills" {
+        let app_handle = inner_arc.lock().unwrap().app.clone();
+        let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+        let skills = crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner());
+        let resp = serde_json::json!({ "ok": true, "skills": skills });
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
+        return;
+    }
+
+    if method == "POST" && path == "/api/apps/skill" {
+        if content_length > 65_536 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload vuot gioi han 64KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let tool_name = body_json
+            .get("tool_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .unwrap_or("");
+        if tool_name.is_empty() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Thieu tham so tool_name."}"#,
+            );
+            return;
+        }
+        let args_val = body_json
+            .get("args")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        let args_json = args_val.to_string();
+
+        let app_handle = inner_arc.lock().unwrap().app.clone();
+        let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+        let mem_state = app_handle.state::<crate::backend::memory::MemoryState>();
+        match crate::backend::skill_pack_adapter::execute_safe_web_skill_sync(
+            pack_state.inner(),
+            Some(mem_state.inner()),
+            tool_name,
+            &args_json,
+        ) {
+            Ok(res) => {
+                let parsed_data: serde_json::Value = serde_json::from_str(&res.data_json)
+                    .unwrap_or_else(|_| serde_json::Value::String(res.data_json.clone()));
+                let resp = serde_json::json!({
+                    "ok": res.ok,
+                    "tool_name": res.tool_name,
+                    "pack": res.pack,
+                    "duration_ms": res.duration_ms,
+                    "data": parsed_data,
+                    "error": res.error,
+                });
+                send_http_response(
+                    &mut write_stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &resp.to_string(),
+                );
+            }
+            Err(e) => {
+                let status = if e.starts_with("FORBIDDEN:") {
+                    "403 Forbidden"
+                } else {
+                    "400 Bad Request"
+                };
+                let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    status,
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+            }
+        }
+        return;
+    }
+
+    if path.starts_with("/api/apps/") && path.ends_with("/data") {
+        let app_id = path
+            .trim_start_matches("/api/apps/")
+            .trim_end_matches("/data")
+            .trim_matches('/');
+        let app_handle = inner_arc.lock().unwrap().app.clone();
+        if method == "GET" {
+            let data_json =
+                crate::backend::live_web_apps::read_live_app_data_json(&app_handle, app_id);
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &data_json,
+            );
+            return;
+        }
+        if method == "POST" {
+            let mut body_buf = vec![0u8; content_length];
+            if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Body read error"}"#,
+                );
+                return;
+            }
+            let body_str = String::from_utf8_lossy(&body_buf);
+            match crate::backend::live_web_apps::write_live_app_data_json(
+                &app_handle,
+                app_id,
+                body_str.trim(),
+            ) {
+                Ok(()) => send_http_response(
+                    &mut write_stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":true}"#,
+                ),
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "400 Bad Request",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                }
+            }
+            return;
+        }
+    }
+
+    if method == "GET" && path.starts_with("/apps/") {
+        let app_id = path.trim_start_matches("/apps/").trim_matches('/');
+        let app_handle = inner_arc.lock().unwrap().app.clone();
+        if let Some(html) = crate::backend::live_web_apps::read_live_app_html(&app_handle, app_id) {
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "text/html; charset=utf-8",
+                &html,
+            );
+        } else {
+            send_http_response(
+                &mut write_stream,
+                "404 Not Found",
+                "text/plain; charset=utf-8",
+                "Live App Not Found",
+            );
+        }
+        return;
     }
 
     if method == "GET" && path == "/favicon.ico" {
@@ -1675,6 +1963,7 @@ fn handle_incoming_tcp_connection(
     mut stream: TcpStream,
     inner_arc: Arc<Mutex<P2pInner>>,
     jitter_cancel: Arc<AtomicBool>,
+    deck_bus: Arc<DeckStreamBus>,
 ) {
     let peer_addr_str = stream
         .peer_addr()
@@ -1714,6 +2003,7 @@ fn handle_incoming_tcp_connection(
             &peer_addr_str,
             &inner_arc,
             &jitter_cancel,
+            &deck_bus,
         );
         return;
     }
@@ -1778,7 +2068,11 @@ fn handle_incoming_tcp_connection(
     }
 }
 
-fn spawn_tcp_server(inner_arc: Arc<Mutex<P2pInner>>, jitter_cancel: Arc<AtomicBool>) {
+fn spawn_tcp_server(
+    inner_arc: Arc<Mutex<P2pInner>>,
+    jitter_cancel: Arc<AtomicBool>,
+    deck_bus: Arc<DeckStreamBus>,
+) {
     let mut bound_listener: Option<TcpListener> = None;
     let mut chosen_port: u16 = 39282;
 
@@ -1812,8 +2106,9 @@ fn spawn_tcp_server(inner_arc: Arc<Mutex<P2pInner>>, jitter_cancel: Arc<AtomicBo
             };
             let inner_c = inner_arc.clone();
             let jc_c = jitter_cancel.clone();
+            let bus_c = deck_bus.clone();
             std::thread::spawn(move || {
-                handle_incoming_tcp_connection(stream, inner_c, jc_c);
+                handle_incoming_tcp_connection(stream, inner_c, jc_c, bus_c);
             });
         }
     });
@@ -1882,13 +2177,30 @@ impl P2pState {
         }));
 
         let jitter_cancel = Arc::new(AtomicBool::new(false));
-        spawn_tcp_server(inner.clone(), jitter_cancel.clone());
+        let deck_bus = DeckStreamBus::new();
+        spawn_tcp_server(inner.clone(), jitter_cancel.clone(), deck_bus.clone());
 
         Self {
             inner,
             jitter_cancel,
+            deck_bus,
         }
     }
+
+    pub fn get_local_http_origin(&self) -> (String, u16) {
+        let guard = self.inner.lock().unwrap();
+        (guard.local_ip.clone(), guard.listen_port)
+    }
+}
+
+#[tauri::command]
+pub fn p2p_push_deck_stream_chunk(
+    state: State<'_, P2pState>,
+    stream_id: String,
+    token: String,
+    done: bool,
+) {
+    state.deck_bus.push(stream_id, token, done);
 }
 
 #[tauri::command]

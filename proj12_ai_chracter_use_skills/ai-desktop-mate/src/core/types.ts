@@ -841,6 +841,11 @@ export interface RichTurnMeta {
   image_paths: string[];
   suggested_skill: SuggestedSkillHint | null;
   user_prompt: string;
+  web_app_confirm_prompt?: string | null;
+  web_app_confirm_mode?: 'create' | 'refine' | null;
+  web_app_confirm_target_id?: string | null;
+  web_app_confirm_target_title?: string | null;
+  live_web_app?: LiveWebAppRecord | null;
 }
 
 export interface WsChatSessionSummary {
@@ -1026,6 +1031,17 @@ export interface MiniWebStatus {
   always_on_top: boolean;
   width: number;
   height: number;
+}
+
+export interface LiveWebAppRecord {
+  id: string;
+  title: string;
+  summary: string;
+  accent_color: string;
+  created_at_ms: number;
+  url: string;
+  lan_url: string;
+  file_path: string;
 }
 
 

@@ -939,6 +939,97 @@ pub fn memory_search_similar(
 }
 
 #[tauri::command]
+pub fn memory_search_hybrid(
+    state: tauri::State<'_, MemoryState>,
+    query: String,
+    top_k: i64,
+) -> Result<Vec<String>, String> {
+    let q_trim = query.trim();
+    if q_trim.len() < 3 {
+        return Ok(Vec::new());
+    }
+    let guard = state.inner.lock().map_err(|e| e.to_string())?;
+    let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
+
+    let q_tokens = crate::backend::cognitive_memory::tokenize_vi_set(q_trim);
+    let q_vec = crate::backend::cognitive_memory::embed_text_128(q_trim);
+    let q_norm = q_trim.to_ascii_lowercase();
+    let now = now_unix();
+    let mut candidates: Vec<(String, i64)> = Vec::new();
+
+    if let Ok(stmt) = db.prepare(
+        "SELECT role, content, created_at FROM chat_memory ORDER BY id DESC LIMIT 180",
+    ) {
+        unsafe {
+            while (db.api.step)(stmt) == SQLITE_ROW {
+                let role = db.col_str(stmt, 0);
+                let content = db.col_str(stmt, 1);
+                let ts = (db.api.column_int64)(stmt, 2);
+                let clean = content.trim();
+                if clean.chars().count() >= 14 {
+                    let prefix = if role == "assistant" { "[AI]" } else { "[User]" };
+                    let snippet = format!(
+                        "{prefix} {}",
+                        clean.chars().take(220).collect::<String>()
+                    );
+                    candidates.push((snippet, ts));
+                }
+            }
+            (db.api.finalize)(stmt);
+        }
+    }
+
+    if let Ok(stmt) = db.prepare(
+        "SELECT content, created_at FROM memory_vectors ORDER BY id DESC LIMIT 180",
+    ) {
+        unsafe {
+            while (db.api.step)(stmt) == SQLITE_ROW {
+                let content = db.col_str(stmt, 0);
+                let ts = (db.api.column_int64)(stmt, 1);
+                let clean = content.trim();
+                if clean.chars().count() >= 14 {
+                    candidates.push((clean.chars().take(240).collect::<String>(), ts));
+                }
+            }
+            (db.api.finalize)(stmt);
+        }
+    }
+
+    let mut seen = std::collections::HashSet::new();
+    let mut scored: Vec<(f64, String)> = Vec::new();
+    for (snippet, ts) in candidates {
+        let low = snippet.to_ascii_lowercase();
+        if low == q_norm || !seen.insert(low) {
+            continue;
+        }
+        let s_tokens = crate::backend::cognitive_memory::tokenize_vi_set(&snippet);
+        let lex = if q_tokens.is_empty() || s_tokens.is_empty() {
+            0.0
+        } else {
+            let inter = q_tokens.intersection(&s_tokens).count() as f64;
+            inter / (q_tokens.len().min(6).max(1) as f64)
+        };
+        let sem = crate::backend::cognitive_memory::cosine_sim_128(
+            &q_vec,
+            &crate::backend::cognitive_memory::embed_text_128(&snippet),
+        )
+        .max(0.0) as f64;
+        let age_days = ((now - ts).max(0) as f64) / 86400.0;
+        let recency = (-0.08 * age_days).exp();
+        let score = 0.55 * lex + 0.35 * sem + 0.10 * recency;
+        if lex > 0.0 || sem >= 0.32 {
+            if score >= 0.24 {
+                scored.push((score, snippet));
+            }
+        }
+    }
+
+    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let k = top_k.clamp(1, 8) as usize;
+    Ok(scored.into_iter().take(k).map(|(_, s)| s).collect())
+}
+
+#[tauri::command]
 pub fn memory_save_daily_summary(
     state: tauri::State<'_, MemoryState>,
     summary: String,

@@ -54,6 +54,52 @@ export function sanitizeTurnTextForHistory(text: string): string {
     .trim();
 }
 
+/**
+ * Tier-2 Rolling Summary Compactor (0ms, deterministic extractive compression):
+ * Condenses overflow turns dropped from the active window into concise bullet lines
+ * so long multi-topic sessions preserve key decisions without exceeding token budgets.
+ */
+export function compactOverflowTurnsToSummary(
+  existingSummary: string,
+  droppedMessages: OllamaMessage[],
+  maxSummaryChars = 900
+): string {
+  const existingLines = (existingSummary || '')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const newLines: string[] = [];
+  let idx = 0;
+  while (idx < droppedMessages.length) {
+    const cur = droppedMessages[idx];
+    if (cur.role === 'user') {
+      const uGist = fadeText(cur.content, 95);
+      let aGist = '';
+      if (idx + 1 < droppedMessages.length && droppedMessages[idx + 1].role === 'assistant') {
+        aGist = fadeText(sanitizeTurnTextForHistory(droppedMessages[idx + 1].content), 120);
+        idx += 2;
+      } else {
+        idx += 1;
+      }
+      if (uGist) {
+        newLines.push(aGist ? `- U: ${uGist} -> A: ${aGist}` : `- U: ${uGist}`);
+      }
+    } else {
+      const aGist = fadeText(sanitizeTurnTextForHistory(cur.content), 120);
+      if (aGist) newLines.push(`- A: ${aGist}`);
+      idx += 1;
+    }
+  }
+
+  const combined = [...existingLines, ...newLines];
+  while (combined.length > 1 && combined.join('\n').length > maxSummaryChars) {
+    combined.shift();
+  }
+  const joined = combined.join('\n');
+  return joined.length > maxSummaryChars ? joined.slice(joined.length - maxSummaryChars) : joined;
+}
+
 interface TopicGroup {
   id: number;
   tokens: Set<string>;
@@ -69,18 +115,30 @@ interface TopicGroup {
 export function buildCompactedHistoryWindow(
   history: OllamaMessage[],
   currentQuery: string,
-  maxPairs = 10,
-  sharpTurns = 4
+  maxPairs = 12,
+  sharpTurns = 4,
+  rollingSummary = ''
 ): OllamaMessage[] {
+  const summaryClean = (rollingSummary || '').trim();
+  const summaryPrefix: OllamaMessage[] = summaryClean
+    ? [
+        { role: 'user', content: `[TÓM TẮT NGỮ CẢNH PHIÊN TRƯỚC]\n${summaryClean}` },
+        { role: 'assistant', content: 'Đã ghi nhận ngữ cảnh các lượt trước trong phiên này.' },
+      ]
+    : [];
+
   const cleanMsgs = history
     .filter((m) => m.role === 'user' || m.role === 'assistant')
     .slice(-(maxPairs * 2));
 
   if (cleanMsgs.length <= 4) {
-    return cleanMsgs.map((m) => ({
-      role: m.role,
-      content: m.role === 'assistant' ? sanitizeTurnTextForHistory(m.content) : m.content,
-    }));
+    return [
+      ...summaryPrefix,
+      ...cleanMsgs.map((m) => ({
+        role: m.role,
+        content: m.role === 'assistant' ? sanitizeTurnTextForHistory(m.content) : m.content,
+      })),
+    ];
   }
 
   // Pair up alternating (user, assistant) turns
@@ -113,7 +171,7 @@ export function buildCompactedHistoryWindow(
 
   const completedCount = pairs.filter((p) => p.a !== '').length;
   if (completedCount <= 2) {
-    const flat: OllamaMessage[] = [];
+    const flat: OllamaMessage[] = [...summaryPrefix];
     for (const p of pairs) {
       flat.push({ role: 'user', content: p.u });
       if (p.a) flat.push({ role: 'assistant', content: p.a });
@@ -164,7 +222,7 @@ export function buildCompactedHistoryWindow(
   }
 
   // 3. Render multi-resolution window
-  const out: OllamaMessage[] = [];
+  const out: OllamaMessage[] = [...summaryPrefix];
   pairs.forEach((p, idx) => {
     if (!p.a) {
       out.push({ role: 'user', content: p.u });

@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core';
-import { AutomationRuleRecord } from '../../core/types';
+import { AutomationRuleRecord, SyncedChatMessage } from '../../core/types';
 import { appState } from '../../core/state';
 import {
   getCloudAuthStatus,
+  getCloudChatSseUrl,
   syncChatPullFromCloud,
   syncChatPushToCloud,
   syncChatStreamChunkToCloud,
@@ -163,6 +164,10 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
 
   const pendingWebQueue: string[] = [];
   let drainingWebQueue = false;
+  let sseSource: EventSource | null = null;
+  let sseConnected = false;
+  let sseReconnectTimer: number | null = null;
+  let lastSafetyPollAt = 0;
 
   const drainPendingWebQueue = async () => {
     if (drainingWebQueue) return;
@@ -170,7 +175,7 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
     try {
       while (pendingWebQueue.length > 0) {
         if (appState.isChatting) {
-          await new Promise((r) => window.setTimeout(r, 400));
+          await new Promise((r) => window.setTimeout(r, 250));
           continue;
         }
         const nextMsg = pendingWebQueue.shift();
@@ -182,26 +187,96 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
     }
   };
 
+  const processIncomingWebMessage = async (m: SyncedChatMessage | null | undefined) => {
+    if (!m || !m.msg_id) return;
+    if (typeof m.created_at_ms === 'number' && m.created_at_ms > lastSyncedChatMs) {
+      lastSyncedChatMs = m.created_at_ms;
+    }
+    if (seenSyncedMsgIds.has(m.msg_id)) return;
+    seenSyncedMsgIds.add(m.msg_id);
+    if (seenSyncedMsgIds.size > 400) {
+      const oldest = seenSyncedMsgIds.values().next().value;
+      if (oldest) seenSyncedMsgIds.delete(oldest);
+    }
+    if (m.source === 'web' && m.role === 'user') {
+      const handledCmd = await handleRemoteSlashCommand(m.content);
+      if (handledCmd) return;
+
+      pendingWebQueue.push(m.content);
+      void drainPendingWebQueue();
+    }
+  };
+
   const pullSyncedWebChatMessages = async () => {
     if (!isLoggedIn) return;
+    lastSafetyPollAt = Date.now();
     try {
       const items = await syncChatPullFromCloud(lastSyncedChatMs);
       for (const m of items) {
-        if (m.created_at_ms > lastSyncedChatMs) {
-          lastSyncedChatMs = m.created_at_ms;
-        }
-        if (seenSyncedMsgIds.has(m.msg_id)) continue;
-        seenSyncedMsgIds.add(m.msg_id);
-        if (m.source === 'web' && m.role === 'user') {
-          const handledCmd = await handleRemoteSlashCommand(m.content);
-          if (handledCmd) continue;
-
-          pendingWebQueue.push(m.content);
-          void drainPendingWebQueue();
-        }
+        await processIncomingWebMessage(m);
       }
     } catch {
       // silent when backend online is not running
+    }
+  };
+
+  const closeCloudSse = () => {
+    if (sseReconnectTimer !== null) {
+      window.clearTimeout(sseReconnectTimer);
+      sseReconnectTimer = null;
+    }
+    if (sseSource) {
+      try {
+        sseSource.close();
+      } catch {
+        // ignore close error
+      }
+      sseSource = null;
+    }
+    sseConnected = false;
+  };
+
+  const connectCloudSse = async () => {
+    if (!isLoggedIn) {
+      closeCloudSse();
+      return;
+    }
+    if (sseSource) return;
+    try {
+      const sseUrl = await getCloudChatSseUrl();
+      if (!isLoggedIn || !sseUrl) return;
+      const es = new EventSource(sseUrl);
+      sseSource = es;
+
+      const markOpen = () => {
+        sseConnected = true;
+        void pullSyncedWebChatMessages();
+      };
+      es.onopen = markOpen;
+      es.addEventListener('ready', markOpen);
+
+      es.onmessage = (ev: MessageEvent) => {
+        try {
+          const parsed = JSON.parse(String(ev.data || '{}')) as SyncedChatMessage;
+          void processIncomingWebMessage(parsed);
+        } catch {
+          // ignore malformed SSE packet
+        }
+      };
+
+      es.onerror = () => {
+        if (sseSource === es) {
+          closeCloudSse();
+        }
+        if (isLoggedIn && sseReconnectTimer === null) {
+          sseReconnectTimer = window.setTimeout(() => {
+            sseReconnectTimer = null;
+            void connectCloudSse();
+          }, 4500);
+        }
+      };
+    } catch {
+      sseConnected = false;
     }
   };
 
@@ -211,7 +286,10 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
       isLoggedIn = Boolean(auth.logged_in);
       deps.onAuthRefreshed?.(isLoggedIn, auth.email || '');
       if (isLoggedIn) {
+        void connectCloudSse();
         void pullSyncedWebChatMessages();
+      } else {
+        closeCloudSse();
       }
     } catch {
       // ignore offline
@@ -220,13 +298,23 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
 
   void refreshAuth();
   window.setInterval(() => {
-    void pullSyncedWebChatMessages();
-  }, 4500);
+    if (!isLoggedIn) return;
+    const intervalMs = sseConnected ? 25_000 : 5_000;
+    if (Date.now() - lastSafetyPollAt >= intervalMs) {
+      void pullSyncedWebChatMessages();
+    }
+  }, 5000);
 
   window.addEventListener('duck-cloud-auth-changed', (ev: Event) => {
     const det = (ev as CustomEvent).detail as { logged_in?: boolean } | undefined;
     if (typeof det?.logged_in === 'boolean') {
       isLoggedIn = det.logged_in;
+      if (isLoggedIn) {
+        void connectCloudSse();
+        void pullSyncedWebChatMessages();
+      } else {
+        closeCloudSse();
+      }
     }
   });
 
@@ -235,6 +323,11 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
   return {
     setLoggedIn: (v: boolean) => {
       isLoggedIn = v;
+      if (v) {
+        void connectCloudSse();
+      } else {
+        closeCloudSse();
+      }
     },
     pullNow: pullSyncedWebChatMessages,
   };

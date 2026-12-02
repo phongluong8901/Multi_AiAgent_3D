@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { fireAnimationTrigger } from '../../core/animationBinder';
 import {
   EditableSkillFileInfo,
+  LiveWebAppRecord,
   PackCatalogSummary,
   RichTurnMeta,
   RouterStatusPayload,
@@ -749,6 +750,120 @@ async function appendWorkspaceMessageDom(
     div.appendChild(sugBox);
   }
 
+  // 2b. Live Web App Confirmation Card (rendered inline right inside the assistant message)
+  if (meta?.web_app_confirm_prompt) {
+    const reqPrompt = meta.web_app_confirm_prompt;
+    const isRefine = meta.web_app_confirm_mode === 'refine';
+    const targetTitle = meta.web_app_confirm_target_title || 'Web App hiện tại';
+    const targetAppId = meta.web_app_confirm_target_id || undefined;
+    const card = document.createElement('div');
+    card.className = 'dws-web-confirm-card';
+    card.style.cssText =
+      'margin-top:8px;padding:10px 12px;border-radius:11px;background:rgba(14,165,233,0.14);border:1px solid rgba(56,189,248,0.48);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;';
+
+    const info = document.createElement('span');
+    info.style.cssText = 'font-size:12px;font-weight:600;color:#e0f2fe;';
+    info.textContent = isRefine
+      ? `[XÁC NHẬN SỬA WEB] Cập nhật "${targetTitle}" (giữ nguyên dữ liệu đã lưu)?`
+      : '[XÁC NHẬN] Dựng & chạy thật Web App (Vịt sẽ đẻ quả trứng bay theo sau)?';
+
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:8px;flex-shrink:0;';
+
+    const btnYes = document.createElement('button');
+    btnYes.type = 'button';
+    btnYes.textContent = isRefine ? 'Xác Nhận Sửa Web' : 'Xác Nhận Tạo Web';
+    btnYes.style.cssText =
+      'padding:6px 12px;border-radius:8px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;';
+
+    const btnNo = document.createElement('button');
+    btnNo.type = 'button';
+    btnNo.textContent = 'Hủy';
+    btnNo.style.cssText =
+      'padding:6px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.38);background:rgba(30,41,59,0.85);color:#cbd5e1;font-size:11.5px;font-weight:600;cursor:pointer;';
+
+    const btnCreateNew = isRefine ? document.createElement('button') : null;
+    if (btnCreateNew) {
+      btnCreateNew.type = 'button';
+      btnCreateNew.textContent = 'Tạo Web Mới';
+      btnCreateNew.style.cssText =
+        'padding:6px 11px;border-radius:8px;border:1px solid rgba(52,211,153,0.55);background:rgba(16,185,129,0.18);color:#a7f3d0;font-size:11.5px;font-weight:700;cursor:pointer;';
+    }
+
+    const disableButtons = () => {
+      btnYes.disabled = true;
+      btnNo.disabled = true;
+      btnYes.style.opacity = '0.55';
+      btnNo.style.opacity = '0.55';
+      if (btnCreateNew) {
+        btnCreateNew.disabled = true;
+        btnCreateNew.style.opacity = '0.55';
+      }
+    };
+
+    const finalize = (approved: boolean, overrideMode?: 'create' | 'refine') => {
+      disableButtons();
+      const chosenMode = overrideMode || (isRefine ? 'refine' : 'create');
+      info.textContent = approved
+        ? chosenMode === 'refine'
+          ? `[ĐÃ XÁC NHẬN] Đang nâng cấp "${targetTitle}"...`
+          : overrideMode === 'create'
+            ? '[ĐÃ CHUYỂN TẠO MỚI] Đang dựng Web App mới...'
+            : '[ĐÃ XÁC NHẬN] Đang dựng & chạy thật Web App...'
+        : isRefine
+          ? '[ĐÃ HỦY] Đã bỏ qua sửa Web App.'
+          : '[ĐÃ HỦY] Đã bỏ qua tạo Web App.';
+      window.dispatchEvent(
+        new CustomEvent('duck-web-app-confirm-decision', {
+          detail: {
+            approved,
+            prompt: reqPrompt,
+            mode: chosenMode,
+            targetAppId: chosenMode === 'refine' ? targetAppId : undefined,
+          },
+        })
+      );
+    };
+
+    btnYes.onclick = () => finalize(true);
+    btnNo.onclick = () => finalize(false);
+    if (btnCreateNew) {
+      btnCreateNew.onclick = () => finalize(true, 'create');
+      btns.append(btnYes, btnCreateNew, btnNo);
+    } else {
+      btns.append(btnYes, btnNo);
+    }
+    card.append(info, btns);
+    div.appendChild(card);
+  }
+
+  // 2c. Live Web App Launch Card (rendered inside completed build response)
+  if (meta?.live_web_app) {
+    const webApp = meta.live_web_app;
+    const launchCard = document.createElement('div');
+    launchCard.className = 'dws-web-launch-card';
+    launchCard.style.cssText =
+      'margin-top:8px;padding:9px 12px;border-radius:11px;background:rgba(16,185,129,0.12);border:1px solid rgba(52,211,153,0.45);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;';
+
+    const lbl = document.createElement('div');
+    lbl.style.cssText = 'font-size:11.5px;color:#d1fae5;font-weight:600;';
+    lbl.textContent = `[LIVE APP] ${webApp.title} · Ấn vào Trứng hoặc nút bên phải để mở`;
+
+    const openAppBtn = document.createElement('button');
+    openAppBtn.type = 'button';
+    openAppBtn.textContent = 'Mở Web App Ngay';
+    openAppBtn.style.cssText =
+      'padding:6px 12px;border-radius:8px;border:1px solid rgba(52,211,153,0.65);background:linear-gradient(135deg,#059669,#0d9488);color:#fff;font-size:11.5px;font-weight:700;cursor:pointer;flex-shrink:0;';
+    openAppBtn.onclick = () => {
+      window.dispatchEvent(
+        new CustomEvent('duck-open-live-web-app', { detail: { app: webApp } })
+      );
+    };
+
+    launchCard.append(lbl, openAppBtn);
+    div.appendChild(launchCard);
+  }
+
   // 3. Tool Execution Trace + 1-Click Auto-Heal & Edit in Tab 2
   if (meta && (meta.trace.length > 0 || meta.routed_tools.length > 0)) {
     const details = document.createElement('details');
@@ -900,6 +1015,7 @@ async function loadSessionMessages(sessionId: string) {
   const box = document.getElementById('dws-messages');
   if (!box) return;
   box.innerHTML = '';
+  let sessionLastWebApp: LiveWebAppRecord | null = null;
   try {
     const rows = await invoke<WsChatMessageRecord[]>('ws_session_load', { sessionId });
     if (rows.length === 0) {
@@ -918,6 +1034,9 @@ async function loadSessionMessages(sessionId: string) {
             parsedMeta = null;
           }
         }
+        if (parsedMeta?.live_web_app) {
+          sessionLastWebApp = parsedMeta.live_web_app;
+        }
         await appendWorkspaceMessageDom(
           r.role === 'user' ? 'user' : 'assistant',
           r.content,
@@ -927,6 +1046,12 @@ async function loadSessionMessages(sessionId: string) {
     }
   } catch {
     // ignore
+  } finally {
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-session-changed', {
+        detail: { sessionId, liveWebApp: sessionLastWebApp },
+      })
+    );
   }
 }
 

@@ -145,6 +145,16 @@
       color: #e2e8f0;
       border-bottom-left-radius: 5px;
     }
+    .c-msg.assistant.streaming {
+      border-color: rgba(56, 189, 248, 0.55);
+      box-shadow: 0 0 12px rgba(14, 165, 233, 0.14);
+    }
+    .live-cursor {
+      display: inline-block; width: 7px; height: 13px; margin-left: 3px;
+      background: #38bdf8; vertical-align: text-bottom;
+      animation: blinkCursor 0.85s steps(2, start) infinite;
+    }
+    @keyframes blinkCursor { 0%, 45% { opacity: 1; } 50%, 100% { opacity: 0; } }
     .c-meta { font-size: 10px; color: #94a3b8; margin-bottom: 4px; font-weight: 600; }
     .c-msg.user .c-meta { color: rgba(226, 232, 240, 0.78); }
     .c-body { white-space: pre-wrap; }
@@ -467,18 +477,25 @@
     let phaseStart = 0;
     let phaseTickId = null;
     let phaseTimeoutId = null;
+    let lanSse = null;
+    let lanSseReconnectTimer = null;
+    const completedLanStreams = new Set();
 
     function showToast(msg) { toastBar.textContent = msg; }
 
-    function showLanPhase(label) {
+    function showLanPhase(label, resetTimer = true) {
       lanPhaseText.textContent = label || 'Đang xử lý trên PC...';
+      const wasActive = lanPhaseBar.classList.contains('active');
       lanPhaseBar.classList.add('active');
-      phaseStart = Date.now();
-      lanPhaseTimer.textContent = '0.0s';
-      if (phaseTickId) clearInterval(phaseTickId);
-      phaseTickId = setInterval(() => {
-        lanPhaseTimer.textContent = ((Date.now() - phaseStart) / 1000).toFixed(1) + 's';
-      }, 100);
+      if (resetTimer || !wasActive) {
+        phaseStart = Date.now();
+        lanPhaseTimer.textContent = '0.0s';
+      }
+      if (!phaseTickId) {
+        phaseTickId = setInterval(() => {
+          lanPhaseTimer.textContent = ((Date.now() - phaseStart) / 1000).toFixed(1) + 's';
+        }, 100);
+      }
       if (phaseTimeoutId) clearTimeout(phaseTimeoutId);
       phaseTimeoutId = setTimeout(hideLanPhase, 45000);
     }
@@ -487,6 +504,90 @@
       lanPhaseBar.classList.remove('active');
       if (phaseTickId) { clearInterval(phaseTickId); phaseTickId = null; }
       if (phaseTimeoutId) { clearTimeout(phaseTimeoutId); phaseTimeoutId = null; }
+    }
+
+    function removeLanLiveBubble() {
+      const el = document.getElementById('lan-live-bubble');
+      if (el) el.remove();
+    }
+
+    function upsertLanLiveBubble(fullText) {
+      const box = document.getElementById('deck-chat-list');
+      if (!box) return;
+      const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 120;
+      let bubble = document.getElementById('lan-live-bubble');
+      if (!bubble) {
+        bubble = document.createElement('div');
+        bubble.id = 'lan-live-bubble';
+        bubble.className = 'c-msg assistant streaming';
+        box.appendChild(bubble);
+      }
+      bubble.innerHTML = '<div class="c-meta">Duck AI (PC LIVE)</div><div class="c-body">' + renderMd(fullText) + '<span class="live-cursor"></span></div>';
+      if (nearBottom) box.scrollTop = box.scrollHeight;
+    }
+
+    function connectLanSse() {
+      if (!pin) return;
+      if (lanSseReconnectTimer) {
+        clearTimeout(lanSseReconnectTimer);
+        lanSseReconnectTimer = null;
+      }
+      if (lanSse) {
+        try { lanSse.close(); } catch {}
+        lanSse = null;
+      }
+      try {
+        const es = new EventSource('/api/deck/stream?pin=' + encodeURIComponent(pin));
+        lanSse = es;
+        es.addEventListener('ready', () => {
+          loadDeckChat(false);
+        });
+        es.addEventListener('chunk', (ev) => {
+          try {
+            const d = JSON.parse(ev.data || '{}');
+            const sid = String(d.stream_id || 'live');
+            const tok = String(d.token || '');
+            if (tok.startsWith('__PHASE__:')) {
+              try {
+                const ph = JSON.parse(tok.slice(10));
+                showLanPhase('[' + (ph.phase || 'AI') + '] ' + (ph.detail || 'Đang xử lý...'), false);
+              } catch {}
+              return;
+            }
+            if (d.done) {
+              completedLanStreams.add(sid);
+              if (completedLanStreams.size > 40) {
+                const first = completedLanStreams.values().next().value;
+                if (first) completedLanStreams.delete(first);
+              }
+              removeLanLiveBubble();
+              hideLanPhase();
+              expectedReplyCount = 0;
+              loadDeckChat(true);
+              return;
+            }
+            if (completedLanStreams.has(sid)) return;
+            if (tok.startsWith('__FULL__:')) {
+              const fullText = tok.slice(9);
+              if (fullText) {
+                upsertLanLiveBubble(fullText);
+              }
+            }
+          } catch {}
+        });
+        es.onerror = () => {
+          if (lanSse === es) {
+            try { es.close(); } catch {}
+            lanSse = null;
+          }
+          if (pin && !lanSseReconnectTimer) {
+            lanSseReconnectTimer = setTimeout(() => {
+              lanSseReconnectTimer = null;
+              connectLanSse();
+            }, 3500);
+          }
+        };
+      } catch {}
     }
 
     function escapeHtml(s) {
@@ -561,6 +662,7 @@
       refreshStatus();
       loadDeckChat(true);
       loadVocabDeck();
+      connectLanSse();
     };
 
     async function loadDeckChat(force = false) {
@@ -573,6 +675,7 @@
         if (expectedReplyCount > 0 && assistantCount >= expectedReplyCount) {
           expectedReplyCount = 0;
           hideLanPhase();
+          removeLanLiveBubble();
         }
         const sig = items.map((m) => m.role + ':' + m.created_at + ':' + String(m.content || '').length).join('|');
         if (!force && sig === lastDeckChatSig) return;
@@ -580,8 +683,9 @@
         const box = document.getElementById('deck-chat-list');
         if (!box) return;
         const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 100;
+        const activeLiveBubble = document.getElementById('lan-live-bubble');
         box.innerHTML = '';
-        if (items.length === 0) {
+        if (items.length === 0 && !activeLiveBubble) {
           const empty = document.createElement('div');
           empty.style.cssText = 'color:#64748b;font-size:12.5px;text-align:center;margin-top:28px;';
           empty.textContent = 'Chưa có hội thoại. Nhắn tin hoặc bấm gợi ý bên dưới để trò chuyện với Duck AI trên PC.';
@@ -600,6 +704,7 @@
           div.append(meta, body);
           box.appendChild(div);
         });
+        if (activeLiveBubble) box.appendChild(activeLiveBubble);
         if (nearBottom || force) box.scrollTop = box.scrollHeight;
       } catch {}
     }
@@ -798,12 +903,13 @@
     } else {
       refreshStatus();
       loadDeckChat(true);
+      connectLanSse();
     }
     setInterval(refreshStatus, 4000);
     setInterval(() => {
       const chatPane = document.getElementById('pane-chat');
       if (pin && chatPane && chatPane.classList.contains('active')) loadDeckChat(false);
-    }, 1800);
+    }, 5000);
   </script>
 </body>
 </html>

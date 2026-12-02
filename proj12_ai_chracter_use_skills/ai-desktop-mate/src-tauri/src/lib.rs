@@ -10,10 +10,10 @@ use crate::backend::automation_desktop::{
     cdp_launch_debug_chrome, cdp_list_tabs,
 };
 use crate::backend::cloud_hub::{
-    cloud_check_hub_health, cloud_delete_community_skill, cloud_get_auth_status, cloud_get_config,
-    cloud_google_login, cloud_google_logout, cloud_install_community_skill,
-    cloud_create_mobile_pair_url, cloud_list_community_skills, cloud_open_web_companion, cloud_publish_pack_skill,
-    cloud_publish_skill, cloud_save_config,
+    cloud_check_hub_health, cloud_create_mobile_pair_url, cloud_delete_community_skill,
+    cloud_get_auth_status, cloud_get_chat_sse_url, cloud_get_config, cloud_google_login,
+    cloud_google_logout, cloud_install_community_skill, cloud_list_community_skills,
+    cloud_open_web_companion, cloud_publish_pack_skill, cloud_publish_skill, cloud_save_config,
     cloud_sync_chat_pull, cloud_sync_chat_push, cloud_sync_chat_stream_chunk,
     cloud_sync_cognitive_memory, cloud_toggle_star_skill,
 };
@@ -26,14 +26,18 @@ use crate::backend::desktop_icons::{
     begin_desktop_icon_drag, end_desktop_icon_drag, list_desktop_icons, move_desktop_icon,
     place_desktop_icon,
 };
+use crate::backend::live_web_apps::{
+    live_app_delete, live_app_get_source, live_app_list, live_app_publish,
+};
 use crate::backend::llm::{
     ask_gemini, ask_gemini_vision, ask_ollama, ask_ollama_stream, embed_ollama, list_ollama_models,
     save_gemini_api_key_env,
 };
 use crate::backend::llm_router::{
-    ask_9router, ask_9router_agent, router_add_api_keys, router_delete_api_key, router_get_status,
-    router_reload_pool, router_set_strategy, router_test_api_key, transcribe_audio_9router,
-    vault_delete_web_credential, vault_list_web_credentials, vault_save_web_credential, RouterState,
+    ask_9router, ask_9router_agent, router_add_api_keys, router_cancel_active_turn,
+    router_delete_api_key, router_get_status, router_reload_pool, router_set_strategy,
+    router_test_api_key, transcribe_audio_9router, vault_delete_web_credential,
+    vault_list_web_credentials, vault_save_web_credential, RouterState,
 };
 use crate::backend::memory::{
     auto_rule_delete, auto_rule_list, auto_rule_mark_ran, auto_rule_toggle, auto_rule_upsert,
@@ -43,10 +47,11 @@ use crate::backend::memory::{
     memory_clear_all, memory_clear_chat_history, memory_delete_profile,
     memory_get_daily_summary, memory_get_insights, memory_get_recent_chats, memory_log_activity,
     memory_record_feedback, memory_save_chat, memory_save_daily_summary, memory_save_embedding,
-    memory_save_profile, memory_scan_browser_history, memory_search_similar,
-    save_avatar_studio_config, schedule_note_add, schedule_note_clear_all, schedule_note_delete,
-    schedule_note_list, schedule_note_mark_triggered, schedule_note_toggle_done,
-    vocab_delete_word, vocab_list_words, vocab_record_review, vocab_save_word, vocab_toggle_star,
+    memory_save_profile, memory_scan_browser_history, memory_search_hybrid,
+    memory_search_similar, save_avatar_studio_config, schedule_note_add, schedule_note_clear_all,
+    schedule_note_delete, schedule_note_list, schedule_note_mark_triggered,
+    schedule_note_toggle_done, vocab_delete_word, vocab_list_words, vocab_record_review,
+    vocab_save_word, vocab_toggle_star,
 };
 use crate::backend::notification::{
     clear_notification_history, get_notification_history, get_notification_settings,
@@ -55,8 +60,9 @@ use crate::backend::notification::{
 };
 use crate::backend::p2p::{
     p2p_disconnect, p2p_emergency_release, p2p_get_status, p2p_open_firewall_port,
-    p2p_poll_remote_frame, p2p_regenerate_room, p2p_request_handshake, p2p_respond_handshake,
-    p2p_scan_local_peers, p2p_send_packet, p2p_send_remote_command, p2p_start_sim_peer, P2pState,
+    p2p_poll_remote_frame, p2p_push_deck_stream_chunk, p2p_regenerate_room,
+    p2p_request_handshake, p2p_respond_handshake, p2p_scan_local_peers, p2p_send_packet,
+    p2p_send_remote_command, p2p_start_sim_peer, P2pState,
 };
 use crate::backend::pc_control::{
     analyze_ingested_file, capture_and_encode_screenshot, check_git_status, control_media,
@@ -103,6 +109,7 @@ use crate::core::hitbox::{spawn_cursor_tracker, HitboxState};
 pub fn run() {
     let hitbox = HitboxState::new();
     let hitbox_thread = hitbox.clone();
+    let hitbox_tray = hitbox.clone();
 
     tauri::Builder::default()
         .manage(hitbox)
@@ -118,6 +125,7 @@ pub fn run() {
             app.manage(p2p_state);
             app.manage(ToolForgeState::new());
             app.manage(MiniScreenState::new());
+            let _ = crate::core::tray::setup_system_tray(app, hitbox_tray);
             if let Some(window) = app.get_webview_window("main") {
                 spawn_cursor_tracker(window, hitbox_thread);
             }
@@ -186,6 +194,7 @@ pub fn run() {
             memory_record_feedback,
             memory_get_insights,
             memory_save_embedding,
+            memory_search_hybrid,
             memory_search_similar,
             memory_save_daily_summary,
             memory_get_daily_summary,
@@ -225,6 +234,7 @@ pub fn run() {
             p2p_get_status,
             p2p_open_firewall_port,
             p2p_poll_remote_frame,
+            p2p_push_deck_stream_chunk,
             p2p_regenerate_room,
             p2p_scan_local_peers,
             p2p_request_handshake,
@@ -269,6 +279,7 @@ pub fn run() {
             cloud_sync_chat_push,
             cloud_sync_chat_stream_chunk,
             cloud_open_web_companion,
+            cloud_get_chat_sse_url,
             cloud_create_mobile_pair_url,
             auto_mouse_click,
             auto_type_text,
@@ -294,6 +305,7 @@ pub fn run() {
             router_get_status,
             router_reload_pool,
             router_set_strategy,
+            router_cancel_active_turn,
             router_add_api_keys,
             router_delete_api_key,
             router_test_api_key,
@@ -330,7 +342,11 @@ pub fn run() {
             evolver_delete_skill,
             workspace_list_outputs,
             workspace_read_image_data_url,
-            workspace_open_output_file
+            workspace_open_output_file,
+            live_app_publish,
+            live_app_get_source,
+            live_app_list,
+            live_app_delete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

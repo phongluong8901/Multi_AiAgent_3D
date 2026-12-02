@@ -254,6 +254,14 @@ import {
   undockMiniScreenFromPcControl,
 } from './features/miniScreenUi';
 import {
+  getWebEggHitboxRects,
+  getWebEggHitboxSig,
+  initLiveWebEggUi,
+  isWebEggSettling,
+  updateWebEggFollowers,
+} from './features/liveWebEggUi';
+export { isWebEggSettling };
+import {
   AgentWorkflowTrace,
   buildToolForgePromptFromTrace,
 } from '../backend/agentLoop';
@@ -4619,7 +4627,8 @@ export function syncHitboxToRust(force = false) {
   const orbHitKey = isDockExpanded
     ? 'exp'
     : `${Math.round(orbX / 6)},${Math.round(orbY / 6)}`;
-  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}`;
+  const eggHitKey = getWebEggHitboxSig();
+  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}|${eggHitKey}`;
 
   if (!force) {
     if (charKey === lastCharHitboxKey && now - lastHitboxUiScanAt < 450) {
@@ -4718,6 +4727,7 @@ export function syncHitboxToRust(force = false) {
   if (p2pUltraViewModal && p2pUltraViewModal.style.display !== 'none') {
     pushRect(p2pUltraViewModal, true);
   }
+  uiRects.push(...getWebEggHitboxRects());
   const fileDashModal = document.getElementById('file-dashboard-modal');
   if (fileDashModal && fileDashModal.style.display !== 'none') {
     pushRect(fileDashModal, true);
@@ -6303,6 +6313,12 @@ export function initUi() {
     speakMessage,
     runPcMedia,
     findTargetWindow,
+  });
+
+  initLiveWebEggUi({
+    syncHitboxToRust,
+    speakMessage,
+    makeDialogDraggable,
   });
 
   const bindDialogDrag = (
@@ -8365,6 +8381,23 @@ Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Đ
     }
   );
 
+  // Lắng nghe lệnh từ System Tray Windows
+  void listen('desktop-mate://tray-open-chat', () => {
+    toggleBubbleVisibility(true);
+    window.setTimeout(() => {
+      bubbleInput?.focus();
+    }, 60);
+  });
+
+  void listen('desktop-mate://tray-force-clickthrough', () => {
+    if (appState.state === 'DRAGGING') {
+      appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
+    }
+    setFileDragHoverMode(false);
+    void invoke('set_manual_interactive', { interactive: false }).catch(() => { });
+    speakMessage('[SAFE MODE] Đã bật lại chế độ xuyên chuột (Click-Through).');
+  });
+
   // Tự động định kỳ cập nhật số đo hiệu năng của App khi mở bảng Dashboard
   setInterval(() => {
     if (appState.isLeftPanelOpen) {
@@ -8456,7 +8489,8 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     appState.isFileDragHovering ||
     bubbleSizeChanged ||
     siriLayoutChanged ||
-    isCompanionOrbSettling();
+    isCompanionOrbSettling() ||
+    isWebEggSettling();
   if (!needsMove) {
     return;
   }
@@ -8739,6 +8773,18 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
       setPosIfChanged(companionDock, orbX - dockW / 2, orbY - dockH / 2);
     }
   }
+
+  // 2b. Đàn Trứng Web App bay lẽo đẽo theo sau Vịt (ấn vào trứng mở lại Web/App)
+  updateWebEggFollowers(
+    fromAnimLoop,
+    delta,
+    appState.posX,
+    appState.posY,
+    orbTrailDir,
+    s,
+    viewportW,
+    viewportH
+  );
 
   // 3. Bảng Hành động Phải & Telemetry Trái bám cạnh bên vịt gọn gàng (tránh đè lên cửa sổ Chat đi theo vịt)
   const leftW = (leftTelemetryPanel && leftTelemetryPanel.offsetWidth) || 256;

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { appState } from '../../core/state';
-import { EnglishVocabItem } from '../../core/types';
+import { EnglishVocabItem, TranslateResult } from '../../core/types';
 import { fireAnimationTrigger, previewClip } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playAlertBeep, playSuccessChimeSound } from '../../core/soundFx';
@@ -13,7 +13,7 @@ import {
   translateEnglishItemToVi,
 } from '../../backend/assistant';
 
-export type EngCoachTab = 'learn' | 'srs' | 'quiz' | 'speak';
+export type EngCoachTab = 'learn' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
 type QuizMode = 'mc' | 'cloze' | 'dictation';
 
@@ -38,6 +38,20 @@ interface EngCoachHost {
 }
 
 const STREAK_STORAGE_KEY = 'mate_eng_streak_v1';
+const TRANS_HISTORY_KEY = 'mate_eng_trans_history_v1';
+
+interface EngTransHistoryItem {
+  source: string;
+  translated: string;
+  direction: string;
+  phonetic?: string;
+  pos?: string;
+  exampleEn?: string;
+  exampleVi?: string;
+  aiNotes?: string;
+  engine: string;
+  ts: number;
+}
 
 const FALLBACK_QUIZ_DISTRACTORS: EnglishVocabItem[] = [
   {
@@ -114,6 +128,8 @@ let speakSampleMode: 'example' | 'word' = 'example';
 let recognition: any = null;
 let isMicListening = false;
 let roleplayHistory: EngRoleplayTurn[] = [];
+let lastTransResult: EngTransHistoryItem | null = null;
+let transHistory: EngTransHistoryItem[] = [];
 
 function todayIsoDate(): string {
   const now = new Date();
@@ -907,6 +923,284 @@ async function sendRoleplayTurn(customPrompt?: string) {
   }
 }
 
+function loadTransHistory(): EngTransHistoryItem[] {
+  if (transHistory.length > 0) return transHistory;
+  try {
+    const raw = localStorage.getItem(TRANS_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        transHistory = parsed.slice(0, 15);
+      }
+    }
+  } catch {
+    transHistory = [];
+  }
+  return transHistory;
+}
+
+function saveTransHistory(item: EngTransHistoryItem) {
+  const list = loadTransHistory().filter(
+    (x) =>
+      !(
+        x.source.toLowerCase() === item.source.toLowerCase() &&
+        x.direction === item.direction
+      )
+  );
+  list.unshift(item);
+  transHistory = list.slice(0, 15);
+  try {
+    localStorage.setItem(TRANS_HISTORY_KEY, JSON.stringify(transHistory));
+  } catch {
+    // ignore storage quota
+  }
+  renderTransHistory();
+}
+
+function resolveEnglishAndVietnamesePair(rec: EngTransHistoryItem): {
+  enText: string;
+  viText: string;
+} {
+  if (rec.direction.endsWith('->en')) {
+    return { enText: rec.translated, viText: rec.source };
+  }
+  if (rec.direction.endsWith('->vi') && rec.direction.startsWith('en')) {
+    return { enText: rec.source, viText: rec.translated };
+  }
+  const hasViDiacritics =
+    /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+      rec.source
+    );
+  return hasViDiacritics
+    ? { enText: rec.translated, viText: rec.source }
+    : { enText: rec.source, viText: rec.translated };
+}
+
+function applyTransResultToUi(rec: EngTransHistoryItem) {
+  lastTransResult = rec;
+  const metaEl = document.getElementById('eng-trans-meta');
+  const outEl = document.getElementById('eng-trans-output');
+  const notesEl = document.getElementById('eng-trans-ai-notes');
+  const actionsEl = document.getElementById('eng-trans-result-actions');
+  const engineBadge = document.getElementById('eng-trans-engine-badge');
+
+  if (engineBadge) engineBadge.textContent = rec.engine;
+  if (metaEl) {
+    const parts = [rec.direction];
+    if (rec.phonetic) parts.push(rec.phonetic);
+    if (rec.pos) parts.push(rec.pos);
+    metaEl.textContent = parts.join(' | ');
+  }
+  if (outEl) outEl.textContent = rec.translated;
+  if (notesEl) {
+    if (rec.aiNotes) {
+      notesEl.style.display = 'block';
+      notesEl.textContent = rec.aiNotes;
+    } else {
+      notesEl.style.display = 'none';
+      notesEl.textContent = '';
+    }
+  }
+  if (actionsEl) actionsEl.style.display = 'flex';
+}
+
+function renderTransHistory() {
+  const box = document.getElementById('eng-trans-history');
+  if (!box) return;
+  const list = loadTransHistory();
+  box.innerHTML = '';
+
+  if (list.length === 0) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'font-size: 11px; color: #94a3b8; padding: 6px 8px;';
+    empty.textContent = 'Chưa có lịch sử dịch gần đây.';
+    box.appendChild(empty);
+    return;
+  }
+
+  list.forEach((item) => {
+    const row = document.createElement('button');
+    row.type = 'button';
+    row.className = 'eng-trans-hist-row';
+
+    const left = document.createElement('span');
+    left.style.cssText = 'font-weight: 600; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+    left.textContent = item.source;
+
+    const right = document.createElement('span');
+    right.style.cssText = 'color: #6ee7b7; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;';
+    right.textContent = item.translated;
+
+    row.append(left, right);
+    row.addEventListener('click', () => {
+      const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+      const dirSel = document.getElementById('eng-trans-direction') as HTMLSelectElement | null;
+      if (inp) inp.value = item.source;
+      if (dirSel) dirSel.value = item.direction;
+      applyTransResultToUi(item);
+    });
+    box.appendChild(row);
+  });
+}
+
+async function handleAiDeepTranslate() {
+  const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+  const dirSel = document.getElementById('eng-trans-direction') as HTMLSelectElement | null;
+  const btnQuick = document.getElementById('btn-eng-trans-quick') as HTMLButtonElement | null;
+  const btnAi = document.getElementById('btn-eng-trans-ai') as HTMLButtonElement | null;
+  const metaEl = document.getElementById('eng-trans-meta');
+  const outEl = document.getElementById('eng-trans-output');
+  const notesEl = document.getElementById('eng-trans-ai-notes');
+
+  const text = (inp?.value || '').trim();
+  if (!text) return;
+  const dir = dirSel?.value || 'en->vi';
+  const targetLabel = dir.endsWith('->en') ? 'English' : 'Vietnamese';
+
+  if (btnQuick) btnQuick.disabled = true;
+  if (btnAi) btnAi.disabled = true;
+  if (metaEl) metaEl.textContent = 'AI đang dịch & phân tích sắc thái...';
+  if (outEl) outEl.textContent = '...';
+  if (notesEl) notesEl.style.display = 'none';
+
+  const dictSystemPrompt =
+    'You are an accurate English-Vietnamese bilingual dictionary and translator. ' +
+    'Follow the exact output format, zero emojis, concise and helpful.';
+  const userPrompt =
+    `Translate this text into natural ${targetLabel}: "${text}"\n` +
+    `Format strictly:\n` +
+    `TRANS: <main natural translation>\n` +
+    `IPA: <IPA of the English word/phrase, or ->\n` +
+    `POS: <noun/verb/adj/phrase>\n` +
+    `EXAMPLES:\n- <short English sentence> => <Vietnamese translation>\n- <short English sentence 2> => <Vietnamese translation 2>\n` +
+    `TIP: <1 short Vietnamese note on nuance/usage (total under 95 words)>`;
+
+  try {
+    const res = await askEnglishCoachAi('Bilingual Translator', userPrompt, [], dictSystemPrompt);
+    const raw = (res.reply || '').trim();
+    const transMatch = raw.match(/^TRANS:\s*(.+)$/im);
+    const ipaMatch = raw.match(/^IPA:\s*(.+)$/im);
+    const posMatch = raw.match(/^POS:\s*(.+)$/im);
+
+    const translated = (transMatch?.[1] || raw.split('\n')[0] || '').trim();
+    const phonetic =
+      ipaMatch?.[1] && ipaMatch[1].trim() !== '-' ? ipaMatch[1].trim() : '';
+    const pos = posMatch?.[1]?.trim() || '';
+    const notesBody = raw
+      .replace(/^TRANS:.*$/im, '')
+      .replace(/^IPA:.*$/im, '')
+      .replace(/^POS:.*$/im, '')
+      .trim();
+
+    const rec: EngTransHistoryItem = {
+      source: text,
+      translated,
+      direction: dir,
+      phonetic,
+      pos,
+      aiNotes: notesBody,
+      engine: `AI (${res.engine})`,
+      ts: Date.now(),
+    };
+    applyTransResultToUi(rec);
+    saveTransHistory(rec);
+  } catch (err) {
+    if (metaEl) metaEl.textContent = `[AI OFFLINE] ${String(err)}`;
+    if (outEl) outEl.textContent = '';
+  } finally {
+    if (btnQuick) btnQuick.disabled = false;
+    if (btnAi) btnAi.disabled = false;
+  }
+}
+
+async function handleQuickTranslate() {
+  const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+  const dirSel = document.getElementById('eng-trans-direction') as HTMLSelectElement | null;
+  const btnQuick = document.getElementById('btn-eng-trans-quick') as HTMLButtonElement | null;
+  const btnAi = document.getElementById('btn-eng-trans-ai') as HTMLButtonElement | null;
+  const metaEl = document.getElementById('eng-trans-meta');
+  const outEl = document.getElementById('eng-trans-output');
+  const notesEl = document.getElementById('eng-trans-ai-notes');
+
+  const text = (inp?.value || '').trim();
+  if (!text) return;
+  const dir = dirSel?.value || 'en->vi';
+  const targetLang = dir.endsWith('->en') ? 'en' : 'vi';
+  const isShortQuery = text.split(/\s+/).length <= 3;
+
+  if (btnQuick) btnQuick.disabled = true;
+  if (btnAi) btnAi.disabled = true;
+  if (metaEl) metaEl.textContent = 'Đang dịch nhanh...';
+  if (notesEl) notesEl.style.display = 'none';
+
+  try {
+    const [transRes, dictMatches] = await Promise.all([
+      invoke<TranslateResult>('translate_text_quick', { text, targetLang }),
+      isShortQuery
+        ? invoke<EnglishVocabItem[]>('search_english_vocab', {
+          query: text,
+          topic: null,
+          level: null,
+          limit: 4,
+        }).catch(() => [] as EnglishVocabItem[])
+        : Promise.resolve([] as EnglishVocabItem[]),
+    ]);
+
+    const exact =
+      dictMatches.find((m) => m.word.toLowerCase() === text.toLowerCase()) ||
+      dictMatches[0];
+    const noteLines: string[] = [];
+    if (exact?.definition_en) noteLines.push(`EN: ${exact.definition_en}`);
+    if (exact?.example_en) {
+      noteLines.push(
+        `VD: ${exact.example_en}${exact.example_vi ? ` — ${exact.example_vi}` : ''}`
+      );
+    }
+
+    const rec: EngTransHistoryItem = {
+      source: text,
+      translated: transRes.translated_text,
+      direction: dir,
+      phonetic: exact?.phonetic || '',
+      pos: exact?.part_of_speech || '',
+      exampleEn: exact?.example_en || '',
+      exampleVi: exact?.example_vi || '',
+      aiNotes: noteLines.join('\n'),
+      engine: transRes.engine || 'Quick Translate',
+      ts: Date.now(),
+    };
+    applyTransResultToUi(rec);
+    saveTransHistory(rec);
+  } catch {
+    if (outEl) outEl.textContent = '';
+    if (metaEl) metaEl.textContent = 'Dịch nhanh offline thất bại — đang chuyển sang Dịch AI...';
+    if (btnQuick) btnQuick.disabled = false;
+    if (btnAi) btnAi.disabled = false;
+    await handleAiDeepTranslate();
+    return;
+  } finally {
+    if (btnQuick) btnQuick.disabled = false;
+    if (btnAi) btnAi.disabled = false;
+  }
+}
+
+function buildVocabItemFromTrans(rec: EngTransHistoryItem): EnglishVocabItem {
+  const { enText, viText } = resolveEnglishAndVietnamesePair(rec);
+  return {
+    word: enText.slice(0, 64),
+    phonetic: rec.phonetic || '',
+    part_of_speech: rec.pos || 'word',
+    definition_en: '',
+    meaning_vi: viText,
+    example_en: rec.exampleEn || '',
+    example_vi: rec.exampleVi || '',
+    audio_url: '',
+    topic: 'translate',
+    synonyms: [],
+    level: 'B2',
+  };
+}
+
 export function setCoachTab(tab: EngCoachTab) {
   activeTab = tab;
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
@@ -914,6 +1208,7 @@ export function setCoachTab(tab: EngCoachTab) {
   });
   const paneIds: Record<EngCoachTab, string> = {
     learn: 'eng-pane-learn',
+    translate: 'eng-pane-translate',
     srs: 'eng-pane-srs',
     quiz: 'eng-pane-quiz',
     speak: 'eng-pane-speak',
@@ -923,7 +1218,12 @@ export function setCoachTab(tab: EngCoachTab) {
     if (el) el.style.display = k === tab ? 'block' : 'none';
   });
 
-  if (tab === 'srs') {
+  if (tab === 'translate') {
+    renderTransHistory();
+    window.setTimeout(() => {
+      document.getElementById('eng-trans-input')?.focus();
+    }, 30);
+  } else if (tab === 'srs') {
     void refreshCloudStatsAndSrs();
   } else if (tab === 'quiz' && !quizTarget) {
     void buildNextQuizQuestion();
@@ -1207,5 +1507,105 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     if ((ev as KeyboardEvent).key === 'Enter') {
       void sendRoleplayTurn();
     }
+  });
+
+  // Tab Dịch Từ Anh - Việt
+  document.getElementById('btn-eng-trans-quick')?.addEventListener('click', () => {
+    void handleQuickTranslate();
+  });
+  document.getElementById('btn-eng-trans-ai')?.addEventListener('click', () => {
+    void handleAiDeepTranslate();
+  });
+  document.getElementById('btn-eng-trans-clear')?.addEventListener('click', () => {
+    const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+    const metaEl = document.getElementById('eng-trans-meta');
+    const outEl = document.getElementById('eng-trans-output');
+    const notesEl = document.getElementById('eng-trans-ai-notes');
+    const actionsEl = document.getElementById('eng-trans-result-actions');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    if (metaEl) metaEl.textContent = 'Nhập từ tiếng Anh hoặc tiếng Việt ở trên để dịch tức thì.';
+    if (outEl) outEl.textContent = '';
+    if (notesEl) {
+      notesEl.style.display = 'none';
+      notesEl.textContent = '';
+    }
+    if (actionsEl) actionsEl.style.display = 'none';
+    lastTransResult = null;
+  });
+  document.getElementById('btn-eng-trans-swap')?.addEventListener('click', () => {
+    const dirSel = document.getElementById('eng-trans-direction') as HTMLSelectElement | null;
+    const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+    if (!dirSel) return;
+    const cur = dirSel.value;
+    if (cur === 'en->vi') dirSel.value = 'vi->en';
+    else if (cur === 'vi->en') dirSel.value = 'en->vi';
+    else if (cur === 'auto->vi') dirSel.value = 'auto->en';
+    else dirSel.value = 'auto->vi';
+    if (inp && lastTransResult?.translated) {
+      inp.value = lastTransResult.translated;
+    }
+    void handleQuickTranslate();
+  });
+  document.getElementById('eng-trans-input')?.addEventListener('keydown', (ev) => {
+    const ke = ev as KeyboardEvent;
+    if (ke.key === 'Enter' && !ke.shiftKey) {
+      ke.preventDefault();
+      void handleQuickTranslate();
+    }
+  });
+  document.getElementById('btn-eng-trans-speak')?.addEventListener('click', () => {
+    if (!lastTransResult) return;
+    const { enText } = resolveEnglishAndVietnamesePair(lastTransResult);
+    if (enText) void speakEnglishTts(enText, false);
+  });
+  document.getElementById('btn-eng-trans-copy')?.addEventListener('click', () => {
+    if (!lastTransResult?.translated) return;
+    void navigator.clipboard?.writeText(lastTransResult.translated).catch(() => { });
+    const btn = document.getElementById('btn-eng-trans-copy');
+    if (btn) {
+      btn.textContent = 'Đã Copy!';
+      window.setTimeout(() => {
+        btn.textContent = 'Copy';
+      }, 1400);
+    }
+  });
+  document.getElementById('btn-eng-trans-save-srs')?.addEventListener('click', async () => {
+    if (!lastTransResult) return;
+    const item = buildVocabItemFromTrans(lastTransResult);
+    const updatedList = await invoke<EnglishVocabItem[]>('vocab_save_word', { item }).catch(
+      () => srsDeck
+    );
+    srsDeck = updatedList;
+    bumpDailyProgress(1);
+    renderKpiBadges();
+    renderSrsList();
+    playSuccessChimeSound(appState.posX);
+    spawnParticles(appState.posX, appState.posY - 90, 10, 0x34d399);
+    const btn = document.getElementById('btn-eng-trans-save-srs');
+    if (btn) {
+      btn.textContent = 'Đã Lưu SRS!';
+      window.setTimeout(() => {
+        btn.textContent = 'Lưu Sổ SRS';
+      }, 1400);
+    }
+  });
+  document.getElementById('btn-eng-trans-to-card')?.addEventListener('click', () => {
+    if (!lastTransResult) return;
+    const item = buildVocabItemFromTrans(lastTransResult);
+    renderFlashcard(item, true);
+    setCoachTab('learn');
+    playEnglishVocabAudio(item, { slow: false });
+  });
+  document.getElementById('btn-eng-trans-clear-hist')?.addEventListener('click', () => {
+    transHistory = [];
+    try {
+      localStorage.removeItem(TRANS_HISTORY_KEY);
+    } catch {
+      // ignore
+    }
+    renderTransHistory();
   });
 }

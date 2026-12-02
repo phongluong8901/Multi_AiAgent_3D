@@ -1912,6 +1912,7 @@ export {
   checkCloudHubHealth,
   deleteCommunitySkill,
   getCloudAuthStatus,
+  getCloudChatSseUrl,
   getCloudHubConfig,
   listCommunitySkills,
   loginWithGoogleOAuth,

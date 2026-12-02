@@ -3,6 +3,7 @@ pub mod cloud_hub;
 pub mod cognitive_memory;
 pub mod desktop_icons;
 pub mod english_offline_deck;
+pub mod live_web_apps;
 pub mod llm;
 pub mod llm_router;
 pub mod memory;
@@ -16,4 +17,5 @@ pub mod tarot;
 pub mod telemetry;
 pub mod tool_forge;
 pub mod window_control;
+pub mod winhttp_client;
 

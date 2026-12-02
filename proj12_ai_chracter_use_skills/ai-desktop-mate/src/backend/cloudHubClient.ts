@@ -109,6 +109,10 @@ export async function syncChatPullFromCloud(sinceMs = 0): Promise<SyncedChatMess
   return invoke<SyncedChatMessage[]>('cloud_sync_chat_pull', { sinceMs });
 }
 
+export async function getCloudChatSseUrl(): Promise<string> {
+  return invoke<string>('cloud_get_chat_sse_url');
+}
+
 export async function openWebChatCompanion(): Promise<string> {
   return invoke<string>('cloud_open_web_companion');
 }

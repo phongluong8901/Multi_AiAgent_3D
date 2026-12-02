@@ -4,13 +4,16 @@ use std::os::raw::{c_char, c_int, c_uchar, c_ulong, c_void};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::io::Write;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, State};
 
 use crate::backend::cloud_hub::sha256_bytes;
 use crate::backend::llm::{parse_gemini_candidate_text, read_env_value, OllamaMessage};
 use crate::backend::telemetry::apply_no_window;
+#[cfg(windows)]
+use crate::backend::winhttp_client as winhttp_native;
 
 #[cfg(windows)]
 #[repr(C)]
@@ -1089,303 +1092,18 @@ impl RouterState {
 }
 
 // ============================================================================
-// Native WinHTTP Keep-Alive + Real-Time SSE Streaming Client (Zero-Crate)
-// Falls back to curl.exe automatically if winhttp.dll is unavailable.
+// Cancellation Generation + HTTP Transport Bridge (WinHTTP Client + curl.exe)
 // ============================================================================
 
-#[cfg(windows)]
-mod winhttp_native {
-    use super::{LoadLibraryA, GetProcAddress};
-    use std::ffi::c_void;
-    use std::os::raw::c_char;
-    use std::sync::OnceLock;
+static ACTIVE_LLM_CANCEL_GEN: AtomicU64 = AtomicU64::new(0);
 
-    type HInternet = *mut c_void;
+fn is_turn_cancelled(my_gen: u64) -> bool {
+    ACTIVE_LLM_CANCEL_GEN.load(Ordering::Relaxed) != my_gen
+}
 
-    const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
-    const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
-    const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
-    const WINHTTP_ADDREQ_FLAG_ADD: u32 = 0x2000_0000;
-    const WINHTTP_ADDREQ_FLAG_REPLACE: u32 = 0x8000_0000;
-
-    type FnWinHttpOpen = unsafe extern "system" fn(
-        *const u16, u32, *const u16, *const u16, u32,
-    ) -> HInternet;
-    type FnWinHttpConnect = unsafe extern "system" fn(
-        HInternet, *const u16, u16, u32,
-    ) -> HInternet;
-    type FnWinHttpOpenRequest = unsafe extern "system" fn(
-        HInternet, *const u16, *const u16, *const u16, *const u16, *const *const u16, u32,
-    ) -> HInternet;
-    type FnWinHttpAddRequestHeaders = unsafe extern "system" fn(
-        HInternet, *const u16, u32, u32,
-    ) -> i32;
-    type FnWinHttpSendRequest = unsafe extern "system" fn(
-        HInternet, *const u16, u32, *const c_void, u32, u32, usize,
-    ) -> i32;
-    type FnWinHttpReceiveResponse = unsafe extern "system" fn(HInternet, *mut c_void) -> i32;
-    type FnWinHttpQueryDataAvailable = unsafe extern "system" fn(HInternet, *mut u32) -> i32;
-    type FnWinHttpReadData = unsafe extern "system" fn(HInternet, *mut c_void, u32, *mut u32) -> i32;
-    type FnWinHttpSetTimeouts = unsafe extern "system" fn(HInternet, i32, i32, i32, i32) -> i32;
-    type FnWinHttpCloseHandle = unsafe extern "system" fn(HInternet) -> i32;
-
-    pub struct WinHttpClient {
-        session: usize, // HINTERNET stored as usize for Send+Sync (WinHTTP session handle is thread-safe)
-        connect: FnWinHttpConnect,
-        open_request: FnWinHttpOpenRequest,
-        add_headers: FnWinHttpAddRequestHeaders,
-        send_request: FnWinHttpSendRequest,
-        receive_response: FnWinHttpReceiveResponse,
-        query_available: FnWinHttpQueryDataAvailable,
-        read_data: FnWinHttpReadData,
-        set_timeouts: FnWinHttpSetTimeouts,
-        close_handle: FnWinHttpCloseHandle,
-    }
-
-    unsafe impl Send for WinHttpClient {}
-    unsafe impl Sync for WinHttpClient {}
-
-    static CLIENT: OnceLock<Option<WinHttpClient>> = OnceLock::new();
-
-    fn to_wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(std::iter::once(0)).collect()
-    }
-
-    struct ParsedUrl {
-        host: String,
-        port: u16,
-        path_and_query: String,
-        is_https: bool,
-    }
-
-    fn parse_url(url: &str) -> Result<ParsedUrl, String> {
-        let trimmed = url.trim();
-        let (is_https, rest) = if let Some(r) = trimmed.strip_prefix("https://") {
-            (true, r)
-        } else if let Some(r) = trimmed.strip_prefix("http://") {
-            (false, r)
-        } else {
-            return Err(format!("URL không hợp lệ: {trimmed}"));
-        };
-        let (authority, path_and_query) = match rest.find('/') {
-            Some(i) => (&rest[..i], rest[i..].to_string()),
-            None => (rest, "/".to_string()),
-        };
-        let (host, port) = match authority.rfind(':') {
-            Some(i) => {
-                if let Ok(p) = authority[i + 1..].parse::<u16>() {
-                    (authority[..i].to_string(), p)
-                } else {
-                    (authority.to_string(), if is_https { 443 } else { 80 })
-                }
-            }
-            None => (authority.to_string(), if is_https { 443 } else { 80 }),
-        };
-        if host.is_empty() {
-            return Err(format!("Thiếu host trong URL: {trimmed}"));
-        }
-        Ok(ParsedUrl {
-            host,
-            port,
-            path_and_query,
-            is_https,
-        })
-    }
-
-    pub fn get_client() -> Option<&'static WinHttpClient> {
-        CLIENT
-            .get_or_init(|| unsafe {
-                let hmod = LoadLibraryA(b"winhttp.dll\0".as_ptr() as *const c_char);
-                if hmod.is_null() {
-                    return None;
-                }
-                macro_rules! sym {
-                    ($name:literal, $ty:ty) => {{
-                        let p = GetProcAddress(hmod, concat!($name, "\0").as_ptr() as *const c_char);
-                        if p.is_null() {
-                            return None;
-                        }
-                        std::mem::transmute::<*mut c_void, $ty>(p)
-                    }};
-                }
-                let open = sym!("WinHttpOpen", FnWinHttpOpen);
-                let connect = sym!("WinHttpConnect", FnWinHttpConnect);
-                let open_request = sym!("WinHttpOpenRequest", FnWinHttpOpenRequest);
-                let add_headers = sym!("WinHttpAddRequestHeaders", FnWinHttpAddRequestHeaders);
-                let send_request = sym!("WinHttpSendRequest", FnWinHttpSendRequest);
-                let receive_response = sym!("WinHttpReceiveResponse", FnWinHttpReceiveResponse);
-                let query_available = sym!("WinHttpQueryDataAvailable", FnWinHttpQueryDataAvailable);
-                let read_data = sym!("WinHttpReadData", FnWinHttpReadData);
-                let set_timeouts = sym!("WinHttpSetTimeouts", FnWinHttpSetTimeouts);
-                let close_handle = sym!("WinHttpCloseHandle", FnWinHttpCloseHandle);
-
-                let ua = to_wide("DuckAIManager/2.0");
-                let mut session = open(
-                    ua.as_ptr(),
-                    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-                    std::ptr::null(),
-                    std::ptr::null(),
-                    0,
-                );
-                if session.is_null() {
-                    session = open(
-                        ua.as_ptr(),
-                        WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                        std::ptr::null(),
-                        std::ptr::null(),
-                        0,
-                    );
-                }
-                if session.is_null() {
-                    return None;
-                }
-                Some(WinHttpClient {
-                    session: session as usize,
-                    connect,
-                    open_request,
-                    add_headers,
-                    send_request,
-                    receive_response,
-                    query_available,
-                    read_data,
-                    set_timeouts,
-                    close_handle,
-                })
-            })
-            .as_ref()
-    }
-
-    pub fn is_available() -> bool {
-        get_client().is_some()
-    }
-
-    struct HandleGuard {
-        h: HInternet,
-        close: FnWinHttpCloseHandle,
-    }
-    impl Drop for HandleGuard {
-        fn drop(&mut self) {
-            if !self.h.is_null() {
-                unsafe {
-                    (self.close)(self.h);
-                }
-            }
-        }
-    }
-
-    pub fn post_streaming<F>(
-        url: &str,
-        headers: &[(&str, String)],
-        payload_bytes: &[u8],
-        timeout_ms: i32,
-        mut on_chunk: F,
-    ) -> Result<(), String>
-    where
-        F: FnMut(&[u8]),
-    {
-        let client = get_client().ok_or_else(|| "winhttp.dll không khả dụng".to_string())?;
-        let parsed = parse_url(url)?;
-        let host_w = to_wide(&parsed.host);
-        let method_w = to_wide("POST");
-        let path_w = to_wide(&parsed.path_and_query);
-
-        unsafe {
-            let h_conn = (client.connect)(client.session as HInternet, host_w.as_ptr(), parsed.port, 0);
-            if h_conn.is_null() {
-                return Err(format!("WinHttpConnect thất bại tới {}", parsed.host));
-            }
-            let _conn_guard = HandleGuard { h: h_conn, close: client.close_handle };
-
-            let flags = if parsed.is_https { WINHTTP_FLAG_SECURE } else { 0 };
-            let h_req = (client.open_request)(
-                h_conn,
-                method_w.as_ptr(),
-                path_w.as_ptr(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null(),
-                flags,
-            );
-            if h_req.is_null() {
-                return Err("WinHttpOpenRequest thất bại".to_string());
-            }
-            let _req_guard = HandleGuard { h: h_req, close: client.close_handle };
-
-            let _ = (client.set_timeouts)(h_req, 10_000, 10_000, timeout_ms, timeout_ms);
-
-            let mut hdr_block = String::from("Content-Type: application/json\r\nConnection: keep-alive\r\n");
-            for (k, v) in headers {
-                hdr_block.push_str(k);
-                hdr_block.push_str(": ");
-                hdr_block.push_str(v);
-                hdr_block.push_str("\r\n");
-            }
-            let hdr_w = to_wide(&hdr_block);
-            let _ = (client.add_headers)(
-                h_req,
-                hdr_w.as_ptr(),
-                (hdr_w.len().saturating_sub(1)) as u32,
-                WINHTTP_ADDREQ_FLAG_ADD | WINHTTP_ADDREQ_FLAG_REPLACE,
-            );
-
-            let body_ptr = if payload_bytes.is_empty() {
-                std::ptr::null()
-            } else {
-                payload_bytes.as_ptr() as *const c_void
-            };
-            let body_len = payload_bytes.len() as u32;
-            let sent = (client.send_request)(
-                h_req,
-                std::ptr::null(),
-                0,
-                body_ptr,
-                body_len,
-                body_len,
-                0,
-            );
-            if sent == 0 {
-                return Err("WinHttpSendRequest thất bại (lỗi kết nối mạng hoặc TLS)".to_string());
-            }
-
-            if (client.receive_response)(h_req, std::ptr::null_mut()) == 0 {
-                return Err("WinHttpReceiveResponse thất bại (timeout hoặc mất kết nối)".to_string());
-            }
-
-            let mut buf = vec![0u8; 8192];
-            loop {
-                let mut avail: u32 = 0;
-                if (client.query_available)(h_req, &mut avail) == 0 {
-                    break;
-                }
-                if avail == 0 {
-                    break;
-                }
-                let to_read = (avail as usize).min(buf.len()) as u32;
-                let mut read: u32 = 0;
-                if (client.read_data)(h_req, buf.as_mut_ptr() as *mut c_void, to_read, &mut read) == 0 {
-                    break;
-                }
-                if read == 0 {
-                    break;
-                }
-                on_chunk(&buf[..read as usize]);
-            }
-        }
-        Ok(())
-    }
-
-    pub fn post_bytes(
-        url: &str,
-        headers: &[(&str, String)],
-        payload_bytes: &[u8],
-        timeout_ms: i32,
-    ) -> Result<Vec<u8>, String> {
-        let mut out = Vec::with_capacity(4096);
-        post_streaming(url, headers, payload_bytes, timeout_ms, |chunk| {
-            out.extend_from_slice(chunk);
-        })?;
-        Ok(out)
-    }
+#[tauri::command]
+pub fn router_cancel_active_turn() -> u64 {
+    ACTIVE_LLM_CANCEL_GEN.fetch_add(1, Ordering::SeqCst) + 1
 }
 
 pub fn is_winhttp_keepalive_active() -> bool {
@@ -1427,26 +1145,46 @@ fn parse_http_json_response(raw_text: &str) -> Result<serde_json::Value, String>
     Ok(v)
 }
 
-fn post_http_json_with_headers(
+fn post_http_json_with_headers_cancellable(
     url: &str,
     headers: &[(&str, String)],
     payload_str: &str,
     timeout_secs: &str,
+    cancel_gen: Option<u64>,
 ) -> Result<serde_json::Value, String> {
+    if let Some(g) = cancel_gen {
+        if is_turn_cancelled(g) {
+            return Err("USER_ABORTED".to_string());
+        }
+    }
     let timeout_ms = timeout_secs.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
 
     // 1. Primary: Native WinHTTP persistent Keep-Alive session (0 process spawn overhead)
     #[cfg(windows)]
     {
-        if let Ok(bytes) = winhttp_native::post_bytes(url, headers, payload_str.as_bytes(), timeout_ms) {
-            if !bytes.is_empty() {
+        match winhttp_native::post_bytes_cancellable(
+            url,
+            headers,
+            payload_str.as_bytes(),
+            timeout_ms,
+            || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
+        ) {
+            Ok(bytes) if !bytes.is_empty() => {
                 let text = String::from_utf8_lossy(&bytes);
                 return parse_http_json_response(&text);
             }
+            Err(e) if e == "USER_ABORTED" => return Err(e),
+            _ => {}
         }
     }
 
-    // 2. Fallback: curl.exe
+    if let Some(g) = cancel_gen {
+        if is_turn_cancelled(g) {
+            return Err("USER_ABORTED".to_string());
+        }
+    }
+
+    // 2. Fallback: curl.exe (with active cancel polling & process kill)
     let mut cmd = Command::new("curl.exe");
     cmd.args([
         "-sS",
@@ -1476,16 +1214,64 @@ fn post_http_json_with_headers(
             .write_all(payload_str.as_bytes())
             .map_err(|e| format!("Lỗi ghi payload HTTP: {e}"))?;
     }
-    let out = child
-        .wait_with_output()
-        .map_err(|e| format!("Lỗi đọc phản hồi HTTP: {e}"))?;
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let (stdout_bytes, stderr_bytes) = if let Some(g) = cancel_gen {
+        let out_pipe = child.stdout.take();
+        let err_pipe = child.stderr.take();
+        let out_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = out_pipe {
+                let _ = std::io::Read::read_to_end(&mut r, &mut buf);
+            }
+            buf
+        });
+        let err_reader = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut r) = err_pipe {
+                let _ = std::io::Read::read_to_end(&mut r, &mut buf);
+            }
+            buf
+        });
+        loop {
+            if is_turn_cancelled(g) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("USER_ABORTED".to_string());
+            }
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(e) => {
+                    let _ = child.kill();
+                    return Err(format!("Lỗi đợi curl HTTP: {e}"));
+                }
+            }
+        }
+        let ob = out_reader.join().unwrap_or_default();
+        let eb = err_reader.join().unwrap_or_default();
+        (ob, eb)
+    } else {
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("Lỗi đọc phản hồi HTTP: {e}"))?;
+        (out.stdout, out.stderr)
+    };
+
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
     if stdout.trim().is_empty() {
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = String::from_utf8_lossy(&stderr_bytes);
         return Err(format!("Endpoint không phản hồi ({stderr})."));
     }
     parse_http_json_response(&stdout)
+}
+
+fn post_http_json_with_headers(
+    url: &str,
+    headers: &[(&str, String)],
+    payload_str: &str,
+    timeout_secs: &str,
+) -> Result<serde_json::Value, String> {
+    post_http_json_with_headers_cancellable(url, headers, payload_str, timeout_secs, None)
 }
 
 fn call_gemini_endpoint(
@@ -1496,6 +1282,7 @@ fn call_gemini_endpoint(
     max_output_tokens: u32,
     thinking_budget: Option<u32>,
     timeout_str: &str,
+    cancel_gen: Option<u64>,
 ) -> Result<String, String> {
     let mut contents: Vec<serde_json::Value> = Vec::new();
     for m in messages {
@@ -1543,7 +1330,7 @@ fn call_gemini_endpoint(
         ep.model, ep.api_key
     );
 
-    match post_http_json_with_headers(&url, &[], &payload.to_string(), timeout_str) {
+    match post_http_json_with_headers_cancellable(&url, &[], &payload.to_string(), timeout_str, cancel_gen) {
         Ok(v) => {
             if let Some((text, finish_reason)) = parse_gemini_candidate_text(&v) {
                 if finish_reason == "MAX_TOKENS"
@@ -1557,6 +1344,9 @@ fn call_gemini_endpoint(
             Err(format!("Gemini ({}) không trả về nội dung.", ep.model))
         }
         Err(e) => {
+            if e == "USER_ABORTED" {
+                return Err(e);
+            }
             let low = e.to_ascii_lowercase();
             if low.contains("thinking") || low.contains("responsemimetype") || low.contains("unknown name") {
                 let simple_payload = serde_json::json!({
@@ -1567,7 +1357,7 @@ fn call_gemini_endpoint(
                         "maxOutputTokens": max_output_tokens.min(8192)
                     }
                 });
-                let v2 = post_http_json_with_headers(&url, &[], &simple_payload.to_string(), timeout_str)?;
+                let v2 = post_http_json_with_headers_cancellable(&url, &[], &simple_payload.to_string(), timeout_str, cancel_gen)?;
                 if let Some((t2, _)) = parse_gemini_candidate_text(&v2) {
                     return Ok(t2);
                 }
@@ -1585,6 +1375,7 @@ fn call_openai_compat_endpoint(
     json_mode: bool,
     max_output_tokens: u32,
     timeout_str: &str,
+    cancel_gen: Option<u64>,
 ) -> Result<String, String> {
     let mut oai_msgs: Vec<serde_json::Value> = Vec::new();
     if !system_prompt.trim().is_empty() {
@@ -1629,11 +1420,12 @@ fn call_openai_compat_endpoint(
     }
 
     let headers = [("Authorization", format!("Bearer {}", ep.api_key))];
-    let v = post_http_json_with_headers(
+    let v = post_http_json_with_headers_cancellable(
         base_url,
         &headers,
         &serde_json::Value::Object(body).to_string(),
         timeout_str,
+        cancel_gen,
     )?;
 
     let text = v["choices"][0]["message"]["content"]
@@ -1656,6 +1448,7 @@ fn call_provider_endpoint(
     max_output_tokens: u32,
     thinking_budget: Option<u32>,
     timeout_str: &str,
+    cancel_gen: Option<u64>,
 ) -> Result<String, String> {
     match ep.provider.as_str() {
         "gemini" => call_gemini_endpoint(
@@ -1666,6 +1459,7 @@ fn call_provider_endpoint(
             max_output_tokens,
             thinking_budget,
             timeout_str,
+            cancel_gen,
         ),
         "groq" => call_openai_compat_endpoint(
             ep,
@@ -1675,6 +1469,7 @@ fn call_provider_endpoint(
             json_mode,
             max_output_tokens,
             timeout_str,
+            cancel_gen,
         ),
         "cloudflare" => {
             if ep.account_id.trim().is_empty() {
@@ -1692,6 +1487,7 @@ fn call_provider_endpoint(
                     json_mode,
                     max_output_tokens,
                     timeout_str,
+                    cancel_gen,
                 )
             }
         }
@@ -1703,6 +1499,7 @@ fn call_provider_endpoint(
             json_mode,
             max_output_tokens,
             timeout_str,
+            cancel_gen,
         ),
         "openrouter" => call_openai_compat_endpoint(
             ep,
@@ -1712,6 +1509,7 @@ fn call_provider_endpoint(
             json_mode,
             max_output_tokens,
             timeout_str,
+            cancel_gen,
         ),
         "deepseek" => call_openai_compat_endpoint(
             ep,
@@ -1721,6 +1519,7 @@ fn call_provider_endpoint(
             json_mode,
             max_output_tokens,
             timeout_str,
+            cancel_gen,
         ),
         "custom" => {
             if ep.base_url.trim().is_empty() {
@@ -1735,6 +1534,7 @@ fn call_provider_endpoint(
                     json_mode,
                     max_output_tokens,
                     timeout_str,
+                    cancel_gen,
                 )
             }
         }
@@ -1776,6 +1576,7 @@ pub fn execute_9router_sync(
             max_output_tokens,
             thinking_budget,
             timeout_str,
+            None,
         );
 
         let elapsed_ms = t0.elapsed().as_millis() as u64;
@@ -2063,6 +1864,7 @@ pub async fn router_test_api_key(
             32,
             if ep.provider == "gemini" { Some(0) } else { None },
             "15",
+            None,
         );
         (resolved_acc, ep.provider, call_res)
     })
@@ -2134,9 +1936,13 @@ pub async fn ask_9router(
     }
 
     let timeout_str = if use_json || out_toks >= 12000 { "90" } else { "45" };
+    let my_gen = ACTIVE_LLM_CANCEL_GEN.load(Ordering::Relaxed);
     let mut last_err = String::new();
 
     for (idx, ep) in candidates.into_iter().enumerate() {
+        if is_turn_cancelled(my_gen) {
+            return Err("USER_ABORTED".to_string());
+        }
         let ep_clone = ep.clone();
         let sys_clone = system_prompt.clone();
         let msgs_clone = messages.clone();
@@ -2151,6 +1957,7 @@ pub async fn ask_9router(
                 out_toks,
                 thinking_budget,
                 timeout_str,
+                Some(my_gen),
             )
         })
         .await
@@ -2170,6 +1977,9 @@ pub async fn ask_9router(
                 });
             }
             Err(err) => {
+                if err == "USER_ABORTED" || is_turn_cancelled(my_gen) {
+                    return Err("USER_ABORTED".to_string());
+                }
                 router.record_failure(&ep.endpoint_id, &err);
                 last_err = format!("[{}] {}", ep.endpoint_id, err);
             }
@@ -2335,6 +2145,7 @@ fn call_gemini_agent_endpoint(
     thinking_budget: Option<u32>,
     timeout_str: &str,
     stream_tokens: bool,
+    cancel_gen: Option<u64>,
     mut on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     let mut contents: Vec<serde_json::Value> = Vec::new();
@@ -2405,11 +2216,12 @@ fn call_gemini_agent_endpoint(
         let mut raw_all = String::new();
         let mut sse_err: Option<String> = None;
 
-        let stream_res = winhttp_native::post_streaming(
+        let stream_res = winhttp_native::post_streaming_cancellable(
             &sse_url,
             &[],
             payload_str.as_bytes(),
             timeout_ms,
+            || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
             |chunk| {
                 let s = String::from_utf8_lossy(chunk);
                 if raw_all.len() < 4096 {
@@ -2483,7 +2295,7 @@ fn call_gemini_agent_endpoint(
     } else {
         "curl"
     };
-    match post_http_json_with_headers(&url, &[], &payload_str, timeout_str) {
+    match post_http_json_with_headers_cancellable(&url, &[], &payload_str, timeout_str, cancel_gen) {
         Ok(v) => {
             let mut full_text = String::new();
             let mut tool_calls = Vec::new();
@@ -2500,6 +2312,9 @@ fn call_gemini_agent_endpoint(
             Err(format!("Gemini ({}) không trả về nội dung.", ep.model))
         }
         Err(e) => {
+            if e == "USER_ABORTED" {
+                return Err(e);
+            }
             let low = e.to_ascii_lowercase();
             if low.contains("thinking") || low.contains("unknown name") || low.contains("function_declarations") {
                 let simple_payload = serde_json::json!({
@@ -2510,7 +2325,7 @@ fn call_gemini_agent_endpoint(
                         "maxOutputTokens": max_output_tokens.min(8192)
                     }
                 });
-                let v2 = post_http_json_with_headers(&url, &[], &simple_payload.to_string(), timeout_str)?;
+                let v2 = post_http_json_with_headers_cancellable(&url, &[], &simple_payload.to_string(), timeout_str, cancel_gen)?;
                 let mut full_text = String::new();
                 let mut tool_calls = Vec::new();
                 parse_gemini_parts_from_value(&v2, &mut full_text, &mut tool_calls, &mut on_token);
@@ -2539,6 +2354,7 @@ fn call_openai_compat_agent_endpoint(
     max_output_tokens: u32,
     timeout_str: &str,
     stream_tokens: bool,
+    cancel_gen: Option<u64>,
     mut on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     let mut oai_msgs: Vec<serde_json::Value> = Vec::new();
@@ -2600,11 +2416,12 @@ fn call_openai_compat_agent_endpoint(
         let mut line_buf = String::new();
         let mut raw_all = String::new();
 
-        let stream_res = winhttp_native::post_streaming(
+        let stream_res = winhttp_native::post_streaming_cancellable(
             base_url,
             &headers,
             payload_str.as_bytes(),
             timeout_ms,
+            || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
             |chunk| {
                 let s = String::from_utf8_lossy(chunk);
                 if raw_all.len() < 4096 {
@@ -2654,24 +2471,28 @@ fn call_openai_compat_agent_endpoint(
             },
         );
 
-        if stream_res.is_ok() {
-            let tool_calls: Vec<RouterToolCall> = tc_acc
-                .into_values()
-                .filter(|(_, name, _)| !name.is_empty())
-                .map(|(id, name, args_str)| {
-                    let args = serde_json::from_str(&args_str).unwrap_or_else(|_| serde_json::json!({}));
-                    RouterToolCall { id, name, args }
-                })
-                .collect();
-            if !full_text.is_empty() || !tool_calls.is_empty() {
-                return Ok(AgentCallOutcome {
-                    reply: full_text.trim().to_string(),
-                    tool_calls,
-                    used_native_tools: has_tools,
-                    streamed: true,
-                    transport: "winhttp-sse".to_string(),
-                });
+        match stream_res {
+            Ok(()) => {
+                let tool_calls: Vec<RouterToolCall> = tc_acc
+                    .into_values()
+                    .filter(|(_, name, _)| !name.is_empty())
+                    .map(|(id, name, args_str)| {
+                        let args = serde_json::from_str(&args_str).unwrap_or_else(|_| serde_json::json!({}));
+                        RouterToolCall { id, name, args }
+                    })
+                    .collect();
+                if !full_text.is_empty() || !tool_calls.is_empty() {
+                    return Ok(AgentCallOutcome {
+                        reply: full_text.trim().to_string(),
+                        tool_calls,
+                        used_native_tools: has_tools,
+                        streamed: true,
+                        transport: "winhttp-sse".to_string(),
+                    });
+                }
             }
+            Err(e) if e == "USER_ABORTED" => return Err(e),
+            Err(_) => {}
         }
     }
 
@@ -2681,22 +2502,25 @@ fn call_openai_compat_agent_endpoint(
     } else {
         "curl"
     };
-    let v = match post_http_json_with_headers(
+    let v = match post_http_json_with_headers_cancellable(
         base_url,
         &headers,
         &serde_json::Value::Object(body.clone()).to_string(),
         timeout_str,
+        cancel_gen,
     ) {
         Ok(val) => val,
+        Err(e) if e == "USER_ABORTED" => return Err(e),
         Err(e) if has_tools => {
             // Retry without native tools if provider rejects tool schema
             body.remove("tools");
             body.remove("tool_choice");
-            post_http_json_with_headers(
+            post_http_json_with_headers_cancellable(
                 base_url,
                 &headers,
                 &serde_json::Value::Object(body).to_string(),
                 timeout_str,
+                cancel_gen,
             )
             .map_err(|_| e)?
         }
@@ -2754,6 +2578,7 @@ fn call_provider_agent_endpoint(
     thinking_budget: Option<u32>,
     timeout_str: &str,
     stream_tokens: bool,
+    cancel_gen: Option<u64>,
     on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     match ep.provider.as_str() {
@@ -2767,6 +2592,7 @@ fn call_provider_agent_endpoint(
             thinking_budget,
             timeout_str,
             stream_tokens,
+            cancel_gen,
             on_token,
         ),
         "groq" => call_openai_compat_agent_endpoint(
@@ -2779,6 +2605,7 @@ fn call_provider_agent_endpoint(
             max_output_tokens,
             timeout_str,
             stream_tokens,
+            cancel_gen,
             on_token,
         ),
         "cloudflare" => {
@@ -2799,6 +2626,7 @@ fn call_provider_agent_endpoint(
                     max_output_tokens,
                     timeout_str,
                     stream_tokens,
+                    cancel_gen,
                     on_token,
                 )
             }
@@ -2813,6 +2641,7 @@ fn call_provider_agent_endpoint(
             max_output_tokens,
             timeout_str,
             stream_tokens,
+            cancel_gen,
             on_token,
         ),
         "openrouter" => call_openai_compat_agent_endpoint(
@@ -2825,6 +2654,7 @@ fn call_provider_agent_endpoint(
             max_output_tokens,
             timeout_str,
             stream_tokens,
+            cancel_gen,
             on_token,
         ),
         "deepseek" => call_openai_compat_agent_endpoint(
@@ -2837,6 +2667,7 @@ fn call_provider_agent_endpoint(
             max_output_tokens,
             timeout_str,
             stream_tokens,
+            cancel_gen,
             on_token,
         ),
         "custom" => {
@@ -2854,6 +2685,7 @@ fn call_provider_agent_endpoint(
                     max_output_tokens,
                     timeout_str,
                     stream_tokens,
+                    cancel_gen,
                     on_token,
                 )
             }
@@ -2918,10 +2750,14 @@ pub async fn ask_9router_agent(
     } else {
         "14"
     };
+    let my_gen = ACTIVE_LLM_CANCEL_GEN.load(Ordering::Relaxed);
     let mut last_err = String::new();
     let total_candidates = candidates.len();
 
     for (idx, ep) in candidates.into_iter().enumerate() {
+        if is_turn_cancelled(my_gen) {
+            return Err("USER_ABORTED".to_string());
+        }
         let _ = window.emit(
             "llm_router_status",
             format!("Thử {}/{}: {}...", idx + 1, total_candidates, ep.endpoint_id),
@@ -2936,7 +2772,7 @@ pub async fn ask_9router_agent(
 
         let call_res = tauri::async_runtime::spawn_blocking(move || {
             let mut emit_cb = |delta: &str| {
-                if !delta.is_empty() {
+                if !delta.is_empty() && !is_turn_cancelled(my_gen) {
                     let _ = win_clone.emit("llm_stream_token", delta);
                 }
             };
@@ -2950,6 +2786,7 @@ pub async fn ask_9router_agent(
                 thinking_budget,
                 timeout_str,
                 do_stream,
+                Some(my_gen),
                 if do_stream { Some(&mut emit_cb) } else { None },
             )
         })
@@ -2974,6 +2811,9 @@ pub async fn ask_9router_agent(
                 });
             }
             Err(err) => {
+                if err == "USER_ABORTED" || is_turn_cancelled(my_gen) {
+                    return Err("USER_ABORTED".to_string());
+                }
                 router.record_failure(&ep.endpoint_id, &err);
                 let short_err: String = err.chars().take(64).collect();
                 let _ = window.emit(
@@ -3031,6 +2871,7 @@ pub async fn ask_9router_ref(
                 out_toks,
                 None,
                 timeout_str,
+                None,
             )
         })
         .await

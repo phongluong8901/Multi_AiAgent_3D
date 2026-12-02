@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { listen } from '@tauri-apps/api/event';
 import { appState } from './core/state';
 import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene';
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
@@ -32,6 +33,7 @@ import { isDesktopIconTaskActive } from './physics/desktopIconInteract';
 import {
   initUi,
   isCompanionOrbSettling,
+  isWebEggSettling,
   isTypewriterActive,
   speakMessage,
   triggerDance,
@@ -51,6 +53,7 @@ import {
 } from './core/animationBinder';
 import { initUiMotion } from './frontend/uiMotion';
 import { sampleActiveVoiceLipSync } from './frontend/features/voiceTts';
+import { needsFullScreenForWebEggs } from './frontend/features/liveWebEggUi';
 
 const container = document.getElementById('canvas-container') as HTMLElement;
 initScene(container);
@@ -151,6 +154,14 @@ let lastRenderedFacing = appState.facingAngle;
 let rafId: number | null = null;
 let idleTimerId: number | null = null;
 let wasThrottledIdle = false;
+let is3dPausedByTray = false;
+
+void listen('desktop-mate://tray-toggle-3d-pause', () => {
+  is3dPausedByTray = !is3dPausedByTray;
+  if (!is3dPausedByTray) {
+    wakeRenderLoopNow();
+  }
+});
 
 function scheduleNextFrame(delayMs: number) {
   if (rafId !== null || idleTimerId !== null) return;
@@ -208,12 +219,12 @@ function animate() {
     rafIntervalMs = rafIntervalMs * 0.9 + rawDt * 0.1;
   }
 
-  if (document.hidden) {
+  if (document.hidden || is3dPausedByTray) {
     lastFrameMs = now;
     nextRenderDueMs = now;
     idleStillSec = 0;
     wasThrottledIdle = true;
-    scheduleNextFrame(250);
+    scheduleNextFrame(is3dPausedByTray ? 600 : 250);
     return;
   }
 
@@ -237,6 +248,7 @@ function animate() {
     isP2pSessionActive() ||
     isDesktopIconTaskActive() ||
     hasWideParticlesOrEffects() ||
+    needsFullScreenForWebEggs() ||
     appState.activeWindowTask !== null ||
     appState.state === 'FLYING_ROCKET' ||
     appState.state === 'PARACHUTING' ||
@@ -252,7 +264,8 @@ function animate() {
     Math.abs(appState.squashY - 1.0) > 0.004 ||
     Math.abs(appState.squashVelX) > 0.02 ||
     Math.abs(appState.squashVelY) > 0.02 ||
-    isCompanionOrbSettling();
+    isCompanionOrbSettling() ||
+    isWebEggSettling();
 
   const isActiveMotion =
     ACTIVE_MOTION_STATES.has(appState.state) ||
@@ -272,14 +285,21 @@ function animate() {
   if (isActiveMotion) {
     idleStillSec = 0;
   } else {
-    idleStillSec = Math.min(10, idleStillSec + Math.min(0.05, Math.max(0.001, rawDt / 1000)));
+    idleStillSec = Math.min(30, idleStillSec + Math.min(0.05, Math.max(0.001, rawDt / 1000)));
   }
 
+  const deepIdle = !isActiveMotion && idleStillSec >= 12.0;
   const shouldThrottleIdle = !isActiveMotion && (appState.ecoMode || idleStillSec >= 3.0);
-  if (shouldThrottleIdle) {
-    if (now - lastFrameMs < 24) {
+  if (deepIdle) {
+    if (now - lastFrameMs < 80) {
       wasThrottledIdle = true;
-      scheduleNextFrame(24);
+      scheduleNextFrame(80);
+      return;
+    }
+  } else if (shouldThrottleIdle) {
+    if (now - lastFrameMs < 33) {
+      wasThrottledIdle = true;
+      scheduleNextFrame(33);
       return;
     }
   } else if (rafIntervalMs < 12.8) {

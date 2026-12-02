@@ -24,8 +24,9 @@ export const englishCoachModalHtml = `
       <span id="eng-coach-due-badge" class="badge eng-kpi-pill">Cần ôn SRS: 0</span>
     </div>
 
-    <div class="studio-tabs-bar" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 10px;">
+    <div class="studio-tabs-bar" style="grid-template-columns: repeat(5, 1fr); margin-bottom: 10px;">
       <button id="tab-btn-eng-learn" class="studio-tab-btn active" data-eng-tab="learn" type="button">Flashcard &amp; Tra Từ</button>
+      <button id="tab-btn-eng-translate" class="studio-tab-btn" data-eng-tab="translate" type="button">Dịch Từ</button>
       <button id="tab-btn-eng-srs" class="studio-tab-btn" data-eng-tab="srs" type="button">
         <span>Sổ Từ SRS</span>
         <span id="eng-srs-count-badge" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 5px;">0</span>
@@ -126,6 +127,59 @@ export const englishCoachModalHtml = `
         <button class="eng-grade-btn eng-q4" data-srs-q="4" type="button">Nhớ Tốt (4)</button>
         <button class="eng-grade-btn eng-q5" data-srs-q="5" type="button">Quá Dễ (5)</button>
       </div>
+    </div>
+
+    <!-- TAB 1b: DỊCH TỪ & CÂU ANH - VIỆT -->
+    <div id="eng-pane-translate" class="eng-coach-pane" style="display: none;">
+      <div class="eng-trans-toolbar">
+        <select id="eng-trans-direction" class="dash-select" title="Chiều dịch">
+          <option value="en->vi">Anh -&gt; Việt</option>
+          <option value="vi->en">Việt -&gt; Anh</option>
+          <option value="auto->vi">Tự động -&gt; Việt</option>
+          <option value="auto->en">Tự động -&gt; Anh</option>
+        </select>
+        <button id="btn-eng-trans-swap" class="btn-mini-action" type="button" title="Đảo chiều dịch">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m16 3 4 4-4 4"></path>
+            <path d="M20 7H4"></path>
+            <path d="m8 21-4-4 4-4"></path>
+            <path d="M4 17h16"></path>
+          </svg>
+          <span>Đảo Chiều</span>
+        </button>
+        <span id="eng-trans-engine-badge" class="badge" style="margin-left: auto; font-size: 9.5px;">Sẵn sàng</span>
+      </div>
+
+      <textarea
+        id="eng-trans-input"
+        class="eng-speak-transcript"
+        rows="3"
+        placeholder="Nhập từ vựng, cụm từ hoặc câu để dịch (Enter dịch nhanh, Shift+Enter xuống dòng)..."
+      ></textarea>
+
+      <div class="eng-trans-actions">
+        <button id="btn-eng-trans-quick" class="studio-btn-primary" type="button" style="width: auto; padding: 6px 14px;">Dịch Nhanh</button>
+        <button id="btn-eng-trans-ai" class="btn-mini-action eng-btn-accent" type="button">Dịch AI + Phân Tích</button>
+        <button id="btn-eng-trans-clear" class="btn-mini-action" type="button">Xóa</button>
+      </div>
+
+      <div id="eng-trans-result-card" class="eng-trans-result-card">
+        <div id="eng-trans-meta" class="eng-trans-meta">Nhập từ tiếng Anh hoặc tiếng Việt ở trên để dịch tức thì.</div>
+        <div id="eng-trans-output" class="eng-trans-output"></div>
+        <div id="eng-trans-ai-notes" class="eng-trans-ai-notes" style="display: none;"></div>
+        <div id="eng-trans-result-actions" class="eng-trans-result-actions" style="display: none;">
+          <button id="btn-eng-trans-speak" class="btn-mini-action" type="button">Nghe Phát Âm</button>
+          <button id="btn-eng-trans-copy" class="btn-mini-action" type="button">Copy</button>
+          <button id="btn-eng-trans-save-srs" class="btn-mini-action eng-btn-green" type="button">Lưu Sổ SRS</button>
+          <button id="btn-eng-trans-to-card" class="btn-mini-action eng-btn-accent" type="button">Mở Flashcard</button>
+        </div>
+      </div>
+
+      <div class="eng-trans-hist-head">
+        <span>Lịch sử dịch gần đây</span>
+        <button id="btn-eng-trans-clear-hist" class="btn-mini-action" type="button" style="padding: 1px 8px; font-size: 10px;">Xóa lịch sử</button>
+      </div>
+      <div id="eng-trans-history" class="dash-scroll-list eng-trans-history"></div>
     </div>
 
     <!-- TAB 2: SỔ TỪ & ÔN TẬP SRS SM-2 -->
