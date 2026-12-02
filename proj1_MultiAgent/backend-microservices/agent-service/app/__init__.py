@@ -1,4 +1,0 @@
-"""
-Agent Service App Package
-"""
-
