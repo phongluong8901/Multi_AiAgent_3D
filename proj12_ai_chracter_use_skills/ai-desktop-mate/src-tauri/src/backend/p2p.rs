@@ -1340,6 +1340,23 @@ fn handle_http_client(
             return;
         }
 
+        if method == "GET" && path == "/api/deck/chat" {
+            let mem_state = app_handle.state::<crate::backend::memory::MemoryState>();
+            let items =
+                crate::backend::memory::memory_get_recent_chats(mem_state, 30).unwrap_or_default();
+            let resp = serde_json::json!({
+                "ok": true,
+                "items": items,
+            });
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &resp.to_string(),
+            );
+            return;
+        }
+
         if method == "POST" && path == "/api/deck/action" {
             let act = body_json
                 .get("action")

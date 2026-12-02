@@ -1463,6 +1463,41 @@ pub fn cloud_open_web_companion(mem_state: State<'_, MemoryState>) -> Result<Str
     Ok(base.to_string())
 }
 
+#[tauri::command]
+pub async fn cloud_create_mobile_pair_url(
+    mem_state: State<'_, MemoryState>,
+) -> Result<String, String> {
+    let cfg = load_effective_cloud_config(&mem_state);
+    let base = cfg.cloud_hub_api_url.trim().trim_end_matches('/').to_string();
+    if base.is_empty() {
+        return Err("Chưa cấu hình CLOUD_HUB_API_URL.".to_string());
+    }
+    let sess = ensure_valid_session_for_cloud(&mem_state)?;
+    let tok = session_bearer(&sess).to_string();
+    let endpoint = format!("{base}/api/pair/create");
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let raw = curl_post_json_bearer(&endpoint, &tok, &serde_json::json!({}), 12)?;
+        let val: serde_json::Value = serde_json::from_str(&raw)
+            .map_err(|_| "Cloud Hub chưa hỗ trợ /api/pair/create.".to_string())?;
+        if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+            if let Some(code) = val.get("code").and_then(|v| v.as_str()) {
+                let clean = code.trim();
+                if !clean.is_empty() {
+                    return Ok(format!("{base}/?pair={clean}"));
+                }
+            }
+        }
+        Err(val
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Không tạo được mã QR ghép nối tự động.")
+            .to_string())
+    })
+    .await
+    .map_err(|e| format!("Lỗi tạo QR ghép nối: {e}"))?
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct CloudMemorySyncResult {
     pub ok: bool,

@@ -292,6 +292,29 @@ export const webCompanionHtml = `<!DOCTYPE html>
       flex-shrink: 0;
     }
 
+    /* Quick Prompt Chips */
+    .chips-row {
+      flex-shrink: 0;
+      display: flex;
+      gap: 6px;
+      padding: 6px 12px;
+      overflow-x: auto;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      background: rgba(9, 14, 28, 0.85);
+    }
+    .chips-row::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(14, 165, 233, 0.14);
+      color: #bae6fd;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     /* Sticky Composer */
     .composer {
       flex-shrink: 0;
@@ -474,6 +497,13 @@ export const webCompanionHtml = `<!DOCTYPE html>
           <span id="live-phase-timer" class="phase-timer">0.0s</span>
         </div>
 
+        <div class="chips-row">
+          <button class="chip" type="button" data-quick-prompt="các tiến trình nào đang chạy">Tiến trình PC</button>
+          <button class="chip" type="button" data-quick-prompt="kiểm tra dung lượng máy">Dung lượng máy</button>
+          <button class="chip" type="button" data-quick-prompt="ping google.com và kiểm tra ipconfig">Kiểm tra mạng</button>
+          <button class="chip" type="button" data-quick-prompt="mở agent chrome cổng 9222 rồi liệt kê danh sách tab">Chrome 9222</button>
+        </div>
+
         <div class="composer">
           <button id="btn-web-ptt" class="icon-btn" type="button" title="Nhấn nói (Ctrl+Space)">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -523,7 +553,11 @@ export const webCompanionHtml = `<!DOCTYPE html>
               <button type="button" data-pc-deck="prev">Prev</button>
               <button type="button" data-pc-deck="play_pause">Play/Pause</button>
               <button type="button" data-pc-deck="next">Next</button>
+              <button type="button" data-pc-deck="brightness_down">Độ Sáng -</button>
+              <button type="button" data-pc-deck="brightness_up">Độ Sáng +</button>
               <button type="button" data-pc-deck="clean_ram">Dọn RAM</button>
+              <button type="button" data-pc-deck="show_desktop">Hiện Desktop</button>
+              <button type="button" data-pc-deck="pull_clip">Lấy Clipboard</button>
               <button type="button" class="danger" data-pc-deck="lock_pc">Khóa PC</button>
             </div>
             <div class="row">
@@ -533,7 +567,7 @@ export const webCompanionHtml = `<!DOCTYPE html>
               <button id="btn-cloud-clip" type="button" style="flex:1;">Chép Vào PC</button>
               <button id="btn-cloud-open" type="button" style="flex:1;">Mở Trên PC</button>
             </div>
-            <div id="cloud-vocab-box" class="skill-item" style="display:none;"></div>
+            <div id="cloud-vocab-box" class="skill-item" style="display:none;cursor:pointer;"></div>
           </div>
         </section>
 
@@ -575,6 +609,7 @@ export const webCompanionHtml = `<!DOCTYPE html>
     const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
     const queryParams = new URLSearchParams(location.search);
     const incomingToken = hashParams.get('token') || queryParams.get('token');
+    const incomingPairCode = (queryParams.get('pair') || hashParams.get('pair') || '').trim();
     if (incomingToken) {
       localStorage.setItem(TOKEN_KEY, incomingToken);
       history.replaceState(null, '', location.pathname);
@@ -961,7 +996,14 @@ export const webCompanionHtml = `<!DOCTYPE html>
 
     async function sendChat(text) {
       const clean = (text || '').trim();
-      if (!clean || !token) return;
+      if (!clean) return;
+      if (!token) {
+        tokenBox.style.display = 'flex';
+        syncBadge.className = 'badge warn';
+        syncBadge.textContent = '[CHƯA ĐĂNG NHẬP]';
+        authLabel.textContent = 'Chưa đăng nhập! Quét mã QR từ PC (tab Mobile QR Deck) để tự kết nối.';
+        return;
+      }
       chatInput.value = '';
 
       // Optimistic user bubble + immediate live phase bar so UI feels instant
@@ -1075,16 +1117,36 @@ export const webCompanionHtml = `<!DOCTYPE html>
       var v = (document.getElementById('inp-cloud-clip').value || '').trim();
       if (v) sendChat('/pc_deck open:' + v);
     };
+    document.querySelectorAll('[data-quick-prompt]').forEach((chip) => {
+      chip.onclick = () => sendChat(chip.getAttribute('data-quick-prompt'));
+    });
     document.getElementById('btn-cloud-vocab-draw').onclick = async () => {
       try {
         var res = await fetch('/api/vocab/random').then((r) => r.json());
         var box = document.getElementById('cloud-vocab-box');
         if (res && res.ok && res.item && box) {
+          var item = res.item;
           box.style.display = 'flex';
-          box.textContent =
-            '[' + (res.item.level || 'B2') + '] ' + res.item.word + ' ' + (res.item.phonetic || '') +
-            ' — ' + (res.item.meaning_vi || res.item.definition_en || '') +
-            (res.item.example_en ? (' | VD: ' + res.item.example_en) : '');
+          box.innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">' +
+              '<strong style="font-size:15px;color:#f8fafc;">' + escapeHtml(item.word || '') + '</strong>' +
+              '<span class="badge ok">' + escapeHtml(item.level || 'B2') + '</span>' +
+            '</div>' +
+            '<div style="font-size:11.5px;color:#7dd3fc;font-family:ui-monospace,monospace;">' + escapeHtml(item.phonetic || '') + '</div>' +
+            '<div style="font-size:13px;color:#6ee7b7;font-weight:600;">' + escapeHtml(item.meaning_vi || item.definition_en || '') + '</div>' +
+            (item.example_en ? ('<div style="font-size:11.5px;color:#cbd5e1;font-style:italic;">VD: ' + escapeHtml(item.example_en) + '</div>') : '') +
+            '<div class="row" style="margin-top:4px;"><button type="button" id="btn-cloud-vocab-tts" style="padding:5px 10px;font-size:11px;">Đọc Phát Âm</button></div>';
+          var ttsBtn = document.getElementById('btn-cloud-vocab-tts');
+          if (ttsBtn) {
+            ttsBtn.onclick = function (ev) {
+              ev.stopPropagation();
+              if (!window.speechSynthesis || !item.word) return;
+              window.speechSynthesis.cancel();
+              var u = new SpeechSynthesisUtterance(item.word);
+              u.lang = 'en-US'; u.rate = 0.92;
+              window.speechSynthesis.speak(u);
+            };
+          }
         }
       } catch {}
     };
@@ -1128,8 +1190,37 @@ export const webCompanionHtml = `<!DOCTYPE html>
       pttBtn.title = 'Trình duyệt không hỗ trợ Web Speech API';
     }
 
+    async function claimPairCodeIfPresent() {
+      if (!incomingPairCode) return;
+      showLivePhase('[QR LOGIN] Đang tự động đăng nhập từ mã QR PC...');
+      try {
+        const res = await fetch('/api/pair/claim?code=' + encodeURIComponent(incomingPairCode));
+        const data = await res.json();
+        if (data && data.ok && data.token) {
+          token = String(data.token);
+          localStorage.setItem(TOKEN_KEY, token);
+          history.replaceState(null, '', location.pathname);
+          updateAuthUi(data.email || '');
+          hideLivePhase();
+          await loadChat(true);
+          await loadSkills();
+          return;
+        }
+        hideLivePhase();
+        syncBadge.className = 'badge err';
+        syncBadge.textContent = '[QR EXPIRED]';
+        authLabel.textContent = (data && data.error) || 'Mã QR đã hết hạn, hãy mở lại Mobile QR Deck trên PC.';
+      } catch {
+        hideLivePhase();
+        syncBadge.className = 'badge warn';
+        syncBadge.textContent = '[OFFLINE]';
+      }
+    }
+
     updateAuthUi('');
-    if (token) {
+    if (incomingPairCode) {
+      void claimPairCodeIfPresent();
+    } else if (token) {
       loadChat(true);
       loadSkills();
     }

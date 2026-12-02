@@ -12,7 +12,7 @@ use crate::backend::automation_desktop::{
 use crate::backend::cloud_hub::{
     cloud_check_hub_health, cloud_delete_community_skill, cloud_get_auth_status, cloud_get_config,
     cloud_google_login, cloud_google_logout, cloud_install_community_skill,
-    cloud_list_community_skills, cloud_open_web_companion, cloud_publish_pack_skill,
+    cloud_create_mobile_pair_url, cloud_list_community_skills, cloud_open_web_companion, cloud_publish_pack_skill,
     cloud_publish_skill, cloud_save_config,
     cloud_sync_chat_pull, cloud_sync_chat_push, cloud_sync_chat_stream_chunk,
     cloud_sync_cognitive_memory, cloud_toggle_star_skill,
@@ -269,6 +269,7 @@ pub fn run() {
             cloud_sync_chat_push,
             cloud_sync_chat_stream_chunk,
             cloud_open_web_companion,
+            cloud_create_mobile_pair_url,
             auto_mouse_click,
             auto_type_text,
             auto_press_hotkey,

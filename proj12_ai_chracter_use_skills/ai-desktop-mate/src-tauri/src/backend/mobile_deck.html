@@ -2,76 +2,245 @@
 <html lang="vi">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Duck AI - Mobile Remote Deck &amp; Flashcards</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#070d1a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Duck AI - Wi-Fi LAN Mobile Deck</title>
   <style>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
-      margin: 0;
-      padding: 12px;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: #070d1a;
-      color: #f8fafc;
-      min-height: 100vh;
+    @keyframes pulseDot {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.45); opacity: 0.45; }
     }
-    .shell { max-width: 500px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(6px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: radial-gradient(circle at 18% 0%, #0f1f3d 0%, #070d1a 52%, #050914 100%);
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      overflow: hidden;
+    }
+
+    /* Top Header */
+    .topbar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: calc(10px + env(safe-area-inset-top)) 14px 10px 14px;
+      background: rgba(9, 15, 30, 0.94);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.22);
+      backdrop-filter: blur(18px);
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
+    .brand-icon {
+      width: 34px; height: 34px; border-radius: 11px;
+      background: linear-gradient(135deg, rgba(14, 165, 233, 0.32), rgba(16, 185, 129, 0.28));
+      border: 1px solid rgba(125, 211, 252, 0.45);
+      display: inline-flex; align-items: center; justify-content: center;
+      color: #bae6fd; flex-shrink: 0;
+    }
+    .brand-text { min-width: 0; }
+    .title { font-size: 13.5px; font-weight: 800; color: #f0f9ff; letter-spacing: 0.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sub { font-size: 11px; color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .badge {
+      font-size: 10px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.35); color: #cbd5e1; white-space: nowrap;
+    }
+    .badge.ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.55); color: #6ee7b7; }
+    .badge.err { background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
+
+    .pin-bar {
+      flex-shrink: 0;
+      display: none;
+      gap: 8px;
+      padding: 9px 14px;
+      background: rgba(15, 23, 42, 0.96);
+      border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+    }
+
+    .toast {
+      flex-shrink: 0;
+      font-size: 11.5px;
+      color: #bae6fd;
+      padding: 6px 14px;
+      background: rgba(14, 165, 233, 0.1);
+      border-bottom: 1px solid rgba(56, 189, 248, 0.18);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Main Content Area */
+    .main-area {
+      flex: 1;
+      min-height: 0;
+      display: flex;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .pane {
+      display: none;
+      width: min(680px, 100%);
+      height: 100%;
+      flex-direction: column;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .pane.active { display: flex; }
+    .scroll-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      -webkit-overflow-scrolling: touch;
+    }
+
     .card {
-      background: #0f172a;
-      border: 1px solid rgba(56, 189, 248, 0.28);
+      background: rgba(13, 21, 39, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.22);
       border-radius: 14px;
       padding: 12px;
-      box-shadow: 0 4px 0 rgba(2, 6, 23, 0.85), 0 10px 24px rgba(0, 0, 0, 0.45);
+      box-shadow: 0 8px 24px rgba(2, 6, 23, 0.42);
     }
-    .hdr { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
-    .title { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 800; color: #38bdf8; letter-spacing: 0.3px; }
-    .sub { font-size: 11px; color: #94a3b8; margin-top: 3px; }
-    .badge {
-      font-size: 10px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
-      background: rgba(30, 41, 59, 0.9); border: 1px solid rgba(148, 163, 184, 0.35); color: #cbd5e1;
+    .sec-lbl {
+      font-size: 10.5px; font-weight: 700; color: #7dd3fc;
+      text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px;
     }
-    .badge.ok { background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; }
-    .badge.err { background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.55); color: #fca5a5; }
-    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-    .tab-btn {
-      padding: 9px 6px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, 0.25);
-      background: #131c31; color: #94a3b8; font-size: 11.5px; font-weight: 700; cursor: pointer;
-      box-shadow: 0 2px 0 rgba(2, 6, 23, 0.8);
-    }
-    .tab-btn.active {
-      background: rgba(14, 165, 233, 0.22); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe;
-    }
-    .sec-lbl { font-size: 10.5px; font-weight: 700; color: #7dd3fc; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 7px; }
     .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; }
     .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+
+    /* Chat Bubbles */
+    .c-msg {
+      padding: 10px 13px; border-radius: 16px; font-size: 13.5px; line-height: 1.5;
+      word-break: break-word; max-width: 88%; animation: fadeUp 0.18s ease-out;
+    }
+    .c-msg.user {
+      align-self: flex-end;
+      background: linear-gradient(135deg, #1d4ed8, #2563eb);
+      border: 1px solid rgba(147, 197, 253, 0.42);
+      color: #f8fafc;
+      border-bottom-right-radius: 5px;
+    }
+    .c-msg.assistant {
+      align-self: flex-start;
+      background: rgba(24, 34, 56, 0.92);
+      border: 1px solid rgba(148, 163, 184, 0.24);
+      color: #e2e8f0;
+      border-bottom-left-radius: 5px;
+    }
+    .c-meta { font-size: 10px; color: #94a3b8; margin-bottom: 4px; font-weight: 600; }
+    .c-msg.user .c-meta { color: rgba(226, 232, 240, 0.78); }
+    .c-body { white-space: pre-wrap; }
+    .c-body code {
+      background: rgba(2, 6, 23, 0.65); border: 1px solid rgba(148, 163, 184, 0.22);
+      border-radius: 5px; padding: 1px 5px; font-family: ui-monospace, monospace; font-size: 12px; color: #7dd3fc;
+    }
+    .c-body pre {
+      margin: 6px 0; padding: 8px 10px; border-radius: 9px; background: rgba(2, 6, 23, 0.85);
+      border: 1px solid rgba(148, 163, 184, 0.22); overflow-x: auto; font-size: 12px; white-space: pre;
+    }
+    .c-body pre code { background: transparent; border: none; padding: 0; color: inherit; }
+    .c-body a { color: #38bdf8; text-decoration: underline; }
+
+    /* Quick Chips */
+    .chips-row {
+      flex-shrink: 0;
+      display: flex;
+      gap: 6px;
+      padding: 6px 12px;
+      overflow-x: auto;
+      border-top: 1px solid rgba(148, 163, 184, 0.12);
+      background: rgba(9, 14, 28, 0.82);
+    }
+    .chips-row::-webkit-scrollbar { display: none; }
+    .chip {
+      flex-shrink: 0;
+      padding: 5px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      background: rgba(14, 165, 233, 0.14);
+      color: #bae6fd;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .chip:active { transform: scale(0.96); }
+
+    /* Live Phase Bar */
+    .phase-bar {
+      flex-shrink: 0;
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 12px;
+      background: rgba(14, 165, 233, 0.12);
+      border-top: 1px solid rgba(56, 189, 248, 0.28);
+      font-size: 11.5px;
+      color: #bae6fd;
+    }
+    .phase-bar.active { display: flex; }
+    .phase-dot {
+      width: 8px; height: 8px; border-radius: 50%; background: #38bdf8;
+      box-shadow: 0 0 10px #38bdf8; flex-shrink: 0; animation: pulseDot 1.15s infinite;
+    }
+
+    /* Sticky Composer */
+    .composer {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 8px 10px;
+      border-top: 1px solid rgba(148, 163, 184, 0.16);
+      background: rgba(8, 13, 26, 0.96);
+    }
+
+    input, textarea {
+      width: 100%; padding: 9px 11px; border-radius: 10px;
+      background: rgba(2, 6, 23, 0.9); border: 1px solid rgba(148, 163, 184, 0.3);
+      color: #f8fafc; font-size: 13.5px; outline: none;
+    }
+    input:focus, textarea:focus { border-color: #38bdf8; }
+
     .deck-btn {
-      min-height: 44px; padding: 8px 10px; border-radius: 10px;
+      min-height: 42px; padding: 8px 10px; border-radius: 10px;
       border: 1px solid rgba(148, 163, 184, 0.28); background: #1e293b; color: #f1f5f9;
       font-size: 12px; font-weight: 700; cursor: pointer;
       display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      box-shadow: 0 3px 0 rgba(2, 6, 23, 0.85); touch-action: manipulation; user-select: none;
+      touch-action: manipulation; user-select: none;
     }
-    .deck-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 rgba(2, 6, 23, 0.85); }
-    .deck-btn.accent { background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+    .deck-btn:active { transform: scale(0.97); }
+    .deck-btn.accent { background: rgba(14, 165, 233, 0.22); border-color: rgba(56, 189, 248, 0.5); color: #bae6fd; }
+    .deck-btn.primary { background: linear-gradient(135deg, #0284c7, #2563eb); border-color: rgba(125, 211, 252, 0.55); color: #ffffff; }
     .deck-btn.green { background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.5); color: #a7f3d0; }
     .deck-btn.warn { background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.48); color: #fde68a; }
     .deck-btn.danger { background: rgba(239, 68, 68, 0.18); border-color: rgba(248, 113, 113, 0.5); color: #fecaca; }
-    input, textarea {
-      width: 100%; padding: 9px 11px; border-radius: 9px;
-      background: #090f1d; border: 1px solid rgba(148, 163, 184, 0.32);
-      color: #f8fafc; font-size: 13px; outline: none;
-    }
-    input:focus, textarea:focus { border-color: #38bdf8; }
-    .toast {
-      font-size: 11.5px; color: #bae6fd; min-height: 18px;
-      padding: 6px 9px; border-radius: 8px; background: rgba(14, 165, 233, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.22);
-    }
+    .deck-btn.icon-btn { min-width: 38px; min-height: 38px; padding: 0; }
+    .deck-btn.listening { background: rgba(239, 68, 68, 0.35); border-color: rgba(248, 113, 113, 0.85); color: #fecaca; }
+
+    /* Flashcards & Screen */
     .fc-box {
-      border-radius: 13px; padding: 16px 14px; background: linear-gradient(155deg, #131d36, #0b1224);
+      border-radius: 14px; padding: 16px 14px; background: linear-gradient(155deg, #131d36, #0b1224);
       border: 1px solid rgba(129, 140, 248, 0.42); min-height: 195px;
       display: flex; flex-direction: column; justify-content: space-between; cursor: pointer;
-      box-shadow: 0 4px 0 rgba(2, 6, 23, 0.85);
     }
     .fc-word { font-size: 26px; font-weight: 800; text-align: center; color: #f8fafc; margin-top: 6px; }
     .fc-ipa { font-size: 13px; color: #7dd3fc; text-align: center; font-family: ui-monospace, monospace; margin-top: 3px; }
@@ -83,155 +252,259 @@
       border: 1px solid rgba(148, 163, 184, 0.18); font-size: 12px; margin-bottom: 6px;
     }
     #shot-img { width: 100%; border-radius: 10px; border: 1px solid rgba(56, 189, 248, 0.35); display: none; margin-top: 8px; }
+
+    /* Bottom Navigation */
+    .bottom-nav {
+      flex-shrink: 0;
+      display: flex;
+      gap: 4px;
+      padding: 6px 8px calc(6px + env(safe-area-inset-bottom)) 8px;
+      background: rgba(9, 15, 30, 0.98);
+      border-top: 1px solid rgba(56, 189, 248, 0.22);
+      z-index: 25;
+    }
+    .nav-btn {
+      flex: 1;
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      padding: 6px 4px; border-radius: 10px; border: 1px solid transparent;
+      background: transparent; color: #94a3b8; font-size: 10.5px; font-weight: 700; cursor: pointer;
+    }
+    .nav-btn.active {
+      background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.42); color: #7dd3fc;
+    }
   </style>
 </head>
 <body>
-  <div class="shell">
-    <div class="card">
-      <div class="hdr">
-        <div>
-          <div class="title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            <span>DUCK MOBILE REMOTE DECK</span>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-icon" aria-hidden="true">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+      </div>
+      <div class="brand-text">
+        <div class="title">DUCK AI · WI-FI LAN</div>
+        <div id="host-sub" class="sub">Kết nối trực tiếp Wi-Fi nội bộ với máy tính</div>
+      </div>
+    </div>
+    <span id="conn-badge" class="badge">[ĐANG KẾT NỐI]</span>
+  </header>
+
+  <div id="pin-row" class="pin-bar">
+    <input id="inp-pin" type="tel" inputmode="numeric" maxlength="6" placeholder="Nhập mã PIN 6 số trên PC..." />
+    <button id="btn-save-pin" class="deck-btn primary" type="button" style="min-height:38px;padding:0 14px;">Kết Nối</button>
+  </div>
+
+  <div id="toast-bar" class="toast">[READY] Wi-Fi LAN sẵn sàng: chat trực tiếp, điều khiển PC, học từ vựng.</div>
+
+  <main class="main-area">
+    <!-- TAB 1: CHAT AI -->
+    <section id="pane-chat" class="pane active">
+      <div id="deck-chat-list" class="scroll-body"></div>
+
+      <div id="lan-phase-bar" class="phase-bar">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+          <span class="phase-dot"></span>
+          <span id="lan-phase-text" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Đang gửi tới Duck AI trên PC...</span>
+        </div>
+        <span id="lan-phase-timer" style="font-family:ui-monospace,monospace;font-size:11px;color:#7dd3fc;">0.0s</span>
+      </div>
+
+      <div class="chips-row">
+        <button class="chip" type="button" data-quick-prompt="các tiến trình nào đang chạy">Tiến trình PC</button>
+        <button class="chip" type="button" data-quick-prompt="kiểm tra dung lượng máy">Dung lượng máy</button>
+        <button class="chip" type="button" data-quick-prompt="ping google.com và kiểm tra ipconfig">Kiểm tra mạng</button>
+        <button class="chip" type="button" data-quick-prompt="mở agent chrome cổng 9222 rồi liệt kê danh sách tab">Chrome 9222</button>
+      </div>
+
+      <div class="composer">
+        <button id="btn-lan-ptt" class="deck-btn icon-btn" type="button" title="Nói giọng nói">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/></svg>
+        </button>
+        <input id="inp-deck-chat" type="text" placeholder="Nhắn tin cho Duck AI trên PC..." autocomplete="off" />
+        <button id="btn-deck-chat-send" class="deck-btn primary icon-btn" type="button" title="Gửi">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- TAB 2: STREAM DECK PC -->
+    <section id="pane-deck" class="pane">
+      <div class="scroll-body">
+        <div class="card">
+          <div class="sec-lbl">Âm Lượng &amp; Nhạc / Video</div>
+          <div class="grid3" style="margin-bottom: 7px;">
+            <button class="deck-btn" data-act="vol_down" type="button">Vol -</button>
+            <button class="deck-btn warn" data-act="mute" type="button">Mute</button>
+            <button class="deck-btn accent" data-act="vol_up" type="button">Vol +</button>
           </div>
-          <div id="host-sub" class="sub">Kết nối trực tiếp Wi-Fi LAN với máy tính</div>
-        </div>
-        <span id="conn-badge" class="badge">[ĐANG KẾT NỐI]</span>
-      </div>
-      <div id="pin-row" style="display: none; gap: 6px; margin-top: 9px;">
-        <input id="inp-pin" type="tel" inputmode="numeric" maxlength="6" placeholder="Nhập mã PIN 6 số trên bảng Mobile QR..." />
-        <button id="btn-save-pin" class="deck-btn accent" type="button">Kết Nối</button>
-      </div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab-btn active" data-tab="deck" type="button">Stream Deck PC</button>
-      <button class="tab-btn" data-tab="vocab" type="button">Từ Vựng SRS</button>
-      <button class="tab-btn" data-tab="screen" type="button">Màn Hình PC</button>
-    </div>
-
-    <div id="toast-bar" class="toast">[READY] Chạm nút bất kỳ để điều khiển máy tính hoặc học từ vựng.</div>
-
-    <!-- TAB 1: STREAM DECK PC -->
-    <div id="pane-deck" style="display: flex; flex-direction: column; gap: 10px;">
-      <div class="card">
-        <div class="sec-lbl">Âm Lượng &amp; Điều Khiển Nhạc / Video</div>
-        <div class="grid3" style="margin-bottom: 7px;">
-          <button class="deck-btn" data-act="vol_down" type="button">Vol -</button>
-          <button class="deck-btn warn" data-act="mute" type="button">Mute</button>
-          <button class="deck-btn accent" data-act="vol_up" type="button">Vol +</button>
-        </div>
-        <div class="grid3">
-          <button class="deck-btn" data-act="prev" type="button">Bài Trước</button>
-          <button class="deck-btn green" data-act="play_pause" type="button">Play / Pause</button>
-          <button class="deck-btn" data-act="next" type="button">Bài Tiếp</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="sec-lbl">Độ Sáng, Màn Hình, Vịt 3D &amp; Hẹn Giờ</div>
-        <div class="grid2" style="margin-bottom: 7px;">
-          <button class="deck-btn" data-act="brightness_down" type="button">Độ Sáng -</button>
-          <button class="deck-btn" data-act="brightness_up" type="button">Độ Sáng +</button>
-          <button class="deck-btn accent" data-act="beat_dance" type="button">Vịt Nhảy Beat 3D</button>
-          <button class="deck-btn green" data-act="clean_ram" type="button">Dọn RAM Nhanh</button>
-          <button class="deck-btn" data-act="show_desktop" type="button">Hiện Desktop</button>
-          <button class="deck-btn danger" data-act="lock_pc" type="button">Khóa Màn PC</button>
-        </div>
-        <div class="grid4">
-          <button class="deck-btn warn" data-act="shutdown_15m" type="button">Tắt 15p</button>
-          <button class="deck-btn warn" data-act="shutdown_30m" type="button">Tắt 30p</button>
-          <button class="deck-btn warn" data-act="shutdown_60m" type="button">Tắt 60p</button>
-          <button class="deck-btn" data-act="cancel_shutdown" type="button">Hủy Tắt</button>
-        </div>
-      </div>
-
-      <div class="card">
-        <div class="sec-lbl">Bắn Link / Văn Bản &amp; Nhắn Duck AI</div>
-        <textarea id="inp-transfer" rows="2" placeholder="Dán link YouTube/Web, ghi chú hoặc câu hỏi gửi sang máy tính..."></textarea>
-        <div class="grid2" style="margin-top: 7px;">
-          <button id="btn-push-clip" class="deck-btn accent" type="button">Chép Vào PC</button>
-          <button id="btn-open-url" class="deck-btn green" type="button">Mở Link Trên PC</button>
-          <button id="btn-pull-clip" class="deck-btn" type="button">Lấy Clipboard PC</button>
-          <button id="btn-send-ai" class="deck-btn warn" type="button">Hỏi Duck AI</button>
-        </div>
-      </div>
-    </div>
-
-    <!-- TAB 2: TỪ VỰNG SRS ĐỒNG BỘ PC -->
-    <div id="pane-vocab" style="display: none; flex-direction: column; gap: 10px;">
-      <div class="card">
-        <div class="hdr" style="margin-bottom: 8px;">
-          <span class="sec-lbl" style="margin: 0;">Flashcard Đồng Bộ Sổ SRS PC</span>
-          <span id="vocab-count-badge" class="badge">0 từ đã lưu</span>
-        </div>
-        <div id="fc-card" class="fc-box">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span id="fc-meta" class="badge">B2 • ielts</span>
-            <span style="font-size: 10px; color: #94a3b8;">Chạm thẻ để lật nghĩa</span>
+          <div class="grid3">
+            <button class="deck-btn" data-act="prev" type="button">Bài Trước</button>
+            <button class="deck-btn green" data-act="play_pause" type="button">Play / Pause</button>
+            <button class="deck-btn" data-act="next" type="button">Bài Tiếp</button>
           </div>
-          <div>
-            <div id="fc-word" class="fc-word">resilient</div>
-            <div id="fc-ipa" class="fc-ipa">/rɪˈzɪl.i.ənt/</div>
-            <div id="fc-back" style="display: none;">
-              <div id="fc-vi" class="fc-vi">kiên cường, phục hồi nhanh</div>
+        </div>
+
+        <div class="card">
+          <div class="sec-lbl">Độ Sáng, Màn Hình, Vịt 3D &amp; Hẹn Giờ</div>
+          <div class="grid2" style="margin-bottom: 7px;">
+            <button class="deck-btn" data-act="brightness_down" type="button">Độ Sáng -</button>
+            <button class="deck-btn" data-act="brightness_up" type="button">Độ Sáng +</button>
+            <button class="deck-btn accent" data-act="beat_dance" type="button">Vịt Nhảy Beat 3D</button>
+            <button class="deck-btn green" data-act="clean_ram" type="button">Dọn RAM Nhanh</button>
+            <button class="deck-btn" data-act="show_desktop" type="button">Hiện Desktop</button>
+            <button class="deck-btn danger" data-act="lock_pc" type="button">Khóa Màn PC</button>
+          </div>
+          <div class="grid4">
+            <button class="deck-btn warn" data-act="shutdown_15" type="button">Tắt 15p</button>
+            <button class="deck-btn warn" data-act="shutdown_30" type="button">Tắt 30p</button>
+            <button class="deck-btn warn" data-act="shutdown_60" type="button">Tắt 60p</button>
+            <button class="deck-btn" data-act="shutdown_cancel" type="button">Hủy Tắt</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="sec-lbl">Chuyển Nhanh Link &amp; Clipboard</div>
+          <textarea id="inp-transfer" rows="2" placeholder="Dán link YouTube/Web hoặc văn bản cần gửi sang PC..."></textarea>
+          <div class="grid2" style="margin-top: 8px;">
+            <button id="btn-push-clip" class="deck-btn accent" type="button">Chép Vào PC</button>
+            <button id="btn-open-url" class="deck-btn green" type="button">Mở Link Trên PC</button>
+            <button id="btn-pull-clip" class="deck-btn" type="button">Lấy Clipboard PC</button>
+            <button id="btn-send-ai" class="deck-btn warn" type="button">Hỏi Duck AI</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: TỪ VỰNG SRS -->
+    <section id="pane-vocab" class="pane">
+      <div class="scroll-body">
+        <div class="card">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <div class="sec-lbl" style="margin:0;">Flashcard Ôn Tập SRS</div>
+            <button id="btn-vocab-reload" class="deck-btn" type="button" style="min-height:30px;padding:4px 10px;font-size:11px;">Tải Lại</button>
+          </div>
+          <div id="fc-card" class="fc-box">
+            <div>
+              <div id="fc-meta" style="font-size:11px;color:#94a3b8;text-align:center;">Chạm vào thẻ để lật nghĩa</div>
+              <div id="fc-word" class="fc-word">Loading...</div>
+              <div id="fc-ipa" class="fc-ipa"></div>
+            </div>
+            <div id="fc-back" style="display:none;margin-top:10px;padding-top:10px;border-top:1px dashed rgba(148,163,184,0.28);">
+              <div id="fc-vi" class="fc-vi"></div>
               <div id="fc-ex" class="fc-ex"></div>
             </div>
+            <div class="grid2" style="margin-top:12px;">
+              <button id="btn-fc-phone-tts" class="deck-btn accent" type="button" style="min-height:36px;">Đọc Trên ĐT</button>
+              <button id="btn-fc-pc-tts" class="deck-btn" type="button" style="min-height:36px;">Đọc Loa PC</button>
+            </div>
           </div>
-          <div class="grid2" style="margin-top: 10px;">
-            <button id="btn-fc-phone-tts" class="deck-btn" type="button">Nghe Trên Phone</button>
-            <button id="btn-fc-pc-tts" class="deck-btn accent" type="button">Vịt PC Đọc To</button>
+          <div class="grid3" style="margin-top:9px;">
+            <button class="deck-btn danger" data-srs="again" type="button">Chưa Nhớ</button>
+            <button class="deck-btn warn" data-srs="good" type="button">Nhớ Vừa</button>
+            <button class="deck-btn green" data-srs="easy" type="button">Rất Thuộc</button>
           </div>
         </div>
-
-        <div class="grid4" style="margin-top: 8px;">
-          <button class="deck-btn danger" data-q="1" type="button">Quên (1)</button>
-          <button class="deck-btn warn" data-q="3" type="button">Khó (3)</button>
-          <button class="deck-btn accent" data-q="4" type="button">Nhớ (4)</button>
-          <button class="deck-btn green" data-q="5" type="button">Dễ (5)</button>
+        <div class="card">
+          <div class="sec-lbl">Sổ Từ Đang Lưu Trên PC</div>
+          <div id="srs-list" style="max-height:220px;overflow-y:auto;"></div>
         </div>
-        <button id="btn-fc-next" class="deck-btn accent" type="button" style="width: 100%; margin-top: 7px;">Rút Từ Mới Ngẫu Nhiên</button>
       </div>
+    </section>
 
-      <div class="card">
-        <div class="sec-lbl">Sổ Từ Đang Lưu Trên PC</div>
-        <div id="srs-list" style="max-height: 230px; overflow-y: auto;"></div>
-      </div>
-    </div>
-
-    <!-- TAB 3: XEM MÀN HÌNH PC -->
-    <div id="pane-screen" style="display: none; flex-direction: column; gap: 10px;">
-      <div class="card">
-        <div class="sec-lbl">Ảnh Chụp Màn Hình Máy Tính Trực Tiếp</div>
-        <div class="grid2">
-          <button id="btn-shot-now" class="deck-btn accent" type="button">Chụp Xem Ngay</button>
-          <button id="btn-shot-auto" class="deck-btn" type="button">Tự Cập Nhật: TẮT</button>
+    <!-- TAB 4: XEM MÀN HÌNH PC -->
+    <section id="pane-screen" class="pane">
+      <div class="scroll-body">
+        <div class="card">
+          <div class="sec-lbl">Ảnh Chụp Màn Hình Máy Tính Trực Tiếp</div>
+          <div class="grid2">
+            <button id="btn-shot-now" class="deck-btn accent" type="button">Chụp Xem Ngay</button>
+            <button id="btn-shot-auto" class="deck-btn" type="button">Tự Cập Nhật: TẮT</button>
+          </div>
+          <img id="shot-img" alt="PC Live Screen" />
         </div>
-        <img id="shot-img" alt="PC Live Screen" />
       </div>
-    </div>
-  </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Điều hướng">
+    <button class="nav-btn active" data-tab="chat" type="button">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+      <span>Chat AI</span>
+    </button>
+    <button class="nav-btn" data-tab="deck" type="button">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+      <span>PC Deck</span>
+    </button>
+    <button class="nav-btn" data-tab="vocab" type="button">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+      <span>Từ Vựng</span>
+    </button>
+    <button class="nav-btn" data-tab="screen" type="button">
+      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+      <span>Màn Hình</span>
+    </button>
+  </nav>
 
   <script>
     const qs = new URLSearchParams(location.search);
     const PIN_KEY = 'duck_mobile_deck_pin';
-    if (qs.get('pin')) {
-      localStorage.setItem(PIN_KEY, qs.get('pin').trim());
-    }
+    if (qs.get('pin')) localStorage.setItem(PIN_KEY, qs.get('pin').trim());
     let pin = localStorage.getItem(PIN_KEY) || '';
     const inpPin = document.getElementById('inp-pin');
     const pinRow = document.getElementById('pin-row');
     const connBadge = document.getElementById('conn-badge');
     const hostSub = document.getElementById('host-sub');
     const toastBar = document.getElementById('toast-bar');
+    const lanPhaseBar = document.getElementById('lan-phase-bar');
+    const lanPhaseText = document.getElementById('lan-phase-text');
+    const lanPhaseTimer = document.getElementById('lan-phase-timer');
 
     let vocabDeck = [];
     let currentVocab = null;
     let isFlipped = false;
     let autoShotTimer = null;
+    let lastDeckChatSig = '';
+    let expectedReplyCount = 0;
+    let phaseStart = 0;
+    let phaseTickId = null;
+    let phaseTimeoutId = null;
 
-    function showToast(msg) {
-      toastBar.textContent = msg;
+    function showToast(msg) { toastBar.textContent = msg; }
+
+    function showLanPhase(label) {
+      lanPhaseText.textContent = label || 'Đang xử lý trên PC...';
+      lanPhaseBar.classList.add('active');
+      phaseStart = Date.now();
+      lanPhaseTimer.textContent = '0.0s';
+      if (phaseTickId) clearInterval(phaseTickId);
+      phaseTickId = setInterval(() => {
+        lanPhaseTimer.textContent = ((Date.now() - phaseStart) / 1000).toFixed(1) + 's';
+      }, 100);
+      if (phaseTimeoutId) clearTimeout(phaseTimeoutId);
+      phaseTimeoutId = setTimeout(hideLanPhase, 45000);
+    }
+
+    function hideLanPhase() {
+      lanPhaseBar.classList.remove('active');
+      if (phaseTickId) { clearInterval(phaseTickId); phaseTickId = null; }
+      if (phaseTimeoutId) { clearTimeout(phaseTimeoutId); phaseTimeoutId = null; }
+    }
+
+    function escapeHtml(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    }
+    function renderMd(raw) {
+      var safe = escapeHtml(raw);
+      var blocks = [];
+      safe = safe.replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, function (_, code) {
+        var i = blocks.length;
+        blocks.push('<pre><code>' + code.trim() + '</code></pre>');
+        return '@@CB_' + i + '@@';
+      });
+      safe = safe.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+      safe = safe.replace(/\*\*([^\*\n]+)\*\*/g, '<strong>$1</strong>');
+      safe = safe.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+      blocks.forEach(function (h, i) { safe = safe.replace('@@CB_' + i + '@@', h); });
+      return safe;
     }
 
     async function deckApi(path, method = 'GET', bodyObj = null) {
@@ -258,36 +531,143 @@
         if (!st.ok) return;
         pinRow.style.display = 'none';
         connBadge.className = 'badge ok';
-        connBadge.textContent = st.audio_bpm > 0 ? ('[LIVE ' + st.audio_bpm + ' BPM]') : '[ĐÃ KẾT NỐI]';
-        hostSub.textContent = 'Máy chủ: ' + (st.host_name || 'Duck PC') + ' • Âm nhạc: ' + Math.round((st.audio_peak || 0) * 100) + '%';
-      } catch (e) {
+        connBadge.textContent = st.audio_bpm > 0 ? ('[LIVE ' + st.audio_bpm + ' BPM]') : '[LAN LIVE]';
+        hostSub.textContent = (st.host_name || 'Duck PC') + ' · Âm nhạc: ' + Math.round((st.audio_peak || 0) * 100) + '%';
+      } catch {
         connBadge.className = 'badge err';
         connBadge.textContent = '[MẤT MẠNG]';
       }
     }
 
+    function switchTab(tab) {
+      document.querySelectorAll('.nav-btn').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+      document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'pane-' + tab));
+      if (tab === 'chat') loadDeckChat(true);
+      if (tab === 'vocab') loadVocabDeck();
+      if (tab !== 'screen' && autoShotTimer) {
+        clearInterval(autoShotTimer);
+        autoShotTimer = null;
+        document.getElementById('btn-shot-auto').textContent = 'Tự Cập Nhật: TẮT';
+      }
+    }
+
+    document.querySelectorAll('.nav-btn').forEach((btn) => {
+      btn.onclick = () => switchTab(btn.dataset.tab);
+    });
+
     document.getElementById('btn-save-pin').onclick = () => {
       pin = (inpPin.value || '').trim();
       localStorage.setItem(PIN_KEY, pin);
       refreshStatus();
+      loadDeckChat(true);
       loadVocabDeck();
     };
 
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
-      btn.onclick = () => {
-        const tab = btn.dataset.tab;
-        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
-        document.getElementById('pane-deck').style.display = tab === 'deck' ? 'flex' : 'none';
-        document.getElementById('pane-vocab').style.display = tab === 'vocab' ? 'flex' : 'none';
-        document.getElementById('pane-screen').style.display = tab === 'screen' ? 'flex' : 'none';
-        if (tab === 'vocab') loadVocabDeck();
-        if (tab !== 'screen' && autoShotTimer) {
-          clearInterval(autoShotTimer);
-          autoShotTimer = null;
-          document.getElementById('btn-shot-auto').textContent = 'Tự Cập Nhật: TẮT';
+    async function loadDeckChat(force = false) {
+      if (!pin) return;
+      try {
+        const res = await deckApi('/api/deck/chat');
+        if (!res.ok) return;
+        const items = Array.isArray(res.items) ? res.items : [];
+        const assistantCount = items.filter((m) => m.role === 'assistant').length;
+        if (expectedReplyCount > 0 && assistantCount >= expectedReplyCount) {
+          expectedReplyCount = 0;
+          hideLanPhase();
+        }
+        const sig = items.map((m) => m.role + ':' + m.created_at + ':' + String(m.content || '').length).join('|');
+        if (!force && sig === lastDeckChatSig) return;
+        lastDeckChatSig = sig;
+        const box = document.getElementById('deck-chat-list');
+        if (!box) return;
+        const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 100;
+        box.innerHTML = '';
+        if (items.length === 0) {
+          const empty = document.createElement('div');
+          empty.style.cssText = 'color:#64748b;font-size:12.5px;text-align:center;margin-top:28px;';
+          empty.textContent = 'Chưa có hội thoại. Nhắn tin hoặc bấm gợi ý bên dưới để trò chuyện với Duck AI trên PC.';
+          box.appendChild(empty);
+          return;
+        }
+        items.forEach((m) => {
+          const div = document.createElement('div');
+          div.className = 'c-msg ' + (m.role === 'assistant' ? 'assistant' : 'user');
+          const meta = document.createElement('div');
+          meta.className = 'c-meta';
+          meta.textContent = m.role === 'assistant' ? 'Duck AI (PC)' : 'Bạn (LAN)';
+          const body = document.createElement('div');
+          body.className = 'c-body';
+          body.innerHTML = renderMd(m.content || '');
+          div.append(meta, body);
+          box.appendChild(div);
+        });
+        if (nearBottom || force) box.scrollTop = box.scrollHeight;
+      } catch {}
+    }
+
+    async function sendDeckChatMsg(rawText) {
+      const text = String(rawText || '').trim();
+      if (!text) return showToast('[WARN] Hãy nhập câu hỏi cho Duck AI.');
+      const curList = document.getElementById('deck-chat-list');
+      const curAssistants = curList ? curList.querySelectorAll('.c-msg.assistant').length : 0;
+      expectedReplyCount = curAssistants + 1;
+      // Optimistic user bubble
+      if (curList) {
+        const div = document.createElement('div');
+        div.className = 'c-msg user';
+        div.innerHTML = '<div class="c-meta">Bạn (LAN) · đang gửi...</div><div class="c-body">' + renderMd(text) + '</div>';
+        curList.appendChild(div);
+        curList.scrollTop = curList.scrollHeight;
+      }
+      showLanPhase('[LAN -> PC] Duck AI đang xử lý yêu cầu...');
+      const res = await deckApi('/api/deck/action', 'POST', { action: 'send_chat', text });
+      showToast(res.message || '[AI] Đã gửi câu hỏi tới Duck trên PC!');
+      setTimeout(() => loadDeckChat(true), 700);
+    }
+
+    document.getElementById('btn-deck-chat-send').onclick = async () => {
+      const inp = document.getElementById('inp-deck-chat');
+      const txt = (inp.value || '').trim();
+      if (!txt) return;
+      inp.value = '';
+      await sendDeckChatMsg(txt);
+    };
+    document.getElementById('inp-deck-chat').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('btn-deck-chat-send').click();
+    });
+    document.querySelectorAll('[data-quick-prompt]').forEach((chip) => {
+      chip.onclick = () => sendDeckChatMsg(chip.getAttribute('data-quick-prompt'));
+    });
+
+    // Voice PTT on LAN Mobile
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const lanPttBtn = document.getElementById('btn-lan-ptt');
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.lang = 'vi-VN';
+      rec.interimResults = true;
+      let listening = false;
+      rec.onresult = (ev) => {
+        let t = '';
+        for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
+        document.getElementById('inp-deck-chat').value = t;
+        if (ev.results[ev.results.length - 1].isFinal) {
+          listening = false;
+          lanPttBtn.classList.remove('listening');
+          document.getElementById('inp-deck-chat').value = '';
+          sendDeckChatMsg(t);
         }
       };
-    });
+      rec.onerror = () => { listening = false; lanPttBtn.classList.remove('listening'); };
+      rec.onend = () => { listening = false; lanPttBtn.classList.remove('listening'); };
+      lanPttBtn.onclick = () => {
+        if (listening) { rec.stop(); return; }
+        listening = true;
+        lanPttBtn.classList.add('listening');
+        rec.start();
+      };
+    } else {
+      lanPttBtn.disabled = true;
+    }
 
     document.querySelectorAll('[data-act]').forEach((btn) => {
       btn.onclick = async () => {
@@ -303,14 +683,12 @@
       const res = await deckApi('/api/deck/action', 'POST', { action: 'push_clipboard', text });
       showToast(res.message || '[CLIPBOARD] Đã chép vào máy tính!');
     };
-
     document.getElementById('btn-open-url').onclick = async () => {
       const text = document.getElementById('inp-transfer').value.trim();
       if (!text) return showToast('[WARN] Hãy dán URL cần mở trên PC.');
       const res = await deckApi('/api/deck/action', 'POST', { action: 'open_url', text });
       showToast(res.message || '[OPEN] Đã mở trên trình duyệt PC!');
     };
-
     document.getElementById('btn-pull-clip').onclick = async () => {
       const res = await deckApi('/api/deck/action', 'POST', { action: 'pull_clipboard' });
       if (res.ok && typeof res.clipboard === 'string') {
@@ -320,13 +698,12 @@
         showToast(res.error || '[WARN] Clipboard trống.');
       }
     };
-
     document.getElementById('btn-send-ai').onclick = async () => {
       const text = document.getElementById('inp-transfer').value.trim();
       if (!text) return showToast('[WARN] Hãy nhập câu hỏi cho Duck AI.');
-      const res = await deckApi('/api/deck/action', 'POST', { action: 'send_chat', text });
       document.getElementById('inp-transfer').value = '';
-      showToast(res.message || '[AI] Đã gửi câu hỏi tới Duck trên PC!');
+      switchTab('chat');
+      await sendDeckChatMsg(text);
     };
 
     function renderCurrentCard(item) {
@@ -334,91 +711,65 @@
       currentVocab = item;
       isFlipped = false;
       document.getElementById('fc-back').style.display = 'none';
-      document.getElementById('fc-meta').textContent = (item.level || 'B2') + ' • ' + (item.topic || 'general');
+      document.getElementById('fc-meta').textContent = (item.level || 'B2') + ' · ' + (item.topic || 'general');
       document.getElementById('fc-word').textContent = item.word;
       document.getElementById('fc-ipa').textContent = item.phonetic || '';
       document.getElementById('fc-vi').textContent = item.meaning_vi || item.definition_en || '';
       document.getElementById('fc-ex').textContent = item.example_en || '';
     }
-
     document.getElementById('fc-card').onclick = (e) => {
       if (e.target.closest('button')) return;
       isFlipped = !isFlipped;
       document.getElementById('fc-back').style.display = isFlipped ? 'block' : 'none';
     };
-
     document.getElementById('btn-fc-phone-tts').onclick = (e) => {
       e.stopPropagation();
       if (!currentVocab || !window.speechSynthesis) return;
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(currentVocab.word);
-      u.lang = 'en-US';
-      u.rate = 0.92;
+      u.lang = 'en-US'; u.rate = 0.92;
       window.speechSynthesis.speak(u);
     };
-
     document.getElementById('btn-fc-pc-tts').onclick = async (e) => {
       e.stopPropagation();
       if (!currentVocab) return;
-      const res = await deckApi('/api/deck/vocab', 'POST', { action: 'speak_pc', word: currentVocab.word });
-      showToast(res.message || '[TTS] Vịt trên PC đang đọc từ vựng!');
+      await deckApi('/api/deck/vocab', 'POST', { action: 'speak_pc', word: currentVocab.word });
+      showToast('[TTS PC] Đang phát âm "' + currentVocab.word + '" trên loa máy tính.');
     };
-
-    document.querySelectorAll('[data-q]').forEach((btn) => {
+    async function loadVocabDeck() {
+      try {
+        const data = await deckApi('/api/deck/vocab');
+        if (!data.ok) return;
+        vocabDeck = Array.isArray(data.items) ? data.items : [];
+        renderCurrentCard(data.featured || vocabDeck[0]);
+        const listEl = document.getElementById('srs-list');
+        listEl.innerHTML = '';
+        if (vocabDeck.length === 0) {
+          listEl.innerHTML = '<div style="font-size:12px;color:#94a3b8;">Chưa có từ lưu trên PC.</div>';
+          return;
+        }
+        vocabDeck.forEach((w) => {
+          const row = document.createElement('div');
+          row.className = 'srs-row';
+          row.innerHTML = '<div><strong>' + escapeHtml(w.word) + '</strong> <span style="color:#7dd3fc;font-size:11px;">' + escapeHtml(w.phonetic || '') + '</span><div style="color:#cbd5e1;font-size:11px;">' + escapeHtml(w.meaning_vi || w.definition_en || '') + '</div></div><span class="badge">' + escapeHtml(w.level || 'B2') + '</span>';
+          row.onclick = () => renderCurrentCard(w);
+          listEl.appendChild(row);
+        });
+      } catch {}
+    }
+    document.getElementById('btn-vocab-reload').onclick = loadVocabDeck;
+    document.querySelectorAll('[data-srs]').forEach((btn) => {
       btn.onclick = async () => {
         if (!currentVocab) return;
-        const quality = Number(btn.dataset.q || '4');
-        const res = await deckApi('/api/deck/vocab', 'POST', {
-          action: 'review',
-          word: currentVocab.word,
-          quality,
-          item: currentVocab
-        });
-        showToast(res.message || '[SRS] Đã lưu kết quả ôn tập!');
-        await loadVocabDeck(true);
+        const grade = btn.dataset.srs;
+        const res = await deckApi('/api/deck/vocab', 'POST', { action: 'grade', word: currentVocab.word, grade });
+        showToast(res.message || ('[SRS] Đã chấm "' + currentVocab.word + '" (' + grade + ')'));
+        await loadVocabDeck();
       };
     });
 
-    document.getElementById('btn-fc-next').onclick = async () => {
-      const res = await deckApi('/api/deck/vocab', 'POST', { action: 'draw' });
-      if (res.ok && res.card) {
-        renderCurrentCard(res.card);
-      }
-    };
-
-    async function loadVocabDeck(drawNext = false) {
-      const res = await deckApi('/api/deck/vocab');
-      if (!res.ok) return;
-      vocabDeck = res.items || [];
-      document.getElementById('vocab-count-badge').textContent = vocabDeck.length + ' từ đã lưu';
-      if ((!currentVocab || drawNext) && res.featured) {
-        renderCurrentCard(res.featured);
-      }
-      const listEl = document.getElementById('srs-list');
-      listEl.innerHTML = '';
-      vocabDeck.slice(0, 30).forEach((w) => {
-        const row = document.createElement('div');
-        row.className = 'srs-row';
-        const left = document.createElement('div');
-        const st = document.createElement('strong');
-        st.textContent = w.word + ' ';
-        const sp = document.createElement('span');
-        sp.style.color = '#6ee7b7';
-        sp.textContent = w.meaning_vi || w.definition_en || '';
-        left.append(st, sp);
-        const btn = document.createElement('button');
-        btn.className = 'deck-btn';
-        btn.style.minHeight = '32px';
-        btn.style.padding = '4px 9px';
-        btn.textContent = 'Ôn';
-        btn.onclick = () => renderCurrentCard(w);
-        row.append(left, btn);
-        listEl.appendChild(row);
-      });
-    }
-
     async function captureScreenOnce() {
-      showToast('[SCREEN] Đang chụp màn hình máy tính...');
+      showToast('[SCREEN] Đang chụp màn hình PC...');
       const res = await deckApi('/api/deck/screenshot');
       if (res.ok && res.image_base64) {
         const img = document.getElementById('shot-img');
@@ -429,12 +780,10 @@
         showToast(res.error || '[ERR] Không chụp được màn hình.');
       }
     }
-
     document.getElementById('btn-shot-now').onclick = captureScreenOnce;
     document.getElementById('btn-shot-auto').onclick = (e) => {
       if (autoShotTimer) {
-        clearInterval(autoShotTimer);
-        autoShotTimer = null;
+        clearInterval(autoShotTimer); autoShotTimer = null;
         e.target.textContent = 'Tự Cập Nhật: TẮT';
       } else {
         captureScreenOnce();
@@ -448,8 +797,13 @@
       connBadge.textContent = '[CẦN MÃ PIN]';
     } else {
       refreshStatus();
+      loadDeckChat(true);
     }
     setInterval(refreshStatus, 4000);
+    setInterval(() => {
+      const chatPane = document.getElementById('pane-chat');
+      if (pin && chatPane && chatPane.classList.contains('active')) loadDeckChat(false);
+    }, 1800);
   </script>
 </body>
 </html>

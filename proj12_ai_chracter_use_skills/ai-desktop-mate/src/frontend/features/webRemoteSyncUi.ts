@@ -68,6 +68,25 @@ export function initWebRemoteSyncLoop(deps: WebRemoteSyncDeps) {
         await pushAssistantToWeb(`[REMOTE DECK] ${out}`);
         return true;
       }
+      if (rest === 'brightness_up' || rest === 'brightness_down') {
+        const out = await invoke<string>('hardware_action', { action: rest }).catch((e) => String(e));
+        await pushAssistantToWeb(`[REMOTE DECK] ${out}`);
+        return true;
+      }
+      if (rest === 'pull_clip') {
+        const txt = await invoke<string>('get_clipboard_text').catch(() => '');
+        await pushAssistantToWeb(
+          txt
+            ? `[CLIPBOARD PC]\n${txt.slice(0, 800)}`
+            : '[CLIPBOARD PC] Clipboard trên máy tính hiện đang trống.'
+        );
+        return true;
+      }
+      if (rest === 'show_desktop') {
+        const out = await invoke<string>('deep_system_control', { action: 'show_desktop' }).catch((e) => String(e));
+        await pushAssistantToWeb(`[REMOTE DECK] ${out || 'Đã thu gọn cửa sổ hiện Desktop.'}`);
+        return true;
+      }
     }
 
     if (trimmed.toLowerCase().startsWith('/agent ')) {

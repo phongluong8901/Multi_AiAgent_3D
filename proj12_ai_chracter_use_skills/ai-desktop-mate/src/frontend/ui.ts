@@ -2654,15 +2654,33 @@ async function refreshPcQrDeckUi(preferredIp?: string) {
         getCloudAuthStatus().catch(() => null),
       ]);
       const base = (cfg?.cloud_hub_api_url || '').trim().replace(/\/+$/, '');
-      const cloudUrl = base ? `${base}/` : '';
+      let cloudUrl = base ? `${base}/` : '';
+      let pairedAuto = false;
+      if (auth?.logged_in && base) {
+        try {
+          const pairUrl = await invoke<string>('cloud_create_mobile_pair_url');
+          if (pairUrl && pairUrl.trim()) {
+            cloudUrl = pairUrl.trim();
+            pairedAuto = true;
+          }
+        } catch {
+          // fallback to base URL if backend has not deployed /api/pair/create yet
+        }
+      }
       cachedQrDeckUrl = cloudUrl;
       if (pinBadge) {
-        pinBadge.textContent = auth?.logged_in ? '[CLOUD SYNCED]' : '[CHƯA ĐĂNG NHẬP]';
+        pinBadge.textContent = pairedAuto
+          ? '[QR AUTO-LOGIN]'
+          : auth?.logged_in
+            ? '[CLOUD SYNCED]'
+            : '[CHƯA ĐĂNG NHẬP]';
       }
       if (descEl) {
-        descEl.textContent = auth?.logged_in
-          ? `Quét mã QR để mở Web Mobile Chat & PC Deck đồng bộ với tài khoản ${auth.email} (dùng được qua cả 4G lẫn Wi-Fi):`
-          : 'Hãy đăng nhập Google trong Duck Workspace trước, sau đó quét mã QR để đồng bộ Chat & PC Deck từ điện thoại:';
+        descEl.textContent = pairedAuto
+          ? `Quét mã QR bằng điện thoại để TỰ ĐỘNG ĐĂNG NHẬP (${auth?.email || ''}) và chat + điều khiển PC ngay (4G/Wi-Fi, hiệu lực 10 phút):`
+          : auth?.logged_in
+            ? `Quét mã QR để mở Web Mobile Chat & PC Deck đồng bộ với ${auth.email} (cần push bản cloud-hub-backend mới lên Render để tự đăng nhập QR):`
+            : 'Hãy đăng nhập Google trong Duck Workspace trước, sau đó quét mã QR để tự đăng nhập & chat từ điện thoại:';
       }
       if (urlLbl) urlLbl.textContent = cloudUrl || 'Chưa cấu hình CLOUD_HUB_API_URL trong .env';
       if (qrBox) {
@@ -8330,21 +8348,18 @@ Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Đ
   });
 
   // Lắng nghe lệnh điều khiển từ điện thoại qua Mobile QR Remote Deck
-  void listen<{ cmd?: string; text?: string; word?: string }>(
+  void listen<{ cmd?: string; action?: string; text?: string; word?: string }>(
     'desktop-mate://mobile-deck-cmd',
     (event) => {
       const payload = event.payload || {};
-      if (payload.cmd === 'beat_dance') {
+      const cmd = payload.cmd || payload.action || '';
+      if (cmd === 'beat_dance') {
         triggerManualBeatDance();
-      } else if (payload.cmd === 'speak_word' && payload.text) {
+      } else if (cmd === 'speak_word' && payload.text) {
         void speakEnglishTts(payload.text, false);
-      } else if (payload.cmd === 'send_chat' && payload.text) {
-        if (!appState.isBubbleVisible) toggleBubbleVisibility(true);
-        if (bubbleInput) {
-          bubbleInput.value = payload.text;
-          handleSendMessage();
-        }
-      } else if (payload.cmd === 'vocab_updated') {
+      } else if (cmd === 'send_chat' && payload.text) {
+        void chatWithLocalLlm(payload.text);
+      } else if (cmd === 'vocab_updated') {
         spawnParticles(appState.posX, appState.posY - 95, 8, 0x34d399);
       }
     }

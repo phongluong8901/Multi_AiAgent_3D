@@ -4,12 +4,14 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type { Collection, MongoClient } from 'mongodb';
 import {
   type GoogleUserInfo,
+  extractBearerToken,
   isSkillOwner,
   validateChatPayload,
   validateCognitiveMemoryPayload,
   validateSkillPayload,
   verifyGoogleBearerToken,
 } from './auth.js';
+import crypto from 'node:crypto';
 import {
   type ChatSyncDocument,
   type CognitiveMemorySyncDocument,
@@ -45,6 +47,17 @@ let mongoRetryTimer: NodeJS.Timeout | null = null;
 let mongoRetryAttempts = 0;
 let isShuttingDown = false;
 const sseClients = new Map<string, Set<Response>>();
+const mobilePairCodes = new Map<
+  string,
+  { token: string; email: string; expiresAt: number }
+>();
+
+function pruneExpiredPairCodes(): void {
+  const now = Date.now();
+  for (const [k, v] of mobilePairCodes.entries()) {
+    if (v.expiresAt <= now) mobilePairCodes.delete(k);
+  }
+}
 
 function broadcastSse(userSub: string, eventName: string, payload: unknown): void {
   const clients = sseClients.get(userSub);
@@ -436,6 +449,42 @@ app.post(
     }
   }
 );
+
+app.post('/api/pair/create', requireAuth, (req: AuthedRequest, res: Response) => {
+  pruneExpiredPairCodes();
+  const bearer = extractBearerToken(req.headers.authorization);
+  if (!bearer) {
+    res.status(401).json({ ok: false, error: 'Thiếu Google Bearer token.' });
+    return;
+  }
+  const code = crypto.randomBytes(5).toString('hex');
+  const ttlSec = 600;
+  mobilePairCodes.set(code, {
+    token: bearer,
+    email: req.googleUser!.email,
+    expiresAt: Date.now() + ttlSec * 1000,
+  });
+  res.json({ ok: true, code, expires_in_sec: ttlSec });
+});
+
+app.get('/api/pair/claim', (req: Request, res: Response) => {
+  pruneExpiredPairCodes();
+  const code = String(req.query.code || '').trim().toLowerCase();
+  if (!code) {
+    res.status(400).json({ ok: false, error: 'Thiếu mã ghép nối QR.' });
+    return;
+  }
+  const entry = mobilePairCodes.get(code);
+  if (!entry || entry.expiresAt <= Date.now()) {
+    mobilePairCodes.delete(code);
+    res.status(404).json({
+      ok: false,
+      error: 'Mã QR đã hết hạn (sau 10 phút). Hãy mở lại tab Mobile QR Deck trên PC để lấy mã mới.',
+    });
+    return;
+  }
+  res.json({ ok: true, token: entry.token, email: entry.email });
+});
 
 app.get('/api/chat', requireAuth, requireMongo, async (req: AuthedRequest, res: Response) => {
   try {
