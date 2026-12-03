@@ -39,33 +39,36 @@ export const DUCK_UI_CSS = `
 
 .dui-app { min-height: 100vh; padding: 20px 24px; max-width: 1280px; margin: 0 auto; }
 .dui-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 18px; flex-wrap: wrap; }
-.dui-title { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; margin: 0; color: var(--dui-text); }
+.dui-header-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dui-title { font-size: 20px; font-weight: 700; letter-spacing: -0.015em; margin: 0; color: var(--dui-text); display: inline-flex; align-items: center; gap: 8px; }
 .dui-subtitle { font-size: 13px; color: var(--dui-muted); margin: 2px 0 0; }
 .dui-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dui-stack { display: flex; flex-direction: column; gap: 12px; }
 .dui-spacer { flex: 1 1 auto; }
+.dui-search-bar { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
 .dui-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
 .dui-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dui-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .dui-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 720px) {
   .dui-app { padding: 14px; }
-  .dui-grid-2, .dui-grid-3, .dui-grid-4 { grid-template-columns: minmax(0, 1fr); }
+  .dui-grid-2, .dui-grid-3, .dui-grid-4, .dui-hero-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.dui-card { background: var(--dui-surface); border: 1px solid var(--dui-border); border-radius: var(--dui-radius-lg); padding: 16px; }
-.dui-card-hover { transition: border-color 0.16s ease, transform 0.16s ease; }
-.dui-card-hover:hover { border-color: color-mix(in srgb, var(--dui-accent) 42%, transparent); transform: translateY(-1px); }
-.dui-panel { background: var(--dui-elevated); border: 1px solid var(--dui-border); border-radius: var(--dui-radius); padding: 12px; }
+.dui-card { background: var(--dui-surface); border: 1px solid var(--dui-border); border-radius: var(--dui-radius-lg); padding: 16px; color: var(--dui-text); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2); }
+.dui-card-hover { transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease; }
+.dui-card-hover:hover { border-color: color-mix(in srgb, var(--dui-accent) 45%, transparent); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); }
+.dui-panel { background: var(--dui-elevated); border: 1px solid var(--dui-border); border-radius: var(--dui-radius); padding: 12px; color: var(--dui-text); }
 .dui-divider { border: 0; border-top: 1px solid var(--dui-border); margin: 12px 0; }
 
 .dui-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-  height: 34px; padding: 0 14px; border-radius: var(--dui-radius);
+  height: 34px; padding: 0 13px; border-radius: var(--dui-radius);
   border: 1px solid var(--dui-border); background: var(--dui-elevated); color: var(--dui-text);
-  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
   transition: filter 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
 }
+.dui-btn svg { width: 15px; height: 15px; flex-shrink: 0; }
 .dui-btn:hover:not(:disabled) { filter: brightness(1.12); }
 .dui-btn:focus-visible { outline: 2px solid var(--dui-accent); outline-offset: 2px; }
 .dui-btn:disabled { opacity: 0.5; cursor: not-allowed; }
@@ -173,15 +176,37 @@ export const DUCK_UI_CSS = `
 .dui-modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 .dui-hero {
-  background: radial-gradient(circle at top right, color-mix(in srgb, var(--dui-accent) 18%, transparent), transparent 55%), var(--dui-surface);
-  border: 1px solid color-mix(in srgb, var(--dui-accent) 28%, var(--dui-border));
+  background: radial-gradient(circle at top right, color-mix(in srgb, var(--dui-accent) 22%, transparent), transparent 58%), linear-gradient(145deg, #131c31 0%, var(--dui-surface) 100%);
+  border: 1px solid color-mix(in srgb, var(--dui-accent) 32%, var(--dui-border));
   border-radius: var(--dui-radius-lg);
-  padding: 20px;
+  padding: 20px 22px;
+  color: var(--dui-text);
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.42);
+}
+.dui-hero-grid {
+  display: grid;
+  grid-template-columns: minmax(220px, 1.05fr) minmax(240px, 1fr);
+  gap: 20px;
+  align-items: center;
+}
+.dui-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.dui-stat-card {
+  background: rgba(11, 15, 25, 0.52);
+  border: 1px solid var(--dui-border);
+  border-radius: var(--dui-radius);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
 }
 .dui-hero-metric {
-  font-size: 40px;
+  font-size: 44px;
   font-weight: 800;
-  line-height: 1.05;
+  line-height: 1.04;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
   color: var(--dui-text);
@@ -264,8 +289,27 @@ export const DUCK_UI_SDK_JS = `
     thermometer: '<path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/>',
     'map-pin': '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',
     'trending-up': '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+    'trending-down': '<polyline points="22 17 13.5 8.5 8.5 13.5 2 7"/><polyline points="16 17 22 17 22 11"/>',
     bolt: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
-    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    'cloud-sun': '<path d="M12 2v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="M20 12h2"/><path d="m19.07 4.93-1.41 1.41"/><path d="M15.947 12.65a4 4 0 0 0-5.925-4.128"/><path d="M13 22H7a5 5 0 1 1 4.9-6H13a3 3 0 0 1 0 6Z"/>',
+    'cloud-rain': '<path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="M16 14v6"/><path d="M8 14v6"/><path d="M12 16v6"/>',
+    'cloud-lightning': '<path d="M6 16.326A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 .5 8.973"/><path d="m13 12-3 5h4l-3 5"/>',
+    snowflake: '<line x1="2" x2="22" y1="12" y2="12"/><line x1="12" x2="12" y1="2" y2="22"/><path d="m20 16-4-4 4-4"/><path d="m4 8 4 4-4 4"/><path d="m16 4-4 4-4-4"/><path d="m8 20 4-4 4 4"/>',
+    gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+    eye: '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+    compass: '<circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>',
+    sunrise: '<path d="M12 2v8"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m8 6 4-4 4 4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+    sunset: '<path d="M12 10V2"/><path d="m4.93 10.93 1.41 1.41"/><path d="M2 18h2"/><path d="M20 18h2"/><path d="m19.07 10.93-1.41 1.41"/><path d="M22 22H2"/><path d="m16 6-4 4-4-4"/><path d="M16 18a4 4 0 0 0-8 0"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    activity: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
+    sparkles: '<path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>',
+    wallet: '<path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/>',
+    coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    'external-link': '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/>',
+    info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+    'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'
   };
 
   function escapeHtml(str) {
@@ -571,10 +615,16 @@ export const DUCK_UI_SDK_JS = `
         : '';
       return '<circle cx="' + c.x + '" cy="' + c.y + '" r="3.6" fill="' + escapeHtml(color) + '" stroke="#0b0f19" stroke-width="1.5"/>' + vLbl + xLbl;
     }).join('');
+    var gradId = 'duiGrad_' + Math.random().toString(36).slice(2, 8);
+    var safeColor = escapeHtml(color);
     return '<div class="dui-chart-wrap"><svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="none">' +
+      '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+      '<stop offset="0%" stop-color="' + safeColor + '" stop-opacity="0.32"/>' +
+      '<stop offset="100%" stop-color="' + safeColor + '" stop-opacity="0.02"/>' +
+      '</linearGradient></defs>' +
       grid +
-      '<polygon points="' + areaPts + '" fill="' + escapeHtml(color) + '" fill-opacity="0.14"/>' +
-      '<polyline fill="none" stroke="' + escapeHtml(color) + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '"/>' +
+      '<polygon points="' + areaPts + '" fill="url(#' + gradId + ')"/>' +
+      '<polyline fill="none" stroke="' + safeColor + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '"/>' +
       dots +
       '</svg></div>';
   }
@@ -615,6 +665,140 @@ export const DUCK_UI_SDK_JS = `
       '</svg></div>';
   }
 
+  function parseRgbLum(cssColor) {
+    var m = String(cssColor || '').match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+    if (!m) return null;
+    var a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+    if (!isFinite(a) || a < 0.25) return null;
+    return (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
+  }
+
+  function hydrateIconsAndContrast(root) {
+    try {
+      var scope = root || document.body;
+      if (!scope) return;
+
+      // 1. Hydrate declarative <i data-dui-icon="refresh" data-size="16"></i>
+      var iconEls = scope.querySelectorAll ? scope.querySelectorAll('[data-dui-icon]') : [];
+      for (var i = 0; i < iconEls.length; i++) {
+        var el = iconEls[i];
+        var nm = el.getAttribute('data-dui-icon');
+        if (!nm) continue;
+        var sz = parseInt(el.getAttribute('data-size') || '16', 10) || 16;
+        el.innerHTML = icon(nm, sz);
+        el.removeAttribute('data-dui-icon');
+      }
+
+      // 2. Self-heal stray literal "\${DuckUI.icon('name', 24)}" written in static HTML
+      if (typeof document.createTreeWalker === 'function') {
+        var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+        var toReplace = [];
+        var node;
+        while ((node = walker.nextNode())) {
+          if (node.nodeValue && node.nodeValue.indexOf('DuckUI.icon(') !== -1) {
+            var pTag = node.parentNode && node.parentNode.nodeName;
+            if (pTag !== 'SCRIPT' && pTag !== 'STYLE' && pTag !== 'TEXTAREA') {
+              toReplace.push(node);
+            }
+          }
+        }
+        var exprRe = /\\$\\{\\s*(?:window\\.)?DuckUI\\.icon\\(\\s*['"]([a-z0-9-]+)['"]\\s*(?:,\\s*(\\d+))?\\s*\\)\\s*\\}/gi;
+        for (var k = 0; k < toReplace.length; k++) {
+          var tNode = toReplace[k];
+          var rawTxt = tNode.nodeValue || '';
+          exprRe.lastIndex = 0;
+          var match = exprRe.exec(rawTxt);
+          if (!match) continue;
+          var parts = [];
+          var lastIdx = 0;
+          exprRe.lastIndex = 0;
+          var m;
+          while ((m = exprRe.exec(rawTxt)) !== null) {
+            if (m.index > lastIdx) {
+              parts.push(escapeHtml(rawTxt.slice(lastIdx, m.index)));
+            }
+            parts.push(icon(String(m[1]).toLowerCase(), m[2] ? parseInt(m[2], 10) : 16));
+            lastIdx = exprRe.lastIndex;
+          }
+          if (lastIdx < rawTxt.length) {
+            parts.push(escapeHtml(rawTxt.slice(lastIdx)));
+          }
+          var span = document.createElement('span');
+          span.style.display = 'inline-flex';
+          span.style.alignItems = 'center';
+          span.style.gap = '6px';
+          span.innerHTML = parts.join('');
+          if (tNode.parentNode) tNode.parentNode.replaceChild(span, tNode);
+        }
+      }
+
+      // 3. Runtime Contrast Guard: prevent white-on-white unreadable cards/heroes
+      var cards = scope.querySelectorAll ? scope.querySelectorAll('.dui-hero, .dui-card, .dui-panel') : [];
+      for (var c = 0; c < cards.length; c++) {
+        var box = cards[c];
+        var cs = window.getComputedStyle(box);
+        var bgLum = parseRgbLum(cs.backgroundColor);
+        var fgLum = parseRgbLum(cs.color);
+        if (bgLum !== null && bgLum > 0.72 && (fgLum === null || fgLum > 0.58)) {
+          if (box.classList.contains('dui-hero')) {
+            box.style.background = 'radial-gradient(circle at top right, color-mix(in srgb, var(--dui-accent) 22%, transparent), transparent 58%), linear-gradient(145deg, #131c31 0%, #111827 100%)';
+          } else {
+            box.style.background = 'var(--dui-surface)';
+          }
+          box.style.color = 'var(--dui-text)';
+        }
+      }
+
+      // 4. Header button tower guard: keep button-only .dui-stack inside .dui-header horizontal
+      var headerStacks = scope.querySelectorAll ? scope.querySelectorAll('.dui-header > .dui-stack') : [];
+      for (var h = 0; h < headerStacks.length; h++) {
+        var st = headerStacks[h];
+        var kids = st.children;
+        if (!kids || kids.length < 2) continue;
+        var allBtns = true;
+        for (var j = 0; j < kids.length; j++) {
+          var kd = kids[j];
+          var tag = kd.tagName;
+          if (tag !== 'BUTTON' && !(tag === 'A' && kd.classList.contains('dui-btn'))) {
+            allBtns = false;
+            break;
+          }
+        }
+        if (allBtns) {
+          st.style.flexDirection = 'row';
+          st.style.flexWrap = 'wrap';
+          st.style.alignItems = 'center';
+          st.style.gap = '8px';
+        }
+      }
+    } catch (_) {}
+  }
+
+  if (typeof document !== 'undefined') {
+    var scheduled = false;
+    function scheduleHydrate() {
+      if (scheduled) return;
+      scheduled = true;
+      setTimeout(function() {
+        scheduled = false;
+        hydrateIconsAndContrast(document.body);
+      }, 24);
+    }
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', scheduleHydrate);
+    } else {
+      scheduleHydrate();
+    }
+    if (typeof MutationObserver === 'function') {
+      var obs = new MutationObserver(scheduleHydrate);
+      var startObs = function() {
+        if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+      };
+      if (document.body) startObs();
+      else document.addEventListener('DOMContentLoaded', startObs);
+    }
+  }
+
   window.DuckUI = {
     escape: escapeHtml,
     uid: uid,
@@ -623,6 +807,7 @@ export const DUCK_UI_SDK_JS = `
     promptBox: promptBox,
     openModal: openModal,
     icon: icon,
+    hydrate: hydrateIconsAndContrast,
     lineChart: lineChart,
     barChart: barChart,
     formatDate: formatDate,
@@ -637,18 +822,23 @@ export const DUCK_UI_SDK_JS = `
 })();
 `;
 
-export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ ĐỘNG (0 TOKEN):
+export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ ĐỘNG (DARK-FIRST THEME, 0 TOKEN):
+- Nền mặc định tối sang trọng (--dui-bg:#0b0f19, --dui-surface:#111827, --dui-elevated:#172033, --dui-text:#f1f5f9). TUYỆT ĐỐI KHÔNG đặt background:white / #fff lên .dui-hero, .dui-card, .dui-panel (sẽ gây chữ trắng trên nền trắng!).
 - KHÔNG viết lại CSS nền cho body/card/button/input/table/badge/toast/modal; <style> riêng chỉ chứa CSS bố cục đặc thù ngắn gọn.
-- CSS classes: .dui-app, .dui-header, .dui-title, .dui-subtitle, .dui-row, .dui-stack, .dui-spacer, .dui-grid, .dui-grid-2/.dui-grid-3/.dui-grid-4, .dui-hero, .dui-hero-metric, .dui-strip, .dui-day-card (.is-active), .dui-hour-card (.is-active), .dui-pill (.is-active), .dui-card, .dui-card-hover, .dui-panel, .dui-divider, .dui-btn (-primary/-ghost/-danger/-sm/-icon), .dui-field, .dui-label, .dui-input, .dui-select, .dui-textarea, .dui-checkbox, .dui-badge (-accent/-success/-warning/-danger), .dui-chip, .dui-table, .dui-stat (.dui-stat-label/.dui-stat-value), .dui-progress > .dui-progress-bar, .dui-empty, .dui-tabs > .dui-tab (.is-active), .dui-kbd, .dui-dropzone, .dui-drag-over, .dui-dragging, .dui-chart-wrap, .dui-muted, .dui-num, .dui-truncate, .dui-hidden.
+- Nút trên header BẮT BUỘC đặt ngang trong <div class="dui-header-actions"> hoặc <div class="dui-row"> (KHÔNG xếp dọc trong .dui-stack).
+- CÁCH DÙNG ICON CHUẨN:
+  + Trong HTML tĩnh: dùng <i data-dui-icon="refresh" data-size="15"></i> (TUYỆT ĐỐI KHÔNG viết \${DuckUI.icon(...)} trong HTML tĩnh bên ngoài <script>!).
+  + Trong template literal JS (\`...\`): dùng \${DuckUI.icon('sun', 16)} (size 15-16 cho nút, 28-40 cho hero).
+- CSS classes: .dui-app, .dui-header, .dui-header-actions, .dui-title, .dui-subtitle, .dui-row, .dui-stack, .dui-spacer, .dui-search-bar, .dui-grid, .dui-grid-2/.dui-grid-3/.dui-grid-4, .dui-hero, .dui-hero-grid, .dui-hero-metric, .dui-stat-grid, .dui-stat-card, .dui-strip, .dui-day-card (.is-active), .dui-hour-card (.is-active), .dui-pill (.is-active), .dui-card, .dui-card-hover, .dui-panel, .dui-divider, .dui-btn (-primary/-ghost/-danger/-sm/-icon), .dui-field, .dui-label, .dui-input, .dui-select, .dui-textarea, .dui-checkbox, .dui-badge (-accent/-success/-warning/-danger), .dui-chip, .dui-table, .dui-stat (.dui-stat-label/.dui-stat-value), .dui-progress > .dui-progress-bar, .dui-empty, .dui-tabs > .dui-tab (.is-active), .dui-kbd, .dui-dropzone, .dui-drag-over, .dui-dragging, .dui-chart-wrap, .dui-muted, .dui-num, .dui-truncate, .dui-hidden.
 - SDK window.DuckUI:
   DuckUI.escape(s), DuckUI.uid(prefix), DuckUI.toast(msg, type), await DuckUI.confirmBox(msg, opts), await DuckUI.promptBox(msg, opts), await DuckUI.openModal({title, bodyHtml, okText, cancelText}),
   DuckUI.lineChart(points /*[{label,value}]*/, {height, color, unit}), DuckUI.barChart(items /*[{label,value,color?}]*/, {height, unit}),
-  DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'rain'|'wind'|'droplet'|'thermometer'|'map-pin'|'trending-up'|'bolt'|'moon', size),
+  DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'cloud-sun'|'cloud-rain'|'cloud-lightning'|'snowflake'|'rain'|'wind'|'droplet'|'thermometer'|'gauge'|'eye'|'compass'|'sunrise'|'sunset'|'map-pin'|'trending-up'|'trending-down'|'bolt'|'moon'|'globe'|'activity'|'sparkles'|'wallet'|'coins'|'copy'|'external-link'|'info'|'alert-triangle', size),
   DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).`;
 
 export function buildDuckUiInjection(accentHex: string): string {
   const safeAccent = /^#[0-9a-fA-F]{3,8}$/.test((accentHex || '').trim())
     ? accentHex.trim()
     : '#38bdf8';
-  return `<style data-duck-ui="1">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1">\n${DUCK_UI_SDK_JS}\n</script>`;
+  return `<style data-duck-ui="1" data-duck-ui-ver="2">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="2">\n${DUCK_UI_SDK_JS}\n</script>`;
 }

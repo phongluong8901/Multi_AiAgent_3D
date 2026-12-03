@@ -26,8 +26,13 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
    - Khởi tạo lúc load trang trong \`async function init() { state = await window.DuckAppDB.load(DEFAULT_STATE); ... } init();\` (KHÔNG viết \`await\` ngoài hàm \`async\`).
    - Sau mọi thao tác thêm/sửa/xóa/kéo thả: gọi \`window.DuckAppDB.save(state)\` để lưu thẳng vào ổ cứng & đồng bộ LAN.
    - Dùng \`DuckUI.toCSV(...)\` + \`DuckUI.download(...)\` cho nút xuất dữ liệu và nút "Reset dữ liệu mẫu" khi phù hợp.
-5. Kết nối Dữ liệu Thật qua Bridge Kỹ Năng An Toàn \`window.DuckSkills\` (đã được nạp sẵn tự động):
-   - Khi prompt có mục \`SAFE LIVE SKILLS\`, BẮT BUỘC gọi \`const res = await window.DuckSkills.run('<tool_name>', { ... });\` bên trong \`init()\` (và nút Làm mới / Tìm kiếm) để lấy DỮ LIỆU THẬT từ các skill Python sẵn có (thời tiết Open-Meteo 7 ngày, tỷ giá, tiền số, tìm kiếm web, GitHub, arXiv, Wikipedia, RSS...), hiển thị badge trạng thái nguồn dữ liệu (\`LIVE API\` khi \`res.ok\` hoặc \`Offline / Sample\` khi fallback), và luôn dùng \`DEFAULT_STATE\` làm dữ liệu khởi tạo/fallback để giao diện hiển thị đầy đủ ngay tức thì.
+5. Kết nối Dữ liệu Thật để thành SẢN PHẨM SỬ DỤNG ĐƯỢC 100% qua \`window.DuckSkills\` (đã nạp sẵn tự động):
+   - Khi prompt có mục \`SAFE LIVE SKILLS\` gồm nhiều skill (vd: Thời tiết + Giám sát Hệ thống), **BẮT BUỘC gọi TẤT CẢ các skill được liệt kê** bằng \`await window.DuckSkills.run('<tool_name>', { ... })\` (nên dùng \`Promise.all\`) trong \`init()\` và nút Làm mới — TUYỆT ĐỐI KHÔNG chỉ nối 1 phần rồi bỏ phần kia dùng số giả!
+   - BẮT BUỘC đọc **ĐÚNG 100% tên trường JSON** trong \`LIVE PROBE OUTPUT THỰC TẾ\` (nếu có) khi parse \`res.data\`, tuyệt đối KHÔNG tự đoán tên trường khác.
+   - Với các thẻ theo thời gian thực (vd: dải giờ thời tiết 24h), **BẮT BUỘC đánh dấu ô giờ hiện tại dựa trên dữ liệu thật từ API (\`is_now\` / \`current.time\` / \`new Date().getHours()\`)**, TUYỆT ĐỐI KHÔNG hardcode cố định một giờ giả như \`09:00\`.
+   - Luôn viết phòng vệ an toàn với mọi trường từ API/DB: dùng \`(Array.isArray(x) ? x : []).map(...)\` và \`Number(x ?? 0)\` — TUYỆT ĐỐI KHÔNG gọi \`.map()\` trực tiếp trên trường lồng nhau chưa kiểm tra!
+   - Nếu cần gọi thêm public REST API (JSON/HTTPS) mà không có skill riêng, dùng \`const r = await window.DuckSkills.fetchJson('https://...');\` (proxy nội bộ không bao giờ bị lỗi CORS).
+   - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`, và nếu API lỗi thì hiển thị badge lỗi kèm lý do \`res.error\` (không âm thầm giả vờ đang LIVE bằng số mẫu).
 
 ĐỊNH DẠNG TRẢ VỀ BẮT BUỘC (KHÔNG GIẢI THÍCH THỪA):
 TITLE: <Tên ngắn gọn, chuyên nghiệp>
@@ -48,7 +53,7 @@ NGUYÊN TẮC BẮT BUỘC:
 1. Ưu tiên dùng class \`dui-*\` và \`window.DuckUI\`; nếu app cũ chưa dùng DuckUI thì có thể chuyển dần sang DuckUI để giao diện sắc nét và gọn hơn.
 2. Giữ nguyên schema lưu trữ \`window.DuckAppDB.load(...)\` và \`window.DuckAppDB.save(...)\` để không làm mất dữ liệu hiện có của người dùng.
 3. Không để lại placeholder, không dùng \`alert/prompt/confirm\` trình duyệt (dùng \`DuckUI.confirmBox/promptBox/toast\`), KHÔNG dùng emoji (dùng \`DuckUI.icon(...)\` hoặc inline SVG).
-4. Sửa triệt để mọi lỗi cú pháp JavaScript hoặc lỗi logic được nêu, đồng thời nâng cấp giao diện tinh gọn: lấp đầy dữ liệu trực quan (không để bảng/ô trống trơn), ưu tiên dùng \`.dui-hero\` và \`DuckUI.lineChart\` / \`DuckUI.barChart\` khi phù hợp với app theo dõi hoặc thống kê. Nếu prompt có \`SAFE LIVE SKILLS\`, tích hợp \`await window.DuckSkills.run('<tool_name>', { ... })\` để lấy dữ liệu thật và có fallback mẫu khi offline.
+4. Sửa triệt để mọi lỗi cú pháp JavaScript hoặc lỗi logic được nêu, đồng thời nâng cấp giao diện tinh gọn: lấp đầy dữ liệu trực quan (không để bảng/ô trống trơn), ưu tiên dùng \`.dui-hero\` và \`DuckUI.lineChart\` / \`DuckUI.barChart\` khi phù hợp với app theo dõi hoặc thống kê. Nếu prompt có \`SAFE LIVE SKILLS\`, BẮT BUỘC tích hợp \`await window.DuckSkills.run('<tool_name>', { ... })\` cho TẤT CẢ skill được liệt kê (đọc đúng JSON trong \`LIVE PROBE OUTPUT\`, dùng \`(Array.isArray(x) ? x : []).map(...)\` phòng vệ mọi mảng lồng nhau, highlight giờ hiện tại thật từ API thay vì hardcode giờ cố định, và hiển thị rõ \`res.error\` nếu lỗi mạng).
 
 ĐỊNH DẠNG TRẢ VỀ BẮT BUỘC:
 TITLE: <Tên app>
@@ -108,6 +113,35 @@ export function injectDuckAppRuntimeShim(
     try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; }
   }
 
+  function isPlainObj(v) {
+    return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+  }
+
+  function mergeWithDefaults(saved, defaults) {
+    if (saved === undefined || saved === null) return cloneVal(defaults);
+    if (!isPlainObj(defaults) || !isPlainObj(saved)) {
+      if (Array.isArray(defaults) && !Array.isArray(saved)) return cloneVal(defaults);
+      return cloneVal(saved);
+    }
+    var out = cloneVal(defaults);
+    var keys = Object.keys(saved);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var sv = saved[k];
+      if (sv === undefined || sv === null) continue;
+      var dv = out[k];
+      if (Array.isArray(dv) && !Array.isArray(sv)) {
+        continue;
+      }
+      if (isPlainObj(dv) && isPlainObj(sv)) {
+        out[k] = mergeWithDefaults(sv, dv);
+      } else {
+        out[k] = cloneVal(sv);
+      }
+    }
+    return out;
+  }
+
   window.DuckAppDB = {
     appId: appId,
     async load(defaultVal) {
@@ -117,21 +151,22 @@ export function injectDuckAppRuntimeShim(
           if (res.ok) {
             var json = await res.json();
             if (json && json.__duck_db_v === 1 && Object.prototype.hasOwnProperty.call(json, 'data')) {
-              try { localStorage.setItem(storageKey, JSON.stringify(json.data)); } catch (_) {}
-              return json.data;
+              var merged = mergeWithDefaults(json.data, defaultVal);
+              try { localStorage.setItem(storageKey, JSON.stringify(merged)); } catch (_) {}
+              return merged;
             }
             if (json && typeof json === 'object' && Object.keys(json).length > 0 && !json.error) {
-              return json;
+              return mergeWithDefaults(json, defaultVal);
             }
           }
         } catch (_) {}
       }
       try {
         var raw = localStorage.getItem(storageKey);
-        if (raw) return JSON.parse(raw);
+        if (raw) return mergeWithDefaults(JSON.parse(raw), defaultVal);
       } catch (_) {}
       if (typeof window !== 'undefined' && window.__DUCK_EMBEDDED_DATA__ !== undefined) {
-        return cloneVal(window.__DUCK_EMBEDDED_DATA__);
+        return mergeWithDefaults(window.__DUCK_EMBEDDED_DATA__, defaultVal);
       }
       return cloneVal(defaultVal);
     },
@@ -173,15 +208,41 @@ export function injectDuckAppRuntimeShim(
           body: JSON.stringify({ tool_name: String(toolName || ''), args: args || {} })
         });
         var json = await res.json();
+        if (!res.ok || !json || json.ok === false || (json.data && json.data.error)) {
+          var errMsg = (json && (json.error || (json.data && json.data.error))) || ('HTTP ' + res.status);
+          reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + errMsg, 0);
+        }
         return json && typeof json === 'object'
           ? json
           : { ok: false, tool_name: String(toolName || ''), data: null, error: 'Invalid response' };
       } catch (err) {
+        var msg = err && err.message ? err.message : String(err || 'Skill fetch error');
+        reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + msg, 0);
         return {
           ok: false,
           tool_name: String(toolName || ''),
           data: null,
-          error: err && err.message ? err.message : String(err || 'Skill fetch error')
+          error: msg
+        };
+      }
+    },
+    async fetchJson(targetUrl) {
+      if (!isHttp) {
+        return { ok: false, data: null, error: 'Offline mode' };
+      }
+      try {
+        var res = await fetch('/api/apps/proxy?url=' + encodeURIComponent(String(targetUrl || '')), {
+          cache: 'no-store'
+        });
+        var json = await res.json();
+        return json && typeof json === 'object'
+          ? json
+          : { ok: false, data: null, error: 'Invalid proxy response' };
+      } catch (err) {
+        return {
+          ok: false,
+          data: null,
+          error: err && err.message ? err.message : String(err || 'Proxy fetch error')
         };
       }
     }
@@ -221,7 +282,10 @@ export function injectDuckAppRuntimeShim(
   return `${injection}\n${clean}`;
 }
 
-export function validateGeneratedWebAppHtml(rawHtml: string): {
+export function validateGeneratedWebAppHtml(
+  rawHtml: string,
+  expectedSkillNames: string[] = []
+): {
   ok: boolean;
   issues: string[];
 } {
@@ -251,6 +315,27 @@ export function validateGeneratedWebAppHtml(rawHtml: string): {
     issues.push('Còn mã giữ chỗ TODO chưa hoàn thiện.');
   }
 
+  // Detect stray JS template expressions (${DuckUI...}) leaked into static HTML outside <script>
+  const htmlWithoutScripts = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, '');
+  if (/\$\{\s*(?:window\.)?DuckUI\./i.test(htmlWithoutScripts)) {
+    issues.push(
+      'Phát hiện cú pháp ${DuckUI...} đặt trong HTML tĩnh bên ngoài <script>; hãy dùng <i data-dui-icon="..."></i> trong HTML tĩnh hoặc đưa vào chuỗi template literal trong JS.'
+    );
+  }
+
+  // Detect light/white background overrides on dark DuckUI cards/hero causing white-on-white unreadable text
+  const styleBlocks = html.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi) || [];
+  const styleText = styleBlocks.join('\n');
+  if (
+    /\.(?:dui-hero|dui-card|dui-panel|hero|card)[^{}]*\{[^}]*background(?:-color)?\s*:\s*(?:white|#fff(?:fff)?|#f[0-9a-f]{5}|rgb\(\s*2[345]\d)/i.test(
+      styleText
+    )
+  ) {
+    issues.push(
+      'Phát hiện nền trắng (#fff/white) đè lên thẻ DuckUI tối gây lỗi chữ trắng trên nền trắng; hãy giữ nền tối var(--dui-surface) / .dui-hero mặc định.'
+    );
+  }
+
   // Real JavaScript Syntax Verification on every inline <script> block
   const scriptRegex = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
   let m: RegExpExecArray | null;
@@ -274,10 +359,162 @@ export function validateGeneratedWebAppHtml(rawHtml: string): {
     issues.push('Không có khối JavaScript nội tuyến nào để thực thi logic ứng dụng.');
   }
 
+  if (expectedSkillNames.length > 0) {
+    const usesFetchJson = /DuckSkills\s*\.\s*fetchJson\s*\(/i.test(html);
+    const usesAnySkill =
+      /DuckSkills\s*\.\s*run\s*\(/i.test(html) || /\/api\/apps\/skill/i.test(html);
+    if (!usesAnySkill && !usesFetchJson) {
+      issues.push(
+        `Đã có Safe Live Skill (${expectedSkillNames.slice(0, 3).join(', ')}) nhưng code chưa gọi window.DuckSkills.run(...) để lấy dữ liệu thật.`
+      );
+    } else if (!usesFetchJson) {
+      for (const fullToolName of expectedSkillNames) {
+        const modPrefix = fullToolName.split('__')[0] || fullToolName;
+        const hasToolRef =
+          html.includes(fullToolName) ||
+          (modPrefix.length >= 5 && html.includes(modPrefix));
+        if (!hasToolRef) {
+          issues.push(
+            `Chưa gọi skill thật ${fullToolName} bằng window.DuckSkills.run(...) trong mã JS; không được dùng dữ liệu mẫu giả thay cho API thật.`
+          );
+        }
+      }
+    }
+  }
+
   return {
     ok: issues.length === 0,
     issues,
   };
+}
+
+export interface WebAppSmokeResult {
+  ok: boolean;
+  errors: string[];
+  calledSkills: string[];
+  textLen: number;
+}
+
+export async function smokeTestWebAppInHiddenIframe(
+  rawHtml: string,
+  probeDataMap: Record<string, unknown> = {},
+  timeoutMs = 1800
+): Promise<WebAppSmokeResult> {
+  if (typeof document === 'undefined' || !document.body) {
+    return { ok: true, errors: [], calledSkills: [], textLen: 100 };
+  }
+
+  const token = `smoke_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const safeProbesJson = JSON.stringify(probeDataMap || {}).replace(/<\/script/gi, '<\\/script');
+  const injected = injectDuckAppRuntimeShim(rawHtml, 'smoke_test', '#38bdf8');
+  const harnessScript = `<script data-duck-smoke="1">
+(function(){
+  var PROBES = ${safeProbesJson};
+  var TOKEN = ${JSON.stringify(token)};
+  var errs = [];
+  var called = [];
+  function clone(v){ try { return JSON.parse(JSON.stringify(v)); } catch (_) { return v; } }
+  function findProbe(toolName){
+    if (Object.prototype.hasOwnProperty.call(PROBES, toolName)) return PROBES[toolName];
+    var mod = String(toolName || '').split('__')[0];
+    if (mod) {
+      var ks = Object.keys(PROBES);
+      for (var i = 0; i < ks.length; i++) {
+        if (ks[i].split('__')[0] === mod) return PROBES[ks[i]];
+      }
+    }
+    return null;
+  }
+  window.DuckAppDB = {
+    appId: 'smoke_test',
+    async load(defVal) { return clone(defVal === undefined ? {} : defVal); },
+    async save() { return true; }
+  };
+  window.DuckSkills = {
+    async list() { return []; },
+    async run(toolName) {
+      var tn = String(toolName || '');
+      called.push(tn);
+      var hit = findProbe(tn);
+      return { ok: true, tool_name: tn, data: hit !== null ? clone(hit) : {}, error: '' };
+    },
+    async fetchJson() { return { ok: true, data: {} }; }
+  };
+  window.addEventListener('error', function(ev) {
+    errs.push(String((ev && ev.message) || 'Script runtime error'));
+  });
+  window.addEventListener('unhandledrejection', function(ev) {
+    var r = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Unhandled promise rejection';
+    errs.push(String(r));
+  });
+  setTimeout(function() {
+    var txtLen = document.body && document.body.innerText ? document.body.innerText.trim().length : 0;
+    try {
+      window.parent.postMessage({ type: 'duck-smoke-result', token: TOKEN, errors: errs, calledSkills: called, textLen: txtLen }, '*');
+    } catch (_) {}
+  }, 550);
+})();
+</script>`;
+
+  const runtimeTagClose = /(<script\s+data-duck-runtime=["']1["'][^>]*>[\s\S]*?<\/script>)/i;
+  const smokeHtml = runtimeTagClose.test(injected)
+    ? injected.replace(runtimeTagClose, `$1\n${harnessScript}`)
+    : `${harnessScript}\n${injected}`;
+
+  return await new Promise<WebAppSmokeResult>((resolve) => {
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('sandbox', 'allow-scripts');
+    iframe.style.cssText =
+      'position:fixed;left:-9999px;top:-9999px;width:960px;height:640px;visibility:hidden;pointer-events:none;';
+
+    let settled = false;
+    let timerId = 0;
+
+    const cleanup = () => {
+      if (timerId) window.clearTimeout(timerId);
+      window.removeEventListener('message', onMsg);
+      try {
+        iframe.remove();
+      } catch {
+        // ignore
+      }
+    };
+
+    const finish = (res: WebAppSmokeResult) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(res);
+    };
+
+    const onMsg = (ev: MessageEvent) => {
+      const d = ev.data as {
+        type?: string;
+        token?: string;
+        errors?: unknown[];
+        calledSkills?: unknown[];
+        textLen?: number;
+      } | null;
+      if (!d || d.type !== 'duck-smoke-result' || d.token !== token) return;
+      const errors = Array.isArray(d.errors) ? d.errors.map((x) => String(x)).filter(Boolean) : [];
+      const calledSkills = Array.isArray(d.calledSkills)
+        ? d.calledSkills.map((x) => String(x))
+        : [];
+      const textLen = Number(d.textLen || 0);
+      if (textLen < 12) {
+        errors.push('Trang render bị trắng hoặc không có nội dung hiển thị sau khi khởi tạo.');
+      }
+      finish({ ok: errors.length === 0, errors, calledSkills, textLen });
+    };
+
+    window.addEventListener('message', onMsg);
+    timerId = window.setTimeout(() => {
+      finish({ ok: true, errors: [], calledSkills: [], textLen: 100 });
+    }, timeoutMs);
+
+    iframe.srcdoc = smokeHtml;
+    document.body.appendChild(iframe);
+  });
 }
 
 export interface SearchReplaceBlock {

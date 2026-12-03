@@ -17,6 +17,7 @@ import {
   getRlGroundPickPhase,
   hideRlBall,
   isMicroDuckRlReady,
+  preloadRlPolicy,
   resetMicroDuckRlAtPose,
   setRlArenaMode,
   setRlBallWorldPose,
@@ -104,8 +105,8 @@ let goalPostMats: THREE.MeshStandardMaterial[] = [];
 const floorPulseRings: THREE.Mesh[] = [];
 const collectibles: ArenaCollectibleItem[] = [];
 
-// Floating HUD element
-let hudEl: HTMLElement | null = null;
+// Floating HUD pill disabled (user requested not to show the arena overlay bar)
+const hudEl: HTMLElement | null = null;
 let uiSpeakCallback: ((msg: string) => void) | null = null;
 
 function arenaSpeak(msg: string) {
@@ -613,115 +614,11 @@ function disposeArenaStage() {
 }
 
 function ensureHudElement() {
-  if (hudEl) return;
-  const el = document.createElement('div');
-  el.id = 'rl-arena-hud-pill';
-  el.style.cssText = [
-    'position: fixed',
-    'z-index: 960',
-    'display: none',
-    'align-items: center',
-    'gap: 8px',
-    'padding: 6px 10px',
-    'border-radius: 999px',
-    'background: rgba(15, 23, 42, 0.88)',
-    'border: 1px solid rgba(56, 189, 248, 0.45)',
-    'box-shadow: 0 8px 24px rgba(2, 6, 23, 0.55)',
-    'backdrop-filter: blur(10px)',
-    'color: #e2e8f0',
-    'font-family: Inter, Segoe UI, system-ui, sans-serif',
-    'font-size: 11px',
-    'user-select: none',
-    'white-space: nowrap',
-  ].join(';');
-
-  el.innerHTML = `
-    <span id="rl-arena-hud-icon" style="display:flex;align-items:center;color:#38bdf8;">
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 3v4"/><path d="M12 17v4"/><path d="M3 12h4"/><path d="M17 12h4"/></svg>
-    </span>
-    <span id="rl-arena-hud-title" style="font-weight:700;letter-spacing:0.02em;color:#f8fafc;">SAN 3D MUJOCO</span>
-    <span id="rl-arena-hud-stat" style="padding:2px 7px;border-radius:999px;background:rgba(56,189,248,0.16);color:#7dd3fc;font-weight:600;">0</span>
-    <button id="btn-arena-switch-mode" type="button" style="cursor:pointer;padding:3px 8px;border-radius:999px;border:1px solid rgba(52,211,153,0.45);background:rgba(16,185,129,0.18);color:#a7f3d0;font-size:11px;font-weight:600;">Doi Che Do</button>
-    <button id="btn-arena-respawn" type="button" style="cursor:pointer;padding:3px 8px;border-radius:999px;border:1px solid rgba(251,191,36,0.45);background:rgba(245,158,11,0.18);color:#fde68a;font-size:11px;font-weight:600;">Tha Moi</button>
-    <button id="btn-arena-exit" type="button" style="cursor:pointer;padding:3px 9px;border-radius:999px;border:1px solid rgba(248,113,113,0.5);background:rgba(239,68,68,0.22);color:#fecaca;font-size:11px;font-weight:600;">Thoat 3D</button>
-  `;
-  document.body.appendChild(el);
-  hudEl = el;
-
-  document.getElementById('btn-arena-switch-mode')?.addEventListener('click', () => {
-    const next: RlArenaMode =
-      arenaMode === 'ball_kick'
-        ? 'ground_pick'
-        : arenaMode === 'ground_pick'
-          ? 'step_up'
-          : 'ball_kick';
-    startRlArena3d(next, { autoRoam: false });
-  });
-  document.getElementById('btn-arena-respawn')?.addEventListener('click', () => {
-    if (!arenaActive) return;
-    if (arenaMode === 'ball_kick') {
-      spawnFreshArenaBall();
-      ballKickPhase = 'APPROACH';
-      phaseTimer = 0;
-      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-      arenaSpeak('[RL-ARENA] Đã thả bóng mới trên sân 3D! Vịt đang chạy tới căn góc sút...');
-    } else if (arenaMode === 'ground_pick') {
-      spawnCollectiblesWave();
-      groundPickStage = 'APPROACH';
-      phaseTimer = 0;
-      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-      arenaSpeak('[RL-ARENA] Đã tạo 3 vật phẩm mới trên sàn 3D!');
-    } else {
-      resetMicroDuckRlAtPose(0, -0.32, Math.PI * 0.5, false);
-      stepUpStage = 'APPROACH';
-      phaseTimer = 0;
-      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-      arenaSpeak('[RL-ARENA] Đặt vịt trước bậc thềm 25mm — chuẩn bị bước lên!');
-    }
-    syncHudDisplay();
-  });
-  document.getElementById('btn-arena-exit')?.addEventListener('click', () => {
-    stopRlArena3d(true);
-  });
+  // Arena floating HUD bar intentionally disabled
 }
 
 function syncHudDisplay() {
-  if (!hudEl) return;
-  const titleEl = document.getElementById('rl-arena-hud-title');
-  const statEl = document.getElementById('rl-arena-hud-stat');
-  const switchBtn = document.getElementById('btn-arena-switch-mode');
-  const respawnBtn = document.getElementById('btn-arena-respawn');
-  const iconEl = document.getElementById('rl-arena-hud-icon');
-
-  if (arenaMode === 'ball_kick') {
-    if (titleEl) titleEl.textContent = 'KHÔNG GIAN 3D: ĐÁ BÓNG';
-    if (statEl) statEl.textContent = `Bàn thắng: ${goalsScored}`;
-    if (switchBtn) switchBtn.textContent = 'Sang Gắp Đồ 3D';
-    if (respawnBtn) respawnBtn.textContent = 'Thả Bóng Mới';
-    if (iconEl) iconEl.style.color = '#fb923c';
-  } else if (arenaMode === 'ground_pick') {
-    if (titleEl) titleEl.textContent = 'KHÔNG GIAN 3D: GẮP ĐỒ SÀN';
-    if (statEl) statEl.textContent = `Đã gắp: ${itemsCollectedCount}/3`;
-    if (switchBtn) switchBtn.textContent = 'Sang Bậc Thềm 25mm';
-    if (respawnBtn) respawnBtn.textContent = 'Tạo Đồ Mới';
-    if (iconEl) iconEl.style.color = '#34d399';
-  } else {
-    if (titleEl) titleEl.textContent = 'KHÔNG GIAN 3D: LEO BẬC 25mm';
-    if (statEl) statEl.textContent = `Đã leo: ${stepsClimbed} bậc`;
-    if (switchBtn) switchBtn.textContent = 'Sang Đá Bóng 3D';
-    if (respawnBtn) respawnBtn.textContent = 'Thử Leo Lại';
-    if (iconEl) iconEl.style.color = '#38bdf8';
-  }
-
-  // Position centered just above back edge of the 3D arena
-  const s = getEffectiveScalePxPerM();
-  const topEdgeScreenY =
-    arenaCenterY - ARENA_HALF_X * s * Math.sin(ARENA_TILT_X) - 0.25 * s * Math.cos(ARENA_TILT_X);
-  const hudW = Math.max(360, hudEl.offsetWidth || 460);
-  const leftPx = THREE.MathUtils.clamp(arenaCenterX - hudW * 0.5, 16, Math.max(16, appState.W - hudW - 16));
-  const topPx = THREE.MathUtils.clamp(topEdgeScreenY - 40, 14, Math.max(14, appState.H - 120));
-  hudEl.style.left = `${Math.round(leftPx)}px`;
-  hudEl.style.top = `${Math.round(topPx)}px`;
+  // Arena floating HUD bar intentionally disabled
 }
 
 function notifyHudChanged() {
@@ -803,6 +700,7 @@ export function startRlArena3d(
     hideRlBall();
     clearCollectibles();
     stepsClimbed = alreadyOpen ? stepsClimbed : 0;
+    void preloadRlPolicy('step_up');
     resetMicroDuckRlAtPose(0, -0.32, Math.PI * 0.5, false);
     stepUpStage = 'APPROACH';
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
@@ -815,9 +713,6 @@ export function startRlArena3d(
   appState.activeRlPolicy = getActiveRlPolicy();
 
   ensureHudElement();
-  if (hudEl) {
-    hudEl.style.display = 'flex';
-  }
   syncHudDisplay();
   notifyHudChanged();
 
@@ -834,10 +729,6 @@ export function stopRlArena3d(announce = false) {
   setRlStepPlatformPose(false);
   setRlArenaMode(false);
   disposeArenaStage();
-
-  if (hudEl) {
-    hudEl.style.display = 'none';
-  }
 
   appState.posZ = 0;
   appState.swimDepthScale = 1.0;
@@ -1183,20 +1074,30 @@ export function updateRlArena3d(
         headPitch: 0.24,
         neckPitch: -0.04,
       });
-      if ((steer.arrived && phaseTimer > 0.35) || phaseTimer > 5.0) {
+      const distToEdge = STEP_FRONT_EDGE_Y_MJ - ry;
+      const yawErr = Math.abs(wrapPi(Math.PI * 0.5 - ryaw));
+      const alignedForStep =
+        distToEdge >= 0.095 &&
+        distToEdge <= 0.138 &&
+        Math.abs(rx) < 0.055 &&
+        yawErr < 0.16;
+      if ((alignedForStep && phaseTimer > 0.35) || phaseTimer > 5.5) {
+        if (!alignedForStep) {
+          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+        }
         stepUpStage = 'CLIMB';
         phaseTimer = 0;
         setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0, neckPitch: 0 });
         setRlPolicy('step_up', { autoReturnPolicy: null, durationSec: 0 });
       }
     } else if (stepUpStage === 'CLIMB') {
-      const onStep = ry > STEP_FRONT_EDGE_Y_MJ + 0.08 && frame.rootZMj > 0.13 && frame.isStandingUpright;
-      if ((onStep && phaseTimer > 0.45) || phaseTimer > 2.4) {
+      const onStep = ry > STEP_FRONT_EDGE_Y_MJ + 0.12 && frame.rootZMj > 0.136 && frame.isStandingUpright;
+      if ((onStep && phaseTimer > 0.55) || phaseTimer > 2.2) {
         stepUpStage = 'CELEBRATE';
         phaseTimer = 0;
         setRlPolicy('stand');
-        setRlCommand({ vx: -0.08, vy: 0, wz: 0 });
-        if (onStep || frame.rootZMj > 0.128) {
+        setRlCommand({ vx: 0, vy: 0, wz: 0 });
+        if (onStep || (ry > STEP_FRONT_EDGE_Y_MJ + 0.08 && frame.rootZMj > 0.132)) {
           stepsClimbed++;
           const scr = projectMjToScreen(rx, ry, STEP_HEIGHT_M + 0.08);
           spawnParticles(scr.x, scr.y, 16, 0xfbbf24);

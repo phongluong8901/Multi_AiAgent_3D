@@ -12,21 +12,43 @@ import { animateAnimeIdol } from './animeIdol/animeAnimation';
 import { createMicroDuckCharacter } from './microduck/microduckModel';
 import { animateMicroDuck } from './microduck/microduckAnimation';
 import {
+  ORION_METERS_TO_PX,
+  createOrionCharacter,
+  isRealOrionMounted,
+  updateRealOrionVisuals,
+} from './orion/orionRealModel';
+import {
+  getActiveOrionSkill,
+  isOrionFallenOrRecovering,
+  isOrionIkReady,
+  resetOrionIk,
+  setOrionCommand,
+  setOrionSkill,
+  stepOrionIk,
+  triggerOrionFallenState,
+  type OrionFallPose,
+  type OrionSkillId,
+} from '../physics/orionIkEngine';
+import {
   MICRODUCK_METERS_TO_PX,
   createRealMicroDuckCharacter,
   isRealMicroDuckMounted,
   updateRealMicroDuckVisuals,
 } from './microduck/microduckRealModel';
 import {
+  applyExternalImpulse,
   getActiveRlPolicy,
   getRlHardwareMode,
   getSitTargetFlag,
+  isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
   resetMicroDuckRl,
   setRlCommand,
   setRlHardwareMode,
   setRlPolicy,
   stepMicroDuckRl,
+  triggerMicroDuckFallenState,
+  type MicroDuckFallPose,
   type MicroDuckRlPolicyId,
 } from '../physics/microduckRlEngine';
 import { isWaterPoolActive } from '../core/waterPool';
@@ -39,6 +61,8 @@ import {
 import { isWindowSwingActive } from '../physics/windowSwing';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
 
+// Only true airborne / off-ground states pause ground MuJoCo RL physics.
+// Seated & ground states (SITTING_WINDOW, SLEEP, TIRED, FISHING, BUTT_PLANT) run live in MuJoCo!
 const NON_GROUND_RL_STATES = new Set([
   'DRAGGING',
   'FALLING',
@@ -48,14 +72,51 @@ const NON_GROUND_RL_STATES = new Set([
   'PARACHUTING',
   'FLYING_ROCKET',
   'SWINGING_WINDOW',
+]);
+
+const SEATED_RL_STATES = new Set([
+  'SITTING_WINDOW',
   'SLEEP',
   'TIRED',
-  'BUTT_PLANT',
   'FISHING',
 ]);
 
 let wasNonGroundRl = false;
+let prevDesktopStateForRl: string = 'IDLE';
 let hardwareSwitchInFlight = false;
+let wasNonGroundOrion = false;
+let prevDesktopStateForOrion: string = 'IDLE';
+
+/**
+ * Called by desktop physics when MicroDuck lands hard from a fall/throw or walks off a window ledge.
+ * Knocks MicroDuck into a physical fallen pose in MuJoCo, holds briefly, then runs standup.onnx.
+ */
+export function triggerRealMicroDuckFallImpact(impactVy: number, velX = 0): boolean {
+  if (
+    appState.builtinModelType !== 'microduck' ||
+    !appState.microduckRlMode ||
+    !isRealMicroDuckMounted() ||
+    !isMicroDuckRlReady() ||
+    isRlArena3dActive()
+  ) {
+    return false;
+  }
+
+  let pose: MicroDuckFallPose;
+  if (Math.abs(velX) > 4.2) {
+    pose = velX > 0 ? 'side_right' : 'side_left';
+  } else if (impactVy > 13.5) {
+    pose = Math.random() < 0.5 ? 'face_down' : 'on_back';
+  } else {
+    pose = appState.walkDir > 0 ? 'face_down' : 'on_back';
+  }
+
+  const flopSec = THREE.MathUtils.clamp(0.55 + (impactVy - 7.5) * 0.035, 0.55, 0.95);
+  triggerMicroDuckFallenState(pose, flopSec, true);
+  appState.rlManualOverrideTimer = flopSec + 2.8;
+  appState.activeRlPolicy = getActiveRlPolicy();
+  return true;
+}
 
 export async function setMicroDuckRollersMode(enabled: boolean): Promise<boolean> {
   if (hardwareSwitchInFlight) return false;
@@ -106,9 +167,13 @@ export function triggerRealMicroDuckSkill(
           ? 'step_up'
           : 'ball_kick';
     if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false).then((ok) => {
-        if (ok) startRlArena3d(arenaTarget, { autoRoam: false });
-      });
+      void setMicroDuckRollersMode(false)
+        .then((ok) => {
+          if (ok) startRlArena3d(arenaTarget, { autoRoam: false });
+        })
+        .catch((err) => {
+          console.error('[RL-PHYSICS] Failed switching off rollers for arena:', err);
+        });
       return true;
     }
     return startRlArena3d(arenaTarget, { autoRoam: false });
@@ -123,6 +188,7 @@ export function triggerRealMicroDuckSkill(
         appState.rlManualOverrideTimer = durationSec ?? 3.8;
         appState.setState('IDLE');
         setRlPolicy('roller_crouch', { autoReturnPolicy: 'stand', durationSec: 3.6 });
+        applyExternalImpulse(0.24, 0, 0);
       } else {
         appState.rlManualOverrideTimer = durationSec ?? 4.5;
         appState.setState('WALKING');
@@ -132,9 +198,13 @@ export function triggerRealMicroDuckSkill(
       appState.activeRlPolicy = getActiveRlPolicy();
     };
     if (getRlHardwareMode() !== 'rollers') {
-      void setMicroDuckRollersMode(true).then((ok) => {
-        if (ok) applyRollerSkill();
-      });
+      void setMicroDuckRollersMode(true)
+        .then((ok) => {
+          if (ok) applyRollerSkill();
+        })
+        .catch((err) => {
+          console.error('[RL-PHYSICS] Failed switching to rollers mode:', err);
+        });
     } else {
       applyRollerSkill();
     }
@@ -191,9 +261,15 @@ export function triggerRealMicroDuckSkill(
     setRlPolicy('backwards_scoot');
     setRlCommand({ vx: -0.07, vy: 0, wz: 0 });
   } else if (policy === 'standup') {
-    appState.rlManualOverrideTimer = durationSec ?? 3.6;
+    appState.rlManualOverrideTimer = durationSec ?? 3.8;
     appState.setState('IDLE');
-    setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.5 });
+    if (!isMicroDuckFallenOrRecovering()) {
+      const poses: MicroDuckFallPose[] = ['face_down', 'on_back', 'side_left', 'side_right'];
+      const chosen = poses[Math.floor(Math.random() * poses.length)];
+      triggerMicroDuckFallenState(chosen, 0.55, true);
+    } else {
+      setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.0 });
+    }
   } else if (policy === 'spin') {
     appState.rlManualOverrideTimer = durationSec ?? 2.5;
     appState.setState('IDLE');
@@ -204,9 +280,106 @@ export function triggerRealMicroDuckSkill(
   return true;
 }
 
-/** Chuyển đổi qua lại giữa Anime Idol và NVIDIA MicroDuck */
-export function switchBuiltinCharacterType(type: 'idol' | 'microduck') {
-  if (type === 'microduck') {
+/**
+ * Called by desktop physics when Orion lands hard from a fall/throw or walks off a ledge.
+ */
+export function triggerRealOrionFallImpact(impactVy: number, velX = 0): boolean {
+  if (
+    appState.builtinModelType !== 'orion' ||
+    !isRealOrionMounted() ||
+    !isOrionIkReady()
+  ) {
+    return false;
+  }
+
+  let pose: OrionFallPose;
+  if (Math.abs(velX) > 4.2) {
+    pose = velX > 0 ? 'side_right' : 'side_left';
+  } else if (impactVy > 13.5) {
+    pose = 'flipped';
+  } else {
+    pose = appState.walkDir > 0 ? 'side_right' : 'side_left';
+  }
+
+  const flopSec = THREE.MathUtils.clamp(0.55 + (impactVy - 7.5) * 0.035, 0.55, 0.95);
+  triggerOrionFallenState(pose, flopSec, true);
+  appState.orionManualOverrideTimer = flopSec + 2.8;
+  appState.activeOrionSkill = getActiveOrionSkill();
+  return true;
+}
+
+export function triggerRealOrionSkill(
+  skill: OrionSkillId,
+  durationSec?: number
+): boolean {
+  if (appState.builtinModelType !== 'orion' || !isOrionIkReady()) {
+    return false;
+  }
+
+  if (skill === 'trot') {
+    appState.orionManualOverrideTimer = durationSec ?? 4.5;
+    appState.setState('WALKING');
+    setOrionSkill('trot');
+    setOrionCommand({ vx: 0.45, vy: 0, wz: 0 });
+  } else if (skill === 'run') {
+    appState.orionManualOverrideTimer = durationSec ?? 3.4;
+    appState.setState('WALKING');
+    setOrionSkill('run', { autoReturnSkill: 'stand', durationSec: durationSec ?? 3.2 });
+    setOrionCommand({ vx: 0.9, vy: 0, wz: 0 });
+  } else if (skill === 'stand') {
+    appState.orionManualOverrideTimer = 0;
+    appState.setState('IDLE');
+    setOrionSkill('stand');
+    setOrionCommand({ vx: 0, vy: 0, wz: 0, bodyX: 0, bodyY: 0, bodyZ: 0, bodyRoll: 0, bodyPitch: 0, bodyYaw: 0 });
+  } else if (skill === 'sit') {
+    appState.orionManualOverrideTimer = durationSec ?? 600;
+    appState.setState('IDLE');
+    setOrionSkill('sit');
+  } else if (skill === 'sleep') {
+    appState.orionManualOverrideTimer = durationSec ?? 600;
+    appState.setState('SLEEP');
+    setOrionSkill('sleep');
+  } else if (skill === 'wave') {
+    appState.orionManualOverrideTimer = durationSec ?? 3.2;
+    appState.setState('IDLE');
+    setOrionSkill('wave', { autoReturnSkill: 'stand', durationSec: durationSec ?? 3.0 });
+  } else if (skill === 'bow') {
+    appState.orionManualOverrideTimer = durationSec ?? 3.0;
+    appState.setState('IDLE');
+    setOrionSkill('bow', { autoReturnSkill: 'stand', durationSec: durationSec ?? 2.8 });
+  } else if (skill === 'dance') {
+    appState.orionManualOverrideTimer = durationSec ?? 4.2;
+    appState.setState('DANCING');
+    setOrionSkill('dance', { autoReturnSkill: 'stand', durationSec: durationSec ?? 4.0 });
+  } else if (skill === 'spin') {
+    appState.orionManualOverrideTimer = durationSec ?? 2.8;
+    appState.setState('IDLE');
+    setOrionSkill('spin', { autoReturnSkill: 'stand', durationSec: durationSec ?? 2.6 });
+  } else if (skill === 'hop') {
+    appState.orionManualOverrideTimer = durationSec ?? 2.4;
+    appState.setState('IDLE');
+    setOrionSkill('hop', { autoReturnSkill: 'stand', durationSec: durationSec ?? 2.3 });
+  } else if (skill === 'recover') {
+    appState.orionManualOverrideTimer = durationSec ?? 3.6;
+    appState.setState('IDLE');
+    if (!isOrionFallenOrRecovering()) {
+      const poses: OrionFallPose[] = ['side_left', 'side_right', 'flipped'];
+      const chosen = poses[Math.floor(Math.random() * poses.length)];
+      triggerOrionFallenState(chosen, 0.55, true);
+    } else {
+      setOrionSkill('recover', { autoReturnSkill: 'stand', durationSec: 2.8 });
+    }
+  }
+
+  appState.activeOrionSkill = getActiveOrionSkill();
+  return true;
+}
+
+/** Chuyển đổi qua lại giữa Anime Idol, NVIDIA MicroDuck và Orion Quadruped */
+export function switchBuiltinCharacterType(type: 'idol' | 'microduck' | 'orion') {
+  if (type === 'orion') {
+    createOrionCharacter();
+  } else if (type === 'microduck') {
     createMicroDuckCharacter();
   } else {
     createDetailedAnimeCharacter();
@@ -244,7 +417,162 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
     lerpRot(rigRoot, 'z', 0, Math.min(1, 1 - Math.exp(-16 * delta)));
   }
 
-  // 3. Chạy diễn hoạt chuyên biệt cho từng nhân vật (không chồng chéo xương Idol lên MicroDuck)
+  // 3. Chạy diễn hoạt chuyên biệt cho từng nhân vật (không chồng chéo xương giữa Idol / MicroDuck / Orion)
+  if (appState.builtinModelType === 'orion') {
+    if (isRealOrionMounted() && isOrionIkReady()) {
+      const groundOrionEligible =
+        !NON_GROUND_RL_STATES.has(appState.state) &&
+        !appState.isMapInfiltrationActive &&
+        !appState.isEdgePeekMode &&
+        !appState.isMigratedOut &&
+        !isWaterPoolActive() &&
+        !isWindowSwingActive();
+
+      if (groundOrionEligible) {
+        if (wasNonGroundOrion) {
+          wasNonGroundOrion = false;
+          if (!isOrionFallenOrRecovering()) {
+            resetOrionIk('stand');
+          }
+        }
+
+        if (appState.state === 'BUTT_PLANT' && prevDesktopStateForOrion !== 'BUTT_PLANT') {
+          triggerOrionFallenState('side_left', 0.75, true);
+          appState.orionManualOverrideTimer = 3.4;
+        }
+        prevDesktopStateForOrion = appState.state;
+
+        if (appState.orionManualOverrideTimer > 0) {
+          appState.orionManualOverrideTimer = Math.max(0, appState.orionManualOverrideTimer - delta);
+        }
+
+        if (appState.orionManualOverrideTimer <= 0 && !isOrionFallenOrRecovering()) {
+          const curSkill = getActiveOrionSkill();
+          if (
+            appState.state === 'WALKING' ||
+            appState.state === 'PUSHING' ||
+            appState.state === 'PULLING'
+          ) {
+            const brisk = appState.foodTarget !== null;
+            const targetGait = brisk ? 'run' : 'trot';
+            if (curSkill !== targetGait) {
+              setOrionSkill(targetGait);
+            }
+            setOrionCommand({
+              vx: brisk ? 0.85 : 0.45,
+              vy: 0,
+              wz: 0,
+              bodyZ: 0,
+              bodyPitch: 0,
+              bodyRoll: 0,
+              bodyYaw: 0,
+            });
+          } else if (
+            appState.state === 'SITTING_WINDOW' ||
+            appState.state === 'FISHING'
+          ) {
+            if (curSkill !== 'sit') setOrionSkill('sit');
+            setOrionCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (appState.state === 'SLEEP' || appState.state === 'TIRED') {
+            if (curSkill !== 'sleep') setOrionSkill('sleep');
+            setOrionCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (appState.state === 'DANCING') {
+            if (curSkill !== 'dance') setOrionSkill('dance');
+          } else if (appState.state === 'SPIN') {
+            if (curSkill !== 'spin') setOrionSkill('spin', { autoReturnSkill: 'stand', durationSec: 2.6 });
+          } else if (appState.state === 'BACKFLIP') {
+            if (curSkill !== 'hop') setOrionSkill('hop', { autoReturnSkill: 'stand', durationSec: 2.3 });
+          } else if (appState.state === 'HEADPAT' || appState.state === 'EATING') {
+            if (curSkill !== 'bow') setOrionSkill('bow');
+          } else if (curSkill !== 'stand') {
+            setOrionSkill('stand');
+            setOrionCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyX: 0,
+              bodyY: 0,
+              bodyZ: 0,
+              bodyRoll: 0,
+              bodyPitch: 0,
+              bodyYaw: 0,
+            });
+          } else {
+            setOrionCommand({ vx: 0, vy: 0, wz: 0 });
+          }
+        }
+
+        let cmdBodyX = 0;
+        let cmdBodyY = 0;
+        let cmdBodyZ = 0;
+        let cmdBodyRoll = 0;
+        let cmdBodyPitch = lookPitch * 0.4;
+        let cmdBodyYaw = lookYaw * 0.45;
+
+        if (appState.state === 'RADAR' || appState.state === 'SCANNING') {
+          cmdBodyYaw = Math.sin(elapsed * 5.2) * 0.32;
+          cmdBodyPitch = Math.cos(elapsed * 3.0) * 0.14;
+        } else if (appState.state === 'HEADPAT') {
+          cmdBodyRoll = Math.sin(elapsed * 7.2) * 0.12;
+          cmdBodyPitch = 0.08;
+        } else if (appState.state === 'DANCING' || appState.rhythmIntensity > 0.25) {
+          const beat = Math.sin(elapsed * 8.5);
+          cmdBodyZ = beat * 0.015;
+          cmdBodyRoll = Math.cos(elapsed * 4.25) * 0.16;
+          cmdBodyPitch = beat * 0.12;
+        } else if (appState.state === 'FISHING') {
+          cmdBodyYaw = appState.walkDir * 0.15;
+          cmdBodyPitch = 0.14 + Math.sin(elapsed * 1.6) * 0.04;
+        }
+
+        setOrionCommand({
+          bodyX: cmdBodyX,
+          bodyY: cmdBodyY,
+          bodyZ: cmdBodyZ,
+          bodyRoll: cmdBodyRoll,
+          bodyPitch: cmdBodyPitch,
+          bodyYaw: cmdBodyYaw,
+        });
+
+        const frame = stepOrionIk(delta, false, appState.dragSway);
+        if (frame) {
+          appState.activeOrionSkill = frame.activeSkill;
+          if (
+            (frame.activeSkill === 'trot' || frame.activeSkill === 'run') &&
+            Math.abs(frame.dxForwardMeters) > 1e-6
+          ) {
+            const stepPx = frame.dxForwardMeters * ORION_METERS_TO_PX * appState.modelScale;
+            appState.posX += appState.walkDir * stepPx;
+            const margin = 95;
+            if (appState.posX <= margin) {
+              appState.posX = margin;
+              appState.walkDir = 1;
+            } else if (appState.posX >= appState.W - margin) {
+              appState.posX = appState.W - margin;
+              appState.walkDir = -1;
+            }
+          }
+          updateRealOrionVisuals(frame, elapsed, delta);
+        }
+        return;
+      }
+
+      if (!wasNonGroundOrion) {
+        wasNonGroundOrion = true;
+        if (!isOrionFallenOrRecovering()) {
+          resetOrionIk('stand');
+        }
+      }
+      prevDesktopStateForOrion = appState.state;
+      const airborneFrame = stepOrionIk(delta, true, appState.dragSway);
+      if (airborneFrame) {
+        updateRealOrionVisuals(airborneFrame, elapsed, delta);
+      }
+      return;
+    }
+    return;
+  }
+
   if (appState.builtinModelType === 'microduck') {
     if (appState.microduckRlMode && isRealMicroDuckMounted() && isMicroDuckRlReady()) {
       const groundRlEligible =
@@ -258,7 +586,9 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
       if (groundRlEligible) {
         if (wasNonGroundRl) {
           wasNonGroundRl = false;
-          resetMicroDuckRl('stand');
+          if (!isMicroDuckFallenOrRecovering()) {
+            resetMicroDuckRl('stand');
+          }
         }
 
         if (isRlArena3dActive()) {
@@ -267,33 +597,55 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             updateRlArena3d(arenaFrame, delta, elapsed);
             updateRealMicroDuckVisuals(arenaFrame, elapsed, delta);
           }
+          prevDesktopStateForRl = appState.state;
           return;
         }
+
+        if (appState.state === 'BUTT_PLANT' && prevDesktopStateForRl !== 'BUTT_PLANT') {
+          triggerMicroDuckFallenState('on_back', 0.85, true);
+          appState.rlManualOverrideTimer = 3.6;
+        }
+        prevDesktopStateForRl = appState.state;
 
         if (appState.rlManualOverrideTimer > 0) {
           appState.rlManualOverrideTimer = Math.max(0, appState.rlManualOverrideTimer - delta);
         }
 
-        if (appState.rlManualOverrideTimer <= 0) {
+        if (appState.rlManualOverrideTimer <= 0 && !isMicroDuckFallenOrRecovering()) {
+          const curPol = getActiveRlPolicy();
           if (
             appState.state === 'WALKING' ||
             appState.state === 'PUSHING' ||
             appState.state === 'PULLING'
           ) {
+            const brisk = appState.foodTarget !== null || appState.duckCrouchRoll;
             setRlPolicy('velocity');
             setRlCommand({
-              vx: appState.microduckRollersMode ? 0.36 : 0.25,
+              vx: appState.microduckRollersMode ? (brisk ? 0.42 : 0.36) : (brisk ? 0.32 : 0.25),
               vy: 0,
               wz: 0,
               bodyZ: 0,
               bodyPitch: 0,
               bodyRoll: 0,
             });
+          } else if (SEATED_RL_STATES.has(appState.state)) {
+            if (getRlHardwareMode() === 'standard') {
+              if (curPol !== 'sitstand' || getSitTargetFlag() !== 1) {
+                setRlPolicy('sitstand', { sitFlag: 1, autoReturnPolicy: null, durationSec: 0 });
+              }
+            } else if (curPol !== 'stand') {
+              setRlPolicy('stand');
+            }
+            setRlCommand({ vx: 0, vy: 0, wz: 0 });
           } else if (appState.state === 'SPIN') {
             setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 2.4 });
           } else if (appState.state === 'BACKFLIP') {
             setRlPolicy('roulade', { autoReturnPolicy: 'stand', durationSec: 2.3 });
-          } else if (getActiveRlPolicy() !== 'stand') {
+          } else if (curPol === 'sitstand' && getSitTargetFlag() === 1) {
+            // Smoothly stand up from seated pose when transitioning back to IDLE/active desktop states
+            setRlPolicy('sitstand', { sitFlag: 0 });
+            setRlCommand({ vx: 0, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
+          } else if (curPol !== 'stand' && !(curPol === 'sitstand' && getSitTargetFlag() === 0)) {
             setRlPolicy('stand');
             setRlCommand({ vx: 0, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
           } else {
@@ -301,7 +653,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           }
         }
 
-        // Map cursor look-at, special states, and AnimationBinder 10D overlay to physical neck/head/body RL commands
+        // Map cursor look-at, desktop states, and AnimationBinder 10D overlay to physical neck/head/body RL commands
         let cmdHeadYaw = lookYaw;
         let cmdHeadPitch = lookPitch;
         let cmdNeckPitch = -lookPitch * 0.35;
@@ -313,7 +665,27 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         let cmdBodyPitch = 0;
         let cmdBodyYaw = 0;
 
-        if (appState.state === 'RADAR' || appState.state === 'SCANNING') {
+        if (appState.state === 'SLEEP') {
+          cmdHeadYaw = 0;
+          cmdHeadPitch = 0.42 + Math.sin(elapsed * 1.4) * 0.03;
+          cmdNeckPitch = 0.30;
+          cmdHeadRoll = 0.14;
+        } else if (appState.state === 'TIRED') {
+          cmdHeadYaw = lookYaw * 0.35;
+          cmdHeadPitch = 0.28 + Math.sin(elapsed * 2.2) * 0.04;
+          cmdNeckPitch = 0.18;
+          cmdHeadRoll = Math.sin(elapsed * 1.1) * 0.08;
+        } else if (appState.state === 'FISHING') {
+          cmdHeadYaw = appState.walkDir * 0.18;
+          cmdHeadPitch = 0.22 + Math.sin(elapsed * 1.6) * 0.05;
+          cmdNeckPitch = 0.08;
+        } else if (appState.state === 'EATING') {
+          const peck = Math.abs(Math.sin(elapsed * 7.5));
+          cmdHeadPitch = 0.22 + peck * 0.22;
+          cmdNeckPitch = 0.12 + peck * 0.14;
+          cmdBodyPitch = 0.16 * peck;
+          cmdBodyZ = -0.015 * peck;
+        } else if (appState.state === 'RADAR' || appState.state === 'SCANNING') {
           cmdHeadYaw = Math.sin(elapsed * 5.2) * 0.45;
           cmdHeadPitch = Math.cos(elapsed * 3.0) * 0.22;
         } else if (appState.state === 'HEADPAT') {
@@ -360,7 +732,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             (frame.activePolicy === 'velocity' ||
               frame.activePolicy === 'running' ||
               frame.activePolicy === 'backwards_scoot' ||
-              frame.activePolicy === 'roller') &&
+              frame.activePolicy === 'roller' ||
+              frame.activePolicy === 'roller_crouch') &&
             Math.abs(frame.dxForwardMeters) > 1e-6
           ) {
             const stepPx = frame.dxForwardMeters * MICRODUCK_METERS_TO_PX * appState.modelScale;
@@ -388,8 +761,11 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
       }
       if (!wasNonGroundRl) {
         wasNonGroundRl = true;
-        resetMicroDuckRl(appState.state === 'SLEEP' ? 'sit' : 'stand');
+        if (!isMicroDuckFallenOrRecovering()) {
+          resetMicroDuckRl('stand');
+        }
       }
+      prevDesktopStateForRl = appState.state;
       const pausedFrame = stepMicroDuckRl(delta, true);
       if (pausedFrame) {
         updateRealMicroDuckVisuals(pausedFrame, elapsed, delta);

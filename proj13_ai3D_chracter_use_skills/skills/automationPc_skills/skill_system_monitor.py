@@ -54,9 +54,11 @@ def _ps_json(ps_cmd: str, timeout: int = 15) -> Any:
 
 def get_overview() -> dict[str, Any]:
     try:
+        import os
+        import time
         import psutil  # type: ignore
         vm = psutil.virtual_memory()
-        cpu_pct = psutil.cpu_percent(interval=0.4)
+        cpu_pct = psutil.cpu_percent(interval=0.15)
         disks = []
         for p in psutil.disk_partitions(all=False):
             try:
@@ -70,8 +72,21 @@ def get_overview() -> dict[str, Any]:
                 })
             except Exception:
                 continue
+        uptime_hours = round(max(0.0, time.time() - psutil.boot_time()) / 3600.0, 1)
+        battery_info = None
+        try:
+            bat = psutil.sensors_battery()
+            if bat is not None:
+                battery_info = {
+                    "percent": round(float(bat.percent), 1),
+                    "power_plugged": bool(bat.power_plugged),
+                }
+        except Exception:
+            battery_info = None
         return {
             "ok": True,
+            "hostname": os.environ.get("COMPUTERNAME") or os.environ.get("HOSTNAME") or "Windows-PC",
+            "uptime_hours": uptime_hours,
             "cpu_percent": cpu_pct,
             "cpu_cores_logical": psutil.cpu_count(logical=True),
             "ram_total_gb": round(vm.total / (1024**3), 2),
@@ -79,6 +94,7 @@ def get_overview() -> dict[str, Any]:
             "ram_available_gb": round(vm.available / (1024**3), 2),
             "ram_percent": vm.percent,
             "disks": disks,
+            "battery": battery_info,
             "backend": "psutil",
         }
     except ImportError:

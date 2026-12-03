@@ -39,7 +39,7 @@ export const rightActionControlsInnerHtml = `
     </div>
 
     <div class="anim-actions-grid">
-      <div class="section-block" style="border-color: rgba(52, 211, 153, 0.35);">
+      <div id="panel-microduck-rl-section" class="section-block" style="border-color: rgba(52, 211, 153, 0.35);">
         <div class="section-label" style="color: #6ee7b7;">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>
           <span>MicroDuck MuJoCo RL (Kỹ Năng Vật Lý ONNX)</span>
@@ -61,6 +61,27 @@ export const rightActionControlsInnerHtml = `
           <button id="btn-rl-rollercrouch" class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
           <button id="btn-rl-standup" class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
           <button id="btn-rl-reset" class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
+        </div>
+      </div>
+
+      <div id="panel-orion-ik-section" class="section-block" style="display: none; border-color: rgba(56, 189, 248, 0.42);">
+        <div class="section-label" style="color: #7dd3fc;">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="8" rx="2"/><line x1="7" y1="16" x2="6" y2="21"/><line x1="17" y1="16" x2="18" y2="21"/><line x1="9" y1="8" x2="9" y2="4"/><circle cx="9" cy="3" r="1"/></svg>
+          <span>Orion Robot Dog (MuJoCo + 3-DOF Leg IK)</span>
+        </div>
+        <div class="action-grid" style="margin-bottom: 4px;">
+          <button class="action-btn" type="button" data-orion-skill="stand">Stand (Đứng Thăng Bằng)</button>
+          <button class="action-btn" type="button" data-orion-skill="trot" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Trot (Đi Bộ 4 Chân)</button>
+          <button class="action-btn" type="button" data-orion-skill="run" style="background: rgba(59, 130, 246, 0.18); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Run (Chạy Nhanh)</button>
+          <button class="action-btn" type="button" data-orion-skill="sit">Sit (Ngồi Xuống)</button>
+          <button class="action-btn" type="button" data-orion-skill="sleep">Sleep (Nằm Nghỉ)</button>
+          <button class="action-btn" type="button" data-orion-skill="wave" style="background: rgba(16, 185, 129, 0.18); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Wave (Vẫy Chân Chào)</button>
+          <button class="action-btn" type="button" data-orion-skill="bow" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Play Bow (Cúi Chào)</button>
+          <button class="action-btn" type="button" data-orion-skill="dance" style="background: rgba(236, 72, 153, 0.18); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Dance (Nhảy Nhún)</button>
+          <button class="action-btn" type="button" data-orion-skill="spin">Spin (Xoay Tại Chỗ)</button>
+          <button class="action-btn" type="button" data-orion-skill="hop" style="background: rgba(168, 85, 247, 0.18); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Hop (Bật Nhảy)</button>
+          <button class="action-btn" type="button" data-orion-skill="recover">Ngã &amp; Tự Đứng Dậy</button>
+          <button class="action-btn" type="button" data-orion-skill="reset">Reset Tư Thế</button>
         </div>
       </div>
 

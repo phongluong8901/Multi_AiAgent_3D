@@ -16,8 +16,10 @@ import { updateP2pArena, isP2pSessionActive } from './core/p2pArena';
 import {
   createMicroDuckCharacter,
   createDetailedAnimeCharacter,
+  createOrionCharacter,
   animateBuiltinCharacter,
   isRealMicroDuckMounted,
+  isRealOrionMounted,
   registerAccessorySpeakCallback,
   updateAccessoryAnimation,
 } from './characters/characterRig';
@@ -64,6 +66,8 @@ initScene(container);
 const activeType = localStorage.getItem('mate_active_character_type') || 'microduck';
 if (activeType === 'idol') {
   createDetailedAnimeCharacter();
+} else if (activeType === 'orion') {
+  createOrionCharacter();
 } else if (activeType === 'custom_vrm') {
   createMicroDuckCharacter(); // Hiển thị MicroDuck trước để không bao giờ bị rỗng màn hình
   loadCachedVrm()
@@ -274,7 +278,9 @@ function animate() {
     ACTIVE_MOTION_STATES.has(appState.state) ||
     isFullScreenMotion ||
     appState.rlManualOverrideTimer > 0 ||
+    appState.orionManualOverrideTimer > 0 ||
     (isRealMicroDuckMounted() && appState.activeRlPolicy !== 'stand') ||
+    (isRealOrionMounted() && appState.activeOrionSkill !== 'stand') ||
     appState.rhythmIntensity > 0.12 ||
     hasActiveActionProps3D() ||
     cursorWake ||
@@ -296,7 +302,7 @@ function animate() {
   const deepIdle = !isActiveMotion && idleStillSec >= 12.0;
   const shouldThrottleIdle =
     !isActiveMotion &&
-    (appState.ecoMode || (!isRealMicroDuckMounted() && idleStillSec >= 3.0));
+    (appState.ecoMode || (!isRealMicroDuckMounted() && !isRealOrionMounted() && idleStillSec >= 3.0));
   const deepIdleMs = appState.ecoMode ? 66 : 50;
   if (deepIdle) {
     if (now - lastFrameMs < deepIdleMs) {

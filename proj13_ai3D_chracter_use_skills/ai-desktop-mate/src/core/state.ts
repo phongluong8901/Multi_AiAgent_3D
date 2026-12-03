@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { VRM } from '@pixiv/three-vrm';
 import type { MicroDuckRlPolicyId } from '../physics/microduckRlEngine';
+import type { OrionSkillId } from '../physics/orionIkEngine';
 import {
   AccessoryType,
   ActiveWindowTask,
@@ -233,12 +234,15 @@ export class AppState {
   currentVrm: VRM | null = null;
   currentGlbScene: THREE.Group | null = null;
   currentGlbMixer: THREE.AnimationMixer | null = null;
-  builtinModelType: 'idol' | 'microduck' = 'microduck';
+  builtinModelType: 'idol' | 'microduck' | 'orion' = 'microduck';
   microduckRlMode: boolean = localStorage.getItem('mate_microduck_rl_mode') !== 'false';
   microduckRollersMode: boolean = false;
   activeRlPolicy: MicroDuckRlPolicyId = 'stand';
   rlManualOverrideTimer: number = 0;
   rlEngineStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
+  activeOrionSkill: OrionSkillId = 'stand';
+  orionManualOverrideTimer: number = 0;
+  orionEngineStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';
   duckCrouchRoll: boolean = false;
   duckBodyColor: string = '#f4f4f6';
   duckAccentColor: string = '#f97316';

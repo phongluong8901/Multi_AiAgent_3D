@@ -208,6 +208,10 @@ export const studioModalHtml = `
             <span>MicroDuck Real RL (MuJoCo + 11 ONNX Skills)</span>
             <span class="preset-tag" style="background: rgba(16, 185, 129, 0.25); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45);">Real Physics</span>
           </button>
+          <button id="preset-orion-ik" class="preset-btn" type="button">
+            <span>Orion Quadruped 3D (MuJoCo + 3-DOF Leg IK)</span>
+            <span class="preset-tag" style="background: rgba(14, 165, 233, 0.25); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45);">12-DOF IK</span>
+          </button>
           <button id="preset-microduck" class="preset-btn" type="button">
             <span>NVIDIA MicroDuck Classic (BDX Droid 3D)</span>
             <span class="preset-tag">Classic 3D</span>
@@ -250,8 +254,26 @@ export const studioModalHtml = `
           </div>
         </div>
 
+        <div id="studio-orion-skills-card" class="studio-subcard" style="margin-top: 8px; border-color: rgba(56, 189, 248, 0.38);">
+          <div class="studio-subcard-title" style="color: #7dd3fc;">Dáng Đi &amp; Hoạt Ảnh 3-DOF IK Cho Orion Robot Dog (MuJoCo)</div>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
+            <button class="action-btn" type="button" data-orion-skill="trot" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ (Trot)</button>
+            <button class="action-btn" type="button" data-orion-skill="run" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
+            <button class="action-btn" type="button" data-orion-skill="stand">Đứng Yên</button>
+            <button class="action-btn" type="button" data-orion-skill="sit">Ngồi Xuống</button>
+            <button class="action-btn" type="button" data-orion-skill="sleep">Nằm Nghỉ</button>
+            <button class="action-btn" type="button" data-orion-skill="wave" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Tay Chào</button>
+            <button class="action-btn" type="button" data-orion-skill="bow" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Cúi Chào (Bow)</button>
+            <button class="action-btn" type="button" data-orion-skill="dance" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Theo Nhịp</button>
+            <button class="action-btn" type="button" data-orion-skill="spin">Xoay Vòng</button>
+            <button class="action-btn" type="button" data-orion-skill="hop" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Bật Nhảy (Hop)</button>
+            <button class="action-btn" type="button" data-orion-skill="recover">Ngã &amp; Đứng Dậy</button>
+            <button class="action-btn" type="button" data-orion-skill="reset">Reset Tư Thế</button>
+          </div>
+        </div>
+
         <div class="studio-subcard">
-          <div class="studio-subcard-title">Skin Tùy Biến MicroDuck</div>
+          <div class="studio-subcard-title">Skin Tùy Biến MicroDuck &amp; Orion</div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
             <div>
               <label style="font-size: 11px; color: #94a3b8; display: block; margin-bottom: 3px;">Màu Vỏ Đầu &amp; Thân</label>

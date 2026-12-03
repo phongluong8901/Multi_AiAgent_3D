@@ -25,6 +25,7 @@ import {
   duckNodes,
 } from '../characters/rigState';
 import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealModel';
+import { isRealOrionMounted } from '../characters/orion/orionRealModel';
 import {
   getSitTargetFlag,
   isMicroDuckRlReady,
@@ -3919,8 +3920,8 @@ export function applyAnimationOverlayFrame(delta: number) {
     push(group, 'scale', 'z', Math.max(0.5, 1 + accum.scaleX));
   }
 
-  // Khung xương nội bộ chỉ áp dụng cho nhân vật dựng sẵn (bỏ qua ghi đè xương khi Real RL MuJoCo đang điều khiển)
-  if (!appState.currentVrm && !appState.currentGlbScene && !isRealMicroDuckMounted()) {
+  // Khung xương nội bộ chỉ áp dụng cho nhân vật dựng sẵn (bỏ qua ghi đè xương khi Real RL/IK MuJoCo đang điều khiển)
+  if (!appState.currentVrm && !appState.currentGlbScene && !isRealMicroDuckMounted() && !isRealOrionMounted()) {
     if (appState.builtinModelType === 'microduck') {
       pushClamped(rigHips, 'pos', 'y', accum.hipsY, 38, 84);
       push(rigHips, 'pos', 'z', accum.hipsZ);

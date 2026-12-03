@@ -1,0 +1,21 @@
+{
+  "xmlFile": "orion_scene.xml",
+  "stlFiles": [
+    "chassis_link.STL",
+    "lidar_link.STL",
+    "left_camera_link.STL",
+    "right_camera_link.STL",
+    "front_left_link_1.STL",
+    "front_left_link_2.STL",
+    "front_left_link_3.STL",
+    "back_left_link_1.STL",
+    "back_left_link_2.STL",
+    "back_left_link_3.STL",
+    "back_right_link_1.STL",
+    "back_right_link_2.STL",
+    "back_right_link_3.STL",
+    "front_right_link_1.STL",
+    "front_right_link_2.STL",
+    "front_right_link_3.STL"
+  ]
+}

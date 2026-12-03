@@ -8,9 +8,25 @@ import {
   registerSantaSleighRideTrigger,
 } from '../core/animationBinder';
 import { AUTO_BEHAVIOR_CATALOG, AutoBehaviorKey, FrameZone } from '../core/types';
-import { createMicroDuckCharacter, triggerRealMicroDuckSkill } from '../characters/characterRig';
+import {
+  createMicroDuckCharacter,
+  triggerRealMicroDuckFallImpact,
+  triggerRealMicroDuckSkill,
+  triggerRealOrionFallImpact,
+  triggerRealOrionSkill,
+} from '../characters/characterRig';
 import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealModel';
-import { isMicroDuckRlReady, type MicroDuckRlPolicyId } from './microduckRlEngine';
+import { isRealOrionMounted } from '../characters/orion/orionRealModel';
+import {
+  isMicroDuckFallenOrRecovering,
+  isMicroDuckRlReady,
+  type MicroDuckRlPolicyId,
+} from './microduckRlEngine';
+import {
+  isOrionFallenOrRecovering,
+  isOrionIkReady,
+  type OrionSkillId,
+} from './orionIkEngine';
 import {
   equipAccessory3D,
   getCostumeSignatureByAccessory,
@@ -97,11 +113,27 @@ let foodTimer = 0;
 let frameZoneIdx = 0;
 let ignoreWindowHwnd: number | null = null;
 let ignoreWindowTimer = 0;
+let fallPeakImpactVy = 0;
+let fallLastVelX = 0;
 let lastAutoBehaviorKey: AutoBehaviorKey | null = null;
 const roamClipDeck: AutoBehaviorKey[] = [];
 const roamActionDeck: AutoBehaviorKey[] = [];
 const rlAutoSkillDeck: MicroDuckRlPolicyId[] = [];
+const orionAutoSkillDeck: OrionSkillId[] = [];
 let ambientClipTimer = 0;
+
+function drawNextOrionAutoSkill(): OrionSkillId {
+  if (orionAutoSkillDeck.length === 0) {
+    orionAutoSkillDeck.push('trot', 'sit', 'wave', 'bow', 'dance', 'spin', 'hop', 'run');
+    for (let i = orionAutoSkillDeck.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = orionAutoSkillDeck[i];
+      orionAutoSkillDeck[i] = orionAutoSkillDeck[j];
+      orionAutoSkillDeck[j] = tmp;
+    }
+  }
+  return orionAutoSkillDeck.pop() || 'trot';
+}
 
 function drawNextRlAutoSkill(): MicroDuckRlPolicyId {
   if (rlAutoSkillDeck.length === 0) {
@@ -569,6 +601,8 @@ export function stepPhysicsAndRoam(delta: number) {
   }
 
   if (appState.state === 'DRAGGING') {
+    fallPeakImpactVy = 0;
+    fallLastVelX = 0;
     cancelWindowSwing();
   } else if (stepWindowSwing(delta)) {
     return;
@@ -609,6 +643,8 @@ export function stepPhysicsAndRoam(delta: number) {
   }
 
   if (appState.state === 'DRAGGING') {
+    fallPeakImpactVy = 0;
+    fallLastVelX = 0;
     cancelWindowSwing();
     showParachute(false);
     showJetpack(false);
@@ -1006,6 +1042,10 @@ export function stepPhysicsAndRoam(delta: number) {
 
   if (appState.state === 'FALLING' || appState.state === 'JUMPING') {
     const prevY = appState.posY;
+    if (appState.velY > fallPeakImpactVy) {
+      fallPeakImpactVy = appState.velY;
+      fallLastVelX = appState.velX;
+    }
     // Đuôi hạt lấp lánh khi bay nhanh
     if (Math.hypot(appState.velX, appState.velY) > 10 && Math.random() < 0.45) {
       spawnParticles(appState.posX, appState.posY - 70, 1, 0xa78bfa);
@@ -1048,6 +1088,10 @@ export function stepPhysicsAndRoam(delta: number) {
             appState.posY >= win.y - 10;
           if (withinX && crossedTop) {
             const impactVy = Math.abs(appState.velY);
+            const peakVy = Math.max(impactVy, fallPeakImpactVy);
+            const hitVx = Math.abs(appState.velX) > Math.abs(fallLastVelX) ? appState.velX : fallLastVelX;
+            fallPeakImpactVy = 0;
+            fallLastVelX = 0;
             appState.posY = win.y;
             appState.velX = 0;
             appState.velY = 0;
@@ -1063,6 +1107,14 @@ export function stepPhysicsAndRoam(delta: number) {
             spawnShockwave(appState.posX, win.y, 0x38bdf8);
             playLandSound(appState.posX);
             appState.setState('SITTING_WINDOW');
+            if (peakVy > 9.5) {
+              if (
+                triggerRealMicroDuckFallImpact(peakVy, hitVx) ||
+                triggerRealOrionFallImpact(peakVy, hitVx)
+              ) {
+                appState.setExpression('surprised', 2.2);
+              }
+            }
             if (impactVy > 13) {
               fireAnimationTrigger('event', 'duck_land_heavy', 'enter');
             }
@@ -1078,6 +1130,10 @@ export function stepPhysicsAndRoam(delta: number) {
 
       if (appState.posY >= floorY) {
         const impactVy = Math.abs(appState.velY);
+        if (impactVy > fallPeakImpactVy) {
+          fallPeakImpactVy = impactVy;
+          fallLastVelX = appState.velX;
+        }
         appState.posY = floorY;
         if (impactVy > 6.5 && appState.bounceFactor > 0.1) {
           appState.triggerSquash(
@@ -1094,9 +1150,22 @@ export function stepPhysicsAndRoam(delta: number) {
             spawnShockwave(appState.posX, floorY, 0x38bdf8);
             playLandSound(appState.posX);
           }
+          const peakVy = Math.max(impactVy, fallPeakImpactVy);
+          const hitVx = Math.abs(appState.velX) > Math.abs(fallLastVelX) ? appState.velX : fallLastVelX;
+          fallPeakImpactVy = 0;
+          fallLastVelX = 0;
           appState.velY = 0;
           appState.velX = 0;
           appState.setState('IDLE');
+          if (peakVy > 7.5) {
+            if (
+              triggerRealMicroDuckFallImpact(peakVy, hitVx) ||
+              triggerRealOrionFallImpact(peakVy, hitVx)
+            ) {
+              appState.setExpression('surprised', 2.2);
+              speak('Ui da! Ngã đau quá, đợi mình tự đứng dậy đã...');
+            }
+          }
           if (impactVy > 11.5) {
             fireAnimationTrigger('event', 'duck_land_heavy', 'enter');
           }
@@ -1112,7 +1181,14 @@ export function stepPhysicsAndRoam(delta: number) {
       isRealMicroDuckMounted() &&
       isMicroDuckRlReady();
 
-    if (!isRealRlWalking) {
+    const isRealOrionWalking =
+      appState.builtinModelType === 'orion' &&
+      !appState.currentVrm &&
+      !appState.currentGlbScene &&
+      isRealOrionMounted() &&
+      isOrionIkReady();
+
+    if (!isRealRlWalking && !isRealOrionWalking) {
       const isExhausted = appState.energy <= 25;
       const isMicroDuckFast =
         appState.builtinModelType === 'microduck' &&
@@ -1249,6 +1325,36 @@ export function stepPhysicsAndRoam(delta: number) {
       ambientClipTimer = 0;
       appState.nextRoamDuration = appState.getAutoActionDelay();
 
+      // Khi đang dùng Orion MuJoCo 3-DOF IK: tự biểu diễn các dáng đi & động tác IK (trot, sit, wave, bow, dance, spin, hop)
+      if (
+        appState.builtinModelType === 'orion' &&
+        !appState.currentVrm &&
+        !appState.currentGlbScene &&
+        isRealOrionMounted() &&
+        isOrionIkReady() &&
+        !isOrionFallenOrRecovering() &&
+        appState.orionManualOverrideTimer <= 0 &&
+        Math.random() < 0.72
+      ) {
+        const skill = drawNextOrionAutoSkill();
+        if (skill === 'trot' || skill === 'run') {
+          appState.walkDir =
+            appState.posX > appState.W * 0.7
+              ? -1
+              : appState.posX < appState.W * 0.3
+                ? 1
+                : Math.random() < 0.5
+                  ? -1
+                  : 1;
+          triggerRealOrionSkill(skill, skill === 'run' ? 3.2 : 4.5);
+        } else if (skill === 'sit') {
+          triggerRealOrionSkill('sit', 3.6);
+        } else {
+          triggerRealOrionSkill(skill);
+        }
+        return;
+      }
+
       // Khi đang dùng Real MicroDuck RL: ưu tiên tự biểu diễn các skill ONNX (đi bộ, lăn lộn, đá bóng, nhặt đồ, ngồi/đứng, xoay)
       if (
         appState.builtinModelType === 'microduck' &&
@@ -1257,6 +1363,7 @@ export function stepPhysicsAndRoam(delta: number) {
         !appState.currentGlbScene &&
         isRealMicroDuckMounted() &&
         isMicroDuckRlReady() &&
+        !isMicroDuckFallenOrRecovering() &&
         appState.rlManualOverrideTimer <= 0 &&
         Math.random() < 0.72
       ) {
@@ -1474,7 +1581,9 @@ export function triggerBackflip() {
   spawnParticles(appState.posX, appState.posY - 80, 14, 0x76b900);
   spawnShockwave(appState.posX, appState.posY, 0x76b900);
   playWhooshSound(appState.posX);
-  if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
+  if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+    speak('Orion kích hoạt cú bật nhảy 3-DOF IK!');
+  } else if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Quạc quạc! NVIDIA MicroDuck thực hiện cú lộn nhào 360 độ!');
   } else {
     speak('Xem cú lộn nhào Backflip cực đỉnh của tớ nè!');
@@ -1491,7 +1600,9 @@ export function triggerSpin() {
   appState.changeMood(5);
   spawnParticles(appState.posX, appState.posY - 70, 12, 0x38bdf8);
   playWhooshSound(appState.posX);
-  if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
+  if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+    speak('Orion đang xoay vòng tại chỗ bằng 4 chân IK!');
+  } else if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Quạc! MicroDuck bật chế độ turbo xoay tít!');
   } else {
     speak('Ủa ôi, xoay vòng vòng chóng mặt quá đi thôi!');
@@ -1530,7 +1641,7 @@ export async function triggerDuckRadarScan() {
   if (
     appState.currentVrm !== null ||
     appState.currentGlbScene !== null ||
-    appState.builtinModelType !== 'microduck'
+    (appState.builtinModelType !== 'microduck' && appState.builtinModelType !== 'orion')
   ) {
     await clearCachedVrm();
     createMicroDuckCharacter();
@@ -1559,7 +1670,7 @@ export async function triggerDuckSleepMode() {
   if (
     appState.currentVrm !== null ||
     appState.currentGlbScene !== null ||
-    appState.builtinModelType !== 'microduck'
+    (appState.builtinModelType !== 'microduck' && appState.builtinModelType !== 'orion')
   ) {
     await clearCachedVrm();
     createMicroDuckCharacter();

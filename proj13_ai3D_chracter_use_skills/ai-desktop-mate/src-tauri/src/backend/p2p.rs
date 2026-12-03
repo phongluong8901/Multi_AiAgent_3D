@@ -1659,6 +1659,88 @@ fn handle_http_client(
         return;
     }
 
+    if method == "GET" && path == "/api/apps/proxy" {
+        let is_local = peer_addr_str.starts_with("127.0.0.1:")
+            || peer_addr_str.starts_with("[::1]:")
+            || peer_addr_str.starts_with("::1:");
+        if !is_local {
+            let expected_pin = {
+                let guard = inner_arc.lock().unwrap();
+                guard.room_code.clone()
+            };
+            let supplied_pin = extract_query_param(raw_path, "pin").unwrap_or_default();
+            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/proxy tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        }
+        let target_url = extract_query_param(raw_path, "url").unwrap_or_default();
+        let trimmed = target_url.trim();
+        let host_part = trimmed
+            .strip_prefix("https://")
+            .and_then(|rest| rest.split('/').next())
+            .and_then(|auth| auth.split(':').next())
+            .map(|h| h.to_ascii_lowercase())
+            .unwrap_or_default();
+        let is_blocked_host = host_part.is_empty()
+            || host_part.contains('@')
+            || host_part == "localhost"
+            || host_part == "::1"
+            || host_part == "[::1]"
+            || host_part.starts_with("127.")
+            || host_part.starts_with("10.")
+            || host_part.starts_with("192.168.")
+            || host_part.starts_with("169.254.")
+            || host_part.starts_with("0.")
+            || host_part.ends_with(".local");
+        if !trimmed.starts_with("https://") || trimmed.len() > 2048 || is_blocked_host {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Chi cho phep proxy URL HTTPS cong khai hop le."}"#,
+            );
+            return;
+        }
+        match crate::backend::cloud_hub::curl_get_public_json(trimmed, 12) {
+            Ok(raw_body) => {
+                if raw_body.len() > 2 * 1024 * 1024 {
+                    send_http_response(
+                        &mut write_stream,
+                        "413 Payload Too Large",
+                        "application/json; charset=utf-8",
+                        r#"{"ok":false,"error":"Phan hoi API vuot qua 2MB."}"#,
+                    );
+                    return;
+                }
+                let parsed_data: serde_json::Value = serde_json::from_str(&raw_body)
+                    .unwrap_or_else(|_| serde_json::Value::String(raw_body));
+                let resp = serde_json::json!({ "ok": true, "data": parsed_data });
+                send_http_response(
+                    &mut write_stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &resp.to_string(),
+                );
+            }
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "502 Bad Gateway",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+            }
+        }
+        return;
+    }
+
     if path.starts_with("/api/apps/") && path.ends_with("/data") {
         let app_id = path
             .trim_start_matches("/api/apps/")

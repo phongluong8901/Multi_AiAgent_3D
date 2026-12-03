@@ -29,6 +29,7 @@ import {
   LIVE_WEB_REFINE_PROMPT,
   parseSearchReplaceBlocks,
   shouldUsePatchMode,
+  smokeTestWebAppInHiddenIframe,
   stripDuckRuntimeShim,
   validateGeneratedWebAppHtml,
 } from './liveWebQualityGate';
@@ -90,6 +91,17 @@ const WEB_BRIDGE_VETTED_EXTRAS = new Set([
   'skill_xskt_scraper',
   'skill_zingmp3_crawler',
   'skill_system_monitor',
+  'skill_network_wifi_manager',
+  'skill_bluetooth_usb_devices',
+  'skill_daily_pc_briefing',
+  'skill_http_api_tester',
+  'skill_provider_model_checker',
+  'skill_win_network_diagnostics_pro',
+  'skill_win_event_log_auditor',
+  'skill_web_vitals_ssl_sla_auditor',
+  'skill_web_link_seo_auditor',
+  'skill_web_sitemap_rss_crawler',
+  'skill_qr_barcode_utility',
 ]);
 
 export function isLiveWebAppRequest(userText: string): boolean {
@@ -153,23 +165,139 @@ export function isSafeLiveWebBridgeSkill(item: PackRouteResult['routed'][number]
   return WEB_BRIDGE_VETTED_EXTRAS.has(modLow);
 }
 
+function compactJsonSample(val: unknown, depth = 0): unknown {
+  if (val === null || val === undefined) return val;
+  if (typeof val === 'string') {
+    return val.length > 140 ? `${val.slice(0, 140)}...` : val;
+  }
+  if (typeof val !== 'object') return val;
+  if (depth >= 4) return Array.isArray(val) ? '[...]' : '{...}';
+  if (Array.isArray(val)) {
+    const sample = val.slice(0, 2).map((item) => compactJsonSample(item, depth + 1));
+    if (val.length > 2) {
+      sample.push(`... (${val.length} items total)`);
+    }
+    return sample;
+  }
+  const obj = val as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(obj).slice(0, 24)) {
+    out[k] = compactJsonSample(v, depth + 1);
+  }
+  return out;
+}
+
+function buildSmartSampleArgs(
+  skill: PackRouteResult['routed'][number]
+): Record<string, unknown> {
+  const sampleArgsObj: Record<string, unknown> = {};
+  const toolLow = skill.tool_name.toLowerCase();
+  if (toolLow.startsWith('network_wifi_manager')) {
+    return { action: 'get_network_info' };
+  }
+  if (toolLow.startsWith('bluetooth_usb_devices')) {
+    return { action: 'list_usb_devices' };
+  }
+  if (toolLow.startsWith('daily_pc_briefing')) {
+    return { limit: '5' };
+  }
+  if (toolLow.startsWith('win_network_diagnostics_pro')) {
+    return { action: 'run_network_diag', tool: 'ipconfig' };
+  }
+  if (toolLow.startsWith('provider_model_checker')) {
+    return { provider: 'all' };
+  }
+  for (const p of (skill.params || []).slice(0, 4)) {
+    const nameLow = p.name.toLowerCase();
+    if (!p.required && Object.keys(sampleArgsObj).length >= 2) continue;
+    if (p.enum_values && p.enum_values.length > 0) {
+      if (p.enum_values.includes('full_report')) {
+        sampleArgsObj[p.name] = 'full_report';
+      } else {
+        sampleArgsObj[p.name] = p.enum_values[0];
+      }
+    } else if (p.param_type === 'integer' || p.param_type === 'number') {
+      if (nameLow.includes('day')) sampleArgsObj[p.name] = 7;
+      else if (nameLow.includes('limit') || nameLow.includes('count') || nameLow.includes('max')) sampleArgsObj[p.name] = 5;
+      else if (toolLow.includes('system_monitor') && nameLow === 'port') continue;
+      else sampleArgsObj[p.name] = 1;
+    } else if (p.param_type === 'boolean') {
+      sampleArgsObj[p.name] = true;
+    } else if (nameLow.includes('city') || nameLow.includes('location') || nameLow.includes('place')) {
+      sampleArgsObj[p.name] = 'Hanoi';
+    } else if (nameLow.includes('symbol') || nameLow.includes('pair')) {
+      sampleArgsObj[p.name] = 'BTCUSDT';
+    } else if (nameLow.includes('coin') || nameLow.includes('crypto')) {
+      sampleArgsObj[p.name] = 'bitcoin';
+    } else if (nameLow === 'base' || nameLow === 'from' || nameLow.includes('currency')) {
+      sampleArgsObj[p.name] = 'USD';
+    } else if (nameLow === 'target' || nameLow === 'to' || nameLow === 'symbols') {
+      sampleArgsObj[p.name] = 'VND';
+    } else if (nameLow.includes('query') || nameLow.includes('keyword') || nameLow === 'q') {
+      sampleArgsObj[p.name] = 'AI technology';
+    } else if (p.required) {
+      sampleArgsObj[p.name] = 'Hanoi';
+    }
+  }
+  return sampleArgsObj;
+}
+
+function rankSkillRichness(s: PackRouteResult['routed'][number]): number {
+  let score = 0;
+  if (/forecast|full_report|execute|ticker|rates|search|list|top/i.test(s.tool_name)) score += 3;
+  if (s.tool_name.endsWith('__execute')) score += 2;
+  if (s.pack === 'automationPc_skills' || s.pack === 'automationPc_skills_2') score += 2;
+  if (/listening_ports|established_connections|connections_summary|get_current_weather/i.test(s.tool_name)) {
+    score -= 2;
+  }
+  return score;
+}
+
 async function buildSafeLiveSkillsPromptBlock(
   query: string
-): Promise<{ block: string; skillNames: string[] }> {
+): Promise<{
+  block: string;
+  skillNames: string[];
+  probedSkillNames: string[];
+  probeDataMap: Record<string, unknown>;
+}> {
   const q = query.trim();
-  if (!q) return { block: '', skillNames: [] };
+  if (!q) return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
   const routed = await Promise.race<PackRouteResult | null>([
-    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 6 }).catch(() => null),
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 14 }).catch(() => null),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
   ]);
   if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
-    return { block: '', skillNames: [] };
+    return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
   }
-  const safeList = routed.routed.filter(isSafeLiveWebBridgeSkill).slice(0, 4);
-  if (safeList.length === 0) {
-    return { block: '', skillNames: [] };
+  const safeCandidates = routed.routed.filter(isSafeLiveWebBridgeSkill);
+  if (safeCandidates.length === 0) {
+    return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
   }
-  const lines = safeList.map((s) => {
+
+  // Deduplicate by pack + module_name so auto_skills and automationPc_skills don't erase each other,
+  // and keep the richest tool per distinct module (preferring schema_execute / automationPc_skills).
+  const byPackMod = new Map<string, PackRouteResult['routed'][number]>();
+  for (const item of safeCandidates) {
+    const key = `${item.pack}::${item.module_name || item.tool_name.split('__')[0]}`.toLowerCase();
+    const prev = byPackMod.get(key);
+    if (!prev || rankSkillRichness(item) > rankSkillRichness(prev)) {
+      byPackMod.set(key, item);
+    }
+  }
+  // If same module_name exists across packs (e.g. skill_system_monitor in auto_skills vs automationPc_skills),
+  // keep the highest-ranked one per module_name.
+  const byMod = new Map<string, PackRouteResult['routed'][number]>();
+  for (const item of byPackMod.values()) {
+    const modKey = (item.module_name || item.tool_name.split('__')[0] || item.tool_name).toLowerCase();
+    const prev = byMod.get(modKey);
+    if (!prev || rankSkillRichness(item) > rankSkillRichness(prev)) {
+      byMod.set(modKey, item);
+    }
+  }
+  const selectedSkills = Array.from(byMod.values()).slice(0, 4);
+
+  const lines = selectedSkills.map((s) => {
     const paramSpec = (s.params || [])
       .slice(0, 6)
       .map((p) => {
@@ -181,24 +309,91 @@ async function buildSafeLiveSkillsPromptBlock(
       .join(', ');
     return `- "${s.tool_name}": ${s.description} | args: {${paramSpec}}`;
   });
-  const firstSkill = safeList[0];
-  const sampleArgsObj: Record<string, string> = {};
-  for (const p of (firstSkill.params || []).slice(0, 2)) {
-    if (p.param_type === 'integer' || p.param_type === 'number') {
-      sampleArgsObj[p.name] = p.name.includes('day') ? '7' : '1';
-    } else if (p.name.includes('city')) {
-      sampleArgsObj[p.name] = 'Hanoi';
-    } else {
-      sampleArgsObj[p.name] = '...';
+
+  const sampleArgsList = selectedSkills.map((s) => ({
+    skill: s,
+    args: buildSmartSampleArgs(s),
+  }));
+
+  // Live-probe ALL selected module skills in parallel (12s timeout handles cold Python worker + psutil)
+  const probeResults = await Promise.all(
+    sampleArgsList.map(async ({ skill, args }) => {
+      try {
+        const probeRes = await Promise.race<{
+          ok: boolean;
+          data_json: string;
+          error: string;
+        } | null>([
+          invoke<{ ok: boolean; data_json: string; error: string }>('pack_execute_skill', {
+            toolName: skill.tool_name,
+            argsJson: JSON.stringify(args),
+          }).catch(() => null),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 12000)),
+        ]);
+        if (probeRes && probeRes.ok && probeRes.data_json) {
+          let parsedSample: unknown = null;
+          try {
+            parsedSample = JSON.parse(probeRes.data_json);
+          } catch {
+            parsedSample = probeRes.data_json.slice(0, 500);
+          }
+          if (
+            parsedSample &&
+            typeof parsedSample === 'object' &&
+            !Array.isArray(parsedSample) &&
+            'error' in (parsedSample as Record<string, unknown>) &&
+            (parsedSample as Record<string, unknown>).error
+          ) {
+            return { toolName: skill.tool_name, args, parsedSample: null, jsonBlock: '' };
+          }
+          const compacted = JSON.stringify(compactJsonSample(parsedSample), null, 2).slice(0, 1400);
+          return { toolName: skill.tool_name, args, parsedSample, jsonBlock: compacted };
+        }
+      } catch {
+        // non-fatal
+      }
+      return { toolName: skill.tool_name, args, parsedSample: null, jsonBlock: '' };
+    })
+  );
+
+  const probedSkillNames: string[] = [];
+  const probeDataMap: Record<string, unknown> = {};
+  const probeSections: string[] = [];
+  for (const pr of probeResults) {
+    if (pr.jsonBlock) {
+      probedSkillNames.push(pr.toolName);
+      if (pr.parsedSample !== null) {
+        probeDataMap[pr.toolName] = pr.parsedSample;
+      }
+      probeSections.push(
+        `LIVE PROBE OUTPUT THỰC TẾ CỦA "${pr.toolName}" với args ${JSON.stringify(pr.args)} (BẮT BUỘC đọc ĐÚNG 100% tên trường JSON trong res.data dưới đây):`,
+        '```json',
+        pr.jsonBlock,
+        '```'
+      );
     }
   }
+
+  const exampleCalls = sampleArgsList
+    .map(
+      ({ skill, args }) =>
+        `const res_${skill.tool_name.split('__')[0].replace(/[^a-zA-Z0-9]/g, '')} = await window.DuckSkills.run(${JSON.stringify(skill.tool_name)}, ${JSON.stringify(args)});`
+    )
+    .join(' ');
+
   const block = [
     '',
-    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào các skill Python thật sau — hãy gọi chúng để lấy dữ liệu thật và dùng DEFAULT_STATE làm fallback khi offline):',
+    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, VÀ `window.DuckSkills.fetchJson(url)` proxy HTTPS không lỗi CORS — BẮT BUỘC gọi ĐẦY ĐỦ tất cả các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không chỉ nối 1 phần rồi bỏ phần còn lại dùng số giả):',
     ...lines,
-    `Ví dụ gọi trong JS: const res = await window.DuckSkills.run(${JSON.stringify(firstSkill.tool_name)}, ${JSON.stringify(sampleArgsObj)}); if (res && res.ok && res.data && !res.data.error) { /* cập nhật state & render() */ }`,
+    `Ví dụ gọi trong JS: ${exampleCalls}`,
+    ...probeSections,
   ].join('\n');
-  return { block, skillNames: safeList.map((s) => s.tool_name) };
+  return {
+    block,
+    skillNames: selectedSkills.map((s) => s.tool_name),
+    probedSkillNames,
+    probeDataMap,
+  };
 }
 
 export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
@@ -341,7 +536,11 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       })
     );
 
-    let liveSkillsCtx: { block: string; skillNames: string[] } = { block: '', skillNames: [] };
+    let liveSkillsCtx: {
+      block: string;
+      skillNames: string[];
+      probeDataMap: Record<string, unknown>;
+    } = { block: '', skillNames: [], probeDataMap: {} };
 
     try {
       clearSpeechMessage();
@@ -420,10 +619,17 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           continue;
         }
 
-        const check = validateGeneratedWebAppHtml(extractedHtml);
+        const check = validateGeneratedWebAppHtml(extractedHtml, liveSkillsCtx.skillNames);
         lastIssues = check.issues;
         if (check.ok) {
-          break;
+          const smoke = await smokeTestWebAppInHiddenIframe(
+            extractedHtml,
+            liveSkillsCtx.probeDataMap
+          );
+          if (smoke.ok) {
+            break;
+          }
+          lastIssues = smoke.errors.map((e) => `Lỗi chạy thực tế (Smoke Test): ${e}`);
         }
       }
 
@@ -714,23 +920,35 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
 
           if (blocks.length > 0) {
             const r = applySearchReplaceBlocks(currentHtml, blocks);
-            if (r.ok && validateGeneratedWebAppHtml(r.html).ok) {
-              nextHtml = r.html;
-              lastRawReply = patchReply;
-              usedEngine = patchRes.engine;
-              lastIssues = [];
-              patched = true;
-              mode = 'patch';
+            if (r.ok && validateGeneratedWebAppHtml(r.html, liveSkillsCtx.skillNames).ok) {
+              const smoke = await smokeTestWebAppInHiddenIframe(
+                r.html,
+                liveSkillsCtx.probeDataMap
+              );
+              if (smoke.ok) {
+                nextHtml = r.html;
+                lastRawReply = patchReply;
+                usedEngine = patchRes.engine;
+                lastIssues = [];
+                patched = true;
+                mode = 'patch';
+              }
             }
           } else {
             const maybeFull = extractHtmlBlockFromReply(patchReply);
-            if (maybeFull && validateGeneratedWebAppHtml(maybeFull).ok) {
-              nextHtml = maybeFull;
-              lastRawReply = patchReply;
-              usedEngine = patchRes.engine;
-              lastIssues = [];
-              patched = true;
-              mode = 'full';
+            if (maybeFull && validateGeneratedWebAppHtml(maybeFull, liveSkillsCtx.skillNames).ok) {
+              const smoke = await smokeTestWebAppInHiddenIframe(
+                maybeFull,
+                liveSkillsCtx.probeDataMap
+              );
+              if (smoke.ok) {
+                nextHtml = maybeFull;
+                lastRawReply = patchReply;
+                usedEngine = patchRes.engine;
+                lastIssues = [];
+                patched = true;
+                mode = 'full';
+              }
             }
           }
 
@@ -839,10 +1057,17 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             continue;
           }
 
-          const check = validateGeneratedWebAppHtml(nextHtml);
+          const check = validateGeneratedWebAppHtml(nextHtml, liveSkillsCtx.skillNames);
           lastIssues = check.issues;
           if (check.ok) {
-            break;
+            const smoke = await smokeTestWebAppInHiddenIframe(
+              nextHtml,
+              liveSkillsCtx.probeDataMap
+            );
+            if (smoke.ok) {
+              break;
+            }
+            lastIssues = smoke.errors.map((e) => `Lỗi chạy thực tế (Smoke Test): ${e}`);
           }
         }
       }

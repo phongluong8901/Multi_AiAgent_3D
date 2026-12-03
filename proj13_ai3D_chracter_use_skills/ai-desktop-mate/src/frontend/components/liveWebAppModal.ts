@@ -104,6 +104,7 @@ export const liveWebAppModalHtml = `
       <div class="live-app-quick-chips">
         <span class="live-app-chips-label">Sửa nhanh:</span>
         <button class="live-app-chip" type="button" data-quick-refine="Nâng cấp giao diện hiện đại hơn bằng DuckUI, thêm hero summary card, khoảng cách thoáng và màu sắc hài hòa.">Làm đẹp UI</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Kết nối dữ liệu thật 100% qua window.DuckSkills.run (đọc đúng tên trường JSON từ LIVE PROBE OUTPUT) hoặc window.DuckSkills.fetchJson, hiển thị badge LIVE API + giờ cập nhật và giữ giao diện tối DuckUI sắc nét.">Nối API thật</button>
         <button class="live-app-chip" type="button" data-quick-refine="Thêm biểu đồ trực quan bằng DuckUI.lineChart hoặc DuckUI.barChart hiển thị xu hướng dữ liệu ngay trên giao diện.">Thêm biểu đồ SVG</button>
         <button class="live-app-chip" type="button" data-quick-refine="Thêm thanh tìm kiếm nhanh, bộ lọc theo trạng thái/danh mục và nút xuất CSV bằng DuckUI.toCSV.">Thêm lọc &amp; tìm kiếm</button>
         <button class="live-app-chip" type="button" data-quick-refine="Chuyển sang DuckUI và thiết kế lại giao diện sắc nét, trực quan với đầy đủ dữ liệu mẫu phong phú.">Đổi sang DuckUI</button>

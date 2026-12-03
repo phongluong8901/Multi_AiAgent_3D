@@ -114,11 +114,14 @@ import {
   ACCESSORY_CATALOG,
   type AccessoryType,
   applyRealMicroDuckColors,
+  applyRealOrionColors,
   createDetailedAnimeCharacter,
   createMicroDuckCharacter,
+  createOrionCharacter,
   getAccessoryCatalogItem,
   getCostumeSignatureByClipId,
   isRealMicroDuckMounted,
+  isRealOrionMounted,
   reattachActiveAccessory,
   registerAccessorySpeakCallback,
   registerCostumeColorSyncCallback,
@@ -126,10 +129,17 @@ import {
   setMicroDuckRollersMode,
   switchBuiltinCharacterType,
   triggerRealMicroDuckSkill,
+  triggerRealOrionSkill,
   equipAccessory3D,
   restoreSavedAccessory3D,
   rigRoot,
 } from '../characters/characterRig';
+import {
+  initOrionIkEngine,
+  isOrionIkReady,
+  resetOrionIk,
+  type OrionSkillId,
+} from '../physics/orionIkEngine';
 import {
   getSitTargetFlag,
   isMicroDuckRlReady,
@@ -439,6 +449,7 @@ let dockBtnEdgePeek!: HTMLButtonElement;
 let btnCloseStudio!: HTMLButtonElement;
 let presetBuiltin!: HTMLButtonElement;
 let presetMicroduckRl!: HTMLButtonElement;
+let presetOrionIk!: HTMLButtonElement;
 let presetMicroduck!: HTMLButtonElement;
 let vrmUrlInput!: HTMLInputElement;
 let btnLoadUrl!: HTMLButtonElement;
@@ -666,6 +677,7 @@ function bindDomRefs() {
   btnCloseStudio = document.getElementById('btn-close-studio') as HTMLButtonElement;
   presetBuiltin = document.getElementById('preset-builtin') as HTMLButtonElement;
   presetMicroduckRl = document.getElementById('preset-microduck-rl') as HTMLButtonElement;
+  presetOrionIk = document.getElementById('preset-orion-ik') as HTMLButtonElement;
   presetMicroduck = document.getElementById('preset-microduck') as HTMLButtonElement;
   vrmUrlInput = document.getElementById('vrm-url-input') as HTMLInputElement;
   btnLoadUrl = document.getElementById('btn-load-url') as HTMLButtonElement;
@@ -1464,10 +1476,23 @@ let currentStudioVrmUrl: string = '';
 
 function syncStudioAvatarActiveUi() {
   const isMicro = currentActiveCharType === 'microduck';
+  const isOrion = currentActiveCharType === 'orion';
   const isIdol = currentActiveCharType === 'idol';
   presetMicroduckRl?.classList.toggle('active', isMicro && appState.microduckRlMode);
+  presetOrionIk?.classList.toggle('active', isOrion);
   presetMicroduck?.classList.toggle('active', isMicro && !appState.microduckRlMode);
   presetBuiltin?.classList.toggle('active', isIdol);
+
+  const microPanel = document.getElementById('panel-microduck-rl-section');
+  const orionPanel = document.getElementById('panel-orion-ik-section');
+  if (microPanel) microPanel.style.display = isOrion ? 'none' : '';
+  if (orionPanel) orionPanel.style.display = isOrion ? '' : 'none';
+
+  if (btnActDuck) {
+    if (isMicro) btnActDuck.textContent = 'Đổi Orion Robot';
+    else if (isOrion) btnActDuck.textContent = 'Đổi Cyber Idol';
+    else btnActDuck.textContent = 'Đổi Vịt BDX';
+  }
   syncStudioCostumeActiveUi();
 }
 
@@ -1833,6 +1858,11 @@ async function loadStudioConfigFromSqlite() {
         createDetailedAnimeCharacter();
       }
       if (btnActDuck) btnActDuck.textContent = 'Đổi Vịt BDX';
+    } else if (currentActiveCharType === 'orion') {
+      if (appState.builtinModelType !== 'orion' || appState.currentVrm || appState.currentGlbScene) {
+        createOrionCharacter();
+      }
+      if (btnActDuck) btnActDuck.textContent = 'Đổi Cyber Idol';
     } else if (currentActiveCharType === 'custom_vrm') {
       if (!appState.currentVrm && !appState.currentGlbScene) {
         const cached = await loadCachedVrm();
@@ -4045,6 +4075,8 @@ export function initUi() {
   typewriterIndex = typewriterTarget.length;
 
   if (appState.builtinModelType === 'microduck') {
+    btnActDuck.textContent = 'Đổi Orion Robot';
+  } else if (appState.builtinModelType === 'orion') {
     btnActDuck.textContent = 'Đổi Cyber Idol';
   }
 
@@ -4869,27 +4901,100 @@ export function initUi() {
         appState.currentGlbScene = null;
         appState.builtinModelType = 'microduck';
         setMicroDuckRlMode(true);
+        void saveStudioConfigToSqlite('microduck', '');
         syncStudioAvatarActiveUi();
         syncRlToggleLabel();
       }
       runRlSkillBtn(skill, RL_SKILL_LABELS[skill] || skill);
     }
   });
+  const ORION_SKILL_LABELS: Record<string, string> = {
+    stand: 'Stand (Đứng Thăng Bằng)',
+    trot: 'Trot (Đi Bộ 4 Chân 3-DOF IK)',
+    run: 'Run (Chạy Nhanh)',
+    sit: 'Sit (Ngồi Xuống)',
+    sleep: 'Sleep (Nằm Nghỉ)',
+    wave: 'Wave (Vẫy Chân Chào)',
+    bow: 'Play Bow (Cúi Chào)',
+    dance: 'Dance (Nhảy Theo Nhịp)',
+    spin: 'Spin (Xoay Vòng Tại Chỗ)',
+    hop: 'Hop (Bật Nhảy)',
+    recover: 'Ngã & Tự Đứng Dậy',
+  };
+
+  document.addEventListener('click', (ev) => {
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-orion-skill]');
+    if (!target) return;
+    const skill = target.dataset.orionSkill;
+    if (!skill) return;
+
+    const executeOrionSkill = () => {
+      if (skill === 'reset') {
+        appState.orionManualOverrideTimer = 0;
+        appState.setState('IDLE');
+        resetOrionIk('stand');
+        speakMessage('[ORION-IK] Đã đặt lại tư thế đứng chuẩn cho Orion Robot Dog.');
+        return;
+      }
+      const validSkill = skill as OrionSkillId;
+      if (triggerRealOrionSkill(validSkill)) {
+        speakMessage(`[ORION-IK] Kích hoạt: ${ORION_SKILL_LABELS[validSkill] || validSkill}`);
+      } else {
+        speakMessage('[ORION-IK] MuJoCo WASM đang nạp mesh STL của Orion, vui lòng đợi giây lát...');
+      }
+    };
+
+    if (appState.builtinModelType !== 'orion' || appState.currentVrm || appState.currentGlbScene) {
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
+      appState.currentVrm = null;
+      appState.currentGlbScene = null;
+      appState.builtinModelType = 'orion';
+      localStorage.setItem('mate_active_character_type', 'orion');
+      createOrionCharacter();
+      void saveStudioConfigToSqlite('orion', '');
+      syncStudioAvatarActiveUi();
+    }
+
+    if (!isOrionIkReady()) {
+      void initOrionIkEngine().then((ok) => {
+        if (ok) {
+          if (!isRealOrionMounted()) createOrionCharacter();
+          executeOrionSkill();
+        }
+      });
+      return;
+    }
+    executeOrionSkill();
+  });
+
   btnActDuck.addEventListener('click', async () => {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
     await clearCachedVrm();
     const isCustomModel = appState.currentVrm !== null || appState.currentGlbScene !== null;
-    const nextType: 'idol' | 'microduck' =
-      isCustomModel || appState.builtinModelType === 'idol' ? 'microduck' : 'idol';
+    const nextType: 'idol' | 'microduck' | 'orion' = isCustomModel
+      ? 'microduck'
+      : appState.builtinModelType === 'microduck'
+        ? 'orion'
+        : appState.builtinModelType === 'orion'
+          ? 'idol'
+          : 'microduck';
     localStorage.setItem('mate_active_character_type', nextType);
     switchBuiltinCharacterType(nextType);
-    btnActDuck.textContent = nextType === 'microduck' ? 'Đổi Cyber Idol' : 'Đổi Vịt BDX';
     void saveStudioConfigToSqlite(nextType, '');
     syncStudioAvatarActiveUi();
-    spawnParticles(appState.posX, appState.posY - 90, 12, nextType === 'microduck' ? 0x76b900 : 0x38bdf8);
-    if (nextType === 'microduck') {
+    spawnParticles(
+      appState.posX,
+      appState.posY - 90,
+      12,
+      nextType === 'orion' ? 0x38bdf8 : nextType === 'microduck' ? 0x76b900 : 0x818cf8
+    );
+    if (nextType === 'orion') {
+      speakMessage('[ORION-IK] Orion Quadruped 3D (MuJoCo + 3-DOF Leg IK) đã sẵn sàng!');
+    } else if (nextType === 'microduck') {
       speakMessage('Quạc quạc! NVIDIA MicroDuck (BDX Droid 3D) sẵn sàng phục vụ!');
     } else {
       speakMessage('Đã chuyển về Cyber Idol 3D mặc định!');
@@ -6396,6 +6501,10 @@ export function initUi() {
         } else {
           createMicroDuckCharacter();
         }
+      } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+        if (isRealOrionMounted()) {
+          applyRealOrionColors(appState.duckBodyColor, appState.duckAccentColor);
+        }
       }
     });
     colorDuckBody.addEventListener('change', () => {
@@ -6413,6 +6522,10 @@ export function initUi() {
           applyRealMicroDuckColors(appState.duckBodyColor, appState.duckAccentColor);
         } else {
           createMicroDuckCharacter();
+        }
+      } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+        if (isRealOrionMounted()) {
+          applyRealOrionColors(appState.duckBodyColor, appState.duckAccentColor);
         }
       }
     });
@@ -6449,6 +6562,20 @@ export function initUi() {
     speakMessage('[RL-PHYSICS] Đã kích hoạt MicroDuck Real RL (MuJoCo + 11 ONNX Skills)!');
   });
 
+  presetOrionIk?.addEventListener('click', async () => {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
+    await clearCachedVrm();
+    appState.builtinModelType = 'orion';
+    createOrionCharacter();
+    toggleStudioModal(false);
+    void saveStudioConfigToSqlite('orion', '');
+    syncStudioAvatarActiveUi();
+    spawnParticles(appState.posX, appState.posY - 90, 14, 0x38bdf8);
+    speakMessage('[ORION-IK] Đã kích hoạt Orion Quadruped 3D (MuJoCo WASM + 3-DOF Leg IK)!');
+  });
+
   presetMicroduck.addEventListener('click', async () => {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
@@ -6477,6 +6604,11 @@ export function initUi() {
         reattachActiveAccessory();
       } else {
         createMicroDuckCharacter();
+      }
+    } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+      if (isRealOrionMounted()) {
+        applyRealOrionColors(bodyColor, accentColor);
+        reattachActiveAccessory();
       }
     }
   });

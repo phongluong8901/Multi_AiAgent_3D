@@ -1093,6 +1093,13 @@ function buildAccessoryMeshes(type: AccessoryType) {
       earY = 20;
       earZ = -4;
       overallScale = 1.0;
+    } else if (appState.builtinModelType === 'orion') {
+      topPos = new THREE.Vector3(0, 26, -8);
+      eyePos = new THREE.Vector3(0, -4, 16);
+      earOffsetX = 24;
+      earY = 18;
+      earZ = -8;
+      overallScale = 0.78;
     } else {
       topPos = new THREE.Vector3(0, 47, 0);
       eyePos = new THREE.Vector3(0, 23, 24);

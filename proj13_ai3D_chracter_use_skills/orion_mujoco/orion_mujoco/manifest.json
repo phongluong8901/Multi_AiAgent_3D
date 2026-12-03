@@ -1,0 +1,47 @@
+{
+  "robot": "orion_quadruped",
+  "xml": "orion_scene.xml",
+  "policy": "orion_walk_best.onnx",
+  "control_hz": 50,
+  "target_height": 0.0975,
+  "forward_axis": "+Y",
+  "obs_size": 45,
+  "obs_order": [
+    "gyro(3)",
+    "projected_gravity(3)",
+    "cmd_vfwd_vleft_wz(3)",
+    "qpos_err(12)",
+    "qvel_x0.1(12)",
+    "last_action(12)"
+  ],
+  "action_size": 12,
+  "action_scale": 0.35,
+  "joint_names": [
+    "front_left_joint_1",
+    "front_left_joint_2",
+    "front_left_joint_3",
+    "back_left_joint_1",
+    "back_left_joint_2",
+    "back_left_joint_3",
+    "back_right_joint_1",
+    "back_right_joint_2",
+    "back_right_joint_3",
+    "front_right_joint_1",
+    "front_right_joint_2",
+    "front_right_joint_3"
+  ],
+  "default_joint_pos": [
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0,
+    0.0
+  ]
+}

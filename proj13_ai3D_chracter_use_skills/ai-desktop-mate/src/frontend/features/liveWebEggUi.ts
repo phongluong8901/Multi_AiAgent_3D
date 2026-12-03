@@ -44,6 +44,7 @@ let flockSimTime = 0;
 let lastCapturedRuntimeErr = '';
 let currentCodeText = '';
 let eggsHidden = localStorage.getItem('mate_web_eggs_hidden') === '1';
+const upgradedAppIds = new Set<string>();
 
 function applyEggsVisibilityState(syncRust = true) {
   const layer = getFlockLayer();
@@ -201,6 +202,37 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
   iframe.src = cacheBust;
   refreshRollbackButton(app.id);
   savedDeps?.syncHitboxToRust(true);
+
+  if (!app.id.startsWith('blob_') && app.url.startsWith('http') && !upgradedAppIds.has(app.id)) {
+    upgradedAppIds.add(app.id);
+    void (async () => {
+      try {
+        const src = await invoke<string>('live_app_get_source', { id: app.id });
+        if (!src || src.includes('data-duck-ui-ver="2"')) return;
+        const upgradedHtml = injectDuckAppRuntimeShim(
+          src,
+          app.id,
+          app.accent_color || '#38bdf8'
+        );
+        await invoke<LiveWebAppRecord>('live_app_publish', {
+          title: app.title,
+          summary: app.summary,
+          htmlContent: upgradedHtml,
+          accentColor: app.accent_color || '#38bdf8',
+          existingId: app.id,
+        });
+        if (isModalOpen && currentOpenApp?.id === app.id) {
+          const liveIframe = getLiveIframe();
+          if (liveIframe) {
+            liveIframe.src = `${app.url}${app.url.includes('?') ? '&' : '?'}t=${Date.now()}`;
+          }
+          refreshRollbackButton(app.id);
+        }
+      } catch {
+        // non-fatal; keep existing source if upgrade fails
+      }
+    })();
+  }
 }
 
 export function closeLiveWebApp(collapseToEgg = true) {

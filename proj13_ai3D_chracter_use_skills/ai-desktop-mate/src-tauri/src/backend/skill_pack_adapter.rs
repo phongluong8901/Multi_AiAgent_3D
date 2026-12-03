@@ -581,7 +581,12 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("report_exporter", &["xuat file", "bao cao", "export", "tao file excel"], 4.5),
         ("binance_crypto_client", &["btc", "eth", "sol", "crypto", "binance", "coin"], 4.8),
         ("frankfurter_forex_client", &["ty gia", "usd", "vnd", "eur", "jpy", "ngoai te", "forex"], 5.0),
-        ("open_meteo_weather_client", &["thoi tiet", "nhiet do", "do am", "du bao mua"], 4.2),
+        ("open_meteo_weather_client", &["thoi tiet", "weather", "nhiet do", "do am", "du bao mua", "du bao thoi tiet", "ap suat", "chi so uv"], 5.4),
+        ("system_monitor", &["hieu nang", "phan cung", "giam sat he thong", "cpu", "ram", "psutil", "tien trinh"], 5.0),
+        ("network_wifi_manager", &["wifi", "wi-fi", "mang", "ip", "ping", "ssid", "ket noi mang"], 4.8),
+        ("bluetooth_usb_devices", &["bluetooth", "usb", "thiet bi", "may in", "o cung ngoai"], 4.8),
+        ("daily_pc_briefing", &["tong quan pc", "kiem tra may", "suc khoe may", "briefing"], 4.6),
+        ("http_api_tester", &["test api", "kiem tra api", "health check", "ping web", "uptime"], 4.8),
         ("arxiv_api_client", &["arxiv", "bai bao khoa hoc", "paper", "preprint"], 5.0),
         ("github_api_client", &["github", "repository", "repo", "open source"], 4.6),
         ("docker_local_manager", &["docker", "container", "compose"], 5.2),
@@ -1627,6 +1632,17 @@ pub fn is_web_bridge_safe_skill(entry: &PackSkillEntry) -> bool {
             | "skill_xskt_scraper"
             | "skill_zingmp3_crawler"
             | "skill_system_monitor"
+            | "skill_network_wifi_manager"
+            | "skill_bluetooth_usb_devices"
+            | "skill_daily_pc_briefing"
+            | "skill_http_api_tester"
+            | "skill_provider_model_checker"
+            | "skill_win_network_diagnostics_pro"
+            | "skill_win_event_log_auditor"
+            | "skill_web_vitals_ssl_sla_auditor"
+            | "skill_web_link_seo_auditor"
+            | "skill_web_sitemap_rss_crawler"
+            | "skill_qr_barcode_utility"
     )
 }
 
@@ -1670,18 +1686,25 @@ pub fn execute_safe_web_skill_sync(
 ) -> Result<PackExecResult, String> {
     let entry = {
         let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+        let matches_module_or_prefix = |e: &PackSkillEntry| {
+            e.module_name.eq_ignore_ascii_case(tool_name)
+                || e.tool_name
+                    .split("__")
+                    .next()
+                    .map(|p| p.eq_ignore_ascii_case(tool_name))
+                    .unwrap_or(false)
+        };
         guard
             .entries
             .iter()
-            .find(|e| {
-                e.tool_name.eq_ignore_ascii_case(tool_name)
-                    || e.module_name.eq_ignore_ascii_case(tool_name)
-                    || e.tool_name
-                        .split("__")
-                        .next()
-                        .map(|p| p.eq_ignore_ascii_case(tool_name))
-                        .unwrap_or(false)
+            .find(|e| e.tool_name.eq_ignore_ascii_case(tool_name))
+            .or_else(|| {
+                guard
+                    .entries
+                    .iter()
+                    .find(|e| e.kind == "schema_execute" && matches_module_or_prefix(e))
             })
+            .or_else(|| guard.entries.iter().find(|e| matches_module_or_prefix(e)))
             .cloned()
             .ok_or_else(|| format!("Không tìm thấy skill `{tool_name}`."))?
     };
