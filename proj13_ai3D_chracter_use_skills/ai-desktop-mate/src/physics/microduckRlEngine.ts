@@ -1,0 +1,884 @@
+/**
+ * microduckRlEngine.ts - Real MuJoCo WASM + ONNX Runtime Web physics engine for MicroDuck
+ *
+ * Mirrors pollen-robotics/microduck_rl (`robot_groundcontact.xml` + `infer_policy.py`):
+ * - 200 Hz MuJoCo simulation (`timestep = 0.005`), 50 Hz ONNX policy control (`decimation = 4`)
+ * - 61D unified observation vector + 4-step actuator command delay buffer
+ * - 14 active Dynamixel XL330 joints + ball freejoint for 3D ball_kick
+ */
+import loadMujoco, { type MainModule, type MjData, type MjModel } from '@mujoco/mujoco';
+import * as ort from 'onnxruntime-web/wasm';
+
+export type MicroDuckRlPolicyId =
+  | 'stand'
+  | 'velocity'
+  | 'sitstand'
+  | 'spin'
+  | 'roulade'
+  | 'ball_kick'
+  | 'ground_pick';
+
+export interface MicroDuckRlCommand {
+  vx: number;
+  vy: number;
+  wz: number;
+  neckPitch: number;
+  headPitch: number;
+  headYaw: number;
+  headRoll: number;
+  bodyX: number;
+  bodyY: number;
+  bodyZ: number;
+  bodyRoll: number;
+  bodyPitch: number;
+  bodyYaw: number;
+}
+
+export type MicroDuckGeomRole = 'shell' | 'accent' | 'servo' | 'metal' | 'eye' | 'pcb' | 'other';
+
+export interface MicroDuckVisualGeomDesc {
+  geomId: number;
+  bodyId: number;
+  bodyName: string;
+  geomName: string;
+  matName: string;
+  role: MicroDuckGeomRole;
+  rgba: [number, number, number, number];
+  vertices: Float32Array;
+  indices: Uint32Array;
+}
+
+export interface MicroDuckRlFrame {
+  rootXMj: number;
+  rootYMj: number;
+  rootZMj: number;
+  rootYawMj: number;
+  dxForwardMeters: number;
+  dyLateralMeters: number;
+  activePolicy: MicroDuckRlPolicyId;
+  sitTargetFlag: number;
+  isStandingUpright: boolean;
+  ballVisible: boolean;
+  geomXpos: Float64Array;
+  geomXmat: Float64Array;
+  bodyXpos: Float64Array;
+  bodyXquat: Float64Array;
+  trunkBodyId: number;
+  headBodyId: number;
+  leftFootBodyId: number;
+  rightFootBodyId: number;
+  ballBodyId: number;
+}
+
+interface ManifestJson {
+  xmlFiles: string[];
+  stlFiles: string[];
+  models: Record<MicroDuckRlPolicyId, string>;
+}
+
+const SIM_DT = 0.005;
+const DECIMATION = 4;
+const CONTROL_DT = SIM_DT * DECIMATION; // 0.02s = 50 Hz
+const DELAY_MAX_LAG = 4;
+const DEFAULT_LAG = 4;
+
+const BALL_OFFSET_X = 0.09;
+const BALL_OFFSET_ABS_Y = 0.042;
+const BALL_RADIUS = 0.035;
+
+export const MICRODUCK_JOINT_NAMES = [
+  'left_hip_yaw',
+  'left_hip_roll',
+  'left_hip_pitch',
+  'left_knee',
+  'left_ankle',
+  'neck_pitch',
+  'head_pitch',
+  'head_yaw',
+  'head_roll',
+  'right_hip_yaw',
+  'right_hip_roll',
+  'right_hip_pitch',
+  'right_knee',
+  'right_ankle',
+] as const;
+
+export const MICRODUCK_DEFAULT_POSE = new Float32Array([
+  0.0, // left_hip_yaw
+  -0.08726646, // left_hip_roll
+  -0.457924, // left_hip_pitch
+  -0.00494, // left_knee
+  0.452984, // left_ankle
+  0.34906585, // neck_pitch
+  0.34906585, // head_pitch
+  0.0, // head_yaw
+  0.0, // head_roll
+  0.0, // right_hip_yaw
+  0.08726646, // right_hip_roll
+  0.457924, // right_hip_pitch
+  0.00494, // right_knee
+  -0.452984, // right_ankle
+]);
+
+let mujoco: MainModule | null = null;
+let mjModel: MjModel | null = null;
+let mjData: MjData | null = null;
+let manifestCache: ManifestJson | null = null;
+
+const sessions = new Map<MicroDuckRlPolicyId, ort.InferenceSession>();
+const sessionPromises = new Map<MicroDuckRlPolicyId, Promise<ort.InferenceSession>>();
+
+let initPromise: Promise<boolean> | null = null;
+let engineReady = false;
+let engineError: string | null = null;
+
+// Model indices
+let trunkBodyId = 1;
+let headBodyId = 10;
+let leftFootBodyId = 6;
+let rightFootBodyId = 15;
+let ballBodyId = 16;
+let trunkQposAdr = 0;
+let trunkQvelAdr = 0;
+let ballQposAdr = -1;
+let ballQvelAdr = -1;
+let imuAngVelAdr = 0;
+let jointQposIdx: number[] = [];
+let jointQvelIdx: number[] = [];
+let visualGeomCache: MicroDuckVisualGeomDesc[] = [];
+
+// Control & state
+let activePolicy: MicroDuckRlPolicyId = 'stand';
+let autoReturnPolicy: MicroDuckRlPolicyId | null = null;
+let autoReturnTimer = 0;
+let groundPickPhase = 0;
+let sitTargetFlag = 0;
+let ballActive = false;
+let fallenTimeSec = 0;
+
+let simAccumSec = 0;
+let cycleInFlight = false;
+let simEpoch = 0;
+let accumForwardMeters = 0;
+let accumLateralMeters = 0;
+
+const lastAction = new Float32Array(14);
+const currentTarget = new Float32Array(MICRODUCK_DEFAULT_POSE);
+const delayQueue: Float32Array[] = Array.from(
+  { length: DELAY_MAX_LAG + 1 },
+  () => new Float32Array(MICRODUCK_DEFAULT_POSE)
+);
+
+const commandState: MicroDuckRlCommand = {
+  vx: 0,
+  vy: 0,
+  wz: 0,
+  neckPitch: 0,
+  headPitch: 0,
+  headYaw: 0,
+  headRoll: 0,
+  bodyX: 0,
+  bodyY: 0,
+  bodyZ: 0,
+  bodyRoll: 0,
+  bodyPitch: 0,
+  bodyYaw: 0,
+};
+
+function classifyGeomRole(bodyName: string, matName: string): MicroDuckGeomRole {
+  const m = matName.toLowerCase();
+  if (
+    m.includes('right_shell') ||
+    m.includes('left_shell') ||
+    m.includes('top_head_shell') ||
+    m.includes('upper_leg_left') ||
+    m.includes('upper_leg_right') ||
+    m.includes('jaw_soft') ||
+    m.includes('soft_mouth_top')
+  ) {
+    return 'shell';
+  }
+  if (
+    m.includes('sole_') ||
+    m.includes('foot_') ||
+    m.includes('ankle_') ||
+    m.includes('bottom_head_shell') ||
+    m.includes('jaw_material') ||
+    m.includes('noenoeil')
+  ) {
+    return 'accent';
+  }
+  if (m.includes('lens') || m.includes('speaker')) {
+    return 'eye';
+  }
+  if (m.includes('pcb') || m.includes('elec_rpi')) {
+    return 'pcb';
+  }
+  if (
+    m.includes('xl330') ||
+    m.includes('trunk_base') ||
+    m.includes('yaw2roll') ||
+    m.includes('yaw_roll_motion') ||
+    m.includes('bearing_roll') ||
+    m.includes('motor_support') ||
+    m.includes('np_f970')
+  ) {
+    return 'servo';
+  }
+  if (
+    m.includes('seeed_bearing') ||
+    m.includes('hip_l') ||
+    m.includes('leg_material') ||
+    m.includes('neck') ||
+    m.includes('power_support') ||
+    m.includes('face_part') ||
+    m.includes('upper_leg_rigidity') ||
+    m.includes('banana_pcb')
+  ) {
+    return 'metal';
+  }
+  if (bodyName === 'ball') return 'accent';
+  return 'other';
+}
+
+function buildVisualGeoms(): MicroDuckVisualGeomDesc[] {
+  if (!mujoco || !mjModel) return [];
+  const list: MicroDuckVisualGeomDesc[] = [];
+  const mjGEOM_MESH = mujoco.mjtGeom.mjGEOM_MESH.value;
+  const objBody = mujoco.mjtObj.mjOBJ_BODY.value;
+  const objGeom = mujoco.mjtObj.mjOBJ_GEOM.value;
+  const objMat = mujoco.mjtObj.mjOBJ_MATERIAL.value;
+
+  const vertAll = mjModel.mesh_vert as Float32Array;
+  const faceAll = mjModel.mesh_face as Int32Array;
+  const vertAdr = mjModel.mesh_vertadr as Int32Array;
+  const vertNum = mjModel.mesh_vertnum as Int32Array;
+  const faceAdr = mjModel.mesh_faceadr as Int32Array;
+  const faceNum = mjModel.mesh_facenum as Int32Array;
+  const geomGroup = mjModel.geom_group as Int32Array;
+  const geomType = mjModel.geom_type as Int32Array;
+  const geomBodyId = mjModel.geom_bodyid as Int32Array;
+  const geomDataId = mjModel.geom_dataid as Int32Array;
+  const geomMatId = mjModel.geom_matid as Int32Array;
+  const geomRgba = mjModel.geom_rgba as Float32Array;
+  const matRgba = mjModel.mat_rgba as Float32Array;
+
+  for (let g = 0; g < mjModel.ngeom; g++) {
+    if (geomGroup[g] !== 2 || geomType[g] !== mjGEOM_MESH) continue;
+    const meshId = geomDataId[g];
+    if (meshId < 0) continue;
+
+    const bodyId = geomBodyId[g];
+    const bodyName = mujoco.mj_id2name(mjModel, objBody, bodyId) || '';
+    const geomName = mujoco.mj_id2name(mjModel, objGeom, g) || `geom_${g}`;
+    const matId = geomMatId[g];
+    const matName = matId >= 0 ? mujoco.mj_id2name(mjModel, objMat, matId) || '' : '';
+
+    const rgba: [number, number, number, number] =
+      matId >= 0
+        ? [matRgba[matId * 4], matRgba[matId * 4 + 1], matRgba[matId * 4 + 2], matRgba[matId * 4 + 3]]
+        : [geomRgba[g * 4], geomRgba[g * 4 + 1], geomRgba[g * 4 + 2], geomRgba[g * 4 + 3]];
+
+    const vStart = vertAdr[meshId];
+    const vCount = vertNum[meshId];
+    const fStart = faceAdr[meshId];
+    const fCount = faceNum[meshId];
+
+    // Copy vertices with MuJoCo Z-up -> Three.js Y-up cyclic axis perm?
+    // Keep vertices in geom-local MuJoCo coordinates; we convert geom pose & vertices consistently in renderer.
+    const vertices = new Float32Array(vCount * 3);
+    for (let i = 0; i < vCount * 3; i++) {
+      vertices[i] = vertAll[vStart * 3 + i];
+    }
+    const indices = new Uint32Array(fCount * 3);
+    for (let i = 0; i < fCount * 3; i++) {
+      indices[i] = faceAll[fStart * 3 + i];
+    }
+
+    list.push({
+      geomId: g,
+      bodyId,
+      bodyName,
+      geomName,
+      matName,
+      role: classifyGeomRole(bodyName, matName),
+      rgba,
+      vertices,
+      indices,
+    });
+  }
+  return list;
+}
+
+async function loadPolicySession(policyId: MicroDuckRlPolicyId): Promise<ort.InferenceSession> {
+  const existing = sessions.get(policyId);
+  if (existing) return existing;
+
+  const inflight = sessionPromises.get(policyId);
+  if (inflight) return inflight;
+
+  const relPath = manifestCache?.models[policyId];
+  if (!relPath) {
+    throw new Error(`Missing model manifest entry for ${policyId}`);
+  }
+
+  const p = (async () => {
+    const resp = await fetch(`/microduck_rl/${relPath}`);
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch ONNX model ${relPath}: ${resp.status}`);
+    }
+    const buf = new Uint8Array(await resp.arrayBuffer());
+    const sess = await ort.InferenceSession.create(buf, {
+      executionProviders: ['wasm'],
+    });
+    sessions.set(policyId, sess);
+    console.log(`[ONNX] Loaded policy '${policyId}' (${(buf.byteLength / 1024).toFixed(0)} KB)`);
+    return sess;
+  })();
+
+  sessionPromises.set(policyId, p);
+  try {
+    return await p;
+  } finally {
+    sessionPromises.delete(policyId);
+  }
+}
+
+export async function initMicroDuckRlEngine(): Promise<boolean> {
+  if (engineReady) return true;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      console.log('[MUJOCO] Initializing MuJoCo WASM & ONNX Runtime Web...');
+      ort.env.wasm.numThreads = 1;
+      ort.env.wasm.proxy = false;
+      const ortWasmResp = await fetch('/ort/ort-wasm-simd-threaded.wasm');
+      if (!ortWasmResp.ok) {
+        throw new Error(`ORT WASM fetch failed: ${ortWasmResp.status}`);
+      }
+      ort.env.wasm.wasmBinary = new Uint8Array(await ortWasmResp.arrayBuffer());
+
+      const manifestResp = await fetch('/microduck_rl/manifest.json');
+      if (!manifestResp.ok) {
+        throw new Error(`Manifest fetch failed: ${manifestResp.status}`);
+      }
+      manifestCache = (await manifestResp.json()) as ManifestJson;
+
+      mujoco = await loadMujoco({
+        locateFile: (p: string) => (p.endsWith('.wasm') ? '/mujoco/mujoco.wasm' : p),
+      });
+
+      try {
+        mujoco.FS.mkdir('/working');
+      } catch {
+        // ignore if already created
+      }
+      try {
+        mujoco.FS.mount(mujoco.MEMFS, { root: '.' }, '/working');
+      } catch {
+        // ignore if already mounted
+      }
+      try {
+        mujoco.FS.mkdir('/working/assets');
+      } catch {
+        // ignore if already exists
+      }
+
+      // Fetch XML files and STL assets in parallel batches
+      await Promise.all(
+        manifestCache.xmlFiles.map(async (xf) => {
+          const r = await fetch(`/microduck_rl/${xf}`);
+          if (!r.ok) throw new Error(`Failed XML ${xf}: ${r.status}`);
+          mujoco!.FS.writeFile(`/working/${xf}`, await r.text());
+        })
+      );
+
+      await Promise.all(
+        manifestCache.stlFiles.map(async (sf) => {
+          const r = await fetch(`/microduck_rl/assets/${sf}`);
+          if (!r.ok) throw new Error(`Failed STL ${sf}: ${r.status}`);
+          mujoco!.FS.writeFile(`/working/assets/${sf}`, new Uint8Array(await r.arrayBuffer()));
+        })
+      );
+
+      mjModel = mujoco.MjModel.mj_loadXML('/working/scene_desktop.xml');
+      mjModel.opt.timestep = SIM_DT;
+      mjData = new mujoco.MjData(mjModel);
+
+      const objBody = mujoco.mjtObj.mjOBJ_BODY.value;
+      const objJoint = mujoco.mjtObj.mjOBJ_JOINT.value;
+      const objSensor = mujoco.mjtObj.mjOBJ_SENSOR.value;
+
+      trunkBodyId = mujoco.mj_name2id(mjModel, objBody, 'trunk_base');
+      headBodyId = mujoco.mj_name2id(mjModel, objBody, 'jaw_soft');
+      leftFootBodyId = mujoco.mj_name2id(mjModel, objBody, 'ankle_left');
+      rightFootBodyId = mujoco.mj_name2id(mjModel, objBody, 'ankle_right');
+      ballBodyId = mujoco.mj_name2id(mjModel, objBody, 'ball');
+
+      const freejointId = mujoco.mj_name2id(mjModel, objJoint, 'trunk_base_freejoint');
+      trunkQposAdr = mjModel.jnt_qposadr[freejointId];
+      trunkQvelAdr = mjModel.jnt_dofadr[freejointId];
+
+      const ballFreeId = mujoco.mj_name2id(mjModel, objJoint, 'ball_free');
+      if (ballFreeId >= 0) {
+        ballQposAdr = mjModel.jnt_qposadr[ballFreeId];
+        ballQvelAdr = mjModel.jnt_dofadr[ballFreeId];
+      }
+
+      const imuId = mujoco.mj_name2id(mjModel, objSensor, 'imu_ang_vel');
+      imuAngVelAdr = mjModel.sensor_adr[imuId];
+
+      jointQposIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_qposadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
+      jointQvelIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_dofadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
+
+      visualGeomCache = buildVisualGeoms();
+      resetMicroDuckRl('stand');
+
+      // Preload stand & velocity policies immediately
+      await Promise.all([loadPolicySession('stand'), loadPolicySession('velocity')]);
+
+      engineReady = true;
+      engineError = null;
+      console.log(
+        `[RL-PHYSICS] Engine ready (visualGeoms=${visualGeomCache.length}, simDt=${SIM_DT}, controlHz=50)`
+      );
+      return true;
+    } catch (err) {
+      engineError = err instanceof Error ? err.message : String(err);
+      console.error('[RL-PHYSICS] Initialization failed:', err);
+      return false;
+    }
+  })();
+
+  return initPromise;
+}
+
+export function isMicroDuckRlReady(): boolean {
+  return engineReady && mjModel !== null && mjData !== null;
+}
+
+export function getMicroDuckRlError(): string | null {
+  return engineError;
+}
+
+export function getMicroDuckVisualGeoms(): MicroDuckVisualGeomDesc[] {
+  return visualGeomCache;
+}
+
+function parkBallOutOfWay() {
+  if (!mjData || ballQposAdr < 0 || ballQvelAdr < 0) return;
+  mjData.qpos[ballQposAdr + 0] = 0;
+  mjData.qpos[ballQposAdr + 1] = 0;
+  mjData.qpos[ballQposAdr + 2] = -5.0;
+  mjData.qpos[ballQposAdr + 3] = 1;
+  mjData.qpos[ballQposAdr + 4] = 0;
+  mjData.qpos[ballQposAdr + 5] = 0;
+  mjData.qpos[ballQposAdr + 6] = 0;
+  for (let i = 0; i < 6; i++) {
+    mjData.qvel[ballQvelAdr + i] = 0;
+  }
+}
+
+function placeBallInFrontOfRightFoot() {
+  if (!mjData || ballQposAdr < 0 || ballQvelAdr < 0) return;
+  const rx = mjData.qpos[trunkQposAdr + 0];
+  const ry = mjData.qpos[trunkQposAdr + 1];
+  const qw = mjData.qpos[trunkQposAdr + 3];
+  const qx = mjData.qpos[trunkQposAdr + 4];
+  const qy = mjData.qpos[trunkQposAdr + 5];
+  const qz = mjData.qpos[trunkQposAdr + 6];
+  const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+
+  // Verified against microduck_ball_kick.onnx: right-foot kick (-BALL_OFFSET_ABS_Y)
+  const offY = -BALL_OFFSET_ABS_Y;
+  const bx = rx + Math.cos(yaw) * BALL_OFFSET_X - Math.sin(yaw) * offY;
+  const by = ry + Math.sin(yaw) * BALL_OFFSET_X + Math.cos(yaw) * offY;
+
+  mjData.qpos[ballQposAdr + 0] = bx;
+  mjData.qpos[ballQposAdr + 1] = by;
+  mjData.qpos[ballQposAdr + 2] = BALL_RADIUS;
+  mjData.qpos[ballQposAdr + 3] = 1;
+  mjData.qpos[ballQposAdr + 4] = 0;
+  mjData.qpos[ballQposAdr + 5] = 0;
+  mjData.qpos[ballQposAdr + 6] = 0;
+  for (let i = 0; i < 6; i++) {
+    mjData.qvel[ballQvelAdr + i] = 0;
+  }
+}
+
+export function resetMicroDuckRl(pose: 'stand' | 'sit' = 'stand') {
+  if (!mujoco || !mjModel || !mjData) return;
+  simEpoch++;
+  simAccumSec = 0;
+  accumForwardMeters = 0;
+  accumLateralMeters = 0;
+  mujoco.mj_resetData(mjModel, mjData);
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = pose === 'sit' ? 0.075 : 0.125;
+  mjData.qpos[trunkQposAdr + 3] = 1;
+  mjData.qpos[trunkQposAdr + 4] = 0;
+  mjData.qpos[trunkQposAdr + 5] = 0;
+  mjData.qpos[trunkQposAdr + 6] = 0;
+
+  for (let i = 0; i < 14; i++) {
+    mjData.qpos[jointQposIdx[i]] = MICRODUCK_DEFAULT_POSE[i];
+    mjData.ctrl[i] = MICRODUCK_DEFAULT_POSE[i];
+  }
+  lastAction.fill(0);
+  currentTarget.set(MICRODUCK_DEFAULT_POSE);
+  for (const q of delayQueue) {
+    q.set(MICRODUCK_DEFAULT_POSE);
+  }
+  if (ballActive) {
+    placeBallInFrontOfRightFoot();
+  } else {
+    parkBallOutOfWay();
+  }
+  fallenTimeSec = 0;
+  mujoco.mj_forward(mjModel, mjData);
+}
+
+export function setRlCommand(partial: Partial<MicroDuckRlCommand>) {
+  if (partial.vx !== undefined) commandState.vx = Math.max(-0.3, Math.min(0.3, partial.vx));
+  if (partial.vy !== undefined) commandState.vy = Math.max(-0.2, Math.min(0.2, partial.vy));
+  if (partial.wz !== undefined) commandState.wz = Math.max(-1.5, Math.min(1.5, partial.wz));
+  if (partial.neckPitch !== undefined) commandState.neckPitch = Math.max(-0.45, Math.min(0.45, partial.neckPitch));
+  if (partial.headPitch !== undefined) commandState.headPitch = Math.max(-0.45, Math.min(0.45, partial.headPitch));
+  if (partial.headYaw !== undefined) commandState.headYaw = Math.max(-0.55, Math.min(0.55, partial.headYaw));
+  if (partial.headRoll !== undefined) commandState.headRoll = Math.max(-0.35, Math.min(0.35, partial.headRoll));
+  if (partial.bodyX !== undefined) commandState.bodyX = Math.max(-0.02, Math.min(0.02, partial.bodyX));
+  if (partial.bodyY !== undefined) commandState.bodyY = Math.max(-0.02, Math.min(0.02, partial.bodyY));
+  if (partial.bodyZ !== undefined) commandState.bodyZ = Math.max(-0.03, Math.min(0.03, partial.bodyZ));
+  if (partial.bodyRoll !== undefined) commandState.bodyRoll = Math.max(-0.52, Math.min(0.52, partial.bodyRoll));
+  if (partial.bodyPitch !== undefined) commandState.bodyPitch = Math.max(-0.52, Math.min(0.52, partial.bodyPitch));
+  if (partial.bodyYaw !== undefined) commandState.bodyYaw = Math.max(-0.52, Math.min(0.52, partial.bodyYaw));
+}
+
+export function setRlPolicy(
+  policy: MicroDuckRlPolicyId,
+  options?: { autoReturnPolicy?: MicroDuckRlPolicyId | null; durationSec?: number; sitFlag?: number }
+) {
+  if (policy === activePolicy && options?.sitFlag === undefined && options?.durationSec === undefined) {
+    return;
+  }
+
+  const prevPolicy = activePolicy;
+  activePolicy = policy;
+
+  if (options?.autoReturnPolicy !== undefined) {
+    autoReturnPolicy = options.autoReturnPolicy;
+    autoReturnTimer = options.durationSec ?? 0;
+  } else if (policy === 'roulade') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.3;
+  } else if (policy === 'ball_kick') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 3.0;
+  } else if (policy === 'ground_pick') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.8;
+  } else if (policy === 'spin') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.4;
+  } else {
+    autoReturnPolicy = null;
+    autoReturnTimer = 0;
+  }
+
+  if (policy === 'ground_pick') {
+    groundPickPhase = 0;
+  }
+
+  if (policy === 'sitstand') {
+    if (options?.sitFlag !== undefined) {
+      sitTargetFlag = options.sitFlag;
+    } else if (prevPolicy === 'sitstand') {
+      sitTargetFlag = sitTargetFlag === 1 ? 0 : 1;
+    } else {
+      sitTargetFlag = 1;
+    }
+    if (sitTargetFlag === 0) {
+      autoReturnPolicy = 'stand';
+      autoReturnTimer = 2.0;
+    }
+  } else {
+    sitTargetFlag = 0;
+  }
+
+  if (policy === 'ball_kick') {
+    ballActive = true;
+    if (!isStandingUprightInternal()) {
+      resetMicroDuckRl('stand');
+    }
+    placeBallInFrontOfRightFoot();
+    if (mujoco && mjModel && mjData) {
+      mujoco.mj_forward(mjModel, mjData);
+    }
+  } else {
+    if (ballActive) {
+      ballActive = false;
+      parkBallOutOfWay();
+    }
+  }
+
+  if (policy === 'roulade' && !isStandingUprightInternal()) {
+    resetMicroDuckRl('stand');
+  }
+
+  // Trigger lazy ONNX load for the policy
+  const sessionKey: MicroDuckRlPolicyId = policy === 'spin' ? 'velocity' : policy;
+  void loadPolicySession(sessionKey).catch((err) => {
+    console.warn(`[ONNX] Failed loading policy '${sessionKey}':`, err);
+  });
+}
+
+export function getActiveRlPolicy(): MicroDuckRlPolicyId {
+  return activePolicy;
+}
+
+export function getSitTargetFlag(): number {
+  return sitTargetFlag;
+}
+
+export function applyExternalImpulse(vx: number, vy: number, vz: number) {
+  if (!mjData) return;
+  mjData.qvel[trunkQvelAdr + 0] = vx;
+  mjData.qvel[trunkQvelAdr + 1] = vy;
+  mjData.qvel[trunkQvelAdr + 2] = vz;
+}
+
+function getProjectedGravity(): [number, number, number] {
+  if (!mjData) return [0, 0, -1];
+  const b = trunkBodyId * 4;
+  const w = mjData.xquat[b + 0];
+  const x = mjData.xquat[b + 1];
+  const y = mjData.xquat[b + 2];
+  const z = mjData.xquat[b + 3];
+  // Rotate [0, 0, -1] by inverse(quat)
+  const tx = -2 * y;
+  const ty = 2 * x;
+  return [
+    -w * tx - z * ty,
+    -w * ty + z * tx,
+    -1 + x * ty - y * tx,
+  ];
+}
+
+function isStandingUprightInternal(): boolean {
+  if (!mjData) return true;
+  const [, , pgz] = getProjectedGravity();
+  return pgz < -0.55 && mjData.qpos[trunkQposAdr + 2] > 0.08;
+}
+
+function buildObservationVector(): Float32Array {
+  const obs = new Float32Array(61);
+  if (!mjData) return obs;
+
+  obs[0] = mjData.sensordata[imuAngVelAdr + 0];
+  obs[1] = mjData.sensordata[imuAngVelAdr + 1];
+  obs[2] = mjData.sensordata[imuAngVelAdr + 2];
+
+  const [pgx, pgy, pgz] = getProjectedGravity();
+  obs[3] = pgx;
+  obs[4] = pgy;
+  obs[5] = pgz;
+
+  for (let i = 0; i < 14; i++) {
+    obs[6 + i] = mjData.qpos[jointQposIdx[i]] - MICRODUCK_DEFAULT_POSE[i];
+    obs[20 + i] = mjData.qvel[jointQvelIdx[i]];
+    obs[34 + i] = lastAction[i];
+  }
+
+  // 13D unified command vector [48..60]
+  if (activePolicy === 'roulade' || activePolicy === 'ball_kick') {
+    // Episodic skills trained with all-zero 13D command
+    return obs;
+  }
+
+  if (activePolicy === 'velocity') {
+    obs[48] = commandState.vx;
+    obs[49] = commandState.vy;
+    obs[50] = commandState.wz;
+  } else if (activePolicy === 'spin') {
+    // Upright spin on flat feet using velocity policy yaw command
+    obs[48] = 0.0;
+    obs[49] = 0.0;
+    obs[50] = 1.5;
+  } else if (activePolicy === 'sitstand') {
+    obs[48] = sitTargetFlag;
+  } else if (activePolicy === 'ground_pick') {
+    obs[48] = Math.cos(2 * Math.PI * groundPickPhase);
+    obs[49] = Math.sin(2 * Math.PI * groundPickPhase);
+  }
+
+  obs[51] = commandState.neckPitch;
+  obs[52] = commandState.headPitch;
+  obs[53] = commandState.headYaw;
+  obs[54] = commandState.headRoll;
+
+  obs[55] = commandState.bodyX;
+  obs[56] = commandState.bodyY;
+  obs[57] = commandState.bodyZ;
+  obs[58] = commandState.bodyRoll;
+  obs[59] = commandState.bodyPitch;
+  obs[60] = commandState.bodyYaw;
+
+  return obs;
+}
+
+async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
+  if (!mjData) return;
+  const sessionKey: MicroDuckRlPolicyId = policyAtTick === 'spin' ? 'velocity' : policyAtTick;
+  const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
+  if (!sess) return;
+
+  const obs = buildObservationVector();
+  const inputName = sess.inputNames[0];
+  const outputName = sess.outputNames[0];
+  const result = await sess.run({ [inputName]: new ort.Tensor('float32', obs, [1, 61]) });
+  const actions = result[outputName].data as Float32Array;
+
+  for (let i = 0; i < 14; i++) {
+    const a = Number.isFinite(actions[i]) ? actions[i] : 0;
+    lastAction[i] = a;
+    currentTarget[i] = MICRODUCK_DEFAULT_POSE[i] + a;
+  }
+}
+
+async function pumpControlCycles(epoch: number) {
+  let cycles = 0;
+  while (simAccumSec >= CONTROL_DT && cycles < 2) {
+    if (epoch !== simEpoch || !engineReady || !mujoco || !mjModel || !mjData) return;
+    simAccumSec -= CONTROL_DT;
+    cycles++;
+
+    if (autoReturnPolicy !== null && autoReturnTimer > 0) {
+      autoReturnTimer -= CONTROL_DT;
+      if (autoReturnTimer <= 0) {
+        const nextPol = autoReturnPolicy;
+        autoReturnPolicy = null;
+        autoReturnTimer = 0;
+        setRlPolicy(nextPol);
+      }
+    }
+
+    if (activePolicy === 'ground_pick') {
+      groundPickPhase += CONTROL_DT / 4.0;
+      if (groundPickPhase >= 0.7) {
+        setRlPolicy('stand');
+      }
+    }
+
+    await runInferenceAsync(activePolicy);
+    if (epoch !== simEpoch || !engineReady || !mujoco || !mjModel || !mjData) return;
+
+    const prevX = mjData.qpos[trunkQposAdr + 0];
+    const prevY = mjData.qpos[trunkQposAdr + 1];
+
+    // Execute exactly DECIMATION (4) physics sub-steps per single ONNX inference (strict 50 Hz lockstep)
+    for (let sub = 0; sub < DECIMATION; sub++) {
+      delayQueue.shift();
+      delayQueue.push(new Float32Array(currentTarget));
+      const delayed = delayQueue[delayQueue.length - 1 - DEFAULT_LAG];
+      for (let i = 0; i < 14; i++) {
+        mjData.ctrl[i] = delayed[i];
+      }
+      mujoco.mj_step(mjModel, mjData);
+    }
+
+    const curX = mjData.qpos[trunkQposAdr + 0];
+    const curY = mjData.qpos[trunkQposAdr + 1];
+    const curZ = mjData.qpos[trunkQposAdr + 2];
+    const qw = mjData.qpos[trunkQposAdr + 3];
+    const qx = mjData.qpos[trunkQposAdr + 4];
+    const qy = mjData.qpos[trunkQposAdr + 5];
+    const qz = mjData.qpos[trunkQposAdr + 6];
+    const rootYaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+
+    const dWorldX = curX - prevX;
+    const dWorldY = curY - prevY;
+    const dxFwd = Math.cos(rootYaw) * dWorldX + Math.sin(rootYaw) * dWorldY;
+    const dyLat = -Math.sin(rootYaw) * dWorldX + Math.cos(rootYaw) * dWorldY;
+    if (Number.isFinite(dxFwd)) accumForwardMeters += dxFwd;
+    if (Number.isFinite(dyLat)) accumLateralMeters += dyLat;
+
+    // Keep MuJoCo horizontal coords near (0, 0) for numerical stability during long walks
+    if (Math.hypot(curX, curY) > 1.5) {
+      mjData.qpos[trunkQposAdr + 0] = 0;
+      mjData.qpos[trunkQposAdr + 1] = 0;
+      if (ballActive && ballQposAdr >= 0) {
+        mjData.qpos[ballQposAdr + 0] -= curX;
+        mjData.qpos[ballQposAdr + 1] -= curY;
+      }
+      mujoco.mj_forward(mjModel, mjData);
+    }
+
+    // Upright fall guard for standing/walking/spin
+    const [, , pgz] = getProjectedGravity();
+    if (activePolicy === 'stand' || activePolicy === 'velocity' || activePolicy === 'spin') {
+      if (pgz > -0.45 || curZ < 0.065) {
+        fallenTimeSec += CONTROL_DT;
+        if (fallenTimeSec > 1.2) {
+          resetMicroDuckRl('stand');
+          return;
+        }
+      } else {
+        fallenTimeSec = 0;
+      }
+    } else {
+      fallenTimeSec = 0;
+    }
+  }
+}
+
+export function stepMicroDuckRl(deltaSec: number, pausePhysics = false): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  if (!pausePhysics) {
+    const dt = Math.min(0.04, Math.max(0.0005, deltaSec));
+    simAccumSec = Math.min(CONTROL_DT * 2, simAccumSec + dt);
+    if (simAccumSec >= CONTROL_DT && !cycleInFlight) {
+      cycleInFlight = true;
+      const epochSnap = simEpoch;
+      void pumpControlCycles(epochSnap).finally(() => {
+        cycleInFlight = false;
+      });
+    }
+  }
+
+  const dxForward = accumForwardMeters;
+  const dyLateral = accumLateralMeters;
+  accumForwardMeters = 0;
+  accumLateralMeters = 0;
+
+  const curZ = mjData.qpos[trunkQposAdr + 2];
+  const qw = mjData.qpos[trunkQposAdr + 3];
+  const qx = mjData.qpos[trunkQposAdr + 4];
+  const qy = mjData.qpos[trunkQposAdr + 5];
+  const qz = mjData.qpos[trunkQposAdr + 6];
+  const rootYaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: curZ,
+    rootYawMj: rootYaw,
+    dxForwardMeters: dxForward,
+    dyLateralMeters: dyLateral,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: isStandingUprightInternal(),
+    ballVisible: ballActive,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}

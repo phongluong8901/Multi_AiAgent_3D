@@ -1,0 +1,1392 @@
+import * as THREE from 'three';
+import { scene } from './scene';
+import { appState } from './state';
+import {
+  WeatherPrecipitationKind,
+  WeatherSeason,
+  WeatherSeasonSetting,
+  WeatherSkyCondition,
+  WeatherTimeOfDay,
+  WeatherTimeSetting,
+} from './types';
+
+export interface WeatherParticlePayload {
+  x: number;
+  y: number;
+  z?: number;
+  vx: number;
+  vy: number;
+  vz?: number;
+  colorHex: number;
+  opacity: number;
+  scale: number;
+  maxLife: number;
+}
+
+export type WeatherParticleEmitter = (payload: WeatherParticlePayload) => void;
+export type WeatherRippleEmitter = (x: number, y: number, colorHex: number, scale?: number) => void;
+
+export interface ResolvedWeatherSummary {
+  season: WeatherSeason;
+  timeOfDay: WeatherTimeOfDay;
+  sky: WeatherSkyCondition;
+  precip: WeatherPrecipitationKind;
+  tempC: number;
+  humidity: number;
+  windKmh: number;
+  isHumidMist: boolean;
+  isMonsoonWind: boolean;
+  isBlazingHot: boolean;
+  isFreezing: boolean;
+  isCold: boolean;
+  hasRainbow: boolean;
+  seasonLabelVi: string;
+  timeLabelVi: string;
+  skyLabelVi: string;
+  precipLabelVi: string;
+  tempTierVi: string;
+}
+
+export const SEASON_LABELS_VI: Record<WeatherSeason, string> = {
+  spring: 'Mùa Xuân (Hoa Đào/Mai)',
+  summer: 'Mùa Hạ (Nắng Vàng & Phượng)',
+  autumn: 'Mùa Thu (Lá Rơi & Đèn Lồng)',
+  winter: 'Mùa Đông (Băng Tuyết)',
+};
+
+export const TIME_LABELS_VI: Record<WeatherTimeOfDay, string> = {
+  dawn: 'Bình minh',
+  day: 'Ban ngày',
+  sunset: 'Hoàng hôn',
+  night: 'Ban đêm',
+};
+
+export const SKY_LABELS_VI: Record<WeatherSkyCondition, string> = {
+  clear: 'Quang đãng',
+  cloudy: 'Nhiều mây',
+  rain: 'Mưa',
+  storm: 'Giông Sét',
+  wind: 'Gió Mùa',
+  humid_mist: 'Nồm Ẩm',
+};
+
+export const PRECIP_LABELS_VI: Record<WeatherPrecipitationKind, string> = {
+  none: 'Không mưa',
+  rain: 'Mưa rào nhiệt đới',
+  drizzle: 'Mưa thường / Mưa phùn',
+  snow: 'Mưa tuyết / Tuyết rơi',
+  hail: 'Mưa đá lạnh giá',
+};
+
+export function resolveVietnamSeason(
+  override: WeatherSeasonSetting = appState.weatherSeasonOverride,
+  date: Date = new Date()
+): WeatherSeason {
+  if (override !== 'auto') return override;
+  const m = date.getMonth() + 1;
+  if (m >= 2 && m <= 4) return 'spring';
+  if (m >= 5 && m <= 7) return 'summer';
+  if (m >= 8 && m <= 10) return 'autumn';
+  return 'winter';
+}
+
+export function resolveTimeOfDay(
+  override: WeatherTimeSetting = appState.weatherTimeOverride,
+  weatherMode = appState.weatherMode,
+  date: Date = new Date()
+): WeatherTimeOfDay {
+  if (override !== 'auto') return override;
+  if (weatherMode === 'night') return 'night';
+  const h = date.getHours();
+  if (h >= 5 && h <= 8) return 'dawn';
+  if (h >= 9 && h <= 16) return 'day';
+  if (h >= 17 && h <= 18) return 'sunset';
+  return 'night';
+}
+
+export function resolveSkyCondition(): WeatherSkyCondition {
+  if (appState.weatherSourceMode === 'custom') {
+    return appState.weatherCustomSky || 'clear';
+  }
+  const mode = appState.weatherMode || 'clear';
+  const desc = (appState.weatherDesc || '').toLowerCase();
+  const tempC = appState.weatherTempC;
+  const humidity = appState.weatherHumidity;
+  const windKmh = appState.weatherWindKmh;
+
+  const hasStormWords = /dông|giông|sấm|sét|bão|thunder|storm|squall/i.test(desc);
+  if (hasStormWords || (mode === 'rain' && tempC >= 33)) return 'storm';
+  if (mode === 'rain' || /mưa|mua\b|rain|drizzle|shower/i.test(desc)) return 'rain';
+  if (mode === 'wind' || windKmh >= 24 || /gió mạnh|gió lớn|gale|windy/i.test(desc)) return 'wind';
+  if ((humidity >= 88 && tempC >= 18 && tempC <= 26) || /nồm|sương mù|fog|mist/i.test(desc)) {
+    return 'humid_mist';
+  }
+  if (/nhiều mây|u ám|âm u|overcast|cloudy/i.test(desc)) return 'cloudy';
+  return 'clear';
+}
+
+export function resolvePrecipitationKind(
+  sky: WeatherSkyCondition,
+  tempC: number
+): WeatherPrecipitationKind {
+  if (sky === 'rain' || sky === 'storm') {
+    if (tempC < 10) return 'hail';
+    if (tempC <= 16) return 'snow';
+    if (tempC <= 24) return 'drizzle';
+    return 'rain';
+  }
+  if (appState.weatherSourceMode !== 'custom' && appState.weatherMode === 'cold') {
+    return tempC < 10 ? 'hail' : 'snow';
+  }
+  if (appState.weatherSourceMode === 'custom' && appState.weatherCustomMode === 'cold' && tempC <= 16) {
+    return tempC < 10 ? 'hail' : 'snow';
+  }
+  return 'none';
+}
+
+export function describeTempTierVi(tempC: number): string {
+  if (tempC < 10) return '< 10°C: Rét hại / Mưa Đá';
+  if (tempC <= 16) return '10-16°C: Rét đậm / Mưa Tuyết';
+  if (tempC <= 24) return '17-24°C: Mát mẻ / Mưa thường';
+  if (tempC <= 32) return '25-32°C: Ấm áp / Mưa rào';
+  return '>= 33°C: Nắng nóng gắt / Sóng nhiệt';
+}
+
+export function getResolvedWeatherSummary(): ResolvedWeatherSummary {
+  const season = resolveVietnamSeason();
+  const timeOfDay = resolveTimeOfDay();
+  const sky = resolveSkyCondition();
+  const tempC = appState.weatherSourceMode === 'custom' ? appState.weatherCustomTempC : appState.weatherTempC;
+  const humidity =
+    appState.weatherSourceMode === 'custom' ? appState.weatherCustomHumidityPct : appState.weatherHumidity;
+  const windKmh =
+    appState.weatherSourceMode === 'custom' ? appState.weatherCustomWindKmh : appState.weatherWindKmh;
+  const precip = resolvePrecipitationKind(sky, tempC);
+  const isHumidMist = sky === 'humid_mist' || (humidity >= 88 && tempC >= 18 && tempC <= 26);
+  const isMonsoonWind = sky === 'wind' || sky === 'storm' || windKmh >= 20;
+  const isBlazingHot =
+    tempC >= 33 || (appState.weatherSourceMode !== 'custom' && appState.weatherMode === 'hot');
+  const isFreezing = tempC < 10;
+  const isCold =
+    tempC <= 16 || (appState.weatherSourceMode !== 'custom' && appState.weatherMode === 'cold');
+  const hasRainbow = appState.weatherRainbowTimer > 0 && timeOfDay !== 'night';
+
+  return {
+    season,
+    timeOfDay,
+    sky,
+    precip,
+    tempC,
+    humidity,
+    windKmh,
+    isHumidMist,
+    isMonsoonWind,
+    isBlazingHot,
+    isFreezing,
+    isCold,
+    hasRainbow,
+    seasonLabelVi: SEASON_LABELS_VI[season],
+    timeLabelVi: TIME_LABELS_VI[timeOfDay],
+    skyLabelVi: SKY_LABELS_VI[sky],
+    precipLabelVi: PRECIP_LABELS_VI[precip],
+    tempTierVi: describeTempTierVi(tempC),
+  };
+}
+
+export function triggerWeatherRainbow3D(durationSec = 20) {
+  appState.weatherRainbowTimer = Math.max(appState.weatherRainbowTimer, durationSec);
+}
+
+interface WeatherSceneRefs {
+  skyAnchor: THREE.Group;
+  groundCarpet: THREE.Group;
+  mascotAnchor: THREE.Group;
+  rainbowGroup: THREE.Group;
+  rainbowMats: THREE.MeshBasicMaterial[];
+  cloud: THREE.Object3D | null;
+  sunRays: THREE.Object3D | null;
+  lightning: THREE.Object3D | null;
+  snowman: THREE.Object3D | null;
+  vortex: THREE.Object3D | null;
+  stars: THREE.Object3D | null;
+  precipDrops: THREE.Object3D | null;
+  butterflies: THREE.Object3D | null;
+  fireflies: THREE.Object3D | null;
+  lanterns: THREE.Object3D | null;
+  heatHaze: THREE.Object3D | null;
+  humidClouds: THREE.Object3D | null;
+}
+
+let weatherPropGroup: THREE.Group | null = null;
+let weatherRefs: WeatherSceneRefs | null = null;
+let builtWeatherSignature = '';
+let weatherFollowX = 0;
+let weatherFollowY = 0;
+let weatherVelX = 0;
+let weatherVelY = 0;
+let weatherFollowInit = false;
+let mascotFollowX = 0;
+let mascotFollowY = 0;
+let mascotVelX = 0;
+let mascotVelY = 0;
+let mascotFollowInit = false;
+let breathMistCooldown = 0;
+
+export function disposeWeather3D() {
+  weatherFollowInit = false;
+  mascotFollowInit = false;
+  if (!weatherPropGroup) return;
+  scene.remove(weatherPropGroup);
+  const geometries = new Set<THREE.BufferGeometry>();
+  const materials = new Set<THREE.Material>();
+  weatherPropGroup.traverse((obj) => {
+    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.Points) {
+      if (obj.geometry) geometries.add(obj.geometry);
+      if (Array.isArray(obj.material)) {
+        obj.material.forEach((m) => materials.add(m));
+      } else if (obj.material) {
+        materials.add(obj.material);
+      }
+    }
+  });
+  geometries.forEach((g) => g.dispose());
+  materials.forEach((m) => m.dispose());
+  weatherPropGroup = null;
+  weatherRefs = null;
+  builtWeatherSignature = '';
+}
+
+function buildCloudCluster(colorHex: number, scale = 1.0, opacity = 0.94): THREE.Group {
+  const cloud = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.78,
+    metalness: 0.05,
+    transparent: true,
+    opacity,
+  });
+  const puffs: Array<[number, number, number, number]> = [
+    [-16, 0, 0, 12],
+    [-4, 7, 2, 15],
+    [10, 5, 0, 13.5],
+    [22, -1, 1, 11],
+    [2, -3, -2, 12],
+  ];
+  for (const [px, py, pz, r] of puffs) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), mat);
+    m.position.set(px, py, pz);
+    cloud.add(m);
+  }
+  cloud.scale.setScalar(scale);
+  return cloud;
+}
+
+function buildSunByTime3D(
+  s: number,
+  timeOfDay: WeatherTimeOfDay,
+  intenseHot: boolean
+): THREE.Group {
+  const sunGroup = new THREE.Group();
+  sunGroup.name = 'sunGroup';
+  const isDawn = timeOfDay === 'dawn';
+  const isSunset = timeOfDay === 'sunset';
+
+  const coreColor = isDawn ? 0xfda4af : isSunset ? 0xf97316 : intenseHot ? 0xfbbf24 : 0xfde047;
+  const emissiveColor = isDawn ? 0xfb923c : isSunset ? 0xef4444 : 0xf59e0b;
+  const rayColor = isDawn ? 0xfdba74 : isSunset ? 0xfb7185 : 0xfacc15;
+  const ringColor = isDawn ? 0xfecdd3 : isSunset ? 0xfdba74 : 0xfef08a;
+
+  const scaleFactor = intenseHot ? 1.2 : isDawn || isSunset ? 0.96 : 1.0;
+  const coreRadius = 12.5 * scaleFactor * s;
+
+  const core = new THREE.Mesh(
+    new THREE.SphereGeometry(coreRadius, 18, 16),
+    new THREE.MeshStandardMaterial({
+      color: coreColor,
+      emissive: emissiveColor,
+      emissiveIntensity: intenseHot ? 0.95 : 0.65,
+      roughness: 0.28,
+    })
+  );
+  sunGroup.add(core);
+
+  const glowRing = new THREE.Mesh(
+    new THREE.RingGeometry(coreRadius + 2.5 * s, coreRadius + (intenseHot ? 8 : 5.5) * s, 24),
+    new THREE.MeshBasicMaterial({
+      color: ringColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: intenseHot ? 0.62 : 0.42,
+    })
+  );
+  sunGroup.add(glowRing);
+
+  const rays = new THREE.Group();
+  rays.name = 'sunRays';
+  const rayCount = intenseHot ? 10 : 8;
+  const rayGeo = new THREE.ConeGeometry(2.1 * s, (intenseHot ? 9.2 : 6.8) * s, 6);
+  const rayMat = new THREE.MeshBasicMaterial({ color: rayColor });
+  const rayDist = coreRadius + 7.8 * s;
+  for (let i = 0; i < rayCount; i++) {
+    const ang = (i / rayCount) * Math.PI * 2;
+    const r = new THREE.Mesh(rayGeo, rayMat);
+    r.position.set(Math.cos(ang) * rayDist, Math.sin(ang) * rayDist, 0);
+    r.rotation.z = ang - Math.PI / 2;
+    rays.add(r);
+  }
+  sunGroup.add(rays);
+  return sunGroup;
+}
+
+function buildMoon3D(s: number, withStars: boolean): THREE.Group {
+  const moonWrap = new THREE.Group();
+  moonWrap.name = 'moonGroup';
+
+  const moon = new THREE.Mesh(
+    new THREE.SphereGeometry(12.2 * s, 18, 16),
+    new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.55,
+      roughness: 0.42,
+    })
+  );
+  moonWrap.add(moon);
+
+  const crescentShadow = new THREE.Mesh(
+    new THREE.SphereGeometry(10.3 * s, 16, 14),
+    new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.74,
+    })
+  );
+  crescentShadow.position.set(5.2 * s, 3.2 * s, 5.5 * s);
+  moonWrap.add(crescentShadow);
+
+  const moonHalo = new THREE.Mesh(
+    new THREE.RingGeometry(14.8 * s, 18.8 * s, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xfde68a,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.34,
+    })
+  );
+  moonWrap.add(moonHalo);
+
+  if (withStars) {
+    const stars = new THREE.Group();
+    stars.name = 'nightStars';
+    const starMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+    const starPts: Array<[number, number, number]> = [
+      [-26, 14, -2],
+      [-14, 24, -2],
+      [22, 18, -2],
+      [28, -4, -2],
+      [6, 28, -3],
+    ];
+    for (const [sx, sy, sz] of starPts) {
+      const st = new THREE.Mesh(new THREE.OctahedronGeometry(2.8 * s, 0), starMat);
+      st.position.set(sx * s, sy * s, sz);
+      stars.add(st);
+    }
+    moonWrap.add(stars);
+  }
+  return moonWrap;
+}
+
+function buildUnderCloudPrecip3D(
+  s: number,
+  precip: WeatherPrecipitationKind,
+  slantX: number
+): THREE.Group {
+  const drops = new THREE.Group();
+  drops.name = 'precipDrops';
+  drops.userData.kind = precip;
+
+  if (precip === 'hail') {
+    const hailGeo = new THREE.OctahedronGeometry(2.8 * s, 0);
+    const hailMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.25,
+      roughness: 0.2,
+    });
+    for (let i = 0; i < 5; i++) {
+      const h = new THREE.Mesh(hailGeo, hailMat);
+      const ox = (i - 2) * 10 * s;
+      h.position.set(ox, -14 * s - (i % 2) * 6 * s, 2);
+      h.userData.phase = i * 0.9;
+      h.userData.baseX = ox;
+      drops.add(h);
+    }
+    return drops;
+  }
+
+  if (precip === 'snow') {
+    const snowGeo = new THREE.CylinderGeometry(2.6 * s, 2.6 * s, 0.9 * s, 6);
+    const snowMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.9,
+    });
+    for (let i = 0; i < 5; i++) {
+      const fl = new THREE.Mesh(snowGeo, snowMat);
+      fl.rotation.x = Math.PI / 2;
+      const ox = (i - 2) * 10.5 * s;
+      fl.position.set(ox, -14 * s - (i % 2) * 6 * s, 2);
+      fl.userData.phase = i * 1.1;
+      fl.userData.baseX = ox;
+      drops.add(fl);
+    }
+    return drops;
+  }
+
+  const isHeavy = precip === 'rain';
+  const mat = new THREE.MeshBasicMaterial({
+    color: isHeavy ? 0x38bdf8 : 0x7dd3fc,
+    transparent: true,
+    opacity: 0.86,
+  });
+  const count = isHeavy ? 5 : 3;
+  const geo = new THREE.CylinderGeometry(0.85 * s, 1.2 * s, (isHeavy ? 8 : 6) * s, 5);
+  for (let i = 0; i < count; i++) {
+    const d = new THREE.Mesh(geo, mat);
+    const ox = (i - (count - 1) / 2) * 10 * s;
+    d.position.set(ox, -15 * s - (i % 2) * 6 * s, 2);
+    d.rotation.z = -0.15 - slantX * 0.12;
+    d.userData.phase = i * 1.15;
+    d.userData.baseX = ox;
+    drops.add(d);
+  }
+  return drops;
+}
+
+function buildMiniSnowman3D(s: number): THREE.Group {
+  const snowman = new THREE.Group();
+  snowman.name = 'snowman';
+  snowman.position.set(0, 0, 0);
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
+  const coalMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+  const carrotMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+  const scarfMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.65 });
+  const twigMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
+
+  const bodyLower = new THREE.Mesh(new THREE.SphereGeometry(14.5 * s, 14, 12), snowMat);
+  bodyLower.position.y = 14.5 * s;
+  const bodyHead = new THREE.Mesh(new THREE.SphereGeometry(10 * s, 14, 12), snowMat);
+  bodyHead.position.y = 35 * s;
+  const scarf = new THREE.Mesh(new THREE.TorusGeometry(8.5 * s, 2.3 * s, 8, 18), scarfMat);
+  scarf.rotation.x = Math.PI / 2;
+  scarf.position.y = 27 * s;
+
+  const btn1 = new THREE.Mesh(new THREE.SphereGeometry(1.4 * s, 8, 8), coalMat);
+  btn1.position.set(0, 18 * s, 14 * s);
+  const btn2 = new THREE.Mesh(new THREE.SphereGeometry(1.4 * s, 8, 8), coalMat);
+  btn2.position.set(0, 11 * s, 13.8 * s);
+
+  const armL = new THREE.Mesh(new THREE.CylinderGeometry(1 * s, 1.2 * s, 12 * s, 6), twigMat);
+  armL.position.set(-14 * s, 21 * s, 0);
+  armL.rotation.z = 0.85;
+  const armR = new THREE.Mesh(new THREE.CylinderGeometry(1 * s, 1.2 * s, 12 * s, 6), twigMat);
+  armR.position.set(14 * s, 21 * s, 0);
+  armR.rotation.z = -0.85;
+
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(2.1 * s, 8.5 * s, 8), carrotMat);
+  nose.rotation.x = Math.PI / 2;
+  nose.position.set(0, 35 * s, 11 * s);
+
+  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.35 * s, 8, 8), coalMat);
+  eyeL.position.set(-3.4 * s, 37.5 * s, 8.8 * s);
+  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.35 * s, 8, 8), coalMat);
+  eyeR.position.set(3.4 * s, 37.5 * s, 8.8 * s);
+
+  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(11 * s, 11 * s, 1.6 * s, 16), coalMat);
+  hatBrim.position.y = 43.5 * s;
+  const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * s, 7.6 * s, 8 * s, 16), coalMat);
+  hatTop.position.y = 48 * s;
+
+  snowman.add(bodyLower, bodyHead, scarf, btn1, btn2, armL, armR, nose, eyeL, eyeR, hatBrim, hatTop);
+  return snowman;
+}
+
+function buildSeasonalMascot3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
+  const anchor = new THREE.Group();
+  anchor.name = 'mascotAnchor';
+  const { season, isCold, precip } = summary;
+  const isWinterPad = season === 'winter' || isCold || precip === 'snow' || precip === 'hail';
+
+  // Soft 3D circular shadow ring right under the mascot
+  const shadowRing = new THREE.Mesh(
+    new THREE.CircleGeometry(14 * s, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+    })
+  );
+  shadowRing.rotation.x = -Math.PI / 2 + 0.52;
+  shadowRing.position.y = 1 * s;
+  anchor.add(shadowRing);
+
+  if (isWinterPad) {
+    const sm = buildMiniSnowman3D(s * 0.82);
+    anchor.add(sm);
+    return anchor;
+  }
+
+  const mascot = new THREE.Group();
+  mascot.name = 'snowman';
+  const darkMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
+
+  if (season === 'spring') {
+    // 3D Cute Golden Blossom Chick
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.55 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
+    const blushMat = new THREE.MeshBasicMaterial({ color: 0xf472b6, transparent: true, opacity: 0.75 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(12.5 * s, 16, 14), bodyMat);
+    body.position.y = 12.5 * s;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(9.2 * s, 16, 14), bodyMat);
+    head.position.y = 26 * s;
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(2.6 * s, 5.5 * s, 8), beakMat);
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 25.5 * s, 9.5 * s);
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 8, 8), darkMat);
+    eyeL.position.set(-3.4 * s, 28 * s, 8.2 * s);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.3 * s, 8, 8), darkMat);
+    eyeR.position.set(3.4 * s, 28 * s, 8.2 * s);
+    const cheekL = new THREE.Mesh(new THREE.SphereGeometry(1.7 * s, 8, 8), blushMat);
+    cheekL.position.set(-5.8 * s, 25.2 * s, 7.2 * s);
+    const cheekR = new THREE.Mesh(new THREE.SphereGeometry(1.7 * s, 8, 8), blushMat);
+    cheekR.position.set(5.8 * s, 25.2 * s, 7.2 * s);
+    const flowerHat = buildBlossomCluster3D(0xf472b6, s * 0.95);
+    flowerHat.position.set(0, 35 * s, 0);
+    mascot.add(body, head, beak, eyeL, eyeR, cheekL, cheekR, flowerHat);
+  } else if (season === 'summer') {
+    // 3D Cute Coral Beach Crab
+    const shellMat = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.38 });
+    const bellyMat = new THREE.MeshStandardMaterial({ color: 0xfecdd3, roughness: 0.6 });
+    const shell = new THREE.Mesh(new THREE.SphereGeometry(13 * s, 16, 12), shellMat);
+    shell.scale.set(1.22, 0.72, 0.92);
+    shell.position.y = 11 * s;
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(9.5 * s, 12, 10), bellyMat);
+    belly.scale.set(1.1, 0.55, 0.7);
+    belly.position.set(0, 9.5 * s, 5.5 * s);
+    const stalkGeo = new THREE.CylinderGeometry(1.1 * s, 1.3 * s, 6.5 * s, 8);
+    const stalkL = new THREE.Mesh(stalkGeo, shellMat);
+    stalkL.position.set(-4.5 * s, 20.5 * s, 4 * s);
+    const stalkR = new THREE.Mesh(stalkGeo, shellMat);
+    stalkR.position.set(4.5 * s, 20.5 * s, 4 * s);
+    const eyeBallMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+    const eL = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s, 10, 10), eyeBallMat);
+    eL.position.set(-4.5 * s, 24 * s, 4.5 * s);
+    const eR = new THREE.Mesh(new THREE.SphereGeometry(2.6 * s, 10, 10), eyeBallMat);
+    eR.position.set(4.5 * s, 24 * s, 4.5 * s);
+    const pL = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    pL.position.set(-4.5 * s, 24.2 * s, 6.6 * s);
+    const pR = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    pR.position.set(4.5 * s, 24.2 * s, 6.6 * s);
+    const clawL = new THREE.Mesh(new THREE.SphereGeometry(4.5 * s, 10, 10), shellMat);
+    clawL.position.set(-15.5 * s, 15 * s, 6 * s);
+    const clawR = new THREE.Mesh(new THREE.SphereGeometry(4.5 * s, 10, 10), shellMat);
+    clawR.position.set(15.5 * s, 15 * s, 6 * s);
+    mascot.add(shell, belly, stalkL, stalkR, eL, eR, pL, pR, clawL, clawR);
+  } else {
+    // 3D Cute Autumn Moon Rabbit
+    const furMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 });
+    const earInnerMat = new THREE.MeshBasicMaterial({ color: 0xfda4af });
+    const moonOrbMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24 });
+    const body = new THREE.Mesh(new THREE.SphereGeometry(11.5 * s, 14, 12), furMat);
+    body.position.y = 11.5 * s;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(9 * s, 14, 12), furMat);
+    head.position.y = 25 * s;
+    const earGeo = new THREE.CapsuleGeometry(2.3 * s, 9 * s, 4, 8);
+    const earL = new THREE.Mesh(earGeo, furMat);
+    earL.position.set(-3.8 * s, 36 * s, 0);
+    earL.rotation.z = 0.16;
+    const earR = new THREE.Mesh(earGeo, furMat);
+    earR.position.set(3.8 * s, 36 * s, 0);
+    earR.rotation.z = -0.16;
+    const inL = new THREE.Mesh(new THREE.CapsuleGeometry(1.1 * s, 6 * s, 4, 6), earInnerMat);
+    inL.position.set(-3.8 * s, 36 * s, 1.4 * s);
+    inL.rotation.z = 0.16;
+    const inR = new THREE.Mesh(new THREE.CapsuleGeometry(1.1 * s, 6 * s, 4, 6), earInnerMat);
+    inR.position.set(3.8 * s, 36 * s, 1.4 * s);
+    inR.rotation.z = -0.16;
+    const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    eyeL.position.set(-3.2 * s, 26.5 * s, 8.2 * s);
+    const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.25 * s, 8, 8), darkMat);
+    eyeR.position.set(3.2 * s, 26.5 * s, 8.2 * s);
+    const moonOrb = new THREE.Mesh(new THREE.SphereGeometry(4 * s, 12, 12), moonOrbMat);
+    moonOrb.position.set(0, 14 * s, 11 * s);
+    mascot.add(body, head, earL, earR, inL, inR, eyeL, eyeR, moonOrb);
+  }
+
+  anchor.add(mascot);
+  return anchor;
+}
+
+function buildBlossomCluster3D(petalHex: number, s: number): THREE.Group {
+  const flower = new THREE.Group();
+  const petalGeo = new THREE.CircleGeometry(3.2 * s, 7);
+  const petalMat = new THREE.MeshBasicMaterial({ color: petalHex, side: THREE.DoubleSide });
+  for (let i = 0; i < 5; i++) {
+    const ang = (i / 5) * Math.PI * 2;
+    const p = new THREE.Mesh(petalGeo, petalMat);
+    p.rotation.x = -Math.PI / 2 + 0.22;
+    p.position.set(Math.cos(ang) * 2.8 * s, 0.8 * s, Math.sin(ang) * 2.8 * s);
+    flower.add(p);
+  }
+  const center = new THREE.Mesh(
+    new THREE.SphereGeometry(1.5 * s, 8, 8),
+    new THREE.MeshBasicMaterial({ color: 0xfef08a })
+  );
+  center.position.y = 1.2 * s;
+  flower.add(center);
+  return flower;
+}
+
+function buildButterfly3D(wingHex: number, s: number): THREE.Group {
+  const bf = new THREE.Group();
+  const wingGeo = new THREE.PlaneGeometry(5.5 * s, 4.2 * s);
+  const wingMat = new THREE.MeshBasicMaterial({
+    color: wingHex,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const leftWing = new THREE.Mesh(wingGeo, wingMat);
+  leftWing.name = 'wingL';
+  leftWing.position.set(-2.6 * s, 0, 0);
+  const rightWing = new THREE.Mesh(wingGeo, wingMat);
+  rightWing.name = 'wingR';
+  rightWing.position.set(2.6 * s, 0, 0);
+  const body = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.6 * s, 0.6 * s, 5 * s, 6),
+    new THREE.MeshBasicMaterial({ color: 0x0f172a })
+  );
+  body.rotation.x = Math.PI / 2;
+  bf.add(leftWing, rightWing, body);
+  return bf;
+}
+
+function buildRainbow3D(s: number): { rainbowGroup: THREE.Group; rainbowMats: THREE.MeshBasicMaterial[] } {
+  const rainbowGroup = new THREE.Group();
+  rainbowGroup.name = 'rainbowGroup';
+  rainbowGroup.position.set(0, 26 * s, -24);
+  rainbowGroup.visible = false;
+
+  const colors = [0xef4444, 0xf97316, 0xfacc15, 0x22c55e, 0x06b6d4, 0x3b82f6, 0x8b5cf6];
+  const rainbowMats: THREE.MeshBasicMaterial[] = [];
+
+  for (let i = 0; i < colors.length; i++) {
+    const radius = (72 - i * 3.1) * s;
+    const geo = new THREE.TorusGeometry(radius, 2.2 * s, 8, 28, Math.PI);
+    const mat = new THREE.MeshBasicMaterial({
+      color: colors[i],
+      transparent: true,
+      opacity: 0.72,
+    });
+    const arc = new THREE.Mesh(geo, mat);
+    rainbowMats.push(mat);
+    rainbowGroup.add(arc);
+  }
+  return { rainbowGroup, rainbowMats };
+}
+
+function buildGroundCarpet3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
+  // Ground background pad/ring removed per user preference: the 3D trailing mascot + floating ambient particles indicate the season cleanly.
+  const carpet = new THREE.Group();
+  carpet.name = 'groundCarpet';
+  carpet.position.set(0, 0, -6);
+
+  const { season, timeOfDay, isBlazingHot, isHumidMist } = summary;
+
+  if (season === 'spring') {
+    const butterflies = new THREE.Group();
+    butterflies.name = 'butterflies';
+    const b1 = buildButterfly3D(0xf472b6, s);
+    b1.userData = { radius: 52 * s, speed: 1.45, phase: 0, baseY: 46 * s };
+    const b2 = buildButterfly3D(0xfbbf24, s);
+    b2.userData = { radius: 46 * s, speed: -1.25, phase: 2.8, baseY: 62 * s };
+    butterflies.add(b1, b2);
+    carpet.add(butterflies);
+  } else if (season === 'summer') {
+    if (isBlazingHot) {
+      const heatHaze = new THREE.Group();
+      heatHaze.name = 'heatHaze';
+      const hazeMat = new THREE.MeshBasicMaterial({
+        color: 0xfb923c,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+      });
+      for (let i = 0; i < 4; i++) {
+        const ribbon = new THREE.Mesh(new THREE.PlaneGeometry(6 * s, 28 * s), hazeMat);
+        ribbon.position.set((-28 + i * 18) * s, 18 * s, 10);
+        ribbon.userData.phase = i * 1.3;
+        heatHaze.add(ribbon);
+      }
+      carpet.add(heatHaze);
+    }
+
+    if (timeOfDay === 'night') {
+      const fireflies = new THREE.Group();
+      fireflies.name = 'fireflies';
+      const ffMat = new THREE.MeshBasicMaterial({ color: 0xbef264 });
+      const ffGeo = new THREE.SphereGeometry(2.1 * s, 8, 8);
+      for (let i = 0; i < 6; i++) {
+        const ff = new THREE.Mesh(ffGeo, ffMat);
+        ff.userData = { radius: (38 + (i % 3) * 11) * s, speed: 0.9 + i * 0.16, phase: i * 1.05, baseY: (28 + (i % 3) * 18) * s };
+        fireflies.add(ff);
+      }
+      carpet.add(fireflies);
+    }
+  } else if (season === 'autumn') {
+    if (timeOfDay === 'night') {
+      const lanterns = new THREE.Group();
+      lanterns.name = 'lanterns';
+      const lanternBodyGeo = new THREE.SphereGeometry(5.2 * s, 10, 10);
+      const lanternCapGeo = new THREE.CylinderGeometry(3.2 * s, 3.2 * s, 1.2 * s, 10);
+      const lanternMat = new THREE.MeshStandardMaterial({
+        color: 0xf97316,
+        emissive: 0xea580c,
+        emissiveIntensity: 0.85,
+      });
+      const goldMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      for (let i = 0; i < 3; i++) {
+        const lan = new THREE.Group();
+        const body = new THREE.Mesh(lanternBodyGeo, lanternMat);
+        const cap = new THREE.Mesh(lanternCapGeo, goldMat);
+        cap.position.y = 4.6 * s;
+        lan.add(body, cap);
+        lan.userData = { radius: 52 * s, phase: i * 2.1, baseY: (58 + i * 14) * s };
+        lanterns.add(lan);
+      }
+      carpet.add(lanterns);
+    }
+  }
+
+  if (isHumidMist) {
+    const humidClouds = new THREE.Group();
+    humidClouds.name = 'humidClouds';
+    const mistMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.32,
+    });
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2;
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(11 * s, 10, 8), mistMat);
+      puff.scale.set(1.4, 0.55, 1.0);
+      puff.position.set(Math.cos(ang) * 34 * s, 7 * s, Math.sin(ang) * 26 * s);
+      puff.userData.baseX = puff.position.x;
+      puff.userData.phase = i * 1.2;
+      humidClouds.add(puff);
+    }
+    carpet.add(humidClouds);
+  }
+
+  return carpet;
+}
+
+function buildSkyAnchor3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
+  const skyAnchor = new THREE.Group();
+  skyAnchor.name = 'skyAnchor';
+  const { timeOfDay, sky, precip, isBlazingHot, isMonsoonWind, windKmh } = summary;
+  const isNight = timeOfDay === 'night';
+  const slantFactor = isMonsoonWind ? 1.4 : windKmh >= 12 ? 0.5 : 0.0;
+
+  if (sky === 'rain' || sky === 'storm') {
+    const isStorm = sky === 'storm';
+    if (isNight) {
+      const dimMoon = buildMoon3D(0.72 * s, false);
+      dimMoon.position.set(18 * s, 10 * s, -6);
+      skyAnchor.add(dimMoon);
+    }
+    const cloudColor = isStorm ? 0x334155 : isNight ? 0x475569 : 0x64748b;
+    const mainCloud = buildCloudCluster(cloudColor, (isStorm ? 0.96 : 0.88) * s);
+    mainCloud.position.set(0, 0, -2);
+    mainCloud.userData.baseY = 0;
+    mainCloud.name = 'cloudFloat';
+    skyAnchor.add(mainCloud);
+
+    if (precip !== 'none') {
+      const drops = buildUnderCloudPrecip3D(s, precip, slantFactor);
+      skyAnchor.add(drops);
+    }
+
+    if (isStorm) {
+      const boltMat = new THREE.MeshBasicMaterial({ color: 0xfacc15 });
+      const lightning = new THREE.Group();
+      lightning.name = 'lightning';
+      const b1 = new THREE.Mesh(new THREE.BoxGeometry(4.2 * s, 13 * s, 2.5 * s), boltMat);
+      b1.rotation.z = -0.35;
+      b1.position.set(-2 * s, -12 * s, 1);
+      const b2 = new THREE.Mesh(new THREE.BoxGeometry(3.4 * s, 12 * s, 2.5 * s), boltMat);
+      b2.rotation.z = 0.45;
+      b2.position.set(-4.5 * s, -22 * s, 1);
+      lightning.add(b1, b2);
+      skyAnchor.add(lightning);
+    }
+    return skyAnchor;
+  }
+
+  if (sky === 'wind') {
+    const windCloud = buildCloudCluster(isNight ? 0x64748b : 0xe2e8f0, 0.78 * s);
+    windCloud.position.set(0, 6 * s, -2);
+    windCloud.userData.baseY = 6 * s;
+    windCloud.name = 'cloudFloat';
+    skyAnchor.add(windCloud);
+
+    const vortex = new THREE.Group();
+    vortex.name = 'windVortex';
+    vortex.position.set(-16 * s, -22 * s, -2);
+    const windMat = new THREE.MeshBasicMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.78,
+    });
+    for (let i = 0; i < 5; i++) {
+      const radius = (4.5 + i * 2.4) * s;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 1.3 * s, 8, 20), windMat);
+      ring.rotation.x = Math.PI / 2 + 0.14;
+      ring.position.set(Math.sin(i * 1.1) * 3.5 * s, (i - 2) * 7 * s, 0);
+      vortex.add(ring);
+    }
+    skyAnchor.add(vortex);
+    return skyAnchor;
+  }
+
+  if (sky === 'humid_mist') {
+    const mistCloud = buildCloudCluster(isNight ? 0x475569 : 0xcbd5e1, 0.85 * s, 0.75);
+    mistCloud.position.set(-4 * s, 0, 0);
+    mistCloud.userData.baseY = 0;
+    mistCloud.name = 'cloudFloat';
+    skyAnchor.add(mistCloud);
+    return skyAnchor;
+  }
+
+  if (sky === 'cloudy') {
+    if (isNight) {
+      const moon = buildMoon3D(0.84 * s, true);
+      moon.position.set(15 * s, 8 * s, -5);
+      skyAnchor.add(moon);
+    } else {
+      const sun = buildSunByTime3D(0.76 * s, timeOfDay, false);
+      sun.position.set(16 * s, 9 * s, -6);
+      skyAnchor.add(sun);
+    }
+    const backCloud = buildCloudCluster(isNight ? 0x334155 : 0x94a3b8, 0.72 * s);
+    backCloud.position.set(12 * s, 5 * s, -4);
+    skyAnchor.add(backCloud);
+    const frontCloud = buildCloudCluster(isNight ? 0x475569 : 0xcbd5e1, 0.86 * s);
+    frontCloud.position.set(-6 * s, -3 * s, 0);
+    frontCloud.userData.baseY = -3 * s;
+    frontCloud.name = 'cloudFloat';
+    skyAnchor.add(frontCloud);
+    return skyAnchor;
+  }
+
+  // sky === 'clear'
+  if (isNight) {
+    const moon = buildMoon3D(s, true);
+    skyAnchor.add(moon);
+  } else {
+    const sun = buildSunByTime3D(isBlazingHot ? 1.05 * s : 0.9 * s, timeOfDay, isBlazingHot);
+    if (!isBlazingHot && timeOfDay === 'day') {
+      sun.position.set(14 * s, 7 * s, -5);
+      const puff = buildCloudCluster(0xf8fafc, 0.72 * s, 0.88);
+      puff.position.set(-10 * s, -5 * s, 0);
+      puff.userData.baseY = -5 * s;
+      puff.name = 'cloudFloat';
+      skyAnchor.add(puff);
+    } else if (timeOfDay === 'sunset' || timeOfDay === 'dawn') {
+      sun.position.set(13 * s, 5 * s, -5);
+      const warmCloud = buildCloudCluster(timeOfDay === 'sunset' ? 0xfed7aa : 0xfce7f3, 0.68 * s, 0.84);
+      warmCloud.position.set(-11 * s, -6 * s, 0);
+      warmCloud.userData.baseY = -6 * s;
+      warmCloud.name = 'cloudFloat';
+      skyAnchor.add(warmCloud);
+    }
+    skyAnchor.add(sun);
+  }
+  return skyAnchor;
+}
+
+function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
+  const showSnowman =
+    summary.season === 'winter' || summary.isCold || summary.precip === 'snow' || summary.precip === 'hail';
+  const signature = [
+    summary.season,
+    summary.timeOfDay,
+    summary.sky,
+    summary.precip,
+    summary.isBlazingHot ? 'blaze' : 'norm',
+    showSnowman ? 'sm' : 'nosm',
+    summary.isHumidMist ? 'mist' : 'dry',
+    summary.isMonsoonWind ? 'gust' : 'calm',
+  ].join('_');
+
+  if (builtWeatherSignature === signature && weatherPropGroup) return;
+  disposeWeather3D();
+  builtWeatherSignature = signature;
+
+  const group = new THREE.Group();
+  const s = 1.0;
+
+  const skyAnchor = buildSkyAnchor3D(summary, s);
+  const groundCarpet = buildGroundCarpet3D(summary, s);
+  const mascotAnchor = buildSeasonalMascot3D(summary, s);
+  const { rainbowGroup, rainbowMats } = buildRainbow3D(s);
+
+  group.add(rainbowGroup, groundCarpet, mascotAnchor, skyAnchor);
+
+  const initScale = appState.modelScale || 1.0;
+  group.scale.setScalar(initScale);
+  group.position.set(appState.posX, -appState.posY, 18 * initScale);
+  scene.add(group);
+  weatherPropGroup = group;
+
+  weatherRefs = {
+    skyAnchor,
+    groundCarpet,
+    mascotAnchor,
+    rainbowGroup,
+    rainbowMats,
+    cloud: skyAnchor.getObjectByName('cloudFloat') ?? null,
+    sunRays: skyAnchor.getObjectByName('sunRays') ?? null,
+    lightning: skyAnchor.getObjectByName('lightning') ?? null,
+    snowman: mascotAnchor.getObjectByName('snowman') ?? null,
+    vortex: skyAnchor.getObjectByName('windVortex') ?? null,
+    stars: skyAnchor.getObjectByName('nightStars') ?? null,
+    precipDrops: skyAnchor.getObjectByName('precipDrops') ?? null,
+    butterflies: groundCarpet.getObjectByName('butterflies') ?? null,
+    fireflies: groundCarpet.getObjectByName('fireflies') ?? null,
+    lanterns: groundCarpet.getObjectByName('lanterns') ?? null,
+    heatHaze: groundCarpet.getObjectByName('heatHaze') ?? null,
+    humidClouds: groundCarpet.getObjectByName('humidClouds') ?? null,
+  };
+}
+
+function animateWeatherMeshes(
+  summary: ResolvedWeatherSummary,
+  delta: number,
+  s: number,
+  tNow: number
+) {
+  if (!weatherPropGroup || !weatherRefs) return;
+  weatherPropGroup.scale.setScalar(s);
+  weatherPropGroup.position.set(appState.posX, -appState.posY, 18 * s);
+
+  const dt = Math.min(0.05, Math.max(0.001, delta));
+  const trailDir = appState.walkDir >= 0 ? -1 : 1;
+  // Cloud floats comfortably above the character's head
+  const targetX = appState.posX + trailDir * 52 * s;
+  const targetY = appState.posY - 210 * s;
+
+  if (!weatherFollowInit) {
+    weatherFollowX = targetX;
+    weatherFollowY = targetY;
+    weatherVelX = 0;
+    weatherVelY = 0;
+    weatherFollowInit = true;
+  } else {
+    const stiffness = 26;
+    const damping = 7.2;
+    const ax = (targetX - weatherFollowX) * stiffness - weatherVelX * damping;
+    const ay = (targetY - weatherFollowY) * stiffness - weatherVelY * damping;
+    weatherVelX += ax * dt;
+    weatherVelY += ay * dt;
+    weatherFollowX += weatherVelX * dt;
+    weatherFollowY += weatherVelY * dt;
+  }
+
+  // 3D Companion Mascot trails slower behind the character at ground level
+  const mascotTargetX = appState.posX + trailDir * 68 * s;
+  const mascotTargetY = appState.posY + 4 * s;
+  if (!mascotFollowInit) {
+    mascotFollowX = mascotTargetX;
+    mascotFollowY = mascotTargetY;
+    mascotVelX = 0;
+    mascotVelY = 0;
+    mascotFollowInit = true;
+  } else {
+    const mStiff = 7.5;
+    const mDamp = 4.9;
+    const max = (mascotTargetX - mascotFollowX) * mStiff - mascotVelX * mDamp;
+    const may = (mascotTargetY - mascotFollowY) * mStiff - mascotVelY * mDamp;
+    mascotVelX += max * dt;
+    mascotVelY += may * dt;
+    mascotFollowX += mascotVelX * dt;
+    mascotFollowY += mascotVelY * dt;
+  }
+
+  const {
+    skyAnchor,
+    groundCarpet,
+    mascotAnchor,
+    rainbowGroup,
+    rainbowMats,
+    cloud,
+    sunRays,
+    lightning,
+    snowman,
+    vortex,
+    stars,
+    precipDrops,
+    butterflies,
+    fireflies,
+    lanterns,
+    heatHaze,
+    humidClouds,
+  } = weatherRefs;
+
+  const bobY = Math.sin(tNow * 2.4) * 5.0;
+  skyAnchor.position.set(
+    (weatherFollowX - appState.posX) / Math.max(0.25, s),
+    (appState.posY - weatherFollowY) / Math.max(0.25, s) + bobY,
+    0
+  );
+  skyAnchor.rotation.z = THREE.MathUtils.clamp(-weatherVelX * 0.00055, -0.22, 0.22);
+
+  // Position & animate 3D trailing mascot
+  const mascotSpeed = Math.abs(mascotVelX);
+  const mascotHop = Math.abs(Math.sin(tNow * 8.5)) * Math.min(7.5, mascotSpeed * 0.038);
+  mascotAnchor.position.set(
+    (mascotFollowX - appState.posX) / Math.max(0.25, s),
+    (appState.posY - mascotFollowY) / Math.max(0.25, s) + mascotHop,
+    -6
+  );
+  mascotAnchor.rotation.z = THREE.MathUtils.clamp(-mascotVelX * 0.0009, -0.18, 0.18);
+  const targetYaw = trailDir < 0 ? 0.35 : -0.35;
+  mascotAnchor.rotation.y += (targetYaw - mascotAnchor.rotation.y) * Math.min(1, dt * 4.5);
+
+  // Hide grounded carpet when duck is flying/falling/climbing in mid-air
+  const isAirborne =
+    appState.state === 'FALLING' ||
+    appState.state === 'FLYING_ROCKET' ||
+    appState.state === 'PARACHUTING' ||
+    appState.state === 'CLIMBING';
+  groundCarpet.visible = !isAirborne;
+
+  // 7-color Rainbow after rain
+  const rainbowVisible = appState.weatherRainbowTimer > 0 && summary.timeOfDay !== 'night';
+  rainbowGroup.visible = rainbowVisible;
+  if (rainbowVisible) {
+    const elapsed = Math.max(0, 20 - appState.weatherRainbowTimer);
+    const fadeIn = Math.min(1, elapsed / 1.2);
+    const fadeOut = Math.min(1, appState.weatherRainbowTimer / 3.0);
+    const op = 0.72 * fadeIn * fadeOut;
+    rainbowMats.forEach((m) => {
+      m.opacity = op;
+    });
+  }
+
+  if (cloud) {
+    cloud.position.y = (cloud.userData.baseY ?? 0) + Math.sin(tNow * 2.2) * 2.4;
+  }
+  if (sunRays) {
+    sunRays.rotation.z += delta * (summary.isBlazingHot ? 2.1 : 1.35);
+  }
+  if (lightning) {
+    lightning.visible = Math.sin(tNow * 14) > 0.74;
+  }
+  if (precipDrops) {
+    const kind = precipDrops.userData.kind as WeatherPrecipitationKind;
+    const speed = kind === 'hail' ? 7.2 : kind === 'snow' ? 1.8 : 4.6;
+    const windSkew = summary.isMonsoonWind ? 8.5 : 1.8;
+    precipDrops.children.forEach((drop) => {
+      const ph = (tNow * speed + (drop.userData.phase || 0)) % 1;
+      const baseX = drop.userData.baseX ?? 0;
+      drop.position.y = -11 - ph * 18;
+      drop.position.x = baseX + ph * windSkew;
+      if (kind === 'snow') {
+        drop.rotation.y += delta * 2.5;
+      } else if (kind === 'hail') {
+        drop.rotation.x += delta * 8;
+        drop.rotation.z += delta * 6;
+      } else {
+        drop.scale.y = 0.7 + (1 - ph) * 0.5;
+      }
+    });
+  }
+  if (snowman) {
+    snowman.rotation.z = Math.sin(tNow * 2.4) * 0.05;
+  }
+  if (vortex) {
+    vortex.rotation.y += delta * 8.5;
+    vortex.children.forEach((ring, idx) => {
+      ring.position.x = Math.sin(tNow * 6 + idx * 0.9) * 5;
+    });
+  }
+  if (stars) {
+    stars.children.forEach((st, idx) => {
+      st.rotation.y += delta * (1.8 + idx * 0.5);
+      st.scale.setScalar(0.85 + Math.sin(tNow * 4 + idx) * 0.25);
+    });
+  }
+  if (butterflies) {
+    butterflies.children.forEach((bf) => {
+      const { radius, speed, phase, baseY } = bf.userData;
+      const ang = tNow * speed + phase;
+      bf.position.set(Math.cos(ang) * radius, baseY + Math.sin(tNow * 3.2 + phase) * 8, Math.sin(ang) * radius * 0.55);
+      bf.rotation.y = -ang;
+      const flap = Math.sin(tNow * 18 + phase) * 0.65;
+      const wingL = bf.getObjectByName('wingL');
+      const wingR = bf.getObjectByName('wingR');
+      if (wingL) wingL.rotation.y = flap;
+      if (wingR) wingR.rotation.y = -flap;
+    });
+  }
+  if (fireflies) {
+    fireflies.children.forEach((ff) => {
+      const { radius, speed, phase, baseY } = ff.userData;
+      const ang = tNow * speed + phase;
+      ff.position.set(Math.cos(ang) * radius, baseY + Math.sin(tNow * 2.6 + phase) * 9, Math.sin(ang) * radius * 0.6);
+      ff.scale.setScalar(0.75 + Math.sin(tNow * 6 + phase) * 0.35);
+    });
+  }
+  if (lanterns) {
+    lanterns.children.forEach((lan) => {
+      const { radius, phase, baseY } = lan.userData;
+      const ang = tNow * 0.45 + phase;
+      lan.position.set(Math.cos(ang) * radius, baseY + Math.sin(tNow * 1.8 + phase) * 7, Math.sin(ang) * radius * 0.5);
+      lan.rotation.z = Math.sin(tNow * 1.5 + phase) * 0.08;
+    });
+  }
+  if (heatHaze) {
+    heatHaze.children.forEach((rib) => {
+      const ph = rib.userData.phase || 0;
+      rib.position.y = 14 + ((tNow * 12 + ph * 6) % 26);
+      rib.rotation.z = Math.sin(tNow * 5 + ph) * 0.14;
+    });
+  }
+  if (humidClouds) {
+    humidClouds.children.forEach((puff) => {
+      const ph = puff.userData.phase || 0;
+      puff.position.x = (puff.userData.baseX ?? 0) + Math.sin(tNow * 0.85 + ph) * 8;
+    });
+  }
+}
+
+function emitWeatherParticlesAndReactions(
+  summary: ResolvedWeatherSummary,
+  delta: number,
+  s: number,
+  tNow: number,
+  emitParticle: WeatherParticleEmitter,
+  emitRipple: WeatherRippleEmitter
+) {
+  const anchorX = weatherFollowInit ? weatherFollowX : appState.posX;
+  const anchorY = weatherFollowInit ? weatherFollowY : appState.posY - 168 * s;
+  const { precip, season, timeOfDay, isMonsoonWind, windKmh, isHumidMist, isBlazingHot, tempC } = summary;
+  const windVx = isMonsoonWind ? 3.2 + Math.min(3.0, windKmh * 0.07) : windKmh >= 12 ? 0.9 : -0.35;
+
+  // 1. Precipitation Particles (Hail / Snow / Rain / Drizzle)
+  if (precip !== 'none') {
+    const rate = precip === 'rain' ? 22 : precip === 'hail' ? 18 : precip === 'drizzle' ? 14 : 9;
+    if (Math.random() < delta * rate) {
+      const px = anchorX + (Math.random() - 0.5) * 62 * s;
+      const py = anchorY + 12 * s;
+
+      if (precip === 'hail') {
+        emitParticle({
+          x: px,
+          y: py,
+          z: 22,
+          vx: windVx * 0.85,
+          vy: -9.5,
+          colorHex: Math.random() < 0.5 ? 0xe0f2fe : 0x7dd3fc,
+          opacity: 0.94,
+          scale: 0.92,
+          maxLife: 0.42,
+        });
+        if (Math.random() < 0.28) {
+          emitRipple(appState.posX + (Math.random() - 0.5) * 56 * s, appState.posY - 3 * s, 0xe0f2fe, 0.7);
+        }
+      } else if (precip === 'snow') {
+        emitParticle({
+          x: px,
+          y: py,
+          z: 22,
+          vx: windVx * 0.6 + Math.sin(tNow * 4 + px) * 0.8,
+          vy: -1.9 - Math.random() * 0.7,
+          colorHex: Math.random() < 0.6 ? 0xf8fafc : 0xe0f2fe,
+          opacity: 0.9,
+          scale: 0.82,
+          maxLife: 1.5,
+        });
+      } else {
+        const heavy = precip === 'rain';
+        emitParticle({
+          x: px,
+          y: py,
+          z: 22,
+          vx: windVx,
+          vy: heavy ? -7.2 : -5.6,
+          colorHex: heavy ? 0x38bdf8 : 0x7dd3fc,
+          opacity: heavy ? 0.88 : 0.74,
+          scale: heavy ? 0.62 : 0.48,
+          maxLife: 0.52,
+        });
+        if (Math.random() < (heavy ? 0.24 : 0.12)) {
+          emitRipple(appState.posX + (Math.random() - 0.5) * 58 * s, appState.posY - 2 * s, 0x38bdf8, 0.65);
+        }
+      }
+    }
+  }
+
+  // 2. Monsoon Gust Wind Streaks
+  if (isMonsoonWind && Math.random() < delta * 10) {
+    emitParticle({
+      x: appState.posX - 65 * s,
+      y: appState.posY - (20 + Math.random() * 115) * s,
+      z: 20,
+      vx: 5.5 + Math.random() * 2.2,
+      vy: Math.sin(tNow * 9) * 0.9,
+      colorHex: 0xbae6fd,
+      opacity: 0.72,
+      scale: 0.56,
+      maxLife: 0.55,
+    });
+  }
+
+  // 3. Northern Humid Mist ("Nồm ẩm") low motes
+  if (isHumidMist && Math.random() < delta * 6.5) {
+    emitParticle({
+      x: appState.posX + (Math.random() - 0.5) * 86 * s,
+      y: appState.posY - (8 + Math.random() * 44) * s,
+      z: 18,
+      vx: (Math.random() - 0.5) * 0.45,
+      vy: 0.35 + Math.random() * 0.35,
+      colorHex: 0xcbd5e1,
+      opacity: 0.52,
+      scale: 0.85,
+      maxLife: 1.35,
+    });
+  }
+
+  // 4. Seasonal Ambient Particles (petals, heat sparks/fireflies, autumn leaves, frost)
+  const ambientProb = isBlazingHot ? delta * 8.5 : delta * 4.8;
+  if (Math.random() < ambientProb) {
+    if (season === 'spring') {
+      emitParticle({
+        x: appState.posX + (Math.random() - 0.5) * 110 * s,
+        y: appState.posY - (125 + Math.random() * 45) * s,
+        z: 24,
+        vx: windVx * 0.6 + (Math.random() - 0.5) * 0.8,
+        vy: -1.1 - Math.random() * 0.6,
+        colorHex: Math.random() < 0.6 ? 0xf9a8d4 : 0xfde047,
+        opacity: 0.88,
+        scale: 0.66,
+        maxLife: 1.45,
+      });
+    } else if (season === 'summer') {
+      if (timeOfDay === 'night') {
+        emitParticle({
+          x: appState.posX + (Math.random() - 0.5) * 105 * s,
+          y: appState.posY - (25 + Math.random() * 110) * s,
+          z: 24,
+          vx: (Math.random() - 0.5) * 0.9,
+          vy: 0.4 + Math.random() * 0.5,
+          colorHex: 0xbef264,
+          opacity: 0.92,
+          scale: 0.58,
+          maxLife: 1.25,
+        });
+      } else if (isBlazingHot) {
+        emitParticle({
+          x: appState.posX + (Math.random() - 0.5) * 72 * s,
+          y: appState.posY - (12 + Math.random() * 68) * s,
+          z: 22,
+          vx: (Math.random() - 0.5) * 0.7,
+          vy: 1.5 + Math.random() * 1.2,
+          colorHex: Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
+          opacity: 0.78,
+          scale: 0.56,
+          maxLife: 0.75,
+        });
+      }
+    } else if (season === 'autumn') {
+      const leafCols = [0xef4444, 0xf97316, 0xfacc15];
+      emitParticle({
+        x: appState.posX + (Math.random() - 0.5) * 115 * s,
+        y: appState.posY - (125 + Math.random() * 45) * s,
+        z: 24,
+        vx: windVx * 0.85 + Math.sin(tNow * 3) * 0.7,
+        vy: -1.4 - Math.random() * 0.6,
+        colorHex: leafCols[Math.floor(Math.random() * leafCols.length)],
+        opacity: 0.9,
+        scale: 0.74,
+        maxLife: 1.45,
+      });
+    } else if (season === 'winter') {
+      emitParticle({
+        x: appState.posX + (Math.random() - 0.5) * 95 * s,
+        y: appState.posY - (30 + Math.random() * 115) * s,
+        z: 22,
+        vx: windVx * 0.4,
+        vy: -0.9 - Math.random() * 0.5,
+        colorHex: 0xbae6fd,
+        opacity: 0.82,
+        scale: 0.58,
+        maxLife: 1.2,
+      });
+    }
+  }
+
+  // Sweat bead when blazing hot & idle
+  if (isBlazingHot && appState.state === 'IDLE' && Math.random() < delta * 1.2) {
+    emitParticle({
+      x: appState.posX + (appState.walkDir >= 0 ? 18 : -18) * s,
+      y: appState.posY - 122 * s,
+      z: 28,
+      vx: (appState.walkDir >= 0 ? 0.5 : -0.5),
+      vy: -2.2,
+      colorHex: 0x38bdf8,
+      opacity: 0.9,
+      scale: 0.52,
+      maxLife: 0.48,
+    });
+  }
+
+  // 5. Cold White Breath Mist from Duck Beak (<= 15°C)
+  breathMistCooldown -= delta;
+  if (tempC <= 15 && breathMistCooldown <= 0 && appState.state !== 'SLEEP') {
+    breathMistCooldown = 2.1;
+    const dir = appState.walkDir >= 0 ? 1 : -1;
+    for (let i = 0; i < 3; i++) {
+      emitParticle({
+        x: appState.posX + dir * (22 + i * 4) * s,
+        y: appState.posY - (104 + i * 2) * s,
+        z: 28,
+        vx: dir * (1.2 + i * 0.25),
+        vy: 0.65 + i * 0.15,
+        colorHex: 0xf1f5f9,
+        opacity: 0.62,
+        scale: 0.68 + i * 0.12,
+        maxLife: 0.72,
+      });
+    }
+  }
+}
+
+export function updateWeather3D(
+  delta: number,
+  s: number,
+  emitParticle: WeatherParticleEmitter,
+  emitRipple: WeatherRippleEmitter
+) {
+  if (appState.weatherRainbowTimer > 0) {
+    appState.weatherRainbowTimer = Math.max(0, appState.weatherRainbowTimer - delta);
+  }
+  const summary = getResolvedWeatherSummary();
+  ensureWeatherSceneProps(summary);
+
+  const tNow = performance.now() * 0.001;
+  animateWeatherMeshes(summary, delta, s, tNow);
+  emitWeatherParticlesAndReactions(summary, delta, s, tNow, emitParticle, emitRipple);
+}

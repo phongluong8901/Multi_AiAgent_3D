@@ -1,0 +1,7 @@
+project-excludes = [
+  "**/python_embed/**",
+  "**/.venv/**",
+  "**/node_modules/**",
+  "**/target/**",
+  "**/dist/**"
+]

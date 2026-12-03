@@ -1,0 +1,1290 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Map, {
+  Layer,
+  Marker,
+  NavigationControl,
+  Source,
+  useControl,
+  type MapLayerMouseEvent,
+  type MapRef,
+} from 'react-map-gl/maplibre';
+import * as maplibregl from 'maplibre-gl';
+import maplibreWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
+import MaplibreGeocoder from '@maplibre/maplibre-gl-geocoder';
+import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
+  Building2,
+  Coffee,
+  Compass,
+  Crosshair,
+  Eye,
+  Footprints,
+  Fuel,
+  Gauge,
+  Gift,
+  Globe2,
+  Landmark,
+  Layers,
+  Link2,
+  LocateFixed,
+  LogIn,
+  LogOut,
+  Map as MapIcon,
+  MapPin,
+  Maximize2,
+  Minimize2,
+  Navigation,
+  Navigation2,
+  Rocket,
+  Route,
+  Star,
+  Unlink2,
+  Utensils,
+  Video,
+  X,
+} from 'lucide-react';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.css';
+import {
+  formatDistanceVi,
+  lerpAngleDeg,
+  MAP_ATMOSPHERE_THEMES,
+  MAP_BASE_STYLES,
+  nominatimGeocoderApi,
+  POI_CATEGORY_META,
+  type DuckTravelStyle,
+  type LngLatPoint,
+  type MapAtmosphereTheme,
+  type MapBaseStyleId,
+  type OsrmRouteResult,
+  type PoiCategory,
+  type PoiItem,
+  type TreasureStarItem,
+} from './mapData';
+import {
+  adjustDuckFlightAltitude,
+  commandDuckMoveInMap,
+  enterMapInfiltration,
+  exitMapInfiltration,
+  registerMapBuildingCollisionChecker,
+  setDuckMapAutoRoam,
+  setDuckMapAutoScale,
+  setDuckMapChaseCamera,
+  setDuckMapScale,
+  setDuckMapTravelStyle,
+  triggerDuckMapJump,
+  updateMapWindowProjection,
+  type MapInfiltrationState,
+  type MapWindowKind,
+} from './mapDuckBridge';
+import { createDuck3dMapLayer } from './duck3dMapLayer';
+
+// Dang ky URL worker MapLibre v6 cho Vite & Tauri WebView2
+maplibregl.setWorkerUrl(maplibreWorkerUrl);
+
+export interface WindowBoxGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  zIndex: number;
+}
+
+export interface SyncedCameraPayload {
+  lng: number;
+  lat: number;
+  zoom: number;
+  source: MapWindowKind | 'system';
+  seq: number;
+  bearing?: number;
+  speedKmh?: number;
+  remainingM?: number;
+  chase?: boolean;
+  forceZoom?: boolean;
+}
+
+export interface MapWindowProps {
+  kind: MapWindowKind;
+  box: WindowBoxGeometry;
+  isMaximized?: boolean;
+  atmosphere?: MapAtmosphereTheme;
+  userLocation: LngLatPoint;
+  duckGeo: { lng: number; lat: number; headingDeg: number } | null;
+  infiltration: Readonly<MapInfiltrationState>;
+  syncMaps: boolean;
+  syncedCamera: SyncedCameraPayload | null;
+  routeMode: boolean;
+  routeStart: LngLatPoint | null;
+  routeEnd: LngLatPoint | null;
+  activeRoute: OsrmRouteResult | null;
+  pois: PoiItem[];
+  treasures: TreasureStarItem[];
+  treasureActive: boolean;
+  onFocus: (kind: MapWindowKind) => void;
+  onToggleMaximize?: (kind: MapWindowKind) => void;
+  onBoxChange: (kind: MapWindowKind, next: WindowBoxGeometry) => void;
+  onClose: (kind: MapWindowKind) => void;
+  onLocationChange: (loc: LngLatPoint) => void;
+  onRequestRelocate: () => void;
+  onBoundsHitboxSync: () => void;
+  onToggleSyncMaps: () => void;
+  onCameraBroadcast: (source: MapWindowKind, lng: number, lat: number, zoom: number) => void;
+  onToggleRouteMode: () => void;
+  onRouteMapClick: (kind: MapWindowKind, lng: number, lat: number, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
+  onClearRoute: () => void;
+  onRouteToPoi: (kind: MapWindowKind, poi: PoiItem, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
+  onToggleTreasureHunt: (kind: MapWindowKind, center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
+}
+
+function GeocoderControl({
+  onSelectLocation,
+}: {
+  onSelectLocation: (lng: number, lat: number, label: string) => void;
+}) {
+  const cbRef = useRef(onSelectLocation);
+  cbRef.current = onSelectLocation;
+
+  useControl<MaplibreGeocoder>(
+    () => {
+      const ctrl = new MaplibreGeocoder(nominatimGeocoderApi, {
+        maplibregl: maplibregl as unknown as typeof import('maplibre-gl'),
+        showResultsWhileTyping: false,
+        minLength: 2,
+        limit: 6,
+        placeholder: 'Tìm địa điểm...',
+      });
+      ctrl.on('result', (evt) => {
+        const pt = evt.result?.geometry as { coordinates?: number[] } | undefined;
+        const coords = evt.result?.center || pt?.coordinates;
+        if (coords && coords.length >= 2) {
+          cbRef.current(
+            Number(coords[0]),
+            Number(coords[1]),
+            evt.result?.place_name || evt.result?.text || 'Vị trí tìm kiếm'
+          );
+        }
+      });
+      return ctrl;
+    },
+    { position: 'top-right' }
+  );
+
+  return null;
+}
+
+function buildExtrusionColorExpr(isDark: boolean, themeId: MapAtmosphereTheme) {
+  if (!isDark) {
+    return [
+      'interpolate',
+      ['linear'],
+      ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
+      0,
+      '#e2e8f0',
+      22,
+      '#cbd5e1',
+      55,
+      '#94a3b8',
+      115,
+      '#64748b',
+    ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<string>;
+  }
+  const stops = MAP_ATMOSPHERE_THEMES[themeId].buildingStops;
+  return [
+    'interpolate',
+    ['linear'],
+    ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 18],
+    stops[0],
+    stops[1],
+    stops[2],
+    stops[3],
+    stops[4],
+    stops[5],
+    stops[6],
+    stops[7],
+  ] as unknown as maplibregl.DataDrivenPropertyValueSpecification<string>;
+}
+
+function ensure3DBuildingsLayer(
+  map: maplibregl.Map,
+  enabled: boolean,
+  isDark: boolean,
+  themeId: MapAtmosphereTheme = 'cyber_night'
+) {
+  const style = map.getStyle();
+  if (!style || !style.sources) return;
+
+  for (const layer of style.layers || []) {
+    const srcLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (
+      layer.id !== '3d-buildings-extrusion' &&
+      layer.type === 'fill-extrusion' &&
+      (layer.id.includes('building') || srcLayer === 'building')
+    ) {
+      map.setLayoutProperty(layer.id, 'visibility', enabled ? 'visible' : 'none');
+    }
+  }
+
+  if (map.getLayer('3d-buildings-extrusion')) {
+    map.setLayoutProperty('3d-buildings-extrusion', 'visibility', enabled ? 'visible' : 'none');
+    if (enabled) {
+      map.setPaintProperty(
+        '3d-buildings-extrusion',
+        'fill-extrusion-color',
+        buildExtrusionColorExpr(isDark, themeId)
+      );
+    }
+    return;
+  }
+  if (!enabled) return;
+
+  let vectorSourceId = 'openmaptiles';
+  if (!style.sources[vectorSourceId]) {
+    const customId = 'openfreemap-3d-buildings';
+    if (!map.getSource(customId)) {
+      map.addSource(customId, {
+        type: 'vector',
+        url: 'https://tiles.openfreemap.org/planet',
+      });
+    }
+    vectorSourceId = customId;
+  }
+
+  for (const layer of style.layers || []) {
+    const srcLayer = (layer as { 'source-layer'?: string })['source-layer'];
+    if (layer.type === 'fill' && (layer.id.includes('building') || srcLayer === 'building')) {
+      map.setLayoutProperty(layer.id, 'visibility', 'none');
+    }
+  }
+
+  let beforeLayerId: string | undefined;
+  for (const layer of style.layers || []) {
+    const layout = layer.layout as Record<string, unknown> | undefined;
+    if (layer.type === 'symbol' && layout && layout['text-field']) {
+      beforeLayerId = layer.id;
+      break;
+    }
+  }
+
+  map.addLayer(
+    {
+      id: '3d-buildings-extrusion',
+      source: vectorSourceId,
+      'source-layer': 'building',
+      type: 'fill-extrusion',
+      minzoom: 12,
+      paint: {
+        'fill-extrusion-color': buildExtrusionColorExpr(isDark, themeId),
+        'fill-extrusion-height': [
+          'max',
+          12,
+          ['coalesce', ['to-number', ['get', 'render_height']], ['to-number', ['get', 'height']], 20],
+        ],
+        'fill-extrusion-base': [
+          'coalesce',
+          ['to-number', ['get', 'render_min_height']],
+          ['to-number', ['get', 'min_height']],
+          0,
+        ],
+        'fill-extrusion-vertical-gradient': true,
+        'fill-extrusion-opacity': 0.92,
+      },
+    },
+    beforeLayerId
+  );
+}
+
+function renderPoiIcon(category: PoiCategory) {
+  if (category === 'cafe') return <Coffee size={11} color="#ffffff" />;
+  if (category === 'restaurant') return <Utensils size={11} color="#ffffff" />;
+  if (category === 'fuel') return <Fuel size={11} color="#ffffff" />;
+  return <Landmark size={11} color="#ffffff" />;
+}
+
+const STYLE_CYCLE: MapBaseStyleId[] = ['dark_matter', 'satellite', 'fiord', 'liberty'];
+
+const WINDOW_TITLES: Record<MapWindowKind, string> = {
+  map2d: 'Map 2D (Phẳng)',
+  map3d: 'Map 3D (Buildings)',
+  globe: 'Map Globe 3D (Địa Cầu)',
+  fpv: 'Góc Nhìn Thứ 1 (FPV)',
+};
+
+export const MapWindow: React.FC<MapWindowProps> = ({
+  kind,
+  box,
+  isMaximized,
+  atmosphere = 'cyber_night',
+  userLocation,
+  duckGeo,
+  infiltration,
+  syncMaps,
+  syncedCamera,
+  routeMode,
+  routeStart,
+  routeEnd,
+  activeRoute,
+  pois,
+  treasures,
+  treasureActive,
+  onFocus,
+  onToggleMaximize,
+  onBoxChange,
+  onClose,
+  onLocationChange,
+  onRequestRelocate,
+  onBoundsHitboxSync,
+  onToggleSyncMaps,
+  onCameraBroadcast,
+  onToggleRouteMode,
+  onRouteMapClick,
+  onClearRoute,
+  onRouteToPoi,
+  onToggleTreasureHunt,
+}) => {
+  const mapRef = useRef<MapRef | null>(null);
+  const winRef = useRef<HTMLDivElement | null>(null);
+  const lastAppliedSyncSeqRef = useRef<number>(0);
+
+  const [baseStyle, setBaseStyle] = useState<MapBaseStyleId>('dark_matter');
+  const [viewState, setViewState] = useState(() => ({
+    longitude: userLocation.lng,
+    latitude: userLocation.lat,
+    zoom: kind === 'globe' ? 2.2 : kind === 'fpv' ? 18.4 : kind === 'map3d' ? 15.8 : 14.5,
+    pitch: kind === 'fpv' ? 80 : kind === 'map3d' ? 60 : kind === 'globe' ? 14 : 0,
+    bearing: kind === 'map3d' ? -22 : 0,
+  }));
+
+  const [pinMode, setPinMode] = useState<boolean>(false);
+  const [autoSpinGlobe, setAutoSpinGlobe] = useState<boolean>(kind === 'globe');
+  const [selectedPoiId, setSelectedPoiId] = useState<string | null>(null);
+  const buildings3d = kind === 'map3d' || kind === 'fpv';
+  const isDuckInsideThis = infiltration.active && infiltration.windowId === kind;
+
+  const getBodyBounds = useCallback(() => {
+    const bodyEl = winRef.current?.querySelector('.map-win-body');
+    const rect = (bodyEl || winRef.current)?.getBoundingClientRect();
+    if (!rect) return null;
+    return {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+  }, []);
+
+  // Bay theo vị trí người dùng khi người dùng tìm hoặc định vị lại
+  useEffect(() => {
+    const inst = mapRef.current?.getMap();
+    if (!inst) return;
+    inst.flyTo({
+      center: [userLocation.lng, userLocation.lat],
+      duration: 900,
+    });
+  }, [userLocation.lng, userLocation.lat]);
+
+  // Nhận camera đồng bộ từ 2 cửa sổ còn lại hoặc từ Vịt đang chạy OSRM / WASD
+  useEffect(() => {
+    if (!syncedCamera) return;
+    if (syncedCamera.seq === lastAppliedSyncSeqRef.current) return;
+    if (syncedCamera.source === kind) return;
+    if (syncedCamera.source !== 'system' && !syncMaps) return;
+    lastAppliedSyncSeqRef.current = syncedCamera.seq;
+
+    if (kind === 'globe' && syncedCamera.source === 'system') {
+      setAutoSpinGlobe(false);
+    }
+
+    setViewState((prev) => {
+      if (kind === 'fpv') {
+        const altZoomOffset = Math.min(1.6, Math.max(0, infiltration.altitudeM) * 0.01);
+        const fpvZoom = (infiltration.travelStyle === 'ironman' ? 17.8 : 18.6) - altZoomOffset;
+        const nextBearing =
+          typeof syncedCamera.bearing === 'number'
+            ? lerpAngleDeg(prev.bearing, syncedCamera.bearing, 0.35)
+            : prev.bearing;
+        // Đẩy tâm camera FPV nhích ~9m về phía trước để thấy đường phố mở rộng
+        const rad = (nextBearing * Math.PI) / 180;
+        const cosLat = Math.max(0.2, Math.cos((syncedCamera.lat * Math.PI) / 180));
+        const aheadLat = syncedCamera.lat + (Math.cos(rad) * 9) / 111320;
+        const aheadLng = syncedCamera.lng + (Math.sin(rad) * 9) / (111320 * cosLat);
+        return {
+          ...prev,
+          longitude: aheadLng,
+          latitude: aheadLat,
+          zoom: fpvZoom,
+          pitch: 81,
+          bearing: nextBearing,
+        };
+      }
+      if (
+        kind === 'map3d' &&
+        syncedCamera.source === 'system' &&
+        syncedCamera.chase &&
+        infiltration.chaseCamera
+      ) {
+        const nextBearing =
+          typeof syncedCamera.bearing === 'number'
+            ? lerpAngleDeg(prev.bearing, syncedCamera.bearing, 0.24)
+            : prev.bearing;
+        return {
+          ...prev,
+          longitude: syncedCamera.lng,
+          latitude: syncedCamera.lat,
+          zoom: Math.max(16.2, prev.zoom),
+          pitch: Math.max(58, prev.pitch),
+          bearing: nextBearing,
+        };
+      }
+      const nextZoom =
+        kind === 'globe'
+          ? prev.zoom
+          : syncedCamera.forceZoom
+            ? syncedCamera.zoom
+            : syncedCamera.source === 'globe'
+              ? prev.zoom
+              : syncedCamera.source === 'system'
+                ? prev.zoom
+                : syncedCamera.zoom;
+      return {
+        ...prev,
+        longitude: syncedCamera.lng,
+        latitude: syncedCamera.lat,
+        zoom: nextZoom,
+      };
+    });
+  }, [syncedCamera, kind, syncMaps, infiltration.travelStyle, infiltration.chaseCamera]);
+
+  const syncWindowBoundsToBridge = useCallback(
+    (zoomOverride?: number, bearingOverride?: number, pitchOverride?: number) => {
+      const rect = getBodyBounds();
+      if (!rect) return;
+      const inst = mapRef.current?.getMap();
+      updateMapWindowProjection(kind, {
+        bounds: rect,
+        zoom: zoomOverride ?? inst?.getZoom() ?? viewState.zoom,
+        bearing: bearingOverride ?? inst?.getBearing() ?? viewState.bearing,
+        pitch: pitchOverride ?? inst?.getPitch() ?? viewState.pitch,
+        project: (lng, lat) => {
+          if (!inst) return null;
+          const pt = inst.project([lng, lat]);
+          return { x: pt.x, y: pt.y };
+        },
+      });
+    },
+    [getBodyBounds, kind, viewState.zoom, viewState.bearing, viewState.pitch]
+  );
+
+  useEffect(() => {
+    if (isDuckInsideThis) {
+      syncWindowBoundsToBridge();
+    }
+  }, [
+    isDuckInsideThis,
+    box,
+    viewState.longitude,
+    viewState.latitude,
+    viewState.zoom,
+    viewState.bearing,
+    viewState.pitch,
+    syncWindowBoundsToBridge,
+  ]);
+
+  // Tự xoay Quả Địa Cầu mượt mà (tạm dừng khi đang có Vịt chạy hoặc sync camera)
+  useEffect(() => {
+    if (kind !== 'globe' || !autoSpinGlobe || isDuckInsideThis || infiltration.routeFollowing || infiltration.wasdDriving) {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setViewState((vs) => ({
+        ...vs,
+        longitude: ((vs.longitude + 0.3 + 180) % 360) - 180,
+      }));
+    }, 50);
+    return () => window.clearInterval(timer);
+  }, [kind, autoSpinGlobe, isDuckInsideThis, infiltration.routeFollowing, infiltration.wasdDriving]);
+
+  const configureLoadedStyle = useCallback(
+    (inst: maplibregl.Map, styleOverride?: MapBaseStyleId) => {
+      const styleId = styleOverride ?? baseStyle;
+      const isDark = MAP_BASE_STYLES[styleId].dark;
+      const theme = MAP_ATMOSPHERE_THEMES[atmosphere];
+      if (kind === 'globe') {
+        try {
+          inst.setProjection({ type: 'globe' });
+        } catch {
+          // ignore if unsupported in transition
+        }
+        try {
+          const mapWithSky = inst as maplibregl.Map & { setSky?: (sky: Record<string, unknown>) => void };
+          mapWithSky.setSky?.({
+            'sky-color': theme.skyColor,
+            'horizon-color': theme.horizonColor,
+            'fog-color': theme.fogColor,
+          });
+        } catch {
+          // optional sky API
+        }
+      } else {
+        try {
+          inst.setProjection({ type: 'mercator' });
+        } catch {
+          // ignore
+        }
+        if (kind === 'fpv' || kind === 'map3d') {
+          try {
+            const mapWithSky = inst as maplibregl.Map & { setSky?: (sky: Record<string, unknown>) => void };
+            mapWithSky.setSky?.({
+              'sky-color': theme.skyColor,
+              'horizon-color': theme.horizonColor,
+              'fog-color': theme.fogColor,
+            });
+          } catch {
+            // optional sky API
+          }
+        }
+      }
+      ensure3DBuildingsLayer(inst, buildings3d, isDark, atmosphere);
+      if (kind === 'map2d' || kind === 'map3d') {
+        const duckLayerId = `duck-3d-world-avatar-${kind}`;
+        if (!inst.getLayer(duckLayerId)) {
+          try {
+            inst.addLayer(createDuck3dMapLayer(kind, duckLayerId));
+          } catch {
+            // ignore if style not ready
+          }
+        }
+      }
+    },
+    [kind, buildings3d, baseStyle, atmosphere]
+  );
+
+  useEffect(() => {
+    const inst = mapRef.current?.getMap();
+    if (!inst) return;
+    try {
+      configureLoadedStyle(inst);
+    } catch {
+      // ignore if style loading
+    }
+  }, [atmosphere, configureLoadedStyle]);
+
+  // Kích hoạt kiểm tra va chạm tòa nhà 3D thực tế & repaint WebGL CustomLayer khi Vịt ở trong Map
+  useEffect(() => {
+    if (!isDuckInsideThis) return;
+    if (kind === 'map3d') {
+      registerMapBuildingCollisionChecker((lng, lat) => {
+        const inst = mapRef.current?.getMap();
+        if (!inst || !inst.getLayer('3d-buildings-extrusion')) return false;
+        try {
+          const pt = inst.project([lng, lat]);
+          const hits = inst.queryRenderedFeatures(
+            [
+              [pt.x - 4, pt.y - 4],
+              [pt.x + 4, pt.y + 4],
+            ],
+            { layers: ['3d-buildings-extrusion'] }
+          );
+          return hits.some((f) => {
+            const h = Number(
+              f.properties?.render_height ?? f.properties?.height ?? 16
+            );
+            return Number.isFinite(h) && h > 4;
+          });
+        } catch {
+          return false;
+        }
+      });
+    } else {
+      registerMapBuildingCollisionChecker(null);
+    }
+    const inst = mapRef.current?.getMap();
+    inst?.triggerRepaint();
+    return () => {
+      if (kind === 'map3d') {
+        registerMapBuildingCollisionChecker(null);
+      }
+    };
+  }, [isDuckInsideThis, kind]);
+
+  const cycleBaseStyle = () => {
+    const nextIdx = (STYLE_CYCLE.indexOf(baseStyle) + 1) % STYLE_CYCLE.length;
+    const nextStyle = STYLE_CYCLE[nextIdx];
+    setBaseStyle(nextStyle);
+    const inst = mapRef.current?.getMap();
+    if (inst) {
+      inst.once('style.load', () => {
+        configureLoadedStyle(inst, nextStyle);
+      });
+    }
+  };
+
+  const startHeaderDrag = (e: React.MouseEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
+    onFocus(kind);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...box };
+    const onMove = (ev: MouseEvent) => {
+      const vw = window.innerWidth || 1920;
+      const vh = window.innerHeight || 1080;
+      const nx = Math.max(8, Math.min(vw - 180, orig.x + (ev.clientX - startX)));
+      const ny = Math.max(8, Math.min(vh - 100, orig.y + (ev.clientY - startY)));
+      onBoxChange(kind, { ...orig, x: nx, y: ny });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      onBoundsHitboxSync();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    onFocus(kind);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { ...box };
+    const onMove = (ev: MouseEvent) => {
+      const nw = Math.max(300, orig.width + (ev.clientX - startX));
+      const nh = Math.max(260, orig.height + (ev.clientY - startY));
+      onBoxChange(kind, { ...orig, width: nw, height: nh });
+    };
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+      onBoundsHitboxSync();
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  };
+
+  const handleToggleDuckInfiltration = () => {
+    if (isDuckInsideThis) {
+      exitMapInfiltration(true);
+      return;
+    }
+    const rect = getBodyBounds();
+    if (!rect) return;
+    const inst = mapRef.current?.getMap();
+    const spawnGeo = duckGeo || { lng: viewState.longitude, lat: viewState.latitude };
+    enterMapInfiltration(kind, rect, viewState.zoom, {
+      lng: spawnGeo.lng,
+      lat: spawnGeo.lat,
+    }, {
+      bearing: inst?.getBearing() ?? viewState.bearing,
+      pitch: inst?.getPitch() ?? viewState.pitch,
+      project: (lng, lat) => {
+        if (!inst) return null;
+        const pt = inst.project([lng, lat]);
+        return { x: pt.x, y: pt.y };
+      },
+    });
+  };
+
+  const handleMapClick = (e: MapLayerMouseEvent) => {
+    const { lng, lat } = e.lngLat;
+    setSelectedPoiId(null);
+    if (routeMode) {
+      const rect = getBodyBounds();
+      if (rect) {
+        onRouteMapClick(kind, lng, lat, rect, viewState.zoom);
+      }
+      return;
+    }
+    if (pinMode) {
+      setPinMode(false);
+      onLocationChange({
+        lng,
+        lat,
+        label: `Ghim (${lat.toFixed(4)}, ${lng.toFixed(4)})`,
+        source: 'manual',
+      });
+      return;
+    }
+    if (isDuckInsideThis && !infiltration.routeFollowing && !infiltration.wasdDriving) {
+      commandDuckMoveInMap(kind, lng, lat);
+    }
+  };
+
+  const routeGeoJson = useMemo(() => {
+    if (!activeRoute || activeRoute.coordinates.length < 2) return null;
+    return {
+      type: 'Feature' as const,
+      properties: {},
+      geometry: {
+        type: 'LineString' as const,
+        coordinates: activeRoute.coordinates,
+      },
+    };
+  }, [activeRoute]);
+
+  const collectedStars = treasures.filter((t) => t.collected).length;
+
+  const cycleTravelStyle = () => {
+    const order: DuckTravelStyle[] = ['walk', 'ironman', 'santa'];
+    const next = order[(order.indexOf(infiltration.travelStyle) + 1) % order.length];
+    setDuckMapTravelStyle(next);
+  };
+
+  const travelStyleLabel =
+    infiltration.travelStyle === 'ironman'
+      ? 'Iron Man'
+      : infiltration.travelStyle === 'santa'
+        ? 'Xe Tuần Lộc'
+        : 'Đi bộ';
+
+  return (
+    <div
+      ref={winRef}
+      className={`map-floating-window ${isDuckInsideThis ? 'duck-active' : ''}`}
+      style={{
+        left: `${box.x}px`,
+        top: `${box.y}px`,
+        width: `${box.width}px`,
+        height: `${box.height}px`,
+        zIndex: box.zIndex,
+      }}
+      onMouseDown={() => onFocus(kind)}
+    >
+      {/* Window Titlebar */}
+      <div
+        className="map-win-header"
+        onMouseDown={startHeaderDrag}
+        onDoubleClick={() => onToggleMaximize?.(kind)}
+      >
+        <div className="map-win-title-wrap">
+          {kind === 'globe' ? (
+            <Globe2 size={14} color="#38bdf8" />
+          ) : kind === 'fpv' ? (
+            <Eye size={14} color="#f59e0b" />
+          ) : kind === 'map3d' ? (
+            <Building2 size={14} color="#a78bfa" />
+          ) : (
+            <MapIcon size={14} color="#34d399" />
+          )}
+          <span className="map-win-title">{WINDOW_TITLES[kind]}</span>
+          {kind === 'fpv' && <span className="map-win-badge">FPV CAM</span>}
+          {isDuckInsideThis && <span className="map-win-badge duck">3D IN MAP</span>}
+        </div>
+        <div className="map-win-actions">
+          {onToggleMaximize && (
+            <button
+              type="button"
+              className="map-icon-btn"
+              title={isMaximized ? 'Thu nhỏ về lưới 4 góc' : 'Phóng to bản đồ (Focus)'}
+              onClick={() => onToggleMaximize(kind)}
+            >
+              {isMaximized ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+            </button>
+          )}
+          <button
+            type="button"
+            className="map-icon-btn"
+            title={syncMaps ? 'Đang liên kết 3 Map (Click để tách rời)' : 'Đang tách rời 3 Map (Click để liên kết)'}
+            style={
+              syncMaps
+                ? { background: 'rgba(14, 165, 233, 0.36)', borderColor: '#38bdf8', color: '#e0f2fe' }
+                : undefined
+            }
+            onClick={onToggleSyncMaps}
+          >
+            {syncMaps ? <Link2 size={13} /> : <Unlink2 size={13} />}
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Dẫn đường thực tế OSRM (Click điểm A -> điểm B)"
+            style={
+              routeMode || activeRoute
+                ? { background: 'rgba(16, 185, 129, 0.42)', borderColor: '#34d399', color: '#ecfdf5' }
+                : undefined
+            }
+            onClick={onToggleRouteMode}
+          >
+            <Route size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Mini-game Săn Sao / Kho Báu trên phố"
+            style={
+              treasureActive
+                ? { background: 'rgba(245, 158, 11, 0.45)', borderColor: '#fbbf24', color: '#fef08a' }
+                : undefined
+            }
+            onClick={() => {
+              const rect = getBodyBounds();
+              if (rect) {
+                onToggleTreasureHunt(
+                  kind,
+                  { lng: viewState.longitude, lat: viewState.latitude },
+                  rect,
+                  viewState.zoom
+                );
+              }
+            }}
+          >
+            <Star size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title={`Đổi nền bản đồ (${MAP_BASE_STYLES[baseStyle].label})`}
+            onClick={cycleBaseStyle}
+          >
+            <Layers size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Định vị GPS/IP tự động"
+            onClick={onRequestRelocate}
+          >
+            <LocateFixed size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Ghim thủ công (Click lên Map)"
+            style={
+              pinMode
+                ? { background: 'rgba(245, 158, 11, 0.45)', borderColor: '#fbbf24', color: '#fef08a' }
+                : undefined
+            }
+            onClick={() => setPinMode((v) => !v)}
+          >
+            <MapPin size={13} />
+          </button>
+          {kind === 'globe' && (
+            <button
+              type="button"
+              className="map-icon-btn"
+              title="Bật/Tắt tự xoay Quả Địa Cầu"
+              style={
+                autoSpinGlobe
+                  ? { background: 'rgba(56, 189, 248, 0.38)', borderColor: '#38bdf8', color: '#e0f2fe' }
+                  : undefined
+              }
+              onClick={() => setAutoSpinGlobe((v) => !v)}
+            >
+              <Compass size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Về vị trí của bạn"
+            onClick={() => {
+              mapRef.current?.getMap().flyTo({
+                center: [userLocation.lng, userLocation.lat],
+                zoom: kind === 'globe' ? 3.2 : kind === 'fpv' ? 18.4 : kind === 'map3d' ? 16.2 : 14.5,
+                pitch: kind === 'fpv' ? 80 : kind === 'map3d' ? 58 : kind === 'globe' ? 14 : 0,
+                bearing: kind === 'map3d' ? -20 : 0,
+                duration: 900,
+              });
+            }}
+          >
+            <Crosshair size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn danger"
+            title="Đóng cửa sổ bản đồ"
+            onClick={() => {
+              if (isDuckInsideThis) exitMapInfiltration(false);
+              onClose(kind);
+            }}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+
+      {/* Map Body */}
+      <div className={`map-win-body ${kind === 'globe' ? 'is-globe' : ''}`}>
+        <Map
+          ref={mapRef}
+          mapLib={maplibregl}
+          maxPitch={85}
+          {...viewState}
+          onMove={(evt) => {
+            setViewState(evt.viewState);
+            if (isDuckInsideThis) {
+              syncWindowBoundsToBridge(
+                evt.viewState.zoom,
+                evt.viewState.bearing,
+                evt.viewState.pitch
+              );
+            }
+            if (syncMaps && evt.originalEvent) {
+              onCameraBroadcast(kind, evt.viewState.longitude, evt.viewState.latitude, evt.viewState.zoom);
+            }
+          }}
+          onLoad={(evt) => {
+            configureLoadedStyle(evt.target);
+            if (isDuckInsideThis) {
+              syncWindowBoundsToBridge(
+                evt.target.getZoom(),
+                evt.target.getBearing(),
+                evt.target.getPitch()
+              );
+            }
+          }}
+          onClick={handleMapClick}
+          mapStyle={MAP_BASE_STYLES[baseStyle].style}
+          style={{ width: '100%', height: '100%' }}
+        >
+          {kind !== 'fpv' && (
+            <GeocoderControl
+              onSelectLocation={(lng, lat, label) => {
+                onLocationChange({ lng, lat, label, source: 'search' });
+                if (syncMaps) {
+                  onCameraBroadcast(kind, lng, lat, kind === 'globe' ? 14.5 : viewState.zoom);
+                }
+              }}
+            />
+          )}
+          <NavigationControl position="top-right" visualizePitch />
+
+          {/* Tuyến đường OSRM thực tế */}
+          {routeGeoJson && (
+            <Source id={`duck-osrm-route-${kind}`} type="geojson" data={routeGeoJson}>
+              <Layer
+                id={`duck-osrm-route-glow-${kind}`}
+                type="line"
+                layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                paint={{
+                  'line-color': '#38bdf8',
+                  'line-width': 9,
+                  'line-opacity': 0.34,
+                }}
+              />
+              <Layer
+                id={`duck-osrm-route-line-${kind}`}
+                type="line"
+                layout={{ 'line-join': 'round', 'line-cap': 'round' }}
+                paint={{
+                  'line-color': '#34d399',
+                  'line-width': 4,
+                  'line-opacity': 0.95,
+                }}
+              />
+            </Source>
+          )}
+
+          {/* Marker Điểm A & B của tuyến đường OSRM */}
+          {routeStart && (
+            <Marker longitude={routeStart.lng} latitude={routeStart.lat} anchor="center">
+              <div className="map-route-pin start" title="Điểm xuất phát A">
+                A
+              </div>
+            </Marker>
+          )}
+          {routeEnd && (
+            <Marker longitude={routeEnd.lng} latitude={routeEnd.lat} anchor="center">
+              <div className="map-route-pin end" title="Điểm đích B">
+                B
+              </div>
+            </Marker>
+          )}
+
+          {/* Marker Địa điểm quanh đây (Overpass / Photon POI) */}
+          {pois.map((poi, idx) => {
+            const meta = POI_CATEGORY_META[poi.category];
+            const isSelected = selectedPoiId === poi.id;
+            return (
+              <Marker key={poi.id} longitude={poi.lng} latitude={poi.lat} anchor="bottom">
+                <div
+                  className="map-poi-wrap"
+                  onClick={(ev) => {
+                    ev.stopPropagation();
+                    setSelectedPoiId(isSelected ? null : poi.id);
+                  }}
+                >
+                  {isSelected && (
+                    <div className="map-poi-popup" onClick={(ev) => ev.stopPropagation()}>
+                      <div className="map-poi-popup-title">{poi.name}</div>
+                      <div className="map-poi-popup-meta">
+                        {meta.label} - {formatDistanceVi(poi.distanceM)}
+                      </div>
+                      <button
+                        type="button"
+                        className="map-poi-go-btn"
+                        onClick={() => {
+                          setSelectedPoiId(null);
+                          const rect = getBodyBounds();
+                          if (rect) {
+                            onRouteToPoi(kind, poi, rect, viewState.zoom);
+                          }
+                        }}
+                      >
+                        <Route size={11} />
+                        <span>Dẫn Vịt Tới</span>
+                      </button>
+                    </div>
+                  )}
+                  <div
+                    className="map-poi-pin"
+                    style={{ background: meta.color }}
+                    title={`${poi.name} (${formatDistanceVi(poi.distanceM)})`}
+                  >
+                    {renderPoiIcon(poi.category)}
+                  </div>
+                  {(idx < 8 || isSelected) && kind !== 'globe' && (
+                    <div className="map-poi-mini-label">
+                      {poi.name} ({formatDistanceVi(poi.distanceM)})
+                    </div>
+                  )}
+                </div>
+              </Marker>
+            );
+          })}
+
+          {/* Marker Ngôi sao Kho Báu Mini-game */}
+          {treasureActive &&
+            treasures
+              .filter((t) => !t.collected)
+              .map((star) => (
+                <Marker key={star.id} longitude={star.lng} latitude={star.lat} anchor="center">
+                  <div className="map-treasure-star" title={star.label}>
+                    <Star size={14} fill="#facc15" color="#fef08a" />
+                  </div>
+                </Marker>
+              ))}
+
+          {/* Marker vị trí người dùng */}
+          <Marker longitude={userLocation.lng} latitude={userLocation.lat} anchor="center">
+            <div
+              className="map-user-pin"
+              title={
+                userLocation.label ||
+                `Vị trí của bạn (${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)})`
+              }
+            >
+              <div className="map-user-pin-core" />
+            </div>
+          </Marker>
+
+          {/* Bóng chân tiếp đất (Globe) hoặc Con trỏ hướng Vịt đồng bộ (trên các Map còn lại) */}
+          {infiltration.active &&
+            duckGeo &&
+            kind !== 'fpv' &&
+            (!isDuckInsideThis || kind === 'globe') && (
+              <Marker longitude={duckGeo.lng} latitude={duckGeo.lat} anchor="center">
+                <div
+                  className={isDuckInsideThis ? 'map-duck-ground-anchor' : 'map-duck-remote-marker'}
+                  style={{
+                    transform: `rotate(${Math.round(duckGeo.headingDeg - viewState.bearing)}deg)`,
+                  }}
+                  title="Vị trí thực tế của MicroDuck"
+                >
+                  <Navigation2
+                    size={isDuckInsideThis ? 14 : 13}
+                    color={isDuckInsideThis ? '#38bdf8' : '#fef08a'}
+                    fill={isDuckInsideThis ? 'rgba(56, 189, 248, 0.45)' : 'rgba(250, 204, 21, 0.5)'}
+                  />
+                </div>
+              </Marker>
+            )}
+        </Map>
+
+        {/* HUD Buồng lái Góc Nhìn Thứ Nhất (FPV) */}
+        {kind === 'fpv' && (
+          <div className="map-fpv-hud">
+            <div className="map-fpv-telemetry">
+              <span>HDG {String(Math.round(((viewState.bearing % 360) + 360) % 360)).padStart(3, '0')}°</span>
+              <span>|</span>
+              <span>
+                {syncedCamera?.speedKmh ? `${Math.round(syncedCamera.speedKmh)} km/h` : 'Đứng yên'}
+              </span>
+              {typeof syncedCamera?.remainingM === 'number' && syncedCamera.remainingM > 0 && (
+                <>
+                  <span>|</span>
+                  <span style={{ color: '#34d399' }}>
+                    Còn {formatDistanceVi(syncedCamera.remainingM)}
+                  </span>
+                </>
+              )}
+            </div>
+            <div className="map-fpv-reticle">
+              <Navigation2 size={18} color="#38bdf8" fill="rgba(56, 189, 248, 0.3)" />
+            </div>
+          </div>
+        )}
+
+        {/* Pill trạng thái góc trên-trái */}
+        <div className="map-loc-pill">
+          <MapPin size={11} color="#38bdf8" />
+          <span>
+            {routeMode
+              ? !routeStart
+                ? 'Dẫn đường: Click chọn Điểm A...'
+                : 'Dẫn đường: Click chọn Điểm B...'
+              : pinMode
+                ? 'Click lên bản đồ để ghim...'
+                : activeRoute
+                  ? `Tuyến OSRM: ${formatDistanceVi(activeRoute.distanceM)}`
+                  : userLocation.label || `${userLocation.lat.toFixed(4)}, ${userLocation.lng.toFixed(4)}`}
+          </span>
+          {activeRoute && (
+            <button
+              type="button"
+              className="map-pill-clear-btn"
+              title="Xóa tuyến đường"
+              onClick={onClearRoute}
+            >
+              <X size={10} />
+            </button>
+          )}
+        </div>
+
+        {/* Cụm Đồng Hồ Game Telemetry & Hướng dẫn phím khi Vịt nhập vai vào Map */}
+        {isDuckInsideThis && (
+          <div className="map-game-telemetry">
+            <div className="map-telemetry-row">
+              <span className="map-telemetry-stat speed">
+                <Gauge size={11} />
+                {Math.round(Math.abs(infiltration.speedMps || 0) * 3.6)} km/h
+              </span>
+              {infiltration.boostActive && <span className="map-turbo-pill">TURBO</span>}
+              <span className="map-telemetry-stat">
+                ALT {Math.round(Math.max(0, infiltration.altitudeM || 0))} m
+              </span>
+              <span className="map-telemetry-stat">
+                HDG {String(Math.round(((infiltration.duckHeadingDeg % 360) + 360) % 360)).padStart(3, '0')}°
+              </span>
+              {treasureActive && (
+                <span className="map-treasure-score">
+                  <Star size={10} fill="#facc15" color="#fef08a" />
+                  {collectedStars}/{treasures.length}
+                </span>
+              )}
+            </div>
+            <div className="map-telemetry-sub">
+              {kind === 'map3d'
+                ? infiltration.travelStyle === 'walk'
+                  ? 'W/S: Tiến-Lùi | A/D: Rẽ | Space: Nhảy | Shift: Turbo'
+                  : 'W/S: Tiến-Lùi | A/D: Rẽ | Space/E: Bay cao | C: Hạ độ cao'
+                : 'WASD: Di chuyển | Space: Nhảy/Bay | Shift: Turbo'}
+            </div>
+          </div>
+        )}
+
+        {/* Thanh HUD điều khiển Vịt Xâm Nhập Bản Đồ */}
+        {kind !== 'fpv' && (
+          <div className="map-duck-hud" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="map-hud-group">
+              <button
+                type="button"
+                className={`map-hud-btn ${isDuckInsideThis ? 'active' : ''}`}
+                onClick={handleToggleDuckInfiltration}
+              >
+                {isDuckInsideThis ? <LogOut size={12} /> : <LogIn size={12} />}
+                <span>{isDuckInsideThis ? 'Thoát Game' : 'Nhập Vai Vịt 3D'}</span>
+              </button>
+              {isDuckInsideThis && (
+                <>
+                  <button
+                    type="button"
+                    className={`map-hud-btn ${infiltration.travelStyle !== 'walk' ? 'active' : ''}`}
+                    title="Đổi kiểu di chuyển: Đi bộ / Bay Iron Man / Cưỡi Xe Tuần Lộc"
+                    onClick={cycleTravelStyle}
+                  >
+                    {infiltration.travelStyle === 'ironman' ? (
+                      <Rocket size={12} />
+                    ) : infiltration.travelStyle === 'santa' ? (
+                      <Gift size={12} />
+                    ) : (
+                      <Footprints size={12} />
+                    )}
+                    <span>{travelStyleLabel}</span>
+                  </button>
+                  {kind === 'map3d' && (
+                    <button
+                      type="button"
+                      className={`map-hud-btn ${infiltration.chaseCamera ? 'active' : ''}`}
+                      title="Camera 3D tự xoay bám sau lưng Vịt khi lái hoặc chạy tuyến OSRM"
+                      onClick={() => setDuckMapChaseCamera(!infiltration.chaseCamera)}
+                    >
+                      <Video size={11} />
+                      <span>Cam Bám</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="map-hud-btn"
+                    title={
+                      infiltration.travelStyle === 'walk'
+                        ? 'Nhảy qua vật cản (Phím Space)'
+                        : 'Bay vọt lên trên nóc tòa nhà (Phím Space / E)'
+                    }
+                    onClick={() => triggerDuckMapJump()}
+                  >
+                    <ArrowUpFromLine size={11} />
+                    <span>{infiltration.travelStyle === 'walk' ? 'Nhảy' : 'Bay Lên'}</span>
+                  </button>
+                  {infiltration.travelStyle !== 'walk' && infiltration.altitudeM > 16 && (
+                    <button
+                      type="button"
+                      className="map-hud-btn"
+                      title="Hạ độ cao xuống mặt phố (Phím C)"
+                      onClick={() => adjustDuckFlightAltitude(-1, 0.45)}
+                    >
+                      <ArrowDownToLine size={11} />
+                      <span>Hạ</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`map-hud-btn ${infiltration.autoRoamInMap ? 'active' : ''}`}
+                    onClick={() => setDuckMapAutoRoam(!infiltration.autoRoamInMap)}
+                  >
+                    <Navigation size={11} />
+                    <span>Tự dạo</span>
+                  </button>
+                </>
+              )}
+            </div>
+
+            {isDuckInsideThis && (
+              <div className="map-hud-group">
+                <button
+                  type="button"
+                  className={`map-hud-btn ${infiltration.autoScaleByZoom ? 'active' : ''}`}
+                  title="Tự phóng to/thu nhỏ Vịt theo mức Zoom"
+                  onClick={() => setDuckMapAutoScale(!infiltration.autoScaleByZoom)}
+                >
+                  <span>Zoom Auto</span>
+                </button>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '10px' }}>
+                  <span>Cỡ:</span>
+                  <input
+                    type="range"
+                    min={0.3}
+                    max={1.6}
+                    step={0.05}
+                    value={
+                      infiltration.autoScaleByZoom
+                        ? Number(Math.max(0.3, Math.min(1.45, 0.28 + (viewState.zoom - 11.5) * 0.072)).toFixed(2))
+                        : infiltration.manualScale
+                    }
+                    onChange={(e) => setDuckMapScale(Number(e.target.value))}
+                    style={{ width: '52px' }}
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tay cầm co giãn cửa sổ */}
+        <div className="map-resize-handle" onMouseDown={startResize} />
+      </div>
+    </div>
+  );
+};
