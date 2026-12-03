@@ -1,0 +1,497 @@
+export const studioModalHtml = `
+  <div id="studio-panel" class="glass-panel">
+    <div class="panel-header">
+      <div class="panel-title" style="flex-wrap: wrap;">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#818cf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+          <path d="M2 17l10 5 10-5"></path>
+          <path d="M2 12l10 5 10-5"></path>
+        </svg>
+        <span>3D Studio &amp; Cấu Hình Hệ Thống</span>
+        <span class="badge" style="background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); font-size: 9.5px; text-transform: none;">[SQLite: mate_memory.db]</span>
+      </div>
+      <button id="btn-close-studio" class="icon-btn-tiny" type="button" title="Đóng Studio (Esc)">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="18" y1="6" x2="6" y2="18"></line>
+          <line x1="6" y1="6" x2="18" y2="18"></line>
+        </svg>
+      </button>
+    </div>
+
+    <!-- Tab Navigation -->
+    <div class="studio-tabs-bar">
+      <button id="tab-btn-studio-system" class="studio-tab-btn active" type="button">Hệ Thống</button>
+      <button id="tab-btn-studio-avatar" class="studio-tab-btn" type="button">Nhân Vật</button>
+      <button id="tab-btn-studio-physics" class="studio-tab-btn" type="button">Vật Lý 3D</button>
+      <button id="tab-btn-studio-llm" class="studio-tab-btn" type="button">AI &amp; Cảnh Báo</button>
+    </div>
+
+    <!-- TAB 1: HỆ THỐNG, LỊCH TRÌNH, THỜI TIẾT & ÂM THANH -->
+    <div id="studio-tab-system" class="studio-tab-pane">
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title">Giao Diện, Âm Thanh &amp; Thông Báo</div>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
+          <button id="btn-cfg-hide-all" class="action-btn" type="button">Ẩn Hết Bảng &amp; Chat</button>
+          <button id="btn-cfg-show-ui" class="action-btn" type="button" style="border-color: rgba(56, 189, 248, 0.42); color: #bae6fd;">Hiện Lại Giao Diện</button>
+        </div>
+        <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 8px;">
+          <button id="btn-cfg-open-notif" class="studio-btn-primary" type="button" style="flex: 1; background: rgba(14, 165, 233, 0.25); border: 1px solid rgba(56, 189, 248, 0.45); color: #7dd3fc;">Quản Lý Notification (Windows &amp; Web)</button>
+        </div>
+        <div class="url-row" style="margin-bottom: 8px; align-items: center;">
+          <span style="font-size: 11px; color: #cbd5e1; white-space: nowrap;">Vị trí Cửa sổ Chat:</span>
+          <select id="select-chat-dock-side" class="studio-input" style="flex: 1; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="right">Theo nhân vật (bên Phải)</option>
+            <option value="left">Theo nhân vật (bên Trái)</option>
+          </select>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 4px; margin-bottom: 6px;">
+          <div class="studio-subcard-title">Hiệu Năng &amp; Tiết Kiệm Tài Nguyên (WebView2)</div>
+          <label class="toggle-row" style="margin-bottom: 0;">
+            <span>Chế độ Tiết Kiệm Pin (Eco — Tắt mặc định để Vịt chạy mượt Native FPS)</span>
+            <input id="chk-cfg-eco-mode" type="checkbox" />
+          </label>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 4px; margin-bottom: 6px;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Đồng Bộ Hoạt Ảnh, Trang Phục &amp; Sự Kiện Hệ Thống</span>
+            <span id="studio-sys-costume-badge" class="badge" style="font-size: 9px; text-transform: none;">[Mặc định]</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+            <button id="btn-cfg-open-anim-manager" class="studio-btn-primary" type="button" style="font-size: 11px;">Quản Lý Hoạt Ảnh &amp; Sự Kiện</button>
+            <button id="btn-cfg-reset-anim-bindings" class="action-btn" type="button" style="font-size: 11px;">Khôi Phục Quy Tắc Hoạt Ảnh</button>
+          </div>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 4px;">
+          <div class="studio-subcard-title">Âm Thanh (Sound &amp; Voice TTS)</div>
+          <label class="toggle-row">
+            <span>Giọng đọc Tiếng Việt của Vịt (Voice TTS)</span>
+            <input id="chk-cfg-voice-tts" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Âm thanh hiệu ứng vật lý (Spatial Sound FX)</span>
+            <input id="chk-sound-fx" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span>Cảm ứng nhạc hệ thống &amp; Sóng Nhạc 3D (WASAPI Beat Sync)</span>
+              <span id="studio-audio-live-badge" class="badge" style="font-size: 9px; padding: 1px 6px;">[AUDIO: NGHỈ]</span>
+            </span>
+            <input id="chk-cfg-audio-beat-3d" type="checkbox" checked />
+          </label>
+          <div class="slider-row" id="row-sound-volume" style="margin-top: 4px; margin-bottom: 0;">
+            <div class="slider-label">
+              <span>Âm lượng Sound FX</span>
+              <span id="val-sound-volume" class="slider-val">70%</span>
+            </div>
+            <input id="slider-sound-volume" type="range" min="0" max="1" step="0.05" value="0.7" />
+          </div>
+        </div>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title">Lịch Tự Động Quét Radar &amp; Hiển Thị (Phút, nhập 0 để tắt)</div>
+        <div class="cfg-schedule-row">
+          <span style="font-size: 11px; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
+          <input id="input-cfg-english-min" class="studio-input" type="number" min="0" max="360" step="1" value="15" />
+          <button id="btn-cfg-test-english" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Hiện ngay</button>
+        </div>
+        <div class="cfg-schedule-row">
+          <span style="font-size: 11px; color: #6ee7b7;">Đọc Tin Mới mỗi (phút):</span>
+          <input id="input-cfg-news-min" class="studio-input" type="number" min="0" max="360" step="1" value="20" />
+          <button id="btn-cfg-test-news" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Đọc ngay</button>
+        </div>
+        <div class="cfg-schedule-row">
+          <span style="font-size: 11px; color: #7dd3fc;">Thời Tiết &amp; Độ Ẩm mỗi (phút):</span>
+          <input id="input-cfg-weather-min" class="studio-input" type="number" min="0" max="360" step="1" value="30" />
+          <button id="btn-cfg-test-weather" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Xem ngay</button>
+        </div>
+        <div class="cfg-schedule-row">
+          <span style="font-size: 11px; color: #fcd34d;">Hiệu Năng App (CPU/RAM) mỗi (phút):</span>
+          <input id="input-cfg-app-metrics-min" class="studio-input" type="number" min="0" max="360" step="1" value="25" />
+          <button id="btn-cfg-test-app-metrics" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Quét ngay</button>
+        </div>
+        <div class="cfg-schedule-row" style="margin-bottom: 0;">
+          <span style="font-size: 11px; color: #fda4af;">Giá Bitcoin (BTC) mỗi (phút):</span>
+          <input id="input-cfg-btc-min" class="studio-input" type="number" min="0" max="360" step="1" value="30" />
+          <button id="btn-cfg-test-btc" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Quét ngay</button>
+        </div>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 0;">
+        <div class="studio-section-title">Thời Tiết, Nhiệt Độ &amp; 4 Mùa Việt Nam (3D)</div>
+        <select id="select-cfg-weather-source" class="studio-input" style="width: 100%; margin-bottom: 7px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+          <option value="api">Đồng bộ tự động theo API Thời tiết (wttr / Open-Meteo)</option>
+          <option value="custom">Tự đặt Thời tiết, Nhiệt độ &amp; Độ ẩm (Custom 4 tầng)</option>
+        </select>
+
+        <div id="studio-weather-live-preview" style="font-size: 10.5px; color: #bae6fd; background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 7px; padding: 6px 8px; margin-bottom: 7px;">
+          [WEATHER] Chưa cập nhật dữ liệu thời tiết.
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
+          <select id="select-cfg-weather-season" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Mùa: Tự động theo tháng</option>
+            <option value="spring">Mùa Xuân (Hoa Đào/Mai &amp; Bướm)</option>
+            <option value="summer">Mùa Hạ (Bãi Cát/Phượng &amp; Đom Đóm)</option>
+            <option value="autumn">Mùa Thu (Lá Rơi &amp; Đèn Lồng)</option>
+            <option value="winter">Mùa Đông (Băng Tuyết &amp; Người Tuyết)</option>
+          </select>
+          <select id="select-cfg-weather-time" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Khung giờ: Tự động</option>
+            <option value="dawn">Bình minh (5h-8h)</option>
+            <option value="day">Ban ngày (9h-16h)</option>
+            <option value="sunset">Hoàng hôn (17h-18h)</option>
+            <option value="night">Ban đêm (19h-4h)</option>
+          </select>
+        </div>
+
+        <div id="cfg-weather-api-box" class="url-row" style="margin-bottom: 0;">
+          <input id="input-cfg-weather-city" class="studio-input" type="text" value="auto" placeholder="auto hoặc Hanoi, Ho Chi Minh, Da Nang..." />
+          <button id="btn-cfg-sync-weather-api" class="studio-btn-primary" type="button" style="white-space: nowrap;">Lấy API Ngay</button>
+        </div>
+
+        <div id="cfg-weather-custom-box" style="display: none;">
+          <select id="select-cfg-weather-custom-sky" class="studio-input" style="width: 100%; margin-bottom: 6px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="clear">Bầu trời: Quang đãng (Nắng / Trăng sao theo giờ)</option>
+            <option value="cloudy">Bầu trời: Nhiều mây / Âm u</option>
+            <option value="rain">Bầu trời: Có Mưa (Tự đổi Đá/Tuyết/Mưa theo °C)</option>
+            <option value="storm">Bầu trời: Giông Bão + Sấm Sét 3D</option>
+            <option value="wind">Bầu trời: Gió Mùa Mạnh (Hạt xiên + Lốc xoáy)</option>
+            <option value="humid_mist">Bầu trời: Nồm Ẩm Miền Bắc (Sương mù thấp)</option>
+          </select>
+          <div style="margin-bottom: 6px;">
+            <div class="slider-label" style="margin-bottom: 3px; justify-content: space-between;">
+              <span>Thanh kéo Nhiệt độ (0°C - 42°C)</span>
+              <span id="badge-weather-temp-tier" style="color: #fbbf24; font-weight: 600;">25-32°C: Ấm áp / Mưa rào</span>
+            </div>
+            <input id="range-cfg-weather-temp" type="range" min="0" max="42" step="1" value="28" style="width: 100%; accent-color: #38bdf8;" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Nhiệt độ (°C)</span></div>
+              <input id="input-cfg-weather-temp" class="studio-input" type="number" min="-30" max="55" step="0.5" value="28" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Độ ẩm (%)</span></div>
+              <input id="input-cfg-weather-hum" class="studio-input" type="number" min="0" max="100" step="1" value="68" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Gió (km/h)</span></div>
+              <input id="input-cfg-weather-wind" class="studio-input" type="number" min="0" max="120" step="1" value="10" />
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
+            <input id="input-cfg-weather-loc" class="studio-input" type="text" value="Tùy chỉnh" placeholder="Khu vực (vd: Hà Nội)" />
+            <input id="input-cfg-weather-desc" class="studio-input" type="text" value="Trời quang đãng" placeholder="Mô tả thời tiết..." />
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button id="btn-cfg-apply-weather-custom" class="studio-btn-full" type="button" style="flex: 1; margin-bottom: 0;">
+              Áp Dụng Thời Tiết Custom
+            </button>
+            <button id="btn-cfg-trigger-rainbow" class="action-btn" type="button" style="white-space: nowrap; padding: 6px 10px; font-size: 11px;">
+              Cầu Vồng 3D
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: NHÂN VẬT & SKIN -->
+    <div id="studio-tab-avatar" class="studio-tab-pane" style="display: none;">
+      <div class="studio-section" style="margin-bottom: 0;">
+        <div class="studio-section-title">Kho Nhân Vật 3D &amp; VRM Thực Tế</div>
+        <div class="preset-list">
+          <button id="preset-microduck-rl" class="preset-btn" type="button">
+            <span>MicroDuck Real RL (MuJoCo + 11 ONNX Skills)</span>
+            <span class="preset-tag" style="background: rgba(16, 185, 129, 0.25); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45);">Real Physics</span>
+          </button>
+          <button id="preset-microduck" class="preset-btn" type="button">
+            <span>NVIDIA MicroDuck Classic (BDX Droid 3D)</span>
+            <span class="preset-tag">Classic 3D</span>
+          </button>
+          <button id="preset-builtin" class="preset-btn" type="button">
+            <span>Cyber Idol 3D (Built-in Anime Rig)</span>
+            <span class="preset-tag">Offline 3D</span>
+          </button>
+        </div>
+
+        <div class="url-row">
+          <input id="vrm-url-input" class="studio-input" type="text" placeholder="Dán link trực tiếp file .vrm hoặc .glb (https://...)" />
+          <button id="btn-load-url" class="studio-btn-primary" type="button">Tải URL</button>
+        </div>
+
+        <button id="btn-studio-file" class="studio-btn-full" type="button">
+          Mở File .VRM / .GLB từ Máy Tính (Hỗ trợ Draco nén)
+        </button>
+
+        <div class="studio-subcard" style="margin-top: 8px; border-color: rgba(52, 211, 153, 0.35);">
+          <div class="studio-subcard-title" style="color: #6ee7b7;">Di Chuyển &amp; Kỹ Năng Riêng Cho MicroDuck MuJoCo RL</div>
+          <div style="margin-bottom: 6px;">
+            <button class="action-btn" type="button" data-rl-toggle-rollers="1" style="width: 100%; background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.4); color: #fde68a;">Bánh Xe Patin: TẮT (Chân Phẳng)</button>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
+            <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ / Lướt</button>
+            <button class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
+            <button class="action-btn" type="button" data-rl-skill="stand">Đứng Yên</button>
+            <button class="action-btn" type="button" data-rl-skill="sitstand">Ngồi / Đứng</button>
+            <button class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
+            <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
+            <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
+            <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
+            <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
+            <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
+            <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
+            <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
+            <button class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
+            <button class="action-btn" type="button" data-rl-skill="reset">Reset</button>
+          </div>
+        </div>
+
+        <div class="studio-subcard">
+          <div class="studio-subcard-title">Skin Tùy Biến MicroDuck</div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <div>
+              <label style="font-size: 11px; color: #94a3b8; display: block; margin-bottom: 3px;">Màu Vỏ Đầu &amp; Thân</label>
+              <input id="color-duck-body" type="color" value="#f4f4f6" style="width: 100%; height: 28px; border: 1px solid rgba(148,163,184,0.25); border-radius: 6px; cursor: pointer; background: rgba(15,23,42,0.7); padding: 2px;" />
+            </div>
+            <div>
+              <label style="font-size: 11px; color: #94a3b8; display: block; margin-bottom: 3px;">Màu Mỏ &amp; Bàn Chân</label>
+              <input id="color-duck-accent" type="color" value="#f97316" style="width: 100%; height: 28px; border: 1px solid rgba(148,163,184,0.25); border-radius: 6px; cursor: pointer; background: rgba(15,23,42,0.7); padding: 2px;" />
+            </div>
+          </div>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 8px;">
+          <div class="studio-subcard-title">Trang Phục Siêu Anh Hùng &amp; Phụ Kiện 3D</div>
+          <div class="preset-list" style="margin-bottom: 8px;">
+            <button id="btn-costume-captain" class="preset-btn" type="button" data-costume-id="captain_america">
+              <span>Captain America (Mặt Nạ A &amp; Khiên Vibranium)</span>
+              <span class="preset-tag" style="background: rgba(29, 78, 216, 0.25); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45);">Avenger</span>
+            </button>
+            <button id="btn-costume-thor" class="preset-btn" type="button" data-costume-id="thor">
+              <span>Thần Sấm Thor (Mũ Cánh, Áo Choàng &amp; Búa Mjolnir)</span>
+              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.22); color: #fca5a5; border-color: rgba(248, 113, 113, 0.45);">Asgard</span>
+            </button>
+            <button id="btn-costume-spiderman" class="preset-btn" type="button" data-costume-id="spiderman">
+              <span>Spider-Man (Mặt Nạ Nhện &amp; Bắn Tơ)</span>
+              <span class="preset-tag" style="background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(248, 113, 113, 0.45);">Web-Slinger</span>
+            </button>
+            <button id="btn-costume-ironman" class="preset-btn" type="button" data-costume-id="ironman">
+              <span>Iron Man Mark 85 (Mặt Nạ Vàng Đỏ &amp; Arc)</span>
+              <span class="preset-tag" style="background: rgba(250, 204, 21, 0.22); color: #fef08a; border-color: rgba(250, 204, 21, 0.45);">Stark Tech</span>
+            </button>
+            <button id="btn-costume-santa" class="preset-btn" type="button" data-costume-id="santa_claus">
+              <span>Ông Già Noel (Mũ, Râu, Tất Đỏ, Túi Quà &amp; Vịt Xanh)</span>
+              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.24); color: #bbf7d0; border-color: rgba(34, 197, 94, 0.52);">Noel</span>
+            </button>
+            <button id="btn-costume-none" class="preset-btn" type="button" data-costume-id="none">
+              <span>Vịt Nguyên Bản (Tháo Trang Phục)</span>
+              <span class="preset-tag">Mặc định</span>
+            </button>
+          </div>
+          <div id="studio-accessories-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 2: VẬT LÝ & ÂM THANH -->
+    <div id="studio-tab-physics" class="studio-tab-pane" style="display: none;">
+      <div class="studio-section" style="margin-bottom: 0;">
+        <div class="studio-section-title">Tinh Chỉnh Vật Lý &amp; Hành Vi 3D</div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Kích thước nhân vật (Scale)</span>
+            <span id="val-scale" class="slider-val">1.00x</span>
+          </div>
+          <input id="slider-scale" type="range" min="0.6" max="1.8" step="0.05" value="1.0" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-label">
+            <span>Trọng lực (Gravity)</span>
+            <span id="val-gravity" class="slider-val">0.68</span>
+          </div>
+          <input id="slider-gravity" type="range" min="0.2" max="1.5" step="0.05" value="0.68" />
+        </div>
+
+        <div class="slider-row" style="margin-bottom: 0;">
+          <div class="slider-label">
+            <span>Độ nảy khi rơi/ném (Bounce)</span>
+            <span id="val-bounce" class="slider-val">0.42</span>
+          </div>
+          <input id="slider-bounce" type="range" min="0.0" max="0.75" step="0.05" value="0.42" />
+        </div>
+
+        <div class="studio-subcard">
+          <div class="studio-subcard-title">Hành Vi Tự Động &amp; Thời Gian Hiển Thị</div>
+          <label class="toggle-row">
+            <span>Bật Hành Vi Tự Động (Tổng)</span>
+            <input id="chk-autoroam" type="checkbox" checked />
+          </label>
+
+          <label class="toggle-row">
+            <span>Mắt &amp; đầu nhìn theo con trỏ chuột</span>
+            <input id="chk-lookat" type="checkbox" checked />
+          </label>
+
+          <label class="toggle-row">
+            <span>Cho phép tương tác vật lý &amp; đẩy cửa sổ lân cận</span>
+            <input id="chk-win-interact" type="checkbox" checked />
+          </label>
+
+          <div class="auto-interval-row">
+            <span style="font-size: 11px; color: #cbd5e1;">Thời gian giữa mỗi hành động (giây):</span>
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <input id="input-auto-action-sec" class="studio-input" type="number" min="5" max="300" step="1" value="15" style="width: 68px; text-align: center;" />
+              <span style="font-size: 10.5px; color: #94a3b8;">s/lần</span>
+            </div>
+          </div>
+
+          <div class="auto-sec-preset-group">
+            <button class="chat-chip auto-sec-preset-btn" type="button" data-sec="10">10s</button>
+            <button class="chat-chip auto-sec-preset-btn active" type="button" data-sec="15">15s (Mặc định)</button>
+            <button class="chat-chip auto-sec-preset-btn" type="button" data-sec="30">30s</button>
+            <button class="chat-chip auto-sec-preset-btn" type="button" data-sec="60">60s</button>
+          </div>
+
+          <div class="auto-behavior-toolbar">
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <span class="studio-subcard-title" style="margin-bottom: 0;">Tương Tác &amp; Hoạt Ảnh 3D Tự Động</span>
+              <span id="auto-behavior-count-badge" class="badge" style="font-size: 9.5px; text-transform: none;">76/77 đang bật</span>
+            </div>
+            <div class="auto-behavior-actions">
+              <button id="btn-auto-beh-all" class="chat-chip" type="button">Bật tất cả</button>
+              <button id="btn-auto-beh-default" class="chat-chip" type="button">Mặc định</button>
+              <button id="btn-auto-beh-none" class="chat-chip" type="button">Tắt tất cả</button>
+            </div>
+          </div>
+
+          <div id="auto-behaviors-list" class="auto-behavior-grid"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: AI ENGINE & CẢNH BÁO -->
+    <div id="studio-tab-llm" class="studio-tab-pane" style="display: none;">
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+          <span>Kho Đa API Key (9Router + Mã Hóa DPAPI)</span>
+          <span id="studio-9router-badge" class="badge" style="font-size: 9px; background: rgba(56, 189, 248, 0.16); color: #7dd3fc;">[9ROUTER: ...]</span>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 150px 1fr auto; gap: 5px; margin-bottom: 6px;">
+          <select id="select-9router-provider" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc; font-size: 11px;">
+            <option value="gemini">Gemini (Google AI)</option>
+            <option value="groq">Groq API</option>
+            <option value="cloudflare">Cloudflare Workers AI</option>
+            <option value="openai">OpenAI API</option>
+            <option value="openrouter">OpenRouter API</option>
+            <option value="deepseek">DeepSeek API</option>
+            <option value="custom">Custom OpenAI URL</option>
+          </select>
+          <input id="input-9router-keys" class="studio-input" type="password" placeholder="Dán 1 hoặc nhiều API Key (ngăn cách dấu phẩy)..." />
+          <button id="btn-toggle-9router-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện</button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 125px; gap: 5px; margin-bottom: 5px;">
+          <input id="input-9router-model" class="studio-input" type="text" value="gemini-3.5-flash" placeholder="Tên model ưu tiên cho key này..." />
+          <input id="input-9router-label" class="studio-input" type="text" placeholder="Nhãn (tùy chọn)" />
+        </div>
+        <div id="studio-9router-model-chips" class="studio-chip-group" style="margin-bottom: 6px;"></div>
+
+        <div id="row-9router-account-id" class="url-row" style="display: none; margin-bottom: 6px;">
+          <input id="input-9router-account-id" class="studio-input" type="text" placeholder="Cloudflare Account ID (bỏ trống sẽ tự dò từ API Token)" />
+        </div>
+        <div id="row-9router-base-url" class="url-row" style="display: none; margin-bottom: 6px;">
+          <input id="input-9router-base-url" class="studio-input" type="text" placeholder="Custom Base URL (vd: https://api.together.xyz/v1)" />
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+          <button id="btn-9router-test-draft" class="action-btn" type="button" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7; font-weight: 600;">Test Thông Key</button>
+          <button id="btn-9router-add-key" class="studio-btn-primary" type="button">Thêm &amp; Lưu Key</button>
+        </div>
+
+        <div id="studio-9router-test-result" style="display: none; font-size: 10.5px; padding: 6px 8px; border-radius: 7px; margin-bottom: 6px; border: 1px solid rgba(148,163,184,0.28); background: rgba(15, 23, 42, 0.72);"></div>
+
+        <div id="studio-9router-vault-keys" style="display: flex; flex-direction: column; gap: 5px; margin-bottom: 8px;"></div>
+
+        <div style="display: flex; gap: 6px; align-items: center; margin-bottom: 6px;">
+          <select id="select-9router-strategy" class="studio-input" style="flex: 1; background: rgba(15, 23, 42, 0.88); color: #f8fafc; font-size: 11px;">
+            <option value="priority">Chiến lược: Adaptive EWMA + Cooldown (Priority)</option>
+            <option value="round_robin">Chiến lược: Xoay vòng tải đều (Round Robin)</option>
+          </select>
+          <button id="btn-9router-reload" class="action-btn" type="button" style="padding: 5px 9px; font-size: 10.5px;">Nạp Lại Pool</button>
+          <button id="btn-cog-sleep-now" class="action-btn" type="button" style="padding: 5px 9px; font-size: 10.5px; border-color: rgba(167, 139, 250, 0.45); color: #ddd6fe;" title="Tổng hợp Episodic Logs thành Playbooks &amp; dọn log cũ">Tổng Hợp Trí Nhớ</button>
+        </div>
+        <div id="studio-9router-endpoints" class="tf-report-box" style="max-height: 115px; overflow-y: auto; font-size: 10px; margin-top: 0;">
+          [9ROUTER] Đang kiểm tra danh sách Endpoint &amp; khóa DPAPI Vault...
+        </div>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title" style="display: flex; justify-content: space-between; align-items: center;">
+          <span>Phân Luồng AI, Local Ollama &amp; File .env</span>
+          <div style="display: flex; gap: 4px;">
+            <span id="studio-ollama-status" class="badge" style="font-size: 9px;">[OLLAMA: ...]</span>
+            <span id="studio-gemini-status" class="badge" style="font-size: 9px;">[GEMINI: ...]</span>
+          </div>
+        </div>
+
+        <div class="url-row" style="margin-bottom: 6px;">
+          <select id="select-llm-route" class="studio-input" style="width: 100%; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Phân luồng Tự động (9Router Multi-API + Local Ollama)</option>
+            <option value="gemini">Ưu tiên 9Router Cloud Pool (Gemini / Groq / Cloudflare / OpenAI)</option>
+            <option value="local">Chỉ dùng Local Ollama (Offline 100%)</option>
+          </select>
+        </div>
+
+        <div class="url-row" style="margin-bottom: 5px;">
+          <input id="input-ollama-model" class="studio-input" type="text" value="qwen2.5:1.5b" placeholder="Tên model Ollama (vd: qwen2.5:1.5b)" />
+          <button id="btn-scan-ollama-models" class="studio-btn-primary" type="button" style="white-space: nowrap;">Quét Model Ollama</button>
+        </div>
+        <div id="ollama-models-chips" class="studio-chip-group" style="margin-bottom: 6px;"></div>
+
+        <details style="font-size: 10.5px; color: #94a3b8;">
+          <summary style="cursor: pointer; color: #cbd5e1; margin-bottom: 5px;">Cấu hình Gemini Key dự phòng trực tiếp file .env</summary>
+          <div class="url-row" style="margin-bottom: 5px;">
+            <input id="input-gemini-key" class="studio-input" type="password" placeholder="Gemini API Key (đọc &amp; lưu trực tiếp tại file .env)" />
+            <button id="btn-toggle-gemini-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện Key</button>
+            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.5-flash)" />
+          </div>
+          <div class="studio-chip-group" style="margin-bottom: 4px;">
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash">gemini-3.5-flash</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
+          </div>
+        </details>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 0;">
+        <div class="studio-section-title">Cảnh Báo Tài Nguyên &amp; Tự Động Hỏi Thăm</div>
+        <label class="toggle-row">
+          <span>Tự động hỏi thăm &amp; kiểm tra hệ thống định kỳ</span>
+          <input id="chk-autocheck" type="checkbox" checked />
+        </label>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px;">
+          <div>
+            <div class="slider-label" style="margin-bottom: 4px;">
+              <span>Cảnh báo CPU &gt; (%)</span>
+            </div>
+            <input id="input-alert-cpu" class="studio-input" type="number" min="10" max="100" step="5" value="85" />
+          </div>
+          <div>
+            <div class="slider-label" style="margin-bottom: 4px;">
+              <span>Cảnh báo RAM &gt; (GB)</span>
+            </div>
+            <input id="input-alert-ram" class="studio-input" type="number" min="1" max="128" step="0.5" value="12" />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+`;

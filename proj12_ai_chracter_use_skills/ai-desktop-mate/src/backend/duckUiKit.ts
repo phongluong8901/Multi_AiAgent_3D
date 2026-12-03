@@ -513,6 +513,23 @@ export const DUCK_UI_SDK_JS = `
     }
   }
 
+  function autoRefresh(fn, intervalSec) {
+    if (typeof fn !== 'function') return { stop: function(){} };
+    var ms = Math.max(15, Number(intervalSec) || 60) * 1000;
+    var stopped = false;
+    var id = setInterval(function() {
+      if (stopped) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      try { fn(); } catch (_) {}
+    }, ms);
+    return {
+      stop: function() {
+        stopped = true;
+        clearInterval(id);
+      }
+    };
+  }
+
   function lineChart(points, opts) {
     var arr = Array.isArray(points) ? points : [];
     if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
@@ -614,7 +631,8 @@ export const DUCK_UI_SDK_JS = `
     toCSV: toCSV,
     download: download,
     debounce: debounce,
-    setAccent: setAccent
+    setAccent: setAccent,
+    autoRefresh: autoRefresh
   };
 })();
 `;
@@ -626,7 +644,7 @@ export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ �
   DuckUI.escape(s), DuckUI.uid(prefix), DuckUI.toast(msg, type), await DuckUI.confirmBox(msg, opts), await DuckUI.promptBox(msg, opts), await DuckUI.openModal({title, bodyHtml, okText, cancelText}),
   DuckUI.lineChart(points /*[{label,value}]*/, {height, color, unit}), DuckUI.barChart(items /*[{label,value,color?}]*/, {height, unit}),
   DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'rain'|'wind'|'droplet'|'thermometer'|'map-pin'|'trending-up'|'bolt'|'moon', size),
-  DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex).`;
+  DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).`;
 
 export function buildDuckUiInjection(accentHex: string): string {
   const safeAccent = /^#[0-9a-fA-F]{3,8}$/.test((accentHex || '').trim())

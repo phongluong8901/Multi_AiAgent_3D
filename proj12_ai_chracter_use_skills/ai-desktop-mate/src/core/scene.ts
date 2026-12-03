@@ -64,7 +64,8 @@ function applyViewportLayout(
   const h = Math.max(64, Math.min(screenH, Math.round(height)));
   const l = Math.max(0, Math.min(Math.max(0, screenW - w), Math.round(left)));
   const t = Math.max(0, Math.min(Math.max(0, screenH - h), Math.round(top)));
-  const dpr = appState.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+  const largeViewport = isFull || w * h > screenW * screenH * 0.5;
+  const dpr = appState.ecoMode || largeViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
   if (w !== lastAppliedCanvasW || h !== lastAppliedCanvasH || dpr !== lastAppliedDpr) {
     renderer.setPixelRatio(dpr);
@@ -102,7 +103,11 @@ function applyViewportLayout(
   vpIsFullScreen = isFull;
 }
 
-export function renderSceneOptimized(needsFullScreen: boolean, delta = 1 / 60) {
+export function renderSceneOptimized(
+  needsFullScreen: boolean,
+  delta = 1 / 60,
+  extraBounds?: { minX: number; minY: number; maxX: number; maxY: number } | null
+) {
   if (appState.W <= 0 || appState.H <= 0) {
     return;
   }
@@ -122,39 +127,56 @@ export function renderSceneOptimized(needsFullScreen: boolean, delta = 1 / 60) {
   }
 
   const s = appState.modelScale || 1.0;
-  const boxW = Math.max(256, Math.min(appState.W, Math.ceil((460 * s) / 64) * 64));
-  const boxH = Math.max(256, Math.min(appState.H, Math.ceil((480 * s) / 64) * 64));
-  if (boxW >= appState.W * 0.85 && boxH >= appState.H * 0.85) {
+  const baseBoxW = Math.max(256, Math.min(appState.W, Math.ceil((460 * s) / 64) * 64));
+  const baseBoxH = Math.max(256, Math.min(appState.H, Math.ceil((480 * s) / 64) * 64));
+  if (baseBoxW >= appState.W * 0.85 && baseBoxH >= appState.H * 0.85 && !extraBounds) {
     applyViewportLayout(0, 0, appState.W, appState.H, true);
     renderer.render(scene, camera);
     return;
   }
 
-  const maxLeft = Math.max(0, appState.W - boxW);
-  const maxTop = Math.max(0, appState.H - boxH);
-  let nextLeft = appState.posX - boxW * 0.5;
-  let nextTop = appState.posY - boxH * 0.78;
+  const maxBaseLeft = Math.max(0, appState.W - baseBoxW);
+  const maxBaseTop = Math.max(0, appState.H - baseBoxH);
+  let nextLeft = Math.max(0, Math.min(maxBaseLeft, appState.posX - baseBoxW * 0.5));
+  let nextTop = Math.max(0, Math.min(maxBaseTop, appState.posY - baseBoxH * 0.78));
+  let boxW = baseBoxW;
+  let boxH = baseBoxH;
 
-  if (!vpIsFullScreen && vpWidth === boxW && vpHeight === boxH) {
+  if (!extraBounds && !vpIsFullScreen && vpWidth === baseBoxW && vpHeight === baseBoxH) {
     const insideX =
       (appState.posX >= vpLeft + 150 * s || vpLeft <= 1) &&
-      (appState.posX <= vpLeft + boxW - 150 * s || vpLeft >= maxLeft - 1);
+      (appState.posX <= vpLeft + baseBoxW - 150 * s || vpLeft >= maxBaseLeft - 1);
     const insideY =
       (appState.posY >= vpTop + 310 * s || vpTop <= 1) &&
-      (appState.posY <= vpTop + boxH - 85 * s || vpTop >= maxTop - 1);
+      (appState.posY <= vpTop + baseBoxH - 85 * s || vpTop >= maxBaseTop - 1);
     if (insideX && insideY) {
       nextLeft = vpLeft;
       nextTop = vpTop;
     }
   }
 
-  applyViewportLayout(
-    Math.max(0, Math.min(maxLeft, nextLeft)),
-    Math.max(0, Math.min(maxTop, nextTop)),
-    boxW,
-    boxH,
-    false
-  );
+  if (extraBounds) {
+    const uMinX = Math.max(0, Math.min(nextLeft, extraBounds.minX));
+    const uMinY = Math.max(0, Math.min(nextTop, extraBounds.minY));
+    const uMaxX = Math.min(appState.W, Math.max(nextLeft + baseBoxW, extraBounds.maxX));
+    const uMaxY = Math.min(appState.H, Math.max(nextTop + baseBoxH, extraBounds.maxY));
+    nextLeft = Math.floor(uMinX / 32) * 32;
+    nextTop = Math.floor(uMinY / 32) * 32;
+    boxW = Math.min(appState.W - nextLeft, Math.ceil((uMaxX - nextLeft) / 64) * 64);
+    boxH = Math.min(appState.H - nextTop, Math.ceil((uMaxY - nextTop) / 64) * 64);
+    boxW = Math.max(baseBoxW, Math.min(appState.W, boxW));
+    boxH = Math.max(baseBoxH, Math.min(appState.H, boxH));
+    nextLeft = Math.max(0, Math.min(appState.W - boxW, nextLeft));
+    nextTop = Math.max(0, Math.min(appState.H - boxH, nextTop));
+  }
+
+  if (boxW >= appState.W * 0.85 && boxH >= appState.H * 0.85) {
+    applyViewportLayout(0, 0, appState.W, appState.H, true);
+    renderer.render(scene, camera);
+    return;
+  }
+
+  applyViewportLayout(nextLeft, nextTop, boxW, boxH, false);
   renderer.render(scene, camera);
 }
 

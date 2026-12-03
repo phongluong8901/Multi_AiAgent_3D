@@ -38,6 +38,7 @@ interface SharedEggGeos {
 
 let sharedGeos: SharedEggGeos | null = null;
 const eggHandles = new Map<string, WebEgg3DHandle>();
+let eggsHiddenFlag = localStorage.getItem('mate_web_eggs_hidden') === '1';
 
 function getSharedEggGeos(): SharedEggGeos {
   if (sharedGeos) return sharedGeos;
@@ -220,7 +221,7 @@ export function ensureWebEgg3D(id: string, appAccent = '#38bdf8'): void {
   hoverRing.position.set(0, -20.5, 0);
   root.add(hoverRing);
 
-  root.visible = !appState.isMigratedOut && appState.avatarGroup.visible;
+  root.visible = !eggsHiddenFlag && !appState.isMigratedOut && appState.avatarGroup.visible;
   scene.add(root);
 
   eggHandles.set(id, {
@@ -269,8 +270,9 @@ export function triggerWebEgg3DPop(id: string): void {
 }
 
 export function hideAllWebEggs3D(hidden: boolean): void {
+  eggsHiddenFlag = hidden;
   eggHandles.forEach((h) => {
-    h.root.visible = !hidden;
+    h.root.visible = !hidden && !appState.isMigratedOut && appState.avatarGroup.visible;
   });
 }
 
@@ -292,7 +294,7 @@ export function syncWebEgg3DTransform(
   const handle = eggHandles.get(id);
   if (!handle) return;
 
-  handle.root.visible = !appState.isMigratedOut && appState.avatarGroup.visible;
+  handle.root.visible = !eggsHiddenFlag && !appState.isMigratedOut && appState.avatarGroup.visible;
 
   // Dynamic costume palette sync without material reallocation
   const pal = resolveCostumeEggPalette(handle.appAccent);

@@ -505,6 +505,120 @@ export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
     void refreshProj11PacksUi(true);
   });
 
+  document.getElementById('btn-tf-pack-smoke-safe')?.addEventListener('click', async (ev) => {
+    const btn = ev.currentTarget as HTMLButtonElement;
+    const metaLog = document.getElementById('tf-pack-meta-log');
+    btn.disabled = true;
+    const prevTxt = btn.textContent || 'Smoke Test Live';
+    btn.textContent = 'Đang Test...';
+    if (metaLog) metaLog.textContent = '[SMOKE TEST] Đang kiểm thử nhanh các skill dữ liệu live an toàn...';
+
+    try {
+      if (!cachedPackCatalog) {
+        cachedPackCatalog = await invoke<PackCatalogSummary>('pack_get_catalog');
+      }
+      const entries = cachedPackCatalog?.entries || [];
+      const pickTool = (modName: string, methodNames: string[]) => {
+        for (const m of methodNames) {
+          const hit = entries.find(
+            (e) =>
+              e.module_name === modName &&
+              (e.tool_name.endsWith(`.${m}`) || e.tool_name.endsWith(`__${m}`) || e.tool_name === m)
+          );
+          if (hit) return { toolName: hit.tool_name, method: m };
+        }
+        const byMod = entries.find((e) => e.module_name === modName);
+        return byMod ? { toolName: byMod.tool_name, method: '' } : null;
+      };
+
+      const probes = [
+        {
+          label: 'Weather (Open-Meteo)',
+          hit: pickTool('skill_open_meteo_weather_client', ['get_forecast', 'get_current_weather']),
+          argsFor: (m: string) =>
+            m === 'get_forecast'
+              ? JSON.stringify({ city: 'Hanoi', days: 3 })
+              : JSON.stringify({ city: 'Hanoi' }),
+        },
+        {
+          label: 'Forex (USD->VND)',
+          hit: pickTool('skill_frankfurter_forex_client', ['get_exchange_rate']),
+          argsFor: () => JSON.stringify({ from_currency: 'USD', to_currency: 'VND' }),
+        },
+        {
+          label: 'Crypto (BTCUSDT)',
+          hit: pickTool('skill_binance_crypto_client', ['get_crypto_price', 'get_market_overview']),
+          argsFor: (m: string) =>
+            m === 'get_market_overview'
+              ? JSON.stringify({ limit: 3 })
+              : JSON.stringify({ symbol: 'BTCUSDT' }),
+        },
+        {
+          label: 'RSS Feed',
+          hit: pickTool('skill_rss_feed_reader', ['get_latest_articles']),
+          argsFor: () => JSON.stringify({ limit: 2 }),
+        },
+      ].filter((p) => p.hit !== null);
+
+      if (probes.length === 0) {
+        if (metaLog) metaLog.textContent = '[SMOKE TEST] Không tìm thấy skill live an toàn nào trong catalog.';
+        return;
+      }
+
+      const tAll0 = performance.now();
+      const results = await Promise.all(
+        probes.map(async (p) => {
+          const toolName = p.hit!.toolName;
+          const argsJson = p.argsFor(p.hit!.method);
+          const t0 = performance.now();
+          try {
+            const res = await invoke<PackExecResult>('pack_execute_skill', {
+              toolName,
+              argsJson,
+              userQuery: null,
+            });
+            const ms = Math.round(performance.now() - t0);
+            const snippet = (res.summary_text || res.error || '')
+              .replace(/\s+/g, ' ')
+              .slice(0, 110);
+            return {
+              label: p.label,
+              toolName,
+              ok: res.ok,
+              ms,
+              detail: snippet || (res.ok ? 'OK' : 'Unknown error'),
+            };
+          } catch (err) {
+            return {
+              label: p.label,
+              toolName,
+              ok: false,
+              ms: Math.round(performance.now() - t0),
+              detail: String(err).slice(0, 110),
+            };
+          }
+        })
+      );
+
+      const passCount = results.filter((r) => r.ok).length;
+      const totalMs = Math.round(performance.now() - tAll0);
+      const lines = [
+        `[SMOKE TEST] PASS ${passCount}/${results.length} (${totalMs} ms)`,
+        ...results.map(
+          (r) =>
+            `${r.ok ? '[OK]' : '[FAIL]'} ${r.label} (${r.toolName}) - ${r.ms}ms | ${r.detail}`
+        ),
+      ];
+      if (metaLog) metaLog.textContent = lines.join('\n');
+      onSpeak?.(`[SMOKE TEST] Kiểm thử Live Skills xong: đạt ${passCount}/${results.length} (${totalMs}ms).`);
+    } catch (err) {
+      if (metaLog) metaLog.textContent = `[SMOKE TEST ERR] ${String(err)}`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = prevTxt;
+    }
+  });
+
   const runPackRouteSearch = async () => {
     const q =
       (document.getElementById('tf-pack-route-input') as HTMLInputElement | null)?.value.trim() ||

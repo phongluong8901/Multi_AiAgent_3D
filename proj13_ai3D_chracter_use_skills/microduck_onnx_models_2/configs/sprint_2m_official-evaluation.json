@@ -1,0 +1,192 @@
+{
+  "event_id": "sprint-2m",
+  "event_manifest_path": "/home/jinkai/DeepLearning/duck/microduck_rl/.venv/lib/python3.12/site-packages/arena/events/sprint-2m.toml",
+  "event_manifest_sha256": "d91a26f4f1354e73fa6ca710cf940d12a1afb3a5739b4c8d97d3e5830fae4f3e",
+  "official_seeds": [
+    1,
+    2,
+    3,
+    4,
+    5
+  ],
+  "extra_seeds": [],
+  "started_at_utc": "2026-10-22T19:44:54+00:00",
+  "finished_at_utc": "2026-10-22T19:44:55+00:00",
+  "elapsed_s": 1.568393971999967,
+  "platform": "Linux-6.8.0-138-generic-x86_64-with-glibc2.35",
+  "python": "3.12.14",
+  "dependencies": {
+    "microduck-arena": "0.5.0",
+    "mujoco": "3.10.0",
+    "onnxruntime": "1.24.4",
+    "numpy": "2.4.1"
+  },
+  "policies": [
+    {
+      "onnx_path": "/home/jinkai/DeepLearning/duck/microduck_rl/logs/arena_sprint/runs/gpu_per_terminal_speed_official5_v1.2_seed17_n3584_h512_adaptive/policies/model_2150.onnx",
+      "sha256": "fef18b33d640471d37702fcdae4ca7da682929fa57f8972a41e5f09b595205fc",
+      "official": {
+        "score": 1.02,
+        "command_vx": 1.2,
+        "seeds_finished": 5,
+        "per_seed": [
+          {
+            "seed": 1,
+            "status": "finish",
+            "time_s": 1.02
+          },
+          {
+            "seed": 2,
+            "status": "finish",
+            "time_s": 1.02
+          },
+          {
+            "seed": 3,
+            "status": "finish",
+            "time_s": 1.02
+          },
+          {
+            "seed": 4,
+            "status": "finish",
+            "time_s": 1.02
+          },
+          {
+            "seed": 5,
+            "status": "finish",
+            "time_s": 1.02
+          }
+        ],
+        "scan": [
+          {
+            "command_vx": 0.2,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.009455908240139636
+          },
+          {
+            "command_vx": 0.25,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": -0.0630793890954408
+          },
+          {
+            "command_vx": 0.3,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": -0.11290483330980144
+          },
+          {
+            "command_vx": 0.35,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": -0.10063371673783435
+          },
+          {
+            "command_vx": 0.4,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.05160096266279052
+          },
+          {
+            "command_vx": 0.45,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.07184296371559148
+          },
+          {
+            "command_vx": 0.5,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": -0.005536931739601174
+          },
+          {
+            "command_vx": 0.55,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.062018496142275725
+          },
+          {
+            "command_vx": 0.6,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.6304263561082767
+          },
+          {
+            "command_vx": 0.65,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.3092200152642395
+          },
+          {
+            "command_vx": 0.7,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.29312881642896005
+          },
+          {
+            "command_vx": 0.75,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.882778853034384
+          },
+          {
+            "command_vx": 0.8,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": -0.783548236710836
+          },
+          {
+            "command_vx": 0.85,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 1.10225771616214
+          },
+          {
+            "command_vx": 0.9,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.7793840532158659
+          },
+          {
+            "command_vx": 0.95,
+            "status": "fall",
+            "time_s": null,
+            "progress_m": 0.6354657114546247
+          },
+          {
+            "command_vx": 1.0,
+            "status": "finish",
+            "time_s": 1.24,
+            "progress_m": 2.009209398121318
+          },
+          {
+            "command_vx": 1.05,
+            "status": "finish",
+            "time_s": 1.1,
+            "progress_m": 2.004588039231457
+          },
+          {
+            "command_vx": 1.1,
+            "status": "finish",
+            "time_s": 1.08,
+            "progress_m": 2.001583317713036
+          },
+          {
+            "command_vx": 1.15,
+            "status": "finish",
+            "time_s": 1.08,
+            "progress_m": 2.008562449702802
+          },
+          {
+            "command_vx": 1.2,
+            "status": "finish",
+            "time_s": 1.02,
+            "progress_m": 2.0111736037037553
+          }
+        ],
+        "runner_version": 4
+      },
+      "elapsed_s": 1.5678638740000679
+    }
+  ]
+}

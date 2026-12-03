@@ -130,6 +130,9 @@ export function injectDuckAppRuntimeShim(
         var raw = localStorage.getItem(storageKey);
         if (raw) return JSON.parse(raw);
       } catch (_) {}
+      if (typeof window !== 'undefined' && window.__DUCK_EMBEDDED_DATA__ !== undefined) {
+        return cloneVal(window.__DUCK_EMBEDDED_DATA__);
+      }
       return cloneVal(defaultVal);
     },
     async save(data) {

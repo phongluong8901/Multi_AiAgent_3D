@@ -1509,7 +1509,25 @@ fn handle_http_client(
     }
 
     if method == "GET" && path == "/api/apps/skills" {
-        let app_handle = inner_arc.lock().unwrap().app.clone();
+        let is_local = peer_addr_str.starts_with("127.0.0.1:")
+            || peer_addr_str.starts_with("[::1]:")
+            || peer_addr_str.starts_with("::1:");
+        let (app_handle, expected_pin) = {
+            let guard = inner_arc.lock().unwrap();
+            (guard.app.clone(), guard.room_code.clone())
+        };
+        if !is_local {
+            let supplied_pin = extract_query_param(raw_path, "pin").unwrap_or_default();
+            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/skills tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        }
         let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
         let skills = crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner());
         let resp = serde_json::json!({ "ok": true, "skills": skills });
@@ -1523,6 +1541,9 @@ fn handle_http_client(
     }
 
     if method == "POST" && path == "/api/apps/skill" {
+        let is_local = peer_addr_str.starts_with("127.0.0.1:")
+            || peer_addr_str.starts_with("[::1]:")
+            || peer_addr_str.starts_with("::1:");
         if content_length > 65_536 {
             send_http_response(
                 &mut write_stream,
@@ -1555,6 +1576,24 @@ fn handle_http_client(
                 return;
             }
         };
+        let (app_handle, expected_pin) = {
+            let guard = inner_arc.lock().unwrap();
+            (guard.app.clone(), guard.room_code.clone())
+        };
+        if !is_local {
+            let supplied_pin = extract_query_param(raw_path, "pin")
+                .or_else(|| body_json.get("pin").and_then(|v| v.as_str()).map(|s| s.to_string()))
+                .unwrap_or_default();
+            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/skill tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        }
         let tool_name = body_json
             .get("tool_name")
             .and_then(|v| v.as_str())
@@ -1576,7 +1615,6 @@ fn handle_http_client(
             .unwrap_or_else(|| serde_json::json!({}));
         let args_json = args_val.to_string();
 
-        let app_handle = inner_arc.lock().unwrap().app.clone();
         let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
         let mem_state = app_handle.state::<crate::backend::memory::MemoryState>();
         match crate::backend::skill_pack_adapter::execute_safe_web_skill_sync(

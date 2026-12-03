@@ -18,6 +18,38 @@ pub struct LiveWebAppRecord {
 }
 
 const MAX_SAVED_APPS: usize = 12;
+const MAX_APP_SNAPSHOTS: usize = 5;
+
+fn save_app_snapshot(app_dir: &std::path::Path, now_ms: i64) {
+    let index_path = app_dir.join("index.html");
+    let Ok(existing_html) = std::fs::read(&index_path) else {
+        return;
+    };
+    if existing_html.is_empty() {
+        return;
+    }
+    let history_dir = app_dir.join("history");
+    if std::fs::create_dir_all(&history_dir).is_err() {
+        return;
+    }
+    let snap_path = history_dir.join(format!("v_{now_ms}.html"));
+    let _ = std::fs::write(&snap_path, &existing_html);
+
+    if let Ok(entries) = std::fs::read_dir(&history_dir) {
+        let mut snaps: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("html"))
+            .collect();
+        snaps.sort();
+        if snaps.len() > MAX_APP_SNAPSHOTS {
+            let remove_count = snaps.len() - MAX_APP_SNAPSHOTS;
+            for old in snaps.into_iter().take(remove_count) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
+}
 
 fn live_apps_root(app: &AppHandle) -> PathBuf {
     app.path()
@@ -192,23 +224,31 @@ pub fn live_app_publish(
     std::fs::create_dir_all(&app_dir)
         .map_err(|e| format!("Không tạo được thư mục app '{id}': {e}"))?;
     let index_path = app_dir.join("index.html");
+    if index_path.is_file() {
+        save_app_snapshot(&app_dir, now_ms);
+    }
     let final_html = ensure_complete_html(trimmed_html, &clean_title);
     std::fs::write(&index_path, final_html.as_bytes())
         .map_err(|e| format!("Không ghi được file index.html: {e}"))?;
 
+    let mut list = load_manifest(&root);
+    let preserved_created_ms = list
+        .iter()
+        .find(|x| x.id == id)
+        .map(|x| x.created_at_ms)
+        .unwrap_or(now_ms);
     let (local_ip, port) = p2p.get_local_http_origin();
     let rec = LiveWebAppRecord {
         id: id.clone(),
         title: clean_title,
         summary: clean_summary,
         accent_color: sanitize_accent_color(accent_color),
-        created_at_ms: now_ms,
+        created_at_ms: preserved_created_ms,
         url: format!("http://127.0.0.1:{port}/apps/{id}"),
         lan_url: format!("http://{local_ip}:{port}/apps/{id}"),
         file_path: index_path.to_string_lossy().to_string(),
     };
 
-    let mut list = load_manifest(&root);
     list.retain(|x| x.id != rec.id);
     list.insert(0, rec.clone());
     if list.len() > MAX_SAVED_APPS {
@@ -248,6 +288,79 @@ pub fn live_app_list(
         }
     }
     Ok(out)
+}
+
+#[tauri::command]
+pub fn live_app_history_count(app: AppHandle, id: String) -> usize {
+    let clean_id = sanitize_app_id(&id);
+    if clean_id.is_empty() {
+        return 0;
+    }
+    let history_dir = live_apps_root(&app).join(&clean_id).join("history");
+    let Ok(entries) = std::fs::read_dir(history_dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|e| {
+            let p = e.path();
+            p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("html")
+        })
+        .count()
+}
+
+#[tauri::command]
+pub fn live_app_rollback(
+    app: AppHandle,
+    p2p: State<'_, P2pState>,
+    id: String,
+) -> Result<LiveWebAppRecord, String> {
+    let clean_id = sanitize_app_id(&id);
+    if clean_id.is_empty() {
+        return Err("ID ứng dụng không hợp lệ.".to_string());
+    }
+    let root = live_apps_root(&app);
+    let app_dir = root.join(&clean_id);
+    let history_dir = app_dir.join("history");
+    let entries = std::fs::read_dir(&history_dir)
+        .map_err(|_| "Chưa có bản lưu trước đó để hoàn tác.".to_string())?;
+    let mut snaps: Vec<PathBuf> = entries
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_file() && p.extension().and_then(|s| s.to_str()) == Some("html"))
+        .collect();
+    snaps.sort();
+    let latest_snap = snaps
+        .pop()
+        .ok_or_else(|| "Chưa có bản lưu trước đó để hoàn tác.".to_string())?;
+
+    let prev_bytes = std::fs::read(&latest_snap)
+        .map_err(|e| format!("Không đọc được bản lưu trước đó: {e}"))?;
+    let index_path = app_dir.join("index.html");
+    std::fs::write(&index_path, &prev_bytes)
+        .map_err(|e| format!("Không khôi phục được index.html: {e}"))?;
+    let _ = std::fs::remove_file(&latest_snap);
+
+    let (local_ip, port) = p2p.get_local_http_origin();
+    let list = load_manifest(&root);
+    let mut rec = list
+        .into_iter()
+        .find(|x| sanitize_app_id(&x.id) == clean_id)
+        .unwrap_or_else(|| LiveWebAppRecord {
+            id: clean_id.clone(),
+            title: clean_id.clone(),
+            summary: String::new(),
+            accent_color: "#38bdf8".to_string(),
+            created_at_ms: 0,
+            url: String::new(),
+            lan_url: String::new(),
+            file_path: String::new(),
+        });
+    rec.id = clean_id.clone();
+    rec.url = format!("http://127.0.0.1:{port}/apps/{clean_id}");
+    rec.lan_url = format!("http://{local_ip}:{port}/apps/{clean_id}");
+    rec.file_path = index_path.to_string_lossy().to_string();
+    Ok(rec)
 }
 
 #[tauri::command]

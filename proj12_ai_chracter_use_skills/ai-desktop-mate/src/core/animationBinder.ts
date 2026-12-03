@@ -2368,14 +2368,14 @@ export const EVENT_TRIGGER_CATALOG: Array<{ key: string; label: string }> = [
   { key: 'weather:night', label: 'Thời tiết: Ban Đêm' },
   { key: 'panel:studio-panel', label: 'Mở trang Studio 3D' },
   { key: 'panel:tarot-modal', label: 'Mở trang Tarot' },
-  { key: 'panel:tool-forge-modal', label: 'Mở trang Xưởng Skill' },
+  { key: 'panel:duck-workspace-modal', label: 'Mở trang Duck Workspace & Skills' },
   { key: 'panel:mini-screen-panel', label: 'Mở trang Mini Screen' },
   { key: 'panel:notification-panel', label: 'Mở trang Notification' },
   { key: 'panel:p2p-arena-panel', label: 'Mở trang P2P Arena' },
   { key: 'panel:pc-control-modal', label: 'Mở trang Điều khiển PC' },
   { key: 'panel:long-memory-panel', label: 'Mở trang Long Memory' },
   { key: 'panel:ocr-translate-modal', label: 'Mở trang OCR Dịch' },
-  { key: 'panel:right-action-panel', label: 'Mở bảng Hành động' },
+  { key: 'panel:live-web-app-modal', label: 'Mở trang Live Web App 3D' },
   { key: 'panel:left-telemetry-panel', label: 'Mở bảng Telemetry' },
   { key: 'panel:file-dashboard-modal', label: 'Mở bảng Phân tích File' },
   { key: 'panel:anim-manager-modal', label: 'Mở bảng Quản lý Hoạt ảnh' },
@@ -2459,7 +2459,7 @@ export const EXPRESSION_CATALOG: Array<{ id: FaceExpression | 'none'; label: str
 const STORAGE_KEY = 'mate_anim_bindings_v1';
 const MASTER_KEY = 'mate_anim_binder_enabled';
 const SCHEMA_KEY = 'mate_anim_bindings_schema';
-const SCHEMA_VERSION = '11';
+const SCHEMA_VERSION = '12';
 
 let bindings: AnimBinding[] = [];
 let masterEnabled = localStorage.getItem(MASTER_KEY) !== 'false';
@@ -2551,14 +2551,14 @@ export function createDefaultBindings(): AnimBinding[] {
     // Mở các Trang / Dialog ứng dụng
     mk('event', 'panel:studio-panel', 'enter', 'bow', 'sparkle', 'happy', 'none'),
     mk('event', 'panel:tarot-modal', 'enter', 'levitate', 'stars', 'none', 'none'),
-    mk('event', 'panel:tool-forge-modal', 'enter', 'skill_forge_cast', 'prop_magic_circle', 'happy', 'clip'),
+    mk('event', 'panel:duck-workspace-modal', 'enter', 'skill_forge_cast', 'prop_magic_circle', 'happy', 'clip'),
     mk('event', 'panel:mini-screen-panel', 'enter', 'paparazzi_pose', 'prop_camera_flash', 'happy', 'none'),
     mk('event', 'panel:notification-panel', 'enter', 'mail_deliver', 'prop_envelope', 'happy', 'none'),
     mk('event', 'panel:p2p-arena-panel', 'enter', 'cyber_salute', 'prop_crown_aura', 'happy', 'none'),
     mk('event', 'panel:pc-control-modal', 'enter', 'hologram_code', 'prop_hologram', 'none', 'none'),
     mk('event', 'panel:long-memory-panel', 'enter', 'reading_study', 'prop_books', 'none', 'none'),
     mk('event', 'panel:ocr-translate-modal', 'enter', 'detective_scan', 'prop_magnifier', 'none', 'none'),
-    mk('event', 'panel:right-action-panel', 'enter', 'stretch', 'none', 'happy', 'none'),
+    mk('event', 'panel:live-web-app-modal', 'enter', 'hologram_code', 'prop_hologram', 'happy', 'none'),
     mk('event', 'panel:left-telemetry-panel', 'enter', 'gym_pump', 'prop_dumbbell', 'none', 'none'),
     mk('event', 'panel:file-dashboard-modal', 'enter', 'chart_paint', 'prop_easel', 'happy', 'clip'),
     mk('event', 'panel:anim-manager-modal', 'enter', 'hologram_code', 'prop_hologram', 'none', 'none'),
@@ -2652,7 +2652,11 @@ function sanitizeBinding(raw: Partial<AnimBinding>): AnimBinding | null {
         ? 'start'
         : 'enter';
   const rawKey = String(raw.triggerKey || '*');
-  const normalizedKey = tt === 'tool' ? normalizeToolTriggerKey(rawKey) : rawKey;
+  const legacyNormalized =
+    tt === 'event' && rawKey === 'panel:tool-forge-modal'
+      ? 'panel:duck-workspace-modal'
+      : rawKey;
+  const normalizedKey = tt === 'tool' ? normalizeToolTriggerKey(legacyNormalized) : legacyNormalized;
   return {
     id: String(raw.id || newId()),
     enabled: raw.enabled !== false,
@@ -2697,11 +2701,14 @@ function migrateLegacyBindings() {
       b.sound = 'clip';
       dirty = true;
     }
-    if (b.triggerType === 'event' && b.triggerKey === 'panel:tool-forge-modal' && b.clipId === 'pipe_ponder') {
-      b.clipId = 'skill_forge_cast';
-      b.fx = 'prop_magic_circle';
-      b.durationSec = 3.4;
-      b.sound = 'clip';
+    if (b.triggerType === 'event' && b.triggerKey === 'panel:tool-forge-modal') {
+      b.triggerKey = 'panel:duck-workspace-modal';
+      if (b.clipId === 'pipe_ponder') {
+        b.clipId = 'skill_forge_cast';
+        b.fx = 'prop_magic_circle';
+        b.durationSec = 3.4;
+        b.sound = 'clip';
+      }
       dirty = true;
     }
     if (b.triggerType === 'event' && b.triggerKey === 'panel:file-dashboard-modal' && b.clipId === 'detective_scan') {
@@ -3302,14 +3309,16 @@ export function playRandomClipFromDeck(filterFn?: (c: AnimClipDef) => boolean): 
   return picked;
 }
 
-export function previewClip(clipId: string) {
+export function previewClip(clipId: string, opts?: { respectMaster?: boolean }): boolean {
+  if (opts?.respectMaster && !masterEnabled) return false;
   const clip = getClipById(clipId);
-  if (!clip) return;
+  if (!clip) return false;
   playClip(clipId, { useClipAudio: true });
   if (clip.defaultFx && clip.defaultFx !== 'none') {
     spawnFx(clip.defaultFx, clip.defaultDuration);
   }
   fireListeners.forEach((fn) => fn(null, clip));
+  return true;
 }
 
 function keyMatches(bindingKey: string, key: string): boolean {
@@ -3418,6 +3427,7 @@ export function applyAnimationOverlayFrame(delta: number) {
   if (players.length === 0) return;
   if (appState.state === 'DRAGGING') {
     players.length = 0;
+    window.dispatchEvent(new CustomEvent('duck-anim-queue-empty'));
     return;
   }
 
@@ -3426,6 +3436,7 @@ export function applyAnimationOverlayFrame(delta: number) {
   });
 
   let desiredLed: number | null = null;
+  const hadPlayers = players.length > 0;
 
   for (let i = players.length - 1; i >= 0; i--) {
     const pl = players[i];
@@ -3480,6 +3491,10 @@ export function applyAnimationOverlayFrame(delta: number) {
   if (desiredLed !== null && duckNodes.cameraRingMat) {
     savedLedHex = duckNodes.cameraRingMat.color.getHex();
     duckNodes.cameraRingMat.color.setHex(desiredLed);
+  }
+
+  if (hadPlayers && players.length === 0) {
+    window.dispatchEvent(new CustomEvent('duck-anim-queue-empty'));
   }
 
   if (players.length === 0 && accum.rootY === 0) return;
@@ -3616,8 +3631,9 @@ export function initAnimationBinder() {
   const isShown = (el: HTMLElement) => {
     const d = el.style.display;
     if (d === 'none') return false;
+    if (el.classList.contains('collapsed') || el.classList.contains('hidden')) return false;
     if (d) return true;
-    return !el.classList.contains('collapsed') && !el.classList.contains('hidden');
+    return window.getComputedStyle(el).display !== 'none';
   };
   const observer = new MutationObserver((records) => {
     for (const r of records) {
@@ -3638,6 +3654,23 @@ export function initAnimationBinder() {
   };
   attach();
   window.setTimeout(attach, 1500);
+  window.setTimeout(attach, 4500);
+
+  const HERO_ACCESSORY_EVENT_MAP: Record<string, string> = {
+    captain_america: 'hero_captain_endgame',
+    thor: 'hero_thor_endgame',
+    spiderman: 'hero_spiderman_web',
+    ironman: 'hero_ironman_snap',
+    santa_claus: 'hero_santa_sleigh',
+  };
+  window.addEventListener('duck-accessory-changed', (ev) => {
+    const detail = (ev as CustomEvent<{ type?: string; announce?: boolean }>).detail;
+    if (!detail?.announce || !detail?.type) return;
+    const heroEvent = HERO_ACCESSORY_EVENT_MAP[detail.type];
+    if (heroEvent) {
+      fireAnimationTrigger('event', heroEvent, 'enter');
+    }
+  });
 
   window.setTimeout(() => fireAnimationTrigger('event', 'app_start', 'enter'), 1800);
   window.setTimeout(() => {
@@ -3648,7 +3681,14 @@ export function initAnimationBinder() {
 
   // Tự động kích hoạt "Thò đầu rình mép màn hình" khi người dùng rảnh lâu (>= 45s)
   window.setInterval(() => {
-    if (!masterEnabled) return;
+    if (
+      !masterEnabled ||
+      !appState.autoRoamEnabled ||
+      !appState.isAutoBehaviorEnabled('clip_edge_peek_spy') ||
+      appState.ecoMode
+    ) {
+      return;
+    }
     if (
       (appState.cursorIdleMs ?? 0) >= 45_000 &&
       (appState.state === 'IDLE' || appState.state === 'SITTING_WINDOW') &&

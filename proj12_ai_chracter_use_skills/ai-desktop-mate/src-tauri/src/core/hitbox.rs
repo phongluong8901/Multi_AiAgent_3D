@@ -124,8 +124,9 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
         let mut last_beat_at = Instant::now() - Duration::from_secs(5);
 
         let mut currently_ignoring = false;
+        let mut sleep_ms: u64 = 16;
         loop {
-            std::thread::sleep(Duration::from_millis(16));
+            std::thread::sleep(Duration::from_millis(sleep_ms));
             tick_count = tick_count.wrapping_add(1);
 
             let mut cursor_x = hitbox.cursor_x.load(Ordering::Relaxed);
@@ -133,6 +134,8 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
             let mut has_cursor = false;
             #[allow(unused_assignments)]
             let mut left_btn_down = false;
+            #[allow(unused_assignments)]
+            let mut is_near_cursor = true;
 
             #[cfg(windows)]
             {
@@ -153,7 +156,7 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                         } else if (pt.x - prev_raw_x).abs() + (pt.y - prev_raw_y).abs() <= 2 {
                             let cur = hitbox.cursor_idle_ms.load(Ordering::Relaxed);
                             if cur < 3_600_000 {
-                                hitbox.cursor_idle_ms.store(cur + 16, Ordering::Relaxed);
+                                hitbox.cursor_idle_ms.store(cur.saturating_add(sleep_ms as i32), Ordering::Relaxed);
                             }
                         } else {
                             hitbox.cursor_idle_ms.store(0, Ordering::Relaxed);
@@ -177,8 +180,8 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                         has_cursor = true;
                     }
 
-                    // Theo dõi nhịp gõ phím toàn cục qua GetAsyncKeyState (~32ms/lần)
-                    if tick_count % 2 == 0 {
+                    // Theo dõi nhịp gõ phím toàn cục qua GetAsyncKeyState (~32-42ms/lần)
+                    if sleep_ms >= 24 || tick_count % 2 == 0 {
                         let mut mask: u64 = 0;
                         let mut bit_idx: u32 = 0;
                         for vk in [0x08_i32, 0x0D, 0x20] {
@@ -221,8 +224,8 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                     prev_alt_q = cur_alt_q;
                     prev_alt_w = cur_alt_w;
 
-                    // Đo biên độ nhạc hệ thống Stereo + phát hiện nhịp Bass/Beat (WASAPI) mỗi ~32ms
-                    if tick_count % 2 == 0 {
+                    // Đo biên độ nhạc hệ thống Stereo + phát hiện nhịp Bass/Beat (WASAPI) mỗi ~32-42ms
+                    if sleep_ms >= 24 || tick_count % 2 == 0 {
                         if audio_meter.is_none() || tick_count % 300 == 0 {
                             if let Some(fresh_meter) = acquire_audio_meter() {
                                 audio_meter = Some(fresh_meter);
@@ -297,6 +300,7 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                     let _ = window.set_ignore_cursor_events(false);
                     currently_ignoring = false;
                 }
+                sleep_ms = 16;
                 continue;
             }
 
@@ -306,12 +310,15 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
             if !should_interact && has_cursor {
                 let cx = hitbox.char_x.load(Ordering::Relaxed);
                 let cy = hitbox.char_y.load(Ordering::Relaxed);
-                let rad = hitbox.char_r.load(Ordering::Relaxed);
-                let rad_eff = if left_btn_down { rad + 120 } else { rad };
+                let rad = hitbox.char_r.load(Ordering::Relaxed).max(0);
+                let rad_eff = (rad as i64) + if left_btn_down { 120 } else { 0 };
 
-                let dx = cursor_x - cx;
-                let dy = cursor_y - cy;
-                if (dx * dx + dy * dy) <= (rad_eff * rad_eff) {
+                let dx = (cursor_x as i64) - (cx as i64);
+                let dy = (cursor_y as i64) - (cy as i64);
+                let dist_sq = dx.saturating_mul(dx).saturating_add(dy.saturating_mul(dy));
+                let near_rad = (rad as i64) + 220;
+                is_near_cursor = dist_sq <= near_rad.saturating_mul(near_rad);
+                if dist_sq <= rad_eff.saturating_mul(rad_eff) {
                     should_interact = true;
                 }
 
@@ -320,7 +327,11 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                         for r in rects.iter() {
                             if point_in_rect_padded(cursor_x, cursor_y, *r, 6) {
                                 should_interact = true;
+                                is_near_cursor = true;
                                 break;
+                            }
+                            if !is_near_cursor && point_in_rect_padded(cursor_x, cursor_y, *r, 80) {
+                                is_near_cursor = true;
                             }
                         }
                     }
@@ -340,6 +351,16 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                     let _ = window.set_ignore_cursor_events(true);
                 }
             }
+
+            let is_audio_active = hitbox.audio_peak_milli.load(Ordering::Relaxed) > 15;
+            let idle_ms = hitbox.cursor_idle_ms.load(Ordering::Relaxed);
+            sleep_ms = if is_dragging || should_interact || is_near_cursor || is_audio_active {
+                16
+            } else if idle_ms > 2_000 {
+                42
+            } else {
+                24
+            };
         }
     });
 }

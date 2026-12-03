@@ -1,10 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-use std::sync::Mutex;
-use std::time::{Instant, UNIX_EPOCH};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::State;
 
 use crate::backend::cloud_hub::sha256_bytes;
@@ -115,8 +115,9 @@ struct PackAdapterInner {
     mem_seq: usize,
 }
 
+#[derive(Clone)]
 pub struct SkillPackState {
-    inner: Mutex<PackAdapterInner>,
+    inner: Arc<Mutex<PackAdapterInner>>,
 }
 
 fn is_valid_skills_root(p: &Path) -> bool {
@@ -516,7 +517,7 @@ impl SkillPackState {
         );
 
         Self {
-            inner: Mutex::new(PackAdapterInner {
+            inner: Arc::new(Mutex::new(PackAdapterInner {
                 skills_root,
                 outputs_dir,
                 manifest_cache_path,
@@ -524,7 +525,7 @@ impl SkillPackState {
                 entries,
                 working_memory: HashMap::new(),
                 mem_seq: 0,
-            }),
+            })),
         }
     }
 }
@@ -1107,10 +1108,12 @@ for raw_line in sys.stdin:
     orig_stdout.flush()
 "#;
 
+const SKILL_EXEC_TIMEOUT_SECS: u64 = 28;
+
 struct WarmPythonWorker {
     child: Child,
     stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
+    rx: mpsc::Receiver<String>,
     skills_root: PathBuf,
     python_exe: PathBuf,
     last_used: Instant,
@@ -1183,11 +1186,26 @@ fn try_execute_via_warm_worker(
 
         let mut child = cmd.spawn().ok()?;
         let stdin = child.stdin.take()?;
-        let stdout = BufReader::new(child.stdout.take()?);
+        let child_stdout = child.stdout.take()?;
+        let (tx, rx) = mpsc::channel::<String>();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(child_stdout);
+            loop {
+                let mut buf = String::new();
+                match reader.read_line(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        if tx.send(buf).is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+        });
         *guard = Some(WarmPythonWorker {
             child,
             stdin,
-            stdout,
+            rx,
             skills_root: skills_root.to_path_buf(),
             python_exe: python_exe.to_path_buf(),
             last_used: Instant::now(),
@@ -1216,9 +1234,8 @@ fn try_execute_via_warm_worker(
         return None;
     }
 
-    let mut line = String::new();
-    match worker.stdout.read_line(&mut line) {
-        Ok(n) if n > 0 => {
+    match worker.rx.recv_timeout(Duration::from_secs(SKILL_EXEC_TIMEOUT_SECS)) {
+        Ok(line) if !line.is_empty() => {
             worker.last_used = Instant::now();
             let marker = "__DUCK_WARM_RES__";
             if let Some(pos) = line.rfind(marker) {
@@ -1227,6 +1244,18 @@ fn try_execute_via_warm_worker(
                 }
             }
             None
+        }
+        Err(mpsc::RecvTimeoutError::Timeout) => {
+            if let Some(mut w) = guard.take() {
+                let _ = w.child.kill();
+                let _ = w.child.wait();
+            }
+            Some(serde_json::json!({
+                "ok": false,
+                "data": null,
+                "created_files": [],
+                "error": format!("Skill vượt thời gian chờ ({}s) và đã tự động dừng để tránh treo hệ thống.", SKILL_EXEC_TIMEOUT_SECS)
+            }))
         }
         _ => {
             if let Some(mut w) = guard.take() {
@@ -1430,15 +1459,66 @@ pub fn execute_single_pack_tool_sync(
         }
         apply_no_window(&mut cmd);
 
-        let out = cmd
-            .output()
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("Lỗi khởi chạy Python cho `{}`: {e}", entry.tool_name))?;
+        let mut child_stdout = child.stdout.take();
+        let mut child_stderr = child.stderr.take();
+        let out_handle = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(ref mut r) = child_stdout {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        });
+        let err_handle = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(ref mut r) = child_stderr {
+                let _ = r.read_to_string(&mut s);
+            }
+            s
+        });
+
+        let deadline = Instant::now() + Duration::from_secs(SKILL_EXEC_TIMEOUT_SECS);
+        let mut timed_out = false;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {
+                    if Instant::now() >= deadline {
+                        timed_out = true;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(_) => break,
+            }
+        }
+
         let duration_ms = t0.elapsed().as_millis() as u64;
-        let stdout = String::from_utf8_lossy(&out.stdout);
+        if timed_out {
+            return Ok(PackExecResult {
+                ok: false,
+                tool_name: entry.tool_name,
+                pack: entry.pack,
+                mem_ref: String::new(),
+                duration_ms,
+                summary_text: String::new(),
+                data_json: String::new(),
+                created_files: Vec::new(),
+                error: format!(
+                    "Skill vượt thời gian chờ ({}s) và đã tự động dừng để tránh treo hệ thống.",
+                    SKILL_EXEC_TIMEOUT_SECS
+                ),
+            });
+        }
+        let stdout = out_handle.join().unwrap_or_default();
+        let stderr = err_handle.join().unwrap_or_default();
 
         let marker = "__DUCK_PACK_JSON__";
         let Some(pos) = stdout.rfind(marker) else {
-            let stderr = String::from_utf8_lossy(&out.stderr);
             return Ok(PackExecResult {
                 ok: false,
                 tool_name: entry.tool_name,
@@ -1685,8 +1765,15 @@ pub async fn pack_execute_skill(
         }
     }
 
-    // 2. Execute via Warm Python Worker Daemon (or subprocess fallback)
-    let res = execute_single_pack_tool_sync(&pack_state, &tool_name, &args_json, None)?;
+    // 2. Execute via Warm Python Worker Daemon (or subprocess fallback) off the async executor
+    let pack_clone = pack_state.inner().clone();
+    let tn_clone = tool_name.clone();
+    let args_clone = args_json.clone();
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        execute_single_pack_tool_sync(&pack_clone, &tn_clone, &args_clone, None)
+    })
+    .await
+    .map_err(|e| format!("Lỗi luồng thực thi skill: {e}"))??;
 
     // 3. Store in SQLite TTL cache if read-only & succeeded without creating new files
     if res.ok && res.created_files.is_empty() {
@@ -1723,20 +1810,27 @@ pub async fn pack_execute_pipeline(
     if steps.is_empty() {
         return Err("Pipeline cần ít nhất 1 bước tool.".to_string());
     }
-    let mut results = Vec::with_capacity(steps.len().min(6));
-    for step in steps.into_iter().take(6) {
-        let save_key = if step.save_as.trim().is_empty() {
-            None
-        } else {
-            Some(step.save_as.as_str())
-        };
-        let res = execute_single_pack_tool_sync(&pack_state, &step.tool, &step.args_json, save_key)?;
-        let ok = res.ok;
-        results.push(res);
-        if !ok {
-            break;
+    let pack_clone = pack_state.inner().clone();
+    let results = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<PackExecResult>, String> {
+        let mut out = Vec::with_capacity(steps.len().min(6));
+        for step in steps.into_iter().take(6) {
+            let save_key = if step.save_as.trim().is_empty() {
+                None
+            } else {
+                Some(step.save_as.as_str())
+            };
+            let res =
+                execute_single_pack_tool_sync(&pack_clone, &step.tool, &step.args_json, save_key)?;
+            let ok = res.ok;
+            out.push(res);
+            if !ok {
+                break;
+            }
         }
-    }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("Lỗi luồng thực thi pipeline: {e}"))??;
     if let Some(last) = results.last() {
         let _ = cog_record_tool_outcome(
             mem_state,

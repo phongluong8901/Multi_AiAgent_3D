@@ -1,0 +1,10 @@
+<mujoco model="scene_desktop">
+  <include file="robot_groundcontact.xml" />
+  <include file="ball.xml" />
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" pos="0 0 0" type="plane" rgba="0 0 0 0" friction="1.0 0.005 0.0001" />
+    <body name="step_platform" mocap="true" pos="0 0 -5.0">
+      <geom name="step_platform_geom" type="box" size="0.34 0.32 0.0125" rgba="0 0 0 0" friction="1.0 0.005 0.0001" />
+    </body>
+  </worldbody>
+</mujoco>

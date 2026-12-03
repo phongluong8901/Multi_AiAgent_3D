@@ -1339,6 +1339,12 @@ pub struct AvatarStudioConfig {
     pub chat_dock_side: String,
     pub auto_action_interval_sec: f64,
     pub auto_behaviors_json: String,
+    pub eco_mode: bool,
+    pub audio_visualizer_3d_enabled: bool,
+    pub weather_season_override: String,
+    pub weather_time_override: String,
+    pub weather_custom_sky: String,
+    pub weather_custom_wind_kmh: f64,
 }
 
 impl Default for AvatarStudioConfig {
@@ -1378,6 +1384,12 @@ impl Default for AvatarStudioConfig {
             chat_dock_side: "right".to_string(),
             auto_action_interval_sec: 15.0,
             auto_behaviors_json: String::new(),
+            eco_mode: false,
+            audio_visualizer_3d_enabled: true,
+            weather_season_override: "auto".to_string(),
+            weather_time_override: "auto".to_string(),
+            weather_custom_sky: "clear".to_string(),
+            weather_custom_wind_kmh: 10.0,
         }
     }
 }

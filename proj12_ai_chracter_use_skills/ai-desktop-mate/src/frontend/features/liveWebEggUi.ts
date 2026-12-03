@@ -1,12 +1,15 @@
 import { invoke } from '@tauri-apps/api/core';
+import { injectDuckAppRuntimeShim } from '../../backend/liveWebQualityGate';
 import { appState } from '../../core/state';
 import { LiveWebAppRecord } from '../../core/types';
 import {
   ensureWebEgg3D,
+  hideAllWebEggs3D,
   removeWebEgg3D,
   syncWebEgg3DTransform,
   triggerWebEgg3DPop,
 } from '../../core/webEggs3d';
+import { renderQrCodeSvg } from '../components/qrCodeSvg';
 import { DialogInteractOptions } from '../dialogs/dragHelper';
 
 interface DuckWebEggItem {
@@ -40,6 +43,22 @@ let isModalOpen = false;
 let flockSimTime = 0;
 let lastCapturedRuntimeErr = '';
 let currentCodeText = '';
+let eggsHidden = localStorage.getItem('mate_web_eggs_hidden') === '1';
+
+function applyEggsVisibilityState(syncRust = true) {
+  const layer = getFlockLayer();
+  if (layer) {
+    layer.style.display = eggsHidden ? 'none' : '';
+  }
+  hideAllWebEggs3D(eggsHidden);
+  const toggleBtn = document.getElementById('btn-live-app-toggle-eggs');
+  if (toggleBtn) {
+    toggleBtn.textContent = eggsHidden ? 'Hiện Trứng' : 'Ẩn Trứng';
+  }
+  if (syncRust) {
+    savedDeps?.syncHitboxToRust(true);
+  }
+}
 
 function getFlockLayer(): HTMLDivElement | null {
   return document.getElementById('duck-egg-flock-layer') as HTMLDivElement | null;
@@ -97,6 +116,30 @@ function removeEggLocal(id: string) {
   savedDeps?.syncHitboxToRust(true);
 }
 
+function refreshRollbackButton(appId: string) {
+  const rbBtn = document.getElementById('btn-live-app-rollback') as HTMLButtonElement | null;
+  if (!rbBtn) return;
+  if (!appId || appId.startsWith('blob_')) {
+    rbBtn.style.display = 'none';
+    return;
+  }
+  void invoke<number>('live_app_history_count', { id: appId })
+    .then((cnt) => {
+      if (currentOpenApp?.id !== appId) return;
+      const n = Number(cnt || 0);
+      if (n > 0) {
+        rbBtn.style.display = '';
+        const span = rbBtn.querySelector('span');
+        if (span) span.textContent = `Hoàn Tác (${n})`;
+      } else {
+        rbBtn.style.display = 'none';
+      }
+    })
+    .catch(() => {
+      rbBtn.style.display = 'none';
+    });
+}
+
 export function openLiveWebApp(app: LiveWebAppRecord) {
   const modal = getLiveModal();
   const iframe = getLiveIframe();
@@ -137,6 +180,8 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
   const refineStat = document.getElementById('live-app-refine-status');
   if (errBar) errBar.style.display = 'none';
   if (codeDrawer) codeDrawer.style.display = 'none';
+  const qrPop = document.getElementById('live-app-qr-popover');
+  if (qrPop) qrPop.style.display = 'none';
   if (codeBtn) codeBtn.textContent = 'Xem Code';
   if (refineStat) refineStat.textContent = '';
   lastCapturedRuntimeErr = '';
@@ -154,6 +199,7 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
 
   const cacheBust = `${app.url}${app.url.includes('?') ? '&' : '?'}t=${Date.now()}`;
   iframe.src = cacheBust;
+  refreshRollbackButton(app.id);
   savedDeps?.syncHitboxToRust(true);
 }
 
@@ -161,6 +207,8 @@ export function closeLiveWebApp(collapseToEgg = true) {
   const modal = getLiveModal();
   const iframe = getLiveIframe();
   isModalOpen = false;
+  const qrPop = document.getElementById('live-app-qr-popover');
+  if (qrPop) qrPop.style.display = 'none';
   if (modal) {
     modal.style.display = 'none';
   }
@@ -456,7 +504,31 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       if (stat) stat.textContent = det.message || '[ĐÃ CẬP NHẬT]';
     } else {
       notifyActiveLiveApp('open');
+      refreshRollbackButton(nextApp.id);
     }
+  });
+
+  document.getElementById('btn-live-app-rollback')?.addEventListener('click', () => {
+    if (!currentOpenApp || currentOpenApp.id.startsWith('blob_')) return;
+    const rbBtn = document.getElementById('btn-live-app-rollback') as HTMLButtonElement | null;
+    if (rbBtn) rbBtn.disabled = true;
+    const targetId = currentOpenApp.id;
+    void invoke<LiveWebAppRecord>('live_app_rollback', { id: targetId })
+      .then((restored) => {
+        window.dispatchEvent(
+          new CustomEvent('duck-live-app-rolled-back', { detail: { app: restored } })
+        );
+        openLiveWebApp(restored);
+        const stat = document.getElementById('live-app-refine-status');
+        if (stat) stat.textContent = '[HOÀN TÁC] Đã khôi phục phiên bản trước đó.';
+      })
+      .catch((err) => {
+        const stat = document.getElementById('live-app-refine-status');
+        if (stat) stat.textContent = `[HOÀN TÁC LỖI] ${String(err)}`;
+      })
+      .finally(() => {
+        if (rbBtn) rbBtn.disabled = false;
+      });
   });
 
   // Xem & Tải mã nguồn .html
@@ -493,6 +565,58 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   document.getElementById('btn-live-app-close-code')?.addEventListener('click', () => {
     setCodeDrawerOpen(false);
   });
+
+  // QR LAN Popover & Ẩn/Hiện Trứng 3D
+  applyEggsVisibilityState(false);
+  document.getElementById('btn-live-app-toggle-eggs')?.addEventListener('click', () => {
+    eggsHidden = !eggsHidden;
+    localStorage.setItem('mate_web_eggs_hidden', eggsHidden ? '1' : '0');
+    applyEggsVisibilityState(true);
+    window.dispatchEvent(new CustomEvent('duck-wake-loop'));
+  });
+  document.getElementById('btn-live-app-qr-close')?.addEventListener('click', () => {
+    const pop = document.getElementById('live-app-qr-popover');
+    if (pop) pop.style.display = 'none';
+  });
+  document.getElementById('btn-live-app-qr-copy')?.addEventListener('click', () => {
+    const urlText = document.getElementById('live-app-qr-url')?.textContent?.trim() || '';
+    if (!urlText) return;
+    void navigator.clipboard?.writeText(urlText).catch(() => { });
+    const btn = document.getElementById('btn-live-app-qr-copy');
+    if (btn) {
+      btn.textContent = 'Đã Copy';
+      window.setTimeout(() => {
+        btn.textContent = 'Sao Chép Link LAN';
+      }, 1300);
+    }
+  });
+  document.getElementById('btn-live-app-qr')?.addEventListener('click', () => {
+    const pop = document.getElementById('live-app-qr-popover');
+    if (!pop || !currentOpenApp) return;
+    if (pop.style.display === 'block') {
+      pop.style.display = 'none';
+      return;
+    }
+    const lanUrl = currentOpenApp.lan_url || currentOpenApp.url;
+    const svgBox = document.getElementById('live-app-qr-svg');
+    const urlEl = document.getElementById('live-app-qr-url');
+    const pinEl = document.getElementById('live-app-qr-pin');
+    if (svgBox) svgBox.innerHTML = renderQrCodeSvg(lanUrl, 168);
+    if (urlEl) urlEl.textContent = lanUrl;
+    if (pinEl) pinEl.textContent = '[Đang kiểm tra PIN P2P...]';
+    pop.style.display = 'block';
+    void invoke<{ room_code?: string }>('p2p_get_status')
+      .then((st) => {
+        if (!pinEl) return;
+        const pin = (st?.room_code || '').trim();
+        pinEl.textContent = pin
+          ? `[PIN P2P / ?pin=${pin}]`
+          : '[Truy cập nội bộ không cần PIN]';
+      })
+      .catch(() => {
+        if (pinEl) pinEl.textContent = '';
+      });
+  });
   document.getElementById('btn-live-app-copy-code')?.addEventListener('click', () => {
     if (!currentCodeText) return;
     void navigator.clipboard?.writeText(currentCodeText).catch(() => { });
@@ -506,16 +630,50 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   });
   document.getElementById('btn-live-app-download-html')?.addEventListener('click', () => {
     if (!currentCodeText || !currentOpenApp) return;
-    const safeName = (currentOpenApp.title || 'duck_live_app')
-      .toLowerCase()
-      .replace(/[^a-z0-9_-]+/g, '_')
-      .replace(/^_+|_+$/g, '') || 'duck_live_app';
-    const blob = new Blob([currentCodeText], { type: 'text/html;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${safeName}.html`;
-    a.click();
-    window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    const targetApp = currentOpenApp;
+    void (async () => {
+      let htmlToSave = injectDuckAppRuntimeShim(
+        currentCodeText,
+        targetApp.id,
+        targetApp.accent_color || '#38bdf8'
+      );
+      if (!targetApp.id.startsWith('blob_') && targetApp.url.startsWith('http')) {
+        try {
+          const origin = new URL(targetApp.url).origin;
+          const res = await fetch(`${origin}/api/apps/${encodeURIComponent(targetApp.id)}/data`, {
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const json = await res.json();
+            const payload =
+              json && json.__duck_db_v === 1 && Object.prototype.hasOwnProperty.call(json, 'data')
+                ? json.data
+                : json && typeof json === 'object' && Object.keys(json).length > 0 && !json.error
+                  ? json
+                  : null;
+            if (payload !== null) {
+              const safeJson = JSON.stringify(payload).replace(/<\/script/gi, '<\\/script');
+              const embedTag = `<script>window.__DUCK_EMBEDDED_DATA__ = ${safeJson};</script>\n`;
+              htmlToSave = /<head[^>]*>/i.test(htmlToSave)
+                ? htmlToSave.replace(/<head([^>]*)>/i, `<head$1>\n${embedTag}`)
+                : `${embedTag}${htmlToSave}`;
+            }
+          }
+        } catch {
+          // Export without embedded snapshot if offline
+        }
+      }
+      const safeName = (targetApp.title || 'duck_live_app')
+        .toLowerCase()
+        .replace(/[^a-z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'duck_live_app';
+      const blob = new Blob([htmlToSave], { type: 'text/html;charset=utf-8' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${safeName}.html`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    })();
   });
 
   window.setTimeout(() => {
@@ -546,24 +704,51 @@ export function needsFullScreenForWebEggs(): boolean {
   );
 }
 
+export function getWebEggScreenBounds(): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} | null {
+  if (eggsHidden || eggs.length === 0) return null;
+  const pad = 56 * (appState.modelScale || 1.0);
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (let i = 0; i < eggs.length; i++) {
+    const e = eggs[i];
+    if (e.x - pad < minX) minX = e.x - pad;
+    if (e.y - pad < minY) minY = e.y - pad;
+    if (e.x + pad > maxX) maxX = e.x + pad;
+    if (e.y + pad > maxY) maxY = e.y + pad;
+  }
+  if (!Number.isFinite(minX)) return null;
+  return { minX, minY, maxX, maxY };
+}
+
 export function getWebEggHitboxSig(): string {
-  if (eggs.length === 0 && !isModalOpen) return 'noegg';
-  const eggSig = eggs.map((e) => `${Math.round(e.x / 8)},${Math.round(e.y / 8)}`).join(';');
+  if ((eggsHidden || eggs.length === 0) && !isModalOpen) return 'noegg';
+  const eggSig = eggsHidden
+    ? 'hidden'
+    : eggs.map((e) => `${Math.round(e.x / 8)},${Math.round(e.y / 8)}`).join(';');
   return `${eggSig}|m:${isModalOpen ? 1 : 0}`;
 }
 
 export function getWebEggHitboxRects(): Array<{ x: number; y: number; w: number; h: number }> {
   const rects: Array<{ x: number; y: number; w: number; h: number }> = [];
-  for (const egg of eggs) {
-    const r = egg.el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) continue;
-    const pad = 8;
-    rects.push({
-      x: Math.round(r.left - pad),
-      y: Math.round(r.top - pad),
-      w: Math.round(r.width + pad * 2),
-      h: Math.round(r.height + pad * 2),
-    });
+  if (!eggsHidden) {
+    for (const egg of eggs) {
+      const r = egg.el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      const pad = 8;
+      rects.push({
+        x: Math.round(r.left - pad),
+        y: Math.round(r.top - pad),
+        w: Math.round(r.width + pad * 2),
+        h: Math.round(r.height + pad * 2),
+      });
+    }
   }
   if (isModalOpen) {
     const modal = getLiveModal();
