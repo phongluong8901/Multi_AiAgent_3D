@@ -86,6 +86,20 @@ if ($Target -eq "all" -or $Target -eq "venv") {
 if ($Target -eq "all" -or $Target -eq "embed") {
     Sync-PythonEnv -Label "python_embed (build)" -PythonExe $EmbedPython
     if (-not $VerifyOnly) {
+        $EmbedRoot = Split-Path -Parent $EmbedPython
+        $EmbedSitePackages = Join-Path $EmbedRoot "Lib\site-packages"
+        if (Test-Path $EmbedSitePackages) {
+            Write-Host "[INFO] Dang don __pycache__, tests/, sample_data/, .pyc/.pyo/.pdb trong python_embed..." -ForegroundColor Cyan
+            Get-ChildItem -Path $EmbedSitePackages -Directory -Recurse -ErrorAction SilentlyContinue |
+                Where-Object {
+                    ($_.Name -in @("__pycache__", "tests", "test", "sample_data")) -and
+                    ($_.FullName -notmatch '(?i)\\(_?pytest|pluggy)\\')
+                } |
+                Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Get-ChildItem -Path $EmbedRoot -File -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in @(".pyc", ".pyo", ".pdb", ".map") } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
         foreach ($staleDir in @(
             (Join-Path $ProjectRoot "ai-desktop-mate\src-tauri\target\debug\python_embed"),
             (Join-Path $ProjectRoot "ai-desktop-mate\src-tauri\target\release\python_embed")

@@ -563,6 +563,7 @@ export const workspaceChatModalHtml = `
             <span class="dws-sec-label" style="margin: 0;">Phiên Chat (SQLite)</span>
             <button id="btn-dws-new-session" class="action-btn" type="button" style="padding: 2px 8px; font-size: 10.5px;">+ Mới</button>
           </div>
+          <input id="inp-dws-session-search" class="studio-input" type="text" placeholder="Tìm phiên chat..." style="width: 100%; margin-bottom: 6px; padding: 4px 8px; font-size: 11px;" />
           <div id="dws-session-list" class="dws-list"></div>
         </div>
 
@@ -587,6 +588,10 @@ export const workspaceChatModalHtml = `
       </aside>
 
       <main class="dws-chat-main">
+        <div class="dws-ctx-bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid rgba(148,163,184,0.16);font-size:10.5px;color:#94a3b8;flex-shrink:0;">
+          <span id="dws-token-meter">[~0 tokens | 0 tin]</span>
+          <button id="btn-dws-compact-ctx" class="action-btn" type="button" style="padding:2px 8px;font-size:10px;" title="Tóm tắt gọn lịch sử phiên hiện tại để giảm token gửi lên LLM">Tóm tắt gọn ngữ cảnh</button>
+        </div>
         <div id="dws-messages" class="dws-messages"></div>
         <div class="dws-quick-row">
           <button class="chat-chip dws-quick-chip" type="button" data-dws-cmd="Kiểm tra hiệu năng app này">Hiệu năng App</button>
@@ -712,8 +717,9 @@ export const workspaceChatModalHtml = `
           <div class="studio-section" style="margin-bottom: 8px; flex-shrink: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">
               <span class="studio-section-title" style="margin: 0;">Kho 6 Pack Skills (BM25 Sub-Goal Router)</span>
-              <div style="display: flex; gap: 5px;">
+              <div style="display: flex; gap: 5px; flex-wrap: wrap;">
                 <span id="tf-pack-wm-badge" class="badge" style="font-size: 9px; background: rgba(16, 185, 129, 0.16); color: #6ee7b7;">[$mem: 0]</span>
+                <button id="btn-tf-pack-smoke-safe" class="action-btn" type="button" style="padding: 3px 8px; font-size: 10px; border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7;" title="Kiểm thử nhanh các skill dữ liệu live an toàn (Weather, Forex, Crypto, RSS)">Smoke Test Live</button>
                 <button id="btn-tf-pack-reload" class="action-btn" type="button" style="padding: 3px 8px; font-size: 10px;">Quét Lại Pack</button>
               </div>
             </div>
@@ -721,7 +727,7 @@ export const workspaceChatModalHtml = `
               <input id="tf-pack-route-input" class="studio-input" type="text" placeholder="Nhập câu lệnh thử định tuyến BM25 hoặc lọc tên skill (vd: đọc mail gmail rồi tạo google sheet)..." />
               <button id="btn-tf-pack-route-test" class="studio-btn-primary" type="button" style="white-space: nowrap;">Test BM25</button>
             </div>
-            <div id="tf-pack-meta-log" class="tf-pipeline-log" style="max-height: 62px; margin-bottom: 0; font-size: 10px;">
+            <div id="tf-pack-meta-log" class="tf-pipeline-log" style="max-height: 120px; overflow-y: auto; white-space: pre-wrap; margin-bottom: 0; font-size: 10px;">
               [PACK ADAPTER] Đang nạp danh mục 6 pack skills...
             </div>
           </div>

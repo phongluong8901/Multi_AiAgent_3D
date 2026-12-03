@@ -27,6 +27,16 @@ let editableSkillsCache: EditableSkillFileInfo[] = [];
 const tablesRegistry = new Map<string, StoredTableData>();
 const imageDataUrlCache = new Map<string, string>();
 let tableCounter = 0;
+let sessionCharCount = 0;
+let sessionMsgCount = 0;
+
+function updateWorkspaceTokenMeter(compactedTag = false) {
+  const el = document.getElementById('dws-token-meter');
+  if (!el) return;
+  const estTokens = Math.max(0, Math.ceil(sessionCharCount / 3.8));
+  const prefix = compactedTag ? '[ĐÃ NÉN: ' : '[';
+  el.textContent = `${prefix}~${estTokens.toLocaleString('en-US')} tokens | ${sessionMsgCount} tin]`;
+}
 
 let sendChatCallback: ((text: string) => void) | null = null;
 let syncHitboxCallback: (() => void) | null = null;
@@ -529,11 +539,42 @@ async function appendWorkspaceMessageDom(
   div.className = `dws-msg ${role}`;
 
   if (role === 'user') {
-    div.textContent = content;
+    sessionMsgCount += 1;
+    sessionCharCount += (content || '').length;
+    updateWorkspaceTokenMeter();
+
+    const textNode = document.createElement('div');
+    textNode.style.whiteSpace = 'pre-wrap';
+    textNode.textContent = content;
+    div.appendChild(textNode);
+
+    const actRow = document.createElement('div');
+    actRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:4px;';
+    const editBtn = document.createElement('button');
+    editBtn.type = 'button';
+    editBtn.className = 'action-btn';
+    editBtn.style.cssText = 'padding:1px 6px;font-size:9.5px;background:rgba(15,23,42,0.35);color:#e0e7ff;border-color:rgba(255,255,255,0.22);';
+    editBtn.textContent = 'Sửa & gửi lại';
+    editBtn.title = 'Đưa câu hỏi này xuống ô nhập liệu để chỉnh sửa';
+    editBtn.addEventListener('click', () => {
+      const inp = document.getElementById('dws-chat-input') as HTMLTextAreaElement | null;
+      if (!inp) return;
+      inp.value = content;
+      inp.focus();
+      const end = inp.value.length;
+      inp.setSelectionRange(end, end);
+    });
+    actRow.appendChild(editBtn);
+    div.appendChild(actRow);
+
     box.appendChild(div);
     box.scrollTop = box.scrollHeight;
     return;
   }
+
+  sessionMsgCount += 1;
+  sessionCharCount += (content || '').length;
+  updateWorkspaceTokenMeter();
 
   const contentWrap = document.createElement('div');
   contentWrap.className = 'dws-md';
@@ -963,7 +1004,33 @@ async function appendWorkspaceMessageDom(
   const fbWrap = document.createElement('div');
   fbWrap.style.cssText = 'margin-top:7px;display:flex;flex-direction:column;gap:5px;';
   const fbToggleRow = document.createElement('div');
-  fbToggleRow.style.cssText = 'display:flex;justify-content:flex-end;';
+  fbToggleRow.style.cssText = 'display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;';
+  if (meta?.user_prompt && meta.user_prompt.trim()) {
+    const retryPrompt = meta.user_prompt.trim();
+    const regenBtn = document.createElement('button');
+    regenBtn.type = 'button';
+    regenBtn.className = 'action-btn';
+    regenBtn.style.cssText = 'padding:2px 8px;font-size:10px;color:#7dd3fc;';
+    regenBtn.textContent = 'Thử lại';
+    regenBtn.title = 'Gửi lại câu hỏi này để AI tạo câu trả lời mới';
+    regenBtn.addEventListener('click', () => {
+      sendChatCallback?.(retryPrompt);
+    });
+    fbToggleRow.appendChild(regenBtn);
+
+    const altBtn = document.createElement('button');
+    altBtn.type = 'button';
+    altBtn.className = 'action-btn';
+    altBtn.style.cssText = 'padding:2px 8px;font-size:10px;color:#c4b5fd;border-color:rgba(167,139,250,0.4);';
+    altBtn.textContent = 'Đổi Model & Thử lại';
+    altBtn.title = 'Đổi tạm tuyến Cloud <-> Local để trả lời lại câu hỏi này';
+    altBtn.addEventListener('click', () => {
+      window.dispatchEvent(
+        new CustomEvent('duck-ws-retry-alt-route', { detail: { prompt: retryPrompt } })
+      );
+    });
+    fbToggleRow.appendChild(altBtn);
+  }
   const fbBtn = document.createElement('button');
   fbBtn.type = 'button';
   fbBtn.className = 'action-btn';
@@ -1012,10 +1079,14 @@ async function appendWorkspaceMessageDom(
 
 async function loadSessionMessages(sessionId: string) {
   activeSessionId = sessionId;
+  sessionCharCount = 0;
+  sessionMsgCount = 0;
+  updateWorkspaceTokenMeter();
   const box = document.getElementById('dws-messages');
   if (!box) return;
   box.innerHTML = '';
   let sessionLastWebApp: LiveWebAppRecord | null = null;
+  const sessionMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   try {
     const rows = await invoke<WsChatMessageRecord[]>('ws_session_load', { sessionId });
     if (rows.length === 0) {
@@ -1026,6 +1097,10 @@ async function loadSessionMessages(sessionId: string) {
       box.appendChild(welcome);
     } else {
       for (const r of rows) {
+        const msgRole: 'user' | 'assistant' = r.role === 'user' ? 'user' : 'assistant';
+        if (r.content && r.content.trim()) {
+          sessionMessages.push({ role: msgRole, content: r.content });
+        }
         let parsedMeta: RichTurnMeta | null = null;
         if (r.meta_json && r.meta_json !== '{}') {
           try {
@@ -1038,7 +1113,7 @@ async function loadSessionMessages(sessionId: string) {
           sessionLastWebApp = parsedMeta.live_web_app;
         }
         await appendWorkspaceMessageDom(
-          r.role === 'user' ? 'user' : 'assistant',
+          msgRole,
           r.content,
           parsedMeta
         );
@@ -1049,7 +1124,7 @@ async function loadSessionMessages(sessionId: string) {
   } finally {
     window.dispatchEvent(
       new CustomEvent('duck-ws-session-changed', {
-        detail: { sessionId, liveWebApp: sessionLastWebApp },
+        detail: { sessionId, liveWebApp: sessionLastWebApp, messages: sessionMessages },
       })
     );
   }
@@ -1078,8 +1153,13 @@ export async function refreshWorkspaceSidebarData() {
 
     const sessBox = document.getElementById('dws-session-list');
     if (sessBox) {
+      const searchEl = document.getElementById('inp-dws-session-search') as HTMLInputElement | null;
+      const filterQ = (searchEl?.value || '').trim().toLowerCase();
+      const filteredSessions = filterQ
+        ? sessions.filter((s) => (s.title || '').toLowerCase().includes(filterQ))
+        : sessions;
       sessBox.innerHTML = '';
-      for (const s of sessions) {
+      for (const s of filteredSessions) {
         const row = document.createElement('div');
         row.className = `dws-list-item${s.session_id === activeSessionId ? ' active' : ''}`;
         const titleSpan = document.createElement('span');
@@ -1337,6 +1417,22 @@ export function initWorkspaceChatUi(opts: {
   });
   document.getElementById('btn-dws-refresh-outputs')?.addEventListener('click', () => {
     void refreshWorkspaceSidebarData();
+  });
+  document.getElementById('inp-dws-session-search')?.addEventListener('input', () => {
+    void refreshWorkspaceSidebarData();
+  });
+  document.getElementById('btn-dws-compact-ctx')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('duck-ws-compact-context'));
+  });
+  window.addEventListener('duck-ws-context-compacted', (ev: Event) => {
+    const det = (ev as CustomEvent<{ chars?: number; msgCount?: number }>).detail;
+    if (typeof det?.chars === 'number') {
+      sessionCharCount = Math.max(0, det.chars);
+    }
+    if (typeof det?.msgCount === 'number') {
+      sessionMsgCount = Math.max(0, det.msgCount);
+    }
+    updateWorkspaceTokenMeter(true);
   });
 
   // Send message from Workspace Input

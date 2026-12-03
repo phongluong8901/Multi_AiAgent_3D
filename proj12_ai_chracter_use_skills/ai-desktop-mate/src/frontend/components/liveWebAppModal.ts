@@ -32,6 +32,14 @@ export const liveWebAppModalHtml = `
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-15 6.7L3 16"></path><path d="M3 21v-5h5"></path></svg>
           <span>Tải Lại</span>
         </button>
+        <button id="btn-live-app-rollback" class="btn-tiny" type="button" style="display: none;" title="Hoàn tác về phiên bản trước đó (0 tốn token)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
+          <span>Hoàn Tác</span>
+        </button>
+        <button id="btn-live-app-qr" class="btn-tiny" type="button" title="Hiện mã QR &amp; PIN để mở nhanh Live Web App trên điện thoại qua LAN">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><path d="M14 14h3v3h-3z"></path><path d="M20 14v7h-6"></path></svg>
+          <span>QR LAN</span>
+        </button>
         <button id="btn-live-app-to-egg" class="btn-tiny accent" type="button" title="Thu gọn ứng dụng về lại quả trứng theo sau Vịt">
           <span>Thu Về Trứng</span>
         </button>
@@ -75,6 +83,20 @@ export const liveWebAppModalHtml = `
         </div>
         <pre id="live-app-code-pre" class="live-app-code-pre"></pre>
       </div>
+
+      <!-- POPOVER QR CODE MỞ NHANH TRÊN ĐIỆN THOẠI QUA LAN -->
+      <div id="live-app-qr-popover" style="display:none;position:absolute;top:14px;right:14px;z-index:25;width:248px;padding:12px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.65);backdrop-filter:blur(10px);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+          <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">Mở Web App Qua LAN</span>
+          <button id="btn-live-app-qr-close" class="icon-btn-tiny" type="button" title="Đóng QR">x</button>
+        </div>
+        <div id="live-app-qr-svg" style="padding:6px;background:#ffffff;border-radius:10px;width:fit-content;margin:0 auto;"></div>
+        <div id="live-app-qr-url" style="margin-top:8px;font-size:10.5px;color:#e2e8f0;word-break:break-all;text-align:center;"></div>
+        <div id="live-app-qr-pin" style="margin-top:4px;font-size:10.5px;color:#6ee7b7;text-align:center;"></div>
+        <div style="display:flex;justify-content:center;margin-top:8px;">
+          <button id="btn-live-app-qr-copy" class="btn-tiny accent" type="button">Sao Chép Link LAN</button>
+        </div>
+      </div>
     </div>
 
     <!-- THANH SỬA / NÂNG CẤP TRỰC TIẾP + CHIPS GỢI Ý 1-CLICK -->
@@ -102,7 +124,10 @@ export const liveWebAppModalHtml = `
         <span id="live-app-summary">Sẵn sàng chạy trực tiếp không cần copy code.</span>
         <span id="live-app-lan-hint" class="live-app-lan-hint"></span>
       </div>
-      <button id="btn-live-app-delete" class="btn-tiny danger" type="button" title="Xóa vĩnh viễn Web App & quả trứng này">Xóa Trứng</button>
+      <div style="display:flex;gap:6px;flex-shrink:0;">
+        <button id="btn-live-app-toggle-eggs" class="btn-tiny" type="button" title="Ẩn hoặc hiện các quả trứng 3D trên màn hình (không xóa app)">Ẩn Trứng</button>
+        <button id="btn-live-app-delete" class="btn-tiny danger" type="button" title="Xóa vĩnh viễn Web App &amp; quả trứng này">Xóa Trứng</button>
+      </div>
     </div>
   </div>
 `;

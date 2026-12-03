@@ -13,12 +13,13 @@ const MODAL_AND_PANEL_IDS = [
   'p2p-arena-panel',
   'pc-control-modal',
   'ocr-translate-modal',
-  'tool-forge-modal',
+  'duck-workspace-modal',
+  'live-web-app-modal',
+  'english-coach-modal',
   'tarot-modal',
   'anim-manager-modal',
   'file-dashboard-modal',
   'left-telemetry-panel',
-  'right-action-panel',
   'mini-screen-panel',
   'sticky-notes-widget',
   'speech-bubble',
@@ -185,7 +186,7 @@ export function initUiMotion() {
       badge.style.display = 'inline-flex';
     }
     if (badgePollTimer === null) {
-      badgePollTimer = window.setInterval(syncActiveClipBadge, 320);
+      badgePollTimer = window.setInterval(syncActiveClipBadge, 1000);
     }
   };
 
@@ -224,7 +225,7 @@ export function initUiMotion() {
     syncActiveClipBadge();
   });
 
-  window.addEventListener('duck-anim-stopped', () => {
+  const clearClipBadgeNow = () => {
     const badge = document.getElementById('active-clip-badge');
     if (badge) {
       badge.style.display = 'none';
@@ -234,5 +235,7 @@ export function initUiMotion() {
       window.clearInterval(badgePollTimer);
       badgePollTimer = null;
     }
-  });
+  };
+  window.addEventListener('duck-anim-stopped', clearClipBadgeNow);
+  window.addEventListener('duck-anim-queue-empty', clearClipBadgeNow);
 }

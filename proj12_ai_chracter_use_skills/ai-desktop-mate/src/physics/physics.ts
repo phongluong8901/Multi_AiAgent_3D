@@ -1171,8 +1171,10 @@ export function stepPhysicsAndRoam(delta: number) {
     // Diễn xen kẽ 1 hoạt ảnh nhẹ trong lúc đứng/ngồi chờ giữa các chu kỳ auto-roam dài
     ambientClipTimer += delta;
     if (
+      !appState.ecoMode &&
+      appState.autoActionIntervalSec < 30 &&
       appState.nextRoamDuration >= 12 &&
-      ambientClipTimer >= 8.5 &&
+      ambientClipTimer >= Math.max(10, appState.nextRoamDuration * 0.65) &&
       appState.stateTimer < appState.nextRoamDuration - 3.0 &&
       !isAnimationOverlayActive() &&
       enabledClipKeys.length > 0
@@ -1211,7 +1213,7 @@ export function stepPhysicsAndRoam(delta: number) {
         }
         if (
           (item.key === 'jump_window' || item.key === 'window_swing') &&
-          floatingWins.length === 0
+          (floatingWins.length === 0 || !appState.windowInteractEnabled)
         ) {
           continue;
         }
@@ -1254,7 +1256,9 @@ export function triggerAutoBehaviorNow(key: AutoBehaviorKey, interactive = false
   if (meta?.clipId) {
     const clip = getClipById(meta.clipId);
     const heroSig = getCostumeSignatureByClipId(meta.clipId);
-    previewClip(meta.clipId);
+    if (!previewClip(meta.clipId, { respectMaster: !interactive })) {
+      return;
+    }
     const expr = heroSig
       ? heroSig.expression
       : meta.clipId === 'dramatic_flop' ||

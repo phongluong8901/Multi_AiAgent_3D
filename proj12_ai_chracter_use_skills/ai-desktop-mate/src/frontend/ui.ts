@@ -36,9 +36,6 @@ import {
   CustomSkillRecord,
   IngestedFileAnalysis,
   OcrRegionResult,
-  ScheduledNoteEntry,
-  TarotReadingRecord,
-  TarotStatusResponse,
   ToolForgeDraft,
   TranslateResult,
   WeatherEffectMode,
@@ -54,7 +51,6 @@ import {
   SPECIAL_3D_EFFECT_CATALOG,
   spawnParticles,
   spawnScanEffect,
-  triggerDuckTarot3DFlipEffect,
   triggerRandomSpecial3DEffect,
 } from '../core/particles';
 import {
@@ -64,8 +60,18 @@ import {
   setSoundVolume,
   playAlertBeep,
   playSuccessChimeSound,
-  playTarotFlipSound,
 } from '../core/soundFx';
+import {
+  checkScheduledNotesTick,
+  clearStickyNotes,
+  ensureStickyNotesWidget,
+  getStickyNotesWidgetEl,
+  initStickyNotesUi,
+  loadScheduledNotesFromSqlite,
+  pinStickyNote,
+  toggleStickyNotesWidget,
+} from './features/stickyNotesUi';
+export { clearStickyNotes, pinStickyNote, toggleStickyNotesWidget };
 import {
   triggerAutoBehaviorNow,
   triggerBackflip,
@@ -385,8 +391,6 @@ let btnActDefend!: HTMLButtonElement;
 let btnActRandomFx!: HTMLButtonElement;
 let btnActNews!: HTMLButtonElement;
 let btnActEnglish!: HTMLButtonElement;
-let stickyNotesWidget: HTMLDivElement | null = null;
-let stickyNotesListEl: HTMLDivElement | null = null;
 let winTargetName!: HTMLDivElement;
 let selectActiveWin!: HTMLSelectElement;
 let selectDesktopIcon!: HTMLSelectElement;
@@ -981,48 +985,6 @@ let pomodoroRunning = false;
 let pomodoroInterval: number | null = null;
 let pomodoroTaskNote = 'Pomodoro';
 
-let scheduledNotesList: ScheduledNoteEntry[] = [];
-let isStickyWidgetOpen = false;
-let stickyContentInputEl: HTMLInputElement | null = null;
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-function getTodayDateStr(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
-}
-
-function getCurrentHHMM(): string {
-  const d = new Date();
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-function addMinutesHHMM(baseHHMM: string, deltaMin: number): string {
-  const d = new Date();
-  if (/^\d{2}:\d{2}$/.test(baseHHMM)) {
-    const [hh, mm] = baseHHMM.split(':').map(Number);
-    d.setHours(hh, mm, 0, 0);
-  }
-  d.setMinutes(d.getMinutes() + deltaMin);
-  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
-}
-
-export function toggleStickyNotesWidget(forceState?: boolean) {
-  ensureStickyNotesWidget();
-  isStickyWidgetOpen = forceState !== undefined ? forceState : !isStickyWidgetOpen;
-  if (stickyNotesWidget) {
-    stickyNotesWidget.style.display = isStickyWidgetOpen ? 'flex' : 'none';
-  }
-  if (isStickyWidgetOpen) {
-    fireAnimationTrigger('event', 'panel:sticky-notes-widget', 'enter');
-    void loadScheduledNotesFromSqlite(false);
-    stickyContentInputEl?.focus();
-  }
-  syncHitboxToRust(true);
-}
-
 export function toggleEdgePeekMode(forceState?: boolean): string {
   const next = forceState !== undefined ? forceState : !appState.isEdgePeekMode;
   appState.isEdgePeekMode = next;
@@ -1059,414 +1021,6 @@ export function toggleEdgePeekMode(forceState?: boolean): string {
     updateUiPosition();
     syncHitboxToRust(true);
     return msg;
-  }
-}
-
-async function migrateLegacyStickyNotes() {
-  try {
-    const raw = localStorage.getItem('mate_sticky_notes');
-    if (!raw) return;
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      for (const item of parsed) {
-        if (item && typeof item.text === 'string' && item.text.trim()) {
-          await invoke('schedule_note_add', {
-            content: item.text.trim(),
-            scheduleTime: '',
-            repeatDaily: false,
-          }).catch(() => { });
-        }
-      }
-    }
-    localStorage.removeItem('mate_sticky_notes');
-  } catch { }
-}
-
-export async function loadScheduledNotesFromSqlite(autoOpenIfPending = false): Promise<ScheduledNoteEntry[]> {
-  try {
-    await migrateLegacyStickyNotes();
-    scheduledNotesList = await invoke<ScheduledNoteEntry[]>('schedule_note_list');
-    if (autoOpenIfPending && scheduledNotesList.some((n) => !n.is_done)) {
-      isStickyWidgetOpen = true;
-      if (stickyNotesWidget) stickyNotesWidget.style.display = 'flex';
-    }
-    renderStickyNotes();
-    return scheduledNotesList;
-  } catch {
-    return [];
-  }
-}
-
-function ensureStickyNotesWidget() {
-  if (stickyNotesWidget) return;
-  const host = document.getElementById('app-ui') || document.body;
-  const widget = document.createElement('div');
-  widget.id = 'sticky-notes-widget';
-
-  const header = document.createElement('div');
-  header.className = 'sticky-widget-header';
-
-  const title = document.createElement('div');
-  title.className = 'sticky-widget-title';
-  title.innerHTML = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2"/><path d="M5 3 2 6"/><path d="m22 6-3-3"/></svg><span>Ghi chú &amp; Lịch hẹn</span>`;
-
-  const actions = document.createElement('div');
-  actions.className = 'sticky-widget-actions';
-
-  const btnClearAll = document.createElement('button');
-  btnClearAll.type = 'button';
-  btnClearAll.className = 'sticky-mini-btn danger';
-  btnClearAll.textContent = 'Xóa hết';
-  btnClearAll.title = 'Xóa toàn bộ ghi chú và lịch hẹn trong SQLite';
-  btnClearAll.addEventListener('click', () => {
-    void clearStickyNotes().then((msg) => speakMessage(msg));
-  });
-
-  const btnCollapse = document.createElement('button');
-  btnCollapse.type = 'button';
-  btnCollapse.className = 'sticky-mini-btn';
-  btnCollapse.textContent = 'Thu gọn';
-  btnCollapse.title = 'Ẩn bảng ghi chú (lịch hẹn vẫn chạy ngầm)';
-  btnCollapse.addEventListener('click', () => {
-    toggleStickyNotesWidget(false);
-  });
-
-  actions.appendChild(btnClearAll);
-  actions.appendChild(btnCollapse);
-  header.appendChild(title);
-  header.appendChild(actions);
-
-  const compose = document.createElement('div');
-  compose.className = 'sticky-compose-box';
-
-  const textInput = document.createElement('input');
-  textInput.type = 'text';
-  textInput.className = 'sticky-input';
-  textInput.placeholder = 'Nhập ghi chú hoặc nội dung cần nhắc...';
-  stickyContentInputEl = textInput;
-
-  const rowMid = document.createElement('div');
-  rowMid.className = 'sticky-compose-row';
-
-  const timeInput = document.createElement('input');
-  timeInput.type = 'time';
-  timeInput.className = 'sticky-time-input';
-  timeInput.title = 'Giờ thông báo nhắc nhở (để trống nếu chỉ ghi chú)';
-
-  const dailyLabel = document.createElement('label');
-  dailyLabel.className = 'sticky-daily-label';
-  const dailyChk = document.createElement('input');
-  dailyChk.type = 'checkbox';
-  const dailyTxt = document.createElement('span');
-  dailyTxt.textContent = 'Hàng ngày';
-  dailyLabel.appendChild(dailyChk);
-  dailyLabel.appendChild(dailyTxt);
-
-  const btnAdd = document.createElement('button');
-  btnAdd.type = 'button';
-  btnAdd.className = 'sticky-add-btn';
-  btnAdd.textContent = 'Thêm lịch';
-
-  rowMid.appendChild(timeInput);
-  rowMid.appendChild(dailyLabel);
-  rowMid.appendChild(btnAdd);
-
-  const chipRow = document.createElement('div');
-  chipRow.className = 'sticky-chip-row';
-  const presets: Array<{ label: string; mins: number | null }> = [
-    { label: '+10p', mins: 10 },
-    { label: '+30p', mins: 30 },
-    { label: '+1h', mins: 60 },
-    { label: 'Không giờ', mins: null },
-  ];
-  presets.forEach((p) => {
-    const c = document.createElement('button');
-    c.type = 'button';
-    c.className = 'sticky-chip-btn';
-    c.textContent = p.label;
-    c.addEventListener('click', () => {
-      if (p.mins === null) {
-        timeInput.value = '';
-      } else {
-        timeInput.value = addMinutesHHMM('', p.mins);
-      }
-    });
-    chipRow.appendChild(c);
-  });
-
-  const handleComposeSubmit = () => {
-    const val = textInput.value.trim();
-    if (!val) {
-      textInput.focus();
-      return;
-    }
-    const tVal = timeInput.value.trim();
-    const dailyVal = dailyChk.checked;
-    textInput.value = '';
-    timeInput.value = '';
-    dailyChk.checked = false;
-    void pinStickyNote(val, false, tVal, dailyVal).then((msg) => speakMessage(msg));
-  };
-
-  btnAdd.addEventListener('click', handleComposeSubmit);
-  textInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      handleComposeSubmit();
-    }
-  });
-
-  compose.appendChild(textInput);
-  compose.appendChild(rowMid);
-  compose.appendChild(chipRow);
-
-  const listEl = document.createElement('div');
-  listEl.id = 'sticky-notes-list';
-
-  widget.appendChild(header);
-  widget.appendChild(compose);
-  widget.appendChild(listEl);
-  host.appendChild(widget);
-
-  stickyNotesWidget = widget;
-  stickyNotesListEl = listEl;
-  makeDialogDraggable(widget, '.sticky-widget-header', syncHitboxToRust, {
-    minWidth: 260,
-    minHeight: 200,
-  });
-  renderStickyNotes();
-}
-
-function renderStickyNotes() {
-  if (!stickyNotesWidget || !stickyNotesListEl) return;
-  stickyNotesListEl.innerHTML = '';
-
-  stickyNotesWidget.style.display = isStickyWidgetOpen ? 'flex' : 'none';
-
-  if (scheduledNotesList.length === 0) {
-    const empty = document.createElement('div');
-    empty.style.cssText = 'font-size:10.5px;color:#94a3b8;padding:4px 2px;';
-    empty.textContent = 'Chưa có ghi chú hay lịch nhắc nào trong SQLite.';
-    stickyNotesListEl.appendChild(empty);
-    syncHitboxToRust(true);
-    return;
-  }
-
-  scheduledNotesList.forEach((note) => {
-    const card = document.createElement('div');
-    card.className = `sticky-note-item${note.is_done ? ' done' : ''}`;
-
-    const hdr = document.createElement('div');
-    hdr.className = 'sticky-note-header';
-
-    const leftMeta = document.createElement('div');
-    leftMeta.style.cssText = 'display:flex;align-items:center;gap:5px;min-width:0;';
-
-    const doneChk = document.createElement('input');
-    doneChk.type = 'checkbox';
-    doneChk.checked = note.is_done;
-    doneChk.title = 'Đánh dấu đã hoàn thành';
-    doneChk.addEventListener('change', () => {
-      void invoke('schedule_note_toggle_done', {
-        id: note.id,
-        isDone: doneChk.checked,
-      })
-        .then(() => {
-          if (doneChk.checked) fireAnimationTrigger('tool', 'sticky_note', 'success');
-          return loadScheduledNotesFromSqlite(false);
-        })
-        .catch(() => { });
-    });
-
-    const badgeSpan = document.createElement('span');
-    badgeSpan.className = 'sticky-schedule-badge';
-    if (note.schedule_time) {
-      badgeSpan.textContent = note.repeat_daily
-        ? `[HẰNG NGÀY ${note.schedule_time}]`
-        : `[HẸN ${note.schedule_time}]`;
-    } else {
-      badgeSpan.style.color = '#fcd34d';
-      badgeSpan.textContent = '[GHI CHÚ]';
-    }
-
-    leftMeta.appendChild(doneChk);
-    leftMeta.appendChild(badgeSpan);
-
-    const acts = document.createElement('div');
-    acts.className = 'sticky-note-actions';
-
-    const saveBtn = document.createElement('button');
-    saveBtn.type = 'button';
-    saveBtn.className = 'sticky-mini-btn';
-    saveBtn.textContent = 'Lưu Desktop';
-    saveBtn.title = 'Lưu ghi chú này vào Desktop/Duck_AI_Notes.txt';
-    saveBtn.addEventListener('click', () => {
-      const label = note.schedule_time ? `Lịch ${note.schedule_time}` : 'Ghi chú';
-      void invoke<string>('save_sticky_note_to_desktop', {
-        content: note.content,
-        title: label,
-      })
-        .then((p) => {
-          playSuccessChimeSound(appState.posX);
-          speakMessage(`[GHI CHÚ] Đã lưu ra file: ${p}`);
-        })
-        .catch((err) => {
-          speakMessage(`[LỖI LƯU NOTE] ${String(err)}`);
-        });
-    });
-
-    const delBtn = document.createElement('button');
-    delBtn.type = 'button';
-    delBtn.className = 'sticky-mini-btn danger';
-    delBtn.textContent = 'x';
-    delBtn.title = 'Xóa mục này';
-    delBtn.addEventListener('click', () => {
-      void invoke('schedule_note_delete', { id: note.id })
-        .then(() => void loadScheduledNotesFromSqlite(false))
-        .catch(() => { });
-    });
-
-    acts.appendChild(saveBtn);
-    acts.appendChild(delBtn);
-    hdr.appendChild(leftMeta);
-    hdr.appendChild(acts);
-
-    const txt = document.createElement('div');
-    txt.className = 'sticky-note-text';
-    txt.textContent = note.content;
-
-    card.appendChild(hdr);
-    card.appendChild(txt);
-    stickyNotesListEl!.appendChild(card);
-  });
-
-  syncHitboxToRust(true);
-}
-
-export async function pinStickyNote(
-  text: string,
-  saveToDesktop = false,
-  scheduleTime = '',
-  repeatDaily = false
-): Promise<string> {
-  const cleaned = text.trim();
-  if (!cleaned) {
-    return '[GHI CHÚ] Nội dung ghi chú đang trống!';
-  }
-  ensureStickyNotesWidget();
-  isStickyWidgetOpen = true;
-
-  const cleanTime = scheduleTime.trim();
-  fireAnimationTrigger('tool', 'sticky_note', 'start');
-  try {
-    await invoke<ScheduledNoteEntry>('schedule_note_add', {
-      content: cleaned,
-      scheduleTime: cleanTime,
-      repeatDaily,
-    });
-    await loadScheduledNotesFromSqlite(false);
-  } catch (err) {
-    fireAnimationTrigger('tool', 'sticky_note', 'error');
-    return `[LỖI LƯU LỊCH HẸN] ${String(err)}`;
-  }
-
-  fireAnimationTrigger('tool', 'sticky_note', 'success');
-  playSuccessChimeSound(appState.posX);
-  spawnParticles(appState.posX, appState.posY - 100, 10, 0xfbbf24);
-
-  const timeDesc = cleanTime
-    ? ` (Nhắc lúc ${cleanTime}${repeatDaily ? ' hàng ngày' : ''})`
-    : '';
-
-  if (saveToDesktop) {
-    try {
-      const savedPath = await invoke<string>('save_sticky_note_to_desktop', {
-        content: cleaned,
-        title: cleanTime ? `Lịch ${cleanTime}` : 'Ghi chú nhanh',
-      });
-      return `[GHI CHÚ & LỊCH HẸN] Đã lưu${timeDesc} vào SQLite và xuất file Desktop (${savedPath})!`;
-    } catch (err) {
-      return `[GHI CHÚ & LỊCH HẸN] Đã lưu${timeDesc} vào SQLite (lỗi ghi file: ${String(err)}).`;
-    }
-  }
-  return `[GHI CHÚ & LỊCH HẸN] Đã lưu "${cleaned.slice(0, 44)}${cleaned.length > 44 ? '...' : ''}"${timeDesc} vào SQLite!`;
-}
-
-export async function clearStickyNotes(): Promise<string> {
-  await invoke('schedule_note_clear_all').catch(() => { });
-  scheduledNotesList = [];
-  renderStickyNotes();
-  return '[GHI CHÚ & LỊCH HẸN] Đã xóa sạch toàn bộ ghi chú và lịch hẹn trong SQLite!';
-}
-
-function checkScheduledNotesTick() {
-  if (scheduledNotesList.length === 0) return;
-  const nowHHMM = getCurrentHHMM();
-  const todayKey = getTodayDateStr();
-
-  for (const note of scheduledNotesList) {
-    if (
-      !note.is_done &&
-      note.schedule_time &&
-      note.schedule_time === nowHHMM &&
-      note.last_triggered_date !== todayKey
-    ) {
-      note.last_triggered_date = todayKey;
-      void invoke('schedule_note_mark_triggered', {
-        id: note.id,
-        dateKey: todayKey,
-        newScheduleTime: null,
-      }).catch(() => { });
-
-      isStickyWidgetOpen = true;
-      renderStickyNotes();
-
-      if (!appState.isBubbleVisible) {
-        toggleBubbleVisibility(true);
-      }
-      appState.setState('ALERT');
-      appState.setExpression('surprised', 4.5);
-      spawnParticles(appState.posX, appState.posY - 100, 14, 0xfbbf24);
-      fireAnimationTrigger('event', 'schedule_alarm', 'enter');
-      playAlertBeep(appState.posX);
-      window.setTimeout(() => playSuccessChimeSound(appState.posX), 260);
-
-      void invoke('post_notification', {
-        source: 'web',
-        appOrOrigin: 'Lịch hẹn Duck AI',
-        title: `Nhắc việc ${note.schedule_time}`,
-        body: note.content,
-      }).catch(() => { });
-
-      speakMessage(
-        `[LỊCH HẸN ${note.schedule_time}] ${note.content} — Bấm "Đồng ý" để đánh dấu Xong, hoặc "Để sau" để báo lại sau 5 phút!`
-      );
-      showSuggestionButtons(
-        () => {
-          if (!note.repeat_daily) {
-            void invoke('schedule_note_toggle_done', { id: note.id, isDone: true })
-              .then(() => void loadScheduledNotesFromSqlite(false))
-              .catch(() => { });
-          }
-          appState.setExpression('happy', 3.0);
-          speakMessage(`[HOÀN TẤT LỊCH HẸN] Đã xác nhận xong: "${note.content}"!`);
-        },
-        () => {
-          const snoozeTime = addMinutesHHMM(note.schedule_time, 5);
-          note.schedule_time = snoozeTime;
-          note.last_triggered_date = '';
-          void invoke('schedule_note_mark_triggered', {
-            id: note.id,
-            dateKey: '',
-            newScheduleTime: snoozeTime,
-          })
-            .then(() => void loadScheduledNotesFromSqlite(false))
-            .catch(() => { });
-          fireAnimationTrigger('tool', 'sticky_note', 'success');
-          speakMessage(`[BÁO LẠI] Sẽ nhắc lại việc "${note.content}" vào lúc ${snoozeTime}!`);
-        }
-      );
-      break;
-    }
   }
 }
 
@@ -1729,131 +1283,13 @@ export function closeFileAnalyticsDashboard() {
 
 export function openFileAnalyticsDashboard(analysis: IngestedFileAnalysis) {
   activeDashboardAnalysis = analysis;
-  const modal = document.getElementById('file-dashboard-modal');
-  if (!modal) return;
-  closeOtherPopupModals('filedash');
-
-  const titleEl = document.getElementById('fd-title');
-  const metaEl = document.getElementById('fd-meta');
-  const kpiGrid = document.getElementById('fd-kpi-grid');
-  const aiSec = document.getElementById('fd-ai-summary-section');
-  const aiBox = document.getElementById('fd-ai-summary-box');
-  const chartSec = document.getElementById('fd-chart-section');
-  const colTabsEl = document.getElementById('fd-col-tabs');
-  const typeTabsEl = document.getElementById('fd-chart-type-tabs');
-  const scatterControlsEl = document.getElementById('fd-scatter-controls');
-  const insightsEl = document.getElementById('fd-expert-insights');
-  const chartBars = document.getElementById('fd-chart-bars');
-  const statsSec = document.getElementById('fd-stats-section');
-  const statsGrid = document.getElementById('fd-stats-grid');
-  const tableSec = document.getElementById('fd-table-section');
-  const tableWrap = document.getElementById('fd-table-wrap');
-  const excerptSec = document.getElementById('fd-excerpt-section');
-  const excerptBox = document.getElementById('fd-excerpt-box');
-
-  if (titleEl) titleEl.textContent = `[${analysis.file_type} DASHBOARD] ${analysis.file_name}`;
-  if (metaEl) metaEl.textContent = analysis.quick_overview;
-
-  if (aiSec && aiBox) {
-    const existingSum = cachedDashboardSummaryMap[analysis.file_name];
-    if (existingSum) {
-      aiSec.style.display = 'block';
-      aiBox.textContent = existingSum;
-    } else {
-      aiSec.style.display = 'none';
-      aiBox.textContent = '';
-    }
-  }
-
-  if (kpiGrid) {
-    kpiGrid.innerHTML = '';
-    const kpis = [
-      { label: 'Định dạng', value: analysis.file_type },
-      { label: 'Dung lượng', value: `${analysis.file_size_kb} KB` },
-      { label: analysis.file_type === 'PDF' ? 'Số trang' : 'Số dòng', value: String(analysis.row_count) },
-      { label: 'Số cột / Trường', value: String(analysis.col_count) },
-    ];
-    for (const k of kpis) {
-      const box = document.createElement('div');
-      box.className = 'fd-kpi-card';
-      box.innerHTML = `<div class="fd-kpi-lbl">${k.label}</div><div class="fd-kpi-val">${k.value}</div>`;
-      kpiGrid.appendChild(box);
-    }
-  }
-
-  if (chartSec && chartBars && colTabsEl && typeTabsEl && scatterControlsEl && insightsEl) {
-    void import('./components/dataChartEngine').then(({ renderDataExpertDashboardCharts }) => {
-      renderDataExpertDashboardCharts(analysis, {
-        chartSec,
-        colTabsEl,
-        typeTabsEl,
-        scatterControlsEl,
-        insightsEl,
-        chartCanvasEl: chartBars,
-      });
+  void import('./features/fileDashboardUi').then(({ renderFileAnalyticsDashboard }) => {
+    renderFileAnalyticsDashboard(analysis, {
+      cachedSummary: cachedDashboardSummaryMap[analysis.file_name],
+      closeOtherPopupModals: () => closeOtherPopupModals('filedash'),
+      syncHitbox: (force) => syncHitboxToRust(force),
     });
-  }
-
-  if (statsSec && statsGrid) {
-    if (analysis.numeric_stats.length > 0) {
-      statsSec.style.display = 'block';
-      statsGrid.innerHTML = '';
-      for (const st of analysis.numeric_stats.slice(0, 6)) {
-        const card = document.createElement('div');
-        card.className = 'fd-stat-card';
-        card.innerHTML = `<div class="fd-stat-col">${st.column}</div><div class="fd-stat-nums">Min: <b>${st.min}</b> | Avg: <b>${st.avg}</b> | Max: <b>${st.max}</b> | Sum: <b>${st.sum}</b></div>`;
-        statsGrid.appendChild(card);
-      }
-    } else {
-      statsSec.style.display = 'none';
-    }
-  }
-
-  if (tableSec && tableWrap) {
-    if (analysis.sample_rows.length > 0 && analysis.columns.length > 0) {
-      tableSec.style.display = 'block';
-      tableWrap.innerHTML = '';
-      const tbl = document.createElement('table');
-      tbl.className = 'fd-table';
-      const thead = document.createElement('thead');
-      const hr = document.createElement('tr');
-      for (const col of analysis.columns.slice(0, 8)) {
-        const th = document.createElement('th');
-        th.textContent = col;
-        hr.appendChild(th);
-      }
-      thead.appendChild(hr);
-      tbl.appendChild(thead);
-
-      const tbody = document.createElement('tbody');
-      for (const r of analysis.sample_rows.slice(0, 12)) {
-        const tr = document.createElement('tr');
-        for (let ci = 0; ci < Math.min(8, analysis.columns.length); ci++) {
-          const td = document.createElement('td');
-          td.textContent = r[ci] ?? '';
-          tr.appendChild(td);
-        }
-        tbody.appendChild(tr);
-      }
-      tbl.appendChild(tbody);
-      tableWrap.appendChild(tbl);
-    } else {
-      tableSec.style.display = 'none';
-    }
-  }
-
-  if (excerptSec && excerptBox) {
-    if (analysis.raw_excerpt && analysis.file_type !== 'CSV') {
-      excerptSec.style.display = 'block';
-      excerptBox.textContent = analysis.raw_excerpt;
-    } else {
-      excerptSec.style.display = 'none';
-    }
-  }
-
-  modal.style.display = 'flex';
-  fireAnimationTrigger('event', 'panel:file-dashboard-modal', 'enter');
-  syncHitboxToRust(true);
+  });
 }
 
 export function toggleRightPanel(forceState?: boolean) {
@@ -1995,6 +1431,12 @@ export interface AvatarStudioConfig {
   chat_dock_side?: string;
   auto_action_interval_sec?: number;
   auto_behaviors_json?: string;
+  eco_mode?: boolean;
+  audio_visualizer_3d_enabled?: boolean;
+  weather_season_override?: string;
+  weather_time_override?: string;
+  weather_custom_sky?: string;
+  weather_custom_wind_kmh?: number;
 }
 
 let currentActiveCharType: string =
@@ -2074,6 +1516,12 @@ export async function saveStudioConfigToSqlite(
     chat_dock_side: appState.chatDockSide,
     auto_action_interval_sec: appState.getAutoActionDelay(),
     auto_behaviors_json: JSON.stringify(appState.autoBehaviors),
+    eco_mode: appState.ecoMode,
+    audio_visualizer_3d_enabled: appState.audioVisualizer3dEnabled,
+    weather_season_override: appState.weatherSeasonOverride,
+    weather_time_override: appState.weatherTimeOverride,
+    weather_custom_sky: appState.weatherCustomSky,
+    weather_custom_wind_kmh: appState.weatherCustomWindKmh,
   };
 
   try {
@@ -2214,8 +1662,28 @@ async function loadStudioConfigFromSqlite() {
       inputCfgWeatherCity.value = localStorage.getItem('mate_weather_city') || appState.weatherCityQuery || 'auto';
     }
 
+    if (
+      cfg.weather_season_override &&
+      (['auto', 'spring', 'summer', 'autumn', 'winter'] as const).includes(
+        cfg.weather_season_override as WeatherSeasonSetting
+      )
+    ) {
+      appState.weatherSeasonOverride = cfg.weather_season_override as WeatherSeasonSetting;
+      localStorage.setItem('mate_weather_season', appState.weatherSeasonOverride);
+    }
     if (selectCfgWeatherSeason) selectCfgWeatherSeason.value = appState.weatherSeasonOverride;
+
+    if (
+      cfg.weather_time_override &&
+      (['auto', 'dawn', 'day', 'sunset', 'night'] as const).includes(
+        cfg.weather_time_override as WeatherTimeSetting
+      )
+    ) {
+      appState.weatherTimeOverride = cfg.weather_time_override as WeatherTimeSetting;
+      localStorage.setItem('mate_weather_time', appState.weatherTimeOverride);
+    }
     if (selectCfgWeatherTime) selectCfgWeatherTime.value = appState.weatherTimeOverride;
+
     if (
       cfg.weather_custom_mode &&
       (['clear', 'rain', 'hot', 'cold', 'wind', 'night'] as const).includes(
@@ -2225,7 +1693,33 @@ async function loadStudioConfigFromSqlite() {
       appState.weatherCustomMode = cfg.weather_custom_mode as WeatherEffectMode;
       localStorage.setItem('mate_weather_custom_mode', appState.weatherCustomMode);
     }
+    if (
+      cfg.weather_custom_sky &&
+      (['clear', 'cloudy', 'rain', 'storm', 'wind', 'humid_mist'] as const).includes(
+        cfg.weather_custom_sky as WeatherSkyCondition
+      )
+    ) {
+      appState.weatherCustomSky = cfg.weather_custom_sky as WeatherSkyCondition;
+      localStorage.setItem('mate_weather_custom_sky', appState.weatherCustomSky);
+    }
     if (selectCfgWeatherCustomSky) selectCfgWeatherCustomSky.value = appState.weatherCustomSky;
+
+    if (typeof cfg.eco_mode === 'boolean') {
+      appState.ecoMode = cfg.eco_mode;
+      localStorage.setItem('mate_eco_mode', String(appState.ecoMode));
+      document.body.classList.toggle('eco-mode', appState.ecoMode);
+      applyRendererEcoQuality();
+      const chkEcoEl = document.getElementById('chk-cfg-eco-mode') as HTMLInputElement | null;
+      if (chkEcoEl) chkEcoEl.checked = appState.ecoMode;
+    }
+
+    if (typeof cfg.audio_visualizer_3d_enabled === 'boolean') {
+      appState.audioVisualizer3dEnabled = cfg.audio_visualizer_3d_enabled;
+      localStorage.setItem('mate_audio_beat_3d', appState.audioVisualizer3dEnabled ? '1' : '0');
+      localStorage.removeItem('mate_audio_viz_3d');
+      const chkAudioEl = document.getElementById('chk-cfg-audio-beat-3d') as HTMLInputElement | null;
+      if (chkAudioEl) chkAudioEl.checked = appState.audioVisualizer3dEnabled;
+    }
 
     if (typeof cfg.weather_custom_temp_c === 'number' && Number.isFinite(cfg.weather_custom_temp_c)) {
       appState.weatherCustomTempC = Math.max(-30, Math.min(55, cfg.weather_custom_temp_c));
@@ -2239,6 +1733,13 @@ async function loadStudioConfigFromSqlite() {
     }
     if (badgeWeatherTempTier) {
       badgeWeatherTempTier.textContent = describeTempTierVi(appState.weatherCustomTempC);
+    }
+    if (
+      typeof cfg.weather_custom_wind_kmh === 'number' &&
+      Number.isFinite(cfg.weather_custom_wind_kmh)
+    ) {
+      appState.weatherCustomWindKmh = Math.max(0, Math.min(120, Math.round(cfg.weather_custom_wind_kmh)));
+      localStorage.setItem('mate_weather_custom_wind', String(appState.weatherCustomWindKmh));
     }
     if (inputCfgWeatherWind) inputCfgWeatherWind.value = String(appState.weatherCustomWindKmh);
 
@@ -3687,373 +3188,37 @@ export function toggleToolForgeModal(forceState?: boolean) {
   syncHitboxToRust(true);
 }
 
-let cachedTarotStatus: TarotStatusResponse | null = null;
-let displayedTarotReading: TarotReadingRecord | null = null;
-let tarotDrawingInFlight = false;
-let tarotFlipTimer: number | null = null;
-let lastTarotReadyState: boolean | null = null;
+type TarotModule = typeof import('./features/tarotUi');
+let tarotModulePromise: Promise<TarotModule> | null = null;
 
-function formatTarotCountdown(ms: number): string {
-  const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const h = Math.floor(totalSec / 3600);
-  const m = Math.floor((totalSec % 3600) / 60);
-  const s = totalSec % 60;
-  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function setTarotTab(tab: 'today' | 'history') {
-  const btnToday = document.getElementById('tab-btn-tarot-today');
-  const btnHist = document.getElementById('tab-btn-tarot-history');
-  const paneToday = document.getElementById('tarot-pane-today');
-  const paneHist = document.getElementById('tarot-pane-history');
-  if (btnToday) btnToday.classList.toggle('active', tab === 'today');
-  if (btnHist) btnHist.classList.toggle('active', tab === 'history');
-  if (paneToday) paneToday.style.display = tab === 'today' ? 'block' : 'none';
-  if (paneHist) paneHist.style.display = tab === 'history' ? 'block' : 'none';
-  syncHitboxToRust(true);
-}
-
-function renderTarotHistoryList(history: TarotReadingRecord[]) {
-  const countEl = document.getElementById('tarot-history-count');
-  if (countEl) countEl.textContent = String(history.length);
-  const listEl = document.getElementById('tarot-history-list');
-  if (!listEl) return;
-
-  if (!history.length) {
-    listEl.innerHTML = '<div class="dash-sub">Chưa có quẻ Tarot nào được lưu.</div>';
-    return;
-  }
-
-  listEl.innerHTML = '';
-  for (const rec of history) {
-    const card = document.createElement('div');
-    card.className = 'tarot-hist-card';
-    const dt = new Date(rec.drawn_at_ms);
-    const timeStr = `${dt.toLocaleDateString('vi-VN')} ${dt.toLocaleTimeString('vi-VN', {
-      hour: '2-digit',
-      minute: '2-digit',
-    })}`;
-    card.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-        <strong style="font-size:12px;color:#f8fafc;">${rec.card_name_vi} (${rec.card_name})</strong>
-        <span class="badge tarot-tier-${rec.fortune_code}" style="font-size:10px;">${rec.fortune_label} (${rec.luck_score}/100)</span>
-      </div>
-      <div style="font-size:10.5px;color:#94a3b8;">${timeStr} | ${rec.is_reversed ? 'Ngược Chiều' : 'Thuận Chiều'} | ${rec.can_chi_day}</div>
-      <div style="font-size:11px;color:#cbd5e1;line-height:1.4;">${rec.summary_vi}</div>
-    `;
-    card.title = 'Nhấn để xem lại chi tiết quẻ này';
-    card.addEventListener('click', () => {
-      displayedTarotReading = rec;
-      applyTarotReadingToModal(rec, true);
-      setTarotTab('today');
+function loadTarotModule(): Promise<TarotModule> {
+  if (!tarotModulePromise) {
+    tarotModulePromise = import('./features/tarotUi').then((mod) => {
+      mod.initTarotUi({
+        getTarotModal: () => tarotModal,
+        getDockBtnTarot: () => dockBtnTarot,
+        getDockTarotReadyDot: () => dockTarotReadyDot,
+        getDockToggleReadyDot: () => dockToggleReadyDot,
+        closeOtherPopupModals: () => closeOtherPopupModals('tarot'),
+        syncHitboxToRust: (force) => syncHitboxToRust(force),
+        speakMessage: (msg) => speakMessage(msg),
+        triggerDance: () => triggerDance(),
+        getLlmCreds: () => ({ geminiApiKey, geminiModel, ollamaModel }),
+      });
+      return mod;
     });
-    listEl.appendChild(card);
   }
+  return tarotModulePromise;
 }
 
-function applyTarotReadingToModal(rec: TarotReadingRecord | null, animateFlip: boolean) {
-  const revealStage = document.getElementById('tarot-reveal-stage');
-  const cardInner = document.getElementById('tarot-card-inner');
-  const cardFront = document.getElementById('tarot-card-front');
-  const verdictPill = document.getElementById('tarot-card-verdict-pill');
-  const nameViEl = document.getElementById('tarot-card-name-vi');
-  const nameEnEl = document.getElementById('tarot-card-name-en');
-  const orientEl = document.getElementById('tarot-card-orient-tag');
-  const fortuneBadge = document.getElementById('tarot-fortune-badge');
-  const luckScoreEl = document.getElementById('tarot-luck-score');
-  const luckFillEl = document.getElementById('tarot-luck-fill') as HTMLElement | null;
-  const luckyStripEl = document.getElementById('tarot-lucky-strip');
-  const summaryEl = document.getElementById('tarot-summary-vi');
-  const advWorkEl = document.getElementById('tarot-adv-work');
-  const advWealthEl = document.getElementById('tarot-adv-wealth');
-  const advLoveEl = document.getElementById('tarot-adv-love');
-  const advRemedyEl = document.getElementById('tarot-adv-remedy');
-  const aiBoxEl = document.getElementById('tarot-ai-box');
-  const canChiBadge = document.getElementById('tarot-canchi-badge');
-  const sourceBadge = document.getElementById('tarot-source-badge');
-
-  if (!revealStage) return;
-  if (!rec) {
-    revealStage.style.display = 'none';
-    if (canChiBadge) canChiBadge.textContent = 'Can Chi: Sẵn sàng luận quẻ';
-    return;
-  }
-
-  revealStage.style.display = 'grid';
-  if (canChiBadge) canChiBadge.textContent = `${rec.can_chi_day} | ${rec.ngu_hanh}`;
-  if (sourceBadge) sourceBadge.textContent = `Nguồn: ${rec.api_source}`;
-
-  const tierClass = `tarot-tier-${rec.fortune_code}`;
-  if (cardFront) {
-    cardFront.className = `tarot-card-face tarot-card-front ${tierClass}${rec.is_reversed ? ' is-reversed' : ''
-      }`;
-  }
-  if (verdictPill) verdictPill.textContent = rec.fortune_label;
-  if (nameViEl) nameViEl.textContent = rec.card_name_vi;
-  if (nameEnEl) nameEnEl.textContent = rec.card_name;
-  if (orientEl) orientEl.textContent = rec.is_reversed ? 'NGƯỢC CHIỀU' : 'THUẬN CHIỀU';
-
-  if (fortuneBadge) {
-    fortuneBadge.className = `badge tarot-tier-badge ${tierClass}`;
-    fortuneBadge.textContent = `${rec.fortune_label} (${rec.is_reversed ? 'Ngược' : 'Thuận'})`;
-  }
-  if (luckScoreEl) luckScoreEl.textContent = `${rec.luck_score}/100`;
-  if (luckFillEl) luckFillEl.style.width = `${Math.max(5, Math.min(100, rec.luck_score))}%`;
-  if (luckyStripEl) {
-    luckyStripEl.textContent = `Màu hợp mệnh: ${rec.lucky_color} | Số may: ${rec.lucky_numbers} | ${rec.arcana_type}`;
-  }
-  if (summaryEl) summaryEl.textContent = rec.summary_vi;
-  if (advWorkEl) advWorkEl.textContent = rec.work_advice;
-  if (advWealthEl) advWealthEl.textContent = rec.wealth_advice;
-  if (advLoveEl) advLoveEl.textContent = rec.love_advice;
-  if (advRemedyEl) advRemedyEl.textContent = rec.remedy_advice;
-
-  if (aiBoxEl) {
-    if (rec.ai_deep_reading && rec.ai_deep_reading.trim()) {
-      aiBoxEl.style.display = 'block';
-      aiBoxEl.textContent = `[LUẬN GIẢI SÂU AI]\n${rec.ai_deep_reading}`;
-    } else {
-      aiBoxEl.style.display = 'none';
-      aiBoxEl.textContent = '';
-    }
-  }
-
-  if (cardInner) {
-    if (tarotFlipTimer !== null) {
-      window.clearTimeout(tarotFlipTimer);
-      tarotFlipTimer = null;
-    }
-    if (animateFlip) {
-      cardInner.classList.remove('is-flipped');
-      void cardInner.offsetWidth;
-      tarotFlipTimer = window.setTimeout(() => {
-        tarotFlipTimer = null;
-        cardInner.classList.add('is-flipped');
-      }, 160);
-    } else {
-      cardInner.classList.add('is-flipped');
-    }
-  }
-}
-
-function updateTarotCooldownCountdown() {
-  const cur = cachedTarotStatus?.current_reading || null;
-  const now = Date.now();
-  const remMs = cur && cur.next_draw_at_ms > now ? cur.next_draw_at_ms - now : 0;
-  const ready = remMs <= 0;
-
-  if (cachedTarotStatus) {
-    cachedTarotStatus.can_draw = ready;
-    cachedTarotStatus.remaining_ms = remMs;
-  }
-
-  if (ready !== lastTarotReadyState || appState.isTarotModalOpen) {
-    lastTarotReadyState = ready;
-    if (dockTarotReadyDot) {
-      dockTarotReadyDot.style.display = ready ? 'block' : 'none';
-    }
-    if (dockToggleReadyDot) {
-      dockToggleReadyDot.style.display = ready ? 'block' : 'none';
-    }
-    if (dockBtnTarot) {
-      dockBtnTarot.title = ready
-        ? 'Bốc Thẻ Tarot & Tử Vi Vận Mệnh (Sẵn sàng quẻ mới!)'
-        : `Tarot & Tử Vi (Quẻ tiếp theo sau ${formatTarotCountdown(remMs)})`;
-    }
-  }
-
-  if (!appState.isTarotModalOpen) {
-    return;
-  }
-
-  const cdBadge = document.getElementById('tarot-cooldown-badge');
-  const spreadPicker = document.getElementById('tarot-spread-picker');
-  if (cdBadge) {
-    if (ready) {
-      cdBadge.className = 'badge tarot-cd-ready';
-      cdBadge.textContent = 'Sẵn sàng bốc quẻ mới (Chu kỳ 6h)';
-    } else {
-      cdBadge.className = 'badge tarot-cd-wait';
-      cdBadge.textContent = `Quẻ tiếp theo sau ${formatTarotCountdown(remMs)}`;
-    }
-  }
-
-  if (spreadPicker) {
-    spreadPicker.style.display = ready && !cur ? 'block' : 'none';
-  }
-}
-
-function showTarotModalImmediate() {
-  appState.isTarotModalOpen = true;
-  closeOtherPopupModals('tarot');
-  setTarotTab('today');
-  if (tarotModal) {
-    tarotModal.style.display = 'block';
-  }
-  if (dockBtnTarot) {
-    dockBtnTarot.classList.add('active');
-  }
-}
-
-export async function refreshTarotStatusUi(): Promise<TarotStatusResponse | null> {
+async function refreshTarotReadyDotOnly(): Promise<void> {
   try {
-    const res = await invoke<TarotStatusResponse>('tarot_get_status');
-    cachedTarotStatus = res;
-    displayedTarotReading = res.current_reading;
-    renderTarotHistoryList(res.history || []);
-    applyTarotReadingToModal(res.current_reading, false);
-    updateTarotCooldownCountdown();
-    if (appState.isTarotModalOpen) syncHitboxToRust(true);
-    return res;
+    const res = await invoke<{ can_draw: boolean }>('tarot_get_status');
+    const ready = Boolean(res?.can_draw);
+    if (dockTarotReadyDot) dockTarotReadyDot.style.display = ready ? 'block' : 'none';
+    if (dockToggleReadyDot) dockToggleReadyDot.style.display = ready ? 'block' : 'none';
   } catch {
-    return null;
-  }
-}
-
-function triggerDuckReactionForTarot(
-  rec: TarotReadingRecord,
-  onEffectComplete?: () => void
-) {
-  playTarotFlipSound(appState.posX, rec.fortune_code);
-  triggerDuckTarot3DFlipEffect(
-    rec.card_name_vi,
-    rec.card_name,
-    rec.fortune_code,
-    rec.fortune_label,
-    rec.is_reversed,
-    onEffectComplete
-  );
-
-  if (rec.fortune_code === 'dai_cat') {
-    appState.setExpression('happy', 5.0);
-    triggerBackflip();
-    fireAnimationTrigger('event', 'tarot_good', 'enter');
-    spawnParticles(appState.posX, appState.posY - 120, 22, 0xfacc15);
-  } else if (rec.fortune_code === 'tieu_cat') {
-    appState.setExpression('happy', 4.5);
-    triggerDance();
-    fireAnimationTrigger('event', 'tarot_good', 'enter');
-    spawnParticles(appState.posX, appState.posY - 120, 16, 0x34d399);
-  } else if (rec.fortune_code === 'binh_hoa') {
-    appState.setState('WAVING');
-    appState.setExpression('happy', 3.8);
-    spawnParticles(appState.posX, appState.posY - 110, 12, 0x38bdf8);
-  } else if (rec.fortune_code === 'tieu_hung') {
-    appState.setState('ALERT');
-    appState.setExpression('surprised', 4.2);
-    fireAnimationTrigger('event', 'tarot_bad', 'enter');
-    spawnParticles(appState.posX, appState.posY - 110, 14, 0xfb923c);
-  } else {
-    appState.setState('ALERT');
-    appState.setExpression('surprised', 4.8);
-    fireAnimationTrigger('event', 'tarot_bad', 'enter');
-    spawnParticles(appState.posX, appState.posY - 110, 18, 0xf87171);
-  }
-}
-
-let tarotSafetyTimer: number | null = null;
-
-async function performTarotDrawAndFlip(force = false) {
-  if (tarotDrawingInFlight) return;
-  tarotDrawingInFlight = true;
-  if (tarotSafetyTimer !== null) {
-    window.clearTimeout(tarotSafetyTimer);
-    tarotSafetyTimer = null;
-  }
-
-  // Ẩn bảng thẻ bài trước để trình diễn trọn vẹn hiệu ứng làm phép lật thẻ 3D
-  toggleTarotModal(false);
-  fireAnimationTrigger('tool', 'tarot', 'start');
-  speakMessage('[TAROT] Vịt đang xào bài & làm phép lật thẻ 3D...');
-
-  let tarotOk = false;
-  const drawBtn = document.getElementById('btn-tarot-draw-now') as HTMLButtonElement | null;
-  const forceBtn = document.getElementById('btn-tarot-force-draw') as HTMLButtonElement | null;
-  const replayBtn = document.getElementById('btn-tarot-replay-3d') as HTMLButtonElement | null;
-  const aiDeepBtn = document.getElementById('btn-tarot-ai-deep') as HTMLButtonElement | null;
-
-  const setButtonsBusy = (busy: boolean) => {
-    if (drawBtn) {
-      drawBtn.disabled = busy;
-      drawBtn.textContent = busy ? 'Đang làm phép 3D...' : 'Bốc & Lật Thẻ Tarot 3D Ngay';
-    }
-    if (forceBtn) {
-      forceBtn.disabled = busy;
-      forceBtn.textContent = busy ? 'Đang bốc quẻ...' : 'Bốc Quẻ Mới Ngay';
-    }
-    if (replayBtn) replayBtn.disabled = busy;
-    if (aiDeepBtn) aiDeepBtn.disabled = busy;
-  };
-  setButtonsBusy(true);
-
-  try {
-    const res = await invoke<TarotStatusResponse>('tarot_draw_card', { force });
-    cachedTarotStatus = res;
-    renderTarotHistoryList(res.history || []);
-    const rec = res.current_reading;
-    if (!rec) {
-      throw new Error('Không nhận được kết quả thẻ Tarot.');
-    }
-
-    tarotOk = true;
-    displayedTarotReading = rec;
-
-    let revealed = false;
-    const revealCardAfterEffect = () => {
-      if (revealed) return;
-      revealed = true;
-      if (tarotSafetyTimer !== null) {
-        window.clearTimeout(tarotSafetyTimer);
-        tarotSafetyTimer = null;
-      }
-      showTarotModalImmediate();
-      applyTarotReadingToModal(rec, true);
-      updateTarotCooldownCountdown();
-      syncHitboxToRust(true);
-      fireAnimationTrigger('tool', 'tarot', 'success');
-
-      const orientText = rec.is_reversed ? 'Ngược Chiều' : 'Thuận Chiều';
-      if (res.already_drawn_in_window) {
-        speakMessage(
-          `[TAROT 6H - ${rec.fortune_label}] Quẻ "${rec.card_name_vi}" (${orientText}, ${rec.luck_score}/100) vừa được mở! Bấm "Bốc Quẻ Mới Ngay" nếu muốn rút tiếp.`
-        );
-      } else {
-        speakMessage(
-          `[TAROT 6H - ${rec.fortune_label}] Lá "${rec.card_name_vi}" (${orientText}, ${rec.luck_score}/100): ${rec.summary_vi}`
-        );
-      }
-      tarotDrawingInFlight = false;
-      setButtonsBusy(false);
-    };
-
-    // Bảo hiểm phòng khi WebGL bị tạm dừng vẫn mở thẻ kết quả sau ~4.4s
-    tarotSafetyTimer = window.setTimeout(revealCardAfterEffect, 4400);
-    triggerDuckReactionForTarot(rec, revealCardAfterEffect);
-  } catch (err) {
-    fireAnimationTrigger('tool', 'tarot', tarotOk ? 'success' : 'error');
-    tarotDrawingInFlight = false;
-    setButtonsBusy(false);
-    speakMessage(`[TAROT LỖI] Không thể bốc thẻ lúc này: ${String(err)}`);
-  }
-}
-
-async function handleTarotEntryClick() {
-  if (tarotDrawingInFlight) return;
-  try {
-    const res = await invoke<TarotStatusResponse>('tarot_get_status');
-    cachedTarotStatus = res;
-    if (res.can_draw || !res.current_reading) {
-      await performTarotDrawAndFlip(false);
-      return;
-    }
-    displayedTarotReading = res.current_reading;
-    renderTarotHistoryList(res.history || []);
-    showTarotModalImmediate();
-    applyTarotReadingToModal(res.current_reading, false);
-    updateTarotCooldownCountdown();
-    syncHitboxToRust(true);
-  } catch {
-    await performTarotDrawAndFlip(false);
+    // ignore
   }
 }
 
@@ -4145,7 +3310,9 @@ export function toggleEnglishCoachModalLazy(
 export function toggleTarotModal(forceState?: boolean) {
   const next = forceState !== undefined ? forceState : !appState.isTarotModalOpen;
   if (next) {
-    void handleTarotEntryClick();
+    void loadTarotModule().then((mod) => {
+      void mod.handleTarotEntryClick();
+    });
     return;
   }
   appState.isTarotModalOpen = false;
@@ -4736,8 +3903,9 @@ export function syncHitboxToRust(force = false) {
   if (ingestHud && ingestHud.style.display !== 'none') {
     pushRect(ingestHud, true);
   }
-  if (stickyNotesWidget && stickyNotesWidget.style.display !== 'none') {
-    pushRect(stickyNotesWidget, true);
+  const stickyEl = getStickyNotesWidgetEl();
+  if (stickyEl && stickyEl.style.display !== 'none') {
+    pushRect(stickyEl, true);
   }
   const animManagerEl = document.getElementById('anim-manager-modal');
   if (animManagerEl && animManagerEl.style.display !== 'none') {
@@ -5065,6 +4233,7 @@ export function initUi() {
       localStorage.setItem('mate_eco_mode', String(appState.ecoMode));
       document.body.classList.toggle('eco-mode', appState.ecoMode);
       applyRendererEcoQuality();
+      void saveStudioConfigToSqlite();
       speakMessage(
         appState.ecoMode
           ? '[ECO MODE] Đã bật Chế độ Tiết Kiệm Pin (30 FPS khi đứng yên, tắt kính mờ blur; chạy mượt đầy đủ khi vịt cử động).'
@@ -5080,7 +4249,9 @@ export function initUi() {
     chkCfgAudioBeat3d.checked = appState.audioVisualizer3dEnabled;
     chkCfgAudioBeat3d.addEventListener('change', () => {
       appState.audioVisualizer3dEnabled = chkCfgAudioBeat3d.checked;
-      localStorage.setItem('mate_audio_viz_3d', String(appState.audioVisualizer3dEnabled));
+      localStorage.setItem('mate_audio_beat_3d', appState.audioVisualizer3dEnabled ? '1' : '0');
+      localStorage.removeItem('mate_audio_viz_3d');
+      void saveStudioConfigToSqlite();
       speakMessage(
         appState.audioVisualizer3dEnabled
           ? '[BEAT SYNC 3D] Đã bật Sân Khấu Sóng Nhạc 3D & Cảm Ứng Nhịp Bass theo âm thanh hệ thống.'
@@ -5254,8 +4425,11 @@ export function initUi() {
     appState.weatherSeasonOverride = (selectCfgWeatherSeason.value || 'auto') as WeatherSeasonSetting;
     localStorage.setItem('mate_weather_season', appState.weatherSeasonOverride);
     updateStudioWeatherPreviewUi();
+    void saveStudioConfigToSqlite();
     if (appState.weatherSourceMode === 'custom') {
       void syncLiveWeather3D('auto', false);
+    } else {
+      fireAnimationTrigger('event', `weather:${appState.weatherMode}`, 'enter');
     }
   });
 
@@ -5263,8 +4437,11 @@ export function initUi() {
     appState.weatherTimeOverride = (selectCfgWeatherTime.value || 'auto') as WeatherTimeSetting;
     localStorage.setItem('mate_weather_time', appState.weatherTimeOverride);
     updateStudioWeatherPreviewUi();
+    void saveStudioConfigToSqlite();
     if (appState.weatherSourceMode === 'custom') {
       void syncLiveWeather3D('auto', false);
+    } else {
+      fireAnimationTrigger('event', `weather:${appState.weatherMode}`, 'enter');
     }
   });
 
@@ -7102,6 +6279,7 @@ export function initUi() {
       btn.addEventListener('click', () => {
         equipAccessory3D(item.id, true);
         syncStudioCostumeActiveUi();
+        void saveStudioConfigToSqlite();
       });
       accGrid.appendChild(btn);
     }
@@ -7612,117 +6790,13 @@ export function initUi() {
   dockBtnP2p?.addEventListener('click', () => toggleP2pArenaModal());
   btnCloseP2p?.addEventListener('click', () => toggleP2pArenaModal(false));
 
-  // Hệ thống Tarot & Tử Vi 6 Giờ (chạy hiệu ứng 3D trước -> kết thúc mới mở thẻ bài kết quả)
+  // Hệ thống Tarot & Tử Vi 6 Giờ (Lazy-load module khi người dùng bấm mở)
   dockBtnTarot?.addEventListener('click', () => {
-    if (appState.isTarotModalOpen) {
-      toggleTarotModal(false);
-    } else {
-      void handleTarotEntryClick();
-    }
+    toggleTarotModal(!appState.isTarotModalOpen);
   });
   document.getElementById('dock-btn-english')?.addEventListener('click', () => toggleEnglishCoachModalLazy());
   document.getElementById('btn-open-english-coach')?.addEventListener('click', () => toggleEnglishCoachModalLazy(true, { tab: 'learn' }));
-  document.getElementById('btn-close-tarot')?.addEventListener('click', () => toggleTarotModal(false));
-  document.getElementById('tab-btn-tarot-today')?.addEventListener('click', () => setTarotTab('today'));
-  document.getElementById('tab-btn-tarot-history')?.addEventListener('click', () => {
-    setTarotTab('history');
-    void refreshTarotStatusUi();
-  });
-  document.getElementById('btn-tarot-draw-now')?.addEventListener('click', () => {
-    void performTarotDrawAndFlip(false);
-  });
-  document.getElementById('btn-tarot-force-draw')?.addEventListener('click', () => {
-    void performTarotDrawAndFlip(true);
-  });
-  document.getElementById('btn-tarot-replay-3d')?.addEventListener('click', () => {
-    const rec = displayedTarotReading || cachedTarotStatus?.current_reading;
-    if (!rec) return;
-    toggleTarotModal(false);
-    triggerDuckReactionForTarot(rec, () => {
-      showTarotModalImmediate();
-      applyTarotReadingToModal(rec, true);
-      updateTarotCooldownCountdown();
-      syncHitboxToRust(true);
-    });
-  });
-  document.getElementById('btn-tarot-ai-deep')?.addEventListener('click', async () => {
-    const rec = displayedTarotReading || cachedTarotStatus?.current_reading;
-    if (!rec) return;
-    const btn = document.getElementById('btn-tarot-ai-deep') as HTMLButtonElement | null;
-    const aiBox = document.getElementById('tarot-ai-box');
-    if (btn) {
-      btn.disabled = true;
-      btn.textContent = 'Đang luận giải Tử Vi x Tarot...';
-    }
-    const orientStr = rec.is_reversed ? 'Ngược Chiều (Reversed)' : 'Thuận Chiều (Upright)';
-    const prompt = `Bạn là bậc thầy Tarot kết hợp Tử Vi Đông Phương. Hãy luận giải ngắn gọn, sắc sảo (4 gạch đầu dòng súc tích bằng tiếng Việt, KHÔNG dùng emoji) cho quẻ hiện tại:
-- Lá bài Tarot: ${rec.card_name_vi} (${rec.card_name}) - ${orientStr}
-- Ý nghĩa gốc: ${rec.meaning_en || rec.summary_vi}
-- Kết quả phân định: ${rec.fortune_label} (${rec.luck_score}/100)
-- Tử Vi: ${rec.can_chi_day}, Hành ${rec.ngu_hanh}, Màu hợp mệnh: ${rec.lucky_color}
-Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Điều cần tránh/hóa giải, (4) Một câu nhắn tích cực.`;
-
-    try {
-      let aiReply = '';
-      try {
-        const routed = await invoke<{ reply: string }>('ask_9router', {
-          preferred: null,
-          apiKey: geminiApiKey || null,
-          systemPrompt: 'Trả lời tiếng Việt tự nhiên, thực tế, không emoji, đúng 4 gạch đầu dòng.',
-          messages: [{ role: 'user', content: prompt }],
-          jsonMode: false,
-          maxOutputTokens: 1024,
-        });
-        aiReply = routed.reply;
-      } catch {
-        try {
-          aiReply = await invoke<string>('ask_gemini', {
-            apiKey: geminiApiKey || '',
-            model: geminiModel,
-            systemPrompt: 'Trả lời tiếng Việt tự nhiên, thực tế, không emoji, đúng 4 gạch đầu dòng.',
-            messages: [{ role: 'user', content: prompt }],
-            jsonMode: false,
-          });
-        } catch {
-          aiReply = await invoke<string>('ask_ollama', {
-            model: ollamaModel,
-            messages: [
-              { role: 'system', content: 'Trả lời tiếng Việt ngắn gọn, không emoji.' },
-              { role: 'user', content: prompt },
-            ],
-          });
-        }
-      }
-
-      const cleaned = aiReply.trim();
-      if (cleaned) {
-        rec.ai_deep_reading = cleaned;
-        const histMatch = cachedTarotStatus?.history?.find((h) => h.id === rec.id);
-        if (histMatch) histMatch.ai_deep_reading = cleaned;
-        await invoke('tarot_save_ai_reading', { id: rec.id, aiReading: cleaned }).catch(() => { });
-        if (aiBox) {
-          aiBox.style.display = 'block';
-          aiBox.textContent = `[LUẬN GIẢI SÂU AI]\n${cleaned}`;
-        }
-        syncHitboxToRust(true);
-      }
-    } catch (err) {
-      if (aiBox) {
-        aiBox.style.display = 'block';
-        aiBox.textContent = `[AI LUẬN GIẢI LỖI] Chưa kết nối được Gemini hoặc Ollama Local: ${String(err)}`;
-      }
-    } finally {
-      if (btn) {
-        btn.disabled = false;
-        btn.textContent = 'Luận Giải Sâu AI (Tử Vi x Tarot)';
-      }
-    }
-  });
-
-  void refreshTarotStatusUi();
-  setInterval(() => {
-    updateTarotCooldownCountdown();
-  }, 1000);
+  void refreshTarotReadyDotOnly();
   document.getElementById('btn-minimize-p2p')?.addEventListener('click', () => toggleP2pArenaModal(false));
   document.getElementById('btn-p2p-expand-modal')?.addEventListener('click', () => toggleP2pArenaModal());
 
@@ -8339,6 +7413,12 @@ Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Đ
   });
 
   // Nạp danh sách Ghi chú & Lịch hẹn từ SQLite + kiểm tra chuông nhắc lịch mỗi 10 giây
+  initStickyNotesUi({
+    syncHitboxToRust,
+    speakMessage,
+    toggleBubbleVisibility,
+    showSuggestionButtons,
+  });
   void loadScheduledNotesFromSqlite(true);
   setInterval(() => {
     checkScheduledNotesTick();

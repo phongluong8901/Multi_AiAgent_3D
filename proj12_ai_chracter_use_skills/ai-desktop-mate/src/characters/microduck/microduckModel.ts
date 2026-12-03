@@ -21,6 +21,7 @@ import {
 } from '../rigState';
 import { resetFaceCanvas } from '../animeIdol/animeFace';
 import { reattachActiveAccessory } from '../accessories3d';
+import { clearAvatarGroupSafely } from '../../core/threeDispose';
 
 function mergeStaticMeshesInGroup(
   group: THREE.Group,
@@ -121,7 +122,7 @@ function buildMicroDuckHierarchy(
   const localFeet: THREE.Group[] = [];
 
   if (bindGlobalRig) {
-    appState.avatarGroup.clear();
+    clearAvatarGroupSafely();
     appState.ensureHitbox();
     appState.avatarGroup.add(appState.hitBoxMesh);
 

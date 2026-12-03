@@ -19,9 +19,10 @@ import {
 } from '../rigState';
 import { initFaceCanvas } from './animeFace';
 import { reattachActiveAccessory } from '../accessories3d';
+import { clearAvatarGroupSafely } from '../../core/threeDispose';
 
 export function createDetailedAnimeCharacter() {
-  appState.avatarGroup.clear();
+  clearAvatarGroupSafely();
   appState.ensureHitbox();
   appState.avatarGroup.add(appState.hitBoxMesh);
 

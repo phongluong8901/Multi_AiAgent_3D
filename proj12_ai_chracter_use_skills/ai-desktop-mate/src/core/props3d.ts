@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { scene } from './scene';
 import { appState } from './state';
+import { disposeObject3D } from './threeDispose';
 import { createCloneMicroDuckMesh } from '../characters/microduck/microduckModel';
 import { buildCostumeAttachmentsForClone } from '../characters/accessories3d';
 
@@ -46,26 +47,7 @@ const MAX_ACTIVE_PROPS = 2;
 const activeProps: ActiveActionProp[] = [];
 
 function disposeObjectTree(root: THREE.Object3D) {
-  const geos = new Set<THREE.BufferGeometry>();
-  const mats = new Set<THREE.Material>();
-  const textures = new Set<THREE.Texture>();
-  root.traverse((obj) => {
-    if (obj instanceof THREE.Mesh || obj instanceof THREE.Line || obj instanceof THREE.LineSegments) {
-      if (obj.geometry) geos.add(obj.geometry);
-      if (Array.isArray(obj.material)) {
-        obj.material.forEach((m) => mats.add(m));
-      } else if (obj.material) {
-        mats.add(obj.material);
-      }
-    }
-  });
-  mats.forEach((m) => {
-    const anyM = m as THREE.MeshBasicMaterial;
-    if (anyM.map) textures.add(anyM.map);
-  });
-  textures.forEach((tx) => tx.dispose());
-  geos.forEach((g) => g.dispose());
-  mats.forEach((m) => m.dispose());
+  disposeObject3D(root);
 }
 
 function buildBooksProp(root: THREE.Group): ActiveActionProp['onUpdate'] {

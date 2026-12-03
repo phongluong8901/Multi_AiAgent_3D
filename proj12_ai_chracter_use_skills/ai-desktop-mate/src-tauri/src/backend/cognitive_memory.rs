@@ -727,7 +727,31 @@ pub fn extract_and_learn_sync(
         ];
         let matched: Vec<&str> = stacks.into_iter().filter(|s| norm.contains(s)).collect();
         if !matched.is_empty() {
-            if upsert_fact_db(db, "work_tech_stack", &matched.join(", "), "work", 160).is_ok() {
+            let mut merged: Vec<String> = Vec::new();
+            if let Ok(sel) =
+                db.prepare("SELECT value FROM cognitive_facts WHERE key = 'work_tech_stack' LIMIT 1")
+            {
+                unsafe {
+                    if (db.api.step)(sel) == SQLITE_ROW {
+                        let existing_val = db.col_str(sel, 0);
+                        for part in existing_val.split(',') {
+                            let clean = part.trim();
+                            if !clean.is_empty()
+                                && !merged.iter().any(|x| x.eq_ignore_ascii_case(clean))
+                            {
+                                merged.push(clean.to_string());
+                            }
+                        }
+                    }
+                    (db.api.finalize)(sel);
+                }
+            }
+            for s in matched {
+                if !merged.iter().any(|x| x.eq_ignore_ascii_case(s)) {
+                    merged.push(s.to_string());
+                }
+            }
+            if upsert_fact_db(db, "work_tech_stack", &merged.join(", "), "work", 160).is_ok() {
                 learned += 1;
             }
         }
@@ -794,6 +818,8 @@ pub fn extract_and_learn_sync(
             upsert_entity_db(db, "latest_google_sheet", "google_sheet", "Google Sheet gần nhất", clean);
         } else if clean.starts_with("https://docs.google.com/document/") {
             upsert_entity_db(db, "latest_google_doc", "google_doc", "Google Doc gần nhất", clean);
+        } else if clean.contains("/apps/app_") && clean.starts_with("http") {
+            upsert_entity_db(db, "latest_live_web_app", "live_web_app", "Live Web App gần nhất", clean);
         } else if (clean.contains(":\\") || clean.starts_with("outputs/"))
             && (clean.ends_with(".xlsx")
                 || clean.ends_with(".csv")
@@ -868,6 +894,22 @@ pub fn cog_build_context(
 
     scored_facts.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let matched_facts: Vec<CognitiveFact> = scored_facts.into_iter().take(10).map(|(_, f)| f).collect();
+
+    if !matched_facts.is_empty() {
+        let now_ts = now_unix();
+        for f in &matched_facts {
+            if let Ok(touch_stmt) = db.prepare(
+                "UPDATE cognitive_facts SET access_count = access_count + 1, last_accessed_at = ?1 WHERE key = ?2",
+            ) {
+                db.bind_str(touch_stmt, 2, &f.key);
+                unsafe {
+                    (db.api.bind_int64)(touch_stmt, 1, now_ts);
+                    (db.api.step)(touch_stmt);
+                    (db.api.finalize)(touch_stmt);
+                }
+            }
+        }
+    }
 
     let active_rules = read_all_rules(db, true);
     let playbooks = read_all_playbooks(db);
@@ -1186,6 +1228,15 @@ pub fn cog_consolidate_sleep(state: State<'_, MemoryState>) -> Result<SleepConso
                 (db.api.step)(del_stmt);
                 (db.api.finalize)(del_stmt);
             }
+        }
+    }
+
+    // Prune expired tool result cache entries during sleep consolidation
+    if let Ok(cache_del) = db.prepare("DELETE FROM tool_result_cache WHERE (?1 - created_at) > ttl_sec") {
+        unsafe {
+            (db.api.bind_int64)(cache_del, 1, now);
+            (db.api.step)(cache_del);
+            (db.api.finalize)(cache_del);
         }
     }
 

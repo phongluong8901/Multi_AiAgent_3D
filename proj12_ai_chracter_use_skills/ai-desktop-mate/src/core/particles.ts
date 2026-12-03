@@ -4,6 +4,7 @@ import { appState } from './state';
 import { ParticleItem } from './types';
 import { isP2pSessionActive } from './p2pArena';
 import { disposeWeather3D, updateWeather3D, WeatherParticlePayload } from './weather3d';
+import { disposeObject3D } from './threeDispose';
 
 interface ShockwaveItem {
   mesh: THREE.Mesh;
@@ -557,6 +558,7 @@ export function spawnAlertEffect(x: number, y: number) {
 export function clearLadder() {
   if (ladderMesh) {
     scene.remove(ladderMesh);
+    disposeObject3D(ladderMesh);
     ladderMesh = null;
   }
 }
@@ -597,6 +599,7 @@ export function spawnLadder(x: number, y1: number, y2: number) {
 export function clearBlackHole() {
   for (const portal of blackHolePortals) {
     scene.remove(portal.group);
+    disposeObject3D(portal.group);
   }
   blackHolePortals.length = 0;
 }
@@ -729,6 +732,7 @@ export function showJetpack(visible: boolean) {
   if (!visible) {
     if (jetpackMesh) {
       scene.remove(jetpackMesh);
+      disposeObject3D(jetpackMesh);
       jetpackMesh = null;
     }
     return;
@@ -786,6 +790,7 @@ export function show3DRadar(visible: boolean) {
   if (!visible) {
     if (radarMesh) {
       scene.remove(radarMesh);
+      disposeObject3D(radarMesh);
       radarMesh = null;
     }
     radarTimer = 0;
@@ -925,6 +930,7 @@ export function showFishingRod(
   if (!visible) {
     if (fishingRodMesh) {
       scene.remove(fishingRodMesh);
+      disposeObject3D(fishingRodMesh);
       fishingRodMesh = null;
     }
     fishingState = null;
@@ -932,6 +938,7 @@ export function showFishingRod(
   }
   if (fishingRodMesh) {
     scene.remove(fishingRodMesh);
+    disposeObject3D(fishingRodMesh);
     fishingRodMesh = null;
   }
 
@@ -1043,6 +1050,7 @@ export function showParachute(visible: boolean) {
   if (!visible) {
     if (parachuteMesh) {
       scene.remove(parachuteMesh);
+      disposeObject3D(parachuteMesh);
       parachuteMesh = null;
     }
     return;
@@ -1085,6 +1093,7 @@ export function showParachute(visible: boolean) {
 export function clearFoodItem() {
   if (foodMesh) {
     scene.remove(foodMesh);
+    disposeObject3D(foodMesh);
     foodMesh = null;
   }
   appState.foodTarget = null;
@@ -1129,7 +1138,9 @@ export function spawnFoodItem(x: number, y: number) {
 }
 
 export function spawnFrameHighlight(x: number, y: number, w: number, h: number) {
-  const geo = new THREE.EdgesGeometry(new THREE.BoxGeometry(Math.max(20, w), Math.max(20, h), 8));
+  const boxGeo = new THREE.BoxGeometry(Math.max(20, w), Math.max(20, h), 8);
+  const geo = new THREE.EdgesGeometry(boxGeo);
+  boxGeo.dispose();
   const mat = new THREE.LineBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
@@ -1438,6 +1449,7 @@ export function updateParticles(delta: number) {
         spawnShockwave(portal.x, portal.y - 55 * s, 0x06b6d4);
       }
       scene.remove(portal.group);
+      disposeObject3D(portal.group);
       blackHolePortals.splice(i, 1);
       continue;
     }

@@ -106,8 +106,12 @@ export class AppState {
   systemAudioBpm: number = 0;
   audioBeatPulse: number = 0;
   isSystemMusicPlaying: boolean = false;
-  audioVisualizer3dEnabled: boolean =
-    localStorage.getItem('mate_audio_beat_3d') !== '0';
+  audioVisualizer3dEnabled: boolean = (() => {
+    const raw =
+      localStorage.getItem('mate_audio_beat_3d') ??
+      localStorage.getItem('mate_audio_viz_3d');
+    return raw !== '0' && raw !== 'false';
+  })();
   isSmartDropzoneOpen: boolean = false;
   keyPressTotal: number = 0;
   cursorIdleMs: number = 0;

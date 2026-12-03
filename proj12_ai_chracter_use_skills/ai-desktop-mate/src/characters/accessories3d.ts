@@ -1601,7 +1601,11 @@ export function equipAccessory3D(
     }
   }
 
-  window.dispatchEvent(new CustomEvent('duck-accessory-changed', { detail: { type: target } }));
+  window.dispatchEvent(
+    new CustomEvent('duck-accessory-changed', {
+      detail: { type: target, announce },
+    })
+  );
   return target;
 }
 

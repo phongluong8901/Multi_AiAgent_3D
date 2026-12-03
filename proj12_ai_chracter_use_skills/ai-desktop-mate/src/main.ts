@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { listen } from '@tauri-apps/api/event';
+import { initAnimationManagerUi } from './frontend/components/animationManagerModal';
 import { appState } from './core/state';
 import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene';
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
@@ -53,7 +54,7 @@ import {
 } from './core/animationBinder';
 import { initUiMotion } from './frontend/uiMotion';
 import { sampleActiveVoiceLipSync } from './frontend/features/voiceTts';
-import { needsFullScreenForWebEggs } from './frontend/features/liveWebEggUi';
+import { getWebEggScreenBounds } from './frontend/features/liveWebEggUi';
 
 const container = document.getElementById('canvas-container') as HTMLElement;
 initScene(container);
@@ -107,9 +108,7 @@ try {
 try {
   initAnimationBinder();
   initUiMotion();
-  void import('./frontend/components/animationManagerModal')
-    .then(({ initAnimationManagerUi }) => initAnimationManagerUi())
-    .catch((err) => console.error('[AnimManager] Lazy init error:', err));
+  initAnimationManagerUi();
 } catch (err) {
   console.error('[INIT ERROR] initAnimationBinder failed:', err);
 }
@@ -151,6 +150,7 @@ let lastWakeCursorY = appState.globalCursorY;
 let lastRenderedPosX = appState.posX;
 let lastRenderedPosY = appState.posY;
 let lastRenderedFacing = appState.facingAngle;
+let lastHitboxSyncMs = 0;
 let rafId: number | null = null;
 let idleTimerId: number | null = null;
 let wasThrottledIdle = false;
@@ -241,20 +241,20 @@ function animate() {
   );
   const cursorWake = cursorMoved && cursorDistToDuck < 280;
 
-  const needsFullScreen =
+  const isFullScreenMotion =
     isWaterPoolActive() ||
     isWindowSwingActive() ||
     hasRhythmGooseVisuals() ||
     isP2pSessionActive() ||
     isDesktopIconTaskActive() ||
-    hasWideParticlesOrEffects() ||
-    needsFullScreenForWebEggs() ||
     appState.activeWindowTask !== null ||
     appState.state === 'FLYING_ROCKET' ||
     appState.state === 'PARACHUTING' ||
     appState.state === 'CLIMBING' ||
     appState.state === 'SWIMMING' ||
     appState.state === 'SWINGING_WINDOW';
+
+  const needsFullScreen = isFullScreenMotion || hasWideParticlesOrEffects();
 
   const isSettling =
     Math.abs(appState.posX - lastRenderedPosX) > 0.25 ||
@@ -269,7 +269,7 @@ function animate() {
 
   const isActiveMotion =
     ACTIVE_MOTION_STATES.has(appState.state) ||
-    needsFullScreen ||
+    isFullScreenMotion ||
     appState.rhythmIntensity > 0.12 ||
     hasActiveActionProps3D() ||
     cursorWake ||
@@ -290,10 +290,11 @@ function animate() {
 
   const deepIdle = !isActiveMotion && idleStillSec >= 12.0;
   const shouldThrottleIdle = !isActiveMotion && (appState.ecoMode || idleStillSec >= 3.0);
+  const deepIdleMs = appState.ecoMode ? 66 : 50;
   if (deepIdle) {
-    if (now - lastFrameMs < 80) {
+    if (now - lastFrameMs < deepIdleMs) {
       wasThrottledIdle = true;
-      scheduleNextFrame(80);
+      scheduleNextFrame(deepIdleMs);
       return;
     }
   } else if (shouldThrottleIdle) {
@@ -441,11 +442,19 @@ function animate() {
   updateUiPosition(true, delta);
   applyAnimationOverlayFrame(delta);
 
-  syncHitboxToRust();
+  const needHitboxSync =
+    !shouldThrottleIdle ||
+    Math.abs(appState.posX - lastRenderedPosX) > 1.5 ||
+    Math.abs(appState.posY - lastRenderedPosY) > 1.5 ||
+    now - lastHitboxSyncMs >= 120;
+  if (needHitboxSync) {
+    syncHitboxToRust();
+    lastHitboxSyncMs = now;
+  }
   lastRenderedPosX = appState.posX;
   lastRenderedPosY = appState.posY;
   lastRenderedFacing = appState.facingAngle;
-  renderSceneOptimized(needsFullScreen, delta);
+  renderSceneOptimized(needsFullScreen, delta, getWebEggScreenBounds());
   wasThrottledIdle = shouldThrottleIdle;
   scheduleNextFrame(shouldThrottleIdle ? 24 : 0);
 }
