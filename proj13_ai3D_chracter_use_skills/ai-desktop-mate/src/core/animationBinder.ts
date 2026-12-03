@@ -33,6 +33,10 @@ import {
   setRlPolicy,
 } from '../physics/microduckRlEngine';
 import {
+  isRlArena3dActive,
+  stopRlArena3d,
+} from './microduckRlArena3d';
+import {
   spawnParticles,
   spawnShockwave,
   spawnScanEffect,
@@ -222,7 +226,7 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     defaultDuration: 4.0,
     featured: true,
     defaultFx: 'sparkle',
-    description: 'Chạy policy microduck_sitstand.onnx: hạ trọng tâm ngồi xuống hoặc đứng dậy mượt mà',
+    description: 'Chạy policy alpha_sitstand.onnx: hạ trọng tâm ngồi xuống hoặc đứng dậy mượt mà, xoay đầu không ngã ngửa',
     phaseNote: 'Bấm lần nữa để đứng dậy / ngồi xuống',
     soundCues: [{ atSec: 0.25, sound: 'mutter' }],
     ledColor: () => 0xa78bfa,
@@ -233,17 +237,76 @@ export const CLIP_CATALOG: AnimClipDef[] = [
   },
   {
     id: 'rl_roulade_roll',
-    label: 'MuJoCo: Lăn Lộn 360 Độ',
+    label: 'MuJoCo: Lăn Trước 360 Độ',
     group: 'motion',
     rlPolicy: 'roulade',
-    defaultDuration: 2.4,
+    defaultDuration: 2.3,
     featured: true,
     defaultFx: 'shockwave',
-    description: 'Chạy policy microduck_roulade.onnx: cuộn tròn lăn nhào vật lý rồi tự đứng dậy',
+    description: 'Chạy policy roulade.onnx: cuộn tròn lăn nhào về trước rồi tự đứng dậy bằng chân',
     phaseNote: 'Lộn nhào 360 độ tiếp đất bằng chân',
     soundCues: [{ atSec: 0.1, sound: 'whoosh' }, { atSec: 1.75, sound: 'land' }],
     ledColor: () => 0x0ea5e9,
     pose: (_t, p) => ({ rootRotX: p * TAU, hipsY: -8 * bell(p) }),
+  },
+  {
+    id: 'rl_sideroll',
+    label: 'MuJoCo: Lộn Ngang 360 Độ',
+    group: 'motion',
+    rlPolicy: 'sideroll',
+    defaultDuration: 1.7,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Chạy policy xinhuagu_sideroll.onnx: lăn ngang 360 độ trái/phải tốc độ cao (~0.93s) rồi bật đứng dậy',
+    phaseNote: 'Tự đảo chiều Trái / Phải mỗi lần kích hoạt',
+    soundCues: [{ atSec: 0.08, sound: 'whoosh' }, { atSec: 1.0, sound: 'land' }],
+    ledColor: () => 0xa855f7,
+    pose: (_t, p) => ({ rootRotZ: p * TAU, hipsY: -6 * bell(p) }),
+  },
+  {
+    id: 'rl_running',
+    label: 'MuJoCo: Chạy Nước Rút 3D',
+    group: 'motion',
+    rlPolicy: 'running',
+    defaultDuration: 3.0,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Chạy policy running.onnx: bứt tốc chạy nhanh trên sàn và giảm tốc dừng thăng bằng mượt vào velstand',
+    phaseNote: 'Tốc độ cao + tự giữ thăng bằng khi dừng',
+    soundCues: [{ atSec: 0.1, sound: 'whoosh' }],
+    ledColor: () => 0x3b82f6,
+    pose: (t) => ({ torsoX: 0.14, legLX: Math.sin(t * 18) * 0.55, legRX: -Math.sin(t * 18) * 0.55 }),
+  },
+  {
+    id: 'rl_backwards_scoot',
+    label: 'MuJoCo: Ngồi Lết Lùi',
+    group: 'lifelike',
+    rlPolicy: 'backwards_scoot',
+    defaultDuration: 6.2,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chuỗi tự động: ngồi xuống (alpha_sitstand) -> lết lùi bằng mông (backwards_scoot.onnx) -> đứng dậy',
+    phaseNote: 'Tự động ngồi xuống rồi lùi tránh mượt mà',
+    soundCues: [{ atSec: 1.7, sound: 'mutter' }],
+    ledColor: () => 0x38bdf8,
+    pose: (t, p) => {
+      const k = bell(p);
+      return { hipsY: -18 * k, hipsZ: -Math.sin(p * Math.PI) * 14, legLX: -0.65 * k, legRX: -0.65 * k, torsoX: Math.sin(t * 8) * 0.06 };
+    },
+  },
+  {
+    id: 'rl_standup',
+    label: 'MuJoCo: Tự Đứng Dậy Từ Sàn',
+    group: 'lifelike',
+    rlPolicy: 'standup',
+    defaultDuration: 3.6,
+    featured: false,
+    defaultFx: 'sparkle',
+    description: 'Chạy policy xinhuagu_standup_teacher_v3.onnx: tự chống chân/mỏ bật dậy thăng bằng khi nằm hoặc vấp ngã',
+    phaseNote: 'Phục hồi thăng bằng vật lý thực',
+    soundCues: [{ atSec: 0.2, sound: 'mutter' }, { atSec: 2.2, sound: 'chime' }],
+    ledColor: () => 0x10b981,
+    pose: (_t, p) => ({ hipsY: -14 * (1 - p), torsoX: 0.45 * (1 - p) }),
   },
   {
     id: 'rl_ball_kick',
@@ -253,8 +316,8 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     defaultDuration: 3.1,
     featured: true,
     defaultFx: 'confetti',
-    description: 'Chạy policy microduck_ball_kick.onnx: triệu hồi bóng 3D trước chân phải và sút tung',
-    phaseNote: 'Tương tác bóng vật lý thực trong MuJoCo',
+    description: 'Chạy cặp policy ball_kick_right / ball_kick_left.onnx trong Không Gian 3D với khung thành',
+    phaseNote: 'Tương tác bóng vật lý thực cả 2 chân trong MuJoCo',
     soundCues: [{ atSec: 0.75, sound: 'whoosh' }, { atSec: 0.9, sound: 'chime' }],
     ledColor: () => 0xf97316,
     pose: (_t, p) => ({ legRX: -0.8 * bell(p), torsoX: 0.18 * bell(p) }),
@@ -267,11 +330,39 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     defaultDuration: 2.9,
     featured: true,
     defaultFx: 'stars',
-    description: 'Chạy policy microduck_ground_pick.onnx: cúi gập người sát mặt sàn rồi nâng lên',
-    phaseNote: 'Theo pha sin/cos chuẩn training',
+    description: 'Chạy policy static_grasp.onnx trong Sàn 3D: đi tới vật phẩm và cúi sát sàn gắp chính xác',
+    phaseNote: 'Gắp sát sàn ~1 cm chuẩn StaticGrasp',
     soundCues: [{ atSec: 0.9, sound: 'curious' }],
     ledColor: () => 0x34d399,
     pose: (_t, p) => ({ torsoX: 0.55 * bell(p), neckX: 0.35 * bell(p), hipsY: -10 * bell(p) }),
+  },
+  {
+    id: 'rl_step_up',
+    label: 'MuJoCo: Leo Bậc Thềm 25mm',
+    group: 'motion',
+    rlPolicy: 'step_up',
+    defaultDuration: 5.0,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Chạy policy step_up.onnx trong Không Gian 3D: tiến sát bậc thềm 25mm rồi bước chân lên đỉnh bậc thăng bằng',
+    phaseNote: 'Bậc thềm vật lý 25mm thực trong MuJoCo',
+    soundCues: [{ atSec: 0.3, sound: 'whoosh' }, { atSec: 1.8, sound: 'chime' }],
+    ledColor: () => 0x38bdf8,
+    pose: (_t, p) => ({ hipsY: p * 12, torsoX: 0.16 * bell(p) }),
+  },
+  {
+    id: 'rl_roller_crouch',
+    label: 'MuJoCo: Cúi Trượt Bánh Xe Patin',
+    group: 'motion',
+    rlPolicy: 'roller_crouch',
+    defaultDuration: 3.6,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Tự bật cấu hình bánh xe patin (robot_groundcontact_rollers.xml) và chạy roller_crouch.onnx hạ trọng tâm trượt thấp',
+    phaseNote: 'Tương thích bánh xe patin + action_scale 0.8',
+    soundCues: [{ atSec: 0.15, sound: 'whoosh' }],
+    ledColor: () => 0xf59e0b,
+    pose: (_t, p) => ({ hipsY: -14 * bell(p), torsoX: 0.25 * bell(p) }),
   },
   {
     id: 'rl_spin_turn',
@@ -3051,6 +3142,21 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
   const targetPolicy = clip.rlPolicy ?? CLIP_TO_RL_POLICY_MAP[clip.id] ?? null;
   if (!targetPolicy) return;
 
+  if (
+    targetPolicy === 'ball_kick' ||
+    targetPolicy === 'ball_kick_left' ||
+    targetPolicy === 'ground_pick' ||
+    targetPolicy === 'step_up' ||
+    targetPolicy === 'roller' ||
+    targetPolicy === 'roller_crouch'
+  ) {
+    window.dispatchEvent(new CustomEvent('microduck-request-skill', { detail: { policy: targetPolicy } }));
+    return;
+  }
+  if (isRlArena3dActive()) {
+    stopRlArena3d(false);
+  }
+
   if (rlSitRestoreTimer !== null) {
     window.clearTimeout(rlSitRestoreTimer);
     rlSitRestoreTimer = null;
@@ -3061,6 +3167,11 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
     appState.setState('WALKING');
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
     setRlCommand({ vx: 0.25, vy: 0, wz: 0 });
+  } else if (targetPolicy === 'running') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 3.0);
+    appState.setState('WALKING');
+    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: 2.8 });
+    setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
   } else if (targetPolicy === 'stand') {
     appState.rlManualOverrideTimer = 0;
     appState.setState('IDLE');
@@ -3083,18 +3194,23 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
         }
       }, Math.round(Math.max(1.4, durationSec - 1.2) * 1000));
     }
+  } else if (targetPolicy === 'backwards_scoot') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 6.4);
+    appState.setState('IDLE');
+    setRlPolicy('backwards_scoot');
+    setRlCommand({ vx: -0.07, vy: 0, wz: 0 });
   } else if (targetPolicy === 'roulade') {
-    appState.rlManualOverrideTimer = Math.max(durationSec, 2.4);
+    appState.rlManualOverrideTimer = Math.max(durationSec, 2.3);
     appState.setState('IDLE');
-    setRlPolicy('roulade', { autoReturnPolicy: 'stand', durationSec: 2.3 });
-  } else if (targetPolicy === 'ball_kick') {
-    appState.rlManualOverrideTimer = Math.max(durationSec, 3.1);
+    setRlPolicy('roulade', { autoReturnPolicy: 'stand', durationSec: 2.2 });
+  } else if (targetPolicy === 'sideroll') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 1.7);
     appState.setState('IDLE');
-    setRlPolicy('ball_kick', { autoReturnPolicy: 'stand', durationSec: 3.0 });
-  } else if (targetPolicy === 'ground_pick') {
-    appState.rlManualOverrideTimer = Math.max(durationSec, 2.9);
+    setRlPolicy('sideroll', { autoReturnPolicy: 'stand', durationSec: 1.5 });
+  } else if (targetPolicy === 'standup') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 3.6);
     appState.setState('IDLE');
-    setRlPolicy('ground_pick', { autoReturnPolicy: 'stand', durationSec: 2.8 });
+    setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.5 });
   } else if (targetPolicy === 'spin') {
     appState.rlManualOverrideTimer = Math.max(durationSec, 2.5);
     appState.setState('IDLE');
@@ -3205,6 +3321,9 @@ export function stopAllClips() {
     rlSitRestoreTimer = null;
   }
   if (isRealMicroDuckMounted() && isMicroDuckRlReady()) {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
     appState.rlManualOverrideTimer = 0;
     setRlPolicy('stand');
     setRlCommand({ vx: 0, vy: 0, wz: 0, bodyX: 0, bodyY: 0, bodyZ: 0, bodyRoll: 0, bodyPitch: 0, bodyYaw: 0 });

@@ -205,7 +205,7 @@ export const studioModalHtml = `
         <div class="studio-section-title">Kho Nhân Vật 3D &amp; VRM Thực Tế</div>
         <div class="preset-list">
           <button id="preset-microduck-rl" class="preset-btn" type="button">
-            <span>MicroDuck Real RL (MuJoCo + 7 ONNX Skills)</span>
+            <span>MicroDuck Real RL (MuJoCo + 11 ONNX Skills)</span>
             <span class="preset-tag" style="background: rgba(16, 185, 129, 0.25); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.45);">Real Physics</span>
           </button>
           <button id="preset-microduck" class="preset-btn" type="button">
@@ -229,14 +229,23 @@ export const studioModalHtml = `
 
         <div class="studio-subcard" style="margin-top: 8px; border-color: rgba(52, 211, 153, 0.35);">
           <div class="studio-subcard-title" style="color: #6ee7b7;">Di Chuyển &amp; Kỹ Năng Riêng Cho MicroDuck MuJoCo RL</div>
+          <div style="margin-bottom: 6px;">
+            <button class="action-btn" type="button" data-rl-toggle-rollers="1" style="width: 100%; background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.4); color: #fde68a;">Bánh Xe Patin: TẮT (Chân Phẳng)</button>
+          </div>
           <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-            <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ 3D</button>
+            <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ / Lướt</button>
+            <button class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
             <button class="action-btn" type="button" data-rl-skill="stand">Đứng Yên</button>
             <button class="action-btn" type="button" data-rl-skill="sitstand">Ngồi / Đứng</button>
+            <button class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
             <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
-            <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Lộn</button>
-            <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng</button>
-            <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ</button>
+            <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
+            <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
+            <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
+            <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
+            <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
+            <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
+            <button class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
             <button class="action-btn" type="button" data-rl-skill="reset">Reset</button>
           </div>
         </div>

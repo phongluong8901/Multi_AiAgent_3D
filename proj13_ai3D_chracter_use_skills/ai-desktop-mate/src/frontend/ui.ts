@@ -123,6 +123,7 @@ import {
   registerAccessorySpeakCallback,
   registerCostumeColorSyncCallback,
   setMicroDuckRlMode,
+  setMicroDuckRollersMode,
   switchBuiltinCharacterType,
   triggerRealMicroDuckSkill,
   equipAccessory3D,
@@ -133,7 +134,13 @@ import {
   getSitTargetFlag,
   isMicroDuckRlReady,
   resetMicroDuckRl,
+  type MicroDuckRlPolicyId,
 } from '../physics/microduckRlEngine';
+import {
+  getRlArenaHudElement,
+  isRlArena3dActive,
+  stopRlArena3d,
+} from '../core/microduckRlArena3d';
 import {
   clearTemporaryAccessoryTimer,
   triggerGooseMischiefMode,
@@ -3808,7 +3815,8 @@ export function syncHitboxToRust(force = false) {
     ? 'exp'
     : `${Math.round(orbX / 6)},${Math.round(orbY / 6)}`;
   const eggHitKey = getWebEggHitboxSig();
-  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}|${eggHitKey}`;
+  const arenaKey = isRlArena3dActive() ? 1 : 0;
+  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}|${eggHitKey}|${arenaKey}`;
 
   if (!force) {
     if (charKey === lastCharHitboxKey && now - lastHitboxUiScanAt < 450) {
@@ -3923,6 +3931,10 @@ export function syncHitboxToRust(force = false) {
   const animManagerEl = document.getElementById('anim-manager-modal');
   if (animManagerEl && animManagerEl.style.display !== 'none') {
     pushRect(animManagerEl, true);
+  }
+  const rlArenaHud = getRlArenaHudElement();
+  if (rlArenaHud && isRlArena3dActive()) {
+    pushRect(rlArenaHud, true);
   }
   const dwsModalEl = document.getElementById('duck-workspace-modal');
   if (dwsModalEl && isWorkspaceModalOpen()) {
@@ -4710,9 +4722,62 @@ export function initUi() {
   };
   syncRlToggleLabel();
   window.addEventListener('microduck-rl-ready', syncRlToggleLabel);
+  window.addEventListener('rl-arena-hud-changed', () => syncHitboxToRust(true));
+
+  const syncRollersToggleUi = () => {
+    const active = appState.microduckRollersMode;
+    document.querySelectorAll<HTMLButtonElement>('[data-rl-toggle-rollers]').forEach((btn) => {
+      btn.textContent = active
+        ? 'Bánh Xe Patin: BẬT (Đang Mang Bánh)'
+        : 'Bánh Xe Patin: TẮT (Chân Phẳng)';
+      btn.style.background = active ? 'rgba(245, 158, 11, 0.28)' : 'rgba(245, 158, 11, 0.14)';
+      btn.style.borderColor = active ? 'rgba(251, 191, 36, 0.72)' : 'rgba(251, 191, 36, 0.4)';
+      btn.style.color = active ? '#fef08a' : '#fde68a';
+    });
+  };
+  syncRollersToggleUi();
+  window.addEventListener('microduck-rollers-changed', syncRollersToggleUi);
+
+  document.addEventListener('click', (ev) => {
+    const toggleBtn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-rl-toggle-rollers]');
+    if (!toggleBtn) return;
+    const nextRollers = !appState.microduckRollersMode;
+    if (appState.builtinModelType !== 'microduck' || appState.currentVrm || appState.currentGlbScene) {
+      appState.currentVrm = null;
+      appState.currentGlbScene = null;
+      appState.builtinModelType = 'microduck';
+    }
+    if (!appState.microduckRlMode) {
+      setMicroDuckRlMode(true);
+      syncRlToggleLabel();
+      syncStudioAvatarActiveUi();
+    }
+    toggleBtn.disabled = true;
+    void setMicroDuckRollersMode(nextRollers).then((ok) => {
+      toggleBtn.disabled = false;
+      syncRollersToggleUi();
+      if (ok) {
+        speakMessage(
+          nextRollers
+            ? '[RL-PHYSICS] Đã lắp 4 bánh xe Patin thật (robot_groundcontact_rollers.xml)! Vịt sẵn sàng trượt 3D!'
+            : '[RL-PHYSICS] Đã tháo bánh xe Patin, quay về chân phẳng chuẩn!'
+        );
+      }
+    });
+  });
+
+  window.addEventListener('microduck-request-skill', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ policy?: MicroDuckRlPolicyId }>).detail;
+    if (detail?.policy) {
+      triggerRealMicroDuckSkill(detail.policy);
+    }
+  });
 
   btnRlToggle?.addEventListener('click', () => {
     const next = !appState.microduckRlMode;
+    if (!next && isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
     setMicroDuckRlMode(next);
     syncRlToggleLabel();
     syncStudioAvatarActiveUi();
@@ -4724,7 +4789,7 @@ export function initUi() {
   });
 
   const runRlSkillBtn = (
-    policy: 'stand' | 'velocity' | 'sitstand' | 'spin' | 'roulade' | 'ball_kick' | 'ground_pick',
+    policy: MicroDuckRlPolicyId,
     label: string
   ) => {
     if (!appState.microduckRlMode) {
@@ -4733,6 +4798,9 @@ export function initUi() {
     }
     if (!triggerRealMicroDuckSkill(policy)) {
       speakMessage('[RL-PHYSICS] MuJoCo WASM đang khởi tạo hoặc bạn đang dùng nhân vật khác.');
+      return;
+    }
+    if (policy === 'ball_kick' || policy === 'ball_kick_left' || policy === 'ground_pick' || policy === 'step_up') {
       return;
     }
     if (policy === 'sitstand') {
@@ -4749,11 +4817,19 @@ export function initUi() {
   const RL_SKILL_LABELS: Record<string, string> = {
     stand: 'Stand (Thăng Bằng)',
     velocity: 'Walk 3D (Đi Bộ Vật Lý)',
+    running: 'Run 3D (Chạy Nước Rút)',
     sitstand: 'Sit / Stand (Ngồi / Đứng)',
+    backwards_scoot: 'Backwards Scoot (Ngồi Lết Lùi)',
     spin: 'Spin (Xoay Vòng)',
-    roulade: 'Roulade (Lăn Lộn)',
+    roulade: 'Roulade (Lăn Trước 360)',
+    sideroll: 'SideRoll (Lộn Ngang 360)',
     ball_kick: 'Ball Kick (Đá Bóng 3D)',
+    ball_kick_left: 'Ball Kick Left (Sút Chân Trái)',
     ground_pick: 'Ground Pick (Gắp Đồ Sàn)',
+    step_up: 'Step Up (Leo Bậc Thềm 25mm)',
+    roller: 'Roller Skate (Trượt Bánh Xe)',
+    roller_crouch: 'Roller Crouch (Cúi Trượt Patin)',
+    standup: 'Stand Up (Tự Đứng Dậy Từ Sàn)',
   };
 
   document.addEventListener('click', (ev) => {
@@ -4762,6 +4838,9 @@ export function initUi() {
     const skill = target.dataset.rlSkill;
     if (!skill) return;
     if (skill === 'reset') {
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
       appState.rlManualOverrideTimer = 0;
       appState.setState('IDLE');
       resetMicroDuckRl('stand');
@@ -4771,11 +4850,19 @@ export function initUi() {
     if (
       skill === 'stand' ||
       skill === 'velocity' ||
+      skill === 'running' ||
       skill === 'sitstand' ||
+      skill === 'backwards_scoot' ||
       skill === 'spin' ||
       skill === 'roulade' ||
+      skill === 'sideroll' ||
       skill === 'ball_kick' ||
-      skill === 'ground_pick'
+      skill === 'ball_kick_left' ||
+      skill === 'ground_pick' ||
+      skill === 'step_up' ||
+      skill === 'roller' ||
+      skill === 'roller_crouch' ||
+      skill === 'standup'
     ) {
       if (appState.builtinModelType !== 'microduck' || appState.currentVrm || appState.currentGlbScene) {
         appState.currentVrm = null;
@@ -4789,6 +4876,9 @@ export function initUi() {
     }
   });
   btnActDuck.addEventListener('click', async () => {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
     await clearCachedVrm();
     const isCustomModel = appState.currentVrm !== null || appState.currentGlbScene !== null;
     const nextType: 'idol' | 'microduck' =
@@ -4814,6 +4904,9 @@ export function initUi() {
   btnActSleep.addEventListener('click', () => triggerDuckSleepMode());
   if (btnActBlackHole) {
     btnActBlackHole.addEventListener('click', () => {
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
       if (appState.blackHoleWarpMode) {
         appState.blackHoleWarpMode = false;
         document.body.style.cursor = 'default';
@@ -4845,6 +4938,9 @@ export function initUi() {
         btnActSwim.style.borderColor = 'rgba(56, 189, 248, 0.45)';
         btnActSwim.style.color = '#bae6fd';
       } else {
+        if (isRlArena3dActive()) {
+          stopRlArena3d(false);
+        }
         triggerStartSwimming(true);
         btnActSwim.textContent = 'Lên Bờ (Dừng Bơi)';
         btnActSwim.style.background = 'rgba(239, 68, 68, 0.28)';
@@ -6327,6 +6423,9 @@ export function initUi() {
   }
 
   presetBuiltin.addEventListener('click', async () => {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
     await clearCachedVrm();
     createDetailedAnimeCharacter();
     btnActDuck.textContent = 'Đổi Vịt BDX';
@@ -6347,10 +6446,13 @@ export function initUi() {
     syncStudioAvatarActiveUi();
     syncRlToggleLabel();
     spawnParticles(appState.posX, appState.posY - 90, 14, 0x10b981);
-    speakMessage('[RL-PHYSICS] Đã kích hoạt MicroDuck Real RL (MuJoCo + 7 ONNX Skills)!');
+    speakMessage('[RL-PHYSICS] Đã kích hoạt MicroDuck Real RL (MuJoCo + 11 ONNX Skills)!');
   });
 
   presetMicroduck.addEventListener('click', async () => {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
     await clearCachedVrm();
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(false);

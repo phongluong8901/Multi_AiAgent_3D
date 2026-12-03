@@ -9,14 +9,24 @@
 import loadMujoco, { type MainModule, type MjData, type MjModel } from '@mujoco/mujoco';
 import * as ort from 'onnxruntime-web/wasm';
 
+export type MicroDuckHardwareMode = 'standard' | 'rollers';
+
 export type MicroDuckRlPolicyId =
   | 'stand'
   | 'velocity'
   | 'sitstand'
   | 'spin'
   | 'roulade'
+  | 'sideroll'
   | 'ball_kick'
-  | 'ground_pick';
+  | 'ball_kick_left'
+  | 'ground_pick'
+  | 'running'
+  | 'backwards_scoot'
+  | 'standup'
+  | 'step_up'
+  | 'roller'
+  | 'roller_crouch';
 
 export interface MicroDuckRlCommand {
   vx: number;
@@ -126,7 +136,9 @@ let mjData: MjData | null = null;
 let manifestCache: ManifestJson | null = null;
 
 const sessions = new Map<MicroDuckRlPolicyId, ort.InferenceSession>();
+const sessionsByFile = new Map<string, ort.InferenceSession>();
 const sessionPromises = new Map<MicroDuckRlPolicyId, Promise<ort.InferenceSession>>();
+const sessionPromisesByFile = new Map<string, Promise<ort.InferenceSession>>();
 
 let initPromise: Promise<boolean> | null = null;
 let engineReady = false;
@@ -155,6 +167,15 @@ let groundPickPhase = 0;
 let sitTargetFlag = 0;
 let ballActive = false;
 let fallenTimeSec = 0;
+let arenaModeActive = false;
+let siderollDir = 1;
+let scootChainStage: 'none' | 'sitting' | 'scooting' | 'standing' = 'none';
+let scootStageTimer = 0;
+let standupAttemptCooldown = 0;
+let standupRecoveryUsed = false;
+let hardwareMode: MicroDuckHardwareMode = 'standard';
+let stepMocapId = -1;
+let rollerCrouchPhase = 0;
 
 let simAccumSec = 0;
 let cycleInFlight = false;
@@ -202,6 +223,8 @@ function classifyGeomRole(bodyName: string, matName: string): MicroDuckGeomRole 
     m.includes('sole_') ||
     m.includes('foot_') ||
     m.includes('ankle_') ||
+    m.includes('roller_blade') ||
+    m.includes('rim') ||
     m.includes('bottom_head_shell') ||
     m.includes('jaw_material') ||
     m.includes('noenoeil')
@@ -216,6 +239,7 @@ function classifyGeomRole(bodyName: string, matName: string): MicroDuckGeomRole 
   }
   if (
     m.includes('xl330') ||
+    m.includes('tire') ||
     m.includes('trunk_base') ||
     m.includes('yaw2roll') ||
     m.includes('yaw_roll_motion') ||
@@ -322,26 +346,161 @@ async function loadPolicySession(policyId: MicroDuckRlPolicyId): Promise<ort.Inf
     throw new Error(`Missing model manifest entry for ${policyId}`);
   }
 
-  const p = (async () => {
-    const resp = await fetch(`/microduck_rl/${relPath}`);
-    if (!resp.ok) {
-      throw new Error(`Failed to fetch ONNX model ${relPath}: ${resp.status}`);
-    }
-    const buf = new Uint8Array(await resp.arrayBuffer());
-    const sess = await ort.InferenceSession.create(buf, {
-      executionProviders: ['wasm'],
-    });
+  const byFileExisting = sessionsByFile.get(relPath);
+  if (byFileExisting) {
+    sessions.set(policyId, byFileExisting);
+    return byFileExisting;
+  }
+
+  let filePromise = sessionPromisesByFile.get(relPath);
+  if (!filePromise) {
+    filePromise = (async () => {
+      const resp = await fetch(`/microduck_rl/${relPath}`);
+      if (!resp.ok) {
+        throw new Error(`Failed to fetch ONNX model ${relPath}: ${resp.status}`);
+      }
+      const buf = new Uint8Array(await resp.arrayBuffer());
+      const sess = await ort.InferenceSession.create(buf, {
+        executionProviders: ['wasm'],
+      });
+      sessionsByFile.set(relPath, sess);
+      console.log(`[ONNX] Loaded model '${relPath}' (${(buf.byteLength / 1024).toFixed(0)} KB)`);
+      return sess;
+    })();
+    sessionPromisesByFile.set(relPath, filePromise);
+  }
+
+  const p = filePromise.then((sess) => {
     sessions.set(policyId, sess);
-    console.log(`[ONNX] Loaded policy '${policyId}' (${(buf.byteLength / 1024).toFixed(0)} KB)`);
     return sess;
-  })();
+  });
 
   sessionPromises.set(policyId, p);
   try {
     return await p;
   } finally {
     sessionPromises.delete(policyId);
+    if (sessionsByFile.has(relPath)) {
+      sessionPromisesByFile.delete(relPath);
+    }
   }
+}
+
+function compileHardwareScene(mode: MicroDuckHardwareMode) {
+  if (!mujoco) throw new Error('MuJoCo WASM module is not loaded');
+  simEpoch++;
+
+  if (mjData) {
+    try {
+      (mjData as unknown as { delete?: () => void }).delete?.();
+    } catch {
+      // ignore
+    }
+    mjData = null;
+  }
+  if (mjModel) {
+    try {
+      (mjModel as unknown as { delete?: () => void }).delete?.();
+    } catch {
+      // ignore
+    }
+    mjModel = null;
+  }
+
+  const xmlPath = mode === 'rollers' ? '/working/scene_desktop_rollers.xml' : '/working/scene_desktop.xml';
+  mjModel = mujoco.MjModel.mj_loadXML(xmlPath);
+  mjModel.opt.timestep = SIM_DT;
+  mjData = new mujoco.MjData(mjModel);
+
+  const objBody = mujoco.mjtObj.mjOBJ_BODY.value;
+  const objJoint = mujoco.mjtObj.mjOBJ_JOINT.value;
+  const objSensor = mujoco.mjtObj.mjOBJ_SENSOR.value;
+
+  trunkBodyId = mujoco.mj_name2id(mjModel, objBody, 'trunk_base');
+  headBodyId = mujoco.mj_name2id(mjModel, objBody, 'jaw_soft');
+  const lFoot = mujoco.mj_name2id(mjModel, objBody, 'ankle_left');
+  leftFootBodyId = lFoot >= 0 ? lFoot : mujoco.mj_name2id(mjModel, objBody, 'ankle_l_v1');
+  const rFoot = mujoco.mj_name2id(mjModel, objBody, 'ankle_right');
+  rightFootBodyId = rFoot >= 0 ? rFoot : mujoco.mj_name2id(mjModel, objBody, 'ankle_r_v1');
+  ballBodyId = mujoco.mj_name2id(mjModel, objBody, 'ball');
+
+  const stepBodyId = mujoco.mj_name2id(mjModel, objBody, 'step_platform');
+  stepMocapId = stepBodyId >= 0 ? (mjModel.body_mocapid as Int32Array)[stepBodyId] : -1;
+
+  const freejointId = mujoco.mj_name2id(mjModel, objJoint, 'trunk_base_freejoint');
+  trunkQposAdr = mjModel.jnt_qposadr[freejointId];
+  trunkQvelAdr = mjModel.jnt_dofadr[freejointId];
+
+  const ballFreeId = mujoco.mj_name2id(mjModel, objJoint, 'ball_free');
+  if (ballFreeId >= 0) {
+    ballQposAdr = mjModel.jnt_qposadr[ballFreeId];
+    ballQvelAdr = mjModel.jnt_dofadr[ballFreeId];
+  } else {
+    ballQposAdr = -1;
+    ballQvelAdr = -1;
+  }
+
+  const imuId = mujoco.mj_name2id(mjModel, objSensor, 'imu_ang_vel');
+  imuAngVelAdr = mjModel.sensor_adr[imuId];
+
+  jointQposIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_qposadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
+  jointQvelIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_dofadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
+
+  visualGeomCache = buildVisualGeoms();
+  hardwareMode = mode;
+  ballActive = false;
+  resetMicroDuckRl('stand');
+}
+
+export function getRlHardwareMode(): MicroDuckHardwareMode {
+  return hardwareMode;
+}
+
+export async function setRlHardwareMode(mode: MicroDuckHardwareMode): Promise<boolean> {
+  const ready = await initMicroDuckRlEngine();
+  if (!ready || !mujoco) return false;
+  if (mode === hardwareMode && mjModel && mjData) return true;
+
+  compileHardwareScene(mode);
+  activePolicy = 'stand';
+  autoReturnPolicy = null;
+  autoReturnTimer = 0;
+  scootChainStage = 'none';
+  scootStageTimer = 0;
+  standupRecoveryUsed = false;
+  fallenTimeSec = 0;
+  commandState.vx = 0;
+  commandState.vy = 0;
+  commandState.wz = 0;
+
+  if (mode === 'rollers') {
+    await Promise.all([
+      loadPolicySession('roller'),
+      loadPolicySession('roller_crouch'),
+    ]);
+  }
+  console.log(`[RL-PHYSICS] Switched MuJoCo hardware mode -> ${mode} (visualGeoms=${visualGeomCache.length})`);
+  return true;
+}
+
+export function setRlStepPlatformPose(
+  active: boolean,
+  xMj = 0,
+  yMj = 0.37,
+  zMj = 0.0125
+) {
+  if (!mujoco || !mjModel || !mjData || stepMocapId < 0) return;
+  const idx = stepMocapId * 3;
+  if (active) {
+    mjData.mocap_pos[idx + 0] = xMj;
+    mjData.mocap_pos[idx + 1] = yMj;
+    mjData.mocap_pos[idx + 2] = zMj;
+  } else {
+    mjData.mocap_pos[idx + 0] = 0;
+    mjData.mocap_pos[idx + 1] = 0;
+    mjData.mocap_pos[idx + 2] = -5.0;
+  }
+  mujoco.mj_forward(mjModel, mjData);
 }
 
 export async function initMicroDuckRlEngine(): Promise<boolean> {
@@ -402,41 +561,15 @@ export async function initMicroDuckRlEngine(): Promise<boolean> {
         })
       );
 
-      mjModel = mujoco.MjModel.mj_loadXML('/working/scene_desktop.xml');
-      mjModel.opt.timestep = SIM_DT;
-      mjData = new mujoco.MjData(mjModel);
+      compileHardwareScene('standard');
 
-      const objBody = mujoco.mjtObj.mjOBJ_BODY.value;
-      const objJoint = mujoco.mjtObj.mjOBJ_JOINT.value;
-      const objSensor = mujoco.mjtObj.mjOBJ_SENSOR.value;
-
-      trunkBodyId = mujoco.mj_name2id(mjModel, objBody, 'trunk_base');
-      headBodyId = mujoco.mj_name2id(mjModel, objBody, 'jaw_soft');
-      leftFootBodyId = mujoco.mj_name2id(mjModel, objBody, 'ankle_left');
-      rightFootBodyId = mujoco.mj_name2id(mjModel, objBody, 'ankle_right');
-      ballBodyId = mujoco.mj_name2id(mjModel, objBody, 'ball');
-
-      const freejointId = mujoco.mj_name2id(mjModel, objJoint, 'trunk_base_freejoint');
-      trunkQposAdr = mjModel.jnt_qposadr[freejointId];
-      trunkQvelAdr = mjModel.jnt_dofadr[freejointId];
-
-      const ballFreeId = mujoco.mj_name2id(mjModel, objJoint, 'ball_free');
-      if (ballFreeId >= 0) {
-        ballQposAdr = mjModel.jnt_qposadr[ballFreeId];
-        ballQvelAdr = mjModel.jnt_dofadr[ballFreeId];
-      }
-
-      const imuId = mujoco.mj_name2id(mjModel, objSensor, 'imu_ang_vel');
-      imuAngVelAdr = mjModel.sensor_adr[imuId];
-
-      jointQposIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_qposadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
-      jointQvelIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_dofadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
-
-      visualGeomCache = buildVisualGeoms();
-      resetMicroDuckRl('stand');
-
-      // Preload stand & velocity policies immediately
-      await Promise.all([loadPolicySession('stand'), loadPolicySession('velocity')]);
+      // Preload velstand, sitstand, and standup policies immediately
+      await Promise.all([
+        loadPolicySession('stand'),
+        loadPolicySession('velocity'),
+        loadPolicySession('sitstand'),
+        loadPolicySession('standup'),
+      ]);
 
       engineReady = true;
       engineError = null;
@@ -480,7 +613,7 @@ function parkBallOutOfWay() {
   }
 }
 
-function placeBallInFrontOfRightFoot() {
+function placeBallInFrontOfFoot(side: 'left' | 'right' = 'right') {
   if (!mjData || ballQposAdr < 0 || ballQvelAdr < 0) return;
   const rx = mjData.qpos[trunkQposAdr + 0];
   const ry = mjData.qpos[trunkQposAdr + 1];
@@ -490,8 +623,7 @@ function placeBallInFrontOfRightFoot() {
   const qz = mjData.qpos[trunkQposAdr + 6];
   const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
 
-  // Verified against microduck_ball_kick.onnx: right-foot kick (-BALL_OFFSET_ABS_Y)
-  const offY = -BALL_OFFSET_ABS_Y;
+  const offY = side === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
   const bx = rx + Math.cos(yaw) * BALL_OFFSET_X - Math.sin(yaw) * offY;
   const by = ry + Math.sin(yaw) * BALL_OFFSET_X + Math.cos(yaw) * offY;
 
@@ -516,7 +648,7 @@ export function resetMicroDuckRl(pose: 'stand' | 'sit' = 'stand') {
   mujoco.mj_resetData(mjModel, mjData);
   mjData.qpos[trunkQposAdr + 0] = 0;
   mjData.qpos[trunkQposAdr + 1] = 0;
-  mjData.qpos[trunkQposAdr + 2] = pose === 'sit' ? 0.075 : 0.125;
+  mjData.qpos[trunkQposAdr + 2] = pose === 'sit' ? 0.075 : hardwareMode === 'rollers' ? 0.14 : 0.125;
   mjData.qpos[trunkQposAdr + 3] = 1;
   mjData.qpos[trunkQposAdr + 4] = 0;
   mjData.qpos[trunkQposAdr + 5] = 0;
@@ -532,7 +664,7 @@ export function resetMicroDuckRl(pose: 'stand' | 'sit' = 'stand') {
     q.set(MICRODUCK_DEFAULT_POSE);
   }
   if (ballActive) {
-    placeBallInFrontOfRightFoot();
+    placeBallInFrontOfFoot(activePolicy === 'ball_kick_left' ? 'left' : 'right');
   } else {
     parkBallOutOfWay();
   }
@@ -540,8 +672,144 @@ export function resetMicroDuckRl(pose: 'stand' | 'sit' = 'stand') {
   mujoco.mj_forward(mjModel, mjData);
 }
 
+export function setRlArenaMode(active: boolean) {
+  arenaModeActive = active;
+  if (!active && activePolicy !== 'ball_kick') {
+    ballActive = false;
+    parkBallOutOfWay();
+    if (mujoco && mjModel && mjData) {
+      mujoco.mj_forward(mjModel, mjData);
+    }
+  }
+}
+
+export function isRlArenaModeEnabled(): boolean {
+  return arenaModeActive;
+}
+
+export function setRlBallWorldPose(
+  xMj: number,
+  yMj: number,
+  zMj = BALL_RADIUS,
+  vx = 0,
+  vy = 0,
+  vz = 0
+) {
+  if (!mujoco || !mjModel || !mjData || ballQposAdr < 0 || ballQvelAdr < 0) return;
+  ballActive = true;
+  mjData.qpos[ballQposAdr + 0] = xMj;
+  mjData.qpos[ballQposAdr + 1] = yMj;
+  mjData.qpos[ballQposAdr + 2] = zMj;
+  mjData.qpos[ballQposAdr + 3] = 1;
+  mjData.qpos[ballQposAdr + 4] = 0;
+  mjData.qpos[ballQposAdr + 5] = 0;
+  mjData.qpos[ballQposAdr + 6] = 0;
+  mjData.qvel[ballQvelAdr + 0] = vx;
+  mjData.qvel[ballQvelAdr + 1] = vy;
+  mjData.qvel[ballQvelAdr + 2] = vz;
+  mjData.qvel[ballQvelAdr + 3] = 0;
+  mjData.qvel[ballQvelAdr + 4] = 0;
+  mjData.qvel[ballQvelAdr + 5] = 0;
+  mujoco.mj_forward(mjModel, mjData);
+}
+
+export function hideRlBall() {
+  if (!mujoco || !mjModel || !mjData) {
+    ballActive = false;
+    return;
+  }
+  ballActive = false;
+  parkBallOutOfWay();
+  mujoco.mj_forward(mjModel, mjData);
+}
+
+export function getRlBallState(): {
+  visible: boolean;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+} {
+  if (!mjData || ballQposAdr < 0 || ballQvelAdr < 0) {
+    return { visible: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0 };
+  }
+  return {
+    visible: ballActive,
+    x: mjData.qpos[ballQposAdr + 0],
+    y: mjData.qpos[ballQposAdr + 1],
+    z: mjData.qpos[ballQposAdr + 2],
+    vx: mjData.qvel[ballQvelAdr + 0],
+    vy: mjData.qvel[ballQvelAdr + 1],
+    vz: mjData.qvel[ballQvelAdr + 2],
+  };
+}
+
+export function getRlGroundPickPhase(): number {
+  return groundPickPhase;
+}
+
+export function resetMicroDuckRlAtPose(
+  xMj: number,
+  yMj: number,
+  yawRad: number,
+  preserveBall = false
+) {
+  if (!mujoco || !mjModel || !mjData) return;
+  let savedBallActive = false;
+  const savedBallQpos = new Float64Array(7);
+  const savedBallQvel = new Float64Array(6);
+  if (preserveBall && ballQposAdr >= 0 && ballQvelAdr >= 0) {
+    savedBallActive = ballActive;
+    for (let i = 0; i < 7; i++) savedBallQpos[i] = mjData.qpos[ballQposAdr + i];
+    for (let i = 0; i < 6; i++) savedBallQvel[i] = mjData.qvel[ballQvelAdr + i];
+  }
+
+  simEpoch++;
+  simAccumSec = 0;
+  accumForwardMeters = 0;
+  accumLateralMeters = 0;
+  mujoco.mj_resetData(mjModel, mjData);
+
+  mjData.qpos[trunkQposAdr + 0] = xMj;
+  mjData.qpos[trunkQposAdr + 1] = yMj;
+  mjData.qpos[trunkQposAdr + 2] = 0.125;
+  mjData.qpos[trunkQposAdr + 3] = Math.cos(yawRad * 0.5);
+  mjData.qpos[trunkQposAdr + 4] = 0;
+  mjData.qpos[trunkQposAdr + 5] = 0;
+  mjData.qpos[trunkQposAdr + 6] = Math.sin(yawRad * 0.5);
+
+  for (let i = 0; i < 14; i++) {
+    mjData.qpos[jointQposIdx[i]] = MICRODUCK_DEFAULT_POSE[i];
+    mjData.ctrl[i] = MICRODUCK_DEFAULT_POSE[i];
+  }
+  lastAction.fill(0);
+  currentTarget.set(MICRODUCK_DEFAULT_POSE);
+  for (const q of delayQueue) {
+    q.set(MICRODUCK_DEFAULT_POSE);
+  }
+
+  if (preserveBall && ballQposAdr >= 0 && ballQvelAdr >= 0) {
+    ballActive = savedBallActive;
+    if (savedBallActive) {
+      for (let i = 0; i < 7; i++) mjData.qpos[ballQposAdr + i] = savedBallQpos[i];
+      for (let i = 0; i < 6; i++) mjData.qvel[ballQvelAdr + i] = savedBallQvel[i];
+    } else {
+      parkBallOutOfWay();
+    }
+  } else if (ballActive) {
+    placeBallInFrontOfFoot(activePolicy === 'ball_kick_left' ? 'left' : 'right');
+  } else {
+    parkBallOutOfWay();
+  }
+
+  fallenTimeSec = 0;
+  mujoco.mj_forward(mjModel, mjData);
+}
+
 export function setRlCommand(partial: Partial<MicroDuckRlCommand>) {
-  if (partial.vx !== undefined) commandState.vx = Math.max(-0.3, Math.min(0.3, partial.vx));
+  if (partial.vx !== undefined) commandState.vx = Math.max(-0.3, Math.min(1.4, partial.vx));
   if (partial.vy !== undefined) commandState.vy = Math.max(-0.2, Math.min(0.2, partial.vy));
   if (partial.wz !== undefined) commandState.wz = Math.max(-1.5, Math.min(1.5, partial.wz));
   if (partial.neckPitch !== undefined) commandState.neckPitch = Math.max(-0.45, Math.min(0.45, partial.neckPitch));
@@ -558,33 +826,75 @@ export function setRlCommand(partial: Partial<MicroDuckRlCommand>) {
 
 export function setRlPolicy(
   policy: MicroDuckRlPolicyId,
-  options?: { autoReturnPolicy?: MicroDuckRlPolicyId | null; durationSec?: number; sitFlag?: number }
+  options?: {
+    autoReturnPolicy?: MicroDuckRlPolicyId | null;
+    durationSec?: number;
+    sitFlag?: number;
+    preserveBallPos?: boolean;
+    siderollDir?: 1 | -1;
+  }
 ) {
-  if (policy === activePolicy && options?.sitFlag === undefined && options?.durationSec === undefined) {
+  if (
+    policy === activePolicy &&
+    options?.sitFlag === undefined &&
+    options?.durationSec === undefined &&
+    options?.siderollDir === undefined
+  ) {
     return;
   }
 
   const prevPolicy = activePolicy;
   activePolicy = policy;
 
+  if (policy !== 'backwards_scoot') {
+    scootChainStage = 'none';
+    scootStageTimer = 0;
+  }
+
   if (options?.autoReturnPolicy !== undefined) {
     autoReturnPolicy = options.autoReturnPolicy;
     autoReturnTimer = options.durationSec ?? 0;
   } else if (policy === 'roulade') {
     autoReturnPolicy = 'stand';
-    autoReturnTimer = options?.durationSec ?? 2.3;
-  } else if (policy === 'ball_kick') {
+    autoReturnTimer = options?.durationSec ?? 2.2;
+  } else if (policy === 'sideroll') {
     autoReturnPolicy = 'stand';
-    autoReturnTimer = options?.durationSec ?? 3.0;
+    autoReturnTimer = options?.durationSec ?? 1.5;
+  } else if (policy === 'ball_kick' || policy === 'ball_kick_left') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.2;
   } else if (policy === 'ground_pick') {
     autoReturnPolicy = 'stand';
     autoReturnTimer = options?.durationSec ?? 2.8;
   } else if (policy === 'spin') {
     autoReturnPolicy = 'stand';
     autoReturnTimer = options?.durationSec ?? 2.4;
+  } else if (policy === 'running') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.8;
+  } else if (policy === 'standup') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 3.6;
+  } else if (policy === 'step_up') {
+    autoReturnPolicy = null;
+    autoReturnTimer = 0;
+  } else if (policy === 'roller') {
+    autoReturnPolicy = null;
+    autoReturnTimer = 0;
+  } else if (policy === 'roller_crouch') {
+    rollerCrouchPhase = 0;
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 3.6;
   } else {
     autoReturnPolicy = null;
     autoReturnTimer = 0;
+  }
+
+  if (policy === 'sideroll') {
+    siderollDir = options?.siderollDir ?? (siderollDir > 0 ? -1 : 1);
+    if (!isStandingUprightInternal()) {
+      resetMicroDuckRl('stand');
+    }
   }
 
   if (policy === 'ground_pick') {
@@ -603,21 +913,37 @@ export function setRlPolicy(
       autoReturnPolicy = 'stand';
       autoReturnTimer = 2.0;
     }
+  } else if (policy === 'backwards_scoot') {
+    autoReturnPolicy = null;
+    autoReturnTimer = 0;
+    const trunkZ = mjData ? mjData.qpos[trunkQposAdr + 2] : 0.125;
+    if (trunkZ > 0.088) {
+      scootChainStage = 'sitting';
+      scootStageTimer = 1.65;
+      sitTargetFlag = 1;
+    } else {
+      scootChainStage = 'scooting';
+      scootStageTimer = options?.durationSec ?? 2.6;
+      sitTargetFlag = 1;
+    }
+    void loadPolicySession('sitstand').catch(() => {});
   } else {
     sitTargetFlag = 0;
   }
 
-  if (policy === 'ball_kick') {
+  if (policy === 'ball_kick' || policy === 'ball_kick_left') {
     ballActive = true;
     if (!isStandingUprightInternal()) {
       resetMicroDuckRl('stand');
     }
-    placeBallInFrontOfRightFoot();
+    if (!options?.preserveBallPos) {
+      placeBallInFrontOfFoot(policy === 'ball_kick_left' ? 'left' : 'right');
+    }
     if (mujoco && mjModel && mjData) {
       mujoco.mj_forward(mjModel, mjData);
     }
   } else {
-    if (ballActive) {
+    if (ballActive && !arenaModeActive) {
       ballActive = false;
       parkBallOutOfWay();
     }
@@ -627,8 +953,19 @@ export function setRlPolicy(
     resetMicroDuckRl('stand');
   }
 
+  if (policy === 'standup') {
+    fallenTimeSec = 0;
+  }
+
   // Trigger lazy ONNX load for the policy
-  const sessionKey: MicroDuckRlPolicyId = policy === 'spin' ? 'velocity' : policy;
+  const sessionKey: MicroDuckRlPolicyId =
+    hardwareMode === 'rollers'
+      ? policy === 'roller_crouch'
+        ? 'roller_crouch'
+        : 'roller'
+      : policy === 'spin'
+        ? 'velocity'
+        : policy;
   void loadPolicySession(sessionKey).catch((err) => {
     console.warn(`[ONNX] Failed loading policy '${sessionKey}':`, err);
   });
@@ -692,8 +1029,61 @@ function buildObservationVector(): Float32Array {
   }
 
   // 13D unified command vector [48..60]
-  if (activePolicy === 'roulade' || activePolicy === 'ball_kick') {
+  if (hardwareMode === 'rollers') {
+    if (activePolicy === 'roller_crouch') {
+      obs[48] = Math.cos(2 * Math.PI * rollerCrouchPhase);
+      obs[49] = Math.sin(2 * Math.PI * rollerCrouchPhase);
+      return obs;
+    }
+    if (activePolicy === 'velocity' || activePolicy === 'roller') {
+      obs[48] = commandState.vx;
+      obs[49] = commandState.vy;
+      obs[50] = commandState.wz;
+    } else if (activePolicy === 'spin') {
+      obs[50] = 0.9;
+    }
+    obs[51] = commandState.neckPitch;
+    obs[52] = commandState.headPitch;
+    obs[53] = commandState.headYaw;
+    obs[54] = commandState.headRoll;
+    return obs;
+  }
+
+  if (
+    activePolicy === 'roulade' ||
+    activePolicy === 'ball_kick' ||
+    activePolicy === 'ball_kick_left' ||
+    activePolicy === 'standup' ||
+    activePolicy === 'step_up'
+  ) {
     // Episodic skills trained with all-zero 13D command
+    return obs;
+  }
+
+  if (activePolicy === 'sideroll') {
+    // CRITICAL CONTRACT: obs[49] (+1/-1) initiates left/right 360 lateral roll
+    obs[49] = siderollDir;
+    return obs;
+  }
+
+  if (activePolicy === 'running') {
+    // Verified sprint command (head/body zeros as trained)
+    obs[48] = commandState.vx > 0.35 ? commandState.vx : 0.85;
+    return obs;
+  }
+
+  if (activePolicy === 'backwards_scoot') {
+    if (scootChainStage === 'sitting' || scootChainStage === 'standing') {
+      obs[48] = sitTargetFlag;
+    } else {
+      obs[48] = -0.07;
+      obs[49] = 0;
+      obs[50] = Math.max(-0.3, Math.min(0.3, commandState.wz * 0.25));
+    }
+    obs[51] = commandState.neckPitch;
+    obs[52] = commandState.headPitch;
+    obs[53] = commandState.headYaw;
+    obs[54] = commandState.headRoll;
     return obs;
   }
 
@@ -702,7 +1092,6 @@ function buildObservationVector(): Float32Array {
     obs[49] = commandState.vy;
     obs[50] = commandState.wz;
   } else if (activePolicy === 'spin') {
-    // Upright spin on flat feet using velocity policy yaw command
     obs[48] = 0.0;
     obs[49] = 0.0;
     obs[50] = 1.5;
@@ -711,6 +1100,7 @@ function buildObservationVector(): Float32Array {
   } else if (activePolicy === 'ground_pick') {
     obs[48] = Math.cos(2 * Math.PI * groundPickPhase);
     obs[49] = Math.sin(2 * Math.PI * groundPickPhase);
+    return obs;
   }
 
   obs[51] = commandState.neckPitch;
@@ -730,7 +1120,21 @@ function buildObservationVector(): Float32Array {
 
 async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   if (!mjData) return;
-  const sessionKey: MicroDuckRlPolicyId = policyAtTick === 'spin' ? 'velocity' : policyAtTick;
+  let sessionKey: MicroDuckRlPolicyId =
+    hardwareMode === 'rollers'
+      ? policyAtTick === 'roller_crouch'
+        ? 'roller_crouch'
+        : 'roller'
+      : policyAtTick === 'spin'
+        ? 'velocity'
+        : policyAtTick;
+  if (
+    hardwareMode === 'standard' &&
+    policyAtTick === 'backwards_scoot' &&
+    (scootChainStage === 'sitting' || scootChainStage === 'standing')
+  ) {
+    sessionKey = 'sitstand';
+  }
   const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
   if (!sess) return;
 
@@ -739,11 +1143,12 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   const outputName = sess.outputNames[0];
   const result = await sess.run({ [inputName]: new ort.Tensor('float32', obs, [1, 61]) });
   const actions = result[outputName].data as Float32Array;
+  const actionScale = hardwareMode === 'rollers' ? 0.8 : 1.0;
 
   for (let i = 0; i < 14; i++) {
     const a = Number.isFinite(actions[i]) ? actions[i] : 0;
     lastAction[i] = a;
-    currentTarget[i] = MICRODUCK_DEFAULT_POSE[i] + a;
+    currentTarget[i] = MICRODUCK_DEFAULT_POSE[i] + a * actionScale;
   }
 }
 
@@ -754,12 +1159,50 @@ async function pumpControlCycles(epoch: number) {
     simAccumSec -= CONTROL_DT;
     cycles++;
 
+    if (activePolicy === 'backwards_scoot' && scootChainStage !== 'none') {
+      scootStageTimer -= CONTROL_DT;
+      if (scootStageTimer <= 0) {
+        if (scootChainStage === 'sitting') {
+          scootChainStage = 'scooting';
+          scootStageTimer = 2.6;
+        } else if (scootChainStage === 'scooting') {
+          scootChainStage = 'standing';
+          sitTargetFlag = 0;
+          scootStageTimer = 1.75;
+        } else {
+          scootChainStage = 'none';
+          setRlPolicy('stand');
+        }
+      }
+    }
+
     if (autoReturnPolicy !== null && autoReturnTimer > 0) {
       autoReturnTimer -= CONTROL_DT;
       if (autoReturnTimer <= 0) {
         const nextPol = autoReturnPolicy;
         autoReturnPolicy = null;
         autoReturnTimer = 0;
+        if (activePolicy === 'standup' && !isStandingUprightInternal()) {
+          if (arenaModeActive) {
+            const cx = mjData.qpos[trunkQposAdr + 0];
+            const cy = mjData.qpos[trunkQposAdr + 1];
+            const qw0 = mjData.qpos[trunkQposAdr + 3];
+            const qx0 = mjData.qpos[trunkQposAdr + 4];
+            const qy0 = mjData.qpos[trunkQposAdr + 5];
+            const qz0 = mjData.qpos[trunkQposAdr + 6];
+            const yaw0 = Math.atan2(2 * (qw0 * qz0 + qx0 * qy0), 1 - 2 * (qy0 * qy0 + qz0 * qz0));
+            resetMicroDuckRlAtPose(
+              Math.max(-0.34, Math.min(0.34, cx)),
+              Math.max(-0.56, Math.min(0.56, cy)),
+              yaw0,
+              true
+            );
+          } else {
+            resetMicroDuckRl('stand');
+          }
+          setRlPolicy('stand');
+          return;
+        }
         setRlPolicy(nextPol);
       }
     }
@@ -767,6 +1210,11 @@ async function pumpControlCycles(epoch: number) {
     if (activePolicy === 'ground_pick') {
       groundPickPhase += CONTROL_DT / 4.0;
       if (groundPickPhase >= 0.7) {
+        setRlPolicy('stand');
+      }
+    } else if (activePolicy === 'roller_crouch') {
+      rollerCrouchPhase += CONTROL_DT / 5.0;
+      if (rollerCrouchPhase >= 0.7) {
         setRlPolicy('stand');
       }
     }
@@ -804,8 +1252,8 @@ async function pumpControlCycles(epoch: number) {
     if (Number.isFinite(dxFwd)) accumForwardMeters += dxFwd;
     if (Number.isFinite(dyLat)) accumLateralMeters += dyLat;
 
-    // Keep MuJoCo horizontal coords near (0, 0) for numerical stability during long walks
-    if (Math.hypot(curX, curY) > 1.5) {
+    // Keep MuJoCo horizontal coords near (0, 0) for numerical stability during long walks (disabled inside bounded 3D arena)
+    if (!arenaModeActive && Math.hypot(curX, curY) > 1.5) {
       mjData.qpos[trunkQposAdr + 0] = 0;
       mjData.qpos[trunkQposAdr + 1] = 0;
       if (ballActive && ballQposAdr >= 0) {
@@ -815,17 +1263,45 @@ async function pumpControlCycles(epoch: number) {
       mujoco.mj_forward(mjModel, mjData);
     }
 
-    // Upright fall guard for standing/walking/spin
+    // Upright fall guard with physical standup recovery first
+    if (standupAttemptCooldown > 0) {
+      standupAttemptCooldown = Math.max(0, standupAttemptCooldown - CONTROL_DT);
+    }
     const [, , pgz] = getProjectedGravity();
-    if (activePolicy === 'stand' || activePolicy === 'velocity' || activePolicy === 'spin') {
+    if (
+      activePolicy === 'stand' ||
+      activePolicy === 'velocity' ||
+      activePolicy === 'spin' ||
+      activePolicy === 'running'
+    ) {
       if (pgz > -0.45 || curZ < 0.065) {
         fallenTimeSec += CONTROL_DT;
-        if (fallenTimeSec > 1.2) {
-          resetMicroDuckRl('stand');
+        if (fallenTimeSec > 0.85) {
+          fallenTimeSec = 0;
+          if (hardwareMode === 'standard' && !standupRecoveryUsed && standupAttemptCooldown <= 0) {
+            standupRecoveryUsed = true;
+            standupAttemptCooldown = 6.0;
+            setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.6 });
+            return;
+          }
+          standupRecoveryUsed = false;
+          if (arenaModeActive) {
+            resetMicroDuckRlAtPose(
+              Math.max(-0.34, Math.min(0.34, curX)),
+              Math.max(-0.56, Math.min(0.56, curY)),
+              rootYaw,
+              true
+            );
+          } else {
+            resetMicroDuckRl('stand');
+          }
           return;
         }
       } else {
         fallenTimeSec = 0;
+        if (standupAttemptCooldown <= 0) {
+          standupRecoveryUsed = false;
+        }
       }
     } else {
       fallenTimeSec = 0;

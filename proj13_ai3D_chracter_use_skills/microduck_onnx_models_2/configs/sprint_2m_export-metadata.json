@@ -1,0 +1,14 @@
+{
+  "checkpoint_path": "/home/jinkai/DeepLearning/duck/microduck_rl/logs/arena_sprint/runs/gpu_per_terminal_speed_official5_v1.2_seed17_n3584_h512_adaptive/model_2150.pt",
+  "checkpoint_sha256": "dfe0625a8666d099e613cdadcf53731b044f4c922c302f1a2f642f2b5d6b74c0",
+  "iteration": 2150,
+  "onnx_path": "/home/jinkai/DeepLearning/duck/microduck_rl/logs/arena_sprint/runs/gpu_per_terminal_speed_official5_v1.2_seed17_n3584_h512_adaptive/policies/model_2150.onnx",
+  "created_at_utc": "2026-10-22T14:49:41+00:00",
+  "export_parity": {
+    "onnx_sha256": "fef18b33d640471d37702fcdae4ca7da682929fa57f8972a41e5f09b595205fc",
+    "max_absolute_difference": 1.633167266845703e-05,
+    "samples": 8,
+    "atol": 0.0001,
+    "rtol": 0.0001
+  }
+}

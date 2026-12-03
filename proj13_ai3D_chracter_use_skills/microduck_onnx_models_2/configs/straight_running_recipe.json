@@ -1,0 +1,139 @@
+{
+  "parent": {
+    "checkpoint": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+    "sha256": "b280abb4488afd1811c8ea1582f0f922ab0e01358766557882df4a381c37db77",
+    "iteration": 13600,
+    "common_step_counter": 326856,
+    "learning_rates": [
+      2e-05
+    ],
+    "actor_width": 61,
+    "critic_width": 76,
+    "action_width": 14
+  },
+  "schedule": [
+    {
+      "label": "A_smoke",
+      "trial": "A",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 5,
+      "envs": 512,
+      "progress_weight": 10,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    },
+    {
+      "label": "A_train",
+      "trial": "A",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 200,
+      "envs": 512,
+      "progress_weight": 10,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    },
+    {
+      "label": "B_smoke",
+      "trial": "B",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 5,
+      "envs": 4096,
+      "progress_weight": 10,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    },
+    {
+      "label": "B_train",
+      "trial": "B",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 200,
+      "envs": 4096,
+      "progress_weight": 10,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    },
+    {
+      "label": "C_smoke",
+      "trial": "C",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 5,
+      "envs": 4096,
+      "progress_weight": 15,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    },
+    {
+      "label": "C_train",
+      "trial": "C",
+      "parent": "https://huggingface.co/zhoumiaosen/microduck-straight-running/resolve/9241cc4e0a5e99e84f2025558c1cda74ecde60fc/model_13600.pt",
+      "lr": 2e-05,
+      "action_rate": 0.0,
+      "updates": 200,
+      "envs": 4096,
+      "progress_weight": 15,
+      "seed": 42,
+      "rollout_steps": 24,
+      "save_interval": 100,
+      "entropy": 0.005,
+      "schedule": "fixed"
+    }
+  ],
+  "experiment": "batch-reward",
+  "target_speed_mps": 1.9,
+  "heldout_seeds": [
+    22027,
+    24093,
+    28191
+  ],
+  "settings": {
+    "MICRODUCK_RUNNING_STRAIGHT": "1",
+    "MICRODUCK_RUNNING_ENABLE_HEADING_FEEDBACK": "0",
+    "MICRODUCK_RUNNING_ENABLE_SYMMETRY": "0",
+    "MICRODUCK_RUNNING_FIXED_PHYSICS": "0",
+    "MICRODUCK_RUNNING_SQUARED_PROGRESS": "1",
+    "MICRODUCK_RUNNING_TARGET_MAX_SPEED": "2.5",
+    "MICRODUCK_RUNNING_SPEED_CAP": "2.6",
+    "MICRODUCK_RUNNING_FORWARD_PROGRESS_WEIGHT": "10",
+    "MICRODUCK_RUNNING_CURRICULUM_START_ITERATION": "0",
+    "MUJOCO_GL": "egl",
+    "WANDB_MODE": "offline"
+  },
+  "source_commit": "bd5aa1c4d81d17a75185a25a092a9d57bd47f3df",
+  "runtime_source_commit": "750feb171b3a7b09e61fc01feea58c98a294b2e2",
+  "previous_hf_revision": "9241cc4e0a5e99e84f2025558c1cda74ecde60fc",
+  "experiment_launcher": "training/run_straight_comparison.py",
+  "experiment_launcher_sha256": "e85076522117fc5c30d84f72182a712efbe2f075b27542151782f63cd1ac112e",
+  "selection_note": "Smoke checkpoints excluded. All nine full-trial checkpoints screened. Trial B selected before fresh held-out evaluation.",
+  "verification": {
+    "cpu_tests_passed": 242,
+    "cpu_tests_skipped": 2,
+    "verified_stage_receipts": 56,
+    "source_checkpoint_unchanged": true,
+    "parity_max_error": 2.6226043701171875e-06
+  }
+}

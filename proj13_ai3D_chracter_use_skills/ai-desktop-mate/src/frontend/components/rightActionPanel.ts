@@ -42,17 +42,24 @@ export const rightActionControlsInnerHtml = `
       <div class="section-block" style="border-color: rgba(52, 211, 153, 0.35);">
         <div class="section-label" style="color: #6ee7b7;">
           <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4"/><path d="M12 18v4"/><path d="M4.93 4.93l2.83 2.83"/><path d="M16.24 16.24l2.83 2.83"/><path d="M2 12h4"/><path d="M18 12h4"/><circle cx="12" cy="12" r="4"/></svg>
-          <span>MicroDuck MuJoCo RL (7 Kỹ Năng Vật Lý ONNX)</span>
+          <span>MicroDuck MuJoCo RL (Kỹ Năng Vật Lý ONNX)</span>
         </div>
         <div class="action-grid" style="margin-bottom: 4px;">
           <button id="btn-rl-toggle-mode" class="action-btn" type="button" style="grid-column: span 2; background: rgba(16, 185, 129, 0.22); border-color: rgba(52, 211, 153, 0.48); color: #a7f3d0; font-weight: 600;">Real Physics RL: BẬT (MuJoCo)</button>
+          <button id="btn-rl-toggle-rollers" class="action-btn" type="button" data-rl-toggle-rollers="1" style="grid-column: span 2; background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.4); color: #fde68a;">Bánh Xe Patin: TẮT (Chân Phẳng)</button>
           <button id="btn-rl-stand" class="action-btn" type="button" data-rl-skill="stand">Stand (Thăng Bằng)</button>
-          <button id="btn-rl-walk" class="action-btn" type="button" data-rl-skill="velocity">Walk (Đi Bộ 3D)</button>
+          <button id="btn-rl-walk" class="action-btn" type="button" data-rl-skill="velocity">Walk (Đi Bộ / Lướt)</button>
+          <button id="btn-rl-running" class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.18); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Run (Chạy Nhanh)</button>
           <button id="btn-rl-sitstand" class="action-btn" type="button" data-rl-skill="sitstand">Sit / Stand</button>
+          <button id="btn-rl-scoot" class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
           <button id="btn-rl-spin" class="action-btn" type="button" data-rl-skill="spin">Spin (Xoay Vòng)</button>
-          <button id="btn-rl-roulade" class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Roulade (Lăn Lộn)</button>
-          <button id="btn-rl-ballkick" class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.18); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Ball Kick (Đá Bóng)</button>
-          <button id="btn-rl-groundpick" class="action-btn" type="button" data-rl-skill="ground_pick">Ground Pick (Gắp Đồ)</button>
+          <button id="btn-rl-roulade" class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước 360</button>
+          <button id="btn-rl-sideroll" class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.18); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang 360</button>
+          <button id="btn-rl-ballkick" class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.18); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Ball Kick (Sân 3D)</button>
+          <button id="btn-rl-groundpick" class="action-btn" type="button" data-rl-skill="ground_pick">Ground Pick (Sàn 3D)</button>
+          <button id="btn-rl-stepup" class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.18); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 3D (25mm)</button>
+          <button id="btn-rl-rollercrouch" class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
+          <button id="btn-rl-standup" class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
           <button id="btn-rl-reset" class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
         </div>
       </div>

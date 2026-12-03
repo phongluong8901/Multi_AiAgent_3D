@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { appState, getDesktopFloorY } from './state';
+import { isRlArena3dActive } from './microduckRlArena3d';
 
 export const scene = new THREE.Scene();
 export const camera = new THREE.OrthographicCamera(0, appState.W, 0, -appState.H, -1000, 1000);
@@ -284,7 +285,7 @@ const ringColorTarget = new THREE.Color();
 export function updateGroundAura(elapsed: number, delta = 1 / 60) {
   if (!groundGroup || !groundRingMat || !groundDiscMat) return;
 
-  if (appState.state === 'SWIMMING' || appState.isMapInfiltrationActive) {
+  if (appState.state === 'SWIMMING' || appState.isMapInfiltrationActive || isRlArena3dActive()) {
     groundRingMat.opacity = 0;
     groundDiscMat.opacity = 0;
     if (eqBarsVisible) {

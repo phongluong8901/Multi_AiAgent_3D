@@ -6,6 +6,7 @@ import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene'
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
 import { hasActiveActionProps3D, updateActionProps3D } from './core/props3d';
 import { isWaterPoolActive, updateWaterPool } from './core/waterPool';
+import { getRlArenaPose3d, isRlArena3dActive } from './core/microduckRlArena3d';
 import {
   hasRhythmGooseVisuals,
   registerRhythmGooseSpeakCallback,
@@ -244,6 +245,7 @@ function animate() {
 
   const isFullScreenMotion =
     isWaterPoolActive() ||
+    isRlArena3dActive() ||
     isWindowSwingActive() ||
     hasRhythmGooseVisuals() ||
     isP2pSessionActive() ||
@@ -341,6 +343,14 @@ function animate() {
       mapPose.pitchRad,
       Math.min(1, delta * 10)
     );
+  } else if (isRlArena3dActive()) {
+    appState.avatarGroup.visible = true;
+    appState.facingAngle = 0;
+    appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
+      appState.avatarGroup.rotation.x,
+      getRlArenaPose3d().tiltX,
+      Math.min(1, delta * 12)
+    );
   } else {
     appState.avatarGroup.visible = true;
     appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
@@ -356,9 +366,17 @@ function animate() {
       isRealMicroDuckMounted();
     if (appState.state === 'PUSHING' || appState.state === 'PULLING') {
       targetFacing = appState.walkDir * 1.15;
-    } else if (appState.state === 'WALKING') {
+    } else if (
+      appState.state === 'WALKING' ||
+      (isRealRl && (appState.activeRlPolicy === 'running' || appState.activeRlPolicy === 'backwards_scoot'))
+    ) {
       targetFacing = appState.walkDir * (isRealRl ? Math.PI * 0.48 : 0.65);
-    } else if (isRealRl && (appState.activeRlPolicy === 'ball_kick' || appState.activeRlPolicy === 'roulade')) {
+    } else if (
+      isRealRl &&
+      (appState.activeRlPolicy === 'ball_kick' ||
+        appState.activeRlPolicy === 'ball_kick_left' ||
+        appState.activeRlPolicy === 'roulade')
+    ) {
       targetFacing = appState.walkDir * 0.42;
     } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
       targetFacing = THREE.MathUtils.clamp((appState.globalCursorX - appState.posX) / 900, -0.25, 0.25);

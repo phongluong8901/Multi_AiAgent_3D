@@ -235,6 +235,7 @@ export class AppState {
   currentGlbMixer: THREE.AnimationMixer | null = null;
   builtinModelType: 'idol' | 'microduck' = 'microduck';
   microduckRlMode: boolean = localStorage.getItem('mate_microduck_rl_mode') !== 'false';
+  microduckRollersMode: boolean = false;
   activeRlPolicy: MicroDuckRlPolicyId = 'stand';
   rlManualOverrideTimer: number = 0;
   rlEngineStatus: 'idle' | 'loading' | 'ready' | 'error' = 'idle';

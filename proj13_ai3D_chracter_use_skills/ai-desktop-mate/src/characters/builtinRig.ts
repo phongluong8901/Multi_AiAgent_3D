@@ -12,21 +12,30 @@ import { animateAnimeIdol } from './animeIdol/animeAnimation';
 import { createMicroDuckCharacter } from './microduck/microduckModel';
 import { animateMicroDuck } from './microduck/microduckAnimation';
 import {
-  isRealMicroDuckMounted,
   MICRODUCK_METERS_TO_PX,
+  createRealMicroDuckCharacter,
+  isRealMicroDuckMounted,
   updateRealMicroDuckVisuals,
 } from './microduck/microduckRealModel';
 import {
   getActiveRlPolicy,
+  getRlHardwareMode,
   getSitTargetFlag,
   isMicroDuckRlReady,
   resetMicroDuckRl,
   setRlCommand,
+  setRlHardwareMode,
   setRlPolicy,
   stepMicroDuckRl,
   type MicroDuckRlPolicyId,
 } from '../physics/microduckRlEngine';
 import { isWaterPoolActive } from '../core/waterPool';
+import {
+  isRlArena3dActive,
+  startRlArena3d,
+  stopRlArena3d,
+  updateRlArena3d,
+} from '../core/microduckRlArena3d';
 import { isWindowSwingActive } from '../physics/windowSwing';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
 
@@ -46,6 +55,31 @@ const NON_GROUND_RL_STATES = new Set([
 ]);
 
 let wasNonGroundRl = false;
+let hardwareSwitchInFlight = false;
+
+export async function setMicroDuckRollersMode(enabled: boolean): Promise<boolean> {
+  if (hardwareSwitchInFlight) return false;
+  if (appState.builtinModelType !== 'microduck' || !appState.microduckRlMode) {
+    return false;
+  }
+  if (enabled && isRlArena3dActive()) {
+    stopRlArena3d(false);
+  }
+  hardwareSwitchInFlight = true;
+  try {
+    const ok = await setRlHardwareMode(enabled ? 'rollers' : 'standard');
+    if (!ok) return false;
+    appState.microduckRollersMode = enabled;
+    createRealMicroDuckCharacter();
+    appState.rlManualOverrideTimer = 0;
+    appState.setState('IDLE');
+    appState.activeRlPolicy = getActiveRlPolicy();
+    window.dispatchEvent(new CustomEvent('microduck-rollers-changed'));
+    return true;
+  } finally {
+    hardwareSwitchInFlight = false;
+  }
+}
 
 export function triggerRealMicroDuckSkill(
   policy: MicroDuckRlPolicyId,
@@ -59,11 +93,80 @@ export function triggerRealMicroDuckSkill(
     return false;
   }
 
+  if (
+    policy === 'ball_kick' ||
+    policy === 'ball_kick_left' ||
+    policy === 'ground_pick' ||
+    policy === 'step_up'
+  ) {
+    const arenaTarget =
+      policy === 'ground_pick'
+        ? 'ground_pick'
+        : policy === 'step_up'
+          ? 'step_up'
+          : 'ball_kick';
+    if (getRlHardwareMode() === 'rollers') {
+      void setMicroDuckRollersMode(false).then((ok) => {
+        if (ok) startRlArena3d(arenaTarget, { autoRoam: false });
+      });
+      return true;
+    }
+    return startRlArena3d(arenaTarget, { autoRoam: false });
+  }
+  if (isRlArena3dActive()) {
+    stopRlArena3d(false);
+  }
+
+  if (policy === 'roller' || policy === 'roller_crouch') {
+    const applyRollerSkill = () => {
+      if (policy === 'roller_crouch') {
+        appState.rlManualOverrideTimer = durationSec ?? 3.8;
+        appState.setState('IDLE');
+        setRlPolicy('roller_crouch', { autoReturnPolicy: 'stand', durationSec: 3.6 });
+      } else {
+        appState.rlManualOverrideTimer = durationSec ?? 4.5;
+        appState.setState('WALKING');
+        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+        setRlCommand({ vx: 0.36, vy: 0, wz: 0 });
+      }
+      appState.activeRlPolicy = getActiveRlPolicy();
+    };
+    if (getRlHardwareMode() !== 'rollers') {
+      void setMicroDuckRollersMode(true).then((ok) => {
+        if (ok) applyRollerSkill();
+      });
+    } else {
+      applyRollerSkill();
+    }
+    return true;
+  }
+
+  // Flat-foot tricks automatically switch back to standard feet if currently wearing rollers
+  if (
+    getRlHardwareMode() === 'rollers' &&
+    (policy === 'roulade' ||
+      policy === 'sideroll' ||
+      policy === 'running' ||
+      policy === 'backwards_scoot' ||
+      policy === 'sitstand' ||
+      policy === 'standup')
+  ) {
+    void setMicroDuckRollersMode(false).then((ok) => {
+      if (ok) triggerRealMicroDuckSkill(policy, durationSec);
+    });
+    return true;
+  }
+
   if (policy === 'velocity') {
     appState.rlManualOverrideTimer = durationSec ?? 4.5;
     appState.setState('WALKING');
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: 0.26, vy: 0, wz: 0 });
+    setRlCommand({ vx: appState.microduckRollersMode ? 0.36 : 0.26, vy: 0, wz: 0 });
+  } else if (policy === 'running') {
+    appState.rlManualOverrideTimer = durationSec ?? 3.0;
+    appState.setState('WALKING');
+    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: durationSec ?? 2.8 });
+    setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
   } else if (policy === 'stand') {
     appState.rlManualOverrideTimer = 0;
     appState.setState('IDLE');
@@ -75,17 +178,22 @@ export function triggerRealMicroDuckSkill(
     const sitting = getSitTargetFlag() === 1;
     appState.rlManualOverrideTimer = sitting ? 600 : 2.2;
   } else if (policy === 'roulade') {
-    appState.rlManualOverrideTimer = durationSec ?? 2.4;
+    appState.rlManualOverrideTimer = durationSec ?? 2.3;
     appState.setState('IDLE');
-    setRlPolicy('roulade', { autoReturnPolicy: 'stand', durationSec: 2.3 });
-  } else if (policy === 'ball_kick') {
-    appState.rlManualOverrideTimer = durationSec ?? 3.1;
+    setRlPolicy('roulade', { autoReturnPolicy: 'stand', durationSec: 2.2 });
+  } else if (policy === 'sideroll') {
+    appState.rlManualOverrideTimer = durationSec ?? 1.7;
     appState.setState('IDLE');
-    setRlPolicy('ball_kick', { autoReturnPolicy: 'stand', durationSec: 3.0 });
-  } else if (policy === 'ground_pick') {
-    appState.rlManualOverrideTimer = durationSec ?? 2.9;
+    setRlPolicy('sideroll', { autoReturnPolicy: 'stand', durationSec: 1.5 });
+  } else if (policy === 'backwards_scoot') {
+    appState.rlManualOverrideTimer = durationSec ?? 6.5;
     appState.setState('IDLE');
-    setRlPolicy('ground_pick', { autoReturnPolicy: 'stand', durationSec: 2.8 });
+    setRlPolicy('backwards_scoot');
+    setRlCommand({ vx: -0.07, vy: 0, wz: 0 });
+  } else if (policy === 'standup') {
+    appState.rlManualOverrideTimer = durationSec ?? 3.6;
+    appState.setState('IDLE');
+    setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.5 });
   } else if (policy === 'spin') {
     appState.rlManualOverrideTimer = durationSec ?? 2.5;
     appState.setState('IDLE');
@@ -153,6 +261,15 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           resetMicroDuckRl('stand');
         }
 
+        if (isRlArena3dActive()) {
+          const arenaFrame = stepMicroDuckRl(delta, false);
+          if (arenaFrame) {
+            updateRlArena3d(arenaFrame, delta, elapsed);
+            updateRealMicroDuckVisuals(arenaFrame, elapsed, delta);
+          }
+          return;
+        }
+
         if (appState.rlManualOverrideTimer > 0) {
           appState.rlManualOverrideTimer = Math.max(0, appState.rlManualOverrideTimer - delta);
         }
@@ -164,7 +281,14 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             appState.state === 'PULLING'
           ) {
             setRlPolicy('velocity');
-            setRlCommand({ vx: 0.25, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
+            setRlCommand({
+              vx: appState.microduckRollersMode ? 0.36 : 0.25,
+              vy: 0,
+              wz: 0,
+              bodyZ: 0,
+              bodyPitch: 0,
+              bodyRoll: 0,
+            });
           } else if (appState.state === 'SPIN') {
             setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 2.4 });
           } else if (appState.state === 'BACKFLIP') {
@@ -232,9 +356,26 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         const frame = stepMicroDuckRl(delta, false);
         if (frame) {
           appState.activeRlPolicy = frame.activePolicy;
-          if (frame.activePolicy === 'velocity' && Math.abs(frame.dxForwardMeters) > 1e-6) {
+          if (
+            (frame.activePolicy === 'velocity' ||
+              frame.activePolicy === 'running' ||
+              frame.activePolicy === 'backwards_scoot' ||
+              frame.activePolicy === 'roller') &&
+            Math.abs(frame.dxForwardMeters) > 1e-6
+          ) {
             const stepPx = frame.dxForwardMeters * MICRODUCK_METERS_TO_PX * appState.modelScale;
             appState.posX += appState.walkDir * stepPx;
+            const margin = 80;
+            if (appState.posX <= margin) {
+              appState.posX = margin;
+              if (frame.activePolicy === 'running') appState.walkDir = 1;
+            } else if (appState.posX >= appState.W - margin) {
+              appState.posX = appState.W - margin;
+              if (frame.activePolicy === 'running') appState.walkDir = -1;
+            }
+          } else if (frame.activePolicy === 'sideroll' && Math.abs(frame.dyLateralMeters) > 1e-6) {
+            const latPx = frame.dyLateralMeters * MICRODUCK_METERS_TO_PX * appState.modelScale;
+            appState.posX = THREE.MathUtils.clamp(appState.posX + latPx * 0.65, 80, Math.max(80, appState.W - 80));
           }
           updateRealMicroDuckVisuals(frame, elapsed, delta);
         }
@@ -242,6 +383,9 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
       }
 
       // Non-ground Desktop Mate state (dragging, falling, swimming, climbing, sleeping)
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
       if (!wasNonGroundRl) {
         wasNonGroundRl = true;
         resetMicroDuckRl(appState.state === 'SLEEP' ? 'sit' : 'stand');

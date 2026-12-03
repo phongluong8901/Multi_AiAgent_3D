@@ -1,0 +1,7 @@
+<mujoco model="scene_desktop_rollers">
+  <include file="robot_groundcontact_rollers.xml" />
+  <include file="ball.xml" />
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" pos="0 0 0" type="plane" rgba="0 0 0 0" friction="1.0 0.005 0.0001" />
+  </worldbody>
+</mujoco>

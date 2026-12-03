@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "step-up",
+  "kind": "perpetual",
+  "entry_pose": "standing",
+  "description": "Experimental Microduck policy for ascending a 25 mm square-edged household step; simulation-validated, hardware-unvalidated.",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "unused (zeros)",
+    "head": "unused (zeros)",
+    "body": "unused (zeros)"
+  },
+  "duration_s": null,
+  "slot": "walk",
+  "training": {
+    "repo": "pollen-robotics/microduck_rl",
+    "commit": "d424a0c899f6b33cbd3daeb279913134349c0b63",
+    "task_id": "Mjlab-StepUpFull-MicroDuck",
+    "checkpoint": 1000,
+    "source_file": "step_up_walk.onnx"
+  }
+}

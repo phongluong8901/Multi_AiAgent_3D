@@ -1,0 +1,49 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "static_grasp",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Ground pick that gets low: crouches with the open beak about 1 cm above the floor, centre of mass over the feet, bites and stands up holding a small object. For the ground_pick slot; needs a daemon that plays its beak (pollen-robotics/microduck#481).",
+  "command": {
+    "encoding": "phase",
+    "slots": "twist.vx,twist.vy",
+    "period_s": 4.0,
+    "end_phase": 0.7,
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "[cos 2*pi*phase, sin 2*pi*phase, 0], phase from 0 over period_s, hands back at end_phase",
+    "head": "unused (zeros)",
+    "body": "unused (zeros)"
+  },
+  "duration_s": 2.8,
+  "chain": false,
+  "training": {
+    "task_id": "Mjlab-StaticGrasp-Hover-FromPick-MicroDuck",
+    "repo": "pollen-robotics/microduck_rl",
+    "commit": "666dab6",
+    "branch": "static-grasp",
+    "run": "pollen-robotics/mjlab_microduck/neoy2a9d",
+    "checkpoint": 1249,
+    "exported": "2026-10-26T00:00:00Z"
+  },
+  "slot": "ground_pick",
+  "eval": {
+    "sim": "exact training model, BAM XL330 servos at kP 200, robotd's pick sequence (scripts/static_grasp/sg_eval.py)",
+    "beak": "trained with a scripted beak: opens to 22 deg (robot.mouth 0.775) over phase 0.02-0.10, closes over 0.34-0.40",
+    "grasps": "Lego 2x2, 2 cm block, die, pawn 3/3 each; AA battery 1/3; flat coin 0/3",
+    "balance": "centre of mass >= 0.84 cm inside the feet; frozen mid-hold on its own targets it stays up, beak 2-5 mm off the floor",
+    "real_robot": "one duck, demo video https://www.youtube.com/watch?v=MpWuZ9_dxuk; no counted results yet"
+  }
+}

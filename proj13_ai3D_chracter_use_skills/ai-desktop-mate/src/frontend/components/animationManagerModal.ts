@@ -199,16 +199,22 @@ export const animationManagerModalHtml = `
     <div id="anim-pane-library" class="anim-pane" style="display: none;">
       <div class="anim-form-card" style="margin-bottom: 10px; border-color: rgba(52, 211, 153, 0.4);">
         <div class="anim-form-title" style="color: #6ee7b7; margin-bottom: 6px;">
-          <span>Kỹ Năng Vật Lý MuJoCo RL (Dành riêng cho MicroDuck Real RL)</span>
+          <span>Kỹ Năng Vật Lý MuJoCo RL (11 ONNX Skills cho MicroDuck Real RL)</span>
         </div>
         <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
           <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ 3D</button>
+          <button class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
           <button class="action-btn" type="button" data-rl-skill="stand">Thăng Bằng</button>
           <button class="action-btn" type="button" data-rl-skill="sitstand">Ngồi / Đứng</button>
+          <button class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
           <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
-          <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Lộn</button>
+          <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
+          <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
           <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
           <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
+          <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
+          <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
+          <button class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
           <button class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
         </div>
       </div>

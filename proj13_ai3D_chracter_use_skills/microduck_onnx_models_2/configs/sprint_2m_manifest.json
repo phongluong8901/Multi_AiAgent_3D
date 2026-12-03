@@ -1,0 +1,52 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "Quack to the Future",
+  "kind": "perpetual",
+  "entry_pose": "standing",
+  "description": "Simulation-only 2 m sprint checkpoint 2150. Waddle today, time travel tomorrow.",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "Arena-provided forward speed; trained at vx=1.20 m/s, vy=yaw_rate=0. The official evaluator scans its full command grid.",
+    "head": "unused (zeros)",
+    "body": "unused (zeros)"
+  },
+  "duration_s": null,
+  "training": {
+    "repo": "pollen-robotics/microduck_rl",
+    "run": "gpu_per_terminal_speed_official5_v1.2_seed17_n3584_h512_adaptive",
+    "checkpoint": 2150,
+    "algorithm": "PPO with prioritized rollout sampling",
+    "entropy_coef": 0.0,
+    "official_seeds": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "command_vx": 1.2,
+    "checkpoint_sha256": "dfe0625a8666d099e613cdadcf53731b044f4c922c302f1a2f642f2b5d6b74c0",
+    "onnx_sha256": "fef18b33d640471d37702fcdae4ca7da682929fa57f8972a41e5f09b595205fc"
+  },
+  "eval": {
+    "event": "sprint-2m",
+    "protocol": "full official CPU evaluator: 21-command scan, three finalists, five seeds",
+    "score_s": 1.02,
+    "seeds_finished": 5,
+    "command_vx": 1.2
+  }
+}

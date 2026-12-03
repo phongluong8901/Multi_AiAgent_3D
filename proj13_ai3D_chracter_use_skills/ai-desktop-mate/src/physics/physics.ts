@@ -55,6 +55,12 @@ import {
   isWaterPoolActive,
 } from '../core/waterPool';
 import {
+  isRlArena3dActive,
+  registerRlArenaSpeakCallback,
+  startRlArena3d,
+  stopRlArena3d,
+} from '../core/microduckRlArena3d';
+import {
   isDesktopIconTaskActive,
   registerDesktopIconSpeakCallback,
   startDragDesktopIcon,
@@ -99,7 +105,18 @@ let ambientClipTimer = 0;
 
 function drawNextRlAutoSkill(): MicroDuckRlPolicyId {
   if (rlAutoSkillDeck.length === 0) {
-    rlAutoSkillDeck.push('velocity', 'ball_kick', 'roulade', 'ground_pick', 'velocity', 'sitstand', 'spin');
+    rlAutoSkillDeck.push(
+      'velocity',
+      'ball_kick',
+      'step_up',
+      'sideroll',
+      'running',
+      'roulade',
+      'ground_pick',
+      'backwards_scoot',
+      'sitstand',
+      'spin'
+    );
     for (let i = rlAutoSkillDeck.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       const tmp = rlAutoSkillDeck[i];
@@ -216,6 +233,7 @@ export function triggerSantaSleighRide(interactive = false) {
 export function registerPhysicsSpeakCallback(cb: (msg: string) => void) {
   uiSpeakCallback = cb;
   registerWaterPoolSpeakCallback(cb);
+  registerRlArenaSpeakCallback(cb);
   registerDesktopIconSpeakCallback(cb);
   registerSantaSleighRideTrigger(() => triggerSantaSleighRide(false));
 }
@@ -600,6 +618,9 @@ export function stepPhysicsAndRoam(delta: number) {
     if (isWaterPoolActive()) {
       triggerStopSwimming(false);
     }
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
   } else if (activeSantaSleighRide) {
     const s = activeSantaSleighRide;
     s.elapsed += delta;
@@ -628,6 +649,10 @@ export function stepPhysicsAndRoam(delta: number) {
       appState.nextRoamDuration = appState.getAutoActionDelay();
       appState.setState('IDLE');
     }
+    return;
+  }
+
+  if (isRlArena3dActive()) {
     return;
   }
 
@@ -1236,7 +1261,7 @@ export function stepPhysicsAndRoam(delta: number) {
         Math.random() < 0.72
       ) {
         const skill = drawNextRlAutoSkill();
-        if (skill === 'velocity') {
+        if (skill === 'velocity' || skill === 'running' || skill === 'backwards_scoot') {
           appState.walkDir =
             appState.posX > appState.W * 0.7
               ? -1
@@ -1245,7 +1270,7 @@ export function stepPhysicsAndRoam(delta: number) {
                 : Math.random() < 0.5
                   ? -1
                   : 1;
-          triggerRealMicroDuckSkill('velocity', 4.5);
+          triggerRealMicroDuckSkill(skill, skill === 'backwards_scoot' ? 6.5 : skill === 'running' ? 3.0 : 4.5);
         } else if (skill === 'sitstand') {
           triggerRealMicroDuckSkill('sitstand');
           appState.rlManualOverrideTimer = 4.2;
@@ -1254,6 +1279,8 @@ export function stepPhysicsAndRoam(delta: number) {
               triggerRealMicroDuckSkill('sitstand');
             }
           }, 3600);
+        } else if (skill === 'ball_kick' || skill === 'ground_pick' || skill === 'step_up') {
+          startRlArena3d(skill, { autoRoam: true });
         } else {
           triggerRealMicroDuckSkill(skill);
         }
