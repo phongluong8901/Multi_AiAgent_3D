@@ -38,6 +38,11 @@ export default defineConfig(() => ({
           includeDependenciesRecursively: false,
           groups: [
             {
+              name: "vite-preload",
+              test: /vite[\\/]preload-helper|__vite-browser-external/,
+              priority: 45,
+            },
+            {
               name: "vendor-rl",
               test: /node_modules[\\/](@mujoco[\\/]mujoco|onnxruntime-web)/,
               priority: 42,
@@ -71,11 +76,6 @@ export default defineConfig(() => ({
               name: "vendor-tauri",
               test: /node_modules[\\/]@tauri-apps[\\/]/,
               priority: 25,
-            },
-            {
-              name: "duck-3d-fx",
-              test: /src[\\/](characters[\\/](microduck|animeIdol|rigState\.ts|accessories3d\.ts)|core[\\/](particles\.ts|soundFx\.ts))/,
-              priority: 20,
             },
             {
               name: "ui-html",

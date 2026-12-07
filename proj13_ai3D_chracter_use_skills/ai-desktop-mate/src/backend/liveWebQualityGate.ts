@@ -15,24 +15,24 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
    - Thẻ <style> riêng chỉ viết CSS bố cục đặc thù ngắn gọn (vd: cột Kanban, grid biểu đồ, trạng thái kéo thả).
    - TUYỆT ĐỐI KHÔNG dùng emoji bất kỳ đâu trong HTML/CSS/JS; dùng DuckUI.icon('...') hoặc inline SVG sắc nét.
 2. Bố cục theo đúng miền ứng dụng (Domain-Adaptive Layout — KHÔNG RẬP KHUÔN):
-   - **Với app Thời tiết / Dashboard / Tài chính / Thống kê / Theo dõi:** BẮT BUỘC mở đầu bằng **Hero Card** (\`.dui-hero\` với chỉ số lớn \`.dui-hero-metric\` + \`DuckUI.icon(...)\` + 3-4 chỉ số \`.dui-stat\`), **biểu đồ SVG trực quan** (\`DuckUI.lineChart(...)\` hoặc \`DuckUI.barChart(...)\`), **dải thẻ chọn tương tác** (\`.dui-strip\` với \`.dui-day-card\` / \`.dui-hour-card\` / \`.dui-pill\` — vd: chuyển địa điểm hoặc bấm từng ngày để đổi biểu đồ theo giờ), và **100% thẻ/ô phải có dữ liệu mẫu tiếng Việt phong phú ngay khi mở** (TUYỆT ĐỐI KHÔNG vẽ bảng 24 giờ trống trơn hoặc ép ứng dụng theo dõi thành bảng nhập liệu thô!).
+   - **Với app Thời tiết / Dashboard / Tài chính / Thống kê / Theo dõi:** BẮT BUỘC mở đầu bằng **Hero Card** (\`.dui-hero\` với chỉ số lớn \`.dui-hero-metric\` + \`DuckUI.icon(...)\` + 3-4 chỉ số \`.dui-stat\`), **biểu đồ SVG trực quan** (\`DuckUI.lineChart(...)\` hoặc \`DuckUI.barChart(...)\`), **dải thẻ chọn tương tác** (\`.dui-strip\` với \`.dui-day-card\` / \`.dui-hour-card\` / \`.dui-pill\` — vd: chuyển địa điểm hoặc bấm từng ngày để đổi biểu đồ theo giờ). **TUYỆT ĐỐI KHÔNG hardcode số liệu giả / mock data / dữ liệu mẫu**: khi đang tải hãy hiện trạng thái loading rõ ràng, sau đó điền 100% dữ liệu thật từ \`window.DuckSkills.run(...)\` hoặc \`window.DuckSkills.fetchJson(...)\`.
    - **Với app Kanban / Công việc / Ghi chú / Sổ thu chi:** Cài đặt đầy đủ CRUD (\`.dui-card\`, \`DuckUI.openModal\`, \`DuckUI.confirmBox\`, kéo thả \`.dui-dropzone\`/\`.dui-drag-over\`/\`.dui-dragging\` KÈM nút chuyển trạng thái, lọc/tìm kiếm thời gian thực, xuất CSV).
    - **Với app Công cụ / Timer / Máy tính / Game:** Khu vực tương tác trung tâm nổi bật + điều khiển nhanh + lịch sử/thống kê bên cạnh.
 3. Kiến trúc State & Logic chạy thật 100% (Single HTML self-contained, KHÔNG CDN ngoài, KHÔNG module import):
    - Toàn bộ trạng thái nằm tập trung trong 1 đối tượng \`state\`, render qua hàm \`render()\` thuần túy (chỉ innerHTML an toàn với \`DuckUI.escape()\` hoặc \`escapeHtml()\`), và gắn event sạch sẽ (hỗ trợ Enter để thêm nhanh, Escape để đóng modal).
    - TUYỆT ĐỐI KHÔNG dùng \`window.alert()\`, \`window.confirm()\`, \`window.prompt()\` — hãy dùng \`DuckUI.toast(...)\`, \`await DuckUI.confirmBox(...)\`, \`await DuckUI.promptBox(...)\`, \`await DuckUI.openModal(...)\` hoặc modal inline.
-   - Luôn có 4-7 mục dữ liệu mẫu tiếng Việt thực tế ngay lúc mở app để thấy sản phẩm hoàn chỉnh tức thì.
+   - **TUYỆT ĐỐI KHÔNG tự bịa dữ liệu mẫu / fake data / mock data / fallback mẫu!** Với app CRUD cá nhân (Kanban, Ghi chú, Công việc, Thu chi) khi \`DuckAppDB\` chưa có dữ liệu của người dùng, hãy khởi tạo mảng rỗng \`[]\` kèm giao diện **Empty State** tinh gọn (icon \`DuckUI.icon(...)\`, hướng dẫn ngắn và nút "+ Thêm mới" nổi bật) để người dùng tự tạo dữ liệu thật.
 4. Lưu trữ bền vững qua API hệ thống \`window.DuckAppDB\` (đã được nạp sẵn tự động):
    - Khởi tạo lúc load trang trong \`async function init() { state = await window.DuckAppDB.load(DEFAULT_STATE); ... } init();\` (KHÔNG viết \`await\` ngoài hàm \`async\`).
    - Sau mọi thao tác thêm/sửa/xóa/kéo thả: gọi \`window.DuckAppDB.save(state)\` để lưu thẳng vào ổ cứng & đồng bộ LAN.
-   - Dùng \`DuckUI.toCSV(...)\` + \`DuckUI.download(...)\` cho nút xuất dữ liệu và nút "Reset dữ liệu mẫu" khi phù hợp.
+   - Dùng \`DuckUI.toCSV(...)\` + \`DuckUI.download(...)\` cho nút xuất dữ liệu và nút "Xóa toàn bộ dữ liệu" (có xác nhận \`DuckUI.confirmBox\`) khi phù hợp; KHÔNG tạo nút "Reset dữ liệu mẫu".
 5. Kết nối Dữ liệu Thật để thành SẢN PHẨM SỬ DỤNG ĐƯỢC 100% qua \`window.DuckSkills\` (đã nạp sẵn tự động):
    - Khi prompt có mục \`SAFE LIVE SKILLS\` gồm nhiều skill (vd: Thời tiết + Giám sát Hệ thống), **BẮT BUỘC gọi TẤT CẢ các skill được liệt kê** bằng \`await window.DuckSkills.run('<tool_name>', { ... })\` (nên dùng \`Promise.all\`) trong \`init()\` và nút Làm mới — TUYỆT ĐỐI KHÔNG chỉ nối 1 phần rồi bỏ phần kia dùng số giả!
    - BẮT BUỘC đọc **ĐÚNG 100% tên trường JSON** trong \`LIVE PROBE OUTPUT THỰC TẾ\` (nếu có) khi parse \`res.data\`, tuyệt đối KHÔNG tự đoán tên trường khác.
    - Với các thẻ theo thời gian thực (vd: dải giờ thời tiết 24h), **BẮT BUỘC đánh dấu ô giờ hiện tại dựa trên dữ liệu thật từ API (\`is_now\` / \`current.time\` / \`new Date().getHours()\`)**, TUYỆT ĐỐI KHÔNG hardcode cố định một giờ giả như \`09:00\`.
    - Luôn viết phòng vệ an toàn với mọi trường từ API/DB: dùng \`(Array.isArray(x) ? x : []).map(...)\` và \`Number(x ?? 0)\` — TUYỆT ĐỐI KHÔNG gọi \`.map()\` trực tiếp trên trường lồng nhau chưa kiểm tra!
    - Nếu cần gọi thêm public REST API (JSON/HTTPS) mà không có skill riêng, dùng \`const r = await window.DuckSkills.fetchJson('https://...');\` (proxy nội bộ không bao giờ bị lỗi CORS).
-   - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`, và nếu API lỗi thì hiển thị badge lỗi kèm lý do \`res.error\` (không âm thầm giả vờ đang LIVE bằng số mẫu).
+   - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`. Nếu API lỗi hoặc chưa trả về dữ liệu, hiển thị hộp lỗi rõ ràng kèm lý do \`res.error\` và nút "Thử lại" — **TUYỆT ĐỐI KHÔNG dùng mock/fake data hay fallback mẫu thay thế**.
 
 ĐỊNH DẠNG TRẢ VỀ BẮT BUỘC (KHÔNG GIẢI THÍCH THỪA):
 TITLE: <Tên ngắn gọn, chuyên nghiệp>
@@ -53,7 +53,7 @@ NGUYÊN TẮC BẮT BUỘC:
 1. Ưu tiên dùng class \`dui-*\` và \`window.DuckUI\`; nếu app cũ chưa dùng DuckUI thì có thể chuyển dần sang DuckUI để giao diện sắc nét và gọn hơn.
 2. Giữ nguyên schema lưu trữ \`window.DuckAppDB.load(...)\` và \`window.DuckAppDB.save(...)\` để không làm mất dữ liệu hiện có của người dùng.
 3. Không để lại placeholder, không dùng \`alert/prompt/confirm\` trình duyệt (dùng \`DuckUI.confirmBox/promptBox/toast\`), KHÔNG dùng emoji (dùng \`DuckUI.icon(...)\` hoặc inline SVG).
-4. Sửa triệt để mọi lỗi cú pháp JavaScript hoặc lỗi logic được nêu, đồng thời nâng cấp giao diện tinh gọn: lấp đầy dữ liệu trực quan (không để bảng/ô trống trơn), ưu tiên dùng \`.dui-hero\` và \`DuckUI.lineChart\` / \`DuckUI.barChart\` khi phù hợp với app theo dõi hoặc thống kê. Nếu prompt có \`SAFE LIVE SKILLS\`, BẮT BUỘC tích hợp \`await window.DuckSkills.run('<tool_name>', { ... })\` cho TẤT CẢ skill được liệt kê (đọc đúng JSON trong \`LIVE PROBE OUTPUT\`, dùng \`(Array.isArray(x) ? x : []).map(...)\` phòng vệ mọi mảng lồng nhau, highlight giờ hiện tại thật từ API thay vì hardcode giờ cố định, và hiển thị rõ \`res.error\` nếu lỗi mạng).
+4. Sửa triệt để mọi lỗi cú pháp JavaScript hoặc lỗi logic được nêu, đồng thời nâng cấp giao diện tinh gọn: xóa bỏ toàn bộ mock data / fake data / dữ liệu mẫu giả, ưu tiên dùng \`.dui-hero\` và \`DuckUI.lineChart\` / \`DuckUI.barChart\` cho dữ liệu thật (hoặc Empty State gọn đẹp với app CRUD chưa có dữ liệu người dùng). Nếu prompt có \`SAFE LIVE SKILLS\`, BẮT BUỘC tích hợp \`await window.DuckSkills.run('<tool_name>', { ... })\` cho TẤT CẢ skill được liệt kê (đọc đúng JSON trong \`LIVE PROBE OUTPUT\`, dùng \`(Array.isArray(x) ? x : []).map(...)\` phòng vệ mọi mảng lồng nhau, highlight giờ hiện tại thật từ API thay vì hardcode giờ cố định, và hiển thị rõ \`res.error\` + nút Thử lại nếu lỗi mạng — tuyệt đối không fallback số giả).
 
 ĐỊNH DẠNG TRẢ VỀ BẮT BUỘC:
 TITLE: <Tên app>
@@ -78,7 +78,7 @@ CHẾ ĐỘ VÁ NHANH (SEARCH / REPLACE PATCH) ĐỂ TIẾT KIỆM TOKEN:
 (đoạn mã mới)
 >>>>>>> REPLACE
 - Có thể đặt \`TITLE: <tên mới>\` hoặc \`SUMMARY: <mô tả mới>\` ở đầu câu trả lời CHỈ KHI thực sự cần đổi tiêu đề/mô tả.
-- BẮT BUỘC giữ nguyên schema \`window.DuckAppDB.load(...)\` / \`window.DuckAppDB.save(...)\`, dùng \`DuckUI\` (\`.dui-*\`, \`DuckUI.toast\`, \`DuckUI.confirmBox\`, \`DuckUI.icon\`), KHÔNG dùng emoji, KHÔNG dùng \`alert/prompt/confirm\` của trình duyệt. Khi cần dữ liệu thật và prompt có \`SAFE LIVE SKILLS\`, gọi \`await window.DuckSkills.run('<tool_name>', { ... })\` kèm fallback mẫu.
+- BẮT BUỘC giữ nguyên schema \`window.DuckAppDB.load(...)\` / \`window.DuckAppDB.save(...)\`, dùng \`DuckUI\` (\`.dui-*\`, \`DuckUI.toast\`, \`DuckUI.confirmBox\`, \`DuckUI.icon\`), KHÔNG dùng emoji, KHÔNG dùng \`alert/prompt/confirm\` của trình duyệt, và **TUYỆT ĐỐI KHÔNG chèn mock/fake data hay fallback mẫu**. Khi cần dữ liệu thật và prompt có \`SAFE LIVE SKILLS\`, gọi \`await window.DuckSkills.run('<tool_name>', { ... })\` và hiển thị rõ trạng thái lỗi + nút Thử lại nếu API thất bại.
 - Chỉ khi yêu cầu đòi hỏi thiết kế lại hoàn toàn bố cục từ đầu mà patch không hợp lý thì mới trả về \`TITLE/SUMMARY/ACCENT\` kèm khối \`\`\`html <!DOCTYPE html>...</html> \`\`\` đầy đủ.`;
 
 const RUNTIME_SHIM_REGEX = /<script\s+data-duck-runtime=["']1["'][^>]*>[\s\S]*?<\/script>\s*/gi;
@@ -380,6 +380,17 @@ export function validateGeneratedWebAppHtml(
         }
       }
     }
+  }
+
+  if (
+    /\b(?:MOCK_DATA|FAKE_DATA|SAMPLE_DATA|DEMO_DATA|FALLBACK_MOCK|mockData|fakeData|sampleData)\b/.test(
+      html
+    ) ||
+    /đang dùng dữ liệu mẫu|dùng dữ liệu mẫu|Reset dữ liệu mẫu/i.test(html)
+  ) {
+    issues.push(
+      'Phát hiện dữ liệu giả / mock data hoặc fallback mẫu trong mã nguồn; hãy xóa bỏ hoàn toàn, chỉ dùng dữ liệu thật từ API/DuckSkills hoặc trạng thái rỗng (Empty State) kèm nút Thêm mới / Thử lại.'
+    );
   }
 
   return {

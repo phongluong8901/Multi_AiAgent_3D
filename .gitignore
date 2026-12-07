@@ -63,3 +63,6 @@
 **/Thumbs.db
 **/ehthumbs.db
 **/desktop.ini
+
+proj14_MCP/servers/google_workspace/token.json
+proj14_MCP/servers/google_workspace/credentials.json

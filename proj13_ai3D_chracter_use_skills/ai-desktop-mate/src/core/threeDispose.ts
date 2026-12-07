@@ -51,18 +51,20 @@ export function disposeObject3D(
   mats.forEach((m) => m.dispose());
 }
 
-const clearHooks: Array<() => void> = [];
+let clearHooks: Array<() => void> | undefined;
 
 /** Register a cleanup hook invoked before avatarGroup meshes are cleared. */
 export function registerAvatarClearHook(cb: () => void): void {
-  if (!clearHooks.includes(cb)) {
-    clearHooks.push(cb);
+  const hooks = (clearHooks ??= []);
+  if (!hooks.includes(cb)) {
+    hooks.push(cb);
   }
 }
 
 /** Dispose previous avatar rig meshes/materials/textures before rebuilding a character model. */
 export function clearAvatarGroupSafely(): void {
-  for (const cb of clearHooks) {
+  const hooks = (clearHooks ??= []);
+  for (const cb of hooks) {
     try {
       cb();
     } catch {
