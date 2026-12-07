@@ -34,26 +34,42 @@ pub struct PackSkillEntry {
     pub module_name: String,
     pub description: String,
     pub risk_level: String,
-    pub kind: String, // "schema_execute" | "class_method"
+    pub kind: String, // "schema_execute" | "class_method" | "mcp_tool"
     #[serde(default)]
     pub class_name: String,
     #[serde(default)]
     pub method_name: String,
     #[serde(default)]
     pub params: Vec<PackParamSpec>,
+    #[serde(default)]
+    pub capability_group: String,
+    #[serde(default)]
+    pub priority_tier: String, // "mcp_preferred" | "local_preferred" | ""
 }
+
+const MANIFEST_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 struct CachedPackManifest {
     skills_root: String,
     file_count: usize,
     max_mtime_sec: u64,
+    #[serde(default)]
+    mcp_file_count: usize,
+    #[serde(default)]
+    mcp_max_mtime_sec: u64,
+    #[serde(default)]
+    schema_version: u32,
     entries: Vec<PackSkillEntry>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct SkillHealthStats {
     pub runs: u32,
+    #[serde(default)]
+    pub successes: u32,
+    #[serde(default)]
+    pub failures: u32,
     pub avg_ms: f64,
     pub consecutive_failures: u32,
 }
@@ -122,11 +138,28 @@ struct PackAdapterInner {
     skills_root: Option<PathBuf>,
     outputs_dir: PathBuf,
     manifest_cache_path: PathBuf,
+    health_stats_path: PathBuf,
     python_exe: Option<PathBuf>,
     entries: Vec<PackSkillEntry>,
     working_memory: HashMap<String, serde_json::Value>,
     mem_seq: usize,
     health_stats: HashMap<String, SkillHealthStats>,
+}
+
+fn load_health_stats_file(path: &Path) -> HashMap<String, SkillHealthStats> {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<HashMap<String, SkillHealthStats>>(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_health_stats_file(path: &Path, stats: &HashMap<String, SkillHealthStats>) {
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(js) = serde_json::to_string_pretty(stats) {
+        let _ = std::fs::write(path, js.as_bytes());
+    }
 }
 
 fn record_skill_health(
@@ -135,16 +168,24 @@ fn record_skill_health(
     ok: bool,
     duration_ms: u64,
 ) {
-    if let Ok(mut guard) = pack_state.inner.lock() {
+    let snapshot = if let Ok(mut guard) = pack_state.inner.lock() {
         let st = guard.health_stats.entry(tool_name.to_string()).or_default();
         st.runs = st.runs.saturating_add(1);
         let alpha = if st.runs <= 1 { 1.0 } else { 0.35 };
         st.avg_ms = st.avg_ms * (1.0 - alpha) + (duration_ms as f64) * alpha;
         if ok {
+            st.successes = st.successes.saturating_add(1);
             st.consecutive_failures = 0;
         } else {
+            st.failures = st.failures.saturating_add(1);
             st.consecutive_failures = st.consecutive_failures.saturating_add(1);
         }
+        Some((guard.health_stats_path.clone(), guard.health_stats.clone()))
+    } else {
+        None
+    };
+    if let Some((path, stats)) = snapshot {
+        save_health_stats_file(&path, &stats);
     }
 }
 
@@ -315,8 +356,52 @@ fn scan_skills_fingerprint(skills_root: &Path) -> (usize, u64) {
     (count, max_mtime)
 }
 
+fn scan_mcp_fingerprint(skills_root: &Path) -> (usize, u64) {
+    let Some(proj_root) = skills_root.parent() else {
+        return (0, 0);
+    };
+    let mcp_root = proj_root.join("mcp-tools");
+    if !mcp_root.is_dir() {
+        return (0, 0);
+    }
+    let mut count = 0usize;
+    let mut max_mtime = 0u64;
+    let mut touch = |p: &Path| {
+        count += 1;
+        if let Ok(meta) = p.metadata() {
+            if let Ok(mod_t) = meta.modified() {
+                if let Ok(dur) = mod_t.duration_since(UNIX_EPOCH) {
+                    max_mtime = max_mtime.max(dur.as_secs());
+                }
+            }
+        }
+    };
+    let cfg = mcp_root.join("mcp_servers.json");
+    if cfg.is_file() {
+        touch(&cfg);
+    }
+    let servers_dir = mcp_root.join("servers");
+    if let Ok(srvs) = std::fs::read_dir(&servers_dir) {
+        for srv_ent in srvs.flatten() {
+            let sp = srv_ent.path();
+            if !sp.is_dir() {
+                continue;
+            }
+            if let Ok(files) = std::fs::read_dir(&sp) {
+                for f in files.flatten() {
+                    let fname = f.file_name().to_string_lossy().to_string();
+                    if fname.ends_with(".py") {
+                        touch(&f.path());
+                    }
+                }
+            }
+        }
+    }
+    (count, max_mtime)
+}
+
 const PYTHON_INTROSPECT_SCRIPT: &str = r#"
-import importlib.util, inspect, json, os, sys
+import asyncio, importlib.util, inspect, json, os, sys
 from pathlib import Path
 
 skills_root = Path(sys.argv[1]).resolve()
@@ -331,6 +416,13 @@ def map_ann(ann):
     if "list" in s or "sequence" in s: return "array"
     if "dict" in s: return "object"
     return "string"
+
+def infer_mcp_risk(raw_name):
+    low = raw_name.lower()
+    for kw in ("send", "delete", "remove", "trash", "write", "create", "update", "append", "kill", "terminate", "powershell", "exec", "shell", "shutdown", "reboot", "clear", "set_", "modify", "move_", "rename", "upload", "post_"):
+        if kw in low:
+            return "caution"
+    return "safe"
 
 for pack_dir in sorted(d for d in skills_root.iterdir() if d.is_dir() and not d.name.startswith((".", "_"))):
     pack_name = pack_dir.name
@@ -372,7 +464,8 @@ for pack_dir in sorted(d for d in skills_root.iterdir() if d.is_dir() and not d.
             entries.append({
                 "tool_name": tname, "pack": pack_name, "module_name": mod_name,
                 "description": desc, "risk_level": risk, "kind": "schema_execute",
-                "class_name": "", "method_name": "execute", "params": params
+                "class_name": "", "method_name": "execute", "params": params,
+                "capability_group": "", "priority_tier": ""
             })
             continue
 
@@ -401,8 +494,80 @@ for pack_dir in sorted(d for d in skills_root.iterdir() if d.is_dir() and not d.
                 entries.append({
                     "tool_name": tname, "pack": pack_name, "module_name": mod_name,
                     "description": desc, "risk_level": "safe", "kind": "class_method",
-                    "class_name": cls_name, "method_name": m_name, "params": params
+                    "class_name": cls_name, "method_name": m_name, "params": params,
+                    "capability_group": "", "priority_tier": ""
                 })
+
+# Also introspect enabled MCP servers in ../mcp-tools/mcp_servers.json (fast in-process scan)
+mcp_root = skills_root.parent / "mcp-tools"
+mcp_cfg_path = mcp_root / "mcp_servers.json"
+if mcp_cfg_path.is_file():
+    try:
+        mcp_cfg = json.loads(mcp_cfg_path.read_text(encoding="utf-8"))
+        for sname, scfg in (mcp_cfg.get("servers") or {}).items():
+            if not scfg.get("enabled", True):
+                continue
+            sargs = scfg.get("args") or []
+            if not sargs:
+                continue
+            rel_script = str(sargs[0])
+            sp = (mcp_root / rel_script).resolve()
+            if not sp.is_file():
+                continue
+            tier = str(scfg.get("priority_tier") or "")
+            def_group = str(scfg.get("default_group") or "")
+            old_path = list(sys.path)
+            sys.path.insert(0, str(sp.parent))
+            try:
+                spec = importlib.util.spec_from_file_location(f"duck_mcp_scan_{sname}", sp)
+                mod = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(mod)
+                srv = getattr(mod, "mcp", None)
+                if srv is None:
+                    continue
+                mcp_tools = asyncio.run(srv.list_tools())
+                for mt in mcp_tools:
+                    raw_tname = str(getattr(mt, "name", "") or "")
+                    if not raw_tname:
+                        continue
+                    desc = (str(getattr(mt, "description", "") or f"MCP {sname} {raw_tname}").strip().splitlines() or [""])[0][:110]
+                    schema = getattr(mt, "input_schema", None) or getattr(mt, "inputSchema", None) or {}
+                    props = schema.get("properties") if isinstance(schema, dict) else {}
+                    req_set = set(schema.get("required") or []) if isinstance(schema, dict) else set()
+                    params = []
+                    for pk, pv in (props or {}).items():
+                        if isinstance(pv, dict):
+                            ptype = str(pv.get("type") or "string")
+                            pdesc = str(pv.get("description") or "")[:80]
+                            enums = [str(x) for x in (pv.get("enum") or [])][:30]
+                        else:
+                            ptype, pdesc, enums = "string", "", []
+                        params.append({
+                            "name": pk,
+                            "param_type": ptype,
+                            "required": pk in req_set,
+                            "description": pdesc,
+                            "enum_values": enums,
+                        })
+                    entries.append({
+                        "tool_name": f"mcp_{sname}__{raw_tname}",
+                        "pack": f"mcp_{sname}",
+                        "module_name": sname,
+                        "description": desc,
+                        "risk_level": infer_mcp_risk(raw_tname),
+                        "kind": "mcp_tool",
+                        "class_name": rel_script,
+                        "method_name": raw_tname,
+                        "params": params,
+                        "capability_group": def_group,
+                        "priority_tier": tier,
+                    })
+            except Exception:
+                continue
+            finally:
+                sys.path[:] = old_path
+    except Exception:
+        pass
 
 print(json.dumps(entries, ensure_ascii=False))
 "#;
@@ -473,6 +638,8 @@ fn fallback_static_scan(skills_root: &Path) -> Vec<PackSkillEntry> {
                 class_name: String::new(),
                 method_name: "execute".to_string(),
                 params: Vec::new(),
+                capability_group: String::new(),
+                priority_tier: String::new(),
             });
         }
     }
@@ -488,13 +655,17 @@ fn load_or_build_manifest(
         return Vec::new();
     };
     let (file_count, max_mtime_sec) = scan_skills_fingerprint(sr);
+    let (mcp_file_count, mcp_max_mtime_sec) = scan_mcp_fingerprint(sr);
     let sr_str = sr.to_string_lossy().to_string();
 
     if let Ok(raw) = std::fs::read_to_string(cache_path) {
         if let Ok(cached) = serde_json::from_str::<CachedPackManifest>(&raw) {
             if cached.skills_root == sr_str
+                && cached.schema_version == MANIFEST_SCHEMA_VERSION
                 && cached.file_count == file_count
                 && cached.max_mtime_sec == max_mtime_sec
+                && cached.mcp_file_count == mcp_file_count
+                && cached.mcp_max_mtime_sec == mcp_max_mtime_sec
                 && !cached.entries.is_empty()
             {
                 return cached.entries;
@@ -516,6 +687,9 @@ fn load_or_build_manifest(
             skills_root: sr_str,
             file_count,
             max_mtime_sec,
+            mcp_file_count,
+            mcp_max_mtime_sec,
+            schema_version: MANIFEST_SCHEMA_VERSION,
             entries: entries.clone(),
         };
         if let Ok(js) = serde_json::to_string(&manifest) {
@@ -543,6 +717,8 @@ impl SkillPackState {
         let _ = std::fs::create_dir_all(&outputs_dir);
 
         let manifest_cache_path = base_data_dir.join("proj11_skills_manifest.json");
+        let health_stats_path = base_data_dir.join("skill_health_stats.json");
+        let health_stats = load_health_stats_file(&health_stats_path);
         let entries = load_or_build_manifest(
             skills_root.as_deref(),
             python_exe.as_deref(),
@@ -554,11 +730,12 @@ impl SkillPackState {
                 skills_root,
                 outputs_dir,
                 manifest_cache_path,
+                health_stats_path,
                 python_exe,
                 entries,
                 working_memory: HashMap::new(),
                 mem_seq: 0,
-                health_stats: HashMap::new(),
+                health_stats,
             })),
         }
     }
@@ -866,8 +1043,186 @@ pub fn route_entries_bm25(
         }
         deduped.push((sc, entry));
     }
-    deduped.truncate(top_k.clamp(2, 14));
+    deduped.truncate(top_k.clamp(2, 48));
     (sub_goals, deduped)
+}
+
+pub fn infer_capability_group(entry: &PackSkillEntry) -> String {
+    let low_name = entry.tool_name.to_ascii_lowercase();
+    let low_pack = entry.pack.to_ascii_lowercase();
+    let low_desc = entry.description.to_ascii_lowercase();
+
+    if low_name.contains("gmail") || low_name.contains("email") || low_desc.contains("gmail") {
+        return "google_mail".to_string();
+    }
+    if low_name.contains("sheet") || low_name.contains("spreadsheet") {
+        return "google_sheets".to_string();
+    }
+    if low_name.contains("calendar") || low_name.contains("schedule") {
+        return "google_calendar".to_string();
+    }
+    if low_name.contains("drive") {
+        return "google_drive".to_string();
+    }
+    if low_name.contains("google_doc") || (low_pack == "mcp_google_workspace" && low_name.contains("doc")) {
+        return "google_docs".to_string();
+    }
+    if low_pack == "mcp_google_workspace" && low_name.contains("task") {
+        return "google_tasks".to_string();
+    }
+    if !entry.capability_group.is_empty() {
+        return entry.capability_group.clone();
+    }
+    if low_pack.starts_with("mcp_security") || low_name.contains("sec_") || low_desc.contains("owasp") || low_desc.contains("firewall") {
+        return "security_audit".to_string();
+    }
+    if low_pack.starts_with("mcp_data_analytics") || low_name.starts_with("mcp_data_analytics") || low_name.contains("analytics") || low_name.contains("chart") {
+        return "data_analytics".to_string();
+    }
+    if low_pack.starts_with("automationweb") || low_pack == "mcp_browser" || low_name.contains("chrome") || low_name.contains("br_") {
+        return "browser_automation".to_string();
+    }
+    if low_pack.starts_with("search_skills") || low_pack == "mcp_research" || low_name.contains("search") || low_name.contains("wiki") || low_name.contains("arxiv") {
+        return "web_search".to_string();
+    }
+    if low_pack.starts_with("automationpc") || low_pack == "mcp_pc" || low_name.contains("pc_") || low_name.contains("win_") {
+        return "pc_system".to_string();
+    }
+    if low_pack.starts_with("code_skills") {
+        return "code_dev".to_string();
+    }
+    "general".to_string()
+}
+
+pub fn is_safe_explorable(entry: &PackSkillEntry) -> bool {
+    if !entry.risk_level.eq_ignore_ascii_case("safe") {
+        return false;
+    }
+    let low = entry.tool_name.to_ascii_lowercase();
+    for deny in [
+        "send", "delete", "remove", "trash", "write", "create", "update", "append",
+        "kill", "terminate", "powershell", "exec", "shell", "shutdown", "reboot",
+        "clear", "set_", "modify", "move_", "rename", "upload", "post_",
+    ] {
+        if low.contains(deny) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Hybrid Capability-Group + Bandit Reranker:
+/// - Applies fading tier priors (MCP preferred for Google Workspace / Security / Analytics; Local preferred for PC GUI / Chrome CDP / Search RRF)
+/// - Rewards Bayesian smoothed success rate and penalizes high latency
+/// - Immediately demotes tools on `consecutive_failures >= 1` for fast automatic fallback
+/// - Adds controlled UCB1 + safe exploration bonus only for read-only (`safe`) tools
+/// - Enforces per-pack and per-group diversity caps so Top-K always keeps fallback peers visible
+pub fn apply_hybrid_bandit_rerank(
+    mut candidates: Vec<(f64, PackSkillEntry)>,
+    health_stats: &HashMap<String, SkillHealthStats>,
+    top_k: usize,
+    explore_seed: Option<u64>,
+) -> Vec<(f64, PackSkillEntry)> {
+    // 1. Aggregate total runs per capability group for UCB1
+    let mut group_runs: HashMap<String, f64> = HashMap::new();
+    for (_, entry) in &candidates {
+        let grp = infer_capability_group(entry);
+        let r = health_stats.get(&entry.tool_name).map(|s| s.runs as f64).unwrap_or(0.0);
+        *group_runs.entry(grp).or_insert(0.0) += r;
+    }
+
+    // 2. Score each candidate
+    for (idx, (score, entry)) in candidates.iter_mut().enumerate() {
+        let grp = infer_capability_group(entry);
+        let is_mcp = entry.kind == "mcp_tool";
+        let st = health_stats.get(&entry.tool_name);
+        let runs = st.map(|s| s.runs as f64).unwrap_or(0.0);
+        let successes = st.map(|s| s.successes as f64).unwrap_or(0.0);
+        let consec_fail = st.map(|s| s.consecutive_failures).unwrap_or(0);
+        let avg_ms = st.map(|s| s.avg_ms).unwrap_or(0.0);
+
+        // Fading prior: strong early guidance, fades as real usage data accumulates
+        let fade = 1.0 / (1.0 + runs * 0.25);
+        if is_mcp {
+            if entry.priority_tier == "mcp_preferred"
+                || matches!(grp.as_str(), "google_mail" | "google_sheets" | "google_drive" | "google_calendar" | "google_docs" | "google_tasks" | "security_audit" | "data_analytics")
+            {
+                *score += 0.4 + 1.35 * fade;
+            }
+        } else if matches!(grp.as_str(), "browser_automation" | "web_search" | "pc_system") {
+            *score += 0.2 + 0.85 * fade;
+        }
+
+        // Bayesian smoothed success rate bonus (alpha=2, beta=1 -> prior ~0.667)
+        if runs >= 1.0 {
+            let sr = (successes + 2.0) / (runs + 3.0);
+            *score += (sr - 0.667) * 3.2;
+        }
+
+        // Latency penalty for sluggish tools (>4s average)
+        if runs >= 2.0 && avg_ms > 4000.0 {
+            *score -= ((avg_ms - 4000.0) / 8000.0).min(0.8);
+        }
+
+        // Immediate failure demotion for automatic hybrid fallback
+        if consec_fail == 1 {
+            *score = (*score - 1.9).max(0.05);
+        } else if consec_fail >= 2 {
+            let penalty = (consec_fail as f64 * 1.65).min(5.2);
+            *score = (*score - penalty).max(0.05);
+        }
+
+        // Controlled UCB1 + safe early exploration (read-only safe tools only)
+        if consec_fail == 0 && is_safe_explorable(entry) {
+            let g_total = *group_runs.get(&grp).unwrap_or(&0.0);
+            if g_total >= 1.0 {
+                let ucb = 0.45 * ((g_total + 1.0).ln() / (runs + 1.0)).sqrt();
+                *score += ucb.min(0.9);
+            }
+            if let Some(seed) = explore_seed {
+                if runs < 5.0 {
+                    // Deterministic hash mix -> ~18% chance of small exploration nudge
+                    let h = seed
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add((idx as u64 + 1).wrapping_mul(1442695040888963407));
+                    if (h % 100) < 18 {
+                        *score += 0.55;
+                    }
+                }
+            }
+        }
+    }
+
+    candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+
+    // 3. Enforce per-pack (max 3) and per-group (max 4) diversity caps so fallback peers stay in Top-K
+    let mut selected: Vec<(f64, PackSkillEntry)> = Vec::with_capacity(top_k);
+    let mut deferred: Vec<(f64, PackSkillEntry)> = Vec::new();
+    let mut pack_counts: HashMap<String, usize> = HashMap::new();
+    let mut group_counts: HashMap<String, usize> = HashMap::new();
+
+    for item in candidates {
+        if selected.len() >= top_k {
+            break;
+        }
+        let grp = infer_capability_group(&item.1);
+        let p_cnt = *pack_counts.get(&item.1.pack).unwrap_or(&0);
+        let g_cnt = *group_counts.get(&grp).unwrap_or(&0);
+        if p_cnt < 3 && g_cnt < 4 {
+            *pack_counts.entry(item.1.pack.clone()).or_insert(0) += 1;
+            *group_counts.entry(grp).or_insert(0) += 1;
+            selected.push(item);
+        } else {
+            deferred.push(item);
+        }
+    }
+    for item in deferred {
+        if selected.len() >= top_k {
+            break;
+        }
+        selected.push(item);
+    }
+    selected
 }
 
 #[tauri::command]
@@ -924,19 +1279,15 @@ pub fn pack_route_skills(
     let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
     let total_indexed = guard.entries.len();
     let python_available = guard.python_exe.is_some();
-    let k = top_k.unwrap_or(6).clamp(2, 12);
+    let k = top_k.unwrap_or(8).clamp(2, 12);
+    let candidate_k = (k * 4).clamp(16, 48);
 
-    let (sub_goals, mut ranked) = route_entries_bm25(&guard.entries, &query, k);
-    // Apply health penalty for skills failing repeatedly so broken skills rank lower automatically
-    for (score, entry) in &mut ranked {
-        if let Some(st) = guard.health_stats.get(&entry.tool_name) {
-            if st.consecutive_failures >= 2 {
-                let penalty = (st.consecutive_failures as f64 * 1.1).min(3.5);
-                *score = (*score - penalty).max(0.1);
-            }
-        }
-    }
-    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+    let (sub_goals, raw_candidates) = route_entries_bm25(&guard.entries, &query, candidate_k);
+    let explore_seed = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
+        .ok();
+    let ranked = apply_hybrid_bandit_rerank(raw_candidates, &guard.health_stats, k, explore_seed);
     let q_tokens = tokenize_vi_set(&query);
     let tool_names: Vec<String> = ranked.iter().map(|(_, e)| e.tool_name.clone()).collect();
 
@@ -1114,7 +1465,8 @@ fn resolve_and_repair_args(
 }
 
 const PYTHON_WARM_WORKER: &str = r#"
-import contextlib, importlib.util, inspect, json, os, sys, traceback
+import asyncio, contextlib, importlib.util, inspect, json, os, sys, threading, traceback
+from contextlib import AsyncExitStack
 from pathlib import Path
 
 skills_root = Path(sys.argv[1]).resolve()
@@ -1123,8 +1475,88 @@ outputs_dir.mkdir(parents=True, exist_ok=True)
 if str(skills_root) not in sys.path:
     sys.path.insert(0, str(skills_root))
 
+mcp_root = skills_root.parent / "mcp-tools"
 mod_cache = {}
 orig_stdout = sys.stdout
+
+class _McpBridge:
+    def __init__(self):
+        self._loop = None
+        self._thread = None
+        self._sessions = {}
+
+    def _ensure_loop(self):
+        if self._loop is None:
+            self._loop = asyncio.new_event_loop()
+            self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
+            self._thread.start()
+
+    async def _get_session(self, server_name, rel_script):
+        if server_name in self._sessions:
+            return self._sessions[server_name][0]
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        script_path = (mcp_root / rel_script).resolve()
+        if not script_path.is_file():
+            raise FileNotFoundError(f"MCP server script not found: {script_path}")
+        stack = AsyncExitStack()
+        params = StdioServerParameters(
+            command=sys.executable,
+            args=[str(script_path)],
+            cwd=str(mcp_root),
+        )
+        read_s, write_s = await stack.enter_async_context(stdio_client(params))
+        sess = await stack.enter_async_context(ClientSession(read_s, write_s))
+        await sess.initialize()
+        self._sessions[server_name] = (sess, stack)
+        return sess
+
+    async def _call_async(self, server_name, rel_script, raw_tool_name, args):
+        try:
+            sess = await self._get_session(server_name, rel_script)
+            result = await sess.call_tool(raw_tool_name, args)
+            if getattr(result, "isError", False):
+                err_txt = "\n".join(getattr(c, "text", str(c)) for c in (result.content or []))
+                return {"ok": False, "data": None, "error": err_txt or f"MCP tool {raw_tool_name} failed"}
+            parts = [getattr(c, "text", str(c)) for c in (result.content or [])]
+            return "\n".join(parts)
+        except Exception:
+            pair = self._sessions.pop(server_name, None)
+            if pair is not None:
+                try:
+                    await pair[1].aclose()
+                except Exception:
+                    pass
+            raise
+
+    def call(self, server_name, rel_script, raw_tool_name, args):
+        self._ensure_loop()
+        fut = asyncio.run_coroutine_threadsafe(
+            self._call_async(server_name, rel_script, raw_tool_name, args),
+            self._loop,
+        )
+        return fut.result(timeout=26)
+
+    def close(self):
+        if self._loop is None:
+            return
+        async def _close_all():
+            for _, stack in list(self._sessions.values()):
+                try:
+                    await stack.aclose()
+                except Exception:
+                    pass
+            self._sessions.clear()
+        try:
+            asyncio.run_coroutine_threadsafe(_close_all(), self._loop).result(timeout=5)
+        except Exception:
+            pass
+        try:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+        except Exception:
+            pass
+
+mcp_bridge = _McpBridge()
 
 def run_job(job):
     pack_name = job["pack"]
@@ -1134,41 +1566,46 @@ def run_job(job):
     method_name = job.get("method_name") or ""
     args = job.get("args") or {}
 
-    pack_dir = skills_root / pack_name
-    if str(pack_dir) not in sys.path:
-        sys.path.insert(0, str(pack_dir))
-
     before_files = {p.name: p.stat().st_mtime for p in outputs_dir.glob("*") if p.is_file()}
-    fp = pack_dir / f"{mod_name}.py"
-    mtime = fp.stat().st_mtime if fp.exists() else 0.0
-    mkey = f"duck_warm_{pack_name}_{mod_name}"
 
-    cached = mod_cache.get(mkey)
-    if cached and cached[0] == mtime:
-        mod = cached[1]
+    if kind == "mcp_tool":
+        with contextlib.redirect_stdout(sys.stderr):
+            res = mcp_bridge.call(mod_name, cls_name, method_name, args)
     else:
-        spec = importlib.util.spec_from_file_location(mkey, fp)
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[mkey] = mod
-        spec.loader.exec_module(mod)
-        mod_cache[mkey] = (mtime, mod)
+        pack_dir = skills_root / pack_name
+        if str(pack_dir) not in sys.path:
+            sys.path.insert(0, str(pack_dir))
 
-    with contextlib.redirect_stdout(sys.stderr):
-        if kind == "schema_execute":
-            fn = getattr(mod, "execute")
-            sig = inspect.signature(fn)
-            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
-            res = fn(**call_args)
+        fp = pack_dir / f"{mod_name}.py"
+        mtime = fp.stat().st_mtime if fp.exists() else 0.0
+        mkey = f"duck_warm_{pack_name}_{mod_name}"
+
+        cached = mod_cache.get(mkey)
+        if cached and cached[0] == mtime:
+            mod = cached[1]
         else:
-            cls_ref = getattr(mod, cls_name)
-            init_sig = inspect.signature(cls_ref.__init__)
-            inst = cls_ref(output_dir=str(outputs_dir)) if "output_dir" in init_sig.parameters else cls_ref()
-            fn = getattr(inst, method_name)
-            sig = inspect.signature(fn)
-            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
-            res = fn(**call_args)
+            spec = importlib.util.spec_from_file_location(mkey, fp)
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[mkey] = mod
+            spec.loader.exec_module(mod)
+            mod_cache[mkey] = (mtime, mod)
+
+        with contextlib.redirect_stdout(sys.stderr):
+            if kind == "schema_execute":
+                fn = getattr(mod, "execute")
+                sig = inspect.signature(fn)
+                has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+                res = fn(**call_args)
+            else:
+                cls_ref = getattr(mod, cls_name)
+                init_sig = inspect.signature(cls_ref.__init__)
+                inst = cls_ref(output_dir=str(outputs_dir)) if "output_dir" in init_sig.parameters else cls_ref()
+                fn = getattr(inst, method_name)
+                sig = inspect.signature(fn)
+                has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+                res = fn(**call_args)
 
     created = []
     for p in outputs_dir.glob("*"):
@@ -1199,6 +1636,7 @@ for raw_line in sys.stdin:
     if not line:
         continue
     if line == "__QUIT__":
+        mcp_bridge.close()
         break
     try:
         job = json.loads(line)
@@ -1522,28 +1960,46 @@ sys.path.insert(0, str(pack_dir))
 before_files = {p.name: p.stat().st_mtime for p in outputs_dir.glob("*") if p.is_file()}
 
 try:
-    fp = pack_dir / f"{mod_name}.py"
-    mkey = f"duck_exec_{pack_name}_{mod_name}"
-    spec = importlib.util.spec_from_file_location(mkey, fp)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mkey] = mod
-    spec.loader.exec_module(mod)
-
-    if kind == "schema_execute":
-        fn = getattr(mod, "execute")
-        sig = inspect.signature(fn)
-        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
-        res = fn(**call_args)
+    if kind == "mcp_tool":
+        import asyncio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        mcp_root = skills_root.parent / "mcp-tools"
+        script_path = (mcp_root / cls_name).resolve()
+        async def _run_mcp_once():
+            params = StdioServerParameters(command=sys.executable, args=[str(script_path)], cwd=str(mcp_root))
+            async with stdio_client(params) as (r, w):
+                async with ClientSession(r, w) as sess:
+                    await sess.initialize()
+                    result = await sess.call_tool(method_name, args)
+                    if getattr(result, "isError", False):
+                        err_txt = "\n".join(getattr(c, "text", str(c)) for c in (result.content or []))
+                        return {"ok": False, "data": None, "error": err_txt or f"MCP tool {method_name} failed"}
+                    return "\n".join(getattr(c, "text", str(c)) for c in (result.content or []))
+        res = asyncio.run(_run_mcp_once())
     else:
-        cls_ref = getattr(mod, cls_name)
-        init_sig = inspect.signature(cls_ref.__init__)
-        inst = cls_ref(output_dir=str(outputs_dir)) if "output_dir" in init_sig.parameters else cls_ref()
-        fn = getattr(inst, method_name)
-        sig = inspect.signature(fn)
-        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
-        call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
-        res = fn(**call_args)
+        fp = pack_dir / f"{mod_name}.py"
+        mkey = f"duck_exec_{pack_name}_{mod_name}"
+        spec = importlib.util.spec_from_file_location(mkey, fp)
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[mkey] = mod
+        spec.loader.exec_module(mod)
+
+        if kind == "schema_execute":
+            fn = getattr(mod, "execute")
+            sig = inspect.signature(fn)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+            res = fn(**call_args)
+        else:
+            cls_ref = getattr(mod, cls_name)
+            init_sig = inspect.signature(cls_ref.__init__)
+            inst = cls_ref(output_dir=str(outputs_dir)) if "output_dir" in init_sig.parameters else cls_ref()
+            fn = getattr(inst, method_name)
+            sig = inspect.signature(fn)
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            call_args = args if has_varkw else {k: v for k, v in args.items() if k in sig.parameters}
+            res = fn(**call_args)
 
     created = []
     for p in outputs_dir.glob("*"):
@@ -1603,16 +2059,20 @@ pub fn execute_single_pack_tool_sync(
             .entries
             .iter()
             .find(|e| {
-                e.tool_name.eq_ignore_ascii_case(tool_name)
-                    || e.module_name.eq_ignore_ascii_case(tool_name)
-                    || e.tool_name
-                        .split("__")
-                        .next()
-                        .map(|p| p.eq_ignore_ascii_case(tool_name))
-                        .unwrap_or(false)
+                if e.kind == "mcp_tool" {
+                    e.tool_name.eq_ignore_ascii_case(tool_name)
+                } else {
+                    e.tool_name.eq_ignore_ascii_case(tool_name)
+                        || e.module_name.eq_ignore_ascii_case(tool_name)
+                        || e.tool_name
+                            .split("__")
+                            .next()
+                            .map(|p| p.eq_ignore_ascii_case(tool_name))
+                            .unwrap_or(false)
+                }
             })
             .cloned()
-            .ok_or_else(|| format!("Không tìm thấy skill `{tool_name}` trong kho 209 tools."))?;
+            .ok_or_else(|| format!("Không tìm thấy skill `{tool_name}` trong kho tools."))?;
 
         let parsed_args: serde_json::Value = if raw_args_json.trim().is_empty() {
             serde_json::json!({})
@@ -2223,6 +2683,8 @@ mod tests {
                 class_name: String::new(),
                 method_name: "execute".to_string(),
                 params: vec![],
+                capability_group: String::new(),
+                priority_tier: String::new(),
             },
             PackSkillEntry {
                 tool_name: "google_workspace_web__execute".to_string(),
@@ -2234,6 +2696,8 @@ mod tests {
                 class_name: String::new(),
                 method_name: "execute".to_string(),
                 params: vec![],
+                capability_group: String::new(),
+                priority_tier: String::new(),
             },
             PackSkillEntry {
                 tool_name: "linux_systemd_manager__execute".to_string(),
@@ -2245,6 +2709,8 @@ mod tests {
                 class_name: String::new(),
                 method_name: "execute".to_string(),
                 params: vec![],
+                capability_group: String::new(),
+                priority_tier: String::new(),
             },
         ];
 
@@ -2258,6 +2724,112 @@ mod tests {
         assert!(names.contains(&"gmail_imap_smtp__execute"));
         assert!(names.contains(&"google_workspace_web__execute"));
         assert!(!names.contains(&"linux_systemd_manager__execute"));
+    }
+
+    #[test]
+    fn test_hybrid_mcp_priority_and_automatic_fallback() {
+        let mcp_gmail = PackSkillEntry {
+            tool_name: "mcp_google_workspace__search_gmail".to_string(),
+            pack: "mcp_google_workspace".to_string(),
+            module_name: "google_workspace".to_string(),
+            description: "Tim kiem email trong Gmail".to_string(),
+            risk_level: "safe".to_string(),
+            kind: "mcp_tool".to_string(),
+            class_name: "servers/google_workspace/server.py".to_string(),
+            method_name: "search_gmail".to_string(),
+            params: vec![],
+            capability_group: "google_workspace".to_string(),
+            priority_tier: "mcp_preferred".to_string(),
+        };
+        let local_gmail = PackSkillEntry {
+            tool_name: "gmail_imap_smtp__execute".to_string(),
+            pack: "automationPc_skills".to_string(),
+            module_name: "skill_gmail_imap_smtp".to_string(),
+            description: "Read Gmail inbox via IMAP".to_string(),
+            risk_level: "safe".to_string(),
+            kind: "schema_execute".to_string(),
+            class_name: String::new(),
+            method_name: "execute".to_string(),
+            params: vec![],
+            capability_group: String::new(),
+            priority_tier: String::new(),
+        };
+
+        // 1. Fresh state: MCP Google Workspace should rank above local IMAP fallback
+        let health_empty: HashMap<String, SkillHealthStats> = HashMap::new();
+        let fresh = apply_hybrid_bandit_rerank(
+            vec![(5.0, mcp_gmail.clone()), (5.0, local_gmail.clone())],
+            &health_empty,
+            4,
+            None,
+        );
+        assert_eq!(fresh[0].1.tool_name, "mcp_google_workspace__search_gmail");
+        assert_eq!(fresh[1].1.tool_name, "gmail_imap_smtp__execute");
+
+        // 2. After 1 failure on MCP: MCP immediately drops below local fallback
+        let mut health_fail: HashMap<String, SkillHealthStats> = HashMap::new();
+        health_fail.insert(
+            "mcp_google_workspace__search_gmail".to_string(),
+            SkillHealthStats {
+                runs: 1,
+                successes: 0,
+                failures: 1,
+                avg_ms: 1200.0,
+                consecutive_failures: 1,
+            },
+        );
+        let fallback = apply_hybrid_bandit_rerank(
+            vec![(5.0, mcp_gmail), (5.0, local_gmail)],
+            &health_fail,
+            4,
+            None,
+        );
+        assert_eq!(fallback[0].1.tool_name, "gmail_imap_smtp__execute");
+    }
+
+    #[test]
+    fn test_hybrid_diversity_cap_keeps_fallback_pack() {
+        let mut cands = Vec::new();
+        for i in 0..6 {
+            cands.push((
+                9.0 - i as f64 * 0.1,
+                PackSkillEntry {
+                    tool_name: format!("mcp_research__res_tool_{i}"),
+                    pack: "mcp_research".to_string(),
+                    module_name: "research".to_string(),
+                    description: "Search web tool".to_string(),
+                    risk_level: "safe".to_string(),
+                    kind: "mcp_tool".to_string(),
+                    class_name: "servers/research/server.py".to_string(),
+                    method_name: format!("res_tool_{i}"),
+                    params: vec![],
+                    capability_group: "web_search".to_string(),
+                    priority_tier: "local_preferred".to_string(),
+                },
+            ));
+        }
+        cands.push((
+            7.5,
+            PackSkillEntry {
+                tool_name: "meta_search_rrf__search".to_string(),
+                pack: "search_skills".to_string(),
+                module_name: "skill_meta_search_rrf".to_string(),
+                description: "Meta search RRF".to_string(),
+                risk_level: "safe".to_string(),
+                kind: "class_method".to_string(),
+                class_name: "MetaSearchRRF".to_string(),
+                method_name: "search".to_string(),
+                params: vec![],
+                capability_group: String::new(),
+                priority_tier: String::new(),
+            },
+        ));
+        let health: HashMap<String, SkillHealthStats> = HashMap::new();
+        let routed = apply_hybrid_bandit_rerank(cands, &health, 4, None);
+        let names: Vec<&str> = routed.iter().map(|(_, e)| e.tool_name.as_str()).collect();
+        assert!(names.contains(&"meta_search_rrf__search"));
+        let mcp_count = routed.iter().filter(|(_, e)| e.pack == "mcp_research").count();
+        assert!(mcp_count <= 3);
     }
 
     #[test]

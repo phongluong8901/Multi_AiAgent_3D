@@ -1,0 +1,24 @@
+from mcp.server.mcpserver import MCPServer
+from browser_tools import register_browser_tools
+from advanced_browser_tools import register_advanced_browser_tools
+from pro_browser_tools import register_pro_browser_tools
+from dom_audit_browser_tools import register_dom_audit_browser_tools
+from automation_qa_browser_tools import register_automation_qa_browser_tools
+from ext_dom_inspect_tools import register_ext_dom_inspect_tools
+from ext_interact_qa_tools import register_ext_interact_qa_tools
+from pro_dom_scrape_tools import register_pro_dom_scrape_tools
+from pro_e2e_perf_tools import register_pro_e2e_perf_tools
+
+mcp = MCPServer("browser")
+register_browser_tools(mcp)
+register_advanced_browser_tools(mcp)
+register_pro_browser_tools(mcp)
+register_dom_audit_browser_tools(mcp)
+register_automation_qa_browser_tools(mcp)
+register_ext_dom_inspect_tools(mcp)
+register_ext_interact_qa_tools(mcp)
+register_pro_dom_scrape_tools(mcp)
+register_pro_e2e_perf_tools(mcp)
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

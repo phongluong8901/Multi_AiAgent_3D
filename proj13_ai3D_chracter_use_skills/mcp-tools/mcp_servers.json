@@ -1,0 +1,40 @@
+{
+  "servers": {
+    "google_workspace": {
+      "args": ["servers/google_workspace/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "google_workspace"
+    },
+    "pc": {
+      "args": ["servers/pc/server.py"],
+      "enabled": true,
+      "priority_tier": "local_preferred",
+      "default_group": "pc_system"
+    },
+    "research": {
+      "args": ["servers/research/server.py"],
+      "enabled": true,
+      "priority_tier": "local_preferred",
+      "default_group": "web_search"
+    },
+    "browser": {
+      "args": ["servers/browser/server.py"],
+      "enabled": true,
+      "priority_tier": "local_preferred",
+      "default_group": "browser_automation"
+    },
+    "security_net": {
+      "args": ["servers/security_net/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "security_audit"
+    },
+    "data_analytics": {
+      "args": ["servers/data_analytics/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "data_analytics"
+    }
+  }
+}

@@ -41,3 +41,9 @@ pywin32>=306; sys_platform == "win32"
 
 # Testing
 pytest>=8.0.0
+
+# MCP & Google Workspace
+mcp>=2.0.0
+google-auth>=2.35.0
+google-auth-oauthlib>=1.2.1
+google-api-python-client>=2.150.0

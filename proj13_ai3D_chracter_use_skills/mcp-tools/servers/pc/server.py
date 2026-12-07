@@ -1,0 +1,30 @@
+from mcp.server.mcpserver import MCPServer
+from filesystem_tools import register_filesystem_tools
+from system_tools import register_system_tools
+from utils_tools import register_utils_tools
+from advanced_tools import register_advanced_tools
+from windows_ops_tools import register_windows_ops_tools
+from file_media_tools import register_file_media_tools
+from ext_windows_admin_tools import register_ext_windows_admin_tools
+from ext_files_media_tools import register_ext_files_media_tools
+from pro_win_sys_tools import register_pro_win_sys_tools
+from pro_file_ops_tools import register_pro_file_ops_tools
+from pro_media_doc_tools import register_pro_media_doc_tools
+from pro_dev_automation_tools import register_pro_dev_automation_tools
+
+mcp = MCPServer("pc")
+register_filesystem_tools(mcp)
+register_system_tools(mcp)
+register_utils_tools(mcp)
+register_advanced_tools(mcp)
+register_windows_ops_tools(mcp)
+register_file_media_tools(mcp)
+register_ext_windows_admin_tools(mcp)
+register_ext_files_media_tools(mcp)
+register_pro_win_sys_tools(mcp)
+register_pro_file_ops_tools(mcp)
+register_pro_media_doc_tools(mcp)
+register_pro_dev_automation_tools(mcp)
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
