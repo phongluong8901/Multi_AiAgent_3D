@@ -27,6 +27,62 @@
                 "servers/pc/server.py"
             ],
             "enabled": true
+        },
+        "web_dev": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/web_dev/server.py"
+            ],
+            "enabled": true
+        },
+        "excel": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/excel/server.py"
+            ],
+            "enabled": true
+        },
+        "data_analytics": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/data_analytics/server.py"
+            ],
+            "enabled": true
+        },
+        "security_net": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/security_net/server.py"
+            ],
+            "enabled": true
+        },
+        "qa_testing": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/qa_testing/server.py"
+            ],
+            "enabled": true
+        },
+        "research": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/research/server.py"
+            ],
+            "enabled": true
+        },
+        "database": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/database/server.py"
+            ],
+            "enabled": true
+        },
+        "browser": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/browser/server.py"
+            ],
+            "enabled": true
         }
     }
 }

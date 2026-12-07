@@ -17,8 +17,32 @@ pub struct LiveWebAppRecord {
     pub file_path: String,
 }
 
-const MAX_SAVED_APPS: usize = 12;
+const MAX_SAVED_APPS: usize = 50;
 const MAX_APP_SNAPSHOTS: usize = 5;
+
+fn atomic_write_bytes(target: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Không tạo được thư mục đích: {e}"))?;
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let fname = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let tmp_path = target.with_file_name(format!(".{fname}.{stamp}.tmp"));
+    if let Err(e) = std::fs::write(&tmp_path, bytes) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Không ghi được file tạm: {e}"));
+    }
+    if let Err(e) = std::fs::rename(&tmp_path, target) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(format!("Không thể hoàn tất ghi atomic ({fname}): {e}"));
+    }
+    Ok(())
+}
 
 fn save_app_snapshot(app_dir: &std::path::Path, now_ms: i64) {
     let index_path = app_dir.join("index.html");
@@ -116,7 +140,7 @@ fn save_manifest(root: &PathBuf, items: &[LiveWebAppRecord]) -> Result<(), Strin
     let manifest_path = root.join("manifest.json");
     let json_str = serde_json::to_string_pretty(items)
         .map_err(|e| format!("Lỗi serialize manifest live_apps: {e}"))?;
-    std::fs::write(manifest_path, json_str)
+    atomic_write_bytes(&manifest_path, json_str.as_bytes())
         .map_err(|e| format!("Không ghi được manifest live_apps: {e}"))?;
     Ok(())
 }
@@ -145,7 +169,11 @@ pub fn read_live_app_data_json(app: &AppHandle, raw_id: &str) -> String {
     "{}".to_string()
 }
 
-pub fn write_live_app_data_json(app: &AppHandle, raw_id: &str, body: &str) -> Result<(), String> {
+pub fn write_live_app_data_json(
+    app: &AppHandle,
+    raw_id: &str,
+    body: &str,
+) -> Result<String, String> {
     let id = sanitize_app_id(raw_id);
     if id.is_empty() {
         return Err("ID ứng dụng không hợp lệ.".to_string());
@@ -159,9 +187,9 @@ pub fn write_live_app_data_json(app: &AppHandle, raw_id: &str, body: &str) -> Re
     std::fs::create_dir_all(&app_dir)
         .map_err(|e| format!("Không tạo được thư mục dữ liệu '{id}': {e}"))?;
     let pretty = serde_json::to_string(&parsed).map_err(|e| e.to_string())?;
-    std::fs::write(app_dir.join("data.json"), pretty.as_bytes())
+    atomic_write_bytes(&app_dir.join("data.json"), pretty.as_bytes())
         .map_err(|e| format!("Không lưu được data.json: {e}"))?;
-    Ok(())
+    Ok(pretty)
 }
 
 #[tauri::command]
@@ -228,7 +256,7 @@ pub fn live_app_publish(
         save_app_snapshot(&app_dir, now_ms);
     }
     let final_html = ensure_complete_html(trimmed_html, &clean_title);
-    std::fs::write(&index_path, final_html.as_bytes())
+    atomic_write_bytes(&index_path, final_html.as_bytes())
         .map_err(|e| format!("Không ghi được file index.html: {e}"))?;
 
     let mut list = load_manifest(&root);
@@ -334,8 +362,8 @@ pub fn live_app_rollback(
         .pop()
         .ok_or_else(|| "Chưa có bản lưu trước đó để hoàn tác.".to_string())?;
 
-    let prev_bytes = std::fs::read(&latest_snap)
-        .map_err(|e| format!("Không đọc được bản lưu trước đó: {e}"))?;
+    let prev_bytes =
+        std::fs::read(&latest_snap).map_err(|e| format!("Không đọc được bản lưu trước đó: {e}"))?;
     let index_path = app_dir.join("index.html");
     std::fs::write(&index_path, &prev_bytes)
         .map_err(|e| format!("Không khôi phục được index.html: {e}"))?;

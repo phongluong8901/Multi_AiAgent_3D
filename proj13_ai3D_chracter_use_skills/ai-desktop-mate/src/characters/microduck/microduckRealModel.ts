@@ -41,12 +41,27 @@ export const MICRODUCK_METERS_TO_PX = 580;
 interface RealGeomMeshEntry {
   geomId: number;
   mesh: THREE.Mesh;
+  isLowerJaw: boolean;
 }
+
+// Jaw hinge pivot & axis in <body name="jaw_soft"> (realHeadBodyGroup) local Three.js space.
+// Using the head body frame (instead of geom-local space) is critical because MuJoCo normalizes
+// each STL mesh (jaw.stl and jaw_soft.stl) into its own principal-inertia frame in mesh_vert.
+// In <body name="jaw_soft"> meters: hinge sits at (bx=+0.005, by=0, bz=-0.018), axis = +Y_body (left-right).
+// Under permute (y, z, x) * 580: pivot = (0, -0.018*580, 0.005*580), axis = (+1, 0, 0).
+// Positive rotation around +X_head swings the front beak tip (-Y_head) toward -Z_head (downward, opening the mouth).
+export const REAL_JAW_PIVOT_LOCAL = new THREE.Vector3(
+  0,
+  -0.018 * MICRODUCK_METERS_TO_PX,
+  0.005 * MICRODUCK_METERS_TO_PX
+);
+export const REAL_JAW_HINGE_AXIS = new THREE.Vector3(1, 0, 0);
 
 let realMounted = false;
 let realRootGroup: THREE.Group | null = null;
 let realTrunkAnchor: THREE.Group | null = null;
 let realHeadBodyGroup: THREE.Group | null = null;
+let realMouthTipAnchor: THREE.Group | null = null;
 let realLeftFootAnchor: THREE.Group | null = null;
 let realRightFootAnchor: THREE.Group | null = null;
 let realSoccerBallMesh: THREE.Group | null = null;
@@ -61,9 +76,14 @@ let nextBlinkDelay = 2.8;
 let blinkTimer = 0;
 let activeBlinkProgress = -1;
 let queuedSecondBlink = false;
+let currentJawOpen = 0;
+let realJawOverrideRad: number | null = null;
 
 const tmpMat4 = new THREE.Matrix4();
 const tmpQuat = new THREE.Quaternion();
+const tmpJawQuat = new THREE.Quaternion();
+const tmpJawPivotWorld = new THREE.Vector3();
+const tmpJawAxisWorld = new THREE.Vector3();
 
 function permuteVerticesMjToThree(src: Float32Array, scale: number): Float32Array {
   const out = new Float32Array(src.length);
@@ -285,6 +305,7 @@ export function disposeRealMicroDuckVisuals() {
   realRootGroup = null;
   realTrunkAnchor = null;
   realHeadBodyGroup = null;
+  realMouthTipAnchor = null;
   realLeftFootAnchor = null;
   realRightFootAnchor = null;
   realSoccerBallMesh = null;
@@ -292,6 +313,66 @@ export function disposeRealMicroDuckVisuals() {
   shellMaterials.length = 0;
   accentMaterials.length = 0;
   eyeRingMaterial = null;
+  currentJawOpen = 0;
+  realJawOverrideRad = null;
+}
+
+export function setRealMicroDuckJawOverride(openRad: number | null) {
+  realJawOverrideRad = openRad === null ? null : THREE.MathUtils.clamp(openRad, 0, 0.56);
+}
+
+export function getRealMicroDuckMouthTipWorldPos(out: THREE.Vector3): boolean {
+  if (!realMounted || !realMouthTipAnchor) return false;
+  realMouthTipAnchor.updateWorldMatrix(true, false);
+  realMouthTipAnchor.getWorldPosition(out);
+  return true;
+}
+
+export function applyJawHingeRotation(
+  mesh: THREE.Mesh,
+  pivotInRoot: THREE.Vector3,
+  hingeQuatInRoot: THREE.Quaternion
+) {
+  mesh.position.sub(pivotInRoot).applyQuaternion(hingeQuatInRoot).add(pivotInRoot);
+  mesh.quaternion.premultiply(hingeQuatInRoot);
+}
+
+function stepRealJawOpen(elapsed: number, delta: number, clipBeakOpen = 0): number {
+  const lipSyllable = appState.isRealAudioLipSync
+    ? THREE.MathUtils.clamp(
+        appState.speechAudioLevel * (0.88 + 0.22 * appState.speechFormantSharpness),
+        0,
+        1
+      )
+    : appState.speechLipSyncTimer > 0
+      ? Math.max(0, Math.sin(elapsed * 16.5) * 0.65 + Math.sin(elapsed * 26.0) * 0.35)
+      : 0;
+
+  let baseTarget = 0;
+  if (appState.isFileDragHovering) {
+    baseTarget = 0.48 + Math.sin(elapsed * 14) * 0.05;
+  } else if (appState.state === 'EATING') {
+    baseTarget = 0.16 + Math.abs(Math.sin(elapsed * 14)) * 0.26;
+  } else if (appState.speechLipSyncTimer > 0 || appState.isRealAudioLipSync) {
+    baseTarget = appState.isRealAudioLipSync
+      ? 0.03 + lipSyllable * 0.42
+      : 0.05 + lipSyllable * 0.34;
+  } else if (appState.state === 'ALERT' || appState.expressionMood === 'surprised') {
+    baseTarget = 0.32;
+  } else if (appState.expressionMood === 'happy') {
+    baseTarget = 0.13 + Math.max(0, Math.sin(elapsed * 7)) * 0.07;
+  } else if (appState.state === 'TIRED') {
+    baseTarget = 0.10 + Math.abs(Math.sin(elapsed * 2.2)) * 0.12;
+  }
+
+  let target = realJawOverrideRad !== null ? realJawOverrideRad : Math.max(baseTarget, clipBeakOpen);
+  if (realJawOverrideRad === null && appState.state === 'SLEEP' && clipBeakOpen <= 1e-4) {
+    target = 0;
+  }
+  target = THREE.MathUtils.clamp(target, 0, 0.56);
+  const smooth = Math.min(1, 1 - Math.exp(-22 * Math.max(0.001, delta)));
+  currentJawOpen = THREE.MathUtils.lerp(currentJawOpen, target, smooth);
+  return currentJawOpen;
 }
 
 registerAvatarClearHook(disposeRealMicroDuckVisuals);
@@ -361,7 +442,9 @@ export function createRealMicroDuckCharacter(): boolean {
     mesh.castShadow = false;
     mesh.receiveShadow = false;
     root.add(mesh);
-    realGeomEntries.push({ geomId: desc.geomId, mesh });
+    const matLow = desc.matName.toLowerCase();
+    const isLowerJaw = matLow === 'jaw_material' || matLow === 'jaw_soft_material';
+    realGeomEntries.push({ geomId: desc.geomId, mesh, isLowerJaw });
   }
 
   // Ball mesh for ball_kick skill
@@ -403,6 +486,13 @@ export function createRealMicroDuckCharacter(): boolean {
   headBodyGroup.name = 'real_head_body';
   root.add(headBodyGroup);
   realHeadBodyGroup = headBodyGroup;
+
+  // Exact mouth_tip site from robot_groundcontact.xml: pos=(-0.00809334, 0, -0.0777383) -> permuted (y, z, x) * 580
+  const mouthTipAnchor = new THREE.Group();
+  mouthTipAnchor.name = 'real_mouth_tip_anchor';
+  mouthTipAnchor.position.set(0, -0.0777383 * MICRODUCK_METERS_TO_PX, -0.00809334 * MICRODUCK_METERS_TO_PX);
+  headBodyGroup.add(mouthTipAnchor);
+  realMouthTipAnchor = mouthTipAnchor;
 
   const headAccessoryMount = new THREE.Group();
   headAccessoryMount.name = 'real_head_accessory_mount';
@@ -475,13 +565,40 @@ export function createRealMicroDuckCharacter(): boolean {
 export function updateRealMicroDuckVisuals(
   frame: MicroDuckRlFrame,
   elapsed: number,
-  delta: number
+  delta: number,
+  overlayBeakOpen = 0
 ) {
   if (!realMounted || !realRootGroup) return;
 
   realRootGroup.scale.setScalar(appState.modelScale);
 
   const { rootXMj, rootYMj, geomXpos, geomXmat, bodyXpos, bodyXquat } = frame;
+  const jawOpenRad = stepRealJawOpen(elapsed, delta, overlayBeakOpen);
+
+  // Sync head body group FIRST so jaw hinge pivot & axis share the exact head body frame
+  let hasHeadHinge = false;
+  if (realHeadBodyGroup && frame.headBodyId >= 0) {
+    setTransformFromMjBodyQuat(
+      realHeadBodyGroup,
+      frame.headBodyId,
+      bodyXpos,
+      bodyXquat,
+      rootXMj,
+      rootYMj
+    );
+    if (jawOpenRad > 1e-4) {
+      tmpJawPivotWorld
+        .copy(REAL_JAW_PIVOT_LOCAL)
+        .applyQuaternion(realHeadBodyGroup.quaternion)
+        .add(realHeadBodyGroup.position);
+      tmpJawAxisWorld
+        .copy(REAL_JAW_HINGE_AXIS)
+        .applyQuaternion(realHeadBodyGroup.quaternion)
+        .normalize();
+      tmpJawQuat.setFromAxisAngle(tmpJawAxisWorld, jawOpenRad);
+      hasHeadHinge = true;
+    }
+  }
 
   // Sync all 70 visual STL meshes directly from MuJoCo world geom transforms
   for (let i = 0; i < realGeomEntries.length; i++) {
@@ -497,6 +614,9 @@ export function updateRealMicroDuckVisuals(
       rootXMj,
       rootYMj
     );
+    if (entry.isLowerJaw && hasHeadHinge) {
+      applyJawHingeRotation(entry.mesh, tmpJawPivotWorld, tmpJawQuat);
+    }
   }
 
   // Sync ball mesh during ball_kick
@@ -519,16 +639,6 @@ export function updateRealMicroDuckVisuals(
     setTransformFromMjBodyQuat(
       realTrunkAnchor,
       frame.trunkBodyId,
-      bodyXpos,
-      bodyXquat,
-      rootXMj,
-      rootYMj
-    );
-  }
-  if (realHeadBodyGroup && frame.headBodyId >= 0) {
-    setTransformFromMjBodyQuat(
-      realHeadBodyGroup,
-      frame.headBodyId,
       bodyXpos,
       bodyXquat,
       rootXMj,

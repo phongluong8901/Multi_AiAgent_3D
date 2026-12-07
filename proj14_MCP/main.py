@@ -20,8 +20,15 @@ async def main():
                 break
             if not user_input:
                 continue
-            reply = await agent.chat(user_input)
-            print(f"\nAI: {reply}")
+            result = await agent.chat_with_trace(user_input)
+            u = result["usage"]
+            print(f"\nAI: {result['reply']}")
+            print(
+                f"  [STATS] Tools nap: {result['tools_sent']}/{result['total_tools']} | "
+                f"Luot LLM: {u['llm_requests']} | Tool goi: {u['tool_calls']} | "
+                f"In: {u['input_tokens']:,} | Out: {u['output_tokens']:,} | "
+                f"Tong: {u['total_tokens']:,} tok | {u['duration_sec']}s"
+            )
     finally:
         await mcp_manager.close()
 

@@ -7,6 +7,32 @@ let duckVoiceSessionId = 0;
 let activeDuckTtsAudio: HTMLAudioElement | null = null;
 let duckTtsActiveSpeaking = false;
 
+// 0ms LRU Audio Cache for repeated short TTS responses & English vocab
+const TTS_AUDIO_CACHE_MAX = 42;
+const ttsAudioCache = new Map<string, string>();
+
+async function fetchTtsWithCache(
+  cacheKey: string,
+  fetcher: () => Promise<string>
+): Promise<string> {
+  const hit = ttsAudioCache.get(cacheKey);
+  if (hit) {
+    // Refresh LRU recency
+    ttsAudioCache.delete(cacheKey);
+    ttsAudioCache.set(cacheKey, hit);
+    return hit;
+  }
+  const dataUri = await fetcher();
+  if (dataUri && cacheKey.length <= 210) {
+    if (ttsAudioCache.size >= TTS_AUDIO_CACHE_MAX) {
+      const oldestKey = ttsAudioCache.keys().next().value;
+      if (oldestKey !== undefined) ttsAudioCache.delete(oldestKey);
+    }
+    ttsAudioCache.set(cacheKey, dataUri);
+  }
+  return dataUri;
+}
+
 export function isDuckVoiceSpeaking(): boolean {
   return duckTtsActiveSpeaking;
 }
@@ -339,7 +365,9 @@ export async function speakVietnameseTts(rawText: string) {
       if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
       let played = false;
       try {
-        const dataUri = await invoke<string>('fetch_vietnamese_tts_audio', { text: chunk });
+        const dataUri = await fetchTtsWithCache(`vi:${chunk.toLowerCase()}`, () =>
+          invoke<string>('fetch_vietnamese_tts_audio', { text: chunk })
+        );
         if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
         appState.speechLipSyncTimer = Math.max(
           appState.speechLipSyncTimer,
@@ -405,7 +433,10 @@ export async function speakEnglishTts(
     if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
     let played = false;
     try {
-      const dataUri = await invoke<string>('fetch_english_tts_audio', { text: seg, slow });
+      const dataUri = await fetchTtsWithCache(
+        `en:${slow ? 'slow' : 'norm'}:${seg.toLowerCase()}`,
+        () => invoke<string>('fetch_english_tts_audio', { text: seg, slow })
+      );
       if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
       appState.speechLipSyncTimer = Math.max(
         appState.speechLipSyncTimer,

@@ -20,8 +20,11 @@ export const englishCoachModalHtml = `
     <div class="eng-coach-kpi-strip">
       <span id="eng-coach-mongo-badge" class="badge eng-kpi-pill">Kho Cloud: --</span>
       <span id="eng-coach-streak-badge" class="badge eng-kpi-pill">Chuỗi: 0 ngày</span>
-      <span id="eng-coach-daily-badge" class="badge eng-kpi-pill">Hôm nay: 0/10 từ</span>
+      <button id="eng-coach-daily-badge" class="badge eng-kpi-pill" type="button" style="cursor: pointer;" title="Nhấn để đổi mục tiêu học mỗi ngày (10 / 15 / 20 / 30 từ)">Hôm nay: 0/10 từ</button>
       <span id="eng-coach-due-badge" class="badge eng-kpi-pill">Cần ôn SRS: 0</span>
+    </div>
+    <div class="eng-daily-progress-wrap" title="Tiến độ mục tiêu từ vựng hôm nay">
+      <div id="eng-daily-progress-fill" class="eng-daily-progress-fill"></div>
     </div>
 
     <div class="studio-tabs-bar" style="grid-template-columns: repeat(5, 1fr); margin-bottom: 10px;">
@@ -31,7 +34,7 @@ export const englishCoachModalHtml = `
         <span>Sổ Từ SRS</span>
         <span id="eng-srs-count-badge" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 5px;">0</span>
       </button>
-      <button id="tab-btn-eng-quiz" class="studio-tab-btn" data-eng-tab="quiz" type="button">Quiz 3 Chế Độ</button>
+      <button id="tab-btn-eng-quiz" class="studio-tab-btn" data-eng-tab="quiz" type="button">Quiz 4 Chế Độ</button>
       <button id="tab-btn-eng-speak" class="studio-tab-btn" data-eng-tab="speak" type="button">Luyện Nói &amp; AI</button>
     </div>
 
@@ -121,11 +124,11 @@ export const englishCoachModalHtml = `
       </div>
 
       <div class="eng-srs-grade-strip">
-        <span class="eng-grade-label">Chấm mức độ nhớ SM-2:</span>
-        <button class="eng-grade-btn eng-q1" data-srs-q="1" type="button">Quên (1)</button>
-        <button class="eng-grade-btn eng-q3" data-srs-q="3" type="button">Khó (3)</button>
-        <button class="eng-grade-btn eng-q4" data-srs-q="4" type="button">Nhớ Tốt (4)</button>
-        <button class="eng-grade-btn eng-q5" data-srs-q="5" type="button">Quá Dễ (5)</button>
+        <span class="eng-grade-label">Chấm SM-2 (Phím tắt: Space lật, 1-4 chấm, S đọc, N thẻ mới):</span>
+        <button class="eng-grade-btn eng-q1" data-srs-q="1" type="button">1. Quên</button>
+        <button class="eng-grade-btn eng-q3" data-srs-q="3" type="button">2. Khó</button>
+        <button class="eng-grade-btn eng-q4" data-srs-q="4" type="button">3. Nhớ Tốt</button>
+        <button class="eng-grade-btn eng-q5" data-srs-q="5" type="button">4. Quá Dễ</button>
       </div>
     </div>
 
@@ -160,6 +163,7 @@ export const englishCoachModalHtml = `
       <div class="eng-trans-actions">
         <button id="btn-eng-trans-quick" class="studio-btn-primary" type="button" style="width: auto; padding: 6px 14px;">Dịch Nhanh</button>
         <button id="btn-eng-trans-ai" class="btn-mini-action eng-btn-accent" type="button">Dịch AI + Phân Tích</button>
+        <button id="btn-eng-trans-paste" class="btn-mini-action" type="button" title="Dán và dịch ngay từ Clipboard máy tính">Dịch Clipboard</button>
         <button id="btn-eng-trans-clear" class="btn-mini-action" type="button">Xóa</button>
       </div>
 
@@ -190,18 +194,26 @@ export const englishCoachModalHtml = `
           <button id="eng-srs-filter-star" class="btn-mini-action" data-srs-filter="starred" type="button">Yêu Thích</button>
           <button id="eng-srs-filter-all" class="btn-mini-action" data-srs-filter="all" type="button">Tất Cả Sổ</button>
         </div>
-        <button id="btn-eng-srs-start-session" class="btn-mini-action eng-btn-accent" type="button">Ôn Từ Tới Hạn</button>
+        <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap;">
+          <span id="eng-srs-mastered-pill" class="badge" style="font-size: 10px; color: #6ee7b7;">Thành thạo: 0</span>
+          <button id="btn-eng-srs-export" class="btn-mini-action" type="button" title="Xuất toàn bộ Sổ Từ SRS ra file CSV">Xuất CSV</button>
+          <button id="btn-eng-srs-start-session" class="btn-mini-action eng-btn-accent" type="button">Ôn Từ Tới Hạn</button>
+        </div>
+      </div>
+      <div style="margin-bottom: 7px;">
+        <input id="eng-srs-search-input" class="dash-input" type="text" placeholder="Lọc nhanh từ hoặc nghĩa trong Sổ SRS..." style="width: 100%;" />
       </div>
       <div id="eng-srs-list" class="dash-scroll-list eng-srs-list"></div>
     </div>
 
-    <!-- TAB 3: QUIZ 3 CHẾ ĐỘ -->
+    <!-- TAB 3: QUIZ 4 CHẾ ĐỘ -->
     <div id="eng-pane-quiz" class="eng-coach-pane" style="display: none;">
       <div class="eng-quiz-top">
         <div class="eng-quiz-modes">
-          <button id="btn-quiz-mode-mc" class="btn-mini-action active" data-quiz-mode="mc" type="button">4 Đáp Án Nghĩa</button>
-          <button id="btn-quiz-mode-cloze" class="btn-mini-action" data-quiz-mode="cloze" type="button">Điền Khuyết Câu</button>
-          <button id="btn-quiz-mode-dictation" class="btn-mini-action" data-quiz-mode="dictation" type="button">Nghe Chép Chính Tả</button>
+          <button id="btn-quiz-mode-mc" class="btn-mini-action active" data-quiz-mode="mc" type="button">Anh -&gt; Việt</button>
+          <button id="btn-quiz-mode-vi2en" class="btn-mini-action" data-quiz-mode="vi2en" type="button">Việt -&gt; Anh</button>
+          <button id="btn-quiz-mode-cloze" class="btn-mini-action" data-quiz-mode="cloze" type="button">Điền Khuyết</button>
+          <button id="btn-quiz-mode-dictation" class="btn-mini-action" data-quiz-mode="dictation" type="button">Nghe Chép</button>
         </div>
         <div style="display: flex; align-items: center; gap: 6px;">
           <span id="eng-quiz-score-label" class="badge">Điểm: 0/0 | Chuỗi: 0</span>
@@ -212,7 +224,10 @@ export const englishCoachModalHtml = `
       <div id="eng-quiz-stage" class="eng-quiz-stage">
         <div class="eng-quiz-prompt-row">
           <div id="eng-quiz-prompt" class="eng-quiz-prompt">Nhấn "Câu Tiếp" để bắt đầu kiểm tra từ vựng.</div>
-          <button id="btn-quiz-play-audio" class="btn-mini-action eng-btn-accent" type="button" style="flex-shrink: 0;">Nghe Phát Âm</button>
+          <div style="display: flex; gap: 5px; flex-shrink: 0;">
+            <button id="btn-quiz-play-audio" class="btn-mini-action eng-btn-accent" type="button">Nghe Phát Âm</button>
+            <button id="btn-quiz-play-slow" class="btn-mini-action" type="button" title="Nghe chậm 0.7x">0.7x</button>
+          </div>
         </div>
         <div id="eng-quiz-subhint" class="eng-quiz-subhint"></div>
         <div id="eng-quiz-options" class="eng-quiz-options"></div>
@@ -231,6 +246,7 @@ export const englishCoachModalHtml = `
           <span class="badge" style="color: #7dd3fc;">Shadowing Luyện Phát Âm</span>
           <div style="display: flex; gap: 5px;">
             <button id="btn-speak-listen-sample" class="btn-mini-action eng-btn-accent" type="button">Nghe Mẫu</button>
+            <button id="btn-speak-listen-slow" class="btn-mini-action" type="button">Chậm 0.7x</button>
             <button id="btn-speak-use-example" class="btn-mini-action" type="button">Đổi Từ / Câu</button>
           </div>
         </div>
@@ -242,6 +258,7 @@ export const englishCoachModalHtml = `
         <button id="btn-speak-mic-toggle" class="studio-btn-primary" type="button" style="width: auto; padding: 6px 14px;">Bật Mic Nói (en-US)</button>
         <span id="eng-speak-mic-status" class="badge">Mic sẵn sàng</span>
         <button id="btn-speak-score-now" class="btn-mini-action eng-btn-green" type="button">Chấm Điểm</button>
+        <button id="btn-speak-ai-coach" class="btn-mini-action eng-btn-accent" type="button">AI Sửa Phát Âm</button>
       </div>
 
       <textarea id="eng-speak-transcript" class="eng-speak-transcript" rows="2" placeholder="Lời nói nhận diện từ Mic (en-US) sẽ hiện ở đây — bạn cũng có thể gõ thử để chấm khớp từng từ..."></textarea>

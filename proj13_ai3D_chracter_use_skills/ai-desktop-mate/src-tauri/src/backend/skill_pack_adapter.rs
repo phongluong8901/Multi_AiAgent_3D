@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 use tauri::State;
 
@@ -51,6 +51,13 @@ struct CachedPackManifest {
     entries: Vec<PackSkillEntry>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct SkillHealthStats {
+    pub runs: u32,
+    pub avg_ms: f64,
+    pub consecutive_failures: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct RoutedPackSkill {
     pub tool_name: String,
@@ -62,6 +69,10 @@ pub struct RoutedPackSkill {
     pub params: Vec<PackParamSpec>,
     #[serde(default)]
     pub antipattern_hint: String,
+    #[serde(default)]
+    pub avg_ms: u64,
+    #[serde(default)]
+    pub consecutive_failures: u32,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -103,6 +114,8 @@ pub struct PackCatalogSummary {
     pub packs: HashMap<String, usize>,
     pub working_memory_keys: Vec<String>,
     pub entries: Vec<PackSkillEntry>,
+    #[serde(default)]
+    pub health_stats: HashMap<String, SkillHealthStats>,
 }
 
 struct PackAdapterInner {
@@ -113,6 +126,26 @@ struct PackAdapterInner {
     entries: Vec<PackSkillEntry>,
     working_memory: HashMap<String, serde_json::Value>,
     mem_seq: usize,
+    health_stats: HashMap<String, SkillHealthStats>,
+}
+
+fn record_skill_health(
+    pack_state: &SkillPackState,
+    tool_name: &str,
+    ok: bool,
+    duration_ms: u64,
+) {
+    if let Ok(mut guard) = pack_state.inner.lock() {
+        let st = guard.health_stats.entry(tool_name.to_string()).or_default();
+        st.runs = st.runs.saturating_add(1);
+        let alpha = if st.runs <= 1 { 1.0 } else { 0.35 };
+        st.avg_ms = st.avg_ms * (1.0 - alpha) + (duration_ms as f64) * alpha;
+        if ok {
+            st.consecutive_failures = 0;
+        } else {
+            st.consecutive_failures = st.consecutive_failures.saturating_add(1);
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -525,6 +558,7 @@ impl SkillPackState {
                 entries,
                 working_memory: HashMap::new(),
                 mem_seq: 0,
+                health_stats: HashMap::new(),
             })),
         }
     }
@@ -581,6 +615,12 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("report_exporter", &["xuat file", "bao cao", "export", "tao file excel"], 4.5),
         ("binance_crypto_client", &["btc", "eth", "sol", "crypto", "binance", "coin"], 4.8),
         ("frankfurter_forex_client", &["ty gia", "usd", "vnd", "eur", "jpy", "ngoai te", "forex"], 5.0),
+        ("vn_finance_client", &["gia vang", "sjc", "ty gia vcb", "vietcombank", "co phieu", "chung khoan", "vnindex", "vn30", "tai chinh vn", "vang sjc"], 5.5),
+        ("vn_calendar_utility", &["lich am", "am lich", "ngay am", "can chi", "ngay le", "tet nguyen dan", "lich van nien", "trung thu", "gio to"], 5.6),
+        ("media_metadata_client", &["phim", "movie", "tv show", "lich chieu", "podcast", "sach", "book", "openlibrary", "tvmaze"], 5.2),
+        ("dictionary_language_client", &["tu dien", "dictionary", "tra tu", "phien am", "ipa", "dong nghia", "synonym", "dich tieng anh", "hoc tu vung", "flashcard"], 5.3),
+        ("sports_schedule_client", &["bong da", "football", "soccer", "ngoai hang anh", "premier league", "champions league", "la liga", "lich thi dau", "bang xep hang", "ty so"], 5.5),
+        ("recipe_nutrition_client", &["cong thuc nau an", "mon an", "recipe", "dinh duong", "calo", "calories", "nutrition", "thuc don", "meal"], 5.3),
         ("rss_feed_reader", &["rss", "tin tuc", "bao chi", "vnexpress", "doc bao", "feed", "news"], 5.2),
         ("hacker_news_api_client", &["hacker news", "hackernews", "hn", "tin cong nghe", "tech news"], 5.2),
         ("wikipedia_api_client", &["wikipedia", "wiki", "bach khoa", "tra cuu kien thuc"], 5.2),
@@ -775,6 +815,11 @@ pub fn route_entries_bm25(
             }
             if score > 0.4 && e.pack == "auto_skills" {
                 score += 1.8;
+            } else if score > 0.4
+                && (e.pack == "automationPc_skills_2" || e.pack == "automationWeb_skills_2")
+            {
+                // Prefer newer v2 automation packs over overlapping v1 packs
+                score += 0.55;
             }
             if score > 0.4 {
                 goal_ranked.push((idx, score));
@@ -796,8 +841,33 @@ pub fn route_entries_bm25(
         .filter_map(|e| best_scores.get(&e.tool_name).map(|sc| (*sc, e.clone())))
         .collect();
     combined.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-    combined.truncate(top_k.clamp(2, 14));
-    (sub_goals, combined)
+
+    // Deduplicate overlapping v1/v2 PC & Web automation tools by canonical function stem
+    let mut seen_stems: HashSet<String> = HashSet::new();
+    let mut deduped: Vec<(f64, PackSkillEntry)> = Vec::with_capacity(combined.len());
+    for (sc, entry) in combined {
+        let is_pc_or_web = entry.pack.starts_with("automationPc_skills")
+            || entry.pack.starts_with("automationWeb_skills");
+        if is_pc_or_web {
+            let family = if entry.pack.starts_with("automationPc_skills") { "pc" } else { "web" };
+            let fn_part = entry
+                .tool_name
+                .split("__")
+                .last()
+                .unwrap_or(&entry.tool_name);
+            let stem_fn = fn_part
+                .trim_end_matches("_v2")
+                .trim_end_matches("_v1")
+                .to_lowercase();
+            let dedup_key = format!("{}:{}", family, stem_fn);
+            if !seen_stems.insert(dedup_key) {
+                continue;
+            }
+        }
+        deduped.push((sc, entry));
+    }
+    deduped.truncate(top_k.clamp(2, 14));
+    (sub_goals, deduped)
 }
 
 #[tauri::command]
@@ -824,6 +894,7 @@ pub fn pack_get_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCat
         packs,
         working_memory_keys: wm_keys,
         entries: guard.entries.clone(),
+        health_stats: guard.health_stats.clone(),
     })
 }
 
@@ -855,7 +926,17 @@ pub fn pack_route_skills(
     let python_available = guard.python_exe.is_some();
     let k = top_k.unwrap_or(6).clamp(2, 12);
 
-    let (sub_goals, ranked) = route_entries_bm25(&guard.entries, &query, k);
+    let (sub_goals, mut ranked) = route_entries_bm25(&guard.entries, &query, k);
+    // Apply health penalty for skills failing repeatedly so broken skills rank lower automatically
+    for (score, entry) in &mut ranked {
+        if let Some(st) = guard.health_stats.get(&entry.tool_name) {
+            if st.consecutive_failures >= 2 {
+                let penalty = (st.consecutive_failures as f64 * 1.1).min(3.5);
+                *score = (*score - penalty).max(0.1);
+            }
+        }
+    }
+    ranked.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
     let q_tokens = tokenize_vi_set(&query);
     let tool_names: Vec<String> = ranked.iter().map(|(_, e)| e.tool_name.clone()).collect();
 
@@ -910,6 +991,9 @@ pub fn pack_route_skills(
             prompt_lines.push(line);
         }
 
+        let health = guard.health_stats.get(&entry.tool_name);
+        let avg_ms = health.map(|h| h.avg_ms.round() as u64).unwrap_or(0);
+        let consecutive_failures = health.map(|h| h.consecutive_failures).unwrap_or(0);
         routed.push(RoutedPackSkill {
             tool_name: entry.tool_name,
             pack: entry.pack,
@@ -919,6 +1003,8 @@ pub fn pack_route_skills(
             score: (score * 100.0).round() / 100.0,
             params: sliced_params,
             antipattern_hint: ap_hint,
+            avg_ms,
+            consecutive_failures,
         });
     }
 
@@ -1140,17 +1226,101 @@ struct WarmPythonWorker {
     last_used: Instant,
 }
 
-static WARM_PY_WORKER: Mutex<Option<WarmPythonWorker>> = Mutex::new(None);
+const WARM_POOL_SIZE: usize = 4;
+
+struct WarmWorkerPoolState {
+    idle: Vec<WarmPythonWorker>,
+    active: usize,
+    generation: u64,
+}
+
+static WARM_PY_POOL: OnceLock<Arc<(Mutex<WarmWorkerPoolState>, Condvar)>> = OnceLock::new();
+
+fn warm_py_pool() -> &'static Arc<(Mutex<WarmWorkerPoolState>, Condvar)> {
+    WARM_PY_POOL.get_or_init(|| {
+        Arc::new((
+            Mutex::new(WarmWorkerPoolState {
+                idle: Vec::with_capacity(WARM_POOL_SIZE),
+                active: 0,
+                generation: 0,
+            }),
+            Condvar::new(),
+        ))
+    })
+}
 
 pub fn reset_warm_python_worker() {
-    if let Ok(mut guard) = WARM_PY_WORKER.lock() {
-        if let Some(mut w) = guard.take() {
-            let _ = w.stdin.write_all(b"__QUIT__\n");
-            let _ = w.stdin.flush();
-            let _ = w.child.kill();
-            let _ = w.child.wait();
+    let pool = warm_py_pool();
+    let drained = if let Ok(mut guard) = pool.0.lock() {
+        guard.generation = guard.generation.wrapping_add(1);
+        std::mem::take(&mut guard.idle)
+    } else {
+        Vec::new()
+    };
+    pool.1.notify_all();
+    for mut w in drained {
+        let _ = w.stdin.write_all(b"__QUIT__\n");
+        let _ = w.stdin.flush();
+        let _ = w.child.kill();
+        let _ = w.child.wait();
+    }
+}
+
+fn spawn_warm_python_worker(
+    python_exe: &Path,
+    skills_root: &Path,
+    outputs_dir: &Path,
+) -> Option<WarmPythonWorker> {
+    let mut cmd = Command::new(python_exe);
+    cmd.args([
+        "-u",
+        "-c",
+        PYTHON_WARM_WORKER,
+        &skills_root.to_string_lossy(),
+        &outputs_dir.to_string_lossy(),
+    ])
+    .current_dir(skills_root.parent().unwrap_or(skills_root))
+    .env("PYTHONIOENCODING", "utf-8")
+    .env_remove("GEMINI_API_KEY")
+    .env_remove("GEMINI_API_KEYS")
+    .env_remove("GROQ_API_KEY")
+    .env_remove("GROQ_API_KEYS")
+    .stdin(Stdio::piped())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null());
+    for mail_var in ["GMAIL_USER", "GMAIL_APP_PASSWORD"] {
+        if let Some(v) = read_env_value(mail_var) {
+            cmd.env(mail_var, v);
         }
     }
+    apply_no_window(&mut cmd);
+
+    let mut child = cmd.spawn().ok()?;
+    let stdin = child.stdin.take()?;
+    let child_stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(child_stdout);
+        loop {
+            let mut buf = String::new();
+            match reader.read_line(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if tx.send(buf).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+    Some(WarmPythonWorker {
+        child,
+        stdin,
+        rx,
+        skills_root: skills_root.to_path_buf(),
+        python_exe: python_exe.to_path_buf(),
+        last_used: Instant::now(),
+    })
 }
 
 fn try_execute_via_warm_worker(
@@ -1160,80 +1330,89 @@ fn try_execute_via_warm_worker(
     entry: &PackSkillEntry,
     repaired_args: &serde_json::Value,
 ) -> Option<serde_json::Value> {
-    let mut guard = WARM_PY_WORKER.lock().ok()?;
+    let pool = warm_py_pool();
+    let deadline = Instant::now() + Duration::from_secs(SKILL_EXEC_TIMEOUT_SECS);
+    let mut leased_worker: Option<WarmPythonWorker> = None;
+    let worker_gen: u64;
 
-    // Reap worker if idle > 5 minutes, exited, or paths changed
-    let needs_spawn = match guard.as_mut() {
-        None => true,
-        Some(w) => {
-            let expired = w.last_used.elapsed().as_secs() > 300;
-            let exited = w.child.try_wait().ok().flatten().is_some();
-            let path_changed = w.skills_root != skills_root || w.python_exe != python_exe;
-            if expired || exited || path_changed {
-                let _ = w.child.kill();
-                let _ = w.child.wait();
-                true
-            } else {
-                false
+    // 1. Acquire an idle worker or reserve a pool slot under the lock
+    {
+        let mut guard = pool.0.lock().ok()?;
+        loop {
+            let mut found: Option<WarmPythonWorker> = None;
+            while let Some(mut cand) = guard.idle.pop() {
+                let expired = cand.last_used.elapsed().as_secs() > 300;
+                let exited = cand.child.try_wait().ok().flatten().is_some();
+                let path_changed = cand.skills_root != skills_root || cand.python_exe != python_exe;
+                if expired || exited || path_changed {
+                    let _ = cand.child.kill();
+                    let _ = cand.child.wait();
+                } else {
+                    found = Some(cand);
+                    break;
+                }
             }
+            if let Some(w) = found {
+                guard.active += 1;
+                worker_gen = guard.generation;
+                leased_worker = Some(w);
+                break;
+            }
+            if guard.active < WARM_POOL_SIZE {
+                guard.active += 1;
+                worker_gen = guard.generation;
+                break;
+            }
+            let rem = deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                return Some(serde_json::json!({
+                    "ok": false,
+                    "data": null,
+                    "created_files": [],
+                    "error": format!("Tất cả {} Python worker đang bận quá {}s.", WARM_POOL_SIZE, SKILL_EXEC_TIMEOUT_SECS)
+                }));
+            }
+            guard = match pool.1.wait_timeout(guard, rem) {
+                Ok((g, _)) => g,
+                Err(_) => return None,
+            };
+        }
+    }
+
+    // Helper to return or release the pool slot
+    let release_slot = |worker_opt: Option<WarmPythonWorker>| {
+        let pool_ref = warm_py_pool();
+        let mut to_kill = worker_opt;
+        if let Ok(mut guard) = pool_ref.0.lock() {
+            if let Some(w) = to_kill.take() {
+                if guard.generation == worker_gen && guard.idle.len() < WARM_POOL_SIZE {
+                    guard.idle.push(w);
+                } else {
+                    to_kill = Some(w);
+                }
+            }
+            guard.active = guard.active.saturating_sub(1);
+        }
+        pool_ref.1.notify_one();
+        if let Some(mut w) = to_kill {
+            let _ = w.child.kill();
+            let _ = w.child.wait();
         }
     };
 
-    if needs_spawn {
-        *guard = None;
-        let mut cmd = Command::new(python_exe);
-        cmd.args([
-            "-u",
-            "-c",
-            PYTHON_WARM_WORKER,
-            &skills_root.to_string_lossy(),
-            &outputs_dir.to_string_lossy(),
-        ])
-        .current_dir(skills_root.parent().unwrap_or(skills_root))
-        .env("PYTHONIOENCODING", "utf-8")
-        .env_remove("GEMINI_API_KEY")
-        .env_remove("GEMINI_API_KEYS")
-        .env_remove("GROQ_API_KEY")
-        .env_remove("GROQ_API_KEYS")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null());
-        for mail_var in ["GMAIL_USER", "GMAIL_APP_PASSWORD"] {
-            if let Some(v) = read_env_value(mail_var) {
-                cmd.env(mail_var, v);
+    // 2. Spawn fresh worker outside the pool lock if no idle worker was available
+    let mut worker = match leased_worker {
+        Some(w) => w,
+        None => match spawn_warm_python_worker(python_exe, skills_root, outputs_dir) {
+            Some(w) => w,
+            None => {
+                release_slot(None);
+                return None;
             }
-        }
-        apply_no_window(&mut cmd);
+        },
+    };
 
-        let mut child = cmd.spawn().ok()?;
-        let stdin = child.stdin.take()?;
-        let child_stdout = child.stdout.take()?;
-        let (tx, rx) = mpsc::channel::<String>();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(child_stdout);
-            loop {
-                let mut buf = String::new();
-                match reader.read_line(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) => {
-                        if tx.send(buf).is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-        });
-        *guard = Some(WarmPythonWorker {
-            child,
-            stdin,
-            rx,
-            skills_root: skills_root.to_path_buf(),
-            python_exe: python_exe.to_path_buf(),
-            last_used: Instant::now(),
-        });
-    }
-
-    let worker = guard.as_mut()?;
+    // 3. Execute job in parallel (pool lock is NOT held here!)
     let job_json = serde_json::json!({
         "pack": entry.pack,
         "module_name": entry.module_name,
@@ -1248,10 +1427,9 @@ fn try_execute_via_warm_worker(
         || worker.stdin.write_all(b"\n").is_err()
         || worker.stdin.flush().is_err()
     {
-        if let Some(mut w) = guard.take() {
-            let _ = w.child.kill();
-            let _ = w.child.wait();
-        }
+        let _ = worker.child.kill();
+        let _ = worker.child.wait();
+        release_slot(None);
         return None;
     }
 
@@ -1261,16 +1439,17 @@ fn try_execute_via_warm_worker(
             let marker = "__DUCK_WARM_RES__";
             if let Some(pos) = line.rfind(marker) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(line[pos + marker.len()..].trim()) {
+                    release_slot(Some(worker));
                     return Some(v);
                 }
             }
+            release_slot(Some(worker));
             None
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            if let Some(mut w) = guard.take() {
-                let _ = w.child.kill();
-                let _ = w.child.wait();
-            }
+            let _ = worker.child.kill();
+            let _ = worker.child.wait();
+            release_slot(None);
             Some(serde_json::json!({
                 "ok": false,
                 "data": null,
@@ -1279,10 +1458,9 @@ fn try_execute_via_warm_worker(
             }))
         }
         _ => {
-            if let Some(mut w) = guard.take() {
-                let _ = w.child.kill();
-                let _ = w.child.wait();
-            }
+            let _ = worker.child.kill();
+            let _ = worker.child.wait();
+            release_slot(None);
             None
         }
     }
@@ -1528,6 +1706,7 @@ pub fn execute_single_pack_tool_sync(
 
         let duration_ms = t0.elapsed().as_millis() as u64;
         if timed_out {
+            record_skill_health(pack_state, &entry.tool_name, false, duration_ms);
             return Ok(PackExecResult {
                 ok: false,
                 tool_name: entry.tool_name,
@@ -1548,6 +1727,7 @@ pub fn execute_single_pack_tool_sync(
 
         let marker = "__DUCK_PACK_JSON__";
         let Some(pos) = stdout.rfind(marker) else {
+            record_skill_health(pack_state, &entry.tool_name, false, duration_ms);
             return Ok(PackExecResult {
                 ok: false,
                 tool_name: entry.tool_name,
@@ -1618,6 +1798,8 @@ pub fn execute_single_pack_tool_sync(
     } else {
         format!("[SKILL PACK LỖI `{}`] {}", entry.tool_name, err_str)
     };
+
+    record_skill_health(pack_state, &entry.tool_name, ok, duration_ms);
 
     Ok(PackExecResult {
         ok,
@@ -1703,12 +1885,60 @@ pub fn list_safe_web_skills(pack_state: &SkillPackState) -> Vec<serde_json::Valu
         .collect()
 }
 
+fn web_skill_mem_ttl_secs(tool_name: &str, args_json: &str) -> Option<u64> {
+    let low = tool_name.to_ascii_lowercase();
+    let args_low = args_json.to_ascii_lowercase();
+    for deny in [
+        "send", "delete", "remove", "write", "create", "save", "update", "post", "click",
+        "type", "open", "close", "kill", "run_code", "exec", "screenshot", "capture", "chart",
+        "plot", "draw", "export", "upload", "download", "append", "set_", "modify",
+        "system_monitor", "datetime_client", "daily_pc_briefing", "calculator",
+    ] {
+        if low.contains(deny) || args_low.contains(&format!("\"action\":\"{deny}")) {
+            return None;
+        }
+    }
+    for fast_kw in [
+        "weather", "open_meteo", "crypto", "binance", "btc", "price", "forex",
+        "frankfurter", "xskt", "lottery", "vn_finance", "sports_schedule",
+    ] {
+        if low.contains(fast_kw) {
+            return Some(20);
+        }
+    }
+    for feed_kw in [
+        "rss", "news", "hacker_news", "github", "huggingface", "arxiv", "wikipedia",
+        "pypi", "openstreetmap", "ip_geolocation", "zingmp3", "web_",
+        "vn_calendar", "media_metadata", "dictionary_language", "recipe_nutrition",
+    ] {
+        if low.contains(feed_kw) {
+            return Some(60);
+        }
+    }
+    None
+}
+
+type WebSkillMemEntry = (Instant, u64, PackExecResult);
+static WEB_SKILL_MEM_CACHE: OnceLock<Mutex<HashMap<String, WebSkillMemEntry>>> = OnceLock::new();
+
+type InflightCell = Arc<(Mutex<Option<Result<PackExecResult, String>>>, Condvar)>;
+static WEB_SKILL_INFLIGHT: OnceLock<Mutex<HashMap<String, InflightCell>>> = OnceLock::new();
+
+fn web_skill_mem_cache() -> &'static Mutex<HashMap<String, WebSkillMemEntry>> {
+    WEB_SKILL_MEM_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn web_skill_inflight() -> &'static Mutex<HashMap<String, InflightCell>> {
+    WEB_SKILL_INFLIGHT.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 pub fn execute_safe_web_skill_sync(
     pack_state: &SkillPackState,
     mem_state: Option<&MemoryState>,
     tool_name: &str,
     raw_args_json: &str,
-) -> Result<PackExecResult, String> {
+    fresh: bool,
+) -> Result<(PackExecResult, bool), String> {
     let entry = {
         let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
         let matches_module_or_prefix = |e: &PackSkillEntry| {
@@ -1741,35 +1971,37 @@ pub fn execute_safe_web_skill_sync(
         ));
     }
 
-    let ttl_opt = cache_ttl_for_tool(&entry.tool_name, raw_args_json);
-    let cache_key_opt = ttl_opt.map(|_| {
-        let parsed: serde_json::Value = serde_json::from_str(raw_args_json.trim())
-            .unwrap_or_else(|_| serde_json::json!({}));
-        make_tool_cache_key(&entry.tool_name, &parsed)
-    });
+    let parsed_args: serde_json::Value = serde_json::from_str(raw_args_json.trim())
+        .unwrap_or_else(|_| serde_json::json!({}));
+    let dedup_key = make_tool_cache_key(&entry.tool_name, &parsed_args);
+    let mem_ttl_opt = web_skill_mem_ttl_secs(&entry.tool_name, raw_args_json);
+    let db_ttl_opt = cache_ttl_for_tool(&entry.tool_name, raw_args_json);
 
-    if let (Some(ms), Some(ck)) = (mem_state, &cache_key_opt) {
-        if let Ok(guard) = ms.inner.lock() {
-            if let Some(db) = guard.as_ref() {
-                if let Some(cached_json) = tool_cache_get_db(db, ck) {
-                    if let Ok(mut cached_res) = serde_json::from_str::<PackExecResult>(&cached_json) {
-                        cached_res.duration_ms = 0;
-                        return Ok(cached_res);
-                    }
-                }
+    if !fresh {
+        // 1. Sub-millisecond in-memory TTL cache hit
+        if let Ok(mut guard) = web_skill_mem_cache().lock() {
+            guard.retain(|_, (ts, ttl, _)| ts.elapsed().as_secs() < *ttl);
+            if let Some((_, _, cached)) = guard.get(&dedup_key) {
+                let mut cloned = cached.clone();
+                cloned.duration_ms = 0;
+                return Ok((cloned, true));
             }
         }
-    }
-
-    let res = execute_single_pack_tool_sync(pack_state, &entry.tool_name, raw_args_json, None)?;
-
-    if res.ok && res.created_files.is_empty() {
-        if let (Some(ms), Some(ttl), Some(ck)) = (mem_state, ttl_opt, &cache_key_opt) {
-            if let Ok(serialized) = serde_json::to_string(&res) {
-                if serialized.len() <= 120_000 {
-                    if let Ok(guard) = ms.inner.lock() {
-                        if let Some(db) = guard.as_ref() {
-                            tool_cache_put_db(db, ck, &res.tool_name, &serialized, ttl);
+        // 2. Persistent SQLite TTL cache hit
+        if db_ttl_opt.is_some() {
+            if let Some(ms) = mem_state {
+                if let Ok(guard) = ms.inner.lock() {
+                    if let Some(db) = guard.as_ref() {
+                        if let Some(cached_json) = tool_cache_get_db(db, &dedup_key) {
+                            if let Ok(mut cached_res) = serde_json::from_str::<PackExecResult>(&cached_json) {
+                                cached_res.duration_ms = 0;
+                                if let Some(m_ttl) = mem_ttl_opt {
+                                    if let Ok(mut mguard) = web_skill_mem_cache().lock() {
+                                        mguard.insert(dedup_key.clone(), (Instant::now(), m_ttl, cached_res.clone()));
+                                    }
+                                }
+                                return Ok((cached_res, true));
+                            }
                         }
                     }
                 }
@@ -1777,7 +2009,90 @@ pub fn execute_safe_web_skill_sync(
         }
     }
 
-    Ok(res)
+    // 3. In-flight single-flight deduplication (unless fresh bypasses or non-cacheable read)
+    let mut leader_cell: Option<InflightCell> = None;
+    let mut follower_cell: Option<InflightCell> = None;
+    if !fresh && (mem_ttl_opt.is_some() || db_ttl_opt.is_some()) {
+        if let Ok(mut inf_guard) = web_skill_inflight().lock() {
+            if let Some(existing) = inf_guard.get(&dedup_key) {
+                follower_cell = Some(Arc::clone(existing));
+            } else {
+                let cell: InflightCell = Arc::new((Mutex::new(None), Condvar::new()));
+                inf_guard.insert(dedup_key.clone(), Arc::clone(&cell));
+                leader_cell = Some(cell);
+            }
+        }
+    }
+
+    if let Some(cell) = follower_cell {
+        let wait_deadline = Instant::now() + Duration::from_secs(SKILL_EXEC_TIMEOUT_SECS + 2);
+        let mut g_opt = cell.0.lock().ok();
+        while let Some(g) = g_opt.take() {
+            if g.is_some() {
+                g_opt = Some(g);
+                break;
+            }
+            let rem = wait_deadline.saturating_duration_since(Instant::now());
+            if rem.is_zero() {
+                g_opt = Some(g);
+                break;
+            }
+            g_opt = cell.1.wait_timeout(g, rem).ok().map(|(next, _)| next);
+        }
+        if let Some(ref g) = g_opt {
+            if let Some(shared_res) = g.as_ref() {
+                return match shared_res {
+                    Ok(r) => {
+                        let mut cloned = r.clone();
+                        cloned.duration_ms = 0;
+                        Ok((cloned, true))
+                    }
+                    Err(e) => Err(e.clone()),
+                };
+            }
+        }
+    }
+
+    let exec_res = execute_single_pack_tool_sync(pack_state, &entry.tool_name, raw_args_json, None);
+
+    if let Ok(ref res) = exec_res {
+        if res.ok && res.created_files.is_empty() {
+            if let Some(m_ttl) = mem_ttl_opt {
+                if let Ok(mut mguard) = web_skill_mem_cache().lock() {
+                    if mguard.len() >= 128 {
+                        mguard.retain(|_, (ts, ttl, _)| ts.elapsed().as_secs() < *ttl);
+                        if mguard.len() >= 128 {
+                            mguard.clear();
+                        }
+                    }
+                    mguard.insert(dedup_key.clone(), (Instant::now(), m_ttl, res.clone()));
+                }
+            }
+            if let (Some(ms), Some(ttl)) = (mem_state, db_ttl_opt) {
+                if let Ok(serialized) = serde_json::to_string(res) {
+                    if serialized.len() <= 120_000 {
+                        if let Ok(guard) = ms.inner.lock() {
+                            if let Some(db) = guard.as_ref() {
+                                tool_cache_put_db(db, &dedup_key, &res.tool_name, &serialized, ttl);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(cell) = leader_cell {
+        if let Ok(mut inf_guard) = web_skill_inflight().lock() {
+            inf_guard.remove(&dedup_key);
+        }
+        if let Ok(mut g) = cell.0.lock() {
+            *g = Some(exec_res.clone());
+        }
+        cell.1.notify_all();
+    }
+
+    exec_res.map(|res| (res, false))
 }
 
 #[tauri::command]

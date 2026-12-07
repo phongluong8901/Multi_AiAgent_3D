@@ -16,6 +16,11 @@ export const liveWebAppModalHtml = `
         <span id="live-app-url-badge" class="badge badge-live-app">Localhost</span>
       </div>
       <div class="live-app-actions">
+        <div class="live-app-vp-group" role="group" aria-label="Kích thước khung xem">
+          <button class="btn-tiny live-app-vp-btn active" type="button" data-live-vp="desktop" title="Khung Desktop chuẩn (980x680)">Desktop</button>
+          <button class="btn-tiny live-app-vp-btn" type="button" data-live-vp="wide" title="Khung Rộng tối đa màn hình">Rộng</button>
+          <button class="btn-tiny live-app-vp-btn" type="button" data-live-vp="mobile" title="Mô phỏng Mobile (420px)">Mobile</button>
+        </div>
         <button id="btn-live-app-open-studio" class="btn-tiny" type="button" title="Mở Live Web Studio để tạo nhanh một Web App độc lập mới">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
           <span>Tạo App Mới</span>
@@ -107,10 +112,12 @@ export const liveWebAppModalHtml = `
     <div class="live-app-refine-wrap">
       <div class="live-app-quick-chips">
         <span class="live-app-chips-label">Sửa nhanh:</span>
-        <button class="live-app-chip" type="button" data-quick-refine="Nâng cấp giao diện hiện đại hơn bằng DuckUI, thêm hero summary card, khoảng cách thoáng và màu sắc hài hòa.">Làm đẹp UI</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Căn đều toàn bộ bố cục bằng .dui-grid / .dui-grid-2 / .dui-card / .dui-table-wrap để tự co giãn đẹp trên cả Desktop lẫn Mobile, không tràn bảng hay lệch cột.">Căn đều bố cục</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Nâng cấp biểu đồ sang DuckUI.lineChart / DuckUI.barChart / DuckUI.donutChart (tự căn vừa khung với trục Y, đường mượt và tooltip khi rê chuột), đặt gọn trong .dui-card > .dui-chart-wrap.">Biểu đồ Pro</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Nâng cấp giao diện hiện đại hơn bằng DuckUI, thêm hero summary card (.dui-hero), bộ đổi màu nhấn (DuckUI.setAccent), khoảng cách thoáng và màu sắc hài hòa.">Làm đẹp UI</button>
         <button class="live-app-chip" type="button" data-quick-refine="Kết nối dữ liệu thật 100% qua window.DuckSkills.run (đọc đúng tên trường JSON từ LIVE PROBE OUTPUT) hoặc window.DuckSkills.fetch / fetchJson và window.DuckTools (ai, notify, clipboard, speak), hiển thị badge LIVE API + giờ cập nhật và giữ giao diện tối DuckUI sắc nét.">Nối API &amp; Tools thật</button>
-        <button class="live-app-chip" type="button" data-quick-refine="Thêm biểu đồ trực quan bằng DuckUI.lineChart hoặc DuckUI.barChart hiển thị xu hướng dữ liệu ngay trên giao diện.">Thêm biểu đồ SVG</button>
-        <button class="live-app-chip" type="button" data-quick-refine="Thêm thanh tìm kiếm nhanh, bộ lọc theo trạng thái/danh mục và nút xuất CSV bằng DuckUI.toCSV.">Thêm lọc &amp; tìm kiếm</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Thêm thanh tìm kiếm nhanh, bộ lọc theo trạng thái/danh mục, bảng DuckUI.dataTable và nút xuất CSV bằng DuckUI.toCSV + DuckUI.download.">Lọc, Bảng &amp; CSV</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Thêm cảnh báo desktop qua window.DuckTools.notify khi đạt ngưỡng, phím tắt R để làm mới / phím / để focus tìm kiếm / Esc đóng modal, và nút copy báo cáo nhanh.">Cảnh báo &amp; Phím tắt</button>
         <button class="live-app-chip" type="button" data-quick-refine="Chuyển sang DuckUI và thiết kế lại giao diện sắc nét, trực quan; xóa toàn bộ dữ liệu giả/mock và chỉ dùng dữ liệu thật từ API/DuckAppDB.">Đổi sang DuckUI</button>
       </div>
       <div id="live-app-refine-bar" class="live-app-refine-bar">

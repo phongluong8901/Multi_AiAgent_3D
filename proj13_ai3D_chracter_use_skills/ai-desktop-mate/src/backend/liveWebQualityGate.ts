@@ -25,7 +25,7 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
    - **TUYỆT ĐỐI KHÔNG tự bịa dữ liệu mẫu / fake data / mock data / fallback mẫu!** Với app CRUD cá nhân (Kanban, Ghi chú, Công việc, Thu chi) khi \`DuckAppDB\` chưa có dữ liệu của người dùng, hãy khởi tạo mảng rỗng \`[]\` kèm giao diện **Empty State** tinh gọn (icon \`DuckUI.icon(...)\`, hướng dẫn ngắn và nút "+ Thêm mới" nổi bật) để người dùng tự tạo dữ liệu thật.
 4. Lưu trữ bền vững qua API hệ thống \`window.DuckAppDB\` (đã được nạp sẵn tự động):
    - Khởi tạo lúc load trang trong \`async function init() { state = await window.DuckAppDB.load(DEFAULT_STATE); ... } init();\` (KHÔNG viết \`await\` ngoài hàm \`async\`).
-   - Sau mọi thao tác thêm/sửa/xóa/kéo thả: gọi \`window.DuckAppDB.save(state)\` để lưu thẳng vào ổ cứng & đồng bộ LAN.
+   - Sau mọi thao tác thêm/sửa/xóa/kéo thả: gọi \`window.DuckAppDB.save(state)\` để lưu thẳng vào ổ cứng & đồng bộ LAN (có thể gọi \`window.DuckAppDB.subscribe((nextState) => { state = { ...DEFAULT_STATE, ...nextState }; render(); });\` để tự cập nhật realtime giữa các thiết bị).
    - Dùng \`DuckUI.toCSV(...)\` + \`DuckUI.download(...)\` cho nút xuất dữ liệu và nút "Xóa toàn bộ dữ liệu" (có xác nhận \`DuckUI.confirmBox\`) khi phù hợp; KHÔNG tạo nút "Reset dữ liệu mẫu".
 5. Kết nối Dữ liệu Thật để thành SẢN PHẨM SỬ DỤNG ĐƯỢC 100% qua \`window.DuckSkills\` (đã nạp sẵn tự động):
    - Khi prompt có mục \`SAFE LIVE SKILLS\`, **BẮT BUỘC gọi TẤT CẢ các skill được liệt kê** bằng \`await window.DuckSkills.run('<tool_name>', { ... })\` (nên dùng \`Promise.all\`) trong \`init()\` và nút Làm mới — không dùng số giả thay thế. Nếu prompt KHÔNG có \`SAFE LIVE SKILLS\` (app thuần local), dùng 100% \`window.DuckAppDB\`, tuyệt đối không gọi skill ngoài lề.
@@ -40,6 +40,7 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
      + \`await window.DuckTools.clipboard.read()\` / \`await window.DuckTools.clipboard.write(text)\` -> đọc/chép Clipboard máy tính.
      + \`await window.DuckTools.speak(text, 'happy'|'surprised'|'talk')\` -> cho nhân vật 3D nói chuyện/phản hồi sự kiện trên web app.
      + \`await window.DuckTools.openUrl(url)\` -> mở link ngoài trình duyệt mặc định.
+     + \`await window.DuckTools.workspaceFiles.list() / read(filename) / save(filename, content)\` -> liệt kê, đọc, lưu báo cáo (.csv, .json, .md, .txt, .html) vào thư mục \`outputs/\` của Desktop Mate.
    - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`. Nếu API lỗi hoặc chưa trả về dữ liệu, hiển thị hộp lỗi rõ ràng kèm lý do \`res.error\` và nút "Thử lại" — **TUYỆT ĐỐI KHÔNG dùng mock/fake data hay fallback mẫu thay thế**.
 
 ĐỊNH DẠNG TRẢ VỀ BẮT BUỘC (KHÔNG GIẢI THÍCH THỪA):
@@ -159,8 +160,15 @@ export function parseLiveWebBlueprint(raw: string): LiveWebBlueprint | null {
   if (firstBrace === -1 || lastBrace <= firstBrace) {
     return null;
   }
+  const jsonSlice = candidate.slice(firstBrace, lastBrace + 1);
   try {
-    const obj = JSON.parse(candidate.slice(firstBrace, lastBrace + 1)) as Record<string, unknown>;
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(jsonSlice) as Record<string, unknown>;
+    } catch {
+      const cleanedJson = jsonSlice.replace(/,\s*([}\]])/g, '$1');
+      obj = JSON.parse(cleanedJson) as Record<string, unknown>;
+    }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
     const title = typeof obj.title === 'string' ? obj.title.trim() : '';
     if (!title) return null;
@@ -317,6 +325,54 @@ export function injectDuckAppRuntimeShim(
     return out;
   }
 
+  var clientId = 'tab_' + Math.random().toString(36).slice(2, 10);
+  var dbListeners = [];
+  var dbEventSource = null;
+
+  function unwrapDbPayload(raw) {
+    if (raw && raw.__duck_db_v === 1 && Object.prototype.hasOwnProperty.call(raw, 'data')) {
+      return raw.data;
+    }
+    return raw;
+  }
+
+  function notifyDbListeners(nextVal) {
+    if (nextVal === undefined || nextVal === null) return;
+    try { localStorage.setItem(storageKey, JSON.stringify(nextVal)); } catch (_) {}
+    for (var i = 0; i < dbListeners.length; i++) {
+      try { dbListeners[i](cloneVal(nextVal)); } catch (_) {}
+    }
+  }
+
+  function ensureDbSyncStarted() {
+    if (isHttp && !dbEventSource && typeof EventSource === 'function') {
+      try {
+        dbEventSource = new EventSource(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/events'));
+        dbEventSource.addEventListener('data', function(ev) {
+          try {
+            var msg = JSON.parse(ev && ev.data ? ev.data : '{}');
+            if (msg && msg.client_id && msg.client_id === clientId) return;
+            var payload = unwrapDbPayload(msg ? msg.data : null);
+            notifyDbListeners(payload);
+          } catch (_) {}
+        });
+      } catch (_) {}
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('storage', function(ev) {
+      if (ev && ev.key === storageKey && ev.newValue && dbListeners.length > 0) {
+        try {
+          var parsed = JSON.parse(ev.newValue);
+          for (var i = 0; i < dbListeners.length; i++) {
+            try { dbListeners[i](cloneVal(parsed)); } catch (_) {}
+          }
+        } catch (_) {}
+      }
+    });
+  }
+
   window.DuckAppDB = {
     appId: appId,
     async load(defaultVal) {
@@ -351,7 +407,7 @@ export function injectDuckAppRuntimeShim(
         try {
           await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/data'), {
             method: 'POST',
-            headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+            headers: withPinHeaders({ 'Content-Type': 'application/json', 'X-Duck-Client': clientId }),
             body: JSON.stringify({ __duck_db_v: 1, data: data })
           });
         } catch (_) {}
@@ -369,6 +425,15 @@ export function injectDuckAppRuntimeShim(
       }
       await this.save(next);
       return next;
+    },
+    subscribe(cb) {
+      if (typeof cb !== 'function') return function() {};
+      dbListeners.push(cb);
+      ensureDbSyncStarted();
+      return function() {
+        var idx = dbListeners.indexOf(cb);
+        if (idx !== -1) dbListeners.splice(idx, 1);
+      };
     }
   };
 
@@ -387,10 +452,11 @@ export function injectDuckAppRuntimeShim(
         return [];
       }
     },
-    async run(toolName, args) {
+    async run(toolName, args, opts) {
       if (!isHttp) {
         return { ok: false, tool_name: String(toolName || ''), data: null, error: 'Offline mode' };
       }
+      var o = (opts && typeof opts === 'object') ? opts : {};
       try {
         var res = await fetch(withPinQuery('/api/apps/skill'), {
           method: 'POST',
@@ -398,6 +464,7 @@ export function injectDuckAppRuntimeShim(
           body: JSON.stringify({
             tool_name: String(toolName || ''),
             args: args || {},
+            fresh: Boolean(o.fresh),
             pin: lanPin || undefined
           })
         });
@@ -644,6 +711,55 @@ export function injectDuckAppRuntimeShim(
         return { ok: true, url: target };
       } catch (err) {
         return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+    },
+    workspaceFiles: {
+      async list() {
+        if (!isHttp) return { ok: false, files: [], error: 'Offline mode' };
+        try {
+          var res = await fetch(withPinQuery('/api/apps/tools/files'), {
+            cache: 'no-store',
+            headers: withPinHeaders()
+          });
+          return await res.json();
+        } catch (err) {
+          return { ok: false, files: [], error: err && err.message ? err.message : String(err) };
+        }
+      },
+      async read(filename) {
+        if (!isHttp) return { ok: false, content: '', error: 'Offline mode' };
+        try {
+          var res = await fetch(withPinQuery('/api/apps/tools/files'), {
+            method: 'POST',
+            headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              action: 'read',
+              filename: String(filename || ''),
+              pin: lanPin || undefined
+            })
+          });
+          return await res.json();
+        } catch (err) {
+          return { ok: false, content: '', error: err && err.message ? err.message : String(err) };
+        }
+      },
+      async save(filename, content) {
+        if (!isHttp) return { ok: false, error: 'Offline mode' };
+        try {
+          var res = await fetch(withPinQuery('/api/apps/tools/files'), {
+            method: 'POST',
+            headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({
+              action: 'write',
+              filename: String(filename || ''),
+              content: String(content === undefined || content === null ? '' : content),
+              pin: lanPin || undefined
+            })
+          });
+          return await res.json();
+        } catch (err) {
+          return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
       }
     }
   };
@@ -947,7 +1063,8 @@ export async function smokeTestWebAppInHiddenIframe(
     appId: 'smoke_test',
     async load(defVal) { return clone(defVal === undefined ? {} : defVal); },
     async save() { return true; },
-    async patch(partial) { return clone(partial || {}); }
+    async patch(partial) { return clone(partial || {}); },
+    subscribe() { return function() {}; }
   };
   window.DuckSkills = {
     async list() { return []; },
@@ -962,11 +1079,16 @@ export async function smokeTestWebAppInHiddenIframe(
     async fetchText() { return { ok: true, status: 200, data: '', text: '' }; }
   };
   window.DuckTools = {
-    async capabilities() { return { ok: true, tools: ['proxy', 'skills', 'ai', 'notify', 'clipboard', 'speak', 'open_url'], skills_count: 10 }; },
+    async capabilities() { return { ok: true, tools: ['proxy', 'skills', 'ai', 'notify', 'clipboard', 'speak', 'open_url', 'workspace_files'], skills_count: 10 }; },
     async notify() { return { ok: true }; },
     clipboard: {
       async read() { return { ok: true, text: '' }; },
       async write() { return { ok: true }; }
+    },
+    workspaceFiles: {
+      async list() { return { ok: true, files: [] }; },
+      async read() { return { ok: true, content: '' }; },
+      async save() { return { ok: true, path: 'outputs/smoke.txt' }; }
     },
     async speak() { return { ok: true }; },
     async ai() { return { ok: true, text: 'ok', data: {} }; },
@@ -982,6 +1104,9 @@ export async function smokeTestWebAppInHiddenIframe(
   setTimeout(function() {
     var txt = document.body && document.body.innerText ? document.body.innerText.trim() : '';
     var txtLen = txt.length;
+    if (/\b(?:undefined|NaN)\b|\[object Object\]/.test(txt)) {
+      errs.push('Phát hiện chuỗi lỗi dữ liệu ("undefined", "NaN" hoặc "[object Object]") hiển thị trực tiếp trên giao diện DOM; hãy kiểm tra fallback an toàn trước khi render.');
+    }
     var hasProbes = Object.keys(PROBES).length > 0;
     if (hasProbes) {
       if (called.length === 0) {

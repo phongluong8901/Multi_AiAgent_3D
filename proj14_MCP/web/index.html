@@ -475,6 +475,26 @@
 
     .trace-card.open .trace-body { display: block; }
 
+    .usage-bar {
+      margin-top: 8px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      font-size: 11.5px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      width: 100%;
+    }
+
+    .usage-bar span strong {
+      color: #93c5fd;
+      font-weight: 600;
+    }
+
     /* Composer */
     .composer-wrap {
       padding: 14px 24px 18px;
@@ -564,6 +584,31 @@
         <span>Tong cong cu MCP</span>
         <strong id="toolTotal">0 tools</strong>
       </div>
+      <label class="status-row" style="cursor: pointer; color: var(--text);">
+        <span>Auto chon tool (tiet kiem token)</span>
+        <input id="autoRouteToggle" type="checkbox" checked style="accent-color: #3b82f6; width: 15px; height: 15px;" />
+      </label>
+      <div class="status-row">
+        <span>Gioi han tool / luot</span>
+        <select id="maxToolsSelect" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 12px;">
+          <option value="15">15 tools</option>
+          <option value="20" selected>20 tools</option>
+          <option value="35">35 tools</option>
+          <option value="55">55 tools</option>
+        </select>
+      </div>
+      <div class="status-row" style="padding-top: 4px; border-top: 1px solid var(--border);">
+        <span>Luot goi LLM / Tools</span>
+        <strong id="sessionCalls">0 req / 0 tools</strong>
+      </div>
+      <div class="status-row">
+        <span>Token phien (In / Out)</span>
+        <strong id="sessionTokens">0 / 0</strong>
+      </div>
+      <div class="status-row">
+        <span>Tong token phien</span>
+        <strong id="sessionTotalTokens" style="color: #60a5fa;">0</strong>
+      </div>
     </div>
 
     <div class="search-box">
@@ -647,8 +692,11 @@
     const sendBtnEl = document.getElementById("sendBtn");
     const resetBtnEl = document.getElementById("resetBtn");
     const busyIndicatorEl = document.getElementById("busyIndicator");
+    const autoRouteToggleEl = document.getElementById("autoRouteToggle");
+    const maxToolsSelectEl = document.getElementById("maxToolsSelect");
 
     let allServers = [];
+    let enabledServers = new Set();
     let isBusy = false;
 
     function escapeHtml(str) {
@@ -706,8 +754,10 @@
         const header = document.createElement("button");
         header.type = "button";
         header.className = "server-header";
+        const isChecked = enabledServers.has(srv.name) ? "checked" : "";
         header.innerHTML = `
           <span class="server-name">
+            <input type="checkbox" class="srv-toggle" data-srv="${escapeHtml(srv.name)}" ${isChecked} style="accent-color:#3b82f6; cursor:pointer;" />
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
               <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
@@ -716,6 +766,15 @@
           </span>
           <span class="badge">${filteredTools.length}</span>
         `;
+        const checkbox = header.querySelector(".srv-toggle");
+        checkbox.addEventListener("click", (e) => e.stopPropagation());
+        checkbox.addEventListener("change", (e) => {
+          if (e.target.checked) {
+            enabledServers.add(srv.name);
+          } else {
+            enabledServers.delete(srv.name);
+          }
+        });
         header.addEventListener("click", () => card.classList.toggle("open"));
 
         const body = document.createElement("div");
@@ -733,6 +792,14 @@
         card.appendChild(body);
         serversListEl.appendChild(card);
       }
+    }
+
+    function updateSessionUsage(su) {
+      if (!su) return;
+      const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+      document.getElementById("sessionCalls").textContent = `${fmt(su.llm_requests)} req / ${fmt(su.tool_calls)} tools`;
+      document.getElementById("sessionTokens").textContent = `${fmt(su.input_tokens)} / ${fmt(su.output_tokens)}`;
+      document.getElementById("sessionTotalTokens").textContent = fmt(su.total_tokens);
     }
 
     async function loadStatus() {
@@ -753,9 +820,13 @@
           return;
         }
         allServers = data.servers || [];
+        if (enabledServers.size === 0) {
+          allServers.forEach((s) => enabledServers.add(s.name));
+        }
         document.getElementById("statusPill").innerHTML = `<span class="dot"></span>${data.total_servers} MCP Server`;
         document.getElementById("toolTotal").textContent = `${data.total_tools} tools`;
         document.getElementById("topbarSummary").textContent = `${data.total_servers} servers / ${data.total_tools} tools`;
+        updateSessionUsage(data.session_usage);
         renderServers(toolSearchEl.value);
       } catch (err) {
         document.getElementById("statusPill").textContent = "Mat ket noi";
@@ -763,7 +834,7 @@
       }
     }
 
-    function appendMessage(role, content, toolCalls = [], isError = false) {
+    function appendMessage(role, content, toolCalls = [], isError = false, usageInfo = null) {
       if (emptyStateEl) emptyStateEl.style.display = "none";
 
       const row = document.createElement("div");
@@ -815,6 +886,22 @@
       }
       row.appendChild(bubble);
 
+      if (role === "assistant" && usageInfo) {
+        const fmt = (n) => Number(n || 0).toLocaleString("en-US");
+        const bar = document.createElement("div");
+        bar.className = "usage-bar";
+        bar.innerHTML = `
+          <span>Tools nap: <strong>${fmt(usageInfo.tools_sent)}/${fmt(usageInfo.total_tools)}</strong></span>
+          <span>Luot LLM: <strong>${fmt(usageInfo.llm_requests)}</strong></span>
+          <span>Tool goi: <strong>${fmt(usageInfo.tool_calls)}</strong></span>
+          <span>Input: <strong>${fmt(usageInfo.input_tokens)}</strong></span>
+          <span>Output: <strong>${fmt(usageInfo.output_tokens)}</strong></span>
+          <span>Tong token: <strong>${fmt(usageInfo.total_tokens)}</strong></span>
+          <span>Thoi gian: <strong>${usageInfo.duration_sec}s</strong></span>
+        `;
+        row.appendChild(bar);
+      }
+
       chatContainerEl.appendChild(row);
       chatContainerEl.scrollTop = chatContainerEl.scrollHeight;
       return row;
@@ -836,13 +923,29 @@
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ message: msg }),
+          body: JSON.stringify({
+            message: msg,
+            active_servers: Array.from(enabledServers),
+            auto_route: autoRouteToggleEl ? autoRouteToggleEl.checked : true,
+            max_tools: maxToolsSelectEl ? Number(maxToolsSelectEl.value) : 20,
+          }),
         });
         const data = await res.json();
         if (!res.ok) {
           appendMessage("assistant", data.error || "Co loi xay ra.", [], true);
         } else {
-          appendMessage("assistant", data.reply || "", data.tool_calls || []);
+          const u = data.usage || {};
+          updateSessionUsage(data.session_usage);
+          appendMessage("assistant", data.reply || "", data.tool_calls || [], false, {
+            tools_sent: data.tools_sent || 0,
+            total_tools: data.total_tools || 0,
+            llm_requests: u.llm_requests || 0,
+            tool_calls: u.tool_calls || 0,
+            input_tokens: u.input_tokens || 0,
+            output_tokens: u.output_tokens || 0,
+            total_tokens: u.total_tokens || 0,
+            duration_sec: u.duration_sec || 0,
+          });
         }
       } catch (err) {
         appendMessage("assistant", `Loi ket noi server: ${err.message}`, [], true);
@@ -880,6 +983,7 @@
     resetBtnEl.addEventListener("click", async () => {
       if (isBusy) return;
       await fetch("/api/reset", { method: "POST" });
+      updateSessionUsage({ llm_requests: 0, tool_calls: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0 });
       chatContainerEl.querySelectorAll(".msg-row").forEach((n) => n.remove());
       if (emptyStateEl) emptyStateEl.style.display = "block";
     });

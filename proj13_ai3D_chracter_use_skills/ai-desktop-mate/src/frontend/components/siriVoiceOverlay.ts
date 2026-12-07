@@ -229,6 +229,17 @@ export const siriVoiceOverlayHtml = /* html */ `
 
     <div id="siri-orb-controls">
       <div class="siri-orb-row">
+        <button id="btn-siri-wake-word" class="siri-mini-circle-btn" type="button" title="Bật/Tắt chế độ rảnh tay gọi 'Này Vịt' / 'Vịt ơi' (giữ Ctrl+Shift+Space để Push-to-Talk)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M2 10v3"></path>
+            <path d="M6 6v11"></path>
+            <path d="M10 3v18"></path>
+            <path d="M14 8v7"></path>
+            <path d="M18 5v13"></path>
+            <path d="M22 10v3"></path>
+          </svg>
+        </button>
+
         <button id="btn-siri-auto-loop" class="siri-mini-circle-btn active" type="button" title="Bật/Tắt tự nghe tiếp sau khi AI trả lời">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="17 1 21 5 17 9"></polyline>

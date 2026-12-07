@@ -210,6 +210,10 @@ impl MemoryDb {
         self.exec_sql(
             "
             PRAGMA journal_mode=WAL;
+            PRAGMA synchronous=NORMAL;
+            PRAGMA temp_store=MEMORY;
+            PRAGMA cache_size=-16000;
+            PRAGMA mmap_size=67108864;
             PRAGMA busy_timeout=5000;
             CREATE TABLE IF NOT EXISTS user_profile (
                 key TEXT PRIMARY KEY,
@@ -430,6 +434,8 @@ impl MemoryDb {
                 created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_ws_msgs_sess ON ws_chat_messages(session_id, id);
+            CREATE INDEX IF NOT EXISTS idx_chat_memory_created ON chat_memory(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_memory_vectors_created ON memory_vectors(created_at DESC);
             CREATE TABLE IF NOT EXISTS tool_result_cache (
                 cache_key TEXT PRIMARY KEY,
                 tool_name TEXT NOT NULL,

@@ -1,6 +1,8 @@
 import os
 import platform
+import socket
 import subprocess
+import time
 from datetime import datetime
 import psutil
 
@@ -132,3 +134,68 @@ def register_system_tools(mcp):
             "width": img.width,
             "height": img.height,
         }
+
+    @mcp.tool()
+    def pc_kill_process(pid: int) -> str:
+        """Dung mot tien trinh dang chay theo PID (lay PID tu pc_list_top_processes hoac web_list_listening_ports)."""
+        proc = psutil.Process(pid)
+        name = proc.name()
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except psutil.TimeoutExpired:
+            proc.kill()
+        return f"Da dung tien trinh {name} (PID={pid})."
+
+    @mcp.tool()
+    def pc_get_network_info() -> dict:
+        """Xem dia chi IP noi bo (LAN/IPv4), hostname va luu luong mang da gui/nhan."""
+        interfaces = {}
+        for iface, addrs in psutil.net_if_addrs().items():
+            ipv4_list = [a.address for a in addrs if a.family == socket.AF_INET and not a.address.startswith("127.")]
+            if ipv4_list:
+                interfaces[iface] = ipv4_list
+        io_stats = psutil.net_io_counters()
+        return {
+            "hostname": platform.node(),
+            "ipv4_interfaces": interfaces,
+            "bytes_sent_mb": round(io_stats.bytes_sent / (1024**2), 2),
+            "bytes_recv_mb": round(io_stats.bytes_recv / (1024**2), 2),
+        }
+
+    @mcp.tool()
+    def pc_get_battery_and_uptime() -> dict:
+        """Xem trang thai pin (neu la laptop) va thoi gian may tinh da hoat dong (uptime)."""
+        boot_ts = psutil.boot_time()
+        uptime_sec = int(time.time() - boot_ts)
+        hours, rem = divmod(uptime_sec, 3600)
+        minutes, _ = divmod(rem, 60)
+        battery = psutil.sensors_battery()
+        return {
+            "boot_time": datetime.fromtimestamp(boot_ts).isoformat(timespec="seconds"),
+            "uptime": f"{hours}h {minutes}m",
+            "battery_percent": round(battery.percent, 1) if battery else None,
+            "power_plugged": battery.power_plugged if battery else None,
+        }
+
+    @mcp.tool()
+    def pc_show_windows_notification(title: str, message: str) -> str:
+        """Hien thong bao popup tren Windows (huu ich khi agent hoan thanh tac vu)."""
+        safe_title = title.replace("'", "''")
+        safe_msg = message.replace("'", "''")
+        ps_script = (
+            "Add-Type -AssemblyName System.Windows.Forms; "
+            "$n = New-Object System.Windows.Forms.NotifyIcon; "
+            "$n.Icon = [System.Drawing.SystemIcons]::Information; "
+            "$n.Visible = $true; "
+            f"$n.ShowBalloonTip(4000, '{safe_title}', '{safe_msg}', [System.Windows.Forms.ToolTipIcon]::Info); "
+            "Start-Sleep -Milliseconds 500; "
+            "$n.Dispose()"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_script],
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+        return f"Da gui thong bao Windows: {title}"

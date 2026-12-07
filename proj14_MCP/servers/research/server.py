@@ -1,0 +1,38 @@
+from mcp.server.mcpserver import MCPServer
+from research_tools import register_research_tools
+from academic_dev_tools import register_academic_dev_tools
+from world_finance_tools import register_world_finance_tools
+from text_synthesis_tools import register_text_synthesis_tools
+from science_data_tools import register_science_data_tools
+from tech_ecosystem_tools import register_tech_ecosystem_tools
+from media_knowledge_tools import register_media_knowledge_tools
+from analysis_calculators_tools import register_analysis_calculators_tools
+from domain_apis_tools import register_domain_apis_tools
+from dev_knowledge_tools import register_dev_knowledge_tools
+from news_culture_tools import register_news_culture_tools
+from quant_strategy_tools import register_quant_strategy_tools
+from ext_feeds_apis_tools import register_ext_feeds_apis_tools
+from ext_analysis_math_tools import register_ext_analysis_math_tools
+from pro_web_intel_tools import register_pro_web_intel_tools
+from pro_quant_nlp_tools import register_pro_quant_nlp_tools
+
+mcp = MCPServer("research")
+register_research_tools(mcp)
+register_academic_dev_tools(mcp)
+register_world_finance_tools(mcp)
+register_text_synthesis_tools(mcp)
+register_science_data_tools(mcp)
+register_tech_ecosystem_tools(mcp)
+register_media_knowledge_tools(mcp)
+register_analysis_calculators_tools(mcp)
+register_domain_apis_tools(mcp)
+register_dev_knowledge_tools(mcp)
+register_news_culture_tools(mcp)
+register_quant_strategy_tools(mcp)
+register_ext_feeds_apis_tools(mcp)
+register_ext_analysis_math_tools(mcp)
+register_pro_web_intel_tools(mcp)
+register_pro_quant_nlp_tools(mcp)
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

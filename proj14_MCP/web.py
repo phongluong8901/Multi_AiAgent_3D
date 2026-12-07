@@ -117,6 +117,7 @@ async def api_status(request: Request):
         "total_servers": len(servers),
         "total_tools": len(mcp.tools_schema),
         "servers": servers,
+        "session_usage": dict(request.app.state.agent.session_usage),
     })
 
 
@@ -136,18 +137,46 @@ async def api_chat(request: Request):
     if not message:
         return JSONResponse({"error": "Tin nhan khong duoc de trong."}, status_code=400)
 
+    active_servers = body.get("active_servers")
+    if isinstance(active_servers, list):
+        active_servers = [str(s) for s in active_servers]
+    else:
+        active_servers = None
+    auto_route = bool(body.get("auto_route", True))
+    try:
+        max_tools = max(5, min(int(body.get("max_tools", 20)), 120))
+    except (TypeError, ValueError):
+        max_tools = 20
+
     agent: MCPAgent = request.app.state.agent
     lock: asyncio.Lock = request.app.state.chat_lock
 
     async with lock:
         prev_len = len(agent.history)
         try:
-            result = await agent.chat_with_trace(message)
+            result = await agent.chat_with_trace(
+                message,
+                active_servers=active_servers,
+                auto_route=auto_route,
+                max_tools=max_tools,
+            )
             return JSONResponse(result)
         except Exception as exc:
             del agent.history[prev_len:]
-            print(f"[ERROR] Chat loi: {exc}")
-            return JSONResponse({"error": str(exc)}, status_code=500)
+            err_str = str(exc)
+            print(f"[ERROR] Chat loi: {err_str}")
+            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                return JSONResponse(
+                    {
+                        "error": (
+                            "Vuot han muc token/phut cua Gemini Free Tier (429 RESOURCE_EXHAUSTED). "
+                            "Hay bat 'Auto chon tool' hoac bo tich bot MCP server khong can thiet o sidebar, "
+                            "sau do cho ~45 giay roi thu lai."
+                        )
+                    },
+                    status_code=429,
+                )
+            return JSONResponse({"error": err_str}, status_code=500)
 
 
 async def api_reset(request: Request):
@@ -168,6 +197,6 @@ app = Starlette(routes=routes, lifespan=lifespan)
 
 if __name__ == "__main__":
     host = os.getenv("WEB_HOST", "127.0.0.1")
-    port = int(os.getenv("WEB_PORT", "8500"))
-    print(f"[INFO] Mo giao dien MCP Agent Hub tai: http://{host}:{port}", flush=True)
+    port = int(os.getenv("WEB_PORT", "8000"))
+    print(f"[INFO] Mo giao dien MCP Agent Hub tai: http://{host}:{port}")
     uvicorn.run(app, host=host, port=port)

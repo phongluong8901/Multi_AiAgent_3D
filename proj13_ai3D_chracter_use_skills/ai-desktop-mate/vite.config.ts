@@ -78,6 +78,26 @@ export default defineConfig(() => ({
               priority: 25,
             },
             {
+              name: "live-web-engine",
+              test: /src[\\/]backend[\\/](liveWebBuilder|liveWebQualityGate|duckUiKit)\.ts$/,
+              priority: 22,
+            },
+            {
+              name: "backend-assistant",
+              test: /src[\\/]backend[\\/](assistant|heuristicCommandRouter|toolForge|englishCoachRunner)\.ts$/,
+              priority: 20,
+            },
+            {
+              name: "core-3d-fx",
+              test: /src[\\/]core[\\/](p2pArena|props3d|microduckRlArena3d|waterPool|webEggs3d)\.ts$/,
+              priority: 18,
+            },
+            {
+              name: "ui-features",
+              test: /src[\\/]frontend[\\/]features[\\/](workspaceChatUi|liveWebEggUi|siriVoiceUi)\.ts$/,
+              priority: 16,
+            },
+            {
               name: "ui-html",
               test: /src[\\/]frontend[\\/]components[\\/](?!(mountUi|animationManagerModal|dataChartEngine)\.ts$)/,
               priority: 15,

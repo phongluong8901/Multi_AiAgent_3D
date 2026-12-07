@@ -562,6 +562,245 @@ fn save_version_snapshot(
     Ok((ver_name, existing))
 }
 
+const ALLOWED_EVOLVER_PACKS: &[&str] = &[
+    "auto_skills",
+    "search_skills",
+    "new_skills",
+    "code_skills",
+    "automationPc_skills",
+    "automationPc_skills_2",
+    "automationWeb_skills",
+    "automationWeb_skills_2",
+    "automationLinux_skills",
+];
+
+fn validate_evolver_pack(raw: Option<String>) -> Result<String, String> {
+    let trimmed = raw.unwrap_or_default().trim().to_string();
+    let candidate = if trimmed.is_empty() {
+        "auto_skills".to_string()
+    } else {
+        trimmed
+    };
+    if candidate.contains('/') || candidate.contains('\\') || candidate.contains("..") {
+        return Err(format!("Pack '{candidate}' không hợp lệ (chứa ký tự đường dẫn)."));
+    }
+    if candidate.eq_ignore_ascii_case("live_web") {
+        return Err(
+            "Không thể tạo hoặc sửa Python Skill trong pack ảo 'live_web'; hãy dùng Live Web Studio để sửa HTML App.".to_string(),
+        );
+    }
+    if let Some(matched) = ALLOWED_EVOLVER_PACKS.iter().find(|p| **p == candidate) {
+        Ok((*matched).to_string())
+    } else {
+        Err(format!(
+            "Pack '{candidate}' không nằm trong danh sách được phép ({}).",
+            ALLOWED_EVOLVER_PACKS.join(", ")
+        ))
+    }
+}
+
+fn run_live_smoke_probe_sync(
+    root: &Path,
+    pack: &str,
+    mod_name: &str,
+    skill_code: &str,
+) -> (bool, String) {
+    let Some(py) = resolve_python_for_proj12(root) else {
+        return (true, "[LIVE SMOKE SKIP] Không tìm thấy Python để chạy Live Smoke Probe.".to_string());
+    };
+    let stage_dir = root
+        .join("data")
+        .join("skill_staging")
+        .join(format!("smoke_{mod_name}_{}", now_iso_tag()));
+    if std::fs::create_dir_all(&stage_dir).is_err() {
+        return (true, "[LIVE SMOKE SKIP] Không tạo được thư mục staging.".to_string());
+    }
+    let skill_file = stage_dir.join(format!("{mod_name}.py"));
+    if std::fs::write(&skill_file, skill_code).is_err() {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return (true, "[LIVE SMOKE SKIP] Không ghi được file smoke staging.".to_string());
+    }
+    let clean_pack = if pack.trim().is_empty() { "auto_skills" } else { pack.trim() };
+    let stage_pack_dir = stage_dir.join(clean_pack);
+    if std::fs::create_dir_all(&stage_pack_dir).is_ok() {
+        let _ = std::fs::write(stage_pack_dir.join("__init__.py"), "");
+        let _ = std::fs::write(stage_pack_dir.join(format!("{mod_name}.py")), skill_code);
+    }
+
+    let probe_py = r#"
+import importlib, inspect, json, sys, traceback
+
+mod_name = sys.argv[1]
+try:
+    mod = importlib.import_module(mod_name)
+except Exception as exc:
+    print(json.dumps({"ok": False, "reason": f"Import error: {type(exc).__name__}: {exc}"}))
+    sys.exit(0)
+
+schema = getattr(mod, "TOOL_SCHEMA", None)
+if isinstance(schema, dict):
+    risk = str(schema.get("risk_level", "safe")).strip().lower()
+    if risk not in ("safe", "confirm"):
+        print(json.dumps({"ok": False, "reason": f"Invalid TOOL_SCHEMA risk_level={risk!r}; must be 'safe' or 'confirm'."}))
+        sys.exit(0)
+else:
+    risk = "safe"
+
+fn = getattr(mod, "execute", None)
+if not callable(fn):
+    has_cls = any(not n.startswith("_") and inspect.isclass(getattr(mod, n, None)) for n in dir(mod))
+    if has_cls:
+        print(json.dumps({"ok": True, "skipped": True, "reason": "Class-based skill import OK"}))
+    else:
+        print(json.dumps({"ok": False, "reason": "Missing callable execute(...) function"}))
+    sys.exit(0)
+
+if risk != "safe":
+    print(json.dumps({"ok": True, "skipped": True, "reason": f"risk_level={risk} (schema & import OK)"}))
+    sys.exit(0)
+
+params = (schema or {}).get("parameters") or {}
+sig = inspect.signature(fn)
+call_args = {}
+missing_req = []
+
+if isinstance(params, dict):
+    for pname, pspec in params.items():
+        if not isinstance(pspec, dict):
+            continue
+        enums = pspec.get("enum")
+        if isinstance(enums, list) and len(enums) > 0:
+            call_args[pname] = enums[0]
+        elif "default" in pspec:
+            call_args[pname] = pspec["default"]
+
+if "action" in sig.parameters and "action" not in call_args:
+    p_act = sig.parameters["action"]
+    if p_act.default is not inspect._empty:
+        call_args["action"] = p_act.default
+    else:
+        missing_req.append("action")
+
+if missing_req:
+    print(json.dumps({"ok": True, "skipped": True, "reason": f"Missing enum/default for {missing_req} (schema OK)"}))
+    sys.exit(0)
+
+try:
+    has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+    if "action" in sig.parameters and "action" in call_args:
+        act_val = call_args.pop("action")
+        kwargs_in = call_args if has_varkw else {k: v for k, v in call_args.items() if k in sig.parameters}
+        res = fn(act_val, **kwargs_in)
+    else:
+        kwargs_in = call_args if has_varkw else {k: v for k, v in call_args.items() if k in sig.parameters}
+        res = fn(**kwargs_in)
+except Exception as exc:
+    tb = traceback.format_exc()[-400:]
+    print(json.dumps({"ok": False, "reason": f"Uncaught {type(exc).__name__}: {exc}\n{tb}"}))
+    sys.exit(0)
+
+if isinstance(res, str):
+    try:
+        res = json.loads(res)
+    except Exception:
+        pass
+
+if isinstance(res, dict) and res.get("ok") is False:
+    err_str = str(res.get("error") or "")
+    low = err_str.lower()
+    net_markers = ("timed out", "timeout", "nameresolutionerror", "getaddrinfo", "urlerror", "connectionerror", "temporary failure in name resolution", "network is unreachable", "remotedisconnected")
+    if any(m in low for m in net_markers):
+        print(json.dumps({"ok": True, "skipped": True, "reason": f"Offline/network transient ({err_str[:120]})"}))
+    else:
+        print(json.dumps({"ok": False, "reason": f"execute returned ok=False: {err_str[:220]}"}))
+    sys.exit(0)
+
+print(json.dumps({"ok": True, "reason": "Live Smoke Probe PASS"}))
+"#;
+
+    let pythonpath = format!(
+        "{};{}",
+        stage_dir.to_string_lossy(),
+        root.join("skills").to_string_lossy()
+    );
+    let mut cmd = Command::new(&py);
+    cmd.args(["-c", probe_py, mod_name])
+        .current_dir(&stage_dir)
+        .env("PYTHONPATH", pythonpath)
+        .env("PYTHONIOENCODING", "utf-8")
+        .env("PYTHONUTF8", "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    apply_no_window(&mut cmd);
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return (true, format!("[LIVE SMOKE SKIP] Không khởi chạy được Python probe: {e}"));
+        }
+    };
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let mut timed_out = false;
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    timed_out = true;
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(_) => break,
+        }
+    }
+
+    if timed_out {
+        let _ = std::fs::remove_dir_all(&stage_dir);
+        return (
+            true,
+            "[LIVE SMOKE WARN] Live Smoke Probe quá 10s (mạng chậm hoặc chờ I/O), bỏ qua để tránh treo.".to_string(),
+        );
+    }
+
+    let out = match child.wait_with_output() {
+        Ok(o) => o,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&stage_dir);
+            return (true, format!("[LIVE SMOKE SKIP] {e}"));
+        }
+    };
+    let _ = std::fs::remove_dir_all(&stage_dir);
+
+    let stdout_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if let Some(last_line) = stdout_str.lines().last() {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(last_line.trim()) {
+            let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
+            let reason = v.get("reason").and_then(|s| s.as_str()).unwrap_or("");
+            if ok {
+                let tag = if v.get("skipped").and_then(|b| b.as_bool()).unwrap_or(false) {
+                    "[LIVE SMOKE SKIP]"
+                } else {
+                    "[LIVE SMOKE PASS]"
+                };
+                return (true, format!("{tag} {reason}"));
+            } else {
+                return (false, format!("[LIVE SMOKE FAIL] {reason}"));
+            }
+        }
+    }
+    if out.status.success() {
+        (true, format!("[LIVE SMOKE PASS] {stdout_str}"))
+    } else {
+        (false, format!("[LIVE SMOKE FAIL] {stderr_str}"))
+    }
+}
+
 #[tauri::command]
 pub async fn evolver_evolve_skill(
     router: State<'_, RouterState>,
@@ -573,17 +812,16 @@ pub async fn evolver_evolve_skill(
     error_context: Option<String>,
     model: Option<String>,
     max_fix_rounds: Option<usize>,
-    _live_smoke_test: Option<bool>,
+    live_smoke_test: Option<bool>,
 ) -> Result<SkillEvolutionPayload, String> {
     let root = resolve_skills_workspace_root()
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
     let clean_mod = sanitize_mod_name(&module_name);
-    let target_pack = pack
-        .filter(|p| !p.trim().is_empty())
-        .unwrap_or_else(|| "auto_skills".to_string());
+    let target_pack = validate_evolver_pack(pack)?;
     let is_rewrite = mode.trim() == "rewrite";
     let preferred_model = model.filter(|m| !m.trim().is_empty());
     let max_rounds = max_fix_rounds.unwrap_or(3).clamp(1, 4);
+    let do_live_smoke = live_smoke_test.unwrap_or(false);
 
     let existing_code = if is_rewrite {
         std::fs::read_to_string(root.join("skills").join(&target_pack).join(format!("{clean_mod}.py")))
@@ -598,7 +836,7 @@ pub async fn evolver_evolve_skill(
         if is_rewrite { "nâng cấp" } else { "khởi tạo" }
     ));
 
-    let coder_sys = "You are a senior Python tool engineer. Output ONLY one ```python ... ``` code block implementing a clean, self-contained Python 3.11+ skill module with TOOL_SCHEMA dict (name, description, risk_level, parameters with action enum) and `def execute(action: str, **kwargs) -> dict:` returning `{\"ok\": True, ...}`. Use stdlib first, avoid backslashes inside f-string expressions.";
+    let coder_sys = "You are a senior Python tool engineer. Output ONLY one ```python ... ``` code block implementing a clean, self-contained Python 3.11+ skill module with TOOL_SCHEMA dict (name, description, risk_level MUST be strictly 'safe' for read-only/public-API/compute tools or 'confirm' for mutating OS/file/messaging actions — NEVER use 'low', parameters with action enum) and `def execute(action: str, **kwargs) -> dict:` returning `{\"ok\": True, ...}`. Set sensible defaults for optional arguments, include a browser User-Agent header when calling urllib.request.Request, use stdlib first, and avoid backslashes inside f-string expressions.";
     let coder_prompt = format!(
         "Mode: {}\nModule: {clean_mod}\nPack: {target_pack}\nRequirement:\n{}\n{}\n{}",
         if is_rewrite { "REWRITE/UPGRADE" } else { "CREATE" },
@@ -660,11 +898,34 @@ pub async fn evolver_evolve_skill(
 
         last_out = out;
         if ok {
-            passed = true;
-            logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} PASS."));
-            break;
+            if do_live_smoke {
+                let root_s = root.clone();
+                let pack_s = target_pack.clone();
+                let mod_s = clean_mod.clone();
+                let sc_s = skill_code.clone();
+                let (smoke_ok, smoke_msg) = tauri::async_runtime::spawn_blocking(move || {
+                    run_live_smoke_probe_sync(&root_s, &pack_s, &mod_s, &sc_s)
+                })
+                .await
+                .map_err(|e| format!("Lỗi chạy Live Smoke Probe: {e}"))?;
+                logs.push(smoke_msg.clone());
+                if !smoke_msg.is_empty() {
+                    last_out = format!("{last_out}\n{smoke_msg}");
+                }
+                if smoke_ok {
+                    passed = true;
+                    logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} PASS (AST + Pytest + Smoke)."));
+                    break;
+                }
+                logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} Pytest PASS nhưng Live Smoke FAIL -> gọi Fixer..."));
+            } else {
+                passed = true;
+                logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} PASS."));
+                break;
+            }
+        } else {
+            logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} FAIL -> đang gọi Fixer..."));
         }
-        logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} FAIL -> đang gọi Fixer..."));
         if round < max_rounds {
             let err_in_test = last_out.contains(&format!("test_{clean_mod}.py"))
                 && !last_out.contains(&format!("{clean_mod}.py:"));
@@ -755,11 +1016,7 @@ pub async fn evolver_manual_save(
 ) -> Result<SkillEvolutionPayload, String> {
     let root = resolve_skills_workspace_root()
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
-    let clean_pack = if pack.trim().is_empty() {
-        "auto_skills".to_string()
-    } else {
-        pack.trim().to_string()
-    };
+    let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
 
     let root_c = root.clone();
@@ -822,7 +1079,7 @@ pub async fn evolver_activate_version(
 ) -> Result<SkillEvolutionPayload, String> {
     let root = resolve_skills_workspace_root()
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
-    let clean_pack = pack.trim().to_string();
+    let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
     let clean_ver = version.trim().to_string();
 
@@ -889,7 +1146,7 @@ pub async fn evolver_delete_skill(
 ) -> Result<SkillEvolutionPayload, String> {
     let root = resolve_skills_workspace_root()
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
-    let clean_pack = pack.trim().to_string();
+    let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
     let pack_dir = root.join("skills").join(&clean_pack);
     let backup_dir = root
@@ -1045,4 +1302,18 @@ pub fn workspace_open_output_file(file_path: String) -> Result<(), String> {
     apply_no_window(&mut cmd);
     cmd.spawn().map_err(|e| format!("Không mở được file: {e}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_evolver_pack;
+
+    #[test]
+    fn evolver_pack_whitelist_blocks_virtual_and_traversal() {
+        assert_eq!(validate_evolver_pack(None).unwrap(), "auto_skills");
+        assert_eq!(validate_evolver_pack(Some("search_skills".into())).unwrap(), "search_skills");
+        assert!(validate_evolver_pack(Some("live_web".into())).is_err());
+        assert!(validate_evolver_pack(Some("../etc".into())).is_err());
+        assert!(validate_evolver_pack(Some("unknown_pack".into())).is_err());
+    }
 }

@@ -120,6 +120,10 @@ export class AppState {
   rhythmIntensity: number = 0;
   activeAccessory: AccessoryType = 'none';
   isEdgePeekMode: boolean = false;
+  proactiveContextEnabled: boolean =
+    localStorage.getItem('mate_proactive_context_enabled') !== 'false';
+  quietCompanionMode: boolean = false;
+  activeContextMode: 'normal' | 'quiet_meeting' | 'quiet_fullscreen' | 'dev_workspace' = 'normal';
   weatherMode: WeatherEffectMode = 'clear';
   weatherTempC: number = 26;
   weatherFeelsLikeC: number = 27;

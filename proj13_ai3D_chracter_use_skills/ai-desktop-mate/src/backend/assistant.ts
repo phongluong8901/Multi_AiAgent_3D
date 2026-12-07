@@ -567,7 +567,8 @@ async function askHybridAgentLlm(
   imagePaths: string[],
   thinkingBudget = 0,
   maxOutputTokens = 2048,
-  preferredOverride?: string
+  preferredOverride?: string,
+  jsonMode = false
 ): Promise<{
   reply: string;
   nativeToolCalls: RouterToolCall[];
@@ -594,6 +595,7 @@ async function askHybridAgentLlm(
               ? 0
               : null,
         streamTokens: true,
+        jsonMode: jsonMode ? true : null,
       });
       lastRouterEndpointLabel = `${rRes.endpoint_id} (${rRes.transport})`;
       return {
@@ -642,6 +644,7 @@ async function askHybridAgentLlm(
               ? 0
               : null,
         streamTokens: true,
+        jsonMode: jsonMode ? true : null,
       });
       lastRouterEndpointLabel = `${rRes.endpoint_id} (${rRes.transport})`;
       return {
@@ -4432,7 +4435,29 @@ const liveWebBuilder = createLiveWebBuilder({
   speak,
   pushChatHistory,
   raceWithTimeoutAndAbort,
-  askHybridAgentLlm,
+  askHybridAgentLlm: (
+    geminiSys,
+    localSys,
+    messages,
+    preferGemini,
+    tools,
+    imagePaths,
+    thinkingBudget,
+    maxTokens,
+    jsonMode
+  ) =>
+    askHybridAgentLlm(
+      localSys,
+      geminiSys,
+      messages,
+      preferGemini,
+      tools,
+      imagePaths,
+      thinkingBudget,
+      maxTokens,
+      undefined,
+      Boolean(jsonMode)
+    ),
 });
 
 export async function chatWithLocalLlm(

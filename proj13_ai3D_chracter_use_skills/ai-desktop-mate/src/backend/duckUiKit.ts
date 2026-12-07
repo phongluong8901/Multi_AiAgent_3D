@@ -50,15 +50,16 @@ export const DUCK_UI_CSS = `
 .dui-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .dui-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .dui-grid-4 { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.dui-grid > *, .dui-grid-2 > *, .dui-grid-3 > *, .dui-grid-4 > *, .dui-hero-grid > * { min-width: 0; }
 @media (max-width: 720px) {
   .dui-app { padding: 14px; }
   .dui-grid-2, .dui-grid-3, .dui-grid-4, .dui-hero-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
-.dui-card { background: var(--dui-surface); border: 1px solid var(--dui-border); border-radius: var(--dui-radius-lg); padding: 16px; color: var(--dui-text); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2); }
+.dui-card { background: var(--dui-surface); border: 1px solid var(--dui-border); border-radius: var(--dui-radius-lg); padding: 16px; color: var(--dui-text); box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2); min-width: 0; overflow: hidden; }
 .dui-card-hover { transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease; }
 .dui-card-hover:hover { border-color: color-mix(in srgb, var(--dui-accent) 45%, transparent); transform: translateY(-1px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28); }
-.dui-panel { background: var(--dui-elevated); border: 1px solid var(--dui-border); border-radius: var(--dui-radius); padding: 12px; color: var(--dui-text); }
+.dui-panel { background: var(--dui-elevated); border: 1px solid var(--dui-border); border-radius: var(--dui-radius); padding: 12px; color: var(--dui-text); min-width: 0; }
 .dui-divider { border: 0; border-top: 1px solid var(--dui-border); margin: 12px 0; }
 
 .dui-btn {
@@ -255,7 +256,33 @@ export const DUCK_UI_CSS = `
 }
 .dui-pill:hover { color: var(--dui-text); border-color: color-mix(in srgb, var(--dui-accent) 40%, transparent); }
 .dui-pill.is-active { background: var(--dui-accent); color: #0b0f19; border-color: transparent; }
-.dui-chart-wrap { width: 100%; overflow: hidden; border-radius: var(--dui-radius); }
+.dui-chart-wrap { position: relative; width: 100%; min-width: 0; overflow: visible; border-radius: var(--dui-radius); }
+.dui-chart-svg { display: block; width: 100%; max-width: 100%; overflow: visible; user-select: none; }
+.dui-chart-hit { cursor: crosshair; }
+.dui-chart-bar { transition: opacity 0.14s ease, filter 0.14s ease; cursor: pointer; }
+.dui-chart-bar:hover, .dui-chart-bar.is-hover { filter: brightness(1.18); }
+.dui-chart-tooltip {
+  position: absolute; z-index: 20; pointer-events: none; opacity: 0; transform: translate(-50%, -100%);
+  background: rgba(9, 13, 24, 0.96); border: 1px solid rgba(148, 163, 184, 0.3);
+  border-radius: 8px; padding: 5px 9px; font-size: 11.5px; line-height: 1.35;
+  color: #f8fafc; box-shadow: 0 8px 20px rgba(2, 6, 23, 0.55); white-space: nowrap;
+  transition: opacity 0.12s ease;
+}
+.dui-chart-tooltip.is-visible { opacity: 1; }
+.dui-chart-tooltip-lbl { color: #94a3b8; font-size: 10.5px; margin-bottom: 1px; }
+.dui-chart-tooltip-val { font-weight: 700; font-variant-numeric: tabular-nums; color: #f8fafc; }
+.dui-donut-wrap { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 16px; width: 100%; min-width: 0; }
+.dui-donut-legend { flex: 1 1 180px; min-width: 0; display: flex; flex-direction: column; gap: 6px; max-height: 190px; overflow-y: auto; padding-right: 4px; }
+.dui-donut-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; padding: 3px 6px; border-radius: 6px; cursor: pointer; transition: background-color 0.14s ease; }
+.dui-donut-row:hover, .dui-donut-row.is-active { background: rgba(148, 163, 184, 0.12); }
+.dui-chart-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 6px; font-size: 11.5px; color: var(--dui-muted); }
+.dui-chart-legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.dui-chart-legend-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+.dui-chart-tooltip-val { font-weight: 700; font-variant-numeric: tabular-nums; color: #f8fafc; white-space: pre-line; }
+.dui-heatmap-grid { display: grid; gap: 3px; width: 100%; }
+.dui-heatmap-cell { aspect-ratio: 1; border-radius: 4px; transition: transform 0.12s ease, filter 0.12s ease; cursor: pointer; }
+.dui-heatmap-cell:hover { transform: scale(1.14); filter: brightness(1.2); }
+.dui-table-wrap { width: 100%; min-width: 0; overflow-x: auto; border-radius: var(--dui-radius); }
 `;
 
 export const DUCK_UI_SDK_JS = `
@@ -601,95 +628,854 @@ export const DUCK_UI_SDK_JS = `
     };
   }
 
-  function lineChart(points, opts) {
+  function formatCompact(n) {
+    var num = Number(n);
+    if (!isFinite(num)) return '0';
+    var abs = Math.abs(num);
+    if (abs >= 1000000000) return (num / 1000000000).toFixed(abs >= 10000000000 ? 0 : 1).replace(/\.0$/, '') + 'B';
+    if (abs >= 1000000) return (num / 1000000).toFixed(abs >= 10000000 ? 0 : 1).replace(/\.0$/, '') + 'M';
+    if (abs >= 10000) return (num / 1000).toFixed(abs >= 100000 ? 0 : 1).replace(/\.0$/, '') + 'k';
+    if (abs >= 100 || Number.isInteger(num)) return Math.round(num * 10) / 10 + '';
+    return num.toFixed(1).replace(/\.0$/, '');
+  }
+
+  function truncateChartLabel(s, maxLen) {
+    var str = String(s == null ? '' : s);
+    return str.length > maxLen ? str.slice(0, Math.max(2, maxLen - 1)) + '..' : str;
+  }
+
+  function encodeChartSpec(spec) {
+    try {
+      return escapeHtml(JSON.stringify(spec));
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function buildSmoothPath(coords) {
+    if (!coords || coords.length === 0) return '';
+    if (coords.length === 1) return 'M ' + coords[0].x + ' ' + coords[0].y;
+    if (coords.length === 2) return 'M ' + coords[0].x + ' ' + coords[0].y + ' L ' + coords[1].x + ' ' + coords[1].y;
+    var d = 'M ' + coords[0].x + ' ' + coords[0].y;
+    for (var i = 0; i < coords.length - 1; i++) {
+      var p0 = coords[Math.max(0, i - 1)];
+      var p1 = coords[i];
+      var p2 = coords[i + 1];
+      var p3 = coords[Math.min(coords.length - 1, i + 2)];
+      var cp1x = p1.x + (p2.x - p0.x) / 6;
+      var cp1y = p1.y + (p2.y - p0.y) / 6;
+      var cp2x = p2.x - (p3.x - p1.x) / 6;
+      var cp2y = p2.y - (p3.y - p1.y) / 6;
+      d += ' C ' + cp1x.toFixed(1) + ' ' + cp1y.toFixed(1) + ', ' + cp2x.toFixed(1) + ' ' + cp2y.toFixed(1) + ', ' + p2.x + ' ' + p2.y;
+    }
+    return d;
+  }
+
+  function renderLineSvgInner(w, points, opts) {
     var arr = Array.isArray(points) ? points : [];
-    if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
     var o = opts || {};
-    var h = typeof o.height === 'number' && o.height > 80 ? o.height : 170;
-    var w = 600;
-    var padL = 28;
-    var padR = 28;
-    var padT = 26;
-    var padB = 28;
+    var h = typeof o.height === 'number' && o.height >= 90 ? Math.round(o.height) : 190;
+    var width = Math.max(220, Math.round(Number(w) || 540));
     var color = o.color || 'var(--dui-accent)';
     var unit = o.unit ? String(o.unit) : '';
+    var smooth = o.smooth !== false;
     var vals = arr.map(function(p){ var n = Number(p && p.value); return isFinite(n) ? n : 0; });
-    var minV = Math.min.apply(null, vals);
-    var maxV = Math.max.apply(null, vals);
-    var span = maxV - minV;
-    if (span === 0) { span = 1; minV -= 0.5; maxV += 0.5; }
-    var plotW = w - padL - padR;
-    var plotH = h - padT - padB;
+    var rawMin = Math.min.apply(null, vals);
+    var rawMax = Math.max.apply(null, vals);
+    var rawSpan = rawMax - rawMin;
+    var padSpan = rawSpan === 0 ? Math.max(1, Math.abs(rawMax) * 0.1 || 1) : rawSpan * 0.12;
+    var minV = o.zeroBased && rawMin >= 0 ? 0 : rawMin - padSpan;
+    var maxV = rawMax + padSpan;
+    var span = Math.max(1e-6, maxV - minV);
+
+    var sampleTicks = [maxV, (minV + maxV) / 2, minV].map(function(t){ return formatCompact(t) + unit; });
+    var maxTickLen = Math.max(sampleTicks[0].length, sampleTicks[1].length, sampleTicks[2].length);
+    var padL = Math.min(68, Math.max(38, maxTickLen * 6.8 + 10));
+    var padR = 16;
+    var padT = 18;
+    var padB = 28;
+    var plotW = Math.max(80, width - padL - padR);
+    var plotH = Math.max(40, h - padT - padB);
+
     var coords = arr.map(function(p, idx){
       var x = arr.length === 1 ? padL + plotW / 2 : padL + (idx / (arr.length - 1)) * plotW;
       var y = padT + (1 - (vals[idx] - minV) / span) * plotH;
-      return { x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), v: vals[idx], label: p && p.label != null ? String(p.label) : '' };
+      return {
+        x: Number(x.toFixed(1)),
+        y: Number(y.toFixed(1)),
+        v: vals[idx],
+        label: p && p.label != null ? String(p.label) : ('#' + (idx + 1))
+      };
     });
+
     var grid = '';
-    for (var g = 0; g <= 3; g++) {
-      var gy = (padT + (g / 3) * plotH).toFixed(1);
-      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (w - padR) + '" y2="' + gy + '" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3 3"/>';
+    var ticks = 3;
+    for (var g = 0; g <= ticks; g++) {
+      var frac = g / ticks;
+      var gy = (padT + frac * plotH).toFixed(1);
+      var tv = maxV - frac * span;
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (width - padR) + '" y2="' + gy + '" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>';
+      grid += '<text x="' + (padL - 7) + '" y="' + (Number(gy) + 3.5).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="10.5" font-family="inherit">' + escapeHtml(formatCompact(tv) + unit) + '</text>';
     }
-    var polyPts = coords.map(function(c){ return c.x + ',' + c.y; }).join(' ');
-    var areaPts = padL + ',' + (padT + plotH) + ' ' + polyPts + ' ' + coords[coords.length - 1].x + ',' + (padT + plotH);
-    var dots = coords.map(function(c, idx){
-      var step = arr.length > 10 ? 2 : 1;
-      var xLbl = idx % step === 0 || idx === arr.length - 1
-        ? '<text x="' + c.x + '" y="' + (h - 8) + '" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="inherit">' + escapeHtml(c.label) + '</text>'
-        : '';
-      var vLbl = idx % step === 0 || idx === arr.length - 1
-        ? '<text x="' + c.x + '" y="' + Math.max(12, c.y - 9).toFixed(1) + '" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600" font-family="inherit">' + escapeHtml(String(c.v) + unit) + '</text>'
-        : '';
-      return '<circle cx="' + c.x + '" cy="' + c.y + '" r="3.6" fill="' + escapeHtml(color) + '" stroke="#0b0f19" stroke-width="1.5"/>' + vLbl + xLbl;
-    }).join('');
+
+    var linePath = smooth
+      ? buildSmoothPath(coords)
+      : coords.map(function(c, idx){ return (idx === 0 ? 'M ' : 'L ') + c.x + ' ' + c.y; }).join(' ');
+    var bottomY = (padT + plotH).toFixed(1);
+    var areaPath = linePath + ' L ' + coords[coords.length - 1].x + ' ' + bottomY + ' L ' + coords[0].x + ' ' + bottomY + ' Z';
+
+    var maxLabels = Math.max(2, Math.floor(plotW / 64));
+    var step = Math.max(1, Math.ceil(arr.length / maxLabels));
+    var maxIdx = vals.indexOf(rawMax);
+    var minIdx = vals.indexOf(rawMin);
+    var lastIdx = arr.length - 1;
+    var xLabels = '';
+    var dots = '';
+    var hitCols = '';
+    var hitW = arr.length === 1 ? plotW : plotW / arr.length;
+
+    for (var i = 0; i < coords.length; i++) {
+      var c = coords[i];
+      var showX = i === 0 || i === lastIdx || (i % step === 0 && (lastIdx - i) >= Math.ceil(step * 0.6));
+      if (showX && c.label) {
+        var anchor = i === 0 && arr.length > 2 ? 'start' : (i === lastIdx && arr.length > 2 ? 'end' : 'middle');
+        xLabels += '<text x="' + c.x + '" y="' + (h - 7) + '" text-anchor="' + anchor + '" fill="#94a3b8" font-size="10.5" font-family="inherit">' + escapeHtml(truncateChartLabel(c.label, 10)) + '</text>';
+      }
+      var isKeyPt = i === maxIdx || i === minIdx || i === lastIdx;
+      var showDot = arr.length <= 24 || isKeyPt;
+      if (showDot) {
+        dots += '<circle class="dui-chart-pt" data-idx="' + i + '" cx="' + c.x + '" cy="' + c.y + '" r="' + (isKeyPt ? '3.5' : '2.6') + '" fill="' + escapeHtml(color) + '" stroke="#0b0f19" stroke-width="1.5"/>';
+      }
+      var hx = (arr.length === 1 ? padL : Math.max(padL, c.x - hitW / 2)).toFixed(1);
+      var hw = (arr.length === 1 ? plotW : Math.min(width - padR - Number(hx), hitW)).toFixed(1);
+      hitCols += '<rect class="dui-chart-hit" data-idx="' + i + '" data-x="' + c.x + '" data-y="' + c.y + '" data-label="' + escapeHtml(c.label) + '" data-value="' + escapeHtml(formatNumber(c.v) + unit) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
+    }
+
+    // Highlight latest value pill neatly if space allows
+    var latest = coords[lastIdx];
+    var latestBadge = '';
+    if (latest) {
+      var badgeY = Math.max(12, latest.y - 9).toFixed(1);
+      latestBadge = '<text x="' + (latest.x - 2).toFixed(1) + '" y="' + badgeY + '" text-anchor="end" fill="#f1f5f9" font-size="10.5" font-weight="700" font-family="inherit">' + escapeHtml(formatCompact(latest.v) + unit) + '</text>';
+    }
+
     var gradId = 'duiGrad_' + Math.random().toString(36).slice(2, 8);
     var safeColor = escapeHtml(color);
-    return '<div class="dui-chart-wrap"><svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="none">' +
+    return '<svg class="dui-chart-svg" viewBox="0 0 ' + width + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="xMidYMid meet">' +
       '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="' + safeColor + '" stop-opacity="0.32"/>' +
-      '<stop offset="100%" stop-color="' + safeColor + '" stop-opacity="0.02"/>' +
+      '<stop offset="0%" stop-color="' + safeColor + '" stop-opacity="0.30"/>' +
+      '<stop offset="100%" stop-color="' + safeColor + '" stop-opacity="0.01"/>' +
       '</linearGradient></defs>' +
       grid +
-      '<polygon points="' + areaPts + '" fill="url(#' + gradId + ')"/>' +
-      '<polyline fill="none" stroke="' + safeColor + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '"/>' +
+      '<path d="' + areaPath + '" fill="url(#' + gradId + ')"/>' +
+      '<path d="' + linePath + '" fill="none" stroke="' + safeColor + '" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>' +
+      '<line class="dui-chart-crosshair" x1="0" y1="' + padT + '" x2="0" y2="' + bottomY + '" stroke="rgba(248,250,252,0.28)" stroke-dasharray="3 3" style="opacity:0;pointer-events:none;"/>' +
+      '<circle class="dui-chart-hover-dot" cx="0" cy="0" r="5" fill="' + safeColor + '" stroke="#f8fafc" stroke-width="2" style="opacity:0;pointer-events:none;"/>' +
       dots +
-      '</svg></div>';
+      latestBadge +
+      xLabels +
+      hitCols +
+      '</svg>' +
+      '<div class="dui-chart-tooltip"><div class="dui-chart-tooltip-lbl"></div><div class="dui-chart-tooltip-val"></div></div>';
   }
 
-  function barChart(items, opts) {
+  function renderBarSvgInner(w, items, opts) {
     var arr = Array.isArray(items) ? items : [];
-    if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
     var o = opts || {};
-    var h = typeof o.height === 'number' && o.height > 80 ? o.height : 170;
-    var w = 600;
-    var padL = 20;
-    var padR = 20;
-    var padT = 24;
-    var padB = 28;
+    var h = typeof o.height === 'number' && o.height >= 90 ? Math.round(o.height) : 190;
+    var width = Math.max(220, Math.round(Number(w) || 540));
     var unit = o.unit ? String(o.unit) : '';
     var vals = arr.map(function(p){ var n = Number(p && p.value); return isFinite(n) && n > 0 ? n : 0; });
     var maxV = Math.max.apply(null, vals);
     if (maxV <= 0) maxV = 1;
-    var plotW = w - padL - padR;
-    var plotH = h - padT - padB;
+
+    var tickMaxStr = formatCompact(maxV) + unit;
+    var padL = Math.min(68, Math.max(34, tickMaxStr.length * 6.8 + 10));
+    var padR = 14;
+    var padT = 22;
+    var padB = 28;
+    var plotW = Math.max(80, width - padL - padR);
+    var plotH = Math.max(40, h - padT - padB);
     var slotW = plotW / arr.length;
-    var barW = Math.min(44, Math.max(12, slotW * 0.56));
-    var bars = arr.map(function(p, idx){
+    var barW = Math.min(46, Math.max(8, slotW * 0.58));
+    var showBarValues = slotW >= 42;
+    var maxLabels = Math.max(2, Math.floor(plotW / 54));
+    var lblStep = Math.max(1, Math.ceil(arr.length / maxLabels));
+    var maxLblChars = Math.max(4, Math.floor((slotW * lblStep) / 6.5));
+
+    var grid = '';
+    for (var g = 0; g <= 3; g++) {
+      var frac = g / 3;
+      var gy = (padT + frac * plotH).toFixed(1);
+      var tv = maxV * (1 - frac);
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (width - padR) + '" y2="' + gy + '" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>';
+      grid += '<text x="' + (padL - 7) + '" y="' + (Number(gy) + 3.5).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="10.5" font-family="inherit">' + escapeHtml(formatCompact(tv) + unit) + '</text>';
+    }
+
+    var defs = '';
+    var bars = '';
+    var baseUid = 'duiBar_' + Math.random().toString(36).slice(2, 7) + '_';
+    for (var idx = 0; idx < arr.length; idx++) {
+      var p = arr[idx];
       var v = vals[idx];
-      var bh = Math.max(2, (v / maxV) * plotH);
+      var bh = v > 0 ? Math.max(3, (v / maxV) * plotH) : 0;
       var cx = padL + idx * slotW + slotW / 2;
       var bx = cx - barW / 2;
       var by = padT + plotH - bh;
       var fill = p && p.color ? String(p.color) : 'var(--dui-accent)';
-      var label = p && p.label != null ? String(p.label) : '';
-      return '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="5" fill="' + escapeHtml(fill) + '"/>' +
-        '<text x="' + cx.toFixed(1) + '" y="' + Math.max(12, by - 6).toFixed(1) + '" text-anchor="middle" fill="#e2e8f0" font-size="11" font-weight="600" font-family="inherit">' + escapeHtml(String(v) + unit) + '</text>' +
-        '<text x="' + cx.toFixed(1) + '" y="' + (h - 8) + '" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="inherit">' + escapeHtml(label) + '</text>';
-    }).join('');
-    return '<div class="dui-chart-wrap"><svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="' + h + '">' +
-      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (w - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.2)"/>' +
+      var label = p && p.label != null ? String(p.label) : ('#' + (idx + 1));
+      var gId = baseUid + idx;
+      var safeFill = escapeHtml(fill);
+      defs += '<linearGradient id="' + gId + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + safeFill + '" stop-opacity="0.95"/><stop offset="100%" stop-color="' + safeFill + '" stop-opacity="0.48"/></linearGradient>';
+      var rx = Math.min(5, barW / 2);
+      bars += '<rect class="dui-chart-bar" data-idx="' + idx + '" data-x="' + cx.toFixed(1) + '" data-y="' + by.toFixed(1) + '" data-label="' + escapeHtml(label) + '" data-value="' + escapeHtml(formatNumber(v) + unit) + '" x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="' + rx.toFixed(1) + '" fill="url(#' + gId + ')"/>';
+      if (showBarValues && v > 0) {
+        bars += '<text x="' + cx.toFixed(1) + '" y="' + Math.max(12, by - 5).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="600" font-family="inherit">' + escapeHtml(formatCompact(v) + unit) + '</text>';
+      }
+      if (idx % lblStep === 0 || idx === arr.length - 1) {
+        bars += '<text x="' + cx.toFixed(1) + '" y="' + (h - 7) + '" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-family="inherit">' + escapeHtml(truncateChartLabel(label, maxLblChars)) + '</text>';
+      }
+    }
+
+    return '<svg class="dui-chart-svg" viewBox="0 0 ' + width + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="xMidYMid meet">' +
+      '<defs>' + defs + '</defs>' +
+      grid +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (width - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.22)"/>' +
       bars +
+      '</svg>' +
+      '<div class="dui-chart-tooltip"><div class="dui-chart-tooltip-lbl"></div><div class="dui-chart-tooltip-val"></div></div>';
+  }
+
+  function bindChartWrapInteractions(wrap) {
+    if (!wrap || wrap.__duiBound) return;
+    wrap.__duiBound = true;
+    wrap.addEventListener('mousemove', function(ev) {
+      var target = ev.target && ev.target.closest ? ev.target.closest('.dui-chart-hit, .dui-chart-bar') : null;
+      var tip = wrap.querySelector('.dui-chart-tooltip');
+      var svg = wrap.querySelector('svg.dui-chart-svg');
+      if (!target || !tip || !svg) {
+        if (tip) tip.classList.remove('is-visible');
+        var ch0 = wrap.querySelector('.dui-chart-crosshair');
+        var hd0 = wrap.querySelector('.dui-chart-hover-dot');
+        if (ch0) ch0.style.opacity = '0';
+        if (hd0) hd0.style.opacity = '0';
+        return;
+      }
+      var lbl = target.getAttribute('data-label') || '';
+      var val = target.getAttribute('data-value') || '';
+      var lblEl = tip.querySelector('.dui-chart-tooltip-lbl');
+      var valEl = tip.querySelector('.dui-chart-tooltip-val');
+      if (lblEl) lblEl.textContent = lbl;
+      if (valEl) valEl.textContent = val;
+
+      var xAttr = Number(target.getAttribute('data-x') || 0);
+      var yAttr = Number(target.getAttribute('data-y') || 0);
+      var vb = svg.viewBox && svg.viewBox.baseVal;
+      var vbW = vb && vb.width ? vb.width : (wrap.clientWidth || 540);
+      var vbH = vb && vb.height ? vb.height : (wrap.clientHeight || 190);
+      var pctX = Math.max(10, Math.min(90, (xAttr / vbW) * 100));
+      var pxY = Math.max(24, (yAttr / vbH) * svg.clientHeight - 8);
+      tip.style.left = pctX.toFixed(1) + '%';
+      tip.style.top = pxY.toFixed(0) + 'px';
+      tip.classList.add('is-visible');
+
+      var ch = wrap.querySelector('.dui-chart-crosshair');
+      var hd = wrap.querySelector('.dui-chart-hover-dot');
+      if (ch) {
+        ch.setAttribute('x1', String(xAttr));
+        ch.setAttribute('x2', String(xAttr));
+        ch.style.opacity = '1';
+      }
+      if (hd) {
+        hd.setAttribute('cx', String(xAttr));
+        hd.setAttribute('cy', String(yAttr));
+        hd.style.opacity = '1';
+      }
+    });
+    wrap.addEventListener('mouseleave', function() {
+      var tip = wrap.querySelector('.dui-chart-tooltip');
+      if (tip) tip.classList.remove('is-visible');
+      var ch = wrap.querySelector('.dui-chart-crosshair');
+      var hd = wrap.querySelector('.dui-chart-hover-dot');
+      if (ch) ch.style.opacity = '0';
+      if (hd) hd.style.opacity = '0';
+    });
+  }
+
+  function bindDonutInteractions(wrap) {
+    if (!wrap || wrap.__duiDonutBound) return;
+    wrap.__duiDonutBound = true;
+    var mainEl = wrap.querySelector('.dui-donut-center-val');
+    var subEl = wrap.querySelector('.dui-donut-center-sub');
+    if (!mainEl || !subEl) return;
+    var defMain = mainEl.getAttribute('data-default') || mainEl.textContent || '';
+    var defSub = subEl.getAttribute('data-default') || subEl.textContent || '';
+
+    function setActive(idx) {
+      var rows = wrap.querySelectorAll('.dui-donut-row');
+      var arcs = wrap.querySelectorAll('.dui-donut-arc');
+      for (var i = 0; i < rows.length; i++) {
+        rows[i].classList.toggle('is-active', idx !== null && i === idx);
+      }
+      for (var j = 0; j < arcs.length; j++) {
+        var arc = arcs[j];
+        var isMatch = idx !== null && j === idx;
+        arc.setAttribute('stroke-width', isMatch ? '21' : '17');
+        arc.style.opacity = (idx !== null && !isMatch) ? '0.45' : '1';
+      }
+      if (idx === null) {
+        mainEl.textContent = defMain;
+        subEl.textContent = defSub;
+        return;
+      }
+      var activeArc = arcs[idx];
+      if (activeArc) {
+        mainEl.textContent = activeArc.getAttribute('data-pct') || defMain;
+        subEl.textContent = truncateChartLabel(activeArc.getAttribute('data-label') || defSub, 14);
+      }
+    }
+
+    wrap.addEventListener('mouseover', function(ev) {
+      var el = ev.target && ev.target.closest ? ev.target.closest('.dui-donut-arc, .dui-donut-row') : null;
+      if (!el) return;
+      var idx = parseInt(el.getAttribute('data-idx') || '-1', 10);
+      if (idx >= 0) setActive(idx);
+    });
+    wrap.addEventListener('mouseleave', function() {
+      setActive(null);
+    });
+  }
+
+  var CHART_PALETTE = ['#38bdf8', '#10b981', '#f59e0b', '#a855f7', '#f43f5e', '#22d3ee', '#eab308', '#6366f1'];
+
+  function normalizeMultiSeriesInput(input) {
+    if (!input) return null;
+    if (!Array.isArray(input) && typeof input === 'object' && Array.isArray(input.series) && input.series.length > 0) {
+      var labels = Array.isArray(input.labels) ? input.labels.map(String) : [];
+      var seriesList = input.series.map(function(s, idx) {
+        var vals = Array.isArray(s && s.values) ? s.values : (Array.isArray(s && s.data) ? s.data.map(function(d){ return typeof d === 'object' ? d.value : d; }) : []);
+        if (labels.length === 0 && Array.isArray(s && s.data)) {
+          labels = s.data.map(function(d, di){ return (d && typeof d === 'object' && d.label != null) ? String(d.label) : ('#' + (di + 1)); });
+        }
+        return {
+          name: s && s.name ? String(s.name) : ('Series ' + (idx + 1)),
+          color: s && s.color ? String(s.color) : CHART_PALETTE[idx % CHART_PALETTE.length],
+          values: vals.map(function(v){ var n = Number(v); return isFinite(n) ? n : 0; })
+        };
+      });
+      var maxLen = labels.length;
+      for (var m = 0; m < seriesList.length; m++) {
+        if (seriesList[m].values.length > maxLen) maxLen = seriesList[m].values.length;
+      }
+      if (maxLen === 0) return null;
+      while (labels.length < maxLen) labels.push('#' + (labels.length + 1));
+      return { labels: labels, series: seriesList };
+    }
+    if (Array.isArray(input) && input.length > 0 && input[0] && Array.isArray(input[0].data)) {
+      var lbls = input[0].data.map(function(d, idx){ return d && d.label != null ? String(d.label) : ('#' + (idx + 1)); });
+      var sers = input.map(function(s, idx){
+        return {
+          name: s && s.name ? String(s.name) : ('Series ' + (idx + 1)),
+          color: s && s.color ? String(s.color) : CHART_PALETTE[idx % CHART_PALETTE.length],
+          values: (Array.isArray(s.data) ? s.data : []).map(function(d){ var n = Number(d && d.value); return isFinite(n) ? n : 0; })
+        };
+      });
+      return lbls.length > 0 ? { labels: lbls, series: sers } : null;
+    }
+    return null;
+  }
+
+  function renderMultiLineSvgInner(w, multi, opts) {
+    var o = opts || {};
+    var h = typeof o.height === 'number' && o.height >= 90 ? Math.round(o.height) : 210;
+    var width = Math.max(220, Math.round(Number(w) || 540));
+    var unit = o.unit ? String(o.unit) : '';
+    var smooth = o.smooth !== false;
+    var labels = multi.labels || [];
+    var series = multi.series || [];
+    if (labels.length === 0 || series.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
+
+    var allVals = [];
+    for (var sIdx = 0; sIdx < series.length; sIdx++) {
+      for (var vi = 0; vi < labels.length; vi++) {
+        var v = Number(series[sIdx].values[vi]);
+        allVals.push(isFinite(v) ? v : 0);
+      }
+    }
+    var rawMin = Math.min.apply(null, allVals);
+    var rawMax = Math.max.apply(null, allVals);
+    var rawSpan = rawMax - rawMin;
+    var padSpan = rawSpan === 0 ? Math.max(1, Math.abs(rawMax) * 0.1 || 1) : rawSpan * 0.12;
+    var minV = o.zeroBased && rawMin >= 0 ? 0 : rawMin - padSpan;
+    var maxV = rawMax + padSpan;
+    var span = Math.max(1e-6, maxV - minV);
+
+    var sampleTicks = [maxV, (minV + maxV) / 2, minV].map(function(t){ return formatCompact(t) + unit; });
+    var maxTickLen = Math.max(sampleTicks[0].length, sampleTicks[1].length, sampleTicks[2].length);
+    var padL = Math.min(68, Math.max(38, maxTickLen * 6.8 + 10));
+    var padR = 16;
+    var padT = 16;
+    var padB = 28;
+    var plotW = Math.max(80, width - padL - padR);
+    var plotH = Math.max(40, h - padT - padB);
+    var bottomY = (padT + plotH).toFixed(1);
+
+    var grid = '';
+    for (var g = 0; g <= 3; g++) {
+      var frac = g / 3;
+      var gy = (padT + frac * plotH).toFixed(1);
+      var tv = maxV - frac * span;
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (width - padR) + '" y2="' + gy + '" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>';
+      grid += '<text x="' + (padL - 7) + '" y="' + (Number(gy) + 3.5).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="10.5" font-family="inherit">' + escapeHtml(formatCompact(tv) + unit) + '</text>';
+    }
+
+    var defs = '';
+    var pathsHtml = '';
+    var dotsHtml = '';
+    var legendHtml = '<div class="dui-chart-legend">';
+    var allSeriesCoords = [];
+    for (var si = 0; si < series.length; si++) {
+      var ser = series[si];
+      var scol = escapeHtml(ser.color || CHART_PALETTE[si % CHART_PALETTE.length]);
+      legendHtml += '<span class="dui-chart-legend-item"><span class="dui-chart-legend-dot" style="background:' + scol + ';"></span><span>' + escapeHtml(ser.name) + '</span></span>';
+      var coords = [];
+      for (var ci = 0; ci < labels.length; ci++) {
+        var val = Number(ser.values[ci]);
+        if (!isFinite(val)) val = 0;
+        var x = labels.length === 1 ? padL + plotW / 2 : padL + (ci / (labels.length - 1)) * plotW;
+        var y = padT + (1 - (val - minV) / span) * plotH;
+        coords.push({ x: Number(x.toFixed(1)), y: Number(y.toFixed(1)), v: val });
+      }
+      allSeriesCoords.push(coords);
+      var lp = smooth
+        ? buildSmoothPath(coords)
+        : coords.map(function(c, idx){ return (idx === 0 ? 'M ' : 'L ') + c.x + ' ' + c.y; }).join(' ');
+      if (si === 0) {
+        var gid = 'duiMGrad_' + Math.random().toString(36).slice(2, 7);
+        defs += '<linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + scol + '" stop-opacity="0.20"/><stop offset="100%" stop-color="' + scol + '" stop-opacity="0.01"/></linearGradient>';
+        pathsHtml += '<path d="' + lp + ' L ' + coords[coords.length - 1].x + ' ' + bottomY + ' L ' + coords[0].x + ' ' + bottomY + ' Z" fill="url(#' + gid + ')"/>';
+      }
+      pathsHtml += '<path d="' + lp + '" fill="none" stroke="' + scol + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>';
+      if (labels.length <= 20) {
+        for (var di = 0; di < coords.length; di++) {
+          dotsHtml += '<circle cx="' + coords[di].x + '" cy="' + coords[di].y + '" r="2.7" fill="' + scol + '" stroke="#0b0f19" stroke-width="1.3"/>';
+        }
+      }
+    }
+    legendHtml += '</div>';
+
+    var maxLabels = Math.max(2, Math.floor(plotW / 64));
+    var step = Math.max(1, Math.ceil(labels.length / maxLabels));
+    var lastIdx = labels.length - 1;
+    var xLabels = '';
+    var hitCols = '';
+    var hitW = labels.length === 1 ? plotW : plotW / labels.length;
+
+    for (var xi = 0; xi < labels.length; xi++) {
+      var xPos = allSeriesCoords[0][xi].x;
+      var yRef = allSeriesCoords[0][xi].y;
+      var showX = xi === 0 || xi === lastIdx || (xi % step === 0 && (lastIdx - xi) >= Math.ceil(step * 0.6));
+      if (showX && labels[xi]) {
+        var anchor = xi === 0 && labels.length > 2 ? 'start' : (xi === lastIdx && labels.length > 2 ? 'end' : 'middle');
+        xLabels += '<text x="' + xPos + '" y="' + (h - 7) + '" text-anchor="' + anchor + '" fill="#94a3b8" font-size="10.5" font-family="inherit">' + escapeHtml(truncateChartLabel(labels[xi], 10)) + '</text>';
+      }
+      var tipLines = [];
+      for (var sj = 0; sj < series.length; sj++) {
+        var sv = allSeriesCoords[sj][xi].v;
+        tipLines.push(series[sj].name + ': ' + formatNumber(sv) + unit);
+      }
+      var hx = (labels.length === 1 ? padL : Math.max(padL, xPos - hitW / 2)).toFixed(1);
+      var hw = (labels.length === 1 ? plotW : Math.min(width - padR - Number(hx), hitW)).toFixed(1);
+      hitCols += '<rect class="dui-chart-hit" data-idx="' + xi + '" data-x="' + xPos + '" data-y="' + yRef + '" data-label="' + escapeHtml(labels[xi]) + '" data-value="' + escapeHtml(tipLines.join('\n')) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
+    }
+
+    return legendHtml +
+      '<svg class="dui-chart-svg" viewBox="0 0 ' + width + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="xMidYMid meet">' +
+      '<defs>' + defs + '</defs>' +
+      grid +
+      pathsHtml +
+      '<line class="dui-chart-crosshair" x1="0" y1="' + padT + '" x2="0" y2="' + bottomY + '" stroke="rgba(248,250,252,0.28)" stroke-dasharray="3 3" style="opacity:0;pointer-events:none;"/>' +
+      '<circle class="dui-chart-hover-dot" cx="0" cy="0" r="4.5" fill="#f8fafc" stroke="#0b0f19" stroke-width="1.8" style="opacity:0;pointer-events:none;"/>' +
+      dotsHtml +
+      xLabels +
+      hitCols +
+      '</svg>' +
+      '<div class="dui-chart-tooltip"><div class="dui-chart-tooltip-lbl"></div><div class="dui-chart-tooltip-val"></div></div>';
+  }
+
+  function renderMultiBarSvgInner(w, multi, opts) {
+    var o = opts || {};
+    var h = typeof o.height === 'number' && o.height >= 90 ? Math.round(o.height) : 210;
+    var width = Math.max(220, Math.round(Number(w) || 540));
+    var unit = o.unit ? String(o.unit) : '';
+    var stacked = Boolean(o.stacked);
+    var labels = multi.labels || [];
+    var series = multi.series || [];
+    if (labels.length === 0 || series.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
+
+    var maxV = 0;
+    for (var i = 0; i < labels.length; i++) {
+      var colSum = 0;
+      for (var s = 0; s < series.length; s++) {
+        var val = Math.max(0, Number(series[s].values[i]) || 0);
+        if (stacked) colSum += val;
+        else if (val > maxV) maxV = val;
+      }
+      if (stacked && colSum > maxV) maxV = colSum;
+    }
+    if (maxV <= 0) maxV = 1;
+
+    var tickMaxStr = formatCompact(maxV) + unit;
+    var padL = Math.min(68, Math.max(36, tickMaxStr.length * 6.8 + 10));
+    var padR = 14;
+    var padT = 16;
+    var padB = 28;
+    var plotW = Math.max(80, width - padL - padR);
+    var plotH = Math.max(40, h - padT - padB);
+    var slotW = plotW / labels.length;
+
+    var grid = '';
+    for (var g = 0; g <= 3; g++) {
+      var frac = g / 3;
+      var gy = (padT + frac * plotH).toFixed(1);
+      var tv = maxV * (1 - frac);
+      grid += '<line x1="' + padL + '" y1="' + gy + '" x2="' + (width - padR) + '" y2="' + gy + '" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3"/>';
+      grid += '<text x="' + (padL - 7) + '" y="' + (Number(gy) + 3.5).toFixed(1) + '" text-anchor="end" fill="#64748b" font-size="10.5" font-family="inherit">' + escapeHtml(formatCompact(tv) + unit) + '</text>';
+    }
+
+    var legendHtml = '<div class="dui-chart-legend">';
+    for (var ls = 0; ls < series.length; ls++) {
+      var lcol = escapeHtml(series[ls].color || CHART_PALETTE[ls % CHART_PALETTE.length]);
+      legendHtml += '<span class="dui-chart-legend-item"><span class="dui-chart-legend-dot" style="background:' + lcol + ';"></span><span>' + escapeHtml(series[ls].name) + '</span></span>';
+    }
+    legendHtml += '</div>';
+
+    var bars = '';
+    var maxLabels = Math.max(2, Math.floor(plotW / 56));
+    var lblStep = Math.max(1, Math.ceil(labels.length / maxLabels));
+    var maxLblChars = Math.max(4, Math.floor((slotW * lblStep) / 6.5));
+
+    for (var li = 0; li < labels.length; li++) {
+      var groupCx = padL + li * slotW + slotW / 2;
+      if (stacked) {
+        var barW = Math.min(44, Math.max(10, slotW * 0.56));
+        var bx = groupCx - barW / 2;
+        var curTop = padT + plotH;
+        for (var si = 0; si < series.length; si++) {
+          var v = Math.max(0, Number(series[si].values[li]) || 0);
+          var bh = v > 0 ? Math.max(2, (v / maxV) * plotH) : 0;
+          curTop -= bh;
+          var scol = escapeHtml(series[si].color || CHART_PALETTE[si % CHART_PALETTE.length]);
+          bars += '<rect class="dui-chart-bar" data-x="' + groupCx.toFixed(1) + '" data-y="' + curTop.toFixed(1) + '" data-label="' + escapeHtml(labels[li] + ' • ' + series[si].name) + '" data-value="' + escapeHtml(formatNumber(v) + unit) + '" x="' + bx.toFixed(1) + '" y="' + curTop.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + scol + '"/>';
+        }
+      } else {
+        var groupW = Math.min(slotW * 0.78, series.length * 24);
+        var subW = Math.max(5, (groupW - (series.length - 1) * 3) / series.length);
+        var startX = groupCx - groupW / 2;
+        for (var sj = 0; sj < series.length; sj++) {
+          var vv = Math.max(0, Number(series[sj].values[li]) || 0);
+          var bh2 = vv > 0 ? Math.max(2, (vv / maxV) * plotH) : 0;
+          var bx2 = startX + sj * (subW + 3);
+          var by2 = padT + plotH - bh2;
+          var scol2 = escapeHtml(series[sj].color || CHART_PALETTE[sj % CHART_PALETTE.length]);
+          bars += '<rect class="dui-chart-bar" data-x="' + (bx2 + subW / 2).toFixed(1) + '" data-y="' + by2.toFixed(1) + '" data-label="' + escapeHtml(labels[li] + ' • ' + series[sj].name) + '" data-value="' + escapeHtml(formatNumber(vv) + unit) + '" x="' + bx2.toFixed(1) + '" y="' + by2.toFixed(1) + '" width="' + subW.toFixed(1) + '" height="' + bh2.toFixed(1) + '" rx="3" fill="' + scol2 + '"/>';
+        }
+      }
+      if (li % lblStep === 0 || li === labels.length - 1) {
+        bars += '<text x="' + groupCx.toFixed(1) + '" y="' + (h - 7) + '" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-family="inherit">' + escapeHtml(truncateChartLabel(labels[li], maxLblChars)) + '</text>';
+      }
+    }
+
+    return legendHtml +
+      '<svg class="dui-chart-svg" viewBox="0 0 ' + width + ' ' + h + '" width="100%" height="' + h + '" preserveAspectRatio="xMidYMid meet">' +
+      grid +
+      '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (width - padR) + '" y2="' + (padT + plotH) + '" stroke="rgba(148,163,184,0.22)"/>' +
+      bars +
+      '</svg>' +
+      '<div class="dui-chart-tooltip"><div class="dui-chart-tooltip-lbl"></div><div class="dui-chart-tooltip-val"></div></div>';
+  }
+
+  function renderHorizontalBarHtml(items, opts) {
+    var o = opts || {};
+    var unit = o.unit ? String(o.unit) : '';
+    var vals = items.map(function(p){ var n = Number(p && p.value); return isFinite(n) && n > 0 ? n : 0; });
+    var maxV = Math.max.apply(null, vals);
+    if (maxV <= 0) maxV = 1;
+    var rows = items.map(function(p, idx){
+      var v = vals[idx];
+      var pct = Math.max(2, Math.round((v / maxV) * 100));
+      var col = escapeHtml(p && p.color ? String(p.color) : CHART_PALETTE[idx % CHART_PALETTE.length]);
+      var lbl = escapeHtml(p && p.label != null ? String(p.label) : ('#' + (idx + 1)));
+      return '<div style="display:flex;flex-direction:column;gap:4px;">' +
+        '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:12px;">' +
+        '<span class="dui-truncate" style="color:var(--dui-text);font-weight:500;">' + lbl + '</span>' +
+        '<span class="dui-num" style="color:var(--dui-muted);font-weight:600;white-space:nowrap;">' + escapeHtml(formatNumber(v) + unit) + '</span>' +
+        '</div>' +
+        '<div class="dui-progress" style="height:8px;"><div class="dui-progress-bar" style="width:' + pct + '%;background:' + col + ';"></div></div>' +
+        '</div>';
+    }).join('');
+    return '<div class="dui-stack" style="gap:9px;">' + rows + '</div>';
+  }
+
+  function lineChart(points, opts) {
+    var o = opts || {};
+    var multi = normalizeMultiSeriesInput(points);
+    if (multi) {
+      var mSpec = encodeChartSpec({ type: 'multi_line', multi: multi, opts: o });
+      return '<div class="dui-chart-wrap" data-dui-chart="' + mSpec + '">' + renderMultiLineSvgInner(540, multi, o) + '</div>';
+    }
+    var arr = Array.isArray(points) ? points : [];
+    if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
+    var cleanPts = arr.map(function(p, idx){
+      return {
+        label: p && p.label != null ? String(p.label) : ('#' + (idx + 1)),
+        value: Number(p && p.value)
+      };
+    });
+    var specAttr = encodeChartSpec({ type: 'line', points: cleanPts, opts: o });
+    return '<div class="dui-chart-wrap" data-dui-chart="' + specAttr + '">' + renderLineSvgInner(540, cleanPts, o) + '</div>';
+  }
+
+  function barChart(items, opts) {
+    var o = opts || {};
+    var multi = normalizeMultiSeriesInput(items);
+    if (multi) {
+      var mSpec = encodeChartSpec({ type: 'multi_bar', multi: multi, opts: o });
+      return '<div class="dui-chart-wrap" data-dui-chart="' + mSpec + '">' + renderMultiBarSvgInner(540, multi, o) + '</div>';
+    }
+    var arr = Array.isArray(items) ? items : [];
+    if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu biểu đồ</div>';
+    var cleanItems = arr.map(function(p, idx){
+      return {
+        label: p && p.label != null ? String(p.label) : ('#' + (idx + 1)),
+        value: Number(p && p.value),
+        color: p && p.color ? String(p.color) : ''
+      };
+    });
+    if (o.horizontal) {
+      return renderHorizontalBarHtml(cleanItems, o);
+    }
+    var specAttr = encodeChartSpec({ type: 'bar', items: cleanItems, opts: o });
+    return '<div class="dui-chart-wrap" data-dui-chart="' + specAttr + '">' + renderBarSvgInner(540, cleanItems, o) + '</div>';
+  }
+
+  function gaugeChart(value, opts) {
+    var o = opts || {};
+    var min = typeof o.min === 'number' ? o.min : 0;
+    var max = typeof o.max === 'number' && o.max > min ? o.max : 100;
+    var num = Number(value);
+    if (!isFinite(num)) num = min;
+    var frac = Math.max(0, Math.min(1, (num - min) / (max - min)));
+    var size = typeof o.size === 'number' && o.size >= 110 ? o.size : 170;
+    var unit = o.unit ? String(o.unit) : '%';
+    var label = o.label ? String(o.label) : '';
+    var col = o.color
+      ? String(o.color)
+      : (frac >= 0.8 ? '#ef4444' : (frac >= 0.55 ? '#f59e0b' : '#10b981'));
+    var r = 52;
+    var halfC = Math.PI * r;
+    var filled = frac * halfC;
+    var valText = formatCompact(num) + unit;
+    return '<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;">' +
+      '<svg width="' + size + '" height="' + Math.round(size * 0.62) + '" viewBox="0 0 140 88">' +
+      '<path d="M 18 72 A 52 52 0 0 1 122 72" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="12" stroke-linecap="round"/>' +
+      '<path d="M 18 72 A 52 52 0 0 1 122 72" fill="none" stroke="' + escapeHtml(col) + '" stroke-width="12" stroke-linecap="round" stroke-dasharray="' + filled.toFixed(1) + ' ' + (halfC + 2).toFixed(1) + '"/>' +
+      '<text x="70" y="62" text-anchor="middle" fill="#f8fafc" font-size="20" font-weight="800" font-family="inherit">' + escapeHtml(valText) + '</text>' +
+      (label ? '<text x="70" y="79" text-anchor="middle" fill="#94a3b8" font-size="10.5" font-weight="600" font-family="inherit">' + escapeHtml(truncateChartLabel(label, 18)) + '</text>' : '') +
+      '</svg>' +
+      '</div>';
+  }
+
+  function radarChart(axes, opts) {
+    var arr = Array.isArray(axes) ? axes : [];
+    if (arr.length < 3) return '<div class="dui-empty">Biểu đồ Radar cần ít nhất 3 trục</div>';
+    var o = opts || {};
+    var size = typeof o.size === 'number' && o.size >= 140 ? o.size : 210;
+    var color = escapeHtml(o.color ? String(o.color) : '#38bdf8');
+    var maxDefault = typeof o.max === 'number' && o.max > 0 ? o.max : 100;
+    var cx = 110;
+    var cy = 110;
+    var radius = 72;
+    var n = arr.length;
+    var rings = '';
+    for (var lv = 1; lv <= 4; lv++) {
+      var rr = (radius * lv) / 4;
+      var rPts = [];
+      for (var i = 0; i < n; i++) {
+        var ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
+        rPts.push((cx + Math.cos(ang) * rr).toFixed(1) + ',' + (cy + Math.sin(ang) * rr).toFixed(1));
+      }
+      rings += '<polygon points="' + rPts.join(' ') + '" fill="none" stroke="rgba(148,163,184,0.16)" stroke-width="1"/>';
+    }
+    var spokes = '';
+    var dataPts = [];
+    var lbls = '';
+    for (var j = 0; j < n; j++) {
+      var ax = arr[j] || {};
+      var aMax = typeof ax.max === 'number' && ax.max > 0 ? ax.max : maxDefault;
+      var val = Math.max(0, Math.min(aMax, Number(ax.value) || 0));
+      var ang2 = -Math.PI / 2 + (j / n) * Math.PI * 2;
+      var ex = cx + Math.cos(ang2) * radius;
+      var ey = cy + Math.sin(ang2) * radius;
+      spokes += '<line x1="' + cx + '" y1="' + cy + '" x2="' + ex.toFixed(1) + '" y2="' + ey.toFixed(1) + '" stroke="rgba(148,163,184,0.16)" stroke-width="1"/>';
+      var pr = (val / aMax) * radius;
+      dataPts.push((cx + Math.cos(ang2) * pr).toFixed(1) + ',' + (cy + Math.sin(ang2) * pr).toFixed(1));
+      var lx = cx + Math.cos(ang2) * (radius + 18);
+      var ly = cy + Math.sin(ang2) * (radius + 16);
+      lbls += '<text x="' + lx.toFixed(1) + '" y="' + (ly + 3.5).toFixed(1) + '" text-anchor="middle" fill="#cbd5e1" font-size="10.5" font-weight="600" font-family="inherit">' + escapeHtml(truncateChartLabel(ax.label || ('#' + (j + 1)), 11)) + '</text>';
+    }
+    return '<div style="display:flex;justify-content:center;width:100%;">' +
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 220 220" style="max-width:100%;">' +
+      rings + spokes +
+      '<polygon points="' + dataPts.join(' ') + '" fill="' + color + '" fill-opacity="0.26" stroke="' + color + '" stroke-width="2"/>' +
+      lbls +
       '</svg></div>';
+  }
+
+  function heatmapChart(cells, opts) {
+    var arr = Array.isArray(cells) ? cells : [];
+    if (arr.length === 0) return '<div class="dui-empty">Chưa có dữ liệu heatmap</div>';
+    var o = opts || {};
+    var cols = typeof o.cols === 'number' && o.cols >= 2 ? Math.min(28, Math.round(o.cols)) : 7;
+    var unit = o.unit ? String(o.unit) : '';
+    var baseColor = o.color ? String(o.color) : '#10b981';
+    var vals = arr.map(function(c){ var v = typeof c === 'object' ? Number(c && c.value) : Number(c); return isFinite(v) && v > 0 ? v : 0; });
+    var maxV = Math.max.apply(null, vals);
+    if (maxV <= 0) maxV = 1;
+    var html = arr.map(function(c, idx){
+      var v = vals[idx];
+      var lbl = (c && typeof c === 'object' && c.label != null) ? String(c.label) : ('#' + (idx + 1));
+      var ratio = v / maxV;
+      var alpha = v <= 0 ? 0.08 : (0.22 + ratio * 0.78);
+      var bg = v <= 0 ? 'rgba(148,163,184,0.10)' : ('color-mix(in srgb, ' + escapeHtml(baseColor) + ' ' + Math.round(alpha * 100) + '%, #0f172a)');
+      return '<div class="dui-heatmap-cell" title="' + escapeHtml(lbl + ': ' + formatNumber(v) + unit) + '" style="background:' + bg + ';"></div>';
+    }).join('');
+    return '<div class="dui-heatmap-grid" style="grid-template-columns:repeat(' + cols + ', minmax(0, 1fr));">' + html + '</div>';
+  }
+
+  function donutChart(items, opts) {
+    var arr = Array.isArray(items) ? items : [];
+    var o = opts || {};
+    var size = typeof o.size === 'number' && o.size >= 100 ? o.size : 148;
+    var palette = ['#38bdf8', '#10b981', '#f59e0b', '#a855f7', '#f43f5e', '#22d3ee', '#eab308', '#6366f1'];
+    var total = 0;
+    var clean = [];
+    for (var i = 0; i < arr.length; i++) {
+      var it = arr[i] || {};
+      var val = Number(it.value);
+      if (!isFinite(val) || val <= 0) continue;
+      total += val;
+      clean.push({
+        label: it.label != null ? String(it.label) : ('Mục ' + (i + 1)),
+        value: val,
+        color: it.color ? String(it.color) : palette[clean.length % palette.length]
+      });
+    }
+    if (clean.length === 0 || total <= 0) {
+      return '<div class="dui-empty">Chưa có dữ liệu biểu đồ tròn</div>';
+    }
+    var r = 46;
+    var c = 2 * Math.PI * r;
+    var offset = 0;
+    var arcs = '';
+    var legend = '';
+    for (var j = 0; j < clean.length; j++) {
+      var seg = clean[j];
+      var frac = seg.value / total;
+      var len = frac * c;
+      var pct = Math.round(frac * 100);
+      arcs += '<circle class="dui-donut-arc" data-idx="' + j + '" data-label="' + escapeHtml(seg.label) + '" data-pct="' + pct + '%" cx="64" cy="64" r="' + r + '" fill="none" stroke="' + escapeHtml(seg.color) + '" stroke-width="17" stroke-dasharray="' + len.toFixed(2) + ' ' + c.toFixed(2) + '" stroke-dashoffset="' + (-offset).toFixed(2) + '" transform="rotate(-90 64 64)" style="cursor:pointer;transition:stroke-width 0.14s ease,opacity 0.14s ease;"/>';
+      offset += len;
+      legend += '<div class="dui-donut-row" data-idx="' + j + '">' +
+        '<span style="display:inline-flex;align-items:center;gap:6px;min-width:0;"><span style="width:9px;height:9px;border-radius:999px;background:' + escapeHtml(seg.color) + ';flex-shrink:0;"></span><span class="dui-truncate">' + escapeHtml(seg.label) + '</span></span>' +
+        '<span class="dui-num" style="color:var(--dui-muted);white-space:nowrap;">' + escapeHtml(formatCompact(seg.value)) + ' (' + pct + '%)</span>' +
+        '</div>';
+    }
+    var centerLbl = o.centerLabel ? String(o.centerLabel) : formatCompact(total);
+    var centerSub = o.centerSub ? String(o.centerSub) : 'Tổng';
+    var lblFont = centerLbl.length > 7 ? 11 : (centerLbl.length > 5 ? 12.5 : 14);
+    return '<div class="dui-donut-wrap">' +
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 128 128" style="flex-shrink:0;">' +
+      '<circle cx="64" cy="64" r="' + r + '" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="17"/>' +
+      arcs +
+      '<text class="dui-donut-center-val" data-default="' + escapeHtml(centerLbl) + '" x="64" y="61" text-anchor="middle" fill="#f1f5f9" font-size="' + lblFont + '" font-weight="700" font-family="inherit">' + escapeHtml(centerLbl) + '</text>' +
+      '<text class="dui-donut-center-sub" data-default="' + escapeHtml(centerSub) + '" x="64" y="76" text-anchor="middle" fill="#94a3b8" font-size="9.5" font-family="inherit">' + escapeHtml(truncateChartLabel(centerSub, 14)) + '</text>' +
+      '</svg>' +
+      '<div class="dui-donut-legend">' + legend + '</div>' +
+      '</div>';
+  }
+
+  function sparkline(values, opts) {
+    var raw = Array.isArray(values) ? values : [];
+    var nums = [];
+    for (var i = 0; i < raw.length; i++) {
+      var n = Number(raw[i]);
+      if (isFinite(n)) nums.push(n);
+    }
+    if (nums.length < 2) return '<span class="dui-muted">--</span>';
+    var o = opts || {};
+    var w = typeof o.width === 'number' && o.width > 20 ? o.width : 120;
+    var h = typeof o.height === 'number' && o.height > 12 ? o.height : 32;
+    var color = o.color ? String(o.color) : 'var(--dui-accent)';
+    var minV = Math.min.apply(null, nums);
+    var maxV = Math.max.apply(null, nums);
+    var span = maxV - minV;
+    if (span === 0) span = 1;
+    var pts = [];
+    for (var j = 0; j < nums.length; j++) {
+      var x = 2 + (j / (nums.length - 1)) * (w - 4);
+      var y = 3 + (1 - (nums[j] - minV) / span) * (h - 6);
+      pts.push({ x: Number(x.toFixed(1)), y: Number(y.toFixed(1)) });
+    }
+    var polyPts = pts.map(function(p){ return p.x + ',' + p.y; }).join(' ');
+    var areaPts = '2,' + h + ' ' + polyPts + ' ' + pts[pts.length - 1].x + ',' + h;
+    var last = pts[pts.length - 1];
+    var gid = 'duiSpk_' + Math.random().toString(36).slice(2, 7);
+    var safeCol = escapeHtml(color);
+    var wAttr = o.responsive ? '100%' : String(w);
+    return '<svg width="' + wAttr + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none" style="display:inline-block;vertical-align:middle;max-width:100%;">' +
+      '<defs><linearGradient id="' + gid + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="' + safeCol + '" stop-opacity="0.28"/><stop offset="100%" stop-color="' + safeCol + '" stop-opacity="0"/></linearGradient></defs>' +
+      '<polygon points="' + areaPts + '" fill="url(#' + gid + ')"/>' +
+      '<polyline fill="none" stroke="' + safeCol + '" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + polyPts + '" vector-effect="non-scaling-stroke"/>' +
+      '<circle cx="' + last.x + '" cy="' + last.y + '" r="2.5" fill="' + safeCol + '"/>' +
+      '</svg>';
+  }
+
+  function dataTable(columns, rows, opts) {
+    var cols = Array.isArray(columns) ? columns : [];
+    var data = Array.isArray(rows) ? rows : [];
+    var o = opts || {};
+    if (data.length === 0) {
+      return '<div class="dui-empty">' + escapeHtml(o.emptyText || 'Chưa có dữ liệu bảng') + '</div>';
+    }
+    var limit = typeof o.maxRows === 'number' && o.maxRows > 0 ? o.maxRows : 100;
+    var sliced = data.slice(0, limit);
+    var normCols = cols.map(function(c, idx) {
+      if (typeof c === 'string') return { key: c, label: c, align: 'left' };
+      return {
+        key: c && c.key != null ? String(c.key) : String(idx),
+        label: c && c.label != null ? String(c.label) : (c && c.key != null ? String(c.key) : ('Col ' + (idx + 1))),
+        align: c && c.align ? String(c.align) : 'left',
+        num: Boolean(c && c.num)
+      };
+    });
+    if (normCols.length === 0 && isPlainObj(sliced[0])) {
+      var keys = Object.keys(sliced[0]);
+      normCols = keys.map(function(k) { return { key: k, label: k, align: 'left', num: false }; });
+    }
+    var ths = normCols.map(function(col) {
+      return '<th style="text-align:' + escapeHtml(col.align || 'left') + ';">' + escapeHtml(col.label) + '</th>';
+    }).join('');
+    var trs = sliced.map(function(r) {
+      var tds = normCols.map(function(col, ci) {
+        var raw = Array.isArray(r) ? r[ci] : (r && typeof r === 'object' ? r[col.key] : '');
+        var valStr = (raw === undefined || raw === null || raw === '') ? '--' : String(raw);
+        var cls = col.num ? ' class="dui-num"' : '';
+        return '<td' + cls + ' style="text-align:' + escapeHtml(col.align || 'left') + ';">' + escapeHtml(valStr) + '</td>';
+      }).join('');
+      return '<tr>' + tds + '</tr>';
+    }).join('');
+    return '<div class="dui-table-wrap"><table class="dui-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>';
   }
 
   function parseRgbLum(cssColor) {
@@ -700,10 +1486,58 @@ export const DUCK_UI_SDK_JS = `
     return (0.299 * Number(m[1]) + 0.587 * Number(m[2]) + 0.114 * Number(m[3])) / 255;
   }
 
+  var chartResizeObserver = null;
+  function reflowResponsiveChart(wrap) {
+    try {
+      if (!wrap) return;
+      var raw = wrap.getAttribute('data-dui-chart');
+      if (!raw) return;
+      var cw = Math.round(wrap.clientWidth || (wrap.parentElement && wrap.parentElement.clientWidth) || 0);
+      if (cw < 160) return;
+      if (Number(wrap.dataset.duiLastWidth || 0) === cw) return;
+      var spec = JSON.parse(raw);
+      if (!spec || typeof spec !== 'object') return;
+      wrap.dataset.duiLastWidth = String(cw);
+      if (spec.type === 'line') {
+        wrap.innerHTML = renderLineSvgInner(cw, spec.points || [], spec.opts || {});
+      } else if (spec.type === 'multi_line') {
+        wrap.innerHTML = renderMultiLineSvgInner(cw, spec.multi || { labels: [], series: [] }, spec.opts || {});
+      } else if (spec.type === 'bar') {
+        wrap.innerHTML = renderBarSvgInner(cw, spec.items || [], spec.opts || {});
+      } else if (spec.type === 'multi_bar') {
+        wrap.innerHTML = renderMultiBarSvgInner(cw, spec.multi || { labels: [], series: [] }, spec.opts || {});
+      }
+      bindChartWrapInteractions(wrap);
+    } catch (_) {}
+  }
+
   function hydrateIconsAndContrast(root) {
     try {
       var scope = root || document.body;
       if (!scope) return;
+
+      // 0. Adaptive SVG Charts (ResizeObserver + Hover Crosshair/Tooltip + Donut Hover)
+      var chartWraps = scope.querySelectorAll ? scope.querySelectorAll('.dui-chart-wrap[data-dui-chart]') : [];
+      if (typeof ResizeObserver === 'function' && !chartResizeObserver && chartWraps.length > 0) {
+        chartResizeObserver = new ResizeObserver(function(entries) {
+          for (var e = 0; e < entries.length; e++) {
+            reflowResponsiveChart(entries[e].target);
+          }
+        });
+      }
+      for (var cwIdx = 0; cwIdx < chartWraps.length; cwIdx++) {
+        var cwEl = chartWraps[cwIdx];
+        bindChartWrapInteractions(cwEl);
+        reflowResponsiveChart(cwEl);
+        if (chartResizeObserver && !cwEl.__duiObserved) {
+          cwEl.__duiObserved = true;
+          chartResizeObserver.observe(cwEl);
+        }
+      }
+      var donutWraps = scope.querySelectorAll ? scope.querySelectorAll('.dui-donut-wrap') : [];
+      for (var dwIdx = 0; dwIdx < donutWraps.length; dwIdx++) {
+        bindDonutInteractions(donutWraps[dwIdx]);
+      }
 
       // 1. Hydrate declarative <i data-dui-icon="refresh" data-size="16"></i>
       var iconEls = scope.querySelectorAll ? scope.querySelectorAll('[data-dui-icon]') : [];
@@ -837,6 +1671,12 @@ export const DUCK_UI_SDK_JS = `
     hydrate: hydrateIconsAndContrast,
     lineChart: lineChart,
     barChart: barChart,
+    donutChart: donutChart,
+    gaugeChart: gaugeChart,
+    radarChart: radarChart,
+    heatmapChart: heatmapChart,
+    sparkline: sparkline,
+    dataTable: dataTable,
     formatDate: formatDate,
     formatNumber: formatNumber,
     formatMoney: formatMoney,
@@ -859,7 +1699,7 @@ export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ �
 - CSS classes: .dui-app, .dui-header, .dui-header-actions, .dui-title, .dui-subtitle, .dui-row, .dui-stack, .dui-spacer, .dui-search-bar, .dui-grid, .dui-grid-2/.dui-grid-3/.dui-grid-4, .dui-hero, .dui-hero-grid, .dui-hero-metric, .dui-stat-grid, .dui-stat-card, .dui-strip, .dui-day-card (.is-active), .dui-hour-card (.is-active), .dui-pill (.is-active), .dui-card, .dui-card-hover, .dui-panel, .dui-divider, .dui-btn (-primary/-ghost/-danger/-sm/-icon), .dui-field, .dui-label, .dui-input, .dui-select, .dui-textarea, .dui-checkbox, .dui-badge (-accent/-success/-warning/-danger), .dui-chip, .dui-table, .dui-stat (.dui-stat-label/.dui-stat-value), .dui-progress > .dui-progress-bar, .dui-empty, .dui-tabs > .dui-tab (.is-active), .dui-kbd, .dui-dropzone, .dui-drag-over, .dui-dragging, .dui-chart-wrap, .dui-muted, .dui-num, .dui-truncate, .dui-hidden.
 - SDK window.DuckUI:
   DuckUI.escape(s), DuckUI.uid(prefix), DuckUI.toast(msg, type), await DuckUI.confirmBox(msg, opts), await DuckUI.promptBox(msg, opts), await DuckUI.openModal({title, bodyHtml, okText, cancelText}),
-  DuckUI.lineChart(points /*[{label,value}]*/, {height, color, unit}), DuckUI.barChart(items /*[{label,value,color?}]*/, {height, unit}),
+  DuckUI.lineChart(points /*[{label,value}] hoặc đa chuỗi {labels, series:[{name,color?,values}]}*/, {height, color, unit, smooth}), DuckUI.barChart(items /*[{label,value,color?}] hoặc đa chuỗi {labels, series}*/, {height, unit, stacked, horizontal}), DuckUI.donutChart(items /*[{label,value,color?}]*/, {size, centerLabel, centerSub}), DuckUI.gaugeChart(value, {min, max, label, unit, color, size}), DuckUI.radarChart(axes /*[{label,value,max?}]*/, {size, color, max}), DuckUI.heatmapChart(cells /*[{label,value}]*/, {cols, color, unit}), DuckUI.sparkline(values /*number[]*/, {width, height, color, responsive}), DuckUI.dataTable(columns /*[{key,label,align?,num?}|string]*/, rows, {maxRows, emptyText}),
   DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'cloud-sun'|'cloud-rain'|'cloud-lightning'|'snowflake'|'rain'|'wind'|'droplet'|'thermometer'|'gauge'|'eye'|'compass'|'sunrise'|'sunset'|'map-pin'|'trending-up'|'trending-down'|'bolt'|'moon'|'globe'|'activity'|'sparkles'|'wallet'|'coins'|'copy'|'external-link'|'info'|'alert-triangle'|'database'|'cpu'|'hard-drive'|'bell'|'terminal'|'layers', size),
   DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).`;
 
@@ -867,5 +1707,5 @@ export function buildDuckUiInjection(accentHex: string): string {
   const safeAccent = /^#[0-9a-fA-F]{3,8}$/.test((accentHex || '').trim())
     ? accentHex.trim()
     : '#38bdf8';
-  return `<style data-duck-ui="1" data-duck-ui-ver="2">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="2">\n${DUCK_UI_SDK_JS}\n</script>`;
+  return `<style data-duck-ui="1" data-duck-ui-ver="4">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="4">\n${DUCK_UI_SDK_JS}\n</script>`;
 }

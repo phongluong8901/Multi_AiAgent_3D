@@ -48,14 +48,8 @@ import {
 } from './frontend/ui';
 import { initInput } from './frontend/input';
 import { initAssistant, registerAssistantCallbacks } from './backend/assistant';
-import {
-  applyAnimationOverlayFrame,
-  beginAnimationOverlayFrame,
-  initAnimationBinder,
-  isAnimationOverlayActive,
-  onAnimationFired,
-  trackCharacterStateTransition,
-} from './core/animationBinder';
+import { initAnimationBinder, isAnimationOverlayActive, onAnimationFired, trackCharacterStateTransition, applyAnimationOverlayFrame, beginAnimationOverlayFrame, playClip } from './core/animationBinder';
+import { initProactiveContextCompanion, registerContextCompanionSpeakCallback } from './core/contextCompanion';
 import { initUiMotion } from './frontend/uiMotion';
 import { sampleActiveVoiceLipSync } from './frontend/features/voiceTts';
 import { getWebEggScreenBounds } from './frontend/features/liveWebEggUi';
@@ -103,6 +97,7 @@ registerWindowSpeakCallback(speakMessage);
 registerWindowSwingSpeakCallback(speakMessage);
 registerAccessorySpeakCallback(speakMessage);
 registerRhythmGooseSpeakCallback(speakMessage);
+registerContextCompanionSpeakCallback(speakMessage);
 registerAssistantCallbacks(speakMessage, triggerDance);
 
 try {
@@ -113,6 +108,13 @@ try {
 
 try {
   initAnimationBinder();
+  initProactiveContextCompanion();
+  window.addEventListener('duck-play-clip-request', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ clip?: string }>).detail;
+    if (detail?.clip) {
+      playClip(detail.clip);
+    }
+  });
   initUiMotion();
   initAnimationManagerUi();
 } catch (err) {

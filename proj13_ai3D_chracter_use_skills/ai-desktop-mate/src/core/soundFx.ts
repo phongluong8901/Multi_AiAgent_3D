@@ -21,6 +21,7 @@ function scheduleAudioAutoSuspend(delayMs = 2600) {
 
 function getAudioContext(): AudioContext | null {
   if (typeof window === 'undefined') return null;
+  if (appState.quietCompanionMode) return null;
   if (!audioCtx) {
     const AudioCtxClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
     if (AudioCtxClass) {
@@ -342,6 +343,7 @@ export function playSuccessChimeSound(posX?: number) {
  * Âm thanh tiếng quạc quạc robot NVIDIA MicroDuck (Cyber Droid Quack)
  */
 export function playDuckQuackSound(posX?: number) {
+  appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 0.32);
   if (!soundEnabled) return;
   const ctx = getAudioContext();
   if (!ctx || !masterGain) return;
@@ -469,6 +471,7 @@ function withAudioOut(posX?: number): { ctx: AudioContext; out: StereoPannerNode
 
 /** 1. Tiếng kêu cao dần ở cuối kiểu hỏi thăm ("quack?") */
 export function playCuriousQuackSound(posX?: number) {
+  appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 0.28);
   const audio = withAudioOut(posX);
   if (!audio) return;
   const { ctx, out, now } = audio;

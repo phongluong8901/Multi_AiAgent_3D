@@ -73,7 +73,8 @@ export interface LiveWebBuilderDeps {
     tools: RouterToolDecl[],
     imagePaths: string[],
     thinkingBudget?: number,
-    maxTokens?: number
+    maxTokens?: number,
+    jsonMode?: boolean
   ) => Promise<{
     reply: string;
     engine: 'Gemini' | 'Local';
@@ -219,6 +220,30 @@ const DOMAIN_SKILL_GATES: Array<{ moduleMatch: RegExp; queryMatch: RegExp }> = [
   {
     moduleMatch: /calculator/i,
     queryMatch: /\b(?:may\s*tinh\s*khoa\s*hoc|scientific\s*calc|bieu\s*thuc\s*toan)\b/i,
+  },
+  {
+    moduleMatch: /vn_finance/i,
+    queryMatch: /\b(?:gia\s*vang|sjc|vietcombank|vcb|chung\s*khoan|co\s*phieu|vnindex|vn30|fpt|tai\s*chinh|ngoai\s*te|ty\s*gia)\b/i,
+  },
+  {
+    moduleMatch: /vn_calendar/i,
+    queryMatch: /\b(?:lich\s*am|am\s*lich|ngay\s*am|can\s*chi|ngay\s*le|tet\s*nguyen\s*dan|lich\s*van\s*nien|trung\s*thu|gio\s*to|lunar\s*calendar)\b/i,
+  },
+  {
+    moduleMatch: /media_metadata/i,
+    queryMatch: /\b(?:phim|movie|cinema|tv\s*show|lich\s*chieu|podcast|sach|book|thu\s*vien|truyen|trinh\s*chieu)\b/i,
+  },
+  {
+    moduleMatch: /dictionary_language/i,
+    queryMatch: /\b(?:tu\s*dien|dictionary|tra\s*tu|phien\s*am|ipa|dong\s*nghia|synonym|dich\s*tieng|ngoai\s*ngu|tu\s*vung|flashcard|tieng\s*anh)\b/i,
+  },
+  {
+    moduleMatch: /sports_schedule/i,
+    queryMatch: /\b(?:bong\s*da|football|soccer|ngoai\s*hang\s*anh|premier\s*league|champions\s*league|la\s*liga|serie\s*a|bundesliga|v-?league|lich\s*thi\s*dau|bang\s*xep\s*hang|ty\s*so|the\s*thao)\b/i,
+  },
+  {
+    moduleMatch: /recipe_nutrition/i,
+    queryMatch: /\b(?:nau\s*an|cong\s*thuc|mon\s*an|recipe|dinh\s*duong|calo|calories|calorie|nutrition|thuc\s*don|meal\s*plan|bua\s*an|am\s*thuc)\b/i,
   },
 ];
 
@@ -409,6 +434,39 @@ function buildSmartSampleArgs(
   if (toolLow.startsWith('xskt_scraper')) {
     return { action: 'fetch_results', date: new Date().toISOString().slice(0, 10), game: 'XSMB' };
   }
+  if (toolLow.startsWith('vn_finance_client')) {
+    if (toolLow.includes('get_vn_stock_quote')) return { symbols: 'VCB,FPT,VNM,HPG' };
+    if (toolLow.includes('get_vcb_exchange_rates')) return { currencies: ['USD', 'EUR', 'JPY', 'GBP'] };
+    if (toolLow.includes('get_gold_prices')) return { city: '' };
+    return { symbols: 'VCB,FPT,VNM,HPG' };
+  }
+  if (toolLow.startsWith('vn_calendar_utility')) {
+    const now = new Date();
+    if (toolLow.includes('get_calendar_month')) return { year: now.getFullYear(), month: now.getMonth() + 1 };
+    if (toolLow.includes('get_vn_holidays')) return { year: now.getFullYear() };
+    if (toolLow.includes('lunar_to_solar')) return { lunar_day: 1, lunar_month: 1, lunar_year: now.getFullYear() };
+    return { date: now.toISOString().slice(0, 10) };
+  }
+  if (toolLow.startsWith('media_metadata_client')) {
+    if (toolLow.includes('search_tv_shows')) return { query: 'planet', limit: 6 };
+    if (toolLow.includes('get_tv_schedule')) return { country: 'US', limit: 10 };
+    if (toolLow.includes('search_podcasts')) return { query: 'technology', limit: 6 };
+    return { query: 'artificial intelligence', limit: 6 };
+  }
+  if (toolLow.startsWith('dictionary_language_client')) {
+    if (toolLow.includes('find_related_words')) return { word: 'innovation', relation: 'synonyms', limit: 10 };
+    if (toolLow.includes('translate_text')) return { text: 'Hello world', source_lang: 'en', target_lang: 'vi' };
+    return { word: 'serendipity' };
+  }
+  if (toolLow.startsWith('sports_schedule_client')) {
+    if (toolLow.includes('search_team')) return { team_name: 'Arsenal' };
+    return { league: 'eng.1' };
+  }
+  if (toolLow.startsWith('recipe_nutrition_client')) {
+    if (toolLow.includes('get_recipes_by_category')) return { category: 'Seafood', limit: 8 };
+    if (toolLow.includes('lookup_food_nutrition')) return { query: 'banana', limit: 6 };
+    return { query: 'chicken', limit: 6 };
+  }
   for (const p of (skill.params || []).slice(0, 4)) {
     const nameLow = p.name.toLowerCase();
     if (!p.required && Object.keys(sampleArgsObj).length >= 2) continue;
@@ -447,7 +505,7 @@ function buildSmartSampleArgs(
 function rankSkillRichness(s: PackRouteResult['routed'][number]): number {
   let score = 0;
   if (
-    /get_top_stories_detail|search_repositories_compact|get_market_overview|get_rates_table|get_forecast|get_package_summary|search_places|get_latest_articles|full_report/i.test(
+    /get_top_stories_detail|search_repositories_compact|get_market_overview|get_rates_table|get_forecast|get_package_summary|search_places|get_latest_articles|full_report|get_calendar_month|get_football_scoreboard|get_league_standings|lookup_word|search_recipes|search_books|search_tv_shows|search_podcasts|get_vcb_exchange_rates|get_gold_prices/i.test(
       s.tool_name
     )
   ) {
@@ -560,13 +618,26 @@ async function buildSafeLiveSkillsPromptBlock(
   skillNames: string[];
   probedSkillNames: string[];
   probeDataMap: Record<string, unknown>;
+  failedProbeSkills: Array<{ toolName: string; error: string }>;
 }> {
   if (skillMode === 'none') {
-    return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
+    return {
+      block: '',
+      skillNames: [],
+      probedSkillNames: [],
+      probeDataMap: {},
+      failedProbeSkills: [],
+    };
   }
   const selectedSkills = await selectRelevantSafeLiveSkills(query);
   if (selectedSkills.length === 0) {
-    return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
+    return {
+      block: '',
+      skillNames: [],
+      probedSkillNames: [],
+      probeDataMap: {},
+      failedProbeSkills: [],
+    };
   }
 
   const lines = selectedSkills.map((s) => {
@@ -600,6 +671,7 @@ async function buildSafeLiveSkillsPromptBlock(
           args,
           parsedSample: cached.parsedSample,
           jsonBlock: cached.jsonBlock,
+          error: '',
         };
       }
       try {
@@ -614,7 +686,16 @@ async function buildSafeLiveSkillsPromptBlock(
           }).catch(() => null),
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 6500)),
         ]);
-        if (probeRes && probeRes.ok && probeRes.data_json) {
+        if (!probeRes) {
+          return {
+            toolName: skill.tool_name,
+            args,
+            parsedSample: null,
+            jsonBlock: '',
+            error: 'Live probe timeout (>6.5s)',
+          };
+        }
+        if (probeRes.ok && probeRes.data_json) {
           let parsedSample: unknown = null;
           try {
             parsedSample = JSON.parse(probeRes.data_json);
@@ -628,7 +709,14 @@ async function buildSafeLiveSkillsPromptBlock(
             'error' in (parsedSample as Record<string, unknown>) &&
             (parsedSample as Record<string, unknown>).error
           ) {
-            return { toolName: skill.tool_name, args, parsedSample: null, jsonBlock: '' };
+            const payloadErr = String((parsedSample as Record<string, unknown>).error);
+            return {
+              toolName: skill.tool_name,
+              args,
+              parsedSample: null,
+              jsonBlock: '',
+              error: payloadErr.slice(0, 180),
+            };
           }
           const compacted = JSON.stringify(compactJsonSample(parsedSample), null, 2).slice(0, 1400);
           LIVE_PROBE_CACHE.set(cacheKey, {
@@ -636,18 +724,31 @@ async function buildSafeLiveSkillsPromptBlock(
             parsedSample,
             jsonBlock: compacted,
           });
-          return { toolName: skill.tool_name, args, parsedSample, jsonBlock: compacted };
+          return { toolName: skill.tool_name, args, parsedSample, jsonBlock: compacted, error: '' };
         }
-      } catch {
-        // non-fatal
+        return {
+          toolName: skill.tool_name,
+          args,
+          parsedSample: null,
+          jsonBlock: '',
+          error: (probeRes.error || 'Skill returned ok=false').slice(0, 180),
+        };
+      } catch (e) {
+        return {
+          toolName: skill.tool_name,
+          args,
+          parsedSample: null,
+          jsonBlock: '',
+          error: (e instanceof Error ? e.message : String(e || 'Probe exception')).slice(0, 180),
+        };
       }
-      return { toolName: skill.tool_name, args, parsedSample: null, jsonBlock: '' };
     })
   );
 
   const probedSkillNames: string[] = [];
   const probeDataMap: Record<string, unknown> = {};
   const probeSections: string[] = [];
+  const failedProbeSkills: Array<{ toolName: string; error: string }> = [];
   for (const pr of probeResults) {
     if (pr.jsonBlock) {
       probedSkillNames.push(pr.toolName);
@@ -666,6 +767,20 @@ async function buildSafeLiveSkillsPromptBlock(
         envelopeJson,
         '```'
       );
+    } else if (pr.error) {
+      failedProbeSkills.push({ toolName: pr.toolName, error: pr.error });
+    }
+  }
+
+  const probeWarnSection: string[] = [];
+  if (failedProbeSkills.length > 0) {
+    probeWarnSection.push(
+      'CẢNH BÁO LIVE PROBE (công cụ bên dưới vừa lỗi khi thử gọi thật lúc build):'
+    );
+    for (const f of failedProbeSkills) {
+      probeWarnSection.push(
+        `- [PROBE FAILED] \`${f.toolName}\`: ${f.error}. BẮT BUỘC hiển thị banner lỗi rõ ràng kèm nút "Thử lại" (truyền \`{ fresh: true }\` khi bấm làm mới) VÀ ưu tiên gọi thêm API công khai HTTPS/RSS chính thức qua \`window.DuckSkills.fetchJson(...) / fetchText(...)\` nếu có thể để người dùng vẫn có dữ liệu thật (tuyệt đối 0 mock data).`
+      );
     }
   }
 
@@ -682,12 +797,14 @@ async function buildSafeLiveSkillsPromptBlock(
     ...lines,
     `Ví dụ gọi trong JS: ${exampleCalls}`,
     ...probeSections,
+    ...probeWarnSection,
   ].join('\n');
   return {
     block,
     skillNames: selectedSkills.map((s) => s.tool_name),
     probedSkillNames,
     probeDataMap,
+    failedProbeSkills,
   };
 }
 
@@ -855,8 +972,16 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     let liveSkillsCtx: {
       block: string;
       skillNames: string[];
+      probedSkillNames: string[];
       probeDataMap: Record<string, unknown>;
-    } = { block: '', skillNames: [], probeDataMap: {} };
+      failedProbeSkills: Array<{ toolName: string; error: string }>;
+    } = {
+      block: '',
+      skillNames: [],
+      probedSkillNames: [],
+      probeDataMap: {},
+      failedProbeSkills: [],
+    };
 
     try {
       clearSpeechMessage();
@@ -907,7 +1032,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               [],
               [],
               0,
-              2400
+              2400,
+              true
             ),
             40000,
             'thiết kế kiến trúc Web App (Pass 1/3)',
@@ -1132,6 +1258,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         args: {
           chars: verifiedCoreHtml.length,
           syntax_ok: corePassedQuality,
+          probed_ok: liveSkillsCtx.probedSkillNames.length,
+          probed_failed: liveSkillsCtx.failedProbeSkills.length,
         },
         ok: corePassedQuality,
         elapsed_ms: Math.round(performance.now() - pass2Start),

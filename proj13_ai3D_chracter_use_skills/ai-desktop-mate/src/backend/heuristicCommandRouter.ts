@@ -43,6 +43,9 @@ import {
   triggerWindowSwing,
 } from '../physics/physics';
 import { clearCachedVrm } from '../characters/vrmManager';
+import { triggerEggCountingRoutine } from '../frontend/features/liveWebEggUi';
+import { setWakeWordEnabled } from '../frontend/features/siriVoiceUi';
+import { setProactiveContextEnabled } from '../core/contextCompanion';
 import {
   createDetailedAnimeCharacter,
   createMicroDuckCharacter,
@@ -850,6 +853,58 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       deps.recordLearnedCommand('Vịt Tinh Nghịch');
       triggerGooseMischiefMode(true);
       deps.pushChatHistory('assistant', 'Đã bật chế độ Vịt Tinh Nghịch bám theo con trỏ chuột.');
+      return true;
+    }
+
+    if (
+      lower.includes('đếm trứng') ||
+      lower.includes('dem trung') ||
+      lower.includes('count egg') ||
+      lower.includes('có mấy quả trứng') ||
+      lower.includes('co may qua trung')
+    ) {
+      deps.recordLearnedCommand('Đếm Trứng');
+      const count = triggerEggCountingRoutine();
+      deps.pushChatHistory(
+        'assistant',
+        count > 0
+          ? `Đang chạy hoạt ảnh đếm ${count} quả trứng Live Web App trên màn hình!`
+          : 'Hiện chưa có quả trứng Live Web App nào — bạn có thể yêu cầu tớ tạo app mới để đẻ trứng ngay!'
+      );
+      return true;
+    }
+
+    if (
+      lower.includes('bật rảnh tay') ||
+      lower.includes('bat ranh tay') ||
+      lower.includes('bật wake word') ||
+      lower.includes('bật gọi vịt')
+    ) {
+      setWakeWordEnabled(true);
+      deps.pushChatHistory('assistant', 'Đã bật Voice Mode rảnh tay! Bạn chỉ cần nói "Này Vịt..." hoặc "Vịt ơi..." bất cứ lúc nào.');
+      return true;
+    }
+
+    if (
+      lower.includes('tắt rảnh tay') ||
+      lower.includes('tat ranh tay') ||
+      lower.includes('tắt wake word') ||
+      lower.includes('tắt gọi vịt')
+    ) {
+      setWakeWordEnabled(false);
+      deps.pushChatHistory('assistant', 'Đã tắt lắng nghe từ khóa rảnh tay (bạn vẫn dùng được Ctrl+Space hoặc giữ Ctrl+Shift+Space).');
+      return true;
+    }
+
+    if (lower.includes('tắt ngữ cảnh') || lower.includes('tắt phản ứng ngữ cảnh')) {
+      setProactiveContextEnabled(false);
+      deps.pushChatHistory('assistant', 'Đã tắt chế độ tự động thích nghi theo ngữ cảnh ứng dụng.');
+      return true;
+    }
+
+    if (lower.includes('bật ngữ cảnh') || lower.includes('bật phản ứng ngữ cảnh')) {
+      setProactiveContextEnabled(true);
+      deps.pushChatHistory('assistant', 'Đã bật Proactive Context Companion: Vịt sẽ tự im lặng khi bạn họp/chơi game fullscreen và cổ vũ khi build/test pass.');
       return true;
     }
 

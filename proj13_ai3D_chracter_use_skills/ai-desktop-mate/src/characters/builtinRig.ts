@@ -595,7 +595,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           const arenaFrame = stepMicroDuckRl(delta, false);
           if (arenaFrame) {
             updateRlArena3d(arenaFrame, delta, elapsed);
-            updateRealMicroDuckVisuals(arenaFrame, elapsed, delta);
+            const rlOv = getAnimationRlOverlayCommand();
+            updateRealMicroDuckVisuals(arenaFrame, elapsed, delta, rlOv.active ? rlOv.beakOpen : 0);
           }
           prevDesktopStateForRl = appState.state;
           return;
@@ -706,8 +707,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           cmdHeadRoll = animOverlay.headRoll;
           cmdBodyX = animOverlay.bodyX;
           cmdBodyY = animOverlay.bodyY;
-          cmdBodyZ = THREE.MathUtils.clamp(cmdBodyZ + animOverlay.bodyZ, -0.028, 0.028);
-          cmdBodyRoll = THREE.MathUtils.clamp(cmdBodyRoll + animOverlay.bodyRoll, -0.38, 0.38);
+          cmdBodyZ = THREE.MathUtils.clamp(cmdBodyZ + animOverlay.bodyZ, -0.034, 0.034);
+          cmdBodyRoll = THREE.MathUtils.clamp(cmdBodyRoll + animOverlay.bodyRoll, -0.44, 0.44);
           cmdBodyPitch = animOverlay.bodyPitch;
           cmdBodyYaw = animOverlay.bodyYaw;
         }
@@ -750,7 +751,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             const latPx = frame.dyLateralMeters * MICRODUCK_METERS_TO_PX * appState.modelScale;
             appState.posX = THREE.MathUtils.clamp(appState.posX + latPx * 0.65, 80, Math.max(80, appState.W - 80));
           }
-          updateRealMicroDuckVisuals(frame, elapsed, delta);
+          const rlOv = getAnimationRlOverlayCommand();
+          updateRealMicroDuckVisuals(frame, elapsed, delta, rlOv.active ? rlOv.beakOpen : 0);
         }
         return;
       }
@@ -768,7 +770,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
       prevDesktopStateForRl = appState.state;
       const pausedFrame = stepMicroDuckRl(delta, true);
       if (pausedFrame) {
-        updateRealMicroDuckVisuals(pausedFrame, elapsed, delta);
+        const rlOv = getAnimationRlOverlayCommand();
+        updateRealMicroDuckVisuals(pausedFrame, elapsed, delta, rlOv.active ? rlOv.beakOpen : 0);
       }
       return;
     }

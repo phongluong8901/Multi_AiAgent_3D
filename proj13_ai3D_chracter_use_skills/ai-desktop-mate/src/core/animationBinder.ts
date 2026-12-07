@@ -379,8 +379,61 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     ledColor: () => 0xfbbf24,
     pose: (_t, p) => ({ rootRotY: p * TAU * 1.5 }),
   },
-  /* ===== 11 HOẠT ẢNH CHUYÊN BIỆT ĐA PHA CHO MICRODUCK ===== */
+  /* ===== 12 HOẠT ẢNH CHUYÊN BIỆT ĐA PHA CHO MICRODUCK ===== */
   // Nhóm A: Cảm xúc & Tương tác xã hội
+  {
+    id: 'egg_counting',
+    label: 'Đếm Trứng Live App',
+    group: 'lifelike',
+    defaultDuration: 3.8,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Quay đầu điểm danh từng quả trứng Live Web App từ trái sang phải, gật đầu há mỏ đếm nhịp rồi vỗ cánh ăn mừng',
+    phaseNote: 'Điểm danh 4 nhịp -> Há mỏ đếm -> Vỗ cánh reo vui',
+    soundCues: [
+      { atSec: 0.35, sound: 'beak_tap' },
+      { atSec: 1.05, sound: 'beak_tap' },
+      { atSec: 1.75, sound: 'beak_tap' },
+      { atSec: 2.45, sound: 'curious' },
+      { atSec: 3.15, sound: 'chirp' },
+    ],
+    ledColor: (_t, p) => (p < 0.78 ? 0xfbbf24 : 0x34d399),
+    pose: (t, p) => {
+      if (p < 0.78) {
+        const uTotal = (p / 0.78) * 4;
+        const idx = Math.min(3, Math.floor(uTotal));
+        const u = uTotal - idx;
+        const yawTargets = [-0.52, -0.18, 0.18, 0.52];
+        const prevYaw = idx > 0 ? yawTargets[idx - 1] : 0;
+        const curYaw = prevYaw + (yawTargets[idx] - prevYaw) * Math.min(1, u * 2.6);
+        const nod = Math.sin(u * Math.PI);
+        return {
+          rootRotY: curYaw * 0.38,
+          headY: curYaw,
+          headX: 0.24 * nod,
+          headZ: Math.sin(t * 4.2) * 0.06,
+          neckX: 0.12 * nod,
+          torsoX: 0.08 * nod,
+          beak: 0.38 * nod,
+          wingLZ: -0.34 * nod,
+          wingRZ: 0.34 * nod,
+          tailY: Math.sin(t * 9.5) * 0.18,
+          hipsY: -3.5 * nod,
+        };
+      }
+      const f = (p - 0.78) / 0.22;
+      const hop = Math.sin(f * Math.PI);
+      return {
+        hipsY: 14 * hop,
+        headX: -0.18 * hop,
+        headY: Math.sin(f * Math.PI * 2) * 0.22,
+        beak: 0.44 * hop,
+        wingLZ: -0.78 * hop,
+        wingRZ: 0.78 * hop,
+        tailY: Math.sin(t * 16) * 0.28,
+      };
+    },
+  },
   {
     id: 'curious_inspect',
     label: 'Tò Mò Quan Sát',
@@ -3096,6 +3149,7 @@ export interface AnimationRlOverlayCommand {
   bodyRoll: number;
   bodyPitch: number;
   bodyYaw: number;
+  beakOpen: number;
 }
 
 const rlOverlayState: AnimationRlOverlayCommand = {
@@ -3110,6 +3164,7 @@ const rlOverlayState: AnimationRlOverlayCommand = {
   bodyRoll: 0,
   bodyPitch: 0,
   bodyYaw: 0,
+  beakOpen: 0,
 };
 
 export function getAnimationRlOverlayCommand(): AnimationRlOverlayCommand {
@@ -3117,16 +3172,59 @@ export function getAnimationRlOverlayCommand(): AnimationRlOverlayCommand {
 }
 
 const CLIP_TO_RL_POLICY_MAP: Record<string, MicroDuckRlPolicyId> = {
+  // Lăn / Lộn nhào vật lý
   front_flip: 'roulade',
   celebrate_backhop: 'roulade',
+  hero_captain_endgame: 'roulade',
+  hero_spiderman_web: 'sideroll',
+  // Xoay vòng thăng bằng
   dizzy_spin: 'spin',
   twirl: 'spin',
+  duck_multiverse: 'spin',
+  astro_element_sphere: 'spin',
+  skill_forge_cast: 'spin',
+  paparazzi_pose: 'spin',
+  // Ngồi gọn / nghỉ / học / tập trung
   shy_sit: 'sitstand',
   dramatic_flop: 'sitstand',
   sleepy_doze: 'sitstand',
+  reading_study: 'sitstand',
+  pipe_ponder: 'sitstand',
+  coffee_sip: 'sitstand',
+  weather_sunbathe: 'sitstand',
+  sad: 'sitstand',
+  facepalm: 'sitstand',
+  typing: 'sitstand',
+  // Lết lùi / run rẩy né tránh
+  weather_shiver: 'backwards_scoot',
+  shiver: 'backwards_scoot',
+  // Đi bộ / Diễu hành / Chạy báo tin
+  royal_parade: 'velocity',
+  proud_carry: 'velocity',
+  mail_deliver: 'running',
+  hero_santa_sleigh: 'running',
+  // Vươn vai / Đứng thẳng
+  wake_stretch: 'stand',
+  stretch: 'stand',
+  focus_guard: 'stand',
+  // Rình mồi / Cúi gắp
   stalking_crouch: 'ground_pick',
   bug_squish: 'ground_pick',
 };
+
+const FULL_BODY_ACROBATIC_RL_POLICIES = new Set<MicroDuckRlPolicyId>([
+  'roulade',
+  'sideroll',
+  'standup',
+  'spin',
+  'velocity',
+  'running',
+  'backwards_scoot',
+  'ball_kick',
+  'ball_kick_left',
+  'ground_pick',
+  'step_up',
+]);
 
 let rlSitRestoreTimer: number | null = null;
 
@@ -3317,6 +3415,7 @@ export function stopAllClips() {
     pl.duration = Math.min(pl.duration, pl.t + 0.16);
   }
   rlOverlayState.active = false;
+  rlOverlayState.beakOpen = 0;
   if (rlSitRestoreTimer !== null) {
     window.clearTimeout(rlSitRestoreTimer);
     rlSitRestoreTimer = null;
@@ -3852,6 +3951,7 @@ export function applyAnimationOverlayFrame(delta: number) {
 
   if (players.length === 0 && accum.rootY === 0) {
     rlOverlayState.active = false;
+    rlOverlayState.beakOpen = 0;
     return;
   }
 
@@ -3883,27 +3983,58 @@ export function applyAnimationOverlayFrame(delta: number) {
 
   if (isRealMicroDuckMounted()) {
     rlOverlayState.active = players.length > 0;
-    rlOverlayState.headPitch = THREE.MathUtils.clamp(accum.headX * 0.85, -0.40, 0.40);
-    rlOverlayState.neckPitch = THREE.MathUtils.clamp(-accum.neckX * 0.55 - accum.headX * 0.25, -0.38, 0.38);
-    rlOverlayState.headYaw = THREE.MathUtils.clamp(accum.headY * 0.95, -0.50, 0.50);
-    rlOverlayState.headRoll = THREE.MathUtils.clamp(accum.headZ * 0.85, -0.32, 0.32);
-    rlOverlayState.bodyZ = THREE.MathUtils.clamp((accum.hipsY / 20) * 0.026 + (accum.rootY / 45) * 0.018, -0.028, 0.028);
-    rlOverlayState.bodyPitch = THREE.MathUtils.clamp((accum.torsoX + accum.rootRotX * 0.35) * 0.75, -0.38, 0.38);
-    rlOverlayState.bodyRoll = THREE.MathUtils.clamp((accum.torsoZ + accum.rootRotZ * 0.45) * 0.80, -0.36, 0.36);
-    rlOverlayState.bodyYaw = THREE.MathUtils.clamp(accum.rootRotY * 0.65, -0.42, 0.42);
-    rlOverlayState.bodyX = THREE.MathUtils.clamp((accum.hipsZ / 25) * 0.015, -0.018, 0.018);
+    rlOverlayState.headPitch = THREE.MathUtils.clamp(accum.headX * 1.15, -0.58, 0.58);
+    rlOverlayState.neckPitch = THREE.MathUtils.clamp(-accum.neckX * 0.85 - accum.headX * 0.35, -0.52, 0.52);
+    rlOverlayState.headYaw = THREE.MathUtils.clamp(accum.headY * 1.15, -0.72, 0.72);
+    rlOverlayState.headRoll = THREE.MathUtils.clamp(accum.headZ * 1.10, -0.45, 0.45);
+    rlOverlayState.bodyZ = THREE.MathUtils.clamp((accum.hipsY / 18) * 0.032 + (accum.rootY / 42) * 0.022, -0.034, 0.034);
+    rlOverlayState.bodyPitch = THREE.MathUtils.clamp((accum.torsoX + accum.rootRotX * 0.45) * 0.95, -0.48, 0.48);
+    rlOverlayState.bodyRoll = THREE.MathUtils.clamp((accum.torsoZ + accum.rootRotZ * 0.55) * 0.95, -0.44, 0.44);
+    rlOverlayState.bodyYaw = THREE.MathUtils.clamp(accum.rootRotY * 0.85, -0.55, 0.55);
+    rlOverlayState.bodyX = THREE.MathUtils.clamp((accum.hipsZ / 25) * 0.020, -0.024, 0.024);
     rlOverlayState.bodyY = 0;
+    rlOverlayState.beakOpen = THREE.MathUtils.clamp(
+      Math.max(0, accum.beak) + Math.max(0, -accum.beakUpper) * 0.45,
+      0,
+      0.56
+    );
 
-    if (
-      group &&
-      players.some(
+    // Hybrid Visual-RL Sync (0ms): bổ sung chuyển động bật nhảy, xoay thân và nhún đàn hồi
+    // đồng pha 0ms với mỏ & âm thanh cho các clip biểu cảm chạy trên stand/sitstand
+    const runningAcrobaticRl = players.some((p) => {
+      const pol = p.clip.rlPolicy ?? CLIP_TO_RL_POLICY_MAP[p.clip.id];
+      return Boolean(pol && FULL_BODY_ACROBATIC_RL_POLICIES.has(pol));
+    });
+
+    if (group && !isRlArena3dActive() && !runningAcrobaticRl) {
+      const isHeroFloat = players.some(
         (p) =>
           p.clip.id === 'levitate' ||
           p.clip.id === 'hero_ironman_snap' ||
           p.clip.id === 'hero_thor_endgame'
-      )
-    ) {
-      push(group, 'pos', 'y', accum.rootY * s);
+      );
+      const hopLift = isHeroFloat
+        ? accum.rootY * s
+        : (Math.max(0, accum.rootY) + Math.max(0, accum.hipsY - 2.5) * 1.15) * s;
+      if (Math.abs(hopLift) > 0.05) {
+        push(group, 'pos', 'y', hopLift);
+      }
+      if (Math.abs(accum.rootX) > 0.05) {
+        push(group, 'pos', 'x', THREE.MathUtils.clamp(accum.rootX * 0.72, -38, 38) * s);
+      }
+      if (Math.abs(accum.rootRotY) > 1e-4) {
+        push(group, 'rot', 'y', THREE.MathUtils.clamp(accum.rootRotY * 0.52, -0.58, 0.58));
+      }
+      const wingSway = (accum.wingLZ + accum.wingRZ) * 0.12;
+      const hybridRoll = THREE.MathUtils.clamp(accum.rootRotZ * 0.42 + wingSway, -0.26, 0.26);
+      if (Math.abs(hybridRoll) > 1e-4) {
+        push(group, 'rot', 'z', hybridRoll);
+      }
+      if (Math.abs(accum.scaleX) > 1e-4 || Math.abs(accum.scaleY) > 1e-4) {
+        push(group, 'scale', 'x', THREE.MathUtils.clamp(1 + accum.scaleX * 0.5, 0.86, 1.16));
+        push(group, 'scale', 'y', THREE.MathUtils.clamp(1 + accum.scaleY * 0.5, 0.86, 1.16));
+        push(group, 'scale', 'z', THREE.MathUtils.clamp(1 + accum.scaleX * 0.5, 0.86, 1.16));
+      }
     }
     return;
   }

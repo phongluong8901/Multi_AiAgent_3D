@@ -15,7 +15,7 @@ import {
 
 export type EngCoachTab = 'learn' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
-type QuizMode = 'mc' | 'cloze' | 'dictation';
+type QuizMode = 'mc' | 'vi2en' | 'cloze' | 'dictation';
 
 interface EngStreakMeta {
   streak: number;
@@ -126,7 +126,12 @@ let quizAnswered = false;
 
 let speakSampleMode: 'example' | 'word' = 'example';
 let recognition: any = null;
+let speakMediaRec: MediaRecorder | null = null;
+let speakMediaStream: MediaStream | null = null;
+let speakMediaChunks: Blob[] = [];
+let speakVadTimer: number | null = null;
 let isMicListening = false;
+let srsSearchQuery = '';
 let roleplayHistory: EngRoleplayTurn[] = [];
 let lastTransResult: EngTransHistoryItem | null = null;
 let transHistory: EngTransHistoryItem[] = [];
@@ -214,12 +219,15 @@ function renderKpiBadges() {
   const meta = readStreakMeta();
   const nowSec = Math.floor(Date.now() / 1000);
   const dueCount = srsDeck.filter((item) => isWordDueNow(item, nowSec)).length;
+  const masteredCount = srsDeck.filter((item) => (item.mastery_level ?? 0) >= 3).length;
 
   const mongoBadge = document.getElementById('eng-coach-mongo-badge');
   const streakBadge = document.getElementById('eng-coach-streak-badge');
   const dailyBadge = document.getElementById('eng-coach-daily-badge');
+  const dailyFill = document.getElementById('eng-daily-progress-fill');
   const dueBadge = document.getElementById('eng-coach-due-badge');
   const srsCountBadge = document.getElementById('eng-srs-count-badge');
+  const masteredPill = document.getElementById('eng-srs-mastered-pill');
 
   if (mongoBadge) {
     mongoBadge.textContent =
@@ -233,12 +241,32 @@ function renderKpiBadges() {
   if (dailyBadge) {
     dailyBadge.textContent = `Hôm nay: ${meta.dailyCount}/${meta.dailyGoal} từ`;
   }
+  if (dailyFill) {
+    const pct = Math.min(100, Math.round((meta.dailyCount / Math.max(1, meta.dailyGoal)) * 100));
+    dailyFill.style.width = `${pct}%`;
+  }
   if (dueBadge) {
     dueBadge.textContent = `Cần ôn SRS: ${dueCount}`;
   }
   if (srsCountBadge) {
     srsCountBadge.textContent = String(srsDeck.length);
   }
+  if (masteredPill) {
+    masteredPill.textContent = `Thành thạo: ${masteredCount}/${srsDeck.length}`;
+  }
+}
+
+function cycleDailyGoal() {
+  const goals = [10, 15, 20, 30];
+  const meta = readStreakMeta();
+  const idx = goals.indexOf(meta.dailyGoal);
+  meta.dailyGoal = goals[(idx + 1) % goals.length];
+  try {
+    localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore
+  }
+  renderKpiBadges();
 }
 
 async function refreshCloudStatsAndSrs() {
@@ -475,10 +503,21 @@ function renderSrsList() {
   listEl.innerHTML = '';
 
   const nowSec = Math.floor(Date.now() / 1000);
+  const q = srsSearchQuery.trim().toLowerCase();
   const filtered = srsDeck.filter((item) => {
-    if (srsFilter === 'due') return isWordDueNow(item, nowSec);
-    if (srsFilter === 'starred') return Boolean(item.is_starred);
-    return true;
+    const passMode =
+      srsFilter === 'due'
+        ? isWordDueNow(item, nowSec)
+        : srsFilter === 'starred'
+          ? Boolean(item.is_starred)
+          : true;
+    if (!passMode) return false;
+    if (!q) return true;
+    return (
+      item.word.toLowerCase().includes(q) ||
+      (item.meaning_vi || '').toLowerCase().includes(q) ||
+      (item.topic || '').toLowerCase().includes(q)
+    );
   });
 
   if (filtered.length === 0) {
@@ -575,7 +614,12 @@ function renderSrsList() {
 
 function updateQuizScoreUi() {
   const lbl = document.getElementById('eng-quiz-score-label');
-  if (lbl) lbl.textContent = `Điểm: ${quizScore}/${quizTotal} | Chuỗi: ${quizStreak}`;
+  if (!lbl) return;
+  const acc = quizTotal > 0 ? Math.round((quizScore / quizTotal) * 100) : 0;
+  lbl.textContent =
+    quizTotal > 0
+      ? `Điểm: ${quizScore}/${quizTotal} (${acc}%) | Chuỗi: ${quizStreak}`
+      : `Điểm: 0/0 | Chuỗi: 0`;
 }
 
 function maskWordInSentence(sentence: string, word: string): string {
@@ -609,6 +653,11 @@ async function buildNextQuizQuestion() {
   }
 
   let pick = candidates[Math.floor(Math.random() * candidates.length)];
+  const nowSec = Math.floor(Date.now() / 1000);
+  const dueSrs = srsDeck.filter((item) => isWordDueNow(item, nowSec));
+  if (dueSrs.length > 0 && Math.random() < 0.6) {
+    pick = dueSrs[Math.floor(Math.random() * dueSrs.length)];
+  }
   if (!pick.meaning_vi || pick.meaning_vi.toLowerCase() === pick.word.toLowerCase()) {
     pick = await translateEnglishItemToVi(pick, false).catch(() => pick);
   }
@@ -640,6 +689,7 @@ async function buildNextQuizQuestion() {
       btn.type = 'button';
       btn.className = 'eng-quiz-opt-btn';
       btn.textContent = choice.meaning_vi || choice.definition_en || choice.word;
+      btn.dataset.choiceWord = choice.word.toLowerCase();
       btn.addEventListener('click', () => {
         if (quizAnswered) return;
         const ok = choice.word.toLowerCase() === pick.word.toLowerCase();
@@ -648,6 +698,31 @@ async function buildNextQuizQuestion() {
       optsEl.appendChild(btn);
     });
     playEnglishVocabAudio(pick);
+  } else if (quizMode === 'vi2en') {
+    optsEl.style.display = 'grid';
+    inputWrap.style.display = 'none';
+    promptEl.textContent = `Nghĩa "${pick.meaning_vi || pick.definition_en}" (${pick.part_of_speech || 'word'}) tương ứng với từ tiếng Anh nào?`;
+    hintEl.textContent = pick.example_vi ? `Ngữ cảnh: ${pick.example_vi}` : `Chủ đề: ${pick.topic} (${pick.level || 'B2'})`;
+
+    const distractors = candidates
+      .filter((c) => c.word.toLowerCase() !== pick.word.toLowerCase())
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    const choices = [pick, ...distractors].sort(() => Math.random() - 0.5);
+
+    choices.forEach((choice) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'eng-quiz-opt-btn';
+      btn.textContent = `${choice.word}${choice.phonetic ? ` (${choice.phonetic})` : ''}`;
+      btn.dataset.choiceWord = choice.word.toLowerCase();
+      btn.addEventListener('click', () => {
+        if (quizAnswered) return;
+        const ok = choice.word.toLowerCase() === pick.word.toLowerCase();
+        finishQuizAttempt(ok, pick, btn);
+      });
+      optsEl.appendChild(btn);
+    });
   } else if (quizMode === 'cloze') {
     optsEl.style.display = 'none';
     inputWrap.style.display = 'flex';
@@ -688,7 +763,11 @@ function finishQuizAttempt(isCorrect: boolean, target: EnglishVocabItem, clicked
     previewClip('facepalm');
     if (clickedBtn) clickedBtn.classList.add('is-wrong');
     document.querySelectorAll('#eng-quiz-options .eng-quiz-opt-btn').forEach((node) => {
-      if ((node.textContent || '') === (target.meaning_vi || target.definition_en || target.word)) {
+      const cw = (node as HTMLElement).dataset.choiceWord;
+      if (
+        cw === target.word.toLowerCase() ||
+        (node.textContent || '') === (target.meaning_vi || target.definition_en || target.word)
+      ) {
         node.classList.add('is-correct');
       }
     });
@@ -779,16 +858,130 @@ function scoreSpokenTranscript() {
   }
 }
 
+function stopMediaFallbackRecording() {
+  if (speakVadTimer !== null) {
+    window.clearTimeout(speakVadTimer);
+    speakVadTimer = null;
+  }
+  if (speakMediaRec && speakMediaRec.state !== 'inactive') {
+    try {
+      speakMediaRec.stop();
+    } catch { }
+  }
+  if (speakMediaStream) {
+    try {
+      speakMediaStream.getTracks().forEach((t) => t.stop());
+    } catch { }
+    speakMediaStream = null;
+  }
+}
+
+function blobToBase64Eng(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onloadend = () => {
+      const res = typeof r.result === 'string' ? r.result : '';
+      const idx = res.indexOf(',');
+      resolve(idx >= 0 ? res.slice(idx + 1) : res);
+    };
+    r.onerror = () => reject(new Error('Audio read failed'));
+    r.readAsDataURL(blob);
+  });
+}
+
+async function startMediaRecorderShadowing(
+  btn: HTMLElement | null,
+  statusEl: HTMLElement | null,
+  transcriptEl: HTMLTextAreaElement | null
+) {
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+    if (statusEl) statusEl.textContent = 'Không mở được Micro trên thiết bị này';
+    return;
+  }
+  try {
+    speakMediaStream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    });
+    const mime = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+      ? 'audio/webm;codecs=opus'
+      : 'audio/webm';
+    speakMediaChunks = [];
+    const rec = MediaRecorder.isTypeSupported(mime)
+      ? new MediaRecorder(speakMediaStream, { mimeType: mime })
+      : new MediaRecorder(speakMediaStream);
+    speakMediaRec = rec;
+    isMicListening = true;
+    if (btn) btn.textContent = 'Dừng & Chấm (9Router)...';
+    if (statusEl) statusEl.textContent = 'Đang thu giọng nói (en-US)... Nhấn lại để chấm!';
+
+    rec.ondataavailable = (ev) => {
+      if (ev.data && ev.data.size > 0) speakMediaChunks.push(ev.data);
+    };
+    rec.onstop = () => {
+      const chunks = speakMediaChunks;
+      speakMediaChunks = [];
+      speakMediaRec = null;
+      isMicListening = false;
+      if (speakMediaStream) {
+        try {
+          speakMediaStream.getTracks().forEach((t) => t.stop());
+        } catch { }
+        speakMediaStream = null;
+      }
+      if (btn) btn.textContent = 'Bật Mic Nói (en-US)';
+      if (chunks.length === 0) {
+        if (statusEl) statusEl.textContent = 'Chưa thu được âm thanh';
+        return;
+      }
+      const blob = new Blob(chunks, { type: rec.mimeType || mime });
+      void (async () => {
+        if (statusEl) statusEl.textContent = 'Đang nhận diện phát âm (en-US)...';
+        try {
+          const audioBase64 = await blobToBase64Eng(blob);
+          const transcript = (
+            await invoke<string>('transcribe_audio_9router', {
+              audioBase64,
+              mimeType: rec.mimeType || mime,
+              lang: 'en',
+            })
+          ).trim();
+          if (transcriptEl) transcriptEl.value = transcript;
+          if (statusEl) statusEl.textContent = transcript ? 'Đã chấm xong phiên nói' : 'Chưa nghe rõ lời nói';
+          if (transcript) scoreSpokenTranscript();
+        } catch (err) {
+          if (statusEl) statusEl.textContent = `Lỗi STT: ${String(err)}`;
+        }
+      })();
+    };
+    rec.start(250);
+    speakVadTimer = window.setTimeout(() => {
+      if (isMicListening && speakMediaRec?.state === 'recording') {
+        stopMediaFallbackRecording();
+      }
+    }, 9500);
+  } catch (err) {
+    isMicListening = false;
+    if (btn) btn.textContent = 'Bật Mic Nói (en-US)';
+    if (statusEl) statusEl.textContent = `Không mở được Micro (${String(err)})`;
+  }
+}
+
 function toggleMicShadowing() {
   const btn = document.getElementById('btn-speak-mic-toggle');
   const statusEl = document.getElementById('eng-speak-mic-status');
   const transcriptEl = document.getElementById('eng-speak-transcript') as HTMLTextAreaElement | null;
 
-  if (isMicListening && recognition) {
-    try {
-      recognition.stop();
-    } catch {
-      // ignore
+  if (isMicListening) {
+    if (recognition) {
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (speakMediaRec) {
+      stopMediaFallbackRecording();
+      return;
     }
     isMicListening = false;
     if (btn) btn.textContent = 'Bật Mic Nói (en-US)';
@@ -797,9 +990,10 @@ function toggleMicShadowing() {
     return;
   }
 
+  stopDuckVoiceTts();
   const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
   if (!SR) {
-    if (statusEl) statusEl.textContent = 'WebView chưa hỗ trợ Web Speech Recognition — hãy gõ câu thử vào ô dưới';
+    void startMediaRecorderShadowing(btn, statusEl, transcriptEl);
     return;
   }
 
@@ -820,10 +1014,10 @@ function toggleMicShadowing() {
     }
     if (transcriptEl) transcriptEl.value = text.trim();
   };
-  recognition.onerror = (ev: any) => {
+  recognition.onerror = () => {
     isMicListening = false;
-    if (btn) btn.textContent = 'Bật Mic Nói (en-US)';
-    if (statusEl) statusEl.textContent = `Lỗi Mic: ${String(ev?.error || 'no-speech')}`;
+    recognition = null;
+    void startMediaRecorderShadowing(btn, statusEl, transcriptEl);
   };
   recognition.onend = () => {
     isMicListening = false;
@@ -832,8 +1026,67 @@ function toggleMicShadowing() {
     scoreSpokenTranscript();
   };
 
-  stopDuckVoiceTts();
   recognition.start();
+}
+
+async function askAiPronunciationCoach() {
+  const targetText = document.getElementById('eng-speak-target-text')?.textContent?.trim() || '';
+  const spokenText =
+    (document.getElementById('eng-speak-transcript') as HTMLTextAreaElement | null)?.value.trim() || '';
+  const scoreBox = document.getElementById('eng-speak-score-box');
+  const btn = document.getElementById('btn-speak-ai-coach') as HTMLButtonElement | null;
+  if (!scoreBox || !targetText) return;
+
+  if (btn) btn.disabled = true;
+  scoreBox.textContent = 'Đang nhờ AI English Coach phân tích trọng âm, nối âm & lỗi sai...';
+  try {
+    const prompt = spokenText
+      ? `Target English: "${targetText}"\nLearner spoke/typed: "${spokenText}"\nGive concise Vietnamese pronunciation & rhythm coaching: highlight mispronounced/missed words, IPA stress tips, and 1 encouragement line (under 75 words, zero emojis).`
+      : `Target English: "${targetText}"\nGive concise Vietnamese speaking coach tips: word stress, linking sounds (connected speech), and intonation cue (under 65 words, zero emojis).`;
+    const res = await askEnglishCoachAi('Pronunciation & Rhythm Coach', prompt, []);
+    scoreBox.textContent = `[AI COACH • ${res.engine}] ${res.reply}`;
+  } catch (err) {
+    scoreBox.textContent = `[AI OFFLINE] ${String(err)}`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function exportSrsDeckCsv() {
+  if (srsDeck.length === 0) return;
+  const esc = (v: string | number | boolean | undefined) => {
+    const s = String(v ?? '');
+    return /[,"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['word', 'phonetic', 'pos', 'meaning_vi', 'definition_en', 'example_en', 'topic', 'level', 'mastery_level', 'starred'];
+  const lines = [
+    header.join(','),
+    ...srsDeck.map((w) =>
+      [
+        esc(w.word),
+        esc(w.phonetic),
+        esc(w.part_of_speech),
+        esc(w.meaning_vi),
+        esc(w.definition_en),
+        esc(w.example_en),
+        esc(w.topic),
+        esc(w.level),
+        esc(w.mastery_level ?? 0),
+        esc(Boolean(w.is_starred)),
+      ].join(',')
+    ),
+  ];
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `duck_english_srs_${todayIsoDate()}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  window.setTimeout(() => {
+    a.remove();
+    URL.revokeObjectURL(url);
+  }, 800);
 }
 
 function renderRoleplayHistory() {
@@ -1260,11 +1513,16 @@ export function toggleEnglishCoachModal(
       if (inp) inp.value = options.wordQuery;
       void handleSearchVocab(true);
     }
-  } else if (isMicListening && recognition) {
-    try {
-      recognition.stop();
-    } catch {
-      // ignore
+  } else if (isMicListening) {
+    if (recognition) {
+      try {
+        recognition.stop();
+      } catch {
+        // ignore
+      }
+    }
+    if (speakMediaRec) {
+      stopMediaFallbackRecording();
     }
     isMicListening = false;
   }
@@ -1327,6 +1585,56 @@ export function initEnglishCoachUi(host: EngCoachHost) {
 
   document.getElementById('btn-close-english-coach')?.addEventListener('click', () => {
     toggleEnglishCoachModal(false);
+  });
+
+  document.getElementById('eng-coach-daily-badge')?.addEventListener('click', () => {
+    cycleDailyGoal();
+  });
+
+  document.getElementById('eng-srs-search-input')?.addEventListener('input', (ev) => {
+    srsSearchQuery = (ev.target as HTMLInputElement).value || '';
+    renderSrsList();
+  });
+
+  document.getElementById('btn-eng-srs-export')?.addEventListener('click', () => {
+    exportSrsDeckCsv();
+  });
+
+  document.getElementById('btn-eng-trans-paste')?.addEventListener('click', async () => {
+    const inp = document.getElementById('eng-trans-input') as HTMLTextAreaElement | null;
+    try {
+      const clip = (await navigator.clipboard?.readText())?.trim() || '';
+      if (clip && inp) {
+        inp.value = clip;
+        void handleQuickTranslate();
+      }
+    } catch {
+      // ignore permission denial
+    }
+  });
+
+  window.addEventListener('keydown', (ev) => {
+    if (!appState.isEnglishCoachOpen) return;
+    const tag = (ev.target as HTMLElement | null)?.tagName || '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (activeTab === 'learn') {
+      if (ev.code === 'Space') {
+        ev.preventDefault();
+        document.getElementById('eng-flashcard-inner')?.classList.toggle('is-flipped');
+      } else if (ev.key === '1') {
+        void handleGradeSrsQuality(1);
+      } else if (ev.key === '2') {
+        void handleGradeSrsQuality(3);
+      } else if (ev.key === '3') {
+        void handleGradeSrsQuality(4);
+      } else if (ev.key === '4') {
+        void handleGradeSrsQuality(5);
+      } else if (ev.key.toLowerCase() === 's') {
+        playEnglishVocabAudio(currentCard, { slow: false });
+      } else if (ev.key.toLowerCase() === 'n') {
+        void handleDrawRandomCard();
+      }
+    }
   });
 
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
@@ -1466,6 +1774,10 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     if (quizTarget) playEnglishVocabAudio(quizTarget, { slow: false });
   });
 
+  document.getElementById('btn-quiz-play-slow')?.addEventListener('click', () => {
+    if (quizTarget) playEnglishVocabAudio(quizTarget, { slow: true });
+  });
+
   const submitTextQuiz = () => {
     if (quizAnswered || !quizTarget) return;
     const inp = document.getElementById('eng-quiz-text-input') as HTMLInputElement | null;
@@ -1483,6 +1795,15 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   document.getElementById('btn-speak-listen-sample')?.addEventListener('click', () => {
     const txt = document.getElementById('eng-speak-target-text')?.textContent?.trim();
     if (txt) void speakEnglishTts(txt, false);
+  });
+
+  document.getElementById('btn-speak-listen-slow')?.addEventListener('click', () => {
+    const txt = document.getElementById('eng-speak-target-text')?.textContent?.trim();
+    if (txt) void speakEnglishTts(txt, true);
+  });
+
+  document.getElementById('btn-speak-ai-coach')?.addEventListener('click', () => {
+    void askAiPronunciationCoach();
   });
 
   document.getElementById('btn-speak-use-example')?.addEventListener('click', () => {

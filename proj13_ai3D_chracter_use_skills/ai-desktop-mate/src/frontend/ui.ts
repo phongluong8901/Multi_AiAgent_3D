@@ -934,12 +934,58 @@ export function setBubbleThinkingState(active: boolean, label = 'Duck AI đang s
   }
 }
 
+let lastAutoMoodClipAt = 0;
+
+function syncAutoMoodFromReply(msg: string) {
+  if (appState.quietCompanionMode) return;
+  const clean = (msg || '').trim();
+  if (!clean || clean.length < 4) return;
+
+  const isErr = /^\[(LỖI|ERROR)/i.test(clean) || /\b(thất bại|lỗi kết nối|không thể|bị lỗi)\b/i.test(clean);
+  const isWarn = /^\[(WARN|CẢNH BÁO|BIẾN ĐỘNG)/i.test(clean);
+  const isOk =
+    /^\[(SUCCESS|LIVE WEB APP|ĐÁP ÁN|CHÍNH XÁC)/i.test(clean) ||
+    /\b(thành công|hoàn tất|xong rồi|tuyệt vời|chính xác|đã lưu|đã dựng)\b/i.test(clean);
+  const isQuestion = !isErr && !isWarn && /\?\s*$/.test(clean);
+
+  if (isErr) {
+    appState.setExpression('sad', 2.8);
+  } else if (isWarn) {
+    appState.setExpression('surprised', 2.4);
+  } else if (isOk) {
+    appState.setExpression('happy', 2.8);
+  }
+
+  const now = Date.now();
+  if (now - lastAutoMoodClipAt < 4500) return;
+
+  let clipId = '';
+  if (isErr) clipId = 'facepalm';
+  else if (isWarn) clipId = 'curious_inspect';
+  else if (isOk) clipId = 'happy_wiggle';
+  else if (isQuestion) clipId = 'curious_inspect';
+
+  if (clipId && (appState.state === 'IDLE' || appState.state === 'WAVING')) {
+    lastAutoMoodClipAt = now;
+    window.dispatchEvent(new CustomEvent('duck-play-clip-request', { detail: { clip: clipId } }));
+  }
+}
+
 export function speakMessage(msg: string) {
   setBubbleThinkingState(false);
   typewriterTarget = msg;
   typewriterIndex = 0;
   typewriterAcc = 0;
-  if (bubbleContent) bubbleContent.textContent = '';
+  if (bubbleContent) {
+    bubbleContent.textContent = '';
+    const isEngTip =
+      msg.startsWith('[HỌC TIẾNG ANH') ||
+      msg.startsWith('[ENGLISH') ||
+      msg.startsWith('[ĐỐ VUI TIẾNG ANH') ||
+      msg.startsWith('[ĐÁP ÁN]');
+    bubbleContent.classList.toggle('is-english-tip', isEngTip);
+  }
+  syncAutoMoodFromReply(msg);
   appState.speechLipSyncTimer = Math.min(2.6, Math.max(0.9, msg.length * 0.032));
   updateUiPosition();
 
@@ -3828,6 +3874,8 @@ let lastHitboxSync = 0;
 let lastHitboxSig = '';
 let lastCharHitboxKey = '';
 let lastHitboxUiScanAt = 0;
+let lastUiPanelStateSig = '';
+let cachedStaticPanelRects: Array<{ x: number; y: number; w: number; h: number }> = [];
 
 export function syncHitboxToRust(force = false) {
   if (!companionDock) return;
@@ -3858,41 +3906,164 @@ export function syncHitboxToRust(force = false) {
   }
   lastHitboxSync = now;
   lastCharHitboxKey = charKey;
-  lastHitboxUiScanAt = now;
-
-  const uiRects: Array<{ x: number; y: number; w: number; h: number }> = [];
-
-  const pushRect = (el: HTMLElement | null | undefined, visible: boolean, allowFullscreen = false) => {
-    if (!visible || !el) return;
-    const cs = window.getComputedStyle(el);
-    if (cs.display === 'none' || cs.visibility === 'hidden') return;
-    const r = el.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0) return;
-    const vw = appState.W || window.innerWidth || 1920;
-    const vh = appState.H || window.innerHeight || 1080;
-    if (!allowFullscreen && r.width >= vw - 10 && r.height >= vh - 10) {
-      return;
-    }
-    uiRects.push({
-      x: Math.round(r.left),
-      y: Math.round(r.top),
-      w: Math.round(r.width),
-      h: Math.round(r.height),
-    });
-  };
 
   if (!isWorkspaceModalOpen() && appState.isToolForgeOpen) {
     appState.isToolForgeOpen = false;
   }
 
-  pushRect(leftTelemetryPanel, appState.isLeftPanelOpen);
-  pushRect(rightActionPanel, appState.isRightPanelOpen);
-  pushRect(speechBubble, appState.isBubbleVisible);
-  if (chatDialogPanel && !speechBubble?.contains(chatDialogPanel)) {
-    pushRect(chatDialogPanel, appState.isChatOpen);
+  const panelVisSig = [
+    appState.isLeftPanelOpen ? 1 : 0,
+    appState.isRightPanelOpen ? 1 : 0,
+    appState.isBubbleVisible ? 1 : 0,
+    appState.isChatOpen ? 1 : 0,
+    isDockExpanded ? 1 : 0,
+    appState.isStudioOpen ? 1 : 0,
+    appState.isLongMemoryOpen ? 1 : 0,
+    appState.isNotificationManagerOpen ? 1 : 0,
+    appState.isP2pArenaOpen ? 1 : 0,
+    appState.isPcControlOpen ? 1 : 0,
+    appState.isOcrModalOpen ? 1 : 0,
+    appState.isToolForgeOpen ? 1 : 0,
+    appState.isTarotModalOpen ? 1 : 0,
+    appState.isMiniScreenOpen ? 1 : 0,
+    appState.isEnglishCoachOpen ? 1 : 0,
+    appState.isSmartDropzoneOpen ? 1 : 0,
+    appState.isOcrSnipMode ? 1 : 0,
+    isWorkspaceModalOpen() ? 1 : 0,
+    isLightboxModalOpen() ? 1 : 0,
+    isSiriVoiceOverlayOpen() ? 1 : 0,
+    arenaKey,
+  ].join('');
+
+  const needPanelRescan =
+    force ||
+    panelVisSig !== lastUiPanelStateSig ||
+    now - lastHitboxUiScanAt >= 450 ||
+    cachedStaticPanelRects.length === 0;
+
+  if (needPanelRescan) {
+    lastUiPanelStateSig = panelVisSig;
+    lastHitboxUiScanAt = now;
+    const scanned: Array<{ x: number; y: number; w: number; h: number }> = [];
+
+    const pushRect = (el: HTMLElement | null | undefined, visible: boolean, allowFullscreen = false) => {
+      if (!visible || !el) return;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const vw = appState.W || window.innerWidth || 1920;
+      const vh = appState.H || window.innerHeight || 1080;
+      if (!allowFullscreen && r.width >= vw - 10 && r.height >= vh - 10) {
+        return;
+      }
+      scanned.push({
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      });
+    };
+
+    pushRect(leftTelemetryPanel, appState.isLeftPanelOpen);
+    pushRect(rightActionPanel, appState.isRightPanelOpen);
+    pushRect(speechBubble, appState.isBubbleVisible);
+    if (chatDialogPanel && !speechBubble?.contains(chatDialogPanel)) {
+      pushRect(chatDialogPanel, appState.isChatOpen);
+    }
+    pushRect(studioPanel, appState.isStudioOpen);
+    pushRect(longMemoryPanel, appState.isLongMemoryOpen);
+    pushRect(notificationPanel, appState.isNotificationManagerOpen);
+    pushRect(p2pArenaPanel, appState.isP2pArenaOpen);
+    pushRect(pcControlModal, appState.isPcControlOpen);
+    pushRect(ocrTranslateModal, appState.isOcrModalOpen);
+    pushRect(toolForgeModal, appState.isToolForgeOpen);
+    pushRect(tarotModal, appState.isTarotModalOpen);
+    pushRect(miniScreenPanel, appState.isMiniScreenOpen);
+    const englishCoachEl = document.getElementById('english-coach-modal');
+    if (englishCoachEl && appState.isEnglishCoachOpen) {
+      pushRect(englishCoachEl, true);
+    }
+    const smartDropzoneEl = document.getElementById('smart-dropzone-modal');
+    if (smartDropzoneEl && appState.isSmartDropzoneOpen) {
+      pushRect(smartDropzoneEl, true);
+    }
+    const ocrSnipEl = document.getElementById('ocr-snip-overlay');
+    if (ocrSnipEl && appState.isOcrSnipMode) {
+      pushRect(ocrSnipEl, true, true);
+    }
+    const p2pCtrlEl = document.getElementById('p2p-pk-controller');
+    if (p2pCtrlEl && p2pCtrlEl.style.display !== 'none') {
+      pushRect(p2pCtrlEl, true);
+    }
+    const p2pReturnPill = document.getElementById('p2p-return-pill');
+    if (p2pReturnPill && p2pReturnPill.style.display !== 'none') {
+      pushRect(p2pReturnPill, true);
+    }
+    const p2pVictimBanner = document.getElementById('p2p-victim-banner');
+    if (p2pVictimBanner && p2pVictimBanner.style.display !== 'none') {
+      pushRect(p2pVictimBanner, true);
+    }
+    const p2pUltraViewModal = document.getElementById('p2p-ultraview-modal');
+    if (p2pUltraViewModal && p2pUltraViewModal.style.display !== 'none') {
+      pushRect(p2pUltraViewModal, true);
+    }
+    const fileDashModal = document.getElementById('file-dashboard-modal');
+    if (fileDashModal && fileDashModal.style.display !== 'none') {
+      pushRect(fileDashModal, true);
+    }
+    const ingestHud = document.getElementById('file-ingest-mouth-hud');
+    if (ingestHud && ingestHud.style.display !== 'none') {
+      pushRect(ingestHud, true);
+    }
+    const stickyEl = getStickyNotesWidgetEl();
+    if (stickyEl && stickyEl.style.display !== 'none') {
+      pushRect(stickyEl, true);
+    }
+    const animManagerEl = document.getElementById('anim-manager-modal');
+    if (animManagerEl && animManagerEl.style.display !== 'none') {
+      pushRect(animManagerEl, true);
+    }
+    const rlArenaHud = getRlArenaHudElement();
+    if (rlArenaHud && isRlArena3dActive()) {
+      pushRect(rlArenaHud, true);
+    }
+    const dwsModalEl = document.getElementById('duck-workspace-modal');
+    if (dwsModalEl && isWorkspaceModalOpen()) {
+      pushRect(dwsModalEl, true);
+    }
+    const dwsLightboxEl = document.getElementById('duck-lightbox-modal');
+    if (dwsLightboxEl && isLightboxModalOpen()) {
+      pushRect(dwsLightboxEl, true, true);
+    }
+    if (isSiriVoiceOverlayOpen()) {
+      const siriCaptionEl = document.getElementById('siri-caption-pill');
+      const siriOrbControlsEl = document.getElementById('siri-orb-controls');
+      if (siriCaptionEl && siriCaptionEl.style.display !== 'none') pushRect(siriCaptionEl, true);
+      if (siriOrbControlsEl) pushRect(siriOrbControlsEl, true);
+    }
+    const mapLauncherEl = document.getElementById('map-world-launcher');
+    if (mapLauncherEl) {
+      pushRect(mapLauncherEl, true);
+    }
+    document.querySelectorAll<HTMLElement>('.map-floating-window').forEach((winEl) => {
+      pushRect(winEl, true);
+    });
+    cachedStaticPanelRects = scanned;
   }
+
+  // Always combine cached panel rects with fast dynamic rects (dock/orb + floating web eggs)
+  const uiRects: Array<{ x: number; y: number; w: number; h: number }> = cachedStaticPanelRects.slice();
   if (isDockExpanded) {
-    pushRect(companionDock, true);
+    const dr = companionDock.getBoundingClientRect();
+    if (dr.width > 0 && dr.height > 0) {
+      uiRects.push({
+        x: Math.round(dr.left),
+        y: Math.round(dr.top),
+        w: Math.round(dr.width),
+        h: Math.round(dr.height),
+      });
+    }
   } else {
     const orbEl = dockBtnToggle || companionDock;
     if (orbEl) {
@@ -3908,85 +4079,7 @@ export function syncHitboxToRust(force = false) {
       }
     }
   }
-  pushRect(studioPanel, appState.isStudioOpen);
-  pushRect(longMemoryPanel, appState.isLongMemoryOpen);
-  pushRect(notificationPanel, appState.isNotificationManagerOpen);
-  pushRect(p2pArenaPanel, appState.isP2pArenaOpen);
-  pushRect(pcControlModal, appState.isPcControlOpen);
-  pushRect(ocrTranslateModal, appState.isOcrModalOpen);
-  pushRect(toolForgeModal, appState.isToolForgeOpen);
-  pushRect(tarotModal, appState.isTarotModalOpen);
-  pushRect(miniScreenPanel, appState.isMiniScreenOpen);
-  const englishCoachEl = document.getElementById('english-coach-modal');
-  if (englishCoachEl && appState.isEnglishCoachOpen) {
-    pushRect(englishCoachEl, true);
-  }
-  const smartDropzoneEl = document.getElementById('smart-dropzone-modal');
-  if (smartDropzoneEl && appState.isSmartDropzoneOpen) {
-    pushRect(smartDropzoneEl, true);
-  }
-  const ocrSnipEl = document.getElementById('ocr-snip-overlay');
-  if (ocrSnipEl && appState.isOcrSnipMode) {
-    pushRect(ocrSnipEl, true, true);
-  }
-  const p2pCtrlEl = document.getElementById('p2p-pk-controller');
-  if (p2pCtrlEl && p2pCtrlEl.style.display !== 'none') {
-    pushRect(p2pCtrlEl, true);
-  }
-  const p2pReturnPill = document.getElementById('p2p-return-pill');
-  if (p2pReturnPill && p2pReturnPill.style.display !== 'none') {
-    pushRect(p2pReturnPill, true);
-  }
-  const p2pVictimBanner = document.getElementById('p2p-victim-banner');
-  if (p2pVictimBanner && p2pVictimBanner.style.display !== 'none') {
-    pushRect(p2pVictimBanner, true);
-  }
-  const p2pUltraViewModal = document.getElementById('p2p-ultraview-modal');
-  if (p2pUltraViewModal && p2pUltraViewModal.style.display !== 'none') {
-    pushRect(p2pUltraViewModal, true);
-  }
   uiRects.push(...getWebEggHitboxRects());
-  const fileDashModal = document.getElementById('file-dashboard-modal');
-  if (fileDashModal && fileDashModal.style.display !== 'none') {
-    pushRect(fileDashModal, true);
-  }
-  const ingestHud = document.getElementById('file-ingest-mouth-hud');
-  if (ingestHud && ingestHud.style.display !== 'none') {
-    pushRect(ingestHud, true);
-  }
-  const stickyEl = getStickyNotesWidgetEl();
-  if (stickyEl && stickyEl.style.display !== 'none') {
-    pushRect(stickyEl, true);
-  }
-  const animManagerEl = document.getElementById('anim-manager-modal');
-  if (animManagerEl && animManagerEl.style.display !== 'none') {
-    pushRect(animManagerEl, true);
-  }
-  const rlArenaHud = getRlArenaHudElement();
-  if (rlArenaHud && isRlArena3dActive()) {
-    pushRect(rlArenaHud, true);
-  }
-  const dwsModalEl = document.getElementById('duck-workspace-modal');
-  if (dwsModalEl && isWorkspaceModalOpen()) {
-    pushRect(dwsModalEl, true);
-  }
-  const dwsLightboxEl = document.getElementById('duck-lightbox-modal');
-  if (dwsLightboxEl && isLightboxModalOpen()) {
-    pushRect(dwsLightboxEl, true, true);
-  }
-  if (isSiriVoiceOverlayOpen()) {
-    const siriCaptionEl = document.getElementById('siri-caption-pill');
-    const siriOrbControlsEl = document.getElementById('siri-orb-controls');
-    if (siriCaptionEl && siriCaptionEl.style.display !== 'none') pushRect(siriCaptionEl, true);
-    if (siriOrbControlsEl) pushRect(siriOrbControlsEl, true);
-  }
-  const mapLauncherEl = document.getElementById('map-world-launcher');
-  if (mapLauncherEl) {
-    pushRect(mapLauncherEl, true);
-  }
-  document.querySelectorAll<HTMLElement>('.map-floating-window').forEach((winEl) => {
-    pushRect(winEl, true);
-  });
 
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
     invoke('set_manual_interactive', { interactive: false }).catch(() => { });

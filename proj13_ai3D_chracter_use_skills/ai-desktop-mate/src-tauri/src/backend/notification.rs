@@ -770,7 +770,7 @@ impl NotificationState {
         }
 
         let (allowed, speech_alert, display_app, should_record) = {
-            let settings = self.settings.lock().unwrap();
+            let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
             if source == "windows" || source == "app" {
                 let app_clean = app_or_origin.trim().to_lowercase();
                 let app_no_ext = app_clean.trim_end_matches(".exe");

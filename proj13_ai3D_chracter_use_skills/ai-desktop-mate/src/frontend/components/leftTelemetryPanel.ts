@@ -175,11 +175,11 @@ export const leftTelemetryPanelHtml = `
 
     <div id="card-english" class="dash-card" style="display: none; border-color: rgba(167, 139, 250, 0.4);">
       <div class="dash-row-top">
-        <span class="dash-label" style="color: #c4b5fd;">Học Tiếng Anh Vô Tận (Live API)</span>
-        <span id="eng-saved-count" class="dash-value" style="font-size: 10px; color: #ddd6fe;">0 từ</span>
+        <span class="dash-label" style="color: #c4b5fd; font-size: 11.5px;">Học Tiếng Anh Vô Tận (Live API)</span>
+        <span id="eng-saved-count" class="dash-value" style="font-size: 11px; color: #ddd6fe;">0 từ</span>
       </div>
       <div style="display: flex; gap: 4px; margin-bottom: 5px;">
-        <select id="select-english-topic" class="dash-mini-select" style="flex: 1;">
+        <select id="select-english-topic" class="dash-mini-select" style="flex: 1; font-size: 11.5px;">
           <option value="random">Chủ đề: Ngẫu nhiên vô tận</option>
           <option value="technology">Technology &amp; AI</option>
           <option value="business">Business &amp; Finance</option>
@@ -189,17 +189,17 @@ export const leftTelemetryPanelHtml = `
           <option value="custom">Tự nhập chủ đề tiếng Anh...</option>
         </select>
       </div>
-      <input id="inp-english-topic" class="dash-mini-input" type="text" placeholder="VD: negotiation, startups, cloud..." style="display: none; margin-bottom: 5px;" />
-      <div id="eng-card-box" style="background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(167, 139, 250, 0.25); border-radius: 7px; padding: 7px 8px; margin-bottom: 6px;">
-        <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 4px;">
-          <span id="eng-word" style="font-size: 14px; font-weight: 800; color: #f8fafc;">Ready to learn</span>
-          <span id="eng-pos" style="font-size: 10px; color: #a78bfa; font-weight: 600;">--</span>
+      <input id="inp-english-topic" class="dash-mini-input" type="text" placeholder="VD: negotiation, startups, cloud..." style="display: none; margin-bottom: 5px; font-size: 11.5px;" />
+      <div id="eng-card-box" style="background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(167, 139, 250, 0.25); border-radius: 8px; padding: 9px 10px; margin-bottom: 6px;">
+        <div style="display: flex; align-items: baseline; justify-content: space-between; gap: 6px;">
+          <span id="eng-word" style="font-size: 18px; font-weight: 800; line-height: 1.25; color: #f8fafc;">Ready to learn</span>
+          <span id="eng-pos" style="font-size: 11.5px; color: #a78bfa; font-weight: 600;">--</span>
         </div>
-        <div id="eng-phonetic" style="font-size: 10.5px; color: #38bdf8; margin-bottom: 4px;">/live-api/</div>
-        <div id="eng-meaning-vi" style="font-size: 11px; color: #fde68a; font-weight: 600; line-height: 1.35; margin-bottom: 4px;">Bấm "Từ Mới" để tải từ vựng thời gian thực từ Datamuse &amp; Dictionary API.</div>
-        <div id="eng-def-en" style="font-size: 10px; color: #94a3b8; line-height: 1.3; margin-bottom: 4px;"></div>
-        <div id="eng-example-en" style="font-size: 10px; color: #cbd5e1; line-height: 1.35; border-left: 2px solid #8b5cf6; padding-left: 5px; margin-bottom: 3px;"></div>
-        <div id="eng-example-vi" style="font-size: 10px; color: #86efac; line-height: 1.35; border-left: 2px solid #22c55e; padding-left: 5px;"></div>
+        <div id="eng-phonetic" style="font-size: 12.5px; color: #38bdf8; margin-top: 2px; margin-bottom: 5px;">/live-api/</div>
+        <div id="eng-meaning-vi" style="font-size: 13.5px; color: #fde68a; font-weight: 600; line-height: 1.45; margin-bottom: 5px;">Bấm "Từ Mới" để tải từ vựng thời gian thực từ Datamuse &amp; Dictionary API.</div>
+        <div id="eng-def-en" style="font-size: 12px; color: #94a3b8; line-height: 1.42; margin-bottom: 5px;"></div>
+        <div id="eng-example-en" style="font-size: 12px; color: #cbd5e1; line-height: 1.45; border-left: 2px solid #8b5cf6; padding-left: 6px; margin-bottom: 4px;"></div>
+        <div id="eng-example-vi" style="font-size: 12px; color: #86efac; line-height: 1.45; border-left: 2px solid #22c55e; padding-left: 6px;"></div>
       </div>
       <div style="display: flex; gap: 4px; margin-bottom: 5px; flex-wrap: wrap;">
         <button id="btn-eng-next" class="btn-mini-action" type="button" style="color: #ddd6fe; border-color: rgba(167, 139, 250, 0.4);">Từ Mới</button>

@@ -94,9 +94,9 @@ export const studioModalHtml = `
       <div class="studio-section" style="margin-bottom: 10px;">
         <div class="studio-section-title">Lịch Tự Động Quét Radar &amp; Hiển Thị (Phút, nhập 0 để tắt)</div>
         <div class="cfg-schedule-row">
-          <span style="font-size: 11px; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
-          <input id="input-cfg-english-min" class="studio-input" type="number" min="0" max="360" step="1" value="15" />
-          <button id="btn-cfg-test-english" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Hiện ngay</button>
+          <span style="font-size: 12.5px; font-weight: 600; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
+          <input id="input-cfg-english-min" class="studio-input" type="number" min="0" max="360" step="1" value="15" style="font-size: 12.5px;" />
+          <button id="btn-cfg-test-english" class="action-btn" type="button" style="padding: 5px 10px; font-size: 11.5px;">Hiện ngay</button>
         </div>
         <div class="cfg-schedule-row">
           <span style="font-size: 11px; color: #6ee7b7;">Đọc Tin Mới mỗi (phút):</span>

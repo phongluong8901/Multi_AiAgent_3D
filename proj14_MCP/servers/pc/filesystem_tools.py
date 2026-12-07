@@ -1,5 +1,7 @@
 import fnmatch
 import os
+import shutil
+import zipfile
 from datetime import datetime
 
 
@@ -152,3 +154,76 @@ def register_filesystem_tools(mcp):
         target = os.path.abspath(os.path.expanduser(path))
         os.makedirs(target, exist_ok=True)
         return f"Da tao thu muc: {target}"
+
+    @mcp.tool()
+    def pc_move_or_rename(src_path: str, dst_path: str) -> str:
+        """Doi ten hoac di chuyen file/thu muc tren may tinh."""
+        src = os.path.abspath(os.path.expanduser(src_path))
+        dst = os.path.abspath(os.path.expanduser(dst_path))
+        if not os.path.exists(src):
+            raise FileNotFoundError(f"Khong tim thay nguon: {src}")
+        parent = os.path.dirname(dst)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        shutil.move(src, dst)
+        return f"Da di chuyen/doi ten: {src} -> {dst}"
+
+    @mcp.tool()
+    def pc_copy_path(src_path: str, dst_path: str) -> str:
+        """Sao chep file hoac thu muc tren may tinh."""
+        src = os.path.abspath(os.path.expanduser(src_path))
+        dst = os.path.abspath(os.path.expanduser(dst_path))
+        if not os.path.exists(src):
+            raise FileNotFoundError(f"Khong tim thay nguon: {src}")
+        if os.path.isdir(src):
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+        else:
+            parent = os.path.dirname(dst)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            shutil.copy2(src, dst)
+        return f"Da sao chep: {src} -> {dst}"
+
+    @mcp.tool()
+    def pc_delete_path(path: str) -> str:
+        """Xoa mot file hoac thu muc rong tren may tinh (co bao ve khong xoa o dia goc)."""
+        target = os.path.abspath(os.path.expanduser(path))
+        if not os.path.exists(target):
+            raise FileNotFoundError(f"Khong tim thay: {target}")
+        if os.path.dirname(target) == target:
+            raise ValueError("Khong duoc phep xoa thu muc goc o dia.")
+        if os.path.isdir(target):
+            os.rmdir(target)
+            return f"Da xoa thu muc rong: {target}"
+        os.remove(target)
+        return f"Da xoa file: {target}"
+
+    @mcp.tool()
+    def pc_zip_extract_or_create(action: str, source_path: str, target_path: str) -> str:
+        """Nen ('zip') hoac giai nen ('unzip') file .zip tren may tinh."""
+        src = os.path.abspath(os.path.expanduser(source_path))
+        dst = os.path.abspath(os.path.expanduser(target_path))
+        act = action.strip().lower()
+        if act == "unzip":
+            if not os.path.isfile(src):
+                raise FileNotFoundError(f"Khong tim thay file zip: {src}")
+            os.makedirs(dst, exist_ok=True)
+            with zipfile.ZipFile(src, "r") as zf:
+                zf.extractall(dst)
+            return f"Da giai nen {src} vao {dst}."
+        if act == "zip":
+            if not os.path.exists(src):
+                raise FileNotFoundError(f"Khong tim thay nguon: {src}")
+            parent = os.path.dirname(dst)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            with zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zf:
+                if os.path.isfile(src):
+                    zf.write(src, os.path.basename(src))
+                else:
+                    for curr, _, files in os.walk(src):
+                        for name in files:
+                            full = os.path.join(curr, name)
+                            zf.write(full, os.path.relpath(full, src))
+            return f"Da nen {src} thanh {dst}."
+        raise ValueError("Tham so action chi chap nhan 'zip' hoac 'unzip'.")

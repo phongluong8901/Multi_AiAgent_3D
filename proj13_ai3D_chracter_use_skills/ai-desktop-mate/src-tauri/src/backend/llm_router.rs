@@ -2051,7 +2051,7 @@ fn build_gemini_tools_payload(tools: &[RouterToolDecl]) -> serde_json::Value {
         .iter()
         .take(24)
         .map(|t| {
-            let params = if t.parameters.is_object() && !t.parameters.as_object().unwrap().is_empty() {
+            let params = if t.parameters.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
                 sanitize_schema_for_gemini(&t.parameters)
             } else {
                 serde_json::json!({ "type": "object", "properties": {} })
@@ -2071,7 +2071,7 @@ fn build_openai_tools_payload(tools: &[RouterToolDecl]) -> serde_json::Value {
         .iter()
         .take(24)
         .map(|t| {
-            let params = if t.parameters.is_object() && !t.parameters.as_object().unwrap().is_empty() {
+            let params = if t.parameters.as_object().map(|m| !m.is_empty()).unwrap_or(false) {
                 t.parameters.clone()
             } else {
                 serde_json::json!({ "type": "object", "properties": {} })
@@ -2143,6 +2143,7 @@ fn call_gemini_agent_endpoint(
     vision_parts: &[(String, String)],
     max_output_tokens: u32,
     thinking_budget: Option<u32>,
+    json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
     cancel_gen: Option<u64>,
@@ -2181,6 +2182,9 @@ fn call_gemini_agent_endpoint(
     let mut gen_map = serde_json::Map::new();
     gen_map.insert("temperature".to_string(), serde_json::json!(0.45));
     gen_map.insert("maxOutputTokens".to_string(), serde_json::json!(max_output_tokens));
+    if json_mode && tools.is_empty() {
+        gen_map.insert("responseMimeType".to_string(), serde_json::json!("application/json"));
+    }
     if let Some(tb) = thinking_budget {
         gen_map.insert(
             "thinkingConfig".to_string(),
@@ -2256,9 +2260,13 @@ fn call_gemini_agent_endpoint(
         match stream_res {
             Ok(()) => {
                 if let Some(err) = sse_err {
-                    // Retry below if unsupported field (thinking/tools)
+                    // Retry below if unsupported field (thinking/tools/responseMimeType)
                     let low = err.to_ascii_lowercase();
-                    if !low.contains("thinking") && !low.contains("unknown name") && !low.contains("function_declarations") {
+                    if !low.contains("thinking")
+                        && !low.contains("unknown name")
+                        && !low.contains("function_declarations")
+                        && !low.contains("responsemimetype")
+                    {
                         return Err(err);
                     }
                 } else if !full_text.is_empty() || !tool_calls.is_empty() {
@@ -2272,7 +2280,11 @@ fn call_gemini_agent_endpoint(
                 } else if let Ok(err_v) = serde_json::from_str::<serde_json::Value>(raw_all.trim()) {
                     if let Some(em) = err_v["error"]["message"].as_str() {
                         let low = em.to_ascii_lowercase();
-                        if !low.contains("thinking") && !low.contains("unknown name") && !low.contains("function_declarations") {
+                        if !low.contains("thinking")
+                            && !low.contains("unknown name")
+                            && !low.contains("function_declarations")
+                            && !low.contains("responsemimetype")
+                        {
                             return Err(format!("HTTP {}: {}", err_v["error"]["code"], em));
                         }
                     }
@@ -2316,7 +2328,11 @@ fn call_gemini_agent_endpoint(
                 return Err(e);
             }
             let low = e.to_ascii_lowercase();
-            if low.contains("thinking") || low.contains("unknown name") || low.contains("function_declarations") {
+            if low.contains("thinking")
+                || low.contains("unknown name")
+                || low.contains("function_declarations")
+                || low.contains("responsemimetype")
+            {
                 let simple_payload = serde_json::json!({
                     "system_instruction": { "parts": [{ "text": system_prompt }] },
                     "contents": contents,
@@ -2352,6 +2368,7 @@ fn call_openai_compat_agent_endpoint(
     tools: &[RouterToolDecl],
     vision_parts: &[(String, String)],
     max_output_tokens: u32,
+    json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
     cancel_gen: Option<u64>,
@@ -2399,6 +2416,11 @@ fn call_openai_compat_agent_endpoint(
     if has_tools {
         body.insert("tools".to_string(), build_openai_tools_payload(tools));
         body.insert("tool_choice".to_string(), serde_json::json!("auto"));
+    } else if json_mode && ep.provider != "cloudflare" {
+        body.insert(
+            "response_format".to_string(),
+            serde_json::json!({ "type": "json_object" }),
+        );
     }
 
     let headers = [("Authorization", format!("Bearer {}", ep.api_key))];
@@ -2511,10 +2533,11 @@ fn call_openai_compat_agent_endpoint(
     ) {
         Ok(val) => val,
         Err(e) if e == "USER_ABORTED" => return Err(e),
-        Err(e) if has_tools => {
-            // Retry without native tools if provider rejects tool schema
+        Err(e) if has_tools || (json_mode && e.to_ascii_lowercase().contains("response_format")) => {
+            // Retry without native tools / response_format if provider rejects schema
             body.remove("tools");
             body.remove("tool_choice");
+            body.remove("response_format");
             post_http_json_with_headers_cancellable(
                 base_url,
                 &headers,
@@ -2576,6 +2599,7 @@ fn call_provider_agent_endpoint(
     vision_parts: &[(String, String)],
     max_output_tokens: u32,
     thinking_budget: Option<u32>,
+    json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
     cancel_gen: Option<u64>,
@@ -2590,6 +2614,7 @@ fn call_provider_agent_endpoint(
             vision_parts,
             max_output_tokens,
             thinking_budget,
+            json_mode,
             timeout_str,
             stream_tokens,
             cancel_gen,
@@ -2603,6 +2628,7 @@ fn call_provider_agent_endpoint(
             tools,
             vision_parts,
             max_output_tokens,
+            json_mode,
             timeout_str,
             stream_tokens,
             cancel_gen,
@@ -2624,6 +2650,7 @@ fn call_provider_agent_endpoint(
                     tools,
                     vision_parts,
                     max_output_tokens,
+                    json_mode,
                     timeout_str,
                     stream_tokens,
                     cancel_gen,
@@ -2639,6 +2666,7 @@ fn call_provider_agent_endpoint(
             tools,
             vision_parts,
             max_output_tokens,
+            json_mode,
             timeout_str,
             stream_tokens,
             cancel_gen,
@@ -2652,6 +2680,7 @@ fn call_provider_agent_endpoint(
             tools,
             vision_parts,
             max_output_tokens,
+            json_mode,
             timeout_str,
             stream_tokens,
             cancel_gen,
@@ -2665,6 +2694,7 @@ fn call_provider_agent_endpoint(
             tools,
             vision_parts,
             max_output_tokens,
+            json_mode,
             timeout_str,
             stream_tokens,
             cancel_gen,
@@ -2683,6 +2713,7 @@ fn call_provider_agent_endpoint(
                     tools,
                     vision_parts,
                     max_output_tokens,
+                    json_mode,
                     timeout_str,
                     stream_tokens,
                     cancel_gen,
@@ -2707,9 +2738,11 @@ pub async fn ask_9router_agent(
     max_output_tokens: Option<u32>,
     thinking_budget: Option<u32>,
     stream_tokens: Option<bool>,
+    json_mode: Option<bool>,
 ) -> Result<RouterAgentResponse, String> {
     let out_toks = max_output_tokens.unwrap_or(4096).clamp(512, 32768);
     let do_stream = stream_tokens.unwrap_or(true);
+    let use_json_mode = json_mode.unwrap_or(false);
     let tool_list = tools.unwrap_or_default();
     let vision_parts = load_vision_parts_from_paths(&image_paths.unwrap_or_default());
 
@@ -2784,6 +2817,7 @@ pub async fn ask_9router_agent(
                 &vision_clone,
                 out_toks,
                 thinking_budget,
+                use_json_mode,
                 timeout_str,
                 do_stream,
                 Some(my_gen),

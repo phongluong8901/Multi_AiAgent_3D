@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -1128,7 +1128,7 @@ fn check_apps_bridge_auth(
         || peer_addr_str.starts_with("[::1]:")
         || peer_addr_str.starts_with("::1:");
     let (app_handle, expected_pin) = {
-        let guard = inner_arc.lock().unwrap();
+        let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
         (guard.app.clone(), guard.room_code.clone())
     };
     if is_local {
@@ -1202,6 +1202,52 @@ fn validate_public_https_url(raw: &str) -> Result<String, String> {
     Ok(trimmed.to_string())
 }
 
+#[derive(Clone, Debug)]
+struct LiveAppDbEvent {
+    seq: u64,
+    app_id: String,
+    data_json: String,
+    client_id: String,
+}
+
+struct LiveAppDbBus {
+    events: Mutex<VecDeque<LiveAppDbEvent>>,
+    next_seq: AtomicU64,
+    notify: Condvar,
+}
+
+impl LiveAppDbBus {
+    fn new() -> Self {
+        Self {
+            events: Mutex::new(VecDeque::with_capacity(64)),
+            next_seq: AtomicU64::new(0),
+            notify: Condvar::new(),
+        }
+    }
+
+    fn push(&self, app_id: String, data_json: String, client_id: String) {
+        let seq = self.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Ok(mut guard) = self.events.lock() {
+            if guard.len() >= 64 {
+                guard.pop_front();
+            }
+            guard.push_back(LiveAppDbEvent {
+                seq,
+                app_id,
+                data_json,
+                client_id,
+            });
+        }
+        self.notify.notify_all();
+    }
+}
+
+static LIVE_APP_DB_BUS: OnceLock<Arc<LiveAppDbBus>> = OnceLock::new();
+
+fn live_app_db_bus() -> &'static Arc<LiveAppDbBus> {
+    LIVE_APP_DB_BUS.get_or_init(|| Arc::new(LiveAppDbBus::new()))
+}
+
 fn send_http_response(
     stream: &mut TcpStream,
     status_line: &str,
@@ -1210,7 +1256,7 @@ fn send_http_response(
 ) {
     let bytes = body.as_bytes();
     let header = format!(
-        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Duck-Pin\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Duck-Pin, X-Duck-Client\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -1237,6 +1283,7 @@ fn handle_http_client(
 
     let mut content_length: usize = 0;
     let mut header_pin: Option<String> = None;
+    let mut header_client_id: Option<String> = None;
     loop {
         let mut hline = String::new();
         match reader.read_line(&mut hline) {
@@ -1254,6 +1301,11 @@ fn handle_http_client(
                         let pv = v.trim();
                         if !pv.is_empty() {
                             header_pin = Some(pv.to_string());
+                        }
+                    } else if key_trimmed.eq_ignore_ascii_case("X-Duck-Client") {
+                        let cv = v.trim();
+                        if !cv.is_empty() {
+                            header_client_id = Some(cv.chars().take(48).collect());
                         }
                     }
                 }
@@ -1325,7 +1377,7 @@ fn handle_http_client(
             .unwrap_or_default();
 
         let (app_handle, expected_pin, host_name) = {
-            let guard = inner_arc.lock().unwrap();
+            let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
             (
                 guard.app.clone(),
                 guard.room_code.clone(),
@@ -1698,6 +1750,10 @@ fn handle_http_client(
             );
             return;
         }
+        let fresh = body_json
+            .get("fresh")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         let args_val = body_json
             .get("args")
             .filter(|v| v.is_object())
@@ -1712,8 +1768,9 @@ fn handle_http_client(
             Some(mem_state.inner()),
             tool_name,
             &args_json,
+            fresh,
         ) {
-            Ok(res) => {
+            Ok((res, from_cache)) => {
                 let parsed_data: serde_json::Value = serde_json::from_str(&res.data_json)
                     .unwrap_or_else(|_| serde_json::Value::String(res.data_json.clone()));
                 let resp = serde_json::json!({
@@ -1721,6 +1778,7 @@ fn handle_http_client(
                     "tool_name": res.tool_name,
                     "pack": res.pack,
                     "duration_ms": res.duration_ms,
+                    "cached": from_cache,
                     "data": parsed_data,
                     "error": res.error,
                 });
@@ -1995,7 +2053,7 @@ fn handle_http_client(
             crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner()).len();
         let resp = serde_json::json!({
             "ok": true,
-            "tools": ["proxy", "skills", "ai", "notify", "clipboard", "speak", "open_url"],
+            "tools": ["proxy", "skills", "ai", "notify", "clipboard", "speak", "open_url", "workspace_files"],
             "skills_count": skills_count
         });
         send_http_response(
@@ -2502,12 +2560,362 @@ fn handle_http_client(
         return;
     }
 
+    if path == "/api/apps/tools/files" && (method == "GET" || method == "POST") {
+        let is_valid_safe_filename = |raw_name: &str| -> Option<(String, String)> {
+            let clean = raw_name.trim();
+            if clean.is_empty()
+                || clean.len() > 96
+                || clean.contains('/')
+                || clean.contains('\\')
+                || clean.contains("..")
+                || clean.starts_with('.')
+            {
+                return None;
+            }
+            let ext = clean
+                .rsplit('.')
+                .next()
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if !matches!(
+                ext.as_str(),
+                "csv" | "json" | "md" | "txt" | "html" | "tsv" | "xml" | "yaml" | "yml"
+            ) {
+                return None;
+            }
+            Some((clean.to_string(), ext))
+        };
+
+        let resolve_out_dir = |app_handle: &AppHandle| -> std::path::PathBuf {
+            let dir = if let Some(root) = crate::backend::skill_evolver_bridge::resolve_skills_workspace_root() {
+                root.join("outputs")
+            } else {
+                app_handle
+                    .path()
+                    .app_data_dir()
+                    .unwrap_or_else(|_| std::env::temp_dir().join("duck_ai_manager"))
+                    .join("outputs")
+            };
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        };
+
+        if method == "GET" {
+            let app_handle = match check_apps_bridge_auth(
+                peer_addr_str,
+                raw_path,
+                None,
+                header_pin.as_deref(),
+                inner_arc,
+            ) {
+                Ok(h) => h,
+                Err(_) => {
+                    send_http_response(
+                        &mut write_stream,
+                        "403 Forbidden",
+                        "application/json; charset=utf-8",
+                        r#"{"ok":false,"error":"Truy cap /api/apps/tools/files tu LAN can ma PIN hop le."}"#,
+                    );
+                    return;
+                }
+            };
+            let outputs_dir = resolve_out_dir(&app_handle);
+            let mut items: Vec<serde_json::Value> = Vec::new();
+            if let Ok(rd) = std::fs::read_dir(&outputs_dir) {
+                for ent in rd.flatten() {
+                    let p = ent.path();
+                    if !p.is_file() {
+                        continue;
+                    }
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    let ext = p
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .map(|s| s.to_ascii_lowercase())
+                        .unwrap_or_default();
+                    let meta = ent.metadata().ok();
+                    let size_kb = meta
+                        .as_ref()
+                        .map(|m| ((m.len() as f64) / 1024.0 * 10.0).round() / 10.0)
+                        .unwrap_or(0.0);
+                    let modified_sec = meta
+                        .and_then(|m| m.modified().ok())
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    items.push(serde_json::json!({
+                        "name": name,
+                        "ext": ext,
+                        "size_kb": size_kb,
+                        "modified_sec": modified_sec,
+                    }));
+                }
+            }
+            items.sort_by(|a, b| {
+                let mb = b.get("modified_sec").and_then(|v| v.as_u64()).unwrap_or(0);
+                let ma = a.get("modified_sec").and_then(|v| v.as_u64()).unwrap_or(0);
+                mb.cmp(&ma)
+            });
+            items.truncate(50);
+            let resp = serde_json::json!({ "ok": true, "files": items }).to_string();
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &resp,
+            );
+            return;
+        }
+
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/files tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let outputs_dir = resolve_out_dir(&app_handle);
+
+        let action = body_json
+            .get("action")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        let filename_raw = body_json
+            .get("filename")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let Some((clean_name, ext)) = is_valid_safe_filename(filename_raw) else {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Ten file khong hop le hoac khong thuoc dinh dang van ban cho phep (csv, json, md, txt, html, tsv, xml, yaml)."}"#,
+            );
+            return;
+        };
+        let target_path = outputs_dir.join(&clean_name);
+
+        if action == "read" {
+            match std::fs::read(&target_path) {
+                Ok(bytes) => {
+                    if bytes.len() > 450_000 {
+                        send_http_response(
+                            &mut write_stream,
+                            "413 Payload Too Large",
+                            "application/json; charset=utf-8",
+                            r#"{"ok":false,"error":"File vuot qua gioi han doc 450KB."}"#,
+                        );
+                        return;
+                    }
+                    let content = String::from_utf8_lossy(&bytes).to_string();
+                    let resp = serde_json::json!({
+                        "ok": true,
+                        "filename": clean_name,
+                        "ext": ext,
+                        "content": content,
+                    })
+                    .to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        &resp,
+                    );
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": format!("Khong doc duoc file: {e}") }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "404 Not Found",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                }
+            }
+            return;
+        }
+
+        if action == "write" {
+            let content = body_json
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if content.len() > 450_000 {
+                send_http_response(
+                    &mut write_stream,
+                    "413 Payload Too Large",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Noi dung ghi vuot gioi han 450KB."}"#,
+                );
+                return;
+            }
+            let tmp_name = format!(
+                ".{clean_name}.{}.tmp",
+                SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+            );
+            let tmp_path = outputs_dir.join(tmp_name);
+            let write_res = std::fs::write(&tmp_path, content.as_bytes())
+                .and_then(|_| std::fs::rename(&tmp_path, &target_path));
+            if let Err(e) = write_res {
+                let _ = std::fs::remove_file(&tmp_path);
+                let err_json = serde_json::json!({ "ok": false, "error": format!("Khong luu duoc file: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "500 Internal Server Error",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+            let resp = serde_json::json!({
+                "ok": true,
+                "filename": clean_name,
+                "size_bytes": content.len(),
+            })
+            .to_string();
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &resp,
+            );
+            return;
+        }
+
+        send_http_response(
+            &mut write_stream,
+            "400 Bad Request",
+            "application/json; charset=utf-8",
+            r#"{"ok":false,"error":"Action khong hop le (chi ho tro read/write)."}"#,
+        );
+        return;
+    }
+
+    if method == "GET" && path.starts_with("/api/apps/") && path.ends_with("/events") {
+        let raw_app_id = path
+            .trim_start_matches("/api/apps/")
+            .trim_end_matches("/events")
+            .trim_matches('/');
+        let app_id = crate::backend::live_web_apps::sanitize_app_id(raw_app_id);
+        if app_id.is_empty() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"App ID khong hop le."}"#,
+            );
+            return;
+        }
+        let _ = write_stream.set_write_timeout(Some(Duration::from_secs(5)));
+        let ready_json = serde_json::json!({ "ok": true, "app_id": app_id }).to_string();
+        let init_payload = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\nAccess-Control-Allow-Origin: *\r\n\r\nevent: ready\ndata: {ready_json}\n\n"
+        );
+        if write_stream.write_all(init_payload.as_bytes()).is_err()
+            || write_stream.flush().is_err()
+        {
+            return;
+        }
+        let bus = live_app_db_bus();
+        let mut last_seq = bus.next_seq.load(Ordering::Relaxed);
+        loop {
+            let pending: Vec<LiveAppDbEvent> = {
+                let guard = match bus.events.lock() {
+                    Ok(g) => g,
+                    Err(_) => break,
+                };
+                let mut batch: Vec<LiveAppDbEvent> = guard
+                    .iter()
+                    .filter(|ev| ev.seq > last_seq && ev.app_id == app_id)
+                    .cloned()
+                    .collect();
+                if batch.is_empty() {
+                    let (g2, _) = match bus
+                        .notify
+                        .wait_timeout(guard, Duration::from_secs(15))
+                    {
+                        Ok(res) => res,
+                        Err(_) => break,
+                    };
+                    batch = g2
+                        .iter()
+                        .filter(|ev| ev.seq > last_seq && ev.app_id == app_id)
+                        .cloned()
+                        .collect();
+                }
+                batch
+            };
+            if pending.is_empty() {
+                if write_stream.write_all(b": ping\n\n").is_err() || write_stream.flush().is_err() {
+                    break;
+                }
+                continue;
+            }
+            for ev in pending {
+                last_seq = ev.seq;
+                let parsed_val: serde_json::Value = serde_json::from_str(&ev.data_json)
+                    .unwrap_or(serde_json::Value::Null);
+                let frame = format!(
+                    "id: {}\nevent: data\ndata: {}\n\n",
+                    ev.seq,
+                    serde_json::json!({
+                        "client_id": ev.client_id,
+                        "data": parsed_val,
+                    })
+                );
+                if write_stream.write_all(frame.as_bytes()).is_err() {
+                    return;
+                }
+            }
+            if write_stream.flush().is_err() {
+                break;
+            }
+        }
+        return;
+    }
+
     if path.starts_with("/api/apps/") && path.ends_with("/data") {
         let app_id = path
             .trim_start_matches("/api/apps/")
             .trim_end_matches("/data")
             .trim_matches('/');
-        let app_handle = inner_arc.lock().unwrap().app.clone();
+        let app_handle = inner_arc.lock().unwrap_or_else(|e| e.into_inner()).app.clone();
         if method == "GET" {
             let data_json =
                 crate::backend::live_web_apps::read_live_app_data_json(&app_handle, app_id);
@@ -2536,12 +2944,22 @@ fn handle_http_client(
                 app_id,
                 body_str.trim(),
             ) {
-                Ok(()) => send_http_response(
-                    &mut write_stream,
-                    "200 OK",
-                    "application/json; charset=utf-8",
-                    r#"{"ok":true}"#,
-                ),
+                Ok(saved_json) => {
+                    let clean_id = crate::backend::live_web_apps::sanitize_app_id(app_id);
+                    if !clean_id.is_empty() {
+                        live_app_db_bus().push(
+                            clean_id,
+                            saved_json,
+                            header_client_id.unwrap_or_default(),
+                        );
+                    }
+                    send_http_response(
+                        &mut write_stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        r#"{"ok":true}"#,
+                    );
+                }
                 Err(e) => {
                     let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
                     send_http_response(
@@ -2558,7 +2976,7 @@ fn handle_http_client(
 
     if method == "GET" && path.starts_with("/apps/") {
         let app_id = path.trim_start_matches("/apps/").trim_matches('/');
-        let app_handle = inner_arc.lock().unwrap().app.clone();
+        let app_handle = inner_arc.lock().unwrap_or_else(|e| e.into_inner()).app.clone();
         if let Some(html) = crate::backend::live_web_apps::read_live_app_html(&app_handle, app_id) {
             send_http_response(
                 &mut write_stream,
@@ -2594,7 +3012,7 @@ fn handle_http_client(
 
     if method == "GET" && path == "/api/state" {
         let snapshot = {
-            let mut guard = inner_arc.lock().unwrap();
+            let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
             refresh_expired_timers(&mut guard);
             WebArenaStateJson {
                 status: build_status(&guard),
@@ -2658,7 +3076,7 @@ fn handle_http_client(
         let peer_ip = peer_addr_str.split(':').next().unwrap_or(peer_addr_str);
         match pkt.kind.as_str() {
             "handshake_req" => {
-                let mut guard = inner_arc.lock().unwrap();
+                let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 let req_code = pkt.room_code.clone().unwrap_or_default();
                 if req_code != guard.room_code {
                     send_http_response(
@@ -2721,7 +3139,7 @@ fn handle_http_client(
                 return;
             }
             "migrate_enter" => {
-                let mut guard = inner_arc.lock().unwrap();
+                let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(ref name) = pkt.peer_name {
                     guard.peer_name = name.clone();
                 }
@@ -2736,13 +3154,13 @@ fn handle_http_client(
                 return;
             }
             "migrate_return" => {
-                let guard = inner_arc.lock().unwrap();
+                let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 emit_p2p(&guard, "peer_migrated_return", Some(pkt), None);
                 send_http_response(&mut write_stream, "200 OK", "application/json", r#"{"ok":true}"#);
                 return;
             }
             "state_sync" => {
-                let mut guard = inner_arc.lock().unwrap();
+                let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(en) = pkt.energy {
                     guard.peer_energy = en;
                 }
@@ -2751,7 +3169,7 @@ fn handle_http_client(
                 return;
             }
             "pk_start" => {
-                let mut guard = inner_arc.lock().unwrap();
+                let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 guard.phase = "pk_duel".to_string();
                 guard.winner_control_until = None;
                 guard.victim_control_until = None;
@@ -2765,26 +3183,26 @@ fn handle_http_client(
                 return;
             }
             "pk_attack" => {
-                let guard = inner_arc.lock().unwrap();
+                let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 emit_p2p(&guard, "pk_attack", Some(pkt), None);
                 send_http_response(&mut write_stream, "200 OK", "application/json", r#"{"ok":true}"#);
                 return;
             }
             "blackhole_hide" => {
-                let guard = inner_arc.lock().unwrap();
+                let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 emit_p2p(&guard, "peer_blackhole_hide", Some(pkt), None);
                 send_http_response(&mut write_stream, "200 OK", "application/json", r#"{"ok":true}"#);
                 return;
             }
             "pk_food_pickup" => {
-                let guard = inner_arc.lock().unwrap();
+                let guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 emit_p2p(&guard, "pk_food_pickup", Some(pkt), None);
                 send_http_response(&mut write_stream, "200 OK", "application/json", r#"{"ok":true}"#);
                 return;
             }
             "remote_cmd" => {
                 let allowed = {
-                    let mut guard = inner_arc.lock().unwrap();
+                    let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                     refresh_expired_timers(&mut guard);
                     guard.victim_control_until.is_some()
                 };
@@ -2809,7 +3227,7 @@ fn handle_http_client(
             "disconnect" => {
                 release_win32_block_input();
                 jitter_cancel.store(true, Ordering::Relaxed);
-                let mut guard = inner_arc.lock().unwrap();
+                let mut guard = inner_arc.lock().unwrap_or_else(|e| e.into_inner());
                 guard.is_web_peer = false;
                 guard.victim_control_until = None;
                 guard.winner_control_until = None;
@@ -3069,7 +3487,7 @@ impl P2pState {
     }
 
     pub fn get_local_http_origin(&self) -> (String, u16) {
-        let guard = self.inner.lock().unwrap();
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         (guard.local_ip.clone(), guard.listen_port)
     }
 }
@@ -3086,7 +3504,7 @@ pub fn p2p_push_deck_stream_chunk(
 
 #[tauri::command]
 pub fn p2p_get_status(state: State<'_, P2pState>) -> P2pStatus {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     if guard.local_ip == "127.0.0.1" || guard.lan_ips.is_empty() {
         let lan_ips = detect_lan_ipv4_candidates();
         if let Some(first) = lan_ips.first().cloned() {
@@ -3100,7 +3518,7 @@ pub fn p2p_get_status(state: State<'_, P2pState>) -> P2pStatus {
 
 #[tauri::command]
 pub fn p2p_regenerate_room(state: State<'_, P2pState>) -> P2pStatus {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     let lan_ips = detect_lan_ipv4_candidates();
     if let Some(first) = lan_ips.first().cloned() {
         guard.local_ip = first;
@@ -3113,7 +3531,7 @@ pub fn p2p_regenerate_room(state: State<'_, P2pState>) -> P2pStatus {
 #[tauri::command]
 pub fn p2p_scan_local_peers(state: State<'_, P2pState>) -> Vec<LanPeerInfo> {
     let (local_ip, my_port) = {
-        let guard = state.inner.lock().unwrap();
+        let guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         (guard.local_ip.clone(), guard.listen_port)
     };
 
@@ -3125,7 +3543,7 @@ pub fn p2p_scan_local_peers(state: State<'_, P2pState>) -> Vec<LanPeerInfo> {
 
     for host in hosts {
         for port in 39282..=39286 {
-            if (host == "127.0.0.1" || host == state.inner.lock().unwrap().local_ip) && port == my_port {
+            if (host == "127.0.0.1" || host == state.inner.lock().unwrap_or_else(|e| e.into_inner()).local_ip) && port == my_port {
                 continue;
             }
             if let Ok(addr) = format!("{host}:{port}").parse::<SocketAddr>() {
@@ -3177,7 +3595,7 @@ pub fn p2p_request_handshake(
 
     let reader_stream = stream.try_clone().map_err(|e| format!("Clone TCP err: {e}"))?;
     let status_out = {
-        let mut guard = state.inner.lock().unwrap();
+        let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.is_sim_mode = false;
         guard.is_web_peer = false;
         guard.is_room_host = false;
@@ -3204,7 +3622,7 @@ pub fn p2p_respond_handshake(
     body_color: String,
     accent_color: String,
 ) -> Result<P2pStatus, String> {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
 
     if guard.is_sim_mode || guard.is_web_peer {
         let is_web = guard.is_web_peer;
@@ -3300,7 +3718,7 @@ pub fn p2p_respond_handshake(
 
 #[tauri::command]
 pub fn p2p_send_packet(state: State<'_, P2pState>, packet: P2pWirePacket) -> Result<(), String> {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
 
     if let Some(xr) = packet.x_ratio {
         guard.pc_x_ratio = xr;
@@ -3422,7 +3840,7 @@ pub async fn p2p_poll_remote_frame(
     max_width: Option<u32>,
 ) -> Result<P2pRemoteFrameSnapshot, String> {
     let (is_sim, phase, rem_sec, cached) = {
-        let mut guard = state.inner.lock().unwrap();
+        let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         refresh_expired_timers(&mut guard);
         let rem = guard
             .winner_control_until
@@ -3451,7 +3869,7 @@ pub async fn p2p_poll_remote_frame(
         .await
         .map_err(|e| format!("Lỗi luồng chụp màn hình Sim: {e}"))??;
 
-        let mut guard = state.inner.lock().unwrap();
+        let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.remote_frame_seq = guard.remote_frame_seq.wrapping_add(1);
         guard.remote_frame_b64 = b64.clone();
         guard.remote_frame_w = w;
@@ -3485,7 +3903,7 @@ pub fn p2p_send_remote_command(
     text: Option<String>,
     duration_sec: Option<u64>,
 ) -> Result<String, String> {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     let is_sim = guard.is_sim_mode;
     let is_web = guard.is_web_peer;
 
@@ -3549,7 +3967,7 @@ pub fn p2p_send_remote_command(
 
 #[tauri::command]
 pub fn p2p_start_sim_peer(state: State<'_, P2pState>) -> P2pStatus {
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     guard.is_sim_mode = true;
     guard.active_stream = None;
     guard.pending_stream = None;
@@ -3581,7 +3999,7 @@ pub fn p2p_disconnect(state: State<'_, P2pState>) -> P2pStatus {
     release_win32_block_input();
     state.jitter_cancel.store(true, Ordering::Relaxed);
 
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(mut stream) = guard.active_stream.take() {
         let _ = send_json_line(
             &mut stream,
@@ -3628,7 +4046,7 @@ pub fn p2p_disconnect(state: State<'_, P2pState>) -> P2pStatus {
 pub fn p2p_emergency_release(state: State<'_, P2pState>) -> P2pStatus {
     release_win32_block_input();
     state.jitter_cancel.store(true, Ordering::Relaxed);
-    let mut guard = state.inner.lock().unwrap();
+    let mut guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
     guard.block_generation = guard.block_generation.wrapping_add(1);
     guard.victim_control_until = None;
     guard.winner_control_until = None;
@@ -3655,7 +4073,7 @@ pub fn p2p_emergency_release(state: State<'_, P2pState>) -> P2pStatus {
 #[tauri::command]
 pub fn p2p_open_firewall_port(state: State<'_, P2pState>) -> Result<String, String> {
     let listen_port = {
-        let guard = state.inner.lock().unwrap();
+        let guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.listen_port
     };
 

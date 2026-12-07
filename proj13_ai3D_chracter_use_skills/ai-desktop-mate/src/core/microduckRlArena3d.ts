@@ -28,11 +28,15 @@ import {
 } from '../physics/microduckRlEngine';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
 import { cancelWindowSwing } from '../physics/windowSwing';
+import {
+  getRealMicroDuckMouthTipWorldPos,
+  setRealMicroDuckJawOverride,
+} from '../characters/microduck/microduckRealModel';
 
 export type RlArenaMode = 'ball_kick' | 'ground_pick' | 'step_up';
 
 type BallKickPhase = 'APPROACH' | 'KICK' | 'WATCH_BALL';
-type GroundPickStage = 'APPROACH' | 'PICK' | 'RECOVER';
+type GroundPickStage = 'APPROACH' | 'PICK' | 'CARRY_TO_PAD' | 'DROP' | 'RECOVER';
 type StepUpStage = 'APPROACH' | 'CLIMB' | 'CELEBRATE' | 'DESCEND';
 
 export interface ArenaCollectibleItem {
@@ -40,12 +44,17 @@ export interface ArenaCollectibleItem {
   kind: 'cube' | 'battery' | 'core';
   xMj: number;
   yMj: number;
+  carrying: boolean;
   collected: boolean;
   collectAnim: number;
+  dropStartPos?: THREE.Vector3;
   group: THREE.Group;
   propGroup: THREE.Group;
   ringMesh: THREE.Mesh;
 }
+
+const tmpMouthWorld = new THREE.Vector3();
+const tmpMouthLocal = new THREE.Vector3();
 
 // Shared 3D perspective constants (must match avatarGroup tilt & depth scale)
 export const ARENA_TILT_X = 0.44; // ~25.2 deg downward diorama view
@@ -569,6 +578,7 @@ function spawnCollectiblesWave() {
       kind: p.kind,
       xMj: p.xMj,
       yMj: p.yMj,
+      carrying: false,
       collected: false,
       collectAnim: 0,
       group: itemGroup,
@@ -726,6 +736,7 @@ export function stopRlArena3d(announce = false) {
 
   arenaActive = false;
   autoRoamSession = false;
+  setRealMicroDuckJawOverride(null);
   setRlStepPlatformPose(false);
   setRlArenaMode(false);
   disposeArenaStage();
@@ -771,7 +782,18 @@ function updateCollectiblesVisuals(delta: number, elapsed: number) {
 
   for (let i = 0; i < collectibles.length; i++) {
     const it = collectibles[i];
-    if (!it.collected) {
+    if (it.carrying && arenaGroup) {
+      if (getRealMicroDuckMouthTipWorldPos(tmpMouthWorld)) {
+        arenaGroup.updateWorldMatrix(true, false);
+        tmpMouthLocal.copy(tmpMouthWorld);
+        arenaGroup.worldToLocal(tmpMouthLocal);
+        it.group.position.set(tmpMouthLocal.x, tmpMouthLocal.y - 11, tmpMouthLocal.z);
+      }
+      it.propGroup.rotation.y = elapsed * 1.4;
+      it.propGroup.position.y = 0;
+      it.propGroup.scale.setScalar(0.72);
+      it.ringMesh.visible = false;
+    } else if (!it.collected) {
       it.propGroup.rotation.y = elapsed * 2.1 + i * 1.3;
       it.propGroup.position.y = Math.sin(elapsed * 3.4 + i) * 4.5;
       const isTarget = i === activeItemIdx && arenaMode === 'ground_pick';
@@ -780,16 +802,20 @@ function updateCollectiblesVisuals(delta: number, elapsed: number) {
       (it.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(isTarget ? 0xfbbf24 : 0x34d399);
       (it.ringMesh.material as THREE.MeshBasicMaterial).opacity = isTarget ? 0.9 : 0.45;
     } else if (it.collectAnim < 1) {
-      it.collectAnim = Math.min(1, it.collectAnim + delta * 1.9);
+      it.collectAnim = Math.min(1, it.collectAnim + delta * 2.4);
       const t = it.collectAnim;
       const ease = 1 - Math.pow(1 - t, 3);
-      const startX = it.yMj * MICRODUCK_METERS_TO_PX;
-      const startZ = it.xMj * MICRODUCK_METERS_TO_PX;
-      const curX = THREE.MathUtils.lerp(startX, padX, ease);
-      const curZ = THREE.MathUtils.lerp(startZ, padZ, ease);
-      const arcY = Math.sin(t * Math.PI) * 95 + t * 8;
-      it.group.position.set(curX, arcY, curZ);
-      it.propGroup.scale.setScalar(THREE.MathUtils.lerp(1.0, 0.62, ease));
+      const slotAngle = (i / Math.max(1, collectibles.length)) * Math.PI * 2;
+      const destX = padX + Math.cos(slotAngle) * 18;
+      const destZ = padZ + Math.sin(slotAngle) * 18;
+      const sx = it.dropStartPos ? it.dropStartPos.x : it.yMj * MICRODUCK_METERS_TO_PX;
+      const sy = it.dropStartPos ? it.dropStartPos.y : 20;
+      const sz = it.dropStartPos ? it.dropStartPos.z : it.xMj * MICRODUCK_METERS_TO_PX;
+      const curX = THREE.MathUtils.lerp(sx, destX, ease);
+      const curZ = THREE.MathUtils.lerp(sz, destZ, ease);
+      const curY = THREE.MathUtils.lerp(sy, 6, ease) + Math.sin(t * Math.PI) * 18;
+      it.group.position.set(curX, curY, curZ);
+      it.propGroup.scale.setScalar(THREE.MathUtils.lerp(0.72, 0.66, ease));
       it.ringMesh.visible = false;
     }
   }
@@ -971,6 +997,7 @@ export function updateRlArena3d(
         : selectNextCollectible(rx, ry);
 
     if (groundPickStage === 'APPROACH') {
+      setRealMicroDuckJawOverride(null);
       if (!targetItem) {
         roundsCompleted++;
         if (autoRoamSession) {
@@ -1019,34 +1046,103 @@ export function updateRlArena3d(
       }
     } else if (groundPickStage === 'PICK') {
       const pickPhase = getRlGroundPickPhase();
+      if (!currentItemPicked) {
+        // Pha cúi xuống: há mỏ dần sẵn sàng gắp vật phẩm
+        const openProgress = THREE.MathUtils.clamp((pickPhase - 0.04) / 0.22, 0, 1);
+        setRealMicroDuckJawOverride(THREE.MathUtils.lerp(0.08, 0.44, openProgress));
+      } else {
+        // Đã gắp trúng: ngậm chặt vật phẩm giữa hàm trên và hàm dưới
+        setRealMicroDuckJawOverride(0.14);
+      }
+
       if (!currentItemPicked && (pickPhase >= 0.28 || phaseTimer >= 1.15)) {
         currentItemPicked = true;
         if (targetItem && !targetItem.collected) {
-          targetItem.collected = true;
-          targetItem.collectAnim = 0.01;
-          itemsCollectedCount++;
+          targetItem.carrying = true;
           const scr = projectMjToScreen(targetItem.xMj, targetItem.yMj, 0.05);
-          spawnParticles(scr.x, scr.y, 14, 0x34d399);
-          playSuccessChimeSound(scr.x);
-          playDuckQuackSound(appState.posX);
-          appState.setExpression('happy', 2.4);
-          appState.changeMood(5);
-          syncHudDisplay();
+          spawnParticles(scr.x, scr.y, 10, 0x38bdf8);
+          appState.setExpression('happy', 2.0);
         }
       }
-      if (getActiveRlPolicy() === 'stand' || phaseTimer > 2.95) {
-        groundPickStage = 'RECOVER';
+      if (getActiveRlPolicy() === 'stand' || phaseTimer > 2.75) {
+        if (targetItem && targetItem.carrying) {
+          groundPickStage = 'CARRY_TO_PAD';
+          phaseTimer = 0;
+          setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+        } else {
+          setRealMicroDuckJawOverride(null);
+          groundPickStage = 'RECOVER';
+          phaseTimer = 0;
+          setRlPolicy('stand');
+          setRlCommand({ vx: 0, vy: 0, wz: 0 });
+        }
+      }
+    } else if (groundPickStage === 'CARRY_TO_PAD') {
+      // Đứng dậy và đi mang vật phẩm ngậm trong mỏ về ô thu gom DROP_PAD
+      setRealMicroDuckJawOverride(0.14);
+      const aimPadYaw = Math.atan2(DROP_PAD_Y_MJ - ry, DROP_PAD_X_MJ - rx);
+      const padStandDist = 0.085;
+      const desiredPadX = THREE.MathUtils.clamp(
+        DROP_PAD_X_MJ - Math.cos(aimPadYaw) * padStandDist,
+        -ARENA_HALF_X + 0.08,
+        ARENA_HALF_X - 0.08
+      );
+      const desiredPadY = THREE.MathUtils.clamp(
+        DROP_PAD_Y_MJ - Math.sin(aimPadYaw) * padStandDist,
+        -ARENA_HALF_Y + 0.08,
+        ARENA_HALF_Y - 0.08
+      );
+
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredPadX, desiredPadY, aimPadYaw);
+      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+      setRlCommand({
+        vx: steer.vx * 0.92,
+        vy: steer.vy * 0.92,
+        wz: steer.wz,
+        headYaw: THREE.MathUtils.clamp(wrapPi(aimPadYaw - ryaw) * 0.6, -0.35, 0.35),
+        headPitch: 0.14,
+        neckPitch: -0.02,
+        bodyZ: 0,
+        bodyPitch: 0,
+        bodyRoll: 0,
+      });
+
+      if (steer.arrived || phaseTimer > 7.5) {
+        groundPickStage = 'DROP';
         phaseTimer = 0;
         setRlPolicy('stand');
-        setRlCommand({ vx: 0, vy: 0, wz: 0 });
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.24, headYaw: 0 });
+      }
+    } else if (groundPickStage === 'DROP') {
+      // Há mỏ thả vật phẩm xuống ô thu gom
+      setRealMicroDuckJawOverride(phaseTimer < 0.45 ? 0.46 : 0.04);
+      if (targetItem && targetItem.carrying && phaseTimer >= 0.2) {
+        targetItem.carrying = false;
+        targetItem.dropStartPos = targetItem.group.position.clone();
+        targetItem.collected = true;
+        targetItem.collectAnim = 0.01;
+        itemsCollectedCount++;
+        const padScr = projectMjToScreen(DROP_PAD_X_MJ, DROP_PAD_Y_MJ, 0.06);
+        spawnParticles(padScr.x, padScr.y, 14, 0x34d399);
+        playSuccessChimeSound(padScr.x);
+        playDuckQuackSound(appState.posX);
+        appState.setExpression('happy', 2.4);
+        appState.changeMood(5);
+        syncHudDisplay();
+      }
+      if (phaseTimer >= 0.65) {
+        setRealMicroDuckJawOverride(null);
+        groundPickStage = 'RECOVER';
+        phaseTimer = 0;
       }
     } else if (groundPickStage === 'RECOVER') {
+      setRealMicroDuckJawOverride(null);
       if (phaseTimer > 0.35) {
         const nextItem = selectNextCollectible(rx, ry);
         if (!nextItem) {
           const padScr = projectMjToScreen(DROP_PAD_X_MJ, DROP_PAD_Y_MJ, 0.06);
           spawnParticles(padScr.x, padScr.y, 18, 0xfbbf24);
-          arenaSpeak('[RL-ARENA] Đã nhặt xong toàn bộ 3 vật phẩm trong không gian 3D!');
+          arenaSpeak('[RL-ARENA] Đã gắp bằng mỏ và mang đủ 3 vật phẩm về ô thu gom 3D!');
           roundsCompleted++;
           if (autoRoamSession) {
             stopRlArena3d(false);

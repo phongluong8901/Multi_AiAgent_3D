@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import { injectDuckAppRuntimeShim } from '../../backend/liveWebQualityGate';
+import { playClip } from '../../core/animationBinder';
+import { spawnParticles } from '../../core/particles';
+import { playCuriousQuackSound, playDuckQuackSound, playSuccessChimeSound } from '../../core/soundFx';
 import { appState } from '../../core/state';
 import { LiveWebAppRecord } from '../../core/types';
 import {
@@ -309,7 +312,7 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
     void (async () => {
       try {
         const src = await invoke<string>('live_app_get_source', { id: app.id });
-        if (!src || src.includes('data-duck-ui-ver="2"')) return;
+        if (!src || src.includes('data-duck-ui-ver="4"')) return;
         const upgradedHtml = injectDuckAppRuntimeShim(
           src,
           app.id,
@@ -471,6 +474,32 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
 
   document.getElementById('btn-live-app-close')?.addEventListener('click', () => {
     closeLiveWebApp(true);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-live-vp].live-app-vp-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = getLiveModal();
+      if (!m) return;
+      const mode = btn.dataset.liveVp || 'desktop';
+      document.querySelectorAll<HTMLButtonElement>('[data-live-vp].live-app-vp-btn').forEach((b) => {
+        b.classList.toggle('active', b === btn);
+      });
+      const vw = appState.W || window.innerWidth || 1280;
+      const vh = appState.H || window.innerHeight || 720;
+      let w = Math.min(980, vw - 40);
+      let h = Math.min(680, vh - 56);
+      if (mode === 'wide') {
+        w = Math.max(640, vw - 36);
+        h = Math.max(460, vh - 40);
+      } else if (mode === 'mobile') {
+        w = Math.min(440, vw - 32);
+        h = Math.min(760, vh - 48);
+      }
+      m.style.width = `${w}px`;
+      m.style.height = `${h}px`;
+      m.style.left = `${Math.max(12, Math.round((vw - w) / 2))}px`;
+      m.style.top = `${Math.max(12, Math.round((vh - h) / 2))}px`;
+      savedDeps?.syncHitboxToRust(true);
+    });
   });
   document.getElementById('btn-live-app-to-egg')?.addEventListener('click', () => {
     closeLiveWebApp(true);
@@ -1185,4 +1214,58 @@ export function updateWebEggFollowers(
       egg.el.style.top = `${topPx}px`;
     }
   }
+}
+
+let eggCountTimers: number[] = [];
+
+export function getActiveLiveWebEggs(): LiveWebAppRecord[] {
+  return eggs.map((e) => e.app);
+}
+
+export function triggerEggCountingRoutine(speakCb?: (msg: string) => void): number {
+  for (const tid of eggCountTimers) {
+    window.clearTimeout(tid);
+  }
+  eggCountTimers = [];
+
+  const speak = speakCb || savedDeps?.speakMessage;
+  const snapshot = [...eggs];
+  const total = snapshot.length;
+
+  if (total === 0) {
+    playClip('egg_counting', 2.8);
+    appState.setExpression('surprised', 2.2);
+    appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 1.4);
+    playCuriousQuackSound(appState.posX);
+    speak?.(
+      '[EGG COUNT] Đếm trứng nào... Ủa, chưa có quả trứng Live App nào cả! Nói "tạo app..." để tớ đẻ ngay 1 quả trứng nhé!'
+    );
+    return 0;
+  }
+
+  const totalDur = Math.max(3.6, total * 0.72 + 1.3);
+  playClip('egg_counting', totalDur);
+  appState.setExpression('happy', totalDur);
+
+  snapshot.forEach((egg, idx) => {
+    const t = window.setTimeout(() => {
+      triggerWebEgg3DPop(egg.app.id);
+      spawnParticles(egg.x, egg.y, 10, 0xfbbf24);
+      appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 0.35);
+      playDuckQuackSound(egg.x);
+      speak?.(`[EGG COUNT] ${idx + 1}... (${egg.app.title})`);
+    }, 320 + idx * 680);
+    eggCountTimers.push(t);
+  });
+
+  const finishTimer = window.setTimeout(() => {
+    const names = snapshot.map((e) => e.app.title).join(', ');
+    spawnParticles(appState.posX, appState.posY - 56, 16, 0x34d399);
+    playSuccessChimeSound(appState.posX);
+    appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 1.4);
+    speak?.(`[EGG COUNT] Đếm xong rồi! Hiện có đủ ${total} quả trứng Live App: ${names}.`);
+  }, 380 + total * 680);
+  eggCountTimers.push(finishTimer);
+
+  return total;
 }
