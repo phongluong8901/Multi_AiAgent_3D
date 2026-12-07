@@ -212,6 +212,10 @@ export const studioModalHtml = `
             <span>Orion Quadruped 3D (MuJoCo + 3-DOF Leg IK)</span>
             <span class="preset-tag" style="background: rgba(14, 165, 233, 0.25); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.45);">12-DOF IK</span>
           </button>
+          <button id="preset-jumper-rl" class="preset-btn" type="button">
+            <span>Jumper Crab 3D (MuJoCo + 11 ONNX Skills)</span>
+            <span class="preset-tag" style="background: rgba(239, 68, 68, 0.25); color: #fca5a5; border-color: rgba(248, 113, 113, 0.45);">22-DoF RL</span>
+          </button>
           <button id="preset-microduck" class="preset-btn" type="button">
             <span>NVIDIA MicroDuck Classic (BDX Droid 3D)</span>
             <span class="preset-tag">Classic 3D</span>
@@ -272,8 +276,27 @@ export const studioModalHtml = `
           </div>
         </div>
 
+        <div id="studio-jumper-skills-card" class="studio-subcard" style="margin-top: 8px; border-color: rgba(248, 113, 113, 0.38);">
+          <div class="studio-subcard-title" style="color: #fca5a5;">Kỹ Năng ONNX 22-DoF Cho Jumper Crab (MuJoCo + WebFsm)</div>
+          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
+            <button class="action-btn" type="button" data-jumper-skill="locomotion" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ 6 Chân</button>
+            <button class="action-btn" type="button" data-jumper-skill="jump" style="background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.48); color: #fde68a;">Bật Nhảy Cao</button>
+            <button class="action-btn" type="button" data-jumper-skill="claw_left" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Trái</button>
+            <button class="action-btn" type="button" data-jumper-skill="claw_right" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Phải</button>
+            <button class="action-btn" type="button" data-jumper-skill="dance_crab" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cua</button>
+            <button class="action-btn" type="button" data-jumper-skill="dance_brazilian" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Brazil</button>
+            <button class="action-btn" type="button" data-jumper-skill="dance_dream_wings" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cánh Mơ</button>
+            <button class="action-btn" type="button" data-jumper-skill="dance_maze" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Mê Cung</button>
+            <button class="action-btn" type="button" data-jumper-skill="gesture_hello" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Chào</button>
+            <button class="action-btn" type="button" data-jumper-skill="gesture_bow" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Cúi Chào</button>
+            <button class="action-btn" type="button" data-jumper-skill="gesture_paw" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Bắt Tay</button>
+            <button class="action-btn" type="button" data-jumper-skill="gesture_salute" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Chào Kiểu Lính</button>
+            <button class="action-btn" type="button" data-jumper-skill="reset">Reset Tư Thế</button>
+          </div>
+        </div>
+
         <div class="studio-subcard">
-          <div class="studio-subcard-title">Skin Tùy Biến MicroDuck &amp; Orion</div>
+          <div class="studio-subcard-title">Skin Tùy Biến MicroDuck, Orion &amp; Jumper</div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
             <div>
               <label style="font-size: 11px; color: #94a3b8; display: block; margin-bottom: 3px;">Màu Vỏ Đầu &amp; Thân</label>

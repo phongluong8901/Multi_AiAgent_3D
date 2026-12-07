@@ -17,5 +17,6 @@ export * from './microduck/microduckModel';
 export * from './microduck/microduckRealModel';
 export * from './microduck/microduckAnimation';
 export * from './orion/orionRealModel';
+export * from './jumper/jumperRealModel';
 export * from './builtinRig';
 export * from './accessories3d';

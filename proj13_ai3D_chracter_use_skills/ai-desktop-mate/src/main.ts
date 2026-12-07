@@ -17,9 +17,11 @@ import {
   createMicroDuckCharacter,
   createDetailedAnimeCharacter,
   createOrionCharacter,
+  createJumperCharacter,
   animateBuiltinCharacter,
   isRealMicroDuckMounted,
   isRealOrionMounted,
+  isRealJumperMounted,
   registerAccessorySpeakCallback,
   updateAccessoryAnimation,
 } from './characters/characterRig';
@@ -62,6 +64,8 @@ if (activeType === 'idol') {
   createDetailedAnimeCharacter();
 } else if (activeType === 'orion') {
   createOrionCharacter();
+} else if (activeType === 'jumper') {
+  createJumperCharacter();
 } else if (activeType === 'custom_vrm') {
   createMicroDuckCharacter(); // Hiển thị MicroDuck trước để không bao giờ bị rỗng màn hình
   loadCachedVrm()
@@ -372,13 +376,18 @@ function animate() {
       !appState.currentVrm &&
       !appState.currentGlbScene &&
       isRealMicroDuckMounted();
+    const isRealJumper =
+      appState.builtinModelType === 'jumper' &&
+      !appState.currentVrm &&
+      !appState.currentGlbScene &&
+      isRealJumperMounted();
     if (appState.state === 'PUSHING' || appState.state === 'PULLING') {
       targetFacing = appState.walkDir * 1.15;
     } else if (
       appState.state === 'WALKING' ||
       (isRealRl && (appState.activeRlPolicy === 'running' || appState.activeRlPolicy === 'backwards_scoot'))
     ) {
-      targetFacing = appState.walkDir * (isRealRl ? Math.PI * 0.48 : 0.65);
+      targetFacing = appState.walkDir * (isRealRl || isRealJumper ? Math.PI * 0.42 : 0.65);
     } else if (
       isRealRl &&
       (appState.activeRlPolicy === 'ball_kick' ||

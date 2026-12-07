@@ -17,6 +17,8 @@ import {
 } from '../characters/characterRig';
 import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealModel';
 import { isRealOrionMounted } from '../characters/orion/orionRealModel';
+import { isRealJumperMounted } from '../characters/jumper/jumperRealModel';
+import { isJumperRlReady } from './jumperRlEngine';
 import {
   isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
@@ -1188,7 +1190,14 @@ export function stepPhysicsAndRoam(delta: number) {
       isRealOrionMounted() &&
       isOrionIkReady();
 
-    if (!isRealRlWalking && !isRealOrionWalking) {
+    const isRealJumperWalking =
+      appState.builtinModelType === 'jumper' &&
+      !appState.currentVrm &&
+      !appState.currentGlbScene &&
+      isRealJumperMounted() &&
+      isJumperRlReady();
+
+    if (!isRealRlWalking && !isRealOrionWalking && !isRealJumperWalking) {
       const isExhausted = appState.energy <= 25;
       const isMicroDuckFast =
         appState.builtinModelType === 'microduck' &&
@@ -1581,7 +1590,9 @@ export function triggerBackflip() {
   spawnParticles(appState.posX, appState.posY - 80, 14, 0x76b900);
   spawnShockwave(appState.posX, appState.posY, 0x76b900);
   playWhooshSound(appState.posX);
-  if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+  if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
+    speak('Jumper Crab kích hoạt cú bật nhảy 22-DoF ONNX!');
+  } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Orion kích hoạt cú bật nhảy 3-DOF IK!');
   } else if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Quạc quạc! NVIDIA MicroDuck thực hiện cú lộn nhào 360 độ!');
@@ -1600,7 +1611,9 @@ export function triggerSpin() {
   appState.changeMood(5);
   spawnParticles(appState.posX, appState.posY - 70, 12, 0x38bdf8);
   playWhooshSound(appState.posX);
-  if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
+  if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
+    speak('Jumper Crab đang xoay vòng 6 chân bằng policy ONNX!');
+  } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Orion đang xoay vòng tại chỗ bằng 4 chân IK!');
   } else if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
     speak('Quạc! MicroDuck bật chế độ turbo xoay tít!');

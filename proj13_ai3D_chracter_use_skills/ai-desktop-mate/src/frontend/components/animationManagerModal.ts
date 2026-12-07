@@ -77,6 +77,8 @@ function opts<T extends string>(list: Array<{ id: T; label: string }>, selected:
 
 const FEATURED_COUNT = CLIP_CATALOG.filter((c) => c.featured).length;
 const MUJOCO_RL_COUNT = CLIP_CATALOG.filter((c) => Boolean(c.rlPolicy)).length;
+const JUMPER_ONNX_COUNT = CLIP_CATALOG.filter((c) => Boolean(c.jumperSkill)).length;
+const ORION_IK_COUNT = CLIP_CATALOG.filter((c) => Boolean(c.orionSkill)).length;
 
 export const animationManagerModalHtml = `
   <div id="anim-manager-modal" class="glass-panel" style="display: none;">
@@ -218,10 +220,51 @@ export const animationManagerModalHtml = `
           <button class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
         </div>
       </div>
-      <div class="dash-sub" style="margin-bottom: 6px;">Rê chuột để xem mô phỏng, bấm Chạy để Vịt diễn thật (kèm âm thanh &amp; đèn LED), hoặc Gắn nhanh để đưa vào biểu mẫu.</div>
+      <div class="anim-form-card" style="margin-bottom: 8px; border-color: rgba(248, 113, 113, 0.4);">
+        <div class="anim-form-title" style="color: #fca5a5; margin-bottom: 6px;">
+          <span>Kỹ Năng MuJoCo ONNX 22-DoF (Jumper Crab)</span>
+        </div>
+        <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
+          <button class="action-btn" type="button" data-jumper-skill="locomotion" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ 6 Chân</button>
+          <button class="action-btn" type="button" data-jumper-skill="jump" style="background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.48); color: #fde68a;">Bật Nhảy Cao</button>
+          <button class="action-btn" type="button" data-jumper-skill="claw_left" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Trái</button>
+          <button class="action-btn" type="button" data-jumper-skill="claw_right" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Phải</button>
+          <button class="action-btn" type="button" data-jumper-skill="dance_crab" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cua</button>
+          <button class="action-btn" type="button" data-jumper-skill="dance_brazilian" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Brazil</button>
+          <button class="action-btn" type="button" data-jumper-skill="dance_dream_wings" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cánh Mơ</button>
+          <button class="action-btn" type="button" data-jumper-skill="dance_maze" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Mê Cung</button>
+          <button class="action-btn" type="button" data-jumper-skill="gesture_hello" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Chào</button>
+          <button class="action-btn" type="button" data-jumper-skill="gesture_bow" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Cúi Chào</button>
+          <button class="action-btn" type="button" data-jumper-skill="gesture_paw" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Bắt Tay</button>
+          <button class="action-btn" type="button" data-jumper-skill="gesture_salute" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Chào Kiểu Lính</button>
+          <button class="action-btn" type="button" data-jumper-skill="reset">Reset Jumper</button>
+        </div>
+      </div>
+      <div class="anim-form-card" style="margin-bottom: 10px; border-color: rgba(56, 189, 248, 0.4);">
+        <div class="anim-form-title" style="color: #7dd3fc; margin-bottom: 6px;">
+          <span>Dáng Đi &amp; Hoạt Ảnh MuJoCo 3-DOF IK (Orion Robot Dog)</span>
+        </div>
+        <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
+          <button class="action-btn" type="button" data-orion-skill="trot" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ (Trot)</button>
+          <button class="action-btn" type="button" data-orion-skill="run" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
+          <button class="action-btn" type="button" data-orion-skill="stand">Đứng Yên</button>
+          <button class="action-btn" type="button" data-orion-skill="sit">Ngồi Xuống</button>
+          <button class="action-btn" type="button" data-orion-skill="sleep">Nằm Nghỉ</button>
+          <button class="action-btn" type="button" data-orion-skill="wave" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Tay Chào</button>
+          <button class="action-btn" type="button" data-orion-skill="bow" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Cúi Chào</button>
+          <button class="action-btn" type="button" data-orion-skill="dance" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Theo Nhịp</button>
+          <button class="action-btn" type="button" data-orion-skill="spin">Xoay Vòng</button>
+          <button class="action-btn" type="button" data-orion-skill="hop" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Bật Nhảy (Hop)</button>
+          <button class="action-btn" type="button" data-orion-skill="recover">Ngã &amp; Đứng Dậy</button>
+          <button class="action-btn" type="button" data-orion-skill="reset">Reset Orion</button>
+        </div>
+      </div>
+      <div class="dash-sub" style="margin-bottom: 6px;">Rê chuột để xem mô phỏng, bấm Chạy để nhân vật (MicroDuck / Jumper Crab / Orion) diễn thật kèm âm thanh &amp; đèn LED, hoặc Gắn nhanh để đưa vào biểu mẫu.</div>
       <div id="anim-lib-filters" class="anim-lib-filters">
         <button type="button" data-lib-grp="all" class="active">Tất cả (${CLIP_CATALOG.length})</button>
-        <button type="button" data-lib-grp="mujoco" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">MuJoCo RL (${MUJOCO_RL_COUNT})</button>
+        <button type="button" data-lib-grp="mujoco" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">MicroDuck RL (${MUJOCO_RL_COUNT})</button>
+        <button type="button" data-lib-grp="jumper" style="border-color: rgba(248, 113, 113, 0.45); color: #fca5a5;">Jumper ONNX (${JUMPER_ONNX_COUNT})</button>
+        <button type="button" data-lib-grp="orion" style="border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc;">Orion IK (${ORION_IK_COUNT})</button>
         <button type="button" data-lib-grp="featured">Nổi bật (${FEATURED_COUNT})</button>
         <button type="button" data-lib-grp="emotion">${GROUP_LABEL.emotion}</button>
         <button type="button" data-lib-grp="lifelike">${GROUP_LABEL.lifelike}</button>
@@ -246,7 +289,7 @@ export const animationManagerModalHtml = `
 
 let isOpen = false;
 let currentTab: 'actions' | 'bind' | 'library' | 'log' = 'bind';
-let libFilter: 'all' | 'featured' | 'mujoco' | ClipGroup = 'all';
+let libFilter: 'all' | 'featured' | 'mujoco' | 'jumper' | 'orion' | ClipGroup = 'all';
 let formType: AnimTriggerType = 'tool';
 let editingId: string | null = null;
 const fireLog: Array<{ at: number; text: string; kind: AnimTriggerType | 'preview' }> = [];
@@ -477,6 +520,28 @@ const GLYPH_ANIM: Record<string, string> = {
   rl_ball_kick: 'g-victory',
   rl_ground_pick: 'g-bow',
   rl_spin_turn: 'g-twirl',
+  jumper_locomotion: 'g-hop',
+  jumper_jump: 'g-victory',
+  jumper_claw_left: 'g-wiggle',
+  jumper_claw_right: 'g-wiggle',
+  jumper_dance_crab: 'g-groove',
+  jumper_dance_brazilian: 'g-groove',
+  jumper_dance_dream_wings: 'g-groove',
+  jumper_dance_maze: 'g-twirl',
+  jumper_gesture_hello: 'g-wiggle',
+  jumper_gesture_bow: 'g-bow',
+  jumper_gesture_paw: 'g-proud',
+  jumper_gesture_salute: 'g-bow',
+  orion_trot: 'g-hop',
+  orion_run: 'g-victory',
+  orion_sit: 'g-shy',
+  orion_sleep: 'g-doze',
+  orion_wave: 'g-wiggle',
+  orion_bow: 'g-bow',
+  orion_dance: 'g-groove',
+  orion_spin: 'g-twirl',
+  orion_hop: 'g-hop',
+  orion_recover: 'g-flop',
   curious_inspect: 'g-curious',
   happy_wiggle: 'g-wiggle',
   startled_hop: 'g-startled',
@@ -544,6 +609,8 @@ function renderLibrary() {
   const clips = CLIP_CATALOG.filter((c) => {
     if (libFilter === 'all') return true;
     if (libFilter === 'mujoco') return Boolean(c.rlPolicy);
+    if (libFilter === 'jumper') return Boolean(c.jumperSkill);
+    if (libFilter === 'orion') return Boolean(c.orionSkill);
     if (libFilter === 'featured') return Boolean(c.featured);
     return c.group === libFilter;
   });
@@ -551,7 +618,11 @@ function renderLibrary() {
   grid.innerHTML = clips
     .map((c, i) => {
       const tags: string[] = [];
-      if (c.rlPolicy) {
+      if (c.jumperSkill) {
+        tags.push('<span class="anim-tag-feat" style="background: rgba(239,68,68,0.22); color: #fca5a5; border-color: rgba(248,113,113,0.45);">JUMPER ONNX</span>');
+      } else if (c.orionSkill) {
+        tags.push('<span class="anim-tag-feat" style="background: rgba(14,165,233,0.22); color: #7dd3fc; border-color: rgba(56,189,248,0.45);">ORION IK</span>');
+      } else if (c.rlPolicy) {
         tags.push('<span class="anim-tag-feat" style="background: rgba(16,185,129,0.22); color: #6ee7b7; border-color: rgba(52,211,153,0.45);">MUJOCO RL</span>');
       } else {
         tags.push('<span class="anim-tag-feat" style="background: rgba(56,189,248,0.14); color: #7dd3fc; border-color: rgba(56,189,248,0.3);">RL SYNC</span>');

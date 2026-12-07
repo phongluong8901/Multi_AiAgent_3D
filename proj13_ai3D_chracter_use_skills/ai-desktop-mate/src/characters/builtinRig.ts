@@ -30,6 +30,21 @@ import {
   type OrionSkillId,
 } from '../physics/orionIkEngine';
 import {
+  JUMPER_METERS_TO_PX,
+  createJumperCharacter,
+  isRealJumperMounted,
+  syncRealJumperFromRlFrame,
+} from './jumper/jumperRealModel';
+import {
+  getActiveJumperSkill,
+  isJumperRlReady,
+  resetJumperRl,
+  setJumperCommand,
+  stepJumperRl,
+  triggerJumperSkill,
+  type JumperSkillId,
+} from '../physics/jumperRlEngine';
+import {
   MICRODUCK_METERS_TO_PX,
   createRealMicroDuckCharacter,
   isRealMicroDuckMounted,
@@ -86,6 +101,7 @@ let prevDesktopStateForRl: string = 'IDLE';
 let hardwareSwitchInFlight = false;
 let wasNonGroundOrion = false;
 let prevDesktopStateForOrion: string = 'IDLE';
+let wasNonGroundJumper = false;
 
 /**
  * Called by desktop physics when MicroDuck lands hard from a fall/throw or walks off a window ledge.
@@ -375,9 +391,44 @@ export function triggerRealOrionSkill(
   return true;
 }
 
-/** Chuyển đổi qua lại giữa Anime Idol, NVIDIA MicroDuck và Orion Quadruped */
-export function switchBuiltinCharacterType(type: 'idol' | 'microduck' | 'orion') {
-  if (type === 'orion') {
+/** Kích hoạt nhanh 1 trong 12 ONNX skills cho Jumper Crab 22-DoF */
+export function triggerJumperAction(
+  skill: JumperSkillId | 'reset',
+  durationSec?: number
+): boolean {
+  if (appState.builtinModelType !== 'jumper' || !isJumperRlReady()) {
+    return false;
+  }
+
+  if (skill === 'reset') {
+    appState.jumperManualOverrideTimer = 0;
+    resetJumperRl();
+    appState.activeJumperSkill = 'locomotion';
+    appState.setState('IDLE');
+    return true;
+  }
+
+  if (skill === 'locomotion') {
+    appState.jumperManualOverrideTimer = durationSec ?? 4.5;
+    appState.setState('WALKING');
+    triggerJumperSkill('locomotion');
+    setJumperCommand({ vx: 0.48, vy: 0, wz: 0 });
+  } else {
+    appState.jumperManualOverrideTimer = durationSec ?? (skill.startsWith('dance_') ? 7.5 : 4.2);
+    appState.setState(skill.startsWith('dance_') ? 'DANCING' : 'IDLE');
+    setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+    triggerJumperSkill(skill);
+  }
+
+  appState.activeJumperSkill = getActiveJumperSkill();
+  return true;
+}
+
+/** Chuyển đổi qua lại giữa Anime Idol, NVIDIA MicroDuck, Orion Quadruped và Jumper Crab */
+export function switchBuiltinCharacterType(type: 'idol' | 'microduck' | 'orion' | 'jumper') {
+  if (type === 'jumper') {
+    createJumperCharacter();
+  } else if (type === 'orion') {
     createOrionCharacter();
   } else if (type === 'microduck') {
     createMicroDuckCharacter();
@@ -417,7 +468,94 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
     lerpRot(rigRoot, 'z', 0, Math.min(1, 1 - Math.exp(-16 * delta)));
   }
 
-  // 3. Chạy diễn hoạt chuyên biệt cho từng nhân vật (không chồng chéo xương giữa Idol / MicroDuck / Orion)
+  // 3. Chạy diễn hoạt chuyên biệt cho từng nhân vật (không chồng chéo xương giữa Idol / MicroDuck / Orion / Jumper)
+  if (appState.builtinModelType === 'jumper') {
+    if (isRealJumperMounted() && isJumperRlReady()) {
+      const groundJumperEligible =
+        !NON_GROUND_RL_STATES.has(appState.state) &&
+        !appState.isMapInfiltrationActive &&
+        !appState.isEdgePeekMode &&
+        !appState.isMigratedOut &&
+        !isWaterPoolActive() &&
+        !isWindowSwingActive();
+
+      if (groundJumperEligible) {
+        if (wasNonGroundJumper) {
+          wasNonGroundJumper = false;
+          resetJumperRl();
+        }
+
+        if (appState.jumperManualOverrideTimer > 0) {
+          appState.jumperManualOverrideTimer = Math.max(0, appState.jumperManualOverrideTimer - delta);
+        }
+
+        if (appState.jumperManualOverrideTimer <= 0) {
+          const curSkill = getActiveJumperSkill();
+          if (
+            appState.state === 'WALKING' ||
+            appState.state === 'PUSHING' ||
+            appState.state === 'PULLING'
+          ) {
+            if (curSkill !== 'locomotion') triggerJumperSkill('locomotion');
+            const brisk = appState.foodTarget !== null;
+            setJumperCommand({ vx: brisk ? 0.65 : 0.42, vy: 0, wz: 0 });
+          } else if (appState.state === 'SPIN') {
+            if (curSkill !== 'locomotion') triggerJumperSkill('locomotion');
+            setJumperCommand({ vx: 0, vy: 0, wz: 2.2 });
+          } else if (appState.state === 'BACKFLIP') {
+            if (curSkill !== 'jump') triggerJumperSkill('jump');
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (appState.state === 'DANCING') {
+            if (!curSkill.startsWith('dance_')) triggerJumperSkill('dance_crab');
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (appState.state === 'HEADPAT') {
+            if (curSkill !== 'gesture_hello') triggerJumperSkill('gesture_hello');
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (appState.state === 'EATING') {
+            if (curSkill !== 'gesture_bow') triggerJumperSkill('gesture_bow');
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          } else {
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          }
+        }
+
+        const frame = stepJumperRl(delta);
+        if (frame) {
+          appState.activeJumperSkill = frame.activeMode;
+          if (
+            frame.activeMode === 'locomotion' &&
+            (appState.state === 'WALKING' || appState.state === 'PUSHING' || appState.state === 'PULLING') &&
+            Math.abs(frame.dxForwardMeters) > 1e-6
+          ) {
+            const stepPx = frame.dxForwardMeters * JUMPER_METERS_TO_PX * appState.modelScale;
+            appState.posX += appState.walkDir * stepPx;
+            const margin = 95;
+            if (appState.posX <= margin) {
+              appState.posX = margin;
+              appState.walkDir = 1;
+            } else if (appState.posX >= appState.W - margin) {
+              appState.posX = appState.W - margin;
+              appState.walkDir = -1;
+            }
+          }
+          syncRealJumperFromRlFrame(frame, elapsed);
+        }
+        return;
+      }
+
+      if (!wasNonGroundJumper) {
+        wasNonGroundJumper = true;
+      }
+      setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+      const airFrame = stepJumperRl(delta);
+      if (airFrame) {
+        syncRealJumperFromRlFrame(airFrame, elapsed);
+      }
+      return;
+    }
+    return;
+  }
+
   if (appState.builtinModelType === 'orion') {
     if (isRealOrionMounted() && isOrionIkReady()) {
       const groundOrionEligible =

@@ -115,11 +115,14 @@ import {
   type AccessoryType,
   applyRealMicroDuckColors,
   applyRealOrionColors,
+  applyJumperSkinColors,
   createDetailedAnimeCharacter,
+  createJumperCharacter,
   createMicroDuckCharacter,
   createOrionCharacter,
   getAccessoryCatalogItem,
   getCostumeSignatureByClipId,
+  isRealJumperMounted,
   isRealMicroDuckMounted,
   isRealOrionMounted,
   reattachActiveAccessory,
@@ -128,6 +131,7 @@ import {
   setMicroDuckRlMode,
   setMicroDuckRollersMode,
   switchBuiltinCharacterType,
+  triggerJumperAction,
   triggerRealMicroDuckSkill,
   triggerRealOrionSkill,
   equipAccessory3D,
@@ -140,6 +144,12 @@ import {
   resetOrionIk,
   type OrionSkillId,
 } from '../physics/orionIkEngine';
+import {
+  initJumperRlEngine,
+  isJumperRlReady,
+  resetJumperRl,
+  type JumperSkillId,
+} from '../physics/jumperRlEngine';
 import {
   getSitTargetFlag,
   isMicroDuckRlReady,
@@ -450,6 +460,7 @@ let btnCloseStudio!: HTMLButtonElement;
 let presetBuiltin!: HTMLButtonElement;
 let presetMicroduckRl!: HTMLButtonElement;
 let presetOrionIk!: HTMLButtonElement;
+let presetJumperRl!: HTMLButtonElement;
 let presetMicroduck!: HTMLButtonElement;
 let vrmUrlInput!: HTMLInputElement;
 let btnLoadUrl!: HTMLButtonElement;
@@ -678,6 +689,7 @@ function bindDomRefs() {
   presetBuiltin = document.getElementById('preset-builtin') as HTMLButtonElement;
   presetMicroduckRl = document.getElementById('preset-microduck-rl') as HTMLButtonElement;
   presetOrionIk = document.getElementById('preset-orion-ik') as HTMLButtonElement;
+  presetJumperRl = document.getElementById('preset-jumper-rl') as HTMLButtonElement;
   presetMicroduck = document.getElementById('preset-microduck') as HTMLButtonElement;
   vrmUrlInput = document.getElementById('vrm-url-input') as HTMLInputElement;
   btnLoadUrl = document.getElementById('btn-load-url') as HTMLButtonElement;
@@ -1523,20 +1535,23 @@ let currentStudioVrmUrl: string = '';
 function syncStudioAvatarActiveUi() {
   const isMicro = currentActiveCharType === 'microduck';
   const isOrion = currentActiveCharType === 'orion';
+  const isJumper = currentActiveCharType === 'jumper';
   const isIdol = currentActiveCharType === 'idol';
   presetMicroduckRl?.classList.toggle('active', isMicro && appState.microduckRlMode);
   presetOrionIk?.classList.toggle('active', isOrion);
+  presetJumperRl?.classList.toggle('active', isJumper);
   presetMicroduck?.classList.toggle('active', isMicro && !appState.microduckRlMode);
   presetBuiltin?.classList.toggle('active', isIdol);
 
   const microPanel = document.getElementById('panel-microduck-rl-section');
   const orionPanel = document.getElementById('panel-orion-ik-section');
-  if (microPanel) microPanel.style.display = isOrion ? 'none' : '';
+  if (microPanel) microPanel.style.display = (isOrion || isJumper) ? 'none' : '';
   if (orionPanel) orionPanel.style.display = isOrion ? '' : 'none';
 
   if (btnActDuck) {
     if (isMicro) btnActDuck.textContent = 'Đổi Orion Robot';
-    else if (isOrion) btnActDuck.textContent = 'Đổi Cyber Idol';
+    else if (isOrion) btnActDuck.textContent = 'Đổi Jumper Crab';
+    else if (isJumper) btnActDuck.textContent = 'Đổi Cyber Idol';
     else btnActDuck.textContent = 'Đổi Vịt BDX';
   }
   syncStudioCostumeActiveUi();
@@ -1907,6 +1922,11 @@ async function loadStudioConfigFromSqlite() {
     } else if (currentActiveCharType === 'orion') {
       if (appState.builtinModelType !== 'orion' || appState.currentVrm || appState.currentGlbScene) {
         createOrionCharacter();
+      }
+      if (btnActDuck) btnActDuck.textContent = 'Đổi Jumper Crab';
+    } else if (currentActiveCharType === 'jumper') {
+      if (appState.builtinModelType !== 'jumper' || appState.currentVrm || appState.currentGlbScene) {
+        createJumperCharacter();
       }
       if (btnActDuck) btnActDuck.textContent = 'Đổi Cyber Idol';
     } else if (currentActiveCharType === 'custom_vrm') {
@@ -4170,6 +4190,8 @@ export function initUi() {
   if (appState.builtinModelType === 'microduck') {
     btnActDuck.textContent = 'Đổi Orion Robot';
   } else if (appState.builtinModelType === 'orion') {
+    btnActDuck.textContent = 'Đổi Jumper Crab';
+  } else if (appState.builtinModelType === 'jumper') {
     btnActDuck.textContent = 'Đổi Cyber Idol';
   }
 
@@ -4898,6 +4920,58 @@ export function initUi() {
     }
   });
 
+  window.addEventListener('orion-request-skill', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ skill?: OrionSkillId; durationSec?: number }>).detail;
+    const skill = detail?.skill;
+    if (!skill) return;
+    if (appState.builtinModelType !== 'orion' || appState.currentVrm || appState.currentGlbScene) {
+      if (isRlArena3dActive()) stopRlArena3d(false);
+      appState.currentVrm = null;
+      appState.currentGlbScene = null;
+      appState.builtinModelType = 'orion';
+      localStorage.setItem('mate_active_character_type', 'orion');
+      createOrionCharacter();
+      void saveStudioConfigToSqlite('orion', '');
+      syncStudioAvatarActiveUi();
+    }
+    if (!isOrionIkReady()) {
+      void initOrionIkEngine().then((ok) => {
+        if (ok) {
+          if (!isRealOrionMounted()) createOrionCharacter();
+          triggerRealOrionSkill(skill, detail?.durationSec);
+        }
+      });
+      return;
+    }
+    triggerRealOrionSkill(skill, detail?.durationSec);
+  });
+
+  window.addEventListener('jumper-request-skill', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ skill?: JumperSkillId; durationSec?: number }>).detail;
+    const skill = detail?.skill;
+    if (!skill) return;
+    if (appState.builtinModelType !== 'jumper' || appState.currentVrm || appState.currentGlbScene) {
+      if (isRlArena3dActive()) stopRlArena3d(false);
+      appState.currentVrm = null;
+      appState.currentGlbScene = null;
+      appState.builtinModelType = 'jumper';
+      localStorage.setItem('mate_active_character_type', 'jumper');
+      createJumperCharacter();
+      void saveStudioConfigToSqlite('jumper', '');
+      syncStudioAvatarActiveUi();
+    }
+    if (!isJumperRlReady()) {
+      void initJumperRlEngine().then((ok) => {
+        if (ok) {
+          if (!isRealJumperMounted()) createJumperCharacter();
+          triggerJumperAction(skill, detail?.durationSec);
+        }
+      });
+      return;
+    }
+    triggerJumperAction(skill, detail?.durationSec);
+  });
+
   btnRlToggle?.addEventListener('click', () => {
     const next = !appState.microduckRlMode;
     if (!next && isRlArena3dActive()) {
@@ -5062,19 +5136,85 @@ export function initUi() {
     executeOrionSkill();
   });
 
+  // --- Jumper Crab 22-DoF ONNX skill buttons ---
+  const JUMPER_SKILL_LABELS: Record<string, string> = {
+    locomotion: 'Đi Bộ 6 Chân (Locomotion)',
+    jump: 'Bật Nhảy Cao (Jump)',
+    claw_left: 'Giơ Càng Trái (Claw Left)',
+    claw_right: 'Giơ Càng Phải (Claw Right)',
+    dance_crab: 'Nhảy Cua (Dance Crab)',
+    dance_brazilian: 'Nhảy Brazil (Dance Brazilian)',
+    dance_dream_wings: 'Nhảy Cánh Mơ (Dream Wings)',
+    dance_maze: 'Nhảy Mê Cung (Dance Maze)',
+    gesture_hello: 'Vẫy Chào (Hello)',
+    gesture_bow: 'Cúi Chào (Bow)',
+    gesture_paw: 'Bắt Tay (Paw)',
+    gesture_salute: 'Chào Kiểu Lính (Salute)',
+    reset: 'Reset Tư Thế',
+  };
+
+  document.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-jumper-skill]');
+    if (!btn) return;
+    const skill = btn.dataset.jumperSkill;
+    if (!skill) return;
+
+    const executeJumperSkill = () => {
+      if (skill === 'reset') {
+        appState.jumperManualOverrideTimer = 0;
+        resetJumperRl();
+        appState.setState('IDLE');
+        speakMessage('[JUMPER-RL] Đã đưa Jumper Crab về tư thế chuẩn 6 chân!');
+        return;
+      }
+      const validSkill = skill as JumperSkillId;
+      if (triggerJumperAction(validSkill)) {
+        speakMessage(`[JUMPER-RL] Kích hoạt: ${JUMPER_SKILL_LABELS[validSkill] || validSkill}`);
+      } else {
+        speakMessage('[JUMPER-RL] MuJoCo + WebFsm ONNX đang nạp tài nguyên Jumper, vui lòng đợi giây lát...');
+      }
+    };
+
+    if (appState.builtinModelType !== 'jumper' || appState.currentVrm || appState.currentGlbScene) {
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
+      appState.currentVrm = null;
+      appState.currentGlbScene = null;
+      appState.builtinModelType = 'jumper';
+      localStorage.setItem('mate_active_character_type', 'jumper');
+      createJumperCharacter();
+      void saveStudioConfigToSqlite('jumper', '');
+      syncStudioAvatarActiveUi();
+    }
+
+    if (!isJumperRlReady()) {
+      void initJumperRlEngine().then((ok) => {
+        if (ok) {
+          if (!isRealJumperMounted()) createJumperCharacter();
+          executeJumperSkill();
+        }
+      });
+      return;
+    }
+    executeJumperSkill();
+  });
+
   btnActDuck.addEventListener('click', async () => {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
     await clearCachedVrm();
     const isCustomModel = appState.currentVrm !== null || appState.currentGlbScene !== null;
-    const nextType: 'idol' | 'microduck' | 'orion' = isCustomModel
+    const nextType: 'idol' | 'microduck' | 'orion' | 'jumper' = isCustomModel
       ? 'microduck'
       : appState.builtinModelType === 'microduck'
         ? 'orion'
         : appState.builtinModelType === 'orion'
-          ? 'idol'
-          : 'microduck';
+          ? 'jumper'
+          : appState.builtinModelType === 'jumper'
+            ? 'idol'
+            : 'microduck';
     localStorage.setItem('mate_active_character_type', nextType);
     switchBuiltinCharacterType(nextType);
     void saveStudioConfigToSqlite(nextType, '');
@@ -5083,9 +5223,17 @@ export function initUi() {
       appState.posX,
       appState.posY - 90,
       12,
-      nextType === 'orion' ? 0x38bdf8 : nextType === 'microduck' ? 0x76b900 : 0x818cf8
+      nextType === 'jumper'
+        ? 0xef4444
+        : nextType === 'orion'
+          ? 0x38bdf8
+          : nextType === 'microduck'
+            ? 0x76b900
+            : 0x818cf8
     );
-    if (nextType === 'orion') {
+    if (nextType === 'jumper') {
+      speakMessage('[JUMPER-RL] Jumper Crab 22-DoF (MuJoCo + 11 ONNX Skills) đã sẵn sàng!');
+    } else if (nextType === 'orion') {
       speakMessage('[ORION-IK] Orion Quadruped 3D (MuJoCo + 3-DOF Leg IK) đã sẵn sàng!');
     } else if (nextType === 'microduck') {
       speakMessage('Quạc quạc! NVIDIA MicroDuck (BDX Droid 3D) sẵn sàng phục vụ!');
@@ -6598,6 +6746,10 @@ export function initUi() {
         if (isRealOrionMounted()) {
           applyRealOrionColors(appState.duckBodyColor, appState.duckAccentColor);
         }
+      } else if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
+        if (isRealJumperMounted()) {
+          applyJumperSkinColors(appState.duckBodyColor, appState.duckAccentColor);
+        }
       }
     });
     colorDuckBody.addEventListener('change', () => {
@@ -6619,6 +6771,10 @@ export function initUi() {
       } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
         if (isRealOrionMounted()) {
           applyRealOrionColors(appState.duckBodyColor, appState.duckAccentColor);
+        }
+      } else if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
+        if (isRealJumperMounted()) {
+          applyJumperSkinColors(appState.duckBodyColor, appState.duckAccentColor);
         }
       }
     });
@@ -6669,6 +6825,21 @@ export function initUi() {
     speakMessage('[ORION-IK] Đã kích hoạt Orion Quadruped 3D (MuJoCo WASM + 3-DOF Leg IK)!');
   });
 
+  presetJumperRl?.addEventListener('click', async () => {
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
+    await clearCachedVrm();
+    appState.builtinModelType = 'jumper';
+    localStorage.setItem('mate_active_character_type', 'jumper');
+    createJumperCharacter();
+    toggleStudioModal(false);
+    void saveStudioConfigToSqlite('jumper', '');
+    syncStudioAvatarActiveUi();
+    spawnParticles(appState.posX, appState.posY - 90, 14, 0xef4444);
+    speakMessage('[JUMPER-RL] Đã kích hoạt Jumper Crab 22-DoF (MuJoCo + WebFsm + 11 ONNX Skills)!');
+  });
+
   presetMicroduck.addEventListener('click', async () => {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
@@ -6701,6 +6872,11 @@ export function initUi() {
     } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
       if (isRealOrionMounted()) {
         applyRealOrionColors(bodyColor, accentColor);
+        reattachActiveAccessory();
+      }
+    } else if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
+      if (isRealJumperMounted()) {
+        applyJumperSkinColors(bodyColor, accentColor);
         reattachActiveAccessory();
       }
     }

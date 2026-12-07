@@ -26,6 +26,7 @@ import {
 } from '../characters/rigState';
 import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealModel';
 import { isRealOrionMounted } from '../characters/orion/orionRealModel';
+import { isRealJumperMounted } from '../characters/jumper/jumperRealModel';
 import {
   getSitTargetFlag,
   isMicroDuckRlReady,
@@ -33,6 +34,22 @@ import {
   setRlCommand,
   setRlPolicy,
 } from '../physics/microduckRlEngine';
+import {
+  isOrionFallenOrRecovering,
+  isOrionIkReady,
+  resetOrionIk,
+  setOrionCommand,
+  setOrionSkill,
+  triggerOrionFallenState,
+  type OrionSkillId,
+} from '../physics/orionIkEngine';
+import {
+  isJumperRlReady,
+  resetJumperRl,
+  setJumperCommand,
+  triggerJumperSkill,
+  type JumperSkillId,
+} from '../physics/jumperRlEngine';
 import {
   isRlArena3dActive,
   stopRlArena3d,
@@ -151,6 +168,8 @@ export interface AnimClipDef {
   description: string;
   pose: (t: number, p: number) => PoseOffset;
   rlPolicy?: MicroDuckRlPolicyId;
+  orionSkill?: OrionSkillId;
+  jumperSkill?: JumperSkillId;
   featured?: boolean;
   recommendedLoop?: boolean;
   ambientLowFps?: boolean;
@@ -378,6 +397,316 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     soundCues: [{ atSec: 0.1, sound: 'whoosh' }],
     ledColor: () => 0xfbbf24,
     pose: (_t, p) => ({ rootRotY: p * TAU * 1.5 }),
+  },
+  /* ===== 12 HOẠT ẢNH MUJOCO ONNX CHO JUMPER CRAB (22-DoF) ===== */
+  {
+    id: 'jumper_locomotion',
+    label: 'Jumper ONNX: Đi Bộ 6 Chân (Locomotion)',
+    group: 'motion',
+    jumperSkill: 'locomotion',
+    defaultDuration: 4.5,
+    featured: true,
+    defaultFx: 'smoke',
+    description: 'Chạy locomotion.onnx trên MuJoCo 200Hz + WebFsm: bước chân cua tripod bám sàn linh hoạt',
+    phaseNote: '22-DoF Crab Locomotion ONNX',
+    soundCues: [{ atSec: 0.1, sound: 'chirp' }],
+    ledColor: () => 0x38bdf8,
+    pose: (t) => ({ hipsY: Math.abs(Math.sin(t * 9)) * 3.5, rootRotZ: Math.sin(t * 9) * 0.06 }),
+  },
+  {
+    id: 'jumper_jump',
+    label: 'Jumper ONNX: Bật Nhảy Cao (Jump)',
+    group: 'motion',
+    jumperSkill: 'jump',
+    defaultDuration: 3.0,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Chạy jump.onnx + high_jump_flat.trajectory.json: nhún 6 chân bật nhảy mạnh lên không trung',
+    phaseNote: 'Nhún lấy đà -> Bật nhảy -> Tiếp đất 6 chân',
+    soundCues: [{ atSec: 0.25, sound: 'whoosh' }, { atSec: 1.5, sound: 'land' }],
+    ledColor: () => 0xf59e0b,
+    pose: (_t, p) => ({ hipsY: Math.sin(p * Math.PI) * 28, rootY: Math.sin(p * Math.PI) * 34 }),
+  },
+  {
+    id: 'jumper_claw_left',
+    label: 'Jumper ONNX: Giơ Càng Trái (Claw Left)',
+    group: 'work',
+    jumperSkill: 'claw_left',
+    defaultDuration: 4.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chạy claw_left.onnx: thăng bằng trên 5 chân, nâng và kẹp càng trái biểu diễn',
+    phaseNote: 'Five-foot stance + Càng trái 5-DoF',
+    soundCues: [{ atSec: 0.2, sound: 'chime' }],
+    ledColor: () => 0xa855f7,
+    pose: (_t, p) => ({ wingLZ: -0.9 * bell(p), torsoZ: 0.12 * bell(p) }),
+  },
+  {
+    id: 'jumper_claw_right',
+    label: 'Jumper ONNX: Giơ Càng Phải (Claw Right)',
+    group: 'work',
+    jumperSkill: 'claw_right',
+    defaultDuration: 4.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chạy claw_right ONNX mode: giữ thăng bằng 5 chân, vươn và kẹp càng phải',
+    phaseNote: 'Five-foot stance + Càng phải 5-DoF',
+    soundCues: [{ atSec: 0.2, sound: 'chime' }],
+    ledColor: () => 0xa855f7,
+    pose: (_t, p) => ({ wingRZ: 0.9 * bell(p), torsoZ: -0.12 * bell(p) }),
+  },
+  {
+    id: 'jumper_dance_crab',
+    label: 'Jumper ONNX: Điệu Nhảy Cua (Dance Crab)',
+    group: 'special',
+    jumperSkill: 'dance_crab',
+    defaultDuration: 7.5,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Chạy dance_crab.onnx + demo.motion.trajectory.json: nhảy ngang kiểu cua cực sung 22-DoF',
+    phaseNote: 'Nhảy cua đồng bộ trajectory toàn thân',
+    soundCues: [{ atSec: 0.1, sound: 'chime' }],
+    ledColor: () => 0xec4899,
+    pose: (t) => ({ rootX: Math.sin(t * 7) * 14, hipsY: Math.abs(Math.sin(t * 14)) * 5, rootRotZ: Math.sin(t * 7) * 0.12 }),
+  },
+  {
+    id: 'jumper_dance_brazilian',
+    label: 'Jumper ONNX: Điệu Nhảy Brazil',
+    group: 'special',
+    jumperSkill: 'dance_brazilian',
+    defaultDuration: 7.5,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Chạy dance_brazilian.onnx + brazilian.motion.trajectory.json: vũ điệu Samba 6 chân',
+    phaseNote: 'Vũ điệu Brazil 22-DoF',
+    soundCues: [{ atSec: 0.1, sound: 'chime' }],
+    ledColor: () => 0xec4899,
+    pose: (t) => ({ hipsY: Math.sin(t * 11) * 5, rootRotY: Math.sin(t * 5.5) * 0.28 }),
+  },
+  {
+    id: 'jumper_dance_dream_wings',
+    label: 'Jumper ONNX: Điệu Nhảy Cánh Mơ (Dream Wings)',
+    group: 'special',
+    jumperSkill: 'dance_dream_wings',
+    defaultDuration: 7.5,
+    featured: true,
+    defaultFx: 'hearts',
+    description: 'Chạy dance_dream_wings.onnx: vung 2 càng nhịp nhàng như đôi cánh giữa vũ điệu',
+    phaseNote: 'Vũ điệu Dream Wings 22-DoF',
+    soundCues: [{ atSec: 0.15, sound: 'chime' }],
+    ledColor: () => 0xf472b6,
+    pose: (t) => ({ wingLZ: -0.6 - Math.sin(t * 8) * 0.35, wingRZ: 0.6 + Math.sin(t * 8) * 0.35 }),
+  },
+  {
+    id: 'jumper_dance_maze',
+    label: 'Jumper ONNX: Điệu Nhảy Mê Cung (Dance Maze)',
+    group: 'special',
+    jumperSkill: 'dance_maze',
+    defaultDuration: 6.5,
+    featured: true,
+    defaultFx: 'stars',
+    description: 'Chạy dance_maze.onnx + maze.motion.trajectory.json: chuyển nhịp 6 chân phức hợp',
+    phaseNote: 'Vũ điệu Maze 22-DoF',
+    soundCues: [{ atSec: 0.1, sound: 'chime' }],
+    ledColor: () => 0xc084fc,
+    pose: (t) => ({ rootRotY: Math.sin(t * 6) * 0.35, hipsY: Math.abs(Math.cos(t * 12)) * 4 }),
+  },
+  {
+    id: 'jumper_gesture_hello',
+    label: 'Jumper ONNX: Vẫy Càng Chào (Hello)',
+    group: 'emotion',
+    jumperSkill: 'gesture_hello',
+    defaultDuration: 4.2,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chạy gesture_hello.onnx: nhấc càng trước vẫy chào thân thiện trên nền MuJoCo',
+    phaseNote: 'Vẫy càng chào chuẩn 22-DoF',
+    soundCues: [{ atSec: 0.2, sound: 'chirp' }],
+    ledColor: () => 0x10b981,
+    pose: (t, p) => ({ wingRZ: 1.05 * bell(p) + Math.sin(t * 12) * 0.25 }),
+  },
+  {
+    id: 'jumper_gesture_bow',
+    label: 'Jumper ONNX: Cúi Mình Chào (Bow)',
+    group: 'emotion',
+    jumperSkill: 'gesture_bow',
+    defaultDuration: 4.2,
+    featured: true,
+    defaultFx: 'hearts',
+    description: 'Chạy gesture_bow.onnx: gập 6 chân hạ thấp thân cúi chào lịch sự',
+    phaseNote: 'Cúi chào chuẩn trajectory bow',
+    soundCues: [{ atSec: 0.35, sound: 'chime' }],
+    ledColor: () => 0x10b981,
+    pose: (_t, p) => ({ torsoX: 0.42 * bell(p), hipsY: -6 * bell(p) }),
+  },
+  {
+    id: 'jumper_gesture_paw',
+    label: 'Jumper ONNX: Bắt Tay / Đưa Càng (Paw)',
+    group: 'emotion',
+    jumperSkill: 'gesture_paw',
+    defaultDuration: 4.2,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chạy gesture_paw.onnx: vươn càng trước đưa tay bắt chuyện',
+    phaseNote: 'Cử chỉ Paw 22-DoF',
+    soundCues: [{ atSec: 0.25, sound: 'curious' }],
+    ledColor: () => 0x34d399,
+    pose: (_t, p) => ({ wingLZ: -0.95 * bell(p), torsoX: 0.14 * bell(p) }),
+  },
+  {
+    id: 'jumper_gesture_salute',
+    label: 'Jumper ONNX: Chào Kiểu Lính (Salute)',
+    group: 'emotion',
+    jumperSkill: 'gesture_salute',
+    defaultDuration: 4.2,
+    featured: true,
+    defaultFx: 'stars',
+    description: 'Chạy gesture_salute.onnx: giơ càng lên ngang mai chào nghiêm',
+    phaseNote: 'Cử chỉ Salute 22-DoF',
+    soundCues: [{ atSec: 0.25, sound: 'chime' }],
+    ledColor: () => 0x22d3ee,
+    pose: (_t, p) => ({ wingRZ: 1.15 * bell(p), headY: 0.12 * bell(p) }),
+  },
+  /* ===== 10 HOẠT ẢNH MUJOCO 3-DOF IK CHO ORION ROBOT DOG ===== */
+  {
+    id: 'orion_trot',
+    label: 'Orion IK: Đi Bộ 4 Chân (Trot)',
+    group: 'motion',
+    orionSkill: 'trot',
+    defaultDuration: 4.5,
+    featured: true,
+    defaultFx: 'smoke',
+    description: 'Chạy dáng đi đối xứng chéo (Trot) bằng 12-DOF 3-DOF Leg IK trên MuJoCo WASM',
+    phaseNote: 'Gait Trot 50Hz IK',
+    soundCues: [{ atSec: 0.1, sound: 'chirp' }],
+    ledColor: () => 0x38bdf8,
+    pose: (t) => ({ hipsY: Math.abs(Math.sin(t * 9)) * 4, torsoX: 0.08 }),
+  },
+  {
+    id: 'orion_run',
+    label: 'Orion IK: Chạy Phi Nước Đại (Run)',
+    group: 'motion',
+    orionSkill: 'run',
+    defaultDuration: 3.6,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Chạy dáng sải nhanh biên độ rộng 4 chân cho Orion Robot Dog',
+    phaseNote: 'Tốc độ cao + Bật đà 4 chân',
+    soundCues: [{ atSec: 0.1, sound: 'whoosh' }],
+    ledColor: () => 0x3b82f6,
+    pose: (t) => ({ hipsY: Math.abs(Math.sin(t * 14)) * 7, torsoX: Math.cos(t * 14) * 0.14 }),
+  },
+  {
+    id: 'orion_sit',
+    label: 'Orion IK: Ngồi Gọn (Sit)',
+    group: 'lifelike',
+    orionSkill: 'sit',
+    defaultDuration: 4.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Orion gập 2 chân sau ngồi thăng bằng, ngẩng cao đầu quan sát',
+    phaseNote: 'Sit posture 3-DOF IK',
+    soundCues: [{ atSec: 0.2, sound: 'mutter' }],
+    ledColor: () => 0xa78bfa,
+    pose: (_t, p) => ({ hipsY: -12 * bell(p), torsoX: -0.28 * bell(p) }),
+  },
+  {
+    id: 'orion_sleep',
+    label: 'Orion IK: Nằm Nghỉ (Sleep)',
+    group: 'lifelike',
+    orionSkill: 'sleep',
+    defaultDuration: 5.0,
+    featured: true,
+    defaultFx: 'none',
+    description: 'Orion thu cả 4 chân áp sát sàn nghỉ ngơi và thở nhịp nhẹ',
+    phaseNote: 'Nằm nghỉ tiết kiệm năng lượng',
+    soundCues: [{ atSec: 0.25, sound: 'yawn' }],
+    ledColor: () => 0x64748b,
+    pose: (_t, p) => ({ hipsY: -18 * bell(p) }),
+  },
+  {
+    id: 'orion_wave',
+    label: 'Orion IK: Vẫy Chân Chào (Wave)',
+    group: 'emotion',
+    orionSkill: 'wave',
+    defaultDuration: 3.2,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Orion dồn trọng tâm 3 chân, nhấc chân trước bên phải vẫy chào',
+    phaseNote: 'Thăng bằng 3 chân + Vẫy chân trước',
+    soundCues: [{ atSec: 0.25, sound: 'chirp' }],
+    ledColor: () => 0x10b981,
+    pose: (t, p) => ({ wingRZ: 0.9 * bell(p) + Math.sin(t * 11) * 0.22 }),
+  },
+  {
+    id: 'orion_bow',
+    label: 'Orion IK: Cúi Chào (Bow)',
+    group: 'emotion',
+    orionSkill: 'bow',
+    defaultDuration: 3.0,
+    featured: true,
+    defaultFx: 'hearts',
+    description: 'Orion hạ thấp 2 chân trước, giữ thẳng chân sau cúi chào lịch sự',
+    phaseNote: 'Play-bow quadruped pose',
+    soundCues: [{ atSec: 0.2, sound: 'chime' }],
+    ledColor: () => 0xf59e0b,
+    pose: (_t, p) => ({ torsoX: 0.36 * bell(p), hipsY: -6 * bell(p) }),
+  },
+  {
+    id: 'orion_dance',
+    label: 'Orion IK: Nhảy Theo Nhịp (Dance)',
+    group: 'special',
+    orionSkill: 'dance',
+    defaultDuration: 4.5,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Orion lắc hông, nhún 4 chân và đảo vai theo nhịp nhạc',
+    phaseNote: 'Roll-Pitch-Yaw dance IK',
+    soundCues: [{ atSec: 0.1, sound: 'chime' }],
+    ledColor: () => 0xec4899,
+    pose: (t) => ({ rootRotZ: Math.sin(t * 9) * 0.16, hipsY: Math.abs(Math.cos(t * 9)) * 6 }),
+  },
+  {
+    id: 'orion_spin',
+    label: 'Orion IK: Xoay Vòng Tại Chỗ (Spin)',
+    group: 'motion',
+    orionSkill: 'spin',
+    defaultDuration: 2.8,
+    featured: true,
+    defaultFx: 'stars',
+    description: 'Orion xoay tròn 360 độ tại chỗ với bước chân luân phiên 4 chân',
+    phaseNote: 'In-place yaw spin IK',
+    soundCues: [{ atSec: 0.1, sound: 'whoosh' }],
+    ledColor: () => 0x38bdf8,
+    pose: (_t, p) => ({ rootRotY: p * TAU }),
+  },
+  {
+    id: 'orion_hop',
+    label: 'Orion IK: Bật Nhảy (Hop)',
+    group: 'motion',
+    orionSkill: 'hop',
+    defaultDuration: 2.4,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Orion nhún 4 lò xo chân rồi bật nhảy lên cao trên MuJoCo',
+    phaseNote: 'Nhún lấy đà -> Bật nhảy -> Tiếp đất',
+    soundCues: [{ atSec: 0.2, sound: 'whoosh' }, { atSec: 1.4, sound: 'land' }],
+    ledColor: () => 0xa855f7,
+    pose: (_t, p) => ({ rootY: Math.sin(p * Math.PI) * 30, hipsY: Math.sin(p * Math.PI) * 20 }),
+  },
+  {
+    id: 'orion_recover',
+    label: 'Orion IK: Ngã & Tự Đứng Dậy',
+    group: 'motion',
+    orionSkill: 'recover',
+    defaultDuration: 3.6,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Mô phỏng Orion lật nghiêng rồi tự gập/duỗi 4 chân bật đứng dậy an toàn',
+    phaseNote: 'Fall recovery IK sequence',
+    soundCues: [{ atSec: 0.15, sound: 'flop_slide' }, { atSec: 2.2, sound: 'chime' }],
+    ledColor: () => 0xf97316,
+    pose: (_t, p) => ({ rootRotZ: Math.sin(p * Math.PI) * 1.1 }),
   },
   /* ===== 12 HOẠT ẢNH CHUYÊN BIỆT ĐA PHA CHO MICRODUCK ===== */
   // Nhóm A: Cảm xúc & Tương tác xã hội
@@ -3228,7 +3557,145 @@ const FULL_BODY_ACROBATIC_RL_POLICIES = new Set<MicroDuckRlPolicyId>([
 
 let rlSitRestoreTimer: number | null = null;
 
+const CLIP_TO_ORION_SKILL_MAP: Record<string, OrionSkillId> = {
+  front_flip: 'hop',
+  hop: 'hop',
+  startled_hop: 'hop',
+  celebrate_backhop: 'hop',
+  cheer: 'hop',
+  victory: 'hop',
+  dizzy_spin: 'spin',
+  twirl: 'spin',
+  duck_multiverse: 'spin',
+  astro_element_sphere: 'spin',
+  skill_forge_cast: 'spin',
+  groove: 'dance',
+  happy_wiggle: 'dance',
+  wing_flutter_joy: 'dance',
+  paparazzi_pose: 'dance',
+  love_serenade: 'dance',
+  polite_bow: 'bow',
+  bow: 'bow',
+  nod: 'bow',
+  curious_inspect: 'wave',
+  cyber_salute: 'wave',
+  poke_giggle: 'wave',
+  shy_sit: 'sit',
+  reading_study: 'sit',
+  pipe_ponder: 'sit',
+  coffee_sip: 'sit',
+  typing: 'sit',
+  sleepy_doze: 'sleep',
+  dramatic_flop: 'recover',
+  royal_parade: 'trot',
+  proud_carry: 'trot',
+  mail_deliver: 'run',
+  hero_santa_sleigh: 'run',
+};
+
+const CLIP_TO_JUMPER_SKILL_MAP: Record<string, JumperSkillId> = {
+  front_flip: 'jump',
+  hop: 'jump',
+  startled_hop: 'jump',
+  celebrate_backhop: 'jump',
+  hero_captain_endgame: 'jump',
+  hero_spiderman_web: 'jump',
+  groove: 'dance_crab',
+  cheer: 'dance_crab',
+  victory: 'dance_brazilian',
+  happy_wiggle: 'dance_maze',
+  wing_flutter_joy: 'dance_dream_wings',
+  love_serenade: 'dance_dream_wings',
+  paparazzi_pose: 'dance_brazilian',
+  poke_giggle: 'gesture_hello',
+  curious_inspect: 'claw_left',
+  bug_squish: 'claw_right',
+  stalking_crouch: 'claw_left',
+  nod: 'gesture_bow',
+  polite_bow: 'gesture_bow',
+  bow: 'gesture_bow',
+  cyber_salute: 'gesture_salute',
+  proud_carry: 'gesture_paw',
+  eureka_idea: 'claw_right',
+  skill_forge_cast: 'claw_left',
+  royal_parade: 'locomotion',
+  mail_deliver: 'locomotion',
+  hero_santa_sleigh: 'locomotion',
+  twirl: 'locomotion',
+  dizzy_spin: 'locomotion',
+  duck_multiverse: 'dance_crab',
+  astro_element_sphere: 'dance_maze',
+};
+
 function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
+  // 1. Jumper Crab 22-DoF (MuJoCo + WebFsm + 11 ONNX)
+  if (clip.jumperSkill && appState.builtinModelType !== 'jumper') {
+    window.dispatchEvent(new CustomEvent('jumper-request-skill', { detail: { skill: clip.jumperSkill, durationSec } }));
+    return;
+  }
+  if (appState.builtinModelType === 'jumper') {
+    const jumperTarget = clip.jumperSkill ?? CLIP_TO_JUMPER_SKILL_MAP[clip.id] ?? null;
+    if (!jumperTarget) return;
+    if (!isRealJumperMounted() || !isJumperRlReady()) {
+      window.dispatchEvent(new CustomEvent('jumper-request-skill', { detail: { skill: jumperTarget, durationSec } }));
+      return;
+    }
+    if (jumperTarget === 'locomotion') {
+      const isSpinClip = clip.id === 'twirl' || clip.id === 'dizzy_spin';
+      appState.jumperManualOverrideTimer = Math.max(durationSec, 2.8);
+      appState.setState(isSpinClip ? 'SPIN' : 'WALKING');
+      triggerJumperSkill('locomotion');
+      setJumperCommand(isSpinClip ? { vx: 0, vy: 0, wz: 2.3 } : { vx: 0.5, vy: 0, wz: 0 });
+    } else {
+      appState.jumperManualOverrideTimer = Math.max(durationSec, jumperTarget.startsWith('dance_') ? 6.5 : 3.8);
+      appState.setState(jumperTarget.startsWith('dance_') ? 'DANCING' : 'IDLE');
+      setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+      triggerJumperSkill(jumperTarget);
+    }
+    appState.activeJumperSkill = jumperTarget;
+    return;
+  }
+
+  // 2. Orion Robot Dog 12-DOF (MuJoCo + 3-DOF Leg IK)
+  if (clip.orionSkill && appState.builtinModelType !== 'orion') {
+    window.dispatchEvent(new CustomEvent('orion-request-skill', { detail: { skill: clip.orionSkill, durationSec } }));
+    return;
+  }
+  if (appState.builtinModelType === 'orion') {
+    const orionTarget = clip.orionSkill ?? CLIP_TO_ORION_SKILL_MAP[clip.id] ?? null;
+    if (!orionTarget) return;
+    if (!isRealOrionMounted() || !isOrionIkReady()) {
+      window.dispatchEvent(new CustomEvent('orion-request-skill', { detail: { skill: orionTarget, durationSec } }));
+      return;
+    }
+    if (orionTarget === 'trot' || orionTarget === 'run') {
+      appState.orionManualOverrideTimer = durationSec;
+      appState.setState('WALKING');
+      setOrionSkill(orionTarget);
+      setOrionCommand({ vx: orionTarget === 'run' ? 0.85 : 0.48, vy: 0, wz: 0 });
+    } else if (orionTarget === 'recover') {
+      appState.orionManualOverrideTimer = Math.max(durationSec, 3.6);
+      appState.setState('IDLE');
+      if (!isOrionFallenOrRecovering()) {
+        triggerOrionFallenState('side_left', 0.55, true);
+      } else {
+        setOrionSkill('recover', { autoReturnSkill: 'stand', durationSec: 2.8 });
+      }
+    } else if (orionTarget === 'stand' || orionTarget === 'sit' || orionTarget === 'sleep') {
+      appState.orionManualOverrideTimer = orionTarget === 'stand' ? 0 : Math.max(durationSec, 3.8);
+      appState.setState(orionTarget === 'sleep' ? 'SLEEP' : 'IDLE');
+      setOrionSkill(orionTarget, orionTarget === 'stand' ? undefined : { autoReturnSkill: 'stand', durationSec });
+      setOrionCommand({ vx: 0, vy: 0, wz: 0 });
+    } else {
+      appState.orionManualOverrideTimer = Math.max(durationSec, 2.8);
+      appState.setState(orionTarget === 'dance' ? 'DANCING' : 'IDLE');
+      setOrionSkill(orionTarget, { autoReturnSkill: 'stand', durationSec: Math.max(durationSec, 2.6) });
+    }
+    appState.activeOrionSkill = orionTarget;
+    return;
+  }
+
+  // 3. MicroDuck Real RL (MuJoCo + 15 ONNX policies)
   if (
     appState.builtinModelType !== 'microduck' ||
     !appState.microduckRlMode ||
@@ -3427,6 +3894,16 @@ export function stopAllClips() {
     appState.rlManualOverrideTimer = 0;
     setRlPolicy('stand');
     setRlCommand({ vx: 0, vy: 0, wz: 0, bodyX: 0, bodyY: 0, bodyZ: 0, bodyRoll: 0, bodyPitch: 0, bodyYaw: 0 });
+  }
+  if (isRealOrionMounted() && isOrionIkReady()) {
+    appState.orionManualOverrideTimer = 0;
+    resetOrionIk('stand');
+    setOrionCommand({ vx: 0, vy: 0, wz: 0, bodyX: 0, bodyY: 0, bodyZ: 0, bodyRoll: 0, bodyPitch: 0, bodyYaw: 0 });
+  }
+  if (isRealJumperMounted() && isJumperRlReady()) {
+    appState.jumperManualOverrideTimer = 0;
+    setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+    resetJumperRl();
   }
   stopAllActionProps3D();
 }
@@ -4052,7 +4529,13 @@ export function applyAnimationOverlayFrame(delta: number) {
   }
 
   // Khung xương nội bộ chỉ áp dụng cho nhân vật dựng sẵn (bỏ qua ghi đè xương khi Real RL/IK MuJoCo đang điều khiển)
-  if (!appState.currentVrm && !appState.currentGlbScene && !isRealMicroDuckMounted() && !isRealOrionMounted()) {
+  if (
+    !appState.currentVrm &&
+    !appState.currentGlbScene &&
+    !isRealMicroDuckMounted() &&
+    !isRealOrionMounted() &&
+    !isRealJumperMounted()
+  ) {
     if (appState.builtinModelType === 'microduck') {
       pushClamped(rigHips, 'pos', 'y', accum.hipsY, 38, 84);
       push(rigHips, 'pos', 'z', accum.hipsZ);

@@ -1100,6 +1100,13 @@ function buildAccessoryMeshes(type: AccessoryType) {
       earY = 18;
       earZ = -8;
       overallScale = 0.78;
+    } else if (appState.builtinModelType === 'jumper') {
+      topPos = new THREE.Vector3(0, 24, 0);
+      eyePos = new THREE.Vector3(0, 8, 36);
+      earOffsetX = 28;
+      earY = 18;
+      earZ = 0;
+      overallScale = 0.85;
     } else {
       topPos = new THREE.Vector3(0, 47, 0);
       eyePos = new THREE.Vector3(0, 23, 24);
