@@ -2744,9 +2744,9 @@ pub async fn ask_9router_agent(
     }
 
     let timeout_str = if out_toks >= 12000 {
-        "60"
+        "45"
     } else if !tool_list.is_empty() || out_toks > 2048 {
-        "25"
+        "28"
     } else {
         "14"
     };

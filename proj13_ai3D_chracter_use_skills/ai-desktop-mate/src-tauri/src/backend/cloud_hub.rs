@@ -502,8 +502,146 @@ pub fn resolve_cloud_hub_base_url(mem_state: &MemoryState) -> String {
         .to_string()
 }
 
+pub struct ProxyHttpResponse {
+    pub status_code: u16,
+    pub content_type: String,
+    pub body: String,
+}
+
 pub fn curl_get_public_json(url: &str, timeout_secs: u32) -> Result<String, String> {
     curl_get_bearer(url, "", timeout_secs)
+}
+
+pub fn curl_proxy_public_http(
+    url: &str,
+    method: &str,
+    headers: &[(String, String)],
+    body: Option<&str>,
+    timeout_secs: u32,
+) -> Result<ProxyHttpResponse, String> {
+    let method_upper = method.trim().to_ascii_uppercase();
+    let allowed_method = match method_upper.as_str() {
+        "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" => method_upper.as_str(),
+        _ => return Err(format!("Phuong thuc HTTP khong ho tro: {method}")),
+    };
+
+    let mut sanitized_headers: Vec<(String, String)> = Vec::new();
+    let mut has_user_agent = false;
+    let mut has_accept = false;
+    for (k, v) in headers.iter().take(16) {
+        let name = k.trim();
+        let val = v.trim();
+        if name.is_empty()
+            || name.len() > 128
+            || val.len() > 1024
+            || name.contains('\r')
+            || name.contains('\n')
+            || name.contains('\0')
+            || name.contains(':')
+            || val.contains('\r')
+            || val.contains('\n')
+            || val.contains('\0')
+        {
+            continue;
+        }
+        let low = name.to_ascii_lowercase();
+        if matches!(
+            low.as_str(),
+            "host" | "cookie" | "proxy-authorization" | "content-length" | "transfer-encoding"
+        ) {
+            continue;
+        }
+        if low == "user-agent" {
+            has_user_agent = true;
+        } else if low == "accept" {
+            has_accept = true;
+        }
+        sanitized_headers.push((name.to_string(), val.to_string()));
+    }
+
+    let mut cmd = Command::new("curl.exe");
+    apply_no_window(&mut cmd);
+    let mut args = vec![
+        "-sS".to_string(),
+        "-L".to_string(),
+        "--max-redirs".to_string(),
+        "5".to_string(),
+        "--max-filesize".to_string(),
+        "2097152".to_string(),
+        "--max-time".to_string(),
+        timeout_secs.clamp(3, 30).to_string(),
+        "-X".to_string(),
+        allowed_method.to_string(),
+        "-w".to_string(),
+        "\n__DUCK_HTTP_META__%{http_code}|%{content_type}".to_string(),
+    ];
+    if !has_user_agent {
+        args.push("-H".to_string());
+        args.push("User-Agent: DuckLiveWeb/2.0".to_string());
+    }
+    if !has_accept {
+        args.push("-H".to_string());
+        args.push("Accept: application/json, text/plain, */*".to_string());
+    }
+    for (name, val) in &sanitized_headers {
+        args.push("-H".to_string());
+        args.push(format!("{name}: {val}"));
+    }
+
+    let send_body = matches!(allowed_method, "POST" | "PUT" | "PATCH" | "DELETE")
+        && body.is_some();
+    if send_body {
+        args.push("--data-binary".to_string());
+        args.push("@-".to_string());
+    }
+    args.push(url.to_string());
+
+    cmd.args(&args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if send_body {
+        cmd.stdin(Stdio::piped());
+    }
+
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Khong goi duoc curl.exe: {e}"))?;
+    if send_body {
+        if let (Some(mut stdin), Some(b)) = (child.stdin.take(), body) {
+            let _ = stdin.write_all(b.as_bytes());
+        }
+    }
+    let out = child
+        .wait_with_output()
+        .map_err(|e| format!("Loi doc phan hoi proxy: {e}"))?;
+
+    let raw_out = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.status.success() && raw_out.trim().is_empty() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(format!("Loi ket noi proxy ({url}): {err}"));
+    }
+
+    let marker = "\n__DUCK_HTTP_META__";
+    let (body_part, status_code, content_type) = if let Some(idx) = raw_out.rfind(marker) {
+        let meta = raw_out[idx + marker.len()..].trim();
+        let (code_str, ctype_str) = meta.split_once('|').unwrap_or((meta, ""));
+        let code = code_str.trim().parse::<u16>().unwrap_or(200);
+        let ctype = ctype_str.trim().to_string();
+        let body_str = raw_out[..idx].to_string();
+        (body_str, code, ctype)
+    } else {
+        (raw_out, 200, String::new())
+    };
+
+    if body_part.len() > 2 * 1024 * 1024 {
+        return Err("Phan hoi API vuot qua 2MB.".to_string());
+    }
+
+    Ok(ProxyHttpResponse {
+        status_code,
+        content_type,
+        body: body_part,
+    })
 }
 
 fn curl_post_json_bearer(

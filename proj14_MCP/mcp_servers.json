@@ -6,6 +6,27 @@
                 "servers/google_workspace/server.py"
             ],
             "enabled": true
+        },
+        "telegram": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/telegram/server.py"
+            ],
+            "enabled": true
+        },
+        "discord": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/discord/server.py"
+            ],
+            "enabled": true
+        },
+        "pc": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/pc/server.py"
+            ],
+            "enabled": true
         }
     }
 }

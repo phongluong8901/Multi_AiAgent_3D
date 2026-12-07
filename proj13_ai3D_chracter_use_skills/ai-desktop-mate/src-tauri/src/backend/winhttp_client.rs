@@ -233,7 +233,8 @@ where
             close: client.close_handle,
         };
 
-        let _ = (client.set_timeouts)(h_req, 10_000, 10_000, timeout_ms, timeout_ms);
+        let recv_timeout_ms = timeout_ms.clamp(8_000, 35_000);
+        let _ = (client.set_timeouts)(h_req, 8_000, 8_000, 15_000, recv_timeout_ms);
 
         let mut hdr_block =
             String::from("Content-Type: application/json\r\nConnection: keep-alive\r\n");

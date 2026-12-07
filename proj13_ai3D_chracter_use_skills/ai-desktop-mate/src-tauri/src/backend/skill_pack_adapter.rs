@@ -581,6 +581,14 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("report_exporter", &["xuat file", "bao cao", "export", "tao file excel"], 4.5),
         ("binance_crypto_client", &["btc", "eth", "sol", "crypto", "binance", "coin"], 4.8),
         ("frankfurter_forex_client", &["ty gia", "usd", "vnd", "eur", "jpy", "ngoai te", "forex"], 5.0),
+        ("rss_feed_reader", &["rss", "tin tuc", "bao chi", "vnexpress", "doc bao", "feed", "news"], 5.2),
+        ("hacker_news_api_client", &["hacker news", "hackernews", "hn", "tin cong nghe", "tech news"], 5.2),
+        ("wikipedia_api_client", &["wikipedia", "wiki", "bach khoa", "tra cuu kien thuc"], 5.2),
+        ("huggingface_api_client", &["huggingface", "hugging face", "hf model", "mo hinh ai"], 5.2),
+        ("pypi_api_client", &["pypi", "python package", "thu vien python", "pip"], 5.0),
+        ("ip_geolocation_client", &["ip geolocation", "tra cuu ip", "dinh vi ip", "dia chi ip", "ip lookup", "public ip"], 5.2),
+        ("openstreetmap_api_client", &["openstreetmap", "osm", "toa do", "ban do", "tim dia diem", "geocode"], 5.0),
+        ("qr_barcode_utility", &["qr code", "ma qr", "tao qr", "barcode", "wifi qr", "vcard"], 5.0),
         ("open_meteo_weather_client", &["thoi tiet", "weather", "nhiet do", "do am", "du bao mua", "du bao thoi tiet", "ap suat", "chi so uv"], 5.4),
         ("system_monitor", &["hieu nang", "phan cung", "giam sat he thong", "cpu", "ram", "psutil", "tien trinh"], 5.0),
         ("network_wifi_manager", &["wifi", "wi-fi", "mang", "ip", "ping", "ssid", "ket noi mang"], 4.8),
@@ -592,7 +600,7 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("docker_local_manager", &["docker", "container", "compose"], 5.2),
         ("office_com_excel", &["excel", "com excel", "sheet"], 4.2),
         ("youtube_web_controller", &["youtube", "phu de youtube", "transcript"], 4.5),
-        ("xskt_scraper", &["xo so", "xskt", "ket qua xo so"], 5.5),
+        ("xskt_scraper", &["xo so", "xskt", "ket qua xo so", "xsmb", "xsmn", "xsmt", "vietlott", "loto", "so xo"], 5.5),
         ("zingmp3_crawler", &["zingmp3", "zing mp3", "bxh nhac"], 5.5),
         ("code_repo_context", &["repo map", "cau truc repo", "so do code", "outline", "doc file code", "ngu canh code", "tom tat code"], 5.0),
         ("code_fast_search", &["grep", "tim code", "tim ham", "search code", "find symbol", "tim file code"], 5.0),
@@ -1081,6 +1089,14 @@ def run_job(job):
         if p.is_file() and (p.name not in before_files or p.stat().st_mtime > before_files[p.name]):
             created.append(str(p))
 
+    if isinstance(res, str):
+        _s = res.strip()
+        if (_s.startswith("{") and _s.endswith("}")) or (_s.startswith("[") and _s.endswith("]")):
+            try:
+                res = json.loads(_s)
+            except Exception:
+                pass
+
     if isinstance(res, dict) and "ok" in res:
         ok_flag = bool(res.get("ok"))
         payload = res.get("data", res)
@@ -1356,6 +1372,14 @@ try:
         if p.is_file() and (p.name not in before_files or p.stat().st_mtime > before_files[p.name]):
             created.append(str(p))
 
+    if isinstance(res, str):
+        _s = res.strip()
+        if (_s.startswith("{") and _s.endswith("}")) or (_s.startswith("[") and _s.endswith("]")):
+            try:
+                res = json.loads(_s)
+            except Exception:
+                pass
+
     if isinstance(res, dict) and "ok" in res:
         ok_flag = bool(res.get("ok"))
         payload = res.get("data", res)
@@ -1609,7 +1633,7 @@ pub fn execute_single_pack_tool_sync(
 }
 
 pub fn is_web_bridge_safe_skill(entry: &PackSkillEntry) -> bool {
-    if !entry.risk_level.eq_ignore_ascii_case("safe") {
+    if !(entry.risk_level.eq_ignore_ascii_case("safe") || entry.risk_level.eq_ignore_ascii_case("low")) {
         return false;
     }
     let mod_low = entry.module_name.to_ascii_lowercase();
@@ -1642,6 +1666,7 @@ pub fn is_web_bridge_safe_skill(entry: &PackSkillEntry) -> bool {
             | "skill_web_vitals_ssl_sla_auditor"
             | "skill_web_link_seo_auditor"
             | "skill_web_sitemap_rss_crawler"
+            | "skill_web_markdown_article_clipper"
             | "skill_qr_barcode_utility"
     )
 }

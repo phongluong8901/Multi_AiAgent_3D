@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MCP Agent Hub</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel-2: #161f31;
+      --border: #1f2a40;
+      --text: #e5e7eb;
+      --muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --success: #10b981;
+      --danger: #ef4444;
+      --code-bg: #090d14;
+      --radius: 12px;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      height: 100vh;
+      display: flex;
+      overflow: hidden;
+      font-size: 14px;
+      line-height: 1.55;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 310px;
+      min-width: 280px;
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+
+    .brand {
+      padding: 18px 18px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 9px;
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #fff;
+      flex-shrink: 0;
+    }
+
+    .brand-title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .status-strip {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .status-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: rgba(16, 185, 129, 0.14);
+      color: #34d399;
+      border: 1px solid rgba(16, 185, 129, 0.28);
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+    }
+
+    .search-box {
+      padding: 12px 18px 8px;
+    }
+
+    .search-input {
+      width: 100%;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 8px 11px;
+      border-radius: 8px;
+      font-size: 12.5px;
+      outline: none;
+    }
+
+    .search-input:focus {
+      border-color: var(--accent);
+    }
+
+    .servers-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 6px 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .server-card {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+
+    .server-header {
+      width: 100%;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .server-header:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .server-name {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #60a5fa;
+    }
+
+    .server-tools {
+      display: none;
+      border-top: 1px solid var(--border);
+      padding: 6px 10px 8px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .server-card.open .server-tools {
+      display: block;
+    }
+
+    .tool-item {
+      padding: 6px 4px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    }
+
+    .tool-item:last-child { border-bottom: none; }
+
+    .tool-item-name {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: #93c5fd;
+    }
+
+    .tool-item-desc {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .sidebar-footer {
+      padding: 12px 14px;
+      border-top: 1px solid var(--border);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .btn:hover { background: #1e293b; border-color: #334155; }
+    .btn-full { width: 100%; }
+
+    .btn-primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+
+    /* Main chat area */
+    .main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      min-width: 0;
+    }
+
+    .topbar {
+      padding: 14px 24px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .topbar-title {
+      font-weight: 600;
+      font-size: 14.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .chat-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .empty-state {
+      margin: auto;
+      max-width: 680px;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .empty-state h2 {
+      font-size: 21px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+
+    .empty-state p {
+      color: var(--muted);
+      margin-bottom: 22px;
+    }
+
+    .quick-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      text-align: left;
+    }
+
+    .quick-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      cursor: pointer;
+      color: var(--text);
+      transition: border-color 0.15s, background 0.15s;
+    }
+
+    .quick-card:hover {
+      border-color: var(--accent);
+      background: var(--panel-2);
+    }
+
+    .quick-card-tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: #60a5fa;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      margin-bottom: 4px;
+    }
+
+    .quick-card-text {
+      font-size: 13px;
+      color: var(--text);
+    }
+
+    .msg-row {
+      display: flex;
+      flex-direction: column;
+      max-width: 860px;
+      width: 100%;
+      margin: 0 auto;
+    }
+
+    .msg-row.user { align-items: flex-end; }
+    .msg-row.assistant { align-items: flex-start; }
+
+    .msg-label {
+      font-size: 11.5px;
+      color: var(--muted);
+      margin-bottom: 5px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .bubble {
+      padding: 12px 16px;
+      border-radius: var(--radius);
+      max-width: 88%;
+      word-wrap: break-word;
+    }
+
+    .msg-row.user .bubble {
+      background: #1d4ed8;
+      color: #fff;
+      border-bottom-right-radius: 4px;
+      white-space: pre-wrap;
+    }
+
+    .msg-row.assistant .bubble {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 4px;
+      width: 100%;
+      max-width: 100%;
+    }
+
+    .msg-row.error .bubble {
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+    }
+
+    .bubble p { margin-bottom: 8px; }
+    .bubble p:last-child { margin-bottom: 0; }
+    .bubble ul, .bubble ol { margin: 6px 0 8px 20px; }
+    .bubble li { margin-bottom: 3px; }
+    .bubble code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--code-bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-size: 12.5px;
+      color: #93c5fd;
+    }
+    .bubble pre {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      overflow-x: auto;
+      margin: 8px 0;
+    }
+    .bubble pre code {
+      background: transparent;
+      padding: 0;
+      color: #e2e8f0;
+    }
+    .bubble a { color: #60a5fa; text-decoration: underline; }
+
+    /* Tool call trace cards */
+    .trace-group {
+      width: 100%;
+      margin-bottom: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .trace-card {
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      overflow: hidden;
+    }
+
+    .trace-header {
+      padding: 7px 11px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      cursor: pointer;
+      font-size: 12px;
+      user-select: none;
+    }
+
+    .trace-header:hover { background: rgba(255, 255, 255, 0.03); }
+
+    .trace-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
+    .trace-srv {
+      font-family: inherit;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(59, 130, 246, 0.16);
+      color: #60a5fa;
+    }
+
+    .trace-status-ok { color: #34d399; font-size: 11px; font-weight: 600; }
+    .trace-status-err { color: #f87171; font-size: 11px; font-weight: 600; }
+
+    .trace-body {
+      display: none;
+      border-top: 1px solid var(--border);
+      padding: 9px 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11.5px;
+      color: #cbd5e1;
+      white-space: pre-wrap;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .trace-card.open .trace-body { display: block; }
+
+    /* Composer */
+    .composer-wrap {
+      padding: 14px 24px 18px;
+      border-top: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .composer {
+      max-width: 860px;
+      margin: 0 auto;
+      display: flex;
+      gap: 10px;
+      align-items: flex-end;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 8px 10px;
+    }
+
+    .composer:focus-within { border-color: var(--accent); }
+
+    textarea {
+      flex: 1;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      resize: none;
+      font-family: inherit;
+      font-size: 14px;
+      line-height: 1.45;
+      max-height: 160px;
+      outline: none;
+      padding: 4px 6px;
+    }
+
+    .hint {
+      max-width: 860px;
+      margin: 6px auto 0;
+      font-size: 11.5px;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+    }
+
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid rgba(148, 163, 184, 0.3);
+      border-top-color: #60a5fa;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+      display: inline-block;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    @media (max-width: 820px) {
+      .sidebar { display: none; }
+      .quick-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-left">
+        <div class="brand-icon">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="4" width="16" height="16" rx="2"></rect>
+            <rect x="9" y="9" width="6" height="6"></rect>
+            <path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"></path>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-title">MCP Agent Hub</div>
+          <div class="brand-sub" id="modelName">Loading model...</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-strip">
+      <div class="status-row">
+        <span>Trang thai ket noi</span>
+        <span class="pill" id="statusPill"><span class="dot"></span>Dang ket noi...</span>
+      </div>
+      <div class="status-row">
+        <span>Tong cong cu MCP</span>
+        <strong id="toolTotal">0 tools</strong>
+      </div>
+    </div>
+
+    <div class="search-box">
+      <input id="toolSearch" class="search-input" type="text" placeholder="Tim kiem tool MCP..." />
+    </div>
+
+    <div class="servers-list" id="serversList"></div>
+
+    <div class="sidebar-footer">
+      <button class="btn btn-full" id="resetBtn" type="button">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+          <path d="M3 3v5h5"></path>
+        </svg>
+        Cuoc tro chuyen moi
+      </button>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="topbar-title">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        </svg>
+        Tro ly dieu phoi MCP
+      </div>
+      <div style="font-size: 12px; color: var(--muted);" id="topbarSummary"></div>
+    </header>
+
+    <section class="chat-container" id="chatContainer">
+      <div class="empty-state" id="emptyState">
+        <h2>San sang dieu phoi MCP Tools</h2>
+        <p>Nhap yeu cau bang tieng Viet hoac chon mot tac vu nhanh ben duoi. Moi lan goi tool se hien thi chi tiet tham so va ket qua ngay trong khung chat.</p>
+        <div class="quick-grid">
+          <button class="quick-card" type="button" data-prompt="Kiem tra CPU, RAM va dung luong o dia cua may tinh hien tai.">
+            <div class="quick-card-tag">PC System</div>
+            <div class="quick-card-text">Kiem tra CPU, RAM va dung luong o dia may tinh</div>
+          </button>
+          <button class="quick-card" type="button" data-prompt="Thong ke so luong email trong Gmail va liet ke 5 thu chua doc gan nhat.">
+            <div class="quick-card-tag">Gmail</div>
+            <div class="quick-card-text">Thong ke Gmail va xem 5 email chua doc gan nhat</div>
+          </button>
+          <button class="quick-card" type="button" data-prompt="Xem lich hen hom nay tren Google Calendar va danh sach cong viec Google Tasks.">
+            <div class="quick-card-tag">Calendar &amp; Tasks</div>
+            <div class="quick-card-text">Xem lich hom nay va danh sach viec can lam</div>
+          </button>
+          <button class="quick-card" type="button" data-prompt="Liet ke cac file va thu muc trong thu muc hien tai cua du an.">
+            <div class="quick-card-tag">Filesystem</div>
+            <div class="quick-card-text">Liet ke file va thu muc trong du an hien tai</div>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <footer class="composer-wrap">
+      <form class="composer" id="chatForm">
+        <textarea id="msgInput" rows="1" placeholder="Nhap yeu cau cho AI (VD: Kiem tra RAM, doc email, tao lich hop, gui Discord...)"></textarea>
+        <button class="btn btn-primary" id="sendBtn" type="submit">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="22" y1="2" x2="11" y2="13"></line>
+            <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          </svg>
+          Gui
+        </button>
+      </form>
+      <div class="hint">
+        <span>Enter de gui, Shift + Enter de xuong dong</span>
+        <span id="busyIndicator"></span>
+      </div>
+    </footer>
+  </main>
+
+  <script>
+    const serversListEl = document.getElementById("serversList");
+    const toolSearchEl = document.getElementById("toolSearch");
+    const chatContainerEl = document.getElementById("chatContainer");
+    const emptyStateEl = document.getElementById("emptyState");
+    const chatFormEl = document.getElementById("chatForm");
+    const msgInputEl = document.getElementById("msgInput");
+    const sendBtnEl = document.getElementById("sendBtn");
+    const resetBtnEl = document.getElementById("resetBtn");
+    const busyIndicatorEl = document.getElementById("busyIndicator");
+
+    let allServers = [];
+    let isBusy = false;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function renderMarkdown(md) {
+      let text = escapeHtml(md || "");
+      text = text.replace(/```([\s\S]*?)```/g, (_, code) => `<pre><code>${code.trim()}</code></pre>`);
+      text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
+      text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+      text = text.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+
+      const lines = text.split("\n");
+      let html = "";
+      let inList = false;
+      for (const line of lines) {
+        const listMatch = line.match(/^\s*[-*]\s+(.*)$/);
+        if (listMatch) {
+          if (!inList) { html += "<ul>"; inList = true; }
+          html += `<li>${listMatch[1]}</li>`;
+        } else {
+          if (inList) { html += "</ul>"; inList = false; }
+          if (line.trim() === "") {
+            html += "";
+          } else if (line.startsWith("<pre>")) {
+            html += line;
+          } else {
+            html += `<p>${line}</p>`;
+          }
+        }
+      }
+      if (inList) html += "</ul>";
+      return html || "<p>(Khong co noi dung)</p>";
+    }
+
+    function renderServers(filter = "") {
+      const q = filter.trim().toLowerCase();
+      serversListEl.innerHTML = "";
+
+      for (const srv of allServers) {
+        const filteredTools = q
+          ? srv.tools.filter(t => t.name.toLowerCase().includes(q) || t.description.toLowerCase().includes(q))
+          : srv.tools;
+
+        if (q && filteredTools.length === 0) continue;
+
+        const card = document.createElement("div");
+        card.className = "server-card" + (q ? " open" : "");
+
+        const header = document.createElement("button");
+        header.type = "button";
+        header.className = "server-header";
+        header.innerHTML = `
+          <span class="server-name">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#60a5fa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="2" width="20" height="8" rx="2" ry="2"></rect>
+              <rect x="2" y="14" width="20" height="8" rx="2" ry="2"></rect>
+            </svg>
+            ${escapeHtml(srv.name)}
+          </span>
+          <span class="badge">${filteredTools.length}</span>
+        `;
+        header.addEventListener("click", () => card.classList.toggle("open"));
+
+        const body = document.createElement("div");
+        body.className = "server-tools";
+        body.innerHTML = filteredTools
+          .map(t => `
+            <div class="tool-item">
+              <div class="tool-item-name">${escapeHtml(t.name)}</div>
+              <div class="tool-item-desc">${escapeHtml(t.description)}</div>
+            </div>
+          `)
+          .join("");
+
+        card.appendChild(header);
+        card.appendChild(body);
+        serversListEl.appendChild(card);
+      }
+    }
+
+    async function loadStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        document.getElementById("modelName").textContent = data.model || "Gemini";
+        if (data.error) {
+          document.getElementById("statusPill").textContent = "Loi khoi tao";
+          document.getElementById("topbarSummary").textContent = data.error;
+          return;
+        }
+        if (!data.ready) {
+          document.getElementById("statusPill").innerHTML = `<span class="spinner"></span>Dang nap (${data.total_servers} server)...`;
+          document.getElementById("toolTotal").textContent = `${data.total_tools} tools`;
+          document.getElementById("topbarSummary").textContent = "Dang ket noi cac MCP server...";
+          setTimeout(loadStatus, 2000);
+          return;
+        }
+        allServers = data.servers || [];
+        document.getElementById("statusPill").innerHTML = `<span class="dot"></span>${data.total_servers} MCP Server`;
+        document.getElementById("toolTotal").textContent = `${data.total_tools} tools`;
+        document.getElementById("topbarSummary").textContent = `${data.total_servers} servers / ${data.total_tools} tools`;
+        renderServers(toolSearchEl.value);
+      } catch (err) {
+        document.getElementById("statusPill").textContent = "Mat ket noi";
+        setTimeout(loadStatus, 3000);
+      }
+    }
+
+    function appendMessage(role, content, toolCalls = [], isError = false) {
+      if (emptyStateEl) emptyStateEl.style.display = "none";
+
+      const row = document.createElement("div");
+      row.className = `msg-row ${role}` + (isError ? " error" : "");
+
+      const label = document.createElement("div");
+      label.className = "msg-label";
+      label.textContent = role === "user" ? "Ban" : "MCP Agent";
+      row.appendChild(label);
+
+      if (role === "assistant" && toolCalls.length > 0) {
+        const traceGroup = document.createElement("div");
+        traceGroup.className = "trace-group";
+        for (const tc of toolCalls) {
+          const card = document.createElement("div");
+          card.className = "trace-card";
+
+          const statusClass = tc.status === "ok" ? "trace-status-ok" : "trace-status-err";
+          const statusLabel = tc.status === "ok" ? "OK" : "ERROR";
+
+          const header = document.createElement("div");
+          header.className = "trace-header";
+          header.innerHTML = `
+            <span class="trace-left">
+              <span class="trace-srv">${escapeHtml(tc.server)}</span>
+              <span>${escapeHtml(tc.name)}</span>
+            </span>
+            <span class="${statusClass}">${statusLabel}</span>
+          `;
+          header.addEventListener("click", () => card.classList.toggle("open"));
+
+          const body = document.createElement("div");
+          body.className = "trace-body";
+          body.textContent = `Args:\n${JSON.stringify(tc.args, null, 2)}\n\nResult:\n${tc.result}`;
+
+          card.appendChild(header);
+          card.appendChild(body);
+          traceGroup.appendChild(card);
+        }
+        row.appendChild(traceGroup);
+      }
+
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      if (role === "user") {
+        bubble.textContent = content;
+      } else {
+        bubble.innerHTML = renderMarkdown(content);
+      }
+      row.appendChild(bubble);
+
+      chatContainerEl.appendChild(row);
+      chatContainerEl.scrollTop = chatContainerEl.scrollHeight;
+      return row;
+    }
+
+    async function sendMessage(text) {
+      const msg = text.trim();
+      if (!msg || isBusy) return;
+
+      isBusy = true;
+      sendBtnEl.disabled = true;
+      busyIndicatorEl.innerHTML = `<span class="spinner"></span> Dang xu ly &amp; goi MCP tool...`;
+
+      appendMessage("user", msg);
+      msgInputEl.value = "";
+      msgInputEl.style.height = "auto";
+
+      try {
+        const res = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: msg }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          appendMessage("assistant", data.error || "Co loi xay ra.", [], true);
+        } else {
+          appendMessage("assistant", data.reply || "", data.tool_calls || []);
+        }
+      } catch (err) {
+        appendMessage("assistant", `Loi ket noi server: ${err.message}`, [], true);
+      } finally {
+        isBusy = false;
+        sendBtnEl.disabled = false;
+        busyIndicatorEl.innerHTML = "";
+        msgInputEl.focus();
+      }
+    }
+
+    chatFormEl.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendMessage(msgInputEl.value);
+    });
+
+    msgInputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage(msgInputEl.value);
+      }
+    });
+
+    msgInputEl.addEventListener("input", () => {
+      msgInputEl.style.height = "auto";
+      msgInputEl.style.height = Math.min(msgInputEl.scrollHeight, 160) + "px";
+    });
+
+    toolSearchEl.addEventListener("input", (e) => renderServers(e.target.value));
+
+    document.querySelectorAll(".quick-card").forEach((btn) => {
+      btn.addEventListener("click", () => sendMessage(btn.dataset.prompt));
+    });
+
+    resetBtnEl.addEventListener("click", async () => {
+      if (isBusy) return;
+      await fetch("/api/reset", { method: "POST" });
+      chatContainerEl.querySelectorAll(".msg-row").forEach((n) => n.remove());
+      if (emptyStateEl) emptyStateEl.style.display = "block";
+    });
+
+    loadStatus();
+  </script>
+</body>
+</html>

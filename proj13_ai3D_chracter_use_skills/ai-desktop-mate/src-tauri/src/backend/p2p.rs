@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::backend::telemetry::apply_no_window;
 
@@ -1116,6 +1117,91 @@ struct WebArenaStateJson {
     last_pc_aim_y: f64,
 }
 
+fn check_apps_bridge_auth(
+    peer_addr_str: &str,
+    raw_path: &str,
+    body_pin: Option<&str>,
+    header_pin: Option<&str>,
+    inner_arc: &Arc<Mutex<P2pInner>>,
+) -> Result<AppHandle, &'static str> {
+    let is_local = peer_addr_str.starts_with("127.0.0.1:")
+        || peer_addr_str.starts_with("[::1]:")
+        || peer_addr_str.starts_with("::1:");
+    let (app_handle, expected_pin) = {
+        let guard = inner_arc.lock().unwrap();
+        (guard.app.clone(), guard.room_code.clone())
+    };
+    if is_local {
+        return Ok(app_handle);
+    }
+    let supplied_pin = extract_query_param(raw_path, "pin")
+        .or_else(|| body_pin.map(|s| s.to_string()))
+        .or_else(|| header_pin.map(|s| s.to_string()))
+        .unwrap_or_default();
+    if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+        return Err("FORBIDDEN");
+    }
+    Ok(app_handle)
+}
+
+fn validate_public_https_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 2048
+        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
+    {
+        return Err("URL khong hop le hoac qua dai.".to_string());
+    }
+    let rest = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("HTTPS://"))
+        .ok_or_else(|| "Chi cho phep proxy URL HTTPS cong khai hop le.".to_string())?;
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("Host URL khong hop le.".to_string());
+    }
+    let host_raw = if authority.starts_with('[') {
+        authority
+            .split(']')
+            .next()
+            .unwrap_or("")
+            .trim_start_matches('[')
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host_raw.to_ascii_lowercase();
+    if host.is_empty()
+        || host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || host.starts_with("169.254.")
+        || host.starts_with("0.")
+        || host.starts_with("fe80")
+        || host.starts_with("fc")
+        || host.starts_with("fd")
+    {
+        return Err("Khong cho phep proxy toi dia chi noi bo hoac localhost.".to_string());
+    }
+    // Check RFC 1918 172.16.0.0/12 and CGNAT 100.64.0.0/10
+    let octets: Vec<u8> = host
+        .split('.')
+        .filter_map(|p| p.parse::<u8>().ok())
+        .collect();
+    if octets.len() == 4 {
+        if (octets[0] == 172 && (16..=31).contains(&octets[1]))
+            || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+        {
+            return Err("Khong cho phep proxy toi dai IP rieng hoac CGNAT.".to_string());
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
 fn send_http_response(
     stream: &mut TcpStream,
     status_line: &str,
@@ -1124,7 +1210,7 @@ fn send_http_response(
 ) {
     let bytes = body.as_bytes();
     let header = format!(
-        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Duck-Pin\r\nConnection: close\r\n\r\n",
         bytes.len()
     );
     let _ = stream.write_all(header.as_bytes());
@@ -1150,6 +1236,7 @@ fn handle_http_client(
     let path = raw_path.split('?').next().unwrap_or(raw_path);
 
     let mut content_length: usize = 0;
+    let mut header_pin: Option<String> = None;
     loop {
         let mut hline = String::new();
         match reader.read_line(&mut hline) {
@@ -1160,8 +1247,14 @@ fn handle_http_client(
                     break;
                 }
                 if let Some((k, v)) = t.split_once(':') {
-                    if k.trim().eq_ignore_ascii_case("Content-Length") {
+                    let key_trimmed = k.trim();
+                    if key_trimmed.eq_ignore_ascii_case("Content-Length") {
                         content_length = v.trim().parse::<usize>().unwrap_or(0).min(524_288);
+                    } else if key_trimmed.eq_ignore_ascii_case("X-Duck-Pin") {
+                        let pv = v.trim();
+                        if !pv.is_empty() {
+                            header_pin = Some(pv.to_string());
+                        }
                     }
                 }
             }
@@ -1509,16 +1602,15 @@ fn handle_http_client(
     }
 
     if method == "GET" && path == "/api/apps/skills" {
-        let is_local = peer_addr_str.starts_with("127.0.0.1:")
-            || peer_addr_str.starts_with("[::1]:")
-            || peer_addr_str.starts_with("::1:");
-        let (app_handle, expected_pin) = {
-            let guard = inner_arc.lock().unwrap();
-            (guard.app.clone(), guard.room_code.clone())
-        };
-        if !is_local {
-            let supplied_pin = extract_query_param(raw_path, "pin").unwrap_or_default();
-            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
                 send_http_response(
                     &mut write_stream,
                     "403 Forbidden",
@@ -1527,7 +1619,7 @@ fn handle_http_client(
                 );
                 return;
             }
-        }
+        };
         let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
         let skills = crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner());
         let resp = serde_json::json!({ "ok": true, "skills": skills });
@@ -1541,9 +1633,6 @@ fn handle_http_client(
     }
 
     if method == "POST" && path == "/api/apps/skill" {
-        let is_local = peer_addr_str.starts_with("127.0.0.1:")
-            || peer_addr_str.starts_with("[::1]:")
-            || peer_addr_str.starts_with("::1:");
         if content_length > 65_536 {
             send_http_response(
                 &mut write_stream,
@@ -1576,15 +1665,16 @@ fn handle_http_client(
                 return;
             }
         };
-        let (app_handle, expected_pin) = {
-            let guard = inner_arc.lock().unwrap();
-            (guard.app.clone(), guard.room_code.clone())
-        };
-        if !is_local {
-            let supplied_pin = extract_query_param(raw_path, "pin")
-                .or_else(|| body_json.get("pin").and_then(|v| v.as_str()).map(|s| s.to_string()))
-                .unwrap_or_default();
-            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
                 send_http_response(
                     &mut write_stream,
                     "403 Forbidden",
@@ -1593,7 +1683,7 @@ fn handle_http_client(
                 );
                 return;
             }
-        }
+        };
         let tool_name = body_json
             .get("tool_name")
             .and_then(|v| v.as_str())
@@ -1659,17 +1749,17 @@ fn handle_http_client(
         return;
     }
 
-    if method == "GET" && path == "/api/apps/proxy" {
-        let is_local = peer_addr_str.starts_with("127.0.0.1:")
-            || peer_addr_str.starts_with("[::1]:")
-            || peer_addr_str.starts_with("::1:");
-        if !is_local {
-            let expected_pin = {
-                let guard = inner_arc.lock().unwrap();
-                guard.room_code.clone()
-            };
-            let supplied_pin = extract_query_param(raw_path, "pin").unwrap_or_default();
-            if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
+    if path == "/api/apps/proxy" && (method == "GET" || method == "POST") {
+        if method == "GET" {
+            if check_apps_bridge_auth(
+                peer_addr_str,
+                raw_path,
+                None,
+                header_pin.as_deref(),
+                inner_arc,
+            )
+            .is_err()
+            {
                 send_http_response(
                     &mut write_stream,
                     "403 Forbidden",
@@ -1678,49 +1768,636 @@ fn handle_http_client(
                 );
                 return;
             }
+            let target_url = extract_query_param(raw_path, "url").unwrap_or_default();
+            let valid_url = match validate_public_https_url(&target_url) {
+                Ok(u) => u,
+                Err(msg) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": msg }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "400 Bad Request",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                    return;
+                }
+            };
+            match crate::backend::cloud_hub::curl_proxy_public_http(
+                &valid_url,
+                "GET",
+                &[],
+                None,
+                15,
+            ) {
+                Ok(proxy_res) => {
+                    let parsed_data: serde_json::Value = serde_json::from_str(&proxy_res.body)
+                        .unwrap_or_else(|_| serde_json::Value::String(proxy_res.body.clone()));
+                    let ok = proxy_res.status_code >= 200 && proxy_res.status_code < 400;
+                    let resp = serde_json::json!({
+                        "ok": ok,
+                        "status": proxy_res.status_code,
+                        "content_type": proxy_res.content_type,
+                        "data": parsed_data,
+                        "error": if ok { serde_json::Value::Null } else { serde_json::Value::String(format!("HTTP {}", proxy_res.status_code)) }
+                    });
+                    send_http_response(
+                        &mut write_stream,
+                        "200 OK",
+                        "application/json; charset=utf-8",
+                        &resp.to_string(),
+                    );
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "502 Bad Gateway",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                }
+            }
+            return;
         }
-        let target_url = extract_query_param(raw_path, "url").unwrap_or_default();
-        let trimmed = target_url.trim();
-        let host_part = trimmed
-            .strip_prefix("https://")
-            .and_then(|rest| rest.split('/').next())
-            .and_then(|auth| auth.split(':').next())
-            .map(|h| h.to_ascii_lowercase())
-            .unwrap_or_default();
-        let is_blocked_host = host_part.is_empty()
-            || host_part.contains('@')
-            || host_part == "localhost"
-            || host_part == "::1"
-            || host_part == "[::1]"
-            || host_part.starts_with("127.")
-            || host_part.starts_with("10.")
-            || host_part.starts_with("192.168.")
-            || host_part.starts_with("169.254.")
-            || host_part.starts_with("0.")
-            || host_part.ends_with(".local");
-        if !trimmed.starts_with("https://") || trimmed.len() > 2048 || is_blocked_host {
+
+        // POST /api/apps/proxy
+        if content_length > 262_144 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload vuot gioi han 256KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
             send_http_response(
                 &mut write_stream,
                 "400 Bad Request",
                 "application/json; charset=utf-8",
-                r#"{"ok":false,"error":"Chi cho phep proxy URL HTTPS cong khai hop le."}"#,
+                r#"{"ok":false,"error":"Body read error"}"#,
             );
             return;
         }
-        match crate::backend::cloud_hub::curl_get_public_json(trimmed, 12) {
-            Ok(raw_body) => {
-                if raw_body.len() > 2 * 1024 * 1024 {
-                    send_http_response(
-                        &mut write_stream,
-                        "413 Payload Too Large",
-                        "application/json; charset=utf-8",
-                        r#"{"ok":false,"error":"Phan hoi API vuot qua 2MB."}"#,
-                    );
-                    return;
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        if check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        )
+        .is_err()
+        {
+            send_http_response(
+                &mut write_stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Truy cap /api/apps/proxy tu LAN can ma PIN hop le."}"#,
+            );
+            return;
+        }
+        let raw_url = body_json
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let valid_url = match validate_public_https_url(raw_url) {
+            Ok(u) => u,
+            Err(msg) => {
+                let err_json = serde_json::json!({ "ok": false, "error": msg }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let req_method = body_json
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("GET");
+        let response_type = body_json
+            .get("response_type")
+            .and_then(|v| v.as_str())
+            .unwrap_or("auto")
+            .to_ascii_lowercase();
+        let timeout_sec = body_json
+            .get("timeout_sec")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(15)
+            .clamp(3, 30) as u32;
+
+        let mut req_headers: Vec<(String, String)> = Vec::new();
+        let mut has_content_type = false;
+        if let Some(hdr_obj) = body_json.get("headers").and_then(|v| v.as_object()) {
+            for (k, v) in hdr_obj {
+                if let Some(vs) = v.as_str() {
+                    if k.trim().eq_ignore_ascii_case("content-type") {
+                        has_content_type = true;
+                    }
+                    req_headers.push((k.clone(), vs.to_string()));
                 }
-                let parsed_data: serde_json::Value = serde_json::from_str(&raw_body)
-                    .unwrap_or_else(|_| serde_json::Value::String(raw_body));
-                let resp = serde_json::json!({ "ok": true, "data": parsed_data });
+            }
+        }
+        let serialized_body: Option<String> = match body_json.get("body") {
+            None | Some(serde_json::Value::Null) => None,
+            Some(serde_json::Value::String(s)) => Some(s.clone()),
+            Some(other) => {
+                if !has_content_type {
+                    req_headers.push(("Content-Type".to_string(), "application/json".to_string()));
+                }
+                Some(other.to_string())
+            }
+        };
+
+        match crate::backend::cloud_hub::curl_proxy_public_http(
+            &valid_url,
+            req_method,
+            &req_headers,
+            serialized_body.as_deref(),
+            timeout_sec,
+        ) {
+            Ok(proxy_res) => {
+                let ok = proxy_res.status_code >= 200 && proxy_res.status_code < 400;
+                let parsed_data = if response_type == "text" {
+                    serde_json::Value::String(proxy_res.body.clone())
+                } else {
+                    serde_json::from_str(&proxy_res.body)
+                        .unwrap_or_else(|_| serde_json::Value::String(proxy_res.body.clone()))
+                };
+                let mut resp_obj = serde_json::json!({
+                    "ok": ok,
+                    "status": proxy_res.status_code,
+                    "content_type": proxy_res.content_type,
+                    "data": parsed_data,
+                    "error": if ok { serde_json::Value::Null } else { serde_json::Value::String(format!("HTTP {}", proxy_res.status_code)) }
+                });
+                if response_type == "text" {
+                    resp_obj["text"] = serde_json::Value::String(proxy_res.body);
+                }
+                send_http_response(
+                    &mut write_stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &resp_obj.to_string(),
+                );
+            }
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "502 Bad Gateway",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+            }
+        }
+        return;
+    }
+
+    if path == "/api/apps/tools" && method == "GET" {
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+        let skills_count =
+            crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner()).len();
+        let resp = serde_json::json!({
+            "ok": true,
+            "tools": ["proxy", "skills", "ai", "notify", "clipboard", "speak", "open_url"],
+            "skills_count": skills_count
+        });
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
+        return;
+    }
+
+    if path == "/api/apps/tools/clipboard" && (method == "GET" || method == "POST") {
+        if method == "GET" {
+            if check_apps_bridge_auth(
+                peer_addr_str,
+                raw_path,
+                None,
+                header_pin.as_deref(),
+                inner_arc,
+            )
+            .is_err()
+            {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/clipboard tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+            let resp = match crate::backend::pc_control::deck_get_clipboard_sync() {
+                Ok(text) => serde_json::json!({ "ok": true, "text": text }),
+                Err(e) => serde_json::json!({ "ok": false, "error": e }),
+            };
+            send_http_response(
+                &mut write_stream,
+                "200 OK",
+                "application/json; charset=utf-8",
+                &resp.to_string(),
+            );
+            return;
+        }
+
+        if content_length > 131_072 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Clipboard text vuot gioi han 128KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        if check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        )
+        .is_err()
+        {
+            send_http_response(
+                &mut write_stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Truy cap /api/apps/tools/clipboard tu LAN can ma PIN hop le."}"#,
+            );
+            return;
+        }
+        let text = body_json.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        let resp = match crate::backend::pc_control::deck_set_clipboard_sync(text) {
+            Ok(message) => serde_json::json!({ "ok": true, "message": message }),
+            Err(e) => serde_json::json!({ "ok": false, "error": e }),
+        };
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
+        return;
+    }
+
+    if path == "/api/apps/tools/notify" && method == "POST" {
+        if content_length > 16_384 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload notify vuot gioi han 16KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/notify tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let title = body_json
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Live Web App");
+        let message = body_json
+            .get("message")
+            .or_else(|| body_json.get("body"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let app_name = body_json
+            .get("app_name")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Duck Live Web");
+        let notif_state =
+            app_handle.state::<Arc<crate::backend::notification::NotificationState>>();
+        let item = notif_state.dispatch_notification("web", app_name, title, message);
+        let resp = serde_json::json!({ "ok": true, "notification": item });
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
+        return;
+    }
+
+    if path == "/api/apps/tools/speak" && method == "POST" {
+        if content_length > 8_192 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload speak vuot gioi han 8KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/speak tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let text = body_json
+            .get("text")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if text.is_empty() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Thieu tham so text."}"#,
+            );
+            return;
+        }
+        let expression = body_json
+            .get("expression")
+            .and_then(|v| v.as_str())
+            .unwrap_or("happy")
+            .trim();
+        let _ = app_handle.emit(
+            "desktop-mate://live-app-tool",
+            serde_json::json!({
+                "action": "speak",
+                "text": text.chars().take(320).collect::<String>(),
+                "expression": expression,
+            }),
+        );
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            r#"{"ok":true}"#,
+        );
+        return;
+    }
+
+    if path == "/api/apps/tools/ai" && method == "POST" {
+        if content_length > 65_536 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload AI vuot gioi han 64KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/ai tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let prompt = body_json
+            .get("prompt")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if prompt.is_empty() || prompt.chars().count() > 24_000 {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Prompt phai co do dai tu 1 den 24000 ky tu."}"#,
+            );
+            return;
+        }
+        let sys_prompt = body_json
+            .get("system_prompt")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("Ban la tro ly AI tich hop trong Duck Live Web App. Tra loi ngan gon, chinh xac va huu ich.");
+        let json_mode = body_json
+            .get("json_mode")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let max_tokens = body_json
+            .get("max_tokens")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(1536)
+            .clamp(128, 4096) as u32;
+        let preferred = body_json
+            .get("preferred_provider")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty());
+
+        let router = app_handle.state::<crate::backend::llm_router::RouterState>();
+        let messages = vec![crate::backend::llm::OllamaMessage {
+            role: "user".to_string(),
+            content: prompt.to_string(),
+        }];
+        match crate::backend::llm_router::execute_9router_sync(
+            router.inner(),
+            preferred,
+            None,
+            sys_prompt,
+            &messages,
+            json_mode,
+            max_tokens,
+            Some(0),
+        ) {
+            Ok(res) => {
+                let parsed_data = if json_mode {
+                    let trimmed = res.reply.trim();
+                    let stripped = trimmed
+                        .strip_prefix("```json")
+                        .or_else(|| trimmed.strip_prefix("```"))
+                        .map(|s| s.trim())
+                        .and_then(|s| s.strip_suffix("```"))
+                        .map(|s| s.trim())
+                        .unwrap_or(trimmed);
+                    serde_json::from_str::<serde_json::Value>(stripped).ok()
+                } else {
+                    None
+                };
+                let resp = serde_json::json!({
+                    "ok": true,
+                    "text": res.reply,
+                    "data": parsed_data,
+                    "provider": res.provider,
+                    "model": res.model,
+                    "latency_ms": res.latency_ms,
+                });
                 send_http_response(
                     &mut write_stream,
                     "200 OK",
@@ -1738,6 +2415,90 @@ fn handle_http_client(
                 );
             }
         }
+        return;
+    }
+
+    if path == "/api/apps/tools/open" && method == "POST" {
+        if content_length > 4_096 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload open vuot gioi han 4KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/tools/open tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let raw_url = body_json
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let low = raw_url.to_ascii_lowercase();
+        let valid_scheme = low.starts_with("https://") || low.starts_with("http://");
+        let has_unsafe_chars = raw_url.is_empty()
+            || raw_url.len() > 2048
+            || raw_url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"' || c == '\'');
+        if !valid_scheme || has_unsafe_chars {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Chi cho phep mo URL http:// hoac https:// hop le."}"#,
+            );
+            return;
+        }
+        let resp = match app_handle.opener().open_url(raw_url, None::<&str>) {
+            Ok(()) => serde_json::json!({ "ok": true, "url": raw_url }),
+            Err(e) => serde_json::json!({ "ok": false, "error": format!("Khong mo duoc URL: {e}") }),
+        };
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
         return;
     }
 

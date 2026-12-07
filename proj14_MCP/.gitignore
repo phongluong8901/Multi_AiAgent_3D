@@ -1,2 +1,8 @@
 .venv/
 .env
+
+token.json
+credentials.json
+*.session
+*.session-journal
+screenshots/

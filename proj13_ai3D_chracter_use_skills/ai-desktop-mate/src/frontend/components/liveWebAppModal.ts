@@ -16,6 +16,10 @@ export const liveWebAppModalHtml = `
         <span id="live-app-url-badge" class="badge badge-live-app">Localhost</span>
       </div>
       <div class="live-app-actions">
+        <button id="btn-live-app-open-studio" class="btn-tiny" type="button" title="Mở Live Web Studio để tạo nhanh một Web App độc lập mới">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          <span>Tạo App Mới</span>
+        </button>
         <button id="btn-live-app-code" class="btn-tiny" type="button" title="Xem mã nguồn HTML và tải về">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
           <span>Xem Code</span>
@@ -104,7 +108,7 @@ export const liveWebAppModalHtml = `
       <div class="live-app-quick-chips">
         <span class="live-app-chips-label">Sửa nhanh:</span>
         <button class="live-app-chip" type="button" data-quick-refine="Nâng cấp giao diện hiện đại hơn bằng DuckUI, thêm hero summary card, khoảng cách thoáng và màu sắc hài hòa.">Làm đẹp UI</button>
-        <button class="live-app-chip" type="button" data-quick-refine="Kết nối dữ liệu thật 100% qua window.DuckSkills.run (đọc đúng tên trường JSON từ LIVE PROBE OUTPUT) hoặc window.DuckSkills.fetchJson, hiển thị badge LIVE API + giờ cập nhật và giữ giao diện tối DuckUI sắc nét.">Nối API thật</button>
+        <button class="live-app-chip" type="button" data-quick-refine="Kết nối dữ liệu thật 100% qua window.DuckSkills.run (đọc đúng tên trường JSON từ LIVE PROBE OUTPUT) hoặc window.DuckSkills.fetch / fetchJson và window.DuckTools (ai, notify, clipboard, speak), hiển thị badge LIVE API + giờ cập nhật và giữ giao diện tối DuckUI sắc nét.">Nối API &amp; Tools thật</button>
         <button class="live-app-chip" type="button" data-quick-refine="Thêm biểu đồ trực quan bằng DuckUI.lineChart hoặc DuckUI.barChart hiển thị xu hướng dữ liệu ngay trên giao diện.">Thêm biểu đồ SVG</button>
         <button class="live-app-chip" type="button" data-quick-refine="Thêm thanh tìm kiếm nhanh, bộ lọc theo trạng thái/danh mục và nút xuất CSV bằng DuckUI.toCSV.">Thêm lọc &amp; tìm kiếm</button>
         <button class="live-app-chip" type="button" data-quick-refine="Chuyển sang DuckUI và thiết kế lại giao diện sắc nét, trực quan; xóa toàn bộ dữ liệu giả/mock và chỉ dùng dữ liệu thật từ API/DuckAppDB.">Đổi sang DuckUI</button>
@@ -129,6 +133,214 @@ export const liveWebAppModalHtml = `
         <button id="btn-live-app-toggle-eggs" class="btn-tiny" type="button" title="Ẩn hoặc hiện các quả trứng 3D trên màn hình (không xóa app)">Ẩn Trứng</button>
         <button id="btn-live-app-delete" class="btn-tiny danger" type="button" title="Xóa vĩnh viễn Web App &amp; quả trứng này">Xóa Trứng</button>
       </div>
+    </div>
+  </div>
+
+  <!-- LIVE WEB STUDIO ĐỘC LẬP: TẠO NHANH & CHUYÊN NGHIỆP (KHÔNG QUA CHAT CONFIRM) -->
+  <div id="live-web-studio-modal" class="glass-panel dialog-resizable" style="display: none;" role="dialog" aria-label="Live Web Studio">
+    <div class="panel-header live-app-header">
+      <div class="live-app-title-wrap">
+        <span class="live-app-egg-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+            <path d="M3 9h18"></path>
+            <path d="M9 21V9"></path>
+          </svg>
+        </span>
+        <span class="panel-title">Live Web Studio</span>
+        <span class="badge badge-live-app">Multi-Pass Pro</span>
+      </div>
+      <div class="live-app-actions">
+        <button id="btn-live-studio-close" class="icon-btn-tiny" type="button" title="Đóng Live Web Studio (Esc)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="live-studio-body">
+      <div class="live-studio-cap-bar" aria-label="Năng lực lõi Live Web">
+        <span class="live-studio-cap-pill">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path></svg>
+          <span>DuckSkills Bridge</span>
+        </span>
+        <span class="live-studio-cap-pill">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>
+          <span>HTTP Proxy (GET/POST/Headers)</span>
+        </span>
+        <span class="live-studio-cap-pill ai">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+          <span>DuckTools AI</span>
+        </span>
+        <span class="live-studio-cap-pill tools">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+          <span>Notify + Clipboard + Companion</span>
+        </span>
+      </div>
+
+      <div class="live-studio-composer">
+        <label class="live-studio-label" for="inp-live-studio-prompt">Mô tả Web App bạn muốn dựng (đúng miền, 0 mock data):</label>
+        <textarea
+          id="inp-live-studio-prompt"
+          rows="3"
+          placeholder="Ví dụ: Tạo app thời tiết cho Hà Nội và TP.HCM có chọn thành phố, biểu đồ 24h, dự báo 7 ngày và tự làm mới..."
+        ></textarea>
+        <div class="live-studio-controls">
+          <div class="live-studio-mode-group" role="group" aria-label="Chế độ Skill">
+            <button id="btn-live-studio-mode-auto" class="live-studio-mode-btn active" type="button" data-studio-mode="auto">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+              <span>Tự động đúng miền</span>
+            </button>
+            <button id="btn-live-studio-mode-none" class="live-studio-mode-btn" type="button" data-studio-mode="none">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>
+              <span>Thuần Local / DuckAppDB</span>
+            </button>
+          </div>
+          <div class="live-studio-mode-group" role="group" aria-label="Kiến trúc Build">
+            <button id="btn-live-studio-build-pro" class="live-studio-mode-btn pro active" type="button" data-studio-build-mode="pro" title="Kiến trúc Blueprint -&gt; Dựng Core -&gt; Nâng cấp Pro (ít timeout, app mạnh hơn)">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+              <span>Pro (3-Pass)</span>
+            </button>
+            <button id="btn-live-studio-build-fast" class="live-studio-mode-btn" type="button" data-studio-build-mode="fast" title="Dựng nhanh 1 lượt gọi cho app đơn giản">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="13 17 18 12 13 7"></polyline><polyline points="6 17 11 12 6 7"></polyline></svg>
+              <span>Nhanh (1-Pass)</span>
+            </button>
+          </div>
+          <button id="btn-live-studio-build" class="btn-tiny accent live-studio-build-btn" type="button">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>Tạo &amp; Chạy Ngay</span>
+          </button>
+        </div>
+
+        <div id="live-studio-skill-preview" class="live-studio-skill-preview">
+          <span class="live-studio-preview-hint">Skill tự định tuyến: gõ mô tả để xem trước API thật sẽ được gắn (hoặc chọn 1-Click mẫu bên dưới).</span>
+        </div>
+
+        <div id="live-studio-progress" class="live-studio-progress" style="display: none;">
+          <span class="live-studio-spinner" aria-hidden="true"></span>
+          <span id="live-studio-progress-text">Đang khởi tạo...</span>
+        </div>
+      </div>
+
+      <div class="live-studio-section-title">Khởi Tạo Nhanh 1-Click (Độc Lập Từng Miền)</div>
+      <div class="live-studio-preset-grid">
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="auto"
+          data-studio-prompt="Tạo ứng dụng Thời tiết Live chuyên nghiệp: chỉ tập trung vào thời tiết (không thêm giám sát phần cứng), hỗ trợ chọn nhanh thành phố (Hà Nội, TP.HCM, Đà Nẵng, Tokyo, London) và tìm kiếm tên thành phố tùy ý, Hero Card nhiệt độ hiện tại, chỉ số độ ẩm/gió/cảm giác thực, dải dự báo theo giờ đánh dấu đúng giờ hiện tại, biểu đồ nhiệt độ 24h và dự báo 7 ngày từ Open-Meteo API thật."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"></path></svg>
+            <span>Thời Tiết Live</span>
+            <span class="live-studio-preset-tag">Open-Meteo</span>
+          </div>
+          <div class="live-studio-preset-desc">Chọn thành phố, biểu đồ 24h &amp; dự báo 7 ngày thật.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="auto"
+          data-studio-prompt="Tạo dashboard Giám sát Phần cứng PC Live: chỉ theo dõi CPU, RAM, dung lượng các ổ đĩa và Top tiến trình ngốn tài nguyên qua system_monitor, có biểu đồ thanh phần trăm, nút tự động làm mới mỗi 5 giây và xuất báo cáo CSV."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#34d399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"></path></svg>
+            <span>Giám Sát PC Live</span>
+            <span class="live-studio-preset-tag">PSUtil API</span>
+          </div>
+          <div class="live-studio-preset-desc">CPU, RAM, ổ đĩa &amp; Top tiến trình thời gian thực.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="auto"
+          data-studio-prompt="Tạo bảng theo dõi Thị trường Crypto &amp; Tỷ giá Live: tra cứu giá Bitcoin, Ethereum, Solana và tỷ giá USD/VND thật theo thời gian thực, chọn đồng tiền, biểu đồ biến động 24h và bộ quy đổi nhanh."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
+            <span>Crypto &amp; Tỷ Giá</span>
+            <span class="live-studio-preset-tag">Market API</span>
+          </div>
+          <div class="live-studio-preset-desc">Giá coin, tỷ giá ngoại tệ &amp; công cụ quy đổi thật.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="none"
+          data-studio-prompt="Tạo bảng Kanban Quản Lý Công Việc thuần cá nhân: 3 cột Cần làm / Đang làm / Hoàn thành, thêm/sửa/xóa thẻ, kéo thả và nút chuyển cột nhanh, lọc theo độ ưu tiên, tìm kiếm tức thì, Empty State gọn gàng khi chưa có task, lưu bền vững bằng DuckAppDB và xuất CSV."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><path d="M9 3v18M15 3v18"></path></svg>
+            <span>Kanban Công Việc</span>
+            <span class="live-studio-preset-tag">DuckAppDB</span>
+          </div>
+          <div class="live-studio-preset-desc">Kéo thả 3 cột, lọc ưu tiên, lưu đĩa tức thì.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="none"
+          data-studio-prompt="Tạo ứng dụng Quản Lý Thu Chi Cá Nhân: thêm khoản thu/chi theo danh mục và ngày, Hero summary tổng thu/tổng chi/số dư hiện tại, biểu đồ cột SVG theo danh mục, lọc theo tháng/loại, Empty State khi chưa có giao dịch, lưu DuckAppDB và xuất CSV."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f472b6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"></path><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"></path><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"></path></svg>
+            <span>Sổ Thu Chi Cá Nhân</span>
+            <span class="live-studio-preset-tag">DuckAppDB</span>
+          </div>
+          <div class="live-studio-preset-desc">Theo dõi dòng tiền, biểu đồ danh mục &amp; CSV.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="none"
+          data-studio-prompt="Tạo ứng dụng Pomodoro Focus Pro: đồng hồ đếm ngược 25/5/15 phút có vòng tiến trình SVG mượt mà, gắn nhãn task đang tập trung, âm thanh báo nhẹ WebAudio, gửi thông báo desktop qua window.DuckTools.notify và cho nhân vật 3D chúc mừng qua window.DuckTools.speak khi hoàn thành phiên, lưu nhật ký tập trung bằng DuckAppDB và vẽ biểu đồ phút tập trung trong tuần."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#fb923c" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><path d="M12 6v6l4 2"></path></svg>
+            <span>Pomodoro Focus Pro</span>
+            <span class="live-studio-preset-tag">DuckAppDB + Notify</span>
+          </div>
+          <div class="live-studio-preset-desc">Timer SVG, thông báo PC &amp; nhân vật 3D nhắc giờ.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="none"
+          data-studio-prompt="Tạo ứng dụng Trợ Lý AI &amp; Dịch Thuật Đa Năng: ô nhập văn bản (kèm nút Đọc từ Clipboard PC bằng window.DuckTools.clipboard.read()), chọn chế độ Dịch Anh-Việt / Việt-Anh / Tóm tắt ý chính / Viết lại chuyên nghiệp, gọi window.DuckTools.ai(...) để xử lý thật (không mock data), nút Copy kết quả qua window.DuckTools.clipboard.write(...) và lưu lịch sử vào DuckAppDB."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon></svg>
+            <span>Trợ Lý AI &amp; Dịch Thuật</span>
+            <span class="live-studio-preset-tag">DuckTools AI</span>
+          </div>
+          <div class="live-studio-preset-desc">Gọi AI Router nội bộ, tóm tắt &amp; đồng bộ Clipboard PC.</div>
+        </button>
+
+        <button
+          class="live-studio-preset-card"
+          type="button"
+          data-studio-mode="auto"
+          data-studio-prompt="Tạo bảng tổng hợp GitHub &amp; Tech News Live: tab khám phá GitHub Repository thịnh hành theo từ khóa/ngôn ngữ (search_repositories_compact), tab tin công nghệ Hacker News nổi bật (get_top_stories_detail) và đọc tin RSS thật, tìm kiếm trực tiếp và mở bài viết gốc bằng window.DuckTools.openUrl."
+        >
+          <div class="live-studio-preset-head">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"></path></svg>
+            <span>GitHub &amp; Tech News</span>
+            <span class="live-studio-preset-tag">GitHub + HN</span>
+          </div>
+          <div class="live-studio-preset-desc">Repo GitHub thịnh hành, Hacker News &amp; RSS thật.</div>
+        </button>
+      </div>
+
+      <div class="live-studio-section-title">Web App Đã Tạo (<span id="live-studio-apps-count">0</span>)</div>
+      <div id="live-studio-apps-list" class="live-studio-apps-list"></div>
     </div>
   </div>
 `;

@@ -309,7 +309,33 @@ export const DUCK_UI_SDK_JS = `
     copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     'external-link': '<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/>',
     info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
-    'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>'
+    'alert-triangle': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+    database: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4 3 9 3s9-1.34 9-3"/>',
+    cpu: '<rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 14h3M1 9h3M1 14h3"/>',
+    'hard-drive': '<line x1="22" y1="12" x2="2" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" y1="16" x2="6.01" y2="16"/><line x1="10" y1="16" x2="10.01" y2="16"/>',
+    bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
+    terminal: '<polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>',
+    layers: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'
+  };
+
+  var ICON_ALIASES = {
+    server: 'cpu',
+    monitor: 'activity',
+    hdd: 'hard-drive',
+    disk: 'hard-drive',
+    drive: 'hard-drive',
+    memory: 'cpu',
+    chip: 'cpu',
+    wifi: 'globe',
+    network: 'globe',
+    play: 'arrow-right',
+    pause: 'clock',
+    'bell-ring': 'bell',
+    'file-text': 'info',
+    code: 'terminal',
+    link: 'external-link',
+    'alert-circle': 'alert-triangle',
+    zap: 'bolt'
   };
 
   function escapeHtml(str) {
@@ -471,7 +497,8 @@ export const DUCK_UI_SDK_JS = `
   }
 
   function icon(name, size) {
-    var path = ICONS[name];
+    var key = String(name || '').toLowerCase();
+    var path = ICONS[key] || ICONS[ICON_ALIASES[key]];
     if (!path) return '';
     var s = typeof size === 'number' && size > 0 ? size : 16;
     return '<svg width="' + s + '" height="' + s + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + path + '</svg>';
@@ -833,7 +860,7 @@ export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ �
 - SDK window.DuckUI:
   DuckUI.escape(s), DuckUI.uid(prefix), DuckUI.toast(msg, type), await DuckUI.confirmBox(msg, opts), await DuckUI.promptBox(msg, opts), await DuckUI.openModal({title, bodyHtml, okText, cancelText}),
   DuckUI.lineChart(points /*[{label,value}]*/, {height, color, unit}), DuckUI.barChart(items /*[{label,value,color?}]*/, {height, unit}),
-  DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'cloud-sun'|'cloud-rain'|'cloud-lightning'|'snowflake'|'rain'|'wind'|'droplet'|'thermometer'|'gauge'|'eye'|'compass'|'sunrise'|'sunset'|'map-pin'|'trending-up'|'trending-down'|'bolt'|'moon'|'globe'|'activity'|'sparkles'|'wallet'|'coins'|'copy'|'external-link'|'info'|'alert-triangle', size),
+  DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'cloud-sun'|'cloud-rain'|'cloud-lightning'|'snowflake'|'rain'|'wind'|'droplet'|'thermometer'|'gauge'|'eye'|'compass'|'sunrise'|'sunset'|'map-pin'|'trending-up'|'trending-down'|'bolt'|'moon'|'globe'|'activity'|'sparkles'|'wallet'|'coins'|'copy'|'external-link'|'info'|'alert-triangle'|'database'|'cpu'|'hard-drive'|'bell'|'terminal'|'layers', size),
   DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).`;
 
 export function buildDuckUiInjection(accentHex: string): string {

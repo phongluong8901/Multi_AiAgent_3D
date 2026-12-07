@@ -23,10 +23,15 @@ import {
 } from '../frontend/ui';
 import {
   applySearchReplaceBlocks,
+  formatBlueprintForPrompt,
   injectDuckAppRuntimeShim,
   LIVE_WEB_ARCHITECT_PROMPT,
+  LIVE_WEB_BLUEPRINT_PROMPT,
   LIVE_WEB_PATCH_PROMPT,
+  LIVE_WEB_PRO_ENHANCE_PROMPT,
   LIVE_WEB_REFINE_PROMPT,
+  type LiveWebBlueprint,
+  parseLiveWebBlueprint,
   parseSearchReplaceBlocks,
   shouldUsePatchMode,
   smokeTestWebAppInHiddenIframe,
@@ -101,8 +106,167 @@ const WEB_BRIDGE_VETTED_EXTRAS = new Set([
   'skill_web_vitals_ssl_sla_auditor',
   'skill_web_link_seo_auditor',
   'skill_web_sitemap_rss_crawler',
+  'skill_web_markdown_article_clipper',
   'skill_qr_barcode_utility',
 ]);
+
+/**
+ * Domain-Strict Skill Gates (tested against ASCII-normalized query):
+ * Prevents unrelated skills (e.g., system_monitor bleeding into a Weather app)
+ * from ever being injected unless the user's request actually mentions that domain.
+ */
+const DOMAIN_SKILL_GATES: Array<{ moduleMatch: RegExp; queryMatch: RegExp }> = [
+  {
+    moduleMatch: /open_meteo|weather/i,
+    queryMatch: /\b(?:thoi\s*tiet|weather|du\s*bao|forecast|nhiet\s*do|do\s*am|mua|nang|gio|khong\s*khi|aqi|uv)\b/i,
+  },
+  {
+    moduleMatch: /system_monitor/i,
+    queryMatch: /\b(?:cpu|ram|o\s*dia|disk|phan\s*cung|hardware|he\s*thong|system\s*monitor|hieu\s*nang|tien\s*trinh|process|bo\s*nho|task\s*manager|tai\s*nguyen\s*may)\b/i,
+  },
+  {
+    moduleMatch: /daily_pc_briefing/i,
+    queryMatch: /\b(?:briefing|tong\s*quan\s*pc|ban\s*tin\s*may|pc\s*summary|bao\s*cao\s*may)\b/i,
+  },
+  {
+    moduleMatch: /network_wifi_manager|win_network_diagnostics/i,
+    queryMatch: /\b(?:wifi|wi-fi|mang|network|ip|ping|dns|ipconfig|bang\s*thong|internet\s*speed|toc\s*do\s*mang)\b/i,
+  },
+  {
+    moduleMatch: /bluetooth_usb_devices/i,
+    queryMatch: /\b(?:bluetooth|usb|thiet\s*bi\s*ngoai\s*vi|peripheral)\b/i,
+  },
+  {
+    moduleMatch: /binance|coingecko|crypto/i,
+    queryMatch: /\b(?:crypto|bitcoin|btc|eth|ethereum|coin|usdt|tien\s*ao|tien\s*dien\s*tu|binance|coingecko|token|altcoin)\b/i,
+  },
+  {
+    moduleMatch: /frankfurter|exchange_rate|currency|forex|gold|vang|stock|chung_khoan/i,
+    queryMatch: /\b(?:ty\s*gia|ngoai\s*te|exchange|currency|forex|usd|vnd|eur|jpy|gia\s*vang|chung\s*khoan|co\s*phieu|stock|frankfurter)\b/i,
+  },
+  {
+    moduleMatch: /github_api/i,
+    queryMatch: /\b(?:github|repo|repository|open\s*source|git\s*trending|ma\s*nguon\s*mo)\b/i,
+  },
+  {
+    moduleMatch: /huggingface_api/i,
+    queryMatch: /\b(?:huggingface|hugging\s*face|hf\s*model|ai\s*model|llm\s*hub|mo\s*hinh\s*ai)\b/i,
+  },
+  {
+    moduleMatch: /pypi_api/i,
+    queryMatch: /\b(?:pypi|pip|python\s*package|thu\s*vien\s*python)\b/i,
+  },
+  {
+    moduleMatch: /ip_geolocation/i,
+    queryMatch: /\b(?:ip\s*lookup|tra\s*cuu\s*ip|dinh\s*vi\s*ip|geolocation|public\s*ip|dia\s*chi\s*ip)\b/i,
+  },
+  {
+    moduleMatch: /openstreetmap/i,
+    queryMatch: /\b(?:openstreetmap|osm|ban\s*do|map|toa\s*do|geocode|tim\s*dia\s*diem)\b/i,
+  },
+  {
+    moduleMatch: /hacker_news|hackernews/i,
+    queryMatch: /\b(?:hacker\s*news|hackernews|hn|tin\s*cong\s*nghe|tech\s*news)\b/i,
+  },
+  {
+    moduleMatch: /rss_feed|reddit|web_search|duckduckgo|news/i,
+    queryMatch: /\b(?:tin\s*tuc|bao\s*chi|news|rss|vnexpress|doc\s*bao|feed|reddit|tim\s*kiem\s*web)\b/i,
+  },
+  {
+    moduleMatch: /arxiv/i,
+    queryMatch: /\b(?:arxiv|paper|bai\s*bao\s*khoa\s*hoc|preprint|nghien\s*cuu)\b/i,
+  },
+  {
+    moduleMatch: /wikipedia/i,
+    queryMatch: /\b(?:wikipedia|wiki|bach\s*khoa|tra\s*cuu\s*kien\s*thuc)\b/i,
+  },
+  {
+    moduleMatch: /web_markdown_article_clipper/i,
+    queryMatch: /\b(?:clip\s*bai\s*viet|markdown\s*clipper|html\s*to\s*markdown|trich\s*xuat\s*bai\s*bao)\b/i,
+  },
+  {
+    moduleMatch: /xskt/i,
+    queryMatch: /\b(?:xo\s*so|xskt|ket\s*qua\s*xo\s*so|vietlott|loto)\b/i,
+  },
+  {
+    moduleMatch: /zingmp3/i,
+    queryMatch: /\b(?:zing\s*mp3|zingmp3|nhac|bai\s*hat|music|playlist|mp3|ca\s*si)\b/i,
+  },
+  {
+    moduleMatch: /http_api_tester/i,
+    queryMatch: /\b(?:api\s*tester|postman|test\s*api|kiem\s*thu\s*api|http\s*client|rest\s*client|endpoint\s*test)\b/i,
+  },
+  {
+    moduleMatch: /provider_model_checker/i,
+    queryMatch: /\b(?:llm\s*provider|model\s*checker|openai\s*model|gemini\s*model|ollama\s*model|kiem\s*tra\s*model)\b/i,
+  },
+  {
+    moduleMatch: /win_event_log/i,
+    queryMatch: /\b(?:event\s*log|nhat\s*ky\s*windows|windows\s*log|bsod|crash\s*log)\b/i,
+  },
+  {
+    moduleMatch: /web_vitals|web_link_seo|web_sitemap/i,
+    queryMatch: /\b(?:seo|ssl|web\s*vitals|sitemap|broken\s*link|audit\s*web|kiem\s*tra\s*website|sla)\b/i,
+  },
+  {
+    moduleMatch: /qr_barcode/i,
+    queryMatch: /\b(?:qr\s*code|ma\s*qr|barcode|ma\s*vach)\b/i,
+  },
+  {
+    moduleMatch: /datetime_client/i,
+    queryMatch: /\b(?:mui\s*gio|world\s*clock|timezone|gio\s*the\s*gioi|lich\s*am)\b/i,
+  },
+  {
+    moduleMatch: /calculator/i,
+    queryMatch: /\b(?:may\s*tinh\s*khoa\s*hoc|scientific\s*calc|bieu\s*thuc\s*toan)\b/i,
+  },
+];
+
+const LIVE_PROBE_CACHE = new Map<
+  string,
+  { ts: number; parsedSample: unknown; jsonBlock: string }
+>();
+const LIVE_PROBE_TTL_MS = 10 * 60 * 1000;
+
+export function normalizeLiveWebSkillQuery(raw: string): string {
+  return (raw || '')
+    .trim()
+    .replace(/\b(?:wether|wheather|weater|waether|wethr)\b/gi, 'weather')
+    .replace(/\b(?:forcast|forecst)\b/gi, 'forecast')
+    .replace(/\b(?:temperatue|temparature|tempurature)\b/gi, 'temperature')
+    .replace(/\b(?:cryto|cripto|crytpo)\b/gi, 'crypto')
+    .replace(/\b(?:bicoin|bitcon)\b/gi, 'bitcoin')
+    .replace(/\b(?:sytsem|sytem|systm)\b/gi, 'system')
+    .replace(/\b(?:moniter|montior)\b/gi, 'monitor')
+    .replace(/\b(?:curreny|curency)\b/gi, 'currency')
+    .replace(/\b(?:dashbord|dasboard)\b/gi, 'dashboard');
+}
+
+function toAsciiDomainText(raw: string): string {
+  return normalizeLiveWebSkillQuery(raw)
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+}
+
+export function matchesExplicitDomainGate(
+  item: { module_name?: string; tool_name?: string },
+  normQuery: string
+): 'matched' | 'blocked' | 'ungated' {
+  const idStr = `${item.module_name || ''} ${item.tool_name || ''}`;
+  const asciiQuery = toAsciiDomainText(normQuery);
+  let matchedAnyGateDef = false;
+  for (const gate of DOMAIN_SKILL_GATES) {
+    if (gate.moduleMatch.test(idStr)) {
+      matchedAnyGateDef = true;
+      if (gate.queryMatch.test(asciiQuery)) {
+        return 'matched';
+      }
+    }
+  }
+  return matchedAnyGateDef ? 'blocked' : 'ungated';
+}
 
 export function isLiveWebAppRequest(userText: string): boolean {
   const t = userText.toLowerCase();
@@ -157,7 +321,7 @@ export function parseLiveWebHeaderFields(
 
 export function isSafeLiveWebBridgeSkill(item: PackRouteResult['routed'][number]): boolean {
   const risk = (item.risk_level || 'safe').toLowerCase();
-  if (risk !== 'safe') return false;
+  if (risk !== 'safe' && risk !== 'low') return false;
   const modLow = (item.module_name || '').toLowerCase();
   if (item.pack === 'search_skills' || item.pack === 'search_skills_2') {
     return !WEB_BRIDGE_BLOCKED_MODULES.some((b) => modLow.includes(b));
@@ -207,6 +371,44 @@ function buildSmartSampleArgs(
   if (toolLow.startsWith('provider_model_checker')) {
     return { provider: 'all' };
   }
+  if (toolLow.startsWith('hacker_news_api_client')) {
+    return { limit: 10, story_type: 'top' };
+  }
+  if (toolLow.startsWith('github_api_client')) {
+    if (toolLow.includes('get_repository_info')) return { repo: 'tauri-apps/tauri' };
+    return { q: 'stars:>5000', per_page: 8 };
+  }
+  if (toolLow.startsWith('huggingface_api_client')) {
+    return { sort: 'downloads', direction: '-1', limit: 8 };
+  }
+  if (toolLow.startsWith('pypi_api_client')) {
+    return { package_name: 'fastapi' };
+  }
+  if (toolLow.startsWith('ip_geolocation_client')) {
+    return { ip_address: '8.8.8.8' };
+  }
+  if (toolLow.startsWith('openstreetmap_api_client')) {
+    return { query: 'Hanoi', limit: 5 };
+  }
+  if (toolLow.startsWith('wikipedia_api_client')) {
+    if (toolLow.includes('search_articles')) return { query: 'Vietnam', limit: 6 };
+    return { topic: 'Vietnam' };
+  }
+  if (toolLow.startsWith('arxiv_api_client')) {
+    return { query: 'large language models', max_results: 5 };
+  }
+  if (toolLow.startsWith('rss_feed_reader')) {
+    return { limit: 8 };
+  }
+  if (toolLow.startsWith('http_api_tester')) {
+    return { action: 'request', url: 'https://api.github.com/zen', method: 'GET' };
+  }
+  if (toolLow.startsWith('qr_barcode_utility')) {
+    return { action: 'build_wifi_qr_payload', ssid: 'MyWiFi', password: 'demo', security: 'WPA' };
+  }
+  if (toolLow.startsWith('xskt_scraper')) {
+    return { action: 'fetch_results', date: new Date().toISOString().slice(0, 10), game: 'XSMB' };
+  }
   for (const p of (skill.params || []).slice(0, 4)) {
     const nameLow = p.name.toLowerCase();
     if (!p.required && Object.keys(sampleArgsObj).length >= 2) continue;
@@ -244,58 +446,128 @@ function buildSmartSampleArgs(
 
 function rankSkillRichness(s: PackRouteResult['routed'][number]): number {
   let score = 0;
-  if (/forecast|full_report|execute|ticker|rates|search|list|top/i.test(s.tool_name)) score += 3;
+  if (
+    /get_top_stories_detail|search_repositories_compact|get_market_overview|get_rates_table|get_forecast|get_package_summary|search_places|get_latest_articles|full_report/i.test(
+      s.tool_name
+    )
+  ) {
+    score += 5;
+  } else if (/forecast|full_report|execute|ticker|rates|search|list|top/i.test(s.tool_name)) {
+    score += 3;
+  }
   if (s.tool_name.endsWith('__execute')) score += 2;
   if (s.pack === 'automationPc_skills' || s.pack === 'automationPc_skills_2') score += 2;
-  if (/listening_ports|established_connections|connections_summary|get_current_weather/i.test(s.tool_name)) {
-    score -= 2;
+  if (
+    /listening_ports|established_connections|connections_summary|get_current_weather|get_crypto_price|get_coordinates|__get_top_stories$|__get_story$/i.test(
+      s.tool_name
+    )
+  ) {
+    score -= 3;
   }
   return score;
 }
 
-async function buildSafeLiveSkillsPromptBlock(
+async function selectRelevantSafeLiveSkills(
+  rawQuery: string
+): Promise<Array<PackRouteResult['routed'][number]>> {
+  const q = normalizeLiveWebSkillQuery(rawQuery);
+  if (!q) return [];
+  const routed = await Promise.race<PackRouteResult | null>([
+    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 14 }).catch(() => null),
+    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
+  ]);
+  if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
+    return [];
+  }
+  const safeCandidates = routed.routed.filter(isSafeLiveWebBridgeSkill);
+  if (safeCandidates.length === 0) return [];
+
+  const gatedCandidates: Array<{
+    item: PackRouteResult['routed'][number];
+    explicitMatch: boolean;
+    score: number;
+  }> = [];
+
+  for (const item of safeCandidates) {
+    const gateStatus = matchesExplicitDomainGate(item, q);
+    if (gateStatus === 'blocked') continue;
+    const sc = Number(item.score || 0);
+    if (gateStatus === 'ungated' && sc < 4.2) continue;
+    if (gateStatus === 'matched' && sc < 1.2) continue;
+    gatedCandidates.push({
+      item,
+      explicitMatch: gateStatus === 'matched',
+      score: sc,
+    });
+  }
+
+  if (gatedCandidates.length === 0) return [];
+
+  // Deduplicate by module_name keeping best combination of richness + score
+  const byMod = new Map<
+    string,
+    { item: PackRouteResult['routed'][number]; explicitMatch: boolean; score: number }
+  >();
+  for (const cand of gatedCandidates) {
+    const modKey = (
+      cand.item.module_name ||
+      cand.item.tool_name.split('__')[0] ||
+      cand.item.tool_name
+    ).toLowerCase();
+    const prev = byMod.get(modKey);
+    if (
+      !prev ||
+      rankSkillRichness(cand.item) > rankSkillRichness(prev.item) ||
+      (rankSkillRichness(cand.item) === rankSkillRichness(prev.item) && cand.score > prev.score)
+    ) {
+      byMod.set(modKey, cand);
+    }
+  }
+
+  const ranked = Array.from(byMod.values()).sort((a, b) => {
+    if (a.explicitMatch !== b.explicitMatch) return a.explicitMatch ? -1 : 1;
+    return b.score - a.score;
+  });
+
+  const hasExplicit = ranked.some((r) => r.explicitMatch);
+  const topScore = ranked[0]?.score || 0;
+  const filtered = ranked.filter((r) => {
+    if (hasExplicit) {
+      return r.explicitMatch;
+    }
+    return r.score >= Math.max(4.2, topScore * 0.65);
+  });
+
+  return filtered.slice(0, 3).map((r) => r.item);
+}
+
+export async function previewRoutedLiveWebSkills(
   query: string
+): Promise<Array<{ toolName: string; description: string; score: number }>> {
+  const selected = await selectRelevantSafeLiveSkills(query);
+  return selected.map((s) => ({
+    toolName: s.tool_name,
+    description: s.description || '',
+    score: Number(s.score || 0),
+  }));
+}
+
+async function buildSafeLiveSkillsPromptBlock(
+  query: string,
+  skillMode: 'auto' | 'none' = 'auto'
 ): Promise<{
   block: string;
   skillNames: string[];
   probedSkillNames: string[];
   probeDataMap: Record<string, unknown>;
 }> {
-  const q = query.trim();
-  if (!q) return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
-  const routed = await Promise.race<PackRouteResult | null>([
-    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 14 }).catch(() => null),
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4000)),
-  ]);
-  if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
+  if (skillMode === 'none') {
     return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
   }
-  const safeCandidates = routed.routed.filter(isSafeLiveWebBridgeSkill);
-  if (safeCandidates.length === 0) {
+  const selectedSkills = await selectRelevantSafeLiveSkills(query);
+  if (selectedSkills.length === 0) {
     return { block: '', skillNames: [], probedSkillNames: [], probeDataMap: {} };
   }
-
-  // Deduplicate by pack + module_name so auto_skills and automationPc_skills don't erase each other,
-  // and keep the richest tool per distinct module (preferring schema_execute / automationPc_skills).
-  const byPackMod = new Map<string, PackRouteResult['routed'][number]>();
-  for (const item of safeCandidates) {
-    const key = `${item.pack}::${item.module_name || item.tool_name.split('__')[0]}`.toLowerCase();
-    const prev = byPackMod.get(key);
-    if (!prev || rankSkillRichness(item) > rankSkillRichness(prev)) {
-      byPackMod.set(key, item);
-    }
-  }
-  // If same module_name exists across packs (e.g. skill_system_monitor in auto_skills vs automationPc_skills),
-  // keep the highest-ranked one per module_name.
-  const byMod = new Map<string, PackRouteResult['routed'][number]>();
-  for (const item of byPackMod.values()) {
-    const modKey = (item.module_name || item.tool_name.split('__')[0] || item.tool_name).toLowerCase();
-    const prev = byMod.get(modKey);
-    if (!prev || rankSkillRichness(item) > rankSkillRichness(prev)) {
-      byMod.set(modKey, item);
-    }
-  }
-  const selectedSkills = Array.from(byMod.values()).slice(0, 4);
 
   const lines = selectedSkills.map((s) => {
     const paramSpec = (s.params || [])
@@ -315,9 +587,21 @@ async function buildSafeLiveSkillsPromptBlock(
     args: buildSmartSampleArgs(s),
   }));
 
-  // Live-probe ALL selected module skills in parallel (12s timeout handles cold Python worker + psutil)
+  // Live-probe selected domain-matched skills in parallel with 10-minute schema cache
+  const nowMs = Date.now();
   const probeResults = await Promise.all(
     sampleArgsList.map(async ({ skill, args }) => {
+      const argsJson = JSON.stringify(args);
+      const cacheKey = `${skill.tool_name}::${argsJson}`;
+      const cached = LIVE_PROBE_CACHE.get(cacheKey);
+      if (cached && nowMs - cached.ts < LIVE_PROBE_TTL_MS) {
+        return {
+          toolName: skill.tool_name,
+          args,
+          parsedSample: cached.parsedSample,
+          jsonBlock: cached.jsonBlock,
+        };
+      }
       try {
         const probeRes = await Promise.race<{
           ok: boolean;
@@ -326,9 +610,9 @@ async function buildSafeLiveSkillsPromptBlock(
         } | null>([
           invoke<{ ok: boolean; data_json: string; error: string }>('pack_execute_skill', {
             toolName: skill.tool_name,
-            argsJson: JSON.stringify(args),
+            argsJson,
           }).catch(() => null),
-          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 12000)),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 6500)),
         ]);
         if (probeRes && probeRes.ok && probeRes.data_json) {
           let parsedSample: unknown = null;
@@ -347,6 +631,11 @@ async function buildSafeLiveSkillsPromptBlock(
             return { toolName: skill.tool_name, args, parsedSample: null, jsonBlock: '' };
           }
           const compacted = JSON.stringify(compactJsonSample(parsedSample), null, 2).slice(0, 1400);
+          LIVE_PROBE_CACHE.set(cacheKey, {
+            ts: Date.now(),
+            parsedSample,
+            jsonBlock: compacted,
+          });
           return { toolName: skill.tool_name, args, parsedSample, jsonBlock: compacted };
         }
       } catch {
@@ -365,25 +654,31 @@ async function buildSafeLiveSkillsPromptBlock(
       if (pr.parsedSample !== null) {
         probeDataMap[pr.toolName] = pr.parsedSample;
       }
+      const envelopeSample = {
+        ok: true,
+        tool_name: pr.toolName,
+        data: compactJsonSample(pr.parsedSample),
+      };
+      const envelopeJson = JSON.stringify(envelopeSample, null, 2).slice(0, 1550);
       probeSections.push(
-        `LIVE PROBE OUTPUT THỰC TẾ CỦA "${pr.toolName}" với args ${JSON.stringify(pr.args)} (BẮT BUỘC đọc ĐÚNG 100% tên trường JSON trong res.data dưới đây):`,
+        `KẾT QUẢ THỰC TẾ KHI GỌI \`const res = await window.DuckSkills.run("${pr.toolName}", ${JSON.stringify(pr.args)});\` (MỌI dữ liệu thật nằm trong \`res.data\`, đọc ĐÚNG 100% tên trường bên dưới):`,
         '```json',
-        pr.jsonBlock,
+        envelopeJson,
         '```'
       );
     }
   }
 
   const exampleCalls = sampleArgsList
-    .map(
-      ({ skill, args }) =>
-        `const res_${skill.tool_name.split('__')[0].replace(/[^a-zA-Z0-9]/g, '')} = await window.DuckSkills.run(${JSON.stringify(skill.tool_name)}, ${JSON.stringify(args)});`
-    )
+    .map(({ skill, args }) => {
+      const varBase = skill.tool_name.split('__')[0].replace(/[^a-zA-Z0-9]/g, '');
+      return `const res_${varBase} = await window.DuckSkills.run(${JSON.stringify(skill.tool_name)}, ${JSON.stringify(args)}); const data_${varBase} = res_${varBase}?.ok ? res_${varBase}.data : null;`;
+    })
     .join(' ');
 
   const block = [
     '',
-    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, VÀ `window.DuckSkills.fetchJson(url)` proxy HTTPS không lỗi CORS — BẮT BUỘC gọi ĐẦY ĐỦ tất cả các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không chỉ nối 1 phần rồi bỏ phần còn lại dùng số giả):',
+    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, VÀ `window.DuckSkills.fetch / fetchJson / fetchText` proxy HTTPS GET/POST/PUT/DELETE/Headers không lỗi CORS, KÈM `window.DuckTools` gồm `ai`, `notify`, `clipboard`, `speak`, `openUrl` — BẮT BUỘC gọi ĐẦY ĐỦ các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không dùng số giả):',
     ...lines,
     `Ví dụ gọi trong JS: ${exampleCalls}`,
     ...probeSections,
@@ -505,17 +800,38 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     }
   }
 
+  function emitStudioProgress(
+    phase: 'routing' | 'generating' | 'verifying' | 'publishing' | 'done' | 'error',
+    message: string,
+    extra?: { skills?: string[]; chars?: number; app?: LiveWebAppRecord; elapsedMs?: number }
+  ) {
+    window.dispatchEvent(
+      new CustomEvent('duck-live-web-studio-progress', {
+        detail: { phase, message, ...extra },
+      })
+    );
+  }
+
   async function runConfirmedLiveWebAppBuild(
     reqPrompt: string,
-    opts?: { fromWeb?: boolean }
+    opts?: {
+      fromWeb?: boolean;
+      skillMode?: 'auto' | 'none';
+      buildMode?: 'pro' | 'fast';
+      fromStudio?: boolean;
+    }
   ) {
     const cleanReq = reqPrompt.trim();
     if (!cleanReq) return;
     if (deps.isBusy()) {
-      deps.speak('[CHỜ CHÚT] Duck AI đang xử lý tác vụ trước, vui lòng đợi xong nhé...');
+      const busyMsg = '[CHỜ CHÚT] Duck AI đang xử lý tác vụ trước, vui lòng đợi xong nhé...';
+      deps.speak(busyMsg);
+      emitStudioProgress('error', busyMsg);
       return;
     }
 
+    const skillMode = opts?.skillMode || 'auto';
+    const buildMode = opts?.buildMode || 'pro';
     appState.isChatting = true;
     deps.setBusy(true);
     const myTurnId = deps.nextTurnId();
@@ -532,7 +848,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
 
     window.dispatchEvent(
       new CustomEvent('duck-ws-user-message', {
-        detail: { text: `[XÁC NHẬN TẠO WEB] ${cleanReq}` },
+        detail: { text: `[LIVE WEB STUDIO] ${cleanReq}` },
       })
     );
 
@@ -544,29 +860,189 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
 
     try {
       clearSpeechMessage();
-      setBubbleThinkingState(true, '[LIVE WEB 1/4] Đang thiết kế kiến trúc giao diện & state...');
-      deps.emitTurnStatus('WEB_BUILD', 'Bước 1/4: Architect đang thiết kế UI & logic tương tác...');
+      const routeMsg =
+        skillMode === 'none'
+          ? 'Chế độ thuần Frontend + DuckAppDB (0 skill ngoài)...'
+          : 'Bước 1/4: Đang định tuyến skill đúng miền & lấy schema thật...';
+      setBubbleThinkingState(true, `[LIVE WEB 1/4] ${routeMsg}`);
+      deps.emitTurnStatus('WEB_BUILD', routeMsg);
+      emitStudioProgress('routing', routeMsg);
       fireAnimationTrigger('event', 'ai_thinking', 'enter');
 
-      liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(cleanReq);
+      liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(cleanReq, skillMode);
       const liveSkillAppendix = liveSkillsCtx.block ? `\n${liveSkillsCtx.block}` : '';
+
+      const passTraces: Array<{
+        tool: string;
+        pack: string;
+        module_name: string;
+        args: Record<string, unknown>;
+        ok: boolean;
+        elapsed_ms: number;
+      }> = [];
+
+      let blueprint: LiveWebBlueprint | null = null;
+      let blueprintAppendix = '';
+      if (buildMode === 'pro') {
+        const pass1Start = performance.now();
+        const planMsg = 'Pass 1/3: Đang thiết kế kiến trúc, state & ánh xạ API thật...';
+        deps.emitTurnStatus('WEB_PLAN', planMsg);
+        setBubbleThinkingState(true, `[LIVE WEB 1/3] ${planMsg}`);
+        emitStudioProgress('routing', planMsg, { skills: liveSkillsCtx.skillNames });
+        activeWebBuildPhaseLabel = 'Pass 1/3: Đang thiết kế kiến trúc Blueprint';
+        try {
+          deps.beginStreamAttempt();
+          lastWebBuildPhaseChars = 0;
+          const bpRes = await deps.raceWithTimeoutAndAbort(
+            deps.askHybridAgentLlm(
+              LIVE_WEB_BLUEPRINT_PROMPT,
+              LIVE_WEB_BLUEPRINT_PROMPT,
+              [
+                {
+                  role: 'user',
+                  content: `Thiết kế Blueprint JSON ngắn gọn cho đúng yêu cầu sau (không ghép tính năng ngoài miền):\n${cleanReq}${liveSkillAppendix}`,
+                },
+              ],
+              useGemini,
+              [],
+              [],
+              0,
+              2400
+            ),
+            40000,
+            'thiết kế kiến trúc Web App (Pass 1/3)',
+            myTurnId
+          );
+          deps.endStreamAttempt();
+          blueprint = parseLiveWebBlueprint(bpRes.reply || '');
+          if (blueprint) {
+            blueprintAppendix = `\n\n${formatBlueprintForPrompt(blueprint)}`;
+          }
+          passTraces.push({
+            tool: 'architect_blueprint_pass1',
+            pack: 'live_web',
+            module_name: 'liveWebBuilder',
+            args: {
+              parsed: Boolean(blueprint),
+              core_features: blueprint?.core_features.length || 0,
+              pro_upgrades: blueprint?.pro_upgrades.length || 0,
+            },
+            ok: Boolean(blueprint),
+            elapsed_ms: Math.round(performance.now() - pass1Start),
+          });
+        } catch (bpErr) {
+          deps.endStreamAttempt();
+          if (bpErr instanceof Error && bpErr.message === 'USER_ABORTED') {
+            throw bpErr;
+          }
+          passTraces.push({
+            tool: 'architect_blueprint_pass1',
+            pack: 'live_web',
+            module_name: 'liveWebBuilder',
+            args: { fallback: 'skip_to_core' },
+            ok: false,
+            elapsed_ms: Math.round(performance.now() - pass1Start),
+          });
+        }
+      }
+
+      activeWebBuildPhaseLabel =
+        buildMode === 'pro'
+          ? 'Pass 2/3: Đang viết lõi Web App HTML/CSS/JS'
+          : 'Đang viết mã nguồn HTML/CSS/JS';
+      emitStudioProgress(
+        'generating',
+        liveSkillsCtx.skillNames.length > 0
+          ? `${buildMode === 'pro' ? 'Pass 2/3' : 'Bước 2/4'}: Đang dựng lõi Web App kết nối ${liveSkillsCtx.skillNames.join(', ')}...`
+          : `${buildMode === 'pro' ? 'Pass 2/3' : 'Bước 2/4'}: Đang dựng lõi Web App với DuckUI + DuckAppDB...`,
+        { skills: liveSkillsCtx.skillNames }
+      );
 
       let extractedHtml = '';
       let lastRawReply = '';
       let usedEngine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
       let lastIssues: string[] = [];
+      const pass2Start = performance.now();
 
       for (let attempt = 1; attempt <= 2; attempt++) {
+        const prevHtmlLow = (extractedHtml || '').toLowerCase();
+        const isTruncatedHtml =
+          Boolean(extractedHtml) &&
+          (!prevHtmlLow.includes('</script>') || !prevHtmlLow.includes('</html>'));
+        if (attempt === 2 && !isTruncatedHtml && extractedHtml.length >= 1600 && lastIssues.length > 0) {
+          const healLabel = `Pass 2 (Vá nhanh ${lastIssues.length} lỗi): ${lastIssues[0].slice(0, 56)}`;
+          deps.emitTurnStatus('WEB_VERIFY', healLabel);
+          setBubbleThinkingState(true, `[LIVE WEB FIX] ${healLabel}...`);
+          emitStudioProgress('verifying', `Tự vá nhanh lỗi: ${lastIssues[0].slice(0, 60)}...`);
+          activeWebBuildPhaseLabel = 'Đang tự vá lỗi cú pháp/ràng buộc';
+          try {
+            deps.beginStreamAttempt();
+            lastWebBuildPhaseChars = 0;
+            const healRes = await deps.raceWithTimeoutAndAbort(
+              deps.askHybridAgentLlm(
+                LIVE_WEB_PATCH_PROMPT,
+                LIVE_WEB_PATCH_PROMPT,
+                [
+                  {
+                    role: 'user',
+                    content: `Mã HTML hiện tại:\n\`\`\`html\n${extractedHtml.slice(0, 24000)}\n\`\`\`\n\nCÁC LỖI CẦN VÁ TRIỆT ĐỂ:\n- ${lastIssues.join('\n- ')}\n\nHãy xuất các khối SEARCH/REPLACE patch ngắn gọn để sửa sạch mọi lỗi trên.`,
+                  },
+                ],
+                useGemini,
+                [],
+                [],
+                0,
+                3500
+              ),
+              65000,
+              'vá nhanh lỗi Web App',
+              myTurnId
+            );
+            deps.endStreamAttempt();
+            const patchBlocks = parseSearchReplaceBlocks(healRes.reply || '');
+            if (patchBlocks.length > 0) {
+              const patchedRes = applySearchReplaceBlocks(extractedHtml, patchBlocks);
+              if (patchedRes.applied > 0) {
+                extractedHtml = patchedRes.html;
+                usedEngine = healRes.engine;
+                const patchCheck = validateGeneratedWebAppHtml(extractedHtml, liveSkillsCtx.skillNames);
+                lastIssues = patchCheck.issues;
+                if (patchCheck.ok) {
+                  const patchSmoke = await smokeTestWebAppInHiddenIframe(
+                    extractedHtml,
+                    liveSkillsCtx.probeDataMap
+                  );
+                  if (patchSmoke.ok) {
+                    lastIssues = [];
+                    break;
+                  }
+                  lastIssues = patchSmoke.errors.map((e) => `Lỗi chạy thực tế (Smoke Test): ${e}`);
+                }
+              }
+            }
+          } catch (healErr) {
+            deps.endStreamAttempt();
+            if (healErr instanceof Error && healErr.message === 'USER_ABORTED') {
+              throw healErr;
+            }
+          }
+        }
+
         deps.beginStreamAttempt();
         lastWebBuildPhaseChars = 0;
+        activeWebBuildPhaseLabel =
+          buildMode === 'pro'
+            ? 'Pass 2/3: Đang viết lõi Web App HTML/CSS/JS'
+            : 'Đang viết mã nguồn HTML/CSS/JS';
 
         if (attempt === 2) {
           const reasonText =
             lastIssues.length > 0
               ? `AI đang tự sửa ${lastIssues.length} lỗi: ${lastIssues[0].slice(0, 60)}`
               : 'Yêu cầu xuất đầy đủ khối HTML5 hoàn chỉnh';
-          deps.emitTurnStatus('WEB_VERIFY', `Bước 2/4 (Tự kiểm định): ${reasonText}...`);
-          setBubbleThinkingState(true, `[LIVE WEB 2/4] ${reasonText}...`);
+          deps.emitTurnStatus('WEB_VERIFY', `Tự kiểm định (Lượt 2): ${reasonText}...`);
+          setBubbleThinkingState(true, `[LIVE WEB] ${reasonText}...`);
+          emitStudioProgress('verifying', `Tự kiểm định: ${reasonText}...`);
         }
 
         const promptMsgs: OllamaMessage[] =
@@ -574,26 +1050,33 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             ? [
                 {
                   role: 'user',
-                  content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh, thẩm mỹ cao và logic đầy đủ cho yêu cầu:\n${cleanReq}${liveSkillAppendix}`,
+                  content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh, thẩm mỹ cao và logic đầy đủ cho ĐÚNG yêu cầu sau (tuyệt đối không thêm tính năng/widget ngoài miền yêu cầu):\n${cleanReq}${blueprintAppendix}${liveSkillAppendix}`,
                 },
               ]
-            : [
-                {
-                  role: 'user',
-                  content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh cho yêu cầu:\n${cleanReq}${liveSkillAppendix}`,
-                },
-                {
-                  role: 'assistant',
-                  content: (extractedHtml || lastRawReply).slice(0, 9500),
-                },
-                {
-                  role: 'user',
-                  content:
-                    lastIssues.length > 0
-                      ? `Bộ kiểm định code vừa phát hiện các vấn đề sau:\n- ${lastIssues.join('\n- ')}\nHãy sửa TRIỆT ĐỂ mọi lỗi trên và xuất lại TOÀN BỘ khối HTML5 hoàn chỉnh (không cắt bớt, không emoji, dùng window.DuckAppDB).`
-                      : 'Câu trả lời vừa rồi CHƯA có khối ```html <!DOCTYPE html>...</html> ``` đầy đủ. Hãy xuất NGAY khối HTML5 hoàn chỉnh chạy được ngay!',
-                },
-              ];
+            : isTruncatedHtml
+              ? [
+                  {
+                    role: 'user',
+                    content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh cho yêu cầu:\n${cleanReq}${blueprintAppendix}${liveSkillAppendix}\n\nLƯU Ý QUAN TRỌNG TỪ KIỂM ĐỊNH: Lượt trước mã HTML bị cắt cụt giữa chừng do quá dài. Hãy viết lại TOÀN BỘ khối HTML5 hoàn chỉnh NHƯNG NGẮN GỌN HƠN (tối đa ~12.000 ký tự, tận dụng class DuckUI sẵn có, giữ CSS dưới 30 dòng) để đảm bảo đóng đầy đủ </script></body></html> và sửa mọi lỗi:\n- ${lastIssues.join('\n- ')}`,
+                  },
+                ]
+              : [
+                  {
+                    role: 'user',
+                    content: `Hãy thiết kế và viết mã nguồn Web App hoàn chỉnh cho yêu cầu:\n${cleanReq}${blueprintAppendix}${liveSkillAppendix}`,
+                  },
+                  {
+                    role: 'assistant',
+                    content: (extractedHtml || lastRawReply).slice(0, 9500),
+                  },
+                  {
+                    role: 'user',
+                    content:
+                      lastIssues.length > 0
+                        ? `Bộ kiểm định code vừa phát hiện các vấn đề sau:\n- ${lastIssues.join('\n- ')}\nHãy sửa TRIỆT ĐỂ mọi lỗi trên và xuất lại TOÀN BỘ khối HTML5 hoàn chỉnh (không cắt bớt, không emoji, không mock data, dùng window.DuckAppDB).`
+                        : 'Câu trả lời vừa rồi CHƯA có khối ```html <!DOCTYPE html>...</html> ``` đầy đủ. Hãy xuất NGAY khối HTML5 hoàn chỉnh chạy được ngay!',
+                  },
+                ];
 
         const stepRes = await deps.raceWithTimeoutAndAbort(
           deps.askHybridAgentLlm(
@@ -603,10 +1086,10 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             useGemini,
             [],
             [],
-            1024,
-            16384
+            0,
+            10240
           ),
-          95000,
+          120000,
           `dựng Web App (${attempt}/2)`,
           myTurnId
         );
@@ -619,6 +1102,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           continue;
         }
 
+        emitStudioProgress('verifying', 'Đang kiểm định cú pháp JS & chạy thử Smoke Test...');
         const check = validateGeneratedWebAppHtml(extractedHtml, liveSkillsCtx.skillNames);
         lastIssues = check.issues;
         if (check.ok) {
@@ -639,12 +1123,133 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         );
       }
 
-      deps.emitTurnStatus('WEB_PUBLISH', 'Bước 3/4: Đang nạp DuckAppDB & khởi chạy Web Server...');
-      setBubbleThinkingState(true, '[LIVE WEB 3/4] Đang khởi chạy server & lưu database...');
+      const verifiedCoreHtml = extractedHtml;
+      const corePassedQuality = lastIssues.length === 0;
+      passTraces.push({
+        tool: 'core_live_app_build_pass2',
+        pack: 'live_web',
+        module_name: 'liveWebBuilder',
+        args: {
+          chars: verifiedCoreHtml.length,
+          syntax_ok: corePassedQuality,
+        },
+        ok: corePassedQuality,
+        elapsed_ms: Math.round(performance.now() - pass2Start),
+      });
 
-      const metaFields = parseLiveWebHeaderFields(lastRawReply, cleanReq);
+      let proUpgradeAppliedCount = 0;
+      if (buildMode === 'pro' && corePassedQuality && verifiedCoreHtml.length >= 1500) {
+        const pass3Start = performance.now();
+        const upgradesList =
+          blueprint && blueprint.pro_upgrades.length > 0
+            ? blueprint.pro_upgrades
+            : [
+                'Bổ sung biểu đồ xu hướng SVG chi tiết hơn hoặc rolling history theo thời gian thực (không dùng dữ liệu giả)',
+                'Thêm lọc/tìm kiếm tức thì, modal xem chi tiết hoặc cài đặt ngưỡng cảnh báo qua window.DuckTools.notify',
+                'Thêm phím tắt (R làm mới, / tìm kiếm, Esc đóng modal), xuất CSV qua DuckUI.toCSV và copy nhanh qua DuckTools.clipboard.write',
+                'Hoàn thiện Empty State, Error Banner kèm nút Thử lại và căn chỉnh responsive gọn gàng',
+              ];
+        const proMsg = 'Pass 3/3: Đang nâng cấp tính năng Pro, biểu đồ & tối ưu UX...';
+        deps.emitTurnStatus('WEB_PRO_UPGRADE', proMsg);
+        setBubbleThinkingState(true, `[LIVE WEB 3/3] ${proMsg}`);
+        emitStudioProgress('generating', proMsg, { skills: liveSkillsCtx.skillNames });
+        activeWebBuildPhaseLabel = 'Pass 3/3: Đang nâng cấp tính năng Pro';
+        try {
+          deps.beginStreamAttempt();
+          lastWebBuildPhaseChars = 0;
+          const proRes = await deps.raceWithTimeoutAndAbort(
+            deps.askHybridAgentLlm(
+              LIVE_WEB_PRO_ENHANCE_PROMPT,
+              LIVE_WEB_PRO_ENHANCE_PROMPT,
+              [
+                {
+                  role: 'user',
+                  content: `YÊU CẦU GỐC: ${cleanReq}\n\nCÁC HẠNG MỤC PRO CẦN NÂNG CẤP THÊM (chỉ trong đúng miền ứng dụng, 0 mock data, 0 emoji):\n- ${upgradesList.join('\n- ')}\n\nMÃ HTML5 ĐÃ CHẠY TỐT TỪ PASS 2:\n\`\`\`html\n${verifiedCoreHtml.slice(0, 26000)}\n\`\`\`\n\nHãy xuất các khối SEARCH/REPLACE patch chính xác để nâng cấp ứng dụng này thành bản Pro hoàn thiện.`,
+                },
+              ],
+              useGemini,
+              [],
+              [],
+              0,
+              5120
+            ),
+            80000,
+            'nâng cấp tính năng Pro (Pass 3/3)',
+            myTurnId
+          );
+          deps.endStreamAttempt();
+          const proBlocks = parseSearchReplaceBlocks(proRes.reply || '');
+          let proAccepted = false;
+          if (proBlocks.length > 0) {
+            const patchedPro = applySearchReplaceBlocks(verifiedCoreHtml, proBlocks);
+            if (patchedPro.applied > 0) {
+              emitStudioProgress('verifying', 'Pass 3/3: Đang kiểm định bản nâng cấp Pro...');
+              const proCheck = validateGeneratedWebAppHtml(patchedPro.html, liveSkillsCtx.skillNames);
+              if (proCheck.ok) {
+                const proSmoke = await smokeTestWebAppInHiddenIframe(
+                  patchedPro.html,
+                  liveSkillsCtx.probeDataMap
+                );
+                if (proSmoke.ok) {
+                  extractedHtml = patchedPro.html;
+                  proUpgradeAppliedCount = patchedPro.applied;
+                  usedEngine = proRes.engine;
+                  proAccepted = true;
+                }
+              }
+            }
+          }
+          if (!proAccepted) {
+            extractedHtml = verifiedCoreHtml;
+          }
+          passTraces.push({
+            tool: 'pro_feature_upgrade_pass3',
+            pack: 'live_web',
+            module_name: 'liveWebBuilder',
+            args: {
+              blocks_parsed: proBlocks.length,
+              patches_applied: proUpgradeAppliedCount,
+              kept_core_fallback: !proAccepted,
+            },
+            ok: proAccepted,
+            elapsed_ms: Math.round(performance.now() - pass3Start),
+          });
+        } catch (proErr) {
+          deps.endStreamAttempt();
+          if (proErr instanceof Error && proErr.message === 'USER_ABORTED') {
+            throw proErr;
+          }
+          extractedHtml = verifiedCoreHtml;
+          passTraces.push({
+            tool: 'pro_feature_upgrade_pass3',
+            pack: 'live_web',
+            module_name: 'liveWebBuilder',
+            args: { fallback: 'kept_verified_core' },
+            ok: false,
+            elapsed_ms: Math.round(performance.now() - pass3Start),
+          });
+        }
+      }
+
+      deps.emitTurnStatus('WEB_PUBLISH', 'Đang nạp DuckAppDB & khởi chạy Web Server...');
+      setBubbleThinkingState(true, '[LIVE WEB] Đang khởi chạy server & lưu database...');
+      emitStudioProgress('publishing', 'Đang lưu đĩa & khởi chạy server nội bộ...');
+
+      const rawMeta = parseLiveWebHeaderFields(lastRawReply, cleanReq);
+      const metaFields = {
+        title: blueprint?.title && !/^TITLE:/im.test(lastRawReply) ? blueprint.title : rawMeta.title,
+        summary:
+          blueprint?.summary && !/^SUMMARY:/im.test(lastRawReply) ? blueprint.summary : rawMeta.summary,
+        accentColor:
+          blueprint?.accent && !/^ACCENT:/im.test(lastRawReply) ? blueprint.accent : rawMeta.accentColor,
+      };
       const rec = await publishOrFallbackLiveApp(extractedHtml, metaFields);
       lastActiveLiveWebApp = rec;
+      emitStudioProgress('done', `Đã sẵn sàng: "${rec.title}"`, {
+        app: rec,
+        skills: liveSkillsCtx.skillNames,
+        elapsedMs: Math.round(performance.now() - turnStartMs),
+      });
 
       deps.emitTurnStatus('WEB_HATCH', 'Bước 4/4: Vịt đang đẻ quả trứng & mở Web App chạy thật!');
       appState.velY = -7;
@@ -660,9 +1265,15 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         })
       );
 
+      const modeTag =
+        proUpgradeAppliedCount > 0
+          ? `Multi-Pass Pro (3 bước, +${proUpgradeAppliedCount} gói nâng cấp)`
+          : buildMode === 'pro'
+            ? 'Core Verified'
+            : 'Fast 1-Pass';
       const checkSummary =
         lastIssues.length === 0
-          ? 'JS Syntax Check: PASS'
+          ? `${modeTag} | JS Syntax Check: PASS`
           : `Cảnh báo kiểm định (${lastIssues.length}): ${lastIssues[0]}`;
       const urlInfo = rec.url.startsWith('blob:')
         ? 'Chạy trực tiếp trên RAM (restart tauri dev để lưu đĩa vĩnh viễn + mở qua LAN)'
@@ -683,12 +1294,15 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               elapsed_ms: Math.round(performance.now() - turnStartMs),
               routed_tools: ['create_live_web_app', ...liveSkillsCtx.skillNames],
               trace: [
+                ...passTraces,
                 {
                   tool: 'create_live_web_app',
                   pack: 'live_web',
                   module_name: 'live_web_apps',
                   args: {
                     title: rec.title,
+                    build_mode: buildMode,
+                    pro_patches: proUpgradeAppliedCount,
                     chars: extractedHtml.length,
                     syntax_ok: lastIssues.length === 0,
                   },
@@ -709,6 +1323,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       const errText = isAbort
         ? '[ĐÃ HỦY] Bạn đã dừng quá trình tạo Web App.'
         : `[LỖI TẠO WEB APP] ${err instanceof Error ? err.message : String(err)}`;
+      emitStudioProgress('error', errText);
       deps.pushChatHistory('assistant', errText);
       deps.speak(errText);
       window.dispatchEvent(
@@ -907,10 +1522,10 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               useGemini,
               [],
               [],
-              512,
+              0,
               6144
             ),
-            60000,
+            75000,
             `vá Web App "${appRec.title}"`,
             myTurnId
           );
@@ -1040,10 +1655,10 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               useGemini,
               [],
               [],
-              1024,
-              16384
+              0,
+              8192
             ),
-            95000,
+            120000,
             `sửa Web App "${appRec.title}" (${attempt}/2)`,
             myTurnId
           );
@@ -1497,6 +2112,11 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         activeRefineAppId ? 'WEB_REFINE' : 'WEB_BUILD',
         `${activeWebBuildPhaseLabel}... (${chars} ký tự)`
       );
+      if (!activeRefineAppId) {
+        emitStudioProgress('generating', `${activeWebBuildPhaseLabel}... (${chars} ký tự)`, {
+          chars,
+        });
+      }
       if (activeRefineAppId) {
         window.dispatchEvent(
           new CustomEvent('duck-live-app-refine-status', {
@@ -1510,6 +2130,24 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       }
     }
     return true;
+  }
+
+  function handleRouterStatus(msg: string) {
+    if (!suppressRawHtmlStreamPreview || !msg) return;
+    setBubbleThinkingState(true, `[LIVE WEB] ${msg}`);
+    if (activeRefineAppId) {
+      window.dispatchEvent(
+        new CustomEvent('duck-live-app-refine-status', {
+          detail: {
+            appId: activeRefineAppId,
+            busy: true,
+            message: msg,
+          },
+        })
+      );
+    } else {
+      emitStudioProgress('generating', msg);
+    }
   }
 
   window.addEventListener('duck-ws-session-changed', (ev: Event) => {
@@ -1546,6 +2184,26 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       liveWebHtmlCache.delete(det.app.id);
       lastActiveLiveWebApp = det.app;
     }
+  });
+
+  window.addEventListener('duck-quick-build-live-web', (ev: Event) => {
+    const det = (
+      ev as CustomEvent<{
+        prompt?: string;
+        skillMode?: 'auto' | 'none';
+        buildMode?: 'pro' | 'fast';
+      }>
+    ).detail;
+    const p = (det?.prompt || '').trim();
+    if (!p) return;
+    pendingLiveWebAppPrompt = null;
+    pendingLiveWebAppRefine = null;
+    hideSuggestionButtons();
+    void runConfirmedLiveWebAppBuild(p, {
+      fromStudio: true,
+      skillMode: det?.skillMode || 'auto',
+      buildMode: det?.buildMode === 'fast' ? 'fast' : 'pro',
+    });
   });
 
   window.addEventListener('duck-refine-live-web-app', (ev: Event) => {
@@ -1614,6 +2272,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
   return {
     tryHandleChatTurn,
     handleRawHtmlStreamChunk,
+    handleRouterStatus,
     runConfirmedLiveWebAppBuild,
     runLiveWebAppRefine,
     approvePendingLiveWebApp,

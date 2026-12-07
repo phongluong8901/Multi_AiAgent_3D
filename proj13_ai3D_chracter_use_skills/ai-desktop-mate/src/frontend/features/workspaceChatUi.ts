@@ -302,22 +302,57 @@ export function openStudioForSuggestedSkill(modName: string, reqText: string) {
 export async function openStudioForExistingSkill(
   pack: string,
   modName: string,
-  errorCtx: string
+  errorCtx: string,
+  suggestedReq?: string
 ) {
   toggleWorkspaceModal(true, 'studio', 'python');
   setStudioMode('rewrite');
   await loadEditableSkillsIntoSelect();
+  const resolvedPack = pack || 'auto_skills';
+  const key = `${resolvedPack}/${modName}`;
   const sel = document.getElementById('dws-skill-select') as HTMLSelectElement | null;
-  const key = `${pack}/${modName}`;
   if (sel) {
     const hasOpt = Array.from(sel.options).some((o) => o.value === key);
-    if (hasOpt) sel.value = key;
+    if (!hasOpt && modName) {
+      const opt = document.createElement('option');
+      opt.value = key;
+      opt.textContent = `${resolvedPack} / ${modName}`;
+      sel.appendChild(opt);
+    }
+    if (modName) {
+      sel.value = key;
+    }
   }
-  selectedPack = pack || 'auto_skills';
+  selectedPack = resolvedPack;
   selectedModule = modName;
   const errInp = document.getElementById('dws-error-ctx') as HTMLTextAreaElement | null;
   if (errInp) errInp.value = errorCtx;
+  const reqInp = document.getElementById('dws-requirement') as HTMLTextAreaElement | null;
+  if (reqInp) {
+    const autoReq =
+      (suggestedReq || '').trim() ||
+      (errorCtx.trim()
+        ? `Khắc phục triệt để lỗi của skill ${modName} theo ngữ cảnh lỗi ở trên, đảm bảo xử lý tham số an toàn, trả về JSON chuẩn và pass toàn bộ Pytest.`
+        : `Nâng cấp và tối ưu skill ${modName}, xử lý lỗi biên an toàn và đảm bảo pass toàn bộ Pytest.`);
+    reqInp.value = autoReq;
+  }
+  const logEl = document.getElementById('dws-studio-log');
+  if (logEl) {
+    logEl.textContent = `[READY] Đã nạp ${selectedPack}/${selectedModule} và tự điền sẵn Yêu Cầu Sửa. Bạn có thể chỉnh lại hoặc bấm "AI Tự Đẻ Code + Pytest + Hot-Reload" để chạy ngay.`;
+  }
   await loadSelectedSkillSource(selectedPack, selectedModule);
+}
+
+function isInternalLiveWebTrace(tr: RichTurnMeta['trace'][number]): boolean {
+  return (
+    tr.pack === 'live_web' ||
+    tr.module_name === 'liveWebBuilder' ||
+    tr.module_name === 'live_web_apps' ||
+    tr.tool === 'create_live_web_app' ||
+    tr.tool.startsWith('architect_blueprint_') ||
+    tr.tool.startsWith('core_live_app_') ||
+    tr.tool.startsWith('pro_feature_upgrade_')
+  );
 }
 
 function splitSkillPackBlocks(raw: string): {
@@ -934,57 +969,94 @@ async function appendWorkspaceMessageDom(
       const right = document.createElement('div');
       right.style.cssText = 'display:flex;gap:5px;align-items:center;';
 
-      if (!tr.ok) {
-        const healBtn = document.createElement('button');
-        healBtn.type = 'button';
-        healBtn.className = 'studio-btn-primary';
-        healBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
-        healBtn.textContent = 'Tự Vá & Chạy Lại';
-        healBtn.addEventListener('click', async () => {
-          healBtn.disabled = true;
-          healBtn.textContent = 'Đang tự vá + Pytest...';
-          fireAnimationTrigger('event', 'skill_evolve_start', 'enter');
-          const errCtx = `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}\nLỗi: ${tr.error || ''}`;
-          try {
-            const evRes = await invoke<SkillEvolutionPayload>('evolver_evolve_skill', {
-              mode: 'rewrite',
-              pack: tr.pack || 'auto_skills',
-              moduleName: tr.module_name,
-              requirement: `Khắc phục triệt để lỗi khi thực thi yêu cầu: "${meta.user_prompt}"`,
-              errorContext: errCtx,
-              model: null,
-              maxFixRounds: 3,
-              liveSmokeTest: true,
-            });
-            if (evRes.ok) {
-              fireAnimationTrigger('event', 'bug_squish_fix', 'enter');
-              healBtn.textContent = `Đã vá (${evRes.version})! Đang chạy lại...`;
-              if (meta.user_prompt) sendChatCallback?.(meta.user_prompt);
-            } else {
-              healBtn.disabled = false;
-              healBtn.textContent = 'Mở Tab 2 Xem Log';
-              await openStudioForExistingSkill(tr.pack, tr.module_name, errCtx);
-            }
-          } catch {
-            healBtn.disabled = false;
-            healBtn.textContent = 'Tự Vá & Chạy Lại';
-          }
-        });
-        right.appendChild(healBtn);
-      }
+      if (isInternalLiveWebTrace(tr)) {
+        if (!tr.ok && meta.live_web_app) {
+          const refineBtn = document.createElement('button');
+          refineBtn.type = 'button';
+          refineBtn.className = 'studio-btn-primary';
+          refineBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
+          refineBtn.textContent = 'Tự Sửa Web App';
+          refineBtn.addEventListener('click', () => {
+            window.dispatchEvent(
+              new CustomEvent('duck-refine-live-web-app', {
+                detail: {
+                  app: meta.live_web_app,
+                  instruction: `Sửa triệt để lỗi kiểm định ở bước ${tr.tool} (đảm bảo đầy đủ giao diện, logic JS hoàn chỉnh không bị cắt cụt và kết nối dữ liệu thật).`,
+                  runtimeError:
+                    tr.error || `Trace step ${tr.tool} failed: ${JSON.stringify(tr.args || {})}`,
+                  fromChatSession: true,
+                },
+              })
+            );
+          });
+          right.appendChild(refineBtn);
+        } else {
+          const badge = document.createElement('span');
+          badge.style.cssText = 'font-size:10px;color:#64748b;';
+          badge.textContent = 'Live Web Pipeline';
+          right.appendChild(badge);
+        }
+      } else {
+        const failSuggestedReq = `Khắc phục lỗi khi thực thi tool \`${tr.tool}\` cho yêu cầu: "${meta.user_prompt || ''}". Đảm bảo xử lý tham số an toàn, trả về JSON chuẩn và pass Pytest.`;
+        const upgradeSuggestedReq = `Nâng cấp và tối ưu tool \`${tr.tool}\` (độ ổn định, xử lý ngoại lệ và cấu trúc dữ liệu trả về) cho ngữ cảnh: "${meta.user_prompt || ''}".`;
 
-      const editBtn = document.createElement('button');
-      editBtn.type = 'button';
-      editBtn.className = 'action-btn';
-      editBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
-      editBtn.textContent = 'Sửa / Nâng Cấp Skill';
-      editBtn.addEventListener('click', () => {
-        const errCtx = tr.error
-          ? `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}\nLỗi: ${tr.error}`
-          : `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}`;
-        void openStudioForExistingSkill(tr.pack, tr.module_name, errCtx);
-      });
-      right.appendChild(editBtn);
+        if (!tr.ok) {
+          const healBtn = document.createElement('button');
+          healBtn.type = 'button';
+          healBtn.className = 'studio-btn-primary';
+          healBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
+          healBtn.textContent = 'Tự Vá & Chạy Lại';
+          healBtn.addEventListener('click', async () => {
+            healBtn.disabled = true;
+            healBtn.textContent = 'Đang tự vá + Pytest...';
+            fireAnimationTrigger('event', 'skill_evolve_start', 'enter');
+            const errCtx = `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}\nLỗi: ${tr.error || ''}`;
+            try {
+              const evRes = await invoke<SkillEvolutionPayload>('evolver_evolve_skill', {
+                mode: 'rewrite',
+                pack: tr.pack || 'auto_skills',
+                moduleName: tr.module_name,
+                requirement: `Khắc phục triệt để lỗi khi thực thi yêu cầu: "${meta.user_prompt}"`,
+                errorContext: errCtx,
+                model: null,
+                maxFixRounds: 3,
+                liveSmokeTest: true,
+              });
+              if (evRes.ok) {
+                fireAnimationTrigger('event', 'bug_squish_fix', 'enter');
+                healBtn.textContent = `Đã vá (${evRes.version})! Đang chạy lại...`;
+                if (meta.user_prompt) sendChatCallback?.(meta.user_prompt);
+              } else {
+                healBtn.disabled = false;
+                healBtn.textContent = 'Mở Tab 2 Xem Log';
+                await openStudioForExistingSkill(tr.pack, tr.module_name, errCtx, failSuggestedReq);
+              }
+            } catch {
+              healBtn.disabled = false;
+              healBtn.textContent = 'Tự Vá & Chạy Lại';
+            }
+          });
+          right.appendChild(healBtn);
+        }
+
+        const editBtn = document.createElement('button');
+        editBtn.type = 'button';
+        editBtn.className = 'action-btn';
+        editBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
+        editBtn.textContent = 'Sửa / Nâng Cấp Skill';
+        editBtn.addEventListener('click', () => {
+          const errCtx = tr.error
+            ? `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}\nLỗi: ${tr.error}`
+            : `Tool vừa gọi: ${tr.tool}\nTham số: ${JSON.stringify(tr.args || {})}`;
+          void openStudioForExistingSkill(
+            tr.pack,
+            tr.module_name,
+            errCtx,
+            tr.ok ? upgradeSuggestedReq : failSuggestedReq
+          );
+        });
+        right.appendChild(editBtn);
+      }
 
       row.appendChild(left);
       row.appendChild(right);
@@ -1698,9 +1770,8 @@ export function initWorkspaceChatUi(opts: {
   document.getElementById('btn-dws-run-evolve')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;
     const logEl = document.getElementById('dws-studio-log');
-    const req =
-      (document.getElementById('dws-requirement') as HTMLTextAreaElement | null)?.value.trim() ||
-      '';
+    const reqEl = document.getElementById('dws-requirement') as HTMLTextAreaElement | null;
+    let req = reqEl?.value.trim() || '';
     const errCtx =
       (document.getElementById('dws-error-ctx') as HTMLTextAreaElement | null)?.value.trim() || '';
     const rounds =
@@ -1719,6 +1790,17 @@ export function initWorkspaceChatUi(opts: {
     } else {
       targetPack = selectedPack || 'auto_skills';
       targetMod = selectedModule;
+      if (!targetMod) {
+        const selVal =
+          (document.getElementById('dws-skill-select') as HTMLSelectElement | null)?.value || '';
+        const [pk, md] = selVal.split('/');
+        if (pk) targetPack = pk;
+        if (md) targetMod = md;
+      }
+      if (!req && errCtx && targetMod) {
+        req = `Khắc phục triệt để lỗi ghi nhận trong Ngữ Cảnh Lỗi (Error Context) cho skill ${targetMod}, đảm bảo trả về JSON chuẩn và pass toàn bộ Pytest.`;
+        if (reqEl) reqEl.value = req;
+      }
     }
 
     if (!targetMod || !req) {

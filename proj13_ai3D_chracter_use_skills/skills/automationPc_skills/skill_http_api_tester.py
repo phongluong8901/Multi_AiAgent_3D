@@ -1,13 +1,10 @@
 import time
-import json
-import sys
-import types
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 TOOL_SCHEMA = {
     "name": "skill_http_api_tester",
     "risk_level": "safe",
-    "description": "Send HTTP GET/POST/HEAD requests (urllib/httpx lazy-imported) to test local or remote endpoints, measuring latency, headers, and JSON response preview. test API REST HTTP GET POST giống Postman curl, đo thời gian phản hồi latency kiểm tra status code",
+    "description": "Send HTTP GET/POST/PUT/PATCH/DELETE/HEAD requests (httpx) to test local or remote endpoints, measuring latency, headers, and JSON/text response preview.",
     "parameters": {
         "type": "object",
         "properties": {
@@ -26,7 +23,7 @@ TOOL_SCHEMA = {
             },
             "method": {
                 "type": "string",
-                "enum": ["GET", "POST", "HEAD"],
+                "enum": ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"],
                 "default": "GET"
             },
             "headers": {
@@ -37,10 +34,7 @@ TOOL_SCHEMA = {
                 "default": {}
             },
             "body": {
-                "type": "object",
-                "additionalProperties": {
-                    "type": "any"
-                },
+                "type": ["object", "string"],
                 "default": {}
             },
             "timeout": {
@@ -56,6 +50,7 @@ TOOL_SCHEMA = {
     }
 }
 
+
 def execute(action: str = "request", **kwargs) -> Dict[str, Any]:
     if action == "request":
         return _safe_call(_request, kwargs)
@@ -64,50 +59,61 @@ def execute(action: str = "request", **kwargs) -> Dict[str, Any]:
     else:
         return {"ok": False, "error": f"Unknown action: {action}"}
 
-def _request(url: str, method: str = "GET", headers: Optional[Dict[str, str]] = None, body: Optional[Dict[str, Any]] = None, timeout: int = 10) -> Dict[str, Any]:
+
+def _request(
+    url: str,
+    method: str = "GET",
+    headers: Optional[Dict[str, str]] = None,
+    body: Optional[Union[Dict[str, Any], str]] = None,
+    timeout: int = 10,
+) -> Dict[str, Any]:
     try:
         import httpx
     except ImportError:
         return {"ok": False, "error": "Missing package httpx"}
 
     headers = headers or {}
-    body = body or {}
+    method_up = (method or "GET").strip().upper()
+    if method_up not in {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"}:
+        return {"ok": False, "error": f"Unsupported method: {method}"}
 
     try:
         start_time = time.time()
-        if method == "GET":
-            response = httpx.request(method, url, headers=headers, timeout=timeout)
-        elif method == "POST":
-            response = httpx.request(method, url, headers=headers, json=body, timeout=timeout)
-        elif method == "HEAD":
-            response = httpx.request(method, url, headers=headers, timeout=timeout)
+        if method_up in {"GET", "HEAD"}:
+            response = httpx.request(method_up, url, headers=headers, timeout=timeout)
+        elif isinstance(body, str):
+            response = httpx.request(method_up, url, headers=headers, content=body, timeout=timeout)
         else:
-            return {"ok": False, "error": f"Unsupported method: {method}"}
+            payload = body if body is not None else {}
+            response = httpx.request(method_up, url, headers=headers, json=payload, timeout=timeout)
 
         latency = time.time() - start_time
-        response_data = {
+        response_data: Dict[str, Any] = {
             "ok": True,
             "status_code": response.status_code,
             "headers": dict(response.headers),
-            "latency": latency
+            "latency": latency,
+            "latency_ms": round(latency * 1000, 1),
         }
 
         try:
             response_data["json"] = response.json()
         except ValueError:
-            response_data["text"] = response.text
+            raw_text = response.text or ""
+            response_data["text"] = raw_text[:65536]
 
         return response_data
 
-    except httpx.RequestError as e:
+    except Exception as e:
         return {"ok": False, "error": str(e)}
+
 
 def _health_check(urls: List[str], timeout: int = 10) -> Dict[str, Any]:
     results = {}
     for url in urls:
-        result = _request(url, method="HEAD", timeout=timeout)
-        results[url] = result
+        results[url] = _request(url, method="HEAD", timeout=timeout)
     return {"ok": True, "results": results}
+
 
 def _safe_call(fn, kw):
     import inspect as _insp

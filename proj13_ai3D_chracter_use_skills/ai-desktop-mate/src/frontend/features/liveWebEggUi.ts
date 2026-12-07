@@ -40,6 +40,9 @@ const eggs: DuckWebEggItem[] = [];
 let savedDeps: LiveWebEggUiDeps | null = null;
 let currentOpenApp: LiveWebAppRecord | null = null;
 let isModalOpen = false;
+let isStudioOpen = false;
+let studioSkillMode: 'auto' | 'none' = 'auto';
+let studioBuildMode: 'pro' | 'fast' = 'pro';
 let flockSimTime = 0;
 let lastCapturedRuntimeErr = '';
 let currentCodeText = '';
@@ -67,6 +70,104 @@ function getFlockLayer(): HTMLDivElement | null {
 
 function getLiveModal(): HTMLDivElement | null {
   return document.getElementById('live-web-app-modal') as HTMLDivElement | null;
+}
+
+function getLiveStudioModal(): HTMLDivElement | null {
+  return document.getElementById('live-web-studio-modal') as HTMLDivElement | null;
+}
+
+function renderStudioAppsList() {
+  const listEl = document.getElementById('live-studio-apps-list');
+  const countEl = document.getElementById('live-studio-apps-count');
+  if (countEl) countEl.textContent = String(eggs.length);
+  if (!listEl) return;
+
+  if (eggs.length === 0) {
+    listEl.innerHTML =
+      '<div class="live-studio-preview-hint">Chưa có Web App nào. Hãy chọn mẫu 1-Click hoặc gõ mô tả ở trên để tạo ngay!</div>';
+    return;
+  }
+
+  listEl.innerHTML = eggs
+    .map((item) => {
+      const a = item.app;
+      return `
+        <div class="live-studio-app-row">
+          <div class="live-studio-app-info">
+            <div class="live-studio-app-name">${escapeAttr(a.title || 'Live Web App')}</div>
+            <div class="live-studio-app-sub">${escapeAttr(a.summary || a.url || 'Duck Live Web App')}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button class="btn-tiny accent" type="button" data-studio-open-id="${escapeAttr(a.id)}">Mở</button>
+            <button class="btn-tiny danger" type="button" data-studio-del-id="${escapeAttr(a.id)}">Xóa</button>
+          </div>
+        </div>
+      `;
+    })
+    .join('');
+
+  listEl.querySelectorAll<HTMLButtonElement>('[data-studio-open-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.studioOpenId || '';
+      const found = eggs.find((e) => e.app.id === id);
+      if (found) {
+        closeLiveWebStudio();
+        openLiveWebApp(found.app);
+      }
+    });
+  });
+
+  listEl.querySelectorAll<HTMLButtonElement>('[data-studio-del-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.studioDelId || '';
+      if (!id) return;
+      if (currentOpenApp?.id === id) {
+        closeLiveWebApp(false);
+      }
+      removeEggLocal(id);
+      if (!id.startsWith('blob_')) {
+        void invoke('live_app_delete', { id }).catch(() => { });
+      }
+      renderStudioAppsList();
+    });
+  });
+}
+
+export function openLiveWebStudio() {
+  const modal = getLiveStudioModal();
+  if (!modal) return;
+  isStudioOpen = true;
+  if (!modal.style.left || !modal.style.top) {
+    const vw = appState.W || window.innerWidth || 1280;
+    const vh = appState.H || window.innerHeight || 720;
+    const w = Math.min(680, vw - 24);
+    const h = Math.min(590, vh - 24);
+    modal.style.width = `${w}px`;
+    modal.style.height = `${h}px`;
+    modal.style.left = `${Math.max(12, Math.round((vw - w) / 2))}px`;
+    modal.style.top = `${Math.max(12, Math.round((vh - h) / 2))}px`;
+  }
+  modal.style.display = 'flex';
+  document.getElementById('dock-btn-live-web')?.classList.add('active');
+  renderStudioAppsList();
+  window.setTimeout(() => {
+    (document.getElementById('inp-live-studio-prompt') as HTMLTextAreaElement | null)?.focus();
+  }, 40);
+  savedDeps?.syncHitboxToRust(true);
+}
+
+export function closeLiveWebStudio() {
+  const modal = getLiveStudioModal();
+  isStudioOpen = false;
+  if (modal) modal.style.display = 'none';
+  document.getElementById('dock-btn-live-web')?.classList.remove('active');
+  savedDeps?.syncHitboxToRust(true);
+}
+
+export function toggleLiveWebStudio(force?: boolean) {
+  const next = force !== undefined ? force : !isStudioOpen;
+  if (next) openLiveWebStudio();
+  else closeLiveWebStudio();
 }
 
 function getLiveIframe(): HTMLIFrameElement | null {
@@ -410,12 +511,178 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     closeLiveWebApp(false);
     removeEggLocal(delId);
     void invoke('live_app_delete', { id: delId }).catch(() => { });
+    if (isStudioOpen) renderStudioAppsList();
+  });
+
+  // Live Web Studio: Launcher độc lập + xem trước Skill đúng miền + 1-Click Presets
+  const studioModal = getLiveStudioModal();
+  if (studioModal) {
+    deps.makeDialogDraggable(studioModal, '.panel-header', deps.syncHitboxToRust, {
+      minWidth: 420,
+      minHeight: 360,
+    });
+  }
+  document.getElementById('dock-btn-live-web')?.addEventListener('click', () => {
+    toggleLiveWebStudio();
+  });
+  document.getElementById('btn-live-app-open-studio')?.addEventListener('click', () => {
+    openLiveWebStudio();
+  });
+  document.getElementById('btn-live-studio-close')?.addEventListener('click', () => {
+    closeLiveWebStudio();
+  });
+
+  const studioPromptEl = document.getElementById('inp-live-studio-prompt') as HTMLTextAreaElement | null;
+  const studioPreviewEl = document.getElementById('live-studio-skill-preview');
+  const studioBuildBtn = document.getElementById('btn-live-studio-build') as HTMLButtonElement | null;
+  const studioProgressEl = document.getElementById('live-studio-progress');
+  const studioProgressText = document.getElementById('live-studio-progress-text');
+
+  let previewSeq = 0;
+  let previewTimer = 0;
+  const refreshStudioSkillPreview = () => {
+    if (!studioPreviewEl) return;
+    if (studioSkillMode === 'none') {
+      studioPreviewEl.innerHTML =
+        '<span class="live-studio-skill-pill local">Chế độ thuần Local: 100% DuckAppDB (0 gọi API/Python ngoài)</span>';
+      return;
+    }
+    const q = (studioPromptEl?.value || '').trim();
+    if (q.length < 3) {
+      studioPreviewEl.innerHTML =
+        '<span class="live-studio-preview-hint">Skill tự định tuyến: gõ mô tả để xem trước API thật sẽ được gắn (hoặc chọn 1-Click mẫu bên dưới).</span>';
+      return;
+    }
+    const mySeq = ++previewSeq;
+    studioPreviewEl.innerHTML =
+      '<span class="live-studio-preview-hint">Đang kiểm tra skill đúng miền...</span>';
+    void import('../../backend/liveWebBuilder')
+      .then((m) => m.previewRoutedLiveWebSkills(q))
+      .then((skills) => {
+        if (mySeq !== previewSeq || !studioPreviewEl || studioSkillMode === 'none') return;
+        if (!skills || skills.length === 0) {
+          studioPreviewEl.innerHTML =
+            '<span class="live-studio-skill-pill local">Thuần Frontend + DuckAppDB (không gắn skill ngoài lề)</span>';
+          return;
+        }
+        studioPreviewEl.innerHTML = skills
+          .map(
+            (s) =>
+              `<span class="live-studio-skill-pill" title="${escapeAttr(s.description)}">LIVE API: ${escapeAttr(s.toolName)}</span>`
+          )
+          .join('');
+      })
+      .catch(() => { });
+  };
+
+  const setStudioMode = (nextMode: 'auto' | 'none') => {
+    studioSkillMode = nextMode;
+    document.querySelectorAll<HTMLButtonElement>('[data-studio-mode].live-studio-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.studioMode === nextMode);
+    });
+    refreshStudioSkillPreview();
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-studio-mode].live-studio-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setStudioMode(btn.dataset.studioMode === 'none' ? 'none' : 'auto');
+    });
+  });
+
+  const setStudioBuildMode = (nextMode: 'pro' | 'fast') => {
+    studioBuildMode = nextMode;
+    document.querySelectorAll<HTMLButtonElement>('[data-studio-build-mode].live-studio-mode-btn').forEach((b) => {
+      b.classList.toggle('active', b.dataset.studioBuildMode === nextMode);
+    });
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-studio-build-mode].live-studio-mode-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      setStudioBuildMode(btn.dataset.studioBuildMode === 'fast' ? 'fast' : 'pro');
+    });
+  });
+
+  studioPromptEl?.addEventListener('input', () => {
+    if (previewTimer) window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(refreshStudioSkillPreview, 240);
+  });
+
+  const launchStudioBuild = (customPrompt?: string, customMode?: 'auto' | 'none') => {
+    const finalPrompt = (customPrompt ?? studioPromptEl?.value ?? '').trim();
+    if (!finalPrompt) {
+      studioPromptEl?.focus();
+      return;
+    }
+    const finalMode = customMode || studioSkillMode;
+    if (studioProgressEl) studioProgressEl.style.display = 'flex';
+    if (studioProgressText) {
+      studioProgressText.textContent =
+        studioBuildMode === 'pro'
+          ? 'Đang khởi chạy Multi-Pass Live Web Architect (3 bước)...'
+          : 'Đang khởi chạy Live Web Builder...';
+    }
+    if (studioBuildBtn) studioBuildBtn.disabled = true;
+    window.dispatchEvent(
+      new CustomEvent('duck-quick-build-live-web', {
+        detail: { prompt: finalPrompt, skillMode: finalMode, buildMode: studioBuildMode },
+      })
+    );
+  };
+
+  studioBuildBtn?.addEventListener('click', () => launchStudioBuild());
+  studioPromptEl?.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+      ev.preventDefault();
+      launchStudioBuild();
+    }
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('.live-studio-preset-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      const promptText = card.dataset.studioPrompt || '';
+      const modeVal: 'auto' | 'none' = card.dataset.studioMode === 'none' ? 'none' : 'auto';
+      if (studioPromptEl) studioPromptEl.value = promptText;
+      setStudioMode(modeVal);
+      launchStudioBuild(promptText, modeVal);
+    });
+  });
+
+  window.addEventListener('duck-live-web-studio-progress', (ev: Event) => {
+    const det = (
+      ev as CustomEvent<{
+        phase?: 'routing' | 'generating' | 'verifying' | 'publishing' | 'done' | 'error';
+        message?: string;
+      }>
+    ).detail;
+    if (!det) return;
+    if (studioProgressEl && det.phase) {
+      studioProgressEl.style.display = 'flex';
+    }
+    if (studioProgressText && det.message) {
+      studioProgressText.textContent = det.message;
+    }
+    if (studioBuildBtn) {
+      studioBuildBtn.disabled =
+        det.phase !== 'done' && det.phase !== 'error';
+    }
+    if (det.phase === 'done') {
+      if (studioProgressEl) studioProgressEl.style.display = 'none';
+      renderStudioAppsList();
+      closeLiveWebStudio();
+    }
+  });
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape' && isStudioOpen) {
+      closeLiveWebStudio();
+    }
   });
 
   window.addEventListener('duck-hatch-web-egg', (ev: Event) => {
     const det = (ev as CustomEvent<{ app?: LiveWebAppRecord; autoOpen?: boolean }>).detail;
     if (!det?.app) return;
     spawnOrPromoteEgg(det.app, true);
+    if (isStudioOpen) renderStudioAppsList();
     if (det.autoOpen) {
       openLiveWebApp(det.app);
     }
@@ -760,11 +1027,11 @@ export function getWebEggScreenBounds(): {
 }
 
 export function getWebEggHitboxSig(): string {
-  if ((eggsHidden || eggs.length === 0) && !isModalOpen) return 'noegg';
+  if ((eggsHidden || eggs.length === 0) && !isModalOpen && !isStudioOpen) return 'noegg';
   const eggSig = eggsHidden
     ? 'hidden'
     : eggs.map((e) => `${Math.round(e.x / 8)},${Math.round(e.y / 8)}`).join(';');
-  return `${eggSig}|m:${isModalOpen ? 1 : 0}`;
+  return `${eggSig}|m:${isModalOpen ? 1 : 0}|s:${isStudioOpen ? 1 : 0}`;
 }
 
 export function getWebEggHitboxRects(): Array<{ x: number; y: number; w: number; h: number }> {
@@ -792,6 +1059,20 @@ export function getWebEggHitboxRects(): Array<{ x: number; y: number; w: number;
           y: Math.round(mr.top),
           w: Math.round(mr.width),
           h: Math.round(mr.height),
+        });
+      }
+    }
+  }
+  if (isStudioOpen) {
+    const sModal = getLiveStudioModal();
+    if (sModal && sModal.style.display !== 'none') {
+      const sr = sModal.getBoundingClientRect();
+      if (sr.width > 0 && sr.height > 0) {
+        rects.push({
+          x: Math.round(sr.left),
+          y: Math.round(sr.top),
+          w: Math.round(sr.width),
+          h: Math.round(sr.height),
         });
       }
     }

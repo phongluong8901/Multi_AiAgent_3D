@@ -92,3 +92,21 @@ def test_get_summary_empty_response(mock_get, api_client):
     
     with pytest.raises(RuntimeError, match="No search results found for topic: topic"):
         api_client.get_summary("topic")
+
+
+@patch("httpx.get")
+def test_search_articles_returns_clean_links(mock_get, api_client):
+    resp = MagicMock()
+    resp.status_code = 200
+    resp.json.return_value = {
+        "query": {
+            "search": [
+                {"title": "Ha Noi", "pageid": 10, "snippet": "<b>Thu do</b> Viet Nam"}
+            ]
+        }
+    }
+    mock_get.return_value = resp
+    rows = api_client.search_articles("Ha Noi", language="vi", limit=3)
+    assert len(rows) == 1
+    assert rows[0]["snippet"] == "Thu do Viet Nam"
+    assert rows[0]["url"] == "https://vi.wikipedia.org/wiki/Ha_Noi"

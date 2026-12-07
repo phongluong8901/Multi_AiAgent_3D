@@ -50,3 +50,27 @@ def test_get_story_empty_response(mock_get, client):
     result = client.get_story(1)
     assert isinstance(result, dict)
     assert result == {}
+
+
+@patch("httpx.get")
+def test_get_top_stories_detail_algolia(mock_get, client):
+    mock_get.return_value.status_code = 200
+    mock_get.return_value.json.return_value = {
+        "hits": [
+            {
+                "objectID": "424242",
+                "title": "Duck Desktop Live Web",
+                "url": "https://example.com/hn",
+                "points": 128,
+                "num_comments": 34,
+                "author": "alice",
+                "created_at": "2026-12-07T00:00:00Z",
+            }
+        ]
+    }
+    rows = client.get_top_stories_detail(limit=5, story_type="top")
+    assert len(rows) == 1
+    assert rows[0]["id"] == 424242
+    assert rows[0]["points"] == 128
+    assert rows[0]["comments"] == 34
+    assert rows[0]["hn_url"] == "https://news.ycombinator.com/item?id=424242"

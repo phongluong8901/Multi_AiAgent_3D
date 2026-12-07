@@ -24,8 +24,8 @@ Script này tự tải Python 3.11.9 Embeddable (64-bit) vào `ai-desktop-mate/s
 
 ### Bước 2: Build Frontend & Đóng Gói NSIS `.exe`
 
-Đóng cửa sổ `Duck ai Manager` / dừng `npm run tauri dev` (nếu đang chạy) rồi chạy:
 
+Đóng cửa sổ `Duck ai Manager` / dừng `npm run tauri dev` (nếu đang chạy) rồi chạy:
 ```powershell
 cd ai-desktop-mate
 npm install

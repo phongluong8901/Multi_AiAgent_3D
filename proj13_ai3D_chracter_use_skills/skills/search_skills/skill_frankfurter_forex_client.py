@@ -10,12 +10,17 @@ class FrankfurterForexClient:
 
     def _fetch_open_er_api(self, base_currency: str) -> Dict:
         url = f"https://open.er-api.com/v6/latest/{base_currency}"
-        with httpx.Client(timeout=15.0, follow_redirects=True) as client:
-            response = client.get(url, headers=self.headers)
+        try:
+            with httpx.Client(timeout=15.0, follow_redirects=True) as client:
+                response = client.get(url, headers=self.headers)
+        except Exception as e:
+            raise RuntimeError(f"Network error: {e}") from e
+        if response.status_code == 422:
+            raise RuntimeError(f"Unsupported currency code for base {base_currency}: 422")
         if response.status_code != 200:
             raise RuntimeError(f"Open ER-API error: {response.status_code} - {response.text[:200]}")
         data = response.json()
-        if data.get("result") != "success" or not isinstance(data.get("rates"), dict):
+        if (data.get("result") not in (None, "success")) or not isinstance(data.get("rates"), dict):
             raise RuntimeError("Invalid response from Open ER-API")
         return {
             "base": base_currency,

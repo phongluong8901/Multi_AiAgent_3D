@@ -67,3 +67,17 @@ def test_execute_missing_httpx(monkeypatch):
     monkeypatch.setitem(sys.modules, "httpx", None)
     result = execute(action="request", url="http://example.com", method="GET")
     assert result == {"ok": False, "error": "Missing package httpx"}
+
+
+def test_execute_request_put_and_text_body(monkeypatch):
+    mock_httpx = MagicMock()
+    mock_httpx.request.return_value.status_code = 200
+    mock_httpx.request.return_value.headers = {"Content-Type": "text/plain"}
+    mock_httpx.request.return_value.json.side_effect = ValueError("not json")
+    mock_httpx.request.return_value.text = "plain ok"
+    monkeypatch.setitem(sys.modules, "httpx", mock_httpx)
+
+    result = execute(action="request", url="http://example.com", method="PUT", body="hello")
+    assert result["ok"] is True
+    assert result["text"] == "plain ok"
+    assert "latency_ms" in result

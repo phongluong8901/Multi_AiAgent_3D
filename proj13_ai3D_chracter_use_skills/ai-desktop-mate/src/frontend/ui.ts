@@ -7834,6 +7834,31 @@ export function initUi() {
     }
   );
 
+  // Lắng nghe sự kiện từ Live Web Apps (window.DuckTools.speak)
+  void listen<{ action?: string; text?: string; expression?: string }>(
+    'desktop-mate://live-app-tool',
+    (event) => {
+      const payload = event.payload || {};
+      if (payload.action === 'speak' && payload.text) {
+        const msg = String(payload.text).trim().slice(0, 320);
+        if (msg) {
+          speakMessage(msg);
+          const expr = String(payload.expression || '').trim();
+          if (
+            expr === 'happy' ||
+            expr === 'surprised' ||
+            expr === 'sad' ||
+            expr === 'talk' ||
+            expr === 'neutral'
+          ) {
+            appState.setExpression(expr, 3.2);
+          }
+          spawnParticles(appState.posX, appState.posY - 80, 10, 0x38bdf8);
+        }
+      }
+    }
+  );
+
   // Lắng nghe lệnh từ System Tray Windows
   void listen('desktop-mate://tray-open-chat', () => {
     toggleBubbleVisibility(true);

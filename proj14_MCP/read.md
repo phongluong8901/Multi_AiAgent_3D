@@ -60,3 +60,6 @@ powershell
 Chạy chương trình chính:
 powershell
 .\.venv\Scripts\python.exe main.py
+
+- 
+.\.venv\Scripts\python.exe web.py

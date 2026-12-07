@@ -44,3 +44,27 @@ def test_search_papers_empty_data(mock_get, api_client):
     mock_get.return_value = mock_response
     results = api_client.search_papers("test")
     assert len(results) == 0
+
+
+@patch("httpx.get")
+def test_search_papers_json_dict_and_metadata(mock_get, api_client):
+    mock_response = MagicMock()
+    mock_response.status_code = 200
+    mock_response.content = b'''<feed xmlns="http://www.w3.org/2005/Atom">
+        <entry>
+            <title>  Attention Is All You Need  </title>
+            <id>http://arxiv.org/abs/1706.03762</id>
+            <summary>  Transformer architecture. </summary>
+            <published>2017-06-12T00:00:00Z</published>
+            <author><name>Ashish Vaswani</name></author>
+        </entry>
+    </feed>'''
+    mock_get.return_value = mock_response
+    results = api_client.search_papers("transformer")
+    assert len(results) == 1
+    item = results[0]
+    assert isinstance(item, dict)
+    assert item["id"] == "1706.03762"
+    assert item["authors"] == ["Ashish Vaswani"]
+    assert item["url"] == "https://arxiv.org/abs/1706.03762"
+    assert item["pdf_url"] == "https://arxiv.org/pdf/1706.03762.pdf"

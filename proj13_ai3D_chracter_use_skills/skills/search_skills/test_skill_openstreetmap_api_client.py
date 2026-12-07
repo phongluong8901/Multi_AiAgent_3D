@@ -36,3 +36,25 @@ def test_get_coordinates_empty_data():
         client = OpenStreetMapApiClient()
         with pytest.raises(RuntimeError, match="No data found"):
             client.get_coordinates("Empty Location")
+
+
+def test_search_places_returns_metadata():
+    mock_response = [
+        {
+            "lat": "21.0285",
+            "lon": "105.8542",
+            "name": "Hanoi",
+            "display_name": "Hanoi, Vietnam",
+            "type": "administrative",
+            "class": "boundary",
+            "importance": 0.9,
+        }
+    ]
+    with patch("httpx.get") as mock_get:
+        mock_get.return_value.status_code = 200
+        mock_get.return_value.json.return_value = mock_response
+        client = OpenStreetMapApiClient()
+        rows = client.search_places("Hanoi", limit=3)
+        assert len(rows) == 1
+        assert rows[0]["latitude"] == 21.0285
+        assert "openstreetmap.org" in rows[0]["osm_url"]

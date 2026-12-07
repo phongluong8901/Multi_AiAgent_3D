@@ -25,7 +25,7 @@ TOOL_SCHEMA: Final[dict] = {
     "name": "skill_xskt_scraper",
     "description": "Scrape Vietnamese lottery results (XSMB, XSMN, XSMT) "
     "by date from xskt.com.vn.",
-    "risk_level": "low",
+    "risk_level": "safe",
     "parameters": {
         "action": {
             "type": "string",
@@ -54,7 +54,17 @@ def _download_page(url: str) -> str:
     ``RuntimeError`` on failure – the caller turns this into a JSON error.
     """
     try:
-        with urllib.request.urlopen(url, timeout=10) as resp:
+        req = urllib.request.Request(
+            url,
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/124.0.0.0 Safari/537.36"
+                )
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
             charset = resp.headers.get_content_charset() or "utf-8"
             return resp.read().decode(charset, errors="replace")
     except Exception as exc:  # pragma: no cover – network errors are not exercised
@@ -114,7 +124,11 @@ def execute(action: str, **kwargs) -> str:
     # Validate and normalise input parameters                               #
     # ------------------------------------------------------------------- #
     date_str = kwargs.get("date")
+    if date_str is None:
+        date_str = datetime.now().strftime("%Y-%m-%d")
     game = kwargs.get("game")
+    if game is None:
+        game = "XSMB"
 
     # Date validation – any ValueError from ``fromisoformat`` is reported as a
     # generic “Invalid date format” message, as required by the tests.

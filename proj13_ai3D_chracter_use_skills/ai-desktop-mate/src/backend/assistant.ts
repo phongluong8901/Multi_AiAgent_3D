@@ -335,6 +335,7 @@ function raceWithTimeoutAndAbort<T>(
       return;
     }
     const timer = window.setTimeout(() => {
+      void invoke('router_cancel_active_turn').catch(() => { });
       reject(new Error(`[TIMEOUT ${Math.round(timeoutMs / 1000)}s] Quá thời gian chờ khi ${label}.`));
     }, timeoutMs);
 
@@ -5589,6 +5590,7 @@ YÊU CẦU:
           const msg = (event.payload || '').trim();
           if (msg) {
             emitTurnStatus('9ROUTER', msg);
+            liveWebBuilder.handleRouterStatus(msg);
           }
         });
 
