@@ -66,3 +66,5 @@
 
 proj14_MCP/servers/google_workspace/token.json
 proj14_MCP/servers/google_workspace/credentials.json
+**/google_workspace/token.json
+**/google_workspace/credentials.json
