@@ -28,3 +28,10 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 
+# ---
+Hoặc nếu sau này sửa code và muốn build lại từ đầu:
+
+powershell
+cd d:\A_Self_Proj\learn_mlflow\proj13_ai3D_chracter_use_skills\ai-desktop-mate
+npm run build
+npm run tauri build -- --bundles nsis

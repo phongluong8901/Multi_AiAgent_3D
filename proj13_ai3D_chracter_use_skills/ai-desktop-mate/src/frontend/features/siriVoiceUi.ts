@@ -99,7 +99,13 @@ let micStream: MediaStream | null = null;
 let micAudioCtx: AudioContext | null = null;
 let micAnalyser: AnalyserNode | null = null;
 let micFreqData: Uint8Array<ArrayBuffer> | null = null;
+let micTimeData: Uint8Array<ArrayBuffer> | null = null;
 let smoothMicLevel = 0;
+let lastRawRms = 0;
+let noiseFloorRms = 0.01;
+let noiseFloorSum = 0;
+let noiseFloorSamples = 0;
+let peakRms = 0;
 
 let mediaRecorder: MediaRecorder | null = null;
 let recordedChunks: Blob[] = [];
@@ -110,6 +116,13 @@ let speechFramesMs = 0;
 let silenceFramesMs = 0;
 let abortRecordingDiscard = false;
 let transcribingBusy = false;
+let replyWatchdogTimer: number | null = null;
+
+// Optional parallel Web Speech API recognizer for live captions + instant STT fallback
+let activeSpeechRec: SpeechRecLike | null = null;
+let liveWebSpeechCommitted = '';
+let liveWebSpeechInterim = '';
+let capturedFallbackTranscript = '';
 
 let orbRafId: number | null = null;
 let orbTime = 0;
@@ -128,7 +141,31 @@ function clearAutoResumeTimer() {
   }
 }
 
+function clearReplyWatchdog() {
+  if (replyWatchdogTimer !== null) {
+    window.clearTimeout(replyWatchdogTimer);
+    replyWatchdogTimer = null;
+  }
+}
+
+function stopActiveSpeechRec() {
+  if (activeSpeechRec) {
+    try {
+      activeSpeechRec.onresult = null;
+      activeSpeechRec.onerror = null;
+      activeSpeechRec.onend = null;
+      activeSpeechRec.stop();
+    } catch { }
+    activeSpeechRec = null;
+  }
+}
+
+function getLiveWebSpeechText(): string {
+  return `${liveWebSpeechCommitted} ${liveWebSpeechInterim}`.replace(/\s+/g, ' ').trim();
+}
+
 function releaseMicHardware() {
+  stopActiveSpeechRec();
   if (micStream) {
     try {
       micStream.getTracks().forEach((t) => t.stop());
@@ -143,11 +180,14 @@ function releaseMicHardware() {
   }
   micAnalyser = null;
   micFreqData = null;
+  micTimeData = null;
   smoothMicLevel = 0;
+  lastRawRms = 0;
 }
 
 function stopRecorderOnly(discardAudio = true) {
   clearAutoResumeTimer();
+  stopActiveSpeechRec();
   abortRecordingDiscard = discardAudio;
   if (mediaRecorder && mediaRecorder.state !== 'inactive') {
     try {
@@ -161,11 +201,28 @@ function stopRecorderOnly(discardAudio = true) {
   if (discardAudio) {
     mediaRecorder = null;
     recordedChunks = [];
+    liveWebSpeechCommitted = '';
+    liveWebSpeechInterim = '';
+    capturedFallbackTranscript = '';
     releaseMicHardware();
   }
 }
 
 function sampleLiveAudioLevel(dt: number): number {
+  if (currentState === 'listening' && micAnalyser && micTimeData) {
+    micAnalyser.getByteTimeDomainData(micTimeData);
+    let sqSum = 0;
+    for (let i = 0; i < micTimeData.length; i++) {
+      const norm = (micTimeData[i] - 128) / 128;
+      sqSum += norm * norm;
+    }
+    const rms = Math.sqrt(sqSum / Math.max(1, micTimeData.length));
+    lastRawRms = rms;
+    const visual = Math.min(1, rms * 5.2);
+    const k = Math.min(1, 1 - Math.exp(-18 * dt));
+    smoothMicLevel += (visual - smoothMicLevel) * k;
+    return smoothMicLevel;
+  }
   if (currentState === 'listening' && micAnalyser && micFreqData) {
     micAnalyser.getByteFrequencyData(micFreqData);
     let sum = 0;
@@ -174,6 +231,7 @@ function sampleLiveAudioLevel(dt: number): number {
       sum += micFreqData[i] / 255;
     }
     const raw = Math.min(1, (sum / Math.max(1, count - 1)) * 2.5);
+    lastRawRms = raw * 0.25;
     const k = Math.min(1, 1 - Math.exp(-18 * dt));
     smoothMicLevel += (raw - smoothMicLevel) * k;
     return smoothMicLevel;
@@ -222,13 +280,29 @@ function finishRecordingAndTranscribe() {
     return;
   }
   abortRecordingDiscard = false;
+  capturedFallbackTranscript = getLiveWebSpeechText();
+  stopActiveSpeechRec();
   setSiriState('thinking', 'Đang nhận diện giọng nói...');
-  setLiveCaption('Đang chuyển giọng nói thành chữ...', { muted: true, cursor: true });
+  setLiveCaption(
+    capturedFallbackTranscript ? `"${capturedFallbackTranscript}"` : 'Đang chuyển giọng nói thành chữ...',
+    { muted: !capturedFallbackTranscript, cursor: true }
+  );
   try {
+    if (mediaRecorder.state === 'recording') {
+      try {
+        mediaRecorder.requestData();
+      } catch { }
+    }
     mediaRecorder.stop();
   } catch {
     releaseMicHardware();
     mediaRecorder = null;
+    if (capturedFallbackTranscript) {
+      const fb = capturedFallbackTranscript;
+      capturedFallbackTranscript = '';
+      submitSpokenText(fb);
+      return;
+    }
     setSiriState('idle', 'Lỗi dừng ghi âm');
   }
 }
@@ -243,7 +317,7 @@ function drawSiriOrbFrame(nowTs: number) {
 
   const level = sampleLiveAudioLevel(dt);
 
-  // Real-time Voice Activity Detection (VAD): auto-submit after 1.25s silence once user spoke
+  // Adaptive Time-Domain RMS Voice Activity Detection (VAD): auto-submit after 1.15s silence once user spoke
   if (
     currentState === 'listening' &&
     mediaRecorder &&
@@ -253,28 +327,44 @@ function drawSiriOrbFrame(nowTs: number) {
     const dtMs = dt * 1000;
     const elapsed = nowTs - listenStartedAt;
 
-    if (level >= 0.13) {
+    // Calibrate ambient noise floor over the initial 280ms
+    if (elapsed <= 280 && lastRawRms > 0 && lastRawRms < 0.08) {
+      noiseFloorSum += lastRawRms;
+      noiseFloorSamples++;
+      noiseFloorRms = Math.min(0.055, noiseFloorSum / noiseFloorSamples);
+    }
+
+    if (lastRawRms > peakRms) peakRms = lastRawRms;
+
+    const speechThresh = Math.max(0.022, noiseFloorRms * 2.1 + 0.012);
+    const silenceThresh = Math.max(0.014, noiseFloorRms * 1.4 + 0.006);
+    const hasLiveWords = getLiveWebSpeechText().length > 0;
+
+    if (lastRawRms >= speechThresh || (hasLiveWords && !hasDetectedSpeech)) {
       speechFramesMs += dtMs;
       silenceFramesMs = 0;
-      if (!hasDetectedSpeech && speechFramesMs >= 130) {
+      if (!hasDetectedSpeech && (speechFramesMs >= 110 || hasLiveWords)) {
         hasDetectedSpeech = true;
         setSiriState('listening', 'Đang thu giọng nói...');
-        setLiveCaption('Đang nghe... (ngừng nói hoặc chạm quả cầu để gửi)', {
-          muted: false,
-          cursor: true,
-        });
+        const liveTxt = getLiveWebSpeechText();
+        setLiveCaption(
+          liveTxt || 'Đang nghe... (ngừng nói hoặc chạm quả cầu để gửi)',
+          { muted: false, cursor: true }
+        );
       }
     } else if (hasDetectedSpeech) {
-      if (level < 0.085) {
+      if (lastRawRms < silenceThresh) {
         silenceFramesMs += dtMs;
-        if (silenceFramesMs >= 1250) {
+        if (silenceFramesMs >= 1150) {
           finishRecordingAndTranscribe();
         }
+      } else {
+        silenceFramesMs = Math.max(0, silenceFramesMs - dtMs * 0.5);
       }
     }
 
     if (elapsed >= 18000) {
-      if (hasDetectedSpeech) {
+      if (hasDetectedSpeech || peakRms >= 0.015 || hasLiveWords) {
         finishRecordingAndTranscribe();
       } else {
         stopRecorderOnly(true);
@@ -282,9 +372,13 @@ function drawSiriOrbFrame(nowTs: number) {
         setLiveCaption('Chạm quả cầu hoặc nhấn Ctrl+Space để nói.', { muted: true });
       }
     } else if (!hasDetectedSpeech && elapsed >= 8500) {
-      stopRecorderOnly(true);
-      setSiriState('idle', 'Chưa nghe thấy giọng nói');
-      setLiveCaption('Chạm quả cầu hoặc nhấn Ctrl+Space để nói lại.', { muted: true });
+      if (peakRms >= 0.015 || hasLiveWords) {
+        finishRecordingAndTranscribe();
+      } else {
+        stopRecorderOnly(true);
+        setSiriState('idle', 'Chưa nghe thấy giọng nói');
+        setLiveCaption('Chạm quả cầu hoặc nhấn Ctrl+Space để nói lại.', { muted: true });
+      }
     }
   }
 
@@ -466,6 +560,15 @@ function submitSpokenText(rawText: string) {
     return;
   }
   awaitingTurnReply = true;
+  clearReplyWatchdog();
+  replyWatchdogTimer = window.setTimeout(() => {
+    replyWatchdogTimer = null;
+    if (awaitingTurnReply && overlayOpen && currentState === 'thinking') {
+      awaitingTurnReply = false;
+      setSiriState('idle', 'Quá thời gian phản hồi — chạm để nói lại');
+      setLiveCaption('Không nhận được phản hồi từ trợ lý AI. Hãy kiểm tra API key hoặc thử lại.', { muted: true });
+    }
+  }, 45000);
   setLiveCaption(`"${clean}"`, { muted: false, cursor: true });
   setSiriState('thinking', 'Đang hỏi Vịt AI...');
   controllerOpts?.onSendVoiceMessage(clean);
@@ -719,10 +822,19 @@ async function startListening() {
   }
 
   awaitingTurnReply = false;
+  clearReplyWatchdog();
   abortRecordingDiscard = false;
   hasDetectedSpeech = false;
   speechFramesMs = 0;
   silenceFramesMs = 0;
+  noiseFloorRms = 0.01;
+  noiseFloorSum = 0;
+  noiseFloorSamples = 0;
+  peakRms = 0;
+  lastRawRms = 0;
+  liveWebSpeechCommitted = '';
+  liveWebSpeechInterim = '';
+  capturedFallbackTranscript = '';
   recordedChunks = [];
 
   setSiriState('listening');
@@ -746,12 +858,59 @@ async function startListening() {
       (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (AudioCtxCtor) {
       micAudioCtx = new AudioCtxCtor();
+      if (micAudioCtx.state === 'suspended') {
+        await micAudioCtx.resume().catch(() => {});
+      }
       const src = micAudioCtx.createMediaStreamSource(micStream);
       micAnalyser = micAudioCtx.createAnalyser();
-      micAnalyser.fftSize = 128;
-      micAnalyser.smoothingTimeConstant = 0.55;
+      micAnalyser.fftSize = 256;
+      micAnalyser.smoothingTimeConstant = 0.5;
       src.connect(micAnalyser);
       micFreqData = new Uint8Array(new ArrayBuffer(micAnalyser.frequencyBinCount));
+      micTimeData = new Uint8Array(new ArrayBuffer(micAnalyser.fftSize));
+    }
+
+    // Start optional passive Web Speech API alongside MediaRecorder for live captions + STT fallback
+    const SpeechCtor =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecLike }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecLike }).webkitSpeechRecognition;
+    if (SpeechCtor) {
+      try {
+        const srec = new SpeechCtor();
+        srec.lang = 'vi-VN';
+        srec.continuous = true;
+        srec.interimResults = true;
+        srec.onresult = (ev) => {
+          if (!overlayOpen || currentState !== 'listening') return;
+          let fin = '';
+          let intr = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const seg = ev.results[i]?.[0]?.transcript || '';
+            if (ev.results[i].isFinal) fin += seg + ' ';
+            else intr += seg;
+          }
+          if (fin.trim()) {
+            liveWebSpeechCommitted = `${liveWebSpeechCommitted} ${fin}`.replace(/\s+/g, ' ').trim();
+          }
+          liveWebSpeechInterim = intr.trim();
+          const txt = getLiveWebSpeechText();
+          if (txt) {
+            hasDetectedSpeech = true;
+            silenceFramesMs = 0;
+            setLiveCaption(txt, { muted: false, cursor: true });
+          }
+        };
+        srec.onerror = () => {
+          stopActiveSpeechRec();
+        };
+        srec.onend = () => {
+          activeSpeechRec = null;
+        };
+        srec.start();
+        activeSpeechRec = srec;
+      } catch {
+        activeSpeechRec = null;
+      }
     }
 
     const chosenMime = pickBestAudioMimeType();
@@ -773,16 +932,24 @@ async function startListening() {
       const shouldDiscard = abortRecordingDiscard;
       const chunks = recordedChunks;
       const mime = rec.mimeType || activeMimeType;
+      const fallbackText = (capturedFallbackTranscript || getLiveWebSpeechText()).trim();
       recordedChunks = [];
       mediaRecorder = null;
+      liveWebSpeechCommitted = '';
+      liveWebSpeechInterim = '';
+      capturedFallbackTranscript = '';
       releaseMicHardware();
 
-      if (shouldDiscard || !overlayOpen || chunks.length === 0) {
+      if (shouldDiscard || !overlayOpen) {
         return;
       }
 
       const blob = new Blob(chunks, { type: mime });
-      if (blob.size < 1200) {
+      if (blob.size < 1000) {
+        if (fallbackText) {
+          submitSpokenText(fallbackText);
+          return;
+        }
         setSiriState('idle', 'Chưa nghe rõ — chạm để nói');
         setLiveCaption('Chạm quả cầu hoặc nhấn Ctrl+Space để nói lại.', { muted: true });
         return;
@@ -793,23 +960,39 @@ async function startListening() {
         try {
           setSiriState('thinking', 'Đang nhận diện giọng nói...');
           const audioBase64 = await blobToBase64(blob);
-          const transcript = (
-            await invoke<string>('transcribe_audio_9router', {
-              audioBase64,
-              mimeType: mime,
-              lang: 'vi',
-            })
-          ).trim();
+          let transcript = '';
+          let sttErr: unknown = null;
+          try {
+            transcript = (
+              await invoke<string>('transcribe_audio_9router', {
+                audioBase64,
+                mimeType: mime,
+                lang: 'vi',
+              })
+            ).trim();
+          } catch (err) {
+            sttErr = err;
+          }
 
           if (!overlayOpen) return;
-          if (!transcript) {
-            setSiriState('idle', 'Chưa nghe rõ — chạm để nói');
-            setLiveCaption('Chưa nghe rõ lời nói. Chạm quả cầu để nói lại.', { muted: true });
+          const finalText = transcript || fallbackText;
+          if (!finalText) {
+            if (sttErr) {
+              setSiriState('idle', 'Lỗi nhận diện giọng nói');
+              setLiveCaption(`[STT LỖI] ${String(sttErr)}`, { muted: true });
+            } else {
+              setSiriState('idle', 'Chưa nghe rõ — chạm để nói');
+              setLiveCaption('Chưa nghe rõ lời nói. Chạm quả cầu để nói lại.', { muted: true });
+            }
             return;
           }
-          submitSpokenText(transcript);
+          submitSpokenText(finalText);
         } catch (err) {
           if (!overlayOpen) return;
+          if (fallbackText) {
+            submitSpokenText(fallbackText);
+            return;
+          }
           setSiriState('idle', 'Lỗi nhận diện giọng nói');
           setLiveCaption(`[STT LỖI] ${String(err)}`, { muted: true });
         } finally {
@@ -996,6 +1179,7 @@ export function initSiriVoiceOverlay(opts: SiriVoiceControllerOpts) {
   window.addEventListener('duck-ws-assistant-message', (ev: Event) => {
     if (!overlayOpen || !awaitingTurnReply) return;
     awaitingTurnReply = false;
+    clearReplyWatchdog();
     const detail = (ev as CustomEvent<{ content?: string }>).detail;
     const content = detail?.content || '';
     if (content.trim()) {

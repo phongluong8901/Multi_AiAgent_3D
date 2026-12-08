@@ -380,9 +380,85 @@ export const webCompanionHtml = `<!DOCTYPE html>
       color: #fca5a5;
     }
     button.listening {
-      border-color: rgba(248, 113, 113, 0.85);
-      background: rgba(239, 68, 68, 0.35);
-      color: #fecaca;
+      position: relative;
+      border-color: rgba(244, 63, 94, 0.95);
+      background: linear-gradient(135deg, #e11d48, #db2777);
+      color: #ffffff;
+      box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.65);
+      animation: web-mic-pulse 1.35s ease-out infinite;
+    }
+    @keyframes web-mic-pulse {
+      0% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0.7); }
+      70% { box-shadow: 0 0 0 12px rgba(244, 63, 94, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(244, 63, 94, 0); }
+    }
+    .web-voice-hud {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      margin: 0 12px 6px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(244, 63, 94, 0.48);
+      background: linear-gradient(135deg, rgba(136, 19, 55, 0.42), rgba(30, 41, 59, 0.92));
+      box-shadow: 0 8px 22px rgba(2, 6, 23, 0.45);
+      font-size: 12px;
+      color: #ffe4e6;
+    }
+    .web-voice-hud.active { display: flex; }
+    .web-voice-hud-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+      flex: 1;
+    }
+    .web-voice-eq {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2.5px;
+      height: 16px;
+      flex-shrink: 0;
+    }
+    .web-voice-eq span {
+      display: block;
+      width: 3px;
+      height: 4px;
+      border-radius: 999px;
+      background: #fb7185;
+      animation: web-eq-bar 0.85s ease-in-out infinite;
+    }
+    .web-voice-eq span:nth-child(2) { animation-delay: 0.14s; background: #f472b6; }
+    .web-voice-eq span:nth-child(3) { animation-delay: 0.28s; background: #38bdf8; }
+    .web-voice-eq span:nth-child(4) { animation-delay: 0.42s; background: #f472b6; }
+    .web-voice-eq span:nth-child(5) { animation-delay: 0.56s; background: #fb7185; }
+    @keyframes web-eq-bar {
+      0%, 100% { height: 4px; opacity: 0.65; }
+      50% { height: 15px; opacity: 1; }
+    }
+    .web-voice-hud-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #f8fafc;
+      font-weight: 500;
+    }
+    .web-voice-hud-timer {
+      font-family: ui-monospace, monospace;
+      font-size: 11px;
+      color: #fda4af;
+      flex-shrink: 0;
+    }
+    .web-voice-hud-actions {
+      display: inline-flex;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+    .web-voice-hud-actions button {
+      padding: 4px 9px;
+      font-size: 11px;
+      border-radius: 8px;
     }
 
     .skill-item {
@@ -502,6 +578,18 @@ export const webCompanionHtml = `<!DOCTYPE html>
           <button class="chip" type="button" data-quick-prompt="kiểm tra dung lượng máy">Dung lượng máy</button>
           <button class="chip" type="button" data-quick-prompt="ping google.com và kiểm tra ipconfig">Kiểm tra mạng</button>
           <button class="chip" type="button" data-quick-prompt="mở agent chrome cổng 9222 rồi liệt kê danh sách tab">Chrome 9222</button>
+        </div>
+
+        <div id="web-voice-hud" class="web-voice-hud" aria-live="polite">
+          <div class="web-voice-hud-left">
+            <div class="web-voice-eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+            <span id="web-voice-hud-text" class="web-voice-hud-text">Đang lắng nghe... hãy nói tự nhiên</span>
+            <span id="web-voice-hud-timer" class="web-voice-hud-timer">00:00</span>
+          </div>
+          <div class="web-voice-hud-actions">
+            <button id="btn-web-voice-send" class="primary" type="button">Gửi</button>
+            <button id="btn-web-voice-cancel" class="danger" type="button">Hủy</button>
+          </div>
         </div>
 
         <div class="composer">
@@ -1158,32 +1246,186 @@ export const webCompanionHtml = `<!DOCTYPE html>
 
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     const pttBtn = document.getElementById('btn-web-ptt');
+    const voiceHud = document.getElementById('web-voice-hud');
+    const voiceHudText = document.getElementById('web-voice-hud-text');
+    const voiceHudTimer = document.getElementById('web-voice-hud-timer');
+    const btnVoiceSendNow = document.getElementById('btn-web-voice-send');
+    const btnVoiceCancel = document.getElementById('btn-web-voice-cancel');
+
     if (SpeechRec) {
-      const rec = new SpeechRec();
-      rec.lang = 'vi-VN';
-      rec.interimResults = true;
-      let active = false;
-      rec.onresult = (ev) => {
-        let txt = '';
-        for (let i = 0; i < ev.results.length; i++) txt += ev.results[i][0].transcript;
-        chatInput.value = txt;
-        if (ev.results[ev.results.length - 1].isFinal) {
-          active = false;
-          pttBtn.classList.remove('listening');
-          sendChat(txt);
+      let rec = null;
+      let micActive = false;
+      let manualStop = false;
+      let committedText = '';
+      let latestInterim = '';
+      let micStartedAt = 0;
+      let micTimerId = null;
+      let silenceSendId = null;
+      let restartTimerId = null;
+      let lastToggleTs = 0;
+
+      const clearMicTimers = () => {
+        if (micTimerId) { clearInterval(micTimerId); micTimerId = null; }
+        if (silenceSendId) { clearTimeout(silenceSendId); silenceSendId = null; }
+        if (restartTimerId) { clearTimeout(restartTimerId); restartTimerId = null; }
+      };
+
+      const updateHudClock = () => {
+        if (!voiceHudTimer) return;
+        const sec = Math.max(0, Math.floor((Date.now() - micStartedAt) / 1000));
+        const mm = String(Math.floor(sec / 60)).padStart(2, '0');
+        const ss = String(sec % 60).padStart(2, '0');
+        voiceHudTimer.textContent = mm + ':' + ss;
+      };
+
+      const setHudStatus = (msg) => {
+        if (voiceHudText) voiceHudText.textContent = msg;
+      };
+
+      const currentTranscript = () => (committedText + ' ' + latestInterim).replace(/\s+/g, ' ').trim();
+
+      const stopMicSession = (shouldSend) => {
+        manualStop = true;
+        micActive = false;
+        clearMicTimers();
+        if (rec) {
+          try {
+            rec.onresult = null;
+            rec.onerror = null;
+            rec.onend = null;
+            rec.stop();
+          } catch {}
+          rec = null;
+        }
+        pttBtn.classList.remove('listening');
+        if (voiceHud) voiceHud.classList.remove('active');
+        const finalMsg = currentTranscript() || chatInput.value.trim();
+        committedText = '';
+        latestInterim = '';
+        if (shouldSend && finalMsg) {
+          chatInput.value = '';
+          void sendChat(finalMsg);
         }
       };
-      rec.onerror = () => { active = false; pttBtn.classList.remove('listening'); };
-      rec.onend = () => { active = false; pttBtn.classList.remove('listening'); };
-      const toggleMic = () => {
-        if (active) { rec.stop(); return; }
-        active = true;
-        pttBtn.classList.add('listening');
-        rec.start();
+
+      const armSilenceAutoSend = () => {
+        if (silenceSendId) clearTimeout(silenceSendId);
+        silenceSendId = setTimeout(() => {
+          if (micActive && currentTranscript().length > 0) {
+            stopMicSession(true);
+          }
+        }, 2200);
       };
+
+      const spawnRecognizer = () => {
+        if (!micActive || manualStop) return;
+        const inst = new SpeechRec();
+        inst.lang = 'vi-VN';
+        inst.continuous = true;
+        inst.interimResults = true;
+        inst.maxAlternatives = 1;
+
+        inst.onresult = (ev) => {
+          let newFinal = '';
+          let newInterim = '';
+          for (let i = ev.resultIndex; i < ev.results.length; i++) {
+            const seg = (ev.results[i][0] && ev.results[i][0].transcript) ? ev.results[i][0].transcript : '';
+            if (ev.results[i].isFinal) newFinal += seg + ' ';
+            else newInterim += seg;
+          }
+          if (newFinal.trim()) {
+            committedText = (committedText + ' ' + newFinal).replace(/\s+/g, ' ').trim();
+          }
+          latestInterim = newInterim.trim();
+          const full = currentTranscript();
+          if (full) {
+            chatInput.value = full;
+            setHudStatus(full);
+            armSilenceAutoSend();
+          }
+        };
+
+        inst.onerror = (ev) => {
+          const code = (ev && ev.error) ? String(ev.error) : '';
+          if (code === 'no-speech' || code === 'aborted') {
+            return;
+          }
+          if (code === 'not-allowed' || code === 'service-not-allowed') {
+            setHudStatus('Chưa cấp quyền Micro trên trình duyệt');
+            showLivePhase('[MIC] Hãy cho phép quyền Micro trong cài đặt trình duyệt.');
+            stopMicSession(false);
+            return;
+          }
+          if (code === 'audio-capture') {
+            setHudStatus('Không tìm thấy thiết bị Micro');
+            showLivePhase('[MIC] Không tìm thấy thiết bị thu âm.');
+            stopMicSession(false);
+            return;
+          }
+          if (code === 'network') {
+            setHudStatus('Lỗi mạng nhận diện giọng nói');
+            stopMicSession(false);
+          }
+        };
+
+        inst.onend = () => {
+          if (!micActive || manualStop) return;
+          // Mobile Chrome/Safari often ends SpeechRecognition after 1-3s; keep session alive
+          if (latestInterim.trim()) {
+            committedText = (committedText + ' ' + latestInterim).replace(/\s+/g, ' ').trim();
+            latestInterim = '';
+          }
+          if (Date.now() - micStartedAt > 45000) {
+            stopMicSession(currentTranscript().length > 0);
+            return;
+          }
+          restartTimerId = setTimeout(() => {
+            if (micActive && !manualStop) spawnRecognizer();
+          }, 140);
+        };
+
+        rec = inst;
+        try {
+          inst.start();
+        } catch {
+          restartTimerId = setTimeout(() => {
+            if (micActive && !manualStop) spawnRecognizer();
+          }, 250);
+        }
+      };
+
+      const startMicSession = () => {
+        manualStop = false;
+        micActive = true;
+        committedText = '';
+        latestInterim = '';
+        micStartedAt = Date.now();
+        pttBtn.classList.add('listening');
+        if (voiceHud) voiceHud.classList.add('active');
+        setHudStatus('Đang lắng nghe... hãy nói tự nhiên (tự gửi sau 2.2s im lặng)');
+        updateHudClock();
+        clearMicTimers();
+        micTimerId = setInterval(updateHudClock, 500);
+        spawnRecognizer();
+      };
+
+      const toggleMic = () => {
+        const now = Date.now();
+        if (now - lastToggleTs < 320) return;
+        lastToggleTs = now;
+        if (micActive) {
+          stopMicSession(currentTranscript().length > 0);
+        } else {
+          startMicSession();
+        }
+      };
+
       pttBtn.onclick = toggleMic;
+      if (btnVoiceSendNow) btnVoiceSendNow.onclick = () => stopMicSession(true);
+      if (btnVoiceCancel) btnVoiceCancel.onclick = () => stopMicSession(false);
       window.addEventListener('keydown', (e) => {
         if (e.ctrlKey && e.code === 'Space') { e.preventDefault(); toggleMic(); }
+        else if (e.key === 'Escape' && micActive) { stopMicSession(false); }
       });
     } else {
       pttBtn.disabled = true;

@@ -30,6 +30,13 @@
     "targets": "all",
     "resources": {
       "../../skills": "skills",
+      "../../mcp-tools/mcp_servers.json": "mcp-tools/mcp_servers.json",
+      "../../mcp-tools/servers/browser/*.py": "mcp-tools/servers/browser/",
+      "../../mcp-tools/servers/data_analytics/*.py": "mcp-tools/servers/data_analytics/",
+      "../../mcp-tools/servers/google_workspace/*.py": "mcp-tools/servers/google_workspace/",
+      "../../mcp-tools/servers/pc/*.py": "mcp-tools/servers/pc/",
+      "../../mcp-tools/servers/research/*.py": "mcp-tools/servers/research/",
+      "../../mcp-tools/servers/security_net/*.py": "mcp-tools/servers/security_net/",
       "resources/python_embed": "python_embed"
     },
     "icon": [

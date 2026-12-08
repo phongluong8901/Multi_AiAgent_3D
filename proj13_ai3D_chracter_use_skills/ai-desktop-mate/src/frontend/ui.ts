@@ -6367,6 +6367,7 @@ export function initUi() {
   };
   initSiriVoiceOverlay({
     onSendVoiceMessage: (text) => {
+      toggleBubbleVisibility(true);
       void chatWithLocalLlm(text);
     },
     onSyncHitbox: () => syncHitboxToRust(true),

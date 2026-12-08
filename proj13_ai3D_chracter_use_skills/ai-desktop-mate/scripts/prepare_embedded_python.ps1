@@ -46,6 +46,7 @@ if (-not (Test-Path $PipExe)) {
 
 # Install essential packages used across skills/ & SkillEvolver
 $Packages = @(
+  "mcp",
   "requests",
   "httpx",
   "beautifulsoup4",
