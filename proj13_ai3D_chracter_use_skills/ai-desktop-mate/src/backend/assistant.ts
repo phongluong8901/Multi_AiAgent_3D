@@ -104,6 +104,59 @@ import {
 export { COMPACT_LOCAL_TOOLSET_PROMPT, DESKTOP_TOOLSET_PROMPT, parseAiToolCalls };
 export type { ToolCallItem };
 
+const approvedHighRiskToolsSession = new Set<string>();
+
+function isHighRiskToolCall(toolName: string, riskLevel?: string): boolean {
+  const rk = (riskLevel || '').toLowerCase();
+  if (rk === 'high') return true;
+  return /(?:^|__|_)(?:delete_file|remove_file|rm_|kill_process|run_command|exec_shell|send_email|gmail_send|shutdown|reboot|format_)/i.test(
+    toolName
+  );
+}
+
+function requestHighRiskToolApproval(
+  toolName: string,
+  args: Record<string, unknown>,
+  riskLevel: string
+): Promise<'once' | 'session' | 'deny'> {
+  if (approvedHighRiskToolsSession.has(toolName)) {
+    return Promise.resolve('session');
+  }
+  const requestId = `apr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  return new Promise<'once' | 'session' | 'deny'>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('duck-ws-tool-approval-decision', onDecision);
+      resolve('deny');
+    }, 60_000);
+
+    const onDecision = (ev: Event) => {
+      const det = (ev as CustomEvent<{ requestId?: string; decision?: 'once' | 'session' | 'deny' }>).detail;
+      if (!det || det.requestId !== requestId) return;
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      window.removeEventListener('duck-ws-tool-approval-decision', onDecision);
+      const dec = det.decision === 'once' || det.decision === 'session' ? det.decision : 'deny';
+      resolve(dec);
+    };
+
+    window.addEventListener('duck-ws-tool-approval-decision', onDecision);
+    window.dispatchEvent(
+      new CustomEvent('duck-ws-tool-approval', {
+        detail: {
+          requestId,
+          toolName,
+          args,
+          riskLevel: riskLevel || 'high',
+        },
+      })
+    );
+  });
+}
+
 let activeToolAnimDepth = 0;
 
 async function runWithToolAnim<T>(
@@ -4462,7 +4515,7 @@ const liveWebBuilder = createLiveWebBuilder({
 
 export async function chatWithLocalLlm(
     userText: string,
-    opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean }
+    opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean; imagePaths?: string[] }
   ) {
     appState.isChatting = true;
     if (isBusy) {
@@ -4473,12 +4526,17 @@ export async function chatWithLocalLlm(
     skipNextCloudUserPush = Boolean(opts?.fromWeb);
     hideSuggestionButtons();
 
-    if (await liveWebBuilder.tryHandleChatTurn(userText, opts)) {
+    const initialImagePaths = Array.isArray(opts?.imagePaths)
+      ? opts!.imagePaths.filter((p) => typeof p === 'string' && p.trim().length > 0)
+      : [];
+    const hasUserImages = initialImagePaths.length > 0;
+
+    if (!hasUserImages && (await liveWebBuilder.tryHandleChatTurn(userText, opts))) {
       return;
     }
 
     // Zero-Latency Fast Path: Xử lý tức thì các thao tác máy tính trong 5ms không cần đợi LLM
-      const fastHandled = await tryZeroLatencyFastPath(userText);
+      const fastHandled = hasUserImages ? false : await tryZeroLatencyFastPath(userText);
       if (fastHandled) {
         skipNextCloudUserPush = false;
         appState.isChatting = false;
@@ -4496,7 +4554,9 @@ export async function chatWithLocalLlm(
       createdImagesThisTurn.length = 0;
       const turnStartMs = performance.now();
       window.dispatchEvent(
-        new CustomEvent('duck-ws-user-message', { detail: { text: `${historyTag}${userText}` } })
+        new CustomEvent('duck-ws-user-message', {
+          detail: { text: `${historyTag}${userText}`, imagePaths: initialImagePaths },
+        })
       );
 
       // Background học quy tắc & sự kiện cá nhân từ người dùng
@@ -4556,7 +4616,7 @@ export async function chatWithLocalLlm(
       isBusy = true;
       const myTurnId = ++activeTurnSeq;
       activeTurnAbortReject = null;
-      const useGemini = shouldRouteToGemini(userText, hasPinnedFiles);
+      const useGemini = shouldRouteToGemini(userText, hasPinnedFiles) || hasUserImages;
       emitTurnStatus('ROUTE', 'Đang chuẩn bị ngữ cảnh & định tuyến công cụ...');
 
       // Bật chế độ nhận Token Stream thời gian thực
@@ -4588,6 +4648,7 @@ export async function chatWithLocalLlm(
       const isCasualChat =
         !looksLikeToolTask &&
         !hasPinnedFiles &&
+        !hasUserImages &&
         userText.trim().length < 48 &&
         !/^(?:hãy|hay|làm|lam|viết|viet|kiểm tra|kiem tra|chạy|chay|tính|tinh|xem|tra|lấy|lay)\b/i.test(
           userText.trim()
@@ -4709,6 +4770,10 @@ YÊU CẦU:
           useGemini && !isCasualChat ? buildNativeToolDecls(packRoute?.routed, wantLiveWebApp) : [];
         const activeToolNames = new Set(activeToolDecls.map((t) => t.name));
         const packToolNameSet = new Set((packRoute?.routed || []).map((r) => r.tool_name));
+        const routedRiskMap = new Map<string, string>();
+        for (const r of packRoute?.routed || []) {
+          if (r.risk_level) routedRiskMap.set(r.tool_name, r.risk_level);
+        }
 
         let engine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
         let finalCleanText = '';
@@ -4716,8 +4781,8 @@ YÊU CẦU:
         let consecutiveToolFailures = 0;
         let didSelfVerifyRetry = false;
         let escalatedModelOverride: string | undefined;
-        let pendingVisionPaths: string[] = [];
-        const seenVisionPaths = new Set<string>();
+        let pendingVisionPaths: string[] = [...initialImagePaths];
+        const seenVisionPaths = new Set<string>(initialImagePaths);
         const circuitBreaker = new ToolCircuitBreaker();
         lastToolOutputSummary = '';
 
@@ -4807,11 +4872,16 @@ YÊU CẦU:
             break;
           }
 
-          // Có tool call -> chạy song song các tool dữ liệu/pack (B6), tuần tự ngắn cho tool 3D/cửa sổ
+          // Có tool call -> chạy song song các tool chỉ đọc risk_level=="low", tuần tự cho tool chỉnh sửa/rủi ro
           const parallelBatch: ToolCallItem[] = [];
           const sequentialBatch: ToolCallItem[] = [];
           for (const tc of stepToolCalls) {
-            if (isParallelSafeTool(tc.tool)) {
+            const targetName =
+              tc.tool === 'pack_skill'
+                ? String(tc.params.tool || tc.params.name || tc.params.id || '').trim()
+                : tc.tool;
+            const rk = routedRiskMap.get(targetName);
+            if (isParallelSafeTool(targetName || tc.tool, rk)) {
               parallelBatch.push(tc);
             } else {
               sequentialBatch.push(tc);
@@ -4831,6 +4901,7 @@ YÊU CẦU:
                 const unlockedNames: string[] = [];
                 for (const sk of disc.routed || []) {
                   packToolNameSet.add(sk.tool_name);
+                  if (sk.risk_level) routedRiskMap.set(sk.tool_name, sk.risk_level);
                   if (!activeToolNames.has(sk.tool_name)) {
                     activeToolNames.add(sk.tool_name);
                     const extra = buildNativeToolDecls([sk]).find((d) => d.name === sk.tool_name);
@@ -4879,6 +4950,35 @@ YÊU CẦU:
                 `[TOOL_RESULT ${targetToolName || tc.tool} ok=false] ${guardCheck.reason}`
               );
               return;
+            }
+
+            const resolvedRisk = routedRiskMap.get(targetToolName || tc.tool) || '';
+            const toolLabelForGate = targetToolName || tc.tool;
+            if (isHighRiskToolCall(toolLabelForGate, resolvedRisk)) {
+              emitTurnStatus('APPROVAL', `Đang chờ xác nhận quyền thực thi ${toolLabelForGate}...`);
+              const decision = await requestHighRiskToolApproval(
+                toolLabelForGate,
+                repairedArgs,
+                resolvedRisk || 'high'
+              );
+              if (decision === 'session') {
+                approvedHighRiskToolsSession.add(toolLabelForGate);
+              } else if (decision === 'deny') {
+                stepHadFailure = true;
+                richTraceThisTurn.push({
+                  tool: toolLabelForGate,
+                  pack: '',
+                  module_name: '',
+                  args: repairedArgs,
+                  ok: false,
+                  elapsed_ms: 0,
+                  error: '[DENIED] Người dùng từ chối cấp quyền thực thi công cụ rủi ro cao.',
+                });
+                stepObservations.push(
+                  `[TOOL_RESULT ${toolLabelForGate} ok=false] Người dùng đã từ chối cấp quyền thực thi công cụ rủi ro cao này.`
+                );
+                return;
+              }
             }
 
             const imgsBefore = createdImagesThisTurn.length;
@@ -4933,6 +5033,7 @@ YÊU CẦU:
               const backupAdded: string[] = [];
               for (const sk of backupRoute.routed || []) {
                 packToolNameSet.add(sk.tool_name);
+                if (sk.risk_level) routedRiskMap.set(sk.tool_name, sk.risk_level);
                 if (!activeToolNames.has(sk.tool_name)) {
                   activeToolNames.add(sk.tool_name);
                   const extra = buildNativeToolDecls([sk]).find((d) => d.name === sk.tool_name);

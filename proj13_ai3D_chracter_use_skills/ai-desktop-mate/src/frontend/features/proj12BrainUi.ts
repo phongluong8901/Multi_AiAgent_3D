@@ -1,11 +1,14 @@
 import { invoke } from '@tauri-apps/api/core';
 import { syncCognitiveMemoryWithCloud } from '../../backend/cloudHubClient';
 import {
+  McpServerConfigEntry,
   PackCatalogSummary,
   PackExecResult,
   PackRouteResult,
+  PackSkillEntry,
   RouterKeyTestResult,
   RouterStatusPayload,
+  SkillHealthStats,
   SleepConsolidationResult,
 } from '../../core/types';
 
@@ -227,6 +230,127 @@ export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | nu
   }
 }
 
+function renderProfileBarState(activeProfile: string) {
+  const norm = (activeProfile || 'all').toLowerCase();
+  document
+    .querySelectorAll<HTMLButtonElement>('#tf-pack-profile-bar button[data-pack-profile]')
+    .forEach((btn) => {
+      const prof = (btn.dataset.packProfile || 'all').toLowerCase();
+      btn.className = prof === norm ? 'studio-btn-primary' : 'action-btn';
+    });
+}
+
+export async function refreshMcpServersUi(): Promise<void> {
+  const grid = document.getElementById('tf-mcp-servers-grid');
+  const poolEl = document.getElementById('tf-mcp-pool-summary');
+  if (!grid) return;
+
+  try {
+    const [servers, pool] = await Promise.all([
+      invoke<McpServerConfigEntry[]>('pack_get_mcp_servers'),
+      invoke<{
+        workers_idle: number;
+        workers_active: number;
+        idle_ttl_sec: number;
+        servers?: Record<string, { warm?: boolean; idle_sec?: number }>;
+      }>('pack_get_mcp_pool_status').catch(() => ({
+        workers_idle: 0,
+        workers_active: 0,
+        idle_ttl_sec: 300,
+        servers: {} as Record<string, { warm?: boolean; idle_sec?: number }>,
+      })),
+    ]);
+
+    const warmMap: Record<string, { warm?: boolean; idle_sec?: number }> = pool?.servers || {};
+    const warmCount = Object.values(warmMap).filter((s) => s?.warm).length;
+    if (poolEl) {
+      poolEl.textContent = `[POOL: warm=${warmCount} | py=${pool.workers_idle}idle/${pool.workers_active}run | TTL=${pool.idle_ttl_sec}s]`;
+      poolEl.style.color = warmCount > 0 ? '#6ee7b7' : '#94a3b8';
+    }
+
+    grid.innerHTML = '';
+    for (const srv of servers) {
+      const card = document.createElement('div');
+      card.style.cssText =
+        'padding:7px 8px;border-radius:7px;background:rgba(9,14,28,0.85);border:1px solid rgba(148,163,184,0.2);display:flex;flex-direction:column;gap:5px;';
+
+      const top = document.createElement('div');
+      top.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+
+      const left = document.createElement('label');
+      left.style.cssText = 'display:inline-flex;align-items:center;gap:5px;cursor:pointer;font-size:11px;font-weight:700;color:#e2e8f0;';
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = Boolean(srv.enabled);
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = srv.name;
+      left.append(chk, nameSpan);
+
+      const badges = document.createElement('div');
+      badges.style.cssText = 'display:inline-flex;align-items:center;gap:4px;';
+      const cnt = document.createElement('span');
+      cnt.className = 'badge';
+      cnt.style.cssText = 'font-size:9px;padding:1px 5px;';
+      cnt.textContent = `${srv.tool_count} tools`;
+      const warmInfo = warmMap[srv.name];
+      const stBadge = document.createElement('span');
+      stBadge.className = 'badge';
+      stBadge.style.cssText = warmInfo?.warm
+        ? 'font-size:9px;padding:1px 5px;background:rgba(16,185,129,0.2);color:#6ee7b7;'
+        : 'font-size:9px;padding:1px 5px;color:#94a3b8;';
+      stBadge.textContent = warmInfo?.warm ? `[WARM ${warmInfo.idle_sec ?? 0}s]` : '[COLD]';
+      badges.append(cnt, stBadge);
+      top.append(left, badges);
+
+      const bot = document.createElement('div');
+      bot.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:6px;';
+      const grp = document.createElement('span');
+      grp.style.cssText = 'font-size:9.5px;color:#94a3b8;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      grp.textContent = srv.default_group || srv.script;
+
+      const tierSel = document.createElement('select');
+      tierSel.className = 'studio-input';
+      tierSel.style.cssText = 'width:auto;padding:2px 5px;font-size:9.5px;background:#0b1120;color:#f8fafc;';
+      tierSel.innerHTML =
+        '<option value="mcp_preferred">mcp_preferred</option><option value="local_preferred">local_preferred</option>';
+      tierSel.value = srv.priority_tier === 'local_preferred' ? 'local_preferred' : 'mcp_preferred';
+
+      const applyUpdate = async (patch: { enabled?: boolean; priorityTier?: string }) => {
+        chk.disabled = true;
+        tierSel.disabled = true;
+        const metaLog = document.getElementById('tf-pack-meta-log');
+        if (metaLog) metaLog.textContent = `[MCP CONFIG] Đang cập nhật ${srv.name} và nạp lại danh mục...`;
+        try {
+          await invoke<McpServerConfigEntry[]>('pack_update_mcp_server', {
+            name: srv.name,
+            enabled: patch.enabled ?? null,
+            priorityTier: patch.priorityTier ?? null,
+          });
+          await refreshProj11PacksUi(false);
+        } catch (err) {
+          if (metaLog) metaLog.textContent = `[MCP CONFIG ERR] ${String(err)}`;
+        } finally {
+          chk.disabled = false;
+          tierSel.disabled = false;
+        }
+      };
+
+      chk.addEventListener('change', () => {
+        void applyUpdate({ enabled: chk.checked });
+      });
+      tierSel.addEventListener('change', () => {
+        void applyUpdate({ priorityTier: tierSel.value });
+      });
+
+      bot.append(grp, tierSel);
+      card.append(top, bot);
+      grid.appendChild(card);
+    }
+  } catch (err) {
+    grid.innerHTML = `<div class="dash-sub" style="font-size:10.5px;">[MCP ERR] ${String(err)}</div>`;
+  }
+}
+
 export async function refreshProj11PacksUi(forceReload = false): Promise<void> {
   const countBadge = document.getElementById('tf-packs-count');
   const wmBadge = document.getElementById('tf-pack-wm-badge');
@@ -240,29 +364,78 @@ export async function refreshProj11PacksUi(forceReload = false): Promise<void> {
     cachedPackCatalog = cat;
     if (countBadge) countBadge.textContent = String(cat.total_tools);
     if (wmBadge) wmBadge.textContent = `[$mem: ${cat.working_memory_keys.length}]`;
+    renderProfileBarState(cat.active_profile || 'all');
 
     const packSummary = Object.entries(cat.packs)
       .map(([k, v]) => `${k}: ${v}`)
       .join(' | ');
     if (metaLog) {
-      metaLog.textContent = `[READY] Tổng ${cat.total_tools} tools (${packSummary})\nPython: ${cat.python_exe || 'Chưa tìm thấy python.exe (chế độ đọc tĩnh)'}`;
+      metaLog.textContent = `[READY] Tổng ${cat.total_tools} tools | Profile=${cat.active_profile || 'all'} (${packSummary})\nPython: ${cat.python_exe || 'Chưa tìm thấy python.exe (chế độ đọc tĩnh)'}`;
     }
     renderPackEntriesList(cat.entries.slice(0, 60));
+    void refreshMcpServersUi();
   } catch (err) {
     if (metaLog) metaLog.textContent = `[PACK ERR] ${String(err)}`;
     if (listEl) listEl.innerHTML = `<div class="dash-sub">Lỗi nạp kho Skill Pack: ${String(err)}</div>`;
   }
 }
 
-function renderPackEntriesList(
-  items: Array<{
-    tool_name: string;
-    pack: string;
-    module_name: string;
-    description: string;
-    score?: number;
-  }>
-) {
+type RenderableSkillItem = {
+  tool_name: string;
+  pack: string;
+  module_name: string;
+  description: string;
+  risk_level?: string;
+  score?: number;
+  params?: PackSkillEntry['params'];
+  avg_ms?: number;
+  consecutive_failures?: number;
+};
+
+function createTelemetryBadgesEl(
+  riskLevel: string,
+  health: SkillHealthStats | undefined,
+  fallbackAvgMs?: number,
+  fallbackFail?: number
+): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;';
+
+  const avgMs = health && health.runs > 0 ? Math.round(health.avg_ms) : Math.round(fallbackAvgMs || 0);
+  const runs = health?.runs || 0;
+  const consecFail = health ? health.consecutive_failures : (fallbackFail || 0);
+
+  if (runs > 0 || avgMs > 0) {
+    const latBadge = document.createElement('span');
+    latBadge.className = 'badge';
+    const col = avgMs < 500 ? '#34d399' : avgMs < 2000 ? '#fbbf24' : '#f87171';
+    const bg = avgMs < 500 ? 'rgba(16,185,129,0.16)' : avgMs < 2000 ? 'rgba(245,158,11,0.16)' : 'rgba(239,68,68,0.18)';
+    latBadge.style.cssText = `font-size:9px;padding:1px 5px;color:${col};background:${bg};`;
+    latBadge.textContent = runs > 0 ? `${avgMs}ms (${runs}x)` : `${avgMs}ms`;
+    wrap.appendChild(latBadge);
+  }
+  if (consecFail > 0) {
+    const errBadge = document.createElement('span');
+    errBadge.className = 'badge';
+    errBadge.style.cssText = 'font-size:9px;padding:1px 5px;background:rgba(239,68,68,0.22);color:#fca5a5;';
+    errBadge.textContent = `[ERR x${consecFail}]`;
+    wrap.appendChild(errBadge);
+  }
+  const rk = (riskLevel || 'low').toUpperCase();
+  const rBadge = document.createElement('span');
+  rBadge.className = 'badge';
+  rBadge.style.cssText =
+    rk === 'HIGH'
+      ? 'font-size:9px;padding:1px 5px;background:rgba(239,68,68,0.2);color:#fca5a5;'
+      : rk === 'MEDIUM'
+        ? 'font-size:9px;padding:1px 5px;background:rgba(245,158,11,0.18);color:#fde68a;'
+        : 'font-size:9px;padding:1px 5px;background:rgba(16,185,129,0.14);color:#6ee7b7;';
+  rBadge.textContent = rk;
+  wrap.appendChild(rBadge);
+  return wrap;
+}
+
+function renderPackEntriesList(items: RenderableSkillItem[]) {
   const listEl = document.getElementById('tf-pack-skills-list');
   if (!listEl) return;
   listEl.innerHTML = '';
@@ -271,7 +444,17 @@ function renderPackEntriesList(
     return;
   }
 
+  const catalogByTool = new Map<string, PackSkillEntry>();
+  for (const e of cachedPackCatalog?.entries || []) {
+    catalogByTool.set(e.tool_name, e);
+  }
+
   for (const it of items) {
+    const full = catalogByTool.get(it.tool_name);
+    const params = (it.params && it.params.length > 0 ? it.params : full?.params) || [];
+    const risk = it.risk_level || full?.risk_level || 'low';
+    const health = cachedPackCatalog?.health_stats?.[it.tool_name];
+
     const card = document.createElement('div');
     card.className = 'studio-subcard';
     card.style.marginBottom = '6px';
@@ -281,6 +464,7 @@ function renderPackEntriesList(
     header.style.justifyContent = 'space-between';
     header.style.alignItems = 'center';
     header.style.gap = '6px';
+    header.style.flexWrap = 'wrap';
 
     const title = document.createElement('span');
     title.style.fontSize = '11px';
@@ -288,14 +472,18 @@ function renderPackEntriesList(
     title.style.color = '#7dd3fc';
     title.textContent = it.tool_name;
 
-    const badge = document.createElement('span');
-    badge.className = 'badge';
-    badge.style.fontSize = '9px';
-    badge.textContent =
+    const rightBadges = document.createElement('div');
+    rightBadges.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;';
+    let telemetrySlot = createTelemetryBadgesEl(risk, health, it.avg_ms, it.consecutive_failures);
+    const packBadge = document.createElement('span');
+    packBadge.className = 'badge';
+    packBadge.style.fontSize = '9px';
+    packBadge.textContent =
       typeof it.score === 'number' ? `[${it.pack} | BM25=${it.score}]` : `[${it.pack}]`;
+    rightBadges.append(telemetrySlot, packBadge);
 
     header.appendChild(title);
-    header.appendChild(badge);
+    header.appendChild(rightBadges);
 
     const desc = document.createElement('div');
     desc.style.fontSize = '10.5px';
@@ -306,6 +494,7 @@ function renderPackEntriesList(
     const actRow = document.createElement('div');
     actRow.style.display = 'flex';
     actRow.style.gap = '6px';
+    actRow.style.alignItems = 'center';
 
     const argsInput = document.createElement('input');
     argsInput.type = 'text';
@@ -314,6 +503,114 @@ function renderPackEntriesList(
     argsInput.style.padding = '3px 7px';
     argsInput.placeholder = 'JSON args, vd: {} hoặc {"rows":"$mem_1"}';
     argsInput.value = '{}';
+
+    const formPanel = document.createElement('div');
+    formPanel.style.cssText =
+      'display:none;margin-top:6px;padding:8px;border-radius:7px;background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.28);flex-direction:column;gap:6px;';
+
+    const resultPre = document.createElement('pre');
+    resultPre.style.cssText =
+      'display:none;margin:6px 0 0;padding:7px 9px;border-radius:7px;background:#060b16;border:1px solid rgba(148,163,184,0.24);color:#e2e8f0;font-family:ui-monospace,Consolas,monospace;font-size:10px;max-height:190px;overflow:auto;white-space:pre-wrap;word-break:break-word;';
+
+    const syncFormToJson = () => {
+      const obj: Record<string, unknown> = {};
+      formPanel.querySelectorAll<HTMLElement>('[data-param-name]').forEach((ctrl) => {
+        const key = ctrl.dataset.paramName || '';
+        const ptype = (ctrl.dataset.paramType || 'string').toLowerCase();
+        if (!key) return;
+        if (ctrl instanceof HTMLInputElement && ctrl.type === 'checkbox') {
+          obj[key] = ctrl.checked;
+        } else if (ctrl instanceof HTMLInputElement || ctrl instanceof HTMLSelectElement) {
+          const valStr = ctrl.value;
+          if (valStr === '' && ctrl.dataset.paramRequired !== '1') return;
+          if (ptype.includes('int') || ptype.includes('num') || ptype.includes('float')) {
+            const num = Number(valStr);
+            if (!Number.isNaN(num) && valStr.trim() !== '') obj[key] = num;
+          } else if (ptype.includes('obj') || ptype.includes('arr') || valStr.trim().startsWith('{') || valStr.trim().startsWith('[')) {
+            try {
+              obj[key] = JSON.parse(valStr);
+            } catch {
+              obj[key] = valStr;
+            }
+          } else {
+            obj[key] = valStr;
+          }
+        }
+      });
+      argsInput.value = JSON.stringify(obj);
+    };
+
+    const formBtn = document.createElement('button');
+    formBtn.type = 'button';
+    formBtn.className = 'action-btn';
+    formBtn.style.cssText = 'padding:3px 8px;font-size:10px;flex-shrink:0;';
+    formBtn.textContent = params.length > 0 ? `Form (${params.length})` : 'Form';
+    formBtn.addEventListener('click', () => {
+      const opening = formPanel.style.display === 'none';
+      formPanel.style.display = opening ? 'flex' : 'none';
+      if (opening && formPanel.childElementCount === 0) {
+        if (params.length === 0) {
+          const emptyNote = document.createElement('div');
+          emptyNote.style.cssText = 'font-size:10px;color:#94a3b8;';
+          emptyNote.textContent = 'Tool này không yêu cầu tham số bắt buộc — bấm Chạy Thử để kiểm tra ngay.';
+          formPanel.appendChild(emptyNote);
+        } else {
+          for (const p of params) {
+            const row = document.createElement('div');
+            row.style.cssText = 'display:grid;grid-template-columns:135px 1fr;gap:6px;align-items:center;';
+            const lbl = document.createElement('label');
+            lbl.style.cssText = 'font-size:10px;color:#cbd5e1;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+            lbl.textContent = `${p.name}${p.required ? ' *' : ''} (${p.param_type})`;
+            lbl.title = p.description || p.name;
+
+            let ctrl: HTMLInputElement | HTMLSelectElement;
+            if (p.enum_values && p.enum_values.length > 0) {
+              const sel = document.createElement('select');
+              sel.className = 'studio-input';
+              sel.style.cssText = 'font-size:10px;padding:3px 6px;background:#0b1120;color:#f8fafc;';
+              if (!p.required) {
+                const emptyOpt = document.createElement('option');
+                emptyOpt.value = '';
+                emptyOpt.textContent = '-- (mặc định) --';
+                sel.appendChild(emptyOpt);
+              }
+              for (const ev of p.enum_values) {
+                const opt = document.createElement('option');
+                opt.value = ev;
+                opt.textContent = ev;
+                sel.appendChild(opt);
+              }
+              ctrl = sel;
+            } else if (p.param_type.toLowerCase().includes('bool')) {
+              const chk = document.createElement('input');
+              chk.type = 'checkbox';
+              chk.style.width = '15px';
+              chk.style.height = '15px';
+              ctrl = chk;
+            } else {
+              const inp = document.createElement('input');
+              inp.type =
+                p.param_type.toLowerCase().includes('int') ||
+                  p.param_type.toLowerCase().includes('num') ||
+                  p.param_type.toLowerCase().includes('float')
+                  ? 'number'
+                  : 'text';
+              inp.className = 'studio-input';
+              inp.style.cssText = 'font-size:10px;padding:3px 7px;';
+              inp.placeholder = p.description || p.param_type;
+              ctrl = inp;
+            }
+            ctrl.dataset.paramName = p.name;
+            ctrl.dataset.paramType = p.param_type;
+            ctrl.dataset.paramRequired = p.required ? '1' : '0';
+            ctrl.addEventListener('input', syncFormToJson);
+            ctrl.addEventListener('change', syncFormToJson);
+            row.append(lbl, ctrl);
+            formPanel.appendChild(row);
+          }
+        }
+      }
+    });
 
     const runBtn = document.createElement('button');
     runBtn.type = 'button';
@@ -326,12 +623,15 @@ function renderPackEntriesList(
       runBtn.disabled = true;
       runBtn.textContent = 'Đang chạy...';
       const metaLog = document.getElementById('tf-pack-meta-log');
+      const t0 = performance.now();
       try {
         const res = await invoke<PackExecResult>('pack_execute_skill', {
           toolName: it.tool_name,
           argsJson: argsInput.value.trim() || '{}',
           userQuery: null,
         });
+        const clientMs = Math.round(performance.now() - t0);
+        const shownMs = res.duration_ms > 0 ? res.duration_ms : clientMs;
         if (metaLog) {
           metaLog.textContent = res.ok
             ? `${res.summary_text}`
@@ -341,8 +641,43 @@ function renderPackEntriesList(
         if (wmBadge && res.mem_ref) {
           wmBadge.textContent = `[Latest: ${res.mem_ref}]`;
         }
+        resultPre.style.display = 'block';
+        resultPre.style.borderColor = res.ok
+          ? 'rgba(52, 211, 153, 0.45)'
+          : 'rgba(248, 113, 113, 0.5)';
+        resultPre.textContent = res.ok
+          ? `[OK | ${shownMs}ms${res.mem_ref ? ` | ${res.mem_ref}` : ''}]\n${res.data_json || res.summary_text}`
+          : `[ERROR | ${shownMs}ms]\n${res.error || res.summary_text}`;
+
+        // Update cached health badge inline
+        if (cachedPackCatalog) {
+          cachedPackCatalog.health_stats = cachedPackCatalog.health_stats || {};
+          const prev = cachedPackCatalog.health_stats[it.tool_name] || {
+            runs: 0,
+            successes: 0,
+            failures: 0,
+            avg_ms: 0,
+            consecutive_failures: 0,
+          };
+          const nextRuns = prev.runs + 1;
+          const alpha = nextRuns <= 1 ? 1 : 0.35;
+          const nextHealth: SkillHealthStats = {
+            runs: nextRuns,
+            successes: prev.successes + (res.ok ? 1 : 0),
+            failures: prev.failures + (res.ok ? 0 : 1),
+            avg_ms: prev.avg_ms * (1 - alpha) + shownMs * alpha,
+            consecutive_failures: res.ok ? 0 : prev.consecutive_failures + 1,
+          };
+          cachedPackCatalog.health_stats[it.tool_name] = nextHealth;
+          const nextSlot = createTelemetryBadgesEl(risk, nextHealth);
+          telemetrySlot.replaceWith(nextSlot);
+          telemetrySlot = nextSlot;
+        }
       } catch (e) {
         if (metaLog) metaLog.textContent = `[EXEC ERR] ${String(e)}`;
+        resultPre.style.display = 'block';
+        resultPre.style.borderColor = 'rgba(248, 113, 113, 0.5)';
+        resultPre.textContent = `[EXEC ERR]\n${String(e)}`;
       } finally {
         runBtn.disabled = false;
         runBtn.textContent = 'Chạy Thử';
@@ -350,10 +685,13 @@ function renderPackEntriesList(
     });
 
     actRow.appendChild(argsInput);
+    actRow.appendChild(formBtn);
     actRow.appendChild(runBtn);
     card.appendChild(header);
     card.appendChild(desc);
     card.appendChild(actRow);
+    card.appendChild(formPanel);
+    card.appendChild(resultPre);
     listEl.appendChild(card);
   }
 }
@@ -504,6 +842,40 @@ export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
   document.getElementById('btn-tf-pack-reload')?.addEventListener('click', () => {
     void refreshProj11PacksUi(true);
   });
+
+  document.getElementById('btn-tf-mcp-pool-check')?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    void refreshMcpServersUi();
+  });
+
+  document.getElementById('btn-tf-mcp-reload')?.addEventListener('click', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    void refreshProj11PacksUi(true);
+  });
+
+  document
+    .querySelectorAll<HTMLButtonElement>('#tf-pack-profile-bar button[data-pack-profile]')
+    .forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const prof = btn.dataset.packProfile || 'all';
+        void invoke<string>('pack_set_profile', { profile: prof })
+          .then((applied) => {
+            renderProfileBarState(applied);
+            if (cachedPackCatalog) cachedPackCatalog.active_profile = applied;
+            const metaLog = document.getElementById('tf-pack-meta-log');
+            if (metaLog) {
+              metaLog.textContent = `[PROFILE] Đã bật hồ sơ ưu tiên "${applied}" cho BM25 Router (giảm nhiễu và tiết kiệm token).`;
+            }
+            const qInp = document.getElementById('tf-pack-route-input') as HTMLInputElement | null;
+            if (qInp?.value.trim()) {
+              document.getElementById('btn-tf-pack-route-test')?.click();
+            }
+          })
+          .catch(() => { });
+      });
+    });
 
   document.getElementById('btn-tf-pack-smoke-safe')?.addEventListener('click', async (ev) => {
     const btn = ev.currentTarget as HTMLButtonElement;

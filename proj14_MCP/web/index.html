@@ -122,6 +122,108 @@
       padding: 12px 18px 8px;
     }
 
+    .previews-box {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .previews-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .previews-refresh {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 6px;
+      padding: 2px 7px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .previews-refresh:hover { color: var(--text); border-color: var(--accent); }
+
+    .previews-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
+    .preview-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(59, 130, 246, 0.14);
+      border: 1px solid rgba(59, 130, 246, 0.28);
+      color: #93c5fd;
+      font-size: 11.5px;
+      font-weight: 500;
+      text-decoration: none;
+    }
+
+    .preview-link:hover { background: rgba(59, 130, 246, 0.26); color: #fff; }
+
+    .preview-launch-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      color: #34d399;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .preview-launch-btn:hover { background: #059669; color: #fff; }
+    .preview-stop-btn {
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.3);
+      color: #f87171;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .preview-stop-btn:hover { background: #dc2626; color: #fff; }
+    .preview-env-btn {
+      padding: 4px 7px;
+      border-radius: 7px;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      color: #fbbf24;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .preview-env-btn:hover { background: #d97706; color: #fff; }
+    .env-modal-backdrop {
+      position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65); z-index: 80;
+      display: none; align-items: center; justify-content: center; padding: 16px;
+    }
+    .env-modal-backdrop.open { display: flex; }
+    .env-modal {
+      width: 100%; max-width: 520px; background: var(--panel); border: 1px solid var(--border);
+      border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 12px;
+    }
+    .env-textarea {
+      width: 100%; min-height: 170px; background: var(--code-bg); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px;
+    }
+
     .search-input {
       width: 100%;
       background: var(--panel-2);
@@ -495,6 +597,41 @@
       font-weight: 600;
     }
 
+    .inline-preview-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px solid rgba(16, 185, 129, 0.28);
+      width: 100%;
+    }
+
+    .inline-preview-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: #34d399;
+      margin-right: 4px;
+    }
+
+    .inline-preview-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: #059669;
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s;
+    }
+
+    .inline-preview-btn:hover { background: #047857; }
+
     /* Composer */
     .composer-wrap {
       padding: 14px 24px 18px;
@@ -589,6 +726,12 @@
         <input id="autoRouteToggle" type="checkbox" checked style="accent-color: #3b82f6; width: 15px; height: 15px;" />
       </label>
       <div class="status-row">
+        <span>Model LLM</span>
+        <select id="modelSelect" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 11.5px; max-width: 170px;">
+          <option value="">Mac dinh (.env)</option>
+        </select>
+      </div>
+      <div class="status-row">
         <span>Gioi han tool / luot</span>
         <select id="maxToolsSelect" style="background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 2px 6px; font-size: 12px;">
           <option value="15">15 tools</option>
@@ -608,6 +751,16 @@
       <div class="status-row">
         <span>Tong token phien</span>
         <strong id="sessionTotalTokens" style="color: #60a5fa;">0</strong>
+      </div>
+    </div>
+
+    <div class="previews-box">
+      <div class="previews-head">
+        <span>Web Apps (Mo nhanh)</span>
+        <button type="button" class="previews-refresh" id="refreshPreviewsBtn">Tai lai</button>
+      </div>
+      <div class="previews-list" id="previewsList">
+        <span style="font-size: 11.5px; color: var(--muted);">Chua co web app nao</span>
       </div>
     </div>
 
@@ -682,6 +835,21 @@
     </footer>
   </main>
 
+  <div class="env-modal-backdrop" id="envModalBackdrop">
+    <div class="env-modal">
+      <div style="display:flex;justify-content:space-between;align-items:center;">
+        <strong id="envModalTitle">Cau hinh .env / API Secrets</strong>
+        <button type="button" class="previews-refresh" id="envModalClose">Dong</button>
+      </div>
+      <p style="font-size:12px;color:var(--muted);">Nhap moi bien tren 1 dong dang <code>KEY=VALUE</code> (VD: <code>STRIPE_API_KEY=...</code>, <code>DATABASE_URL=...</code>). File se duoc luu thang vao <code>.env</code> cua du an.</p>
+      <textarea id="envModalInput" class="env-textarea" placeholder="API_KEY=your_secret_key&#10;DATABASE_URL=sqlite:///./store.db"></textarea>
+      <div style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn" id="envSaveBtn">Luu .env</button>
+        <button type="button" class="btn btn-primary" id="envSaveRestartBtn">Luu &amp; Khoi dong lai App</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const serversListEl = document.getElementById("serversList");
     const toolSearchEl = document.getElementById("toolSearch");
@@ -697,6 +865,7 @@
 
     let allServers = [];
     let enabledServers = new Set();
+    let cachedPreviews = [];
     let isBusy = false;
 
     function escapeHtml(str) {
@@ -802,11 +971,136 @@
       document.getElementById("sessionTotalTokens").textContent = fmt(su.total_tokens);
     }
 
+    let envCurrentProject = "";
+
+    async function openEnvEditor(projectName) {
+      envCurrentProject = projectName;
+      document.getElementById("envModalTitle").textContent = `Cau hinh .env: ${projectName}`;
+      const inp = document.getElementById("envModalInput");
+      inp.value = "";
+      document.getElementById("envModalBackdrop").classList.add("open");
+      try {
+        const res = await fetch(`/api/project-env/${encodeURIComponent(projectName)}`);
+        const data = await res.json();
+        inp.value = data.content || "";
+      } catch {}
+    }
+
+    async function saveProjectEnv(restartAfter = false) {
+      if (!envCurrentProject) return;
+      const content = document.getElementById("envModalInput").value;
+      const res = await fetch(`/api/project-env/${encodeURIComponent(envCurrentProject)}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      });
+      if (!res.ok) { alert("Loi khi luu file .env"); return; }
+      document.getElementById("envModalBackdrop").classList.remove("open");
+      if (restartAfter) {
+        await stopFullstackApp(envCurrentProject);
+        await launchFullstackApp(envCurrentProject, null);
+      }
+    }
+
+    document.getElementById("envModalClose")?.addEventListener("click", () => {
+      document.getElementById("envModalBackdrop").classList.remove("open");
+    });
+    document.getElementById("envSaveBtn")?.addEventListener("click", () => saveProjectEnv(false));
+    document.getElementById("envSaveRestartBtn")?.addEventListener("click", () => saveProjectEnv(true));
+
+    async function launchFullstackApp(projectName, btnEl) {
+      const origText = btnEl ? btnEl.textContent : "";
+      if (btnEl) { btnEl.disabled = true; btnEl.textContent = "Dang chay BE..."; }
+      try {
+        const res = await fetch(`/api/launch/${encodeURIComponent(projectName)}`, { method: "POST" });
+        const data = await res.json();
+        if (!res.ok) {
+          alert(`Khong the khoi dong ${projectName}: ${data.error || "Loi khong xac dinh"}`);
+        } else {
+          window.open(data.url, "_blank", "noopener,noreferrer");
+          await loadPreviews();
+        }
+      } catch (err) {
+        alert(`Loi ket noi khi khoi dong ${projectName}: ${err.message}`);
+      } finally {
+        if (btnEl) { btnEl.disabled = false; btnEl.textContent = origText; }
+      }
+    }
+
+    async function stopFullstackApp(projectName) {
+      await fetch(`/api/stop/${encodeURIComponent(projectName)}`, { method: "POST" });
+      await loadPreviews();
+    }
+
+    async function loadPreviews() {
+      const host = document.getElementById("previewsList");
+      if (!host) return;
+      try {
+        const res = await fetch("/api/previews");
+        const data = await res.json();
+        const projects = data.projects || [];
+        cachedPreviews = projects;
+        if (projects.length === 0) {
+          host.innerHTML = `<span style="font-size: 11.5px; color: var(--muted);">Chua co web app nao</span>`;
+          return;
+        }
+        host.innerHTML = "";
+        for (const p of projects) {
+          if (p.kind === "fullstack") {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "preview-launch-btn";
+            btn.textContent = p.running ? `Mo ${p.name} (:${p.port})` : `Chay & Mo ${p.name}`;
+            btn.addEventListener("click", () => launchFullstackApp(p.name, btn));
+            host.appendChild(btn);
+            const envBtn = document.createElement("button");
+            envBtn.type = "button";
+            envBtn.className = "preview-env-btn";
+            envBtn.textContent = ".env";
+            envBtn.title = "Cau hinh API keys & secrets (.env)";
+            envBtn.addEventListener("click", () => openEnvEditor(p.name));
+            host.appendChild(envBtn);
+            if (p.running) {
+              const stopBtn = document.createElement("button");
+              stopBtn.type = "button";
+              stopBtn.className = "preview-stop-btn";
+              stopBtn.textContent = "Dung";
+              stopBtn.addEventListener("click", () => stopFullstackApp(p.name));
+              host.appendChild(stopBtn);
+            }
+          } else {
+            for (const f of p.files) {
+              const a = document.createElement("a");
+              a.className = "preview-link";
+              a.href = f.url;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              a.innerHTML =
+                `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>` +
+                (p.name === f.name ? escapeHtml(f.name) : `${escapeHtml(p.name)}/${escapeHtml(f.name)}`);
+              host.appendChild(a);
+            }
+          }
+        }
+      } catch (err) {
+        host.innerHTML = `<span style="font-size: 11.5px; color: var(--muted);">Khong tai duoc preview</span>`;
+      }
+    }
+
     async function loadStatus() {
       try {
         const res = await fetch("/api/status");
         const data = await res.json();
         document.getElementById("modelName").textContent = data.model || "Gemini";
+        const modelSel = document.getElementById("modelSelect");
+        if (modelSel && data.available_models && modelSel.options.length <= 1) {
+          modelSel.innerHTML = data.available_models
+            .map((m) => `<option value="${escapeHtml(m)}" ${m === data.model ? "selected" : ""}>${escapeHtml(m)}</option>`)
+            .join("");
+          modelSel.addEventListener("change", () => {
+            document.getElementById("modelName").textContent = modelSel.value || data.model;
+          });
+        }
         if (data.error) {
           document.getElementById("statusPill").textContent = "Loi khoi tao";
           document.getElementById("topbarSummary").textContent = data.error;
@@ -832,6 +1126,27 @@
         document.getElementById("statusPill").textContent = "Mat ket noi";
         setTimeout(loadStatus, 3000);
       }
+    }
+
+    function detectPreviewLinks(content, toolCalls) {
+      if (!cachedPreviews.length) return [];
+      const hay = (
+        String(content || "") + " " +
+        (toolCalls || []).map((tc) => JSON.stringify(tc.args || {}) + " " + String(tc.result || "")).join(" ")
+      ).toLowerCase();
+      const matched = [];
+      for (const proj of cachedPreviews) {
+        if (hay.includes(proj.name.toLowerCase())) {
+          if (proj.kind === "fullstack") {
+            matched.push({ kind: "fullstack", project: proj.name, label: `Chay & Mo Fullstack: ${proj.name}` });
+          } else {
+            for (const f of proj.files) {
+              matched.push({ kind: "static", label: `${proj.name}/${f.name}`, url: f.url });
+            }
+          }
+        }
+      }
+      return matched;
     }
 
     function appendMessage(role, content, toolCalls = [], isError = false, usageInfo = null) {
@@ -886,6 +1201,47 @@
       }
       row.appendChild(bubble);
 
+      if (role === "assistant" && !isError) {
+        const previewLinks = detectPreviewLinks(content, toolCalls);
+        if (previewLinks.length > 0) {
+          const pBar = document.createElement("div");
+          pBar.className = "inline-preview-bar";
+          const lbl = document.createElement("span");
+          lbl.className = "inline-preview-label";
+          lbl.textContent = "Mo nhanh Web App:";
+          pBar.appendChild(lbl);
+          for (const lk of previewLinks) {
+            if (lk.kind === "fullstack") {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "inline-preview-btn";
+              btn.style.border = "none";
+              btn.style.cursor = "pointer";
+              btn.textContent = lk.label;
+              btn.addEventListener("click", () => launchFullstackApp(lk.project, btn));
+              pBar.appendChild(btn);
+              const envBtn = document.createElement("button");
+              envBtn.type = "button";
+              envBtn.className = "preview-env-btn";
+              envBtn.textContent = "Cau hinh .env / API Key";
+              envBtn.addEventListener("click", () => openEnvEditor(lk.project));
+              pBar.appendChild(envBtn);
+            } else {
+              const a = document.createElement("a");
+              a.className = "inline-preview-btn";
+              a.href = lk.url;
+              a.target = "_blank";
+              a.rel = "noopener noreferrer";
+              a.innerHTML =
+                `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>` +
+                `${escapeHtml(lk.label)}`;
+              pBar.appendChild(a);
+            }
+          }
+          row.appendChild(pBar);
+        }
+      }
+
       if (role === "assistant" && usageInfo) {
         const fmt = (n) => Number(n || 0).toLocaleString("en-US");
         const bar = document.createElement("div");
@@ -928,6 +1284,7 @@
             active_servers: Array.from(enabledServers),
             auto_route: autoRouteToggleEl ? autoRouteToggleEl.checked : true,
             max_tools: maxToolsSelectEl ? Number(maxToolsSelectEl.value) : 20,
+            model: document.getElementById("modelSelect") ? document.getElementById("modelSelect").value : "",
           }),
         });
         const data = await res.json();
@@ -936,6 +1293,7 @@
         } else {
           const u = data.usage || {};
           updateSessionUsage(data.session_usage);
+          await loadPreviews();
           appendMessage("assistant", data.reply || "", data.tool_calls || [], false, {
             tools_sent: data.tools_sent || 0,
             total_tools: data.total_tools || 0,
@@ -988,7 +1346,10 @@
       if (emptyStateEl) emptyStateEl.style.display = "block";
     });
 
+    document.getElementById("refreshPreviewsBtn")?.addEventListener("click", loadPreviews);
+
     loadStatus();
+    loadPreviews();
   </script>
 </body>
 </html>

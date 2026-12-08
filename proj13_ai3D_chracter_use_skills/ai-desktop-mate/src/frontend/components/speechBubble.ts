@@ -113,10 +113,11 @@ export const speechBubbleHtml = `
 
     <!-- THANH FILE ĐANG GHIM TRONG THANH CHAT -->
     <div id="chat-pinned-files-bar" class="chat-pinned-files-bar" style="display: none;"></div>
+    <div id="bubble-paste-preview" style="display: none; gap: 6px; flex-wrap: wrap; align-items: center; margin: 4px 0;"></div>
 
     <!-- KHUNG NHẬP HỎI ĐÁP & RA LỆNH NHANH -->
     <div class="bubble-input-row">
-      <input id="bubble-input" class="bubble-input" type="text" placeholder="Hỏi nhanh hoặc kéo thả file..." />
+      <input id="bubble-input" class="bubble-input" type="text" placeholder="Hỏi nhanh, kéo thả file hoặc Ctrl+V dán ảnh..." />
       <input id="any-file-input" type="file" multiple accept=".pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.log,.md" style="display: none;" />
       <button id="btn-feed-file-btn" class="bubble-btn-file" type="button" title="Chọn hoặc kéo thả file vào Vịt để ghim vào thanh chat">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">

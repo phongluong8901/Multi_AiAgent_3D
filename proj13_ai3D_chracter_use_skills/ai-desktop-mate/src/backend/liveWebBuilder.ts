@@ -793,7 +793,7 @@ async function buildSafeLiveSkillsPromptBlock(
 
   const block = [
     '',
-    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, VÀ `window.DuckSkills.fetch / fetchJson / fetchText` proxy HTTPS GET/POST/PUT/DELETE/Headers không lỗi CORS, KÈM `window.DuckTools` gồm `ai`, `notify`, `clipboard`, `speak`, `openUrl` — BẮT BUỘC gọi ĐẦY ĐỦ các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không dùng số giả):',
+    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, `window.DuckTools.callMcp(server, tool, args)` + `listMcpTools()` gọi 1,417 MCP tools an toàn, VÀ `window.DuckSkills.fetch / fetchJson / fetchText` proxy HTTPS GET/POST/PUT/DELETE/Headers không lỗi CORS, KÈM `window.DuckTools` gồm `ai`, `notify`, `clipboard`, `speak`, `openUrl` — BẮT BUỘC gọi ĐẦY ĐỦ các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không dùng số giả):',
     ...lines,
     `Ví dụ gọi trong JS: ${exampleCalls}`,
     ...probeSections,

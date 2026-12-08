@@ -184,18 +184,26 @@ export class ToolCircuitBreaker {
   }
 }
 
-export function isParallelSafeTool(toolName: string): boolean {
+export function isParallelSafeTool(toolName: string, riskLevel?: string): boolean {
   const low = toolName.toLowerCase();
-  return (
-    low === 'pack_skill' ||
-    low === 'pack_pipeline' ||
+  if (
     low === 'discover_tools' ||
-    low.includes('__') ||
     low === 'weather' ||
     low === 'news' ||
     low === 'bitcoin' ||
     low === 'hardware' ||
     low === 'network' ||
     low === 'git_status'
-  );
+  ) {
+    return true;
+  }
+  if (low === 'pack_skill' || low === 'pack_pipeline' || low.includes('__')) {
+    const rk = (riskLevel || '').toLowerCase();
+    const mutatingName = /(?:delete|remove|kill|send|write|create|update|modify|exec|shell|shutdown|reboot|drop|trash|format_)/i.test(
+      low
+    );
+    if (mutatingName) return false;
+    return rk === 'low' || rk === 'safe' || (rk === '' && low.includes('__') && /(?:get_|list_|read_|search_|check_|fetch_|query_|info|status|stats)/i.test(low));
+  }
+  return false;
 }

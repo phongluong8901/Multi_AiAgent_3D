@@ -11,15 +11,17 @@ Tai lieu tong hop toan bo cac MCP Server, danh sach Tools hien co, va lo trinh n
 | `google_workspace` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 47 | `mcp_servers.json` |
 | `telegram` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 17 | `mcp_servers.json` |
 | `discord` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 15 | `mcp_servers.json` |
-| `pc` (He thong / Desktop) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 400 | `mcp_servers.json` |
-| `web_dev` (Code Web & Dev) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 100 | `mcp_servers.json` |
+| `pc` (He thong / Desktop) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 850 | `mcp_servers.json` |
+| `web_dev` (Code Web & Dev) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 1800 | `mcp_servers.json` |
 | `excel` (Excel chuyen sau) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `data_analytics` (Phan tich du lieu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
+| `data_analytics` (Phan tich du lieu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 125 | `mcp_servers.json` |
 | `security_net` (Mang & Bao mat phong thu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 120 | `mcp_servers.json` |
 | `qa_testing` (QA, Unit Test & STRIDE) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `research` (Web Search, Tin tuc, Thoi tiet) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 500 | `mcp_servers.json` |
+| `research` (Web Search, Tin tuc, Thoi tiet) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 900 | `mcp_servers.json` |
 | `database` (PostgreSQL, MySQL, SQLite) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `browser` (Playwright Chromium) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 325 | `mcp_servers.json` |
+| `browser` (Playwright Chromium) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 475 | `mcp_servers.json` |
+| `embedded` (PlatformIO, ESP32/S3/LVGL/WHO, STM32H743, Luckfox, Orange Pi 6, AIoT, Robotics, HA) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 700 | `mcp_servers.json` |
+| `llm_vlm` (LLM, VLM, Computer Vision, OpenCV, Audio/STT, TTS/Speaker/Talk, Video/FFmpeg, Realtime WebRTC/RTSP, Multimodal RAG, GPU Serving) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 500 | `mcp_servers.json` |
 | `zalo` | Ke hoach | `stdio` | 0 | Chua tich hop |
 
 ---
@@ -165,7 +167,7 @@ Tai lieu tong hop toan bo cac MCP Server, danh sach Tools hien co, va lo trinh n
 
 ---
 
-## 5. Danh sach Tools hien co (`pc` - 400 tools)
+## 5. Danh sach Tools hien co (`pc` - 700 tools)
 
 ### 5.1. Filesystem & Tai lieu (`servers/pc/filesystem_tools.py` - 11 tools)
 
@@ -255,9 +257,12 @@ Tai lieu tong hop toan bo cac MCP Server, danh sach Tools hien co, va lo trinh n
 - `pro_media_doc_tools.py` (50 tools, `pc_doc2_*`): Pillow image filters/watermark/palette/EXIF/concat/contact sheet, pypdf rotate/reverse/remove/encrypt/links, python-docx/openpyxl/Markdown/HTML/SVG.
 - `pro_dev_automation_tools.py` (50 tools, `pc_auto2_*`): UUID/tokens/encoding/hashes/HMAC, time/date/cron/semver/JWT, SQLite schema/integrity, micro-benchmarks, localhost port scan & templates.
 
+### 5.10. Ultra Windows Diagnostics, File/Text, Media/Office & Dev Productivity (`servers/pc/ultra_*.py` - 200 tools)
+- `ultra_win_diag_tools.py` (50 tools, `pc_diag3_*`), `ultra_file_text_tools.py` (50 tools, `pc_txt3_*`), `ultra_media_office_tools.py` (50 tools, `pc_med3_*`), `ultra_dev_productivity_tools.py` (50 tools, `pc_dev3_*`).
+
 ---
 
-## 6. Danh sach Tools hien co (`web_dev` - 100 tools)
+## 6. Danh sach Tools hien co (`web_dev` - 1,200 tools)
 
 ### 6.1. Code, Git & NPM (`servers/web_dev/code_tools.py` - 6 tools)
 
@@ -335,6 +340,30 @@ Tai lieu tong hop toan bo cac MCP Server, danh sach Tools hien co, va lo trinh n
 ### 6.6. Backend, OpenAPI, JWT, Git, SQLite & DevOps (`servers/web_dev/backend_devops_tools.py` - 25 tools)
 `web_generate_openapi_stub`, `web_parse_openapi_spec`, `web_generate_curl_command`, `web_test_cors_preflight`, `web_benchmark_post_api`, `web_diff_json_files`, `web_merge_json_files`, `web_query_json_path`, `web_validate_env_file`, `web_generate_jwt_hs256`, `web_verify_jwt_hs256`, `web_generate_password_hash`, `web_sqlite_list_tables`, `web_sqlite_export_table_csv`, `web_git_recent_commits`, `web_git_file_history`, `web_git_changed_files`, `web_check_python_syntax_dir`, `web_list_python_packages`, `web_generate_docker_compose`, `web_generate_github_actions_ci`, `web_parse_crontab`, `web_ini_to_json`, `web_check_http_redirect_chain`, `web_generate_mock_users_json`.
 
+### 6.7. Fullstack Web App Studio (`servers/web_dev/wd_*.py` - 300 tools)
+- `wd_ui_components_tools.py` (50 tools, `wd_ui_*`): UI components React/Tailwind/HTML5 (Hero, Navbar, Sidebar, KPI, Table, Modal, Drawer, Tabs, Auth, Dashboard, Sparkline, Design Tokens).
+- `wd_nextjs_react_tools.py` (50 tools, `wd_rx_*`): Next.js App Router, Server Actions, Middleware, Zustand, Hooks, Zod, TanStack Query, Route/Client-Server audits.
+- `wd_backend_api_tools.py` (50 tools, `wd_api_*`): FastAPI, Pydantic v2, SQLAlchemy, Express, Prisma, Drizzle, GraphQL, tRPC, Go Gin/net/http, SSE/WS, RBAC, Circuit Breaker.
+- `wd_css_design_tools.py` (50 tools, `wd_css_*`): WCAG contrast, Tailwind 50-950 scale, color harmonies, clamp(), modular type scale, Grid/Flex/Glassmorphism, SVG generators.
+- `wd_perf_seo_a11y_tools.py` (50 tools, `wd_opt_*`): Meta/OG/JSON-LD, PWA manifest/SW, responsive `<picture>`, gzip/bundle budget, HTML/A11y/SEO static scorecard.
+- `wd_devops_test_tools.py` (50 tools, `wd_ops_*`): Multi-stage Dockerfiles, Compose, Nginx, Caddy, Vercel/Netlify/Fly, GitHub Actions, Vitest, Playwright, Pytest, k6, PM2/systemd.
+
+### 6.8. Web App Templates, Interactive JS, React/Next 15, Backend, Motion & Cloud (`servers/web_dev/wd2_*.py` - 300 tools)
+- `wd2_app_templates_tools.py` (50 tools, `wd2_tpl_*`): 10 full-app scaffolds (E-commerce Shop, CRM Kanban, Admin CRUD, Portfolio, AI Chat, Docs, Auth, Expense Tracker, Booking, Blog) + 40 HTML UI blocks.
+- `wd2_interactive_js_tools.py` (50 tools, `wd2_js_*`): 50 drop-in Vanilla JS/TS client logic modules (Store, Router, CRUD repo, SVG charts, Cart, CSV, WS/SSE, DnD, i18n).
+- `wd2_react_next_patterns_tools.py` (50 tools, `wd2_rn_*`): React 19 / Next.js 15 patterns, Stripe/Resend/S3 routes, custom hooks & UI primitives.
+- `wd2_backend_data_tools.py` (50 tools, `wd2_be_*`): SQLAlchemy/FastAPI/Express/Go/Hono/SQL/Redis/Celery/BullMQ/gRPC/GraphQL/Outbox patterns.
+- `wd2_design_motion_tools.py` (50 tools, `wd2_ds_*`): Bento/Masonry/Split/Glass CSS layouts, micro-interactions, 20+ inline SVG icons & illustrations.
+- `wd2_quality_deploy_tools.py` (50 tools, `wd2_qa_*`): Local web project audits (unused CSS, broken local links, meta coverage) + K8s/Helm/Terraform/Cloudflare/Render/CI configs.
+
+### 6.9. Fullstack BE+FE Scaffolds, Widgets, Auth/Payments, DB/SQL, QA & Cloud (`servers/web_dev/wd3_*.py` - 300 tools)
+- `wd3_fullstack_scaffolds_tools.py` (50 tools, `wd3_fs_*`): 5 Fullstack FastAPI+SQLite+FE scaffolds (Store, CRUD, Kanban, Blog, Booking) + 45 fullstack architecture blueprints.
+- `wd3_fe_widgets_tools.py` (50 tools, `wd3_w_*`): 50 interactive FE widgets.
+- `wd3_api_auth_payments_tools.py` (50 tools, `wd3_ap_*`): 50 Backend Auth/Payments/Orders/Rate-limit recipes.
+- `wd3_db_sql_orm_tools.py` (50 tools, `wd3_db_*`): 50 SQL/ORM/Redis/Migration schemas & queries.
+- `wd3_testing_perf_sec_tools.py` (50 tools, `wd3_ts_*`): 50 Testing, Perf, A11y & Security guides.
+- `wd3_cloud_dx_tools.py` (50 tools, `wd3_dx_*`): 50 Cloud, Monorepo, Docker, K8s & DX configs.
+
 ---
 
 ## 7. Danh sach Tools hien co (`excel` - 25 tools)
@@ -364,11 +393,11 @@ File: `servers/qa_testing/qa_tools.py`
 
 ---
 
-## 11. Danh sach Tools hien co (`research`: 500, `database`: 25, `browser`: 325) & Lop Skills
-- **`research` (500 tools - 16 modules)**: 12 modules x 25 tools + 4 modules x 50 tools (`ext_feeds_apis_tools.py`, `ext_analysis_math_tools.py`, `pro_web_intel_tools.py`, `pro_quant_nlp_tools.py`).
+## 11. Danh sach Tools hien co (`research`: 750, `database`: 25, `browser`: 475) & Lop Skills
+- **`research` (750 tools - 21 modules)**: 12 modules x 25 tools + 9 modules x 50 tools (`ext_*`, `pro_*`, `ultra_*`, `crawl_extract_tools.py`, `crawl_data_pipeline_tools.py`, `crawl_pro_sources_tools.py`).
 - **`database` (`servers/database/db_tools.py` - 25 tools)**: 9 PostgreSQL (`db_pg_*`), 9 MySQL (`db_mysql_*`), 7 SQLite & SQL utilities.
-- **`browser` (325 tools - 9 modules)**: 5 modules x 25 tools + 4 modules x 50 tools (`ext_dom_inspect_tools.py`, `ext_interact_qa_tools.py`, `pro_dom_scrape_tools.py`, `pro_e2e_perf_tools.py`).
-- **Lop Skills (`skills/` + `src/core/skill_loader.py`)**: 5 Skills san dung (`daily_briefing`, `windows_security_audit`, `excel_to_analytics_report`, `web_project_audit`, `research_and_summarize`) + 2 tool noi bo `list_skills`, `load_skill`.
+- **`browser` (475 tools - 12 modules)**: 5 modules x 25 tools + 7 modules x 50 tools (`ext_*`, `pro_*`, `ultra_ui_design_audit_tools.py`, `ultra_e2e_network_tools.py`, `ultra_pro_automation_tools.py`).
+- **Lop Skills (`skills/` + `src/core/skill_loader.py`)**: 6 Skills san dung (`daily_briefing`, `windows_security_audit`, `excel_to_analytics_report`, `web_project_audit`, `research_and_summarize`, `pro_web_app_builder`) + 2 tool noi bo `list_skills`, `load_skill`.
 
 ---
 
@@ -414,8 +443,8 @@ File: `servers/qa_testing/qa_tools.py`
 - [x] **Telegram MCP** (17 tools: 8 Bot API + 9 User Account/Telethon)
 - [x] **Discord MCP** (15 tools: 13 Bot API + 2 Webhook)
 - [x] **Google Calendar / Docs / Tasks** (+15 tools vao `google_workspace`)
-- [x] **PC / System MCP** (400 tools: Filesystem + System + Utils + Advanced + Windows Ops + File/Media/PDF/Excel/Word + Extended + Pro System/FS/Media/Automation)
-- [x] **Web Dev MCP** (100 tools: Code/Git/NPM + HTTP/Port + Debug/SEO/SSL + Extra Dev + Frontend/UI/CSS/SVG + Backend/OpenAPI/JWT/DevOps)
+- [x] **PC / System MCP** (600 tools: Filesystem + System + Utils + Advanced + Windows Ops + File/Media + Extended + Pro + Ultra)
+- [x] **Web Dev MCP** (1,000 tools: Code/Git/NPM + HTTP/Port + Debug/SEO/SSL + Extra Dev + Frontend/Backend + Fullstack Studio + App Templates + Fullstack BE+FE 1,000 tools)
 - [x] **Excel MCP** (25 tools: tao/doc/ghi/cong thuc/dinh dang/loc/sap xep/gop workbook `.xlsx`)
 - [x] **Data Analytics MCP** (25 tools: profile, thong ke mo ta, outliers IQR/Z-score, tuong quan, hoi quy, groupby, pivot, A/B test, t-test, bieu do SVG, bao cao Markdown)
 - [x] **Security & Network Audit MCP** (120 tools phong thu: Network/DNS/TLS + Crypto/AppSec/OWASP SAST + Forensics/Log/SIEM + Blue Team Defense/WAF/IR)
@@ -450,3 +479,12 @@ File: `servers/qa_testing/qa_tools.py`
 | 2026-12-07 | v2.0 | Mo rong tiep `research` (+100 tools len 300 tools) va `browser` (+50 tools len 125 tools), nang tong he thong len 924 MCP tools tren 12 MCP server. |
 | 2026-12-07 | v2.1 | Mo rong dong loat `research` (+100 tools len 400), `browser` (+100 tools len 225), va `pc` (+100 tools len 200), nang tong he thong len 1,224 MCP tools tren 12 MCP server. |
 | 2026-12-07 | v2.2 | Mo rong tiep `pc` (+200 tools len 400), `research` (+100 tools len 500), va `browser` (+100 tools len 325) voi 0 trung lap ten tool, nang tong he thong len 1,624 MCP tools tren 12 MCP server. |
+| 2026-12-08 | v2.3 | Mo rong `web_dev` (+300 tools len 400), `pc` (+200 tools len 600), va `browser` (+100 tools len 425) voi 0 trung lap ten tool, nang tong he thong len 2,224 MCP tools tren 12 MCP server. |
+| 2026-12-08 | v2.4 | Mo rong `web_dev` (+300 tools len 700), `research` (+100 tools len 600), va `browser` (+50 tools len 475) + bo 10 Web App Templates & Mo nhanh tren UI, nang tong he thong len 2,674 MCP tools tren 12 MCP server + 6 Skills. |
+| 2026-12-08 | v2.5 | Mo rong `web_dev` (+300 tools len 1,000) va `research` (+100 tools crawl/extract/pipeline len 700) + Dynamic Tool Discovery (`search_mcp_tools`) & Auto-crawl, nang tong he thong len 3,074 MCP tools tren 12 MCP server + 6 Skills. |
+| 2026-12-08 | v2.6 | Mo rong `web_dev` (+200 tools len 1,200), `research` (+50 tools crawl len 750), va `pc` (+100 tools PowerShell & Automation len 700) + 1-Click Fullstack Launcher tren UI, nang tong he thong len 3,424 MCP tools tren 12 MCP server + 6 Skills. |
+| 2026-12-08 | v2.7 | Mo rong `web_dev` (+300 tools Auth/Orders/Charts/CRUD/Integrations/Ops len 1,500), `pc` (+50 tools PowerShell/.env/Automation len 750), va `research` (+50 tools Deep Crawl/Extract len 800) + sua loi dat hang `shoe_fullstack` + trinh cau hinh `.env` / API Key tren Web UI, nang tong he thong len 3,824 MCP tools tren 12 MCP server + 6 Skills. |
+| 2026-12-08 | v2.8 | Mo rong `web_dev` (+300 tools React/Next.js/TSX UI, Hooks, Scaffolds, Charts, Forms, Testing len 1,800), `research` (+100 tools Multi-Engine Search & Crawl Pipelines len 900), `pc` (+100 tools Windows/Dev Automation len 850), va `data_analytics` (+100 tools Stats/ML & BI/SQL/ETL len 125), nang tong he thong len 4,424 MCP tools tren 12 MCP server + 6 Skills. |
+| 2026-12-08 | v2.9 | Them MCP Server thu 13 `embedded` (500 tools PlatformIO/Firmware/AIoT/Edge AI/Robotics/Home Assistant/AI TTS cho ESP32, ESP32-S3, LVGL, TFT tron cam ung, ESP32-CAM, ESP-WHO, STM32/STM32H743VIT6, Luckfox Pico Zero, Orange Pi/Orange Pi 6), nang tong he thong len 4,924 MCP tools tren 13 MCP server + 6 Skills. |
+| 2026-12-08 | v3.0 | Mo rong `embedded` (+200 tools len 700: RTOS/FreeRTOS/Zephyr, ESP-IDF v5, Embedded Linux/Buildroot/Yocto/DTS, LVGL Pro, NPU/TOPS/RKNN/ONNX, Whisper/Piper/Kokoro TTS, Edge LLM/RKLLM & VLM), nang tong he thong vuot moc **5,124 MCP tools** tren 13 MCP server + 6 Skills. |
+| 2026-12-08 | v3.1 | Them MCP Server thu 14 `llm_vlm` (500 tools chuyen sau LLM, VLM, Computer Vision/OpenCV, YOLO/SAM2/OCR/Tracking, Audio/VAD/STT, TTS/Speaker/Full-Duplex Talk, Video/FFmpeg, Realtime Stream/WebRTC/RTSP, Multimodal RAG & GPU Serving), nang tong he thong len **5,624 MCP tools** tren 14 MCP server + 6 Skills. |

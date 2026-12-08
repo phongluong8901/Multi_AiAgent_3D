@@ -40,6 +40,7 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
      + \`await window.DuckTools.clipboard.read()\` / \`await window.DuckTools.clipboard.write(text)\` -> đọc/chép Clipboard máy tính.
      + \`await window.DuckTools.speak(text, 'happy'|'surprised'|'talk')\` -> cho nhân vật 3D nói chuyện/phản hồi sự kiện trên web app.
      + \`await window.DuckTools.openUrl(url)\` -> mở link ngoài trình duyệt mặc định.
+     + \`await window.DuckTools.callMcp(server, tool, args)\` -> gọi trực tiếp 1,417 MCP tools an toàn (google_workspace, pc, research, browser, security_net, data_analytics) trả về \`{ ok, server, tool, data, error }\` để tạo dashboard sống tự cập nhật; \`await window.DuckTools.listMcpTools(server?)\` -> liệt kê MCP tools khả dụng.
      + \`await window.DuckTools.workspaceFiles.list() / read(filename) / save(filename, content)\` -> liệt kê, đọc, lưu báo cáo (.csv, .json, .md, .txt, .html) vào thư mục \`outputs/\` của Desktop Mate.
    - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`. Nếu API lỗi hoặc chưa trả về dữ liệu, hiển thị hộp lỗi rõ ràng kèm lý do \`res.error\` và nút "Thử lại" — **TUYỆT ĐỐI KHÔNG dùng mock/fake data hay fallback mẫu thay thế**.
 
@@ -713,6 +714,53 @@ export function injectDuckAppRuntimeShim(
         return { ok: false, error: String(err && err.message ? err.message : err) };
       }
     },
+    async listMcpTools(server) {
+      if (!isHttp) return { ok: false, tools: [], error: 'Offline mode' };
+      try {
+        var qs = server ? ('?server=' + encodeURIComponent(String(server))) : '';
+        var res = await fetch(withPinQuery('/api/apps/mcp' + qs), {
+          cache: 'no-store',
+          headers: withPinHeaders()
+        });
+        return await res.json();
+      } catch (err) {
+        return { ok: false, tools: [], error: err && err.message ? err.message : String(err) };
+      }
+    },
+    async callMcp(server, tool, args) {
+      var srv = String(server || '').trim();
+      var tn = String(tool || '').trim();
+      if (!isHttp) {
+        return { ok: false, server: srv, tool: tn, data: null, error: 'Offline mode' };
+      }
+      if (!srv || !tn) {
+        return { ok: false, server: srv, tool: tn, data: null, error: 'Missing MCP server or tool name' };
+      }
+      try {
+        var res = await fetch(withPinQuery('/api/apps/mcp'), {
+          method: 'POST',
+          headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            server: srv,
+            tool: tn,
+            args: (args && typeof args === 'object') ? args : {},
+            pin: lanPin || undefined
+          })
+        });
+        var json = await res.json();
+        if (!res.ok || !json || json.ok === false) {
+          var errMsg = (json && json.error) || ('HTTP ' + res.status);
+          reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + errMsg, 0);
+        }
+        return json && typeof json === 'object'
+          ? json
+          : { ok: false, server: srv, tool: tn, data: null, error: 'Invalid MCP response' };
+      } catch (err) {
+        var msg = err && err.message ? err.message : String(err || 'MCP fetch error');
+        reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + msg, 0);
+        return { ok: false, server: srv, tool: tn, data: null, error: msg };
+      }
+    },
     workspaceFiles: {
       async list() {
         if (!isHttp) return { ok: false, files: [], error: 'Offline mode' };
@@ -1079,7 +1127,7 @@ export async function smokeTestWebAppInHiddenIframe(
     async fetchText() { return { ok: true, status: 200, data: '', text: '' }; }
   };
   window.DuckTools = {
-    async capabilities() { return { ok: true, tools: ['proxy', 'skills', 'ai', 'notify', 'clipboard', 'speak', 'open_url', 'workspace_files'], skills_count: 10 }; },
+    async capabilities() { return { ok: true, tools: ['proxy', 'skills', 'mcp', 'ai', 'notify', 'clipboard', 'speak', 'open_url', 'workspace_files'], skills_count: 10 }; },
     async notify() { return { ok: true }; },
     clipboard: {
       async read() { return { ok: true, text: '' }; },
@@ -1092,7 +1140,9 @@ export async function smokeTestWebAppInHiddenIframe(
     },
     async speak() { return { ok: true }; },
     async ai() { return { ok: true, text: 'ok', data: {} }; },
-    async openUrl() { return { ok: true }; }
+    async openUrl() { return { ok: true }; },
+    async listMcpTools() { return { ok: true, tools: [] }; },
+    async callMcp(server, tool) { return { ok: true, server: String(server || ''), tool: String(tool || ''), data: {} }; }
   };
   window.addEventListener('error', function(ev) {
     errs.push(String((ev && ev.message) || 'Script runtime error'));

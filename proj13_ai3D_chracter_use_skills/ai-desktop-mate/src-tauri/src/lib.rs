@@ -82,11 +82,12 @@ use crate::backend::mini_screen::{
 use crate::backend::skill_evolver_bridge::{
     evolver_activate_version, evolver_delete_skill, evolver_evolve_skill, evolver_get_skill_source,
     evolver_list_skills, evolver_manual_save, workspace_list_outputs, workspace_open_output_file,
-    workspace_read_image_data_url,
+    workspace_read_image_data_url, workspace_save_clipboard_image,
 };
 use crate::backend::skill_pack_adapter::{
-    pack_execute_pipeline, pack_execute_skill, pack_get_catalog, pack_reload_catalog,
-    pack_route_skills, SkillPackState,
+    pack_execute_pipeline, pack_execute_skill, pack_get_catalog, pack_get_mcp_pool_status,
+    pack_get_mcp_servers, pack_reload_catalog, pack_route_skills, pack_set_profile,
+    pack_update_mcp_server, SkillPackState,
 };
 use crate::backend::tarot::{tarot_draw_card, tarot_get_status, tarot_save_ai_reading};
 use crate::backend::telemetry::{
@@ -325,8 +326,12 @@ pub fn run() {
             cog_record_tool_outcome,
             cog_consolidate_sleep,
             pack_get_catalog,
+            pack_get_mcp_pool_status,
+            pack_get_mcp_servers,
             pack_reload_catalog,
             pack_route_skills,
+            pack_set_profile,
+            pack_update_mcp_server,
             pack_execute_skill,
             pack_execute_pipeline,
             cloud_sync_cognitive_memory,
@@ -343,6 +348,7 @@ pub fn run() {
             evolver_delete_skill,
             workspace_list_outputs,
             workspace_read_image_data_url,
+            workspace_save_clipboard_image,
             workspace_open_output_file,
             live_app_publish,
             live_app_get_source,

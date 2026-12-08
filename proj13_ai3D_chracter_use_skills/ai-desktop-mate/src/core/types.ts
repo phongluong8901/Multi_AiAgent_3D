@@ -756,6 +756,23 @@ export interface SleepConsolidationResult {
   playbooks_count: number;
 }
 
+export interface SkillHealthStats {
+  runs: number;
+  successes: number;
+  failures: number;
+  avg_ms: number;
+  consecutive_failures: number;
+}
+
+export interface McpServerConfigEntry {
+  name: string;
+  enabled: boolean;
+  priority_tier: string;
+  default_group: string;
+  script: string;
+  tool_count: number;
+}
+
 export interface PackSkillEntry {
   tool_name: string;
   pack: string;
@@ -779,6 +796,8 @@ export interface PackCatalogSummary {
   packs: Record<string, number>;
   working_memory_keys: string[];
   entries: PackSkillEntry[];
+  health_stats?: Record<string, SkillHealthStats>;
+  active_profile?: string;
 }
 
 export interface PackRouteResult {
@@ -799,6 +818,8 @@ export interface PackRouteResult {
       enum_values: string[];
     }>;
     antipattern_hint?: string;
+    avg_ms?: number;
+    consecutive_failures?: number;
   }>;
   prompt_block: string;
   python_available: boolean;

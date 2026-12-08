@@ -1291,6 +1291,92 @@ pub fn workspace_read_image_data_url(file_path: String) -> Result<String, String
     Ok(format!("data:{mime};base64,{}", b64_enc_bytes(&bytes)))
 }
 
+fn b64_dec_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() || clean.len() % 4 != 0 {
+        return Err("Chuỗi base64 ảnh không hợp lệ.".to_string());
+    }
+    let val = |c: u8| -> Result<u8, String> {
+        match c {
+            b'A'..=b'Z' => Ok(c - b'A'),
+            b'a'..=b'z' => Ok(c - b'a' + 26),
+            b'0'..=b'9' => Ok(c - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err("Ký tự base64 không hợp lệ.".to_string()),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        let c = if chunk[2] == b'=' { 0 } else { val(chunk[2])? };
+        let d = if chunk[3] == b'=' { 0 } else { val(chunk[3])? };
+        let triple = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+        out.push(((triple >> 16) & 0xff) as u8);
+        if chunk[2] != b'=' {
+            out.push(((triple >> 8) & 0xff) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((triple & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn workspace_save_clipboard_image(
+    base64_data: String,
+    mime_type: String,
+) -> Result<String, String> {
+    let raw_b64 = base64_data
+        .trim()
+        .split_once(";base64,")
+        .map(|(_, b)| b)
+        .unwrap_or_else(|| base64_data.trim());
+    let bytes = b64_dec_bytes(raw_b64)?;
+    if bytes.is_empty() {
+        return Err("Dữ liệu ảnh rỗng.".to_string());
+    }
+    if bytes.len() > 15 * 1024 * 1024 {
+        return Err("Ảnh vượt quá giới hạn 15MB.".to_string());
+    }
+    let mime_low = mime_type.trim().to_ascii_lowercase();
+    let ext = if mime_low.contains("jpeg") || mime_low.contains("jpg") {
+        "jpg"
+    } else if mime_low.contains("webp") {
+        "webp"
+    } else if mime_low.contains("gif") {
+        "gif"
+    } else {
+        "png"
+    };
+
+    let base_outputs = if let Some(root) = resolve_proj12_root() {
+        root.join("outputs")
+    } else if let Some(app_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
+        app_root.join("data").join("outputs")
+    } else {
+        std::env::temp_dir().join("duck_mate_outputs")
+    };
+    let upload_dir = base_outputs.join("clipboard_uploads");
+    std::fs::create_dir_all(&upload_dir)
+        .map_err(|e| format!("Không tạo được thư mục lưu ảnh clipboard: {e}"))?;
+
+    let ts_ms = std::time::SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let rand_tail = (ts_ms ^ 0x5A17) % 10000;
+    let file_path = upload_dir.join(format!("clip_{ts_ms}_{rand_tail}.{ext}"));
+    std::fs::write(&file_path, &bytes)
+        .map_err(|e| format!("Không ghi được file ảnh clipboard: {e}"))?;
+    Ok(file_path.to_string_lossy().to_string())
+}
+
 #[tauri::command]
 pub fn workspace_open_output_file(file_path: String) -> Result<(), String> {
     let p = PathBuf::from(file_path.trim());

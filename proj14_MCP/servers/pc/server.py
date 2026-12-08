@@ -11,6 +11,15 @@ from pro_win_sys_tools import register_pro_win_sys_tools
 from pro_file_ops_tools import register_pro_file_ops_tools
 from pro_media_doc_tools import register_pro_media_doc_tools
 from pro_dev_automation_tools import register_pro_dev_automation_tools
+from ultra_win_diag_tools import register_ultra_win_diag_tools
+from ultra_file_text_tools import register_ultra_file_text_tools
+from ultra_media_office_tools import register_ultra_media_office_tools
+from ultra_dev_productivity_tools import register_ultra_dev_productivity_tools
+from auto_ps_windows_tools import register_auto_ps_windows_tools
+from auto_workflow_runner_tools import register_auto_workflow_runner_tools
+from auto_ps_pro_tools import register_auto_ps_pro_tools
+from auto_win_orchestrator_tools import register_auto_win_orchestrator_tools
+from auto_dev_workflow_tools import register_auto_dev_workflow_tools
 
 mcp = MCPServer("pc")
 register_filesystem_tools(mcp)
@@ -25,6 +34,15 @@ register_pro_win_sys_tools(mcp)
 register_pro_file_ops_tools(mcp)
 register_pro_media_doc_tools(mcp)
 register_pro_dev_automation_tools(mcp)
+register_ultra_win_diag_tools(mcp)
+register_ultra_file_text_tools(mcp)
+register_ultra_media_office_tools(mcp)
+register_ultra_dev_productivity_tools(mcp)
+register_auto_ps_windows_tools(mcp)
+register_auto_workflow_runner_tools(mcp)
+register_auto_ps_pro_tools(mcp)
+register_auto_win_orchestrator_tools(mcp)
+register_auto_dev_workflow_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

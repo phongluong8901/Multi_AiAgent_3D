@@ -460,6 +460,38 @@ export const webCompanionHtml = `<!DOCTYPE html>
       font-size: 11px;
       border-radius: 8px;
     }
+    .web-mic-banner {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 12px;
+      margin: 0 12px 6px 12px;
+      border-radius: 12px;
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      background: rgba(120, 53, 15, 0.28);
+      color: #fef3c7;
+      font-size: 11.5px;
+      line-height: 1.45;
+    }
+    .web-mic-banner.active { display: flex; }
+    .web-mic-banner-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-weight: 600;
+      color: #fde68a;
+    }
+    .web-mic-banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .web-mic-banner-actions button {
+      padding: 4px 9px;
+      font-size: 11px;
+      border-radius: 8px;
+    }
 
     .skill-item {
       background: rgba(2, 6, 23, 0.72);
@@ -578,6 +610,15 @@ export const webCompanionHtml = `<!DOCTYPE html>
           <button class="chip" type="button" data-quick-prompt="kiểm tra dung lượng máy">Dung lượng máy</button>
           <button class="chip" type="button" data-quick-prompt="ping google.com và kiểm tra ipconfig">Kiểm tra mạng</button>
           <button class="chip" type="button" data-quick-prompt="mở agent chrome cổng 9222 rồi liệt kê danh sách tab">Chrome 9222</button>
+        </div>
+
+        <div id="web-mic-banner" class="web-mic-banner" aria-live="polite">
+          <div class="web-mic-banner-head">
+            <span id="web-mic-banner-title">Kiểm tra quyền Micro</span>
+            <button id="btn-web-mic-banner-close" class="danger" type="button" style="padding:2px 7px;font-size:10.5px;">Đóng</button>
+          </div>
+          <div id="web-mic-banner-desc"></div>
+          <div id="web-mic-banner-actions" class="web-mic-banner-actions"></div>
         </div>
 
         <div id="web-voice-hud" class="web-voice-hud" aria-live="polite">
@@ -1251,6 +1292,126 @@ export const webCompanionHtml = `<!DOCTYPE html>
     const voiceHudTimer = document.getElementById('web-voice-hud-timer');
     const btnVoiceSendNow = document.getElementById('btn-web-voice-send');
     const btnVoiceCancel = document.getElementById('btn-web-voice-cancel');
+    const micBanner = document.getElementById('web-mic-banner');
+    const micBannerTitle = document.getElementById('web-mic-banner-title');
+    const micBannerDesc = document.getElementById('web-mic-banner-desc');
+    const micBannerActions = document.getElementById('web-mic-banner-actions');
+    const btnMicBannerClose = document.getElementById('btn-web-mic-banner-close');
+
+    const copyTextQuick = async (txt, btnEl, origLabel) => {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(txt);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = txt;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+        }
+        if (btnEl) {
+          btnEl.textContent = '[COPIED]';
+          setTimeout(() => { btnEl.textContent = origLabel; }, 1600);
+        }
+      } catch {
+        window.prompt('Sao chép đoạn sau:', txt);
+      }
+    };
+
+    const hideMicBanner = () => {
+      if (micBanner) micBanner.classList.remove('active');
+    };
+    if (btnMicBannerClose) btnMicBannerClose.onclick = hideMicBanner;
+
+    const showMicPermissionBanner = (mode) => {
+      if (!micBanner || !micBannerTitle || !micBannerDesc || !micBannerActions) return;
+      micBanner.classList.add('active');
+      micBannerActions.innerHTML = '';
+
+      if (mode === 'insecure') {
+        const flagUrl = 'chrome://flags/#unsafely-treat-insecure-origin-as-secure';
+        micBannerTitle.textContent = '[HTTP LAN] Trình duyệt đang chặn Micro do không phải HTTPS';
+        micBannerDesc.textContent =
+          'Origin hiện tại: ' + location.origin +
+          '. Trên Chrome (Android/PC), dán flag bên dưới lên thanh địa chỉ -> bật Enabled -> dán Origin -> Relaunch. (iPhone Safari cần mở bằng HTTPS).';
+        const b1 = document.createElement('button');
+        b1.type = 'button';
+        b1.className = 'primary';
+        b1.textContent = 'Copy Flag Chrome';
+        b1.onclick = () => void copyTextQuick(flagUrl, b1, 'Copy Flag Chrome');
+        const b2 = document.createElement('button');
+        b2.type = 'button';
+        b2.textContent = 'Copy Origin (' + location.host + ')';
+        b2.onclick = () => void copyTextQuick(location.origin, b2, 'Copy Origin (' + location.host + ')');
+        micBannerActions.appendChild(b1);
+        micBannerActions.appendChild(b2);
+        return;
+      }
+
+      if (mode === 'denied') {
+        micBannerTitle.textContent = '[MIC BỊ CHẶN] Chưa cấp quyền Micro cho trang này';
+        micBannerDesc.textContent =
+          'Nhấn "Xin Quyền Ngay" hoặc chạm biểu tượng ổ khóa / cài đặt cạnh thanh địa chỉ -> Quyền (Permissions) -> Micro -> Cho phép, rồi tải lại trang.';
+      } else {
+        micBannerTitle.textContent = '[MIC] Cần cấp quyền Micro để nói chuyện';
+        micBannerDesc.textContent = 'Bấm nút bên dưới để mở hộp thoại cấp quyền Micro của trình duyệt.';
+      }
+
+      const bGrant = document.createElement('button');
+      bGrant.type = 'button';
+      bGrant.className = 'primary';
+      bGrant.textContent = 'Xin Quyền Micro Ngay';
+      bGrant.onclick = async () => {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+          micBannerDesc.textContent = 'Trình duyệt không hỗ trợ getUserMedia trên kết nối này.';
+          return;
+        }
+        try {
+          const st = await navigator.mediaDevices.getUserMedia({ audio: true });
+          st.getTracks().forEach((t) => t.stop());
+          hideMicBanner();
+          showLivePhase('[MIC OK] Đã cấp quyền Micro — bạn có thể bấm nút Mic để nói.');
+          setTimeout(() => hideLivePhase(), 2600);
+        } catch (err) {
+          micBannerTitle.textContent = '[MIC BỊ TỪ CHỐI] Cần mở quyền trong cài đặt trình duyệt';
+          micBannerDesc.textContent =
+            'Lỗi: ' + String(err && err.name ? err.name : err) +
+            '. Chạm biểu tượng khóa cạnh URL -> Quyền trang web -> Micro -> Cho phép.';
+        }
+      };
+      const bReload = document.createElement('button');
+      bReload.type = 'button';
+      bReload.textContent = 'Tải Lại Trang';
+      bReload.onclick = () => location.reload();
+      micBannerActions.appendChild(bGrant);
+      micBannerActions.appendChild(bReload);
+    };
+
+    const checkMicReadiness = async () => {
+      if (!window.isSecureContext) {
+        showMicPermissionBanner('insecure');
+        return 'insecure';
+      }
+      if (navigator.permissions && navigator.permissions.query) {
+        try {
+          const st = await navigator.permissions.query({ name: 'microphone' });
+          if (st.state === 'denied') {
+            showMicPermissionBanner('denied');
+            return 'denied';
+          }
+          st.onchange = () => {
+            if (st.state === 'granted') hideMicBanner();
+            else if (st.state === 'denied') showMicPermissionBanner('denied');
+          };
+          return st.state;
+        } catch {}
+      }
+      return 'prompt';
+    };
+    void checkMicReadiness();
 
     if (SpeechRec) {
       let rec = null;
@@ -1352,7 +1513,7 @@ export const webCompanionHtml = `<!DOCTYPE html>
           }
           if (code === 'not-allowed' || code === 'service-not-allowed') {
             setHudStatus('Chưa cấp quyền Micro trên trình duyệt');
-            showLivePhase('[MIC] Hãy cho phép quyền Micro trong cài đặt trình duyệt.');
+            showMicPermissionBanner(window.isSecureContext ? 'denied' : 'insecure');
             stopMicSession(false);
             return;
           }
@@ -1394,7 +1555,12 @@ export const webCompanionHtml = `<!DOCTYPE html>
         }
       };
 
-      const startMicSession = () => {
+      const startMicSession = async () => {
+        if (!window.isSecureContext) {
+          showMicPermissionBanner('insecure');
+          return;
+        }
+        hideMicBanner();
         manualStop = false;
         micActive = true;
         committedText = '';
@@ -1416,7 +1582,7 @@ export const webCompanionHtml = `<!DOCTYPE html>
         if (micActive) {
           stopMicSession(currentTranscript().length > 0);
         } else {
-          startMicSession();
+          void startMicSession();
         }
       };
 

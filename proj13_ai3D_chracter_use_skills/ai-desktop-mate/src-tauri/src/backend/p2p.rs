@@ -1807,6 +1807,170 @@ fn handle_http_client(
         return;
     }
 
+    if method == "GET" && path == "/api/apps/mcp" {
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/mcp tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let server_filter = extract_query_param(raw_path, "server");
+        let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+        let tools = crate::backend::skill_pack_adapter::list_safe_web_mcp_tools(
+            pack_state.inner(),
+            server_filter.as_deref(),
+        );
+        let resp = serde_json::json!({ "ok": true, "tools": tools });
+        send_http_response(
+            &mut write_stream,
+            "200 OK",
+            "application/json; charset=utf-8",
+            &resp.to_string(),
+        );
+        return;
+    }
+
+    if method == "POST" && path == "/api/apps/mcp" {
+        if content_length > 65_536 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload vuot gioi han 64KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let app_handle = match check_apps_bridge_auth(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/mcp tu LAN can ma PIN hop le."}"#,
+                );
+                return;
+            }
+        };
+        let server_name = body_json
+            .get("server")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .unwrap_or("");
+        let tool_name = body_json
+            .get("tool")
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .unwrap_or("");
+        if server_name.is_empty() || tool_name.is_empty() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Thieu tham so server hoac tool."}"#,
+            );
+            return;
+        }
+        let args_val = body_json
+            .get("args")
+            .filter(|v| v.is_object())
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+
+        let pack_state = app_handle.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+        match crate::backend::skill_pack_adapter::execute_web_bridge_mcp_sync(
+            pack_state.inner(),
+            server_name,
+            tool_name,
+            args_val,
+        ) {
+            Ok(res) => {
+                let parsed_data: serde_json::Value = serde_json::from_str(&res.data_json)
+                    .unwrap_or_else(|_| serde_json::Value::String(res.data_json.clone()));
+                let resp = serde_json::json!({
+                    "ok": res.ok,
+                    "server": server_name,
+                    "tool": tool_name,
+                    "tool_name": res.tool_name,
+                    "pack": res.pack,
+                    "duration_ms": res.duration_ms,
+                    "data": parsed_data,
+                    "error": res.error,
+                });
+                send_http_response(
+                    &mut write_stream,
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    &resp.to_string(),
+                );
+            }
+            Err(e) => {
+                let status = if e.starts_with("FORBIDDEN:") {
+                    "403 Forbidden"
+                } else {
+                    "400 Bad Request"
+                };
+                let err_json = serde_json::json!({
+                    "ok": false,
+                    "server": server_name,
+                    "tool": tool_name,
+                    "data": null,
+                    "error": e
+                })
+                .to_string();
+                send_http_response(
+                    &mut write_stream,
+                    status,
+                    "application/json; charset=utf-8",
+                    &err_json,
+                );
+            }
+        }
+        return;
+    }
+
     if path == "/api/apps/proxy" && (method == "GET" || method == "POST") {
         if method == "GET" {
             if check_apps_bridge_auth(
@@ -2053,7 +2217,7 @@ fn handle_http_client(
             crate::backend::skill_pack_adapter::list_safe_web_skills(pack_state.inner()).len();
         let resp = serde_json::json!({
             "ok": true,
-            "tools": ["proxy", "skills", "ai", "notify", "clipboard", "speak", "open_url", "workspace_files"],
+            "tools": ["proxy", "skills", "mcp", "ai", "notify", "clipboard", "speak", "open_url", "workspace_files"],
             "skills_count": skills_count
         });
         send_http_response(

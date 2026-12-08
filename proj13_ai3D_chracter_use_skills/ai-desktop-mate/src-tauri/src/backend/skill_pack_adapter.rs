@@ -132,6 +132,18 @@ pub struct PackCatalogSummary {
     pub entries: Vec<PackSkillEntry>,
     #[serde(default)]
     pub health_stats: HashMap<String, SkillHealthStats>,
+    #[serde(default)]
+    pub active_profile: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct McpServerConfigEntry {
+    pub name: String,
+    pub enabled: bool,
+    pub priority_tier: String,
+    pub default_group: String,
+    pub script: String,
+    pub tool_count: usize,
 }
 
 struct PackAdapterInner {
@@ -144,6 +156,7 @@ struct PackAdapterInner {
     working_memory: HashMap<String, serde_json::Value>,
     mem_seq: usize,
     health_stats: HashMap<String, SkillHealthStats>,
+    active_profile: String,
 }
 
 fn load_health_stats_file(path: &Path) -> HashMap<String, SkillHealthStats> {
@@ -736,6 +749,7 @@ impl SkillPackState {
                 working_memory: HashMap::new(),
                 mem_seq: 0,
                 health_stats,
+                active_profile: "all".to_string(),
             })),
         }
     }
@@ -1225,6 +1239,109 @@ pub fn apply_hybrid_bandit_rerank(
     selected
 }
 
+fn profile_pack_bonus(profile: &str, entry: &PackSkillEntry) -> f64 {
+    let p = profile.trim().to_ascii_lowercase();
+    let pack = entry.pack.as_str();
+    match p.as_str() {
+        "dev" => match pack {
+            "code_skills" | "mcp_pc" | "automationPc_skills" | "automationPc_skills_2"
+            | "auto_skills" | "new_skills" => 1.45,
+            "mcp_google_workspace" | "mcp_security_net" | "office_skills" => 0.45,
+            _ => 1.0,
+        },
+        "office" => match pack {
+            "mcp_google_workspace" | "office_skills" | "new_skills" => 1.55,
+            "mcp_security_net" | "code_skills" => 0.45,
+            _ => 1.0,
+        },
+        "security" => match pack {
+            "mcp_security_net" | "mcp_pc" | "mcp_browser" => 1.55,
+            "mcp_google_workspace" | "office_skills" => 0.45,
+            _ => 1.0,
+        },
+        "research" => match pack {
+            "mcp_research" | "mcp_data_analytics" | "mcp_browser" | "search_skills"
+            | "search_skills_2" | "automationWeb_skills" | "automationWeb_skills_2" => 1.55,
+            "mcp_security_net" => 0.45,
+            _ => 1.0,
+        },
+        _ => 1.0,
+    }
+}
+
+fn find_mcp_config_path(skills_root: Option<&Path>) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(sr) = skills_root {
+        if let Some(proj) = sr.parent() {
+            candidates.push(proj.join("mcp-tools").join("mcp_servers.json"));
+        }
+    }
+    if let Some(app_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
+        if let Some(proj) = app_root.parent() {
+            candidates.push(proj.join("mcp-tools").join("mcp_servers.json"));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("mcp-tools").join("mcp_servers.json"));
+            candidates.push(dir.join("_up_").join("mcp-tools").join("mcp_servers.json"));
+            candidates.push(dir.join("resources").join("mcp-tools").join("mcp_servers.json"));
+        }
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
+fn build_mcp_server_entries(
+    cfg_path: &Path,
+    entries: &[PackSkillEntry],
+) -> Result<Vec<McpServerConfigEntry>, String> {
+    let raw = std::fs::read_to_string(cfg_path)
+        .map_err(|e| format!("Không đọc được mcp_servers.json: {e}"))?;
+    let val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Cấu trúc mcp_servers.json không hợp lệ: {e}"))?;
+    let servers_obj = val
+        .get("servers")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "Thiếu khóa `servers` trong mcp_servers.json.".to_string())?;
+
+    let mut out = Vec::with_capacity(servers_obj.len());
+    for (name, cfg) in servers_obj {
+        let enabled = cfg.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
+        let priority_tier = cfg
+            .get("priority_tier")
+            .and_then(|v| v.as_str())
+            .unwrap_or("mcp_preferred")
+            .to_string();
+        let default_group = cfg
+            .get("default_group")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let script = cfg
+            .get("args")
+            .and_then(|v| v.as_array())
+            .and_then(|arr| arr.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let pack_match = format!("mcp_{name}");
+        let tool_count = entries
+            .iter()
+            .filter(|e| e.kind == "mcp_tool" && (e.pack == pack_match || e.module_name == *name))
+            .count();
+        out.push(McpServerConfigEntry {
+            name: name.clone(),
+            enabled,
+            priority_tier,
+            default_group,
+            script,
+            tool_count,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
+}
+
 #[tauri::command]
 pub fn pack_get_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCatalogSummary, String> {
     let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
@@ -1250,7 +1367,95 @@ pub fn pack_get_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCat
         working_memory_keys: wm_keys,
         entries: guard.entries.clone(),
         health_stats: guard.health_stats.clone(),
+        active_profile: guard.active_profile.clone(),
     })
+}
+
+#[tauri::command]
+pub fn pack_set_profile(
+    pack_state: State<'_, SkillPackState>,
+    profile: String,
+) -> Result<String, String> {
+    let norm = match profile.trim().to_ascii_lowercase().as_str() {
+        "dev" | "office" | "security" | "research" => profile.trim().to_ascii_lowercase(),
+        _ => "all".to_string(),
+    };
+    let mut guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+    guard.active_profile = norm.clone();
+    Ok(norm)
+}
+
+#[tauri::command]
+pub fn pack_get_mcp_servers(
+    pack_state: State<'_, SkillPackState>,
+) -> Result<Vec<McpServerConfigEntry>, String> {
+    let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+    let cfg_path = find_mcp_config_path(guard.skills_root.as_deref())
+        .ok_or_else(|| "Không tìm thấy file mcp-tools/mcp_servers.json.".to_string())?;
+    build_mcp_server_entries(&cfg_path, &guard.entries)
+}
+
+#[tauri::command]
+pub fn pack_update_mcp_server(
+    pack_state: State<'_, SkillPackState>,
+    name: String,
+    enabled: Option<bool>,
+    priority_tier: Option<String>,
+) -> Result<Vec<McpServerConfigEntry>, String> {
+    let srv_name = name.trim().to_string();
+    if srv_name.is_empty() {
+        return Err("Tên MCP server không được để trống.".to_string());
+    }
+    let tier_norm = match priority_tier.as_deref() {
+        Some(t) => {
+            let clean = t.trim().to_ascii_lowercase();
+            if clean != "mcp_preferred" && clean != "local_preferred" {
+                return Err("priority_tier phải là mcp_preferred hoặc local_preferred.".to_string());
+            }
+            Some(clean)
+        }
+        None => None,
+    };
+
+    let cfg_path = {
+        let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+        find_mcp_config_path(guard.skills_root.as_deref())
+            .ok_or_else(|| "Không tìm thấy file mcp-tools/mcp_servers.json.".to_string())?
+    };
+
+    let raw = std::fs::read_to_string(&cfg_path)
+        .map_err(|e| format!("Không đọc được mcp_servers.json: {e}"))?;
+    let mut val: serde_json::Value = serde_json::from_str(&raw)
+        .map_err(|e| format!("Cấu trúc mcp_servers.json không hợp lệ: {e}"))?;
+
+    let srv_entry = val
+        .get_mut("servers")
+        .and_then(|v| v.as_object_mut())
+        .and_then(|m| m.get_mut(&srv_name))
+        .and_then(|v| v.as_object_mut())
+        .ok_or_else(|| format!("Không tìm thấy MCP server `{srv_name}` trong mcp_servers.json."))?;
+
+    if let Some(en) = enabled {
+        srv_entry.insert("enabled".to_string(), serde_json::Value::Bool(en));
+    }
+    if let Some(t) = tier_norm {
+        srv_entry.insert("priority_tier".to_string(), serde_json::Value::String(t));
+    }
+
+    let formatted = serde_json::to_string_pretty(&val)
+        .map_err(|e| format!("Lỗi tuần tự hóa mcp_servers.json: {e}"))?;
+    std::fs::write(&cfg_path, format!("{formatted}\n"))
+        .map_err(|e| format!("Không ghi được mcp_servers.json: {e}"))?;
+
+    reset_warm_python_worker();
+    let mut guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&guard.manifest_cache_path);
+    guard.entries = load_or_build_manifest(
+        guard.skills_root.as_deref(),
+        guard.python_exe.as_deref(),
+        &guard.manifest_cache_path,
+    );
+    build_mcp_server_entries(&cfg_path, &guard.entries)
 }
 
 #[tauri::command]
@@ -1282,7 +1487,13 @@ pub fn pack_route_skills(
     let k = top_k.unwrap_or(8).clamp(2, 12);
     let candidate_k = (k * 4).clamp(16, 48);
 
-    let (sub_goals, raw_candidates) = route_entries_bm25(&guard.entries, &query, candidate_k);
+    let (sub_goals, mut raw_candidates) = route_entries_bm25(&guard.entries, &query, candidate_k);
+    if !guard.active_profile.eq_ignore_ascii_case("all") {
+        let prof = guard.active_profile.clone();
+        for (sc, entry) in raw_candidates.iter_mut() {
+            *sc *= profile_pack_bonus(&prof, entry);
+        }
+    }
     let explore_seed = std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
@@ -1465,7 +1676,7 @@ fn resolve_and_repair_args(
 }
 
 const PYTHON_WARM_WORKER: &str = r#"
-import asyncio, contextlib, importlib.util, inspect, json, os, sys, threading, traceback
+import asyncio, contextlib, importlib.util, inspect, json, os, sys, threading, time, traceback
 from contextlib import AsyncExitStack
 from pathlib import Path
 
@@ -1478,21 +1689,47 @@ if str(skills_root) not in sys.path:
 mcp_root = skills_root.parent / "mcp-tools"
 mod_cache = {}
 orig_stdout = sys.stdout
+MCP_IDLE_TTL_SECS = 300.0
 
 class _McpBridge:
     def __init__(self):
         self._loop = None
         self._thread = None
         self._sessions = {}
+        self._last_used = {}
+        self._started_at = {}
+        self._reaper_started = False
 
     def _ensure_loop(self):
         if self._loop is None:
             self._loop = asyncio.new_event_loop()
             self._thread = threading.Thread(target=self._loop.run_forever, daemon=True)
             self._thread.start()
+        if not self._reaper_started:
+            self._reaper_started = True
+            asyncio.run_coroutine_threadsafe(self._reaper_loop(), self._loop)
+
+    async def _reaper_loop(self):
+        while True:
+            await asyncio.sleep(30.0)
+            now = time.monotonic()
+            stale = [
+                name for name, ts in list(self._last_used.items())
+                if (now - ts) > MCP_IDLE_TTL_SECS
+            ]
+            for name in stale:
+                self._last_used.pop(name, None)
+                self._started_at.pop(name, None)
+                pair = self._sessions.pop(name, None)
+                if pair is not None:
+                    try:
+                        await pair[1].aclose()
+                    except Exception:
+                        pass
 
     async def _get_session(self, server_name, rel_script):
         if server_name in self._sessions:
+            self._last_used[server_name] = time.monotonic()
             return self._sessions[server_name][0]
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
@@ -1509,18 +1746,24 @@ class _McpBridge:
         sess = await stack.enter_async_context(ClientSession(read_s, write_s))
         await sess.initialize()
         self._sessions[server_name] = (sess, stack)
+        self._last_used[server_name] = time.monotonic()
+        self._started_at[server_name] = time.time()
         return sess
 
     async def _call_async(self, server_name, rel_script, raw_tool_name, args):
         try:
             sess = await self._get_session(server_name, rel_script)
+            self._last_used[server_name] = time.monotonic()
             result = await sess.call_tool(raw_tool_name, args)
+            self._last_used[server_name] = time.monotonic()
             if getattr(result, "isError", False):
                 err_txt = "\n".join(getattr(c, "text", str(c)) for c in (result.content or []))
                 return {"ok": False, "data": None, "error": err_txt or f"MCP tool {raw_tool_name} failed"}
             parts = [getattr(c, "text", str(c)) for c in (result.content or [])]
             return "\n".join(parts)
         except Exception:
+            self._last_used.pop(server_name, None)
+            self._started_at.pop(server_name, None)
             pair = self._sessions.pop(server_name, None)
             if pair is not None:
                 try:
@@ -1537,6 +1780,19 @@ class _McpBridge:
         )
         return fut.result(timeout=26)
 
+    def status(self):
+        now = time.monotonic()
+        out = {}
+        for name in list(self._sessions.keys()):
+            last = self._last_used.get(name, now)
+            idle_sec = round(max(0.0, now - last), 1)
+            out[name] = {
+                "warm": True,
+                "idle_sec": idle_sec,
+                "ttl_sec": int(MCP_IDLE_TTL_SECS),
+            }
+        return out
+
     def close(self):
         if self._loop is None:
             return
@@ -1547,6 +1803,8 @@ class _McpBridge:
                 except Exception:
                     pass
             self._sessions.clear()
+            self._last_used.clear()
+            self._started_at.clear()
         try:
             asyncio.run_coroutine_threadsafe(_close_all(), self._loop).result(timeout=5)
         except Exception:
@@ -1638,6 +1896,11 @@ for raw_line in sys.stdin:
     if line == "__QUIT__":
         mcp_bridge.close()
         break
+    if line == "__MCP_POOL_STATUS__":
+        out = {"ok": True, "pool": mcp_bridge.status()}
+        orig_stdout.write("__DUCK_WARM_RES__" + json.dumps(out, ensure_ascii=False, default=str) + "\n")
+        orig_stdout.flush()
+        continue
     try:
         job = json.loads(line)
         out = run_job(job)
@@ -1902,6 +2165,56 @@ fn try_execute_via_warm_worker(
             None
         }
     }
+}
+
+#[tauri::command]
+pub fn pack_get_mcp_pool_status() -> Result<serde_json::Value, String> {
+    let pool = warm_py_pool();
+    let (workers_idle, workers_active, mut leased) = {
+        let mut guard = pool.0.lock().map_err(|e| e.to_string())?;
+        let active = guard.active;
+        let idle_total = guard.idle.len();
+        let w = guard.idle.pop();
+        (idle_total, active, w)
+    };
+    let mut servers_status = serde_json::json!({});
+    if let Some(mut worker) = leased.take() {
+        let alive = worker.child.try_wait().ok().flatten().is_none();
+        if alive
+            && worker.stdin.write_all(b"__MCP_POOL_STATUS__\n").is_ok()
+            && worker.stdin.flush().is_ok()
+        {
+            if let Ok(line) = worker.rx.recv_timeout(Duration::from_secs(2)) {
+                let marker = "__DUCK_WARM_RES__";
+                if let Some(pos) = line.rfind(marker) {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(
+                        line[pos + marker.len()..].trim(),
+                    ) {
+                        if let Some(p) = v.get("pool") {
+                            servers_status = p.clone();
+                        }
+                    }
+                }
+            }
+        }
+        if let Ok(mut guard) = pool.0.lock() {
+            if worker.child.try_wait().ok().flatten().is_none() && guard.idle.len() < WARM_POOL_SIZE
+            {
+                guard.idle.push(worker);
+            } else {
+                let _ = worker.child.kill();
+                let _ = worker.child.wait();
+            }
+        }
+        pool.1.notify_one();
+    }
+    Ok(serde_json::json!({
+        "ok": true,
+        "workers_idle": workers_idle,
+        "workers_active": workers_active,
+        "idle_ttl_sec": 300,
+        "servers": servers_status,
+    }))
 }
 
 fn cache_ttl_for_tool(tool_name: &str, args_json: &str) -> Option<i64> {
@@ -2621,6 +2934,110 @@ pub async fn pack_execute_skill(
         user_query,
     );
     Ok(res)
+}
+
+pub fn is_web_bridge_safe_mcp(entry: &PackSkillEntry) -> bool {
+    if entry.kind != "mcp_tool" {
+        return false;
+    }
+    if !(entry.risk_level.eq_ignore_ascii_case("low") || entry.risk_level.eq_ignore_ascii_case("safe")) {
+        return false;
+    }
+    let mlow = entry.method_name.to_ascii_lowercase();
+    for deny in [
+        "delete_", "remove_", "kill_", "shutdown", "reboot", "format_",
+        "send_email", "trash_", "exec_shell", "run_command", "write_file",
+        "modify_", "drop_",
+    ] {
+        if mlow.contains(deny) {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn list_safe_web_mcp_tools(
+    pack_state: &SkillPackState,
+    server_filter: Option<&str>,
+) -> Vec<serde_json::Value> {
+    let Ok(guard) = pack_state.inner.lock() else {
+        return Vec::new();
+    };
+    let srv_trim = server_filter.map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let limit = if srv_trim.is_some() { 500 } else { 200 };
+    guard
+        .entries
+        .iter()
+        .filter(|e| is_web_bridge_safe_mcp(e))
+        .filter(|e| match &srv_trim {
+            Some(sf) => e.module_name.eq_ignore_ascii_case(sf) || e.pack.eq_ignore_ascii_case(&format!("mcp_{sf}")),
+            None => true,
+        })
+        .take(limit)
+        .map(|e| {
+            let params: Vec<serde_json::Value> = e
+                .params
+                .iter()
+                .map(|p| {
+                    serde_json::json!({
+                        "name": p.name,
+                        "param_type": p.param_type,
+                        "required": p.required,
+                        "enum_values": p.enum_values,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "server": e.module_name,
+                "tool": e.method_name,
+                "tool_name": e.tool_name,
+                "description": e.description,
+                "risk_level": e.risk_level,
+                "params": params,
+            })
+        })
+        .collect()
+}
+
+pub fn execute_web_bridge_mcp_sync(
+    pack_state: &SkillPackState,
+    server: &str,
+    tool: &str,
+    args: serde_json::Value,
+) -> Result<PackExecResult, String> {
+    let srv = server.trim();
+    let tname = tool.trim();
+    if srv.is_empty() || tname.is_empty() {
+        return Err("Thieu ten server hoac tool MCP.".to_string());
+    }
+    let resolved_tool_name = {
+        let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+        let pack_alias = format!("mcp_{srv}");
+        let full_alias = format!("mcp_{srv}__{tname}");
+        let entry = guard
+            .entries
+            .iter()
+            .find(|e| {
+                e.kind == "mcp_tool"
+                    && (e.module_name.eq_ignore_ascii_case(srv) || e.pack.eq_ignore_ascii_case(&pack_alias))
+                    && (e.method_name.eq_ignore_ascii_case(tname) || e.tool_name.eq_ignore_ascii_case(&full_alias))
+            })
+            .cloned()
+            .ok_or_else(|| format!("Khong tim thay MCP tool `{srv}/{tname}`."))?;
+        if !is_web_bridge_safe_mcp(&entry) {
+            return Err(format!(
+                "FORBIDDEN: MCP tool `{}` co muc rui ro `{}` khong duoc phep goi truc tiep tu Live Web App.",
+                entry.tool_name, entry.risk_level
+            ));
+        }
+        entry.tool_name
+    };
+    let args_json = if args.is_object() {
+        args.to_string()
+    } else {
+        "{}".to_string()
+    };
+    execute_single_pack_tool_sync(pack_state, &resolved_tool_name, &args_json, None)
 }
 
 #[tauri::command]

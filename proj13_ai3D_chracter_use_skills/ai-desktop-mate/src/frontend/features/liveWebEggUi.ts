@@ -280,14 +280,17 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
 
   modal.style.display = 'flex';
   const errBar = document.getElementById('live-app-error-bar');
+  const errBarWrap = modal.querySelector('.live-app-frame-wrap');
   const codeDrawer = document.getElementById('live-app-code-drawer');
   const codeBtn = document.getElementById('btn-live-app-code');
   const refineStat = document.getElementById('live-app-refine-status');
   if (errBar) errBar.style.display = 'none';
+  if (errBarWrap) errBarWrap.classList.remove('view-split');
   if (codeDrawer) codeDrawer.style.display = 'none';
   const qrPop = document.getElementById('live-app-qr-popover');
   if (qrPop) qrPop.style.display = 'none';
-  if (codeBtn) codeBtn.textContent = 'Xem Code';
+  const codeSpan = codeBtn?.querySelector('span');
+  if (codeSpan) codeSpan.textContent = 'Xem Code';
   if (refineStat) refineStat.textContent = '';
   lastCapturedRuntimeErr = '';
 
@@ -302,6 +305,7 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
     modal.style.top = `${Math.max(16, Math.round((vh - h) / 2))}px`;
   }
 
+  iframe.removeAttribute('srcdoc');
   const cacheBust = `${app.url}${app.url.includes('?') ? '&' : '?'}t=${Date.now()}`;
   iframe.src = cacheBust;
   refreshRollbackButton(app.id);
@@ -859,42 +863,137 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       });
   });
 
-  // Xem & Tải mã nguồn .html
-  const setCodeDrawerOpen = (open: boolean) => {
+  // Split-View Code Editor + Live Preview & Lưu Phiên Bản Mới
+  let liveViewMode: 'app' | 'split' | 'code' = 'app';
+  let loadedSourceAppId = '';
+  const setLiveViewMode = (mode: 'app' | 'split' | 'code') => {
     const drawer = document.getElementById('live-app-code-drawer');
-    const pre = document.getElementById('live-app-code-pre');
-    const codeBtn = document.getElementById('btn-live-app-code');
-    if (!drawer || !pre) return;
-    if (!open) {
+    const editor = document.getElementById('live-app-code-editor') as HTMLTextAreaElement | null;
+    const wrap = document.querySelector('#live-web-app-modal .live-app-frame-wrap');
+    const codeBtnSpan = document.querySelector('#btn-live-app-code span');
+    if (!drawer || !editor) return;
+    liveViewMode = mode;
+
+    document.getElementById('btn-live-view-app')?.classList.toggle('active', mode === 'app');
+    document.getElementById('btn-live-view-split')?.classList.toggle('active', mode === 'split');
+    document.getElementById('btn-live-view-code')?.classList.toggle('active', mode === 'code');
+
+    if (mode === 'app') {
       drawer.style.display = 'none';
-      if (codeBtn) codeBtn.textContent = 'Xem Code';
+      wrap?.classList.remove('view-split');
+      if (codeBtnSpan) codeBtnSpan.textContent = 'Xem Code';
       return;
     }
     if (!currentOpenApp) return;
+    wrap?.classList.toggle('view-split', mode === 'split');
     drawer.style.display = 'flex';
-    if (codeBtn) codeBtn.textContent = 'Ẩn Code';
-    pre.textContent = 'Đang tải mã nguồn HTML5...';
-    window.dispatchEvent(
-      new CustomEvent('duck-request-live-app-source', {
-        detail: {
-          appId: currentOpenApp.id,
-          onReady: (html: string) => {
-            currentCodeText = html || '';
-            pre.textContent = currentCodeText || 'Không đọc được mã nguồn.';
+    if (codeBtnSpan) codeBtnSpan.textContent = mode === 'split' ? 'Đóng Split' : 'Đóng Code';
+
+    if (loadedSourceAppId !== currentOpenApp.id || !editor.value.trim()) {
+      const targetId = currentOpenApp.id;
+      editor.value = '<!-- Đang tải mã nguồn HTML5... -->';
+      window.dispatchEvent(
+        new CustomEvent('duck-request-live-app-source', {
+          detail: {
+            appId: targetId,
+            onReady: (html: string) => {
+              if (!currentOpenApp || currentOpenApp.id !== targetId) return;
+              loadedSourceAppId = targetId;
+              currentCodeText = html || '';
+              editor.value = currentCodeText || '';
+            },
           },
-        },
-      })
-    );
+        })
+      );
+    }
   };
+
+  const previewEditorCode = () => {
+    const editor = document.getElementById('live-app-code-editor') as HTMLTextAreaElement | null;
+    const iframe = getLiveIframe();
+    if (!editor || !iframe || !currentOpenApp) return;
+    currentCodeText = editor.value;
+    const htmlPreview = injectDuckAppRuntimeShim(
+      currentCodeText,
+      currentOpenApp.id,
+      currentOpenApp.accent_color || '#38bdf8'
+    );
+    iframe.srcdoc = htmlPreview;
+    const stat = document.getElementById('live-app-refine-status');
+    if (stat) stat.textContent = '[PREVIEW] Đang xem thử mã vừa sửa (chưa lưu).';
+  };
+
+  const saveEditorCodeAsNewVersion = () => {
+    const editor = document.getElementById('live-app-code-editor') as HTMLTextAreaElement | null;
+    if (!editor || !currentOpenApp) return;
+    const rawHtml = editor.value.trim();
+    if (!rawHtml) return;
+    currentCodeText = editor.value;
+    const saveBtn = document.getElementById('btn-live-app-save-code') as HTMLButtonElement | null;
+    const stat = document.getElementById('live-app-refine-status');
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Đang lưu...';
+    }
+    const targetApp = currentOpenApp;
+    const patchedHtml = injectDuckAppRuntimeShim(
+      rawHtml,
+      targetApp.id,
+      targetApp.accent_color || '#38bdf8'
+    );
+    void invoke<LiveWebAppRecord>('live_app_publish', {
+      title: targetApp.title,
+      summary: targetApp.summary,
+      accentColor: targetApp.accent_color || '#38bdf8',
+      html: patchedHtml,
+      existingId: targetApp.id.startsWith('blob_') ? null : targetApp.id,
+    })
+      .then((saved) => {
+        loadedSourceAppId = saved.id;
+        window.dispatchEvent(
+          new CustomEvent('duck-live-app-updated', {
+            detail: {
+              app: saved,
+              autoOpen: true,
+              message: '[SAVED] Đã lưu phiên bản mới (có thể bấm Hoàn Tác bất kỳ lúc nào).',
+            },
+          })
+        );
+      })
+      .catch((err) => {
+        if (stat) stat.textContent = `[SAVE ERR] ${String(err)}`;
+      })
+      .finally(() => {
+        if (saveBtn) {
+          saveBtn.disabled = false;
+          saveBtn.textContent = 'Lưu Phiên Bản Mới';
+        }
+      });
+  };
+
   document.getElementById('btn-live-app-code')?.addEventListener('click', () => {
-    const drawer = document.getElementById('live-app-code-drawer');
-    setCodeDrawerOpen(!drawer || drawer.style.display === 'none');
+    setLiveViewMode(liveViewMode === 'app' ? 'split' : 'app');
   });
-  document.getElementById('btn-live-app-close-code')?.addEventListener('click', () => {
-    setCodeDrawerOpen(false);
+  document.getElementById('btn-live-view-app')?.addEventListener('click', () => setLiveViewMode('app'));
+  document.getElementById('btn-live-view-split')?.addEventListener('click', () => setLiveViewMode('split'));
+  document.getElementById('btn-live-view-code')?.addEventListener('click', () => setLiveViewMode('code'));
+  document.getElementById('btn-live-app-close-code')?.addEventListener('click', () => setLiveViewMode('app'));
+  document.getElementById('btn-live-app-preview-code')?.addEventListener('click', previewEditorCode);
+  document.getElementById('btn-live-app-save-code')?.addEventListener('click', saveEditorCodeAsNewVersion);
+  document.getElementById('live-app-code-editor')?.addEventListener('input', (ev) => {
+    currentCodeText = (ev.target as HTMLTextAreaElement).value;
+  });
+  document.getElementById('live-app-code-editor')?.addEventListener('keydown', (ev) => {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') {
+      ev.preventDefault();
+      previewEditorCode();
+    } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      saveEditorCodeAsNewVersion();
+    }
   });
 
-  // QR LAN Popover & Ẩn/Hiện Trứng 3D
+  // QR LAN + Share Cloud HTTPS Popover & Ẩn/Hiện Trứng 3D
   applyEggsVisibilityState(false);
   document.getElementById('btn-live-app-toggle-eggs')?.addEventListener('click', () => {
     eggsHidden = !eggsHidden;
@@ -914,7 +1013,7 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     if (btn) {
       btn.textContent = 'Đã Copy';
       window.setTimeout(() => {
-        btn.textContent = 'Sao Chép Link LAN';
+        btn.textContent = 'Sao Chép Link';
       }, 1300);
     }
   });
@@ -929,25 +1028,89 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     const svgBox = document.getElementById('live-app-qr-svg');
     const urlEl = document.getElementById('live-app-qr-url');
     const pinEl = document.getElementById('live-app-qr-pin');
+    const shareStat = document.getElementById('live-app-share-status');
     if (svgBox) svgBox.innerHTML = renderQrCodeSvg(lanUrl, 168);
     if (urlEl) urlEl.textContent = lanUrl;
     if (pinEl) pinEl.textContent = '[Đang kiểm tra PIN P2P...]';
+    if (shareStat) shareStat.textContent = '';
     pop.style.display = 'block';
     void invoke<{ room_code?: string }>('p2p_get_status')
       .then((st) => {
         if (!pinEl) return;
         const pin = (st?.room_code || '').trim();
         pinEl.textContent = pin
-          ? `[PIN P2P / ?pin=${pin}]`
+          ? `[LAN PIN / ?pin=${pin}]`
           : '[Truy cập nội bộ không cần PIN]';
       })
       .catch(() => {
         if (pinEl) pinEl.textContent = '';
       });
   });
+  document.getElementById('btn-live-app-share-cloud')?.addEventListener('click', () => {
+    if (!currentOpenApp) return;
+    const targetApp = currentOpenApp;
+    const shareBtn = document.getElementById('btn-live-app-share-cloud') as HTMLButtonElement | null;
+    const shareStat = document.getElementById('live-app-share-status');
+    const svgBox = document.getElementById('live-app-qr-svg');
+    const urlEl = document.getElementById('live-app-qr-url');
+    const pinEl = document.getElementById('live-app-qr-pin');
+    if (shareBtn) {
+      shareBtn.disabled = true;
+      shareBtn.textContent = 'Đang đẩy Cloud...';
+    }
+    if (shareStat) shareStat.textContent = '[CLOUD] Đang đóng gói & tạo link HTTPS...';
+
+    void (async () => {
+      try {
+        const cfg = await invoke<{ cloud_hub_api_url?: string }>('cloud_get_config');
+        const base = (cfg?.cloud_hub_api_url || '').trim().replace(/\/+$/, '');
+        if (!base) {
+          throw new Error('Chưa cấu hình CLOUD_HUB_API_URL trong Tab Cloud / .env.');
+        }
+        let html = currentCodeText;
+        if (!html || loadedSourceAppId !== targetApp.id) {
+          html = await new Promise<string>((resolve) => {
+            window.dispatchEvent(
+              new CustomEvent('duck-request-live-app-source', {
+                detail: {
+                  appId: targetApp.id,
+                  onReady: (src: string) => resolve(src || ''),
+                },
+              })
+            );
+          });
+        }
+        if (!html.trim()) {
+          throw new Error('Không đọc được mã nguồn HTML của Web App.');
+        }
+        const resp = await fetch(`${base}/api/live-apps/share`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: targetApp.title, html }),
+        });
+        const data = (await resp.json()) as { ok?: boolean; url?: string; error?: string };
+        if (!resp.ok || !data?.ok || !data.url) {
+          throw new Error(data?.error || `HTTP ${resp.status}`);
+        }
+        if (svgBox) svgBox.innerHTML = renderQrCodeSvg(data.url, 168);
+        if (urlEl) urlEl.textContent = data.url;
+        if (pinEl) pinEl.textContent = '[CLOUD HTTPS] Quét QR mở trên mọi mạng (7 ngày)';
+        if (shareStat) shareStat.textContent = '[OK] Đã xuất link Cloud HTTPS thành công!';
+      } catch (err) {
+        if (shareStat) shareStat.textContent = `[ERR] ${String((err as Error)?.message || err)}`;
+      } finally {
+        if (shareBtn) {
+          shareBtn.disabled = false;
+          shareBtn.textContent = 'Chia Sẻ Cloud (HTTPS)';
+        }
+      }
+    })();
+  });
   document.getElementById('btn-live-app-copy-code')?.addEventListener('click', () => {
-    if (!currentCodeText) return;
-    void navigator.clipboard?.writeText(currentCodeText).catch(() => { });
+    const editor = document.getElementById('live-app-code-editor') as HTMLTextAreaElement | null;
+    const txt = editor?.value || currentCodeText;
+    if (!txt) return;
+    void navigator.clipboard?.writeText(txt).catch(() => { });
     const btn = document.getElementById('btn-live-app-copy-code');
     if (btn) {
       btn.textContent = 'Đã Copy!';

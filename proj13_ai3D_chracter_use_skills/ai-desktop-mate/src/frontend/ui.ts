@@ -4122,13 +4122,58 @@ export function syncHitboxToRust(force = false) {
   }).catch(() => { });
 }
 
-export function handleSendMessage() {
-  const text = bubbleInput.value.trim();
-  if (!text) return;
+let pendingBubblePastedImages: { path: string; dataUrl: string }[] = [];
+
+function renderBubblePastePreview() {
+  const strip = document.getElementById('bubble-paste-preview');
+  if (!strip) return;
+  strip.innerHTML = '';
+  if (pendingBubblePastedImages.length === 0) {
+    strip.style.display = 'none';
+    return;
+  }
+  strip.style.display = 'flex';
+  pendingBubblePastedImages.forEach((item, idx) => {
+    const chip = document.createElement('div');
+    chip.style.cssText =
+      'display:inline-flex;align-items:center;gap:4px;padding:2px 5px;border-radius:6px;background:rgba(30,41,59,0.92);border:1px solid rgba(56,189,248,0.45);';
+    const thumb = document.createElement('img');
+    thumb.src = item.dataUrl;
+    thumb.alt = 'Clipboard image';
+    thumb.style.cssText = 'width:32px;height:24px;object-fit:cover;border-radius:4px;display:block;';
+    const rm = document.createElement('button');
+    rm.type = 'button';
+    rm.textContent = 'x';
+    rm.style.cssText =
+      'width:15px;height:15px;border-radius:50%;border:none;background:rgba(239,68,68,0.35);color:#fecaca;font-size:9px;cursor:pointer;line-height:1;';
+    rm.addEventListener('click', () => {
+      pendingBubblePastedImages.splice(idx, 1);
+      renderBubblePastePreview();
+      syncHitboxToRust(true);
+    });
+    chip.append(thumb, rm);
+    strip.appendChild(chip);
+  });
+}
+
+export function handleSendMessage(overrideImagePaths?: string[] | Event) {
+  const rawText = bubbleInput.value.trim();
+  const pastedPaths =
+    Array.isArray(overrideImagePaths) && overrideImagePaths.length > 0
+      ? overrideImagePaths
+      : pendingBubblePastedImages.map((i) => i.path);
+  if (!rawText && pastedPaths.length === 0) return;
+  const text = rawText || 'Hãy phân tích ảnh chụp màn hình tôi vừa dán.';
   bubbleInput.value = '';
+  pendingBubblePastedImages = [];
+  renderBubblePastePreview();
   fireAnimationTrigger('event', 'chat_send', 'enter');
 
   const lower = text.toLowerCase();
+  if (pastedPaths.length > 0) {
+    void chatWithLocalLlm(text, { imagePaths: pastedPaths });
+    return;
+  }
   if (lower === 'đổi avatar' || lower === 'mở studio' || lower === 'vrm') {
     toggleStudioModal(true);
     speakMessage('Tớ đã mở Studio 3D cho bạn rồi! Hãy chọn Preset Anime hoặc file .vrm nhé.');
@@ -6164,10 +6209,12 @@ export function initUi() {
   initAutomationRulesUi(autoDeps);
   initProj12BrainUi(speakMessage);
   initWorkspaceChatUi({
-    onSendChat: (txt) => {
+    onSendChat: (txt, imagePaths) => {
       if (bubbleInput) {
         bubbleInput.value = txt;
-        handleSendMessage();
+        handleSendMessage(imagePaths);
+      } else {
+        void chatWithLocalLlm(txt, imagePaths ? { imagePaths } : undefined);
       }
     },
     onSyncHitbox: () => syncHitboxToRust(true),
@@ -6181,6 +6228,36 @@ export function initUi() {
     onOpenWebChat: () => {
       void handleOpenWebChat();
     },
+  });
+  bubbleInput?.addEventListener('paste', (ev: ClipboardEvent) => {
+    const items = Array.from(ev.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    ev.preventDefault();
+    if (pendingBubblePastedImages.length >= 4) {
+      speakMessage('[CLIPBOARD] Tối đa đính kèm 4 ảnh chụp màn hình mỗi lượt.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      void invoke<string>('workspace_save_clipboard_image', {
+        base64Data: dataUrl,
+        mimeType: file.type || 'image/png',
+      })
+        .then((savedPath) => {
+          pendingBubblePastedImages.push({ path: savedPath, dataUrl });
+          renderBubblePastePreview();
+          syncHitboxToRust(true);
+        })
+        .catch((err) => {
+          speakMessage(`[CLIPBOARD ERR] ${String(err)}`);
+        });
+    };
+    reader.readAsDataURL(file);
   });
   document.getElementById('btn-open-rich-workspace')?.addEventListener('click', () => {
     toggleWorkspaceModal(true, 'chat');

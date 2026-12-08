@@ -42,7 +42,11 @@ SERVER_KEYWORDS: dict[str, set[str]] = {
         "seo", "meta", "ssl", "dns", "jwt", "hmac", "base64", "uuid", "regex",
         "json", "docker", "dockerfile", "sqlite", "sql", "openapi", "sitemap",
         "robots", "favicon", "manifest", "slug", "latency", "link chet",
-        "scaffold", "prototype", "python", "pytest",
+        "scaffold", "prototype", "python", "pytest", "landing", "dashboard",
+        "wcag", "contrast", "lighthouse", "scorecard", "design", "tokens",
+        "giao dien", "tao web", "web app", "ung dung", "component",
+        "ban hang", "cua hang", "shop", "store", "ecommerce", "san pham",
+        "gio hang", "kanban", "crm", "portfolio", "blog",
     },
     "security_net": {
         "bao mat", "security", "network", "mang", "cidr", "subnet", "ip",
@@ -72,7 +76,30 @@ SERVER_KEYWORDS: dict[str, set[str]] = {
         "browser", "trinh duyet", "playwright", "chromium", "mo trang", "goto",
         "click", "bam nut", "dien form", "fill", "scroll", "chup trang web",
         "console log", "network request", "dom", "viewport", "xuat pdf web",
-        "cao du lieu", "scrape",
+        "cao du lieu", "scrape", "crawl", "crawl data", "lay du lieu web",
+    },
+    "embedded": {
+        "embedded", "nhung", "platformio", "pio", "firmware", "arduino", "espidf",
+        "esp32", "esp32s3", "esp32-s3", "esp32cam", "esp32-cam", "esp-who", "esp32-who",
+        "lvgl", "tft", "gc9a01", "cst816s", "st7789", "ili9341", "oled", "lcd", "cam ung",
+        "luckfox", "pico zero", "rv1106", "rv1103", "rknn", "orange pi", "orangepi",
+        "stm32", "stm32h743", "stm32h743vit6", "hal", "fdcan", "dma", "freertos",
+        "led", "ws2812", "mic", "inmp441", "speaker", "loa", "max98357", "i2s",
+        "motor", "dong co", "servo", "stepper", "bldc", "pid", "robot", "robotic",
+        "mqtt", "ble", "lora", "sx1278", "sx1262", "esp-now", "uart", "spi", "i2c",
+        "rs485", "modbus", "can", "ethernet", "lan", "w5500", "camera", "ov2640",
+        "home assistant", "esphome", "iot", "aiot", "ai edge", "tts", "voice", "giong noi",
+        "rtos", "zephyr", "linux", "buildroot", "yocto", "devicetree", "dts",
+        "tops", "npu", "onnx", "rkllm", "whisper", "piper", "kokoro", "llm", "vlm",
+    },
+    "llm_vlm": {
+        "llm", "vlm", "multimodal", "vision", "computer vision", "cv", "opencv", "cv2",
+        "yolo", "yolov8", "yolov11", "sam2", "mediapipe", "ocr", "paddleocr", "tracking",
+        "bytetrack", "face", "nhan dien", "phat hien", "audio", "am thanh", "speaker",
+        "loa", "mic", "talk", "voice", "giong noi", "stt", "tts", "whisper", "piper",
+        "kokoro", "edge-tts", "vad", "diarization", "video", "ffmpeg", "rtsp", "webrtc",
+        "mjpeg", "stream", "realtime", "rag", "embedding", "faiss", "qdrant", "vllm",
+        "sglang", "ollama", "qwen", "llava", "gpu", "vram", "quantize", "gguf",
     },
 }
 
@@ -91,7 +118,24 @@ class MCPAgent:
         self.history: list[types.Content] = []
         self.gemini_tools = self.llm.build_tools(self.mcp.tools_schema)
         self._tool_by_name: dict[str, dict] = {t["name"]: t for t in self.mcp.tools_schema}
+        self.unlocked_tool_names: set[str] = set()
         self._local_skill_tools: list[dict] = [
+            {
+                "name": "search_mcp_tools",
+                "description": (
+                    "Tim kiem va TU DONG MO KHOA (unlock) them cong cu tu kho 2,600+ MCP tools "
+                    "khi chua thay tool phu hop trong danh sach hien tai (VD: query='ecommerce', 'crawl', 'excel', 'wcag', 'docker')."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "Tu khoa mo ta cong viec hoac ten tool can tim."},
+                        "server": {"type": "string", "description": "Tuy chon ten MCP server de thu hep (VD: web_dev, browser, research, pc)."},
+                        "limit": {"type": "integer", "description": "So tool toi da can mo khoa (mac dinh 8, toi da 15)."},
+                    },
+                    "required": ["query"],
+                },
+            },
             {
                 "name": "list_skills",
                 "description": "Liet ke tat ca Skills (quy trinh chuan) hien co trong thu muc skills/.",
@@ -99,7 +143,7 @@ class MCPAgent:
             },
             {
                 "name": "load_skill",
-                "description": "Doc noi dung huong dan quy trinh chi tiet cua mot Skill theo ten (VD: 'daily_briefing', 'windows_security_audit').",
+                "description": "Doc huong dan quy trinh chi tiet cua mot Skill va tu dong mo khoa cac tool lien quan.",
                 "parameters": {
                     "type": "object",
                     "properties": {"skill_name": {"type": "string", "description": "Ten skill can doc."}},
@@ -118,8 +162,44 @@ class MCPAgent:
 
     def reset(self):
         self.history.clear()
+        self.unlocked_tool_names.clear()
         for k in self.session_usage:
             self.session_usage[k] = 0
+
+    def _search_and_unlock_tools(
+        self,
+        query: str,
+        allowed_servers: set[str],
+        server_filter: str = "",
+        limit: int = 8,
+    ) -> list[dict]:
+        norm_q = _normalize_vi(query)
+        q_tokens = [tok for tok in re.findall(r"[a-z0-9_]+", norm_q) if len(tok) >= 2]
+        srv_f = server_filter.strip().lower()
+        scored: list[tuple[float, dict]] = []
+        for tool in self.mcp.tools_schema:
+            srv = self.mcp.tool_to_server.get(tool["name"], "")
+            if srv not in allowed_servers:
+                continue
+            if srv_f and srv.lower() != srv_f:
+                continue
+            name_norm = _normalize_vi(tool["name"].replace("_", " "))
+            desc_norm = _normalize_vi(tool.get("description", ""))
+            score = 0.0
+            if norm_q and norm_q in name_norm:
+                score += 10.0
+            for tok in q_tokens:
+                if tok in name_norm:
+                    score += 4.5
+                elif tok in desc_norm:
+                    score += 1.8
+                elif tok in srv.lower():
+                    score += 1.5
+            if score > 0:
+                scored.append((score, tool))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        k = max(1, min(int(limit or 8), 15))
+        return [t for _, t in scored[:k]]
 
     def select_tools_schema(
         self,
@@ -128,7 +208,7 @@ class MCPAgent:
         auto_route: bool = True,
         max_tools: int = 20,
     ) -> list[dict]:
-        allowed = set(active_servers) if active_servers is not None else set(self.mcp.sessions.keys())
+        allowed = set(active_servers) if active_servers else set(self.mcp.sessions.keys())
         pool = [t for t in self.mcp.tools_schema if self.mcp.tool_to_server.get(t["name"]) in allowed]
 
         if not auto_route or len(pool) <= max_tools:
@@ -174,11 +254,25 @@ class MCPAgent:
         selected: list[dict] = []
         seen: set[str] = set()
 
-        for name in recent_tool_names:
+        for name in (recent_tool_names | self.unlocked_tool_names):
             t = self._tool_by_name.get(name)
-            if t and self.mcp.tool_to_server.get(name) in allowed and name not in seen:
+            if t and self.mcp.tool_to_server.get(name) in allowed and name not in seen and len(selected) < max_tools:
                 selected.append(t)
                 seen.add(name)
+
+        # Universal core tools so Agent can always build/edit/inspect/search without hardcoded domain rules
+        for core_name in (
+            "web_create_or_overwrite_file",
+            "web_edit_file_replace",
+            "web_read_file_lines",
+            "pc_list_directory",
+            "res_web_search_ddg",
+            "br_pro3_open_local_html_file",
+        ):
+            ct = self._tool_by_name.get(core_name)
+            if ct and self.mcp.tool_to_server.get(core_name) in allowed and core_name not in seen and len(selected) < max_tools:
+                selected.append(ct)
+                seen.add(core_name)
 
         for score, tool in scored:
             if len(selected) >= max_tools:
@@ -198,13 +292,16 @@ class MCPAgent:
         active_servers: list[str] | None = None,
         auto_route: bool = True,
         max_tools: int = 20,
+        model_override: str | None = None,
     ) -> dict[str, Any]:
+        allowed_servers = set(active_servers) if active_servers else set(self.mcp.sessions.keys())
         selected_schema = self.select_tools_schema(
             user_input=user_input,
             active_servers=active_servers,
             auto_route=auto_route,
             max_tools=max_tools,
         )
+        selected_names: set[str] = {t["name"] for t in selected_schema}
         turn_tools = self.llm.build_tools(selected_schema + self._local_skill_tools)
         skill_prompt = self.skill_loader.build_system_prompt_block()
 
@@ -251,7 +348,9 @@ class MCPAgent:
             }
 
         for _ in range(max_steps):
-            response = await asyncio.to_thread(self.llm.generate, self.history, turn_tools, skill_prompt)
+            response = await asyncio.to_thread(
+                self.llm.generate, self.history, turn_tools, skill_prompt, model_override
+            )
             _record_usage(response)
             if not response.candidates or not response.candidates[0].content:
                 return _build_result(response.text or "")
@@ -264,15 +363,52 @@ class MCPAgent:
                 return _build_result(response.text or "")
 
             tool_parts = []
+            tools_updated = False
             for fc in function_calls:
                 args = dict(fc.args or {})
-                if fc.name == "list_skills":
+                if fc.name == "search_mcp_tools":
+                    server_name = "router"
+                    q = str(args.get("query", "")).strip()
+                    srv_f = str(args.get("server", "") or "").strip()
+                    lim = int(args.get("limit", 8) or 8)
+                    found = self._search_and_unlock_tools(q, allowed_servers, srv_f, lim)
+                    newly_added = []
+                    for t in found:
+                        if t["name"] not in selected_names:
+                            selected_schema.append(t)
+                            selected_names.add(t["name"])
+                            self.unlocked_tool_names.add(t["name"])
+                            newly_added.append(t["name"])
+                            tools_updated = True
+                    summary = [
+                        {"name": t["name"], "server": self.mcp.tool_to_server.get(t["name"], ""), "desc": t.get("description", "")[:120]}
+                        for t in found
+                    ]
+                    result_text = (
+                        f"Tim thay {len(found)} tool (da tu dong mo khoa {len(newly_added)} tool moi vao phien): "
+                        f"{summary}. Ban co the goi truc tiep cac tool nay ngay o luot tiep theo."
+                    )
+                    status = "ok"
+                elif fc.name == "list_skills":
                     server_name = "skills"
                     result_text = str(self.skill_loader.list_summary())
                     status = "ok"
                 elif fc.name == "load_skill":
                     server_name = "skills"
-                    result_text = self.skill_loader.get_skill_content(str(args.get("skill_name", "")))
+                    sname = str(args.get("skill_name", ""))
+                    result_text = self.skill_loader.get_skill_content(sname)
+                    # Auto-unlock tools referenced in backticks inside the loaded Skill
+                    unlocked_from_skill = []
+                    for tok in re.findall(r"`([a-zA-Z0-9_]+)`", result_text):
+                        t = self._tool_by_name.get(tok)
+                        if t and self.mcp.tool_to_server.get(tok) in allowed_servers and tok not in selected_names:
+                            selected_schema.append(t)
+                            selected_names.add(tok)
+                            self.unlocked_tool_names.add(tok)
+                            unlocked_from_skill.append(tok)
+                            tools_updated = True
+                    if unlocked_from_skill:
+                        result_text += f"\n\n[INFO] Da tu dong mo khoa cac tool tu Skill: {unlocked_from_skill}"
                     status = "ok"
                 else:
                     server_name = self.mcp.tool_to_server.get(fc.name, "unknown")
@@ -298,6 +434,8 @@ class MCPAgent:
                         response={"result": trimmed_result},
                     )
                 )
+            if tools_updated:
+                turn_tools = self.llm.build_tools(selected_schema + self._local_skill_tools)
             self.history.append(types.Content(role="user", parts=tool_parts))
 
         return _build_result("Da dat gioi han so buoc goi tool.")

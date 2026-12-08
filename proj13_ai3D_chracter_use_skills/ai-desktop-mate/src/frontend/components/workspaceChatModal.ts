@@ -599,8 +599,9 @@ export const workspaceChatModalHtml = `
           <button class="chat-chip dws-quick-chip" type="button" data-dws-cmd="Tổng kết hoạt động hôm nay">Tổng kết ngày</button>
           <button class="chat-chip" id="btn-dws-jump-create-skill" type="button" style="border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7;">+ Tạo Tool / Skill Mới</button>
         </div>
+        <div id="dws-paste-preview" style="display: none; padding: 6px 12px 0; gap: 8px; flex-wrap: wrap; align-items: center;"></div>
         <div class="dws-input-bar">
-          <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI (vd: phân tích file, vẽ biểu đồ, đọc mail, tạo tool kiểm tra port)... Enter để gửi"></textarea>
+          <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI hoặc Ctrl+V dán ảnh chụp màn hình (vd: phân tích file, vẽ biểu đồ, đọc mail, tạo tool)... Enter để gửi"></textarea>
           <button id="btn-dws-voice-ptt" class="action-btn" type="button" style="height: 42px; width: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-color: rgba(192, 132, 252, 0.45); color: #c084fc;" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp (Ctrl+Space)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -723,10 +724,29 @@ export const workspaceChatModalHtml = `
                 <button id="btn-tf-pack-reload" class="action-btn" type="button" style="padding: 3px 8px; font-size: 10px;">Quét Lại Pack</button>
               </div>
             </div>
+            <div id="tf-pack-profile-bar" style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-bottom:6px;">
+              <span style="font-size:10px;color:#94a3b8;font-weight:600;margin-right:2px;">Hồ sơ Tool:</span>
+              <button class="studio-btn-primary" type="button" data-pack-profile="all" style="padding:2px 8px;font-size:10px;">Tất cả</button>
+              <button class="action-btn" type="button" data-pack-profile="dev" style="padding:2px 8px;font-size:10px;">Dev / Code</button>
+              <button class="action-btn" type="button" data-pack-profile="office" style="padding:2px 8px;font-size:10px;">Văn phòng Google</button>
+              <button class="action-btn" type="button" data-pack-profile="security" style="padding:2px 8px;font-size:10px;">Bảo mật &amp; Mạng</button>
+              <button class="action-btn" type="button" data-pack-profile="research" style="padding:2px 8px;font-size:10px;">Nghiên cứu &amp; Data</button>
+            </div>
             <div class="url-row" style="margin-bottom: 6px;">
               <input id="tf-pack-route-input" class="studio-input" type="text" placeholder="Nhập câu lệnh thử định tuyến BM25 hoặc lọc tên skill (vd: đọc mail gmail rồi tạo google sheet)..." />
               <button id="btn-tf-pack-route-test" class="studio-btn-primary" type="button" style="white-space: nowrap;">Test BM25</button>
             </div>
+            <details id="tf-mcp-servers-details" style="margin-bottom:6px;border:1px solid rgba(56,189,248,0.22);border-radius:8px;padding:6px 8px;background:rgba(15,23,42,0.55);">
+              <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:700;color:#7dd3fc;">
+                <span>Quản Lý 6 MCP Servers (Persistent Stdio Pool)</span>
+                <span style="display:inline-flex;align-items:center;gap:6px;">
+                  <span id="tf-mcp-pool-summary" style="font-weight:500;color:#94a3b8;font-size:10px;">[POOL: ...]</span>
+                  <button id="btn-tf-mcp-pool-check" class="action-btn" type="button" style="padding:2px 7px;font-size:9.5px;">Kiểm Tra Pool</button>
+                  <button id="btn-tf-mcp-reload" class="action-btn" type="button" style="padding:2px 7px;font-size:9.5px;">Reload MCP</button>
+                </span>
+              </summary>
+              <div id="tf-mcp-servers-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(225px,1fr));gap:6px;margin-top:6px;"></div>
+            </details>
             <div id="tf-pack-meta-log" class="tf-pipeline-log" style="max-height: 120px; overflow-y: auto; white-space: pre-wrap; margin-bottom: 0; font-size: 10px;">
               [PACK ADAPTER] Đang nạp danh mục 6 pack skills...
             </div>

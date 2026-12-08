@@ -4,6 +4,7 @@ import {
   EditableSkillFileInfo,
   LiveWebAppRecord,
   PackCatalogSummary,
+  PackExecResult,
   RichTurnMeta,
   RouterStatusPayload,
   SkillEvolutionPayload,
@@ -38,9 +39,50 @@ function updateWorkspaceTokenMeter(compactedTag = false) {
   el.textContent = `${prefix}~${estTokens.toLocaleString('en-US')} tokens | ${sessionMsgCount} tin]`;
 }
 
-let sendChatCallback: ((text: string) => void) | null = null;
+let sendChatCallback: ((text: string, imagePaths?: string[]) => void) | null = null;
 let syncHitboxCallback: (() => void) | null = null;
 let onSpeakCallback: ((msg: string) => void) | null = null;
+
+interface PastedClipboardImage {
+  path: string;
+  dataUrl: string;
+}
+let pendingWorkspacePastedImages: PastedClipboardImage[] = [];
+
+function renderWorkspacePastePreview() {
+  const strip = document.getElementById('dws-paste-preview');
+  if (!strip) return;
+  strip.innerHTML = '';
+  if (pendingWorkspacePastedImages.length === 0) {
+    strip.style.display = 'none';
+    return;
+  }
+  strip.style.display = 'flex';
+  pendingWorkspacePastedImages.forEach((item, idx) => {
+    const chip = document.createElement('div');
+    chip.style.cssText =
+      'position:relative;display:inline-flex;align-items:center;gap:6px;padding:4px 6px;border-radius:8px;background:rgba(30,41,59,0.92);border:1px solid rgba(56,189,248,0.45);';
+    const thumb = document.createElement('img');
+    thumb.src = item.dataUrl;
+    thumb.alt = 'Clipboard screenshot';
+    thumb.style.cssText = 'width:46px;height:36px;object-fit:cover;border-radius:5px;display:block;';
+    const lbl = document.createElement('span');
+    lbl.style.cssText = 'font-size:10.5px;color:#cbd5e1;max-width:110px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    lbl.textContent = item.path.split(/[\\/]/).pop() || `clip_${idx + 1}.png`;
+    const rmBtn = document.createElement('button');
+    rmBtn.type = 'button';
+    rmBtn.textContent = 'x';
+    rmBtn.title = 'Gỡ ảnh';
+    rmBtn.style.cssText =
+      'width:18px;height:18px;border-radius:50%;border:1px solid rgba(248,113,113,0.5);background:rgba(239,68,68,0.2);color:#fecaca;font-size:10px;line-height:1;cursor:pointer;';
+    rmBtn.addEventListener('click', () => {
+      pendingWorkspacePastedImages.splice(idx, 1);
+      renderWorkspacePastePreview();
+    });
+    chip.append(thumb, lbl, rmBtn);
+    strip.appendChild(chip);
+  });
+}
 
 function escHtml(s: string): string {
   return (s || '')
@@ -583,6 +625,24 @@ async function appendWorkspaceMessageDom(
     textNode.textContent = content;
     div.appendChild(textNode);
 
+    if (meta?.image_paths && meta.image_paths.length > 0) {
+      const thumbGrid = document.createElement('div');
+      thumbGrid.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;';
+      for (const fp of meta.image_paths) {
+        const dataUrl = await resolveImageDataUrl(fp);
+        if (!dataUrl) continue;
+        const img = document.createElement('img');
+        img.src = dataUrl;
+        img.alt = fp.split(/[\\/]/).pop() || 'clipboard.png';
+        img.style.cssText = 'max-width:160px;max-height:110px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);cursor:pointer;object-fit:cover;';
+        img.addEventListener('click', () => openImageLightbox(dataUrl, img.alt));
+        thumbGrid.appendChild(img);
+      }
+      if (thumbGrid.children.length > 0) {
+        div.appendChild(thumbGrid);
+      }
+    }
+
     const actRow = document.createElement('div');
     actRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:4px;';
     const editBtn = document.createElement('button');
@@ -940,14 +1000,17 @@ async function appendWorkspaceMessageDom(
     div.appendChild(launchCard);
   }
 
-  // 3. Tool Execution Trace + 1-Click Auto-Heal & Edit in Tab 2
+  // 3. Tool Execution Waterfall Trace + Retry Failed Step + 1-Click Auto-Heal
   if (meta && (meta.trace.length > 0 || meta.routed_tools.length > 0)) {
     const details = document.createElement('details');
     details.className = 'dws-trace-box';
     if (meta.trace.some((t) => !t.ok)) details.open = true;
 
+    const totalToolMs = meta.trace.reduce((acc, t) => acc + Number(t.elapsed_ms || 0), 0);
+    const maxElapsed = Math.max(1, ...meta.trace.map((t) => Number(t.elapsed_ms || 0)));
+
     const summary = document.createElement('summary');
-    summary.textContent = `[TRACE] engine=${meta.engine} | ${(meta.elapsed_ms / 1000).toFixed(2)}s | routed=${meta.routed_tools.length} | tools=${meta.trace.length}`;
+    summary.textContent = `[WATERFALL TRACE] engine=${meta.engine} | total=${(meta.elapsed_ms / 1000).toFixed(2)}s (tools=${totalToolMs}ms) | routed=${meta.routed_tools.length} | steps=${meta.trace.length}`;
     details.appendChild(summary);
 
     if (meta.routed_tools.length > 0) {
@@ -960,14 +1023,42 @@ async function appendWorkspaceMessageDom(
     for (const tr of meta.trace) {
       const row = document.createElement('div');
       row.className = 'dws-trace-row';
+      row.style.flexDirection = 'column';
+      row.style.alignItems = 'stretch';
+      row.style.gap = '4px';
+
+      const topLine = document.createElement('div');
+      topLine.style.cssText = 'display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;';
 
       const left = document.createElement('div');
+      left.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;';
       const stColor = tr.ok ? '#34d399' : '#f87171';
       const memNote = tr.mem_ref ? ` [${tr.mem_ref}]` : '';
-      left.innerHTML = `<code>${escHtml(tr.tool)}</code> <span style="color:#94a3b8;">${escHtml(JSON.stringify(tr.args || {}))}</span> <strong style="color:${stColor};margin-left:6px;">${tr.ok ? 'OK' : 'ERROR'} (${tr.elapsed_ms}ms)${escHtml(memNote)}</strong>`;
+      left.innerHTML = `<code>${escHtml(tr.tool)}</code> <span style="color:#94a3b8;font-size:10.5px;">${escHtml(JSON.stringify(tr.args || {}))}</span> <strong class="dws-trace-status" style="color:${stColor};font-size:11px;">[${tr.ok ? 'OK' : 'ERR'}] ${tr.elapsed_ms}ms${escHtml(memNote)}</strong>`;
 
       const right = document.createElement('div');
-      right.style.cssText = 'display:flex;gap:5px;align-items:center;';
+      right.style.cssText = 'display:flex;gap:5px;align-items:center;flex-shrink:0;';
+
+      const wfWrap = document.createElement('div');
+      wfWrap.style.cssText =
+        'width:100%;height:5px;border-radius:999px;background:rgba(15,23,42,0.85);overflow:hidden;';
+      const wfBar = document.createElement('div');
+      const pct = Math.max(4, Math.round((Number(tr.elapsed_ms || 0) / maxElapsed) * 100));
+      const barCol = !tr.ok
+        ? '#ef4444'
+        : Number(tr.elapsed_ms || 0) >= 1500
+          ? '#f59e0b'
+          : '#10b981';
+      wfBar.style.cssText = `height:100%;width:${pct}%;background:${barCol};border-radius:999px;transition:width 0.2s ease,background 0.2s ease;`;
+      wfWrap.appendChild(wfBar);
+
+      let errDiv: HTMLDivElement | null = null;
+      if (!tr.ok && tr.error) {
+        errDiv = document.createElement('div');
+        errDiv.style.cssText =
+          'width:100%;margin-top:2px;padding:6px 8px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-family:Consolas,monospace;font-size:11px;white-space:pre-wrap;';
+        errDiv.textContent = tr.error;
+      }
 
       if (isInternalLiveWebTrace(tr)) {
         if (!tr.ok && meta.live_web_app) {
@@ -1001,6 +1092,54 @@ async function appendWorkspaceMessageDom(
         const upgradeSuggestedReq = `Nâng cấp và tối ưu tool \`${tr.tool}\` (độ ổn định, xử lý ngoại lệ và cấu trúc dữ liệu trả về) cho ngữ cảnh: "${meta.user_prompt || ''}".`;
 
         if (!tr.ok) {
+          const retryStepBtn = document.createElement('button');
+          retryStepBtn.type = 'button';
+          retryStepBtn.className = 'action-btn';
+          retryStepBtn.style.cssText =
+            'padding:3px 8px;font-size:10.5px;border-color:rgba(56,189,248,0.55);color:#7dd3fc;';
+          retryStepBtn.textContent = 'Thử lại bước này';
+          retryStepBtn.addEventListener('click', async () => {
+            retryStepBtn.disabled = true;
+            retryStepBtn.textContent = 'Đang thử lại...';
+            const t0 = performance.now();
+            try {
+              const retryRes = await invoke<PackExecResult>('pack_execute_skill', {
+                toolName: tr.tool,
+                argsJson: JSON.stringify(tr.args || {}),
+                userQuery: meta.user_prompt || null,
+              });
+              const ms = retryRes.duration_ms > 0 ? retryRes.duration_ms : Math.round(performance.now() - t0);
+              const statusEl = left.querySelector('.dws-trace-status') as HTMLElement | null;
+              if (statusEl) {
+                statusEl.style.color = retryRes.ok ? '#34d399' : '#f87171';
+                statusEl.textContent = `[${retryRes.ok ? 'OK RETRY' : 'ERR RETRY'}] ${ms}ms${retryRes.mem_ref ? ` [${retryRes.mem_ref}]` : ''}`;
+              }
+              const nextPct = Math.max(4, Math.min(100, Math.round((ms / Math.max(maxElapsed, ms, 1)) * 100)));
+              wfBar.style.width = `${nextPct}%`;
+              wfBar.style.background = retryRes.ok ? '#10b981' : '#ef4444';
+              if (!errDiv) {
+                errDiv = document.createElement('div');
+                row.appendChild(errDiv);
+              }
+              errDiv.style.cssText = retryRes.ok
+                ? 'width:100%;margin-top:2px;padding:6px 8px;background:rgba(16,185,129,0.1);border:1px solid rgba(52,211,153,0.4);border-radius:5px;color:#d1fae5;font-family:Consolas,monospace;font-size:11px;white-space:pre-wrap;max-height:180px;overflow:auto;'
+                : 'width:100%;margin-top:2px;padding:6px 8px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-family:Consolas,monospace;font-size:11px;white-space:pre-wrap;';
+              errDiv.textContent = retryRes.ok
+                ? retryRes.data_json || retryRes.summary_text
+                : retryRes.error || retryRes.summary_text;
+            } catch (err) {
+              if (!errDiv) {
+                errDiv = document.createElement('div');
+                row.appendChild(errDiv);
+              }
+              errDiv.textContent = `[RETRY ERR] ${String(err)}`;
+            } finally {
+              retryStepBtn.disabled = false;
+              retryStepBtn.textContent = 'Thử lại bước này';
+            }
+          });
+          right.appendChild(retryStepBtn);
+
           const healBtn = document.createElement('button');
           healBtn.type = 'button';
           healBtn.className = 'studio-btn-primary';
@@ -1058,13 +1197,11 @@ async function appendWorkspaceMessageDom(
         right.appendChild(editBtn);
       }
 
-      row.appendChild(left);
-      row.appendChild(right);
-      if (!tr.ok && tr.error) {
-        const errDiv = document.createElement('div');
-        errDiv.style.cssText =
-          'width:100%;margin-top:4px;padding:6px 8px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.35);border-radius:5px;color:#fca5a5;font-family:Consolas,monospace;font-size:11px;white-space:pre-wrap;';
-        errDiv.textContent = tr.error;
+      topLine.appendChild(left);
+      topLine.appendChild(right);
+      row.appendChild(topLine);
+      row.appendChild(wfWrap);
+      if (errDiv) {
         row.appendChild(errDiv);
       }
       details.appendChild(row);
@@ -1413,7 +1550,7 @@ async function loadSelectedSkillSource(pack: string, modName: string, version?: 
 }
 
 export function initWorkspaceChatUi(opts: {
-  onSendChat: (text: string) => void;
+  onSendChat: (text: string, imagePaths?: string[]) => void;
   onSyncHitbox: () => void;
   onSpeak: (msg: string) => void;
   onBeforeOpen?: () => void;
@@ -1507,13 +1644,17 @@ export function initWorkspaceChatUi(opts: {
     updateWorkspaceTokenMeter(true);
   });
 
-  // Send message from Workspace Input
+  // Send message from Workspace Input (+ Ctrl+V Clipboard Image Paste)
   const submitWorkspaceChat = () => {
     const inp = document.getElementById('dws-chat-input') as HTMLTextAreaElement | null;
-    const text = inp?.value.trim() || '';
-    if (!text) return;
+    const rawText = inp?.value.trim() || '';
+    const pastedPaths = pendingWorkspacePastedImages.map((i) => i.path);
+    if (!rawText && pastedPaths.length === 0) return;
+    const text = rawText || 'Hãy phân tích ảnh chụp màn hình tôi vừa dán.';
     if (inp) inp.value = '';
-    sendChatCallback?.(text);
+    pendingWorkspacePastedImages = [];
+    renderWorkspacePastePreview();
+    sendChatCallback?.(text, pastedPaths.length > 0 ? pastedPaths : undefined);
   };
   document.getElementById('btn-dws-send')?.addEventListener('click', submitWorkspaceChat);
   document.getElementById('dws-chat-input')?.addEventListener('keydown', (ev) => {
@@ -1521,6 +1662,36 @@ export function initWorkspaceChatUi(opts: {
       ev.preventDefault();
       submitWorkspaceChat();
     }
+  });
+  document.getElementById('dws-chat-input')?.addEventListener('paste', (ev: ClipboardEvent) => {
+    const items = Array.from(ev.clipboardData?.items || []);
+    const imgItem = items.find((it) => it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    ev.preventDefault();
+    if (pendingWorkspacePastedImages.length >= 4) {
+      onSpeakCallback?.('[CLIPBOARD] Tối đa đính kèm 4 ảnh chụp màn hình mỗi lượt.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!dataUrl) return;
+      void invoke<string>('workspace_save_clipboard_image', {
+        base64Data: dataUrl,
+        mimeType: file.type || 'image/png',
+      })
+        .then((savedPath) => {
+          imageDataUrlCache.set(savedPath, dataUrl);
+          pendingWorkspacePastedImages.push({ path: savedPath, dataUrl });
+          renderWorkspacePastePreview();
+        })
+        .catch((err) => {
+          onSpeakCallback?.(`[CLIPBOARD ERR] ${String(err)}`);
+        });
+    };
+    reader.readAsDataURL(file);
   });
 
   let liveStreamReceivedText = false;
@@ -1599,6 +1770,95 @@ export function initWorkspaceChatUi(opts: {
     }
   });
 
+  window.addEventListener('duck-ws-tool-approval', (ev: Event) => {
+    const det = (
+      ev as CustomEvent<{
+        requestId?: string;
+        toolName?: string;
+        args?: Record<string, unknown>;
+        riskLevel?: string;
+      }>
+    ).detail;
+    if (!det?.requestId || !det.toolName) return;
+    if (!isWorkspaceModalOpen()) {
+      toggleWorkspaceModal(true, 'chat');
+    }
+    const box = document.getElementById('dws-messages');
+    if (!box) return;
+
+    const card = document.createElement('div');
+    card.className = 'dws-msg assistant';
+    card.style.cssText =
+      'border:1px solid rgba(245,158,11,0.58);background:rgba(120,53,15,0.22);padding:10px 12px;border-radius:11px;';
+
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;';
+    const title = document.createElement('strong');
+    title.style.cssText = 'font-size:12px;color:#fde68a;';
+    title.textContent = `[APPROVAL REQUIRED] Xác nhận chạy tool rủi ro cao: ${det.toolName}`;
+    const rBadge = document.createElement('span');
+    rBadge.className = 'badge';
+    rBadge.style.cssText = 'font-size:9.5px;background:rgba(239,68,68,0.25);color:#fca5a5;';
+    rBadge.textContent = (det.riskLevel || 'HIGH').toUpperCase();
+    head.append(title, rBadge);
+
+    const argsPre = document.createElement('pre');
+    argsPre.style.cssText =
+      'margin:0 0 8px;padding:6px 8px;border-radius:6px;background:rgba(9,14,28,0.85);color:#e2e8f0;font-size:10.5px;max-height:110px;overflow:auto;white-space:pre-wrap;';
+    argsPre.textContent = JSON.stringify(det.args || {}, null, 2);
+
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;';
+
+    const mkBtn = (label: string, dec: 'once' | 'session' | 'deny', style: string) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = style;
+      b.addEventListener('click', () => {
+        btns.querySelectorAll('button').forEach((x) => {
+          x.disabled = true;
+          x.style.opacity = '0.55';
+        });
+        title.textContent =
+          dec === 'deny'
+            ? `[DENIED] Đã từ chối thực thi ${det.toolName}.`
+            : dec === 'session'
+              ? `[APPROVED SESSION] Cho phép ${det.toolName} trong suốt phiên này.`
+              : `[APPROVED ONCE] Cho phép chạy 1 lần ${det.toolName}.`;
+        card.style.borderColor =
+          dec === 'deny' ? 'rgba(239,68,68,0.5)' : 'rgba(16,185,129,0.5)';
+        window.dispatchEvent(
+          new CustomEvent('duck-ws-tool-approval-decision', {
+            detail: { requestId: det.requestId, decision: dec },
+          })
+        );
+      });
+      return b;
+    };
+
+    const btnOnce = mkBtn(
+      'Cho phép 1 lần',
+      'once',
+      'padding:5px 10px;border-radius:7px;border:1px solid rgba(52,211,153,0.6);background:rgba(16,185,129,0.22);color:#d1fae5;font-size:11px;font-weight:700;cursor:pointer;'
+    );
+    const btnSession = mkBtn(
+      'Luôn cho phép phiên này',
+      'session',
+      'padding:5px 10px;border-radius:7px;border:1px solid rgba(56,189,248,0.55);background:rgba(2,132,199,0.24);color:#e0f2fe;font-size:11px;font-weight:700;cursor:pointer;'
+    );
+    const btnDeny = mkBtn(
+      'Từ chối',
+      'deny',
+      'padding:5px 10px;border-radius:7px;border:1px solid rgba(248,113,113,0.55);background:rgba(239,68,68,0.2);color:#fecaca;font-size:11px;font-weight:700;cursor:pointer;'
+    );
+
+    btns.append(btnOnce, btnSession, btnDeny);
+    card.append(head, argsPre, btns);
+    box.appendChild(card);
+    box.scrollTop = box.scrollHeight;
+  });
+
   const stopSmoothStream = (resetText = false) => {
     if (streamRafId !== null) {
       cancelAnimationFrame(streamRafId);
@@ -1648,14 +1908,26 @@ export function initWorkspaceChatUi(opts: {
 
   // Listen to global Duck chat turns (so both compact bubble AND Workspace stay 100% synced!)
   window.addEventListener('duck-ws-user-message', (ev: Event) => {
-    const detail = (ev as CustomEvent<{ text: string }>).detail;
+    const detail = (ev as CustomEvent<{ text: string; imagePaths?: string[] }>).detail;
     if (!detail?.text) return;
     // Append user bubble & live stream placeholder immediately BEFORE awaiting SQLite
     stopSmoothStream(true);
     isWorkspaceTurnActive = true;
     setWorkspaceSendBusy(true);
     liveStreamReceivedText = false;
-    void appendWorkspaceMessageDom('user', detail.text, null);
+    const userMeta: RichTurnMeta | null =
+      detail.imagePaths && detail.imagePaths.length > 0
+        ? {
+            engine: 'User',
+            elapsed_ms: 0,
+            routed_tools: [],
+            trace: [],
+            suggested_skill: null,
+            image_paths: detail.imagePaths,
+            user_prompt: detail.text,
+          }
+        : null;
+    void appendWorkspaceMessageDom('user', detail.text, userMeta);
     ensureLiveStreamBubble();
     startLiveTimer();
 

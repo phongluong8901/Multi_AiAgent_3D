@@ -80,30 +80,41 @@ export const liveWebAppModalHtml = `
         sandbox="allow-scripts allow-forms allow-same-origin allow-modals allow-downloads allow-popups"
       ></iframe>
 
-      <!-- NGĂN XEM & XUẤT MÃ NGUỒN .HTML -->
+      <!-- NGĂN CHỈNH SỬA MÃ NGUỒN .HTML (HỖ TRỢ SPLIT-VIEW & LƯU PHIÊN BẢN MỚI) -->
       <div id="live-app-code-drawer" class="live-app-code-drawer" style="display: none;">
         <div class="live-app-code-toolbar">
-          <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">MÃ NGUỒN HTML5 ĐỘC LẬP</span>
-          <div style="display:flex;gap:6px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">HTML5 EDITOR</span>
+            <div class="live-app-vp-group" role="group" aria-label="Chế độ xem Editor">
+              <button id="btn-live-view-app" class="btn-tiny live-app-mode-btn" type="button">App</button>
+              <button id="btn-live-view-split" class="btn-tiny live-app-mode-btn active" type="button">Split</button>
+              <button id="btn-live-view-code" class="btn-tiny live-app-mode-btn" type="button">Code</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            <button id="btn-live-app-preview-code" class="btn-tiny" type="button" title="Xem trước mã vừa sửa (Ctrl+Enter)">Xem Thử</button>
+            <button id="btn-live-app-save-code" class="btn-tiny accent" type="button" title="Lưu thành phiên bản mới & giữ lịch sử Hoàn Tác (Ctrl+S)">Lưu Phiên Bản Mới</button>
             <button id="btn-live-app-copy-code" class="btn-tiny" type="button">Copy Code</button>
-            <button id="btn-live-app-download-html" class="btn-tiny accent" type="button">Tải .html</button>
-            <button id="btn-live-app-close-code" class="btn-tiny" type="button">Quay Lại App</button>
+            <button id="btn-live-app-download-html" class="btn-tiny" type="button">Tải .html</button>
+            <button id="btn-live-app-close-code" class="btn-tiny" type="button">Đóng</button>
           </div>
         </div>
-        <pre id="live-app-code-pre" class="live-app-code-pre"></pre>
+        <textarea id="live-app-code-editor" class="live-app-code-editor" spellcheck="false" placeholder="Mã nguồn HTML5/CSS/JS sẽ hiển thị tại đây..."></textarea>
       </div>
 
-      <!-- POPOVER QR CODE MỞ NHANH TRÊN ĐIỆN THOẠI QUA LAN -->
-      <div id="live-app-qr-popover" style="display:none;position:absolute;top:14px;right:14px;z-index:25;width:248px;padding:12px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.65);backdrop-filter:blur(10px);">
+      <!-- POPOVER QR CODE MỞ NHANH TRÊN ĐIỆN THOẠI QUA LAN HOẶC CLOUD HUB -->
+      <div id="live-app-qr-popover" style="display:none;position:absolute;top:14px;right:14px;z-index:25;width:272px;padding:12px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.65);backdrop-filter:blur(10px);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-          <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">Mở Web App Qua LAN</span>
+          <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">Mở Web App Trên Mobile</span>
           <button id="btn-live-app-qr-close" class="icon-btn-tiny" type="button" title="Đóng QR">x</button>
         </div>
         <div id="live-app-qr-svg" style="padding:6px;background:#ffffff;border-radius:10px;width:fit-content;margin:0 auto;"></div>
         <div id="live-app-qr-url" style="margin-top:8px;font-size:10.5px;color:#e2e8f0;word-break:break-all;text-align:center;"></div>
         <div id="live-app-qr-pin" style="margin-top:4px;font-size:10.5px;color:#6ee7b7;text-align:center;"></div>
-        <div style="display:flex;justify-content:center;margin-top:8px;">
-          <button id="btn-live-app-qr-copy" class="btn-tiny accent" type="button">Sao Chép Link LAN</button>
+        <div id="live-app-share-status" style="margin-top:4px;font-size:10px;color:#93c5fd;text-align:center;min-height:14px;"></div>
+        <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;margin-top:8px;">
+          <button id="btn-live-app-qr-copy" class="btn-tiny" type="button">Sao Chép Link</button>
+          <button id="btn-live-app-share-cloud" class="btn-tiny accent" type="button" title="Xuất link HTTPS công khai qua Cloud Hub để mở bằng 4G/Wi-Fi bất kỳ">Chia Sẻ Cloud (HTTPS)</button>
         </div>
       </div>
     </div>

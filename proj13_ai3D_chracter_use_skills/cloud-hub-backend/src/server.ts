@@ -35,7 +35,36 @@ const GOOGLE_CLIENT_ID = String(process.env.GOOGLE_CLIENT_ID || '').trim();
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '256kb' }));
+const defaultJsonParser = express.json({ limit: '256kb' });
+app.use((req: Request, res: Response, next: NextFunction) => {
+  if (req.path === '/api/live-apps/share') {
+    next();
+    return;
+  }
+  defaultJsonParser(req, res, next);
+});
+
+interface SharedLiveAppEntry {
+  id: string;
+  title: string;
+  html: string;
+  createdAt: number;
+  expiresAt: number;
+}
+const SHARED_LIVE_APP_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const sharedLiveApps = new Map<string, SharedLiveAppEntry>();
+
+function pruneSharedLiveApps(): void {
+  const now = Date.now();
+  for (const [k, v] of sharedLiveApps.entries()) {
+    if (v.expiresAt <= now) sharedLiveApps.delete(k);
+  }
+  while (sharedLiveApps.size > 200) {
+    const firstKey = sharedLiveApps.keys().next().value;
+    if (!firstKey) break;
+    sharedLiveApps.delete(firstKey);
+  }
+}
 
 let mongoCollection: Collection<CommunitySkillDocument> | null = null;
 let chatCollection: Collection<ChatSyncDocument> | null = null;
@@ -694,6 +723,112 @@ app.post('/api/memory/sync', requireAuth, requireMongo, async (req: AuthedReques
     });
   } catch (err) {
     res.status(500).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+const liveAppShareJsonParser = express.json({ limit: '2mb' });
+
+app.post('/api/live-apps/share', liveAppShareJsonParser, async (req: Request, res: Response) => {
+  try {
+    const rawHtml = typeof req.body?.html === 'string' ? req.body.html : '';
+    const trimmedHtml = rawHtml.trim();
+    if (!trimmedHtml) {
+      res.status(400).json({ ok: false, error: 'Thieu ma nguon HTML de chia se.' });
+      return;
+    }
+    if (Buffer.byteLength(trimmedHtml, 'utf8') > 1_800_000) {
+      res.status(413).json({ ok: false, error: 'Dung luong Live Web App vuot qua gioi han 1.8MB.' });
+      return;
+    }
+    const rawTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const title = (rawTitle || 'Duck Live Web App').slice(0, 120);
+    const shareId = crypto.randomBytes(6).toString('base64url').slice(0, 8);
+    const now = Date.now();
+    const record: SharedLiveAppEntry = {
+      id: shareId,
+      title,
+      html: trimmedHtml,
+      createdAt: now,
+      expiresAt: now + SHARED_LIVE_APP_TTL_MS,
+    };
+    pruneSharedLiveApps();
+    sharedLiveApps.set(shareId, record);
+
+    if (!mongoClient && MONGODB_URI) {
+      await initMongo().catch(() => false);
+    }
+    if (mongoClient) {
+      try {
+        await mongoClient
+          .db(MONGODB_DB)
+          .collection<SharedLiveAppEntry>('shared_live_apps')
+          .updateOne({ id: shareId }, { $set: record }, { upsert: true });
+      } catch {
+        // memory cache already holds it
+      }
+    }
+
+    const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+    const proto = fwdProto || req.protocol || 'https';
+    const host = req.get('host') || `localhost:${PORT}`;
+    const url = `${proto}://${host}/live/${shareId}`;
+    res.json({
+      ok: true,
+      shareId,
+      url,
+      expiresAt: record.expiresAt,
+    });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: (err as Error).message });
+  }
+});
+
+app.get('/live/:shareId', async (req: Request, res: Response) => {
+  try {
+    const shareId = String(req.params.shareId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!shareId) {
+      res.status(404).type('html').send('<h3>Khong tim thay Live Web App.</h3>');
+      return;
+    }
+    pruneSharedLiveApps();
+    let entry = sharedLiveApps.get(shareId) || null;
+    if (!entry && mongoClient) {
+      try {
+        const doc = await mongoClient
+          .db(MONGODB_DB)
+          .collection<SharedLiveAppEntry>('shared_live_apps')
+          .findOne({ id: shareId });
+        if (doc && doc.expiresAt > Date.now()) {
+          entry = doc;
+          sharedLiveApps.set(shareId, doc);
+        }
+      } catch {
+        // ignore lookup failure
+      }
+    }
+    if (!entry || entry.expiresAt <= Date.now()) {
+      res.status(404).setHeader('Content-Type', 'text/html; charset=utf-8');
+      res.send(
+        '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Lien ket het han</title><style>body{font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:24px;text-align:center}.box{max-width:420px;padding:24px;border-radius:14px;background:rgba(30,41,59,.9);border:1px solid rgba(56,189,248,.35)}</style></head><body><div class="box"><h2>[EXPIRED] Live Web App khong ton tai hoac da het han</h2><p>Hay mo Duck AI Desktop va bam Chia Se Cloud de tao lien ket moi.</p></div></body></html>'
+      );
+      return;
+    }
+
+    let html = entry.html;
+    if (!/<meta[^>]+name=["']viewport["']/i.test(html)) {
+      const vp = '<meta name="viewport" content="width=device-width, initial-scale=1.0">';
+      if (/<head[^>]*>/i.test(html)) {
+        html = html.replace(/<head([^>]*)>/i, `<head$1>\n  ${vp}`);
+      } else {
+        html = `<!doctype html><html><head><meta charset="utf-8">${vp}</head><body>${html}</body></html>`;
+      }
+    }
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(html);
+  } catch (err) {
+    res.status(500).type('text/plain').send((err as Error).message);
   }
 });
 
