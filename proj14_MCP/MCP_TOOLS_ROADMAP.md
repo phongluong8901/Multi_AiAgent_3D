@@ -11,15 +11,15 @@ Tai lieu tong hop toan bo cac MCP Server, danh sach Tools hien co, va lo trinh n
 | `google_workspace` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 47 | `mcp_servers.json` |
 | `telegram` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 17 | `mcp_servers.json` |
 | `discord` | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 15 | `mcp_servers.json` |
-| `pc` (He thong / Desktop) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 850 | `mcp_servers.json` |
-| `web_dev` (Code Web & Dev) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 1800 | `mcp_servers.json` |
+| `pc` (He thong / Desktop) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 1000 | `mcp_servers.json` |
+| `web_dev` (Code Web & Dev) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 2200 | `mcp_servers.json` |
 | `excel` (Excel chuyen sau) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `data_analytics` (Phan tich du lieu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 125 | `mcp_servers.json` |
-| `security_net` (Mang & Bao mat phong thu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 120 | `mcp_servers.json` |
+| `data_analytics` (Phan tich du lieu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 175 | `mcp_servers.json` |
+| `security_net` (Mang & Bao mat phong thu) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 520 | `mcp_servers.json` |
 | `qa_testing` (QA, Unit Test & STRIDE) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `research` (Web Search, Tin tuc, Thoi tiet) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 900 | `mcp_servers.json` |
+| `research` (Web Search, Tin tuc, Thoi tiet) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 950 | `mcp_servers.json` |
 | `database` (PostgreSQL, MySQL, SQLite) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 25 | `mcp_servers.json` |
-| `browser` (Playwright Chromium) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 475 | `mcp_servers.json` |
+| `browser` (Playwright Chromium) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 525 | `mcp_servers.json` |
 | `embedded` (PlatformIO, ESP32/S3/LVGL/WHO, STM32H743, Luckfox, Orange Pi 6, AIoT, Robotics, HA) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 700 | `mcp_servers.json` |
 | `llm_vlm` (LLM, VLM, Computer Vision, OpenCV, Audio/STT, TTS/Speaker/Talk, Video/FFmpeg, Realtime WebRTC/RTSP, Multimodal RAG, GPU Serving) | Dang hoat dong | `stdio` (`mcp>=2.0.0`) | 500 | `mcp_servers.json` |
 | `zalo` | Ke hoach | `stdio` | 0 | Chua tich hop |
@@ -488,3 +488,6 @@ File: `servers/qa_testing/qa_tools.py`
 | 2026-12-08 | v2.9 | Them MCP Server thu 13 `embedded` (500 tools PlatformIO/Firmware/AIoT/Edge AI/Robotics/Home Assistant/AI TTS cho ESP32, ESP32-S3, LVGL, TFT tron cam ung, ESP32-CAM, ESP-WHO, STM32/STM32H743VIT6, Luckfox Pico Zero, Orange Pi/Orange Pi 6), nang tong he thong len 4,924 MCP tools tren 13 MCP server + 6 Skills. |
 | 2026-12-08 | v3.0 | Mo rong `embedded` (+200 tools len 700: RTOS/FreeRTOS/Zephyr, ESP-IDF v5, Embedded Linux/Buildroot/Yocto/DTS, LVGL Pro, NPU/TOPS/RKNN/ONNX, Whisper/Piper/Kokoro TTS, Edge LLM/RKLLM & VLM), nang tong he thong vuot moc **5,124 MCP tools** tren 13 MCP server + 6 Skills. |
 | 2026-12-08 | v3.1 | Them MCP Server thu 14 `llm_vlm` (500 tools chuyen sau LLM, VLM, Computer Vision/OpenCV, YOLO/SAM2/OCR/Tracking, Audio/VAD/STT, TTS/Speaker/Full-Duplex Talk, Video/FFmpeg, Realtime Stream/WebRTC/RTSP, Multimodal RAG & GPU Serving), nang tong he thong len **5,624 MCP tools** tren 14 MCP server + 6 Skills. |
+| 2026-12-08 | v3.2 | Nang cap Smart Multi-Domain Tool Routing + JS Syntax Verifier + tu dong luu web vao `output_web_product/` va mo rong `web_dev` (+200 len 2,000), `research` (+50 len 950), `pc` (+50 len 900), `data_analytics` (+50 len 175), nang tong he thong len **5,974 MCP tools** tren 14 MCP server + 6 Skills. |
+| 2026-12-08 | v3.3 | Mo rong `security_net` (+200 tools phong thu Blue Team / AppSec / SAST / Passive OWASP Header & TLS Audit / Hardening Patches / SIEM & STRIDE len 320), nang tong he thong vuot moc **6,174 MCP tools** tren 14 MCP server + 6 Skills. |
+| 2026-12-08 | v3.4 | Mo rong `web_dev` (+200 len 2,200: Enterprise SaaS, PWA/OSM/OSRM Maps, Backend Queues, Core Web Vitals/WCAG 2.2), `security_net` (+200 phong thu len 520: CloudSec/IAM/K8s, PKI/Crypto, OWASP API Defense, DFIR/Threat Hunt), `pc` (+100 len 1,000), va `browser` (+50 E2E/A11y/Perf QA len 525), nang tong he thong len **6,724 MCP tools** tren 14 MCP server + 6 Skills. |

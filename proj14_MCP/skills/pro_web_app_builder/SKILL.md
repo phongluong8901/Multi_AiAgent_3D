@@ -1,29 +1,36 @@
 ---
 name: pro_web_app_builder
-description: Quy trinh thong minh xay dung MOI loai Web App (tu ban hang, CRM, game, blog den SaaS) voi du lieu thuc, giao dien hien dai va kiem toan chat luong.
-servers: web_dev, browser, research
+description: Quy trinh thong minh xay dung MOI loai Web App (tu ban hang, CRM, nghe nhac, xo so, giam sat he thong den SaaS) voi DU LIEU THAT 100% (tuyet doi KHONG dung mock data / du lieu gia), giao dien hien dai va kiem thu cu phap thuc te.
+servers: web_dev, browser, research, data_analytics
 ---
 
-## Quy trinh xay dung moi loai Web App
+## Quy trinh xay dung moi loai Web App (STRICT: ZERO MOCK DATA)
 
-1. **Tu dong Crawl du lieu thuc (khong can nguoi dung dua URL)**:
-   - Khi nguoi dung yeu cau "tu crawl data" ma KHONG dua URL cu the:
-     - Voi san pham ban hang (giay, dien thoai, laptop, thoi trang...): goi `res_cr4_dummyjson_products_category` (VD: `mens-shoes`, `womens-shoes`, `smartphones`) hoac `res_cr4_dummyjson_products_search` / `res_cr4_fakestore_products` / `res_cr4_auto_search_and_crawl` de lay du lieu THAT (ten, gia, anh, rating).
-     - Voi chu de tin tuc/blog/kien thuc: goi `res_cr4_auto_search_and_crawl` hoac `res_cr4_devto_crawl_by_keyword` / `res_cr4_hn_crawl_top_with_domains`.
-     - Co the xuat thang ra JS/SQLite bang `res_dp4_export_to_js_const` hoac `res_dp4_export_to_sqlite`.
-   - Neu nguoi dung muon Fullstack (co BE + DB): goi `search_mcp_tools("fullstack", server="web_dev")` (VD: `wd3_fs_scaffold_fullstack_store`, `wd3_fs_scaffold_fullstack_crud`).
-2. **Xay dung & Tuy bien sau theo dung yeu cau**:
-   - **Cach A (Co template phu hop)**: Goi tool scaffold tao khung, sau do BAT BUOC dung `web_edit_file_replace` hoac `web_create_or_overwrite_file` de thay toan bo du lieu mau bang du lieu dung nganh nghe nguoi dung yeu cau (VD: web ban giay -> danh sach giay that, size giay 38-44, gia VND/USD, bo loc hang Nike/Adidas/New Balance...).
-   - **Cach B (App doc dao chua co template)**: Tu thiet ke va viet day du `index.html`, `styles.css`, `app.js` tu dau bang `web_create_or_overwrite_file` voi Design Tokens, Dark/Light mode, inline SVG icons (khong dung emoji) va tuong tac JS day du.
-   - **Cach C (Yeu cau dung React / Realtime Monitor / Dashboard)**: Tao thu muc rieng (VD: `sys_monitor_react/`) gom `backend.py` (FastAPI tra du lieu that nhu `psutil` CPU/RAM/Threads/Processes) + `public/index.html` dung **React 18 + Babel + Tailwind CSS CDN** (khong can `npm build` truoc) de nguoi dung bam 1 nut **Chay & Mo** tren MCP Agent Hub la mo duoc ngay ung dung React voi du lieu thoi gian thuc!
-3. **Kiem toan chat luong thuc te**:
-   - Goi `wd_opt_static_lighthouse_scorecard` tren cac file `.html` da tao.
-   - Goi `wd_css_wcag_contrast_audit` kiem tra do tuong phan mau chinh.
-   - Neu co server `browser`, co the mo file bang `br_pro3_open_local_html_file` va kiem tra loi console/overflow bang `br_qa2_run_full_page_qa_audit`.
-4. **Quy tac trung thuc & 1-Click Run**:
-   - Luon tu dong tao bang SQLite (`CREATE TABLE IF NOT EXISTS`) va nap du lieu mau ngay khi `backend.py` khoi dong (khong bat nguoi dung phai chay `seed.py` thu cong).
-   - Khong huong dan chay tren cong `8000` (vi `web.py` dang dung `8000`); huong dan cong `8001` hoac nhan nut **Chay & Mo Fullstack** ngay ben duoi khung chat.
-   - Neu app can API key/secret, tao file `.env.example` va dung `dotenv.load_dotenv()` trong `backend.py` de nguoi dung dien truc tiep qua nut **Cau hinh .env**.
-   - Luon tao Web App trong thu muc con rieng nam trong **`output_web_product/`** (VD: `output_web_product/weather_app/index.html`, `output_web_product/shoe_store/backend.py`), KHONG luu tran lan ra thu muc goc `proj14_MCP/`, va luon ghi ro duong dan file trong cau tra loi de UI hien nut mo nhanh.
-   - Luon kiem tra ky cu phap JS/JSX trong file HTML (tranh loi go nham key object nhu `-artist:` lam chet ca khoi `<script>`). Voi app phat nhac, luon cung cap nguon audio mo chay duoc (hoac Web Audio API fallback) de bam Play la phat ra tieng ngay.
-   - Chi bao cao cac file da duoc ghi thanh cong ra o dia va so lieu thuc te tu ket qua tool.
+0. **QUY TAC BAT DI BAT DICH — CAM TUYET DOI MOCK DATA / DU LIEU GIA**:
+   - **KHONG BAO GIO** tu bia hoac hardcode du lieu gia (khong bia gia san pham, khong bia ket qua xo so, khong bia danh sach bai hat/link mp3 gia, khong bia CPU/RAM/tien trinh gia, khong bia don hang/doanh thu gia).
+   - Chi duoc dung **2 nguon du lieu hop le**:
+     1. **Du lieu THAT** lay truc tiep tu API cong khai / RSS / crawl tool / `psutil` / SQLite / file nguoi dung cung cap.
+     2. **De TRONG (Empty State)** khi chua co du lieu hoac API/crawl bi loi: hien thi ro thong bao trang thai rong/loi (VD: *"Chua co du lieu — hay bam Tai lai / Them moi hoac kiem tra ket noi API"*), kem nut **Tai lai** hoac form **Them du lieu thu cong** de nguoi dung de dang phat hien loi va debug ngay.
+   - Khi khoi tao bang SQLite (`CREATE TABLE IF NOT EXISTS`): **CHI tao bang rong**, KHONG tu dong chen du lieu gia (chi chen du lieu that neu vua crawl thanh cong tu nguon mo trong cung phien).
+
+1. **Lay du lieu THAT tu nguon mo / he thong**:
+   - Ban hang / san pham: `res_cr4_dummyjson_products_category`, `res_cr4_dummyjson_products_search`, `res_cr4_fakestore_products`, `res_cr6_fetch_dummyjson_category`.
+   - Nhac / Audio phat duoc that: `res_cr9_itunes_vn_music_previews` (hoac goi truc tiep `https://itunes.apple.com/search?country=VN&media=music` tu JS/BE de lay `previewUrl` that).
+   - Xo so VN: `res_cr9_vn_lottery_rss(region="mb"|"mn"|"mt")`.
+   - Thoi tiet: `res_cr9_vn_weather_cities` hoac Open-Meteo API (`https://api.open-meteo.com/v1/forecast`).
+   - Tin tuc / Ty gia: `res_cr9_vnexpress_rss`, `res_cr9_usd_vnd_exchange_rate`, `res_cr6_fetch_coingecko_markets`.
+   - Giam sat may tinh: FastAPI + `psutil` non-blocking (`asyncio.to_thread`, boc `try/except` cho `swap_memory()` tren Windows).
+   - Neu nguon API/crawl tra loi loi hoac rong: **GIU NGUYEN MANG RONG `[]`**, hien thi thong bao loi that tren UI, tuyet doi khong chen mang fallback gia.
+
+2. **Xay dung giao dien & Backend gon trong `output_web_product/`**:
+   - Moi Web App tao moi phai luu trong thu muc con rieng nam trong **`output_web_product/<ten_app>/`** (VD: `output_web_product/shoe_store/backend.py`, `output_web_product/v_music/index.html`).
+   - **Web Tinh (HTML/CSS/JS)**: Viet day du giao dien Tailwind CSS + inline SVG/Lucide (khong dung emoji), xu ly ro trang thai `loading`, `error`, va `empty`.
+   - **Chuan ngon ngu UI**: Khi nguoi dung yeu cau bang tieng Viet, toan bo nhan, tieu de, nut bam, thong bao tren giao dien BAT BUOC viet **tieng Viet co dau chuan UTF-8 100%** (VD: `Hệ thống`, `Bắt đầu quét`, `Trạng thái`), KHONG viet tieng Viet khong dau hoac pha tron nua Viet nua Anh.
+   - **React / Realtime / Fullstack**: Tao `output_web_product/<ten_app>/backend.py` (FastAPI + SQLite/WebSocket/API proxy) + `public/index.html` (React 18 + Babel + Tailwind CDN) de nguoi dung bam 1 nut **Chay & Mo** tren Hub la chay ngay.
+   - Neu app can API key/secret, tao `.env.example` va dung `dotenv.load_dotenv()` trong `backend.py`; neu thieu key thi tra ve ma loi ro rang de nguoi dung dien qua nut **`.env`** tren UI (khong gia lap ket qua).
+
+3. **Kiem thu bat buoc truoc khi tra loi**:
+   - Goi `wd7_qa_verify_html_inline_js` (chay `node --check`) tren file `.html` vua tao de dam bao **0 loi cu phap JS** (nhu go nham key object `-artist:`).
+   - Neu co `backend.py`, goi `wd7_qa_verify_python_backend` de kiem tra cu phap Python va canh bao loi Windows.
+   - Khong huong dan chay cong `8000` (vi Hub dang dung `8000`); huong dan bam nut **Chay & Mo** tren UI hoac dung cong `8001`.
+   - Chi bao cao cac file da ghi thanh cong ra o dia va trang thai du lieu thuc te (co du lieu that hay dang de trong).

@@ -412,24 +412,27 @@ def register_backend_devops_tools(mcp):
         return chain
 
     @mcp.tool()
-    def web_generate_mock_users_json(output_path: str, count: int = 10) -> str:
-        """Sinh nhanh file JSON du lieu nguoi dung mau (users) de test giao dien va API."""
-        n = max(1, min(count, 200))
-        dst = os.path.abspath(os.path.expanduser(output_path))
+    def web_generate_users_schema_json(output_path: str) -> str:
+        """Tao file JSON Schema (Draft-07) chuan de validate du lieu nguoi dung that (Zero Mock Data)."""
+        from output_path_helper import resolve_web_output_path
+        dst = resolve_web_output_path(output_path, is_dir=False)
         parent = os.path.dirname(dst)
         if parent:
             os.makedirs(parent, exist_ok=True)
-        roles = ["admin", "editor", "viewer"]
-        users = [
-            {
-                "id": i,
-                "name": f"User {i:03d}",
-                "email": f"user{i:03d}@example.com",
-                "role": roles[i % len(roles)],
-                "active": i % 4 != 0,
-            }
-            for i in range(1, n + 1)
-        ]
+        schema = {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "UserRecord",
+            "type": "object",
+            "required": ["id", "name", "email", "role", "active"],
+            "properties": {
+                "id": {"type": "string", "minLength": 1},
+                "name": {"type": "string", "minLength": 1},
+                "email": {"type": "string", "format": "email"},
+                "role": {"type": "string", "enum": ["admin", "editor", "viewer"]},
+                "active": {"type": "boolean"},
+            },
+            "additionalProperties": False,
+        }
         with open(dst, "w", encoding="utf-8") as f:
-            json.dump(users, f, ensure_ascii=False, indent=2)
-        return f"Da tao {n} mock users tai: {dst}"
+            json.dump(schema, f, ensure_ascii=False, indent=2)
+        return f"Da tao User JSON Schema chuan tai: {dst}"

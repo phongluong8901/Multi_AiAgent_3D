@@ -72,6 +72,11 @@ def register_code_tools(mcp):
         """Sua chinh xac mot doan code trong file (thay old_text bang new_text) ma khong can ghi de toan bo file."""
         target = os.path.abspath(os.path.expanduser(file_path))
         if not os.path.isfile(target):
+            from output_path_helper import resolve_web_output_path
+            alt = resolve_web_output_path(file_path, is_dir=False)
+            if os.path.isfile(alt):
+                target = alt
+        if not os.path.isfile(target):
             raise FileNotFoundError(f"Khong tim thay file: {target}")
         with open(target, "r", encoding="utf-8") as f:
             content = f.read()
@@ -84,6 +89,10 @@ def register_code_tools(mcp):
         else:
             updated = content.replace(old_text, new_text, 1)
             replaced = 1
+        from zero_fake_guard import audit_no_fake_content
+        fake_errs = audit_no_fake_content(target, updated)
+        if fake_errs:
+            return "[AUTO-QA BLOCKED] Tu choi sua file vi phat hien lam gia/mock:\n- " + "\n- ".join(fake_errs)
         with open(target, "w", encoding="utf-8") as f:
             f.write(updated)
         return f"Da thay the {replaced} vi tri trong {target}."

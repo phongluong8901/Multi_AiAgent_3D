@@ -42,9 +42,13 @@ def register_ultra_win_diag_tools(mcp):
     @mcp.tool()
     def pc_diag3_memory_gb_summary() -> dict[str, float]:
         """Tom tat nhanh RAM va Swap theo GB."""
-        vm, sm = psutil.virtual_memory(), psutil.swap_memory()
+        vm = psutil.virtual_memory()
         gb = 1024 ** 3
-        return {"ram_total_gb": round(vm.total / gb, 2), "ram_used_gb": round(vm.used / gb, 2), "ram_free_gb": round(vm.available / gb, 2), "ram_pct": vm.percent, "swap_used_gb": round(sm.used / gb, 2)}
+        try:
+            swap_used_gb = round(psutil.swap_memory().used / gb, 2)
+        except Exception:
+            swap_used_gb = 0.0
+        return {"ram_total_gb": round(vm.total / gb, 2), "ram_used_gb": round(vm.used / gb, 2), "ram_free_gb": round(vm.available / gb, 2), "ram_pct": vm.percent, "swap_used_gb": swap_used_gb}
 
     @mcp.tool()
     def pc_diag3_top_cpu_processes(limit: int = 12) -> list[dict[str, Any]]:

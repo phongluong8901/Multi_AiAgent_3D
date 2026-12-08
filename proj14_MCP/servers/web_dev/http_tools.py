@@ -5,6 +5,7 @@ import time
 from typing import Any
 import psutil
 import requests
+from output_path_helper import resolve_web_output_path
 
 
 def register_http_tools(mcp):
@@ -99,7 +100,7 @@ def register_http_tools(mcp):
     ) -> dict:
         """Tao bo khung Web App hien dai, chuyen nghiep (index.html, dashboard.html, styles.css Design Tokens, app.js tuong tac thuc te)."""
         import html as _html
-        root = os.path.abspath(os.path.expanduser(target_dir))
+        root = resolve_web_output_path(target_dir, is_dir=True)
         os.makedirs(root, exist_ok=True)
         esc_title = _html.escape(title)
         accent = primary_color if primary_color.startswith("#") and len(primary_color) in (4, 7) else "#4f46e5"

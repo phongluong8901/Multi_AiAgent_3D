@@ -12,19 +12,124 @@ from datetime import datetime, timezone
 from urllib.parse import parse_qs, urljoin, urlparse
 import requests
 from code_tools import SKIP_DIRS
+from output_path_helper import resolve_web_output_path
+from zero_fake_guard import audit_no_fake_content
 
 
 def register_extra_dev_tools(mcp):
     @mcp.tool()
     def web_create_or_overwrite_file(file_path: str, content: str) -> str:
-        """Tao moi hoac ghi de file ma nguon web (tu dong tao thu muc cha neu chua co)."""
-        target = os.path.abspath(os.path.expanduser(file_path))
+        """Tao moi hoac ghi de file ma nguon web trong output_web_product/ voi Auto-QA Gate (tu kiem tra cu phap JS/Python/JSON, DOM ID, bay Windows, va chan mock data)."""
+        import ast
+        import shutil
+        import tempfile
+
+        target = resolve_web_output_path(file_path, is_dir=False)
+        ext = os.path.splitext(target)[1].lower()
+        in_output = "output_web_product" in target.replace("\\", "/")
+
+        if in_output:
+            errors: list[str] = audit_no_fake_content(target, content)
+
+            # 2. HTML inline <script> real JS syntax check (node --check) + DOM ID integrity
+            if ext in {".html", ".htm"}:
+                scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=[\"']text/babel[\"'])[^>]*>(.*?)</script>", content, re.S | re.I)
+                node_bin = shutil.which("node")
+                if node_bin:
+                    for idx, sc in enumerate(scripts, 1):
+                        if not sc.strip():
+                            continue
+                        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+                            tf.write(sc)
+                            tmp_js = tf.name
+                        try:
+                            chk = subprocess.run([node_bin, "--check", tmp_js], capture_output=True, text=True, timeout=8)
+                            if chk.returncode != 0:
+                                err_msg = (chk.stderr or "").strip().splitlines()
+                                short_err = " | ".join(err_msg[:4])[:320]
+                                errors.append(f"JS_SYNTAX (script #{idx}): {short_err}")
+                        finally:
+                            try:
+                                os.unlink(tmp_js)
+                            except OSError:
+                                pass
+                defined_ids = set(re.findall(r'\bid=["\']([^"\']+)["\']', content))
+                used_ids = set(re.findall(r"getElementById\(\s*['\"]([^'\"]+)['\"]\s*\)", content))
+                missing_ids = sorted(i for i in (used_ids - defined_ids) if "${" not in i)
+                if missing_ids:
+                    errors.append(f"DOM_ID_MISSING: JS goi getElementById nhung HTML khong co id={missing_ids[:8]}")
+
+                # 2b. Verify CDN <script src> URLs do not return HTTP 404 (prevents hallucinated versions like knn-classifier@1.4.0)
+                cdn_srcs = re.findall(
+                    r'<script[^>]+src=["\'](https://(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com)/[^"\']+)["\']',
+                    content,
+                    re.I,
+                )
+                for cdn_url in dict.fromkeys(cdn_srcs):
+                    if re.search(r"knn-classifier@(?:1\.[3-9]|[2-9]\.)", cdn_url):
+                        errors.append(
+                            f"CDN_404: {cdn_url} khong ton tai (knn-classifier chi co toi 1.2.6). Hay dung https://cdn.jsdelivr.net/npm/@tensorflow-models/knn-classifier@1.2.6/dist/knn-classifier.min.js"
+                        )
+                        continue
+                    try:
+                        resp = requests.head(cdn_url, timeout=3, allow_redirects=True)
+                        if resp.status_code == 404:
+                            errors.append(
+                                f"CDN_404: Link thu vien CDN tra ve 404 (khong ton tai): {cdn_url}. Hay kiem tra lai phien ban hoac bo @version."
+                            )
+                    except Exception:
+                        pass
+
+            # 3. Standalone JS syntax check
+            elif ext in {".js", ".mjs"}:
+                node_bin = shutil.which("node")
+                if node_bin:
+                    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+                        tf.write(content)
+                        tmp_js = tf.name
+                    try:
+                        chk = subprocess.run([node_bin, "--check", tmp_js], capture_output=True, text=True, timeout=8)
+                        if chk.returncode != 0:
+                            errors.append(f"JS_SYNTAX: {(chk.stderr or '').strip()[:300]}")
+                    finally:
+                        try:
+                            os.unlink(tmp_js)
+                        except OSError:
+                            pass
+
+            # 4. Python backend syntax + Windows runtime trap check
+            elif ext == ".py":
+                try:
+                    ast.parse(content)
+                except SyntaxError as se:
+                    errors.append(f"PY_SYNTAX line {se.lineno}: {se.msg}")
+                if "psutil.swap_memory()" in content and "try:" not in content:
+                    errors.append("WIN_TRAP: psutil.swap_memory() bi loi PdhAddEnglishCounterW tren Windows, hay boc trong try/except")
+                if "psutil.cpu_percent(interval=1" in content and "async def" in content:
+                    errors.append("ASYNC_BLOCK: khong goi psutil.cpu_percent(interval=1) truc tiep trong async def, hay dung interval=None + await asyncio.sleep(1)")
+                if re.search(r'StaticFiles\(\s*directory\s*=\s*["\'](?:public|frontend)["\']', content):
+                    errors.append("PATH_TRAP: StaticFiles dung duong dan tuong doi se loi khi chay tu thu muc khac, hay dung os.path.join(os.path.dirname(os.path.abspath(__file__)), ...)")
+
+            # 5. JSON validity check
+            elif ext == ".json":
+                try:
+                    json.loads(content)
+                except Exception as je:
+                    errors.append(f"JSON_SYNTAX: {je}")
+
+            if errors:
+                return (
+                    "[AUTO-QA BLOCKED] Khong ghi file vi phat hien loi can tu sua ngay:\n- "
+                    + "\n- ".join(errors)
+                    + "\nHay sua triet de cac loi tren roi goi lai `web_create_or_overwrite_file`."
+                )
+
         parent = os.path.dirname(target)
         if parent:
             os.makedirs(parent, exist_ok=True)
         with open(target, "w", encoding="utf-8") as f:
             f.write(content)
-        return f"Da ghi {len(content)} ky tu vao {target}."
+        return f"[VERIFIED OK] Da kiem thu va ghi {len(content)} ky tu vao {target}."
 
     @mcp.tool()
     def web_insert_at_line(file_path: str, line_number: int, content: str) -> str:
@@ -37,8 +142,16 @@ def register_extra_dev_tools(mcp):
         idx = max(0, min(line_number - 1, len(lines)))
         block = content if content.endswith("\n") else content + "\n"
         lines.insert(idx, block)
+        updated_content = "".join(lines)
+        fake_errors = audit_no_fake_content(target, updated_content)
+        if fake_errors:
+            return (
+                "[AUTO-QA BLOCKED] Khong chen code vi phat hien du lieu/model/API/logic gia lap:\n- "
+                + "\n- ".join(fake_errors)
+                + "\nHay loai bo toan bo mock/fake/simulate va dung du lieu/model that."
+            )
         with open(target, "w", encoding="utf-8") as f:
-            f.writelines(lines)
+            f.write(updated_content)
         return f"Da chen code tai dong {idx + 1} trong {target}."
 
     @mcp.tool()
@@ -333,8 +446,8 @@ def register_extra_dev_tools(mcp):
 
     @mcp.tool()
     def web_scaffold_fastapi_app(target_dir: str, app_name: str = "My Web API") -> dict:
-        """Tao nhanh bo khung backend API Python (Starlette/Uvicorn: app.py, requirements.txt, .env.example)."""
-        root = os.path.abspath(os.path.expanduser(target_dir))
+        """Tao nhanh bo khung backend API Python (Starlette/Uvicorn: app.py, requirements.txt, .env.example) trong output_web_product/."""
+        root = resolve_web_output_path(target_dir, is_dir=True)
         os.makedirs(root, exist_ok=True)
         app_py = f'''from starlette.applications import Starlette
 from starlette.responses import JSONResponse

@@ -228,7 +228,9 @@ class MCPAgent:
                 server_scores[srv] = score
 
         # 2. Score each tool individually by name + description + server score
-        scored: list[tuple[float, dict]] = []
+        # Give balanced diversity across top matching servers so 1 huge server does not starve others
+        top_servers = [s for s, _ in sorted(server_scores.items(), key=lambda kv: kv[1], reverse=True)[:3]]
+        scored: list[tuple[float, str, dict]] = []
         for tool in pool:
             srv = self.mcp.tool_to_server.get(tool["name"], "")
             t_score = float(server_scores.get(srv, 0) * 3)
@@ -238,10 +240,13 @@ class MCPAgent:
                 if len(tok) < 2:
                     continue
                 if tok in name_norm:
-                    t_score += 4.0
+                    t_score += 4.5
                 elif tok in desc_norm:
-                    t_score += 1.5
-            scored.append((t_score, tool))
+                    t_score += 1.6
+            # Slight boost for actionable execution/fetch/verify tools
+            if any(k in name_norm for k in ("create", "edit", "fetch", "search", "crawl", "rss", "verify", "audit", "calc", "stat", "scaffold")):
+                t_score += 1.2
+            scored.append((t_score, srv, tool))
 
         # 3. Always keep tools already called in recent history so follow-up turns stay coherent
         recent_tool_names: set[str] = set()
@@ -265,6 +270,7 @@ class MCPAgent:
             "web_create_or_overwrite_file",
             "web_edit_file_replace",
             "web_read_file_lines",
+            "wd7_qa_verify_html_inline_js",
             "pc_list_directory",
             "res_web_search_ddg",
             "br_pro3_open_local_html_file",
@@ -274,7 +280,18 @@ class MCPAgent:
                 selected.append(ct)
                 seen.add(core_name)
 
-        for score, tool in scored:
+        # Reserve up to 3 top tools from each of the top 3 matching servers for cross-domain synergy
+        for srv_pick in top_servers:
+            added_for_srv = 0
+            for score, srv, tool in scored:
+                if len(selected) >= max_tools or added_for_srv >= 3:
+                    break
+                if srv == srv_pick and score > 0 and tool["name"] not in seen:
+                    selected.append(tool)
+                    seen.add(tool["name"])
+                    added_for_srv += 1
+
+        for score, _srv, tool in scored:
             if len(selected) >= max_tools:
                 break
             if tool["name"] in seen:

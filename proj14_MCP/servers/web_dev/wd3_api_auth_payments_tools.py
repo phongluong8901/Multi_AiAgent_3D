@@ -49,7 +49,7 @@ def register_wd3_api_auth_payments_tools(mcp):
         ("wd3_ap_sitemap_xml_endpoint_py", "Endpoint /sitemap.xml tu dong doc URL san pham tu DB"),
         ("wd3_ap_rss_feed_endpoint_py", "Endpoint /feed.xml xuat bai viet moi nhat tu DB"),
         ("wd3_ap_openapi_custom_docs_py", "Tuy bien giao dien OpenAPI docs va an tren production"),
-        ("wd3_ap_mock_seed_endpoint_py", "Endpoint chi bat o dev mode de nap du lieu mau nhanh"),
+        ("wd3_ap_schema_migration_check_py", "Endpoint kiem tra trang thai schema migration cua database that"),
     ]
     for fn_name, desc in _recipes:
         def _mk(n=fn_name, d=desc):

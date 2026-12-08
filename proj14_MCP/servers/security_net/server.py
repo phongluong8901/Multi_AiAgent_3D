@@ -4,6 +4,14 @@ from network_audit_tools import register_network_audit_tools
 from crypto_appsec_tools import register_crypto_appsec_tools
 from forensics_siem_tools import register_forensics_siem_tools
 from blue_team_defense_tools import register_blue_team_tools
+from sec2_web_headers_tls_audit_tools import register_sec2_web_headers_tls_audit_tools
+from sec2_sast_code_audit_tools import register_sec2_sast_code_audit_tools
+from sec2_hardening_patches_tools import register_sec2_hardening_patches_tools
+from sec2_siem_soc_compliance_tools import register_sec2_siem_soc_compliance_tools
+from sec3_cloud_iam_k8s_defense_tools import register_sec3_cloud_iam_k8s_defense_tools
+from sec3_crypto_pki_secrets_tools import register_sec3_crypto_pki_secrets_tools
+from sec3_appsec_api_defense_tools import register_sec3_appsec_api_defense_tools
+from sec3_threat_hunt_dfir_tools import register_sec3_threat_hunt_dfir_tools
 
 mcp = MCPServer("security-net")
 register_security_tools(mcp)
@@ -11,6 +19,14 @@ register_network_audit_tools(mcp)
 register_crypto_appsec_tools(mcp)
 register_forensics_siem_tools(mcp)
 register_blue_team_tools(mcp)
+register_sec2_web_headers_tls_audit_tools(mcp)
+register_sec2_sast_code_audit_tools(mcp)
+register_sec2_hardening_patches_tools(mcp)
+register_sec2_siem_soc_compliance_tools(mcp)
+register_sec3_cloud_iam_k8s_defense_tools(mcp)
+register_sec3_crypto_pki_secrets_tools(mcp)
+register_sec3_appsec_api_defense_tools(mcp)
+register_sec3_threat_hunt_dfir_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

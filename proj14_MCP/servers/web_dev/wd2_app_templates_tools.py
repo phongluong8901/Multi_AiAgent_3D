@@ -1,6 +1,7 @@
 import html
 import os
 from typing import Any
+from output_path_helper import resolve_web_output_path
 
 
 def _e(s: str) -> str:
@@ -8,7 +9,7 @@ def _e(s: str) -> str:
 
 
 def _write_files(target_dir: str, files: dict[str, str]) -> dict[str, Any]:
-    root = os.path.abspath(os.path.expanduser(target_dir))
+    root = resolve_web_output_path(target_dir, is_dir=True)
     os.makedirs(root, exist_ok=True)
     written = []
     for name, content in files.items():

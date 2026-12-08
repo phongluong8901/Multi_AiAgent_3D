@@ -11,6 +11,7 @@ from pro_e2e_perf_tools import register_pro_e2e_perf_tools
 from ultra_ui_design_audit_tools import register_ultra_ui_design_audit_tools
 from ultra_e2e_network_tools import register_ultra_e2e_network_tools
 from ultra_pro_automation_tools import register_ultra_pro_automation_tools
+from browser_v5_qa_automation_tools import register_browser_v5_qa_automation_tools
 
 mcp = MCPServer("browser")
 register_browser_tools(mcp)
@@ -25,6 +26,7 @@ register_pro_e2e_perf_tools(mcp)
 register_ultra_ui_design_audit_tools(mcp)
 register_ultra_e2e_network_tools(mcp)
 register_ultra_pro_automation_tools(mcp)
+register_browser_v5_qa_automation_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

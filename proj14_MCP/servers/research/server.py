@@ -23,6 +23,7 @@ from crawl_pro_sources_tools import register_crawl_pro_sources_tools
 from crawl_deep_extract_tools import register_crawl_deep_extract_tools
 from crawl_search_engines_tools import register_crawl_search_engines_tools
 from crawl_extract_pipelines_tools import register_crawl_extract_pipelines_tools
+from crawl_vn_realtime_sources_tools import register_crawl_vn_realtime_sources_tools
 
 mcp = MCPServer("research")
 register_research_tools(mcp)
@@ -49,6 +50,7 @@ register_crawl_pro_sources_tools(mcp)
 register_crawl_deep_extract_tools(mcp)
 register_crawl_search_engines_tools(mcp)
 register_crawl_extract_pipelines_tools(mcp)
+register_crawl_vn_realtime_sources_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

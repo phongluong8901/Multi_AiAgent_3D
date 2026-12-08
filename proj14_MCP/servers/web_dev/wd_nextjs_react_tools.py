@@ -585,14 +585,22 @@ export const useToast = () => useContext(Ctx);'''
         return "\n".join(sorted(ext_imp) + sorted(rel_imp) + ([""] if (ext_imp or rel_imp) else []) + rest)
 
     @mcp.tool()
-    def wd_rx_generate_mock_api_route_ts(resource: str = "products") -> str:
-        """Sinh Next.js mock API route tra ve danh sach du lieu mau de lam frontend nhanh."""
+    def wd_rx_generate_db_api_route_ts(resource: str = "products") -> str:
+        """Sinh Next.js App Router API route ket noi nguon du lieu that qua BACKEND_API_URL (Zero Mock Data)."""
         return f'''import {{ NextResponse }} from "next/server";
-const MOCK = [
-  {{ id: 1, name: "{resource} Alpha", status: "active", price: 29 }},
-  {{ id: 2, name: "{resource} Beta", status: "active", price: 79 }},
-];
-export async function GET() {{ return NextResponse.json({{ items: MOCK, total: MOCK.length }}); }}'''
+
+export async function GET() {{
+  const baseUrl = process.env.BACKEND_API_URL;
+  if (!baseUrl) {{
+    return NextResponse.json({{ error: "BACKEND_API_URL is not configured" }}, {{ status: 500 }});
+  }}
+  const res = await fetch(`${{baseUrl}}/{resource}`, {{ cache: "no-store" }});
+  if (!res.ok) {{
+    return NextResponse.json({{ error: `Upstream error ${{res.status}}` }}, {{ status: res.status }});
+  }}
+  const data = await res.json();
+  return NextResponse.json(data);
+}}'''
 
     @mcp.tool()
     def wd_rx_protected_route_wrapper_tsx() -> str:
