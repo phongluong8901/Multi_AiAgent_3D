@@ -29,6 +29,19 @@ export const liveWebAppModalHtml = `
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"></polyline><polyline points="8 6 2 12 8 18"></polyline></svg>
           <span>Xem Code</span>
         </button>
+        <button id="btn-live-app-inspector" class="btn-tiny" type="button" title="Theo dõi lịch sử gọi MCP, Skill và API trực tiếp">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+          <span>API Log</span>
+          <span id="live-app-inspector-badge" class="live-app-inspector-badge" style="display: none;">0</span>
+        </button>
+        <button id="btn-live-app-clone" class="btn-tiny" type="button" title="Tạo bản sao độc lập của Web App này để chỉnh sửa thử nghiệm">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>
+          <span>Nhân Bản</span>
+        </button>
+        <button id="btn-live-app-open-folder" class="btn-tiny" type="button" title="Mở thư mục mã nguồn trong outputs_live_web">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+          <span>Thư Mục</span>
+        </button>
         <button id="btn-live-app-pip" class="btn-tiny" type="button" title="Mở trong cửa sổ WebView nổi riêng">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><rect x="11" y="11" width="8" height="8" rx="1"></rect></svg>
           <span>Cửa Sổ Riêng</span>
@@ -102,6 +115,24 @@ export const liveWebAppModalHtml = `
         <textarea id="live-app-code-editor" class="live-app-code-editor" spellcheck="false" placeholder="Mã nguồn HTML5/CSS/JS sẽ hiển thị tại đây..."></textarea>
       </div>
 
+      <!-- NGĂN THEO DÕI API / MCP INSPECTOR RUNTIME -->
+      <div id="live-app-inspector-drawer" class="live-app-inspector-drawer" style="display: none;">
+        <div class="live-app-inspector-toolbar">
+          <div style="display:flex;align-items:center;gap:8px;min-width:0;">
+            <span style="font-size:11.5px;font-weight:700;color:#7dd3fc;">API / MCP INSPECTOR</span>
+            <span id="live-app-inspector-summary" style="font-size:10.5px;color:#94a3b8;">0 calls</span>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;">
+            <button id="btn-live-app-inspector-clear" class="btn-tiny" type="button">Xóa Log</button>
+            <button id="btn-live-app-inspector-close" class="btn-tiny" type="button">Đóng</button>
+          </div>
+        </div>
+        <div id="live-app-deps-bar" class="live-app-deps-bar" style="display: none;"></div>
+        <div id="live-app-inspector-list" class="live-app-inspector-list">
+          <div class="live-app-inspector-empty">Chưa ghi nhận lời gọi MCP / Skill / HTTP nào từ Web App.</div>
+        </div>
+      </div>
+
       <!-- POPOVER QR CODE MỞ NHANH TRÊN ĐIỆN THOẠI QUA LAN HOẶC CLOUD HUB -->
       <div id="live-app-qr-popover" style="display:none;position:absolute;top:14px;right:14px;z-index:25;width:272px;padding:12px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.65);backdrop-filter:blur(10px);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -169,6 +200,10 @@ export const liveWebAppModalHtml = `
         <span class="badge badge-live-app">Multi-Pass Pro</span>
       </div>
       <div class="live-app-actions">
+        <button id="btn-live-studio-open-folder" class="btn-tiny" type="button" title="Mở thư mục chứa toàn bộ mã nguồn Live Web App">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+          <span>Mở outputs_live_web</span>
+        </button>
         <button id="btn-live-studio-close" class="icon-btn-tiny" type="button" title="Đóng Live Web Studio (Esc)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <line x1="18" y1="6" x2="6" y2="18"></line>

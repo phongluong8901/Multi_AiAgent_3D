@@ -14,6 +14,11 @@ import {
   WsChatSessionSummary,
 } from '../../core/types';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
+import {
+  deleteLiveWebAppById,
+  getOpenLiveWebAppId,
+  toggleLiveWebAppByRecord,
+} from './liveWebEggUi';
 
 interface StoredTableData {
   headers: string[];
@@ -234,7 +239,7 @@ export function toggleWorkspaceModal(
   el.style.display = next ? 'flex' : 'none';
   // Khi mở hội thoại to -> tắt alwaysOnTop để hành xử như cửa sổ Windows bình thường (kích hoạt Zalo là Zalo lên trên);
   // khi thu nhỏ/đóng -> bật lại alwaysOnTop cho con Vịt pet.
-  void invoke('set_window_always_on_top', { alwaysOnTop: !next }).catch(() => {});
+  void invoke('set_window_always_on_top', { alwaysOnTop: !next }).catch(() => { });
   document.getElementById('dock-btn-chat')?.classList.toggle('active', next);
   if (next) {
     if (tab) switchWorkspaceTab(tab);
@@ -553,7 +558,7 @@ function appendPackDetailsDom(
             tableData.headers.join('\t'),
             ...tableData.rows.map((r) => r.join('\t')),
           ].join('\n');
-          void navigator.clipboard?.writeText(tsv).catch(() => {});
+          void navigator.clipboard?.writeText(tsv).catch(() => { });
         })
       );
       bar.appendChild(titleSpan);
@@ -1339,16 +1344,99 @@ async function loadSessionMessages(sessionId: string) {
   }
 }
 
+let lastWorkspaceLiveApps: LiveWebAppRecord[] = [];
+
+function renderWorkspaceLiveAppsList(apps: LiveWebAppRecord[]) {
+  lastWorkspaceLiveApps = apps;
+  const countEl = document.getElementById('dws-live-apps-count');
+  if (countEl) countEl.textContent = String(apps.length);
+
+  const listBox = document.getElementById('dws-live-apps-list');
+  if (!listBox) return;
+  listBox.innerHTML = '';
+
+  if (apps.length === 0) {
+    listBox.innerHTML =
+      '<div style="font-size:11px;color:#64748b;">Chưa có App / Web nào. Hãy nhắn "tạo app..." để sinh nhanh.</div>';
+    return;
+  }
+
+  const openId = getOpenLiveWebAppId();
+  for (const app of apps) {
+    const isOpen = openId === app.id;
+    const row = document.createElement('div');
+    row.className = `dws-list-item${isOpen ? ' active' : ''}`;
+    row.title = app.summary ? `${app.title}\n${app.summary}` : app.title;
+
+    const left = document.createElement('div');
+    left.style.cssText = 'display:flex;align-items:center;gap:6px;min-width:0;flex:1;';
+    const dot = document.createElement('span');
+    dot.className = 'dws-app-dot';
+    dot.style.background = app.accent_color || '#38bdf8';
+    const titleSpan = document.createElement('span');
+    titleSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;';
+    titleSpan.textContent = app.title || app.id;
+    left.appendChild(dot);
+    left.appendChild(titleSpan);
+
+    const actions = document.createElement('div');
+    actions.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-shrink:0;';
+
+    const toggleBtn = document.createElement('button');
+    toggleBtn.type = 'button';
+    toggleBtn.className = `dws-app-toggle${isOpen ? ' is-on' : ''}`;
+    toggleBtn.textContent = isOpen ? 'Tắt' : 'Bật';
+    toggleBtn.title = isOpen ? 'Đóng cửa sổ App / Web này' : 'Mở nhanh App / Web này';
+    toggleBtn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      toggleLiveWebAppByRecord(app);
+      renderWorkspaceLiveAppsList(lastWorkspaceLiveApps);
+    });
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'dws-app-del';
+    delBtn.textContent = 'x';
+    delBtn.title = 'Xóa App / Web này';
+    delBtn.addEventListener('click', async (ev) => {
+      ev.stopPropagation();
+      await deleteLiveWebAppById(app.id);
+      await refreshWorkspaceLiveAppsOnly();
+    });
+
+    actions.appendChild(toggleBtn);
+    actions.appendChild(delBtn);
+
+    row.appendChild(left);
+    row.appendChild(actions);
+    row.addEventListener('click', () => {
+      toggleLiveWebAppByRecord(app);
+      renderWorkspaceLiveAppsList(lastWorkspaceLiveApps);
+    });
+    listBox.appendChild(row);
+  }
+}
+
+async function refreshWorkspaceLiveAppsOnly() {
+  const apps = await invoke<LiveWebAppRecord[]>('live_app_list').catch(
+    () => [] as LiveWebAppRecord[]
+  );
+  renderWorkspaceLiveAppsList(apps);
+}
+
 export async function refreshWorkspaceSidebarData() {
   try {
-    const [sessions, outputs, rStatus, packCat] = await Promise.all([
+    const [sessions, outputs, rStatus, packCat, liveApps] = await Promise.all([
       invoke<WsChatSessionSummary[]>('ws_session_list').catch(() => [] as WsChatSessionSummary[]),
       invoke<WorkspaceOutputFile[]>('workspace_list_outputs').catch(
         () => [] as WorkspaceOutputFile[]
       ),
       invoke<RouterStatusPayload>('router_get_status').catch(() => null),
       invoke<PackCatalogSummary>('pack_get_catalog').catch(() => null),
+      invoke<LiveWebAppRecord[]>('live_app_list').catch(() => [] as LiveWebAppRecord[]),
     ]);
+
+    renderWorkspaceLiveAppsList(liveApps);
 
     if (packCat) {
       const pill = document.getElementById('dws-tools-pill');
@@ -1581,6 +1669,15 @@ export function initWorkspaceChatUi(opts: {
   });
   document.getElementById('btn-dws-open-web-sync')?.addEventListener('click', () => {
     opts.onOpenWebChat?.();
+  });
+  document.getElementById('btn-dws-refresh-live-apps')?.addEventListener('click', () => {
+    void refreshWorkspaceLiveAppsOnly();
+  });
+  document.getElementById('btn-dws-open-live-apps-folder')?.addEventListener('click', () => {
+    void invoke('live_app_open_folder').catch(() => {});
+  });
+  window.addEventListener('duck-live-app-active-changed', () => {
+    void refreshWorkspaceLiveAppsOnly();
   });
   document.querySelectorAll('.dws-quick-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -1918,14 +2015,14 @@ export function initWorkspaceChatUi(opts: {
     const userMeta: RichTurnMeta | null =
       detail.imagePaths && detail.imagePaths.length > 0
         ? {
-            engine: 'User',
-            elapsed_ms: 0,
-            routed_tools: [],
-            trace: [],
-            suggested_skill: null,
-            image_paths: detail.imagePaths,
-            user_prompt: detail.text,
-          }
+          engine: 'User',
+          elapsed_ms: 0,
+          routed_tools: [],
+          trace: [],
+          suggested_skill: null,
+          image_paths: detail.imagePaths,
+          user_prompt: detail.text,
+        }
         : null;
     void appendWorkspaceMessageDom('user', detail.text, userMeta);
     ensureLiveStreamBubble();
@@ -2194,7 +2291,7 @@ export function initWorkspaceChatUi(opts: {
     const modName =
       studioMode === 'create'
         ? (document.getElementById('dws-new-mod-input') as HTMLInputElement | null)?.value.trim() ||
-          selectedModule
+        selectedModule
         : selectedModule;
     if (!modName) {
       if (logEl) logEl.textContent = '[CLOUD] Hãy chọn hoặc lưu 1 Python Skill trước khi đẩy lên MongoDB.';

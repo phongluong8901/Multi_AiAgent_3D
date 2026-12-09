@@ -61,16 +61,22 @@ def register_pro_win_sys_tools(mcp):
     def pc_sys2_memory_detailed() -> dict[str, Any]:
         """Lay thong tin RAM va Swap chi tiet theo MB va phan tram."""
         vm = psutil.virtual_memory()
-        sm = psutil.swap_memory()
         mb = 1024 * 1024
+        try:
+            sm = psutil.swap_memory()
+            swap_total = round(sm.total / mb, 1)
+            swap_used = round(sm.used / mb, 1)
+            swap_pct = sm.percent
+        except Exception:
+            swap_total, swap_used, swap_pct = 0.0, 0.0, 0.0
         return {
             "ram_total_mb": round(vm.total / mb, 1),
             "ram_available_mb": round(vm.available / mb, 1),
             "ram_used_mb": round(vm.used / mb, 1),
             "ram_percent": vm.percent,
-            "swap_total_mb": round(sm.total / mb, 1),
-            "swap_used_mb": round(sm.used / mb, 1),
-            "swap_percent": sm.percent,
+            "swap_total_mb": swap_total,
+            "swap_used_mb": swap_used,
+            "swap_percent": swap_pct,
         }
 
     @mcp.tool()

@@ -1,5 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
-import { injectDuckAppRuntimeShim } from '../../backend/liveWebQualityGate';
+import {
+  extractAppDependencies,
+  injectDuckAppRuntimeShim,
+} from '../../backend/liveWebQualityGate';
 import { playClip } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playCuriousQuackSound, playDuckQuackSound, playSuccessChimeSound } from '../../core/soundFx';
@@ -50,7 +53,254 @@ let flockSimTime = 0;
 let lastCapturedRuntimeErr = '';
 let currentCodeText = '';
 let eggsHidden = localStorage.getItem('mate_web_eggs_hidden') === '1';
+interface LiveApiTraceEntry {
+  id: number;
+  ts: number;
+  kind: 'MCP' | 'SKILL' | 'HTTP' | string;
+  target: string;
+  ok: boolean;
+  durationMs: number;
+  preview: string;
+  argsJson: string;
+  fullJson: string;
+  expanded: boolean;
+}
+
 const upgradedAppIds = new Set<string>();
+const liveApiTraceLogs: LiveApiTraceEntry[] = [];
+let nextApiTraceSeq = 1;
+let isInspectorOpen = false;
+
+function renderInspectorDepsBar(html: string) {
+  const bar = document.getElementById('live-app-deps-bar');
+  if (!bar) return;
+  const deps = extractAppDependencies(html || '');
+  bar.textContent = '';
+
+  const pills: Array<{ text: string; kind: string }> = [];
+  for (const m of deps.mcpTools) pills.push({ text: `[MCP] ${m}`, kind: 'kind-mcp' });
+  for (const s of deps.skills) pills.push({ text: `[SKILL] ${s}`, kind: 'kind-skill' });
+  if (deps.usesDb) pills.push({ text: '[DB] DuckAppDB', kind: 'kind-meta' });
+  if (deps.usesAi) pills.push({ text: '[AI] DuckTools.ai', kind: 'kind-meta' });
+
+  if (pills.length === 0) {
+    bar.style.display = 'none';
+    return;
+  }
+  bar.style.display = 'flex';
+  const lbl = document.createElement('span');
+  lbl.className = 'live-app-deps-label';
+  lbl.textContent = 'Phụ thuộc:';
+  bar.appendChild(lbl);
+  for (const p of pills.slice(0, 10)) {
+    const span = document.createElement('span');
+    span.className = `live-app-dep-pill ${p.kind}`;
+    span.textContent = p.text;
+    bar.appendChild(span);
+  }
+}
+
+async function refreshInspectorDeps(appId: string) {
+  const bar = document.getElementById('live-app-deps-bar');
+  if (bar) {
+    bar.textContent = '';
+    bar.style.display = 'none';
+  }
+  if (!appId || appId.startsWith('blob_')) return;
+  try {
+    const src = await invoke<string>('live_app_get_source', { id: appId });
+    if (!isModalOpen || currentOpenApp?.id !== appId) return;
+    renderInspectorDepsBar(src || '');
+  } catch {
+    // ignore source read errors
+  }
+}
+
+function renderInspectorDrawer() {
+  const badge = document.getElementById('live-app-inspector-badge');
+  if (badge) {
+    if (liveApiTraceLogs.length > 0) {
+      badge.textContent = String(liveApiTraceLogs.length);
+      badge.style.display = 'inline-flex';
+    } else {
+      badge.textContent = '0';
+      badge.style.display = 'none';
+    }
+  }
+  const summary = document.getElementById('live-app-inspector-summary');
+  if (summary) {
+    const errCount = liveApiTraceLogs.filter((x) => !x.ok).length;
+    summary.textContent =
+      errCount > 0
+        ? `${liveApiTraceLogs.length} calls (${errCount} err)`
+        : `${liveApiTraceLogs.length} calls`;
+  }
+  const list = document.getElementById('live-app-inspector-list');
+  if (!list) return;
+  list.textContent = '';
+  if (liveApiTraceLogs.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'live-app-inspector-empty';
+    empty.textContent = 'Chưa ghi nhận lời gọi MCP / Skill / HTTP nào từ Web App.';
+    list.appendChild(empty);
+    return;
+  }
+  for (let i = liveApiTraceLogs.length - 1; i >= 0; i--) {
+    const entry = liveApiTraceLogs[i];
+    const card = document.createElement('div');
+    card.className = [
+      'live-app-trace-item',
+      entry.ok ? '' : 'is-err',
+      entry.expanded ? 'is-expanded' : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const head = document.createElement('div');
+    head.className = 'live-app-trace-head';
+    head.title = 'Bấm để xem hoặc thu gọn Full JSON';
+    head.addEventListener('click', () => {
+      entry.expanded = !entry.expanded;
+      renderInspectorDrawer();
+    });
+
+    const left = document.createElement('div');
+    left.style.display = 'flex';
+    left.style.alignItems = 'center';
+    left.style.gap = '6px';
+
+    const kindBadge = document.createElement('span');
+    const kUpper = String(entry.kind || 'HTTP').toUpperCase();
+    const kindCls =
+      kUpper === 'MCP' ? 'kind-mcp' : kUpper === 'SKILL' ? 'kind-skill' : 'kind-http';
+    kindBadge.className = `live-app-trace-kind ${kindCls}`;
+    kindBadge.textContent = `[${kUpper}]`;
+
+    const statusSpan = document.createElement('span');
+    statusSpan.className = `live-app-trace-status ${entry.ok ? 'ok' : 'err'}`;
+    statusSpan.textContent = entry.ok ? '[OK]' : '[ERR]';
+
+    left.appendChild(kindBadge);
+    left.appendChild(statusSpan);
+
+    const timeSpan = document.createElement('span');
+    timeSpan.style.color = '#94a3b8';
+    const dt = new Date(entry.ts || Date.now());
+    const hh = String(dt.getHours()).padStart(2, '0');
+    const mm = String(dt.getMinutes()).padStart(2, '0');
+    const ss = String(dt.getSeconds()).padStart(2, '0');
+    const toggleHint = entry.expanded ? '[-]' : '[+]';
+    timeSpan.textContent = `${entry.durationMs}ms | ${hh}:${mm}:${ss} ${toggleHint}`;
+
+    head.appendChild(left);
+    head.appendChild(timeSpan);
+
+    const targetEl = document.createElement('div');
+    targetEl.className = 'live-app-trace-target';
+    targetEl.textContent = entry.target || '(unknown)';
+    targetEl.addEventListener('click', () => {
+      entry.expanded = !entry.expanded;
+      renderInspectorDrawer();
+    });
+
+    card.appendChild(head);
+    card.appendChild(targetEl);
+
+    if (entry.expanded) {
+      const detail = document.createElement('div');
+      detail.className = 'live-app-trace-detail';
+
+      if (entry.argsJson && entry.argsJson !== '{}') {
+        const argsLabel = document.createElement('div');
+        argsLabel.className = 'live-app-trace-sublabel';
+        argsLabel.textContent = 'Request Args:';
+        const argsPre = document.createElement('pre');
+        argsPre.className = 'live-app-trace-full';
+        argsPre.textContent = entry.argsJson;
+        detail.appendChild(argsLabel);
+        detail.appendChild(argsPre);
+      }
+
+      const resLabel = document.createElement('div');
+      resLabel.className = 'live-app-trace-sublabel';
+      resLabel.textContent = entry.ok ? 'Response JSON:' : 'Error / Payload:';
+      const resPre = document.createElement('pre');
+      resPre.className = 'live-app-trace-full';
+      resPre.textContent = entry.fullJson || entry.preview || '(empty)';
+      detail.appendChild(resLabel);
+      detail.appendChild(resPre);
+
+      const actions = document.createElement('div');
+      actions.className = 'live-app-trace-actions';
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn-tiny';
+      copyBtn.textContent = 'Copy JSON';
+      copyBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const txt = entry.fullJson || entry.preview || '';
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          void navigator.clipboard.writeText(txt).then(() => {
+            copyBtn.textContent = 'Đã Copy';
+            window.setTimeout(() => {
+              copyBtn.textContent = 'Copy JSON';
+            }, 1400);
+          });
+        }
+      });
+      actions.appendChild(copyBtn);
+
+      if (!entry.ok && currentOpenApp) {
+        const fixBtn = document.createElement('button');
+        fixBtn.type = 'button';
+        fixBtn.className = 'btn-tiny accent';
+        fixBtn.textContent = 'AI Sửa Lỗi Này';
+        fixBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          if (!currentOpenApp) return;
+          const errCtx = `[${entry.kind}] ${entry.target}: ${entry.preview || entry.fullJson}`.slice(0, 380);
+          setInspectorOpen(false);
+          window.dispatchEvent(
+            new CustomEvent('duck-refine-live-web-app', {
+              detail: {
+                app: currentOpenApp,
+                instruction: `Sửa lỗi gọi API/tool "${entry.target}" (${entry.kind}) bị thất bại, kiểm tra đúng tham số đầu vào và cấu trúc res.data.`,
+                runtimeError: errCtx,
+              },
+            })
+          );
+        });
+        actions.appendChild(fixBtn);
+      }
+
+      detail.appendChild(actions);
+      card.appendChild(detail);
+    } else if (entry.preview) {
+      const prevEl = document.createElement('div');
+      prevEl.className = 'live-app-trace-preview';
+      prevEl.textContent = entry.preview;
+      card.appendChild(prevEl);
+    }
+
+    list.appendChild(card);
+  }
+}
+
+function setInspectorOpen(open: boolean) {
+  isInspectorOpen = open;
+  const drawer = document.getElementById('live-app-inspector-drawer');
+  const btn = document.getElementById('btn-live-app-inspector');
+  if (drawer) drawer.style.display = open ? 'flex' : 'none';
+  if (btn) btn.classList.toggle('accent', open);
+  if (open) renderInspectorDrawer();
+}
+
+function resetInspectorDrawer() {
+  liveApiTraceLogs.length = 0;
+  setInspectorOpen(false);
+  renderInspectorDrawer();
+}
 
 function applyEggsVisibilityState(syncRust = true) {
   const layer = getFlockLayer();
@@ -102,6 +352,7 @@ function renderStudioAppsList() {
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;">
             <button class="btn-tiny accent" type="button" data-studio-open-id="${escapeAttr(a.id)}">Mở</button>
+            <button class="btn-tiny" type="button" data-studio-clone-id="${escapeAttr(a.id)}">Nhân Bản</button>
             <button class="btn-tiny danger" type="button" data-studio-del-id="${escapeAttr(a.id)}">Xóa</button>
           </div>
         </div>
@@ -116,6 +367,17 @@ function renderStudioAppsList() {
       if (found) {
         closeLiveWebStudio();
         openLiveWebApp(found.app);
+      }
+    });
+  });
+
+  listEl.querySelectorAll<HTMLButtonElement>('[data-studio-clone-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.studioCloneId || '';
+      const found = eggs.find((e) => e.app.id === id);
+      if (found) {
+        closeLiveWebStudio();
+        void cloneLiveWebApp(found.app);
       }
     });
   });
@@ -194,7 +456,7 @@ function buildEggInnerHtml(app: LiveWebAppRecord): string {
 }
 
 function notifyActiveLiveApp(
-  source: 'startup' | 'open' | 'hatch' | 'delete' = 'open',
+  source: 'startup' | 'open' | 'close' | 'hatch' | 'delete' = 'open',
   deletedId?: string
 ) {
   window.dispatchEvent(
@@ -273,7 +535,7 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
         urlBadge.textContent = app.url.replace(/^https?:\/\//, '').slice(0, 26);
       }
     }
-    urlBadge.title = app.url;
+    urlBadge.title = app.file_path ? `${app.url}\n${app.file_path}` : app.url;
   }
   if (summaryEl) summaryEl.textContent = app.summary || 'Đang chạy trực tiếp trên máy chủ Duck AI.';
   if (lanHintEl) lanHintEl.textContent = app.lan_url ? `| LAN: ${app.lan_url}` : '';
@@ -289,10 +551,12 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
   if (codeDrawer) codeDrawer.style.display = 'none';
   const qrPop = document.getElementById('live-app-qr-popover');
   if (qrPop) qrPop.style.display = 'none';
+  setInspectorOpen(false);
   const codeSpan = codeBtn?.querySelector('span');
   if (codeSpan) codeSpan.textContent = 'Xem Code';
   if (refineStat) refineStat.textContent = '';
   lastCapturedRuntimeErr = '';
+  resetInspectorDrawer();
 
   if (!modal.style.left || modal.style.left === 'auto') {
     const vw = appState.W || window.innerWidth || 1280;
@@ -309,6 +573,7 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
   const cacheBust = `${app.url}${app.url.includes('?') ? '&' : '?'}t=${Date.now()}`;
   iframe.src = cacheBust;
   refreshRollbackButton(app.id);
+  void refreshInspectorDeps(app.id);
   savedDeps?.syncHitboxToRust(true);
 
   if (!app.id.startsWith('blob_') && app.url.startsWith('http') && !upgradedAppIds.has(app.id)) {
@@ -316,7 +581,15 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
     void (async () => {
       try {
         const src = await invoke<string>('live_app_get_source', { id: app.id });
-        if (!src || src.includes('data-duck-ui-ver="4"')) return;
+        if (
+          !src ||
+          (src.includes('data-duck-ui-ver="5"') &&
+            src.includes('data-duck-runtime-ver="2"') &&
+            src.includes('duck-live-app-api-log') &&
+            src.includes('fullJson'))
+        ) {
+          return;
+        }
         const upgradedHtml = injectDuckAppRuntimeShim(
           src,
           app.id,
@@ -349,6 +622,7 @@ export function closeLiveWebApp(collapseToEgg = true) {
   isModalOpen = false;
   const qrPop = document.getElementById('live-app-qr-popover');
   if (qrPop) qrPop.style.display = 'none';
+  setInspectorOpen(false);
   if (modal) {
     modal.style.display = 'none';
   }
@@ -359,7 +633,35 @@ export function closeLiveWebApp(collapseToEgg = true) {
     triggerWebEgg3DPop(currentOpenApp.id);
     window.dispatchEvent(new CustomEvent('duck-wake-loop'));
   }
+  notifyActiveLiveApp('close');
   savedDeps?.syncHitboxToRust(true);
+}
+
+export function getOpenLiveWebAppId(): string | null {
+  return isModalOpen && currentOpenApp ? currentOpenApp.id : null;
+}
+
+export function toggleLiveWebAppByRecord(app: LiveWebAppRecord): boolean {
+  if (isModalOpen && currentOpenApp?.id === app.id) {
+    closeLiveWebApp(true);
+    return false;
+  }
+  openLiveWebApp(app);
+  return true;
+}
+
+export async function deleteLiveWebAppById(id: string): Promise<void> {
+  if (!id) return;
+  if (currentOpenApp?.id === id) {
+    closeLiveWebApp(false);
+    currentOpenApp = null;
+  }
+  removeEggLocal(id);
+  if (!id.startsWith('blob_')) {
+    await invoke('live_app_delete', { id }).catch(() => {});
+  }
+  if (isStudioOpen) renderStudioAppsList();
+  notifyActiveLiveApp('delete', id);
 }
 
 function spawnOrPromoteEgg(app: LiveWebAppRecord, justHatched = false) {
@@ -466,6 +768,41 @@ function wireEggDomEvents(item: DuckWebEggItem) {
   };
 }
 
+async function cloneLiveWebApp(app: LiveWebAppRecord) {
+  const refineStat = document.getElementById('live-app-refine-status');
+  if (!app || app.id.startsWith('blob_')) {
+    if (refineStat) refineStat.textContent = '[CLONE] Không thể nhân bản app tạm (blob).';
+    return;
+  }
+  const cloneBtn = document.getElementById('btn-live-app-clone') as HTMLButtonElement | null;
+  if (cloneBtn) cloneBtn.disabled = true;
+  if (refineStat) refineStat.textContent = `[CLONE] Đang nhân bản "${app.title}"...`;
+  try {
+    const src = await invoke<string>('live_app_get_source', { id: app.id });
+    if (!src) {
+      if (refineStat) refineStat.textContent = '[CLONE ERR] Không đọc được mã nguồn app gốc.';
+      return;
+    }
+    const accent = app.accent_color || '#38bdf8';
+    const nextHtml = injectDuckAppRuntimeShim(src, 'cloned_app', accent);
+    const cloned = await invoke<LiveWebAppRecord>('live_app_publish', {
+      title: `${app.title} (Bản sao)`,
+      summary: app.summary || '',
+      htmlContent: nextHtml,
+      accentColor: accent,
+    });
+    spawnOrPromoteEgg(cloned, true);
+    if (isStudioOpen) renderStudioAppsList();
+    openLiveWebApp(cloned);
+    const statAfter = document.getElementById('live-app-refine-status');
+    if (statAfter) statAfter.textContent = `[CLONE OK] Đã mở "${cloned.title}".`;
+  } catch (err) {
+    if (refineStat) refineStat.textContent = `[CLONE ERR] ${String(err)}`;
+  } finally {
+    if (cloneBtn) cloneBtn.disabled = false;
+  }
+}
+
 export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   savedDeps = deps;
   const modal = getLiveModal();
@@ -476,6 +813,18 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     });
   }
 
+  document.getElementById('btn-live-app-open-folder')?.addEventListener('click', () => {
+    const appId =
+      currentOpenApp && !currentOpenApp.id.startsWith('blob_') ? currentOpenApp.id : null;
+    void invoke<string>('live_app_open_folder', { id: appId }).catch((err) => {
+      deps.speakMessage(`[LIVE WEB] Không mở được thư mục outputs_live_web: ${String(err)}`);
+    });
+  });
+  document.getElementById('btn-live-studio-open-folder')?.addEventListener('click', () => {
+    void invoke<string>('live_app_open_folder', { id: null }).catch((err) => {
+      deps.speakMessage(`[LIVE WEB] Không mở được thư mục outputs_live_web: ${String(err)}`);
+    });
+  });
   document.getElementById('btn-live-app-close')?.addEventListener('click', () => {
     closeLiveWebApp(true);
   });
@@ -728,16 +1077,50 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     }
   });
 
-  // Lắng nghe lỗi runtime từ trong iframe Live Web App -> bật 1-Click Self-Heal
+  // Lắng nghe lỗi runtime & API/MCP telemetry từ trong iframe Live Web App
   window.addEventListener('message', (ev: MessageEvent) => {
-    const d = ev.data as { type?: string; appId?: string; message?: string; line?: number } | null;
-    if (!d || d.type !== 'duck-live-app-error' || !isModalOpen || !currentOpenApp) return;
+    const d = ev.data as {
+      type?: string;
+      appId?: string;
+      message?: string;
+      line?: number;
+      ts?: number;
+      kind?: string;
+      target?: string;
+      ok?: boolean;
+      durationMs?: number;
+      preview?: string;
+      argsJson?: string;
+      fullJson?: string;
+    } | null;
+    if (!d || !isModalOpen || !currentOpenApp) return;
     if (d.appId && d.appId !== currentOpenApp.id && !currentOpenApp.id.startsWith('blob_')) return;
-    lastCapturedRuntimeErr = d.line ? `Dòng ${d.line}: ${d.message}` : String(d.message || 'Script error');
-    const errBar = document.getElementById('live-app-error-bar');
-    const errText = document.getElementById('live-app-error-text');
-    if (errText) errText.textContent = lastCapturedRuntimeErr;
-    if (errBar) errBar.style.display = 'flex';
+    if (d.type === 'duck-live-app-error') {
+      lastCapturedRuntimeErr = d.line ? `Dòng ${d.line}: ${d.message}` : String(d.message || 'Script error');
+      const errBar = document.getElementById('live-app-error-bar');
+      const errText = document.getElementById('live-app-error-text');
+      if (errText) errText.textContent = lastCapturedRuntimeErr;
+      if (errBar) errBar.style.display = 'flex';
+      return;
+    }
+    if (d.type === 'duck-live-app-api-log') {
+      liveApiTraceLogs.push({
+        id: nextApiTraceSeq++,
+        ts: Number(d.ts || Date.now()),
+        kind: String(d.kind || 'HTTP'),
+        target: String(d.target || ''),
+        ok: Boolean(d.ok),
+        durationMs: Math.max(0, Number(d.durationMs || 0)),
+        preview: String(d.preview || ''),
+        argsJson: String(d.argsJson || ''),
+        fullJson: String(d.fullJson || ''),
+        expanded: false,
+      });
+      if (liveApiTraceLogs.length > 80) {
+        liveApiTraceLogs.splice(0, liveApiTraceLogs.length - 80);
+      }
+      renderInspectorDrawer();
+    }
   });
 
   document.getElementById('btn-live-app-err-dismiss')?.addEventListener('click', () => {
@@ -945,7 +1328,7 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       title: targetApp.title,
       summary: targetApp.summary,
       accentColor: targetApp.accent_color || '#38bdf8',
-      html: patchedHtml,
+      htmlContent: patchedHtml,
       existingId: targetApp.id.startsWith('blob_') ? null : targetApp.id,
     })
       .then((saved) => {
@@ -972,7 +1355,23 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   };
 
   document.getElementById('btn-live-app-code')?.addEventListener('click', () => {
+    setInspectorOpen(false);
     setLiveViewMode(liveViewMode === 'app' ? 'split' : 'app');
+  });
+  document.getElementById('btn-live-app-inspector')?.addEventListener('click', () => {
+    setInspectorOpen(!isInspectorOpen);
+  });
+  document.getElementById('btn-live-app-clone')?.addEventListener('click', () => {
+    if (currentOpenApp) {
+      void cloneLiveWebApp(currentOpenApp);
+    }
+  });
+  document.getElementById('btn-live-app-inspector-close')?.addEventListener('click', () => {
+    setInspectorOpen(false);
+  });
+  document.getElementById('btn-live-app-inspector-clear')?.addEventListener('click', () => {
+    liveApiTraceLogs.length = 0;
+    renderInspectorDrawer();
   });
   document.getElementById('btn-live-view-app')?.addEventListener('click', () => setLiveViewMode('app'));
   document.getElementById('btn-live-view-split')?.addEventListener('click', () => setLiveViewMode('split'));

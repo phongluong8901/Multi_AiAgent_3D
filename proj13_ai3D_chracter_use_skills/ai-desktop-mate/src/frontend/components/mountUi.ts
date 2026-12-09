@@ -20,6 +20,7 @@ import { smartDropzoneModalHtml } from './smartDropzoneModal';
 import { workspaceChatModalHtml } from './workspaceChatModal';
 import { siriVoiceOverlayHtml } from './siriVoiceOverlay';
 import { liveWebAppModalHtml } from './liveWebAppModal';
+import { slamTrainingModalHtml } from './slamTrainingModal';
 
 let mounted = false;
 
@@ -45,6 +46,7 @@ export function mountUi() {
     workspaceChatModalHtml,
     siriVoiceOverlayHtml,
     liveWebAppModalHtml,
+    slamTrainingModalHtml,
   ].join('\n');
   mounted = true;
 }

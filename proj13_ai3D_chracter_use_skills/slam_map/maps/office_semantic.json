@@ -1,0 +1,127 @@
+{
+  "scene_xml": "/content/drive/MyDrive/MicroDuck_Workspace/maps/scene_office_full.xml",
+  "base_body_name": "trunk_base",
+  "init_duck_z": 0.12,
+  "floor_z": 0.0,
+  "start_pos": [
+    -3.2,
+    -3.0,
+    0.13
+  ],
+  "semantic_zones": {
+    "cua_ra_vao": {
+      "pos": [
+        -3.2,
+        -3.0
+      ],
+      "desc": "Cua ra vao van phong"
+    },
+    "ban_lam_viec_1": {
+      "pos": [
+        -2.0,
+        0.6
+      ],
+      "desc": "Truoc ban lam viec 1 (goc trai tren)"
+    },
+    "ban_lam_viec_2": {
+      "pos": [
+        2.2,
+        -1.0
+      ],
+      "desc": "Truoc ban lam viec 2 (goc phai duoi)"
+    },
+    "sofa": {
+      "pos": [
+        0.5,
+        2.8
+      ],
+      "desc": "Khu tiep khach Sofa & ban tra"
+    },
+    "tu_ho_so": {
+      "pos": [
+        -2.8,
+        0.2
+      ],
+      "desc": "Truoc tu ho so"
+    },
+    "chau_cay": {
+      "pos": [
+        -0.3,
+        -1.6
+      ],
+      "desc": "Gan chau cay trung tam"
+    },
+    "tram_sac": {
+      "pos": [
+        -3.3,
+        2.4
+      ],
+      "desc": "Tram sac pin tu dong (Auto-Docking)"
+    }
+  },
+  "keep_out_zones": [
+    {
+      "name": "day_dien_ban_2",
+      "rect": [
+        2.95,
+        -2.65,
+        3.85,
+        -1.75
+      ],
+      "reason": "Khu vuc day dien"
+    },
+    {
+      "name": "tham_uot",
+      "rect": [
+        0.8,
+        -3.85,
+        1.5,
+        -3.15
+      ],
+      "reason": "San uot de truot"
+    }
+  ],
+  "speed_zones": [
+    {
+      "name": "hanh_lang_kinh",
+      "rect": [
+        -1.6,
+        -0.75,
+        1.9,
+        0.2
+      ],
+      "max_v": 0.25
+    }
+  ],
+  "under_table_zones": [
+    {
+      "name": "gam_ban_1",
+      "rect": [
+        -2.75,
+        1.4,
+        -1.25,
+        2.2
+      ]
+    },
+    {
+      "name": "gam_ban_2",
+      "rect": [
+        1.45,
+        -2.6,
+        2.95,
+        -1.8
+      ]
+    }
+  ],
+  "low_step_zones": [
+    {
+      "name": "go_cua_phong",
+      "rect": [
+        -1.8,
+        -2.8,
+        -1.2,
+        -1.4
+      ]
+    }
+  ]
+}

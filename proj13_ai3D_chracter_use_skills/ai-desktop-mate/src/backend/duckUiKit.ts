@@ -1086,7 +1086,7 @@ export const DUCK_UI_SDK_JS = `
       }
       var hx = (labels.length === 1 ? padL : Math.max(padL, xPos - hitW / 2)).toFixed(1);
       var hw = (labels.length === 1 ? plotW : Math.min(width - padR - Number(hx), hitW)).toFixed(1);
-      hitCols += '<rect class="dui-chart-hit" data-idx="' + xi + '" data-x="' + xPos + '" data-y="' + yRef + '" data-label="' + escapeHtml(labels[xi]) + '" data-value="' + escapeHtml(tipLines.join('\n')) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
+      hitCols += '<rect class="dui-chart-hit" data-idx="' + xi + '" data-x="' + xPos + '" data-y="' + yRef + '" data-label="' + escapeHtml(labels[xi]) + '" data-value="' + escapeHtml(tipLines.join('\\n')) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
     }
 
     return legendHtml +
@@ -1707,5 +1707,5 @@ export function buildDuckUiInjection(accentHex: string): string {
   const safeAccent = /^#[0-9a-fA-F]{3,8}$/.test((accentHex || '').trim())
     ? accentHex.trim()
     : '#38bdf8';
-  return `<style data-duck-ui="1" data-duck-ui-ver="4">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="4">\n${DUCK_UI_SDK_JS}\n</script>`;
+  return `<style data-duck-ui="1" data-duck-ui-ver="5">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="5">\n${DUCK_UI_SDK_JS}\n</script>`;
 }

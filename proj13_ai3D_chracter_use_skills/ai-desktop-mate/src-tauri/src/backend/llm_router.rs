@@ -1925,6 +1925,14 @@ pub async fn ask_9router(
     let out_toks = max_output_tokens
         .unwrap_or(if use_json { 16384 } else { 8192 })
         .clamp(512, 32768);
+    // Default fast-thinking (0) for normal chat; keep 1024 only for heavy JSON/large generation
+    let effective_thinking = thinking_budget.or_else(|| {
+        if use_json || out_toks > 8192 {
+            Some(1024)
+        } else {
+            Some(0)
+        }
+    });
 
     // Clone Arc-like snapshot via unsafe-free scoped execution using tauri State
     // Note: execute_9router_sync only locks Mutex briefly to select & record metrics
@@ -1955,7 +1963,7 @@ pub async fn ask_9router(
                 &msgs_clone,
                 use_json,
                 out_toks,
-                thinking_budget,
+                effective_thinking,
                 timeout_str,
                 Some(my_gen),
             )
@@ -2743,6 +2751,15 @@ pub async fn ask_9router_agent(
     let out_toks = max_output_tokens.unwrap_or(4096).clamp(512, 32768);
     let do_stream = stream_tokens.unwrap_or(true);
     let use_json_mode = json_mode.unwrap_or(false);
+    // Disable hidden dynamic thinking for fast chat & tool-calling turns (cuts 38s -> ~3-5s);
+    // keep moderate thinking (1024) only for large code/JSON generation (out_toks > 6144).
+    let effective_thinking = thinking_budget.or_else(|| {
+        if use_json_mode || out_toks > 6144 {
+            Some(1024)
+        } else {
+            Some(0)
+        }
+    });
     let tool_list = tools.unwrap_or_default();
     let vision_parts = load_vision_parts_from_paths(&image_paths.unwrap_or_default());
 
@@ -2816,7 +2833,7 @@ pub async fn ask_9router_agent(
                 &tools_clone,
                 &vision_clone,
                 out_toks,
-                thinking_budget,
+                effective_thinking,
                 use_json_mode,
                 timeout_str,
                 do_stream,

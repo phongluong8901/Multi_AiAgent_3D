@@ -15,6 +15,16 @@ from ext_feeds_apis_tools import register_ext_feeds_apis_tools
 from ext_analysis_math_tools import register_ext_analysis_math_tools
 from pro_web_intel_tools import register_pro_web_intel_tools
 from pro_quant_nlp_tools import register_pro_quant_nlp_tools
+from ultra_search_apis_tools import register_ultra_search_apis_tools
+from ultra_synth_quant_tools import register_ultra_synth_quant_tools
+from crawl_extract_tools import register_crawl_extract_tools
+from crawl_data_pipeline_tools import register_crawl_data_pipeline_tools
+from crawl_pro_sources_tools import register_crawl_pro_sources_tools
+from crawl_deep_extract_tools import register_crawl_deep_extract_tools
+from crawl_search_engines_tools import register_crawl_search_engines_tools
+from crawl_extract_pipelines_tools import register_crawl_extract_pipelines_tools
+from crawl_vn_realtime_sources_tools import register_crawl_vn_realtime_sources_tools
+from res_search10_deep_intel_tools import register_res_search10_deep_intel_tools
 
 mcp = MCPServer("research")
 register_research_tools(mcp)
@@ -33,6 +43,16 @@ register_ext_feeds_apis_tools(mcp)
 register_ext_analysis_math_tools(mcp)
 register_pro_web_intel_tools(mcp)
 register_pro_quant_nlp_tools(mcp)
+register_ultra_search_apis_tools(mcp)
+register_ultra_synth_quant_tools(mcp)
+register_crawl_extract_tools(mcp)
+register_crawl_data_pipeline_tools(mcp)
+register_crawl_pro_sources_tools(mcp)
+register_crawl_deep_extract_tools(mcp)
+register_crawl_search_engines_tools(mcp)
+register_crawl_extract_pipelines_tools(mcp)
+register_crawl_vn_realtime_sources_tools(mcp)
+register_res_search10_deep_intel_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

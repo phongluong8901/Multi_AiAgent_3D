@@ -531,10 +531,10 @@ pub async fn ask_gemini(
         .unwrap_or(if use_json_mode { 16384 } else { 8192 })
         .clamp(1024, 32768);
     let effective_thinking = thinking_budget.or_else(|| {
-        if use_json_mode || max_output_tokens.is_some() {
-            Some(2048)
+        if use_json_mode || out_tokens > 8192 {
+            Some(1024)
         } else {
-            None
+            Some(0)
         }
     });
 

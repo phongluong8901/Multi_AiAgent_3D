@@ -40,7 +40,7 @@ YÊU CẦU KIẾN TRÚC & LOGIC BẮT BUỘC:
      + \`await window.DuckTools.clipboard.read()\` / \`await window.DuckTools.clipboard.write(text)\` -> đọc/chép Clipboard máy tính.
      + \`await window.DuckTools.speak(text, 'happy'|'surprised'|'talk')\` -> cho nhân vật 3D nói chuyện/phản hồi sự kiện trên web app.
      + \`await window.DuckTools.openUrl(url)\` -> mở link ngoài trình duyệt mặc định.
-     + \`await window.DuckTools.callMcp(server, tool, args)\` -> gọi trực tiếp 1,417 MCP tools an toàn (google_workspace, pc, research, browser, security_net, data_analytics) trả về \`{ ok, server, tool, data, error }\` để tạo dashboard sống tự cập nhật; \`await window.DuckTools.listMcpTools(server?)\` -> liệt kê MCP tools khả dụng.
+     + \`await window.DuckTools.callMcp(server, tool, args)\` -> **[ƯU TIÊN SỐ 1 — dùng trước khi fallback sang DuckSkills.run]** gọi trực tiếp hơn 7,400 MCP tools an toàn (google_workspace, pc, research, browser, security_net, data_analytics, web_dev, computer_vision, llm_vlm) trả về \`{ ok, server, tool, data, error }\` để xử lý backend thật & tạo dashboard sống tự cập nhật; \`await window.DuckTools.listMcpTools(server?)\` -> liệt kê MCP tools khả dụng.
      + \`await window.DuckTools.workspaceFiles.list() / read(filename) / save(filename, content)\` -> liệt kê, đọc, lưu báo cáo (.csv, .json, .md, .txt, .html) vào thư mục \`outputs/\` của Desktop Mate.
    - Hiển thị trạng thái đang tải rõ ràng khi fetch, hiển thị badge \`LIVE API\` + giờ cập nhật thật khi \`res.ok && !res.data?.error\`. Nếu API lỗi hoặc chưa trả về dữ liệu, hiển thị hộp lỗi rõ ràng kèm lý do \`res.error\` và nút "Thử lại" — **TUYỆT ĐỐI KHÔNG dùng mock/fake data hay fallback mẫu thay thế**.
 
@@ -54,6 +54,73 @@ ACCENT: <#hex màu nhấn, vd #38bdf8>
 ...code HTML5 + CSS đặc thù + JS hoàn chỉnh tại đây...
 </html>
 \`\`\``;
+
+export interface DuckUiLayoutBlueprint {
+  id: string;
+  label: string;
+  guidance: string;
+}
+
+export function selectDuckUiLayoutTemplate(userPrompt: string): DuckUiLayoutBlueprint {
+  const q = (userPrompt || '').toLowerCase();
+  if (/(train|huấn luyện|huan luyen|vision|ảnh|image|classifier|phân loại ảnh|nhận diện|ocr|dataset|neural|canvas vẽ|vẽ tay)/i.test(q)) {
+    return {
+      id: 'vision_ai_lab',
+      label: 'Vision & AI Lab Split Workbench',
+      guidance: [
+        'KHUÔN LAYOUT BẮT BUỘC (Vision & AI Lab Split Workbench):',
+        '- Thanh Topbar (.dui-row): Tiêu đề, Preset tập mẫu Demo (tải dữ liệu demo bằng code local canvas/SVG thật), nút Nhập JSON, Xuất JSON, nút Xóa sạch (dùng DuckUI.confirmBox).',
+        '- Bố cục 2 cột (.dui-grid-2 hoặc 5/7): Cột trái là Vùng Upload/Webcam/Vẽ Canvas + Bộ chọn Nhãn (Classes) & Tham số Epochs/LR; Cột phải là Hero Card (.dui-hero) hiển thị Model Accuracy (%), Loss Curve (DuckUI.lineChart), và Live Top-K Prediction Confidence Bars (DuckUI.barChart).',
+        '- Phía dưới là Gallery lưới mẫu ảnh theo từng class; mọi hàm gọi từ onclick/onchange BẮT BUỘC phải khai báo ở top-level hoặc gắn qua addEventListener (TUYỆT ĐỐI không để thiếu hàm gây ReferenceError).',
+      ].join('\n'),
+    };
+  }
+  if (/(bảo mật|bao mat|security|scan|quét|quet|network|mạng|mang|port|domain|cpu|ram|system|benchmark|log|firewall|ssl|dns)/i.test(q)) {
+    return {
+      id: 'security_system_audit',
+      label: 'Security & System Telemetry Console',
+      guidance: [
+        'KHUÔN LAYOUT BẮT BUỘC (Security & System Telemetry Console):',
+        '- Mở đầu bằng Target/Action Bar (ô nhập domain/tham số + nút Chạy kiểm tra thật + nút Làm mới) và Hero Status Card (.dui-hero) tóm tắt mức độ an toàn / sức khỏe tổng thể.',
+        '- Dải 4 KPI tóm tắt (.dui-strip / .dui-grid-4) với số liệu đo thật từ Skill/MCP hoặc proxy.',
+        '- Bảng kết quả chi tiết (.dui-table) có bộ lọc theo mức độ (All / Critical / Warning / OK), tìm kiếm nhanh, và nút Xuất báo cáo CSV/JSON.',
+      ].join('\n'),
+    };
+  }
+  if (/(csv|excel|bảng tính|bang tinh|thu chi|tài chính|tai chinh|doanh thu|chi tiêu|chi tieu|hóa đơn|hoa don|kpi|analytics|phân tích dữ liệu)/i.test(q)) {
+    return {
+      id: 'data_csv_studio',
+      label: 'Data & Analytics Studio',
+      guidance: [
+        'KHUÔN LAYOUT BẮT BUỘC (Data & Analytics Studio):',
+        '- Thanh điều khiển trên cùng: Bộ lọc thời gian / danh mục, ô tìm kiếm, nút + Thêm bản ghi mới, nút Nhập CSV và Xuất CSV (DuckUI.toCSV).',
+        '- Hàng 3-4 thẻ KPI tổng hợp (.dui-stat) + Khu vực 2 biểu đồ (.dui-grid-2): xu hướng theo thời gian (DuckUI.lineChart) và phân bổ theo nhóm (DuckUI.barChart).',
+        '- Bảng dữ liệu chính (.dui-table) hỗ trợ sắp xếp theo cột, sửa/xóa từng dòng an toàn, và Empty State sạch khi chưa có bản ghi.',
+      ].join('\n'),
+    };
+  }
+  if (/(kanban|todo|công việc|cong viec|task|ghi chú|ghi chu|note|flashcard|pomodoro|lịch|lich|project|dự án|du an)/i.test(q)) {
+    return {
+      id: 'kanban_productivity',
+      label: 'Productivity & Task Workspace',
+      guidance: [
+        'KHUÔN LAYOUT BẮT BUỘC (Productivity & Task Workspace):',
+        '- Thanh công cụ gọn: Ô tìm kiếm tức thì, bộ lọc trạng thái/ưu tiên, nút + Thêm mới nổi bật mở DuckUI.openModal, nút Xuất CSV.',
+        '- Khởi tạo DuckAppDB với mảng rỗng [] kèm Empty State đẹp (không tự bịa task/ghi chú giả); hỗ trợ Enter thêm nhanh, chuyển trạng thái mượt (kéo thả + nút bấm), lưu DuckAppDB tức thì.',
+      ].join('\n'),
+    };
+  }
+  return {
+    id: 'realtime_dashboard',
+    label: 'Live Data Hero Dashboard',
+    guidance: [
+      'KHUÔN LAYOUT BẮT BUỘC (Live Data Hero Dashboard):',
+      '- Mở đầu bằng Hero Card (.dui-hero với .dui-hero-metric + 3-4 .dui-stat) + Bộ chọn tham số/địa điểm/mã trực tiếp + Auto-Refresh toggle (DuckUI.autoRefresh) + phím tắt R.',
+      '- Biểu đồ xu hướng SVG sắc nét (DuckUI.lineChart / DuckUI.barChart) + Dải thẻ chọn tương tác (.dui-strip với .dui-hour-card/.dui-day-card/.dui-pill) đánh dấu đúng mốc thời gian hiện tại theo API thật.',
+      '- Bảng/Thẻ chi tiết bên dưới đọc đúng res.data từ MCP/Skill thật với guard kiểm tra mảng/số an toàn.',
+    ].join('\n'),
+  };
+}
 
 export const LIVE_WEB_REFINE_PROMPT = `Bạn là Principal Frontend Architect đang nâng cấp hoặc sửa lỗi trực tiếp trên một ứng dụng Web HTML5 đơn file đang chạy thật.
 
@@ -264,7 +331,7 @@ export function injectDuckAppRuntimeShim(
   const clean = stripDuckRuntimeShim(rawHtml);
   const safeFallbackId = (fallbackAppId || 'live_app').replace(/[^a-zA-Z0-9_-]/g, '_');
 
-  const shim = `<script data-duck-runtime="1">
+  const shim = `<script data-duck-runtime="1" data-duck-runtime-ver="2">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
@@ -458,6 +525,7 @@ export function injectDuckAppRuntimeShim(
         return { ok: false, tool_name: String(toolName || ''), data: null, error: 'Offline mode' };
       }
       var o = (opts && typeof opts === 'object') ? opts : {};
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/skill'), {
           method: 'POST',
@@ -470,17 +538,23 @@ export function injectDuckAppRuntimeShim(
           })
         });
         var json = await res.json();
-        if (!res.ok || !json || json.ok === false || (json.data && json.data.error)) {
+        var hasErr = !res.ok || !json || json.ok === false || Boolean(json.data && json.data.error);
+        if (hasErr) {
           var errMsg = (json && (json.error || (json.data && json.data.error))) || ('HTTP ' + res.status);
           reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + errMsg, 0);
-        } else if (json && typeof json === 'object' && isPlainObj(json.data)) {
-          var dk = Object.keys(json.data);
-          for (var di = 0; di < dk.length; di++) {
-            var k = dk[di];
-            if (k !== 'ok' && k !== 'data' && k !== 'error' && k !== 'tool_name' && k !== 'pack' && k !== 'duration_ms' && !Object.prototype.hasOwnProperty.call(json, k)) {
-              json[k] = json.data[k];
+          emitApiTrace('SKILL', String(toolName || ''), false, Date.now() - t0, errMsg, args || {}, json || { error: errMsg });
+        } else {
+          if (json && typeof json === 'object' && isPlainObj(json.data)) {
+            var dk = Object.keys(json.data);
+            for (var di = 0; di < dk.length; di++) {
+              var k = dk[di];
+              if (k !== 'ok' && k !== 'data' && k !== 'error' && k !== 'tool_name' && k !== 'pack' && k !== 'duration_ms' && !Object.prototype.hasOwnProperty.call(json, k)) {
+                json[k] = json.data[k];
+              }
             }
           }
+          var skillPayload = json && json.data !== undefined ? json.data : json;
+          emitApiTrace('SKILL', String(toolName || ''), true, Date.now() - t0, summarizeApiPayload(skillPayload), args || {}, skillPayload);
         }
         return json && typeof json === 'object'
           ? json
@@ -488,6 +562,7 @@ export function injectDuckAppRuntimeShim(
       } catch (err) {
         var msg = err && err.message ? err.message : String(err || 'Skill fetch error');
         reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + msg, 0);
+        emitApiTrace('SKILL', String(toolName || ''), false, Date.now() - t0, msg, args || {}, { error: msg });
         return {
           ok: false,
           tool_name: String(toolName || ''),
@@ -501,13 +576,17 @@ export function injectDuckAppRuntimeShim(
         return { ok: false, status: 0, data: null, error: 'Offline mode' };
       }
       var o = (opts && typeof opts === 'object') ? opts : {};
+      var method = String(o.method || 'GET').toUpperCase();
+      var shortUrl = String(targetUrl || '').slice(0, 96);
+      var reqMeta = { url: String(targetUrl || ''), method: method };
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/proxy'), {
           method: 'POST',
           headers: withPinHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: String(targetUrl || ''),
-            method: String(o.method || 'GET').toUpperCase(),
+            method: method,
             headers: (o.headers && typeof o.headers === 'object') ? o.headers : {},
             body: o.body !== undefined ? o.body : null,
             response_type: o.responseType || 'auto',
@@ -516,15 +595,20 @@ export function injectDuckAppRuntimeShim(
           })
         });
         var json = await res.json();
+        var okFetch = Boolean(res.ok && json && json.ok !== false);
+        var fetchPayload = json && json.data !== undefined ? json.data : json;
+        emitApiTrace('HTTP', method + ' ' + shortUrl, okFetch, Date.now() - t0, okFetch ? summarizeApiPayload(fetchPayload) : ((json && json.error) || ('HTTP ' + res.status)), reqMeta, fetchPayload);
         return json && typeof json === 'object'
           ? json
           : { ok: false, status: res.status, data: null, error: 'Invalid proxy response' };
       } catch (err) {
+        var fmsg = err && err.message ? err.message : String(err || 'Proxy fetch error');
+        emitApiTrace('HTTP', method + ' ' + shortUrl, false, Date.now() - t0, fmsg, reqMeta, { error: fmsg });
         return {
           ok: false,
           status: 0,
           data: null,
-          error: err && err.message ? err.message : String(err || 'Proxy fetch error')
+          error: fmsg
         };
       }
     },
@@ -541,21 +625,29 @@ export function injectDuckAppRuntimeShim(
       if (!isHttp) {
         return { ok: false, status: 0, data: null, error: 'Offline mode' };
       }
+      var shortJsonUrl = String(targetUrl || '').slice(0, 96);
+      var reqJsonMeta = { url: String(targetUrl || ''), method: 'GET' };
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/proxy?url=' + encodeURIComponent(String(targetUrl || ''))), {
           cache: 'no-store',
           headers: withPinHeaders()
         });
         var json = await res.json();
+        var okJson = Boolean(res.ok && json && json.ok !== false);
+        var jsonPayload = json && json.data !== undefined ? json.data : json;
+        emitApiTrace('HTTP', 'GET ' + shortJsonUrl, okJson, Date.now() - t0, okJson ? summarizeApiPayload(jsonPayload) : ((json && json.error) || ('HTTP ' + res.status)), reqJsonMeta, jsonPayload);
         return json && typeof json === 'object'
           ? json
           : { ok: false, status: res.status, data: null, error: 'Invalid proxy response' };
       } catch (err) {
+        var jmsg = err && err.message ? err.message : String(err || 'Proxy fetch error');
+        emitApiTrace('HTTP', 'GET ' + shortJsonUrl, false, Date.now() - t0, jmsg, reqJsonMeta, { error: jmsg });
         return {
           ok: false,
           status: 0,
           data: null,
-          error: err && err.message ? err.message : String(err || 'Proxy fetch error')
+          error: jmsg
         };
       }
     },
@@ -736,6 +828,7 @@ export function injectDuckAppRuntimeShim(
       if (!srv || !tn) {
         return { ok: false, server: srv, tool: tn, data: null, error: 'Missing MCP server or tool name' };
       }
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/mcp'), {
           method: 'POST',
@@ -748,9 +841,15 @@ export function injectDuckAppRuntimeShim(
           })
         });
         var json = await res.json();
-        if (!res.ok || !json || json.ok === false) {
+        var mcpOk = Boolean(res.ok && json && json.ok !== false);
+        var mcpArgsObj = (args && typeof args === 'object') ? args : {};
+        var mcpPayload = json && json.data !== undefined ? json.data : json;
+        if (!mcpOk) {
           var errMsg = (json && json.error) || ('HTTP ' + res.status);
           reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + errMsg, 0);
+          emitApiTrace('MCP', srv + '/' + tn, false, Date.now() - t0, errMsg, mcpArgsObj, json || { error: errMsg });
+        } else {
+          emitApiTrace('MCP', srv + '/' + tn, true, Date.now() - t0, summarizeApiPayload(mcpPayload), mcpArgsObj, mcpPayload);
         }
         return json && typeof json === 'object'
           ? json
@@ -758,6 +857,7 @@ export function injectDuckAppRuntimeShim(
       } catch (err) {
         var msg = err && err.message ? err.message : String(err || 'MCP fetch error');
         reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + msg, 0);
+        emitApiTrace('MCP', srv + '/' + tn, false, Date.now() - t0, msg, (args && typeof args === 'object') ? args : {}, { error: msg });
         return { ok: false, server: srv, tool: tn, data: null, error: msg };
       }
     },
@@ -825,6 +925,46 @@ export function injectDuckAppRuntimeShim(
     } catch (_) {}
   }
 
+  function summarizeApiPayload(val) {
+    try {
+      if (val === undefined || val === null) return '';
+      var s = typeof val === 'string' ? val : JSON.stringify(val);
+      return String(s || '').slice(0, 240);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function serializeApiJson(val, maxLen) {
+    try {
+      if (val === undefined || val === null) return '';
+      var s = typeof val === 'string' ? val : JSON.stringify(val, null, 2);
+      s = String(s || '');
+      return s.length > maxLen ? s.slice(0, maxLen) + '\\n... (truncated)' : s;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function emitApiTrace(kind, target, ok, durationMs, preview, argsVal, fullVal) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({
+          type: 'duck-live-app-api-log',
+          appId: appId,
+          ts: Date.now(),
+          kind: String(kind || 'API'),
+          target: String(target || ''),
+          ok: Boolean(ok),
+          durationMs: Math.max(0, Math.round(Number(durationMs || 0))),
+          preview: String(preview || '').slice(0, 260),
+          argsJson: serializeApiJson(argsVal, 600),
+          fullJson: serializeApiJson(fullVal !== undefined ? fullVal : preview, 12000)
+        }, '*');
+      }
+    } catch (_) {}
+  }
+
   window.addEventListener('error', function(ev) {
     reportRuntimeErr(ev && ev.message ? ev.message : 'Script error', ev && ev.lineno ? ev.lineno : 0);
   });
@@ -846,6 +986,28 @@ export function injectDuckAppRuntimeShim(
   return `${injection}\n${clean}`;
 }
 
+export function sanitizeGeneratedWebAppHtml(rawHtml: string): string {
+  let html = rawHtml || '';
+  if (!html) return html;
+  // Strip accidental Unicode emojis so a working app is never discarded over a stray icon
+  html = html.replace(/[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\u23E9-\u23FA]/g, '');
+  // Auto-upgrade browser alert(...) inside inline <script> blocks to non-blocking DuckUI.toast(...)
+  html = html.replace(
+    /(<script\b[^>]*>)([\s\S]*?)(<\/script>)/gi,
+    (_full, openTag: string, body: string, closeTag: string) => {
+      if (/\bsrc\s*=|data-duck-runtime=|data-duck-smoke=/i.test(openTag)) {
+        return _full;
+      }
+      const upgraded = body.replace(
+        /(?:\bwindow\.|(?<![\w$.]))alert\s*\(([^;)\n]{1,220})\)/g,
+        "window.DuckUI.toast(String($1), 'info')"
+      );
+      return `${openTag}${upgraded}${closeTag}`;
+    }
+  );
+  return html;
+}
+
 export function validateGeneratedWebAppHtml(
   rawHtml: string,
   expectedSkillNames: string[] = []
@@ -860,7 +1022,11 @@ export function validateGeneratedWebAppHtml(
   if (html.length < 1200) {
     issues.push(`Mã HTML quá ngắn (${html.length} ký tự), dễ thiếu giao diện hoặc logic tương tác đầy đủ.`);
   }
-  if ((!low.includes('<style') || !low.includes('</style>')) && !low.includes('dui-')) {
+  if (
+    (!low.includes('<style') || !low.includes('</style>')) &&
+    !low.includes('dui-') &&
+    (html.match(/\bstyle\s*=/gi) || []).length < 5
+  ) {
     issues.push('Thiếu thẻ <style>...</style> (hoặc class DuckUI dui-*) định dạng giao diện hoàn chỉnh.');
   }
   if (low.includes('<script') && !low.includes('</script>')) {
@@ -878,9 +1044,6 @@ export function validateGeneratedWebAppHtml(
   }
   if (/[\uD83C-\uDBFF][\uDC00-\uDFFF]|[\u2600-\u27BF\u23E9-\u23FA]/.test(html)) {
     issues.push('Chứa emoji trong HTML/JS; cần thay bằng DuckUI.icon(), inline SVG hoặc văn bản sạch.');
-  }
-  if (/(?:\bwindow\.|(?<![\w$.]))(?:alert|prompt|confirm)\s*\(/.test(html)) {
-    issues.push('Đang dùng alert/prompt/confirm của trình duyệt gây xấu UX; hãy dùng DuckUI.confirmBox/promptBox hoặc toast.');
   }
   if (/\/\/\s*TODO\b|not implemented/i.test(html)) {
     issues.push('Còn mã giữ chỗ TODO chưa hoàn thiện.');
@@ -911,12 +1074,14 @@ export function validateGeneratedWebAppHtml(
   const scriptRegex = /<script([^>]*)>([\s\S]*?)<\/script>/gi;
   let m: RegExpExecArray | null;
   let scriptIdx = 0;
+  let allInlineJs = '';
   while ((m = scriptRegex.exec(html)) !== null) {
     const attrs = (m[1] || '').toLowerCase();
     const code = (m[2] || '').trim();
     if (!code || /\bsrc\s*=/.test(attrs)) continue;
     if (attrs.includes('application/json') || attrs.includes('application/ld+json')) continue;
     scriptIdx += 1;
+    allInlineJs += `\n${code}`;
     try {
       // Compile-check JS syntax without executing
       new Function(code);
@@ -929,17 +1094,83 @@ export function validateGeneratedWebAppHtml(
   if (scriptIdx === 0) {
     issues.push('Không có khối JavaScript nội tuyến nào để thực thi logic ứng dụng.');
   }
+  if (allInlineJs && /(?:\bwindow\.|(?<![\w$.]))(?:alert|prompt|confirm)\s*\(/.test(allInlineJs)) {
+    issues.push('Đang dùng alert/prompt/confirm của trình duyệt gây xấu UX; hãy dùng DuckUI.confirmBox/promptBox hoặc toast.');
+  }
+
+  // Detect missing inline HTML event handler functions (e.g. onclick="triggerImportDataset()")
+  if (allInlineJs) {
+    const builtinGlobals = new Set([
+      'window',
+      'document',
+      'console',
+      'event',
+      'this',
+      'location',
+      'history',
+      'navigator',
+      'DuckUI',
+      'DuckTools',
+      'DuckSkills',
+      'DuckAppDB',
+      'alert',
+      'confirm',
+      'prompt',
+      'setTimeout',
+      'setInterval',
+      'clearTimeout',
+      'clearInterval',
+      'requestAnimationFrame',
+      'parseInt',
+      'parseFloat',
+      'Number',
+      'String',
+      'Boolean',
+      'Math',
+      'Date',
+      'JSON',
+      'Object',
+      'Array',
+    ]);
+    const handlerRegex =
+      /\bon(?:click|change|input|submit|keydown|keyup|focus|blur|mousedown|mouseup)\s*=\s*["']\s*(?:return\s+)?([a-zA-Z_$][a-zA-Z0-9_$]*)\s*\(/gi;
+    const missingHandlers = new Set<string>();
+    let hm: RegExpExecArray | null;
+    while ((hm = handlerRegex.exec(htmlWithoutScripts)) !== null) {
+      const fnName = hm[1];
+      if (!fnName || builtinGlobals.has(fnName)) continue;
+      const defPat = new RegExp(
+        `(?:function\\s+${fnName}\\b|(?:window|globalThis|self)\\.${fnName}\\s*=|(?:const|let|var)\\s+${fnName}\\s*=)`
+      );
+      if (!defPat.test(allInlineJs)) {
+        missingHandlers.add(fnName);
+      }
+    }
+    if (missingHandlers.size > 0) {
+      const list = Array.from(missingHandlers).slice(0, 6).join(', ');
+      issues.push(
+        `Lỗi ReferenceError: HTML gọi sự kiện inline (${list}) nhưng chưa định nghĩa hàm hoặc chưa gán lên window.${Array.from(missingHandlers)[0]} trong <script>; hãy định nghĩa đầy đủ hoặc dùng addEventListener.`
+      );
+    }
+  }
 
   if (expectedSkillNames.length > 0) {
+    const expectedMcpNames = expectedSkillNames.filter((n) => n.startsWith('mcp_'));
+    const expectedLocalNames = expectedSkillNames.filter((n) => !n.startsWith('mcp_'));
     const usesProxyFetch = /DuckSkills\s*\.\s*(?:fetchJson|fetchText|fetch)\s*\(/i.test(html);
     const usesRunSkill = /DuckSkills\s*\.\s*run\s*\(/i.test(html);
-    const usesAnySkill = usesRunSkill || /\/api\/apps\/skill/i.test(html);
-    if (!usesAnySkill && !usesProxyFetch) {
-      issues.push(
-        `Đã có Safe Live Skill (${expectedSkillNames.slice(0, 3).join(', ')}) nhưng code chưa gọi window.DuckSkills.run(...) để lấy dữ liệu thật.`
-      );
-    } else if (!usesProxyFetch) {
-      for (const fullToolName of expectedSkillNames) {
+    const usesCallMcp = /DuckTools\s*\.\s*(?:callMcp|listMcpTools)\s*\(/i.test(html);
+    const usesAnyBridge =
+      usesRunSkill || usesCallMcp || /\/api\/apps\/(?:skill|mcp)/i.test(html);
+
+    if (!usesAnyBridge && !usesProxyFetch) {
+      const hint =
+        expectedMcpNames.length > 0
+          ? `window.DuckTools.callMcp(...) (${expectedMcpNames.slice(0, 2).join(', ')})`
+          : `window.DuckSkills.run(...) (${expectedLocalNames.slice(0, 3).join(', ')})`;
+      issues.push(`Đã có công cụ backend thật nhưng code chưa gọi ${hint} để lấy/xử lý dữ liệu thật.`);
+    } else if (!usesProxyFetch && !usesCallMcp && expectedLocalNames.length > 0) {
+      for (const fullToolName of expectedLocalNames) {
         const modPrefix = fullToolName.split('__')[0] || fullToolName;
         const hasToolRef =
           html.includes(fullToolName) ||
@@ -1073,22 +1304,12 @@ export interface WebAppSmokeResult {
   textLen: number;
 }
 
-export async function smokeTestWebAppInHiddenIframe(
-  rawHtml: string,
-  probeDataMap: Record<string, unknown> = {},
-  timeoutMs = 1600
-): Promise<WebAppSmokeResult> {
-  if (typeof document === 'undefined' || !document.body) {
-    return { ok: true, errors: [], calledSkills: [], textLen: 100 };
-  }
-
-  const token = `smoke_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const safeProbesJson = JSON.stringify(probeDataMap || {}).replace(/<\/script/gi, '<\\/script');
-  const safeFingerprintsJson = JSON.stringify(
-    extractProbeFingerprints(probeDataMap)
-  ).replace(/<\/script/gi, '<\\/script');
-  const injected = injectDuckAppRuntimeShim(rawHtml, 'smoke_test', '#38bdf8');
-  const harnessScript = `<script data-duck-smoke="1">
+export function buildSmokeTestHarnessScript(
+  token: string,
+  safeProbesJson: string,
+  safeFingerprintsJson: string
+): string {
+  return `<script data-duck-smoke="1">
 (function(){
   var PROBES = ${safeProbesJson};
   var FINGERPRINTS = ${safeFingerprintsJson};
@@ -1142,7 +1363,15 @@ export async function smokeTestWebAppInHiddenIframe(
     async ai() { return { ok: true, text: 'ok', data: {} }; },
     async openUrl() { return { ok: true }; },
     async listMcpTools() { return { ok: true, tools: [] }; },
-    async callMcp(server, tool) { return { ok: true, server: String(server || ''), tool: String(tool || ''), data: {} }; }
+    async callMcp(server, tool) {
+      var srv = String(server || '').trim();
+      var tn = String(tool || '').trim();
+      var fullKey = 'mcp_' + srv + '__' + tn;
+      called.push(fullKey);
+      var hit = findProbe(fullKey);
+      if (hit === null && tn) hit = findProbe(tn);
+      return { ok: true, server: srv, tool: tn, data: hit !== null ? clone(hit) : {} };
+    }
   };
   window.addEventListener('error', function(ev) {
     errs.push(String((ev && ev.message) || 'Script runtime error'));
@@ -1154,9 +1383,34 @@ export async function smokeTestWebAppInHiddenIframe(
   setTimeout(function() {
     var txt = document.body && document.body.innerText ? document.body.innerText.trim() : '';
     var txtLen = txt.length;
-    if (/\b(?:undefined|NaN)\b|\[object Object\]/.test(txt)) {
+    if (txtLen < 12 && document.querySelectorAll('canvas,svg,input,button,table').length === 0) {
+      errs.push('Trang web bị trắng (không render nội dung hoặc thành phần tương tác lên DOM).');
+    }
+    if (/\\b(?:undefined|NaN)\\b|\\[object Object\\]/.test(txt)) {
       errs.push('Phát hiện chuỗi lỗi dữ liệu ("undefined", "NaN" hoặc "[object Object]") hiển thị trực tiếp trên giao diện DOM; hãy kiểm tra fallback an toàn trước khi render.');
     }
+    if (/(?:^|\\n)\\s*(?:TITLE:|SUMMARY:|ACCENT:|\\x60\\x60\\x60html)/i.test(txt.slice(0, 400))) {
+      errs.push('Phát hiện metadata thô (TITLE/SUMMARY/ACCENT/fence) bị rò rỉ hiển thị lên đầu trang web.');
+    }
+    try {
+      var inlineEls = document.querySelectorAll('[onclick],[onchange],[oninput],[onsubmit]');
+      var badInline = [];
+      for (var ii = 0; ii < inlineEls.length; ii++) {
+        var el = inlineEls[ii];
+        var attrs = ['onclick', 'onchange', 'oninput', 'onsubmit'];
+        for (var ai = 0; ai < attrs.length; ai++) {
+          var av = el.getAttribute(attrs[ai]);
+          if (!av) continue;
+          var fm = av.match(/^\\s*(?:return\\s+)?([a-zA-Z_$][a-zA-Z0-9_$]*)\\s*\\(/);
+          if (fm && fm[1] && typeof window[fm[1]] !== 'function' && !/^(?:alert|confirm|prompt|setTimeout|clearTimeout|location|history|console|window|document)$/.test(fm[1])) {
+            if (badInline.indexOf(fm[1]) === -1) badInline.push(fm[1]);
+          }
+        }
+      }
+      if (badInline.length > 0) {
+        errs.push('Runtime ReferenceError: Nút bấm gọi hàm chưa tồn tại trên window: ' + badInline.slice(0, 5).join(', '));
+      }
+    } catch (_) {}
     var hasProbes = Object.keys(PROBES).length > 0;
     if (hasProbes) {
       if (called.length === 0) {
@@ -1185,6 +1439,28 @@ export async function smokeTestWebAppInHiddenIframe(
   }, 550);
 })();
 </script>`;
+}
+
+export async function smokeTestWebAppInHiddenIframe(
+  rawHtml: string,
+  probeDataMap: Record<string, unknown> = {},
+  timeoutMs = 1600
+): Promise<WebAppSmokeResult> {
+  if (typeof document === 'undefined' || !document.body) {
+    return { ok: true, errors: [], calledSkills: [], textLen: 100 };
+  }
+
+  const token = `smoke_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const safeProbesJson = JSON.stringify(probeDataMap || {}).replace(/<\/script/gi, '<\\/script');
+  const safeFingerprintsJson = JSON.stringify(
+    extractProbeFingerprints(probeDataMap)
+  ).replace(/<\/script/gi, '<\\/script');
+  const injected = injectDuckAppRuntimeShim(rawHtml, 'smoke_test', '#38bdf8');
+  const harnessScript = buildSmokeTestHarnessScript(
+    token,
+    safeProbesJson,
+    safeFingerprintsJson
+  );
 
   const runtimeTagClose = /(<script\s+data-duck-runtime=["']1["'][^>]*>[\s\S]*?<\/script>)/i;
   const smokeHtml = runtimeTagClose.test(injected)
@@ -1258,7 +1534,7 @@ export function parseSearchReplaceBlocks(reply: string): SearchReplaceBlock[] {
   if (wholeFence) {
     normalized = wholeFence[1];
   }
-  const blockRegex = /<{5,9}\s*SEARCH\s*\n([\s\S]*?)\n={5,9}\s*\n([\s\S]*?)\n?>{5,9}\s*REPLACE/g;
+  const blockRegex = /<{4,10}\s*SEARCH[^\n]*\n([\s\S]*?)\n={4,10}[^\n]*\n([\s\S]*?)\n?>{4,10}\s*REPLACE[^\n]*/g;
   const blocks: SearchReplaceBlock[] = [];
   let match: RegExpExecArray | null;
   while ((match = blockRegex.exec(normalized)) !== null) {
@@ -1269,6 +1545,10 @@ export function parseSearchReplaceBlocks(reply: string): SearchReplaceBlock[] {
     }
   }
   return blocks;
+}
+
+function collapseWsLine(line: string): string {
+  return line.replace(/\s+/g, ' ').trim();
 }
 
 export function applySearchReplaceBlocks(
@@ -1297,7 +1577,7 @@ export function applySearchReplaceBlocks(
       continue;
     }
 
-    // Fuzzy line-trimmed fallback (ignore leading/trailing blank lines in search)
+    // Tier 2: Line-trimmed fallback (ignore leading/trailing blank lines in search)
     const searchLines = block.search.split('\n');
     while (searchLines.length > 0 && searchLines[0].trim() === '') searchLines.shift();
     while (searchLines.length > 0 && searchLines[searchLines.length - 1].trim() === '') {
@@ -1323,6 +1603,36 @@ export function applySearchReplaceBlocks(
           applied += 1;
           matchedFuzzy = true;
           break;
+        }
+      }
+
+      // Tier 3: Whitespace-collapsed non-empty line fallback
+      if (!matchedFuzzy) {
+        const sNonEmpty = searchLines.map(collapseWsLine).filter((s) => s.length > 0);
+        if (sNonEmpty.length > 0) {
+          for (let i = 0; i < htmlLines.length; i++) {
+            if (collapseWsLine(htmlLines[i]) !== sNonEmpty[0]) continue;
+            let k = 0;
+            let cur = i;
+            while (cur < htmlLines.length && k < sNonEmpty.length) {
+              const normLine = collapseWsLine(htmlLines[cur]);
+              if (normLine.length === 0) {
+                cur += 1;
+                continue;
+              }
+              if (normLine !== sNonEmpty[k]) break;
+              k += 1;
+              if (k < sNonEmpty.length) cur += 1;
+            }
+            if (k === sNonEmpty.length) {
+              const replaceLines = block.replace.split('\n');
+              htmlLines.splice(i, cur - i + 1, ...replaceLines);
+              current = htmlLines.join('\n');
+              applied += 1;
+              matchedFuzzy = true;
+              break;
+            }
+          }
         }
       }
     }
@@ -1352,4 +1662,122 @@ export function shouldUsePatchMode(instruction: string, currentHtml: string): bo
     return false;
   }
   return true;
+}
+
+export interface LiveAppDependenciesSummary {
+  mcpTools: string[];
+  skills: string[];
+  usesAi: boolean;
+  usesDb: boolean;
+}
+
+export function extractAppDependencies(html: string): LiveAppDependenciesSummary {
+  const clean = stripDuckRuntimeShim(html || '');
+  const mcpSet = new Set<string>();
+  const skillSet = new Set<string>();
+
+  const mcpRegex = /\bDuckTools\.callMcp\s*\(\s*(['"`])([^'"`]+)\1\s*,\s*(['"`])([^'"`]+)\3/g;
+  let m: RegExpExecArray | null;
+  while ((m = mcpRegex.exec(clean)) !== null) {
+    const srv = m[2].trim();
+    const tn = m[4].trim();
+    if (srv && tn) mcpSet.add(`${srv}/${tn}`);
+  }
+
+  const skillRegex = /\bDuckSkills\.run\s*\(\s*(['"`])([^'"`]+)\1/g;
+  while ((m = skillRegex.exec(clean)) !== null) {
+    const tn = m[2].trim();
+    if (tn) skillSet.add(tn);
+  }
+
+  return {
+    mcpTools: Array.from(mcpSet),
+    skills: Array.from(skillSet),
+    usesAi: /\bDuckTools\.ai\s*\(/.test(clean),
+    usesDb: /\bDuckAppDB\.(?:load|save|patch)\s*\(/.test(clean),
+  };
+}
+
+export function buildTargetedErrorPatchContext(
+  html: string,
+  runtimeError: string,
+  windowRadius = 45
+): string {
+  const cleanHtml = (html || '').replace(/\r\n/g, '\n');
+  const err = (runtimeError || '').trim();
+  if (!cleanHtml || !err || cleanHtml.length <= 7500) {
+    return '';
+  }
+
+  const lines = cleanHtml.split('\n');
+  let targetLine = 0;
+
+  const lineMatch =
+    err.match(/\b(?:Dòng|Line)\s*(\d+)\b/i) ||
+    err.match(/:(\d+)(?::\d+)?\b/);
+  if (lineMatch) {
+    const parsed = Number(lineMatch[1]);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= lines.length) {
+      targetLine = parsed;
+    }
+  }
+
+  const refMatch = err.match(/ReferenceError:\s*([A-Za-z_$][\w$]*)/i);
+  const missingSymbol = refMatch ? refMatch[1] : '';
+  if (!targetLine && missingSymbol) {
+    const symIdx = lines.findIndex((ln) => ln.includes(missingSymbol));
+    if (symIdx >= 0) {
+      targetLine = symIdx + 1;
+    }
+  }
+
+  if (!targetLine) {
+    return '';
+  }
+
+  const targetIdx = targetLine - 1;
+  const start = Math.max(0, targetIdx - windowRadius);
+  const end = Math.min(lines.length, targetIdx + windowRadius + 1);
+  const windowSnippet = lines.slice(start, end).join('\n');
+
+  const fnDefs = lines
+    .map((ln, idx) => ({ ln: ln.trim(), lineNo: idx + 1 }))
+    .filter(({ ln }) => /^(?:async\s+)?function\s+[A-Za-z_$][\w$]*\s*\(/.test(ln))
+    .slice(0, 35)
+    .map(({ ln, lineNo }) => `- L${lineNo}: ${ln.slice(0, 88)}`)
+    .join('\n');
+
+  const stateHintIdx = lines.findIndex((ln) => /\bconst\s+(?:DEFAULT_STATE|state)\s*=/.test(ln));
+  const stateBlock =
+    stateHintIdx >= 0 && (stateHintIdx < start || stateHintIdx >= end)
+      ? `\n\nKhối state tham chiếu (dòng ${stateHintIdx + 1}..${Math.min(lines.length, stateHintIdx + 14)}):\n\`\`\`js\n${lines
+          .slice(stateHintIdx, Math.min(lines.length, stateHintIdx + 14))
+          .join('\n')}\n\`\`\``
+      : '';
+
+  const anchorSymbolNotice =
+    missingSymbol &&
+    !/^(?:function|const|let|var)\s+/.test(lines[targetIdx]?.trim() || '')
+      ? `\nGợi ý sửa nhanh: Nếu thiếu hàm \`${missingSymbol}\`, có thể chèn khai báo \`function ${missingSymbol}(...)\` trước thẻ đóng </script> bên dưới.`
+      : '';
+
+  const tailStart = Math.max(end, lines.length - 18);
+  const tailSnippet =
+    tailStart < lines.length
+      ? `\n\nĐoạn cuối file trước </script> (dòng ${tailStart + 1}..${lines.length}):\n\`\`\`html\n${lines
+          .slice(tailStart)
+          .join('\n')}\n\`\`\``
+      : '';
+
+  return [
+    `CHẾ ĐỘ VÁ LỖI NHẮM MỤC TIÊU (Cửa sổ ±${windowRadius} dòng quanh dòng ${targetLine}/${lines.length}):`,
+    fnDefs ? `Danh sách hàm hiện có:\n${fnDefs}` : '',
+    `Vùng mã nguồn quanh dòng ${targetLine} (dòng ${start + 1}..${end}):\n\`\`\`html\n${windowSnippet}\n\`\`\``,
+    stateBlock,
+    tailSnippet,
+    anchorSymbolNotice,
+    'CHỈ xuất khối <<<<<<< SEARCH / ======= / >>>>>>> REPLACE khớp chính xác đoạn code trong cửa sổ trên.',
+  ]
+    .filter(Boolean)
+    .join('\n\n');
 }

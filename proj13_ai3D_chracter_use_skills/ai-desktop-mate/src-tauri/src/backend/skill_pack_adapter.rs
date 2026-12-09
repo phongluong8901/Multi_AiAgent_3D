@@ -146,6 +146,18 @@ pub struct McpServerConfigEntry {
     pub tool_count: usize,
 }
 
+struct Bm25IndexCache {
+    df: HashMap<String, usize>,
+    doc_tokens: Vec<HashSet<String>>,
+    doc_vecs: Vec<[f32; 128]>,
+}
+
+struct RouteCacheEntry {
+    created_at: Instant,
+    sub_goals: Vec<String>,
+    candidates: Vec<(f64, PackSkillEntry)>,
+}
+
 struct PackAdapterInner {
     skills_root: Option<PathBuf>,
     outputs_dir: PathBuf,
@@ -153,10 +165,23 @@ struct PackAdapterInner {
     health_stats_path: PathBuf,
     python_exe: Option<PathBuf>,
     entries: Vec<PackSkillEntry>,
+    bm25_cache: Bm25IndexCache,
+    route_cache: HashMap<String, RouteCacheEntry>,
     working_memory: HashMap<String, serde_json::Value>,
     mem_seq: usize,
     health_stats: HashMap<String, SkillHealthStats>,
     active_profile: String,
+}
+
+fn compact_desc(text: &str, max_chars: usize) -> String {
+    let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = normalized.chars();
+    let collected: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{collected}...")
+    } else {
+        collected
+    }
 }
 
 fn load_health_stats_file(path: &Path) -> HashMap<String, SkillHealthStats> {
@@ -737,6 +762,7 @@ impl SkillPackState {
             python_exe.as_deref(),
             &manifest_cache_path,
         );
+        let bm25_cache = build_bm25_index(&entries);
 
         Self {
             inner: Arc::new(Mutex::new(PackAdapterInner {
@@ -746,6 +772,8 @@ impl SkillPackState {
                 health_stats_path,
                 python_exe,
                 entries,
+                bm25_cache,
+                route_cache: HashMap::new(),
                 working_memory: HashMap::new(),
                 mem_seq: 0,
                 health_stats,
@@ -822,7 +850,7 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("qr_barcode_utility", &["qr code", "ma qr", "tao qr", "barcode", "wifi qr", "vcard"], 5.0),
         ("open_meteo_weather_client", &["thoi tiet", "weather", "nhiet do", "do am", "du bao mua", "du bao thoi tiet", "ap suat", "chi so uv"], 5.4),
         ("system_monitor", &["hieu nang", "phan cung", "giam sat he thong", "cpu", "ram", "psutil", "tien trinh"], 5.0),
-        ("network_wifi_manager", &["wifi", "wi-fi", "mang", "ip", "ping", "ssid", "ket noi mang"], 4.8),
+        ("network_wifi_manager", &["wifi", "wi-fi", "mang", "ip", "ping", "ssid", "ket noi mang", "network", "domain", "cong mang", "netstat", "connection"], 5.0),
         ("bluetooth_usb_devices", &["bluetooth", "usb", "thiet bi", "may in", "o cung ngoai"], 4.8),
         ("daily_pc_briefing", &["tong quan pc", "kiem tra may", "suc khoe may", "briefing"], 4.6),
         ("http_api_tester", &["test api", "kiem tra api", "health check", "ping web", "uptime"], 4.8),
@@ -853,7 +881,7 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("win_hardware_health_probe", &["smart disk", "nvidia-smi", "nhiet do gpu", "suc khoe o cung", "hardware health"], 5.0),
         ("win_hosts_proxy_manager", &["file hosts", "etc/hosts", "hosts windows", "proxy windows"], 5.2),
         ("win_lan_wol_scanner", &["wake on lan", "wol", "arp", "quet mang lan", "thiet bi mang lan"], 5.2),
-        ("win_network_diagnostics_pro", &["ipconfig", "ping", "tracert", "kiem tra mang", "network diag"], 4.8),
+        ("win_network_diagnostics_pro", &["ipconfig", "ping", "tracert", "kiem tra mang", "network diag", "ket noi mang", "network", "domain", "netstat", "dns", "port"], 5.2),
         ("win_powershell_pipeline_pro", &["powershell", "cim query", "get-ciminstance", "ps pipeline"], 4.6),
         ("win_process_watchdog", &["watchdog", "giam sat tien trinh", "tu dong khoi dong lai app", "tasklist"], 4.8),
         ("win_registry_crud_safe", &["registry", "regedit", "hklm", "hkcu", "reg export"], 5.2),
@@ -890,6 +918,15 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("web_virtual_list_merger", &["virtual list", "infinite scroll", "gop danh sach ao"], 4.8),
         ("web_visual_diff_comparator", &["visual diff", "so sanh dom", "dom snapshot", "khac biet giao dien"], 5.0),
         ("web_vitals_ssl_sla_auditor", &["web vitals", "ssl cert", "chung chi ssl", "sla web", "bao mat web"], 5.2),
+        ("mcp_web_dev", &["next.js", "nextjs", "react", "tailwind", "shadcn", "css", "html", "frontend", "web dev", "component", "landing page", "fastapi", "graphql", "websocket", "pwa", "seo", "a11y", "lighthouse"], 3.4),
+        ("mcp_computer_vision", &["computer vision", "opencv", "yolo", "object detection", "segmentation", "ocr", "nhan dien anh", "xu ly anh", "camera", "pose estimation", "face detection", "sam2", "depth estimation", "train anh", "training anh", "trainning anh", "phan loai anh", "huan luyen anh"], 3.8),
+        ("mcp_llm_vlm", &["llm", "vlm", "rag", "embedding", "fine-tune", "finetune", "lora", "vllm", "ollama", "gguf", "quantization", "prompt engineering", "token count", "eval benchmark", "multimodal"], 3.8),
+        ("mcp_security_net", &["bao mat", "bao mat web", "check bao mat", "quet bao mat", "security", "lo hong", "pentest", "ssl", "tls", "header", "xss", "sql injection", "sqli", "csrf", "cors", "dns", "firewall", "nmap", "owasp", "waf", "audit web", "kiem tra bao mat", "check web"], 5.4),
+        ("mcp_data_analytics", &["phan tich du lieu", "thong ke", "csv", "dataframe", "pandas", "sql", "bieu do", "chart", "regression", "forecast", "correlation", "data analytics", "excel"], 4.4),
+        ("mcp_pc", &["may tinh", "pc", "he thong", "cpu", "ram", "o dia", "tien trinh", "ket noi mang", "thu muc", "clipboard", "screenshot", "process", "system"], 3.8),
+        ("mcp_research", &["nghien cuu", "research", "paper", "arxiv", "wikipedia", "tim kiem", "tra cuu", "tin tuc", "news", "crypto", "stock", "weather"], 3.6),
+        ("mcp_browser", &["trinh duyet", "browser", "playwright", "selenium", "scrape", "crawl", "cao du lieu", "dom", "screenshot web", "click web"], 4.0),
+        ("mcp_google_workspace", &["gmail", "google drive", "google sheet", "google docs", "google calendar", "email", "lich hop"], 5.0),
         ("web_search", &["tim kiem", "search", "tin moi", "tra cuu"], 2.2),
     ];
     for (prefix, kws, boost) in hints {
@@ -934,20 +971,32 @@ fn slice_params_for_query(params: &[PackParamSpec], q_tokens: &HashSet<String>) 
         .collect()
 }
 
-pub fn route_entries_bm25(
-    entries: &[PackSkillEntry],
-    query: &str,
-    top_k: usize,
-) -> (Vec<String>, Vec<(f64, PackSkillEntry)>) {
-    if entries.is_empty() || query.trim().is_empty() {
-        return (Vec::new(), Vec::new());
+fn expand_vi_en_query(goal: &str) -> String {
+    let norm = normalize_vi_ascii(goal);
+    let mut extra = String::new();
+    if norm.contains("bao mat") || norm.contains("lo hong") || norm.contains("quet web") || norm.contains("check web") {
+        extra.push_str(" security audit vulnerability ssl tls headers owasp dns xss sqli cors");
     }
-    let full_norm = normalize_vi_ascii(query);
-    let linux_ok = has_linux_context(&full_norm);
-    let sub_goals = split_sub_goals(query);
+    if norm.contains("ket noi mang") || norm.contains("kiem tra mang") || norm.contains("mang") || norm.contains("domain") {
+        extra.push_str(" network connection port dns netstat ipconfig ping");
+    }
+    if norm.contains("anh") || norm.contains("hinh anh") || norm.contains("trainning anh") || norm.contains("training anh") {
+        extra.push_str(" computer vision image classification detection opencv yolo dataset model");
+    }
+    if norm.contains("du lieu") || norm.contains("thong ke") || norm.contains("bieu do") {
+        extra.push_str(" data analytics statistics csv pandas chart plot");
+    }
+    if norm.contains("trinh duyet") || norm.contains("cao du lieu") {
+        extra.push_str(" browser scrape crawl dom playwright");
+    }
+    if extra.is_empty() {
+        goal.to_string()
+    } else {
+        format!("{goal}{extra}")
+    }
+}
 
-    // Pre-tokenize documents, compute IDF, and build 128-dim Hybrid Semantic Vectors
-    let n_docs = entries.len() as f64;
+fn build_bm25_index(entries: &[PackSkillEntry]) -> Bm25IndexCache {
     let mut df: HashMap<String, usize> = HashMap::new();
     let mut doc_tokens: Vec<HashSet<String>> = Vec::with_capacity(entries.len());
     let mut doc_vecs: Vec<[f32; 128]> = Vec::with_capacity(entries.len());
@@ -976,12 +1025,49 @@ pub fn route_entries_bm25(
         doc_vecs.push(embed_text_128(&corpus));
     }
 
+    Bm25IndexCache {
+        df,
+        doc_tokens,
+        doc_vecs,
+    }
+}
+
+pub fn route_entries_bm25(
+    entries: &[PackSkillEntry],
+    query: &str,
+    top_k: usize,
+) -> (Vec<String>, Vec<(f64, PackSkillEntry)>) {
+    if entries.is_empty() || query.trim().is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let cache = build_bm25_index(entries);
+    route_entries_bm25_cached(entries, &cache, query, top_k)
+}
+
+fn route_entries_bm25_cached(
+    entries: &[PackSkillEntry],
+    cache: &Bm25IndexCache,
+    query: &str,
+    top_k: usize,
+) -> (Vec<String>, Vec<(f64, PackSkillEntry)>) {
+    if entries.is_empty() || query.trim().is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let full_norm = normalize_vi_ascii(query);
+    let linux_ok = has_linux_context(&full_norm);
+    let sub_goals = split_sub_goals(query);
+    let n_docs = entries.len() as f64;
+    let df = &cache.df;
+    let doc_tokens = &cache.doc_tokens;
+    let doc_vecs = &cache.doc_vecs;
+
     let per_goal_quota = (top_k.max(4) / sub_goals.len().max(1)).max(2);
     let mut best_scores: HashMap<String, f64> = HashMap::new();
 
     for goal in &sub_goals {
-        let g_toks = tokenize_vi_set(goal);
-        let g_vec = embed_text_128(goal);
+        let expanded_goal = expand_vi_en_query(goal);
+        let g_toks = tokenize_vi_set(&expanded_goal);
+        let g_vec = embed_text_128(&expanded_goal);
         let mut goal_ranked: Vec<(usize, f64)> = Vec::new();
 
         for (idx, e) in entries.iter().enumerate() {
@@ -1093,6 +1179,15 @@ pub fn infer_capability_group(entry: &PackSkillEntry) -> String {
     if low_pack.starts_with("mcp_data_analytics") || low_name.starts_with("mcp_data_analytics") || low_name.contains("analytics") || low_name.contains("chart") {
         return "data_analytics".to_string();
     }
+    if low_pack == "mcp_web_dev" || low_name.starts_with("mcp_web_dev") {
+        return "web_dev".to_string();
+    }
+    if low_pack == "mcp_computer_vision" || low_name.starts_with("mcp_computer_vision") {
+        return "computer_vision".to_string();
+    }
+    if low_pack == "mcp_llm_vlm" || low_name.starts_with("mcp_llm_vlm") {
+        return "llm_vlm".to_string();
+    }
     if low_pack.starts_with("automationweb") || low_pack == "mcp_browser" || low_name.contains("chrome") || low_name.contains("br_") {
         return "browser_automation".to_string();
     }
@@ -1159,7 +1254,7 @@ pub fn apply_hybrid_bandit_rerank(
         let fade = 1.0 / (1.0 + runs * 0.25);
         if is_mcp {
             if entry.priority_tier == "mcp_preferred"
-                || matches!(grp.as_str(), "google_mail" | "google_sheets" | "google_drive" | "google_calendar" | "google_docs" | "google_tasks" | "security_audit" | "data_analytics")
+                || matches!(grp.as_str(), "google_mail" | "google_sheets" | "google_drive" | "google_calendar" | "google_docs" | "google_tasks" | "security_audit" | "data_analytics" | "web_dev" | "computer_vision" | "llm_vlm")
             {
                 *score += 0.4 + 1.35 * fade;
             }
@@ -1244,14 +1339,15 @@ fn profile_pack_bonus(profile: &str, entry: &PackSkillEntry) -> f64 {
     let pack = entry.pack.as_str();
     match p.as_str() {
         "dev" => match pack {
-            "code_skills" | "mcp_pc" | "automationPc_skills" | "automationPc_skills_2"
+            "code_skills" | "mcp_pc" | "mcp_web_dev" | "mcp_computer_vision" | "mcp_llm_vlm"
+            | "automationPc_skills" | "automationPc_skills_2"
             | "auto_skills" | "new_skills" => 1.45,
             "mcp_google_workspace" | "mcp_security_net" | "office_skills" => 0.45,
             _ => 1.0,
         },
         "office" => match pack {
             "mcp_google_workspace" | "office_skills" | "new_skills" => 1.55,
-            "mcp_security_net" | "code_skills" => 0.45,
+            "mcp_security_net" | "code_skills" | "mcp_web_dev" => 0.45,
             _ => 1.0,
         },
         "security" => match pack {
@@ -1260,7 +1356,8 @@ fn profile_pack_bonus(profile: &str, entry: &PackSkillEntry) -> f64 {
             _ => 1.0,
         },
         "research" => match pack {
-            "mcp_research" | "mcp_data_analytics" | "mcp_browser" | "search_skills"
+            "mcp_research" | "mcp_data_analytics" | "mcp_browser" | "mcp_llm_vlm"
+            | "mcp_computer_vision" | "search_skills"
             | "search_skills_2" | "automationWeb_skills" | "automationWeb_skills_2" => 1.55,
             "mcp_security_net" => 0.45,
             _ => 1.0,
@@ -1455,6 +1552,8 @@ pub fn pack_update_mcp_server(
         guard.python_exe.as_deref(),
         &guard.manifest_cache_path,
     );
+    guard.bm25_cache = build_bm25_index(&guard.entries);
+    guard.route_cache.clear();
     build_mcp_server_entries(&cfg_path, &guard.entries)
 }
 
@@ -1470,6 +1569,8 @@ pub fn pack_reload_catalog(pack_state: State<'_, SkillPackState>) -> Result<Pack
         guard.python_exe.as_deref(),
         &guard.manifest_cache_path,
     );
+    guard.bm25_cache = build_bm25_index(&guard.entries);
+    guard.route_cache.clear();
     drop(guard);
     pack_get_catalog(pack_state)
 }
@@ -1481,19 +1582,57 @@ pub fn pack_route_skills(
     query: String,
     top_k: Option<usize>,
 ) -> Result<PackRouteResult, String> {
-    let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+    let mut guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
     let total_indexed = guard.entries.len();
     let python_available = guard.python_exe.is_some();
     let k = top_k.unwrap_or(8).clamp(2, 12);
     let candidate_k = (k * 4).clamp(16, 48);
 
-    let (sub_goals, mut raw_candidates) = route_entries_bm25(&guard.entries, &query, candidate_k);
-    if !guard.active_profile.eq_ignore_ascii_case("all") {
-        let prof = guard.active_profile.clone();
-        for (sc, entry) in raw_candidates.iter_mut() {
-            *sc *= profile_pack_bonus(&prof, entry);
+    let cache_key = format!(
+        "{}|{}|{}",
+        normalize_vi_ascii(&query),
+        guard.active_profile.to_ascii_lowercase(),
+        candidate_k
+    );
+    let cached_hit = guard
+        .route_cache
+        .get(&cache_key)
+        .filter(|c| c.created_at.elapsed().as_secs() <= 120)
+        .map(|c| (c.sub_goals.clone(), c.candidates.clone()));
+
+    let (sub_goals, raw_candidates) = if let Some(hit) = cached_hit {
+        hit
+    } else {
+        let (sg, mut rc) =
+            route_entries_bm25_cached(&guard.entries, &guard.bm25_cache, &query, candidate_k);
+        if !guard.active_profile.eq_ignore_ascii_case("all") {
+            let prof = guard.active_profile.clone();
+            for (sc, entry) in rc.iter_mut() {
+                *sc *= profile_pack_bonus(&prof, entry);
+            }
         }
-    }
+        if !query.trim().is_empty() {
+            if guard.route_cache.len() >= 64 {
+                if let Some(oldest_key) = guard
+                    .route_cache
+                    .iter()
+                    .min_by_key(|(_, v)| v.created_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.route_cache.remove(&oldest_key);
+                }
+            }
+            guard.route_cache.insert(
+                cache_key,
+                RouteCacheEntry {
+                    created_at: Instant::now(),
+                    sub_goals: sg.clone(),
+                    candidates: rc.clone(),
+                },
+            );
+        }
+        (sg, rc)
+    };
     let explore_seed = std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos() as u64 ^ d.as_secs())
@@ -1528,23 +1667,27 @@ pub fn pack_route_skills(
         let ap_hint = antipattern_map.get(&entry.tool_name).cloned().unwrap_or_default();
 
         if python_available {
+            let max_params = if entry.kind == "mcp_tool" { 6 } else { 8 };
+            let max_desc = if entry.kind == "mcp_tool" { 135 } else { 175 };
             let p_desc: Vec<String> = sliced_params
                 .iter()
-                .take(8)
+                .take(max_params)
                 .map(|p| {
                     let req = if p.required { "*" } else { "" };
                     if !p.enum_values.is_empty() {
-                        format!("{}{}:[{}]", p.name, req, p.enum_values.join("|"))
+                        let evs: Vec<&str> = p.enum_values.iter().take(6).map(|s| s.as_str()).collect();
+                        format!("{}{}:[{}]", p.name, req, evs.join("|"))
                     } else {
                         format!("{}{}:{}", p.name, req, p.param_type)
                     }
                 })
                 .collect();
+            let desc_short = compact_desc(&entry.description, max_desc);
             let mut line = format!(
                 "- `{}` ({}): {} | Params: {{{}}}",
                 entry.tool_name,
                 entry.pack,
-                entry.description,
+                desc_short,
                 p_desc.join(", ")
             );
             if !ap_hint.is_empty() {
@@ -1690,6 +1833,7 @@ mcp_root = skills_root.parent / "mcp-tools"
 mod_cache = {}
 orig_stdout = sys.stdout
 MCP_IDLE_TTL_SECS = 300.0
+MCP_MAX_WARM_SESSIONS = 4
 
 class _McpBridge:
     def __init__(self):
@@ -1731,6 +1875,16 @@ class _McpBridge:
         if server_name in self._sessions:
             self._last_used[server_name] = time.monotonic()
             return self._sessions[server_name][0]
+        if len(self._sessions) >= MCP_MAX_WARM_SESSIONS and self._sessions:
+            oldest_srv = min(self._sessions.keys(), key=lambda s: self._last_used.get(s, 0.0))
+            self._last_used.pop(oldest_srv, None)
+            self._started_at.pop(oldest_srv, None)
+            old_pair = self._sessions.pop(oldest_srv, None)
+            if old_pair is not None:
+                try:
+                    await old_pair[1].aclose()
+                except Exception:
+                    pass
         from mcp import ClientSession, StdioServerParameters
         from mcp.client.stdio import stdio_client
         script_path = (mcp_root / rel_script).resolve()
@@ -1925,6 +2079,7 @@ struct WarmPythonWorker {
     skills_root: PathBuf,
     python_exe: PathBuf,
     last_used: Instant,
+    warm_mcp_servers: HashSet<String>,
 }
 
 const WARM_POOL_SIZE: usize = 4;
@@ -2021,6 +2176,7 @@ fn spawn_warm_python_worker(
         skills_root: skills_root.to_path_buf(),
         python_exe: python_exe.to_path_buf(),
         last_used: Instant::now(),
+        warm_mcp_servers: HashSet::new(),
     })
 }
 
@@ -2040,7 +2196,7 @@ fn try_execute_via_warm_worker(
     {
         let mut guard = pool.0.lock().ok()?;
         loop {
-            let mut found: Option<WarmPythonWorker> = None;
+            let mut live: Vec<WarmPythonWorker> = Vec::with_capacity(guard.idle.len());
             while let Some(mut cand) = guard.idle.pop() {
                 let expired = cand.last_used.elapsed().as_secs() > 300;
                 let exited = cand.child.try_wait().ok().flatten().is_some();
@@ -2049,10 +2205,23 @@ fn try_execute_via_warm_worker(
                     let _ = cand.child.kill();
                     let _ = cand.child.wait();
                 } else {
-                    found = Some(cand);
-                    break;
+                    live.push(cand);
                 }
             }
+            let found: Option<WarmPythonWorker> = if live.is_empty() {
+                None
+            } else if entry.kind == "mcp_tool" {
+                if let Some(pos) = live.iter().position(|w| w.warm_mcp_servers.contains(&entry.module_name)) {
+                    Some(live.remove(pos))
+                } else if let Some(pos) = live.iter().enumerate().min_by_key(|(_, w)| w.warm_mcp_servers.len()).map(|(i, _)| i) {
+                    Some(live.remove(pos))
+                } else {
+                    live.pop()
+                }
+            } else {
+                live.pop()
+            };
+            guard.idle.extend(live);
             if let Some(w) = found {
                 guard.active += 1;
                 worker_gen = guard.generation;
@@ -2140,6 +2309,9 @@ fn try_execute_via_warm_worker(
             let marker = "__DUCK_WARM_RES__";
             if let Some(pos) = line.rfind(marker) {
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(line[pos + marker.len()..].trim()) {
+                    if entry.kind == "mcp_tool" && v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
+                        worker.warm_mcp_servers.insert(entry.module_name.clone());
+                    }
                     release_slot(Some(worker));
                     return Some(v);
                 }

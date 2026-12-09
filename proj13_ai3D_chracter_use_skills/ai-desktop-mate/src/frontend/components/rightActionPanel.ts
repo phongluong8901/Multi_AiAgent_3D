@@ -61,6 +61,7 @@ export const rightActionControlsInnerHtml = `
           <button id="btn-rl-rollercrouch" class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
           <button id="btn-rl-standup" class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
           <button id="btn-rl-reset" class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
+          <button id="btn-rl-slam-foraging" class="action-btn" type="button" style="grid-column: span 2; background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.5); color: #a7f3d0; font-weight: 600;">SLAM — Chế Độ Huấn Luyện (Tìm Đồ Ăn)</button>
         </div>
       </div>
 

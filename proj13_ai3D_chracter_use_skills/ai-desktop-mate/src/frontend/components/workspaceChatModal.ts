@@ -148,6 +148,43 @@ export const workspaceChatModalHtml = `
       border-color: rgba(59, 130, 246, 0.5);
       color: #ffffff;
     }
+    .dws-app-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      display: inline-block;
+    }
+    .dws-app-toggle {
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 9.5px;
+      font-weight: 700;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(14, 165, 233, 0.16);
+      color: #7dd3fc;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .dws-app-toggle.is-on {
+      border-color: rgba(52, 211, 153, 0.65);
+      background: rgba(16, 185, 129, 0.26);
+      color: #6ee7b7;
+    }
+    .dws-app-del {
+      padding: 1px 5px;
+      border-radius: 5px;
+      font-size: 10px;
+      border: 1px solid rgba(248, 113, 113, 0.3);
+      background: rgba(239, 68, 68, 0.12);
+      color: #fca5a5;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .dws-app-del:hover {
+      background: rgba(239, 68, 68, 0.28);
+      border-color: rgba(248, 113, 113, 0.65);
+    }
     .dws-chat-main {
       flex: 1;
       display: flex;
@@ -565,6 +602,20 @@ export const workspaceChatModalHtml = `
           </div>
           <input id="inp-dws-session-search" class="studio-input" type="text" placeholder="Tìm phiên chat..." style="width: 100%; margin-bottom: 6px; padding: 4px 8px; font-size: 11px;" />
           <div id="dws-session-list" class="dws-list"></div>
+        </div>
+
+        <div>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 5px;">
+            <span class="dws-sec-label" style="margin: 0; display: inline-flex; align-items: center; gap: 5px;">
+              <span>App / Web (Live)</span>
+              <span id="dws-live-apps-count" class="badge" style="font-size: 9px; padding: 1px 5px; background: rgba(56, 189, 248, 0.18); color: #7dd3fc;">0</span>
+            </span>
+            <div style="display: flex; gap: 3px;">
+              <button id="btn-dws-open-live-apps-folder" class="action-btn" type="button" style="padding: 2px 6px; font-size: 9.5px;" title="Mở thư mục outputs_live_web">Thư mục</button>
+              <button id="btn-dws-refresh-live-apps" class="action-btn" type="button" style="padding: 2px 6px; font-size: 9.5px;" title="Làm mới danh sách App / Web">Làm mới</button>
+            </div>
+          </div>
+          <div id="dws-live-apps-list" class="dws-list"></div>
         </div>
 
         <div>

@@ -1,0 +1,142 @@
+{
+  "alpha_ground_pick.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/alpha_ground_pick.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "alpha_sitstand.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/alpha_sitstand.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist,head_pose",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "alpha_stand.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/alpha_stand.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist,head_pose,body_pose",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "alpha_walking.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/alpha_walking.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist,head_pose,body_pose",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "ball_kick_left.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/ball_kick_left.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "ball_kick_right.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/ball_kick_right.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "roller.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/roller.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist,head_pose",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "roller_crouch.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/roller_crouch.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "roulade.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/roulade.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  },
+  "velstand.onnx": {
+    "path": "/content/drive/MyDrive/MicroDuck_Workspace/models/velstand.onnx",
+    "input_shape": [
+      "1",
+      "61"
+    ],
+    "output_shape": [
+      "1",
+      "14"
+    ],
+    "command_names": "twist,head_pose,body_pose",
+    "observation_names": "base_ang_vel,projected_gravity,joint_pos,joint_vel,actions,command,head_command,body_command",
+    "action_scale": "1.0"
+  }
+}

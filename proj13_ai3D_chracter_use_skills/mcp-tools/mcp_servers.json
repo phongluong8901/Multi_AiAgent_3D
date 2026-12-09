@@ -35,6 +35,24 @@
       "enabled": true,
       "priority_tier": "mcp_preferred",
       "default_group": "data_analytics"
+    },
+    "web_dev": {
+      "args": ["servers/web_dev/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "web_dev"
+    },
+    "computer_vision": {
+      "args": ["servers/computer_vision/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "computer_vision"
+    },
+    "llm_vlm": {
+      "args": ["servers/llm_vlm/server.py"],
+      "enabled": true,
+      "priority_tier": "mcp_preferred",
+      "default_group": "llm_vlm"
     }
   }
 }

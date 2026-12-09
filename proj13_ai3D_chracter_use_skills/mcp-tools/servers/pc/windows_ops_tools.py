@@ -251,13 +251,22 @@ def register_windows_ops_tools(mcp):
     @mcp.tool()
     def pc_get_swap_memory() -> dict:
         """Xem thong tin bo nho ao (Swap / Pagefile) tren Windows."""
-        sw = psutil.swap_memory()
-        return {
-            "total_gb": round(sw.total / (1024**3), 2),
-            "used_gb": round(sw.used / (1024**3), 2),
-            "free_gb": round(sw.free / (1024**3), 2),
-            "percent": sw.percent,
-        }
+        try:
+            sw = psutil.swap_memory()
+            return {
+                "total_gb": round(sw.total / (1024**3), 2),
+                "used_gb": round(sw.used / (1024**3), 2),
+                "free_gb": round(sw.free / (1024**3), 2),
+                "percent": sw.percent,
+            }
+        except Exception as exc:
+            return {
+                "total_gb": 0.0,
+                "used_gb": 0.0,
+                "free_gb": 0.0,
+                "percent": 0.0,
+                "note": f"Windows PDH swap counter unavailable: {exc}",
+            }
 
     @mcp.tool()
     def pc_get_disk_io_stats() -> dict:

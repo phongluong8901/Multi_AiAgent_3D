@@ -1,0 +1,34 @@
+from mcp.server.mcpserver import MCPServer
+from lv_llm_core_agents_tools import register_lv_llm_core_agents_tools
+from lv_vlm_multimodal_tools import register_lv_vlm_multimodal_tools
+from lv_cv_opencv_tools import register_lv_cv_opencv_tools
+from lv_cv_detection_tracking_tools import register_lv_cv_detection_tracking_tools
+from lv_audio_stt_vad_tools import register_lv_audio_stt_vad_tools
+from lv_tts_speaker_talk_tools import register_lv_tts_speaker_talk_tools
+from lv_video_ffmpeg_tools import register_lv_video_ffmpeg_tools
+from lv_realtime_stream_webrtc_tools import register_lv_realtime_stream_webrtc_tools
+from lv_rag_embeddings_eval_tools import register_lv_rag_embeddings_eval_tools
+from lv_serving_gpu_deploy_tools import register_lv_serving_gpu_deploy_tools
+from lv2_finetune_lora_peft_tools import register_lv2_finetune_lora_peft_tools
+from lv2_vlm_ocr_docai_tools import register_lv2_vlm_ocr_docai_tools
+from lv2_agent_mcp_memory_tools import register_lv2_agent_mcp_memory_tools
+from lv2_edge_onnx_browser_ai_tools import register_lv2_edge_onnx_browser_ai_tools
+
+mcp = MCPServer("llm-vlm")
+register_lv_llm_core_agents_tools(mcp)
+register_lv_vlm_multimodal_tools(mcp)
+register_lv_cv_opencv_tools(mcp)
+register_lv_cv_detection_tracking_tools(mcp)
+register_lv_audio_stt_vad_tools(mcp)
+register_lv_tts_speaker_talk_tools(mcp)
+register_lv_video_ffmpeg_tools(mcp)
+register_lv_realtime_stream_webrtc_tools(mcp)
+register_lv_rag_embeddings_eval_tools(mcp)
+register_lv_serving_gpu_deploy_tools(mcp)
+register_lv2_finetune_lora_peft_tools(mcp)
+register_lv2_vlm_ocr_docai_tools(mcp)
+register_lv2_agent_mcp_memory_tools(mcp)
+register_lv2_edge_onnx_browser_ai_tools(mcp)
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")

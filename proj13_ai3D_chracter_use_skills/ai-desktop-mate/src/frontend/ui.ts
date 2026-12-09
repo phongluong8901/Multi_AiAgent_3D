@@ -151,6 +151,7 @@ import {
   type JumperSkillId,
 } from '../physics/jumperRlEngine';
 import {
+  getRlHardwareMode,
   getSitTargetFlag,
   isMicroDuckRlReady,
   resetMicroDuckRl,
@@ -303,6 +304,12 @@ import {
   isWebEggSettling,
   updateWebEggFollowers,
 } from './features/liveWebEggUi';
+import {
+  getSlamModalHitboxRects,
+  initSlamTrainingUi,
+  isSlamTrainingModalOpen,
+  toggleSlamTrainingModal,
+} from './features/slamTrainingUi';
 export { isWebEggSettling };
 import {
   AgentWorkflowTrace,
@@ -3952,6 +3959,7 @@ export function syncHitboxToRust(force = false) {
     isWorkspaceModalOpen() ? 1 : 0,
     isLightboxModalOpen() ? 1 : 0,
     isSiriVoiceOverlayOpen() ? 1 : 0,
+    isSlamTrainingModalOpen() ? 1 : 0,
     arenaKey,
   ].join('');
 
@@ -4099,7 +4107,7 @@ export function syncHitboxToRust(force = false) {
       }
     }
   }
-  uiRects.push(...getWebEggHitboxRects());
+  uiRects.push(...getWebEggHitboxRects(), ...getSlamModalHitboxRects());
 
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
     invoke('set_manual_interactive', { interactive: false }).catch(() => { });
@@ -4353,6 +4361,12 @@ export function initUi() {
   dockBtnRight?.addEventListener('click', () => toggleRightPanel());
   dockBtnPcControl?.addEventListener('click', () => togglePcControlModal());
   dockBtnStudio.addEventListener('click', () => toggleStudioModal());
+  document.getElementById('dock-btn-slam')?.addEventListener('click', () => {
+    toggleSlamTrainingModal();
+  });
+  document.getElementById('btn-rl-slam-foraging')?.addEventListener('click', () => {
+    toggleSlamTrainingModal();
+  });
   registerMapDuckSpeakCallback(speakMessage);
   const dispatchMapWorld = (action: 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close') => {
     void import('./features/mapWorld/MapWorldManager')
@@ -6094,6 +6108,38 @@ export function initUi() {
     syncHitboxToRust,
     speakMessage,
     makeDialogDraggable,
+  });
+
+  initSlamTrainingUi({
+    syncHitboxToRust,
+    speakMessage,
+    makeDialogDraggable,
+    ensureMicroDuckRlReady: async () => {
+      if (
+        appState.builtinModelType !== 'microduck' ||
+        appState.currentVrm ||
+        appState.currentGlbScene ||
+        !appState.microduckRlMode
+      ) {
+        await clearCachedVrm();
+        appState.currentVrm = null;
+        appState.currentGlbScene = null;
+        appState.builtinModelType = 'microduck';
+        setMicroDuckRlMode(true);
+        btnActDuck.textContent = 'Đổi Cyber Idol';
+        void saveStudioConfigToSqlite('microduck', '');
+        syncStudioAvatarActiveUi();
+        syncRlToggleLabel();
+      }
+      if (getRlHardwareMode() === 'rollers') {
+        await setMicroDuckRollersMode(false);
+      }
+      const deadline = Date.now() + 8500;
+      while (!isMicroDuckRlReady() && Date.now() < deadline) {
+        await new Promise((r) => window.setTimeout(r, 120));
+      }
+      return isMicroDuckRlReady();
+    },
   });
 
   const bindDialogDrag = (

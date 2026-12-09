@@ -181,6 +181,8 @@ let hardwareMode: MicroDuckHardwareMode = 'standard';
 let stepMocapId = -1;
 let stepPlatformActive = false;
 let stepPlatformPos: [number, number, number] = [0, 0.38, 0.0125];
+let arenaBoundHalfX = 0.34;
+let arenaBoundHalfY = 0.56;
 let rollerCrouchPhase = 0;
 
 let simAccumSec = 0;
@@ -705,8 +707,17 @@ export function resetMicroDuckRl(pose: 'stand' | 'sit' = 'stand') {
   mujoco.mj_forward(mjModel, mjData);
 }
 
+export function setRlArenaBounds(halfX: number, halfY: number) {
+  arenaBoundHalfX = Math.max(0.2, Math.min(2.5, halfX));
+  arenaBoundHalfY = Math.max(0.2, Math.min(2.5, halfY));
+}
+
 export function setRlArenaMode(active: boolean) {
   arenaModeActive = active;
+  if (!active) {
+    arenaBoundHalfX = 0.34;
+    arenaBoundHalfY = 0.56;
+  }
   if (!active && activePolicy !== 'ball_kick') {
     ballActive = false;
     parkBallOutOfWay();
@@ -1096,11 +1107,78 @@ export function getSitTargetFlag(): number {
   return sitTargetFlag;
 }
 
-export function applyExternalImpulse(vx: number, vy: number, vz: number) {
+export function applyExternalImpulse(
+  vx: number,
+  vy: number,
+  vz: number,
+  wx = 0,
+  wy = 0,
+  wz = 0
+) {
   if (!mjData) return;
   mjData.qvel[trunkQvelAdr + 0] = vx;
   mjData.qvel[trunkQvelAdr + 1] = vy;
   mjData.qvel[trunkQvelAdr + 2] = vz;
+  if (wx !== 0 || wy !== 0 || wz !== 0) {
+    mjData.qvel[trunkQvelAdr + 3] += wx;
+    mjData.qvel[trunkQvelAdr + 4] += wy;
+    mjData.qvel[trunkQvelAdr + 5] += wz;
+  }
+}
+
+export function getMicroDuckTrunkVelocity(): { vx: number; vy: number; vz: number } {
+  if (!mjData) return { vx: 0, vy: 0, vz: 0 };
+  return {
+    vx: mjData.qvel[trunkQvelAdr + 0] || 0,
+    vy: mjData.qvel[trunkQvelAdr + 1] || 0,
+    vz: mjData.qvel[trunkQvelAdr + 2] || 0,
+  };
+}
+
+export function nudgeMicroDuckPosition(dx: number, dy: number) {
+  if (!mujoco || !mjModel || !mjData) return;
+  mjData.qpos[trunkQposAdr + 0] += dx;
+  mjData.qpos[trunkQposAdr + 1] += dy;
+  mujoco.mj_forward(mjModel, mjData);
+}
+
+export function isMicroDuckFallenOrStandingUp(): boolean {
+  if (!mjData) return false;
+  if (activePolicy === 'standup' || fallenHoldTimer > 0 || fallenTimeSec > 0.15) {
+    return true;
+  }
+  const [, , pgz] = getProjectedGravity();
+  const curZ = mjData.qpos[trunkQposAdr + 2] || 0;
+  return pgz > -0.52 || curZ < 0.072;
+}
+
+export function getMicroDuckImuReading(): {
+  roll: number;
+  pitch: number;
+  wx: number;
+  wy: number;
+  wz: number;
+} {
+  if (!mjData) {
+    return { roll: 0, pitch: 0, wx: 0, wy: 0, wz: 0 };
+  }
+  const b = trunkBodyId * 4;
+  const w = mjData.xquat[b + 0];
+  const x = mjData.xquat[b + 1];
+  const y = mjData.xquat[b + 2];
+  const z = mjData.xquat[b + 3];
+  const sinrCosp = 2 * (w * x + y * z);
+  const cosrCosp = 1 - 2 * (x * x + y * y);
+  const roll = Math.atan2(sinrCosp, cosrCosp);
+  const sinp = 2 * (w * y - z * x);
+  const pitch = Math.abs(sinp) >= 1 ? Math.sign(sinp) * (Math.PI * 0.5) : Math.asin(sinp);
+  return {
+    roll,
+    pitch,
+    wx: mjData.sensordata[imuAngVelAdr + 0] || 0,
+    wy: mjData.sensordata[imuAngVelAdr + 1] || 0,
+    wz: mjData.sensordata[imuAngVelAdr + 2] || 0,
+  };
 }
 
 function getProjectedGravity(): [number, number, number] {
@@ -1333,8 +1411,8 @@ async function pumpControlCycles(epoch: number) {
             const qz0 = mjData.qpos[trunkQposAdr + 6];
             const yaw0 = Math.atan2(2 * (qw0 * qz0 + qx0 * qy0), 1 - 2 * (qy0 * qy0 + qz0 * qz0));
             resetMicroDuckRlAtPose(
-              Math.max(-0.34, Math.min(0.34, cx)),
-              Math.max(-0.56, Math.min(0.56, cy)),
+              Math.max(-arenaBoundHalfX, Math.min(arenaBoundHalfX, cx)),
+              Math.max(-arenaBoundHalfY, Math.min(arenaBoundHalfY, cy)),
               yaw0,
               true
             );
@@ -1445,8 +1523,8 @@ async function pumpControlCycles(epoch: number) {
           standupRecoveryUsed = false;
           if (arenaModeActive) {
             resetMicroDuckRlAtPose(
-              Math.max(-0.34, Math.min(0.34, curX)),
-              Math.max(-0.56, Math.min(0.56, curY)),
+              Math.max(-arenaBoundHalfX, Math.min(arenaBoundHalfX, curX)),
+              Math.max(-arenaBoundHalfY, Math.min(arenaBoundHalfY, curY)),
               rootYaw,
               true
             );

@@ -28,7 +28,7 @@ use crate::backend::desktop_icons::{
 };
 use crate::backend::live_web_apps::{
     live_app_delete, live_app_get_source, live_app_history_count, live_app_list,
-    live_app_publish, live_app_rollback,
+    live_app_open_folder, live_app_publish, live_app_rollback,
 };
 use crate::backend::llm::{
     ask_gemini, ask_gemini_vision, ask_ollama, ask_ollama_stream, embed_ollama, list_ollama_models,
@@ -355,7 +355,8 @@ pub fn run() {
             live_app_list,
             live_app_delete,
             live_app_history_count,
-            live_app_rollback
+            live_app_rollback,
+            live_app_open_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

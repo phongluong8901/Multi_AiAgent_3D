@@ -23,6 +23,7 @@ import {
 } from '../frontend/ui';
 import {
   applySearchReplaceBlocks,
+  buildTargetedErrorPatchContext,
   formatBlueprintForPrompt,
   injectDuckAppRuntimeShim,
   LIVE_WEB_ARCHITECT_PROMPT,
@@ -33,11 +34,14 @@ import {
   type LiveWebBlueprint,
   parseLiveWebBlueprint,
   parseSearchReplaceBlocks,
+  sanitizeGeneratedWebAppHtml,
+  selectDuckUiLayoutTemplate,
   shouldUsePatchMode,
   smokeTestWebAppInHiddenIframe,
   stripDuckRuntimeShim,
   validateGeneratedWebAppHtml,
 } from './liveWebQualityGate';
+export { buildTargetedErrorPatchContext };
 import { broadcastMobileStreamDone } from './mobileStreamBridge';
 
 export interface LiveWebBuilderDeps {
@@ -309,14 +313,28 @@ export function isLiveWebAppRequest(userText: string): boolean {
 export function extractHtmlBlockFromReply(raw: string): string {
   const txt = (raw || '').trim();
   if (!txt) return '';
-  const fenced = txt.match(/```(?:html|htm)?\s*\n([\s\S]*?)```/i);
-  const candidate = (fenced?.[1] || txt).trim();
+  const fenced =
+    txt.match(/```(?:html|htm)?\s*\r?\n?([\s\S]*?)```/i) ||
+    txt.match(/```(?:html|htm)?\s*\r?\n?([\s\S]+)$/i);
+  let candidate = (fenced?.[1] || txt).trim();
+  // Strip any leading prose / TITLE / SUMMARY / ACCENT / stray ```html before <!DOCTYPE or <html
+  const doctypeIdx = candidate.search(/<!doctype\s+html/i);
+  const htmlStartIdx = doctypeIdx >= 0 ? doctypeIdx : candidate.search(/<html[\s>]/i);
+  if (htmlStartIdx >= 0) {
+    candidate = candidate.slice(htmlStartIdx);
+  }
+  const htmlEndMatch = candidate.match(/[\s\S]*<\/html>/i);
+  if (htmlEndMatch) {
+    candidate = htmlEndMatch[0].trim();
+  } else {
+    candidate = candidate.replace(/```+\s*$/, '').trim();
+  }
   const low = candidate.toLowerCase();
   if (low.includes('<!doctype') || (low.includes('<html') && low.includes('</html>'))) {
-    return candidate;
+    return sanitizeGeneratedWebAppHtml(candidate);
   }
   if (low.includes('<style') && low.includes('<body') && low.includes('<script')) {
-    return candidate;
+    return sanitizeGeneratedWebAppHtml(candidate);
   }
   return '';
 }
@@ -344,7 +362,49 @@ export function parseLiveWebHeaderFields(
   return { title: cleanTitle, summary: cleanSummary, accentColor };
 }
 
+const MCP_WEB_BRIDGE_DENY_PATTERNS = [
+  'delete_',
+  'remove_',
+  'kill_',
+  'shutdown',
+  'reboot',
+  'format_',
+  'send_email',
+  'trash_',
+  'exec_shell',
+  'run_command',
+  'write_file',
+  'modify_',
+  'drop_',
+];
+
+export function parseMcpServerAndTool(
+  item: PackRouteResult['routed'][number]
+): { server: string; tool: string } | null {
+  const pack = (item.pack || '').trim();
+  const toolName = (item.tool_name || '').trim();
+  if (!pack.startsWith('mcp_') && !toolName.startsWith('mcp_')) {
+    return null;
+  }
+  const server = (item.module_name || pack.replace(/^mcp_/, '')).trim();
+  const rawTool = toolName.includes('__')
+    ? toolName.split('__').slice(1).join('__').trim()
+    : toolName.replace(/^mcp_/, '').trim();
+  if (!server || !rawTool) return null;
+  return { server, tool: rawTool };
+}
+
+export function isSafeLiveWebBridgeMcp(item: PackRouteResult['routed'][number]): boolean {
+  const parsed = parseMcpServerAndTool(item);
+  if (!parsed) return false;
+  const risk = (item.risk_level || 'safe').toLowerCase();
+  if (risk !== 'safe' && risk !== 'low') return false;
+  const mlow = parsed.tool.toLowerCase();
+  return !MCP_WEB_BRIDGE_DENY_PATTERNS.some((deny) => mlow.includes(deny));
+}
+
 export function isSafeLiveWebBridgeSkill(item: PackRouteResult['routed'][number]): boolean {
+  if (parseMcpServerAndTool(item)) return false;
   const risk = (item.risk_level || 'safe').toLowerCase();
   if (risk !== 'safe' && risk !== 'low') return false;
   const modLow = (item.module_name || '').toLowerCase();
@@ -479,27 +539,59 @@ function buildSmartSampleArgs(
     } else if (p.param_type === 'integer' || p.param_type === 'number') {
       if (nameLow.includes('day')) sampleArgsObj[p.name] = 7;
       else if (nameLow.includes('limit') || nameLow.includes('count') || nameLow.includes('max')) sampleArgsObj[p.name] = 5;
-      else if (toolLow.includes('system_monitor') && nameLow === 'port') continue;
+      else if (nameLow.includes('port')) {
+        if (toolLow.includes('system_monitor')) continue;
+        sampleArgsObj[p.name] = 443;
+      } else if (nameLow.includes('timeout')) sampleArgsObj[p.name] = 5;
       else sampleArgsObj[p.name] = 1;
     } else if (p.param_type === 'boolean') {
       sampleArgsObj[p.name] = true;
+    } else if (nameLow === 'url' || nameLow.endsWith('_url') || nameLow.includes('website')) {
+      sampleArgsObj[p.name] = 'https://example.com';
+    } else if (nameLow.includes('domain') || nameLow.includes('host') || nameLow === 'target') {
+      sampleArgsObj[p.name] = 'example.com';
+    } else if (nameLow === 'ip' || nameLow.includes('ip_addr')) {
+      sampleArgsObj[p.name] = '8.8.8.8';
     } else if (nameLow.includes('city') || nameLow.includes('location') || nameLow.includes('place')) {
       sampleArgsObj[p.name] = 'Hanoi';
     } else if (nameLow.includes('symbol') || nameLow.includes('pair')) {
       sampleArgsObj[p.name] = 'BTCUSDT';
+    } else if (nameLow.includes('ticker') || nameLow.includes('stock')) {
+      sampleArgsObj[p.name] = 'AAPL';
     } else if (nameLow.includes('coin') || nameLow.includes('crypto')) {
       sampleArgsObj[p.name] = 'bitcoin';
     } else if (nameLow === 'base' || nameLow === 'from' || nameLow.includes('currency')) {
       sampleArgsObj[p.name] = 'USD';
-    } else if (nameLow === 'target' || nameLow === 'to' || nameLow === 'symbols') {
+    } else if (nameLow === 'target_currency' || nameLow === 'to' || nameLow === 'symbols') {
       sampleArgsObj[p.name] = 'VND';
-    } else if (nameLow.includes('query') || nameLow.includes('keyword') || nameLow === 'q') {
+    } else if (nameLow.includes('query') || nameLow.includes('keyword') || nameLow === 'q' || nameLow.includes('search')) {
       sampleArgsObj[p.name] = 'AI technology';
+    } else if (nameLow.includes('expr') || nameLow.includes('formula')) {
+      sampleArgsObj[p.name] = '2 + 2';
+    } else if (nameLow === 'method') {
+      sampleArgsObj[p.name] = 'GET';
     } else if (p.required) {
-      sampleArgsObj[p.name] = 'Hanoi';
+      sampleArgsObj[p.name] = 'sample';
     }
   }
   return sampleArgsObj;
+}
+
+function canSafeProbeMcp(skill: PackRouteResult['routed'][number]): boolean {
+  const tLow = (skill.tool_name || '').toLowerCase();
+  const dLow = (skill.description || '').toLowerCase();
+  if (/(?:delete|remove|drop|write|save|create|update|send|post|kill|terminate|install|exec_cmd|run_command|shell|bash|chmod)/i.test(tLow)) {
+    return false;
+  }
+  for (const p of skill.params || []) {
+    if (!p.required) continue;
+    const pn = p.name.toLowerCase();
+    if (/(?:file|path|dir|folder|image|img|video|audio|workbook|doc_id|spreadsheet|email_id|message_id|database|weights|model_path|binary|repo_path|attachment)/i.test(pn)) {
+      return false;
+    }
+  }
+  if (dLow.includes('destructive') || dLow.includes('overwrite')) return false;
+  return true;
 }
 
 function rankSkillRichness(s: PackRouteResult['routed'][number]): number {
@@ -531,15 +623,36 @@ async function selectRelevantSafeLiveSkills(
   const q = normalizeLiveWebSkillQuery(rawQuery);
   if (!q) return [];
   const routed = await Promise.race<PackRouteResult | null>([
-    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 14 }).catch(() => null),
+    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 28 }).catch(() => null),
     new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
   ]);
   if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
     return [];
   }
-  const safeCandidates = routed.routed.filter(isSafeLiveWebBridgeSkill);
-  if (safeCandidates.length === 0) return [];
 
+  // PRIORITY 1: Safe MCP tools (up to 5 relevant tools, max 3 per server)
+  const rawMcpCandidates = routed.routed
+    .filter((item) => isSafeLiveWebBridgeMcp(item) && Number(item.score || 0) >= 1.5)
+    .sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+
+  const selectedMcp: Array<PackRouteResult['routed'][number]> = [];
+  const seenMcpKey = new Set<string>();
+  const perServerCount = new Map<string, number>();
+  for (const item of rawMcpCandidates) {
+    const parsed = parseMcpServerAndTool(item);
+    if (!parsed) continue;
+    const key = `${parsed.server.toLowerCase()}::${parsed.tool.toLowerCase()}`;
+    if (seenMcpKey.has(key)) continue;
+    const srvCount = perServerCount.get(parsed.server.toLowerCase()) || 0;
+    if (srvCount >= 3) continue;
+    seenMcpKey.add(key);
+    perServerCount.set(parsed.server.toLowerCase(), srvCount + 1);
+    selectedMcp.push(item);
+    if (selectedMcp.length >= 4) break;
+  }
+
+  // PRIORITY 2: Safe local Python skills (fallback / complementary data sources)
+  const safeCandidates = routed.routed.filter(isSafeLiveWebBridgeSkill);
   const gatedCandidates: Array<{
     item: PackRouteResult['routed'][number];
     explicitMatch: boolean;
@@ -559,9 +672,6 @@ async function selectRelevantSafeLiveSkills(
     });
   }
 
-  if (gatedCandidates.length === 0) return [];
-
-  // Deduplicate by module_name keeping best combination of richness + score
   const byMod = new Map<
     string,
     { item: PackRouteResult['routed'][number]; explicitMatch: boolean; score: number }
@@ -589,14 +699,19 @@ async function selectRelevantSafeLiveSkills(
 
   const hasExplicit = ranked.some((r) => r.explicitMatch);
   const topScore = ranked[0]?.score || 0;
-  const filtered = ranked.filter((r) => {
-    if (hasExplicit) {
-      return r.explicitMatch;
-    }
-    return r.score >= Math.max(4.2, topScore * 0.65);
-  });
+  // Always keep up to 3 proven local skills alongside MCP tools so apps combine BOTH
+  const maxLocalSkills = 3;
+  const selectedLocal = ranked
+    .filter((r) => {
+      if (hasExplicit) {
+        return r.explicitMatch;
+      }
+      return r.score >= Math.max(4.2, topScore * 0.65);
+    })
+    .slice(0, maxLocalSkills)
+    .map((r) => r.item);
 
-  return filtered.slice(0, 3).map((r) => r.item);
+  return [...selectedMcp, ...selectedLocal];
 }
 
 export async function previewRoutedLiveWebSkills(
@@ -629,8 +744,8 @@ async function buildSafeLiveSkillsPromptBlock(
       failedProbeSkills: [],
     };
   }
-  const selectedSkills = await selectRelevantSafeLiveSkills(query);
-  if (selectedSkills.length === 0) {
+  const selectedAll = await selectRelevantSafeLiveSkills(query);
+  if (selectedAll.length === 0) {
     return {
       block: '',
       skillNames: [],
@@ -640,8 +755,11 @@ async function buildSafeLiveSkillsPromptBlock(
     };
   }
 
-  const lines = selectedSkills.map((s) => {
-    const paramSpec = (s.params || [])
+  const selectedMcp = selectedAll.filter(isSafeLiveWebBridgeMcp);
+  const selectedSkills = selectedAll.filter((s) => !isSafeLiveWebBridgeMcp(s));
+
+  const formatParams = (s: PackRouteResult['routed'][number]) =>
+    (s.params || [])
       .slice(0, 6)
       .map((p) => {
         const req = p.required ? '*' : '';
@@ -650,24 +768,62 @@ async function buildSafeLiveSkillsPromptBlock(
           : `${p.name}${req}:${p.param_type}`;
       })
       .join(', ');
-    return `- "${s.tool_name}": ${s.description} | args: {${paramSpec}}`;
+
+  const compactText = (txt: string, maxLen = 130) => {
+    const clean = (txt || '').replace(/\s+/g, ' ').trim();
+    return clean.length > maxLen ? `${clean.slice(0, maxLen)}...` : clean;
+  };
+
+  const mcpLines = selectedMcp.map((s) => {
+    const parsed = parseMcpServerAndTool(s);
+    const srv = parsed ? parsed.server : s.module_name;
+    const tname = parsed ? parsed.tool : s.tool_name;
+    return `- server="${srv}", tool="${tname}": ${compactText(s.description, 130)} | args: {${formatParams(s)}}`;
   });
 
-  const sampleArgsList = selectedSkills.map((s) => ({
-    skill: s,
-    args: buildSmartSampleArgs(s),
-  }));
+  const mcpExampleCalls = selectedMcp
+    .slice(0, 3)
+    .map((s) => {
+      const parsed = parseMcpServerAndTool(s);
+      if (!parsed) return '';
+      const sampleArgs = buildSmartSampleArgs(s);
+      return `const res_${parsed.tool.replace(/[^a-zA-Z0-9]/g, '').slice(0, 18)} = await window.DuckTools.callMcp(${JSON.stringify(parsed.server)}, ${JSON.stringify(parsed.tool)}, ${JSON.stringify(sampleArgs)});`;
+    })
+    .filter(Boolean)
+    .join(' ');
+
+  const lines = selectedSkills.map((s) => {
+    return `- "${s.tool_name}": ${compactText(s.description, 145)} | args: {${formatParams(s)}}`;
+  });
+
+  // Live-probe ALL matched local skills + safe read-only MCP tools (including parameterized URL/domain/query tools)
+  const probeableMcp = selectedMcp.filter(canSafeProbeMcp).slice(0, 3);
+
+  const sampleArgsList = [
+    ...probeableMcp.map((s) => ({
+      skill: s,
+      args: buildSmartSampleArgs(s),
+      isMcp: true,
+    })),
+    ...selectedSkills.map((s) => ({
+      skill: s,
+      args: buildSmartSampleArgs(s),
+      isMcp: false,
+    })),
+  ];
 
   // Live-probe selected domain-matched skills in parallel with 10-minute schema cache
   const nowMs = Date.now();
   const probeResults = await Promise.all(
-    sampleArgsList.map(async ({ skill, args }) => {
+    sampleArgsList.map(async ({ skill, args, isMcp }) => {
       const argsJson = JSON.stringify(args);
       const cacheKey = `${skill.tool_name}::${argsJson}`;
       const cached = LIVE_PROBE_CACHE.get(cacheKey);
       if (cached && nowMs - cached.ts < LIVE_PROBE_TTL_MS) {
         return {
           toolName: skill.tool_name,
+          isMcp,
+          mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
           args,
           parsedSample: cached.parsedSample,
           jsonBlock: cached.jsonBlock,
@@ -689,6 +845,8 @@ async function buildSafeLiveSkillsPromptBlock(
         if (!probeRes) {
           return {
             toolName: skill.tool_name,
+            isMcp,
+            mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
             args,
             parsedSample: null,
             jsonBlock: '',
@@ -712,6 +870,8 @@ async function buildSafeLiveSkillsPromptBlock(
             const payloadErr = String((parsedSample as Record<string, unknown>).error);
             return {
               toolName: skill.tool_name,
+              isMcp,
+              mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
               args,
               parsedSample: null,
               jsonBlock: '',
@@ -724,10 +884,20 @@ async function buildSafeLiveSkillsPromptBlock(
             parsedSample,
             jsonBlock: compacted,
           });
-          return { toolName: skill.tool_name, args, parsedSample, jsonBlock: compacted, error: '' };
+          return {
+            toolName: skill.tool_name,
+            isMcp,
+            mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
+            args,
+            parsedSample,
+            jsonBlock: compacted,
+            error: '',
+          };
         }
         return {
           toolName: skill.tool_name,
+          isMcp,
+          mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
           args,
           parsedSample: null,
           jsonBlock: '',
@@ -736,6 +906,8 @@ async function buildSafeLiveSkillsPromptBlock(
       } catch (e) {
         return {
           toolName: skill.tool_name,
+          isMcp,
+          mcpMeta: isMcp ? parseMcpServerAndTool(skill) : null,
           args,
           parsedSample: null,
           jsonBlock: '',
@@ -761,8 +933,12 @@ async function buildSafeLiveSkillsPromptBlock(
         data: compactJsonSample(pr.parsedSample),
       };
       const envelopeJson = JSON.stringify(envelopeSample, null, 2).slice(0, 1550);
+      const callSnippet =
+        pr.isMcp && pr.mcpMeta
+          ? `const res = await window.DuckTools.callMcp(${JSON.stringify(pr.mcpMeta.server)}, ${JSON.stringify(pr.mcpMeta.tool)}, ${JSON.stringify(pr.args)});`
+          : `const res = await window.DuckSkills.run("${pr.toolName}", ${JSON.stringify(pr.args)});`;
       probeSections.push(
-        `KẾT QUẢ THỰC TẾ KHI GỌI \`const res = await window.DuckSkills.run("${pr.toolName}", ${JSON.stringify(pr.args)});\` (MỌI dữ liệu thật nằm trong \`res.data\`, đọc ĐÚNG 100% tên trường bên dưới):`,
+        `KẾT QUẢ THỰC TẾ KHI GỌI \`${callSnippet}\` (MỌI dữ liệu thật nằm trong \`res.data\`, đọc ĐÚNG 100% tên trường bên dưới):`,
         '```json',
         envelopeJson,
         '```'
@@ -785,23 +961,45 @@ async function buildSafeLiveSkillsPromptBlock(
   }
 
   const exampleCalls = sampleArgsList
+    .filter((x) => !x.isMcp)
     .map(({ skill, args }) => {
       const varBase = skill.tool_name.split('__')[0].replace(/[^a-zA-Z0-9]/g, '');
       return `const res_${varBase} = await window.DuckSkills.run(${JSON.stringify(skill.tool_name)}, ${JSON.stringify(args)}); const data_${varBase} = res_${varBase}?.ok ? res_${varBase}.data : null;`;
     })
     .join(' ');
 
-  const block = [
+  const blockParts: string[] = [
     '',
-    'SAFE LIVE SKILLS (hệ thống đã nối sẵn HTTP bridge `window.DuckSkills.run` vào TẤT CẢ các skill Python thật sau, `window.DuckTools.callMcp(server, tool, args)` + `listMcpTools()` gọi 1,417 MCP tools an toàn, VÀ `window.DuckSkills.fetch / fetchJson / fetchText` proxy HTTPS GET/POST/PUT/DELETE/Headers không lỗi CORS, KÈM `window.DuckTools` gồm `ai`, `notify`, `clipboard`, `speak`, `openUrl` — BẮT BUỘC gọi ĐẦY ĐỦ các skill được liệt kê dưới đây để lấy dữ liệu thật, hiển thị rõ lỗi `res.error` nếu mạng lỗi, TUYỆT ĐỐI không dùng số giả):',
-    ...lines,
-    `Ví dụ gọi trong JS: ${exampleCalls}`,
-    ...probeSections,
-    ...probeWarnSection,
-  ].join('\n');
+    'HYBRID LIVE BACKEND TOOLS (KẾT HỢP CẢ MCP TOOLS MỚI + SKILLS CŨ — BẮT BUỘC dùng đúng công cụ phù hợp nhất: 1. Dùng MCP tools qua `window.DuckTools.callMcp(server, tool, args)` cho xử lý chuyên sâu CV/Data/Security/PC/Research -> 2. KẾT HỢP Local Python Skills qua `window.DuckSkills.run(toolName, args)` cho nguồn dữ liệu live sẵn có (thời tiết, giá coin, hệ thống, tin tức) -> 3. Dùng `window.DuckSkills.fetchJson/fetchText` nếu cần public HTTPS API. Hiển thị rõ lỗi `res.error` nếu lỗi, TUYỆT ĐỐI không dùng số giả):',
+  ];
+
+  if (mcpLines.length > 0) {
+    blockParts.push(
+      '[1. SAFE MCP TOOLS — window.DuckTools.callMcp(server, tool, args)]:',
+      ...mcpLines,
+      `Ví dụ gọi MCP trong JS: ${mcpExampleCalls}`
+    );
+  }
+
+  if (lines.length > 0) {
+    blockParts.push(
+      '[2. PROVEN LOCAL PYTHON SKILLS — window.DuckSkills.run(toolName, args)]:',
+      ...lines,
+      `Ví dụ gọi Skill trong JS: ${exampleCalls}`
+    );
+  }
+
+  if (probeSections.length > 0) {
+    blockParts.push(...probeSections);
+  }
+  if (probeWarnSection.length > 0) {
+    blockParts.push(...probeWarnSection);
+  }
+
+  const block = blockParts.join('\n');
   return {
     block,
-    skillNames: selectedSkills.map((s) => s.tool_name),
+    skillNames: selectedAll.map((s) => s.tool_name),
     probedSkillNames,
     probeDataMap,
     failedProbeSkills,
@@ -1006,8 +1204,10 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         elapsed_ms: number;
       }> = [];
 
+      const layoutBlueprint = selectDuckUiLayoutTemplate(cleanReq);
+      const layoutGuidanceBlock = `\n\n${layoutBlueprint.guidance}`;
       let blueprint: LiveWebBlueprint | null = null;
-      let blueprintAppendix = '';
+      let blueprintAppendix = layoutGuidanceBlock;
       if (buildMode === 'pro') {
         const pass1Start = performance.now();
         const planMsg = 'Pass 1/3: Đang thiết kế kiến trúc, state & ánh xạ API thật...';
@@ -1025,7 +1225,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               [
                 {
                   role: 'user',
-                  content: `Thiết kế Blueprint JSON ngắn gọn cho đúng yêu cầu sau (không ghép tính năng ngoài miền):\n${cleanReq}${liveSkillAppendix}`,
+                  content: `Thiết kế Blueprint JSON ngắn gọn cho đúng yêu cầu sau (không ghép tính năng ngoài miền):\n${cleanReq}${layoutGuidanceBlock}${liveSkillAppendix}`,
                 },
               ],
               useGemini,
@@ -1042,7 +1242,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           deps.endStreamAttempt();
           blueprint = parseLiveWebBlueprint(bpRes.reply || '');
           if (blueprint) {
-            blueprintAppendix = `\n\n${formatBlueprintForPrompt(blueprint)}`;
+            blueprintAppendix = `${layoutGuidanceBlock}\n\n${formatBlueprintForPrompt(blueprint)}`;
           }
           passTraces.push({
             tool: 'architect_blueprint_pass1',
@@ -1308,21 +1508,47 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           deps.endStreamAttempt();
           const proBlocks = parseSearchReplaceBlocks(proRes.reply || '');
           let proAccepted = false;
+          let proUsedFullFallback = false;
           if (proBlocks.length > 0) {
             const patchedPro = applySearchReplaceBlocks(verifiedCoreHtml, proBlocks);
             if (patchedPro.applied > 0) {
+              const sanitizedProHtml = sanitizeGeneratedWebAppHtml(patchedPro.html);
               emitStudioProgress('verifying', 'Pass 3/3: Đang kiểm định bản nâng cấp Pro...');
-              const proCheck = validateGeneratedWebAppHtml(patchedPro.html, liveSkillsCtx.skillNames);
+              const proCheck = validateGeneratedWebAppHtml(sanitizedProHtml, liveSkillsCtx.skillNames);
               if (proCheck.ok) {
                 const proSmoke = await smokeTestWebAppInHiddenIframe(
-                  patchedPro.html,
+                  sanitizedProHtml,
                   liveSkillsCtx.probeDataMap
                 );
                 if (proSmoke.ok) {
-                  extractedHtml = patchedPro.html;
+                  extractedHtml = sanitizedProHtml;
                   proUpgradeAppliedCount = patchedPro.applied;
                   usedEngine = proRes.engine;
                   proAccepted = true;
+                }
+              }
+            }
+          }
+          if (!proAccepted) {
+            const maybeFullPro = sanitizeGeneratedWebAppHtml(
+              extractHtmlBlockFromReply(proRes.reply || '')
+            );
+            if (maybeFullPro && maybeFullPro.length >= 1600) {
+              const fullProCheck = validateGeneratedWebAppHtml(
+                maybeFullPro,
+                liveSkillsCtx.skillNames
+              );
+              if (fullProCheck.ok) {
+                const fullProSmoke = await smokeTestWebAppInHiddenIframe(
+                  maybeFullPro,
+                  liveSkillsCtx.probeDataMap
+                );
+                if (fullProSmoke.ok) {
+                  extractedHtml = maybeFullPro;
+                  proUpgradeAppliedCount = 1;
+                  usedEngine = proRes.engine;
+                  proAccepted = true;
+                  proUsedFullFallback = true;
                 }
               }
             }
@@ -1337,6 +1563,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             args: {
               blocks_parsed: proBlocks.length,
               patches_applied: proUpgradeAppliedCount,
+              full_html_fallback: proUsedFullFallback,
               kept_core_fallback: !proAccepted,
             },
             ok: proAccepted,
@@ -1634,13 +1861,23 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           deps.beginStreamAttempt();
           lastWebBuildPhaseChars = 0;
 
-          const patchUserMsg = `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
-            0,
-            24000
-          )}\n\`\`\`\n\nYÊU CẦU:${errorSection}\n${
-            cleanInst ||
-            'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
-          }${liveSkillAppendix}`;
+          const targetedPatchSlice = buildTargetedErrorPatchContext(
+            currentHtml,
+            runtimeError || '',
+            45
+          );
+          const patchUserMsg = targetedPatchSlice
+            ? `${targetedPatchSlice}\n\nYÊU CẦU:${errorSection}\n${
+                cleanInst ||
+                'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
+              }${liveSkillAppendix}`
+            : `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
+                0,
+                24000
+              )}\n\`\`\`\n\nYÊU CẦU:${errorSection}\n${
+                cleanInst ||
+                'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
+              }${liveSkillAppendix}`;
 
           const patchRes = await deps.raceWithTimeoutAndAbort(
             deps.askHybridAgentLlm(
@@ -1731,6 +1968,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
 
       if (!patched) {
         activeWebBuildPhaseLabel = `Đang nâng cấp "${appRec.title}"`;
+        let bestValidRefineHtml = '';
         for (let attempt = 1; attempt <= 2; attempt++) {
           deps.beginStreamAttempt();
           lastWebBuildPhaseChars = 0;
@@ -1784,7 +2022,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               [],
               [],
               0,
-              8192
+              12288
             ),
             120000,
             `sửa Web App "${appRec.title}" (${attempt}/2)`,
@@ -1794,24 +2032,32 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           usedEngine = res.engine;
           lastRawReply = res.reply || '';
 
-          nextHtml = extractHtmlBlockFromReply(lastRawReply);
-          if (!nextHtml) {
+          const candidateHtml = extractHtmlBlockFromReply(lastRawReply);
+          if (!candidateHtml) {
             lastIssues = ['Chưa thấy thẻ <!DOCTYPE html> / <html> hoàn chỉnh sau khi sửa.'];
             continue;
           }
 
-          const check = validateGeneratedWebAppHtml(nextHtml, liveSkillsCtx.skillNames);
+          const check = validateGeneratedWebAppHtml(candidateHtml, liveSkillsCtx.skillNames);
           lastIssues = check.issues;
           if (check.ok) {
             const smoke = await smokeTestWebAppInHiddenIframe(
-              nextHtml,
+              candidateHtml,
               liveSkillsCtx.probeDataMap
             );
             if (smoke.ok) {
+              bestValidRefineHtml = candidateHtml;
+              nextHtml = candidateHtml;
+              lastIssues = [];
               break;
             }
             lastIssues = smoke.errors.map((e) => `Lỗi chạy thực tế (Smoke Test): ${e}`);
           }
+        }
+        if (!bestValidRefineHtml) {
+          throw new Error(
+            `Không áp dụng bản sửa vì mã sinh ra chưa đạt kiểm định (giữ nguyên phiên bản cũ an toàn): ${lastIssues[0] || 'HTML bị cắt cụt hoặc lỗi cú pháp'}`
+          );
         }
       }
 

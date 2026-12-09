@@ -1,0 +1,42 @@
+[
+  {
+    "id": "app_1796803263921_url___domain_secur",
+    "title": "URL & Domain Security Inspector",
+    "summary": "Ứng dụng kiểm tra và phân tích an toàn URL, DNS Email Auth và Security Headers chuẩn OWASP.",
+    "accent_color": "#0ea5e9",
+    "created_at_ms": 1796803263921,
+    "url": "http://127.0.0.1:39282/apps/app_1796803263921_url___domain_secur",
+    "lan_url": "http://10.0.0.20:39282/apps/app_1796803263921_url___domain_secur",
+    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796803263921_url___domain_secur\\index.html"
+  },
+  {
+    "id": "app_1796626993568_bitcoin_price_trac",
+    "title": "Bitcoin Price Tracker Pro",
+    "summary": "Nâng cấp ứng dụng theo chuẩn DuckUI với giao diện tối sang trọng, tích hợp live skill Binance, biểu đồ dòng thời gian mượt mà, hỗ trợ đổi màu chủ đạo và cập nhật tự động theo thời gian thực.",
+    "accent_color": "#f7931a",
+    "created_at_ms": 1796626993568,
+    "url": "http://127.0.0.1:39282/apps/app_1796626993568_bitcoin_price_trac",
+    "lan_url": "http://10.0.0.20:39282/apps/app_1796626993568_bitcoin_price_trac",
+    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796626993568_bitcoin_price_trac\\index.html"
+  },
+  {
+    "id": "app_1796615851773_duckui_weather_for",
+    "title": "DuckUI Weather Forecast",
+    "summary": "Ứng dụng dự báo thời tiết trực tuyến sắc nét theo chuẩn Linear/Vercel với dữ liệu thực từ Open-Meteo API.",
+    "accent_color": "#38bdf8",
+    "created_at_ms": 1796615851773,
+    "url": "http://127.0.0.1:39282/apps/app_1796615851773_duckui_weather_for",
+    "lan_url": "http://10.0.0.20:39282/apps/app_1796615851773_duckui_weather_for",
+    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796615851773_duckui_weather_for\\index.html"
+  },
+  {
+    "id": "app_1796617509246_sysmon_live",
+    "title": "SysMon Live",
+    "summary": "Realtime CPU & RAM usage monitor",
+    "accent_color": "#38bdf8",
+    "created_at_ms": 1796617509246,
+    "url": "http://127.0.0.1:39282/apps/app_1796617509246_sysmon_live",
+    "lan_url": "http://10.0.0.20:39282/apps/app_1796617509246_sysmon_live",
+    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796617509246_sysmon_live\\index.html"
+  }
+]
