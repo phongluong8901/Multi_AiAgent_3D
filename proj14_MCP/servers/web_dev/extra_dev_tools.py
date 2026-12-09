@@ -80,6 +80,33 @@ def register_extra_dev_tools(mcp):
                     except Exception:
                         pass
 
+                # 2c. Catch MobileNet double-normalization bug (div(255) before mobilenet.infer crushes pixels to black)
+                if re.search(r"\.div\(\s*255", content) and re.search(r"\.infer\(", content):
+                    errors.append(
+                        "TFJS_MOBILENET_NORM_BUG: Khong chia tensor.div(255) truoc khi goi mobilenet.infer() vi MobileNet da tu chuan hoa pixel [0..255] ben trong; hay truyen truc tiep net.infer(canvasOrImg, true)."
+                    )
+
+                # 2d. Catch double file-picker dialog trap (<div onclick="...click()"> wrapping absolute inset-0 input[type=file])
+                if re.search(r'onclick=(?:"[^"]*\.click\(\)[^"]*"|\'[^\']*\.click\(\)[^\']*\')[^>]*>\s*<input[^>]+type=["\']file["\'][^>]+inset-0', content, re.I | re.S):
+                    errors.append(
+                        "DOUBLE_FILE_DIALOG_TRAP: Khong dat onclick='...click()' tren the cha bao quanh <input type='file' class='...inset-0'> (se mo hop thoai chon file 2 lan). Hay dung <label for='...'> va <input class='hidden'>."
+                    )
+
+                # 2e. Catch KNN single-shape export bug (crashes tf.tensor2d when classes have different sample counts)
+                if "getClassifierDataset" in content and re.search(r"shape\s*:\s*dataset\[Object\.keys\(dataset\)\[0\]\]\.shape", content):
+                    errors.append(
+                        "KNN_SINGLE_SHAPE_BUG: Khong luu 1 shape chung cho toan bo dataset KNN (se loi tf.tensor2d khi cac lop co so mau khac nhau). Hay luu shapes[key] = dataset[key].shape rieng cho tung lop."
+                    )
+
+                # 2f. Catch dead <select id="..."> controls never referenced in inline JS
+                select_ids = re.findall(r'<select[^>]*\bid=["\']([^"\']+)["\']', content, re.I)
+                inline_js_blob = "\n".join(scripts)
+                dead_selects = [sid for sid in select_ids if sid not in inline_js_blob]
+                if dead_selects and inline_js_blob.strip():
+                    errors.append(
+                        f"DEAD_FORM_CONTROL: The <select id={dead_selects[:6]}> khong he duoc doc hay su dung trong JS. Hay noi logic xu ly that cho dieu khien nay."
+                    )
+
             # 3. Standalone JS syntax check
             elif ext in {".js", ".mjs"}:
                 node_bin = shutil.which("node")
@@ -109,6 +136,33 @@ def register_extra_dev_tools(mcp):
                     errors.append("ASYNC_BLOCK: khong goi psutil.cpu_percent(interval=1) truc tiep trong async def, hay dung interval=None + await asyncio.sleep(1)")
                 if re.search(r'StaticFiles\(\s*directory\s*=\s*["\'](?:public|frontend)["\']', content):
                     errors.append("PATH_TRAP: StaticFiles dung duong dan tuong doi se loi khi chay tu thu muc khac, hay dung os.path.join(os.path.dirname(os.path.abspath(__file__)), ...)")
+                if re.search(r'["\']\./output_web_product/', content):
+                    errors.append("RELATIVE_OUTPUT_PATH: Khong hardcode './output_web_product/...' trong backend.py (se bi long thu muc khi chay tu thu muc app). Hay dung os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data').")
+                if re.search(r"torch\.load\([^)]*\)", content) and "weights_only=" not in content:
+                    errors.append("TORCH_LOAD_WEIGHTS_ONLY: PyTorch 2.6+ yeu cau truyen weights_only=False khi load checkpoint chua dict/list (VD: torch.load(path, map_location='cpu', weights_only=False)).")
+                if re.search(r"uvicorn\.run\([^)]*port\s*=\s*8000\b", content):
+                    errors.append("PORT_8000_CONFLICT: Cong 8000 dang dung cho MCP Hub. Hay dung port=int(os.environ.get('PORT', 8001)).")
+                # Also validate inline <script> JS inside embedded HTMLResponse in backend.py
+                if "<script" in content.lower():
+                    py_scripts = re.findall(r"<script(?![^>]*\bsrc=)(?![^>]*type=[\"']text/babel[\"'])[^>]*>(.*?)</script>", content, re.S | re.I)
+                    node_bin = shutil.which("node")
+                    if node_bin:
+                        for idx, sc in enumerate(py_scripts, 1):
+                            if not sc.strip():
+                                continue
+                            with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as tf:
+                                tf.write(sc)
+                                tmp_js = tf.name
+                            try:
+                                chk = subprocess.run([node_bin, "--check", tmp_js], capture_output=True, text=True, timeout=8)
+                                if chk.returncode != 0:
+                                    err_msg = (chk.stderr or "").strip().splitlines()
+                                    errors.append(f"EMBEDDED_JS_SYNTAX (script #{idx}): {' | '.join(err_msg[:3])[:260]}")
+                            finally:
+                                try:
+                                    os.unlink(tmp_js)
+                                except OSError:
+                                    pass
 
             # 5. JSON validity check
             elif ext == ".json":

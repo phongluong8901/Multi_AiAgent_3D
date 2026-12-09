@@ -97,6 +97,13 @@
                 "servers/llm_vlm/server.py"
             ],
             "enabled": true
+        },
+        "computer_vision": {
+            "command": ".venv/Scripts/python.exe",
+            "args": [
+                "servers/computer_vision/server.py"
+            ],
+            "enabled": true
         }
     }
 }

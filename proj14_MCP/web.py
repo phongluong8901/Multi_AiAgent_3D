@@ -242,7 +242,7 @@ def _find_free_port(start: int = 8101, end: int = 8199) -> int:
 
 
 def _detect_py_backend(proj_dir: str) -> str | None:
-    for fname in ("backend.py", "main.py", "app.py"):
+    for fname in ("backend.py", "main.py", "app.py", "server.py"):
         fp = os.path.join(proj_dir, fname)
         if os.path.isfile(fp):
             try:
@@ -381,7 +381,7 @@ async def api_launch_app(request: Request):
                 stderr=subprocess.STDOUT,
             )
             log_f.close()
-            deadline = time.time() + 12.0
+            deadline = time.time() + 45.0
             while time.time() < deadline:
                 if proc.poll() is not None:
                     full_log = open(log_path, "r", encoding="utf-8", errors="replace").read()
@@ -395,21 +395,37 @@ async def api_launch_app(request: Request):
                         return {"ok": True, "url": url, "port": port, "reused": False}
                 time.sleep(0.25)
             proc.terminate()
-            raise RuntimeError("Qua thoi gian cho khoi dong backend (12s).")
+            raise RuntimeError("Qua thoi gian cho khoi dong backend (45s).")
 
-        try:
-            return _spawn_and_wait()
-        except RuntimeError as first_err:
-            m = re.search(r"No module named ['\"]([A-Za-z0-9_.-]+)['\"]", str(first_err))
-            if m:
+        pkg_map = {
+            "dotenv": "python-dotenv",
+            "cv2": "opencv-python-headless",
+            "PIL": "pillow",
+            "bs4": "beautifulsoup4",
+            "yaml": "pyyaml",
+            "jwt": "pyjwt",
+            "sklearn": "scikit-learn",
+            "multipart": "python-multipart",
+            "fitz": "pymupdf",
+        }
+        installed_tried: set[str] = set()
+        for _attempt in range(5):
+            try:
+                return _spawn_and_wait()
+            except RuntimeError as first_err:
+                m = re.search(r"No module named ['\"]([A-Za-z0-9_.-]+)['\"]", str(first_err))
+                if not m:
+                    raise
                 missing_mod = m.group(1).split(".")[0]
-                pkg_map = {"dotenv": "python-dotenv", "cv2": "opencv-python", "PIL": "pillow", "bs4": "beautifulsoup4", "yaml": "pyyaml", "jwt": "pyjwt"}
                 install_name = pkg_map.get(missing_mod, missing_mod)
+                if install_name in installed_tried:
+                    raise
+                installed_tried.add(install_name)
                 print(f"[INFO] Phat hien thieu module '{missing_mod}', dang tu dong cai '{install_name}'...")
-                inst = subprocess.run([sys.executable, "-m", "pip", "install", "-q", install_name], cwd=proj_root, timeout=180)
-                if inst.returncode == 0:
-                    return _spawn_and_wait()
-            raise
+                inst = subprocess.run([sys.executable, "-m", "pip", "install", "-q", install_name], cwd=proj_root, timeout=300)
+                if inst.returncode != 0:
+                    raise
+        return _spawn_and_wait()
 
     try:
         res = await asyncio.to_thread(_start_sync)

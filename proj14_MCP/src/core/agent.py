@@ -101,6 +101,21 @@ SERVER_KEYWORDS: dict[str, set[str]] = {
         "mjpeg", "stream", "realtime", "rag", "embedding", "faiss", "qdrant", "vllm",
         "sglang", "ollama", "qwen", "llava", "gpu", "vram", "quantize", "gguf",
     },
+    "computer_vision": {
+        "computer vision", "computervision", "thi giac may tinh", "cv", "cv2", "opencv",
+        "yolo", "yolov8", "yolov11", "ultralytics", "rtdetr", "sam2", "groundingdino",
+        "detection", "phat hien vat the", "segmentation", "phan doan", "pose", "keypoint",
+        "obb", "classification", "phan loai anh", "train", "huan luyen", "test", "eval",
+        "danh gia", "map", "iou", "giou", "nms", "bbox", "bounding box", "coco", "voc",
+        "labelme", "albumentations", "augment", "tang cuong anh", "timm", "convnext",
+        "efficientnet", "resnet", "vit", "gradcam", "confusion matrix", "pipeline",
+        "letterbox", "clahe", "canny", "contour", "homography", "calibrate", "undistort",
+        "optical flow", "mog2", "tracking", "bytetrack", "rtsp", "mjpeg", "deepstream",
+        "triton", "tensorrt", "onnx", "openvino", "anpr", "bien so", "ppe", "pcb",
+        "defect", "aruco", "stereo", "depth", "sahi", "fiftyone", "mlflow",
+        "pytorch", "torch", "torchvision", "tensorflow", "tf", "tflite", "tfjs",
+        "keras", "kerascv", "transform", "transforms", "kornia", "amp", "ddp",
+    },
 }
 
 

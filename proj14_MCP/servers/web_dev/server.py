@@ -49,6 +49,10 @@ from wd8_backend_arch_queues_tools import register_wd8_backend_arch_queues_tools
 from wd8_perf_seo_a11y_v2_tools import register_wd8_perf_seo_a11y_v2_tools
 from wd9_ai_vision_canvas_web_tools import register_wd9_ai_vision_canvas_web_tools
 from wd9_fullstack_security_obs_tools import register_wd9_fullstack_security_obs_tools
+from wd10_perfect_ux_qa_guards_tools import register_wd10_perfect_ux_qa_guards_tools
+from wd10_realtime_apps_patterns_tools import register_wd10_realtime_apps_patterns_tools
+from wd11_canvas_media_interactive_tools import register_wd11_canvas_media_interactive_tools
+from wd12_ai_studio_multimodel_ui_tools import register_wd12_ai_studio_multimodel_ui_tools
 
 mcp = MCPServer("web-dev")
 register_code_tools(mcp)
@@ -101,6 +105,10 @@ register_wd8_backend_arch_queues_tools(mcp)
 register_wd8_perf_seo_a11y_v2_tools(mcp)
 register_wd9_ai_vision_canvas_web_tools(mcp)
 register_wd9_fullstack_security_obs_tools(mcp)
+register_wd10_perfect_ux_qa_guards_tools(mcp)
+register_wd10_realtime_apps_patterns_tools(mcp)
+register_wd11_canvas_media_interactive_tools(mcp)
+register_wd12_ai_studio_multimodel_ui_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")
