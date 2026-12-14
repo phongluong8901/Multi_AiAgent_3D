@@ -25,7 +25,7 @@ import {
   syncHitboxToRust,
 } from './ui';
 import { loadVrmFromBuffer } from '../characters/vrmManager';
-import { isP2pDuelActive, performP2pSkill } from '../core/p2pArena';
+import { isP2pDuelActive, performP2pSkill } from '../core/p2pArenaBridge';
 
 const raycaster = new THREE.Raycaster();
 const mouseNDC = new THREE.Vector2();

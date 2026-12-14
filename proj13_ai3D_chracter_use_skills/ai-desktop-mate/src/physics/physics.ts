@@ -18,7 +18,7 @@ import {
 import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealModel';
 import { isRealOrionMounted } from '../characters/orion/orionRealModel';
 import { isRealJumperMounted } from '../characters/jumper/jumperRealModel';
-import { isJumperRlReady } from './jumperRlEngine';
+import { isJumperRlReady } from './jumperRlBridge';
 import {
   isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
@@ -28,7 +28,7 @@ import {
   isOrionFallenOrRecovering,
   isOrionIkReady,
   type OrionSkillId,
-} from './orionIkEngine';
+} from './orionIkBridge';
 import {
   equipAccessory3D,
   getCostumeSignatureByAccessory,
@@ -77,7 +77,7 @@ import {
   registerRlArenaSpeakCallback,
   startRlArena3d,
   stopRlArena3d,
-} from '../core/microduckRlArena3d';
+} from '../core/rlArenaBridge';
 import {
   isDesktopIconTaskActive,
   registerDesktopIconSpeakCallback,
@@ -92,7 +92,7 @@ import {
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
-import { isP2pSessionActive } from '../core/p2pArena';
+import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   cancelWindowSwing,
   stepWindowSwing,

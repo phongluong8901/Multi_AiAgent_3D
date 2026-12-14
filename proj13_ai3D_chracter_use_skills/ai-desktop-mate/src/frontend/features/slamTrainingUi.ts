@@ -172,6 +172,9 @@ export function closeSlamTrainingModal(stopArena = false): void {
 
   if (stopArena && isRlArena3dActive() && getRlArena3dMode() === 'slam_foraging') {
     stopRlArena3d(false);
+    void import('../../physics/microduckRlEngine')
+      .then((m) => m.releaseMicroDuckRlSessions(true))
+      .catch(() => {});
   }
   depsRef?.syncHitboxToRust(true);
 }
@@ -814,10 +817,20 @@ function isTypingInInput(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable;
 }
 
+import { slamTrainingModalHtml } from '../components/slamTrainingModal';
+import { ensureRlArenaModule } from '../../core/rlArenaBridge';
+
 export function initSlamTrainingUi(deps: SlamTrainingUiDeps): void {
   depsRef = deps;
+  void ensureRlArenaModule();
   if (initialized) return;
   initialized = true;
+  if (!document.getElementById('slam-training-modal')) {
+    const host =
+      document.getElementById('slam-training-modal-host') ||
+      document.getElementById('app-ui');
+    if (host) host.insertAdjacentHTML('beforeend', slamTrainingModalHtml);
+  }
 
   const modal = getModal();
   if (!modal) return;

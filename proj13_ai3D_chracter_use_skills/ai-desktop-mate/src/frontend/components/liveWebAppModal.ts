@@ -169,6 +169,7 @@ export const liveWebAppModalHtml = `
           placeholder="Sửa tiếp App này (vd: làm đẹp hơn, thêm lọc ưu tiên, thêm biểu đồ, thêm xuất CSV)..."
         />
         <button id="btn-live-app-refine" class="btn-tiny accent" type="button">Cập Nhật App</button>
+        <button id="btn-live-app-refine-cancel" class="btn-tiny danger" type="button" style="display: none;">Dừng</button>
         <span id="live-app-refine-status" class="live-app-refine-status"></span>
       </div>
     </div>
@@ -232,6 +233,7 @@ export const liveWebAppModalHtml = `
           <span>Notify + Clipboard + Companion</span>
         </span>
       </div>
+      <div id="live-studio-telemetry-bar" style="font-size:11px;color:#94a3b8;padding:4px 8px;border-radius:6px;background:rgba(15,23,42,0.55);border:1px solid rgba(148,163,184,0.14);margin-bottom:8px;font-family:ui-monospace,monospace;">Thống kê Build: Chưa có lượt dựng nào.</div>
 
       <div class="live-studio-composer">
         <label class="live-studio-label" for="inp-live-studio-prompt">Mô tả Web App bạn muốn dựng (đúng miền, 0 mock data):</label>

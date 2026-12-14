@@ -9,7 +9,7 @@ import { createMicroDuckCharacter } from '../microduck/microduckModel';
 import { reattachActiveAccessory } from '../accessories3d';
 
 const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('https://www.gstatic.com/draco/versioned/decoders/1.5.7/');
+dracoLoader.setDecoderPath('/draco/');
 
 export const gltfLoader = new GLTFLoader();
 gltfLoader.setDRACOLoader(dracoLoader);

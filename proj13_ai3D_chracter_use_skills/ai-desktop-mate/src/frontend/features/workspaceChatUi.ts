@@ -1664,6 +1664,9 @@ export function initWorkspaceChatUi(opts: {
   document.getElementById('dws-tab-btn-hub')?.addEventListener('click', () => {
     switchWorkspaceTab('hub');
   });
+  document.getElementById('dws-btn-mcp-control')?.addEventListener('click', () => {
+    void import('./mcpControlCenterUi').then((m) => m.openMcpControlCenter('servers'));
+  });
   document.getElementById('btn-dws-jump-create-skill')?.addEventListener('click', () => {
     switchWorkspaceTab('studio');
   });

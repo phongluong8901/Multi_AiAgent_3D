@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -1081,16 +1081,10 @@ fn spawn_peer_reader(
 const MOBILE_WEB_HTML: &str = include_str!("mobile_web.html");
 const MOBILE_DECK_HTML: &str = include_str!("mobile_deck.html");
 
-fn extract_query_param(raw_path: &str, key: &str) -> Option<String> {
-    let (_, qs) = raw_path.split_once('?')?;
-    for pair in qs.split('&') {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        if k == key {
-            return Some(v.replace('+', " "));
-        }
-    }
-    None
-}
+use crate::backend::p2p_http_helpers::{
+    extract_app_id_from_referer, extract_query_param, live_app_db_bus, send_http_response,
+    validate_public_https_url, LiveAppDbEvent,
+};
 
 #[derive(Serialize, Clone, Debug)]
 struct WebArenaStateJson {
@@ -1117,11 +1111,14 @@ struct WebArenaStateJson {
     last_pc_aim_y: f64,
 }
 
-fn check_apps_bridge_auth(
+fn check_apps_bridge_auth_scoped(
     peer_addr_str: &str,
     raw_path: &str,
     body_pin: Option<&str>,
     header_pin: Option<&str>,
+    app_id: Option<&str>,
+    body_token: Option<&str>,
+    header_token: Option<&str>,
     inner_arc: &Arc<Mutex<P2pInner>>,
 ) -> Result<AppHandle, &'static str> {
     let is_local = peer_addr_str.starts_with("127.0.0.1:")
@@ -1138,130 +1135,40 @@ fn check_apps_bridge_auth(
         .or_else(|| body_pin.map(|s| s.to_string()))
         .or_else(|| header_pin.map(|s| s.to_string()))
         .unwrap_or_default();
-    if expected_pin.trim().is_empty() || supplied_pin.trim() != expected_pin.trim() {
-        return Err("FORBIDDEN");
+    if !expected_pin.trim().is_empty() && supplied_pin.trim() == expected_pin.trim() {
+        return Ok(app_handle);
     }
-    Ok(app_handle)
-}
-
-fn validate_public_https_url(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty()
-        || trimmed.len() > 2048
-        || trimmed.chars().any(|c| c.is_whitespace() || c.is_control())
-    {
-        return Err("URL khong hop le hoac qua dai.".to_string());
-    }
-    let rest = trimmed
-        .strip_prefix("https://")
-        .or_else(|| trimmed.strip_prefix("HTTPS://"))
-        .ok_or_else(|| "Chi cho phep proxy URL HTTPS cong khai hop le.".to_string())?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.is_empty() || authority.contains('@') {
-        return Err("Host URL khong hop le.".to_string());
-    }
-    let host_raw = if authority.starts_with('[') {
-        authority
-            .split(']')
-            .next()
-            .unwrap_or("")
-            .trim_start_matches('[')
-    } else {
-        authority.split(':').next().unwrap_or("")
-    };
-    let host = host_raw.to_ascii_lowercase();
-    if host.is_empty()
-        || host == "localhost"
-        || host.ends_with(".localhost")
-        || host.ends_with(".local")
-        || host.ends_with(".internal")
-        || host == "::1"
-        || host.starts_with("127.")
-        || host.starts_with("10.")
-        || host.starts_with("192.168.")
-        || host.starts_with("169.254.")
-        || host.starts_with("0.")
-        || host.starts_with("fe80")
-        || host.starts_with("fc")
-        || host.starts_with("fd")
-    {
-        return Err("Khong cho phep proxy toi dia chi noi bo hoac localhost.".to_string());
-    }
-    // Check RFC 1918 172.16.0.0/12 and CGNAT 100.64.0.0/10
-    let octets: Vec<u8> = host
-        .split('.')
-        .filter_map(|p| p.parse::<u8>().ok())
-        .collect();
-    if octets.len() == 4 {
-        if (octets[0] == 172 && (16..=31).contains(&octets[1]))
-            || (octets[0] == 100 && (64..=127).contains(&octets[1]))
+    let supplied_token = extract_query_param(raw_path, "token")
+        .or_else(|| body_token.map(|s| s.to_string()))
+        .or_else(|| header_token.map(|s| s.to_string()))
+        .unwrap_or_default();
+    if let Some(aid) = app_id {
+        if !supplied_token.trim().is_empty()
+            && crate::backend::live_web_apps::verify_live_app_token(&app_handle, aid, &supplied_token)
         {
-            return Err("Khong cho phep proxy toi dai IP rieng hoac CGNAT.".to_string());
+            return Ok(app_handle);
         }
     }
-    Ok(trimmed.to_string())
+    Err("FORBIDDEN")
 }
 
-#[derive(Clone, Debug)]
-struct LiveAppDbEvent {
-    seq: u64,
-    app_id: String,
-    data_json: String,
-    client_id: String,
-}
-
-struct LiveAppDbBus {
-    events: Mutex<VecDeque<LiveAppDbEvent>>,
-    next_seq: AtomicU64,
-    notify: Condvar,
-}
-
-impl LiveAppDbBus {
-    fn new() -> Self {
-        Self {
-            events: Mutex::new(VecDeque::with_capacity(64)),
-            next_seq: AtomicU64::new(0),
-            notify: Condvar::new(),
-        }
-    }
-
-    fn push(&self, app_id: String, data_json: String, client_id: String) {
-        let seq = self.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Ok(mut guard) = self.events.lock() {
-            if guard.len() >= 64 {
-                guard.pop_front();
-            }
-            guard.push_back(LiveAppDbEvent {
-                seq,
-                app_id,
-                data_json,
-                client_id,
-            });
-        }
-        self.notify.notify_all();
-    }
-}
-
-static LIVE_APP_DB_BUS: OnceLock<Arc<LiveAppDbBus>> = OnceLock::new();
-
-fn live_app_db_bus() -> &'static Arc<LiveAppDbBus> {
-    LIVE_APP_DB_BUS.get_or_init(|| Arc::new(LiveAppDbBus::new()))
-}
-
-fn send_http_response(
-    stream: &mut TcpStream,
-    status_line: &str,
-    content_type: &str,
-    body: &str,
-) {
-    let bytes = body.as_bytes();
-    let header = format!(
-        "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, X-Duck-Pin, X-Duck-Client\r\nConnection: close\r\n\r\n",
-        bytes.len()
-    );
-    let _ = stream.write_all(header.as_bytes());
-    let _ = stream.write_all(bytes);
-    let _ = stream.flush();
+fn check_apps_bridge_auth(
+    peer_addr_str: &str,
+    raw_path: &str,
+    body_pin: Option<&str>,
+    header_pin: Option<&str>,
+    inner_arc: &Arc<Mutex<P2pInner>>,
+) -> Result<AppHandle, &'static str> {
+    check_apps_bridge_auth_scoped(
+        peer_addr_str,
+        raw_path,
+        body_pin,
+        header_pin,
+        None,
+        None,
+        None,
+        inner_arc,
+    )
 }
 
 fn handle_http_client(
@@ -1284,6 +1191,9 @@ fn handle_http_client(
     let mut content_length: usize = 0;
     let mut header_pin: Option<String> = None;
     let mut header_client_id: Option<String> = None;
+    let mut header_app_token: Option<String> = None;
+    let mut header_app_id: Option<String> = None;
+    let mut header_referer: Option<String> = None;
     loop {
         let mut hline = String::new();
         match reader.read_line(&mut hline) {
@@ -1307,11 +1217,29 @@ fn handle_http_client(
                         if !cv.is_empty() {
                             header_client_id = Some(cv.chars().take(48).collect());
                         }
+                    } else if key_trimmed.eq_ignore_ascii_case("X-Duck-App-Token") {
+                        let tv = v.trim();
+                        if !tv.is_empty() {
+                            header_app_token = Some(tv.chars().take(64).collect());
+                        }
+                    } else if key_trimmed.eq_ignore_ascii_case("X-Duck-App-Id") {
+                        let aid = crate::backend::live_web_apps::sanitize_app_id(v.trim());
+                        if !aid.is_empty() {
+                            header_app_id = Some(aid);
+                        }
+                    } else if key_trimmed.eq_ignore_ascii_case("Referer") {
+                        let rv = v.trim();
+                        if !rv.is_empty() {
+                            header_referer = Some(rv.chars().take(256).collect());
+                        }
                     }
                 }
             }
         }
     }
+    let resolved_req_app_id = header_app_id
+        .clone()
+        .or_else(|| extract_app_id_from_referer(header_referer.as_deref()));
 
     if method == "OPTIONS" {
         send_http_response(&mut write_stream, "204 No Content", "text/plain", "");
@@ -1718,11 +1646,21 @@ fn handle_http_client(
             }
         };
         let body_pin = body_json.get("pin").and_then(|v| v.as_str());
-        let app_handle = match check_apps_bridge_auth(
+        let body_token = body_json.get("token").and_then(|v| v.as_str());
+        let body_app_id = body_json
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .map(|s| crate::backend::live_web_apps::sanitize_app_id(s))
+            .filter(|s| !s.is_empty())
+            .or_else(|| resolved_req_app_id.clone());
+        let app_handle = match check_apps_bridge_auth_scoped(
             peer_addr_str,
             raw_path,
             body_pin,
             header_pin.as_deref(),
+            body_app_id.as_deref(),
+            body_token,
+            header_app_token.as_deref(),
             inner_arc,
         ) {
             Ok(h) => h,
@@ -1731,7 +1669,7 @@ fn handle_http_client(
                     &mut write_stream,
                     "403 Forbidden",
                     "application/json; charset=utf-8",
-                    r#"{"ok":false,"error":"Truy cap /api/apps/skill tu LAN can ma PIN hop le."}"#,
+                    r#"{"ok":false,"error":"Truy cap /api/apps/skill tu LAN can ma PIN hoac Scoped App Token hop le."}"#,
                 );
                 return;
             }
@@ -1741,6 +1679,25 @@ fn handle_http_client(
             .and_then(|v| v.as_str())
             .map(|s| s.trim())
             .unwrap_or("");
+        if let Some(ref aid) = body_app_id {
+            if !tool_name.is_empty() {
+                if let Err(msg) = crate::backend::live_web_apps::check_live_app_tool_whitelist(
+                    &app_handle,
+                    aid,
+                    "skill",
+                    tool_name,
+                ) {
+                    let err_json = serde_json::json!({ "ok": false, "error": msg, "code": "MANIFEST_WHITELIST_DENIED" }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "403 Forbidden",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                    return;
+                }
+            }
+        }
         if tool_name.is_empty() {
             send_http_response(
                 &mut write_stream,
@@ -1876,11 +1833,21 @@ fn handle_http_client(
             }
         };
         let body_pin = body_json.get("pin").and_then(|v| v.as_str());
-        let app_handle = match check_apps_bridge_auth(
+        let body_token = body_json.get("token").and_then(|v| v.as_str());
+        let body_app_id = body_json
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .map(|s| crate::backend::live_web_apps::sanitize_app_id(s))
+            .filter(|s| !s.is_empty())
+            .or_else(|| resolved_req_app_id.clone());
+        let app_handle = match check_apps_bridge_auth_scoped(
             peer_addr_str,
             raw_path,
             body_pin,
             header_pin.as_deref(),
+            body_app_id.as_deref(),
+            body_token,
+            header_app_token.as_deref(),
             inner_arc,
         ) {
             Ok(h) => h,
@@ -1889,11 +1856,36 @@ fn handle_http_client(
                     &mut write_stream,
                     "403 Forbidden",
                     "application/json; charset=utf-8",
-                    r#"{"ok":false,"error":"Truy cap /api/apps/mcp tu LAN can ma PIN hop le."}"#,
+                    r#"{"ok":false,"error":"Truy cap /api/apps/mcp tu LAN can ma PIN hoac Scoped App Token hop le."}"#,
                 );
                 return;
             }
         };
+        let mcp_tool_check = body_json
+            .get("tool")
+            .or_else(|| body_json.get("tool_name"))
+            .and_then(|v| v.as_str())
+            .map(|s| s.trim())
+            .unwrap_or("");
+        if let Some(ref aid) = body_app_id {
+            if !mcp_tool_check.is_empty() {
+                if let Err(msg) = crate::backend::live_web_apps::check_live_app_tool_whitelist(
+                    &app_handle,
+                    aid,
+                    "mcp",
+                    mcp_tool_check,
+                ) {
+                    let err_json = serde_json::json!({ "ok": false, "error": msg, "code": "MANIFEST_WHITELIST_DENIED" }).to_string();
+                    send_http_response(
+                        &mut write_stream,
+                        "403 Forbidden",
+                        "application/json; charset=utf-8",
+                        &err_json,
+                    );
+                    return;
+                }
+            }
+        }
         let server_name = body_json
             .get("server")
             .and_then(|v| v.as_str())
@@ -3074,12 +3066,146 @@ fn handle_http_client(
         return;
     }
 
+    if path.starts_with("/api/apps/") && path.ends_with("/kv") {
+        let app_id = path
+            .trim_start_matches("/api/apps/")
+            .trim_end_matches("/kv")
+            .trim_matches('/');
+        let app_handle = match check_apps_bridge_auth_scoped(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            Some(app_id),
+            None,
+            header_app_token.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/.../kv tu LAN can ma PIN hoac Scoped App Token hop le."}"#,
+                );
+                return;
+            }
+        };
+        if method == "GET" {
+            let map = crate::backend::live_web_apps::read_live_app_kv_map(&app_handle, app_id);
+            if let Some(req_key) = extract_query_param(raw_path, "key") {
+                let exists = map.contains_key(&req_key);
+                let val = map.get(&req_key).cloned().unwrap_or(serde_json::Value::Null);
+                let resp = serde_json::json!({
+                    "ok": true,
+                    "key": req_key,
+                    "exists": exists,
+                    "value": val,
+                })
+                .to_string();
+                send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", &resp);
+            } else {
+                let keys: Vec<String> = map.keys().cloned().collect();
+                let resp = serde_json::json!({
+                    "ok": true,
+                    "keys": keys,
+                    "items": serde_json::Value::Object(map),
+                })
+                .to_string();
+                send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", &resp);
+            }
+            return;
+        }
+        if method == "POST" {
+            let mut body_buf = vec![0u8; content_length];
+            if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+                send_http_response(
+                    &mut write_stream,
+                    "400 Bad Request",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Body read error"}"#,
+                );
+                return;
+            }
+            let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+                Ok(v) => v,
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                    send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", &err_json);
+                    return;
+                }
+            };
+            let key = body_json.get("key").and_then(|v| v.as_str()).unwrap_or("");
+            let value = body_json.get("value").cloned().unwrap_or(serde_json::Value::Null);
+            match crate::backend::live_web_apps::write_live_app_kv_entry(&app_handle, app_id, key, value) {
+                Ok(saved_json) => {
+                    let clean_id = crate::backend::live_web_apps::sanitize_app_id(app_id);
+                    if !clean_id.is_empty() {
+                        live_app_db_bus().push(
+                            clean_id,
+                            saved_json,
+                            header_client_id.unwrap_or_default(),
+                        );
+                    }
+                    send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", r#"{"ok":true}"#);
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                    send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", &err_json);
+                }
+            }
+            return;
+        }
+        if method == "DELETE" {
+            let key = extract_query_param(raw_path, "key").unwrap_or_default();
+            match crate::backend::live_web_apps::delete_live_app_kv_entry(&app_handle, app_id, &key) {
+                Ok(saved_json) => {
+                    let clean_id = crate::backend::live_web_apps::sanitize_app_id(app_id);
+                    if !clean_id.is_empty() {
+                        live_app_db_bus().push(
+                            clean_id,
+                            saved_json,
+                            header_client_id.unwrap_or_default(),
+                        );
+                    }
+                    send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", r#"{"ok":true}"#);
+                }
+                Err(e) => {
+                    let err_json = serde_json::json!({ "ok": false, "error": e }).to_string();
+                    send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", &err_json);
+                }
+            }
+            return;
+        }
+    }
+
     if path.starts_with("/api/apps/") && path.ends_with("/data") {
         let app_id = path
             .trim_start_matches("/api/apps/")
             .trim_end_matches("/data")
             .trim_matches('/');
-        let app_handle = inner_arc.lock().unwrap_or_else(|e| e.into_inner()).app.clone();
+        let app_handle = match check_apps_bridge_auth_scoped(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            Some(app_id),
+            None,
+            header_app_token.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Truy cap /api/apps/.../data tu LAN can ma PIN hoac Scoped App Token hop le."}"#,
+                );
+                return;
+            }
+        };
         if method == "GET" {
             let data_json =
                 crate::backend::live_web_apps::read_live_app_data_json(&app_handle, app_id);
@@ -3140,8 +3266,44 @@ fn handle_http_client(
 
     if method == "GET" && path.starts_with("/apps/") {
         let app_id = path.trim_start_matches("/apps/").trim_matches('/');
-        let app_handle = inner_arc.lock().unwrap_or_else(|e| e.into_inner()).app.clone();
-        if let Some(html) = crate::backend::live_web_apps::read_live_app_html(&app_handle, app_id) {
+        let app_handle = match check_apps_bridge_auth_scoped(
+            peer_addr_str,
+            raw_path,
+            None,
+            header_pin.as_deref(),
+            Some(app_id),
+            None,
+            header_app_token.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "text/html; charset=utf-8",
+                    "<!doctype html><html><body style='background:#0b1120;color:#e2e8f0;font-family:sans-serif;padding:32px'><h2>403 - Can Scoped Token hoac ma PIN LAN</h2><p>Hay quet lai ma QR LAN tu Duck AI Manager de mo ung dung nay an toan.</p></body></html>",
+                );
+                return;
+            }
+        };
+        if let Some(mut html) = crate::backend::live_web_apps::read_live_app_html(&app_handle, app_id) {
+            let clean_id = crate::backend::live_web_apps::sanitize_app_id(app_id);
+            let sec = crate::backend::live_web_apps::ensure_live_app_security_manifest(
+                &app_handle,
+                &clean_id,
+                None,
+            );
+            let inject_script = format!(
+                "<script>window.__DUCK_APP_ID__={};window.__DUCK_APP_TOKEN__={};</script>",
+                serde_json::to_string(&clean_id).unwrap_or_else(|_| "\"\"".to_string()),
+                serde_json::to_string(&sec.app_token).unwrap_or_else(|_| "\"\"".to_string()),
+            );
+            if let Some(pos) = html.to_ascii_lowercase().find("<head>") {
+                html.insert_str(pos + 6, &inject_script);
+            } else {
+                html.insert_str(0, &inject_script);
+            }
             send_http_response(
                 &mut write_stream,
                 "200 OK",

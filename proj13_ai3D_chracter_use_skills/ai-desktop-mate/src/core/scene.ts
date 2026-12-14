@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { appState, getDesktopFloorY } from './state';
-import { isRlArena3dActive } from './microduckRlArena3d';
+import { isRlArena3dActive } from './rlArenaBridge';
 
 export const scene = new THREE.Scene();
 export const camera = new THREE.OrthographicCamera(0, appState.W, 0, -appState.H, -1000, 1000);
@@ -10,10 +10,11 @@ export const renderer = new THREE.WebGLRenderer({
   alpha: true,
   antialias: true,
   stencil: false,
+  powerPreference: 'low-power',
 });
 renderer.setSize(512, 512);
 renderer.setPixelRatio(
-  appState.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.5)
+  appState.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
 );
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -65,8 +66,8 @@ function applyViewportLayout(
   const h = Math.max(64, Math.min(screenH, Math.round(height)));
   const l = Math.max(0, Math.min(Math.max(0, screenW - w), Math.round(left)));
   const t = Math.max(0, Math.min(Math.max(0, screenH - h), Math.round(top)));
-  const largeViewport = isFull || w * h > screenW * screenH * 0.5;
-  const dpr = appState.ecoMode || largeViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+  const largeViewport = isFull || w * h > screenW * screenH * 0.42;
+  const dpr = appState.ecoMode || largeViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
 
   if (w !== lastAppliedCanvasW || h !== lastAppliedCanvasH || dpr !== lastAppliedDpr) {
     renderer.setPixelRatio(dpr);

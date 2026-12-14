@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { AutomationRuleRecord, CdpTabInfo, HardwareInfo, WinRect } from '../../core/types';
-import { executeSavedSkillWithSelfHeal, getCachedCustomSkills } from '../../backend/toolForge';
+import { executeSavedSkillWithSelfHeal, getCachedCustomSkills } from '../../backend/toolForgeBridge';
 
 export interface AutomationUiDeps {
   speakMessage: (text: string) => void;

@@ -331,23 +331,32 @@ export function injectDuckAppRuntimeShim(
   const clean = stripDuckRuntimeShim(rawHtml);
   const safeFallbackId = (fallbackAppId || 'live_app').replace(/[^a-zA-Z0-9_-]/g, '_');
 
-  const shim = `<script data-duck-runtime="1" data-duck-runtime-ver="2">
+  const shim = `<script data-duck-runtime="1" data-duck-runtime-ver="3">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
   var pathMatch = (typeof location !== 'undefined' && location.pathname)
     ? location.pathname.match(/\\/apps\\/([^\\/]+)/)
     : null;
-  var appId = (pathMatch && pathMatch[1]) ? pathMatch[1] : ${JSON.stringify(safeFallbackId)};
+  var appId = (typeof window !== 'undefined' && window.__DUCK_APP_ID__)
+    ? String(window.__DUCK_APP_ID__)
+    : ((pathMatch && pathMatch[1]) ? pathMatch[1] : ${JSON.stringify(safeFallbackId)});
   var storageKey = 'duck_live_app_db_' + appId;
+  var kvStorageKey = 'duck_live_app_kv_' + appId;
   var isHttp = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
-  var lanPin = (typeof location !== 'undefined' && location.search)
-    ? (new URLSearchParams(location.search).get('pin') || '')
-    : '';
+  var searchParams = (typeof location !== 'undefined' && location.search)
+    ? new URLSearchParams(location.search)
+    : null;
+  var lanPin = searchParams ? (searchParams.get('pin') || '') : '';
+  var appToken = (typeof window !== 'undefined' && window.__DUCK_APP_TOKEN__)
+    ? String(window.__DUCK_APP_TOKEN__)
+    : (searchParams ? (searchParams.get('token') || '') : '');
 
   function withPinQuery(url) {
-    if (!lanPin) return url;
-    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'pin=' + encodeURIComponent(lanPin);
+    var out = url;
+    if (lanPin) out += (out.indexOf('?') === -1 ? '?' : '&') + 'pin=' + encodeURIComponent(lanPin);
+    if (appToken) out += (out.indexOf('?') === -1 ? '?' : '&') + 'token=' + encodeURIComponent(appToken);
+    return out;
   }
 
   function withPinHeaders(extra) {
@@ -357,6 +366,8 @@ export function injectDuckAppRuntimeShim(
       for (var i = 0; i < ks.length; i++) out[ks[i]] = extra[ks[i]];
     }
     if (lanPin) out['X-Duck-Pin'] = lanPin;
+    if (appToken) out['X-Duck-App-Token'] = appToken;
+    if (appId) out['X-Duck-App-Id'] = appId;
     return out;
   }
 
@@ -440,6 +451,119 @@ export function injectDuckAppRuntimeShim(
       }
     });
   }
+
+  window.DuckAppStore = {
+    appId: appId,
+    get: async function(key, fallbackVal) {
+      var k = String(key || '').trim();
+      if (!k) return fallbackVal;
+      if (isHttp && typeof fetch === 'function') {
+        try {
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv?key=' + encodeURIComponent(k)), {
+            headers: withPinHeaders({}),
+            cache: 'no-store'
+          });
+          if (res.ok) {
+            var json = await res.json();
+            if (json && json.ok && json.exists) return json.value;
+          }
+        } catch (_) {}
+      }
+      try {
+        var raw = localStorage.getItem(kvStorageKey);
+        if (raw) {
+          var obj = JSON.parse(raw);
+          if (obj && Object.prototype.hasOwnProperty.call(obj, k)) return obj[k];
+        }
+      } catch (_) {}
+      return fallbackVal;
+    },
+    set: async function(key, value) {
+      var k = String(key || '').trim();
+      if (!k) return false;
+      try {
+        var raw = localStorage.getItem(kvStorageKey);
+        var obj = raw ? JSON.parse(raw) : {};
+        if (!obj || typeof obj !== 'object') obj = {};
+        obj[k] = value;
+        localStorage.setItem(kvStorageKey, JSON.stringify(obj));
+      } catch (_) {}
+      if (isHttp && typeof fetch === 'function') {
+        try {
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
+            method: 'POST',
+            headers: withPinHeaders({ 'Content-Type': 'application/json', 'X-Duck-Client': clientId }),
+            body: JSON.stringify({ key: k, value: value })
+          });
+          return res.ok;
+        } catch (_) {}
+      }
+      return true;
+    },
+    remove: async function(key) {
+      var k = String(key || '').trim();
+      if (!k) return false;
+      try {
+        var raw = localStorage.getItem(kvStorageKey);
+        if (raw) {
+          var obj = JSON.parse(raw);
+          if (obj && typeof obj === 'object') {
+            delete obj[k];
+            localStorage.setItem(kvStorageKey, JSON.stringify(obj));
+          }
+        }
+      } catch (_) {}
+      if (isHttp && typeof fetch === 'function') {
+        try {
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv?key=' + encodeURIComponent(k)), {
+            method: 'DELETE',
+            headers: withPinHeaders({ 'X-Duck-Client': clientId })
+          });
+          return res.ok;
+        } catch (_) {}
+      }
+      return true;
+    },
+    list: async function() {
+      if (isHttp && typeof fetch === 'function') {
+        try {
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
+            headers: withPinHeaders({}),
+            cache: 'no-store'
+          });
+          if (res.ok) {
+            var json = await res.json();
+            if (json && json.ok && Array.isArray(json.keys)) return json.keys;
+          }
+        } catch (_) {}
+      }
+      try {
+        var raw = localStorage.getItem(kvStorageKey);
+        if (raw) return Object.keys(JSON.parse(raw) || {});
+      } catch (_) {}
+      return [];
+    },
+    getAll: async function() {
+      if (isHttp && typeof fetch === 'function') {
+        try {
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
+            headers: withPinHeaders({}),
+            cache: 'no-store'
+          });
+          if (res.ok) {
+            var json = await res.json();
+            if (json && json.ok && json.items && typeof json.items === 'object') return json.items;
+          }
+        } catch (_) {}
+      }
+      try {
+        var raw = localStorage.getItem(kvStorageKey);
+        if (raw) return JSON.parse(raw) || {};
+      } catch (_) {}
+      return {};
+    }
+  };
+  window.DuckAppKV = window.DuckAppStore;
 
   window.DuckAppDB = {
     appId: appId,
@@ -1211,6 +1335,19 @@ export function validateGeneratedWebAppHtml(
     );
   }
 
+  if (
+    /\bfunction\s+(?:parse|get|build|create|generate|make)(?:Fallback|Mock|Fake|Dummy|Sample)\w*\s*\(/i.test(
+      html
+    ) ||
+    /\b(?:const|let|var)\s+(?:fallback|mock|fake|dummy|sample)(?:Data|Items|Rows|Metrics|Headers|Result|Response)\s*=\s*[\[{]/i.test(
+      html
+    )
+  ) {
+    issues.push(
+      'Phát hiện hàm/biến dữ liệu dự phòng giả lập (fallback/mock/dummy data) viết cứng trong JS; khi API/MCP lỗi hãy hiển thị trạng thái lỗi kèm nút Thử lại, TUYỆT ĐỐI không trả về số liệu/mảng viết cứng.'
+    );
+  }
+
   if (expectedSkillNames.length > 0) {
     const defaultStateMatch = html.match(
       /(?:const|let|var)\s+DEFAULT_STATE\s*=\s*\{([\s\S]{0,1600}?)\};/
@@ -1328,6 +1465,16 @@ export function buildSmokeTestHarnessScript(
     }
     return null;
   }
+  var __kvMem = {};
+  window.DuckAppStore = {
+    appId: 'smoke_test',
+    get: async function(k, fb) { return Object.prototype.hasOwnProperty.call(__kvMem, k) ? __kvMem[k] : fb; },
+    set: async function(k, v) { __kvMem[k] = v; return true; },
+    remove: async function(k) { delete __kvMem[k]; return true; },
+    list: async function() { return Object.keys(__kvMem); },
+    getAll: async function() { return Object.assign({}, __kvMem); }
+  };
+  window.DuckAppKV = window.DuckAppStore;
   window.DuckAppDB = {
     appId: 'smoke_test',
     async load(defVal) { return clone(defVal === undefined ? {} : defVal); },
@@ -1780,4 +1927,98 @@ export function buildTargetedErrorPatchContext(
   ]
     .filter(Boolean)
     .join('\n\n');
+}
+
+export const LIVE_WEB_TELEMETRY_KEY = 'duck_live_web_telemetry_v1';
+
+export interface LiveWebTelemetryStats {
+  totalBuilds: number;
+  pass1Parsed: number;
+  pass2CoreOk: number;
+  pass3Patched: number;
+  pass3FullFallback: number;
+  pass3KeptCore: number;
+  smokePassed: number;
+  byTemplate: Record<string, number>;
+  lastUpdated: number;
+}
+
+export interface LiveWebBuildTelemetryEvent {
+  templateId: string;
+  buildMode: 'pro' | 'fast';
+  pass1Parsed: boolean;
+  pass2CoreOk: boolean;
+  pass3Outcome: 'patched' | 'full_fallback' | 'kept_core' | 'skipped';
+  smokePassed: boolean;
+}
+
+function defaultLiveWebTelemetry(): LiveWebTelemetryStats {
+  return {
+    totalBuilds: 0,
+    pass1Parsed: 0,
+    pass2CoreOk: 0,
+    pass3Patched: 0,
+    pass3FullFallback: 0,
+    pass3KeptCore: 0,
+    smokePassed: 0,
+    byTemplate: {},
+    lastUpdated: 0,
+  };
+}
+
+export function loadLiveWebTelemetry(): LiveWebTelemetryStats {
+  try {
+    if (typeof localStorage === 'undefined') return defaultLiveWebTelemetry();
+    const raw = localStorage.getItem(LIVE_WEB_TELEMETRY_KEY);
+    if (!raw) return defaultLiveWebTelemetry();
+    const parsed = JSON.parse(raw) as Partial<LiveWebTelemetryStats>;
+    return {
+      ...defaultLiveWebTelemetry(),
+      ...parsed,
+      byTemplate:
+        parsed && typeof parsed.byTemplate === 'object' && parsed.byTemplate
+          ? { ...parsed.byTemplate }
+          : {},
+    };
+  } catch {
+    return defaultLiveWebTelemetry();
+  }
+}
+
+export function recordLiveWebBuildTelemetry(
+  ev: LiveWebBuildTelemetryEvent
+): LiveWebTelemetryStats {
+  const cur = loadLiveWebTelemetry();
+  cur.totalBuilds += 1;
+  if (ev.pass1Parsed) cur.pass1Parsed += 1;
+  if (ev.pass2CoreOk) cur.pass2CoreOk += 1;
+  if (ev.pass3Outcome === 'patched') cur.pass3Patched += 1;
+  else if (ev.pass3Outcome === 'full_fallback') cur.pass3FullFallback += 1;
+  else if (ev.pass3Outcome === 'kept_core') cur.pass3KeptCore += 1;
+  if (ev.smokePassed) cur.smokePassed += 1;
+  const tpl = (ev.templateId || 'realtime_dashboard').trim();
+  cur.byTemplate[tpl] = (cur.byTemplate[tpl] || 0) + 1;
+  cur.lastUpdated = Date.now();
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LIVE_WEB_TELEMETRY_KEY, JSON.stringify(cur));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+  return cur;
+}
+
+export function formatLiveWebTelemetrySummary(stats: LiveWebTelemetryStats): string {
+  if (!stats || stats.totalBuilds <= 0) {
+    return 'Thống kê Build: Chưa có lượt dựng nào.';
+  }
+  const pct = (n: number, d: number) => (d > 0 ? `${Math.round((n / d) * 100)}%` : '0%');
+  const proAttempts = stats.pass3Patched + stats.pass3FullFallback + stats.pass3KeptCore;
+  const proSuccess = stats.pass3Patched + stats.pass3FullFallback;
+  const proPart =
+    proAttempts > 0
+      ? ` | Pass 3 Pro: ${pct(proSuccess, proAttempts)} (${stats.pass3Patched} patch, ${stats.pass3FullFallback} full)`
+      : '';
+  return `Thống kê Build (${stats.totalBuilds}): Core OK ${pct(stats.pass2CoreOk, stats.totalBuilds)} | Smoke ${pct(stats.smokePassed, stats.totalBuilds)}${proPart}`;
 }

@@ -5,6 +5,7 @@ import { spawnParticles, triggerDuckTarot3DFlipEffect } from '../../core/particl
 import { playTarotFlipSound } from '../../core/soundFx';
 import { triggerBackflip } from '../../physics/physics';
 import { TarotReadingRecord, TarotStatusResponse } from '../../core/types';
+import { tarotModalHtml } from '../components/tarotModal';
 
 export interface TarotUiDeps {
   getTarotModal: () => HTMLDivElement | null;
@@ -405,6 +406,15 @@ export function initTarotUi(deps: TarotUiDeps) {
   savedDeps = deps;
   if (handlersBound) return;
   handlersBound = true;
+
+  if (!document.getElementById('tarot-modal')) {
+    const hostEl = document.getElementById('tarot-modal-host');
+    if (hostEl) {
+      hostEl.outerHTML = tarotModalHtml;
+    } else {
+      document.getElementById('app-ui')?.insertAdjacentHTML('beforeend', tarotModalHtml);
+    }
+  }
 
   document.getElementById('btn-close-tarot')?.addEventListener('click', hideTarotModal);
   document.getElementById('tab-btn-tarot-today')?.addEventListener('click', () => setTarotTab('today'));

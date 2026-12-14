@@ -573,6 +573,15 @@ export const workspaceChatModalHtml = `
           </svg>
           <span>Kho &amp; Tự Động</span>
         </button>
+        <button id="dws-btn-mcp-control" class="dws-tab-btn" type="button" title="Mở MCP Control Center, Tool Playground &amp; LLM Telemetry">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="2" y="3" width="20" height="7" rx="2"></rect>
+            <rect x="2" y="14" width="20" height="7" rx="2"></rect>
+            <line x1="6" y1="6.5" x2="6.01" y2="6.5"></line>
+            <line x1="6" y1="17.5" x2="6.01" y2="17.5"></line>
+          </svg>
+          <span>MCP &amp; Telemetry</span>
+        </button>
       </div>
 
       <div style="display: flex; align-items: center; gap: 5px; flex-shrink: 0;">

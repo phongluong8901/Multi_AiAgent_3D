@@ -240,7 +240,7 @@ export class AppState {
   currentGlbScene: THREE.Group | null = null;
   currentGlbMixer: THREE.AnimationMixer | null = null;
   builtinModelType: 'idol' | 'microduck' | 'orion' | 'jumper' = 'microduck';
-  microduckRlMode: boolean = localStorage.getItem('mate_microduck_rl_mode') !== 'false';
+  microduckRlMode: boolean = localStorage.getItem('mate_microduck_rl_mode_v2') === 'true';
   microduckRollersMode: boolean = false;
   activeRlPolicy: MicroDuckRlPolicyId = 'stand';
   rlManualOverrideTimer: number = 0;

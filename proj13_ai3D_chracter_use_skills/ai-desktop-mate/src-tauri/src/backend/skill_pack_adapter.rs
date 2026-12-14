@@ -1833,7 +1833,7 @@ mcp_root = skills_root.parent / "mcp-tools"
 mod_cache = {}
 orig_stdout = sys.stdout
 MCP_IDLE_TTL_SECS = 300.0
-MCP_MAX_WARM_SESSIONS = 4
+MCP_MAX_WARM_SESSIONS = 2
 
 class _McpBridge:
     def __init__(self):
@@ -2082,7 +2082,8 @@ struct WarmPythonWorker {
     warm_mcp_servers: HashSet<String>,
 }
 
-const WARM_POOL_SIZE: usize = 4;
+const WARM_POOL_SIZE: usize = 2;
+const WARM_WORKER_IDLE_TTL_SECS: u64 = 90;
 
 struct WarmWorkerPoolState {
     idle: Vec<WarmPythonWorker>,
@@ -2094,14 +2095,39 @@ static WARM_PY_POOL: OnceLock<Arc<(Mutex<WarmWorkerPoolState>, Condvar)>> = Once
 
 fn warm_py_pool() -> &'static Arc<(Mutex<WarmWorkerPoolState>, Condvar)> {
     WARM_PY_POOL.get_or_init(|| {
-        Arc::new((
+        let arc = Arc::new((
             Mutex::new(WarmWorkerPoolState {
                 idle: Vec::with_capacity(WARM_POOL_SIZE),
                 active: 0,
                 generation: 0,
             }),
             Condvar::new(),
-        ))
+        ));
+        let reaper_arc = Arc::clone(&arc);
+        let _ = std::thread::Builder::new()
+            .name("duck-py-pool-reaper".to_string())
+            .spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(30));
+                let mut expired: Vec<WarmPythonWorker> = Vec::new();
+                if let Ok(mut guard) = reaper_arc.0.lock() {
+                    let mut keep = Vec::with_capacity(guard.idle.len());
+                    for w in guard.idle.drain(..) {
+                        if w.last_used.elapsed() >= Duration::from_secs(WARM_WORKER_IDLE_TTL_SECS) {
+                            expired.push(w);
+                        } else {
+                            keep.push(w);
+                        }
+                    }
+                    guard.idle = keep;
+                }
+                for mut w in expired {
+                    let _ = w.stdin.write_all(b"__QUIT__\n");
+                    let _ = w.stdin.flush();
+                    let _ = w.child.kill();
+                    let _ = w.child.wait();
+                }
+            });
+        arc
     })
 }
 
@@ -2337,6 +2363,15 @@ fn try_execute_via_warm_worker(
             None
         }
     }
+}
+
+#[tauri::command]
+pub fn pack_restart_mcp_pool() -> Result<serde_json::Value, String> {
+    reset_warm_python_worker();
+    Ok(serde_json::json!({
+        "ok": true,
+        "message": "Da khoi dong lai Warm Python / MCP Worker Pool."
+    }))
 }
 
 #[tauri::command]

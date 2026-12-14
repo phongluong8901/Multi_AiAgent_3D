@@ -20,6 +20,23 @@ pub struct LiveWebAppRecord {
     pub url: String,
     pub lan_url: String,
     pub file_path: String,
+    #[serde(default)]
+    pub app_token: String,
+    #[serde(default)]
+    pub allowed_mcp: Vec<String>,
+    #[serde(default)]
+    pub allowed_skills: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct LiveAppSecurityManifest {
+    pub app_token: String,
+    #[serde(default)]
+    pub allowed_mcp: Vec<String>,
+    #[serde(default)]
+    pub allowed_skills: Vec<String>,
+    #[serde(default)]
+    pub updated_at_ms: i64,
 }
 
 const MAX_SAVED_APPS: usize = 50;
@@ -270,6 +287,9 @@ pub fn migrate_legacy_live_apps(legacy_root: &Path, target_root: &Path) {
                     url: String::new(),
                     lan_url: String::new(),
                     file_path: dst_index.to_string_lossy().to_string(),
+                    app_token: String::new(),
+                    allowed_mcp: Vec::new(),
+                    allowed_skills: Vec::new(),
                 });
             }
         }
@@ -449,6 +469,249 @@ pub fn write_live_app_data_json(
     Ok(pretty)
 }
 
+fn generate_scoped_app_token(app_id: &str) -> String {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x9e37_79b9_7f4a_7c15);
+    let pid = std::process::id() as u64;
+    let mut h1: u64 = 0xcbf2_9ce4_8422_2325 ^ nanos ^ pid.rotate_left(17);
+    for b in app_id.bytes() {
+        h1 ^= b as u64;
+        h1 = h1.wrapping_mul(0x1000_0000_01b3);
+    }
+    let mut h2 = h1.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    h2 = (h2 ^ (h2 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    h2 = (h2 ^ (h2 >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    h2 ^= h2 >> 31;
+    format!("{:016x}{:08x}", h1, (h2 & 0xffff_ffff) as u32)
+}
+
+fn extract_quoted_calls(html: &str, marker: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find(marker) {
+        rest = &rest[idx + marker.len()..];
+        let trimmed = rest.trim_start();
+        let quote = match trimmed.chars().next() {
+            Some('\'') => '\'',
+            Some('"') => '"',
+            Some('`') => '`',
+            _ => continue,
+        };
+        let after_q = &trimmed[1..];
+        if let Some(end_q) = after_q.find(quote) {
+            let name = after_q[..end_q].trim();
+            if !name.is_empty()
+                && name.len() <= 96
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+                && seen.insert(name.to_string())
+            {
+                out.push(name.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub fn extract_manifest_whitelist_from_html(html: &str) -> (Vec<String>, Vec<String>) {
+    let mut mcp = extract_quoted_calls(html, "DuckApp.mcp(");
+    for extra in extract_quoted_calls(html, "\"tool\":") {
+        if extra.starts_with("mcp_") && !mcp.contains(&extra) {
+            mcp.push(extra);
+        }
+    }
+    let mut skills = extract_quoted_calls(html, "DuckApp.skill(");
+    for extra in extract_quoted_calls(html, "\"skill\":") {
+        if !extra.starts_with("mcp_") && !skills.contains(&extra) {
+            skills.push(extra);
+        }
+    }
+    (mcp, skills)
+}
+
+pub fn load_live_app_security_manifest(app: &AppHandle, raw_id: &str) -> Option<LiveAppSecurityManifest> {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return None;
+    }
+    let sec_path = live_apps_root(app).join(&id).join("security.json");
+    let raw = std::fs::read_to_string(sec_path).ok()?;
+    serde_json::from_str::<LiveAppSecurityManifest>(&raw).ok()
+}
+
+pub fn ensure_live_app_security_manifest(
+    app: &AppHandle,
+    raw_id: &str,
+    html_for_scan: Option<&str>,
+) -> LiveAppSecurityManifest {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return LiveAppSecurityManifest::default();
+    }
+    let app_dir = live_apps_root(app).join(&id);
+    let sec_path = app_dir.join("security.json");
+    let mut manifest = std::fs::read_to_string(&sec_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<LiveAppSecurityManifest>(&s).ok())
+        .unwrap_or_default();
+
+    let mut dirty = false;
+    if manifest.app_token.trim().is_empty() {
+        manifest.app_token = generate_scoped_app_token(&id);
+        dirty = true;
+    }
+    if let Some(html) = html_for_scan {
+        let (mcp, skills) = extract_manifest_whitelist_from_html(html);
+        manifest.allowed_mcp = mcp;
+        manifest.allowed_skills = skills;
+        manifest.updated_at_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        dirty = true;
+    }
+    if dirty {
+        if let Ok(json_str) = serde_json::to_string_pretty(&manifest) {
+            let _ = atomic_write_bytes(&sec_path, json_str.as_bytes());
+        }
+    }
+    manifest
+}
+
+pub fn verify_live_app_token(app: &AppHandle, raw_id: &str, supplied_token: &str) -> bool {
+    let tok = supplied_token.trim();
+    if tok.len() < 12 {
+        return false;
+    }
+    let Some(manifest) = load_live_app_security_manifest(app, raw_id) else {
+        return false;
+    };
+    !manifest.app_token.is_empty() && manifest.app_token == tok
+}
+
+pub fn check_live_app_tool_whitelist(
+    app: &AppHandle,
+    raw_id: &str,
+    kind: &str,
+    tool_name: &str,
+) -> Result<(), String> {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return Ok(());
+    }
+    let Some(manifest) = load_live_app_security_manifest(app, &id) else {
+        return Ok(());
+    };
+    let clean_tool = tool_name.trim();
+    if kind == "mcp" {
+        if !manifest.allowed_mcp.is_empty()
+            && !manifest.allowed_mcp.iter().any(|x| x == clean_tool)
+        {
+            return Err(format!(
+                "MCP tool '{clean_tool}' khong nam trong whitelist manifest cua app '{id}'."
+            ));
+        }
+    } else if kind == "skill" {
+        if !manifest.allowed_skills.is_empty()
+            && !manifest.allowed_skills.iter().any(|x| x == clean_tool)
+        {
+            return Err(format!(
+                "Skill '{clean_tool}' khong nam trong whitelist manifest cua app '{id}'."
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn sanitize_kv_key(raw: &str) -> Option<String> {
+    let k = raw.trim();
+    if k.is_empty() || k.len() > 64 {
+        return None;
+    }
+    if k.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
+        Some(k.to_string())
+    } else {
+        None
+    }
+}
+
+pub fn read_live_app_kv_map(
+    app: &AppHandle,
+    raw_id: &str,
+) -> serde_json::Map<String, serde_json::Value> {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return serde_json::Map::new();
+    }
+    let kv_path = live_apps_root(app).join(&id).join("kv.json");
+    if let Ok(raw) = std::fs::read_to_string(kv_path) {
+        if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            return map;
+        }
+    }
+    serde_json::Map::new()
+}
+
+pub fn write_live_app_kv_entry(
+    app: &AppHandle,
+    raw_id: &str,
+    raw_key: &str,
+    value: serde_json::Value,
+) -> Result<String, String> {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return Err("ID ung dung khong hop le.".to_string());
+    }
+    let key = sanitize_kv_key(raw_key)
+        .ok_or_else(|| "Ten key KV khong hop le (chi dung a-z, 0-9, _, -, ., toi da 64 ky tu).".to_string())?;
+    let mut map = read_live_app_kv_map(app, &id);
+    if !map.contains_key(&key) && map.len() >= 256 {
+        return Err("Vuot qua gioi han 256 keys trong kho KV cua ung dung.".to_string());
+    }
+    map.insert(key, value);
+    let serialized = serde_json::to_string(&serde_json::Value::Object(map))
+        .map_err(|e| e.to_string())?;
+    if serialized.len() > 2 * 1024 * 1024 {
+        return Err("Kho KV vuot qua gioi han 2MB.".to_string());
+    }
+    let app_dir = live_apps_root(app).join(&id);
+    std::fs::create_dir_all(&app_dir)
+        .map_err(|e| format!("Khong tao duoc thu muc KV '{id}': {e}"))?;
+    atomic_write_bytes(&app_dir.join("kv.json"), serialized.as_bytes())
+        .map_err(|e| format!("Khong luu duoc kv.json: {e}"))?;
+    Ok(serialized)
+}
+
+pub fn delete_live_app_kv_entry(
+    app: &AppHandle,
+    raw_id: &str,
+    raw_key: &str,
+) -> Result<String, String> {
+    let id = sanitize_app_id(raw_id);
+    if id.is_empty() {
+        return Err("ID ung dung khong hop le.".to_string());
+    }
+    let key = sanitize_kv_key(raw_key)
+        .ok_or_else(|| "Ten key KV khong hop le.".to_string())?;
+    let mut map = read_live_app_kv_map(app, &id);
+    map.remove(&key);
+    let serialized = serde_json::to_string(&serde_json::Value::Object(map))
+        .map_err(|e| e.to_string())?;
+    let app_dir = live_apps_root(app).join(&id);
+    std::fs::create_dir_all(&app_dir)
+        .map_err(|e| format!("Khong tao duoc thu muc KV '{id}': {e}"))?;
+    atomic_write_bytes(&app_dir.join("kv.json"), serialized.as_bytes())
+        .map_err(|e| format!("Khong cap nhat duoc kv.json: {e}"))?;
+    Ok(serialized)
+}
+
 #[tauri::command]
 pub fn live_app_get_source(app: AppHandle, id: String) -> Result<String, String> {
     read_live_app_html(&app, &id)
@@ -515,6 +778,7 @@ pub fn live_app_publish(
     let final_html = ensure_complete_html(trimmed_html, &clean_title);
     atomic_write_bytes(&index_path, final_html.as_bytes())
         .map_err(|e| format!("Không ghi được file index.html: {e}"))?;
+    let sec_manifest = ensure_live_app_security_manifest(&app, &id, Some(&final_html));
 
     let mut list = load_manifest(&root);
     let preserved_created_ms = list
@@ -530,8 +794,11 @@ pub fn live_app_publish(
         accent_color: sanitize_accent_color(accent_color),
         created_at_ms: preserved_created_ms,
         url: format!("http://127.0.0.1:{port}/apps/{id}"),
-        lan_url: format!("http://{local_ip}:{port}/apps/{id}"),
+        lan_url: format!("http://{local_ip}:{port}/apps/{id}?token={}", sec_manifest.app_token),
         file_path: index_path.to_string_lossy().to_string(),
+        app_token: sec_manifest.app_token.clone(),
+        allowed_mcp: sec_manifest.allowed_mcp.clone(),
+        allowed_skills: sec_manifest.allowed_skills.clone(),
     };
 
     list.retain(|x| x.id != rec.id);
@@ -609,6 +876,9 @@ pub fn list_live_apps_in_root(root: &Path, local_ip: &str, port: u16) -> Vec<Liv
                 url: format!("http://127.0.0.1:{port}/apps/{id}"),
                 lan_url: format!("http://{local_ip}:{port}/apps/{id}"),
                 file_path: html_path.to_string_lossy().to_string(),
+                app_token: String::new(),
+                allowed_mcp: Vec::new(),
+                allowed_skills: Vec::new(),
             });
         }
     }
@@ -733,6 +1003,9 @@ pub fn live_app_rollback(
             url: String::new(),
             lan_url: String::new(),
             file_path: String::new(),
+            app_token: String::new(),
+            allowed_mcp: Vec::new(),
+            allowed_skills: Vec::new(),
         });
     rec.id = clean_id.clone();
     rec.url = format!("http://127.0.0.1:{port}/apps/{clean_id}");

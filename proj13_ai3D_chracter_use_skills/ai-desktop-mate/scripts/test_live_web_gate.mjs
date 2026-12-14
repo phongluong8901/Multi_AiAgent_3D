@@ -84,6 +84,7 @@ try {
     extractAppDependencies,
     buildSmokeTestHarnessScript,
     smokeTestWebAppInHiddenIframe,
+    formatLiveWebTelemetrySummary,
   } = qg;
 
   const results = [];
@@ -285,10 +286,13 @@ try {
     assert.ok(smokeFnSrc.includes('buildSmokeTestHarnessScript'));
   });
 
-  runCase(15, 'All injected <script> blocks (DuckUI + DuckRuntime v2 + SmokeHarness) parse cleanly with zero SyntaxError', () => {
+  runCase(15, 'All injected <script> blocks (DuckUI + DuckRuntime v3 KV/Token + SmokeHarness) parse cleanly with zero SyntaxError', () => {
     const sample = '<!DOCTYPE html><html><head></head><body><div id="app"></div><script>window.x=1;</script></body></html>';
     const shimmed = injectDuckAppRuntimeShim(sample, 'syntax_check');
-    assert.ok(shimmed.includes('data-duck-runtime-ver="2"'));
+    assert.ok(shimmed.includes('data-duck-runtime-ver="3"'));
+    assert.ok(shimmed.includes('window.DuckAppStore'));
+    assert.ok(shimmed.includes('X-Duck-App-Token'));
+    assert.ok(shimmed.includes('X-Duck-App-Id'));
     const scriptRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
     let m;
     let count = 0;
@@ -304,6 +308,36 @@ try {
     const hm = harnessHtml.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
     assert.ok(hm && hm[1]);
     new Function(hm[1]);
+  });
+
+  runCase(16, 'Priority 3: catches hardcoded parseFallback* mock functions & formats Pass 1/2/3 telemetry', () => {
+    const htmlWithFallback = makeAppHtml({
+      title: 'SecAudit',
+      body: '<button id="scan">Scan</button>',
+      script: `
+        function parseFallbackHeaders(data) {
+          return { score: "B", missing_headers: ["HSTS"] };
+        }
+        document.getElementById('scan').addEventListener('click', () => parseFallbackHeaders({}));
+      `,
+    });
+    const check = validateGeneratedWebAppHtml(htmlWithFallback, []);
+    assert.equal(check.ok, false);
+    assert.ok(check.issues.some((i) => i.includes('fallback/mock/dummy')));
+
+    const summary = formatLiveWebTelemetrySummary({
+      totalBuilds: 4,
+      pass1Parsed: 4,
+      pass2CoreOk: 4,
+      pass3Patched: 3,
+      pass3FullFallback: 1,
+      pass3KeptCore: 0,
+      smokePassed: 4,
+      byTemplate: { security_system_audit: 2 },
+      lastUpdated: Date.now(),
+    });
+    assert.ok(summary.includes('Core OK 100%'));
+    assert.ok(summary.includes('Pass 3 Pro: 100% (3 patch, 1 full)'));
   });
 
   const passed = results.filter((r) => r.ok).length;

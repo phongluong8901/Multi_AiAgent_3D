@@ -4,7 +4,7 @@ import {
   executeSavedSkillWithSelfHeal,
   getCachedCustomSkills,
   syncChatStreamChunkToCloud,
-} from './toolForge';
+} from './toolForgeBridge';
 
 export interface AgentLoopContext {
   getGeminiKey: () => string;

@@ -34,6 +34,7 @@ import {
   type LiveWebBlueprint,
   parseLiveWebBlueprint,
   parseSearchReplaceBlocks,
+  recordLiveWebBuildTelemetry,
   sanitizeGeneratedWebAppHtml,
   selectDuckUiLayoutTemplate,
   shouldUsePatchMode,
@@ -1466,6 +1467,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       });
 
       let proUpgradeAppliedCount = 0;
+      let pass3Outcome: 'patched' | 'full_fallback' | 'kept_core' | 'skipped' = 'skipped';
       if (buildMode === 'pro' && corePassedQuality && verifiedCoreHtml.length >= 1500) {
         const pass3Start = performance.now();
         const upgradesList =
@@ -1555,6 +1557,9 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           }
           if (!proAccepted) {
             extractedHtml = verifiedCoreHtml;
+            pass3Outcome = 'kept_core';
+          } else {
+            pass3Outcome = proUsedFullFallback ? 'full_fallback' : 'patched';
           }
           passTraces.push({
             tool: 'pro_feature_upgrade_pass3',
@@ -1575,6 +1580,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             throw proErr;
           }
           extractedHtml = verifiedCoreHtml;
+          pass3Outcome = 'kept_core';
           passTraces.push({
             tool: 'pro_feature_upgrade_pass3',
             pack: 'live_web',
@@ -1585,6 +1591,18 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           });
         }
       }
+
+      const updatedStats = recordLiveWebBuildTelemetry({
+        templateId: layoutBlueprint.id,
+        buildMode,
+        pass1Parsed: Boolean(blueprint),
+        pass2CoreOk: corePassedQuality,
+        pass3Outcome,
+        smokePassed: corePassedQuality,
+      });
+      window.dispatchEvent(
+        new CustomEvent('duck-live-web-telemetry-updated', { detail: updatedStats })
+      );
 
       deps.emitTurnStatus('WEB_PUBLISH', 'Đang nạp DuckAppDB & khởi chạy Web Server...');
       setBubbleThinkingState(true, '[LIVE WEB] Đang khởi chạy server & lưu database...');
@@ -1821,7 +1839,15 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       if (fromChat) {
         deps.setActiveStreamEngine(useGemini ? deps.getGeminiModel() : deps.getOllamaModel());
       }
-      const liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(`${appRec.title} ${cleanInst}`);
+      const needsNewDataSource =
+        !runtimeError &&
+        /api|mcp|skill|dữ liệu thật|du lieu that|thời tiết|thoi tiet|giá vàng|gia vang|tỷ giá|ty gia|chứng khoán|chung khoan|bitcoin|crypto|tin tức|tin tuc|quét|quet|scan|domain|ssl|dns|bảo mật|bao mat|tra cứu|tra cuu/i.test(
+          cleanInst
+        );
+      const liveSkillsCtx = needsNewDataSource
+        ? await buildSafeLiveSkillsPromptBlock(`${appRec.title} ${cleanInst}`)
+        : { block: '', skillNames: [] as string[], probeDataMap: {} as Record<string, unknown> };
+      const requiredSkillNamesForValidation = needsNewDataSource ? liveSkillsCtx.skillNames : [];
       const liveSkillAppendix = liveSkillsCtx.block ? `\n${liveSkillsCtx.block}` : '';
       const errorSection = runtimeError
         ? `\n\nLỖI RUNTIME CẦN SỬA TRIỆT ĐỂ:\n${runtimeError}`
@@ -1890,7 +1916,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               0,
               6144
             ),
-            75000,
+            45000,
             `vá Web App "${appRec.title}"`,
             myTurnId
           );
@@ -1900,23 +1926,33 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
 
           if (blocks.length > 0) {
             const r = applySearchReplaceBlocks(currentHtml, blocks);
-            if (r.ok && validateGeneratedWebAppHtml(r.html, liveSkillsCtx.skillNames).ok) {
-              const smoke = await smokeTestWebAppInHiddenIframe(
-                r.html,
-                liveSkillsCtx.probeDataMap
-              );
-              if (smoke.ok) {
-                nextHtml = r.html;
-                lastRawReply = patchReply;
-                usedEngine = patchRes.engine;
-                lastIssues = [];
-                patched = true;
-                mode = 'patch';
+            if (r.ok) {
+              const check = validateGeneratedWebAppHtml(r.html, requiredSkillNamesForValidation);
+              if (check.ok) {
+                const smoke = await smokeTestWebAppInHiddenIframe(
+                  r.html,
+                  liveSkillsCtx.probeDataMap
+                );
+                if (smoke.ok) {
+                  nextHtml = r.html;
+                  lastRawReply = patchReply;
+                  usedEngine = patchRes.engine;
+                  lastIssues = [];
+                  patched = true;
+                  mode = 'patch';
+                } else {
+                  lastIssues = smoke.errors.map((e) => `Lỗi chạy thực tế sau Patch: ${e}`);
+                }
+              } else {
+                lastIssues = check.issues;
               }
             }
           } else {
             const maybeFull = extractHtmlBlockFromReply(patchReply);
-            if (maybeFull && validateGeneratedWebAppHtml(maybeFull, liveSkillsCtx.skillNames).ok) {
+            if (
+              maybeFull &&
+              validateGeneratedWebAppHtml(maybeFull, requiredSkillNamesForValidation).ok
+            ) {
               const smoke = await smokeTestWebAppInHiddenIframe(
                 maybeFull,
                 liveSkillsCtx.probeDataMap
@@ -2024,7 +2060,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
               0,
               12288
             ),
-            120000,
+            75000,
             `sửa Web App "${appRec.title}" (${attempt}/2)`,
             myTurnId
           );
@@ -2038,7 +2074,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             continue;
           }
 
-          const check = validateGeneratedWebAppHtml(candidateHtml, liveSkillsCtx.skillNames);
+          const check = validateGeneratedWebAppHtml(candidateHtml, requiredSkillNamesForValidation);
           lastIssues = check.issues;
           if (check.ok) {
             const smoke = await smokeTestWebAppInHiddenIframe(

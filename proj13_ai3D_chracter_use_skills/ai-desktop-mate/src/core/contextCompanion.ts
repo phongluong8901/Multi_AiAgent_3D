@@ -5,7 +5,7 @@ import {
   setRlCommand,
   setRlPolicy,
 } from '../physics/microduckRlEngine';
-import { isRlArena3dActive } from './microduckRlArena3d';
+import { isRlArena3dActive } from './rlArenaBridge';
 import { spawnParticles } from './particles';
 import { playHappyChirpSound } from './soundFx';
 

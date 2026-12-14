@@ -5,6 +5,7 @@ import { fireAnimationTrigger, previewClip } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playAlertBeep, playSuccessChimeSound } from '../../core/soundFx';
 import { speakEnglishTts, stopDuckVoiceTts } from './voiceTts';
+import { englishCoachModalHtml } from '../components/englishCoachModal';
 import {
   askEnglishCoachAi,
   getCurrentEnglishVocabItem,
@@ -1579,6 +1580,15 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   coachHost = host;
   if (initialized) return;
   initialized = true;
+
+  if (!document.getElementById('english-coach-modal')) {
+    const hostEl = document.getElementById('english-coach-modal-host');
+    if (hostEl) {
+      hostEl.outerHTML = englishCoachModalHtml;
+    } else {
+      document.getElementById('app-ui')?.insertAdjacentHTML('beforeend', englishCoachModalHtml);
+    }
+  }
 
   const modalEl = document.getElementById('english-coach-modal');
   coachHost.dragBind?.(modalEl);

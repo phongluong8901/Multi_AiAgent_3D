@@ -43,8 +43,6 @@ import {
   triggerWindowSwing,
 } from '../physics/physics';
 import { clearCachedVrm } from '../characters/vrmManager';
-import { triggerEggCountingRoutine } from '../frontend/features/liveWebEggUi';
-import { setWakeWordEnabled } from '../frontend/features/siriVoiceUi';
 import { setProactiveContextEnabled } from '../core/contextCompanion';
 import {
   createDetailedAnimeCharacter,
@@ -864,6 +862,7 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       lower.includes('co may qua trung')
     ) {
       deps.recordLearnedCommand('Đếm Trứng');
+      const { triggerEggCountingRoutine } = await import('../frontend/features/liveWebEggUi');
       const count = triggerEggCountingRoutine();
       deps.pushChatHistory(
         'assistant',
@@ -880,6 +879,7 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       lower.includes('bật wake word') ||
       lower.includes('bật gọi vịt')
     ) {
+      const { setWakeWordEnabled } = await import('../frontend/features/siriVoiceUi');
       setWakeWordEnabled(true);
       deps.pushChatHistory('assistant', 'Đã bật Voice Mode rảnh tay! Bạn chỉ cần nói "Này Vịt..." hoặc "Vịt ơi..." bất cứ lúc nào.');
       return true;
@@ -891,6 +891,7 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       lower.includes('tắt wake word') ||
       lower.includes('tắt gọi vịt')
     ) {
+      const { setWakeWordEnabled } = await import('../frontend/features/siriVoiceUi');
       setWakeWordEnabled(false);
       deps.pushChatHistory('assistant', 'Đã tắt lắng nghe từ khóa rảnh tay (bạn vẫn dùng được Ctrl+Space hoặc giữ Ctrl+Shift+Space).');
       return true;

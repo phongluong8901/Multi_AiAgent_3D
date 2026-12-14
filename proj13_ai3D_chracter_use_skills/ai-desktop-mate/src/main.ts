@@ -1,18 +1,17 @@
 import * as THREE from 'three';
 import { listen } from '@tauri-apps/api/event';
-import { initAnimationManagerUi } from './frontend/components/animationManagerModal';
 import { appState } from './core/state';
 import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene';
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
 import { hasActiveActionProps3D, updateActionProps3D } from './core/props3d';
 import { isWaterPoolActive, updateWaterPool } from './core/waterPool';
-import { getRlArenaPose3d, isRlArena3dActive } from './core/microduckRlArena3d';
+import { getRlArenaPose3d, isRlArena3dActive } from './core/rlArenaBridge';
 import {
   hasRhythmGooseVisuals,
   registerRhythmGooseSpeakCallback,
   updateRhythmAndGoose,
 } from './core/rhythmAndGoose';
-import { updateP2pArena, isP2pSessionActive } from './core/p2pArena';
+import { updateP2pArena, isP2pSessionActive } from './core/p2pArenaBridge';
 import {
   createMicroDuckCharacter,
   createDetailedAnimeCharacter,
@@ -41,6 +40,7 @@ import {
   initUi,
   isCompanionOrbSettling,
   isWebEggSettling,
+  getWebEggScreenBounds,
   isTypewriterActive,
   speakMessage,
   triggerDance,
@@ -54,7 +54,6 @@ import { initAnimationBinder, isAnimationOverlayActive, onAnimationFired, trackC
 import { initProactiveContextCompanion, registerContextCompanionSpeakCallback } from './core/contextCompanion';
 import { initUiMotion } from './frontend/uiMotion';
 import { sampleActiveVoiceLipSync } from './frontend/features/voiceTts';
-import { getWebEggScreenBounds } from './frontend/features/liveWebEggUi';
 
 const container = document.getElementById('canvas-container') as HTMLElement;
 initScene(container);
@@ -120,7 +119,11 @@ try {
     }
   });
   initUiMotion();
-  initAnimationManagerUi();
+  window.setTimeout(() => {
+    void import('./frontend/components/animationManagerModal').then((m) =>
+      m.initAnimationManagerUi()
+    );
+  }, 650);
 } catch (err) {
   console.error('[INIT ERROR] initAnimationBinder failed:', err);
 }
@@ -166,6 +169,7 @@ let lastHitboxSyncMs = 0;
 let rafId: number | null = null;
 let idleTimerId: number | null = null;
 let wasThrottledIdle = false;
+let lastDeepIdleClass = false;
 let is3dPausedByTray = false;
 
 void listen('desktop-mate://tray-toggle-3d-pause', () => {
@@ -253,7 +257,13 @@ function animate() {
   );
   const cursorWake = cursorMoved && cursorDistToDuck < 280;
 
+  const isFastInteractiveMotion =
+    appState.state === 'DRAGGING' ||
+    appState.state === 'FALLING' ||
+    appState.state === 'JUMPING';
+
   const isFullScreenMotion =
+    isFastInteractiveMotion ||
     isWaterPoolActive() ||
     isRlArena3dActive() ||
     isWindowSwingActive() ||
@@ -305,11 +315,19 @@ function animate() {
     idleStillSec = Math.min(30, idleStillSec + Math.min(0.05, Math.max(0.001, rawDt / 1000)));
   }
 
-  const deepIdle = !isActiveMotion && idleStillSec >= 12.0;
-  const shouldThrottleIdle =
-    !isActiveMotion &&
-    (appState.ecoMode || (!isRealMicroDuckMounted() && !isRealOrionMounted() && idleStillSec >= 3.0));
-  const deepIdleMs = appState.ecoMode ? 66 : 50;
+  const deepIdle = !isActiveMotion && idleStillSec >= 5.0;
+  if (deepIdle !== lastDeepIdleClass) {
+    lastDeepIdleClass = deepIdle;
+    document.body.classList.toggle('is-idle-sleep', deepIdle);
+  }
+  const shouldThrottleIdle = !isActiveMotion && (appState.ecoMode || idleStillSec >= 2.0);
+  const deepIdleMs = appState.ecoMode ? 125 : 100;
+  const lightIdleMs = appState.ecoMode ? 66 : 50;
+  const activeCapMs = isFastInteractiveMotion
+    ? 0
+    : needsFullScreen
+      ? (appState.ecoMode ? 33 : 27)
+      : (appState.ecoMode ? 33 : 0);
   if (deepIdle) {
     if (now - lastFrameMs < deepIdleMs) {
       wasThrottledIdle = true;
@@ -317,9 +335,15 @@ function animate() {
       return;
     }
   } else if (shouldThrottleIdle) {
-    if (now - lastFrameMs < 33) {
+    if (now - lastFrameMs < lightIdleMs) {
       wasThrottledIdle = true;
-      scheduleNextFrame(33);
+      scheduleNextFrame(lightIdleMs);
+      return;
+    }
+  } else if (activeCapMs > 0) {
+    if (now - lastFrameMs < activeCapMs) {
+      wasThrottledIdle = false;
+      scheduleNextFrame(Math.max(4, activeCapMs - (now - lastFrameMs)));
       return;
     }
   } else if (rafIntervalMs < 12.8) {
@@ -489,21 +513,24 @@ function animate() {
   updateUiPosition(true, delta);
   applyAnimationOverlayFrame(delta);
 
-  const needHitboxSync =
-    !shouldThrottleIdle ||
-    Math.abs(appState.posX - lastRenderedPosX) > 1.5 ||
-    Math.abs(appState.posY - lastRenderedPosY) > 1.5 ||
-    now - lastHitboxSyncMs >= 120;
-  if (needHitboxSync) {
-    syncHitboxToRust();
-    lastHitboxSyncMs = now;
+  if (appState.state !== 'DRAGGING') {
+    const hitboxIntervalMs = isFastInteractiveMotion ? 120 : shouldThrottleIdle ? 180 : 85;
+    const movedSinceSync =
+      !isFastInteractiveMotion &&
+      (Math.abs(appState.posX - lastRenderedPosX) > 6.0 ||
+        Math.abs(appState.posY - lastRenderedPosY) > 6.0);
+    const needHitboxSync = movedSinceSync || now - lastHitboxSyncMs >= hitboxIntervalMs;
+    if (needHitboxSync) {
+      syncHitboxToRust();
+      lastHitboxSyncMs = now;
+    }
   }
   lastRenderedPosX = appState.posX;
   lastRenderedPosY = appState.posY;
   lastRenderedFacing = appState.facingAngle;
   renderSceneOptimized(needsFullScreen, delta, getWebEggScreenBounds());
   wasThrottledIdle = shouldThrottleIdle;
-  scheduleNextFrame(shouldThrottleIdle ? 24 : 0);
+  scheduleNextFrame(deepIdle ? deepIdleMs : shouldThrottleIdle ? lightIdleMs : activeCapMs);
 }
 
 scheduleNextFrame(0);

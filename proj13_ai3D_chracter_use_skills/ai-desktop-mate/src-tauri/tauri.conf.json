@@ -11,6 +11,9 @@
   },
   "app": {
     "withGlobalTauri": true,
+    "security": {
+      "csp": "default-src 'self' http://tauri.localhost https://tauri.localhost tauri: asset: https://asset.localhost; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: http://127.0.0.1:* http://localhost:* https:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https: wss: blob: data:; frame-src 'self' http://127.0.0.1:* http://localhost:* blob:; worker-src 'self' blob:; media-src 'self' blob: data: http://127.0.0.1:*;"
+    },
     "windows": [
       {
         "label": "main",
@@ -28,15 +31,23 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "windows": {
+      "nsis": {
+        "compression": "lzma"
+      }
+    },
     "resources": {
       "../../skills": "skills",
       "../../mcp-tools/mcp_servers.json": "mcp-tools/mcp_servers.json",
       "../../mcp-tools/servers/browser/*.py": "mcp-tools/servers/browser/",
+      "../../mcp-tools/servers/computer_vision/*.py": "mcp-tools/servers/computer_vision/",
       "../../mcp-tools/servers/data_analytics/*.py": "mcp-tools/servers/data_analytics/",
       "../../mcp-tools/servers/google_workspace/*.py": "mcp-tools/servers/google_workspace/",
+      "../../mcp-tools/servers/llm_vlm/*.py": "mcp-tools/servers/llm_vlm/",
       "../../mcp-tools/servers/pc/*.py": "mcp-tools/servers/pc/",
       "../../mcp-tools/servers/research/*.py": "mcp-tools/servers/research/",
       "../../mcp-tools/servers/security_net/*.py": "mcp-tools/servers/security_net/",
+      "../../mcp-tools/servers/web_dev/*.py": "mcp-tools/servers/web_dev/",
       "resources/python_embed": "python_embed"
     },
     "icon": [

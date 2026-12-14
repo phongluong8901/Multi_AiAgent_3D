@@ -1,19 +1,128 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import {
-  initProj12BrainUi,
-  refresh9RouterStudioUi,
-  refreshProj11PacksUi,
-} from './features/proj12BrainUi';
-import {
-  initWorkspaceChatUi,
-  isLightboxModalOpen,
-  isWorkspaceModalOpen,
-  renderRichMarkdownHtml,
-  setStudioEngine,
-  switchWorkspaceTab,
-  toggleWorkspaceModal,
+import type {
+  initWorkspaceChatUi as InitWorkspaceChatUiFn,
+  setStudioEngine as SetStudioEngineFn,
+  switchWorkspaceTab as SwitchWorkspaceTabFn,
+  toggleWorkspaceModal as ToggleWorkspaceModalFn,
 } from './features/workspaceChatUi';
+import type {
+  initMiniScreenUi as InitMiniScreenUiFn,
+  toggleMiniScreenPanel as ToggleMiniScreenPanelFn,
+} from './features/miniScreenUi';
+import type { initSlamTrainingUi as InitSlamTrainingUiFn } from './features/slamTrainingUi';
+
+let proj12Mod: typeof import('./features/proj12BrainUi') | null = null;
+let proj12InitPromise: Promise<typeof import('./features/proj12BrainUi')> | null = null;
+function ensureProj12BrainUi() {
+  if (proj12Mod) return Promise.resolve(proj12Mod);
+  if (!proj12InitPromise) {
+    proj12InitPromise = import('./features/proj12BrainUi').then((m) => {
+      proj12Mod = m;
+      m.initProj12BrainUi(speakMessage);
+      return m;
+    });
+  }
+  return proj12InitPromise;
+}
+function refresh9RouterStudioUi() {
+  return ensureProj12BrainUi().then((m) => m.refresh9RouterStudioUi());
+}
+function refreshProj11PacksUi(force?: boolean) {
+  return ensureProj12BrainUi().then((m) => m.refreshProj11PacksUi(force));
+}
+
+let wsChatMod: typeof import('./features/workspaceChatUi') | null = null;
+let wsChatInitPromise: Promise<typeof import('./features/workspaceChatUi')> | null = null;
+let wsChatDepsCache: Parameters<typeof InitWorkspaceChatUiFn>[0] | null = null;
+function ensureWorkspaceChatUi() {
+  if (wsChatMod) return Promise.resolve(wsChatMod);
+  if (!wsChatInitPromise) {
+    wsChatInitPromise = import('./features/workspaceChatUi').then((m) => {
+      wsChatMod = m;
+      if (wsChatDepsCache) m.initWorkspaceChatUi(wsChatDepsCache);
+      return m;
+    });
+  }
+  return wsChatInitPromise;
+}
+function isWorkspaceModalOpen(): boolean {
+  return wsChatMod ? wsChatMod.isWorkspaceModalOpen() : false;
+}
+function isLightboxModalOpen(): boolean {
+  return wsChatMod ? wsChatMod.isLightboxModalOpen() : false;
+}
+function renderRichMarkdownHtml(text: string): string {
+  if (wsChatMod) return wsChatMod.renderRichMarkdownHtml(text);
+  return (text || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br/>');
+}
+function setStudioEngine(...args: Parameters<typeof SetStudioEngineFn>) {
+  void ensureWorkspaceChatUi().then((m) => m.setStudioEngine(...args));
+}
+function switchWorkspaceTab(...args: Parameters<typeof SwitchWorkspaceTabFn>) {
+  void ensureWorkspaceChatUi().then((m) => m.switchWorkspaceTab(...args));
+}
+function toggleWorkspaceModal(...args: Parameters<typeof ToggleWorkspaceModalFn>) {
+  void ensureWorkspaceChatUi().then((m) => m.toggleWorkspaceModal(...args));
+}
+
+let miniScreenMod: typeof import('./features/miniScreenUi') | null = null;
+let miniScreenInitPromise: Promise<typeof import('./features/miniScreenUi')> | null = null;
+let miniScreenDepsCache: Parameters<typeof InitMiniScreenUiFn>[0] | null = null;
+function ensureMiniScreenUi() {
+  if (miniScreenMod) return Promise.resolve(miniScreenMod);
+  if (!miniScreenInitPromise) {
+    miniScreenInitPromise = import('./features/miniScreenUi').then((m) => {
+      miniScreenMod = m;
+      if (miniScreenDepsCache) m.initMiniScreenUi(miniScreenDepsCache);
+      return m;
+    });
+  }
+  return miniScreenInitPromise;
+}
+function toggleMiniScreenPanel(...args: Parameters<typeof ToggleMiniScreenPanelFn>) {
+  void ensureMiniScreenUi().then((m) => m.toggleMiniScreenPanel(...args));
+}
+function dockMiniScreenIntoPcControl() {
+  void ensureMiniScreenUi().then((m) => m.dockMiniScreenIntoPcControl());
+}
+function undockMiniScreenFromPcControl() {
+  miniScreenMod?.undockMiniScreenFromPcControl();
+}
+function pauseDockedMiniMirrorCapture() {
+  miniScreenMod?.pauseDockedMiniMirrorCapture();
+}
+function refreshMiniMirrorWindowsIfOpen() {
+  miniScreenMod?.refreshMiniMirrorWindowsIfOpen();
+}
+
+let slamUiMod: typeof import('./features/slamTrainingUi') | null = null;
+let slamUiInitPromise: Promise<typeof import('./features/slamTrainingUi')> | null = null;
+let slamUiDepsCache: Parameters<typeof InitSlamTrainingUiFn>[0] | null = null;
+function ensureSlamTrainingUi() {
+  if (slamUiMod) return Promise.resolve(slamUiMod);
+  if (!slamUiInitPromise) {
+    slamUiInitPromise = import('./features/slamTrainingUi').then((m) => {
+      slamUiMod = m;
+      if (slamUiDepsCache) m.initSlamTrainingUi(slamUiDepsCache);
+      return m;
+    });
+  }
+  return slamUiInitPromise;
+}
+function toggleSlamTrainingModal(force?: boolean) {
+  void ensureSlamTrainingUi().then((m) => m.toggleSlamTrainingModal(force));
+}
+function isSlamTrainingModalOpen(): boolean {
+  return slamUiMod ? slamUiMod.isSlamTrainingModalOpen() : false;
+}
+function getSlamModalHitboxRects() {
+  return slamUiMod ? slamUiMod.getSlamModalHitboxRects() : [];
+}
 import { appState } from '../core/state';
 import { applyRendererEcoQuality } from '../core/scene';
 import {
@@ -46,7 +155,7 @@ import {
 import {
   describeTempTierVi,
   triggerWeatherRainbow3D,
-} from '../core/weather3d';
+} from '../core/weather3dBridge';
 import {
   SPECIAL_3D_EFFECT_CATALOG,
   spawnParticles,
@@ -61,17 +170,45 @@ import {
   playAlertBeep,
   playSuccessChimeSound,
 } from '../core/soundFx';
-import {
-  checkScheduledNotesTick,
-  clearStickyNotes,
-  ensureStickyNotesWidget,
-  getStickyNotesWidgetEl,
-  initStickyNotesUi,
-  loadScheduledNotesFromSqlite,
-  pinStickyNote,
-  toggleStickyNotesWidget,
-} from './features/stickyNotesUi';
-export { clearStickyNotes, pinStickyNote, toggleStickyNotesWidget };
+type StickyNotesUiMod = typeof import('./features/stickyNotesUi');
+let stickyNotesUiMod: StickyNotesUiMod | null = null;
+let stickyNotesUiPromise: Promise<StickyNotesUiMod> | null = null;
+function loadStickyNotesUi(): Promise<StickyNotesUiMod> {
+  if (stickyNotesUiMod) return Promise.resolve(stickyNotesUiMod);
+  if (!stickyNotesUiPromise) {
+    stickyNotesUiPromise = import('./features/stickyNotesUi').then((m) => {
+      stickyNotesUiMod = m;
+      return m;
+    });
+  }
+  return stickyNotesUiPromise;
+}
+function getStickyNotesWidgetEl(): HTMLDivElement | null {
+  return stickyNotesUiMod ? stickyNotesUiMod.getStickyNotesWidgetEl() : null;
+}
+function ensureStickyNotesWidget() {
+  void loadStickyNotesUi().then((m) => m.ensureStickyNotesWidget());
+}
+export function clearStickyNotes(
+  ...args: Parameters<StickyNotesUiMod['clearStickyNotes']>
+) {
+  return loadStickyNotesUi().then((m) => m.clearStickyNotes(...args));
+}
+export function pinStickyNote(
+  ...args: Parameters<StickyNotesUiMod['pinStickyNote']>
+) {
+  return loadStickyNotesUi().then((m) => m.pinStickyNote(...args));
+}
+export function toggleStickyNotesWidget(
+  ...args: Parameters<StickyNotesUiMod['toggleStickyNotesWidget']>
+) {
+  if (stickyNotesUiMod) {
+    stickyNotesUiMod.toggleStickyNotesWidget(...args);
+    return;
+  }
+  if (args[0] === false) return;
+  void loadStickyNotesUi().then((m) => m.toggleStickyNotesWidget(...args));
+}
 import {
   triggerAutoBehaviorNow,
   triggerBackflip,
@@ -143,13 +280,13 @@ import {
   isOrionIkReady,
   resetOrionIk,
   type OrionSkillId,
-} from '../physics/orionIkEngine';
+} from '../physics/orionIkBridge';
 import {
   initJumperRlEngine,
   isJumperRlReady,
   resetJumperRl,
   type JumperSkillId,
-} from '../physics/jumperRlEngine';
+} from '../physics/jumperRlBridge';
 import {
   getRlHardwareMode,
   getSitTargetFlag,
@@ -161,7 +298,7 @@ import {
   getRlArenaHudElement,
   isRlArena3dActive,
   stopRlArena3d,
-} from '../core/microduckRlArena3d';
+} from '../core/rlArenaBridge';
 import {
   clearTemporaryAccessoryTimer,
   triggerGooseMischiefMode,
@@ -196,7 +333,7 @@ import {
   toggleUltraViewExpand,
   triggerP2pBlackHoleHide,
   triggerP2pMove,
-} from '../core/p2pArena';
+} from '../core/p2pArenaBridge';
 import {
   autoCheckEnabled,
   chatWithLocalLlm,
@@ -268,13 +405,74 @@ import {
 import { mountUi } from './components/mountUi';
 import { renderQrCodeSvg } from './components/qrCodeSvg';
 import { DialogInteractOptions, makeDialogDraggable } from './dialogs/dragHelper';
-import { initProactiveErrorWatcher } from './features/voiceAndErrorWatcher';
-import { initSiriVoiceOverlay, isSiriVoiceOverlayOpen } from './features/siriVoiceUi';
-import {
-  initAutomationRulesUi,
-  refreshAutomationRulesUi,
-  refreshAutomationSkillSelect,
-} from './features/automationRulesUi';
+import type { initSiriVoiceOverlay as InitSiriVoiceOverlayFn } from './features/siriVoiceUi';
+import type { initLiveWebEggUi as InitLiveWebEggUiFn } from './features/liveWebEggUi';
+
+let siriVoiceMod: typeof import('./features/siriVoiceUi') | null = null;
+let siriVoiceInitPromise: Promise<typeof import('./features/siriVoiceUi')> | null = null;
+let siriVoiceDepsCache: Parameters<typeof InitSiriVoiceOverlayFn>[0] | null = null;
+function ensureSiriVoiceUi() {
+  if (siriVoiceMod) return Promise.resolve(siriVoiceMod);
+  if (!siriVoiceInitPromise) {
+    siriVoiceInitPromise = import('./features/siriVoiceUi').then((m) => {
+      siriVoiceMod = m;
+      if (siriVoiceDepsCache) m.initSiriVoiceOverlay(siriVoiceDepsCache);
+      return m;
+    });
+  }
+  return siriVoiceInitPromise;
+}
+function isSiriVoiceOverlayOpen(): boolean {
+  return siriVoiceMod ? siriVoiceMod.isSiriVoiceOverlayOpen() : false;
+}
+
+let liveWebEggMod: typeof import('./features/liveWebEggUi') | null = null;
+let liveWebEggInitPromise: Promise<typeof import('./features/liveWebEggUi')> | null = null;
+let liveWebEggDepsCache: Parameters<typeof InitLiveWebEggUiFn>[0] | null = null;
+function ensureLiveWebEggUi() {
+  if (liveWebEggMod) return Promise.resolve(liveWebEggMod);
+  if (!liveWebEggInitPromise) {
+    liveWebEggInitPromise = import('./features/liveWebEggUi').then((m) => {
+      liveWebEggMod = m;
+      if (liveWebEggDepsCache) m.initLiveWebEggUi(liveWebEggDepsCache);
+      return m;
+    });
+  }
+  return liveWebEggInitPromise;
+}
+export function isWebEggSettling(): boolean {
+  return liveWebEggMod ? liveWebEggMod.isWebEggSettling() : false;
+}
+export function getWebEggScreenBounds() {
+  return liveWebEggMod ? liveWebEggMod.getWebEggScreenBounds() : null;
+}
+function getWebEggHitboxRects() {
+  return liveWebEggMod ? liveWebEggMod.getWebEggHitboxRects() : [];
+}
+function getWebEggHitboxSig(): string {
+  return liveWebEggMod ? liveWebEggMod.getWebEggHitboxSig() : '';
+}
+function updateWebEggFollowers(
+  ...args: Parameters<typeof import('./features/liveWebEggUi')['updateWebEggFollowers']>
+) {
+  liveWebEggMod?.updateWebEggFollowers(...args);
+}
+type AutomationRulesUiMod = typeof import('./features/automationRulesUi');
+let automationRulesUiMod: AutomationRulesUiMod | null = null;
+let automationRulesUiPromise: Promise<AutomationRulesUiMod> | null = null;
+function loadAutomationRulesUi(): Promise<AutomationRulesUiMod> {
+  if (automationRulesUiMod) return Promise.resolve(automationRulesUiMod);
+  if (!automationRulesUiPromise) {
+    automationRulesUiPromise = import('./features/automationRulesUi').then((m) => {
+      automationRulesUiMod = m;
+      return m;
+    });
+  }
+  return automationRulesUiPromise;
+}
+function refreshAutomationSkillSelect() {
+  automationRulesUiMod?.refreshAutomationSkillSelect();
+}
 import { initPinnedChatFilesUi } from './features/pinnedChatFiles';
 import {
   isDuckVoiceMuted,
@@ -283,38 +481,28 @@ import {
   speakVietnameseTts,
   stopDuckVoiceTts,
 } from './features/voiceTts';
-import {
-  handleIncomingNotificationForReply,
-  initNotificationAutoReplyUi,
-  syncNotificationAutoReplyForm,
-} from './features/notificationAutoReplyUi';
-import { initWebRemoteSyncLoop } from './features/webRemoteSyncUi';
-import {
-  dockMiniScreenIntoPcControl,
-  initMiniScreenUi,
-  pauseDockedMiniMirrorCapture,
-  refreshMiniMirrorWindowsIfOpen,
-  toggleMiniScreenPanel,
-  undockMiniScreenFromPcControl,
-} from './features/miniScreenUi';
-import {
-  getWebEggHitboxRects,
-  getWebEggHitboxSig,
-  initLiveWebEggUi,
-  isWebEggSettling,
-  updateWebEggFollowers,
-} from './features/liveWebEggUi';
-import {
-  getSlamModalHitboxRects,
-  initSlamTrainingUi,
-  isSlamTrainingModalOpen,
-  toggleSlamTrainingModal,
-} from './features/slamTrainingUi';
-export { isWebEggSettling };
-import {
-  AgentWorkflowTrace,
-  buildToolForgePromptFromTrace,
-} from '../backend/agentLoop';
+type NotifAutoReplyUiMod = typeof import('./features/notificationAutoReplyUi');
+let notifAutoReplyUiMod: NotifAutoReplyUiMod | null = null;
+let notifAutoReplyUiPromise: Promise<NotifAutoReplyUiMod> | null = null;
+function loadNotifAutoReplyUi(): Promise<NotifAutoReplyUiMod> {
+  if (notifAutoReplyUiMod) return Promise.resolve(notifAutoReplyUiMod);
+  if (!notifAutoReplyUiPromise) {
+    notifAutoReplyUiPromise = import('./features/notificationAutoReplyUi').then((m) => {
+      notifAutoReplyUiMod = m;
+      return m;
+    });
+  }
+  return notifAutoReplyUiPromise;
+}
+function syncNotificationAutoReplyForm() {
+  void loadNotifAutoReplyUi().then((m) => m.syncNotificationAutoReplyForm());
+}
+function handleIncomingNotificationForReply(
+  item: Parameters<NotifAutoReplyUiMod['handleIncomingNotificationForReply']>[0]
+) {
+  return loadNotifAutoReplyUi().then((m) => m.handleIncomingNotificationForReply(item));
+}
+import type { AgentWorkflowTrace } from '../backend/agentLoop';
 import {
   buildVerifiedDraftFromAgentTrace,
   checkCloudHubHealth,
@@ -342,7 +530,7 @@ import {
   selfHealDraftWithGemini,
   setLatestToolForgeDraft,
   toggleStarCommunitySkill,
-} from '../backend/toolForge';
+} from '../backend/toolForgeBridge';
 
 export {
   isDuckVoiceMuted,
@@ -3318,7 +3506,10 @@ function loadTarotModule(): Promise<TarotModule> {
   if (!tarotModulePromise) {
     tarotModulePromise = import('./features/tarotUi').then((mod) => {
       mod.initTarotUi({
-        getTarotModal: () => tarotModal,
+        getTarotModal: () => {
+          tarotModal = document.getElementById('tarot-modal') as HTMLDivElement;
+          return tarotModal;
+        },
         getDockBtnTarot: () => dockBtnTarot,
         getDockTarotReadyDot: () => dockTarotReadyDot,
         getDockToggleReadyDot: () => dockToggleReadyDot,
@@ -3328,6 +3519,7 @@ function loadTarotModule(): Promise<TarotModule> {
         triggerDance: () => triggerDance(),
         getLlmCreds: () => ({ geminiApiKey, geminiModel, ollamaModel }),
       });
+      tarotModal = document.getElementById('tarot-modal') as HTMLDivElement;
       return mod;
     });
   }
@@ -5980,6 +6172,7 @@ export function initUi() {
   btnSaveAsTool?.addEventListener('click', async () => {
     if (!pendingAgentTrace) return;
     const trace = pendingAgentTrace;
+    const { buildToolForgePromptFromTrace } = await import('../backend/agentLoop');
     const reqText = buildToolForgePromptFromTrace(trace);
     if (suggestBar) suggestBar.style.display = 'none';
     pendingAgentTrace = null;
@@ -6095,22 +6288,26 @@ export function initUi() {
     toggleMiniScreenPanel();
   });
 
-  initMiniScreenUi({
-    getMiniScreenPanel: () => miniScreenPanel,
+  miniScreenDepsCache = {
+    getMiniScreenPanel: () =>
+      (document.getElementById('mini-screen-panel') as HTMLDivElement | null) || miniScreenPanel,
     getDockBtnMiniScreen: () => dockBtnMiniScreen,
     syncHitboxToRust,
     speakMessage,
     runPcMedia,
     findTargetWindow,
-  });
+  };
 
-  initLiveWebEggUi({
+  liveWebEggDepsCache = {
     syncHitboxToRust,
     speakMessage,
     makeDialogDraggable,
-  });
+  };
+  window.setTimeout(() => {
+    void ensureLiveWebEggUi();
+  }, 650);
 
-  initSlamTrainingUi({
+  slamUiDepsCache = {
     syncHitboxToRust,
     speakMessage,
     makeDialogDraggable,
@@ -6140,7 +6337,7 @@ export function initUi() {
       }
       return isMicroDuckRlReady();
     },
-  });
+  };
 
   const bindDialogDrag = (
     el: HTMLElement | null,
@@ -6250,11 +6447,10 @@ export function initUi() {
   };
   document.getElementById('tab-btn-tf-auto')?.addEventListener('click', () => {
     setToolForgeTab('auto');
-    void refreshAutomationRulesUi(autoDeps);
+    void loadAutomationRulesUi().then((m) => m.refreshAutomationRulesUi(autoDeps));
   });
-  initAutomationRulesUi(autoDeps);
-  initProj12BrainUi(speakMessage);
-  initWorkspaceChatUi({
+  void loadAutomationRulesUi().then((m) => m.initAutomationRulesUi(autoDeps));
+  wsChatDepsCache = {
     onSendChat: (txt, imagePaths) => {
       if (bubbleInput) {
         bubbleInput.value = txt;
@@ -6274,7 +6470,10 @@ export function initUi() {
     onOpenWebChat: () => {
       void handleOpenWebChat();
     },
-  });
+  };
+  window.setTimeout(() => {
+    void ensureWorkspaceChatUi();
+  }, 900);
   bubbleInput?.addEventListener('paste', (ev: ClipboardEvent) => {
     const items = Array.from(ev.clipboardData?.items || []);
     const imgItem = items.find((it) => it.type.startsWith('image/'));
@@ -6488,7 +6687,7 @@ export function initUi() {
     toggleBubbleVisibility,
     showSuggestionButtons,
   };
-  initSiriVoiceOverlay({
+  siriVoiceDepsCache = {
     onSendVoiceMessage: (text) => {
       toggleBubbleVisibility(true);
       void chatWithLocalLlm(text);
@@ -6498,18 +6697,25 @@ export function initUi() {
       updateUiPosition(false);
       syncHitboxToRust(true);
     },
-  });
-  initProactiveErrorWatcher(voiceAndWatcherCb);
+  };
+  window.setTimeout(() => {
+    void ensureSiriVoiceUi();
+  }, 800);
+  void import('./features/voiceAndErrorWatcher').then((m) =>
+    m.initProactiveErrorWatcher(voiceAndWatcherCb)
+  );
 
   // Web <-> Desktop Chat & Remote Agent/Rule Sync (chỉ chạy khi đã đăng nhập Google)
-  initWebRemoteSyncLoop({
-    getBubbleInput: () => bubbleInput,
-    getBtnSendMsg: () => btnSendMsg,
-    toggleBubbleVisibility,
-    appendChatMessage,
-    speakMessage,
-    autoDeps,
-  });
+  void import('./features/webRemoteSyncUi').then((m) =>
+    m.initWebRemoteSyncLoop({
+      getBubbleInput: () => bubbleInput,
+      getBtnSendMsg: () => btnSendMsg,
+      toggleBubbleVisibility,
+      appendChatMessage,
+      speakMessage,
+      autoDeps,
+    })
+  );
   void getCloudAuthStatus()
     .then((auth) => {
       renderCloudAuthUi(auth);
@@ -8113,11 +8319,13 @@ export function initUi() {
   });
   void loadStudioConfigFromSqlite();
 
-  initNotificationAutoReplyUi({
-    speakMessage,
-    appendChatMessage,
-    toggleBubbleVisibility,
-  });
+  void loadNotifAutoReplyUi().then((m) =>
+    m.initNotificationAutoReplyUi({
+      speakMessage,
+      appendChatMessage,
+      toggleBubbleVisibility,
+    })
+  );
 
   initPinnedChatFilesUi({
     openDashboard: (analysis) => openFileAnalyticsDashboard(analysis),
@@ -8179,15 +8387,17 @@ export function initUi() {
   });
 
   // Nạp danh sách Ghi chú & Lịch hẹn từ SQLite + kiểm tra chuông nhắc lịch mỗi 10 giây
-  initStickyNotesUi({
-    syncHitboxToRust,
-    speakMessage,
-    toggleBubbleVisibility,
-    showSuggestionButtons,
+  void loadStickyNotesUi().then((m) => {
+    m.initStickyNotesUi({
+      syncHitboxToRust,
+      speakMessage,
+      toggleBubbleVisibility,
+      showSuggestionButtons,
+    });
+    void m.loadScheduledNotesFromSqlite(true);
   });
-  void loadScheduledNotesFromSqlite(true);
   setInterval(() => {
-    checkScheduledNotesTick();
+    stickyNotesUiMod?.checkScheduledNotesTick();
   }, 10_000);
 
   // Lắng nghe Global Hotkeys từ Rust (Alt+Q gọi nhanh khung chat + giải phóng khẩn cấp Remote Control, Alt+W nấp mép màn hình)
@@ -8271,7 +8481,7 @@ export function initUi() {
 
   // Tự động định kỳ cập nhật số đo hiệu năng của App khi mở bảng Dashboard
   setInterval(() => {
-    if (appState.isLeftPanelOpen) {
+    if (appState.isLeftPanelOpen && !document.hidden) {
       void runCheckAppMetrics(false);
     }
   }, 2500);
@@ -8657,11 +8867,14 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     viewportH
   );
 
-  // 3. Bảng Hành động Phải & Telemetry Trái bám cạnh bên vịt gọn gàng (tránh đè lên cửa sổ Chat đi theo vịt)
-  const leftW = (leftTelemetryPanel && leftTelemetryPanel.offsetWidth) || 256;
-  const leftH = (leftTelemetryPanel && leftTelemetryPanel.offsetHeight) || 340;
-  const rightW = (rightActionPanel && rightActionPanel.offsetWidth) || 248;
-  const rightH = (rightActionPanel && rightActionPanel.offsetHeight) || 420;
+  // 3. Bảng Hành động Phải & Telemetry Trái bám cạnh bên vịt gọn gàng (chỉ đo layout khi panel đang mở để tránh forced reflow)
+  if (!appState.isLeftPanelOpen && !appState.isRightPanelOpen) {
+    return;
+  }
+  const leftW = (appState.isLeftPanelOpen && leftTelemetryPanel && leftTelemetryPanel.offsetWidth) || 256;
+  const leftH = (appState.isLeftPanelOpen && leftTelemetryPanel && leftTelemetryPanel.offsetHeight) || 340;
+  const rightW = (appState.isRightPanelOpen && rightActionPanel && rightActionPanel.offsetWidth) || 248;
+  const rightH = (appState.isRightPanelOpen && rightActionPanel && rightActionPanel.offsetHeight) || 420;
 
   let leftX = uiFollowX - gap - leftW;
   let rightX = uiFollowX + gap;

@@ -5,6 +5,7 @@ import { fireAnimationTrigger } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playAlertBeep, playSuccessChimeSound } from '../../core/soundFx';
 import { handleDroppedAnyFile, summarizeLastIngestedFile } from '../../backend/assistant';
+import { smartDropzoneModalHtml } from '../components/smartDropzoneModal';
 
 export interface DropzoneActionResult {
   ok: boolean;
@@ -557,6 +558,15 @@ export function initSmartDropzoneUi(host: SmartDropzoneHost) {
   hostRef = host;
   if (initialized) return;
   initialized = true;
+
+  if (!document.getElementById('smart-dropzone-modal')) {
+    const hostEl = document.getElementById('smart-dropzone-modal-host');
+    if (hostEl) {
+      hostEl.outerHTML = smartDropzoneModalHtml;
+    } else {
+      document.getElementById('app-ui')?.insertAdjacentHTML('beforeend', smartDropzoneModalHtml);
+    }
+  }
 
   document.getElementById('btn-close-smart-dropzone')?.addEventListener('click', () => {
     closeSmartDropzoneModal();

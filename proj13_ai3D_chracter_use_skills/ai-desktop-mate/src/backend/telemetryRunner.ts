@@ -8,7 +8,7 @@ import { appState } from '../core/state';
 import { fireAnimationTrigger } from '../core/animationBinder';
 import { spawnAlertEffect, spawnParticles, spawnScanEffect } from '../core/particles';
 import { playAlertBeep } from '../core/soundFx';
-import { isP2pSessionActive } from '../core/p2pArena';
+import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   AppProcessMetrics,
   BitcoinInfo,
@@ -20,7 +20,7 @@ import {
   WeatherSkyCondition,
   WeatherTimeSetting,
 } from '../core/types';
-import { getResolvedWeatherSummary, triggerWeatherRainbow3D } from '../core/weather3d';
+import { getResolvedWeatherSummary, triggerWeatherRainbow3D } from '../core/weather3dBridge';
 import {
   AccessoryType,
   equipAccessory3D,

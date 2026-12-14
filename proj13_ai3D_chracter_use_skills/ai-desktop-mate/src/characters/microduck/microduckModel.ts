@@ -860,9 +860,14 @@ export function createMicroDuckCharacter() {
 export function setMicroDuckRlMode(enabled: boolean) {
   appState.microduckRlMode = enabled;
   try {
-    localStorage.setItem('mate_microduck_rl_mode', enabled ? 'true' : 'false');
+    localStorage.setItem('mate_microduck_rl_mode_v2', enabled ? 'true' : 'false');
   } catch {
     // ignore storage errors
+  }
+  if (!enabled) {
+    void import('../../physics/microduckRlEngine')
+      .then((m) => m.releaseMicroDuckRlSessions(false))
+      .catch(() => {});
   }
   if (
     appState.builtinModelType === 'microduck' &&

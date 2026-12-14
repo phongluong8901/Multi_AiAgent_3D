@@ -1079,8 +1079,16 @@ export function toggleSiriVoiceOverlay() {
   }
 }
 
+import { siriVoiceOverlayHtml } from '../components/siriVoiceOverlay';
+
 export function initSiriVoiceOverlay(opts: SiriVoiceControllerOpts) {
   controllerOpts = opts;
+  if (!document.getElementById('siri-voice-overlay')) {
+    const host =
+      document.getElementById('siri-voice-overlay-host') ||
+      document.getElementById('app-ui');
+    if (host) host.insertAdjacentHTML('beforeend', siriVoiceOverlayHtml);
+  }
 
   document.getElementById('btn-siri-orb')?.addEventListener('click', () => {
     toggleSiriVoiceOverlay();

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { NotificationItem } from '../../backend/notificationService';
-import { syncChatPushToCloud } from '../../backend/toolForge';
+import { syncChatPushToCloud } from '../../backend/toolForgeBridge';
 
 export interface NotifAutoReplyConfig {
   quickReplyEnabled: boolean;

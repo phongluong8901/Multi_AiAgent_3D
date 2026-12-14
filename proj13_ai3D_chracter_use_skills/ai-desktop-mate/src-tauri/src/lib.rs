@@ -36,9 +36,10 @@ use crate::backend::llm::{
 };
 use crate::backend::llm_router::{
     ask_9router, ask_9router_agent, router_add_api_keys, router_cancel_active_turn,
-    router_delete_api_key, router_get_status, router_reload_pool, router_set_strategy,
-    router_test_api_key, transcribe_audio_9router, vault_delete_web_credential,
-    vault_list_web_credentials, vault_save_web_credential, RouterState,
+    router_clear_prompt_cache, router_delete_api_key, router_get_status, router_get_telemetry,
+    router_reload_pool, router_set_strategy, router_test_api_key, transcribe_audio_9router,
+    vault_delete_web_credential, vault_list_web_credentials, vault_save_web_credential,
+    RouterState,
 };
 use crate::backend::memory::{
     auto_rule_delete, auto_rule_list, auto_rule_mark_ran, auto_rule_toggle, auto_rule_upsert,
@@ -86,8 +87,8 @@ use crate::backend::skill_evolver_bridge::{
 };
 use crate::backend::skill_pack_adapter::{
     pack_execute_pipeline, pack_execute_skill, pack_get_catalog, pack_get_mcp_pool_status,
-    pack_get_mcp_servers, pack_reload_catalog, pack_route_skills, pack_set_profile,
-    pack_update_mcp_server, SkillPackState,
+    pack_get_mcp_servers, pack_reload_catalog, pack_restart_mcp_pool, pack_route_skills,
+    pack_set_profile, pack_update_mcp_server, SkillPackState,
 };
 use crate::backend::tarot::{tarot_draw_card, tarot_get_status, tarot_save_ai_reading};
 use crate::backend::telemetry::{
@@ -305,6 +306,8 @@ pub fn run() {
             auto_rule_delete,
             auto_rule_mark_ran,
             router_get_status,
+            router_get_telemetry,
+            router_clear_prompt_cache,
             router_reload_pool,
             router_set_strategy,
             router_cancel_active_turn,
@@ -327,6 +330,7 @@ pub fn run() {
             cog_consolidate_sleep,
             pack_get_catalog,
             pack_get_mcp_pool_status,
+            pack_restart_mcp_pool,
             pack_get_mcp_servers,
             pack_reload_catalog,
             pack_route_skills,

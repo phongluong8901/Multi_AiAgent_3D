@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { scene } from './scene';
 import { appState } from './state';
 import { ParticleItem } from './types';
-import { isP2pSessionActive } from './p2pArena';
-import { disposeWeather3D, updateWeather3D, WeatherParticlePayload } from './weather3d';
+import { isP2pSessionActive } from './p2pArenaBridge';
+import { disposeWeather3D, updateWeather3D, WeatherParticlePayload } from './weather3dBridge';
 import { disposeObject3D } from './threeDispose';
 
 interface ShockwaveItem {

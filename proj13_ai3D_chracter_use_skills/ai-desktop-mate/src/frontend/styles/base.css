@@ -52,14 +52,43 @@ body {
   border-radius: 16px;
   box-shadow:
     var(--shadow-panel),
-    inset 0 1px 0 var(--glass-highlight),
-    inset 0 0 0 1px rgba(15, 23, 42, 0.4);
+    inset 0 1px 0 var(--glass-highlight);
+  contain: layout style;
   pointer-events: auto;
 }
 
 body.eco-mode .glass-panel,
 body.eco-mode #left-telemetry-panel .panel-header {
   background: rgba(9, 14, 28, 0.98);
+  box-shadow: 0 8px 20px rgba(2, 6, 23, 0.55);
+}
+
+body.is-idle-sleep .duck-live-dot,
+body.eco-mode .duck-live-dot {
+  animation: none !important;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid rgba(56, 189, 248, 0.72);
+  outline-offset: 2px;
+}
+
+.icon-btn-tiny:active,
+.action-btn:active,
+.studio-tab-btn:active,
+.btn-tiny:active {
+  transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 .panel-header {

@@ -2,7 +2,7 @@
  * mujocoShared.ts - Singleton MuJoCo WASM module loader shared across robots
  * (MicroDuck RL and Orion 3-DOF IK) so WASM memory is instantiated once.
  */
-import loadMujoco, { type MainModule } from '@mujoco/mujoco';
+import type { MainModule } from '@mujoco/mujoco';
 
 let sharedModulePromise: Promise<MainModule> | null = null;
 
@@ -11,9 +11,11 @@ let sharedModulePromise: Promise<MainModule> | null = null;
  */
 export function getSharedMujocoModule(): Promise<MainModule> {
   if (!sharedModulePromise) {
-    sharedModulePromise = loadMujoco({
-      locateFile: (p: string) => (p.endsWith('.wasm') ? '/mujoco/mujoco.wasm' : p),
-    });
+    sharedModulePromise = import('@mujoco/mujoco').then((mod) =>
+      mod.default({
+        locateFile: (p: string) => (p.endsWith('.wasm') ? '/mujoco/mujoco.wasm' : p),
+      })
+    );
   }
   return sharedModulePromise;
 }

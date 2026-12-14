@@ -9,7 +9,15 @@
  *   `gesture_bow`, `gesture_hello`, `gesture_paw`, `gesture_salute`)
  */
 import type { MainModule, MjData, MjModel } from '@mujoco/mujoco';
-import * as ort from 'onnxruntime-web/wasm';
+import type * as ort from 'onnxruntime-web/wasm';
+
+let ortRuntimePromise: Promise<typeof import('onnxruntime-web/wasm')> | null = null;
+function getOrtRuntime(): Promise<typeof import('onnxruntime-web/wasm')> {
+  if (!ortRuntimePromise) {
+    ortRuntimePromise = import('onnxruntime-web/wasm');
+  }
+  return ortRuntimePromise;
+}
 import { getSharedMujocoModule } from './mujocoShared';
 import initJumperController, { WebFsm } from './jumperController.js';
 
@@ -217,16 +225,17 @@ const commandState: JumperRlCommand = { vx: 0, vy: 0, wz: 0 };
 let ortEnvInitPromise: Promise<void> | null = null;
 
 async function ensureOrtEnv(): Promise<void> {
-  ort.env.wasm.numThreads = 1;
-  ort.env.wasm.proxy = false;
-  if (ort.env.wasm.wasmBinary) return;
+  const ortMod = await getOrtRuntime();
+  ortMod.env.wasm.numThreads = 1;
+  ortMod.env.wasm.proxy = false;
+  if (ortMod.env.wasm.wasmBinary) return;
   if (!ortEnvInitPromise) {
     ortEnvInitPromise = (async () => {
       const resp = await fetch('/ort/ort-wasm-simd-threaded.wasm');
       if (!resp.ok) {
         throw new Error(`ORT WASM fetch failed: HTTP ${resp.status}`);
       }
-      ort.env.wasm.wasmBinary = new Uint8Array(await resp.arrayBuffer());
+      ortMod.env.wasm.wasmBinary = new Uint8Array(await resp.arrayBuffer());
     })().catch((err) => {
       ortEnvInitPromise = null;
       throw err;
@@ -285,7 +294,8 @@ async function loadOnnxSession(mode: string): Promise<ort.InferenceSession | nul
   const p = (async () => {
     try {
       await ensureOrtEnv();
-      const sess = await ort.InferenceSession.create(url, {
+      const ortMod = await getOrtRuntime();
+      const sess = await ortMod.InferenceSession.create(url, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
       });
@@ -741,7 +751,8 @@ async function runModeInferenceAsync(mode: string, obsCopy: Float32Array) {
     if (sess) {
       const inputName = sess.inputNames[0];
       const outputName = sess.outputNames[0];
-      const tensor = new ort.Tensor('float32', obsCopy, [1, obsCopy.length]);
+      const ortMod = await getOrtRuntime();
+      const tensor = new ortMod.Tensor('float32', obsCopy, [1, obsCopy.length]);
       const result = await sess.run({ [inputName]: tensor });
       const outData = result[outputName]?.data;
       if (outData && outData.length >= actDim) {

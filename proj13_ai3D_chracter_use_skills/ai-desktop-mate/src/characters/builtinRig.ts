@@ -28,7 +28,7 @@ import {
   triggerOrionFallenState,
   type OrionFallPose,
   type OrionSkillId,
-} from '../physics/orionIkEngine';
+} from '../physics/orionIkBridge';
 import {
   JUMPER_METERS_TO_PX,
   createJumperCharacter,
@@ -43,7 +43,7 @@ import {
   stepJumperRl,
   triggerJumperSkill,
   type JumperSkillId,
-} from '../physics/jumperRlEngine';
+} from '../physics/jumperRlBridge';
 import {
   MICRODUCK_METERS_TO_PX,
   createRealMicroDuckCharacter,
@@ -72,7 +72,7 @@ import {
   startRlArena3d,
   stopRlArena3d,
   updateRlArena3d,
-} from '../core/microduckRlArena3d';
+} from '../core/rlArenaBridge';
 import { isWindowSwingActive } from '../physics/windowSwing';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
 
@@ -98,6 +98,7 @@ const SEATED_RL_STATES = new Set([
 
 let wasNonGroundRl = false;
 let prevDesktopStateForRl: string = 'IDLE';
+let rlIdleFreezeAccumSec = 0;
 let hardwareSwitchInFlight = false;
 let wasNonGroundOrion = false;
 let prevDesktopStateForOrion: string = 'IDLE';
@@ -864,7 +865,23 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           bodyYaw: cmdBodyYaw,
         });
 
-        const frame = stepMicroDuckRl(delta, false);
+        const canFreezeRlIdle =
+          (appState.state === 'IDLE' || appState.state === 'SLEEP' || appState.state === 'TIRED') &&
+          !animOverlay.active &&
+          appState.rlManualOverrideTimer <= 0 &&
+          !isMicroDuckFallenOrRecovering() &&
+          getActiveRlPolicy() === 'stand' &&
+          appState.rhythmIntensity <= 0.1 &&
+          Math.abs(cmdHeadYaw) < 0.08 &&
+          Math.abs(cmdHeadPitch) < 0.08;
+        if (canFreezeRlIdle) {
+          rlIdleFreezeAccumSec = Math.min(10, rlIdleFreezeAccumSec + delta);
+        } else {
+          rlIdleFreezeAccumSec = 0;
+        }
+        const pauseIdleRl = rlIdleFreezeAccumSec >= 1.8;
+
+        const frame = stepMicroDuckRl(delta, pauseIdleRl);
         if (frame) {
           appState.activeRlPolicy = frame.activePolicy;
           if (

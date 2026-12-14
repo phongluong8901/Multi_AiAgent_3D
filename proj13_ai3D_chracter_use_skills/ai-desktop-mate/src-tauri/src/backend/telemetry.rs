@@ -617,7 +617,7 @@ pub async fn get_app_process_metrics() -> Result<AppProcessMetrics, String> {
             + ((user.dwHighDateTime as u64) << 32 | user.dwLowDateTime as u64);
 
         let now = Instant::now();
-        let mut sample_lock = LAST_SAMPLE.lock().unwrap();
+        let mut sample_lock = LAST_SAMPLE.lock().unwrap_or_else(|e| e.into_inner());
         let app_cpu_pct = if let Some((last_inst, last_proc_time)) = *sample_lock {
             let elapsed_ns = now.duration_since(last_inst).as_nanos() as f64;
             let cpu_ns = (proc_time_100ns.saturating_sub(last_proc_time) as f64) * 100.0;

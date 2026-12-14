@@ -42,18 +42,18 @@ import {
   setOrionSkill,
   triggerOrionFallenState,
   type OrionSkillId,
-} from '../physics/orionIkEngine';
+} from '../physics/orionIkBridge';
 import {
   isJumperRlReady,
   resetJumperRl,
   setJumperCommand,
   triggerJumperSkill,
   type JumperSkillId,
-} from '../physics/jumperRlEngine';
+} from '../physics/jumperRlBridge';
 import {
   isRlArena3dActive,
   stopRlArena3d,
-} from './microduckRlArena3d';
+} from './rlArenaBridge';
 import {
   spawnParticles,
   spawnShockwave,

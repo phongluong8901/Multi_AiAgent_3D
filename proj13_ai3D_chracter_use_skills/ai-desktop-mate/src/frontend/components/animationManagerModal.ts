@@ -29,8 +29,9 @@ import {
   upsertBinding,
 } from '../../core/animationBinder';
 import type { FaceExpression } from '../../core/types';
-import { getCachedCustomSkills, refreshCustomSkills } from '../../backend/toolForge';
+import { getCachedCustomSkills, refreshCustomSkills } from '../../backend/toolForgeBridge';
 import { syncHitboxToRust } from '../ui';
+import { makeDialogDraggable } from '../dialogs/dragHelper';
 import { rightActionControlsInnerHtml } from './rightActionPanel';
 
 const ICON_CLOSE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
@@ -108,9 +109,7 @@ export const animationManagerModalHtml = `
       <button class="studio-tab-btn" data-anim-tab="log" type="button">Nhật Ký</button>
     </div>
 
-    <div id="anim-pane-actions" class="anim-pane" style="display: none;">
-      ${rightActionControlsInnerHtml}
-    </div>
+    <div id="anim-pane-actions" class="anim-pane" style="display: none;"></div>
 
     <div id="anim-pane-bind" class="anim-pane">
       <div class="anim-form-card">
@@ -714,8 +713,30 @@ export function toggleAnimationManager(force?: boolean, tab?: typeof currentTab)
 }
 
 export function initAnimationManagerUi() {
+  if (!$('anim-manager-modal')) {
+    const host = $('anim-manager-modal-host') || $('app-ui');
+    if (host) {
+      host.insertAdjacentHTML('beforeend', animationManagerModalHtml);
+    }
+  }
+  const actionsPane = $('anim-pane-actions');
+  const bootActions = $('anim-pane-actions-boot');
+  if (actionsPane) {
+    if (bootActions) {
+      while (bootActions.firstChild) {
+        actionsPane.appendChild(bootActions.firstChild);
+      }
+      bootActions.remove();
+    } else if (!actionsPane.firstElementChild) {
+      actionsPane.innerHTML = rightActionControlsInnerHtml;
+    }
+  }
   const modal = $('anim-manager-modal');
   if (!modal) return;
+  makeDialogDraggable(modal, '.panel-header', syncHitboxToRust, {
+    minWidth: 420,
+    minHeight: 320,
+  });
 
   setFormType('tool', 'web_search');
   fillClipSelect('curious_inspect');

@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::os::raw::{c_char, c_int, c_uchar, c_ulong, c_void};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{Emitter, State};
 
@@ -351,6 +351,245 @@ pub struct ProviderEndpoint {
     pub last_error: String,
     pub last_latency_ms: u64,
     pub ewma_latency_ms: f64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct ProviderTelemetryRow {
+    pub provider: String,
+    pub requests: u64,
+    pub successes: u64,
+    pub errors: u64,
+    pub est_input_tokens: u64,
+    pub est_output_tokens: u64,
+    pub avg_latency_ms: u64,
+    #[serde(skip)]
+    pub total_latency_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct LlmTelemetrySnapshot {
+    pub total_requests: u64,
+    pub total_successes: u64,
+    pub total_errors: u64,
+    pub cache_hits: u64,
+    pub cache_saved_tokens: u64,
+    pub cache_entries: usize,
+    pub est_input_tokens: u64,
+    pub est_output_tokens: u64,
+    pub avg_latency_ms: u64,
+    pub by_provider: Vec<ProviderTelemetryRow>,
+}
+
+struct PromptCacheItem {
+    reply: String,
+    provider: String,
+    model: String,
+    est_tokens: u64,
+    created_at_sec: u64,
+    last_used_sec: u64,
+}
+
+#[derive(Default)]
+struct LlmTelemetryAndCache {
+    total_requests: u64,
+    total_successes: u64,
+    total_errors: u64,
+    cache_hits: u64,
+    cache_saved_tokens: u64,
+    est_input_tokens: u64,
+    est_output_tokens: u64,
+    total_latency_ms: u64,
+    by_provider: BTreeMap<String, ProviderTelemetryRow>,
+    prompt_cache: HashMap<u64, PromptCacheItem>,
+}
+
+const LLM_PROMPT_CACHE_MAX: usize = 64;
+const LLM_PROMPT_CACHE_TTL_SEC: u64 = 180;
+
+fn llm_telemetry_store() -> &'static Mutex<LlmTelemetryAndCache> {
+    static STORE: OnceLock<Mutex<LlmTelemetryAndCache>> = OnceLock::new();
+    STORE.get_or_init(|| Mutex::new(LlmTelemetryAndCache::default()))
+}
+
+fn estimate_tokens_from_chars(chars: usize) -> u64 {
+    ((chars as u64) + 3) / 4
+}
+
+fn hash_prompt_cache_key(
+    preferred: Option<&str>,
+    system_prompt: &str,
+    messages: &[OllamaMessage],
+    use_json: bool,
+) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    let feed = |state: &mut u64, bytes: &[u8]| {
+        for &b in bytes {
+            *state ^= b as u64;
+            *state = state.wrapping_mul(0x1000_0000_01b3);
+        }
+        *state ^= 0xff;
+        *state = state.wrapping_mul(0x1000_0000_01b3);
+    };
+    feed(&mut h, preferred.unwrap_or("").as_bytes());
+    feed(&mut h, if use_json { b"json" } else { b"text" });
+    feed(&mut h, system_prompt.as_bytes());
+    for m in messages {
+        feed(&mut h, m.role.as_bytes());
+        feed(&mut h, m.content.as_bytes());
+    }
+    h
+}
+
+fn is_prompt_cacheable(messages: &[OllamaMessage]) -> bool {
+    if messages.is_empty() || messages.len() > 4 {
+        return false;
+    }
+    let last = messages.last().map(|m| m.content.as_str()).unwrap_or("");
+    if last.trim().len() < 4 || last.len() > 8000 {
+        return false;
+    }
+    let low = last.to_ascii_lowercase();
+    for volatile in [
+        "bay gio",
+        "bây giờ",
+        "hom nay",
+        "hôm nay",
+        "may gio",
+        "mấy giờ",
+        "bitcoin",
+        "thoi tiet",
+        "thời tiết",
+        "tin tuc",
+        "tin tức",
+        "random",
+        "ngau nhien",
+        "ngẫu nhiên",
+    ] {
+        if low.contains(volatile) {
+            return false;
+        }
+    }
+    true
+}
+
+fn lookup_prompt_cache(key: u64) -> Option<(String, String, String)> {
+    let now = now_unix_sec();
+    let mut guard = llm_telemetry_store().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(entry) = guard.prompt_cache.get_mut(&key) {
+        if now.saturating_sub(entry.created_at_sec) <= LLM_PROMPT_CACHE_TTL_SEC {
+            entry.last_used_sec = now;
+            let reply = entry.reply.clone();
+            let provider = entry.provider.clone();
+            let model = entry.model.clone();
+            let saved = entry.est_tokens;
+            guard.total_requests += 1;
+            guard.total_successes += 1;
+            guard.cache_hits += 1;
+            guard.cache_saved_tokens += saved;
+            return Some((reply, provider, model));
+        }
+    }
+    guard.prompt_cache.remove(&key);
+    None
+}
+
+fn store_prompt_cache(key: u64, reply: &str, provider: &str, model: &str, est_tokens: u64) {
+    if reply.trim().is_empty() || reply.len() > 48_000 {
+        return;
+    }
+    let now = now_unix_sec();
+    let mut guard = llm_telemetry_store().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .prompt_cache
+        .retain(|_, v| now.saturating_sub(v.created_at_sec) <= LLM_PROMPT_CACHE_TTL_SEC);
+    if guard.prompt_cache.len() >= LLM_PROMPT_CACHE_MAX {
+        if let Some((&oldest_k, _)) = guard
+            .prompt_cache
+            .iter()
+            .min_by_key(|(_, v)| v.last_used_sec)
+        {
+            guard.prompt_cache.remove(&oldest_k);
+        }
+    }
+    guard.prompt_cache.insert(
+        key,
+        PromptCacheItem {
+            reply: reply.to_string(),
+            provider: provider.to_string(),
+            model: model.to_string(),
+            est_tokens,
+            created_at_sec: now,
+            last_used_sec: now,
+        },
+    );
+}
+
+fn record_llm_telemetry_event(
+    provider: &str,
+    ok: bool,
+    latency_ms: u64,
+    input_chars: usize,
+    output_chars: usize,
+) {
+    let in_toks = estimate_tokens_from_chars(input_chars);
+    let out_toks = estimate_tokens_from_chars(output_chars);
+    let mut guard = llm_telemetry_store().lock().unwrap_or_else(|e| e.into_inner());
+    guard.total_requests += 1;
+    if ok {
+        guard.total_successes += 1;
+        guard.total_latency_ms += latency_ms;
+        guard.est_input_tokens += in_toks;
+        guard.est_output_tokens += out_toks;
+    } else {
+        guard.total_errors += 1;
+    }
+    let row = guard
+        .by_provider
+        .entry(provider.to_string())
+        .or_insert_with(|| ProviderTelemetryRow {
+            provider: provider.to_string(),
+            ..Default::default()
+        });
+    row.requests += 1;
+    if ok {
+        row.successes += 1;
+        row.total_latency_ms += latency_ms;
+        row.avg_latency_ms = row.total_latency_ms / row.successes.max(1);
+        row.est_input_tokens += in_toks;
+        row.est_output_tokens += out_toks;
+    } else {
+        row.errors += 1;
+    }
+}
+
+#[tauri::command]
+pub fn router_get_telemetry() -> LlmTelemetrySnapshot {
+    let guard = llm_telemetry_store().lock().unwrap_or_else(|e| e.into_inner());
+    let avg_latency_ms = if guard.total_successes > 0 {
+        guard.total_latency_ms / guard.total_successes
+    } else {
+        0
+    };
+    LlmTelemetrySnapshot {
+        total_requests: guard.total_requests,
+        total_successes: guard.total_successes,
+        total_errors: guard.total_errors,
+        cache_hits: guard.cache_hits,
+        cache_saved_tokens: guard.cache_saved_tokens,
+        cache_entries: guard.prompt_cache.len(),
+        est_input_tokens: guard.est_input_tokens,
+        est_output_tokens: guard.est_output_tokens,
+        avg_latency_ms,
+        by_provider: guard.by_provider.values().cloned().collect(),
+    }
+}
+
+#[tauri::command]
+pub fn router_clear_prompt_cache() -> usize {
+    let mut guard = llm_telemetry_store().lock().unwrap_or_else(|e| e.into_inner());
+    let n = guard.prompt_cache.len();
+    guard.prompt_cache.clear();
+    n
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1922,6 +2161,31 @@ pub async fn ask_9router(
     thinking_budget: Option<u32>,
 ) -> Result<RouterChatResponse, String> {
     let use_json = json_mode.unwrap_or(false);
+    let cacheable = is_prompt_cacheable(&messages);
+    let cache_key = if cacheable {
+        Some(hash_prompt_cache_key(
+            preferred.as_deref(),
+            &system_prompt,
+            &messages,
+            use_json,
+        ))
+    } else {
+        None
+    };
+    if let Some(ck) = cache_key {
+        if let Some((cached_reply, cached_provider, cached_model)) = lookup_prompt_cache(ck) {
+            return Ok(RouterChatResponse {
+                reply: cached_reply,
+                provider: format!("{cached_provider}(cache)"),
+                model: cached_model,
+                endpoint_id: "prompt-cache".to_string(),
+                latency_ms: 0,
+                rotated_attempts: 0,
+            });
+        }
+    }
+    let input_chars = system_prompt.len()
+        + messages.iter().map(|m| m.content.len()).sum::<usize>();
     let out_toks = max_output_tokens
         .unwrap_or(if use_json { 16384 } else { 8192 })
         .clamp(512, 32768);
@@ -1975,6 +2239,11 @@ pub async fn ask_9router(
         match call_res {
             Ok(reply) => {
                 router.record_success(&ep.endpoint_id, elapsed_ms);
+                record_llm_telemetry_event(&ep.provider, true, elapsed_ms, input_chars, reply.len());
+                if let Some(ck) = cache_key {
+                    let est_toks = estimate_tokens_from_chars(input_chars + reply.len());
+                    store_prompt_cache(ck, &reply, &ep.provider, &ep.model, est_toks);
+                }
                 return Ok(RouterChatResponse {
                     reply,
                     provider: ep.provider,
@@ -1988,6 +2257,7 @@ pub async fn ask_9router(
                 if err == "USER_ABORTED" || is_turn_cancelled(my_gen) {
                     return Err("USER_ABORTED".to_string());
                 }
+                record_llm_telemetry_event(&ep.provider, false, elapsed_ms, input_chars, 0);
                 router.record_failure(&ep.endpoint_id, &err);
                 last_err = format!("[{}] {}", ep.endpoint_id, err);
             }
@@ -2845,9 +3115,18 @@ pub async fn ask_9router_agent(
         .map_err(|e| format!("Lỗi luồng 9Router Agent: {e}"))?;
 
         let elapsed_ms = t0.elapsed().as_millis() as u64;
+        let agent_in_chars = system_prompt.len()
+            + messages.iter().map(|m| m.content.len()).sum::<usize>();
         match call_res {
             Ok(outcome) => {
                 router.record_success(&ep.endpoint_id, elapsed_ms);
+                record_llm_telemetry_event(
+                    &ep.provider,
+                    true,
+                    elapsed_ms,
+                    agent_in_chars,
+                    outcome.reply.len(),
+                );
                 return Ok(RouterAgentResponse {
                     reply: outcome.reply,
                     tool_calls: outcome.tool_calls,
@@ -2866,6 +3145,7 @@ pub async fn ask_9router_agent(
                     return Err("USER_ABORTED".to_string());
                 }
                 router.record_failure(&ep.endpoint_id, &err);
+                record_llm_telemetry_event(&ep.provider, false, elapsed_ms, agent_in_chars, 0);
                 let short_err: String = err.chars().take(64).collect();
                 let _ = window.emit(
                     "llm_router_status",
@@ -2905,6 +3185,18 @@ pub async fn ask_9router_ref(
         role: "user".to_string(),
         content: user_prompt.to_string(),
     }];
+    let cacheable = is_prompt_cacheable(&messages);
+    let cache_key = if cacheable {
+        Some(hash_prompt_cache_key(preferred, system_prompt, &messages, false))
+    } else {
+        None
+    };
+    if let Some(ck) = cache_key {
+        if let Some((cached_reply, _, _)) = lookup_prompt_cache(ck) {
+            return Ok(cached_reply);
+        }
+    }
+    let input_chars = system_prompt.len() + user_prompt.len();
     let mut last_err = String::new();
 
     for ep in candidates {
@@ -2932,10 +3224,16 @@ pub async fn ask_9router_ref(
         match call_res {
             Ok(reply) => {
                 router.record_success(&ep.endpoint_id, elapsed_ms);
+                record_llm_telemetry_event(&ep.provider, true, elapsed_ms, input_chars, reply.len());
+                if let Some(ck) = cache_key {
+                    let est_toks = estimate_tokens_from_chars(input_chars + reply.len());
+                    store_prompt_cache(ck, &reply, &ep.provider, &ep.model, est_toks);
+                }
                 return Ok(reply);
             }
             Err(err) => {
                 router.record_failure(&ep.endpoint_id, &err);
+                record_llm_telemetry_event(&ep.provider, false, elapsed_ms, input_chars, 0);
                 last_err = format!("[{}] {}", ep.endpoint_id, err);
             }
         }
@@ -3433,7 +3731,7 @@ mod tests {
 
         // Record fast latency on groq#1
         state.record_success("groq#1:llama-3.3-70b-versatile", 420);
-        let guard = state.inner.lock().unwrap();
+        let guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         let groq_ep = guard.endpoints.iter().find(|e| e.provider == "groq").unwrap();
         assert_eq!(groq_ep.successes, 1);
         assert!((groq_ep.ewma_latency_ms - 420.0).abs() < 0.01);

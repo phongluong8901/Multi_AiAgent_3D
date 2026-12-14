@@ -7,7 +7,15 @@
  * - 14 active Dynamixel XL330 joints + ball freejoint for 3D ball_kick
  */
 import { type MainModule, type MjData, type MjModel } from '@mujoco/mujoco';
-import * as ort from 'onnxruntime-web/wasm';
+import type * as ort from 'onnxruntime-web/wasm';
+
+let ortRuntimePromise: Promise<typeof import('onnxruntime-web/wasm')> | null = null;
+function getOrtRuntime(): Promise<typeof import('onnxruntime-web/wasm')> {
+  if (!ortRuntimePromise) {
+    ortRuntimePromise = import('onnxruntime-web/wasm');
+  }
+  return ortRuntimePromise;
+}
 import { getSharedMujocoModule } from './mujocoShared';
 
 export type MicroDuckHardwareMode = 'standard' | 'rollers';
@@ -367,8 +375,9 @@ async function loadPolicySession(policyId: MicroDuckRlPolicyId): Promise<ort.Inf
       if (!resp.ok) {
         throw new Error(`Failed to fetch ONNX model ${relPath}: ${resp.status}`);
       }
+      const ortMod = await getOrtRuntime();
       const buf = new Uint8Array(await resp.arrayBuffer());
-      const sess = await ort.InferenceSession.create(buf, {
+      const sess = await ortMod.InferenceSession.create(buf, {
         executionProviders: ['wasm'],
       });
       sessionsByFile.set(relPath, sess);
@@ -544,13 +553,14 @@ export async function initMicroDuckRlEngine(): Promise<boolean> {
   initPromise = (async () => {
     try {
       console.log('[MUJOCO] Initializing MuJoCo WASM & ONNX Runtime Web...');
-      ort.env.wasm.numThreads = 1;
-      ort.env.wasm.proxy = false;
+      const ortMod = await getOrtRuntime();
+      ortMod.env.wasm.numThreads = 1;
+      ortMod.env.wasm.proxy = false;
       const ortWasmResp = await fetch('/ort/ort-wasm-simd-threaded.wasm');
       if (!ortWasmResp.ok) {
         throw new Error(`ORT WASM fetch failed: ${ortWasmResp.status}`);
       }
-      ort.env.wasm.wasmBinary = new Uint8Array(await ortWasmResp.arrayBuffer());
+      ortMod.env.wasm.wasmBinary = new Uint8Array(await ortWasmResp.arrayBuffer());
 
       const manifestResp = await fetch('/microduck_rl/manifest.json');
       if (!manifestResp.ok) {
@@ -595,13 +605,8 @@ export async function initMicroDuckRlEngine(): Promise<boolean> {
 
       compileHardwareScene('standard');
 
-      // Preload velstand, sitstand, and standup policies immediately
-      await Promise.all([
-        loadPolicySession('stand'),
-        loadPolicySession('velocity'),
-        loadPolicySession('sitstand'),
-        loadPolicySession('standup'),
-      ]);
+      // Preload only primary stand/velocity policy (velstand.onnx); sitstand & standup load lazily on demand
+      await loadPolicySession('stand');
 
       engineReady = true;
       engineError = null;
@@ -621,6 +626,42 @@ export async function initMicroDuckRlEngine(): Promise<boolean> {
 
 export function isMicroDuckRlReady(): boolean {
   return engineReady && mjModel !== null && mjData !== null;
+}
+
+/**
+ * Release cached ONNX InferenceSessions to immediately free WebAssembly RAM.
+ * When keepActive=true, keeps only the currently active policy session.
+ */
+export async function releaseMicroDuckRlSessions(keepActive = false): Promise<number> {
+  const activeRelPath = keepActive ? manifestCache?.models[activePolicy] || '' : '';
+  const toRelease: Array<[string, ort.InferenceSession]> = [];
+  for (const [relPath, sess] of sessionsByFile.entries()) {
+    if (keepActive && activeRelPath && relPath === activeRelPath) continue;
+    toRelease.push([relPath, sess]);
+  }
+  const releasedSet = new Set<ort.InferenceSession>();
+  let released = 0;
+  for (const [relPath, sess] of toRelease) {
+    sessionsByFile.delete(relPath);
+    sessionPromisesByFile.delete(relPath);
+    releasedSet.add(sess);
+    try {
+      await sess.release();
+      released += 1;
+    } catch {
+      // ignore already-released session
+    }
+  }
+  for (const [pol, sess] of Array.from(sessions.entries())) {
+    if (releasedSet.has(sess)) {
+      sessions.delete(pol);
+      sessionPromises.delete(pol);
+    }
+  }
+  if (released > 0) {
+    console.log(`[RL-PHYSICS] Released ${released} ONNX session(s) to free RAM`);
+  }
+  return released;
 }
 
 export function getMicroDuckRlError(): string | null {
@@ -1336,7 +1377,8 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   const obs = buildObservationVector();
   const inputName = sess.inputNames[0];
   const outputName = sess.outputNames[0];
-  const result = await sess.run({ [inputName]: new ort.Tensor('float32', obs, [1, 61]) });
+  const ortMod = await getOrtRuntime();
+  const result = await sess.run({ [inputName]: new ortMod.Tensor('float32', obs, [1, 61]) });
   const actions = result[outputName].data as Float32Array;
   const actionScale = hardwareMode === 'rollers' ? 0.8 : 1.0;
 

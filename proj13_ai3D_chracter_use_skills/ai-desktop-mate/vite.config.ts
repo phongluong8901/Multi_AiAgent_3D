@@ -1,10 +1,68 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+// @ts-expect-error type error without @types/node package
+import fs from "node:fs";
+// @ts-expect-error type error without @types/node package
+import path from "node:path";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
+function dedupePublicWasmAssets(): Plugin {
+  return {
+    name: "dedupe-public-wasm-assets",
+    apply: "build",
+    closeBundle() {
+      const distDir = path.resolve(process.cwd(), "dist");
+      const assetsDir = path.join(distDir, "assets");
+      if (!fs.existsSync(assetsDir)) return;
+      const rules: Array<{ publicFile: string; assetPattern: RegExp }> = [
+        {
+          publicFile: path.join(distDir, "ort", "ort-wasm-simd-threaded.wasm"),
+          assetPattern: /^ort-wasm-simd-threaded-[^/\\]+\.wasm$/i,
+        },
+        {
+          publicFile: path.join(distDir, "mujoco", "mujoco.wasm"),
+          assetPattern: /^mujoco-[^/\\]+\.wasm$/i,
+        },
+        {
+          publicFile: path.join(distDir, "draco", "draco_decoder.wasm"),
+          assetPattern: /^draco_decoder-[^/\\]+\.wasm$/i,
+        },
+        {
+          publicFile: path.join(distDir, "draco", "draco_wasm_wrapper.js"),
+          assetPattern: /^draco_wasm_wrapper-[^/\\]+\.js$/i,
+        },
+        {
+          publicFile: path.join(distDir, "draco", "draco_decoder.js"),
+          assetPattern: /^draco_decoder-[^/\\]+\.js$/i,
+        },
+      ];
+      let savedBytes = 0;
+      for (const file of fs.readdirSync(assetsDir)) {
+        for (const r of rules) {
+          if (r.assetPattern.test(file) && fs.existsSync(r.publicFile)) {
+            const target = path.join(assetsDir, file);
+            try {
+              savedBytes += fs.statSync(target).size;
+              fs.unlinkSync(target);
+            } catch {
+              // ignore unlink error
+            }
+          }
+        }
+      }
+      if (savedBytes > 0) {
+        console.log(
+          `[BUILD] Removed duplicate WASM copies from dist/assets/ (saved ${(savedBytes / (1024 * 1024)).toFixed(2)} MB)`
+        );
+      }
+    },
+  };
+}
+
 // https://vite.dev/config/
 export default defineConfig(() => ({
+  plugins: [dedupePublicWasmAssets()],
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
@@ -76,31 +134,6 @@ export default defineConfig(() => ({
               name: "vendor-tauri",
               test: /node_modules[\\/]@tauri-apps[\\/]/,
               priority: 25,
-            },
-            {
-              name: "live-web-engine",
-              test: /src[\\/]backend[\\/](liveWebBuilder|liveWebQualityGate|duckUiKit)\.ts$/,
-              priority: 22,
-            },
-            {
-              name: "backend-assistant",
-              test: /src[\\/]backend[\\/](assistant|heuristicCommandRouter|toolForge|englishCoachRunner)\.ts$/,
-              priority: 20,
-            },
-            {
-              name: "core-3d-fx",
-              test: /src[\\/]core[\\/](p2pArena|props3d|microduckRlArena3d|waterPool|webEggs3d)\.ts$/,
-              priority: 18,
-            },
-            {
-              name: "ui-features",
-              test: /src[\\/]frontend[\\/]features[\\/](workspaceChatUi|liveWebEggUi|siriVoiceUi)\.ts$/,
-              priority: 16,
-            },
-            {
-              name: "ui-html",
-              test: /src[\\/]frontend[\\/]components[\\/](?!(mountUi|animationManagerModal|dataChartEngine)\.ts$)/,
-              priority: 15,
             },
           ],
         },

@@ -1,8 +1,12 @@
 import { invoke } from '@tauri-apps/api/core';
-import {
-  extractAppDependencies,
-  injectDuckAppRuntimeShim,
-} from '../../backend/liveWebQualityGate';
+
+let qualityGateModPromise: Promise<typeof import('../../backend/liveWebQualityGate')> | null = null;
+function getQualityGateModule() {
+  if (!qualityGateModPromise) {
+    qualityGateModPromise = import('../../backend/liveWebQualityGate');
+  }
+  return qualityGateModPromise;
+}
 import { playClip } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playCuriousQuackSound, playDuckQuackSound, playSuccessChimeSound } from '../../core/soundFx';
@@ -74,30 +78,32 @@ let isInspectorOpen = false;
 function renderInspectorDepsBar(html: string) {
   const bar = document.getElementById('live-app-deps-bar');
   if (!bar) return;
-  const deps = extractAppDependencies(html || '');
-  bar.textContent = '';
+  void getQualityGateModule().then(({ extractAppDependencies }) => {
+    const deps = extractAppDependencies(html || '');
+    bar.textContent = '';
 
-  const pills: Array<{ text: string; kind: string }> = [];
-  for (const m of deps.mcpTools) pills.push({ text: `[MCP] ${m}`, kind: 'kind-mcp' });
-  for (const s of deps.skills) pills.push({ text: `[SKILL] ${s}`, kind: 'kind-skill' });
-  if (deps.usesDb) pills.push({ text: '[DB] DuckAppDB', kind: 'kind-meta' });
-  if (deps.usesAi) pills.push({ text: '[AI] DuckTools.ai', kind: 'kind-meta' });
+    const pills: Array<{ text: string; kind: string }> = [];
+    for (const m of deps.mcpTools) pills.push({ text: `[MCP] ${m}`, kind: 'kind-mcp' });
+    for (const s of deps.skills) pills.push({ text: `[SKILL] ${s}`, kind: 'kind-skill' });
+    if (deps.usesDb) pills.push({ text: '[DB] DuckAppDB', kind: 'kind-meta' });
+    if (deps.usesAi) pills.push({ text: '[AI] DuckTools.ai', kind: 'kind-meta' });
 
-  if (pills.length === 0) {
-    bar.style.display = 'none';
-    return;
-  }
-  bar.style.display = 'flex';
-  const lbl = document.createElement('span');
-  lbl.className = 'live-app-deps-label';
-  lbl.textContent = 'Phụ thuộc:';
-  bar.appendChild(lbl);
-  for (const p of pills.slice(0, 10)) {
-    const span = document.createElement('span');
-    span.className = `live-app-dep-pill ${p.kind}`;
-    span.textContent = p.text;
-    bar.appendChild(span);
-  }
+    if (pills.length === 0) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    const lbl = document.createElement('span');
+    lbl.className = 'live-app-deps-label';
+    lbl.textContent = 'Phụ thuộc:';
+    bar.appendChild(lbl);
+    for (const p of pills.slice(0, 10)) {
+      const span = document.createElement('span');
+      span.className = `live-app-dep-pill ${p.kind}`;
+      span.textContent = p.text;
+      bar.appendChild(span);
+    }
+  });
 }
 
 async function refreshInspectorDeps(appId: string) {
@@ -398,6 +404,14 @@ function renderStudioAppsList() {
   });
 }
 
+function refreshStudioTelemetryBar() {
+  const bar = document.getElementById('live-studio-telemetry-bar');
+  if (!bar) return;
+  void getQualityGateModule().then(({ formatLiveWebTelemetrySummary, loadLiveWebTelemetry }) => {
+    bar.textContent = formatLiveWebTelemetrySummary(loadLiveWebTelemetry());
+  });
+}
+
 export function openLiveWebStudio() {
   const modal = getLiveStudioModal();
   if (!modal) return;
@@ -415,6 +429,7 @@ export function openLiveWebStudio() {
   modal.style.display = 'flex';
   document.getElementById('dock-btn-live-web')?.classList.add('active');
   renderStudioAppsList();
+  refreshStudioTelemetryBar();
   window.setTimeout(() => {
     (document.getElementById('inp-live-studio-prompt') as HTMLTextAreaElement | null)?.focus();
   }, 40);
@@ -584,12 +599,13 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
         if (
           !src ||
           (src.includes('data-duck-ui-ver="5"') &&
-            src.includes('data-duck-runtime-ver="2"') &&
+            src.includes('data-duck-runtime-ver="3"') &&
             src.includes('duck-live-app-api-log') &&
             src.includes('fullJson'))
         ) {
           return;
         }
+        const { injectDuckAppRuntimeShim } = await getQualityGateModule();
         const upgradedHtml = injectDuckAppRuntimeShim(
           src,
           app.id,
@@ -784,6 +800,7 @@ async function cloneLiveWebApp(app: LiveWebAppRecord) {
       return;
     }
     const accent = app.accent_color || '#38bdf8';
+    const { injectDuckAppRuntimeShim } = await getQualityGateModule();
     const nextHtml = injectDuckAppRuntimeShim(src, 'cloned_app', accent);
     const cloned = await invoke<LiveWebAppRecord>('live_app_publish', {
       title: `${app.title} (Bản sao)`,
@@ -803,8 +820,16 @@ async function cloneLiveWebApp(app: LiveWebAppRecord) {
   }
 }
 
+import { liveWebAppModalHtml } from '../components/liveWebAppModal';
+
 export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   savedDeps = deps;
+  if (!document.getElementById('live-web-app-modal')) {
+    const host =
+      document.getElementById('live-web-app-modal-host') ||
+      document.getElementById('app-ui');
+    if (host) host.insertAdjacentHTML('beforeend', liveWebAppModalHtml);
+  }
   const modal = getLiveModal();
   if (modal) {
     deps.makeDialogDraggable(modal, '.live-app-header', deps.syncHitboxToRust, {
@@ -1180,6 +1205,27 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     });
   });
 
+  let refineElapsedTimer: number | null = null;
+  let refineStartedAt = 0;
+  let refineBaseMessage = '';
+
+  const stopRefineElapsedTimer = () => {
+    if (refineElapsedTimer !== null) {
+      window.clearInterval(refineElapsedTimer);
+      refineElapsedTimer = null;
+    }
+    refineStartedAt = 0;
+  };
+
+  document.getElementById('btn-live-app-refine-cancel')?.addEventListener('click', () => {
+    const cancelBtn = document.getElementById('btn-live-app-refine-cancel') as HTMLButtonElement | null;
+    if (cancelBtn) cancelBtn.disabled = true;
+    const stat = document.getElementById('live-app-refine-status');
+    if (stat) stat.textContent = '[ĐANG DỪNG] Đang hủy lượt nâng cấp...';
+    void invoke('router_cancel_active_turn').catch(() => {});
+    window.dispatchEvent(new CustomEvent('duck-ws-abort-turn'));
+  });
+
   window.addEventListener('duck-live-app-refine-status', (ev: Event) => {
     const det = (
       ev as CustomEvent<{ appId?: string; busy?: boolean; message?: string }>
@@ -1188,9 +1234,31 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     const stat = document.getElementById('live-app-refine-status');
     const btn = document.getElementById('btn-live-app-refine') as HTMLButtonElement | null;
     const fixBtn = document.getElementById('btn-live-app-autofix') as HTMLButtonElement | null;
-    if (stat) stat.textContent = det.message || '';
-    if (btn) btn.disabled = Boolean(det.busy);
-    if (fixBtn) fixBtn.disabled = Boolean(det.busy);
+    const cancelBtn = document.getElementById('btn-live-app-refine-cancel') as HTMLButtonElement | null;
+    const isBusyNow = Boolean(det.busy);
+    refineBaseMessage = det.message || '';
+    if (isBusyNow) {
+      if (!refineStartedAt) refineStartedAt = Date.now();
+      if (refineElapsedTimer === null) {
+        refineElapsedTimer = window.setInterval(() => {
+          const sEl = document.getElementById('live-app-refine-status');
+          if (!sEl || !refineStartedAt) return;
+          const sec = Math.floor((Date.now() - refineStartedAt) / 1000);
+          sEl.textContent = `${refineBaseMessage} (${sec}s)`;
+        }, 1000);
+      }
+      const sec = Math.floor((Date.now() - refineStartedAt) / 1000);
+      if (stat) stat.textContent = sec > 0 ? `${refineBaseMessage} (${sec}s)` : refineBaseMessage;
+    } else {
+      stopRefineElapsedTimer();
+      if (stat) stat.textContent = refineBaseMessage;
+    }
+    if (btn) btn.disabled = isBusyNow;
+    if (fixBtn) fixBtn.disabled = isBusyNow;
+    if (cancelBtn) {
+      cancelBtn.style.display = isBusyNow ? 'inline-flex' : 'none';
+      cancelBtn.disabled = false;
+    }
   });
 
   window.addEventListener('duck-live-app-updated', (ev: Event) => {
@@ -1198,6 +1266,7 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       ev as CustomEvent<{ app?: LiveWebAppRecord; message?: string; autoOpen?: boolean }>
     ).detail;
     if (!det?.app) return;
+    stopRefineElapsedTimer();
     const nextApp = det.app;
     const eggIdx = eggs.findIndex((e) => e.app.id === nextApp.id);
     if (eggIdx !== -1) {
@@ -1213,9 +1282,11 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       const stat = document.getElementById('live-app-refine-status');
       const btn = document.getElementById('btn-live-app-refine') as HTMLButtonElement | null;
       const fixBtn = document.getElementById('btn-live-app-autofix') as HTMLButtonElement | null;
+      const cancelBtn = document.getElementById('btn-live-app-refine-cancel') as HTMLButtonElement | null;
       if (inp) inp.value = '';
       if (btn) btn.disabled = false;
       if (fixBtn) fixBtn.disabled = false;
+      if (cancelBtn) cancelBtn.style.display = 'none';
       if (stat) stat.textContent = det.message || '[ĐÃ CẬP NHẬT]';
     } else {
       notifyActiveLiveApp('open');
@@ -1296,14 +1367,17 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     const iframe = getLiveIframe();
     if (!editor || !iframe || !currentOpenApp) return;
     currentCodeText = editor.value;
-    const htmlPreview = injectDuckAppRuntimeShim(
-      currentCodeText,
-      currentOpenApp.id,
-      currentOpenApp.accent_color || '#38bdf8'
-    );
-    iframe.srcdoc = htmlPreview;
-    const stat = document.getElementById('live-app-refine-status');
-    if (stat) stat.textContent = '[PREVIEW] Đang xem thử mã vừa sửa (chưa lưu).';
+    const targetApp = currentOpenApp;
+    void getQualityGateModule().then(({ injectDuckAppRuntimeShim }) => {
+      const htmlPreview = injectDuckAppRuntimeShim(
+        currentCodeText,
+        targetApp.id,
+        targetApp.accent_color || '#38bdf8'
+      );
+      iframe.srcdoc = htmlPreview;
+      const stat = document.getElementById('live-app-refine-status');
+      if (stat) stat.textContent = '[PREVIEW] Đang xem thử mã vừa sửa (chưa lưu).';
+    });
   };
 
   const saveEditorCodeAsNewVersion = () => {
@@ -1319,18 +1393,21 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       saveBtn.textContent = 'Đang lưu...';
     }
     const targetApp = currentOpenApp;
-    const patchedHtml = injectDuckAppRuntimeShim(
-      rawHtml,
-      targetApp.id,
-      targetApp.accent_color || '#38bdf8'
-    );
-    void invoke<LiveWebAppRecord>('live_app_publish', {
-      title: targetApp.title,
-      summary: targetApp.summary,
-      accentColor: targetApp.accent_color || '#38bdf8',
-      htmlContent: patchedHtml,
-      existingId: targetApp.id.startsWith('blob_') ? null : targetApp.id,
-    })
+    void getQualityGateModule()
+      .then(({ injectDuckAppRuntimeShim }) => {
+        const patchedHtml = injectDuckAppRuntimeShim(
+          rawHtml,
+          targetApp.id,
+          targetApp.accent_color || '#38bdf8'
+        );
+        return invoke<LiveWebAppRecord>('live_app_publish', {
+          title: targetApp.title,
+          summary: targetApp.summary,
+          accentColor: targetApp.accent_color || '#38bdf8',
+          htmlContent: patchedHtml,
+          existingId: targetApp.id.startsWith('blob_') ? null : targetApp.id,
+        });
+      })
       .then((saved) => {
         loadedSourceAppId = saved.id;
         window.dispatchEvent(
@@ -1360,6 +1437,9 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
   });
   document.getElementById('btn-live-app-inspector')?.addEventListener('click', () => {
     setInspectorOpen(!isInspectorOpen);
+  });
+  window.addEventListener('duck-live-web-telemetry-updated', () => {
+    refreshStudioTelemetryBar();
   });
   document.getElementById('btn-live-app-clone')?.addEventListener('click', () => {
     if (currentOpenApp) {
@@ -1522,6 +1602,7 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     if (!currentCodeText || !currentOpenApp) return;
     const targetApp = currentOpenApp;
     void (async () => {
+      const { injectDuckAppRuntimeShim } = await getQualityGateModule();
       let htmlToSave = injectDuckAppRuntimeShim(
         currentCodeText,
         targetApp.id,

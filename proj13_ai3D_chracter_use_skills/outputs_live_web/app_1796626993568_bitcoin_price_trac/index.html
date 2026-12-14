@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="vi">
 <head>
-<style data-duck-ui="1" data-duck-ui-ver="4">
+<style data-duck-ui="1" data-duck-ui-ver="5">
 
 :root {
   --dui-bg: #0b0f19;
@@ -284,7 +284,7 @@
 
 :root{--dui-accent:#f7931a;}
 </style>
-<script data-duck-ui="1" data-duck-ui-ver="4">
+<script data-duck-ui="1" data-duck-ui-ver="5">
 
 (function(){
   if (window.DuckUI) return;
@@ -1086,8 +1086,7 @@
       }
       var hx = (labels.length === 1 ? padL : Math.max(padL, xPos - hitW / 2)).toFixed(1);
       var hw = (labels.length === 1 ? plotW : Math.min(width - padR - Number(hx), hitW)).toFixed(1);
-      hitCols += '<rect class="dui-chart-hit" data-idx="' + xi + '" data-x="' + xPos + '" data-y="' + yRef + '" data-label="' + escapeHtml(labels[xi]) + '" data-value="' + escapeHtml(tipLines.join('
-')) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
+      hitCols += '<rect class="dui-chart-hit" data-idx="' + xi + '" data-x="' + xPos + '" data-y="' + yRef + '" data-label="' + escapeHtml(labels[xi]) + '" data-value="' + escapeHtml(tipLines.join('\n')) + '" x="' + hx + '" y="' + padT + '" width="' + hw + '" height="' + plotH + '" fill="transparent"/>';
     }
 
     return legendHtml +
@@ -1690,7 +1689,7 @@
 })();
 
 </script>
-<script data-duck-runtime="1">
+<script data-duck-runtime="1" data-duck-runtime-ver="2">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
@@ -1884,6 +1883,7 @@
         return { ok: false, tool_name: String(toolName || ''), data: null, error: 'Offline mode' };
       }
       var o = (opts && typeof opts === 'object') ? opts : {};
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/skill'), {
           method: 'POST',
@@ -1896,17 +1896,23 @@
           })
         });
         var json = await res.json();
-        if (!res.ok || !json || json.ok === false || (json.data && json.data.error)) {
+        var hasErr = !res.ok || !json || json.ok === false || Boolean(json.data && json.data.error);
+        if (hasErr) {
           var errMsg = (json && (json.error || (json.data && json.data.error))) || ('HTTP ' + res.status);
           reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + errMsg, 0);
-        } else if (json && typeof json === 'object' && isPlainObj(json.data)) {
-          var dk = Object.keys(json.data);
-          for (var di = 0; di < dk.length; di++) {
-            var k = dk[di];
-            if (k !== 'ok' && k !== 'data' && k !== 'error' && k !== 'tool_name' && k !== 'pack' && k !== 'duration_ms' && !Object.prototype.hasOwnProperty.call(json, k)) {
-              json[k] = json.data[k];
+          emitApiTrace('SKILL', String(toolName || ''), false, Date.now() - t0, errMsg, args || {}, json || { error: errMsg });
+        } else {
+          if (json && typeof json === 'object' && isPlainObj(json.data)) {
+            var dk = Object.keys(json.data);
+            for (var di = 0; di < dk.length; di++) {
+              var k = dk[di];
+              if (k !== 'ok' && k !== 'data' && k !== 'error' && k !== 'tool_name' && k !== 'pack' && k !== 'duration_ms' && !Object.prototype.hasOwnProperty.call(json, k)) {
+                json[k] = json.data[k];
+              }
             }
           }
+          var skillPayload = json && json.data !== undefined ? json.data : json;
+          emitApiTrace('SKILL', String(toolName || ''), true, Date.now() - t0, summarizeApiPayload(skillPayload), args || {}, skillPayload);
         }
         return json && typeof json === 'object'
           ? json
@@ -1914,6 +1920,7 @@
       } catch (err) {
         var msg = err && err.message ? err.message : String(err || 'Skill fetch error');
         reportRuntimeErr('[DuckSkills] ' + String(toolName || '') + ': ' + msg, 0);
+        emitApiTrace('SKILL', String(toolName || ''), false, Date.now() - t0, msg, args || {}, { error: msg });
         return {
           ok: false,
           tool_name: String(toolName || ''),
@@ -1927,13 +1934,17 @@
         return { ok: false, status: 0, data: null, error: 'Offline mode' };
       }
       var o = (opts && typeof opts === 'object') ? opts : {};
+      var method = String(o.method || 'GET').toUpperCase();
+      var shortUrl = String(targetUrl || '').slice(0, 96);
+      var reqMeta = { url: String(targetUrl || ''), method: method };
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/proxy'), {
           method: 'POST',
           headers: withPinHeaders({ 'Content-Type': 'application/json' }),
           body: JSON.stringify({
             url: String(targetUrl || ''),
-            method: String(o.method || 'GET').toUpperCase(),
+            method: method,
             headers: (o.headers && typeof o.headers === 'object') ? o.headers : {},
             body: o.body !== undefined ? o.body : null,
             response_type: o.responseType || 'auto',
@@ -1942,15 +1953,20 @@
           })
         });
         var json = await res.json();
+        var okFetch = Boolean(res.ok && json && json.ok !== false);
+        var fetchPayload = json && json.data !== undefined ? json.data : json;
+        emitApiTrace('HTTP', method + ' ' + shortUrl, okFetch, Date.now() - t0, okFetch ? summarizeApiPayload(fetchPayload) : ((json && json.error) || ('HTTP ' + res.status)), reqMeta, fetchPayload);
         return json && typeof json === 'object'
           ? json
           : { ok: false, status: res.status, data: null, error: 'Invalid proxy response' };
       } catch (err) {
+        var fmsg = err && err.message ? err.message : String(err || 'Proxy fetch error');
+        emitApiTrace('HTTP', method + ' ' + shortUrl, false, Date.now() - t0, fmsg, reqMeta, { error: fmsg });
         return {
           ok: false,
           status: 0,
           data: null,
-          error: err && err.message ? err.message : String(err || 'Proxy fetch error')
+          error: fmsg
         };
       }
     },
@@ -1967,21 +1983,29 @@
       if (!isHttp) {
         return { ok: false, status: 0, data: null, error: 'Offline mode' };
       }
+      var shortJsonUrl = String(targetUrl || '').slice(0, 96);
+      var reqJsonMeta = { url: String(targetUrl || ''), method: 'GET' };
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/proxy?url=' + encodeURIComponent(String(targetUrl || ''))), {
           cache: 'no-store',
           headers: withPinHeaders()
         });
         var json = await res.json();
+        var okJson = Boolean(res.ok && json && json.ok !== false);
+        var jsonPayload = json && json.data !== undefined ? json.data : json;
+        emitApiTrace('HTTP', 'GET ' + shortJsonUrl, okJson, Date.now() - t0, okJson ? summarizeApiPayload(jsonPayload) : ((json && json.error) || ('HTTP ' + res.status)), reqJsonMeta, jsonPayload);
         return json && typeof json === 'object'
           ? json
           : { ok: false, status: res.status, data: null, error: 'Invalid proxy response' };
       } catch (err) {
+        var jmsg = err && err.message ? err.message : String(err || 'Proxy fetch error');
+        emitApiTrace('HTTP', 'GET ' + shortJsonUrl, false, Date.now() - t0, jmsg, reqJsonMeta, { error: jmsg });
         return {
           ok: false,
           status: 0,
           data: null,
-          error: err && err.message ? err.message : String(err || 'Proxy fetch error')
+          error: jmsg
         };
       }
     },
@@ -2162,6 +2186,7 @@
       if (!srv || !tn) {
         return { ok: false, server: srv, tool: tn, data: null, error: 'Missing MCP server or tool name' };
       }
+      var t0 = Date.now();
       try {
         var res = await fetch(withPinQuery('/api/apps/mcp'), {
           method: 'POST',
@@ -2174,9 +2199,15 @@
           })
         });
         var json = await res.json();
-        if (!res.ok || !json || json.ok === false) {
+        var mcpOk = Boolean(res.ok && json && json.ok !== false);
+        var mcpArgsObj = (args && typeof args === 'object') ? args : {};
+        var mcpPayload = json && json.data !== undefined ? json.data : json;
+        if (!mcpOk) {
           var errMsg = (json && json.error) || ('HTTP ' + res.status);
           reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + errMsg, 0);
+          emitApiTrace('MCP', srv + '/' + tn, false, Date.now() - t0, errMsg, mcpArgsObj, json || { error: errMsg });
+        } else {
+          emitApiTrace('MCP', srv + '/' + tn, true, Date.now() - t0, summarizeApiPayload(mcpPayload), mcpArgsObj, mcpPayload);
         }
         return json && typeof json === 'object'
           ? json
@@ -2184,6 +2215,7 @@
       } catch (err) {
         var msg = err && err.message ? err.message : String(err || 'MCP fetch error');
         reportRuntimeErr('[DuckTools.callMcp] ' + srv + '/' + tn + ': ' + msg, 0);
+        emitApiTrace('MCP', srv + '/' + tn, false, Date.now() - t0, msg, (args && typeof args === 'object') ? args : {}, { error: msg });
         return { ok: false, server: srv, tool: tn, data: null, error: msg };
       }
     },
@@ -2246,6 +2278,46 @@
           appId: appId,
           message: String(msg || 'Unknown runtime error').slice(0, 400),
           line: Number(line || 0)
+        }, '*');
+      }
+    } catch (_) {}
+  }
+
+  function summarizeApiPayload(val) {
+    try {
+      if (val === undefined || val === null) return '';
+      var s = typeof val === 'string' ? val : JSON.stringify(val);
+      return String(s || '').slice(0, 240);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function serializeApiJson(val, maxLen) {
+    try {
+      if (val === undefined || val === null) return '';
+      var s = typeof val === 'string' ? val : JSON.stringify(val, null, 2);
+      s = String(s || '');
+      return s.length > maxLen ? s.slice(0, maxLen) + '\n... (truncated)' : s;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function emitApiTrace(kind, target, ok, durationMs, preview, argsVal, fullVal) {
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({
+          type: 'duck-live-app-api-log',
+          appId: appId,
+          ts: Date.now(),
+          kind: String(kind || 'API'),
+          target: String(target || ''),
+          ok: Boolean(ok),
+          durationMs: Math.max(0, Math.round(Number(durationMs || 0))),
+          preview: String(preview || '').slice(0, 260),
+          argsJson: serializeApiJson(argsVal, 600),
+          fullJson: serializeApiJson(fullVal !== undefined ? fullVal : preview, 12000)
         }, '*');
       }
     } catch (_) {}

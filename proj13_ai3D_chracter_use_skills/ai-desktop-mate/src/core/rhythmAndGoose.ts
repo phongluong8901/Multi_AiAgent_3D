@@ -17,7 +17,7 @@ import { equipAccessory3D, isCostumeAccessory } from '../characters/accessories3
 import { createCloneMicroDuckMesh } from '../characters/characterRig';
 import { isDesktopIconTaskActive } from '../physics/desktopIconInteract';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
-import { isP2pSessionActive } from './p2pArena';
+import { isP2pSessionActive } from './p2pArenaBridge';
 
 interface FootprintItem {
   mesh: THREE.Group;

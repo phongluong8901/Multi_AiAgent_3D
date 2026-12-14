@@ -18,7 +18,7 @@ import {
   playWhooshSound,
 } from '../core/soundFx';
 import { isWaterPoolActive, triggerStopSwimming } from '../core/waterPool';
-import { isP2pSessionActive } from '../core/p2pArena';
+import { isP2pSessionActive } from '../core/p2pArenaBridge';
 
 interface ArmVisual {
   group: THREE.Group;

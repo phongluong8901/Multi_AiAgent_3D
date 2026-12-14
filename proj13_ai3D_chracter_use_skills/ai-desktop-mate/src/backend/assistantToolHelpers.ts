@@ -1,5 +1,4 @@
 import { PackRouteResult, RouterToolDecl } from '../core/types';
-import { DESKTOP_TOOLSET_PROMPT } from './assistantPrompts';
 
 export function buildNativeToolDecls(
   routedSkills: PackRouteResult['routed'] | undefined,
@@ -102,12 +101,13 @@ export function buildNativeToolDecls(
   return decls;
 }
 
-export function buildContextualDesktopPrompt(userText: string): string {
+export async function buildContextualDesktopPrompt(userText: string): Promise<string> {
   const needsFullDesktop3d =
     /cửa sổ|cua so|window|màn hình|man hinh|desktop|3d|vịt|vit|nhảy|nhay|bơi|boi|múa|mua|đấu kiếm|ufo|hulk|radar|phụ kiện|phu kien|mũ|kính|áo|tarot|bói|thời tiết 3d|hiệu ứng|hieu ung|biểu cảm|mini screen|p2p|ghim|clipboard|port|ram|cpu|tắt máy|khóa máy|âm lượng|macro|lịch hẹn|nhắc nhở/i.test(
       userText
     );
   if (needsFullDesktop3d) {
+    const { DESKTOP_TOOLSET_PROMPT } = await import('./assistantPromptTexts');
     return DESKTOP_TOOLSET_PROMPT;
   }
   return `[DESKTOP TOOLS RÚT GỌN]

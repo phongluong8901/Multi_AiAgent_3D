@@ -764,9 +764,19 @@ function focusHwndNow(hwnd: number) {
     .catch((e) => savedDeps?.speakMessage(`[MINI SCREEN] ${String(e)}`));
 }
 
+import { miniScreenPanelHtml } from '../components/miniScreenPanel';
+
 export function initMiniScreenUi(deps: MiniScreenUiDeps) {
   savedDeps = deps;
-  const miniScreenPanel = deps.getMiniScreenPanel();
+  if (!document.getElementById('mini-screen-panel')) {
+    const host =
+      document.getElementById('mini-screen-panel-host') ||
+      document.getElementById('app-ui');
+    if (host) host.insertAdjacentHTML('beforeend', miniScreenPanelHtml);
+  }
+  const miniScreenPanel =
+    deps.getMiniScreenPanel() ||
+    (document.getElementById('mini-screen-panel') as HTMLDivElement | null);
 
   // Restore saved free-form size (or migrate legacy mate_mini_width)
   try {

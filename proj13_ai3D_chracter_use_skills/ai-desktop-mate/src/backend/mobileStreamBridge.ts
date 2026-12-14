@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { syncChatStreamChunkToCloud } from './toolForge';
+import { syncChatStreamChunkToCloud } from './toolForgeBridge';
 
 let lastPhaseSentAt = 0;
 

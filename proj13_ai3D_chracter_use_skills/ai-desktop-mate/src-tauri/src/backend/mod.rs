@@ -10,6 +10,7 @@ pub mod memory;
 pub mod mini_screen;
 pub mod notification;
 pub mod p2p;
+pub mod p2p_http_helpers;
 pub mod pc_control;
 pub mod skill_evolver_bridge;
 pub mod skill_pack_adapter;

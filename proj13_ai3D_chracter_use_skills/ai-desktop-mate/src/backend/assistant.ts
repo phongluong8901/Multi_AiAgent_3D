@@ -26,7 +26,7 @@ import {
   previewClip,
   stopAllThinkingClips,
 } from '../core/animationBinder';
-import { syncChatPushToCloud } from './toolForge';
+import { syncChatPushToCloud } from './toolForgeBridge';
 import {
   broadcastMobileFullText,
   broadcastMobilePhase,
@@ -50,19 +50,59 @@ import {
   getPrimaryPinnedFile,
   pinFileToChatBar,
 } from '../frontend/features/pinnedChatFiles';
-import { runMultiStepDesktopAgent } from './agentLoop';
-import {
-  buildCompactedHistoryWindow,
-  compactOverflowTurnsToSummary,
-  extractSuggestedSkillFromTurn,
-  verifyActionHonesty,
-} from './contextCompactor';
-import { createLiveWebBuilder, extractHtmlBlockFromReply } from './liveWebBuilder';
-import { createEnglishCoachRunner } from './englishCoachRunner';
-import {
-  createHeuristicCommandRouter,
-  resolveToolTarget,
-} from './heuristicCommandRouter';
+type ContextCompactorMod = typeof import('./contextCompactor');
+let _contextCompactorMod: ContextCompactorMod | null = null;
+let _contextCompactorPromise: Promise<ContextCompactorMod> | null = null;
+function loadContextCompactor(): Promise<ContextCompactorMod> {
+  if (_contextCompactorMod) return Promise.resolve(_contextCompactorMod);
+  if (!_contextCompactorPromise) {
+    _contextCompactorPromise = import('./contextCompactor').then((m) => {
+      _contextCompactorMod = m;
+      return m;
+    });
+  }
+  return _contextCompactorPromise;
+}
+import type { LiveWebBuilderDeps } from './liveWebBuilder';
+type EnglishCoachRunnerModule = typeof import('./englishCoachRunner');
+type EnglishCoachRunner = ReturnType<EnglishCoachRunnerModule['createEnglishCoachRunner']>;
+type EnglishVocabItemType = ReturnType<EnglishCoachRunner['getCurrentEnglishVocabItem']>;
+let _englishCoachInstance: EnglishCoachRunner | null = null;
+let _englishCoachPromise: Promise<EnglishCoachRunner> | null = null;
+let _pendingEnglishVocabItem: EnglishVocabItemType = null;
+let _hasPendingEnglishVocabItem = false;
+
+function getEnglishCoach(): Promise<EnglishCoachRunner> {
+  if (_englishCoachInstance) return Promise.resolve(_englishCoachInstance);
+  if (!_englishCoachPromise) {
+    _englishCoachPromise = import('./englishCoachRunner').then((m) => {
+      const inst = m.createEnglishCoachRunner({
+        speak,
+        pushDashboardAlert,
+        scheduleScanIdleReset,
+        runWithToolAnim,
+        isOllamaOnline: () => isOllamaOnline,
+        getGeminiApiKey: () => geminiApiKey,
+        askHybridLlm,
+      });
+      if (_hasPendingEnglishVocabItem) {
+        inst.setCurrentEnglishVocabItem(_pendingEnglishVocabItem);
+      }
+      _englishCoachInstance = inst;
+      return inst;
+    });
+  }
+  return _englishCoachPromise;
+}
+type HeuristicRouterModule = typeof import('./heuristicCommandRouter');
+type HeuristicCommandRouter = ReturnType<HeuristicRouterModule['createHeuristicCommandRouter']>;
+let _heuristicRouterModulePromise: Promise<HeuristicRouterModule> | null = null;
+function loadHeuristicRouterModule(): Promise<HeuristicRouterModule> {
+  if (!_heuristicRouterModulePromise) {
+    _heuristicRouterModulePromise = import('./heuristicCommandRouter');
+  }
+  return _heuristicRouterModulePromise;
+}
 import {
   applyWeatherAccessory,
   checkPostRainRainbowTransition,
@@ -74,15 +114,13 @@ import {
   syncWeatherUiAndTriggerEvent,
   updateAppMetricsDashboard,
   updateBitcoinDashboard,
-} from './telemetryRunner';
+} from './telemetryRunnerBridge';
 export {
   mapCustomWeatherToEffectMode,
   pushDashboardAlert,
   updateAppMetricsDashboard,
 };
 import {
-  COMPACT_LOCAL_TOOLSET_PROMPT,
-  DESKTOP_TOOLSET_PROMPT,
   parseAiToolCalls,
   ToolCallItem,
 } from './assistantPrompts';
@@ -101,7 +139,7 @@ import {
   parseWorkspaceCommand,
 } from './commandParsers';
 
-export { COMPACT_LOCAL_TOOLSET_PROMPT, DESKTOP_TOOLSET_PROMPT, parseAiToolCalls };
+export { parseAiToolCalls };
 export type { ToolCallItem };
 
 const approvedHighRiskToolsSession = new Set<string>();
@@ -250,7 +288,7 @@ import {
 } from '../core/types';
 import {
   getResolvedWeatherSummary,
-} from '../core/weather3d';
+} from '../core/weather3dBridge';
 import {
   playCastRodSound,
   playSuccessChimeSound,
@@ -306,7 +344,7 @@ import {
   showSuggestionButtons,
   showTelemetrySection,
 } from '../frontend/ui';
-import { isP2pSessionActive } from '../core/p2pArena';
+import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   buildCustomSkillsPromptBlock,
   detectToolForgeRequestIntent,
@@ -320,7 +358,7 @@ import {
   refreshCustomSkills,
   registerToolForgeContext,
   validateSendChatSkillArgs,
-} from './toolForge';
+} from './toolForgeBridge';
 import { fetchNotificationHistory } from './notificationService';
 
 let speakCb: ((msg: string) => void) | null = null;
@@ -470,7 +508,16 @@ window.addEventListener('duck-ws-compact-context', () => {
   const keepRecent = 6;
   if (chatHistory.length > keepRecent) {
     const older = chatHistory.splice(0, chatHistory.length - keepRecent);
-    sessionRollingSummary = compactOverflowTurnsToSummary(sessionRollingSummary, older);
+    if (_contextCompactorMod) {
+      sessionRollingSummary = _contextCompactorMod.compactOverflowTurnsToSummary(
+        sessionRollingSummary,
+        older
+      );
+    } else {
+      void loadContextCompactor().then((m) => {
+        sessionRollingSummary = m.compactOverflowTurnsToSummary(sessionRollingSummary, older);
+      });
+    }
   }
   const chars =
     sessionRollingSummary.length +
@@ -1137,7 +1184,16 @@ function pushChatHistory(role: 'user' | 'assistant', content: string) {
   if (chatHistory.length > 30) {
     const overflowCount = chatHistory.length - 30;
     const dropped = chatHistory.splice(0, overflowCount);
-    sessionRollingSummary = compactOverflowTurnsToSummary(sessionRollingSummary, dropped);
+    if (_contextCompactorMod) {
+      sessionRollingSummary = _contextCompactorMod.compactOverflowTurnsToSummary(
+        sessionRollingSummary,
+        dropped
+      );
+    } else {
+      void loadContextCompactor().then((m) => {
+        sessionRollingSummary = m.compactOverflowTurnsToSummary(sessionRollingSummary, dropped);
+      });
+    }
   }
   appendChatMessage(role, content);
   void invoke('memory_save_chat', { role, content }).catch(() => { });
@@ -1430,15 +1486,24 @@ export async function runHardwareAction(
     }
     try {
       const msg = await invoke<string>('hardware_action', { action });
-      appState.setExpression('happy', 3.0);
-      pushDashboardAlert(msg);
-      if (interactive) {
-        speak(`[PHẦN CỨNG] ${msg}`);
-      }
+      let finalMsg = msg;
       if (action === 'clean_ram') {
+        const [onnxReleased, cacheCleared] = await Promise.all([
+          import('../physics/microduckRlEngine')
+            .then((m) => m.releaseMicroDuckRlSessions(appState.microduckRlMode))
+            .catch(() => 0),
+          invoke<number>('router_clear_prompt_cache').catch(() => 0),
+          invoke('pack_restart_mcp_pool').catch(() => null),
+        ]);
+        finalMsg = `${msg} | [DỌN RAM SÂU] Đã giải phóng Python/MCP Pool, ${onnxReleased} ONNX session và ${cacheCleared} mục Prompt Cache.`;
         void runHardwareCheck(false);
       }
-      return msg;
+      appState.setExpression('happy', 3.0);
+      pushDashboardAlert(finalMsg);
+      if (interactive) {
+        speak(`[PHẦN CỨNG] ${finalMsg}`);
+      }
+      return finalMsg;
     } catch (err) {
       const errMsg = `[LỖI PHẦN CỨNG] ${String(err)}`;
       if (interactive) speak(errMsg);
@@ -1747,8 +1812,10 @@ function launchHabitAppTitle(appTitle: string) {
     void runPcOpen(`https://www.google.com/search?q=${encodeURIComponent(site)}`, site);
     return;
   }
-  const resolved = resolveToolTarget(appTitle);
-  void runPcOpen(resolved.target, resolved.label);
+  void loadHeuristicRouterModule().then((m) => {
+    const resolved = m.resolveToolTarget(appTitle);
+    return runPcOpen(resolved.target, resolved.label);
+  });
 }
 
 export async function runSmartDbSupportBriefing(
@@ -2470,27 +2537,61 @@ export async function loadAndSpeakLiveNews(
     : exec();
 }
 
-const englishCoach = createEnglishCoachRunner({
-  speak,
-  pushDashboardAlert,
-  scheduleScanIdleReset,
-  runWithToolAnim,
-  isOllamaOnline: () => isOllamaOnline,
-  getGeminiApiKey: () => geminiApiKey,
-  askHybridLlm,
-});
+export function playEnglishVocabAudio(
+  ...args: Parameters<EnglishCoachRunner['playEnglishVocabAudio']>
+) {
+  void getEnglishCoach().then((c) => c.playEnglishVocabAudio(...args));
+}
 
-export const {
-  playEnglishVocabAudio,
-  translateEnglishItemToVi,
-  translateCurrentEnglishLesson,
-  refreshEnglishVocabHistoryUi,
-  loadNextEnglishLesson,
-  runEnglishMiniQuiz,
-  getCurrentEnglishVocabItem,
-  setCurrentEnglishVocabItem,
-  askEnglishCoachAi,
-} = englishCoach;
+export async function translateEnglishItemToVi(
+  ...args: Parameters<EnglishCoachRunner['translateEnglishItemToVi']>
+) {
+  const c = await getEnglishCoach();
+  return c.translateEnglishItemToVi(...args);
+}
+
+export async function translateCurrentEnglishLesson() {
+  const c = await getEnglishCoach();
+  return c.translateCurrentEnglishLesson();
+}
+
+export async function refreshEnglishVocabHistoryUi() {
+  const c = await getEnglishCoach();
+  return c.refreshEnglishVocabHistoryUi();
+}
+
+export async function loadNextEnglishLesson(
+  ...args: Parameters<EnglishCoachRunner['loadNextEnglishLesson']>
+) {
+  const c = await getEnglishCoach();
+  return c.loadNextEnglishLesson(...args);
+}
+
+export async function runEnglishMiniQuiz() {
+  const c = await getEnglishCoach();
+  return c.runEnglishMiniQuiz();
+}
+
+export function getCurrentEnglishVocabItem(): EnglishVocabItemType {
+  return _englishCoachInstance
+    ? _englishCoachInstance.getCurrentEnglishVocabItem()
+    : _pendingEnglishVocabItem;
+}
+
+export function setCurrentEnglishVocabItem(item: EnglishVocabItemType) {
+  _pendingEnglishVocabItem = item;
+  _hasPendingEnglishVocabItem = true;
+  if (_englishCoachInstance) {
+    _englishCoachInstance.setCurrentEnglishVocabItem(item);
+  }
+}
+
+export async function askEnglishCoachAi(
+  ...args: Parameters<EnglishCoachRunner['askEnglishCoachAi']>
+) {
+  const c = await getEnglishCoach();
+  return c.askEnglishCoachAi(...args);
+}
 
 export async function triggerRandomFeatureOrEffect(interactive = true): Promise<string> {
   const fxName = triggerRandomSpecial3DEffect(appState.posX, appState.posY);
@@ -2548,43 +2649,58 @@ export async function triggerRandomFeatureOrEffect(interactive = true): Promise<
   return loadNextEnglishLesson('random', interactive);
 }
 
-const heuristicRouter = createHeuristicCommandRouter({
-  speak: (msg) => speak(msg),
-  pushChatHistory: (role, content) => pushChatHistory(role, content),
-  recordLearnedCommand: (cmd) => recordLearnedCommand(cmd),
-  executeChainedHeuristicCommands: (txt) => executeChainedHeuristicCommands(txt),
-  generateDailySummary: (ins) => generateDailySummary(ins),
-  runMemoryCheck: (interactive) => runMemoryCheck(interactive),
-  runBrowserHistoryCheck: (interactive) => runBrowserHistoryCheck(interactive),
-  runGeminiVisionScreen: (q) => runGeminiVisionScreen(q),
-  runProcessManager: (action, target, interactive) => runProcessManager(action, target, interactive),
-  runDeepSystemControl: (action, param, interactive) => runDeepSystemControl(action, param, interactive),
-  runSmartDbSupportBriefing: (autoRestore) => runSmartDbSupportBriefing(autoRestore),
-  syncLiveWeather3D: (mode, interactive, city) => syncLiveWeather3D(mode, interactive, city),
-  loadAndSpeakLiveNews: (sourceOverride, interactive) => loadAndSpeakLiveNews(sourceOverride, interactive),
-  runEnglishMiniQuiz: () => runEnglishMiniQuiz(),
-  loadNextEnglishLesson: (topicOverride, interactive) => loadNextEnglishLesson(topicOverride, interactive),
-  triggerRandomFeatureOrEffect: (interactive) => triggerRandomFeatureOrEffect(interactive),
-  runPortManager: (action, port, interactive) => runPortManager(action, port, interactive),
-  runGitStatusCheck: (repoPath, interactive) => runGitStatusCheck(repoPath, interactive),
-  runClipboardHistoryCheck: (interactive) => runClipboardHistoryCheck(interactive),
-  createCustomMacroFromText: (name, cmdText) => createCustomMacroFromText(name, cmdText),
-  runMacroRoutine: (name, interactive) => runMacroRoutine(name, interactive),
-  runClipboardTool: (action, text, interactive) => runClipboardTool(action, text, interactive),
-  runSmartWebSearch: (engine, query, interactive) => runSmartWebSearch(engine, query, interactive),
-  runOcrAndSummarize: (interactive) => runOcrAndSummarize(interactive),
-  runOpenLatestScreenshot: (openFolder) => runOpenLatestScreenshot(openFolder),
-  runHardwareAction: (action) => runHardwareAction(action),
-  runPcMedia: (action) => runPcMedia(action),
-  runPcOpen: (target, label) => runPcOpen(target, label),
-  runPcOpenFile: (pathQuery) => runPcOpenFile(pathQuery),
-  runPcScreenshot: () => runPcScreenshot(),
-});
+let _heuristicRouterInstance: HeuristicCommandRouter | null = null;
+async function getHeuristicRouter(): Promise<HeuristicCommandRouter> {
+  if (_heuristicRouterInstance) return _heuristicRouterInstance;
+  const { createHeuristicCommandRouter } = await loadHeuristicRouterModule();
+  _heuristicRouterInstance = createHeuristicCommandRouter({
+    speak: (msg) => speak(msg),
+    pushChatHistory: (role, content) => pushChatHistory(role, content),
+    recordLearnedCommand: (cmd) => recordLearnedCommand(cmd),
+    executeChainedHeuristicCommands: (txt) => executeChainedHeuristicCommands(txt),
+    generateDailySummary: (ins) => generateDailySummary(ins),
+    runMemoryCheck: (interactive) => runMemoryCheck(interactive),
+    runBrowserHistoryCheck: (interactive) => runBrowserHistoryCheck(interactive),
+    runGeminiVisionScreen: (q) => runGeminiVisionScreen(q),
+    runProcessManager: (action, target, interactive) => runProcessManager(action, target, interactive),
+    runDeepSystemControl: (action, param, interactive) => runDeepSystemControl(action, param, interactive),
+    runSmartDbSupportBriefing: (autoRestore) => runSmartDbSupportBriefing(autoRestore),
+    syncLiveWeather3D: (mode, interactive, city) => syncLiveWeather3D(mode, interactive, city),
+    loadAndSpeakLiveNews: (sourceOverride, interactive) => loadAndSpeakLiveNews(sourceOverride, interactive),
+    runEnglishMiniQuiz: () => runEnglishMiniQuiz(),
+    loadNextEnglishLesson: (topicOverride, interactive) => loadNextEnglishLesson(topicOverride, interactive),
+    triggerRandomFeatureOrEffect: (interactive) => triggerRandomFeatureOrEffect(interactive),
+    runPortManager: (action, port, interactive) => runPortManager(action, port, interactive),
+    runGitStatusCheck: (repoPath, interactive) => runGitStatusCheck(repoPath, interactive),
+    runClipboardHistoryCheck: (interactive) => runClipboardHistoryCheck(interactive),
+    createCustomMacroFromText: (name, cmdText) => createCustomMacroFromText(name, cmdText),
+    runMacroRoutine: (name, interactive) => runMacroRoutine(name, interactive),
+    runClipboardTool: (action, text, interactive) => runClipboardTool(action, text, interactive),
+    runSmartWebSearch: (engine, query, interactive) => runSmartWebSearch(engine, query, interactive),
+    runOcrAndSummarize: (interactive) => runOcrAndSummarize(interactive),
+    runOpenLatestScreenshot: (openFolder) => runOpenLatestScreenshot(openFolder),
+    runHardwareAction: (action) => runHardwareAction(action),
+    runPcMedia: (action) => runPcMedia(action),
+    runPcOpen: (target, label) => runPcOpen(target, label),
+    runPcOpenFile: (pathQuery) => runPcOpenFile(pathQuery),
+    runPcScreenshot: () => runPcScreenshot(),
+  });
+  return _heuristicRouterInstance;
+}
 
-export const {
-  tryRunDevMacroWeatherEdgeCommand,
-  fallbackHeuristicCommandHandler,
-} = heuristicRouter;
+export async function tryRunDevMacroWeatherEdgeCommand(
+  ...args: Parameters<HeuristicCommandRouter['tryRunDevMacroWeatherEdgeCommand']>
+) {
+  const router = await getHeuristicRouter();
+  return router.tryRunDevMacroWeatherEdgeCommand(...args);
+}
+
+export async function fallbackHeuristicCommandHandler(
+  ...args: Parameters<HeuristicCommandRouter['fallbackHeuristicCommandHandler']>
+) {
+  const router = await getHeuristicRouter();
+  return router.fallbackHeuristicCommandHandler(...args);
+}
 
 async function saveSemanticMemory(text: string) {
   if (!isOllamaOnline || text.trim().length < 6) return;
@@ -2728,6 +2844,7 @@ async function dispatchAiToolCallInner(
       case 'open_app': {
         const rawTarget = String(params.target || params.app || params.url || '').trim();
         if (rawTarget) {
+          const { resolveToolTarget } = await loadHeuristicRouterModule();
           const resolved = resolveToolTarget(rawTarget);
           const label = params.label || resolved.label;
           await runPcOpen(resolved.target, label);
@@ -3505,6 +3622,7 @@ export async function runDesktopAgentGoal(
   goalText: string,
   onProgress?: (txt: string) => void
 ): Promise<string> {
+  const { runMultiStepDesktopAgent } = await import('./agentLoop');
   const res = await runMultiStepDesktopAgent(goalText, {
     getGeminiKey: () => geminiApiKey,
     getGeminiModel: () => geminiModel,
@@ -4455,7 +4573,7 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
   return false;
 }
 
-const liveWebBuilder = createLiveWebBuilder({
+const liveWebBuilderDeps: LiveWebBuilderDeps = {
   isBusy: () => isBusy,
   setBusy: (v) => { isBusy = v; },
   nextTurnId: () => ++activeTurnSeq,
@@ -4511,7 +4629,22 @@ const liveWebBuilder = createLiveWebBuilder({
       undefined,
       Boolean(jsonMode)
     ),
-});
+};
+
+type LiveWebBuilderInstance = ReturnType<typeof import('./liveWebBuilder')['createLiveWebBuilder']>;
+let liveWebBuilderInstance: LiveWebBuilderInstance | null = null;
+let liveWebBuilderPromise: Promise<LiveWebBuilderInstance> | null = null;
+
+function getLiveWebBuilder(): Promise<LiveWebBuilderInstance> {
+  if (liveWebBuilderInstance) return Promise.resolve(liveWebBuilderInstance);
+  if (!liveWebBuilderPromise) {
+    liveWebBuilderPromise = import('./liveWebBuilder').then((mod) => {
+      liveWebBuilderInstance = mod.createLiveWebBuilder(liveWebBuilderDeps);
+      return liveWebBuilderInstance;
+    });
+  }
+  return liveWebBuilderPromise;
+}
 
 export async function chatWithLocalLlm(
     userText: string,
@@ -4531,8 +4664,11 @@ export async function chatWithLocalLlm(
       : [];
     const hasUserImages = initialImagePaths.length > 0;
 
-    if (!hasUserImages && (await liveWebBuilder.tryHandleChatTurn(userText, opts))) {
-      return;
+    if (!hasUserImages) {
+      const lwb = await getLiveWebBuilder();
+      if (await lwb.tryHandleChatTurn(userText, opts)) {
+        return;
+      }
     }
 
     // Zero-Latency Fast Path: Xử lý tức thì các thao tác máy tính trong 5ms không cần đợi LLM
@@ -4726,6 +4862,7 @@ export async function chatWithLocalLlm(
         ? 'trả lời đầy đủ, rõ ràng, có cấu trúc dựa trên dữ liệu file đang ghim'
         : '2-4 câu ngắn gọn, trọn vẹn ý, tiếng Việt';
 
+      const { COMPACT_LOCAL_TOOLSET_PROMPT } = await import('./assistantPromptTexts');
       const localSystemPrompt = `Bạn là Duck AI Manager - trợ lý 3D đồng hành trên Windows.
 ${COMPACT_LOCAL_TOOLSET_PROMPT}${customSkillsBlock}${compactLongBlock}
 ${temporalStr}${memoryBlock}${pinnedLocalBlock}
@@ -4735,7 +4872,7 @@ YÊU CẦU:
 - Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng kho 209 tools, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
 - Nếu người dùng yêu cầu một tác vụ chuyên biệt mà kho công cụ hiện tại CHƯA CÓ skill phù hợp (ví dụ lấy dữ liệu API đặc thù mới), hãy giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const contextualDesktopPrompt = buildContextualDesktopPrompt(userText);
+      const contextualDesktopPrompt = await buildContextualDesktopPrompt(userText);
       const geminiSystemPrompt = `Bạn là Duck AI Manager - trợ lý AI đồng hành thông minh trên Windows (hỗ trợ Multi-Step ReAct Tool Calling).
 ${contextualDesktopPrompt}${customSkillsBlock}${longMemoryBlock}
 ${temporalStr}${memoryBlock}${pinnedRichBlock}
@@ -4750,7 +4887,8 @@ YÊU CẦU:
 - Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong kho 209+ tools.
 - Nếu kho công cụ thực sự CHƯA CÓ skill chuyên biệt phù hợp, giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const messagesToSend = buildCompactedHistoryWindow(
+      const ctxCompactor = await loadContextCompactor();
+      const messagesToSend = ctxCompactor.buildCompactedHistoryWindow(
         chatHistory,
         userText,
         useGemini ? 14 : 6,
@@ -4849,7 +4987,7 @@ YÊU CẦU:
 
           // Không có tool call -> kiểm tra Self-Verification Retry (A3) trước khi kết thúc
           if (stepToolCalls.length === 0) {
-            const honestyCheck = verifyActionHonesty(userText, stepCleanText, executedTool);
+            const honestyCheck = ctxCompactor.verifyActionHonesty(userText, stepCleanText, executedTool);
             if (
               honestyCheck.spoofDetected &&
               !didSelfVerifyRetry &&
@@ -5090,6 +5228,7 @@ YÊU CẦU:
 
         // Auto-Detect HTML Fallback: nếu model trả nguyên code HTML thay vì gọi create_live_web_app -> tự publish & đẻ trứng chạy thật
         if (!executedTool && wantLiveWebApp) {
+          const { extractHtmlBlockFromReply } = await import('./liveWebBuilder');
           const detectedHtml = extractHtmlBlockFromReply(finalCleanText);
           if (detectedHtml) {
             const autoTitle =
@@ -5143,7 +5282,7 @@ YÊU CẦU:
           }
         }
 
-        const honesty = verifyActionHonesty(userText, finalCleanText, executedTool);
+        const honesty = ctxCompactor.verifyActionHonesty(userText, finalCleanText, executedTool);
         finalCleanText = honesty.cleanedReply;
         if (honesty.spoofDetected && packRoute && packRoute.routed.length > 0) {
           finalCleanText = `[SELF-VERIFY] Phát hiện câu trả lời chưa gọi tool thật; gợi ý chạy tool \`${packRoute.routed[0].tool_name}\`.\n${finalCleanText}`;
@@ -5151,7 +5290,7 @@ YÊU CẦU:
 
         const hasAnyOkTool =
           executedTool && (richTraceThisTurn.length === 0 || richTraceThisTurn.some((t) => t.ok));
-        const sugParsed = extractSuggestedSkillFromTurn(finalCleanText, userText, hasAnyOkTool);
+        const sugParsed = ctxCompactor.extractSuggestedSkillFromTurn(finalCleanText, userText, hasAnyOkTool);
         finalCleanText = sugParsed.cleanedAnswer;
 
         // Detect any image paths mentioned directly in text as well
@@ -5716,7 +5855,7 @@ YÊU CẦU:
           const msg = (event.payload || '').trim();
           if (msg) {
             emitTurnStatus('9ROUTER', msg);
-            liveWebBuilder.handleRouterStatus(msg);
+            liveWebBuilderInstance?.handleRouterStatus(msg);
           }
         });
 
@@ -5724,7 +5863,7 @@ YÊU CẦU:
           if (!isStreamingActive) return;
           const token = event.payload;
           streamingBuffer += token;
-          if (liveWebBuilder.handleRawHtmlStreamChunk(streamingBuffer.length)) {
+          if (liveWebBuilderInstance?.handleRawHtmlStreamChunk(streamingBuffer.length)) {
             return;
           }
             const cleanPartial = sanitizeStreamingText(streamingBuffer);
@@ -5741,6 +5880,11 @@ YÊU CẦU:
               }
             }
           });
+
+        // Khởi tạo lười liveWebBuilder sau khi UI chính đã lên để nhận sự kiện từ Live Web Studio
+        window.setTimeout(() => {
+          void getLiveWebBuilder();
+        }, 700);
 
         // Khôi phục lịch sử hội thoại gần nhất từ SQLite (kết hợp Topic-Clustered Compactor giữ ngữ cảnh dài)
         void invoke<ChatEntry[]>('memory_get_recent_chats', { limit: 16 })
@@ -5805,6 +5949,7 @@ YÊU CẦU:
       }, 90_000);
 
       window.setInterval(() => {
+        if (document.hidden || appState.ecoMode) return;
         void runProactiveCheckIn();
       }, 120_000);
 
@@ -5813,6 +5958,7 @@ YÊU CẦU:
       }, 15_000);
 
       window.setInterval(() => {
+        if (document.hidden) return;
         checkClipboardAndBreakInterval();
       }, 120_000);
     }

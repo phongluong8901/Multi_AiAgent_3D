@@ -361,13 +361,12 @@
   }
 }
 
-body:not(.eco-mode) #companion-dock:not(.is-expanded) .dock-btn-toggle {
-  animation: orbFloatBob 2.4s ease-in-out infinite;
+#companion-dock:not(.is-expanded) .dock-btn-toggle {
+  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s ease;
 }
 
-body:not(.eco-mode) #companion-dock:not(.is-expanded):hover .dock-btn-toggle {
-  animation: none;
-  transform: scale(1.12);
+#companion-dock:not(.is-expanded):hover .dock-btn-toggle {
+  transform: translate3d(0, -2px, 0) scale(1.1);
 }
 
 body:not(.eco-mode) #companion-dock.dock-swoop-in {

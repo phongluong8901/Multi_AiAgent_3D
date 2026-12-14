@@ -7,7 +7,7 @@ import {
   syncChatPullFromCloud,
   syncChatPushToCloud,
   syncChatStreamChunkToCloud,
-} from '../../backend/toolForge';
+} from '../../backend/toolForgeBridge';
 import { chatWithLocalLlm, runDesktopAgentGoal } from '../../backend/assistant';
 import {
   AutomationUiDeps,
