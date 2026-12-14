@@ -331,7 +331,7 @@ export function injectDuckAppRuntimeShim(
   const clean = stripDuckRuntimeShim(rawHtml);
   const safeFallbackId = (fallbackAppId || 'live_app').replace(/[^a-zA-Z0-9_-]/g, '_');
 
-  const shim = `<script data-duck-runtime="1" data-duck-runtime-ver="3">
+  const shim = `<script data-duck-runtime="1" data-duck-runtime-ver="5">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
@@ -1033,8 +1033,190 @@ export function injectDuckAppRuntimeShim(
           return { ok: false, error: err && err.message ? err.message : String(err) };
         }
       }
+    },
+    async pickFiles(opts) {
+      if (!isHttp) return { ok: false, cancelled: false, paths: [], files: [], error: 'Offline mode' };
+      var o = (opts && typeof opts === 'object') ? opts : {};
+      var t0 = Date.now();
+      try {
+        var res = await fetch(withPinQuery('/api/apps/tools/files/pick'), {
+          method: 'POST',
+          headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            title: String(o.title || 'Chọn tệp tin cục bộ'),
+            filter: String(o.filter || 'All files (*.*)|*.*'),
+            multiple: Boolean(o.multiple),
+            pin: lanPin || undefined
+          })
+        });
+        var json = await res.json();
+        var okPick = Boolean(res.ok && json && json.ok !== false);
+        emitApiTrace('FILE', 'pickFiles', okPick, Date.now() - t0, okPick ? ((json.paths && json.paths.length) + ' file(s)') : ((json && json.error) || 'pick error'), o, json);
+        return json && typeof json === 'object' ? json : { ok: false, cancelled: false, paths: [], files: [], error: 'Invalid response' };
+      } catch (err) {
+        var emsg = err && err.message ? err.message : String(err);
+        emitApiTrace('FILE', 'pickFiles', false, Date.now() - t0, emsg, o, { error: emsg });
+        return { ok: false, cancelled: false, paths: [], files: [], error: emsg };
+      }
     }
   };
+
+  window.DuckAppJobs = {
+    async startMcp(server, tool, args) {
+      if (!isHttp) return { ok: false, error: 'Offline mode' };
+      var t0 = Date.now();
+      try {
+        var res = await fetch(withPinQuery('/api/apps/jobs'), {
+          method: 'POST',
+          headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            kind: 'mcp',
+            server: String(server || ''),
+            tool: String(tool || ''),
+            args: (args && typeof args === 'object') ? args : {},
+            pin: lanPin || undefined
+          })
+        });
+        var json = await res.json();
+        emitApiTrace('JOB', 'mcp:' + server + '/' + tool, Boolean(res.ok && json && json.ok), Date.now() - t0, json && json.job ? json.job.id : 'err', args || {}, json);
+        return json;
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    },
+    async startSkill(toolName, args) {
+      if (!isHttp) return { ok: false, error: 'Offline mode' };
+      var t0 = Date.now();
+      try {
+        var res = await fetch(withPinQuery('/api/apps/jobs'), {
+          method: 'POST',
+          headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+          body: JSON.stringify({
+            kind: 'skill',
+            tool_name: String(toolName || ''),
+            args: (args && typeof args === 'object') ? args : {},
+            pin: lanPin || undefined
+          })
+        });
+        var json = await res.json();
+        emitApiTrace('JOB', 'skill:' + toolName, Boolean(res.ok && json && json.ok), Date.now() - t0, json && json.job ? json.job.id : 'err', args || {}, json);
+        return json;
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    },
+    async status(jobId) {
+      if (!isHttp) return { ok: false, error: 'Offline mode' };
+      try {
+        var res = await fetch(withPinQuery('/api/apps/jobs/' + encodeURIComponent(String(jobId || ''))), {
+          cache: 'no-store',
+          headers: withPinHeaders()
+        });
+        return await res.json();
+      } catch (err) {
+        return { ok: false, error: err && err.message ? err.message : String(err) };
+      }
+    },
+    watch(jobId, handlers) {
+      var h = handlers || {};
+      if (!isHttp || typeof EventSource !== 'function') {
+        return function() {};
+      }
+      var es = null;
+      try {
+        es = new EventSource(withPinQuery('/api/apps/jobs/' + encodeURIComponent(String(jobId || '')) + '/events'));
+        es.addEventListener('progress', function(ev) {
+          try {
+            var d = JSON.parse(ev && ev.data ? ev.data : '{}');
+            if (typeof h.onProgress === 'function') h.onProgress(d);
+          } catch (_) {}
+        });
+        es.addEventListener('done', function(ev) {
+          try {
+            var d = JSON.parse(ev && ev.data ? ev.data : '{}');
+            if (d && d.status === 'error' && typeof h.onError === 'function') h.onError(d);
+            else if (typeof h.onDone === 'function') h.onDone(d);
+          } catch (_) {}
+          try { es.close(); } catch (_) {}
+        });
+        es.onerror = function() {
+          try { es.close(); } catch (_) {}
+        };
+      } catch (_) {}
+      return function() {
+        try { if (es) es.close(); } catch (_) {}
+      };
+    }
+  };
+
+  // 2-Way Bridge between Live Web App and 3D Character (Duck)
+  var charListeners = [];
+  var charLastState = { lastClip: '', mood: 'idle', lastEventTs: 0 };
+
+  function dispatchCharacterBridge(payload) {
+    var body = {
+      appId: appId,
+      mood: String((payload && payload.mood) || 'random'),
+      clipId: String((payload && payload.clipId) || ''),
+      message: String((payload && payload.message) || '').slice(0, 240)
+    };
+    if (window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({
+          type: 'duck-character-react',
+          appId: body.appId,
+          mood: body.mood,
+          clipId: body.clipId,
+          message: body.message
+        }, '*');
+        return Promise.resolve({ ok: true, via: 'postMessage' });
+      } catch (_) {}
+    }
+    if (isHttp && typeof fetch === 'function') {
+      return fetch(withPinQuery('/api/apps/character/react'), {
+        method: 'POST',
+        headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(body)
+      })
+        .then(function(r) { return r.json(); })
+        .catch(function(err) { return { ok: false, error: err && err.message ? err.message : String(err) }; });
+    }
+    return Promise.resolve({ ok: false, error: 'Bridge unavailable' });
+  }
+
+  window.DuckCharacter = {
+    react: function(moodOrEvent, message) {
+      return dispatchCharacterBridge({
+        mood: String(moodOrEvent || 'random'),
+        message: message ? String(message) : ''
+      });
+    },
+    say: function(message, mood) {
+      return dispatchCharacterBridge({
+        mood: String(mood || 'random'),
+        message: String(message || '')
+      });
+    },
+    playClip: function(clipId, message) {
+      return dispatchCharacterBridge({
+        mood: 'clip',
+        clipId: String(clipId || ''),
+        message: message ? String(message) : ''
+      });
+    },
+    getState: function() {
+      return Object.assign({}, charLastState);
+    },
+    onEvent: function(cb) {
+      if (typeof cb !== 'function') return function() {};
+      charListeners.push(cb);
+      return function() {
+        var idx = charListeners.indexOf(cb);
+        if (idx >= 0) charListeners.splice(idx, 1);
+      };
+    }
+  };
+  window.DuckPet = window.DuckCharacter;
 
   function reportRuntimeErr(msg, line) {
     try {
@@ -1096,6 +1278,125 @@ export function injectDuckAppRuntimeShim(
     var reason = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Unhandled promise rejection';
     reportRuntimeErr(reason, 0);
   });
+
+  // Visual Element Picker ("Chọn vùng trên Web để sửa")
+  var pickerActive = false;
+  var pickerBox = null;
+  var pickerLabel = null;
+  var pickerHoverEl = null;
+
+  function ensurePickerOverlay() {
+    if (!pickerBox && document.body) {
+      pickerBox = document.createElement('div');
+      pickerBox.setAttribute('data-duck-picker', '1');
+      pickerBox.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #38bdf8;background:rgba(56,189,248,0.14);border-radius:6px;display:none;box-shadow:0 0 0 1px rgba(15,23,42,0.8);';
+      pickerLabel = document.createElement('div');
+      pickerLabel.setAttribute('data-duck-picker', '1');
+      pickerLabel.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483647;background:#0f172a;color:#38bdf8;border:1px solid rgba(56,189,248,0.5);font:600 11px/1.3 monospace;padding:2px 7px;border-radius:5px;display:none;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+      document.body.appendChild(pickerBox);
+      document.body.appendChild(pickerLabel);
+    }
+  }
+
+  function buildElementSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) return '#' + el.id;
+    var parts = [];
+    var cur = el;
+    for (var depth = 0; cur && cur.nodeType === 1 && depth < 4; depth++) {
+      var tag = cur.tagName.toLowerCase();
+      if (cur.id) { parts.unshift('#' + cur.id); break; }
+      var cls = (cur.className && typeof cur.className === 'string')
+        ? cur.className.trim().split(/\\s+/).filter(function(c){ return c && c.indexOf('is-') !== 0; }).slice(0, 2)
+        : [];
+      var seg = tag + (cls.length ? '.' + cls.join('.') : '');
+      parts.unshift(seg);
+      cur = cur.parentElement;
+      if (cur && cur.tagName && cur.tagName.toLowerCase() === 'body') break;
+    }
+    return parts.join(' > ');
+  }
+
+  function setPickerMode(active) {
+    pickerActive = Boolean(active);
+    ensurePickerOverlay();
+    if (!pickerActive) {
+      pickerHoverEl = null;
+      if (pickerBox) pickerBox.style.display = 'none';
+      if (pickerLabel) pickerLabel.style.display = 'none';
+      if (document.body) document.body.style.cursor = '';
+    } else if (document.body) {
+      document.body.style.cursor = 'crosshair';
+    }
+  }
+
+  document.addEventListener('mousemove', function(ev) {
+    if (!pickerActive) return;
+    var el = ev.target;
+    if (!el || el.nodeType !== 1 || el.getAttribute('data-duck-picker') === '1') return;
+    pickerHoverEl = el;
+    ensurePickerOverlay();
+    var rect = el.getBoundingClientRect();
+    if (pickerBox) {
+      pickerBox.style.display = 'block';
+      pickerBox.style.left = rect.left + 'px';
+      pickerBox.style.top = rect.top + 'px';
+      pickerBox.style.width = rect.width + 'px';
+      pickerBox.style.height = rect.height + 'px';
+    }
+    if (pickerLabel) {
+      pickerLabel.style.display = 'block';
+      pickerLabel.textContent = buildElementSelector(el);
+      pickerLabel.style.left = Math.max(4, rect.left) + 'px';
+      pickerLabel.style.top = Math.max(4, rect.top - 24) + 'px';
+    }
+  }, true);
+
+  document.addEventListener('click', function(ev) {
+    if (!pickerActive) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    var el = pickerHoverEl || ev.target;
+    setPickerMode(false);
+    if (!el || el.nodeType !== 1) return;
+    var sel = buildElementSelector(el);
+    var snippet = '';
+    try { snippet = String(el.outerHTML || '').slice(0, 1200); } catch (_) {}
+    var textPreview = '';
+    try { textPreview = String(el.innerText || el.textContent || '').trim().slice(0, 140); } catch (_) {}
+    try {
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({
+          type: 'duck-element-picked',
+          appId: appId,
+          selector: sel,
+          tag: el.tagName ? el.tagName.toLowerCase() : '',
+          id: el.id || '',
+          textPreview: textPreview,
+          outerHtmlSnippet: snippet
+        }, '*');
+      }
+    } catch (_) {}
+  }, true);
+
+  window.addEventListener('message', function(ev) {
+    var d = ev && ev.data;
+    if (!d || typeof d !== 'object') return;
+    if (d.type === 'duck-toggle-element-picker') {
+      setPickerMode(Boolean(d.active));
+      return;
+    }
+    if (d.type === 'duck-character-event') {
+      charLastState = {
+        lastClip: String(d.clipId || charLastState.lastClip || ''),
+        mood: String(d.kind || d.mood || charLastState.mood || 'idle'),
+        lastEventTs: Number(d.ts || Date.now())
+      };
+      for (var ci = 0; ci < charListeners.length; ci++) {
+        try { charListeners[ci](d); } catch (_) {}
+      }
+    }
+  });
 })();
 </script>`;
 
@@ -1108,6 +1409,96 @@ export function injectDuckAppRuntimeShim(
     return clean.replace(/<html([^>]*)>/i, `<html$1>\n<head>\n${injection}\n</head>`);
   }
   return `${injection}\n${clean}`;
+}
+
+/**
+ * AST/Section Context Slicing for large (>20 KB) Live Web App refinements.
+ * Instead of blindly truncating HTML at 16-24 KB (which chops off bottom <script> functions),
+ * this preserves:
+ *  1) Compact DOM ID / onclick skeleton
+ *  2) Complete JS function signature index across all inline scripts
+ *  3) Keyword-matched HTML/JS sections relevant to the user's refine instruction
+ *  4) Script tail so closing hooks & init() remain visible
+ */
+export function buildSmartRefineContext(
+  rawHtml: string,
+  instruction: string,
+  maxChars = 22000
+): string {
+  const html = stripDuckRuntimeShim(rawHtml || '').trim();
+  if (html.length <= maxChars) return html;
+
+  // 1) Extract DOM IDs and inline handlers
+  const domIds: string[] = [];
+  const idRe = /\bid\s*=\s*["']([a-zA-Z0-9_-]{2,64})["']/g;
+  let m: RegExpExecArray | null;
+  while ((m = idRe.exec(html)) !== null && domIds.length < 80) {
+    if (!domIds.includes(m[1])) domIds.push(m[1]);
+  }
+
+  // 2) Extract all inline JS function / const arrow signatures
+  const fnSigs: string[] = [];
+  const scriptRe = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
+  let allScriptBody = '';
+  while ((m = scriptRe.exec(html)) !== null) {
+    allScriptBody += '\n' + (m[1] || '');
+  }
+  const fnRe = /(?:^|\n)\s*((?:async\s+)?function\s+[a-zA-Z_$][a-zA-Z0-9_$]*\s*\([^)]*\)|(?:const|let|var)\s+[a-zA-Z_$][a-zA-Z0-9_$]*\s*=\s*(?:async\s*)?\([^)]*\)\s*=>)/g;
+  while ((m = fnRe.exec(allScriptBody)) !== null && fnSigs.length < 90) {
+    const sig = m[1].replace(/\s+/g, ' ').trim();
+    if (sig && !fnSigs.includes(sig)) fnSigs.push(sig);
+  }
+
+  // 3) Score chunks by instruction keywords
+  const keywords = (instruction || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9_#-]+/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3)
+    .slice(0, 14);
+
+  const lines = html.split('\n');
+  const matchedWindows: string[] = [];
+  if (keywords.length > 0) {
+    const hitLines: number[] = [];
+    for (let i = 0; i < lines.length; i++) {
+      const low = lines[i].toLowerCase();
+      if (keywords.some((kw) => low.includes(kw))) {
+        hitLines.push(i);
+      }
+    }
+    const merged: Array<[number, number]> = [];
+    for (const ln of hitLines) {
+      const s = Math.max(0, ln - 8);
+      const e = Math.min(lines.length - 1, ln + 12);
+      if (merged.length > 0 && s <= merged[merged.length - 1][1] + 2) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+      } else {
+        merged.push([s, e]);
+      }
+      if (merged.length >= 10) break;
+    }
+    for (const [s, e] of merged) {
+      matchedWindows.push(`/* Lines ${s + 1}-${e + 1} */\n` + lines.slice(s, e + 1).join('\n'));
+    }
+  }
+
+  const headBudget = Math.floor(maxChars * 0.36);
+  const tailBudget = Math.floor(maxChars * 0.34);
+  const matchedBudget = Math.max(2000, maxChars - headBudget - tailBudget - 1800);
+
+  const headerIndex =
+    `<!-- [SMART REFINE CONTEXT: total=${html.length} chars] -->\n` +
+    `<!-- DOM IDs (${domIds.length}): ${domIds.slice(0, 50).join(', ')} -->\n` +
+    `<!-- JS Functions (${fnSigs.length}): ${fnSigs.slice(0, 50).join(' | ')} -->\n`;
+
+  const headSlice = html.slice(0, headBudget);
+  const matchedSlice = matchedWindows.length > 0
+    ? `\n<!-- [MATCHED SECTIONS FOR INSTRUCTION] -->\n${matchedWindows.join('\n...\n').slice(0, matchedBudget)}\n`
+    : '';
+  const tailSlice = `\n<!-- [SCRIPT & BODY TAIL] -->\n${html.slice(Math.max(headBudget, html.length - tailBudget))}`;
+
+  return (headerIndex + headSlice + matchedSlice + tailSlice).slice(0, maxChars + 1200);
 }
 
 export function sanitizeGeneratedWebAppHtml(rawHtml: string): string {
@@ -1518,8 +1909,23 @@ export function buildSmokeTestHarnessScript(
       var hit = findProbe(fullKey);
       if (hit === null && tn) hit = findProbe(tn);
       return { ok: true, server: srv, tool: tn, data: hit !== null ? clone(hit) : {} };
-    }
+    },
+    async pickFiles() { return { ok: true, cancelled: false, paths: [], files: [] }; }
   };
+  window.DuckAppJobs = {
+    async startMcp(s, t) { return { ok: true, job: { id: 'smoke_job', status: 'done', target: s + '/' + t } }; },
+    async startSkill(t) { return { ok: true, job: { id: 'smoke_job', status: 'done', target: t } }; },
+    async status() { return { ok: true, job: { id: 'smoke_job', status: 'done', progress: 100 } }; },
+    watch() { return function() {}; }
+  };
+  window.DuckCharacter = {
+    async react() { return { ok: true }; },
+    async say() { return { ok: true }; },
+    async playClip() { return { ok: true }; },
+    getState() { return { lastClip: '', mood: 'idle', lastEventTs: 0 }; },
+    onEvent() { return function() {}; }
+  };
+  window.DuckPet = window.DuckCharacter;
   window.addEventListener('error', function(ev) {
     errs.push(String((ev && ev.message) || 'Script runtime error'));
   });
@@ -1527,6 +1933,27 @@ export function buildSmokeTestHarnessScript(
     var r = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : 'Unhandled promise rejection';
     errs.push(String(r));
   });
+  setTimeout(function() {
+    // Auto-Click Smoke Test: click up to 4 safe non-destructive tabs/buttons before final audit
+    try {
+      var clickables = document.querySelectorAll('[data-tab], .dui-tab, button[onclick]');
+      var clickedCount = 0;
+      var destructiveRe = /delete|xóa|xoa|clear|reset|remove|logout|đăng xuất|destroy|drop/i;
+      for (var ci = 0; ci < clickables.length && clickedCount < 4; ci++) {
+        var btn = clickables[ci];
+        if (!btn || btn.disabled) continue;
+        var labelTxt = String(btn.innerText || btn.textContent || '');
+        var ocAttr = String(btn.getAttribute('onclick') || '');
+        if (destructiveRe.test(labelTxt) || destructiveRe.test(ocAttr)) continue;
+        try {
+          btn.click();
+          clickedCount++;
+        } catch (clickErr) {
+          errs.push('Auto-Click Smoke Error: ' + (clickErr && clickErr.message ? clickErr.message : String(clickErr)));
+        }
+      }
+    } catch (_) {}
+  }, 360);
   setTimeout(function() {
     var txt = document.body && document.body.innerText ? document.body.innerText.trim() : '';
     var txtLen = txt.length;

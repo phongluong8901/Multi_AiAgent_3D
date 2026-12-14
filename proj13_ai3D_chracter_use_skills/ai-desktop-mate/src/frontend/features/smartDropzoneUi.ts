@@ -328,6 +328,40 @@ function renderDropzoneContent() {
     },
   });
 
+  const TABULAR_DIFF_EXTS = new Set(['csv', 'tsv', 'xlsx', 'xls', 'json', 'jsonl', 'ndjson']);
+  const tabularPaths = currentItems
+    .filter((it): it is string => typeof it === 'string' && TABULAR_DIFF_EXTS.has(itemExt(it)));
+
+  if (tabularPaths.length === 2) {
+    actions.unshift({
+      id: 'compare_two_tabular_files',
+      title: 'So Sánh 2 File Dữ Liệu (Diff & Delta Dashboard)',
+      sub: 'Đối chiếu số dòng, chênh lệch Tổng/TB và vẽ biểu đồ biến động % giữa 2 kỳ',
+      accent: 'emerald',
+      iconSvg: SVG_SPARK,
+      run: async () => {
+        if (isBusyRunning) return;
+        isBusyRunning = true;
+        setStatusBox('[DIFF] Đang đối chiếu dữ liệu giữa 2 file...', 'info');
+        try {
+          const diffAnalysis = await invoke<IngestedFileAnalysis>('compare_tabular_files', {
+            pathA: tabularPaths[0],
+            pathB: tabularPaths[1],
+          });
+          closeSmartDropzoneModal();
+          hostRef?.openDashboard(diffAnalysis);
+          playSuccessChimeSound(appState.posX);
+          hostRef?.speakMessage(diffAnalysis.quick_overview);
+        } catch (err) {
+          playAlertBeep(appState.posX);
+          setStatusBox(`[DIFF ERR] ${String(err)}`, 'err');
+        } finally {
+          isBusyRunning = false;
+        }
+      },
+    });
+  }
+
   if (hasCodeOrLog) {
     actions.push({
       id: 'ai_debug_code',

@@ -211,6 +211,8 @@ export const workspaceChatModalHtml = `
       overflow-wrap: anywhere;
       word-break: break-word;
       min-width: 0;
+      content-visibility: auto;
+      contain-intrinsic-size: auto 96px;
     }
     .dws-msg.user {
       align-self: flex-end;
@@ -585,6 +587,7 @@ export const workspaceChatModalHtml = `
       </div>
 
       <div style="display: flex; align-items: center; gap: 5px; flex-shrink: 0;">
+        <button id="dws-perf-hud-pill" class="badge" type="button" style="cursor: pointer; font-size: 9.5px; background: rgba(16, 185, 129, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.38); text-transform: none;" title="Bấm để bật/tắt nhanh Chế độ Tiết kiệm (Eco Mode)">[Balanced]</button>
         <button id="tf-auth-header-badge" class="badge tf-badge-warn" type="button" style="cursor: pointer; font-size: 9.5px; max-width: 138px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: inline-block; text-align: left;" title="Mở tab Cộng Đồng Cloud &amp; Đăng nhập Google">[GUEST]</button>
         <button id="btn-dws-minimize" class="icon-btn-tiny" type="button" title="Tạm ẩn cửa sổ để thao tác ứng dụng bên dưới (Zalo, trình duyệt...)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">

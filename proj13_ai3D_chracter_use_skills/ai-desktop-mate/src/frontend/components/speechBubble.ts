@@ -178,60 +178,196 @@ export const speechBubbleHtml = `
     </svg>
   </div>
 
-  <!-- MODAL DASHBOARD PHÂN TÍCH FILE SAU KHI HẤP THỤ -->
+  <!-- MODAL DASHBOARD PHÂN TÍCH FILE (5-TAB BI WORKSPACE) -->
   <div id="file-dashboard-modal" class="glass-panel" style="display: none;">
     <div class="fd-header">
-      <div>
-        <div id="fd-title" class="fd-title">[FILE DASHBOARD] Đang phân tích...</div>
-        <div id="fd-meta" class="fd-meta">--</div>
+      <div class="fd-header-brand">
+        <span class="fd-header-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 3v18h18"></path>
+            <rect x="7" y="10" width="3" height="7" rx="1"></rect>
+            <rect x="12" y="6" width="3" height="11" rx="1"></rect>
+            <rect x="17" y="13" width="3" height="4" rx="1"></rect>
+          </svg>
+        </span>
+        <div style="min-width: 0; flex: 1;">
+          <div id="fd-title" class="fd-title">[FILE DASHBOARD] Đang phân tích...</div>
+          <div id="fd-meta" class="fd-meta">--</div>
+        </div>
       </div>
-      <button id="btn-fd-close" class="icon-btn-tiny" type="button" title="Đóng Dashboard Phân Tích">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
+      <div class="fd-header-actions">
+        <select id="fd-sample-select" class="dash-select" style="padding: 5px 10px; font-size: 11.5px; max-width: 225px;" title="Nạp nhanh bộ dữ liệu mẫu chuẩn chuyên gia"></select>
+        <select id="fd-sheet-select" class="dash-select" style="display: none; padding: 5px 10px; font-size: 11.5px;" title="Chuyển Sheet Excel"></select>
+        <button id="btn-fd-fullscreen" class="btn-tiny" type="button" title="Mở rộng toàn màn hình / Thu gọn">Rộng</button>
+        <button id="btn-fd-close" class="icon-btn-tiny" type="button" title="Đóng Dashboard Phân Tích">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- THANH 6 TAB CHUYÊN NGHIỆP (BAO GỒM POWER BI CANVAS) -->
+    <div class="fd-tabs-bar" role="tablist" aria-label="Các tab Dashboard dữ liệu">
+      <button class="fd-tab-btn active" type="button" data-fd-tab="overview">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>
+        <span>Tổng Quan</span>
+      </button>
+      <button class="fd-tab-btn" type="button" data-fd-tab="powerbi">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+        <span>Power BI</span>
+      </button>
+      <button class="fd-tab-btn" type="button" data-fd-tab="profile">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"></path><path d="M18 20V4"></path><path d="M6 20v-4"></path><circle cx="12" cy="7" r="2"></circle></svg>
+        <span>Hồ Sơ Dữ Liệu</span>
+      </button>
+      <button class="fd-tab-btn" type="button" data-fd-tab="table">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+        <span>Bảng Dữ Liệu</span>
+      </button>
+      <button class="fd-tab-btn" type="button" data-fd-tab="ai">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+        <span>Hỏi AI</span>
+      </button>
+      <button class="fd-tab-btn" type="button" data-fd-tab="source">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
+        <span>Văn Bản</span>
       </button>
     </div>
 
-    <div id="fd-kpi-grid" class="fd-kpi-grid"></div>
+    <div class="fd-body-scroll">
+      <!-- TAB 1: TỔNG QUAN & BIỂU ĐỒ FULL-WIDTH -->
+      <div id="fd-pane-overview" class="fd-tab-pane">
+        <div id="fd-kpi-grid" class="fd-kpi-grid"></div>
 
-    <div id="fd-ai-summary-section" class="fd-section" style="display: none; border-color: rgba(167, 139, 250, 0.45); background: rgba(76, 29, 149, 0.16);">
-      <div class="fd-sec-label" style="color: #ddd6fe;">TÓM TẮT ĐẦY ĐỦ TỪ AI</div>
-      <div id="fd-ai-summary-box" class="fd-excerpt-box" style="max-height: 170px;"></div>
-    </div>
+        <div id="fd-overview-actions" class="fd-overview-actions">
+          <div id="fd-overview-highlight" class="fd-overview-highlight">--</div>
+          <div class="fd-overview-btns">
+            <button id="btn-fd-jump-pbi" class="btn-tiny accent" type="button">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="1"></rect><rect x="14" y="3" width="7" height="5" rx="1"></rect><rect x="14" y="12" width="7" height="9" rx="1"></rect><rect x="3" y="16" width="7" height="5" rx="1"></rect></svg>
+              <span>Mở Power BI</span>
+            </button>
+            <button id="btn-fd-jump-table" class="btn-tiny" type="button">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="9" y1="21" x2="9" y2="9"></line></svg>
+              <span>Bảng Dữ Liệu</span>
+            </button>
+            <button id="btn-fd-jump-ai" class="btn-tiny" type="button">
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
+              <span>Hỏi AI</span>
+            </button>
+          </div>
+        </div>
 
-    <div id="fd-chart-section" class="fd-section" style="display: none;">
-      <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px;">
-        <div class="fd-sec-label" style="margin-bottom: 0;">BIỂU ĐỒ CHUYÊN GIA SỐ LIỆU (AUTO-INSIGHT)</div>
-        <div id="fd-col-tabs" class="fd-col-tabs"></div>
+        <div id="fd-eda-grid" class="fd-eda-grid" style="display: none; margin-top: 10px;">
+          <div class="fd-eda-card">
+            <div class="fd-sec-label" style="margin-bottom: 8px;">BÁO CÁO CHUYÊN GIA TỰ ĐỘNG (AUTO-EDA)</div>
+            <div id="fd-eda-insights" class="fd-eda-list"></div>
+          </div>
+          <div class="fd-eda-card">
+            <div class="fd-sec-label" style="margin-bottom: 8px;">BẢN ĐỒ CỘT &amp; PHÂN PHỐI NHANH (BẤM ĐỂ XEM)</div>
+            <div id="fd-eda-colmap" class="fd-col-map-grid"></div>
+          </div>
+        </div>
+
+        <div id="fd-chart-section" class="fd-section" style="display: none; margin-top: 10px;">
+          <div class="fd-chart-head">
+            <div class="fd-sec-label" style="margin-bottom: 0;">BIỂU ĐỒ TƯƠNG TÁC &amp; PHÂN TÍCH NHANH</div>
+            <div id="fd-col-tabs" class="fd-col-tabs"></div>
+          </div>
+          <div id="fd-expert-insights" class="fd-expert-insights"></div>
+          <div class="fd-chart-toolbar">
+            <div id="fd-chart-type-tabs" class="fd-chart-type-tabs"></div>
+            <div id="fd-pivot-controls" class="fd-scatter-controls" style="display: none;"></div>
+            <div id="fd-scatter-controls" class="fd-scatter-controls" style="display: none;"></div>
+          </div>
+          <div style="position: relative;">
+            <div id="fd-chart-bars" class="fd-chart-stage"></div>
+            <div id="fd-chart-tooltip" class="fd-chart-tooltip" style="display: none;"></div>
+          </div>
+        </div>
       </div>
-      <div id="fd-expert-insights" class="fd-expert-insights"></div>
-      <div class="fd-chart-toolbar">
-        <div id="fd-chart-type-tabs" class="fd-chart-type-tabs"></div>
-        <div id="fd-scatter-controls" class="fd-scatter-controls" style="display: none;"></div>
+
+      <!-- TAB 2: POWER BI INTERACTIVE CANVAS -->
+      <div id="fd-pane-powerbi" class="fd-tab-pane" style="display: none;">
+        <div id="fd-powerbi-canvas" class="pbi-canvas"></div>
       </div>
-      <div id="fd-chart-bars" class="fd-chart-stage"></div>
-    </div>
 
-    <div id="fd-stats-section" class="fd-section" style="display: none;">
-      <div class="fd-sec-label">THỐNG KÊ TOÁN HỌC CÁC CỘT SỐ</div>
-      <div id="fd-stats-grid" class="fd-stats-grid"></div>
-    </div>
+      <!-- TAB 3: HỒ SƠ CHẤT LƯỢNG DỮ LIỆU & THỐNG KÊ TOÁN HỌC -->
+      <div id="fd-pane-profile" class="fd-tab-pane" style="display: none;">
+        <div id="fd-quality-banner" class="fd-section" style="margin-bottom: 12px;"></div>
+        <div id="fd-stats-section" class="fd-section" style="display: none; margin-bottom: 12px;">
+          <div class="fd-sec-label">THỐNG KÊ TOÁN HỌC CHI TIẾT CÁC CỘT SỐ</div>
+          <div id="fd-stats-grid" class="fd-stats-grid"></div>
+        </div>
+        <div id="fd-corr-section" class="fd-section" style="display: none;">
+          <div class="fd-sec-label">CẶP CỘT TƯƠNG QUAN MẠNH NHẤT (PEARSON TOÀN FILE)</div>
+          <div id="fd-corr-list" class="fd-corr-list"></div>
+        </div>
+      </div>
 
-    <div id="fd-table-section" class="fd-section" style="display: none;">
-      <div class="fd-sec-label">BẢNG DỮ LIỆU MẪU</div>
-      <div id="fd-table-wrap" class="fd-table-wrap"></div>
-    </div>
+      <!-- TAB 3: BẢNG DỮ LIỆU TƯƠNG TÁC -->
+      <div id="fd-pane-table" class="fd-tab-pane" style="display: none;">
+        <div id="fd-table-section" class="fd-section" style="display: none;">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <div class="fd-sec-label" style="margin-bottom: 0;">BẢNG DỮ LIỆU TƯƠNG TÁC (BẤM TIÊU ĐỀ CỘT ĐỂ SẮP XẾP)</div>
+            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+              <input id="fd-table-search" class="dash-input" type="text" placeholder="Tìm nhanh trong bảng..." style="width: 230px; padding: 6px 10px; font-size: 12px;" />
+              <span id="fd-table-page-info" style="font-size: 11.5px; color: #94a3b8;">--</span>
+              <button id="btn-fd-page-prev" class="btn-tiny" type="button">Trước</button>
+              <button id="btn-fd-page-next" class="btn-tiny" type="button">Sau</button>
+            </div>
+          </div>
+          <div id="fd-table-wrap" class="fd-table-wrap" style="max-height: 460px;"></div>
+        </div>
+      </div>
 
-    <div id="fd-excerpt-section" class="fd-section" style="display: none;">
-      <div class="fd-sec-label">VĂN BẢN TRÍCH XUẤT / OCR</div>
-      <div id="fd-excerpt-box" class="fd-excerpt-box"></div>
+      <!-- TAB 4: HỎI AI & TÓM TẮT -->
+      <div id="fd-pane-ai" class="fd-tab-pane" style="display: none;">
+        <div class="fd-section" style="margin-bottom: 12px;">
+          <div class="fd-sec-label">HỎI ĐÁP TRỰC TIẾP VỀ FILE DỮ LIỆU NÀY</div>
+          <div class="fd-ask-bar">
+            <input id="fd-ask-ai-input" class="dash-input" type="text" placeholder="Nhập câu hỏi (vd: Top 5 cao nhất, phân tích xu hướng, tìm ngoại lai...)..." style="flex: 1; padding: 8px 12px; font-size: 12.5px;" />
+            <button id="btn-fd-ask-ai" class="btn-tiny accent" type="button" style="padding: 8px 14px;">Hỏi AI</button>
+            <button id="btn-fd-summarize" class="btn-tiny" type="button" style="padding: 8px 12px; background: rgba(139, 92, 246, 0.25); border-color: rgba(167, 139, 250, 0.5); color: #e9d5ff;">Tóm Tắt Tự Động</button>
+          </div>
+          <div class="fd-ai-chips">
+            <button class="fd-ai-chip" type="button" data-fd-q="Liệt kê Top 5 bản ghi nổi bật nhất và giải thích ngắn gọn.">Top 5 nổi bật</button>
+            <button class="fd-ai-chip" type="button" data-fd-q="Kiểm tra các giá trị ngoại lai (outliers), dữ liệu thiếu và đề xuất làm sạch.">Soi bất thường &amp; làm sạch</button>
+            <button class="fd-ai-chip" type="button" data-fd-q="Viết tóm tắt điều hành (Executive Summary) 5 gạch đầu dòng cho báo cáo.">Tóm tắt báo cáo</button>
+            <button class="fd-ai-chip" type="button" data-fd-q="Đề xuất 3 hành động tối ưu cụ thể dựa trên số liệu trong file này.">Đề xuất hành động</button>
+          </div>
+        </div>
+
+        <div id="fd-ai-summary-section" class="fd-section" style="display: none; border-color: rgba(167, 139, 250, 0.45); background: rgba(76, 29, 149, 0.16);">
+          <div class="fd-sec-label" style="color: #ddd6fe;">KẾT QUẢ PHÂN TÍCH TỪ AI</div>
+          <div id="fd-ai-summary-box" class="fd-excerpt-box" style="max-height: 360px; font-size: 13px; line-height: 1.6;"></div>
+        </div>
+      </div>
+
+      <!-- TAB 5: VĂN BẢN / NGUỒN THÔ -->
+      <div id="fd-pane-source" class="fd-tab-pane" style="display: none;">
+        <div id="fd-excerpt-section" class="fd-section">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+            <div class="fd-sec-label" style="margin-bottom: 0;">VĂN BẢN TRÍCH XUẤT / NGUỒN DỮ LIỆU THÔ</div>
+            <button id="btn-fd-copy-source" class="btn-tiny" type="button">Copy Văn Bản</button>
+          </div>
+          <div id="fd-excerpt-box" class="fd-excerpt-box" style="max-height: 460px;"></div>
+        </div>
+      </div>
     </div>
 
     <div class="fd-footer">
-      <button id="btn-fd-summarize" class="btn-footer" type="button" style="background: rgba(139, 92, 246, 0.25); border-color: rgba(167, 139, 250, 0.5); color: #e9d5ff;">Tóm Tắt File (AI)</button>
-      <button id="btn-fd-copy" class="btn-footer" type="button">Copy Báo Cáo</button>
-      <button id="btn-fd-close-footer" class="btn-footer" type="button">Đóng</button>
+      <div class="fd-footer-left">
+        <button id="btn-fd-export-svg" class="btn-footer" type="button">Tải Biểu Đồ (.svg)</button>
+        <button id="btn-fd-export-csv" class="btn-footer" type="button">Xuất CSV</button>
+        <button id="btn-fd-export-html" class="btn-footer" type="button">Xuất Báo Cáo HTML</button>
+        <button id="btn-fd-copy" class="btn-footer" type="button">Copy Báo Cáo</button>
+      </div>
+      <div class="fd-footer-right">
+        <button id="btn-fd-open-liveweb" class="btn-footer" type="button" style="background: rgba(14, 165, 233, 0.22); border-color: rgba(56, 189, 248, 0.52); color: #bae6fd;">Live Web Dashboard</button>
+        <button id="btn-fd-close-footer" class="btn-footer" type="button">Đóng</button>
+      </div>
     </div>
   </div>
 

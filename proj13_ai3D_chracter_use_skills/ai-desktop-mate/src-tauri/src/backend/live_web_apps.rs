@@ -1015,6 +1015,52 @@ pub fn live_app_rollback(
 }
 
 #[tauri::command]
+pub fn live_app_open_native_window(
+    app: AppHandle,
+    p2p: State<'_, P2pState>,
+    id: String,
+    title: Option<String>,
+) -> Result<String, String> {
+    let clean_id = sanitize_app_id(&id);
+    if clean_id.is_empty() {
+        return Err("ID ứng dụng không hợp lệ.".to_string());
+    }
+    let (_, port) = p2p.get_local_http_origin();
+    let url_str = format!("http://127.0.0.1:{port}/apps/{clean_id}");
+    let win_label = format!(
+        "liveapp_{}",
+        clean_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .take(40)
+            .collect::<String>()
+    );
+    if let Some(existing) = app.get_webview_window(&win_label) {
+        let _ = existing.unminimize();
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        return Ok(win_label);
+    }
+    let parsed_url: tauri::Url = url_str
+        .parse()
+        .map_err(|e| format!("URL Live Web App không hợp lệ: {e}"))?;
+    let win_title = title
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("Duck Live App - {clean_id}"));
+    tauri::WebviewWindowBuilder::new(&app, &win_label, tauri::WebviewUrl::External(parsed_url))
+        .title(&win_title)
+        .inner_size(1160.0, 760.0)
+        .min_inner_size(420.0, 360.0)
+        .resizable(true)
+        .decorations(true)
+        .center()
+        .build()
+        .map_err(|e| format!("Không tạo được cửa sổ Native cho Live Web App: {e}"))?;
+    Ok(win_label)
+}
+
+#[tauri::command]
 pub fn live_app_delete(app: AppHandle, id: String) -> Result<bool, String> {
     let clean_id = sanitize_app_id(&id);
     if clean_id.is_empty() {

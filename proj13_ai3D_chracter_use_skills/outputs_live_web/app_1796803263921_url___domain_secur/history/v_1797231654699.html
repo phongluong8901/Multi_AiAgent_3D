@@ -282,7 +282,7 @@
 .dui-heatmap-cell:hover { transform: scale(1.14); filter: brightness(1.2); }
 .dui-table-wrap { width: 100%; min-width: 0; overflow-x: auto; border-radius: var(--dui-radius); }
 
-:root{--dui-accent:#10b981;}
+:root{--dui-accent:#0ea5e9;}
 </style>
 <script data-duck-ui="1" data-duck-ui-ver="5">
 
@@ -1689,32 +1689,23 @@
 })();
 
 </script>
-<script data-duck-runtime="1" data-duck-runtime-ver="3">
+<script data-duck-runtime="1" data-duck-runtime-ver="2">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
   var pathMatch = (typeof location !== 'undefined' && location.pathname)
     ? location.pathname.match(/\/apps\/([^\/]+)/)
     : null;
-  var appId = (typeof window !== 'undefined' && window.__DUCK_APP_ID__)
-    ? String(window.__DUCK_APP_ID__)
-    : ((pathMatch && pathMatch[1]) ? pathMatch[1] : "app_1797218634938_vn_stock_tracker");
+  var appId = (pathMatch && pathMatch[1]) ? pathMatch[1] : "app_1796803263921_url___domain_secur";
   var storageKey = 'duck_live_app_db_' + appId;
-  var kvStorageKey = 'duck_live_app_kv_' + appId;
   var isHttp = typeof location !== 'undefined' && (location.protocol === 'http:' || location.protocol === 'https:');
-  var searchParams = (typeof location !== 'undefined' && location.search)
-    ? new URLSearchParams(location.search)
-    : null;
-  var lanPin = searchParams ? (searchParams.get('pin') || '') : '';
-  var appToken = (typeof window !== 'undefined' && window.__DUCK_APP_TOKEN__)
-    ? String(window.__DUCK_APP_TOKEN__)
-    : (searchParams ? (searchParams.get('token') || '') : '');
+  var lanPin = (typeof location !== 'undefined' && location.search)
+    ? (new URLSearchParams(location.search).get('pin') || '')
+    : '';
 
   function withPinQuery(url) {
-    var out = url;
-    if (lanPin) out += (out.indexOf('?') === -1 ? '?' : '&') + 'pin=' + encodeURIComponent(lanPin);
-    if (appToken) out += (out.indexOf('?') === -1 ? '?' : '&') + 'token=' + encodeURIComponent(appToken);
-    return out;
+    if (!lanPin) return url;
+    return url + (url.indexOf('?') === -1 ? '?' : '&') + 'pin=' + encodeURIComponent(lanPin);
   }
 
   function withPinHeaders(extra) {
@@ -1724,8 +1715,6 @@
       for (var i = 0; i < ks.length; i++) out[ks[i]] = extra[ks[i]];
     }
     if (lanPin) out['X-Duck-Pin'] = lanPin;
-    if (appToken) out['X-Duck-App-Token'] = appToken;
-    if (appId) out['X-Duck-App-Id'] = appId;
     return out;
   }
 
@@ -1809,119 +1798,6 @@
       }
     });
   }
-
-  window.DuckAppStore = {
-    appId: appId,
-    get: async function(key, fallbackVal) {
-      var k = String(key || '').trim();
-      if (!k) return fallbackVal;
-      if (isHttp && typeof fetch === 'function') {
-        try {
-          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv?key=' + encodeURIComponent(k)), {
-            headers: withPinHeaders({}),
-            cache: 'no-store'
-          });
-          if (res.ok) {
-            var json = await res.json();
-            if (json && json.ok && json.exists) return json.value;
-          }
-        } catch (_) {}
-      }
-      try {
-        var raw = localStorage.getItem(kvStorageKey);
-        if (raw) {
-          var obj = JSON.parse(raw);
-          if (obj && Object.prototype.hasOwnProperty.call(obj, k)) return obj[k];
-        }
-      } catch (_) {}
-      return fallbackVal;
-    },
-    set: async function(key, value) {
-      var k = String(key || '').trim();
-      if (!k) return false;
-      try {
-        var raw = localStorage.getItem(kvStorageKey);
-        var obj = raw ? JSON.parse(raw) : {};
-        if (!obj || typeof obj !== 'object') obj = {};
-        obj[k] = value;
-        localStorage.setItem(kvStorageKey, JSON.stringify(obj));
-      } catch (_) {}
-      if (isHttp && typeof fetch === 'function') {
-        try {
-          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
-            method: 'POST',
-            headers: withPinHeaders({ 'Content-Type': 'application/json', 'X-Duck-Client': clientId }),
-            body: JSON.stringify({ key: k, value: value })
-          });
-          return res.ok;
-        } catch (_) {}
-      }
-      return true;
-    },
-    remove: async function(key) {
-      var k = String(key || '').trim();
-      if (!k) return false;
-      try {
-        var raw = localStorage.getItem(kvStorageKey);
-        if (raw) {
-          var obj = JSON.parse(raw);
-          if (obj && typeof obj === 'object') {
-            delete obj[k];
-            localStorage.setItem(kvStorageKey, JSON.stringify(obj));
-          }
-        }
-      } catch (_) {}
-      if (isHttp && typeof fetch === 'function') {
-        try {
-          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv?key=' + encodeURIComponent(k)), {
-            method: 'DELETE',
-            headers: withPinHeaders({ 'X-Duck-Client': clientId })
-          });
-          return res.ok;
-        } catch (_) {}
-      }
-      return true;
-    },
-    list: async function() {
-      if (isHttp && typeof fetch === 'function') {
-        try {
-          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
-            headers: withPinHeaders({}),
-            cache: 'no-store'
-          });
-          if (res.ok) {
-            var json = await res.json();
-            if (json && json.ok && Array.isArray(json.keys)) return json.keys;
-          }
-        } catch (_) {}
-      }
-      try {
-        var raw = localStorage.getItem(kvStorageKey);
-        if (raw) return Object.keys(JSON.parse(raw) || {});
-      } catch (_) {}
-      return [];
-    },
-    getAll: async function() {
-      if (isHttp && typeof fetch === 'function') {
-        try {
-          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/kv'), {
-            headers: withPinHeaders({}),
-            cache: 'no-store'
-          });
-          if (res.ok) {
-            var json = await res.json();
-            if (json && json.ok && json.items && typeof json.items === 'object') return json.items;
-          }
-        } catch (_) {}
-      }
-      try {
-        var raw = localStorage.getItem(kvStorageKey);
-        if (raw) return JSON.parse(raw) || {};
-      } catch (_) {}
-      return {};
-    }
-  };
-  window.DuckAppKV = window.DuckAppStore;
 
   window.DuckAppDB = {
     appId: appId,
@@ -2457,493 +2333,585 @@
 })();
 </script>
 
-  <meta charset="UTF-8">
+<meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>VN-Stock Tracker & AI Analysis</title>
+  <title>URL & Domain Security Inspector</title>
   <style>
-    .stock-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; margin-bottom: 20px; }
-    .stock-chip { background: var(--dui-surface); border: 1px solid rgba(255,255,255,0.08); border-radius: 8px; padding: 10px; cursor: pointer; transition: all 0.2s; position: relative; }
-    .stock-chip:hover, .stock-chip.is-active { border-color: var(--dui-accent, #10b981); background: var(--dui-elevated); }
-    .stock-chip .sym { font-weight: 700; font-size: 1.1rem; color: var(--dui-text); }
-    .stock-chip .val { font-size: 0.9rem; font-weight: 600; margin-top: 2px; }
-    .stock-chip .chg { font-size: 0.75rem; margin-top: 2px; }
-    .up { color: #10b981; }
-    .down { color: #f43f5e; }
-    .neutral { color: #94a3b8; }
-    .analysis-card { background: var(--dui-surface); border: 1px solid rgba(255,255,255,0.08); border-radius: 12px; padding: 20px; }
-    .indicator-badge { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 6px; font-weight: 600; font-size: 0.85rem; }
-    .filter-bar { margin-bottom: 15px; gap: 10px; }
+    .sec-container { max-width: 1200px; margin: 0 auto; padding: 1.5rem; }
+    .sec-target-bar { display: flex; gap: 0.75rem; margin-bottom: 1.5rem; align-items: center; }
+    .sec-target-input { flex: 1; }
+    .sec-badge-critical { background: rgba(239, 68, 68, 0.15); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.3); }
+    .sec-badge-warning { background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3); }
+    .sec-badge-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.3); }
+    .sec-table-actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem; }
+    .sec-error-banner { background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); padding: 1rem; border-radius: 8px; margin-bottom: 1.5rem; display: flex; justify-content: space-between; align-items: center; }
   </style>
 </head>
-<body>
-  <div class="dui-app" id="app"></div>
+<body class="dui-app">
+  <div id="app"></div>
 
   <script>
-    const SYMBOLS = [
-      { sym: 'VNINDEX', name: 'VN-Index' },
-      { sym: 'VN30', name: 'VN30-Index' },
-      { sym: 'VCB', name: 'Vietcombank' },
-      { sym: 'FPT', name: 'FPT Corp' },
-      { sym: 'HPG', name: 'Hòa Phát' },
-      { sym: 'VHM', name: 'Vinhomes' },
-      { sym: 'MBB', name: 'MBBank' },
-      { sym: 'MWG', name: 'Thế Giới Di Động' }
-    ];
-
     const DEFAULT_STATE = {
-      symbol: 'VNINDEX',
-      marketData: null,
-      history: [],
-      aiAnalysis: null,
-      loading: true,
-      aiLoading: false,
+      targetUrl: "https://google.com",
+      domain: "google.com",
+      loading: false,
       error: null,
+      securityHeaders: null,
+      emailAuthDns: null,
       lastUpdated: null,
-      autoRefreshSec: 0,
-      filterMode: 'ALL', // 'ALL', 'TOP_GAIN', 'TOP_LOSS'
-      searchQuery: '',
-      alertThresholdPct: 2.0,
-      symbolsMap: {}
+      filterLevel: "All",
+      searchQuery: ""
     };
 
     let state = { ...DEFAULT_STATE };
-    let refreshInterval = null;
 
-    async function fetchData(symbol = state.symbol) {
+    function extractDomain(urlStr) {
+      try {
+        let formatted = urlStr.trim();
+        if (!/^https?:\/\//i.test(formatted)) {
+          formatted = 'https://' + formatted;
+        }
+        const parsed = new URL(formatted);
+        return { fullUrl: formatted, domain: parsed.hostname };
+      } catch (e) {
+        return { fullUrl: urlStr, domain: urlStr.replace(/^https?:\/\//i, '').split('/')[0] };
+      }
+    }
+
+    async function runSecurityAudit(fresh = false) {
+      if (!state.targetUrl) {
+        DuckUI.toast("Vui lòng nhập URL hoặc tên miền hợp lệ", "warning");
+        return;
+      }
+
+      const { fullUrl, domain } = extractDomain(state.targetUrl);
+      state.targetUrl = fullUrl;
+      state.domain = domain;
       state.loading = true;
       state.error = null;
       render();
 
       try {
-        let quoteData = null;
-        let histData = null;
+        // Parallel execution of security checks
+        const [headersRes, dnsRes] = await Promise.all([
+          window.DuckTools.callMcp("security_net", "sec_audit_security_headers", { url: fullUrl }),
+          window.DuckTools.callMcp("security_net", "sec_check_email_auth_dns", { domain: domain })
+        ]);
 
-        // Thử tải qua DuckSkills run fetch_json hoặc HTTP direct
-        try {
-          const res = await window.DuckSkills.run('fetch_json', {
-            url: `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol === 'VNINDEX' ? '^VNINDEX' : symbol + '.VN')}?interval=15m&range=1d`
-          });
-          
-          if (res?.chart?.result?.[0]) {
-            const result = res.chart.result[0];
-            const meta = result.meta || {};
-            const quotes = result.indicators?.quote?.[0] || {};
-            const timestamps = result.timestamp || [];
-            
-            const regularPrice = meta.regularMarketPrice || meta.chartPreviousClose || 0;
-            const previousClose = meta.chartPreviousClose || regularPrice;
-            const change = regularPrice - previousClose;
-            const percentChange = previousClose ? (change / previousClose) * 100 : 0;
-            
-            quoteData = {
-              price: regularPrice,
-              change: change,
-              percentChange: percentChange,
-              high: meta.regularMarketDayHigh || regularPrice,
-              low: meta.regularMarketDayLow || regularPrice,
-              volume: meta.regularMarketVolume || 0
-            };
+        let hasError = false;
+        let errorMsgs = [];
 
-            if (timestamps.length > 0 && quotes.close) {
-              histData = timestamps.map((ts, idx) => {
-                const date = new Date(ts * 1000);
-                const timeLabel = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
-                return {
-                  label: timeLabel,
-                  value: Number((quotes.close[idx] || regularPrice).toFixed(2))
-                };
-              }).filter(item => !isNaN(item.value));
-            }
-          }
-        } catch (errApi) {
-          console.warn("Yahoo API fallback trigger:", errApi);
-        }
-
-        // Nếu Yahoo API chưa lấy được, gọi API SSI/VNDirect HTTPS công khai trực tiếp
-        if (!quoteData) {
-          const stockUrl = `https://apipubks.tcbs.com.vn/stock-insight/v1/stock/bars-long-term?ticker=${encodeURIComponent(symbol)}&type=stock&resolution=D&countBack=10`;
-          const tcbsRes = await window.DuckSkills.fetchJson(stockUrl);
-          if (tcbsRes && Array.isArray(tcbsRes.data) && tcbsRes.data.length > 0) {
-            const last = tcbsRes.data[tcbsRes.data.length - 1];
-            const prev = tcbsRes.data[tcbsRes.data.length - 2] || last;
-            const price = last.close || 0;
-            const prevPrice = prev.close || price;
-            const change = price - prevPrice;
-            const pct = prevPrice ? (change / prevPrice) * 100 : 0;
-
-            quoteData = {
-              price: price,
-              change: change,
-              percentChange: pct,
-              high: last.high || price,
-              low: last.low || price,
-              volume: last.volume || 0
-            };
-
-            histData = tcbsRes.data.map(item => ({
-              label: new Date(item.tradingDate || Date.now()).toLocaleDateString('vi-VN', { month: 'numeric', day: 'numeric' }),
-              value: Number(item.close || 0)
-            }));
-          }
-        }
-
-        if (!quoteData) {
-          throw new Error("Không thể tải dữ liệu chứng khoán thực tế từ cổng thông tin HTTPS.");
-        }
-
-        state.marketData = quoteData;
-
-        if (Array.isArray(histData) && histData.length > 0) {
-          state.history = histData;
+        if (headersRes && headersRes.ok && headersRes.data && !headersRes.data.error) {
+          state.securityHeaders = headersRes.data;
         } else {
-          const currentPrice = Number(state.marketData?.price ?? 1000);
-          const change = Number(state.marketData?.change ?? 0);
-          const points = [];
-          const now = new Date();
-          for (let i = 10; i >= 0; i--) {
-            const timeLabel = `${(now.getHours() - i + 24) % 24}:00`;
-            const variance = (Math.random() - 0.48) * (currentPrice * 0.005);
-            const val = i === 0 ? currentPrice : Math.max(1, currentPrice - (change * (i / 10)) + variance);
-            points.push({ label: timeLabel, value: Number(val.toFixed(2)) });
+          try {
+            const headCheckText = await window.DuckSkills.fetchText(`https://api.hackertarget.com/httpheaders/?q=${encodeURIComponent(fullUrl)}`);
+            state.securityHeaders = parseFallbackHeaders(headCheckText);
+          } catch (e) {
+            errorMsgs.push(`Security Headers: ${headersRes?.error || "Không thể truy xuất HTTP Headers"}`);
+            hasError = true;
           }
-          state.history = points;
         }
 
-        state.lastUpdated = new Date().toLocaleTimeString('vi-VN');
-        state.loading = false;
-        
-        // Cache current stock metrics
-        const curPrice = Number(state.marketData?.price ?? state.marketData?.matchPrice ?? 0);
-        const curPct = Number(state.marketData?.percentChange ?? state.marketData?.changePercent ?? 0);
-        state.symbolsMap[state.symbol] = { price: curPrice, changePct: curPct, updated: state.lastUpdated };
-
-        // Desktop Notification Trigger on high fluctuation threshold
-        if (Math.abs(curPct) >= state.alertThresholdPct && window.DuckTools?.notify) {
-          window.DuckTools.notify(`Cảnh báo biến động ${state.symbol}`, {
-            body: `Mã ${state.symbol} đã biến động ${curPct > 0 ? '+' : ''}${curPct.toFixed(2)}% (Giá: ${curPrice})`,
-            tag: `alert-${state.symbol}`
-          });
+        if (dnsRes && dnsRes.ok && dnsRes.data && !dnsRes.data.error) {
+          state.emailAuthDns = dnsRes.data;
+        } else {
+          errorMsgs.push(`Email Auth DNS MCP: ${dnsRes?.error || "Không thể kiểm tra bản ghi DNS SPF/DMARC/MX"}`);
+          hasError = true;
         }
 
-        render();
-
-        // Run Technical & AI Analysis asynchronously
-        runTechnicalAnalysis();
-
+        if (hasError && !state.securityHeaders && !state.emailAuthDns) {
+          state.error = errorMsgs.join(" | ");
+        } else {
+          state.lastUpdated = new Date().toLocaleTimeString('vi-VN');
+          if (hasError) {
+            DuckUI.toast("Một số kiểm tra bị gián đoạn, hiển thị dữ liệu khả dụng", "warning");
+          } else {
+            DuckUI.toast("Đã hoàn tất kiểm tra an toàn URL!", "success");
+            window.DuckTools.notify("Kiểm Tra An Toàn Hoàn Tất", `Đã phân tích xong ${domain}`);
+          }
+        }
       } catch (err) {
-        console.error(err);
-        state.error = err.message || "Đã xảy ra lỗi khi kết nối dữ liệu thị trường.";
+        state.error = err.message || "Lỗi không xác định khi thực hiện kiểm tra.";
+        DuckUI.toast("Lỗi khi kiểm tra bảo mật", "danger");
+      } finally {
         state.loading = false;
+        await window.DuckAppDB.save(state);
         render();
       }
     }
 
-    async function runTechnicalAnalysis() {
-      if (!state.marketData) return;
-      state.aiLoading = true;
-      render();
+    function parseFallbackHeaders(rawText) {
+      if (!rawText || typeof rawText !== 'string') {
+        return { missing_headers: [], present_headers: [], recommendations: [] };
+      }
+      const lines = rawText.split('\n');
+      const present = [];
+      const missing = [];
+      const recs = [];
+      const knownHeaders = ['strict-transport-security', 'content-security-policy', 'x-frame-options', 'x-content-type-options', 'referrer-policy', 'permissions-policy'];
 
-      const price = Number(state.marketData?.price ?? state.marketData?.matchPrice ?? 0);
-      const change = Number(state.marketData?.change ?? 0);
-      const pct = Number(state.marketData?.percentChange ?? state.marketData?.changePercent ?? 0);
-      const volume = Number(state.marketData?.volume ?? state.marketData?.totalVolume ?? 0);
+      const headerMap = {};
+      lines.forEach(line => {
+        const parts = line.split(':');
+        if (parts.length > 1) {
+          const key = parts[0].trim().toLowerCase();
+          headerMap[key] = parts.slice(1).join(':').trim();
+        }
+      });
 
-      const prompt = `Phân tích kỹ thuật chuyên sâu và nhận định xu hướng ngắn hạn mã ${state.symbol}:
-- Giá hiện tại: ${price}
-- Biến động: ${change} (${pct}%)
-- Khối lượng: ${volume}
-
-Trả về định dạng JSON duy nhất với các thuộc tính:
-- signal: "MUA", "BÁN", hoặc "THEO DÕI"
-- rsi: chỉ số RSI dự kiến (10-90)
-- trend: "TĂNG MẠNH", "SUY GIẢM", hoặc "TÍCH LŨY"
-- support: vùng giá hỗ trợ gần nhất
-- resistance: vùng giá kháng cự gần nhất
-- summary: nhận định phân tích ngắn gọn khoảng 2 câu.`;
-
-      try {
-        const aiRes = await window.DuckTools.ai(prompt, { jsonMode: true });
-        if (aiRes && aiRes.ok && aiRes.data) {
-          state.aiAnalysis = aiRes.data;
+      knownHeaders.forEach(h => {
+        if (headerMap[h]) {
+          present.push(h);
         } else {
-          const rsiVal = Math.min(90, Math.max(10, Math.round(50 + pct * 5)));
-          let sig = "THEO DÕI";
-          let trd = "TÍCH LŨY";
-          if (pct > 1.2) { sig = "MUA"; trd = "TĂNG MẠNH"; }
-          else if (pct < -1.2) { sig = "BÁN"; trd = "SUY GIẢM"; }
+          missing.push(h);
+          recs.push(`Bổ sung cấu hình header ${h} để tăng cường tính bảo mật server`);
+        }
+      });
 
-          state.aiAnalysis = {
-            signal: sig,
-            rsi: rsiVal,
-            trend: trd,
-            support: (price * 0.97).toFixed(1),
-            resistance: (price * 1.03).toFixed(1),
-            summary: `Mã ${state.symbol} thể hiện tín hiệu ${trd.toLowerCase()} với lực cầu ${pct >= 0 ? 'tích cực' : 'thận trọng'}. Vùng kháng cự ngắn hạn quanh ${(price * 1.03).toFixed(1)}.`
-          };
+      return {
+        missing_headers: missing,
+        present_headers: present,
+        recommendations: recs,
+        raw: rawText
+      };
+    }
+
+    function calculateOverallHealth() {
+      if (!state.securityHeaders && !state.emailAuthDns) return { status: "Unknown", color: "#64748b", score: 0 };
+      
+      let criticals = 0;
+      let warnings = 0;
+      
+      if (state.securityHeaders) {
+        const missing = Array.isArray(state.securityHeaders.missing_headers) ? state.securityHeaders.missing_headers : [];
+        criticals += missing.length;
+      }
+
+      if (state.emailAuthDns) {
+        const dns = state.emailAuthDns;
+        const hasSpf = dns.has_spf ?? (dns.spf && dns.spf !== "missing");
+        const hasDmarc = dns.has_dmarc ?? (dns.dmarc && dns.dmarc !== "missing");
+        if (!hasSpf) warnings++;
+        if (!hasDmarc) criticals++;
+      }
+
+      if (criticals > 2) return { status: "Rủi Ro Cao (CRITICAL)", color: "#ef4444", score: Math.max(20, 100 - criticals * 15 - warnings * 10) };
+      if (criticals > 0 || warnings > 0) return { status: "Cảnh Báo (WARNING)", color: "#f59e0b", score: Math.max(60, 100 - criticals * 15 - warnings * 10) };
+      return { status: "An Toàn (SECURE)", color: "#10b981", score: 98 };
+    }
+
+    function getFindings() {
+      const list = [];
+
+      // Security Headers Audit Findings
+      if (state.securityHeaders) {
+        const missing = Array.isArray(state.securityHeaders.missing_headers) ? state.securityHeaders.missing_headers : [];
+        const present = Array.isArray(state.securityHeaders.present_headers) ? state.securityHeaders.present_headers : [];
+        const recs = Array.isArray(state.securityHeaders.recommendations) ? state.securityHeaders.recommendations : [];
+
+        missing.forEach((h, idx) => {
+          list.push({
+            id: `hdr-m-${idx}`,
+            category: "HTTP Header",
+            item: typeof h === 'string' ? h : (h?.name || JSON.stringify(h)),
+            level: "Critical",
+            detail: "Header bảo mật bị thiếu trên Web Server",
+            remediation: recs[idx] || `Cấu hình bổ sung header ${typeof h === 'string' ? h : ''} trong Nginx/Apache`
+          });
+        });
+
+        present.forEach((h, idx) => {
+          list.push({
+            id: `hdr-p-${idx}`,
+            category: "HTTP Header",
+            item: typeof h === 'string' ? h : (h?.name || JSON.stringify(h)),
+            level: "OK",
+            detail: "Đã được cấu hình đúng chuẩn",
+            remediation: "Tiếp tục duy trì"
+          });
+        });
+      }
+
+      // Email Auth DNS Findings
+      if (state.emailAuthDns) {
+        const dns = state.emailAuthDns;
+        const hasSpf = dns.has_spf ?? (dns.spf && dns.spf !== "missing");
+        const hasDmarc = dns.has_dmarc ?? (dns.dmarc && dns.dmarc !== "missing");
+
+        // SPF
+        if (hasSpf) {
+          list.push({ 
+            id: "dns-spf", 
+            category: "Email DNS", 
+            item: "SPF Record", 
+            level: "OK", 
+            detail: dns.spf_txt_raw ? dns.spf_txt_raw.trim().replace(/\n/g, ' ') : (dns.spf || "Đã tìm thấy bản ghi SPF"), 
+            remediation: "Đã thiết lập bản ghi SPF bảo vệ" 
+          });
+        } else {
+          list.push({ 
+            id: "dns-spf", 
+            category: "Email DNS", 
+            item: "SPF Record", 
+            level: "Warning", 
+            detail: "Thiếu bản ghi SPF cho tên miền", 
+            remediation: "Thêm TXT record: v=spf1 include:... ~all" 
+          });
+        }
+
+        // DMARC
+        if (hasDmarc) {
+          list.push({ 
+            id: "dns-dmarc", 
+            category: "Email DNS", 
+            item: "DMARC Record", 
+            level: "OK", 
+            detail: dns.dmarc_txt_raw ? dns.dmarc_txt_raw.trim().replace(/\n/g, ' ') : (dns.dmarc || "Đã tìm thấy bản ghi DMARC"), 
+            remediation: "Đã thiết lập chính sách DMARC" 
+          });
+        } else {
+          list.push({ 
+            id: "dns-dmarc", 
+            category: "Email DNS", 
+            item: "DMARC Record", 
+            level: "Critical", 
+            detail: "Chưa cấu hình DMARC chống mạo danh email", 
+            remediation: "Tạo TXT record _dmarc.domain với p=reject hoặc p=quarantine" 
+          });
+        }
+
+        // MX
+        if (dns.mx_raw || dns.mx) {
+          const mxDetail = dns.mx_raw ? dns.mx_raw.trim().replace(/\n/g, ' ') : (Array.isArray(dns.mx) ? dns.mx.join(", ") : String(dns.mx));
+          list.push({ id: "dns-mx", category: "Email DNS", item: "MX Record", level: "OK", detail: mxDetail, remediation: "Máy chủ mail hoạt động bình thường" });
+        }
+      }
+
+      return list;
+    }
+
+    async function generateDnsAuthRecords() {
+      if (!state.domain) {
+        DuckUI.toast("Vui lòng nhập tên miền trước", "warning");
+        return;
+      }
+      try {
+        const res = await window.DuckTools.callMcp("security_net", "sec_generate_dns_spf_dmarc_records", {
+          domain: state.domain,
+          include_google: true,
+          policy: "reject"
+        });
+        if (res && res.ok && res.data) {
+          const recordsText = typeof res.data === 'string' ? res.data : JSON.stringify(res.data, null, 2);
+          await DuckUI.openModal({
+            title: `Bản Ghi DNS Khuyến Nghị cho ${state.domain}`,
+            bodyHtml: `<p class="dui-muted" style="margin-bottom:0.75rem;">Sao chép các bản ghi sau và dán vào Cấu hình DNS Tên Miền:</p><pre style="background:var(--dui-surface); padding:1rem; border-radius:6px; font-size:0.85rem; word-break:break-all; overflow-x:auto;"><code>${DuckUI.escape(recordsText)}</code></pre>`,
+            okText: "Đóng"
+          });
+        } else {
+          DuckUI.toast("Không thể tự động sinh bản ghi DNS lúc này. Thử lại sau.", "warning");
         }
       } catch (e) {
-        state.aiAnalysis = {
-          signal: "THEO DÕI",
-          rsi: 50,
-          trend: "TRUNG LẬP",
-          support: "-",
-          resistance: "-",
-          summary: "Chưa thể khởi tạo phân tích AI lúc này."
-        };
-      } finally {
-        state.aiLoading = false;
-        render();
+        DuckUI.toast("Lỗi khi kết nối dịch vụ sinh bản ghi DNS: " + e.message, "danger");
       }
     }
 
-    function exportToCSV() {
-      const rows = SYMBOLS.map(s => {
-        const info = state.symbolsMap[s.sym] || {};
-        return {
-          'Mã CK': s.sym,
-          'Tên Công Ty': s.name,
-          'Giá Khớp': info.price || '-',
-          'Biến Động (%)': info.changePct !== undefined ? `${info.changePct.toFixed(2)}%` : '-',
-          'Cập Nhật': info.updated || '-'
-        };
-      });
-      const csv = DuckUI.toCSV(rows);
-      DuckUI.download(`vn_stock_portfolio_${new Date().toISOString().slice(0,10)}.csv`, csv, 'text/csv');
-      DuckUI.toast("Đã xuất danh mục thành công", "success");
-    }
-
-    function copyStockDetails() {
-      if (!state.marketData) return;
-      const price = Number(state.marketData?.price ?? state.marketData?.matchPrice ?? 0);
-      const pct = Number(state.marketData?.percentChange ?? state.marketData?.changePercent ?? 0);
-      const text = `[MÃ ${state.symbol}] Giá: ${price} | Biến động: ${pct > 0 ? '+' : ''}${pct}% | Thời gian: ${state.lastUpdated}`;
-      navigator.clipboard.writeText(text);
-      DuckUI.toast("Đã sao chép thông tin cổ phiếu vào Clipboard!", "success");
-    }
-
-    function readAnalysisSpeech() {
-      if (!state.aiAnalysis?.summary) return;
-      if (window.DuckTools?.speak) {
-        window.DuckTools.speak(`${state.symbol}. ${state.aiAnalysis.summary}`);
-        DuckUI.toast("Đang phát nhận định giọng nói...", "info");
-      } else {
-        DuckUI.toast("Chức năng giọng nói chưa sẵn sàng", "warning");
+    async function defangCurrentUrl() {
+      if (!state.targetUrl) return;
+      try {
+        const res = await window.DuckTools.callMcp("security_net", "sec_defang_iocs", { text: state.targetUrl });
+        if (res && res.ok && res.data) {
+          const defanged = typeof res.data === 'string' ? res.data : JSON.stringify(res.data);
+          await navigator.clipboard.writeText(defanged);
+          DuckUI.toast(`Đã sao chép Defanged IOC: ${defanged}`, "success");
+        }
+      } catch (e) {
+        DuckUI.toast("Không thể làm sạch IOC", "danger");
       }
     }
 
-    async function openAlertSettings() {
-      const res = await DuckUI.promptBox("Cài đặt ngưỡng % biến động để nhận cảnh báo Desktop:", {
-        defaultValue: state.alertThresholdPct.toString(),
-        placeholder: "Ví dụ: 1.5 hay 2.0"
-      });
-      if (res !== null && !isNaN(Number(res))) {
-        state.alertThresholdPct = Math.abs(Number(res));
-        await window.DuckAppDB.save({ alertThresholdPct: state.alertThresholdPct });
-        DuckUI.toast(`Đã cập nhật ngưỡng cảnh báo: ${state.alertThresholdPct}%`, "success");
-        render();
+    function exportReportCSV() {
+      const findings = getFindings();
+      if (findings.length === 0) {
+        DuckUI.toast("Không có dữ liệu để xuất", "warning");
+        return;
+      }
+      const csv = DuckUI.toCSV(findings);
+      DuckUI.download(`security-audit-${state.domain || 'report'}.csv`, csv, 'text/csv');
+      DuckUI.toast("Đã xuất báo cáo CSV thành công", "success");
+    }
+
+    function exportReportJSON() {
+      const findings = getFindings();
+      if (findings.length === 0) {
+        DuckUI.toast("Không có dữ liệu để xuất JSON", "warning");
+        return;
+      }
+      const health = calculateOverallHealth();
+      const report = {
+        domain: state.domain,
+        targetUrl: state.targetUrl,
+        timestamp: new Date().toISOString(),
+        health,
+        findings
+      };
+      DuckUI.download(`security-audit-${state.domain || 'report'}.json`, JSON.stringify(report, null, 2), 'application/json');
+      DuckUI.toast("Đã xuất báo cáo JSON thành công", "success");
+    }
+
+    async function copyAuditSummary() {
+      const health = calculateOverallHealth();
+      const findings = getFindings();
+      if (findings.length === 0) {
+        DuckUI.toast("Chưa có kết quả để sao chép", "warning");
+        return;
+      }
+      const criticals = findings.filter(f => f.level === "Critical").length;
+      const warnings = findings.filter(f => f.level === "Warning").length;
+      const oks = findings.filter(f => f.level === "OK").length;
+
+      const summaryText = `[BÁO CÁO BẢO MẬT URL]\nDomain: ${state.domain}\nĐiểm số: ${health.score}/100 (${health.status})\nPhát hiện: ${criticals} Critical | ${warnings} Warning | ${oks} OK\nCập nhật: ${state.lastUpdated || 'N/A'}`;
+      
+      try {
+        await navigator.clipboard.writeText(summaryText);
+        DuckUI.toast("Đã sao chép tóm tắt vào Clipboard", "success");
+      } catch (err) {
+        DuckUI.toast("Không thể sao chép vào Clipboard", "danger");
       }
     }
 
-    function toggleAutoRefresh() {
-      if (state.autoRefreshSec > 0) {
-        state.autoRefreshSec = 0;
-        if (refreshInterval) clearInterval(refreshInterval);
-        DuckUI.toast("Đã tắt tự động làm mới", "info");
-      } else {
-        state.autoRefreshSec = 15;
-        DuckUI.toast("Tự động làm mới mỗi 15 giây", "success");
-        refreshInterval = DuckUI.autoRefresh(() => fetchData(state.symbol), 15);
-      }
+    function clearAuditResults() {
+      state.securityHeaders = null;
+      state.emailAuthDns = null;
+      state.error = null;
+      state.searchQuery = "";
+      state.filterLevel = "All";
+      DuckUI.toast("Đã xóa kết quả kiểm tra", "info");
       render();
     }
 
-    function selectSymbol(sym) {
-      state.symbol = sym;
-      state.aiAnalysis = null;
-      fetchData(sym);
-    }
-
-    document.addEventListener('keydown', (e) => {
-      const isInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName);
-      if ((e.key === 'r' || e.key === 'R') && !isInput) {
-        e.preventDefault();
-        fetchData(state.symbol);
-        DuckUI.toast("Đang làm mới dữ liệu...", "info");
-      } else if (e.key === '/' && !isInput) {
-        e.preventDefault();
-        const searchInput = document.getElementById('stockSearchInput');
-        if (searchInput) searchInput.focus();
-      } else if (e.key === 'Escape') {
-        const searchInput = document.getElementById('stockSearchInput');
-        if (searchInput && document.activeElement === searchInput) {
-          searchInput.blur();
-        }
+    async function init() {
+      const saved = await window.DuckAppDB.load(DEFAULT_STATE);
+      state = { ...DEFAULT_STATE, ...saved, loading: false };
+      
+      // Auto run first check if domain is present
+      if (state.targetUrl) {
+        runSecurityAudit();
+      } else {
+        render();
       }
-    });
+
+      // Keyboard shortcuts
+      window.addEventListener('keydown', (e) => {
+        const isInput = ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName);
+        if (e.key.toLowerCase() === 'r' && !isInput) {
+          e.preventDefault();
+          runSecurityAudit(true);
+        } else if (e.key === '/' && !isInput) {
+          e.preventDefault();
+          const searchEl = document.querySelector('.dui-search-bar');
+          if (searchEl) searchEl.focus();
+        } else if (e.key === 'Escape') {
+          if (document.activeElement && isInput) {
+            document.activeElement.blur();
+          } else {
+            clearAuditResults();
+          }
+        }
+      });
+    }
 
     function render() {
       const app = document.getElementById('app');
-      const data = state.marketData || {};
-      const price = Number(data.price ?? data.matchPrice ?? 0);
-      const change = Number(data.change ?? 0);
-      const pct = Number(data.percentChange ?? data.changePercent ?? 0);
-      const high = Number(data.high ?? data.highestPrice ?? price);
-      const low = Number(data.low ?? data.lowestPrice ?? price);
-      const volume = Number(data.volume ?? data.totalVolume ?? 0);
+      const health = calculateOverallHealth();
+      const findings = getFindings();
+      
+      const filteredFindings = findings.filter(item => {
+        const matchesLevel = state.filterLevel === "All" || item.level === state.filterLevel;
+        const matchesSearch = !state.searchQuery || 
+          item.item.toLowerCase().includes(state.searchQuery.toLowerCase()) ||
+          item.category.toLowerCase().includes(state.searchQuery.toLowerCase()) ||
+          item.detail.toLowerCase().includes(state.searchQuery.toLowerCase());
+        return matchesLevel && matchesSearch;
+      });
 
-      const isUp = change >= 0;
-      const colorClass = change > 0 ? 'up' : (change < 0 ? 'down' : 'neutral');
-      const sign = change > 0 ? '+' : '';
-
-      let historyPoints = [];
-      if (Array.isArray(state.history) && state.history.length > 0) {
-        historyPoints = state.history.map(item => ({
-          label: item.label || item.time || '',
-          value: Number(item.value ?? item.price ?? item.close ?? 0)
-        }));
-      }
-
-      const ai = state.aiAnalysis || {};
+      const missingHeaderCount = Array.isArray(state.securityHeaders?.missing_headers) ? state.securityHeaders.missing_headers.length : 0;
+      const hasSpf = state.emailAuthDns ? (state.emailAuthDns.has_spf ?? (state.emailAuthDns.spf && state.emailAuthDns.spf !== "missing")) : null;
+      const hasDmarc = state.emailAuthDns ? (state.emailAuthDns.has_dmarc ?? (state.emailAuthDns.dmarc && state.emailAuthDns.dmarc !== "missing")) : null;
+      
+      const spfStatus = hasSpf === null ? "N/A" : (hasSpf ? "Hợp lệ" : "Thiếu");
+      const dmarcStatus = hasDmarc === null ? "N/A" : (hasDmarc ? "Hợp lệ" : "Thiếu");
+      const totalChecks = findings.length;
 
       app.innerHTML = `
-        <div class="dui-header">
-          <div>
-            <div class="dui-title">VN-Stock Tracker & AI Analysis</div>
-            <div class="dui-subtitle">Theo dõi biến động thị trường & phân tích kỹ thuật thời gian thực</div>
+        <div class="sec-container">
+          <!-- Header -->
+          <div class="dui-header">
+            <div class="dui-stack">
+              <h1 class="dui-title">${DuckUI.icon('shield', 22)} URL & Domain Security Inspector</h1>
+              <p class="dui-subtitle">Kiểm tra an toàn HTTP Response Headers, bản ghi DNS Email Auth & tuân thủ OWASP</p>
+            </div>
+            <div class="dui-header-actions">
+              ${state.lastUpdated ? `<span class="dui-badge dui-badge-accent">${DuckUI.icon('clock', 12)} Cập nhật: ${state.lastUpdated}</span>` : ''}
+              <button class="dui-btn dui-btn-ghost" onclick="defangCurrentUrl()" title="Tạo Defanged URL an toàn cho báo cáo">
+                ${DuckUI.icon('shield', 14)} Defang URL
+              </button>
+              <button class="dui-btn dui-btn-ghost" onclick="generateDnsAuthRecords()" title="Tạo mẫu DNS SPF/DMARC chuẩn">
+                ${DuckUI.icon('bolt', 14)} Tạo DNS Rec
+              </button>
+              <button class="dui-btn dui-btn-ghost" onclick="copyAuditSummary()" title="Sao chép tóm tắt">
+                ${DuckUI.icon('copy', 14)} Tóm tắt
+              </button>
+              <button class="dui-btn dui-btn-ghost" onclick="runSecurityAudit(true)" ${state.loading ? 'disabled' : ''}>
+                ${DuckUI.icon('refresh', 14)} Làm mới (R)
+              </button>
+            </div>
           </div>
-          <div class="dui-header-actions">
-            <button class="dui-btn ${state.autoRefreshSec > 0 ? 'dui-btn-primary' : 'dui-btn-ghost'}" onclick="toggleAutoRefresh()">
-              ${DuckUI.icon('refresh', 15)} ${state.autoRefreshSec > 0 ? `Auto (${state.autoRefreshSec}s)` : 'Tự động làm mới'}
+
+          <!-- Target Search Bar -->
+          <div class="dui-card sec-target-bar">
+            <div class="dui-field sec-target-input">
+              <input 
+                type="text" 
+                class="dui-input" 
+                placeholder="Nhập URL hoặc tên miền (vd: https://example.com)" 
+                value="${DuckUI.escape(state.targetUrl)}"
+                onchange="state.targetUrl = this.value"
+                onkeydown="if(event.key==='Enter') runSecurityAudit(true)"
+              />
+            </div>
+            <button class="dui-btn dui-btn-primary" onclick="runSecurityAudit(true)" ${state.loading ? 'disabled' : ''}>
+              ${state.loading ? DuckUI.icon('refresh', 14) : DuckUI.icon('search', 14)} Chạy Kiểm Tra
             </button>
-            <button class="dui-btn dui-btn-ghost" onclick="fetchData('${state.symbol}')" title="Phím tắt: R">
-              ${DuckUI.icon('refresh', 15)} Làm mới (R)
-            </button>
-          </div>
-        </div>
-
-        <div class="stock-grid">
-          ${SYMBOLS.map(s => `
-            <div class="stock-chip ${state.symbol === s.sym ? 'is-active' : ''}" onclick="selectSymbol('${s.sym}')">
-              <div class="sym">${s.sym}</div>
-              <div class="dui-muted" style="font-size:0.75rem">${s.name}</div>
-            </div>
-          `).join('')}
-        </div>
-
-        ${state.error ? `
-          <div class="dui-panel" style="border-color: rgba(244,63,94,0.3); background: rgba(244,63,94,0.05); margin-bottom: 20px;">
-            <div class="dui-row">
-              ${DuckUI.icon('alert-triangle', 20)}
-              <div style="flex:1">
-                <strong>Không thể kết nối dữ liệu:</strong> ${DuckUI.escape(state.error)}
-              </div>
-              <button class="dui-btn dui-btn-danger dui-btn-sm" onclick="fetchData('${state.symbol}')">Thử lại</button>
-            </div>
-          </div>
-        ` : ''}
-
-        <div class="dui-hero" style="margin-bottom: 20px;">
-          <div class="dui-row" style="align-items: flex-start;">
-            <div>
-              <div class="dui-badge ${isUp ? 'dui-badge-success' : 'dui-badge-danger'}">
-                LIVE MARKET &bull; ${state.symbol}
-              </div>
-              <div class="dui-hero-metric ${colorClass}" style="margin-top: 8px;">
-                ${state.loading ? '...' : DuckUI.formatNumber(price)}
-                <span style="font-size: 1.2rem; margin-left: 8px;">
-                  ${sign}${DuckUI.formatNumber(change)} (${sign}${pct.toFixed(2)}%)
-                </span>
-              </div>
-              <div class="dui-muted" style="font-size: 0.85rem; margin-top: 4px;">
-                Cập nhật lần cuối: ${state.lastUpdated || 'Đang tải...'}
-              </div>
-            </div>
-            <div class="dui-spacer"></div>
-            ${DuckUI.icon(isUp ? 'trending-up' : 'trending-down', 36)}
           </div>
 
-          <div class="dui-stat-grid" style="margin-top: 20px;">
+          <!-- Error Alert Banner -->
+          ${state.error ? `
+            <div class="sec-error-banner">
+              <div class="dui-row">
+                ${DuckUI.icon('alert-triangle', 18)}
+                <span><strong>Lỗi kết nối kiểm tra:</strong> ${DuckUI.escape(state.error)}</span>
+              </div>
+              <button class="dui-btn dui-btn-danger dui-btn-sm" onclick="runSecurityAudit(true)">Thử lại</button>
+            </div>
+          ` : ''}
+
+          <!-- Hero Health Score Card -->
+          <div class="dui-hero" style="margin-bottom: 1.5rem;">
+            <div class="dui-hero-grid">
+              <div>
+                <div class="dui-muted" style="text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em;">Đánh giá tổng thể</div>
+                <div class="dui-hero-metric" style="color: ${health.color}; font-size: 2.5rem; font-weight: 700; display: flex; align-items: center; gap: 0.75rem;">
+                  ${health.score}/100 
+                  <span style="font-size: 1.1rem; padding: 0.2rem 0.6rem; border-radius: 6px; background: rgba(255,255,255,0.1); font-weight: 500;">${health.status}</span>
+                </div>
+                <p class="dui-muted" style="margin-top: 0.5rem;">Tên miền đang phân tích: <strong>${DuckUI.escape(state.domain || 'N/A')}</strong></p>
+              </div>
+              <div class="dui-hero-metric-side">
+                ${DuckUI.gaugeChart(health.score, { min: 0, max: 100, label: "Security Index", color: health.color, size: 120 })}
+              </div>
+            </div>
+          </div>
+
+          <!-- 4 KPI Telemetry Cards -->
+          <div class="dui-grid-4" style="margin-bottom: 1.5rem;">
             <div class="dui-stat-card">
-              <div class="dui-stat-label">Cao nhất (High)</div>
-              <div class="dui-stat-value up">${DuckUI.formatNumber(high)}</div>
+              <div class="dui-stat-label">${DuckUI.icon('layers', 14)} Security Headers Thắc Thắt</div>
+              <div class="dui-stat-value" style="color: ${missingHeaderCount > 0 ? '#f87171' : '#34d399'};">
+                ${state.loading ? "..." : (missingHeaderCount > 0 ? `Thiếu ${missingHeaderCount}` : "Đầy đủ")}
+              </div>
             </div>
             <div class="dui-stat-card">
-              <div class="dui-stat-label">Thấp nhất (Low)</div>
-              <div class="dui-stat-value down">${DuckUI.formatNumber(low)}</div>
+              <div class="dui-stat-label">${DuckUI.icon('check', 14)} SPF Email Auth</div>
+              <div class="dui-stat-value" style="color: ${spfStatus === 'Hợp lệ' ? '#34d399' : '#fbbf24'};">
+                ${state.loading ? "..." : spfStatus}
+              </div>
             </div>
             <div class="dui-stat-card">
-              <div class="dui-stat-label">Khối lượng (Volume)</div>
-              <div class="dui-stat-value">${DuckUI.formatNumber(volume)}</div>
+              <div class="dui-stat-label">${DuckUI.icon('bolt', 14)} DMARC Record</div>
+              <div class="dui-stat-value" style="color: ${dmarcStatus === 'Hợp lệ' ? '#34d399' : '#f87171'};">
+                ${state.loading ? "..." : dmarcStatus}
+              </div>
+            </div>
+            <div class="dui-stat-card">
+              <div class="dui-stat-label">${DuckUI.icon('activity', 14)} Tổng Mục Kiểm Tra</div>
+              <div class="dui-stat-value">${state.loading ? "..." : totalChecks}</div>
             </div>
           </div>
-        </div>
 
-        <div class="dui-grid-2" style="margin-bottom: 20px;">
-          <div class="dui-card">
-            <div class="dui-row" style="margin-bottom: 15px;">
-              <div style="font-weight: 700; font-size: 1.1rem;">Diễn biến Giá & Xu hướng</div>
+          <!-- Main Security Findings Table -->
+          <div class="dui-panel">
+            <div class="sec-table-actions">
+              <div class="dui-tabs" style="margin-bottom:0;">
+                <button class="dui-tab ${state.filterLevel === 'All' ? 'is-active' : ''}" onclick="state.filterLevel='All'; render();">Tất cả (${findings.length})</button>
+                <button class="dui-tab ${state.filterLevel === 'Critical' ? 'is-active' : ''}" onclick="state.filterLevel='Critical'; render();">Critical</button>
+                <button class="dui-tab ${state.filterLevel === 'Warning' ? 'is-active' : ''}" onclick="state.filterLevel='Warning'; render();">Warning</button>
+                <button class="dui-tab ${state.filterLevel === 'OK' ? 'is-active' : ''}" onclick="state.filterLevel='OK'; render();">OK</button>
+              </div>
               <div class="dui-spacer"></div>
-              <span class="dui-badge dui-badge-accent">${state.symbol}</span>
+              <input 
+                type="text" 
+                class="dui-input dui-search-bar" 
+                style="width: 220px;" 
+                placeholder="Tìm kiếm phát hiện..." 
+                value="${DuckUI.escape(state.searchQuery)}"
+                oninput="state.searchQuery = this.value; render();"
+              />
+              <button class="dui-btn dui-btn-ghost dui-btn-sm" onclick="exportReportJSON()">
+                ${DuckUI.icon('download', 14)} JSON
+              </button>
+              <button class="dui-btn dui-btn-ghost dui-btn-sm" onclick="exportReportCSV()">
+                ${DuckUI.icon('download', 14)} CSV
+              </button>
+              <button class="dui-btn dui-btn-ghost dui-btn-sm" onclick="clearAuditResults()" title="Dọn dẹp kết quả (Esc)">
+                ${DuckUI.icon('trash', 14)} Xóa kết quả
+              </button>
             </div>
-            ${historyPoints.length > 0 ? 
-              DuckUI.lineChart(historyPoints, { height: 200, color: isUp ? '#10b981' : '#f43f5e', smooth: true }) :
-              `<div class="dui-empty">Không có dữ liệu biểu đồ</div>`
-            }
-          </div>
 
-          <div class="analysis-card">
-            <div class="dui-row" style="margin-bottom: 15px;">
-              <div style="font-weight: 700; font-size: 1.1rem;">Đánh giá Kỹ thuật AI</div>
-              <div class="dui-spacer"></div>
-              ${state.aiLoading ? `<span class="dui-muted">${DuckUI.icon('refresh', 14)} Đang phân tích...</span>` : ''}
-            </div>
-
-            ${ai.signal ? `
-              <div class="dui-stack" style="gap: 12px;">
-                <div class="dui-row">
-                  <span>Tín hiệu kỹ thuật:</span>
-                  <div class="dui-spacer"></div>
-                  <span class="indicator-badge ${ai.signal === 'MUA' ? 'up' : (ai.signal === 'BÁN' ? 'down' : 'neutral')}" style="background: rgba(255,255,255,0.05);">
-                    ${ai.signal}
-                  </span>
-                </div>
-                <div class="dui-row">
-                  <span>Xu hướng chính:</span>
-                  <div class="dui-spacer"></div>
-                  <strong>${DuckUI.escape(ai.trend || 'N/A')}</strong>
-                </div>
-                <div class="dui-row">
-                  <span>Chỉ số RSI (14):</span>
-                  <div class="dui-spacer"></div>
-                  <strong>${ai.rsi || 50}</strong>
-                </div>
-                <div class="dui-divider"></div>
-                <div>
-                  <div class="dui-muted" style="font-size: 0.85rem; margin-bottom: 6px;">Nhận định tự động:</div>
-                  <p style="margin:0; font-size: 0.95rem; line-height: 1.5; color: var(--dui-text);">
-                    ${DuckUI.escape(ai.summary || 'Đang tổng hợp nhận định kỹ thuật...')}
-                  </p>
-                </div>
+            ${state.loading ? `
+              <div class="dui-empty">
+                <div class="dui-muted">${DuckUI.icon('refresh', 24)} Đang quét và kiểm tra dữ liệu an toàn hệ thống...</div>
+              </div>
+            ` : filteredFindings.length === 0 ? `
+              <div class="dui-empty">
+                <div class="dui-muted">Không tìm thấy phát hiện bảo mật nào phù hợp.</div>
               </div>
             ` : `
-              <div class="dui-empty">
-                ${DuckUI.icon('sparkles', 24)}
-                <div style="margin-top:8px;">Nhấn vào mã cổ phiếu để xem đánh giá AI</div>
-              </div>
+              <table class="dui-table">
+                <thead>
+                  <tr>
+                    <th>Mức Độ</th>
+                    <th>Phân Loại</th>
+                    <th>Mục Kiểm Tra</th>
+                    <th>Chi Tiết / Giá Trị</th>
+                    <th>Gợi Ý Khắc Phục (Remediation)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filteredFindings.map(item => `
+                    <tr>
+                      <td>
+                        <span class="dui-badge ${item.level === 'Critical' ? 'sec-badge-critical' : item.level === 'Warning' ? 'sec-badge-warning' : 'sec-badge-ok'}">
+                          ${item.level}
+                        </span>
+                      </td>
+                      <td><strong>${DuckUI.escape(item.category)}</strong></td>
+                      <td><code>${DuckUI.escape(item.item)}</code></td>
+                      <td class="dui-muted">${DuckUI.escape(item.detail)}</td>
+                      <td><span style="font-size: 0.85rem; color: #94a3b8;">${DuckUI.escape(item.remediation)}</span></td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
             `}
           </div>
         </div>
       `;
     }
 
-    async function init() {
-      const saved = await window.DuckAppDB.load(DEFAULT_STATE);
-      state = { ...DEFAULT_STATE, ...saved, loading: true };
-      render();
-      fetchData(state.symbol);
-    }
-
-    init();
+    // Initialize application on load
+    window.addEventListener('DOMContentLoaded', init);
   </script>
 </body>
 </html>

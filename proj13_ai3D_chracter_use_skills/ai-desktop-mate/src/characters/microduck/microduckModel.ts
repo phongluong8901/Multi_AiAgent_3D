@@ -821,8 +821,43 @@ function buildMicroDuckHierarchy(
 
 /** Tạo mô hình 3D OpenDuck Mini / MicroDuck đúng dáng thực tế (ưu tiên bản Real STL + MuJoCo RL nếu bật) */
 export function createMicroDuckCharacter() {
-  if (appState.microduckRlMode && isMicroDuckRlReady()) {
-    if (createRealMicroDuckCharacter()) {
+  if (appState.microduckRlMode) {
+    if (isMicroDuckRlReady()) {
+      if (createRealMicroDuckCharacter()) {
+        return;
+      }
+    } else {
+      // Do NOT flash Classic 3D Duck while MuJoCo WASM + ONNX is loading;
+      // mount Real MuJoCo Duck directly once ready (only fallback to Classic 3D on init error).
+      if (appState.rlEngineStatus !== 'loading') {
+        appState.rlEngineStatus = 'loading';
+      }
+      void initMicroDuckRlEngine().then((ok) => {
+        appState.rlEngineStatus = ok ? 'ready' : 'error';
+        if (
+          appState.builtinModelType !== 'microduck' ||
+          appState.currentVrm ||
+          appState.currentGlbScene
+        ) {
+          return;
+        }
+        if (ok && appState.microduckRlMode) {
+          if (!isRealMicroDuckMounted()) {
+            createRealMicroDuckCharacter();
+          }
+          window.dispatchEvent(new CustomEvent('microduck-rl-ready'));
+          return;
+        }
+        // Fallback to Classic 3D only if MuJoCo failed to initialize or user switched off RL
+        const { root } = buildMicroDuckHierarchy(
+          appState.duckBodyColor || '#f4f4f6',
+          appState.duckAccentColor || '#f97316',
+          true
+        );
+        root.scale.setScalar(appState.modelScale);
+        appState.avatarGroup.add(root);
+        reattachActiveAccessory();
+      });
       return;
     }
   }
@@ -835,26 +870,6 @@ export function createMicroDuckCharacter() {
   root.scale.setScalar(appState.modelScale);
   appState.avatarGroup.add(root);
   reattachActiveAccessory();
-
-  if (appState.microduckRlMode && !isMicroDuckRlReady()) {
-    if (appState.rlEngineStatus !== 'loading') {
-      appState.rlEngineStatus = 'loading';
-    }
-    void initMicroDuckRlEngine().then((ok) => {
-      appState.rlEngineStatus = ok ? 'ready' : 'error';
-      if (
-        ok &&
-        appState.microduckRlMode &&
-        appState.builtinModelType === 'microduck' &&
-        !appState.currentVrm &&
-        !appState.currentGlbScene &&
-        !isRealMicroDuckMounted()
-      ) {
-        createRealMicroDuckCharacter();
-        window.dispatchEvent(new CustomEvent('microduck-rl-ready'));
-      }
-    });
-  }
 }
 
 export function setMicroDuckRlMode(enabled: boolean) {

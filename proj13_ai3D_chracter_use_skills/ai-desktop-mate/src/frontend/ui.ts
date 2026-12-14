@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
+import { registerHeartbeatTask } from '../core/heartbeat';
 import type {
   initWorkspaceChatUi as InitWorkspaceChatUiFn,
   setStudioEngine as SetStudioEngineFn,
@@ -3602,6 +3603,32 @@ function loadSmartDropzoneModule(): Promise<SmartDropzoneModule> {
   return smartDropzoneModulePromise;
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('duck-send-chat-prompt', (ev) => {
+    const prompt = String((ev as CustomEvent<{ prompt?: string }>).detail?.prompt || '').trim();
+    if (!prompt) return;
+    if (!appState.isBubbleVisible) toggleBubbleVisibility(true);
+    if (bubbleInput) {
+      bubbleInput.value = prompt;
+      handleSendMessage();
+    }
+  });
+  window.addEventListener('duck-open-live-web-studio', (ev) => {
+    const prompt = String((ev as CustomEvent<{ prompt?: string }>).detail?.prompt || '').trim();
+    if (!prompt) return;
+    const fullPrompt = prompt.startsWith('[LIVE WEB STUDIO]') ? prompt : `[LIVE WEB STUDIO] ${prompt}`;
+    if (!appState.isBubbleVisible) toggleBubbleVisibility(true);
+    if (bubbleInput) {
+      bubbleInput.value = fullPrompt;
+      handleSendMessage();
+    }
+  });
+  window.addEventListener('duck-dashboard-analysis-updated', (ev) => {
+    const next = (ev as CustomEvent<{ analysis?: IngestedFileAnalysis }>).detail?.analysis;
+    if (next) activeDashboardAnalysis = next;
+  });
+}
+
 function hideSmartDropzoneFast() {
   appState.isSmartDropzoneOpen = false;
   const el = document.getElementById('smart-dropzone-modal');
@@ -5273,6 +5300,8 @@ export function initUi() {
     spin: 'Spin (Xoay Vòng)',
     roulade: 'Roulade (Lăn Trước 360)',
     sideroll: 'SideRoll (Lộn Ngang 360)',
+    backflip_circle: 'Backflip 360 (Nhảy Lộn Vòng)',
+    high_jump: 'High Jump (Nhảy Vọt Lên Cao)',
     ball_kick: 'Ball Kick (Đá Bóng 3D)',
     ball_kick_left: 'Ball Kick Left (Sút Chân Trái)',
     ground_pick: 'Ground Pick (Gắp Đồ Sàn)',
@@ -5306,6 +5335,8 @@ export function initUi() {
       skill === 'spin' ||
       skill === 'roulade' ||
       skill === 'sideroll' ||
+      skill === 'backflip_circle' ||
+      skill === 'high_jump' ||
       skill === 'ball_kick' ||
       skill === 'ball_kick_left' ||
       skill === 'ground_pick' ||
@@ -8307,9 +8338,22 @@ export function initUi() {
   document.getElementById('btn-fd-copy')?.addEventListener('click', () => {
     if (activeDashboardAnalysis) {
       const report = `${activeDashboardAnalysis.quick_overview}\n\n${activeDashboardAnalysis.raw_excerpt.slice(0, 1200)}`;
+      const btn = document.getElementById('btn-fd-copy');
       void invoke<string>('set_clipboard_text', { text: report })
-        .then((m) => speakMessage(`[CLIPBOARD] ${m}`))
-        .catch(() => { });
+        .then((m) => {
+          speakMessage(`[CLIPBOARD] ${m}`);
+          if (btn) {
+            btn.textContent = 'Đã Copy!';
+            window.setTimeout(() => { btn.textContent = 'Copy Báo Cáo'; }, 1500);
+          }
+        })
+        .catch(() => {
+          void navigator.clipboard?.writeText(report).catch(() => {});
+          if (btn) {
+            btn.textContent = 'Đã Copy!';
+            window.setTimeout(() => { btn.textContent = 'Copy Báo Cáo'; }, 1500);
+          }
+        });
     }
   });
 
@@ -8396,9 +8440,14 @@ export function initUi() {
     });
     void m.loadScheduledNotesFromSqlite(true);
   });
-  setInterval(() => {
-    stickyNotesUiMod?.checkScheduledNotesTick();
-  }, 10_000);
+  registerHeartbeatTask(
+    'sticky-notes-schedule',
+    10,
+    () => {
+      stickyNotesUiMod?.checkScheduledNotesTick();
+    },
+    { skipWhenHidden: false, skipWhenHibernated: false }
+  );
 
   // Lắng nghe Global Hotkeys từ Rust (Alt+Q gọi nhanh khung chat + giải phóng khẩn cấp Remote Control, Alt+W nấp mép màn hình)
   void listen<string>('desktop-mate://global-hotkey', (event) => {
@@ -8479,12 +8528,63 @@ export function initUi() {
     speakMessage('[SAFE MODE] Đã bật lại chế độ xuyên chuột (Click-Through).');
   });
 
-  // Tự động định kỳ cập nhật số đo hiệu năng của App khi mở bảng Dashboard
-  setInterval(() => {
-    if (appState.isLeftPanelOpen && !document.hidden) {
-      void runCheckAppMetrics(false);
+  // Gộp kiểm tra hiệu năng App & cập nhật HUD Mini Eco/RAM vào Global Heartbeat Scheduler
+  const updatePerfHudPills = async () => {
+    const modeLabel = appState.ecoMode ? 'Eco' : 'Balanced';
+    const rlLabel = appState.microduckRlMode ? 'RL' : 'Classic';
+    let ramText = '';
+    const dwsOpen = document.getElementById('duck-workspace-modal')?.style.display === 'flex';
+    const studioOpen = appState.isStudioOpen;
+    if (dwsOpen || studioOpen) {
+      try {
+        const m = await invoke<{ total_ram_mb?: number }>('get_app_process_metrics');
+        if (m && typeof m.total_ram_mb === 'number' && m.total_ram_mb > 0) {
+          ramText = ` | ${Math.round(m.total_ram_mb)} MB`;
+        }
+      } catch {
+        // ignore metrics error
+      }
     }
-  }, 2500);
+    const label = `[${modeLabel} · ${rlLabel}${ramText}]`;
+    const p1 = document.getElementById('dws-perf-hud-pill');
+    const p2 = document.getElementById('studio-perf-hud-pill');
+    if (p1) p1.textContent = label;
+    if (p2) p2.textContent = label;
+  };
+  const toggleEcoFromHud = () => {
+    appState.ecoMode = !appState.ecoMode;
+    document.body.classList.toggle('eco-mode', appState.ecoMode);
+    try {
+      localStorage.setItem('mate_eco_mode', appState.ecoMode ? '1' : '0');
+    } catch {
+      // ignore storage error
+    }
+    if (chkCfgEcoMode) chkCfgEcoMode.checked = appState.ecoMode;
+    void updatePerfHudPills();
+    speakMessage(
+      appState.ecoMode
+        ? '[ECO MODE] Đã bật chế độ Tiết kiệm CPU/RAM.'
+        : '[BALANCED] Đã trở về chế độ Cân bằng mượt mà.'
+    );
+  };
+  document.getElementById('dws-perf-hud-pill')?.addEventListener('click', toggleEcoFromHud);
+  document.getElementById('studio-perf-hud-pill')?.addEventListener('click', toggleEcoFromHud);
+  void updatePerfHudPills();
+
+  registerHeartbeatTask(
+    'app-metrics-and-perf-hud',
+    3,
+    () => {
+      if (appState.isLeftPanelOpen) {
+        void runCheckAppMetrics(false);
+      }
+      const dwsOpen = document.getElementById('duck-workspace-modal')?.style.display === 'flex';
+      if (dwsOpen || appState.isStudioOpen) {
+        void updatePerfHudPills();
+      }
+    },
+    { skipWhenHidden: true, skipWhenHibernated: true }
+  );
 
   // Đồng bộ vị trí UI & quét danh sách Icon Desktop lúc khởi tạo
   uiFollowX = appState.posX;

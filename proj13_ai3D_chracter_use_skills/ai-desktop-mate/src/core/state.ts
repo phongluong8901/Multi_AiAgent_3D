@@ -239,6 +239,7 @@ export class AppState {
   currentVrm: VRM | null = null;
   currentGlbScene: THREE.Group | null = null;
   currentGlbMixer: THREE.AnimationMixer | null = null;
+  isExternalFullscreenActive: boolean = false;
   builtinModelType: 'idol' | 'microduck' | 'orion' | 'jumper' = 'microduck';
   microduckRlMode: boolean = localStorage.getItem('mate_microduck_rl_mode_v2') === 'true';
   microduckRollersMode: boolean = false;

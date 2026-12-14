@@ -77,7 +77,7 @@ export type RlArenaMode = 'ball_kick' | 'ground_pick' | 'step_up' | 'slam_foragi
 
 type BallKickPhase = 'APPROACH' | 'KICK' | 'WATCH_BALL';
 type GroundPickStage = 'APPROACH' | 'PICK' | 'CARRY_TO_PAD' | 'DROP' | 'RECOVER';
-type StepUpStage = 'APPROACH' | 'CLIMB' | 'CELEBRATE' | 'DESCEND';
+type StepUpStage = 'APPROACH' | 'SETTLE' | 'CLIMB' | 'CELEBRATE' | 'DESCEND';
 type SlamForagingStage =
   | 'EXPLORE_OR_SEEK'
   | 'APPROACH_FOOD'
@@ -148,6 +148,7 @@ let arenaCenterY = 600;
 let ballKickPhase: BallKickPhase = 'APPROACH';
 let groundPickStage: GroundPickStage = 'APPROACH';
 let stepUpStage: StepUpStage = 'APPROACH';
+let stepFallTimer = 0;
 let phaseTimer = 0;
 let sessionElapsed = 0;
 let roundsCompleted = 0;
@@ -1800,43 +1801,78 @@ export function updateRlArena3d(
   } else if (arenaMode === 'slam_foraging') {
     updateSlamForagingMode(frame, delta, elapsed);
   } else {
-    // Step-Up 25mm 3D Mode
+    // Step-Up 25mm 3D Mode (APPROACH -> SETTLE in stand -> CLIMB -> CELEBRATE -> DESCEND)
+    const targetRy = STEP_FRONT_EDGE_Y_MJ - 0.105;
     if (stepUpStage === 'APPROACH') {
-      const targetRy = STEP_FRONT_EDGE_Y_MJ - 0.12;
+      stepFallTimer = 0;
       const steer = computeArenaSteeringCmd(rx, ry, ryaw, 0, targetRy, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
-        vx: steer.vx,
-        vy: steer.vy,
-        wz: steer.wz,
-        headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.7, -0.4, 0.4),
-        headPitch: 0.24,
+        vx: Math.max(-0.14, Math.min(0.20, steer.vx)),
+        vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
+        wz: Math.max(-0.65, Math.min(0.65, steer.wz)),
+        headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.65, -0.35, 0.35),
+        headPitch: 0.22,
         neckPitch: -0.04,
       });
       const distToEdge = STEP_FRONT_EDGE_Y_MJ - ry;
       const yawErr = Math.abs(wrapPi(Math.PI * 0.5 - ryaw));
       const alignedForStep =
-        distToEdge >= 0.095 &&
-        distToEdge <= 0.138 &&
-        Math.abs(rx) < 0.055 &&
-        yawErr < 0.16;
-      if ((alignedForStep && phaseTimer > 0.35) || phaseTimer > 5.5) {
+        distToEdge >= 0.092 &&
+        distToEdge <= 0.132 &&
+        Math.abs(rx) < 0.05 &&
+        yawErr < 0.14 &&
+        frame.isStandingUpright;
+      if ((alignedForStep && phaseTimer > 0.3) || phaseTimer > 4.5 || !frame.isStandingUpright) {
         if (!alignedForStep) {
           resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
         }
+        // Dừng ổn định bằng stand.onnx trước khi leo để 2 chân bám sàn chắc chắn (tránh vấp mép 25mm)
+        stepUpStage = 'SETTLE';
+        phaseTimer = 0;
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.12, neckPitch: 0 });
+        setRlPolicy('stand');
+      }
+    } else if (stepUpStage === 'SETTLE') {
+      setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.12, neckPitch: 0 });
+      if (!frame.isStandingUpright) {
+        resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+        setRlPolicy('stand');
+      }
+      if (phaseTimer > 0.45 && frame.isStandingUpright) {
         stepUpStage = 'CLIMB';
         phaseTimer = 0;
+        stepFallTimer = 0;
         setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0, neckPitch: 0 });
         setRlPolicy('step_up', { autoReturnPolicy: null, durationSec: 0 });
       }
     } else if (stepUpStage === 'CLIMB') {
-      const onStep = ry > STEP_FRONT_EDGE_Y_MJ + 0.12 && frame.rootZMj > 0.136 && frame.isStandingUpright;
-      if ((onStep && phaseTimer > 0.55) || phaseTimer > 2.2) {
+      if (!frame.isStandingUpright) {
+        stepFallTimer += delta;
+        if (stepFallTimer > 0.6) {
+          stepFallTimer = 0;
+          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+          stepUpStage = 'SETTLE';
+          phaseTimer = 0;
+          setRlPolicy('stand');
+          arenaSpeak('[RL-ARENA] Vịt hơi vấp mép bậc 25mm, đang đứng vững lại để bước lên tiếp...');
+          return;
+        }
+      } else {
+        stepFallTimer = 0;
+      }
+
+      const onStep =
+        ry > STEP_FRONT_EDGE_Y_MJ + 0.105 &&
+        frame.rootZMj > 0.134 &&
+        frame.isStandingUpright;
+      if ((onStep && phaseTimer > 0.65) || phaseTimer > 3.6) {
         stepUpStage = 'CELEBRATE';
         phaseTimer = 0;
+        stepFallTimer = 0;
         setRlPolicy('stand');
         setRlCommand({ vx: 0, vy: 0, wz: 0 });
-        if (onStep || (ry > STEP_FRONT_EDGE_Y_MJ + 0.08 && frame.rootZMj > 0.132)) {
+        if (onStep || (ry > STEP_FRONT_EDGE_Y_MJ + 0.08 && frame.rootZMj > 0.130 && frame.isStandingUpright)) {
           stepsClimbed++;
           const scr = projectMjToScreen(rx, ry, STEP_HEIGHT_M + 0.08);
           spawnParticles(scr.x, scr.y, 16, 0xfbbf24);
@@ -1847,14 +1883,17 @@ export function updateRlArena3d(
           arenaSpeak(`[RL-ARENA] MicroDuck đã bước lên bậc thềm 25mm thành công (lần ${stepsClimbed})!`);
           syncHudDisplay();
         } else {
-          arenaSpeak('[RL-ARENA] Vịt chuẩn bị căn góc bước lại lên bậc 25mm...');
+          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+          stepUpStage = 'SETTLE';
+          setRlPolicy('stand');
+          arenaSpeak('[RL-ARENA] Đang căn lại tư thế đứng vững trước bậc 25mm...');
         }
       }
     } else if (stepUpStage === 'CELEBRATE') {
       if (phaseTimer > 0.35) {
         setRlCommand({ vx: 0, vy: 0, wz: 0 });
       }
-      if (phaseTimer > 2.1) {
+      if (phaseTimer > 2.0) {
         roundsCompleted++;
         if (autoRoamSession && roundsCompleted >= 2) {
           stopRlArena3d(false);
@@ -1862,15 +1901,33 @@ export function updateRlArena3d(
         }
         stepUpStage = 'DESCEND';
         phaseTimer = 0;
+        stepFallTimer = 0;
         setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       }
     } else if (stepUpStage === 'DESCEND') {
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, 0, -0.32, Math.PI * 0.5);
+      if (!frame.isStandingUpright) {
+        stepFallTimer += delta;
+        if (stepFallTimer > 0.55) {
+          stepFallTimer = 0;
+          resetMicroDuckRlAtPose(0, -0.30, Math.PI * 0.5, false);
+          stepUpStage = 'APPROACH';
+          phaseTimer = 0;
+          setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+          return;
+        }
+      } else {
+        stepFallTimer = 0;
+      }
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, 0, -0.30, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-      setRlCommand({ vx: steer.vx, vy: steer.vy, wz: steer.wz });
-      if ((steer.dist < 0.1 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 5.5) {
-        if (phaseTimer > 5.5 || !frame.isStandingUpright) {
-          resetMicroDuckRlAtPose(0, -0.32, Math.PI * 0.5, false);
+      setRlCommand({
+        vx: Math.max(-0.15, Math.min(0.18, steer.vx)),
+        vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
+        wz: Math.max(-0.6, Math.min(0.6, steer.wz)),
+      });
+      if ((steer.dist < 0.1 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 5.0) {
+        if (phaseTimer > 5.0 || !frame.isStandingUpright) {
+          resetMicroDuckRlAtPose(0, -0.30, Math.PI * 0.5, false);
         }
         stepUpStage = 'APPROACH';
         phaseTimer = 0;

@@ -478,6 +478,13 @@ export function initInput() {
       });
       appState.globalCursorX = res.cursor_x;
       appState.globalCursorY = res.cursor_y;
+      const nextFs = Boolean(res.is_fullscreen_active);
+      if (nextFs !== appState.isExternalFullscreenActive) {
+        appState.isExternalFullscreenActive = nextFs;
+        if (!nextFs) {
+          window.dispatchEvent(new CustomEvent('duck-wake-loop'));
+        }
+      }
       appState.systemAudioPeak = res.audio_peak ?? 0;
       appState.systemAudioLeft = res.audio_left ?? appState.systemAudioPeak;
       appState.systemAudioRight = res.audio_right ?? appState.systemAudioPeak;

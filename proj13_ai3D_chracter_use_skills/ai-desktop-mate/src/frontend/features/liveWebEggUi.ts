@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { listen } from '@tauri-apps/api/event';
 
 let qualityGateModPromise: Promise<typeof import('../../backend/liveWebQualityGate')> | null = null;
 function getQualityGateModule() {
@@ -436,6 +437,20 @@ export function openLiveWebStudio() {
   savedDeps?.syncHitboxToRust(true);
 }
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('duck-open-live-web-studio', (ev) => {
+    const prompt = String((ev as CustomEvent<{ prompt?: string }>).detail?.prompt || '').trim();
+    openLiveWebStudio();
+    if (prompt) {
+      const inp = document.getElementById('inp-live-studio-prompt') as HTMLTextAreaElement | null;
+      if (inp) {
+        inp.value = prompt;
+        inp.focus();
+      }
+    }
+  });
+}
+
 export function closeLiveWebStudio() {
   const modal = getLiveStudioModal();
   isStudioOpen = false;
@@ -598,10 +613,10 @@ export function openLiveWebApp(app: LiveWebAppRecord) {
         const src = await invoke<string>('live_app_get_source', { id: app.id });
         if (
           !src ||
-          (src.includes('data-duck-ui-ver="5"') &&
-            src.includes('data-duck-runtime-ver="3"') &&
-            src.includes('duck-live-app-api-log') &&
-            src.includes('fullJson'))
+          (src.includes('data-duck-ui-ver="6"') &&
+            src.includes('data-duck-runtime-ver="5"') &&
+            src.includes('window.DuckCharacter') &&
+            src.includes('duck-toggle-element-picker'))
         ) {
           return;
         }
@@ -903,14 +918,24 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       );
       return;
     }
-    void invoke('mini_screen_open_web', {
-      target: currentOpenApp.url,
-      width: 960,
-      height: 660,
-      alwaysOnTop: true,
-    }).catch((err) => {
-      deps.speakMessage(`[LIVE WEB] Không mở được cửa sổ riêng: ${String(err)}`);
-    });
+    const targetApp = currentOpenApp;
+    void invoke<string>('live_app_open_native_window', {
+      id: targetApp.id,
+      title: targetApp.title,
+    })
+      .then(() => {
+        closeLiveWebApp(true);
+      })
+      .catch(() => {
+        void invoke('mini_screen_open_web', {
+          target: targetApp.url,
+          width: 1120,
+          height: 740,
+          alwaysOnTop: false,
+        }).catch((err) => {
+          deps.speakMessage(`[LIVE WEB] Không mở được cửa sổ riêng: ${String(err)}`);
+        });
+      });
   });
   document.getElementById('btn-live-app-delete')?.addEventListener('click', () => {
     if (!currentOpenApp) return;
@@ -1117,15 +1142,55 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
       preview?: string;
       argsJson?: string;
       fullJson?: string;
+      selector?: string;
+      tag?: string;
+      id?: string;
+      textPreview?: string;
+      outerHtmlSnippet?: string;
+      mood?: string;
+      clipId?: string;
     } | null;
     if (!d || !isModalOpen || !currentOpenApp) return;
     if (d.appId && d.appId !== currentOpenApp.id && !currentOpenApp.id.startsWith('blob_')) return;
+    if (d.type === 'duck-character-react') {
+      handleWebAppCharacterReaction({
+        mood: String(d.mood || 'random'),
+        clipId: String(d.clipId || ''),
+        message: String(d.message || ''),
+      });
+      return;
+    }
+    if (d.type === 'duck-element-picked') {
+      elementPickerActive = false;
+      const pickerBtn = document.getElementById('btn-live-app-picker');
+      pickerBtn?.classList.remove('accent');
+      pickedElementContext = {
+        selector: String(d.selector || d.tag || ''),
+        textPreview: String(d.textPreview || ''),
+        outerHtmlSnippet: String(d.outerHtmlSnippet || ''),
+      };
+      const badge = document.getElementById('live-app-picked-badge');
+      if (badge) {
+        badge.textContent = `Vùng: ${pickedElementContext.selector}`;
+        badge.style.display = 'inline-block';
+      }
+      const stat = document.getElementById('live-app-refine-status');
+      if (stat) stat.textContent = `Đã chọn ${pickedElementContext.selector} - nhập yêu cầu sửa.`;
+      const inp = document.getElementById('inp-live-app-refine') as HTMLInputElement | null;
+      inp?.focus();
+      return;
+    }
     if (d.type === 'duck-live-app-error') {
       lastCapturedRuntimeErr = d.line ? `Dòng ${d.line}: ${d.message}` : String(d.message || 'Script error');
       const errBar = document.getElementById('live-app-error-bar');
       const errText = document.getElementById('live-app-error-text');
       if (errText) errText.textContent = lastCapturedRuntimeErr;
       if (errBar) errBar.style.display = 'flex';
+      const now = Date.now();
+      if (now - lastAutoErrReactionTs > 6000) {
+        lastAutoErrReactionTs = now;
+        handleWebAppCharacterReaction({ mood: 'error' });
+      }
       return;
     }
     if (d.type === 'duck-live-app-api-log') {
@@ -1148,6 +1213,97 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     }
   });
 
+  // 2-Way Character Bridge: semantic randomized 3D Duck reactions + reverse 3D->Web event stream
+  const CHARACTER_MOOD_POOLS: Record<string, string[]> = {
+    celebrate: ['circle_somersault', 'super_high_jump', 'celebrate_backhop', 'cheer', 'wing_flutter_joy', 'victory'],
+    success: ['celebrate_backhop', 'wing_flutter_joy', 'happy_wiggle', 'circle_somersault', 'super_high_jump', 'eureka_idea'],
+    error: ['startled_hop', 'facepalm', 'shiver', 'dramatic_flop'],
+    warn: ['startled_hop', 'curious_inspect', 'scan_look', 'head_shake'],
+    alert: ['startled_hop', 'focus_guard', 'detective_scan', 'super_high_jump'],
+    working: ['typing', 'hologram_code', 'ai_thinking_orbit', 'focus_guard'],
+    thinking: ['think', 'pipe_ponder', 'ai_thinking_orbit', 'curious_inspect'],
+    jump: ['super_high_jump', 'circle_somersault', 'front_flip', 'hop'],
+    somersault: ['circle_somersault', 'front_flip'],
+    backflip: ['circle_somersault', 'front_flip'],
+    high_jump: ['super_high_jump'],
+    dance: ['groove', 'twirl', 'wing_flutter_joy', 'celebrate_backhop'],
+    sleep: ['sleepy_doze', 'shy_sit'],
+    curious: ['curious_inspect', 'detective_scan', 'peek', 'nod'],
+    random: [
+      'circle_somersault',
+      'super_high_jump',
+      'celebrate_backhop',
+      'happy_wiggle',
+      'wing_flutter_joy',
+      'curious_inspect',
+      'groove',
+      'eureka_idea',
+      'nod',
+      'twirl',
+    ],
+  };
+  let lastBridgeClipId = '';
+  let lastBridgeReactTs = 0;
+  let lastAutoErrReactionTs = 0;
+
+  function pickNonRepeatingClip(pool: string[]): string {
+    if (pool.length === 0) return 'happy_wiggle';
+    if (pool.length === 1) return pool[0];
+    const filtered = pool.filter((id) => id !== lastBridgeClipId);
+    const source = filtered.length > 0 ? filtered : pool;
+    return source[Math.floor(Math.random() * source.length)];
+  }
+
+  function handleWebAppCharacterReaction(req: { mood?: string; clipId?: string; message?: string }) {
+    const now = Date.now();
+    if (now - lastBridgeReactTs < 950) return;
+    lastBridgeReactTs = now;
+    const rawClip = (req.clipId || '').trim();
+    const rawMood = (req.mood || 'random').trim().toLowerCase();
+    let played = false;
+    if (rawClip) {
+      played = playClip(rawClip, { useClipAudio: true });
+      if (played) lastBridgeClipId = rawClip;
+    }
+    if (!played) {
+      const pool = CHARACTER_MOOD_POOLS[rawMood] || CHARACTER_MOOD_POOLS.random;
+      const chosen = pickNonRepeatingClip(pool);
+      if (playClip(chosen, { useClipAudio: true })) {
+        lastBridgeClipId = chosen;
+      }
+    }
+    const msg = (req.message || '').trim();
+    if (msg) {
+      deps.speakMessage(msg.slice(0, 220));
+    }
+  }
+
+  void listen<{ appId?: string; mood?: string; clipId?: string; message?: string }>(
+    'duck-character-bridge-react',
+    (ev) => {
+      if (!ev?.payload) return;
+      handleWebAppCharacterReaction(ev.payload);
+    }
+  ).catch(() => {});
+
+  window.addEventListener('duck-3d-character-event', (ev) => {
+    if (!isModalOpen) return;
+    const iframe = getLiveIframe();
+    if (!iframe?.contentWindow) return;
+    const detail = (ev as CustomEvent<Record<string, unknown>>).detail || {};
+    try {
+      iframe.contentWindow.postMessage(
+        {
+          type: 'duck-character-event',
+          ...detail,
+        },
+        '*'
+      );
+    } catch {
+      // ignore cross-origin postMessage error
+    }
+  });
+
   document.getElementById('btn-live-app-err-dismiss')?.addEventListener('click', () => {
     const errBar = document.getElementById('live-app-error-bar');
     if (errBar) errBar.style.display = 'none';
@@ -1166,17 +1322,57 @@ export function initLiveWebEggUi(deps: LiveWebEggUiDeps) {
     );
   });
 
+  // Visual Element Picker ("Chọn vùng trên Web để sửa")
+  let elementPickerActive = false;
+  let pickedElementContext: {
+    selector: string;
+    textPreview: string;
+    outerHtmlSnippet: string;
+  } | null = null;
+
+  const clearPickedElement = () => {
+    pickedElementContext = null;
+    const badge = document.getElementById('live-app-picked-badge');
+    if (badge) {
+      badge.textContent = '';
+      badge.style.display = 'none';
+    }
+  };
+
+  document.getElementById('btn-live-app-picker')?.addEventListener('click', () => {
+    const iframe = getLiveIframe();
+    if (!iframe?.contentWindow) return;
+    elementPickerActive = !elementPickerActive;
+    const btn = document.getElementById('btn-live-app-picker');
+    if (btn) btn.classList.toggle('accent', elementPickerActive);
+    iframe.contentWindow.postMessage(
+      { type: 'duck-toggle-element-picker', active: elementPickerActive },
+      '*'
+    );
+    const stat = document.getElementById('live-app-refine-status');
+    if (stat) {
+      stat.textContent = elementPickerActive
+        ? 'Rê chuột và bấm vào thành phần trên Web để chọn vùng cần sửa...'
+        : '';
+    }
+  });
+  document.getElementById('live-app-picked-badge')?.addEventListener('click', clearPickedElement);
+
   // Thanh Sửa tiếp App này (Edit-in-Place)
   const triggerRefine = () => {
     if (!currentOpenApp) return;
     const inp = document.getElementById('inp-live-app-refine') as HTMLInputElement | null;
-    const instruction = (inp?.value || '').trim();
-    if (!instruction) {
+    const rawInstruction = (inp?.value || '').trim();
+    if (!rawInstruction) {
       const stat = document.getElementById('live-app-refine-status');
       if (stat) stat.textContent = 'Nhập yêu cầu cần sửa trước.';
       inp?.focus();
       return;
     }
+    const instruction = pickedElementContext
+      ? `[VÙNG ĐƯỢC CHỌN TRỰC QUAN: ${pickedElementContext.selector}${pickedElementContext.textPreview ? ` | text="${pickedElementContext.textPreview.slice(0, 80)}"` : ''}]\nHTML vùng này:\n${pickedElementContext.outerHtmlSnippet.slice(0, 900)}\n\nYÊU CẦU SỬA CHÍNH XÁC TẠI VÙNG NÀY: ${rawInstruction}`
+      : rawInstruction;
+    clearPickedElement();
     window.dispatchEvent(
       new CustomEvent('duck-refine-live-web-app', {
         detail: {

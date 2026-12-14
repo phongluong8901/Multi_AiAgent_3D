@@ -80,6 +80,7 @@ try {
     parseSearchReplaceBlocks,
     applySearchReplaceBlocks,
     selectDuckUiLayoutTemplate,
+    buildSmartRefineContext,
     buildTargetedErrorPatchContext,
     extractAppDependencies,
     buildSmokeTestHarnessScript,
@@ -286,11 +287,19 @@ try {
     assert.ok(smokeFnSrc.includes('buildSmokeTestHarnessScript'));
   });
 
-  runCase(15, 'All injected <script> blocks (DuckUI + DuckRuntime v3 KV/Token + SmokeHarness) parse cleanly with zero SyntaxError', () => {
+  runCase(15, 'All injected <script> blocks (DuckUI v6 + DuckRuntime v5 Character/Jobs/Files/Picker + SmokeHarness) parse cleanly', () => {
     const sample = '<!DOCTYPE html><html><head></head><body><div id="app"></div><script>window.x=1;</script></body></html>';
     const shimmed = injectDuckAppRuntimeShim(sample, 'syntax_check');
-    assert.ok(shimmed.includes('data-duck-runtime-ver="3"'));
+    assert.ok(shimmed.includes('data-duck-ui-ver="6"'));
+    assert.ok(shimmed.includes('data-duck-runtime-ver="5"'));
+    assert.ok(shimmed.includes('interactiveTable'));
+    assert.ok(shimmed.includes('statStrip'));
     assert.ok(shimmed.includes('window.DuckAppStore'));
+    assert.ok(shimmed.includes('window.DuckAppJobs'));
+    assert.ok(shimmed.includes('window.DuckCharacter'));
+    assert.ok(shimmed.includes('window.DuckPet'));
+    assert.ok(shimmed.includes('pickFiles'));
+    assert.ok(shimmed.includes('duck-toggle-element-picker'));
     assert.ok(shimmed.includes('X-Duck-App-Token'));
     assert.ok(shimmed.includes('X-Duck-App-Id'));
     const scriptRegex = /<script\b[^>]*>([\s\S]*?)<\/script>/gi;
@@ -305,6 +314,7 @@ try {
     const harnessHtml = buildSmokeTestHarnessScript('tok_1', '{}', '[]');
     assert.ok(harnessHtml.includes('findProbe(fullKey)'));
     assert.ok(harnessHtml.includes('Trang web bị trắng'));
+    assert.ok(harnessHtml.includes('Auto-Click Smoke Error'));
     const hm = harnessHtml.match(/<script\b[^>]*>([\s\S]*?)<\/script>/i);
     assert.ok(hm && hm[1]);
     new Function(hm[1]);
@@ -338,6 +348,27 @@ try {
     });
     assert.ok(summary.includes('Core OK 100%'));
     assert.ok(summary.includes('Pass 3 Pro: 100% (3 patch, 1 full)'));
+  });
+
+  runCase(17, 'Smart Refine Context Slicing preserves bottom <script> functions & matched sections on >25KB HTML', () => {
+    const filler = '<div class="row">' + 'data-row-padding-item '.repeat(60) + '</div>\n';
+    const bigHtml =
+      '<!DOCTYPE html><html><head><title>BigApp</title></head><body>\n' +
+      '<div id="kpi-header">Header</div>\n' +
+      filler.repeat(24) +
+      '<section id="export-csv-panel"><button onclick="runCsvExportNow()">Export CSV</button></section>\n' +
+      '<script>\n' +
+      'async function loadLiveOrders(page) { return page; }\n' +
+      'function runCsvExportNow() { return true; }\n' +
+      'initApp();\n' +
+      '</script></body></html>';
+    assert.ok(bigHtml.length > 26000, `Expected > 26000 chars, got ${bigHtml.length}`);
+    const sliced = buildSmartRefineContext(bigHtml, 'Sửa nút export-csv-panel và hàm runCsvExportNow', 12000);
+    assert.ok(sliced.includes('SMART REFINE CONTEXT'));
+    assert.ok(sliced.includes('export-csv-panel'));
+    assert.ok(sliced.includes('function runCsvExportNow()'));
+    assert.ok(sliced.includes('async function loadLiveOrders(page)'));
+    assert.ok(sliced.length <= 13500);
   });
 
   const passed = results.filter((r) => r.ok).length;

@@ -1660,6 +1660,183 @@ export const DUCK_UI_SDK_JS = `
     }
   }
 
+  function interactiveTable(container, opts) {
+    var root = typeof container === 'string' ? document.querySelector(container) : container;
+    if (!root) return null;
+    var o = opts || {};
+    var rawCols = Array.isArray(o.columns) ? o.columns : [];
+    var cols = rawCols.map(function(c) {
+      if (typeof c === 'string') return { key: c, label: c, num: false };
+      return { key: String(c.key || ''), label: String(c.label || c.key || ''), num: Boolean(c.num), align: c.align || (c.num ? 'right' : 'left') };
+    });
+    var state = {
+      rows: Array.isArray(o.rows) ? o.rows.slice() : [],
+      query: '',
+      sortKey: o.sortKey || '',
+      sortDir: o.sortDir === 'desc' ? 'desc' : 'asc',
+      page: 1,
+      pageSize: typeof o.pageSize === 'number' && o.pageSize > 0 ? o.pageSize : 15,
+      exportName: o.exportName || 'data.csv',
+      emptyText: o.emptyText || 'Chưa có dữ liệu'
+    };
+
+    function filtered() {
+      var q = state.query.trim().toLowerCase();
+      var list = state.rows;
+      if (q) {
+        list = list.filter(function(r) {
+          for (var i = 0; i < cols.length; i++) {
+            var v = r && r[cols[i].key] != null ? String(r[cols[i].key]).toLowerCase() : '';
+            if (v.indexOf(q) !== -1) return true;
+          }
+          return false;
+        });
+      }
+      if (state.sortKey) {
+        var sk = state.sortKey;
+        var mult = state.sortDir === 'desc' ? -1 : 1;
+        list = list.slice().sort(function(a, b) {
+          var av = a && a[sk] != null ? a[sk] : '';
+          var bv = b && b[sk] != null ? b[sk] : '';
+          var an = Number(av);
+          var bn = Number(bv);
+          if (isFinite(an) && isFinite(bn) && String(av).trim() !== '' && String(bv).trim() !== '') {
+            return (an - bn) * mult;
+          }
+          return String(av).localeCompare(String(bv)) * mult;
+        });
+      }
+      return list;
+    }
+
+    function render() {
+      var list = filtered();
+      var totalPages = Math.max(1, Math.ceil(list.length / state.pageSize));
+      if (state.page > totalPages) state.page = totalPages;
+      var start = (state.page - 1) * state.pageSize;
+      var slice = list.slice(start, start + state.pageSize);
+      var ths = cols.map(function(c) {
+        var arrow = state.sortKey === c.key ? (state.sortDir === 'asc' ? ' ^' : ' v') : '';
+        return '<th data-sort="' + escapeHtml(c.key) + '" style="cursor:pointer;user-select:none;text-align:' + escapeHtml(c.align) + ';">' + escapeHtml(c.label + arrow) + '</th>';
+      }).join('');
+      var trs = slice.length === 0
+        ? '<tr><td colspan="' + Math.max(1, cols.length) + '" class="dui-muted" style="text-align:center;padding:18px;">' + escapeHtml(state.emptyText) + '</td></tr>'
+        : slice.map(function(r) {
+            return '<tr>' + cols.map(function(c) {
+              var val = r && r[c.key] != null ? String(r[c.key]) : '';
+              return '<td class="' + (c.num ? 'dui-num' : '') + '" style="text-align:' + escapeHtml(c.align) + ';">' + escapeHtml(val) + '</td>';
+            }).join('') + '</tr>';
+          }).join('');
+      root.innerHTML = '<div class="dui-stack" style="gap:10px;">' +
+        '<div class="dui-row" style="justify-content:space-between;flex-wrap:wrap;">' +
+          '<input class="dui-input dui-itbl-q" style="max-width:260px;" placeholder="Tìm kiếm nhanh..." value="' + escapeHtml(state.query) + '" />' +
+          '<div class="dui-row">' +
+            '<span class="dui-muted" style="font-size:12px;">' + list.length + ' dòng</span>' +
+            '<button type="button" class="dui-btn dui-btn-sm dui-itbl-csv">Xuất CSV</button>' +
+          '</div>' +
+        '</div>' +
+        '<div style="overflow-x:auto;"><table class="dui-table"><thead><tr>' + ths + '</tr></thead><tbody>' + trs + '</tbody></table></div>' +
+        (totalPages > 1
+          ? '<div class="dui-row" style="justify-content:flex-end;">' +
+              '<button type="button" class="dui-btn dui-btn-sm dui-itbl-prev"' + (state.page <= 1 ? ' disabled' : '') + '>Trước</button>' +
+              '<span class="dui-muted" style="font-size:12px;">Trang ' + state.page + '/' + totalPages + '</span>' +
+              '<button type="button" class="dui-btn dui-btn-sm dui-itbl-next"' + (state.page >= totalPages ? ' disabled' : '') + '>Sau</button>' +
+            '</div>'
+          : '') +
+      '</div>';
+
+      var qEl = root.querySelector('.dui-itbl-q');
+      if (qEl) {
+        qEl.addEventListener('input', function() {
+          state.query = qEl.value || '';
+          state.page = 1;
+          render();
+          var nextQ = root.querySelector('.dui-itbl-q');
+          if (nextQ) { nextQ.focus(); nextQ.setSelectionRange(nextQ.value.length, nextQ.value.length); }
+        });
+      }
+      var csvBtn = root.querySelector('.dui-itbl-csv');
+      if (csvBtn) {
+        csvBtn.addEventListener('click', function() {
+          download(state.exportName, toCSV(filtered()), 'text/csv;charset=utf-8');
+        });
+      }
+      var prevBtn = root.querySelector('.dui-itbl-prev');
+      if (prevBtn) prevBtn.addEventListener('click', function() { if (state.page > 1) { state.page--; render(); } });
+      var nextBtn = root.querySelector('.dui-itbl-next');
+      if (nextBtn) nextBtn.addEventListener('click', function() { if (state.page < totalPages) { state.page++; render(); } });
+      var thList = root.querySelectorAll('th[data-sort]');
+      for (var ti = 0; ti < thList.length; ti++) {
+        thList[ti].addEventListener('click', function() {
+          var k = this.getAttribute('data-sort') || '';
+          if (state.sortKey === k) state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
+          else { state.sortKey = k; state.sortDir = 'asc'; }
+          render();
+        });
+      }
+    }
+
+    render();
+    return {
+      setRows: function(nextRows) { state.rows = Array.isArray(nextRows) ? nextRows.slice() : []; state.page = 1; render(); },
+      getFiltered: filtered
+    };
+  }
+
+  function tabs(container, opts) {
+    var root = typeof container === 'string' ? document.querySelector(container) : container;
+    if (!root) return null;
+    var o = opts || {};
+    var items = Array.isArray(o.tabs) ? o.tabs : [];
+    if (items.length === 0) return null;
+    var activeId = o.active || items[0].id;
+
+    function render() {
+      var bar = items.map(function(t) {
+        var cls = 'dui-tab' + (t.id === activeId ? ' is-active' : '');
+        return '<button type="button" class="' + cls + '" data-tab="' + escapeHtml(t.id) + '">' + escapeHtml(t.label || t.id) + '</button>';
+      }).join('');
+      var panels = items.map(function(t) {
+        var hidden = t.id === activeId ? '' : ' dui-hidden';
+        return '<div class="dui-tab-panel' + hidden + '" data-tab-panel="' + escapeHtml(t.id) + '">' + (t.html || '') + '</div>';
+      }).join('');
+      root.innerHTML = '<div class="dui-tabs">' + bar + '</div><div class="dui-tab-panels" style="margin-top:12px;">' + panels + '</div>';
+      var btns = root.querySelectorAll('.dui-tab[data-tab]');
+      for (var i = 0; i < btns.length; i++) {
+        btns[i].addEventListener('click', function() {
+          activeId = this.getAttribute('data-tab') || activeId;
+          render();
+          if (typeof o.onChange === 'function') {
+            try { o.onChange(activeId); } catch (_) {}
+          }
+        });
+      }
+    }
+
+    render();
+    return {
+      select: function(id) { activeId = id; render(); },
+      getActive: function() { return activeId; }
+    };
+  }
+
+  function statStrip(container, items) {
+    var arr = Array.isArray(items) ? items : [];
+    var html = '<div class="dui-stat-grid">' + arr.map(function(it) {
+      var tone = it.tone === 'success' ? 'var(--dui-success)' : (it.tone === 'danger' ? 'var(--dui-danger)' : (it.tone === 'warning' ? 'var(--dui-warning)' : 'var(--dui-text)'));
+      return '<div class="dui-stat-card">' +
+        '<div class="dui-stat-label">' + escapeHtml(it.label || '') + '</div>' +
+        '<div class="dui-stat-value dui-num" style="color:' + tone + ';">' + escapeHtml(it.value != null ? String(it.value) : '--') + '</div>' +
+        (it.sub ? '<div class="dui-muted" style="font-size:11.5px;margin-top:4px;">' + escapeHtml(it.sub) + '</div>' : '') +
+      '</div>';
+    }).join('') + '</div>';
+    if (container) {
+      var root = typeof container === 'string' ? document.querySelector(container) : container;
+      if (root) root.innerHTML = html;
+    }
+    return html;
+  }
+
   window.DuckUI = {
     escape: escapeHtml,
     uid: uid,
@@ -1677,6 +1854,9 @@ export const DUCK_UI_SDK_JS = `
     heatmapChart: heatmapChart,
     sparkline: sparkline,
     dataTable: dataTable,
+    interactiveTable: interactiveTable,
+    tabs: tabs,
+    statStrip: statStrip,
     formatDate: formatDate,
     formatNumber: formatNumber,
     formatMoney: formatMoney,
@@ -1689,7 +1869,7 @@ export const DUCK_UI_SDK_JS = `
 })();
 `;
 
-export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ ĐỘNG (DARK-FIRST THEME, 0 TOKEN):
+export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI v6 ĐÃ NẠP SẴN TỰ ĐỘNG (DARK-FIRST THEME, 0 TOKEN):
 - Nền mặc định tối sang trọng (--dui-bg:#0b0f19, --dui-surface:#111827, --dui-elevated:#172033, --dui-text:#f1f5f9). TUYỆT ĐỐI KHÔNG đặt background:white / #fff lên .dui-hero, .dui-card, .dui-panel (sẽ gây chữ trắng trên nền trắng!).
 - KHÔNG viết lại CSS nền cho body/card/button/input/table/badge/toast/modal; <style> riêng chỉ chứa CSS bố cục đặc thù ngắn gọn.
 - Nút trên header BẮT BUỘC đặt ngang trong <div class="dui-header-actions"> hoặc <div class="dui-row"> (KHÔNG xếp dọc trong .dui-stack).
@@ -1697,15 +1877,21 @@ export const DUCK_UI_PROMPT_BRIEF = `HỆ THỐNG DUCKUI ĐÃ NẠP SẴN TỰ �
   + Trong HTML tĩnh: dùng <i data-dui-icon="refresh" data-size="15"></i> (TUYỆT ĐỐI KHÔNG viết \${DuckUI.icon(...)} trong HTML tĩnh bên ngoài <script>!).
   + Trong template literal JS (\`...\`): dùng \${DuckUI.icon('sun', 16)} (size 15-16 cho nút, 28-40 cho hero).
 - CSS classes: .dui-app, .dui-header, .dui-header-actions, .dui-title, .dui-subtitle, .dui-row, .dui-stack, .dui-spacer, .dui-search-bar, .dui-grid, .dui-grid-2/.dui-grid-3/.dui-grid-4, .dui-hero, .dui-hero-grid, .dui-hero-metric, .dui-stat-grid, .dui-stat-card, .dui-strip, .dui-day-card (.is-active), .dui-hour-card (.is-active), .dui-pill (.is-active), .dui-card, .dui-card-hover, .dui-panel, .dui-divider, .dui-btn (-primary/-ghost/-danger/-sm/-icon), .dui-field, .dui-label, .dui-input, .dui-select, .dui-textarea, .dui-checkbox, .dui-badge (-accent/-success/-warning/-danger), .dui-chip, .dui-table, .dui-stat (.dui-stat-label/.dui-stat-value), .dui-progress > .dui-progress-bar, .dui-empty, .dui-tabs > .dui-tab (.is-active), .dui-kbd, .dui-dropzone, .dui-drag-over, .dui-dragging, .dui-chart-wrap, .dui-muted, .dui-num, .dui-truncate, .dui-hidden.
-- SDK window.DuckUI:
+- SDK window.DuckUI (v6):
   DuckUI.escape(s), DuckUI.uid(prefix), DuckUI.toast(msg, type), await DuckUI.confirmBox(msg, opts), await DuckUI.promptBox(msg, opts), await DuckUI.openModal({title, bodyHtml, okText, cancelText}),
-  DuckUI.lineChart(points /*[{label,value}] hoặc đa chuỗi {labels, series:[{name,color?,values}]}*/, {height, color, unit, smooth}), DuckUI.barChart(items /*[{label,value,color?}] hoặc đa chuỗi {labels, series}*/, {height, unit, stacked, horizontal}), DuckUI.donutChart(items /*[{label,value,color?}]*/, {size, centerLabel, centerSub}), DuckUI.gaugeChart(value, {min, max, label, unit, color, size}), DuckUI.radarChart(axes /*[{label,value,max?}]*/, {size, color, max}), DuckUI.heatmapChart(cells /*[{label,value}]*/, {cols, color, unit}), DuckUI.sparkline(values /*number[]*/, {width, height, color, responsive}), DuckUI.dataTable(columns /*[{key,label,align?,num?}|string]*/, rows, {maxRows, emptyText}),
+  DuckUI.lineChart(points /*[{label,value}] hoặc đa chuỗi {labels, series:[{name,color?,values}]}*/, {height, color, unit, smooth}), DuckUI.barChart(items /*[{label,value,color?}] hoặc đa chuỗi {labels, series}*/, {height, unit, stacked, horizontal}), DuckUI.donutChart(items /*[{label,value,color?}]*/, {size, centerLabel, centerSub}), DuckUI.gaugeChart(value, {min, max, label, unit, color, size}), DuckUI.radarChart(axes /*[{label,value,max?}]*/, {size, color, max}), DuckUI.heatmapChart(cells /*[{label,value}]*/, {cols, color, unit}), DuckUI.sparkline(values /*number[]*/, {width, height, color, responsive}),
+  DuckUI.dataTable(columns, rows, {maxRows, emptyText}), DuckUI.interactiveTable(containerElOrSelector, {columns, rows, pageSize, exportName}) /* bảng lọc/sắp xếp/phân trang/CSV tự động */, DuckUI.tabs(containerElOrSelector, {tabs:[{id,label,html}], active, onChange}), DuckUI.statStrip(containerElOrSelector, [{label,value,sub?,tone?}]),
   DuckUI.icon('plus'|'trash'|'edit'|'check'|'x'|'search'|'download'|'upload'|'refresh'|'grip'|'calendar'|'clock'|'chart'|'settings'|'filter'|'star'|'arrow-right'|'more'|'sun'|'cloud'|'cloud-sun'|'cloud-rain'|'cloud-lightning'|'snowflake'|'rain'|'wind'|'droplet'|'thermometer'|'gauge'|'eye'|'compass'|'sunrise'|'sunset'|'map-pin'|'trending-up'|'trending-down'|'bolt'|'moon'|'globe'|'activity'|'sparkles'|'wallet'|'coins'|'copy'|'external-link'|'info'|'alert-triangle'|'database'|'cpu'|'hard-drive'|'bell'|'terminal'|'layers', size),
-  DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).`;
+  DuckUI.formatDate(v), DuckUI.formatNumber(n), DuckUI.formatMoney(n, 'VND'), DuckUI.toCSV(rows), DuckUI.download(name, text, mime), DuckUI.debounce(fn, ms), DuckUI.setAccent(hex), DuckUI.autoRefresh(fn, sec).
+- RUNTIME BRIDGE NÂNG CAO (KHÔNG CẦN CDN):
+  + Chọn file thật trên máy: const picked = await DuckTools.pickFiles({ title, filter, multiple }) -> { ok, paths, files: [{ path, name, ext, size }] }.
+  + Tác vụ chạy nền dài + tiến trình SSE: const j = await DuckAppJobs.startMcp(server, tool, args) hoặc startSkill(toolName, args); DuckAppJobs.watch(j.job.id, { onProgress, onDone, onError }).
+  + Cầu nối 2 chiều Nhân vật 3D: DuckCharacter.react('celebrate'|'success'|'error'|'warn'|'working'|'jump'|'somersault'|'dance'|'random', msg?) để Vịt 3D phản ứng ngẫu nhiên hợp ngữ cảnh; DuckCharacter.playClip('circle_somersault'|'super_high_jump'); DuckCharacter.onEvent(ev => ...) để nhận sự kiện từ Vịt 3D.
+  + Thư viện Offline nội bộ (không cần mạng): <script src="/api/apps/vendor/duck-csv.js"></script>, <script src="/api/apps/vendor/duck-md.js"></script>, <script src="/api/apps/vendor/duck-utils.js"></script>.`;
 
 export function buildDuckUiInjection(accentHex: string): string {
   const safeAccent = /^#[0-9a-fA-F]{3,8}$/.test((accentHex || '').trim())
     ? accentHex.trim()
     : '#38bdf8';
-  return `<style data-duck-ui="1" data-duck-ui-ver="5">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="5">\n${DUCK_UI_SDK_JS}\n</script>`;
+  return `<style data-duck-ui="1" data-duck-ui-ver="6">\n${DUCK_UI_CSS}\n:root{--dui-accent:${safeAccent};}\n</style>\n<script data-duck-ui="1" data-duck-ui-ver="6">\n${DUCK_UI_SDK_JS}\n</script>`;
 }

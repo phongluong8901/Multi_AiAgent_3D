@@ -1,12 +1,14 @@
 import { ColumnChartSeries, IngestedFileAnalysis } from '../../core/types';
 
-export type ExpertChartType = 'column' | 'line' | 'donut' | 'radar' | 'scatter' | 'histogram';
+export type ExpertChartType = 'column' | 'line' | 'donut' | 'radar' | 'scatter' | 'histogram' | 'heatmap';
 
 interface ChartElements {
   chartSec: HTMLElement;
   colTabsEl: HTMLElement;
   typeTabsEl: HTMLElement;
   scatterControlsEl: HTMLElement;
+  pivotControlsEl?: HTMLElement | null;
+  tooltipEl?: HTMLElement | null;
   insightsEl: HTMLElement;
   chartCanvasEl: HTMLElement;
 }
@@ -683,11 +685,159 @@ function renderSvgHistogramChart(
   renderSvgColumnChart(histSeries, stageEl);
 }
 
+function renderSvgCorrelationHeatmap(
+  analysis: IngestedFileAnalysis,
+  sampleNumericCols: ParsedNumericColumn[],
+  stageEl: HTMLElement
+) {
+  const corrPairs = analysis.correlation_pairs && analysis.correlation_pairs.length > 0
+    ? analysis.correlation_pairs
+    : [];
+  const colNames: string[] = [];
+  if (corrPairs.length > 0) {
+    for (const p of corrPairs) {
+      if (!colNames.includes(p.col_a) && colNames.length < 7) colNames.push(p.col_a);
+      if (!colNames.includes(p.col_b) && colNames.length < 7) colNames.push(p.col_b);
+    }
+  } else {
+    for (const c of sampleNumericCols.slice(0, 7)) colNames.push(c.name);
+  }
+  if (colNames.length < 2) {
+    stageEl.innerHTML = '<div style="padding:18px;color:#94a3b8;font-size:12px;">Cần ít nhất 2 cột số để vẽ Ma trận Tương quan (Heatmap).</div>';
+    return;
+  }
+
+  const lookup = (a: string, b: string): number => {
+    if (a === b) return 1;
+    const hit = corrPairs.find(
+      (p) => (p.col_a === a && p.col_b === b) || (p.col_a === b && p.col_b === a)
+    );
+    if (hit) return hit.r;
+    const ca = sampleNumericCols.find((c) => c.name === a);
+    const cb = sampleNumericCols.find((c) => c.name === b);
+    if (ca && cb) {
+      const p = computePearson(ca.values, cb.values);
+      return p ? p.r : 0;
+    }
+    return 0;
+  };
+
+  const n = colNames.length;
+  const labelW = 104;
+  const topH = 44;
+  const cell = Math.max(36, Math.min(58, Math.floor(380 / n)));
+  const svgW = labelW + n * cell + 20;
+  const svgH = topH + n * cell + 16;
+
+  let cellsSvg = '';
+  for (let i = 0; i < n; i++) {
+    const shortRow = colNames[i].length > 13 ? `${colNames[i].slice(0, 12)}..` : colNames[i];
+    cellsSvg += `<text x="${labelW - 8}" y="${topH + i * cell + cell * 0.56}" text-anchor="end" fill="#cbd5e1" font-size="10.5">${escapeHtml(shortRow)}</text>`;
+    const shortCol = colNames[i].length > 9 ? `${colNames[i].slice(0, 8)}..` : colNames[i];
+    cellsSvg += `<text x="${labelW + i * cell + cell * 0.5}" y="${topH - 10}" text-anchor="middle" fill="#cbd5e1" font-size="10">${escapeHtml(shortCol)}</text>`;
+    for (let j = 0; j < n; j++) {
+      const r = lookup(colNames[i], colNames[j]);
+      const absR = Math.min(1, Math.abs(r));
+      const fill =
+        r >= 0
+          ? `rgba(16, 185, 129, ${(0.12 + absR * 0.78).toFixed(2)})`
+          : `rgba(244, 63, 94, ${(0.12 + absR * 0.78).toFixed(2)})`;
+      const x = labelW + j * cell;
+      const y = topH + i * cell;
+      cellsSvg += `<g>
+        <rect x="${x + 2}" y="${y + 2}" width="${cell - 4}" height="${cell - 4}" rx="6" fill="${fill}" stroke="rgba(148,163,184,0.22)">
+          <title>${escapeHtml(colNames[i])} vs ${escapeHtml(colNames[j])}: r = ${r.toFixed(3)}</title>
+        </rect>
+        <text x="${x + cell * 0.5}" y="${y + cell * 0.56}" text-anchor="middle" fill="#f8fafc" font-size="10.5" font-weight="700" pointer-events="none">${r.toFixed(2)}</text>
+      </g>`;
+    }
+  }
+  stageEl.innerHTML = `<svg viewBox="0 0 ${svgW} ${svgH}" width="100%" style="max-height:310px;display:block;">${cellsSvg}</svg>`;
+}
+
+function buildPivotSeries(
+  analysis: IngestedFileAnalysis,
+  groupColIdx: number,
+  valColIdx: number,
+  agg: 'sum' | 'avg' | 'count' | 'max'
+): ColumnChartSeries | null {
+  const cols = analysis.columns || [];
+  const rows = analysis.sample_rows || [];
+  if (rows.length === 0 || groupColIdx < 0 || groupColIdx >= cols.length) return null;
+  const buckets = new Map<string, number[]>();
+  for (const r of rows) {
+    const k = (r[groupColIdx] || '').trim() || '(Trống)';
+    const key = k.length > 18 ? `${k.slice(0, 17)}..` : k;
+    const arr = buckets.get(key) || [];
+    if (agg === 'count') {
+      arr.push(1);
+    } else {
+      const n = parseCellNumber(r[valColIdx]);
+      if (n !== null) arr.push(n);
+    }
+    buckets.set(key, arr);
+  }
+  const pts: Array<{ label: string; value: number }> = [];
+  for (const [label, vals] of buckets.entries()) {
+    if (vals.length === 0) continue;
+    let value = 0;
+    if (agg === 'count') value = vals.length;
+    else if (agg === 'sum') value = vals.reduce((a, b) => a + b, 0);
+    else if (agg === 'avg') value = vals.reduce((a, b) => a + b, 0) / vals.length;
+    else value = Math.max(...vals);
+    pts.push({ label, value: Math.round(value * 100) / 100 });
+  }
+  pts.sort((a, b) => b.value - a.value);
+  const aggLabel = agg === 'sum' ? 'Tổng' : agg === 'avg' ? 'TB' : agg === 'count' ? 'Số lượng' : 'Max';
+  const yName = agg === 'count' ? 'Bản ghi' : cols[valColIdx] || 'Giá trị';
+  return {
+    column_name: `Pivot: ${aggLabel} ${yName} theo ${cols[groupColIdx]}`,
+    unit_or_kind: agg === 'count' ? 'frequency' : 'numeric',
+    points: pts.slice(0, 14),
+  };
+}
+
+function attachChartTooltip(stageEl: HTMLElement, tooltipEl?: HTMLElement | null) {
+  if (!tooltipEl) return;
+  stageEl.onmousemove = (ev: MouseEvent) => {
+    const target = ev.target as Element | null;
+    if (!target) {
+      tooltipEl.style.display = 'none';
+      return;
+    }
+    const titleEl = target.querySelector?.('title') || target.closest('g')?.querySelector('title');
+    const tipText = titleEl?.textContent?.trim() || '';
+    if (!tipText) {
+      tooltipEl.style.display = 'none';
+      return;
+    }
+    const rect = stageEl.getBoundingClientRect();
+    tooltipEl.textContent = tipText;
+    tooltipEl.style.display = 'block';
+    const left = Math.min(rect.width - 180, Math.max(8, ev.clientX - rect.left + 12));
+    const top = Math.max(6, ev.clientY - rect.top - 34);
+    tooltipEl.style.left = `${left}px`;
+    tooltipEl.style.top = `${top}px`;
+  };
+  stageEl.onmouseleave = () => {
+    tooltipEl.style.display = 'none';
+  };
+}
+
 export function renderDataExpertDashboardCharts(
   analysis: IngestedFileAnalysis,
   els: ChartElements
 ) {
-  const { chartSec, colTabsEl, typeTabsEl, scatterControlsEl, insightsEl, chartCanvasEl } = els;
+  const {
+    chartSec,
+    colTabsEl,
+    typeTabsEl,
+    scatterControlsEl,
+    pivotControlsEl,
+    tooltipEl,
+    insightsEl,
+    chartCanvasEl,
+  } = els;
   const seriesList: ColumnChartSeries[] =
     analysis.column_charts && analysis.column_charts.length > 0
       ? analysis.column_charts
@@ -703,18 +853,30 @@ export function renderDataExpertDashboardCharts(
 
   const sampleNumericCols = extractNumericColumnsFromSample(analysis);
 
-  // Pairwise correlation scan across all numeric columns for Data Expert Insights
+  // Ưu tiên ma trận tương quan toàn file từ Rust, fallback về mẫu nếu không có
   let strongestCorr: { a: string; b: string; r: number } | null = null;
-  for (let i = 0; i < sampleNumericCols.length; i++) {
-    for (let j = i + 1; j < sampleNumericCols.length; j++) {
-      const res = computePearson(sampleNumericCols[i].values, sampleNumericCols[j].values);
-      if (res && (!strongestCorr || Math.abs(res.r) > Math.abs(strongestCorr.r))) {
-        strongestCorr = { a: sampleNumericCols[i].name, b: sampleNumericCols[j].name, r: res.r };
+  if (analysis.correlation_pairs && analysis.correlation_pairs.length > 0) {
+    for (const p of analysis.correlation_pairs) {
+      if (!strongestCorr || Math.abs(p.r) > Math.abs(strongestCorr.r)) {
+        strongestCorr = { a: p.col_a, b: p.col_b, r: p.r };
+      }
+    }
+  } else {
+    for (let i = 0; i < sampleNumericCols.length; i++) {
+      for (let j = i + 1; j < sampleNumericCols.length; j++) {
+        const res = computePearson(sampleNumericCols[i].values, sampleNumericCols[j].values);
+        if (res && (!strongestCorr || Math.abs(res.r) > Math.abs(strongestCorr.r))) {
+          strongestCorr = { a: sampleNumericCols[i].name, b: sampleNumericCols[j].name, r: res.r };
+        }
       }
     }
   }
 
   let activeColIdx = 0;
+  let pivotEnabled = false;
+  let pivotGroupCol = 0;
+  let pivotValCol = sampleNumericCols[0]?.colIdx ?? Math.min(1, Math.max(0, (analysis.columns?.length || 1) - 1));
+  let pivotAgg: 'sum' | 'avg' | 'count' | 'max' = 'sum';
   let activeChartType: ExpertChartType | null = null;
   let scatterXIdx = 0;
   let scatterYIdx = Math.min(1, Math.max(0, sampleNumericCols.length - 1));
@@ -726,30 +888,95 @@ export function renderDataExpertDashboardCharts(
     radar: 'Radar (Đa chiều)',
     scatter: 'Phân tán (Tương quan)',
     histogram: 'Phân phối (Histogram)',
+    heatmap: 'Heatmap Tương Quan',
   };
 
+  attachChartTooltip(chartCanvasEl, tooltipEl);
+
   const renderActive = (autoRecommend: boolean) => {
-    const activeSeries = seriesList[activeColIdx] || seriesList[0];
+    const pivotSeries = pivotEnabled
+      ? buildPivotSeries(analysis, pivotGroupCol, pivotValCol, pivotAgg)
+      : null;
+    const activeSeries = pivotSeries || seriesList[activeColIdx] || seriesList[0];
     const available = getAvailableChartTypes(activeSeries, analysis, sampleNumericCols);
+    if (
+      ((analysis.correlation_pairs && analysis.correlation_pairs.length > 0) || sampleNumericCols.length >= 2) &&
+      !available.includes('heatmap')
+    ) {
+      available.push('heatmap');
+    }
     const rec = recommendChartType(activeSeries, available);
 
     if (autoRecommend || !activeChartType || !available.includes(activeChartType)) {
       activeChartType = rec.type;
     }
 
-    // 1. Update Column Tabs
+    // 1. Update Column Tabs + Pivot Toggle
     colTabsEl.innerHTML = '';
     seriesList.forEach((ser, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = `fd-col-tab${idx === activeColIdx ? ' active' : ''}`;
+      btn.className = `fd-col-tab${!pivotEnabled && idx === activeColIdx ? ' active' : ''}`;
       btn.textContent = ser.column_name;
       btn.addEventListener('click', () => {
+        pivotEnabled = false;
         activeColIdx = idx;
         renderActive(true);
       });
       colTabsEl.appendChild(btn);
     });
+    if ((analysis.columns?.length || 0) >= 2 && (analysis.sample_rows?.length || 0) >= 2) {
+      const pBtn = document.createElement('button');
+      pBtn.type = 'button';
+      pBtn.className = `fd-col-tab${pivotEnabled ? ' active' : ''}`;
+      pBtn.textContent = 'Pivot / Gộp Nhóm';
+      pBtn.addEventListener('click', () => {
+        pivotEnabled = !pivotEnabled;
+        renderActive(false);
+      });
+      colTabsEl.appendChild(pBtn);
+    }
+
+    // 1b. Pivot Controls (Group-By X, Value Y, Agg)
+    if (pivotControlsEl) {
+      if (pivotEnabled && (analysis.columns?.length || 0) >= 2) {
+        pivotControlsEl.style.display = 'flex';
+        pivotControlsEl.innerHTML = '';
+        const makeSel = (items: Array<{ val: string; lbl: string }>, cur: string, onCh: (v: string) => void) => {
+          const s = document.createElement('select');
+          s.className = 'fd-scatter-select';
+          for (const it of items) {
+            const o = document.createElement('option');
+            o.value = it.val;
+            o.textContent = it.lbl;
+            if (it.val === cur) o.selected = true;
+            s.appendChild(o);
+          }
+          s.addEventListener('change', () => onCh(s.value));
+          return s;
+        };
+        const colItems = analysis.columns.map((c, i) => ({ val: String(i), lbl: c }));
+        const l1 = document.createElement('span'); l1.textContent = 'Nhóm theo:';
+        const s1 = makeSel(colItems, String(pivotGroupCol), (v) => { pivotGroupCol = Number(v) || 0; renderActive(false); });
+        const l2 = document.createElement('span'); l2.textContent = 'Giá trị:';
+        const s2 = makeSel(colItems, String(pivotValCol), (v) => { pivotValCol = Number(v) || 0; renderActive(false); });
+        const l3 = document.createElement('span'); l3.textContent = 'Hàm:';
+        const s3 = makeSel(
+          [
+            { val: 'sum', lbl: 'Tổng (Sum)' },
+            { val: 'avg', lbl: 'Trung bình (Avg)' },
+            { val: 'count', lbl: 'Đếm (Count)' },
+            { val: 'max', lbl: 'Lớn nhất (Max)' },
+          ],
+          pivotAgg,
+          (v) => { pivotAgg = v as 'sum' | 'avg' | 'count' | 'max'; renderActive(false); }
+        );
+        pivotControlsEl.append(l1, s1, l2, s2, l3, s3);
+      } else {
+        pivotControlsEl.style.display = 'none';
+        pivotControlsEl.innerHTML = '';
+      }
+    }
 
     // 2. Update Chart Type Tabs
     typeTabsEl.innerHTML = '';
@@ -837,7 +1064,9 @@ export function renderDataExpertDashboardCharts(
       .join('');
 
     // 5. Render Active SVG Visualization
-    if (activeChartType === 'line') {
+    if (activeChartType === 'heatmap') {
+      renderSvgCorrelationHeatmap(analysis, sampleNumericCols, chartCanvasEl);
+    } else if (activeChartType === 'line') {
       renderSvgLineChart(activeSeries, chartCanvasEl);
     } else if (activeChartType === 'donut') {
       renderSvgDonutChart(activeSeries, chartCanvasEl);

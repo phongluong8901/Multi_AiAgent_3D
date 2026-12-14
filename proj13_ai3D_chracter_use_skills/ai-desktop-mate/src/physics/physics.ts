@@ -4,6 +4,7 @@ import {
   fireAnimationTrigger,
   getClipById,
   isAnimationOverlayActive,
+  playClip,
   previewClip,
   registerSantaSleighRideTrigger,
 } from '../core/animationBinder';
@@ -39,12 +40,14 @@ import { clearCachedVrm } from '../characters/vrmManager';
 import {
   clearFoodItem,
   clearLadder,
+  getCurrentFoodLabel,
+  refreshNearestEnergyStep,
   show3DRadar,
   showJetpack,
   showParachute,
+  spawnEnergyStep,
   spawnFoodItem,
   spawnFrameHighlight,
-  spawnLadder,
   spawnParticles,
   spawnScanEffect,
   spawnShockwave,
@@ -221,6 +224,27 @@ interface SantaSleighRideState {
 
 let activeSantaSleighRide: SantaSleighRideState | null = null;
 
+interface FoodStepPlan {
+  foodX: number;
+  foodY: number;
+  phase: 'THINKING' | 'RECHARGING' | 'SUMMON_PAUSE' | 'HOPPING' | 'LAND_PAUSE' | 'WALK_TO_FOOD';
+  timer: number;
+  steps: Array<{ x: number; y: number; isFinalRunway?: boolean; padCenterX?: number }>;
+  currentIdx: number;
+  hopStartX: number;
+  hopStartY: number;
+  hopTargetX: number;
+  hopTargetY: number;
+  hopProgress: number;
+  hopDuration: number;
+}
+
+const MAX_ENERGY_STEP_CHARGES = 5;
+const ENERGY_STEP_RECHARGE_SEC = 2.4;
+let energyStepCharges = MAX_ENERGY_STEP_CHARGES;
+let energyStepRechargeAccum = 0;
+let activeFoodStepPlan: FoodStepPlan | null = null;
+
 export function triggerSantaSleighRide(interactive = false) {
   if (activeSantaSleighRide || appState.isEdgePeekMode || appState.isMigratedOut || isP2pSessionActive()) {
     return;
@@ -279,27 +303,33 @@ function speak(msg: string) {
 }
 
 export function triggerSpawnRandomFood(announce = true) {
-  const minX = 110;
-  const maxX = Math.max(minX + 40, appState.W - 110);
+  const minX = 95;
+  const maxX = Math.max(minX + 60, appState.W - 95);
+  const floorY = getDesktopFloorY();
+  const minY = 120;
+  const maxY = Math.max(minY + 60, floorY - 40);
+  // Random toàn bản đồ màn hình (cả góc cao, giữa màn hình lẫn vùng thấp)
   let foodX = minX + Math.random() * (maxX - minX);
-  let foodY = Math.max(150, Math.min(appState.H - 60, 150 + Math.random() * (appState.H - 210)));
+  let foodY = minY + Math.random() * (maxY - minY);
 
-  if (appState.openWindows.length > 0 && Math.random() < 0.45) {
+  if (appState.openWindows.length > 0 && Math.random() < 0.3) {
     const w = appState.openWindows[Math.floor(Math.random() * appState.openWindows.length)];
     const innerMinX = Math.max(minX, w.x + 50);
     const innerMaxX = Math.min(maxX, Math.max(innerMinX + 20, w.x + w.width - 50));
     foodX = innerMinX + Math.random() * (innerMaxX - innerMinX);
-    foodY = Math.random() < 0.5 ? Math.max(120, w.y) : Math.min(appState.H - 60, w.y + w.height * 0.45);
+    foodY = Math.random() < 0.5 ? Math.max(120, w.y) : Math.min(maxY, w.y + w.height * 0.45);
   }
 
-  spawnFoodItem(foodX, foodY);
+  const spawned = spawnFoodItem(foodX, foodY);
   fireAnimationTrigger('event', 'food_spawn', 'enter');
   if (announce) {
-    speak('Ồ! Đồ ăn vừa xuất hiện trên màn hình kìa, để tớ nhảy & leo lên lấy nhé!');
+    speak(`Ồ! Có ${spawned.label} vừa xuất hiện kìa, để tớ tính bậc năng lượng nhảy lên ăn nhé!`);
   }
 }
 
 function consumeFoodNow() {
+  const foodLabel = getCurrentFoodLabel();
+  activeFoodStepPlan = null;
   clearFoodItem();
   clearLadder();
   showParachute(false);
@@ -313,28 +343,7 @@ function consumeFoodNow() {
   spawnParticles(appState.posX, appState.posY - 90, 14, 0xfbbf24);
   playSuccessChimeSound(appState.posX);
   fireAnimationTrigger('event', 'food_eat', 'enter');
-  speak('Măm măm! Leo trèo vất vả mới lấy được miếng bánh, ngon tuyệt cú mèo!');
-}
-
-function launchJumpToTarget(targetX: number, targetY: number) {
-  appState.attachedWindowHwnd = null;
-  appState.attachedLedgeOffsetY = 0;
-  appState.attachedZoneLabel = '';
-  const flightFrames = 34;
-  appState.velX = Math.max(-22, Math.min(22, (targetX - appState.posX) / flightFrames));
-  appState.velY = Math.min(
-    -11,
-    Math.max(
-      -29,
-      (targetY - appState.posY - 0.5 * appState.gravity * flightFrames * flightFrames) / flightFrames
-    )
-  );
-  appState.squashX = 0.86;
-  appState.squashY = 1.18;
-  appState.setState('JUMPING');
-  spawnParticles(appState.posX, appState.posY - 10, 6, 0x38bdf8);
-  spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
-  playJumpSound(appState.posX);
+  speak(`Măm măm! Ăn được ${foodLabel} ngon tuyệt cú mèo!`);
 }
 
 export async function triggerExploreInsideWindow() {
@@ -705,12 +714,12 @@ export function stepPhysicsAndRoam(delta: number) {
     appState.nextRoamDuration = appState.getAutoActionDelay();
     appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
   } else if (appState.state === 'EATING' && appState.stateTimer > 2.4) {
-    if (appState.attachedWindowHwnd === null && appState.posY < floorY - 80) {
+    if (appState.attachedWindowHwnd === null && appState.posY < floorY - 55) {
       showParachute(true);
       appState.velY = 2.0;
       appState.velX = 0;
       appState.setState('PARACHUTING');
-      speak('Ăn no rồi, bung dù lượn xuống thôi!');
+      speak('Ăn no rồi, bung dù nhảy xuống thôi!');
     } else if (appState.attachedWindowHwnd === null && appState.posY < floorY - 5) {
       appState.setState('FALLING');
     } else {
@@ -802,17 +811,184 @@ export function stepPhysicsAndRoam(delta: number) {
     spawnParticles(appState.posX + (Math.random() - 0.5) * 16, appState.posY - 105, 1, 0x60a5fa);
   }
 
-  // Chạm & ăn đồ ăn ngay cả khi đang nhảy / rơi / leo / đi bộ
+  // Hồi năng lượng cho 5 bậc nhảy theo thời gian (2.4s / bậc)
+  if (energyStepCharges < MAX_ENERGY_STEP_CHARGES) {
+    energyStepRechargeAccum += delta;
+    if (energyStepRechargeAccum >= ENERGY_STEP_RECHARGE_SEC) {
+      energyStepRechargeAccum -= ENERGY_STEP_RECHARGE_SEC;
+      energyStepCharges = Math.min(MAX_ENERGY_STEP_CHARGES, energyStepCharges + 1);
+    }
+  } else {
+    energyStepRechargeAccum = 0;
+  }
+
+  // Chạm & ăn đồ ăn ngay cả khi đang nhảy / rơi / đi bộ (giữ khoảng cách sát khi đang chạy kế hoạch nhảy bậc + đi bộ tới mồi)
   if (appState.foodTarget && appState.state !== 'DRAGGING' && appState.state !== 'EATING') {
     const dx = appState.foodTarget.x - appState.posX;
     const dy = appState.foodTarget.y - appState.posY;
-    if (Math.hypot(dx, dy) < 48) {
+    const eatRadius = activeFoodStepPlan && activeFoodStepPlan.phase !== 'WALK_TO_FOOD' ? 24 : 42;
+    if (Math.hypot(dx, dy) < eatRadius) {
       consumeFoodNow();
       return;
     }
   }
 
-  // Tự leo trèo, bắc thang 3D, nhảy parkour & tìm tới đồ ăn xuất hiện ngẫu nhiên trên màn hình
+  // Nếu không còn thức ăn hoặc đang kéo thả -> hủy kế hoạch bậc nhảy
+  if (!appState.foodTarget || appState.state === 'DRAGGING' || appState.state === 'TIRED') {
+    activeFoodStepPlan = null;
+  }
+
+  // Thực thi kế hoạch: Tư duy tính bậc -> Hồi năng lượng nếu hết 5 bậc -> Tạo bậc (10s) -> Nhảy quay ngang -> Lên bệ đi bộ một đoạn rồi ăn
+  if (
+    activeFoodStepPlan &&
+    appState.foodTarget &&
+    appState.state !== 'DRAGGING' &&
+    appState.state !== 'EATING' &&
+    appState.state !== 'PARACHUTING'
+  ) {
+    if (
+      Math.hypot(
+        activeFoodStepPlan.foodX - appState.foodTarget.x,
+        activeFoodStepPlan.foodY - appState.foodTarget.y
+      ) > 24
+    ) {
+      activeFoodStepPlan = null;
+    } else {
+      const plan = activeFoodStepPlan;
+      appState.velX = 0;
+      appState.velY = 0;
+
+      const trySummonCurrentStep = () => {
+        const st = plan.steps[plan.currentIdx];
+        if (energyStepCharges <= 0) {
+          plan.phase = 'RECHARGING';
+          plan.timer = ENERGY_STEP_RECHARGE_SEC;
+          appState.setState('IDLE');
+          refreshNearestEnergyStep(appState.posX, appState.posY);
+          speak('[STEP-CHARGE] Đã dùng hết 5/5 bậc! Đang hồi năng lượng tạo bậc tiếp theo...');
+          return;
+        }
+        energyStepCharges -= 1;
+        const padX = st.padCenterX ?? st.x;
+        spawnEnergyStep(padX, st.y, 10.0, st.isFinalRunway ? 1.85 : 1.0);
+        playWhooshSound(padX);
+        plan.phase = 'SUMMON_PAUSE';
+        plan.timer = 0.22;
+        appState.squashX = 1.18;
+        appState.squashY = 0.80;
+        appState.walkDir = st.x >= appState.posX ? 1 : -1;
+      };
+
+      if (plan.phase === 'THINKING') {
+        plan.timer -= delta;
+        if (Math.random() < delta * 5) {
+          spawnParticles(appState.posX, appState.posY - 115, 1, 0x38bdf8);
+        }
+        if (plan.timer <= 0) {
+          trySummonCurrentStep();
+        }
+        return;
+      }
+
+      if (plan.phase === 'RECHARGING') {
+        refreshNearestEnergyStep(appState.posX, appState.posY);
+        if (Math.random() < delta * 7) {
+          spawnParticles(appState.posX, appState.posY - 45, 1, 0x34d399);
+        }
+        if (energyStepCharges > 0) {
+          trySummonCurrentStep();
+        }
+        return;
+      }
+
+      if (plan.phase === 'SUMMON_PAUSE') {
+        plan.timer -= delta;
+        // Nhún sâu lấy đà + quay ngang người theo hướng sắp nhảy
+        appState.squashX = 1.18;
+        appState.squashY = 0.80;
+        if (plan.timer <= 0) {
+          const targetStep = plan.steps[plan.currentIdx];
+          appState.attachedWindowHwnd = null;
+          appState.attachedLedgeOffsetY = 0;
+          plan.hopStartX = appState.posX;
+          plan.hopStartY = appState.posY;
+          plan.hopTargetX = targetStep.x;
+          plan.hopTargetY = targetStep.y;
+          plan.hopProgress = 0;
+          const hopDist = Math.hypot(targetStep.x - appState.posX, targetStep.y - appState.posY);
+          plan.hopDuration = Math.max(0.42, Math.min(0.62, 0.34 + hopDist * 0.0012));
+          plan.phase = 'HOPPING';
+          appState.walkDir = targetStep.x >= appState.posX ? 1 : -1;
+          appState.setState('JUMPING');
+          playJumpSound(appState.posX);
+        }
+        return;
+      }
+
+      if (plan.phase === 'HOPPING') {
+        plan.hopProgress += delta / plan.hopDuration;
+        const u = Math.min(1, plan.hopProgress);
+        // Đường nhảy parabol vật lý thực tế (lên nhanh -> lơ lửng đỉnh -> rơi có gia tốc)
+        const easeHoriz = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+        const arcH = 48 + Math.abs(plan.hopTargetY - plan.hopStartY) * 0.28;
+        const gravityArc = 4 * u * (1 - u);
+        appState.posX = plan.hopStartX + (plan.hopTargetX - plan.hopStartX) * easeHoriz;
+        appState.posY =
+          plan.hopStartY + (plan.hopTargetY - plan.hopStartY) * u - gravityArc * arcH;
+        // Duỗi thân lúc bật & giữ form gọn ở đỉnh
+        appState.squashX = 0.86 + 0.14 * Math.abs(u - 0.5) * 2;
+        appState.squashY = 1.18 - 0.18 * Math.abs(u - 0.5) * 2;
+        if (Math.random() < delta * 10) {
+          spawnParticles(appState.posX, appState.posY - 12, 1, 0x7dd3fc);
+        }
+        if (u >= 1) {
+          appState.posX = plan.hopTargetX;
+          appState.posY = plan.hopTargetY;
+          appState.squashX = 1.22;
+          appState.squashY = 0.78;
+          playLandSound(appState.posX);
+          spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
+
+          if (plan.currentIdx >= plan.steps.length - 1) {
+            // Đã lên tới bệ đích -> chuyển sang đi bộ một đoạn về phía mồi rồi mới ăn
+            plan.phase = 'WALK_TO_FOOD';
+            appState.walkDir = appState.foodTarget.x >= appState.posX ? 1 : -1;
+            appState.setState('WALKING');
+          } else {
+            appState.setState('IDLE');
+            plan.currentIdx += 1;
+            plan.phase = 'LAND_PAUSE';
+            plan.timer = 0.18;
+          }
+        }
+        return;
+      }
+
+      if (plan.phase === 'LAND_PAUSE') {
+        plan.timer -= delta;
+        if (plan.timer <= 0) {
+          trySummonCurrentStep();
+        }
+        return;
+      }
+
+      if (plan.phase === 'WALK_TO_FOOD') {
+        const remDx = appState.foodTarget.x - appState.posX;
+        appState.walkDir = remDx >= 0 ? 1 : -1;
+        appState.setState('WALKING');
+        refreshNearestEnergyStep(appState.posX, appState.posY);
+        const stepWalk = Math.min(Math.abs(remDx), 145 * delta);
+        appState.posX += Math.sign(remDx) * stepWalk;
+        appState.posY = appState.foodTarget.y;
+        if (Math.abs(appState.foodTarget.x - appState.posX) < 30) {
+          consumeFoodNow();
+        }
+        return;
+      }
+    }
+  }
+
+  // Tự tư duy tính bậc năng lượng & tìm tới đồ ăn xuất hiện trên màn hình
   // Nếu đang TIRED cạn pin, không bật dậy chạy đi tìm đồ ăn ở xa (chỉ ăn nếu thức ăn rơi sát cạnh < 48px)
   if (
     appState.foodTarget &&
@@ -826,27 +1002,21 @@ export function stepPhysicsAndRoam(delta: number) {
     const dx = appState.foodTarget.x - appState.posX;
     const dy = appState.foodTarget.y - appState.posY;
 
-    if (appState.state === 'CLIMBING') {
-      appState.changeEnergy(-2.8 * delta);
-      appState.posX += Math.sign(dx) * Math.min(Math.abs(dx), 2.2);
-      appState.posY += Math.sign(dy) * Math.min(Math.abs(dy), 3.6);
-      if (Math.random() < delta * 6) {
-        spawnParticles(appState.posX, appState.posY - 40, 1, 0x93c5fd);
-      }
-      return;
-    }
-
     if (dy > 55 && appState.attachedWindowHwnd !== null) {
       const curAttachedHwnd = appState.attachedWindowHwnd;
       const curWin = appState.openWindows.find((w) => w.hwnd === curAttachedHwnd);
 
-      // Nếu thức ăn ở gần vị trí thẳng đứng bên dưới (dx <= 65): bắc thang trèo thẳng xuống
+      // Rời cửa sổ và bung dù/nhảy xuống lấy đồ ăn (không còn bắc thang)
       if (Math.abs(dx) <= 65) {
+        ignoreWindowHwnd = curAttachedHwnd;
+        ignoreWindowTimer = 1.6;
         appState.attachedWindowHwnd = null;
         appState.attachedLedgeOffsetY = 0;
-        spawnLadder(appState.posX, appState.posY, appState.foodTarget.y);
-        appState.setState('CLIMBING');
-        speak('Bắc thang trèo thẳng xuống lấy đồ ăn nào!');
+        showParachute(true);
+        appState.velY = 2.2;
+        appState.velX = Math.sign(dx) * 1.4;
+        appState.setState('PARACHUTING');
+        speak('Bung dù nhảy thẳng xuống lấy đồ ăn nào!');
         return;
       }
 
@@ -893,30 +1063,79 @@ export function stepPhysicsAndRoam(delta: number) {
       }
     }
 
-    if (dy < -55) {
-      if (Math.abs(dx) > 140) {
+    // Thức ăn ở trên cao -> Vịt tư duy tính toán số bậc (hỗ trợ hồi năng lượng nếu vượt quá 5 bậc) rồi nhảy lên bệ đích và đi bộ tới ăn mồi
+    if (dy < -65) {
+      if (Math.abs(dx) > 260) {
         appState.walkDir = dx >= 0 ? 1 : -1;
         appState.setState('WALKING');
-        appState.posX += appState.walkDir * 2.6;
+        appState.posX += appState.walkDir * 2.9;
         appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
         return;
       }
-      if (dy >= -160) {
-        launchJumpToTarget(appState.foodTarget.x, appState.foodTarget.y);
-        return;
+      const heightDiff = Math.abs(dy);
+      const minStepX = wallLeft + 52;
+      const maxStepX = Math.max(minStepX + 40, wallRight - 52);
+      // Chọn hướng tiếp cận sao cho bệ đích rộng nằm cách mồi ~82px để vịt đáp xuống rồi đi bộ tới ăn
+      const preferFromLeft = appState.foodTarget.x - 90 >= minStepX;
+      const preferFromRight = appState.foodTarget.x + 90 <= maxStepX;
+      let approachSign = dx >= 0 ? -1 : 1; // -1: đáp bên trái mồi rồi đi sang phải
+      if (approachSign < 0 && !preferFromLeft) approachSign = 1;
+      if (approachSign > 0 && !preferFromRight) approachSign = -1;
+
+      const finalLandX = Math.max(
+        minStepX,
+        Math.min(maxStepX, appState.foodTarget.x + approachSign * 82)
+      );
+      const finalPadCenterX = (finalLandX + appState.foodTarget.x) * 0.5;
+      const totalDxToLand = finalLandX - appState.posX;
+      const stepCount = Math.max(
+        1,
+        Math.min(7, Math.max(Math.ceil(heightDiff / 110), Math.ceil(Math.abs(totalDxToLand) / 145)))
+      );
+
+      const steps: Array<{ x: number; y: number; isFinalRunway?: boolean; padCenterX?: number }> = [];
+      const zigSign = totalDxToLand >= 0 ? 1 : -1;
+
+      for (let i = 1; i <= stepCount; i++) {
+        const frac = i / stepCount;
+        const isLast = i === stepCount;
+        let sx = isLast ? finalLandX : appState.posX + totalDxToLand * frac;
+        if (!isLast && Math.abs(totalDxToLand) < 85) {
+          sx += (i % 2 === 1 ? 1 : -1) * zigSign * 42;
+        }
+        sx = Math.max(minStepX, Math.min(maxStepX, sx));
+        const sy = appState.posY + dy * frac;
+        steps.push({
+          x: sx,
+          y: sy,
+          isFinalRunway: isLast,
+          padCenterX: isLast ? finalPadCenterX : sx,
+        });
       }
-      if (Math.abs(dx) > 35) {
-        appState.walkDir = dx >= 0 ? 1 : -1;
-        appState.setState('WALKING');
-        appState.posX += appState.walkDir * 2.6;
-        appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
-        return;
-      }
-      appState.attachedWindowHwnd = null;
-      appState.attachedLedgeOffsetY = 0;
-      spawnLadder(appState.posX, appState.posY, appState.foodTarget.y);
-      appState.setState('CLIMBING');
-      speak('Không có chỗ bám, để tớ tự bắc thang trèo lên lấy đồ ăn nhé!');
+
+      activeFoodStepPlan = {
+        foodX: appState.foodTarget.x,
+        foodY: appState.foodTarget.y,
+        phase: 'THINKING',
+        timer: 0.78,
+        steps,
+        currentIdx: 0,
+        hopStartX: appState.posX,
+        hopStartY: appState.posY,
+        hopTargetX: steps[0].x,
+        hopTargetY: steps[0].y,
+        hopProgress: 0,
+        hopDuration: 0.48,
+      };
+      appState.walkDir = dx >= 0 ? 1 : -1;
+      appState.setState('IDLE');
+      appState.setExpression('surprised', 1.2);
+      playClip('think', { durationSec: 0.85 });
+      const needRechargeNote =
+        stepCount > energyStepCharges ? ' (sẽ nghỉ hồi thêm năng lượng giữa đường)' : '';
+      speak(
+        `[STEP-PLAN] Đã tính xong đường lên gồm ${stepCount} bậc tới ${getCurrentFoodLabel()}${needRechargeNote}!`
+      );
       return;
     }
 

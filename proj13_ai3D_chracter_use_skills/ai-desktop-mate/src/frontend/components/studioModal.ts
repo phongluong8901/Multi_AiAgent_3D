@@ -9,6 +9,7 @@ export const studioModalHtml = `
         </svg>
         <span>3D Studio &amp; Cấu Hình Hệ Thống</span>
         <span class="badge" style="background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); font-size: 9.5px; text-transform: none;">[SQLite: mate_memory.db]</span>
+        <button id="studio-perf-hud-pill" class="badge" type="button" style="cursor: pointer; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.38); font-size: 9.5px; text-transform: none;" title="Bấm để bật/tắt nhanh Chế độ Tiết kiệm (Eco Mode)">[Balanced]</button>
       </div>
       <button id="btn-close-studio" class="icon-btn-tiny" type="button" title="Đóng Studio (Esc)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">

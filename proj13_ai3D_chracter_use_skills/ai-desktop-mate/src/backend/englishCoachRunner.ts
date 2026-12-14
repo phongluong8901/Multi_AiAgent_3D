@@ -7,7 +7,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { appState } from '../core/state';
 import { spawnParticles, spawnScanEffect } from '../core/particles';
 import { EnglishVocabItem, OllamaMessage, TranslateResult } from '../core/types';
-import { showSuggestionButtons, showTelemetrySection } from '../frontend/ui';
+import { hideSuggestionButtons, showSuggestionButtons, showTelemetrySection } from '../frontend/ui';
 import { speakEnglishTts } from '../frontend/features/voiceTts';
 
 export interface EnglishCoachDeps {
@@ -356,12 +356,22 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
 
         const msg = `[HỌC TIẾNG ANH LIVE] ${item.word.toUpperCase()} (${formatPartOfSpeechVi(item.part_of_speech)}) ${item.phonetic} => Nghĩa: ${item.meaning_vi} | VD: "${item.example_en}" (${item.example_vi})`;
         if (interactive) {
-          showTelemetrySection('english');
           playEnglishVocabAudio(item);
           appState.setState('WAVING');
           appState.setExpression('happy', 3.4);
           spawnParticles(appState.posX, appState.posY - 100, 12, 0xa78bfa);
           deps.speak(msg);
+          showSuggestionButtons(
+            () => {
+              showTelemetrySection('english');
+              hideSuggestionButtons();
+            },
+            () => {
+              hideSuggestionButtons();
+            },
+            'Chi tiết',
+            'Đóng'
+          );
           deps.pushDashboardAlert(`[ENGLISH] ${item.word}: ${item.meaning_vi}`);
         }
         return msg;
@@ -394,8 +404,7 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
       }
       renderEnglishCard(pick);
       playEnglishVocabAudio(pick);
-      const quizText = `[ĐỐ VUI TIẾNG ANH] Từ "${pick.word}" (${pick.phonetic}, ${formatPartOfSpeechVi(pick.part_of_speech)}) có nghĩa tiếng Việt là gì? Bấm "Đồng ý" để xem đáp án & câu ví dụ!`;
-      showTelemetrySection('english');
+      const quizText = `[ĐỐ VUI TIẾNG ANH] Từ "${pick.word}" (${pick.phonetic}, ${formatPartOfSpeechVi(pick.part_of_speech)}) có nghĩa tiếng Việt là gì? Bấm "Xem đáp án" hoặc "Chi tiết"!`;
       deps.speak(quizText);
       showSuggestionButtons(
         () => {
@@ -403,11 +412,24 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
           deps.speak(
             `[ĐÁP ÁN] "${pick.word}" = ${pick.meaning_vi} | VD: "${pick.example_en}" (${pick.example_vi})`
           );
+          showSuggestionButtons(
+            () => {
+              showTelemetrySection('english');
+              hideSuggestionButtons();
+            },
+            () => {
+              hideSuggestionButtons();
+            },
+            'Chi tiết',
+            'Đóng'
+          );
           appState.changeMood(5);
         },
         () => {
           void loadNextEnglishLesson('random', true);
-        }
+        },
+        'Xem đáp án',
+        'Từ khác'
       );
       return quizText;
     });

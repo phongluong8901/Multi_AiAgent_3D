@@ -1,27 +1,14 @@
 [
   {
-    "id": "app_1797218634938_vn_stock_tracker",
-    "title": "VN-Stock Tracker & AI Analysis",
-    "summary": "Theo dõi biến động chỉ số, mã cổ phiếu VN-Index thực tế và phân tích đánh giá kỹ thuật tự động bằng AI.",
-    "accent_color": "#10b981",
-    "created_at_ms": 1797218634938,
-    "url": "http://127.0.0.1:39282/apps/app_1797218634938_vn_stock_tracker",
-    "lan_url": "http://10.0.0.46:39282/apps/app_1797218634938_vn_stock_tracker?token=cc0b6eb701ae5cbaa7b681be",
-    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1797218634938_vn_stock_tracker\\index.html",
-    "app_token": "cc0b6eb701ae5cbaa7b681be",
-    "allowed_mcp": [],
-    "allowed_skills": []
-  },
-  {
     "id": "app_1796626993568_bitcoin_price_trac",
     "title": "Bitcoin Price Tracker Pro",
     "summary": "Nâng cấp ứng dụng theo chuẩn DuckUI với giao diện tối sang trọng, tích hợp live skill Binance, biểu đồ dòng thời gian mượt mà, hỗ trợ đổi màu chủ đạo và cập nhật tự động theo thời gian thực.",
     "accent_color": "#f7931a",
     "created_at_ms": 1796626993568,
     "url": "http://127.0.0.1:39282/apps/app_1796626993568_bitcoin_price_trac",
-    "lan_url": "http://10.0.0.20:39282/apps/app_1796626993568_bitcoin_price_trac",
+    "lan_url": "http://10.0.0.46:39282/apps/app_1796626993568_bitcoin_price_trac?token=8fd5c23f22719abe4c16cad5",
     "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796626993568_bitcoin_price_trac\\index.html",
-    "app_token": "",
+    "app_token": "8fd5c23f22719abe4c16cad5",
     "allowed_mcp": [],
     "allowed_skills": []
   },
@@ -32,9 +19,9 @@
     "accent_color": "#0ea5e9",
     "created_at_ms": 1796803263921,
     "url": "http://127.0.0.1:39282/apps/app_1796803263921_url___domain_secur",
-    "lan_url": "http://10.0.0.20:39282/apps/app_1796803263921_url___domain_secur",
+    "lan_url": "http://10.0.0.46:39282/apps/app_1796803263921_url___domain_secur?token=fcf4d32e3272fdd2ae42aeaa",
     "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1796803263921_url___domain_secur\\index.html",
-    "app_token": "",
+    "app_token": "fcf4d32e3272fdd2ae42aeaa",
     "allowed_mcp": [],
     "allowed_skills": []
   },

@@ -35,6 +35,72 @@ pub struct DesktopState {
     pub audio_bpm: i32,
     pub key_press_total: i32,
     pub cursor_idle_ms: i32,
+    pub is_fullscreen_active: bool,
+}
+
+fn is_external_fullscreen_active_cached() -> bool {
+    static FS_CACHE: OnceLock<Mutex<(Option<Instant>, bool)>> = OnceLock::new();
+    let mutex = FS_CACHE.get_or_init(|| Mutex::new((None, false)));
+    let mut guard = mutex.lock().unwrap_or_else(|e| e.into_inner());
+    let now = Instant::now();
+    if let Some(last_at) = guard.0 {
+        if now.duration_since(last_at) < Duration::from_millis(900) {
+            return guard.1;
+        }
+    }
+    let val = detect_external_fullscreen_now();
+    guard.0 = Some(now);
+    guard.1 = val;
+    val
+}
+
+#[cfg(windows)]
+fn detect_external_fullscreen_now() -> bool {
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetSystemMetrics, GetWindowRect,
+        GetWindowThreadProcessId, IsWindowVisible, SM_CXSCREEN, SM_CYSCREEN,
+    };
+
+    unsafe {
+        let fg = GetForegroundWindow();
+        if fg.0.is_null() || !IsWindowVisible(fg).as_bool() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(fg, Some(&mut pid));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let mut cls_buf = [0u16; 64];
+        let cls_len = GetClassNameW(fg, &mut cls_buf);
+        if cls_len > 0 {
+            let cls = String::from_utf16_lossy(&cls_buf[..cls_len as usize]);
+            if matches!(
+                cls.as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            ) {
+                return false;
+            }
+        }
+        let sw = GetSystemMetrics(SM_CXSCREEN);
+        let sh = GetSystemMetrics(SM_CYSCREEN);
+        if sw <= 0 || sh <= 0 {
+            return false;
+        }
+        let mut rect = RECT::default();
+        if GetWindowRect(fg, &mut rect).is_err() {
+            return false;
+        }
+        let w = rect.right - rect.left;
+        let h = rect.bottom - rect.top;
+        rect.left <= 2 && rect.top <= 2 && w >= sw - 4 && h >= sh - 4
+    }
+}
+
+#[cfg(not(windows))]
+fn detect_external_fullscreen_now() -> bool {
+    false
 }
 
 #[tauri::command]
@@ -97,6 +163,7 @@ pub fn get_desktop_state(
         audio_bpm: state.audio_bpm.load(Ordering::Relaxed),
         key_press_total: state.key_press_counter.load(Ordering::Relaxed),
         cursor_idle_ms: state.cursor_idle_ms.load(Ordering::Relaxed),
+        is_fullscreen_active: is_external_fullscreen_active_cached(),
     }
 }
 

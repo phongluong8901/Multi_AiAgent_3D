@@ -1082,8 +1082,8 @@ const MOBILE_WEB_HTML: &str = include_str!("mobile_web.html");
 const MOBILE_DECK_HTML: &str = include_str!("mobile_deck.html");
 
 use crate::backend::p2p_http_helpers::{
-    extract_app_id_from_referer, extract_query_param, live_app_db_bus, send_http_response,
-    validate_public_https_url, LiveAppDbEvent,
+    extract_app_id_from_referer, extract_query_param, get_offline_vendor_asset, live_app_db_bus,
+    live_app_job_store, send_http_response, validate_public_https_url, LiveAppDbEvent,
 };
 
 #[derive(Serialize, Clone, Debug)]
@@ -2713,6 +2713,410 @@ fn handle_http_client(
             "application/json; charset=utf-8",
             &resp.to_string(),
         );
+        return;
+    }
+
+    if method == "GET" && path.starts_with("/api/apps/vendor/") {
+        let asset_name = path.trim_start_matches("/api/apps/vendor/").trim_matches('/');
+        if let Some((ct, body)) = get_offline_vendor_asset(asset_name) {
+            let bytes = body.as_bytes();
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: {ct}\r\nContent-Length: {}\r\nCache-Control: public, max-age=86400\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n",
+                bytes.len()
+            );
+            let _ = write_stream.write_all(header.as_bytes());
+            let _ = write_stream.write_all(bytes);
+            let _ = write_stream.flush();
+        } else {
+            send_http_response(
+                &mut write_stream,
+                "404 Not Found",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Khong tim thay offline vendor asset."}"#,
+            );
+        }
+        return;
+    }
+
+    if method == "POST" && path == "/api/apps/tools/files/pick" {
+        let is_local = peer_addr_str.starts_with("127.0.0.1:")
+            || peer_addr_str.starts_with("[::1]:")
+            || peer_addr_str.starts_with("::1:");
+        if !is_local {
+            send_http_response(
+                &mut write_stream,
+                "403 Forbidden",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Hop thoai chon file native chi ho tro tren localhost."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length.min(16_384)];
+        if content_length > 0 && content_length <= 16_384 {
+            let _ = reader.read_exact(&mut body_buf);
+        }
+        let body_json: serde_json::Value =
+            serde_json::from_slice(&body_buf).unwrap_or_else(|_| serde_json::json!({}));
+        let multiple = body_json
+            .get("multiple")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let title = body_json
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Chọn file cho Duck Live Web App")
+            .replace('\'', "''");
+        let filter = body_json
+            .get("filter")
+            .and_then(|v| v.as_str())
+            .unwrap_or("All Files (*.*)|*.*")
+            .replace('\'', "''");
+
+        #[cfg(windows)]
+        let picked_paths: Vec<String> = {
+            let ps_script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{}'; $d.Filter = '{}'; $d.Multiselect = ${}; if ($d.ShowDialog() -eq 'OK') {{ $d.FileNames | ForEach-Object {{ Write-Output $_ }} }}",
+                title,
+                filter,
+                if multiple { "true" } else { "false" }
+            );
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args(["-NoProfile", "-STA", "-Command", &ps_script]);
+            crate::backend::telemetry::apply_no_window(&mut cmd);
+            match cmd.output() {
+                Ok(out) => String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect(),
+                Err(_) => Vec::new(),
+            }
+        };
+        #[cfg(not(windows))]
+        let picked_paths: Vec<String> = {
+            let _ = (multiple, title, filter);
+            Vec::new()
+        };
+
+        let files_meta: Vec<serde_json::Value> = picked_paths
+            .iter()
+            .map(|p| {
+                let path_obj = std::path::Path::new(p);
+                let name = path_obj
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(p)
+                    .to_string();
+                let ext = path_obj
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                let size = std::fs::metadata(path_obj).map(|m| m.len()).unwrap_or(0);
+                serde_json::json!({ "path": p, "name": name, "ext": ext, "size": size })
+            })
+            .collect();
+        let resp = serde_json::json!({
+            "ok": true,
+            "cancelled": picked_paths.is_empty(),
+            "paths": picked_paths,
+            "files": files_meta,
+        })
+        .to_string();
+        send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", &resp);
+        return;
+    }
+
+    if path == "/api/apps/jobs" && method == "POST" {
+        if content_length > 65_536 {
+            send_http_response(
+                &mut write_stream,
+                "413 Payload Too Large",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Payload vuot gioi han 64KB."}"#,
+            );
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(
+                &mut write_stream,
+                "400 Bad Request",
+                "application/json; charset=utf-8",
+                r#"{"ok":false,"error":"Body read error"}"#,
+            );
+            return;
+        }
+        let body_json: serde_json::Value = match serde_json::from_slice(&body_buf) {
+            Ok(v) => v,
+            Err(e) => {
+                let err_json = serde_json::json!({ "ok": false, "error": format!("JSON khong hop le: {e}") }).to_string();
+                send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", &err_json);
+                return;
+            }
+        };
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let body_token = body_json.get("token").and_then(|v| v.as_str());
+        let body_app_id = body_json
+            .get("app_id")
+            .and_then(|v| v.as_str())
+            .map(|s| crate::backend::live_web_apps::sanitize_app_id(s))
+            .filter(|s| !s.is_empty())
+            .or_else(|| resolved_req_app_id.clone());
+        let app_handle = match check_apps_bridge_auth_scoped(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            body_app_id.as_deref(),
+            body_token,
+            header_app_token.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Can ma PIN hoac Scoped App Token hop le."}"#,
+                );
+                return;
+            }
+        };
+        let kind = body_json
+            .get("kind")
+            .and_then(|v| v.as_str())
+            .unwrap_or("skill")
+            .trim()
+            .to_ascii_lowercase();
+        let args_val = body_json
+            .get("args")
+            .cloned()
+            .unwrap_or_else(|| serde_json::json!({}));
+        let args_str = args_val.to_string();
+
+        if kind == "mcp" {
+            let server = body_json.get("server").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            let tool = body_json
+                .get("tool")
+                .or_else(|| body_json.get("tool_name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if tool.is_empty() {
+                send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", r#"{"ok":false,"error":"Thieu ten MCP tool."}"#);
+                return;
+            }
+            if let Some(ref aid) = body_app_id {
+                if let Err(msg) = crate::backend::live_web_apps::check_live_app_tool_whitelist(&app_handle, aid, "mcp", &tool) {
+                    let err_json = serde_json::json!({ "ok": false, "error": msg, "code": "MANIFEST_WHITELIST_DENIED" }).to_string();
+                    send_http_response(&mut write_stream, "403 Forbidden", "application/json; charset=utf-8", &err_json);
+                    return;
+                }
+            }
+            let job = live_app_job_store().create_job("mcp", &format!("{server}/{tool}"));
+            let job_id = job.job_id.clone();
+            let app_clone = app_handle.clone();
+            std::thread::spawn(move || {
+                let pack_state = app_clone.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+                match crate::backend::skill_pack_adapter::execute_web_bridge_mcp_sync(
+                    &pack_state,
+                    &server,
+                    &tool,
+                    args_val,
+                ) {
+                    Ok(exec_res) => {
+                        let parsed = serde_json::from_str::<serde_json::Value>(&exec_res.data_json)
+                            .unwrap_or_else(|_| serde_json::json!({ "raw": exec_res.data_json }));
+                        if exec_res.ok {
+                            live_app_job_store().finish_job(&job_id, true, Some(parsed), None);
+                        } else {
+                            let emsg = if exec_res.error.is_empty() { "MCP execution failed".to_string() } else { exec_res.error };
+                            live_app_job_store().finish_job(&job_id, false, Some(parsed), Some(emsg));
+                        }
+                    }
+                    Err(e) => live_app_job_store().finish_job(&job_id, false, None, Some(e)),
+                }
+            });
+            let resp = serde_json::json!({ "ok": true, "job": job }).to_string();
+            send_http_response(&mut write_stream, "202 Accepted", "application/json; charset=utf-8", &resp);
+            return;
+        } else {
+            let tool_name = body_json.get("tool_name").and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+            if tool_name.is_empty() {
+                send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", r#"{"ok":false,"error":"Thieu tool_name."}"#);
+                return;
+            }
+            if let Some(ref aid) = body_app_id {
+                if let Err(msg) = crate::backend::live_web_apps::check_live_app_tool_whitelist(&app_handle, aid, "skill", &tool_name) {
+                    let err_json = serde_json::json!({ "ok": false, "error": msg, "code": "MANIFEST_WHITELIST_DENIED" }).to_string();
+                    send_http_response(&mut write_stream, "403 Forbidden", "application/json; charset=utf-8", &err_json);
+                    return;
+                }
+            }
+            let job = live_app_job_store().create_job("skill", &tool_name);
+            let job_id = job.job_id.clone();
+            let app_clone = app_handle.clone();
+            std::thread::spawn(move || {
+                let pack_state = app_clone.state::<crate::backend::skill_pack_adapter::SkillPackState>();
+                match crate::backend::skill_pack_adapter::execute_safe_web_skill_sync(
+                    &pack_state,
+                    None,
+                    &tool_name,
+                    &args_str,
+                    true,
+                ) {
+                    Ok((exec_res, _cached)) => {
+                        let parsed = serde_json::from_str::<serde_json::Value>(&exec_res.data_json)
+                            .unwrap_or_else(|_| serde_json::json!({ "raw": exec_res.data_json }));
+                        if exec_res.ok {
+                            live_app_job_store().finish_job(&job_id, true, Some(parsed), None);
+                        } else {
+                            let emsg = if exec_res.error.is_empty() { "Skill execution failed".to_string() } else { exec_res.error };
+                            live_app_job_store().finish_job(&job_id, false, Some(parsed), Some(emsg));
+                        }
+                    }
+                    Err(e) => live_app_job_store().finish_job(&job_id, false, None, Some(e)),
+                }
+            });
+            let resp = serde_json::json!({ "ok": true, "job": job }).to_string();
+            send_http_response(&mut write_stream, "202 Accepted", "application/json; charset=utf-8", &resp);
+            return;
+        }
+    }
+
+    if method == "GET" && path.starts_with("/api/apps/jobs/") {
+        let tail = path.trim_start_matches("/api/apps/jobs/");
+        if let Some(job_id) = tail.strip_suffix("/events") {
+            let clean_jid = job_id.trim_matches('/');
+            let header = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nAccess-Control-Allow-Origin: *\r\nConnection: keep-alive\r\n\r\n";
+            if write_stream.write_all(header.as_bytes()).is_err() {
+                return;
+            }
+            let _ = write_stream.flush();
+            let deadline = Instant::now() + Duration::from_secs(120);
+            loop {
+                if let Some(job) = live_app_job_store().get_job(clean_jid) {
+                    let ev_name = if job.status == "running" { "progress" } else { &job.status };
+                    let payload = serde_json::to_string(&job).unwrap_or_else(|_| "{}".to_string());
+                    let msg = format!("event: {ev_name}\ndata: {payload}\n\n");
+                    if write_stream.write_all(msg.as_bytes()).is_err() {
+                        break;
+                    }
+                    let _ = write_stream.flush();
+                    if job.status != "running" {
+                        break;
+                    }
+                } else {
+                    let _ = write_stream.write_all(b"event: error\ndata: {\"error\":\"Job not found\"}\n\n");
+                    let _ = write_stream.flush();
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    break;
+                }
+                let store = live_app_job_store();
+                if let Ok(guard) = store.jobs.lock() {
+                    let _ = store.notify.wait_timeout(guard, Duration::from_secs(2));
+                }
+            }
+            return;
+        } else {
+            let clean_jid = tail.trim_matches('/');
+            if let Some(job) = live_app_job_store().get_job(clean_jid) {
+                let resp = serde_json::json!({ "ok": true, "job": job }).to_string();
+                send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", &resp);
+            } else {
+                send_http_response(&mut write_stream, "404 Not Found", "application/json; charset=utf-8", r#"{"ok":false,"error":"Khong tim thay job_id."}"#);
+            }
+            return;
+        }
+    }
+
+    if method == "POST" && path == "/api/apps/character/react" {
+        if content_length > 64 * 1024 {
+            send_http_response(&mut write_stream, "413 Payload Too Large", "application/json; charset=utf-8", r#"{"ok":false,"error":"Payload qua lon."}"#);
+            return;
+        }
+        let mut body_buf = vec![0u8; content_length];
+        if content_length > 0 && reader.read_exact(&mut body_buf).is_err() {
+            send_http_response(&mut write_stream, "400 Bad Request", "application/json; charset=utf-8", r#"{"ok":false,"error":"Body read error"}"#);
+            return;
+        }
+        let body_json: serde_json::Value =
+            serde_json::from_slice(&body_buf).unwrap_or_else(|_| serde_json::json!({}));
+        let body_pin = body_json.get("pin").and_then(|v| v.as_str());
+        let body_token = body_json.get("token").and_then(|v| v.as_str());
+        let body_app_id = body_json
+            .get("appId")
+            .or_else(|| body_json.get("app_id"))
+            .and_then(|v| v.as_str())
+            .map(|s| crate::backend::live_web_apps::sanitize_app_id(s))
+            .filter(|s| !s.is_empty())
+            .or_else(|| resolved_req_app_id.clone());
+        let app_handle = match check_apps_bridge_auth_scoped(
+            peer_addr_str,
+            raw_path,
+            body_pin,
+            header_pin.as_deref(),
+            body_app_id.as_deref(),
+            body_token,
+            header_app_token.as_deref(),
+            inner_arc,
+        ) {
+            Ok(h) => h,
+            Err(_) => {
+                send_http_response(
+                    &mut write_stream,
+                    "403 Forbidden",
+                    "application/json; charset=utf-8",
+                    r#"{"ok":false,"error":"Can ma PIN hoac Scoped App Token hop le."}"#,
+                );
+                return;
+            }
+        };
+        let mood = body_json
+            .get("mood")
+            .or_else(|| body_json.get("event"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("random")
+            .trim()
+            .chars()
+            .take(48)
+            .collect::<String>();
+        let clip_id = body_json
+            .get("clipId")
+            .or_else(|| body_json.get("clip_id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(64)
+            .collect::<String>();
+        let message = body_json
+            .get("message")
+            .or_else(|| body_json.get("text"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(240)
+            .collect::<String>();
+        let app_id = body_app_id.unwrap_or_default();
+        let _ = app_handle.emit(
+            "duck-character-bridge-react",
+            serde_json::json!({
+                "appId": app_id,
+                "mood": mood,
+                "clipId": clip_id,
+                "message": message,
+                "source": "http"
+            }),
+        );
+        let resp = serde_json::json!({ "ok": true, "mood": mood, "clipId": clip_id }).to_string();
+        send_http_response(&mut write_stream, "200 OK", "application/json; charset=utf-8", &resp);
         return;
     }
 

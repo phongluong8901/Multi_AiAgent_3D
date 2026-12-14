@@ -1587,6 +1587,22 @@ pub struct NumericColStat {
     pub max: f64,
     pub avg: f64,
     pub sum: f64,
+    #[serde(default)]
+    pub median: f64,
+    #[serde(default)]
+    pub std_dev: f64,
+    #[serde(default)]
+    pub missing_count: usize,
+    #[serde(default)]
+    pub outlier_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CorrelationPair {
+    pub col_a: String,
+    pub col_b: String,
+    pub r: f64,
+    pub n: usize,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -1617,6 +1633,18 @@ pub struct IngestedFileAnalysis {
     pub column_charts: Vec<ColumnChartSeries>,
     pub raw_excerpt: String,
     pub quick_overview: String,
+    #[serde(default)]
+    pub sheets: Vec<String>,
+    #[serde(default)]
+    pub active_sheet: String,
+    #[serde(default)]
+    pub data_quality_score: f64,
+    #[serde(default)]
+    pub missing_cells: usize,
+    #[serde(default)]
+    pub duplicate_rows: usize,
+    #[serde(default)]
+    pub correlation_pairs: Vec<CorrelationPair>,
 }
 
 fn split_csv_line(line: &str, sep: char) -> Vec<String> {
@@ -1646,17 +1674,43 @@ fn split_csv_line(line: &str, sep: char) -> Vec<String> {
     fields
 }
 
-fn build_tabular_stats(
-    rows: &[Vec<String>],
-) -> (
-    Vec<String>,
-    Vec<Vec<String>>,
-    Vec<NumericColStat>,
-    Vec<ChartBarItem>,
-    Vec<ColumnChartSeries>,
-) {
+struct TabularProfile {
+    columns: Vec<String>,
+    sample_rows: Vec<Vec<String>>,
+    numeric_stats: Vec<NumericColStat>,
+    chart_series: Vec<ChartBarItem>,
+    column_charts: Vec<ColumnChartSeries>,
+    data_quality_score: f64,
+    missing_cells: usize,
+    duplicate_rows: usize,
+    correlation_pairs: Vec<CorrelationPair>,
+}
+
+fn parse_cell_f64(raw: &str) -> Option<f64> {
+    let norm = raw
+        .trim()
+        .replace(',', "")
+        .replace('%', "")
+        .replace('$', "");
+    if norm.is_empty() {
+        return None;
+    }
+    norm.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn build_tabular_profile(rows: &[Vec<String>]) -> TabularProfile {
     if rows.is_empty() {
-        return (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        return TabularProfile {
+            columns: Vec::new(),
+            sample_rows: Vec::new(),
+            numeric_stats: Vec::new(),
+            chart_series: Vec::new(),
+            column_charts: Vec::new(),
+            data_quality_score: 100.0,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            correlation_pairs: Vec::new(),
+        };
     }
     let columns: Vec<String> = rows[0]
         .iter()
@@ -1672,9 +1726,13 @@ fn build_tabular_stats(
         .collect();
 
     let data_rows = &rows[1..];
-    let sample_rows: Vec<Vec<String>> = data_rows
+    let profile_limit = data_rows.len().min(10_000);
+    let profiled = &data_rows[..profile_limit];
+
+    // Giữ tối đa 250 dòng mẫu (đầy đủ tất cả cột) cho bảng tương tác Search/Sort/Filter & Group-By Pivot
+    let sample_rows: Vec<Vec<String>> = profiled
         .iter()
-        .take(40)
+        .take(250)
         .map(|r| {
             (0..columns.len())
                 .map(|c| r.get(c).cloned().unwrap_or_default())
@@ -1682,75 +1740,171 @@ fn build_tabular_stats(
         })
         .collect();
 
+    // Đếm ô thiếu & dòng trùng lặp trên toàn bộ dữ liệu
+    let mut missing_cells: usize = 0;
+    let mut seen_rows: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut duplicate_rows: usize = 0;
+    for r in profiled {
+        let mut sig = String::new();
+        for c in 0..columns.len() {
+            let cell = r.get(c).map(|s| s.trim()).unwrap_or("");
+            if cell.is_empty() || cell.eq_ignore_ascii_case("null") || cell.eq_ignore_ascii_case("nan") {
+                missing_cells += 1;
+            }
+            if c > 0 {
+                sig.push('\x1f');
+            }
+            sig.push_str(cell);
+        }
+        if !seen_rows.insert(sig) {
+            duplicate_rows += 1;
+        }
+    }
+
     let mut numeric_stats = Vec::new();
     let mut numeric_col_indices = Vec::new();
+    let mut numeric_col_vectors: Vec<(usize, Vec<Option<f64>>)> = Vec::new();
     let mut categorical_col_indices = Vec::new();
+    let mut total_outliers: usize = 0;
 
     for col_idx in 0..columns.len() {
         let mut vals: Vec<f64> = Vec::new();
-        for r in data_rows.iter().take(500) {
-            if let Some(cell) = r.get(col_idx) {
-                let norm = cell
-                    .trim()
-                    .replace(',', "")
-                    .replace('%', "")
-                    .replace('$', "");
-                if let Ok(v) = norm.parse::<f64>() {
-                    if v.is_finite() {
-                        vals.push(v);
-                    }
-                }
+        let mut opt_vec: Vec<Option<f64>> = Vec::with_capacity(profile_limit);
+        let mut col_missing: usize = 0;
+        for r in profiled {
+            let cell = r.get(col_idx).map(|s| s.trim()).unwrap_or("");
+            if cell.is_empty() || cell.eq_ignore_ascii_case("null") || cell.eq_ignore_ascii_case("nan") {
+                col_missing += 1;
+                opt_vec.push(None);
+                continue;
+            }
+            if let Some(v) = parse_cell_f64(cell) {
+                vals.push(v);
+                opt_vec.push(Some(v));
+            } else {
+                opt_vec.push(None);
             }
         }
-        if vals.len() >= 2 {
+        if vals.len() >= 2 && vals.len() * 2 >= profiled.len().saturating_sub(col_missing).max(2) {
             numeric_col_indices.push(col_idx);
             let min = vals.iter().copied().fold(f64::INFINITY, f64::min);
             let max = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
             let sum: f64 = vals.iter().sum();
-            let avg = sum / (vals.len() as f64);
+            let n = vals.len();
+            let avg = sum / (n as f64);
+            let mut sorted = vals.clone();
+            sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            let median = if n % 2 == 1 {
+                sorted[n / 2]
+            } else {
+                (sorted[n / 2 - 1] + sorted[n / 2]) * 0.5
+            };
+            let variance = vals.iter().map(|v| (v - avg).powi(2)).sum::<f64>() / (n as f64);
+            let std_dev = variance.sqrt();
+            let q1 = sorted[n / 4];
+            let q3 = sorted[(3 * n / 4).min(n - 1)];
+            let iqr = (q3 - q1).max(0.0);
+            let outlier_count = if iqr > 1e-9 {
+                let lo = q1 - 1.5 * iqr;
+                let hi = q3 + 1.5 * iqr;
+                vals.iter().filter(|&&v| v < lo || v > hi).count()
+            } else {
+                0
+            };
+            total_outliers += outlier_count;
             numeric_stats.push(NumericColStat {
                 column: columns[col_idx].clone(),
-                count: vals.len(),
+                count: n,
                 min: (min * 100.0).round() / 100.0,
                 max: (max * 100.0).round() / 100.0,
                 avg: (avg * 100.0).round() / 100.0,
                 sum: (sum * 100.0).round() / 100.0,
+                median: (median * 100.0).round() / 100.0,
+                std_dev: (std_dev * 100.0).round() / 100.0,
+                missing_count: col_missing,
+                outlier_count,
             });
+            numeric_col_vectors.push((col_idx, opt_vec));
         } else {
             categorical_col_indices.push(col_idx);
         }
     }
 
+    // Ma trận tương quan Pearson thật trên toàn bộ dataset (tối đa 8 cột số đầu)
+    let mut correlation_pairs = Vec::new();
+    let corr_cols = numeric_col_vectors.len().min(8);
+    for i in 0..corr_cols {
+        for j in (i + 1)..corr_cols {
+            let (ci, ref va) = numeric_col_vectors[i];
+            let (cj, ref vb) = numeric_col_vectors[j];
+            let mut xs = Vec::new();
+            let mut ys = Vec::new();
+            for k in 0..va.len().min(vb.len()) {
+                if let (Some(a), Some(b)) = (va[k], vb[k]) {
+                    xs.push(a);
+                    ys.push(b);
+                }
+            }
+            if xs.len() >= 3 {
+                let n = xs.len() as f64;
+                let mx = xs.iter().sum::<f64>() / n;
+                let my = ys.iter().sum::<f64>() / n;
+                let mut num = 0.0;
+                let mut dx2 = 0.0;
+                let mut dy2 = 0.0;
+                for k in 0..xs.len() {
+                    let dx = xs[k] - mx;
+                    let dy = ys[k] - my;
+                    num += dx * dy;
+                    dx2 += dx * dx;
+                    dy2 += dy * dy;
+                }
+                let den = (dx2 * dy2).sqrt();
+                if den > 1e-12 {
+                    let r = ((num / den) * 1000.0).round() / 1000.0;
+                    correlation_pairs.push(CorrelationPair {
+                        col_a: columns[ci].clone(),
+                        col_b: columns[cj].clone(),
+                        r,
+                        n: xs.len(),
+                    });
+                }
+            }
+        }
+    }
+
+    let total_cells = (profiled.len() * columns.len()).max(1) as f64;
+    let missing_pen = ((missing_cells as f64) / total_cells) * 65.0;
+    let dup_pen = ((duplicate_rows as f64) / (profiled.len().max(1) as f64)) * 25.0;
+    let outlier_pen = ((total_outliers as f64) / total_cells) * 15.0;
+    let data_quality_score = ((100.0 - missing_pen - dup_pen - outlier_pen).clamp(0.0, 100.0) * 10.0).round() / 10.0;
+
     let label_col_opt = categorical_col_indices.first().copied();
     let mut column_charts: Vec<ColumnChartSeries> = Vec::new();
 
-    // 1. Tạo biểu đồ cột riêng cho TỪNG cột số (tối đa 10 giá trị đầu theo cột nhãn)
     for &num_idx in &numeric_col_indices {
         let label_idx = label_col_opt
             .or_else(|| (0..columns.len()).find(|&i| i != num_idx))
             .unwrap_or(num_idx);
         let mut pts = Vec::new();
-        for (r_idx, r) in data_rows.iter().take(24).enumerate() {
+        for (r_idx, r) in profiled.iter().take(24).enumerate() {
             let raw_val = r.get(num_idx).map(|s| s.trim()).unwrap_or("0");
-            let norm = raw_val.replace(',', "").replace('%', "").replace('$', "");
-            if let Ok(val) = norm.parse::<f64>() {
-                if val.is_finite() {
-                    let lbl = if label_idx != num_idx {
-                        r.get(label_idx)
-                            .map(|s| s.trim())
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("Row")
-                            .chars()
-                            .take(14)
-                            .collect::<String>()
-                    } else {
-                        format!("#{}", r_idx + 1)
-                    };
-                    pts.push(ChartBarItem {
-                        label: lbl,
-                        value: (val * 100.0).round() / 100.0,
-                    });
-                }
+            if let Some(val) = parse_cell_f64(raw_val) {
+                let lbl = if label_idx != num_idx {
+                    r.get(label_idx)
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("Row")
+                        .chars()
+                        .take(14)
+                        .collect::<String>()
+                } else {
+                    format!("#{}", r_idx + 1)
+                };
+                pts.push(ChartBarItem {
+                    label: lbl,
+                    value: (val * 100.0).round() / 100.0,
+                });
             }
         }
         if !pts.is_empty() {
@@ -1762,7 +1916,6 @@ fn build_tabular_stats(
         }
     }
 
-    // 2. Nếu có >= 2 cột số, thêm cột biểu đồ tổng hợp "So sánh Avg"
     if numeric_stats.len() >= 2 {
         let avg_pts: Vec<ChartBarItem> = numeric_stats
             .iter()
@@ -1779,10 +1932,9 @@ fn build_tabular_stats(
         });
     }
 
-    // 3. Tạo biểu đồ tần suất cho tối đa 3 cột phân loại (categorical) để bảng toàn chữ vẫn có chart cột!
     for &cat_idx in categorical_col_indices.iter().take(3) {
         let mut freq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for r in data_rows.iter().take(500) {
+        for r in profiled.iter().take(2000) {
             if let Some(cell) = r.get(cat_idx) {
                 let cleaned = cell.trim();
                 if !cleaned.is_empty() {
@@ -1817,7 +1969,90 @@ fn build_tabular_stats(
         .map(|c| c.points.clone())
         .unwrap_or_default();
 
-    (columns, sample_rows, numeric_stats, chart_series, column_charts)
+    TabularProfile {
+        columns,
+        sample_rows,
+        numeric_stats,
+        chart_series,
+        column_charts,
+        data_quality_score,
+        missing_cells,
+        duplicate_rows,
+        correlation_pairs,
+    }
+}
+
+fn json_value_to_cell(v: &serde_json::Value) -> String {
+    match v {
+        serde_json::Value::Null => String::new(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::String(s) => s.clone(),
+        _ => v.to_string(),
+    }
+}
+
+fn parse_json_or_jsonl_to_rows(raw_text: &str) -> Option<Vec<Vec<String>>> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut objects: Vec<serde_json::Map<String, serde_json::Value>> = Vec::new();
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+        let arr_opt = match &val {
+            serde_json::Value::Array(arr) => Some(arr),
+            serde_json::Value::Object(map) => ["data", "items", "records", "rows", "results"]
+                .iter()
+                .find_map(|k| map.get(*k).and_then(|v| v.as_array()))
+                .or_else(|| map.values().find_map(|v| v.as_array())),
+            _ => None,
+        };
+        if let Some(arr) = arr_opt {
+            for item in arr.iter().take(5000) {
+                if let Some(obj) = item.as_object() {
+                    objects.push(obj.clone());
+                }
+            }
+        } else if let Some(obj) = val.as_object() {
+            objects.push(obj.clone());
+        }
+    } else {
+        // JSONL / NDJSON
+        for line in trimmed.lines().take(5000) {
+            let l = line.trim();
+            if l.is_empty() {
+                continue;
+            }
+            if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(l) {
+                objects.push(obj);
+            }
+        }
+    }
+    if objects.is_empty() {
+        return None;
+    }
+    let mut keys: Vec<String> = Vec::new();
+    let mut key_set: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for obj in objects.iter().take(50) {
+        for k in obj.keys() {
+            if key_set.insert(k.clone()) && keys.len() < 32 {
+                keys.push(k.clone());
+            }
+        }
+    }
+    if keys.is_empty() {
+        return None;
+    }
+    let mut rows = Vec::with_capacity(objects.len() + 1);
+    rows.push(keys.clone());
+    for obj in &objects {
+        let row: Vec<String> = keys
+            .iter()
+            .map(|k| obj.get(k).map(json_value_to_cell).unwrap_or_default())
+            .collect();
+        rows.push(row);
+    }
+    Some(rows)
 }
 
 #[tauri::command]
@@ -1826,6 +2061,7 @@ pub async fn analyze_ingested_file(
     file_name: String,
     content_base64: Option<String>,
     text_preview: Option<String>,
+    sheet_name: Option<String>,
 ) -> Result<IngestedFileAnalysis, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let path_str = file_path.unwrap_or_default().trim().to_string();
@@ -1861,6 +2097,8 @@ pub async fn analyze_ingested_file(
             || lower.ends_with(".webp")
             || lower.ends_with(".gif");
         let is_csv = lower.ends_with(".csv") || lower.ends_with(".tsv");
+        let is_json = lower.ends_with(".json") || lower.ends_with(".jsonl") || lower.ends_with(".ndjson");
+        let is_docx = lower.ends_with(".docx");
         let is_excel = lower.ends_with(".xlsx") || lower.ends_with(".xls");
         let is_pdf = lower.ends_with(".pdf");
 
@@ -1989,6 +2227,10 @@ $stream.Dispose(); $fs.Dispose()
                     max: (width.max(height)) as f64,
                     avg: ((width + height) as f64) / 2.0,
                     sum: (width * height) as f64,
+                    median: ((width + height) as f64) / 2.0,
+                    std_dev: 0.0,
+                    missing_count: 0,
+                    outlier_count: 0,
                 }],
                 chart_series: chart_series.clone(),
                 column_charts: if chart_series.is_empty() {
@@ -2009,6 +2251,12 @@ $stream.Dispose(); $fs.Dispose()
                 },
                 raw_excerpt,
                 quick_overview: overview,
+                sheets: Vec::new(),
+                active_sheet: String::new(),
+                data_quality_score: 100.0,
+                missing_cells: 0,
+                duplicate_rows: 0,
+                correlation_pairs: Vec::new(),
             });
         }
 
@@ -2031,19 +2279,21 @@ $stream.Dispose(); $fs.Dispose()
                 .lines()
                 .map(|l| l.trim())
                 .filter(|l| !l.is_empty())
-                .take(600)
+                .take(10_000)
                 .map(|l| split_csv_line(l, sep))
                 .collect();
 
             let total_rows = text_data.lines().filter(|l| !l.trim().is_empty()).count().saturating_sub(1);
-            let (columns, sample_rows, numeric_stats, chart_series, column_charts) = build_tabular_stats(&parsed_rows);
+            let prof = build_tabular_profile(&parsed_rows);
             let overview = format!(
-                "[CSV] \"{}\" | {} dòng dữ liệu x {} cột ({}) | {} cột số được thống kê.",
+                "[CSV] \"{}\" | {} dòng x {} cột | Chất lượng: {:.1}% (Thiếu: {}, Trùng: {}) | {} cột số.",
                 clean_name,
                 total_rows,
-                columns.len(),
-                columns.iter().take(4).cloned().collect::<Vec<_>>().join(", "),
-                numeric_stats.len()
+                prof.columns.len(),
+                prof.data_quality_score,
+                prof.missing_cells,
+                prof.duplicate_rows,
+                prof.numeric_stats.len()
             );
             return Ok(IngestedFileAnalysis {
                 file_name: clean_name,
@@ -2051,14 +2301,218 @@ $stream.Dispose(); $fs.Dispose()
                 file_type: "CSV".to_string(),
                 file_size_kb: (file_size_kb * 10.0).round() / 10.0,
                 row_count: total_rows,
-                col_count: columns.len(),
-                columns,
-                sample_rows,
-                numeric_stats,
-                chart_series,
-                column_charts,
+                col_count: prof.columns.len(),
+                columns: prof.columns,
+                sample_rows: prof.sample_rows,
+                numeric_stats: prof.numeric_stats,
+                chart_series: prof.chart_series,
+                column_charts: prof.column_charts,
                 raw_excerpt: text_data.chars().take(4500).collect(),
                 quick_overview: overview,
+                sheets: Vec::new(),
+                active_sheet: String::new(),
+                data_quality_score: prof.data_quality_score,
+                missing_cells: prof.missing_cells,
+                duplicate_rows: prof.duplicate_rows,
+                correlation_pairs: prof.correlation_pairs,
+            });
+        }
+
+        // 2b. JSON / JSONL / NDJSON -> Chuyển mảng object thành bảng dữ liệu chuẩn + Profiling
+        if is_json {
+            let text_data = if let Some(ref b) = raw_bytes {
+                String::from_utf8_lossy(b).to_string()
+            } else {
+                text_preview.clone().unwrap_or_default()
+            };
+            if let Some(parsed_rows) = parse_json_or_jsonl_to_rows(&text_data) {
+                let total_rows = parsed_rows.len().saturating_sub(1);
+                let prof = build_tabular_profile(&parsed_rows);
+                let overview = format!(
+                    "[JSON] \"{}\" | {} bản ghi x {} trường | Chất lượng: {:.1}% | {} cột số.",
+                    clean_name,
+                    total_rows,
+                    prof.columns.len(),
+                    prof.data_quality_score,
+                    prof.numeric_stats.len()
+                );
+                return Ok(IngestedFileAnalysis {
+                    file_name: clean_name,
+                    file_path: path_str,
+                    file_type: "JSON".to_string(),
+                    file_size_kb: (file_size_kb * 10.0).round() / 10.0,
+                    row_count: total_rows,
+                    col_count: prof.columns.len(),
+                    columns: prof.columns,
+                    sample_rows: prof.sample_rows,
+                    numeric_stats: prof.numeric_stats,
+                    chart_series: prof.chart_series,
+                    column_charts: prof.column_charts,
+                    raw_excerpt: text_data.chars().take(4500).collect(),
+                    quick_overview: overview,
+                    sheets: Vec::new(),
+                    active_sheet: String::new(),
+                    data_quality_score: prof.data_quality_score,
+                    missing_cells: prof.missing_cells,
+                    duplicate_rows: prof.duplicate_rows,
+                    correlation_pairs: prof.correlation_pairs,
+                });
+            }
+        }
+
+        // 2c. DOCX (.docx) - Đọc đoạn văn + bảng Word trực tiếp từ OpenXML
+        #[cfg(windows)]
+        if is_docx {
+            let dir = get_screenshots_dir();
+            let docx_path = if !path_str.is_empty() && PathBuf::from(&path_str).exists() {
+                PathBuf::from(&path_str)
+            } else {
+                let p = dir.join(format!("ingest_{}.docx", std::process::id()));
+                if let Some(b64) = content_base64.clone() {
+                    let ps_w = format!(
+                        "[System.IO.File]::WriteAllBytes('{}', [Convert]::FromBase64String($env:DUCK_DROP_B64))",
+                        p.to_string_lossy().replace('\'', "''")
+                    );
+                    let mut c = Command::new("powershell.exe");
+                    c.env("DUCK_DROP_B64", &b64);
+                    c.args(["-NoProfile", "-NonInteractive", "-Command", &ps_w]);
+                    apply_no_window(&mut c);
+                    let _ = c.output();
+                }
+                p
+            };
+            let escaped_docx = docx_path.to_string_lossy().replace('\'', "''");
+            let ps_docx = format!(
+                r#"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$paras = New-Object System.Collections.Generic.List[string]
+$bestTable = @()
+try {{
+  $zip = [System.IO.Compression.ZipFile]::OpenRead('{escaped_docx}')
+  $docEntry = $zip.GetEntry('word/document.xml')
+  if ($docEntry) {{
+    $sr = New-Object System.IO.StreamReader($docEntry.Open(), [System.Text.Encoding]::UTF8)
+    [xml]$xml = $sr.ReadToEnd()
+    $sr.Close()
+    $ns = New-Object System.Xml.XmlNamespaceManager($xml.NameTable)
+    $ns.AddNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main')
+    foreach ($p in $xml.SelectNodes('//w:body/w:p', $ns)) {{
+      $t = ($p.InnerText).Trim()
+      if ($t.Length -gt 0) {{ $paras.Add($t) }}
+    }}
+    foreach ($tbl in $xml.SelectNodes('//w:tbl', $ns)) {{
+      $tRows = @()
+      foreach ($tr in $tbl.SelectNodes('./w:tr', $ns)) {{
+        $cells = @()
+        foreach ($tc in $tr.SelectNodes('./w:tc', $ns)) {{ $cells += ($tc.InnerText).Trim() }}
+        if ($cells.Count -gt 0) {{ $tRows += ,$cells }}
+      }}
+      if ($tRows.Count -gt $bestTable.Count) {{ $bestTable = $tRows }}
+    }}
+  }}
+  $zip.Dispose()
+}} catch {{ }}
+@{{ paragraphs = $paras.ToArray(); table = $bestTable }} | ConvertTo-Json -Depth 6 -Compress
+"#
+            );
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_docx]);
+            apply_no_window(&mut cmd);
+            let out = cmd.output().map_err(|e| format!("Lỗi đọc DOCX: {e}"))?;
+            let text_out = String::from_utf8_lossy(&out.stdout);
+            let v: serde_json::Value =
+                serde_json::from_str(text_out.trim()).unwrap_or(serde_json::json!({}));
+            let paras: Vec<String> = v["paragraphs"]
+                .as_array()
+                .map(|a| a.iter().filter_map(|x| x.as_str().map(|s| s.to_string())).collect())
+                .unwrap_or_default();
+            let tbl_rows: Vec<Vec<String>> = v["table"]
+                .as_array()
+                .map(|arr| {
+                    arr.iter()
+                        .map(|r| {
+                            r.as_array()
+                                .map(|cs| cs.iter().map(|c| c.as_str().unwrap_or("").to_string()).collect())
+                                .unwrap_or_default()
+                        })
+                        .filter(|r: &Vec<String>| !r.is_empty())
+                        .collect()
+                })
+                .unwrap_or_default();
+            let raw_excerpt = paras.join("\n").chars().take(5000).collect::<String>();
+            if tbl_rows.len() >= 2 {
+                let total_rows = tbl_rows.len().saturating_sub(1);
+                let prof = build_tabular_profile(&tbl_rows);
+                let overview = format!(
+                    "[DOCX] \"{}\" | {} đoạn văn | Bảng chính: {} dòng x {} cột | Chất lượng: {:.1}%.",
+                    clean_name, paras.len(), total_rows, prof.columns.len(), prof.data_quality_score
+                );
+                return Ok(IngestedFileAnalysis {
+                    file_name: clean_name,
+                    file_path: docx_path.to_string_lossy().to_string(),
+                    file_type: "DOCX".to_string(),
+                    file_size_kb: (file_size_kb * 10.0).round() / 10.0,
+                    row_count: total_rows,
+                    col_count: prof.columns.len(),
+                    columns: prof.columns,
+                    sample_rows: prof.sample_rows,
+                    numeric_stats: prof.numeric_stats,
+                    chart_series: prof.chart_series,
+                    column_charts: prof.column_charts,
+                    raw_excerpt,
+                    quick_overview: overview,
+                    sheets: Vec::new(),
+                    active_sheet: String::new(),
+                    data_quality_score: prof.data_quality_score,
+                    missing_cells: prof.missing_cells,
+                    duplicate_rows: prof.duplicate_rows,
+                    correlation_pairs: prof.correlation_pairs,
+                });
+            }
+            let sample_rows: Vec<Vec<String>> = paras
+                .iter()
+                .take(40)
+                .enumerate()
+                .map(|(i, p)| vec![format!("Đoạn {}", i + 1), p.chars().take(200).collect()])
+                .collect();
+            let chart_series: Vec<ChartBarItem> = paras
+                .iter()
+                .take(10)
+                .enumerate()
+                .map(|(i, p)| ChartBarItem {
+                    label: format!("P{}", i + 1),
+                    value: p.split_whitespace().count() as f64,
+                })
+                .collect();
+            let overview = format!(
+                "[DOCX] \"{}\" | {} đoạn văn | {:.1} KB.",
+                clean_name, paras.len(), file_size_kb
+            );
+            return Ok(IngestedFileAnalysis {
+                file_name: clean_name,
+                file_path: docx_path.to_string_lossy().to_string(),
+                file_type: "DOCX".to_string(),
+                file_size_kb: (file_size_kb * 10.0).round() / 10.0,
+                row_count: paras.len(),
+                col_count: 2,
+                columns: vec!["Đoạn".to_string(), "Nội dung Word".to_string()],
+                sample_rows,
+                numeric_stats: Vec::new(),
+                chart_series: chart_series.clone(),
+                column_charts: vec![ColumnChartSeries {
+                    column_name: "Số từ theo đoạn Word".to_string(),
+                    unit_or_kind: "numeric".to_string(),
+                    points: chart_series,
+                }],
+                raw_excerpt,
+                quick_overview: overview,
+                sheets: Vec::new(),
+                active_sheet: String::new(),
+                data_quality_score: 100.0,
+                missing_cells: 0,
+                duplicate_rows: 0,
+                correlation_pairs: Vec::new(),
             });
         }
 
@@ -2083,6 +2537,8 @@ $stream.Dispose(); $fs.Dispose()
                 p
             };
 
+            let requested_sheet = sheet_name.clone().unwrap_or_default().trim().to_string();
+            let escaped_sheet = requested_sheet.replace('\'', "''");
             let escaped_xl = excel_path.to_string_lossy().replace('\'', "''");
             let ps_xl = format!(
                 r#"
@@ -2090,6 +2546,7 @@ $stream.Dispose(); $fs.Dispose()
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $rowsOut = @()
 $sheetNames = @()
+$activeSheet = ''
 try {{
   $zip = [System.IO.Compression.ZipFile]::OpenRead('{escaped_xl}')
   $shared = @()
@@ -2116,12 +2573,21 @@ try {{
     $srW.Close()
     foreach ($sh in $wbXml.workbook.sheets.sheet) {{ $sheetNames += [string]$sh.name }}
   }}
-  $sheetEntry = $zip.Entries | Where-Object {{ $_.FullName -like 'xl/worksheets/sheet*.xml' }} | Select-Object -First 1
+  $targetIdx = 0
+  $req = '{escaped_sheet}'
+  if ($req.Length -gt 0 -and $sheetNames.Count -gt 0) {{
+    for ($si = 0; $si -lt $sheetNames.Count; $si++) {{
+      if ($sheetNames[$si] -eq $req) {{ $targetIdx = $si; break }}
+    }}
+  }}
+  if ($sheetNames.Count -gt 0) {{ $activeSheet = $sheetNames[$targetIdx] }}
+  $sheetEntries = @($zip.Entries | Where-Object {{ $_.FullName -like 'xl/worksheets/sheet*.xml' }} | Sort-Object {{ [int]($_.Name -replace '[^0-9]','') }})
+  $sheetEntry = if ($targetIdx -lt $sheetEntries.Count) {{ $sheetEntries[$targetIdx] }} else {{ $sheetEntries | Select-Object -First 1 }}
   if ($sheetEntry) {{
     $srS = New-Object System.IO.StreamReader($sheetEntry.Open(), [System.Text.Encoding]::UTF8)
     [xml]$shXml = $srS.ReadToEnd()
     $srS.Close()
-    $xmlRows = $shXml.worksheet.sheetData.row | Select-Object -First 300
+    $xmlRows = $shXml.worksheet.sheetData.row | Select-Object -First 2000
     foreach ($xr in $xmlRows) {{
       $rowVals = New-Object System.Collections.Generic.List[string]
       foreach ($c in $xr.c) {{
@@ -2141,7 +2607,7 @@ try {{
   }}
   $zip.Dispose()
 }} catch {{ }}
-@{{ sheets = $sheetNames; rows = $rowsOut }} | ConvertTo-Json -Depth 5 -Compress
+@{{ sheets = $sheetNames; active_sheet = $activeSheet; rows = $rowsOut }} | ConvertTo-Json -Depth 5 -Compress
 "#
             );
 
@@ -2161,6 +2627,12 @@ try {{
                         .collect()
                 })
                 .unwrap_or_default();
+            let active_sheet = v["active_sheet"]
+                .as_str()
+                .map(|s| s.to_string())
+                .filter(|s| !s.is_empty())
+                .or_else(|| sheets.first().cloned())
+                .unwrap_or_else(|| "Sheet1".to_string());
 
             let parsed_rows: Vec<Vec<String>> = v["rows"]
                 .as_array()
@@ -2182,25 +2654,21 @@ try {{
                 .unwrap_or_default();
 
             let total_rows = parsed_rows.len().saturating_sub(1);
-            let (columns, sample_rows, numeric_stats, chart_series, column_charts) = build_tabular_stats(&parsed_rows);
+            let prof = build_tabular_profile(&parsed_rows);
             let raw_excerpt = parsed_rows
                 .iter()
                 .take(40)
                 .map(|r| r.join(" | "))
                 .collect::<Vec<_>>()
                 .join("\n");
-            let sheets_info = if sheets.is_empty() {
-                "Sheet1".to_string()
-            } else {
-                sheets.join(", ")
-            };
             let overview = format!(
-                "[EXCEL] \"{}\" | Sheet: {} | {} dòng x {} cột | {} cột số thống kê.",
+                "[EXCEL] \"{}\" | Sheet: {} ({} sheets) | {} dòng x {} cột | Chất lượng: {:.1}%.",
                 clean_name,
-                sheets_info,
+                active_sheet,
+                sheets.len().max(1),
                 total_rows,
-                columns.len(),
-                numeric_stats.len()
+                prof.columns.len(),
+                prof.data_quality_score
             );
             return Ok(IngestedFileAnalysis {
                 file_name: clean_name,
@@ -2208,14 +2676,20 @@ try {{
                 file_type: "EXCEL".to_string(),
                 file_size_kb: (file_size_kb * 10.0).round() / 10.0,
                 row_count: total_rows,
-                col_count: columns.len(),
-                columns,
-                sample_rows,
-                numeric_stats,
-                chart_series,
-                column_charts,
+                col_count: prof.columns.len(),
+                columns: prof.columns,
+                sample_rows: prof.sample_rows,
+                numeric_stats: prof.numeric_stats,
+                chart_series: prof.chart_series,
+                column_charts: prof.column_charts,
                 raw_excerpt,
                 quick_overview: overview,
+                sheets,
+                active_sheet,
+                data_quality_score: prof.data_quality_score,
+                missing_cells: prof.missing_cells,
+                duplicate_rows: prof.duplicate_rows,
+                correlation_pairs: prof.correlation_pairs,
             });
         }
 
@@ -2240,9 +2714,67 @@ try {{
                 p
             };
 
-            let escaped_pdf = pdf_path.to_string_lossy().replace('\'', "''");
-            let ps_pdf = format!(
-                r#"
+            // Ưu tiên Python (fitz/pdfplumber/pypdf) để đọc PDF tiếng Việt có dấu chuẩn xác + tách bảng, fallback sang PowerShell nếu không có
+            let py_pdf_script = r#"
+import json, sys
+path = sys.argv[1]
+pages = 1
+text = ""
+engine = ""
+try:
+    import fitz
+    doc = fitz.open(path)
+    pages = max(1, len(doc))
+    parts = [doc[i].get_text("text") for i in range(min(len(doc), 30))]
+    text = "\n".join(parts)
+    engine = "pymupdf"
+except Exception:
+    try:
+        import pdfplumber
+        with pdfplumber.open(path) as pdf:
+            pages = max(1, len(pdf.pages))
+            parts = [(p.extract_text() or "") for p in pdf.pages[:30]]
+            text = "\n".join(parts)
+            engine = "pdfplumber"
+    except Exception:
+        try:
+            from pypdf import PdfReader
+            reader = PdfReader(path)
+            pages = max(1, len(reader.pages))
+            parts = [(p.extract_text() or "") for p in reader.pages[:30]]
+            text = "\n".join(parts)
+            engine = "pypdf"
+        except Exception:
+            engine = ""
+if engine:
+    print(json.dumps({"ok": True, "engine": engine, "pages": pages, "text": text[:8000]}, ensure_ascii=False))
+else:
+    print(json.dumps({"ok": False}))
+"#;
+            let mut py_pages: usize = 0;
+            let mut py_text = String::new();
+            let mut py_engine = String::new();
+            let mut py_cmd = Command::new("python");
+            py_cmd.args(["-c", py_pdf_script, &pdf_path.to_string_lossy()]);
+            apply_no_window(&mut py_cmd);
+            if let Ok(py_out) = py_cmd.output() {
+                if py_out.status.success() {
+                    if let Ok(pv) = serde_json::from_slice::<serde_json::Value>(&py_out.stdout) {
+                        if pv["ok"].as_bool() == Some(true) {
+                            py_pages = pv["pages"].as_u64().unwrap_or(1) as usize;
+                            py_text = pv["text"].as_str().unwrap_or("").trim().to_string();
+                            py_engine = pv["engine"].as_str().unwrap_or("python").to_string();
+                        }
+                    }
+                }
+            }
+
+            let (pages, streams, extracted, engine_note) = if !py_engine.is_empty() && !py_text.is_empty() {
+                (py_pages.max(1), 0usize, py_text, format!(" ({})", py_engine))
+            } else {
+                let escaped_pdf = pdf_path.to_string_lossy().replace('\'', "''");
+                let ps_pdf = format!(
+                    r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $bytes = [System.IO.File]::ReadAllBytes('{escaped_pdf}')
 $raw = [System.Text.Encoding]::Latin1.GetString($bytes)
@@ -2275,18 +2807,22 @@ $joined = ($texts -join ' ') -replace '\s+', ' '
 if ($joined.Length -gt 3200) {{ $joined = $joined.Substring(0, 3200) }}
 @{{ pages = $pageCount; text = $joined; streams = $streamMatches.Count }} | ConvertTo-Json -Compress
 "#
-            );
+                );
 
-            let mut cmd = Command::new("powershell.exe");
-            cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_pdf]);
-            apply_no_window(&mut cmd);
-            let out = cmd.output().map_err(|e| format!("Lỗi đọc PDF: {e}"))?;
-            let text_out = String::from_utf8_lossy(&out.stdout);
-            let v: serde_json::Value =
-                serde_json::from_str(text_out.trim()).unwrap_or(serde_json::json!({}));
-            let pages = v["pages"].as_u64().unwrap_or(1) as usize;
-            let streams = v["streams"].as_u64().unwrap_or(0) as usize;
-            let extracted = v["text"].as_str().unwrap_or("").trim().to_string();
+                let mut cmd = Command::new("powershell.exe");
+                cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_pdf]);
+                apply_no_window(&mut cmd);
+                let out = cmd.output().map_err(|e| format!("Lỗi đọc PDF: {e}"))?;
+                let text_out = String::from_utf8_lossy(&out.stdout);
+                let v: serde_json::Value =
+                    serde_json::from_str(text_out.trim()).unwrap_or(serde_json::json!({}));
+                (
+                    v["pages"].as_u64().unwrap_or(1) as usize,
+                    v["streams"].as_u64().unwrap_or(0) as usize,
+                    v["text"].as_str().unwrap_or("").trim().to_string(),
+                    " (fallback)".to_string(),
+                )
+            };
             let word_count = extracted.split_whitespace().count();
 
             let raw_excerpt = if !extracted.is_empty() {
@@ -2312,8 +2848,8 @@ if ($joined.Length -gt 3200) {{ $joined = $joined.Substring(0, 3200) }}
             }
 
             let overview = format!(
-                "[PDF] \"{}\" | {} trang | {:.1} KB | Trích xuất ~{} từ văn bản.",
-                clean_name, pages, file_size_kb, word_count
+                "[PDF{}] \"{}\" | {} trang | {:.1} KB | Trích xuất ~{} từ văn bản.",
+                engine_note, clean_name, pages, file_size_kb, word_count
             );
 
             return Ok(IngestedFileAnalysis {
@@ -2332,6 +2868,10 @@ if ($joined.Length -gt 3200) {{ $joined = $joined.Substring(0, 3200) }}
                     max: word_count as f64,
                     avg: if pages > 0 { (word_count as f64) / (pages as f64) } else { 0.0 },
                     sum: word_count as f64,
+                    median: if pages > 0 { (word_count as f64) / (pages as f64) } else { 0.0 },
+                    std_dev: 0.0,
+                    missing_count: 0,
+                    outlier_count: 0,
                 }],
                 chart_series: chart_series.clone(),
                 column_charts: vec![ColumnChartSeries {
@@ -2341,6 +2881,12 @@ if ($joined.Length -gt 3200) {{ $joined = $joined.Substring(0, 3200) }}
                 }],
                 raw_excerpt,
                 quick_overview: overview,
+                sheets: Vec::new(),
+                active_sheet: String::new(),
+                data_quality_score: 100.0,
+                missing_cells: 0,
+                duplicate_rows: 0,
+                correlation_pairs: Vec::new(),
             });
         }
 
@@ -2393,10 +2939,139 @@ if ($joined.Length -gt 3200) {{ $joined = $joined.Substring(0, 3200) }}
             }],
             raw_excerpt: raw_text.chars().take(4500).collect(),
             quick_overview: overview,
+            sheets: Vec::new(),
+            active_sheet: String::new(),
+            data_quality_score: 100.0,
+            missing_cells: 0,
+            duplicate_rows: 0,
+            correlation_pairs: Vec::new(),
         })
     })
     .await
     .map_err(|e| format!("Lỗi phân tích file nạp vào: {e}"))?
+}
+
+#[tauri::command]
+pub async fn compare_tabular_files(
+    path_a: String,
+    path_b: String,
+) -> Result<IngestedFileAnalysis, String> {
+    let name_a = PathBuf::from(&path_a)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("File A")
+        .to_string();
+    let name_b = PathBuf::from(&path_b)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("File B")
+        .to_string();
+
+    let a = analyze_ingested_file(Some(path_a.clone()), name_a.clone(), None, None, None).await?;
+    let b = analyze_ingested_file(Some(path_b.clone()), name_b.clone(), None, None, None).await?;
+
+    let mut diff_rows: Vec<Vec<String>> = Vec::new();
+    let mut delta_pts: Vec<ChartBarItem> = Vec::new();
+    let mut pct_pts: Vec<ChartBarItem> = Vec::new();
+    let mut diff_num_stats: Vec<NumericColStat> = Vec::new();
+
+    for st_a in &a.numeric_stats {
+        if let Some(st_b) = b.numeric_stats.iter().find(|x| x.column.eq_ignore_ascii_case(&st_a.column)) {
+            let delta_sum = ((st_b.sum - st_a.sum) * 100.0).round() / 100.0;
+            let pct = if st_a.sum.abs() > 1e-9 {
+                (((st_b.sum - st_a.sum) / st_a.sum.abs()) * 1000.0).round() / 10.0
+            } else {
+                0.0
+            };
+            diff_rows.push(vec![
+                st_a.column.clone(),
+                format!("{:.2}", st_a.sum),
+                format!("{:.2}", st_b.sum),
+                format!("{:+.2}", delta_sum),
+                format!("{:+.1}%", pct),
+                format!("{:.2}", st_a.avg),
+                format!("{:.2}", st_b.avg),
+            ]);
+            delta_pts.push(ChartBarItem {
+                label: st_a.column.chars().take(14).collect(),
+                value: delta_sum,
+            });
+            pct_pts.push(ChartBarItem {
+                label: st_a.column.chars().take(14).collect(),
+                value: pct,
+            });
+            diff_num_stats.push(NumericColStat {
+                column: format!("Delta {}", st_a.column),
+                count: 2,
+                min: st_a.sum.min(st_b.sum),
+                max: st_a.sum.max(st_b.sum),
+                avg: (st_a.sum + st_b.sum) * 0.5,
+                sum: delta_sum,
+                median: pct,
+                std_dev: 0.0,
+                missing_count: 0,
+                outlier_count: 0,
+            });
+        }
+    }
+
+    let row_delta = (b.row_count as i64) - (a.row_count as i64);
+    let mut column_charts = Vec::new();
+    if !delta_pts.is_empty() {
+        column_charts.push(ColumnChartSeries {
+            column_name: "Chênh lệch Tổng (B - A)".to_string(),
+            unit_or_kind: "numeric".to_string(),
+            points: delta_pts.clone(),
+        });
+        column_charts.push(ColumnChartSeries {
+            column_name: "% Biến động (B vs A)".to_string(),
+            unit_or_kind: "numeric".to_string(),
+            points: pct_pts,
+        });
+    }
+    column_charts.push(ColumnChartSeries {
+        column_name: "So sánh Số dòng".to_string(),
+        unit_or_kind: "overview".to_string(),
+        points: vec![
+            ChartBarItem { label: name_a.chars().take(14).collect(), value: a.row_count as f64 },
+            ChartBarItem { label: name_b.chars().take(14).collect(), value: b.row_count as f64 },
+        ],
+    });
+
+    let overview = format!(
+        "[DIFF] \"{}\" ({} dòng) vs \"{}\" ({} dòng, {:+}) | {} cột số đối chiếu.",
+        name_a, a.row_count, name_b, b.row_count, row_delta, diff_rows.len()
+    );
+
+    Ok(IngestedFileAnalysis {
+        file_name: format!("{} vs {}", name_a, name_b),
+        file_path: format!("{} | {}", path_a, path_b),
+        file_type: "DIFF".to_string(),
+        file_size_kb: ((a.file_size_kb + b.file_size_kb) * 10.0).round() / 10.0,
+        row_count: diff_rows.len(),
+        col_count: 7,
+        columns: vec![
+            "Cột dữ liệu".to_string(),
+            format!("Tổng A ({})", name_a.chars().take(12).collect::<String>()),
+            format!("Tổng B ({})", name_b.chars().take(12).collect::<String>()),
+            "Chênh lệch (B-A)".to_string(),
+            "% Biến động".to_string(),
+            "TB File A".to_string(),
+            "TB File B".to_string(),
+        ],
+        sample_rows: diff_rows,
+        numeric_stats: diff_num_stats,
+        chart_series: delta_pts,
+        column_charts,
+        raw_excerpt: format!("{}\n\n--- FILE A ---\n{}\n\n--- FILE B ---\n{}", overview, a.quick_overview, b.quick_overview),
+        quick_overview: overview,
+        sheets: Vec::new(),
+        active_sheet: String::new(),
+        data_quality_score: ((a.data_quality_score + b.data_quality_score) * 5.0).round() / 10.0,
+        missing_cells: a.missing_cells + b.missing_cells,
+        duplicate_rows: a.duplicate_rows + b.duplicate_rows,
+        correlation_pairs: Vec::new(),
+    })
 }
 
 #[derive(Serialize, Clone, Debug)]

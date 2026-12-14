@@ -1488,14 +1488,31 @@ export async function runHardwareAction(
       const msg = await invoke<string>('hardware_action', { action });
       let finalMsg = msg;
       if (action === 'clean_ram') {
-        const [onnxReleased, cacheCleared] = await Promise.all([
+        const [onnxReleased, cacheCleared, , particlesFreed, mapFreed] = await Promise.all([
           import('../physics/microduckRlEngine')
             .then((m) => m.releaseMicroDuckRlSessions(appState.microduckRlMode))
             .catch(() => 0),
           invoke<number>('router_clear_prompt_cache').catch(() => 0),
           invoke('pack_restart_mcp_pool').catch(() => null),
+          import('../core/particles')
+            .then((m) => m.releasePooledParticleResources())
+            .catch(() => 0),
+          document.getElementById('map-world-root')
+            ? import('../frontend/features/mapWorld/MapWorldManager')
+                .then((m) => m.unmountMapWorldReactRoot())
+                .catch(() => false)
+            : Promise.resolve(false),
         ]);
-        finalMsg = `${msg} | [DỌN RAM SÂU] Đã giải phóng Python/MCP Pool, ${onnxReleased} ONNX session và ${cacheCleared} mục Prompt Cache.`;
+        const extra = [
+          'Python/MCP Pool',
+          `${onnxReleased} ONNX`,
+          `${cacheCleared} Cache`,
+          particlesFreed > 0 ? `${particlesFreed} 3D pool` : '',
+          mapFreed ? 'MapLibre WebGL' : '',
+        ]
+          .filter(Boolean)
+          .join(', ');
+        finalMsg = `${msg} | [DỌN RAM SÂU] Đã giải phóng: ${extra}.`;
         void runHardwareCheck(false);
       }
       appState.setExpression('happy', 3.0);

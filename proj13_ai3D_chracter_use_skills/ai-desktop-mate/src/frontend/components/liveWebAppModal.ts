@@ -163,6 +163,11 @@ export const liveWebAppModalHtml = `
         <button class="live-app-chip" type="button" data-quick-refine="Chuyển sang DuckUI và thiết kế lại giao diện sắc nét, trực quan; xóa toàn bộ dữ liệu giả/mock và chỉ dùng dữ liệu thật từ API/DuckAppDB.">Đổi sang DuckUI</button>
       </div>
       <div id="live-app-refine-bar" class="live-app-refine-bar">
+        <button id="btn-live-app-picker" class="btn-tiny" type="button" title="Chọn trực tiếp 1 vùng/nút/thẻ trên Web để AI sửa đúng vị trí đó">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><line x1="12" y1="3" x2="12" y2="7"></line><line x1="12" y1="17" x2="12" y2="21"></line><line x1="3" y1="12" x2="7" y2="12"></line><line x1="17" y1="12" x2="21" y2="12"></line></svg>
+          <span>Chọn Vùng</span>
+        </button>
+        <span id="live-app-picked-badge" class="badge badge-live-app" style="display:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:pointer;" title="Bấm để bỏ chọn vùng"></span>
         <input
           id="inp-live-app-refine"
           type="text"

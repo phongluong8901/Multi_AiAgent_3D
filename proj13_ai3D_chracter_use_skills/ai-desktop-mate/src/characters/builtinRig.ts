@@ -233,6 +233,8 @@ export function triggerRealMicroDuckSkill(
     getRlHardwareMode() === 'rollers' &&
     (policy === 'roulade' ||
       policy === 'sideroll' ||
+      policy === 'backflip_circle' ||
+      policy === 'high_jump' ||
       policy === 'running' ||
       policy === 'backwards_scoot' ||
       policy === 'sitstand' ||
@@ -272,6 +274,14 @@ export function triggerRealMicroDuckSkill(
     appState.rlManualOverrideTimer = durationSec ?? 1.7;
     appState.setState('IDLE');
     setRlPolicy('sideroll', { autoReturnPolicy: 'stand', durationSec: 1.5 });
+  } else if (policy === 'backflip_circle') {
+    appState.rlManualOverrideTimer = durationSec ?? 2.0;
+    appState.setState('IDLE');
+    setRlPolicy('backflip_circle', { autoReturnPolicy: 'stand', durationSec: 1.85 });
+  } else if (policy === 'high_jump') {
+    appState.rlManualOverrideTimer = durationSec ?? 2.2;
+    appState.setState('IDLE');
+    setRlPolicy('high_jump', { autoReturnPolicy: 'stand', durationSec: 2.1 });
   } else if (policy === 'backwards_scoot') {
     appState.rlManualOverrideTimer = durationSec ?? 6.5;
     appState.setState('IDLE');

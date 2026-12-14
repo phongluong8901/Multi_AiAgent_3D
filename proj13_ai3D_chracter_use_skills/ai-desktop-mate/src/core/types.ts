@@ -48,6 +48,7 @@ export interface DesktopState {
   audio_bpm?: number;
   key_press_total?: number;
   cursor_idle_ms?: number;
+  is_fullscreen_active?: boolean;
 }
 
 export type CharacterState =
@@ -310,6 +311,17 @@ export interface NumericColStat {
   max: number;
   avg: number;
   sum: number;
+  median?: number;
+  std_dev?: number;
+  missing_count?: number;
+  outlier_count?: number;
+}
+
+export interface CorrelationPair {
+  col_a: string;
+  col_b: string;
+  r: number;
+  n: number;
 }
 
 export interface ChartBarItem {
@@ -337,6 +349,12 @@ export interface IngestedFileAnalysis {
   column_charts: ColumnChartSeries[];
   raw_excerpt: string;
   quick_overview: string;
+  sheets?: string[];
+  active_sheet?: string;
+  data_quality_score?: number;
+  missing_cells?: number;
+  duplicate_rows?: number;
+  correlation_pairs?: CorrelationPair[];
 }
 
 export type AutoBehaviorKey =
@@ -409,6 +427,8 @@ export type AutoBehaviorKey =
   | 'clip_chomp'
   | 'clip_stretch'
   | 'clip_front_flip'
+  | 'clip_circle_somersault'
+  | 'clip_super_high_jump'
   | 'clip_jelly'
   | 'clip_levitate'
   | 'clip_scan_look'
@@ -490,6 +510,8 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'clip_chomp', label: 'Đớp Đớp Thèm Ăn', group: 'clip3d', defaultEnabled: true, clipId: 'chomp' },
   { key: 'clip_stretch', label: 'Duỗi Thân Vươn Cao', group: 'clip3d', defaultEnabled: true, clipId: 'stretch' },
   { key: 'clip_front_flip', label: 'Lộn Nhào Mini 360', group: 'clip3d', defaultEnabled: true, clipId: 'front_flip' },
+  { key: 'clip_circle_somersault', label: 'Nhảy Lộn Vòng Tròn 360', group: 'clip3d', defaultEnabled: true, clipId: 'circle_somersault' },
+  { key: 'clip_super_high_jump', label: 'Nhảy Vọt Lên Cao', group: 'clip3d', defaultEnabled: true, clipId: 'super_high_jump' },
   { key: 'clip_jelly', label: 'Rung Thạch Jelly Đàn Hồi', group: 'clip3d', defaultEnabled: true, clipId: 'jelly' },
   { key: 'clip_levitate', label: 'Bay Lơ Lửng Thiền 3D', group: 'clip3d', defaultEnabled: true, clipId: 'levitate' },
   { key: 'clip_scan_look', label: 'Quét Mắt Toàn Cảnh (Kính Lúp)', group: 'clip3d', defaultEnabled: true, clipId: 'scan_look' },
@@ -520,7 +542,7 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'spin', label: 'Xoay tít Turbo', group: 'basic', defaultEnabled: true },
   { key: 'radar_scan', label: 'Quét đĩa Radar 3D', group: 'basic', defaultEnabled: true },
   { key: 'sleep', label: 'Ngủ đông nghỉ ngơi', group: 'basic', defaultEnabled: true },
-  { key: 'feed_food', label: 'Thả đồ ăn & Chạy ăn', group: 'basic', defaultEnabled: true },
+  { key: 'feed_food', label: 'Thả đồ ăn (Tạo bậc 10s & Nhảy dù)', group: 'basic', defaultEnabled: true },
   { key: 'accessory_hat', label: 'Đổi Phụ kiện 3D', group: 'basic', defaultEnabled: true },
   { key: 'special_fx', label: 'Hiệu ứng 3D (9 loại FX)', group: 'basic', defaultEnabled: true },
 

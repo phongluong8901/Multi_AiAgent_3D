@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { listen } from '@tauri-apps/api/event';
+import { setHeartbeatHibernated } from './core/heartbeat';
 import { appState } from './core/state';
 import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene';
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
@@ -235,14 +236,22 @@ function animate() {
     rafIntervalMs = rafIntervalMs * 0.9 + rawDt * 0.1;
   }
 
-  if (document.hidden || is3dPausedByTray) {
+  const shouldHibernate =
+    document.hidden || is3dPausedByTray || appState.isExternalFullscreenActive;
+  if (shouldHibernate) {
+    setHeartbeatHibernated(true);
+    if (!lastDeepIdleClass) {
+      lastDeepIdleClass = true;
+      document.body.classList.add('is-idle-sleep');
+    }
     lastFrameMs = now;
     nextRenderDueMs = now;
     idleStillSec = 0;
     wasThrottledIdle = true;
-    scheduleNextFrame(is3dPausedByTray ? 600 : 250);
+    scheduleNextFrame(appState.isExternalFullscreenActive ? 1000 : is3dPausedByTray ? 600 : 350);
     return;
   }
+  setHeartbeatHibernated(false);
 
   const cursorMoved =
     Math.abs(appState.globalCursorX - lastWakeCursorX) > 2 ||
@@ -409,9 +418,10 @@ function animate() {
       targetFacing = appState.walkDir * 1.15;
     } else if (
       appState.state === 'WALKING' ||
+      appState.state === 'JUMPING' ||
       (isRealRl && (appState.activeRlPolicy === 'running' || appState.activeRlPolicy === 'backwards_scoot'))
     ) {
-      targetFacing = appState.walkDir * (isRealRl || isRealJumper ? Math.PI * 0.42 : 0.65);
+      targetFacing = appState.walkDir * (isRealRl || isRealJumper ? Math.PI * 0.44 : 0.78);
     } else if (
       isRealRl &&
       (appState.activeRlPolicy === 'ball_kick' ||

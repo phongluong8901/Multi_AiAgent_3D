@@ -28,7 +28,7 @@ use crate::backend::desktop_icons::{
 };
 use crate::backend::live_web_apps::{
     live_app_delete, live_app_get_source, live_app_history_count, live_app_list,
-    live_app_open_folder, live_app_publish, live_app_rollback,
+    live_app_open_folder, live_app_open_native_window, live_app_publish, live_app_rollback,
 };
 use crate::backend::llm::{
     ask_gemini, ask_gemini_vision, ask_ollama, ask_ollama_stream, embed_ollama, list_ollama_models,
@@ -67,7 +67,7 @@ use crate::backend::p2p::{
     p2p_send_remote_command, p2p_start_sim_peer, P2pState,
 };
 use crate::backend::pc_control::{
-    analyze_ingested_file, capture_and_encode_screenshot, check_git_status, control_media,
+    analyze_ingested_file, capture_and_encode_screenshot, check_git_status, compare_tabular_files, control_media,
     deep_system_control, execute_dropzone_action, get_clipboard_text, hardware_action,
     inspect_dropped_file, lock_pc_screen, manage_ports, manage_processes, ocr_latest_screenshot,
     ocr_screen_region,
@@ -181,6 +181,7 @@ pub fn run() {
             check_git_status,
             inspect_dropped_file,
             analyze_ingested_file,
+            compare_tabular_files,
             execute_dropzone_action,
             ocr_latest_screenshot,
             ocr_screen_region,
@@ -357,6 +358,7 @@ pub fn run() {
             live_app_publish,
             live_app_get_source,
             live_app_list,
+            live_app_open_native_window,
             live_app_delete,
             live_app_history_count,
             live_app_rollback,

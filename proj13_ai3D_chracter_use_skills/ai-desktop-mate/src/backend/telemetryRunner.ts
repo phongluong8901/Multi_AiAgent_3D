@@ -26,7 +26,11 @@ import {
   equipAccessory3D,
   isCostumeAccessory,
 } from '../characters/accessories3d';
-import { showTelemetrySection } from '../frontend/ui';
+import {
+  hideSuggestionButtons,
+  showSuggestionButtons,
+  showTelemetrySection,
+} from '../frontend/ui';
 
 export interface TelemetryRunnerDeps {
   speak: (msg: string) => void;
@@ -378,6 +382,20 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
     }
   }
 
+  function offerDashboardDetail(section: Parameters<typeof showTelemetrySection>[0]) {
+    showSuggestionButtons(
+      () => {
+        showTelemetrySection(section);
+        hideSuggestionButtons();
+      },
+      () => {
+        hideSuggestionButtons();
+      },
+      'Chi tiết',
+      'Đóng'
+    );
+  }
+
   function triggerHardwareAlertUi(hw: HardwareInfo) {
     const cpuLimit = deps.getCpuAlertPct();
     const ramLimit = deps.getRamAlertGb();
@@ -404,9 +422,9 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
     spawnAlertEffect(appState.posX, appState.posY);
     fireAnimationTrigger('event', 'hw_high_alert', 'enter');
     playAlertBeep(appState.posX);
-    showTelemetrySection('alert');
     pushDashboardAlert(`CẢNH BÁO: ${alertText}`);
-    deps.speak(`[CẢNH BÁO TÀI NGUYÊN] ${alertText}! Bạn kiểm tra bảng bên trái nhé.`);
+    deps.speak(`[CẢNH BÁO TÀI NGUYÊN] ${alertText}! Bấm "Chi tiết" để mở bảng theo dõi.`);
+    offerDashboardDetail('alert');
   }
 
   async function checkHardwareAlertNow() {
@@ -470,15 +488,13 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
           interactive
         );
         updateAppMetricsDashboard(m);
-        if (interactive) {
-          showTelemetrySection('app_metrics');
-        }
         const upStr = formatUptimeText(m.uptime_seconds);
         const summary = `[HIỆU NĂNG APP DUCK AI MANAGER] PID: ${m.pid} | CPU: ${m.app_cpu_pct}% (trên ${m.system_cpu_cores} nhân) | RAM: ${m.app_ram_mb} MB (Đỉnh: ${m.app_peak_ram_mb} MB, Bộ nhớ ảo: ${m.app_virtual_mem_mb} MB) | ${m.app_handles} Handles | Thời gian chạy: ${upStr}`;
         if (interactive) {
           deps.speak(
-            `App Duck AI Manager đang chạy siêu nhẹ: CPU chỉ ngốn ${m.app_cpu_pct}% trên ${m.system_cpu_cores} nhân, RAM chỉ chiếm ${m.app_ram_mb} MB. Xem chi tiết bảng bên trái nhé!`
+            `App Duck AI Manager đang chạy nhẹ: CPU ${m.app_cpu_pct}% trên ${m.system_cpu_cores} nhân, RAM ${m.app_ram_mb} MB. Bấm "Chi tiết" để xem bảng hiệu năng.`
           );
+          offerDashboardDetail('app_metrics');
         }
         return summary;
       } catch (err) {
@@ -620,9 +636,6 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
         const hw = await deps.invokeCachedTelemetry<HardwareInfo>('hw', 'check_hardware', interactive);
         updateHardwareDashboard(hw);
         const summary = formatHardwareSummary(hw);
-        if (interactive) {
-          showTelemetrySection('hw');
-        }
         const { cpuHigh, ramHigh } = isHardwareOverThreshold(hw);
         if (cpuHigh || ramHigh) {
           pushDashboardAlert(
@@ -632,18 +645,20 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
             appState.setState('ALERT');
             appState.setExpression('surprised', 3.5);
             spawnAlertEffect(appState.posX, appState.posY);
-            deps.speak('Máy đang vượt ngưỡng cảnh báo rồi! Kiểm tra bảng bên trái nhé.');
+            deps.speak(`${summary} — Máy đang vượt ngưỡng cảnh báo! Bấm "Chi tiết" để mở Dashboard.`);
+            offerDashboardDetail('hw');
           }
         } else if (interactive) {
-          deps.speak('Đã quét xong phần cứng! Xem chi tiết bên trái nhé.');
+          deps.speak(`${summary} — Bấm "Chi tiết" để mở Dashboard phần cứng.`);
+          offerDashboardDetail('hw');
         }
         return summary;
       } catch (err) {
         const msg = `Lỗi phần cứng: ${String(err)}`;
         if (interactive) {
-          showTelemetrySection('alert');
           pushDashboardAlert(msg);
           deps.speak(msg);
+          offerDashboardDetail('alert');
         }
         return msg;
       } finally {
@@ -666,9 +681,6 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
         updateLlmBadge(net.ollama_ok);
         updateNetworkDashboard(net);
         const summary = formatNetworkSummary(net);
-        if (interactive) {
-          showTelemetrySection('net');
-        }
         if (!net.internet_ok) {
           pushDashboardAlert('CẢNH BÁO: Mất kết nối Internet!');
           if (interactive) {
@@ -678,8 +690,9 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
         }
         if (interactive) {
           deps.speak(
-            `Đã kiểm tra mạng (${net.internet_ok ? `Ping ${net.latency_ms}ms` : 'Mất mạng'}). Xem bên trái nhé!`
+            `Đã kiểm tra mạng (${net.internet_ok ? `Ping ${net.latency_ms}ms` : 'Mất mạng'}). Bấm "Chi tiết" để xem bảng mạng.`
           );
+          offerDashboardDetail('net');
         }
         return summary;
       } catch (err) {
@@ -707,22 +720,22 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
         updateBitcoinDashboard(btc);
         const summary = formatBitcoinSummary(btc);
         if (interactive) {
-          showTelemetrySection('btc');
           const danceCb = deps.getDanceCb();
           if (btc.change_24h_pct >= 2.0 && danceCb) {
             danceCb();
           } else {
             spawnParticles(appState.posX, appState.posY - 100, 8, 0xfbbf24);
           }
-          deps.speak(`${summary} — Đã hiển thị bên trái!`);
+          deps.speak(`${summary} — Bấm "Chi tiết" để xem biểu đồ Dashboard.`);
+          offerDashboardDetail('btc');
         }
         return summary;
       } catch (err) {
         const msg = `Lỗi lấy giá BTC: ${String(err)}`;
         if (interactive) {
-          showTelemetrySection('alert');
           pushDashboardAlert(msg);
           deps.speak(msg);
+          offerDashboardDetail('alert');
         }
         return msg;
       } finally {

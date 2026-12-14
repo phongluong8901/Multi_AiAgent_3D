@@ -23,7 +23,20 @@ const particles: ParticleItem[] = [];
 const shockwaves: ShockwaveItem[] = [];
 const frameHighlights: FrameHighlightItem[] = [];
 let foodMesh: THREE.Group | null = null;
-let ladderMesh: THREE.Group | null = null;
+interface EnergyStepPlatform {
+  id: number;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  group: THREE.Group;
+  ringMesh: THREE.Mesh;
+  timerRingMesh: THREE.Mesh;
+}
+const MAX_ENERGY_STEPS = 5;
+const ENERGY_STEP_TTL_SEC = 10.0;
+const energySteps: EnergyStepPlatform[] = [];
+let nextEnergyStepId = 1;
 let parachuteMesh: THREE.Group | null = null;
 
 interface BlackHolePortal {
@@ -349,11 +362,29 @@ let fishingState: FishingRodState | null = null;
 const particleGeo = new THREE.OctahedronGeometry(4.5, 0);
 const shockwaveGeo = new THREE.RingGeometry(18, 25, 28);
 
-const MAX_ACTIVE_PARTICLES = 120;
-const MAX_POOLED_PARTICLES = 120;
-const MAX_POOLED_SHOCKWAVES = 16;
+const MAX_ACTIVE_PARTICLES = 72;
+const MAX_ACTIVE_PARTICLES_ECO = 32;
+const MAX_POOLED_PARTICLES = 64;
+const MAX_POOLED_SHOCKWAVES = 12;
 const particleMeshPool: THREE.Mesh[] = [];
 const shockwaveMeshPool: THREE.Mesh[] = [];
+
+export function releasePooledParticleResources(): number {
+  let freed = 0;
+  while (particleMeshPool.length > 0) {
+    const m = particleMeshPool.pop()!;
+    scene.remove(m);
+    (m.material as THREE.Material).dispose();
+    freed += 1;
+  }
+  while (shockwaveMeshPool.length > 0) {
+    const m = shockwaveMeshPool.pop()!;
+    scene.remove(m);
+    (m.material as THREE.Material).dispose();
+    freed += 1;
+  }
+  return freed;
+}
 
 function acquireParticleMesh(colorHex: number, opacity: number): THREE.Mesh {
   const pooled = particleMeshPool.pop();
@@ -423,7 +454,7 @@ export function hasWideParticlesOrEffects(): boolean {
     blackHolePortals.length > 0 ||
     frameHighlights.length > 0 ||
     foodMesh !== null ||
-    ladderMesh !== null ||
+    energySteps.length > 0 ||
     parachuteMesh !== null ||
     jetpackMesh !== null ||
     radarMesh !== null ||
@@ -450,8 +481,10 @@ export function hasWideParticlesOrEffects(): boolean {
 
 export function spawnParticles(x: number, y: number, count: number, colorHex: number) {
   const s = appState.modelScale || 1.0;
-  for (let i = 0; i < count; i++) {
-    if (particles.length >= MAX_ACTIVE_PARTICLES) return;
+  const cap = appState.ecoMode ? MAX_ACTIVE_PARTICLES_ECO : MAX_ACTIVE_PARTICLES;
+  const effCount = appState.ecoMode ? Math.max(2, Math.ceil(count * 0.5)) : count;
+  for (let i = 0; i < effCount; i++) {
+    if (particles.length >= cap) return;
     const mesh = acquireParticleMesh(colorHex, 1);
     mesh.scale.setScalar(s);
     mesh.position.set(
@@ -556,44 +589,143 @@ export function spawnAlertEffect(x: number, y: number) {
 }
 
 export function clearLadder() {
-  if (ladderMesh) {
-    scene.remove(ladderMesh);
-    disposeObject3D(ladderMesh);
-    ladderMesh = null;
+  // Đã bỏ hiệu ứng tạo thang 3D, chuyển sang hệ thống bậc nhảy năng lượng bền 10s
+}
+
+export function spawnLadder(_x: number, _y1: number, _y2: number) {
+  // Đã bỏ hiệu ứng tạo thang 3D
+}
+
+export function clearEnergySteps() {
+  for (const step of energySteps) {
+    scene.remove(step.group);
+    disposeObject3D(step.group);
+  }
+  energySteps.length = 0;
+}
+
+export function getActiveEnergySteps(): ReadonlyArray<{
+  id: number;
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+}> {
+  return energySteps;
+}
+
+export function refreshNearestEnergyStep(x: number, y: number) {
+  let best: EnergyStepPlatform | null = null;
+  let bestDist = 72;
+  for (const st of energySteps) {
+    const d = Math.hypot(st.x - x, st.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = st;
+    }
+  }
+  if (best) {
+    best.life = Math.min(best.life, 2.5);
   }
 }
 
-export function spawnLadder(x: number, y1: number, y2: number) {
-  clearLadder();
-  const s = appState.modelScale || 1.0;
-  const topY = Math.min(y1, y2);
-  const bottomY = Math.max(y1, y2);
-  const height = Math.max(70 * s, bottomY - topY);
-  const midY = (bottomY + topY) * 0.5;
-  const group = new THREE.Group();
-
-  const railGeo = new THREE.CylinderGeometry(2.5 * s, 2.5 * s, height, 8);
-  const railMat = new THREE.MeshToonMaterial({ color: 0x38bdf8 });
-  const leftRail = new THREE.Mesh(railGeo, railMat);
-  leftRail.position.x = -18 * s;
-  const rightRail = new THREE.Mesh(railGeo, railMat);
-  rightRail.position.x = 18 * s;
-  group.add(leftRail, rightRail);
-
-  const rungGeo = new THREE.CylinderGeometry(2.0 * s, 2.0 * s, 36 * s, 8);
-  const rungMat = new THREE.MeshToonMaterial({ color: 0xfbbf24 });
-  const stepGap = 28 * s;
-  for (let rY = -height * 0.5 + 16 * s; rY <= height * 0.5 - 10 * s; rY += stepGap) {
-    const rung = new THREE.Mesh(rungGeo, rungMat);
-    rung.rotation.z = Math.PI / 2;
-    rung.position.y = rY;
-    group.add(rung);
+/**
+ * Tạo một bậc nhảy năng lượng 3D lơ lửng:
+ * - Duy trì 10 giây mỗi bậc (mặc định ttlSec = 10.0)
+ * - Tối đa 5 bậc tồn tại cùng lúc (vượt quá 5 sẽ thu hồi bậc cũ nhất)
+ */
+export function spawnEnergyStep(
+  x: number,
+  y: number,
+  ttlSec = ENERGY_STEP_TTL_SEC,
+  widthScale = 1.0
+): { id: number; x: number; y: number } {
+  while (energySteps.length >= MAX_ENERGY_STEPS) {
+    const oldest = energySteps.shift();
+    if (oldest) {
+      spawnParticles(oldest.x, oldest.y, 6, 0x38bdf8);
+      scene.remove(oldest.group);
+      disposeObject3D(oldest.group);
+    }
   }
 
-  group.position.set(x, -midY, 12);
+  const s = appState.modelScale || 1.0;
+  const wMul = Math.max(0.8, Math.min(2.2, widthScale));
+  const group = new THREE.Group();
+
+  // Mặt bệ năng lượng lục giác phát sáng (kéo ngang nếu là bệ đích đi bộ ăn mồi)
+  const padGeo = new THREE.CylinderGeometry(42 * s, 34 * s, 8 * s, 6);
+  const padMat = new THREE.MeshStandardMaterial({
+    color: wMul > 1.2 ? 0x059669 : 0x0284c7,
+    emissive: wMul > 1.2 ? 0x10b981 : 0x0ea5e9,
+    emissiveIntensity: 0.55,
+    roughness: 0.25,
+    metalness: 0.4,
+    transparent: true,
+    opacity: 0.88,
+  });
+  const pad = new THREE.Mesh(padGeo, padMat);
+  pad.scale.set(wMul, 1, 1);
+  pad.position.y = -4 * s;
+  group.add(pad);
+
+  // Lõi năng lượng trên mặt bậc
+  const coreGeo = new THREE.CylinderGeometry(28 * s, 28 * s, 2.5 * s, 6);
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: wMul > 1.2 ? 0x6ee7b7 : 0x7dd3fc,
+    transparent: true,
+    opacity: 0.78,
+  });
+  const core = new THREE.Mesh(coreGeo, coreMat);
+  core.scale.set(wMul, 1, 1);
+  core.position.y = 0.6 * s;
+  group.add(core);
+
+  // Vòng viền neon bao quanh bậc
+  const ringGeo = new THREE.TorusGeometry(43 * s, 2.2 * s, 8, 24);
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: wMul > 1.2 ? 0x34d399 : 0x38bdf8,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+  ringMesh.rotation.x = Math.PI / 2;
+  ringMesh.scale.set(wMul, 1, 1);
+  ringMesh.position.y = -1 * s;
+  group.add(ringMesh);
+
+  // Vòng năng lượng đếm ngược 10 giây dưới đáy bậc
+  const timerRingGeo = new THREE.RingGeometry(20 * s, 32 * s, 24);
+  const timerRingMat = new THREE.MeshBasicMaterial({
+    color: 0x34d399,
+    side: THREE.DoubleSide,
+    transparent: true,
+    opacity: 0.72,
+  });
+  const timerRingMesh = new THREE.Mesh(timerRingGeo, timerRingMat);
+  timerRingMesh.rotation.x = -Math.PI / 2;
+  timerRingMesh.position.y = -11 * s;
+  group.add(timerRingMesh);
+
+  group.position.set(x, -y, 16 * s);
+  group.scale.setScalar(0.15);
   scene.add(group);
-  ladderMesh = group;
-  spawnShockwave(x, bottomY, 0x38bdf8);
+
+  const id = nextEnergyStepId++;
+  energySteps.push({
+    id,
+    x,
+    y,
+    life: 0,
+    maxLife: Math.max(2.0, ttlSec),
+    group,
+    ringMesh,
+    timerRingMesh,
+  });
+
+  spawnShockwave(x, y, 0x38bdf8);
+  spawnParticles(x, y - 6 * s, 10, 0x7dd3fc);
+  return { id, x, y };
 }
 
 export function clearBlackHole() {
@@ -1100,32 +1232,170 @@ export function clearFoodItem() {
   clearLadder();
 }
 
-export function spawnFoodItem(x: number, y: number) {
+type FoodKind = 'donut' | 'burger' | 'fish' | 'pizza' | 'boba' | 'apple';
+
+const FOOD_CATALOG: ReadonlyArray<{ kind: FoodKind; label: string; glowHex: number }> = [
+  { kind: 'donut', label: 'bánh Donut dâu', glowHex: 0xf472b6 },
+  { kind: 'burger', label: 'bánh Burger phô mai', glowHex: 0xf59e0b },
+  { kind: 'fish', label: 'cá nướng vàng giòn', glowHex: 0x38bdf8 },
+  { kind: 'pizza', label: 'miếng Pizza nóng hổi', glowHex: 0xef4444 },
+  { kind: 'boba', label: 'ly Trà Sữa trân châu', glowHex: 0xd97706 },
+  { kind: 'apple', label: 'quả Táo đỏ giòn ngọt', glowHex: 0xf87171 },
+];
+
+let currentFoodLabel = 'bánh Donut dâu';
+
+export function getCurrentFoodLabel(): string {
+  return currentFoodLabel;
+}
+
+export function spawnFoodItem(x: number, y: number): { kind: FoodKind; label: string } {
   clearFoodItem();
+  const pick = FOOD_CATALOG[Math.floor(Math.random() * FOOD_CATALOG.length)];
+  currentFoodLabel = pick.label;
   const group = new THREE.Group();
 
-  const donutGeo = new THREE.TorusGeometry(14, 6.5, 12, 24);
-  const donutMat = new THREE.MeshToonMaterial({ color: 0xfbbf24 });
-  const donut = new THREE.Mesh(donutGeo, donutMat);
-
-  const icingGeo = new THREE.TorusGeometry(14, 5.2, 10, 24);
-  const icingMat = new THREE.MeshToonMaterial({ color: 0xf472b6 });
-  const icing = new THREE.Mesh(icingGeo, icingMat);
-  icing.position.z = 2.2;
+  if (pick.kind === 'donut') {
+    const donut = new THREE.Mesh(
+      new THREE.TorusGeometry(14, 6.5, 12, 24),
+      new THREE.MeshToonMaterial({ color: 0xfbbf24 })
+    );
+    const icing = new THREE.Mesh(
+      new THREE.TorusGeometry(14, 5.2, 10, 24),
+      new THREE.MeshToonMaterial({ color: 0xf472b6 })
+    );
+    icing.position.z = 2.2;
+    group.add(donut, icing);
+  } else if (pick.kind === 'burger') {
+    const bunBottom = new THREE.Mesh(
+      new THREE.CylinderGeometry(16, 15, 6, 16),
+      new THREE.MeshToonMaterial({ color: 0xf59e0b })
+    );
+    bunBottom.position.y = -7;
+    const patty = new THREE.Mesh(
+      new THREE.CylinderGeometry(16.5, 16.5, 5, 16),
+      new THREE.MeshToonMaterial({ color: 0x78350f })
+    );
+    patty.position.y = -1.5;
+    const cheese = new THREE.Mesh(
+      new THREE.BoxGeometry(24, 2.2, 24),
+      new THREE.MeshToonMaterial({ color: 0xfacc15 })
+    );
+    cheese.position.y = 2.2;
+    cheese.rotation.y = Math.PI / 4;
+    const lettuce = new THREE.Mesh(
+      new THREE.TorusGeometry(13.5, 3, 8, 16),
+      new THREE.MeshToonMaterial({ color: 0x22c55e })
+    );
+    lettuce.rotation.x = Math.PI / 2;
+    lettuce.position.y = 4.2;
+    const bunTop = new THREE.Mesh(
+      new THREE.SphereGeometry(16, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.55),
+      new THREE.MeshToonMaterial({ color: 0xfbbf24 })
+    );
+    bunTop.position.y = 4.5;
+    group.add(bunBottom, patty, cheese, lettuce, bunTop);
+  } else if (pick.kind === 'fish') {
+    const body = new THREE.Mesh(
+      new THREE.SphereGeometry(13, 14, 12),
+      new THREE.MeshToonMaterial({ color: 0x38bdf8 })
+    );
+    body.scale.set(1.55, 0.82, 0.55);
+    const tail = new THREE.Mesh(
+      new THREE.ConeGeometry(9.5, 13, 4),
+      new THREE.MeshToonMaterial({ color: 0x0ea5e9 })
+    );
+    tail.rotation.z = -Math.PI / 2;
+    tail.position.x = -21;
+    const fin = new THREE.Mesh(
+      new THREE.ConeGeometry(5, 9, 4),
+      new THREE.MeshToonMaterial({ color: 0x7dd3fc })
+    );
+    fin.position.set(-2, 10, 0);
+    const eye = new THREE.Mesh(
+      new THREE.SphereGeometry(2.4, 8, 8),
+      new THREE.MeshBasicMaterial({ color: 0x0f172a })
+    );
+    eye.position.set(11, 2.5, 6);
+    group.add(body, tail, fin, eye);
+  } else if (pick.kind === 'pizza') {
+    const slice = new THREE.Mesh(
+      new THREE.ConeGeometry(18, 28, 3),
+      new THREE.MeshToonMaterial({ color: 0xfacc15 })
+    );
+    slice.scale.set(1.0, 1.0, 0.22);
+    slice.rotation.z = Math.PI;
+    const crust = new THREE.Mesh(
+      new THREE.CylinderGeometry(3.2, 3.2, 28, 8),
+      new THREE.MeshToonMaterial({ color: 0xd97706 })
+    );
+    crust.rotation.z = Math.PI / 2;
+    crust.position.y = 13.5;
+    const pepMat = new THREE.MeshToonMaterial({ color: 0xdc2626 });
+    const pep1 = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 2, 10), pepMat);
+    pep1.rotation.x = Math.PI / 2;
+    pep1.position.set(-4, 4, 3);
+    const pep2 = pep1.clone();
+    pep2.position.set(5, 5, 3);
+    const pep3 = pep1.clone();
+    pep3.position.set(0, -4, 3);
+    group.add(slice, crust, pep1, pep2, pep3);
+  } else if (pick.kind === 'boba') {
+    const cup = new THREE.Mesh(
+      new THREE.CylinderGeometry(12, 9, 24, 16),
+      new THREE.MeshToonMaterial({ color: 0xfde68a })
+    );
+    const lid = new THREE.Mesh(
+      new THREE.SphereGeometry(12.2, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.5),
+      new THREE.MeshBasicMaterial({ color: 0xe2e8f0, transparent: true, opacity: 0.72 })
+    );
+    lid.position.y = 11.5;
+    const straw = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.1, 2.1, 18, 8),
+      new THREE.MeshToonMaterial({ color: 0xf43f5e })
+    );
+    straw.position.set(2.5, 19, 0);
+    straw.rotation.z = -0.18;
+    const pearlMat = new THREE.MeshBasicMaterial({ color: 0x1e293b });
+    for (let pi = 0; pi < 5; pi++) {
+      const a = (pi / 5) * Math.PI * 2;
+      const pearl = new THREE.Mesh(new THREE.SphereGeometry(2.3, 8, 8), pearlMat);
+      pearl.position.set(Math.cos(a) * 5.2, -8.5, Math.sin(a) * 5.2);
+      group.add(pearl);
+    }
+    group.add(cup, lid, straw);
+  } else {
+    const apple = new THREE.Mesh(
+      new THREE.SphereGeometry(14, 16, 14),
+      new THREE.MeshToonMaterial({ color: 0xef4444 })
+    );
+    apple.scale.set(1.06, 0.96, 1.0);
+    const stem = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.4, 1.8, 8, 6),
+      new THREE.MeshToonMaterial({ color: 0x78350f })
+    );
+    stem.position.y = 14;
+    const leaf = new THREE.Mesh(
+      new THREE.SphereGeometry(5.5, 8, 8),
+      new THREE.MeshToonMaterial({ color: 0x22c55e })
+    );
+    leaf.scale.set(1.3, 0.45, 0.7);
+    leaf.position.set(6, 15.5, 0);
+    leaf.rotation.z = 0.35;
+    group.add(apple, stem, leaf);
+  }
 
   const auraGeo = new THREE.RingGeometry(18, 22, 24);
   const auraMat = new THREE.MeshBasicMaterial({
-    color: 0xfde047,
+    color: pick.glowHex,
     side: THREE.DoubleSide,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.68,
   });
   const aura = new THREE.Mesh(auraGeo, auraMat);
   aura.rotation.x = -Math.PI / 2;
   aura.position.y = -16;
 
-  group.add(donut);
-  group.add(icing);
   group.add(aura);
   const foodScale = appState.modelScale || 1.0;
   group.position.set(x, -y + 18 * foodScale, 25 * foodScale);
@@ -1134,7 +1404,8 @@ export function spawnFoodItem(x: number, y: number) {
 
   foodMesh = group;
   appState.foodTarget = { x, y };
-  spawnShockwave(x, y, 0xfbbf24);
+  spawnShockwave(x, y, pick.glowHex);
+  return { kind: pick.kind, label: pick.label };
 }
 
 export function spawnFrameHighlight(x: number, y: number, w: number, h: number) {
@@ -1436,6 +1707,40 @@ export function updateParticles(delta: number) {
     parachuteMesh.scale.setScalar(s);
     parachuteMesh.position.set(appState.posX, -appState.posY, 15 * s);
     parachuteMesh.rotation.z = Math.sin(performance.now() * 0.004) * 0.14;
+  }
+
+  // Cập nhật các bậc nhảy năng lượng bền 10 giây (tối đa 5 bậc)
+  for (let i = energySteps.length - 1; i >= 0; i--) {
+    const st = energySteps[i];
+    st.life += delta;
+    if (st.life >= st.maxLife) {
+      spawnParticles(st.x, st.y, 10, 0x38bdf8);
+      scene.remove(st.group);
+      disposeObject3D(st.group);
+      energySteps.splice(i, 1);
+      continue;
+    }
+    const remRatio = Math.max(0, 1 - st.life / st.maxLife);
+    // Pop-in mượt 0.25s đầu, tan nhẹ 0.35s cuối
+    let sc = 1.0;
+    if (st.life < 0.25) {
+      const k = st.life / 0.25;
+      sc = 0.2 + 0.8 * (1 - Math.pow(1 - k, 3));
+    } else if (st.life > st.maxLife - 0.35) {
+      sc = Math.max(0.05, (st.maxLife - st.life) / 0.35);
+    }
+    st.group.scale.setScalar(sc);
+    st.ringMesh.rotation.z += delta * 1.8;
+    st.timerRingMesh.scale.setScalar(Math.max(0.15, remRatio));
+    const timerMat = st.timerRingMesh.material as THREE.MeshBasicMaterial;
+    if (st.maxLife - st.life < 2.2) {
+      // Nhấp nháy nhẹ 2.2 giây cuối báo hiệu bậc sắp tan
+      timerMat.color.setHex(0xf59e0b);
+      timerMat.opacity = 0.35 + 0.45 * Math.abs(Math.sin(st.life * 14));
+    } else {
+      timerMat.color.setHex(0x34d399);
+      timerMat.opacity = 0.72;
+    }
   }
 
   // Cập nhật các cổng Hố Đen / Hố Trắng

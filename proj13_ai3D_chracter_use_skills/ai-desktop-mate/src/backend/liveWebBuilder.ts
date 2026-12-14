@@ -23,6 +23,7 @@ import {
 } from '../frontend/ui';
 import {
   applySearchReplaceBlocks,
+  buildSmartRefineContext,
   buildTargetedErrorPatchContext,
   formatBlueprintForPrompt,
   injectDuckAppRuntimeShim,
@@ -1852,10 +1853,12 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       const errorSection = runtimeError
         ? `\n\nLỖI RUNTIME CẦN SỬA TRIỆT ĐỂ:\n${runtimeError}`
         : '';
-      const baseUserMsg = `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
-        0,
-        16000
-      )}\n\`\`\`\n\nYÊU CẦU NÂNG CẤP / SỬA LỖI:${errorSection}\n${
+      const smartBaseHtml = buildSmartRefineContext(
+        currentHtml,
+        cleanInst || runtimeError || '',
+        18000
+      );
+      const baseUserMsg = `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${smartBaseHtml}\n\`\`\`\n\nYÊU CẦU NÂNG CẤP / SỬA LỖI:${errorSection}\n${
         cleanInst ||
         'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
       }${liveSkillAppendix}`;
@@ -1892,15 +1895,17 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
             runtimeError || '',
             45
           );
+          const smartPatchHtml = buildSmartRefineContext(
+            currentHtml,
+            cleanInst || runtimeError || '',
+            24000
+          );
           const patchUserMsg = targetedPatchSlice
             ? `${targetedPatchSlice}\n\nYÊU CẦU:${errorSection}\n${
                 cleanInst ||
                 'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
               }${liveSkillAppendix}`
-            : `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${currentHtml.slice(
-                0,
-                24000
-              )}\n\`\`\`\n\nYÊU CẦU:${errorSection}\n${
+            : `Ứng dụng hiện tại (${appRec.title}):\n\`\`\`html\n${smartPatchHtml}\n\`\`\`\n\nYÊU CẦU:${errorSection}\n${
                 cleanInst ||
                 'Sửa triệt để lỗi runtime nêu trên, kiểm tra lại toàn bộ logic JS và làm giao diện sắc nét hơn.'
               }${liveSkillAppendix}`;

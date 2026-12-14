@@ -1391,15 +1391,48 @@ export function mountMapWorldReactRoot(deps: MapWorldControllerDeps) {
   reactRoot.render(<MapWorldApp deps={deps} />);
 }
 
+export function unmountMapWorldReactRoot(): boolean {
+  if (!reactRoot) return false;
+  const host = document.getElementById('map-world-root');
+  if (host) {
+    host.querySelectorAll('canvas').forEach((canvas) => {
+      try {
+        const gl =
+          canvas.getContext('webgl2') ||
+          canvas.getContext('webgl');
+        gl?.getExtension('WEBGL_lose_context')?.loseContext();
+      } catch {
+        // ignore WebGL lose context error
+      }
+    });
+  }
+  try {
+    reactRoot.unmount();
+  } catch {
+    // ignore unmount error
+  }
+  reactRoot = null;
+  bus = null;
+  pendingAction = null;
+  host?.remove();
+  return true;
+}
+
 export function triggerMapWorldAction(
   action: 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close',
   deps?: MapWorldControllerDeps
 ) {
   if (deps) savedDeps = deps;
+  if (action === 'close') {
+    bus?.closeAll();
+    window.setTimeout(() => {
+      unmountMapWorldReactRoot();
+    }, 120);
+    return;
+  }
   const run = () => {
     if (!bus) return;
     if (action === 'toggle') bus.toggleLauncher();
-    else if (action === 'close') bus.closeAll();
     else bus.openWindow(action);
   };
   if (bus) {

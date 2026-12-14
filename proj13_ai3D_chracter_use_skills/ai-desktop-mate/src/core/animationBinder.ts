@@ -28,6 +28,7 @@ import { isRealMicroDuckMounted } from '../characters/microduck/microduckRealMod
 import { isRealOrionMounted } from '../characters/orion/orionRealModel';
 import { isRealJumperMounted } from '../characters/jumper/jumperRealModel';
 import {
+  alignMicroDuckYawToFront,
   getSitTargetFlag,
   isMicroDuckRlReady,
   type MicroDuckRlPolicyId,
@@ -282,6 +283,34 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     soundCues: [{ atSec: 0.08, sound: 'whoosh' }, { atSec: 1.0, sound: 'land' }],
     ledColor: () => 0xa855f7,
     pose: (_t, p) => ({ rootRotZ: p * TAU, hipsY: -6 * bell(p) }),
+  },
+  {
+    id: 'rl_backflip_circle',
+    label: 'MuJoCo: Nhảy Lộn Vòng 360 Độ',
+    group: 'motion',
+    rlPolicy: 'backflip_circle',
+    defaultDuration: 1.9,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Vật lý MuJoCo 200Hz thật: nhún lấy đà, bật xung lực lộn nhào 360 độ trên không theo quỹ đạo vòng tròn rồi stand.onnx đón tiếp đất',
+    phaseNote: 'Vật lý MuJoCo thật + ONNX giữ thăng bằng hạ cánh',
+    soundCues: [{ atSec: 0.25, sound: 'jump' }, { atSec: 0.48, sound: 'whoosh' }, { atSec: 0.92, sound: 'land' }],
+    ledColor: () => 0x38bdf8,
+    pose: (_t, p) => ({ rootRotX: -p * TAU, rootY: bell(p) * 84 }),
+  },
+  {
+    id: 'rl_high_jump',
+    label: 'MuJoCo: Nhảy Vọt Lên Cao',
+    group: 'motion',
+    rlPolicy: 'high_jump',
+    defaultDuration: 2.1,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Vật lý MuJoCo 200Hz thật: nén chân lấy đà, phóng vọt lên cao kèm xoay 360 độ trên không trung rồi đáp đất giữ thăng bằng bằng ONNX',
+    phaseNote: 'Bật nhảy tầm cao vật lý thật + xoay 360 độ trên không',
+    soundCues: [{ atSec: 0.28, sound: 'jump' }, { atSec: 0.56, sound: 'whoosh' }, { atSec: 1.12, sound: 'land' }],
+    ledColor: () => 0xa855f7,
+    pose: (_t, p) => ({ rootY: bell(p) * 140, rootRotY: p * TAU }),
   },
   {
     id: 'rl_running',
@@ -1445,6 +1474,152 @@ export const CLIP_CATALOG: AnimClipDef[] = [
       rootRotX: easeInOut(THREE.MathUtils.clamp((p - 0.12) / 0.72, 0, 1)) * TAU,
       scaleY: p < 0.1 ? -0.14 : p > 0.9 ? -0.1 : 0,
     }),
+  },
+  {
+    id: 'circle_somersault',
+    label: 'Nhảy Lộn Vòng Tròn',
+    group: 'special',
+    defaultDuration: 1.95,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Nhún lấy đà, bật bay vẽ một quỹ đạo hình tròn hoàn hảo trên không kèm lộn nhào 360 độ và đáp đất đàn hồi',
+    phaseNote: 'Quỹ đạo hình tròn 360° | Lộn nhào trên không | Sóng chấn hạ cánh',
+    soundCues: [
+      { atSec: 0.26, sound: 'jump' },
+      { atSec: 0.62, sound: 'whoosh' },
+      { atSec: 1.46, sound: 'land' },
+      { atSec: 1.62, sound: 'chime' },
+    ],
+    ledColor: (t) => (t < 1.45 ? 0x38bdf8 : 0x34d399),
+    pose: (t) => {
+      if (t < 0.28) {
+        const k = seg(t, 0, 0.26);
+        return {
+          hipsY: -15 * k,
+          torsoX: 0.22 * k,
+          legLX: 0.48 * k,
+          legRX: 0.48 * k,
+          shinLX: -0.88 * k,
+          shinRX: -0.88 * k,
+          wingLZ: 0.35 * k,
+          wingRZ: -0.35 * k,
+          scaleY: -0.15 * k,
+          scaleX: 0.11 * k,
+        };
+      }
+      if (t < 1.45) {
+        const u = (t - 0.28) / 1.17;
+        const theta = u * TAU;
+        const arc = Math.sin(u * Math.PI);
+        const tuck = bell(u);
+        return {
+          rootX: Math.sin(theta) * 56,
+          rootY: (1 - Math.cos(theta)) * 72,
+          hipsY: 12 * arc,
+          rootRotX: -easeInOut(u) * TAU,
+          rootRotZ: Math.sin(theta) * 0.22,
+          legLX: 0.68 * tuck,
+          legRX: 0.68 * tuck,
+          shinLX: -1.15 * tuck,
+          shinRX: -1.15 * tuck,
+          wingLZ: -1.25 * arc + Math.sin(t * 26) * 0.22 * arc,
+          wingRZ: 1.25 * arc - Math.sin(t * 26) * 0.22 * arc,
+          neckX: -0.25 * arc,
+          headX: -0.2 * arc,
+          beak: 0.3 * arc,
+          scaleY: 0.08 * arc,
+        };
+      }
+      const settle = bell((t - 1.45) / 0.5);
+      return {
+        hipsY: -10 * settle,
+        legLX: 0.28 * settle,
+        legRX: 0.28 * settle,
+        shinLX: -0.52 * settle,
+        shinRX: -0.52 * settle,
+        scaleY: -0.12 * settle,
+        scaleX: 0.09 * settle,
+        wingLZ: -0.45 * settle,
+        wingRZ: 0.45 * settle,
+        tailY: Math.sin(t * 22) * 0.38 * settle,
+      };
+    },
+  },
+  {
+    id: 'super_high_jump',
+    label: 'Nhảy Vọt Lên Cao',
+    group: 'special',
+    defaultDuration: 2.2,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Nén lò xo sâu lấy lực, bật vọt lên rất cao, vỗ cánh giữ thăng bằng trên đỉnh không trung rồi hạ cánh nảy đàn hồi',
+    phaseNote: 'Nén lấy đà | Bật vọt tầm cao | Vẫy cánh trên đỉnh | Tiếp đất chấn động',
+    soundCues: [
+      { atSec: 0.34, sound: 'jump' },
+      { atSec: 0.72, sound: 'whoosh' },
+      { atSec: 1.66, sound: 'land' },
+      { atSec: 1.78, sound: 'chime' },
+    ],
+    ledColor: (t) => (t < 0.36 ? 0xf59e0b : t < 1.66 ? 0xa855f7 : 0x10b981),
+    pose: (t) => {
+      if (t < 0.36) {
+        const k = seg(t, 0, 0.34);
+        const shake = Math.sin(t * 48) * 2.2 * k;
+        return {
+          rootX: shake,
+          hipsY: -18 * k,
+          torsoX: 0.26 * k,
+          legLX: 0.58 * k,
+          legRX: 0.58 * k,
+          shinLX: -1.05 * k,
+          shinRX: -1.05 * k,
+          wingLZ: 0.45 * k,
+          wingRZ: -0.45 * k,
+          scaleY: -0.18 * k,
+          scaleX: 0.14 * k,
+        };
+      }
+      if (t < 1.66) {
+        const u = (t - 0.36) / 1.3;
+        const arc = Math.pow(Math.sin(u * Math.PI), 0.74);
+        const apexHover = bell(THREE.MathUtils.clamp((u - 0.25) / 0.5, 0, 1));
+        const flap = Math.sin(t * 28) * 0.45 * apexHover;
+        return {
+          rootY: arc * 188,
+          hipsY: 16 * arc,
+          rootRotY: easeInOut(THREE.MathUtils.clamp((u - 0.18) / 0.64, 0, 1)) * TAU,
+          rootRotX: -0.18 * Math.sin(u * TAU),
+          legLX: -0.35 * arc + 0.45 * apexHover,
+          legRX: -0.35 * arc + 0.45 * apexHover,
+          shinLX: -0.65 * apexHover,
+          shinRX: -0.65 * apexHover,
+          wingLZ: -1.35 * arc + flap,
+          wingRZ: 1.35 * arc - flap,
+          neckX: -0.34 * arc,
+          headX: -0.28 * arc,
+          beak: 0.36 * apexHover,
+          beakUpper: -0.18 * apexHover,
+          scaleY: 0.14 * (1 - apexHover) * arc,
+          scaleX: -0.07 * (1 - apexHover) * arc,
+        };
+      }
+      const pLand = (t - 1.66) / 0.54;
+      const bounce1 = bell(Math.min(1, pLand / 0.55));
+      const bounce2 = pLand > 0.55 ? bell((pLand - 0.55) / 0.45) * 0.4 : 0;
+      const squash = bounce1 + bounce2;
+      return {
+        hipsY: -14 * bounce1 - 5 * bounce2,
+        legLX: 0.42 * squash,
+        legRX: 0.42 * squash,
+        shinLX: -0.78 * squash,
+        shinRX: -0.78 * squash,
+        scaleY: -0.16 * bounce1 - 0.06 * bounce2,
+        scaleX: 0.12 * bounce1 + 0.05 * bounce2,
+        wingLZ: -0.5 * bounce1,
+        wingRZ: 0.5 * bounce1,
+        tailY: Math.sin(t * 24) * 0.4 * squash,
+      };
+    },
   },
   {
     id: 'jelly',
@@ -3101,7 +3276,7 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('event', 'duck_drag_end', 'enter', 'jelly', 'none', 'none', 'none', { cooldownSec: 1.2 }),
     mk('event', 'duck_land_heavy', 'enter', 'dizzy_spin', 'stars', 'surprised', 'none', { cooldownSec: 2.2 }),
     mk('event', 'duck_wake', 'enter', 'wake_stretch', 'sparkle', 'happy', 'clip', { cooldownSec: 2.0 }),
-    mk('event', 'food_spawn', 'enter', 'stalking_crouch', 'none', 'none', 'clip', { cooldownSec: 1.5 }),
+    mk('event', 'food_spawn', 'enter', 'curious_inspect', 'none', 'surprised', 'none', { cooldownSec: 1.5 }),
     mk('event', 'food_eat', 'enter', 'chomp', 'confetti', 'happy', 'none', { cooldownSec: 1.5 }),
     mk('event', 'schedule_alarm', 'enter', 'startled_hop', 'prop_exclamation', 'surprised', 'clip', { cooldownSec: 1.5 }),
     mk('event', 'notif_incoming', 'enter', 'mail_deliver', 'prop_envelope', 'happy', 'clip', { cooldownSec: 2.0 }),
@@ -3502,8 +3677,10 @@ export function getAnimationRlOverlayCommand(): AnimationRlOverlayCommand {
 
 const CLIP_TO_RL_POLICY_MAP: Record<string, MicroDuckRlPolicyId> = {
   // Lăn / Lộn nhào vật lý
-  front_flip: 'roulade',
-  celebrate_backhop: 'roulade',
+  circle_somersault: 'backflip_circle',
+  super_high_jump: 'high_jump',
+  front_flip: 'backflip_circle',
+  celebrate_backhop: 'high_jump',
   hero_captain_endgame: 'roulade',
   hero_spiderman_web: 'sideroll',
   // Xoay vòng thăng bằng
@@ -3536,14 +3713,13 @@ const CLIP_TO_RL_POLICY_MAP: Record<string, MicroDuckRlPolicyId> = {
   wake_stretch: 'stand',
   stretch: 'stand',
   focus_guard: 'stand',
-  // Rình mồi / Cúi gắp
-  stalking_crouch: 'ground_pick',
-  bug_squish: 'ground_pick',
 };
 
 const FULL_BODY_ACROBATIC_RL_POLICIES = new Set<MicroDuckRlPolicyId>([
   'roulade',
   'sideroll',
+  'backflip_circle',
+  'high_jump',
   'standup',
   'spin',
   'velocity',
@@ -3706,6 +3882,16 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
   }
 
   const targetPolicy = clip.rlPolicy ?? CLIP_TO_RL_POLICY_MAP[clip.id] ?? null;
+  if (
+    clip.defaultFx ||
+    clip.id.startsWith('hero_') ||
+    targetPolicy === 'backflip_circle' ||
+    targetPolicy === 'high_jump' ||
+    targetPolicy === 'ball_kick' ||
+    targetPolicy === 'ball_kick_left'
+  ) {
+    alignMicroDuckYawToFront();
+  }
   if (!targetPolicy) return;
 
   if (
@@ -3773,6 +3959,14 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
     appState.rlManualOverrideTimer = Math.max(durationSec, 1.7);
     appState.setState('IDLE');
     setRlPolicy('sideroll', { autoReturnPolicy: 'stand', durationSec: 1.5 });
+  } else if (targetPolicy === 'backflip_circle') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 2.0);
+    appState.setState('IDLE');
+    setRlPolicy('backflip_circle', { autoReturnPolicy: 'stand', durationSec: 1.85 });
+  } else if (targetPolicy === 'high_jump') {
+    appState.rlManualOverrideTimer = Math.max(durationSec, 2.2);
+    appState.setState('IDLE');
+    setRlPolicy('high_jump', { autoReturnPolicy: 'stand', durationSec: 2.1 });
   } else if (targetPolicy === 'standup') {
     appState.rlManualOverrideTimer = Math.max(durationSec, 3.6);
     appState.setState('IDLE');
@@ -3859,6 +4053,19 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
     santaSleighRideCb();
   }
   dispatchClipToRealRlIfMounted(clip, duration);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('duck-3d-character-event', {
+        detail: {
+          kind: 'clip_played',
+          clipId: clip.id,
+          label: clip.label,
+          durationSec: duration,
+          ts: Date.now(),
+        },
+      })
+    );
+  }
   return true;
 }
 
