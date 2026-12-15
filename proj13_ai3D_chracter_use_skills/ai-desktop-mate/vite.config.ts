@@ -135,6 +135,16 @@ export default defineConfig(() => ({
               test: /node_modules[\\/]@tauri-apps[\\/]/,
               priority: 25,
             },
+            {
+              name: "master-math-curriculum",
+              test: /src[\\/]frontend[\\/]features[\\/]mathCurriculum[\\/]/,
+              priority: 22,
+            },
+            {
+              name: "master-math-sandbox",
+              test: /src[\\/]frontend[\\/]features[\\/]masterMathSandbox\.ts$/,
+              priority: 20,
+            },
           ],
         },
       },

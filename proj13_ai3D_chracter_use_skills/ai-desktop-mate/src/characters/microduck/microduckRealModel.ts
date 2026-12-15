@@ -328,6 +328,17 @@ export function getRealMicroDuckMouthTipWorldPos(out: THREE.Vector3): boolean {
   return true;
 }
 
+export function getRealMicroDuckFootWorldPos(
+  side: 'left' | 'right',
+  out: THREE.Vector3
+): boolean {
+  const anchor = side === 'left' ? realLeftFootAnchor : realRightFootAnchor;
+  if (!realMounted || !anchor) return false;
+  anchor.updateWorldMatrix(true, false);
+  anchor.getWorldPosition(out);
+  return true;
+}
+
 export function applyJawHingeRotation(
   mesh: THREE.Mesh,
   pivotInRoot: THREE.Vector3,
@@ -441,8 +452,62 @@ export function createRealMicroDuckCharacter(): boolean {
     mesh.name = desc.geomName;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
-    root.add(mesh);
     const matLow = desc.matName.toLowerCase();
+    if (matLow.includes('rim')) {
+      geo.computeBoundingBox();
+      if (geo.boundingBox) {
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        geo.boundingBox.getSize(size);
+        geo.boundingBox.getCenter(center);
+        const spokeMat = new THREE.MeshStandardMaterial({
+          color: 0xe2e8f0,
+          roughness: 0.25,
+          metalness: 0.78,
+        });
+        const markerMat = new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.55,
+          roughness: 0.25,
+          metalness: 0.3,
+        });
+        let s1Geo: THREE.BoxGeometry;
+        let s2Geo: THREE.BoxGeometry;
+        let dotGeo: THREE.BoxGeometry;
+        const dotPos = center.clone();
+        if (size.x <= size.y && size.x <= size.z) {
+          const diam = Math.max(4, Math.max(size.y, size.z) * 0.84);
+          const thick = size.x + 1.2;
+          s1Geo = new THREE.BoxGeometry(thick, diam, 1.7);
+          s2Geo = new THREE.BoxGeometry(thick, 1.7, diam);
+          dotGeo = new THREE.BoxGeometry(thick + 0.6, 2.3, 2.3);
+          dotPos.y += diam * 0.34;
+        } else if (size.y <= size.x && size.y <= size.z) {
+          const diam = Math.max(4, Math.max(size.x, size.z) * 0.84);
+          const thick = size.y + 1.2;
+          s1Geo = new THREE.BoxGeometry(diam, thick, 1.7);
+          s2Geo = new THREE.BoxGeometry(1.7, thick, diam);
+          dotGeo = new THREE.BoxGeometry(2.3, thick + 0.6, 2.3);
+          dotPos.x += diam * 0.34;
+        } else {
+          const diam = Math.max(4, Math.max(size.x, size.y) * 0.84);
+          const thick = size.z + 1.2;
+          s1Geo = new THREE.BoxGeometry(diam, 1.7, thick);
+          s2Geo = new THREE.BoxGeometry(1.7, diam, thick);
+          dotGeo = new THREE.BoxGeometry(2.3, 2.3, thick + 0.6);
+          dotPos.x += diam * 0.34;
+        }
+        const spoke1 = new THREE.Mesh(s1Geo, spokeMat);
+        spoke1.position.copy(center);
+        const spoke2 = new THREE.Mesh(s2Geo, spokeMat);
+        spoke2.position.copy(center);
+        const rimDot = new THREE.Mesh(dotGeo, markerMat);
+        rimDot.position.copy(dotPos);
+        mesh.add(spoke1, spoke2, rimDot);
+      }
+    }
+    root.add(mesh);
     const isLowerJaw = matLow === 'jaw_material' || matLow === 'jaw_soft_material';
     realGeomEntries.push({ geomId: desc.geomId, mesh, isLowerJaw });
   }

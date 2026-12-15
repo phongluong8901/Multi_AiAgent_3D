@@ -29,6 +29,7 @@ import { isRealOrionMounted } from '../characters/orion/orionRealModel';
 import { isRealJumperMounted } from '../characters/jumper/jumperRealModel';
 import {
   alignMicroDuckYawToFront,
+  getActiveRlPolicy,
   getSitTargetFlag,
   isMicroDuckRlReady,
   type MicroDuckRlPolicyId,
@@ -3140,6 +3141,7 @@ export const EVENT_TRIGGER_CATALOG: Array<{ key: string; label: string }> = [
   { key: 'panel:anim-manager-modal', label: 'Mở bảng Quản lý Hoạt ảnh' },
   { key: 'panel:sticky-notes-widget', label: 'Mở bảng Ghi chú & Lịch hẹn' },
   { key: 'panel:english-coach-modal', label: 'Mở trang Học Tiếng Anh' },
+  { key: 'panel:master-math-modal', label: 'Mở trang Master Math (Toán Lớp 1-12)' },
 ];
 
 export const FX_CATALOG: Array<{ id: AnimFxId; label: string }> = [
@@ -3323,6 +3325,7 @@ export function createDefaultBindings(): AnimBinding[] {
     mk('event', 'panel:anim-manager-modal', 'enter', 'hologram_code', 'prop_hologram', 'none', 'none'),
     mk('event', 'panel:sticky-notes-widget', 'enter', 'coffee_sip', 'prop_coffee', 'happy', 'none'),
     mk('event', 'panel:english-coach-modal', 'enter', 'reading_study', 'prop_books', 'happy', 'none'),
+    mk('event', 'panel:master-math-modal', 'enter', 'reading_study', 'prop_books', 'happy', 'none'),
 
     // AI Tools & Tác vụ cụ thể
     mk('tool', 'web_search', 'start', 'curious_inspect', 'prop_question', 'none', 'none'),
@@ -3918,11 +3921,11 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
     appState.rlManualOverrideTimer = durationSec;
     appState.setState('WALKING');
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: 0.25, vy: 0, wz: 0 });
+    setRlCommand({ vx: appState.microduckRollersMode ? 0.52 : 0.25, vy: 0, wz: 0 });
   } else if (targetPolicy === 'running') {
-    appState.rlManualOverrideTimer = Math.max(durationSec, 3.0);
+    appState.rlManualOverrideTimer = Math.max(durationSec, appState.microduckRollersMode ? 3.5 : 3.0);
     appState.setState('WALKING');
-    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: 2.8 });
+    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: appState.microduckRollersMode ? 3.4 : 2.8 });
     setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
   } else if (targetPolicy === 'stand') {
     appState.rlManualOverrideTimer = 0;
@@ -3932,19 +3935,19 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
   } else if (targetPolicy === 'sitstand') {
     appState.setState('IDLE');
     if (clip.id === 'rl_sit_stand') {
-      setRlPolicy('sitstand');
-      const sitting = getSitTargetFlag() === 1;
-      appState.rlManualOverrideTimer = sitting ? 600 : 2.2;
+      const alreadySitting = getActiveRlPolicy() === 'sitstand' && getSitTargetFlag() === 1;
+      if (alreadySitting) {
+        setRlPolicy('sitstand', { sitFlag: 0 });
+        appState.rlManualOverrideTimer = 4.2;
+      } else {
+        const sitHoldSec = Math.max(2.4, durationSec - 1.2);
+        setRlPolicy('sitstand', { sitFlag: 1, autoStandAfterSec: sitHoldSec });
+        appState.rlManualOverrideTimer = sitHoldSec + 4.2;
+      }
     } else {
-      setRlPolicy('sitstand', { sitFlag: 1 });
-      appState.rlManualOverrideTimer = durationSec;
-      rlSitRestoreTimer = window.setTimeout(() => {
-        rlSitRestoreTimer = null;
-        if (isRealMicroDuckMounted() && getSitTargetFlag() === 1) {
-          setRlPolicy('sitstand', { sitFlag: 0 });
-          appState.rlManualOverrideTimer = 2.0;
-        }
-      }, Math.round(Math.max(1.4, durationSec - 1.2) * 1000));
+      const sitHoldSec = Math.max(1.4, durationSec - 1.2);
+      setRlPolicy('sitstand', { sitFlag: 1, autoStandAfterSec: sitHoldSec });
+      appState.rlManualOverrideTimer = sitHoldSec + 4.2;
     }
   } else if (targetPolicy === 'backwards_scoot') {
     appState.rlManualOverrideTimer = Math.max(durationSec, 6.4);

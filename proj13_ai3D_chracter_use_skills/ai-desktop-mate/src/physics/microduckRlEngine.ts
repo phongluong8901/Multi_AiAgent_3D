@@ -176,6 +176,9 @@ let autoReturnPolicy: MicroDuckRlPolicyId | null = null;
 let autoReturnTimer = 0;
 let groundPickPhase = 0;
 let sitTargetFlag = 0;
+let sitAutoStandTimer = 0;
+let sitStandUpElapsed = 0;
+let sitStandStableTimer = 0;
 let ballActive = false;
 let fallenTimeSec = 0;
 let arenaModeActive = false;
@@ -966,11 +969,13 @@ export function setRlPolicy(
     autoReturnPolicy?: MicroDuckRlPolicyId | null;
     durationSec?: number;
     sitFlag?: number;
+    autoStandAfterSec?: number;
     preserveBallPos?: boolean;
     siderollDir?: 1 | -1;
   }
 ) {
   if (
+    policy !== 'sitstand' &&
     policy === activePolicy &&
     options?.sitFlag === undefined &&
     options?.durationSec === undefined &&
@@ -981,6 +986,12 @@ export function setRlPolicy(
 
   const prevPolicy = activePolicy;
   activePolicy = policy;
+
+  if (policy !== 'sitstand') {
+    sitAutoStandTimer = 0;
+    sitStandUpElapsed = 0;
+    sitStandStableTimer = 0;
+  }
 
   if (policy !== 'backwards_scoot') {
     scootChainStage = 'none';
@@ -1063,16 +1074,30 @@ export function setRlPolicy(
   }
 
   if (policy === 'sitstand') {
-    if (options?.sitFlag !== undefined) {
-      sitTargetFlag = options.sitFlag;
-    } else if (prevPolicy === 'sitstand') {
-      sitTargetFlag = sitTargetFlag === 1 ? 0 : 1;
-    } else {
+    if (hardwareMode === 'rollers') {
+      rollerCrouchPhase = 0;
       sitTargetFlag = 1;
-    }
-    if (sitTargetFlag === 0) {
+      sitAutoStandTimer = 0;
       autoReturnPolicy = 'stand';
-      autoReturnTimer = 2.0;
+      autoReturnTimer = 3.6;
+    } else {
+      if (options?.sitFlag !== undefined) {
+        sitTargetFlag = options.sitFlag;
+      } else if (prevPolicy === 'sitstand') {
+        sitTargetFlag = sitTargetFlag === 1 ? 0 : 1;
+      } else {
+        sitTargetFlag = 1;
+      }
+      sitStandUpElapsed = 0;
+      sitStandStableTimer = 0;
+      if (sitTargetFlag === 0) {
+        sitAutoStandTimer = 0;
+        autoReturnPolicy = 'stand';
+        autoReturnTimer = options?.durationSec ?? 3.2;
+      } else {
+        sitAutoStandTimer = options?.autoStandAfterSec ?? 0;
+        void loadPolicySession('standup').catch(() => {});
+      }
     }
   } else if (policy === 'backwards_scoot') {
     autoReturnPolicy = null;
@@ -1121,9 +1146,19 @@ export function setRlPolicy(
   }
 
   // Trigger lazy ONNX load for the policy
+  const isRollerNative =
+    policy === 'stand' ||
+    policy === 'velocity' ||
+    policy === 'running' ||
+    policy === 'spin' ||
+    policy === 'roller' ||
+    policy === 'roller_crouch' ||
+    policy === 'sitstand' ||
+    policy === 'backflip_circle' ||
+    policy === 'high_jump';
   const sessionKey: MicroDuckRlPolicyId =
-    hardwareMode === 'rollers'
-      ? policy === 'roller_crouch'
+    hardwareMode === 'rollers' && isRollerNative
+      ? policy === 'roller_crouch' || policy === 'sitstand'
         ? 'roller_crouch'
         : 'roller'
       : policy === 'spin' || policy === 'step_up'
@@ -1336,18 +1371,31 @@ function buildObservationVector(): Float32Array {
   }
 
   // 13D unified command vector [48..60]
-  if (hardwareMode === 'rollers') {
-    if (activePolicy === 'roller_crouch') {
+  if (
+    hardwareMode === 'rollers' &&
+    (activePolicy === 'stand' ||
+      activePolicy === 'velocity' ||
+      activePolicy === 'running' ||
+      activePolicy === 'spin' ||
+      activePolicy === 'roller' ||
+      activePolicy === 'roller_crouch' ||
+      activePolicy === 'sitstand')
+  ) {
+    if (activePolicy === 'roller_crouch' || activePolicy === 'sitstand') {
       obs[48] = Math.cos(2 * Math.PI * rollerCrouchPhase);
       obs[49] = Math.sin(2 * Math.PI * rollerCrouchPhase);
       return obs;
     }
-    if (activePolicy === 'velocity' || activePolicy === 'roller') {
-      obs[48] = commandState.vx;
+    if (activePolicy === 'running') {
+      obs[48] = Math.max(0.68, Math.min(0.82, commandState.vx || 0.74));
+      obs[49] = 0;
+      obs[50] = commandState.wz;
+    } else if (activePolicy === 'velocity' || activePolicy === 'roller') {
+      obs[48] = commandState.vx > 0.05 ? Math.max(0.42, commandState.vx) : commandState.vx;
       obs[49] = commandState.vy;
       obs[50] = commandState.wz;
     } else if (activePolicy === 'spin') {
-      obs[50] = 0.9;
+      obs[50] = 1.0;
     }
     obs[51] = commandState.neckPitch;
     obs[52] = commandState.headPitch;
@@ -1411,6 +1459,13 @@ function buildObservationVector(): Float32Array {
     obs[50] = 1.5;
   } else if (activePolicy === 'sitstand') {
     obs[48] = sitTargetFlag;
+    if (sitTargetFlag === 1) {
+      obs[51] = Math.max(-0.22, Math.min(0.22, commandState.neckPitch));
+      obs[52] = Math.max(-0.22, Math.min(0.22, commandState.headPitch));
+      obs[53] = Math.max(-0.35, Math.min(0.35, commandState.headYaw));
+      obs[54] = Math.max(-0.18, Math.min(0.18, commandState.headRoll));
+    }
+    return obs;
   } else if (activePolicy === 'ground_pick') {
     obs[48] = Math.cos(2 * Math.PI * groundPickPhase);
     obs[49] = Math.sin(2 * Math.PI * groundPickPhase);
@@ -1523,16 +1578,23 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
     }
   }
 
+  const isRollerNativeTick =
+    policyAtTick === 'stand' ||
+    policyAtTick === 'velocity' ||
+    policyAtTick === 'running' ||
+    policyAtTick === 'spin' ||
+    policyAtTick === 'roller' ||
+    policyAtTick === 'roller_crouch' ||
+    policyAtTick === 'sitstand';
   let sessionKey: MicroDuckRlPolicyId =
-    hardwareMode === 'rollers'
-      ? policyAtTick === 'roller_crouch'
+    hardwareMode === 'rollers' && isRollerNativeTick
+      ? policyAtTick === 'roller_crouch' || policyAtTick === 'sitstand'
         ? 'roller_crouch'
         : 'roller'
       : policyAtTick === 'spin' || policyAtTick === 'step_up'
         ? 'velocity'
         : policyAtTick;
   if (
-    hardwareMode === 'standard' &&
     policyAtTick === 'backwards_scoot' &&
     (scootChainStage === 'sitting' || scootChainStage === 'standing')
   ) {
@@ -1547,7 +1609,7 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   const ortMod = await getOrtRuntime();
   const result = await sess.run({ [inputName]: new ortMod.Tensor('float32', obs, [1, 61]) });
   const actions = result[outputName].data as Float32Array;
-  const actionScale = hardwareMode === 'rollers' ? 0.8 : 1.0;
+  const actionScale = hardwareMode === 'rollers' && isRollerNativeTick ? 0.8 : 1.0;
 
   for (let i = 0; i < 14; i++) {
     const a = Number.isFinite(actions[i]) ? actions[i] : 0;
@@ -1623,12 +1685,24 @@ async function pumpControlCycles(epoch: number) {
       }
     }
 
+    if (activePolicy === 'sitstand' && sitTargetFlag === 1 && sitAutoStandTimer > 0) {
+      sitAutoStandTimer -= CONTROL_DT;
+      if (sitAutoStandTimer <= 0) {
+        sitAutoStandTimer = 0;
+        setRlPolicy('sitstand', { sitFlag: 0 });
+      }
+    }
+
     if (autoReturnPolicy !== null && autoReturnTimer > 0) {
       autoReturnTimer -= CONTROL_DT;
       if (autoReturnTimer <= 0) {
         const nextPol = autoReturnPolicy;
         autoReturnPolicy = null;
         autoReturnTimer = 0;
+        if (activePolicy === 'sitstand' && sitTargetFlag === 0 && !isStandingUprightInternal()) {
+          setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
+          return;
+        }
         if (activePolicy === 'standup' && !isStandingUprightInternal()) {
           if (arenaModeActive) {
             const cx = mjData.qpos[trunkQposAdr + 0];
@@ -1659,7 +1733,10 @@ async function pumpControlCycles(epoch: number) {
       if (groundPickPhase >= 0.7) {
         setRlPolicy('stand');
       }
-    } else if (activePolicy === 'roller_crouch') {
+    } else if (
+      activePolicy === 'roller_crouch' ||
+      (hardwareMode === 'rollers' && activePolicy === 'sitstand')
+    ) {
       rollerCrouchPhase += CONTROL_DT / 5.0;
       if (rollerCrouchPhase >= 0.7) {
         setRlPolicy('stand');
@@ -1722,7 +1799,7 @@ async function pumpControlCycles(epoch: number) {
       !arenaModeActive &&
       pgz < -0.78 &&
       (activePolicy === 'stand' ||
-        activePolicy === 'sitstand' ||
+        (activePolicy === 'sitstand' && sitTargetFlag === 0) ||
         activePolicy === 'velocity' ||
         activePolicy === 'running' ||
         activePolicy === 'ground_pick') &&
@@ -1732,6 +1809,31 @@ async function pumpControlCycles(epoch: number) {
       const stepYaw = Math.max(-maxTurn, Math.min(maxTurn, -rootYaw));
       rotateTrunkYawWorldZ(stepYaw);
       mujoco.mj_forward(mjModel, mjData);
+    }
+
+    // Monitor sit-to-stand transition: exit cleanly once upright, or hand off to standup.onnx if reclined on rear battery
+    if (activePolicy === 'sitstand' && sitTargetFlag === 0) {
+      sitStandUpElapsed += CONTROL_DT;
+      if (pgz < -0.90 && curZ > 0.112) {
+        sitStandStableTimer += CONTROL_DT;
+        if (sitStandStableTimer >= 0.25) {
+          sitStandStableTimer = 0;
+          sitStandUpElapsed = 0;
+          autoReturnPolicy = null;
+          autoReturnTimer = 0;
+          setRlPolicy('stand');
+        }
+      } else {
+        sitStandStableTimer = 0;
+        if (sitStandUpElapsed >= 1.45 && (pgz > -0.78 || curZ < 0.095)) {
+          sitStandUpElapsed = 0;
+          setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
+          return;
+        }
+      }
+    } else {
+      sitStandUpElapsed = 0;
+      sitStandStableTimer = 0;
     }
     // Early clean exit from standup once firmly upright on both feet
     if (activePolicy === 'standup') {
@@ -1756,11 +1858,11 @@ async function pumpControlCycles(epoch: number) {
       activePolicy === 'spin' ||
       activePolicy === 'running'
     ) {
-      if (pgz > -0.45 || curZ < 0.065) {
+      if (pgz > -0.55 || curZ < 0.078) {
         fallenTimeSec += CONTROL_DT;
         if (fallenTimeSec > 0.85) {
           fallenTimeSec = 0;
-          if (hardwareMode === 'standard' && !standupRecoveryUsed && standupAttemptCooldown <= 0) {
+          if (!standupRecoveryUsed && standupAttemptCooldown <= 0) {
             standupRecoveryUsed = true;
             standupAttemptCooldown = 6.0;
             setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.6 });

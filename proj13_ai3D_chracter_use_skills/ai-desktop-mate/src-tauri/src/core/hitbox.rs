@@ -125,6 +125,7 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
 
         let mut currently_ignoring = false;
         let mut sleep_ms: u64 = 16;
+        let mut last_touch_or_interact_at = Instant::now() - Duration::from_secs(5);
         loop {
             std::thread::sleep(Duration::from_millis(sleep_ms));
             tick_count = tick_count.wrapping_add(1);
@@ -311,7 +312,7 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                 let cx = hitbox.char_x.load(Ordering::Relaxed);
                 let cy = hitbox.char_y.load(Ordering::Relaxed);
                 let rad = hitbox.char_r.load(Ordering::Relaxed).max(0);
-                let rad_eff = (rad as i64) + if left_btn_down { 120 } else { 0 };
+                let rad_eff = (rad as i64) + if left_btn_down { 160 } else { 10 };
 
                 let dx = (cursor_x as i64) - (cx as i64);
                 let dy = (cursor_y as i64) - (cy as i64);
@@ -325,7 +326,7 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                 if !should_interact {
                     if let Ok(rects) = hitbox.ui_rects.lock() {
                         for r in rects.iter() {
-                            if point_in_rect_padded(cursor_x, cursor_y, *r, 6) {
+                            if point_in_rect_padded(cursor_x, cursor_y, *r, 8) {
                                 should_interact = true;
                                 is_near_cursor = true;
                                 break;
@@ -336,6 +337,16 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                         }
                     }
                 }
+            }
+
+            // On Windows touchscreens there is no pre-touch hover: keep a short sticky grace window
+            // after touching/interacting near the duck so immediate hold/drag/throw gestures are never clipped.
+            if should_interact {
+                last_touch_or_interact_at = Instant::now();
+            } else if left_btn_down && last_touch_or_interact_at.elapsed() < Duration::from_millis(650) {
+                should_interact = true;
+            } else if last_touch_or_interact_at.elapsed() < Duration::from_millis(280) && is_near_cursor {
+                should_interact = true;
             }
 
             if should_interact && currently_ignoring {

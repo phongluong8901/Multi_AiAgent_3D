@@ -222,6 +222,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-mem" class="action-btn" type="button">Trí nhớ</button>
         <button id="btn-act-news" class="action-btn" type="button" style="background: rgba(16, 185, 129, 0.16); border-color: rgba(52, 211, 153, 0.38); color: #6ee7b7;">Đọc Tin Mới</button>
         <button id="btn-act-english" class="action-btn" type="button" style="background: rgba(139, 92, 246, 0.18); border-color: rgba(167, 139, 250, 0.42); color: #ddd6fe;">Học Tiếng Anh</button>
+        <button id="btn-act-master-math" class="action-btn" type="button" style="grid-column: span 2; background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.46); color: #fde68a; font-weight: 600;">Master Math (Toán Lớp 1-12)</button>
         <button id="btn-act-app-metrics" class="action-btn" type="button" style="grid-column: span 2; background: rgba(56, 189, 248, 0.16); border-color: rgba(56, 189, 248, 0.4); color: #bae6fd;">Hiệu năng App Này</button>
         <button id="btn-act-smart-support" class="action-btn" type="button" style="grid-column: span 2; background: rgba(52, 211, 153, 0.16); border-color: rgba(52, 211, 153, 0.4); color: #a7f3d0;">Trợ Lý DB &amp; Workspace</button>
         <button id="btn-act-suggest" class="action-btn" type="button" style="grid-column: span 2;">Show gợi ý</button>

@@ -1869,7 +1869,7 @@
 })();
 
 </script>
-<script data-duck-runtime="1" data-duck-runtime-ver="4">
+<script data-duck-runtime="1" data-duck-runtime-ver="5">
 (function(){
   if (window.__duckRuntimeInstalled) return;
   window.__duckRuntimeInstalled = true;
@@ -2687,6 +2687,75 @@
     }
   };
 
+  // 2-Way Bridge between Live Web App and 3D Character (Duck)
+  var charListeners = [];
+  var charLastState = { lastClip: '', mood: 'idle', lastEventTs: 0 };
+
+  function dispatchCharacterBridge(payload) {
+    var body = {
+      appId: appId,
+      mood: String((payload && payload.mood) || 'random'),
+      clipId: String((payload && payload.clipId) || ''),
+      message: String((payload && payload.message) || '').slice(0, 240)
+    };
+    if (window.parent && window.parent !== window) {
+      try {
+        window.parent.postMessage({
+          type: 'duck-character-react',
+          appId: body.appId,
+          mood: body.mood,
+          clipId: body.clipId,
+          message: body.message
+        }, '*');
+        return Promise.resolve({ ok: true, via: 'postMessage' });
+      } catch (_) {}
+    }
+    if (isHttp && typeof fetch === 'function') {
+      return fetch(withPinQuery('/api/apps/character/react'), {
+        method: 'POST',
+        headers: withPinHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify(body)
+      })
+        .then(function(r) { return r.json(); })
+        .catch(function(err) { return { ok: false, error: err && err.message ? err.message : String(err) }; });
+    }
+    return Promise.resolve({ ok: false, error: 'Bridge unavailable' });
+  }
+
+  window.DuckCharacter = {
+    react: function(moodOrEvent, message) {
+      return dispatchCharacterBridge({
+        mood: String(moodOrEvent || 'random'),
+        message: message ? String(message) : ''
+      });
+    },
+    say: function(message, mood) {
+      return dispatchCharacterBridge({
+        mood: String(mood || 'random'),
+        message: String(message || '')
+      });
+    },
+    playClip: function(clipId, message) {
+      return dispatchCharacterBridge({
+        mood: 'clip',
+        clipId: String(clipId || ''),
+        message: message ? String(message) : ''
+      });
+    },
+    getState: function() {
+      return Object.assign({}, charLastState);
+    },
+    onEvent: function(cb) {
+      if (typeof cb !== 'function') return function() {};
+      charListeners.push(cb);
+      return function() {
+        var idx = charListeners.indexOf(cb);
+        if (idx >= 0) charListeners.splice(idx, 1);
+      };
+    }
+  };
+  window.DuckPet = window.DuckCharacter;
+
   function reportRuntimeErr(msg, line) {
     try {
       if (window.parent && window.parent !== window) {
@@ -2853,6 +2922,17 @@
     if (!d || typeof d !== 'object') return;
     if (d.type === 'duck-toggle-element-picker') {
       setPickerMode(Boolean(d.active));
+      return;
+    }
+    if (d.type === 'duck-character-event') {
+      charLastState = {
+        lastClip: String(d.clipId || charLastState.lastClip || ''),
+        mood: String(d.kind || d.mood || charLastState.mood || 'idle'),
+        lastEventTs: Number(d.ts || Date.now())
+      };
+      for (var ci = 0; ci < charListeners.length; ci++) {
+        try { charListeners[ci](d); } catch (_) {}
+      }
     }
   });
 })();

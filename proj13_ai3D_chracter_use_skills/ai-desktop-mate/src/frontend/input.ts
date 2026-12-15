@@ -32,6 +32,11 @@ const mouseNDC = new THREE.Vector2();
 let dragDeltaX = 0;
 let dragDeltaY = 0;
 let pointerDownPos = { x: 0, y: 0 };
+let activeDragPointerId: number | null = null;
+let activeDragPointerType: string = 'mouse';
+let activeDragCaptureEl: HTMLElement | null = null;
+let lastTapTime = 0;
+let lastTapPos = { x: 0, y: 0 };
 const dragSamples: DragSample[] = [];
 
 let lastPatX = 0;
@@ -62,6 +67,23 @@ export function checkMouseIntersect(clientX: number, clientY: number): boolean {
   raycaster.setFromCamera(mouseNDC, camera);
   const hits = raycaster.intersectObject(appState.hitBoxMesh, true);
   return hits.length > 0;
+}
+
+export function checkCharacterIntersect(
+  clientX: number,
+  clientY: number,
+  isTouchLike = false
+): boolean {
+  if (checkMouseIntersect(clientX, clientY)) {
+    return true;
+  }
+  if (!isTouchLike) {
+    return false;
+  }
+  const scale = appState.modelScale || 1.0;
+  const centerY = appState.posY - 82 * scale;
+  const touchRadius = Math.max(76, 94 * scale);
+  return Math.hypot(clientX - appState.posX, clientY - centerY) <= touchRadius;
 }
 
 export function isInsideInteractiveUi(target: EventTarget | null): boolean {
@@ -96,6 +118,8 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (target instanceof Element && target.closest('#p2p-ultraview-modal')) return true;
   if (target instanceof Element && target.closest('.map-floating-window')) return true;
   if (target instanceof Element && target.closest('#map-world-launcher')) return true;
+  if (target instanceof Element && target.closest('#slam-training-modal')) return true;
+  if (target instanceof Element && target.closest('#master-math-modal')) return true;
   return false;
 }
 
@@ -201,59 +225,160 @@ export function initInput() {
   });
 
   // Lắng nghe sự kiện Drag & Drop OS gốc của Tauri v2 (kéo file PDF/CSV/Excel/Ảnh từ Desktop/Explorer vào WebView2)
-  void getCurrentWebview()
-    .onDragDropEvent((event) => {
-      const payload = event.payload;
-      if (payload.type === 'enter') {
-        const paths = payload.paths || [];
-        const firstPath = paths[0] || '';
-        const baseName = firstPath.split(/[\\/]/).pop() || '';
-        const hint =
-          paths.length > 1 ? `${baseName} (+${paths.length - 1} file)` : baseName;
-        setFileDragHoverMode(true, hint);
-      } else if (payload.type === 'over') {
-        if (!appState.isFileDragHovering) {
-          setFileDragHoverMode(true);
-        }
-      } else if (payload.type === 'leave') {
-        setFileDragHoverMode(false);
-      } else if (payload.type === 'drop') {
-        setFileDragHoverMode(false);
-        const paths = (payload.paths || []).filter(Boolean).slice(0, 12);
-        if (paths.length > 0) {
-          const docPaths: string[] = [];
-          for (const droppedPath of paths) {
-            const baseName = droppedPath.split(/[\\/]/).pop() || '';
-            const lower = baseName.toLowerCase();
-            if (lower.endsWith('.vrm') || lower.endsWith('.glb')) {
-              continue;
+  try {
+    void getCurrentWebview()
+      .onDragDropEvent((event) => {
+        const payload = event.payload;
+        if (payload.type === 'enter') {
+          const paths = payload.paths || [];
+          const firstPath = paths[0] || '';
+          const baseName = firstPath.split(/[\\/]/).pop() || '';
+          const hint =
+            paths.length > 1 ? `${baseName} (+${paths.length - 1} file)` : baseName;
+          setFileDragHoverMode(true, hint);
+        } else if (payload.type === 'over') {
+          if (!appState.isFileDragHovering) {
+            setFileDragHoverMode(true);
+          }
+        } else if (payload.type === 'leave') {
+          setFileDragHoverMode(false);
+        } else if (payload.type === 'drop') {
+          setFileDragHoverMode(false);
+          const paths = (payload.paths || []).filter(Boolean).slice(0, 12);
+          if (paths.length > 0) {
+            const docPaths: string[] = [];
+            for (const droppedPath of paths) {
+              const baseName = droppedPath.split(/[\\/]/).pop() || '';
+              const lower = baseName.toLowerCase();
+              if (lower.endsWith('.vrm') || lower.endsWith('.glb')) {
+                continue;
+              }
+              markTauriDropped(baseName);
+              docPaths.push(droppedPath);
             }
-            markTauriDropped(baseName);
-            docPaths.push(droppedPath);
-          }
-          if (docPaths.length > 0) {
-            window.dispatchEvent(
-              new CustomEvent('duck-smart-dropzone-open', { detail: { items: docPaths } })
-            );
+            if (docPaths.length > 0) {
+              window.dispatchEvent(
+                new CustomEvent('duck-smart-dropzone-open', { detail: { items: docPaths } })
+              );
+            }
           }
         }
-      }
-    })
-    .catch(() => { });
+      })
+      .catch(() => { });
+  } catch {
+    // Non-Tauri browser/iPad environment: DOM drag-and-drop & pointer/touch events remain active
+  }
 
-  window.addEventListener('mousemove', (e) => {
+  const canvasContainer = document.getElementById('canvas-container');
+
+  const releaseActivePointerCapture = () => {
+    if (activeDragCaptureEl && activeDragPointerId !== null) {
+      try {
+        if (activeDragCaptureEl.hasPointerCapture(activeDragPointerId)) {
+          activeDragCaptureEl.releasePointerCapture(activeDragPointerId);
+        }
+      } catch {
+        // Ignore capture release errors on synthetic or disconnected pointers
+      }
+    }
+    activeDragCaptureEl = null;
+    activeDragPointerId = null;
+    activeDragPointerType = 'mouse';
+  };
+
+  const finishDragRelease = (clientX: number, clientY: number, cancelled = false) => {
+    if (appState.state !== 'DRAGGING') {
+      releaseActivePointerCapture();
+      return;
+    }
+
+    const isTouchLike = activeDragPointerType !== 'mouse';
+    const tapThreshold = isTouchLike ? 14 : 5;
+    const sampleWindowMs = isTouchLike ? 115 : 85;
+    const movedDist = Math.hypot(clientX - pointerDownPos.x, clientY - pointerDownPos.y);
+
+    if (!cancelled && movedDist < tapThreshold) {
+      const now = performance.now();
+      const isDoubleTap =
+        isTouchLike &&
+        now - lastTapTime < 340 &&
+        Math.hypot(clientX - lastTapPos.x, clientY - lastTapPos.y) < 42;
+
+      if (isDoubleTap) {
+        lastTapTime = 0;
+        appState.velX = 0;
+        appState.velY = 0;
+        appState.setState('IDLE');
+        toggleBubbleVisibility();
+      } else {
+        if (isTouchLike) {
+          lastTapTime = now;
+          lastTapPos = { x: clientX, y: clientY };
+        }
+        appState.velX = 0;
+        appState.velY = -7.5;
+        appState.triggerSquash(1.22, 0.80);
+        appState.setExpression('happy', 2.6);
+        appState.setState('JUMPING');
+        playHappyChirpSound(appState.posX);
+        spawnParticles(appState.posX, appState.posY - 90, 8, 0x38bdf8);
+        appState.changeMood(2);
+        fireAnimationTrigger('event', 'duck_poke', 'enter');
+        const reply = POKE_REPLIES[pokeReplyIdx % POKE_REPLIES.length];
+        pokeReplyIdx++;
+        speakMessage(reply);
+      }
+    } else if (cancelled) {
+      appState.velX = 0;
+      appState.velY = 0;
+      appState.triggerSquash(0.92, 1.08);
+      appState.setState('FALLING');
+    } else {
+      const now = performance.now();
+      const valid = dragSamples.filter((s) => now - s.t <= sampleWindowMs);
+      if (valid.length >= 2) {
+        const first = valid[0];
+        const last = valid[valid.length - 1];
+        const dtFrames = Math.max(1, (last.t - first.t) / 16.67);
+        const throwBoost = isTouchLike ? 1.14 : 1.0;
+        appState.velX = THREE.MathUtils.clamp(((last.x - first.x) / dtFrames) * throwBoost, -30, 30);
+        appState.velY = THREE.MathUtils.clamp(((last.y - first.y) / dtFrames) * throwBoost, -30, 30);
+      } else {
+        appState.velX = 0;
+        appState.velY = 0;
+      }
+      appState.triggerSquash(0.90, 1.12);
+      appState.setState('FALLING');
+      fireAnimationTrigger('event', 'duck_drag_end', 'enter');
+    }
+
+    releaseActivePointerCapture();
+    document.body.style.cursor = isTouchLike ? 'default' : 'grab';
+    syncHitboxToRust(true);
+  };
+
+  window.addEventListener('pointermove', (e) => {
     if (appState.isFileDragHovering && domDragDepth === 0) {
       setFileDragHoverMode(false);
     }
 
+    const isTouchLike = e.pointerType !== 'mouse';
+
     if (appState.state === 'DRAGGING') {
-      if ((e.buttons & 1) === 0) {
-        appState.triggerSquash(0.92, 1.08);
-        appState.setState('FALLING');
-        document.body.style.cursor = 'default';
-        syncHitboxToRust(true);
+      if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) {
         return;
       }
+      // On desktop mouse, recover if button was released outside window; never drop touch/pen where e.buttons can be 0
+      if (!isTouchLike && (e.buttons & 1) === 0) {
+        finishDragRelease(e.clientX, e.clientY, true);
+        return;
+      }
+      if (isTouchLike) {
+        e.preventDefault();
+      }
+
+      appState.globalCursorX = e.clientX;
+      appState.globalCursorY = e.clientY;
 
       const prevX = appState.posX;
       appState.posX = Math.max(50, Math.min(appState.W - 50, e.clientX - dragDeltaX));
@@ -267,8 +392,9 @@ export function initInput() {
       );
 
       const now = performance.now();
+      const windowMs = isTouchLike ? 115 : 85;
       dragSamples.push({ x: e.clientX, y: e.clientY, t: now });
-      while (dragSamples.length > 0 && now - dragSamples[0].t > 85) {
+      while (dragSamples.length > 0 && now - dragSamples[0].t > windowMs) {
         dragSamples.shift();
       }
 
@@ -278,8 +404,8 @@ export function initInput() {
 
     const headCenterY = appState.posY - 118 * appState.modelScale;
     const inHeadZone =
-      Math.abs(e.clientX - appState.posX) < 48 * appState.modelScale &&
-      Math.abs(e.clientY - headCenterY) < 45 * appState.modelScale;
+      Math.abs(e.clientX - appState.posX) < (isTouchLike ? 62 : 48) * appState.modelScale &&
+      Math.abs(e.clientY - headCenterY) < (isTouchLike ? 58 : 45) * appState.modelScale;
 
     if (inHeadZone) {
       const now = performance.now();
@@ -317,16 +443,23 @@ export function initInput() {
       }
     }
 
-    if (!isInsideInteractiveUi(e.target) && checkMouseIntersect(e.clientX, e.clientY)) {
-      document.body.style.cursor = 'grab';
-    } else {
-      document.body.style.cursor = 'default';
+    if (!isTouchLike) {
+      if (!isInsideInteractiveUi(e.target) && checkMouseIntersect(e.clientX, e.clientY)) {
+        document.body.style.cursor = 'grab';
+      } else {
+        document.body.style.cursor = 'default';
+      }
     }
   });
 
-  window.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+  window.addEventListener('pointerdown', (e) => {
+    const isTouchLike = e.pointerType !== 'mouse';
+    if (!isTouchLike && e.button !== 0) return;
+    if (isTouchLike && !e.isPrimary) return;
     if (isInsideInteractiveUi(e.target)) return;
+
+    appState.globalCursorX = e.clientX;
+    appState.globalCursorY = e.clientY;
 
     if (appState.blackHoleWarpMode) {
       e.preventDefault();
@@ -341,13 +474,14 @@ export function initInput() {
 
     if (isP2pDuelActive()) {
       e.preventDefault();
-      appState.globalCursorX = e.clientX;
-      appState.globalCursorY = e.clientY;
       performP2pSkill('laser', e.clientX, e.clientY);
       return;
     }
 
-    if (checkMouseIntersect(e.clientX, e.clientY)) {
+    if (checkCharacterIntersect(e.clientX, e.clientY, isTouchLike)) {
+      if (isTouchLike) {
+        e.preventDefault();
+      }
       appState.activeWindowTask = null;
       showParachute(false);
       clearLadder();
@@ -361,57 +495,77 @@ export function initInput() {
       dragDeltaX = e.clientX - appState.posX;
       dragDeltaY = e.clientY - appState.posY;
       pointerDownPos = { x: e.clientX, y: e.clientY };
+      activeDragPointerId = e.pointerId;
+      activeDragPointerType = e.pointerType || 'mouse';
+
+      const captureHost = canvasContainer || (e.target instanceof HTMLElement ? e.target : null);
+      if (captureHost) {
+        try {
+          captureHost.setPointerCapture(e.pointerId);
+          activeDragCaptureEl = captureHost;
+        } catch {
+          activeDragCaptureEl = null;
+        }
+      }
 
       dragSamples.length = 0;
       dragSamples.push({ x: e.clientX, y: e.clientY, t: performance.now() });
 
-      document.body.style.cursor = 'grabbing';
+      document.body.style.cursor = isTouchLike ? 'default' : 'grabbing';
       speakMessage('Á á đang bị nhấc lên rồi! Hãy thử ném nhẹ tớ xem sao!');
       syncHitboxToRust(true);
     }
   });
 
-  window.addEventListener('mouseup', (e) => {
+  window.addEventListener('pointerup', (e) => {
     if (appState.state !== 'DRAGGING') return;
-
-    const movedDist = Math.hypot(
-      e.clientX - pointerDownPos.x,
-      e.clientY - pointerDownPos.y
-    );
-    if (movedDist < 5) {
-      appState.velX = 0;
-      appState.velY = -7.5;
-      appState.triggerSquash(1.22, 0.80);
-      appState.setExpression('happy', 2.6);
-      appState.setState('JUMPING');
-      playHappyChirpSound(appState.posX);
-      spawnParticles(appState.posX, appState.posY - 90, 8, 0x38bdf8);
-      appState.changeMood(2);
-      fireAnimationTrigger('event', 'duck_poke', 'enter');
-      const reply = POKE_REPLIES[pokeReplyIdx % POKE_REPLIES.length];
-      pokeReplyIdx++;
-      speakMessage(reply);
-    } else {
-      const now = performance.now();
-      const valid = dragSamples.filter((s) => now - s.t <= 85);
-      if (valid.length >= 2) {
-        const first = valid[0];
-        const last = valid[valid.length - 1];
-        const dtFrames = Math.max(1, (last.t - first.t) / 16.67);
-        appState.velX = THREE.MathUtils.clamp((last.x - first.x) / dtFrames, -28, 28);
-        appState.velY = THREE.MathUtils.clamp((last.y - first.y) / dtFrames, -28, 28);
-      } else {
-        appState.velX = 0;
-        appState.velY = 0;
-      }
-      appState.triggerSquash(0.90, 1.12);
-      appState.setState('FALLING');
-      fireAnimationTrigger('event', 'duck_drag_end', 'enter');
-    }
-
-    document.body.style.cursor = 'grab';
-    syncHitboxToRust(true);
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) return;
+    finishDragRelease(e.clientX, e.clientY, false);
   });
+
+  window.addEventListener('pointercancel', (e) => {
+    if (appState.state !== 'DRAGGING') return;
+    if (activeDragPointerId !== null && e.pointerId !== activeDragPointerId) return;
+    finishDragRelease(e.clientX, e.clientY, true);
+  });
+
+  // Prevent iPad Safari / touchscreen viewport rubber-band scroll & long-press menu while holding or dragging the duck
+  if (canvasContainer) {
+    canvasContainer.addEventListener(
+      'touchstart',
+      (e) => {
+        if (isInsideInteractiveUi(e.target)) return;
+        const t = e.touches[0];
+        if (!t) return;
+        if (
+          appState.state === 'DRAGGING' ||
+          appState.blackHoleWarpMode ||
+          isP2pDuelActive() ||
+          checkCharacterIntersect(t.clientX, t.clientY, true)
+        ) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+    canvasContainer.addEventListener(
+      'touchmove',
+      (e) => {
+        if (appState.state === 'DRAGGING' || appState.blackHoleWarpMode || isP2pDuelActive()) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+    canvasContainer.addEventListener('contextmenu', (e) => {
+      if (
+        appState.state === 'DRAGGING' ||
+        checkCharacterIntersect(e.clientX, e.clientY, true)
+      ) {
+        e.preventDefault();
+      }
+    });
+  }
 
   const cancelStuckOverlayCapture = () => {
     domDragDepth = 0;
@@ -419,11 +573,7 @@ export function initInput() {
       setFileDragHoverMode(false);
     }
     if (appState.state === 'DRAGGING') {
-      appState.velX = 0;
-      appState.velY = 0;
-      appState.setState('FALLING');
-      document.body.style.cursor = 'default';
-      syncHitboxToRust(true);
+      finishDragRelease(appState.posX, appState.posY, true);
     }
   };
   window.addEventListener('blur', cancelStuckOverlayCapture);

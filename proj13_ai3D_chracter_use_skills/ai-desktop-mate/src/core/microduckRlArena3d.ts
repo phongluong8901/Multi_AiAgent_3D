@@ -69,15 +69,22 @@ import {
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
 import { cancelWindowSwing } from '../physics/windowSwing';
 import {
+  getRealMicroDuckFootWorldPos,
   getRealMicroDuckMouthTipWorldPos,
   setRealMicroDuckJawOverride,
 } from '../characters/microduck/microduckRealModel';
 
-export type RlArenaMode = 'ball_kick' | 'ground_pick' | 'step_up' | 'slam_foraging';
+export type RlArenaMode =
+  | 'ball_kick'
+  | 'ground_pick'
+  | 'step_up'
+  | 'slam_foraging'
+  | 'roller_rink';
 
 type BallKickPhase = 'APPROACH' | 'KICK' | 'WATCH_BALL';
 type GroundPickStage = 'APPROACH' | 'PICK' | 'CARRY_TO_PAD' | 'DROP' | 'RECOVER';
 type StepUpStage = 'APPROACH' | 'SETTLE' | 'CLIMB' | 'CELEBRATE' | 'DESCEND';
+type RollerRinkStage = 'SLALOM' | 'LIMBO_APPROACH' | 'LIMBO_CROUCH';
 type SlamForagingStage =
   | 'EXPLORE_OR_SEEK'
   | 'APPROACH_FOOD'
@@ -101,18 +108,30 @@ export interface ArenaCollectibleItem {
   group: THREE.Group;
   propGroup: THREE.Group;
   ringMesh: THREE.Mesh;
+  shadowMesh: THREE.Mesh;
 }
 
 const tmpMouthWorld = new THREE.Vector3();
 const tmpMouthLocal = new THREE.Vector3();
+const tmpFootWorld = new THREE.Vector3();
+const tmpFootLocal = new THREE.Vector3();
 
 // Shared 3D perspective constants (must match avatarGroup tilt & depth scale)
 export const ARENA_TILT_X = 0.44; // ~25.2 deg downward diorama view
 export const ARENA_WORLD_SCALE = 0.84;
 const SLAM_WORLD_SCALE = 0.38;
+const ROLLER_RINK_HALF_X = 0.44;
+const ROLLER_RINK_HALF_Y = 1.24; // ~2.48m long skating track across the desktop
 
 function getActiveWorldScale(): number {
-  return arenaMode === 'slam_foraging' ? SLAM_WORLD_SCALE : ARENA_WORLD_SCALE;
+  if (arenaMode === 'slam_foraging') return SLAM_WORLD_SCALE;
+  if (arenaMode === 'roller_rink') {
+    const modelScale = appState.modelScale || 1.0;
+    const availW = Math.max(480, appState.W - 72);
+    const fitScale = availW / (ROLLER_RINK_HALF_Y * 2.12 * MICRODUCK_METERS_TO_PX * modelScale);
+    return THREE.MathUtils.clamp(fitScale, 0.46, 0.78);
+  }
+  return ARENA_WORLD_SCALE;
 }
 
 const ARENA_HALF_X = 0.42; // Depth in MuJoCo X (Three.js Z)
@@ -148,11 +167,23 @@ let arenaCenterY = 600;
 let ballKickPhase: BallKickPhase = 'APPROACH';
 let groundPickStage: GroundPickStage = 'APPROACH';
 let stepUpStage: StepUpStage = 'APPROACH';
+let rollerRinkStage: RollerRinkStage = 'SLALOM';
 let stepFallTimer = 0;
+let stepLaneIdx = 0;
+let stepSuccessFlashTimer = 0;
+let stepDescendLanded = false;
+const STEP_LANES_X_MJ: ReadonlyArray<number> = [0, -0.10, 0.10];
+let rollerFallTimer = 0;
+let rollerWaypointIdx = 0;
+let rollerLapsCompleted = 0;
+let rollerLimboClearedThisLap = false;
+let rollerLimboFlashTimer = 0;
+let rollerSparkCooldown = 0;
 let phaseTimer = 0;
 let sessionElapsed = 0;
 let roundsCompleted = 0;
 let goalsScored = 0;
+let reboundShotsThisRound = 0;
 let itemsCollectedCount = 0;
 let stepsClimbed = 0;
 let goalScoredThisShot = false;
@@ -166,6 +197,50 @@ let arenaGroup: THREE.Group | null = null;
 let soccerGroup: THREE.Group | null = null;
 let pickGroup: THREE.Group | null = null;
 let stepGroup: THREE.Group | null = null;
+let stepBeaconMats: THREE.MeshStandardMaterial[] = [];
+let stepLandingRingMesh: THREE.Mesh | null = null;
+let rollerRinkGroup: THREE.Group | null = null;
+let goalBackNetMesh: THREE.Mesh | null = null;
+let goalBackNetBaseX = 0;
+let ballShadowMesh: THREE.Mesh | null = null;
+let ballTrailLine: THREE.Line | null = null;
+let ballTrailPositions: Float32Array | null = null;
+const ballTrailPts: Array<{ x: number; y: number; z: number }> = [];
+const BALL_TRAIL_MAX = 20;
+
+let rollerLimboBarMat: THREE.MeshStandardMaterial | null = null;
+let leftSkateTrailLine: THREE.Line | null = null;
+let rightSkateTrailLine: THREE.Line | null = null;
+let leftSkateTrailPositions: Float32Array | null = null;
+let rightSkateTrailPositions: Float32Array | null = null;
+const leftSkateTrailPts: Array<{ x: number; y: number; z: number }> = [];
+const rightSkateTrailPts: Array<{ x: number; y: number; z: number }> = [];
+const SKATE_TRAIL_MAX = 44;
+
+// Long Roller / Ice Rink S-curve 6-cone slalom & Limbo Bar runway (MuJoCo meters)
+const ROLLER_SLALOM_CONES: ReadonlyArray<{ xMj: number; yMj: number }> = [
+  { xMj: -0.24, yMj: -0.84 },
+  { xMj: 0.02, yMj: -0.50 },
+  { xMj: -0.24, yMj: -0.16 },
+  { xMj: 0.02, yMj: 0.18 },
+  { xMj: -0.24, yMj: 0.52 },
+  { xMj: 0.02, yMj: 0.84 },
+];
+const ROLLER_LIMBO_X_MJ = 0.24;
+const ROLLER_LIMBO_Y_MJ = 0.0;
+const ROLLER_LIMBO_HEIGHT_M = 0.155;
+const ROLLER_SLALOM_WAYPOINTS: ReadonlyArray<{ xMj: number; yMj: number }> = [
+  { xMj: -0.30, yMj: -0.96 },
+  { xMj: -0.08, yMj: -0.68 },
+  { xMj: -0.32, yMj: -0.34 },
+  { xMj: -0.08, yMj: 0.0 },
+  { xMj: -0.32, yMj: 0.34 },
+  { xMj: -0.08, yMj: 0.68 },
+  { xMj: -0.20, yMj: 1.02 },
+  { xMj: 0.22, yMj: 1.02 },
+  { xMj: ROLLER_LIMBO_X_MJ, yMj: 0.62 },
+  { xMj: ROLLER_LIMBO_X_MJ, yMj: 0.34 },
+];
 let slamGroup: THREE.Group | null = null;
 let slamWallsGroup: THREE.Group | null = null;
 let slamKeepOutGroup: THREE.Group | null = null;
@@ -296,8 +371,15 @@ function computeArenaCenter() {
   const halfY =
     arenaMode === 'slam_foraging'
       ? SLAM_HALF_Y + 0.04
-      : Math.max(ARENA_HALF_Y, ARENA_GOAL_Y + ARENA_GOAL_DEPTH) + 0.04;
-  const halfX = arenaMode === 'slam_foraging' ? SLAM_HALF_X : ARENA_HALF_X;
+      : arenaMode === 'roller_rink'
+        ? ROLLER_RINK_HALF_Y + 0.04
+        : Math.max(ARENA_HALF_Y, ARENA_GOAL_Y + ARENA_GOAL_DEPTH) + 0.04;
+  const halfX =
+    arenaMode === 'slam_foraging'
+      ? SLAM_HALF_X
+      : arenaMode === 'roller_rink'
+        ? ROLLER_RINK_HALF_X
+        : ARENA_HALF_X;
   const halfSpanX = halfY * s;
   const minCenterX = halfSpanX + 24;
   const maxCenterX = Math.max(minCenterX, appState.W - halfSpanX - 24);
@@ -451,6 +533,8 @@ function buildSoccerSubgroup(parent: THREE.Group) {
   backNet.rotation.y = Math.PI / 2;
   backNet.position.set(gd, gh * 0.45, 0);
   goalGroup.add(backNet);
+  goalBackNetMesh = backNet;
+  goalBackNetBaseX = gd;
 
   for (const sgn of [-1, 1]) {
     const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(gd, gh * 0.9, 5, 6), netMat);
@@ -463,8 +547,193 @@ function buildSoccerSubgroup(parent: THREE.Group) {
   goalGroup.add(topNet);
 
   sg.add(goalGroup);
+
+  // Dynamic ground contact shadow under the 3D soccer ball
+  const shadowRadius = BALL_RADIUS * MICRODUCK_METERS_TO_PX * 1.15;
+  ballShadowMesh = new THREE.Mesh(
+    new THREE.CircleGeometry(shadowRadius, 22),
+    new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  ballShadowMesh.rotation.x = -Math.PI / 2;
+  ballShadowMesh.position.set(0, 1.8, 0);
+  ballShadowMesh.visible = false;
+  sg.add(ballShadowMesh);
+
+  // Pre-allocated 3D ball motion trail line
+  ballTrailPositions = new Float32Array(BALL_TRAIL_MAX * 3);
+  const trailGeo = new THREE.BufferGeometry();
+  trailGeo.setAttribute('position', new THREE.BufferAttribute(ballTrailPositions, 3));
+  trailGeo.setDrawRange(0, 0);
+  ballTrailLine = new THREE.Line(
+    trailGeo,
+    new THREE.LineBasicMaterial({
+      color: 0xfbbf24,
+      transparent: true,
+      opacity: 0.78,
+    })
+  );
+  sg.add(ballTrailLine);
+  ballTrailPts.length = 0;
+
   parent.add(sg);
   soccerGroup = sg;
+}
+
+function clearBallTrail() {
+  ballTrailPts.length = 0;
+  if (ballTrailLine) {
+    ballTrailLine.geometry.setDrawRange(0, 0);
+  }
+}
+
+function clearSkateTrails() {
+  leftSkateTrailPts.length = 0;
+  rightSkateTrailPts.length = 0;
+  if (leftSkateTrailLine) {
+    leftSkateTrailLine.geometry.setDrawRange(0, 0);
+  }
+  if (rightSkateTrailLine) {
+    rightSkateTrailLine.geometry.setDrawRange(0, 0);
+  }
+}
+
+function buildRollerRinkSubgroup(parent: THREE.Group) {
+  const rg = new THREE.Group();
+  rg.name = 'rl_arena_roller_rink_layer';
+
+  // Pure floating 3D slalom cones & Limbo Bar (no floor backdrop / rink plate)
+  // 6 Orange-White Slalom Cones along the long S-curve
+  const coneOrangeMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.32,
+    metalness: 0.15,
+    emissive: 0xea580c,
+    emissiveIntensity: 0.25,
+  });
+  const coneWhiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.28,
+    metalness: 0.1,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.18,
+  });
+  const coneBaseMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.35,
+  });
+  for (const c of ROLLER_SLALOM_CONES) {
+    const cg = new THREE.Group();
+    cg.position.set(c.yMj * MICRODUCK_METERS_TO_PX, 0, c.xMj * MICRODUCK_METERS_TO_PX);
+
+    const base = new THREE.Mesh(new THREE.BoxGeometry(26, 4.5, 26), coneBaseMat);
+    base.position.y = 2.25;
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(10.5, 42, 16), coneOrangeMat);
+    cone.position.y = 23.5;
+    const stripe = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 7.6, 8.5, 16), coneWhiteMat);
+    stripe.position.y = 24;
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(16, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 1.2;
+    cg.add(base, cone, stripe, shadow);
+    rg.add(cg);
+  }
+
+  // Limbo Bar Archway on the return straight (duck crouches underneath!)
+  const limboX = ROLLER_LIMBO_Y_MJ * MICRODUCK_METERS_TO_PX;
+  const limboZ = ROLLER_LIMBO_X_MJ * MICRODUCK_METERS_TO_PX;
+  const limboH = ROLLER_LIMBO_HEIGHT_M * MICRODUCK_METERS_TO_PX;
+  const limboHalfSpanZ = 0.145 * MICRODUCK_METERS_TO_PX;
+
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.25,
+    metalness: 0.55,
+  });
+  rollerLimboBarMat = new THREE.MeshStandardMaterial({
+    color: 0x22d3ee,
+    roughness: 0.22,
+    metalness: 0.35,
+    emissive: 0x06b6d4,
+    emissiveIntensity: 0.58,
+  });
+
+  const limboGroup = new THREE.Group();
+  limboGroup.position.set(limboX, 0, limboZ);
+
+  for (const sgn of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5.5, limboH + 14, 12), postMat);
+    post.position.set(0, (limboH + 14) * 0.5, sgn * limboHalfSpanZ);
+    const foot = new THREE.Mesh(new THREE.CylinderGeometry(11, 12, 4, 14), coneBaseMat);
+    foot.position.set(0, 2, sgn * limboHalfSpanZ);
+    limboGroup.add(post, foot);
+  }
+
+  // Horizontal glowing crossbar spanning across Z (width of the skating lane)
+  const bar = new THREE.Mesh(
+    new THREE.CylinderGeometry(4.2, 4.2, limboHalfSpanZ * 2 + 12, 14),
+    rollerLimboBarMat
+  );
+  bar.rotation.x = Math.PI / 2;
+  bar.position.set(0, limboH, 0);
+  limboGroup.add(bar);
+
+  // Floor target zone indicator beneath the limbo bar
+  const limboRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.08 * MICRODUCK_METERS_TO_PX, 0.098 * MICRODUCK_METERS_TO_PX, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0.65,
+      side: THREE.DoubleSide,
+    })
+  );
+  limboRing.rotation.x = -Math.PI / 2;
+  limboRing.position.set(0, 2.2, 0);
+  limboGroup.add(limboRing);
+  floorPulseRings.push(limboRing);
+
+  rg.add(limboGroup);
+
+  // Dual glowing skate glide trails behind the left and right roller skates
+  leftSkateTrailPositions = new Float32Array(SKATE_TRAIL_MAX * 3);
+  const leftGeo = new THREE.BufferGeometry();
+  leftGeo.setAttribute('position', new THREE.BufferAttribute(leftSkateTrailPositions, 3));
+  leftGeo.setDrawRange(0, 0);
+  leftSkateTrailLine = new THREE.Line(
+    leftGeo,
+    new THREE.LineBasicMaterial({ color: 0x22d3ee, transparent: true, opacity: 0.78 })
+  );
+  rg.add(leftSkateTrailLine);
+
+  rightSkateTrailPositions = new Float32Array(SKATE_TRAIL_MAX * 3);
+  const rightGeo = new THREE.BufferGeometry();
+  rightGeo.setAttribute('position', new THREE.BufferAttribute(rightSkateTrailPositions, 3));
+  rightGeo.setDrawRange(0, 0);
+  rightSkateTrailLine = new THREE.Line(
+    rightGeo,
+    new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.78 })
+  );
+  rg.add(rightSkateTrailLine);
+
+  clearSkateTrails();
+  parent.add(rg);
+  rollerRinkGroup = rg;
 }
 
 function buildPickSubgroup(parent: THREE.Group) {
@@ -510,6 +779,7 @@ function buildArenaStage() {
   buildSoccerSubgroup(root);
   buildPickSubgroup(root);
   buildStepSubgroup(root);
+  buildRollerRinkSubgroup(root);
   buildSlamSubgroup(root);
 
   scene.add(root);
@@ -910,54 +1180,95 @@ function buildSlamSubgroup(parent: THREE.Group) {
 function buildStepSubgroup(parent: THREE.Group) {
   const sg = new THREE.Group();
   sg.name = 'rl_arena_step_layer';
+  stepBeaconMats = [];
+  stepLandingRingMesh = null;
 
   const sx = STEP_CENTER_Y_MJ * MICRODUCK_METERS_TO_PX;
   const sz = STEP_CENTER_X_MJ * MICRODUCK_METERS_TO_PX;
   const w = STEP_HALF_Y_MJ * 2 * MICRODUCK_METERS_TO_PX;
   const h = STEP_HEIGHT_M * MICRODUCK_METERS_TO_PX;
   const d = STEP_HALF_X_MJ * 2 * MICRODUCK_METERS_TO_PX;
+  const frontX = STEP_FRONT_EDGE_Y_MJ * MICRODUCK_METERS_TO_PX;
 
   // Translucent holographic glass 25mm step platform block
   const block = new THREE.Mesh(
     new THREE.BoxGeometry(w, h, d),
     new THREE.MeshStandardMaterial({
       color: 0x0ea5e9,
-      roughness: 0.35,
-      metalness: 0.3,
+      roughness: 0.32,
+      metalness: 0.35,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.30,
     })
   );
   block.position.set(sx, h * 0.5, sz);
   sg.add(block);
 
-  // Top deck highlight plate
+  // Top deck highlight plate + crisp anti-slip grid lines
   const topPlate = new THREE.Mesh(
     new THREE.PlaneGeometry(w - 8, d - 8),
     new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.16,
+      opacity: 0.18,
       side: THREE.DoubleSide,
     })
   );
   topPlate.rotation.x = -Math.PI / 2;
-  topPlate.position.set(sx, h + 1.2, sz);
+  topPlate.position.set(sx, h + 1.1, sz);
   sg.add(topPlate);
 
-  // Glowing front riser edge strip so 25mm height stands out clearly in 3D
-  const riserEdge = new THREE.Mesh(
-    new THREE.BoxGeometry(6, h + 2, d + 4),
-    new THREE.MeshBasicMaterial({
-      color: 0xfbbf24,
-      transparent: true,
-      opacity: 0.85,
-    })
+  const deckGridPts: number[] = [];
+  const gxMin = sx - w * 0.46;
+  const gxMax = sx + w * 0.46;
+  const gzMin = sz - d * 0.46;
+  const gzMax = sz + d * 0.46;
+  for (let i = 0; i <= 6; i++) {
+    const t = i / 6;
+    const xLine = THREE.MathUtils.lerp(gxMin, gxMax, t);
+    const zLine = THREE.MathUtils.lerp(gzMin, gzMax, t);
+    deckGridPts.push(xLine, h + 1.5, gzMin, xLine, h + 1.5, gzMax);
+    deckGridPts.push(gxMin, h + 1.5, zLine, gxMax, h + 1.5, zLine);
+  }
+  const deckGridGeo = new THREE.BufferGeometry();
+  deckGridGeo.setAttribute('position', new THREE.Float32BufferAttribute(deckGridPts, 3));
+  const deckGrid = new THREE.LineSegments(
+    deckGridGeo,
+    new THREE.LineBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.34 })
   );
-  riserEdge.position.set(STEP_FRONT_EDGE_Y_MJ * MICRODUCK_METERS_TO_PX, h * 0.5 + 0.5, sz);
-  sg.add(riserEdge);
+  sg.add(deckGrid);
 
-  // Side accent strips
+  // Segmented amber/dark safety chevron riser strip along the 25mm vertical front lip
+  const segCount = 9;
+  const segDepth = d / segCount;
+  const amberMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.42,
+    roughness: 0.3,
+    metalness: 0.2,
+  });
+  const slateMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.45,
+    metalness: 0.4,
+  });
+  for (let i = 0; i < segCount; i++) {
+    const seg = new THREE.Mesh(
+      new THREE.BoxGeometry(6.5, h + 1.8, segDepth - 1.5),
+      i % 2 === 0 ? amberMat : slateMat
+    );
+    const zPos = sz - d * 0.5 + (i + 0.5) * segDepth;
+    seg.position.set(frontX, h * 0.5 + 0.4, zPos);
+    sg.add(seg);
+  }
+
+  // Side accent rails + 4 corner LED beacon posts
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.25,
+    metalness: 0.65,
+  });
   for (const sgn of [-1, 1]) {
     const sideEdge = new THREE.Mesh(
       new THREE.BoxGeometry(w, 4, 4),
@@ -965,22 +1276,78 @@ function buildStepSubgroup(parent: THREE.Group) {
     );
     sideEdge.position.set(sx, h + 1, sz + sgn * (d * 0.5 - 2));
     sg.add(sideEdge);
+
+    for (const xSgn of [-1, 1]) {
+      const px = sx + xSgn * (w * 0.46);
+      const pz = sz + sgn * (d * 0.46);
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.8, 22, 10), postMat);
+      post.position.set(px, h + 11, pz);
+      sg.add(post);
+
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.65,
+        roughness: 0.2,
+        metalness: 0.25,
+      });
+      stepBeaconMats.push(beaconMat);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(5.2, 12, 10), beaconMat);
+      cap.position.set(px, h + 23.5, pz);
+      sg.add(cap);
+    }
   }
 
-  // Landing target beacon ring on top of the 25mm step
+  // 3D 25mm Laser Elevation Gauge next to front-left edge (0mm floor tick -> 25mm deck laser)
+  const gaugeZ = sz - d * 0.5 - 22;
+  const gaugeX = frontX - 6;
+  const gaugePole = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.8, h + 28, 10), postMat);
+  gaugePole.position.set(gaugeX, (h + 28) * 0.5, gaugeZ);
+  sg.add(gaugePole);
+
+  const floorTick = new THREE.Mesh(
+    new THREE.BoxGeometry(16, 2.4, 2.4),
+    new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.85 })
+  );
+  floorTick.position.set(gaugeX + 8, 2.0, gaugeZ);
+  sg.add(floorTick);
+
+  const heightLaser = new THREE.Mesh(
+    new THREE.BoxGeometry(20, 3.0, 3.0),
+    new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.92 })
+  );
+  heightLaser.position.set(gaugeX + 10, h + 0.5, gaugeZ);
+  sg.add(heightLaser);
+
+  // Start approach pad ring on the floor in front of the 25mm step
+  const startRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.068 * MICRODUCK_METERS_TO_PX, 0.082 * MICRODUCK_METERS_TO_PX, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+    })
+  );
+  startRing.rotation.x = -Math.PI / 2;
+  startRing.position.set(-0.28 * MICRODUCK_METERS_TO_PX, 2.0, sz);
+  sg.add(startRing);
+
+  // Landing target beacon ring on top of the 25mm step (tracks active climb lane)
   const landingRing = new THREE.Mesh(
     new THREE.RingGeometry(0.085 * MICRODUCK_METERS_TO_PX, 0.105 * MICRODUCK_METERS_TO_PX, 32),
     new THREE.MeshBasicMaterial({
       color: 0x34d399,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.84,
       side: THREE.DoubleSide,
     })
   );
   landingRing.rotation.x = -Math.PI / 2;
-  landingRing.position.set((STEP_FRONT_EDGE_Y_MJ + 0.24) * MICRODUCK_METERS_TO_PX, h + 1.8, sz);
+  landingRing.position.set((STEP_FRONT_EDGE_Y_MJ + 0.24) * MICRODUCK_METERS_TO_PX, h + 2.0, sz);
   sg.add(landingRing);
   floorPulseRings.push(landingRing);
+  stepLandingRingMesh = landingRing;
 
   parent.add(sg);
   stepGroup = sg;
@@ -1064,21 +1431,27 @@ function spawnCollectiblesWave() {
   clearCollectibles();
   if (!arenaGroup) return;
 
+  // 4 widely spaced grounded items across the 3D floor for realistic multi-step walking routes
   const presets: Array<{ xMj: number; yMj: number; kind: ArenaCollectibleItem['kind'] }> = [
     {
-      xMj: -0.22 + (Math.random() - 0.5) * 0.12,
-      yMj: -0.05 + (Math.random() - 0.5) * 0.16,
+      xMj: 0.24 + (Math.random() - 0.5) * 0.08,
+      yMj: -0.08 + (Math.random() - 0.5) * 0.12,
       kind: 'cube',
     },
     {
-      xMj: 0.16 + (Math.random() - 0.5) * 0.12,
-      yMj: 0.26 + (Math.random() - 0.5) * 0.16,
+      xMj: -0.26 + (Math.random() - 0.5) * 0.08,
+      yMj: 0.22 + (Math.random() - 0.5) * 0.12,
       kind: 'battery',
     },
     {
-      xMj: -0.08 + (Math.random() - 0.5) * 0.12,
+      xMj: 0.22 + (Math.random() - 0.5) * 0.08,
       yMj: 0.44 + (Math.random() - 0.5) * 0.1,
       kind: 'core',
+    },
+    {
+      xMj: -0.10 + (Math.random() - 0.5) * 0.08,
+      yMj: 0.48 + (Math.random() - 0.5) * 0.08,
+      kind: 'cube',
     },
   ];
 
@@ -1088,6 +1461,20 @@ function spawnCollectiblesWave() {
 
     const propGroup = buildCollectibleProp(p.kind);
     itemGroup.add(propGroup);
+
+    const shadowMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(15.5, 18),
+      new THREE.MeshBasicMaterial({
+        color: 0x0f172a,
+        transparent: true,
+        opacity: 0.36,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    shadowMesh.rotation.x = -Math.PI / 2;
+    shadowMesh.position.y = 1.2;
+    itemGroup.add(shadowMesh);
 
     const ringMesh = new THREE.Mesh(
       new THREE.RingGeometry(18, 25, 24),
@@ -1114,6 +1501,7 @@ function spawnCollectiblesWave() {
       group: itemGroup,
       propGroup,
       ringMesh,
+      shadowMesh,
     });
   });
 
@@ -1128,6 +1516,8 @@ function spawnFreshArenaBall() {
   activeKickSide = bx > 0.02 ? 'left' : bx < -0.02 ? 'right' : activeKickSide === 'right' ? 'left' : 'right';
   setRlBallWorldPose(bx, by, BALL_RADIUS, 0, 0, 0);
   goalScoredThisShot = false;
+  reboundShotsThisRound = 0;
+  clearBallTrail();
 }
 
 function disposeArenaStage() {
@@ -1149,6 +1539,21 @@ function disposeArenaStage() {
   soccerGroup = null;
   pickGroup = null;
   stepGroup = null;
+  stepBeaconMats = [];
+  stepLandingRingMesh = null;
+  rollerRinkGroup = null;
+  goalBackNetMesh = null;
+  ballShadowMesh = null;
+  ballTrailLine = null;
+  ballTrailPositions = null;
+  ballTrailPts.length = 0;
+  rollerLimboBarMat = null;
+  leftSkateTrailLine = null;
+  rightSkateTrailLine = null;
+  leftSkateTrailPositions = null;
+  rightSkateTrailPositions = null;
+  leftSkateTrailPts.length = 0;
+  rightSkateTrailPts.length = 0;
   slamGroup = null;
   slamWallsGroup = null;
   slamKeepOutGroup = null;
@@ -1180,7 +1585,7 @@ function notifyHudChanged() {
 
 export function startRlArena3d(
   mode: RlArenaMode,
-  options?: { autoRoam?: boolean }
+  options?: { autoRoam?: boolean; startAtLimbo?: boolean }
 ): boolean {
   if (
     appState.builtinModelType !== 'microduck' ||
@@ -1228,6 +1633,7 @@ export function startRlArena3d(
   if (soccerGroup) soccerGroup.visible = mode === 'ball_kick';
   if (pickGroup) pickGroup.visible = mode === 'ground_pick';
   if (stepGroup) stepGroup.visible = mode === 'step_up';
+  if (rollerRinkGroup) rollerRinkGroup.visible = mode === 'roller_rink';
   if (slamGroup) slamGroup.visible = mode === 'slam_foraging';
 
   setRlStepPlatformPose(
@@ -1334,17 +1740,45 @@ export function startRlArena3d(
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
     setRlCommand({ vx: 0.14, vy: 0, wz: 0 });
     arenaSpeak('[RL-ARENA] Mở sàn 3D gắp đồ! Vịt đang đi lại trên sàn để nhặt từng vật phẩm!');
+  } else if (mode === 'roller_rink') {
+    setRlArenaBounds(0.42, 1.18);
+    hideRlBall();
+    clearCollectibles();
+    clearSkateTrails();
+    void preloadRlPolicy('roller');
+    void preloadRlPolicy('roller_crouch');
+    rollerLapsCompleted = alreadyOpen ? rollerLapsCompleted : 0;
+    rollerFallTimer = 0;
+    rollerLimboClearedThisLap = false;
+    rollerLimboFlashTimer = 0;
+    rollerSparkCooldown = 0;
+    if (options?.startAtLimbo) {
+      rollerRinkStage = 'LIMBO_APPROACH';
+      rollerWaypointIdx = ROLLER_SLALOM_WAYPOINTS.length - 1;
+      resetMicroDuckRlAtPose(ROLLER_LIMBO_X_MJ, 0.62, -Math.PI * 0.5, false);
+      arenaSpeak('[RL-ARENA] Mở sân trượt băng/Patin đường dài 3D! Vịt đang lấy đà cúi thấp luồn qua xà Limbo!');
+    } else {
+      rollerRinkStage = 'SLALOM';
+      rollerWaypointIdx = 1;
+      resetMicroDuckRlAtPose(-0.30, -0.96, Math.PI * 0.42, false);
+      arenaSpeak('[RL-ARENA] Mở đường trượt băng/Patin 3D dài 2.5m! Vịt đang lướt chữ S qua 6 cọc tiêu và luồn xà Limbo!');
+    }
+    setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+    setRlCommand({ vx: 0.44, vy: 0, wz: 0 });
   } else {
     setRlArenaBounds(0.34, 0.56);
     hideRlBall();
     clearCollectibles();
     stepsClimbed = alreadyOpen ? stepsClimbed : 0;
+    stepLaneIdx = 0;
+    stepSuccessFlashTimer = 0;
+    stepDescendLanded = false;
     void preloadRlPolicy('step_up');
     resetMicroDuckRlAtPose(0, -0.32, Math.PI * 0.5, false);
     stepUpStage = 'APPROACH';
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
     setRlCommand({ vx: 0.14, vy: 0, wz: 0 });
-    arenaSpeak('[RL-ARENA] Mở bậc thềm 3D cao 25mm! Vịt đang tiến lại mép bậc để bước lên...');
+    arenaSpeak('[RL-ARENA] Mở bệ leo bậc thềm 3D cao 25mm (có thước laser & đèn dẫn đường)! Vịt đang tiến lại mép bậc...');
   }
 
   arenaActive = true;
@@ -1431,36 +1865,149 @@ function updateCollectiblesVisuals(delta: number, elapsed: number) {
         arenaGroup.worldToLocal(tmpMouthLocal);
         it.group.position.set(tmpMouthLocal.x, tmpMouthLocal.y - 11, tmpMouthLocal.z);
       }
-      it.propGroup.rotation.y = elapsed * 1.4;
+      // Steady firm grip in beak (no wild arcade spinning)
+      it.propGroup.rotation.y = 0;
       it.propGroup.position.y = 0;
       it.propGroup.scale.setScalar(0.72);
       it.ringMesh.visible = false;
+      it.shadowMesh.visible = false;
     } else if (!it.collected) {
-      it.propGroup.rotation.y = elapsed * 2.1 + i * 1.3;
-      it.propGroup.position.y = Math.sin(elapsed * 3.4 + i) * 4.5;
+      // Solidly grounded on the floor with contact shadow (no floating sine bobbing)
+      it.propGroup.rotation.y = elapsed * 0.55 + i * 1.1;
+      it.propGroup.position.y = 0;
+      it.shadowMesh.visible = true;
       const isTarget = i === activeItemIdx && arenaMode === 'ground_pick';
-      const ringScale = isTarget ? 1.0 + Math.sin(elapsed * 7.0) * 0.16 : 0.88;
+      const ringScale = isTarget ? 1.0 + Math.sin(elapsed * 7.0) * 0.14 : 0.88;
       it.ringMesh.scale.setScalar(ringScale);
       (it.ringMesh.material as THREE.MeshBasicMaterial).color.setHex(isTarget ? 0xfbbf24 : 0x34d399);
-      (it.ringMesh.material as THREE.MeshBasicMaterial).opacity = isTarget ? 0.9 : 0.45;
+      (it.ringMesh.material as THREE.MeshBasicMaterial).opacity = isTarget ? 0.9 : 0.42;
     } else if (it.collectAnim < 1) {
-      it.collectAnim = Math.min(1, it.collectAnim + delta * 2.4);
+      // Parabolic gravity free-fall from beak + 2 damped physical bounces onto the drop pad
+      it.collectAnim = Math.min(1, it.collectAnim + delta * 1.45);
       const t = it.collectAnim;
-      const ease = 1 - Math.pow(1 - t, 3);
       const slotAngle = (i / Math.max(1, collectibles.length)) * Math.PI * 2;
-      const destX = padX + Math.cos(slotAngle) * 18;
-      const destZ = padZ + Math.sin(slotAngle) * 18;
+      const destX = padX + Math.cos(slotAngle) * 20;
+      const destZ = padZ + Math.sin(slotAngle) * 20;
       const sx = it.dropStartPos ? it.dropStartPos.x : it.yMj * MICRODUCK_METERS_TO_PX;
-      const sy = it.dropStartPos ? it.dropStartPos.y : 20;
+      const sy = Math.max(12, it.dropStartPos ? it.dropStartPos.y : 26);
       const sz = it.dropStartPos ? it.dropStartPos.z : it.xMj * MICRODUCK_METERS_TO_PX;
-      const curX = THREE.MathUtils.lerp(sx, destX, ease);
-      const curZ = THREE.MathUtils.lerp(sz, destZ, ease);
-      const curY = THREE.MathUtils.lerp(sy, 6, ease) + Math.sin(t * Math.PI) * 18;
+
+      const horizT = Math.min(1, t / 0.85);
+      const horizEase = 1 - Math.pow(1 - horizT, 2);
+      const curX = THREE.MathUtils.lerp(sx, destX, horizEase);
+      const curZ = THREE.MathUtils.lerp(sz, destZ, horizEase);
+
+      let curY = 0;
+      if (t < 0.55) {
+        const u = t / 0.55;
+        curY = sy * (1 - u * u);
+      } else if (t < 0.82) {
+        const u1 = (t - 0.55) / 0.27;
+        curY = 4 * 15 * u1 * (1 - u1);
+      } else {
+        const u2 = (t - 0.82) / 0.18;
+        curY = 4 * 5.0 * u2 * (1 - u2);
+      }
+
       it.group.position.set(curX, curY, curZ);
-      it.propGroup.scale.setScalar(THREE.MathUtils.lerp(0.72, 0.66, ease));
+      it.propGroup.position.y = 0;
+      it.propGroup.scale.setScalar(THREE.MathUtils.lerp(0.72, 0.66, horizEase));
       it.ringMesh.visible = false;
+      it.shadowMesh.visible = true;
+      it.shadowMesh.position.y = -curY + 1.2;
+      const shScale = THREE.MathUtils.clamp(1 - curY / 90, 0.45, 1.0);
+      it.shadowMesh.scale.setScalar(shScale);
+      (it.shadowMesh.material as THREE.MeshBasicMaterial).opacity = 0.34 * shScale;
     }
   }
+}
+
+function updateBallVisualFx(ball: {
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  visible: boolean;
+}) {
+  if (ballShadowMesh) {
+    ballShadowMesh.visible = ball.visible;
+    if (ball.visible) {
+      const bxThree = ball.y * MICRODUCK_METERS_TO_PX;
+      const bzThree = ball.x * MICRODUCK_METERS_TO_PX;
+      const heightAboveFloor = Math.max(0, ball.z - BALL_RADIUS);
+      const scale = THREE.MathUtils.clamp(1.0 - heightAboveFloor * 2.2, 0.42, 1.05);
+      ballShadowMesh.position.set(bxThree, 1.8, bzThree);
+      ballShadowMesh.scale.setScalar(scale);
+      (ballShadowMesh.material as THREE.MeshBasicMaterial).opacity = 0.42 * scale;
+    }
+  }
+
+  if (ballTrailLine && ballTrailPositions) {
+    const speed = Math.hypot(ball.vx, ball.vy, ball.vz);
+    if (ball.visible && speed > 0.26) {
+      const px = ball.y * MICRODUCK_METERS_TO_PX;
+      const py = Math.max(6, ball.z * MICRODUCK_METERS_TO_PX);
+      const pz = ball.x * MICRODUCK_METERS_TO_PX;
+      const last = ballTrailPts[ballTrailPts.length - 1];
+      if (!last || Math.hypot(px - last.x, py - last.y, pz - last.z) >= 5.5) {
+        ballTrailPts.push({ x: px, y: py, z: pz });
+        if (ballTrailPts.length > BALL_TRAIL_MAX) {
+          ballTrailPts.shift();
+        }
+      }
+    } else if (ballTrailPts.length > 0 && speed < 0.14) {
+      ballTrailPts.shift();
+    }
+
+    const n = ballTrailPts.length;
+    for (let i = 0; i < n; i++) {
+      const p = ballTrailPts[i];
+      ballTrailPositions[i * 3 + 0] = p.x;
+      ballTrailPositions[i * 3 + 1] = p.y;
+      ballTrailPositions[i * 3 + 2] = p.z;
+    }
+    const attr = ballTrailLine.geometry.getAttribute('position') as THREE.BufferAttribute;
+    attr.needsUpdate = true;
+    ballTrailLine.geometry.setDrawRange(0, n);
+  }
+}
+
+function appendSkateTrailPoint(
+  side: 'left' | 'right',
+  pts: Array<{ x: number; y: number; z: number }>,
+  line: THREE.Line | null,
+  positions: Float32Array | null,
+  speed: number
+) {
+  if (!arenaGroup || !line || !positions) return;
+  if (speed > 0.08 && getRealMicroDuckFootWorldPos(side, tmpFootWorld)) {
+    arenaGroup.updateWorldMatrix(true, false);
+    tmpFootLocal.copy(tmpFootWorld);
+    arenaGroup.worldToLocal(tmpFootLocal);
+    const px = tmpFootLocal.x;
+    const pz = tmpFootLocal.z;
+    const last = pts[pts.length - 1];
+    if (!last || Math.hypot(px - last.x, pz - last.z) >= 7.0) {
+      pts.push({ x: px, y: 2.6, z: pz });
+      if (pts.length > SKATE_TRAIL_MAX) {
+        pts.shift();
+      }
+    }
+  } else if (pts.length > 0 && speed <= 0.05) {
+    pts.shift();
+  }
+
+  const n = pts.length;
+  for (let i = 0; i < n; i++) {
+    positions[i * 3 + 0] = pts[i].x;
+    positions[i * 3 + 1] = pts[i].y;
+    positions[i * 3 + 2] = pts[i].z;
+  }
+  const attr = line.geometry.getAttribute('position') as THREE.BufferAttribute;
+  attr.needsUpdate = true;
+  line.geometry.setDrawRange(0, n);
 }
 
 export function updateRlArena3d(
@@ -1502,9 +2049,16 @@ export function updateRlArena3d(
       gm.emissive.setHex(goalFlashTimer > 0.05 ? 0xfacc15 : 0x1e293b);
       gm.emissiveIntensity = goalFlashTimer > 0.05 ? 0.55 + gPulse * 0.45 : 0.25;
     }
+    if (goalBackNetMesh) {
+      const ripple = goalFlashTimer > 0.05 ? Math.sin(goalFlashTimer * 28) * 11 * (goalFlashTimer / 1.85) : 0;
+      goalBackNetMesh.position.x = goalBackNetBaseX + ripple;
+    }
+  } else if (goalBackNetMesh && goalBackNetMesh.position.x !== goalBackNetBaseX) {
+    goalBackNetMesh.position.x = goalBackNetBaseX;
   }
 
   if (arenaMode === 'ball_kick') {
+    updateBallVisualFx(ball);
 
     if (ballKickPhase === 'APPROACH') {
       // Aim through the ball toward the center of the 3D goal using the selected foot pocket
@@ -1570,15 +2124,27 @@ export function updateRlArena3d(
       if (!goalScoredThisShot && by >= ARENA_GOAL_Y - 0.015 && Math.abs(bx) <= ARENA_GOAL_HALF_W) {
         goalScoredThisShot = true;
         goalsScored++;
-        goalFlashTimer = 1.6;
+        goalFlashTimer = 1.85;
         const goalScreen = projectMjToScreen(0, ARENA_GOAL_Y + 0.04, 0.1);
-        spawnParticles(goalScreen.x, goalScreen.y, 18, 0xfacc15);
+        spawnParticles(goalScreen.x, goalScreen.y, 22, 0xfacc15);
         spawnShockwave(goalScreen.x, goalScreen.y, 0x34d399);
         playSuccessChimeSound(goalScreen.x);
-        appState.setExpression('happy', 3.0);
+        appState.setExpression('happy', 3.2);
         appState.changeMood(8);
+        setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 1.55 });
         arenaSpeak(`[RL-ARENA] VÀO!! Bàn thắng thứ ${goalsScored} trên sân 3D MuJoCo!`);
         syncHudDisplay();
+      } else if (!goalScoredThisShot) {
+        // Watch the rolling ball smoothly with head tracking
+        const lookErr = wrapPi(Math.atan2(ball.y - ry, ball.x - rx) - ryaw);
+        setRlCommand({
+          vx: 0,
+          vy: 0,
+          wz: 0,
+          headYaw: THREE.MathUtils.clamp(lookErr * 0.75, -0.55, 0.55),
+          headPitch: 0.16,
+          neckPitch: -0.02,
+        });
       }
 
       if (goalScoredThisShot) {
@@ -1616,17 +2182,41 @@ export function updateRlArena3d(
         setRlBallWorldPose(bx, by, Math.max(BALL_RADIUS, ball.z), bvx, bvy, ball.vz * 0.8);
       }
 
-      const waitLimit = goalScoredThisShot ? 1.55 : 2.35;
-      if (phaseTimer > waitLimit) {
-        roundsCompleted++;
-        if (autoRoamSession && roundsCompleted >= 2) {
-          stopRlArena3d(false);
-          return;
+      const ballSpeed = Math.hypot(ball.vx, ball.vy);
+      const waitLimit = goalScoredThisShot ? 2.35 : 2.25;
+      const readyForRebound = !goalScoredThisShot && phaseTimer > 1.35 && ballSpeed < 0.08;
+      if (phaseTimer > waitLimit || readyForRebound) {
+        const playableRebound =
+          !goalScoredThisShot &&
+          reboundShotsThisRound < 2 &&
+          Math.abs(ball.x) < ARENA_HALF_X - 0.04 &&
+          ball.y > -ARENA_HALF_Y + 0.05 &&
+          ball.y < ARENA_GOAL_Y - 0.04;
+
+        if (playableRebound) {
+          reboundShotsThisRound++;
+          activeKickSide =
+            ball.x > 0.02
+              ? 'left'
+              : ball.x < -0.02
+                ? 'right'
+                : activeKickSide === 'right'
+                  ? 'left'
+                  : 'right';
+          ballKickPhase = 'APPROACH';
+          phaseTimer = 0;
+          setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+        } else {
+          roundsCompleted++;
+          if (autoRoamSession && roundsCompleted >= 2) {
+            stopRlArena3d(false);
+            return;
+          }
+          spawnFreshArenaBall();
+          ballKickPhase = 'APPROACH';
+          phaseTimer = 0;
+          setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
         }
-        spawnFreshArenaBall();
-        ballKickPhase = 'APPROACH';
-        phaseTimer = 0;
-        setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       }
     }
   } else if (arenaMode === 'ground_pick') {
@@ -1784,7 +2374,7 @@ export function updateRlArena3d(
         if (!nextItem) {
           const padScr = projectMjToScreen(DROP_PAD_X_MJ, DROP_PAD_Y_MJ, 0.06);
           spawnParticles(padScr.x, padScr.y, 18, 0xfbbf24);
-          arenaSpeak('[RL-ARENA] Đã gắp bằng mỏ và mang đủ 3 vật phẩm về ô thu gom 3D!');
+          arenaSpeak(`[RL-ARENA] Đã gắp bằng mỏ và mang đủ ${collectibles.length} vật phẩm về ô thu gom 3D!`);
           roundsCompleted++;
           if (autoRoamSession) {
             stopRlArena3d(false);
@@ -1800,58 +2390,245 @@ export function updateRlArena3d(
     }
   } else if (arenaMode === 'slam_foraging') {
     updateSlamForagingMode(frame, delta, elapsed);
+  } else if (arenaMode === 'roller_rink') {
+    // 3D Roller Rink Slalom & Limbo Mode
+    const tv = getMicroDuckTrunkVelocity();
+    const skateSpeed = Math.hypot(tv.vx, tv.vy);
+    appendSkateTrailPoint('left', leftSkateTrailPts, leftSkateTrailLine, leftSkateTrailPositions, skateSpeed);
+    appendSkateTrailPoint('right', rightSkateTrailPts, rightSkateTrailLine, rightSkateTrailPositions, skateSpeed);
+
+    if (rollerSparkCooldown > 0) {
+      rollerSparkCooldown = Math.max(0, rollerSparkCooldown - delta);
+    }
+    if (rollerLimboFlashTimer > 0) {
+      rollerLimboFlashTimer = Math.max(0, rollerLimboFlashTimer - delta);
+      if (rollerLimboBarMat) {
+        const pulse = Math.sin(rollerLimboFlashTimer * 20) * 0.5 + 0.5;
+        rollerLimboBarMat.color.setHex(rollerLimboFlashTimer > 0.05 ? 0xfacc15 : 0x22d3ee);
+        rollerLimboBarMat.emissive.setHex(rollerLimboFlashTimer > 0.05 ? 0xf59e0b : 0x06b6d4);
+        rollerLimboBarMat.emissiveIntensity = rollerLimboFlashTimer > 0.05 ? 0.6 + pulse * 0.4 : 0.58;
+      }
+    }
+
+    // Upright safety guard if a sharp turn tips MicroDuck on its rollers
+    if (!frame.isStandingUpright && rollerRinkStage !== 'LIMBO_CROUCH') {
+      rollerFallTimer += delta;
+      if (rollerFallTimer > 0.75) {
+        rollerFallTimer = 0;
+        const wp = ROLLER_SLALOM_WAYPOINTS[rollerWaypointIdx] || ROLLER_SLALOM_WAYPOINTS[0];
+        resetMicroDuckRlAtPose(wp.xMj, wp.yMj, ryaw, false);
+        clearSkateTrails();
+        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+      }
+    } else {
+      rollerFallTimer = 0;
+    }
+
+    if (rollerRinkStage === 'SLALOM') {
+      const wp = ROLLER_SLALOM_WAYPOINTS[rollerWaypointIdx];
+      const dx = wp.xMj - rx;
+      const dy = wp.yMj - ry;
+      const dist = Math.hypot(dx, dy);
+      const angleToWp = Math.atan2(dy, dx);
+      const yawErr = wrapPi(angleToWp - ryaw);
+      const cmdWz = THREE.MathUtils.clamp(yawErr * 1.55, -1.15, 1.15);
+      const cmdVx =
+        Math.abs(yawErr) > 0.85
+          ? 0.22
+          : THREE.MathUtils.clamp(0.38 + dist * 0.45, 0.38, 0.58) * Math.max(0.45, Math.cos(yawErr));
+
+      setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+      setRlCommand({
+        vx: cmdVx,
+        vy: 0,
+        wz: cmdWz,
+        headYaw: THREE.MathUtils.clamp(yawErr * 0.75, -0.52, 0.52),
+        headPitch: 0.1,
+        neckPitch: -0.02,
+      });
+
+      if (Math.abs(cmdWz) > 0.72 && skateSpeed > 0.12 && rollerSparkCooldown <= 0) {
+        rollerSparkCooldown = 0.2;
+        const scr = projectMjToScreen(rx, ry, 0.02);
+        spawnParticles(scr.x, scr.y, 4, 0x38bdf8);
+      }
+
+      if (dist < 0.15 || phaseTimer > 5.5) {
+        phaseTimer = 0;
+        if (rollerWaypointIdx < ROLLER_SLALOM_WAYPOINTS.length - 1) {
+          rollerWaypointIdx++;
+        } else {
+          rollerRinkStage = 'LIMBO_APPROACH';
+          rollerLimboClearedThisLap = false;
+        }
+      }
+    } else if (rollerRinkStage === 'LIMBO_APPROACH') {
+      // Align smoothly facing -Y_mj along the long runway toward the Limbo Bar archway
+      const entryX = ROLLER_LIMBO_X_MJ;
+      const entryY = ROLLER_LIMBO_Y_MJ + 0.32;
+      const targetYaw = -Math.PI * 0.5;
+      const dx = entryX - rx;
+      const dy = entryY - ry;
+      const dist = Math.hypot(dx, dy);
+      const yawErr = wrapPi(targetYaw - ryaw);
+
+      if (dist > 0.095) {
+        const ang = Math.atan2(dy, dx);
+        const err = wrapPi(ang - ryaw);
+        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+        setRlCommand({
+          vx: Math.abs(err) > 0.75 ? 0.22 : THREE.MathUtils.clamp(0.36 + dist * 0.38, 0.36, 0.52),
+          vy: 0,
+          wz: THREE.MathUtils.clamp(err * 1.5, -1.1, 1.1),
+          headYaw: THREE.MathUtils.clamp(err * 0.6, -0.45, 0.45),
+          headPitch: 0.12,
+        });
+      } else {
+        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+        setRlCommand({
+          vx: 0.26,
+          vy: 0,
+          wz: THREE.MathUtils.clamp(yawErr * 1.6, -1.1, 1.1),
+          headYaw: 0,
+          headPitch: 0.06,
+        });
+      }
+
+      const aligned = dist < 0.12 && Math.abs(yawErr) < 0.32;
+      if (aligned || phaseTimer > 4.5) {
+        if (!aligned) {
+          resetMicroDuckRlAtPose(entryX, entryY, targetYaw, false);
+        }
+        rollerRinkStage = 'LIMBO_CROUCH';
+        phaseTimer = 0;
+        rollerLimboClearedThisLap = false;
+        setRlPolicy('roller_crouch', { autoReturnPolicy: 'stand', durationSec: 3.6 });
+        applyExternalImpulse(Math.cos(targetYaw) * 0.30, Math.sin(targetYaw) * 0.30, 0);
+        playWhooshSound(appState.posX);
+      }
+    } else if (rollerRinkStage === 'LIMBO_CROUCH') {
+      if (skateSpeed > 0.1 && rollerSparkCooldown <= 0) {
+        rollerSparkCooldown = 0.18;
+        const scr = projectMjToScreen(rx, ry, 0.02);
+        spawnParticles(scr.x, scr.y, 4, 0x22d3ee);
+      }
+      if (!rollerLimboClearedThisLap && ry <= ROLLER_LIMBO_Y_MJ + 0.02 && phaseTimer > 0.35) {
+        rollerLimboClearedThisLap = true;
+        rollerLapsCompleted++;
+        rollerLimboFlashTimer = 1.6;
+        const barScr = projectMjToScreen(ROLLER_LIMBO_X_MJ, ROLLER_LIMBO_Y_MJ, ROLLER_LIMBO_HEIGHT_M);
+        spawnParticles(barScr.x, barScr.y, 18, 0xfacc15);
+        spawnShockwave(barScr.x, barScr.y, 0x22d3ee);
+        playSuccessChimeSound(barScr.x);
+        appState.setExpression('happy', 2.8);
+        appState.changeMood(7);
+        arenaSpeak(`[RL-ARENA] Vịt cúi trượt Patin luồn qua xà Limbo thành công (vòng ${rollerLapsCompleted})!`);
+      }
+
+      if (getActiveRlPolicy() === 'stand' || phaseTimer > 3.55) {
+        roundsCompleted++;
+        if (autoRoamSession && roundsCompleted >= 2) {
+          stopRlArena3d(false);
+          return;
+        }
+        rollerRinkStage = 'SLALOM';
+        rollerWaypointIdx = 0;
+        phaseTimer = 0;
+        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+        setRlCommand({ vx: 0.28, vy: 0, wz: 0 });
+      }
+    }
   } else {
     // Step-Up 25mm 3D Mode (APPROACH -> SETTLE in stand -> CLIMB -> CELEBRATE -> DESCEND)
+    const laneX = STEP_LANES_X_MJ[stepLaneIdx % STEP_LANES_X_MJ.length];
     const targetRy = STEP_FRONT_EDGE_Y_MJ - 0.105;
+
+    // Sync landing target ring & corner LED beacons with active climb stage
+    if (stepLandingRingMesh) {
+      stepLandingRingMesh.position.z = THREE.MathUtils.lerp(
+        stepLandingRingMesh.position.z,
+        laneX * MICRODUCK_METERS_TO_PX,
+        Math.min(1, delta * 6)
+      );
+    }
+    if (stepSuccessFlashTimer > 0) {
+      stepSuccessFlashTimer = Math.max(0, stepSuccessFlashTimer - delta);
+    }
+    for (const bm of stepBeaconMats) {
+      if (stepSuccessFlashTimer > 0.05) {
+        const pulse = Math.sin(stepSuccessFlashTimer * 22) * 0.5 + 0.5;
+        bm.color.setHex(pulse > 0.5 ? 0xfacc15 : 0x34d399);
+        bm.emissive.setHex(pulse > 0.5 ? 0xf59e0b : 0x10b981);
+        bm.emissiveIntensity = 0.65 + pulse * 0.45;
+      } else if (stepUpStage === 'CLIMB') {
+        bm.color.setHex(0xfbbf24);
+        bm.emissive.setHex(0xd97706);
+        bm.emissiveIntensity = 0.72;
+      } else if (stepUpStage === 'CELEBRATE') {
+        bm.color.setHex(0x34d399);
+        bm.emissive.setHex(0x059669);
+        bm.emissiveIntensity = 0.78;
+      } else if (stepUpStage === 'DESCEND') {
+        bm.color.setHex(0x7dd3fc);
+        bm.emissive.setHex(0x0284c7);
+        bm.emissiveIntensity = 0.52;
+      } else {
+        bm.color.setHex(0x38bdf8);
+        bm.emissive.setHex(0x0284c7);
+        bm.emissiveIntensity = 0.6;
+      }
+    }
+
     if (stepUpStage === 'APPROACH') {
       stepFallTimer = 0;
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, 0, targetRy, Math.PI * 0.5);
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, laneX, targetRy, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
         vx: Math.max(-0.14, Math.min(0.20, steer.vx)),
         vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
         wz: Math.max(-0.65, Math.min(0.65, steer.wz)),
         headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.65, -0.35, 0.35),
-        headPitch: 0.22,
-        neckPitch: -0.04,
+        headPitch: 0.24,
+        neckPitch: -0.02,
       });
       const distToEdge = STEP_FRONT_EDGE_Y_MJ - ry;
       const yawErr = Math.abs(wrapPi(Math.PI * 0.5 - ryaw));
       const alignedForStep =
-        distToEdge >= 0.092 &&
-        distToEdge <= 0.132 &&
-        Math.abs(rx) < 0.05 &&
-        yawErr < 0.14 &&
+        distToEdge >= 0.088 &&
+        distToEdge <= 0.138 &&
+        Math.abs(rx - laneX) < 0.065 &&
+        yawErr < 0.18 &&
         frame.isStandingUpright;
-      if ((alignedForStep && phaseTimer > 0.3) || phaseTimer > 4.5 || !frame.isStandingUpright) {
+      if ((alignedForStep && phaseTimer > 0.35) || phaseTimer > 5.5 || !frame.isStandingUpright) {
         if (!alignedForStep) {
-          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+          resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
         }
-        // Dừng ổn định bằng stand.onnx trước khi leo để 2 chân bám sàn chắc chắn (tránh vấp mép 25mm)
+        // Dừng ổn định bằng stand.onnx và liếc xuống quan sát mép bậc 25mm trước khi bước lên
         stepUpStage = 'SETTLE';
         phaseTimer = 0;
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.12, neckPitch: 0 });
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.34, neckPitch: 0.08 });
         setRlPolicy('stand');
       }
     } else if (stepUpStage === 'SETTLE') {
-      setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.12, neckPitch: 0 });
+      setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.34, neckPitch: 0.08 });
       if (!frame.isStandingUpright) {
-        resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+        resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
         setRlPolicy('stand');
       }
-      if (phaseTimer > 0.45 && frame.isStandingUpright) {
+      if (phaseTimer > 0.48 && frame.isStandingUpright) {
         stepUpStage = 'CLIMB';
         phaseTimer = 0;
         stepFallTimer = 0;
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0, neckPitch: 0 });
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headYaw: 0, headPitch: 0.08, neckPitch: 0 });
         setRlPolicy('step_up', { autoReturnPolicy: null, durationSec: 0 });
+        playWhooshSound(appState.posX);
       }
     } else if (stepUpStage === 'CLIMB') {
       if (!frame.isStandingUpright) {
         stepFallTimer += delta;
         if (stepFallTimer > 0.6) {
           stepFallTimer = 0;
-          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+          resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
           stepUpStage = 'SETTLE';
           phaseTimer = 0;
           setRlPolicy('stand');
@@ -1870,46 +2647,55 @@ export function updateRlArena3d(
         stepUpStage = 'CELEBRATE';
         phaseTimer = 0;
         stepFallTimer = 0;
-        setRlPolicy('stand');
         setRlCommand({ vx: 0, vy: 0, wz: 0 });
         if (onStep || (ry > STEP_FRONT_EDGE_Y_MJ + 0.08 && frame.rootZMj > 0.130 && frame.isStandingUpright)) {
           stepsClimbed++;
+          stepSuccessFlashTimer = 1.85;
           const scr = projectMjToScreen(rx, ry, STEP_HEIGHT_M + 0.08);
-          spawnParticles(scr.x, scr.y, 16, 0xfbbf24);
-          spawnShockwave(scr.x, scr.y, 0x38bdf8);
+          spawnParticles(scr.x, scr.y, 20, 0xfbbf24);
+          spawnShockwave(scr.x, scr.y, 0x34d399);
           playSuccessChimeSound(scr.x);
-          appState.setExpression('happy', 3.0);
+          appState.setExpression('happy', 3.2);
           appState.changeMood(6);
+          if (ry > STEP_FRONT_EDGE_Y_MJ + 0.125) {
+            setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 1.35 });
+          } else {
+            setRlPolicy('stand');
+          }
           arenaSpeak(`[RL-ARENA] MicroDuck đã bước lên bậc thềm 25mm thành công (lần ${stepsClimbed})!`);
           syncHudDisplay();
         } else {
-          resetMicroDuckRlAtPose(0, targetRy, Math.PI * 0.5, false);
+          resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
           stepUpStage = 'SETTLE';
           setRlPolicy('stand');
           arenaSpeak('[RL-ARENA] Đang căn lại tư thế đứng vững trước bậc 25mm...');
         }
       }
     } else if (stepUpStage === 'CELEBRATE') {
-      if (phaseTimer > 0.35) {
-        setRlCommand({ vx: 0, vy: 0, wz: 0 });
+      if (phaseTimer > 1.45 && getActiveRlPolicy() !== 'stand') {
+        setRlPolicy('stand');
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: -0.05 });
       }
-      if (phaseTimer > 2.0) {
+      if (phaseTimer > 2.2) {
         roundsCompleted++;
         if (autoRoamSession && roundsCompleted >= 2) {
           stopRlArena3d(false);
           return;
         }
+        stepLaneIdx = (stepLaneIdx + 1) % STEP_LANES_X_MJ.length;
+        stepDescendLanded = false;
         stepUpStage = 'DESCEND';
         phaseTimer = 0;
         stepFallTimer = 0;
         setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       }
     } else if (stepUpStage === 'DESCEND') {
+      const nextLaneX = STEP_LANES_X_MJ[stepLaneIdx % STEP_LANES_X_MJ.length];
       if (!frame.isStandingUpright) {
         stepFallTimer += delta;
         if (stepFallTimer > 0.55) {
           stepFallTimer = 0;
-          resetMicroDuckRlAtPose(0, -0.30, Math.PI * 0.5, false);
+          resetMicroDuckRlAtPose(nextLaneX, -0.30, Math.PI * 0.5, false);
           stepUpStage = 'APPROACH';
           phaseTimer = 0;
           setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
@@ -1918,16 +2704,26 @@ export function updateRlArena3d(
       } else {
         stepFallTimer = 0;
       }
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, 0, -0.30, Math.PI * 0.5);
+
+      // Trigger subtle floor landing effect the moment MicroDuck steps down off the 25mm ledge
+      if (!stepDescendLanded && ry < STEP_FRONT_EDGE_Y_MJ - 0.02 && frame.rootZMj < 0.128) {
+        stepDescendLanded = true;
+        const landScr = projectMjToScreen(rx, ry, 0.01);
+        spawnParticles(landScr.x, landScr.y, 8, 0x38bdf8);
+      }
+
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, nextLaneX, -0.30, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
         vx: Math.max(-0.15, Math.min(0.18, steer.vx)),
         vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
         wz: Math.max(-0.6, Math.min(0.6, steer.wz)),
+        headPitch: ry > STEP_FRONT_EDGE_Y_MJ - 0.04 ? 0.28 : 0.12,
+        headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.5, -0.35, 0.35),
       });
-      if ((steer.dist < 0.1 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 5.0) {
-        if (phaseTimer > 5.0 || !frame.isStandingUpright) {
-          resetMicroDuckRlAtPose(0, -0.30, Math.PI * 0.5, false);
+      if ((steer.dist < 0.11 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 5.2) {
+        if (phaseTimer > 5.2 || !frame.isStandingUpright) {
+          resetMicroDuckRlAtPose(nextLaneX, -0.30, Math.PI * 0.5, false);
         }
         stepUpStage = 'APPROACH';
         phaseTimer = 0;

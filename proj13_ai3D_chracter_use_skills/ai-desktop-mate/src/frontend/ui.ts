@@ -12,6 +12,7 @@ import type {
   toggleMiniScreenPanel as ToggleMiniScreenPanelFn,
 } from './features/miniScreenUi';
 import type { initSlamTrainingUi as InitSlamTrainingUiFn } from './features/slamTrainingUi';
+import type { initMasterMathUi as InitMasterMathUiFn } from './features/masterMathUi';
 
 let proj12Mod: typeof import('./features/proj12BrainUi') | null = null;
 let proj12InitPromise: Promise<typeof import('./features/proj12BrainUi')> | null = null;
@@ -123,6 +124,30 @@ function isSlamTrainingModalOpen(): boolean {
 }
 function getSlamModalHitboxRects() {
   return slamUiMod ? slamUiMod.getSlamModalHitboxRects() : [];
+}
+
+let masterMathUiMod: typeof import('./features/masterMathUi') | null = null;
+let masterMathInitPromise: Promise<typeof import('./features/masterMathUi')> | null = null;
+let masterMathDepsCache: Parameters<typeof InitMasterMathUiFn>[0] | null = null;
+function ensureMasterMathUi() {
+  if (masterMathUiMod) return Promise.resolve(masterMathUiMod);
+  if (!masterMathInitPromise) {
+    masterMathInitPromise = import('./features/masterMathUi').then((m) => {
+      masterMathUiMod = m;
+      if (masterMathDepsCache) m.initMasterMathUi(masterMathDepsCache);
+      return m;
+    });
+  }
+  return masterMathInitPromise;
+}
+function toggleMasterMathModal(force?: boolean) {
+  void ensureMasterMathUi().then((m) => m.toggleMasterMathModal(force));
+}
+function isMasterMathModalOpen(): boolean {
+  return masterMathUiMod ? masterMathUiMod.isMasterMathModalOpen() : false;
+}
+function getMasterMathHitboxRects() {
+  return masterMathUiMod ? masterMathUiMod.getMasterMathHitboxRects() : [];
 }
 import { appState } from '../core/state';
 import { applyRendererEcoQuality } from '../core/scene';
@@ -2327,6 +2352,7 @@ function closeOtherPopupModals(
     | 'filedash'
     | 'english'
     | 'dropzone'
+    | 'mastermath'
 ) {
   if (except !== 'workspace' && except !== 'toolforge' && isWorkspaceModalOpen()) {
     toggleWorkspaceModal(false);
@@ -2379,6 +2405,9 @@ function closeOtherPopupModals(
   }
   if (except !== 'dropzone') {
     hideSmartDropzoneFast();
+  }
+  if (except !== 'mastermath' && isMasterMathModalOpen()) {
+    toggleMasterMathModal(false);
   }
 }
 
@@ -4129,7 +4158,8 @@ export function syncHitboxToRust(force = false) {
 
   const cx = Math.round(appState.posX);
   const cy = Math.round(appState.posY - 85 * appState.modelScale);
-  const rad = Math.round(78 * appState.modelScale);
+  const isTouchCapable = (navigator.maxTouchPoints || 0) > 0;
+  const rad = Math.round((isTouchCapable ? 96 : 78) * appState.modelScale);
   const isDragging =
     appState.state === 'DRAGGING' ||
     appState.blackHoleWarpMode ||
@@ -4179,6 +4209,7 @@ export function syncHitboxToRust(force = false) {
     isLightboxModalOpen() ? 1 : 0,
     isSiriVoiceOverlayOpen() ? 1 : 0,
     isSlamTrainingModalOpen() ? 1 : 0,
+    isMasterMathModalOpen() ? 1 : 0,
     arenaKey,
   ].join('');
 
@@ -4326,7 +4357,11 @@ export function syncHitboxToRust(force = false) {
       }
     }
   }
-  uiRects.push(...getWebEggHitboxRects(), ...getSlamModalHitboxRects());
+  uiRects.push(
+    ...getWebEggHitboxRects(),
+    ...getSlamModalHitboxRects(),
+    ...getMasterMathHitboxRects()
+  );
 
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
     invoke('set_manual_interactive', { interactive: false }).catch(() => { });
@@ -4580,6 +4615,15 @@ export function initUi() {
   dockBtnRight?.addEventListener('click', () => toggleRightPanel());
   dockBtnPcControl?.addEventListener('click', () => togglePcControlModal());
   dockBtnStudio.addEventListener('click', () => toggleStudioModal());
+  document.getElementById('dock-btn-master-math')?.addEventListener('click', () => {
+    toggleMasterMathModal();
+  });
+  document.getElementById('btn-act-master-math')?.addEventListener('click', () => {
+    toggleMasterMathModal();
+  });
+  window.addEventListener('duck-open-master-math', () => {
+    toggleMasterMathModal(true);
+  });
   document.getElementById('dock-btn-slam')?.addEventListener('click', () => {
     toggleSlamTrainingModal();
   });
@@ -5277,13 +5321,20 @@ export function initUi() {
       speakMessage('[RL-PHYSICS] MuJoCo WASM đang khởi tạo hoặc bạn đang dùng nhân vật khác.');
       return;
     }
-    if (policy === 'ball_kick' || policy === 'ball_kick_left' || policy === 'ground_pick' || policy === 'step_up') {
+    if (
+      policy === 'ball_kick' ||
+      policy === 'ball_kick_left' ||
+      policy === 'ground_pick' ||
+      policy === 'step_up' ||
+      policy === 'roller' ||
+      policy === 'roller_crouch'
+    ) {
       return;
     }
     if (policy === 'sitstand') {
       speakMessage(
         getSitTargetFlag() === 1
-          ? '[RL-PHYSICS] MicroDuck đang ngồi xuống thăng bằng.'
+          ? '[RL-PHYSICS] MicroDuck đang ngồi xuống thăng bằng (sẽ tự đứng dậy sau 3 giây hoặc bấm lần nữa để đứng ngay).'
           : '[RL-PHYSICS] MicroDuck đang đứng dậy.'
       );
     } else {
@@ -6368,6 +6419,13 @@ export function initUi() {
       }
       return isMicroDuckRlReady();
     },
+  };
+
+  masterMathDepsCache = {
+    closeOthers: () => closeOtherPopupModals('mastermath'),
+    syncHitboxToRust,
+    speakMessage,
+    makeDialogDraggable,
   };
 
   const bindDialogDrag = (
@@ -7979,7 +8037,10 @@ export function initUi() {
     }
     return { xn, yn };
   };
-  touchpad?.addEventListener('mousemove', (ev) => {
+  if (touchpad) {
+    touchpad.style.touchAction = 'none';
+  }
+  touchpad?.addEventListener('pointermove', (ev) => {
     const { xn, yn } = calcNormCoords(ev);
     if (getP2pCombatVitals().liveMouseStreamEnabled) {
       void sendWinnerRemoteCmd('mouse_move', { xNorm: xn, yNorm: yn });

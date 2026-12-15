@@ -24,6 +24,15 @@
   padding: 0;
   box-sizing: border-box;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input,
+textarea {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 html,
@@ -31,6 +40,7 @@ body {
   width: 100vw;
   height: 100vh;
   overflow: hidden;
+  overscroll-behavior: none;
   background: transparent !important;
   font-family: "Inter", "Segoe UI Variable", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   color: var(--text-main);
@@ -44,6 +54,11 @@ body {
   top: 0;
   left: 0;
   pointer-events: auto;
+  touch-action: none;
+}
+
+#canvas-container canvas {
+  touch-action: none;
 }
 
 .glass-panel {

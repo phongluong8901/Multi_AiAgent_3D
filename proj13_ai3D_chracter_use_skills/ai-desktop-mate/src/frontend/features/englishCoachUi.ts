@@ -6,6 +6,7 @@ import { spawnParticles } from '../../core/particles';
 import { playAlertBeep, playSuccessChimeSound } from '../../core/soundFx';
 import { speakEnglishTts, stopDuckVoiceTts } from './voiceTts';
 import { englishCoachModalHtml } from '../components/englishCoachModal';
+import { initEnglishGrammarTab, refreshEnglishGrammarTab } from './englishGrammar/grammarUi';
 import {
   askEnglishCoachAi,
   getCurrentEnglishVocabItem,
@@ -14,7 +15,7 @@ import {
   translateEnglishItemToVi,
 } from '../../backend/assistant';
 
-export type EngCoachTab = 'learn' | 'translate' | 'srs' | 'quiz' | 'speak';
+export type EngCoachTab = 'learn' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
 type QuizMode = 'mc' | 'vi2en' | 'cloze' | 'dictation';
 
@@ -1462,6 +1463,7 @@ export function setCoachTab(tab: EngCoachTab) {
   });
   const paneIds: Record<EngCoachTab, string> = {
     learn: 'eng-pane-learn',
+    grammar: 'eng-pane-grammar',
     translate: 'eng-pane-translate',
     srs: 'eng-pane-srs',
     quiz: 'eng-pane-quiz',
@@ -1472,7 +1474,9 @@ export function setCoachTab(tab: EngCoachTab) {
     if (el) el.style.display = k === tab ? 'block' : 'none';
   });
 
-  if (tab === 'translate') {
+  if (tab === 'grammar') {
+    refreshEnglishGrammarTab();
+  } else if (tab === 'translate') {
     renderTransHistory();
     window.setTimeout(() => {
       document.getElementById('eng-trans-input')?.focus();
@@ -1938,5 +1942,22 @@ export function initEnglishCoachUi(host: EngCoachHost) {
       // ignore
     }
     renderTransHistory();
+  });
+
+  document.getElementById('btn-eng-expand')?.addEventListener('click', () => {
+    const modal = document.getElementById('english-coach-modal');
+    if (!modal) return;
+    const expanded = modal.classList.toggle('eng-expanded');
+    const lbl = document.getElementById('eng-expand-label');
+    if (lbl) lbl.textContent = expanded ? 'Thu Nhỏ' : 'Phóng To';
+    coachHost?.syncHitbox();
+  });
+
+  initEnglishGrammarTab({
+    onAskAi: async (lesson) => {
+      const prompt = `Giải thích ngắn gọn, dễ nhớ bằng tiếng Việt về chuyên đề ngữ pháp "${lesson.title}" (${lesson.level}): nêu 2 mẹo tránh lỗi sai hay gặp và 2 câu ví dụ thực tế (kèm dịch). Giữ dưới 110 từ, không dùng emoji.`;
+      const res = await askEnglishCoachAi('English Grammar Coach', prompt, []);
+      return `[AI GRAMMAR COACH • ${res.engine}] ${res.reply}`;
+    },
   });
 }

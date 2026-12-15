@@ -16,6 +16,7 @@ const MODAL_AND_PANEL_IDS = [
   'duck-workspace-modal',
   'live-web-app-modal',
   'english-coach-modal',
+  'master-math-modal',
   'tarot-modal',
   'anim-manager-modal',
   'file-dashboard-modal',

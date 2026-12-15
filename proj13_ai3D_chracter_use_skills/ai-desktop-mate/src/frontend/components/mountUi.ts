@@ -39,6 +39,7 @@ export function mountUi() {
     '<div id="siri-voice-overlay-host"></div>',
     '<div id="live-web-app-modal-host"></div>',
     '<div id="slam-training-modal-host"></div>',
+    '<div id="master-math-modal-host"></div>',
   ].join('\n');
   mounted = true;
 }

@@ -51,7 +51,6 @@ import {
   updateRealMicroDuckVisuals,
 } from './microduck/microduckRealModel';
 import {
-  applyExternalImpulse,
   getActiveRlPolicy,
   getRlHardwareMode,
   getSitTargetFlag,
@@ -195,66 +194,40 @@ export function triggerRealMicroDuckSkill(
     }
     return startRlArena3d(arenaTarget, { autoRoam: false });
   }
-  if (isRlArena3dActive()) {
-    stopRlArena3d(false);
-  }
-
   if (policy === 'roller' || policy === 'roller_crouch') {
-    const applyRollerSkill = () => {
-      if (policy === 'roller_crouch') {
-        appState.rlManualOverrideTimer = durationSec ?? 3.8;
-        appState.setState('IDLE');
-        setRlPolicy('roller_crouch', { autoReturnPolicy: 'stand', durationSec: 3.6 });
-        applyExternalImpulse(0.24, 0, 0);
-      } else {
-        appState.rlManualOverrideTimer = durationSec ?? 4.5;
-        appState.setState('WALKING');
-        setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
-        setRlCommand({ vx: 0.36, vy: 0, wz: 0 });
-      }
-      appState.activeRlPolicy = getActiveRlPolicy();
+    const startRollerArena = () => {
+      startRlArena3d('roller_rink', {
+        autoRoam: false,
+        startAtLimbo: policy === 'roller_crouch',
+      });
     };
     if (getRlHardwareMode() !== 'rollers') {
       void setMicroDuckRollersMode(true)
         .then((ok) => {
-          if (ok) applyRollerSkill();
+          if (ok) startRollerArena();
         })
         .catch((err) => {
           console.error('[RL-PHYSICS] Failed switching to rollers mode:', err);
         });
     } else {
-      applyRollerSkill();
+      startRollerArena();
     }
     return true;
   }
 
-  // Flat-foot tricks automatically switch back to standard feet if currently wearing rollers
-  if (
-    getRlHardwareMode() === 'rollers' &&
-    (policy === 'roulade' ||
-      policy === 'sideroll' ||
-      policy === 'backflip_circle' ||
-      policy === 'high_jump' ||
-      policy === 'running' ||
-      policy === 'backwards_scoot' ||
-      policy === 'sitstand' ||
-      policy === 'standup')
-  ) {
-    void setMicroDuckRollersMode(false).then((ok) => {
-      if (ok) triggerRealMicroDuckSkill(policy, durationSec);
-    });
-    return true;
+  if (isRlArena3dActive()) {
+    stopRlArena3d(false);
   }
 
   if (policy === 'velocity') {
     appState.rlManualOverrideTimer = durationSec ?? 4.5;
     appState.setState('WALKING');
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: appState.microduckRollersMode ? 0.36 : 0.26, vy: 0, wz: 0 });
+    setRlCommand({ vx: appState.microduckRollersMode ? 0.52 : 0.26, vy: 0, wz: 0 });
   } else if (policy === 'running') {
-    appState.rlManualOverrideTimer = durationSec ?? 3.0;
+    appState.rlManualOverrideTimer = durationSec ?? (appState.microduckRollersMode ? 3.5 : 3.0);
     appState.setState('WALKING');
-    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: durationSec ?? 2.8 });
+    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: durationSec ?? (appState.microduckRollersMode ? 3.4 : 2.8) });
     setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
   } else if (policy === 'stand') {
     appState.rlManualOverrideTimer = 0;
@@ -263,9 +236,15 @@ export function triggerRealMicroDuckSkill(
     setRlCommand({ vx: 0, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
   } else if (policy === 'sitstand') {
     appState.setState('IDLE');
-    setRlPolicy('sitstand');
-    const sitting = getSitTargetFlag() === 1;
-    appState.rlManualOverrideTimer = sitting ? 600 : 2.2;
+    const alreadySitting = getActiveRlPolicy() === 'sitstand' && getSitTargetFlag() === 1;
+    if (alreadySitting) {
+      setRlPolicy('sitstand', { sitFlag: 0 });
+      appState.rlManualOverrideTimer = 4.2;
+    } else {
+      const sitHoldSec = durationSec ? Math.max(2.0, durationSec - 2.2) : 3.0;
+      setRlPolicy('sitstand', { sitFlag: 1, autoStandAfterSec: sitHoldSec });
+      appState.rlManualOverrideTimer = sitHoldSec + 4.2;
+    }
   } else if (policy === 'roulade') {
     appState.rlManualOverrideTimer = durationSec ?? 2.3;
     appState.setState('IDLE');
@@ -771,7 +750,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             const brisk = appState.foodTarget !== null || appState.duckCrouchRoll;
             setRlPolicy('velocity');
             setRlCommand({
-              vx: appState.microduckRollersMode ? (brisk ? 0.42 : 0.36) : (brisk ? 0.32 : 0.25),
+              vx: appState.microduckRollersMode ? (brisk ? 0.58 : 0.48) : (brisk ? 0.32 : 0.25),
               vy: 0,
               wz: 0,
               bodyZ: 0,
@@ -779,12 +758,8 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
               bodyRoll: 0,
             });
           } else if (SEATED_RL_STATES.has(appState.state)) {
-            if (getRlHardwareMode() === 'standard') {
-              if (curPol !== 'sitstand' || getSitTargetFlag() !== 1) {
-                setRlPolicy('sitstand', { sitFlag: 1, autoReturnPolicy: null, durationSec: 0 });
-              }
-            } else if (curPol !== 'stand') {
-              setRlPolicy('stand');
+            if (curPol !== 'sitstand' || getSitTargetFlag() !== 1) {
+              setRlPolicy('sitstand', { sitFlag: 1, autoReturnPolicy: null, durationSec: 0 });
             }
             setRlCommand({ vx: 0, vy: 0, wz: 0 });
           } else if (appState.state === 'SPIN') {

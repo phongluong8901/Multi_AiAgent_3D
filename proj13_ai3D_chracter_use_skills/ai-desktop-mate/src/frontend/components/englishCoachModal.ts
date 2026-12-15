@@ -9,12 +9,23 @@ export const englishCoachModalHtml = `
         <span>Duck English Coach Studio</span>
         <span id="eng-coach-source-badge" class="badge" style="background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.42); font-size: 9.5px;">[MONGO + OFFLINE DECK]</span>
       </div>
-      <button id="btn-close-english-coach" class="icon-btn-tiny" type="button" title="Đóng Học Tiếng Anh (Esc)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="18" y1="6" x2="6" y2="18"></line>
-          <line x1="6" y1="6" x2="18" y2="18"></line>
-        </svg>
-      </button>
+      <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
+        <button id="btn-eng-expand" class="btn-mini-action" type="button" title="Phóng to hoặc thu nhỏ cửa sổ học tiếng Anh">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <polyline points="9 21 3 21 3 15"></polyline>
+            <line x1="21" y1="3" x2="14" y2="10"></line>
+            <line x1="3" y1="21" x2="10" y2="14"></line>
+          </svg>
+          <span id="eng-expand-label">Phóng To</span>
+        </button>
+        <button id="btn-close-english-coach" class="icon-btn-tiny" type="button" title="Đóng Học Tiếng Anh (Esc)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
     </div>
 
     <div class="eng-coach-kpi-strip">
@@ -27,8 +38,9 @@ export const englishCoachModalHtml = `
       <div id="eng-daily-progress-fill" class="eng-daily-progress-fill"></div>
     </div>
 
-    <div class="studio-tabs-bar" style="grid-template-columns: repeat(5, 1fr); margin-bottom: 10px;">
+    <div class="studio-tabs-bar" style="grid-template-columns: repeat(6, 1fr); margin-bottom: 10px;">
       <button id="tab-btn-eng-learn" class="studio-tab-btn active" data-eng-tab="learn" type="button">Flashcard &amp; Tra Từ</button>
+      <button id="tab-btn-eng-grammar" class="studio-tab-btn" data-eng-tab="grammar" type="button">Ngữ Pháp Chuẩn</button>
       <button id="tab-btn-eng-translate" class="studio-tab-btn" data-eng-tab="translate" type="button">Dịch Từ</button>
       <button id="tab-btn-eng-srs" class="studio-tab-btn" data-eng-tab="srs" type="button">
         <span>Sổ Từ SRS</span>
@@ -184,6 +196,49 @@ export const englishCoachModalHtml = `
         <button id="btn-eng-trans-clear-hist" class="btn-mini-action" type="button" style="padding: 1px 8px; font-size: 10px;">Xóa lịch sử</button>
       </div>
       <div id="eng-trans-history" class="dash-scroll-list eng-trans-history"></div>
+    </div>
+
+    <!-- TAB 1c: NGỮ PHÁP CHUẨN TOÀN TẬP (A1 -> C2 THEO SÁCH MURPHY / OXFORD) -->
+    <div id="eng-pane-grammar" class="eng-coach-pane" style="display: none;">
+      <div class="eng-gr-toolbar">
+        <input id="eng-gr-search" class="dash-input" type="text" placeholder="Tìm nhanh ngữ pháp: 12 thì, bị động, đại từ, OSASCOMP, mạo từ, đảo ngữ..." style="flex: 1; min-width: 210px;" />
+        <div class="eng-gr-level-pills" role="tablist" aria-label="Lọc theo cấp độ CEFR">
+          <button class="btn-mini-action active" type="button" data-gr-level="all">Mọi Cấp</button>
+          <button class="btn-mini-action" type="button" data-gr-level="A1-A2">A1-A2</button>
+          <button class="btn-mini-action" type="button" data-gr-level="B1-B2">B1-B2</button>
+          <button class="btn-mini-action" type="button" data-gr-level="C1-C2">C1-C2</button>
+        </div>
+        <span id="eng-gr-stats" class="badge eng-gr-stats-badge">22 Chuyên đề</span>
+      </div>
+
+      <div id="eng-gr-cat-strip" class="eng-gr-cat-strip" role="tablist" aria-label="Chuyên mục ngữ pháp"></div>
+
+      <div class="eng-gr-layout">
+        <div id="eng-gr-list" class="dash-scroll-list eng-gr-list"></div>
+
+        <div id="eng-gr-detail" class="eng-gr-detail">
+          <div class="eng-gr-detail-head">
+            <div class="eng-gr-head-tags">
+              <span id="eng-gr-detail-lvl" class="eng-gr-lvl lvl-a1-a2">A1-A2</span>
+              <span id="eng-gr-detail-ref" class="eng-gr-ref-badge">Murphy Grammar</span>
+            </div>
+            <h3 id="eng-gr-detail-title" class="eng-gr-detail-title">--</h3>
+            <div id="eng-gr-detail-sub" class="eng-gr-detail-sub">--</div>
+          </div>
+
+          <div class="eng-gr-subtabs" role="tablist" aria-label="Chi tiết bài ngữ pháp">
+            <button class="eng-gr-subtab active" type="button" data-gr-subtab="method">Cách Học &amp; Công Thức</button>
+            <button class="eng-gr-subtab" type="button" data-gr-subtab="tables">Cách Dùng &amp; Bảng Chuẩn</button>
+            <button class="eng-gr-subtab" type="button" data-gr-subtab="mistakes">Lỗi Hay Sai</button>
+            <button class="eng-gr-subtab" type="button" data-gr-subtab="drill">Luyện Tập Nhanh</button>
+          </div>
+
+          <div id="eng-gr-pane-method" class="eng-gr-subpane"></div>
+          <div id="eng-gr-pane-tables" class="eng-gr-subpane" style="display: none;"></div>
+          <div id="eng-gr-pane-mistakes" class="eng-gr-subpane" style="display: none;"></div>
+          <div id="eng-gr-pane-drill" class="eng-gr-subpane" style="display: none;"></div>
+        </div>
+      </div>
     </div>
 
     <!-- TAB 2: SỔ TỪ & ÔN TẬP SRS SM-2 -->
