@@ -1,0 +1,33 @@
+# RoboCAD Studio (v2.3)
+
+All-in-One Open-Source Robotics CAD, Smart Hardware Registry, MuJoCo Dynamics, Orthotropic FEA/Thermal, Slicer Bridge & A/B Reporting Suite — built according to [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Quick Start
+
+### 1. Start Python Engineering Sidecar (FastAPI on `127.0.0.1:18472`)
+```powershell
+engines\.venv\Scripts\python.exe engines\server.py
+```
+
+### 2. Start Desktop Frontend (React + TypeScript + Three.js)
+```powershell
+cd apps\desktop
+npm run dev
+```
+Then open `http://127.0.0.1:1420` (or launch via Tauri desktop shell with `cargo tauri dev` inside `apps\desktop\src-tauri`).
+
+### 3. Run Automated End-to-End Verification Suite
+```powershell
+engines\.venv\Scripts\pytest.exe -v tests\test_engines.py
+```
+
+## Architecture Overview
+- `apps/desktop/`: Tauri (Rust) sidecar manager (`src-tauri/src/lib.rs`) + React/TypeScript/Three.js CAD Studio UI (`src/App.tsx`, `src/components/CadViewport.tsx`).
+- `engines/cad_kernel/`: `build123d` B-Rep parametric CAD kernel, 5 Parametric Wizards, binary IPC mesh packer, STEP/STL/3MF exporter with DFM hole tolerance compensation and print orientation.
+- `engines/assembly_engine/`: Mate Connector kinematic analyzer, real-time Total CoM & Support Polygon stability check, static interference check, auto PCB standoff generator.
+- `engines/sim_mujoco/`: Assembly-to-MJCF translator, MuJoCo dynamics simulator, battery voltage sag & brownout monitor, drop/stumble shock test, BOM sizing, Real-to-Sim material calibration.
+- `engines/fea_calculix/`: Orthotropic structural FEA, Auto Print-Orientation Advisor (XY/XZ/YZ), S-N Fatigue Life post-processor, steady-state thermal $T_g$ analyzer, CalculiX `.inp` deck generator.
+- `engines/slicer_bridge/`: OrcaSlicer/PrusaSlicer CLI bridge with analytical wall+infill filament & print-time estimator.
+- `plugins/controllers/` & `plugins/templates/`: Pluggable robot controllers (`diff_drive`, `mecanum`, `ik_quadruped`, `onnx_runner`) and robot templates (`2_wheel_balancer`, `4_wheel_rover`, `quadruped_4leg`, `biped_microduck`).
+- `library/`: Material profiles (`library/materials/3d_print_profiles.json`) and Smart Hardware Registry (`library/parts/*.part.json` + `.step`).
+- `workspace/`: User exports (`.stl`, `.step`, `.3mf`), A/B design snapshots (`snapshots/`), and generated HTML/PDF technical reports (`reports/`).

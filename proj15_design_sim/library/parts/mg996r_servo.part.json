@@ -1,0 +1,43 @@
+{
+  "id": "mg996r_servo",
+  "name": "TowerPro MG996R Metal Gear Servo (11kg.cm)",
+  "category": "actuator",
+  "step_file": "mg996r_servo.step",
+  "unit_price_usd": 6.5,
+  "dimensions_mm": {
+    "length": 40.7,
+    "width": 19.7,
+    "height": 42.9
+  },
+  "physics": {
+    "mass_kg": 0.055,
+    "com_mm": [0.0, 0.0, 0.0]
+  },
+  "actuator_profile": {
+    "nominal_voltage_v": 6.0,
+    "stall_torque_nm": 1.08,
+    "no_load_rpm": 60.0,
+    "gear_efficiency": 0.72,
+    "mujoco": {
+      "kp": 22.0,
+      "kd": 0.9,
+      "armature": 0.002,
+      "damping": 0.06,
+      "frictionloss": 0.04,
+      "forcerange": [-1.08, 1.08],
+      "control_delay_ms": 20
+    }
+  },
+  "electrical_thermal": {
+    "stall_current_a": 2.5,
+    "idle_current_a": 0.03,
+    "heat_dissipation_w": 2.8
+  },
+  "mate_connectors": [
+    { "name": "shaft_axis", "pos_mm": [10.0, 0.0, 21.5], "normal": [0, 0, 1], "joint_type": "revolute" },
+    { "name": "mount_fl", "pos_mm": [-24.5, 5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_fr", "pos_mm": [24.5, 5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_bl", "pos_mm": [-24.5, -5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_br", "pos_mm": [24.5, -5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" }
+  ]
+}

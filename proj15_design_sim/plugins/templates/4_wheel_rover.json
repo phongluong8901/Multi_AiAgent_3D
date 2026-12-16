@@ -1,0 +1,101 @@
+{
+  "id": "4_wheel_rover",
+  "name": "4-Wheel Differential / Mecanum Rover",
+  "robot_type": "4_wheel",
+  "default_controller": "diff_drive",
+  "description": "4-wheel mobile robot chassis with JGA25-370 motors, 65mm TPU wheels, ESP32 DevKit V1, and 2S 18650 pack.",
+  "battery_id": "battery_2s_18650",
+  "parts": [
+    {
+      "id": "chassis_plate",
+      "name": "Main Chassis Plate (PLA/PETG)",
+      "role": "chassis",
+      "color": "#475569",
+      "pos_mm": [0.0, 0.0, 42.0],
+      "dimensions_mm": { "length": 180.0, "width": 120.0, "height": 5.0 },
+      "mass_kg": 0.145
+    },
+    {
+      "id": "esp32_main",
+      "hardware_id": "esp32_devkit_v1",
+      "name": "ESP32 Controller",
+      "color": "#0284c7",
+      "pos_mm": [30.0, 0.0, 52.0]
+    },
+    {
+      "id": "battery_pack",
+      "hardware_id": "battery_2s_18650",
+      "name": "2S 18650 Battery Pack",
+      "color": "#16a34a",
+      "pos_mm": [-35.0, 0.0, 54.0]
+    },
+    {
+      "id": "motor_fl",
+      "hardware_id": "jga25_370_motor",
+      "name": "Front-Left Motor",
+      "color": "#94a3b8",
+      "pos_mm": [55.0, 42.0, 32.5]
+    },
+    {
+      "id": "motor_fr",
+      "hardware_id": "jga25_370_motor",
+      "name": "Front-Right Motor",
+      "color": "#94a3b8",
+      "pos_mm": [55.0, -42.0, 32.5]
+    },
+    {
+      "id": "motor_bl",
+      "hardware_id": "jga25_370_motor",
+      "name": "Rear-Left Motor",
+      "color": "#94a3b8",
+      "pos_mm": [-55.0, 42.0, 32.5]
+    },
+    {
+      "id": "motor_br",
+      "hardware_id": "jga25_370_motor",
+      "name": "Rear-Right Motor",
+      "color": "#94a3b8",
+      "pos_mm": [-55.0, -42.0, 32.5]
+    },
+    {
+      "id": "wheel_fl",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Front-Left Wheel",
+      "color": "#1e293b",
+      "pos_mm": [55.0, 76.0, 32.5],
+      "ground_contact": true
+    },
+    {
+      "id": "wheel_fr",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Front-Right Wheel",
+      "color": "#1e293b",
+      "pos_mm": [55.0, -76.0, 32.5],
+      "ground_contact": true
+    },
+    {
+      "id": "wheel_bl",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Rear-Left Wheel",
+      "color": "#1e293b",
+      "pos_mm": [-55.0, 76.0, 32.5],
+      "ground_contact": true
+    },
+    {
+      "id": "wheel_br",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Rear-Right Wheel",
+      "color": "#1e293b",
+      "pos_mm": [-55.0, -76.0, 32.5],
+      "ground_contact": true
+    }
+  ],
+  "mates": [
+    { "id": "m_esp32", "parent": "chassis_plate", "child": "esp32_main", "joint_type": "fixed" },
+    { "id": "m_bat", "parent": "chassis_plate", "child": "battery_pack", "joint_type": "fixed" },
+    { "id": "j_wheel_fl", "parent": "chassis_plate", "child": "wheel_fl", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" },
+    { "id": "j_wheel_fr", "parent": "chassis_plate", "child": "wheel_fr", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" },
+    { "id": "j_wheel_bl", "parent": "chassis_plate", "child": "wheel_bl", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" },
+    { "id": "j_wheel_br", "parent": "chassis_plate", "child": "wheel_br", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" }
+  ]
+}

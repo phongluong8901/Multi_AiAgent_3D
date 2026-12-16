@@ -1,0 +1,42 @@
+{
+  "id": "feetech_sts3215",
+  "name": "Feetech STS3215 Serial Bus Servo (30kg.cm)",
+  "category": "actuator",
+  "step_file": "feetech_sts3215.step",
+  "dimensions_mm": {
+    "length": 45.2,
+    "width": 24.7,
+    "height": 35.0
+  },
+  "physics": {
+    "mass_kg": 0.055,
+    "com_mm": [0.0, 0.0, 0.0]
+  },
+  "actuator_profile": {
+    "nominal_voltage_v": 7.4,
+    "stall_torque_nm": 2.94,
+    "no_load_rpm": 50.0,
+    "gear_efficiency": 0.78,
+    "mujoco": {
+      "kp": 35.0,
+      "kd": 1.2,
+      "armature": 0.0025,
+      "damping": 0.08,
+      "frictionloss": 0.05,
+      "forcerange": [-2.94, 2.94],
+      "control_delay_ms": 15
+    }
+  },
+  "electrical_thermal": {
+    "stall_current_a": 2.7,
+    "idle_current_a": 0.04,
+    "heat_dissipation_w": 3.5
+  },
+  "mate_connectors": [
+    { "name": "shaft_axis", "pos_mm": [10.0, 0.0, 19.5], "normal": [0, 0, 1], "joint_type": "revolute" },
+    { "name": "mount_fl", "pos_mm": [-19.5, 9.5, 12.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_fr", "pos_mm": [19.5, 9.5, 12.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_bl", "pos_mm": [-19.5, -9.5, 12.0], "normal": [0, 0, 1], "screw": "M3" },
+    { "name": "mount_br", "pos_mm": [19.5, -9.5, 12.0], "normal": [0, 0, 1], "screw": "M3" }
+  ]
+}

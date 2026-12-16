@@ -1,0 +1,65 @@
+{
+  "id": "2_wheel_balancer",
+  "name": "2-Wheel Self-Balancing Robot",
+  "robot_type": "2_wheel",
+  "default_controller": "diff_drive",
+  "description": "Tall inverted-pendulum 2-wheel robot with dual JGA25-370 motors, 65mm TPU tires, ESP32 IMU deck, and 2S battery.",
+  "battery_id": "battery_2s_18650",
+  "parts": [
+    {
+      "id": "lower_deck",
+      "name": "Lower Motor Deck",
+      "role": "chassis",
+      "color": "#475569",
+      "pos_mm": [0.0, 0.0, 42.0],
+      "dimensions_mm": { "length": 60.0, "width": 120.0, "height": 5.0 },
+      "mass_kg": 0.065
+    },
+    {
+      "id": "upper_deck",
+      "name": "Upper Electronics Deck",
+      "role": "chassis",
+      "color": "#64748b",
+      "pos_mm": [0.0, 0.0, 125.0],
+      "dimensions_mm": { "length": 60.0, "width": 110.0, "height": 4.0 },
+      "mass_kg": 0.055
+    },
+    {
+      "id": "esp32_imu",
+      "hardware_id": "esp32_devkit_v1",
+      "name": "ESP32 + IMU Controller",
+      "color": "#0284c7",
+      "pos_mm": [0.0, 0.0, 134.0]
+    },
+    {
+      "id": "battery_pack",
+      "hardware_id": "battery_2s_18650",
+      "name": "2S 18650 Battery Pack",
+      "color": "#16a34a",
+      "pos_mm": [0.0, 0.0, 82.0]
+    },
+    {
+      "id": "wheel_left",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Left Drive Wheel",
+      "color": "#1e293b",
+      "pos_mm": [0.0, 72.0, 32.5],
+      "ground_contact": true
+    },
+    {
+      "id": "wheel_right",
+      "hardware_id": "wheel_65mm_tpu",
+      "name": "Right Drive Wheel",
+      "color": "#1e293b",
+      "pos_mm": [0.0, -72.0, 32.5],
+      "ground_contact": true
+    }
+  ],
+  "mates": [
+    { "id": "m_upper", "parent": "lower_deck", "child": "upper_deck", "joint_type": "fixed" },
+    { "id": "m_esp", "parent": "upper_deck", "child": "esp32_imu", "joint_type": "fixed" },
+    { "id": "m_bat", "parent": "lower_deck", "child": "battery_pack", "joint_type": "fixed" },
+    { "id": "j_wheel_l", "parent": "lower_deck", "child": "wheel_left", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" },
+    { "id": "j_wheel_r", "parent": "lower_deck", "child": "wheel_right", "joint_type": "continuous", "axis": [0, 1, 0], "actuator_hardware_id": "jga25_370_motor" }
+  ]
+}

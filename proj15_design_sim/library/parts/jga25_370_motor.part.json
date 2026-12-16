@@ -1,0 +1,43 @@
+{
+  "id": "jga25_370_motor",
+  "name": "JGA25-370 DC Geared Motor with Encoder (12V, 200RPM)",
+  "category": "motor",
+  "step_file": "jga25_370_motor.step",
+  "unit_price_usd": 9.8,
+  "dimensions_mm": {
+    "length": 54.0,
+    "width": 25.0,
+    "height": 25.0,
+    "shaft_diameter_mm": 4.0,
+    "shaft_length_mm": 12.0
+  },
+  "physics": {
+    "mass_kg": 0.095,
+    "com_mm": [-4.0, 0.0, 0.0]
+  },
+  "actuator_profile": {
+    "nominal_voltage_v": 12.0,
+    "stall_torque_nm": 0.85,
+    "no_load_rpm": 200.0,
+    "gear_efficiency": 0.76,
+    "mujoco": {
+      "kp": 12.0,
+      "kd": 0.4,
+      "armature": 0.0015,
+      "damping": 0.03,
+      "frictionloss": 0.02,
+      "forcerange": [-0.85, 0.85],
+      "control_delay_ms": 8
+    }
+  },
+  "electrical_thermal": {
+    "stall_current_a": 2.4,
+    "idle_current_a": 0.12,
+    "heat_dissipation_w": 4.2
+  },
+  "mate_connectors": [
+    { "name": "shaft_axis", "pos_mm": [33.0, 0.0, 0.0], "normal": [1, 0, 0], "joint_type": "continuous" },
+    { "name": "face_mount_a", "pos_mm": [27.0, 8.5, 0.0], "normal": [1, 0, 0], "screw": "M3" },
+    { "name": "face_mount_b", "pos_mm": [27.0, -8.5, 0.0], "normal": [1, 0, 0], "screw": "M3" }
+  ]
+}

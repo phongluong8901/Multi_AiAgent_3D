@@ -1,0 +1,93 @@
+{
+  "id": "biped_microduck",
+  "name": "Biped MicroDuck (6-DOF STS3215)",
+  "robot_type": "biped",
+  "default_controller": "onnx_runner",
+  "description": "Compact bipedal walking robot inspired by MicroDuck with Feetech STS3215 hip/knee/ankle actuators and ONNX RL policy slot.",
+  "battery_id": "battery_2s_18650",
+  "parts": [
+    {
+      "id": "pelvis_torso",
+      "name": "MicroDuck Pelvis & Torso",
+      "role": "chassis",
+      "color": "#475569",
+      "pos_mm": [0.0, 0.0, 165.0],
+      "dimensions_mm": { "length": 88.0, "width": 108.0, "height": 58.0 },
+      "mass_kg": 0.19
+    },
+    {
+      "id": "esp32_brain",
+      "hardware_id": "esp32_devkit_v1",
+      "name": "ESP32 Policy Bridge",
+      "color": "#0284c7",
+      "pos_mm": [10.0, 0.0, 202.0]
+    },
+    {
+      "id": "battery_pack",
+      "hardware_id": "battery_2s_18650",
+      "name": "2S 18650 Battery Pack",
+      "color": "#16a34a",
+      "pos_mm": [-12.0, 0.0, 175.0]
+    },
+    {
+      "id": "hip_left",
+      "hardware_id": "feetech_sts3215",
+      "name": "Left Hip Servo",
+      "color": "#334155",
+      "pos_mm": [0.0, 44.0, 145.0]
+    },
+    {
+      "id": "hip_right",
+      "hardware_id": "feetech_sts3215",
+      "name": "Right Hip Servo",
+      "color": "#334155",
+      "pos_mm": [0.0, -44.0, 145.0]
+    },
+    {
+      "id": "thigh_left",
+      "name": "Left Thigh Link",
+      "role": "link",
+      "color": "#38bdf8",
+      "pos_mm": [0.0, 46.0, 95.0],
+      "dimensions_mm": { "length": 28.0, "width": 22.0, "height": 72.0 },
+      "mass_kg": 0.07
+    },
+    {
+      "id": "thigh_right",
+      "name": "Right Thigh Link",
+      "role": "link",
+      "color": "#38bdf8",
+      "pos_mm": [0.0, -46.0, 95.0],
+      "dimensions_mm": { "length": 28.0, "width": 22.0, "height": 72.0 },
+      "mass_kg": 0.07
+    },
+    {
+      "id": "foot_left",
+      "name": "Left Foot Pad (TPU Grip)",
+      "role": "foot",
+      "color": "#f59e0b",
+      "pos_mm": [12.0, 46.0, 14.0],
+      "dimensions_mm": { "length": 78.0, "width": 44.0, "height": 28.0 },
+      "mass_kg": 0.065,
+      "ground_contact": true
+    },
+    {
+      "id": "foot_right",
+      "name": "Right Foot Pad (TPU Grip)",
+      "role": "foot",
+      "color": "#f59e0b",
+      "pos_mm": [12.0, -46.0, 14.0],
+      "dimensions_mm": { "length": 78.0, "width": 44.0, "height": 28.0 },
+      "mass_kg": 0.065,
+      "ground_contact": true
+    }
+  ],
+  "mates": [
+    { "id": "m_esp", "parent": "pelvis_torso", "child": "esp32_brain", "joint_type": "fixed" },
+    { "id": "m_bat", "parent": "pelvis_torso", "child": "battery_pack", "joint_type": "fixed" },
+    { "id": "j_hip_l", "parent": "pelvis_torso", "child": "thigh_left", "joint_type": "revolute", "axis": [0, 1, 0], "limit_min_deg": -45, "limit_max_deg": 60, "actuator_hardware_id": "feetech_sts3215" },
+    { "id": "j_hip_r", "parent": "pelvis_torso", "child": "thigh_right", "joint_type": "revolute", "axis": [0, 1, 0], "limit_min_deg": -45, "limit_max_deg": 60, "actuator_hardware_id": "feetech_sts3215" },
+    { "id": "j_knee_l", "parent": "thigh_left", "child": "foot_left", "joint_type": "revolute", "axis": [0, 1, 0], "limit_min_deg": -75, "limit_max_deg": 20, "actuator_hardware_id": "feetech_sts3215" },
+    { "id": "j_knee_r", "parent": "thigh_right", "child": "foot_right", "joint_type": "revolute", "axis": [0, 1, 0], "limit_min_deg": -75, "limit_max_deg": 20, "actuator_hardware_id": "feetech_sts3215" }
+  ]
+}

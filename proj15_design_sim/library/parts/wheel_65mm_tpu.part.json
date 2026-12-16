@@ -1,0 +1,20 @@
+{
+  "id": "wheel_65mm_tpu",
+  "name": "65mm Robot Drive Wheel (TPU 95A Tire)",
+  "category": "wheel",
+  "step_file": "wheel_65mm_tpu.step",
+  "unit_price_usd": 4.2,
+  "dimensions_mm": {
+    "length": 65.0,
+    "width": 26.0,
+    "height": 65.0,
+    "bore_mm": 4.0
+  },
+  "physics": {
+    "mass_kg": 0.038,
+    "com_mm": [0.0, 0.0, 0.0]
+  },
+  "mate_connectors": [
+    { "name": "hub_center", "pos_mm": [0.0, 0.0, 0.0], "normal": [0, 0, 1], "joint_type": "continuous" }
+  ]
+}

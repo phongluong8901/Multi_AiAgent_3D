@@ -1,0 +1,18 @@
+[package]
+name = "robocad-studio"
+version = "2.3.0"
+description = "RoboCAD Studio All-in-One Robotics CAD, MuJoCo & FEA Desktop App"
+authors = ["RoboCAD Studio Contributors"]
+edition = "2021"
+
+[lib]
+name = "robocad_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

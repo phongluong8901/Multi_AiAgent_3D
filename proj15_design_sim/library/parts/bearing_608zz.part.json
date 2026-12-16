@@ -1,0 +1,20 @@
+{
+  "id": "bearing_608zz",
+  "name": "608ZZ Deep Groove Ball Bearing (8x22x7mm)",
+  "category": "bearing",
+  "step_file": "bearing_608zz.step",
+  "unit_price_usd": 0.85,
+  "dimensions_mm": {
+    "length": 22.0,
+    "width": 7.0,
+    "height": 22.0,
+    "bore_mm": 8.0
+  },
+  "physics": {
+    "mass_kg": 0.012,
+    "com_mm": [0.0, 0.0, 0.0]
+  },
+  "mate_connectors": [
+    { "name": "bore_axis", "pos_mm": [0.0, 0.0, 0.0], "normal": [0, 0, 1], "joint_type": "revolute" }
+  ]
+}
