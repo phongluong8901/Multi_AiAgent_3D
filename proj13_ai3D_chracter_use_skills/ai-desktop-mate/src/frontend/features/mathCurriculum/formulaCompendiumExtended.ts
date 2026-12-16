@@ -375,7 +375,6 @@ export const EXTRA_LESSON_FORMULA_COMPENDIUM: Record<string, MathFormulaEntry[]>
   'g10-geo-stewart-median': [
     { name: 'Công thức Stewart tổng quát (Đoạn Cevian AD = d)', tex: 'b^2 m + c^2 n = a(d^2 + mn) \\quad (m = BD, \\; n = CD)' },
     { name: 'Độ dài đường trung tuyến (m = n = a/2)', tex: 'm_a^2 = \\frac{2(b^2 + c^2) - a^2}{4}' },
-    { name: 'Tổng bình phương 3 đường trung tuyến', tex: 'm_a^2 + m_b^2 + m_c^2 = \\frac{3}{4}(a^2 + b^2 + c^2)', level: 'advanced' },
     { name: 'Độ dài đường phân giác trong l_a', tex: 'l_a^2 = bc - mn = bc\\left(1 - \\frac{a^2}{(b+c)^2}\\right)', level: 'olympiad' },
   ],
   'g11-alg-catalan': [
@@ -392,5 +391,107 @@ export const EXTRA_LESSON_FORMULA_COMPENDIUM: Record<string, MathFormulaEntry[]>
     { name: 'Định lý Descartes về tổng góc khuyết đa diện lồi', tex: '\\sum_{v} (2\\pi - \\sum \\theta_v) = 4\\pi', level: 'olympiad' },
     { name: 'Chặn số cạnh & số mặt đa diện lồi', tex: '3F \\le 2E, \\quad 3V \\le 2E \\implies E \\le 3V - 6', level: 'advanced' },
     { name: '5 khối đa diện đều Platonic duy nhất', tex: '(4,6,4), \\; (8,12,6), \\; (6,12,8), \\; (20,30,12), \\; (12,30,20)', level: 'olympiad' },
+  ],
+
+  // ==================== BỔ SUNG ĐỒNG ĐỀU 20 BÀI CÒN 3 CÔNG THỨC LÊN >= 6 CÔNG THỨC ====================
+  'g1-alg-add-sub': [
+    { name: 'Tách gộp tròn chục (Cộng qua 10)', tex: 'a + b = (a + (10 - a)) + (b - (10 - a)) = 10 + (a + b - 10)' },
+    { name: 'Trừ qua 10 (Tách số trừ)', tex: '1a - b = 10 - (b - a) \\quad (b > a)' },
+    { name: 'Quan hệ cộng và trừ ngược nhau', tex: 'a + b = c \\iff c - a = b \\iff c - b = a' },
+  ],
+  'g2-alg-mul-div': [
+    { name: 'Bản chất phép nhân là cộng lặp', tex: 'a \\times n = \\underbrace{a + a + \\cdots + a}_{n \\text{ số hạng}}' },
+    { name: 'Tính chất số 1 và số 0 trong phép nhân', tex: 'a \\times 1 = 1 \\times a = a;\\quad a \\times 0 = 0 \\times a = 0' },
+    { name: 'Chia một tổng hoặc tích cho một số', tex: '(a + b) : c = a : c + b : c;\\quad (a \\times b) : c = (a : c) \\times b', level: 'advanced' },
+  ],
+  'g3-alg-div-rem': [
+    { name: 'Định lý chia Euclid tổng quát', tex: 'a = b \\cdot q + r \\quad (0 \\le r < b,\\; q = \\lfloor a/b \\rfloor)' },
+    { name: 'Dấu hiệu chia hết cho 4 và 8', tex: '4 \\mid n \\iff 4 \\mid \\overline{d_1 d_0};\\quad 8 \\mid n \\iff 8 \\mid \\overline{d_2 d_1 d_0}', level: 'advanced' },
+    { name: 'Dấu hiệu chia hết cho 11 (Tổng chữ số xen kẽ)', tex: '11 \\mid \\overline{a_k\\dots a_1 a_0} \\iff 11 \\mid \\sum_{i=0}^{k} (-1)^i a_i', level: 'olympiad' },
+  ],
+  'g4-alg-average': [
+    { name: 'Trung bình cộng có trọng số', tex: '\\overline{x}_w = \\frac{w_1 x_1 + w_2 x_2 + \\cdots + w_n x_n}{w_1 + w_2 + \\cdots + w_n}', level: 'advanced' },
+    { name: 'Tính chất tổng độ lệch bằng 0', tex: '\\sum_{i=1}^{n} (x_i - \\overline{x}) = 0', level: 'advanced' },
+    { name: 'Bù trừ phần hơn để tìm số chưa biết', tex: 'x_n = n\\cdot\\overline{x} - (x_1 + \\cdots + x_{n-1})' },
+  ],
+  'g5-alg-percent': [
+    { name: 'Tăng thêm p% và Giảm đi p%', tex: 'A_{\\text{tăng}} = A\\left(1 + \\frac{p}{100}\\right);\\quad A_{\\text{giảm}} = A\\left(1 - \\frac{p}{100}\\right)' },
+    { name: 'Tỉ lệ tăng giảm kép liên tiếp', tex: 'A_{\\text{sau}} = A\\left(1 + \\frac{p_1}{100}\\right)\\left(1 + \\frac{p_2}{100}\\right)', level: 'advanced' },
+    { name: 'Công thức pha trộn nồng độ dung dịch', tex: 'C\\% = \\frac{m_{\\text{chất tan}}}{m_{\\text{dung dịch}}} \\cdot 100\\%', level: 'advanced' },
+  ],
+  'g6-alg-prime-divisors': [
+    { name: 'Điều kiện số chính phương qua số mũ nguyên tố', tex: 'n = k^2 \\iff \\forall i,\\; e_i \\text{ chẵn} \\iff \\tau(n) \\text{ lẻ}', level: 'advanced' },
+    { name: 'Tích tất cả các ước dương của n', tex: '\\prod_{d \\mid n} d = n^{\\tau(n)/2}', level: 'olympiad' },
+    { name: 'Kiểm tra số nguyên tố tới √n', tex: 'n > 1 \\text{ hợp số} \\implies \\exists p \\le \\sqrt{n}:\\; p \\mid n' },
+  ],
+  'g6-alg-euclid-gcd': [
+    { name: 'Hai số nguyên tố cùng nhau', tex: '\\gcd(a, b) = 1 \\implies \\lcm(a, b) = |a\\cdot b|' },
+    { name: 'ƯCLN theo phân tích thừa số nguyên tố', tex: '\\gcd(a, b) = \\prod p_i^{\\min(e_i, f_i)},\\quad \\lcm(a, b) = \\prod p_i^{\\max(e_i, f_i)}' },
+    { name: 'Bổ đề Euclid cho số nguyên tố', tex: 'p \\mid ab \\implies p \\mid a \\;\\lor\\; p \\mid b;\\quad \\gcd(a, b) = 1 \\land a \\mid bc \\implies a \\mid c', level: 'advanced' },
+  ],
+  'g6-alg-venn-inc-exc': [
+    { name: 'Nguyên lý Bù-Trừ tổng quát n tập hợp', tex: '\\left|\\bigcup_{i=1}^{n} A_i\\right| = \\sum_{k=1}^{n} (-1)^{k-1} \\sum_{1\\le i_1 < \\dots < i_k \\le n} |A_{i_1}\\cap\\dots\\cap A_{i_k}|', level: 'olympiad' },
+    { name: 'Số phần tử chỉ thuộc đúng 1 trong 2 tập', tex: '|A \\triangle B| = |A| + |B| - 2|A \\cap B|' },
+    { name: 'Ứng dụng: Công thức hoán vị không điểm cố định (Derangement)', tex: 'D_n = n!\\sum_{k=0}^{n} \\frac{(-1)^k}{k!} \\approx \\frac{n!}{e}', level: 'olympiad' },
+  ],
+  'g7-geo-tri-angles': [
+    { name: 'Tổng các góc ngoài của tam giác (và mọi đa giác lồi)', tex: '\\widehat{A}_{\\text{ngoài}} + \\widehat{B}_{\\text{ngoài}} + \\widehat{C}_{\\text{ngoài}} = 360^\\circ' },
+    { name: 'Góc tạo bởi hai tia phân giác trong tam giác', tex: '\\widehat{BIC} = 90^\\circ + \\frac{\\widehat{A}}{2}', level: 'advanced' },
+    { name: 'Góc tạo bởi hai tia phân giác ngoài tam giác', tex: '\\widehat{BI_a C} = 90^\\circ - \\frac{\\widehat{A}}{2}', level: 'advanced' },
+  ],
+  'g8-alg-cube-id': [
+    { name: 'Đẳng thức đặt tổng và tích S = a + b, P = ab', tex: 'a^3 + b^3 = S^3 - 3SP;\\quad (a + b)^3 = S^3' },
+    { name: 'Hệ quả khi a + b + c = 0', tex: 'a + b + c = 0 \\implies a^3 + b^3 + c^3 = 3abc', level: 'advanced' },
+    { name: 'Khai triển bậc 4 của tổng (Tam giác Pascal hàng 4)', tex: '(a + b)^4 = a^4 + 4a^3b + 6a^2b^2 + 4ab^3 + b^4', level: 'advanced' },
+  ],
+  'g8-alg-sum-diff-cubes': [
+    { name: 'Bình phương thiếu luôn không âm', tex: 'a^2 \\pm ab + b^2 = \\left(a \\pm \\frac{b}{2}\\right)^2 + \\frac{3}{4}b^2 \\ge 0' },
+    { name: 'Phân tích tổng hai lũy thừa lẻ bất kỳ', tex: 'a^{2k+1} + b^{2k+1} = (a + b)(a^{2k} - a^{2k-1}b + \\cdots + b^{2k})', level: 'advanced' },
+    { name: 'Điều kiện dấu bằng HĐT Gauss 3 biến', tex: 'a^3 + b^3 + c^3 = 3abc \\iff a + b + c = 0 \\;\\lor\\; a = b = c', level: 'olympiad' },
+  ],
+  'g8-alg-linear-fn': [
+    { name: 'Phương trình đường thẳng đi qua M(x₀, y₀) có hệ số góc k', tex: 'y = k(x - x_0) + y_0' },
+    { name: 'Giao điểm đường thẳng với hai trục Ox, Oy', tex: 'A\\left(-\\frac{b}{a};\\; 0\\right),\\quad B(0;\\; b),\\quad S_{\\triangle OAB} = \\frac{b^2}{2|a|}', level: 'advanced' },
+    { name: 'Khoảng cách từ gốc tọa độ O tới đường thẳng y = ax + b', tex: 'd(O, d) = \\frac{|b|}{\\sqrt{a^2 + 1}}', level: 'advanced' },
+  ],
+  'g8-geo-pythagoras': [
+    { name: 'Phân loại tam giác nhọn / vuông / tù theo Pythagore', tex: 'c^2 < a^2+b^2 \\;(\\text{nhọn});\\quad c^2 = a^2+b^2 \\;(\\text{vuông});\\quad c^2 > a^2+b^2 \\;(\\text{tù})' },
+    { name: 'Khoảng cách hai điểm trên mặt phẳng tọa độ Oxy', tex: 'AB = \\sqrt{(x_B - x_A)^2 + (y_B - y_A)^2}' },
+    { name: 'Định lý Pythagore 3D (Đường chéo hình hộp)', tex: 'd^2 = a^2 + b^2 + c^2', level: 'advanced' },
+  ],
+  'g9-alg-cramer': [
+    { name: 'Tỉ số hệ số nhận biết số nghiệm hệ 2 ẩn', tex: '\\frac{a_1}{a_2} \\ne \\frac{b_1}{b_2} \\;(\\text{1 nghiệm});\\; \\frac{a_1}{a_2} = \\frac{b_1}{b_2} \\ne \\frac{c_1}{c_2} \\;(\\text{VN});\\; \\frac{a_1}{a_2} = \\frac{b_1}{b_2} = \\frac{c_1}{c_2} \\;(\\text{VSN})' },
+    { name: 'Hệ đối xứng loại I (Đặt S = x+y, P = xy)', tex: 'x + y = S,\\; xy = P \\implies x, y \\text{ là nghiệm } t^2 - St + P = 0', level: 'advanced' },
+    { name: 'Phương pháp cộng đại số & thế khử ẩn', tex: 'b_2(a_1 x + b_1 y) - b_1(a_2 x + b_2 y) = (a_1 b_2 - a_2 b_1)x = D_x' },
+  ],
+  'g9-alg-amgm': [
+    { name: 'Hệ quả nghịch đảo AM-GM hay dùng nhất', tex: 'x + \\frac{1}{x} \\ge 2 \\; (x > 0);\\quad \\frac{a}{b} + \\frac{b}{a} \\ge 2 \\; (ab > 0)' },
+    { name: 'Hệ quả tích theo tổng & tổng bình phương', tex: 'ab \\le \\frac{(a+b)^2}{4};\\quad ab + bc + ca \\le a^2 + b^2 + c^2;\\quad (a+b+c)^2 \\ge 3(ab+bc+ca)', level: 'advanced' },
+    { name: 'BĐT AM-GM có trọng số (Weighted AM-GM)', tex: '\\sum_{i=1}^{n} w_i x_i \\ge \\prod_{i=1}^{n} x_i^{w_i} \\quad (\\sum w_i = 1,\\; w_i, x_i > 0)', level: 'olympiad' },
+  ],
+  'g9-alg-cauchy-schwarz': [
+    { name: 'Hệ quả (a + b)² ≤ 2(a² + b²) và 3 biến', tex: '(a + b)^2 \\le 2(a^2 + b^2);\\quad (a + b + c)^2 \\le 3(a^2 + b^2 + c^2)' },
+    { name: 'Dấu bằng Cauchy-Schwarz (Tỉ lệ thức)', tex: '\\frac{a_1}{b_1} = \\frac{a_2}{b_2} = \\cdots = \\frac{a_n}{b_n}' },
+    { name: 'Bất đẳng thức Minkowski (2 biến & n biến)', tex: '\\sqrt{a_1^2 + b_1^2} + \\sqrt{a_2^2 + b_2^2} \\ge \\sqrt{(a_1+a_2)^2 + (b_1+b_2)^2}', level: 'olympiad' },
+  ],
+  'g9-geo-trig-right': [
+    { name: 'Hệ thức cạnh góc vuông theo cạnh huyền & góc nhọn', tex: 'b = a\\sin B = a\\cos C = c\\tan B = c\\cot C' },
+    { name: 'Hệ thức hai góc phụ nhau (α + β = 90°)', tex: '\\sin\\alpha = \\cos\\beta,\\quad \\cos\\alpha = \\sin\\beta,\\quad \\tan\\alpha = \\cot\\beta' },
+    { name: '4 Đẳng thức lượng giác cơ bản góc nhọn', tex: '\\sin^2\\alpha + \\cos^2\\alpha = 1,\\; \\tan\\alpha\\cdot\\cot\\alpha = 1,\\; 1+\\tan^2\\alpha = \\frac{1}{\\cos^2\\alpha}' },
+  ],
+  'g10-alg-quad-sign': [
+    { name: 'Quy tắc Trong trái – Ngoài cùng (Δ > 0)', tex: 'x \\in (x_1; x_2) \\implies a\\cdot f(x) < 0;\\quad x \\notin [x_1; x_2] \\implies a\\cdot f(x) > 0' },
+    { name: 'Điều kiện f(x) ≤ 0 với mọi x ∈ ℝ', tex: 'a < 0 \\;\\land\\; \\Delta \\le 0' },
+    { name: 'So sánh nghiệm x₁, x₂ với số thực α', tex: 'x_1 < \\alpha < x_2 \\iff a\\cdot f(\\alpha) < 0', level: 'advanced' },
+  ],
+  'g10-alg-cubic-eq': [
+    { name: 'Điều kiện PT bậc ba có 3 nghiệm thực phân biệt', tex: 'y_{\\text{CĐ}}\\cdot y_{\\text{CT}} < 0 \\iff \\Delta_3 = \\left(\\frac{q}{2}\\right)^2 + \\left(\\frac{p}{3}\\right)^3 < 0', level: 'advanced' },
+    { name: 'Nghiệm lượng giác trường hợp bất khả quy (Casus Irreducibilis)', tex: 't_k = 2\\sqrt{-\\frac{p}{3}}\\cos\\left(\\frac{\\varphi + 2k\\pi}{3}\\right)\\quad (k = 0, 1, 2)', level: 'olympiad' },
+    { name: 'Định lý Viète tổng quát cho đa thức bậc n', tex: '\\sum_{1\\le i_1 < \\dots < i_k \\le n} x_{i_1}\\cdots x_{i_k} = (-1)^k \\frac{a_{n-k}}{a_n}', level: 'olympiad' },
+  ],
+  'g10-geo-heron-cosine': [
+    { name: '7 Công thức tính Diện tích Tam giác đầy đủ', tex: 'S = \\frac{1}{2}ah_a = \\frac{1}{2}ab\\sin C = \\frac{abc}{4R} = pr = \\sqrt{p(p-a)(p-b)(p-c)}' },
+    { name: 'Bán kính đường tròn nội tiếp & bàng tiếp', tex: 'r = \\frac{S}{p};\\quad r_a = \\frac{S}{p - a};\\quad \\frac{1}{r} = \\frac{1}{r_a} + \\frac{1}{r_b} + \\frac{1}{r_c}', level: 'advanced' },
+    { name: 'Định lý hình chiếu cạnh tam giác', tex: 'a = b\\cos C + c\\cos B,\\quad b = c\\cos A + a\\cos C', level: 'advanced' },
   ],
 };

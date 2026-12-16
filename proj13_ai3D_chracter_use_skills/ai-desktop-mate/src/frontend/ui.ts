@@ -1,6 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { registerHeartbeatTask } from '../core/heartbeat';
+import type { EnglishVocabItem } from '../core/types';
+import {
+  formatPosLabelVi,
+  resolveWordFamily,
+} from './features/englishGrammar/wordFamilyEngine';
 import type {
   initWorkspaceChatUi as InitWorkspaceChatUiFn,
   setStudioEngine as SetStudioEngineFn,
@@ -377,6 +382,7 @@ import {
   ramAlertGb,
   refreshLongMemoryUi,
   resetContentScheduleTimer,
+  getEnglishScheduleCountdownSec,
   runBitcoinCheck,
   runCheckAppMetrics,
   runClipboardTool,
@@ -3576,6 +3582,13 @@ function loadEnglishCoachModule(): Promise<EngCoachModule> {
       mod.initEnglishCoachUi({
         closeOthers: () => closeOtherPopupModals('english'),
         syncHitbox: () => syncHitboxToRust(true),
+        dragBind: (el, opts) =>
+          makeDialogDraggable(el, '.panel-header', syncHitboxToRust, {
+            resizable: true,
+            minWidth: 520,
+            minHeight: 380,
+            onHeaderDblClick: opts?.onHeaderDblClick,
+          }),
       });
       return mod;
     });
@@ -4262,6 +4275,10 @@ export function syncHitboxToRust(force = false) {
     if (englishCoachEl && appState.isEnglishCoachOpen) {
       pushRect(englishCoachEl, true);
     }
+    const engAutoToastEl = document.getElementById('eng-auto-toast');
+    if (engAutoToastEl && engAutoToastEl.style.display !== 'none') {
+      pushRect(engAutoToastEl, true);
+    }
     const smartDropzoneEl = document.getElementById('smart-dropzone-modal');
     if (smartDropzoneEl && appState.isSmartDropzoneOpen) {
       pushRect(smartDropzoneEl, true);
@@ -4805,6 +4822,7 @@ export function initUi() {
 
   bindScheduleInput(inputCfgEnglishMin, 'english', 'mate_english_interval_min', (v) => {
     appState.englishIntervalMin = v;
+    syncEnglishScheduleStatusUi();
   });
   bindScheduleInput(inputCfgNewsMin, 'news', 'mate_news_interval_min', (v) => {
     appState.newsIntervalMin = v;
@@ -4817,6 +4835,170 @@ export function initUi() {
   });
   bindScheduleInput(inputCfgBtcMin, 'btc', 'mate_btc_interval_min', (v) => {
     appState.btcIntervalMin = v;
+  });
+
+  const syncEnglishScheduleStatusUi = () => {
+    const statusEl = document.getElementById('studio-eng-schedule-status');
+    const mins = appState.englishIntervalMin;
+    document.querySelectorAll<HTMLButtonElement>('#studio-panel [data-eng-interval]').forEach((b) => {
+      b.classList.toggle('active', Number(b.dataset.engInterval) === mins);
+    });
+    if (!statusEl) return;
+    if (mins <= 0) {
+      statusEl.textContent = 'Đang tắt (nhập > 0 để tự động nhắc học)';
+      return;
+    }
+    const sec = getEnglishScheduleCountdownSec();
+    const mm = String(Math.floor(Math.max(0, sec) / 60)).padStart(2, '0');
+    const ss = String(Math.max(0, sec) % 60).padStart(2, '0');
+    statusEl.textContent = `Đang bật: mỗi ${mins}p • Lần tới sau ${mm}:${ss}`;
+  };
+  syncEnglishScheduleStatusUi();
+
+  document.querySelectorAll<HTMLButtonElement>('#studio-panel [data-eng-interval]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const val = Math.max(0, Math.min(360, Math.round(Number(btn.dataset.engInterval) || 0)));
+      appState.englishIntervalMin = val;
+      if (inputCfgEnglishMin) inputCfgEnglishMin.value = String(val);
+      localStorage.setItem('mate_english_interval_min', String(val));
+      resetContentScheduleTimer('english');
+      void saveStudioConfigToSqlite();
+      syncEnglishScheduleStatusUi();
+      speakMessage(
+        val === 0
+          ? '[CẤU HÌNH] Đã tắt tự động hiển thị Học Tiếng Anh.'
+          : `[CẤU HÌNH] Đã đặt chu kỳ Học Tiếng Anh mỗi ${val} phút.`
+      );
+    });
+  });
+
+  window.setInterval(() => {
+    if (appState.isStudioOpen) {
+      syncEnglishScheduleStatusUi();
+    }
+  }, 1000);
+
+  // Floating Micro-Flashcard Toast khi đến giờ học Tiếng Anh định kỳ hoặc bấm "Hiện ngay"
+  let engAutoToastTimer: number | null = null;
+  let engAutoToastHovered = false;
+  const hideEngAutoToast = () => {
+    const el = document.getElementById('eng-auto-toast');
+    if (el) el.style.display = 'none';
+    if (engAutoToastTimer !== null) {
+      window.clearTimeout(engAutoToastTimer);
+      engAutoToastTimer = null;
+    }
+    syncHitboxToRust(true);
+  };
+  const showEngAutoToast = (item: EnglishVocabItem) => {
+    let el = document.getElementById('eng-auto-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'eng-auto-toast';
+      el.className = 'glass-panel eng-auto-toast';
+      el.addEventListener('pointerenter', () => {
+        engAutoToastHovered = true;
+      });
+      el.addEventListener('pointerleave', () => {
+        engAutoToastHovered = false;
+      });
+      document.getElementById('app-ui')?.appendChild(el);
+    }
+    const family = resolveWordFamily(item.word, item.part_of_speech, item.word_family);
+    const famChips: string[] = [];
+    if (family?.verb?.[0]) famChips.push(`V: ${family.verb[0]}`);
+    if (family?.noun?.[0]) famChips.push(`N: ${family.noun[0]}`);
+    if (family?.adj?.[0]) famChips.push(`Adj: ${family.adj[0]}`);
+    if (family?.adv?.[0]) famChips.push(`Adv: ${family.adv[0]}`);
+
+    el.innerHTML = '';
+    const head = document.createElement('div');
+    head.className = 'eng-auto-toast-head';
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    badge.style.cssText = 'font-size: 9.5px; color: #c4b5fd; border-color: rgba(167, 139, 250, 0.45);';
+    badge.textContent = `HỌC TIẾNG ANH ĐỊNH KỲ • ${item.level || 'B2'} • ${formatPosLabelVi(item.part_of_speech)}`;
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'icon-btn-tiny';
+    closeBtn.title = 'Đóng thẻ nổi';
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', hideEngAutoToast);
+    head.append(badge, closeBtn);
+
+    const titleLine = document.createElement('div');
+    titleLine.className = 'eng-auto-toast-word-row';
+    const wordStrong = document.createElement('strong');
+    wordStrong.className = 'eng-auto-toast-word';
+    wordStrong.textContent = item.word;
+    const ipaSpan = document.createElement('span');
+    ipaSpan.className = 'eng-auto-toast-ipa';
+    ipaSpan.textContent = item.phonetic || '';
+    titleLine.append(wordStrong, ipaSpan);
+
+    const viEl = document.createElement('div');
+    viEl.className = 'eng-auto-toast-vi';
+    viEl.textContent = item.meaning_vi || item.definition_en || '';
+
+    el.append(head, titleLine, viEl);
+
+    if (famChips.length > 0) {
+      const famEl = document.createElement('div');
+      famEl.className = 'eng-auto-toast-fam';
+      famEl.textContent = `Gia đình từ: ${famChips.join('  •  ')}`;
+      el.appendChild(famEl);
+    }
+
+    if (item.example_en) {
+      const exEl = document.createElement('div');
+      exEl.className = 'eng-auto-toast-ex';
+      exEl.textContent = `"${item.example_en}"${item.example_vi ? ` — ${item.example_vi}` : ''}`;
+      el.appendChild(exEl);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'eng-auto-toast-actions';
+    const btnSpeak = document.createElement('button');
+    btnSpeak.type = 'button';
+    btnSpeak.className = 'btn-mini-action';
+    btnSpeak.textContent = 'Nghe';
+    btnSpeak.addEventListener('click', () => playEnglishVocabAudio(item, { slow: false }));
+
+    const btnOpen = document.createElement('button');
+    btnOpen.type = 'button';
+    btnOpen.className = 'btn-mini-action eng-btn-accent';
+    btnOpen.textContent = 'Mở Flashcard';
+    btnOpen.addEventListener('click', () => {
+      hideEngAutoToast();
+      void loadEnglishCoachModule().then((mod) => mod.openEnglishCoachWithWord(item.word));
+    });
+
+    const btnNext = document.createElement('button');
+    btnNext.type = 'button';
+    btnNext.className = 'btn-mini-action';
+    btnNext.textContent = 'Từ Mới';
+    btnNext.addEventListener('click', () => {
+      void triggerScheduledContentNow('english');
+    });
+
+    actions.append(btnSpeak, btnOpen, btnNext);
+    el.appendChild(actions);
+
+    el.style.display = 'flex';
+    syncHitboxToRust(true);
+
+    if (engAutoToastTimer !== null) window.clearTimeout(engAutoToastTimer);
+    engAutoToastTimer = window.setTimeout(() => {
+      if (!engAutoToastHovered) hideEngAutoToast();
+    }, 24_000);
+  };
+
+  window.addEventListener('duck-english-auto-card', (ev) => {
+    const det = (ev as CustomEvent<{ item?: EnglishVocabItem }>).detail;
+    if (det?.item?.word) {
+      showEngAutoToast(det.item);
+    }
+    syncEnglishScheduleStatusUi();
   });
 
   document.getElementById('btn-cfg-test-english')?.addEventListener('click', () => {
@@ -6550,6 +6732,11 @@ export function initUi() {
     },
     onSyncHitbox: () => syncHitboxToRust(true),
     onSpeak: speakMessage,
+    onAttachFiles: async (files: File[]) => {
+      for (const f of files) {
+        await handleDroppedAnyFile(f);
+      }
+    },
     onBeforeOpen: () => {
       closeOtherPopupModals('workspace');
       if (appState.isBubbleVisible) {
@@ -8457,6 +8644,12 @@ export function initUi() {
   }
 
   window.addEventListener('duck-focus-chat-input', () => {
+    if (isWorkspaceModalOpen()) {
+      setTimeout(() => {
+        (document.getElementById('dws-chat-input') as HTMLTextAreaElement | null)?.focus();
+      }, 60);
+      return;
+    }
     if (!appState.isBubbleVisible) {
       toggleBubbleVisibility(true);
     }

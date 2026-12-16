@@ -36,6 +36,7 @@ export const GRAPH_CATEGORIES: GraphCategoryDef[] = [
   { id: 'inequalities', label: 'Bất đẳng thức', colorHex: 0xea580c, cssColor: '#ea580c' },
   { id: 'number_theory', label: 'Số học', colorHex: 0x0d9488, cssColor: '#0d9488' },
   { id: 'combinatorics', label: 'Tổ hợp & Xác suất', colorHex: 0xc026d3, cssColor: '#c026d3' },
+  { id: 'stem_ai', label: 'STEM & AI', colorHex: 0x06b6d4, cssColor: '#06b6d4' },
 ];
 
 export interface GraphSearchMatch {
@@ -74,6 +75,19 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
 
   const all = new Set<string>();
 
+  if (
+    titleLow.includes('stem-') ||
+    titleLow.includes('linear-prog') ||
+    titleLow.includes('statistics') ||
+    titleLow.includes('hyperbolic-series') ||
+    fullText.includes('gradient') ||
+    fullText.includes('entropy') ||
+    fullText.includes('trị riêng') ||
+    fullText.includes('fourier') ||
+    fullText.includes('svd')
+  ) {
+    all.add('stem_ai');
+  }
   if (fullText.includes('diện tích') || titleLow.includes('area') || titleLow.includes('heron') || titleLow.includes('rhombus') || titleLow.includes('trapezoid') || titleLow.includes('parallelogram')) {
     all.add('area');
   }
@@ -216,7 +230,8 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
 
   // Pick crisp primary hub by priority
   let primary = 'equations';
-  if (titleLow.includes('trig')) primary = 'trig';
+  if (titleLow.includes('stem-') || titleLow.includes('linear-prog') || titleLow.includes('hyperbolic-series') || titleLow.includes('statistics')) primary = 'stem_ai';
+  else if (titleLow.includes('trig')) primary = 'trig';
   else if (titleLow.includes('calc') || titleLow.includes('integral') || titleLow.includes('derivative') || titleLow.includes('differential') || titleLow.includes('revolution') || titleLow.includes('diff-eq') || titleLow.includes('squeeze')) primary = 'calculus';
   else if (titleLow.includes('solid') || titleLow.includes('box-3d') || titleLow.includes('pyramid') || titleLow.includes('cone-cyl') || titleLow.includes('oxyz') || titleLow.includes('sphere') || titleLow.includes('point-plane') || titleLow.includes('skew-lines') || titleLow.includes('simson-ratio') || titleLow.includes('euler-poly')) primary = 'volume';
   else if (titleLow.includes('-id') || titleLow.includes('diff-sq') || titleLow.includes('sq-diff') || titleLow.includes('cubes')) primary = 'identities';

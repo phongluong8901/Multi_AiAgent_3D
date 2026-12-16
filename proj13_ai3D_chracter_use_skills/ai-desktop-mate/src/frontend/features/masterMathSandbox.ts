@@ -14,11 +14,18 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MathCameraPreset, MathLessonItem } from './mathCurriculum/types';
 
+export interface SandboxSpecialState {
+  kind: 'equality' | 'tangent' | 'optimal' | 'eigen' | 'complete';
+  badge: string;
+  message: string;
+}
+
 export interface SandboxRenderResult {
   headline: string;
   detail: string;
   dimensionMode?: '2d' | '3d';
   recommendedCamera?: MathCameraPreset;
+  specialState?: SandboxSpecialState;
 }
 
 export interface SandboxDimensionSpec {
@@ -31,6 +38,7 @@ export interface SandboxDimensionSpec {
 const XY_2D_CIRCLE_VARIANTS = new Set([
   'trig_unit',
   'circle_perimeter_lab',
+  'complex_loci_2d',
   'inversion_3d',
   'nine_point_circle_3d',
   'radical_axis_3d',
@@ -49,8 +57,19 @@ export function getSandboxDimensionSpec(
   variant: string,
   params?: Record<string, number>
 ): SandboxDimensionSpec {
+  if (kind === 'blocks_3d' && variant === 'sum_cubes_squares') {
+    return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
+  }
+  if (kind === 'fraction_3d' && variant === 'geometric_series_2d') {
+    return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
+  }
   if (kind === 'polygon_3d') {
-    if (variant === 'polyline' || variant === 'rect_perimeter_lab' || variant === 'triangle_variants_lab') {
+    if (
+      variant === 'polyline' ||
+      variant === 'rect_perimeter_lab' ||
+      variant === 'triangle_variants_lab' ||
+      variant === 'pick_lattice_2d'
+    ) {
       return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
     }
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
@@ -68,7 +87,7 @@ export function getSandboxDimensionSpec(
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
   }
   if (kind === 'identity_3d') {
-    if (variant === 'cube_ab' || variant === 'a3_minus_b3') {
+    if (variant === 'cube_ab' || variant === 'cube_diff_ab' || variant === 'a3_minus_b3') {
       return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
     }
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
@@ -79,7 +98,7 @@ export function getSandboxDimensionSpec(
     }
     if (variant === 'formula_lab_3d') {
       const exprId = Math.round(params?.exprId ?? 1);
-      if (exprId < 20) {
+      if (exprId < 20 || exprId >= 100) {
         return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
       }
       return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
@@ -87,7 +106,7 @@ export function getSandboxDimensionSpec(
     return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
   }
   if (kind === 'vector_3d') {
-    if (variant === 'dot_2d' || variant === 'matrix_det_3d') {
+    if (variant === 'dot_2d' || variant === 'matrix_det_3d' || variant === 'eigenvector_2d') {
       return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
     }
     return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
@@ -96,7 +115,7 @@ export function getSandboxDimensionSpec(
     if (variant === 'ramsey_turan_3d' || variant === 'catalan_dyck_3d' || variant === 'pascal_newton') {
       return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
     }
-    if (variant === 'modular_clock' || variant === 'euclid_tiles') {
+    if (variant === 'modular_clock' || variant === 'euclid_tiles' || variant === 'euclid_gcd') {
       return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
     }
     return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
@@ -572,8 +591,72 @@ export class MasterMathSandbox3D {
 
     res.dimensionMode = dimSpec.is2D ? '2d' : '3d';
     res.recommendedCamera = dimSpec.recommendedCamera;
+    if (!res.specialState) {
+      res.specialState = this.detectSpecialState(lesson.sandboxKind, lesson.sandboxVariant, params);
+    }
     this.requestRender();
     return res;
+  }
+
+  private detectSpecialState(
+    kind: MathLessonItem['sandboxKind'],
+    variant: string,
+    p: Record<string, number>
+  ): SandboxSpecialState | undefined {
+    if (kind === 'inequality_3d') {
+      if (variant === 'am_gm' && Math.abs((p.x0 ?? 1) - (p.y0 ?? 4)) < 0.05) {
+        return { kind: 'equality', badge: 'ĐẠT DẤU BẰNG', message: 'Hai biến bằng nhau (x = y) ⇒ AM = GM tại đường tiếp xúc!' };
+      }
+      if (variant === 'am_gm_3var' && Math.abs((p.x ?? 4) - 2) < 0.05 && Math.abs((p.y ?? 2) - 2) < 0.05) {
+        return { kind: 'equality', badge: 'ĐẠT CỰC TIỂU', message: 'Hình lập phương cân đối x = y = z = 2 cho tổng cạnh & diện tích nhỏ nhất!' };
+      }
+      if (variant === 'engel_titu' && Math.abs(2 / (p.x0 ?? 2) - 3 / (p.y0 ?? 3)) < 0.08) {
+        return { kind: 'equality', badge: 'ĐẠT DẤU BẰNG', message: 'Tỉ lệ a/x = b/y khớp tuyệt đối ⇒ Mặt cong tiếp xúc nhau!' };
+      }
+      if (variant === 'schur_3d' && Math.abs((p.x ?? 1.8) - 1) < 0.08 && Math.abs((p.y ?? 1.2) - 1) < 0.08) {
+        return { kind: 'equality', badge: 'ĐẠT DẤU BẰNG', message: 'Tại điểm đối xứng a = b = c = 1, hai vế Schur bằng nhau!' };
+      }
+      if (variant === 'holder_muirhead_3d' && Math.abs((p.a ?? 2) - 1) < 0.08 && Math.abs((p.b ?? 1.2) - 1) < 0.08) {
+        return { kind: 'equality', badge: 'ĐẠT DẤU BẰNG', message: 'Điểm tiếp xúc duy nhất a = b = c = 1 ⇒ VT = VP!' };
+      }
+      if (variant === 'jensen' && Math.abs((p.x1 ?? -2) - (p.x2 ?? 4)) < 0.08) {
+        return { kind: 'equality', badge: 'ĐẠT DẤU BẰNG', message: 'x₁ = x₂ ⇒ Dây cung chạm đường cong tại đúng một điểm!' };
+      }
+    }
+    if (kind === 'solid_3d' && variant === 'oxyz_sphere_plane') {
+      const r = p.r ?? 2.5;
+      const d = p.planeH ?? p.d ?? 1.25;
+      if (Math.abs(d - r) < 0.05) {
+        return { kind: 'tangent', badge: 'TIẾP XÚC MẶT CẦU', message: 'd(I, (P)) = R ⇒ Mặt phẳng tiếp xúc mặt cầu tại 1 tiếp điểm duy nhất!' };
+      }
+      if (Math.abs(d) < 0.05) {
+        return { kind: 'optimal', badge: 'ĐƯỜNG TRÒN LỚN', message: 'd = 0 ⇒ Mặt phẳng đi qua tâm I tạo giao tuyến bán kính cực đại r = R!' };
+      }
+    }
+    if (kind === 'function_3d' && (variant === 'quadratic' || variant === 'quadratic_sign')) {
+      const a = p.a ?? 1;
+      const b = p.b ?? 0;
+      const c = p.c ?? -1;
+      const delta = b * b - 4 * a * c;
+      if (Math.abs(delta) < 0.08) {
+        return { kind: 'tangent', badge: 'NGHIỆM KÉP (Δ = 0)', message: 'Parabol tiếp xúc trục hoành Ox tại đúng đỉnh I(-b/2a; 0)!' };
+      }
+    }
+    if (kind === 'polygon_3d' && variant === 'rect_perimeter_lab' && Math.round(p.mode ?? 0) === 3) {
+      if (Math.abs((p.a ?? 5) - 5) < 0.08) {
+        return { kind: 'optimal', badge: 'CỰC ĐẠI ĐẲNG CHU', message: 'a = b = 5 (Hình vuông) ⇒ Diện tích đạt cực đại P²/16 = 25!' };
+      }
+    }
+    if (
+      (p.flipCopy ?? 0) >= 100 ||
+      (p.foldPct ?? 0) >= 100 ||
+      (p.tearPct ?? 0) >= 100 ||
+      (p.mergePct ?? 0) >= 100 ||
+      (p.slidePct ?? 0) >= 100
+    ) {
+      return { kind: 'complete', badge: 'HOÀN TẤT CHỨNG MINH', message: 'Mô hình hình học đã ghép khít 100% — ĐPCM đã được kiểm chứng trực quan!' };
+    }
+    return undefined;
   }
 
   // -------------------- 1. BLOCKS 3D --------------------
@@ -887,8 +970,8 @@ export class MasterMathSandbox3D {
 
     if (variant === 'bernoulli_bars') {
       const n = Math.max(2, Math.min(12, Math.round(p.n ?? 6)));
-      const prob = Math.max(0.05, Math.min(0.95, p.pProb ?? 0.5));
-      const kTarget = Math.max(0, Math.min(n, Math.round(p.kTarget ?? 3)));
+      const prob = Math.max(0.05, Math.min(0.95, p.pProb ?? p.p ?? 0.5));
+      const kTarget = Math.max(0, Math.min(n, Math.round(p.kTarget ?? Math.round(n * prob))));
       const comb = (nn: number, kk: number): number => {
         let res = 1;
         for (let i = 1; i <= kk; i++) {
@@ -940,6 +1023,136 @@ export class MasterMathSandbox3D {
       };
     }
 
+    if (variant === 'sum_squares_pyramids') {
+      const n = Math.max(2, Math.min(6, Math.round(p.n ?? 4)));
+      const assemble = Math.max(0, Math.min(100, p.assemble ?? 45)) / 100;
+      const cell = 0.62;
+      const sumSq = (n * (n + 1) * (2 * n + 1)) / 6;
+
+      const g1 = new THREE.Group();
+      const g2 = new THREE.Group();
+      const g3 = new THREE.Group();
+      for (let k = 1; k <= n; k++) {
+        const y = (n - k) * cell + cell * 0.5;
+        for (let ix = 0; ix < k; ix++) {
+          for (let iz = 0; iz < k; iz++) {
+            const b1 = new THREE.Mesh(
+              new THREE.BoxGeometry(cell * 0.92, cell * 0.92, cell * 0.92),
+              this.mat(0x3b82f6, 0.9)
+            );
+            b1.position.set(ix * cell, y, iz * cell);
+            g1.add(b1);
+
+            const b2 = new THREE.Mesh(
+              new THREE.BoxGeometry(cell * 0.92, cell * 0.92, cell * 0.92),
+              this.mat(0x10b981, 0.88)
+            );
+            b2.position.set(ix * cell, y, iz * cell);
+            g2.add(b2);
+
+            const b3 = new THREE.Mesh(
+              new THREE.BoxGeometry(cell * 0.92, cell * 0.92, cell * 0.92),
+              this.mat(0xf59e0b, 0.88)
+            );
+            b3.position.set(ix * cell, y, iz * cell);
+            g3.add(b3);
+          }
+        }
+      }
+      const sep = (1 - assemble) * 2.15;
+      const centerOff = -(n * cell) * 0.5;
+      g1.position.set(centerOff - sep * 0.9, 0, centerOff);
+      g2.rotation.z = Math.PI * assemble;
+      g2.position.set(centerOff + (n - 1) * cell * assemble + sep * 0.2, n * cell * assemble + sep * 0.55, centerOff);
+      g3.rotation.x = Math.PI * assemble;
+      g3.position.set(centerOff + n * cell * 0.5 + sep * 1.15, n * cell * assemble + sep * 0.15, centerOff + (n - 1) * cell * assemble);
+
+      this.contentGroup.add(g1, g2, g3);
+      this.makeLabel(`3 × (1²+…+${n}²) = ${3 * sumSq}`, new THREE.Vector3(0, n * cell + 1.15, 0), '#1d4ed8');
+      return {
+        headline: `1² + 2² + … + ${n}² = ${n}·${n + 1}·${2 * n + 1} / 6 = ${sumSq}`,
+        detail: `3 kim tự tháp (xanh dương, xanh lá, vàng) cùng có ${sumSq} khối ghép khít thành nửa hộp ${n}×${n + 1}×${2 * n + 1} (${3 * sumSq} khối)!`,
+        specialState:
+          assemble >= 0.99
+            ? { kind: 'complete', badge: 'GHÉP KHÍT 3 KIM TỰ THÁP', message: `3·∑k² = n(n+1)(2n+1)/2 = ${3 * sumSq} ⇒ ∑k² = ${sumSq}!` }
+            : undefined,
+      };
+    }
+
+    if (variant === 'sum_cubes_squares') {
+      const n = Math.max(2, Math.min(6, Math.round(p.n ?? 4)));
+      const T = (n * (n + 1)) / 2;
+      const sc = 4.6 / T;
+      const ox = -T * sc * 0.5;
+      const oy = 0.55 - T * sc * 0.5;
+      const palette = [0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0xef4444, 0x06b6d4];
+      let sumCubes = 0;
+      for (let k = 1; k <= n; k++) {
+        sumCubes += k * k * k;
+        const tPrev = ((k - 1) * k) / 2;
+        const col = palette[(k - 1) % palette.length];
+        const corner = new THREE.Mesh(
+          new THREE.BoxGeometry(k * sc * 0.95, k * sc * 0.95, 0.08),
+          this.mat(col, 0.92)
+        );
+        corner.position.set(ox + (tPrev + k * 0.5) * sc, oy + (tPrev + k * 0.5) * sc, 0);
+        this.contentGroup.add(corner);
+        if (k > 1) {
+          const topBand = new THREE.Mesh(
+            new THREE.BoxGeometry(tPrev * sc * 0.97, k * sc * 0.95, 0.06),
+            this.mat(col, 0.72)
+          );
+          topBand.position.set(ox + tPrev * 0.5 * sc, oy + (tPrev + k * 0.5) * sc, 0);
+          this.contentGroup.add(topBand);
+
+          const rightBand = new THREE.Mesh(
+            new THREE.BoxGeometry(k * sc * 0.95, tPrev * sc * 0.97, 0.06),
+            this.mat(col, 0.72)
+          );
+          rightBand.position.set(ox + (tPrev + k * 0.5) * sc, oy + tPrev * 0.5 * sc, 0);
+          this.contentGroup.add(rightBand);
+        }
+        this.makeLabel(`${k}³`, corner.position.clone().add(new THREE.Vector3(0, 0, 0.12)), '#0f172a', 'rgba(255,255,255,0.88)', 0.68);
+      }
+      this.makeLabel(`Cạnh hình vuông = 1+…+${n} = ${T}`, new THREE.Vector3(0, oy - 0.48, 0), '#1d4ed8');
+      return {
+        headline: `1³ + 2³ + … + ${n}³ = ${sumCubes} = (1 + 2 + … + ${n})² = ${T}²`,
+        detail: `Mỗi dải chữ L màu thứ k có diện tích đúng bằng k² + 2·k·T_{k-1} = k³, ghép khít thành hình vuông cạnh ${T}!`,
+        specialState: { kind: 'equality', badge: 'ĐẲNG THỨC NICOMACHUS', message: `Tổng diện tích ${n} dải chữ L = ${sumCubes} = ${T}² khớp tuyệt đối!` },
+      };
+    }
+
+    if (variant === 'prime_divisors') {
+      const e1 = Math.max(1, Math.min(4, Math.round(p.m ?? 3)));
+      const e2 = Math.max(1, Math.min(3, Math.round(p.n ?? 2)));
+      const p1 = Math.max(2, Math.round(p.base ?? 2));
+      const p2 = p1 === 2 ? 3 : 2;
+      const nVal = Math.pow(p1, e1) * Math.pow(p2, e2);
+      const tau = (e1 + 1) * (e2 + 1);
+      let sigma = 0;
+      const cols = e1 + 1;
+      const rows = e2 + 1;
+      const gap = 1.15;
+      const ox = -((cols - 1) * gap) * 0.5;
+      const oz = -((rows - 1) * gap) * 0.5;
+      for (let i = 0; i <= e1; i++) {
+        for (let j = 0; j <= e2; j++) {
+          const dVal = Math.pow(p1, i) * Math.pow(p2, j);
+          sigma += dVal;
+          const h = Math.max(0.32, Math.pow(dVal / Math.max(1, nVal), 0.45) * 3.2);
+          const col = i === e1 && j === e2 ? 0xf59e0b : (i + j) % 2 === 0 ? 0x3b82f6 : 0x10b981;
+          const mesh = new THREE.Mesh(new THREE.BoxGeometry(0.82, h, 0.82), this.mat(col, 0.88));
+          mesh.position.set(ox + i * gap, h * 0.5, oz + j * gap);
+          this.contentGroup.add(mesh);
+          this.makeLabel(`${dVal}`, new THREE.Vector3(ox + i * gap, h + 0.36, oz + j * gap), '#0f172a', 'rgba(255,255,255,0.88)', 0.72);
+        }
+      }
+      return {
+        headline: `n = ${p1}^${e1} · ${p2}^${e2} = ${nVal}   |   τ(n) = (${e1}+1)(${e2}+1) = ${tau} ước`,
+        detail: `Mỗi ô lưới (i, j) là một ước dương ${p1}^i·${p2}^j; tổng các ước σ(n) = ${sigma}.`,
+      };
+    }
+
     // power_towers
     const base = Math.round(p.base ?? 2);
     const m = Math.round(p.m ?? 3);
@@ -968,6 +1181,99 @@ export class MasterMathSandbox3D {
 
   // -------------------- 2. FRACTION & BAYES 3D --------------------
   private buildFraction3D(variant: string, p: Record<string, number>): SandboxRenderResult {
+    if (variant === 'geometric_series_2d') {
+      const steps = Math.max(1, Math.min(9, Math.round(p.n ?? 6)));
+      const mode = Math.round(p.mode ?? 0);
+      const size = 4.6;
+      const ox = -size * 0.5;
+      const oy = 0.55 - size * 0.5;
+
+      const border = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(size, size, 0.04)),
+        new THREE.LineBasicMaterial({ color: 0x334155 })
+      );
+      border.position.set(0, 0.55, 0);
+      this.contentGroup.add(border);
+
+      const palette = [0x3b82f6, 0x10b981, 0xf59e0b, 0x8b5cf6, 0x06b6d4, 0xec4899, 0x6366f1, 0x14b8a6, 0xf97316];
+      if (mode === 1) {
+        let rx = ox;
+        let ry = oy;
+        let rw = size;
+        let partial = 0;
+        for (let k = 1; k <= steps; k++) {
+          const half = rw * 0.5;
+          partial += Math.pow(0.25, k);
+          const mainSq = new THREE.Mesh(new THREE.BoxGeometry(half * 0.96, half * 0.96, 0.06), this.mat(0x2563eb, 0.88));
+          mainSq.position.set(rx + half * 0.5, ry + half * 0.5, 0);
+          this.contentGroup.add(mainSq);
+
+          const sib1 = new THREE.Mesh(new THREE.BoxGeometry(half * 0.96, half * 0.96, 0.04), this.mat(0x94a3b8, 0.24));
+          sib1.position.set(rx + half * 1.5, ry + half * 0.5, 0);
+          this.contentGroup.add(sib1);
+
+          const sib2 = new THREE.Mesh(new THREE.BoxGeometry(half * 0.96, half * 0.96, 0.04), this.mat(0x94a3b8, 0.24));
+          sib2.position.set(rx + half * 0.5, ry + half * 1.5, 0);
+          this.contentGroup.add(sib2);
+
+          if (k <= 3) {
+            this.makeLabel(`1/${Math.pow(4, k)}`, mainSq.position.clone().add(new THREE.Vector3(0, 0, 0.1)), '#ffffff', 'rgba(30,64,175,0.82)', 0.72);
+          }
+          rx += half;
+          ry += half;
+          rw = half;
+        }
+        return {
+          headline: `1/4 + 1/16 + … + 1/${Math.pow(4, steps)} = ${fmt(partial, 5)}  →  1/3 ≈ 0.33333`,
+          detail: `Ở mỗi tầng, hình vuông xanh chiếm đúng 1/3 chữ L gồm 3 ô bằng nhau ⇒ tổng vô hạn bằng đúng 1/3 hình vuông đơn vị!`,
+        };
+      }
+
+      let rx = ox;
+      let ry = oy;
+      let rw = size;
+      let rh = size;
+      let partial = 0;
+      for (let k = 1; k <= steps; k++) {
+        partial += Math.pow(0.5, k);
+        const col = palette[(k - 1) % palette.length];
+        let bx = 0;
+        let by = 0;
+        let bw = 0;
+        let bh = 0;
+        if (k % 2 === 1) {
+          bw = rw * 0.5;
+          bh = rh;
+          bx = rx + bw * 0.5;
+          by = ry + bh * 0.5;
+          rx += bw;
+          rw -= bw;
+        } else {
+          bw = rw;
+          bh = rh * 0.5;
+          bx = rx + bw * 0.5;
+          by = ry + bh * 0.5;
+          ry += bh;
+          rh -= bh;
+        }
+        const tile = new THREE.Mesh(new THREE.BoxGeometry(bw * 0.97, bh * 0.97, 0.06), this.mat(col, 0.84));
+        tile.position.set(bx, by, 0);
+        this.contentGroup.add(tile);
+        if (k <= 5) {
+          this.makeLabel(`1/${Math.pow(2, k)}`, new THREE.Vector3(bx, by, 0.1), '#0f172a', 'rgba(255,255,255,0.88)', 0.72);
+        }
+      }
+      const rem = 1 - partial;
+      return {
+        headline: `S_${steps} = 1/2 + 1/4 + … + 1/${Math.pow(2, steps)} = ${fmt(partial, 5)}   |   Còn trống = ${fmt(rem, 5)}`,
+        detail: `Tăng số bước n: phần trống giảm một nửa sau mỗi bước (1/2ⁿ → 0), lấp đầy đúng 1 hình vuông đơn vị!`,
+        specialState:
+          steps >= 8
+            ? { kind: 'complete', badge: 'HỘI TỤ VỀ 1', message: `Sai số |1 - S_${steps}| = 1/${Math.pow(2, steps)} ≈ ${fmt(rem, 5)} tiến về 0!` }
+            : undefined,
+      };
+    }
+
     if (variant === 'percentage' || variant === 'bayes_blocks') {
       const isBayes = variant === 'bayes_blocks';
       const pA = isBayes ? (p.pA ?? 10) / 100 : (p.pct ?? 75) / 100;
@@ -1254,6 +1560,88 @@ export class MasterMathSandbox3D {
 
   // -------------------- 4. POLYGON 3D & GEOMETRY PROOFS --------------------
   private buildPolygon3D(variant: string, p: Record<string, number>): SandboxRenderResult {
+    if (variant === 'pick_lattice_2d') {
+      const w = Math.max(2, Math.min(6, Math.round(p.w ?? 4)));
+      const h = Math.max(2, Math.min(5, Math.round(p.h ?? 3)));
+      const apexShift = Math.max(0, Math.min(w, Math.round(p.apexShift ?? 1)));
+      const verts: Array<[number, number]> =
+        apexShift === w
+          ? [[0, 0], [w, 0], [w, h], [0, Math.max(1, h - 1)]]
+          : [[0, 0], [w, 0], [w, Math.max(1, h - 1)], [apexShift, h]];
+
+      const sc = 0.78;
+      const ox = -3.0 * sc;
+      const oy = 0.55 - 2.5 * sc;
+      const toVec = (ix: number, iy: number, z = 0) => new THREE.Vector3(ox + ix * sc, oy + iy * sc, z);
+
+      const shape = new THREE.Shape();
+      verts.forEach(([vx, vy], idx) => {
+        const v = toVec(vx, vy);
+        if (idx === 0) shape.moveTo(v.x, v.y);
+        else shape.lineTo(v.x, v.y);
+      });
+      shape.closePath();
+      this.contentGroup.add(
+        new THREE.Mesh(
+          new THREE.ShapeGeometry(shape),
+          new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.18, side: THREE.DoubleSide })
+        )
+      );
+
+      let boundaryB = 0;
+      let twiceArea = 0;
+      for (let i = 0; i < verts.length; i++) {
+        const [x1, y1] = verts[i];
+        const [x2, y2] = verts[(i + 1) % verts.length];
+        this.addCylinderRod(toVec(x1, y1, 0.02), toVec(x2, y2, 0.02), 0.045, 0x2563eb);
+        boundaryB += gcd(Math.abs(x2 - x1), Math.abs(y2 - y1));
+        twiceArea += x1 * y2 - x2 * y1;
+      }
+      const exactArea = Math.abs(twiceArea) * 0.5;
+      const interiorI = Math.round(exactArea + 1 - boundaryB * 0.5);
+
+      const pointOnSegment = (px: number, py: number, x1: number, y1: number, x2: number, y2: number): boolean => {
+        const cross = (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1);
+        if (cross !== 0) return false;
+        return px >= Math.min(x1, x2) && px <= Math.max(x1, x2) && py >= Math.min(y1, y2) && py <= Math.max(y1, y2);
+      };
+      const pointInside = (px: number, py: number): boolean => {
+        let inside = false;
+        for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+          const [xi, yi] = verts[i];
+          const [xj, yj] = verts[j];
+          const intersect = (yi > py) !== (yj > py) && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi;
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      };
+
+      for (let gx = 0; gx <= 6; gx++) {
+        for (let gy = 0; gy <= 5; gy++) {
+          let onB = false;
+          for (let i = 0; i < verts.length; i++) {
+            const [x1, y1] = verts[i];
+            const [x2, y2] = verts[(i + 1) % verts.length];
+            if (pointOnSegment(gx, gy, x1, y1, x2, y2)) {
+              onB = true;
+              break;
+            }
+          }
+          const isIn = !onB && pointInside(gx, gy);
+          const col = onB ? 0xf59e0b : isIn ? 0x10b981 : 0x94a3b8;
+          const rad = onB || isIn ? 0.11 : 0.045;
+          this.addPointSphere(toVec(gx, gy, 0.05), rad, col);
+        }
+      }
+
+      const pickArea = interiorI + boundaryB * 0.5 - 1;
+      return {
+        headline: `Định lý Pick: S = I + B/2 - 1 = ${interiorI} + ${boundaryB}/2 - 1 = ${fmt(pickArea, 1)} (Chuẩn = ${fmt(exactArea, 1)})`,
+        detail: `Chấm xanh lá là ${interiorI} điểm lưới bên trong (I), chấm vàng là ${boundaryB} điểm lưới trên biên (B).`,
+        specialState: { kind: 'equality', badge: 'KHỚP ĐỊNH LÝ PICK', message: `Công thức Pick (${fmt(pickArea, 1)}) trùng khớp 100% diện tích đa giác!` },
+      };
+    }
+
     if (variant === 'rect_perimeter_lab') {
       const mode = Math.round(p.mode ?? 0);
       const a = Math.max(1.5, Math.min(7, p.a ?? 5));
@@ -2111,9 +2499,11 @@ export class MasterMathSandbox3D {
       const dDB = Math.hypot(Dx - B[0], Dy - B[1]);
       const dDC = Math.hypot(Dx - C[0], Dy - C[1]);
       const dOI = Math.hypot(Ox - Ix, Oy - Iy);
+      const dOH = Math.hypot(Hx - Ox, Hy - Oy);
+      const dOG = Math.hypot(Gx - Ox, Gy - Oy);
       return {
-        headline: `DB/DC = AB/AC = ${fmt(dDB / dDC)}   |   R = ${fmt(R)}, r = ${fmt(rIn)}, OI = ${fmt(dOI)}`,
-        detail: `Đường tròn ngoại tiếp (O, R) xanh dương, nội tiếp (I, r) xanh lá, 9 điểm (N, R/2) nét đứt tím, phân giác AD đi qua I & đường Euler O-G-H vàng.`,
+        headline: `OH = 3·OG (${fmt(dOH)} = 3×${fmt(dOG)})   |   R = ${fmt(R)}, r = ${fmt(rIn)}, OI = ${fmt(dOI)}`,
+        detail: `Đường Euler O-G-H (vàng), đường tròn ngoại tiếp (O, R) xanh dương, nội tiếp (I, r) xanh lá, 9 điểm (N, R/2) tím, phân giác AD có DB/DC = ${fmt(dDB / dDC)}.`,
       };
     }
 
@@ -2194,6 +2584,7 @@ export class MasterMathSandbox3D {
     const b = p.b ?? 2;
 
     if (variant === 'diff_square_ab') {
+      const expGap = ((p.explode ?? 0) > 3 ? (p.explode / 100) * 0.45 : (p.explode ?? 0) * 0.3) + 0.04;
       const sc = 4.6 / Math.max(2, a);
       const sa = a * sc;
       const sb = Math.min(sa - 0.5, b * sc);
@@ -2207,15 +2598,15 @@ export class MasterMathSandbox3D {
       this.makeLabel(`(a-b)²=${fmt((a - b) ** 2)}`, core.position.clone().add(new THREE.Vector3(0, 0.35, 0)), '#1d4ed8');
 
       const s1 = new THREE.Mesh(new THREE.BoxGeometry(sb, 0.03, sr), this.mat(0xef4444, 0.42));
-      s1.position.set(ox + sr + sb * 0.5 + 0.04, 0.02, oz + sr * 0.5);
+      s1.position.set(ox + sr + sb * 0.5 + expGap, 0.02, oz + sr * 0.5);
       this.contentGroup.add(s1);
 
       const s2 = new THREE.Mesh(new THREE.BoxGeometry(sr, 0.03, sb), this.mat(0xef4444, 0.42));
-      s2.position.set(ox + sr * 0.5, 0.02, oz + sr + sb * 0.5 + 0.04);
+      s2.position.set(ox + sr * 0.5, 0.02, oz + sr + sb * 0.5 + expGap);
       this.contentGroup.add(s2);
 
       const corner = new THREE.Mesh(new THREE.BoxGeometry(sb, 0.05, sb), this.mat(0xf59e0b, 0.92));
-      corner.position.set(ox + sr + sb * 0.5 + 0.04, 0.035, oz + sr + sb * 0.5 + 0.04);
+      corner.position.set(ox + sr + sb * 0.5 + expGap, 0.035, oz + sr + sb * 0.5 + expGap);
       this.contentGroup.add(corner);
       this.makeLabel(`+b²=${fmt(b * b)}`, corner.position.clone().add(new THREE.Vector3(0, 0.35, 0)), '#b45309');
 
@@ -2267,7 +2658,8 @@ export class MasterMathSandbox3D {
     }
 
     if (variant === 'a3_minus_b3') {
-      const exp = p.explode ?? 0.7;
+      const rawExp = p.explode ?? 0.7;
+      const exp = rawExp > 3 ? (rawExp / 100) * 1.4 : rawExp;
       const sc = 3.8 / Math.max(2, a);
       const sa = a * sc;
       const sb = Math.min(sa - 0.4, b * sc);
@@ -2304,8 +2696,50 @@ export class MasterMathSandbox3D {
       };
     }
 
+    if (variant === 'cube_diff_ab') {
+      const rawExp = p.explode ?? 0.6;
+      const exp = rawExp > 3 ? (rawExp / 100) * 1.4 : rawExp;
+      const sc = 3.8 / Math.max(2, a);
+      const sa = a * sc;
+      const sb = Math.min(sa - 0.55, b * sc);
+      const sr = sa - sb;
+      const xs = [
+        { len: sr, center: -sb * 0.5, isCore: true },
+        { len: sb, center: sr * 0.5, isCore: false },
+      ];
+      for (const px of xs) {
+        for (const py of xs) {
+          for (const pz of xs) {
+            const countB = (px.isCore ? 0 : 1) + (py.isCore ? 0 : 1) + (pz.isCore ? 0 : 1);
+            // 0: (a-b)^3 blue core; 1: 3 slabs removed (rose); 2: 3 bars added back (emerald); 3: corner b^3 removed (amber)
+            const colors = [0x3b82f6, 0xef4444, 0x10b981, 0xf59e0b];
+            const ops = [0.94, 0.36, 0.78, 0.88];
+            const mesh = new THREE.Mesh(
+              new THREE.BoxGeometry(px.len, py.len, pz.len),
+              this.mat(colors[countB], ops[countB])
+            );
+            const dirX = px.isCore ? -1 : 1;
+            const dirY = py.isCore ? -1 : 1;
+            const dirZ = pz.isCore ? -1 : 1;
+            mesh.position.set(
+              px.center + dirX * exp * 0.55,
+              py.center + sa * 0.55 + dirY * exp * 0.55,
+              pz.center + dirZ * exp * 0.55
+            );
+            this.contentGroup.add(mesh);
+          }
+        }
+      }
+      const res = Math.pow(a - b, 3);
+      return {
+        headline: `(${a} - ${b})³ = ${fmt(a ** 3)} - 3·${fmt(a * a * b)} + 3·${fmt(a * b * b)} - ${fmt(b ** 3)} = ${fmt(res)}`,
+        detail: `Nguyên lý Bù-Trừ 3D trên lập phương cạnh a: lõi xanh (a-b)³ = a³ − 3 tấm đỏ (a²b) + 3 thanh xanh lá (ab²) − góc vàng (b³).`,
+      };
+    }
+
     if (variant === 'cube_ab') {
-      const exp = p.explode ?? 0.6;
+      const rawExp = p.explode ?? 0.6;
+      const exp = rawExp > 3 ? (rawExp / 100) * 1.4 : rawExp;
       const total = a + b;
       const sc = 3.8 / Math.max(1, total);
       const sa = a * sc;
@@ -2339,6 +2773,7 @@ export class MasterMathSandbox3D {
       };
     }
 
+    const expGap = ((p.explode ?? 0) > 3 ? (p.explode / 100) * 0.45 : (p.explode ?? 0) * 0.3) + 0.06;
     const sc = 4.6 / (a + b);
     const sa = a * sc;
     const sb = b * sc;
@@ -2346,9 +2781,9 @@ export class MasterMathSandbox3D {
     const oz = -(sa + sb) * 0.5;
     const pieces = [
       { x: ox + sa * 0.5, z: oz + sa * 0.5, w: sa, d: sa, col: 0x3b82f6, lb: `a²=${fmt(a * a)}` },
-      { x: ox + sa + sb * 0.5 + 0.06, z: oz + sa * 0.5, w: sb, d: sa, col: 0x8b5cf6, lb: `ab=${fmt(a * b)}` },
-      { x: ox + sa * 0.5, z: oz + sa + sb * 0.5 + 0.06, w: sa, d: sb, col: 0x8b5cf6, lb: `ab=${fmt(a * b)}` },
-      { x: ox + sa + sb * 0.5 + 0.06, z: oz + sa + sb * 0.5 + 0.06, w: sb, d: sb, col: 0xf59e0b, lb: `b²=${fmt(b * b)}` },
+      { x: ox + sa + sb * 0.5 + expGap, z: oz + sa * 0.5, w: sb, d: sa, col: 0x8b5cf6, lb: `ab=${fmt(a * b)}` },
+      { x: ox + sa * 0.5, z: oz + sa + sb * 0.5 + expGap, w: sa, d: sb, col: 0x8b5cf6, lb: `ab=${fmt(a * b)}` },
+      { x: ox + sa + sb * 0.5 + expGap, z: oz + sa + sb * 0.5 + expGap, w: sb, d: sb, col: 0xf59e0b, lb: `b²=${fmt(b * b)}` },
     ];
     for (const pc of pieces) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(pc.w, 0.04, pc.d), this.mat(pc.col, 0.92));
@@ -3159,37 +3594,48 @@ export class MasterMathSandbox3D {
     if (variant === 'trig_unit') {
       const alphaDeg = p.alphaDeg ?? 30;
       const rad = (alphaDeg * Math.PI) / 180;
-      const R = 2.6;
+      const R = 1.95;
+      const cx = -2.0;
+      const cy = 0.55;
       const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.045, 12, 64), this.mat(0x64748b));
-      ring.position.set(0, 2.7, 0);
+      ring.position.set(cx, cy, 0);
       this.contentGroup.add(ring);
 
-      const center = new THREE.Vector3(0, 2.7, 0);
-      const px = R * Math.cos(rad);
-      const py = 2.7 + R * Math.sin(rad);
+      const center = new THREE.Vector3(cx, cy, 0);
+      const px = cx + R * Math.cos(rad);
+      const py = cy + R * Math.sin(rad);
       const P = new THREE.Vector3(px, py, 0);
-      const Px = new THREE.Vector3(px, 2.7, 0);
+      const Px = new THREE.Vector3(px, cy, 0);
 
-      this.addCylinderRod(new THREE.Vector3(-R - 0.5, 2.7, 0), new THREE.Vector3(R + 0.5, 2.7, 0), 0.025, 0x94a3b8);
-      this.addCylinderRod(new THREE.Vector3(0, 2.7 - R - 0.5, 0), new THREE.Vector3(0, 2.7 + R + 0.5, 0), 0.025, 0x94a3b8);
+      this.addCylinderRod(new THREE.Vector3(cx - R - 0.45, cy, 0), new THREE.Vector3(4.65, cy, 0), 0.025, 0x94a3b8);
+      this.addCylinderRod(new THREE.Vector3(cx, cy - R - 0.45, 0), new THREE.Vector3(cx, cy + R + 0.45, 0), 0.025, 0x94a3b8);
+      this.addCylinderRod(new THREE.Vector3(0.45, cy - R - 0.35, 0), new THREE.Vector3(0.45, cy + R + 0.35, 0), 0.025, 0x94a3b8);
 
       this.addCylinderRod(center, P, 0.055, 0xf59e0b);
       this.addCylinderRod(center, Px, 0.06, 0x3b82f6);
       this.addCylinderRod(Px, P, 0.06, 0x10b981);
-      this.addPointSphere(P, 0.14, 0xf59e0b);
+      this.addPointSphere(P, 0.13, 0xf59e0b);
 
+      const waveStartX = 0.45;
+      const waveLen = 4.1;
       const wavePts: THREE.Vector3[] = [];
-      for (let i = 0; i <= 48; i++) {
-        const z = (i / 48) * 5.2;
-        const t = rad - (i / 48) * Math.PI * 2;
-        wavePts.push(new THREE.Vector3(0, 2.7 + R * Math.sin(t), z));
+      for (let i = 0; i <= 56; i++) {
+        const u = i / 56;
+        const x = waveStartX + u * waveLen;
+        const t = rad - u * Math.PI * 2;
+        wavePts.push(new THREE.Vector3(x, cy + R * Math.sin(t), 0));
       }
-      this.addTubeCurve(wavePts, 0.055, 0x10b981);
-      this.addCylinderRod(P, wavePts[0], 0.03, 0x10b981, 0.6);
+      this.addTubeCurve(wavePts, 0.052, 0x10b981);
+      this.addCylinderRod(P, wavePts[0], 0.03, 0x10b981, 0.55);
+      this.addPointSphere(wavePts[0], 0.1, 0x10b981);
+
+      this.makeLabel('cos α', new THREE.Vector3((cx + px) * 0.5, cy - 0.38, 0), '#1d4ed8', 'rgba(255,255,255,0.88)', 0.72);
+      this.makeLabel('sin α', new THREE.Vector3(px + 0.42, (cy + py) * 0.5, 0), '#047857', 'rgba(255,255,255,0.88)', 0.72);
+      this.makeLabel('y = sin(x)', new THREE.Vector3(2.5, cy + R + 0.45, 0), '#047857', 'rgba(255,255,255,0.88)', 0.78);
 
       return {
         headline: `α = ${alphaDeg}°  |  sin(α) = ${fmt(Math.sin(rad), 3)}  |  cos(α) = ${fmt(Math.cos(rad), 3)}`,
-        detail: `sin²(α) + cos²(α) = 1; dải sóng xanh lá chạy dọc trục z là đồ thị sin theo thời gian.`,
+        detail: `sin²(α) + cos²(α) = 1; đường xanh lá nối trực tiếp tung độ sin(α) sang đồ thị sóng y = sin(x) bên phải.`,
       };
     }
 
@@ -3528,6 +3974,135 @@ export class MasterMathSandbox3D {
       };
     }
 
+    if (variant === 'complex_loci_2d') {
+      const mode = Math.round(p.mode ?? 0);
+      const deg = p.deg ?? 45;
+      const rad = (deg * Math.PI) / 180;
+      const cy = 0.5;
+      this.addCylinderRod(new THREE.Vector3(-4.2, cy, 0), new THREE.Vector3(4.2, cy, 0), 0.025, 0x94a3b8);
+      this.addCylinderRod(new THREE.Vector3(0, cy - 3.0, 0), new THREE.Vector3(0, cy + 3.0, 0), 0.025, 0x94a3b8);
+      this.makeLabel('Re(z)', new THREE.Vector3(4.0, cy - 0.35, 0), '#475569', 'rgba(255,255,255,0.85)', 0.72);
+      this.makeLabel('Im(z)', new THREE.Vector3(0.45, cy + 2.85, 0), '#475569', 'rgba(255,255,255,0.85)', 0.72);
+
+      if (mode === 1) {
+        const A = new THREE.Vector3(-1.8, cy - 0.6, 0);
+        const B = new THREE.Vector3(1.8, cy + 0.8, 0);
+        const mid = A.clone().add(B).multiplyScalar(0.5);
+        const dir = B.clone().sub(A);
+        const perp = new THREE.Vector3(-dir.y, dir.x, 0).normalize();
+        const tSlide = ((deg - 180) / 180) * 2.2;
+        const M = mid.clone().addScaledVector(perp, tSlide);
+        this.addCylinderRod(mid.clone().addScaledVector(perp, -2.5), mid.clone().addScaledVector(perp, 2.5), 0.05, 0x10b981);
+        this.addCylinderRod(A, B, 0.03, 0x94a3b8, 0.6);
+        this.addCylinderRod(A, M, 0.045, 0x3b82f6);
+        this.addCylinderRod(B, M, 0.045, 0xf59e0b);
+        this.addPointSphere(A, 0.12, 0x2563eb);
+        this.addPointSphere(B, 0.12, 0xd97706);
+        this.addPointSphere(M, 0.14, 0xef4444);
+        const dA = M.distanceTo(A);
+        const dB = M.distanceTo(B);
+        return {
+          headline: `Quỹ tích Trung trực: |z - z₁| = ${fmt(dA, 2)} = |z - z₂| = ${fmt(dB, 2)}`,
+          detail: `Điểm M(z) chạy dọc đường trung trực xanh lá luôn cách đều hai điểm cố định z₁ và z₂.`,
+          specialState: { kind: 'equality', badge: 'CÁCH ĐỀU z₁, z₂', message: '|z - z₁| = |z - z₂| luôn được bảo toàn trên toàn đường trung trực!' },
+        };
+      }
+      if (mode === 2) {
+        const a = Math.max(2.0, Math.min(3.4, p.r ?? 2.6));
+        const c = a * 0.65;
+        const b = Math.sqrt(a * a - c * c);
+        const pts: THREE.Vector3[] = [];
+        for (let i = 0; i <= 72; i++) {
+          const th = (i / 72) * Math.PI * 2;
+          pts.push(new THREE.Vector3(a * Math.cos(th), cy + b * Math.sin(th), 0));
+        }
+        this.addTubeCurve(pts, 0.048, 0x3b82f6);
+        const F1 = new THREE.Vector3(-c, cy, 0);
+        const F2 = new THREE.Vector3(c, cy, 0);
+        const M = new THREE.Vector3(a * Math.cos(rad), cy + b * Math.sin(rad), 0);
+        this.addCylinderRod(F1, M, 0.045, 0x10b981);
+        this.addCylinderRod(F2, M, 0.045, 0xf59e0b);
+        this.addPointSphere(F1, 0.12, 0x10b981);
+        this.addPointSphere(F2, 0.12, 0xf59e0b);
+        this.addPointSphere(M, 0.14, 0xef4444);
+        const d1 = M.distanceTo(F1);
+        const d2 = M.distanceTo(F2);
+        return {
+          headline: `Quỹ tích Elip phức: |z + c| + |z - c| = ${fmt(d1, 2)} + ${fmt(d2, 2)} = ${fmt(2 * a, 2)} = 2a`,
+          detail: `Tập hợp điểm M(z) thỏa tổng khoảng cách tới 2 tiêu điểm F₁(-c), F₂(c) không đổi bằng 2a.`,
+        };
+      }
+
+      const R = Math.max(0.8, Math.min(2.2, p.r ?? 1.4));
+      const I = new THREE.Vector3(1.2, cy + 0.8, 0);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.045, 12, 64), this.mat(0x3b82f6));
+      ring.position.copy(I);
+      this.contentGroup.add(ring);
+      const M = new THREE.Vector3(I.x + R * Math.cos(rad), I.y + R * Math.sin(rad), 0);
+      const O = new THREE.Vector3(0, cy, 0);
+      this.addCylinderRod(I, M, 0.04, 0x10b981);
+      this.addCylinderRod(O, M, 0.05, 0xf59e0b);
+      this.addCylinderRod(O, I, 0.03, 0x94a3b8, 0.6);
+      this.addPointSphere(I, 0.12, 0x2563eb);
+      this.addPointSphere(M, 0.14, 0xef4444);
+      const dOI = O.distanceTo(I);
+      const modZ = O.distanceTo(M);
+      const modMax = dOI + R;
+      const modMin = Math.abs(dOI - R);
+      const isExtremum = Math.abs(modZ - modMax) < 0.08 || Math.abs(modZ - modMin) < 0.08;
+      return {
+        headline: `|z - z₀| = R = ${fmt(R, 2)}   |   |z| = ${fmt(modZ, 2)} ∈ [${fmt(modMin, 2)}; ${fmt(modMax, 2)}]`,
+        detail: `Cực trị môđun: |z|_max = OI + R = ${fmt(modMax, 2)}, |z|_min = |OI - R| = ${fmt(modMin, 2)} khi O, I, M thẳng hàng!`,
+        specialState: isExtremum
+          ? { kind: 'optimal', badge: 'CỰC TRỊ MÔĐUN |z|', message: 'Ba điểm O, I, M thẳng hàng ⇒ |z| đạt giá trị lớn nhất hoặc nhỏ nhất!' }
+          : undefined,
+      };
+    }
+
+    if (variant === 'menelaus') {
+      const rCE = Math.max(0.35, Math.min(2.5, p.rCE ?? 1.5));
+      const rAF = Math.max(0.35, Math.min(2.5, p.rBD ?? p.rAF ?? 0.6));
+      const A = new THREE.Vector3(-0.3, 0.25, -2.5);
+      const B = new THREE.Vector3(-2.6, 0.25, 1.9);
+      const C = new THREE.Vector3(1.4, 0.25, 1.9);
+      const E = C.clone().lerp(A, rCE / (1 + rCE));
+      const F = A.clone().lerp(B, rAF / (1 + rAF));
+      // Line EF intersects line BC (z = 1.9) at D
+      const dz = E.z - F.z;
+      const tLine = Math.abs(dz) > 1e-4 ? (1.9 - F.z) / dz : 2.0;
+      const D = new THREE.Vector3(F.x + tLine * (E.x - F.x), 0.25, 1.9);
+      const dDB = D.distanceTo(B);
+      const dDC = D.distanceTo(C);
+      const dEC = E.distanceTo(C);
+      const dEA = E.distanceTo(A);
+      const dFA = F.distanceTo(A);
+      const dFB = F.distanceTo(B);
+      const prod = (dDB / Math.max(1e-4, dDC)) * (dEC / Math.max(1e-4, dEA)) * (dFA / Math.max(1e-4, dFB));
+
+      this.addCylinderRod(A, B, 0.06, 0x3b82f6);
+      this.addCylinderRod(B, C, 0.06, 0x3b82f6);
+      this.addCylinderRod(C, A, 0.06, 0x3b82f6);
+      // Extension of BC to D
+      this.addCylinderRod(C, D, 0.04, 0x94a3b8, 0.75);
+      // Menelaus transversal line through F, E, D
+      const dir = D.clone().sub(F).normalize();
+      this.addCylinderRod(F.clone().addScaledVector(dir, -0.7), D.clone().addScaledVector(dir, 0.7), 0.055, 0xf59e0b);
+
+      [A, B, C].forEach((v) => this.addPointSphere(v, 0.11, 0x1d4ed8));
+      [D, E, F].forEach((v) => this.addPointSphere(v, 0.14, 0xef4444));
+      this.makeLabel('A', A.clone().add(new THREE.Vector3(0, 0.3, -0.35)), '#0f172a');
+      this.makeLabel('B', B.clone().add(new THREE.Vector3(-0.35, 0.3, 0.25)), '#0f172a');
+      this.makeLabel('C', C.clone().add(new THREE.Vector3(0.2, 0.3, 0.35)), '#0f172a');
+      this.makeLabel('D', D.clone().add(new THREE.Vector3(0.25, 0.35, 0.25)), '#dc2626');
+      this.makeLabel('E', E.clone().add(new THREE.Vector3(0.35, 0.35, -0.1)), '#dc2626');
+      this.makeLabel('F', F.clone().add(new THREE.Vector3(-0.38, 0.35, -0.1)), '#dc2626');
+
+      return {
+        headline: `(DB/DC)·(EC/EA)·(FA/FB) = ${fmt(dDB / dDC)} × ${fmt(dEC / dEA)} × ${fmt(dFA / dFB)} = ${fmt(prod, 3)}`,
+        detail: `Cát tuyến vàng cắt cạnh AB tại F, cạnh AC tại E và phần kéo dài BC tại D: 3 điểm D, E, F thẳng hàng ⇔ tích 3 tỉ số = 1!`,
+      };
+    }
+
     // ceva
     const rBD = p.rBD ?? 1;
     const rCE = p.rCE ?? 1;
@@ -3661,6 +4236,81 @@ export class MasterMathSandbox3D {
       if (pts.length >= 2) this.addTubeCurve(pts, rad, col);
     };
 
+    if (variant === 'linear_prog_2d') {
+      // Feasible convex polygon: x >= 0, y >= 0, x + 2y <= 8, 2x + y <= 10
+      // Vertices: O(0,0), A(5,0), B(4,2), C(0,4)
+      const c1 = p.c1 ?? 3;
+      const c2 = p.c2 ?? 2;
+      const levelPct = Math.max(0, Math.min(100, p.levelPct ?? 100)) / 100;
+      const sc = 0.62;
+      const ox = -1.8;
+      const oy = -1.5;
+      const toV = (x: number, y: number, z = 0) => new THREE.Vector3(ox + x * sc, oy + y * sc, z);
+
+      const verts: Array<{ name: string; x: number; y: number }> = [
+        { name: 'O(0;0)', x: 0, y: 0 },
+        { name: 'A(5;0)', x: 5, y: 0 },
+        { name: 'B(4;2)', x: 4, y: 2 },
+        { name: 'C(0;4)', x: 0, y: 4 },
+      ];
+      const sh = new THREE.Shape();
+      verts.forEach((v, idx) => {
+        const pt = toV(v.x, v.y);
+        if (idx === 0) sh.moveTo(pt.x, pt.y);
+        else sh.lineTo(pt.x, pt.y);
+      });
+      sh.closePath();
+      this.contentGroup.add(
+        new THREE.Mesh(
+          new THREE.ShapeGeometry(sh),
+          new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.24, side: THREE.DoubleSide })
+        )
+      );
+
+      // Constraint boundary lines
+      this.addCylinderRod(toV(0, 4), toV(8, 0), 0.04, 0x3b82f6);
+      this.addCylinderRod(toV(0, 5.5), toV(5, 0), 0.04, 0x6366f1);
+      for (let i = 0; i < verts.length; i++) {
+        const v1 = verts[i];
+        const v2 = verts[(i + 1) % verts.length];
+        this.addCylinderRod(toV(v1.x, v1.y, 0.02), toV(v2.x, v2.y, 0.02), 0.055, 0x059669);
+      }
+
+      let bestV = verts[0];
+      let maxF = -1e9;
+      for (const v of verts) {
+        const val = c1 * v.x + c2 * v.y;
+        if (val > maxF) {
+          maxF = val;
+          bestV = v;
+        }
+      }
+      const curF = maxF * levelPct;
+      // Draw objective line c1*x + c2*y = curF
+      const lPts: THREE.Vector3[] = [];
+      for (let x = -0.5; x <= 6.2; x += 0.2) {
+        const y = Math.abs(c2) > 1e-3 ? (curF - c1 * x) / c2 : 0;
+        if (y >= -0.6 && y <= 5.4) lPts.push(toV(x, y, 0.05));
+      }
+      if (lPts.length >= 2) this.addTubeCurve(lPts, 0.055, 0xf59e0b);
+
+      verts.forEach((v) => {
+        const isBest = v === bestV;
+        const pt = toV(v.x, v.y, 0.06);
+        this.addPointSphere(pt, isBest ? 0.16 : 0.11, isBest ? 0xef4444 : 0x059669);
+        this.makeLabel(`${v.name}`, pt.clone().add(new THREE.Vector3(0.35, 0.28, 0.05)), isBest ? '#dc2626' : '#047857', 'rgba(255,255,255,0.88)', 0.7);
+      });
+
+      return {
+        headline: `F = ${fmt(c1, 1)}x + ${fmt(c2, 1)}y = ${fmt(curF, 2)}   |   Max F = ${fmt(maxF, 2)} tại ${bestV.name}`,
+        detail: `Trượt đường mức vàng F = c₁x + c₂y qua miền đa giác nghiệm xanh lá: giá trị cực đại luôn đạt tại một ĐỈNH đa giác!`,
+        specialState:
+          levelPct >= 0.98
+            ? { kind: 'optimal', badge: `ĐẠT CỰC ĐẠI TẠI ${bestV.name}`, message: `Đường mức chạm đỉnh ${bestV.name} ⇒ F_max = ${fmt(maxF, 2)}!` }
+            : undefined,
+      };
+    }
+
     if (variant === 'system_2d') {
       const a1 = p.a1 ?? 1;
       const b1 = Math.abs(p.b1 ?? 1) < 0.2 ? 1 : (p.b1 ?? 1);
@@ -3685,6 +4335,272 @@ export class MasterMathSandbox3D {
       return {
         headline: `D = 0 (Hai đường song song hoặc trùng nhau)`,
         detail: `Thay đổi hệ số sao cho a1·b2 - a2·b1 ≠ 0 để có nghiệm duy nhất.`,
+      };
+    }
+
+    if (variant === 'function_graphs_4_types') {
+      const mode = Math.max(0, Math.min(3, Math.round(p.mode ?? 0)));
+      const pVal = p.p ?? -3;
+      const qVal = p.q ?? 0;
+
+      if (mode === 0) {
+        // Cubic: y = x^3 + p*x + q (scaled vertically for clear framing)
+        const ySc = 0.42;
+        const fn = (x: number) => (x * x * x + pVal * x + qVal) * ySc;
+        sampleCurve(fn, -3.4, 3.4, 0x3b82f6, 0.07);
+        const Ipt = new THREE.Vector3(0, qVal * ySc, 0.06);
+        this.addPointSphere(Ipt, 0.13, 0x8b5cf6);
+        this.makeLabel(`I(0; ${fmt(qVal)})`, Ipt.clone().add(new THREE.Vector3(0.55, 0.3, 0)), '#6d28d9');
+
+        const disc = 4 * pVal * pVal * pVal + 27 * qVal * qVal;
+        if (pVal < -0.05) {
+          const xe = Math.sqrt(-pVal / 3);
+          const y1 = (-xe) ** 3 + pVal * -xe + qVal;
+          const y2 = xe ** 3 + pVal * xe + qVal;
+          const P1 = new THREE.Vector3(-xe, y1 * ySc, 0.08);
+          const P2 = new THREE.Vector3(xe, y2 * ySc, 0.08);
+          this.addPointSphere(P1, 0.14, 0x10b981);
+          this.addPointSphere(P2, 0.14, 0xf59e0b);
+          // Line through 2 extrema: y = (2/3) p x + q
+          sampleCurve((x) => ((2 / 3) * pVal * x + qVal) * ySc, -3.2, 3.2, 0xf59e0b, 0.032);
+          this.makeLabel(`CĐ`, P1.clone().add(new THREE.Vector3(-0.35, 0.35, 0)), '#047857');
+          this.makeLabel(`CT`, P2.clone().add(new THREE.Vector3(0.35, -0.35, 0)), '#b45309');
+        }
+        const rootsDesc = disc < -0.5 ? '3 nghiệm phân biệt' : Math.abs(disc) <= 0.5 ? '2 nghiệm (tiếp xúc Ox)' : '1 nghiệm thực';
+        return {
+          headline: `Bậc 3: y = x³ + (${fmt(pVal)})x + (${fmt(qVal)})  |  ${rootsDesc}`,
+          detail: pVal < 0
+            ? `2 cực trị x = ±${fmt(Math.sqrt(-pVal / 3))}  |  Đường qua 2 cực trị (vàng): y = ${fmt((2 / 3) * pVal)}x + ${fmt(qVal)}  |  Tâm uốn I(0; ${fmt(qVal)}).`
+            : `p ≥ 0 ⇒ y' = 3x² + p ≥ 0: hàm đồng biến trên toàn ℝ (không có cực trị).`,
+          specialState: Math.abs(disc) <= 0.65 && pVal < 0
+            ? { kind: 'tangent', badge: 'TIẾP XÚC OX · NGHIỆM KÉP', message: `4p³ + 27q² = ${fmt(disc)} ≈ 0: cực trị chạm trục hoành tạo nghiệm kép.` }
+            : undefined,
+        };
+      }
+
+      if (mode === 1) {
+        // Quartic biquadratic: y = 0.25 x^4 + 0.5 p x^2 + q (a = 0.25, b = 0.5 p)
+        const a = 0.25;
+        const b = 0.5 * pVal;
+        const ySc = 0.65;
+        const fn = (x: number) => (a * x * x * x * x + b * x * x + qVal) * ySc;
+        sampleCurve(fn, -3.3, 3.3, 0x3b82f6, 0.07);
+        const A = new THREE.Vector3(0, qVal * ySc, 0.08);
+        this.addPointSphere(A, 0.14, 0x8b5cf6);
+        this.makeLabel(`A(0;${fmt(qVal)})`, A.clone().add(new THREE.Vector3(0.55, 0.3, 0)), '#6d28d9');
+
+        if (b < -0.05) {
+          const xb = Math.sqrt(-b / (2 * a));
+          const yb = qVal - (b * b) / (4 * a);
+          const B = new THREE.Vector3(-xb, yb * ySc, 0.08);
+          const C = new THREE.Vector3(xb, yb * ySc, 0.08);
+          this.addPointSphere(B, 0.14, 0x10b981);
+          this.addPointSphere(C, 0.14, 0x10b981);
+          this.addCylinderRod(A, B, 0.036, 0xf59e0b);
+          this.addCylinderRod(A, C, 0.036, 0xf59e0b);
+          this.addCylinderRod(B, C, 0.036, 0xf59e0b);
+          const shape = new THREE.Shape([new THREE.Vector2(A.x, A.y), new THREE.Vector2(B.x, B.y), new THREE.Vector2(C.x, C.y)]);
+          const triMesh = new THREE.Mesh(new THREE.ShapeGeometry(shape), this.mat(0xf59e0b, 0.22));
+          triMesh.position.z = 0.02;
+          this.contentGroup.add(triMesh);
+          const rightVal = 8 * a + b * b * b;
+          const eqVal = 24 * a + b * b * b;
+          const areaABC = Math.sqrt(-Math.pow(b, 5) / (32 * Math.pow(a, 3)));
+          const isRight = Math.abs(rightVal) < 0.35;
+          const isEq = Math.abs(eqVal) < 0.55;
+          return {
+            headline: `Trùng phương: y = 0.25x⁴ + (${fmt(b)})x² + ${fmt(qVal)}  |  3 cực trị  |  S_ABC = ${fmt(areaABC)}`,
+            detail: `ab < 0 tạo ΔABC cân tại A (8a + b³ = ${fmt(rightVal)}; 24a + b³ = ${fmt(eqVal)}).`,
+            specialState: isRight
+              ? { kind: 'optimal', badge: 'TAM GIÁC CỰC TRỊ VUÔNG CÂN', message: '8a + b³ ≈ 0: ba điểm cực trị A, B, C tạo tam giác vuông cân tại A!' }
+              : isEq
+              ? { kind: 'equality', badge: 'TAM GIÁC CỰC TRỊ ĐỀU', message: '24a + b³ ≈ 0: ba điểm cực trị A, B, C tạo tam giác đều!' }
+              : undefined,
+          };
+        }
+        return {
+          headline: `Trùng phương: y = 0.25x⁴ + (${fmt(b)})x² + ${fmt(qVal)}  |  Chỉ có 1 cực trị A(0; ${fmt(qVal)})`,
+          detail: `Khi a·b ≥ 0 hàm chỉ có duy nhất 1 cực tiểu trên trục tung Oy.`,
+        };
+      }
+
+      if (mode === 2) {
+        // Rational 1/1: y = (p*x + q) / (x - 1)
+        const fn = (x: number) => (pVal * x + qVal) / (x - 1);
+        sampleCurve(fn, -3.8, 0.72, 0x3b82f6, 0.068);
+        sampleCurve(fn, 1.28, 4.0, 0x3b82f6, 0.068);
+        // Vertical asymptote x = 1 and horizontal asymptote y = pVal
+        this.addCylinderRod(new THREE.Vector3(1, -3.8, 0), new THREE.Vector3(1, 3.8, 0), 0.028, 0xef4444);
+        this.addCylinderRod(new THREE.Vector3(-3.8, pVal, 0), new THREE.Vector3(4.0, pVal, 0), 0.028, 0x10b981);
+        const Ipt = new THREE.Vector3(1, pVal, 0.08);
+        this.addPointSphere(Ipt, 0.14, 0xf59e0b);
+        this.makeLabel(`TCĐ x=1`, new THREE.Vector3(1.55, 3.2, 0), '#dc2626');
+        this.makeLabel(`TCN y=${fmt(pVal)}`, new THREE.Vector3(-2.6, pVal + 0.38, 0), '#047857');
+        this.makeLabel(`Tâm I(1;${fmt(pVal)})`, Ipt.clone().add(new THREE.Vector3(0.7, 0.38, 0)), '#b45309');
+        const numDeriv = -pVal - qVal;
+        return {
+          headline: `Nhất biến: y = (${fmt(pVal)}x + ${fmt(qVal)}) / (x - 1)  |  y' = ${fmt(numDeriv)} / (x-1)²`,
+          detail: `TCĐ x = 1 (đỏ), TCN y = ${fmt(pVal)} (xanh lá), tâm đối xứng I(1; ${fmt(pVal)}). Hàm ${numDeriv > 0 ? 'đồng biến' : numDeriv < 0 ? 'nghịch biến' : 'suy biến thành hằng'} trên từng khoảng.`,
+        };
+      }
+
+      // mode === 3: Rational 2/1 with oblique asymptote: y = 0.5x + p + q/(x - 1)
+      const qSafe = Math.abs(qVal) < 0.25 ? 1.2 : qVal;
+      const fn = (x: number) => 0.5 * x + pVal * 0.4 + qSafe / (x - 1);
+      sampleCurve(fn, -3.8, 0.68, 0x3b82f6, 0.068);
+      sampleCurve(fn, 1.32, 4.0, 0x3b82f6, 0.068);
+      this.addCylinderRod(new THREE.Vector3(1, -3.8, 0), new THREE.Vector3(1, 3.8, 0), 0.028, 0xef4444);
+      const yInt = pVal * 0.4;
+      sampleCurve((x) => 0.5 * x + yInt, -3.8, 4.0, 0x10b981, 0.032);
+      const Ipt = new THREE.Vector3(1, 0.5 + yInt, 0.08);
+      this.addPointSphere(Ipt, 0.14, 0xf59e0b);
+      this.makeLabel(`TCX y=0.5x+${fmt(yInt)}`, new THREE.Vector3(-2.1, -1.0 + yInt + 0.5, 0), '#047857');
+      this.makeLabel(`I(1; ${fmt(0.5 + yInt)})`, Ipt.clone().add(new THREE.Vector3(0.65, 0.38, 0)), '#b45309');
+      return {
+        headline: `Bậc 2/Bậc 1: y = 0.5x + ${fmt(yInt)} + ${fmt(qSafe)}/(x-1)  |  TCX y = 0.5x + ${fmt(yInt)}`,
+        detail: `Đồ thị nhận x = 1 làm TCĐ (đỏ), y = 0.5x + ${fmt(yInt)} làm Tiệm cận xiên (xanh lá) và tâm đối xứng I(1; ${fmt(0.5 + yInt)}).`,
+      };
+    }
+
+    if (variant === 'entropy_normal_lab') {
+      const mode = Math.max(0, Math.min(1, Math.round(p.mode ?? 0)));
+      if (mode === 0) {
+        // Binary Shannon Entropy H_b(p) = -p log2(p) - (1-p) log2(1-p)
+        const pProb = Math.max(0.02, Math.min(0.98, p.pProb ?? 0.5));
+        const H = (x: number) => -(x * Math.log2(x) + (1 - x) * Math.log2(1 - x));
+        const toX = (prob: number) => -3.0 + prob * 6.0;
+        const toY = (hVal: number) => -1.2 + hVal * 3.6;
+
+        const pts: THREE.Vector3[] = [];
+        for (let i = 1; i <= 99; i++) {
+          const pr = i / 100;
+          pts.push(new THREE.Vector3(toX(pr), toY(H(pr)), 0));
+        }
+        this.addTubeCurve(pts, 0.075, 0x3b82f6);
+        // Baseline y = 0 (at -1.2) and max line H = 1 bit (at 2.4)
+        this.addCylinderRod(new THREE.Vector3(-3.0, -1.2, 0), new THREE.Vector3(3.0, -1.2, 0), 0.028, 0x64748b);
+        this.addCylinderRod(new THREE.Vector3(-3.0, 2.4, 0), new THREE.Vector3(3.0, 2.4, 0), 0.022, 0x10b981);
+
+        const curH = H(pProb);
+        const curPt = new THREE.Vector3(toX(pProb), toY(curH), 0.08);
+        this.addCylinderRod(new THREE.Vector3(curPt.x, -1.2, 0), curPt, 0.04, 0xf59e0b);
+        this.addPointSphere(curPt, 0.16, 0xf59e0b);
+        this.makeLabel(`H(${fmt(pProb)}) = ${fmt(curH, 3)} bit`, curPt.clone().add(new THREE.Vector3(0, 0.48, 0)), '#b45309');
+        this.makeLabel(`Max = 1 bit (p=0.5)`, new THREE.Vector3(0, 2.75, 0), '#047857');
+        const isMax = Math.abs(pProb - 0.5) <= 0.025;
+        return {
+          headline: `Entropy nhị phân: H(${fmt(pProb)}) = -p log₂p - (1-p)log₂(1-p) = ${fmt(curH, 3)} bit`,
+          detail: `Khi p = 0.5 (phân phối đều), độ bất định đạt đỉnh 1.000 bit; càng lệch về 0 hay 1, Entropy càng giảm về 0.`,
+          specialState: isMax
+            ? { kind: 'optimal', badge: 'CỰC ĐẠI ENTROPY = 1 BIT', message: 'Phân phối đều p = 0.5 tối đa hóa thông tin bất định H(X) = log₂(2) = 1 bit!' }
+            : undefined,
+        };
+      }
+
+      // mode === 1: Standard Normal distribution Z-score & 68-95-99.7 rule
+      const z = Math.max(0.2, Math.min(3.2, p.zScore ?? 1.96));
+      const pdf = (x: number) => (1 / Math.sqrt(2 * Math.PI)) * Math.exp(-0.5 * x * x);
+      const ySc = 6.2;
+      const baseY = -1.4;
+      sampleCurve((x) => baseY + pdf(x) * ySc, -3.6, 3.6, 0x3b82f6, 0.072);
+
+      // Shaded bars inside [-z, z]
+      const bars = 26;
+      const dx = (2 * z) / bars;
+      for (let i = 0; i < bars; i++) {
+        const xm = -z + (i + 0.5) * dx;
+        const h = pdf(xm) * ySc;
+        const bar = new THREE.Mesh(
+          new THREE.BoxGeometry(dx * 0.9, Math.max(0.04, h), 0.18),
+          this.mat(0x10b981, 0.42)
+        );
+        bar.position.set(xm, baseY + h * 0.5, -0.05);
+        this.contentGroup.add(bar);
+      }
+      // Numerical erf approximation (Abramowitz & Stegun) for P(|Z| <= z)
+      const tErf = 1 / (1 + 0.3275911 * (z / Math.SQRT2));
+      const erfVal =
+        1 -
+        (((((1.061405429 * tErf - 1.453152027) * tErf + 1.421413741) * tErf - 0.284496736) * tErf +
+          0.254829592) *
+          tErf *
+          Math.exp(-(z * z) / 2));
+      const pct = erfVal * 100;
+      this.addPointSphere(new THREE.Vector3(-z, baseY + pdf(z) * ySc, 0.08), 0.13, 0xf59e0b);
+      this.addPointSphere(new THREE.Vector3(z, baseY + pdf(z) * ySc, 0.08), 0.13, 0xf59e0b);
+      this.makeLabel(`P(|Z|≤${fmt(z)}) = ${fmt(pct, 1)}%`, new THREE.Vector3(0, baseY + 1.25, 0.2), '#047857');
+      const hitRule = Math.abs(z - 1) < 0.06 || Math.abs(z - 2) < 0.06 || Math.abs(z - 3) < 0.06;
+      return {
+        headline: `Phân phối Chuẩn N(0,1): P(-${fmt(z)} ≤ Z ≤ ${fmt(z)}) = ${fmt(pct, 2)}%`,
+        detail: `Quy tắc kinh điển: ±1σ ≈ 68.3%, ±1.96σ = 95.0%, ±2σ ≈ 95.4%, ±3σ ≈ 99.7%.`,
+        specialState: hitRule
+          ? { kind: 'equality', badge: `MỐC CHUẨN ±${Math.round(z)}σ`, message: `Đạt đúng mốc quy tắc 68–95–99.7% (${fmt(pct, 1)}%) của phân phối Chuẩn!` }
+          : undefined,
+      };
+    }
+
+    if (variant === 'fourier_epicycles_2d') {
+      const terms = Math.max(1, Math.min(13, Math.round(p.terms ?? 5)));
+      const phase = ((p.phaseDeg ?? 45) * Math.PI) / 180;
+      const cx0 = -2.25;
+      const cy0 = 0;
+      const ampScale = 1.45;
+
+      // Build rotating epicycles on the left
+      let cx = cx0;
+      let cy = cy0;
+      for (let idx = 0; idx < terms; idx++) {
+        const k = 2 * idx + 1;
+        const r = (4 / (Math.PI * k)) * ampScale;
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(r, 0.018, 10, 48),
+          this.mat(idx === 0 ? 0x3b82f6 : 0x94a3b8, idx === 0 ? 0.72 : 0.45)
+        );
+        ring.position.set(cx, cy, 0);
+        this.contentGroup.add(ring);
+        const nx = cx + r * Math.cos(k * phase);
+        const ny = cy + r * Math.sin(k * phase);
+        this.addCylinderRod(new THREE.Vector3(cx, cy, 0.02), new THREE.Vector3(nx, ny, 0.02), 0.026, idx === 0 ? 0x2563eb : 0xf59e0b);
+        cx = nx;
+        cy = ny;
+      }
+      const tip = new THREE.Vector3(cx, cy, 0.08);
+      this.addPointSphere(tip, 0.12, 0xf59e0b);
+
+      // Wave plot on the right: x in [-0.2, 3.8] corresponds to angle t = phase .. phase + 2*PI
+      const xStart = -0.2;
+      const xEnd = 3.8;
+      const sqPts: THREE.Vector3[] = [];
+      const fourierPts: THREE.Vector3[] = [];
+      const samples = 110;
+      for (let i = 0; i <= samples; i++) {
+        const u = i / samples;
+        const x = xStart + (xEnd - xStart) * u;
+        const t = phase - u * Math.PI * 2;
+        const targetSq = Math.sin(t) >= 0 ? ampScale : -ampScale;
+        sqPts.push(new THREE.Vector3(x, targetSq, -0.04));
+        let sum = 0;
+        for (let idx = 0; idx < terms; idx++) {
+          const k = 2 * idx + 1;
+          sum += (4 / (Math.PI * k)) * Math.sin(k * t);
+        }
+        fourierPts.push(new THREE.Vector3(x, sum * ampScale, 0.02));
+      }
+      this.addTubeCurve(sqPts, 0.022, 0x94a3b8);
+      this.addTubeCurve(fourierPts, 0.062, 0x3b82f6);
+      // Connecting horizontal ray from epicycle tip to start of wave
+      const waveStart = new THREE.Vector3(xStart, cy, 0.06);
+      this.addCylinderRod(tip, waveStart, 0.026, 0x10b981);
+      this.addPointSphere(waveStart, 0.11, 0x10b981);
+      this.makeLabel(`${terms} vòng Epicycle`, new THREE.Vector3(cx0, 2.25, 0), '#1d4ed8');
+      this.makeLabel(`Tổng Fourier N = ${terms}`, new THREE.Vector3(1.8, 2.25, 0), '#047857');
+
+      return {
+        headline: `Chuỗi Fourier sóng vuông (${terms} họa âm lẻ): f(t) = (4/π)·Σ sin((2k-1)t)/(2k-1)`,
+        detail: `Các vòng tròn quay nối tiếp (Epicycle) tổng hợp sóng Sin thành sóng vuông mục tiêu (xám); tăng N để thấy hội tụ!`,
+        specialState: terms >= 10
+          ? { kind: 'complete', badge: 'HỘI TỤ CHUỖI FOURIER', message: `Với ${terms} họa âm, tổng chuỗi Fourier đã áp sát hình dạng sóng vuông (hiện tượng Gibbs ở mép nhảy)!` }
+          : undefined,
       };
     }
 
@@ -3840,7 +4756,7 @@ export class MasterMathSandbox3D {
     if (variant === 'complex_spiral') {
       const r = p.r ?? 1;
       const phi = ((p.phiDeg ?? 60) * Math.PI) / 180;
-      const nMax = Math.round(p.nMax ?? 6);
+      const nMax = Math.round(p.nMax ?? p.n ?? 6);
       const pts: THREE.Vector3[] = [];
       for (let k = 0; k <= nMax; k++) {
         const rad = Math.pow(r, k);
@@ -3862,13 +4778,13 @@ export class MasterMathSandbox3D {
       const x0 = p.x0 ?? 0.8;
       const merge = Math.max(0, Math.min(100, p.mergePct ?? 50)) / 100;
 
-      // Mode 1: Derivative visualizer (exprId 20..29)
-      if (exprId >= 20 && exprId <= 29) {
+      // Mode 1: Derivative visualizer (exprId 20..29, 50..59)
+      if ((exprId >= 20 && exprId <= 29) || (exprId >= 50 && exprId <= 59)) {
         const derivSpecs: Record<
           number,
           { label: string; dLabel: string; f: (x: number) => number; df: (x: number) => number; xMin: number; xMax: number; scY: number }
         > = {
-          20: { label: 'f(x) = x³', dLabel: "f'(x) = 3x²", f: (x) => 0.25 * x * x * x, df: (x) => 0.75 * x * x, xMin: -2.6, xMax: 2.6, scY: 0.75 },
+          20: { label: 'f(x) = x³', dLabel: "f'(x) = 3x²", f: (x) => x * x * x, df: (x) => 3 * x * x, xMin: -2.1, xMax: 2.1, scY: 0.24 },
           21: { label: 'f(x) = √x', dLabel: "f'(x) = 1/(2√x)", f: (x) => Math.sqrt(Math.max(0.02, x)), df: (x) => 1 / (2 * Math.sqrt(Math.max(0.04, x))), xMin: 0.08, xMax: 3.6, scY: 1.4 },
           22: { label: 'f(x) = 1/x', dLabel: "f'(x) = -1/x²", f: (x) => 1 / x, df: (x) => -1 / (x * x), xMin: 0.35, xMax: 3.6, scY: 1.1 },
           23: { label: 'f(x) = sin(x)', dLabel: "f'(x) = cos(x)", f: (x) => Math.sin(x), df: (x) => Math.cos(x), xMin: -3.5, xMax: 3.5, scY: 1.6 },
@@ -3878,6 +4794,12 @@ export class MasterMathSandbox3D {
           27: { label: 'f(x) = ln(x)', dLabel: "f'(x) = 1/x", f: (x) => Math.log(Math.max(0.05, x)), df: (x) => 1 / Math.max(0.05, x), xMin: 0.15, xMax: 3.6, scY: 1.2 },
           28: { label: 'f(x) = arctan(x)', dLabel: "f'(x) = 1/(1+x²)", f: (x) => Math.atan(x), df: (x) => 1 / (1 + x * x), xMin: -3.5, xMax: 3.5, scY: 1.7 },
           29: { label: 'f(x) = arcsin(x)', dLabel: "f'(x) = 1/√(1-x²)", f: (x) => Math.asin(Math.max(-0.95, Math.min(0.95, x))), df: (x) => 1 / Math.sqrt(Math.max(0.08, 1 - x * x)), xMin: -0.94, xMax: 0.94, scY: 1.5 },
+          50: { label: 'f(x) = 2ˣ', dLabel: "f'(x) = 2ˣ·ln(2)", f: (x) => Math.pow(2, x), df: (x) => Math.pow(2, x) * Math.LN2, xMin: -2.6, xMax: 2.0, scY: 0.78 },
+          51: { label: 'f(x) = log₂(x)', dLabel: "f'(x) = 1/(x·ln 2)", f: (x) => Math.log(Math.max(0.08, x)) / Math.LN2, df: (x) => 1 / (Math.max(0.08, x) * Math.LN2), xMin: 0.18, xMax: 3.6, scY: 0.95 },
+          52: { label: 'f(x) = cot(x)', dLabel: "f'(x) = -1/sin²(x)", f: (x) => 1 / Math.tan(x), df: (x) => -1 / (Math.sin(x) * Math.sin(x)), xMin: 0.35, xMax: 2.8, scY: 0.72 },
+          53: { label: 'f(x) = arccos(x)', dLabel: "f'(x) = -1/√(1-x²)", f: (x) => Math.acos(Math.max(-0.95, Math.min(0.95, x))), df: (x) => -1 / Math.sqrt(Math.max(0.08, 1 - x * x)), xMin: -0.94, xMax: 0.94, scY: 1.05 },
+          54: { label: 'f(x) = arccot(x)', dLabel: "f'(x) = -1/(1+x²)", f: (x) => Math.PI * 0.5 - Math.atan(x), df: (x) => -1 / (1 + x * x), xMin: -3.2, xMax: 3.2, scY: 1.1 },
+          55: { label: 'f(x) = 2 (hằng số)', dLabel: "f'(x) = 0", f: () => 2, df: () => 0, xMin: -3.2, xMax: 3.2, scY: 1.0 },
         };
         const sp = derivSpecs[exprId] || derivSpecs[23];
         const xSafe = Math.max(sp.xMin + 0.08, Math.min(sp.xMax - 0.08, x0));
@@ -3902,20 +4824,34 @@ export class MasterMathSandbox3D {
         };
       }
 
-      // Mode 2: Antiderivative & Integral visualizer (exprId 30..37)
-      if (exprId >= 30 && exprId <= 37) {
+      // Mode 2: Antiderivative & Integral visualizer (exprId 30..39, 60..69)
+      if ((exprId >= 30 && exprId <= 39) || (exprId >= 60 && exprId <= 69)) {
+        const erfApprox = (z: number): number => {
+          const sign = z < 0 ? -1 : 1;
+          const t = 1 / (1 + 0.3275911 * Math.abs(z));
+          const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-z * z);
+          return sign * y;
+        };
         const intSpecs: Record<
           number,
           { label: string; f: (x: number) => number; F: (x: number) => number; a: number; xMax: number; scY: number }
         > = {
-          30: { label: '∫ x² dx = x³/3', f: (x) => 0.4 * x * x, F: (x) => (0.4 * x * x * x) / 3, a: 0, xMax: 2.8, scY: 1.0 },
+          30: { label: '∫ x² dx = x³/3', f: (x) => x * x, F: (x) => (x * x * x) / 3, a: 0, xMax: 2.5, scY: 0.45 },
           31: { label: '∫ (1/x) dx = ln|x|', f: (x) => 1 / Math.max(0.2, x), F: (x) => Math.log(Math.max(0.2, x)), a: 0.5, xMax: 3.4, scY: 1.2 },
-          32: { label: '∫ eˣ dx = eˣ', f: (x) => 0.6 * Math.exp(x * 0.7), F: (x) => (0.6 / 0.7) * Math.exp(x * 0.7), a: -1.5, xMax: 2.0, scY: 1.0 },
+          32: { label: '∫ eˣ dx = eˣ', f: (x) => Math.exp(x), F: (x) => Math.exp(x), a: -1.0, xMax: 1.75, scY: 0.45 },
           33: { label: '∫ sin(x) dx = -cos(x)', f: (x) => Math.sin(x), F: (x) => -Math.cos(x), a: 0, xMax: 3.14, scY: 1.6 },
           34: { label: '∫ cos(x) dx = sin(x)', f: (x) => Math.cos(x), F: (x) => Math.sin(x), a: 0, xMax: 3.14, scY: 1.6 },
           35: { label: '∫ dx/(x²+1) = arctan(x)', f: (x) => 1 / (x * x + 1), F: (x) => Math.atan(x), a: 0, xMax: 3.0, scY: 1.7 },
           36: { label: '∫ dx/√(1-x²) = arcsin(x)', f: (x) => 1 / Math.sqrt(Math.max(0.08, 1 - x * x)), F: (x) => Math.asin(Math.max(-0.94, Math.min(0.94, x))), a: 0, xMax: 0.92, scY: 1.2 },
           37: { label: '∫ dx/cos²(x) = tan(x)', f: (x) => 1 / (Math.cos(x) * Math.cos(x)), F: (x) => Math.tan(x), a: 0, xMax: 1.15, scY: 0.85 },
+          38: { label: '∫ (1/x²) dx = -1/x', f: (x) => 1 / Math.max(0.16, x * x), F: (x) => -1 / Math.max(0.4, x), a: 0.6, xMax: 3.4, scY: 0.9 },
+          39: { label: '∫ dx/sin²(x) = -cot(x)', f: (x) => 1 / Math.max(0.12, Math.sin(x) * Math.sin(x)), F: (x) => -1 / Math.tan(x), a: 0.45, xMax: 2.6, scY: 0.7 },
+          60: { label: '∫ tan(x) dx = -ln|cos x|', f: (x) => Math.tan(x), F: (x) => -Math.log(Math.max(0.08, Math.abs(Math.cos(x)))), a: 0, xMax: 1.2, scY: 1.0 },
+          61: { label: '∫ cot(x) dx = ln|sin x|', f: (x) => 1 / Math.tan(x), F: (x) => Math.log(Math.max(0.08, Math.abs(Math.sin(x)))), a: 0.4, xMax: 2.6, scY: 1.0 },
+          62: { label: '∫ 2ˣ dx = 2ˣ / ln(2)', f: (x) => Math.pow(2, x), F: (x) => Math.pow(2, x) / Math.LN2, a: -1.0, xMax: 2.1, scY: 0.45 },
+          63: { label: '∫ e^(-x²) dx → √π/2 ≈ 0.886', f: (x) => Math.exp(-x * x), F: (x) => 0.5 * Math.sqrt(Math.PI) * erfApprox(x), a: 0, xMax: 2.8, scY: 2.2 },
+          64: { label: '∫ dx/(x²-1) = ½ ln|(x-1)/(x+1)|', f: (x) => 1 / Math.max(0.2, x * x - 1), F: (x) => 0.5 * Math.log(Math.abs((x - 1) / (x + 1))), a: 1.35, xMax: 3.5, scY: 1.1 },
+          65: { label: '∫ √(4-x²) dx (diện tích cung tròn)', f: (x) => Math.sqrt(Math.max(0, 4 - x * x)), F: (x) => 0.5 * x * Math.sqrt(Math.max(0, 4 - x * x)) + 2 * Math.asin(Math.max(-1, Math.min(1, x * 0.5))), a: 0, xMax: 1.98, scY: 0.85 },
         };
         const sp = intSpecs[exprId] || intSpecs[30];
         const b = Math.max(sp.a + 0.15, Math.min(sp.xMax, x0 <= sp.a ? (sp.a + sp.xMax) * 0.65 : x0));
@@ -3964,6 +4900,16 @@ export class MasterMathSandbox3D {
         15: { title: 'eˣ ≈ 1 + x + x²/2 + x³/6 (Maclaurin)', lhs: (x) => Math.exp(x), rhs: (x) => 1 + x + (x * x) / 2 + (x * x * x) / 6, xMin: -2.2, xMax: 1.4, scY: 0.9 },
         16: { title: 'cos(x) ≈ 1 - x²/2 + x⁴/24 (Maclaurin)', lhs: (x) => Math.cos(x), rhs: (x) => 1 - (x * x) / 2 + Math.pow(x, 4) / 24, xMin: -2.4, xMax: 2.4, scY: 1.6 },
         17: { title: 'ln(1+x) ≈ x - x²/2 + x³/3 (Maclaurin)', lhs: (x) => Math.log(1 + Math.max(-0.85, x)), rhs: (x) => x - (x * x) / 2 + (x * x * x) / 3, xMin: -0.75, xMax: 1.25, scY: 1.8 },
+        18: { title: 'sin(x)sin(0.7) ≡ ½[cos(x-0.7)-cos(x+0.7)]', lhs: (x) => Math.sin(x) * Math.sin(0.7), rhs: (x) => 0.5 * (Math.cos(x - 0.7) - Math.cos(x + 0.7)), xMin: -3.2, xMax: 3.2, scY: 1.8 },
+        19: { title: 'sin(x)cos(0.7) ≡ ½[sin(x-0.7)+sin(x+0.7)]', lhs: (x) => Math.sin(x) * Math.cos(0.7), rhs: (x) => 0.5 * (Math.sin(x - 0.7) + Math.sin(x + 0.7)), xMin: -3.2, xMax: 3.2, scY: 1.8 },
+        101: { title: '1 + cot²(x) ≡ 1 / sin²(x)', lhs: (x) => 1 + 1 / (Math.tan(x) * Math.tan(x)), rhs: (x) => 1 / (Math.sin(x) * Math.sin(x)), xMin: 0.45, xMax: 2.7, scY: 0.7 },
+        102: { title: 'cos(x)+cos(0.8) ≡ 2cos((x+0.8)/2)cos((x-0.8)/2)', lhs: (x) => Math.cos(x) + Math.cos(0.8), rhs: (x) => 2 * Math.cos((x + 0.8) / 2) * Math.cos((x - 0.8) / 2), xMin: -3.2, xMax: 3.2, scY: 1.2 },
+        103: { title: 'sin(x)-sin(0.8) ≡ 2cos((x+0.8)/2)sin((x-0.8)/2)', lhs: (x) => Math.sin(x) - Math.sin(0.8), rhs: (x) => 2 * Math.cos((x + 0.8) / 2) * Math.sin((x - 0.8) / 2), xMin: -3.2, xMax: 3.2, scY: 1.2 },
+        104: { title: 'ln(x/2) ≡ ln(x) - ln(2)', lhs: (x) => Math.log(Math.max(0.1, x) / 2), rhs: (x) => Math.log(Math.max(0.1, x)) - Math.LN2, xMin: 0.2, xMax: 3.5, scY: 1.2 },
+        105: { title: 'ln(x²) ≡ 2·ln(x) (x > 0)', lhs: (x) => Math.log(Math.max(0.1, x) * Math.max(0.1, x)), rhs: (x) => 2 * Math.log(Math.max(0.1, x)), xMin: 0.25, xMax: 3.5, scY: 0.95 },
+        106: { title: 'log₂(x) ≡ ln(x) / ln(2) (Đổi cơ số)', lhs: (x) => Math.log2(Math.max(0.1, x)), rhs: (x) => Math.log(Math.max(0.1, x)) / Math.LN2, xMin: 0.2, xMax: 3.5, scY: 1.0 },
+        107: { title: 'cos(2x) ≡ 1 - 2sin²(x)', lhs: (x) => Math.cos(2 * x), rhs: (x) => 1 - 2 * Math.sin(x) * Math.sin(x), xMin: -3.2, xMax: 3.2, scY: 1.6 },
+        108: { title: 'cos(2x) ≡ cos²(x) - sin²(x)', lhs: (x) => Math.cos(2 * x), rhs: (x) => Math.cos(x) * Math.cos(x) - Math.sin(x) * Math.sin(x), xMin: -3.2, xMax: 3.2, scY: 1.6 },
       };
       const sp = idSpecs[exprId] || idSpecs[1];
       const zSep = (1 - merge) * 1.4;
@@ -4248,6 +5194,163 @@ export class MasterMathSandbox3D {
 
   // -------------------- 9. INEQUALITY 3D SURFACES --------------------
   private buildInequality3D(variant: string, p: Record<string, number>): SandboxRenderResult {
+    if (variant === 'gradient_descent_3d') {
+      const lr = Math.max(0.05, Math.min(0.45, p.lr ?? 0.2));
+      const nSteps = Math.max(1, Math.min(18, Math.round(p.steps ?? 8)));
+      const xStart = p.x0 ?? 2.2;
+      const yStart = p.y0 ?? 1.8;
+      // Convex elliptic paraboloid f(x, y) = 0.5*x^2 + 1.2*y^2
+      const f = (x: number, y: number) => 0.5 * x * x + 1.2 * y * y;
+      const gradX = (x: number) => x;
+      const gradY = (y: number) => 2.4 * y;
+
+      const segs = 22;
+      const rng = 2.6;
+      const geo = new THREE.BufferGeometry();
+      const pos: number[] = [];
+      const indices: number[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const xv = -rng + (2 * rng * i) / segs;
+        for (let j = 0; j <= segs; j++) {
+          const yv = -rng + (2 * rng * j) / segs;
+          pos.push(xv * 1.1, Math.min(3.9, f(xv, yv) * 0.36), yv * 1.1);
+        }
+      }
+      for (let i = 0; i < segs; i++) {
+        for (let j = 0; j < segs; j++) {
+          const k0 = i * (segs + 1) + j;
+          indices.push(k0, k0 + 1, k0 + segs + 1, k0 + 1, k0 + segs + 2, k0 + segs + 1);
+        }
+      }
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      this.contentGroup.add(new THREE.Mesh(geo, this.mat(0x3b82f6, 0.45)));
+
+      let cx = xStart;
+      let cy = yStart;
+      const traj: THREE.Vector3[] = [];
+      for (let s = 0; s <= nSteps; s++) {
+        const pt = new THREE.Vector3(cx * 1.1, Math.min(3.95, f(cx, cy) * 0.36) + 0.08, cy * 1.1);
+        traj.push(pt);
+        this.addPointSphere(pt, s === nSteps ? 0.14 : 0.08, s === nSteps ? 0xef4444 : 0xf59e0b);
+        if (s < nSteps) {
+          cx = cx - lr * gradX(cx);
+          cy = cy - lr * gradY(cy);
+        }
+      }
+      if (traj.length >= 2) this.addTubeCurve(traj, 0.05, 0xf59e0b);
+      this.addPointSphere(new THREE.Vector3(0, 0.08, 0), 0.14, 0x10b981);
+      const loss = f(cx, cy);
+      const gNorm = Math.hypot(gradX(cx), gradY(cy));
+      return {
+        headline: `Bước ${nSteps} (η=${fmt(lr, 2)}): (x, y) = (${fmt(cx, 2)}, ${fmt(cy, 2)})   |   f = ${fmt(loss, 3)}, |∇f| = ${fmt(gNorm, 3)}`,
+        detail: `Điểm đỏ đi ngược hướng Gradient (-∇f) xuống đáy cực tiểu xanh lá (0, 0); tăng tốc độ học η quá lớn sẽ làm quỹ đạo dao động!`,
+        specialState:
+          loss < 0.05
+            ? { kind: 'optimal', badge: 'HỘI TỤ CỰC TIỂU ∇f ≈ 0', message: `Đã hội tụ sát đáy cực tiểu toàn cục f(0, 0) = 0 sau ${nSteps} bước!` }
+            : undefined,
+      };
+    }
+
+    if (variant === 'engel_titu') {
+      const x0 = Math.max(0.5, p.x0 ?? 2.0);
+      const y0 = Math.max(0.5, p.y0 ?? 3.0);
+      const aFix = 2.0;
+      const bFix = 3.0;
+      const segs = 20;
+      const minV = 0.6;
+      const maxV = 4.2;
+      const buildSurf = (fn: (x: number, y: number) => number, col: number, op: number) => {
+        const geo = new THREE.BufferGeometry();
+        const pos: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const xv = minV + ((maxV - minV) * i) / segs;
+          for (let j = 0; j <= segs; j++) {
+            const yv = minV + ((maxV - minV) * j) / segs;
+            pos.push((xv - 2.4) * 1.15, Math.min(3.8, fn(xv, yv) * 0.35), (yv - 2.4) * 1.15);
+          }
+        }
+        for (let i = 0; i < segs; i++) {
+          for (let j = 0; j < segs; j++) {
+            const k0 = i * (segs + 1) + j;
+            indices.push(k0, k0 + 1, k0 + segs + 1, k0 + 1, k0 + segs + 2, k0 + segs + 1);
+          }
+        }
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        this.contentGroup.add(new THREE.Mesh(geo, this.mat(col, op)));
+      };
+      const lhsFn = (xv: number, yv: number) => (aFix * aFix) / xv + (bFix * bFix) / yv;
+      const rhsFn = (xv: number, yv: number) => ((aFix + bFix) * (aFix + bFix)) / (xv + yv);
+      buildSurf(lhsFn, 0x3b82f6, 0.52);
+      buildSurf(rhsFn, 0xf59e0b, 0.82);
+
+      const vL = lhsFn(x0, y0);
+      const vR = rhsFn(x0, y0);
+      const px = (x0 - 2.4) * 1.15;
+      const pz = (y0 - 2.4) * 1.15;
+      const pTop = new THREE.Vector3(px, Math.min(3.8, vL * 0.35), pz);
+      const pBot = new THREE.Vector3(px, Math.min(3.8, vR * 0.35), pz);
+      this.addCylinderRod(pBot, pTop, 0.06, 0xef4444);
+      this.addPointSphere(pTop, 0.14, 0x1d4ed8);
+      this.addPointSphere(pBot, 0.14, 0xd97706);
+      return {
+        headline: `Engel/Titu (a=2, b=3): 4/${fmt(x0)} + 9/${fmt(y0)} = ${fmt(vL, 3)} ≥ 25/(${fmt(x0 + y0)}) = ${fmt(vR, 3)}`,
+        detail: `Mặt xanh dương (a²/x + b²/y) luôn nằm trên mặt vàng ((a+b)²/(x+y)); tiếp xúc đúng khi a/x = b/y (x/y = 2/3)!`,
+      };
+    }
+
+    if (variant === 'schur_3d') {
+      const a0 = Math.max(0.2, p.x ?? p.a ?? 1.8);
+      const b0 = Math.max(0.2, p.y ?? p.b ?? 1.2);
+      const c0 = 1.0;
+      const segs = 20;
+      const minV = 0.2;
+      const maxV = 2.4;
+      const buildSurf = (fn: (a: number, b: number) => number, col: number, op: number) => {
+        const geo = new THREE.BufferGeometry();
+        const pos: number[] = [];
+        const indices: number[] = [];
+        for (let i = 0; i <= segs; i++) {
+          const av = minV + ((maxV - minV) * i) / segs;
+          for (let j = 0; j <= segs; j++) {
+            const bv = minV + ((maxV - minV) * j) / segs;
+            pos.push((av - 1.3) * 2.0, Math.min(3.8, fn(av, bv) * 0.11), (bv - 1.3) * 2.0);
+          }
+        }
+        for (let i = 0; i < segs; i++) {
+          for (let j = 0; j < segs; j++) {
+            const k0 = i * (segs + 1) + j;
+            indices.push(k0, k0 + 1, k0 + segs + 1, k0 + 1, k0 + segs + 2, k0 + segs + 1);
+          }
+        }
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geo.setIndex(indices);
+        geo.computeVertexNormals();
+        this.contentGroup.add(new THREE.Mesh(geo, this.mat(col, op)));
+      };
+      const lhsFn = (a: number, b: number) => a ** 3 + b ** 3 + c0 ** 3 + 3 * a * b * c0;
+      const rhsFn = (a: number, b: number) => a * b * (a + b) + b * c0 * (b + c0) + c0 * a * (c0 + a);
+      buildSurf(lhsFn, 0x3b82f6, 0.56);
+      buildSurf(rhsFn, 0x10b981, 0.84);
+      const vL = lhsFn(a0, b0);
+      const vR = rhsFn(a0, b0);
+      const px = (a0 - 1.3) * 2.0;
+      const pz = (b0 - 1.3) * 2.0;
+      const pTop = new THREE.Vector3(px, Math.min(3.8, vL * 0.11), pz);
+      const pBot = new THREE.Vector3(px, Math.min(3.8, vR * 0.11), pz);
+      this.addCylinderRod(pBot, pTop, 0.06, 0xf59e0b);
+      this.addPointSphere(pTop, 0.14, 0x1d4ed8);
+      this.addPointSphere(pBot, 0.14, 0x059669);
+      return {
+        headline: `Schur bậc 3 (c=1): VT = ${fmt(vL, 2)} ≥ VP = ${fmt(vR, 2)}   |   Hiệu = ${fmt(vL - vR, 3)} ≥ 0`,
+        detail: `Mặt xanh dương (a³+b³+c³+3abc) luôn nằm trên mặt xanh lá (∑ab(a+b)); chạm nhau khi a = b = c = 1!`,
+      };
+    }
+
     if (variant === 'holder_muirhead_3d') {
       const a0 = p.a ?? 2.0;
       const b0 = p.b ?? 1.2;
@@ -4695,7 +5798,64 @@ export class MasterMathSandbox3D {
 
   // -------------------- 11. VECTOR 3D --------------------
   private buildVector3D(variant: string, p: Record<string, number>): SandboxRenderResult {
-    this.addAxes3D(4.4, variant !== 'dot_2d');
+    this.addAxes3D(4.4, variant !== 'dot_2d' && variant !== 'matrix_det_3d' && variant !== 'eigenvector_2d');
+
+    if (variant === 'eigenvector_2d') {
+      // Symmetric 2x2 matrix A = [[2.2, 0.8], [0.8, 1.4]] -> real orthogonal eigenvectors!
+      const a11 = p.a ?? 2.2;
+      const a12 = p.b ?? 0.8;
+      const a22 = p.d ?? 1.4;
+      const deg = p.deg ?? 32;
+      const rad = (deg * Math.PI) / 180;
+      const vx = Math.cos(rad);
+      const vy = Math.sin(rad);
+      const avx = a11 * vx + a12 * vy;
+      const avy = a12 * vx + a22 * vy;
+
+      // Unit circle + Image ellipse A(S^1)
+      const circPts: THREE.Vector3[] = [];
+      const ellPts: THREE.Vector3[] = [];
+      for (let i = 0; i <= 72; i++) {
+        const th = (i / 72) * Math.PI * 2;
+        const ux = Math.cos(th);
+        const uy = Math.sin(th);
+        circPts.push(new THREE.Vector3(ux * 1.4, uy * 1.4, 0));
+        ellPts.push(new THREE.Vector3((a11 * ux + a12 * uy) * 1.4, (a12 * ux + a22 * uy) * 1.4, 0));
+      }
+      this.addTubeCurve(circPts, 0.03, 0x94a3b8);
+      this.addTubeCurve(ellPts, 0.04, 0x8b5cf6);
+
+      const cross2 = vx * avy - vy * avx;
+      const dot2 = vx * avx + vy * avy;
+      const avLen = Math.hypot(avx, avy);
+      const sinAng = Math.abs(cross2) / Math.max(1e-5, avLen);
+      const isEigen = sinAng < 0.08;
+
+      const O = new THREE.Vector3(0, 0, 0);
+      const V = new THREE.Vector3(vx * 1.4, vy * 1.4, 0.04);
+      const AV = new THREE.Vector3(avx * 1.4, avy * 1.4, 0.08);
+      this.addArrow3D(O, V, 0x2563eb, 0.075);
+      this.addArrow3D(O, AV, isEigen ? 0x10b981 : 0xf59e0b, 0.085);
+      this.makeLabel('v', V.clone().multiplyScalar(1.16), '#1d4ed8');
+      this.makeLabel(isEigen ? `Av = ${fmt(dot2, 2)}v` : 'Av', AV.clone().multiplyScalar(1.1), isEigen ? '#047857' : '#b45309');
+
+      // Exact eigenvalues of symmetric 2x2
+      const tr = a11 + a22;
+      const det = a11 * a22 - a12 * a12;
+      const disc = Math.sqrt(Math.max(0, tr * tr - 4 * det));
+      const lam1 = (tr + disc) * 0.5;
+      const lam2 = (tr - disc) * 0.5;
+
+      return {
+        headline: isEigen
+          ? `VECTƠ RIÊNG!  Av = ${fmt(dot2, 2)}·v   |   λ₁ = ${fmt(lam1, 2)}, λ₂ = ${fmt(lam2, 2)}`
+          : `Góc v = ${deg}°  |  |Av| = ${fmt(avLen, 2)}, lệch phương ${fmt((Math.asin(Math.min(1, sinAng)) * 180) / Math.PI, 1)}°`,
+        detail: `Quay vectơ v (xanh dương) quanh vòng tròn đơn vị: khi v trùng phương Av (phát sáng xanh lá), ta tìm được Vectơ riêng & Trị riêng λ!`,
+        specialState: isEigen
+          ? { kind: 'eigen', badge: `KHỚP VECTƠ RIÊNG (λ ≈ ${fmt(dot2, 2)})`, message: `Av cùng phương với v: ma trận A chỉ co giãn v đúng hệ số λ = ${fmt(dot2, 2)}!` }
+          : undefined,
+      };
+    }
 
     if (variant === 'matrix_det_3d') {
       const a = p.a ?? 2;
@@ -4818,8 +5978,74 @@ export class MasterMathSandbox3D {
 
   // -------------------- 12. SOLID 3D --------------------
   private buildSolid3D(variant: string, p: Record<string, number>): SandboxRenderResult {
+    if (variant === 'cavalieri_sphere') {
+      const R = Math.max(1.2, Math.min(2.6, p.r ?? 2.0));
+      const sliceFrac = Math.max(0.05, Math.min(0.95, (p.slicePct ?? 50) / 100));
+      const y = sliceFrac * R;
+      const rSlice = Math.sqrt(Math.max(0, R * R - y * y));
+
+      // Left: Hemisphere of radius R at x = -2.4
+      const lx = -2.4;
+      const hemi = new THREE.Mesh(
+        new THREE.SphereGeometry(R, 36, 20, 0, Math.PI * 2, 0, Math.PI / 2),
+        this.mat(0x3b82f6, 0.28)
+      );
+      hemi.position.set(lx, 0, 0);
+      this.contentGroup.add(hemi);
+
+      // Horizontal disk slice at height y inside hemisphere (area = pi*(R^2 - y^2))
+      const disk = new THREE.Mesh(
+        new THREE.CylinderGeometry(rSlice, rSlice, 0.08, 40),
+        this.mat(0x10b981, 0.88)
+      );
+      disk.position.set(lx, y, 0);
+      this.contentGroup.add(disk);
+
+      // Right: Cylinder (R, R) minus inverted Cone (R, R) at x = +2.4
+      const rx = 2.4;
+      const cyl = new THREE.Mesh(
+        new THREE.CylinderGeometry(R, R, R, 36, 1, true),
+        this.mat(0x6366f1, 0.2)
+      );
+      cyl.position.set(rx, R * 0.5, 0);
+      this.contentGroup.add(cyl);
+
+      const invCone = new THREE.Mesh(
+        new THREE.ConeGeometry(R, R, 36),
+        this.mat(0xef4444, 0.25)
+      );
+      invCone.rotation.x = Math.PI;
+      invCone.position.set(rx, R * 0.5, 0);
+      this.contentGroup.add(invCone);
+
+      // Annulus slice at height y between cylinder (R) and inverted cone (radius = y)
+      const annShape = new THREE.Shape();
+      annShape.absarc(0, 0, R, 0, Math.PI * 2, false);
+      const hole = new THREE.Path();
+      hole.absarc(0, 0, Math.max(0.05, y), 0, Math.PI * 2, true);
+      annShape.holes.push(hole);
+      const annMesh = new THREE.Mesh(
+        new THREE.ExtrudeGeometry(annShape, { depth: 0.08, bevelEnabled: false }),
+        this.mat(0xf59e0b, 0.88)
+      );
+      annMesh.rotation.x = Math.PI / 2;
+      annMesh.position.set(rx, y + 0.04, 0);
+      this.contentGroup.add(annMesh);
+
+      const sliceArea = Math.PI * (R * R - y * y);
+      const vSphere = (4 / 3) * Math.PI * R ** 3;
+      this.makeLabel(`Nửa cầu: S(y) = π(R²-y²) = ${fmt(sliceArea, 2)}`, new THREE.Vector3(lx, R + 0.65, 0), '#047857');
+      this.makeLabel(`Trụ − Nón: S(y) = πR²-πy² = ${fmt(sliceArea, 2)}`, new THREE.Vector3(rx, R + 0.65, 0), '#b45309');
+
+      return {
+        headline: `Cavalieri (y=${fmt(y, 2)}): S_tròn = S_vành khăn = ${fmt(sliceArea, 2)}  ⇒  V_cầu = (4/3)πR³ = ${fmt(vSphere, 2)}`,
+        detail: `Mọi lát cắt ở cùng độ cao y đều có diện tích bằng nhau tuyệt đối ⇒ V_nửa cầu = V_trụ - V_nón = πR³ - ⅓πR³ = ⅔πR³!`,
+        specialState: { kind: 'equality', badge: 'ĐẲNG TÍCH CAVALIERI', message: `S_cắt(nửa cầu) = S_cắt(trụ - nón) = ${fmt(sliceArea, 2)} tại mọi cao độ y!` },
+      };
+    }
+
     if (variant === 'conic_sections_3d') {
-      const tiltDeg = Math.max(0, Math.min(82, p.tiltDeg ?? 22));
+      const tiltDeg = Math.max(0, Math.min(82, p.tiltDeg ?? p.cutAngle ?? 22));
       const planeY = p.planeY ?? 1.2;
       const coneH = 3.2;
       const coneR = 3.2; // half-angle = 45 deg
@@ -4856,13 +6082,19 @@ export class MasterMathSandbox3D {
       const lowerBranch: THREE.Vector3[] = [];
       for (let i = 0; i <= 120; i++) {
         const phi = (i / 120) * Math.PI * 2;
-        const denom = 1 - Math.cos(phi) * tanT;
-        if (Math.abs(denom) > 0.08) {
-          const yVal = planeY / denom;
-          if (Math.abs(yVal) <= coneH) {
-            const pt = new THREE.Vector3(Math.abs(yVal) * Math.cos(phi), yVal, Math.abs(yVal) * Math.sin(phi));
-            if (yVal >= 0) upperBranch.push(pt);
-            else lowerBranch.push(pt);
+        const denomUp = 1 - Math.cos(phi) * tanT;
+        if (denomUp > 0.08) {
+          const yVal = planeY / denomUp;
+          if (yVal >= 0 && yVal <= coneH) {
+            upperBranch.push(new THREE.Vector3(yVal * Math.cos(phi), yVal, yVal * Math.sin(phi)));
+          }
+        }
+        const denomLo = 1 + Math.cos(phi) * tanT;
+        if (denomLo < -0.08) {
+          const yVal = planeY / denomLo; // negative on lower cone
+          if (yVal < 0 && Math.abs(yVal) <= coneH) {
+            const rLo = -yVal;
+            lowerBranch.push(new THREE.Vector3(rLo * Math.cos(phi), yVal, rLo * Math.sin(phi)));
           }
         }
       }
@@ -4886,8 +6118,8 @@ export class MasterMathSandbox3D {
     }
 
     if (variant === 'frustum_proof') {
-      const R = p.R ?? 2.8;
-      const r = Math.min(R - 0.3, p.r ?? 1.4);
+      const R = p.R ?? p.r1 ?? 2.8;
+      const r = Math.min(R - 0.3, p.r ?? p.r2 ?? 1.4);
       const h = p.h ?? 3.0;
       const lift = (Math.max(0, Math.min(100, p.cutPct ?? 55)) / 100) * 1.9;
       const hSmall = (h * r) / Math.max(0.15, R - r);
@@ -4916,6 +6148,74 @@ export class MasterMathSandbox3D {
       return {
         headline: `V_nón cụt = V_lớn (${fmt(vBig)}) - V_nhỏ (${fmt(vSmall)}) = (πh/3)(R²+r²+Rr) = ${fmt(vFrustum)}`,
         detail: `Kéo thanh Tách chóp trên để thấy khối cụt chính là hiệu hai hình nón đồng dạng!`,
+      };
+    }
+
+    if (variant === 'space_dist_3strokes_3d') {
+      // Right-corner pyramid S.ABC with SA ⊥ (ABC) and AB ⊥ AC
+      const sa = Math.max(1.2, Math.min(5.0, p.sa ?? 3.0));
+      const ab = Math.max(1.2, Math.min(5.0, p.ab ?? 3.0));
+      const ac = Math.max(1.2, Math.min(5.0, p.ac ?? 3.0));
+      const sc = 0.82;
+
+      const A = new THREE.Vector3(-1.4, 0, -1.2);
+      const B = new THREE.Vector3(A.x + ab * sc, 0, A.z);
+      const C = new THREE.Vector3(A.x, 0, A.z + ac * sc);
+      const S = new THREE.Vector3(A.x, sa * sc, A.z);
+
+      // Stroke 1: E = foot of A on BC
+      const BC = C.clone().sub(B);
+      const tE = A.clone().sub(B).dot(BC) / Math.max(1e-6, BC.lengthSq());
+      const E = B.clone().add(BC.clone().multiplyScalar(tE));
+
+      // Stroke 2: segment SE, Stroke 3: H = foot of A on SE
+      const SE = E.clone().sub(S);
+      const tH = A.clone().sub(S).dot(SE) / Math.max(1e-6, SE.lengthSq());
+      const H = S.clone().add(SE.clone().multiplyScalar(tH));
+
+      // Translucent base (ABC) and side face (SBC)
+      const addTriFace = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, col: number, op: number) => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute([p0.x, p0.y, p0.z, p1.x, p1.y, p1.z, p2.x, p2.y, p2.z], 3));
+        g.computeVertexNormals();
+        this.contentGroup.add(new THREE.Mesh(g, this.mat(col, op)));
+      };
+      addTriFace(A, B, C, 0x94a3b8, 0.28);
+      addTriFace(S, B, C, 0x3b82f6, 0.24);
+      addTriFace(S, A, E, 0xf59e0b, 0.22);
+
+      // Pyramid wireframe edges
+      [[A, B], [B, C], [C, A], [S, A], [S, B], [S, C]].forEach(([u, v]) =>
+        this.addCylinderRod(u, v, 0.036, 0x475569)
+      );
+      // 3-stroke highlight rods: Stroke 1 (AE green), Stroke 2 (SE amber), Stroke 3 (AH rose)
+      this.addCylinderRod(A, E, 0.055, 0x10b981);
+      this.addCylinderRod(S, E, 0.055, 0xf59e0b);
+      this.addCylinderRod(A, H, 0.068, 0xe11d48);
+
+      [
+        { pt: A, lbl: 'A', col: 0x0f172a, tc: '#0f172a', off: new THREE.Vector3(-0.32, 0.18, -0.25) },
+        { pt: B, lbl: 'B', col: 0x3b82f6, tc: '#1d4ed8', off: new THREE.Vector3(0.28, 0.18, -0.2) },
+        { pt: C, lbl: 'C', col: 0x3b82f6, tc: '#1d4ed8', off: new THREE.Vector3(-0.25, 0.18, 0.3) },
+        { pt: S, lbl: 'S', col: 0x6366f1, tc: '#4338ca', off: new THREE.Vector3(-0.3, 0.3, 0) },
+        { pt: E, lbl: 'E (Nét 1)', col: 0x10b981, tc: '#047857', off: new THREE.Vector3(0.35, 0.16, 0.28) },
+        { pt: H, lbl: 'H (Nét 3: d)', col: 0xe11d48, tc: '#be123c', off: new THREE.Vector3(0.45, 0.25, 0.15) },
+      ].forEach((n) => {
+        this.addPointSphere(n.pt, 0.11, n.col);
+        this.makeLabel(n.lbl, n.pt.clone().add(n.off), n.tc);
+      });
+
+      const aeLen = (ab * ac) / Math.sqrt(ab * ab + ac * ac);
+      const ahLen = 1 / Math.sqrt(1 / (sa * sa) + 1 / (ab * ab) + 1 / (ac * ac));
+      const phiDeg = (Math.atan(sa / aeLen) * 180) / Math.PI;
+      const isSym = Math.abs(sa - ab) < 0.05 && Math.abs(ab - ac) < 0.05;
+
+      return {
+        headline: `3 nét kẻ: AE = ${fmt(aeLen)}, d(A,(SBC)) = AH = ${fmt(ahLen)}  |  Góc nhị diện φ = ∠SEA = ${fmt(phiDeg, 1)}°`,
+        detail: `Kiểm chứng: 1/AH² = 1/SA² + 1/AB² + 1/AC² = ${fmt(1 / (ahLen * ahLen), 3)}  |  Nét 1: AE⊥BC (xanh), Nét 2: SE (cam), Nét 3: AH⊥SE (đỏ).`,
+        specialState: isSym
+          ? { kind: 'equality', badge: 'TAM DIỆN VUÔNG CÂN', message: `SA = AB = AC = ${fmt(sa)} ⇒ d(A,(SBC)) = a/√3 = ${fmt(ahLen)} và tan φ = √2 (φ ≈ 54.7°)!` }
+          : undefined,
       };
     }
 

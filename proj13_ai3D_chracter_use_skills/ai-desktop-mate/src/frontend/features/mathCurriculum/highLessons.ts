@@ -507,12 +507,12 @@ export const HIGH_LESSONS: MathLessonItem[] = [
       },
     ],
     sandboxKind: 'inequality_3d',
-    sandboxVariant: 'am_gm_3var',
+    sandboxVariant: 'schur_3d',
     defaultCamera: '3d',
-    sandboxHint: 'Quan sát hình hộp (x, y, z) tiến về hình lập phương cân bằng (2, 2, 2) nơi đạt cực trị đối xứng!',
+    sandboxHint: 'Mặt cong Schur 3D (c = 1): mặt xanh dương (x³+y³+1+3xy) luôn nằm trên mặt xanh lá ∑xy(x+y)!',
     params: [
-      { key: 'x', label: 'Biến x', min: 1, max: 5, step: 0.5, defaultValue: 4 },
-      { key: 'y', label: 'Biến y', min: 1, max: 5, step: 0.5, defaultValue: 2 },
+      { key: 'x', label: 'Biến x', min: 0.2, max: 2.4, step: 0.1, defaultValue: 1.8 },
+      { key: 'y', label: 'Biến y', min: 0.2, max: 2.4, step: 0.1, defaultValue: 1.2 },
     ],
   },
   {
@@ -844,12 +844,12 @@ export const HIGH_LESSONS: MathLessonItem[] = [
       },
     ],
     sandboxKind: 'circle_3d',
-    sandboxVariant: 'ceva',
+    sandboxVariant: 'menelaus',
     defaultCamera: 'top',
-    sandboxHint: 'So sánh song hành tính chất tích 3 tỉ số bằng 1 giữa Ceva (đồng quy) và Menelaus (thẳng hàng)!',
+    sandboxHint: 'Cát tuyến vàng cắt AB tại F, AC tại E và kéo dài BC tại D: 3 điểm D, E, F thẳng hàng ⇔ tích 3 tỉ số = 1!',
     params: [
-      { key: 'rBD', label: 'Tỉ số 1', min: 0.3, max: 3, step: 0.1, defaultValue: 1.5 },
-      { key: 'rCE', label: 'Tỉ số 2', min: 0.3, max: 3, step: 0.1, defaultValue: 0.67 },
+      { key: 'rBD', label: 'Tỉ số FA/FB', min: 0.35, max: 2.5, step: 0.1, defaultValue: 0.7 },
+      { key: 'rCE', label: 'Tỉ số EC/EA', min: 0.35, max: 2.5, step: 0.1, defaultValue: 1.5 },
     ],
   },
 

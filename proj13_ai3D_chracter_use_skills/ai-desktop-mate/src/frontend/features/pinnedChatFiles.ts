@@ -228,27 +228,13 @@ export function buildPinnedFilesPromptContext(isRichModel: boolean): string {
   return `\n\n${sections.join('\n\n')}`;
 }
 
-export function renderPinnedChatFilesBar(): void {
-  const bar = document.getElementById('chat-pinned-files-bar');
-  if (!bar) return;
+const DEFAULT_DWS_CHAT_PLACEHOLDER =
+  'Nhập yêu cầu cho Vịt AI, kéo thả/đính kèm tệp hoặc Ctrl+V dán ảnh chụp màn hình... Enter để gửi';
 
-  if (pinnedFiles.length === 0) {
-    bar.style.display = 'none';
-    bar.innerHTML = '';
-    deps?.updatePlaceholder(DEFAULT_CHAT_PLACEHOLDER);
-    deps?.syncHitbox();
-    return;
-  }
-
+function populatePinnedFilesBarElement(bar: HTMLElement): void {
   const latest = pinnedFiles[pinnedFiles.length - 1];
   bar.style.display = 'flex';
   bar.innerHTML = '';
-
-  const placeholderText =
-    pinnedFiles.length === 1
-      ? `Nhập yêu cầu xử lý "${latest.fileName}"...`
-      : `Nhập yêu cầu xử lý ${pinnedFiles.length} file đang ghim...`;
-  deps?.updatePlaceholder(placeholderText);
 
   const header = document.createElement('div');
   header.className = 'pinned-files-header';
@@ -276,7 +262,7 @@ export function renderPinnedChatFilesBar(): void {
   btnDash.type = 'button';
   btnDash.className = 'pinned-mini-btn';
   btnDash.textContent = 'Dashboard';
-  btnDash.title = `Mở File Analytics Dashboard cho "${latest.fileName}"`;
+  btnDash.title = `Mở File Analytics & Power BI Dashboard cho "${latest.fileName}"`;
   btnDash.addEventListener('click', () => {
     deps?.openDashboard(latest.analysis);
   });
@@ -337,5 +323,49 @@ export function renderPinnedChatFilesBar(): void {
   }
 
   bar.appendChild(chipsWrap);
+}
+
+export function renderPinnedChatFilesBar(): void {
+  const targetBars = [
+    document.getElementById('chat-pinned-files-bar'),
+    document.getElementById('dws-pinned-files-bar'),
+  ].filter((el): el is HTMLElement => Boolean(el));
+
+  const dwsInput = document.getElementById('dws-chat-input') as HTMLTextAreaElement | null;
+  const dwsCountBadge = document.getElementById('dws-attach-count');
+
+  if (pinnedFiles.length === 0) {
+    for (const bar of targetBars) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+    }
+    if (dwsInput) dwsInput.placeholder = DEFAULT_DWS_CHAT_PLACEHOLDER;
+    if (dwsCountBadge) {
+      dwsCountBadge.style.display = 'none';
+      dwsCountBadge.textContent = '0';
+    }
+    deps?.updatePlaceholder(DEFAULT_CHAT_PLACEHOLDER);
+    deps?.syncHitbox();
+    return;
+  }
+
+  const latest = pinnedFiles[pinnedFiles.length - 1];
+  const placeholderText =
+    pinnedFiles.length === 1
+      ? `Nhập yêu cầu xử lý "${latest.fileName}"...`
+      : `Nhập yêu cầu xử lý ${pinnedFiles.length} file đang ghim...`;
+
+  deps?.updatePlaceholder(placeholderText);
+  if (dwsInput) {
+    dwsInput.placeholder = `${placeholderText} (Enter để gửi)`;
+  }
+  if (dwsCountBadge) {
+    dwsCountBadge.style.display = 'inline-block';
+    dwsCountBadge.textContent = String(pinnedFiles.length);
+  }
+
+  for (const bar of targetBars) {
+    populatePinnedFilesBarElement(bar);
+  }
   deps?.syncHitbox();
 }

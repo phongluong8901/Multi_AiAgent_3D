@@ -104,6 +104,7 @@ export interface MathLessonItem {
   defaultCamera?: MathCameraPreset;
   topics?: MathTopicId[];
   formulaSheet?: MathFormulaEntry[];
+  pitfalls?: string[];
   sandboxHint: string;
   params: MathParamDef[];
 }

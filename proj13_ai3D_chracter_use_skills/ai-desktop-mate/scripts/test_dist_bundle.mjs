@@ -95,6 +95,11 @@ const mimeTypes = {
   '.onnx': 'application/octet-stream',
 };
 
+const tauriConfPath = path.join(projectRoot, 'src-tauri', 'tauri.conf.json');
+const tauriCsp = fs.existsSync(tauriConfPath)
+  ? JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'))?.app?.security?.csp || ''
+  : '';
+
 const server = http.createServer((req, res) => {
   const reqPath = decodeURIComponent((req.url || '/').split('?')[0]);
   const rel = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
@@ -105,7 +110,11 @@ const server = http.createServer((req, res) => {
     return;
   }
   const ext = path.extname(fullPath).toLowerCase();
-  res.writeHead(200, { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' });
+  const headers = { 'Content-Type': mimeTypes[ext] || 'application/octet-stream' };
+  if (ext === '.html' && tauriCsp) {
+    headers['Content-Security-Policy'] = tauriCsp;
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(fullPath).pipe(res);
 });
 

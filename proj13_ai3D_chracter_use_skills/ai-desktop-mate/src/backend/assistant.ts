@@ -5681,6 +5681,13 @@ YÊU CẦU:
       if (!kind || kind === 'btc') lastBtcAutoAt = now;
     }
 
+    export function getEnglishScheduleCountdownSec(): number {
+      if (appState.englishIntervalMin <= 0) return -1;
+      const elapsedMs = Date.now() - lastEnglishAutoAt;
+      const totalMs = appState.englishIntervalMin * 60_000;
+      return Math.max(0, Math.ceil((totalMs - elapsedMs) / 1000));
+    }
+
     async function runScheduledWithRadarEffect(label: string, task: () => Promise<unknown>) {
       if (
         !isP2pSessionActive() &&
@@ -5700,6 +5707,10 @@ YÊU CẦU:
 
     export async function triggerScheduledContentNow(kind: ScheduledContentKind) {
       if (kind === 'english') {
+        lastEnglishAutoAt = Date.now();
+        if (!appState.isBubbleVisible) {
+          toggleBubbleVisibility(true);
+        }
         await runScheduledWithRadarEffect('Từ vựng Tiếng Anh', () => loadNextEnglishLesson(undefined, true));
       } else if (kind === 'news') {
         await runScheduledWithRadarEffect('Tin Tức Mới', () => loadAndSpeakLiveNews(undefined, true));
@@ -5722,14 +5733,13 @@ YÊU CẦU:
         appState.state === 'SWIMMING' ||
         appState.state === 'SWINGING_WINDOW' ||
         appState.state === 'BUTT_PLANT' ||
-        appState.isStudioOpen ||
         appState.isEdgePeekMode
       ) {
         return;
       }
 
       const now = Date.now();
-      if (now - lastAutoContentAnnouncementAt < 25_000) {
+      if (now - lastAutoContentAnnouncementAt < 20_000) {
         return;
       }
 
@@ -5740,6 +5750,10 @@ YÊU CẦU:
         lastEnglishAutoAt = now;
         lastAutoContentAnnouncementAt = now;
         await triggerScheduledContentNow('english');
+        return;
+      }
+
+      if (appState.isStudioOpen) {
         return;
       }
 

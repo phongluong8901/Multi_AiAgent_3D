@@ -97,16 +97,24 @@
 #master-math-modal .mm-title-group {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
+  min-width: 0;
+}
+
+#master-math-modal .mm-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 
 #master-math-modal .mm-modal-title {
   font-size: 14.5px;
   font-weight: 800;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.025em;
   color: var(--mm-text);
   line-height: 1.15;
+  white-space: nowrap;
 }
 
 #master-math-modal .mm-modal-subtitle {
@@ -138,18 +146,39 @@
 }
 
 #master-math-modal .mm-quick-search-wrap {
-  width: 240px;
+  width: 248px;
+  position: relative;
 }
 
 #master-math-modal .mm-quick-search-input {
+  width: 100%;
   height: 32px;
-  padding: 0 12px 0 30px;
+  padding: 0 54px 0 30px;
   border-radius: 10px;
   border: 1px solid var(--mm-border-strong);
   background: var(--mm-surface-2);
   color: var(--mm-text);
   font-size: 12px;
   font-weight: 500;
+  transition: all 0.15s ease;
+}
+
+#master-math-modal .mm-qs-kbd {
+  position: absolute;
+  right: 7px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--mm-text-muted);
+  background: var(--mm-surface);
+  border: 1px solid var(--mm-border-strong);
+  border-radius: 5px;
+  padding: 1px 5px;
+  pointer-events: none;
+  line-height: 1.4;
 }
 
 #master-math-modal .mm-quick-search-input:focus {
@@ -544,7 +573,7 @@
 }
 
 #master-math-modal .mm-subtab-btn {
-  height: 30px;
+  height: 32px;
   padding: 0 6px;
   border-radius: 8px;
   border: none;
@@ -554,9 +583,22 @@
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#master-math-modal .mm-subtab-btn svg {
+  flex-shrink: 0;
+  opacity: 0.72;
+}
+
+#master-math-modal .mm-subtab-btn.active svg {
+  opacity: 1;
 }
 
 #master-math-modal .mm-subtab-btn:hover {
@@ -650,12 +692,67 @@
   margin-bottom: 8px;
 }
 
-/* Hero Formula Card — crisp textbook math look */
+/* Hero Formula Card — crisp scientific blueprint math stage */
 #master-math-modal .mm-formula-card {
-  background: linear-gradient(135deg, var(--mm-surface) 0%, var(--mm-live-bg) 100%);
-  border: 1px solid rgba(37, 99, 235, 0.22);
+  background-color: var(--mm-surface);
+  background-image:
+    radial-gradient(rgba(37, 99, 235, 0.11) 1px, transparent 1px),
+    linear-gradient(135deg, var(--mm-surface) 0%, var(--mm-live-bg) 100%);
+  background-size: 16px 16px, 100% 100%;
+  border: 1px solid rgba(37, 99, 235, 0.24);
   border-left: 4px solid var(--mm-accent);
-  padding: 16px 18px;
+  padding: 13px 16px 16px;
+  box-shadow: 0 4px 16px rgba(37, 99, 235, 0.06);
+}
+
+#master-math-modal.mm-theme-dark .mm-formula-card {
+  background-image:
+    radial-gradient(rgba(96, 165, 250, 0.13) 1px, transparent 1px),
+    linear-gradient(135deg, rgba(17, 24, 39, 0.96) 0%, rgba(30, 58, 138, 0.2) 100%);
+  border-color: rgba(59, 130, 246, 0.32);
+}
+
+#master-math-modal .mm-formula-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#master-math-modal .mm-formula-card-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--mm-accent);
+  text-transform: uppercase;
+}
+
+#master-math-modal .mm-copy-tex-btn {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid var(--mm-border-strong);
+  background: var(--mm-surface);
+  color: var(--mm-text-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+#master-math-modal .mm-copy-tex-btn:hover {
+  border-color: var(--mm-accent);
+  color: var(--mm-accent);
+}
+
+#master-math-modal .mm-copy-tex-btn.copied {
+  border-color: var(--mm-emerald);
+  background: rgba(5, 150, 105, 0.12);
+  color: var(--mm-emerald);
 }
 
 #master-math-modal .mm-formula-box {
@@ -664,26 +761,98 @@
   font-weight: 700;
   color: var(--mm-text);
   text-align: center;
-  line-height: 1.5;
-  padding: 4px 0;
+  line-height: 1.55;
+  padding: 6px 4px;
+  overflow-x: auto;
 }
 
 #master-math-modal .mm-formula-sub {
   margin-top: 10px;
   padding: 8px 12px;
-  border-radius: 8px;
-  background: var(--mm-surface-2);
+  border-radius: 9px;
+  background: var(--mm-surface);
   border: 1px solid var(--mm-border);
-  font-family: 'Cambria Math', Georgia, serif;
+  font-family: 'Cambria Math', 'STIX Two Math', Georgia, serif;
   font-size: 14px;
   color: var(--mm-text);
   text-align: center;
+  overflow-x: auto;
+}
+
+/* Extended formula sheet header + difficulty filter pills */
+#master-math-modal .mm-sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+#master-math-modal .mm-sheet-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#master-math-modal .mm-sheet-head-left .mm-sec-title {
+  margin-bottom: 0;
+}
+
+#master-math-modal .mm-sheet-count {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--mm-accent-soft);
+  color: var(--mm-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+#master-math-modal .mm-sheet-filter-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--mm-track);
+  border: 1px solid var(--mm-border);
+}
+
+#master-math-modal .mm-sheet-flt-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--mm-text-muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.13s ease;
+}
+
+#master-math-modal .mm-sheet-flt-btn:hover {
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-sheet-flt-btn.active {
+  background: var(--mm-surface);
+  color: var(--mm-accent);
+  font-weight: 700;
+  box-shadow: var(--mm-shadow-sm);
+}
+
+#master-math-modal .mm-sheet-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* Extended formula items */
 #master-math-modal .mm-sheet-item {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 11px;
   border: 1px solid var(--mm-border);
   background: var(--mm-surface-2);
   transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
@@ -697,17 +866,94 @@
 #master-math-modal .mm-sheet-item.active {
   border-color: var(--mm-accent);
   background: var(--mm-surface);
-  box-shadow: 0 0 0 2px var(--mm-accent-soft);
+  box-shadow: 0 0 0 2px var(--mm-accent-soft), 0 4px 14px rgba(37, 99, 235, 0.08);
+}
+
+#master-math-modal .mm-sheet-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 7px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-sheet-item-name {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--mm-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.3;
+}
+
+#master-math-modal .mm-sheet-idx-badge {
+  font-size: 10px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--mm-track);
+  color: var(--mm-text-muted);
+  border: 1px solid var(--mm-border);
+  flex-shrink: 0;
+}
+
+#master-math-modal .mm-sheet-item.active .mm-sheet-idx-badge {
+  background: var(--mm-accent);
+  border-color: var(--mm-accent);
+  color: #ffffff;
+}
+
+#master-math-modal .mm-sheet-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+#master-math-modal .mm-sheet-copy-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--mm-border);
+  background: var(--mm-surface);
+  color: var(--mm-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+#master-math-modal .mm-sheet-copy-btn:hover {
+  border-color: var(--mm-accent);
+  color: var(--mm-accent);
+}
+
+#master-math-modal .mm-sheet-copy-btn.copied {
+  width: auto;
+  padding: 0 7px;
+  gap: 3px;
+  font-size: 10px;
+  font-weight: 700;
+  border-color: var(--mm-emerald);
+  background: rgba(5, 150, 105, 0.12);
+  color: var(--mm-emerald);
 }
 
 #master-math-modal .mm-sheet-item-math {
-  font-family: 'Cambria Math', Georgia, serif;
-  font-size: 15px;
+  font-family: 'Cambria Math', 'STIX Two Math', Georgia, serif;
+  font-size: 15.5px;
   color: var(--mm-text);
-  padding: 6px 10px;
+  padding: 8px 11px;
   border-radius: 8px;
   background: var(--mm-surface);
   border: 1px solid var(--mm-border);
+  overflow-x: auto;
+  line-height: 1.5;
 }
 
 #master-math-modal .mm-sheet-proof-btn,
@@ -717,8 +963,66 @@
   border-radius: 7px;
   font-size: 11px;
   font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   cursor: pointer;
   transition: all 0.14s ease;
+}
+
+#master-math-modal .mm-sheet-proof-drawer {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--mm-surface);
+  border: 1px solid rgba(5, 150, 105, 0.28);
+  border-left: 3px solid var(--mm-emerald);
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-sheet-proof-method {
+  color: var(--mm-emerald);
+  font-size: 11.5px;
+}
+
+#master-math-modal .mm-sheet-proof-qed {
+  margin-top: 2px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-border);
+  font-family: 'Cambria Math', Georgia, serif;
+  font-size: 13.5px;
+}
+
+#master-math-modal .mm-sheet-proof-lbl {
+  font-family: 'Inter', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--mm-emerald);
+  margin-right: 6px;
+}
+
+/* Proof step progress bar */
+#master-math-modal .mm-proof-progress-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--mm-track);
+  overflow: hidden;
+  margin: 10px 0 8px;
+}
+
+#master-math-modal .mm-proof-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--mm-accent) 0%, var(--mm-indigo) 100%);
+  transition: width 0.25s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 #master-math-modal .mm-sheet-proof-btn {
@@ -849,23 +1153,77 @@
   color: #ffffff;
 }
 
+#master-math-modal .mm-active-sim-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: var(--mm-accent-soft);
+  border: 1px solid rgba(37, 99, 235, 0.28);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--mm-accent);
+}
+
+#master-math-modal .mm-active-sim-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--mm-accent);
+  box-shadow: 0 0 0 3px var(--mm-accent-soft);
+  flex-shrink: 0;
+}
+
+#master-math-modal .mm-active-sim-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 #master-math-modal .mm-canvas-wrap {
   flex: 1;
-  min-height: 290px;
+  min-height: 295px;
   border-radius: 13px;
-  border: 1px solid var(--mm-border);
+  border: 1px solid var(--mm-border-strong);
   overflow: hidden;
   background: var(--mm-surface-2);
   position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+#master-math-modal .mm-canvas-wrap canvas {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 #master-math-modal .mm-canvas-hint {
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--mm-text-muted);
-  padding: 7px 12px;
-  background: var(--mm-surface);
-  border-top: 1px solid var(--mm-border);
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--mm-text);
+  padding: 6px 11px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.86);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--mm-border-strong);
+  box-shadow: var(--mm-shadow-sm);
+  pointer-events: none;
+  line-height: 1.35;
+}
+
+#master-math-modal.mm-theme-dark .mm-canvas-hint {
+  background: rgba(15, 23, 42, 0.84);
+  color: #e2e8f0;
+  border-color: rgba(148, 163, 184, 0.24);
 }
 
 #master-math-modal .mm-live-readout {
@@ -874,6 +1232,29 @@
   background: var(--mm-surface-2);
   border: 1px solid var(--mm-border);
   border-left: 4px solid var(--mm-emerald);
+}
+
+#master-math-modal .mm-live-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+#master-math-modal .mm-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mm-emerald);
+  box-shadow: 0 0 0 3px rgba(5, 150, 105, 0.18);
+}
+
+#master-math-modal .mm-live-tag {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--mm-emerald);
+  text-transform: uppercase;
 }
 
 #master-math-modal .mm-live-headline {
@@ -891,18 +1272,29 @@
   line-height: 1.4;
 }
 
-/* Modern custom range sliders */
+/* Precision Parameter Control Deck */
+#master-math-modal .mm-params-deck {
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-border);
+}
+
 #master-math-modal .mm-params-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px 14px;
-  padding: 4px 2px 0;
+  gap: 10px 16px;
+  padding: 0;
+}
+
+#master-math-modal .mm-params-list.single-col {
+  grid-template-columns: 1fr;
 }
 
 #master-math-modal .mm-param-row {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 6px;
 }
 
 #master-math-modal .mm-param-label-row {
@@ -922,18 +1314,31 @@
   font-variant-numeric: tabular-nums;
   color: var(--mm-accent);
   background: var(--mm-accent-soft);
-  padding: 1px 7px;
+  padding: 2px 8px;
   border-radius: 999px;
   font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  transition: filter 0.12s ease;
+}
+
+#master-math-modal .mm-param-val:hover {
+  filter: brightness(0.95);
 }
 
 #master-math-modal .mm-param-slider {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 5px;
+  height: 6px;
   border-radius: 999px;
-  background: var(--mm-track);
+  background: linear-gradient(
+    to right,
+    var(--mm-accent) 0%,
+    var(--mm-accent) var(--mm-pct, 50%),
+    var(--mm-track) var(--mm-pct, 50%),
+    var(--mm-track) 100%
+  );
   outline: none;
   cursor: pointer;
 }
@@ -941,17 +1346,40 @@
 #master-math-modal .mm-param-slider::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
   background: var(--mm-accent);
-  border: 2px solid #ffffff;
-  box-shadow: 0 1px 5px rgba(37, 99, 235, 0.45);
-  transition: transform 0.12s ease;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 1px 6px rgba(37, 99, 235, 0.48);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
 #master-math-modal .mm-param-slider::-webkit-slider-thumb:hover {
-  transform: scale(1.14);
+  transform: scale(1.16);
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.58);
+}
+
+/* Crisp thin studio scrollbars */
+#master-math-modal .mm-subpane::-webkit-scrollbar,
+#master-math-modal .mm-graph-results::-webkit-scrollbar {
+  width: 6px;
+}
+
+#master-math-modal .mm-subpane::-webkit-scrollbar-track,
+#master-math-modal .mm-graph-results::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#master-math-modal .mm-subpane::-webkit-scrollbar-thumb,
+#master-math-modal .mm-graph-results::-webkit-scrollbar-thumb {
+  background: var(--mm-border-strong);
+  border-radius: 999px;
+}
+
+#master-math-modal .mm-subpane::-webkit-scrollbar-thumb:hover,
+#master-math-modal .mm-graph-results::-webkit-scrollbar-thumb:hover {
+  background: var(--mm-text-muted);
 }
 
 /* ---------- 5. COSMIC GLASSMORPHIC GRAPH 3D OVERLAY ---------- */
@@ -1165,4 +1593,261 @@
 #master-math-modal .mm-graph-sidebar .mm-qs-sub {
   color: #94a3b8;
 }
+
+/* =========================================================================
+   COMMON PITFALLS CARD ("Bẫy & Lỗi sai thường gặp")
+   ========================================================================= */
+#master-math-modal .mm-pitfalls-card {
+  border-left: 3px solid #f59e0b;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.07) 0%, var(--mm-surface) 100%);
+  gap: 7px;
+}
+
+#master-math-modal.mm-theme-dark .mm-pitfalls-card {
+  border-left-color: #fbbf24;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.11) 0%, var(--mm-surface) 100%);
+}
+
+#master-math-modal .mm-pitfalls-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #b45309;
+}
+
+#master-math-modal.mm-theme-dark .mm-pitfalls-head {
+  color: #fbbf24;
+}
+
+#master-math-modal .mm-pitfalls-head .mm-sec-title {
+  color: inherit;
+  margin: 0;
+}
+
+#master-math-modal .mm-pitfalls-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+#master-math-modal .mm-pitfall-item {
+  position: relative;
+  padding-left: 14px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-pitfall-item::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 7px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #f59e0b;
+}
+
+/* =========================================================================
+   LIVE EQUALITY / SPECIAL-STATE TELEMETRY DETECTOR
+   ========================================================================= */
+#master-math-modal .mm-live-readout {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+}
+
+#master-math-modal .mm-live-readout.has-special.special-equality,
+#master-math-modal .mm-live-readout.has-special.special-complete {
+  border-color: rgba(16, 185, 129, 0.65);
+  box-shadow: 0 0 0 1px rgba(16, 185, 129, 0.28), 0 4px 16px rgba(16, 185, 129, 0.12);
+}
+
+#master-math-modal .mm-live-readout.has-special.special-tangent,
+#master-math-modal .mm-live-readout.has-special.special-optimal {
+  border-color: rgba(245, 158, 11, 0.7);
+  box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.3), 0 4px 16px rgba(245, 158, 11, 0.13);
+}
+
+#master-math-modal .mm-special-badge {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+#master-math-modal .mm-special-badge.kind-equality,
+#master-math-modal .mm-special-badge.kind-complete {
+  background: rgba(16, 185, 129, 0.16);
+  color: #047857;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+}
+
+#master-math-modal.mm-theme-dark .mm-special-badge.kind-equality,
+#master-math-modal.mm-theme-dark .mm-special-badge.kind-complete {
+  background: rgba(16, 185, 129, 0.22);
+  color: #34d399;
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+#master-math-modal .mm-special-badge.kind-tangent,
+#master-math-modal .mm-special-badge.kind-optimal {
+  background: rgba(245, 158, 11, 0.18);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.48);
+}
+
+#master-math-modal.mm-theme-dark .mm-special-badge.kind-tangent,
+#master-math-modal.mm-theme-dark .mm-special-badge.kind-optimal {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.5);
+}
+
+#master-math-modal .mm-special-msg {
+  margin-top: 3px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--mm-border);
+  font-size: 11px;
+  font-weight: 600;
+  color: #047857;
+}
+
+#master-math-modal.mm-theme-dark .mm-special-msg {
+  color: #34d399;
+}
+
+#master-math-modal .mm-live-readout.special-tangent .mm-special-msg,
+#master-math-modal .mm-live-readout.special-optimal .mm-special-msg {
+  color: #b45309;
+}
+
+#master-math-modal.mm-theme-dark .mm-live-readout.special-tangent .mm-special-msg,
+#master-math-modal.mm-theme-dark .mm-live-readout.special-optimal .mm-special-msg {
+  color: #fbbf24;
+}
+
+/* =========================================================================
+   MULTI-TRACK ROADMAP SWITCHER & DEEP FORMULA CATALOG SEARCH
+   ========================================================================= */
+#master-math-modal .mm-rm-track-bar {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 8px;
+  border-radius: 10px;
+  background: var(--mm-track);
+  border: 1px solid var(--mm-border);
+}
+
+#master-math-modal .mm-rm-track-btn {
+  height: 29px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mm-text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#master-math-modal .mm-rm-track-btn:hover {
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-rm-track-btn.active {
+  background: var(--mm-surface);
+  color: var(--mm-accent);
+  box-shadow: var(--mm-shadow-sm);
+}
+
+#master-math-modal .mm-cat-subsec-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--mm-accent);
+  padding: 4px 2px 2px;
+}
+
+#master-math-modal .mm-cat-formula-item {
+  border-left: 3px solid var(--mm-accent);
+}
+
+#master-math-modal .mm-cat-formula-sim-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: var(--mm-accent-soft);
+  color: var(--mm-accent);
+  white-space: nowrap;
+}
+
+#master-math-modal .mm-cat-formula-tex {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--mm-text);
+  overflow-x: auto;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: var(--mm-surface-2);
+}
+
+/* =========================================================================
+   WINDOW CONTROLS: HEADER DRAG GRIP & MINIMIZED FLOATING BAR
+   ========================================================================= */
+#master-math-modal .mm-modal-header.dialog-drag-handle {
+  cursor: grab;
+  user-select: none;
+}
+
+#master-math-modal .mm-modal-header.dialog-drag-handle.is-dragging {
+  cursor: grabbing;
+}
+
+#master-math-modal .mm-drag-grip {
+  color: var(--mm-text-muted);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+#master-math-modal .mm-modal-header:hover .mm-drag-grip {
+  color: var(--mm-accent);
+  opacity: 1;
+}
+
+#master-math-modal.mm-minimized {
+  width: min(740px, calc(100vw - 24px)) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  padding: 10px 14px !important;
+  border-radius: 14px !important;
+}
+
+#master-math-modal.mm-minimized > :not(.mm-modal-header) {
+  display: none !important;
+}
+
+#master-math-modal.mm-minimized .mm-quick-search-wrap,
+#master-math-modal.mm-minimized #btn-mm-graph-3d,
+#master-math-modal.mm-minimized #btn-mm-print-pdf,
+#master-math-modal.mm-minimized #btn-mm-duck-explain {
+  display: none !important;
+}
+
+
 

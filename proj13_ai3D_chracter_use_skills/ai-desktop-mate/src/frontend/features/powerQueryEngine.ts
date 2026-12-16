@@ -1,7 +1,19 @@
 export type ColumnKind = 'number' | 'date' | 'category' | 'text';
 export type AggMode = 'sum' | 'avg' | 'count' | 'max' | 'min' | 'median' | 'distinct' | 'p90' | 'std';
 export type TimeGranularity = 'day' | 'week' | 'month' | 'quarter' | 'year';
-export type PbiVisualType = 'bar' | 'column' | 'donut' | 'trend' | 'scatter' | 'matrix' | 'kpi' | 'pareto';
+export type PbiVisualType =
+  | 'bar'
+  | 'column'
+  | 'area'
+  | 'donut'
+  | 'treemap'
+  | 'trend'
+  | 'waterfall'
+  | 'gauge'
+  | 'scatter'
+  | 'matrix'
+  | 'kpi'
+  | 'pareto';
 export type QuickFilterPreset =
   | 'none'
   | 'top10pct'
@@ -1283,7 +1295,11 @@ export function parseNaturalLanguageVisualCommand(
 
   // 4) Detect visual type
   let visualType: PbiVisualType | undefined;
-  if (/(pareto|80\/20|tich luy)/.test(norm) && !/top\s*20\s*%/.test(norm)) visualType = 'pareto';
+  if (/(treemap|tree map|ban do cay|o vuong)/.test(norm)) visualType = 'treemap';
+  else if (/(waterfall|thac nuoc|dong gop)/.test(norm)) visualType = 'waterfall';
+  else if (/(gauge|dong ho|muc tieu|target)/.test(norm)) visualType = 'gauge';
+  else if (/(area|bieu do mien|vung)/.test(norm)) visualType = 'area';
+  else if (/(pareto|80\/20|tich luy)/.test(norm) && !/top\s*20\s*%/.test(norm)) visualType = 'pareto';
   else if (/(scatter|phan tan|tuong quan)/.test(norm)) visualType = 'scatter';
   else if (/(donut|tron|pie|ty trong|phan bo)/.test(norm)) visualType = 'donut';
   else if (/(trend|duong|line|xu huong|theo thoi gian|du bao|forecast)/.test(norm)) visualType = 'trend';

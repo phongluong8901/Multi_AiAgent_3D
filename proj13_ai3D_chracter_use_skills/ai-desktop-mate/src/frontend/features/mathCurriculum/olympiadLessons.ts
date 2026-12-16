@@ -1815,13 +1815,13 @@ export const OLYMPIAD_LESSONS: MathLessonItem[] = [
           stepTitle: 'Bước 1: Phân tích trên Z[i] và kiểm tra nguyên tố cùng nhau',
           explanation: 'Viết $x^3 = y^2 + 1 = (y + i)(y - i)$. Nếu $y$ chẵn thì $\\gcd(y+i, y-i) = 1$ trong $\\mathbb{Z}[i]$ (vì hiệu là $2i$ còn chuẩn lẻ).',
           mathTeX: 'y + i = (a + bi)^3 = (a^3 - 3ab^2) + (3a^2b - b^3)i',
-          sandboxPreset: { r: 1.1, phiDeg: 45, n: 3 },
+          sandboxPreset: { r: 1.1, phiDeg: 45, nMax: 3 },
         },
         {
           stepTitle: 'Bước 2: Đồng nhất phần ảo để tìm nghiệm nguyên duy nhất',
           explanation: 'Từ $b(3a^2 - b^2) = 1$ với $a, b \\in \\mathbb{Z}$ suy ra $b = -1, a = 0 \\implies y = 0, x = 1$!',
           mathTeX: '(x, y) = (1, 0) \\text{ là nghiệm nguyên duy nhất}',
-          sandboxPreset: { r: 1.0, phiDeg: 90, n: 3 },
+          sandboxPreset: { r: 1.0, phiDeg: 90, nMax: 3 },
         },
       ],
       qedTeX: 'x^3 - y^2 = 1 \\iff (x, y) = (1, 0) \\quad (\\text{đpcm})',
@@ -1832,7 +1832,7 @@ export const OLYMPIAD_LESSONS: MathLessonItem[] = [
         problem: 'Đếm số nghiệm nguyên $(x, y)$ của $x^2 + y^2 = 25$ dựa vào phân tích $5 = (2+i)(2-i)$.',
         substitutionTeX: '25 = 5^2 = (2+i)^2(2-i)^2 \\implies 4 \\cdot (2 + 1) = 12 \\text{ cặp } (x, y)',
         resultText: '12 cặp (±5,0), (0,±5), (±3,±4), (±4,±3)',
-        presetParams: { r: 1.2, phiDeg: 37, n: 2 },
+        presetParams: { r: 1.2, phiDeg: 37, nMax: 2 },
       },
     ],
     formulaSheet: [
@@ -1849,7 +1849,7 @@ export const OLYMPIAD_LESSONS: MathLessonItem[] = [
     params: [
       { key: 'r', label: 'Môđun r', min: 0.8, max: 1.5, step: 0.1, defaultValue: 1.1 },
       { key: 'phiDeg', label: 'Góc φ', min: 15, max: 90, step: 5, defaultValue: 45, unit: '°' },
-      { key: 'n', label: 'Số mũ n', min: 2, max: 6, step: 1, defaultValue: 3 },
+      { key: 'nMax', label: 'Số mũ n', min: 2, max: 6, step: 1, defaultValue: 3 },
     ],
   },
   {
@@ -1923,30 +1923,35 @@ export const OLYMPIAD_LESSONS: MathLessonItem[] = [
       { symbolTeX: 'K', meaning: 'Miền lồi đối xứng tâm O trong định lý điểm lưới Minkowski', colorTag: 'blue' },
     ],
     proof: {
-      methodName: 'Chứng minh Định lý Pick bằng tam giác sơ cấp (S = 1/2) & Công thức Euler',
+      methodName: 'Chứng minh Định lý Pick trên lưới điểm nguyên 2D (Điểm trong I xanh lá, điểm biên B cam)',
       steps: [
         {
           stepTitle: 'Bước 1: Chia đa giác lưới thành F tam giác sơ cấp',
           explanation: 'Tam giác lưới không chứa điểm lưới nào khác có diện tích đúng bằng $\\frac{1}{2}$ (tích có hướng nguyên nhỏ nhất bằng $1$).',
           mathTeX: 'S = \\frac{F}{2}',
-          sandboxPreset: { sides: 5, size: 3.0, rotDeg: 18 },
+          sandboxPreset: { w: 4, h: 3, apexShift: 2 },
         },
         {
           stepTitle: 'Bước 2: Áp dụng công thức Euler V - E + (F + 1) = 2',
           explanation: 'Đếm số cạnh theo mặt: $3F + B = 2E$ và $V = I + B$. Thế vào công thức Euler $I + B - \\frac{3F+B}{2} + F = 1$ ra ngay $F = 2I + B - 2$, suy ra $S = I + B/2 - 1$!',
           mathTeX: 'S = \\frac{F}{2} = I + \\frac{B}{2} - 1',
-          sandboxPreset: { sides: 6, size: 3.0, rotDeg: 0 },
+          sandboxPreset: { w: 6, h: 4, apexShift: 3 },
         },
       ],
       qedTeX: 'S = I + \\frac{B}{2} - 1 \\quad (\\text{đpcm})',
     },
+    pitfalls: [
+      'Áp dụng định lý Pick cho đa giác có đỉnh KHÔNG nguyên (tọa độ thập phân) hoặc đa giác có lỗ thủng bên trong mà không điều chỉnh công thức Euler.',
+      'Đếm thiếu các điểm lưới nằm dọc trên CẠNH biên (nhớ rằng đoạn từ $(0,0)$ đến $(a,b)$ chứa $\\gcd(|a|,|b|)+1$ điểm lưới nguyên).',
+      'Quên trừ $1$ ở cuối công thức $S = I + \\frac{B}{2} - 1$.',
+    ],
     examples: [
       {
         title: 'Ví dụ IMO: Chứng minh không tồn tại tam giác đều trên lưới nguyên Z²',
         problem: 'Chứng minh 3 đỉnh của một tam giác đều không thể đồng thời có tọa độ nguyên trên mặt phẳng.',
         substitutionTeX: 'S = \\frac{a^2\\sqrt{3}}{4} \\notin \\mathbb{Q} \\quad \\text{nhưng theo Pick: } S = I + \\frac{B}{2} - 1 \\in \\mathbb{Q} \\text{ (mâu thuẫn!)}',
         resultText: 'Vô lý giữa số vô tỉ √3 và số hữu tỉ của định lý Pick!',
-        presetParams: { sides: 3, size: 3.0, rotDeg: 90 },
+        presetParams: { w: 5, h: 4, apexShift: 2 },
       },
     ],
     formulaSheet: [
@@ -1958,13 +1963,13 @@ export const OLYMPIAD_LESSONS: MathLessonItem[] = [
       { name: 'Định lý Erdős–Szekeres (Happy Ending)', tex: '\\text{Mọi 5 điểm vị trí tổng quát chứa 4 đỉnh tạo tứ giác lồi}', level: 'olympiad' },
     ],
     sandboxKind: 'polygon_3d',
-    sandboxVariant: 'regular_polygon',
-    defaultCamera: 'top',
-    sandboxHint: 'Đa giác phẳng 2D chuẩn xác — kiểm chứng trực quan bao lồi và công thức Pick.',
+    sandboxVariant: 'pick_lattice_2d',
+    defaultCamera: 'front',
+    sandboxHint: 'Đổi bề rộng đáy w, chiều cao h và độ lệch đỉnh nguyên để hệ thống tự đếm trực tiếp I (xanh lá) và B (cam) kiểm chứng S = I + B/2 - 1!',
     params: [
-      { key: 'sides', label: 'Số cạnh n', min: 3, max: 8, step: 1, defaultValue: 5 },
-      { key: 'size', label: 'Bán kính R', min: 2, max: 4, step: 0.2, defaultValue: 3.0 },
-      { key: 'rotDeg', label: 'Góc xoay', min: 0, max: 90, step: 6, defaultValue: 18, unit: '°' },
+      { key: 'w', label: 'Đáy nguyên w', min: 2, max: 6, step: 1, defaultValue: 5 },
+      { key: 'h', label: 'Chiều cao nguyên h', min: 2, max: 6, step: 1, defaultValue: 4 },
+      { key: 'apexShift', label: 'Hoành độ đỉnh trên', min: 0, max: 6, step: 1, defaultValue: 2 },
     ],
   },
   {

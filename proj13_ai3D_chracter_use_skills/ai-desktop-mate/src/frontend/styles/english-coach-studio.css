@@ -1,0 +1,1676 @@
+/**
+ * Duck English Coach Studio — Dedicated Theme & Interactive Widget Stylesheet.
+ * Scoped strictly under #english-coach-modal with Light & Dark themes,
+ * Interactive 12-Tense Timeline SVG, Interactive 44-Sound IPA Board,
+ * and clickable Pronunciation Shadowing tokens.
+ * Strictly zero emojis.
+ */
+
+#english-coach-modal {
+  --eng-bg: #0b1120;
+  --eng-surface: #111827;
+  --eng-surface-2: #162033;
+  --eng-border: rgba(148, 163, 184, 0.2);
+  --eng-text: #f1f5f9;
+  --eng-text-muted: #94a3b8;
+  --eng-accent: #38bdf8;
+  --eng-accent-soft: rgba(56, 189, 248, 0.14);
+  --eng-green: #10b981;
+  --eng-amber: #f59e0b;
+  --eng-rose: #f43f5e;
+  --eng-shadow: 0 18px 46px rgba(2, 6, 23, 0.6);
+  background: var(--eng-bg);
+  color: var(--eng-text);
+  border: 1px solid var(--eng-border);
+  box-shadow: var(--eng-shadow);
+  border-radius: 16px;
+}
+
+#english-coach-modal.eng-theme-light {
+  --eng-bg: #f8fafc;
+  --eng-surface: #ffffff;
+  --eng-surface-2: #f1f5f9;
+  --eng-border: rgba(15, 23, 42, 0.12);
+  --eng-text: #0f172a;
+  --eng-text-muted: #475569;
+  --eng-accent: #0284c7;
+  --eng-accent-soft: rgba(2, 132, 199, 0.1);
+  --eng-green: #059669;
+  --eng-amber: #d97706;
+  --eng-rose: #e11d48;
+  --eng-shadow: 0 20px 50px rgba(15, 23, 42, 0.16);
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 7px 6px;
+  border-radius: 9px;
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn svg {
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn.active svg {
+  opacity: 1;
+}
+
+/* Light theme crisp contrast overrides */
+#english-coach-modal.eng-theme-light .panel-header {
+  border-bottom: 1px solid var(--eng-border);
+}
+
+#english-coach-modal.eng-theme-light .panel-title,
+#english-coach-modal.eng-theme-light .eng-fc-word,
+#english-coach-modal.eng-theme-light .eng-gr-detail-title,
+#english-coach-modal.eng-theme-light .eng-gr-formula-label,
+#english-coach-modal.eng-theme-light .eng-gr-formula-ex-en,
+#english-coach-modal.eng-theme-light .eng-gr-rule-text,
+#english-coach-modal.eng-theme-light .eng-gr-drill-prompt,
+#english-coach-modal.eng-theme-light .eng-quiz-prompt,
+#english-coach-modal.eng-theme-light .eng-speak-target-text,
+#english-coach-modal.eng-theme-light .eng-trans-output {
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-detail-sub,
+#english-coach-modal.eng-theme-light .eng-gr-formula-ex-vi,
+#english-coach-modal.eng-theme-light .eng-gr-mistake-reason,
+#english-coach-modal.eng-theme-light .eng-fc-en,
+#english-coach-modal.eng-theme-light .eng-fc-example-vi,
+#english-coach-modal.eng-theme-light .eng-fc-hint,
+#english-coach-modal.eng-theme-light .eng-quiz-subhint,
+#english-coach-modal.eng-theme-light .eng-speak-target-ipa,
+#english-coach-modal.eng-theme-light .eng-trans-meta {
+  color: #475569 !important;
+}
+
+#english-coach-modal.eng-theme-light .studio-tabs-bar {
+  background: #e2e8f0;
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+#english-coach-modal.eng-theme-light .studio-tab-btn {
+  color: #475569;
+}
+
+#english-coach-modal.eng-theme-light .studio-tab-btn.active {
+  background: #ffffff;
+  color: #0284c7;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+#english-coach-modal.eng-theme-light .dash-input,
+#english-coach-modal.eng-theme-light .dash-select,
+#english-coach-modal.eng-theme-light .eng-speak-transcript {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action {
+  background: #ffffff;
+  color: #1e293b;
+  border-color: rgba(15, 23, 42, 0.16);
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action:hover {
+  background: #e0f2fe;
+  border-color: #0284c7;
+  color: #0369a1;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action.active,
+#english-coach-modal.eng-theme-light .btn-mini-action.eng-btn-accent {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+}
+
+#english-coach-modal.eng-theme-light .eng-card-face,
+#english-coach-modal.eng-theme-light .eng-gr-detail,
+#english-coach-modal.eng-theme-light .eng-gr-formula-card,
+#english-coach-modal.eng-theme-light .eng-gr-rule-card,
+#english-coach-modal.eng-theme-light .eng-gr-mistake-card,
+#english-coach-modal.eng-theme-light .eng-gr-drill-card,
+#english-coach-modal.eng-theme-light .eng-quiz-stage,
+#english-coach-modal.eng-theme-light .eng-speak-target-card,
+#english-coach-modal.eng-theme-light .eng-roleplay-box,
+#english-coach-modal.eng-theme-light .eng-trans-result-card {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-lesson-btn,
+#english-coach-modal.eng-theme-light .eng-gr-cat-pill,
+#english-coach-modal.eng-theme-light .eng-quiz-opt-btn,
+#english-coach-modal.eng-theme-light .eng-gr-opt-btn,
+#english-coach-modal.eng-theme-light .eng-fc-example-box,
+#english-coach-modal.eng-theme-light .eng-fc-collocation-box,
+#english-coach-modal.eng-theme-light .eng-speak-score-box {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-lesson-btn.active,
+#english-coach-modal.eng-theme-light .eng-gr-cat-pill.active {
+  background: #e0f2fe !important;
+  border-color: #0284c7 !important;
+  color: #0369a1 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-formula-struct {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: rgba(2, 132, 199, 0.25) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-table th {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-table td {
+  color: #1e293b !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+#english-coach-modal.eng-theme-light .badge {
+  background: #e2e8f0;
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+#english-coach-modal.eng-theme-light .eng-fc-vi {
+  color: #047857 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-fc-ipa {
+  color: #0284c7 !important;
+}
+
+/* =========================================================================
+   GRAMMAR COMPLETION BADGES & MARK DONE BUTTON
+   ========================================================================= */
+#english-coach-modal .eng-gr-done-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: rgba(16, 185, 129, 0.18);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+#english-coach-modal .eng-gr-mark-btn.active {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(16, 185, 129, 0.55) !important;
+  color: #10b981 !important;
+}
+
+#english-coach-modal .eng-gr-shadow-btn {
+  border-color: rgba(56, 189, 248, 0.4) !important;
+  color: var(--eng-accent) !important;
+}
+
+/* =========================================================================
+   INTERACTIVE 12-TENSE TIMELINE SVG WIDGET
+   ========================================================================= */
+#english-coach-modal .eng-gr-widget-card {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--eng-surface-2);
+  border: 1px solid var(--eng-border);
+  margin-bottom: 10px;
+}
+
+#english-coach-modal .eng-tl-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-tl-pill {
+  padding: 4px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+#english-coach-modal .eng-tl-pill.grp-past.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #f59e0b;
+  color: #f59e0b;
+}
+
+#english-coach-modal .eng-tl-pill.grp-present.active {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #10b981;
+}
+
+#english-coach-modal .eng-tl-pill.grp-future.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: #38bdf8;
+  color: #38bdf8;
+}
+
+#english-coach-modal .eng-tl-stage {
+  background: var(--eng-surface);
+  border: 1px solid var(--eng-border);
+  border-radius: 10px;
+  padding: 6px 8px;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-tl-svg {
+  width: 100%;
+  height: auto;
+  max-height: 98px;
+  display: block;
+  color: var(--eng-text);
+}
+
+#english-coach-modal .eng-tl-info {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+#english-coach-modal .eng-tl-info-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+
+#english-coach-modal .eng-tl-formula {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--eng-accent-soft);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-tl-nuance {
+  font-size: 11.5px;
+  color: var(--eng-text-muted);
+}
+
+#english-coach-modal .eng-tl-ex-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--eng-border);
+}
+
+/* =========================================================================
+   INTERACTIVE 44-SOUND IPA SOUNDBOARD
+   ========================================================================= */
+#english-coach-modal .eng-ipa-inspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: var(--eng-surface);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  margin-bottom: 10px;
+}
+
+#english-coach-modal .eng-ipa-ins-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+
+#english-coach-modal .eng-ipa-big-sym {
+  font-size: 22px;
+  font-weight: 800;
+  color: var(--eng-accent);
+  padding: 4px 10px;
+  border-radius: 9px;
+  background: var(--eng-accent-soft);
+  font-family: 'Segoe UI', system-ui, sans-serif;
+  flex-shrink: 0;
+}
+
+#english-coach-modal .eng-ipa-ins-pair,
+#english-coach-modal .eng-ipa-ins-tip {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--eng-text);
+}
+
+#english-coach-modal .eng-ipa-group {
+  margin-top: 8px;
+}
+
+#english-coach-modal .eng-ipa-group-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--eng-text-muted);
+  margin-bottom: 5px;
+}
+
+#english-coach-modal .eng-ipa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
+  gap: 5px;
+}
+
+#english-coach-modal .eng-ipa-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 6px 4px;
+  border-radius: 8px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text);
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+#english-coach-modal .eng-ipa-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-ipa-btn.ipa-mono {
+  border-top: 2px solid #3b82f6;
+}
+
+#english-coach-modal .eng-ipa-btn.ipa-diph {
+  border-top: 2px solid #8b5cf6;
+}
+
+#english-coach-modal .eng-ipa-btn.ipa-unv {
+  border-top: 2px solid #06b6d4;
+}
+
+#english-coach-modal .eng-ipa-btn.ipa-voi {
+  border-top: 2px solid #10b981;
+}
+
+#english-coach-modal .eng-ipa-btn.active {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  box-shadow: 0 0 0 1px var(--eng-accent);
+}
+
+#english-coach-modal .eng-ipa-sym {
+  font-size: 13.5px;
+  font-weight: 800;
+}
+
+#english-coach-modal .eng-ipa-word {
+  font-size: 9.5px;
+  color: var(--eng-text-muted);
+}
+
+/* =========================================================================
+   CLICKABLE SHADOWING PRONUNCIATION TOKENS
+   ========================================================================= */
+#english-coach-modal button.eng-tok-hit,
+#english-coach-modal button.eng-tok-close,
+#english-coach-modal button.eng-tok-miss {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, opacity 0.12s ease;
+}
+
+#english-coach-modal button.eng-tok-hit {
+  background: rgba(16, 185, 129, 0.16);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.42);
+}
+
+#english-coach-modal button.eng-tok-close {
+  background: rgba(245, 158, 11, 0.18);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.48);
+}
+
+#english-coach-modal button.eng-tok-miss {
+  background: rgba(244, 63, 94, 0.16);
+  color: #f43f5e;
+  border: 1px solid rgba(244, 63, 94, 0.45);
+}
+
+#english-coach-modal button.eng-tok-hit:hover,
+#english-coach-modal button.eng-tok-close:hover,
+#english-coach-modal button.eng-tok-miss:hover {
+  transform: translateY(-1px);
+  opacity: 0.92;
+}
+
+/* =========================================================================
+   GRAMMAR VIEW SWITCHER (LESSONS / ROADMAPS / DIAGNOSTICS) & QUIZ FILTERS
+   ========================================================================= */
+#english-coach-modal .eng-gr-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 9px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+}
+
+#english-coach-modal .eng-gr-view-switch .btn-mini-action {
+  border-radius: 7px;
+  padding: 4px 9px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#english-coach-modal .eng-gr-view-switch .btn-mini-action.active {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-quiz-grammar-filters {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface-2);
+}
+
+#english-coach-modal .eng-quiz-grammar-filters select {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text);
+}
+
+/* =========================================================================
+   DUAL-TRACK TENSE CONTRAST LAB
+   ========================================================================= */
+#english-coach-modal .eng-tl-mode-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-tl-mode-row .btn-mini-action.active {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-contrast-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#english-coach-modal .eng-contrast-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+}
+
+#english-coach-modal .eng-contrast-card.tone-a {
+  border-left: 3px solid var(--eng-amber);
+}
+
+#english-coach-modal .eng-contrast-card.tone-b {
+  border-left: 3px solid var(--eng-green);
+}
+
+#english-coach-modal .eng-contrast-lbl {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--eng-text-muted);
+  margin-bottom: 4px;
+}
+
+/* =========================================================================
+   INTERACTIVE GRAMMAR DECISION FLOW TREE (YES / NO WIZARD)
+   ========================================================================= */
+#english-coach-modal .eng-dt-card {
+  border-left: 3px solid var(--eng-accent);
+}
+
+#english-coach-modal .eng-dt-question {
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--eng-text);
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--eng-surface);
+  border: 1px solid var(--eng-border);
+}
+
+#english-coach-modal .eng-dt-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+
+#english-coach-modal .eng-dt-actions .btn-mini-action {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+#english-coach-modal .eng-dt-result {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--eng-surface);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+}
+
+#english-coach-modal .eng-dt-badge {
+  display: inline-block;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--eng-green);
+  background: rgba(16, 185, 129, 0.14);
+  border: 1px solid rgba(16, 185, 129, 0.36);
+  margin-bottom: 6px;
+}
+
+#english-coach-modal .eng-dt-detail {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--eng-text);
+}
+
+/* =========================================================================
+   SENTENCE BUILDER (INTERACTIVE WORD-TILE ORDERING)
+   ========================================================================= */
+#english-coach-modal .eng-sb-card {
+  margin-bottom: 12px;
+}
+
+#english-coach-modal .eng-sb-prompt {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--eng-text-muted);
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-sb-answer-tray {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--eng-border);
+  background: var(--eng-surface);
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-sb-placeholder {
+  font-size: 11.5px;
+  color: var(--eng-text-muted);
+  font-style: italic;
+}
+
+#english-coach-modal .eng-sb-pool {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#english-coach-modal .eng-sb-tile {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+#english-coach-modal .eng-sb-tile:hover:not(:disabled) {
+  transform: translateY(-1px);
+  border-color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-sb-tile.is-picked {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-sb-tile.is-used {
+  opacity: 0.34;
+  cursor: default;
+  text-decoration: line-through;
+}
+
+/* =========================================================================
+   GLOBAL FORMULA SEARCH HITS IN SIDEBAR
+   ========================================================================= */
+#english-coach-modal .eng-gr-formula-search-head {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--eng-accent);
+  padding: 6px 6px 3px;
+}
+
+#english-coach-modal .eng-gr-formula-hit {
+  border-left: 2.5px solid var(--eng-accent);
+}
+
+#english-coach-modal .eng-gr-hit-struct {
+  font-size: 10.5px;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  color: var(--eng-text-muted);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* =========================================================================
+   4 GOAL-BASED ROADMAPS & 12-CATEGORY WEAKNESS DIAGNOSTICS VIEWS
+   ========================================================================= */
+#english-coach-modal .eng-gr-extra-view {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  max-height: 490px;
+  padding-right: 4px;
+}
+
+#english-coach-modal .eng-gr-rm-track-bar {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#english-coach-modal .eng-gr-rm-track-btn {
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text-muted);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+#english-coach-modal .eng-gr-rm-track-btn:hover {
+  border-color: var(--eng-accent);
+  color: var(--eng-text);
+}
+
+#english-coach-modal .eng-gr-rm-track-btn.active {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-gr-rm-progress {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--eng-surface);
+  border: 1px solid var(--eng-border);
+  overflow: hidden;
+  margin: 8px 0 10px;
+}
+
+#english-coach-modal .eng-gr-rm-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--eng-accent), var(--eng-green));
+  transition: width 0.25s ease;
+}
+
+#english-coach-modal .eng-gr-rm-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+#english-coach-modal .eng-gr-rm-row,
+#english-coach-modal .eng-gr-diag-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text);
+}
+
+#english-coach-modal .eng-gr-rm-row.done {
+  border-left: 3px solid var(--eng-green);
+}
+
+#english-coach-modal .eng-gr-diag-row.is-weak {
+  border-left: 3px solid var(--eng-rose);
+}
+
+#english-coach-modal .eng-gr-diag-row.is-mid {
+  border-left: 3px solid var(--eng-amber);
+}
+
+#english-coach-modal .eng-gr-diag-row.is-strong {
+  border-left: 3px solid var(--eng-green);
+}
+
+#english-coach-modal .eng-gr-diag-row.is-untested {
+  border-left: 3px solid var(--eng-text-muted);
+}
+
+/* =========================================================================
+   WINDOW CONTROLS: HEADER DRAG GRIP, MINIMIZE BAR, EXPAND & RESIZE
+   ========================================================================= */
+#english-coach-modal .panel-header.dialog-drag-handle {
+  cursor: grab;
+  user-select: none;
+}
+
+#english-coach-modal .panel-header.dialog-drag-handle.is-dragging {
+  cursor: grabbing;
+}
+
+#english-coach-modal .eng-drag-grip {
+  color: var(--eng-text-muted);
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+#english-coach-modal .panel-header.dialog-drag-handle:hover .eng-drag-grip {
+  color: var(--eng-accent);
+  opacity: 1;
+}
+
+#english-coach-modal #btn-eng-minimize.active,
+#english-coach-modal #btn-eng-expand.active {
+  background: var(--eng-accent-soft);
+  border-color: var(--eng-accent);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal.eng-minimized {
+  width: min(560px, calc(100vw - 24px)) !important;
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: hidden !important;
+  padding: 10px 14px !important;
+  border-radius: 14px !important;
+}
+
+#english-coach-modal.eng-minimized > :not(.panel-header) {
+  display: none !important;
+}
+
+#english-coach-modal.eng-minimized > .panel-header {
+  position: static !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-bottom: none !important;
+  background: transparent !important;
+}
+
+#english-coach-modal.eng-expanded .eng-gr-extra-view,
+#english-coach-modal.dialog-resized .eng-gr-extra-view {
+  max-height: calc(100vh - 210px);
+}
+
+/* =========================================================================
+   REFERENCE HUB ("BẢNG TRA CỨU": IRREGULAR VERBS, PHRASAL, WORDFORM, COLLOC)
+   ========================================================================= */
+#english-coach-modal .eng-ref-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+#english-coach-modal .eng-ref-search {
+  min-width: 240px;
+  flex: 1;
+  max-width: 360px;
+}
+
+#english-coach-modal .eng-ref-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-ref-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+#english-coach-modal .eng-ref-count-line {
+  font-size: 11px;
+  color: var(--eng-text-muted);
+  margin-bottom: 7px;
+}
+
+#english-coach-modal .eng-ref-table-wrap {
+  max-height: 365px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+}
+
+#english-coach-modal.eng-expanded .eng-ref-table-wrap {
+  max-height: calc(100vh - 340px);
+}
+
+#english-coach-modal .eng-ref-v2 {
+  font-weight: 700;
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-ref-v3 {
+  font-weight: 700;
+  color: var(--eng-green);
+}
+
+#english-coach-modal .eng-ref-syn {
+  font-style: italic;
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-ref-sub-note {
+  font-size: 10.5px;
+  color: var(--eng-text-muted);
+  margin-top: 2px;
+}
+
+#english-coach-modal .eng-ref-trap-note {
+  font-size: 10.5px;
+  color: var(--eng-amber);
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+#english-coach-modal .eng-ref-pat-badge {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface-2);
+  color: var(--eng-text);
+  white-space: nowrap;
+}
+
+#english-coach-modal .eng-ref-pat-badge.pat-aaa {
+  color: var(--eng-green);
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+#english-coach-modal .eng-ref-pat-badge.pat-abb {
+  color: var(--eng-accent);
+  border-color: rgba(56, 189, 248, 0.42);
+  background: var(--eng-accent-soft);
+}
+
+#english-coach-modal .eng-ref-pat-badge.pat-abc {
+  color: var(--eng-amber);
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.12);
+}
+
+#english-coach-modal .eng-ref-pat-badge.pat-aba,
+#english-coach-modal .eng-ref-pat-badge.pat-aab {
+  color: #a78bfa;
+  border-color: rgba(167, 139, 250, 0.42);
+  background: rgba(167, 139, 250, 0.12);
+}
+
+#english-coach-modal .eng-ref-drill-card {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-accent);
+  background: var(--eng-surface);
+  margin-bottom: 10px;
+}
+
+#english-coach-modal .eng-ref-drill-target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 6px 0 8px;
+}
+
+#english-coach-modal .eng-ref-v1-big {
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-ref-drill-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 7px;
+  align-items: center;
+}
+
+/* =========================================================================
+   FLASHCARD SPEED TELEMETRY, WORD FAMILY (V/N/ADJ/ADV) & CLICKABLE SYNONYMS
+   ========================================================================= */
+#english-coach-modal .eng-fc-meta-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+
+#english-coach-modal .eng-fc-speed-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--eng-green);
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(16, 185, 129, 0.36);
+}
+
+#english-coach-modal .eng-fc-prefetch-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--eng-accent);
+  background: var(--eng-accent-soft);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+#english-coach-modal .eng-fc-wf-front {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface-2);
+}
+
+#english-coach-modal .eng-wf-front-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--eng-text-muted);
+}
+
+#english-coach-modal .eng-fc-wf-back {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface-2);
+  margin: 6px 0;
+}
+
+#english-coach-modal .eng-wf-back-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--eng-text-muted);
+  margin-bottom: 6px;
+}
+
+#english-coach-modal .eng-wf-src-tag {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  background: var(--eng-accent-soft);
+  color: var(--eng-accent);
+}
+
+#english-coach-modal .eng-wf-back-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+#english-coach-modal .eng-wf-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#english-coach-modal .eng-wf-pos-tag {
+  min-width: 82px;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 6px;
+  text-align: center;
+}
+
+#english-coach-modal .eng-wf-chip-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+#english-coach-modal .eng-wf-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-text);
+  transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+#english-coach-modal .eng-wf-chip:hover {
+  transform: translateY(-1px);
+}
+
+#english-coach-modal .eng-wf-chip.is-current {
+  box-shadow: 0 0 0 1.5px currentColor;
+}
+
+#english-coach-modal .wf-verb {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.42);
+  background: rgba(56, 189, 248, 0.11);
+}
+
+#english-coach-modal .wf-noun {
+  color: #10b981;
+  border-color: rgba(16, 185, 129, 0.42);
+  background: rgba(16, 185, 129, 0.11);
+}
+
+#english-coach-modal .wf-adj {
+  color: #f59e0b;
+  border-color: rgba(245, 158, 11, 0.42);
+  background: rgba(245, 158, 11, 0.11);
+}
+
+#english-coach-modal .wf-adv {
+  color: #a78bfa;
+  border-color: rgba(167, 139, 250, 0.42);
+  background: rgba(167, 139, 250, 0.12);
+}
+
+#english-coach-modal.eng-theme-light .wf-verb {
+  color: #0284c7;
+}
+#english-coach-modal.eng-theme-light .wf-noun {
+  color: #059669;
+}
+#english-coach-modal.eng-theme-light .wf-adj {
+  color: #b45309;
+}
+#english-coach-modal.eng-theme-light .wf-adv {
+  color: #6d28d9;
+}
+
+#english-coach-modal .eng-fc-synonyms {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+
+#english-coach-modal .eng-syn-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--eng-border);
+  background: var(--eng-surface);
+  color: var(--eng-accent);
+  cursor: pointer;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+
+#english-coach-modal .eng-syn-chip:hover {
+  transform: translateY(-1px);
+  background: var(--eng-accent-soft);
+}
+
+/* =========================================================================
+   STUDIO POLISH & FULL DARK / LIGHT THEME PARITY LAYER
+   Fixes legacy bubble-studio.css overrides (.dialog-resizable, sticky header,
+   KPI pills, Flashcard 3D height, SM-2 buttons, SRS, Quiz, Grammar, Tables)
+   ========================================================================= */
+
+/* 1. Theme-safe window shell, corner resize grip & seamless sticky header */
+#english-coach-modal,
+#english-coach-modal.dialog-resizable {
+  background-color: var(--eng-bg) !important;
+  background-image: linear-gradient(
+      135deg,
+      transparent calc(100% - 11px),
+      rgba(56, 189, 248, 0.45) calc(100% - 11px),
+      rgba(56, 189, 248, 0.45) calc(100% - 9px),
+      transparent calc(100% - 9px),
+      transparent calc(100% - 6px),
+      rgba(99, 102, 241, 0.5) calc(100% - 6px),
+      rgba(99, 102, 241, 0.5) calc(100% - 4px),
+      transparent calc(100% - 4px)
+    ),
+    linear-gradient(168deg, #0d1528 0%, #090f1e 100%) !important;
+  border: 1px solid var(--eng-border) !important;
+  box-shadow: var(--eng-shadow) !important;
+  padding: 18px 22px 20px !important;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(100, 116, 139, 0.45) transparent;
+}
+
+#english-coach-modal.eng-theme-light,
+#english-coach-modal.eng-theme-light.dialog-resizable {
+  background-color: #f8fafc !important;
+  background-image: linear-gradient(
+      135deg,
+      transparent calc(100% - 11px),
+      rgba(2, 132, 199, 0.42) calc(100% - 11px),
+      rgba(2, 132, 199, 0.42) calc(100% - 9px),
+      transparent calc(100% - 9px),
+      transparent calc(100% - 6px),
+      rgba(79, 70, 229, 0.42) calc(100% - 6px),
+      rgba(79, 70, 229, 0.42) calc(100% - 4px),
+      transparent calc(100% - 4px)
+    ),
+    linear-gradient(180deg, #f8fafc 0%, #f1f5f9 100%) !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+#english-coach-modal > .panel-header {
+  position: sticky !important;
+  top: -18px !important;
+  z-index: 25 !important;
+  margin: -18px -22px 12px -22px !important;
+  padding: 14px 22px 12px 22px !important;
+  background: rgba(11, 17, 32, 0.96) !important;
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--eng-border) !important;
+  border-radius: 18px 18px 0 0;
+}
+
+#english-coach-modal.eng-theme-light > .panel-header {
+  background: rgba(248, 250, 252, 0.96) !important;
+  border-bottom-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+#english-coach-modal .eng-source-badge {
+  background: var(--eng-accent-soft);
+  color: var(--eng-accent);
+  border-color: rgba(56, 189, 248, 0.38);
+  font-size: 9.5px;
+  font-weight: 800;
+}
+
+#english-coach-modal .eng-fc-back-title {
+  color: var(--eng-text);
+  font-size: 14px;
+  font-weight: 800;
+}
+
+#english-coach-modal .eng-srs-mastered-pill {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--eng-green);
+  border-color: rgba(16, 185, 129, 0.36);
+  background: rgba(16, 185, 129, 0.12);
+}
+
+#english-coach-modal .eng-speak-badge {
+  color: var(--eng-accent);
+  border-color: rgba(56, 189, 248, 0.36);
+  background: var(--eng-accent-soft);
+}
+
+#english-coach-modal .eng-roleplay-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--eng-text);
+}
+
+#english-coach-modal .eng-btn-danger {
+  color: var(--eng-rose) !important;
+  border-color: rgba(244, 63, 94, 0.35) !important;
+}
+
+/* 2. Refined KPI Strip, Progress Track & 6-Tab Studio Bar */
+#english-coach-modal .eng-coach-kpi-strip {
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-kpi-pill {
+  background: var(--eng-surface) !important;
+  border: 1px solid var(--eng-border) !important;
+  color: var(--eng-text) !important;
+  box-shadow: 0 2px 6px rgba(2, 6, 23, 0.12) !important;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 7px 10px;
+  border-radius: 10px;
+}
+
+#english-coach-modal .eng-daily-progress-wrap {
+  height: 6px;
+  background: var(--eng-surface-2) !important;
+  border-color: var(--eng-border) !important;
+  margin-bottom: 12px;
+}
+
+#english-coach-modal .studio-tabs-bar {
+  background: var(--eng-surface-2) !important;
+  border: 1px solid var(--eng-border) !important;
+  border-radius: 12px;
+  padding: 4px;
+  gap: 4px;
+  margin-bottom: 12px !important;
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn {
+  padding: 8px 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--eng-text-muted);
+  border: 1px solid transparent;
+  white-space: nowrap;
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn:hover {
+  color: var(--eng-text);
+  background: var(--eng-surface);
+}
+
+#english-coach-modal .eng-studio-tabs .studio-tab-btn.active {
+  background: var(--eng-surface) !important;
+  border-color: var(--eng-accent) !important;
+  color: var(--eng-accent) !important;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.14) !important;
+}
+
+/* 3. Theme-consistent Accent & Green Buttons (fixes Light Mode pale text!) */
+#english-coach-modal.eng-theme-light .btn-mini-action.eng-btn-accent {
+  background: #0284c7 !important;
+  border-color: #0284c7 !important;
+  color: #ffffff !important;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action.eng-btn-accent:hover {
+  background: #0369a1 !important;
+  border-color: #0369a1 !important;
+  color: #ffffff !important;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action.eng-btn-green {
+  background: #059669 !important;
+  border-color: #059669 !important;
+  color: #ffffff !important;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action.eng-btn-green:hover {
+  background: #047857 !important;
+  border-color: #047857 !important;
+  color: #ffffff !important;
+}
+
+#english-coach-modal.eng-theme-light .btn-mini-action.active {
+  background: #e0f2fe !important;
+  border-color: #0284c7 !important;
+  color: #0369a1 !important;
+}
+
+/* 4. Spacious 3D Flashcard (prevents back-face clipping with Word Family + Synonyms) */
+#english-coach-modal .eng-filter-bar {
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .dash-input,
+#english-coach-modal .dash-select {
+  height: 34px;
+  padding: 5px 10px;
+  font-size: 12.5px;
+  border-radius: 9px;
+  box-sizing: border-box;
+}
+
+#english-coach-modal .eng-search-results {
+  background: var(--eng-surface) !important;
+  border: 1px solid var(--eng-accent) !important;
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.22);
+  max-height: 185px;
+}
+
+#english-coach-modal .eng-search-item {
+  background: var(--eng-surface-2) !important;
+  border: 1px solid var(--eng-border) !important;
+  color: var(--eng-text) !important;
+}
+
+#english-coach-modal .eng-search-item:hover {
+  border-color: var(--eng-accent) !important;
+  background: var(--eng-accent-soft) !important;
+}
+
+#english-coach-modal .eng-flashcard-stage {
+  margin-bottom: 12px;
+}
+
+#english-coach-modal .eng-flashcard-inner {
+  min-height: 365px;
+}
+
+#english-coach-modal .eng-card-face {
+  min-height: 365px;
+  padding: 18px 22px;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(2, 6, 23, 0.24) !important;
+}
+
+#english-coach-modal.eng-expanded .eng-flashcard-inner,
+#english-coach-modal.eng-expanded .eng-card-face {
+  min-height: 415px;
+}
+
+#english-coach-modal .eng-card-back {
+  gap: 7px;
+  padding: 15px 19px;
+  scrollbar-width: thin;
+}
+
+#english-coach-modal .eng-fc-word-wrap {
+  padding: 14px 0 10px;
+}
+
+#english-coach-modal .eng-fc-word {
+  font-size: 36px;
+  line-height: 1.15;
+}
+
+#english-coach-modal .eng-fc-example {
+  color: var(--eng-text) !important;
+}
+
+#english-coach-modal .eng-srs-grade-strip {
+  background: var(--eng-surface) !important;
+  border: 1px solid var(--eng-border) !important;
+  padding: 9px 12px;
+}
+
+#english-coach-modal .eng-grade-label {
+  color: var(--eng-text-muted) !important;
+  font-size: 11.5px;
+}
+
+#english-coach-modal .eng-grade-btn {
+  background: var(--eng-surface-2) !important;
+  box-shadow: none !important;
+  padding: 6px 13px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+#english-coach-modal.eng-theme-light .eng-q1 {
+  color: #be123c !important;
+  border-color: rgba(225, 29, 72, 0.38) !important;
+  background: rgba(225, 29, 72, 0.08) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-q3 {
+  color: #b45309 !important;
+  border-color: rgba(217, 119, 6, 0.38) !important;
+  background: rgba(217, 119, 6, 0.08) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-q4 {
+  color: #0369a1 !important;
+  border-color: rgba(2, 132, 199, 0.38) !important;
+  background: rgba(2, 132, 199, 0.08) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-q5 {
+  color: #047857 !important;
+  border-color: rgba(5, 150, 105, 0.38) !important;
+  background: rgba(5, 150, 105, 0.08) !important;
+}
+
+/* 5. Grammar Tab, Subtabs, Tables & Reference Hub Light/Dark Polish */
+#english-coach-modal .eng-gr-toolbar {
+  gap: 7px;
+  margin-bottom: 8px;
+}
+
+#english-coach-modal .eng-gr-cat-strip {
+  background: var(--eng-surface-2) !important;
+  border: 1px solid var(--eng-border) !important;
+  padding: 6px 8px;
+  gap: 5px;
+}
+
+#english-coach-modal .eng-gr-subtabs {
+  background: var(--eng-surface-2) !important;
+  border: 1px solid var(--eng-border) !important;
+}
+
+#english-coach-modal .eng-gr-subtab {
+  color: var(--eng-text-muted) !important;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+#english-coach-modal .eng-gr-subtab.active {
+  background: var(--eng-surface) !important;
+  color: var(--eng-accent) !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.1);
+}
+
+#english-coach-modal .eng-gr-sec-title {
+  color: var(--eng-accent) !important;
+}
+
+#english-coach-modal .eng-gr-method-step {
+  background: var(--eng-surface-2) !important;
+  border-color: var(--eng-border) !important;
+  color: var(--eng-text) !important;
+}
+
+#english-coach-modal .eng-gr-step-idx {
+  background: var(--eng-accent-soft) !important;
+  color: var(--eng-accent) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-lvl.lvl-a1-a2 {
+  background: rgba(5, 150, 105, 0.12) !important;
+  color: #047857 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-lvl.lvl-b1-b2 {
+  background: rgba(2, 132, 199, 0.12) !important;
+  color: #0369a1 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-lvl.lvl-c1-c2 {
+  background: rgba(217, 119, 6, 0.14) !important;
+  color: #b45309 !important;
+}
+
+#english-coach-modal .eng-gr-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+#english-coach-modal .eng-gr-table th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 11px;
+  font-weight: 800;
+  border-bottom: 1px solid var(--eng-border);
+}
+
+#english-coach-modal .eng-gr-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--eng-border);
+  vertical-align: top;
+  line-height: 1.45;
+}
+
+#english-coach-modal .eng-gr-table tbody tr:hover {
+  background: var(--eng-accent-soft);
+}
+
+/* 6. SRS, Quiz, Translate & Speak Tabs Full Theme Parity */
+#english-coach-modal .eng-srs-row,
+#english-coach-modal .eng-trans-hist-row,
+#english-coach-modal .eng-rp-msg {
+  background: var(--eng-surface) !important;
+  border: 1px solid var(--eng-border) !important;
+  color: var(--eng-text) !important;
+  box-shadow: none !important;
+}
+
+#english-coach-modal .eng-rp-msg {
+  padding: 8px 10px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.48;
+}
+
+#english-coach-modal .eng-rp-msg.is-user {
+  border-left: 3px solid var(--eng-accent) !important;
+}
+
+#english-coach-modal .eng-quiz-feedback {
+  background: var(--eng-surface-2) !important;
+  border-color: var(--eng-border) !important;
+  color: var(--eng-text) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-quiz-opt-btn.is-correct,
+#english-coach-modal.eng-theme-light .eng-gr-opt-btn.is-correct {
+  background: rgba(5, 150, 105, 0.14) !important;
+  border-color: #059669 !important;
+  color: #065f46 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-quiz-opt-btn.is-wrong,
+#english-coach-modal.eng-theme-light .eng-gr-opt-btn.is-wrong {
+  background: rgba(225, 29, 72, 0.12) !important;
+  border-color: #e11d48 !important;
+  color: #9f1239 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-drill-fb.ok {
+  background: rgba(5, 150, 105, 0.1) !important;
+  border-color: rgba(5, 150, 105, 0.35) !important;
+  color: #065f46 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-drill-fb.err {
+  background: rgba(225, 29, 72, 0.08) !important;
+  border-color: rgba(225, 29, 72, 0.35) !important;
+  color: #9f1239 !important;
+}
+
+#english-coach-modal .eng-gr-layout {
+  min-height: 460px;
+  max-height: 550px;
+}
+
+#english-coach-modal.eng-expanded .eng-gr-layout,
+#english-coach-modal.dialog-resized .eng-gr-layout {
+  max-height: calc(100vh - 280px);
+}
+
+#english-coach-modal.eng-minimized > .panel-header {
+  position: static !important;
+  top: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border-bottom: none !important;
+  background: transparent !important;
+  backdrop-filter: none;
+  border-radius: 0;
+}

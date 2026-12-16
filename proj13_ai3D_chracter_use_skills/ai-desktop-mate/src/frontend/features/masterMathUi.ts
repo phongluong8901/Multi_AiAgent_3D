@@ -10,23 +10,25 @@ import '../styles/master-math-studio.css';
 import { masterMathModalHtml } from '../components/masterMathModal';
 import {
   GRADE_BLUEPRINTS,
-  IMO_ROADMAP_STAGES,
   IMO_SELF_STUDY_CYCLE,
   MASTER_MATH_LESSONS,
+  MATH_ROADMAP_TRACKS,
   MATH_TOPIC_FILTERS,
   OLYMPIAD_PROBLEM_BANK,
   PROBLEM_CATEGORY_LABELS,
-  getAllImoMilestoneIds,
   getLessonFormulaCount,
   getLessonFormulaSheet,
+  getRoadmapTrackMilestoneIds,
   getTopicFilterLabel,
   getTotalFormulaCount,
   lessonMatchesTopic,
+  resolveLessonPitfalls,
   resolveSubFormulaProof,
   resolveSubFormulaSim,
   type MathExamProblem,
   type MathProblemCategory,
   type MathProblemLevel,
+  type MathRoadmapTrackId,
   type ResolvedFormulaSim,
   type MathBranch,
   type MathCameraPreset,
@@ -244,6 +246,7 @@ let activeTheme: SandboxTheme = 'light';
 let searchQuery = '';
 let autoRotateOn = false;
 let isExpanded = false;
+let isMinimized = false;
 let savedModalBox: { left: string; top: string; width: string; height: string } | null = null;
 
 let activeLesson: MathLessonItem =
@@ -256,6 +259,26 @@ let animPhase = 0;
 let activeProofStep = 0;
 let proofPlayTimerId: number | null = null;
 let activeSubFormulaSim: { idx: number; name: string; sim: ResolvedFormulaSim } | null = null;
+let activeSheetLevelFilter: DifficultyFilter = 'all';
+let activeRoadmapTrack: MathRoadmapTrackId = 'imo';
+
+function copyTexToClipboard(tex: string, triggerBtn: HTMLElement | null): void {
+  const showDone = () => {
+    if (!triggerBtn) return;
+    const prevHtml = triggerBtn.innerHTML;
+    triggerBtn.classList.add('copied');
+    triggerBtn.innerHTML = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"></polyline></svg><span>Đã chép</span>`;
+    window.setTimeout(() => {
+      triggerBtn.classList.remove('copied');
+      triggerBtn.innerHTML = prevHtml;
+    }, 1200);
+  };
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+    navigator.clipboard.writeText(tex).then(showDone).catch(showDone);
+  } else {
+    showDone();
+  }
+}
 
 function getActiveSimSpec(): ResolvedFormulaSim {
   if (activeSubFormulaSim) return activeSubFormulaSim.sim;
@@ -367,9 +390,61 @@ function positionModalInitially(modal: HTMLElement): void {
   modal.dataset.positioned = '1';
 }
 
+function toggleMinimizedMode(force?: boolean): void {
+  const modal = getModal();
+  if (!modal) return;
+  const wantMin = force !== undefined ? force : !isMinimized;
+  if (wantMin === isMinimized) return;
+
+  if (wantMin) {
+    if (isExpanded) {
+      isExpanded = false;
+      modal.classList.remove('mm-expanded');
+      document.getElementById('btn-mm-expand')?.classList.remove('active');
+      const expLbl = document.getElementById('mm-expand-label');
+      if (expLbl) expLbl.textContent = 'Phóng To';
+    } else if (!savedModalBox) {
+      savedModalBox = {
+        left: modal.style.left,
+        top: modal.style.top,
+        width: modal.style.width,
+        height: modal.style.height,
+      };
+    }
+    isMinimized = true;
+    modal.classList.add('mm-minimized');
+    modal.style.height = 'auto';
+    modal.style.width = '';
+  } else {
+    isMinimized = false;
+    modal.classList.remove('mm-minimized');
+    if (savedModalBox) {
+      modal.style.width = savedModalBox.width;
+      modal.style.height = savedModalBox.height;
+      savedModalBox = null;
+    } else {
+      modal.style.height = '';
+      modal.style.width = '';
+    }
+  }
+
+  const minBtn = document.getElementById('btn-mm-minimize');
+  const minLbl = document.getElementById('mm-minimize-label');
+  minBtn?.classList.toggle('active', wantMin);
+  if (minLbl) minLbl.textContent = wantMin ? 'Mở Rộng' : 'Thu Gọn';
+
+  requestAnimationFrame(() => {
+    if (!wantMin) sandbox3d?.resize();
+    depsRef?.syncHitboxToRust(true);
+  });
+}
+
 function toggleExpandedMode(force?: boolean): void {
   const modal = getModal();
   if (!modal) return;
+  if (isMinimized) {
+    toggleMinimizedMode(false);
+  }
   const wantExpand = force !== undefined ? force : !isExpanded;
   isExpanded = wantExpand;
 
@@ -392,6 +467,7 @@ function toggleExpandedMode(force?: boolean): void {
       modal.style.top = savedModalBox.top;
       modal.style.width = savedModalBox.width;
       modal.style.height = savedModalBox.height;
+      savedModalBox = null;
     } else {
       delete modal.dataset.positioned;
       positionModalInitially(modal);
@@ -675,6 +751,8 @@ function setLeftSubTab(tab: LeftSubTab): void {
   });
   if (tab === 'roadmap') {
     renderRoadmapPane();
+  } else if (tab === 'proof' && activeSubFormulaSim !== null) {
+    applyProofStep(activeProofStep, true);
   } else if (tab === 'examples' && activeExamplesMode === 'bank') {
     renderProblemBankAll();
   }
@@ -739,29 +817,76 @@ function jumpToLessonById(lessonId: string): void {
   setLeftSubTab('formula');
 }
 
+function jumpToLessonFormula(lessonId: string, formulaIdx: number): void {
+  const found = MASTER_MATH_LESSONS.find((x) => x.id === lessonId);
+  if (!found) return;
+  jumpToLessonById(lessonId);
+  const entries = getLessonFormulaSheet(found);
+  const entry = entries[formulaIdx];
+  if (!entry) return;
+  stopSandboxAnimation();
+  stopProofPlayback();
+  const sim = resolveSubFormulaSim(found, entry, formulaIdx);
+  activeSubFormulaSim = { idx: formulaIdx, name: entry.name, sim };
+  currentParams = {};
+  for (const p of sim.params) {
+    currentParams[p.key] = sim.preset[p.key] !== undefined ? sim.preset[p.key] : p.defaultValue;
+  }
+  const hintEl = document.getElementById('mm-sandbox-hint');
+  if (hintEl) hintEl.textContent = sim.sandboxHint;
+  syncActiveSimBanner();
+  renderParamSliders();
+  syncDimBadgeAndCamera(true);
+  redrawSandbox();
+  requestAnimationFrame(() => {
+    const targetItem = document.querySelector<HTMLElement>(`[data-mm-sheet-idx="${formulaIdx}"]`);
+    targetItem?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
+
 function renderRoadmapPane(): void {
   const summaryEl = document.getElementById('mm-roadmap-summary');
   const cycleEl = document.getElementById('mm-roadmap-cycle');
   const stagesEl = document.getElementById('mm-roadmap-stages');
   if (!summaryEl || !cycleEl || !stagesEl) return;
 
-  const allIds = getAllImoMilestoneIds();
+  const track = MATH_ROADMAP_TRACKS[activeRoadmapTrack] || MATH_ROADMAP_TRACKS.imo;
+  const allIds = getRoadmapTrackMilestoneIds(track.id);
   const doneCount = allIds.filter((id) => completedLessonIds.has(id)).length;
   const pct = Math.round((doneCount / Math.max(1, allIds.length)) * 100);
   const nextId = allIds.find((id) => !completedLessonIds.has(id)) || allIds[0];
   const nextLesson = MASTER_MATH_LESSONS.find((x) => x.id === nextId);
 
+  const trackBtnsHtml = (Object.keys(MATH_ROADMAP_TRACKS) as MathRoadmapTrackId[])
+    .map((tid) => {
+      const tSpec = MATH_ROADMAP_TRACKS[tid];
+      const act = tid === track.id ? ' active' : '';
+      return `<button class="mm-rm-track-btn${act}" type="button" data-mm-rm-track="${tid}">${escapeHtml(tSpec.label)}</button>`;
+    })
+    .join('');
+
   summaryEl.innerHTML = `
+    <div class="mm-rm-track-bar" role="tablist" aria-label="Chọn lộ trình học">${trackBtnsHtml}</div>
     <div class="mm-rm-sum-top">
       <div>
-        <div class="mm-sec-title">LỘ TRÌNH TỰ HỌC ĐÀO TẠO OLYMPIC QUỐC TẾ (IMO)</div>
-        <div class="mm-rm-sum-stats">Hoàn thành <strong>${doneCount} / ${allIds.length}</strong> cột mốc cốt lõi (${pct}%) &bull; 6 giai đoạn từ Lớp 1 đến Huy chương IMO</div>
+        <div class="mm-sec-title">${escapeHtml(track.headline)}</div>
+        <div class="mm-rm-sum-stats">Hoàn thành <strong>${doneCount} / ${allIds.length}</strong> cột mốc cốt lõi (${pct}%) &bull; ${escapeHtml(track.subtitle)}</div>
       </div>
       <button id="btn-mm-roadmap-next" class="mm-btn-accent" type="button">Học Bài Tiếp Theo</button>
     </div>
     <div class="mm-rm-bar-track"><div class="mm-rm-bar-fill" style="width:${pct}%"></div></div>
     ${nextLesson ? `<div class="mm-rm-next-note">Đề xuất tiếp theo: <strong>Lớp ${nextLesson.grade} &bull; ${escapeHtml(nextLesson.title)}</strong></div>` : ''}
   `;
+
+  summaryEl.querySelectorAll<HTMLButtonElement>('[data-mm-rm-track]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tid = btn.dataset.mmRmTrack as MathRoadmapTrackId | undefined;
+      if (tid && MATH_ROADMAP_TRACKS[tid]) {
+        activeRoadmapTrack = tid;
+        renderRoadmapPane();
+      }
+    });
+  });
 
   document.getElementById('btn-mm-roadmap-next')?.addEventListener('click', () => {
     if (nextId) jumpToLessonById(nextId);
@@ -781,7 +906,7 @@ function renderRoadmapPane(): void {
     </div>
   `;
 
-  stagesEl.innerHTML = IMO_ROADMAP_STAGES.map((stage) => {
+  stagesEl.innerHTML = track.stages.map((stage) => {
     const stDone = stage.milestoneLessonIds.filter((id) => completedLessonIds.has(id)).length;
     const stTotal = stage.milestoneLessonIds.length;
     const itemsHtml = stage.milestoneLessonIds
@@ -863,11 +988,61 @@ function renderCatalogPane(): void {
 
   if (listEl) {
     const items = getCatalogSearchLessons();
-    if (items.length === 0) {
-      listEl.innerHTML = `<div class="mm-empty-note">Không có bài nào khớp bộ lọc hiện tại.</div>`;
+    const q = searchQuery.trim().toLowerCase();
+    const formulaMatches: Array<{ lesson: MathLessonItem; idx: number; name: string; tex: string; is2D: boolean }> = [];
+    if (q.length >= 2) {
+      for (const lsn of MASTER_MATH_LESSONS) {
+        const sheet = getLessonFormulaSheet(lsn);
+        for (let i = 0; i < sheet.length; i++) {
+          const entry = sheet[i];
+          const hay = `${entry.name} ${entry.tex} ${entry.note || ''}`.toLowerCase();
+          if (hay.includes(q)) {
+            const simPrev = resolveSubFormulaSim(lsn, entry, i);
+            const dimPrev = getSandboxDimensionSpec(simPrev.sandboxKind, simPrev.sandboxVariant, simPrev.preset);
+            formulaMatches.push({
+              lesson: lsn,
+              idx: i,
+              name: entry.name,
+              tex: entry.tex,
+              is2D: dimPrev.is2D,
+            });
+            if (formulaMatches.length >= 16) break;
+          }
+        }
+        if (formulaMatches.length >= 16) break;
+      }
+    }
+
+    if (items.length === 0 && formulaMatches.length === 0) {
+      listEl.innerHTML = `<div class="mm-empty-note">Không có chuyên đề hay công thức nào khớp từ khóa.</div>`;
       return;
     }
-    listEl.innerHTML = items
+
+    const formulaSectionHtml =
+      formulaMatches.length > 0
+        ? `
+        <div class="mm-cat-subsec-title">CÔNG THỨC MỞ RỘNG KHỚP TRỰC TIẾP (${formulaMatches.length} — BẤM ĐỂ MỞ NGAY MÔ PHỎNG)</div>
+        ${formulaMatches
+          .map(
+            (m) => `
+          <button class="mm-cat-item mm-cat-formula-item" type="button" data-mm-cat-f-lid="${m.lesson.id}" data-mm-cat-f-idx="${m.idx}">
+            <div class="mm-cat-top">
+              <span class="mm-cat-grade">Lớp ${m.lesson.grade} &bull; ${escapeHtml(m.lesson.title)}</span>
+              <span class="mm-cat-formula-sim-pill">Mở ${m.is2D ? '2D' : '3D'}</span>
+            </div>
+            <div class="mm-cat-title">${renderInlineMath(m.name)}</div>
+            <div class="mm-cat-formula-tex">${renderMathTeX(m.tex)}</div>
+          </button>
+        `
+          )
+          .join('')}
+        ${items.length > 0 ? `<div class="mm-cat-subsec-title">CHUYÊN ĐỀ KHỚP (${items.length})</div>` : ''}
+      `
+        : '';
+
+    listEl.innerHTML =
+      formulaSectionHtml +
+      items
       .map((item) => {
         const act = item.id === activeLesson.id ? ' active' : '';
         const ctCount = getLessonFormulaCount(item);
@@ -885,6 +1060,16 @@ function renderCatalogPane(): void {
         `;
       })
       .join('');
+
+    listEl.querySelectorAll<HTMLButtonElement>('[data-mm-cat-f-lid]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lid = btn.dataset.mmCatFLid;
+        const idx = Number(btn.dataset.mmCatFIdx);
+        if (lid && Number.isFinite(idx)) {
+          jumpToLessonFormula(lid, idx);
+        }
+      });
+    });
 
     listEl.querySelectorAll<HTMLButtonElement>('[data-mm-cat-id]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -909,7 +1094,7 @@ function stopProofPlayback(): void {
   const btn = document.getElementById('btn-mm-proof-play');
   const lbl = document.getElementById('mm-proof-play-label');
   btn?.classList.remove('active');
-  if (lbl) lbl.textContent = 'Chạy Chứng Minh 3D';
+  if (lbl) lbl.textContent = 'Chạy Chứng Minh';
 }
 
 function syncProofStepUi(): void {
@@ -918,6 +1103,11 @@ function syncProofStepUi(): void {
   const counterEl = document.getElementById('mm-proof-counter');
   if (counterEl) {
     counterEl.textContent = total > 0 ? `Bước ${activeProofStep + 1} / ${total}` : 'Bước 0 / 0';
+  }
+  const fillEl = document.getElementById('mm-proof-progress-fill');
+  if (fillEl) {
+    const pct = total > 0 ? Math.round(((activeProofStep + 1) / total) * 100) : 0;
+    fillEl.style.width = `${pct}%`;
   }
   const prevBtn = document.getElementById('btn-mm-proof-prev') as HTMLButtonElement | null;
   const nextBtn = document.getElementById('btn-mm-proof-next') as HTMLButtonElement | null;
@@ -944,17 +1134,17 @@ function applyProofStep(stepIdx: number, applyPreset = true): void {
   syncProofStepUi();
 
   const step = steps[clamped];
-  if (applyPreset && step?.sandboxPreset) {
+  if (applyPreset && (step?.sandboxPreset || activeSubFormulaSim !== null)) {
     stopSandboxAnimation();
     const hadSub = activeSubFormulaSim !== null;
     activeSubFormulaSim = null;
     syncActiveSimBanner();
-    resetParamsForLesson(activeLesson, step.sandboxPreset);
+    resetParamsForLesson(activeLesson, step?.sandboxPreset);
     if (hadSub) {
       const hintEl = document.getElementById('mm-sandbox-hint');
       if (hintEl) hintEl.textContent = activeLesson.sandboxHint;
       renderParamSliders();
-      setCameraPreset(activeLesson.defaultCamera || '3d');
+      syncDimBadgeAndCamera(true);
     } else {
       syncSliderDomValues();
     }
@@ -1012,6 +1202,8 @@ function renderProofPane(): void {
   if (qedEl) qedEl.innerHTML = renderMathTeX(proof.qedTeX);
 
   if (stepsHost) {
+    const lessonDim = getSandboxDimensionSpec(activeLesson.sandboxKind, activeLesson.sandboxVariant);
+    const dimTag = lessonDim.is2D ? '2D' : '3D';
     stepsHost.innerHTML = proof.steps
       .map((st, idx) => {
         const activeCls = idx === activeProofStep ? ' active' : '';
@@ -1019,7 +1211,7 @@ function renderProofPane(): void {
           ? `<div class="mm-proof-step-math">${renderMathTeX(st.mathTeX)}</div>`
           : '';
         const presetBadge = st.sandboxPreset
-          ? `<span class="mm-proof-3d-badge">3D</span>`
+          ? `<span class="mm-proof-3d-badge">${dimTag} Sync</span>`
           : '';
         return `
           <button class="mm-proof-step-card${activeCls}" type="button" data-mm-proof-step="${idx}">
@@ -1053,6 +1245,7 @@ function selectLesson(lesson: MathLessonItem, preset?: Record<string, number>): 
   stopSandboxAnimation();
   stopProofPlayback();
   activeSubFormulaSim = null;
+  activeSheetLevelFilter = 'all';
   activeLesson = lesson;
   activeProofStep = 0;
   resetParamsForLesson(lesson, preset);
@@ -1120,16 +1313,60 @@ function renderLessonContent(): void {
       .join('');
   }
 
+  const pitfallsCard = document.getElementById('mm-pitfalls-card');
+  const pitfallsList = document.getElementById('mm-pitfalls-list');
+  if (pitfallsCard && pitfallsList) {
+    const pitfalls = resolveLessonPitfalls(activeLesson);
+    if (pitfalls.length > 0) {
+      pitfallsCard.style.display = 'flex';
+      pitfallsList.innerHTML = pitfalls
+        .map((item) => `<li class="mm-pitfall-item">${renderInlineMath(item)}</li>`)
+        .join('');
+    } else {
+      pitfallsCard.style.display = 'none';
+      pitfallsList.innerHTML = '';
+    }
+  }
+
   const sheetCard = document.getElementById('mm-formula-sheet-card');
   const sheetCount = document.getElementById('mm-formula-sheet-count');
   const sheetList = document.getElementById('mm-formula-sheet-list');
+  const sheetFilterBar = document.getElementById('mm-sheet-filter-bar');
   if (sheetCard && sheetList) {
     const entries = getLessonFormulaSheet(activeLesson);
     if (entries.length > 0) {
       sheetCard.style.display = 'flex';
-      if (sheetCount) sheetCount.textContent = `${entries.length} công thức`;
-      sheetList.innerHTML = entries
-        .map((entry, sIdx) => {
+      const hasAdv = entries.some((e) => e.level === 'advanced');
+      const hasImo = entries.some((e) => e.level === 'olympiad');
+      if (sheetFilterBar) {
+        sheetFilterBar.style.display = hasAdv || hasImo ? 'inline-flex' : 'none';
+        sheetFilterBar.querySelectorAll<HTMLButtonElement>('[data-mm-sheet-flt]').forEach((fb) => {
+          const flt = (fb.dataset.mmSheetFlt as DifficultyFilter) || 'all';
+          fb.classList.toggle('active', flt === activeSheetLevelFilter);
+          if (flt === 'advanced') fb.style.display = hasAdv ? '' : 'none';
+          if (flt === 'olympiad') fb.style.display = hasImo ? '' : 'none';
+        });
+      }
+
+      const filteredWithIdx = entries
+        .map((entry, sIdx) => ({ entry, sIdx }))
+        .filter(({ entry }) => {
+          if (activeSheetLevelFilter === 'all') return true;
+          const effLevel: MathDifficulty = entry.level || 'basic';
+          return effLevel === activeSheetLevelFilter;
+        });
+
+      if (sheetCount) {
+        sheetCount.textContent =
+          activeSheetLevelFilter === 'all'
+            ? `${entries.length} công thức`
+            : `${filteredWithIdx.length} / ${entries.length} công thức`;
+      }
+
+      sheetList.innerHTML = filteredWithIdx.length === 0
+        ? `<div class="mm-empty-note">Không có công thức mở rộng nào ở mức lọc này.</div>`
+        : filteredWithIdx
+        .map(({ entry, sIdx }) => {
           const lvlBadge = entry.level
             ? `<span class="mm-diff-tag ${entry.level}">${diffLabel(entry.level)}</span>`
             : '';
@@ -1139,7 +1376,9 @@ function renderLessonContent(): void {
             previewSim.sandboxVariant,
             previewSim.preset
           );
-          const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}">Mô phỏng ${previewDim.is2D ? '2D' : '3D'}</button>`;
+          const idxBadge = `<span class="mm-sheet-idx-badge">${String(sIdx + 1).padStart(2, '0')}</span>`;
+          const copyBtn = `<button class="mm-sheet-copy-btn" type="button" data-mm-sheet-copy="${sIdx}" title="Sao chép mã LaTeX"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
+          const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewDim.is2D ? '2D' : '3D'}</span></button>`;
           const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">Chứng minh</button>`;
           const noteHtml = entry.note
             ? `<div class="mm-sheet-item-note">${renderInlineMath(entry.note)}</div>`
@@ -1159,8 +1398,8 @@ function renderLessonContent(): void {
           return `
             <div class="mm-sheet-item${isAct}" data-mm-sheet-idx="${sIdx}">
               <div class="mm-sheet-item-top">
-                <span class="mm-sheet-item-name">${renderInlineMath(entry.name)}</span>
-                <span class="mm-sheet-actions">${proofBtn}${simBtn}${lvlBadge}</span>
+                <span class="mm-sheet-item-name">${idxBadge}${renderInlineMath(entry.name)}</span>
+                <span class="mm-sheet-actions">${lvlBadge}${copyBtn}${proofBtn}${simBtn}</span>
               </div>
               <div class="mm-sheet-item-math">${renderMathTeX(entry.tex)}</div>
               ${proofDrawerHtml}
@@ -1193,6 +1432,14 @@ function renderLessonContent(): void {
         btn.addEventListener('click', () => {
           const idx = Number(btn.dataset.mmSheetSim);
           activateSubFormulaSim(idx);
+        });
+      });
+
+      sheetList.querySelectorAll<HTMLButtonElement>('[data-mm-sheet-copy]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const idx = Number(btn.dataset.mmSheetCopy);
+          const entry = entries[idx];
+          if (entry) copyTexToClipboard(entry.tex, btn);
         });
       });
 
@@ -1316,16 +1563,19 @@ function renderParamSliders(): void {
   const host = document.getElementById('mm-params-list');
   if (!host) return;
   const spec = getActiveSimSpec();
-  host.innerHTML = spec.params
+  // Hide locked metadata params (e.g. exprId, mode where min === max) so the control deck stays crisp!
+  const interactiveParams = spec.params.filter((p) => p.max > p.min);
+  host.classList.toggle('single-col', interactiveParams.length === 1);
+  host.innerHTML = interactiveParams
     .map((p) => {
       const val = currentParams[p.key] ?? p.defaultValue;
-      const disabled = p.min === p.max ? 'disabled' : '';
+      const pct = Math.max(0, Math.min(100, ((val - p.min) / Math.max(1e-6, p.max - p.min)) * 100));
       const unit = p.unit ? ` ${p.unit}` : '';
       return `
         <div class="mm-param-row">
           <div class="mm-param-label-row">
             <span class="mm-param-name">${escapeHtml(p.label)}</span>
-            <span class="mm-param-val" data-mm-val-for="${p.key}">${val}${escapeHtml(unit)}</span>
+            <span class="mm-param-val" data-mm-val-for="${p.key}" data-mm-reset-param="${p.key}" title="Nhấp đúp để đặt lại mặc định (${p.defaultValue}${escapeHtml(unit)})">${val}${escapeHtml(unit)}</span>
           </div>
           <input
             class="mm-param-slider"
@@ -1334,8 +1584,8 @@ function renderParamSliders(): void {
             max="${p.max}"
             step="${p.step}"
             value="${val}"
+            style="--mm-pct: ${pct.toFixed(1)}%;"
             data-mm-param="${p.key}"
-            ${disabled}
           />
         </div>
       `;
@@ -1351,6 +1601,18 @@ function renderParamSliders(): void {
       redrawSandbox();
     });
   });
+
+  host.querySelectorAll<HTMLElement>('[data-mm-reset-param]').forEach((badge) => {
+    badge.addEventListener('dblclick', () => {
+      const key = badge.dataset.mmResetParam;
+      if (!key) return;
+      const pDef = spec.params.find((x) => x.key === key);
+      if (!pDef) return;
+      currentParams[key] = spec.preset[key] !== undefined ? spec.preset[key] : pDef.defaultValue;
+      syncSliderDomValues();
+      redrawSandbox();
+    });
+  });
 }
 
 function syncSliderDomValues(): void {
@@ -1358,11 +1620,14 @@ function syncSliderDomValues(): void {
   if (!host) return;
   const spec = getActiveSimSpec();
   for (const p of spec.params) {
+    if (p.max <= p.min) continue;
     const val = currentParams[p.key] ?? p.defaultValue;
+    const pct = Math.max(0, Math.min(100, ((val - p.min) / Math.max(1e-6, p.max - p.min)) * 100));
     const unit = p.unit ? ` ${p.unit}` : '';
     const slider = host.querySelector<HTMLInputElement>(`[data-mm-param="${p.key}"]`);
-    if (slider && slider.value !== String(val)) {
-      slider.value = String(val);
+    if (slider) {
+      if (slider.value !== String(val)) slider.value = String(val);
+      slider.style.setProperty('--mm-pct', `${pct.toFixed(1)}%`);
     }
     const badge = host.querySelector<HTMLElement>(`[data-mm-val-for="${p.key}"]`);
     if (badge) badge.textContent = `${val}${unit}`;
@@ -1387,6 +1652,42 @@ function redrawSandbox(): void {
   const dEl = document.getElementById('mm-live-detail');
   if (hEl) hEl.textContent = lastResult.headline;
   if (dEl) dEl.textContent = lastResult.detail;
+
+  const readoutEl = document.getElementById('mm-live-readout');
+  const badgeEl = document.getElementById('mm-special-badge');
+  const msgEl = document.getElementById('mm-special-msg');
+  const st = lastResult.specialState;
+  if (readoutEl) {
+    readoutEl.classList.remove(
+      'has-special',
+      'special-equality',
+      'special-tangent',
+      'special-optimal',
+      'special-complete'
+    );
+    if (st) {
+      readoutEl.classList.add('has-special', `special-${st.kind}`);
+    }
+  }
+  if (badgeEl) {
+    if (st) {
+      badgeEl.style.display = 'inline-flex';
+      badgeEl.textContent = st.badge;
+      badgeEl.className = `mm-special-badge kind-${st.kind}`;
+    } else {
+      badgeEl.style.display = 'none';
+      badgeEl.textContent = '';
+    }
+  }
+  if (msgEl) {
+    if (st && st.message) {
+      msgEl.style.display = 'block';
+      msgEl.textContent = st.message;
+    } else {
+      msgEl.style.display = 'none';
+      msgEl.textContent = '';
+    }
+  }
 }
 
 // =========================================================================
@@ -2087,7 +2388,7 @@ function renderGraphCategoryChips(): void {
   const host = document.getElementById('mm-graph-cat-chips');
   if (!host) return;
   const chips = [
-    { id: 'all', label: 'Tất Cả (161)', cssColor: '#2563eb' },
+    { id: 'all', label: `Tất Cả (${MASTER_MATH_LESSONS.length})`, cssColor: '#2563eb' },
     ...GRAPH_CATEGORIES,
   ];
   host.innerHTML = chips
@@ -2210,6 +2511,13 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     minHeight: 580,
     maxWidth: 1720,
     maxHeight: 1060,
+    onHeaderDblClick: () => {
+      if (isMinimized) {
+        toggleMinimizedMode(false);
+      } else {
+        toggleExpandedMode();
+      }
+    },
   });
 
   document.getElementById('btn-mm-close')?.addEventListener('click', () => {
@@ -2254,6 +2562,10 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
   graphSearchInp?.addEventListener('input', () => {
     activeGraphQuery = graphSearchInp.value;
     applyGraphFilter();
+  });
+
+  document.getElementById('btn-mm-minimize')?.addEventListener('click', () => {
+    toggleMinimizedMode();
   });
 
   document.getElementById('btn-mm-expand')?.addEventListener('click', () => {
@@ -2390,6 +2702,20 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     toggleLessonCompleted(activeLesson.id);
   });
 
+  document.getElementById('btn-mm-copy-main-tex')?.addEventListener('click', (e) => {
+    const tex = activeLesson.subFormulaTeX
+      ? `${activeLesson.formulaTeX}  |  ${activeLesson.subFormulaTeX}`
+      : activeLesson.formulaTeX;
+    copyTexToClipboard(tex, e.currentTarget as HTMLElement | null);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-sheet-flt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeSheetLevelFilter = (btn.dataset.mmSheetFlt as DifficultyFilter) || 'all';
+      renderLessonContent();
+    });
+  });
+
   document.getElementById('btn-mm-sim-reset-lesson')?.addEventListener('click', () => {
     clearSubFormulaSim(true);
   });
@@ -2457,6 +2783,10 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
   if (subEl) {
     subEl.textContent = `${MASTER_MATH_LESSONS.length} Chuyên đề 2D/3D • ${getTotalFormulaCount(MASTER_MATH_LESSONS)} Công thức (Lớp 1–12 & HSG Quốc Tế)`;
   }
+  const bankCountEl = document.getElementById('mm-bank-tab-count');
+  if (bankCountEl) {
+    bankCountEl.textContent = String(OLYMPIAD_PROBLEM_BANK.length);
+  }
 
   loadImoProgress();
   loadPracticeScores();
@@ -2485,6 +2815,9 @@ export function toggleMasterMathModal(force?: boolean): void {
     depsRef.closeOthers();
     modal.classList.remove('hidden');
     modal.style.display = 'flex';
+    if (isMinimized) {
+      toggleMinimizedMode(false);
+    }
     positionModalInitially(modal);
     document.getElementById('dock-btn-master-math')?.classList.add('active');
     fireAnimationTrigger('event', 'panel:master-math-modal', 'enter');

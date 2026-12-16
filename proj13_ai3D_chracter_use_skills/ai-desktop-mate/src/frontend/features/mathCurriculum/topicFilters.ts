@@ -224,6 +224,27 @@ export const LESSON_TOPIC_MAP: Record<string, MathTopicId[]> = {
   'trans-geometry-dual-inversion': ['circle', 'circle_angles', 'olympiad_imo'],
   'trans-nt-lifting-reduction': ['number_theory', 'olympiad_imo'],
   'trans-comb-bijection-algebra': ['probability', 'equations', 'olympiad_imo'],
+
+  // CHUYÊN ĐỀ CỐT LÕI BỔ SUNG (SỐ NGUYÊN, SONG SONG, PHÂN THỨC, CĂN THỨC, LOGIC, THỐNG KÊ, MẶT CẦU, CHUỖI)
+  'g6-alg-integers-abs': ['number_theory', 'inequalities', 'equations'],
+  'g7-geo-congruent-parallel': ['triangle'],
+  'g8-alg-rational-expr': ['equations', 'identities', 'inequalities'],
+  'g9-alg-radicals-complete': ['identities', 'equations', 'inequalities'],
+  'g10-alg-sets-logic': ['probability', 'number_theory'],
+  'g10-alg-statistics-descriptive': ['probability'],
+  'g11-geo-circumscribed-spheres': ['space_3d', 'circle'],
+  'g12-alg-hyperbolic-series': ['calculus', 'exp_log', 'olympiad_imo'],
+
+  // CHUYÊN ĐỀ THPT QG, STEM/AI & CHỨNG MINH HÌNH HỌC TRỰC QUAN MỚI
+  'g11-alg-sum-powers-visual': ['identities', 'number_theory', 'space_3d'],
+  'g12-geo-sphere-cavalieri': ['space_3d', 'circle'],
+  'g12-calc-function-graphs-complete': ['calculus', 'equations'],
+  'g12-alg-exp-log-advanced': ['exp_log', 'equations', 'inequalities'],
+  'g11-geo-space-dist-classic': ['space_3d', 'triangle'],
+  'stem-linalg-eigen-svd': ['equations', 'olympiad_imo'],
+  'stem-calc-multivar-grad': ['calculus', 'inequalities', 'olympiad_imo'],
+  'stem-prob-info-theory': ['probability', 'exp_log', 'olympiad_imo'],
+  'imo-nt-fibonacci-fermat': ['number_theory', 'olympiad_imo'],
 };
 
 export function lessonMatchesTopic(lesson: MathLessonItem, topic: MathTopicId): boolean {

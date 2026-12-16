@@ -23,6 +23,7 @@ const SYMBOL_MAP: Record<string, string> = {
   varphi: '&varphi;',
   Delta: '&Delta;',
   delta: '&delta;',
+  Lambda: '&Lambda;',
   lambda: '&lambda;',
   tau: '&tau;',
   sigma: '&sigma;',
@@ -58,6 +59,7 @@ const SYMBOL_MAP: Record<string, string> = {
   propto: '&prop;',
   infty: '&infin;',
   times: '&times;',
+  div: '&divide;',
   cdot: '&middot;',
   pm: '&plusmn;',
   mp: '&#8723;',
@@ -85,6 +87,11 @@ const SYMBOL_MAP: Record<string, string> = {
   bigcap: '&#8898;',
   uparrow: '&uarr;',
   downarrow: '&darr;',
+  searrow: '&#8600;',
+  nearrow: '&#8599;',
+  iint: '&#8748;',
+  iiint: '&#8749;',
+  oint: '&#8750;',
   barwedge: '&#8892;',
   longmapsto: '&#10236;',
   mapsto: '&#8614;',
@@ -158,6 +165,13 @@ const UPRIGHT_OPS = new Set([
   'arg',
   'Var',
   'Cov',
+  'rank',
+  'tr',
+  'diag',
+  'dim',
+  'ker',
+  'argmin',
+  'argmax',
 ]);
 
 const BIG_OPS: Record<string, string> = {
@@ -175,6 +189,7 @@ const BB_MAP: Record<string, string> = {
   C: '&#8450;',
   E: '&#120124;',
   F: '&#120125;',
+  P: '&#8473;',
 };
 
 function skipSpaces(s: string, pos: number): number {

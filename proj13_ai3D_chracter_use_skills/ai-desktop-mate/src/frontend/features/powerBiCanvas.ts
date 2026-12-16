@@ -1,3 +1,4 @@
+import '../styles/powerbi-studio.css';
 import { IngestedFileAnalysis } from '../../core/types';
 import {
   AggMode,
@@ -10,8 +11,9 @@ import {
   computeTimeIntelligence,
   createEmptyQuickFilter,
   detectDatasetSchema,
-  parseNumberCell,
+  parseDateCell,
   parseNaturalLanguageVisualCommand,
+  parseNumberCell,
   PbiCopilotCommand,
   PbiVisualType,
   PowerQueryStep,
@@ -19,10 +21,33 @@ import {
   QuickFilterPreset,
   TimeGranularity,
 } from './powerQueryEngine';
+import {
+  buildAreaChartSvg,
+  buildColumnSvg,
+  buildDonutSvg,
+  buildGaugeSvg,
+  buildParetoSvg,
+  buildScatterSvg,
+  buildSmartNarrativeHtml,
+  buildStandaloneHtmlReport,
+  buildTreemapSvg,
+  buildTrendForecastSvg,
+  buildWaterfallSvg,
+  computePearsonMatrix,
+  escHtml,
+  fmtNum,
+  GroupBucket,
+  PBI_PALETTES,
+  PbiPaletteKey,
+  VISUAL_TYPES,
+} from './powerBiVisuals';
 
 type CardColSpan = 4 | 6 | 8 | 12;
 type KpiSlotKey = 'metric' | 'avg' | 'rows' | 'growth';
 type ReportTemplateKey = 'executive' | 'pareto' | 'anomaly' | 'forecast';
+type ViewRailMode = 'report' | 'data' | 'model' | 'query';
+type RibbonTabKey = 'home' | 'insert' | 'modeling' | 'view';
+type VisualSortMode = 'desc' | 'asc' | 'alpha';
 
 interface VisualCardConfig {
   id: string;
@@ -30,21 +55,54 @@ interface VisualCardConfig {
   type: PbiVisualType;
   metricCol: number; // -1 = Row Count
   dimCol: number;
-  xCol: number; // for scatter
+  xCol: number;
   agg: AggMode;
   topN: number;
   colSpan: CardColSpan;
-  span?: 'half' | 'full'; // legacy template compatibility
-  forecastSteps: number; // for trend
+  span?: 'half' | 'full';
+  forecastSteps: number;
+  gaugeTarget?: number; // optional custom target for Gauge
+  sortMode?: VisualSortMode;
+}
+
+type KpiAccentKey = 'gold' | 'blue' | 'green' | 'amber';
+
+interface KpiCardOverride {
+  title: string;
+  metricCol: number; // -1 = Row Count
+  agg: AggMode;
+  target?: number;
+  accent?: KpiAccentKey;
+  showSparkline?: boolean;
+}
+
+interface ReportPageConfig {
+  id: string;
+  name: string;
+  visuals: VisualCardConfig[];
 }
 
 interface StudioState {
-  subView: 'report' | 'query';
-  sidebarOpen: boolean;
-  addMenuOpen: boolean;
-  filterDrawerOpen: boolean;
-  filterDrawerTab: 'quick' | 'time' | 'fx';
-  moreMenuOpen: boolean;
+  viewMode: ViewRailMode;
+  ribbonTab: RibbonTabKey;
+  themeMode: 'light' | 'dark';
+  paletteKey: PbiPaletteKey;
+  showDataLabels: boolean;
+  showGridlines: boolean;
+  showNarrative: boolean;
+  conditionalFmt: boolean;
+  zoomPct: 85 | 100 | 115;
+  paneFiltersOpen: boolean;
+  paneVisualsOpen: boolean;
+  paneDataOpen: boolean;
+  visPaneSubTab: 'build' | 'format';
+  focusVisualId: string | null;
+  openMenuVisualId: string | null;
+  editingVisualId: string | null;
+  editingKpiKey: KpiSlotKey | null;
+  kpiOverrides: Partial<Record<KpiSlotKey, KpiCardOverride>>;
+  renamingPageId: string | null;
+  tableModeVisualIds: Set<string>;
   activeTemplate: ReportTemplateKey;
   pqSteps: PowerQueryStep[];
   dateCol: number;
@@ -57,17 +115,15 @@ interface StudioState {
   crossFilter: { col: number; val: string } | null;
   quickFilter: QuickFilterConfig;
   kpiOrder: KpiSlotKey[];
-  visuals: VisualCardConfig[];
+  pages: ReportPageConfig[];
+  activePageId: string;
   selectedVisualId: string;
   copilotText: string;
   copilotStatus: string;
   fieldSearchText: string;
-}
-
-interface GroupBucket {
-  label: string;
-  count: number;
-  value: number;
+  dataViewSearch: string;
+  dataViewSortCol: number;
+  dataViewSortAsc: boolean;
 }
 
 type PointerDragKind =
@@ -75,70 +131,6 @@ type PointerDragKind =
   | { kind: 'kpi'; key: KpiSlotKey; label: string }
   | { kind: 'field'; colIndex: number; colName: string; colKind: ColumnKind }
   | { kind: 'resize'; visualId: string; startSpan: CardColSpan; gridWidth: number };
-
-const PALETTE = [
-  '#38bdf8',
-  '#818cf8',
-  '#34d399',
-  '#fbbf24',
-  '#f472b6',
-  '#fb923c',
-  '#22d3ee',
-  '#a78bfa',
-  '#4ade80',
-  '#f87171',
-];
-
-const VISUAL_TYPES: Array<{ type: PbiVisualType; label: string; short: string; svg: string }> = [
-  {
-    type: 'bar',
-    label: 'Bar Ngang',
-    short: 'BAR',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="15" y2="12"/><line x1="4" y1="18" x2="11" y2="18"/></svg>',
-  },
-  {
-    type: 'column',
-    label: 'Cột Đứng',
-    short: 'COL',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="10" width="4" height="10"/><rect x="10" y="5" width="4" height="15"/><rect x="16" y="13" width="4" height="7"/></svg>',
-  },
-  {
-    type: 'pareto',
-    label: 'Pareto 80/20',
-    short: '80/20',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="8" width="4" height="12"/><rect x="10" y="12" width="4" height="8"/><rect x="17" y="15" width="4" height="5"/><polyline points="5 6 12 4 19 3" stroke="#fbbf24"/></svg>',
-  },
-  {
-    type: 'donut',
-    label: 'Donut',
-    short: 'DONUT',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></svg>',
-  },
-  {
-    type: 'trend',
-    label: 'Xu Hướng',
-    short: 'TREND',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="16 7 21 7 21 12"/></svg>',
-  },
-  {
-    type: 'scatter',
-    label: 'Scatter',
-    short: 'XY',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="20" x2="21" y2="20"/><line x1="3" y1="20" x2="3" y2="4"/><circle cx="9" cy="14" r="1.5" fill="currentColor"/><circle cx="14" cy="10" r="1.5" fill="currentColor"/><circle cx="18" cy="7" r="1.5" fill="currentColor"/></svg>',
-  },
-  {
-    type: 'matrix',
-    label: 'Matrix',
-    short: 'TBL',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="10" y1="10" x2="10" y2="20"/></svg>',
-  },
-  {
-    type: 'kpi',
-    label: 'Focus KPI',
-    short: 'KPI',
-    svg: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 15v-2m4 2v-4m4 4V9"/></svg>',
-  },
-];
 
 const AGG_LABELS: Record<AggMode, string> = {
   sum: 'Tổng',
@@ -166,12 +158,9 @@ const QF_PRESET_BTNS: Array<{ key: QuickFilterPreset; label: string; title: stri
 ];
 
 const SPAN_CYCLE: CardColSpan[] = [4, 6, 8, 12];
-const SPAN_LABELS: Record<CardColSpan, string> = {
-  4: '1/3',
-  6: '1/2',
-  8: '2/3',
-  12: 'Full',
-};
+const SPAN_LABELS: Record<CardColSpan, string> = { 4: '1/3', 6: '1/2', 8: '2/3', 12: 'Full' };
+const THEME_STORAGE_KEY = 'duck_pbi_theme_mode';
+const PALETTE_STORAGE_KEY = 'duck_pbi_palette_key';
 
 const canvasListenerMap = new WeakMap<HTMLElement, AbortController>();
 let idSeq = 1;
@@ -179,24 +168,6 @@ let idSeq = 1;
 function nextId(prefix: string): string {
   idSeq += 1;
   return `${prefix}_${Date.now().toString(36)}_${idSeq}`;
-}
-
-function esc(raw: string): string {
-  return String(raw ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function fmtNum(n: number): string {
-  if (!Number.isFinite(n)) return '0';
-  const abs = Math.abs(n);
-  if (abs >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2)}B`;
-  if (abs >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
-  if (abs >= 10_000) return `${(n / 1_000).toFixed(1)}K`;
-  if (Number.isInteger(n)) return n.toLocaleString('en-US');
-  return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
 }
 
 function normalizeColSpan(raw: unknown): CardColSpan {
@@ -219,7 +190,8 @@ function aggregateByColumn(
   rows: string[][],
   dimCol: number,
   metricCol: number,
-  agg: AggMode
+  agg: AggMode,
+  sortMode: VisualSortMode = 'desc'
 ): GroupBucket[] {
   const map = new Map<string, { vals: number[]; raws: string[] }>();
   for (const r of rows) {
@@ -245,778 +217,937 @@ function aggregateByColumn(
       value: computeAggregation(b.vals, b.raws, agg),
     });
   }
-  out.sort((a, b) => b.value - a.value);
+  if (sortMode === 'asc') out.sort((a, b) => a.value - b.value);
+  else if (sortMode === 'alpha') out.sort((a, b) => a.label.localeCompare(b.label));
+  else out.sort((a, b) => b.value - a.value);
   return out;
 }
 
-function buildDonutSvg(items: GroupBucket[], activeVal: string | null, totalVal: number): string {
-  const top = items.slice(0, 7);
-  if (items.length > 7) {
-    const restSum = items.slice(7).reduce((s, x) => s + Math.max(0, x.value), 0);
-    if (restSum > 0) {
-      top.push({ label: 'Khác', count: 0, value: restSum });
-    }
-  }
-  const sumPositive = top.reduce((s, x) => s + Math.max(0, x.value), 0) || 1;
-  const cx = 84;
-  const cy = 84;
-  const r = 62;
-  const circ = 2 * Math.PI * r;
-  let offset = 0;
-
-  const slices = top
-    .map((item, idx) => {
-      const share = Math.max(0, item.value) / sumPositive;
-      const pctTxt = `${(share * 100).toFixed(1)}%`;
-      const dash = share * circ;
-      const color = PALETTE[idx % PALETTE.length];
-      const isDimmed = activeVal !== null && activeVal !== item.label;
-      const opacity = isDimmed ? 0.28 : 1;
-      const clickable = item.label !== 'Khác' ? `data-pbi-cf-val="${esc(item.label)}"` : '';
-      const tip = `${item.label}|${fmtNum(item.value)} (${pctTxt})|${item.count > 0 ? `${item.count} dòng • Bấm để lọc` : 'Nhóm gộp nhỏ'}`;
-      const seg = `<circle class="pbi-donut-seg" ${clickable} data-pbi-tip="${esc(tip)}" cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${color}" stroke-width="23" stroke-dasharray="${dash.toFixed(2)} ${(circ - dash).toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" opacity="${opacity}" style="cursor:${clickable ? 'pointer' : 'default'};transition:opacity 0.16s;"></circle>`;
-      offset += dash;
-      return seg;
-    })
-    .join('');
-
-  return `
-    <svg class="pbi-donut-svg" viewBox="0 0 168 168" role="img" aria-label="Donut chart">
-      <g transform="rotate(-90 ${cx} ${cy})">
-        <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(148,163,184,0.12)" stroke-width="23"></circle>
-        ${slices}
-      </g>
-      <text x="${cx}" y="${cy - 4}" text-anchor="middle" fill="#94a3b8" font-size="9.5" font-weight="600">TỔNG</text>
-      <text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="#f8fafc" font-size="13.5" font-weight="800">${esc(fmtNum(totalVal))}</text>
-    </svg>
-  `;
+function stepDescribe(s: PowerQueryStep): string {
+  if (s.type === 'remove_duplicates') return 'Xóa dòng trùng lặp';
+  if (s.type === 'trim_whitespace') return 'Chuẩn hóa khoảng trắng';
+  if (s.type === 'fill_missing') return `Xử lý trống [${s.column}] (${s.strategy})`;
+  if (s.type === 'filter_rows') return `Lọc [${s.column}] ${s.op} "${s.value}"`;
+  return `Cột DAX [${s.newName}] = ${s.formula}`;
 }
 
-function buildColumnSvg(items: GroupBucket[], dimCol: number, activeFilter: { col: number; val: string } | null): string {
-  if (!items.length) return `<div class="pbi-empty">Không có dữ liệu khớp bộ lọc.</div>`;
-  const w = 480;
-  const h = 192;
-  const padL = 42;
-  const padR = 12;
-  const padT = 20;
-  const padB = 34;
-  const innerW = w - padL - padR;
-  const innerH = h - padT - padB;
-  const maxV = Math.max(...items.map((x) => Math.max(0, x.value)), 1);
-  const totalPos = items.reduce((s, x) => s + Math.max(0, x.value), 0) || 1;
-  const barGap = 8;
-  const barW = Math.max(14, Math.min(44, (innerW - barGap * (items.length - 1)) / items.length));
-  const totalUsed = items.length * barW + (items.length - 1) * barGap;
-  const startX = padL + Math.max(0, (innerW - totalUsed) / 2);
+function buildTemplateVisuals(
+  template: ReportTemplateKey,
+  schema: ColumnSchema[],
+  cols: string[],
+  dateCol: number
+): VisualCardConfig[] {
+  const numericCols = schema.filter((c) => c.kind === 'number');
+  const catCols = schema.filter((c) => c.kind === 'category');
+  const firstMetric = numericCols[0]?.index ?? -1;
+  const secondMetric = numericCols[1]?.index ?? firstMetric;
+  const dim1 = catCols[0]?.index ?? schema.find((c) => c.kind !== 'number')?.index ?? 0;
+  const dim2 = catCols[1]?.index ?? dim1;
+  const agg0: AggMode = firstMetric >= 0 ? 'sum' : 'count';
+  const mLabel = firstMetric >= 0 ? cols[firstMetric] : 'Số dòng';
+  const d1Label = cols[dim1] || 'Nhóm';
+  const d2Label = cols[dim2] || d1Label;
 
-  const grid = [0, 0.5, 1]
-    .map((f) => {
-      const y = padT + innerH * (1 - f);
-      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3 3" />
-              <text x="${padL - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9">${esc(fmtNum(maxV * f))}</text>`;
-    })
-    .join('');
-
-  const bars = items
-    .map((b, i) => {
-      const x = startX + i * (barW + barGap);
-      const val = Math.max(0, b.value);
-      const bh = Math.max(3, (val / maxV) * innerH);
-      const y = padT + innerH - bh;
-      const color = PALETTE[i % PALETTE.length];
-      const isDim = activeFilter?.col === dimCol && activeFilter?.val !== b.label;
-      const lbl = b.label.length > 9 ? `${b.label.slice(0, 8)}..` : b.label;
-      const share = ((val / totalPos) * 100).toFixed(1);
-      const tip = `${b.label}|${fmtNum(b.value)} (${share}%)|${b.count} dòng • Bấm để Cross-Filter`;
-      return `
-        <g data-pbi-cf-col="${dimCol}" data-pbi-cf-val="${esc(b.label)}" data-pbi-tip="${esc(tip)}" style="cursor:pointer;opacity:${isDim ? 0.35 : 1};">
-          <rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${color}" fill-opacity="0.9"></rect>
-          <text x="${(x + barW / 2).toFixed(1)}" y="${Math.max(12, y - 4).toFixed(1)}" text-anchor="middle" fill="#cbd5e1" font-size="8.5" font-weight="700">${esc(fmtNum(b.value))}</text>
-          <text x="${(x + barW / 2).toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#94a3b8" font-size="8.5">${esc(lbl)}</text>
-        </g>`;
-    })
-    .join('');
-
-  return `<svg class="pbi-chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Column chart">${grid}${bars}</svg>`;
-}
-
-function buildParetoSvg(
-  allBuckets: GroupBucket[],
-  topCount: number,
-  dimCol: number,
-  activeFilter: { col: number; val: string } | null
-): { svg: string; vitalFewCount: number; top2Pct: number } {
-  const items = allBuckets.slice(0, topCount);
-  if (!items.length) {
-    return {
-      svg: `<div class="pbi-empty">Không có dữ liệu khớp bộ lọc để tính Pareto 80/20.</div>`,
-      vitalFewCount: 0,
-      top2Pct: 0,
-    };
-  }
-  const totalPos = allBuckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
-  const maxV = Math.max(...items.map((b) => Math.max(0, b.value)), 1);
-
-  let running = 0;
-  let vitalFewCount = 0;
-  const enriched = items.map((b, idx) => {
-    const val = Math.max(0, b.value);
-    running += val;
-    const cumPct = Math.min(100, (running / totalPos) * 100);
-    if (cumPct <= 80 || idx === 0) vitalFewCount = idx + 1;
-    return { ...b, sharePct: (val / totalPos) * 100, cumPct };
-  });
-  const top2Pct = enriched.slice(0, 2).reduce((s, x) => s + x.sharePct, 0);
-
-  const w = 500;
-  const h = 195;
-  const padL = 42;
-  const padR = 36;
-  const padT = 20;
-  const padB = 34;
-  const innerW = w - padL - padR;
-  const innerH = h - padT - padB;
-
-  const gap = 8;
-  const barW = Math.max(14, Math.min(44, (innerW - gap * (enriched.length - 1)) / enriched.length));
-  const totalUsed = enriched.length * barW + (enriched.length - 1) * gap;
-  const startX = padL + Math.max(0, (innerW - totalUsed) / 2);
-
-  const y80 = padT + innerH * (1 - 0.8);
-  const grid = [0, 0.5, 1]
-    .map((f) => {
-      const y = padT + innerH * (1 - f);
-      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.12)" stroke-dasharray="3 3" />
-              <text x="${padL - 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="8.5">${esc(fmtNum(maxV * f))}</text>
-              <text x="${w - padR + 5}" y="${(y + 3.5).toFixed(1)}" text-anchor="start" fill="#fbbf24" font-size="8.5">${Math.round(f * 100)}%</text>`;
-    })
-    .join('');
-
-  const barsAndPoints = enriched.map((b, i) => {
-    const x = startX + i * (barW + gap);
-    const val = Math.max(0, b.value);
-    const bh = Math.max(3, (val / maxV) * innerH);
-    const by = padT + innerH - bh;
-    const cx = x + barW / 2;
-    const cy = padT + innerH - (b.cumPct / 100) * innerH;
-    const isDim = activeFilter?.col === dimCol && activeFilter?.val !== b.label;
-    const lbl = b.label.length > 9 ? `${b.label.slice(0, 8)}..` : b.label;
-    const isVital = b.cumPct <= 82 || i === 0;
-    const tip = `${b.label}|${fmtNum(b.value)} (${b.sharePct.toFixed(1)}%)|Tích lũy ${b.cumPct.toFixed(1)}% • ${b.count} dòng`;
-    return {
-      cx,
-      cy,
-      svgBar: `<g data-pbi-cf-col="${dimCol}" data-pbi-cf-val="${esc(b.label)}" data-pbi-tip="${esc(tip)}" style="cursor:pointer;opacity:${isDim ? 0.35 : 1};">
-        <rect x="${x.toFixed(1)}" y="${by.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="${isVital ? '#38bdf8' : '#64748b'}" fill-opacity="0.88"></rect>
-        <text x="${cx.toFixed(1)}" y="${h - 10}" text-anchor="middle" fill="#94a3b8" font-size="8.5">${esc(lbl)}</text>
-      </g>`,
-      svgDot: `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="3.4" fill="#fbbf24" stroke="#0f172a" stroke-width="1.3" data-pbi-tip="${esc(tip)}" style="cursor:pointer;" />`,
-    };
-  });
-
-  const cumLine = barsAndPoints.map((p) => `${p.cx.toFixed(1)},${p.cy.toFixed(1)}`).join(' ');
-  const svg = `
-    <svg class="pbi-chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Pareto 80/20 chart">
-      ${grid}
-      <line x1="${padL}" y1="${y80.toFixed(1)}" x2="${w - padR}" y2="${y80.toFixed(1)}" stroke="#34d399" stroke-width="1.2" stroke-dasharray="4 3" opacity="0.85" />
-      <text x="${w - padR - 4}" y="${(y80 - 4).toFixed(1)}" text-anchor="end" fill="#34d399" font-size="8.5" font-weight="700">Ngưỡng 80%</text>
-      ${barsAndPoints.map((p) => p.svgBar).join('')}
-      <polyline points="${cumLine}" fill="none" stroke="#fbbf24" stroke-width="2" stroke-linejoin="round" />
-      ${barsAndPoints.map((p) => p.svgDot).join('')}
-    </svg>
-  `;
-  return { svg, vitalFewCount, top2Pct };
-}
-
-function buildTrendForecastSvg(
-  points: Array<{ label: string; value: number; sma3?: number }>,
-  forecast: Array<{ label: string; value: number; lower?: number; upper?: number }>
-): string {
-  const all = [...points, ...forecast];
-  if (!all.length) return `<div class="pbi-empty">Chưa đủ dữ liệu thời gian / chuỗi để vẽ xu hướng.</div>`;
-
-  const w = 540;
-  const h = 195;
-  const padL = 46;
-  const padR = 14;
-  const padT = 18;
-  const padB = 30;
-  const innerW = w - padL - padR;
-  const innerH = h - padT - padB;
-
-  const vals: number[] = [];
-  for (const p of points) {
-    vals.push(p.value);
-    if (p.sma3 !== undefined) vals.push(p.sma3);
-  }
-  for (const f of forecast) {
-    vals.push(f.value);
-    if (f.lower !== undefined) vals.push(f.lower);
-    if (f.upper !== undefined) vals.push(f.upper);
-  }
-  const minV = Math.min(...vals);
-  const maxV = Math.max(...vals);
-  const span = maxV - minV || 1;
-
-  const toX = (i: number) => (all.length === 1 ? padL + innerW / 2 : padL + (i / (all.length - 1)) * innerW);
-  const toY = (v: number) => padT + innerH - ((v - minV) / span) * innerH;
-
-  const gridLines = [0, 0.5, 1]
-    .map((frac) => {
-      const y = padT + innerH * (1 - frac);
-      const val = minV + span * frac;
-      return `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${w - padR}" y2="${y.toFixed(1)}" stroke="rgba(148,163,184,0.14)" stroke-dasharray="3 3" />
-              <text x="${padL - 6}" y="${(y + 3.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="9">${esc(fmtNum(val))}</text>`;
-    })
-    .join('');
-
-  const actualCoords = points.map((p, i) => ({ x: toX(i), y: toY(p.value), ...p }));
-  const actualPoly = actualCoords.map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-  const areaPath =
-    actualCoords.length > 0
-      ? `M ${actualCoords[0].x.toFixed(1)},${(padT + innerH).toFixed(1)} L ${actualCoords
-          .map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`)
-          .join(' L ')} L ${actualCoords[actualCoords.length - 1].x.toFixed(1)},${(padT + innerH).toFixed(1)} Z`
-      : '';
-
-  const smaCoords = actualCoords.filter((c) => c.sma3 !== undefined);
-  const smaPoly = smaCoords
-    .map((c) => `${c.x.toFixed(1)},${toY(c.sma3 as number).toFixed(1)}`)
-    .join(' ');
-
-  let forecastSvg = '';
-  if (forecast.length > 0 && actualCoords.length > 0) {
-    const lastActual = actualCoords[actualCoords.length - 1];
-    const fCoords = forecast.map((f, idx) => ({
-      x: toX(points.length + idx),
-      y: toY(f.value),
-      yLow: toY(f.lower ?? f.value),
-      yHigh: toY(f.upper ?? f.value),
-      ...f,
-    }));
-    const bandTop = [lastActual, ...fCoords.map((c) => ({ x: c.x, y: c.yHigh }))];
-    const bandBot = [...fCoords.map((c) => ({ x: c.x, y: c.yLow })).reverse(), lastActual];
-    const bandPath = `M ${bandTop.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' L ')} L ${bandBot
-      .map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-      .join(' L ')} Z`;
-    const fLine = [lastActual, ...fCoords].map((c) => `${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
-
-    forecastSvg = `
-      <path d="${bandPath}" fill="rgba(52, 211, 153, 0.16)" />
-      <polyline points="${fLine}" fill="none" stroke="#34d399" stroke-width="2" stroke-dasharray="5 3" />
-      ${fCoords
-        .map((c) => {
-          const tip = `Dự báo ${c.label}|${fmtNum(c.value)}|Khoảng 95%: ${fmtNum(c.lower ?? c.value)} .. ${fmtNum(c.upper ?? c.value)}`;
-          return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="4.2" fill="#34d399" stroke="#0f172a" stroke-width="1.5" data-pbi-tip="${esc(tip)}" style="cursor:pointer;" />`;
-        })
-        .join('')}
-    `;
-  }
-
-  const tickIndices =
-    all.length <= 5
-      ? all.map((_, i) => i)
-      : [0, Math.floor((all.length - 1) * 0.33), Math.floor((all.length - 1) * 0.66), all.length - 1];
-  const xLabels = tickIndices
-    .map((idx) => {
-      const lbl = all[idx].label;
-      const short = lbl.length > 11 ? `${lbl.slice(0, 10)}..` : lbl;
-      return `<text x="${toX(idx).toFixed(1)}" y="${h - 8}" text-anchor="middle" fill="${
-        idx >= points.length ? '#34d399' : '#94a3b8'
-      }" font-size="9">${esc(short)}</text>`;
-    })
-    .join('');
-
-  return `
-    <svg class="pbi-trend-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Trend & Forecast chart">
-      <defs>
-        <linearGradient id="pbiTrendArea" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34" />
-          <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.02" />
-        </linearGradient>
-      </defs>
-      ${gridLines}
-      ${areaPath ? `<path d="${areaPath}" fill="url(#pbiTrendArea)" />` : ''}
-      ${smaPoly ? `<polyline points="${smaPoly}" fill="none" stroke="#fbbf24" stroke-width="1.4" stroke-dasharray="3 3" opacity="0.85" />` : ''}
-      <polyline points="${actualPoly}" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linejoin="round" />
-      ${actualCoords
-        .map((c) => {
-          const tip = `Kỳ ${c.label}|${fmtNum(c.value)}|${c.sma3 !== undefined ? `SMA-3: ${fmtNum(c.sma3)}` : 'Giá trị thực tế'}`;
-          return `<circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="3.6" fill="#38bdf8" stroke="#0f172a" stroke-width="1.4" data-pbi-tip="${esc(tip)}" style="cursor:pointer;" />`;
-        })
-        .join('')}
-      ${forecastSvg}
-      ${xLabels}
-    </svg>
-  `;
-}
-
-function buildScatterSvg(
-  rows: string[][],
-  xCol: number,
-  yCol: number,
-  xName: string,
-  yName: string
-): { svg: string; pearson: number | null; count: number } {
-  const pts: Array<{ x: number; y: number }> = [];
-  for (const r of rows.slice(0, 350)) {
-    const xv = parseNumberCell(r[xCol]);
-    const yv = parseNumberCell(r[yCol]);
-    if (xv !== null && yv !== null) pts.push({ x: xv, y: yv });
-  }
-  if (pts.length < 2) {
-    return {
-      svg: `<div class="pbi-empty">Cần ít nhất 2 dòng có cả 2 cột số (${esc(xName)} &amp; ${esc(yName)}).</div>`,
-      pearson: null,
-      count: pts.length,
-    };
-  }
-
-  const minX = Math.min(...pts.map((p) => p.x));
-  const maxX = Math.max(...pts.map((p) => p.x));
-  const minY = Math.min(...pts.map((p) => p.y));
-  const maxY = Math.max(...pts.map((p) => p.y));
-  const spanX = maxX - minX || 1;
-  const spanY = maxY - minY || 1;
-
-  const meanX = pts.reduce((s, p) => s + p.x, 0) / pts.length;
-  const meanY = pts.reduce((s, p) => s + p.y, 0) / pts.length;
-  let sxx = 0;
-  let syy = 0;
-  let sxy = 0;
-  for (const p of pts) {
-    sxx += (p.x - meanX) ** 2;
-    syy += (p.y - meanY) ** 2;
-    sxy += (p.x - meanX) * (p.y - meanY);
-  }
-  const pearson = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : null;
-  const slope = sxx > 0 ? sxy / sxx : 0;
-  const intercept = meanY - slope * meanX;
-
-  const w = 460;
-  const h = 190;
-  const padL = 46;
-  const padR = 14;
-  const padT = 14;
-  const padB = 28;
-  const innerW = w - padL - padR;
-  const innerH = h - padT - padB;
-  const toSvgX = (x: number) => padL + ((x - minX) / spanX) * innerW;
-  const toSvgY = (y: number) => padT + innerH - ((y - minY) / spanY) * innerH;
-
-  const y1 = intercept + slope * minX;
-  const y2 = intercept + slope * maxX;
-
-  const dots = pts
-    .map((p, idx) => {
-      const tip = `Điểm #${idx + 1}|${xName}: ${fmtNum(p.x)} • ${yName}: ${fmtNum(p.y)}|Đường xu hướng OLS`;
-      return `<circle cx="${toSvgX(p.x).toFixed(1)}" cy="${toSvgY(p.y).toFixed(1)}" r="3.8" fill="#38bdf8" fill-opacity="0.78" stroke="#0f172a" stroke-width="0.9" data-pbi-tip="${esc(tip)}" style="cursor:pointer;" />`;
-    })
-    .join('');
-
-  const svg = `
-    <svg class="pbi-chart-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="Scatter plot">
-      <line x1="${padL}" y1="${padT + innerH}" x2="${w - padR}" y2="${padT + innerH}" stroke="rgba(148,163,184,0.3)" />
-      <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + innerH}" stroke="rgba(148,163,184,0.3)" />
-      <line x1="${toSvgX(minX).toFixed(1)}" y1="${toSvgY(y1).toFixed(1)}" x2="${toSvgX(maxX).toFixed(1)}" y2="${toSvgY(y2).toFixed(1)}" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="4 3" />
-      ${dots}
-      <text x="${padL - 5}" y="${padT + 8}" text-anchor="end" fill="#94a3b8" font-size="8.5">${esc(fmtNum(maxY))}</text>
-      <text x="${padL - 5}" y="${padT + innerH}" text-anchor="end" fill="#94a3b8" font-size="8.5">${esc(fmtNum(minY))}</text>
-      <text x="${padL}" y="${h - 8}" text-anchor="start" fill="#94a3b8" font-size="8.5">${esc(fmtNum(minX))}</text>
-      <text x="${w - padR}" y="${h - 8}" text-anchor="end" fill="#94a3b8" font-size="8.5">${esc(fmtNum(maxX))}</text>
-    </svg>
-  `;
-  return { svg, pearson, count: pts.length };
-}
-
-function renderTextPowerBiFallback(container: HTMLElement, analysis: IngestedFileAnalysis) {
-  const raw = analysis.raw_excerpt || analysis.quick_overview || '';
-  const paragraphs = raw
-    .split(/\n+/)
-    .map((s) => s.trim())
-    .filter((s) => s.length > 0);
-  const stopWords = new Set([
-    'the', 'and', 'for', 'with', 'that', 'this', 'from', 'have', 'are', 'was', 'were',
-    'cua', 'của', 'và', 'các', 'cho', 'trong', 'được', 'là', 'một', 'những', 'với', 'khi', 'từ', 'để', 'có', 'không', 'này',
-  ]);
-  const freq = new Map<string, number>();
-  for (const tok of raw.toLowerCase().split(/[^a-zA-Z0-9\u00C0-\u024F\u1E00-\u1EFF]+/)) {
-    if (tok.length < 3 || stopWords.has(tok) || /^\d+$/.test(tok)) continue;
-    freq.set(tok, (freq.get(tok) || 0) + 1);
-  }
-  const topWords: GroupBucket[] = [...freq.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 10)
-    .map(([label, count]) => ({ label, count, value: count }));
-
-  const totalWords = raw.split(/\s+/).filter(Boolean).length;
-  const maxFreq = topWords[0]?.value || 1;
-  const paraPoints = paragraphs.slice(0, 24).map((p, i) => ({
-    label: `Đoạn ${i + 1}`,
-    value: p.split(/\s+/).filter(Boolean).length,
-  }));
-
-  container.innerHTML = `
-    <div class="pbi-ribbon">
-      <div class="pbi-ribbon-title">POWER BI TEXT ANALYTICS MODE — Tự động phân tích tài liệu văn bản (${esc(analysis.file_type)})</div>
-    </div>
-    <div class="pbi-kpi-row">
-      <div class="pbi-kpi"><div class="pbi-kpi-lbl">TỔNG SỐ TỪ</div><div class="pbi-kpi-val">${fmtNum(totalWords)}</div><div class="pbi-kpi-sub">Trích xuất từ tài liệu</div></div>
-      <div class="pbi-kpi"><div class="pbi-kpi-lbl">SỐ ĐOẠN / DÒNG</div><div class="pbi-kpi-val">${fmtNum(paragraphs.length)}</div><div class="pbi-kpi-sub">Cấu trúc văn bản</div></div>
-      <div class="pbi-kpi"><div class="pbi-kpi-lbl">TỪ KHÓA ĐỘC NHẤT</div><div class="pbi-kpi-val">${fmtNum(freq.size)}</div><div class="pbi-kpi-sub">Đã lọc stop-words</div></div>
-      <div class="pbi-kpi"><div class="pbi-kpi-lbl">TỪ KHÓA TOP 1</div><div class="pbi-kpi-val" style="color:#38bdf8;">${esc(topWords[0]?.label || '--')}</div><div class="pbi-kpi-sub">${topWords[0]?.value ?? 0} lần xuất hiện</div></div>
-    </div>
-    <div class="pbi-grid">
-      <div class="pbi-tile pbi-col-6">
-        <div class="pbi-tile-head"><span>TẦN SUẤT TỪ KHÓA CHÍNH (TOP 10)</span><span class="pbi-tile-badge">TEXT BAR</span></div>
-        <div class="pbi-bars">
-          ${topWords
-            .map(
-              (w, idx) => `
-              <div class="pbi-bar-row">
-                <div class="pbi-bar-lbl" title="${esc(w.label)}">${esc(w.label)}</div>
-                <div class="pbi-bar-track"><div class="pbi-bar-fill" style="width:${Math.max(4, (w.value / maxFreq) * 100).toFixed(1)}%;background:${PALETTE[idx % PALETTE.length]};"></div></div>
-                <div class="pbi-bar-val">${w.value}</div>
-              </div>`
-            )
-            .join('')}
-        </div>
-      </div>
-      <div class="pbi-tile pbi-col-6">
-        <div class="pbi-tile-head"><span>TỶ TRỌNG TỪ KHÓA</span><span class="pbi-tile-badge">DONUT</span></div>
-        <div class="pbi-donut-layout">
-          ${buildDonutSvg(topWords, null, topWords.reduce((s, x) => s + x.value, 0))}
-          <div class="pbi-donut-leg">
-            ${topWords
-              .slice(0, 6)
-              .map(
-                (w, idx) =>
-                  `<div class="pbi-leg-item"><span class="pbi-leg-dot" style="background:${PALETTE[idx % PALETTE.length]}"></span><span class="pbi-leg-name">${esc(w.label)}</span><span class="pbi-leg-val">${w.value}</span></div>`
-              )
-              .join('')}
-          </div>
-        </div>
-      </div>
-      <div class="pbi-tile pbi-col-12">
-        <div class="pbi-tile-head"><span>ĐỘ DÀI TỪNG ĐOẠN VĂN BẢN (SỐ TỪ)</span><span class="pbi-tile-badge">TREND</span></div>
-        ${buildTrendForecastSvg(paraPoints, [])}
-      </div>
-    </div>
-  `;
-}
-
-export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFileAnalysis) {
-  const prevController = canvasListenerMap.get(container);
-  if (prevController) prevController.abort();
-  document.querySelectorAll('.pbi-drag-ghost, #pbi-floating-tooltip').forEach((el) => el.remove());
-  document.body.classList.remove('pbi-is-dragging');
-
-  const listenerController = new AbortController();
-  canvasListenerMap.set(container, listenerController);
-
-  const baseCols = analysis.columns || [];
-  const baseRows = analysis.sample_rows || [];
-
-  if (!baseCols.length || !baseRows.length) {
-    renderTextPowerBiFallback(container, analysis);
-    return;
-  }
-
-  const initSchema = detectDatasetSchema(baseCols, baseRows);
-  const initNums = initSchema.filter((c) => c.kind === 'number');
-  const initCats = initSchema.filter((c) => c.kind === 'category').sort((a, b) => a.uniqueCount - b.uniqueCount);
-  const initDates = initSchema.filter((c) => c.kind === 'date');
-
-  const firstMetric = initNums[0]?.index ?? -1;
-  const dim1 = initCats[0]?.index ?? initSchema.find((c) => c.index !== firstMetric)?.index ?? 0;
-  const initDateCol = initDates[0]?.index ?? -1;
-
-  const buildTemplateVisuals = (
-    tpl: ReportTemplateKey,
-    schema: ColumnSchema[],
-    cols: string[],
-    dateColIdx: number
-  ): VisualCardConfig[] => {
-    const nums = schema.filter((c) => c.kind === 'number');
-    const cats = schema.filter((c) => c.kind === 'category').sort((a, b) => a.uniqueCount - b.uniqueCount);
-    const m1 = nums[0]?.index ?? -1;
-    const m2 = nums[1]?.index ?? m1;
-    const d1 = cats[0]?.index ?? schema.find((c) => c.index !== m1)?.index ?? 0;
-    const d2 = cats[1]?.index ?? d1;
-    const agg: AggMode = m1 >= 0 ? 'sum' : 'count';
-
-    if (tpl === 'pareto') {
-      return [
-        {
-          id: nextId('vis'),
-          title: `Phân tích Pareto 80/20: ${cols[m1] || 'Giá trị'} theo ${cols[d1] || 'Nhóm'}`,
-          type: 'pareto',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg,
-          topN: 10,
-          colSpan: 8,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Focus KPI: ${cols[m1] || 'Bản ghi'}`,
-          type: 'kpi',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg,
-          topN: 10,
-          colSpan: 4,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Tỷ trọng theo ${cols[d2] || 'Phân loại'}`,
-          type: 'donut',
-          metricCol: m1,
-          dimCol: d2,
-          xCol: m2,
-          agg,
-          topN: 8,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Bảng xếp hạng chi tiết ${cols[d1] || ''}`,
-          type: 'matrix',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg,
-          topN: 10,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-      ];
-    }
-
-    if (tpl === 'anomaly') {
-      return [
-        {
-          id: nextId('vis'),
-          title: `Tương quan & Điểm bất thường (${cols[m2] || 'X'} vs ${cols[m1] || 'Y'})`,
-          type: 'scatter',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg,
-          topN: 10,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Độ lệch chuẩn theo ${cols[d1] || 'Nhóm'}`,
-          type: 'column',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg: m1 >= 0 ? 'std' : 'count',
-          topN: 10,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Phân vị P90 theo ${cols[d2] || 'Nhóm'}`,
-          type: 'bar',
-          metricCol: m1,
-          dimCol: d2,
-          xCol: m2,
-          agg: m1 >= 0 ? 'p90' : 'count',
-          topN: 10,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Bảng kiểm tra giá trị cực đại (${cols[d1] || ''})`,
-          type: 'matrix',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg: m1 >= 0 ? 'max' : 'count',
-          topN: 10,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-      ];
-    }
-
-    if (tpl === 'forecast') {
-      return [
-        {
-          id: nextId('vis'),
-          title: dateColIdx >= 0 ? `Dự báo +6 kỳ theo ${cols[dateColIdx]}` : 'Xu hướng & Dự báo +6 kỳ',
-          type: 'trend',
-          metricCol: m1,
-          dimCol: dateColIdx >= 0 ? dateColIdx : d1,
-          xCol: m2,
-          agg,
-          topN: 10,
-          colSpan: 12,
-          forecastSteps: 6,
-        },
-        {
-          id: nextId('vis'),
-          title: `Động lực theo ${cols[d1] || 'Nhóm'}`,
-          type: 'bar',
-          metricCol: m1,
-          dimCol: d1,
-          xCol: m2,
-          agg,
-          topN: 8,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-        {
-          id: nextId('vis'),
-          title: `Trung bình kỳ vọng theo ${cols[d2] || 'Phân loại'}`,
-          type: 'column',
-          metricCol: m1,
-          dimCol: d2,
-          xCol: m2,
-          agg: m1 >= 0 ? 'avg' : 'count',
-          topN: 8,
-          colSpan: 6,
-          forecastSteps: 0,
-        },
-      ];
-    }
-
-    // Default Executive
+  if (template === 'pareto') {
     return [
       {
         id: nextId('vis'),
-        title: `Xếp hạng theo ${cols[d1] || 'Nhóm'}`,
-        type: 'bar',
-        metricCol: m1,
-        dimCol: d1,
-        xCol: m2,
-        agg,
+        title: `Phân tích Pareto 80/20: ${mLabel} theo ${d1Label}`,
+        type: 'pareto',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
         topN: 10,
+        colSpan: 8,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Bản đồ Treemap tỷ trọng (${d1Label})`,
+        type: 'treemap',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 10,
+        colSpan: 4,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Thác nước đóng góp theo ${d2Label}`,
+        type: 'waterfall',
+        metricCol: firstMetric,
+        dimCol: dim2,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 7,
         colSpan: 6,
         forecastSteps: 0,
       },
       {
         id: nextId('vis'),
-        title: `Tỷ trọng theo ${cols[d2] || 'Phân loại'}`,
-        type: 'donut',
-        metricCol: m1,
-        dimCol: d2,
-        xCol: m2,
-        agg,
-        topN: 8,
-        colSpan: 6,
-        forecastSteps: 0,
-      },
-      {
-        id: nextId('vis'),
-        title: dateColIdx >= 0 ? `Xu hướng & Dự báo theo ${cols[dateColIdx]}` : 'Xu hướng chuỗi dữ liệu',
-        type: 'trend',
-        metricCol: m1,
-        dimCol: dateColIdx >= 0 ? dateColIdx : d1,
-        xCol: m2,
-        agg,
-        topN: 10,
-        colSpan: 6,
-        forecastSteps: 3,
-      },
-      {
-        id: nextId('vis'),
-        title: `Bảng Ma Trận ${cols[d1] || 'Chi tiết'}`,
+        title: `Ma trận chi tiết (${d1Label})`,
         type: 'matrix',
-        metricCol: m1,
-        dimCol: d1,
-        xCol: m2,
-        agg,
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 12,
+        colSpan: 6,
+        forecastSteps: 0,
+      },
+    ];
+  }
+
+  if (template === 'anomaly') {
+    return [
+      {
+        id: nextId('vis'),
+        title:
+          numericCols.length >= 2
+            ? `Phân tán & Tương quan: ${cols[secondMetric]} vs ${mLabel}`
+            : `Phân bổ nhóm: ${mLabel} theo ${d1Label}`,
+        type: numericCols.length >= 2 ? 'scatter' : 'column',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 10,
+        colSpan: 8,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Đồng hồ Mục tiêu KPI: ${mLabel}`,
+        type: 'gauge',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 8,
+        colSpan: 4,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Độ lệch chuẩn (STD) theo ${d1Label}`,
+        type: 'column',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: firstMetric >= 0 ? 'std' : 'count',
+        topN: 10,
+        colSpan: 6,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Phân vị P90 theo ${d2Label}`,
+        type: 'bar',
+        metricCol: firstMetric,
+        dimCol: dim2,
+        xCol: secondMetric,
+        agg: firstMetric >= 0 ? 'p90' : 'count',
         topN: 10,
         colSpan: 6,
         forecastSteps: 0,
       },
     ];
+  }
+
+  if (template === 'forecast') {
+    return [
+      {
+        id: nextId('vis'),
+        title: `Xu hướng & Dự báo (+3 kỳ 95% CI): ${mLabel}`,
+        type: 'trend',
+        metricCol: firstMetric,
+        dimCol: dateCol >= 0 ? dateCol : dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 12,
+        colSpan: 8,
+        forecastSteps: 3,
+      },
+      {
+        id: nextId('vis'),
+        title: `Đồng hồ Mục tiêu: ${mLabel}`,
+        type: 'gauge',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 8,
+        colSpan: 4,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Biểu đồ Miền theo ${d1Label}`,
+        type: 'area',
+        metricCol: firstMetric,
+        dimCol: dim1,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 10,
+        colSpan: 6,
+        forecastSteps: 0,
+      },
+      {
+        id: nextId('vis'),
+        title: `Thác nước đóng góp (${d2Label})`,
+        type: 'waterfall',
+        metricCol: firstMetric,
+        dimCol: dim2,
+        xCol: secondMetric,
+        agg: agg0,
+        topN: 7,
+        colSpan: 6,
+        forecastSteps: 0,
+      },
+    ];
+  }
+
+  // Default: Executive Power BI Desktop Page
+  return [
+    {
+      id: nextId('vis'),
+      title: `Top ${d1Label} theo ${mLabel}`,
+      type: 'column',
+      metricCol: firstMetric,
+      dimCol: dim1,
+      xCol: secondMetric,
+      agg: agg0,
+      topN: 8,
+      colSpan: 6,
+      forecastSteps: 0,
+    },
+    {
+      id: nextId('vis'),
+      title: `Cơ cấu tỷ trọng (${d2Label})`,
+      type: 'donut',
+      metricCol: firstMetric,
+      dimCol: dim2,
+      xCol: secondMetric,
+      agg: agg0,
+      topN: 7,
+      colSpan: 6,
+      forecastSteps: 0,
+    },
+    {
+      id: nextId('vis'),
+      title:
+        dateCol >= 0
+          ? `Xu hướng thời gian & Dự báo: ${mLabel}`
+          : `Biểu đồ Miền phân bổ: ${mLabel} theo ${d1Label}`,
+      type: dateCol >= 0 ? 'trend' : 'area',
+      metricCol: firstMetric,
+      dimCol: dateCol >= 0 ? dateCol : dim1,
+      xCol: secondMetric,
+      agg: agg0,
+      topN: 10,
+      colSpan: 8,
+      forecastSteps: dateCol >= 0 ? 3 : 0,
+    },
+    {
+      id: nextId('vis'),
+      title: `Đồng hồ Mục tiêu: ${mLabel}`,
+      type: 'gauge',
+      metricCol: firstMetric,
+      dimCol: dim1,
+      xCol: secondMetric,
+      agg: agg0,
+      topN: 8,
+      colSpan: 4,
+      forecastSteps: 0,
+    },
+  ];
+}
+
+export function renderPowerBiCanvas(
+  container: HTMLElement,
+  analysis: IngestedFileAnalysis
+): void {
+  canvasListenerMap.get(container)?.abort();
+  const abortCtrl = new AbortController();
+  canvasListenerMap.set(container, abortCtrl);
+
+  const rawCols = analysis.columns || [];
+  const rawRows = analysis.sample_rows || [];
+  if (!rawCols.length || !rawRows.length) {
+    container.innerHTML = `<div class="pbi-empty">File này không chứa dữ liệu dạng bảng (CSV/Excel/JSON) để mở Power BI Desktop Studio.</div>`;
+    return;
+  }
+
+  const initSchema = detectDatasetSchema(rawCols, rawRows);
+  const initNums = initSchema.filter((c) => c.kind === 'number');
+  const initCats = initSchema.filter((c) => c.kind === 'category');
+  const initDate = initSchema.find((c) => c.kind === 'date')?.index ?? -1;
+  const firstMetric = initNums[0]?.index ?? -1;
+  const dim1 = initCats[0]?.index ?? initSchema.find((c) => c.kind !== 'number')?.index ?? 0;
+
+  const savedTheme = (() => {
+    try {
+      return window.localStorage.getItem(THEME_STORAGE_KEY) === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  })();
+  const savedPalette = (() => {
+    try {
+      const k = window.localStorage.getItem(PALETTE_STORAGE_KEY) as PbiPaletteKey | null;
+      return k && PBI_PALETTES[k] ? k : 'classic';
+    } catch {
+      return 'classic';
+    }
+  })();
+
+  const page1: ReportPageConfig = {
+    id: nextId('page'),
+    name: 'Tổng Quan',
+    visuals: buildTemplateVisuals('executive', initSchema, rawCols, initDate),
+  };
+  const page2: ReportPageConfig = {
+    id: nextId('page'),
+    name: 'Pareto & Cơ Cấu',
+    visuals: buildTemplateVisuals('pareto', initSchema, rawCols, initDate),
+  };
+  const page3: ReportPageConfig = {
+    id: nextId('page'),
+    name: 'Dự Báo & Bất Thường',
+    visuals: buildTemplateVisuals('forecast', initSchema, rawCols, initDate),
   };
 
-  const defaultVisuals = buildTemplateVisuals('executive', initSchema, baseCols, initDateCol);
   const state: StudioState = {
-    subView: 'report',
-    sidebarOpen: false,
-    addMenuOpen: false,
-    filterDrawerOpen: false,
-    filterDrawerTab: 'quick',
-    moreMenuOpen: false,
+    viewMode: 'report',
+    ribbonTab: 'home',
+    themeMode: savedTheme,
+    paletteKey: savedPalette,
+    showDataLabels: true,
+    showGridlines: true,
+    showNarrative: true,
+    conditionalFmt: false,
+    zoomPct: 100,
+    paneFiltersOpen: false,
+    paneVisualsOpen: true,
+    paneDataOpen: typeof window !== 'undefined' ? window.innerWidth >= 1320 : true,
+    visPaneSubTab: 'build',
+    focusVisualId: null,
+    openMenuVisualId: null,
+    editingVisualId: null,
+    editingKpiKey: null,
+    kpiOverrides: {},
+    renamingPageId: null,
+    tableModeVisualIds: new Set<string>(),
     activeTemplate: 'executive',
     pqSteps: [],
-    dateCol: initDateCol,
+    dateCol: initDate,
     dateFrom: '',
     dateTo: '',
     granularity: 'month',
     globalForecastSteps: 3,
-    slicerCols: initCats.filter((c) => c.uniqueCount <= 30).slice(0, 3).map((c) => c.index),
+    slicerCols: initCats.slice(0, 2).map((c) => c.index),
     slicers: {},
     crossFilter: null,
     quickFilter: createEmptyQuickFilter(dim1, firstMetric),
     kpiOrder: ['metric', 'avg', 'rows', 'growth'],
-    visuals: defaultVisuals,
-    selectedVisualId: defaultVisuals[0].id,
+    pages: [page1, page2, page3],
+    activePageId: page1.id,
+    selectedVisualId: page1.visuals[0].id,
     copilotText: '',
     copilotStatus: '',
     fieldSearchText: '',
+    dataViewSearch: '',
+    dataViewSortCol: -1,
+    dataViewSortAsc: true,
   };
 
-  // Memoize Power Query pipeline, schema detection, column stats, and value frequencies
-  let cachedPqKey = '';
-  let cachedTransformed = applyPowerQueryPipeline(baseCols, baseRows, state.pqSteps);
-  let cachedSchema = detectDatasetSchema(cachedTransformed.columns, cachedTransformed.rows, cachedTransformed.calculatedCols);
-  let cachedStatsMap = buildColumnStatsMap(cachedTransformed.columns, cachedTransformed.rows);
-  let cachedColFreqs = new Map<number, Array<[string, number]>>();
+  const getActivePage = (): ReportPageConfig => {
+    return state.pages.find((p) => p.id === state.activePageId) || state.pages[0];
+  };
 
-  const getMemoizedDataset = () => {
-    const key = JSON.stringify(state.pqSteps);
-    if (key !== cachedPqKey) {
-      cachedPqKey = key;
-      cachedTransformed = applyPowerQueryPipeline(baseCols, baseRows, state.pqSteps);
-      cachedSchema = detectDatasetSchema(
-        cachedTransformed.columns,
-        cachedTransformed.rows,
-        cachedTransformed.calculatedCols
+  // Undo / Redo History Stack (30 snapshots)
+  const MAX_HISTORY = 30;
+  const undoStack: string[] = [];
+  const redoStack: string[] = [];
+  const captureSnapshot = (): string =>
+    JSON.stringify({
+      pages: state.pages,
+      activePageId: state.activePageId,
+      selectedVisualId: state.selectedVisualId,
+      kpiOrder: state.kpiOrder,
+      kpiOverrides: state.kpiOverrides,
+      pqSteps: state.pqSteps,
+      slicerCols: state.slicerCols,
+    });
+  const restoreSnapshot = (snapJson: string) => {
+    try {
+      const snap = JSON.parse(snapJson) as {
+        pages: ReportPageConfig[];
+        activePageId: string;
+        selectedVisualId: string;
+        kpiOrder: KpiSlotKey[];
+        kpiOverrides?: Partial<Record<KpiSlotKey, KpiCardOverride>>;
+        pqSteps: PowerQueryStep[];
+        slicerCols: number[];
+      };
+      if (Array.isArray(snap.pages) && snap.pages.length > 0) state.pages = snap.pages;
+      if (snap.activePageId) state.activePageId = snap.activePageId;
+      if (snap.selectedVisualId) state.selectedVisualId = snap.selectedVisualId;
+      if (Array.isArray(snap.kpiOrder) && snap.kpiOrder.length === 4) state.kpiOrder = snap.kpiOrder;
+      if (snap.kpiOverrides && typeof snap.kpiOverrides === 'object') state.kpiOverrides = snap.kpiOverrides;
+      if (Array.isArray(snap.pqSteps)) state.pqSteps = snap.pqSteps;
+      if (Array.isArray(snap.slicerCols)) state.slicerCols = snap.slicerCols;
+      state.focusVisualId = null;
+      state.renamingPageId = null;
+    } catch {
+      // ignore
+    }
+  };
+  const pushHistory = () => {
+    undoStack.push(captureSnapshot());
+    if (undoStack.length > MAX_HISTORY) undoStack.shift();
+    redoStack.length = 0;
+  };
+  const doUndo = () => {
+    const prev = undoStack.pop();
+    if (!prev) return;
+    redoStack.push(captureSnapshot());
+    restoreSnapshot(prev);
+    state.copilotStatus = 'Đã hoàn tác (Undo).';
+    redraw();
+  };
+  const doRedo = () => {
+    const next = redoStack.pop();
+    if (!next) return;
+    undoStack.push(captureSnapshot());
+    restoreSnapshot(next);
+    state.copilotStatus = 'Đã làm lại (Redo).';
+    redraw();
+  };
+
+  // Floating tooltip singleton
+  let tipEl = document.getElementById('pbi-float-tooltip');
+  if (!tipEl) {
+    tipEl = document.createElement('div');
+    tipEl.id = 'pbi-float-tooltip';
+    tipEl.className = 'pbi-float-tip';
+    document.body.appendChild(tipEl);
+  }
+  const hideTip = () => {
+    if (tipEl) tipEl.style.display = 'none';
+  };
+  container.addEventListener(
+    'mousemove',
+    (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest('[data-pbi-tip]') as HTMLElement | null;
+      if (!target || !tipEl) {
+        hideTip();
+        return;
+      }
+      const rawTip = target.getAttribute('data-pbi-tip') || '';
+      if (!rawTip) {
+        hideTip();
+        return;
+      }
+      const parts = rawTip.split('|');
+      tipEl.innerHTML =
+        `<div style="font-weight:700;color:#f2c811;margin-bottom:2px;">${escHtml(parts[0] || '')}</div>` +
+        (parts[1] ? `<div style="font-weight:700;color:#ffffff;">${escHtml(parts[1])}</div>` : '') +
+        (parts[2] ? `<div style="color:#cbd5e1;font-size:10px;margin-top:2px;">${escHtml(parts[2])}</div>` : '');
+      tipEl.style.display = 'block';
+      const x = Math.min(window.innerWidth - 255, ev.clientX + 14);
+      const y = Math.min(window.innerHeight - 95, ev.clientY + 14);
+      tipEl.style.left = `${Math.max(8, x)}px`;
+      tipEl.style.top = `${Math.max(8, y)}px`;
+    },
+    { signal: abortCtrl.signal }
+  );
+  container.addEventListener('mouseleave', hideTip, { signal: abortCtrl.signal });
+
+  // Pointer-based Drag & Drop (WebView2 safe) with Live Drop-Zone Shadow Area
+  let suppressClickUntil = 0;
+  let activeDrag: {
+    payload: PointerDragKind;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    srcEl: HTMLElement | null;
+    srcWidth: number;
+    srcHeight: number;
+    dragging: boolean;
+    ghost: HTMLElement | null;
+    placeholder: HTMLElement | null;
+    lastDropTarget: HTMLElement | null;
+    targetInsertIdx: number;
+    resizePendingSpan: CardColSpan | null;
+  } | null = null;
+
+  const clearDragVisuals = (dragRef = activeDrag) => {
+    if (!dragRef) return;
+    if (dragRef.ghost) dragRef.ghost.remove();
+    if (dragRef.placeholder) dragRef.placeholder.remove();
+    if (dragRef.srcEl) {
+      dragRef.srcEl.classList.remove('pbi-is-dragging-src', 'pbi-resizing-active');
+    }
+    if (dragRef.lastDropTarget) dragRef.lastDropTarget.classList.remove('pbi-drop-over');
+    container.querySelector('.pbi-win-shell')?.classList.remove('pbi-field-dragging');
+    document.body.style.cursor = '';
+  };
+
+  const cancelActiveDrag = () => {
+    if (!activeDrag) return;
+    const drag = activeDrag;
+    activeDrag = null;
+    if (drag.payload.kind === 'resize' && drag.srcEl) {
+      drag.srcEl.classList.remove('span-4', 'span-6', 'span-8', 'span-12');
+      drag.srcEl.classList.add(`span-${drag.payload.startSpan}`);
+    }
+    clearDragVisuals(drag);
+  };
+
+  const computeGridDropIndex = (
+    gridEl: HTMLElement,
+    itemSelector: string,
+    clientX: number,
+    clientY: number
+  ): number => {
+    const siblings = Array.from(gridEl.querySelectorAll(itemSelector)).filter(
+      (el) => !el.classList.contains('pbi-is-dragging-src')
+    ) as HTMLElement[];
+    if (siblings.length === 0) return 0;
+
+    // 1) Exact hit on a sibling card -> before or after based on horizontal/vertical midpoint
+    for (let i = 0; i < siblings.length; i++) {
+      const r = siblings[i].getBoundingClientRect();
+      if (clientX >= r.left - 8 && clientX <= r.right + 8 && clientY >= r.top - 8 && clientY <= r.bottom + 8) {
+        const midX = r.left + r.width / 2;
+        return clientX > midX ? i + 1 : i;
+      }
+    }
+
+    // 2) Outside exact card bounds (e.g. grid gap or empty row tail) -> nearest card by vertical band then X
+    let bestIdx = siblings.length;
+    let bestScore = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < siblings.length; i++) {
+      const r = siblings[i].getBoundingClientRect();
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const inSameRow = clientY >= r.top - 14 && clientY <= r.bottom + 14;
+      const score = inSameRow ? Math.abs(clientX - cx) : Math.hypot(clientX - cx, (clientY - cy) * 2.2) + 500;
+      if (score < bestScore) {
+        bestScore = score;
+        if (inSameRow) {
+          bestIdx = clientX > cx ? i + 1 : i;
+        } else {
+          bestIdx = clientY > cy ? i + 1 : i;
+        }
+      }
+    }
+    return Math.max(0, Math.min(siblings.length, bestIdx));
+  };
+
+  const placePlaceholderInGrid = (
+    gridEl: HTMLElement,
+    placeholder: HTMLElement,
+    itemSelector: string,
+    insertIdx: number
+  ) => {
+    const siblings = Array.from(gridEl.querySelectorAll(itemSelector)).filter(
+      (el) => !el.classList.contains('pbi-is-dragging-src')
+    );
+    const refNode = siblings[insertIdx] || null;
+    if (refNode) {
+      if (placeholder.nextElementSibling !== refNode) {
+        gridEl.insertBefore(placeholder, refNode);
+      }
+    } else if (gridEl.lastElementChild !== placeholder) {
+      gridEl.appendChild(placeholder);
+    }
+  };
+
+  const applyFieldToCard = (vis: VisualCardConfig, colIndex: number, colKind: ColumnKind, explicitWell?: string) => {
+    if (explicitWell === 'dim') {
+      vis.dimCol = colIndex;
+    } else if (explicitWell === 'metric') {
+      vis.metricCol = colIndex;
+      if (colKind === 'number' && vis.agg === 'count') vis.agg = 'sum';
+    } else if (explicitWell === 'x') {
+      vis.xCol = colIndex;
+    } else if (colKind === 'number') {
+      vis.metricCol = colIndex;
+      if (vis.agg === 'count') vis.agg = 'sum';
+    } else {
+      vis.dimCol = colIndex;
+    }
+  };
+
+  window.addEventListener(
+    'pointermove',
+    (ev) => {
+      if (!activeDrag) return;
+      const dx = ev.clientX - activeDrag.startX;
+      const dy = ev.clientY - activeDrag.startY;
+      if (!activeDrag.dragging && Math.hypot(dx, dy) < 5) return;
+
+      if (!activeDrag.dragging) {
+        activeDrag.dragging = true;
+        hideTip();
+        const themeClasses = state.themeMode === 'dark' ? ['pbi-theme-scope', 'pbi-theme-dark'] : ['pbi-theme-scope'];
+        if (activeDrag.payload.kind === 'resize') {
+          document.body.style.cursor = 'ew-resize';
+          activeDrag.srcEl?.classList.add('pbi-resizing-active');
+          const pill = document.createElement('div');
+          pill.className = 'pbi-resize-pill';
+          pill.textContent = `Độ rộng: ${activeDrag.payload.startSpan}/12 (${SPAN_LABELS[activeDrag.payload.startSpan]})`;
+          document.body.appendChild(pill);
+          activeDrag.ghost = pill;
+        } else if (activeDrag.payload.kind === 'card' && activeDrag.srcEl) {
+          const curPage = getActivePage();
+          const vis = curPage.visuals.find((v) => v.id === (activeDrag?.payload as { visualId: string }).visualId);
+          const span = vis ? normalizeColSpan(vis.colSpan ?? vis.span) : 6;
+          const gridEl = activeDrag.srcEl.closest('.pbi-visual-grid') as HTMLElement | null;
+
+          // Mount floating preview on document.body (immune to modal transform) with theme scope vars
+          const ghost = activeDrag.srcEl.cloneNode(true) as HTMLElement;
+          ghost.classList.remove('selected', 'pbi-drop-over');
+          ghost.classList.add('pbi-floating-card-ghost', ...themeClasses);
+          ghost.style.width = `${Math.round(activeDrag.srcWidth)}px`;
+          ghost.style.height = `${Math.round(activeDrag.srcHeight)}px`;
+          ghost.style.left = `${ev.clientX - activeDrag.offsetX}px`;
+          ghost.style.top = `${ev.clientY - activeDrag.offsetY}px`;
+          document.body.appendChild(ghost);
+          activeDrag.ghost = ghost;
+
+          // Build glowing drop-zone shadow placeholder underneath with exact grid footprint
+          const ph = document.createElement('div');
+          ph.className = `pbi-drop-placeholder span-${span}`;
+          ph.style.minHeight = `${Math.max(150, Math.round(activeDrag.srcHeight))}px`;
+          ph.innerHTML = `
+            <div class="pbi-drop-ph-badge">Khu vực thả (${span}/12 cột • ${SPAN_LABELS[span]})</div>
+            <div class="pbi-drop-ph-sub">Thả chuột để đặt "${escHtml(activeDrag.payload.title)}" vào đây</div>
+          `;
+          activeDrag.placeholder = ph;
+
+          if (gridEl) {
+            gridEl.insertBefore(ph, activeDrag.srcEl);
+            activeDrag.srcEl.classList.add('pbi-is-dragging-src');
+            activeDrag.targetInsertIdx = curPage.visuals.findIndex((v) => v.id === vis?.id);
+          }
+          document.body.style.cursor = 'grabbing';
+        } else if (activeDrag.payload.kind === 'kpi' && activeDrag.srcEl) {
+          const gridEl = activeDrag.srcEl.closest('.pbi-kpi-grid') as HTMLElement | null;
+          const ghost = activeDrag.srcEl.cloneNode(true) as HTMLElement;
+          ghost.classList.add('pbi-floating-card-ghost', ...themeClasses);
+          ghost.style.width = `${Math.round(activeDrag.srcWidth)}px`;
+          ghost.style.height = `${Math.round(activeDrag.srcHeight)}px`;
+          ghost.style.left = `${ev.clientX - activeDrag.offsetX}px`;
+          ghost.style.top = `${ev.clientY - activeDrag.offsetY}px`;
+          document.body.appendChild(ghost);
+          activeDrag.ghost = ghost;
+
+          const ph = document.createElement('div');
+          ph.className = 'pbi-kpi-placeholder';
+          ph.style.minHeight = `${Math.max(76, Math.round(activeDrag.srcHeight))}px`;
+          ph.textContent = 'Thả thẻ KPI vào đây';
+          activeDrag.placeholder = ph;
+
+          if (gridEl) {
+            gridEl.insertBefore(ph, activeDrag.srcEl);
+            activeDrag.srcEl.classList.add('pbi-is-dragging-src');
+            activeDrag.targetInsertIdx = state.kpiOrder.indexOf(activeDrag.payload.key);
+          }
+          document.body.style.cursor = 'grabbing';
+        } else {
+          // Field drag
+          container.querySelector('.pbi-win-shell')?.classList.add('pbi-field-dragging');
+          const ghost = document.createElement('div');
+          ghost.className = 'pbi-drag-ghost';
+          ghost.textContent = `Cột: ${activeDrag.payload.kind === 'field' ? activeDrag.payload.colName : ''}`;
+          document.body.appendChild(ghost);
+          activeDrag.ghost = ghost;
+          document.body.style.cursor = 'grabbing';
+        }
+      }
+
+      // Smooth edge auto-scroll inside canvas stage while dragging
+      const scrollStage = container.querySelector('.pbi-stage-scroll') as HTMLElement | null;
+      if (scrollStage && (activeDrag.payload.kind === 'card' || activeDrag.payload.kind === 'field')) {
+        const sr = scrollStage.getBoundingClientRect();
+        if (ev.clientY < sr.top + 44) scrollStage.scrollTop -= 12;
+        else if (ev.clientY > sr.bottom - 44) scrollStage.scrollTop += 12;
+      }
+
+      if (activeDrag.payload.kind === 'resize') {
+        const resizePayload = activeDrag.payload;
+        const zoomFactor = state.zoomPct / 100;
+        const scaledDx = dx / zoomFactor;
+        const deltaCols = Math.round((scaledDx / Math.max(300, resizePayload.gridWidth)) * 12);
+        const rawSpan = resizePayload.startSpan + deltaCols;
+        const snapped: CardColSpan = rawSpan <= 5 ? 4 : rawSpan <= 7 ? 6 : rawSpan <= 10 ? 8 : 12;
+        activeDrag.resizePendingSpan = snapped;
+        if (activeDrag.srcEl) {
+          activeDrag.srcEl.classList.remove('span-4', 'span-6', 'span-8', 'span-12');
+          activeDrag.srcEl.classList.add(`span-${snapped}`);
+        }
+        if (activeDrag.ghost) {
+          activeDrag.ghost.textContent = `Độ rộng: ${snapped}/12 (${SPAN_LABELS[snapped]})`;
+          activeDrag.ghost.style.left = `${Math.min(window.innerWidth - 150, ev.clientX + 14)}px`;
+          activeDrag.ghost.style.top = `${Math.max(8, ev.clientY - 26)}px`;
+        }
+        return;
+      }
+
+      if (activeDrag.payload.kind === 'card' && activeDrag.placeholder) {
+        if (activeDrag.ghost) {
+          activeDrag.ghost.style.left = `${ev.clientX - activeDrag.offsetX}px`;
+          activeDrag.ghost.style.top = `${ev.clientY - activeDrag.offsetY}px`;
+        }
+        const gridEl = container.querySelector('.pbi-visual-grid') as HTMLElement | null;
+        if (gridEl) {
+          const nextIdx = computeGridDropIndex(gridEl, '[data-pbi-card]', ev.clientX, ev.clientY);
+          if (nextIdx !== activeDrag.targetInsertIdx) {
+            activeDrag.targetInsertIdx = nextIdx;
+            placePlaceholderInGrid(gridEl, activeDrag.placeholder, '[data-pbi-card]', nextIdx);
+          }
+        }
+        return;
+      }
+
+      if (activeDrag.payload.kind === 'kpi' && activeDrag.placeholder) {
+        if (activeDrag.ghost) {
+          activeDrag.ghost.style.left = `${ev.clientX - activeDrag.offsetX}px`;
+          activeDrag.ghost.style.top = `${ev.clientY - activeDrag.offsetY}px`;
+        }
+        const gridEl = container.querySelector('.pbi-kpi-grid') as HTMLElement | null;
+        if (gridEl) {
+          const nextIdx = computeGridDropIndex(gridEl, '[data-pbi-kpi]', ev.clientX, ev.clientY);
+          if (nextIdx !== activeDrag.targetInsertIdx) {
+            activeDrag.targetInsertIdx = nextIdx;
+            placePlaceholderInGrid(gridEl, activeDrag.placeholder, '[data-pbi-kpi]', nextIdx);
+          }
+        }
+        return;
+      }
+
+      // Field drag tracking
+      if (activeDrag.ghost) {
+        activeDrag.ghost.style.left = `${ev.clientX + 12}px`;
+        activeDrag.ghost.style.top = `${ev.clientY + 12}px`;
+      }
+      const under = document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null;
+      const target = under?.closest('[data-pbi-drop-well], [data-pbi-card], [data-pbi-kpi], [data-pbi-slicer-drop]') as HTMLElement | null;
+      if (activeDrag.lastDropTarget !== target) {
+        activeDrag.lastDropTarget?.classList.remove('pbi-drop-over');
+        target?.classList.add('pbi-drop-over');
+        activeDrag.lastDropTarget = target;
+      }
+    },
+    { signal: abortCtrl.signal }
+  );
+
+  window.addEventListener(
+    'pointerup',
+    () => {
+      if (!activeDrag) return;
+      const drag = activeDrag;
+      activeDrag = null;
+      clearDragVisuals(drag);
+      if (!drag.dragging) {
+        // Unified selection on clean click (KPI Card or Chart Card -> open right Visualizations pane!)
+        if (drag.payload.kind === 'kpi') {
+          state.editingKpiKey = drag.payload.key;
+          state.editingVisualId = null;
+          state.openMenuVisualId = null;
+          state.paneVisualsOpen = true;
+          redraw();
+        } else if (drag.payload.kind === 'card') {
+          const clickedId = drag.payload.visualId;
+          const changed =
+            state.editingKpiKey !== null ||
+            clickedId !== state.selectedVisualId ||
+            !state.paneVisualsOpen;
+          state.editingKpiKey = null;
+          state.selectedVisualId = clickedId;
+          state.paneVisualsOpen = true;
+          if (changed) redraw();
+        }
+        return;
+      }
+      suppressClickUntil = Date.now() + 260;
+
+      const curPage = getActivePage();
+
+      if (drag.payload.kind === 'resize') {
+        const vis = curPage.visuals.find((v) => v.id === (drag.payload as { visualId: string }).visualId);
+        if (vis && drag.resizePendingSpan && vis.colSpan !== drag.resizePendingSpan) {
+          pushHistory();
+          vis.colSpan = drag.resizePendingSpan;
+          redraw();
+        }
+        return;
+      }
+
+      if (drag.payload.kind === 'card') {
+        const srcId = drag.payload.visualId;
+        const fromIdx = curPage.visuals.findIndex((v) => v.id === srcId);
+        if (fromIdx >= 0 && drag.targetInsertIdx >= 0) {
+          const clampedIdx = Math.max(0, Math.min(curPage.visuals.length - 1, drag.targetInsertIdx));
+          if (clampedIdx !== fromIdx) {
+            pushHistory();
+            const [moved] = curPage.visuals.splice(fromIdx, 1);
+            curPage.visuals.splice(clampedIdx, 0, moved);
+            state.selectedVisualId = moved.id;
+            redraw();
+          }
+        }
+        return;
+      }
+
+      if (drag.payload.kind === 'kpi') {
+        const fromIdx = state.kpiOrder.indexOf(drag.payload.key);
+        if (fromIdx >= 0 && drag.targetInsertIdx >= 0) {
+          const clampedIdx = Math.max(0, Math.min(state.kpiOrder.length - 1, drag.targetInsertIdx));
+          if (clampedIdx !== fromIdx) {
+            pushHistory();
+            const [moved] = state.kpiOrder.splice(fromIdx, 1);
+            state.kpiOrder.splice(clampedIdx, 0, moved);
+            redraw();
+          }
+        }
+        return;
+      }
+
+      if (drag.payload.kind === 'field' && drag.lastDropTarget) {
+        const target = drag.lastDropTarget;
+        const well = target.getAttribute('data-pbi-drop-well');
+        const cardId = target.getAttribute('data-pbi-card');
+        const kpiDropKey = target.getAttribute('data-pbi-kpi') as KpiSlotKey | null;
+        const isSlicerDrop = target.hasAttribute('data-pbi-slicer-drop');
+        if (isSlicerDrop) {
+          if (!state.slicerCols.includes(drag.payload.colIndex)) {
+            pushHistory();
+            state.slicerCols.push(drag.payload.colIndex);
+            state.copilotStatus = `Đã thêm Slicer cho cột [${drag.payload.colName}].`;
+            redraw();
+          }
+        } else if (well === 'kpi-metric' && state.editingKpiKey) {
+          pushHistory();
+          const kKey = state.editingKpiKey;
+          const prevOv = state.kpiOverrides[kKey];
+          const nextAgg: AggMode = drag.payload.colKind === 'number' ? (prevOv?.agg && prevOv.agg !== 'count' ? prevOv.agg : 'sum') : 'count';
+          state.kpiOverrides[kKey] = {
+            ...(prevOv || { title: '', metricCol: drag.payload.colIndex, agg: nextAgg }),
+            metricCol: drag.payload.colIndex,
+            agg: nextAgg,
+            title: `${AGG_LABELS[nextAgg]} • ${drag.payload.colName}`,
+          };
+          redraw();
+        } else if (kpiDropKey) {
+          pushHistory();
+          const prevOv = state.kpiOverrides[kpiDropKey];
+          const nextAgg: AggMode = drag.payload.colKind === 'number' ? (prevOv?.agg && prevOv.agg !== 'count' ? prevOv.agg : 'sum') : 'count';
+          state.kpiOverrides[kpiDropKey] = {
+            ...(prevOv || { title: '', metricCol: drag.payload.colIndex, agg: nextAgg }),
+            metricCol: drag.payload.colIndex,
+            agg: nextAgg,
+            title: `${AGG_LABELS[nextAgg]} • ${drag.payload.colName}`,
+          };
+          state.editingKpiKey = kpiDropKey;
+          state.paneVisualsOpen = true;
+          redraw();
+        } else if (well) {
+          const sel = curPage.visuals.find((v) => v.id === state.selectedVisualId);
+          if (sel) {
+            pushHistory();
+            applyFieldToCard(sel, drag.payload.colIndex, drag.payload.colKind, well);
+            redraw();
+          }
+        } else if (cardId) {
+          const vis = curPage.visuals.find((v) => v.id === cardId);
+          if (vis) {
+            pushHistory();
+            applyFieldToCard(vis, drag.payload.colIndex, drag.payload.colKind);
+            state.selectedVisualId = vis.id;
+            state.editingKpiKey = null;
+            redraw();
+          }
+        }
+      }
+    },
+    { signal: abortCtrl.signal }
+  );
+
+  window.addEventListener('pointercancel', cancelActiveDrag, { signal: abortCtrl.signal });
+  window.addEventListener('blur', cancelActiveDrag, { signal: abortCtrl.signal });
+  window.addEventListener(
+    'keydown',
+    (ev) => {
+      const pbiPane = document.getElementById('fd-pane-powerbi');
+      const modal = document.getElementById('file-dashboard-modal');
+      const isPbiVisible = Boolean(
+        modal && modal.style.display !== 'none' && pbiPane && pbiPane.style.display !== 'none'
       );
-      cachedStatsMap = buildColumnStatsMap(cachedTransformed.columns, cachedTransformed.rows);
-      cachedColFreqs.clear();
-    }
-    return {
-      transformed: cachedTransformed,
-      schema: cachedSchema,
-      statsMap: cachedStatsMap,
-    };
-  };
+      if (!isPbiVisible) return;
 
-  const getColumnFrequencies = (colIdx: number, rows: string[][]): Array<[string, number]> => {
-    const existing = cachedColFreqs.get(colIdx);
-    if (existing) return existing;
-    const freq = new Map<string, number>();
-    for (const r of rows) {
-      const val = String(r[colIdx] ?? '').trim() || '(Trống)';
-      freq.set(val, (freq.get(val) || 0) + 1);
-    }
-    const sorted = [...freq.entries()].sort((a, b) => b[1] - a[1]);
-    cachedColFreqs.set(colIdx, sorted);
-    return sorted;
-  };
+      if (ev.key === 'Escape') {
+        if (activeDrag) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          cancelActiveDrag();
+          return;
+        }
+        if (state.renamingPageId) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          state.renamingPageId = null;
+          redraw();
+          return;
+        }
+        if (state.openMenuVisualId || state.editingVisualId || state.editingKpiKey) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          state.openMenuVisualId = null;
+          state.editingVisualId = null;
+          state.editingKpiKey = null;
+          redraw();
+          return;
+        }
+        if (state.focusVisualId) {
+          ev.preventDefault();
+          ev.stopImmediatePropagation();
+          state.focusVisualId = null;
+          redraw();
+          return;
+        }
+      }
 
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+        const k = ev.key.toLowerCase();
+        if (k === 'z' && !ev.shiftKey) {
+          ev.preventDefault();
+          doUndo();
+        } else if (k === 'y' || (k === 'z' && ev.shiftKey)) {
+          ev.preventDefault();
+          doRedo();
+        }
+      }
+    },
+    { capture: true, signal: abortCtrl.signal }
+  );
+
+  // Copilot Command Executor
   const applyCopilotCommand = (cmd: PbiCopilotCommand, schema: ColumnSchema[]) => {
-    const findColIdx = (name?: string) => {
+    const curPage = getActivePage();
+    const findColIdx = (name?: string): number => {
       if (!name) return -1;
-      const target = name.trim().toLowerCase();
-      return schema.findIndex((c) => c.name.trim().toLowerCase() === target);
+      const low = name.toLowerCase();
+      return schema.findIndex((c) => c.name.toLowerCase() === low || c.name.toLowerCase().includes(low));
     };
 
     if (cmd.action === 'reset_filters') {
@@ -1029,15 +1160,6 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       return;
     }
 
-    if (cmd.quickPreset) {
-      state.quickFilter.preset = cmd.quickPreset;
-      state.subView = 'report';
-    }
-    if (cmd.quickFx) {
-      state.quickFilter.fxExpr = cmd.quickFx;
-      state.subView = 'report';
-    }
-
     if (cmd.action === 'calc_column' && cmd.calcName && cmd.calcFormula) {
       state.pqSteps.push({
         id: nextId('pq'),
@@ -1046,9 +1168,14 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         newName: cmd.calcName,
         formula: cmd.calcFormula,
       });
-      state.copilotStatus = cmd.explanation;
+      state.copilotStatus = `Đã tạo cột DAX [${cmd.calcName}] = ${cmd.calcFormula}`;
       return;
     }
+
+    if (cmd.granularity) state.granularity = cmd.granularity;
+    if (typeof cmd.forecastSteps === 'number') state.globalForecastSteps = cmd.forecastSteps;
+    if (cmd.quickPreset) state.quickFilter.preset = cmd.quickPreset;
+    if (cmd.quickFx) state.quickFilter.fxExpr = cmd.quickFx;
 
     if (cmd.filterCol && cmd.filterVal) {
       const fIdx = findColIdx(cmd.filterCol);
@@ -1058,445 +1185,124 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       }
     }
 
-    if (cmd.granularity) state.granularity = cmd.granularity;
-    if (cmd.forecastSteps !== undefined) state.globalForecastSteps = cmd.forecastSteps;
-
-    const nums = schema.filter((c) => c.kind === 'number');
-    const dims = schema.filter((c) => c.kind !== 'number');
-    const resolvedMetric = findColIdx(cmd.metricCol);
-    const resolvedDim = findColIdx(cmd.dimCol);
-    const resolvedX = findColIdx(cmd.xCol);
-    const resolvedY = findColIdx(cmd.yCol);
-
     if (cmd.action === 'add_visual') {
-      const vType: PbiVisualType = cmd.visualType || 'bar';
-      const fallbackMetric = nums[0]?.index ?? -1;
-      const mIdx =
-        resolvedY >= 0
-          ? resolvedY
-          : resolvedMetric >= 0
-          ? resolvedMetric
-          : fallbackMetric;
-      const dIdx =
-        resolvedDim >= 0
-          ? resolvedDim
-          : vType === 'trend' && state.dateCol >= 0
-          ? state.dateCol
-          : dims[0]?.index ?? 0;
-      const xIdx = resolvedX >= 0 ? resolvedX : nums[1]?.index ?? nums[0]?.index ?? 0;
-      const agg = cmd.agg || (mIdx >= 0 ? 'sum' : 'count');
-      const mLabel = mIdx >= 0 ? schema[mIdx]?.name : 'Bản ghi';
-      const dLabel = schema[dIdx]?.name || 'Nhóm';
+      const mIdx = findColIdx(cmd.metricCol);
+      const dIdx = findColIdx(cmd.dimCol);
+      const xIdx = findColIdx(cmd.xCol);
+      const vType = cmd.visualType || 'column';
+      const fallbackM = schema.find((c) => c.kind === 'number')?.index ?? -1;
+      const fallbackD = schema.find((c) => c.kind !== 'number')?.index ?? 0;
       const newVis: VisualCardConfig = {
         id: nextId('vis'),
-        title: cmd.title || `${mLabel} theo ${dLabel}`,
+        title: cmd.title || `${VISUAL_TYPES.find((v) => v.type === vType)?.label || vType}`,
         type: vType,
-        metricCol: mIdx,
-        dimCol: dIdx,
-        xCol: xIdx,
-        agg,
+        metricCol: mIdx >= 0 ? mIdx : fallbackM,
+        dimCol: dIdx >= 0 ? dIdx : vType === 'trend' && state.dateCol >= 0 ? state.dateCol : fallbackD,
+        xCol: xIdx >= 0 ? xIdx : fallbackM,
+        agg: cmd.agg || (fallbackM >= 0 ? 'sum' : 'count'),
         topN: cmd.topN || 10,
         colSpan: vType === 'trend' || vType === 'pareto' || vType === 'matrix' ? 12 : 6,
         forecastSteps: cmd.forecastSteps ?? (vType === 'trend' ? state.globalForecastSteps : 0),
       };
-      state.visuals.push(newVis);
+      curPage.visuals.push(newVis);
       state.selectedVisualId = newVis.id;
-      state.subView = 'report';
-      state.copilotStatus = cmd.explanation;
-      return;
-    }
-
-    if (cmd.action === 'update_selected') {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId) || state.visuals[0];
+      state.viewMode = 'report';
+    } else if (cmd.action === 'update_selected') {
+      const sel = curPage.visuals.find((v) => v.id === state.selectedVisualId) || curPage.visuals[0];
       if (sel) {
         if (cmd.visualType) sel.type = cmd.visualType;
-        if (resolvedMetric >= 0) sel.metricCol = resolvedMetric;
-        if (resolvedY >= 0) sel.metricCol = resolvedY;
-        if (resolvedX >= 0) sel.xCol = resolvedX;
-        if (resolvedDim >= 0) sel.dimCol = resolvedDim;
+        const mIdx = findColIdx(cmd.metricCol);
+        const dIdx = findColIdx(cmd.dimCol);
+        const xIdx = findColIdx(cmd.xCol);
+        if (mIdx >= 0) sel.metricCol = mIdx;
+        if (dIdx >= 0) sel.dimCol = dIdx;
+        if (xIdx >= 0) sel.xCol = xIdx;
         if (cmd.agg) sel.agg = cmd.agg;
         if (cmd.topN) sel.topN = cmd.topN;
         if (cmd.forecastSteps !== undefined) sel.forecastSteps = cmd.forecastSteps;
         if (cmd.title) sel.title = cmd.title;
-        state.selectedVisualId = sel.id;
       }
-      state.subView = 'report';
-      state.copilotStatus = cmd.explanation;
-      return;
-    }
-
-    if (cmd.action === 'forecast') {
-      const trendCard = state.visuals.find((v) => v.type === 'trend');
-      if (trendCard) {
-        trendCard.forecastSteps = cmd.forecastSteps ?? 3;
-        state.selectedVisualId = trendCard.id;
+      state.viewMode = 'report';
+    } else if (cmd.action === 'forecast') {
+      const trendVis = curPage.visuals.find((v) => v.type === 'trend');
+      if (trendVis && cmd.forecastSteps !== undefined) {
+        trendVis.forecastSteps = cmd.forecastSteps;
       }
-      state.subView = 'report';
-      state.copilotStatus = cmd.explanation;
-      return;
+      state.viewMode = 'report';
     }
-
-    state.copilotStatus = cmd.explanation;
+    state.copilotStatus = cmd.explanation || 'Đã áp dụng lệnh Power BI Copilot.';
   };
 
   window.addEventListener(
-    'duck-pbi-apply-spec',
+    'duck-pbi-apply-copilot',
     (ev) => {
-      const detail = (ev as CustomEvent<{ spec?: string | PbiCopilotCommand }>).detail;
-      if (!detail?.spec) return;
-      const { transformed, schema } = getMemoizedDataset();
-      const cmd =
-        typeof detail.spec === 'string'
-          ? parseNaturalLanguageVisualCommand(detail.spec, schema, transformed.rows)
-          : detail.spec;
-      applyCopilotCommand(cmd, schema);
+      const cmd = (ev as CustomEvent<PbiCopilotCommand>).detail;
+      if (!cmd) return;
+      const tr = applyPowerQueryPipeline(rawCols, rawRows, state.pqSteps);
+      const sch = detectDatasetSchema(tr.columns, tr.rows, tr.calculatedCols);
+      applyCopilotCommand(cmd, sch);
       redraw();
     },
-    { signal: listenerController.signal }
+    { signal: abortCtrl.signal }
   );
 
-  // ==================== POINTER DRAG & DROP + GLASS TOOLTIP (TAURI SAFE) ====================
-  // Mount tooltip directly on document.body so parent modal transform: translate(-50%, -50%)
-  // cannot hijack position: fixed coordinates.
-  const floatingTipEl = document.createElement('div');
-  floatingTipEl.id = 'pbi-floating-tooltip';
-  floatingTipEl.className = 'pbi-float-tooltip';
-  floatingTipEl.style.display = 'none';
-  document.body.appendChild(floatingTipEl);
-
-  listenerController.signal.addEventListener('abort', () => {
-    floatingTipEl.remove();
-    document.querySelectorAll('.pbi-drag-ghost').forEach((el) => el.remove());
-    document.body.classList.remove('pbi-is-dragging');
-  });
-
-  const showGlassTooltip = (rawTip: string, clientX: number, clientY: number) => {
-    if (!rawTip) return;
-    const parts = rawTip.split('|');
-    const title = parts[0] || '';
-    const value = parts[1] || '';
-    const sub = parts[2] || '';
-    floatingTipEl.innerHTML =
-      `<div class="pbi-tip-title">${esc(title)}</div>` +
-      (value ? `<div class="pbi-tip-val">${esc(value)}</div>` : '') +
-      (sub ? `<div class="pbi-tip-sub">${esc(sub)}</div>` : '');
-    floatingTipEl.style.display = 'block';
-    const rect = floatingTipEl.getBoundingClientRect();
-    let left = clientX + 14;
-    let top = clientY + 14;
-    if (left + rect.width > window.innerWidth - 10) left = Math.max(8, clientX - rect.width - 12);
-    if (top + rect.height > window.innerHeight - 10) top = Math.max(8, clientY - rect.height - 12);
-    floatingTipEl.style.left = `${left}px`;
-    floatingTipEl.style.top = `${top}px`;
-  };
-
-  const hideGlassTooltip = () => {
-    floatingTipEl.style.display = 'none';
-  };
-
-  let suppressClickUntil = 0;
-  container.addEventListener(
-    'click',
-    (ev) => {
-      if (performance.now() < suppressClickUntil) {
-        ev.preventDefault();
-        ev.stopPropagation();
-      }
-    },
-    { capture: true, signal: listenerController.signal }
-  );
-
-  let activePointerDrag: {
-    payload: PointerDragKind;
-    startX: number;
-    startY: number;
-    dragging: boolean;
-    ghost: HTMLElement | null;
-    lastDropTarget: HTMLElement | null;
-    pendingSpan?: CardColSpan;
-  } | null = null;
-
-  const clearPointerDragVisuals = (dragToClean?: typeof activePointerDrag) => {
-    dragToClean?.ghost?.remove();
-    activePointerDrag?.ghost?.remove();
-    document.querySelectorAll('.pbi-drag-ghost').forEach((el) => el.remove());
-    document.body.classList.remove('pbi-is-dragging');
-    dragToClean?.lastDropTarget?.classList.remove('pbi-drop-target');
-    activePointerDrag?.lastDropTarget?.classList.remove('pbi-drop-target');
-    container.querySelectorAll('.pbi-dragging').forEach((el) => el.classList.remove('pbi-dragging'));
-    container.querySelectorAll('.pbi-drop-target').forEach((el) => el.classList.remove('pbi-drop-target'));
-  };
-
-  const createDragGhost = (label: string, badge: string, x: number, y: number): HTMLElement => {
-    const g = document.createElement('div');
-    g.className = 'pbi-drag-ghost';
-    g.innerHTML = `<span class="pbi-drag-ghost-badge">${esc(badge)}</span><span>${esc(label)}</span>`;
-    g.style.left = `${x + 12}px`;
-    g.style.top = `${y + 12}px`;
-    document.body.appendChild(g);
-    return g;
-  };
-
-  container.addEventListener(
-    'pointermove',
-    (ev) => {
-      if (activePointerDrag) return;
-      const target = (ev.target as HTMLElement | null)?.closest('[data-pbi-tip]') as HTMLElement | null;
-      if (target) {
-        showGlassTooltip(target.getAttribute('data-pbi-tip') || '', ev.clientX, ev.clientY);
-      } else {
-        hideGlassTooltip();
-      }
-    },
-    { signal: listenerController.signal }
-  );
-
-  container.addEventListener(
-    'pointerleave',
-    () => {
-      hideGlassTooltip();
-    },
-    { signal: listenerController.signal }
-  );
-
-  const onWindowPointerMove = (ev: PointerEvent) => {
-    const drag = activePointerDrag;
-    if (!drag) return;
-
-    const dx = ev.clientX - drag.startX;
-    const dy = ev.clientY - drag.startY;
-    if (!drag.dragging && Math.hypot(dx, dy) < 6) return;
-
-    if (!drag.dragging) {
-      drag.dragging = true;
-      hideGlassTooltip();
-      document.body.classList.add('pbi-is-dragging');
-      window.getSelection()?.removeAllRanges();
-      if (drag.payload.kind === 'card') {
-        container.querySelector(`[data-pbi-card="${drag.payload.visualId}"]`)?.classList.add('pbi-dragging');
-        drag.ghost = createDragGhost(drag.payload.title, 'CARD', ev.clientX, ev.clientY);
-      } else if (drag.payload.kind === 'kpi') {
-        container.querySelector(`[data-pbi-kpi="${drag.payload.key}"]`)?.classList.add('pbi-dragging');
-        drag.ghost = createDragGhost(drag.payload.label, 'KPI', ev.clientX, ev.clientY);
-      } else if (drag.payload.kind === 'field') {
-        drag.ghost = createDragGhost(drag.payload.colName, drag.payload.colKind.toUpperCase(), ev.clientX, ev.clientY);
-      } else if (drag.payload.kind === 'resize') {
-        drag.ghost = createDragGhost(`Độ rộng: ${drag.payload.startSpan}/12 cột`, 'RESIZE', ev.clientX, ev.clientY);
-      }
-    }
-
-    if (drag.ghost) {
-      drag.ghost.style.left = `${ev.clientX + 12}px`;
-      drag.ghost.style.top = `${ev.clientY + 12}px`;
-    }
-
-    if (drag.payload.kind === 'resize') {
-      const colStepPx = Math.max(45, drag.payload.gridWidth / 12);
-      const deltaCols = Math.round(dx / colStepPx);
-      const rawSpan = drag.payload.startSpan + deltaCols;
-      const snapped: CardColSpan =
-        rawSpan <= 5 ? 4 : rawSpan <= 7 ? 6 : rawSpan <= 10 ? 8 : 12;
-      drag.pendingSpan = snapped;
-      if (drag.ghost) {
-        drag.ghost.innerHTML = `<span class="pbi-drag-ghost-badge">RESIZE</span><span>Độ rộng: ${SPAN_LABELS[snapped]} (${snapped}/12 cột)</span>`;
-      }
-      return;
-    }
-
-    if (drag.lastDropTarget) {
-      drag.lastDropTarget.classList.remove('pbi-drop-target');
-      drag.lastDropTarget = null;
-    }
-
-    const hitEls = document.elementsFromPoint(ev.clientX, ev.clientY) as HTMLElement[];
-    let candidate: HTMLElement | null = null;
-    if (drag.payload.kind === 'card') {
-      const srcId = drag.payload.visualId;
-      candidate =
-        hitEls.find((el) => {
-          const cid = el.getAttribute?.('data-pbi-card');
-          return cid && cid !== srcId && container.contains(el);
-        }) || null;
-    } else if (drag.payload.kind === 'kpi') {
-      const srcKpi = drag.payload.key;
-      candidate =
-        hitEls.find((el) => {
-          const k = el.getAttribute?.('data-pbi-kpi');
-          return k && k !== srcKpi && container.contains(el);
-        }) || null;
-    } else if (drag.payload.kind === 'field') {
-      candidate =
-        hitEls.find(
-          (el) =>
-            container.contains(el) &&
-            (el.hasAttribute('data-pbi-well') ||
-              el.hasAttribute('data-pbi-card') ||
-              el.id === 'pbi-slicer-dropzone')
-        ) || null;
-    }
-
-    if (candidate) {
-      candidate.classList.add('pbi-drop-target');
-      drag.lastDropTarget = candidate;
-    }
-  };
-
-  const onWindowPointerUp = () => {
-    const drag = activePointerDrag;
-    if (!drag) return;
-    activePointerDrag = null;
-    const dropTarget = drag.lastDropTarget;
-    const wasDragging = drag.dragging;
-    const pendingSpan = drag.pendingSpan;
-    clearPointerDragVisuals(drag);
-
-    if (!wasDragging) return;
-    suppressClickUntil = performance.now() + 140;
-
-    if (drag.payload.kind === 'resize' && pendingSpan) {
-      const targetVisId = drag.payload.visualId;
-      const vis = state.visuals.find((v) => v.id === targetVisId);
-      if (vis && vis.colSpan !== pendingSpan) {
-        vis.colSpan = pendingSpan;
-        state.selectedVisualId = vis.id;
-        state.copilotStatus = `Đã đổi độ rộng "${vis.title}" thành ${SPAN_LABELS[pendingSpan]} (${pendingSpan}/12 cột).`;
-        redraw();
-      }
-      return;
-    }
-
-    if (!dropTarget) return;
-
-    if (drag.payload.kind === 'card') {
-      const targetId = dropTarget.getAttribute('data-pbi-card') || '';
-      const srcVisId = drag.payload.visualId;
-      const srcIdx = state.visuals.findIndex((v) => v.id === srcVisId);
-      const dstIdx = state.visuals.findIndex((v) => v.id === targetId);
-      if (srcIdx >= 0 && dstIdx >= 0 && srcIdx !== dstIdx) {
-        const [moved] = state.visuals.splice(srcIdx, 1);
-        state.visuals.splice(dstIdx, 0, moved);
-        state.selectedVisualId = moved.id;
-        state.copilotStatus = `Đã chuyển vị trí biểu đồ "${moved.title}".`;
-        redraw();
-      }
-      return;
-    }
-
-    if (drag.payload.kind === 'kpi') {
-      const targetKey = dropTarget.getAttribute('data-pbi-kpi') as KpiSlotKey | null;
-      const srcKey = drag.payload.key;
-      if (targetKey && targetKey !== srcKey) {
-        const si = state.kpiOrder.indexOf(srcKey);
-        const ti = state.kpiOrder.indexOf(targetKey);
-        if (si >= 0 && ti >= 0) {
-          const [moved] = state.kpiOrder.splice(si, 1);
-          state.kpiOrder.splice(ti, 0, moved);
-          redraw();
-        }
-      }
-      return;
-    }
-
-    if (drag.payload.kind === 'field') {
-      const { colIndex, colName, colKind } = drag.payload;
-      if (dropTarget.id === 'pbi-slicer-dropzone') {
-        if (!state.slicerCols.includes(colIndex)) {
-          if (state.slicerCols.length >= 4) state.slicerCols.shift();
-          state.slicerCols.push(colIndex);
-        }
-        state.copilotStatus = `Đã thêm Slicer [${colName}].`;
-        redraw();
-        return;
-      }
-      const wellRole = dropTarget.getAttribute('data-pbi-well');
-      if (wellRole) {
-        const vis = state.visuals.find((v) => v.id === state.selectedVisualId);
-        if (vis) {
-          if (wellRole === 'dim') vis.dimCol = colIndex;
-          else if (wellRole === 'metric') {
-            vis.metricCol = colIndex;
-            if (vis.agg === 'count') vis.agg = 'sum';
-          } else if (wellRole === 'x') vis.xCol = colIndex;
-          state.copilotStatus = `Đã thả [${colName}] vào ${wellRole}.`;
-          redraw();
-        }
-        return;
-      }
-      const cardId = dropTarget.getAttribute('data-pbi-card');
-      if (cardId) {
-        const vis = state.visuals.find((v) => v.id === cardId);
-        if (vis) {
-          if (colKind === 'number') {
-            vis.metricCol = colIndex;
-            if (vis.agg === 'count') vis.agg = 'sum';
-          } else {
-            vis.dimCol = colIndex;
-          }
-          state.selectedVisualId = vis.id;
-          state.copilotStatus = `Đã gán [${colName}] vào "${vis.title}".`;
-          redraw();
-        }
-      }
-    }
-  };
-
-  window.addEventListener('pointermove', onWindowPointerMove, { signal: listenerController.signal });
-  window.addEventListener('pointerup', onWindowPointerUp, { signal: listenerController.signal });
-  window.addEventListener('pointercancel', onWindowPointerUp, { signal: listenerController.signal });
-  window.addEventListener('blur', onWindowPointerUp, { signal: listenerController.signal });
-
+  // ==================== MAIN REDRAW ====================
   const redraw = () => {
-    const { transformed, schema, statsMap } = getMemoizedDataset();
+    const prevStageScroll = (container.querySelector('.pbi-stage-scroll') as HTMLElement | null)?.scrollTop ?? 0;
+    const transformed = applyPowerQueryPipeline(rawCols, rawRows, state.pqSteps);
     const cols = transformed.columns;
     const allRows = transformed.rows;
+    const schema = detectDatasetSchema(cols, allRows, transformed.calculatedCols);
     const numericCols = schema.filter((c) => c.kind === 'number');
     const dateCols = schema.filter((c) => c.kind === 'date');
+    const catCols = schema.filter((c) => c.kind === 'category' || c.kind === 'text');
+    const colStatsMap = buildColumnStatsMap(cols, allRows);
+    const activeColors = PBI_PALETTES[state.paletteKey].colors;
 
-    // Clamp column indices safely after Power Query drops/adds
-    if (state.dateCol >= cols.length) state.dateCol = dateCols[0]?.index ?? -1;
-    state.slicerCols = state.slicerCols.filter((ci) => ci >= 0 && ci < cols.length);
-    if (state.quickFilter.multiDimCol >= cols.length) state.quickFilter.multiDimCol = cols.length > 0 ? 0 : -1;
-    if (state.quickFilter.rangeCol >= cols.length) state.quickFilter.rangeCol = numericCols[0]?.index ?? -1;
-    for (const v of state.visuals) {
-      if (v.metricCol >= cols.length) v.metricCol = numericCols[0]?.index ?? -1;
-      if (v.dimCol >= cols.length) v.dimCol = 0;
-      if (v.xCol >= cols.length) v.xCol = numericCols[0]?.index ?? 0;
+    const curPage = getActivePage();
+    if (!curPage.visuals.some((v) => v.id === state.selectedVisualId) && curPage.visuals.length > 0) {
+      state.selectedVisualId = curPage.visuals[0].id;
     }
-    if (!state.visuals.some((v) => v.id === state.selectedVisualId) && state.visuals.length > 0) {
-      state.selectedVisualId = state.visuals[0].id;
-    }
+    const selectedVis = curPage.visuals.find((v) => v.id === state.selectedVisualId) || curPage.visuals[0];
+    const primaryMetricCol = selectedVis && selectedVis.metricCol >= 0 ? selectedVis.metricCol : numericCols[0]?.index ?? -1;
+    const primaryAgg: AggMode = selectedVis ? selectedVis.agg : primaryMetricCol >= 0 ? 'sum' : 'count';
+    const primaryMetricLabel = primaryMetricCol >= 0 ? cols[primaryMetricCol] : 'Bản ghi';
 
-    const selectedVis =
-      state.visuals.find((v) => v.id === state.selectedVisualId) || state.visuals[0] || null;
-    const primaryMetricCol = selectedVis ? selectedVis.metricCol : numericCols[0]?.index ?? -1;
-    const primaryAgg = selectedVis ? selectedVis.agg : primaryMetricCol >= 0 ? 'sum' : 'count';
-    const primaryMetricLabel = primaryMetricCol >= 0 ? cols[primaryMetricCol] : 'Số bản ghi';
-
-    const slicerRows = allRows.filter((r) => {
-      for (const [colKey, want] of Object.entries(state.slicers)) {
-        if (!want) continue;
-        const val = String(r[Number(colKey)] ?? '').trim() || '(Trống)';
-        if (val !== want) return false;
+    // Apply Slicers + Cross-Filter + Global Date Range (applies to ALL visuals & tables!) + Quick Filters
+    const fromDayMs = state.dateFrom ? Date.parse(`${state.dateFrom}T00:00:00Z`) : null;
+    const toDayMs = state.dateTo ? Date.parse(`${state.dateTo}T23:59:59.999Z`) : null;
+    let baseFiltered = allRows.filter((r) => {
+      for (const [colKey, val] of Object.entries(state.slicers)) {
+        if (!val) continue;
+        const cell = String(r[Number(colKey)] ?? '').trim() || '(Trống)';
+        if (cell !== val) return false;
       }
-      if (state.crossFilter && state.crossFilter.col < cols.length) {
-        const val = String(r[state.crossFilter.col] ?? '').trim() || '(Trống)';
-        if (val !== state.crossFilter.val) return false;
+      if (state.crossFilter) {
+        const cell = String(r[state.crossFilter.col] ?? '').trim() || '(Trống)';
+        if (cell !== state.crossFilter.val) return false;
+      }
+      if (state.dateCol >= 0 && (fromDayMs !== null || toDayMs !== null)) {
+        const d = parseDateCell(r[state.dateCol]);
+        if (!d) return false;
+        const t = d.getTime();
+        if (fromDayMs !== null && Number.isFinite(fromDayMs) && t < fromDayMs) return false;
+        if (toDayMs !== null && Number.isFinite(toDayMs) && t > toDayMs) return false;
       }
       return true;
     });
 
-    const qfResult = applyQuickFilters(slicerRows, cols, primaryMetricCol, state.quickFilter, statsMap);
+    const qfResult = applyQuickFilters(baseFiltered, cols, primaryMetricCol, state.quickFilter, colStatsMap);
     const filteredRows = qfResult.rows;
 
     const summarizeRows = (rows: string[][]) => {
+      if (primaryMetricCol < 0) return { val: rows.length, avg: 1, count: rows.length };
       const vals: number[] = [];
       const raws: string[] = [];
       let sum = 0;
       for (const r of rows) {
-        const rawStr = String(r[primaryMetricCol >= 0 ? primaryMetricCol : 0] ?? '').trim();
-        const v = primaryMetricCol >= 0 ? parseNumberCell(r[primaryMetricCol]) : 1;
-        if (primaryMetricCol >= 0 && v === null && primaryAgg !== 'distinct' && primaryAgg !== 'count') continue;
-        const num = v ?? 1;
+        const rawStr = String(r[primaryMetricCol] ?? '').trim();
+        const num = parseNumberCell(rawStr);
+        if (num === null) continue;
         vals.push(num);
         raws.push(rawStr);
         sum += num;
@@ -1525,95 +1331,274 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       state.globalForecastSteps
     );
 
-    const activeFilterPills: Array<{ label: string; kind: 'slicer' | 'cf' | 'date' | 'qf'; col?: number }> = [];
+    // Active Filter Pills (each individually removable!)
+    const activeFilterPills: Array<{ label: string; rmKind: string; rmKey?: string }> = [];
     for (const [colKey, val] of Object.entries(state.slicers)) {
-      if (val) activeFilterPills.push({ label: `${cols[Number(colKey)]}: ${val}`, kind: 'slicer', col: Number(colKey) });
+      if (val) activeFilterPills.push({ label: `${cols[Number(colKey)]}: ${val}`, rmKind: 'slicer', rmKey: colKey });
     }
     if (state.crossFilter) {
-      activeFilterPills.push({
-        label: `Cross-Filter ${cols[state.crossFilter.col]}: ${state.crossFilter.val}`,
-        kind: 'cf',
-      });
+      activeFilterPills.push({ label: `Cross: ${cols[state.crossFilter.col]} = ${state.crossFilter.val}`, rmKind: 'cf' });
     }
     if (state.dateFrom || state.dateTo) {
-      activeFilterPills.push({
-        label: `Ngày: ${state.dateFrom || '...'} -> ${state.dateTo || '...'}`,
-        kind: 'date',
-      });
+      activeFilterPills.push({ label: `Ngày: ${state.dateFrom || '...'} -> ${state.dateTo || '...'}`, rmKind: 'date' });
     }
     if (state.quickFilter.searchText.trim()) {
-      activeFilterPills.push({ label: `Tìm: "${state.quickFilter.searchText.trim()}"`, kind: 'qf' });
+      activeFilterPills.push({ label: `Tìm: "${state.quickFilter.searchText.trim()}"`, rmKind: 'search' });
     }
     if (state.quickFilter.preset !== 'none') {
       const pLbl = QF_PRESET_BTNS.find((p) => p.key === state.quickFilter.preset)?.label || state.quickFilter.preset;
-      activeFilterPills.push({ label: `Preset: ${pLbl}`, kind: 'qf' });
+      activeFilterPills.push({ label: `Preset: ${pLbl}`, rmKind: 'preset' });
     }
     if (state.quickFilter.rangeCol >= 0 && (state.quickFilter.rangeMin.trim() || state.quickFilter.rangeMax.trim())) {
       activeFilterPills.push({
-        label: `${cols[state.quickFilter.rangeCol]}: [${state.quickFilter.rangeMin || '-inf'} .. ${state.quickFilter.rangeMax || '+inf'}]`,
-        kind: 'qf',
+        label: `${cols[state.quickFilter.rangeCol]}: [${state.quickFilter.rangeMin || '-inf'}..${state.quickFilter.rangeMax || '+inf'}]`,
+        rmKind: 'range',
       });
     }
     if (state.quickFilter.multiDimCol >= 0 && state.quickFilter.multiValues.length > 0) {
       activeFilterPills.push({
-        label: `${state.quickFilter.multiExclude ? 'Loại trừ' : 'Chọn'} ${cols[state.quickFilter.multiDimCol]}: ${state.quickFilter.multiValues.join(', ')}`,
-        kind: 'qf',
+        label: `${state.quickFilter.multiExclude ? 'Loại' : 'Chọn'} ${cols[state.quickFilter.multiDimCol]} (${state.quickFilter.multiValues.length})`,
+        rmKind: 'multi',
       });
     }
     if (state.quickFilter.fxExpr.trim() && !qfResult.fxError) {
-      activeFilterPills.push({ label: `fx: ${state.quickFilter.fxExpr.trim()}`, kind: 'qf' });
+      activeFilterPills.push({ label: `fx: ${state.quickFilter.fxExpr.trim()}`, rmKind: 'fx' });
     }
 
-    const kpiCardMap: Record<KpiSlotKey, string> = {
-      metric: `
-        <div class="pbi-kpi" data-pbi-kpi="metric" title="Kéo thẻ KPI để đổi vị trí">
-          <div class="pbi-kpi-lbl">${esc(AGG_LABELS[primaryAgg])} — ${esc(primaryMetricLabel)}</div>
-          <div class="pbi-kpi-val">${esc(fmtNum(totalFiltered.val))}</div>
-          <div class="pbi-kpi-bar"><div style="width:${sharePct.toFixed(1)}%;"></div></div>
-          <div class="pbi-kpi-sub">${sharePct.toFixed(1)}% so với toàn tập (${esc(fmtNum(totalAll.val))})</div>
-        </div>`,
-      avg: `
-        <div class="pbi-kpi" data-pbi-kpi="avg" title="Kéo thẻ KPI để đổi vị trí">
-          <div class="pbi-kpi-lbl">TRUNG BÌNH / BẢN GHI</div>
-          <div class="pbi-kpi-val" style="color:#38bdf8;">${esc(fmtNum(totalFiltered.avg))}</div>
-          <div class="pbi-kpi-sub">${fmtNum(totalFiltered.count)} giá trị hợp lệ</div>
-        </div>`,
-      rows: `
-        <div class="pbi-kpi" data-pbi-kpi="rows" title="Kéo thẻ KPI để đổi vị trí">
-          <div class="pbi-kpi-lbl">BẢN GHI ĐANG LỌC</div>
-          <div class="pbi-kpi-val" style="color:#34d399;">${fmtNum(filteredRows.length)} <span style="font-size:11px;color:#94a3b8;">/ ${fmtNum(allRows.length)}</span></div>
-          <div class="pbi-kpi-sub">Chiếm ${rowPct.toFixed(1)}% dữ liệu hiện hành</div>
-        </div>`,
-      growth: `
-        <div class="pbi-kpi" data-pbi-kpi="growth" title="Kéo thẻ KPI để đổi vị trí">
-          <div class="pbi-kpi-lbl">TĂNG TRƯỞNG &amp; DỰ BÁO</div>
-          <div class="pbi-kpi-val" style="color:${
-            tiGlobal.growthPct === null
-              ? '#fbbf24'
-              : tiGlobal.growthPct >= 0
-              ? '#34d399'
-              : '#f87171'
-          };">${
-            tiGlobal.growthPct !== null
-              ? `${tiGlobal.growthPct >= 0 ? '+' : ''}${tiGlobal.growthPct.toFixed(1)}%`
-              : `${state.visuals.length} Chart`
-          }</div>
-          <div class="pbi-kpi-sub">${
-            tiGlobal.growthPct !== null
-              ? `${tiGlobal.growthLabel} | R2 = ${tiGlobal.r2 !== null ? tiGlobal.r2.toFixed(2) : '--'}`
-              : 'Kéo tiêu đề card để sắp xếp'
-          }</div>
-        </div>`,
+    // Smart Narrative Computation
+    const narrativeDimCol = selectedVis ? selectedVis.dimCol : dim1;
+    const narrativeBuckets = aggregateByColumn(filteredRows, narrativeDimCol, primaryMetricCol, primaryAgg);
+    const narTotalPos = narrativeBuckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
+    const topNarBucket = narrativeBuckets[0] || null;
+    const narrativeHtml = buildSmartNarrativeHtml({
+      fileName: analysis.file_name,
+      filteredCount: filteredRows.length,
+      totalCount: allRows.length,
+      metricName: primaryMetricLabel,
+      aggLabel: AGG_LABELS[primaryAgg],
+      metricValue: totalFiltered.val,
+      sharePct,
+      topBucket: topNarBucket,
+      topBucketSharePct: topNarBucket ? (Math.max(0, topNarBucket.value) / narTotalPos) * 100 : 0,
+      dimName: cols[narrativeDimCol] || 'Nhóm',
+      growthPct: tiGlobal.growthPct,
+      growthLabel: tiGlobal.growthLabel,
+      r2: tiGlobal.r2,
+      activeFilterCount: activeFilterPills.length,
+    });
+
+    // Helper: crisp inline sparkline SVG for KPI cards
+    const buildSparklineSvg = (nums: number[], strokeCol: string): string => {
+      if (nums.length < 2) return '';
+      const sample = nums.slice(-14);
+      const minV = Math.min(...sample);
+      const maxV = Math.max(...sample);
+      const spanV = maxV - minV || 1;
+      const pts = sample
+        .map((v, i) => {
+          const x = (i / (sample.length - 1)) * 62 + 2;
+          const y = 21 - ((v - minV) / spanV) * 17;
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        })
+        .join(' ');
+      return `<svg class="pbi-kpi-spark" viewBox="0 0 66 24" aria-hidden="true"><polyline points="${pts}" fill="none" stroke="${strokeCol}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>`;
+    };
+    const sparkSeries =
+      tiGlobal.points.length >= 2
+        ? tiGlobal.points.map((p) => p.value)
+        : narrativeBuckets.slice(0, 10).map((b) => b.value);
+
+    // Executive KPI Cards (Individually Editable on Click + Delta Pill & Mini Sparkline)
+    const growthDeltaClass =
+      tiGlobal.growthPct === null ? 'neu' : tiGlobal.growthPct >= 0 ? 'pos' : 'neg';
+    const growthDeltaText =
+      tiGlobal.growthPct !== null
+        ? `${tiGlobal.growthPct >= 0 ? '+' : ''}${tiGlobal.growthPct.toFixed(1)}%`
+        : `${curPage.visuals.length} visual`;
+
+    const computeMetricForKpi = (rows: string[][], colIdx: number, agg: AggMode): number => {
+      if (colIdx < 0) return rows.length;
+      const vals: number[] = [];
+      const raws: string[] = [];
+      for (const r of rows) {
+        const rawStr = String(r[colIdx] ?? '').trim();
+        const n = parseNumberCell(rawStr);
+        if (n === null && agg !== 'distinct' && agg !== 'count') continue;
+        if (n !== null) vals.push(n);
+        raws.push(rawStr);
+      }
+      return computeAggregation(vals, raws, agg);
     };
 
+    const KPI_DEFAULT_META: Record<KpiSlotKey, { title: string; col: number; agg: AggMode; accent: KpiAccentKey }> = {
+      metric: { title: `${AGG_LABELS[primaryAgg]} • ${primaryMetricLabel}`, col: primaryMetricCol, agg: primaryAgg, accent: 'gold' },
+      avg: { title: `Trung bình • ${primaryMetricLabel}`, col: primaryMetricCol, agg: 'avg', accent: 'blue' },
+      rows: { title: 'Bản ghi đang lọc', col: -1, agg: 'count', accent: 'green' },
+      growth: { title: 'Tăng trưởng & Dự báo', col: primaryMetricCol, agg: primaryAgg, accent: 'amber' },
+    };
+
+    const accentToClass = (a: KpiAccentKey): string =>
+      a === 'gold' ? 'pbi-kpi-gold' : a === 'green' ? 'pbi-kpi-green' : a === 'amber' ? 'pbi-kpi-amber' : '';
+
+    const renderCustomOrDefaultKpi = (
+      key: KpiSlotKey,
+      defAccent: KpiAccentKey,
+      valColor: string,
+      sparkColor: string,
+      defTitle: string,
+      defValHtml: string,
+      defPillCls: string,
+      defPillText: string,
+      defBarPct: number | null,
+      defSubHtml: string
+    ): string => {
+      const ov = state.kpiOverrides[key];
+      const isSelected = state.editingKpiKey === key;
+      const accentCls = accentToClass(ov?.accent ?? defAccent);
+      const showSpark = ov?.showSparkline !== false;
+      let lbl = defTitle;
+      let valHtml = defValHtml;
+      let pillCls = defPillCls;
+      let pillText = defPillText;
+      let barPct = defBarPct;
+      let subHtml = defSubHtml;
+
+      if (ov) {
+        const curVal = computeMetricForKpi(filteredRows, ov.metricCol, ov.agg);
+        const fullVal = computeMetricForKpi(allRows, ov.metricCol, ov.agg);
+        const colLbl = ov.metricCol >= 0 ? cols[ov.metricCol] || 'Cột' : 'Bản ghi';
+        lbl = ov.title || `${AGG_LABELS[ov.agg]} • ${colLbl}`;
+        valHtml = escHtml(fmtNum(curVal));
+        if (ov.target && ov.target > 0) {
+          const pctT = (curVal / ov.target) * 100;
+          pillCls = pctT >= 100 ? 'pos' : pctT >= 70 ? 'neu' : 'neg';
+          pillText = `${pctT.toFixed(0)}% mục tiêu`;
+          barPct = Math.max(0, Math.min(100, pctT));
+          subHtml = `Mục tiêu: ${escHtml(fmtNum(ov.target))} • ${escHtml(AGG_LABELS[ov.agg])} ${escHtml(colLbl)}`;
+        } else {
+          const sh = fullVal !== 0 ? Math.max(0, Math.min(100, (curVal / fullVal) * 100)) : 100;
+          pillCls = sh >= 50 ? 'pos' : 'neu';
+          pillText = `${sh.toFixed(0)}%`;
+          barPct = sh;
+          subHtml = `${escHtml(AGG_LABELS[ov.agg])} ${escHtml(colLbl)} (Tổng: ${escHtml(fmtNum(fullVal))})`;
+        }
+      }
+
+      return `
+        <div class="pbi-kpi-card ${accentCls} ${isSelected ? 'selected' : ''}" data-pbi-kpi="${key}" title="Bấm để chọn & chỉnh sửa ở khung Visualizations bên phải • Kéo để đổi vị trí">
+          <div class="pbi-kpi-top">
+            <div class="pbi-kpi-lbl">${escHtml(lbl)}</div>
+            <span class="pbi-kpi-delta-pill ${pillCls}">${escHtml(pillText)}</span>
+          </div>
+          <div class="pbi-kpi-mid">
+            <div class="pbi-kpi-val" style="color:${valColor};">${valHtml}</div>
+            ${showSpark ? buildSparklineSvg(sparkSeries, sparkColor) : ''}
+          </div>
+          ${barPct !== null ? `<div class="pbi-kpi-bar"><div style="width:${barPct.toFixed(1)}%;"></div></div>` : ''}
+          <div class="pbi-kpi-sub" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${subHtml}</div>
+        </div>`;
+    };
+
+    const kpiCardMap: Record<KpiSlotKey, string> = {
+      metric: renderCustomOrDefaultKpi(
+        'metric',
+        'gold',
+        'var(--pbi-text)',
+        '#d9a404',
+        `${AGG_LABELS[primaryAgg]} • ${primaryMetricLabel}`,
+        escHtml(fmtNum(totalFiltered.val)),
+        sharePct >= 50 ? 'pos' : 'neu',
+        `${sharePct.toFixed(0)}%`,
+        sharePct,
+        `Toàn tập: ${escHtml(fmtNum(totalAll.val))}`
+      ),
+      avg: renderCustomOrDefaultKpi(
+        'avg',
+        'blue',
+        'var(--pbi-accent)',
+        activeColors[0] || '#118DFF',
+        `Trung bình • ${primaryMetricLabel}`,
+        escHtml(fmtNum(totalFiltered.avg)),
+        'neu',
+        `${fmtNum(totalFiltered.count)} mẫu`,
+        null,
+        `Cột: ${escHtml(primaryMetricLabel)}`
+      ),
+      rows: renderCustomOrDefaultKpi(
+        'rows',
+        'green',
+        'var(--pbi-green)',
+        '#107c10',
+        'Bản ghi đang lọc',
+        fmtNum(filteredRows.length),
+        'pos',
+        `${rowPct.toFixed(0)}%`,
+        rowPct,
+        `Tổng ${fmtNum(allRows.length)} dòng`
+      ),
+      growth: renderCustomOrDefaultKpi(
+        'growth',
+        'amber',
+        tiGlobal.growthPct === null
+          ? 'var(--pbi-amber)'
+          : tiGlobal.growthPct >= 0
+          ? 'var(--pbi-green)'
+          : 'var(--pbi-red)',
+        tiGlobal.growthPct !== null && tiGlobal.growthPct < 0 ? '#d13438' : '#107c10',
+        'Tăng trưởng & Dự báo',
+        tiGlobal.growthPct !== null
+          ? `${tiGlobal.growthPct >= 0 ? '+' : ''}${tiGlobal.growthPct.toFixed(1)}%`
+          : `${state.pages.length} Trang`,
+        growthDeltaClass,
+        growthDeltaText,
+        null,
+        tiGlobal.growthPct !== null
+          ? `${escHtml(tiGlobal.growthLabel)} • R2=${tiGlobal.r2 !== null ? tiGlobal.r2.toFixed(2) : '--'}`
+          : `${curPage.visuals.length} biểu đồ`
+      ),
+    };
+    const kpiStripHtml = state.kpiOrder.map((k) => kpiCardMap[k]).join('');
+
+    // Render Visual Card Body (including Show-as-Table, SortMode & Conditional Formatting!)
     const renderVisualBody = (vis: VisualCardConfig): { bodyHtml: string; badge: string } => {
       const mLabel = vis.metricCol >= 0 ? cols[vis.metricCol] : 'Số dòng';
       const dLabel = cols[vis.dimCol] || 'Nhóm';
+      const sortMode: VisualSortMode = vis.sortMode || 'desc';
+
+      if (state.tableModeVisualIds.has(vis.id)) {
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode);
+        const totalV = buckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
+        return {
+          badge: 'BẢNG DỮ LIỆU',
+          bodyHtml: `
+            <div class="pbi-matrix-wrap">
+              <table class="pbi-matrix">
+                <thead>
+                  <tr><th>#</th><th>${escHtml(dLabel)}</th><th>${escHtml(AGG_LABELS[vis.agg])} (${escHtml(mLabel)})</th><th>Tỷ trọng</th><th>Số dòng</th></tr>
+                </thead>
+                <tbody>
+                  ${buckets
+                    .slice(0, 30)
+                    .map((b, i) => {
+                      const sh = ((Math.max(0, b.value) / totalV) * 100).toFixed(1);
+                      const isAct = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val === b.label;
+                      return `<tr class="${isAct ? 'active' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${escHtml(b.label)}" style="cursor:pointer;">
+                        <td>${i + 1}</td><td><b>${escHtml(b.label)}</b></td><td>${escHtml(fmtNum(b.value))}</td><td>${sh}%</td><td>${b.count}</td>
+                      </tr>`;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>`,
+        };
+      }
 
       if (vis.type === 'bar') {
-        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg);
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode);
         const top = buckets.slice(0, vis.topN);
         const maxVal = Math.max(...top.map((b) => Math.abs(b.value)), 1);
+        const rawMax = top.length > 0 ? Math.max(...top.map((b) => b.value)) : 0;
+        const rawMin = top.length > 0 ? Math.min(...top.map((b) => b.value)) : 0;
         const sumAll = buckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
         const html =
           top.length > 0
@@ -1623,11 +1608,24 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
                   const share = ((Math.max(0, b.value) / sumAll) * 100).toFixed(1);
                   const isAct = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val === b.label;
                   const isDim = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val !== b.label;
+                  let fillCol = activeColors[idx % activeColors.length];
+                  let cfTag = '';
+                  if (state.conditionalFmt && top.length > 1) {
+                    if (b.value === rawMax) {
+                      fillCol = '#d9a404';
+                      cfTag = '<span class="pbi-cf-tag top">TOP</span>';
+                    } else if (b.value === rawMin) {
+                      fillCol = '#d13438';
+                      cfTag = '<span class="pbi-cf-tag low">MIN</span>';
+                    } else {
+                      fillCol = activeColors[0] || '#118DFF';
+                    }
+                  }
                   const tip = `${b.label}|${fmtNum(b.value)} (${share}%)|${b.count} dòng • Bấm để Cross-Filter`;
-                  return `<div class="pbi-bar-row ${isAct ? 'active' : ''} ${isDim ? 'dimmed' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${esc(b.label)}" data-pbi-tip="${esc(tip)}">
-                    <div class="pbi-bar-lbl">${esc(b.label)}</div>
-                    <div class="pbi-bar-track"><div class="pbi-bar-fill" style="width:${pct.toFixed(1)}%;background:${PALETTE[idx % PALETTE.length]};"></div></div>
-                    <div class="pbi-bar-val">${esc(fmtNum(b.value))}</div>
+                  return `<div class="pbi-bar-row ${isAct ? 'active' : ''} ${isDim ? 'dimmed' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${escHtml(b.label)}" data-pbi-tip="${escHtml(tip)}">
+                    <div class="pbi-bar-lbl">${escHtml(b.label)}${cfTag}</div>
+                    <div class="pbi-bar-track"><div class="pbi-bar-fill" style="width:${pct.toFixed(1)}%;background:${fillCol};"></div></div>
+                    <div class="pbi-bar-val">${escHtml(fmtNum(b.value))}</div>
                   </div>`;
                 })
                 .join('')}</div>`
@@ -1636,19 +1634,92 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       }
 
       if (vis.type === 'column') {
-        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg).slice(0, vis.topN);
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode).slice(0, vis.topN);
         return {
-          bodyHtml: buildColumnSvg(buckets, vis.dimCol, state.crossFilter),
+          bodyHtml: buildColumnSvg(
+            buckets,
+            vis.dimCol,
+            state.crossFilter,
+            activeColors,
+            state.showDataLabels,
+            state.showGridlines,
+            state.conditionalFmt
+          ),
           badge: `COL TOP ${buckets.length}`,
+        };
+      }
+
+      if (vis.type === 'area') {
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode).slice(0, vis.topN);
+        return {
+          bodyHtml: buildAreaChartSvg(
+            buckets,
+            vis.dimCol,
+            state.crossFilter,
+            activeColors,
+            state.showDataLabels,
+            state.showGridlines,
+            vis.id
+          ),
+          badge: `AREA (${buckets.length})`,
+        };
+      }
+
+      if (vis.type === 'treemap') {
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode).slice(0, Math.max(vis.topN, 12));
+        return {
+          bodyHtml: buildTreemapSvg(buckets, vis.dimCol, state.crossFilter, activeColors),
+          badge: 'TREEMAP',
+        };
+      }
+
+      if (vis.type === 'waterfall') {
+        const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode);
+        return {
+          bodyHtml: buildWaterfallSvg(buckets, vis.dimCol, state.crossFilter, activeColors, state.showDataLabels, state.showGridlines),
+          badge: 'WATERFALL',
+        };
+      }
+
+      if (vis.type === 'gauge') {
+        const vals: number[] = [];
+        const raws: string[] = [];
+        const allVals: number[] = [];
+        const allRaws: string[] = [];
+        for (const r of filteredRows) {
+          const n = vis.metricCol >= 0 ? parseNumberCell(r[vis.metricCol]) : 1;
+          if (n !== null) {
+            vals.push(n);
+            raws.push(String(r[vis.metricCol >= 0 ? vis.metricCol : 0] ?? ''));
+          }
+        }
+        for (const r of allRows) {
+          const n = vis.metricCol >= 0 ? parseNumberCell(r[vis.metricCol]) : 1;
+          if (n !== null) {
+            allVals.push(n);
+            allRaws.push(String(r[vis.metricCol >= 0 ? vis.metricCol : 0] ?? ''));
+          }
+        }
+        const curVal = computeAggregation(vals, raws, vis.agg);
+        const fullVal = computeAggregation(allVals, allRaws, vis.agg);
+        const target =
+          vis.gaugeTarget && vis.gaugeTarget > 0
+            ? vis.gaugeTarget
+            : activeFilterPills.length > 0 && fullVal > curVal
+            ? fullVal
+            : Math.max(curVal * 1.15, 1);
+        return {
+          bodyHtml: buildGaugeSvg(curVal, target, `${AGG_LABELS[vis.agg]} ${mLabel}`, activeColors),
+          badge: 'GAUGE KPI',
         };
       }
 
       if (vis.type === 'pareto') {
         const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg);
-        const res = buildParetoSvg(buckets, vis.topN, vis.dimCol, state.crossFilter);
+        const res = buildParetoSvg(buckets, vis.topN, vis.dimCol, state.crossFilter, activeColors, state.showGridlines);
         const meta = `<div class="pbi-trend-meta">
-          <span><i style="background:#38bdf8;"></i>Nhóm cốt lõi (<=80%): <b>${res.vitalFewCount}</b>/${buckets.length}</span>
-          <span><i style="background:#fbbf24;"></i>Top 2 chiếm: <b>${res.top2Pct.toFixed(1)}%</b></span>
+          <span><i style="background:${activeColors[0]};"></i>Nhóm cốt lõi (&lt;=80%): <b>${res.vitalFewCount}</b>/${buckets.length}</span>
+          <span><i style="background:#d9a404;"></i>Top 2 chiếm: <b>${res.top2Pct.toFixed(1)}%</b></span>
         </div>`;
         return { bodyHtml: `${meta}${res.svg}`, badge: 'PARETO 80/20' };
       }
@@ -1659,7 +1730,7 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         const activeVal = state.crossFilter?.col === vis.dimCol ? state.crossFilter.val : null;
         const html = `
           <div class="pbi-donut-layout">
-            ${buildDonutSvg(buckets, activeVal, sumPos)}
+            ${buildDonutSvg(buckets, vis.dimCol, activeVal, sumPos, activeColors)}
             <div class="pbi-donut-leg">
               ${buckets
                 .slice(0, 7)
@@ -1667,9 +1738,9 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
                   const share = sumPos > 0 ? ((Math.max(0, b.value) / sumPos) * 100).toFixed(1) : '0.0';
                   const isAct = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val === b.label;
                   const tip = `${b.label}|${fmtNum(b.value)} (${share}%)|${b.count} dòng • Bấm để Cross-Filter`;
-                  return `<div class="pbi-leg-item ${isAct ? 'active' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${esc(b.label)}" data-pbi-tip="${esc(tip)}">
-                    <span class="pbi-leg-dot" style="background:${PALETTE[idx % PALETTE.length]}"></span>
-                    <span class="pbi-leg-name">${esc(b.label)}</span>
+                  return `<div class="pbi-leg-item ${isAct ? 'active' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${escHtml(b.label)}" data-pbi-tip="${escHtml(tip)}">
+                    <span class="pbi-leg-dot" style="background:${activeColors[idx % activeColors.length]}"></span>
+                    <span class="pbi-leg-name">${escHtml(b.label)}</span>
                     <span class="pbi-leg-val">${share}%</span>
                   </div>`;
                 })
@@ -1695,796 +1766,1270 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         );
         const gTxt =
           ti.growthPct !== null
-            ? `<span style="color:${ti.growthPct >= 0 ? '#34d399' : '#f87171'};font-weight:700;">${ti.growthLabel}: ${ti.growthPct >= 0 ? '+' : ''}${ti.growthPct.toFixed(1)}%</span>`
+            ? `<span style="color:${ti.growthPct >= 0 ? 'var(--pbi-green)' : 'var(--pbi-red)'};font-weight:700;">${escHtml(ti.growthLabel)}: ${ti.growthPct >= 0 ? '+' : ''}${ti.growthPct.toFixed(1)}%</span>`
             : '';
         const r2Txt = ti.r2 !== null ? `<span>R2: <b>${ti.r2.toFixed(2)}</b></span>` : '';
         const fcBadge =
-          ti.forecastPoints.length > 0
-            ? `<span style="color:#34d399;">Dự báo +${ti.forecastPoints.length} kỳ (95% CI)</span>`
-            : '';
+          ti.forecastPoints.length > 0 ? `<span style="color:var(--pbi-green);">Dự báo +${ti.forecastPoints.length} kỳ (95% CI)</span>` : '';
         const legendBar = `<div class="pbi-trend-meta">
-          <span><i style="background:#38bdf8;"></i>Thực tế (${ti.points.length})</span>
-          <span><i style="background:#fbbf24;"></i>SMA-3</span>
-          ${fcBadge ? `<span><i style="background:#34d399;"></i>${fcBadge}</span>` : ''}
+          <span><i style="background:${activeColors[0]};"></i>Thực tế (${ti.points.length})</span>
+          <span><i style="background:#d9a404;"></i>SMA-3</span>
+          ${fcBadge ? `<span><i style="background:var(--pbi-green);"></i>${fcBadge}</span>` : ''}
           ${gTxt} ${r2Txt}
         </div>`;
         return {
-          bodyHtml: `${legendBar}${buildTrendForecastSvg(ti.points, ti.forecastPoints)}`,
+          bodyHtml: `${legendBar}${buildTrendForecastSvg(ti.points, ti.forecastPoints, activeColors, state.showGridlines)}`,
           badge: fcSteps > 0 ? `TREND +${fcSteps}` : 'TREND',
         };
       }
 
       if (vis.type === 'scatter') {
-        const xIdx = vis.xCol >= 0 ? vis.xCol : numericCols[1]?.index ?? 0;
-        const yIdx = vis.metricCol >= 0 ? vis.metricCol : numericCols[0]?.index ?? 0;
-        const res = buildScatterSvg(
-          filteredRows,
-          xIdx,
-          yIdx,
-          cols[xIdx] || 'X',
-          cols[yIdx] || 'Y'
-        );
-        const rTxt =
-          res.pearson !== null
-            ? `<div class="pbi-trend-meta"><span>X: <b>${esc(cols[xIdx] || '')}</b></span><span>Y: <b>${esc(cols[yIdx] || '')}</b></span><span>Pearson r = <b style="color:${res.pearson >= 0 ? '#34d399' : '#f43f5e'};">${res.pearson.toFixed(3)}</b> (${res.count} điểm)</span></div>`
+        const pts: Array<{ x: number; y: number; label: string }> = [];
+        for (const r of filteredRows) {
+          const xv = parseNumberCell(r[vis.xCol]);
+          const yv = parseNumberCell(r[vis.metricCol]);
+          if (xv === null || yv === null) continue;
+          pts.push({ x: xv, y: yv, label: String(r[vis.dimCol] ?? 'Điểm') });
+        }
+        const xLbl = cols[vis.xCol] || 'X';
+        const res = buildScatterSvg(pts, xLbl, mLabel, activeColors, state.showGridlines);
+        const rBadge =
+          res.rVal !== null
+            ? `<div class="pbi-trend-meta"><span>Trục X: <b>${escHtml(xLbl)}</b></span><span>Trục Y: <b>${escHtml(mLabel)}</b></span><span>Pearson r = <b style="color:${Math.abs(res.rVal) >= 0.5 ? 'var(--pbi-green)' : 'var(--pbi-amber)'};">${res.rVal.toFixed(2)}</b></span></div>`
             : '';
-        return { bodyHtml: `${rTxt}${res.svg}`, badge: 'SCATTER XY' };
+        return { bodyHtml: `${rBadge}${res.svg}`, badge: 'SCATTER XY' };
       }
 
       if (vis.type === 'kpi') {
         const vals: number[] = [];
         const raws: string[] = [];
-        let sum = 0;
-        let max = -Infinity;
-        let min = Infinity;
         for (const r of filteredRows) {
-          const rawStr = String(r[vis.metricCol >= 0 ? vis.metricCol : vis.dimCol] ?? '').trim();
-          const v = vis.metricCol >= 0 ? parseNumberCell(r[vis.metricCol]) : 1;
-          if (vis.metricCol >= 0 && v === null && vis.agg !== 'distinct' && vis.agg !== 'count') continue;
-          const n = v ?? 1;
-          vals.push(n);
-          raws.push(rawStr);
-          sum += n;
-          if (n > max) max = n;
-          if (n < min) min = n;
+          const n = vis.metricCol >= 0 ? parseNumberCell(r[vis.metricCol]) : 1;
+          if (n !== null) {
+            vals.push(n);
+            raws.push(String(r[vis.metricCol >= 0 ? vis.metricCol : 0] ?? ''));
+          }
         }
-        const aggVal = computeAggregation(vals, raws, vis.agg);
-        const cnt = vals.length;
-        const html = `
-          <div class="pbi-focus-kpi">
-            <div class="pbi-focus-kpi-lbl">${esc(AGG_LABELS[vis.agg])} — ${esc(mLabel)}</div>
-            <div class="pbi-focus-kpi-val">${esc(fmtNum(aggVal))}</div>
-            <div class="pbi-focus-kpi-sub">TB: <b>${esc(fmtNum(cnt > 0 ? sum / cnt : 0))}</b> | Min: <b>${esc(fmtNum(min === Infinity ? 0 : min))}</b> | Max: <b>${esc(fmtNum(max === -Infinity ? 0 : max))}</b> | N = ${cnt}</div>
-          </div>`;
-        return { bodyHtml: html, badge: 'KPI CARD' };
+        const v = computeAggregation(vals, raws, vis.agg);
+        const mean = vals.length > 0 ? vals.reduce((s, x) => s + x, 0) / vals.length : 0;
+        const max = vals.length > 0 ? Math.max(...vals) : 0;
+        const min = vals.length > 0 ? Math.min(...vals) : 0;
+        const fillPct = max > min ? Math.max(8, Math.min(100, ((mean - min) / (max - min)) * 100)) : 65;
+        return {
+          badge: fmtNum(v),
+          bodyHtml: `
+            <div style="display:flex;flex-direction:column;justify-content:center;padding:12px 6px 4px;gap:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                <div style="font-size:32px;font-weight:900;color:var(--pbi-accent);line-height:1.1;font-variant-numeric:tabular-nums;">${escHtml(fmtNum(v))}</div>
+                ${buildSparklineSvg(vals.slice(-18), activeColors[0] || '#118DFF')}
+              </div>
+              <div class="pbi-kpi-bar" style="height:6px;"><div style="width:${fillPct.toFixed(1)}%;"></div></div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding-top:6px;border-top:1px solid var(--pbi-border-soft);font-size:11px;color:var(--pbi-text-2);">
+                <div><div style="font-size:9.5px;color:var(--pbi-muted);text-transform:uppercase;">Min</div><b>${escHtml(fmtNum(min))}</b></div>
+                <div><div style="font-size:9.5px;color:var(--pbi-muted);text-transform:uppercase;">Avg</div><b>${escHtml(fmtNum(mean))}</b></div>
+                <div><div style="font-size:9.5px;color:var(--pbi-muted);text-transform:uppercase;">Max</div><b>${escHtml(fmtNum(max))}</b></div>
+              </div>
+            </div>`,
+        };
       }
 
-      // Matrix
-      const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg);
-      const top = buckets.slice(0, vis.topN);
-      const maxVal = Math.max(...top.map((b) => Math.abs(b.value)), 1);
-      const sumVal = buckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
-      const html = `
-        <div class="pbi-matrix-wrap">
-          <table class="pbi-matrix">
-            <thead>
-              <tr>
-                <th>${esc(dLabel)}</th>
-                <th style="text-align:right;">Dòng</th>
-                <th style="text-align:right;">${esc(AGG_LABELS[vis.agg])}</th>
-                <th style="text-align:right;">Tỷ trọng</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${top
-                .map((b) => {
-                  const share = (Math.max(0, b.value) / sumVal) * 100;
-                  const barW = Math.max(4, (Math.abs(b.value) / maxVal) * 100);
-                  const isAct = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val === b.label;
-                  const tip = `${b.label}|${fmtNum(b.value)} (${share.toFixed(1)}%)|${b.count} dòng • Bấm để Cross-Filter`;
-                  return `<tr class="${isAct ? 'active' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${esc(b.label)}" data-pbi-tip="${esc(tip)}" style="cursor:pointer;">
-                    <td>${esc(b.label)}</td>
-                    <td style="text-align:right;color:#94a3b8;">${b.count}</td>
-                    <td style="text-align:right;font-weight:700;position:relative;">
-                      <span class="pbi-cell-bar" style="width:${barW.toFixed(1)}%;"></span>
-                      <span style="position:relative;z-index:1;">${esc(fmtNum(b.value))}</span>
-                    </td>
-                    <td style="text-align:right;color:#7dd3fc;">${share.toFixed(1)}%</td>
-                  </tr>`;
-                })
-                .join('')}
-            </tbody>
-          </table>
-        </div>`;
-      return { bodyHtml: html, badge: `MATRIX ${top.length}` };
+      // Default: Matrix Leaderboard
+      const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, sortMode).slice(0, Math.max(vis.topN, 12));
+      const totalV = buckets.reduce((s, b) => s + Math.max(0, b.value), 0) || 1;
+      const matMax = buckets.length > 0 ? Math.max(...buckets.map((b) => b.value)) : 0;
+      const matMin = buckets.length > 0 ? Math.min(...buckets.map((b) => b.value)) : 0;
+      return {
+        badge: `MATRIX (${buckets.length})`,
+        bodyHtml: `
+          <div class="pbi-matrix-wrap">
+            <table class="pbi-matrix">
+              <thead>
+                <tr><th>#</th><th>${escHtml(dLabel)}</th><th>${escHtml(AGG_LABELS[vis.agg])} (${escHtml(mLabel)})</th><th>Tỷ trọng</th><th>Dòng</th></tr>
+              </thead>
+              <tbody>
+                ${buckets
+                  .map((b, idx) => {
+                    const sh = ((Math.max(0, b.value) / totalV) * 100).toFixed(1);
+                    const isAct = state.crossFilter?.col === vis.dimCol && state.crossFilter?.val === b.label;
+                    const cfTag =
+                      state.conditionalFmt && buckets.length > 1
+                        ? b.value === matMax
+                          ? '<span class="pbi-cf-tag top">TOP</span>'
+                          : b.value === matMin
+                          ? '<span class="pbi-cf-tag low">MIN</span>'
+                          : ''
+                        : '';
+                    return `<tr class="${isAct ? 'active' : ''}" data-pbi-cf-col="${vis.dimCol}" data-pbi-cf-val="${escHtml(b.label)}" style="cursor:pointer;">
+                      <td>${idx + 1}</td><td><b>${escHtml(b.label)}</b>${cfTag}</td><td>${escHtml(fmtNum(b.value))}</td><td>${sh}%</td><td>${b.count}</td>
+                    </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>`,
+      };
     };
 
-    const barPresets: Array<{ key: QuickFilterPreset; label: string; title: string }> = [
-      { key: 'none', label: 'Tất cả', title: 'Hiển thị toàn bộ' },
-      { key: 'top10pct', label: 'Top 10%', title: 'Giữ >= phân vị P90' },
-      { key: 'above_avg', label: '> TB', title: 'Lớn hơn trung bình cột' },
-      { key: 'clean_iqr', label: 'Bỏ ngoại lai', title: 'Loại bỏ ngoại lai IQR' },
-    ];
-    const hasCustomPresetInDrawer =
-      state.quickFilter.preset !== 'none' &&
-      !barPresets.some((p) => p.key === state.quickFilter.preset);
+    const renderVisualCardHtml = (vis: VisualCardConfig, forceFull = false): string => {
+      const { bodyHtml, badge } = renderVisualBody(vis);
+      const isSel = state.editingKpiKey === null && vis.id === state.selectedVisualId;
+      const isTbl = state.tableModeVisualIds.has(vis.id);
+      const isMenuOpen = state.openMenuVisualId === vis.id;
+      const span = forceFull ? 12 : normalizeColSpan(vis.colSpan ?? vis.span);
+      const sortMode: VisualSortMode = vis.sortMode || 'desc';
+      const mLabel = vis.metricCol >= 0 ? cols[vis.metricCol] : 'Bản ghi';
+      const dLabel = cols[vis.dimCol] || 'Nhóm';
+      const subText =
+        vis.type === 'scatter'
+          ? `${cols[vis.xCol] || 'X'} vs ${mLabel}`
+          : vis.type === 'kpi' || vis.type === 'gauge'
+          ? `${AGG_LABELS[vis.agg]} • ${mLabel}`
+          : `${AGG_LABELS[vis.agg]} ${mLabel} theo ${dLabel}`;
 
-    const drawerBodyHtml =
-      state.filterDrawerTab === 'quick'
-        ? `<div class="pbi-qf-row">
-            <span class="pbi-drawer-lbl">Bộ lọc nhanh:</span>
-            <div class="pbi-qf-presets">
-              ${QF_PRESET_BTNS.map(
-                (p) =>
-                  `<button class="pbi-qf-btn ${state.quickFilter.preset === p.key ? 'active' : ''}" type="button" data-pbi-qf-preset="${p.key}" title="${esc(p.title)}">${esc(p.label)}</button>`
-              ).join('')}
+      const menuPopoverHtml = isMenuOpen
+        ? `
+          <div class="pbi-card-menu" data-pbi-card-menu-box="${vis.id}">
+            <div class="pbi-card-menu-sec">
+              <div class="pbi-card-menu-lbl">Sắp xếp dữ liệu</div>
+              <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+                <button class="pbi-chip-btn ${sortMode === 'desc' ? 'active' : ''}" type="button" data-pbi-menu-sort="${vis.id}" data-val="desc">Giảm ↓</button>
+                <button class="pbi-chip-btn ${sortMode === 'asc' ? 'active' : ''}" type="button" data-pbi-menu-sort="${vis.id}" data-val="asc">Tăng ↑</button>
+                <button class="pbi-chip-btn ${sortMode === 'alpha' ? 'active' : ''}" type="button" data-pbi-menu-sort="${vis.id}" data-val="alpha">A-Z</button>
+              </div>
             </div>
-          </div>
-          <div class="pbi-qf-row">
-            <select id="pbi-qf-multi-col" class="dash-select" style="max-width:140px;" title="Chọn cột lọc nhiều chip">
-              ${cols
-                .map(
-                  (c, ci) =>
-                    `<option value="${ci}" ${state.quickFilter.multiDimCol === ci ? 'selected' : ''}>Nhóm: ${esc(c)}</option>`
-                )
-                .join('')}
-            </select>
-            <button id="btn-pbi-qf-exclude" class="pbi-qf-btn ${state.quickFilter.multiExclude ? 'active' : ''}" type="button" title="Đảo lọc: loại trừ các chip đang chọn">${
-              state.quickFilter.multiExclude ? 'Chế độ: Loại trừ' : 'Chế độ: Giữ lại'
-            }</button>
-            <div class="pbi-qf-chips">
-              ${(() => {
-                const mc = state.quickFilter.multiDimCol;
-                if (mc < 0 || mc >= cols.length) return '';
-                return getColumnFrequencies(mc, allRows)
-                  .slice(0, 8)
-                  .map(([val, cnt]) => {
-                    const isSel = state.quickFilter.multiValues.includes(val);
-                    const cls = isSel ? (state.quickFilter.multiExclude ? 'excluded' : 'active') : '';
-                    return `<button class="pbi-qf-chip ${cls}" type="button" data-pbi-qf-chip="${esc(val)}" title="${esc(val)} (${cnt} dòng)">${esc(val)}</button>`;
-                  })
-                  .join('');
-              })()}
-            </div>
-          </div>
-          ${
-            state.slicerCols.length > 0
-              ? `<div class="pbi-qf-row">
-                  <span class="pbi-drawer-lbl">Slicers đang gắn:</span>
-                  ${state.slicerCols
-                    .map(
-                      (ci) =>
-                        `<span class="pbi-pill" style="display:inline-flex;align-items:center;gap:5px;">${esc(cols[ci])}<button class="pbi-slicer-rm" type="button" data-pbi-rm-slicer="${ci}" title="Gỡ Slicer" style="width:16px;height:16px;font-size:11px;border:none;background:transparent;">&times;</button></span>`
-                    )
-                    .join('')}
-                </div>`
-              : ''
-          }`
-        : state.filterDrawerTab === 'time'
-        ? `<div class="pbi-time-group">
-            <span class="pbi-drawer-lbl">Cột ngày:</span>
-            <select id="pbi-date-col-sel" class="dash-select" title="Cột thời gian">
-              <option value="-1" ${state.dateCol === -1 ? 'selected' : ''}>Chuỗi tuần tự</option>
-              ${dateCols
-                .map(
-                  (dc) =>
-                    `<option value="${dc.index}" ${state.dateCol === dc.index ? 'selected' : ''}>${esc(dc.name)}</option>`
-                )
-                .join('')}
-            </select>
             ${
-              state.dateCol >= 0
-                ? `<input id="pbi-date-from" class="dash-input" type="date" value="${esc(state.dateFrom)}" title="Từ ngày" />
-                   <input id="pbi-date-to" class="dash-input" type="date" value="${esc(state.dateTo)}" title="Đến ngày" />
-                   <div class="pbi-gran-group">
-                     ${(['day', 'week', 'month', 'quarter', 'year'] as TimeGranularity[])
-                       .map((g) => {
-                         const lblMap: Record<TimeGranularity, string> = {
-                           day: 'Ngày',
-                           week: 'Tuần',
-                           month: 'Tháng',
-                           quarter: 'Quý',
-                           year: 'Năm',
-                         };
-                         return `<button class="pbi-gran-btn ${state.granularity === g ? 'active' : ''}" type="button" data-pbi-gran="${g}">${lblMap[g]}</button>`;
-                       })
-                       .join('')}
-                   </div>`
+              !forceFull
+                ? `<div class="pbi-card-menu-sec">
+                    <div class="pbi-card-menu-lbl">Độ rộng trên lưới (12 cột)</div>
+                    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+                      ${SPAN_CYCLE.map(
+                        (sp) =>
+                          `<button class="pbi-chip-btn ${span === sp ? 'active' : ''}" type="button" data-pbi-menu-span="${vis.id}" data-val="${sp}">${SPAN_LABELS[sp]}</button>`
+                      ).join('')}
+                    </div>
+                  </div>`
                 : ''
             }
-            <select id="pbi-forecast-sel" class="dash-select" title="Dự báo OLS">
-              <option value="0" ${state.globalForecastSteps === 0 ? 'selected' : ''}>Dự báo: Tắt</option>
-              <option value="3" ${state.globalForecastSteps === 3 ? 'selected' : ''}>Dự báo +3 kỳ</option>
-              <option value="6" ${state.globalForecastSteps === 6 ? 'selected' : ''}>Dự báo +6 kỳ</option>
-            </select>
-          </div>`
-        : `<div class="pbi-qf-row">
-            <span class="pbi-drawer-lbl">Khoảng số:</span>
-            <select id="pbi-qf-range-col" class="dash-select" style="max-width:135px;" title="Chọn cột số lọc Min-Max">
-              <option value="-1" ${state.quickFilter.rangeCol < 0 ? 'selected' : ''}>Chọn cột số...</option>
-              ${numericCols
-                .map(
-                  (nc) =>
-                    `<option value="${nc.index}" ${state.quickFilter.rangeCol === nc.index ? 'selected' : ''}>${esc(nc.name)}</option>`
-                )
-                .join('')}
-            </select>
-            <input id="pbi-qf-min" class="dash-input" type="number" step="any" value="${esc(state.quickFilter.rangeMin)}" placeholder="Min" style="width:78px;" />
-            <input id="pbi-qf-max" class="dash-input" type="number" step="any" value="${esc(state.quickFilter.rangeMax)}" placeholder="Max" style="width:78px;" />
-            <button id="btn-pbi-qf-range" class="btn-tiny" type="button">Lọc số</button>
+            <div class="pbi-card-menu-div"></div>
+            <button class="pbi-card-menu-item" type="button" data-pbi-export-vis="${vis.id}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span>Xuất riêng SVG / CSV</span>
+            </button>
+            <button class="pbi-card-menu-item" type="button" data-pbi-dup="${vis.id}">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <span>Nhân bản biểu đồ</span>
+            </button>
+            ${
+              curPage.visuals.length > 1 && !forceFull
+                ? `<button class="pbi-card-menu-item danger" type="button" data-pbi-del="${vis.id}">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                    <span>Xóa biểu đồ</span>
+                  </button>`
+                : ''
+            }
           </div>
-          <div class="pbi-qf-row">
-            <span class="pbi-slicer-tag">fx FILTER</span>
-            <input id="pbi-qf-fx" class="dash-input" type="text" value="${esc(state.quickFilter.fxExpr)}" placeholder="vd: [Col] > COL_AVG([Col])" style="flex:1;min-width:170px;" />
-            <button id="btn-pbi-qf-fx" class="btn-tiny accent" type="button">Áp dụng fx</button>
-          </div>
-          <div class="pbi-qf-row" style="gap:5px;">
-            <span class="pbi-drawer-lbl">Mẫu nhanh:</span>
-            ${(() => {
-              const sampleCol = cols[primaryMetricCol >= 0 ? primaryMetricCol : numericCols[0]?.index ?? 0] || 'Value';
-              return `
-                <button class="pbi-fn-chip" type="button" data-pbi-qf-fx-sample="[${esc(sampleCol)}] > COL_AVG([${esc(sampleCol)}])">&gt; TB cột</button>
-                <button class="pbi-fn-chip" type="button" data-pbi-qf-fx-sample="ABS(ZSCORE([${esc(sampleCol)}])) > 1.5">Ngoại lai |Z|&gt;1.5</button>
-                <button class="pbi-fn-chip" type="button" data-pbi-qf-fx-sample="RANK_PCT([${esc(sampleCol)}]) >= 90">Top P90</button>
-              `;
-            })()}
-            ${qfResult.fxError ? `<span class="pbi-qf-err">${esc(qfResult.fxError)}</span>` : ''}
-          </div>`;
+        `
+        : '';
 
-    const tplButtons: Array<{ key: ReportTemplateKey; label: string }> = [
-      { key: 'executive', label: 'Executive' },
-      { key: 'pareto', label: 'Pareto 80/20' },
-      { key: 'anomaly', label: 'Bất thường' },
-      { key: 'forecast', label: 'Dự báo' },
-    ];
-
-    const reportHtml = `
-      <div class="pbi-workspace ${state.sidebarOpen ? '' : 'sidebar-hidden'}">
-        <div class="pbi-main-col">
-          <!-- THANH 2: TEMPLATES, SLICERS & QUICK PRESETS -->
-          <div id="pbi-slicer-dropzone" class="pbi-quick-strip pbi-slicer-dropzone">
-            <div class="pbi-quick-left">
-              <div class="pbi-tpl-group" title="Chuyển nhanh mẫu báo cáo chuyên gia">
-                ${tplButtons
-                  .map(
-                    (tb) =>
-                      `<button class="pbi-tpl-btn ${state.activeTemplate === tb.key ? 'active' : ''}" type="button" data-pbi-tpl="${tb.key}">${tb.label}</button>`
-                  )
-                  .join('')}
+      return `
+        <div class="pbi-visual-card span-${span} ${isSel ? 'selected' : ''} ${isMenuOpen ? 'menu-open' : ''}" data-pbi-card="${vis.id}">
+          <div class="pbi-card-head" title="Bấm để chọn & chỉnh sửa ở khung Visualizations • Kéo tiêu đề để di chuyển">
+            <div style="display:flex;align-items:flex-start;gap:6px;min-width:0;flex:1;">
+              <span class="pbi-drag-grip" style="margin-top:3px;" aria-hidden="true">
+                <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3.5" r="1.3"/><circle cx="11" cy="3.5" r="1.3"/><circle cx="5" cy="8" r="1.3"/><circle cx="11" cy="8" r="1.3"/><circle cx="5" cy="12.5" r="1.3"/><circle cx="11" cy="12.5" r="1.3"/></svg>
+              </span>
+              <div class="pbi-card-title-wrap">
+                <div class="pbi-card-title">${escHtml(vis.title)}</div>
+                <div class="pbi-card-sub">${escHtml(subText)}</div>
               </div>
-              ${state.slicerCols
-                .slice(0, 2)
-                .map((ci) => {
-                  const vals = getColumnFrequencies(ci, allRows)
-                    .map(([v]) => v)
-                    .filter((v) => v !== '(Trống)')
-                    .sort((a, b) => a.localeCompare(b));
-                  const cur = state.slicers[ci] || '';
-                  return `<select class="dash-select pbi-slicer-sel" data-pbi-slicer="${ci}" title="Lọc theo ${esc(cols[ci])}">
-                    <option value="">${esc(cols[ci])}: Tất cả (${vals.length})</option>
-                    ${vals
-                      .slice(0, 80)
-                      .map((v) => `<option value="${esc(v)}" ${cur === v ? 'selected' : ''}>${esc(v)}</option>`)
-                      .join('')}
-                  </select>`;
-                })
-                .join('')}
             </div>
-
-            <div class="pbi-quick-mid">
-              ${barPresets
-                .map(
-                  (p) =>
-                    `<button class="pbi-qf-btn ${state.quickFilter.preset === p.key ? 'active' : ''}" type="button" data-pbi-qf-preset="${p.key}" title="${esc(p.title)}">${esc(p.label)}</button>`
-                )
-                .join('')}
-              ${
-                hasCustomPresetInDrawer
-                  ? `<span class="pbi-pill">${esc(QF_PRESET_BTNS.find((x) => x.key === state.quickFilter.preset)?.label || state.quickFilter.preset)}</span>`
-                  : ''
-              }
-            </div>
-
-            <div class="pbi-quick-right">
-              ${
-                activeFilterPills.length > 0
-                  ? `<button id="btn-pbi-reset" class="btn-tiny danger" type="button">Đặt lại (${activeFilterPills.length})</button>`
-                  : ''
-              }
+            <div class="pbi-card-right">
+              <span class="pbi-card-kicker">${escHtml(badge)}</span>
+              <div class="pbi-card-tools">
+                <button class="pbi-icon-act ${isTbl ? 'active' : ''}" type="button" data-pbi-show-tbl="${vis.id}" title="Xem dạng bảng dữ liệu (Show as a Table)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+                </button>
+                <button class="pbi-icon-act ${state.focusVisualId === vis.id ? 'active' : ''}" type="button" data-pbi-focus="${vis.id}" title="${state.focusVisualId === vis.id ? 'Thu nhỏ về báo cáo' : 'Phóng to Focus Mode'}">
+                  ${
+                    state.focusVisualId === vis.id
+                      ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+                      : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>'
+                  }
+                </button>
+                <button class="pbi-icon-act ${isMenuOpen ? 'active' : ''}" type="button" data-pbi-card-menu="${vis.id}" title="Tùy chọn biểu đồ (Sắp xếp, Độ rộng, Xuất, Nhân bản, Xóa)">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+                </button>
+              </div>
             </div>
           </div>
+          ${menuPopoverHtml}
+          <div style="flex:1;min-height:0;">${bodyHtml}</div>
+          ${!forceFull ? `<div class="pbi-resize-handle" data-pbi-resize="${vis.id}" title="Kéo cạnh phải để đổi kích thước cột"></div>` : ''}
+        </div>`;
+    };
 
-          ${
-            state.filterDrawerOpen
-              ? `<div class="pbi-filter-drawer">
-                  <div class="pbi-drawer-head">
-                    <div class="pbi-drawer-tabs">
-                      <button class="pbi-drawer-tab ${state.filterDrawerTab === 'quick' ? 'active' : ''}" type="button" data-pbi-dtab="quick">Lọc nhanh &amp; Nhóm</button>
-                      <button class="pbi-drawer-tab ${state.filterDrawerTab === 'time' ? 'active' : ''}" type="button" data-pbi-dtab="time">Thời gian &amp; Dự báo</button>
-                      <button class="pbi-drawer-tab ${state.filterDrawerTab === 'fx' ? 'active' : ''}" type="button" data-pbi-dtab="fx">Khoảng số &amp; fx</button>
+    // ==================== RIBBON BODY PER TAB (STREAMLINED, ZERO DUPLICATION) ====================
+    let ribbonBodyHtml = '';
+    if (state.ribbonTab === 'home') {
+      ribbonBodyHtml = `
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn ${state.activeTemplate === 'executive' ? 'active' : ''}" type="button" data-pbi-tpl="executive">Điều Hành</button>
+          <button class="pbi-rib-btn ${state.activeTemplate === 'pareto' ? 'active' : ''}" type="button" data-pbi-tpl="pareto">Pareto 80/20</button>
+          <button class="pbi-rib-btn ${state.activeTemplate === 'anomaly' ? 'active' : ''}" type="button" data-pbi-tpl="anomaly">Ngoại Lai</button>
+          <button class="pbi-rib-btn ${state.activeTemplate === 'forecast' ? 'active' : ''}" type="button" data-pbi-tpl="forecast">Dự Báo</button>
+        </div>
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn primary" type="button" data-pbi-new-type="column">+ Cột</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-new-type="treemap">+ Treemap</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-new-type="waterfall">+ Thác Nước</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-new-type="gauge">+ Gauge</button>
+        </div>
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn ${state.showNarrative ? 'active' : ''}" type="button" id="btn-pbi-toggle-narrative">Smart Narrative</button>
+          ${activeFilterPills.length > 0 ? `<button class="pbi-rib-btn danger" type="button" id="btn-pbi-reset-all">Xóa Lọc (${activeFilterPills.length})</button>` : ''}
+        </div>
+      `;
+    } else if (state.ribbonTab === 'insert') {
+      ribbonBodyHtml = `
+        <div class="pbi-rib-group" style="border-right:none;">
+          ${VISUAL_TYPES.map(
+            (vt) =>
+              `<button class="pbi-rib-btn" type="button" data-pbi-new-type="${vt.type}" title="Thêm mới ${escHtml(vt.label)}">${vt.svg}<span>${escHtml(vt.short)}</span></button>`
+          ).join('')}
+        </div>
+      `;
+    } else if (state.ribbonTab === 'modeling') {
+      ribbonBodyHtml = `
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn" type="button" data-pbi-qm="pct_total">+ % Tổng</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-qm="zscore">+ Z-Score</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-qm="rank_pct">+ Hạng %</button>
+          <button class="pbi-rib-btn" type="button" data-pbi-qm="above_avg">+ Vượt TB</button>
+        </div>
+        <div class="pbi-rib-group">
+          ${(['day', 'week', 'month', 'quarter', 'year'] as TimeGranularity[])
+            .map(
+              (g) =>
+                `<button class="pbi-rib-btn ${state.granularity === g ? 'active' : ''}" type="button" data-pbi-gran="${g}">${
+                  g === 'day' ? 'Ngày' : g === 'week' ? 'Tuần' : g === 'month' ? 'Tháng' : g === 'quarter' ? 'Quý' : 'Năm'
+                }</button>`
+            )
+            .join('')}
+        </div>
+        <div class="pbi-rib-group">
+          <label style="font-size:10.5px;color:var(--pbi-muted);font-weight:600;">Dự báo:</label>
+          <select id="pbi-rib-forecast-sel" class="pbi-win-select">
+            <option value="0" ${state.globalForecastSteps === 0 ? 'selected' : ''}>Tắt</option>
+            <option value="3" ${state.globalForecastSteps === 3 ? 'selected' : ''}>+3 kỳ</option>
+            <option value="6" ${state.globalForecastSteps === 6 ? 'selected' : ''}>+6 kỳ</option>
+            <option value="12" ${state.globalForecastSteps === 12 ? 'selected' : ''}>+12 kỳ</option>
+          </select>
+        </div>
+      `;
+    } else {
+      ribbonBodyHtml = `
+        <div class="pbi-rib-group">
+          ${(Object.keys(PBI_PALETTES) as PbiPaletteKey[])
+            .map((pk) => {
+              const pal = PBI_PALETTES[pk];
+              return `<button class="pbi-theme-swatch-btn ${state.paletteKey === pk ? 'active' : ''}" type="button" data-pbi-palette="${pk}">
+                <span class="pbi-swatch-dots">${pal.colors.slice(0, 4).map((c) => `<i style="background:${c};"></i>`).join('')}</span>
+                <span>${escHtml(pal.label)}</span>
+              </button>`;
+            })
+            .join('')}
+        </div>
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn ${state.conditionalFmt ? 'active' : ''}" type="button" id="btn-pbi-toggle-cf">Định Dạng Top/Min</button>
+        </div>
+        <div class="pbi-rib-group">
+          <button class="pbi-rib-btn primary" type="button" id="btn-pbi-export-html">Xuất HTML / PDF</button>
+          <button class="pbi-rib-btn" type="button" id="btn-pbi-export-clean">Xuất CSV</button>
+          <button class="pbi-rib-btn" type="button" id="btn-pbi-save-tpl">Lưu Layout</button>
+          <button class="pbi-rib-btn" type="button" id="btn-pbi-load-tpl">Nạp Layout</button>
+        </div>
+      `;
+    }
+
+    // ==================== CENTER STAGE CONTENT PER VIEW RAIL ====================
+    let centerStageHtml = '';
+    let renderedGridHtmlForExport = '';
+
+    if (state.viewMode === 'report') {
+      const focusVis = state.focusVisualId ? curPage.visuals.find((v) => v.id === state.focusVisualId) || null : null;
+      const slicerChipsHtml = state.slicerCols
+        .map((ci) => {
+          const uniq = [...new Set(allRows.map((r) => String(r[ci] ?? '').trim() || '(Trống)'))].sort().slice(0, 60);
+          const cur = state.slicers[ci] || '';
+          return `
+            <div class="pbi-slicer-chip">
+              <label>${escHtml(cols[ci] || `Cột ${ci}`)}:</label>
+              <select class="pbi-win-select pbi-slicer-sel" data-pbi-slicer="${ci}">
+                <option value="">Tất cả (${uniq.length})</option>
+                ${uniq.map((u) => `<option value="${escHtml(u)}" ${cur === u ? 'selected' : ''}>${escHtml(u)}</option>`).join('')}
+              </select>
+              <button class="pbi-icon-act danger" type="button" data-pbi-rm-slicer="${ci}" title="Gỡ Slicer">&times;</button>
+            </div>`;
+        })
+        .join('');
+
+      renderedGridHtmlForExport = curPage.visuals.map((v) => renderVisualCardHtml(v, false)).join('');
+
+      const zoomStyle =
+        state.zoomPct === 100
+          ? 'transform:none;width:100%;'
+          : `transform:scale(${state.zoomPct / 100});width:${(10000 / state.zoomPct).toFixed(2)}%;`;
+
+      centerStageHtml = `
+        <div class="pbi-stage-scroll">
+          <div class="pbi-report-canvas-inner" style="${zoomStyle}">
+            ${
+              focusVis
+                ? `
+                  <div class="pbi-focus-bar">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <button id="btn-pbi-exit-focus" class="pbi-rib-btn primary" type="button">&larr; Quay Lại Báo Cáo</button>
+                      <span style="font-weight:700;font-size:12.5px;">Focus Mode: ${escHtml(focusVis.title)}</span>
                     </div>
-                    <button id="btn-pbi-close-drawer" class="pbi-mini-icon" type="button" title="Đóng ngăn lọc">&times;</button>
+                    <span style="font-size:11px;color:var(--pbi-muted);">Bấm vào bất kỳ nhóm nào để Cross-Filter toàn tập</span>
                   </div>
-                  <div class="pbi-drawer-body">${drawerBodyHtml}</div>
-                </div>`
-              : ''
-          }
+                  <div class="pbi-visual-grid">${renderVisualCardHtml(focusVis, true)}</div>
+                `
+                : `
+                  ${
+                    state.showNarrative
+                      ? `
+                        <div class="pbi-narrative-banner">
+                          <div>
+                            <div class="pbi-narrative-title">
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
+                              <span>SMART NARRATIVE (TÓM TẮT ĐIỀU HÀNH ĐỘNG)</span>
+                            </div>
+                            <div class="pbi-narrative-text">${narrativeHtml}</div>
+                          </div>
+                          <button id="btn-pbi-hide-narrative" class="pbi-icon-act" type="button" title="Ẩn Smart Narrative">&times;</button>
+                        </div>
+                      `
+                      : ''
+                  }
 
-          ${
-            activeFilterPills.length > 0
-              ? `<div class="pbi-active-pills">${activeFilterPills
-                  .map((p) => `<span class="pbi-pill">${esc(p.label)}</span>`)
-                  .join('')}</div>`
-              : ''
-          }
+                  <div class="pbi-slicer-strip" data-pbi-slicer-drop="1" title="Kéo bất kỳ cột nào từ khung Dữ liệu thả vào đây để thêm Slicer">
+                    <span style="font-size:10px;font-weight:700;color:var(--pbi-muted);text-transform:uppercase;">Slicers:</span>
+                    ${slicerChipsHtml || `<span style="font-size:11px;color:var(--pbi-muted);">Kéo cột vào đây để tạo Slicer</span>`}
+                    ${activeFilterPills
+                      .map(
+                        (p) =>
+                          `<span class="pbi-filter-pill"><span>${escHtml(p.label)}</span><button class="pbi-pill-rm" type="button" data-pbi-rm-pill="${escHtml(p.rmKind)}" data-pbi-rm-key="${escHtml(p.rmKey || '')}" title="Gỡ bộ lọc này">&times;</button></span>`
+                      )
+                      .join('')}
+                    ${
+                      activeFilterPills.length > 0
+                        ? `<button id="btn-pbi-reset-inline" class="pbi-rib-btn danger" type="button" style="margin-left:auto;padding:2px 7px;">Xóa Lọc</button>`
+                        : ''
+                    }
+                  </div>
 
-          <!-- DRAGGABLE KPI CARDS ROW -->
-          <div class="pbi-kpi-row">
-            ${state.kpiOrder.map((k) => kpiCardMap[k]).join('')}
-          </div>
+                  <div class="pbi-kpi-grid">${kpiStripHtml}</div>
 
-          <!-- 12-COLUMN DRAGGABLE & RESIZABLE VISUALS GRID -->
-          <div class="pbi-grid">
-            ${state.visuals
-              .map((vis) => {
-                const { bodyHtml, badge } = renderVisualBody(vis);
-                const isSel = vis.id === state.selectedVisualId;
-                const colSpan = normalizeColSpan(vis.colSpan ?? vis.span);
-                return `
-                  <div class="pbi-tile pbi-col-${colSpan} ${isSel ? 'selected' : ''}" data-pbi-card="${vis.id}">
-                    <div class="pbi-tile-head" title="Kéo tiêu đề để đổi vị trí • Kéo góc phải dưới để đổi cỡ">
-                      <div class="pbi-tile-title-wrap">
-                        <span class="pbi-drag-grip">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="9" cy="6" r="1.8"/><circle cx="15" cy="6" r="1.8"/><circle cx="9" cy="12" r="1.8"/><circle cx="15" cy="12" r="1.8"/><circle cx="9" cy="18" r="1.8"/><circle cx="15" cy="18" r="1.8"/></svg>
-                        </span>
-                        <span class="pbi-tile-title" title="${esc(vis.title)}">${esc(vis.title)}</span>
-                      </div>
-                      <div class="pbi-tile-actions">
-                        <span class="pbi-tile-badge">${esc(badge)}</span>
-                        <button class="pbi-mini-icon" type="button" data-pbi-edit="${vis.id}" title="Mở Sidebar tùy chỉnh card này">Sửa</button>
-                        <button class="pbi-mini-icon" type="button" data-pbi-span="${vis.id}" title="Đổi cỡ 1/3 -> 1/2 -> 2/3 -> Full">${SPAN_LABELS[colSpan]}</button>
-                        <button class="pbi-mini-icon" type="button" data-pbi-dup="${vis.id}" title="Nhân bản biểu đồ">+</button>
-                        ${
-                          state.visuals.length > 1
-                            ? `<button class="pbi-mini-icon danger" type="button" data-pbi-del="${vis.id}" title="Xóa biểu đồ">&times;</button>`
-                            : ''
-                        }
-                      </div>
-                    </div>
-                    <div class="pbi-tile-body">${bodyHtml}</div>
-                    <div class="pbi-resize-handle" data-pbi-resize="${vis.id}" title="Kéo ngang để đổi độ rộng (4 / 6 / 8 / 12 cột)"></div>
-                  </div>`;
-              })
-              .join('')}
+                  <div class="pbi-visual-grid">${renderedGridHtmlForExport}</div>
+                `
+            }
           </div>
         </div>
+      `;
+    } else if (state.viewMode === 'data') {
+      // POWER BI TABLE / DATA VIEW
+      const q = state.dataViewSearch.trim().toLowerCase();
+      let viewRows = q
+        ? filteredRows.filter((r) => r.some((cell) => String(cell ?? '').toLowerCase().includes(q)))
+        : filteredRows.slice();
+      if (state.dataViewSortCol >= 0) {
+        const sc = state.dataViewSortCol;
+        const mult = state.dataViewSortAsc ? 1 : -1;
+        viewRows = viewRows.slice().sort((a, b) => {
+          const an = parseNumberCell(a[sc]);
+          const bn = parseNumberCell(b[sc]);
+          if (an !== null && bn !== null) return (an - bn) * mult;
+          return String(a[sc] ?? '').localeCompare(String(b[sc] ?? '')) * mult;
+        });
+      }
+      centerStageHtml = `
+        <div class="pbi-stage-scroll" style="display:flex;flex-direction:column;gap:10px;">
+          <div class="pbi-pq-box" style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div style="display:flex;align-items:center;gap:8px;">
+              <span style="font-weight:700;font-size:12.5px;">Table View: ${escHtml(analysis.file_name)}</span>
+              <span class="pbi-card-badge">${fmtNum(viewRows.length)} dòng x ${cols.length} cột</span>
+              ${state.pqSteps.length > 0 ? `<span class="pbi-card-badge" style="background:rgba(242,200,17,0.25);">Đã áp dụng ${state.pqSteps.length} bước Power Query</span>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <input id="pbi-dv-search" class="pbi-win-input" type="text" value="${escHtml(state.dataViewSearch)}" placeholder="Tìm nhanh trong bảng..." style="width:210px;" />
+              <button id="btn-pbi-dv-csv" class="pbi-rib-btn primary" type="button">Xuất CSV</button>
+            </div>
+          </div>
+          <div class="pbi-matrix-wrap" style="max-height:none;flex:1;background:var(--pbi-surface);">
+            <table class="pbi-matrix">
+              <thead>
+                <tr>
+                  <th style="width:42px;">#</th>
+                  ${schema
+                    .map((c) => {
+                      const arrow = state.dataViewSortCol === c.index ? (state.dataViewSortAsc ? ' ^' : ' v') : '';
+                      const ico = c.isCalculated ? 'fx' : c.kind === 'number' ? 'Σ' : c.kind === 'date' ? 'D' : 'Abc';
+                      return `<th data-pbi-dv-sort="${c.index}" style="cursor:pointer;" title="Bấm để sắp xếp cột ${escHtml(c.name)}">
+                        <span class="pbi-field-ico ${c.isCalculated ? 'fx' : c.kind === 'number' ? 'num' : c.kind === 'date' ? 'date' : 'cat'}" style="margin-right:4px;">${ico}</span>${escHtml(c.name)}${arrow}
+                      </th>`;
+                    })
+                    .join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${viewRows
+                  .slice(0, 150)
+                  .map(
+                    (r, idx) =>
+                      `<tr><td style="color:var(--pbi-muted);">${idx + 1}</td>${cols
+                        .map((_, ci) => `<td>${escHtml(r[ci] ?? '')}</td>`)
+                        .join('')}</tr>`
+                  )
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          ${viewRows.length > 150 ? `<div style="font-size:10.5px;color:var(--pbi-muted);text-align:right;">Đang hiển thị 150 / ${fmtNum(viewRows.length)} dòng đầu tiên (dùng ô tìm kiếm để lọc sâu hơn).</div>` : ''}
+        </div>
+      `;
+    } else if (state.viewMode === 'model') {
+      // POWER BI MODEL / SCHEMA & CORRELATION VIEW
+      const pearson = computePearsonMatrix(filteredRows, numericCols, parseNumberCell);
+      centerStageHtml = `
+        <div class="pbi-stage-scroll">
+          <div class="pbi-model-grid">
+            <div class="pbi-erd-card">
+              <div class="pbi-erd-head">
+                <span>${escHtml(analysis.file_name)}</span>
+                <span class="pbi-card-badge">${fmtNum(allRows.length)} dòng</span>
+              </div>
+              <div>
+                ${schema
+                  .map((c) => {
+                    let nonEmpty = 0;
+                    for (const r of allRows) {
+                      if (String(r[c.index] ?? '').trim() !== '') nonEmpty += 1;
+                    }
+                    const fillPct = allRows.length > 0 ? Math.round((nonEmpty / allRows.length) * 100) : 100;
+                    const ico = c.isCalculated ? 'fx' : c.kind === 'number' ? 'Σ' : c.kind === 'date' ? 'D' : 'Abc';
+                    const cls = c.isCalculated ? 'fx' : c.kind === 'number' ? 'num' : c.kind === 'date' ? 'date' : 'cat';
+                    return `<div class="pbi-erd-col-row">
+                      <div style="display:flex;align-items:center;gap:6px;min-width:0;">
+                        <span class="pbi-field-ico ${cls}">${ico}</span>
+                        <span style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(c.name)}</span>
+                      </div>
+                      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;font-size:10px;color:var(--pbi-muted);">
+                        <span>${c.uniqueCount} duy nhất</span>
+                        <span style="color:${fillPct >= 95 ? 'var(--pbi-green)' : 'var(--pbi-amber)'};font-weight:700;">${fillPct}%</span>
+                      </div>
+                    </div>`;
+                  })
+                  .join('')}
+              </div>
+            </div>
 
-        ${
-          state.sidebarOpen
-            ? `<aside class="pbi-sidebar">
-                <div class="pbi-panel">
-                  <div class="pbi-panel-head">
-                    <span>VISUALIZATIONS</span>
-                    <button id="btn-pbi-add-from-side" class="pbi-mini-icon" type="button" title="Tạo biểu đồ mới">+ Mới</button>
+            <div style="display:flex;flex-direction:column;gap:12px;">
+              <div class="pbi-pq-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                  <span style="font-weight:700;font-size:12px;">MA TRẬN TƯƠNG QUAN PEARSON (BẤM Ô ĐỂ VẼ SCATTER XY)</span>
+                  <span class="pbi-card-badge">${pearson.cols.length} cột số</span>
+                </div>
+                ${
+                  pearson.cols.length >= 2
+                    ? `<div style="overflow-x:auto;">
+                        <table class="pbi-corr-matrix-tbl">
+                          <thead>
+                            <tr><th>Cột</th>${pearson.cols.map((c) => `<th>${escHtml(c.name.slice(0, 12))}</th>`).join('')}</tr>
+                          </thead>
+                          <tbody>
+                            ${pearson.cols
+                              .map(
+                                (rowCol, i) => `<tr>
+                                  <th style="text-align:left;">${escHtml(rowCol.name.slice(0, 14))}</th>
+                                  ${pearson.matrix[i]
+                                    .map((rVal, j) => {
+                                      const abs = Math.abs(rVal);
+                                      const bg =
+                                        i === j
+                                          ? 'var(--pbi-surface-3)'
+                                          : rVal >= 0
+                                          ? `rgba(16, 124, 16, ${(abs * 0.45).toFixed(2)})`
+                                          : `rgba(209, 52, 56, ${(abs * 0.45).toFixed(2)})`;
+                                      const clickAttrs =
+                                        i !== j
+                                          ? `class="pbi-corr-click" data-pbi-corr-x="${pearson.cols[j].index}" data-pbi-corr-y="${rowCol.index}"`
+                                          : '';
+                                      return `<td ${clickAttrs} style="background:${bg};font-weight:${abs >= 0.5 && i !== j ? 800 : 500};" title="${escHtml(rowCol.name)} vs ${escHtml(pearson.cols[j].name)}: r = ${rVal.toFixed(3)}${i !== j ? ' — Bấm để tạo biểu đồ Scatter XY' : ''}">${rVal.toFixed(2)}</td>`;
+                                    })
+                                    .join('')}
+                                </tr>`
+                              )
+                              .join('')}
+                          </tbody>
+                        </table>
+                      </div>`
+                    : `<div class="pbi-empty">Cần ít nhất 2 cột số để dựng ma trận tương quan.</div>`
+                }
+              </div>
+
+              <div class="pbi-pq-box">
+                <div style="font-weight:700;font-size:12px;margin-bottom:6px;">HỒ SƠ THỐNG KÊ NHANH CÁC CỘT SỐ</div>
+                <div class="pbi-matrix-wrap">
+                  <table class="pbi-matrix">
+                    <thead><tr><th>Cột</th><th>Tổng</th><th>Trung bình</th><th>Trung vị</th><th>Min</th><th>Max</th><th>P90</th></tr></thead>
+                    <tbody>
+                      ${numericCols
+                        .map((nc) => {
+                          const st = colStatsMap.get(nc.name);
+                          if (!st) return '';
+                          return `<tr>
+                            <td><b>${escHtml(nc.name)}</b></td>
+                            <td>${escHtml(fmtNum(st.sum))}</td>
+                            <td>${escHtml(fmtNum(st.avg))}</td>
+                            <td>${escHtml(fmtNum(st.median))}</td>
+                            <td>${escHtml(fmtNum(st.min))}</td>
+                            <td>${escHtml(fmtNum(st.max))}</td>
+                            <td>${escHtml(fmtNum(st.p90))}</td>
+                          </tr>`;
+                        })
+                        .join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    } else {
+      // POWER QUERY & DAX EDITOR SUB-VIEW
+      const a = numericCols[0]?.name || 'A';
+      const b = numericCols[1]?.name || a;
+      const daxFns = [
+        { label: 'DIVIDE(a,b)', tpl: `DIVIDE([${a}], [${b}], 0)` },
+        { label: 'PCT_OF_TOTAL', tpl: `ROUND(PCT_OF_TOTAL([${a}]), 2)` },
+        { label: 'ZSCORE', tpl: `ROUND(ZSCORE([${a}]), 2)` },
+        { label: 'RANK_PCT', tpl: `ROUND(RANK_PCT([${a}]), 1)` },
+        { label: 'IF(>TB)', tpl: `IF([${a}] > COL_AVG([${a}]), 1, 0)` },
+        { label: 'ROUND(,2)', tpl: `ROUND([${a}], 2)` },
+      ];
+
+      centerStageHtml = `
+        <div class="pbi-stage-scroll">
+          <div class="pbi-pq-layout">
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <div class="pbi-pq-box">
+                <div style="font-weight:700;font-size:11.5px;">1. LÀM SẠCH &amp; CHUẨN HÓA DỮ LIỆU (POWER QUERY)</div>
+                <div class="pbi-pq-row">
+                  <button id="btn-pq-dedup" class="pbi-rib-btn accent-outline" type="button">+ Xóa Dòng Trùng</button>
+                  <button id="btn-pq-trim" class="pbi-rib-btn accent-outline" type="button">+ Chuẩn Hóa Khoảng Trắng</button>
+                  <select id="pq-fill-col" class="pbi-win-select">
+                    <option value="__ALL__">Tất cả cột</option>
+                    ${cols.map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('')}
+                  </select>
+                  <select id="pq-fill-strategy" class="pbi-win-select">
+                    <option value="mean">Điền Trung Bình</option>
+                    <option value="median">Điền Trung Vị</option>
+                    <option value="zero">Điền 0</option>
+                    <option value="na">Điền N/A</option>
+                    <option value="drop_row">Xóa Dòng Thiếu</option>
+                  </select>
+                  <button id="btn-pq-fill" class="pbi-rib-btn primary" type="button">+ Xử Lý Ô Trống</button>
+                </div>
+              </div>
+
+              <div class="pbi-pq-box">
+                <div style="font-weight:700;font-size:11.5px;">2. LỌC DÒNG THEO ĐIỀU KIỆN</div>
+                <div class="pbi-pq-row">
+                  <select id="pq-flt-col" class="pbi-win-select">
+                    ${cols.map((c) => `<option value="${escHtml(c)}">${escHtml(c)}</option>`).join('')}
+                  </select>
+                  <select id="pq-flt-op" class="pbi-win-select">
+                    <option value="contains">Chứa (contains)</option>
+                    <option value="eq">Bằng (=)</option>
+                    <option value="neq">Khác (!=)</option>
+                    <option value="gt">&gt;</option>
+                    <option value="gte">&gt;=</option>
+                    <option value="lt">&lt;</option>
+                    <option value="lte">&lt;=</option>
+                    <option value="not_empty">Không rỗng</option>
+                  </select>
+                  <input id="pq-flt-val" class="pbi-win-input" type="text" placeholder="Giá trị lọc..." style="flex:1;min-width:100px;" />
+                  <button id="btn-pq-filter" class="pbi-rib-btn primary" type="button">+ Thêm Bước Lọc</button>
+                </div>
+              </div>
+
+              <div class="pbi-pq-box">
+                <div style="font-weight:700;font-size:11.5px;">3. TẠO CỘT TÍNH TOÁN (DAX-LITE FORMULA ENGINE)</div>
+                <div class="pbi-pq-row">
+                  <input id="pq-calc-name" class="pbi-win-input" type="text" placeholder="Tên cột mới (vd: Bien_Loi_Nhuan)" style="width:170px;" />
+                  <input id="pq-calc-formula" class="pbi-win-input" type="text" placeholder="vd: [${a}] - [${b}] hoặc ROUND(PCT_OF_TOTAL([${a}]), 2)" style="flex:1;min-width:180px;" />
+                  <button id="btn-pq-calc" class="pbi-rib-btn primary" type="button">+ Tạo Cột DAX</button>
+                </div>
+                <div class="pbi-pq-row">
+                  <span style="font-size:10px;color:var(--pbi-muted);font-weight:700;">Cột:</span>
+                  ${numericCols.slice(0, 7).map((nc) => `<button class="pbi-chip-btn" type="button" data-pq-insert="[${escHtml(nc.name)}]">[${escHtml(nc.name)}]</button>`).join('')}
+                </div>
+                <div class="pbi-pq-row">
+                  <span style="font-size:10px;color:var(--pbi-muted);font-weight:700;">Hàm DAX:</span>
+                  ${daxFns.map((fn) => `<button class="pbi-chip-btn" type="button" data-pq-insert="${escHtml(fn.tpl)}">${escHtml(fn.label)}</button>`).join('')}
+                </div>
+              </div>
+
+              <div class="pbi-pq-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <span style="font-weight:700;font-size:11.5px;">XEM TRƯỚC SAU BIẾN ĐỔI (${fmtNum(allRows.length)} dòng x ${cols.length} cột)</span>
+                  <span class="pbi-card-badge">PREVIEW 20</span>
+                </div>
+                <div class="pbi-matrix-wrap">
+                  <table class="pbi-matrix">
+                    <thead><tr>${cols.map((c) => `<th>${escHtml(c)}</th>`).join('')}</tr></thead>
+                    <tbody>
+                      ${allRows.slice(0, 20).map((r) => `<tr>${cols.map((_, ci) => `<td>${escHtml(r[ci] ?? '')}</td>`).join('')}</tr>`).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <div class="pbi-pq-box" style="display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--pbi-border-soft);padding-bottom:6px;">
+                <span style="font-weight:700;font-size:11.5px;">APPLIED STEPS (${state.pqSteps.length})</span>
+                ${state.pqSteps.length > 0 ? `<button id="btn-pq-clear-all" class="pbi-rib-btn danger" type="button" style="padding:2px 6px;">Đặt lại gốc</button>` : ''}
+              </div>
+              ${
+                state.pqSteps.length > 0
+                  ? state.pqSteps
+                      .map((st, idx) => {
+                        const stat = transformed.stepStats[idx];
+                        return `<div style="padding:6px 8px;border:1px solid var(--pbi-border-soft);border-radius:5px;background:var(--pbi-surface-2);opacity:${st.enabled ? 1 : 0.5};">
+                          <label style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+                            <input type="checkbox" data-pq-toggle="${st.id}" ${st.enabled ? 'checked' : ''} />
+                            <span>${idx + 1}. ${escHtml(stepDescribe(st))}</span>
+                          </label>
+                          <div style="display:flex;justify-content:space-between;align-items:center;margin-top:4px;font-size:10px;color:var(--pbi-muted);">
+                            <span>${escHtml(stat?.note || '')} (${stat?.rowsAfter ?? allRows.length} dòng)</span>
+                            <button class="pbi-icon-act danger" type="button" data-pq-del="${st.id}" title="Xóa bước">&times;</button>
+                          </div>
+                        </div>`;
+                      })
+                      .join('')
+                  : `<div class="pbi-empty">Chưa có bước biến đổi nào. Dùng công cụ bên trái để làm sạch hoặc thêm cột DAX.</div>`
+              }
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // ==================== RIGHT 3 COLLAPSIBLE DOCKED PANES (REPORT VIEW) ====================
+    const multiCol = state.quickFilter.multiDimCol >= 0 ? state.quickFilter.multiDimCol : dim1;
+    const multiUnique = [...new Set(allRows.map((r) => String(r[multiCol] ?? '').trim() || '(Trống)'))].sort().slice(0, 24);
+
+    const rightDockHtml =
+      state.viewMode === 'report'
+        ? `
+      <aside class="pbi-right-dock">
+        <!-- PANE 1: FILTERS -->
+        <div class="pbi-dock-pane ${state.paneFiltersOpen ? '' : 'collapsed'}" data-pbi-pane-wrap="filters">
+          ${
+            state.paneFiltersOpen
+              ? `
+                <div class="pbi-pane-head">
+                  <span>Bộ Lọc${activeFilterPills.length > 0 ? ` (${activeFilterPills.length})` : ''}</span>
+                  <button class="pbi-icon-act" type="button" data-pbi-toggle-pane="filters" title="Thu gọn khung Bộ lọc">&raquo;</button>
+                </div>
+                <div class="pbi-pane-body">
+                  <div>
+                    <div class="pbi-well-lbl" style="margin-bottom:4px;">Lọc Nhanh Thống Kê</div>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px;">
+                      ${QF_PRESET_BTNS.map(
+                        (p) =>
+                          `<button class="pbi-chip-btn ${state.quickFilter.preset === p.key ? 'active' : ''}" type="button" data-pbi-qf-preset="${p.key}" title="${escHtml(p.title)}">${escHtml(p.label)}</button>`
+                      ).join('')}
+                    </div>
                   </div>
-                  <div class="pbi-viz-grid">
-                    ${VISUAL_TYPES.map(
-                      (vt) =>
-                        `<button class="pbi-viz-btn ${selectedVis?.type === vt.type ? 'active' : ''}" type="button" data-pbi-set-type="${vt.type}" title="Đổi thành ${vt.label}">
-                          ${vt.svg}
-                          <span>${vt.short}</span>
-                        </button>`
-                    ).join('')}
+
+                  <div class="pbi-well-box">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                      <span class="pbi-well-lbl">Chọn Nhiều Nhóm</span>
+                      <button id="btn-pbi-qf-exclude" class="pbi-chip-btn ${state.quickFilter.multiExclude ? 'active' : ''}" type="button">${state.quickFilter.multiExclude ? 'Loại trừ' : 'Bao gồm'}</button>
+                    </div>
+                    <select id="pbi-qf-multi-col" class="pbi-win-select">
+                      ${catCols.map((c) => `<option value="${c.index}" ${multiCol === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+                    </select>
+                    <div style="display:flex;flex-wrap:wrap;gap:3px;max-height:110px;overflow-y:auto;">
+                      ${multiUnique
+                        .map((val) => {
+                          const isSel = state.quickFilter.multiValues.includes(val);
+                          return `<button class="pbi-chip-btn ${isSel ? 'active' : ''}" type="button" data-pbi-qf-chip="${escHtml(val)}">${escHtml(val.slice(0, 18))}</button>`;
+                        })
+                        .join('')}
+                    </div>
+                  </div>
+
+                  <div class="pbi-well-box">
+                    <span class="pbi-well-lbl">Khoảng Số (Range)</span>
+                    <select id="pbi-qf-range-col" class="pbi-win-select">
+                      ${numericCols.map((c) => `<option value="${c.index}" ${state.quickFilter.rangeCol === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+                    </select>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;">
+                      <input id="pbi-qf-min" class="pbi-win-input" type="text" placeholder="Min" value="${escHtml(state.quickFilter.rangeMin)}" />
+                      <input id="pbi-qf-max" class="pbi-win-input" type="text" placeholder="Max" value="${escHtml(state.quickFilter.rangeMax)}" />
+                    </div>
+                    <button id="btn-pbi-qf-range" class="pbi-rib-btn primary" type="button" style="justify-content:center;">Áp Dụng Khoảng</button>
+                  </div>
+
+                  ${
+                    dateCols.length > 0
+                      ? `<div class="pbi-well-box">
+                          <span class="pbi-well-lbl">Khoảng Ngày</span>
+                          <select id="pbi-date-col-sel" class="pbi-win-select">
+                            ${dateCols.map((dc) => `<option value="${dc.index}" ${state.dateCol === dc.index ? 'selected' : ''}>${escHtml(dc.name)}</option>`).join('')}
+                          </select>
+                          <input id="pbi-date-from" class="pbi-win-input" type="date" value="${escHtml(state.dateFrom)}" />
+                          <input id="pbi-date-to" class="pbi-win-input" type="date" value="${escHtml(state.dateTo)}" />
+                        </div>`
+                      : ''
+                  }
+
+                  <div class="pbi-well-box">
+                    <span class="pbi-well-lbl">Công Thức Lọc (fx)</span>
+                    <input id="pbi-qf-fx" class="pbi-win-input" type="text" placeholder="vd: [${numericCols[0]?.name || 'A'}] > 100" value="${escHtml(state.quickFilter.fxExpr)}" />
+                    ${qfResult.fxError ? `<div style="font-size:10px;color:var(--pbi-red);">${escHtml(qfResult.fxError)}</div>` : ''}
+                    <button id="btn-pbi-qf-fx" class="pbi-rib-btn accent-outline" type="button" style="justify-content:center;">Chạy Biểu Thức fx</button>
                   </div>
                 </div>
+              `
+              : `<div class="pbi-pane-collapsed-label" data-pbi-toggle-pane="filters" title="Mở khung Bộ lọc"><span>Bộ Lọc${activeFilterPills.length > 0 ? ` (${activeFilterPills.length})` : ''}</span></div>`
+          }
+        </div>
 
-                ${
-                  selectedVis
-                    ? `<div class="pbi-panel">
-                        <div class="pbi-panel-head">
-                          <span>CẤU HÌNH CARD ĐANG CHỌN</span>
-                        </div>
-                        <div class="pbi-inspector-fields">
-                          <label class="pbi-field">
-                            <span>Tiêu đề</span>
-                            <input id="pbi-vis-title-inp" class="dash-input" type="text" value="${esc(selectedVis.title)}" />
-                          </label>
-                          <div class="pbi-well" data-pbi-well="dim">
-                            <span class="pbi-well-lbl">Trục / Nhóm (Kéo cột vào đây)</span>
-                            <select id="pbi-vis-dim-sel" class="dash-select">
-                              ${cols
-                                .map(
-                                  (c, ci) =>
-                                    `<option value="${ci}" ${selectedVis.dimCol === ci ? 'selected' : ''}>${esc(c)}</option>`
-                                )
-                                .join('')}
+        <!-- PANE 2: VISUALIZATIONS (UNIFIED BUILD + FORMAT FOR BOTH CHARTS & KPI CARDS) -->
+        <div class="pbi-dock-pane ${state.paneVisualsOpen ? '' : 'collapsed'}" data-pbi-pane-wrap="visuals">
+          ${
+            state.paneVisualsOpen
+              ? (() => {
+                  const selKpiKey = state.editingKpiKey;
+                  const selKpiDef = selKpiKey ? KPI_DEFAULT_META[selKpiKey] : null;
+                  const selKpiOv = selKpiKey ? state.kpiOverrides[selKpiKey] : undefined;
+                  const paneTitle = selKpiKey ? 'Visualizations • Thẻ KPI' : 'Visualizations';
+                  const buildTabLbl = selKpiKey ? 'Dựng KPI' : 'Dựng Visual';
+                  return `
+                <div class="pbi-pane-head">
+                  <span>${paneTitle}</span>
+                  <button class="pbi-icon-act" type="button" data-pbi-toggle-pane="visuals" title="Thu gọn khung Visualizations">&raquo;</button>
+                </div>
+                <div class="pbi-pane-subtabs">
+                  <button class="pbi-pane-subtab ${state.visPaneSubTab === 'build' ? 'active' : ''}" type="button" data-pbi-vsub="build">${buildTabLbl}</button>
+                  <button class="pbi-pane-subtab ${state.visPaneSubTab === 'format' ? 'active' : ''}" type="button" data-pbi-vsub="format">Định Dạng</button>
+                </div>
+                <div class="pbi-pane-body">
+                  ${
+                    selKpiKey && selKpiDef
+                      ? state.visPaneSubTab === 'build'
+                        ? `
+                          <div style="font-size:10.5px;color:var(--pbi-muted);padding:4px 6px;border-radius:4px;background:var(--pbi-surface-2);border:1px solid var(--pbi-border-soft);">
+                            Đang chỉnh sửa <b>Thẻ KPI</b> — kéo cột từ khung Data hoặc chọn bên dưới.
+                          </div>
+
+                          <div class="pbi-well-box" data-pbi-drop-well="kpi-metric">
+                            <span class="pbi-well-lbl">Giá Trị (Values)</span>
+                            <select class="pbi-win-select" data-kpi-ed-col="${selKpiKey}">
+                              <option value="-1" ${(selKpiOv?.metricCol ?? selKpiDef.col) === -1 ? 'selected' : ''}>[Đếm số bản ghi]</option>
+                              ${schema.map((c) => `<option value="${c.index}" ${(selKpiOv?.metricCol ?? selKpiDef.col) === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
                             </select>
                           </div>
-                          <div class="pbi-well" data-pbi-well="metric">
-                            <span class="pbi-well-lbl">${
-                              selectedVis.type === 'scatter' ? 'Trục Y (Số)' : 'Giá trị / Measure'
-                            }</span>
-                            <select id="pbi-vis-metric-sel" class="dash-select">
-                              <option value="-1" ${selectedVis.metricCol === -1 ? 'selected' : ''}>* Đếm bản ghi</option>
-                              ${numericCols
-                                .map(
-                                  (nc) =>
-                                    `<option value="${nc.index}" ${selectedVis.metricCol === nc.index ? 'selected' : ''}>${esc(nc.name)}</option>`
-                                )
-                                .join('')}
+
+                          <div class="pbi-well-box">
+                            <span class="pbi-well-lbl">Phép Tính (Aggregation)</span>
+                            <select class="pbi-win-select" data-kpi-ed-agg="${selKpiKey}">
+                              ${ALL_AGG_MODES.map((m) => `<option value="${m}" ${(selKpiOv?.agg ?? selKpiDef.agg) === m ? 'selected' : ''}>${escHtml(AGG_LABELS[m])}</option>`).join('')}
                             </select>
                           </div>
+
+                          <div class="pbi-well-box">
+                            <span class="pbi-well-lbl">Mục Tiêu (Target)</span>
+                            <input class="pbi-win-input" type="number" step="any" placeholder="Tùy chọn (vd: 100000)" data-kpi-ed-target="${selKpiKey}" value="${selKpiOv?.target ?? ''}" />
+                          </div>
+
                           ${
-                            selectedVis.type === 'scatter'
-                              ? `<div class="pbi-well" data-pbi-well="x">
-                                  <span class="pbi-well-lbl">Trục X (Số)</span>
-                                  <select id="pbi-vis-x-sel" class="dash-select">
-                                    ${numericCols
-                                      .map(
-                                        (nc) =>
-                                          `<option value="${nc.index}" ${selectedVis.xCol === nc.index ? 'selected' : ''}>${esc(nc.name)}</option>`
-                                      )
-                                      .join('')}
-                                  </select>
-                                </div>`
+                            selKpiOv
+                              ? `<button class="pbi-rib-btn danger" type="button" data-kpi-ed-reset="${selKpiKey}" style="justify-content:center;">Đặt lại KPI mặc định</button>`
                               : ''
                           }
-                          <div class="pbi-two-cols">
-                            <label class="pbi-field">
-                              <span>Phép tính</span>
-                              <select id="pbi-vis-agg-sel" class="dash-select">
-                                ${ALL_AGG_MODES.map(
-                                  (a) =>
-                                    `<option value="${a}" ${selectedVis.agg === a ? 'selected' : ''}>${AGG_LABELS[a]}</option>`
-                                ).join('')}
-                              </select>
-                            </label>
-                            <label class="pbi-field">
-                              <span>Top N</span>
-                              <select id="pbi-vis-topn-sel" class="dash-select">
-                                ${[5, 8, 10, 15, 20]
-                                  .map(
-                                    (n) =>
-                                      `<option value="${n}" ${selectedVis.topN === n ? 'selected' : ''}>Top ${n}</option>`
-                                  )
-                                  .join('')}
-                              </select>
+                        `
+                        : `
+                          <div class="pbi-well-box">
+                            <span class="pbi-well-lbl">Tiêu Đề Thẻ KPI</span>
+                            <input class="pbi-win-input" type="text" data-kpi-ed-title="${selKpiKey}" value="${escHtml(selKpiOv?.title ?? selKpiDef.title)}" />
+                          </div>
+
+                          <div class="pbi-well-box">
+                            <span class="pbi-well-lbl">Màu Viền Nhấn (Accent)</span>
+                            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+                              ${(['gold', 'blue', 'green', 'amber'] as KpiAccentKey[])
+                                .map((ak) => {
+                                  const isAct = (selKpiOv?.accent ?? selKpiDef.accent) === ak;
+                                  const lbl = ak === 'gold' ? 'Vàng' : ak === 'blue' ? 'Xanh' : ak === 'green' ? 'Lục' : 'Cam';
+                                  return `<button class="pbi-chip-btn ${isAct ? 'active' : ''}" type="button" data-kpi-ed-accent="${selKpiKey}" data-val="${ak}">${lbl}</button>`;
+                                })
+                                .join('')}
+                            </div>
+                          </div>
+
+                          <div class="pbi-well-box">
+                            <span class="pbi-well-lbl">Hiển Thị Thẻ KPI</span>
+                            <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
+                              <input type="checkbox" data-kpi-ed-spark="${selKpiKey}" ${selKpiOv?.showSparkline !== false ? 'checked' : ''} />
+                              <span>Hiển thị đường Sparkline</span>
                             </label>
                           </div>
+                        `
+                      : state.visPaneSubTab === 'build'
+                      ? `
+                        <div class="pbi-vis-gallery">
+                          ${VISUAL_TYPES.map(
+                            (vt) =>
+                              `<button class="pbi-vis-tile ${selectedVis?.type === vt.type ? 'active' : ''}" type="button" data-pbi-set-type="${vt.type}" title="${escHtml(vt.label)}">${vt.svg}<span>${escHtml(vt.short)}</span></button>`
+                          ).join('')}
                         </div>
-                      </div>`
-                    : ''
-                }
 
-                <div class="pbi-panel">
-                  <div class="pbi-panel-head">
-                    <span>FIELDS (${schema.length})</span>
-                    <span style="font-size:9.5px;color:#64748b;">Kéo thả</span>
-                  </div>
-                  <input id="pbi-field-search" class="dash-input" type="text" placeholder="Tìm cột..." value="${esc(state.fieldSearchText)}" />
-                  <div id="pbi-fields-list" class="pbi-fields-list">
+                        ${
+                          selectedVis
+                            ? `
+                              <div class="pbi-well-box" data-pbi-drop-well="dim">
+                                <span class="pbi-well-lbl">Trục / Nhóm (Axis / Legend)</span>
+                                <select id="pbi-vis-dim-sel" class="pbi-win-select">
+                                  ${schema.map((c) => `<option value="${c.index}" ${selectedVis.dimCol === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+                                </select>
+                              </div>
+
+                              <div class="pbi-well-box" data-pbi-drop-well="metric">
+                                <span class="pbi-well-lbl">Giá Trị (Values)</span>
+                                <select id="pbi-vis-metric-sel" class="pbi-win-select">
+                                  <option value="-1" ${selectedVis.metricCol === -1 ? 'selected' : ''}>[Đếm số bản ghi]</option>
+                                  ${schema.map((c) => `<option value="${c.index}" ${selectedVis.metricCol === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+                                </select>
+                              </div>
+
+                              ${
+                                selectedVis.type === 'scatter'
+                                  ? `<div class="pbi-well-box" data-pbi-drop-well="x">
+                                      <span class="pbi-well-lbl">Trục X (Scatter)</span>
+                                      <select id="pbi-vis-x-sel" class="pbi-win-select">
+                                        ${numericCols.map((c) => `<option value="${c.index}" ${selectedVis.xCol === c.index ? 'selected' : ''}>${escHtml(c.name)}</option>`).join('')}
+                                      </select>
+                                    </div>`
+                                  : ''
+                              }
+
+                              <div style="display:grid;grid-template-columns:1fr 78px;gap:6px;">
+                                <div>
+                                  <div class="pbi-well-lbl" style="margin-bottom:3px;">Phép Tính</div>
+                                  <select id="pbi-vis-agg-sel" class="pbi-win-select" style="width:100%;">
+                                    ${ALL_AGG_MODES.map((m) => `<option value="${m}" ${selectedVis.agg === m ? 'selected' : ''}>${escHtml(AGG_LABELS[m])}</option>`).join('')}
+                                  </select>
+                                </div>
+                                <div>
+                                  <div class="pbi-well-lbl" style="margin-bottom:3px;">Top N</div>
+                                  <select id="pbi-vis-topn-sel" class="pbi-win-select" style="width:100%;">
+                                    ${[5, 7, 8, 10, 12, 15, 20].map((n) => `<option value="${n}" ${selectedVis.topN === n ? 'selected' : ''}>Top ${n}</option>`).join('')}
+                                  </select>
+                                </div>
+                              </div>
+                            `
+                            : ''
+                        }
+                      `
+                      : `
+                        ${
+                          selectedVis
+                            ? `
+                              <div class="pbi-well-box">
+                                <span class="pbi-well-lbl">Tiêu Đề Biểu Đồ</span>
+                                <input id="pbi-vis-title-inp" class="pbi-win-input" type="text" value="${escHtml(selectedVis.title)}" />
+                              </div>
+
+                              <div class="pbi-well-box">
+                                <span class="pbi-well-lbl">Độ Rộng Card (12 Cột)</span>
+                                <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:4px;">
+                                  ${SPAN_CYCLE.map(
+                                    (sp) =>
+                                      `<button class="pbi-chip-btn ${normalizeColSpan(selectedVis.colSpan) === sp ? 'active' : ''}" type="button" data-pbi-set-span="${sp}">${SPAN_LABELS[sp]}</button>`
+                                  ).join('')}
+                                </div>
+                              </div>
+
+                              ${
+                                selectedVis.type === 'gauge'
+                                  ? `<div class="pbi-well-box">
+                                      <span class="pbi-well-lbl">Mục Tiêu Gauge (Target)</span>
+                                      <input id="pbi-vis-target-inp" class="pbi-win-input" type="number" step="any" placeholder="Tự động 115%" value="${selectedVis.gaugeTarget ?? ''}" />
+                                    </div>`
+                                  : ''
+                              }
+
+                              <div class="pbi-well-box">
+                                <span class="pbi-well-lbl">Sắp Xếp Dữ Liệu</span>
+                                <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;">
+                                  <button class="pbi-chip-btn ${(selectedVis.sortMode || 'desc') === 'desc' ? 'active' : ''}" type="button" data-pbi-set-sort="desc">Giảm ↓</button>
+                                  <button class="pbi-chip-btn ${selectedVis.sortMode === 'asc' ? 'active' : ''}" type="button" data-pbi-set-sort="asc">Tăng ↑</button>
+                                  <button class="pbi-chip-btn ${selectedVis.sortMode === 'alpha' ? 'active' : ''}" type="button" data-pbi-set-sort="alpha">A-Z</button>
+                                </div>
+                              </div>
+
+                              <div class="pbi-well-box">
+                                <span class="pbi-well-lbl">Tùy Chọn Hiển Thị</span>
+                                <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
+                                  <input id="chk-pbi-labels" type="checkbox" ${state.showDataLabels ? 'checked' : ''} />
+                                  <span>Hiển thị nhãn số (Data Labels)</span>
+                                </label>
+                                <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
+                                  <input id="chk-pbi-grid" type="checkbox" ${state.showGridlines ? 'checked' : ''} />
+                                  <span>Hiển thị đường lưới (Gridlines)</span>
+                                </label>
+                                <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
+                                  <input id="chk-pbi-cf" type="checkbox" ${state.conditionalFmt ? 'checked' : ''} />
+                                  <span>Định dạng có điều kiện (Top/Min)</span>
+                                </label>
+                              </div>
+
+                              <div class="pbi-well-box">
+                                <span class="pbi-well-lbl">Bảng Màu Báo Cáo</span>
+                                <div style="display:flex;flex-direction:column;gap:4px;">
+                                  ${(Object.keys(PBI_PALETTES) as PbiPaletteKey[])
+                                    .map((pk) => {
+                                      const pal = PBI_PALETTES[pk];
+                                      return `<button class="pbi-theme-swatch-btn ${state.paletteKey === pk ? 'active' : ''}" type="button" data-pbi-palette="${pk}">
+                                        <span class="pbi-swatch-dots">${pal.colors.slice(0, 5).map((c) => `<i style="background:${c};"></i>`).join('')}</span>
+                                        <span>${escHtml(pal.label)}</span>
+                                      </button>`;
+                                    })
+                                    .join('')}
+                                </div>
+                              </div>
+                            `
+                            : ''
+                        }
+                      `
+                  }
+                </div>
+              `;
+                })()
+              : `<div class="pbi-pane-collapsed-label" data-pbi-toggle-pane="visuals" title="Mở khung Visualizations"><span>Visualizations</span></div>`
+          }
+        </div>
+
+        <!-- PANE 3: DATA / FIELDS -->
+        <div class="pbi-dock-pane ${state.paneDataOpen ? '' : 'collapsed'}" data-pbi-pane-wrap="data">
+          ${
+            state.paneDataOpen
+              ? `
+                <div class="pbi-pane-head">
+                  <span>Data (${cols.length})</span>
+                  <button class="pbi-icon-act" type="button" data-pbi-toggle-pane="data" title="Thu gọn khung Data">&raquo;</button>
+                </div>
+                <div class="pbi-pane-body">
+                  <input id="pbi-field-search" class="pbi-win-input" type="text" placeholder="Tìm trường dữ liệu..." value="${escHtml(state.fieldSearchText)}" />
+                  <div style="font-size:10px;font-weight:700;color:var(--pbi-muted);text-transform:uppercase;">Kéo cột thả vào Visual / Well</div>
+                  <div id="pbi-fields-list" style="display:flex;flex-direction:column;gap:2px;">
                     ${schema
-                      .map((col) => {
-                        const badgeTxt = col.isCalculated
-                          ? 'fx'
-                          : col.kind === 'number'
-                          ? '#'
-                          : col.kind === 'date'
-                          ? 'Date'
-                          : 'Abc';
-                        const badgeCls = col.isCalculated
-                          ? 'calc'
-                          : col.kind === 'number'
-                          ? 'num'
-                          : col.kind === 'date'
-                          ? 'date'
-                          : 'cat';
-                        const hidden =
-                          state.fieldSearchText &&
-                          !col.name.toLowerCase().includes(state.fieldSearchText.toLowerCase());
-                        return `<div class="pbi-field-pill" data-pbi-field-idx="${col.index}" data-pbi-field-name="${esc(col.name)}" data-pbi-field-kind="${col.kind}" style="${hidden ? 'display:none;' : ''}" title="Kéo thả vào Card, Drop Well hoặc Slicers để gán cột">
-                          <span class="pbi-type-badge ${badgeCls}">${badgeTxt}</span>
-                          <span class="pbi-field-name">${esc(col.name)}</span>
-                          <button class="pbi-field-assign" type="button" data-pbi-quick-assign="${col.index}" title="Gán nhanh vào Card đang chọn">+</button>
+                      .map((c) => {
+                        const qField = state.fieldSearchText.trim().toLowerCase();
+                        const hiddenStyle = qField && !c.name.toLowerCase().includes(qField) ? 'display:none;' : '';
+                        const ico = c.isCalculated ? 'fx' : c.kind === 'number' ? 'Σ' : c.kind === 'date' ? 'D' : 'Abc';
+                        const cls = c.isCalculated ? 'fx' : c.kind === 'number' ? 'num' : c.kind === 'date' ? 'date' : 'cat';
+                        return `<div class="pbi-field-row" style="${hiddenStyle}" data-pbi-field-idx="${c.index}" data-pbi-field-name="${escHtml(c.name)}" data-pbi-field-kind="${c.kind}">
+                          <span class="pbi-field-ico ${cls}">${ico}</span>
+                          <span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escHtml(c.name)}</span>
+                          <button class="pbi-icon-act" type="button" data-pbi-quick-assign="${c.index}" title="Gán nhanh vào biểu đồ đang chọn">+</button>
                         </div>`;
                       })
                       .join('')}
                   </div>
                 </div>
-              </aside>`
-            : ''
-        }
-      </div>
-    `;
-
-    // Build Power Query Mini Sub-View
-    const stepDescribe = (s: PowerQueryStep): string => {
-      if (s.type === 'remove_duplicates') return 'Xóa dòng trùng lặp (Deduplicate)';
-      if (s.type === 'trim_whitespace') return 'Cắt khoảng trắng thừa (Trim)';
-      if (s.type === 'fill_missing') return `Điền ô thiếu [${s.column === '__ALL__' ? 'Tất cả cột' : s.column}] -> ${s.strategy}`;
-      if (s.type === 'filter_rows') return `Lọc [${s.column}] ${s.op} "${s.value}"`;
-      return `Cột tính toán [${s.newName}] = ${s.formula}`;
-    };
-
-    const queryHtml = `
-      <div class="pbi-pq-layout">
-        <div class="pbi-pq-left">
-          <div class="pbi-pq-tools">
-            <div class="pbi-pq-card">
-              <div class="pbi-tile-head"><span>1. LÀM SẠCH NHANH (ONE-CLICK CLEAN)</span><span class="pbi-tile-badge">CLEAN</span></div>
-              <div class="pbi-pq-row">
-                <button id="btn-pq-dedup" class="btn-tiny" type="button">Xóa dòng trùng</button>
-                <button id="btn-pq-trim" class="btn-tiny" type="button">Cắt khoảng trắng</button>
-              </div>
-              <div class="pbi-pq-row" style="margin-top:6px;">
-                <select id="pq-fill-col" class="dash-select">
-                  <option value="__ALL__">Tất cả cột</option>
-                  ${cols.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-                </select>
-                <select id="pq-fill-strategy" class="dash-select">
-                  <option value="mean">Điền Trung bình (Mean)</option>
-                  <option value="median">Điền Trung vị (Median)</option>
-                  <option value="zero">Điền 0</option>
-                  <option value="na">Điền N/A</option>
-                  <option value="drop_row">Xóa dòng bị thiếu</option>
-                </select>
-                <button id="btn-pq-fill" class="btn-tiny accent" type="button">Áp dụng</button>
-              </div>
-            </div>
-
-            <div class="pbi-pq-card">
-              <div class="pbi-tile-head"><span>2. LỌC DỮ LIỆU THEO ĐIỀU KIỆN</span><span class="pbi-tile-badge">FILTER</span></div>
-              <div class="pbi-pq-row">
-                <select id="pq-flt-col" class="dash-select">
-                  ${cols.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
-                </select>
-                <select id="pq-flt-op" class="dash-select">
-                  <option value="contains">Chứa (contains)</option>
-                  <option value="eq">Bằng (=)</option>
-                  <option value="neq">Khác (!=)</option>
-                  <option value="gt">Lớn hơn (&gt;)</option>
-                  <option value="gte">&gt;=</option>
-                  <option value="lt">Nhỏ hơn (&lt;)</option>
-                  <option value="lte">&lt;=</option>
-                  <option value="not_empty">Không rỗng</option>
-                </select>
-                <input id="pq-flt-val" class="dash-input" type="text" placeholder="Giá trị lọc..." style="flex:1;min-width:90px;" />
-                <button id="btn-pq-filter" class="btn-tiny accent" type="button">+ Lọc</button>
-              </div>
-            </div>
-
-            <div class="pbi-pq-card">
-              <div class="pbi-tile-head"><span>3. TẠO CỘT TÍNH TOÁN (DAX-LITE FORMULA)</span><span class="pbi-tile-badge">fx</span></div>
-              <div class="pbi-pq-row">
-                <input id="pq-calc-name" class="dash-input" type="text" placeholder="Tên cột mới (vd: Loi_Nhuan)" style="width:165px;" />
-                <input id="pq-calc-formula" class="dash-input" type="text" placeholder="vd: [DoanhThu] - [ChiPhi] hoặc ROUND([A]/[B]*100, 1)" style="flex:1;min-width:170px;" />
-                <button id="btn-pq-calc" class="btn-tiny accent" type="button">+ Tạo cột</button>
-              </div>
-              <div class="pbi-formula-chips">
-                <span style="font-size:10.5px;color:#94a3b8;">Chèn cột:</span>
-                ${numericCols
-                  .slice(0, 8)
-                  .map(
-                    (nc) =>
-                      `<button class="pbi-formula-chip" type="button" data-pq-insert="[${esc(nc.name)}]">[${esc(nc.name)}]</button>`
-                  )
-                  .join('')}
-              </div>
-              <div class="pbi-fn-chips">
-                <span style="font-size:10.5px;color:#94a3b8;">Hàm DAX:</span>
-                ${(() => {
-                  const a = numericCols[0]?.name || 'A';
-                  const b = numericCols[1]?.name || a;
-                  const fns: Array<{ label: string; tpl: string }> = [
-                    { label: 'DIVIDE(a,b)', tpl: `DIVIDE([${a}], [${b}], 0)` },
-                    { label: 'PCT_OF_TOTAL', tpl: `ROUND(PCT_OF_TOTAL([${a}]), 2)` },
-                    { label: 'ZSCORE', tpl: `ROUND(ZSCORE([${a}]), 2)` },
-                    { label: 'RANK_PCT', tpl: `ROUND(RANK_PCT([${a}]), 1)` },
-                    { label: 'IF(>TB)', tpl: `IF([${a}] > COL_AVG([${a}]), 1, 0)` },
-                    { label: 'ROUND(,2)', tpl: `ROUND([${a}], 2)` },
-                    { label: 'BETWEEN', tpl: `BETWEEN([${a}], 0, 100)` },
-                    { label: 'CLAMP', tpl: `CLAMP([${a}], 0, 100)` },
-                  ];
-                  return fns
-                    .map(
-                      (fn) =>
-                        `<button class="pbi-fn-chip" type="button" data-pq-insert="${esc(fn.tpl)}">${esc(fn.label)}</button>`
-                    )
-                    .join('');
-                })()}
-              </div>
-            </div>
-          </div>
-
-          <div class="pbi-pq-preview">
-            <div class="pbi-tile-head" style="margin-bottom:6px;">
-              <span>XEM TRƯỚC DỮ LIỆU SAU BIẾN ĐỔI (${allRows.length} dòng x ${cols.length} cột)</span>
-              <span class="pbi-tile-badge">PREVIEW 20</span>
-            </div>
-            <div class="pbi-matrix-wrap" style="max-height:255px;">
-              <table class="pbi-matrix">
-                <thead>
-                  <tr>${cols.map((c) => `<th>${esc(c)}</th>`).join('')}</tr>
-                </thead>
-                <tbody>
-                  ${allRows
-                    .slice(0, 20)
-                    .map(
-                      (r) =>
-                        `<tr>${cols.map((_, ci) => `<td>${esc(r[ci] ?? '')}</td>`).join('')}</tr>`
-                    )
-                    .join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-
-        <div class="pbi-pq-steps">
-          <div class="pbi-panel-head">
-            <span>APPLIED STEPS (${state.pqSteps.length})</span>
-            ${
-              state.pqSteps.length > 0
-                ? `<button id="btn-pq-clear-all" class="pbi-mini-icon danger" type="button">Đặt lại gốc</button>`
-                : ''
-            }
-          </div>
-          ${
-            state.pqSteps.length > 0
-              ? `<div class="pbi-steps-list">
-                  ${state.pqSteps
-                    .map((st, idx) => {
-                      const stat = transformed.stepStats[idx];
-                      return `<div class="pbi-pq-step-item ${st.enabled ? '' : 'disabled'}">
-                        <label class="pbi-step-chk">
-                          <input type="checkbox" data-pq-toggle="${st.id}" ${st.enabled ? 'checked' : ''} />
-                          <span>${idx + 1}. ${esc(stepDescribe(st))}</span>
-                        </label>
-                        <div class="pbi-step-meta">
-                          <span>${esc(stat?.note || '')} (${stat?.rowsAfter ?? allRows.length} dòng)</span>
-                          <button class="pbi-mini-icon danger" type="button" data-pq-del="${st.id}" title="Xóa bước">&times;</button>
-                        </div>
-                      </div>`;
-                    })
-                    .join('')}
-                </div>`
-              : `<div class="pbi-empty">Chưa có bước biến đổi nào. Chọn công cụ bên trái để làm sạch hoặc thêm cột tính toán.</div>`
+              `
+              : `<div class="pbi-pane-collapsed-label" data-pbi-toggle-pane="data" title="Mở khung Data"><span>Data (${cols.length})</span></div>`
           }
         </div>
-      </div>
-    `;
+      </aside>
+    `
+        : '';
 
-    const omniboxInitVal = state.copilotText || state.quickFilter.searchText;
+    const omniboxVal = state.copilotText || state.quickFilter.searchText;
 
+    // ==================== FULL WINDOWS POWER BI SHELL ====================
     container.innerHTML = `
-      <!-- THANH 1: COMPACT COMMAND BAR + UNIFIED SMART OMNIBOX -->
-      <div class="pbi-cmd-bar">
-        <div class="pbi-subtabs">
-          <button class="pbi-subtab-btn ${state.subView === 'report' ? 'active' : ''}" type="button" data-pbi-subview="report">Báo Cáo (${state.visuals.length})</button>
-          <button class="pbi-subtab-btn ${state.subView === 'query' ? 'active' : ''}" type="button" data-pbi-subview="query">Power Query${state.pqSteps.length > 0 ? ` (${state.pqSteps.length})` : ''}</button>
-        </div>
-
-        <div class="pbi-omnibox">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#64748b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-          <input id="pbi-omnibox-input" class="pbi-omnibox-input" type="text" value="${esc(omniboxInitVal)}" placeholder="Tìm dữ liệu hoặc gõ lệnh (vd: Pareto 80/20, Donut theo Region, Dự báo 3 kỳ)..." />
-          <button id="btn-pbi-omnibox-run" class="btn-tiny" type="button" style="height:24px;padding:0 9px;font-size:11px;">Chạy</button>
-        </div>
-
-        <div class="pbi-topbar-actions">
-          <div style="position:relative;">
-            <button id="btn-pbi-add-chart" class="btn-tiny accent" type="button">+ Biểu Đồ</button>
-            ${
-              state.addMenuOpen
-                ? `<div class="pbi-add-popover">
-                    ${VISUAL_TYPES.map(
-                      (vt) =>
-                        `<button class="pbi-add-opt" type="button" data-pbi-new-type="${vt.type}">${vt.svg}<span>${vt.label}</span></button>`
-                    ).join('')}
-                  </div>`
-                : ''
-            }
+      <div class="pbi-win-shell ${state.themeMode === 'dark' ? 'pbi-theme-dark' : ''}">
+        <!-- TOP RIBBON HEADER + Q&A COPILOT OMNIBOX -->
+        <div class="pbi-ribbon-head">
+          <div class="pbi-brand-pill">
+            <span class="pbi-brand-icon">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="16" y="3" width="4" height="18" rx="1"/></svg>
+            </span>
+            <span>Power BI Studio</span>
           </div>
-          <button id="btn-pbi-toggle-filters" class="btn-tiny ${state.filterDrawerOpen ? 'accent' : ''}" type="button">Bộ Lọc${activeFilterPills.length > 0 ? ` (${activeFilterPills.length})` : ''}</button>
-          <button id="btn-pbi-toggle-side" class="btn-tiny ${state.sidebarOpen ? 'accent' : ''}" type="button">Tùy Chỉnh</button>
-          <div style="position:relative;">
-            <button id="btn-pbi-more" class="btn-tiny" type="button" title="Thao tác mở rộng">Menu</button>
-            ${
-              state.moreMenuOpen
-                ? `<div class="pbi-more-popover">
-                    <button id="btn-pbi-export-clean" class="pbi-add-opt" type="button">Xuất CSV Sạch</button>
-                    <button id="btn-pbi-save-tpl" class="pbi-add-opt" type="button">Lưu Layout (.json)</button>
-                    <button id="btn-pbi-load-tpl" class="pbi-add-opt" type="button">Nạp Layout (.json)</button>
-                    <button id="btn-pbi-copilot-ai" class="pbi-add-opt" type="button">Hỏi AI Sâu (Chat)</button>
-                  </div>`
-                : ''
-            }
+
+          <div class="pbi-undo-group">
+            <button id="btn-pbi-undo" class="pbi-undo-btn" type="button" ${undoStack.length === 0 ? 'disabled' : ''} title="Hoàn tác (Ctrl+Z)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+            </button>
+            <button id="btn-pbi-redo" class="pbi-undo-btn" type="button" ${redoStack.length === 0 ? 'disabled' : ''} title="Làm lại (Ctrl+Y)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+            </button>
+            <button id="btn-pbi-toggle-theme" class="pbi-undo-btn" type="button" title="${state.themeMode === 'light' ? 'Chuyển sang Dark Studio' : 'Chuyển sang Light Power BI Windows'}">
+              ${
+                state.themeMode === 'light'
+                  ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>'
+                  : '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>'
+              }
+            </button>
+          </div>
+
+          <div class="pbi-ribbon-tabs">
+            <button class="pbi-ribbon-tab ${state.ribbonTab === 'home' ? 'active' : ''}" type="button" data-pbi-rtab="home">Trang Chủ</button>
+            <button class="pbi-ribbon-tab ${state.ribbonTab === 'insert' ? 'active' : ''}" type="button" data-pbi-rtab="insert">Chèn</button>
+            <button class="pbi-ribbon-tab ${state.ribbonTab === 'modeling' ? 'active' : ''}" type="button" data-pbi-rtab="modeling">Mô Hình &amp; DAX</button>
+            <button class="pbi-ribbon-tab ${state.ribbonTab === 'view' ? 'active' : ''}" type="button" data-pbi-rtab="view">Giao Diện &amp; Xuất</button>
+          </div>
+
+          <div class="pbi-qa-box">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="var(--pbi-muted)" stroke-width="2.1"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input id="pbi-omnibox-input" class="pbi-qa-input" type="text" value="${escHtml(omniboxVal)}" placeholder="Hỏi Q&A / Copilot (vd: Vẽ Treemap, Waterfall, Gauge, Pareto 80/20, Top 10%)..." />
+            <button id="btn-pbi-omnibox-run" class="pbi-rib-btn primary" type="button" style="padding:2px 8px;">Chạy</button>
+            <button id="btn-pbi-copilot-ai" class="pbi-rib-btn accent-outline" type="button" style="padding:2px 7px;" title="Gửi yêu cầu phân tích sâu sang Chat AI">AI Sâu</button>
           </div>
           <input id="pbi-tpl-file-inp" type="file" accept=".json,.duckbi.json" style="display:none;" />
         </div>
+
+        <!-- FLUENT RIBBON BODY -->
+        <div class="pbi-ribbon-body">${ribbonBodyHtml}</div>
+
+        ${
+          state.copilotStatus
+            ? `<div class="pbi-status-strip"><span>${escHtml(state.copilotStatus)}</span><button id="btn-pbi-clear-status" class="pbi-icon-act" type="button">&times;</button></div>`
+            : ''
+        }
+
+        <!-- WORKSPACE BODY: LEFT 4-ICON RAIL + CENTER STAGE + RIGHT 3 PANES -->
+        <div class="pbi-workspace-body">
+          <nav class="pbi-left-rail" aria-label="Power BI View Rail">
+            <button class="pbi-rail-btn ${state.viewMode === 'report' ? 'active' : ''}" type="button" data-pbi-rail="report" title="Report View (Báo cáo tương tác)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="12" width="5" height="9"/><rect x="10" y="7" width="5" height="14"/><rect x="17" y="3" width="4" height="18"/></svg>
+              <span>Report</span>
+            </button>
+            <button class="pbi-rail-btn ${state.viewMode === 'data' ? 'active' : ''}" type="button" data-pbi-rail="data" title="Table View (Xem bảng dữ liệu)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></svg>
+              <span>Table</span>
+            </button>
+            <button class="pbi-rail-btn ${state.viewMode === 'model' ? 'active' : ''}" type="button" data-pbi-rail="model" title="Model View (Sơ đồ Schema &amp; Tương quan)">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="8" height="7" rx="1"/><rect x="14" y="14" width="8" height="7" rx="1"/><path d="M10 6.5h4v11h0"/></svg>
+              <span>Model</span>
+            </button>
+            <button class="pbi-rail-btn ${state.viewMode === 'query' ? 'active' : ''}" type="button" data-pbi-rail="query" title="Power Query &amp; DAX Editor">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/></svg>
+              <span>Query</span>
+              ${state.pqSteps.length > 0 ? `<span class="pbi-rail-badge">${state.pqSteps.length}</span>` : ''}
+            </button>
+          </nav>
+
+          <div class="pbi-stage-wrap">${centerStageHtml}</div>
+
+          ${rightDockHtml}
+        </div>
+
+        <!-- BOTTOM MULTI-PAGE TABS & STATUS BAR -->
+        <div class="pbi-bottom-bar">
+          <div class="pbi-page-tabs">
+            ${state.pages
+              .map((pg) => {
+                const isAct = pg.id === state.activePageId;
+                const isRenaming = state.renamingPageId === pg.id;
+                return `
+                  <button class="pbi-page-tab ${isAct ? 'active' : ''}" type="button" data-pbi-page="${pg.id}" title="Bấm để chuyển trang • Double-click để đổi tên">
+                    ${
+                      isRenaming
+                        ? `<input id="pbi-page-rename-inp" class="pbi-page-rename-inp" type="text" value="${escHtml(pg.name)}" />`
+                        : `<span>${escHtml(pg.name)}</span>`
+                    }
+                    ${isAct && !isRenaming ? `<span data-pbi-dup-page="${pg.id}" title="Nhân bản trang này" style="opacity:0.65;font-size:10px;margin-left:3px;">[Sao]</span>` : ''}
+                    ${state.pages.length > 1 && !isRenaming ? `<span data-pbi-del-page="${pg.id}" title="Xóa trang" style="opacity:0.65;font-weight:800;margin-left:3px;">&times;</span>` : ''}
+                  </button>`;
+              })
+              .join('')}
+            <button id="btn-pbi-add-page" class="pbi-page-add-btn" type="button" title="Thêm trang báo cáo mới">+</button>
+          </div>
+
+          <div class="pbi-status-right">
+            <span>${fmtNum(filteredRows.length)} / ${fmtNum(allRows.length)} dòng</span>
+            <span>|</span>
+            <span>${cols.length} cột</span>
+            <span>|</span>
+            <div style="display:inline-flex;gap:3px;">
+              ${([85, 100, 115] as const)
+                .map((z) => `<button class="pbi-zoom-btn ${state.zoomPct === z ? 'active' : ''}" type="button" data-pbi-zoom="${z}">${z}%</button>`)
+                .join('')}
+            </div>
+          </div>
+        </div>
       </div>
-
-      ${
-        state.copilotStatus
-          ? `<div class="pbi-status-banner"><span>${esc(state.copilotStatus)}</span><button id="btn-pbi-clear-status" class="pbi-mini-icon" type="button">&times;</button></div>`
-          : ''
-      }
-
-      ${state.subView === 'report' ? reportHtml : queryHtml}
     `;
 
+    // Restore scroll position so dragging / clicking cards never jumps back to top
+    if (prevStageScroll > 0) {
+      const nextStageScroll = container.querySelector('.pbi-stage-scroll') as HTMLElement | null;
+      if (nextStageScroll) nextStageScroll.scrollTop = prevStageScroll;
+    }
+
     // ==================== EVENT BINDINGS ====================
-    container.querySelectorAll('[data-pbi-subview]').forEach((btn) => {
+    container.querySelector('#btn-pbi-undo')?.addEventListener('click', doUndo);
+    container.querySelector('#btn-pbi-redo')?.addEventListener('click', doRedo);
+
+    container.querySelectorAll('[data-pbi-rtab]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.subView = btn.getAttribute('data-pbi-subview') as 'report' | 'query';
-        state.addMenuOpen = false;
-        state.moreMenuOpen = false;
+        state.ribbonTab = btn.getAttribute('data-pbi-rtab') as RibbonTabKey;
         redraw();
       });
     });
 
-    container.querySelector('#btn-pbi-add-chart')?.addEventListener('click', () => {
-      state.addMenuOpen = !state.addMenuOpen;
-      state.moreMenuOpen = false;
-      redraw();
-    });
-
-    container.querySelector('#btn-pbi-toggle-filters')?.addEventListener('click', () => {
-      state.filterDrawerOpen = !state.filterDrawerOpen;
-      state.subView = 'report';
-      state.addMenuOpen = false;
-      state.moreMenuOpen = false;
-      redraw();
-    });
-
-    container.querySelector('#btn-pbi-close-drawer')?.addEventListener('click', () => {
-      state.filterDrawerOpen = false;
-      redraw();
-    });
-
-    container.querySelectorAll('[data-pbi-dtab]').forEach((btn) => {
+    container.querySelectorAll('[data-pbi-rail]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        state.filterDrawerTab = btn.getAttribute('data-pbi-dtab') as 'quick' | 'time' | 'fx';
+        state.viewMode = btn.getAttribute('data-pbi-rail') as ViewRailMode;
+        state.focusVisualId = null;
         redraw();
       });
     });
 
-    container.querySelector('#btn-pbi-more')?.addEventListener('click', () => {
-      state.moreMenuOpen = !state.moreMenuOpen;
-      state.addMenuOpen = false;
+    container.querySelector('#btn-pbi-ribbon-pq')?.addEventListener('click', () => {
+      state.viewMode = 'query';
+      redraw();
+    });
+    container.querySelector('#btn-pbi-open-model-view')?.addEventListener('click', () => {
+      state.viewMode = 'model';
       redraw();
     });
 
+    container.querySelector('#btn-pbi-toggle-theme')?.addEventListener('click', () => {
+      state.themeMode = state.themeMode === 'light' ? 'dark' : 'light';
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, state.themeMode);
+      } catch {
+        // ignore
+      }
+      redraw();
+    });
+
+    container.querySelectorAll('[data-pbi-palette]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.getAttribute('data-pbi-palette') as PbiPaletteKey;
+        if (PBI_PALETTES[k]) {
+          state.paletteKey = k;
+          try {
+            window.localStorage.setItem(PALETTE_STORAGE_KEY, k);
+          } catch {
+            // ignore
+          }
+          redraw();
+        }
+      });
+    });
+
+    container.querySelector('#btn-pbi-toggle-labels')?.addEventListener('click', () => {
+      state.showDataLabels = !state.showDataLabels;
+      redraw();
+    });
+    container.querySelector('#btn-pbi-toggle-grid')?.addEventListener('click', () => {
+      state.showGridlines = !state.showGridlines;
+      redraw();
+    });
+    container.querySelector('#btn-pbi-toggle-cf')?.addEventListener('click', () => {
+      state.conditionalFmt = !state.conditionalFmt;
+      redraw();
+    });
+    container.querySelector('#btn-pbi-toggle-narrative')?.addEventListener('click', () => {
+      state.showNarrative = !state.showNarrative;
+      redraw();
+    });
+    container.querySelector('#btn-pbi-hide-narrative')?.addEventListener('click', () => {
+      state.showNarrative = false;
+      redraw();
+    });
     container.querySelector('#btn-pbi-clear-status')?.addEventListener('click', () => {
       state.copilotStatus = '';
       redraw();
     });
 
-    container.querySelector('#btn-pbi-add-from-side')?.addEventListener('click', () => {
-      state.addMenuOpen = !state.addMenuOpen;
-      state.moreMenuOpen = false;
-      redraw();
+    // Quick Measures 1-Click (with deduplication!)
+    container.querySelectorAll('[data-pbi-qm]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const kind = btn.getAttribute('data-pbi-qm');
+        const colName = numericCols[0]?.name;
+        if (!colName) {
+          state.copilotStatus = 'Cần ít nhất 1 cột số để tạo DAX Quick Measure.';
+          redraw();
+          return;
+        }
+        let newName = '';
+        let formula = '';
+        if (kind === 'pct_total') {
+          newName = `${colName}_PctTotal`;
+          formula = `ROUND(PCT_OF_TOTAL([${colName}]), 2)`;
+        } else if (kind === 'zscore') {
+          newName = `${colName}_ZScore`;
+          formula = `ROUND(ZSCORE([${colName}]), 2)`;
+        } else if (kind === 'rank_pct') {
+          newName = `${colName}_RankPct`;
+          formula = `ROUND(RANK_PCT([${colName}]), 1)`;
+        } else if (kind === 'above_avg') {
+          newName = `${colName}_VuotTB`;
+          formula = `IF([${colName}] > COL_AVG([${colName}]), 1, 0)`;
+        }
+        if (newName && formula) {
+          const exists = cols.some((c) => c.toLowerCase() === newName.toLowerCase());
+          if (exists) {
+            state.copilotStatus = `Cột DAX [${newName}] đã tồn tại trong tập dữ liệu.`;
+            redraw();
+            return;
+          }
+          pushHistory();
+          state.pqSteps.push({ id: nextId('pq'), type: 'calc_column', enabled: true, newName, formula });
+          state.copilotStatus = `Đã tạo DAX Quick Measure [${newName}] = ${formula}.`;
+          redraw();
+        }
+      });
     });
 
-    // 1-Click Report Templates
+    // Templates
     container.querySelectorAll('[data-pbi-tpl]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        pushHistory();
         const tpl = (btn.getAttribute('data-pbi-tpl') || 'executive') as ReportTemplateKey;
         state.activeTemplate = tpl;
-        state.visuals = buildTemplateVisuals(tpl, schema, cols, state.dateCol);
-        state.selectedVisualId = state.visuals[0].id;
-        state.copilotStatus = `Đã áp dụng mẫu báo cáo "${btn.textContent?.trim() || tpl}".`;
+        curPage.visuals = buildTemplateVisuals(tpl, schema, cols, state.dateCol);
+        state.selectedVisualId = curPage.visuals[0].id;
+        state.viewMode = 'report';
+        state.focusVisualId = null;
+        state.copilotStatus = `Đã áp dụng mẫu báo cáo "${btn.textContent?.trim() || tpl}" lên trang "${curPage.name}".`;
         redraw();
       });
     });
 
+    // Add New Visual
     const addNewVisual = (vType: PbiVisualType) => {
+      pushHistory();
       const mIdx = numericCols[0]?.index ?? -1;
       const dIdx =
         vType === 'trend' && state.dateCol >= 0
           ? state.dateCol
           : schema.find((c) => c.kind !== 'number')?.index ?? 0;
       const xIdx = numericCols[1]?.index ?? numericCols[0]?.index ?? 0;
-      const agg: AggMode = mIdx >= 0 ? 'sum' : 'count';
       const newVis: VisualCardConfig = {
         id: nextId('vis'),
         title: `${VISUAL_TYPES.find((v) => v.type === vType)?.label || vType}: ${mIdx >= 0 ? cols[mIdx] : 'Bản ghi'}`,
@@ -2492,33 +3037,51 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         metricCol: mIdx,
         dimCol: dIdx,
         xCol: xIdx,
-        agg,
+        agg: mIdx >= 0 ? 'sum' : 'count',
         topN: 10,
         colSpan: vType === 'trend' || vType === 'pareto' || vType === 'matrix' ? 12 : 6,
-        forecastSteps: vType === 'trend' ? 3 : 0,
+        forecastSteps: vType === 'trend' ? state.globalForecastSteps : 0,
       };
-      state.visuals.push(newVis);
+      curPage.visuals.push(newVis);
       state.selectedVisualId = newVis.id;
-      state.subView = 'report';
-      state.addMenuOpen = false;
+      state.viewMode = 'report';
+      state.focusVisualId = null;
       redraw();
     };
-
     container.querySelectorAll('[data-pbi-new-type]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        addNewVisual(btn.getAttribute('data-pbi-new-type') as PbiVisualType);
-      });
+      btn.addEventListener('click', () => addNewVisual(btn.getAttribute('data-pbi-new-type') as PbiVisualType));
     });
 
-    container.querySelector('#btn-pbi-toggle-side')?.addEventListener('click', () => {
-      state.sidebarOpen = !state.sidebarOpen;
-      state.addMenuOpen = false;
-      state.moreMenuOpen = false;
+    // Reset All Filters
+    const doResetAll = () => {
+      state.slicers = {};
+      state.crossFilter = null;
+      state.dateFrom = '';
+      state.dateTo = '';
+      state.copilotText = '';
+      state.quickFilter = createEmptyQuickFilter(state.quickFilter.multiDimCol, state.quickFilter.rangeCol);
+      redraw();
+    };
+    container.querySelector('#btn-pbi-reset-all')?.addEventListener('click', doResetAll);
+    container.querySelector('#btn-pbi-reset-inline')?.addEventListener('click', doResetAll);
+
+    // Export HTML Report / Clean CSV / Save & Load Layout
+    container.querySelector('#btn-pbi-export-html')?.addEventListener('click', () => {
+      const htmlReport = buildStandaloneHtmlReport({
+        title: analysis.file_name,
+        pageName: curPage.name,
+        narrativeHtml,
+        kpiHtml: kpiStripHtml,
+        gridHtml: renderedGridHtmlForExport || curPage.visuals.map((v) => renderVisualCardHtml(v, false)).join(''),
+        isDark: state.themeMode === 'dark',
+      });
+      const safeName = (analysis.file_name || 'report').replace(/[^a-zA-Z0-9_-]+/g, '_');
+      triggerFileDownload(`${safeName}_PowerBI_Report.html`, htmlReport, 'text/html;charset=utf-8');
+      state.copilotStatus = `Đã xuất Báo cáo Power BI độc lập (${safeName}_PowerBI_Report.html) — mở trên trình duyệt để xem hoặc In PDF.`;
       redraw();
     });
 
-    container.querySelector('#btn-pbi-export-clean')?.addEventListener('click', () => {
-      state.moreMenuOpen = false;
+    const exportCleanCsv = () => {
       const csvEsc = (v: string) => `"${String(v ?? '').replace(/"/g, '""')}"`;
       const lines = [
         cols.map(csvEsc).join(','),
@@ -2526,72 +3089,70 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       ];
       const safeName = (analysis.file_name || 'dataset').replace(/[^a-zA-Z0-9_-]+/g, '_');
       triggerFileDownload(`${safeName}_powerbi_clean.csv`, '\uFEFF' + lines.join('\n'), 'text/csv;charset=utf-8');
-      state.copilotStatus = `Đã xuất ${filteredRows.length} dòng sạch ra CSV.`;
+      state.copilotStatus = `Đã xuất ${fmtNum(filteredRows.length)} dòng sạch ra CSV.`;
       redraw();
-    });
+    };
+    container.querySelector('#btn-pbi-export-clean')?.addEventListener('click', exportCleanCsv);
+    container.querySelector('#btn-pbi-dv-csv')?.addEventListener('click', exportCleanCsv);
 
     container.querySelector('#btn-pbi-save-tpl')?.addEventListener('click', () => {
-      state.moreMenuOpen = false;
       const payload = JSON.stringify(
         {
-          version: 3,
+          version: 4,
+          paletteKey: state.paletteKey,
           pqSteps: state.pqSteps,
           granularity: state.granularity,
           globalForecastSteps: state.globalForecastSteps,
           slicerCols: state.slicerCols,
           quickFilter: state.quickFilter,
           kpiOrder: state.kpiOrder,
-          visuals: state.visuals,
+          pages: state.pages,
         },
         null,
         2
       );
       const safeName = (analysis.file_name || 'layout').replace(/[^a-zA-Z0-9_-]+/g, '_');
       triggerFileDownload(`${safeName}.duckbi.json`, payload, 'application/json;charset=utf-8');
-      state.copilotStatus = 'Đã lưu Layout Dashboard (.duckbi.json).';
+      state.copilotStatus = 'Đã lưu Layout Power BI (.duckbi.json).';
       redraw();
     });
 
     container.querySelector('#btn-pbi-load-tpl')?.addEventListener('click', () => {
-      state.moreMenuOpen = false;
       (container.querySelector('#pbi-tpl-file-inp') as HTMLInputElement | null)?.click();
     });
-
     container.querySelector('#pbi-tpl-file-inp')?.addEventListener('change', (ev) => {
       const file = (ev.target as HTMLInputElement).files?.[0];
       if (!file) return;
       void file.text().then((txt) => {
         try {
-          const tpl = JSON.parse(txt) as Partial<StudioState>;
+          const tpl = JSON.parse(txt) as Partial<StudioState> & { visuals?: VisualCardConfig[] };
           if (Array.isArray(tpl.pqSteps)) state.pqSteps = tpl.pqSteps;
+          if (tpl.paletteKey && PBI_PALETTES[tpl.paletteKey]) state.paletteKey = tpl.paletteKey;
           if (tpl.granularity) state.granularity = tpl.granularity;
           if (typeof tpl.globalForecastSteps === 'number') state.globalForecastSteps = tpl.globalForecastSteps;
           if (Array.isArray(tpl.slicerCols)) state.slicerCols = tpl.slicerCols;
           if (Array.isArray(tpl.kpiOrder) && tpl.kpiOrder.length === 4) state.kpiOrder = tpl.kpiOrder;
-          if (tpl.quickFilter && typeof tpl.quickFilter === 'object') {
-            state.quickFilter = { ...createEmptyQuickFilter(dim1, firstMetric), ...tpl.quickFilter };
+          if (Array.isArray(tpl.pages) && tpl.pages.length > 0) {
+            state.pages = tpl.pages;
+            state.activePageId = state.pages[0].id;
+            state.selectedVisualId = state.pages[0].visuals[0]?.id || '';
+          } else if (Array.isArray(tpl.visuals) && tpl.visuals.length > 0) {
+            curPage.visuals = tpl.visuals.map((v) => ({ ...v, colSpan: normalizeColSpan(v.colSpan ?? v.span) }));
+            state.selectedVisualId = curPage.visuals[0].id;
           }
-          if (Array.isArray(tpl.visuals) && tpl.visuals.length > 0) {
-            state.visuals = tpl.visuals.map((v) => ({
-              ...v,
-              colSpan: normalizeColSpan(v.colSpan ?? v.span),
-            }));
-            state.selectedVisualId = state.visuals[0].id;
-          }
-          state.copilotStatus = `Đã nạp template "${file.name}".`;
+          state.copilotStatus = `Đã nạp Layout "${file.name}".`;
         } catch {
-          state.copilotStatus = 'File template .duckbi.json không hợp lệ.';
+          state.copilotStatus = 'File layout .duckbi.json không hợp lệ.';
         }
         redraw();
       });
     });
 
-    // Unified Smart Omnibox (Search OR Copilot command)
+    // Q&A / Copilot Omnibox
     const omniboxInp = container.querySelector('#pbi-omnibox-input') as HTMLInputElement | null;
     omniboxInp?.addEventListener('input', () => {
       state.copilotText = omniboxInp.value;
     });
-
     const runOmniboxText = (rawText: string) => {
       const text = rawText.trim();
       state.copilotText = text;
@@ -2607,62 +3168,215 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         applyCopilotCommand(cmd, schema);
       } else {
         state.quickFilter.searchText = text;
-        state.subView = 'report';
+        state.viewMode = 'report';
         state.copilotStatus = `Đang lọc nhanh theo từ khóa: "${text}"`;
       }
       redraw();
     };
-
     container.querySelector('#btn-pbi-omnibox-run')?.addEventListener('click', () => {
       runOmniboxText(omniboxInp?.value ?? state.copilotText);
     });
-
     omniboxInp?.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
         runOmniboxText(omniboxInp.value);
       }
     });
-
     container.querySelector('#btn-pbi-copilot-ai')?.addEventListener('click', () => {
-      state.moreMenuOpen = false;
       const userReq = (omniboxInp?.value || state.copilotText || 'Đề xuất dashboard tổng hợp và dự báo xu hướng').trim();
       const schemaSummary = schema.map((c) => `${c.name}(${c.kind})`).join(', ');
-      const prompt = `[POWER BI COPILOT — FILE "${analysis.file_name}"]\nSchema: ${schemaSummary}\nYêu cầu người dùng: ${userReq}\nHãy phân tích ngắn gọn VÀ trả kèm một block \`\`\`json với các trường hợp lệ {"action":"add_visual"|"update_selected"|"filter"|"calc_column"|"forecast","visualType":"bar"|"column"|"pareto"|"donut"|"trend"|"scatter"|"matrix"|"kpi","metricCol":"...","dimCol":"...","agg":"sum"|"avg"|"count"|"max"|"min","forecastSteps":3,"explanation":"..."} để áp dụng lên Power BI.`;
+      const prompt = `[POWER BI COPILOT — FILE "${analysis.file_name}"]\nSchema: ${schemaSummary}\nYêu cầu người dùng: ${userReq}\nHãy phân tích ngắn gọn VÀ trả kèm một block \`\`\`json với {"action":"add_visual"|"update_selected"|"filter"|"calc_column"|"forecast","visualType":"bar"|"column"|"area"|"pareto"|"donut"|"treemap"|"trend"|"waterfall"|"gauge"|"scatter"|"matrix"|"kpi","metricCol":"...","dimCol":"...","agg":"sum"|"avg"|"count"|"max"|"min","forecastSteps":3,"explanation":"..."} để áp dụng lên Power BI.`;
       window.dispatchEvent(new CustomEvent('duck-send-chat-prompt', { detail: { prompt } }));
       state.copilotStatus = 'Đã gửi yêu cầu sang Chat AI để phân tích sâu.';
       redraw();
     });
 
-    // Time & Slicers Strip
-    container.querySelector('#pbi-date-col-sel')?.addEventListener('change', (ev) => {
-      state.dateCol = Number((ev.target as HTMLSelectElement).value);
-      state.dateFrom = '';
-      state.dateTo = '';
-      redraw();
-    });
-    container.querySelector('#pbi-date-from')?.addEventListener('change', (ev) => {
-      state.dateFrom = (ev.target as HTMLInputElement).value;
-      redraw();
-    });
-    container.querySelector('#pbi-date-to')?.addEventListener('change', (ev) => {
-      state.dateTo = (ev.target as HTMLInputElement).value;
-      redraw();
-    });
-    container.querySelectorAll('[data-pbi-gran]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.granularity = btn.getAttribute('data-pbi-gran') as TimeGranularity;
+    // Multi-Page Tabs (Switch, Double-Click Inline Rename, Duplicate, Delete) & Zoom
+    const renameInp = container.querySelector('#pbi-page-rename-inp') as HTMLInputElement | null;
+    if (renameInp && state.renamingPageId) {
+      renameInp.focus();
+      renameInp.select();
+      const commitRename = () => {
+        const pg = state.pages.find((p) => p.id === state.renamingPageId);
+        const val = renameInp.value.trim();
+        if (pg && val && val !== pg.name) {
+          pushHistory();
+          pg.name = val.slice(0, 32);
+        }
+        state.renamingPageId = null;
         redraw();
+      };
+      renameInp.addEventListener('keydown', (ev) => {
+        ev.stopPropagation();
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          commitRename();
+        } else if (ev.key === 'Escape') {
+          ev.preventDefault();
+          state.renamingPageId = null;
+          redraw();
+        }
+      });
+      renameInp.addEventListener('blur', commitRename);
+      renameInp.addEventListener('click', (ev) => ev.stopPropagation());
+    }
+
+    container.querySelectorAll('[data-pbi-page]').forEach((btn) => {
+      btn.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        const pid = btn.getAttribute('data-pbi-page');
+        if (pid) {
+          state.activePageId = pid;
+          state.renamingPageId = pid;
+          redraw();
+        }
+      });
+      btn.addEventListener('click', (ev) => {
+        const dupTarget = (ev.target as HTMLElement | null)?.closest('[data-pbi-dup-page]');
+        if (dupTarget) {
+          ev.stopPropagation();
+          const dupId = dupTarget.getAttribute('data-pbi-dup-page');
+          const srcPage = state.pages.find((p) => p.id === dupId);
+          if (srcPage) {
+            pushHistory();
+            const copyPage: ReportPageConfig = {
+              id: nextId('page'),
+              name: `${srcPage.name} (Sao)`,
+              visuals: srcPage.visuals.map((v) => ({ ...v, id: nextId('vis') })),
+            };
+            state.pages.push(copyPage);
+            state.activePageId = copyPage.id;
+            state.selectedVisualId = copyPage.visuals[0]?.id || '';
+            state.focusVisualId = null;
+            redraw();
+          }
+          return;
+        }
+        const delTarget = (ev.target as HTMLElement | null)?.closest('[data-pbi-del-page]');
+        if (delTarget) {
+          ev.stopPropagation();
+          const delId = delTarget.getAttribute('data-pbi-del-page');
+          if (state.pages.length > 1 && delId) {
+            pushHistory();
+            state.pages = state.pages.filter((p) => p.id !== delId);
+            if (state.activePageId === delId) {
+              state.activePageId = state.pages[0].id;
+              state.selectedVisualId = state.pages[0].visuals[0]?.id || '';
+            }
+            state.focusVisualId = null;
+            redraw();
+          }
+          return;
+        }
+        const pid = btn.getAttribute('data-pbi-page');
+        if (pid && pid !== state.renamingPageId) {
+          state.activePageId = pid;
+          state.renamingPageId = null;
+          state.viewMode = 'report';
+          state.focusVisualId = null;
+          redraw();
+        }
       });
     });
-    container.querySelector('#pbi-forecast-sel')?.addEventListener('change', (ev) => {
-      state.globalForecastSteps = Number((ev.target as HTMLSelectElement).value);
-      for (const v of state.visuals) {
-        if (v.type === 'trend') v.forecastSteps = state.globalForecastSteps;
-      }
+
+    container.querySelector('#btn-pbi-add-page')?.addEventListener('click', () => {
+      pushHistory();
+      const num = state.pages.length + 1;
+      const newPage: ReportPageConfig = {
+        id: nextId('page'),
+        name: `Trang ${num}`,
+        visuals: buildTemplateVisuals('executive', schema, cols, state.dateCol).slice(0, 2),
+      };
+      state.pages.push(newPage);
+      state.activePageId = newPage.id;
+      state.selectedVisualId = newPage.visuals[0].id;
+      state.viewMode = 'report';
+      state.focusVisualId = null;
       redraw();
     });
 
+    // Individual Active Filter Pill Removal
+    container.querySelectorAll('[data-pbi-rm-pill]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const kind = btn.getAttribute('data-pbi-rm-pill');
+        const key = btn.getAttribute('data-pbi-rm-key') || '';
+        if (kind === 'slicer' && key) delete state.slicers[Number(key)];
+        else if (kind === 'cf') state.crossFilter = null;
+        else if (kind === 'date') {
+          state.dateFrom = '';
+          state.dateTo = '';
+        } else if (kind === 'search') {
+          state.quickFilter.searchText = '';
+          state.copilotText = '';
+        } else if (kind === 'preset') {
+          state.quickFilter.preset = 'none';
+        } else if (kind === 'range') {
+          state.quickFilter.rangeMin = '';
+          state.quickFilter.rangeMax = '';
+        } else if (kind === 'multi') {
+          state.quickFilter.multiValues = [];
+        } else if (kind === 'fx') {
+          state.quickFilter.fxExpr = '';
+        }
+        redraw();
+      });
+    });
+
+    // Model View: Click Pearson Correlation Cell -> Spawn Scatter XY on Report Canvas
+    container.querySelectorAll('[data-pbi-corr-x][data-pbi-corr-y]').forEach((td) => {
+      td.addEventListener('click', () => {
+        const xIdx = Number(td.getAttribute('data-pbi-corr-x'));
+        const yIdx = Number(td.getAttribute('data-pbi-corr-y'));
+        if (!Number.isFinite(xIdx) || !Number.isFinite(yIdx) || xIdx === yIdx) return;
+        pushHistory();
+        const scatterVis: VisualCardConfig = {
+          id: nextId('vis'),
+          title: `Tương quan Scatter: ${cols[xIdx]} vs ${cols[yIdx]}`,
+          type: 'scatter',
+          metricCol: yIdx,
+          xCol: xIdx,
+          dimCol: catCols[0]?.index ?? 0,
+          agg: 'sum',
+          topN: 10,
+          colSpan: 6,
+          forecastSteps: 0,
+        };
+        curPage.visuals.push(scatterVis);
+        state.selectedVisualId = scatterVis.id;
+        state.viewMode = 'report';
+        state.focusVisualId = null;
+        state.copilotStatus = `Đã tạo biểu đồ Scatter XY cho cặp [${cols[xIdx]}] vs [${cols[yIdx]}].`;
+        redraw();
+      });
+    });
+
+    container.querySelectorAll('[data-pbi-zoom]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.zoomPct = Number(btn.getAttribute('data-pbi-zoom')) as 85 | 100 | 115;
+        redraw();
+      });
+    });
+
+    // Right Collapsible Panes
+    container.querySelectorAll('[data-pbi-toggle-pane]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const p = btn.getAttribute('data-pbi-toggle-pane');
+        if (p === 'filters') state.paneFiltersOpen = !state.paneFiltersOpen;
+        if (p === 'visuals') state.paneVisualsOpen = !state.paneVisualsOpen;
+        if (p === 'data') state.paneDataOpen = !state.paneDataOpen;
+        redraw();
+      });
+    });
+
+    container.querySelectorAll('[data-pbi-vsub]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.visPaneSubTab = btn.getAttribute('data-pbi-vsub') as 'build' | 'format';
+        redraw();
+      });
+    });
+
+    // Slicers, Time Intelligence & Filters
     container.querySelectorAll('.pbi-slicer-sel').forEach((sel) => {
       sel.addEventListener('change', (ev) => {
         const el = ev.target as HTMLSelectElement;
@@ -2678,17 +3392,34 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         redraw();
       });
     });
-    container.querySelector('#btn-pbi-reset')?.addEventListener('click', () => {
-      state.slicers = {};
-      state.crossFilter = null;
+    container.querySelectorAll('[data-pbi-gran]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.granularity = btn.getAttribute('data-pbi-gran') as TimeGranularity;
+        redraw();
+      });
+    });
+    container.querySelector('#pbi-rib-forecast-sel')?.addEventListener('change', (ev) => {
+      state.globalForecastSteps = Number((ev.target as HTMLSelectElement).value);
+      for (const v of curPage.visuals) {
+        if (v.type === 'trend') v.forecastSteps = state.globalForecastSteps;
+      }
+      redraw();
+    });
+    container.querySelector('#pbi-date-col-sel')?.addEventListener('change', (ev) => {
+      state.dateCol = Number((ev.target as HTMLSelectElement).value);
       state.dateFrom = '';
       state.dateTo = '';
-      state.copilotText = '';
-      state.quickFilter = createEmptyQuickFilter(state.quickFilter.multiDimCol, state.quickFilter.rangeCol);
+      redraw();
+    });
+    container.querySelector('#pbi-date-from')?.addEventListener('change', (ev) => {
+      state.dateFrom = (ev.target as HTMLInputElement).value;
+      redraw();
+    });
+    container.querySelector('#pbi-date-to')?.addEventListener('change', (ev) => {
+      state.dateTo = (ev.target as HTMLInputElement).value;
       redraw();
     });
 
-    // Quick Filter Bar & Drawer Events
     container.querySelectorAll('[data-pbi-qf-preset]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const key = (btn.getAttribute('data-pbi-qf-preset') || 'none') as QuickFilterPreset;
@@ -2696,18 +3427,15 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         redraw();
       });
     });
-
     container.querySelector('#pbi-qf-multi-col')?.addEventListener('change', (ev) => {
       state.quickFilter.multiDimCol = Number((ev.target as HTMLSelectElement).value);
       state.quickFilter.multiValues = [];
       redraw();
     });
-
     container.querySelector('#btn-pbi-qf-exclude')?.addEventListener('click', () => {
       state.quickFilter.multiExclude = !state.quickFilter.multiExclude;
       redraw();
     });
-
     container.querySelectorAll('[data-pbi-qf-chip]').forEach((chip) => {
       chip.addEventListener('click', () => {
         const val = chip.getAttribute('data-pbi-qf-chip') || '';
@@ -2717,63 +3445,57 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         redraw();
       });
     });
-
     container.querySelector('#pbi-qf-range-col')?.addEventListener('change', (ev) => {
       state.quickFilter.rangeCol = Number((ev.target as HTMLSelectElement).value);
       redraw();
     });
-    const qfMinInp = container.querySelector('#pbi-qf-min') as HTMLInputElement | null;
-    const qfMaxInp = container.querySelector('#pbi-qf-max') as HTMLInputElement | null;
-    qfMinInp?.addEventListener('input', () => {
-      state.quickFilter.rangeMin = qfMinInp.value;
+    const qfMin = container.querySelector('#pbi-qf-min') as HTMLInputElement | null;
+    const qfMax = container.querySelector('#pbi-qf-max') as HTMLInputElement | null;
+    qfMin?.addEventListener('input', () => {
+      state.quickFilter.rangeMin = qfMin.value;
     });
-    qfMaxInp?.addEventListener('input', () => {
-      state.quickFilter.rangeMax = qfMaxInp.value;
+    qfMax?.addEventListener('input', () => {
+      state.quickFilter.rangeMax = qfMax.value;
     });
-    const applyQfRange = () => {
-      state.quickFilter.rangeMin = qfMinInp?.value ?? '';
-      state.quickFilter.rangeMax = qfMaxInp?.value ?? '';
+    const applyRangeNow = () => {
+      state.quickFilter.rangeMin = qfMin?.value ?? '';
+      state.quickFilter.rangeMax = qfMax?.value ?? '';
       redraw();
     };
-    container.querySelector('#btn-pbi-qf-range')?.addEventListener('click', applyQfRange);
-    qfMinInp?.addEventListener('keydown', (ev) => {
+    container.querySelector('#btn-pbi-qf-range')?.addEventListener('click', applyRangeNow);
+    qfMin?.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
-        applyQfRange();
+        applyRangeNow();
       }
     });
-    qfMaxInp?.addEventListener('keydown', (ev) => {
+    qfMax?.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
-        applyQfRange();
+        applyRangeNow();
       }
     });
 
-    const qfFxInp = container.querySelector('#pbi-qf-fx') as HTMLInputElement | null;
-    qfFxInp?.addEventListener('input', () => {
-      state.quickFilter.fxExpr = qfFxInp.value;
+    const qfFx = container.querySelector('#pbi-qf-fx') as HTMLInputElement | null;
+    qfFx?.addEventListener('input', () => {
+      state.quickFilter.fxExpr = qfFx.value;
     });
-    const applyQfFx = () => {
-      state.quickFilter.fxExpr = qfFxInp?.value ?? '';
+    const applyFxNow = () => {
+      state.quickFilter.fxExpr = qfFx?.value ?? '';
       redraw();
     };
-    container.querySelector('#btn-pbi-qf-fx')?.addEventListener('click', applyQfFx);
-    qfFxInp?.addEventListener('keydown', (ev) => {
+    container.querySelector('#btn-pbi-qf-fx')?.addEventListener('click', applyFxNow);
+    qfFx?.addEventListener('keydown', (ev) => {
       if (ev.key === 'Enter') {
         ev.preventDefault();
-        applyQfFx();
+        applyFxNow();
       }
     });
-    container.querySelectorAll('[data-pbi-qf-fx-sample]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        state.quickFilter.fxExpr = btn.getAttribute('data-pbi-qf-fx-sample') || '';
-        redraw();
-      });
-    });
 
-    // Cross-filtering from bars, columns, pareto, donuts, matrix rows
+    // Cross-Filtering (guarded against post-drag synthetic click)
     container.querySelectorAll('[data-pbi-cf-val]').forEach((el) => {
       el.addEventListener('click', (ev) => {
+        if (Date.now() < suppressClickUntil) return;
         ev.stopPropagation();
         const colAttr = el.getAttribute('data-pbi-cf-col');
         const val = el.getAttribute('data-pbi-cf-val') || '';
@@ -2788,198 +3510,474 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
       });
     });
 
-    // Visual Card Selection & Actions
-    container.querySelectorAll('[data-pbi-card]').forEach((card) => {
-      card.addEventListener('click', () => {
-        const id = card.getAttribute('data-pbi-card') || '';
-        if (id && id !== state.selectedVisualId) {
-          state.selectedVisualId = id;
+    // Card Selection & ··· Popover Menu (KPI & Visual editing unified in right Visualizations pane)
+    if (state.openMenuVisualId) {
+      container.querySelector('.pbi-win-shell')?.addEventListener('click', (ev) => {
+        const el = ev.target as HTMLElement | null;
+        if (!el?.closest('[data-pbi-card-menu]') && !el?.closest('[data-pbi-card-menu-box]')) {
+          state.openMenuVisualId = null;
+          redraw();
+        }
+      });
+    }
+
+    // Unified KPI Card Controls in Right Visualizations Pane
+    const ensureKpiOverride = (key: KpiSlotKey): KpiCardOverride => {
+      if (!state.kpiOverrides[key]) {
+        const def = KPI_DEFAULT_META[key];
+        state.kpiOverrides[key] = {
+          title: def.title,
+          metricCol: def.col,
+          agg: def.agg,
+          accent: def.accent,
+          showSparkline: true,
+        };
+      }
+      return state.kpiOverrides[key]!;
+    };
+    container.querySelectorAll('[data-kpi-ed-title]').forEach((inp) => {
+      inp.addEventListener('change', (ev) => {
+        const key = inp.getAttribute('data-kpi-ed-title') as KpiSlotKey;
+        const val = ((ev.target as HTMLInputElement).value || '').trim();
+        if (key && val) {
+          pushHistory();
+          ensureKpiOverride(key).title = val;
+          redraw();
+        }
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-col]').forEach((sel) => {
+      sel.addEventListener('change', (ev) => {
+        const key = sel.getAttribute('data-kpi-ed-col') as KpiSlotKey;
+        if (!key) return;
+        pushHistory();
+        const ov = ensureKpiOverride(key);
+        const colIdx = Number((ev.target as HTMLSelectElement).value);
+        ov.metricCol = colIdx;
+        if (colIdx === -1) ov.agg = 'count';
+        else if (ov.agg === 'count') ov.agg = 'sum';
+        ov.title = `${AGG_LABELS[ov.agg]} • ${colIdx >= 0 ? cols[colIdx] : 'Bản ghi'}`;
+        redraw();
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-agg]').forEach((sel) => {
+      sel.addEventListener('change', (ev) => {
+        const key = sel.getAttribute('data-kpi-ed-agg') as KpiSlotKey;
+        if (!key) return;
+        pushHistory();
+        const ov = ensureKpiOverride(key);
+        ov.agg = (ev.target as HTMLSelectElement).value as AggMode;
+        ov.title = `${AGG_LABELS[ov.agg]} • ${ov.metricCol >= 0 ? cols[ov.metricCol] : 'Bản ghi'}`;
+        redraw();
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-target]').forEach((inp) => {
+      inp.addEventListener('change', (ev) => {
+        const key = inp.getAttribute('data-kpi-ed-target') as KpiSlotKey;
+        if (!key) return;
+        pushHistory();
+        const ov = ensureKpiOverride(key);
+        const n = Number((ev.target as HTMLInputElement).value);
+        ov.target = Number.isFinite(n) && n > 0 ? n : undefined;
+        redraw();
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-accent]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.getAttribute('data-kpi-ed-accent') as KpiSlotKey;
+        const val = btn.getAttribute('data-val') as KpiAccentKey;
+        if (key && val) {
+          pushHistory();
+          ensureKpiOverride(key).accent = val;
+          redraw();
+        }
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-spark]').forEach((chk) => {
+      chk.addEventListener('change', (ev) => {
+        const key = chk.getAttribute('data-kpi-ed-spark') as KpiSlotKey;
+        if (key) {
+          pushHistory();
+          ensureKpiOverride(key).showSparkline = (ev.target as HTMLInputElement).checked;
+          redraw();
+        }
+      });
+    });
+    container.querySelectorAll('[data-kpi-ed-reset]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const key = btn.getAttribute('data-kpi-ed-reset') as KpiSlotKey;
+        if (key) {
+          pushHistory();
+          delete state.kpiOverrides[key];
           redraw();
         }
       });
     });
 
-    container.querySelectorAll('[data-pbi-edit]').forEach((btn) => {
+    container.querySelectorAll('[data-pbi-card-menu]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        const id = btn.getAttribute('data-pbi-edit') || '';
+        const id = btn.getAttribute('data-pbi-card-menu') || '';
+        state.openMenuVisualId = state.openMenuVisualId === id ? null : id;
+        state.editingKpiKey = null;
         if (id) state.selectedVisualId = id;
-        state.sidebarOpen = true;
         redraw();
       });
     });
 
+    container.querySelectorAll('[data-pbi-menu-sort]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-pbi-menu-sort');
+        const val = btn.getAttribute('data-val') as VisualSortMode;
+        const vis = curPage.visuals.find((v) => v.id === id);
+        if (vis && val) {
+          pushHistory();
+          vis.sortMode = val;
+          state.openMenuVisualId = null;
+          redraw();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-pbi-menu-span]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-pbi-menu-span');
+        const val = Number(btn.getAttribute('data-val')) as CardColSpan;
+        const vis = curPage.visuals.find((v) => v.id === id);
+        if (vis && (val === 4 || val === 6 || val === 8 || val === 12)) {
+          pushHistory();
+          vis.colSpan = val;
+          state.openMenuVisualId = null;
+          redraw();
+        }
+      });
+    });
+
+    container.querySelectorAll('[data-pbi-export-vis]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        state.openMenuVisualId = null;
+        const id = btn.getAttribute('data-pbi-export-vis') || '';
+        const vis = curPage.visuals.find((v) => v.id === id);
+        const cardEl = btn.closest('[data-pbi-card]') as HTMLElement | null;
+        if (!vis || !cardEl) return;
+        const safeTitle = (vis.title || 'visual').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 48);
+        const svgEl = cardEl.querySelector('svg.pbi-chart-svg, svg.pbi-donut-svg') as SVGSVGElement | null;
+        if (svgEl && !state.tableModeVisualIds.has(vis.id)) {
+          const cloneSvg = svgEl.cloneNode(true) as SVGSVGElement;
+          cloneSvg.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          const bgFill = state.themeMode === 'dark' ? '#111827' : '#ffffff';
+          const textCol = state.themeMode === 'dark' ? '#e2e8f0' : '#201f1e';
+          const axisCol = state.themeMode === 'dark' ? '#94a3b8' : '#605e5c';
+          const rawSvg = cloneSvg.outerHTML
+            .replace(/var\(--pbi-svg-val\)/g, textCol)
+            .replace(/var\(--pbi-svg-axis\)/g, axisCol)
+            .replace(/var\(--pbi-svg-grid\)/g, 'rgba(148,163,184,0.25)')
+            .replace(/var\(--pbi-surface\)/g, bgFill)
+            .replace(/var\(--pbi-green\)/g, '#107c10')
+            .replace(/var\(--pbi-amber\)/g, '#c87d00');
+          triggerFileDownload(`${safeTitle}.svg`, rawSvg, 'image/svg+xml;charset=utf-8');
+          state.copilotStatus = `Đã xuất biểu đồ "${vis.title}" sang định dạng SVG.`;
+        } else {
+          const buckets = aggregateByColumn(filteredRows, vis.dimCol, vis.metricCol, vis.agg, vis.sortMode || 'desc');
+          const mLbl = vis.metricCol >= 0 ? cols[vis.metricCol] : 'Count';
+          const dLbl = cols[vis.dimCol] || 'Group';
+          const csvEsc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+          const lines = [
+            [dLbl, `${AGG_LABELS[vis.agg]}_${mLbl}`, 'RowCount'].map(csvEsc).join(','),
+            ...buckets.map((b) => [b.label, b.value, b.count].map(csvEsc).join(',')),
+          ];
+          triggerFileDownload(`${safeTitle}.csv`, '\uFEFF' + lines.join('\n'), 'text/csv;charset=utf-8');
+          state.copilotStatus = `Đã xuất bảng tổng hợp của "${vis.title}" (${buckets.length} nhóm) sang CSV.`;
+        }
+        redraw();
+      });
+    });
+    container.querySelectorAll('[data-pbi-card]').forEach((card) => {
+      card.addEventListener('click', () => {
+        if (Date.now() < suppressClickUntil) return;
+        const id = card.getAttribute('data-pbi-card') || '';
+        const needsRedraw =
+          (id && id !== state.selectedVisualId) ||
+          !state.paneVisualsOpen ||
+          state.editingKpiKey !== null;
+        if (id) state.selectedVisualId = id;
+        state.paneVisualsOpen = true;
+        state.editingKpiKey = null;
+        if (needsRedraw) redraw();
+      });
+    });
+    container.querySelectorAll('[data-pbi-focus]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-pbi-focus') || '';
+        state.focusVisualId = state.focusVisualId === id ? null : id;
+        if (id) state.selectedVisualId = id;
+        redraw();
+      });
+    });
+    container.querySelector('#btn-pbi-exit-focus')?.addEventListener('click', () => {
+      state.focusVisualId = null;
+      redraw();
+    });
+    container.querySelectorAll('[data-pbi-show-tbl]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const id = btn.getAttribute('data-pbi-show-tbl') || '';
+        if (!id) return;
+        if (state.tableModeVisualIds.has(id)) state.tableModeVisualIds.delete(id);
+        else state.tableModeVisualIds.add(id);
+        redraw();
+      });
+    });
     container.querySelectorAll('[data-pbi-span]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const id = btn.getAttribute('data-pbi-span');
-        const vis = state.visuals.find((v) => v.id === id);
+        const vis = curPage.visuals.find((v) => v.id === id);
         if (vis) {
+          pushHistory();
           const cur = normalizeColSpan(vis.colSpan ?? vis.span);
-          const nextIdx = (SPAN_CYCLE.indexOf(cur) + 1) % SPAN_CYCLE.length;
-          vis.colSpan = SPAN_CYCLE[nextIdx];
+          vis.colSpan = SPAN_CYCLE[(SPAN_CYCLE.indexOf(cur) + 1) % SPAN_CYCLE.length];
           redraw();
         }
       });
     });
-
     container.querySelectorAll('[data-pbi-dup]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const id = btn.getAttribute('data-pbi-dup');
-        const vis = state.visuals.find((v) => v.id === id);
+        const vis = curPage.visuals.find((v) => v.id === id);
         if (vis) {
+          pushHistory();
           const copy: VisualCardConfig = { ...vis, id: nextId('vis'), title: `${vis.title} (Bản sao)` };
-          state.visuals.push(copy);
+          curPage.visuals.push(copy);
           state.selectedVisualId = copy.id;
+          state.openMenuVisualId = null;
           redraw();
         }
       });
     });
-
     container.querySelectorAll('[data-pbi-del]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        if (state.visuals.length <= 1) return;
+        if (curPage.visuals.length <= 1) return;
+        pushHistory();
         const id = btn.getAttribute('data-pbi-del');
-        state.visuals = state.visuals.filter((v) => v.id !== id);
-        if (state.selectedVisualId === id && state.visuals.length > 0) {
-          state.selectedVisualId = state.visuals[0].id;
+        curPage.visuals = curPage.visuals.filter((v) => v.id !== id);
+        if (state.selectedVisualId === id && curPage.visuals.length > 0) {
+          state.selectedVisualId = curPage.visuals[0].id;
         }
+        state.openMenuVisualId = null;
         redraw();
       });
     });
 
-    // Inspector Sidebar Controls
+    // Visualizations Pane Controls
     container.querySelectorAll('[data-pbi-set-type]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-        if (!sel) return;
-        sel.type = btn.getAttribute('data-pbi-set-type') as PbiVisualType;
-        if (sel.type === 'trend' && sel.forecastSteps === 0) {
-          sel.forecastSteps = state.globalForecastSteps;
+        if (!selectedVis) return;
+        pushHistory();
+        selectedVis.type = btn.getAttribute('data-pbi-set-type') as PbiVisualType;
+        if (selectedVis.type === 'trend' && selectedVis.forecastSteps === 0) {
+          selectedVis.forecastSteps = state.globalForecastSteps;
         }
         redraw();
       });
     });
-
-    const titleInp = container.querySelector('#pbi-vis-title-inp') as HTMLInputElement | null;
-    titleInp?.addEventListener('change', () => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel && titleInp.value.trim()) {
-        sel.title = titleInp.value.trim();
-        redraw();
-      }
-    });
-
     container.querySelector('#pbi-vis-dim-sel')?.addEventListener('change', (ev) => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel) {
-        sel.dimCol = Number((ev.target as HTMLSelectElement).value);
+      if (selectedVis) {
+        selectedVis.dimCol = Number((ev.target as HTMLSelectElement).value);
         redraw();
       }
     });
     container.querySelector('#pbi-vis-metric-sel')?.addEventListener('change', (ev) => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel) {
-        sel.metricCol = Number((ev.target as HTMLSelectElement).value);
-        if (sel.metricCol === -1) sel.agg = 'count';
+      if (selectedVis) {
+        selectedVis.metricCol = Number((ev.target as HTMLSelectElement).value);
+        if (selectedVis.metricCol === -1) selectedVis.agg = 'count';
         redraw();
       }
     });
     container.querySelector('#pbi-vis-x-sel')?.addEventListener('change', (ev) => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel) {
-        sel.xCol = Number((ev.target as HTMLSelectElement).value);
+      if (selectedVis) {
+        selectedVis.xCol = Number((ev.target as HTMLSelectElement).value);
         redraw();
       }
     });
     container.querySelector('#pbi-vis-agg-sel')?.addEventListener('change', (ev) => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel) {
-        sel.agg = (ev.target as HTMLSelectElement).value as AggMode;
+      if (selectedVis) {
+        selectedVis.agg = (ev.target as HTMLSelectElement).value as AggMode;
         redraw();
       }
     });
     container.querySelector('#pbi-vis-topn-sel')?.addEventListener('change', (ev) => {
-      const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
-      if (sel) {
-        sel.topN = Number((ev.target as HTMLSelectElement).value);
+      if (selectedVis) {
+        selectedVis.topN = Number((ev.target as HTMLSelectElement).value);
         redraw();
       }
     });
+    const titleInp = container.querySelector('#pbi-vis-title-inp') as HTMLInputElement | null;
+    titleInp?.addEventListener('change', () => {
+      if (selectedVis && titleInp.value.trim()) {
+        selectedVis.title = titleInp.value.trim();
+        redraw();
+      }
+    });
+    container.querySelectorAll('[data-pbi-set-span]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (selectedVis) {
+          selectedVis.colSpan = Number(btn.getAttribute('data-pbi-set-span')) as CardColSpan;
+          redraw();
+        }
+      });
+    });
+    const targetInp = container.querySelector('#pbi-vis-target-inp') as HTMLInputElement | null;
+    targetInp?.addEventListener('change', () => {
+      if (selectedVis) {
+        const val = Number(targetInp.value);
+        selectedVis.gaugeTarget = Number.isFinite(val) && val > 0 ? val : undefined;
+        redraw();
+      }
+    });
+    container.querySelectorAll('[data-pbi-set-sort]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (selectedVis) {
+          pushHistory();
+          selectedVis.sortMode = btn.getAttribute('data-pbi-set-sort') as VisualSortMode;
+          redraw();
+        }
+      });
+    });
+    container.querySelector('#chk-pbi-labels')?.addEventListener('change', (ev) => {
+      state.showDataLabels = (ev.target as HTMLInputElement).checked;
+      redraw();
+    });
+    container.querySelector('#chk-pbi-grid')?.addEventListener('change', (ev) => {
+      state.showGridlines = (ev.target as HTMLInputElement).checked;
+      redraw();
+    });
+    container.querySelector('#chk-pbi-cf')?.addEventListener('change', (ev) => {
+      state.conditionalFmt = (ev.target as HTMLInputElement).checked;
+      redraw();
+    });
 
+    // Data Fields Search & Quick Assign
     const fieldSearchInp = container.querySelector('#pbi-field-search') as HTMLInputElement | null;
     fieldSearchInp?.addEventListener('input', () => {
       state.fieldSearchText = fieldSearchInp.value;
       const q = state.fieldSearchText.trim().toLowerCase();
-      container.querySelectorAll('#pbi-fields-list .pbi-field-pill').forEach((el) => {
+      container.querySelectorAll('#pbi-fields-list .pbi-field-row').forEach((el) => {
         const name = (el.getAttribute('data-pbi-field-name') || '').toLowerCase();
         (el as HTMLElement).style.display = !q || name.includes(q) ? 'flex' : 'none';
       });
     });
-
     container.querySelectorAll('[data-pbi-quick-assign]').forEach((btn) => {
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
         const colIdx = Number(btn.getAttribute('data-pbi-quick-assign'));
-        const sel = state.visuals.find((v) => v.id === state.selectedVisualId);
         const col = schema[colIdx];
-        if (!sel || !col) return;
-        if (col.kind === 'number') {
-          sel.metricCol = colIdx;
-          if (sel.agg === 'count') sel.agg = 'sum';
-        } else {
-          sel.dimCol = colIdx;
+        if (!col) return;
+        if (state.editingKpiKey) {
+          pushHistory();
+          const ov = ensureKpiOverride(state.editingKpiKey);
+          ov.metricCol = colIdx;
+          ov.agg = col.kind === 'number' ? (ov.agg === 'count' ? 'sum' : ov.agg) : 'count';
+          ov.title = `${AGG_LABELS[ov.agg]} • ${col.name}`;
+          redraw();
+          return;
+        }
+        if (!selectedVis) return;
+        pushHistory();
+        applyFieldToCard(selectedVis, colIdx, col.kind);
+        redraw();
+      });
+    });
+
+    // Data View Search & Sort
+    const dvSearchInp = container.querySelector('#pbi-dv-search') as HTMLInputElement | null;
+    dvSearchInp?.addEventListener('input', () => {
+      state.dataViewSearch = dvSearchInp.value;
+      redraw();
+      const refocus = container.querySelector('#pbi-dv-search') as HTMLInputElement | null;
+      if (refocus) {
+        refocus.focus();
+        refocus.setSelectionRange(refocus.value.length, refocus.value.length);
+      }
+    });
+    container.querySelectorAll('[data-pbi-dv-sort]').forEach((th) => {
+      th.addEventListener('click', () => {
+        const ci = Number(th.getAttribute('data-pbi-dv-sort'));
+        if (state.dataViewSortCol === ci) state.dataViewSortAsc = !state.dataViewSortAsc;
+        else {
+          state.dataViewSortCol = ci;
+          state.dataViewSortAsc = true;
         }
         redraw();
       });
     });
 
-    // ==================== POINTER DRAG INITIATION (TAURI WEBVIEW2 SAFE) ====================
-    // A) Drag Card Header to Reorder
-    container.querySelectorAll('.pbi-tile-head').forEach((head) => {
+    // Pointer Drag Bindings (Cards, KPIs, Resize, Fields)
+    container.querySelectorAll('.pbi-card-head').forEach((head) => {
       head.addEventListener('pointerdown', (ev) => {
         const pe = ev as PointerEvent;
-        if (pe.button !== 0) return;
-        if ((pe.target as HTMLElement | null)?.closest('button, select, input, a')) return;
+        if (pe.button !== 0 || (pe.target as HTMLElement | null)?.closest('button, select, input, [data-pbi-edit-vis]')) return;
+        if (state.focusVisualId) return;
         const card = head.closest('[data-pbi-card]') as HTMLElement | null;
         const visualId = card?.getAttribute('data-pbi-card') || '';
-        const vis = state.visuals.find((v) => v.id === visualId);
-        if (!vis) return;
+        const vis = curPage.visuals.find((v) => v.id === visualId);
+        if (!vis || !card) return;
         pe.preventDefault();
-        activePointerDrag = {
+        pe.stopPropagation();
+        const rect = card.getBoundingClientRect();
+        activeDrag = {
           payload: { kind: 'card', visualId, title: vis.title },
           startX: pe.clientX,
           startY: pe.clientY,
+          offsetX: pe.clientX - rect.left,
+          offsetY: pe.clientY - rect.top,
+          srcEl: card,
+          srcWidth: rect.width,
+          srcHeight: rect.height,
           dragging: false,
           ghost: null,
+          placeholder: null,
           lastDropTarget: null,
+          targetInsertIdx: -1,
+          resizePendingSpan: null,
         };
       });
     });
-
-    // B) Drag KPI Card to Reorder
-    container.querySelectorAll('.pbi-kpi[data-pbi-kpi]').forEach((kpiEl) => {
+    container.querySelectorAll('[data-pbi-kpi]').forEach((kpiEl) => {
       kpiEl.addEventListener('pointerdown', (ev) => {
         const pe = ev as PointerEvent;
-        if (pe.button !== 0) return;
+        if (pe.button !== 0 || (pe.target as HTMLElement | null)?.closest('[data-pbi-kpi-editor], button, select, input')) return;
         const key = kpiEl.getAttribute('data-pbi-kpi') as KpiSlotKey | null;
         if (!key) return;
         pe.preventDefault();
-        const label = kpiEl.querySelector('.pbi-kpi-lbl')?.textContent || key;
-        activePointerDrag = {
-          payload: { kind: 'kpi', key, label },
+        pe.stopPropagation();
+        const el = kpiEl as HTMLElement;
+        const rect = el.getBoundingClientRect();
+        activeDrag = {
+          payload: { kind: 'kpi', key, label: el.querySelector('.pbi-kpi-lbl')?.textContent || key },
           startX: pe.clientX,
           startY: pe.clientY,
+          offsetX: pe.clientX - rect.left,
+          offsetY: pe.clientY - rect.top,
+          srcEl: el,
+          srcWidth: rect.width,
+          srcHeight: rect.height,
           dragging: false,
           ghost: null,
+          placeholder: null,
           lastDropTarget: null,
+          targetInsertIdx: -1,
+          resizePendingSpan: null,
         };
       });
     });
-
-    // C) Drag Resize Handle (4 / 6 / 8 / 12 cols)
     container.querySelectorAll('[data-pbi-resize]').forEach((handle) => {
       handle.addEventListener('pointerdown', (ev) => {
         const pe = ev as PointerEvent;
@@ -2987,56 +3985,77 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         pe.preventDefault();
         pe.stopPropagation();
         const visualId = handle.getAttribute('data-pbi-resize') || '';
-        const vis = state.visuals.find((v) => v.id === visualId);
-        const gridEl = container.querySelector('.pbi-grid') as HTMLElement | null;
-        if (!vis || !gridEl) return;
-        activePointerDrag = {
+        const card = handle.closest('[data-pbi-card]') as HTMLElement | null;
+        const vis = curPage.visuals.find((v) => v.id === visualId);
+        const gridEl = container.querySelector('.pbi-visual-grid') as HTMLElement | null;
+        if (!vis || !gridEl || !card) return;
+        const startSpan = normalizeColSpan(vis.colSpan ?? vis.span);
+        activeDrag = {
           payload: {
             kind: 'resize',
             visualId,
-            startSpan: normalizeColSpan(vis.colSpan ?? vis.span),
+            startSpan,
             gridWidth: gridEl.getBoundingClientRect().width || 800,
           },
           startX: pe.clientX,
           startY: pe.clientY,
+          offsetX: 0,
+          offsetY: 0,
+          srcEl: card,
+          srcWidth: card.getBoundingClientRect().width,
+          srcHeight: card.getBoundingClientRect().height,
           dragging: false,
           ghost: null,
+          placeholder: null,
           lastDropTarget: null,
+          targetInsertIdx: -1,
+          resizePendingSpan: startSpan,
         };
       });
     });
-
-    // D) Drag Field Pill onto Card / Drop Well / Slicers
-    container.querySelectorAll('.pbi-field-pill').forEach((pill) => {
+    container.querySelectorAll('.pbi-field-row').forEach((pill) => {
       pill.addEventListener('pointerdown', (ev) => {
         const pe = ev as PointerEvent;
-        if (pe.button !== 0) return;
-        if ((pe.target as HTMLElement | null)?.closest('button')) return;
+        if (pe.button !== 0 || (pe.target as HTMLElement | null)?.closest('button')) return;
         pe.preventDefault();
-        const colIndex = Number(pill.getAttribute('data-pbi-field-idx'));
-        const colName = pill.getAttribute('data-pbi-field-name') || '';
-        const colKind = (pill.getAttribute('data-pbi-field-kind') || 'category') as ColumnKind;
-        activePointerDrag = {
-          payload: { kind: 'field', colIndex, colName, colKind },
+        pe.stopPropagation();
+        activeDrag = {
+          payload: {
+            kind: 'field',
+            colIndex: Number(pill.getAttribute('data-pbi-field-idx')),
+            colName: pill.getAttribute('data-pbi-field-name') || '',
+            colKind: (pill.getAttribute('data-pbi-field-kind') || 'category') as ColumnKind,
+          },
           startX: pe.clientX,
           startY: pe.clientY,
+          offsetX: 0,
+          offsetY: 0,
+          srcEl: pill as HTMLElement,
+          srcWidth: 0,
+          srcHeight: 0,
           dragging: false,
           ghost: null,
+          placeholder: null,
           lastDropTarget: null,
+          targetInsertIdx: -1,
+          resizePendingSpan: null,
         };
       });
     });
 
-    // ==================== POWER QUERY SUB-VIEW EVENTS ====================
+    // Power Query Sub-View Bindings
     container.querySelector('#btn-pq-dedup')?.addEventListener('click', () => {
+      pushHistory();
       state.pqSteps.push({ id: nextId('pq'), type: 'remove_duplicates', enabled: true });
       redraw();
     });
     container.querySelector('#btn-pq-trim')?.addEventListener('click', () => {
+      pushHistory();
       state.pqSteps.push({ id: nextId('pq'), type: 'trim_whitespace', enabled: true });
       redraw();
     });
     container.querySelector('#btn-pq-fill')?.addEventListener('click', () => {
+      pushHistory();
       const col = (container.querySelector('#pq-fill-col') as HTMLSelectElement | null)?.value || '__ALL__';
       const strategy =
         ((container.querySelector('#pq-fill-strategy') as HTMLSelectElement | null)?.value as
@@ -3062,10 +4081,10 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
           | 'not_empty') || 'contains';
       const value = ((container.querySelector('#pq-flt-val') as HTMLInputElement | null)?.value || '').trim();
       if (op !== 'not_empty' && !value) return;
+      pushHistory();
       state.pqSteps.push({ id: nextId('pq'), type: 'filter_rows', enabled: true, column, op, value });
       redraw();
     });
-
     const calcFormulaInp = container.querySelector('#pq-calc-formula') as HTMLInputElement | null;
     container.querySelectorAll('[data-pq-insert]').forEach((chip) => {
       chip.addEventListener('click', () => {
@@ -3076,20 +4095,25 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
         }
       });
     });
-
     container.querySelector('#btn-pq-calc')?.addEventListener('click', () => {
       const newName = ((container.querySelector('#pq-calc-name') as HTMLInputElement | null)?.value || '').trim();
       const formula = (calcFormulaInp?.value || '').trim();
       if (!newName || !formula) return;
+      if (cols.some((c) => c.toLowerCase() === newName.toLowerCase())) {
+        state.copilotStatus = `Cột [${newName}] đã tồn tại — hãy đặt tên khác.`;
+        redraw();
+        return;
+      }
+      pushHistory();
       state.pqSteps.push({ id: nextId('pq'), type: 'calc_column', enabled: true, newName, formula });
       redraw();
     });
-
     container.querySelectorAll('[data-pq-toggle]').forEach((chk) => {
       chk.addEventListener('change', (ev) => {
         const id = chk.getAttribute('data-pq-toggle');
         const step = state.pqSteps.find((s) => s.id === id);
         if (step) {
+          pushHistory();
           step.enabled = (ev.target as HTMLInputElement).checked;
           redraw();
         }
@@ -3097,12 +4121,14 @@ export function renderPowerBiCanvas(container: HTMLElement, analysis: IngestedFi
     });
     container.querySelectorAll('[data-pq-del]').forEach((btn) => {
       btn.addEventListener('click', () => {
+        pushHistory();
         const id = btn.getAttribute('data-pq-del');
         state.pqSteps = state.pqSteps.filter((s) => s.id !== id);
         redraw();
       });
     });
     container.querySelector('#btn-pq-clear-all')?.addEventListener('click', () => {
+      pushHistory();
       state.pqSteps = [];
       redraw();
     });

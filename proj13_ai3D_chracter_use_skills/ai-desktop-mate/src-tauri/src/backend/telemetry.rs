@@ -1,7 +1,40 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+
+static TRANSLATE_VI_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
+static DICT_WORD_CACHE: OnceLock<Mutex<HashMap<String, (Instant, EnglishVocabItem)>>> =
+    OnceLock::new();
+static VOCAB_SEARCH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<EnglishVocabItem>)>>> =
+    OnceLock::new();
+static CLOUD_HUB_BACKOFF_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+
+fn is_cloud_hub_backed_off() -> bool {
+    let lock = CLOUD_HUB_BACKOFF_UNTIL.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = lock.lock() {
+        if let Some(until) = *guard {
+            return Instant::now() < until;
+        }
+    }
+    false
+}
+
+fn mark_cloud_hub_backoff(secs: u64) {
+    let lock = CLOUD_HUB_BACKOFF_UNTIL.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some(Instant::now() + Duration::from_secs(secs));
+    }
+}
+
+fn clear_cloud_hub_backoff() {
+    let lock = CLOUD_HUB_BACKOFF_UNTIL.get_or_init(|| Mutex::new(None));
+    if let Ok(mut guard) = lock.lock() {
+        *guard = None;
+    }
+}
 
 use crate::backend::cloud_hub::{curl_get_public_json, resolve_cloud_hub_base_url};
 use crate::backend::english_offline_deck::OFFLINE_ENGLISH_DECK;
@@ -1307,6 +1340,18 @@ fn translate_en_to_vi_live(text: &str, is_single_word: bool) -> Option<String> {
         return None;
     }
 
+    let cache_key = format!("{}:{}", if is_single_word { "w" } else { "s" }, clean.to_lowercase());
+    let cache = TRANSLATE_VI_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ts, cached_val)) = guard.get(&cache_key) {
+            if ts.elapsed() < Duration::from_secs(1800) {
+                return Some(cached_val.clone());
+            }
+        }
+    }
+
+    let mut resolved: Option<String> = None;
+
     // Engine 1: Google Translate (dt=t + dt=bd for richer dictionary glosses)
     if let Some(body) = curl_json_get(
         "https://translate.googleapis.com/translate_a/single",
@@ -1318,42 +1363,55 @@ fn translate_en_to_vi_live(text: &str, is_single_word: bool) -> Option<String> {
             ("dt", "bd"),
             ("q", clean),
         ],
-        8,
+        3,
     ) {
         if let Some(res) = parse_google_translate_gtx_vi(&body, clean, is_single_word) {
-            return Some(res);
+            resolved = Some(res);
         }
     }
 
     // Engine 2: Google Translate Chrome Extension endpoint
-    if let Some(body) = curl_json_get(
-        "https://clients5.google.com/translate_a/t",
-        &[
-            ("client", "dict-chrome-ex"),
-            ("sl", "en"),
-            ("tl", "vi"),
-            ("q", clean),
-        ],
-        8,
-    ) {
-        if let Some(res) = parse_google_clients5_vi(&body, clean) {
-            return Some(res);
+    if resolved.is_none() {
+        if let Some(body) = curl_json_get(
+            "https://clients5.google.com/translate_a/t",
+            &[
+                ("client", "dict-chrome-ex"),
+                ("sl", "en"),
+                ("tl", "vi"),
+                ("q", clean),
+            ],
+            3,
+        ) {
+            if let Some(res) = parse_google_clients5_vi(&body, clean) {
+                resolved = Some(res);
+            }
         }
     }
 
     // Engine 3: MyMemory free translation fallback
-    let short_mm: String = clean.chars().take(450).collect();
-    if let Some(body) = curl_json_get(
-        "https://api.mymemory.translated.net/get",
-        &[("q", &short_mm), ("langpair", "en|vi")],
-        8,
-    ) {
-        if let Some(res) = parse_mymemory_vi(&body, clean) {
-            return Some(res);
+    if resolved.is_none() {
+        let short_mm: String = clean.chars().take(450).collect();
+        if let Some(body) = curl_json_get(
+            "https://api.mymemory.translated.net/get",
+            &[("q", &short_mm), ("langpair", "en|vi")],
+            3,
+        ) {
+            if let Some(res) = parse_mymemory_vi(&body, clean) {
+                resolved = Some(res);
+            }
         }
     }
 
-    None
+    if let Some(ref val) = resolved {
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() >= 512 {
+                guard.clear();
+            }
+            guard.insert(cache_key, (Instant::now(), val.clone()));
+        }
+    }
+
+    resolved
 }
 
 fn normalize_vocab_topic_filter(raw: Option<String>) -> String {
@@ -1379,11 +1437,21 @@ fn build_vocab_item_from_dictionary_api(
     cand_dm_def: &str,
     chosen_topic: &str,
 ) -> Option<EnglishVocabItem> {
+    let cache_key = cand_word.trim().to_lowercase();
+    let dict_cache = DICT_WORD_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = dict_cache.lock() {
+        if let Some((ts, cached)) = guard.get(&cache_key) {
+            if ts.elapsed() < Duration::from_secs(1800) {
+                return Some(cached.clone());
+            }
+        }
+    }
+
     let dict_url = format!(
         "https://api.dictionaryapi.dev/api/v2/entries/en/{}",
         url_encode_component(cand_word)
     );
-    let dict_body = fetch_url_utf8(&dict_url, 6).ok()?;
+    let dict_body = fetch_url_utf8(&dict_url, 3).ok()?;
     let entries = serde_json::from_str::<Vec<serde_json::Value>>(dict_body.trim()).ok()?;
     let entry = entries.first()?;
 
@@ -1480,12 +1548,21 @@ fn build_vocab_item_from_dictionary_api(
         );
     }
 
-    let word_vi = translate_en_to_vi_live(&picked_word, true);
-    let def_vi = translate_en_to_vi_live(&definition_en, false);
+    // Run all 3 Vietnamese translations concurrently (3x faster than sequential curl)
+    let (word_vi, def_vi, example_vi_opt) = std::thread::scope(|s| {
+        let h_word = s.spawn(|| translate_en_to_vi_live(&picked_word, true));
+        let h_def = s.spawn(|| translate_en_to_vi_live(&definition_en, false));
+        let h_ex = s.spawn(|| translate_en_to_vi_live(&example_en, false));
+        (
+            h_word.join().ok().flatten(),
+            h_def.join().ok().flatten(),
+            h_ex.join().ok().flatten(),
+        )
+    });
     let meaning_vi = format_english_meaning_vi(&picked_word, word_vi, def_vi);
-    let example_vi = translate_en_to_vi_live(&example_en, false).unwrap_or_default();
+    let example_vi = example_vi_opt.unwrap_or_default();
 
-    Some(EnglishVocabItem {
+    let built = EnglishVocabItem {
         word: picked_word,
         phonetic,
         part_of_speech,
@@ -1503,10 +1580,21 @@ fn build_vocab_item_from_dictionary_api(
         wrong_count: 0,
         is_starred: false,
         learned_at: 0,
-    })
+    };
+    if let Ok(mut guard) = dict_cache.lock() {
+        if guard.len() >= 256 {
+            guard.clear();
+        }
+        guard.insert(cache_key, (Instant::now(), built.clone()));
+    }
+    Some(built)
 }
 
-fn fill_missing_item_defaults(mut item: EnglishVocabItem, fallback_topic: &str) -> EnglishVocabItem {
+fn fill_missing_item_defaults(
+    mut item: EnglishVocabItem,
+    fallback_topic: &str,
+    translate_missing_example: bool,
+) -> EnglishVocabItem {
     if item.topic.trim().is_empty() {
         item.topic = fallback_topic.to_string();
     }
@@ -1516,7 +1604,10 @@ fn fill_missing_item_defaults(mut item: EnglishVocabItem, fallback_topic: &str) 
     if item.phonetic.trim().is_empty() && !item.word.is_empty() {
         item.phonetic = format!("/{}/", item.word);
     }
-    if item.example_vi.trim().is_empty() && !item.example_en.trim().is_empty() {
+    if translate_missing_example
+        && item.example_vi.trim().is_empty()
+        && !item.example_en.trim().is_empty()
+    {
         if let Some(tr) = translate_en_to_vi_live(&item.example_en, false) {
             item.example_vi = tr;
         }
@@ -1541,8 +1632,8 @@ pub async fn fetch_real_english_lesson(
         let topic_filter = normalize_vocab_topic_filter(topic);
         let level_filter = normalize_vocab_level_filter(level);
 
-        // 1. Uu tien lay tu kho 30.000+ tu vung tren MongoDB Cloud Hub
-        if !hub_base.is_empty() {
+        // 1. Uu tien lay tu kho 30.000+ tu vung tren MongoDB Cloud Hub (co circuit-breaker 60s khi offline)
+        if !hub_base.is_empty() && !is_cloud_hub_backed_off() {
             let excl_csv: String = excluded.iter().take(120).cloned().collect::<Vec<_>>().join(",");
             let url = format!(
                 "{}/api/vocab/random?topic={}&level={}&limit=1&exclude={}",
@@ -1551,17 +1642,23 @@ pub async fn fetch_real_english_lesson(
                 url_encode_component(&level_filter),
                 url_encode_component(&excl_csv)
             );
-            if let Ok(raw) = curl_get_public_json(&url, 5) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                        if let Some(item_val) = val.get("item").filter(|v| !v.is_null()) {
-                            if let Ok(parsed) = serde_json::from_value::<EnglishVocabItem>(item_val.clone()) {
-                                if !parsed.word.trim().is_empty() && !parsed.meaning_vi.trim().is_empty() {
-                                    return Ok(fill_missing_item_defaults(parsed, &topic_filter));
+            match curl_get_public_json(&url, 3) {
+                Ok(raw) => {
+                    clear_cloud_hub_backoff();
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            if let Some(item_val) = val.get("item").filter(|v| !v.is_null()) {
+                                if let Ok(parsed) = serde_json::from_value::<EnglishVocabItem>(item_val.clone()) {
+                                    if !parsed.word.trim().is_empty() && !parsed.meaning_vi.trim().is_empty() {
+                                        return Ok(fill_missing_item_defaults(parsed, &topic_filter, true));
+                                    }
                                 }
                             }
                         }
                     }
+                }
+                Err(_) => {
+                    mark_cloud_hub_backoff(60);
                 }
             }
         }
@@ -1630,7 +1727,7 @@ pub async fn fetch_real_english_lesson(
         );
 
         let mut candidates: Vec<(String, String)> = Vec::new();
-        if let Ok(dm_body) = fetch_url_utf8(&dm_url, 6) {
+        if let Ok(dm_body) = fetch_url_utf8(&dm_url, 3) {
             if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(dm_body.trim()) {
                 for item in arr {
                     let w = item["word"].as_str().unwrap_or("").trim();
@@ -1654,7 +1751,7 @@ pub async fn fetch_real_english_lesson(
 
         if candidates.is_empty() {
             if let Ok(rw_body) =
-                fetch_url_utf8("https://random-word-api.herokuapp.com/word?number=16", 6)
+                fetch_url_utf8("https://random-word-api.herokuapp.com/word?number=16", 3)
             {
                 if let Ok(words) = serde_json::from_str::<Vec<String>>(rw_body.trim()) {
                     for w in words {
@@ -1673,7 +1770,7 @@ pub async fn fetch_real_english_lesson(
         if !candidates.is_empty() {
             let total = candidates.len();
             let start_idx = nanos % total;
-            for step in 0..total.min(5) {
+            for step in 0..total.min(2) {
                 let idx = (start_idx + (step * 7) + step) % total;
                 let (cand_word, cand_dm_def) = &candidates[idx];
                 if let Some(built) =
@@ -1778,9 +1875,20 @@ pub async fn search_english_vocab(
         let topic_filter = normalize_vocab_topic_filter(topic);
         let level_filter = normalize_vocab_level_filter(level);
         let lim = limit.unwrap_or(20).clamp(1, 40);
+
+        let search_cache_key = format!("{}|{}|{}|{}", q.to_lowercase(), topic_filter, level_filter, lim);
+        let search_cache = VOCAB_SEARCH_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = search_cache.lock() {
+            if let Some((ts, cached)) = guard.get(&search_cache_key) {
+                if ts.elapsed() < Duration::from_secs(300) {
+                    return Ok(cached.clone());
+                }
+            }
+        }
+
         let mut results: Vec<EnglishVocabItem> = Vec::new();
 
-        if !hub_base.is_empty() {
+        if !hub_base.is_empty() && !is_cloud_hub_backed_off() {
             let url = format!(
                 "{}/api/vocab/search?q={}&topic={}&level={}&limit={}",
                 hub_base,
@@ -1789,19 +1897,26 @@ pub async fn search_english_vocab(
                 url_encode_component(&level_filter),
                 lim
             );
-            if let Ok(raw) = curl_get_public_json(&url, 5) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
-                        if let Some(arr) = val.get("items").and_then(|v| v.as_array()) {
-                            for el in arr {
-                                if let Ok(item) = serde_json::from_value::<EnglishVocabItem>(el.clone()) {
-                                    if !item.word.trim().is_empty() {
-                                        results.push(fill_missing_item_defaults(item, &topic_filter));
+            match curl_get_public_json(&url, 3) {
+                Ok(raw) => {
+                    clear_cloud_hub_backoff();
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                            if let Some(arr) = val.get("items").and_then(|v| v.as_array()) {
+                                for el in arr {
+                                    if let Ok(item) = serde_json::from_value::<EnglishVocabItem>(el.clone()) {
+                                        if !item.word.trim().is_empty() {
+                                            // NEVER block search list on per-item network translations!
+                                            results.push(fill_missing_item_defaults(item, &topic_filter, false));
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                }
+                Err(_) => {
+                    mark_cloud_hub_backoff(60);
                 }
             }
         }
@@ -1839,6 +1954,15 @@ pub async fn search_english_vocab(
                 && !results.iter().any(|r| r.word.eq_ignore_ascii_case(seed.word))
             {
                 results.push(seed.to_item());
+            }
+        }
+
+        if !results.is_empty() {
+            if let Ok(mut guard) = search_cache.lock() {
+                if guard.len() >= 128 {
+                    guard.clear();
+                }
+                guard.insert(search_cache_key, (Instant::now(), results.clone()));
             }
         }
 

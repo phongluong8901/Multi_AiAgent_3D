@@ -162,12 +162,189 @@ export const IMO_ROADMAP_STAGES: ImoRoadmapStage[] = [
   },
 ];
 
-export function getAllImoMilestoneIds(): string[] {
+export type MathRoadmapTrackId = 'imo' | 'thptqg' | 'stem_ai';
+
+export interface MathRoadmapTrackSpec {
+  id: MathRoadmapTrackId;
+  label: string;
+  headline: string;
+  subtitle: string;
+  stages: ImoRoadmapStage[];
+}
+
+export const THPTQG_ROADMAP_STAGES: ImoRoadmapStage[] = [
+  {
+    id: 'thpt-stage-1-functions',
+    stageNum: 1,
+    title: 'Giai đoạn 1: Hàm số, Cực trị & 4 Đồ thị Trọng tâm',
+    targetBadge: 'Mục tiêu 7–8+ · Nền tảng Giải tích',
+    goal: 'Làm chủ đạo hàm, cực trị, tiệm cận, 4 dạng đồ thị cốt lõi THPT QG và toàn bộ kỹ thuật PT/BPT Mũ – Logarit.',
+    studyMethod: 'Chuyển đổi trực tiếp 4 chế độ đồ thị trên Sandbox 2D và đọc kỹ thẻ Bẫy lỗi sai thường gặp của từng chuyên đề.',
+    dailyPace: '45 phút/ngày · 2 chuyên đề/tuần',
+    milestoneLessonIds: [
+      'g11-calc-derivative-rules',
+      'g12-calc-extrema-asymptote',
+      'g12-calc-function-graphs-complete',
+      'g11-alg-exp-log',
+      'g12-alg-exp-log-advanced',
+      'g11-trig-equations',
+    ],
+  },
+  {
+    id: 'thpt-stage-2-integrals',
+    stageNum: 2,
+    title: 'Giai đoạn 2: Nguyên hàm, Tích phân & Số phức',
+    targetBadge: 'Mục tiêu 8.5+ · Giải tích 12',
+    goal: 'Thành thạo bảng 20 nguyên hàm, đổi biến – từng phần, ứng dụng diện tích/thể tích tròn xoay và quỹ tích số phức.',
+    studyMethod: 'Mở Chứng minh đạo hàm ngược cho từng công thức trong bảng nguyên hàm; xoay vật thể tròn xoay 3D để không nhầm công thức.',
+    dailyPace: '45–60 phút/ngày · 2 chuyên đề/tuần',
+    milestoneLessonIds: [
+      'g12-calc-antiderivative-table',
+      'g12-calc-integration-methods',
+      'g12-calc-area-volume-arc',
+      'g12-alg-revolution',
+      'g12-alg-de-moivre',
+      'g11-alg-sum-powers-visual',
+    ],
+  },
+  {
+    id: 'thpt-stage-3-space3d',
+    stageNum: 3,
+    title: 'Giai đoạn 3: Không gian Cổ điển, Mặt cầu & Hệ Oxyz',
+    targetBadge: 'Mục tiêu 9+ · Hình học 3D',
+    goal: 'Làm chủ quy tắc 3 nét kẻ khoảng cách, góc nhị diện, tỉ số thể tích Simson, mặt cầu ngoại tiếp và trọn bộ 20 công thức Oxyz.',
+    studyMethod: 'Xoay mô hình 3D 3 nét kẻ AE→SE→AH và Nguyên lý Cavalieri hình cầu để nhìn thấu cấu trúc vuông góc không gian.',
+    dailyPace: '60 phút/ngày · 2 chuyên đề/tuần',
+    milestoneLessonIds: [
+      'g11-geo-solids-complete',
+      'g11-geo-space-dist-classic',
+      'g11-geo-circumscribed-spheres',
+      'g12-geo-sphere-cavalieri',
+      'g12-geo-oxyz-complete',
+      'g12-geo-cross-product',
+    ],
+  },
+  {
+    id: 'thpt-stage-4-prob-opt',
+    stageNum: 4,
+    title: 'Giai đoạn 4: Tổ hợp, Xác suất, Thống kê & Tối ưu thực tế',
+    targetBadge: 'Mục tiêu 9.5–10 · Vận dụng cao',
+    goal: 'Chắc điểm các câu thực tế chương trình mới: Quy hoạch tuyến tính, Thống kê mô tả, Xác suất Bayes, Conic Oxy và BĐT thực chiến.',
+    studyMethod: 'Luyện trực tiếp Kho Đề 60 câu có bấm giờ & chấm điểm tự động; rà soát tất cả bẫy dấu bằng và điều kiện xác định.',
+    dailyPace: '60 phút/ngày · Tổng ôn đề thi',
+    milestoneLessonIds: [
+      'g10-alg-linear-prog',
+      'g10-alg-statistics-descriptive',
+      'g10-alg-comb',
+      'g12-alg-bayes',
+      'g10-geo-oxy-conics-complete',
+      'g9-alg-amgm',
+    ],
+  },
+];
+
+export const STEM_AI_ROADMAP_STAGES: ImoRoadmapStage[] = [
+  {
+    id: 'stem-stage-1-linalg',
+    stageNum: 1,
+    title: 'Giai đoạn 1: Đại số Tuyến tính & Hình học Vectơ',
+    targetBadge: 'Nền tảng ML / Đồ họa 3D',
+    goal: 'Hiểu sâu không gian vectơ, tích vô hướng – có hướng, định thức diện tích, Trị riêng – Vectơ riêng, Chéo hóa và SVD.',
+    studyMethod: 'Xoay vectơ thử v trên mô phỏng Eigenvector 2D để thấy trực quan phép biến đổi tuyến tính kéo giãn dọc trục riêng.',
+    dailyPace: '45 phút/ngày',
+    milestoneLessonIds: [
+      'g9-alg-cramer',
+      'g10-geo-dot-product',
+      'g12-geo-cross-product',
+      'stem-linalg-eigen-svd',
+      'g10-alg-linear-prog',
+    ],
+  },
+  {
+    id: 'stem-stage-2-multivar',
+    stageNum: 2,
+    title: 'Giai đoạn 2: Giải tích Đa biến & Tối ưu Huấn luyện AI',
+    targetBadge: 'Backprop & Optimization',
+    goal: 'Làm chủ đạo hàm, quy tắc dây chuyền đa biến, vectơ Gradient ∇f, Ma trận Hessian, Nhân tử Lagrange và thuật toán Gradient Descent.',
+    studyMethod: 'Chỉnh tốc độ học η trên mô phỏng Gradient Descent 3D để tự chứng kiến vùng hội tụ η < 2/L và vùng dao động phân kỳ.',
+    dailyPace: '45–60 phút/ngày',
+    milestoneLessonIds: [
+      'g11-alg-derivative',
+      'g11-calc-derivative-rules',
+      'g12-alg-ftc-newton-leibniz',
+      'g11-alg-jensen',
+      'stem-calc-multivar-grad',
+    ],
+  },
+  {
+    id: 'stem-stage-3-prob-info',
+    stageNum: 3,
+    title: 'Giai đoạn 3: Xác suất Thống kê & Lý thuyết Thông tin',
+    targetBadge: 'Data Science & LLM Loss',
+    goal: 'Nắm vững Định lý Bayes, Thống kê mô tả, Phân phối Chuẩn/CLT, Entropy Shannon, Cross-Entropy và Phân kỳ KL.',
+    studyMethod: 'Quan sát đường cong Entropy H_b(p) đạt đỉnh 1 bit tại p = 0.5 và kiểm chứng chứng minh D_KL(p||q) ≥ 0 qua BĐT ln x ≤ x - 1.',
+    dailyPace: '45 phút/ngày',
+    milestoneLessonIds: [
+      'g10-alg-statistics-descriptive',
+      'g12-alg-bayes',
+      'stem-prob-info-theory',
+      'g12-alg-exp-log-advanced',
+      'g11-alg-sum-powers-visual',
+    ],
+  },
+  {
+    id: 'stem-stage-4-signals',
+    stageNum: 4,
+    title: 'Giai đoạn 4: Chuỗi số, Hàm Hyperbolic, Số phức & Fourier',
+    targetBadge: 'Signal Processing & Physics',
+    goal: 'Hiểu bản chất hàm Hyperbolic (tanh/sigmoid trong Neural Nets), công thức Euler e^(iθ), chuỗi Taylor/Maclaurin và chuỗi Fourier Epicycle.',
+    studyMethod: 'Chạy mô phỏng chuỗi Fourier Epicycle để xem tổng các vòng tròn quay tạo ra sóng vuông và kết nối trực tiếp sang biến đổi FFT.',
+    dailyPace: '60 phút/ngày',
+    milestoneLessonIds: [
+      'g12-alg-de-moivre',
+      'g11-calc-limits-table',
+      'g12-alg-hyperbolic-series',
+      'g12-geo-sphere-cavalieri',
+      'imo-nt-fibonacci-fermat',
+    ],
+  },
+];
+
+export const MATH_ROADMAP_TRACKS: Record<MathRoadmapTrackId, MathRoadmapTrackSpec> = {
+  imo: {
+    id: 'imo',
+    label: 'Lộ trình IMO',
+    headline: 'LỘ TRÌNH TỰ HỌC ĐÀO TẠO OLYMPIC QUỐC TẾ (IMO)',
+    subtitle: '6 giai đoạn từ Lớp 1 đến Huy chương IMO / VMO / Putnam',
+    stages: IMO_ROADMAP_STAGES,
+  },
+  thptqg: {
+    id: 'thptqg',
+    label: 'Ôn thi THPT QG 9+',
+    headline: 'LỘ TRÌNH ÔN THI THPT QUỐC GIA MỤC TIÊU 9+ ĐIỂM',
+    subtitle: '4 giai đoạn trọng tâm: Đồ thị, Mũ–Log, Tích phân, Không gian 3D & Thực tế',
+    stages: THPTQG_ROADMAP_STAGES,
+  },
+  stem_ai: {
+    id: 'stem_ai',
+    label: 'Toán STEM & AI',
+    headline: 'LỘ TRÌNH TOÁN HỌC NỀN TẢNG CHO KHOA HỌC DỮ LIỆU & AI',
+    subtitle: '4 giai đoạn: Đại số Tuyến tính, Gradient Descent, Entropy/KL & Chuỗi Fourier',
+    stages: STEM_AI_ROADMAP_STAGES,
+  },
+};
+
+export function getRoadmapTrackMilestoneIds(trackId: MathRoadmapTrackId): string[] {
+  const track = MATH_ROADMAP_TRACKS[trackId] || MATH_ROADMAP_TRACKS.imo;
   const out: string[] = [];
-  for (const st of IMO_ROADMAP_STAGES) {
+  for (const st of track.stages) {
     for (const id of st.milestoneLessonIds) {
       if (!out.includes(id)) out.push(id);
     }
   }
   return out;
+}
+
+export function getAllImoMilestoneIds(): string[] {
+  return getRoadmapTrackMilestoneIds('imo');
 }

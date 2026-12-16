@@ -284,6 +284,15 @@ export interface NewsArticleItem {
   summary: string;
 }
 
+export interface WordFamilyForms {
+  verb?: string[];
+  noun?: string[];
+  adj?: string[];
+  adv?: string[];
+  meaningVi?: string;
+  derived?: boolean;
+}
+
 export interface EnglishVocabItem {
   word: string;
   phonetic: string;
@@ -296,6 +305,7 @@ export interface EnglishVocabItem {
   topic: string;
   synonyms: string[];
   level?: string;
+  word_family?: WordFamilyForms;
   mastery_level?: number;
   next_review_at?: number;
   correct_count?: number;

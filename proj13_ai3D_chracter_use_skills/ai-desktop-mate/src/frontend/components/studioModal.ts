@@ -94,10 +94,21 @@ export const studioModalHtml = `
 
       <div class="studio-section" style="margin-bottom: 10px;">
         <div class="studio-section-title">Lịch Tự Động Quét Radar &amp; Hiển Thị (Phút, nhập 0 để tắt)</div>
-        <div class="cfg-schedule-row">
-          <span style="font-size: 12.5px; font-weight: 600; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
-          <input id="input-cfg-english-min" class="studio-input" type="number" min="0" max="360" step="1" value="15" style="font-size: 12.5px;" />
-          <button id="btn-cfg-test-english" class="action-btn" type="button" style="padding: 5px 10px; font-size: 11.5px;">Hiện ngay</button>
+        <div class="cfg-eng-highlight-box">
+          <div class="cfg-schedule-row" style="margin-bottom: 5px;">
+            <span style="font-size: 12.5px; font-weight: 700; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
+            <input id="input-cfg-english-min" class="studio-input" type="number" min="0" max="360" step="1" value="15" style="font-size: 12.5px;" />
+            <button id="btn-cfg-test-english" class="studio-btn-primary" type="button" style="padding: 5px 10px; font-size: 11px; white-space: nowrap;">Hiện ngay</button>
+          </div>
+          <div class="cfg-eng-presets-row">
+            <span id="studio-eng-schedule-status" class="badge" style="font-size: 9.5px; color: #c4b5fd; border-color: rgba(167, 139, 250, 0.4);">Đang bật: mỗi 15 phút</span>
+            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-eng-interval="5" style="padding: 2px 7px; font-size: 10px;">5p</button>
+              <button class="btn-mini-action" type="button" data-eng-interval="15" style="padding: 2px 7px; font-size: 10px;">15p</button>
+              <button class="btn-mini-action" type="button" data-eng-interval="30" style="padding: 2px 7px; font-size: 10px;">30p</button>
+              <button class="btn-mini-action" type="button" data-eng-interval="0" style="padding: 2px 7px; font-size: 10px;">Tắt</button>
+            </div>
+          </div>
         </div>
         <div class="cfg-schedule-row">
           <span style="font-size: 11px; color: #6ee7b7;">Đọc Tin Mới mỗi (phút):</span>

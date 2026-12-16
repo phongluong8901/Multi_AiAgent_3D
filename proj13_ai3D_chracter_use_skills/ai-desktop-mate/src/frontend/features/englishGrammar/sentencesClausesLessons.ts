@@ -165,6 +165,18 @@ export const SENTENCES_AND_CLAUSES_LESSONS: GrammarLessonItem[] = [
         answerIndex: 1,
         explanationVi: 'Tường thuật câu hỏi: giữ trật tự S + V (không đảo) và lùi thì Hiện tại tiếp diễn -> Quá khứ tiếp diễn (I was going).',
       },
+      {
+        prompt: 'The teacher reminded us that the Earth ___ around the Sun.',
+        options: ['revolved', 'revolves', 'had revolved', 'was revolving'],
+        answerIndex: 1,
+        explanationVi: 'Chân lý khoa học / sự thật hiển nhiên KHÔNG lùi thì trong câu tường thuật -> giữ nguyên Hiện tại đơn (revolves).',
+      },
+      {
+        prompt: '"Don\'t forget to back up the database," she told him. -> She reminded him ___ the database.',
+        options: ['to back up', 'backing up', 'not to back up', 'backed up'],
+        answerIndex: 0,
+        explanationVi: 'Tường thuật lời nhắc nhở: remind + O + to V (to back up).',
+      },
     ],
   },
   {
@@ -312,6 +324,18 @@ export const SENTENCES_AND_CLAUSES_LESSONS: GrammarLessonItem[] = [
         answerIndex: 1,
         explanationVi: 'Thức giả định (Subjunctive) sau "insisted that": động từ luôn là nguyên mẫu V-bare (read) cho mọi ngôi.',
       },
+      {
+        prompt: 'I wish I ___ so much coffee last night; I could barely sleep.',
+        options: ['didn\'t drink', 'hadn\'t drunk', 'wouldn\'t drink', 'don\'t drink'],
+        answerIndex: 1,
+        explanationVi: 'Ước trái với thực tế trong QUÁ KHỨ ("last night") dùng Quá khứ hoàn thành: wish + S + had(n\'t) + V3.',
+      },
+      {
+        prompt: 'It is high time the government ___ stricter cybersecurity laws.',
+        options: ['passes', 'passed', 'will pass', 'has passed'],
+        answerIndex: 1,
+        explanationVi: 'Cấu trúc "It is high time + S + V2/ed" luôn lùi về quá khứ đơn dù mang nghĩa hiện tại/tương lai.',
+      },
     ],
   },
   {
@@ -457,6 +481,18 @@ export const SENTENCES_AND_CLAUSES_LESSONS: GrammarLessonItem[] = [
         answerIndex: 1,
         explanationVi: 'Hai mệnh đề cùng chủ ngữ "she", hành động đọc hướng dẫn xảy ra xong TRƯỚC khi lắp ráp (chủ động) -> Having read.',
       },
+      {
+        prompt: '___ from space, the Earth looks like a vibrant blue marble.',
+        options: ['Seeing', 'Seen', 'Having seen', 'To see'],
+        answerIndex: 1,
+        explanationVi: 'Chủ ngữ "the Earth" mang nghĩa BỊ ĐỘNG (được nhìn từ vũ trụ) -> dùng phân từ quá khứ "Seen".',
+      },
+      {
+        prompt: '___ makes this framework stand out is its zero-config developer experience.',
+        options: ['That', 'Which', 'What', 'Who'],
+        answerIndex: 2,
+        explanationVi: 'Mệnh đề danh từ làm chủ ngữ mang nghĩa "điều mà / thứ mà" dùng "What" (= the thing that).',
+      },
     ],
   },
   {
@@ -533,6 +569,18 @@ export const SENTENCES_AND_CLAUSES_LESSONS: GrammarLessonItem[] = [
         options: ['she passed', 'did she pass', 'she did pass', 'passed she'],
         answerIndex: 1,
         explanationVi: '"Not only" đứng đầu câu bắt buộc đảo trợ động từ quá khứ đơn lên trước chủ ngữ -> did she pass.',
+      },
+      {
+        prompt: 'No sooner had we deployed the hotfix ___ traffic returned to normal.',
+        options: ['when', 'than', 'then', 'that'],
+        answerIndex: 1,
+        explanationVi: 'Cặp đảo ngữ cứng: No sooner + had + S + V3 + THAN + S + V2 (vừa mới... thì...).',
+      },
+      {
+        prompt: 'Little ___ that the small side project would attract millions of users.',
+        options: ['they knew', 'did they know', 'knew they', 'had they know'],
+        answerIndex: 1,
+        explanationVi: 'Trạng từ mang nghĩa phủ định "Little" đứng đầu câu kích hoạt đảo ngữ: Little + did + S + V0.',
       },
     ],
   },

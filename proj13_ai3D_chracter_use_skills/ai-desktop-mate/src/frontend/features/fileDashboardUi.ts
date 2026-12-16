@@ -43,6 +43,8 @@ function switchFileDashboardTab(tab: FileDashboardTab) {
     const isMatch = btn.getAttribute('data-fd-tab') === tab;
     btn.classList.toggle('active', isMatch);
   });
+  const modal = document.getElementById('file-dashboard-modal');
+  modal?.classList.toggle('fd-powerbi-active', tab === 'powerbi');
 }
 
 function escapeHtml(raw: string): string {

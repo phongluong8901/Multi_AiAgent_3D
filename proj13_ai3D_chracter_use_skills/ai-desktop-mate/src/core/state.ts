@@ -133,26 +133,36 @@ export class AppState {
   weatherDesc: string = 'Chưa cập nhật';
   weatherLocation: string = 'Hà Nội';
   weatherCityQuery: string = 'auto';
-  englishIntervalMin: number = Math.max(
-    0,
-    Math.min(360, Number.isFinite(Number(localStorage.getItem('mate_english_interval_min'))) ? Number(localStorage.getItem('mate_english_interval_min') ?? 15) : 15)
-  );
-  newsIntervalMin: number = Math.max(
-    0,
-    Math.min(360, Number.isFinite(Number(localStorage.getItem('mate_news_interval_min'))) ? Number(localStorage.getItem('mate_news_interval_min') ?? 20) : 20)
-  );
-  weatherIntervalMin: number = Math.max(
-    0,
-    Math.min(360, Number.isFinite(Number(localStorage.getItem('mate_weather_interval_min'))) ? Number(localStorage.getItem('mate_weather_interval_min') ?? 30) : 30)
-  );
-  appMetricsIntervalMin: number = Math.max(
-    0,
-    Math.min(360, Number.isFinite(Number(localStorage.getItem('mate_app_metrics_interval_min'))) ? Number(localStorage.getItem('mate_app_metrics_interval_min') ?? 25) : 25)
-  );
-  btcIntervalMin: number = Math.max(
-    0,
-    Math.min(360, Number.isFinite(Number(localStorage.getItem('mate_btc_interval_min'))) ? Number(localStorage.getItem('mate_btc_interval_min') ?? 30) : 30)
-  );
+  englishIntervalMin: number = (() => {
+    const raw = localStorage.getItem('mate_english_interval_min');
+    if (raw === null || raw.trim() === '') return 15;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(360, Math.round(n))) : 15;
+  })();
+  newsIntervalMin: number = (() => {
+    const raw = localStorage.getItem('mate_news_interval_min');
+    if (raw === null || raw.trim() === '') return 20;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(360, Math.round(n))) : 20;
+  })();
+  weatherIntervalMin: number = (() => {
+    const raw = localStorage.getItem('mate_weather_interval_min');
+    if (raw === null || raw.trim() === '') return 30;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(360, Math.round(n))) : 30;
+  })();
+  appMetricsIntervalMin: number = (() => {
+    const raw = localStorage.getItem('mate_app_metrics_interval_min');
+    if (raw === null || raw.trim() === '') return 25;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(360, Math.round(n))) : 25;
+  })();
+  btcIntervalMin: number = (() => {
+    const raw = localStorage.getItem('mate_btc_interval_min');
+    if (raw === null || raw.trim() === '') return 30;
+    const n = Number(raw);
+    return Number.isFinite(n) ? Math.max(0, Math.min(360, Math.round(n))) : 30;
+  })();
   weatherSourceMode: 'api' | 'custom' =
     localStorage.getItem('mate_weather_source_mode') === 'custom' ? 'custom' : 'api';
   weatherCustomMode: WeatherEffectMode =

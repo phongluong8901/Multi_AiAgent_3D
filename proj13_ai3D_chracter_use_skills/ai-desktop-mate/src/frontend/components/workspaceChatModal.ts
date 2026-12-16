@@ -190,7 +190,96 @@ export const workspaceChatModalHtml = `
       display: flex;
       flex-direction: column;
       min-width: 0;
+      position: relative;
       background: rgba(9, 14, 28, 0.92);
+    }
+    .dws-file-drop-overlay {
+      position: absolute;
+      inset: 8px;
+      z-index: 40;
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      border-radius: 12px;
+      border: 2px dashed rgba(56, 189, 248, 0.8);
+      background: rgba(10, 18, 36, 0.9);
+      backdrop-filter: blur(6px);
+      color: #e0f2fe;
+      pointer-events: none;
+      text-align: center;
+      padding: 20px;
+    }
+    .dws-file-drop-overlay.active {
+      display: flex;
+    }
+    .dws-pinned-files-bar {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding: 7px 14px;
+      border-top: 1px solid rgba(56, 189, 248, 0.22);
+      background: rgba(15, 23, 42, 0.94);
+      flex-shrink: 0;
+    }
+    .dws-pinned-files-bar .pinned-files-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dws-pinned-files-bar .pinned-files-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 10.5px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #7dd3fc;
+    }
+    .dws-pinned-files-bar .pinned-files-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .dws-pinned-files-bar .pinned-files-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .dws-attach-btn {
+      height: 42px;
+      width: 42px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      border-color: rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      position: relative;
+    }
+    .dws-attach-btn:hover {
+      border-color: rgba(56, 189, 248, 0.85);
+      background: rgba(56, 189, 248, 0.16);
+      color: #e0f2fe;
+    }
+    .dws-attach-count {
+      position: absolute;
+      top: -4px;
+      right: -4px;
+      min-width: 16px;
+      height: 16px;
+      padding: 0 4px;
+      border-radius: 999px;
+      background: #0ea5e9;
+      color: #082f49;
+      font-size: 9.5px;
+      font-weight: 800;
+      line-height: 16px;
+      text-align: center;
+      display: none;
     }
     .dws-messages {
       flex: 1;
@@ -650,7 +739,16 @@ export const workspaceChatModalHtml = `
         </div>
       </aside>
 
-      <main class="dws-chat-main">
+      <main class="dws-chat-main" id="dws-chat-main-pane">
+        <div id="dws-file-drop-overlay" class="dws-file-drop-overlay">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <div style="font-size: 13.5px; font-weight: 700; color: #f8fafc;">Thả tệp vào đây để đính kèm vào Chat Mở Rộng</div>
+          <div style="font-size: 11px; color: #94a3b8;">Hỗ trợ PDF, Excel, CSV, TSV, JSON, Ảnh (PNG/JPG/WebP), TXT, MD, Log (tối đa 5 tệp ghim đồng bộ)</div>
+        </div>
         <div class="dws-ctx-bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid rgba(148,163,184,0.16);font-size:10.5px;color:#94a3b8;flex-shrink:0;">
           <span id="dws-token-meter">[~0 tokens | 0 tin]</span>
           <button id="btn-dws-compact-ctx" class="action-btn" type="button" style="padding:2px 8px;font-size:10px;" title="Tóm tắt gọn lịch sử phiên hiện tại để giảm token gửi lên LLM">Tóm tắt gọn ngữ cảnh</button>
@@ -662,9 +760,16 @@ export const workspaceChatModalHtml = `
           <button class="chat-chip dws-quick-chip" type="button" data-dws-cmd="Tổng kết hoạt động hôm nay">Tổng kết ngày</button>
           <button class="chat-chip" id="btn-dws-jump-create-skill" type="button" style="border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7;">+ Tạo Tool / Skill Mới</button>
         </div>
+        <div id="dws-pinned-files-bar" class="dws-pinned-files-bar" style="display: none;"></div>
         <div id="dws-paste-preview" style="display: none; padding: 6px 12px 0; gap: 8px; flex-wrap: wrap; align-items: center;"></div>
         <div class="dws-input-bar">
-          <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI hoặc Ctrl+V dán ảnh chụp màn hình (vd: phân tích file, vẽ biểu đồ, đọc mail, tạo tool)... Enter để gửi"></textarea>
+          <button id="btn-dws-attach-file" class="action-btn dws-attach-btn" type="button" title="Đính kèm tệp (PDF, Excel, CSV, Ảnh, JSON, TXT, MD...) — Đồng bộ với thanh Chat">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"></path>
+            </svg>
+            <span id="dws-attach-count" class="dws-attach-count">0</span>
+          </button>
+          <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI, kéo thả/đính kèm tệp hoặc Ctrl+V dán ảnh chụp màn hình... Enter để gửi"></textarea>
           <button id="btn-dws-voice-ptt" class="action-btn" type="button" style="height: 42px; width: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-color: rgba(192, 132, 252, 0.45); color: #c084fc;" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp (Ctrl+Space)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>

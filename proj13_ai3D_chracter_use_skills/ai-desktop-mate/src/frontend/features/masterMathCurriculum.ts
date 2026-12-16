@@ -24,12 +24,17 @@ export {
   resolveSubFormulaProof,
   type ResolvedFormulaProof,
 } from './mathCurriculum/formulaProofResolver';
+export { resolveLessonPitfalls } from './mathCurriculum/lessonPitfalls';
 export {
   IMO_ROADMAP_STAGES,
   IMO_SELF_STUDY_CYCLE,
+  MATH_ROADMAP_TRACKS,
   getAllImoMilestoneIds,
+  getRoadmapTrackMilestoneIds,
   type ImoRoadmapStage,
   type ImoStudyCycleStep,
+  type MathRoadmapTrackId,
+  type MathRoadmapTrackSpec,
 } from './mathCurriculum/imoRoadmap';
 export {
   OLYMPIAD_PROBLEM_BANK,
@@ -51,6 +56,8 @@ import { ADVANCED_GEOMETRY_LESSONS } from './mathCurriculum/advancedGeometryLess
 import { EXTENDED_TOPICS_LESSONS } from './mathCurriculum/extendedTopicsLessons';
 import { OLYMPIAD_LESSONS } from './mathCurriculum/olympiadLessons';
 import { TRANSFORMATION_MASTERY_LESSONS } from './mathCurriculum/transformationMasteryLessons';
+import { ESSENTIAL_MISSING_LESSONS } from './mathCurriculum/essentialMissingLessons';
+import { ADVANCED_STEM_AND_EXAM_LESSONS } from './mathCurriculum/advancedStemAndExamLessons';
 
 export const GRADE_BLUEPRINTS: MathGradeBlueprint[] = [
   {
@@ -161,4 +168,6 @@ export const MASTER_MATH_LESSONS: MathLessonItem[] = [
   ...EXTENDED_TOPICS_LESSONS,
   ...OLYMPIAD_LESSONS,
   ...TRANSFORMATION_MASTERY_LESSONS,
+  ...ESSENTIAL_MISSING_LESSONS,
+  ...ADVANCED_STEM_AND_EXAM_LESSONS,
 ].sort((a, b) => a.grade - b.grade);

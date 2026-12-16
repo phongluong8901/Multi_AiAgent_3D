@@ -1,16 +1,39 @@
 export const englishCoachModalHtml = `
   <div id="english-coach-modal" class="glass-panel" style="display: none;">
-    <div class="panel-header">
+    <div class="panel-header" id="eng-modal-drag-handle">
       <div class="panel-title" style="flex-wrap: wrap;">
+        <svg class="eng-drag-grip" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+          <circle cx="9" cy="5" r="1.8"></circle><circle cx="15" cy="5" r="1.8"></circle>
+          <circle cx="9" cy="12" r="1.8"></circle><circle cx="15" cy="12" r="1.8"></circle>
+          <circle cx="9" cy="19" r="1.8"></circle><circle cx="15" cy="19" r="1.8"></circle>
+        </svg>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
           <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
         </svg>
         <span>Duck English Coach Studio</span>
-        <span id="eng-coach-source-badge" class="badge" style="background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.42); font-size: 9.5px;">[MONGO + OFFLINE DECK]</span>
+        <span id="eng-coach-source-badge" class="badge eng-source-badge">[MONGO + OFFLINE DECK]</span>
       </div>
       <div style="display: flex; align-items: center; gap: 6px; flex-shrink: 0;">
-        <button id="btn-eng-expand" class="btn-mini-action" type="button" title="Phóng to hoặc thu nhỏ cửa sổ học tiếng Anh">
+        <button id="btn-eng-theme" class="btn-mini-action" type="button" title="Chuyển chế độ giao diện Sáng / Tối">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+          </svg>
+          <span id="eng-theme-label">Nền Sáng</span>
+        </button>
+        <button id="btn-eng-minimize" class="btn-mini-action" type="button" title="Thu gọn cửa sổ thành thanh nổi (kéo thả tự do)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span id="eng-minimize-label">Thu Gọn</span>
+        </button>
+        <button id="btn-eng-expand" class="btn-mini-action" type="button" title="Phóng to hoặc thu nhỏ cửa sổ học tiếng Anh (Double-click thanh tiêu đề)">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="15 3 21 3 21 9"></polyline>
             <polyline points="9 21 3 21 3 15"></polyline>
@@ -38,29 +61,53 @@ export const englishCoachModalHtml = `
       <div id="eng-daily-progress-fill" class="eng-daily-progress-fill"></div>
     </div>
 
-    <div class="studio-tabs-bar" style="grid-template-columns: repeat(6, 1fr); margin-bottom: 10px;">
-      <button id="tab-btn-eng-learn" class="studio-tab-btn active" data-eng-tab="learn" type="button">Flashcard &amp; Tra Từ</button>
-      <button id="tab-btn-eng-grammar" class="studio-tab-btn" data-eng-tab="grammar" type="button">Ngữ Pháp Chuẩn</button>
-      <button id="tab-btn-eng-translate" class="studio-tab-btn" data-eng-tab="translate" type="button">Dịch Từ</button>
-      <button id="tab-btn-eng-srs" class="studio-tab-btn" data-eng-tab="srs" type="button">
-        <span>Sổ Từ SRS</span>
-        <span id="eng-srs-count-badge" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 5px;">0</span>
+    <div class="studio-tabs-bar eng-studio-tabs" style="grid-template-columns: repeat(6, 1fr); margin-bottom: 10px;">
+      <button id="tab-btn-eng-learn" class="studio-tab-btn active" data-eng-tab="learn" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+        <span>Flashcard &amp; Tra Từ</span>
       </button>
-      <button id="tab-btn-eng-quiz" class="studio-tab-btn" data-eng-tab="quiz" type="button">Quiz 4 Chế Độ</button>
-      <button id="tab-btn-eng-speak" class="studio-tab-btn" data-eng-tab="speak" type="button">Luyện Nói &amp; AI</button>
+      <button id="tab-btn-eng-grammar" class="studio-tab-btn" data-eng-tab="grammar" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+        <span>Ngữ Pháp &amp; IPA</span>
+      </button>
+      <button id="tab-btn-eng-translate" class="studio-tab-btn" data-eng-tab="translate" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 8 6 6"></path><path d="m4 14 6-6 2-3"></path><path d="M2 5h12"></path><path d="M7 2h1"></path><path d="m22 22-5-10-5 10"></path><path d="M14 18h6"></path></svg>
+        <span>Dịch Từ</span>
+      </button>
+      <button id="tab-btn-eng-srs" class="studio-tab-btn" data-eng-tab="srs" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"></path></svg>
+        <span>Sổ Từ SRS</span>
+        <span id="eng-srs-count-badge" class="badge" style="margin-left: 3px; font-size: 9px; padding: 1px 5px;">0</span>
+      </button>
+      <button id="tab-btn-eng-quiz" class="studio-tab-btn" data-eng-tab="quiz" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 11 12 14 22 4"></polyline><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path></svg>
+        <span>Quiz 5 Chế Độ</span>
+      </button>
+      <button id="tab-btn-eng-speak" class="studio-tab-btn" data-eng-tab="speak" type="button">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line></svg>
+        <span>Luyện Nói &amp; AI</span>
+      </button>
     </div>
 
     <!-- TAB 1: FLASHCARD 3D & TRA TỪ MONGODB -->
     <div id="eng-pane-learn" class="eng-coach-pane">
       <div class="eng-filter-bar">
-        <input id="eng-search-input" class="dash-input" type="text" placeholder="Tra từ tiếng Anh hoặc nghĩa tiếng Việt (MongoDB + Online)..." style="flex: 1; min-width: 170px;" />
+        <input id="eng-search-input" class="dash-input" type="text" placeholder="Tra tức thì (180+ từ sẵn + MongoDB + Online API)..." style="flex: 1; min-width: 170px;" autocomplete="off" />
         <button id="btn-eng-search-go" class="btn-mini-action" type="button">Tra Từ</button>
         <select id="eng-coach-topic-select" class="dash-select" title="Chủ đề từ vựng">
-          <option value="random">Ngẫu nhiên</option>
+          <option value="random">Mọi chủ đề</option>
           <option value="ielts">IELTS Academic</option>
           <option value="technology">Technology &amp; AI</option>
           <option value="business">Business &amp; Work</option>
+          <option value="academic">Academic &amp; Science</option>
           <option value="daily">Daily Life</option>
+        </select>
+        <select id="eng-coach-pos-select" class="dash-select" title="Lọc theo Từ loại (Danh / Động / Tính / Trạng)">
+          <option value="all">Mọi từ loại</option>
+          <option value="noun">Danh từ (Noun)</option>
+          <option value="verb">Động từ (Verb)</option>
+          <option value="adj">Tính từ (Adj)</option>
+          <option value="adv">Trạng từ (Adv)</option>
         </select>
         <select id="eng-coach-level-select" class="dash-select" title="Cấp độ CEFR">
           <option value="">Mọi cấp</option>
@@ -71,6 +118,11 @@ export const englishCoachModalHtml = `
           <option value="C2">C2</option>
         </select>
         <button id="btn-eng-random-card" class="btn-mini-action eng-btn-accent" type="button">Thẻ Mới</button>
+      </div>
+
+      <div class="eng-fc-meta-strip">
+        <span id="eng-fc-speed-badge" class="badge eng-fc-speed-pill">[INSTANT • 180 từ sẵn + Cache]</span>
+        <span id="eng-fc-prefetch-pill" class="badge eng-fc-prefetch-pill">Hàng đợi sẵn sàng: 0 thẻ</span>
       </div>
 
       <div id="eng-search-results" class="eng-search-results" style="display: none;"></div>
@@ -104,15 +156,17 @@ export const englishCoachModalHtml = `
               </button>
               <button id="btn-eng-fc-slow" class="btn-mini-action" type="button">Đọc Chậm 0.7x</button>
             </div>
-            <div class="eng-fc-hint">Nhấn vào thẻ để lật xem nghĩa tiếng Việt, câu ví dụ &amp; AI Collocations</div>
+            <div id="eng-fc-wf-front" class="eng-fc-wf-front" style="display: none;"></div>
+            <div class="eng-fc-hint">Nhấn vào thẻ để lật xem nghĩa tiếng Việt, Gia đình từ (V/N/Adj/Adv), ví dụ &amp; AI Collocations</div>
           </div>
 
           <div class="eng-card-face eng-card-back">
             <div class="eng-card-back-head">
-              <strong id="eng-fc-back-title" style="color: #e2e8f0; font-size: 13px;">resilient</strong>
+              <strong id="eng-fc-back-title" class="eng-fc-back-title">resilient</strong>
               <span id="eng-fc-vi" class="eng-fc-vi">kiên cường, phục hồi nhanh</span>
             </div>
             <div id="eng-fc-en" class="eng-fc-en">Able to recover quickly from difficulties or adapt well to change.</div>
+            <div id="eng-fc-wf-back" class="eng-fc-wf-back" style="display: none;"></div>
             <div id="eng-fc-synonyms" class="eng-fc-synonyms" style="display: none;"></div>
             <div class="eng-fc-example-box">
               <div style="display: flex; justify-content: space-between; gap: 6px; align-items: flex-start;">
@@ -198,22 +252,28 @@ export const englishCoachModalHtml = `
       <div id="eng-trans-history" class="dash-scroll-list eng-trans-history"></div>
     </div>
 
-    <!-- TAB 1c: NGỮ PHÁP CHUẨN TOÀN TẬP (A1 -> C2 THEO SÁCH MURPHY / OXFORD) -->
+    <!-- TAB 1c: NGỮ PHÁP CHUẨN TOÀN TẬP (50 CHUYÊN ĐỀ • A1 -> C2) -->
     <div id="eng-pane-grammar" class="eng-coach-pane" style="display: none;">
       <div class="eng-gr-toolbar">
-        <input id="eng-gr-search" class="dash-input" type="text" placeholder="Tìm nhanh ngữ pháp: 12 thì, bị động, đại từ, OSASCOMP, mạo từ, đảo ngữ..." style="flex: 1; min-width: 210px;" />
+        <div class="eng-gr-view-switch" role="tablist" aria-label="Chế độ xem Ngữ pháp">
+          <button class="btn-mini-action active" type="button" data-gr-view="lessons">50 Chuyên Đề</button>
+          <button class="btn-mini-action" type="button" data-gr-view="roadmaps">Lộ Trình</button>
+          <button class="btn-mini-action" type="button" data-gr-view="diagnostics">Chẩn Đoán</button>
+          <button class="btn-mini-action" type="button" data-gr-view="reference">Bảng Tra Cứu</button>
+        </div>
+        <input id="eng-gr-search" class="dash-input" type="text" placeholder="Tìm xuyên 50 bài &amp; 500+ cấu trúc: IPA, used to, in case, of which, comma splice, IELTS..." style="flex: 1; min-width: 190px;" />
         <div class="eng-gr-level-pills" role="tablist" aria-label="Lọc theo cấp độ CEFR">
           <button class="btn-mini-action active" type="button" data-gr-level="all">Mọi Cấp</button>
           <button class="btn-mini-action" type="button" data-gr-level="A1-A2">A1-A2</button>
           <button class="btn-mini-action" type="button" data-gr-level="B1-B2">B1-B2</button>
           <button class="btn-mini-action" type="button" data-gr-level="C1-C2">C1-C2</button>
         </div>
-        <span id="eng-gr-stats" class="badge eng-gr-stats-badge">22 Chuyên đề</span>
+        <span id="eng-gr-stats" class="badge eng-gr-stats-badge">0/50 Chuyên đề</span>
       </div>
 
       <div id="eng-gr-cat-strip" class="eng-gr-cat-strip" role="tablist" aria-label="Chuyên mục ngữ pháp"></div>
 
-      <div class="eng-gr-layout">
+      <div id="eng-gr-lessons-view" class="eng-gr-layout">
         <div id="eng-gr-list" class="dash-scroll-list eng-gr-list"></div>
 
         <div id="eng-gr-detail" class="eng-gr-detail">
@@ -221,6 +281,7 @@ export const englishCoachModalHtml = `
             <div class="eng-gr-head-tags">
               <span id="eng-gr-detail-lvl" class="eng-gr-lvl lvl-a1-a2">A1-A2</span>
               <span id="eng-gr-detail-ref" class="eng-gr-ref-badge">Murphy Grammar</span>
+              <button id="btn-eng-gr-mark-done" class="btn-mini-action eng-gr-mark-btn" type="button" style="margin-left: auto;">Đánh Dấu Đã Hiểu</button>
             </div>
             <h3 id="eng-gr-detail-title" class="eng-gr-detail-title">--</h3>
             <div id="eng-gr-detail-sub" class="eng-gr-detail-sub">--</div>
@@ -230,7 +291,7 @@ export const englishCoachModalHtml = `
             <button class="eng-gr-subtab active" type="button" data-gr-subtab="method">Cách Học &amp; Công Thức</button>
             <button class="eng-gr-subtab" type="button" data-gr-subtab="tables">Cách Dùng &amp; Bảng Chuẩn</button>
             <button class="eng-gr-subtab" type="button" data-gr-subtab="mistakes">Lỗi Hay Sai</button>
-            <button class="eng-gr-subtab" type="button" data-gr-subtab="drill">Luyện Tập Nhanh</button>
+            <button class="eng-gr-subtab" type="button" data-gr-subtab="drill">Luyện Tập &amp; Ghép Câu</button>
           </div>
 
           <div id="eng-gr-pane-method" class="eng-gr-subpane"></div>
@@ -239,6 +300,10 @@ export const englishCoachModalHtml = `
           <div id="eng-gr-pane-drill" class="eng-gr-subpane" style="display: none;"></div>
         </div>
       </div>
+
+      <div id="eng-gr-roadmaps-view" class="eng-gr-extra-view" style="display: none;"></div>
+      <div id="eng-gr-diagnostics-view" class="eng-gr-extra-view" style="display: none;"></div>
+      <div id="eng-gr-reference-view" class="eng-gr-extra-view" style="display: none;"></div>
     </div>
 
     <!-- TAB 2: SỔ TỪ & ÔN TẬP SRS SM-2 -->
@@ -250,7 +315,7 @@ export const englishCoachModalHtml = `
           <button id="eng-srs-filter-all" class="btn-mini-action" data-srs-filter="all" type="button">Tất Cả Sổ</button>
         </div>
         <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap;">
-          <span id="eng-srs-mastered-pill" class="badge" style="font-size: 10px; color: #6ee7b7;">Thành thạo: 0</span>
+          <span id="eng-srs-mastered-pill" class="badge eng-srs-mastered-pill">Thành thạo: 0</span>
           <button id="btn-eng-srs-export" class="btn-mini-action" type="button" title="Xuất toàn bộ Sổ Từ SRS ra file CSV">Xuất CSV</button>
           <button id="btn-eng-srs-start-session" class="btn-mini-action eng-btn-accent" type="button">Ôn Từ Tới Hạn</button>
         </div>
@@ -269,11 +334,25 @@ export const englishCoachModalHtml = `
           <button id="btn-quiz-mode-vi2en" class="btn-mini-action" data-quiz-mode="vi2en" type="button">Việt -&gt; Anh</button>
           <button id="btn-quiz-mode-cloze" class="btn-mini-action" data-quiz-mode="cloze" type="button">Điền Khuyết</button>
           <button id="btn-quiz-mode-dictation" class="btn-mini-action" data-quiz-mode="dictation" type="button">Nghe Chép</button>
+          <button id="btn-quiz-mode-grammar" class="btn-mini-action" data-quiz-mode="grammar" type="button">Ngữ Pháp Tổng Hợp</button>
         </div>
         <div style="display: flex; align-items: center; gap: 6px;">
           <span id="eng-quiz-score-label" class="badge">Điểm: 0/0 | Chuỗi: 0</span>
           <button id="btn-quiz-next" class="btn-mini-action eng-btn-accent" type="button">Câu Tiếp</button>
         </div>
+      </div>
+
+      <div id="eng-quiz-grammar-filters" class="eng-quiz-grammar-filters" style="display: none;">
+        <span style="font-size: 11px; font-weight: 700; opacity: 0.75;">Lọc đề Ngữ pháp:</span>
+        <select id="eng-quiz-gr-level" class="dash-select" title="Lọc cấp độ CEFR">
+          <option value="all">Mọi cấp (A1-C2)</option>
+          <option value="A1-A2">A1-A2 Cơ bản</option>
+          <option value="B1-B2">B1-B2 Trung cấp / THPT QG</option>
+          <option value="C1-C2">C1-C2 Nâng cao / IELTS</option>
+        </select>
+        <select id="eng-quiz-gr-cat" class="dash-select" title="Lọc chuyên mục ngữ pháp">
+          <option value="all">Tất cả 12 chuyên mục</option>
+        </select>
       </div>
 
       <div id="eng-quiz-stage" class="eng-quiz-stage">
@@ -298,7 +377,7 @@ export const englishCoachModalHtml = `
     <div id="eng-pane-speak" class="eng-coach-pane" style="display: none;">
       <div class="eng-speak-target-card">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 5px;">
-          <span class="badge" style="color: #7dd3fc;">Shadowing Luyện Phát Âm</span>
+          <span class="badge eng-speak-badge">Shadowing Luyện Phát Âm</span>
           <div style="display: flex; gap: 5px;">
             <button id="btn-speak-listen-sample" class="btn-mini-action eng-btn-accent" type="button">Nghe Mẫu</button>
             <button id="btn-speak-listen-slow" class="btn-mini-action" type="button">Chậm 0.7x</button>
@@ -321,7 +400,7 @@ export const englishCoachModalHtml = `
 
       <div class="eng-roleplay-box">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">
-          <span style="font-size: 11px; font-weight: 700; color: #e2e8f0;">Hội Thoại AI English Coach</span>
+          <span class="eng-roleplay-title">Hội Thoại AI English Coach</span>
           <div style="display: flex; gap: 5px; align-items: center;">
             <select id="eng-roleplay-scenario" class="dash-select">
               <option value="Daily Conversation">Daily Conversation</option>

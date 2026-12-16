@@ -9,6 +9,7 @@ import { spawnParticles, spawnScanEffect } from '../core/particles';
 import { EnglishVocabItem, OllamaMessage, TranslateResult } from '../core/types';
 import { hideSuggestionButtons, showSuggestionButtons, showTelemetrySection } from '../frontend/ui';
 import { speakEnglishTts } from '../frontend/features/voiceTts';
+import { OFFLINE_ENGLISH_DECK } from '../frontend/features/englishGrammar/offlineVocabDeck';
 
 export interface EnglishCoachDeps {
   speak: (msg: string) => void;
@@ -344,10 +345,23 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
         }).catch(() => [] as EnglishVocabItem[]);
         const excludeWords = existing.map((e) => e.word);
 
-        const rawItem = await invoke<EnglishVocabItem>('fetch_real_english_lesson', {
+        const fetchPromise = invoke<EnglishVocabItem>('fetch_real_english_lesson', {
           topic: topicToUse,
           excludeWords,
         });
+        const timeoutFallback = new Promise<EnglishVocabItem>((resolve) => {
+          window.setTimeout(() => {
+            const exclSet = new Set(excludeWords.map((w) => w.toLowerCase()));
+            const pool = OFFLINE_ENGLISH_DECK.filter(
+              (w) =>
+                !exclSet.has(w.word.toLowerCase()) &&
+                (topicToUse === 'random' || topicToUse === 'all' || w.topic === topicToUse)
+            );
+            const src = pool.length > 0 ? pool : OFFLINE_ENGLISH_DECK;
+            resolve(src[Math.floor(Math.random() * src.length)]);
+          }, 3200);
+        });
+        const rawItem = await Promise.race([fetchPromise, timeoutFallback]);
         const item = await translateEnglishItemToVi(rawItem, false);
 
         await invoke<EnglishVocabItem[]>('vocab_save_word', { item }).catch(() => []);
@@ -356,6 +370,9 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
 
         const msg = `[HỌC TIẾNG ANH LIVE] ${item.word.toUpperCase()} (${formatPartOfSpeechVi(item.part_of_speech)}) ${item.phonetic} => Nghĩa: ${item.meaning_vi} | VD: "${item.example_en}" (${item.example_vi})`;
         if (interactive) {
+          window.dispatchEvent(
+            new CustomEvent('duck-english-auto-card', { detail: { item } })
+          );
           playEnglishVocabAudio(item);
           appState.setState('WAVING');
           appState.setExpression('happy', 3.4);

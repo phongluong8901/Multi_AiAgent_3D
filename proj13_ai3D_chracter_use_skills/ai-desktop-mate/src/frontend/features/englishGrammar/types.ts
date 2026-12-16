@@ -15,7 +15,9 @@ export type GrammarCategoryId =
   | 'passive_reported'
   | 'conditionals_wishes'
   | 'clauses_syntax'
-  | 'prepositions_conj';
+  | 'prepositions_conj'
+  | 'pronunciation_vocab'
+  | 'writing_exam';
 
 export type GrammarLevel = 'A1-A2' | 'B1-B2' | 'C1-C2';
 

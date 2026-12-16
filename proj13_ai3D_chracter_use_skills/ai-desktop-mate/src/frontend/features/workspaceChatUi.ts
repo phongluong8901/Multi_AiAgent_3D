@@ -19,6 +19,7 @@ import {
   getOpenLiveWebAppId,
   toggleLiveWebAppByRecord,
 } from './liveWebEggUi';
+import { getPinnedChatFiles, renderPinnedChatFilesBar } from './pinnedChatFiles';
 
 interface StoredTableData {
   headers: string[];
@@ -47,6 +48,7 @@ function updateWorkspaceTokenMeter(compactedTag = false) {
 let sendChatCallback: ((text: string, imagePaths?: string[]) => void) | null = null;
 let syncHitboxCallback: (() => void) | null = null;
 let onSpeakCallback: ((msg: string) => void) | null = null;
+let attachFilesCallback: ((files: File[]) => Promise<void>) | null = null;
 
 interface PastedClipboardImage {
   path: string;
@@ -244,6 +246,7 @@ export function toggleWorkspaceModal(
   if (next) {
     if (tab) switchWorkspaceTab(tab);
     if (engine) setStudioEngine(engine);
+    renderPinnedChatFilesBar();
     void refreshWorkspaceSidebarData();
     if (editableSkillsCache.length === 0) {
       void loadEditableSkillsIntoSelect();
@@ -1643,11 +1646,13 @@ export function initWorkspaceChatUi(opts: {
   onSpeak: (msg: string) => void;
   onBeforeOpen?: () => void;
   onOpenWebChat?: () => void;
+  onAttachFiles?: (files: File[]) => Promise<void>;
 }) {
   sendChatCallback = opts.onSendChat;
   syncHitboxCallback = opts.onSyncHitbox;
   onSpeakCallback = opts.onSpeak;
   onOpenBeforeShowCallback = opts.onBeforeOpen || null;
+  attachFilesCallback = opts.onAttachFiles || null;
 
   const modalEl = document.getElementById('duck-workspace-modal');
   makeDialogDraggable(modalEl, '#dws-drag-header', () => syncHitboxCallback?.(), {
@@ -1744,13 +1749,83 @@ export function initWorkspaceChatUi(opts: {
     updateWorkspaceTokenMeter(true);
   });
 
-  // Send message from Workspace Input (+ Ctrl+V Clipboard Image Paste)
+  // Attach files button (synced with compact chat #any-file-input) & Drag-Drop onto Expanded Chat
+  document.getElementById('btn-dws-attach-file')?.addEventListener('click', () => {
+    const sharedPicker = document.getElementById('any-file-input') as HTMLInputElement | null;
+    if (sharedPicker) {
+      sharedPicker.value = '';
+      sharedPicker.click();
+      return;
+    }
+    const picker = document.createElement('input');
+    picker.type = 'file';
+    picker.multiple = true;
+    picker.accept = '.pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.log,.md';
+    picker.addEventListener('change', () => {
+      const files = Array.from(picker.files || []);
+      if (files.length > 0 && attachFilesCallback) {
+        void attachFilesCallback(files);
+      }
+    });
+    picker.click();
+  });
+
+  const dwsChatMain = document.getElementById('dws-chat-main-pane');
+  const dwsDropOverlay = document.getElementById('dws-file-drop-overlay');
+  if (dwsChatMain) {
+    let dwsDragDepth = 0;
+    const hasFilePayload = (ev: DragEvent): boolean => {
+      const types = ev.dataTransfer?.types;
+      return Boolean(types && Array.from(types).includes('Files'));
+    };
+    dwsChatMain.addEventListener('dragenter', (ev) => {
+      if (!hasFilePayload(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dwsDragDepth += 1;
+      dwsDropOverlay?.classList.add('active');
+    });
+    dwsChatMain.addEventListener('dragover', (ev) => {
+      if (!hasFilePayload(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy';
+      dwsDropOverlay?.classList.add('active');
+    });
+    dwsChatMain.addEventListener('dragleave', (ev) => {
+      if (!hasFilePayload(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dwsDragDepth = Math.max(0, dwsDragDepth - 1);
+      if (dwsDragDepth === 0) {
+        dwsDropOverlay?.classList.remove('active');
+      }
+    });
+    dwsChatMain.addEventListener('drop', (ev) => {
+      if (!hasFilePayload(ev)) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      dwsDragDepth = 0;
+      dwsDropOverlay?.classList.remove('active');
+      const files = Array.from(ev.dataTransfer?.files || []);
+      if (files.length > 0 && attachFilesCallback) {
+        void attachFilesCallback(files);
+      }
+    });
+  }
+
+  // Send message from Workspace Input (+ Pinned Files + Ctrl+V Clipboard Image/File Paste)
   const submitWorkspaceChat = () => {
     const inp = document.getElementById('dws-chat-input') as HTMLTextAreaElement | null;
     const rawText = inp?.value.trim() || '';
     const pastedPaths = pendingWorkspacePastedImages.map((i) => i.path);
-    if (!rawText && pastedPaths.length === 0) return;
-    const text = rawText || 'Hãy phân tích ảnh chụp màn hình tôi vừa dán.';
+    const hasPinnedFiles = getPinnedChatFiles().length > 0;
+    if (!rawText && pastedPaths.length === 0 && !hasPinnedFiles) return;
+    const text =
+      rawText ||
+      (pastedPaths.length > 0
+        ? 'Hãy phân tích ảnh chụp màn hình tôi vừa dán.'
+        : 'Hãy phân tích và tóm tắt tệp đang đính kèm.');
     if (inp) inp.value = '';
     pendingWorkspacePastedImages = [];
     renderWorkspacePastePreview();
@@ -1766,7 +1841,16 @@ export function initWorkspaceChatUi(opts: {
   document.getElementById('dws-chat-input')?.addEventListener('paste', (ev: ClipboardEvent) => {
     const items = Array.from(ev.clipboardData?.items || []);
     const imgItem = items.find((it) => it.type.startsWith('image/'));
-    if (!imgItem) return;
+    if (!imgItem) {
+      const pastedFiles = Array.from(ev.clipboardData?.files || []).filter(
+        (f) => !f.type.startsWith('image/')
+      );
+      if (pastedFiles.length > 0 && attachFilesCallback) {
+        ev.preventDefault();
+        void attachFilesCallback(pastedFiles);
+      }
+      return;
+    }
     const file = imgItem.getAsFile();
     if (!file) return;
     ev.preventDefault();

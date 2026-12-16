@@ -17,6 +17,8 @@ export interface DialogInteractOptions {
   minHeight?: number;
   /** Giữ vị trí tự động bám theo nhân vật khi chỉ kéo giãn kích thước (vd: #speech-bubble) */
   keepFollowOnResize?: boolean;
+  /** Tùy biến hành vi khi double-click thanh tiêu đề (vd: phóng to/thu nhỏ dialog) */
+  onHeaderDblClick?: () => void;
 }
 
 type ResizeDir = 'n' | 's' | 'e' | 'w' | 'nw' | 'ne' | 'sw' | 'se' | '';
@@ -37,7 +39,15 @@ function detectResizeDir(
   clientX: number,
   clientY: number
 ): ResizeDir {
-  if (el.classList.contains('dws-maximized')) return '';
+  if (
+    el.classList.contains('dws-maximized') ||
+    el.classList.contains('eng-expanded') ||
+    el.classList.contains('mm-expanded') ||
+    el.classList.contains('eng-minimized') ||
+    el.classList.contains('mm-minimized')
+  ) {
+    return '';
+  }
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return '';
 
@@ -262,8 +272,9 @@ export function makeDialogDraggable(
   handle.dataset.dragBound = '1';
   handle.classList.add('dialog-drag-handle');
   if (!handle.title) {
-    handle.title =
-      'Kéo tiêu đề để di chuyển | Kéo viền/góc để co giãn | Double-click để đặt lại mặc định';
+    handle.title = opts?.onHeaderDblClick
+      ? 'Kéo tiêu đề để di chuyển | Kéo viền/góc để co giãn | Double-click để phóng to / thu nhỏ'
+      : 'Kéo tiêu đề để di chuyển | Kéo viền/góc để co giãn | Double-click để đặt lại mặc định';
   }
 
   let dragging = false;
@@ -272,6 +283,13 @@ export function makeDialogDraggable(
 
   handle.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    if (
+      dialogEl.classList.contains('eng-expanded') ||
+      dialogEl.classList.contains('mm-expanded') ||
+      dialogEl.classList.contains('dws-maximized')
+    ) {
+      return;
+    }
     if (detectResizeDir(dialogEl, e.clientX, e.clientY)) return;
     if (
       (e.target as Element | null)?.closest(
@@ -283,6 +301,7 @@ export function makeDialogDraggable(
     const r = dialogEl.getBoundingClientRect();
     if (r.width <= 0 || r.height <= 0) return;
     dragging = true;
+    handle.classList.add('is-dragging');
     dialogEl.classList.remove('ui-pop-in');
     dialogEl.classList.add('dialog-dragged');
     dialogEl.style.left = `${Math.round(r.left)}px`;
@@ -293,14 +312,20 @@ export function makeDialogDraggable(
     delete dialogEl.dataset.lastPos;
     offX = e.clientX - r.left;
     offY = e.clientY - r.top;
-    handle.setPointerCapture(e.pointerId);
+    try {
+      handle.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
   });
 
   handle.addEventListener('pointermove', (e) => {
     if (!dragging) return;
+    const vw = appState.W || window.innerWidth || 1920;
+    const vh = appState.H || window.innerHeight || 1080;
     const w = dialogEl.offsetWidth || 440;
-    const maxX = Math.max(8, appState.W - Math.min(w, appState.W - 16) - 8);
-    const maxY = Math.max(8, appState.H - 48);
+    const maxX = Math.max(8, vw - Math.min(w, vw - 16) - 8);
+    const maxY = Math.max(8, vh - 48);
     const nx = Math.max(8, Math.min(maxX, e.clientX - offX));
     const ny = Math.max(8, Math.min(maxY, e.clientY - offY));
     dialogEl.style.left = `${Math.round(nx)}px`;
@@ -312,6 +337,7 @@ export function makeDialogDraggable(
   const finishDrag = () => {
     if (!dragging) return;
     dragging = false;
+    handle.classList.remove('is-dragging');
     onSyncHitbox(true);
   };
   handle.addEventListener('pointerup', finishDrag);
@@ -323,6 +349,10 @@ export function makeDialogDraggable(
         'button, input, select, textarea, a, label, option'
       )
     ) {
+      return;
+    }
+    if (opts?.onHeaderDblClick) {
+      opts.onHeaderDblClick();
       return;
     }
     resetDialogPositionAndSize(dialogEl, onSyncHitbox);
