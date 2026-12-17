@@ -1,0 +1,55 @@
+{
+  "id": "alu_2020_150mm",
+  "name": "Thanh nhôm định hình 2020 dài 150mm (Rãnh T 6mm)",
+  "category": "frame",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "ISO 2020 V-Slot / T-Slot Extrusion (20x20x150 mm)",
+  "step_file": "alu_2020_150mm.step",
+  "unit_price_usd": 2.8,
+  "dimensions_mm": {
+    "length": 150.0,
+    "width": 20.0,
+    "height": 20.0
+  },
+  "physics": {
+    "mass_kg": 0.072,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 0.0
+  },
+  "mate_connectors": [
+    {
+      "name": "end_l",
+      "pos_mm": [
+        -75.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        -1,
+        0,
+        0
+      ],
+      "screw": "M5"
+    },
+    {
+      "name": "end_r",
+      "pos_mm": [
+        75.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "screw": "M5"
+    }
+  ]
+}

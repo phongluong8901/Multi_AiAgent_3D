@@ -1,0 +1,83 @@
+{
+  "id": "jga25_bracket_l",
+  "name": "Gá chữ L động cơ JGA25-370 (28x30x32 mm)",
+  "category": "frame",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard 25mm DC Motor L-Bracket (M3 17mm pitch)",
+  "step_file": "jga25_bracket_l.step",
+  "unit_price_usd": 1.4,
+  "dimensions_mm": {
+    "length": 28.0,
+    "width": 30.0,
+    "height": 32.0
+  },
+  "physics": {
+    "mass_kg": 0.025,
+    "com_mm": [
+      -4.0,
+      0.0,
+      -4.0
+    ]
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 0.0
+  },
+  "mate_connectors": [
+    {
+      "name": "base_fl",
+      "pos_mm": [
+        -6.0,
+        9.0,
+        -16.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "base_fr",
+      "pos_mm": [
+        8.0,
+        9.0,
+        -16.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "base_bl",
+      "pos_mm": [
+        -6.0,
+        -9.0,
+        -16.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "base_br",
+      "pos_mm": [
+        8.0,
+        -9.0,
+        -16.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M3"
+    }
+  ]
+}

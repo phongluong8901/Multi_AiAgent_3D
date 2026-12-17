@@ -1,0 +1,83 @@
+{
+  "id": "nema17_bracket_l",
+  "name": "Gá thép chữ L động cơ NEMA 17 (42x50x52 mm)",
+  "category": "frame",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard NEMA 17 Steel L-Bracket (3mm thick, 31x31mm M3)",
+  "step_file": "nema17_bracket_l.step",
+  "unit_price_usd": 2.5,
+  "dimensions_mm": {
+    "length": 50.0,
+    "width": 42.0,
+    "height": 52.0
+  },
+  "physics": {
+    "mass_kg": 0.095,
+    "com_mm": [
+      -8.0,
+      0.0,
+      -8.0
+    ]
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 0.0
+  },
+  "mate_connectors": [
+    {
+      "name": "base_fl",
+      "pos_mm": [
+        -10.0,
+        15.0,
+        -26.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M4"
+    },
+    {
+      "name": "base_fr",
+      "pos_mm": [
+        15.0,
+        15.0,
+        -26.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M4"
+    },
+    {
+      "name": "base_bl",
+      "pos_mm": [
+        -10.0,
+        -15.0,
+        -26.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M4"
+    },
+    {
+      "name": "base_br",
+      "pos_mm": [
+        15.0,
+        -15.0,
+        -26.0
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M4"
+    }
+  ]
+}

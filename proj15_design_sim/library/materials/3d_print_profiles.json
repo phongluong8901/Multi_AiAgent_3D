@@ -1,6 +1,9 @@
 {
   "PLA_Standard": {
     "category": "3d_print_plastic",
+    "processes": [
+      "3d_print_fdm"
+    ],
     "density_g_cm3": 1.24,
     "E_xy_mpa": 3100,
     "E_z_mpa": 1900,
@@ -11,11 +14,15 @@
     "thermal_conductivity_w_mk": 0.13,
     "friction_sliding": 0.35,
     "tolerance_hole_mm": 0.2,
+    "kerf_mm": 0.0,
     "calibration_mass_factor": 1.0,
     "cost_per_kg_usd": 18.0
   },
   "PETG_Tough": {
     "category": "3d_print_plastic",
+    "processes": [
+      "3d_print_fdm"
+    ],
     "density_g_cm3": 1.27,
     "E_xy_mpa": 2100,
     "E_z_mpa": 1350,
@@ -26,11 +33,15 @@
     "thermal_conductivity_w_mk": 0.19,
     "friction_sliding": 0.32,
     "tolerance_hole_mm": 0.25,
+    "kerf_mm": 0.0,
     "calibration_mass_factor": 1.0,
     "cost_per_kg_usd": 22.0
   },
   "ABS_Pro": {
     "category": "3d_print_plastic",
+    "processes": [
+      "3d_print_fdm"
+    ],
     "density_g_cm3": 1.04,
     "E_xy_mpa": 2250,
     "E_z_mpa": 1400,
@@ -39,13 +50,17 @@
     "fatigue_limit_mpa": 15,
     "tg_celsius": 102,
     "thermal_conductivity_w_mk": 0.17,
-    "friction_sliding": 0.30,
+    "friction_sliding": 0.3,
     "tolerance_hole_mm": 0.25,
+    "kerf_mm": 0.0,
     "calibration_mass_factor": 1.0,
     "cost_per_kg_usd": 24.0
   },
   "PA_CF_Carbon": {
     "category": "3d_print_plastic",
+    "processes": [
+      "3d_print_fdm"
+    ],
     "density_g_cm3": 1.32,
     "E_xy_mpa": 6800,
     "E_z_mpa": 2900,
@@ -56,26 +71,15 @@
     "thermal_conductivity_w_mk": 0.45,
     "friction_sliding": 0.28,
     "tolerance_hole_mm": 0.15,
+    "kerf_mm": 0.0,
     "calibration_mass_factor": 1.0,
     "cost_per_kg_usd": 65.0
   },
-  "Aluminum_6061_T6": {
-    "category": "metal_cnc",
-    "density_g_cm3": 2.70,
-    "E_xy_mpa": 68900,
-    "E_z_mpa": 68900,
-    "yield_xy_mpa": 276,
-    "yield_z_mpa": 276,
-    "fatigue_limit_mpa": 96,
-    "tg_celsius": 582,
-    "thermal_conductivity_w_mk": 167.0,
-    "friction_sliding": 0.42,
-    "tolerance_hole_mm": 0.05,
-    "calibration_mass_factor": 1.0,
-    "cost_per_kg_usd": 14.0
-  },
   "TPU_95A_Grip": {
     "category": "elastomer",
+    "processes": [
+      "3d_print_fdm"
+    ],
     "density_g_cm3": 1.21,
     "E_xy_mpa": 26,
     "E_z_mpa": 22,
@@ -86,7 +90,109 @@
     "thermal_conductivity_w_mk": 0.19,
     "friction_sliding": 0.85,
     "tolerance_hole_mm": 0.3,
+    "kerf_mm": 0.0,
     "calibration_mass_factor": 1.0,
     "cost_per_kg_usd": 32.0
+  },
+  "Acrylic_PMMA_Laser": {
+    "category": "sheet_cut",
+    "processes": [
+      "laser_cut",
+      "cnc_2d"
+    ],
+    "density_g_cm3": 1.19,
+    "E_xy_mpa": 3000,
+    "E_z_mpa": 3000,
+    "yield_xy_mpa": 65,
+    "yield_z_mpa": 65,
+    "fatigue_limit_mpa": 20,
+    "tg_celsius": 100,
+    "thermal_conductivity_w_mk": 0.19,
+    "friction_sliding": 0.38,
+    "tolerance_hole_mm": 0.05,
+    "kerf_mm": 0.15,
+    "calibration_mass_factor": 1.0,
+    "cost_per_kg_usd": 12.0
+  },
+  "Carbon_Fiber_3K_Sheet": {
+    "category": "sheet_cut",
+    "processes": [
+      "cnc_2d",
+      "cnc_3axis"
+    ],
+    "density_g_cm3": 1.55,
+    "E_xy_mpa": 58000,
+    "E_z_mpa": 9500,
+    "yield_xy_mpa": 520,
+    "yield_z_mpa": 65,
+    "fatigue_limit_mpa": 210,
+    "tg_celsius": 140,
+    "thermal_conductivity_w_mk": 5.5,
+    "friction_sliding": 0.25,
+    "tolerance_hole_mm": 0.05,
+    "kerf_mm": 0.0,
+    "calibration_mass_factor": 1.0,
+    "cost_per_kg_usd": 95.0
+  },
+  "Plywood_Birch_Laser": {
+    "category": "sheet_cut",
+    "processes": [
+      "laser_cut",
+      "cnc_2d"
+    ],
+    "density_g_cm3": 0.68,
+    "E_xy_mpa": 8500,
+    "E_z_mpa": 4200,
+    "yield_xy_mpa": 45,
+    "yield_z_mpa": 20,
+    "fatigue_limit_mpa": 14,
+    "tg_celsius": 180,
+    "thermal_conductivity_w_mk": 0.14,
+    "friction_sliding": 0.45,
+    "tolerance_hole_mm": 0.1,
+    "kerf_mm": 0.18,
+    "calibration_mass_factor": 1.0,
+    "cost_per_kg_usd": 6.5
+  },
+  "Aluminum_6061_T6": {
+    "category": "metal_cnc",
+    "processes": [
+      "cnc_2d",
+      "cnc_3axis"
+    ],
+    "density_g_cm3": 2.7,
+    "E_xy_mpa": 68900,
+    "E_z_mpa": 68900,
+    "yield_xy_mpa": 276,
+    "yield_z_mpa": 276,
+    "fatigue_limit_mpa": 96,
+    "tg_celsius": 582,
+    "thermal_conductivity_w_mk": 167.0,
+    "friction_sliding": 0.42,
+    "tolerance_hole_mm": 0.05,
+    "kerf_mm": 0.0,
+    "calibration_mass_factor": 1.0,
+    "cost_per_kg_usd": 14.0
+  },
+  "Stainless_Steel_304": {
+    "category": "metal_cnc",
+    "processes": [
+      "laser_cut",
+      "cnc_2d",
+      "cnc_3axis"
+    ],
+    "density_g_cm3": 8.0,
+    "E_xy_mpa": 193000,
+    "E_z_mpa": 193000,
+    "yield_xy_mpa": 215,
+    "yield_z_mpa": 215,
+    "fatigue_limit_mpa": 140,
+    "tg_celsius": 800,
+    "thermal_conductivity_w_mk": 16.2,
+    "friction_sliding": 0.45,
+    "tolerance_hole_mm": 0.04,
+    "kerf_mm": 0.12,
+    "calibration_mass_factor": 1.0,
+    "cost_per_kg_usd": 18.5
   }
 }

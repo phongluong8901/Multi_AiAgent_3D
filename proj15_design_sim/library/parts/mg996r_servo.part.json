@@ -11,7 +11,11 @@
   },
   "physics": {
     "mass_kg": 0.055,
-    "com_mm": [0.0, 0.0, 0.0]
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   "actuator_profile": {
     "nominal_voltage_v": 6.0,
@@ -24,7 +28,10 @@
       "armature": 0.002,
       "damping": 0.06,
       "frictionloss": 0.04,
-      "forcerange": [-1.08, 1.08],
+      "forcerange": [
+        -1.08,
+        1.08
+      ],
       "control_delay_ms": 20
     }
   },
@@ -34,10 +41,77 @@
     "heat_dissipation_w": 2.8
   },
   "mate_connectors": [
-    { "name": "shaft_axis", "pos_mm": [10.0, 0.0, 21.5], "normal": [0, 0, 1], "joint_type": "revolute" },
-    { "name": "mount_fl", "pos_mm": [-24.5, 5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
-    { "name": "mount_fr", "pos_mm": [24.5, 5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
-    { "name": "mount_bl", "pos_mm": [-24.5, -5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" },
-    { "name": "mount_br", "pos_mm": [24.5, -5.0, 8.0], "normal": [0, 0, 1], "screw": "M3" }
-  ]
+    {
+      "name": "shaft_axis",
+      "pos_mm": [
+        10.0,
+        0.0,
+        21.5
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "joint_type": "revolute"
+    },
+    {
+      "name": "mount_fl",
+      "pos_mm": [
+        -24.5,
+        5.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_fr",
+      "pos_mm": [
+        24.5,
+        5.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_bl",
+      "pos_mm": [
+        -24.5,
+        -5.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_br",
+      "pos_mm": [
+        24.5,
+        -5.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "TowerPro MG996R Official Drawing (40.7x19.7x42.9mm)"
 }

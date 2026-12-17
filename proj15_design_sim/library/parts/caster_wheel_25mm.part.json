@@ -1,0 +1,56 @@
+{
+  "id": "caster_wheel_25mm",
+  "name": "Bánh xe đa hướng Ball Caster 25mm (32x32x28 mm)",
+  "category": "wheel",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard 1-inch Steel Ball Caster (2x M3 cách 24mm)",
+  "step_file": "caster_wheel_25mm.step",
+  "unit_price_usd": 2.4,
+  "dimensions_mm": {
+    "length": 32.0,
+    "width": 32.0,
+    "height": 28.0,
+    "bore_mm": 0.0
+  },
+  "physics": {
+    "mass_kg": 0.042,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 0.0
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_l",
+      "pos_mm": [
+        -12.0,
+        0.0,
+        14.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "hole_r",
+      "pos_mm": [
+        12.0,
+        0.0,
+        14.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    }
+  ]
+}

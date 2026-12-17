@@ -1,0 +1,60 @@
+{
+  "id": "n20_micro_motor",
+  "name": "Động cơ giảm tốc mini N20 (6V 300RPM)",
+  "category": "motor",
+  "step_file": "n20_micro_motor.step",
+  "unit_price_usd": 3.5,
+  "dimensions_mm": {
+    "length": 26.0,
+    "width": 12.0,
+    "height": 10.0,
+    "shaft_diameter_mm": 3.0,
+    "shaft_length_mm": 10.0
+  },
+  "physics": {
+    "mass_kg": 0.012,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "actuator_profile": {
+    "nominal_voltage_v": 6.0,
+    "stall_torque_nm": 0.14,
+    "no_load_rpm": 300.0,
+    "gear_efficiency": 0.72,
+    "mujoco": {
+      "kp": 5.0,
+      "kd": 0.15,
+      "forcerange": [
+        -0.14,
+        0.14
+      ],
+      "control_delay_ms": 8
+    }
+  },
+  "electrical_thermal": {
+    "stall_current_a": 0.9,
+    "idle_current_a": 0.05,
+    "heat_dissipation_w": 1.4
+  },
+  "mate_connectors": [
+    {
+      "name": "shaft_axis",
+      "pos_mm": [
+        18.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "joint_type": "continuous"
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Pololu/GA12-N20 Micro Metal Gearmotor Spec (12x10x26mm, trục Ø3mm)"
+}

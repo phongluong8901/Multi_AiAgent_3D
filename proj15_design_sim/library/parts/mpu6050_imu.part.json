@@ -1,0 +1,56 @@
+{
+  "id": "mpu6050_imu",
+  "name": "Cảm biến IMU 6 trục MPU6050 GY-521 (20.8x15.8 mm)",
+  "category": "sensor",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "GY-521 MPU6050 Breakout Spec (2x M3 cách 15.2mm)",
+  "step_file": "mpu6050_imu.step",
+  "unit_price_usd": 2.0,
+  "dimensions_mm": {
+    "length": 20.8,
+    "width": 15.8,
+    "height": 3.5
+  },
+  "physics": {
+    "mass_kg": 0.002,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 3.3,
+    "heat_dissipation_w": 0.05
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_l",
+      "pos_mm": [
+        -7.6,
+        5.2,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "hole_r",
+      "pos_mm": [
+        7.6,
+        5.2,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    }
+  ]
+}

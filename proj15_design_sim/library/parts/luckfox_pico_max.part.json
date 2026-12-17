@@ -1,0 +1,99 @@
+{
+  "id": "luckfox_pico_max",
+  "name": "Luckfox Pico Max (RV1106 Linux Mini SBC)",
+  "category": "board",
+  "step_file": "luckfox_pico_max.step",
+  "unit_price_usd": 14.5,
+  "dimensions_mm": {
+    "length": 72.0,
+    "width": 21.0,
+    "height": 14.5
+  },
+  "physics": {
+    "mass_kg": 0.015,
+    "com_mm": [
+      0.0,
+      0.0,
+      3.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 5.0,
+    "avg_current_a": 0.35,
+    "peak_current_a": 0.85,
+    "heat_dissipation_w": 1.8
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -33.0,
+        8.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        33.0,
+        8.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -33.0,
+        -8.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        33.0,
+        -8.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "usb_c",
+      "pos_mm": [
+        -36.0,
+        0.0,
+        3.2
+      ],
+      "normal": [
+        -1,
+        0,
+        0
+      ]
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Waveshare Luckfox Pico Max Official Wiki (72x21mm)"
+}

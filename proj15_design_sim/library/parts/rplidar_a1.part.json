@@ -1,0 +1,84 @@
+{
+  "id": "rplidar_a1",
+  "name": "Cảm biến LiDAR 360° RPLIDAR A1M8 (96.8x70.3x55.6 mm)",
+  "category": "sensor",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "SLAMTEC RPLIDAR A1M8 Official Datasheet (4x M2.5)",
+  "step_file": "rplidar_a1.step",
+  "unit_price_usd": 99.0,
+  "dimensions_mm": {
+    "length": 96.8,
+    "width": 70.3,
+    "height": 55.6
+  },
+  "physics": {
+    "mass_kg": 0.17,
+    "com_mm": [
+      -5.0,
+      0.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 5.0,
+    "heat_dissipation_w": 2.5
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -34.0,
+        29.5,
+        -27.8
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        34.0,
+        29.5,
+        -27.8
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -34.0,
+        -29.5,
+        -27.8
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        34.0,
+        -29.5,
+        -27.8
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ],
+      "screw": "M2.5"
+    }
+  ]
+}

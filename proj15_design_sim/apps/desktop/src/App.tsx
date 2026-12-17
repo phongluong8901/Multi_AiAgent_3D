@@ -1,1367 +1,1177 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Activity,
-  Box,
-  Cpu,
-  Download,
-  FileText,
-  Flame,
-  GitCompare,
-  Layers,
-  Play,
-  Ruler,
-  Scissors,
-  ShieldCheck,
-  Sliders,
-  Target,
-  Wrench,
-} from "lucide-react";
-import {
-  CadViewport,
-  CaliperMeasurement,
-  HeatmapMode,
-  SectionAxis,
-  ViewportMode,
-} from "./components/CadViewport";
-import { TelemetryCharts } from "./components/TelemetryCharts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Box, Download, FolderOpen, Layers, PenTool, Save, Sparkles } from "lucide-react";
+import { RobotTemplatesModal, SavedDrawingsModal } from "./components/LibraryDrawers";
+import { Tab2DWorkspace } from "./components/Tab2DWorkspace";
+import { Tab3DWorkspace } from "./components/Tab3DWorkspace";
+import { ProjectedHoleSpec, TabAssemblyWorkspace } from "./components/TabAssemblyWorkspace";
+import { FullRobotTemplate, ROBOT_TEMPLATES } from "./data/robotTemplates";
 import type {
-  AssemblyAnalysis,
+  AssemblySceneItem,
+  AssemblyWireRoute,
+  CadFeature,
   CadMeshData,
+  CadPartDocument,
   CadResponse,
-  DesignSnapshot,
-  FeaResult,
+  CadStandardsResponse,
   HardwarePartManifest,
+  LibraryAccessoryItem,
   MaterialProfile,
-  PhysicsInfo,
-  RobotTemplate,
-  SimulationResult,
-  SlicerResult,
-  SnapshotComparison,
+  SavedProjectSummary,
+  SketchEntity,
 } from "./types/robocad";
+import {
+  DEFAULT_TITLE_BLOCK,
+  DisplayUnit,
+  PaperSheetId,
+  TitleBlockMeta,
+} from "./utils/units";
 
 const API_BASE = "http://127.0.0.1:18472";
 
-type TabId = "cad" | "assembly" | "sim" | "fea" | "slicer";
-type WizardType = "plate" | "spur_gear" | "extrusion" | "servo_mount" | "enclosure";
+interface OfficialMjcfCadPart extends CadPartDocument {
+  stlPhysics?: CadResponse["physics"];
+  stlDrawing2D?: CadResponse["drawing_2d"];
+}
+
+interface OfficialMjcfResponse {
+  pose: string;
+  meshes: Record<
+    string,
+    {
+      vertices_b64: string;
+      indices_b64: string;
+      index_dtype: "uint16" | "uint32";
+    }
+  >;
+  cadParts?: OfficialMjcfCadPart[];
+  assemblyItems: AssemblySceneItem[];
+  assemblyWires: AssemblyWireRoute[];
+}
+
+function decodeBase64ToBytes(b64: string): Uint8Array {
+  const bin = window.atob(b64);
+  const len = bin.length;
+  const bytes = new Uint8Array(len);
+  for (let i = 0; i < len; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function hydrateOfficialMjcfAssembly(
+  payload: OfficialMjcfResponse,
+  cachedMeshMap?: Map<string, CadMeshData>
+): {
+  cadParts: CadPartDocument[];
+  items: AssemblySceneItem[];
+  wires: AssemblyWireRoute[];
+  meshMap: Map<string, CadMeshData>;
+} {
+  const meshMap = cachedMeshMap ? new Map(cachedMeshMap) : new Map<string, CadMeshData>();
+  for (const [meshKey, encoded] of Object.entries(payload.meshes || {})) {
+    if (meshMap.has(meshKey)) continue;
+    const vBytes = decodeBase64ToBytes(encoded.vertices_b64);
+    const iBytes = decodeBase64ToBytes(encoded.indices_b64);
+    const vertices = new Float32Array(vBytes.buffer, vBytes.byteOffset, vBytes.byteLength / 4);
+    const indices =
+      encoded.index_dtype === "uint16"
+        ? new Uint16Array(iBytes.buffer, iBytes.byteOffset, iBytes.byteLength / 2)
+        : new Uint32Array(iBytes.buffer, iBytes.byteOffset, iBytes.byteLength / 4);
+    meshMap.set(meshKey, {
+      vertices,
+      indices,
+      face_ranges: [],
+    });
+  }
+
+  const items = (payload.assemblyItems || []).map((it) => {
+    const meshKey = it.mesh_key || it.ref_id.replace(/^mjcf_microduck_/, "");
+    return {
+      ...it,
+      meshData: meshMap.get(meshKey) ?? null,
+    };
+  });
+
+  const cadParts: CadPartDocument[] = (payload.cadParts || []).map((raw) => {
+    const { stlPhysics, stlDrawing2D, ...partFields } = raw;
+    const mesh = raw.importedMeshKey ? meshMap.get(raw.importedMeshKey) ?? null : null;
+    const stlResp: CadResponse | null = mesh
+      ? {
+          vertices: mesh.vertices,
+          indices: mesh.indices,
+          face_ranges: [],
+          face_metadata: [],
+          empty: false,
+          physics: stlPhysics ?? null,
+          material_id: partFields.materialId,
+          process: partFields.process,
+          drawing_2d: stlDrawing2D ?? null,
+          feature_log: [
+            {
+              id: "stl_official",
+              type: "stl_official",
+              status: "OK",
+              message: "Khối 3D STL gốc từ pollen-robotics/microduck_rl",
+            },
+          ],
+        }
+      : null;
+
+    return {
+      ...partFields,
+      useImportedMesh: Boolean(stlResp),
+      cadResponse: stlResp,
+      originalStlResponse: stlResp,
+    };
+  });
+
+  return {
+    cadParts,
+    items,
+    wires: payload.assemblyWires || [],
+    meshMap,
+  };
+}
+
+type MainTab = "cad_2d" | "solid_3d" | "assembly_3d";
+
+const PART_COLORS = ["#64748b", "#0ea5e9", "#8b5cf6", "#14b8a6", "#f97316", "#ec4899"];
+
+function createBlankPart(index: number): CadPartDocument {
+  const id = `part_${index}_${Math.random().toString(36).slice(2, 5)}`;
+  return {
+    id,
+    name: `Chi tiết ${index}`,
+    color: PART_COLORS[(index - 1) % PART_COLORS.length],
+    sketches: [{ id: "sk_1", name: "Phác thảo 1", entities: [] }],
+    activeSketchId: "sk_1",
+    features: [],
+    placedAccessories: [],
+    materialId: "PLA_Standard",
+    process: "3d_print_fdm",
+    infill: 0.4,
+    orientation: "XY",
+    applyTolerance: true,
+    kerfMm: 0.15,
+    nozzleMm: 0.4,
+    toolDiameterMm: 3.175,
+    cadResponse: null,
+  };
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<TabId>("cad");
+  const [activeTab, setActiveTab] = useState<MainTab>("cad_2d");
   const [engineOnline, setEngineOnline] = useState(false);
-  const [statusMsg, setStatusMsg] = useState("[INFO] Connecting to RoboCAD Python Engine...");
+  const [engineError, setEngineError] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState("Đang kết nối bộ giải OpenCascade CAD...");
 
-  // Materials & Registry
+  // Thư viện từ đĩa (tích hợp trực tiếp vào Tab 1, Tab 2 và Tab 3)
   const [materials, setMaterials] = useState<Record<string, MaterialProfile>>({});
-  const [registryParts, setRegistryParts] = useState<HardwarePartManifest[]>([]);
-  const [templates, setTemplates] = useState<RobotTemplate[]>([]);
+  const [standards, setStandards] = useState<CadStandardsResponse | null>(null);
+  const [libraryItems, setLibraryItems] = useState<LibraryAccessoryItem[]>([]);
+  const [hardwareParts, setHardwareParts] = useState<HardwarePartManifest[]>([]);
+  const [savedProjects, setSavedProjects] = useState<SavedProjectSummary[]>([]);
+  const [currentProjectName, setCurrentProjectName] = useState<string>("Ban_ve_1");
+  const [showSavedDrawings, setShowSavedDrawings] = useState<boolean>(false);
+  const [showTemplates, setShowTemplates] = useState<boolean>(false);
+  const [loadingTemplateId, setLoadingTemplateId] = useState<string | null>(null);
 
-  // Phase 1: CAD & Parametric Wizards
-  const [wizardType, setWizardType] = useState<WizardType>("plate");
-  const [plateLength, setPlateLength] = useState(100);
-  const [plateWidth, setPlateWidth] = useState(60);
-  const [plateThickness, setPlateThickness] = useState(4);
-  const [holeDiameter, setHoleDiameter] = useState(3.2);
-  const [gearModule, setGearModule] = useState(2.0);
-  const [gearTeeth, setGearTeeth] = useState(20);
-  const [gearThickness, setGearThickness] = useState(8);
-  const [extrusionProfile, setExtrusionProfile] = useState(20);
-  const [extrusionLength, setExtrusionLength] = useState(150);
-  const [servoModel, setServoModel] = useState("STS3215");
-  const [encHeight, setEncHeight] = useState(24);
-  const [materialId, setMaterialId] = useState("PLA_Standard");
-  const [infill, setInfill] = useState(0.4);
-  const [orientation, setOrientation] = useState("XY");
-  const [applyTolerance, setApplyTolerance] = useState(false);
+  // Thiết lập bản vẽ CAD toàn cục
+  const [unit, setUnit] = useState<DisplayUnit>("mm");
+  const [paperSheet, setPaperSheet] = useState<PaperSheetId>("A4_L");
+  const [titleBlock, setTitleBlock] = useState<TitleBlockMeta>(DEFAULT_TITLE_BLOCK);
+  const [threadSize, setThreadSize] = useState<string>("M3");
+  const [holeFit, setHoleFit] = useState<string>("clearance_normal");
 
-  const [meshData, setMeshData] = useState<CadMeshData | null>(null);
-  const [physics, setPhysics] = useState<PhysicsInfo | null>(null);
+  // Multi-Part Documents (bắt đầu hoàn toàn trống — không nạp bản vẽ mẫu sẵn)
+  const [parts, setParts] = useState<CadPartDocument[]>(() => [createBlankPart(1)]);
+  const [activePartId, setActivePartId] = useState<string>(() => "");
+  const [assemblyItems, setAssemblyItems] = useState<AssemblySceneItem[]>([]);
+  const [assemblyWires, setAssemblyWires] = useState<AssemblyWireRoute[]>([]);
+  const [microduckPose, setMicroduckPose] = useState<string>("STAND");
+
   const [cacheInfo, setCacheInfo] = useState<{ hit: boolean; hit_rate?: number } | null>(null);
-  const [selectedFace, setSelectedFace] = useState<number | null>(null);
   const [loadingCad, setLoadingCad] = useState(false);
 
-  // Viewport Tools
-  const [viewportMode, setViewportMode] = useState<ViewportMode>("part");
-  const [heatmapMode, setHeatmapMode] = useState<HeatmapMode>("none");
-  const [sectionAxis, setSectionAxis] = useState<SectionAxis>("off");
-  const [sectionOffset, setSectionOffset] = useState(0);
-  const [caliperEnabled, setCaliperEnabled] = useState(false);
-  const [caliper, setCaliper] = useState<CaliperMeasurement>({ p1: null, p2: null });
-  const [showComAndSupport, setShowComAndSupport] = useState(true);
+  const reqSeqRef = useRef(0);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mjcfMeshCacheRef = useRef<Map<string, CadMeshData>>(new Map());
 
-  // Phase 2: Assembly & Templates
-  const [selectedTemplateId, setSelectedTemplateId] = useState("4_wheel_rover");
-  const [assemblyAnalysis, setAssemblyAnalysis] = useState<AssemblyAnalysis | null>(null);
-  const [pcbStandoffInfo, setPcbStandoffInfo] = useState<string | null>(null);
+  const activePart = useMemo(
+    () => parts.find((p) => p.id === activePartId) ?? parts[0],
+    [parts, activePartId]
+  );
 
-  // Phase 3: MuJoCo Simulation & Real-to-Sim Calibration
-  const [simController, setSimController] = useState("diff_drive");
-  const [simDuration, setSimDuration] = useState(2.0);
-  const [simFriction, setSimFriction] = useState(0.85);
-  const [dropHeight, setDropHeight] = useState(0.0);
-  const [simResult, setSimResult] = useState<SimulationResult | null>(null);
-  const [runningSim, setRunningSim] = useState(false);
-  const [measuredMassG, setMeasuredMassG] = useState("");
-  const [measuredSlipDeg, setMeasuredSlipDeg] = useState("");
-
-  // Phase 4: FEA, Fatigue & Thermal
-  const [jointForceN, setJointForceN] = useState(25);
-  const [shockForceN, setShockForceN] = useState(0);
-  const [surfacePressure, setSurfacePressure] = useState(0.02);
-  const [heatLoadW, setHeatLoadW] = useState(3.5);
-  const [ambientTempC, setAmbientTempC] = useState(25);
-  const [feaResult, setFeaResult] = useState<FeaResult | null>(null);
-  const [runningFea, setRunningFea] = useState(false);
-
-  // Phase 5: Slicer, A/B Snapshots & Reports
-  const [wallLoops, setWallLoops] = useState(3);
-  const [layerHeight, setLayerHeight] = useState(0.2);
-  const [slicerResult, setSlicerResult] = useState<SlicerResult | null>(null);
-  const [snapshots, setSnapshots] = useState<DesignSnapshot[]>([]);
-  const [snapLabel, setSnapLabel] = useState("Rev A - PLA 40%");
-  const [compareA, setCompareA] = useState("");
-  const [compareB, setCompareB] = useState("");
-  const [comparison, setComparison] = useState<SnapshotComparison | null>(null);
-
-  const wizardParams = useMemo(() => {
-    if (wizardType === "plate") {
-      return {
-        length: plateLength,
-        width: plateWidth,
-        thickness: plateThickness,
-        hole_diameter: holeDiameter,
-      };
+  // Ensure activePartId always points to an existing part
+  useEffect(() => {
+    if (activePart && activePart.id !== activePartId) {
+      setActivePartId(activePart.id);
     }
-    if (wizardType === "spur_gear") {
-      return {
-        module: gearModule,
-        teeth: gearTeeth,
-        thickness: gearThickness,
-        bore_diameter: holeDiameter,
-      };
-    }
-    if (wizardType === "extrusion") {
-      return { profile_size: extrusionProfile, length: extrusionLength };
-    }
-    if (wizardType === "servo_mount") {
-      return { servo_model: servoModel, wall_thickness: Math.max(2.5, plateThickness) };
-    }
-    return {
-      length: Math.max(60, plateLength),
-      width: Math.max(40, plateWidth),
-      height: encHeight,
-      wall_thickness: 2.4,
-    };
-  }, [
-    wizardType,
-    plateLength,
-    plateWidth,
-    plateThickness,
-    holeDiameter,
-    gearModule,
-    gearTeeth,
-    gearThickness,
-    extrusionProfile,
-    extrusionLength,
-    servoModel,
-    encHeight,
-  ]);
+  }, [activePart, activePartId]);
 
-  // Initial bootstrap fetch
+  const patchPart = useCallback((partId: string, patch: Partial<CadPartDocument>) => {
+    setParts((prev) => prev.map((p) => (p.id === partId ? { ...p, ...patch } : p)));
+  }, []);
+
+  const patchActivePart = useCallback(
+    (patch: Partial<CadPartDocument>) => {
+      if (!activePart) return;
+      // If user edits 3D features or sketches on an official STL part, switch to live OpenCascade rebuild
+      const autoSwitchToBrep =
+        activePart.useImportedMesh &&
+        patch.useImportedMesh === undefined &&
+        (patch.features !== undefined || patch.sketches !== undefined);
+      patchPart(activePart.id, autoSwitchToBrep ? { ...patch, useImportedMesh: false } : patch);
+    },
+    [activePart, patchPart]
+  );
+
+  const refreshLibraries = useCallback(async () => {
+    try {
+      const [matRes, stdRes, libRes, hwRes, projRes] = await Promise.all([
+        fetch(`${API_BASE}/api/materials`),
+        fetch(`${API_BASE}/api/cad/standards`),
+        fetch(`${API_BASE}/api/library/fasteners`),
+        fetch(`${API_BASE}/api/registry/parts`),
+        fetch(`${API_BASE}/api/projects`),
+      ]);
+      if (matRes.ok) setMaterials(await matRes.json());
+      if (stdRes.ok) setStandards(await stdRes.json());
+      if (libRes.ok) {
+        const libJson = await libRes.json();
+        setLibraryItems(libJson.items ?? []);
+      }
+      if (hwRes.ok) {
+        const hwJson = await hwRes.json();
+        setHardwareParts(hwJson.parts ?? []);
+      }
+      if (projRes.ok) {
+        const pj = await projRes.json();
+        setSavedProjects(pj.projects ?? []);
+      }
+    } catch {
+      // Handled by health check
+    }
+  }, []);
+
   useEffect(() => {
     const bootstrap = async () => {
       try {
         const healthRes = await fetch(`${API_BASE}/health`);
         if (!healthRes.ok) throw new Error("Engine offline");
+        const healthData = await healthRes.json();
         setEngineOnline(true);
-        setStatusMsg("[SUCCESS] Connected to RoboCAD Python Engine (127.0.0.1:18472)");
 
-        const [matRes, regRes, tplRes, snapRes] = await Promise.all([
-          fetch(`${API_BASE}/api/materials`),
-          fetch(`${API_BASE}/api/registry/parts`),
-          fetch(`${API_BASE}/api/templates`),
-          fetch(`${API_BASE}/api/snapshots`),
-        ]);
-        setMaterials(await matRes.json());
-        const regJson = await regRes.json();
-        setRegistryParts(regJson.parts || []);
-        const tplJson = await tplRes.json();
-        setTemplates(tplJson.templates || []);
-        const snapJson = await snapRes.json();
-        setSnapshots(snapJson.snapshots || []);
+        const caps: string[] = Array.isArray(healthData.capabilities) ? healthData.capabilities : [];
+        if (!caps.includes("library_crud") || !caps.includes("mjcf_templates")) {
+          setEngineError(
+            "Python Sidecar đang chạy phiên bản cũ (thiếu API mẫu STL MicroDuck). Hãy tắt terminal server cũ và chạy lại: engines\\.venv\\Scripts\\python.exe engines\\server.py"
+          );
+          setStatusMsg("Cần khởi động lại engines/server.py bản mới");
+        } else {
+          setEngineError(null);
+          setStatusMsg(`Sẵn sàng — OpenCascade CAD + MuJoCo STL v${healthData.version ?? "3.5"}`);
+        }
+
+        await refreshLibraries();
       } catch {
         setEngineOnline(false);
-        setStatusMsg("[ERROR] Python sidecar unreachable at 127.0.0.1:18472");
+        setEngineError(
+          "Không kết nối được Python Sidecar tại http://127.0.0.1:18472. Hãy chạy: engines\\.venv\\Scripts\\python.exe engines\\server.py"
+        );
+        setStatusMsg("Chưa kết nối được Python Sidecar tại cổng 18472");
       }
     };
     bootstrap();
-  }, []);
+  }, [refreshLibraries]);
 
-  // Rebuild parametric part whenever parameters change
-  const rebuildPart = useCallback(async () => {
+  // Multi-Part CRUD
+  const handleAddPart = () => {
+    const next = createBlankPart(parts.length + 1);
+    setParts((prev) => [...prev, next]);
+    setActivePartId(next.id);
+    setStatusMsg(`Đã thêm "${next.name}"`);
+  };
+
+  const handleDuplicatePart = (partId: string) => {
+    const src = parts.find((p) => p.id === partId);
+    if (!src) return;
+    const cloned: CadPartDocument = {
+      ...structuredClone({ ...src, cadResponse: null }),
+      id: `part_${parts.length + 1}_${Math.random().toString(36).slice(2, 5)}`,
+      name: `${src.name} (Bản sao)`,
+      color: PART_COLORS[parts.length % PART_COLORS.length],
+    };
+    setParts((prev) => [...prev, cloned]);
+    setActivePartId(cloned.id);
+    setStatusMsg(`Đã nhân bản "${src.name}" thành "${cloned.name}"`);
+  };
+
+  const handleRenamePart = (partId: string, name: string) => {
+    patchPart(partId, { name });
+    setAssemblyItems((prev) =>
+      prev.map((it) => (it.source === "custom_part" && it.ref_id === partId ? { ...it, name } : it))
+    );
+  };
+
+  const handleDeletePart = (partId: string) => {
+    if (parts.length <= 1) return;
+    const remaining = parts.filter((p) => p.id !== partId);
+    setParts(remaining);
+    if (activePartId === partId) setActivePartId(remaining[0].id);
+    setAssemblyItems((prev) => prev.filter((it) => !(it.source === "custom_part" && it.ref_id === partId)));
+  };
+
+  // Sketch management on activePart
+  const handleUpdateActiveEntities = useCallback(
+    (entities: SketchEntity[]) => {
+      if (!activePart) return;
+      patchPart(activePart.id, {
+        useImportedMesh: false,
+        sketches: activePart.sketches.map((s) =>
+          s.id === activePart.activeSketchId ? { ...s, entities } : s
+        ),
+      });
+    },
+    [activePart, patchPart]
+  );
+
+  const handleAddSketch = () => {
+    if (!activePart) return;
+    const nextNum = activePart.sketches.length + 1;
+    const id = `sk_${Date.now().toString(36).slice(-4)}`;
+    patchPart(activePart.id, {
+      sketches: [...activePart.sketches, { id, name: `Phác thảo ${nextNum}`, entities: [] }],
+      activeSketchId: id,
+    });
+  };
+
+  const handleDeleteSketch = (sketchId: string) => {
+    if (!activePart || activePart.sketches.length <= 1) return;
+    const remaining = activePart.sketches.filter((s) => s.id !== sketchId);
+    patchPart(activePart.id, {
+      sketches: remaining,
+      activeSketchId: activePart.activeSketchId === sketchId ? remaining[0].id : activePart.activeSketchId,
+    });
+  };
+
+  // Tự động thêm lệnh Đùn khối khi chuyển sang Tab 2 nếu phác thảo có biên dạng chưa đùn
+  const openSolid3DTab = useCallback(() => {
+    if (activePart) {
+      const validIds = new Set(activePart.sketches.map((s) => s.id));
+      const cleaned = activePart.features.map((f) => {
+        if (
+          (f.type === "extrude_boss" || f.type === "extrude_cut" || f.type === "revolve_boss") &&
+          f.sketch_id &&
+          !validIds.has(f.sketch_id)
+        ) {
+          return { ...f, sketch_id: activePart.activeSketchId };
+        }
+        return f;
+      });
+      const referenced = new Set(
+        cleaned
+          .filter((f) => f.type === "extrude_boss" || f.type === "extrude_cut" || f.type === "revolve_boss")
+          .map((f) => f.sketch_id)
+      );
+      const added: CadFeature[] = [];
+      for (const sk of activePart.sketches) {
+        const hasAdd = sk.entities.some((e) => e.op === "add" && e.type !== "iso_hole");
+        if (hasAdd && !referenced.has(sk.id)) {
+          added.push({
+            id: `f_auto_${sk.id}`,
+            name: `Đùn khối (${sk.name})`,
+            type: "extrude_boss",
+            sketch_id: sk.id,
+            plane: "XY",
+            height_mm: 5,
+            z_offset_mm: 0,
+            symmetric: false,
+            apply_sketch_cuts: true,
+          });
+        }
+      }
+      if (added.length > 0 || cleaned !== activePart.features) {
+        patchPart(activePart.id, { features: [...cleaned, ...added] });
+      }
+    }
+    setActiveTab("solid_3d");
+  }, [activePart, patchPart]);
+
+  // Tự động chiếu lỗ bắt vít chuẩn Datasheet từ Board/Motor ở Tab 3 sang phác thảo 2D của Chi tiết tự vẽ
+  const handleProjectMountingHoles = (
+    targetPartId: string,
+    holes: ProjectedHoleSpec[],
+    sourceName: string
+  ) => {
+    const target = parts.find((p) => p.id === targetPartId);
+    if (!target || holes.length === 0) return;
+
+    const newEntities: SketchEntity[] = holes.map((h, i) => ({
+      id: `proj_${Date.now().toString(36).slice(-4)}_${i}`,
+      type: "iso_hole",
+      op: "cut",
+      x: h.x,
+      y: h.y,
+      thread_size: h.thread_size,
+      hole_fit: "clearance_normal",
+    }));
+
+    const skId = target.activeSketchId || target.sketches[0]?.id;
+    patchPart(targetPartId, {
+      sketches: target.sketches.map((s) =>
+        s.id === skId ? { ...s, entities: [...s.entities, ...newEntities] } : s
+      ),
+    });
+    setActivePartId(targetPartId);
+    setStatusMsg(`Đã khoan ${holes.length} lỗ bắt vít chuẩn của "${sourceName}" vào "${target.name}"`);
+  };
+
+  // Send built custom part from Tab 2 directly into Tab 3 Assembly
+  const handleSendPartToAssembly = (part: CadPartDocument) => {
+    const resp = part.cadResponse;
+    if (!resp || resp.empty || resp.vertices.length === 0) {
+      setStatusMsg(`Chi tiết "${part.name}" chưa có khối 3D`);
+      return;
+    }
+    const alreadyIn = assemblyItems.some((it) => it.source === "custom_part" && it.ref_id === part.id);
+    if (!alreadyIn) {
+      const dims = resp.physics?.dimensions_mm ?? [60, 40, 5];
+      const item: AssemblySceneItem = {
+        uid: `asm_part_${Math.random().toString(36).slice(2, 7)}`,
+        source: "custom_part",
+        ref_id: part.id,
+        name: part.name,
+        category: "custom_part",
+        pos_mm: [0, 0, 0],
+        rot_deg: [0, 0, 0],
+        dimensions_mm: { length: dims[0], width: dims[1], height: dims[2] },
+        mass_g: Number(((resp.physics?.mass_kg ?? 0.02) * 1000).toFixed(1)),
+        heat_w: 0,
+        unit_price_usd: 0,
+        color: part.color,
+        meshData: {
+          vertices: resp.vertices,
+          indices: resp.indices,
+          face_ranges: resp.face_ranges,
+          face_metadata: resp.face_metadata,
+        },
+      };
+      setAssemblyItems((prev) => [...prev, item]);
+    }
+    setActiveTab("assembly_3d");
+    setStatusMsg(`Đã đưa "${part.name}" sang Không gian Lắp ghép 3D`);
+  };
+
+  // Rebuild active part via OpenCascade & sync updated mesh into Tab 3 Assembly live
+  const activePartBuildDeps = activePart
+    ? JSON.stringify({
+        id: activePart.id,
+        useImportedMesh: Boolean(activePart.useImportedMesh),
+        sketches: activePart.sketches,
+        features: activePart.features,
+        materialId: activePart.materialId,
+        process: activePart.process,
+        infill: activePart.infill,
+        orientation: activePart.orientation,
+        applyTolerance: activePart.applyTolerance,
+        kerfMm: activePart.kerfMm,
+        nozzleMm: activePart.nozzleMm,
+        toolDiameterMm: activePart.toolDiameterMm,
+      })
+    : "";
+
+  const rebuildActivePart = useCallback(async () => {
+    if (!activePart) return;
+    const partId = activePart.id;
+    // Keep authentic official GitHub STL mesh intact in Tab 2 until user edits sketch/features
+    if (activePart.useImportedMesh && activePart.originalStlResponse) {
+      if (activePart.cadResponse !== activePart.originalStlResponse) {
+        patchPart(partId, { cadResponse: activePart.originalStlResponse });
+      }
+      setLoadingCad(false);
+      return;
+    }
+    if (activePart.features.length === 0) {
+      patchPart(partId, { cadResponse: null });
+      setLoadingCad(false);
+      return;
+    }
+
+    const seq = ++reqSeqRef.current;
     setLoadingCad(true);
     try {
-      const res = await fetch(`${API_BASE}/api/cad/wizard`, {
+      const res = await fetch(`${API_BASE}/api/cad/build-model`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          wizard_type: wizardType,
-          params: wizardParams,
-          material_id: materialId,
-          infill,
-          apply_tolerance: applyTolerance,
-          orientation,
+          sketches: activePart.sketches,
+          features: activePart.features,
+          material_id: activePart.materialId,
+          infill: activePart.infill,
+          process: activePart.process,
+          orientation: activePart.orientation,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+          nozzle_mm: activePart.nozzleMm,
+          tool_diameter_mm: activePart.toolDiameterMm,
+          include_nut: false,
         }),
       });
-      if (!res.ok) throw new Error("CAD rebuild failed");
+      if (seq !== reqSeqRef.current) return;
+
+      if (res.status === 404) {
+        setEngineError(
+          "Server Python đang chạy bản cũ. Hãy khởi động lại: engines\\.venv\\Scripts\\python.exe engines\\server.py"
+        );
+        return;
+      }
+      if (!res.ok) {
+        const errText = await res.text();
+        setEngineError(`Lỗi HTTP ${res.status}: ${errText.slice(0, 180)}`);
+        return;
+      }
+
       const data: CadResponse = await res.json();
-      setMeshData({
-        vertices: data.vertices,
-        indices: data.indices,
-        face_ranges: data.face_ranges,
-        face_metadata: data.face_metadata,
-      });
-      setPhysics(data.physics);
+      if (seq !== reqSeqRef.current) return;
+
+      patchPart(partId, { cadResponse: data });
+
+      // Keep any custom_part instances in Tab 3 Assembly synced with the latest B-Rep mesh!
+      if (!data.empty && data.vertices.length > 0) {
+        const dims = data.physics?.dimensions_mm ?? [60, 40, 5];
+        const freshMesh: CadMeshData = {
+          vertices: data.vertices,
+          indices: data.indices,
+          face_ranges: data.face_ranges,
+          face_metadata: data.face_metadata,
+        };
+        setAssemblyItems((prev) =>
+          prev.map((it) =>
+            it.source === "custom_part" && it.ref_id === partId
+              ? {
+                  ...it,
+                  meshData: freshMesh,
+                  dimensions_mm: { length: dims[0], width: dims[1], height: dims[2] },
+                  mass_g: Number(((data.physics?.mass_kg ?? 0.02) * 1000).toFixed(1)),
+                }
+              : it
+          )
+        );
+      }
+
       if (data.cache) {
         setCacheInfo({ hit: data.cache.hit, hit_rate: data.cache.hit_rate });
       }
       setEngineOnline(true);
+      setEngineError(null);
     } catch {
-      setStatusMsg("[ERROR] Failed to generate B-Rep geometry from CAD kernel");
+      if (seq !== reqSeqRef.current) return;
+      setEngineOnline(false);
+      setEngineError(
+        "Không kết nối được Python Sidecar (127.0.0.1:18472). Hãy chạy: engines\\.venv\\Scripts\\python.exe engines\\server.py"
+      );
     } finally {
-      setLoadingCad(false);
+      if (seq === reqSeqRef.current) setLoadingCad(false);
     }
-  }, [wizardType, wizardParams, materialId, infill, applyTolerance, orientation]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePartBuildDeps]);
 
   useEffect(() => {
-    rebuildPart();
-  }, [rebuildPart]);
+    const timer = window.setTimeout(() => {
+      rebuildActivePart();
+    }, 90);
+    return () => window.clearTimeout(timer);
+  }, [rebuildActivePart]);
 
-  // Load assembly template analysis
-  const loadTemplate = useCallback(async (tid: string) => {
-    setSelectedTemplateId(tid);
-    try {
-      const res = await fetch(`${API_BASE}/api/templates/${tid}/analyze`);
-      if (!res.ok) throw new Error("Template analyze failed");
-      const data: AssemblyAnalysis = await res.json();
-      setAssemblyAnalysis(data);
-      setViewportMode("assembly");
-      const tpl = templates.find((t) => t.id === tid);
-      if (tpl?.default_controller) {
-        setSimController(tpl.default_controller);
-      }
-      setStatusMsg(`[INFO] Loaded robot template: ${data.name}`);
-    } catch {
-      setStatusMsg("[ERROR] Could not analyze robot template");
-    }
-  }, [templates]);
-
-  const previewRegistryPart = async (partId: string) => {
-    setStatusMsg(`[INFO] Loading Smart Hardware Registry STEP/B-Rep: ${partId}`);
-    try {
-      const res = await fetch(`${API_BASE}/api/registry/parts/${partId}/mesh`);
-      const data: CadResponse = await res.json();
-      setMeshData({
-        vertices: data.vertices,
-        indices: data.indices,
-        face_ranges: data.face_ranges,
-        face_metadata: data.face_metadata,
-      });
-      setPhysics(data.physics);
-      setViewportMode("part");
-      setHeatmapMode("none");
-      setStatusMsg(`[SUCCESS] Loaded hardware module: ${partId}`);
-    } catch {
-      setStatusMsg(`[ERROR] Could not preview hardware module: ${partId}`);
-    }
-  };
-
-  const runPcbStandoffs = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/assembly/pcb-standoffs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ part_id: "esp32_devkit_v1", standoff_height_mm: 6.0, material_id: materialId }),
-      });
-      const data = await res.json();
-      setPcbStandoffInfo(
-        `Generated ${data.count} standoffs for ${data.pcb_name} (pilot hole ${data.standoffs?.[0]?.pilot_hole_diameter_mm ?? 2.4} mm)`
-      );
-    } catch {
-      setPcbStandoffInfo("Failed to generate PCB standoffs");
-    }
-  };
-
-  const runSimulation = async () => {
-    setRunningSim(true);
-    setStatusMsg("[INFO] Running MuJoCo physics & battery voltage sag simulation...");
-    try {
-      const res = await fetch(`${API_BASE}/api/sim/run`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          template_id: selectedTemplateId,
-          controller: simController,
-          duration_s: simDuration,
-          surface_friction: simFriction,
-          drop_height_m: dropHeight,
-        }),
-      });
-      const data: SimulationResult = await res.json();
-      setSimResult(data);
-      setStatusMsg(
-        `[SUCCESS] Simulation finished (${data.solver_backend}) | Peak shock ${data.peak_shock_force_n} N`
-      );
-    } catch {
-      setStatusMsg("[ERROR] MuJoCo simulation failed");
-    } finally {
-      setRunningSim(false);
-    }
-  };
-
-  const runCalibration = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/calibration/material`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          material_id: materialId,
-          simulated_mass_g: physics ? physics.mass_kg * 1000 : undefined,
-          measured_mass_g: measuredMassG ? Number(measuredMassG) : undefined,
-          measured_slip_angle_deg: measuredSlipDeg ? Number(measuredSlipDeg) : undefined,
-        }),
-      });
-      const data = await res.json();
-      setStatusMsg(
-        `[SUCCESS] Calibrated ${materialId}: mass_factor=${data.updated.calibration_mass_factor}, mu=${data.updated.friction_sliding}`
-      );
-      const matRes = await fetch(`${API_BASE}/api/materials`);
-      setMaterials(await matRes.json());
-      rebuildPart();
-    } catch {
-      setStatusMsg("[ERROR] Real-to-Sim calibration failed");
-    }
-  };
-
-  const runFea = async () => {
-    setRunningFea(true);
-    setStatusMsg("[INFO] Running orthotropic FEA, S-N fatigue, and thermal analysis...");
-    try {
-      const res = await fetch(`${API_BASE}/api/fea/analyze`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          wizard_type: wizardType,
-          params: wizardParams,
-          material_id: materialId,
-          infill,
-          target_face_id: selectedFace,
-          joint_force_n: jointForceN,
-          shock_force_n: shockForceN,
-          surface_pressure_mpa: surfacePressure,
-          print_orientation: orientation,
-          heat_load_w: heatLoadW,
-          ambient_temp_c: ambientTempC,
-        }),
-      });
-      const data: FeaResult = await res.json();
-      setFeaResult(data);
-      setViewportMode("part");
-      setHeatmapMode("stress");
-      setStatusMsg(
-        `[SUCCESS] FEA complete: SF=${data.structural.safety_factor}, Recommended=${data.orientation_advisor.recommended}`
-      );
-    } catch {
-      setStatusMsg("[ERROR] FEA solver error");
-    } finally {
-      setRunningFea(false);
-    }
-  };
-
-  const runSlicer = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/slicer/estimate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          wizard_type: wizardType,
-          params: wizardParams,
-          material_id: materialId,
-          infill,
-          wall_loops: wallLoops,
-          layer_height_mm: layerHeight,
-          orientation,
-        }),
-      });
-      const data: SlicerResult = await res.json();
-      setSlicerResult(data);
-      setStatusMsg(`[SUCCESS] Slicer estimate: ${data.filament_mass_g} g, ${data.estimated_print_time_min} min`);
-    } catch {
-      setStatusMsg("[ERROR] Slicer estimation failed");
-    }
-  };
-
-  const exportFile = async (fmt: "stl" | "step" | "3mf") => {
-    try {
-      const res = await fetch(`${API_BASE}/api/cad/export`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          wizard_type: wizardType,
-          params: wizardParams,
-          material_id: materialId,
-          format: fmt,
-          apply_tolerance: true,
-          orientation,
-          filename: `robocad_${wizardType}`,
-        }),
-      });
-      const data = await res.json();
-      setStatusMsg(`[SUCCESS] Exported ${fmt.toUpperCase()} to ${data.path} (${data.size_bytes} bytes)`);
-    } catch {
-      setStatusMsg(`[ERROR] Export ${fmt.toUpperCase()} failed`);
-    }
-  };
-
-  const handleSaveSnapshot = async () => {
-    try {
-      const peakTorque = simResult?.actuators?.length
-        ? Math.max(...simResult.actuators.map((a) => a.peak_torque_nm))
-        : 0;
-      const res = await fetch(`${API_BASE}/api/snapshots`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          label: snapLabel || `${wizardType} (${materialId})`,
-          material_id: materialId,
-          wizard_type: wizardType,
-          params: wizardParams,
-          mass_g: slicerResult?.filament_mass_g ?? (physics ? Number((physics.mass_kg * 1000).toFixed(2)) : 0),
-          com_mm: physics?.com_mm ?? [0, 0, 0],
-          peak_torque_nm: peakTorque,
-          safety_factor: feaResult?.structural.safety_factor ?? 0,
-          max_temp_c: feaResult?.thermal.max_temp_c ?? 25,
-          print_time_min: slicerResult?.estimated_print_time_min ?? 0,
-          estimated_cost_usd: slicerResult?.estimated_cost_usd ?? 0,
-        }),
-      });
-      const created: DesignSnapshot = await res.json();
-      setSnapshots((prev) => [created, ...prev]);
-      setStatusMsg(`[SUCCESS] Saved design snapshot: ${created.label}`);
-    } catch {
-      setStatusMsg("[ERROR] Failed to save snapshot");
-    }
-  };
-
-  const handleCompareSnapshots = async () => {
-    if (!compareA || !compareB) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/snapshots/compare`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id_a: compareA, id_b: compareB }),
-      });
-      setComparison(await res.json());
-    } catch {
-      setStatusMsg("[ERROR] Snapshot comparison failed");
-    }
-  };
-
-  const handleGenerateReport = async () => {
-    try {
-      const res = await fetch(`${API_BASE}/api/report/html`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: `RoboCAD Report - ${wizardType.toUpperCase()} (${materialId})`,
-          cad_physics: physics,
-          fea: feaResult,
-          simulation: simResult,
-          slicer: slicerResult,
-        }),
-      });
-      const data = await res.json();
-      setStatusMsg(`[SUCCESS] Technical report written to ${data.path}`);
-      const blob = new Blob([data.html], { type: "text/html" });
-      const url = URL.createObjectURL(blob);
-      window.open(url, "_blank");
-    } catch {
-      setStatusMsg("[ERROR] Failed to export technical report");
-    }
-  };
-
-  const handleCaliperPick = (pt: [number, number, number]) => {
-    setCaliper((prev) => {
-      if (!prev.p1 || (prev.p1 && prev.p2)) {
-        return { p1: pt, p2: null };
-      }
-      return { p1: prev.p1, p2: pt };
-    });
-  };
-
-  const caliperDist = useMemo(() => {
-    if (!caliper.p1 || !caliper.p2) return null;
-    const dx = caliper.p2[0] - caliper.p1[0];
-    const dy = caliper.p2[1] - caliper.p1[1];
-    const dz = caliper.p2[2] - caliper.p1[2];
+  // Build serializable document for disk storage or JSON download
+  const buildSerializableDoc = (onlyPart?: CadPartDocument) => {
+    const targetParts = onlyPart ? [onlyPart] : parts;
+    const strippedParts = targetParts.map(
+      ({ cadResponse: _cr, originalStlResponse: _osr, ...rest }) => rest
+    );
+    const strippedAsm = onlyPart ? [] : assemblyItems.map(({ meshData: _m, ...rest }) => rest);
+    const wires = onlyPart ? [] : assemblyWires;
     return {
-      total: Math.hypot(dx, dy, dz).toFixed(2),
-      dx: Math.abs(dx).toFixed(2),
-      dy: Math.abs(dy).toFixed(2),
-      dz: Math.abs(dz).toFixed(2),
+      format: "robocad-studio-project",
+      version: "3.5",
+      saved_at: new Date().toISOString(),
+      unit,
+      paperSheet,
+      titleBlock,
+      parts: strippedParts,
+      assemblyItems: strippedAsm,
+      assemblyWires: wires,
     };
-  }, [caliper]);
+  };
 
-  const activeHeatmapValues = useMemo(() => {
-    if (!feaResult || heatmapMode === "none") return null;
-    return heatmapMode === "stress" ? feaResult.heatmaps.stress_mpa : feaResult.heatmaps.temperature_c;
-  }, [feaResult, heatmapMode]);
+  // Nạp toàn bộ bản mẫu Robot (VD: MicroDuck chính hãng Pollen Robotics STL / Rover SLAM)
+  const handleLoadRobotTemplate = async (
+    tpl: FullRobotTemplate,
+    targetTab: "cad_2d" | "assembly_3d"
+  ) => {
+    setLoadingTemplateId(tpl.id);
+    setStatusMsg(
+      tpl.mjcfEndpoint
+        ? `Đang nạp 16 bản vẽ STL 2D/3D và 67 chi tiết lắp ghép chính hãng từ "${tpl.name}"...`
+        : `Đang dựng ${tpl.parts.length} chi tiết CAD của mẫu "${tpl.name}" bằng OpenCascade...`
+    );
+    try {
+      const clonedParts: CadPartDocument[] = structuredClone(tpl.parts);
+      const clonedAsm: AssemblySceneItem[] = structuredClone(tpl.assemblyItems);
+      const clonedWires: AssemblyWireRoute[] = structuredClone(tpl.assemblyWires);
+
+      const mjcfPromise: Promise<OfficialMjcfResponse | null> = tpl.mjcfEndpoint
+        ? fetch(`${API_BASE}${tpl.mjcfEndpoint}`).then(async (res) => {
+            if (!res.ok) {
+              throw new Error(`HTTP ${res.status} khi nạp ${tpl.mjcfEndpoint}`);
+            }
+            return (await res.json()) as OfficialMjcfResponse;
+          })
+        : Promise.resolve(null);
+
+      const [builtResponses, mjcfPayload] = await Promise.all([
+        Promise.all(
+          clonedParts.map(async (part) => {
+            try {
+              const res = await fetch(`${API_BASE}/api/cad/build-model`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  sketches: part.sketches,
+                  features: part.features,
+                  material_id: part.materialId,
+                  infill: part.infill,
+                  process: part.process,
+                  orientation: part.orientation,
+                  apply_tolerance: part.applyTolerance,
+                  kerf_mm: part.kerfMm,
+                  nozzle_mm: part.nozzleMm,
+                  tool_diameter_mm: part.toolDiameterMm,
+                  include_nut: false,
+                }),
+              });
+              if (!res.ok) return null;
+              return (await res.json()) as CadResponse;
+            } catch {
+              return null;
+            }
+          })
+        ),
+        mjcfPromise,
+      ]);
+
+      const meshByPartId = new Map<string, { mesh: CadMeshData; dims: [number, number, number]; massG: number }>();
+      clonedParts.forEach((p, idx) => {
+        const resp = builtResponses[idx];
+        if (resp) {
+          p.cadResponse = resp;
+          if (!resp.empty && resp.vertices.length > 0) {
+            meshByPartId.set(p.id, {
+              mesh: {
+                vertices: resp.vertices,
+                indices: resp.indices,
+                face_ranges: resp.face_ranges,
+                face_metadata: resp.face_metadata,
+              },
+              dims: resp.physics?.dimensions_mm ?? [60, 40, 5],
+              massG: Number(((resp.physics?.mass_kg ?? 0.02) * 1000).toFixed(1)),
+            });
+          }
+        }
+      });
+
+      let finalParts: CadPartDocument[] = clonedParts;
+      let finalAsm: AssemblySceneItem[];
+      let finalWires: AssemblyWireRoute[];
+
+      if (mjcfPayload) {
+        const hydrated = hydrateOfficialMjcfAssembly(mjcfPayload, mjcfMeshCacheRef.current);
+        mjcfMeshCacheRef.current = hydrated.meshMap;
+        if (hydrated.cadParts.length > 0) {
+          finalParts = hydrated.cadParts;
+        }
+        finalAsm = hydrated.items;
+        finalWires = hydrated.wires;
+        setMicroduckPose(mjcfPayload.pose || "STAND");
+      } else {
+        finalAsm = clonedAsm.map((it) => {
+          if (it.source === "custom_part") {
+            const built = meshByPartId.get(it.ref_id);
+            if (built) {
+              return {
+                ...it,
+                meshData: built.mesh,
+                dimensions_mm: { length: built.dims[0], width: built.dims[1], height: built.dims[2] },
+                mass_g: built.massG,
+              };
+            }
+          }
+          return it;
+        });
+        finalWires = clonedWires;
+      }
+
+      if (finalParts.length === 0) {
+        finalParts = [createBlankPart(1)];
+      }
+
+      setUnit(tpl.unit);
+      setPaperSheet(tpl.paperSheet);
+      setTitleBlock(tpl.titleBlock);
+      setCurrentProjectName(tpl.id);
+      setParts(finalParts);
+      setActivePartId(finalParts[0].id);
+      setAssemblyItems(finalAsm);
+      setAssemblyWires(finalWires);
+      setActiveTab(targetTab);
+      setStatusMsg(
+        `Đã nạp mẫu "${tpl.name}" (${finalParts.length} chi tiết STL 2D/3D, ${finalAsm.length} thành phần lắp ghép, ${finalWires.length} dây điện)`
+      );
+    } catch (err) {
+      setStatusMsg(
+        `Không nạp được mẫu STL MicroDuck (${err instanceof Error ? err.message : "Lỗi kết nối"}). Hãy khởi động lại engines/server.py!`
+      );
+    } finally {
+      setLoadingTemplateId(null);
+    }
+  };
+
+  // Đổi tư thế thực từ MuJoCo Keyframe (STAND / INIT / SIT / FOLD) cho MicroDuck chính hãng
+  const handleSwitchMicroduckPose = async (pose: "STAND" | "INIT" | "SIT" | "FOLD") => {
+    try {
+      setStatusMsg(`Đang chuyển MicroDuck sang tư thế ${pose}...`);
+      const res = await fetch(`${API_BASE}/api/templates/microduck-official?pose=${pose}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as OfficialMjcfResponse;
+      const hydrated = hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current);
+      mjcfMeshCacheRef.current = hydrated.meshMap;
+      setAssemblyItems((prev) => {
+        const extraUserItems = prev.filter((it) => !it.ref_id.startsWith("mjcf_microduck_"));
+        return [...hydrated.items, ...extraUserItems];
+      });
+      setMicroduckPose(pose);
+      setStatusMsg(`Đã chuyển MicroDuck sang tư thế ${pose} (67 chi tiết STL chính hãng)`);
+    } catch {
+      setStatusMsg("Không đổi được tư thế MicroDuck (kiểm tra Python Sidecar)");
+    }
+  };
+
+  const handleSaveProjectToDisk = async (name: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/projects`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          kind: "project",
+          document: buildSerializableDoc(),
+        }),
+      });
+      if (!res.ok) throw new Error("Save failed");
+      setCurrentProjectName(name);
+      await refreshLibraries();
+      setStatusMsg(`Đã lưu bản vẽ "${name}" vào Kho (workspace/projects/)`);
+    } catch {
+      setStatusMsg("Không lưu được bản vẽ vào Kho (kiểm tra Python Sidecar)");
+    }
+  };
+
+  const handleSaveSinglePartToDisk = async (name: string) => {
+    if (!activePart) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/projects`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          kind: "single_part",
+          document: buildSerializableDoc(activePart),
+        }),
+      });
+      if (!res.ok) throw new Error("Save failed");
+      await refreshLibraries();
+      setStatusMsg(`Đã lưu riêng chi tiết "${name}" vào Kho bản vẽ`);
+    } catch {
+      setStatusMsg("Không lưu được chi tiết vào Kho");
+    }
+  };
+
+  const handleQuickSaveDrawing = useCallback(() => {
+    const name = currentProjectName || titleBlock.drawingTitle || "Ban_ve_1";
+    handleSaveProjectToDisk(name);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentProjectName, titleBlock, parts, assemblyItems, unit, paperSheet]);
+
+  const applyParsedProjectDoc = (parsed: Record<string, unknown>, label: string) => {
+    if (typeof parsed.unit === "string") setUnit(parsed.unit as DisplayUnit);
+    if (typeof parsed.paperSheet === "string") setPaperSheet(parsed.paperSheet as PaperSheetId);
+    if (parsed.titleBlock && typeof parsed.titleBlock === "object") {
+      setTitleBlock({ ...DEFAULT_TITLE_BLOCK, ...(parsed.titleBlock as Partial<TitleBlockMeta>) });
+    }
+    if (Array.isArray(parsed.parts) && parsed.parts.length > 0) {
+      const loadedParts = parsed.parts as CadPartDocument[];
+      setParts(loadedParts);
+      setActivePartId(loadedParts[0].id);
+    } else if (Array.isArray(parsed.sketches) && parsed.sketches.length > 0) {
+      const p = createBlankPart(1);
+      p.sketches = parsed.sketches as CadPartDocument["sketches"];
+      p.activeSketchId = p.sketches[0].id;
+      p.features = (parsed.features as CadFeature[]) ?? [];
+      p.placedAccessories = (parsed.placedAccessories as CadPartDocument["placedAccessories"]) ?? [];
+      setParts([p]);
+      setActivePartId(p.id);
+    }
+    if (Array.isArray(parsed.assemblyItems)) {
+      const loadedAsm = parsed.assemblyItems as AssemblySceneItem[];
+      setAssemblyItems(loadedAsm);
+      if (loadedAsm.some((it) => it.ref_id.startsWith("mjcf_microduck_") && !it.meshData)) {
+        fetch(`${API_BASE}/api/templates/microduck-official?pose=STAND`)
+          .then((r) => (r.ok ? (r.json() as Promise<OfficialMjcfResponse>) : null))
+          .then((payload) => {
+            if (!payload) return;
+            const { meshMap } = hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current);
+            mjcfMeshCacheRef.current = meshMap;
+            setAssemblyItems((prev) =>
+              prev.map((it) => {
+                if (!it.ref_id.startsWith("mjcf_microduck_") || it.meshData) return it;
+                const key = it.mesh_key || it.ref_id.replace(/^mjcf_microduck_/, "");
+                return { ...it, meshData: meshMap.get(key) ?? null };
+              })
+            );
+          })
+          .catch(() => {});
+      }
+    } else {
+      setAssemblyItems([]);
+    }
+    if (Array.isArray(parsed.assemblyWires)) {
+      setAssemblyWires(parsed.assemblyWires as AssemblyWireRoute[]);
+    } else {
+      setAssemblyWires([]);
+    }
+    if (typeof parsed.project_name === "string") setCurrentProjectName(parsed.project_name);
+    setStatusMsg(`Đã mở bản vẽ: ${label}`);
+  };
+
+  const handleOpenSavedProject = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error("Load failed");
+      const parsed = await res.json();
+      applyParsedProjectDoc(parsed, parsed.project_name || id);
+    } catch {
+      setStatusMsg(`Không mở được bản vẽ "${id}"`);
+    }
+  };
+
+  const handleMergePartsFromSavedProject = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error("Load failed");
+      const parsed = await res.json();
+      if (Array.isArray(parsed.parts) && parsed.parts.length > 0) {
+        const imported: CadPartDocument[] = (parsed.parts as CadPartDocument[]).map((p, idx) => ({
+          ...p,
+          id: `imp_${Date.now().toString(36).slice(-4)}_${idx}`,
+          color: PART_COLORS[(parts.length + idx) % PART_COLORS.length],
+          cadResponse: null,
+        }));
+        setParts((prev) => [...prev, ...imported]);
+        setActivePartId(imported[0].id);
+        setStatusMsg(`Đã ghép thêm ${imported.length} chi tiết từ "${parsed.project_name || id}"`);
+      }
+    } catch {
+      setStatusMsg(`Không ghép được chi tiết từ "${id}"`);
+    }
+  };
+
+  const handleDeleteSavedProject = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(id)}`, { method: "DELETE" });
+      if (res.ok) {
+        await refreshLibraries();
+        setStatusMsg(`Đã xóa bản vẽ "${id}" khỏi Kho`);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  // Global Ctrl+S shortcut to quick-save drawing
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        handleQuickSaveDrawing();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [handleQuickSaveDrawing]);
+
+  // Download standalone .robocad.json file
+  const handleSaveProject = () => {
+    const doc = buildSerializableDoc();
+    const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${currentProjectName || titleBlock.drawingCode || "robocad"}.robocad.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMsg(`Đã tải file ${currentProjectName}.robocad.json`);
+  };
+
+  const handleLoadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text());
+      applyParsedProjectDoc(parsed, file.name);
+    } catch {
+      setStatusMsg("Tệp dự án .robocad.json không hợp lệ");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const exportFile = async (fmt: "stl" | "step" | "3mf" | "dxf") => {
+    if (!activePart || activePart.features.length === 0) {
+      setStatusMsg("Cần dựng ít nhất 1 khối 3D trước khi xuất file");
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/export-model`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sketches: activePart.sketches,
+          features: activePart.features,
+          material_id: activePart.materialId,
+          format: fmt,
+          apply_tolerance: activePart.applyTolerance,
+          orientation: activePart.orientation,
+          process: activePart.process,
+          kerf_mm: activePart.kerfMm,
+          filename: activePart.name.replace(/\s+/g, "_"),
+        }),
+      });
+      if (!res.ok) throw new Error("Export failed");
+      const data = await res.json();
+      setStatusMsg(`Đã xuất ${fmt.toUpperCase()} tại ${data.path} (${data.size_bytes} bytes)`);
+    } catch {
+      setStatusMsg(`Xuất file ${fmt.toUpperCase()} thất bại`);
+    }
+  };
+
+  const activeResp = activePart?.cadResponse ?? null;
+  const activeMeshData: CadMeshData | null =
+    activeResp && !activeResp.empty && activeResp.vertices.length > 0
+      ? {
+          vertices: activeResp.vertices,
+          indices: activeResp.indices,
+          face_ranges: activeResp.face_ranges,
+          face_metadata: activeResp.face_metadata,
+        }
+      : null;
 
   return (
     <div className="studio-shell">
-      {/* Top Bar */}
+      {/* Thanh tiêu đề 3 Tab: AutoCAD 2D -> SolidWorks 3D -> Lắp ghép 3D (Khung + Board + Motor) */}
       <header className="topbar">
         <div className="brand">
-          <Box size={18} color="#38bdf8" />
+          <div className="brand-icon">
+            <Box size={15} />
+          </div>
           <span>RoboCAD Studio</span>
-          <span className="brand-badge">v2.3</span>
         </div>
 
-        <nav className="nav-tabs">
+        <div className="segmented">
           <button
-            className={`tab-btn ${activeTab === "cad" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("cad");
-              setViewportMode("part");
-            }}
+            className={`seg-btn ${activeTab === "cad_2d" ? "active" : ""}`}
+            onClick={() => setActiveTab("cad_2d")}
           >
-            <Sliders size={14} /> CAD & Wizards
+            <PenTool size={13} /> 1. Bản vẽ 2D (AutoCAD)
           </button>
           <button
-            className={`tab-btn ${activeTab === "assembly" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("assembly");
-              if (!assemblyAnalysis) loadTemplate(selectedTemplateId);
-              else setViewportMode("assembly");
-            }}
+            className={`seg-btn ${activeTab === "solid_3d" ? "active" : ""}`}
+            onClick={openSolid3DTab}
           >
-            <Layers size={14} /> Assembly & Registry
+            <Box size={13} /> 2. Dựng khối 3D (SolidWorks)
           </button>
           <button
-            className={`tab-btn ${activeTab === "sim" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("sim");
-              if (!assemblyAnalysis) loadTemplate(selectedTemplateId);
-              else setViewportMode("assembly");
-            }}
+            className={`seg-btn ${activeTab === "assembly_3d" ? "active" : ""}`}
+            onClick={() => setActiveTab("assembly_3d")}
           >
-            <Activity size={14} /> MuJoCo Sim
+            <Layers size={13} /> 3. Lắp ghép 3D ({assemblyItems.length})
           </button>
-          <button
-            className={`tab-btn ${activeTab === "fea" ? "active" : ""}`}
-            onClick={() => {
-              setActiveTab("fea");
-              setViewportMode("part");
-            }}
-          >
-            <Flame size={14} /> FEA & Thermal
-          </button>
-          <button
-            className={`tab-btn ${activeTab === "slicer" ? "active" : ""}`}
-            onClick={() => setActiveTab("slicer")}
-          >
-            <GitCompare size={14} /> Slicer & A/B
-          </button>
-        </nav>
+        </div>
 
         <div className="btn-row">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.robocad.json"
+            style={{ display: "none" }}
+            onChange={handleLoadProjectFile}
+          />
+          <button className="btn" style={{ borderColor: "#38bdf8", color: "#7dd3fc" }} title="Mở bản mẫu Robot hoàn chỉnh (MicroDuck, Rover SLAM)" onClick={() => setShowTemplates(true)}>
+            <Sparkles size={12} /> Mẫu robot
+          </button>
+          <button className="btn" title="Mở / Quản lý nhiều bản vẽ đã lưu" onClick={() => setShowSavedDrawings(true)}>
+            <FolderOpen size={12} /> Kho bản vẽ ({savedProjects.length})
+          </button>
+          <button className="btn" title="Lưu nhanh bản vẽ hiện tại (Ctrl+S)" onClick={handleQuickSaveDrawing}>
+            <Save size={12} /> Lưu nhanh
+          </button>
+          <span className="tool-divider" />
+          <button className="btn" onClick={() => exportFile("dxf")}>
+            <Download size={12} /> DXF
+          </button>
           <button className="btn" onClick={() => exportFile("stl")}>
-            <Download size={13} /> STL
+            <Download size={12} /> STL
           </button>
-          <button className="btn" onClick={() => exportFile("step")}>
-            <Download size={13} /> STEP
+          <button className="btn" onClick={() => exportFile("3mf")}>
+            <Download size={12} /> 3MF
           </button>
-          <button className="btn btn-primary" onClick={handleGenerateReport}>
-            <FileText size={13} /> HTML Report
+          <button className="btn btn-primary" onClick={() => exportFile("step")}>
+            <Download size={12} /> STEP
           </button>
         </div>
       </header>
 
-      {/* Main Split Workspace */}
-      <div className="workspace-body">
-        <aside className="sidebar">
-          {activeTab === "cad" && (
-            <>
-              <div className="section-card">
-                <div className="section-title">
-                  <Wrench size={14} /> Parametric Wizard
-                </div>
-                <select
-                  className="select"
-                  value={wizardType}
-                  onChange={(e) => {
-                    setWizardType(e.target.value as WizardType);
-                    setHeatmapMode("none");
-                    setSelectedFace(null);
-                  }}
-                >
-                  <option value="plate">Mounting Plate (Rounded + 4 Holes)</option>
-                  <option value="spur_gear">Spur Gear (Involute Profile)</option>
-                  <option value="extrusion">Aluminum Extrusion (2020 / 3030 T-Slot)</option>
-                  <option value="servo_mount">Servo Mount Bracket (STS3215 / MG996R)</option>
-                  <option value="enclosure">Snap-Fit PCB Enclosure (Standoffs + USB)</option>
-                </select>
+      {activeTab === "cad_2d" && activePart && (
+        <Tab2DWorkspace
+          parts={parts}
+          activePart={activePart}
+          onSelectPart={setActivePartId}
+          onAddPart={handleAddPart}
+          onDuplicatePart={handleDuplicatePart}
+          onRenamePart={handleRenamePart}
+          onDeletePart={handleDeletePart}
+          savedProjectCount={savedProjects.length}
+          onOpenSavedDrawings={() => setShowSavedDrawings(true)}
+          onQuickSaveDrawing={handleQuickSaveDrawing}
+          onSelectSketch={(skId) => patchActivePart({ activeSketchId: skId })}
+          onAddSketch={handleAddSketch}
+          onDeleteSketch={handleDeleteSketch}
+          onUpdateActiveEntities={handleUpdateActiveEntities}
+          unit={unit}
+          onChangeUnit={setUnit}
+          paperSheet={paperSheet}
+          onChangePaperSheet={setPaperSheet}
+          titleBlock={titleBlock}
+          onChangeTitleBlock={setTitleBlock}
+          threadSize={threadSize}
+          holeFit={holeFit}
+          onChangeThreadSize={setThreadSize}
+          onChangeHoleFit={setHoleFit}
+          onChangeKerfMm={(v) => patchActivePart({ kerfMm: v })}
+          standards={standards}
+          libraryItems={libraryItems}
+          onRefreshLibraries={refreshLibraries}
+          onStatus={setStatusMsg}
+          cadResponse={activeResp}
+          onExportDxf={() => exportFile("dxf")}
+          onGoTo3D={openSolid3DTab}
+        />
+      )}
 
-                {(wizardType === "plate" || wizardType === "enclosure") && (
-                  <>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Length (mm)</span>
-                        <b>{plateLength}</b>
-                      </span>
-                      <input type="range" min={50} max={220} value={plateLength} onChange={(e) => setPlateLength(Number(e.target.value))} />
-                    </label>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Width (mm)</span>
-                        <b>{plateWidth}</b>
-                      </span>
-                      <input type="range" min={35} max={160} value={plateWidth} onChange={(e) => setPlateWidth(Number(e.target.value))} />
-                    </label>
-                  </>
-                )}
+      {activeTab === "solid_3d" && activePart && (
+        <Tab3DWorkspace
+          parts={parts}
+          activePart={activePart}
+          onSelectPart={setActivePartId}
+          onDuplicatePart={handleDuplicatePart}
+          onPatchActivePart={patchActivePart}
+          savedProjectCount={savedProjects.length}
+          onOpenSavedDrawings={() => setShowSavedDrawings(true)}
+          onQuickSaveDrawing={handleQuickSaveDrawing}
+          unit={unit}
+          threadSize={threadSize}
+          holeFit={holeFit}
+          libraryItems={libraryItems}
+          materials={materials}
+          standards={standards}
+          cadResponse={activeResp}
+          meshData={activeMeshData}
+          physics={activeResp?.physics ?? null}
+          loadingCad={loadingCad}
+          engineError={engineError}
+          onRefreshLibraries={refreshLibraries}
+          onStatus={setStatusMsg}
+          onRebuild={rebuildActivePart}
+          onExport={exportFile}
+          onBackTo2D={() => setActiveTab("cad_2d")}
+          onSendToAssembly={handleSendPartToAssembly}
+        />
+      )}
 
-                {wizardType === "plate" && (
-                  <>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Thickness (mm)</span>
-                        <b>{plateThickness}</b>
-                      </span>
-                      <input type="range" min={2} max={15} step={0.5} value={plateThickness} onChange={(e) => setPlateThickness(Number(e.target.value))} />
-                    </label>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Hole Diameter (mm)</span>
-                        <b>{holeDiameter}</b>
-                      </span>
-                      <input type="range" min={2} max={8} step={0.2} value={holeDiameter} onChange={(e) => setHoleDiameter(Number(e.target.value))} />
-                    </label>
-                  </>
-                )}
+      {activeTab === "assembly_3d" && (
+        <TabAssemblyWorkspace
+          parts={parts}
+          hardwareParts={hardwareParts}
+          libraryItems={libraryItems}
+          assemblyItems={assemblyItems}
+          onUpdateAssemblyItems={setAssemblyItems}
+          assemblyWires={assemblyWires}
+          onUpdateAssemblyWires={setAssemblyWires}
+          onOpenTemplates={() => setShowTemplates(true)}
+          microduckPose={microduckPose}
+          onSwitchMicroduckPose={handleSwitchMicroduckPose}
+          onProjectMountingHoles={handleProjectMountingHoles}
+          unit={unit}
+          onRefreshLibraries={refreshLibraries}
+          onStatus={setStatusMsg}
+        />
+      )}
 
-                {wizardType === "spur_gear" && (
-                  <>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Teeth Count</span>
-                        <b>{gearTeeth}</b>
-                      </span>
-                      <input type="range" min={10} max={44} value={gearTeeth} onChange={(e) => setGearTeeth(Number(e.target.value))} />
-                    </label>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Module (mm)</span>
-                        <b>{gearModule}</b>
-                      </span>
-                      <input type="range" min={1} max={4} step={0.5} value={gearModule} onChange={(e) => setGearModule(Number(e.target.value))} />
-                    </label>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Face Width (mm)</span>
-                        <b>{gearThickness}</b>
-                      </span>
-                      <input type="range" min={4} max={20} value={gearThickness} onChange={(e) => setGearThickness(Number(e.target.value))} />
-                    </label>
-                  </>
-                )}
+      {showTemplates && (
+        <RobotTemplatesModal
+          templates={ROBOT_TEMPLATES}
+          loadingId={loadingTemplateId}
+          onClose={() => setShowTemplates(false)}
+          onLoadTemplate={handleLoadRobotTemplate}
+        />
+      )}
 
-                {wizardType === "extrusion" && (
-                  <>
-                    <label className="field-label">
-                      <span>Profile Standard</span>
-                      <select className="select" value={extrusionProfile} onChange={(e) => setExtrusionProfile(Number(e.target.value))}>
-                        <option value={20}>2020 V-Slot / T-Slot (20x20 mm)</option>
-                        <option value={30}>3030 Heavy Frame (30x30 mm)</option>
-                      </select>
-                    </label>
-                    <label className="field-label">
-                      <span className="field-row">
-                        <span>Rail Length (mm)</span>
-                        <b>{extrusionLength}</b>
-                      </span>
-                      <input type="range" min={60} max={350} step={10} value={extrusionLength} onChange={(e) => setExtrusionLength(Number(e.target.value))} />
-                    </label>
-                  </>
-                )}
+      {showSavedDrawings && (
+        <SavedDrawingsModal
+          savedProjects={savedProjects}
+          currentProjectName={currentProjectName}
+          activePartName={activePart?.name ?? "Chi tiết 1"}
+          onClose={() => setShowSavedDrawings(false)}
+          onSaveFullProject={handleSaveProjectToDisk}
+          onSaveSinglePart={handleSaveSinglePartToDisk}
+          onOpenProject={handleOpenSavedProject}
+          onMergePartsFromProject={handleMergePartsFromSavedProject}
+          onDeleteProject={handleDeleteSavedProject}
+          onExportJsonFile={handleSaveProject}
+          onImportJsonFile={() => fileInputRef.current?.click()}
+        />
+      )}
 
-                {wizardType === "servo_mount" && (
-                  <label className="field-label">
-                    <span>Servo Model</span>
-                    <select className="select" value={servoModel} onChange={(e) => setServoModel(e.target.value)}>
-                      <option value="STS3215">Feetech STS3215 (30kg.cm)</option>
-                      <option value="MG996R">TowerPro MG996R (11kg.cm)</option>
-                    </select>
-                  </label>
-                )}
-
-                {wizardType === "enclosure" && (
-                  <label className="field-label">
-                    <span className="field-row">
-                      <span>Enclosure Height (mm)</span>
-                      <b>{encHeight}</b>
-                    </span>
-                    <input type="range" min={16} max={60} value={encHeight} onChange={(e) => setEncHeight(Number(e.target.value))} />
-                  </label>
-                )}
-              </div>
-
-              <div className="section-card">
-                <div className="section-title">
-                  <Cpu size={14} /> Material & DFM Tolerance
-                </div>
-                <select className="select" value={materialId} onChange={(e) => setMaterialId(e.target.value)}>
-                  {Object.keys(materials).length > 0 ? (
-                    Object.entries(materials).map(([key, m]) => (
-                      <option key={key} value={key}>
-                        {key} ({m.category})
-                      </option>
-                    ))
-                  ) : (
-                    <option value="PLA_Standard">PLA_Standard</option>
-                  )}
-                </select>
-
-                {materials[materialId]?.category !== "metal_cnc" && (
-                  <label className="field-label">
-                    <span className="field-row">
-                      <span>Infill Density</span>
-                      <b>{Math.round(infill * 100)}%</b>
-                    </span>
-                    <input type="range" min={0.15} max={1.0} step={0.05} value={infill} onChange={(e) => setInfill(Number(e.target.value))} />
-                  </label>
-                )}
-
-                <label className="field-label">
-                  <span>Build Plate Orientation</span>
-                  <select className="select" value={orientation} onChange={(e) => setOrientation(e.target.value)}>
-                    <option value="XY">XY Flat (Max Bending Strength)</option>
-                    <option value="XZ">XZ On-Edge</option>
-                    <option value="YZ">YZ Upright</option>
-                  </select>
-                </label>
-
-                <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12 }}>
-                  <input type="checkbox" checked={applyTolerance} onChange={(e) => setApplyTolerance(e.target.checked)} />
-                  Apply DFM hole tolerance (+{materials[materialId]?.tolerance_hole_mm ?? 0.2} mm)
-                </label>
-              </div>
-
-              <div className="section-card">
-                <div className="section-title">
-                  <ShieldCheck size={14} /> B-Rep & MuJoCo Physics
-                </div>
-                {loadingCad ? (
-                  <div>Computing OpenCascade B-Rep...</div>
-                ) : physics ? (
-                  <div className="metric-grid">
-                    <div className="metric-box">
-                      <div className="metric-k">Mass</div>
-                      <div className="metric-v">{(physics.mass_kg * 1000).toFixed(2)} g</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Selected Face ID</div>
-                      <div className="metric-v">{selectedFace !== null ? `#${selectedFace}` : "None"}</div>
-                    </div>
-                    <div className="metric-box" style={{ gridColumn: "1 / span 2" }}>
-                      <div className="metric-k">Center of Mass (mm)</div>
-                      <div className="metric-v" style={{ fontSize: 12 }}>
-                        [{physics.com_mm.join(", ")}]
-                      </div>
-                    </div>
-                    <div className="metric-box" style={{ gridColumn: "1 / span 2" }}>
-                      <div className="metric-k">MuJoCo fullinertia (kg.m^2)</div>
-                      <div style={{ fontSize: 10, color: "#94a3b8", marginTop: 2, wordBreak: "break-all" }}>
-                        {physics.mujoco_fullinertia.join(", ")}
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div>Waiting for Python Engine...</div>
-                )}
-              </div>
-            </>
-          )}
-
-          {activeTab === "assembly" && (
-            <>
-              <div className="section-card">
-                <div className="section-title">
-                  <Layers size={14} /> Multi-Robot Templates
-                </div>
-                <select className="select" value={selectedTemplateId} onChange={(e) => loadTemplate(e.target.value)}>
-                  {templates.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.name}
-                    </option>
-                  ))}
-                </select>
-                {assemblyAnalysis && (
-                  <div className="metric-grid">
-                    <div className="metric-box">
-                      <div className="metric-k">Total Mass</div>
-                      <div className="metric-v">{assemblyAnalysis.total_mass_g} g</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Static Stability</div>
-                      <div className="metric-v">
-                        <span className={`badge ${assemblyAnalysis.static_stability.is_stable ? "badge-ok" : "badge-err"}`}>
-                          {assemblyAnalysis.static_stability.is_stable ? "STABLE" : "TIP RISK"} ({assemblyAnalysis.static_stability.margin_mm} mm)
-                        </span>
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Interferences</div>
-                      <div className="metric-v">
-                        <span className={`badge ${assemblyAnalysis.interference_count === 0 ? "badge-ok" : "badge-warn"}`}>
-                          {assemblyAnalysis.interference_count} collisions
-                        </span>
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Thermal Load</div>
-                      <div className="metric-v">{assemblyAnalysis.total_heat_dissipation_w} W</div>
-                    </div>
-                  </div>
-                )}
-                <button className="btn" onClick={runPcbStandoffs}>
-                  Auto-Generate ESP32 PCB Standoffs
-                </button>
-                {pcbStandoffInfo && <div style={{ fontSize: 11, color: "#86efac" }}>{pcbStandoffInfo}</div>}
-              </div>
-
-              <div className="section-card">
-                <div className="section-title">
-                  <Cpu size={14} /> Smart Hardware Registry (.STEP + .part.json)
-                </div>
-                <table className="mini-table">
-                  <thead>
-                    <tr>
-                      <th>Component</th>
-                      <th>Mass</th>
-                      <th>3D</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {registryParts.map((part) => (
-                      <tr key={part.id}>
-                        <td>{part.name}</td>
-                        <td>{(part.physics.mass_kg * 1000).toFixed(0)}g</td>
-                        <td>
-                          <button className="tool-btn" onClick={() => previewRegistryPart(part.id)}>
-                            View
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          {activeTab === "sim" && (
-            <>
-              <div className="section-card">
-                <div className="section-title">
-                  <Play size={14} /> MuJoCo Dynamics & Shock Load
-                </div>
-                <label className="field-label">
-                  <span>Robot Template</span>
-                  <select className="select" value={selectedTemplateId} onChange={(e) => loadTemplate(e.target.value)}>
-                    {templates.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field-label">
-                  <span>Controller Plugin</span>
-                  <select className="select" value={simController} onChange={(e) => setSimController(e.target.value)}>
-                    <option value="diff_drive">diff_drive.py (2-4 Wheel)</option>
-                    <option value="mecanum">mecanum.py (Holonomic 4-Wheel)</option>
-                    <option value="ik_quadruped">ik_quadruped.py (Trot Gait IK)</option>
-                    <option value="onnx_runner">onnx_runner.py (RL Policy / MicroDuck)</option>
-                  </select>
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Duration (s)</span>
-                    <b>{simDuration}s</b>
-                  </span>
-                  <input type="range" min={0.5} max={5.0} step={0.5} value={simDuration} onChange={(e) => setSimDuration(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Surface Friction (mu)</span>
-                    <b>{simFriction}</b>
-                  </span>
-                  <input type="range" min={0.2} max={1.2} step={0.05} value={simFriction} onChange={(e) => setSimFriction(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Drop / Stumble Test Height (m)</span>
-                    <b>{dropHeight} m</b>
-                  </span>
-                  <input type="range" min={0} max={0.5} step={0.05} value={dropHeight} onChange={(e) => setDropHeight(Number(e.target.value))} />
-                </label>
-                <button className="btn btn-primary" disabled={runningSim} onClick={runSimulation}>
-                  <Play size={14} /> {runningSim ? "Simulating..." : "Run MuJoCo Simulation"}
-                </button>
-              </div>
-
-              {simResult && (
-                <div className="section-card">
-                  <div className="section-title">
-                    <Activity size={14} /> Battery Sag & Actuator Sizing
-                  </div>
-                  <div className="metric-grid">
-                    <div className="metric-box">
-                      <div className="metric-k">Min Bus Voltage</div>
-                      <div className="metric-v">
-                        {simResult.battery.min_voltage_v} V{" "}
-                        <span className={`badge ${simResult.battery.brownout_risk ? "badge-err" : "badge-ok"}`}>
-                          {simResult.battery.brownout_risk ? "BROWNOUT" : "OK"}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Est. Runtime</div>
-                      <div className="metric-v">{simResult.battery.estimated_runtime_min} min</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Peak Shock Load</div>
-                      <div className="metric-v">{simResult.peak_shock_force_n} N</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Est. BOM Cost</div>
-                      <div className="metric-v">${simResult.bom.total_estimated_usd}</div>
-                    </div>
-                  </div>
-                  <TelemetryCharts
-                    data={simResult.time_series}
-                    cutoffVoltage={simResult.battery.cutoff_voltage_v}
-                  />
-                  <table className="mini-table">
-                    <thead>
-                      <tr>
-                        <th>Joint</th>
-                        <th>Peak/RMS Nm</th>
-                        <th>Load</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {simResult.actuators.map((a) => (
-                        <tr key={a.joint_name}>
-                          <td>{a.joint_name}</td>
-                          <td>
-                            {a.peak_torque_nm} / {a.rms_torque_nm}
-                          </td>
-                          <td>
-                            <span className={`badge ${a.status === "OK" ? "badge-ok" : a.status === "MARGINAL" ? "badge-warn" : "badge-err"}`}>
-                              {a.utilization_pct}%
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-
-              <div className="section-card">
-                <div className="section-title">
-                  <Target size={14} /> Real-to-Sim Calibration ({materialId})
-                </div>
-                <input
-                  className="input"
-                  placeholder="Measured Scale Mass (g)"
-                  value={measuredMassG}
-                  onChange={(e) => setMeasuredMassG(e.target.value)}
-                />
-                <input
-                  className="input"
-                  placeholder="Measured Incline Slip Angle (deg)"
-                  value={measuredSlipDeg}
-                  onChange={(e) => setMeasuredSlipDeg(e.target.value)}
-                />
-                <button className="btn" onClick={runCalibration}>
-                  Update Material Calibration Library
-                </button>
-              </div>
-            </>
-          )}
-
-          {activeTab === "fea" && (
-            <>
-              <div className="section-card">
-                <div className="section-title">
-                  <Flame size={14} /> External Loads & Thermal Input
-                </div>
-                <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                  Target Face ID: <b>{selectedFace !== null ? `#${selectedFace}` : "Auto Top Center (click mesh to pick)"}</b>
-                </div>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Joint Reaction Force (N)</span>
-                    <b>{jointForceN} N</b>
-                  </span>
-                  <input type="range" min={1} max={250} value={jointForceN} onChange={(e) => setJointForceN(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Impact / Shock Force (N)</span>
-                    <b>{shockForceN} N</b>
-                  </span>
-                  <input type="range" min={0} max={300} value={shockForceN} onChange={(e) => setShockForceN(Number(e.target.value))} />
-                </label>
-                {simResult && (
-                  <button
-                    className="btn"
-                    onClick={() => setShockForceN(Math.round(simResult.peak_shock_force_n))}
-                  >
-                    Import MuJoCo Peak Shock ({simResult.peak_shock_force_n} N)
-                  </button>
-                )}
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Surface Pressure (MPa)</span>
-                    <b>{surfacePressure}</b>
-                  </span>
-                  <input type="range" min={0} max={0.5} step={0.01} value={surfacePressure} onChange={(e) => setSurfacePressure(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Electronics / Servo Heat (W)</span>
-                    <b>{heatLoadW} W</b>
-                  </span>
-                  <input type="range" min={0} max={15} step={0.5} value={heatLoadW} onChange={(e) => setHeatLoadW(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Ambient Temp (C)</span>
-                    <b>{ambientTempC} C</b>
-                  </span>
-                  <input type="range" min={15} max={50} value={ambientTempC} onChange={(e) => setAmbientTempC(Number(e.target.value))} />
-                </label>
-                <button className="btn btn-primary" disabled={runningFea} onClick={runFea}>
-                  <Flame size={14} /> {runningFea ? "Solving FEA..." : "Run Structural + Fatigue + Thermal FEA"}
-                </button>
-              </div>
-
-              {feaResult && (
-                <div className="section-card">
-                  <div className="section-title">
-                    <ShieldCheck size={14} /> FEA, Orientation & Thermal Results
-                  </div>
-                  <div className="metric-grid">
-                    <div className="metric-box">
-                      <div className="metric-k">Peak Von Mises</div>
-                      <div className="metric-v">{feaResult.structural.peak_von_mises_mpa} MPa</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Safety Factor</div>
-                      <div className="metric-v">
-                        {feaResult.structural.safety_factor}{" "}
-                        <span className={`badge ${feaResult.structural.status === "SAFE" ? "badge-ok" : feaResult.structural.status === "WARNING" ? "badge-warn" : "badge-err"}`}>
-                          {feaResult.structural.status}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">S-N Fatigue</div>
-                      <div className="metric-v" style={{ fontSize: 11 }}>
-                        {feaResult.fatigue.status} ({feaResult.fatigue.estimated_cycles.toLocaleString()})
-                      </div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Peak Temp / Tg</div>
-                      <div className="metric-v" style={{ fontSize: 12 }}>
-                        {feaResult.thermal.max_temp_c}C / {feaResult.thermal.tg_celsius}C{" "}
-                        <span className={`badge ${feaResult.thermal.status === "SAFE" ? "badge-ok" : "badge-err"}`}>
-                          {feaResult.thermal.status === "SAFE" ? "SAFE" : "Tg RISK"}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div style={{ fontSize: 11, fontWeight: 600, color: "#cbd5e1", marginTop: 4 }}>
-                    Auto Print-Orientation Advisor (Best: {feaResult.orientation_advisor.recommended})
-                  </div>
-                  <table className="mini-table">
-                    <thead>
-                      <tr>
-                        <th>Orient.</th>
-                        <th>Yield</th>
-                        <th>SF</th>
-                        <th>Z-Delam</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {feaResult.orientation_advisor.evaluations.map((ev) => (
-                        <tr key={ev.orientation}>
-                          <td><b>{ev.orientation}</b></td>
-                          <td>{ev.effective_yield_mpa} MPa</td>
-                          <td>{ev.safety_factor}</td>
-                          <td>{ev.delamination_risk}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </>
-          )}
-
-          {activeTab === "slicer" && (
-            <>
-              <div className="section-card">
-                <div className="section-title">
-                  <Layers size={14} /> Slicer CLI Bridge (Orca / Prusa)
-                </div>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Wall Loops</span>
-                    <b>{wallLoops}</b>
-                  </span>
-                  <input type="range" min={2} max={6} value={wallLoops} onChange={(e) => setWallLoops(Number(e.target.value))} />
-                </label>
-                <label className="field-label">
-                  <span className="field-row">
-                    <span>Layer Height (mm)</span>
-                    <b>{layerHeight}</b>
-                  </span>
-                  <input type="range" min={0.12} max={0.32} step={0.04} value={layerHeight} onChange={(e) => setLayerHeight(Number(e.target.value))} />
-                </label>
-                <button className="btn btn-primary" onClick={runSlicer}>
-                  Slice & Sync Real Grams
-                </button>
-                {slicerResult && (
-                  <div className="metric-grid">
-                    <div className="metric-box">
-                      <div className="metric-k">Filament Mass</div>
-                      <div className="metric-v">{slicerResult.filament_mass_g} g</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Print Time</div>
-                      <div className="metric-v">{slicerResult.estimated_print_time_min} min</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Layers</div>
-                      <div className="metric-v">{slicerResult.layer_count}</div>
-                    </div>
-                    <div className="metric-box">
-                      <div className="metric-k">Material Cost</div>
-                      <div className="metric-v">${slicerResult.estimated_cost_usd}</div>
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="section-card">
-                <div className="section-title">
-                  <GitCompare size={14} /> A/B Design Comparison
-                </div>
-                <input
-                  className="input"
-                  value={snapLabel}
-                  onChange={(e) => setSnapLabel(e.target.value)}
-                  placeholder="Snapshot label (e.g. Rev B PA-CF)"
-                />
-                <button className="btn" onClick={handleSaveSnapshot}>
-                  Save Current Design Snapshot
-                </button>
-
-                {snapshots.length >= 2 && (
-                  <>
-                    <div className="btn-row">
-                      <select className="select" style={{ flex: 1 }} value={compareA} onChange={(e) => setCompareA(e.target.value)}>
-                        <option value="">Select A...</option>
-                        {snapshots.map((s) => (
-                          <option key={s.id} value={s.id}>{s.label}</option>
-                        ))}
-                      </select>
-                      <select className="select" style={{ flex: 1 }} value={compareB} onChange={(e) => setCompareB(e.target.value)}>
-                        <option value="">Select B...</option>
-                        {snapshots.map((s) => (
-                          <option key={s.id} value={s.id}>{s.label}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <button className="btn btn-primary" onClick={handleCompareSnapshots}>
-                      Compare A vs B
-                    </button>
-                  </>
-                )}
-
-                {comparison && (
-                  <table className="mini-table">
-                    <thead>
-                      <tr>
-                        <th>Metric</th>
-                        <th>A</th>
-                        <th>B</th>
-                        <th>Delta</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {comparison.comparison.map((row) => (
-                        <tr key={row.key}>
-                          <td>{row.metric}</td>
-                          <td>{row.a}</td>
-                          <td>{row.b}</td>
-                          <td>
-                            <span className={`badge ${row.winner === "B" ? "badge-ok" : row.winner === "A" ? "badge-warn" : ""}`}>
-                              {row.delta >= 0 ? `+${row.delta}` : row.delta}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
-            </>
-          )}
-        </aside>
-
-        {/* 3D Viewport & Floating Engineering Overlays */}
-        <main className="viewport-pane">
-          <div className="viewport-toolbar">
-            <button
-              className={`tool-btn ${!caliperEnabled ? "active" : ""}`}
-              onClick={() => setCaliperEnabled(false)}
-            >
-              <Target size={12} /> Face Pick
-            </button>
-            <button
-              className={`tool-btn ${caliperEnabled ? "active" : ""}`}
-              onClick={() => {
-                setCaliperEnabled((v) => !v);
-                setCaliper({ p1: null, p2: null });
-              }}
-            >
-              <Ruler size={12} /> Caliper
-            </button>
-            <button
-              className={`tool-btn ${sectionAxis !== "off" ? "active" : ""}`}
-              onClick={() =>
-                setSectionAxis((prev) =>
-                  prev === "off" ? "X" : prev === "X" ? "Y" : prev === "Y" ? "Z" : "off"
-                )
-              }
-            >
-              <Scissors size={12} /> Section: {sectionAxis}
-            </button>
-            {sectionAxis !== "off" && (
-              <input
-                type="range"
-                min={-100}
-                max={100}
-                value={sectionOffset}
-                onChange={(e) => setSectionOffset(Number(e.target.value))}
-                style={{ width: 90 }}
-              />
-            )}
-            <button
-              className={`tool-btn ${showComAndSupport ? "active" : ""}`}
-              onClick={() => setShowComAndSupport((v) => !v)}
-            >
-              CoM / Polygon
-            </button>
-            {feaResult && (
-              <>
-                <button
-                  className={`tool-btn ${heatmapMode === "stress" ? "active" : ""}`}
-                  onClick={() => setHeatmapMode(heatmapMode === "stress" ? "none" : "stress")}
-                >
-                  Stress Map
-                </button>
-                <button
-                  className={`tool-btn ${heatmapMode === "thermal" ? "active" : ""}`}
-                  onClick={() => setHeatmapMode(heatmapMode === "thermal" ? "none" : "thermal")}
-                >
-                  Thermal Map
-                </button>
-              </>
-            )}
-          </div>
-
-          {caliperEnabled && (
-            <div className="overlay-card">
-              <div style={{ fontWeight: 600, color: "#fb7185", marginBottom: 4 }}>
-                Quick Caliper Measurement
-              </div>
-              {caliperDist ? (
-                <>
-                  <div>Distance: <b>{caliperDist.total} mm</b></div>
-                  <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                    dX={caliperDist.dx} | dY={caliperDist.dy} | dZ={caliperDist.dz}
-                  </div>
-                </>
-              ) : (
-                <div style={{ fontSize: 11, color: "#94a3b8" }}>
-                  Click two points on the 3D model to measure distance (mm).
-                </div>
-              )}
-            </div>
-          )}
-
-          {heatmapMode !== "none" && feaResult && (
-            <div className="heatmap-legend">
-              <div style={{ fontSize: 11, fontWeight: 600 }}>
-                {heatmapMode === "stress" ? "Von Mises Stress (MPa)" : "Steady-State Temp (C)"}
-              </div>
-              <div className="legend-bar" />
-              <div className="field-row" style={{ fontSize: 10, color: "#94a3b8" }}>
-                <span>
-                  {heatmapMode === "stress" ? "0.0 MPa" : `${feaResult.thermal.min_temp_c} C`}
-                </span>
-                <span>
-                  {heatmapMode === "stress"
-                    ? `${feaResult.structural.peak_von_mises_mpa} MPa`
-                    : `${feaResult.thermal.max_temp_c} C`}
-                </span>
-              </div>
-            </div>
-          )}
-
-          <CadViewport
-            mode={viewportMode}
-            meshData={meshData}
-            assembly={assemblyAnalysis}
-            selectedFace={selectedFace}
-            onSelectFace={setSelectedFace}
-            heatmapMode={heatmapMode}
-            heatmapValues={activeHeatmapValues}
-            sectionAxis={sectionAxis}
-            sectionOffset={sectionOffset}
-            caliperEnabled={caliperEnabled}
-            caliper={caliper}
-            onCaliperPick={handleCaliperPick}
-            showComAndSupport={showComAndSupport}
-          />
-        </main>
-      </div>
-
-      {/* Bottom Status Bar */}
       <footer className="statusbar">
-        <span>{statusMsg}</span>
         <span>
-          Engine: <b>{engineOnline ? "ONLINE" : "OFFLINE"}</b> | Cache:{" "}
+          <span
+            className="status-dot"
+            style={{ background: engineOnline ? "#22c55e" : "#ef4444" }}
+          />
+          {statusMsg}
+        </span>
+        <span>
+          Đơn vị: <b>{unit}</b>
+          {" | "}Chi tiết: <b>{parts.length}</b>
+          {" | "}OpenCascade:{" "}
+          <b style={{ color: engineOnline ? "#86efac" : "#fca5a5" }}>
+            {engineOnline ? "Sẵn sàng" : "Ngoại tuyến"}
+          </b>
+          {" | "}Bộ nhớ đệm:{" "}
           <b>
             {cacheInfo
-              ? `${cacheInfo.hit ? "HIT" : "MISS"} (${Math.round((cacheInfo.hit_rate ?? 0) * 100)}%)`
-              : "N/A"}
+              ? `${cacheInfo.hit ? "Trúng (HIT)" : "Tính mới"} (${Math.round((cacheInfo.hit_rate ?? 0) * 100)}%)`
+              : "—"}
           </b>
         </span>
       </footer>

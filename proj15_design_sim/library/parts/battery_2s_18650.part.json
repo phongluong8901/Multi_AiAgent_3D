@@ -11,7 +11,11 @@
   },
   "physics": {
     "mass_kg": 0.098,
-    "com_mm": [0.0, 0.0, 0.0]
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   "battery_profile": {
     "nominal_voltage_v": 7.4,
@@ -25,6 +29,20 @@
     "heat_dissipation_w": 1.2
   },
   "mate_connectors": [
-    { "name": "bottom_mount", "pos_mm": [0.0, 0.0, -9.5], "normal": [0, 0, -1] }
-  ]
+    {
+      "name": "bottom_mount",
+      "pos_mm": [
+        0.0,
+        0.0,
+        -9.5
+      ],
+      "normal": [
+        0,
+        0,
+        -1
+      ]
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "2S 18650 Pack Standard Spec (68x37x19mm)"
 }

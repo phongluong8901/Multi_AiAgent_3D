@@ -1,0 +1,86 @@
+{
+  "id": "rpi_4b_5",
+  "name": "Raspberry Pi 4B / 5 (SBC chuẩn 85x56 mm)",
+  "category": "board",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Raspberry Pi Official Mechanical Drawing (58x49mm M2.5)",
+  "step_file": "rpi_4b_5.step",
+  "unit_price_usd": 55.0,
+  "dimensions_mm": {
+    "length": 85.0,
+    "width": 56.0,
+    "height": 17.0
+  },
+  "physics": {
+    "mass_kg": 0.046,
+    "com_mm": [
+      0.0,
+      0.0,
+      4.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 5.0,
+    "avg_current_a": 1.2,
+    "peak_current_a": 3.0,
+    "heat_dissipation_w": 5.5
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -39.0,
+        24.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        19.0,
+        24.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -39.0,
+        -24.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        19.0,
+        -24.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    }
+  ]
+}

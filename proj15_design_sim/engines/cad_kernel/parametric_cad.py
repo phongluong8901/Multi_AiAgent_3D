@@ -1,8 +1,8 @@
-"""Parametric CAD Kernel (OpenCascade via build123d) for RoboCAD Studio.
+"""Parametric CAD Kernel (OpenCascade via build123d + ezdxf) for RoboCAD Studio.
 
 Builds B-Rep solids, tessellates while preserving per-face Face IDs,
-computes MuJoCo-ready mass/CoM/inertia tensors, and exports STEP/STL/3MF
-with automatic 3D-printing hole tolerance compensation and orientation.
+computes MuJoCo-ready mass/CoM/inertia tensors, extracts 2D cutting drawings,
+and exports STEP, STL, 3MF, and multi-layer 2D DXF with tolerance & kerf compensation.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import build123d as bd
+import ezdxf
 import numpy as np
 
 
@@ -24,26 +25,73 @@ def build_sample_plate(
     hole_diameter: float = 3.2,
     fillet_radius: float = 4.0,
     hole_tolerance_mm: float = 0.0,
-) -> bd.Part:
-    """Build a parametric robotics/PCB mounting plate with corner fillets and 4 holes."""
-    safe_fillet = min(fillet_radius, min(length, width) * 0.2)
+    edge_margin_mm: float | None = None,
+    counterbore_d_mm: float | None = None,
+    counterbore_depth_mm: float | None = None,
+    weight_reduction: bool = False,
+    hole_pattern: str = "corners_4",
+) -> tuple[bd.Part, list[dict[str, Any]]]:
+    """Build a parametric robotics/PCB plate with ISO holes, optional counterbore & weight relief."""
+    safe_fillet = min(fillet_radius, min(length, width) * 0.22)
     eff_hole_d = max(0.8, hole_diameter + hole_tolerance_mm)
-    margin = max(eff_hole_d * 1.4, 7.0)
-    offset_x = max(1.0, length / 2.0 - margin)
-    offset_y = max(1.0, width / 2.0 - margin)
+    margin = float(edge_margin_mm) if edge_margin_mm is not None else max(eff_hole_d * 1.6, 7.0)
+    offset_x = max(2.0, length / 2.0 - margin)
+    offset_y = max(2.0, width / 2.0 - margin)
+
+    hole_coords: list[tuple[float, float]] = []
+    if hole_pattern == "grid_6" and length >= 70.0:
+        hole_coords = [
+            (offset_x, offset_y),
+            (0.0, offset_y),
+            (-offset_x, offset_y),
+            (offset_x, -offset_y),
+            (0.0, -offset_y),
+            (-offset_x, -offset_y),
+        ]
+    elif hole_pattern == "bolt_circle_6":
+        r = max(6.0, min(length, width) * 0.34)
+        for i in range(6):
+            ang = i * (2.0 * math.pi / 6.0)
+            hole_coords.append((round(r * math.cos(ang), 3), round(r * math.sin(ang), 3)))
+    else:
+        hole_coords = [
+            (offset_x, offset_y),
+            (-offset_x, offset_y),
+            (offset_x, -offset_y),
+            (-offset_x, -offset_y),
+        ]
 
     with bd.BuildPart() as builder:
         bd.Box(length, width, thickness)
         if safe_fillet > 0.2:
             bd.fillet(builder.edges().filter_by(bd.Axis.Z), radius=safe_fillet)
-        with bd.Locations(
-            (offset_x, offset_y, 0),
-            (-offset_x, offset_y, 0),
-            (offset_x, -offset_y, 0),
-            (-offset_x, -offset_y, 0),
-        ):
+
+        # Optional central weight-reduction cutout (for 3D printing or laser-cut frames)
+        if weight_reduction and length >= 60.0 and width >= 40.0:
+            slot_l = max(12.0, length - 4.0 * margin)
+            slot_w = max(10.0, width - 4.0 * margin)
+            if slot_l > 8.0 and slot_w > 8.0:
+                with bd.BuildSketch():
+                    bd.RectangleRounded(slot_l, slot_w, radius=min(4.0, min(slot_l, slot_w) * 0.25))
+                bd.extrude(amount=thickness, both=True, mode=bd.Mode.SUBTRACT)
+
+        # Drill standard holes (with optional counterbore from top +Z face)
+        locs_3d = [(x, y, 0.0) for x, y in hole_coords]
+        with bd.Locations(*locs_3d):
             bd.Hole(radius=eff_hole_d / 2.0)
-    return builder.part
+
+        if counterbore_d_mm and counterbore_depth_mm and counterbore_depth_mm < thickness - 0.8:
+            cb_r = (counterbore_d_mm + max(0.0, hole_tolerance_mm)) / 2.0
+            cb_d = float(counterbore_depth_mm)
+            top_z = thickness / 2.0 - cb_d / 2.0
+            with bd.Locations(*[(x, y, top_z) for x, y in hole_coords]):
+                bd.Cylinder(radius=cb_r, height=cb_d + 0.2, mode=bd.Mode.SUBTRACT)
+
+    hole_meta = [
+        {"pos_mm": [round(x, 3), round(y, 3), 0.0], "normal": [0, 0, 1], "diameter_mm": round(eff_hole_d, 3)}
+        for x, y in hole_coords
+    ]
+    return builder.part, hole_meta
 
 
 def apply_print_orientation(shape: bd.Shape, orientation: str = "XY") -> bd.Shape:
@@ -54,6 +102,178 @@ def apply_print_orientation(shape: bd.Shape, orientation: str = "XY") -> bd.Shap
     if orient == "YZ":
         return shape.rotate(bd.Axis.Y, 90.0)
     return shape
+
+
+def extract_2d_cutting_profile(
+    shape: bd.Shape,
+    hole_locations: list[dict[str, Any]] | None = None,
+    kerf_mm: float = 0.0,
+) -> dict[str, Any]:
+    """Extract primary 2D XY cutting contours & hole geometry for SVG preview and DXF export."""
+    bbox = shape.bounding_box()
+    min_x, max_x = float(bbox.min.X), float(bbox.max.X)
+    min_y, max_y = float(bbox.min.Y), float(bbox.max.Y)
+    width_mm = round(max_x - min_x, 3)
+    height_mm = round(max_y - min_y, 3)
+
+    # Find largest planar horizontal face (normal ~ +Z or -Z) for true 2D cutting silhouette
+    best_face = None
+    best_area = -1.0
+    for face in shape.faces():
+        try:
+            n = face.normal_at(face.center())
+            if abs(float(n.Z)) > 0.92:
+                area = float(face.area)
+                if area > best_area:
+                    best_area = area
+                    best_face = face
+        except Exception:
+            continue
+
+    outer_loops: list[list[list[float]]] = []
+    inner_loops: list[list[list[float]]] = []
+    circles: list[dict[str, Any]] = []
+
+    def wire_to_polyline(wire: bd.Wire) -> tuple[list[list[float]], dict[str, Any] | None]:
+        edges = list(wire.edges())
+        # Detect single full circle edge (standard drilled hole)
+        if len(edges) == 1:
+            e = edges[0]
+            try:
+                if e.geom_type == bd.GeomType.CIRCLE:
+                    c = e.arc_center
+                    r = float(e.radius)
+                    return [], {
+                        "x": round(float(c.X), 3),
+                        "y": round(float(c.Y), 3),
+                        "radius": round(r, 3),
+                        "diameter": round(r * 2.0, 3),
+                    }
+            except Exception:
+                pass
+
+        pts: list[list[float]] = []
+        for edge in edges:
+            n_samples = 16 if edge.geom_type != bd.GeomType.LINE else 2
+            for i in range(n_samples):
+                u = i / max(1, n_samples - 1)
+                try:
+                    p = edge.position_at(u)
+                    pt = [round(float(p.X), 3), round(float(p.Y), 3)]
+                    if not pts or math.hypot(pt[0] - pts[-1][0], pt[1] - pts[-1][1]) > 1e-3:
+                        pts.append(pt)
+                except Exception:
+                    continue
+        if len(pts) >= 3 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) > 1e-3:
+            pts.append(pts[0])
+        return pts, None
+
+    if best_face is not None:
+        try:
+            ow = best_face.outer_wire()
+            poly, circ = wire_to_polyline(ow)
+            if circ is not None:
+                # Circular part outer silhouette (e.g. washer/bearing)
+                n_seg = 64
+                outer_loops.append(
+                    [
+                        [
+                            round(circ["x"] + circ["radius"] * math.cos(2 * math.pi * k / n_seg), 3),
+                            round(circ["y"] + circ["radius"] * math.sin(2 * math.pi * k / n_seg), 3),
+                        ]
+                        for k in range(n_seg + 1)
+                    ]
+                )
+            elif len(poly) >= 3:
+                outer_loops.append(poly)
+
+            for iw in best_face.inner_wires():
+                poly, circ = wire_to_polyline(iw)
+                if circ is not None:
+                    circles.append(circ)
+                elif len(poly) >= 3:
+                    inner_loops.append(poly)
+        except Exception:
+            pass
+
+    # Fallback rectangle if no horizontal planar face was found
+    if not outer_loops:
+        outer_loops.append(
+            [
+                [round(min_x, 3), round(min_y, 3)],
+                [round(max_x, 3), round(min_y, 3)],
+                [round(max_x, 3), round(max_y, 3)],
+                [round(min_x, 3), round(max_y, 3)],
+                [round(min_x, 3), round(min_y, 3)],
+            ]
+        )
+
+    # Supplement circles from explicit hole metadata if missing
+    if not circles and hole_locations:
+        for hl in hole_locations:
+            d = float(hl.get("diameter_mm", 3.2))
+            circles.append(
+                {
+                    "x": round(float(hl["pos_mm"][0]), 3),
+                    "y": round(float(hl["pos_mm"][1]), 3),
+                    "radius": round(d / 2.0, 3),
+                    "diameter": round(d, 3),
+                }
+            )
+
+    return {
+        "bbox_mm": {
+            "min_x": round(min_x, 3),
+            "max_x": round(max_x, 3),
+            "min_y": round(min_y, 3),
+            "max_y": round(max_y, 3),
+            "width": width_mm,
+            "height": height_mm,
+        },
+        "kerf_mm": round(kerf_mm, 3),
+        "outer_loops": outer_loops,
+        "inner_loops": inner_loops,
+        "holes": circles,
+    }
+
+
+def export_dxf_2d(
+    shape: bd.Shape,
+    output_path: Path,
+    hole_locations: list[dict[str, Any]] | None = None,
+    kerf_mm: float = 0.0,
+) -> Path:
+    """Export a clean multi-layer AutoCAD R2010 DXF file for Laser / CNC 2D cutting."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    profile = extract_2d_cutting_profile(shape, hole_locations=hole_locations, kerf_mm=kerf_mm)
+
+    doc = ezdxf.new("R2010")
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+
+    doc.layers.add("OUTER_CUT", color=7)
+    doc.layers.add("INNER_CUT", color=1)
+    doc.layers.add("CENTERLINES", color=3)
+
+    for loop in profile["outer_loops"]:
+        if len(loop) >= 2:
+            msp.add_lwpolyline([(p[0], p[1]) for p in loop], close=True, dxfattribs={"layer": "OUTER_CUT"})
+
+    for loop in profile["inner_loops"]:
+        if len(loop) >= 2:
+            msp.add_lwpolyline([(p[0], p[1]) for p in loop], close=True, dxfattribs={"layer": "INNER_CUT"})
+
+    for hole in profile["holes"]:
+        cx, cy = float(hole["x"]), float(hole["y"])
+        r = max(0.3, float(hole["radius"]))
+        msp.add_circle((cx, cy), radius=r, dxfattribs={"layer": "INNER_CUT"})
+        # Add crosshair centerlines on CENTERLINES layer
+        mark = r + 1.5
+        msp.add_line((cx - mark, cy), (cx + mark, cy), dxfattribs={"layer": "CENTERLINES"})
+        msp.add_line((cx, cy - mark), (cx, cy + mark), dxfattribs={"layer": "CENTERLINES"})
+
+    doc.saveas(str(output_path))
+    return output_path
 
 
 def export_mesh_and_physics(
@@ -118,7 +338,6 @@ def export_mesh_and_physics(
         v_offset += len(verts)
         tri_offset += len(tris)
 
-    # Effective density: solid metal is 100%, 3D print accounts for walls + infill + calibration
     base_density = (
         density_g_cm3
         if is_solid_metal
@@ -139,8 +358,7 @@ def export_mesh_and_physics(
     ]
 
     try:
-        inertia = shape.matrix_of_inertia  # OCCT units: mm^5
-        # (g/cm^3) * (mm^5) -> kg*m^2: multiply by 1e-12
+        inertia = shape.matrix_of_inertia
         scale_inertia = effective_density * 1e-12
         fullinertia = [
             round(float(inertia[0][0]) * scale_inertia, 9),
@@ -151,7 +369,6 @@ def export_mesh_and_physics(
             round(float(inertia[1][2]) * scale_inertia, 9),
         ]
     except Exception:
-        # Fallback to bounding-box cuboid inertia
         lx, ly, lz = dims[0] / 1000.0, dims[1] / 1000.0, dims[2] / 1000.0
         fullinertia = [
             round(mass_kg * (ly * ly + lz * lz) / 12.0, 9),
@@ -193,12 +410,7 @@ def export_mesh_and_physics(
 
 
 def pack_mesh_binary(mesh_data: dict[str, Any]) -> bytes:
-    """Pack vertices, indices, and face_ranges into a compact binary IPC buffer.
-
-    Format (little-endian):
-      Header: 4s magic ('RCAD'), 3I (num_floats, num_indices, num_face_ranges)
-      Body:   float32[num_floats], uint32[num_indices], uint32[num_face_ranges * 3]
-    """
+    """Pack vertices, indices, and face_ranges into a compact binary IPC buffer."""
     verts = np.asarray(mesh_data["vertices"], dtype="<f4")
     idxs = np.asarray(mesh_data["indices"], dtype="<u4")
     ranges = np.asarray(mesh_data["face_ranges"], dtype="<u4").reshape(-1)
@@ -211,13 +423,15 @@ def export_part_file(
     output_path: Path,
     fmt: str = "stl",
     orientation: str = "XY",
+    hole_locations: list[dict[str, Any]] | None = None,
+    kerf_mm: float = 0.0,
 ) -> Path:
-    """Export B-Rep shape to STEP, STL, or 3MF with optional print orientation."""
+    """Export B-Rep shape to STEP, STL, 3MF, or 2D DXF."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     oriented = apply_print_orientation(shape, orientation)
     fmt_lower = fmt.lower().lstrip(".")
 
-    if fmt_lower == "step" or fmt_lower == "stp":
+    if fmt_lower in ("step", "stp"):
         bd.export_step(oriented, str(output_path))
         return output_path
 
@@ -229,6 +443,9 @@ def export_part_file(
         _export_3mf_package(oriented, output_path)
         return output_path
 
+    if fmt_lower == "dxf":
+        return export_dxf_2d(oriented, output_path, hole_locations=hole_locations, kerf_mm=kerf_mm)
+
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -238,13 +455,14 @@ def _export_3mf_package(shape: bd.Shape, output_path: Path) -> None:
     verts = mesh["vertices"]
     idxs = mesh["indices"]
 
-    v_lines = []
-    for i in range(0, len(verts), 3):
-        v_lines.append(f'          <vertex x="{verts[i]}" y="{verts[i+1]}" z="{verts[i+2]}" />')
-
-    t_lines = []
-    for i in range(0, len(idxs), 3):
-        t_lines.append(f'          <triangle v1="{idxs[i]}" v2="{idxs[i+1]}" v3="{idxs[i+2]}" />')
+    v_lines = [
+        f'          <vertex x="{verts[i]}" y="{verts[i+1]}" z="{verts[i+2]}" />'
+        for i in range(0, len(verts), 3)
+    ]
+    t_lines = [
+        f'          <triangle v1="{idxs[i]}" v2="{idxs[i+1]}" v3="{idxs[i+2]}" />'
+        for i in range(0, len(idxs), 3)
+    ]
 
     model_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

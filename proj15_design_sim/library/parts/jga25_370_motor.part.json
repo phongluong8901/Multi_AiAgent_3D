@@ -13,7 +13,11 @@
   },
   "physics": {
     "mass_kg": 0.095,
-    "com_mm": [-4.0, 0.0, 0.0]
+    "com_mm": [
+      -4.0,
+      0.0,
+      0.0
+    ]
   },
   "actuator_profile": {
     "nominal_voltage_v": 12.0,
@@ -26,7 +30,10 @@
       "armature": 0.0015,
       "damping": 0.03,
       "frictionloss": 0.02,
-      "forcerange": [-0.85, 0.85],
+      "forcerange": [
+        -0.85,
+        0.85
+      ],
       "control_delay_ms": 8
     }
   },
@@ -36,8 +43,49 @@
     "heat_dissipation_w": 4.2
   },
   "mate_connectors": [
-    { "name": "shaft_axis", "pos_mm": [33.0, 0.0, 0.0], "normal": [1, 0, 0], "joint_type": "continuous" },
-    { "name": "face_mount_a", "pos_mm": [27.0, 8.5, 0.0], "normal": [1, 0, 0], "screw": "M3" },
-    { "name": "face_mount_b", "pos_mm": [27.0, -8.5, 0.0], "normal": [1, 0, 0], "screw": "M3" }
-  ]
+    {
+      "name": "shaft_axis",
+      "pos_mm": [
+        33.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "joint_type": "continuous"
+    },
+    {
+      "name": "face_mount_a",
+      "pos_mm": [
+        27.0,
+        8.5,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "face_mount_b",
+      "pos_mm": [
+        27.0,
+        -8.5,
+        0.0
+      ],
+      "normal": [
+        1,
+        0,
+        0
+      ],
+      "screw": "M3"
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "JGA25-370 Geared DC Motor Datasheet (Ø25x54mm, trục Ø4mm)"
 }

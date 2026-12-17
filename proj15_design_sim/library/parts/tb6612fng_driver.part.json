@@ -1,0 +1,56 @@
+{
+  "id": "tb6612fng_driver",
+  "name": "Mạch Driver động cơ TB6612FNG (20.5x20.5 mm)",
+  "category": "driver",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "SparkFun/Pololu TB6612FNG Spec",
+  "step_file": "tb6612fng_driver.step",
+  "unit_price_usd": 3.5,
+  "dimensions_mm": {
+    "length": 20.5,
+    "width": 20.5,
+    "height": 8.0
+  },
+  "physics": {
+    "mass_kg": 0.004,
+    "com_mm": [
+      0.0,
+      0.0,
+      1.5
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 12.0,
+    "heat_dissipation_w": 1.2
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_1",
+      "pos_mm": [
+        -7.6,
+        7.6,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_2",
+      "pos_mm": [
+        7.6,
+        -7.6,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    }
+  ]
+}

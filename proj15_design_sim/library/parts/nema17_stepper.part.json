@@ -1,0 +1,117 @@
+{
+  "id": "nema17_stepper",
+  "name": "Động cơ bước NEMA 17 (42.3x42.3x40 mm, 0.45 N.m)",
+  "category": "motor",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "NEMA 17 / 17HS4401 Standard Mechanical Spec (31x31mm M3)",
+  "step_file": "nema17_stepper.step",
+  "unit_price_usd": 11.5,
+  "dimensions_mm": {
+    "length": 42.3,
+    "width": 42.3,
+    "height": 40.0,
+    "pilot_diameter_mm": 22.0,
+    "shaft_diameter_mm": 5.0,
+    "shaft_length_mm": 22.0
+  },
+  "physics": {
+    "mass_kg": 0.28,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "actuator_profile": {
+    "nominal_voltage_v": 12.0,
+    "stall_torque_nm": 0.45,
+    "no_load_rpm": 300.0,
+    "gear_efficiency": 0.9,
+    "mujoco": {
+      "kp": 18.0,
+      "kd": 0.5,
+      "forcerange": [
+        -0.45,
+        0.45
+      ],
+      "control_delay_ms": 5
+    }
+  },
+  "electrical_thermal": {
+    "stall_current_a": 1.7,
+    "idle_current_a": 0.4,
+    "heat_dissipation_w": 6.0
+  },
+  "mate_connectors": [
+    {
+      "name": "shaft_axis",
+      "pos_mm": [
+        0.0,
+        0.0,
+        32.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "joint_type": "continuous"
+    },
+    {
+      "name": "mount_fl",
+      "pos_mm": [
+        -15.5,
+        15.5,
+        20.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_fr",
+      "pos_mm": [
+        15.5,
+        15.5,
+        20.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_bl",
+      "pos_mm": [
+        -15.5,
+        -15.5,
+        20.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "mount_br",
+      "pos_mm": [
+        15.5,
+        -15.5,
+        20.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    }
+  ]
+}

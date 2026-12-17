@@ -12,9 +12,28 @@
   },
   "physics": {
     "mass_kg": 0.038,
-    "com_mm": [0.0, 0.0, 0.0]
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
   },
   "mate_connectors": [
-    { "name": "hub_center", "pos_mm": [0.0, 0.0, 0.0], "normal": [0, 0, 1], "joint_type": "continuous" }
-  ]
+    {
+      "name": "hub_center",
+      "pos_mm": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "joint_type": "continuous"
+    }
+  ],
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard 65mm Robot Drive Wheel (Ø65x26mm)"
 }

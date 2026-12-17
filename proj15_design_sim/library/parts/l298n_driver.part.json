@@ -1,0 +1,84 @@
+{
+  "id": "l298n_driver",
+  "name": "Mạch cầu H L298N Dual Motor Driver (43x43x27 mm)",
+  "category": "driver",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "L298N Standard Module Drawing (37x37mm M3)",
+  "step_file": "l298n_driver.step",
+  "unit_price_usd": 3.2,
+  "dimensions_mm": {
+    "length": 43.0,
+    "width": 43.0,
+    "height": 27.0
+  },
+  "physics": {
+    "mass_kg": 0.026,
+    "com_mm": [
+      0.0,
+      0.0,
+      7.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 12.0,
+    "heat_dissipation_w": 4.5
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -18.5,
+        18.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        18.5,
+        18.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -18.5,
+        -18.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        18.5,
+        -18.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M3"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "id": "stm32_bluepill",
+  "name": "STM32F103C8T6 Blue Pill (53x22.8 mm)",
+  "category": "board",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "STM32 Blue Pill Standard Mechanical Spec",
+  "step_file": "stm32_bluepill.step",
+  "unit_price_usd": 3.8,
+  "dimensions_mm": {
+    "length": 53.0,
+    "width": 22.8,
+    "height": 11.0
+  },
+  "physics": {
+    "mass_kg": 0.008,
+    "com_mm": [
+      0.0,
+      0.0,
+      2.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 3.3,
+    "heat_dissipation_w": 0.35
+  },
+  "mate_connectors": []
+}

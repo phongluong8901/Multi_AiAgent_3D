@@ -1,0 +1,86 @@
+{
+  "id": "jetson_orin_nano",
+  "name": "NVIDIA Jetson Orin Nano DevKit (100x79 mm)",
+  "category": "board",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "NVIDIA Jetson Orin Nano Carrier Spec (86x58mm M2.5)",
+  "step_file": "jetson_orin_nano.step",
+  "unit_price_usd": 249.0,
+  "dimensions_mm": {
+    "length": 100.0,
+    "width": 79.0,
+    "height": 21.0
+  },
+  "physics": {
+    "mass_kg": 0.145,
+    "com_mm": [
+      0.0,
+      0.0,
+      6.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 12.0,
+    "avg_current_a": 1.2,
+    "peak_current_a": 2.5,
+    "heat_dissipation_w": 15.0
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -43.0,
+        29.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        43.0,
+        29.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -43.0,
+        -29.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        43.0,
+        -29.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2.5"
+    }
+  ]
+}

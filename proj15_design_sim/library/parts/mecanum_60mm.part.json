@@ -1,0 +1,42 @@
+{
+  "id": "mecanum_60mm",
+  "name": "Bánh xe Mecanum 60mm (Ø60 x 31 mm)",
+  "category": "wheel",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard 60mm Aluminum/TPU Mecanum Wheel",
+  "step_file": "mecanum_60mm.step",
+  "unit_price_usd": 8.0,
+  "dimensions_mm": {
+    "length": 60.0,
+    "width": 31.0,
+    "height": 60.0,
+    "bore_mm": 6.0
+  },
+  "physics": {
+    "mass_kg": 0.068,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 0.0
+  },
+  "mate_connectors": [
+    {
+      "name": "hub_center",
+      "pos_mm": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "joint_type": "continuous"
+    }
+  ]
+}

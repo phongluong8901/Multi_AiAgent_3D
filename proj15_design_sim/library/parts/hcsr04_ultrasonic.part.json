@@ -1,0 +1,84 @@
+{
+  "id": "hcsr04_ultrasonic",
+  "name": "Cảm biến siêu âm HC-SR04 (45x20x15 mm)",
+  "category": "sensor",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "HC-SR04 Official Datasheet (Ø16mm x2, tâm cách 26mm)",
+  "step_file": "hcsr04_ultrasonic.step",
+  "unit_price_usd": 1.5,
+  "dimensions_mm": {
+    "length": 45.0,
+    "width": 15.0,
+    "height": 20.0
+  },
+  "physics": {
+    "mass_kg": 0.009,
+    "com_mm": [
+      0.0,
+      2.0,
+      0.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 5.0,
+    "heat_dissipation_w": 0.1
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -20.5,
+        0.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        20.5,
+        0.0,
+        8.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -20.5,
+        0.0,
+        -8.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        20.5,
+        0.0,
+        -8.0
+      ],
+      "normal": [
+        0,
+        1,
+        0
+      ],
+      "screw": "M2"
+    }
+  ]
+}

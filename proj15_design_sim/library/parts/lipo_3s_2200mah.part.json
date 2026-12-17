@@ -1,0 +1,34 @@
+{
+  "id": "lipo_3s_2200mah",
+  "name": "Pin LiPo 3S 11.1V 2200mAh 30C (105x34x24 mm)",
+  "category": "battery",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Standard 3S 2200mAh 30C XT60 Pack Spec",
+  "step_file": "lipo_3s_2200mah.step",
+  "unit_price_usd": 18.5,
+  "dimensions_mm": {
+    "length": 105.0,
+    "width": 34.0,
+    "height": 24.0
+  },
+  "physics": {
+    "mass_kg": 0.185,
+    "com_mm": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "battery_profile": {
+    "nominal_voltage_v": 11.1,
+    "full_voltage_v": 12.6,
+    "cutoff_voltage_v": 9.9,
+    "capacity_mah": 2200,
+    "internal_resistance_ohm": 0.035,
+    "max_continuous_a": 45.0
+  },
+  "electrical_thermal": {
+    "heat_dissipation_w": 2.0
+  },
+  "mate_connectors": []
+}

@@ -1,0 +1,84 @@
+{
+  "id": "arduino_nano",
+  "name": "Arduino Nano V3 (45x18 mm)",
+  "category": "board",
+  "source_type": "datasheet_parametric",
+  "datasheet_source": "Arduino Nano Official Spec (45x18mm)",
+  "step_file": "arduino_nano.step",
+  "unit_price_usd": 4.0,
+  "dimensions_mm": {
+    "length": 45.0,
+    "width": 18.0,
+    "height": 10.0
+  },
+  "physics": {
+    "mass_kg": 0.007,
+    "com_mm": [
+      0.0,
+      0.0,
+      2.0
+    ]
+  },
+  "electrical_thermal": {
+    "voltage_v": 5.0,
+    "heat_dissipation_w": 0.3
+  },
+  "mate_connectors": [
+    {
+      "name": "hole_fl",
+      "pos_mm": [
+        -21.0,
+        7.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_fr",
+      "pos_mm": [
+        21.0,
+        7.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_bl",
+      "pos_mm": [
+        -21.0,
+        -7.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    },
+    {
+      "name": "hole_br",
+      "pos_mm": [
+        21.0,
+        -7.5,
+        0.0
+      ],
+      "normal": [
+        0,
+        0,
+        1
+      ],
+      "screw": "M2"
+    }
+  ]
+}
