@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "desktop": "tsc --noEmit && vite build && ..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py",
+    "desktop:fast": "..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py",
+    "desktop:dev": "..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py --dev"
   },
   "dependencies": {
     "@react-three/drei": "^9.117.3",

@@ -9,4 +9,21 @@ export default defineConfig({
     strictPort: true,
     host: "127.0.0.1",
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes("node_modules/three") || id.includes("@react-three")) {
+            return "three-vendor";
+          }
+          if (id.includes("node_modules/lucide-react")) {
+            return "icons-vendor";
+          }
+          if (id.includes("node_modules/react")) {
+            return "react-vendor";
+          }
+        },
+      },
+    },
+  },
 });

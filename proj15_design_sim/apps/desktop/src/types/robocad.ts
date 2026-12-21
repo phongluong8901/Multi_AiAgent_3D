@@ -12,8 +12,18 @@ export interface PhysicsInfo {
 export interface FaceMetadata {
   face_id: number;
   area_mm2: number;
+  is_planar?: boolean;
   center_mm: [number, number, number];
   normal: [number, number, number];
+  cad_center_mm?: [number, number, number];
+  cad_normal?: [number, number, number];
+}
+
+export interface EdgeMetadata {
+  edge_id: number;
+  length_mm: number;
+  geom_type: string;
+  points: [number, number, number][];
 }
 
 export interface CadMeshData {
@@ -21,6 +31,7 @@ export interface CadMeshData {
   indices: number[] | Uint16Array | Uint32Array;
   face_ranges: [number, number, number][];
   face_metadata?: FaceMetadata[];
+  edge_metadata?: EdgeMetadata[];
 }
 
 export interface HoleSpec {
@@ -153,16 +164,130 @@ export interface SavedProjectSummary {
   name: string;
   drawing_code: string;
   kind: "project" | "single_part";
+  folder?: string;
   part_count: number;
   assembly_count: number;
   unit: string;
   saved_at: string;
 }
 
+export interface StlHoleCallout {
+  id: string;
+  view_id: "top_xy" | "front_xz" | "side_yz";
+  view_label: string;
+  u_mm: number;
+  v_mm: number;
+  diameter_mm: number;
+  edge_u_mm: number;
+  edge_v_mm: number;
+  note: string;
+}
+
+export interface StlHolePitch {
+  from_id: string;
+  to_id: string;
+  p1: [number, number];
+  p2: [number, number];
+  dist_mm: number;
+  du_mm: number;
+  dv_mm: number;
+}
+
+export interface StlSectionMetrics {
+  offset_mm: number;
+  min_wall_mm: number | null;
+  nominal_wall_mm: number | null;
+  cut_span_u: number;
+  cut_span_v: number;
+  segment_count: number;
+}
+
+export interface StlHoleGroup {
+  diameter_mm: number;
+  count: number;
+  ids: string[];
+  note: string;
+}
+
+export interface StlOrthoViewData {
+  id: "top_xy" | "front_xz" | "side_yz";
+  label: string;
+  section_label: string;
+  axes: [string, string];
+  span_mm: [number, number];
+  thickness_mm: number;
+  outer: [number, number][];
+  visible_edges?: [number, number, number, number][];
+  hidden_edges?: [number, number, number, number][];
+  step_dims?: { u_steps: number[]; v_steps: number[] };
+  holes: Array<
+    | { type: "circle"; x: number; y: number; radius: number }
+    | { type: "polygon"; points: [number, number][] }
+  >;
+  hole_callouts?: StlHoleCallout[];
+  hole_groups?: StlHoleGroup[];
+  hole_pitches?: StlHolePitch[];
+  section_segments: [number, number, number, number][];
+  section_metrics?: StlSectionMetrics;
+}
+
+export interface StlIso3DData {
+  label: string;
+  span_mm: [number, number];
+  visible_edges: [number, number, number, number][];
+  hidden_edges: [number, number, number, number][];
+}
+
+export interface StlOrthoViewsBundle {
+  dims_mm: [number, number, number];
+  primary_view: "top_xy" | "front_xz" | "side_yz";
+  hole_table?: StlHoleCallout[];
+  iso_3d?: StlIso3DData;
+  manufacturing?: {
+    tolerance_class: string;
+    tolerance_mm: number;
+    min_wall_mm: number | null;
+    nominal_wall_mm: number | null;
+    hole_count: number;
+    pitch_count: number;
+  };
+  views: {
+    top_xy: StlOrthoViewData;
+    front_xz: StlOrthoViewData;
+    side_yz: StlOrthoViewData;
+  };
+}
+
+export interface ImportedTemplateCatalogItem {
+  id: string;
+  slug: string;
+  name: string;
+  subtitle: string;
+  badge: string;
+  origin: "builtin" | "imported";
+  folder: string;
+  entry_xml: string;
+  default_pose: string;
+  available_poses: string[];
+  source_url?: string;
+  license?: string;
+  description: string;
+  stats?: { cadParts?: number; assemblyItems?: number; wires?: number };
+}
+
+export interface CadParameter {
+  name: string;
+  expr: string;
+  value_mm: number;
+  unit?: string;
+  note?: string;
+}
+
 export interface CadPartDocument {
   id: string;
   name: string;
   color: string;
+  parameters?: CadParameter[];
   sketches: CadSketch[];
   activeSketchId: string;
   features: CadFeature[];
@@ -177,9 +302,11 @@ export interface CadPartDocument {
   toolDiameterMm: number;
   // Latest built OpenCascade result (or authentic imported STL mesh) for this part
   cadResponse?: CadResponse | null;
+  mjcfSourceTemplateId?: string;
   importedMeshKey?: string;
   useImportedMesh?: boolean;
   originalStlResponse?: CadResponse | null;
+  stlOrthoViews?: StlOrthoViewsBundle | null;
 }
 
 export interface AssemblyWireRoute {
@@ -193,10 +320,23 @@ export interface AssemblyWireRoute {
   slack_mm: number;
 }
 
+export interface AssemblyMateConstraint {
+  id: string;
+  parentUid: string;
+  childUid: string;
+  kind: "rigid" | "revolute";
+  axis: "X" | "Y" | "Z";
+  angleDeg: number;
+  minDeg: number;
+  maxDeg: number;
+  baseRotDeg: [number, number, number];
+}
+
 export interface AssemblySceneItem {
   uid: string;
   source: "custom_part" | "hardware" | "accessory";
   ref_id: string;
+  mjcfSourceTemplateId?: string;
   mesh_key?: string;
   body_name?: string;
   name: string;
@@ -245,9 +385,11 @@ export interface CadResponse extends CadMeshData {
 export type SketchEntityType =
   | "rect"
   | "circle"
+  | "ellipse"
   | "regular_polygon"
   | "slot"
   | "polygon"
+  | "spline"
   | "iso_hole";
 export type SketchEntityOp = "add" | "cut";
 
@@ -261,29 +403,52 @@ export interface SketchEntity {
   height?: number;
   corner_radius?: number;
   radius?: number;
+  rx?: number;
+  ry?: number;
   sides?: number;
   length?: number;
   rotation_deg?: number;
   points?: [number, number][];
   thread_size?: string;
   hole_fit?: string;
+  exprs?: Record<string, string>;
 }
 
 export interface CadSketch {
   id: string;
   name: string;
   entities: SketchEntity[];
+  plane?: "XY" | "XZ" | "YZ" | "CUSTOM";
+  plane_origin?: [number, number, number];
+  plane_normal?: [number, number, number];
+}
+
+export interface LoftSectionSpec {
+  shape: "rect" | "ellipse" | "circle" | "sketch";
+  sketch_id?: string;
+  z_mm: number;
+  x_mm?: number;
+  y_mm?: number;
+  width_mm?: number;
+  height_mm?: number;
+  corner_radius_mm?: number;
 }
 
 export type CadFeatureType =
   | "extrude_boss"
   | "revolve_boss"
+  | "loft_boss"
+  | "sweep_boss"
+  | "dome"
   | "extrude_cut"
   | "hole_wizard"
   | "fillet"
   | "chamfer"
   | "shell"
-  | "mirror";
+  | "mirror"
+  | "pattern_3d"
+  | "mounting_boss"
+  | "split_body";
 
 export interface CadFeature {
   id: string;
@@ -294,6 +459,7 @@ export interface CadFeature {
   height_mm?: number;
   z_offset_mm?: number;
   symmetric?: boolean;
+  draft_deg?: number;
   apply_sketch_cuts?: boolean;
   angle_deg?: number;
   revolve_axis?: "Z" | "X";
@@ -305,10 +471,40 @@ export interface CadFeature {
   points?: [number, number][];
   radius_mm?: number;
   distance_mm?: number;
-  edges?: "vertical" | "top" | "bottom" | "all";
+  edges?: "vertical" | "top" | "bottom" | "all" | "selected";
+  edge_ids?: number[];
   wall_thickness_mm?: number;
   opening?: "top" | "bottom" | "front" | "right";
-  plane?: "XY" | "XZ" | "YZ";
+  plane?: "XY" | "XZ" | "YZ" | "CUSTOM";
+  custom_origin?: [number, number, number];
+  custom_normal?: [number, number, number];
+  // SolidWorks Curved Shell features (Loft / Sweep / Dome)
+  loft_sections?: LoftSectionSpec[];
+  loft_axis?: "Z" | "X" | "Y";
+  ruled?: boolean;
+  profile_shape?: "circle" | "ellipse" | "rect" | "sketch";
+  profile_w_mm?: number;
+  profile_h_mm?: number;
+  path_plane?: "XZ" | "YZ" | "XY";
+  path_points?: [number, number][];
+  dome_height_mm?: number;
+  dome_face?: "top" | "bottom";
+  width_mm?: number;
+  depth_mm_dome?: number;
+  // Phase 1 SolidWorks features (Pattern 3D / Mounting Boss / Split Body)
+  pattern_mode?: "linear" | "circular";
+  pattern_axis?: "Z" | "X" | "Y";
+  count?: number;
+  angle_span_deg?: number;
+  count_x?: number;
+  count_y?: number;
+  spacing_x_mm?: number;
+  spacing_y_mm?: number;
+  outer_d_mm?: number;
+  inner_d_mm?: number;
+  z_base_mm?: number;
+  keep?: "positive" | "negative";
+  exprs?: Record<string, string>;
 }
 
 export interface MaterialProfile {
@@ -419,6 +615,147 @@ export interface RobotTemplate {
   mates: AssemblyAnalysis["mates"];
 }
 
+export interface SimWeightConfig {
+  mass_scale: number;
+  payload_kg: number;
+  com_offset_mm: [number, number, number];
+}
+
+export interface SimActuatorConfig {
+  torque_scale: number;
+  speed_scale: number;
+  efficiency_override: number | null;
+  control_delay_ms_override: number | null;
+  damping_scale: number;
+  battery_id_override: string;
+}
+
+export interface SimSensorConfig {
+  encoder_ppr: number;
+  wheel_slip_ratio: number;
+  imu_accel_noise_std: number;
+  imu_gyro_noise_std: number;
+  imu_gyro_bias_rps: number;
+  enable_contact_sensor: boolean;
+}
+
+export interface SimControlConfig {
+  target_linear_mps: number;
+  target_lateral_mps: number;
+  target_angular_rps: number;
+  gait_freq_hz: number;
+  stride_mm: number;
+  step_height_mm: number;
+  kp_scale: number;
+}
+
+export interface SimBodyCatalogItem {
+  id: string;
+  uid?: string;
+  hardware_id?: string;
+  name: string;
+  role: string;
+  shape?: "box" | "sphere";
+  color: string;
+  dims_mm: [number, number, number];
+}
+
+export type SimHazardKind = "falling_weight" | "falling_sphere" | "wall_obstacle" | "speed_bump";
+
+export interface SimHazardObject {
+  id: string;
+  name: string;
+  kind: SimHazardKind;
+  pos_mm: [number, number, number];
+  dims_mm: [number, number, number];
+  mass_kg: number;
+  color?: string;
+}
+
+export interface SimImpactAssessment {
+  material_name: string;
+  shell_wall_mm: number;
+  peak_impact_force_n: number;
+  peak_accel_g: number;
+  impact_energy_j: number;
+  effective_contact_area_mm2: number;
+  estimated_impact_stress_mpa: number;
+  yield_xy_mpa: number;
+  yield_z_mpa: number;
+  safety_factor_xy: number;
+  safety_factor_z: number;
+  damage_level: "SAFE" | "PLASTIC_DEFORMATION" | "CRACK_DELAMINATION" | "FRACTURE_DESTROYED";
+  damaged_parts: Array<{
+    body_id: string;
+    name: string;
+    peak_force_n: number;
+    estimated_stress_mpa: number;
+    status: "SAFE" | "WARN" | "CRACK" | "FRACTURE";
+  }>;
+  verdict_vi: string;
+}
+
+export interface SimContactForceVector {
+  pos_mm: [number, number, number];
+  force_n: [number, number, number];
+  mag_n: number;
+}
+
+export interface SimJointForceItem {
+  joint_name: string;
+  pos_mm: [number, number, number];
+  torque_nm: number;
+  load_ratio: number;
+}
+
+export interface SimTrajectoryFrame {
+  t_s: number;
+  root_pos_mm: [number, number, number];
+  root_quat: [number, number, number, number];
+  contact_force_n: number;
+  contact_vectors?: SimContactForceVector[];
+  joint_forces?: SimJointForceItem[];
+  bodies: Array<{
+    id: string;
+    pos_mm: [number, number, number];
+    quat: [number, number, number, number];
+    load_ratio?: number;
+    force_n?: number;
+  }>;
+}
+
+export interface SimSensorTelemetryPoint {
+  t_s: number;
+  imu_ax: number;
+  imu_ay: number;
+  imu_az: number;
+  imu_gz: number;
+  true_x_m: number;
+  true_y_m: number;
+  est_x_m: number;
+  est_y_m: number;
+  contact_force_n: number;
+  encoder_rpm_avg: number;
+}
+
+export interface SimJointTrackingFrame {
+  t_s: number;
+  joints: Record<string, { actual: number; target: number }>;
+}
+
+export interface SimSummary {
+  robot_name?: string;
+  robot_id?: string;
+  part_count?: number;
+  total_mass_kg: number;
+  payload_kg: number;
+  actuator_count: number;
+  avg_speed_mps: number;
+  max_tilt_deg: number;
+  odom_drift_mm: number;
+  advisories: string[];
+}
+
 export interface SimulationResult {
   solver_backend: string;
   controller: string;
@@ -441,12 +778,14 @@ export interface SimulationResult {
   };
   actuators: Array<{
     joint_name: string;
+    hardware_id?: string;
     hardware_name: string;
     peak_torque_nm: number;
     rms_torque_nm: number;
     rated_stall_nm: number;
     utilization_pct: number;
     peak_rpm: number;
+    rated_rpm?: number;
     status: string;
   }>;
   bom: {
@@ -469,11 +808,59 @@ export interface SimulationResult {
     peak_torque_nm: number;
     chassis_z_mm: number;
   }>;
+  body_catalog?: SimBodyCatalogItem[];
+  trajectory_frames?: SimTrajectoryFrame[];
+  sensor_telemetry?: SimSensorTelemetryPoint[];
+  joint_tracking?: SimJointTrackingFrame[];
+  sim_summary?: SimSummary;
+  policy_runtime_info?: SimPolicyRuntimeInfo | null;
+  impact_assessment?: SimImpactAssessment | null;
   mjcf_xml: string;
+}
+
+export interface UploadedPolicyInfo {
+  id: string;
+  name: string;
+  filename: string;
+  format: "onnx" | "npz" | "json";
+  path: string;
+  size_bytes: number;
+  obs_dim: number | null;
+  act_dim: number | null;
+  runtime_ready: boolean;
+  runtime_backend: string;
+  action_scale: number;
+  control_hz: number;
+  obs_mode: string;
+  created_at: string;
+  warning: string;
+}
+
+export interface SimPolicyRuntimeInfo {
+  mode: string;
+  model_path: string | null;
+  obs_dim: number | null;
+  act_dim: number | null;
+  control_hz: number;
+  action_scale: number;
+  obs_mode: string;
+  warning: string;
 }
 
 export interface FeaResult {
   solver_backend: string;
+  fem_mesh_stats?: {
+    node_count: number;
+    tet_count: number;
+    dof_count: number;
+    fixed_node_count: number;
+    loaded_node_count: number;
+    solve_time_ms: number;
+    bc_mode?: string;
+    fixed_face_id?: number | null;
+    element_type?: string;
+    constitutive_model?: string;
+  };
   material_id: string;
   target_face_id: number | null;
   loads: {
@@ -520,6 +907,7 @@ export interface FeaResult {
   heatmaps: {
     stress_mpa: number[];
     temperature_c: number[];
+    displacement_mm?: number[];
   };
   calculix_deck_preview: string;
 }
@@ -560,4 +948,356 @@ export interface SnapshotComparison {
     delta_pct: number;
     winner: string;
   }>;
+}
+
+export type AiProviderId = "gemini" | "openai_compat" | "ollama" | "offline";
+
+export interface AiProviderPreset {
+  label: string;
+  default_base_url: string;
+  default_model: string;
+  suggested_models: string[];
+  requires_key: boolean;
+  requires_base_url: boolean;
+  env_key: string;
+}
+
+export interface AiConfigPublic {
+  provider: AiProviderId;
+  model: string;
+  base_url: string;
+  has_api_key: boolean;
+  api_key_preview: string;
+  max_repair_attempts: number;
+  presets: Record<AiProviderId, AiProviderPreset>;
+}
+
+export interface AiCompilePartReport {
+  part_id: string;
+  name: string;
+  ok: boolean;
+  dims_mm: [number, number, number];
+  mass_g: number;
+  volume_cm3: number;
+  ok_features: number;
+  failed_features: number;
+  errors: string[];
+  dfm_warnings: string[];
+}
+
+export interface AiDesignResponse {
+  summary: string;
+  design_notes: string[];
+  target_tab: "cad_2d" | "solid_3d" | "assembly_3d";
+  apply_mode: "replace_project" | "update_active_part" | "add_part";
+  project_name: string;
+  provider_used: string;
+  model_used: string;
+  parts: CadPartDocument[];
+  assemblyItems: AssemblySceneItem[];
+  assemblyWires: AssemblyWireRoute[];
+  compile_report: {
+    all_ok: boolean;
+    attempts: number;
+    repairs_performed: number;
+    parts: AiCompilePartReport[];
+    assembly_count: number;
+    wire_count: number;
+  };
+}
+
+export interface MathStateDef {
+  name: string;
+  label: string;
+  unit: string;
+  init: number;
+  expr: string;
+}
+
+export interface MathPreset {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  target_controller_kind: string;
+  equations_latex: string[];
+  params: Record<string, number>;
+  states: MathStateDef[];
+  control_expr: string;
+  aux_exprs: Record<string, string>;
+  dt_s: number;
+  duration_s: number;
+  primary_state: string;
+  ref_key: string;
+  plot_y_keys: string[];
+  phase_pair: [string, string];
+}
+
+export interface MathSimMetrics {
+  stable: boolean;
+  diverged: boolean;
+  diverge_message: string;
+  final_value: number;
+  peak_value: number;
+  ref_value: number | null;
+  overshoot_pct: number;
+  rise_time_s: number | null;
+  settling_time_s: number | null;
+  steady_state_error: number;
+  peak_control: number;
+  rms_control: number;
+  sample_count: number;
+  lqr_gains: Record<string, number> | null;
+}
+
+export interface MathSimResult {
+  name: string;
+  target_controller_kind: string;
+  params: Record<string, number>;
+  states: MathStateDef[];
+  t: number[];
+  series: Record<string, number[]>;
+  primary_state: string;
+  ref_key: string;
+  plot_y_keys: string[];
+  phase_pair: [string, string];
+  metrics: MathSimMetrics;
+  code: {
+    matlab_m: string;
+    cpp_h: string;
+    python_py: string;
+  };
+}
+
+export interface DeployedMathController {
+  id: string;
+  name: string;
+  kind: string;
+  params: Record<string, number>;
+  control_expr: string;
+  aux_exprs: Record<string, string>;
+}
+
+export interface AdvisorRequirementsInput {
+  target_safety_factor: number;
+  target_runtime_min: number;
+  ambient_temp_c: number;
+  process_filter: "all" | "3d_print_fdm" | "sheet_cut" | "metal_cnc";
+  actuator_filter: "all" | "motor" | "actuator";
+  manual_torque_nm?: number | null;
+  manual_rpm?: number | null;
+  manual_current_a?: number | null;
+  manual_shock_n?: number | null;
+  manual_voltage_v?: number | null;
+}
+
+export interface AdvisorRankedMotor {
+  id: string;
+  name: string;
+  category: string;
+  stall_torque_nm: number;
+  no_load_rpm: number;
+  nominal_voltage_v: number;
+  gear_efficiency: number;
+  control_delay_ms: number;
+  stall_current_a: number;
+  mass_g: number;
+  unit_price_usd: number;
+  torque_sf: number;
+  speed_ratio: number;
+  score: number;
+  verdict: "RECOMMENDED" | "ACCEPTABLE" | "UNDERSIZED";
+  reason: string;
+}
+
+export interface AdvisorRankedBattery {
+  id: string;
+  name: string;
+  nominal_voltage_v: number;
+  cutoff_voltage_v: number;
+  capacity_mah: number;
+  internal_resistance_ohm: number;
+  max_continuous_a: number;
+  min_voltage_v: number;
+  voltage_sag_v: number;
+  est_runtime_min: number;
+  brownout_safe: boolean;
+  mass_g: number;
+  unit_price_usd: number;
+  score: number;
+  verdict: "RECOMMENDED" | "ACCEPTABLE" | "UNDERSIZED";
+  reason: string;
+}
+
+export interface AdvisorRankedGeneric {
+  id: string;
+  name: string;
+  mass_g: number;
+  unit_price_usd: number;
+  score: number;
+  verdict: "RECOMMENDED" | "ACCEPTABLE" | "UNDERSIZED";
+  reason: string;
+  heat_w?: number;
+  is_sbc?: boolean;
+}
+
+export interface AdvisorRankedMaterial {
+  id: string;
+  category: string;
+  density_g_cm3: number;
+  yield_xy_mpa: number;
+  yield_z_mpa: number;
+  tg_celsius: number;
+  cost_per_kg_usd: number;
+  sf_xy: number;
+  sf_z: number;
+  tg_margin_c: number;
+  score: number;
+  verdict: "RECOMMENDED" | "ACCEPTABLE" | "UNDERSIZED";
+  reason: string;
+}
+
+export interface AdvisorResult {
+  derived_requirements: {
+    target_safety_factor: number;
+    target_runtime_min: number;
+    ambient_temp_c: number;
+    req_torque_nm: number;
+    design_torque_nm: number;
+    req_rpm: number;
+    design_rpm: number;
+    req_voltage_v: number;
+    req_peak_current_a: number;
+    req_avg_current_a: number;
+    req_shock_force_n: number;
+    est_bending_stress_mpa: number;
+    total_mass_kg: number;
+    sources_used: {
+      tab4_sim: boolean;
+      tab5_mathlab: boolean;
+      tab2_cad: boolean;
+    };
+  };
+  control_tuning_notes: string[];
+  motors_ranked: AdvisorRankedMotor[];
+  batteries_ranked: AdvisorRankedBattery[];
+  drivers_ranked: AdvisorRankedGeneric[];
+  boards_ranked: AdvisorRankedGeneric[];
+  materials_ranked: AdvisorRankedMaterial[];
+  recommended_bundle: {
+    actuator_qty: number;
+    motor: AdvisorRankedMotor | null;
+    battery: AdvisorRankedBattery | null;
+    driver: AdvisorRankedGeneric | null;
+    board: AdvisorRankedGeneric | null;
+    material: AdvisorRankedMaterial | null;
+    estimated_bom_usd: number;
+    total_hardware_mass_g: number;
+    est_runtime_min: number;
+    motor_torque_sf: number;
+    material_sf_xy: number;
+    summary: string;
+  };
+}
+
+export interface SlamObstacle {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface SlamMapPreset {
+  id: string;
+  name: string;
+  description: string;
+  width_m: number;
+  height_m: number;
+  resolution_m: number;
+  obstacles: SlamObstacle[];
+  waypoints: [number, number][];
+}
+
+export interface SlamOcclusionSector {
+  start_deg: number;
+  end_deg: number;
+  blocker_name: string;
+  min_dist_mm: number;
+}
+
+export interface SlamOcclusionReport {
+  lidar_found: boolean;
+  lidar_name: string;
+  lidar_mount_mm: [number, number, number];
+  occluded_deg: number;
+  occluded_pct: number;
+  clear_pct: number;
+  blocked_sectors: SlamOcclusionSector[];
+  advisories: string[];
+}
+
+export interface SlamFrame {
+  t_s: number;
+  true_pose: [number, number, number];
+  odom_pose: [number, number, number];
+  slam_pose: [number, number, number];
+  scan_ranges_m: number[];
+  odom_err_m: number;
+  slam_err_m: number;
+}
+
+export interface SlamRunResult {
+  preset_id: string;
+  width_m: number;
+  height_m: number;
+  resolution_m: number;
+  grid_w: number;
+  grid_h: number;
+  cells_b64: string;
+  scan_rel_angles_rad: number[];
+  obstacles: SlamObstacle[];
+  waypoints: [number, number][];
+  occlusion: SlamOcclusionReport;
+  metrics: {
+    ate_odom_rmse_m: number;
+    ate_slam_rmse_m: number;
+    ate_improvement_pct: number;
+    max_odom_err_m: number;
+    max_slam_err_m: number;
+    map_coverage_pct: number;
+    path_length_m: number;
+    step_count: number;
+  };
+  frames: SlamFrame[];
+  ros2_bridge_preview: {
+    scan: Record<string, unknown>;
+    odom: Record<string, unknown>;
+    cmd_vel: Record<string, unknown>;
+  };
+}
+
+export interface AiPipelineStage {
+  tab_index: number;
+  tab_id: "cad_2d" | "solid_3d" | "assembly_3d" | "sim_4d" | "math_lab" | "advisor_6" | "slam_7";
+  title: string;
+  status: "PASS" | "WARN" | "ERROR";
+  detail: string;
+}
+
+export interface AiPipelineResponse {
+  project_name: string;
+  robot_archetype: string;
+  design_source: "official_mjcf" | "ai_generated";
+  summary: string;
+  notes: string[];
+  stages: AiPipelineStage[];
+  official_mjcf_payload: Record<string, unknown> | null;
+  cad_design: AiDesignResponse | null;
+  sim_result: SimulationResult;
+  math_result: MathSimResult;
+  deployed_controller: DeployedMathController;
+  advisor_result: AdvisorResult;
+  slam_result: SlamRunResult;
 }

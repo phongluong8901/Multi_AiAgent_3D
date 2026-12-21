@@ -58,29 +58,82 @@ body,
   flex-direction: column;
   width: 100vw;
   height: 100vh;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+input,
+textarea,
+select,
+code {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* Header Toolbar */
 .topbar {
   height: 46px;
+  min-height: 46px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
-  gap: 12px;
+  padding: 0 10px;
+  gap: 8px;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.topbar .btn-row {
+  flex-wrap: nowrap;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.topbar .btn-row::-webkit-scrollbar {
+  display: none;
+}
+
+.topbar .btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.topbar .seg-btn {
+  padding: 4px 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: 7px;
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--text-primary);
   letter-spacing: -0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+@keyframes robocad-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.spin {
+  animation: robocad-spin 1s linear infinite;
 }
 
 .brand-icon {
@@ -160,7 +213,8 @@ body,
   flex: 1;
   position: relative;
   min-width: 0;
-  background: var(--bg-canvas);
+  background: radial-gradient(circle at 50% 42%, #111a2b 0%, var(--bg-canvas) 75%);
+  box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.03);
 }
 
 /* Floating Viewport Toolbars & HUD */

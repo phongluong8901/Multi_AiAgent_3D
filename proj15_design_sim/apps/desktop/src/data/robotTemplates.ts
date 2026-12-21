@@ -206,7 +206,43 @@ export function createSlamRoverTemplate(): FullRobotTemplate {
   };
 }
 
+export function createOrionQuadrupedTemplate(): FullRobotTemplate {
+  // Toàn bộ 13 bản vẽ 2D/3D (3 hình chiếu + 3D Iso + 3 mặt cắt + dò lỗ) và 21 khối STL lắp ghép 12-DOF
+  // được nạp trực tiếp từ kho chính thức github.com/AshishA26/Orion-Quadruped (library/templates/orion_quadruped/)
+  return {
+    id: "orion_quadruped",
+    name: "Orion Quadruped 12-DOF (Chính hãng GitHub)",
+    subtitle: "13 bản vẽ kỹ thuật 3 mặt + 3D bóc từ STL gốc • 21 thành phần 3D • 12-DOF • LiDAR + Stereo Cam • 2.76 kg",
+    badge: "CHÍNH HÃNG URDF",
+    mjcfEndpoint: "/api/templates/mjcf/orion_quadruped?pose=STAND",
+    stats: { cadParts: 13, assemblyItems: 21, wires: 6 },
+    description:
+      "Chó robot 4 chân 12 bậc tự do (12-DOF) nạp trực tiếp từ github.com/AshishA26/Orion-Quadruped (SolidWorks -> ROS2 URDF + 21 file .STL gốc): Tab 1 dùng chung thuật toán bóc 3 hình chiếu vuông góc + 3D Isometric + 3 mặt cắt + tự dò lỗ & đo thành vỏ cho khung thân Jetson Orin, nắp lưng, LiDAR, cụm vai/đùi/cẳng chân; Tab 2 xem & cắt chéo từng khối 3D; Tab 3 lắp ghép đủ 21 chi tiết + 6 dây bus & đổi tư thế STAND / CROUCH / SIT / ZERO.",
+    highlights: [
+      "Tab 1: 13 bản vẽ kỹ thuật 3 mặt + 3D bóc tự động từ STL thật (Khung thân 400x190x106.7mm - 32 lỗ, Nắp, LiDAR, Đùi/Cẳng chân)",
+      "Tab 2: Khối 3D STL gốc xuất từ SolidWorks + Mặt cắt chéo 1/4 + Xuất DXF 1:1 / STL / STEP",
+      "Tab 3: Cụm lắp ghép 12-DOF đầy đủ 21 thành phần STL + 6 dây bus nguồn/LiDAR/CSI + Kiểm tra trọng tâm",
+      "Hỗ trợ Phân rã 3D, Mặt cắt chéo SolidWorks và đổi tư thế động học STAND / CROUCH / SIT / ZERO",
+    ],
+    unit: "mm",
+    paperSheet: "A3_L",
+    titleBlock: {
+      drawingCode: "ORION-Q12-01",
+      drawingTitle: "ORION QUADRUPED 12-DOF (OFFICIAL URDF)",
+      author: "AshishA26 / RoboCAD Studio",
+      scale: "1:1",
+      revision: "Rev 2026-12",
+      date: new Date().toISOString().slice(0, 10),
+      standardNote: "ROS2 URDF / SolidWorks | ISO 2768-mK",
+    },
+    parts: [],
+    assemblyItems: [],
+    assemblyWires: [],
+  };
+}
+
 export const ROBOT_TEMPLATES: FullRobotTemplate[] = [
   createMicroDuckTemplate(),
+  createOrionQuadrupedTemplate(),
   createSlamRoverTemplate(),
 ];

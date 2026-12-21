@@ -1,11 +1,40 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Download, FolderOpen, Layers, PenTool, Save, Sparkles } from "lucide-react";
-import { RobotTemplatesModal, SavedDrawingsModal } from "./components/LibraryDrawers";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, Award, Bot, Box, Calculator, Download, FolderOpen, Layers, PenTool, Radar, RotateCcw, Save, Search, Sparkles, X } from "lucide-react";
+import {
+  RobotTemplatesModal,
+  SavedDrawingsModal,
+  TemplateLoadOptions,
+} from "./components/LibraryDrawers";
 import { Tab2DWorkspace } from "./components/Tab2DWorkspace";
-import { Tab3DWorkspace } from "./components/Tab3DWorkspace";
-import { ProjectedHoleSpec, TabAssemblyWorkspace } from "./components/TabAssemblyWorkspace";
+import type { ProjectedHoleSpec } from "./components/TabAssemblyWorkspace";
+
+const AiCopilotDrawer = lazy(() =>
+  import("./components/AiCopilotDrawer").then((m) => ({ default: m.AiCopilotDrawer }))
+);
+const Tab3DWorkspace = lazy(() =>
+  import("./components/Tab3DWorkspace").then((m) => ({ default: m.Tab3DWorkspace }))
+);
+const TabAssemblyWorkspace = lazy(() =>
+  import("./components/TabAssemblyWorkspace").then((m) => ({ default: m.TabAssemblyWorkspace }))
+);
+const TabSimWorkspace = lazy(() =>
+  import("./components/TabSimWorkspace").then((m) => ({ default: m.TabSimWorkspace }))
+);
+const TabMathLabWorkspace = lazy(() =>
+  import("./components/TabMathLabWorkspace").then((m) => ({ default: m.TabMathLabWorkspace }))
+);
+const TabAdvisorWorkspace = lazy(() =>
+  import("./components/TabAdvisorWorkspace").then((m) => ({ default: m.TabAdvisorWorkspace }))
+);
+const TabSlamWorkspace = lazy(() =>
+  import("./components/TabSlamWorkspace").then((m) => ({ default: m.TabSlamWorkspace }))
+);
 import { FullRobotTemplate, ROBOT_TEMPLATES } from "./data/robotTemplates";
 import type {
+  AdvisorResult,
+  AiDesignResponse,
+  AiPipelineResponse,
+  AssemblyMateConstraint,
   AssemblySceneItem,
   AssemblyWireRoute,
   CadFeature,
@@ -13,11 +42,17 @@ import type {
   CadPartDocument,
   CadResponse,
   CadStandardsResponse,
+  DeployedMathController,
+  FeaResult,
   HardwarePartManifest,
+  ImportedTemplateCatalogItem,
   LibraryAccessoryItem,
   MaterialProfile,
+  MathSimResult,
   SavedProjectSummary,
+  SimulationResult,
   SketchEntity,
+  SlamRunResult,
 } from "./types/robocad";
 import {
   DEFAULT_TITLE_BLOCK,
@@ -25,8 +60,13 @@ import {
   PaperSheetId,
   TitleBlockMeta,
 } from "./utils/units";
-
-const API_BASE = "http://127.0.0.1:18472";
+import {
+  API_BASE,
+  isNativeDesktopApp,
+  openWorkspaceFolder,
+  saveExportBlob,
+} from "./utils/desktopBridge";
+import { applyParametersToPart } from "./utils/paramEval";
 
 interface OfficialMjcfCadPart extends CadPartDocument {
   stlPhysics?: CadResponse["physics"];
@@ -34,7 +74,9 @@ interface OfficialMjcfCadPart extends CadPartDocument {
 }
 
 interface OfficialMjcfResponse {
+  template_id?: string;
   pose: string;
+  available_poses?: string[];
   meshes: Record<
     string,
     {
@@ -46,6 +88,78 @@ interface OfficialMjcfResponse {
   cadParts?: OfficialMjcfCadPart[];
   assemblyItems: AssemblySceneItem[];
   assemblyWires: AssemblyWireRoute[];
+}
+
+const AUTOSAVE_KEY = "robocad_autosave_v1";
+
+interface PendingFaceSketch {
+  sketchId: string;
+  label: string;
+  origin: [number, number, number];
+  normal: [number, number, number];
+}
+
+interface AutosavePayload {
+  savedAt: string;
+  projectName: string;
+  doc: Record<string, unknown>;
+}
+
+interface PaletteCommand {
+  id: string;
+  group: string;
+  label: string;
+  hint: string;
+  run: () => void;
+}
+
+function buildBinaryStlBlob(mesh: CadMeshData): { blob: Blob; triCount: number } {
+  const verts = mesh.vertices;
+  const idx = mesh.indices;
+  const triCount = Math.floor(idx.length / 3);
+  const buffer = new ArrayBuffer(84 + triCount * 50);
+  const view = new DataView(buffer);
+  const header = "RoboCAD Studio Binary STL Export";
+  for (let i = 0; i < header.length; i++) {
+    view.setUint8(i, header.charCodeAt(i));
+  }
+  view.setUint32(80, triCount, true);
+
+  let offset = 84;
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idx[t * 3] * 3;
+    const i1 = idx[t * 3 + 1] * 3;
+    const i2 = idx[t * 3 + 2] * 3;
+
+    const x0 = verts[i0], y0 = verts[i0 + 1], z0 = verts[i0 + 2];
+    const x1 = verts[i1], y1 = verts[i1 + 1], z1 = verts[i1 + 2];
+    const x2 = verts[i2], y2 = verts[i2 + 1], z2 = verts[i2 + 2];
+
+    const ux = x1 - x0, uy = y1 - y0, uz = z1 - z0;
+    const vx = x2 - x0, vy = y2 - y0, vz = z2 - z0;
+    let nx = uy * vz - uz * vy;
+    let ny = uz * vx - ux * vz;
+    let nz = ux * vy - uy * vx;
+    const len = Math.hypot(nx, ny, nz) || 1;
+    nx /= len;
+    ny /= len;
+    nz /= len;
+
+    view.setFloat32(offset, nx, true); offset += 4;
+    view.setFloat32(offset, ny, true); offset += 4;
+    view.setFloat32(offset, nz, true); offset += 4;
+    view.setFloat32(offset, x0, true); offset += 4;
+    view.setFloat32(offset, y0, true); offset += 4;
+    view.setFloat32(offset, z0, true); offset += 4;
+    view.setFloat32(offset, x1, true); offset += 4;
+    view.setFloat32(offset, y1, true); offset += 4;
+    view.setFloat32(offset, z1, true); offset += 4;
+    view.setFloat32(offset, x2, true); offset += 4;
+    view.setFloat32(offset, y2, true); offset += 4;
+    view.setFloat32(offset, z2, true); offset += 4;
+    view.setUint16(offset, 0, true); offset += 2;
+  }
+  return { blob: new Blob([buffer], { type: "model/stl" }), triCount };
 }
 
 function decodeBase64ToBytes(b64: string): Uint8Array {
@@ -111,7 +225,7 @@ function hydrateOfficialMjcfAssembly(
               id: "stl_official",
               type: "stl_official",
               status: "OK",
-              message: "Khối 3D STL gốc từ pollen-robotics/microduck_rl",
+              message: "Khối 3D STL gốc từ gói mẫu GitHub (MJCF / URDF)",
             },
           ],
         }
@@ -133,7 +247,7 @@ function hydrateOfficialMjcfAssembly(
   };
 }
 
-type MainTab = "cad_2d" | "solid_3d" | "assembly_3d";
+type MainTab = "cad_2d" | "solid_3d" | "assembly_3d" | "sim_4d" | "math_lab" | "advisor_6" | "slam_7";
 
 const PART_COLORS = ["#64748b", "#0ea5e9", "#8b5cf6", "#14b8a6", "#f97316", "#ec4899"];
 
@@ -174,6 +288,7 @@ export default function App() {
   const [currentProjectName, setCurrentProjectName] = useState<string>("Ban_ve_1");
   const [showSavedDrawings, setShowSavedDrawings] = useState<boolean>(false);
   const [showTemplates, setShowTemplates] = useState<boolean>(false);
+  const [importedTemplates, setImportedTemplates] = useState<ImportedTemplateCatalogItem[]>([]);
   const [loadingTemplateId, setLoadingTemplateId] = useState<string | null>(null);
 
   // Thiết lập bản vẽ CAD toàn cục
@@ -188,14 +303,41 @@ export default function App() {
   const [activePartId, setActivePartId] = useState<string>(() => "");
   const [assemblyItems, setAssemblyItems] = useState<AssemblySceneItem[]>([]);
   const [assemblyWires, setAssemblyWires] = useState<AssemblyWireRoute[]>([]);
-  const [microduckPose, setMicroduckPose] = useState<string>("STAND");
+  const [assemblyMates, setAssemblyMates] = useState<AssemblyMateConstraint[]>([]);
+  const [tab2dViewMode, setTab2dViewMode] = useState<"sketch" | "ortho_3view" | "blueprint">("sketch");
+  const [activeMjcfInfo, setActiveMjcfInfo] = useState<{
+    templateId: string;
+    pose: string;
+    poses: string[];
+  }>({
+    templateId: "microduck_official",
+    pose: "STAND",
+    poses: ["STAND", "INIT", "SIT", "FOLD"],
+  });
 
   const [cacheInfo, setCacheInfo] = useState<{ hit: boolean; hit_rate?: number } | null>(null);
   const [loadingCad, setLoadingCad] = useState(false);
 
+  // Phase 1: Freeform Sketch-on-Face bridge, Autosave recovery & Command Palette
+  const [pendingFaceSketch, setPendingFaceSketch] = useState<PendingFaceSketch | null>(null);
+  const [recoveryOffer, setRecoveryOffer] = useState<AutosavePayload | null>(null);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [paletteQuery, setPaletteQuery] = useState("");
+  const [paletteActiveIdx, setPaletteActiveIdx] = useState(0);
+  const [showAiCopilot, setShowAiCopilot] = useState(false);
+  const [deployedControllers, setDeployedControllers] = useState<DeployedMathController[]>([]);
+  const [activeMathControllerId, setActiveMathControllerId] = useState<string | null>(null);
+  const [lastSimResult, setLastSimResult] = useState<SimulationResult | null>(null);
+  const [lastFemResult, setLastFemResult] = useState<FeaResult | null>(null);
+  const [suggestedFemForceN, setSuggestedFemForceN] = useState<number | null>(null);
+  const [lastMathResult, setLastMathResult] = useState<MathSimResult | null>(null);
+  const [lastAdvisorResult, setLastAdvisorResult] = useState<AdvisorResult | null>(null);
+  const [lastSlamResult, setLastSlamResult] = useState<SlamRunResult | null>(null);
+
   const reqSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mjcfMeshCacheRef = useRef<Map<string, CadMeshData>>(new Map());
+  const paletteInputRef = useRef<HTMLInputElement | null>(null);
 
   const activePart = useMemo(
     () => parts.find((p) => p.id === activePartId) ?? parts[0],
@@ -228,12 +370,14 @@ export default function App() {
 
   const refreshLibraries = useCallback(async () => {
     try {
-      const [matRes, stdRes, libRes, hwRes, projRes] = await Promise.all([
+      const [matRes, stdRes, libRes, hwRes, projRes, tplCatRes, ctrlRes] = await Promise.all([
         fetch(`${API_BASE}/api/materials`),
         fetch(`${API_BASE}/api/cad/standards`),
         fetch(`${API_BASE}/api/library/fasteners`),
         fetch(`${API_BASE}/api/registry/parts`),
         fetch(`${API_BASE}/api/projects`),
+        fetch(`${API_BASE}/api/templates/catalog`),
+        fetch(`${API_BASE}/api/mathlab/controllers`),
       ]);
       if (matRes.ok) setMaterials(await matRes.json());
       if (stdRes.ok) setStandards(await stdRes.json());
@@ -249,17 +393,29 @@ export default function App() {
         const pj = await projRes.json();
         setSavedProjects(pj.projects ?? []);
       }
+      if (tplCatRes.ok) {
+        const tc = await tplCatRes.json();
+        setImportedTemplates(tc.templates ?? []);
+      }
+      if (ctrlRes.ok) {
+        const cj = await ctrlRes.json();
+        setDeployedControllers(cj.controllers ?? []);
+      }
     } catch {
       // Handled by health check
     }
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let retryTimer: number | null = null;
+
     const bootstrap = async () => {
       try {
         const healthRes = await fetch(`${API_BASE}/health`);
         if (!healthRes.ok) throw new Error("Engine offline");
         const healthData = await healthRes.json();
+        if (cancelled) return;
         setEngineOnline(true);
 
         const caps: string[] = Array.isArray(healthData.capabilities) ? healthData.capabilities : [];
@@ -270,19 +426,29 @@ export default function App() {
           setStatusMsg("Cần khởi động lại engines/server.py bản mới");
         } else {
           setEngineError(null);
-          setStatusMsg(`Sẵn sàng — OpenCascade CAD + MuJoCo STL v${healthData.version ?? "3.5"}`);
+          setStatusMsg(
+            isNativeDesktopApp()
+              ? `App PC sẵn sàng — Edge WebView2 GPU + OpenCascade v${healthData.version ?? "3.6"}`
+              : `Sẵn sàng — OpenCascade CAD + MuJoCo STL v${healthData.version ?? "3.6"}`
+          );
         }
 
         await refreshLibraries();
       } catch {
+        if (cancelled) return;
         setEngineOnline(false);
         setEngineError(
-          "Không kết nối được Python Sidecar tại http://127.0.0.1:18472. Hãy chạy: engines\\.venv\\Scripts\\python.exe engines\\server.py"
+          "Đang kết nối Python Sidecar... Nếu chạy bản Web, hãy bật: engines\\.venv\\Scripts\\python.exe engines\\server.py"
         );
-        setStatusMsg("Chưa kết nối được Python Sidecar tại cổng 18472");
+        setStatusMsg("Đang thử kết nối lại Python Sidecar...");
+        retryTimer = window.setTimeout(bootstrap, 1400);
       }
     };
     bootstrap();
+    return () => {
+      cancelled = true;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+    };
   }, [refreshLibraries]);
 
   // Multi-Part CRUD
@@ -355,19 +521,126 @@ export default function App() {
     });
   };
 
+  // Freeform 2D Sketch-on-Face bridge between Tab 2 (SolidWorks 3D) and Tab 1 (AutoCAD 2D)
+  const handleStartFreeformFaceSketch = useCallback(
+    (plane: {
+      faceId: number | null;
+      label: string;
+      origin: [number, number, number];
+      normal: [number, number, number];
+    }) => {
+      if (!activePart) return;
+      const skId = `sk_ff_${Date.now().toString(36).slice(-5)}`;
+      const nextSketch = {
+        id: skId,
+        name: `Phác thảo trên ${plane.label}`,
+        entities: [] as SketchEntity[],
+        plane: "CUSTOM" as const,
+        plane_origin: plane.origin,
+        plane_normal: plane.normal,
+      };
+      patchActivePart({
+        sketches: [...activePart.sketches, nextSketch],
+        activeSketchId: skId,
+      });
+      setPendingFaceSketch({
+        sketchId: skId,
+        label: plane.label,
+        origin: plane.origin,
+        normal: plane.normal,
+      });
+      setTab2dViewMode("sketch");
+      setActiveTab("cad_2d");
+      setStatusMsg(
+        `Đang vẽ phác thảo tự do 2D trên ${plane.label}. Vẽ biên dạng xong bấm "Đùn khối" hoặc "Khoét cắt" trên thanh xanh phía trên.`
+      );
+    },
+    [activePart, patchActivePart]
+  );
+
+  const handleFinishFaceSketch = useCallback(
+    (op: "boss" | "cut", amountMm: number) => {
+      if (!activePart || !pendingFaceSketch) return;
+      const sk = activePart.sketches.find((s) => s.id === pendingFaceSketch.sketchId);
+      if (!sk || sk.entities.length === 0) {
+        setStatusMsg("Hãy vẽ ít nhất 1 biên dạng 2D (hình chữ nhật, tròn, elip, spline...) trước khi đùn/khoét.");
+        return;
+      }
+      const amt = Math.max(0.2, Number(amountMm) || 10);
+      const feat: CadFeature =
+        op === "boss"
+          ? {
+              id: `f_ff_${Date.now().toString(36).slice(-5)}`,
+              name: `Đùn lên ${pendingFaceSketch.label} (${amt}mm)`,
+              type: "extrude_boss",
+              sketch_id: pendingFaceSketch.sketchId,
+              plane: "CUSTOM",
+              custom_origin: pendingFaceSketch.origin,
+              custom_normal: pendingFaceSketch.normal,
+              height_mm: amt,
+              z_offset_mm: 0,
+              symmetric: false,
+              apply_sketch_cuts: true,
+            }
+          : {
+              id: `f_ff_${Date.now().toString(36).slice(-5)}`,
+              name: `Khoét từ ${pendingFaceSketch.label} (${amt}mm)`,
+              type: "extrude_cut",
+              sketch_id: pendingFaceSketch.sketchId,
+              plane: "CUSTOM",
+              custom_origin: pendingFaceSketch.origin,
+              custom_normal: pendingFaceSketch.normal,
+              through_all: false,
+              depth_mm: amt,
+            };
+      patchActivePart({ features: [...activePart.features, feat] });
+      setPendingFaceSketch(null);
+      setActiveTab("solid_3d");
+      setStatusMsg(
+        op === "boss"
+          ? `Đã đùn khối ${amt} mm lên mặt ${pendingFaceSketch.label}`
+          : `Đã khoét sâu ${amt} mm vào mặt ${pendingFaceSketch.label}`
+      );
+    },
+    [activePart, pendingFaceSketch, patchActivePart]
+  );
+
+  const handleCancelFaceSketch = useCallback(() => {
+    setPendingFaceSketch(null);
+    setActiveTab("solid_3d");
+    setStatusMsg("Đã hủy phác thảo tự do trên mặt 3D");
+  }, []);
+
   // Tự động thêm lệnh Đùn khối khi chuyển sang Tab 2 nếu phác thảo có biên dạng chưa đùn
-  const openSolid3DTab = useCallback(() => {
+  const openSolid3DTab = useCallback((thicknessMm?: number) => {
     if (activePart) {
+      const targetThickness =
+        typeof thicknessMm === "number" && Number.isFinite(thicknessMm) && thicknessMm >= 0.5
+          ? thicknessMm
+          : null;
       const validIds = new Set(activePart.sketches.map((s) => s.id));
+      let updatedThickness = false;
       const cleaned = activePart.features.map((f) => {
+        let nextF = f;
         if (
           (f.type === "extrude_boss" || f.type === "extrude_cut" || f.type === "revolve_boss") &&
           f.sketch_id &&
           !validIds.has(f.sketch_id)
         ) {
-          return { ...f, sketch_id: activePart.activeSketchId };
+          nextF = { ...nextF, sketch_id: activePart.activeSketchId };
         }
-        return f;
+        if (
+          targetThickness !== null &&
+          !updatedThickness &&
+          nextF.type === "extrude_boss" &&
+          (!nextF.sketch_id || nextF.sketch_id === activePart.activeSketchId)
+        ) {
+          updatedThickness = true;
+          if (nextF.height_mm !== targetThickness) {
+            nextF = { ...nextF, height_mm: targetThickness };
+          }
+        }
+        return nextF;
       });
       const referenced = new Set(
         cleaned
@@ -384,14 +657,14 @@ export default function App() {
             type: "extrude_boss",
             sketch_id: sk.id,
             plane: "XY",
-            height_mm: 5,
+            height_mm: targetThickness ?? 5,
             z_offset_mm: 0,
             symmetric: false,
             apply_sketch_cuts: true,
           });
         }
       }
-      if (added.length > 0 || cleaned !== activePart.features) {
+      if (added.length > 0 || cleaned.some((f, i) => f !== activePart.features[i])) {
         patchPart(activePart.id, { features: [...cleaned, ...added] });
       }
     }
@@ -455,6 +728,7 @@ export default function App() {
           indices: resp.indices,
           face_ranges: resp.face_ranges,
           face_metadata: resp.face_metadata,
+          edge_metadata: resp.edge_metadata,
         },
       };
       setAssemblyItems((prev) => [...prev, item]);
@@ -545,6 +819,7 @@ export default function App() {
           indices: data.indices,
           face_ranges: data.face_ranges,
           face_metadata: data.face_metadata,
+          edge_metadata: data.edge_metadata,
         };
         setAssemblyItems((prev) =>
           prev.map((it) =>
@@ -588,13 +863,14 @@ export default function App() {
   const buildSerializableDoc = (onlyPart?: CadPartDocument) => {
     const targetParts = onlyPart ? [onlyPart] : parts;
     const strippedParts = targetParts.map(
-      ({ cadResponse: _cr, originalStlResponse: _osr, ...rest }) => rest
+      ({ cadResponse: _cr, originalStlResponse: _osr, stlOrthoViews: _ov, ...rest }) => rest
     );
     const strippedAsm = onlyPart ? [] : assemblyItems.map(({ meshData: _m, ...rest }) => rest);
     const wires = onlyPart ? [] : assemblyWires;
+    const matesList = onlyPart ? [] : assemblyMates;
     return {
       format: "robocad-studio-project",
-      version: "3.5",
+      version: "4.7",
       saved_at: new Date().toISOString(),
       unit,
       paperSheet,
@@ -602,18 +878,20 @@ export default function App() {
       parts: strippedParts,
       assemblyItems: strippedAsm,
       assemblyWires: wires,
+      assemblyMates: matesList,
     };
   };
 
   // Nạp toàn bộ bản mẫu Robot (VD: MicroDuck chính hãng Pollen Robotics STL / Rover SLAM)
   const handleLoadRobotTemplate = async (
     tpl: FullRobotTemplate,
-    targetTab: "cad_2d" | "assembly_3d"
+    targetTab: "cad_2d" | "assembly_3d",
+    options: TemplateLoadOptions
   ) => {
     setLoadingTemplateId(tpl.id);
     setStatusMsg(
       tpl.mjcfEndpoint
-        ? `Đang nạp 16 bản vẽ STL 2D/3D và 67 chi tiết lắp ghép chính hãng từ "${tpl.name}"...`
+        ? `Đang nạp bản vẽ 3 hình chiếu/3 mặt cắt & ${tpl.stats?.assemblyItems ?? "các"} chi tiết STL từ "${tpl.name}" (tư thế ${options.pose})...`
         : `Đang dựng ${tpl.parts.length} chi tiết CAD của mẫu "${tpl.name}" bằng OpenCascade...`
     );
     try {
@@ -621,10 +899,14 @@ export default function App() {
       const clonedAsm: AssemblySceneItem[] = structuredClone(tpl.assemblyItems);
       const clonedWires: AssemblyWireRoute[] = structuredClone(tpl.assemblyWires);
 
-      const mjcfPromise: Promise<OfficialMjcfResponse | null> = tpl.mjcfEndpoint
-        ? fetch(`${API_BASE}${tpl.mjcfEndpoint}`).then(async (res) => {
+      const mjcfUrl = tpl.mjcfEndpoint
+        ? tpl.mjcfEndpoint.replace(/pose=[^&]+/, `pose=${encodeURIComponent(options.pose)}`)
+        : null;
+
+      const mjcfPromise: Promise<OfficialMjcfResponse | null> = mjcfUrl
+        ? fetch(`${API_BASE}${mjcfUrl}`).then(async (res) => {
             if (!res.ok) {
-              throw new Error(`HTTP ${res.status} khi nạp ${tpl.mjcfEndpoint}`);
+              throw new Error(`HTTP ${res.status} khi nạp ${mjcfUrl}`);
             }
             return (await res.json()) as OfficialMjcfResponse;
           })
@@ -692,8 +974,12 @@ export default function App() {
           finalParts = hydrated.cadParts;
         }
         finalAsm = hydrated.items;
-        finalWires = hydrated.wires;
-        setMicroduckPose(mjcfPayload.pose || "STAND");
+        finalWires = options.includeWires ? hydrated.wires : [];
+        setActiveMjcfInfo({
+          templateId: mjcfPayload.template_id || "microduck_official",
+          pose: mjcfPayload.pose || options.pose,
+          poses: mjcfPayload.available_poses ?? ["STAND", "INIT", "SIT", "FOLD"],
+        });
       } else {
         finalAsm = clonedAsm.map((it) => {
           if (it.source === "custom_part") {
@@ -709,51 +995,155 @@ export default function App() {
           }
           return it;
         });
-        finalWires = clonedWires;
+        finalWires = options.includeWires ? clonedWires : [];
       }
 
-      if (finalParts.length === 0) {
-        finalParts = [createBlankPart(1)];
+      if (options.mode === "merge") {
+        const suffix = Date.now().toString(36).slice(-4);
+        if (options.includeCadParts && finalParts.length > 0) {
+          const mergedParts = finalParts.map((p) => ({ ...p, id: `${p.id}_${suffix}` }));
+          setParts((prev) => [...prev, ...mergedParts]);
+        }
+        const uidMap = new Map<string, string>();
+        const shiftedAsm = finalAsm.map((it) => {
+          const nextUid = `${it.uid}_${suffix}`;
+          uidMap.set(it.uid, nextUid);
+          return { ...it, uid: nextUid };
+        });
+        const shiftedWires = finalWires.map((w) => ({
+          ...w,
+          uid: `${w.uid}_${suffix}`,
+          from_uid: uidMap.get(w.from_uid) ?? w.from_uid,
+          to_uid: uidMap.get(w.to_uid) ?? w.to_uid,
+        }));
+        setAssemblyItems((prev) => [...prev, ...shiftedAsm]);
+        setAssemblyWires((prev) => [...prev, ...shiftedWires]);
+        if (targetTab === "cad_2d" && options.includeCadParts && finalParts.some((p) => p.stlOrthoViews)) {
+          setTab2dViewMode("ortho_3view");
+        }
+        setActiveTab(targetTab);
+        setStatusMsg(
+          `Đã ghép thêm "${tpl.name}" vào dự án Custom hiện tại (${shiftedAsm.length} thành phần 3D, giữ nguyên bản vẽ của bạn)`
+        );
+      } else {
+        const nextParts = options.includeCadParts && finalParts.length > 0 ? finalParts : [createBlankPart(1)];
+        setUnit(tpl.unit);
+        setPaperSheet(tpl.paperSheet);
+        setTitleBlock(tpl.titleBlock);
+        setCurrentProjectName(`${tpl.id}_custom`);
+        setParts(nextParts);
+        setActivePartId(nextParts[0].id);
+        setAssemblyItems(finalAsm);
+        setAssemblyWires(finalWires);
+        setTab2dViewMode(Boolean(nextParts[0]?.stlOrthoViews) ? "ortho_3view" : "sketch");
+        setActiveTab(targetTab);
+        setStatusMsg(
+          `Đã nạp mẫu "${tpl.name}" (${nextParts.length} chi tiết 3 hình chiếu/mặt cắt, ${finalAsm.length} thành phần 3D, ${finalWires.length} dây điện)`
+        );
       }
-
-      setUnit(tpl.unit);
-      setPaperSheet(tpl.paperSheet);
-      setTitleBlock(tpl.titleBlock);
-      setCurrentProjectName(tpl.id);
-      setParts(finalParts);
-      setActivePartId(finalParts[0].id);
-      setAssemblyItems(finalAsm);
-      setAssemblyWires(finalWires);
-      setActiveTab(targetTab);
-      setStatusMsg(
-        `Đã nạp mẫu "${tpl.name}" (${finalParts.length} chi tiết STL 2D/3D, ${finalAsm.length} thành phần lắp ghép, ${finalWires.length} dây điện)`
-      );
     } catch (err) {
       setStatusMsg(
-        `Không nạp được mẫu STL MicroDuck (${err instanceof Error ? err.message : "Lỗi kết nối"}). Hãy khởi động lại engines/server.py!`
+        `Không nạp được mẫu STL (${err instanceof Error ? err.message : "Lỗi kết nối"}). Hãy khởi động lại engines/server.py!`
       );
     } finally {
       setLoadingTemplateId(null);
     }
   };
 
-  // Đổi tư thế thực từ MuJoCo Keyframe (STAND / INIT / SIT / FOLD) cho MicroDuck chính hãng
-  const handleSwitchMicroduckPose = async (pose: "STAND" | "INIT" | "SIT" | "FOLD") => {
+  // Nạp gói Template MJCF + STL do người dùng đã Import trong workspace/imported_templates/
+  const handleLoadImportedTemplate = async (
+    item: ImportedTemplateCatalogItem,
+    targetTab: "cad_2d" | "assembly_3d",
+    options: TemplateLoadOptions
+  ) => {
+    setLoadingTemplateId(item.id);
+    setStatusMsg(`Đang nạp gói Template đã import "${item.name}" từ ${item.folder}...`);
     try {
-      setStatusMsg(`Đang chuyển MicroDuck sang tư thế ${pose}...`);
-      const res = await fetch(`${API_BASE}/api/templates/microduck-official?pose=${pose}`);
+      const res = await fetch(
+        `${API_BASE}/api/templates/mjcf/${encodeURIComponent(item.slug)}?pose=${encodeURIComponent(options.pose)}`
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const payload = (await res.json()) as OfficialMjcfResponse;
+      const hydrated = hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current);
+      mjcfMeshCacheRef.current = hydrated.meshMap;
+
+      const nextParts =
+        options.includeCadParts && hydrated.cadParts.length > 0
+          ? hydrated.cadParts
+          : [createBlankPart(1)];
+      const nextWires = options.includeWires ? hydrated.wires : [];
+
+      if (options.mode === "merge") {
+        const suffix = Date.now().toString(36).slice(-4);
+        if (options.includeCadParts && hydrated.cadParts.length > 0) {
+          setParts((prev) => [...prev, ...hydrated.cadParts.map((p) => ({ ...p, id: `${p.id}_${suffix}` }))]);
+        }
+        setAssemblyItems((prev) => [
+          ...prev,
+          ...hydrated.items.map((it) => ({ ...it, uid: `${it.uid}_${suffix}` })),
+        ]);
+      } else {
+        setCurrentProjectName(`${item.slug}_custom`);
+        setTitleBlock((prev) => ({
+          ...prev,
+          drawingCode: item.slug.toUpperCase().slice(0, 12),
+          drawingTitle: item.name.toUpperCase(),
+        }));
+        setParts(nextParts);
+        setActivePartId(nextParts[0].id);
+        setAssemblyItems(hydrated.items);
+        setAssemblyWires(nextWires);
+      }
+      setActiveMjcfInfo({
+        templateId: item.slug,
+        pose: payload.pose || options.pose,
+        poses: payload.available_poses ?? item.available_poses ?? ["DEFAULT"],
+      });
+      if (options.includeCadParts && hydrated.cadParts.some((p) => p.stlOrthoViews)) {
+        setTab2dViewMode("ortho_3view");
+      }
+      setActiveTab(targetTab);
+      setStatusMsg(
+        `Đã nạp gói "${item.name}" (${hydrated.cadParts.length} chi tiết 3 hình chiếu, ${hydrated.items.length} thành phần 3D)`
+      );
+    } catch (err) {
+      setStatusMsg(
+        `Không nạp được gói Template "${item.name}" (${err instanceof Error ? err.message : "Lỗi"})`
+      );
+    } finally {
+      setLoadingTemplateId(null);
+    }
+  };
+
+  // Đổi tư thế thực từ MuJoCo Keyframe cho MicroDuck hoặc bất kỳ gói MJCF nào đã Import
+  const handleSwitchMjcfPose = async (pose: string) => {
+    const tid = activeMjcfInfo.templateId || "microduck_official";
+    try {
+      setStatusMsg(`Đang chuyển tư thế sang ${pose}...`);
+      const res = await fetch(
+        `${API_BASE}/api/templates/mjcf/${encodeURIComponent(tid)}?pose=${encodeURIComponent(pose)}`
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const payload = (await res.json()) as OfficialMjcfResponse;
       const hydrated = hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current);
       mjcfMeshCacheRef.current = hydrated.meshMap;
       setAssemblyItems((prev) => {
-        const extraUserItems = prev.filter((it) => !it.ref_id.startsWith("mjcf_microduck_"));
+        const extraUserItems = prev.filter((it) => {
+          const itemTid =
+            it.mjcfSourceTemplateId ||
+            (it.ref_id.startsWith("mjcf_microduck_") ? "microduck_official" : undefined);
+          return itemTid !== tid;
+        });
         return [...hydrated.items, ...extraUserItems];
       });
-      setMicroduckPose(pose);
-      setStatusMsg(`Đã chuyển MicroDuck sang tư thế ${pose} (67 chi tiết STL chính hãng)`);
+      setActiveMjcfInfo((prev) => ({
+        ...prev,
+        pose: payload.pose || pose,
+        poses: payload.available_poses ?? prev.poses,
+      }));
+      setStatusMsg(`Đã chuyển sang tư thế ${pose} (${hydrated.items.length} chi tiết STL)`);
     } catch {
-      setStatusMsg("Không đổi được tư thế MicroDuck (kiểm tra Python Sidecar)");
+      setStatusMsg("Không đổi được tư thế MJCF (kiểm tra Python Sidecar)");
     }
   };
 
@@ -771,7 +1161,7 @@ export default function App() {
       if (!res.ok) throw new Error("Save failed");
       setCurrentProjectName(name);
       await refreshLibraries();
-      setStatusMsg(`Đã lưu bản vẽ "${name}" vào Kho (workspace/projects/)`);
+      setStatusMsg(`Đã lưu dự án "${name}" vào workspace/drawings/projects/`);
     } catch {
       setStatusMsg("Không lưu được bản vẽ vào Kho (kiểm tra Python Sidecar)");
     }
@@ -791,7 +1181,7 @@ export default function App() {
       });
       if (!res.ok) throw new Error("Save failed");
       await refreshLibraries();
-      setStatusMsg(`Đã lưu riêng chi tiết "${name}" vào Kho bản vẽ`);
+      setStatusMsg(`Đã lưu riêng chi tiết "${name}" vào workspace/drawings/parts/`);
     } catch {
       setStatusMsg("Không lưu được chi tiết vào Kho");
     }
@@ -809,8 +1199,10 @@ export default function App() {
     if (parsed.titleBlock && typeof parsed.titleBlock === "object") {
       setTitleBlock({ ...DEFAULT_TITLE_BLOCK, ...(parsed.titleBlock as Partial<TitleBlockMeta>) });
     }
+
+    let loadedParts: CadPartDocument[] = [];
     if (Array.isArray(parsed.parts) && parsed.parts.length > 0) {
-      const loadedParts = parsed.parts as CadPartDocument[];
+      loadedParts = parsed.parts as CadPartDocument[];
       setParts(loadedParts);
       setActivePartId(loadedParts[0].id);
     } else if (Array.isArray(parsed.sketches) && parsed.sketches.length > 0) {
@@ -819,36 +1211,95 @@ export default function App() {
       p.activeSketchId = p.sketches[0].id;
       p.features = (parsed.features as CadFeature[]) ?? [];
       p.placedAccessories = (parsed.placedAccessories as CadPartDocument["placedAccessories"]) ?? [];
+      loadedParts = [p];
       setParts([p]);
       setActivePartId(p.id);
     }
-    if (Array.isArray(parsed.assemblyItems)) {
-      const loadedAsm = parsed.assemblyItems as AssemblySceneItem[];
-      setAssemblyItems(loadedAsm);
-      if (loadedAsm.some((it) => it.ref_id.startsWith("mjcf_microduck_") && !it.meshData)) {
-        fetch(`${API_BASE}/api/templates/microduck-official?pose=STAND`)
-          .then((r) => (r.ok ? (r.json() as Promise<OfficialMjcfResponse>) : null))
-          .then((payload) => {
-            if (!payload) return;
-            const { meshMap } = hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current);
-            mjcfMeshCacheRef.current = meshMap;
-            setAssemblyItems((prev) =>
-              prev.map((it) => {
-                if (!it.ref_id.startsWith("mjcf_microduck_") || it.meshData) return it;
-                const key = it.mesh_key || it.ref_id.replace(/^mjcf_microduck_/, "");
-                return { ...it, meshData: meshMap.get(key) ?? null };
-              })
-            );
-          })
-          .catch(() => {});
+
+    const loadedAsm: AssemblySceneItem[] = Array.isArray(parsed.assemblyItems)
+      ? (parsed.assemblyItems as AssemblySceneItem[])
+      : [];
+    setAssemblyItems(loadedAsm);
+
+    // Re-hydrate STL meshes + 3-view/3-section drawings for ANY referenced MJCF template (MicroDuck or user ZIP)
+    const neededTplIds = new Set<string>();
+    for (const p of loadedParts) {
+      if (p.mjcfSourceTemplateId) neededTplIds.add(p.mjcfSourceTemplateId);
+      else if (p.id.startsWith("md_stl_") || (p.importedMeshKey && p.importedMeshKey.endsWith("__upright"))) {
+        neededTplIds.add("microduck_official");
       }
-    } else {
-      setAssemblyItems([]);
     }
+    for (const it of loadedAsm) {
+      if (it.mjcfSourceTemplateId) neededTplIds.add(it.mjcfSourceTemplateId);
+      else if (it.ref_id.startsWith("mjcf_microduck_")) neededTplIds.add("microduck_official");
+    }
+
+    if (neededTplIds.size > 0) {
+      Promise.all(
+        Array.from(neededTplIds).map(async (tid) => {
+          try {
+            const res = await fetch(`${API_BASE}/api/templates/mjcf/${encodeURIComponent(tid)}?pose=STAND`);
+            if (!res.ok) return null;
+            const payload = (await res.json()) as OfficialMjcfResponse;
+            return { tid, payload, hydrated: hydrateOfficialMjcfAssembly(payload, mjcfMeshCacheRef.current) };
+          } catch {
+            return null;
+          }
+        })
+      ).then((results) => {
+        const valid = results.filter((r): r is NonNullable<typeof r> => r !== null);
+        if (valid.length === 0) return;
+
+        const combinedMeshMap = new Map(mjcfMeshCacheRef.current);
+        const cadPartByMeshKey = new Map<string, CadPartDocument>();
+        for (const r of valid) {
+          r.hydrated.meshMap.forEach((v, k) => combinedMeshMap.set(k, v));
+          for (const cp of r.hydrated.cadParts) {
+            if (cp.importedMeshKey) cadPartByMeshKey.set(cp.importedMeshKey, cp);
+          }
+        }
+        mjcfMeshCacheRef.current = combinedMeshMap;
+
+        const first = valid[0];
+        setActiveMjcfInfo({
+          templateId: first.tid,
+          pose: first.payload.pose || "STAND",
+          poses: first.payload.available_poses ?? ["STAND", "INIT", "SIT", "FOLD"],
+        });
+
+        setParts((prev) =>
+          prev.map((p) => {
+            if (!p.importedMeshKey) return p;
+            const refCp = cadPartByMeshKey.get(p.importedMeshKey);
+            if (!refCp) return p;
+            return {
+              ...p,
+              stlOrthoViews: p.stlOrthoViews ?? refCp.stlOrthoViews ?? null,
+              originalStlResponse: refCp.originalStlResponse ?? null,
+              cadResponse: p.useImportedMesh ? (refCp.originalStlResponse ?? p.cadResponse) : p.cadResponse,
+            };
+          })
+        );
+
+        setAssemblyItems((prev) =>
+          prev.map((it) => {
+            if (!it.ref_id.startsWith("mjcf_") || it.meshData) return it;
+            const key = it.mesh_key || it.ref_id.replace(/^mjcf_[^_]+_/, "");
+            return { ...it, meshData: combinedMeshMap.get(key) ?? null };
+          })
+        );
+      });
+    }
+
     if (Array.isArray(parsed.assemblyWires)) {
       setAssemblyWires(parsed.assemblyWires as AssemblyWireRoute[]);
     } else {
       setAssemblyWires([]);
+    }
+    if (Array.isArray(parsed.assemblyMates)) {
+      setAssemblyMates(parsed.assemblyMates as AssemblyMateConstraint[]);
+    } else {
+      setAssemblyMates([]);
     }
     if (typeof parsed.project_name === "string") setCurrentProjectName(parsed.project_name);
     setStatusMsg(`Đã mở bản vẽ: ${label}`);
@@ -898,29 +1349,233 @@ export default function App() {
     }
   };
 
-  // Global Ctrl+S shortcut to quick-save drawing
+  // Quick add a 3D feature from the SolidWorks Command Palette (S / Ctrl+K)
+  const addQuickFeatureFromPalette = useCallback(
+    (type: CadFeature["type"]) => {
+      if (!activePart) return;
+      const fid = `f_${type}_${Date.now().toString(36).slice(-4)}`;
+      const skId = activePart.activeSketchId || activePart.sketches[0]?.id;
+      let feat: CadFeature;
+      switch (type) {
+        case "extrude_boss":
+          feat = { id: fid, name: "Đùn khối (Extrude Boss)", type, sketch_id: skId, plane: "XY", height_mm: 10, z_offset_mm: 0, apply_sketch_cuts: true };
+          break;
+        case "loft_boss":
+          feat = {
+            id: fid,
+            name: "Đùn chuyển tiết diện (Loft)",
+            type,
+            loft_axis: "Z",
+            ruled: false,
+            loft_sections: [
+              { shape: "rect", z_mm: 0, width_mm: 80, height_mm: 60, corner_radius_mm: 10 },
+              { shape: "ellipse", z_mm: 24, width_mm: 52, height_mm: 36 },
+            ],
+          };
+          break;
+        case "sweep_boss":
+          feat = {
+            id: fid,
+            name: "Quét ống cong (Sweep)",
+            type,
+            profile_shape: "ellipse",
+            profile_w_mm: 14,
+            profile_h_mm: 10,
+            path_plane: "XZ",
+            path_points: [[0, 0], [20, 26], [52, 26], [70, 0]],
+          };
+          break;
+        case "dome":
+          feat = { id: fid, name: "Mái vòm (Dome)", type, dome_height_mm: 10, dome_face: "top" };
+          break;
+        case "pattern_3d":
+          feat = {
+            id: fid,
+            name: "Mảng lặp 3D (Pattern)",
+            type,
+            pattern_mode: "linear",
+            pattern_axis: "Z",
+            count_x: 2,
+            count_y: 2,
+            spacing_x_mm: 40,
+            spacing_y_mm: 40,
+            count: 4,
+            angle_span_deg: 360,
+          };
+          break;
+        case "mounting_boss":
+          feat = {
+            id: fid,
+            name: "Trụ bắt vít (Mounting Boss)",
+            type,
+            outer_d_mm: 7,
+            thread_size: threadSize || "M3",
+            height_mm: 12,
+            z_base_mm: 0,
+            points: [[-25, -20], [25, -20], [25, 20], [-25, 20]],
+          };
+          break;
+        case "split_body":
+          feat = {
+            id: fid,
+            name: "Tách vỏ (Split Body)",
+            type,
+            plane: "XY",
+            z_offset_mm: 10,
+            keep: "positive",
+          };
+          break;
+        case "shell":
+          feat = { id: fid, name: "Làm rỗng vỏ (Shell)", type, wall_thickness_mm: 2.2, opening: "bottom" };
+          break;
+        case "fillet":
+          feat = { id: fid, name: "Bo tròn cạnh (Fillet)", type, radius_mm: 2, edges: "top" };
+          break;
+        case "chamfer":
+          feat = { id: fid, name: "Vát mép (Chamfer)", type, distance_mm: 1, edges: "top" };
+          break;
+        case "hole_wizard":
+          feat = {
+            id: fid,
+            name: `Lỗ ISO ${threadSize}`,
+            type,
+            thread_size: threadSize || "M3",
+            hole_fit: holeFit || "clearance_normal",
+            face: "top",
+            through_all: true,
+            points: [[0, 0]],
+          };
+          break;
+        default:
+          return;
+      }
+      patchActivePart({ features: [...activePart.features, feat] });
+      setActiveTab("solid_3d");
+      setStatusMsg(`Đã thêm lệnh "${feat.name}" từ bảng lệnh nhanh`);
+    },
+    [activePart, holeFit, patchActivePart, threadSize]
+  );
+
+  // Autosave check on mount (localStorage key "robocad_autosave_v1")
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as AutosavePayload;
+      const doc = parsed?.doc;
+      if (!doc || typeof doc !== "object") return;
+      const docParts = Array.isArray(doc.parts) ? (doc.parts as CadPartDocument[]) : [];
+      const docAsm = Array.isArray(doc.assemblyItems) ? (doc.assemblyItems as AssemblySceneItem[]) : [];
+      const hasContent =
+        docAsm.length > 0 ||
+        docParts.some(
+          (p) =>
+            (Array.isArray(p.features) && p.features.length > 0) ||
+            (Array.isArray(p.sketches) && p.sketches.some((s) => Array.isArray(s.entities) && s.entities.length > 0))
+        );
+      if (hasContent && typeof parsed.savedAt === "string") {
+        setRecoveryOffer(parsed);
+      }
+    } catch {
+      // ignore corrupted autosave
+    }
+  }, []);
+
+  // Debounced autosave (2500 ms) whenever project has meaningful content
+  useEffect(() => {
+    const hasContent =
+      assemblyItems.length > 0 ||
+      parts.some(
+        (p) =>
+          p.features.length > 0 ||
+          p.sketches.some((s) => s.entities.length > 0)
+      );
+    if (!hasContent) return;
+
+    const timer = window.setTimeout(() => {
+      try {
+        const payload: AutosavePayload = {
+          savedAt: new Date().toISOString(),
+          projectName: currentProjectName || "Ban_ve_1",
+          doc: buildSerializableDoc() as unknown as Record<string, unknown>,
+        };
+        window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(payload));
+      } catch {
+        // ignore quota errors
+      }
+    }, 2500);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parts, assemblyItems, assemblyWires, unit, paperSheet, titleBlock, currentProjectName]);
+
+  const handleRestoreAutosave = () => {
+    if (!recoveryOffer) return;
+    applyParsedProjectDoc(recoveryOffer.doc, `Phiên tự lưu (${recoveryOffer.projectName})`);
+    setCurrentProjectName(recoveryOffer.projectName);
+    setRecoveryOffer(null);
+  };
+
+  const handleDismissAutosave = () => {
+    setRecoveryOffer(null);
+    try {
+      window.localStorage.removeItem(AUTOSAVE_KEY);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Global shortcuts: Ctrl+S (save), Ctrl+K or S outside inputs (Command Palette), Esc (close palette)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isInputFocused =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
         e.preventDefault();
         handleQuickSaveDrawing();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+        setPaletteQuery("");
+        setPaletteActiveIdx(0);
+        return;
+      }
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !isInputFocused && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        setShowCommandPalette(true);
+        setPaletteQuery("");
+        setPaletteActiveIdx(0);
+        return;
+      }
+      if (e.key === "Escape" && showCommandPalette) {
+        setShowCommandPalette(false);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [handleQuickSaveDrawing]);
+  }, [handleQuickSaveDrawing, showCommandPalette]);
 
-  // Download standalone .robocad.json file
-  const handleSaveProject = () => {
+  useEffect(() => {
+    if (showCommandPalette) {
+      window.setTimeout(() => paletteInputRef.current?.focus(), 20);
+    }
+  }, [showCommandPalette]);
+
+  // Download standalone .robocad.json file (Native Windows Save Dialog in PC App mode)
+  const handleSaveProject = async () => {
     const doc = buildSerializableDoc();
     const blob = new Blob([JSON.stringify(doc, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${currentProjectName || titleBlock.drawingCode || "robocad"}.robocad.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-    setStatusMsg(`Đã tải file ${currentProjectName}.robocad.json`);
+    const filename = `${currentProjectName || titleBlock.drawingCode || "robocad"}.robocad.json`;
+    const res = await saveExportBlob(blob, filename);
+    if (res.cancelled) return;
+    setStatusMsg(res.path ? `Đã lưu dự án tại ${res.path}` : `Đã tải file ${filename}`);
   };
 
   const handleLoadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -937,7 +1592,23 @@ export default function App() {
   };
 
   const exportFile = async (fmt: "stl" | "step" | "3mf" | "dxf") => {
-    if (!activePart || activePart.features.length === 0) {
+    if (!activePart) return;
+    // Direct authentic binary STL export when inspecting an official/imported STL mesh
+    if (fmt === "stl" && activePart.useImportedMesh && activePart.cadResponse && activePart.cadResponse.vertices.length > 0) {
+      const { blob, triCount } = buildBinaryStlBlob(activePart.cadResponse);
+      const safeName = activePart.name.replace(/[^a-zA-Z0-9_-]+/g, "_");
+      const filename = `${safeName}_official.stl`;
+      const saved = await saveExportBlob(blob, filename);
+      if (saved.cancelled) return;
+      setStatusMsg(
+        saved.path
+          ? `Đã lưu file STL gốc tại ${saved.path} (${triCount} tam giác, ${(blob.size / 1024).toFixed(1)} KB)`
+          : `Đã tải trực tiếp file STL gốc "${filename}" (${triCount} tam giác, ${(blob.size / 1024).toFixed(1)} KB)`
+      );
+      return;
+    }
+
+    if (activePart.features.length === 0) {
       setStatusMsg("Cần dựng ít nhất 1 khối 3D trước khi xuất file");
       return;
     }
@@ -973,8 +1644,365 @@ export default function App() {
           indices: activeResp.indices,
           face_ranges: activeResp.face_ranges,
           face_metadata: activeResp.face_metadata,
+          edge_metadata: activeResp.edge_metadata,
         }
       : null;
+
+  const handleApplyAiDesign = useCallback(
+    async (result: AiDesignResponse) => {
+      const incomingParts = Array.isArray(result.parts) ? result.parts : [];
+      const builtEntries = await Promise.all(
+        incomingParts.map(async (rawP, idx) => {
+          const p: CadPartDocument = {
+            id: rawP.id || `ai_part_${idx + 1}`,
+            name: rawP.name || `Chi tiết AI ${idx + 1}`,
+            color: rawP.color || PART_COLORS[idx % PART_COLORS.length],
+            sketches: Array.isArray(rawP.sketches) && rawP.sketches.length > 0 ? rawP.sketches : [],
+            activeSketchId:
+              rawP.activeSketchId || (rawP.sketches && rawP.sketches[0]?.id) || "",
+            features: Array.isArray(rawP.features) ? rawP.features : [],
+            placedAccessories: [],
+            materialId: rawP.materialId || activePart?.materialId || "PETG_Tough",
+            process: rawP.process || activePart?.process || "3d_print_fdm",
+            infill: typeof rawP.infill === "number" ? rawP.infill : 0.4,
+            orientation: rawP.orientation || "XY",
+            applyTolerance: rawP.applyTolerance !== false,
+            kerfMm: typeof rawP.kerfMm === "number" ? rawP.kerfMm : 0.15,
+            nozzleMm: typeof rawP.nozzleMm === "number" ? rawP.nozzleMm : 0.4,
+            toolDiameterMm: typeof rawP.toolDiameterMm === "number" ? rawP.toolDiameterMm : 3.175,
+            useImportedMesh: false,
+            cadResponse: null,
+          };
+          if (p.features.length === 0) {
+            return { part: p, resp: null as CadResponse | null };
+          }
+          try {
+            const res = await fetch(`${API_BASE}/api/cad/build-model`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                sketches: p.sketches,
+                features: p.features,
+                material_id: p.materialId,
+                infill: p.infill,
+                process: p.process,
+                orientation: p.orientation,
+                apply_tolerance: p.applyTolerance,
+                kerf_mm: p.kerfMm,
+                nozzle_mm: p.nozzleMm,
+                tool_diameter_mm: p.toolDiameterMm,
+                include_nut: false,
+              }),
+            });
+            if (!res.ok) return { part: p, resp: null as CadResponse | null };
+            const data = (await res.json()) as CadResponse;
+            p.cadResponse = data;
+            return { part: p, resp: data };
+          } catch {
+            return { part: p, resp: null as CadResponse | null };
+          }
+        })
+      );
+
+      const hydratedParts = builtEntries.map((e) => e.part);
+      const builtByPartId = new Map<
+        string,
+        { mesh: CadMeshData; dims: [number, number, number]; massG: number }
+      >();
+      for (const { part, resp } of builtEntries) {
+        if (resp && !resp.empty && resp.vertices.length > 0) {
+          builtByPartId.set(part.id, {
+            mesh: {
+              vertices: resp.vertices,
+              indices: resp.indices,
+              face_ranges: resp.face_ranges,
+              face_metadata: resp.face_metadata,
+              edge_metadata: resp.edge_metadata,
+            },
+            dims: resp.physics?.dimensions_mm ?? [60, 40, 5],
+            massG: Number(((resp.physics?.mass_kg ?? 0.02) * 1000).toFixed(1)),
+          });
+        }
+      }
+
+      const hydrateAsmItems = (items: AssemblySceneItem[]): AssemblySceneItem[] =>
+        items.map((it) => {
+          if (it.source === "custom_part") {
+            const built = builtByPartId.get(it.ref_id);
+            if (built) {
+              return {
+                ...it,
+                meshData: built.mesh,
+                dimensions_mm: {
+                  length: built.dims[0],
+                  width: built.dims[1],
+                  height: built.dims[2],
+                },
+                mass_g: built.massG,
+              };
+            }
+          }
+          return it;
+        });
+
+      if (result.apply_mode === "update_active_part" && activePart && hydratedParts.length >= 1) {
+        const updated = hydratedParts[0];
+        const nextActiveId = activePart.id;
+        patchPart(nextActiveId, {
+          name: updated.name,
+          sketches: updated.sketches,
+          activeSketchId: updated.activeSketchId,
+          features: updated.features,
+          materialId: updated.materialId,
+          process: updated.process,
+          infill: updated.infill,
+          orientation: updated.orientation,
+          useImportedMesh: false,
+          cadResponse: updated.cadResponse,
+        });
+        const built = builtByPartId.get(updated.id);
+        if (built) {
+          setAssemblyItems((prev) =>
+            prev.map((it) =>
+              it.source === "custom_part" && it.ref_id === nextActiveId
+                ? {
+                    ...it,
+                    name: updated.name,
+                    meshData: built.mesh,
+                    dimensions_mm: {
+                      length: built.dims[0],
+                      width: built.dims[1],
+                      height: built.dims[2],
+                    },
+                    mass_g: built.massG,
+                  }
+                : it
+            )
+          );
+        }
+        if (result.assemblyItems.length > 0) {
+          setAssemblyItems(hydrateAsmItems(result.assemblyItems));
+          setAssemblyWires(result.assemblyWires);
+        }
+        setActiveTab(result.target_tab || "solid_3d");
+        setStatusMsg(`AI Co-Pilot đã cập nhật "${updated.name}": ${result.summary}`);
+      } else if (result.apply_mode === "add_part" && hydratedParts.length > 0) {
+        setParts((prev) => [...prev, ...hydratedParts]);
+        setActivePartId(hydratedParts[0].id);
+        if (result.assemblyItems.length > 0) {
+          setAssemblyItems((prev) => [...prev, ...hydrateAsmItems(result.assemblyItems)]);
+        }
+        if (result.assemblyWires.length > 0) {
+          setAssemblyWires((prev) => [...prev, ...result.assemblyWires]);
+        }
+        setActiveTab(result.target_tab || "solid_3d");
+        setStatusMsg(`AI Co-Pilot đã thêm ${hydratedParts.length} chi tiết: ${result.summary}`);
+      } else {
+        const nextParts = hydratedParts.length > 0 ? hydratedParts : [createBlankPart(1)];
+        setParts(nextParts);
+        setActivePartId(nextParts[0].id);
+        setAssemblyItems(hydrateAsmItems(result.assemblyItems || []));
+        setAssemblyWires(result.assemblyWires || []);
+        if (result.project_name) setCurrentProjectName(result.project_name);
+        setTitleBlock((prev) => ({
+          ...prev,
+          drawingTitle: (result.project_name || result.summary || prev.drawingTitle).toUpperCase().slice(0, 48),
+        }));
+        if (result.target_tab === "cad_2d") setTab2dViewMode("sketch");
+        setActiveTab(result.target_tab || (result.assemblyItems.length > 0 ? "assembly_3d" : "solid_3d"));
+        setStatusMsg(`AI Co-Pilot đã dựng sản phẩm mới: ${result.summary}`);
+      }
+    },
+    [activePart, patchPart]
+  );
+
+  const handleApplyAiPipeline = useCallback(
+    async (res: AiPipelineResponse) => {
+      if (res.design_source === "official_mjcf" && res.official_mjcf_payload) {
+        const hydrated = hydrateOfficialMjcfAssembly(
+          res.official_mjcf_payload as unknown as OfficialMjcfResponse,
+          mjcfMeshCacheRef.current
+        );
+        mjcfMeshCacheRef.current = hydrated.meshMap;
+        if (hydrated.cadParts.length > 0) {
+          setParts(hydrated.cadParts);
+          setActivePartId(hydrated.cadParts[0].id);
+        }
+        setAssemblyItems(hydrated.items);
+        setAssemblyWires(hydrated.wires);
+        setActiveMjcfInfo({
+          templateId: String(res.official_mjcf_payload.template_id ?? res.robot_archetype),
+          pose: String(res.official_mjcf_payload.pose ?? "STAND"),
+          poses: Array.isArray(res.official_mjcf_payload.available_poses)
+            ? (res.official_mjcf_payload.available_poses as string[])
+            : ["STAND", "INIT", "SIT", "FOLD"],
+        });
+        setTab2dViewMode("ortho_3view");
+      } else if (res.cad_design) {
+        await handleApplyAiDesign(res.cad_design);
+      }
+
+      if (res.project_name) {
+        setCurrentProjectName(res.project_name);
+        setTitleBlock((prev) => ({
+          ...prev,
+          drawingTitle: res.project_name.toUpperCase().slice(0, 48),
+        }));
+      }
+
+      // Hydrate Tabs 4, 5, 6, 7 simultaneously!
+      setLastSimResult(res.sim_result);
+      setLastMathResult(res.math_result);
+      if (res.deployed_controller) {
+        setDeployedControllers((prev) => {
+          const filtered = prev.filter((c) => c.id !== res.deployed_controller.id);
+          return [res.deployed_controller, ...filtered];
+        });
+        setActiveMathControllerId(res.deployed_controller.id);
+      }
+      setLastAdvisorResult(res.advisor_result);
+      setLastSlamResult(res.slam_result);
+
+      setActiveTab("assembly_3d");
+      setStatusMsg(`AI 7-Tab Pipeline đã hoàn tất "${res.project_name}" — bấm các Tab 1..7 để kiểm tra từng bước`);
+    },
+    [handleApplyAiDesign]
+  );
+
+  const aiCurrentContext = useMemo(() => {
+    const activeDims = activePart?.cadResponse?.physics?.dimensions_mm ?? null;
+    const compactActive = activePart
+      ? {
+          id: activePart.id,
+          name: activePart.name,
+          materialId: activePart.materialId,
+          process: activePart.process,
+          orientation: activePart.orientation,
+          sketches: activePart.sketches,
+          features: activePart.features,
+        }
+      : null;
+    return {
+      active_part: compactActive,
+      active_part_dims_mm: activeDims,
+      assembly_count: assemblyItems.length,
+    };
+  }, [activePart, assemblyItems.length]);
+
+  const handleApplyRecommendedMaterial = useCallback(
+    (materialId: string) => {
+      if (!activePart) return;
+      patchActivePart({ materialId });
+      setStatusMsg(`Đã áp dụng vật liệu đề xuất "${materialId}" cho chi tiết "${activePart.name}"`);
+    },
+    [activePart, patchActivePart]
+  );
+
+  const handleAddRecommendedHardware = useCallback(
+    (entries: Array<{ id: string; qty: number }>) => {
+      const added: AssemblySceneItem[] = [];
+      let offsetIdx = assemblyItems.length;
+      for (const entry of entries) {
+        const hw = hardwareParts.find((h) => h.id === entry.id);
+        if (!hw) continue;
+        const dims = hw.dimensions_mm ?? { length: 40, width: 30, height: 15 };
+        const massG = Number((((hw.physics?.mass_kg ?? 0.03) * 1000)).toFixed(1));
+        for (let k = 0; k < Math.max(1, entry.qty); k++) {
+          const row = Math.floor(offsetIdx / 4);
+          const col = offsetIdx % 4;
+          added.push({
+            uid: `adv_${hw.id}_${Date.now().toString(36).slice(-4)}_${offsetIdx}`,
+            source: "hardware",
+            ref_id: hw.id,
+            name: entry.qty > 1 ? `${hw.name} #${k + 1}` : hw.name,
+            category: hw.category,
+            pos_mm: [col * 75 - 110, row * 65 - 40, dims.height * 0.5],
+            rot_deg: [0, 0, 0],
+            dimensions_mm: { length: dims.length, width: dims.width, height: dims.height },
+            mass_g: massG,
+            heat_w: hw.electrical_thermal?.heat_dissipation_w ?? 0,
+            unit_price_usd: hw.unit_price_usd ?? 0,
+            color:
+              hw.category === "battery"
+                ? "#eab308"
+                : hw.category === "board"
+                  ? "#10b981"
+                  : hw.category === "driver"
+                    ? "#ec4899"
+                    : "#6366f1",
+          });
+          offsetIdx += 1;
+        }
+      }
+      if (added.length > 0) {
+        setAssemblyItems((prev) => [...prev, ...added]);
+        setActiveTab("assembly_3d");
+        setStatusMsg(`Đã thêm ${added.length} linh kiện đề xuất từ Tab 6 sang Không gian Lắp ghép Tab 3`);
+      }
+    },
+    [assemblyItems.length, hardwareParts]
+  );
+
+  const paletteCommands: PaletteCommand[] = useMemo(
+    () => [
+      { id: "ai_copilot", group: "AI Co-Pilot", label: "Mở AI Tạo sản phẩm (Gemini / OpenAI / Ollama / Offline)", hint: "AI", run: () => setShowAiCopilot(true) },
+      { id: "nav_2d_sketch", group: "Điều hướng", label: "Mở Tab 1 — Phác thảo 2D (AutoCAD)", hint: "Tab 1", run: () => { setTab2dViewMode("sketch"); setActiveTab("cad_2d"); } },
+      { id: "nav_2d_ortho", group: "Điều hướng", label: "Mở Tab 1 — Bản vẽ kỹ thuật 3 mặt chiếu", hint: "ISO 4-Góc", run: () => { setTab2dViewMode("ortho_3view"); setActiveTab("cad_2d"); } },
+      { id: "nav_3d", group: "Điều hướng", label: "Mở Tab 2 — Dựng khối 3D (SolidWorks)", hint: "Tab 2", run: openSolid3DTab },
+      { id: "nav_asm", group: "Điều hướng", label: "Mở Tab 3 — Lắp ghép 3D", hint: "Tab 3", run: () => setActiveTab("assembly_3d") },
+      { id: "nav_sim4", group: "Điều hướng", label: "Mở Tab 4 — Mô phỏng Động lực học 4-Block (MuJoCo)", hint: "Tab 4", run: () => setActiveTab("sim_4d") },
+      { id: "nav_math5", group: "Điều hướng", label: "Mở Tab 5 — MathLab (Công thức & Sinh code MATLAB/C++)", hint: "Tab 5", run: () => setActiveTab("math_lab") },
+      { id: "nav_adv6", group: "Điều hướng", label: "Mở Tab 6 — Gợi ý Chọn Động cơ / Pin / Vật liệu", hint: "Tab 6", run: () => setActiveTab("advisor_6") },
+      { id: "nav_slam7", group: "Điều hướng", label: "Mở Tab 7 — Bản đồ, LiDAR 2D & SLAM Sandbox", hint: "Tab 7", run: () => setActiveTab("slam_7") },
+      { id: "feat_extrude", group: "Lệnh 3D SolidWorks", label: "Đùn khối (Extrude Boss)", hint: "extrude_boss", run: () => addQuickFeatureFromPalette("extrude_boss") },
+      { id: "feat_loft", group: "Lệnh 3D SolidWorks", label: "Đùn chuyển tiết diện (Loft Boss)", hint: "loft_boss", run: () => addQuickFeatureFromPalette("loft_boss") },
+      { id: "feat_sweep", group: "Lệnh 3D SolidWorks", label: "Quét ống cong (Sweep Boss)", hint: "sweep_boss", run: () => addQuickFeatureFromPalette("sweep_boss") },
+      { id: "feat_dome", group: "Lệnh 3D SolidWorks", label: "Mái vòm cong (Dome)", hint: "dome", run: () => addQuickFeatureFromPalette("dome") },
+      { id: "feat_pattern", group: "Lệnh 3D SolidWorks", label: "Mảng lặp 3D (Linear / Circular Pattern)", hint: "pattern_3d", run: () => addQuickFeatureFromPalette("pattern_3d") },
+      { id: "feat_boss", group: "Lệnh 3D SolidWorks", label: "Trụ bắt vít có lỗ (Mounting Boss)", hint: "mounting_boss", run: () => addQuickFeatureFromPalette("mounting_boss") },
+      { id: "feat_split", group: "Lệnh 3D SolidWorks", label: "Tách đôi vỏ (Split Body)", hint: "split_body", run: () => addQuickFeatureFromPalette("split_body") },
+      { id: "feat_shell", group: "Lệnh 3D SolidWorks", label: "Làm rỗng vỏ (Shell)", hint: "shell", run: () => addQuickFeatureFromPalette("shell") },
+      { id: "feat_fillet", group: "Lệnh 3D SolidWorks", label: "Bo tròn cạnh (Fillet)", hint: "fillet", run: () => addQuickFeatureFromPalette("fillet") },
+      { id: "feat_chamfer", group: "Lệnh 3D SolidWorks", label: "Vát mép cạnh (Chamfer)", hint: "chamfer", run: () => addQuickFeatureFromPalette("chamfer") },
+      { id: "feat_hole", group: "Lệnh 3D SolidWorks", label: "Khoan lỗ ren chuẩn ISO (Hole Wizard)", hint: "hole_wizard", run: () => addQuickFeatureFromPalette("hole_wizard") },
+      { id: "tpl_open", group: "Mẫu & Dự án", label: "Mở kho mẫu Robot (MicroDuck / Orion)", hint: "Templates", run: () => setShowTemplates(true) },
+      { id: "proj_open", group: "Mẫu & Dự án", label: "Mở kho bản vẽ đã lưu", hint: "Ctrl+O", run: () => setShowSavedDrawings(true) },
+      { id: "proj_save", group: "Mẫu & Dự án", label: "Lưu nhanh bản vẽ hiện tại", hint: "Ctrl+S", run: handleQuickSaveDrawing },
+      { id: "exp_dxf", group: "Xuất file sản xuất", label: "Xuất bản vẽ AutoCAD DXF", hint: ".dxf", run: () => exportFile("dxf") },
+      { id: "exp_stl", group: "Xuất file sản xuất", label: "Xuất lưới in 3D STL", hint: ".stl", run: () => exportFile("stl") },
+      { id: "exp_3mf", group: "Xuất file sản xuất", label: "Xuất gói in 3D 3MF", hint: ".3mf", run: () => exportFile("3mf") },
+      { id: "exp_step", group: "Xuất file sản xuất", label: "Xuất mô hình chính xác STEP", hint: ".step", run: () => exportFile("step") },
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activePart, openSolid3DTab, addQuickFeatureFromPalette, handleQuickSaveDrawing]
+  );
+
+  const filteredPaletteCommands = useMemo(() => {
+    const q = paletteQuery.trim().toLowerCase();
+    if (!q) return paletteCommands;
+    return paletteCommands.filter(
+      (c) =>
+        c.label.toLowerCase().includes(q) ||
+        c.group.toLowerCase().includes(q) ||
+        c.hint.toLowerCase().includes(q)
+    );
+  }, [paletteCommands, paletteQuery]);
+
+  const executePaletteCommand = (cmd: PaletteCommand | undefined) => {
+    if (!cmd) return;
+    setShowCommandPalette(false);
+    setPaletteQuery("");
+    cmd.run();
+  };
+
+  const formattedRecoveryTime = useMemo(() => {
+    if (!recoveryOffer) return "";
+    try {
+      return new Date(recoveryOffer.savedAt).toLocaleString("vi-VN");
+    } catch {
+      return recoveryOffer.savedAt;
+    }
+  }, [recoveryOffer]);
 
   return (
     <div className="studio-shell">
@@ -991,20 +2019,51 @@ export default function App() {
           <button
             className={`seg-btn ${activeTab === "cad_2d" ? "active" : ""}`}
             onClick={() => setActiveTab("cad_2d")}
+            title="Tab 1: Bản vẽ 2D AutoCAD & Bản vẽ kỹ thuật 3 mặt chiếu"
           >
-            <PenTool size={13} /> 1. Bản vẽ 2D (AutoCAD)
+            <PenTool size={13} /> 1. 2D
           </button>
           <button
             className={`seg-btn ${activeTab === "solid_3d" ? "active" : ""}`}
-            onClick={openSolid3DTab}
+            onClick={() => openSolid3DTab()}
+            title="Tab 2: Dựng khối 3D tham số SolidWorks (B-Rep)"
           >
-            <Box size={13} /> 2. Dựng khối 3D (SolidWorks)
+            <Box size={13} /> 2. 3D
           </button>
           <button
             className={`seg-btn ${activeTab === "assembly_3d" ? "active" : ""}`}
             onClick={() => setActiveTab("assembly_3d")}
+            title="Tab 3: Lắp ghép 3D, linh kiện chuẩn & đi dây"
           >
-            <Layers size={13} /> 3. Lắp ghép 3D ({assemblyItems.length})
+            <Layers size={13} /> 3. Lắp ({assemblyItems.length})
+          </button>
+          <button
+            className={`seg-btn ${activeTab === "sim_4d" ? "active" : ""}`}
+            onClick={() => setActiveTab("sim_4d")}
+            title="Tab 4: Mô phỏng động lực học 4-Block (MuJoCo)"
+          >
+            <Activity size={13} /> 4. Sim
+          </button>
+          <button
+            className={`seg-btn ${activeTab === "math_lab" ? "active" : ""}`}
+            onClick={() => setActiveTab("math_lab")}
+            title="Tab 5: MathLab — Mô phỏng công thức & sinh mã MATLAB / C++ / Python"
+          >
+            <Calculator size={13} /> 5. Math
+          </button>
+          <button
+            className={`seg-btn ${activeTab === "advisor_6" ? "active" : ""}`}
+            onClick={() => setActiveTab("advisor_6")}
+            title="Tab 6: Gợi ý chọn Động cơ / Pin / Bo mạch / Vật liệu từ Tab 4 & Tab 5"
+          >
+            <Award size={13} /> 6. Gợi ý
+          </button>
+          <button
+            className={`seg-btn ${activeTab === "slam_7" ? "active" : ""}`}
+            onClick={() => setActiveTab("slam_7")}
+            title="Tab 7: Bản đồ 2D, Cảm biến LiDAR & SLAM Sandbox (ROS2 Bridge)"
+          >
+            <Radar size={13} /> 7. SLAM
           </button>
         </div>
 
@@ -1016,14 +2075,38 @@ export default function App() {
             style={{ display: "none" }}
             onChange={handleLoadProjectFile}
           />
+          <button
+            className="btn"
+            style={{
+              borderColor: showAiCopilot ? "#818cf8" : "#6366f1",
+              color: showAiCopilot ? "#eef2ff" : "#c7d2fe",
+              background: showAiCopilot ? "rgba(99, 102, 241, 0.3)" : "rgba(99, 102, 241, 0.14)",
+            }}
+            title="Mở AI Design Co-Pilot để tạo hoặc chỉnh sửa sản phẩm 3D bằng ngôn ngữ tự nhiên"
+            onClick={() => setShowAiCopilot((v) => !v)}
+          >
+            <Bot size={12} /> AI Thiết kế
+          </button>
+          <button
+            className="btn"
+            style={{ borderColor: "#475569", color: "#e2e8f0" }}
+            title="Mở bảng lệnh nhanh SolidWorks (Phím S hoặc Ctrl+K)"
+            onClick={() => {
+              setShowCommandPalette(true);
+              setPaletteQuery("");
+              setPaletteActiveIdx(0);
+            }}
+          >
+            <Search size={12} /> Lệnh (S)
+          </button>
           <button className="btn" style={{ borderColor: "#38bdf8", color: "#7dd3fc" }} title="Mở bản mẫu Robot hoàn chỉnh (MicroDuck, Rover SLAM)" onClick={() => setShowTemplates(true)}>
-            <Sparkles size={12} /> Mẫu robot
+            <Sparkles size={12} /> Mẫu
           </button>
           <button className="btn" title="Mở / Quản lý nhiều bản vẽ đã lưu" onClick={() => setShowSavedDrawings(true)}>
-            <FolderOpen size={12} /> Kho bản vẽ ({savedProjects.length})
+            <FolderOpen size={12} /> Kho ({savedProjects.length})
           </button>
           <button className="btn" title="Lưu nhanh bản vẽ hiện tại (Ctrl+S)" onClick={handleQuickSaveDrawing}>
-            <Save size={12} /> Lưu nhanh
+            <Save size={12} /> Lưu
           </button>
           <span className="tool-divider" />
           <button className="btn" onClick={() => exportFile("dxf")}>
@@ -1041,6 +2124,43 @@ export default function App() {
         </div>
       </header>
 
+      {recoveryOffer && (
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "6px 14px",
+            background: "rgba(14, 116, 144, 0.22)",
+            borderBottom: "1px solid rgba(56, 189, 248, 0.45)",
+            fontSize: 12,
+            color: "#e0f2fe",
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <RotateCcw size={13} color="#38bdf8" />
+            Phát hiện phiên tự lưu lúc <b>{formattedRecoveryTime}</b> ({recoveryOffer.projectName})
+          </span>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+            <button
+              className="btn"
+              style={{ padding: "3px 10px", fontSize: 11, borderColor: "#38bdf8", color: "#e0f2fe", background: "rgba(14, 165, 233, 0.25)" }}
+              onClick={handleRestoreAutosave}
+            >
+              <RotateCcw size={11} /> Khôi phục phiên
+            </button>
+            <button
+              className="btn"
+              style={{ padding: "3px 8px", fontSize: 11 }}
+              onClick={handleDismissAutosave}
+            >
+              <X size={11} /> Bỏ qua
+            </button>
+          </span>
+        </div>
+      )}
+
       {activeTab === "cad_2d" && activePart && (
         <Tab2DWorkspace
           parts={parts}
@@ -1057,6 +2177,7 @@ export default function App() {
           onAddSketch={handleAddSketch}
           onDeleteSketch={handleDeleteSketch}
           onUpdateActiveEntities={handleUpdateActiveEntities}
+          onUpdateParameters={(params) => patchActivePart(applyParametersToPart(activePart, params))}
           unit={unit}
           onChangeUnit={setUnit}
           paperSheet={paperSheet}
@@ -1073,66 +2194,151 @@ export default function App() {
           onRefreshLibraries={refreshLibraries}
           onStatus={setStatusMsg}
           cadResponse={activeResp}
+          viewMode={tab2dViewMode}
+          onChangeViewMode={setTab2dViewMode}
+          pendingFaceSketch={pendingFaceSketch}
+          onFinishFaceSketch={handleFinishFaceSketch}
+          onCancelFaceSketch={handleCancelFaceSketch}
           onExportDxf={() => exportFile("dxf")}
           onGoTo3D={openSolid3DTab}
         />
       )}
 
-      {activeTab === "solid_3d" && activePart && (
-        <Tab3DWorkspace
-          parts={parts}
-          activePart={activePart}
-          onSelectPart={setActivePartId}
-          onDuplicatePart={handleDuplicatePart}
-          onPatchActivePart={patchActivePart}
-          savedProjectCount={savedProjects.length}
-          onOpenSavedDrawings={() => setShowSavedDrawings(true)}
-          onQuickSaveDrawing={handleQuickSaveDrawing}
-          unit={unit}
-          threadSize={threadSize}
-          holeFit={holeFit}
-          libraryItems={libraryItems}
-          materials={materials}
-          standards={standards}
-          cadResponse={activeResp}
-          meshData={activeMeshData}
-          physics={activeResp?.physics ?? null}
-          loadingCad={loadingCad}
-          engineError={engineError}
-          onRefreshLibraries={refreshLibraries}
-          onStatus={setStatusMsg}
-          onRebuild={rebuildActivePart}
-          onExport={exportFile}
-          onBackTo2D={() => setActiveTab("cad_2d")}
-          onSendToAssembly={handleSendPartToAssembly}
-        />
-      )}
+      <Suspense
+        fallback={
+          <div style={{ flex: 1, display: "flex", alignItems: "center", justifyContent: "center", color: "#94a3b8", fontSize: 13 }}>
+            Đang tải phân hệ làm việc...
+          </div>
+        }
+      >
+        {activeTab === "solid_3d" && activePart && (
+          <Tab3DWorkspace
+            parts={parts}
+            activePart={activePart}
+            onSelectPart={setActivePartId}
+            onDuplicatePart={handleDuplicatePart}
+            onPatchActivePart={patchActivePart}
+            savedProjectCount={savedProjects.length}
+            onOpenSavedDrawings={() => setShowSavedDrawings(true)}
+            onQuickSaveDrawing={handleQuickSaveDrawing}
+            unit={unit}
+            threadSize={threadSize}
+            holeFit={holeFit}
+            libraryItems={libraryItems}
+            materials={materials}
+            standards={standards}
+            cadResponse={activeResp}
+            meshData={activeMeshData}
+            physics={activeResp?.physics ?? null}
+            loadingCad={loadingCad}
+            engineError={engineError}
+            onRefreshLibraries={refreshLibraries}
+            onStatus={setStatusMsg}
+            onRebuild={rebuildActivePart}
+            onExport={exportFile}
+            onBackTo2D={() => setActiveTab("cad_2d")}
+            onOpenTechnicalDrawing={() => {
+              setTab2dViewMode("ortho_3view");
+              setActiveTab("cad_2d");
+            }}
+            onStartFreeformFaceSketch={handleStartFreeformFaceSketch}
+            onSendToAssembly={handleSendPartToAssembly}
+            suggestedFemForceN={suggestedFemForceN}
+            onFemResultChange={setLastFemResult}
+          />
+        )}
 
-      {activeTab === "assembly_3d" && (
-        <TabAssemblyWorkspace
-          parts={parts}
-          hardwareParts={hardwareParts}
-          libraryItems={libraryItems}
-          assemblyItems={assemblyItems}
-          onUpdateAssemblyItems={setAssemblyItems}
-          assemblyWires={assemblyWires}
-          onUpdateAssemblyWires={setAssemblyWires}
-          onOpenTemplates={() => setShowTemplates(true)}
-          microduckPose={microduckPose}
-          onSwitchMicroduckPose={handleSwitchMicroduckPose}
-          onProjectMountingHoles={handleProjectMountingHoles}
-          unit={unit}
-          onRefreshLibraries={refreshLibraries}
-          onStatus={setStatusMsg}
-        />
-      )}
+        {activeTab === "assembly_3d" && (
+          <TabAssemblyWorkspace
+            parts={parts}
+            hardwareParts={hardwareParts}
+            libraryItems={libraryItems}
+            assemblyItems={assemblyItems}
+            onUpdateAssemblyItems={setAssemblyItems}
+            assemblyWires={assemblyWires}
+            onUpdateAssemblyWires={setAssemblyWires}
+            mates={assemblyMates}
+            onUpdateMates={setAssemblyMates}
+            onOpenTemplates={() => setShowTemplates(true)}
+            activeMjcfPose={activeMjcfInfo.pose}
+            activeMjcfPoses={activeMjcfInfo.poses}
+            onSwitchMjcfPose={handleSwitchMjcfPose}
+            onProjectMountingHoles={handleProjectMountingHoles}
+            unit={unit}
+            onRefreshLibraries={refreshLibraries}
+            onStatus={setStatusMsg}
+          />
+        )}
+
+        {activeTab === "sim_4d" && (
+          <TabSimWorkspace
+            assemblyItems={assemblyItems}
+            hardwareParts={hardwareParts}
+            materials={materials}
+            deployedControllers={deployedControllers}
+            activeMathControllerId={activeMathControllerId}
+            initialResult={lastSimResult}
+            onResultChange={setLastSimResult}
+            onSendForceToFem={(f) => {
+              setSuggestedFemForceN(f);
+              setActiveTab("solid_3d");
+              setStatusMsg(`Đã chuyển lực đỉnh ${f} N từ Tab 4 sang FEM 3D ở Tab 2`);
+            }}
+            onRefreshLibraries={refreshLibraries}
+            onStatus={setStatusMsg}
+          />
+        )}
+
+        {activeTab === "math_lab" && (
+          <TabMathLabWorkspace
+            initialResult={lastMathResult}
+            onResultChange={setLastMathResult}
+            onControllerDeployed={(ctrl, switchToTab4) => {
+              setDeployedControllers((prev) => {
+                const filtered = prev.filter((c) => c.id !== ctrl.id);
+                return [ctrl, ...filtered];
+              });
+              setActiveMathControllerId(ctrl.id);
+              if (switchToTab4) setActiveTab("sim_4d");
+            }}
+            onStatus={setStatusMsg}
+          />
+        )}
+
+        {activeTab === "advisor_6" && (
+          <TabAdvisorWorkspace
+            activePart={activePart}
+            simResult={lastSimResult}
+            femResult={lastFemResult}
+            mathResult={lastMathResult}
+            initialResult={lastAdvisorResult}
+            onResultChange={setLastAdvisorResult}
+            onApplyMaterial={handleApplyRecommendedMaterial}
+            onAddHardwareBundle={handleAddRecommendedHardware}
+            onStatus={setStatusMsg}
+          />
+        )}
+
+        {activeTab === "slam_7" && (
+          <TabSlamWorkspace
+            assemblyItems={assemblyItems}
+            initialResult={lastSlamResult}
+            onResultChange={setLastSlamResult}
+            onStatus={setStatusMsg}
+          />
+        )}
+      </Suspense>
 
       {showTemplates && (
         <RobotTemplatesModal
           templates={ROBOT_TEMPLATES}
+          importedTemplates={importedTemplates}
           loadingId={loadingTemplateId}
           onClose={() => setShowTemplates(false)}
           onLoadTemplate={handleLoadRobotTemplate}
+          onLoadImportedTemplate={handleLoadImportedTemplate}
+          onRefreshCatalog={refreshLibraries}
+          onStatus={setStatusMsg}
         />
       )}
 
@@ -1152,6 +2358,174 @@ export default function App() {
         />
       )}
 
+      {showCommandPalette && (
+        <div
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(2, 6, 23, 0.65)",
+            display: "flex",
+            alignItems: "flex-start",
+            justifyContent: "center",
+            paddingTop: 92,
+            zIndex: 1200,
+          }}
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowCommandPalette(false);
+          }}
+        >
+          <div
+            style={{
+              width: "min(560px, 92vw)",
+              background: "#0f172a",
+              border: "1px solid #334155",
+              borderRadius: 10,
+              boxShadow: "0 20px 60px rgba(0, 0, 0, 0.55)",
+              overflow: "hidden",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                padding: "10px 12px",
+                borderBottom: "1px solid #1e293b",
+              }}
+            >
+              <Search size={15} color="#38bdf8" />
+              <input
+                ref={paletteInputRef}
+                value={paletteQuery}
+                onChange={(e) => {
+                  setPaletteQuery(e.target.value);
+                  setPaletteActiveIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setPaletteActiveIdx((idx) =>
+                      filteredPaletteCommands.length > 0 ? (idx + 1) % filteredPaletteCommands.length : 0
+                    );
+                  } else if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPaletteActiveIdx((idx) =>
+                      filteredPaletteCommands.length > 0
+                        ? (idx - 1 + filteredPaletteCommands.length) % filteredPaletteCommands.length
+                        : 0
+                    );
+                  } else if (e.key === "Enter") {
+                    e.preventDefault();
+                    executePaletteCommand(filteredPaletteCommands[paletteActiveIdx]);
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setShowCommandPalette(false);
+                  }
+                }}
+                placeholder="Tìm lệnh nhanh: extrude, loft, pattern, boss, split, shell, step..."
+                style={{
+                  flex: 1,
+                  background: "transparent",
+                  border: "none",
+                  outline: "none",
+                  color: "#f1f5f9",
+                  fontSize: 13,
+                }}
+              />
+              <button
+                className="btn"
+                style={{ padding: "2px 6px", fontSize: 11 }}
+                onClick={() => setShowCommandPalette(false)}
+                title="Đóng (Esc)"
+              >
+                <X size={12} />
+              </button>
+            </div>
+            <div style={{ maxHeight: 360, overflowY: "auto", padding: 6 }}>
+              {filteredPaletteCommands.length === 0 ? (
+                <div style={{ padding: "18px 12px", textAlign: "center", color: "#94a3b8", fontSize: 12 }}>
+                  Không tìm thấy lệnh phù hợp với "{paletteQuery}"
+                </div>
+              ) : (
+                filteredPaletteCommands.map((cmd, idx) => {
+                  const active = idx === paletteActiveIdx;
+                  return (
+                    <button
+                      key={cmd.id}
+                      onMouseEnter={() => setPaletteActiveIdx(idx)}
+                      onClick={() => executePaletteCommand(cmd)}
+                      style={{
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: 10,
+                        padding: "7px 10px",
+                        border: "none",
+                        borderRadius: 6,
+                        cursor: "pointer",
+                        textAlign: "left",
+                        background: active ? "rgba(56, 189, 248, 0.18)" : "transparent",
+                        color: active ? "#f8fafc" : "#cbd5e1",
+                        fontSize: 12,
+                      }}
+                    >
+                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                        <span
+                          style={{
+                            fontSize: 10,
+                            padding: "1px 6px",
+                            borderRadius: 4,
+                            background: "#1e293b",
+                            color: "#7dd3fc",
+                          }}
+                        >
+                          {cmd.group}
+                        </span>
+                        <span>{cmd.label}</span>
+                      </span>
+                      <span style={{ fontSize: 10, color: "#64748b", fontFamily: "monospace" }}>
+                        {cmd.hint}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                padding: "6px 12px",
+                borderTop: "1px solid #1e293b",
+                fontSize: 10,
+                color: "#64748b",
+              }}
+            >
+              <span>Phím tắt: S / Ctrl+K mở bảng lệnh</span>
+              <span>Lên/Xuống: Chọn | Enter: Chạy | Esc: Đóng</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showAiCopilot && (
+        <Suspense fallback={null}>
+          <AiCopilotDrawer
+            open={showAiCopilot}
+            onClose={() => setShowAiCopilot(false)}
+            currentContext={aiCurrentContext}
+            onApplyDesign={handleApplyAiDesign}
+            onApplyPipeline={handleApplyAiPipeline}
+            onSwitchTab={(tab) => {
+              if (tab === "solid_3d") openSolid3DTab();
+              else setActiveTab(tab);
+            }}
+            onStatus={setStatusMsg}
+          />
+        </Suspense>
+      )}
+
       <footer className="statusbar">
         <span>
           <span
@@ -1160,7 +2534,21 @@ export default function App() {
           />
           {statusMsg}
         </span>
-        <span>
+        <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          {isNativeDesktopApp() && (
+            <>
+              <button
+                className="tool-btn"
+                style={{ padding: "1px 6px", fontSize: 10 }}
+                onClick={() => openWorkspaceFolder("workspace/exports")}
+                title="Mở thư mục workspace/exports trong Windows Explorer"
+              >
+                <FolderOpen size={10} /> Thư mục xuất
+              </button>
+              <span style={{ color: "#38bdf8", fontWeight: 600 }}>PC App (WebView2)</span>
+              <span>|</span>
+            </>
+          )}
           Đơn vị: <b>{unit}</b>
           {" | "}Chi tiết: <b>{parts.length}</b>
           {" | "}OpenCascade:{" "}

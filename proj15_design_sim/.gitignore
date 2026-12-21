@@ -1,0 +1,16 @@
+# Local AI API config & secrets (never commit)
+workspace/.ai_config.json
+workspace/reports/
+workspace/snapshots/
+workspace/exports/
+workspace/maps/
+workspace/policies/
+.env
+.env.*
+
+# Python & Node build/runtime artifacts
+engines/.venv/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+apps/desktop/node_modules/

@@ -15,6 +15,126 @@ def _fmt(vals: list[float]) -> str:
     return " ".join(f"{v:.5f}" for v in vals)
 
 
+def inject_hazards_into_worldbody(
+    worldbody: ET.Element,
+    hazards: list[dict[str, Any]] | None,
+    surface_friction: float = 0.85,
+) -> list[dict[str, Any]]:
+    """Inject real MuJoCo falling objects and rigid obstacles into <worldbody>.
+
+    Returns a catalog of injected hazard bodies for 3D rendering & impact assessment.
+    Supported kinds:
+      - falling_weight: dynamic freejoint box
+      - falling_sphere: dynamic freejoint sphere
+      - wall_obstacle: static rigid crash barrier box
+      - speed_bump: static rigid floor bump box
+    """
+    if not hazards:
+        return []
+    catalog: list[dict[str, Any]] = []
+    used_ids: set[str] = set()
+    for idx, hz in enumerate(hazards):
+        if not isinstance(hz, dict):
+            continue
+        kind = str(hz.get("kind") or "falling_weight").lower().strip()
+        raw_id = str(hz.get("id") or f"hz_{idx + 1}")
+        safe_id = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in raw_id).strip("_")[:28] or f"hz_{idx + 1}"
+        body_name = safe_id if safe_id.startswith("haz_") else f"haz_{safe_id}"
+        if body_name in used_ids:
+            body_name = f"{body_name}_{idx + 1}"
+        used_ids.add(body_name)
+
+        pos_raw = hz.get("pos_mm") or [0.0, 0.0, 450.0]
+        px = float(pos_raw[0]) if len(pos_raw) > 0 else 0.0
+        py = float(pos_raw[1]) if len(pos_raw) > 1 else 0.0
+        pz = float(pos_raw[2]) if len(pos_raw) > 2 else (450.0 if kind.startswith("falling") else 60.0)
+
+        dims_raw = hz.get("dims_mm") or (
+            [70.0, 70.0, 70.0]
+            if kind == "falling_sphere"
+            else ([80.0, 80.0, 80.0] if kind == "falling_weight" else ([40.0, 320.0, 120.0] if kind == "wall_obstacle" else [90.0, 340.0, 26.0]))
+        )
+        lx = max(10.0, float(dims_raw[0]) if len(dims_raw) > 0 else 70.0)
+        ly = max(10.0, float(dims_raw[1]) if len(dims_raw) > 1 else lx)
+        lz = max(8.0, float(dims_raw[2]) if len(dims_raw) > 2 else lx)
+        mass_kg = max(0.05, min(200.0, float(hz.get("mass_kg", 1.5))))
+        name = str(hz.get("name") or f"Vật va đập {idx + 1}")
+
+        is_dynamic = kind in ("falling_weight", "falling_sphere")
+        shape = "sphere" if kind == "falling_sphere" else "box"
+        if kind == "falling_sphere":
+            color = str(hz.get("color") or "#ef4444")
+            rgba = "0.93 0.27 0.27 1"
+            pos_m = [px / 1000.0, py / 1000.0, pz / 1000.0]
+        elif kind == "falling_weight":
+            color = str(hz.get("color") or "#f97316")
+            rgba = "0.97 0.45 0.09 1"
+            pos_m = [px / 1000.0, py / 1000.0, pz / 1000.0]
+        elif kind == "speed_bump":
+            color = str(hz.get("color") or "#eab308")
+            rgba = "0.92 0.70 0.03 1"
+            pos_m = [px / 1000.0, py / 1000.0, lz * 0.5 / 1000.0]
+        else:
+            kind = "wall_obstacle"
+            color = str(hz.get("color") or "#d97706")
+            rgba = "0.85 0.47 0.02 1"
+            pos_m = [px / 1000.0, py / 1000.0, max(lz * 0.5 / 1000.0, pz / 1000.0)]
+
+        b_el = ET.SubElement(worldbody, "body", name=body_name, pos=_fmt(pos_m))
+        if is_dynamic:
+            ET.SubElement(b_el, "freejoint", name=f"fj_{body_name}")
+            if shape == "sphere":
+                ET.SubElement(
+                    b_el,
+                    "geom",
+                    name=f"g_{body_name}",
+                    type="sphere",
+                    size=f"{lx * 0.5 / 1000.0:.4f}",
+                    mass=f"{mass_kg:.4f}",
+                    friction=f"{surface_friction:.3f} 0.01 0.001",
+                    rgba=rgba,
+                )
+            else:
+                ET.SubElement(
+                    b_el,
+                    "geom",
+                    name=f"g_{body_name}",
+                    type="box",
+                    size=_fmt([lx * 0.5 / 1000.0, ly * 0.5 / 1000.0, lz * 0.5 / 1000.0]),
+                    mass=f"{mass_kg:.4f}",
+                    friction=f"{surface_friction:.3f} 0.01 0.001",
+                    rgba=rgba,
+                )
+        else:
+            ET.SubElement(
+                b_el,
+                "geom",
+                name=f"g_{body_name}",
+                type="box",
+                size=_fmt([lx * 0.5 / 1000.0, ly * 0.5 / 1000.0, lz * 0.5 / 1000.0]),
+                friction=f"{surface_friction:.3f} 0.01 0.001",
+                rgba=rgba,
+            )
+
+        catalog.append(
+            {
+                "id": body_name,
+                "uid": body_name,
+                "hardware_id": "",
+                "name": name,
+                "role": "hazard_falling" if is_dynamic else "hazard_obstacle",
+                "shape": shape,
+                "kind": kind,
+                "is_dynamic": is_dynamic,
+                "color": color,
+                "dims_mm": [round(lx, 1), round(ly, 1), round(lz, 1)],
+                "mass_kg": round(mass_kg, 3) if is_dynamic else 0.0,
+                "drop_z_mm": round(pos_m[2] * 1000.0, 1),
+            }
+        )
+    return catalog
+
+
 def assembly_to_mjcf(
     assembly: dict[str, Any],
     hardware_registry: dict[str, dict[str, Any]],
@@ -22,8 +142,30 @@ def assembly_to_mjcf(
     surface_friction: float = 0.85,
     air_density: float = 1.225,
     drop_height_m: float = 0.0,
+    weight_config: dict[str, Any] | None = None,
+    actuator_config: dict[str, Any] | None = None,
+    kp_scale: float = 1.0,
+    hazards: list[dict[str, Any]] | None = None,
+    hazard_catalog_out: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[dict[str, Any]]]:
     """Generate a valid MuJoCo MJCF XML string and list of actuated joint metadata."""
+    wc = weight_config or {}
+    ac = actuator_config or {}
+    mass_scale = max(0.2, min(5.0, float(wc.get("mass_scale", 1.0))))
+    payload_kg = max(0.0, min(25.0, float(wc.get("payload_kg", 0.0))))
+    com_offset_raw = wc.get("com_offset_mm") or [0.0, 0.0, 0.0]
+    com_offset_m = [
+        float(com_offset_raw[0]) / 1000.0 if len(com_offset_raw) > 0 else 0.0,
+        float(com_offset_raw[1]) / 1000.0 if len(com_offset_raw) > 1 else 0.0,
+        float(com_offset_raw[2]) / 1000.0 if len(com_offset_raw) > 2 else 0.0,
+    ]
+    torque_scale = max(0.2, min(5.0, float(ac.get("torque_scale", 1.0))))
+    speed_scale = max(0.2, min(5.0, float(ac.get("speed_scale", 1.0))))
+    damping_scale = max(0.1, min(10.0, float(ac.get("damping_scale", 1.0))))
+    kp_mult = max(0.2, min(5.0, float(kp_scale)))
+    eff_override = ac.get("efficiency_override")
+    delay_override = ac.get("control_delay_ms_override")
+
     parts = {p["id"]: p for p in assembly.get("parts", [])}
     mates = assembly.get("mates", [])
 
@@ -35,6 +177,22 @@ def assembly_to_mjcf(
     children_by_parent: dict[str, list[dict[str, Any]]] = {}
     for m in mates:
         children_by_parent.setdefault(m["parent"], []).append(m)
+
+    # Ensure no part in `parts` is orphaned (frozen/overlapping at origin in viewport!)
+    # Auto-attach any unmated part rigidly onto root_id with contact disabled.
+    attached_children = set(child_ids)
+    for pid in parts:
+        if pid != root_id and pid not in attached_children:
+            children_by_parent.setdefault(root_id, []).append(
+                {
+                    "id": f"m_auto_{pid}",
+                    "parent": root_id,
+                    "child": pid,
+                    "joint_type": "fixed",
+                    "_auto_attached": True,
+                }
+            )
+            attached_children.add(pid)
 
     mujoco = ET.Element("mujoco", model=assembly.get("id", "robocad_robot"))
     ET.SubElement(
@@ -88,7 +246,8 @@ def assembly_to_mjcf(
     def part_mass(pid: str) -> float:
         p = parts[pid]
         hw = hardware_registry.get(p.get("hardware_id", ""), {})
-        return max(0.005, float(p.get("mass_kg", hw.get("physics", {}).get("mass_kg", 0.05))))
+        base = max(0.005, float(p.get("mass_kg", hw.get("physics", {}).get("mass_kg", 0.05))))
+        return max(0.005, base * mass_scale)
 
     def add_body(
         parent_el: ET.Element,
@@ -110,6 +269,7 @@ def assembly_to_mjcf(
 
         if mate is None:
             ET.SubElement(body_el, "freejoint", name="root_freejoint")
+            ET.SubElement(body_el, "site", name="imu_site", pos="0 0 0", size="0.005")
         else:
             jtype = mate.get("joint_type", "fixed")
             jname = mate.get("id", f"j_{pid}")
@@ -121,11 +281,12 @@ def assembly_to_mjcf(
 
             if jtype in ("revolute", "continuous", "prismatic"):
                 mj_type = "slide" if jtype == "prismatic" else "hinge"
+                j_damp = float(mj_cfg.get("damping", 0.05)) * damping_scale
                 j_attrs = {
                     "name": jname,
                     "type": mj_type,
                     "axis": _fmt(axis),
-                    "damping": str(mj_cfg.get("damping", 0.05)),
+                    "damping": f"{j_damp:.5f}",
                     "armature": str(mj_cfg.get("armature", 0.002)),
                     "frictionloss": str(mj_cfg.get("frictionloss", 0.03)),
                 }
@@ -134,25 +295,43 @@ def assembly_to_mjcf(
                     hi = math.radians(float(mate.get("limit_max_deg", 60.0)))
                     j_attrs["limited"] = "true"
                     j_attrs["range"] = f"{lo:.4f} {hi:.4f}"
+                    # Pivot legged links from their upper hip/knee end instead of CoM
+                    child_role = str(p.get("role") or "").lower()
+                    _, _, child_lz = part_dims_m(pid)
+                    if child_role in ("link", "foot", "leg") and rel_pos[2] < -0.01 and child_lz > 0.02:
+                        j_attrs["pos"] = f"0 0 {child_lz * 0.45:.5f}"
                 ET.SubElement(body_el, "joint", **j_attrs)
 
-                stall = float(act_prof.get("stall_torque_nm", 1.5))
+                stall = float(act_prof.get("stall_torque_nm", 1.5)) * torque_scale
+                no_load_rpm = float(act_prof.get("no_load_rpm", 60.0)) * speed_scale
+                gear_eff = (
+                    max(0.25, min(0.99, float(eff_override)))
+                    if eff_override is not None
+                    else float(act_prof.get("gear_efficiency", 0.75))
+                )
+                delay_ms = (
+                    max(0, min(200, int(delay_override)))
+                    if delay_override is not None
+                    else int(mj_cfg.get("control_delay_ms", 12))
+                )
                 if jtype == "continuous":
+                    kv = float(mj_cfg.get("kp", 0.8)) * kp_mult
                     ET.SubElement(
                         actuators_el,
                         "velocity",
                         name=f"act_{jname}",
                         joint=jname,
-                        kv=str(mj_cfg.get("kp", 0.8)),
+                        kv=f"{kv:.4f}",
                         forcerange=f"{-stall:.3f} {stall:.3f}",
                     )
                 else:
+                    kp = float(mj_cfg.get("kp", 25.0)) * kp_mult
                     ET.SubElement(
                         actuators_el,
                         "position",
                         name=f"act_{jname}",
                         joint=jname,
-                        kp=str(mj_cfg.get("kp", 25.0)),
+                        kp=f"{kp:.4f}",
                         forcerange=f"{-stall:.3f} {stall:.3f}",
                     )
 
@@ -165,8 +344,8 @@ def assembly_to_mjcf(
                         "hardware_id": act_hw_id or "generic_actuator",
                         "hardware_name": act_hw.get("name", act_hw_id or "Generic Actuator"),
                         "stall_torque_nm": stall,
-                        "no_load_rpm": float(act_prof.get("no_load_rpm", 60.0)),
-                        "gear_efficiency": float(act_prof.get("gear_efficiency", 0.75)),
+                        "no_load_rpm": no_load_rpm,
+                        "gear_efficiency": gear_eff,
                         "nominal_voltage_v": float(act_prof.get("nominal_voltage_v", 7.4)),
                         "stall_current_a": float(
                             act_hw.get("electrical_thermal", {}).get("stall_current_a", 2.5)
@@ -174,7 +353,7 @@ def assembly_to_mjcf(
                         "idle_current_a": float(
                             act_hw.get("electrical_thermal", {}).get("idle_current_a", 0.05)
                         ),
-                        "control_delay_ms": int(mj_cfg.get("control_delay_ms", 12)),
+                        "control_delay_ms": delay_ms,
                         "unit_price_usd": float(act_hw.get("unit_price_usd", 12.0)),
                     }
                 )
@@ -182,6 +361,8 @@ def assembly_to_mjcf(
         lx, ly, lz = part_dims_m(pid)
         mass = part_mass(pid)
         role = p.get("role", hardware_registry.get(p.get("hardware_id", ""), {}).get("category", "structure"))
+        is_auto_attached = bool(mate and mate.get("_auto_attached"))
+        no_col_attrs = {"contype": "0", "conaffinity": "0"} if is_auto_attached else {}
         if role == "wheel":
             ET.SubElement(
                 body_el,
@@ -192,6 +373,7 @@ def assembly_to_mjcf(
                 euler="1.5708 0 0",
                 mass=f"{mass:.5f}",
                 friction=f"{surface_friction:.3f} 0.01 0.001",
+                **no_col_attrs,
             )
         else:
             ET.SubElement(
@@ -202,6 +384,23 @@ def assembly_to_mjcf(
                 size=f"{lx / 2.0:.4f} {ly / 2.0:.4f} {lz / 2.0:.4f}",
                 mass=f"{mass:.5f}",
                 friction=f"{surface_friction:.3f} 0.01 0.001",
+                **no_col_attrs,
+            )
+
+        # Apply optional payload mass / CoM offset point mass on the root chassis body
+        if mate is None and (payload_kg > 1e-5 or any(abs(v) > 1e-4 for v in com_offset_m)):
+            eff_payload = max(0.01, payload_kg) if payload_kg > 1e-5 else 0.02
+            ET.SubElement(
+                body_el,
+                "geom",
+                name="g_payload_com",
+                type="sphere",
+                size="0.008",
+                pos=_fmt(com_offset_m),
+                mass=f"{eff_payload:.5f}",
+                contype="0",
+                conaffinity="0",
+                rgba="0.95 0.62 0.04 0.85",
             )
 
         for child_mate in children_by_parent.get(pid, []):
@@ -209,6 +408,18 @@ def assembly_to_mjcf(
 
     if root_id in parts:
         add_body(worldbody, root_id, [0.0, 0.0, 0.0], mate=None)
+
+    if hazards:
+        h_cat = inject_hazards_into_worldbody(worldbody, hazards, surface_friction=surface_friction)
+        if hazard_catalog_out is not None:
+            hazard_catalog_out.extend(h_cat)
+
+    # Real MuJoCo physics sensors (read directly from data.sensordata)
+    sensors_el = ET.SubElement(mujoco, "sensor")
+    ET.SubElement(sensors_el, "accelerometer", name="imu_accel", site="imu_site")
+    ET.SubElement(sensors_el, "gyro", name="imu_gyro", site="imu_site")
+    ET.SubElement(sensors_el, "velocimeter", name="imu_lin_vel", site="imu_site")
+    ET.SubElement(sensors_el, "framequat", name="imu_quat", objtype="site", objname="imu_site")
 
     ET.indent(mujoco, space="  ")
     xml_str = ET.tostring(mujoco, encoding="unicode")

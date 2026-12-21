@@ -313,15 +313,18 @@ def export_mesh_and_physics(
             f_center = face.center()
             f_normal = face.normal_at(f_center)
             f_area = float(face.area)
+            f_planar = bool(face.geom_type == bd.GeomType.PLANE)
         except Exception:
             f_center = bd.Vector(0, 0, 0)
             f_normal = bd.Vector(0, 0, 1)
             f_area = 0.0
+            f_planar = False
 
         face_metadata.append(
             {
                 "face_id": face_id,
                 "area_mm2": round(f_area, 3),
+                "is_planar": f_planar,
                 "center_mm": [
                     round(float(f_center.X), 3),
                     round(float(f_center.Y), 3),
@@ -337,6 +340,32 @@ def export_mesh_and_physics(
 
         v_offset += len(verts)
         tri_offset += len(tris)
+
+    edge_metadata: list[dict[str, Any]] = []
+    for edge_id, edge in enumerate(shape.edges()):
+        if edge_id >= 300:
+            break
+        try:
+            elen = float(edge.length)
+            if elen < 0.15:
+                continue
+            gtype = edge.geom_type
+            n_pts = 2 if gtype == bd.GeomType.LINE else 14
+            sampled: list[list[float]] = []
+            for i in range(n_pts):
+                u = i / max(1, n_pts - 1)
+                p = edge.position_at(u)
+                sampled.append([round(float(p.X), 3), round(float(p.Y), 3), round(float(p.Z), 3)])
+            edge_metadata.append(
+                {
+                    "edge_id": edge_id,
+                    "length_mm": round(elen, 3),
+                    "geom_type": str(gtype).split(".")[-1],
+                    "points": sampled,
+                }
+            )
+        except Exception:
+            continue
 
     base_density = (
         density_g_cm3
@@ -384,6 +413,7 @@ def export_mesh_and_physics(
         "indices": indices,
         "face_ranges": face_ranges,
         "face_metadata": face_metadata,
+        "edge_metadata": edge_metadata,
         "physics": {
             "mass_kg": round(mass_kg, 6),
             "volume_cm3": round(volume_cm3, 4),
@@ -511,3 +541,147 @@ def _export_3mf_package(shape: bd.Shape, output_path: Path) -> None:
 def load_step_shape(step_path: Path) -> bd.Shape:
     """Import an external .STEP file as a build123d Shape."""
     return bd.import_step(str(step_path))
+
+
+def import_dxf_to_sketch_entities(content_base64: str) -> dict[str, Any]:
+    """Parse an uploaded 2D DXF file (LWPOLYLINE/POLYLINE/CIRCLE/ELLIPSE) into SketchEntity dicts."""
+    import base64
+    import io
+    import uuid
+
+    raw_bytes = base64.b64decode(content_base64)
+    text = raw_bytes.decode("utf-8", errors="ignore")
+    doc = ezdxf.read(io.StringIO(text))
+    msp = doc.modelspace()
+
+    raw_polys: list[dict[str, Any]] = []
+    raw_circles: list[dict[str, Any]] = []
+    raw_ellipses: list[dict[str, Any]] = []
+
+    all_xs: list[float] = []
+    all_ys: list[float] = []
+
+    for ent in msp:
+        etype = ent.dxftype()
+        if etype == "CIRCLE":
+            cx = float(ent.dxf.center.x)
+            cy = float(ent.dxf.center.y)
+            r = max(0.25, float(ent.dxf.radius))
+            raw_circles.append({"x": cx, "y": cy, "r": r})
+            all_xs.extend([cx - r, cx + r])
+            all_ys.extend([cy - r, cy + r])
+        elif etype == "ELLIPSE":
+            cx = float(ent.dxf.center.x)
+            cy = float(ent.dxf.center.y)
+            maj = ent.dxf.major_axis
+            rx = max(0.5, float(math.hypot(maj.x, maj.y)))
+            ry = max(0.5, rx * float(ent.dxf.ratio))
+            ang = math.degrees(math.atan2(maj.y, maj.x))
+            raw_ellipses.append({"x": cx, "y": cy, "rx": rx, "ry": ry, "rot": ang})
+            all_xs.extend([cx - rx, cx + rx])
+            all_ys.extend([cy - ry, cy + ry])
+        elif etype in ("LWPOLYLINE", "POLYLINE"):
+            if etype == "LWPOLYLINE":
+                pts = [(float(p[0]), float(p[1])) for p in ent.get_points("xy")]
+                closed = bool(ent.closed)
+            else:
+                pts = [(float(v.dxf.location.x), float(v.dxf.location.y)) for v in ent.vertices]
+                closed = bool(ent.is_closed)
+            if len(pts) < 3:
+                continue
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            all_xs.extend(xs)
+            all_ys.extend(ys)
+            area = abs(
+                0.5 * sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts)))
+            )
+            raw_polys.append({"pts": pts, "closed": closed, "area": area, "xs": xs, "ys": ys})
+
+    if not all_xs or not all_ys:
+        raise ValueError("File DXF không chứa hình kín hợp lệ (LWPOLYLINE, POLYLINE, CIRCLE, ELLIPSE).")
+
+    min_x, max_x = min(all_xs), max(all_xs)
+    min_y, max_y = min(all_ys), max(all_ys)
+    cx_all = 0.5 * (min_x + max_x)
+    cy_all = 0.5 * (min_y + max_y)
+    # Center around origin if imported coordinates sit far away
+    shift_x = cx_all if abs(cx_all) > 10.0 else 0.0
+    shift_y = cy_all if abs(cy_all) > 10.0 else 0.0
+
+    # Identify largest polygon as outer "add" contour; remaining inner loops/circles become "cut"
+    largest_idx = -1
+    max_area = -1.0
+    for idx, rp in enumerate(raw_polys):
+        if rp["area"] > max_area:
+            max_area = rp["area"]
+            largest_idx = idx
+
+    entities: list[dict[str, Any]] = []
+    for idx, rp in enumerate(raw_polys):
+        op = "add" if idx == largest_idx else "cut"
+        pts = [(round(px - shift_x, 3), round(py - shift_y, 3)) for px, py in rp["pts"]]
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        ux = set(round(x, 2) for x in xs)
+        uy = set(round(y, 2) for y in ys)
+        eid = f"dxf_{uuid.uuid4().hex[:6]}"
+        if len(pts) == 4 and len(ux) == 2 and len(uy) == 2:
+            entities.append(
+                {
+                    "id": eid,
+                    "type": "rect",
+                    "op": op,
+                    "x": round(0.5 * (min(xs) + max(xs)), 3),
+                    "y": round(0.5 * (min(ys) + max(ys)), 3),
+                    "width": round(max(xs) - min(xs), 3),
+                    "height": round(max(ys) - min(ys), 3),
+                    "corner_radius": 0,
+                    "rotation_deg": 0,
+                }
+            )
+        else:
+            entities.append(
+                {
+                    "id": eid,
+                    "type": "polygon",
+                    "op": op,
+                    "x": 0,
+                    "y": 0,
+                    "points": pts,
+                }
+            )
+
+    for c in raw_circles:
+        op = "add" if largest_idx == -1 and len(raw_circles) == 1 else "cut"
+        entities.append(
+            {
+                "id": f"dxf_{uuid.uuid4().hex[:6]}",
+                "type": "circle",
+                "op": op,
+                "x": round(c["x"] - shift_x, 3),
+                "y": round(c["y"] - shift_y, 3),
+                "radius": round(c["r"], 3),
+            }
+        )
+
+    for el in raw_ellipses:
+        op = "add" if largest_idx == -1 and not raw_circles else "cut"
+        entities.append(
+            {
+                "id": f"dxf_{uuid.uuid4().hex[:6]}",
+                "type": "ellipse",
+                "op": op,
+                "x": round(el["x"] - shift_x, 3),
+                "y": round(el["y"] - shift_y, 3),
+                "rx": round(el["rx"], 3),
+                "ry": round(el["ry"], 3),
+                "rotation_deg": round(el["rot"], 2),
+            }
+        )
+
+    return {
+        "entities": entities,
+        "entity_count": len(entities),
+        "bbox_mm": [round(max_x - min_x, 2), round(max_y - min_y, 2)],
+    }

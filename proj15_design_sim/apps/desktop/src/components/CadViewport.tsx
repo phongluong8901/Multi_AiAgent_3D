@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
-import { Canvas, ThreeEvent, useThree } from "@react-three/fiber";
+import { Canvas, ThreeEvent, useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls, Grid, Line, TransformControls } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { BuiltinHardwareVisualModel } from "./HardwareVisualModels";
+import { StudioEnvironment } from "./StudioEnvironment";
+import type { AssemblyFacePick } from "../utils/assemblyFaceMate";
 import type {
   AssemblyAnalysis,
   AssemblySceneItem,
   AssemblyWireRoute,
   CadMeshData,
+  EdgeMetadata,
   FastenerPlacement,
   PlacedAccessoryInstance,
 } from "../types/robocad";
@@ -18,8 +21,9 @@ export type HeatmapMode = "none" | "stress" | "thermal";
 export type SectionAxis = "off" | "X" | "Y" | "Z";
 export type SectionMode = "off" | "X" | "Y" | "Z" | "oblique" | "quarter";
 export type ExplodeMode = "radial" | "vertical_z" | "horizontal_xy";
-export type CameraPreset = "iso" | "top" | "front" | "right";
-export type DisplayStyle = "shaded_edges" | "shaded" | "wireframe";
+export type CameraPreset = "iso" | "top" | "bottom" | "front" | "back" | "left" | "right";
+export type DisplayStyle = "shaded_edges" | "shaded" | "xray" | "wireframe";
+export type ViewportTheme = "dark" | "light";
 export type GizmoMode = "off" | "translate" | "rotate";
 
 export interface SectionConfig {
@@ -45,6 +49,21 @@ export const DEFAULT_SECTION_CONFIG: SectionConfig = {
 export interface CaliperMeasurement {
   p1: [number, number, number] | null;
   p2: [number, number, number] | null;
+}
+
+export interface DatumPlaneVisual {
+  origin: [number, number, number];
+  normal: [number, number, number];
+  size?: number;
+  preview?: {
+    op: "boss" | "cut";
+    shape: "rect" | "circle" | "ellipse" | "slot" | "existing_sketch";
+    u: number;
+    v: number;
+    w: number;
+    h: number;
+    extrudeH: number;
+  };
 }
 
 interface Props {
@@ -76,17 +95,34 @@ interface Props {
   displayStyle?: DisplayStyle;
   selectedFace: number | null;
   onSelectFace: (faceId: number) => void;
+  edgePickEnabled?: boolean;
+  selectedEdgeIds?: number[];
+  onToggleEdge?: (edgeId: number) => void;
+  onContextMenuFace?: (info: { faceId: number; clientX: number; clientY: number }) => void;
+  onContextMenuItem?: (info: { uid: string; clientX: number; clientY: number }) => void;
   heatmapMode: HeatmapMode;
   heatmapValues: number[] | null;
+  displacementValues?: number[] | null;
+  deformScale?: number;
+  deformAnimate?: boolean;
   sectionAxis: SectionAxis;
   sectionOffset: number;
   caliperEnabled: boolean;
   caliper: CaliperMeasurement;
   onCaliperPick: (pt: [number, number, number]) => void;
+  faceMateMode?: boolean;
+  faceMatePickA?: AssemblyFacePick | null;
+  faceMatePickB?: AssemblyFacePick | null;
+  onPickAssemblyFace?: (pick: AssemblyFacePick) => void;
   drillModeEnabled?: boolean;
   onDrillPick?: (pt: [number, number, number]) => void;
   cameraPreset?: CameraPreset;
   cameraPresetTick?: number;
+  onSelectCameraPreset?: (preset: CameraPreset) => void;
+  viewportTheme?: ViewportTheme;
+  showGrid?: boolean;
+  showAxes?: boolean;
+  datumPlane?: DatumPlaneVisual | null;
   focusCenter?: [number, number, number];
   focusSize?: number;
   showComAndSupport: boolean;
@@ -147,10 +183,16 @@ function CameraController({
 
     if (preset === "top") {
       camera.position.set(cx, cy - 0.01, cz + dist);
+    } else if (preset === "bottom") {
+      camera.position.set(cx, cy - 0.01, cz - dist);
     } else if (preset === "front") {
-      camera.position.set(cx, cy - dist, cz + dist * 0.08);
+      camera.position.set(cx, cy - dist, cz + dist * 0.05);
+    } else if (preset === "back") {
+      camera.position.set(cx, cy + dist, cz + dist * 0.05);
+    } else if (preset === "left") {
+      camera.position.set(cx - dist, cy, cz + dist * 0.05);
     } else if (preset === "right") {
-      camera.position.set(cx + dist, cy, cz + dist * 0.08);
+      camera.position.set(cx + dist, cy, cz + dist * 0.05);
     } else {
       camera.position.set(cx + dist * 0.72, cy - dist * 0.72, cz + dist * 0.58);
     }
@@ -299,6 +341,54 @@ function FastenerOverlay({
   );
 }
 
+interface HoveredCadInfo {
+  key: string;
+  title: string;
+  badge: string;
+  detail: string;
+  color: string;
+  x: number;
+  y: number;
+}
+
+function cadCategoryLabelVi(category: string): string {
+  switch (category) {
+    case "custom_part":
+      return "Chi tiết CAD";
+    case "board":
+      return "Bo mạch";
+    case "motor":
+      return "Động cơ";
+    case "actuator":
+      return "Servo / Khớp";
+    case "sensor":
+      return "Cảm biến";
+    case "battery":
+      return "Pin";
+    case "wheel":
+      return "Bánh xe";
+    case "frame":
+      return "Khung";
+    case "bearing":
+      return "Vòng bi";
+    case "driver":
+      return "Driver";
+    default:
+      return category || "Linh kiện";
+  }
+}
+
+function faceOrientationLabelVi(n: [number, number, number]): string {
+  const [nx, ny, nz] = n;
+  const ax = Math.abs(nx);
+  const ay = Math.abs(ny);
+  const az = Math.abs(nz);
+  if (az > 0.9) return nz >= 0 ? "Mặt trên (+Z)" : "Mặt đáy (-Z)";
+  if (ax > 0.9) return nx >= 0 ? "Mặt phải (+X)" : "Mặt trái (-X)";
+  if (ay > 0.9) return ny >= 0 ? "Mặt sau (+Y)" : "Mặt trước (-Y)";
+  return "Mặt nghiêng / Cong";
+}
+
 function PartMesh({
   meshData,
   partColor,
@@ -306,12 +396,22 @@ function PartMesh({
   onSelectFace,
   heatmapMode,
   heatmapValues,
-  clippingPlane,
+  displacementValues = null,
+  deformScale = 0,
+  deformAnimate = false,
+  isLightBg = false,
+  clipPlanes,
+  clipIntersection,
   caliperEnabled,
   onCaliperPick,
   drillModeEnabled,
   onDrillPick,
+  edgePickEnabled = false,
+  onContextMenuFace,
+  rightClickMovedRef,
   displayStyle = "shaded_edges",
+  containerRef,
+  onHoverInfo,
 }: {
   meshData: CadMeshData | null;
   partColor?: string;
@@ -319,21 +419,50 @@ function PartMesh({
   onSelectFace: (faceId: number) => void;
   heatmapMode: HeatmapMode;
   heatmapValues: number[] | null;
-  clippingPlane: THREE.Plane | null;
+  displacementValues?: number[] | null;
+  deformScale?: number;
+  deformAnimate?: boolean;
+  isLightBg?: boolean;
+  clipPlanes: THREE.Plane[];
+  clipIntersection: boolean;
   caliperEnabled: boolean;
   onCaliperPick: (pt: [number, number, number]) => void;
   drillModeEnabled?: boolean;
   onDrillPick?: (pt: [number, number, number]) => void;
+  edgePickEnabled?: boolean;
+  onContextMenuFace?: (info: { faceId: number; clientX: number; clientY: number }) => void;
+  rightClickMovedRef?: React.RefObject<{ x: number; y: number }>;
   displayStyle?: DisplayStyle;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
+  onHoverInfo?: React.Dispatch<React.SetStateAction<HoveredCadInfo | null>>;
 }) {
+  const hasValidDisp = Boolean(
+    meshData &&
+      displacementValues &&
+      displacementValues.length === meshData.vertices.length &&
+      deformScale > 0
+  );
+
+  const basePositions = useMemo(() => {
+    if (!meshData || meshData.vertices.length === 0) return null;
+    return Float32Array.from(meshData.vertices);
+  }, [meshData]);
+
   const geometry = useMemo(() => {
     if (!meshData || meshData.vertices.length === 0) return null;
     const geo = new THREE.BufferGeometry();
-    const posAttr =
-      meshData.vertices instanceof Float32Array
-        ? new THREE.BufferAttribute(meshData.vertices, 3)
-        : new THREE.Float32BufferAttribute(meshData.vertices, 3);
-    geo.setAttribute("position", posAttr);
+    const posArray = Float32Array.from(meshData.vertices);
+    if (
+      displacementValues &&
+      displacementValues.length === posArray.length &&
+      deformScale > 0 &&
+      !deformAnimate
+    ) {
+      for (let i = 0; i < posArray.length; i++) {
+        posArray[i] += displacementValues[i] * deformScale;
+      }
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(posArray, 3));
     if (meshData.indices instanceof Uint16Array || meshData.indices instanceof Uint32Array) {
       geo.setIndex(new THREE.BufferAttribute(meshData.indices, 1));
     } else {
@@ -386,9 +515,33 @@ function PartMesh({
 
     geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
     return geo;
-  }, [meshData, partColor, selectedFace, heatmapMode, heatmapValues]);
+  }, [meshData, partColor, selectedFace, heatmapMode, heatmapValues, displacementValues, deformScale, deformAnimate]);
+
+  const undeformedGeometry = useMemo(() => {
+    if (!hasValidDisp || !meshData || !basePositions) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(basePositions), 3));
+    if (meshData.indices instanceof Uint16Array || meshData.indices instanceof Uint32Array) {
+      geo.setIndex(new THREE.BufferAttribute(meshData.indices, 1));
+    } else {
+      geo.setIndex(meshData.indices);
+    }
+    return geo;
+  }, [hasValidDisp, meshData, basePositions]);
 
   useEffect(() => () => geometry?.dispose(), [geometry]);
+  useEffect(() => () => undeformedGeometry?.dispose(), [undeformedGeometry]);
+
+  useFrame(({ clock }) => {
+    if (!geometry || !basePositions || !hasValidDisp || !deformAnimate || !displacementValues) return;
+    const posAttr = geometry.getAttribute("position") as THREE.BufferAttribute;
+    const arr = posAttr.array as Float32Array;
+    const factor = deformScale * (0.5 - 0.5 * Math.cos(clock.getElapsedTime() * 3.2));
+    for (let i = 0; i < arr.length; i++) {
+      arr[i] = basePositions[i] + displacementValues[i] * factor;
+    }
+    posAttr.needsUpdate = true;
+  });
 
   const edgesGeometry = useMemo(() => {
     if (!geometry || displayStyle === "shaded") return null;
@@ -398,48 +551,240 @@ function PartMesh({
 
   useEffect(() => () => edgesGeometry?.dispose(), [edgesGeometry]);
 
+  const resolveVisibleHit = (e: ThreeEvent<MouseEvent>) => {
+    let chosenHit = e.intersections.find((hit) => {
+      if (clipPlanes.length === 0) return true;
+      if (clipIntersection) {
+        return clipPlanes.some((pl) => pl.distanceToPoint(hit.point) >= -0.05);
+      }
+      return clipPlanes.every((pl) => pl.distanceToPoint(hit.point) >= -0.05);
+    });
+    if (!chosenHit) {
+      chosenHit = { point: e.point, faceIndex: e.faceIndex } as typeof e.intersections[number];
+    }
+    return chosenHit;
+  };
+
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    // Ignore OrbitControls camera drag releases so orbiting never picks a random face!
+    if (e.delta > 5) return;
+    if (edgePickEnabled) return;
     e.stopPropagation();
+
+    const chosenHit = resolveVisibleHit(e);
+    const pt = chosenHit.point ?? e.point;
+    const fIdx = chosenHit.faceIndex ?? e.faceIndex;
+
     if (drillModeEnabled && onDrillPick) {
-      onDrillPick([Math.round(e.point.x), Math.round(e.point.y), Number(e.point.z.toFixed(2))]);
+      onDrillPick([Math.round(pt.x), Math.round(pt.y), Number(pt.z.toFixed(2))]);
       return;
     }
     if (caliperEnabled) {
       onCaliperPick([
-        Number(e.point.x.toFixed(2)),
-        Number(e.point.y.toFixed(2)),
-        Number(e.point.z.toFixed(2)),
+        Number(pt.x.toFixed(2)),
+        Number(pt.y.toFixed(2)),
+        Number(pt.z.toFixed(2)),
       ]);
       return;
     }
-    if (!meshData || e.faceIndex == null) return;
-    const hit = meshData.face_ranges.find(
-      ([start, count]) => e.faceIndex! >= start && e.faceIndex! < start + count
+    if (!meshData || fIdx == null) return;
+    const hitRange = meshData.face_ranges.find(
+      ([start, count]) => fIdx >= start && fIdx < start + count
     );
-    if (hit) onSelectFace(hit[2]);
+    if (hitRange) onSelectFace(hitRange[2]);
+  };
+
+  const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    if (!onContextMenuFace || !meshData) return;
+    const startPos = rightClickMovedRef?.current;
+    if (startPos && Math.hypot(e.nativeEvent.clientX - startPos.x, e.nativeEvent.clientY - startPos.y) > 6) {
+      return;
+    }
+    e.stopPropagation();
+    e.nativeEvent.preventDefault();
+    const chosenHit = resolveVisibleHit(e);
+    const fIdx = chosenHit.faceIndex ?? e.faceIndex;
+    if (fIdx == null) return;
+    const hitRange = meshData.face_ranges.find(
+      ([start, count]) => fIdx >= start && fIdx < start + count
+    );
+    if (hitRange) {
+      onSelectFace(hitRange[2]);
+      onContextMenuFace({
+        faceId: hitRange[2],
+        clientX: e.nativeEvent.clientX,
+        clientY: e.nativeEvent.clientY,
+      });
+    }
+  };
+
+  const handlePointerMoveFace = (e: ThreeEvent<PointerEvent>) => {
+    if (!onHoverInfo || !meshData) return;
+    e.stopPropagation();
+    const chosenHit = resolveVisibleHit(e as unknown as ThreeEvent<MouseEvent>);
+    const fIdx = chosenHit.faceIndex ?? e.faceIndex;
+    if (fIdx == null) return;
+    const hitRange = meshData.face_ranges.find(
+      ([start, count]) => fIdx >= start && fIdx < start + count
+    );
+    if (!hitRange) return;
+    const faceId = hitRange[2];
+    const meta = meshData.face_metadata?.find((fm) => fm.face_id === faceId);
+    const rect = containerRef?.current?.getBoundingClientRect();
+    const x = rect ? e.clientX - rect.left : e.clientX;
+    const y = rect ? e.clientY - rect.top : e.clientY;
+    const normal: [number, number, number] = meta?.normal ?? [
+      e.face?.normal.x ?? 0,
+      e.face?.normal.y ?? 0,
+      e.face?.normal.z ?? 1,
+    ];
+    onHoverInfo({
+      key: `face_${faceId}`,
+      title: `Mặt #${faceId} - ${faceOrientationLabelVi(normal)}`,
+      badge: meta ? `${meta.area_mm2.toFixed(1)} mm2` : "Bề mặt 3D",
+      detail: `Pháp tuyến (${normal[0].toFixed(2)}, ${normal[1].toFixed(2)}, ${normal[2].toFixed(2)})`,
+      color: "#38bdf8",
+      x,
+      y,
+    });
   };
 
   if (!geometry) return null;
 
+  const isXray = displayStyle === "xray";
+
   return (
     <group>
-      <mesh geometry={geometry} onClick={handleClick}>
-        <meshStandardMaterial
+      <mesh
+        geometry={geometry}
+        castShadow
+        receiveShadow
+        onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        onPointerMove={handlePointerMoveFace}
+        onPointerOut={(e) => {
+          e.stopPropagation();
+          onHoverInfo?.(null);
+        }}
+      >
+        <meshPhysicalMaterial
           vertexColors
-          metalness={0.24}
-          roughness={0.38}
+          metalness={heatmapMode === "none" ? 0.34 : 0.08}
+          roughness={heatmapMode === "none" ? 0.3 : 0.46}
+          clearcoat={heatmapMode === "none" ? 0.28 : 0.0}
+          clearcoatRoughness={0.26}
+          envMapIntensity={isLightBg ? 0.95 : 1.15}
           wireframe={displayStyle === "wireframe"}
+          transparent={isXray}
+          opacity={isXray ? 0.34 : 1}
+          depthWrite={!isXray}
           side={THREE.DoubleSide}
           polygonOffset
           polygonOffsetFactor={1}
           polygonOffsetUnits={1}
-          clippingPlanes={clippingPlane ? [clippingPlane] : []}
+          clippingPlanes={clipPlanes}
+          clipIntersection={clipIntersection}
         />
       </mesh>
-      {edgesGeometry && displayStyle === "shaded_edges" && (
+      {undeformedGeometry && (
+        <mesh geometry={undeformedGeometry}>
+          <meshBasicMaterial
+            color="#64748b"
+            wireframe
+            transparent
+            opacity={0.18}
+            clippingPlanes={clipPlanes}
+            clipIntersection={clipIntersection}
+          />
+        </mesh>
+      )}
+      {edgesGeometry && (displayStyle === "shaded_edges" || displayStyle === "xray") && (
         <lineSegments geometry={edgesGeometry}>
-          <lineBasicMaterial color="#0f172a" clippingPlanes={clippingPlane ? [clippingPlane] : []} />
+          <lineBasicMaterial
+            color={isXray ? "#38bdf8" : "#0f172a"}
+            clippingPlanes={clipPlanes}
+            clipIntersection={clipIntersection}
+          />
         </lineSegments>
+      )}
+    </group>
+  );
+}
+
+/* Translucent SolidWorks / Revit Work Plane with 1:1 OpenCascade (U, V, N) basis & Live 3D Preview */
+function WorkPlaneVisual({ datum }: { datum: DatumPlaneVisual }) {
+  const size = datum.size ?? 130;
+  const half = size / 2;
+
+  const quat = useMemo(() => {
+    const n = new THREE.Vector3(datum.normal[0], datum.normal[1], datum.normal[2]).normalize();
+    const refUp = Math.abs(n.z) < 0.95 ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, 1, 0);
+    const xDir = new THREE.Vector3().crossVectors(refUp, n).normalize();
+    const yDir = new THREE.Vector3().crossVectors(n, xDir).normalize();
+    const m = new THREE.Matrix4().makeBasis(xDir, yDir, n);
+    return new THREE.Quaternion().setFromRotationMatrix(m);
+  }, [datum.normal]);
+
+  const borderPts: [number, number, number][] = [
+    [-half, -half, 0],
+    [half, -half, 0],
+    [half, half, 0],
+    [-half, half, 0],
+    [-half, -half, 0],
+  ];
+
+  // Build live 2D profile loop on the work plane (and ghost extruded cap) so user sees EXACT result before clicking!
+  const previewLoops = useMemo(() => {
+    const p = datum.preview;
+    if (!p || p.shape === "existing_sketch") return null;
+    const pts2d: [number, number][] = [];
+    const { u, v, w, h, shape } = p;
+    if (shape === "circle" || shape === "ellipse") {
+      const rx = Math.max(1, w / 2);
+      const ry = shape === "circle" ? rx : Math.max(1, h / 2);
+      const segs = 32;
+      for (let i = 0; i <= segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        pts2d.push([u + rx * Math.cos(a), v + ry * Math.sin(a)]);
+      }
+    } else {
+      const hw = Math.max(1, w / 2);
+      const hh = Math.max(1, h / 2);
+      pts2d.push([u - hw, v - hh], [u + hw, v - hh], [u + hw, v + hh], [u - hw, v + hh], [u - hw, v - hh]);
+    }
+    const dz = p.op === "cut" ? -Math.max(1, p.extrudeH) : Math.max(1, p.extrudeH);
+    const baseLoop: [number, number, number][] = pts2d.map(([x, y]) => [x, y, 0.25]);
+    const capLoop: [number, number, number][] = pts2d.map(([x, y]) => [x, y, dz]);
+    const pillars: Array<[[number, number, number], [number, number, number]]> = [];
+    const step = Math.max(1, Math.floor((pts2d.length - 1) / 4));
+    for (let i = 0; i < pts2d.length - 1; i += step) {
+      pillars.push([
+        [pts2d[i][0], pts2d[i][1], 0.25],
+        [pts2d[i][0], pts2d[i][1], dz],
+      ]);
+    }
+    return { baseLoop, capLoop, pillars, color: p.op === "cut" ? "#fb7185" : "#22c55e" };
+  }, [datum.preview]);
+
+  return (
+    <group position={datum.origin} quaternion={quat}>
+      <mesh raycast={() => null}>
+        <planeGeometry args={[size, size]} />
+        <meshBasicMaterial color="#0ea5e9" transparent opacity={0.13} side={THREE.DoubleSide} depthWrite={false} />
+      </mesh>
+      <Line points={borderPts} color="#38bdf8" lineWidth={1.8} />
+      {/* Local +U (red-orange) and +V (green) plane axes + Normal arrow (yellow) */}
+      <Line points={[[-half * 0.65, 0, 0.15], [half * 0.65, 0, 0.15]]} color="#f87171" lineWidth={1.2} dashed dashSize={4} gapSize={3} />
+      <Line points={[[0, -half * 0.65, 0.15], [0, half * 0.65, 0.15]]} color="#4ade80" lineWidth={1.2} dashed dashSize={4} gapSize={3} />
+      <Line points={[[0, 0, 0], [0, 0, 22]]} color="#facc15" lineWidth={2.4} />
+      {previewLoops && (
+        <>
+          <Line points={previewLoops.baseLoop} color={previewLoops.color} lineWidth={2.5} />
+          <Line points={previewLoops.capLoop} color={previewLoops.color} lineWidth={2} dashed dashSize={3} gapSize={2} />
+          {previewLoops.pillars.map((seg, i) => (
+            <Line key={i} points={seg} color={previewLoops.color} lineWidth={1.3} dashed dashSize={3} gapSize={2} />
+          ))}
+        </>
       )}
     </group>
   );
@@ -494,6 +839,127 @@ function SectionPlaneVisual({ planes, size = 210 }: { planes: THREE.Plane[]; siz
   );
 }
 
+/* Individual selectable 3D B-Rep edge overlay (SolidWorks-style Edge Picking for Fillet/Chamfer) */
+function SelectableEdgeItem({
+  edge,
+  isSelected,
+  isHovered,
+  hitRadius,
+  clipPlanes,
+  clipIntersection,
+  onHover,
+  onSelect,
+}: {
+  edge: EdgeMetadata;
+  isSelected: boolean;
+  isHovered: boolean;
+  hitRadius: number;
+  clipPlanes: THREE.Plane[];
+  clipIntersection: boolean;
+  onHover: (id: number | null) => void;
+  onSelect: (id: number) => void;
+}) {
+  const hitGeo = useMemo(() => {
+    if (edge.points.length < 2) return null;
+    const vecs = edge.points.map(([x, y, z]) => new THREE.Vector3(x, y, z));
+    const curve =
+      vecs.length === 2
+        ? new THREE.LineCurve3(vecs[0], vecs[1])
+        : new THREE.CatmullRomCurve3(vecs, false);
+    const tubularSegs = vecs.length === 2 ? 1 : Math.min(24, vecs.length * 2);
+    return new THREE.TubeGeometry(curve, tubularSegs, hitRadius, 6, false);
+  }, [edge.points, hitRadius]);
+
+  useEffect(() => () => hitGeo?.dispose(), [hitGeo]);
+
+  if (edge.points.length < 2) return null;
+
+  const color = isSelected ? "#facc15" : isHovered ? "#38bdf8" : "#64748b";
+  const lineWidth = isSelected ? 4.0 : isHovered ? 3.2 : 1.5;
+
+  return (
+    <group>
+      <Line
+        points={edge.points}
+        color={color}
+        lineWidth={lineWidth}
+        raycast={() => null}
+      />
+      {hitGeo && (
+        <mesh
+          geometry={hitGeo}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            onHover(edge.edge_id);
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            onHover(null);
+          }}
+          onClick={(e) => {
+            if (e.delta > 5) return;
+            e.stopPropagation();
+            onSelect(edge.edge_id);
+          }}
+        >
+          <meshBasicMaterial
+            transparent
+            opacity={0}
+            depthWrite={false}
+            clippingPlanes={clipPlanes}
+            clipIntersection={clipIntersection}
+          />
+        </mesh>
+      )}
+    </group>
+  );
+}
+
+function SelectableEdgesOverlay({
+  edges,
+  selectedEdgeIds,
+  focusSize,
+  clipPlanes,
+  clipIntersection,
+  onToggleEdge,
+}: {
+  edges: EdgeMetadata[];
+  selectedEdgeIds: number[];
+  focusSize?: number;
+  clipPlanes: THREE.Plane[];
+  clipIntersection: boolean;
+  onToggleEdge?: (edgeId: number) => void;
+}) {
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<number | null>(null);
+  const selectedSet = useMemo(() => new Set(selectedEdgeIds), [selectedEdgeIds]);
+  const hitRadius = Math.max(0.9, Math.min(2.6, (focusSize ?? 120) * 0.012));
+
+  useEffect(() => {
+    document.body.style.cursor = hoveredEdgeId !== null ? "pointer" : "auto";
+    return () => {
+      document.body.style.cursor = "auto";
+    };
+  }, [hoveredEdgeId]);
+
+  return (
+    <group>
+      {edges.map((edge) => (
+        <SelectableEdgeItem
+          key={edge.edge_id}
+          edge={edge}
+          isSelected={selectedSet.has(edge.edge_id)}
+          isHovered={hoveredEdgeId === edge.edge_id}
+          hitRadius={hitRadius}
+          clipPlanes={clipPlanes}
+          clipIntersection={clipIntersection}
+          onHover={setHoveredEdgeId}
+          onSelect={(id) => onToggleEdge?.(id)}
+        />
+      ))}
+    </group>
+  );
+}
+
 /* Individual B-Rep or Multi-Material Hardware Mesh inside Tab 3 Assembly */
 function AssemblyItemMesh({
   item,
@@ -505,12 +971,18 @@ function AssemblyItemMesh({
   clipIntersection,
   caliperEnabled,
   onCaliperPick,
+  faceMateMode = false,
+  onPickAssemblyFace,
   onSelect,
+  onContextMenuItem,
+  rightClickMovedRef,
   showGizmo,
   gizmoMode,
   gizmoSnapMm,
   onDraggingChange,
   onTransformCommit,
+  containerRef,
+  onHoverInfo,
 }: {
   item: AssemblySceneItem;
   displayPos: [number, number, number];
@@ -521,7 +993,11 @@ function AssemblyItemMesh({
   clipIntersection: boolean;
   caliperEnabled: boolean;
   onCaliperPick: (pt: [number, number, number]) => void;
+  faceMateMode?: boolean;
+  onPickAssemblyFace?: (pick: AssemblyFacePick) => void;
   onSelect: () => void;
+  onContextMenuItem?: (info: { uid: string; clientX: number; clientY: number }) => void;
+  rightClickMovedRef?: React.RefObject<{ x: number; y: number }>;
   showGizmo: boolean;
   gizmoMode: GizmoMode;
   gizmoSnapMm: number;
@@ -531,6 +1007,8 @@ function AssemblyItemMesh({
     posMm: [number, number, number],
     rotDeg: [number, number, number]
   ) => void;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
+  onHoverInfo?: React.Dispatch<React.SetStateAction<HoveredCadInfo | null>>;
 }) {
   const deg = Math.PI / 180;
   const radToDeg = 180 / Math.PI;
@@ -571,10 +1049,44 @@ function AssemblyItemMesh({
   const matColor = isColliding ? "#ef4444" : item.color;
   const emissive = isColliding ? "#991b1b" : isSelected ? "#0369a1" : "#000000";
   const emissiveIntensity = isColliding ? 0.55 : isSelected ? 0.35 : 0;
-  const isXray = Boolean(item.transparent);
+  const isXray = Boolean(item.transparent) || displayStyle === "xray";
 
   const handleClick = (e: ThreeEvent<MouseEvent>) => {
+    if (e.delta > 5) return;
     e.stopPropagation();
+    if (faceMateMode && onPickAssemblyFace && groupObj) {
+      const wp = e.point.clone();
+      const wn = new THREE.Vector3(0, 0, 1);
+      if (e.face?.normal) {
+        const normalMat = new THREE.Matrix3().getNormalMatrix(e.object.matrixWorld);
+        wn.copy(e.face.normal).applyMatrix3(normalMat).normalize();
+      }
+      if (wn.dot(e.ray.direction) > 0) wn.negate();
+
+      groupObj.updateMatrixWorld(true);
+      const invMat = groupObj.matrixWorld.clone().invert();
+      const lp = wp.clone().applyMatrix4(invMat);
+
+      const worldQ = new THREE.Quaternion();
+      groupObj.getWorldQuaternion(worldQ);
+      const invQ = worldQ.clone().invert();
+      const ln = wn.clone().applyQuaternion(invQ).normalize();
+
+      if (Math.abs(ln.x) > 0.9986) ln.set(Math.sign(ln.x), 0, 0);
+      else if (Math.abs(ln.y) > 0.9986) ln.set(0, Math.sign(ln.y), 0);
+      else if (Math.abs(ln.z) > 0.9986) ln.set(0, 0, Math.sign(ln.z));
+      const wnSnapped = ln.clone().applyQuaternion(worldQ).normalize();
+
+      onPickAssemblyFace({
+        uid: item.uid,
+        itemName: item.name,
+        worldPoint: [Number(wp.x.toFixed(2)), Number(wp.y.toFixed(2)), Number(wp.z.toFixed(2))],
+        worldNormal: [Number(wnSnapped.x.toFixed(4)), Number(wnSnapped.y.toFixed(4)), Number(wnSnapped.z.toFixed(4))],
+        localPoint: [Number(lp.x.toFixed(3)), Number(lp.y.toFixed(3)), Number(lp.z.toFixed(3))],
+        localNormal: [Number(ln.x.toFixed(4)), Number(ln.y.toFixed(4)), Number(ln.z.toFixed(4))],
+      });
+      return;
+    }
     if (caliperEnabled) {
       onCaliperPick([
         Number(e.point.x.toFixed(2)),
@@ -584,6 +1096,22 @@ function AssemblyItemMesh({
       return;
     }
     onSelect();
+  };
+
+  const handleContextMenu = (e: ThreeEvent<MouseEvent>) => {
+    if (!onContextMenuItem) return;
+    const startPos = rightClickMovedRef?.current;
+    if (startPos && Math.hypot(e.nativeEvent.clientX - startPos.x, e.nativeEvent.clientY - startPos.y) > 6) {
+      return;
+    }
+    e.stopPropagation();
+    e.nativeEvent.preventDefault();
+    onSelect();
+    onContextMenuItem({
+      uid: item.uid,
+      clientX: e.nativeEvent.clientX,
+      clientY: e.nativeEvent.clientY,
+    });
   };
 
   const commitCurrentTransform = () => {
@@ -621,6 +1149,21 @@ function AssemblyItemMesh({
     return { metalness: 0.1, roughness: 0.44 };
   }, [isOfficialMjcf, item.source, item.category]);
 
+  const buildItemHover = (e: ThreeEvent<PointerEvent>): HoveredCadInfo => {
+    const rect = containerRef?.current?.getBoundingClientRect();
+    const x = rect ? e.clientX - rect.left : e.clientX;
+    const y = rect ? e.clientY - rect.top : e.clientY;
+    return {
+      key: `asm_${item.uid}`,
+      title: item.name,
+      badge: cadCategoryLabelVi(item.category),
+      detail: `${item.dimensions_mm.length.toFixed(1)}x${item.dimensions_mm.width.toFixed(1)}x${item.dimensions_mm.height.toFixed(1)} mm | ${item.mass_g.toFixed(1)} g`,
+      color: item.color || "#38bdf8",
+      x,
+      y,
+    };
+  };
+
   return (
     <>
       <group
@@ -628,6 +1171,19 @@ function AssemblyItemMesh({
         position={displayPos}
         rotation={[item.rot_deg[0] * deg, item.rot_deg[1] * deg, item.rot_deg[2] * deg]}
         onClick={handleClick}
+        onContextMenu={handleContextMenu}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          onHoverInfo?.(buildItemHover(e));
+        }}
+        onPointerMove={(e) => {
+          e.stopPropagation();
+          onHoverInfo?.(buildItemHover(e));
+        }}
+        onPointerOut={(e) => {
+          e.stopPropagation();
+          onHoverInfo?.((prev) => (prev?.key === `asm_${item.uid}` ? null : prev));
+        }}
       >
         {useBuiltinVisual ? (
           <BuiltinHardwareVisualModel
@@ -795,12 +1351,41 @@ function WireTubeItem({
   );
 }
 
+function FacePickMarker({ pick, color }: { pick: AssemblyFacePick; color: string }) {
+  const quat = useMemo(() => {
+    const n = new THREE.Vector3(...pick.worldNormal).normalize();
+    return new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+  }, [pick.worldNormal]);
+  return (
+    <group position={pick.worldPoint} quaternion={quat}>
+      <mesh position={[0, 0, 0.35]}>
+        <ringGeometry args={[5.5, 9.5, 28]} />
+        <meshBasicMaterial color={color} side={THREE.DoubleSide} transparent opacity={0.92} depthWrite={false} />
+      </mesh>
+      <mesh position={[0, 0, 0.25]}>
+        <circleGeometry args={[5.2, 24]} />
+        <meshBasicMaterial color={color} side={THREE.DoubleSide} transparent opacity={0.28} depthWrite={false} />
+      </mesh>
+      <mesh position={[0, 0, 12]} rotation={[Math.PI / 2, 0, 0]}>
+        <cylinderGeometry args={[1.1, 1.1, 22, 10]} />
+        <meshBasicMaterial color={color} />
+      </mesh>
+      <mesh position={[0, 0, 25]} rotation={[Math.PI / 2, 0, 0]}>
+        <coneGeometry args={[3.2, 8, 12]} />
+        <meshBasicMaterial color={color} />
+      </mesh>
+    </group>
+  );
+}
+
 function CompositeAssemblyScene({
   items,
   wires = [],
   showWires = true,
   selectedUid,
   onSelectUid,
+  onContextMenuItem,
+  rightClickMovedRef,
   collidingUids,
   totalComMm,
   displayStyle,
@@ -808,6 +1393,10 @@ function CompositeAssemblyScene({
   clipIntersection,
   caliperEnabled,
   onCaliperPick,
+  faceMateMode = false,
+  faceMatePickA = null,
+  faceMatePickB = null,
+  onPickAssemblyFace,
   showComAndSupport,
   gizmoMode = "translate",
   gizmoSnapMm = 1,
@@ -816,12 +1405,16 @@ function CompositeAssemblyScene({
   showExplodeLines = true,
   onDraggingChange,
   onTransformAssemblyItem,
+  containerRef,
+  onHoverInfo,
 }: {
   items: AssemblySceneItem[];
   wires?: AssemblyWireRoute[];
   showWires?: boolean;
   selectedUid: string | null;
   onSelectUid?: (uid: string) => void;
+  onContextMenuItem?: (info: { uid: string; clientX: number; clientY: number }) => void;
+  rightClickMovedRef?: React.RefObject<{ x: number; y: number }>;
   collidingUids?: Set<string>;
   totalComMm?: [number, number, number] | null;
   displayStyle: DisplayStyle;
@@ -829,6 +1422,10 @@ function CompositeAssemblyScene({
   clipIntersection: boolean;
   caliperEnabled: boolean;
   onCaliperPick: (pt: [number, number, number]) => void;
+  faceMateMode?: boolean;
+  faceMatePickA?: AssemblyFacePick | null;
+  faceMatePickB?: AssemblyFacePick | null;
+  onPickAssemblyFace?: (pick: AssemblyFacePick) => void;
   showComAndSupport: boolean;
   gizmoMode?: GizmoMode;
   gizmoSnapMm?: number;
@@ -841,6 +1438,8 @@ function CompositeAssemblyScene({
     posMm: [number, number, number],
     rotDeg: [number, number, number]
   ) => void;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
+  onHoverInfo?: React.Dispatch<React.SetStateAction<HoveredCadInfo | null>>;
 }) {
   const center = totalComMm ?? [0, 0, 10];
   const isExploded = explodeFactor > 0.01;
@@ -911,12 +1510,18 @@ function CompositeAssemblyScene({
               clipIntersection={clipIntersection}
               caliperEnabled={caliperEnabled}
               onCaliperPick={onCaliperPick}
+              faceMateMode={faceMateMode}
+              onPickAssemblyFace={onPickAssemblyFace}
               onSelect={() => onSelectUid?.(item.uid)}
-              showGizmo={isSel && !item.locked && !caliperEnabled && !isExploded}
+              onContextMenuItem={onContextMenuItem}
+              rightClickMovedRef={rightClickMovedRef}
+              showGizmo={isSel && !item.locked && !caliperEnabled && !faceMateMode && !isExploded}
               gizmoMode={gizmoMode}
               gizmoSnapMm={gizmoSnapMm}
               onDraggingChange={onDraggingChange}
               onTransformCommit={onTransformAssemblyItem}
+              containerRef={containerRef}
+              onHoverInfo={onHoverInfo}
             />
             {isExploded && showExplodeLines && movedDist > 1.5 && (
               <group>
@@ -938,6 +1543,8 @@ function CompositeAssemblyScene({
         );
       })}
 
+      {faceMatePickA && <FacePickMarker pick={faceMatePickA} color="#38bdf8" />}
+      {faceMatePickB && <FacePickMarker pick={faceMatePickB} color="#f59e0b" />}
       {/* 3D Wiring Harness (Dây điện nguồn, Bus Servo, I2C/Camera) */}
       {showWires &&
         wires.map((w, idx) => {
@@ -1093,23 +1700,43 @@ export function CadViewport({
   displayStyle = "shaded_edges",
   selectedFace,
   onSelectFace,
+  edgePickEnabled = false,
+  selectedEdgeIds = [],
+  onToggleEdge,
+  onContextMenuFace,
+  onContextMenuItem,
   heatmapMode,
   heatmapValues,
+  displacementValues = null,
+  deformScale = 0,
+  deformAnimate = false,
   sectionAxis,
   sectionOffset,
   caliperEnabled,
   caliper,
   onCaliperPick,
+  faceMateMode = false,
+  faceMatePickA = null,
+  faceMatePickB = null,
+  onPickAssemblyFace,
   drillModeEnabled = false,
   onDrillPick,
   cameraPreset,
   cameraPresetTick,
+  onSelectCameraPreset,
+  viewportTheme = "dark",
+  showGrid = true,
+  showAxes = true,
+  datumPlane = null,
   focusCenter,
   focusSize,
   showComAndSupport,
 }: Props) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const rightClickMovedRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [gizmoDragging, setGizmoDragging] = useState(false);
+  const [hoveredInfo, setHoveredInfo] = useState<HoveredCadInfo | null>(null);
   const sectionState = useMemo(() => {
     // Rich SolidWorks SectionConfig takes precedence when supplied
     if (sectionConfig) {
@@ -1172,109 +1799,314 @@ export function CadViewport({
   }, [sectionConfig, sectionAxis, sectionOffset]);
 
   const clippingPlane = sectionState.planes[0] ?? null;
+  const isLightBg = viewportTheme === "light";
+  const tipW = containerRef.current?.clientWidth ?? 800;
+  const tipH = containerRef.current?.clientHeight ?? 520;
+  const tipLeft = hoveredInfo ? Math.min(Math.max(10, hoveredInfo.x + 14), Math.max(10, tipW - 268)) : 0;
+  const tipTop = hoveredInfo ? Math.min(Math.max(10, hoveredInfo.y + 14), Math.max(10, tipH - 72)) : 0;
 
   return (
-    <Canvas camera={{ position: [175, -175, 135], up: [0, 0, 1], fov: 42, near: 0.5, far: 4000 }}>
-      <ClippingEnabler enabled={sectionState.planes.length > 0} />
-      <CameraController
-        preset={cameraPreset}
-        tick={cameraPresetTick}
-        focusCenter={focusCenter}
-        focusSize={focusSize}
-        controlsRef={controlsRef}
-      />
-      <color attach="background" args={["#080d19"]} />
-      <ambientLight intensity={0.75} />
-      <directionalLight position={[140, 120, 220]} intensity={1.2} />
-      <directionalLight position={[-120, -140, 80]} intensity={0.5} />
-      <Grid
-        args={[500, 500]}
-        cellSize={10}
-        sectionSize={50}
-        cellColor="#1e293b"
-        sectionColor="#334155"
-        rotation={[Math.PI / 2, 0, 0]}
-      />
-      <axesHelper args={[50]} />
-
-      {mode === "assembly" && assemblyItems ? (
-        <>
-          <CompositeAssemblyScene
-            items={assemblyItems}
-            wires={assemblyWires}
-            showWires={showWires}
-            selectedUid={selectedAssemblyUid}
-            onSelectUid={onSelectAssemblyUid}
-            collidingUids={collidingUids}
-            totalComMm={totalComMm}
-            displayStyle={displayStyle}
-            clipPlanes={sectionState.planes}
-            clipIntersection={sectionState.clipIntersection}
-            caliperEnabled={caliperEnabled}
-            onCaliperPick={onCaliperPick}
-            showComAndSupport={showComAndSupport}
-            gizmoMode={gizmoMode}
-            gizmoSnapMm={gizmoSnapMm}
-            explodeFactor={explodeFactor}
-            explodeMode={explodeMode}
-            showExplodeLines={showExplodeLines}
-            onDraggingChange={setGizmoDragging}
-            onTransformAssemblyItem={onTransformAssemblyItem}
-          />
-          {sectionState.showPlane && sectionState.planes.length > 0 && (
-            <SectionPlaneVisual planes={sectionState.planes} size={220} />
-          )}
-        </>
-      ) : mode === "assembly" && assembly ? (
-        <LegacyAssemblyScene
-          assembly={assembly}
-          clippingPlane={clippingPlane}
-          caliperEnabled={caliperEnabled}
-          onCaliperPick={onCaliperPick}
-          showComAndSupport={showComAndSupport}
+    <div
+      ref={containerRef}
+      style={{ position: "relative", width: "100%", height: "100%" }}
+      onPointerDown={(e) => {
+        if (e.button === 2) {
+          rightClickMovedRef.current = { x: e.clientX, y: e.clientY };
+        }
+      }}
+      onPointerLeave={() => setHoveredInfo(null)}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      {/* Revit / SolidWorks Interactive ViewCube Orientation Widget */}
+      {onSelectCameraPreset && (
+        <div
+          style={{
+            position: "absolute",
+            top: 12,
+            right: 12,
+            zIndex: 14,
+            background: isLightBg ? "rgba(248, 250, 252, 0.92)" : "rgba(15, 21, 32, 0.9)",
+            border: isLightBg ? "1px solid #cbd5e1" : "1px solid #2b3547",
+            borderRadius: 8,
+            padding: "6px 7px",
+            backdropFilter: "blur(8px)",
+            boxShadow: "0 8px 20px rgba(0, 0, 0, 0.3)",
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+            width: 126,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 9.5, fontWeight: 700, color: isLightBg ? "#334155" : "#94a3b8", letterSpacing: 0.4 }}>
+            <span>VIEWCUBE 3D</span>
+            <span style={{ fontFamily: "monospace", fontSize: 9 }}>
+              <span style={{ color: "#ef4444" }}>X</span>{" "}
+              <span style={{ color: "#22c55e" }}>Y</span>{" "}
+              <span style={{ color: "#3b82f6" }}>Z</span>
+            </span>
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 3 }}>
+            <button
+              className={`seg-btn ${cameraPreset === "iso" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "iso" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("iso")}
+              title="Góc nhìn Isometric 3D (Phím 1)"
+            >
+              ISO
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "top" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "top" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("top")}
+              title="Nhìn từ trên xuống (Phím 2)"
+            >
+              TRÊN
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "bottom" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "bottom" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("bottom")}
+              title="Nhìn từ đáy lên (Phím 7)"
+            >
+              ĐÁY
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "left" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "left" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("left")}
+              title="Nhìn mặt trái (Phím 5)"
+            >
+              TRÁI
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "front" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "front" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("front")}
+              title="Nhìn chính diện (Phím 3)"
+            >
+              TRƯỚC
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "right" ? "active" : ""}`}
+              style={{ fontSize: 9.5, padding: "3px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "right" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("right")}
+              title="Nhìn mặt phải (Phím 4)"
+            >
+              PHẢI
+            </button>
+            <button
+              className={`seg-btn ${cameraPreset === "back" ? "active" : ""}`}
+              style={{ gridColumn: "span 3", fontSize: 9.5, padding: "2.5px 2px", justifyContent: "center", border: "1px solid #2b3547", borderRadius: 4, color: isLightBg && cameraPreset !== "back" ? "#334155" : undefined }}
+              onClick={() => onSelectCameraPreset("back")}
+              title="Nhìn mặt sau (Phím 6)"
+            >
+              MẶT SAU (BACK)
+            </button>
+          </div>
+        </div>
+      )}
+      <Canvas
+        shadows
+        dpr={[1, 2]}
+        gl={{ antialias: true, powerPreference: "high-performance" }}
+        camera={{ position: [175, -175, 135], up: [0, 0, 1], fov: 42, near: 0.5, far: 4000 }}
+      >
+        <ClippingEnabler enabled={sectionState.planes.length > 0} />
+        <CameraController
+          preset={cameraPreset}
+          tick={cameraPresetTick}
+          focusCenter={focusCenter}
+          focusSize={focusSize}
+          controlsRef={controlsRef}
         />
-      ) : (
-        <group>
-          <PartMesh
-            meshData={meshData}
-            partColor={partColor}
-            selectedFace={selectedFace}
-            onSelectFace={onSelectFace}
-            heatmapMode={heatmapMode}
-            heatmapValues={heatmapValues}
+        <color attach="background" args={[isLightBg ? "#e6ecf3" : "#0b111d"]} />
+        <StudioEnvironment isLightBg={isLightBg} shadowExtent={Math.max(260, (focusSize ?? 160) * 2.2)} />
+        {showGrid && (
+          <Grid
+            args={[500, 500]}
+            cellSize={10}
+            sectionSize={50}
+            cellColor={isLightBg ? "#cbd5e1" : "#1e293b"}
+            sectionColor={isLightBg ? "#94a3b8" : "#334155"}
+            rotation={[Math.PI / 2, 0, 0]}
+          />
+        )}
+        {showAxes && <axesHelper args={[50]} />}
+
+        {mode === "assembly" && assemblyItems ? (
+          <>
+            <CompositeAssemblyScene
+              items={assemblyItems}
+              wires={assemblyWires}
+              showWires={showWires}
+              selectedUid={selectedAssemblyUid}
+              onSelectUid={onSelectAssemblyUid}
+              onContextMenuItem={onContextMenuItem}
+              rightClickMovedRef={rightClickMovedRef}
+              collidingUids={collidingUids}
+              totalComMm={totalComMm}
+              displayStyle={displayStyle}
+              clipPlanes={sectionState.planes}
+              clipIntersection={sectionState.clipIntersection}
+              caliperEnabled={caliperEnabled}
+              onCaliperPick={onCaliperPick}
+              faceMateMode={faceMateMode}
+              faceMatePickA={faceMatePickA}
+              faceMatePickB={faceMatePickB}
+              onPickAssemblyFace={onPickAssemblyFace}
+              showComAndSupport={showComAndSupport}
+              gizmoMode={gizmoMode}
+              gizmoSnapMm={gizmoSnapMm}
+              explodeFactor={explodeFactor}
+              explodeMode={explodeMode}
+              showExplodeLines={showExplodeLines}
+              onDraggingChange={setGizmoDragging}
+              onTransformAssemblyItem={onTransformAssemblyItem}
+              containerRef={containerRef}
+              onHoverInfo={setHoveredInfo}
+            />
+            {sectionState.showPlane && sectionState.planes.length > 0 && (
+              <SectionPlaneVisual planes={sectionState.planes} size={220} />
+            )}
+          </>
+        ) : mode === "assembly" && assembly ? (
+          <LegacyAssemblyScene
+            assembly={assembly}
             clippingPlane={clippingPlane}
             caliperEnabled={caliperEnabled}
             onCaliperPick={onCaliperPick}
-            drillModeEnabled={drillModeEnabled}
-            onDrillPick={onDrillPick}
-            displayStyle={displayStyle}
+            showComAndSupport={showComAndSupport}
           />
-          {showFasteners && heatmapMode === "none" && (
-            <>
-              <FastenerOverlay fasteners={fasteners} clippingPlane={clippingPlane} />
-              <PlacedAccessoriesOverlay items={placedAccessories} clippingPlane={clippingPlane} />
-            </>
-          )}
-        </group>
-      )}
+        ) : (
+          <group>
+            <PartMesh
+              meshData={meshData}
+              partColor={partColor}
+              selectedFace={selectedFace}
+              onSelectFace={onSelectFace}
+              heatmapMode={heatmapMode}
+              heatmapValues={heatmapValues}
+              displacementValues={displacementValues}
+              deformScale={deformScale}
+              deformAnimate={deformAnimate}
+              isLightBg={isLightBg}
+              clipPlanes={sectionState.planes}
+              clipIntersection={sectionState.clipIntersection}
+              caliperEnabled={caliperEnabled}
+              onCaliperPick={onCaliperPick}
+              drillModeEnabled={drillModeEnabled}
+              onDrillPick={onDrillPick}
+              edgePickEnabled={edgePickEnabled}
+              onContextMenuFace={onContextMenuFace}
+              rightClickMovedRef={rightClickMovedRef}
+              displayStyle={displayStyle}
+              containerRef={containerRef}
+              onHoverInfo={setHoveredInfo}
+            />
+            {edgePickEnabled && meshData?.edge_metadata && meshData.edge_metadata.length > 0 && (
+              <SelectableEdgesOverlay
+                edges={meshData.edge_metadata}
+                selectedEdgeIds={selectedEdgeIds}
+                focusSize={focusSize}
+                clipPlanes={sectionState.planes}
+                clipIntersection={sectionState.clipIntersection}
+                onToggleEdge={onToggleEdge}
+              />
+            )}
+            {sectionState.showPlane && sectionState.planes.length > 0 && (
+              <SectionPlaneVisual planes={sectionState.planes} size={Math.max(120, (focusSize ?? 120) * 1.45)} />
+            )}
+            {datumPlane && <WorkPlaneVisual datum={datumPlane} />}
+            {showFasteners && heatmapMode === "none" && (
+              <>
+                <FastenerOverlay fasteners={fasteners} clippingPlane={clippingPlane} />
+                <PlacedAccessoriesOverlay items={placedAccessories} clippingPlane={clippingPlane} />
+              </>
+            )}
+          </group>
+        )}
 
-      {caliper.p1 && (
-        <mesh position={caliper.p1}>
-          <sphereGeometry args={[2.2, 16, 16]} />
-          <meshStandardMaterial color="#f43f5e" emissive="#e11d48" />
-        </mesh>
-      )}
-      {caliper.p2 && (
-        <mesh position={caliper.p2}>
-          <sphereGeometry args={[2.2, 16, 16]} />
-          <meshStandardMaterial color="#f43f5e" emissive="#e11d48" />
-        </mesh>
-      )}
-      {caliper.p1 && caliper.p2 && (
-        <Line points={[caliper.p1, caliper.p2]} color="#fb7185" lineWidth={2.5} />
-      )}
+        {caliper.p1 && (
+          <mesh position={caliper.p1}>
+            <sphereGeometry args={[2.2, 16, 16]} />
+            <meshStandardMaterial color="#f43f5e" emissive="#e11d48" />
+          </mesh>
+        )}
+        {caliper.p2 && (
+          <mesh position={caliper.p2}>
+            <sphereGeometry args={[2.2, 16, 16]} />
+            <meshStandardMaterial color="#f43f5e" emissive="#e11d48" />
+          </mesh>
+        )}
+        {caliper.p1 && caliper.p2 && (
+          <Line points={[caliper.p1, caliper.p2]} color="#fb7185" lineWidth={2.5} />
+        )}
 
-      <OrbitControls ref={controlsRef} makeDefault enabled={!gizmoDragging} />
-    </Canvas>
+        <OrbitControls ref={controlsRef} makeDefault enabled={!gizmoDragging} />
+      </Canvas>
+      {hoveredInfo && !gizmoDragging && (
+        <div
+          style={{
+            position: "absolute",
+            left: tipLeft,
+            top: tipTop,
+            zIndex: 35,
+            minWidth: 190,
+            maxWidth: 262,
+            padding: "6px 10px",
+            borderRadius: 6,
+            background: isLightBg ? "rgba(15, 23, 42, 0.90)" : "rgba(9, 14, 23, 0.92)",
+            border: "1px solid rgba(56, 189, 248, 0.52)",
+            boxShadow: "0 8px 22px rgba(0, 0, 0, 0.44)",
+            backdropFilter: "blur(6px)",
+            pointerEvents: "none",
+            fontSize: 10.5,
+            color: "#e2e8f0",
+            lineHeight: 1.38,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+              <span
+                style={{
+                  width: 7,
+                  height: 7,
+                  borderRadius: 999,
+                  background: hoveredInfo.color,
+                  flexShrink: 0,
+                }}
+              />
+              <span
+                style={{
+                  fontWeight: 700,
+                  color: "#f8fafc",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  whiteSpace: "nowrap",
+                }}
+              >
+                {hoveredInfo.title}
+              </span>
+            </div>
+            <span
+              style={{
+                fontSize: 9,
+                fontWeight: 600,
+                padding: "1px 5px",
+                borderRadius: 4,
+                background: "rgba(30, 41, 59, 0.95)",
+                border: "1px solid #334155",
+                color: "#7dd3fc",
+                whiteSpace: "nowrap",
+                flexShrink: 0,
+              }}
+            >
+              {hoveredInfo.badge}
+            </span>
+          </div>
+          <div style={{ marginTop: 3, fontSize: 9.5, color: "#94a3b8" }}>{hoveredInfo.detail}</div>
+        </div>
+      )}
+    </div>
   );
 }

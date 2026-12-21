@@ -1,27 +1,59 @@
+use std::net::TcpStream;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::Mutex;
 use tauri::{Manager, RunEvent};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
 
 struct SidecarState(Mutex<Option<Child>>);
 
 #[tauri::command]
 fn sidecar_status(state: tauri::State<'_, SidecarState>) -> String {
     let guard = state.0.lock().unwrap();
-    if guard.is_some() {
+    if guard.is_some() || TcpStream::connect("127.0.0.1:18472").is_ok() {
         "running".to_string()
     } else {
         "stopped".to_string()
     }
 }
 
-fn resolve_engine_paths() -> (PathBuf, PathBuf) {
-    #[cfg(target_os = "windows")]
-    let python_rel = "../../engines/.venv/Scripts/python.exe";
-    #[cfg(not(target_os = "windows"))]
-    let python_rel = "../../engines/.venv/bin/python";
+fn find_project_root() -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        candidates.push(cwd);
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.to_path_buf());
+        }
+    }
+    for start in candidates {
+        let mut cur = Some(start.as_path());
+        while let Some(dir) = cur {
+            if dir.join("engines").join("server.py").is_file() {
+                return Some(dir.to_path_buf());
+            }
+            cur = dir.parent();
+        }
+    }
+    None
+}
 
-    (PathBuf::from(python_rel), PathBuf::from("../../engines/server.py"))
+fn resolve_engine_paths() -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let root = find_project_root()?;
+    #[cfg(target_os = "windows")]
+    let python_bin = root.join("engines").join(".venv").join("Scripts").join("python.exe");
+    #[cfg(not(target_os = "windows"))]
+    let python_bin = root.join("engines").join(".venv").join("bin").join("python");
+
+    let server_script = root.join("engines").join("server.py");
+    if python_bin.is_file() && server_script.is_file() {
+        Some((root, python_bin, server_script))
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -30,17 +62,33 @@ pub fn run() {
         .manage(SidecarState(Mutex::new(None)))
         .invoke_handler(tauri::generate_handler![sidecar_status])
         .setup(|app| {
-            let (python_bin, server_script) = resolve_engine_paths();
-            println!(
-                "[INFO] Launching RoboCAD Python sidecar: {:?} {:?}",
-                python_bin, server_script
-            );
-
-            let child = Command::new(&python_bin).arg(&server_script).spawn().ok();
-            if child.is_none() {
-                eprintln!("[WARN] Could not spawn Python sidecar automatically; start engines/server.py manually.");
+            if TcpStream::connect("127.0.0.1:18472").is_ok() {
+                println!("[INFO] RoboCAD Python sidecar is already running on 127.0.0.1:18472");
+                return Ok(());
             }
-            *app.state::<SidecarState>().0.lock().unwrap() = child;
+
+            if let Some((root, python_bin, server_script)) = resolve_engine_paths() {
+                println!(
+                    "[INFO] Launching RoboCAD Python sidecar: {:?} {:?}",
+                    python_bin, server_script
+                );
+                let mut cmd = Command::new(&python_bin);
+                cmd.arg(&server_script).current_dir(&root);
+
+                #[cfg(target_os = "windows")]
+                {
+                    const CREATE_NO_WINDOW: u32 = 0x08000000;
+                    cmd.creation_flags(CREATE_NO_WINDOW);
+                }
+
+                let child = cmd.spawn().ok();
+                if child.is_none() {
+                    eprintln!("[WARN] Could not spawn Python sidecar automatically.");
+                }
+                *app.state::<SidecarState>().0.lock().unwrap() = child;
+            } else {
+                eprintln!("[WARN] Could not locate engines/.venv and engines/server.py");
+            }
             Ok(())
         })
         .build(tauri::generate_context!())

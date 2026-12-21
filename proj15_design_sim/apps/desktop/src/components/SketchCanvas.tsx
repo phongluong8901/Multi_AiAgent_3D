@@ -51,9 +51,11 @@ export type SketchTool =
   | "select"
   | "rect"
   | "circle"
+  | "ellipse"
   | "regular_polygon"
   | "slot"
   | "polygon"
+  | "spline"
   | "iso_hole"
   | "measure";
 
@@ -85,9 +87,11 @@ const ISO_HOLE_SPECS: Record<string, { clear: number; tap: number; insert: numbe
 const ENTITY_LABELS: Record<SketchEntity["type"], string> = {
   rect: "Hình chữ nhật",
   circle: "Hình tròn",
+  ellipse: "Hình Elip",
   regular_polygon: "Đa giác đều",
   slot: "Rãnh trượt",
   polygon: "Đa giác tự do",
+  spline: "Đường cong Spline",
   iso_hole: "Lỗ tiêu chuẩn ISO",
 };
 
@@ -137,7 +141,14 @@ function getEntityBounds(ent: SketchEntity): EntityBounds {
     const h = ent.height ?? 6;
     return { minX: cx - len / 2, maxX: cx + len / 2, minY: cy - h / 2, maxY: cy + h / 2, cx, cy, w: len, h };
   }
-  if (ent.type === "polygon" && ent.points && ent.points.length > 0) {
+  if (ent.type === "ellipse") {
+    const cx = ent.x ?? 0;
+    const cy = ent.y ?? 0;
+    const rx = ent.rx ?? 20;
+    const ry = ent.ry ?? 12;
+    return { minX: cx - rx, maxX: cx + rx, minY: cy - ry, maxY: cy + ry, cx, cy, w: rx * 2, h: ry * 2 };
+  }
+  if ((ent.type === "polygon" || ent.type === "spline") && ent.points && ent.points.length > 0) {
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -260,7 +271,7 @@ function extractOsnapPoints(entities: SketchEntity[], excludeId?: string): Osnap
 }
 
 function translateEntity(ent: SketchEntity, dx: number, dy: number): SketchEntity {
-  if (ent.type === "polygon" && ent.points) {
+  if ((ent.type === "polygon" || ent.type === "spline") && ent.points) {
     return {
       ...ent,
       points: ent.points.map(([px, py]) => [Number((px + dx).toFixed(3)), Number((py + dy).toFixed(3))]),
@@ -271,6 +282,25 @@ function translateEntity(ent: SketchEntity, dx: number, dy: number): SketchEntit
     x: Number(((ent.x ?? 0) + dx).toFixed(3)),
     y: Number(((ent.y ?? 0) + dy).toFixed(3)),
   };
+}
+
+function closedSplineToSvgPath(pts: [number, number][]): string {
+  const n = pts.length;
+  if (n < 3) return "";
+  const p = (i: number) => pts[((i % n) + n) % n];
+  let d = `M ${p(0)[0].toFixed(2)} ${(-p(0)[1]).toFixed(2)}`;
+  for (let i = 0; i < n; i++) {
+    const p0 = p(i - 1);
+    const p1 = p(i);
+    const p2 = p(i + 1);
+    const p3 = p(i + 2);
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = -(p1[1] + (p2[1] - p0[1]) / 6);
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = -(p2[1] - (p3[1] - p1[1]) / 6);
+    d += ` C ${c1x.toFixed(2)} ${c1y.toFixed(2)}, ${c2x.toFixed(2)} ${c2y.toFixed(2)}, ${p2[0].toFixed(2)} ${(-p2[1]).toFixed(2)}`;
+  }
+  return d + " Z";
 }
 
 function makeId(prefix: string): string {
@@ -864,9 +894,10 @@ export function SketchCanvas({
 
   const finishPolygon = (pts: [number, number][]) => {
     if (pts.length >= 3) {
+      const isSpline = tool === "spline";
       const ent: SketchEntity = {
-        id: makeId("poly"),
-        type: "polygon",
+        id: makeId(isSpline ? "spline" : "poly"),
+        type: isSpline ? "spline" : "polygon",
         op: drawOp,
         points: pts,
       };
@@ -882,6 +913,7 @@ export function SketchCanvas({
       if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
 
       if (e.key === "Escape") {
+        setTool("select");
         setPolyPoints([]);
         setDragStart(null);
         setDragCurrent(null);
@@ -896,6 +928,9 @@ export function SketchCanvas({
       } else if ((e.key === "Delete" || e.key === "Backspace") && selectedIds.length > 0) {
         e.preventDefault();
         deleteSelected();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") {
+        e.preventDefault();
+        onSelectIds(sketch.entities.map((ent) => ent.id));
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         handleUndo();
@@ -905,6 +940,19 @@ export function SketchCanvas({
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selectedIds.length > 0) {
         e.preventDefault();
         duplicateSelected();
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+        const k = e.key.toLowerCase();
+        if (k === "v") setTool("select");
+        else if (k === "r") setTool("rect");
+        else if (k === "c") setTool("circle");
+        else if (k === "h") setTool("iso_hole");
+        else if (k === "m") {
+          setTool("measure");
+          setMeasurePts({ p1: null, p2: null });
+        } else if (k === "f") {
+          e.preventDefault();
+          fitPaperView();
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -956,7 +1004,7 @@ export function SketchCanvas({
       return;
     }
 
-    if (tool === "polygon") {
+    if (tool === "polygon" || tool === "spline") {
       if (polyPoints.length >= 3) {
         const first = polyPoints[0];
         if (Math.hypot(pt[0] - first[0], pt[1] - first[1]) <= Math.max(4, snapMm * 1.1)) {
@@ -1141,6 +1189,23 @@ export function SketchCanvas({
           x: x0,
           y: y0,
           radius: Number(r.toFixed(2)),
+        };
+        commitEntities([...sketch.entities, ent]);
+        onSelectIds([ent.id]);
+      }
+    } else if (tool === "ellipse") {
+      const rx = Math.abs(x1 - x0) / 2;
+      const ry = Math.abs(y1 - y0) / 2;
+      if (rx >= 1.5 && ry >= 1.5) {
+        const ent: SketchEntity = {
+          id: makeId("elip"),
+          type: "ellipse",
+          op: drawOp,
+          x: Number(((x0 + x1) / 2).toFixed(2)),
+          y: Number(((y0 + y1) / 2).toFixed(2)),
+          rx: Number(rx.toFixed(2)),
+          ry: Number(ry.toFixed(2)),
+          rotation_deg: 0,
         };
         commitEntities([...sketch.entities, ent]);
         onSelectIds([ent.id]);
@@ -1443,6 +1508,44 @@ export function SketchCanvas({
       );
     }
 
+    if (ent.type === "ellipse") {
+      const cx = ent.x ?? 0;
+      const cy = -(ent.y ?? 0);
+      const rx = ent.rx ?? 20;
+      const ry = ent.ry ?? 12;
+      const rot = -(ent.rotation_deg ?? 0);
+      return (
+        <g
+          key={ent.id}
+          transform={`rotate(${rot} ${cx} ${cy})`}
+          onMouseDown={onEntityMouseDown}
+          style={{ cursor: tool === "select" ? "move" : "crosshair" }}
+        >
+          <ellipse cx={cx} cy={cy} rx={rx} ry={ry} fill={fill} stroke={stroke} strokeWidth={(isSel ? 2.2 : 1.5) * pxScale} strokeDasharray={dash} />
+          <line x1={cx - 3.5 * pxScale} y1={cy} x2={cx + 3.5 * pxScale} y2={cy} stroke={stroke} strokeWidth={1 * pxScale} />
+          <line x1={cx} y1={cy - 3.5 * pxScale} x2={cx} y2={cy + 3.5 * pxScale} stroke={stroke} strokeWidth={1 * pxScale} />
+          {(showDimensions || isSel) && (
+            <text x={cx} y={cy - ry - 5 * pxScale} fill={isSel ? "#fde047" : "#cbd5e1"} fontSize={10 * pxScale} textAnchor="middle">
+              Elip {formatUnit(rx * 2, unit)} x {formatUnit(ry * 2, unit)}
+            </text>
+          )}
+        </g>
+      );
+    }
+
+    if (ent.type === "spline" && ent.points && ent.points.length >= 3) {
+      const pathD = closedSplineToSvgPath(ent.points);
+      return (
+        <g key={ent.id} onMouseDown={onEntityMouseDown} style={{ cursor: tool === "select" ? "move" : "crosshair" }}>
+          <path d={pathD} fill={fill} stroke={stroke} strokeWidth={(isSel ? 2.2 : 1.5) * pxScale} strokeDasharray={dash} />
+          {isSel &&
+            ent.points.map(([px, py], i) => (
+              <circle key={i} cx={px} cy={-py} r={2.4 * pxScale} fill="#facc15" stroke="#0f172a" strokeWidth={0.8 * pxScale} />
+            ))}
+        </g>
+      );
+    }
+
     if (ent.type === "polygon" && ent.points && ent.points.length >= 3) {
       const ptStr = ent.points.map(([px, py]) => `${px},${-py}`).join(" ");
       return (
@@ -1545,6 +1648,9 @@ export function SketchCanvas({
           <button className={`tool-btn ${tool === "circle" ? "active" : ""}`} onClick={() => setTool("circle")}>
             <Circle size={13} /> Tròn
           </button>
+          <button className={`tool-btn ${tool === "ellipse" ? "active" : ""}`} onClick={() => setTool("ellipse")} title="Kéo vẽ hình Elip / Vỏ bầu dục">
+            <Circle size={13} style={{ transform: "scaleX(1.3)" }} /> Elip
+          </button>
           <button className={`tool-btn ${tool === "regular_polygon" ? "active" : ""}`} onClick={() => setTool("regular_polygon")}>
             <Hexagon size={13} /> ĐG đều ({regSides})
           </button>
@@ -1573,6 +1679,16 @@ export function SketchCanvas({
             }}
           >
             <Pentagon size={13} /> Đa giác
+          </button>
+          <button
+            className={`tool-btn ${tool === "spline" ? "active" : ""}`}
+            onClick={() => {
+              setTool("spline");
+              setPolyPoints([]);
+            }}
+            title="Vẽ đường cong B-Spline khép kín để đùn vỏ cong hữu cơ (nhấp từng điểm, nhấp đúp hoặc Enter để khép)"
+          >
+            <Edit3 size={13} /> Cong Spline
           </button>
           <button className={`tool-btn ${tool === "iso_hole" ? "active" : ""}`} onClick={() => setTool("iso_hole")}>
             <Crosshair size={13} /> Lỗ {activeThreadSize}
@@ -1664,13 +1780,19 @@ export function SketchCanvas({
             <Trash2 size={12} />
           </button>
           <span className="tool-divider" />
-          <button className="tool-btn" onClick={() => setZoom((z) => Math.min(12, z * 1.25))} title="Phóng to">
-            <ZoomIn size={12} />
-          </button>
           <button className="tool-btn" onClick={() => setZoom((z) => Math.max(0.35, z * 0.8))} title="Thu nhỏ">
             <ZoomOut size={12} />
           </button>
-          <button className="tool-btn" onClick={fitPaperView} title="Vừa khổ giấy / Căn giữa">
+          <span
+            className="num-val"
+            style={{ minWidth: 38, textAlign: "center", fontSize: 10.5, color: "#cbd5e1" }}
+          >
+            {Math.round(zoom * 100)}%
+          </span>
+          <button className="tool-btn" onClick={() => setZoom((z) => Math.min(12, z * 1.25))} title="Phóng to">
+            <ZoomIn size={12} />
+          </button>
+          <button className="tool-btn" onClick={fitPaperView} title="Vừa khổ giấy / Căn giữa (Phím F)">
             {paper.widthMm > 0 ? <Maximize2 size={12} /> : <RotateCcw size={12} />}
           </button>
           <button className="btn btn-primary" style={{ padding: "5px 10px" }} onClick={onBuild3D}>
@@ -1850,7 +1972,7 @@ export function SketchCanvas({
           onWheel={handleWheel}
           onContextMenu={(e) => e.preventDefault()}
           onDoubleClick={() => {
-            if (tool === "polygon" && polyPoints.length >= 3) {
+            if ((tool === "polygon" || tool === "spline") && polyPoints.length >= 3) {
               finishPolygon(polyPoints);
             }
           }}
@@ -2663,7 +2785,9 @@ export function SketchCanvas({
         >
           <span style={{ color: "#eef2f6", fontWeight: 600 }}>{partName} / {sketch.name}</span> | X:{" "}
           <b style={{ color: "#eef2f6" }}>{fromMm(cursorMm[0], unit)}</b> | Y:{" "}
-          <b style={{ color: "#eef2f6" }}>{fromMm(cursorMm[1], unit)}</b> {unitSpec.label} | Nhấp chuột phải: Sửa đối tượng | Nhấp đúp số đo: Sửa trực tiếp
+          <b style={{ color: "#eef2f6" }}>{fromMm(cursorMm[1], unit)}</b> {unitSpec.label} |{" "}
+          <b style={{ color: "#cbd5e1" }}>V/R/C/H/M</b> Công cụ | <b style={{ color: "#cbd5e1" }}>F</b> Vừa khung |{" "}
+          Chuột phải: Sửa | Nhấp đúp số đo: Sửa trực tiếp
         </div>
       </div>
 
@@ -2764,6 +2888,22 @@ export function SketchCanvas({
               <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
                 Rộng
                 <input type="number" step={unitSpec.step} className="input" style={{ width: 56, padding: "3px 5px" }} value={fromMm(selectedEntity.height ?? 6, unit)} onChange={(e) => updateSingleEntity(selectedEntity.id, { height: Math.max(1, toMm(Number(e.target.value), unit)) })} />
+              </label>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
+                Góc °
+                <input type="number" className="input" style={{ width: 50, padding: "3px 5px" }} value={selectedEntity.rotation_deg ?? 0} onChange={(e) => updateSingleEntity(selectedEntity.id, { rotation_deg: Number(e.target.value) })} />
+              </label>
+            </>
+          )}
+          {selectedEntity.type === "ellipse" && (
+            <>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
+                Dài (2*Rx)
+                <input type="number" step={unitSpec.step} className="input" style={{ width: 62, padding: "3px 5px" }} value={fromMm((selectedEntity.rx ?? 20) * 2, unit)} onChange={(e) => updateSingleEntity(selectedEntity.id, { rx: Math.max(1, toMm(Number(e.target.value), unit) / 2) })} />
+              </label>
+              <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
+                Rộng (2*Ry)
+                <input type="number" step={unitSpec.step} className="input" style={{ width: 62, padding: "3px 5px" }} value={fromMm((selectedEntity.ry ?? 12) * 2, unit)} onChange={(e) => updateSingleEntity(selectedEntity.id, { ry: Math.max(1, toMm(Number(e.target.value), unit) / 2) })} />
               </label>
               <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#94a3b8" }}>
                 Góc °

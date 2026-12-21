@@ -23,8 +23,38 @@ import build123d as bd
 from .standards import resolve_hole_spec
 
 
-def _resolve_plane(plane_name: str, offset_mm: float = 0.0) -> bd.Plane:
+def _compute_plane_basis(normal: tuple[float, float, float]) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+    """Deterministic Right-Handed (x_dir, z_dir) basis matching WorkPlaneVisual in CadViewport.tsx 1:1."""
+    nx, ny, nz = normal
+    nlen = math.hypot(nx, ny, nz)
+    if nlen <= 1e-9:
+        return (1.0, 0.0, 0.0), (0.0, 0.0, 1.0)
+    nx, ny, nz = nx / nlen, ny / nlen, nz / nlen
+    # Reference Up vector: +Z for side/angled faces (so V points UP!), +Y for top/bottom faces (so U is +X/-X!)
+    ux_ref, uy_ref, uz_ref = (0.0, 0.0, 1.0) if abs(nz) < 0.95 else (0.0, 1.0, 0.0)
+    # x_dir = normalize(cross(ref_up, n))
+    xx = uy_ref * nz - uz_ref * ny
+    xy = uz_ref * nx - ux_ref * nz
+    xz = ux_ref * ny - uy_ref * nx
+    xlen = math.hypot(xx, xy, xz)
+    if xlen <= 1e-9:
+        return (1.0, 0.0, 0.0), (nx, ny, nz)
+    return (xx / xlen, xy / xlen, xz / xlen), (nx, ny, nz)
+
+
+def _resolve_plane(
+    plane_name: str,
+    offset_mm: float = 0.0,
+    custom_origin: list[float] | None = None,
+    custom_normal: list[float] | None = None,
+) -> bd.Plane:
     p = (plane_name or "XY").upper().strip()
+    if p == "CUSTOM" and custom_origin and custom_normal and len(custom_origin) >= 3 and len(custom_normal) >= 3:
+        x_dir, z_dir = _compute_plane_basis((float(custom_normal[0]), float(custom_normal[1]), float(custom_normal[2])))
+        ox = float(custom_origin[0]) + z_dir[0] * offset_mm
+        oy = float(custom_origin[1]) + z_dir[1] * offset_mm
+        oz = float(custom_origin[2]) + z_dir[2] * offset_mm
+        return bd.Plane(origin=(ox, oy, oz), x_dir=x_dir, z_dir=z_dir)
     if p == "XZ":
         return bd.Plane.XZ.offset(offset_mm)
     if p == "YZ":
@@ -84,6 +114,28 @@ def _build_sketch_face(
             r = max(0.4, float(ent.get("radius", 10.0)))
             with bd.Locations((cx, cy, 0.0)):
                 bd.Circle(radius=r, mode=mode)
+        elif etype == "ellipse":
+            cx = float(ent.get("x", 0.0))
+            cy = float(ent.get("y", 0.0))
+            rx = max(0.8, float(ent.get("rx", ent.get("width", 40.0) / 2.0)))
+            ry = max(0.8, float(ent.get("ry", ent.get("height", 26.0) / 2.0)))
+            rot = float(ent.get("rotation_deg", 0.0))
+            with bd.Locations(bd.Location((cx, cy, 0.0), (0.0, 0.0, rot))):
+                bd.Ellipse(x_radius=rx, y_radius=ry, mode=mode)
+        elif etype == "spline":
+            raw_pts = ent.get("points") or []
+            pts: list[tuple[float, float]] = []
+            for p in raw_pts:
+                if len(p) >= 2:
+                    pt = (round(float(p[0]), 3), round(float(p[1]), 3))
+                    if not pts or math.hypot(pt[0] - pts[-1][0], pt[1] - pts[-1][1]) > 0.2:
+                        pts.append(pt)
+            if len(pts) >= 2 and math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) <= 0.2:
+                pts.pop()
+            if len(pts) >= 3:
+                with bd.BuildLine() as ln:
+                    bd.Spline(*pts, periodic=True)
+                bd.make_face(ln.edges(), mode=mode)
         elif etype == "regular_polygon":
             cx = float(ent.get("x", 0.0))
             cy = float(ent.get("y", 0.0))
@@ -177,10 +229,13 @@ def evaluate_feature_tree(
                 height = max(0.5, float(feat.get("height_mm", 5.0)))
                 offset_mm = float(feat.get("z_offset_mm", 0.0))
                 plane_name = str(feat.get("plane", "XY")).upper()
+                custom_origin = feat.get("custom_origin")
+                custom_normal = feat.get("custom_normal")
                 symmetric = bool(feat.get("symmetric", False))
+                draft_deg = max(-35.0, min(35.0, float(feat.get("draft_deg", 0.0))))
                 include_inline_cuts = bool(feat.get("apply_sketch_cuts", True))
 
-                plane = _resolve_plane(plane_name, offset_mm)
+                plane = _resolve_plane(plane_name, offset_mm, custom_origin, custom_normal)
                 op_filter = None if include_inline_cuts else "add"
                 sk_obj, holes = _build_sketch_face(
                     sk_def.get("entities", []),
@@ -194,12 +249,13 @@ def evaluate_feature_tree(
                 if sk_obj is None:
                     raise ValueError("Bản phác thảo chưa có hình tạo khối (Tạo khối / ADD) để đùn 3D")
 
+                taper_kw = {"taper": draft_deg} if abs(draft_deg) >= 0.2 else {}
                 if symmetric:
-                    solid = bd.extrude(sk_obj, amount=height / 2.0, both=True)
+                    solid = bd.extrude(sk_obj, amount=height / 2.0, both=True, **taper_kw)
                     mid_z = offset_mm
                     top_z = offset_mm + height / 2.0
                 else:
-                    solid = bd.extrude(sk_obj, amount=height)
+                    solid = bd.extrude(sk_obj, amount=height, **taper_kw)
                     mid_z = offset_mm + height / 2.0
                     top_z = offset_mm + height
 
@@ -224,12 +280,195 @@ def evaluate_feature_tree(
                                         bd.Cylinder(radius=cb_r, height=cb_d + 0.2)
                                 current_part = current_part - cb_builder.part
 
+                draft_note = f", côn {draft_deg:+.0f}°" if abs(draft_deg) >= 0.2 else ""
+                plane_label = "Mặt chọn 3D" if plane_name == "CUSTOM" else plane_name
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Đùn +{height:.1f} mm ({plane_name})",
+                        "message": f"Đùn +{height:.1f} mm ({plane_label}{draft_note})",
+                    }
+                )
+
+            elif ftype == "loft_boss":
+                # SolidWorks Multi-Section Loft (smooth organic curved robot shells / housings / ducts)
+                sections_cfg = feat.get("loft_sections") or []
+                loft_axis = str(feat.get("loft_axis", "Z")).upper().strip()
+                ruled = bool(feat.get("ruled", False))
+                if len(sections_cfg) < 2:
+                    raise ValueError("Lệnh Chuyển tiếp (Loft) cần ít nhất 2 tiết diện ở 2 độ cao khác nhau")
+
+                base_plane = bd.Plane.YZ if loft_axis == "X" else (bd.Plane.XZ if loft_axis == "Y" else bd.Plane.XY)
+                built_sections: list[bd.Sketch] = []
+                for sec in sections_cfg:
+                    sec_off = float(sec.get("z_mm", 0.0))
+                    sec_plane = base_plane.offset(sec_off)
+                    sec_shape = str(sec.get("shape", "ellipse")).lower().strip()
+                    sx = float(sec.get("x_mm", 0.0))
+                    sy = float(sec.get("y_mm", 0.0))
+                    sw = max(2.0, float(sec.get("width_mm", 60.0)))
+                    sh = max(2.0, float(sec.get("height_mm", 40.0)))
+                    scr = max(0.0, min(float(sec.get("corner_radius_mm", 8.0)), min(sw, sh) * 0.45))
+
+                    if sec_shape == "sketch" and sec.get("sketch_id"):
+                        sk_def = sketch_map.get(sec.get("sketch_id"))
+                        if not sk_def:
+                            raise ValueError(f"Không tìm thấy phác thảo '{sec.get('sketch_id')}' cho tiết diện Loft")
+                        sk_obj, _ = _build_sketch_face(
+                            sk_def.get("entities", []),
+                            plane=sec_plane,
+                            operation_filter="add",
+                            material=material,
+                            process=process,
+                            apply_tolerance=apply_tolerance,
+                            kerf_mm=kerf_mm,
+                        )
+                        if sk_obj is None:
+                            raise ValueError(f"Phác thảo '{sk_def.get('name', sec.get('sketch_id'))}' chưa có hình tạo khối")
+                        built_sections.append(sk_obj)
+                    else:
+                        with bd.BuildSketch(sec_plane) as sec_sk:
+                            with bd.Locations((sx, sy, 0.0)):
+                                if sec_shape == "circle":
+                                    bd.Circle(radius=sw / 2.0)
+                                elif sec_shape == "rect":
+                                    if scr > 0.2:
+                                        bd.RectangleRounded(sw, sh, radius=scr)
+                                    else:
+                                        bd.Rectangle(sw, sh)
+                                else:
+                                    bd.Ellipse(x_radius=sw / 2.0, y_radius=sh / 2.0)
+                        built_sections.append(sec_sk.sketch)
+
+                solid = bd.loft(built_sections, ruled=ruled)
+                if current_part is None:
+                    current_part = solid
+                    bb_s = solid.bounding_box()
+                    primary_thickness = max(2.0, float(bb_s.size.Z))
+                else:
+                    current_part = current_part + solid
+
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Chuyển tiếp Loft {len(built_sections)} tiết diện ({'mượt cong' if not ruled else 'thẳng'}, trục {loft_axis})",
+                    }
+                )
+
+            elif ftype == "sweep_boss":
+                # SolidWorks Curved Path Sweep (pipes, arches, curved arms, shell ribs)
+                path_plane_name = str(feat.get("path_plane", "XZ")).upper().strip()
+                raw_pts = feat.get("path_points") or [[0.0, 0.0], [25.0, 26.0], [60.0, 30.0], [90.0, 10.0]]
+                pts_3d: list[tuple[float, float, float]] = []
+                for pt in raw_pts:
+                    if len(pt) >= 2:
+                        u, v = float(pt[0]), float(pt[1])
+                        if path_plane_name == "YZ":
+                            p3 = (0.0, u, v)
+                        elif path_plane_name == "XY":
+                            p3 = (u, v, 0.0)
+                        else:
+                            p3 = (u, 0.0, v)
+                        if not pts_3d or math.dist(p3, pts_3d[-1]) > 0.5:
+                            pts_3d.append(p3)
+                if len(pts_3d) < 2:
+                    raise ValueError("Đường dẫn Sweep cần ít nhất 2 điểm dẫn hướng")
+
+                with bd.BuildLine() as path_builder:
+                    if len(pts_3d) == 2:
+                        bd.Line(pts_3d[0], pts_3d[1])
+                    else:
+                        bd.Spline(*pts_3d)
+
+                prof_plane = path_builder.line ^ 0
+                prof_shape = str(feat.get("profile_shape", "ellipse")).lower().strip()
+                pw = max(1.5, float(feat.get("profile_w_mm", 18.0)))
+                ph = max(1.5, float(feat.get("profile_h_mm", 12.0)))
+
+                if prof_shape == "sketch" and feat.get("sketch_id"):
+                    sk_def = sketch_map.get(feat.get("sketch_id"))
+                    if not sk_def:
+                        raise ValueError("Không tìm thấy bản phác thảo tiết diện cho lệnh Quét Sweep")
+                    prof_sk, _ = _build_sketch_face(
+                        sk_def.get("entities", []),
+                        plane=prof_plane,
+                        operation_filter="add",
+                        material=material,
+                        process=process,
+                        apply_tolerance=apply_tolerance,
+                        kerf_mm=kerf_mm,
+                    )
+                    if prof_sk is None:
+                        raise ValueError("Phác thảo tiết diện Sweep chưa có hình tạo khối")
+                else:
+                    with bd.BuildSketch(prof_plane) as pb:
+                        if prof_shape == "circle":
+                            bd.Circle(radius=pw / 2.0)
+                        elif prof_shape == "rect":
+                            bd.RectangleRounded(pw, ph, radius=min(pw, ph) * 0.22)
+                        else:
+                            bd.Ellipse(x_radius=pw / 2.0, y_radius=ph / 2.0)
+                    prof_sk = pb.sketch
+
+                solid = bd.sweep(prof_sk, path=path_builder.wire())
+                if current_part is None:
+                    current_part = solid
+                    primary_thickness = min(pw, ph)
+                else:
+                    current_part = current_part + solid
+
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Quét đường cong Sweep ({len(pts_3d)} điểm, tiết diện {pw:.0f}x{ph:.0f} mm)",
+                    }
+                )
+
+            elif ftype == "dome":
+                # SolidWorks Curved Dome / Organic Shell Cap on top/bottom/side of solid (or standalone)
+                dome_h = max(2.0, float(feat.get("dome_height_mm", 18.0)))
+                dome_face = str(feat.get("dome_face", "top")).lower().strip()
+                if current_part is not None:
+                    bb = current_part.bounding_box()
+                    cx = float(bb.center().X)
+                    cy = float(bb.center().Y)
+                    rx = max(4.0, float(bb.size.X) / 2.0)
+                    ry = max(4.0, float(bb.size.Y) / 2.0)
+                    z_base = float(bb.max.Z) if dome_face != "bottom" else float(bb.min.Z)
+                else:
+                    cx, cy, z_base = 0.0, 0.0, 0.0
+                    rx = max(5.0, float(feat.get("width_mm", 90.0)) / 2.0)
+                    ry = max(5.0, float(feat.get("depth_mm", 70.0)) / 2.0)
+
+                z_sign = -1.0 if dome_face == "bottom" else 1.0
+                # Smooth 4-section ellipsoidal dome loft (matches rectangular/elliptical housing footprint)
+                dome_secs: list[bd.Sketch] = []
+                for frac_z, frac_r in ((0.0, 0.99), (0.35, 0.91), (0.72, 0.68), (0.96, 0.28)):
+                    pz = z_base + z_sign * dome_h * frac_z
+                    with bd.BuildSketch(bd.Plane.XY.offset(pz)) as dsk:
+                        with bd.Locations((cx, cy, 0.0)):
+                            bd.Ellipse(x_radius=max(1.2, rx * frac_r), y_radius=max(1.2, ry * frac_r))
+                    dome_secs.append(dsk.sketch)
+                dome_solid = bd.loft(dome_secs, ruled=False)
+                if current_part is None:
+                    current_part = dome_solid
+                    primary_thickness = dome_h
+                else:
+                    # Overlap slightly 0.4mm into base solid for clean watertight boolean union
+                    dome_solid = dome_solid.moved(bd.Location((0.0, 0.0, -z_sign * 0.4)))
+                    current_part = current_part + dome_solid
+
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Tạo vòm cong Dome cao {dome_h:.1f} mm (mặt {dome_face})",
                     }
                 )
 
@@ -287,9 +526,15 @@ def evaluate_feature_tree(
                 through_all = bool(feat.get("through_all", True))
                 depth = max(0.5, float(feat.get("depth_mm", 4.0)))
                 plane_name = str(feat.get("plane", "XY")).upper()
+                custom_origin = feat.get("custom_origin")
+                custom_normal = feat.get("custom_normal")
 
                 bbox = current_part.bounding_box()
-                if plane_name == "XZ":
+                if plane_name == "CUSTOM" and custom_origin and custom_normal:
+                    span = max(float(bbox.size.X), float(bbox.size.Y), float(bbox.size.Z), 10.0)
+                    cut_plane = _resolve_plane("CUSTOM", 0.5, custom_origin, custom_normal)
+                    cut_amount = -(span + 4.0) if through_all else -(depth + 0.6)
+                elif plane_name == "XZ":
                     # Cut from front (-Y) through +Y
                     start_off = float(bbox.min.Y) - 0.5
                     span = max(1.0, float(bbox.max.Y - bbox.min.Y))
@@ -433,8 +678,20 @@ def evaluate_feature_tree(
                     raise ValueError("Cần tạo khối 3D trước khi bo tròn cạnh")
                 radius = max(0.2, float(feat.get("radius_mm", 2.0)))
                 edge_sel = str(feat.get("edges", "vertical")).lower()
+                edge_ids = feat.get("edge_ids") or []
                 edges = current_part.edges()
-                if edge_sel == "vertical":
+                used_selected = False
+                if edge_sel == "selected" and edge_ids:
+                    all_edges_list = list(edges)
+                    target_edges = [
+                        all_edges_list[int(i)]
+                        for i in edge_ids
+                        if isinstance(i, (int, float)) and 0 <= int(i) < len(all_edges_list)
+                    ]
+                    if not target_edges:
+                        raise ValueError("Các cạnh đã chọn không còn tồn tại trên khối — hãy chọn lại cạnh.")
+                    used_selected = True
+                elif edge_sel == "vertical":
                     target_edges = edges.filter_by(bd.Axis.Z)
                 elif edge_sel == "top":
                     max_z = float(current_part.bounding_box().max.Z)
@@ -453,8 +710,9 @@ def evaluate_feature_tree(
                     raise ValueError(
                         f"Bán kính bo R={radius:.1f} mm quá lớn so với cạnh/độ dày khối — hãy giảm R nhỏ hơn."
                     ) from exc
+                label = f"{len(target_edges)} cạnh chọn" if used_selected else edge_sel
                 feature_log.append(
-                    {"id": fid, "type": ftype, "status": "OK", "message": f"Bo tròn R{radius:.1f} ({edge_sel})"}
+                    {"id": fid, "type": ftype, "status": "OK", "message": f"Bo tròn R{radius:.1f} ({label})"}
                 )
 
             elif ftype == "chamfer":
@@ -462,15 +720,29 @@ def evaluate_feature_tree(
                     raise ValueError("Cần tạo khối 3D trước khi vát mép")
                 dist = max(0.2, float(feat.get("distance_mm", 1.0)))
                 edge_sel = str(feat.get("edges", "top")).lower()
+                edge_ids = feat.get("edge_ids") or []
                 edges = current_part.edges()
-                if edge_sel == "vertical":
+                used_selected = False
+                if edge_sel == "selected" and edge_ids:
+                    all_edges_list = list(edges)
+                    target_edges = [
+                        all_edges_list[int(i)]
+                        for i in edge_ids
+                        if isinstance(i, (int, float)) and 0 <= int(i) < len(all_edges_list)
+                    ]
+                    if not target_edges:
+                        raise ValueError("Các cạnh đã chọn không còn tồn tại trên khối — hãy chọn lại cạnh.")
+                    used_selected = True
+                elif edge_sel == "vertical":
                     target_edges = edges.filter_by(bd.Axis.Z)
                 elif edge_sel == "top":
                     max_z = float(current_part.bounding_box().max.Z)
                     target_edges = edges.filter_by(lambda e: abs(float(e.center().Z) - max_z) < 0.2)
-                else:
+                elif edge_sel == "bottom":
                     min_z = float(current_part.bounding_box().min.Z)
                     target_edges = edges.filter_by(lambda e: abs(float(e.center().Z) - min_z) < 0.2)
+                else:
+                    target_edges = edges
 
                 if not target_edges:
                     raise ValueError("Không tìm thấy nhóm cạnh phù hợp để vát mép")
@@ -480,8 +752,9 @@ def evaluate_feature_tree(
                     raise ValueError(
                         f"Khoảng vát {dist:.1f} mm quá lớn so với chiều dày — hãy giảm khoảng vát."
                     ) from exc
+                label = f"{len(target_edges)} cạnh chọn" if used_selected else edge_sel
                 feature_log.append(
-                    {"id": fid, "type": ftype, "status": "OK", "message": f"Vát mép {dist:.1f} mm ({edge_sel})"}
+                    {"id": fid, "type": ftype, "status": "OK", "message": f"Vát mép {dist:.1f} mm ({label})"}
                 )
 
             elif ftype == "shell":
@@ -500,10 +773,38 @@ def evaluate_feature_tree(
 
                 try:
                     current_part = bd.offset(current_part, amount=-wall_t, openings=open_face)
-                except Exception as exc:
-                    raise ValueError(
-                        f"Không thể rút rỗng thành {wall_t:.1f} mm (thành quá dày so với khối)."
-                    ) from exc
+                except Exception:
+                    try:
+                        current_part = bd.offset(
+                            current_part,
+                            amount=-wall_t,
+                            openings=open_face,
+                            kind=bd.Kind.INTERSECTION,
+                        )
+                    except Exception as exc:
+                        # Bulletproof fallback for organic Loft/Dome shells: inner-scaled core subtraction
+                        try:
+                            bb = current_part.bounding_box()
+                            sx = max(0.4, (float(bb.size.X) - 2.0 * wall_t) / max(1.0, float(bb.size.X)))
+                            sy = max(0.4, (float(bb.size.Y) - 2.0 * wall_t) / max(1.0, float(bb.size.Y)))
+                            sz = max(0.4, (float(bb.size.Z) - wall_t) / max(1.0, float(bb.size.Z)))
+                            s_uni = min(sx, sy, sz)
+                            inner = current_part.scale(s_uni)
+                            ibb = inner.bounding_box()
+                            dx = float(bb.center().X - ibb.center().X)
+                            dy = float(bb.center().Y - ibb.center().Y)
+                            if opening == "bottom":
+                                dz = float(bb.min.Z - ibb.min.Z) - 0.8
+                            elif opening == "top":
+                                dz = float(bb.max.Z - ibb.max.Z) + 0.8
+                            else:
+                                dz = float(bb.center().Z - ibb.center().Z)
+                            inner = inner.moved(bd.Location((dx, dy, dz)))
+                            current_part = current_part - inner
+                        except Exception:
+                            raise ValueError(
+                                f"Không thể rút rỗng thành {wall_t:.1f} mm (thành quá dày so với khối)."
+                            ) from exc
                 primary_thickness = wall_t
                 feature_log.append(
                     {"id": fid, "type": ftype, "status": "OK", "message": f"Rút rỗng thành {wall_t:.1f} mm (mở {opening})"}
@@ -523,6 +824,140 @@ def evaluate_feature_tree(
                 current_part = current_part + mirrored
                 feature_log.append(
                     {"id": fid, "type": ftype, "status": "OK", "message": f"Đối xứng qua mặt {plane_name}"}
+                )
+
+            elif ftype == "pattern_3d":
+                if current_part is None:
+                    raise ValueError("Cần tạo khối 3D trước khi nhân bản mảng 3D (Pattern)")
+                mode = str(feat.get("pattern_mode", "linear")).lower().strip()
+                base_solid = current_part
+                if mode == "circular":
+                    count = max(2, min(24, int(feat.get("count", 4))))
+                    angle_span = max(15.0, min(360.0, float(feat.get("angle_span_deg", 360.0))))
+                    axis_name = str(feat.get("pattern_axis", "Z")).upper().strip()
+                    rot_axis = (
+                        bd.Axis.X
+                        if axis_name == "X"
+                        else (bd.Axis.Y if axis_name == "Y" else bd.Axis.Z)
+                    )
+                    step_deg = (
+                        angle_span / count
+                        if abs(angle_span - 360.0) < 0.1
+                        else angle_span / max(1, count - 1)
+                    )
+                    combined = base_solid
+                    for k in range(1, count):
+                        combined = combined + base_solid.rotate(rot_axis, k * step_deg)
+                    current_part = combined
+                    feature_log.append(
+                        {
+                            "id": fid,
+                            "type": ftype,
+                            "status": "OK",
+                            "message": f"Mảng tròn {count}x quanh {axis_name} ({angle_span:.0f}°)",
+                        }
+                    )
+                else:
+                    cx = max(1, min(12, int(feat.get("count_x", 2))))
+                    cy = max(1, min(12, int(feat.get("count_y", 1))))
+                    sx = float(feat.get("spacing_x_mm", 30.0))
+                    sy = float(feat.get("spacing_y_mm", 30.0))
+                    combined = base_solid
+                    total_added = 0
+                    for ix in range(cx):
+                        for iy in range(cy):
+                            if ix == 0 and iy == 0:
+                                continue
+                            combined = combined + base_solid.moved(
+                                bd.Location((ix * sx, iy * sy, 0.0))
+                            )
+                            total_added += 1
+                    current_part = combined
+                    feature_log.append(
+                        {
+                            "id": fid,
+                            "type": ftype,
+                            "status": "OK",
+                            "message": f"Mảng tuyến tính {cx}x{cy} ({total_added + 1} bản, bước {sx:.0f}/{sy:.0f} mm)",
+                        }
+                    )
+
+            elif ftype == "mounting_boss":
+                # Screw Mounting Bosses / Heat-Set Insert Standoffs for 3D-printed robot shells
+                outer_d = max(3.0, float(feat.get("outer_d_mm", 8.0)))
+                inner_d_raw = feat.get("inner_d_mm")
+                if inner_d_raw is None:
+                    ts = str(feat.get("thread_size", "M3"))
+                    hspec = resolve_hole_spec(
+                        thread_size=ts,
+                        hole_fit=str(feat.get("hole_fit", "heat_set_insert")),
+                        material=material,
+                        process=process,
+                        apply_tolerance=apply_tolerance,
+                        kerf_mm=kerf_mm,
+                    )
+                    inner_d = float(hspec["final_hole_d_mm"])
+                else:
+                    inner_d = max(0.8, min(outer_d - 1.2, float(inner_d_raw)))
+                height_mm = max(2.0, float(feat.get("height_mm", 12.0)))
+                z_base = float(feat.get("z_base_mm", 0.0))
+                raw_pts = feat.get("points") or [[20.0, 20.0], [-20.0, 20.0], [-20.0, -20.0], [20.0, -20.0]]
+                pts = [(float(p[0]), float(p[1])) for p in raw_pts if len(p) >= 2]
+                if not pts:
+                    raise ValueError("Chưa có tọa độ (X, Y) nào cho trụ bắt vít")
+
+                mid_z = z_base + height_mm / 2.0
+                with bd.BuildPart() as boss_outer:
+                    for px, py in pts:
+                        with bd.Locations((px, py, mid_z)):
+                            bd.Cylinder(radius=outer_d / 2.0, height=height_mm)
+                with bd.BuildPart() as boss_inner:
+                    for px, py in pts:
+                        with bd.Locations((px, py, z_base + height_mm / 2.0 + 0.2)):
+                            bd.Cylinder(radius=inner_d / 2.0, height=height_mm + 0.4)
+
+                if current_part is None:
+                    current_part = boss_outer.part - boss_inner.part
+                    primary_thickness = max(2.0, (outer_d - inner_d) / 2.0)
+                else:
+                    current_part = (current_part + boss_outer.part) - boss_inner.part
+
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Tạo {len(pts)} trụ bắt vít D{outer_d:.1f}/d{inner_d:.1f} cao {height_mm:.1f} mm",
+                    }
+                )
+
+            elif ftype == "split_body":
+                if current_part is None:
+                    raise ValueError("Cần tạo khối 3D trước khi tách vỏ (Split Body)")
+                plane_name = str(feat.get("plane", "XY")).upper().strip()
+                offset_mm = float(feat.get("z_offset_mm", 0.0))
+                keep = str(feat.get("keep", "positive")).lower().strip()
+                bisect_plane = _resolve_plane(plane_name, offset_mm)
+                keep_enum = bd.Keep.TOP if keep != "negative" else bd.Keep.BOTTOM
+                try:
+                    res = bd.split(current_part, bisect_by=bisect_plane, keep=keep_enum)
+                except Exception as exc:
+                    raise ValueError(
+                        f"Không thể tách khối bằng mặt {plane_name} tại {offset_mm:.1f} mm: {exc}"
+                    ) from exc
+                if res is None or float(res.volume) < 1e-3:
+                    raise ValueError(
+                        f"Mặt cắt {plane_name} tại {offset_mm:.1f} mm nằm ngoài khối — hãy chỉnh lại vị trí Offset."
+                    )
+                current_part = res
+                keep_lbl = "nửa dương (+)" if keep != "negative" else "nửa âm (-)"
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Tách vỏ theo {plane_name} ({offset_mm:+.1f} mm, giữ {keep_lbl})",
+                    }
                 )
 
             else:

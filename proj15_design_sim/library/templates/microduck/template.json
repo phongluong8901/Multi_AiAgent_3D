@@ -1,0 +1,20 @@
+{
+  "id": "microduck_official",
+  "slug": "microduck",
+  "name": "MicroDuck (Chính hãng Pollen Robotics)",
+  "subtitle": "16 chi tiết STL 3 hình chiếu & 3 mặt cắt • 67 thành phần 3D • 15x XL330 • Pin NP-F550 • 820.7g",
+  "badge": "CHÍNH HÃNG STL",
+  "origin": "builtin",
+  "category": "biped",
+  "entry_xml": "scene_walk.xml",
+  "default_pose": "STAND",
+  "available_poses": ["STAND", "INIT", "SIT", "FOLD"],
+  "source_url": "https://github.com/pollen-robotics/microduck_rl",
+  "license": "STL Meshes: CC BY-NC-SA 4.0 (Pollen Robotics)",
+  "description": "Bộ robot vịt 2 chân chính hãng Pollen Robotics (github.com/pollen-robotics/microduck_rl): đầy đủ 67 mesh STL thật, 15 servo Dynamixel XL330, 10 vòng bi, pin Sony NP-F550, 18 dây điện 3D và bản vẽ 3 hình chiếu + 3 mặt cắt A-A/B-B/C-C cho 16 chi tiết cơ khí chính.",
+  "stats": {
+    "cadParts": 16,
+    "assemblyItems": 67,
+    "wires": 18
+  }
+}

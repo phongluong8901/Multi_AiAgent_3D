@@ -4,12 +4,20 @@ import type { FullRobotTemplate } from "../data/robotTemplates";
 import type {
   CadMeshData,
   HardwarePartManifest,
+  ImportedTemplateCatalogItem,
   LibraryAccessoryItem,
   MaterialProfile,
   SavedProjectSummary,
 } from "../types/robocad";
 
-const API_BASE = "http://127.0.0.1:18472";
+export interface TemplateLoadOptions {
+  mode: "replace" | "merge";
+  pose: string;
+  includeCadParts: boolean;
+  includeWires: boolean;
+}
+
+import { API_BASE } from "../utils/desktopBridge";
 
 const BLANK_ACCESSORY: LibraryAccessoryItem = {
   id: "custom_part_1",
@@ -769,23 +777,31 @@ export function SavedDrawingsModal({
   const [saveName, setSaveName] = useState(currentProjectName || "Ban_ve_moi");
   const [partSaveName, setPartSaveName] = useState(activePartName || "Chi_tiet_1");
   const [search, setSearch] = useState("");
+  const [kindFilter, setKindFilter] = useState<"all" | "project" | "single_part">("all");
   const [busy, setBusy] = useState(false);
 
   const filtered = savedProjects.filter((p) => {
+    if (kindFilter !== "all" && p.kind !== kindFilter) return false;
     const q = search.trim().toLowerCase();
     return !q || p.name.toLowerCase().includes(q) || p.drawing_code.toLowerCase().includes(q);
   });
 
+  const projectCount = savedProjects.filter((p) => p.kind !== "single_part").length;
+  const partCount = savedProjects.filter((p) => p.kind === "single_part").length;
+
   return (
-    <ModalShell title="Kho Bản vẽ đã lưu (Lưu & quản lý nhiều bản vẽ 2D / 3D trên máy)" onClose={onClose}>
+    <ModalShell title="Kho Bản vẽ Custom của bạn (Tách biệt hoàn toàn với Thư viện Mẫu)" onClose={onClose}>
       {/* Left column: Save current drawing or active single part */}
       <div style={{ width: 320, borderRight: "1px solid #222a36", padding: 14, display: "flex", flexDirection: "column", gap: 12 }}>
         <div className="section-card">
           <div style={{ fontWeight: 600, fontSize: 12, color: "#38bdf8" }}>
-            Lưu toàn bộ dự án hiện tại (tất cả chi tiết + lắp ghép)
+            Lưu dự án Custom (Tab 1 + 2 + 3)
+          </div>
+          <div style={{ fontSize: 10, color: "#64748b" }}>
+            Thư mục lưu: <code>workspace/drawings/projects/</code>
           </div>
           <label className="field-label">
-            <span>Tên bản vẽ lưu</span>
+            <span>Tên dự án</span>
             <input
               className="input"
               value={saveName}
@@ -805,7 +821,7 @@ export function SavedDrawingsModal({
               }
             }}
           >
-            <Save size={13} /> Lưu dự án vào Kho
+            <Save size={13} /> Lưu dự án vào drawings/projects
           </button>
         </div>
 
@@ -813,11 +829,11 @@ export function SavedDrawingsModal({
           <div style={{ fontWeight: 600, fontSize: 12, color: "#86efac" }}>
             Lưu riêng chi tiết đang mở ({activePartName})
           </div>
-          <div style={{ fontSize: 10.5, color: "#94a3b8" }}>
-            Lưu thành 1 bản vẽ chi tiết độc lập để sau này mở lại hoặc ghép nhanh vào dự án khác.
+          <div style={{ fontSize: 10, color: "#64748b" }}>
+            Thư mục lưu: <code>workspace/drawings/parts/</code>
           </div>
           <label className="field-label">
-            <span>Tên bản vẽ chi tiết</span>
+            <span>Tên chi tiết đơn</span>
             <input
               className="input"
               value={partSaveName}
@@ -838,7 +854,7 @@ export function SavedDrawingsModal({
               }
             }}
           >
-            <Save size={13} /> Lưu riêng chi tiết này
+            <Save size={13} /> Lưu chi tiết vào drawings/parts
           </button>
         </div>
 
@@ -859,13 +875,37 @@ export function SavedDrawingsModal({
 
       {/* Right column: List of all saved drawings on disk */}
       <div style={{ flex: 1, padding: 14, display: "flex", flexDirection: "column", gap: 10, minWidth: 0 }}>
+        <div className="segmented" style={{ width: "fit-content" }}>
+          <button
+            className={`seg-btn ${kindFilter === "all" ? "active" : ""}`}
+            style={{ fontSize: 11 }}
+            onClick={() => setKindFilter("all")}
+          >
+            Tất cả ({savedProjects.length})
+          </button>
+          <button
+            className={`seg-btn ${kindFilter === "project" ? "active" : ""}`}
+            style={{ fontSize: 11 }}
+            onClick={() => setKindFilter("project")}
+          >
+            Dự án đầy đủ ({projectCount})
+          </button>
+          <button
+            className={`seg-btn ${kindFilter === "single_part" ? "active" : ""}`}
+            style={{ fontSize: 11 }}
+            onClick={() => setKindFilter("single_part")}
+          >
+            Chi tiết đơn ({partCount})
+          </button>
+        </div>
+
         <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
           <div style={{ position: "relative", flex: 1 }}>
             <Search size={12} style={{ position: "absolute", left: 8, top: 8, color: "#64748b" }} />
             <input
               className="input"
               style={{ paddingLeft: 24 }}
-              placeholder="Tìm bản vẽ đã lưu theo tên hoặc mã..."
+              placeholder="Tìm bản vẽ Custom theo tên hoặc mã..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -875,7 +915,7 @@ export function SavedDrawingsModal({
 
         {filtered.length === 0 ? (
           <div style={{ padding: 24, textAlign: "center", color: "#64748b", fontSize: 12 }}>
-            Chưa có bản vẽ nào trong kho <code>workspace/projects/</code>. Nhập tên bên trái và bấm <b>Lưu dự án vào Kho</b>.
+            Chưa có bản vẽ Custom nào trong <code>workspace/drawings/</code>. Nhập tên bên trái để lưu tách biệt hoàn toàn với thư viện mẫu.
           </div>
         ) : (
           <div style={{ flex: 1, overflowY: "auto", display: "flex", flexDirection: "column", gap: 6 }}>
@@ -894,10 +934,13 @@ export function SavedDrawingsModal({
                 }}
               >
                 <div style={{ minWidth: 0 }}>
-                  <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                     <span style={{ fontWeight: 600, fontSize: 12.5, color: "#eef2f6" }}>{proj.name}</span>
                     <span className={`badge ${proj.kind === "single_part" ? "badge-ok" : "badge-warn"}`} style={{ fontSize: 9.5 }}>
                       {proj.kind === "single_part" ? "CHI TIẾT ĐƠN" : "DỰ ÁN ĐẦY ĐỦ"}
+                    </span>
+                    <span style={{ fontSize: 9.5, color: "#64748b", fontFamily: "monospace" }}>
+                      {proj.folder || (proj.kind === "single_part" ? "workspace/drawings/parts" : "workspace/drawings/projects")}
                     </span>
                   </div>
                   <div style={{ fontSize: 10.5, color: "#94a3b8", marginTop: 2 }}>
@@ -944,114 +987,455 @@ export function SavedDrawingsModal({
   );
 }
 
-/* ---------- 6. Modal Kho Bản mẫu Robot hoàn chỉnh (MicroDuck, Rover SLAM — đầy đủ Tab 1-2-3 + Dây điện) ---------- */
+/* ---------- 6. Modal Kho & Import Bản mẫu Robot chuẩn (Tách rõ Mẫu hệ thống vs Mẫu Import vs Bản vẽ Custom) ---------- */
 export function RobotTemplatesModal({
   templates,
+  importedTemplates,
   loadingId,
   onClose,
   onLoadTemplate,
+  onLoadImportedTemplate,
+  onRefreshCatalog,
+  onStatus,
 }: {
   templates: FullRobotTemplate[];
+  importedTemplates: ImportedTemplateCatalogItem[];
   loadingId: string | null;
   onClose: () => void;
-  onLoadTemplate: (tpl: FullRobotTemplate, targetTab: "cad_2d" | "assembly_3d") => Promise<void>;
+  onLoadTemplate: (
+    tpl: FullRobotTemplate,
+    targetTab: "cad_2d" | "assembly_3d",
+    options: TemplateLoadOptions
+  ) => Promise<void>;
+  onLoadImportedTemplate: (
+    item: ImportedTemplateCatalogItem,
+    targetTab: "cad_2d" | "assembly_3d",
+    options: TemplateLoadOptions
+  ) => Promise<void>;
+  onRefreshCatalog: () => Promise<void>;
+  onStatus: (msg: string) => void;
 }) {
+  const [activeSubTab, setActiveSubTab] = useState<"builtin" | "imported" | "import_zip">("builtin");
+  const [loadMode, setLoadMode] = useState<"replace" | "merge">("replace");
+  const [selectedPose, setSelectedPose] = useState<string>("STAND");
+  const [includeCadParts, setIncludeCadParts] = useState<boolean>(true);
+  const [includeWires, setIncludeWires] = useState<boolean>(true);
+
+  // ZIP import form state
+  const [zipFile, setZipFile] = useState<File | null>(null);
+  const [zipName, setZipName] = useState<string>("");
+  const [zipSourceUrl, setZipSourceUrl] = useState<string>("");
+  const [importingZip, setImportingZip] = useState<boolean>(false);
+  const [zipError, setZipError] = useState<string | null>(null);
+
+  const userImportedOnly = importedTemplates.filter((t) => t.origin === "imported");
+  const currentOptions: TemplateLoadOptions = {
+    mode: loadMode,
+    pose: selectedPose,
+    includeCadParts,
+    includeWires,
+  };
+
+  const handleImportZip = async () => {
+    if (!zipFile) return;
+    setImportingZip(true);
+    setZipError(null);
+    try {
+      const buf = await zipFile.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      const res = await fetch(`${API_BASE}/api/templates/import-zip`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: zipFile.name,
+          content_base64: window.btoa(binary),
+          name: zipName.trim() || zipFile.name.replace(/\.zip$/i, ""),
+          source_url: zipSourceUrl.trim(),
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }));
+        throw new Error(err.detail || "Không thể nhập file ZIP");
+      }
+      const out = await res.json();
+      await onRefreshCatalog();
+      setZipFile(null);
+      setZipName("");
+      setZipSourceUrl("");
+      setActiveSubTab("imported");
+      onStatus(`Đã nhập gói Template "${out.template?.name}" vào ${out.template?.folder}`);
+    } catch (e) {
+      setZipError(e instanceof Error ? e.message : "Lỗi nhập gói ZIP");
+    } finally {
+      setImportingZip(false);
+    }
+  };
+
+  const handleDeleteImported = async (id: string, name: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/api/templates/imported/${encodeURIComponent(id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error("Xóa thất bại");
+      await onRefreshCatalog();
+      onStatus(`Đã xóa gói template "${name}" khỏi workspace/imported_templates/`);
+    } catch {
+      onStatus("Không xóa được gói template đã nhập");
+    }
+  };
+
   return (
-    <ModalShell title="Bản mẫu Robot hoàn chỉnh (Đầy đủ Tab 1 CAD 2D -> Tab 2 SolidWorks 3D -> Tab 3 Lắp ghép & Dây điện)" onClose={onClose}>
-      <div style={{ flex: 1, padding: 16, overflowY: "auto", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14, alignContent: "start" }}>
-        {templates.map((tpl) => {
-          const isBusy = loadingId === tpl.id;
-          return (
-            <div
-              key={tpl.id}
-              style={{
-                background: "#0d121a",
-                border: "1px solid #2b3648",
-                borderRadius: 10,
-                padding: 14,
-                display: "flex",
-                flexDirection: "column",
-                gap: 10,
-              }}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
-                <div>
-                  <div style={{ fontWeight: 700, fontSize: 14, color: "#eef2f6" }}>{tpl.name}</div>
-                  <div style={{ fontSize: 11, color: "#38bdf8", marginTop: 2 }}>{tpl.subtitle}</div>
-                </div>
-                <span className="badge badge-ok" style={{ flexShrink: 0 }}>{tpl.badge}</span>
-              </div>
-
-              <div style={{ fontSize: 11.5, color: "#94a3b8", lineHeight: 1.5 }}>
-                {tpl.description}
-              </div>
-
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, background: "#11161f", padding: "8px 10px", borderRadius: 6, border: "1px solid #222a36" }}>
-                {tpl.highlights.map((h, i) => (
-                  <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}>
-                    <CheckCircle2 size={12} color="#22c55e" style={{ flexShrink: 0 }} />
-                    <span>{h}</span>
-                  </div>
-                ))}
-              </div>
-
-              <div style={{ display: "flex", gap: 6, fontSize: 10.5, color: "#94a3b8" }}>
-                <span className="badge badge-warn">
-                  {tpl.stats?.cadParts ?? tpl.parts.length} chi tiết {tpl.mjcfEndpoint ? "STL 2D/3D" : "CAD"}
-                </span>
-                <span className="badge badge-ok">
-                  {tpl.stats?.assemblyItems ?? tpl.assemblyItems.length} thành phần 3D
-                </span>
-                <span className="badge badge-ok">
-                  {tpl.stats?.wires ?? tpl.assemblyWires.length} dây điện 3D
-                </span>
-              </div>
-
-              <div className="btn-row" style={{ marginTop: "auto" }}>
-                <button
-                  className="btn btn-primary"
-                  style={{ flex: 1.3 }}
-                  disabled={loadingId !== null}
-                  onClick={async () => {
-                    await onLoadTemplate(tpl, "assembly_3d");
-                    onClose();
-                  }}
-                >
-                  <Layers size={13} /> {isBusy ? "Đang dựng OpenCascade..." : "Nạp & Xem Lắp ghép 3D"}
-                </button>
-                <button
-                  className="btn"
-                  style={{ flex: 1 }}
-                  disabled={loadingId !== null}
-                  onClick={async () => {
-                    await onLoadTemplate(tpl, "cad_2d");
-                    onClose();
-                  }}
-                >
-                  <PenTool size={12} /> Mở ở Tab 1 (2D)
-                </button>
-              </div>
-            </div>
-          );
-        })}
-
+    <ModalShell
+      title="Kho & Import Bản mẫu Robot (Chuẩn hóa thư mục • Đủ 3 hình chiếu & 3 mặt cắt Tab 1)"
+      onClose={onClose}
+    >
+      <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
+        {/* Top Sub-tabs + Standard Import Options Bar */}
         <div
           style={{
-            gridColumn: "1 / -1",
-            padding: "10px 12px",
-            borderRadius: 8,
-            background: "rgba(56, 189, 248, 0.08)",
-            border: "1px solid rgba(56, 189, 248, 0.3)",
-            fontSize: 11.5,
-            color: "#cbd5e1",
+            padding: "10px 16px",
+            background: "#0d121a",
+            borderBottom: "1px solid #222a36",
             display: "flex",
-            alignItems: "center",
+            flexDirection: "column",
             gap: 8,
           }}
         >
-          <Box size={15} color="#38bdf8" style={{ flexShrink: 0 }} />
-          <span>
-            Mọi bản mẫu đều là <b>CAD tham số thật</b>: bạn có thể chỉnh kích thước khung ở Tab 1, đổi độ dày/vật liệu ở Tab 2, rồi sang Tab 3 dùng <b>Phân rã tầng Z</b>, <b>Mặt cắt chéo 45°</b> hoặc kéo chỉnh dây điện trực tiếp.
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 8 }}>
+            <div className="segmented">
+              <button
+                className={`seg-btn ${activeSubTab === "builtin" ? "active" : ""}`}
+                style={{ fontSize: 11.5 }}
+                onClick={() => setActiveSubTab("builtin")}
+              >
+                <Layers size={12} /> Mẫu chuẩn ({templates.length})
+              </button>
+              <button
+                className={`seg-btn ${activeSubTab === "imported" ? "active" : ""}`}
+                style={{ fontSize: 11.5 }}
+                onClick={() => setActiveSubTab("imported")}
+              >
+                <FolderOpen size={12} /> Mẫu bạn Import ({userImportedOnly.length})
+              </button>
+              <button
+                className={`seg-btn ${activeSubTab === "import_zip" ? "active" : ""}`}
+                style={{ fontSize: 11.5 }}
+                onClick={() => setActiveSubTab("import_zip")}
+              >
+                <FileUp size={12} /> Import gói .ZIP (MJCF + STL)
+              </button>
+            </div>
+
+            {activeSubTab !== "import_zip" && (
+              <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11 }}>
+                <div className="segmented" title="Chọn mở dự án mới hay ghép thêm mà vẫn giữ các bản vẽ Custom đang vẽ">
+                  <button
+                    className={`seg-btn ${loadMode === "replace" ? "active" : ""}`}
+                    style={{ fontSize: 10.5, padding: "3px 8px" }}
+                    onClick={() => setLoadMode("replace")}
+                  >
+                    Mở mới (Thay thế)
+                  </button>
+                  <button
+                    className={`seg-btn ${loadMode === "merge" ? "active" : ""}`}
+                    style={{ fontSize: 10.5, padding: "3px 8px" }}
+                    onClick={() => setLoadMode("merge")}
+                  >
+                    Ghép thêm (Giữ Custom)
+                  </button>
+                </div>
+
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#cbd5e1" }}>
+                  <span>Tư thế:</span>
+                  <select
+                    className="select"
+                    style={{ width: 84, padding: "2px 5px", fontSize: 10.5 }}
+                    value={selectedPose}
+                    onChange={(e) => setSelectedPose(e.target.value)}
+                  >
+                    <option value="STAND">STAND</option>
+                    <option value="INIT">INIT</option>
+                    <option value="SIT">SIT</option>
+                    <option value="FOLD">FOLD</option>
+                  </select>
+                </label>
+
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#cbd5e1", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={includeCadParts}
+                    onChange={(e) => setIncludeCadParts(e.target.checked)}
+                  />
+                  <span>Bản vẽ 3 hình chiếu (Tab 1/2)</span>
+                </label>
+
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 4, color: "#cbd5e1", cursor: "pointer" }}>
+                  <input
+                    type="checkbox"
+                    checked={includeWires}
+                    onChange={(e) => setIncludeWires(e.target.checked)}
+                  />
+                  <span>Dây điện 3D</span>
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Body Content */}
+        <div style={{ flex: 1, padding: 16, overflowY: "auto" }}>
+          {activeSubTab === "builtin" && (
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(380px, 1fr))", gap: 14, alignContent: "start" }}>
+              {templates.map((tpl) => {
+                const isBusy = loadingId === tpl.id;
+                return (
+                  <div
+                    key={tpl.id}
+                    style={{
+                      background: "#0d121a",
+                      border: "1px solid #2b3648",
+                      borderRadius: 10,
+                      padding: 14,
+                      display: "flex",
+                      flexDirection: "column",
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                      <div>
+                        <div style={{ fontWeight: 700, fontSize: 14, color: "#eef2f6" }}>{tpl.name}</div>
+                        <div style={{ fontSize: 11, color: "#38bdf8", marginTop: 2 }}>{tpl.subtitle}</div>
+                        <div style={{ fontSize: 10, color: "#64748b", fontFamily: "monospace", marginTop: 2 }}>
+                          Thư mục: {tpl.mjcfEndpoint ? "library/templates/microduck/" : "builtin/parametric"}
+                        </div>
+                      </div>
+                      <span className="badge badge-ok" style={{ flexShrink: 0 }}>{tpl.badge}</span>
+                    </div>
+
+                    <div style={{ fontSize: 11.5, color: "#94a3b8", lineHeight: 1.5 }}>{tpl.description}</div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4, background: "#11161f", padding: "8px 10px", borderRadius: 6, border: "1px solid #222a36" }}>
+                      {tpl.highlights.map((h, i) => (
+                        <div key={i} style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}>
+                          <CheckCircle2 size={12} color="#22c55e" style={{ flexShrink: 0 }} />
+                          <span>{h}</span>
+                        </div>
+                      ))}
+                    </div>
+
+                    <div style={{ display: "flex", gap: 6, fontSize: 10.5, color: "#94a3b8", flexWrap: "wrap" }}>
+                      <span className="badge badge-warn">
+                        {tpl.stats?.cadParts ?? tpl.parts.length} chi tiết {tpl.mjcfEndpoint ? "STL 3 hình chiếu" : "CAD"}
+                      </span>
+                      <span className="badge badge-ok">
+                        {tpl.stats?.assemblyItems ?? tpl.assemblyItems.length} thành phần 3D
+                      </span>
+                      <span className="badge badge-ok">
+                        {tpl.stats?.wires ?? tpl.assemblyWires.length} dây điện 3D
+                      </span>
+                    </div>
+
+                    <div className="btn-row" style={{ marginTop: "auto" }}>
+                      <button
+                        className="btn btn-primary"
+                        style={{ flex: 1.3 }}
+                        disabled={loadingId !== null}
+                        onClick={async () => {
+                          await onLoadTemplate(tpl, "assembly_3d", currentOptions);
+                          onClose();
+                        }}
+                      >
+                        <Layers size={13} />{" "}
+                        {isBusy
+                          ? "Đang nạp & trích 3 mặt cắt..."
+                          : loadMode === "merge"
+                          ? "Ghép thêm vào Tab 3"
+                          : "Nạp & Xem Lắp ghép 3D"}
+                      </button>
+                      <button
+                        className="btn"
+                        style={{ flex: 1 }}
+                        disabled={loadingId !== null}
+                        onClick={async () => {
+                          await onLoadTemplate(tpl, "cad_2d", currentOptions);
+                          onClose();
+                        }}
+                      >
+                        <PenTool size={12} /> Mở 3 hình chiếu (Tab 1)
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {activeSubTab === "imported" && (
+            userImportedOnly.length === 0 ? (
+              <div style={{ padding: 28, textAlign: "center", color: "#94a3b8", fontSize: 12 }}>
+                Chưa có gói Template nào do bạn import trong <code>workspace/imported_templates/</code>.
+                <div style={{ marginTop: 10 }}>
+                  <button className="btn btn-primary" onClick={() => setActiveSubTab("import_zip")}>
+                    <FileUp size={13} /> Import gói .ZIP (MJCF + STL) ngay
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(360px, 1fr))", gap: 12 }}>
+                {userImportedOnly.map((item) => {
+                  const isBusy = loadingId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      style={{
+                        background: "#0d121a",
+                        border: "1px solid #2b3648",
+                        borderRadius: 10,
+                        padding: 14,
+                        display: "flex",
+                        flexDirection: "column",
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 8 }}>
+                        <div>
+                          <div style={{ fontWeight: 700, fontSize: 13.5, color: "#eef2f6" }}>{item.name}</div>
+                          <div style={{ fontSize: 11, color: "#38bdf8" }}>{item.subtitle}</div>
+                          <div style={{ fontSize: 10, color: "#64748b", fontFamily: "monospace", marginTop: 2 }}>
+                            {item.folder} ({item.entry_xml})
+                          </div>
+                        </div>
+                        <button
+                          className="tool-btn"
+                          title="Xóa gói template đã import"
+                          onClick={() => handleDeleteImported(item.id, item.name)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 11, color: "#94a3b8" }}>{item.description}</div>
+                      <div className="btn-row" style={{ marginTop: "auto" }}>
+                        <button
+                          className="btn btn-primary"
+                          style={{ flex: 1.2 }}
+                          disabled={loadingId !== null}
+                          onClick={async () => {
+                            await onLoadImportedTemplate(item, "assembly_3d", currentOptions);
+                            onClose();
+                          }}
+                        >
+                          <Layers size={12} /> {isBusy ? "Đang nạp..." : "Nạp sang Tab 3"}
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ flex: 1 }}
+                          disabled={loadingId !== null}
+                          onClick={async () => {
+                            await onLoadImportedTemplate(item, "cad_2d", currentOptions);
+                            onClose();
+                          }}
+                        >
+                          <PenTool size={12} /> Mở 3 hình chiếu
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {activeSubTab === "import_zip" && (
+            <div style={{ maxWidth: 560, margin: "0 auto", display: "flex", flexDirection: "column", gap: 12 }}>
+              <div className="section-card">
+                <div style={{ fontWeight: 700, fontSize: 13, color: "#eef2f6" }}>
+                  Import gói Robot MJCF + STL (.zip) vào workspace/imported_templates/
+                </div>
+                <div style={{ fontSize: 11.5, color: "#94a3b8", lineHeight: 1.5 }}>
+                  Nén thư mục chứa file MuJoCo <code>.xml</code> và thư mục <code>assets/*.stl</code> thành file <code>.zip</code> rồi tải lên đây. Hệ thống sẽ lưu gọn vào thư mục riêng (không bao giờ lẫn với bản vẽ Custom của bạn), tự trích <b>3 hình chiếu + 3 mặt cắt (A-A, B-B, C-C)</b> cho Tab 1 và nạp đủ khối 3D cho Tab 2 &amp; Tab 3.
+                </div>
+
+                <label className="field-label">
+                  <span>Chọn file .zip gói Robot (MJCF + STL)</span>
+                  <input
+                    type="file"
+                    accept=".zip"
+                    className="input"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0] ?? null;
+                      setZipFile(f);
+                      if (f && !zipName) setZipName(f.name.replace(/\.zip$/i, ""));
+                    }}
+                  />
+                </label>
+
+                <label className="field-label">
+                  <span>Tên hiển thị của Template</span>
+                  <input
+                    className="input"
+                    value={zipName}
+                    onChange={(e) => setZipName(e.target.value)}
+                    placeholder="VD: Open_Duck_v2 hoặc SpotMicro_MJCF"
+                  />
+                </label>
+
+                <label className="field-label">
+                  <span>Link nguồn GitHub / Onshape (tùy chọn)</span>
+                  <input
+                    className="input"
+                    value={zipSourceUrl}
+                    onChange={(e) => setZipSourceUrl(e.target.value)}
+                    placeholder="https://github.com/..."
+                  />
+                </label>
+
+                {zipError && (
+                  <div style={{ padding: "8px 10px", borderRadius: 6, background: "rgba(239,68,68,0.14)", border: "1px solid #ef4444", color: "#fecaca", fontSize: 11.5 }}>
+                    {zipError}
+                  </div>
+                )}
+
+                <button
+                  className="btn btn-primary"
+                  disabled={importingZip || !zipFile}
+                  onClick={handleImportZip}
+                >
+                  <FileUp size={13} /> {importingZip ? "Đang giải nén & xác thực MuJoCo..." : "Nhập gói Template vào kho"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Clean Directory Architecture Footer */}
+        <div
+          style={{
+            padding: "9px 16px",
+            background: "#0b111b",
+            borderTop: "1px solid #222a36",
+            fontSize: 10.5,
+            color: "#94a3b8",
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Box size={13} color="#38bdf8" />
+            <b>Cấu trúc thư mục tách biệt:</b>
+          </span>
+          <span style={{ fontFamily: "monospace", fontSize: 10 }}>
+            Mẫu chuẩn: <b style={{ color: "#7dd3fc" }}>library/templates/</b> | Mẫu import:{" "}
+            <b style={{ color: "#fbbf24" }}>workspace/imported_templates/</b> | Bản vẽ Custom:{" "}
+            <b style={{ color: "#86efac" }}>workspace/drawings/projects/</b> &amp;{" "}
+            <b style={{ color: "#86efac" }}>parts/</b>
           </span>
         </div>
       </div>

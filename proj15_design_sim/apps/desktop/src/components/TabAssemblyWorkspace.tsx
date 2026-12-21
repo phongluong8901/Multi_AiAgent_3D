@@ -5,20 +5,26 @@ import {
   ArrowDownToLine,
   Box,
   Cable,
+  Sparkles,
   CheckCircle2,
   Copy,
   Cpu,
   Crosshair,
+  Download,
   Expand,
   Eye,
   EyeOff,
   FileUp,
   FlipHorizontal2,
   FlipVertical2,
+  Focus,
+  Grid,
   Layers,
+  Link2,
   Lock,
   Magnet,
   Maximize2,
+  Moon,
   MousePointer2,
   Move,
   Package,
@@ -33,6 +39,7 @@ import {
   Search,
   Settings2,
   ShieldCheck,
+  Sun,
   Trash2,
   Undo2,
   Unlock,
@@ -48,9 +55,16 @@ import {
   GizmoMode,
   SectionConfig,
   SectionMode,
+  ViewportTheme,
 } from "./CadViewport";
 import { ExternalCadImportModal, HardwareLibraryModal } from "./LibraryDrawers";
+import {
+  computeFaceMateTransform,
+  type AssemblyFacePick,
+  type FaceMateMode,
+} from "../utils/assemblyFaceMate";
 import type {
+  AssemblyMateConstraint,
   AssemblySceneItem,
   AssemblyWireRoute,
   CadMeshData,
@@ -60,7 +74,7 @@ import type {
 } from "../types/robocad";
 import { DISPLAY_UNITS, DisplayUnit, formatUnit, fromMm, toMm } from "../utils/units";
 
-const API_BASE = "http://127.0.0.1:18472";
+import { API_BASE, saveExportBlob } from "../utils/desktopBridge";
 
 const CATEGORY_COLORS: Record<string, string> = {
   board: "#10b981",
@@ -189,9 +203,12 @@ interface Props {
   onUpdateAssemblyItems: (next: AssemblySceneItem[]) => void;
   assemblyWires: AssemblyWireRoute[];
   onUpdateAssemblyWires: (next: AssemblyWireRoute[]) => void;
+  mates?: AssemblyMateConstraint[];
+  onUpdateMates?: (next: AssemblyMateConstraint[]) => void;
   onOpenTemplates: () => void;
-  microduckPose?: string;
-  onSwitchMicroduckPose?: (pose: "STAND" | "INIT" | "SIT" | "FOLD") => void;
+  activeMjcfPose?: string;
+  activeMjcfPoses?: string[];
+  onSwitchMjcfPose?: (pose: string) => void;
   onProjectMountingHoles: (targetPartId: string, holes: ProjectedHoleSpec[], sourceName: string) => void;
   unit: DisplayUnit;
   onRefreshLibraries: () => Promise<void>;
@@ -208,9 +225,12 @@ export function TabAssemblyWorkspace({
   onUpdateAssemblyItems,
   assemblyWires,
   onUpdateAssemblyWires,
+  mates: controlledMates,
+  onUpdateMates,
   onOpenTemplates,
-  microduckPose = "STAND",
-  onSwitchMicroduckPose,
+  activeMjcfPose = "STAND",
+  activeMjcfPoses = [],
+  onSwitchMjcfPose,
   onProjectMountingHoles,
   unit,
   onRefreshLibraries,
@@ -242,13 +262,377 @@ export function TabAssemblyWorkspace({
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("iso");
   const [cameraPresetTick, setCameraPresetTick] = useState(0);
   const [displayStyle, setDisplayStyle] = useState<DisplayStyle>("shaded_edges");
+  const [viewportTheme, setViewportTheme] = useState<ViewportTheme>("dark");
+  const [showGrid, setShowGrid] = useState(true);
+  const [treeSearch, setTreeSearch] = useState("");
+  const [customFocus, setCustomFocus] = useState<{ center: [number, number, number]; size: number } | null>(null);
+  const [ctxMenu, setCtxMenu] = useState<{ uid: string; x: number; y: number } | null>(null);
   const [caliperEnabled, setCaliperEnabled] = useState(false);
+
+  // SolidWorks 3D Face-to-Face Mate Picking
+  const [faceMateMode, setFaceMateMode] = useState(false);
+  const [facePickA, setFacePickA] = useState<AssemblyFacePick | null>(null);
+  const [facePickB, setFacePickB] = useState<AssemblyFacePick | null>(null);
+  const [faceMateType, setFaceMateType] = useState<FaceMateMode>("coincident");
+  const [faceMateOffsetMm, setFaceMateOffsetMm] = useState<number>(0);
+  const [faceMateSpinDeg, setFaceMateSpinDeg] = useState<number>(0);
+  const [faceMateAlignPoint, setFaceMateAlignPoint] = useState<boolean>(true);
+  const [faceMateBaseSnapshot, setFaceMateBaseSnapshot] = useState<{
+    uid: string;
+    pos_mm: [number, number, number];
+    rot_deg: [number, number, number];
+  } | null>(null);
+
+  const applyFaceMateTransform = (
+    pA: AssemblyFacePick,
+    pB: AssemblyFacePick,
+    mode: FaceMateMode,
+    offsetMm: number,
+    spinDeg: number,
+    alignPoint: boolean,
+    snapshot: { uid: string; pos_mm: [number, number, number]; rot_deg: [number, number, number] } | null
+  ) => {
+    const rawItemA = assemblyItems.find((x) => x.uid === pA.uid);
+    if (!rawItemA) return;
+    const baseItemA: AssemblySceneItem =
+      snapshot && snapshot.uid === pA.uid
+        ? { ...rawItemA, pos_mm: snapshot.pos_mm, rot_deg: snapshot.rot_deg }
+        : rawItemA;
+    const res = computeFaceMateTransform({
+      itemA: baseItemA,
+      pickA: pA,
+      pickB: pB,
+      mode,
+      offsetMm,
+      spinDeg,
+      alignPoint,
+    });
+    patchItem(pA.uid, res);
+  };
+
+  const handlePickAssemblyFace = (pick: AssemblyFacePick) => {
+    if (!facePickA || (facePickA && facePickB)) {
+      const itA = assemblyItems.find((x) => x.uid === pick.uid);
+      setFacePickA(pick);
+      setFacePickB(null);
+      setSelectedUid(pick.uid);
+      setFaceMateSpinDeg(0);
+      setFaceMateOffsetMm(0);
+      setFaceMateBaseSnapshot(
+        itA ? { uid: itA.uid, pos_mm: [...itA.pos_mm], rot_deg: [...itA.rot_deg] } : null
+      );
+      onStatus(`Đã chọn Mặt 1 trên "${pick.itemName}" — hãy nhấp vào Mặt 2 trên chi tiết chuẩn để áp ghép.`);
+      return;
+    }
+    if (pick.uid === facePickA.uid) {
+      setFacePickA(pick);
+      onStatus(`Đã cập nhật Mặt 1 trên "${pick.itemName}" — hãy nhấp vào chi tiết thứ 2.`);
+      return;
+    }
+    setFacePickB(pick);
+    applyFaceMateTransform(
+      facePickA,
+      pick,
+      faceMateType,
+      faceMateOffsetMm,
+      faceMateSpinDeg,
+      faceMateAlignPoint,
+      faceMateBaseSnapshot
+    );
+    onStatus(
+      `Đã ghép mặt "${facePickA.itemName}" vào "${pick.itemName}" — chỉnh Offset / Đồng phẳng / Xoay 90° hoặc Lưu khớp cứng.`
+    );
+  };
+
+  const resetFaceMatePicks = () => {
+    setFacePickA(null);
+    setFacePickB(null);
+    setFaceMateBaseSnapshot(null);
+    setFaceMateOffsetMm(0);
+    setFaceMateSpinDeg(0);
+  };
+
+  useEffect(() => {
+    if (!ctxMenu) return;
+    const close = () => setCtxMenu(null);
+    window.addEventListener("mousedown", close);
+    return () => window.removeEventListener("mousedown", close);
+  }, [ctxMenu]);
   const [caliper, setCaliper] = useState<CaliperMeasurement>({ p1: null, p2: null });
   const [showCom, setShowCom] = useState(true);
   const [showWires, setShowWires] = useState(true);
   const [wireFromUid, setWireFromUid] = useState("");
   const [wireToUid, setWireToUid] = useState("");
   const [wireType, setWireType] = useState<AssemblyWireRoute["wire_type"]>("power_pos");
+  const [meshColBusy, setMeshColBusy] = useState(false);
+  const [meshColResult, setMeshColResult] = useState<{
+    backend: string;
+    checked_count: number;
+    collision_count: number;
+    tolerance_mm: number;
+    collisions: Array<{
+      uid_a: string;
+      uid_b: string;
+      name_a: string;
+      name_b: string;
+      contact_point_mm: [number, number, number];
+      penetration_depth_mm: number;
+    }>;
+  } | null>(null);
+  const [bomExportBusy, setBomExportBusy] = useState(false);
+  const [export3dBusy, setExport3dBusy] = useState(false);
+  const [internalMates, setInternalMates] = useState<AssemblyMateConstraint[]>([]);
+  const mates = controlledMates ?? internalMates;
+  const setMates = (
+    updater: AssemblyMateConstraint[] | ((prev: AssemblyMateConstraint[]) => AssemblyMateConstraint[])
+  ) => {
+    const next = typeof updater === "function" ? updater(mates) : updater;
+    if (onUpdateMates) onUpdateMates(next);
+    else setInternalMates(next);
+  };
+  const [sweepBusy, setSweepBusy] = useState(false);
+  const [sweepReport, setSweepReport] = useState<string | null>(null);
+
+  const runJointSweepCollision = async (mate: AssemblyMateConstraint) => {
+    setSweepBusy(true);
+    setSweepReport(null);
+    const angles = [-45, 0, 45];
+    const axisIdx = mate.axis === "X" ? 0 : mate.axis === "Y" ? 1 : 2;
+    const hitAngles: number[] = [];
+    try {
+      for (const ang of angles) {
+        const payloadItems = assemblyItems.map((it) => {
+          let rot = [...it.rot_deg] as [number, number, number];
+          if (it.uid === mate.childUid) {
+            rot = [...mate.baseRotDeg] as [number, number, number];
+            rot[axisIdx] = Number((rot[axisIdx] + ang).toFixed(1));
+          }
+          return {
+            uid: it.uid,
+            name: it.name,
+            pos_mm: it.pos_mm,
+            rot_deg: rot,
+            dimensions_mm: it.dimensions_mm,
+            hidden: Boolean(it.hidden),
+            vertices: it.meshData?.vertices ? Array.from(it.meshData.vertices) : undefined,
+            indices: it.meshData?.indices ? Array.from(it.meshData.indices) : undefined,
+          };
+        });
+        const res = await fetch(`${API_BASE}/api/assembly/mesh-collisions`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ items: payloadItems, tolerance_mm: 0.25 }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if ((data.collision_count ?? 0) > 0) hitAngles.push(ang);
+        }
+      }
+      const msg =
+        hitAngles.length === 0
+          ? `Quét dải [-45°, 0°, +45°]: ĐẠT (0 va chạm)`
+          : `Quét dải [-45°, 0°, +45°]: CẤN tại ${hitAngles.map((a) => `${a}°`).join(", ")}`;
+      setSweepReport(msg);
+      onStatus(msg);
+    } catch {
+      onStatus("Lỗi quét va chạm dải góc khớp");
+    } finally {
+      setSweepBusy(false);
+    }
+  };
+
+  const handleExportAssembly3D = async (fmt: "glb" | "stl") => {
+    if (assemblyItems.length === 0) return;
+    setExport3dBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/assembly/export-3d`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: "robocad_assembly",
+          format: fmt,
+          items: assemblyItems.map((it) => ({
+            uid: it.uid,
+            name: it.name,
+            color: it.color,
+            pos_mm: it.pos_mm,
+            rot_deg: it.rot_deg,
+            dimensions_mm: it.dimensions_mm,
+            hidden: Boolean(it.hidden),
+            vertices: it.meshData?.vertices ? Array.from(it.meshData.vertices) : undefined,
+            indices: it.meshData?.indices ? Array.from(it.meshData.indices) : undefined,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.content_base64) {
+        const bin = atob(data.content_base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const mime = fmt === "glb" ? "model/gltf-binary" : "model/stl";
+        const blob = new Blob([bytes], { type: mime });
+        const saved = await saveExportBlob(blob, data.filename ?? `robocad_assembly.${fmt}`);
+        if (saved.cancelled) return;
+      }
+      onStatus(`Đã xuất cụm lắp ghép ${fmt.toUpperCase()} (${data.part_count} chi tiết) tại ${data.path}`);
+    } catch {
+      onStatus(`Lỗi xuất cụm lắp ghép ${fmt.toUpperCase()}`);
+    } finally {
+      setExport3dBusy(false);
+    }
+  };
+
+  const runMeshCollisionCheck = async () => {
+    if (assemblyItems.length < 2) {
+      onStatus("Cần ít nhất 2 chi tiết trong cụm lắp ghép để kiểm tra va chạm 3D.");
+      return;
+    }
+    setMeshColBusy(true);
+    try {
+      const payloadItems = assemblyItems.map((it) => ({
+        uid: it.uid,
+        name: it.name,
+        pos_mm: it.pos_mm,
+        rot_deg: it.rot_deg,
+        dimensions_mm: it.dimensions_mm,
+        hidden: Boolean(it.hidden),
+        vertices: it.meshData?.vertices ? Array.from(it.meshData.vertices) : undefined,
+        indices: it.meshData?.indices ? Array.from(it.meshData.indices) : undefined,
+      }));
+      const res = await fetch(`${API_BASE}/api/assembly/mesh-collisions`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ items: payloadItems, tolerance_mm: 0.25 }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setMeshColResult(data);
+      onStatus(
+        data.collision_count === 0
+          ? `Kiểm tra va chạm 3D (${data.backend}): ĐẠT (${data.checked_count} chi tiết, 0 giao cắt)`
+          : `Kiểm tra va chạm 3D (${data.backend}): phát hiện ${data.collision_count} cặp cấn thật`
+      );
+    } catch {
+      onStatus("Lỗi gọi bộ kiểm tra va chạm Mesh 3D (hãy khởi động lại engines/server.py)");
+    } finally {
+      setMeshColBusy(false);
+    }
+  };
+
+  const handleExportBomServer = async (fmt: "xlsx" | "csv") => {
+    setBomExportBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/bom/export`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: "robocad_assembly_bom",
+          format: fmt,
+          title: "RoboCAD Studio — Bảng Vật tư Lắp ghép (BOM)",
+          parts: parts.map((p) => ({
+            id: p.id,
+            name: p.name,
+            materialId: p.materialId,
+            process: p.process ?? "3d_print_fdm",
+            cadResponse: p.cadResponse ? { physics: p.cadResponse.physics } : undefined,
+          })),
+          assembly_items: assemblyItems.map((it) => ({
+            uid: it.uid,
+            name: it.name,
+            category: it.category,
+            source: it.source,
+            ref_id: it.ref_id,
+            mass_g: it.mass_g,
+            unit_price_usd: it.unit_price_usd ?? 0,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.content_base64) {
+        const bin = atob(data.content_base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const mime =
+          fmt === "xlsx"
+            ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            : "text/csv;charset=utf-8;";
+        const blob = new Blob([bytes], { type: mime });
+        const saved = await saveExportBlob(blob, data.filename ?? `robocad_assembly_bom.${fmt}`);
+        if (saved.cancelled) return;
+      }
+      onStatus(
+        `Đã xuất BOM ${fmt.toUpperCase()} (${data.item_count} dòng, $${Number(data.total_cost_usd ?? 0).toFixed(2)}) tại ${data.path}`
+      );
+    } catch {
+      onStatus(`Lỗi xuất bảng BOM ${fmt.toUpperCase()} trên server`);
+    } finally {
+      setBomExportBusy(false);
+    }
+  };
+
+  const resetExplodeToDefault = () => {
+    setExplodePlaying(false);
+    setExplodeFactor(0);
+    setExplodeMode("radial");
+    setShowExplodeLines(true);
+    onStatus("Đã đưa Phân rã cụm về trạng thái lắp ghép mặc định (0%)");
+  };
+
+  const resetSectionToDefault = () => {
+    setSectionConfig({ ...DEFAULT_SECTION_CONFIG });
+    onStatus("Đã tắt Mặt cắt chéo và khôi phục thông số mặc định");
+  };
+
+  const resetSectionParamsOnly = () => {
+    setSectionConfig((prev) => ({
+      ...DEFAULT_SECTION_CONFIG,
+      mode: prev.mode === "off" ? "oblique" : prev.mode,
+    }));
+    onStatus("Đã đưa góc cắt & vị trí mặt cắt về giá trị mặc định");
+  };
+
+  const showAllItems = () => {
+    const hasHiddenOrXray = assemblyItems.some((it) => it.hidden || it.transparent);
+    if (!hasHiddenOrXray) return;
+    onUpdateAssemblyItems(assemblyItems.map((it) => ({ ...it, hidden: false, transparent: false })));
+    onStatus("Đã hiện lại toàn bộ chi tiết trong cụm lắp ghép");
+  };
+
+  const toggleIsolateSelected = () => {
+    if (!selectedUid) return;
+    const othersHidden = assemblyItems.every((it) => it.uid === selectedUid || it.hidden);
+    if (othersHidden) {
+      onUpdateAssemblyItems(assemblyItems.map((it) => ({ ...it, hidden: false })));
+      onStatus("Đã thoát chế độ Cô lập — hiện lại toàn bộ cụm");
+    } else {
+      onUpdateAssemblyItems(
+        assemblyItems.map((it) => ({ ...it, hidden: it.uid !== selectedUid }))
+      );
+      const selName = assemblyItems.find((i) => i.uid === selectedUid)?.name ?? "";
+      onStatus(`Đã cô lập "${selName}" (nhấn Esc hoặc Hiện tất cả để khôi phục)`);
+    }
+  };
+
+  const resetAllViewStates = () => {
+    setExplodePlaying(false);
+    setExplodeFactor(0);
+    setExplodeMode("radial");
+    setShowExplodeLines(true);
+    setShowExplodePanel(false);
+    setSectionConfig({ ...DEFAULT_SECTION_CONFIG });
+    setShowSectionPanel(false);
+    setCaliperEnabled(false);
+    setCaliper({ p1: null, p2: null });
+    setDisplayStyle("shaded_edges");
+    setCustomFocus(null);
+    if (assemblyItems.some((it) => it.hidden || it.transparent)) {
+      onUpdateAssemblyItems(assemblyItems.map((it) => ({ ...it, hidden: false, transparent: false })));
+    }
+    triggerCamera("iso");
+    onStatus("Đã khôi phục toàn bộ chế độ hiển thị Tab 3 về mặc định");
+  };
 
   // Smooth SolidWorks Explode / Collapse animation loop
   useEffect(() => {
@@ -290,7 +674,16 @@ export function TabAssemblyWorkspace({
   };
 
   const triggerCamera = (preset: CameraPreset) => {
+    setCustomFocus(null);
     setCameraPreset(preset);
+    setCameraPresetTick((t) => t + 1);
+  };
+
+  const focusOnItem = (uid: string) => {
+    const b = analysis.aabbs.get(uid);
+    if (!b) return;
+    const span = Math.max(b.maxX - b.minX, b.maxY - b.minY, b.maxZ - b.minZ, 45);
+    setCustomFocus({ center: [b.cx, b.cy, b.cz], size: span * 1.2 });
     setCameraPresetTick((t) => t + 1);
   };
 
@@ -396,7 +789,82 @@ export function TabAssemblyWorkspace({
   );
 
   const patchItem = (uid: string, patch: Partial<AssemblySceneItem>, recordUndo = true) => {
-    const next = assemblyItems.map((it) => (it.uid === uid ? { ...it, ...patch } : it));
+    const oldItem = assemblyItems.find((it) => it.uid === uid);
+    const deltaPosMap = new Map<string, [number, number, number]>();
+    const deltaRotMap = new Map<string, [number, number, number]>();
+    if (oldItem && (patch.pos_mm || patch.rot_deg)) {
+      const hasPosDelta =
+        patch.pos_mm &&
+        (Math.abs(patch.pos_mm[0] - oldItem.pos_mm[0]) > 1e-4 ||
+          Math.abs(patch.pos_mm[1] - oldItem.pos_mm[1]) > 1e-4 ||
+          Math.abs(patch.pos_mm[2] - oldItem.pos_mm[2]) > 1e-4);
+      const hasRotDelta =
+        patch.rot_deg &&
+        (Math.abs(patch.rot_deg[0] - oldItem.rot_deg[0]) > 1e-4 ||
+          Math.abs(patch.rot_deg[1] - oldItem.rot_deg[1]) > 1e-4 ||
+          Math.abs(patch.rot_deg[2] - oldItem.rot_deg[2]) > 1e-4);
+
+      if (hasPosDelta || hasRotDelta) {
+        const deg = Math.PI / 180;
+        const pOld = new THREE.Vector3(...oldItem.pos_mm);
+        const pNew = new THREE.Vector3(...(patch.pos_mm ?? oldItem.pos_mm));
+        const qOld = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(oldItem.rot_deg[0] * deg, oldItem.rot_deg[1] * deg, oldItem.rot_deg[2] * deg, "XYZ")
+        );
+        const newRot = patch.rot_deg ?? oldItem.rot_deg;
+        const qNew = new THREE.Quaternion().setFromEuler(
+          new THREE.Euler(newRot[0] * deg, newRot[1] * deg, newRot[2] * deg, "XYZ")
+        );
+        const qDelta = qNew.clone().multiply(qOld.clone().invert());
+
+        const visited = new Set<string>([uid]);
+        const queue: string[] = [uid];
+        while (queue.length > 0) {
+          const cur = queue.shift()!;
+          for (const m of mates) {
+            if (m.parentUid === cur && !visited.has(m.childUid)) {
+              visited.add(m.childUid);
+              const ch = assemblyItems.find((x) => x.uid === m.childUid);
+              if (ch) {
+                const rel = new THREE.Vector3(...ch.pos_mm).sub(pOld);
+                if (hasRotDelta) rel.applyQuaternion(qDelta);
+                const nextP = pNew.clone().add(rel);
+                deltaPosMap.set(ch.uid, [
+                  Number(nextP.x.toFixed(2)),
+                  Number(nextP.y.toFixed(2)),
+                  Number(nextP.z.toFixed(2)),
+                ]);
+                if (hasRotDelta) {
+                  const chQ = new THREE.Quaternion().setFromEuler(
+                    new THREE.Euler(ch.rot_deg[0] * deg, ch.rot_deg[1] * deg, ch.rot_deg[2] * deg, "XYZ")
+                  );
+                  const chNextE = new THREE.Euler().setFromQuaternion(qDelta.clone().multiply(chQ), "XYZ");
+                  deltaRotMap.set(ch.uid, [
+                    Number(((chNextE.x * 180) / Math.PI).toFixed(1)),
+                    Number(((chNextE.y * 180) / Math.PI).toFixed(1)),
+                    Number(((chNextE.z * 180) / Math.PI).toFixed(1)),
+                  ]);
+                }
+              }
+              queue.push(m.childUid);
+            }
+          }
+        }
+      }
+    }
+    const next = assemblyItems.map((it) => {
+      if (it.uid === uid) return { ...it, ...patch };
+      const np = deltaPosMap.get(it.uid);
+      const nr = deltaRotMap.get(it.uid);
+      if (np || nr) {
+        return {
+          ...it,
+          ...(np ? { pos_mm: np } : {}),
+          ...(nr ? { rot_deg: nr } : {}),
+        };
+      }
+      return it;
+    });
     if (recordUndo) commitItems(next);
     else onUpdateAssemblyItems(next);
   };
@@ -460,6 +928,172 @@ export function TabAssemblyWorkspace({
     }
     patchItem(selectedItem.uid, { pos_mm: nextPos });
     onStatus(`Đã tự động tách va chạm cho "${selectedItem.name}" (+0.5 mm khe hở)`);
+  };
+
+  // Smart 1-Click Auto-Resolve ALL Collisions (up to 8 passes of AABB minimum separation)
+  const autoResolveAllCollisions = () => {
+    if (analysis.collisions.length === 0) return;
+    const working = assemblyItems.map((it) => ({ ...it, pos_mm: [...it.pos_mm] as [number, number, number] }));
+    const aabbOf = (it: AssemblySceneItem) => {
+      const hx = (it.dimensions_mm?.length ?? 10) * 0.5;
+      const hy = (it.dimensions_mm?.width ?? 10) * 0.5;
+      const hz = (it.dimensions_mm?.height ?? 10) * 0.5;
+      return {
+        minX: it.pos_mm[0] - hx,
+        maxX: it.pos_mm[0] + hx,
+        minY: it.pos_mm[1] - hy,
+        maxY: it.pos_mm[1] + hy,
+        minZ: it.pos_mm[2] - hz,
+        maxZ: it.pos_mm[2] + hz,
+        cx: it.pos_mm[0],
+        cy: it.pos_mm[1],
+        cz: it.pos_mm[2],
+        vol: Math.max(1, (it.dimensions_mm?.length ?? 10) * (it.dimensions_mm?.width ?? 10) * (it.dimensions_mm?.height ?? 10)),
+      };
+    };
+
+    const isChassisLike = (it: AssemblySceneItem) => {
+      const h = `${it.name} ${it.ref_id} ${it.category}`.toLowerCase();
+      return it.category === "frame" || h.includes("chassis") || h.includes("khung") || h.includes("base");
+    };
+
+    let totalMoves = 0;
+    const clearance = 0.8;
+    for (let pass = 0; pass < 8; pass++) {
+      let movedInPass = false;
+      for (let i = 0; i < working.length; i++) {
+        const a = working[i];
+        if (a.hidden) continue;
+        for (let j = i + 1; j < working.length; j++) {
+          const b = working[j];
+          if (b.hidden) continue;
+          if (a.locked && b.locked) continue;
+          const ba = aabbOf(a);
+          const bb = aabbOf(b);
+          const ox = Math.min(ba.maxX, bb.maxX) - Math.max(ba.minX, bb.minX);
+          const oy = Math.min(ba.maxY, bb.maxY) - Math.max(ba.minY, bb.minY);
+          const oz = Math.min(ba.maxZ, bb.maxZ) - Math.max(ba.minZ, bb.minZ);
+          if (ox <= 0.25 || oy <= 0.25 || oz <= 0.25) continue;
+
+          // Prefer moving non-locked, non-chassis, smaller volume part
+          let mover = b;
+          let anchor = a;
+          let bm = bb;
+          let banc = ba;
+          if (b.locked || (!a.locked && isChassisLike(b) && !isChassisLike(a)) || (!a.locked && !isChassisLike(a) && !isChassisLike(b) && ba.vol < bb.vol)) {
+            mover = a;
+            anchor = b;
+            bm = ba;
+            banc = bb;
+          }
+          if (mover.locked) continue;
+          void anchor;
+
+          if (oz <= ox && oz <= oy) {
+            const dir = bm.cz >= banc.cz ? 1 : -1;
+            mover.pos_mm[2] = Number((mover.pos_mm[2] + dir * (oz + clearance)).toFixed(2));
+          } else if (ox <= oy) {
+            const dir = bm.cx >= banc.cx ? 1 : -1;
+            mover.pos_mm[0] = Number((mover.pos_mm[0] + dir * (ox + clearance)).toFixed(2));
+          } else {
+            const dir = bm.cy >= banc.cy ? 1 : -1;
+            mover.pos_mm[1] = Number((mover.pos_mm[1] + dir * (oy + clearance)).toFixed(2));
+          }
+          movedInPass = true;
+          totalMoves += 1;
+        }
+      }
+      if (!movedInPass) break;
+    }
+
+    if (totalMoves === 0) {
+      onStatus("Không thể tự tách vì các chi tiết đang va chạm đều bị khóa (Locked).");
+      return;
+    }
+    commitItems(working);
+    onStatus(`Đã tự động tách va chạm (${totalMoves} lần dịch chuyển, khe hở +${clearance} mm).`);
+  };
+
+  // Smart 1-Click Auto-Route Wiring Harness (Battery -> Driver/Board -> Motors/Sensors)
+  const autoRouteSmartWires = () => {
+    const active = assemblyItems.filter((it) => !it.hidden);
+    if (active.length < 2) return;
+
+    const existingKeys = new Set(
+      assemblyWires.map((w) => `${w.from_uid}->${w.to_uid}:${w.wire_type}`)
+    );
+    const created: AssemblyWireRoute[] = [];
+    const pushWire = (
+      from: AssemblySceneItem,
+      to: AssemblySceneItem,
+      wType: AssemblyWireRoute["wire_type"],
+      color: string,
+      label: string
+    ) => {
+      if (from.uid === to.uid) return;
+      const key = `${from.uid}->${to.uid}:${wType}`;
+      if (existingKeys.has(key)) return;
+      existingKeys.add(key);
+      created.push({
+        uid: `w_auto_${Date.now().toString(36).slice(-4)}_${created.length}`,
+        name: `${label}: ${from.name} -> ${to.name}`,
+        wire_type: wType,
+        from_uid: from.uid,
+        to_uid: to.uid,
+        color,
+        diameter_mm: wType.startsWith("power") ? 2.2 : 1.6,
+        slack_mm: 12,
+      });
+    };
+
+    const batteries = active.filter((i) => i.category === "battery");
+    const boards = active.filter((i) => i.category === "board");
+    const drivers = active.filter((i) => i.category === "driver");
+    const motors = active.filter((i) => i.category === "motor" || i.category === "actuator");
+    const sensors = active.filter((i) => i.category === "sensor");
+
+    const mainBat = batteries[0] ?? null;
+    const mainBoard = boards[0] ?? null;
+    const mainDriver = drivers[0] ?? null;
+
+    if (mainBat) {
+      for (const drv of drivers) {
+        pushWire(mainBat, drv, "power_pos", "#ef4444", "+V");
+        pushWire(mainBat, drv, "power_gnd", "#1e293b", "GND");
+      }
+      if (mainBoard) {
+        pushWire(mainBat, mainBoard, "power_pos", "#ef4444", "+V");
+      }
+    }
+    const motorHub = mainDriver ?? mainBoard;
+    if (motorHub) {
+      for (const m of motors) {
+        pushWire(motorHub, m, "servo_bus", "#f97316", "PWM/Bus");
+      }
+    }
+    if (mainBoard) {
+      for (const s of sensors) {
+        const isCam = `${s.name} ${s.ref_id}`.toLowerCase().includes("cam");
+        pushWire(
+          mainBoard,
+          s,
+          isCam ? "camera_csi" : "signal_i2c",
+          isCam ? "#a855f7" : "#38bdf8",
+          isCam ? "CSI/USB" : "I2C/UART"
+        );
+      }
+      for (const drv of drivers) {
+        pushWire(mainBoard, drv, "signal_i2c", "#38bdf8", "CMD");
+      }
+    }
+
+    if (created.length === 0) {
+      onStatus("Không có tuyến dây mới nào cần thêm (đã đi dây đầy đủ hoặc thiếu linh kiện phân loại).");
+      return;
+    }
+    onUpdateAssemblyWires([...assemblyWires, ...created]);
+    setShowWires(true);
+    onStatus(`Đã tự động đi ${created.length} tuyến dây thông minh (+V, GND, Bus Động cơ, Tín hiệu).`);
   };
 
   // Mirror Selected Part across X-axis (flips Y) or Y-axis (flips X)
@@ -562,6 +1196,40 @@ export function TabAssemblyWorkspace({
         setCaliperEnabled(false);
       } else if (k === "q") {
         setGizmoMode("off");
+      } else if (k === "f") {
+        e.preventDefault();
+        if (selectedItem) focusOnItem(selectedItem.uid);
+        else triggerCamera("iso");
+      } else if (k === "h" && selectedItem) {
+        e.preventDefault();
+        patchItem(selectedItem.uid, { hidden: !selectedItem.hidden }, false);
+      } else if (k === "i" && selectedItem) {
+        e.preventDefault();
+        toggleIsolateSelected();
+      } else if (e.key === "Escape") {
+        if (caliperEnabled) {
+          setCaliperEnabled(false);
+          setCaliper({ p1: null, p2: null });
+        } else if (assemblyItems.some((it) => it.hidden)) {
+          showAllItems();
+        } else {
+          setShowExplodePanel(false);
+          setShowSectionPanel(false);
+        }
+      } else if (k === "1") {
+        triggerCamera("iso");
+      } else if (k === "2") {
+        triggerCamera("top");
+      } else if (k === "3") {
+        triggerCamera("front");
+      } else if (k === "4") {
+        triggerCamera("right");
+      } else if (k === "5") {
+        triggerCamera("left");
+      } else if (k === "6") {
+        triggerCamera("back");
+      } else if (k === "7") {
+        triggerCamera("bottom");
       } else if ((e.ctrlKey || e.metaKey) && k === "z") {
         e.preventDefault();
         handleUndo();
@@ -819,6 +1487,19 @@ export function TabAssemblyWorkspace({
       : [];
 
   const selectedIsColliding = selectedItem ? analysis.collidingUids.has(selectedItem.uid) : false;
+  const hiddenCount = assemblyItems.filter((it) => it.hidden).length;
+  const xrayCount = assemblyItems.filter((it) => it.transparent).length;
+  const hasActiveViewOverride =
+    explodeFactor > 0.005 ||
+    sectionConfig.mode !== "off" ||
+    hiddenCount > 0 ||
+    xrayCount > 0 ||
+    displayStyle !== "shaded_edges";
+  const filteredAssemblyItems = useMemo(() => {
+    const tq = treeSearch.trim().toLowerCase();
+    if (!tq) return assemblyItems;
+    return assemblyItems.filter((it) => it.name.toLowerCase().includes(tq) || it.category.toLowerCase().includes(tq));
+  }, [assemblyItems, treeSearch]);
 
   return (
     <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
@@ -840,15 +1521,39 @@ export function TabAssemblyWorkspace({
         <div style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap" }}>
           <div className="segmented">
             <button
-              className={`seg-btn ${gizmoMode === "translate" ? "active" : ""}`}
+              className={`seg-btn ${gizmoMode === "translate" && !faceMateMode ? "active" : ""}`}
               style={{ padding: "3px 8px", fontSize: 11 }}
               onClick={() => {
                 setGizmoMode("translate");
                 setCaliperEnabled(false);
+                setFaceMateMode(false);
               }}
               title="Kéo mũi tên 3D để di chuyển chi tiết (phím W)"
             >
               <Move size={12} /> Kéo 3D (W)
+            </button>
+            <button
+              className={`seg-btn ${faceMateMode ? "active" : ""}`}
+              style={{
+                padding: "3px 8px",
+                fontSize: 11,
+                color: faceMateMode ? "#e0f2fe" : "#7dd3fc",
+                border: faceMateMode ? "1px solid #38bdf8" : undefined,
+              }}
+              onClick={() => {
+                setFaceMateMode((v) => {
+                  const next = !v;
+                  if (next) {
+                    setCaliperEnabled(false);
+                    resetFaceMatePicks();
+                    onStatus("Chế độ Chọn mặt ghép 3D: nhấp Mặt 1 trên chi tiết cần di chuyển, sau đó nhấp Mặt 2 trên chi tiết chuẩn.");
+                  }
+                  return next;
+                });
+              }}
+              title="Nhấp chọn trực tiếp 2 mặt trên 3D để ghép áp sát / đồng phẳng như SolidWorks"
+            >
+              <Link2 size={12} /> Chọn mặt ghép
             </button>
             <button
               className={`seg-btn ${gizmoMode === "rotate" ? "active" : ""}`}
@@ -927,30 +1632,52 @@ export function TabAssemblyWorkspace({
               : `Cắt ${sectionConfig.mode}`}
           </button>
 
-          {onSwitchMicroduckPose && assemblyItems.some((it) => it.ref_id.startsWith("mjcf_microduck_")) && (
-            <>
-              <span className="tool-divider" />
-              <div className="segmented" title="Đổi tư thế thực từ MuJoCo Keyframe của Pollen Robotics MicroDuck">
-                {(
-                  [
-                    ["STAND", "Đứng"],
-                    ["INIT", "Chuẩn"],
-                    ["SIT", "Ngồi"],
-                    ["FOLD", "Gấp"],
-                  ] as const
-                ).map(([poseKey, label]) => (
-                  <button
-                    key={poseKey}
-                    className={`seg-btn ${microduckPose === poseKey ? "active" : ""}`}
-                    style={{ padding: "3px 7px", fontSize: 10.5 }}
-                    onClick={() => onSwitchMicroduckPose(poseKey)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </>
+          {hasActiveViewOverride && (
+            <button
+              className="btn"
+              style={{
+                padding: "3px 8px",
+                fontSize: 11,
+                borderColor: "#f59e0b",
+                color: "#fcd34d",
+                background: "rgba(245, 158, 11, 0.14)",
+              }}
+              onClick={resetAllViewStates}
+              title="Đưa Phân rã (0%), Mặt cắt (Tắt), Ẩn/X-Ray và góc nhìn về mặc định ban đầu"
+            >
+              <RotateCcw size={11} /> Về mặc định
+            </button>
           )}
+
+          {onSwitchMjcfPose &&
+            activeMjcfPoses.length > 1 &&
+            assemblyItems.some((it) => it.ref_id.startsWith("mjcf_")) && (
+              <>
+                <span className="tool-divider" />
+                <div className="segmented" title="Đổi tư thế thực từ MuJoCo Keyframe">
+                  {activeMjcfPoses.map((poseKey) => {
+                    const labelMap: Record<string, string> = {
+                      STAND: "Đứng",
+                      INIT: "Chuẩn",
+                      CROUCH: "Cúi thấp",
+                      SIT: "Ngồi",
+                      FOLD: "Gấp",
+                      ZERO: "CAD 0°",
+                    };
+                    return (
+                      <button
+                        key={poseKey}
+                        className={`seg-btn ${activeMjcfPose === poseKey ? "active" : ""}`}
+                        style={{ padding: "3px 7px", fontSize: 10.5 }}
+                        onClick={() => onSwitchMjcfPose(poseKey)}
+                      >
+                        {labelMap[poseKey] ?? poseKey}
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
 
           <span className="tool-divider" />
           {analysis.collisions.length === 0 ? (
@@ -974,19 +1701,34 @@ export function TabAssemblyWorkspace({
             <button className={`seg-btn ${cameraPreset === "front" ? "active" : ""}`} style={{ padding: "3px 6px", fontSize: 11 }} onClick={() => triggerCamera("front")}>Trước</button>
             <button className={`seg-btn ${cameraPreset === "right" ? "active" : ""}`} style={{ padding: "3px 6px", fontSize: 11 }} onClick={() => triggerCamera("right")}>Phải</button>
           </div>
-          <button className="tool-btn" onClick={() => triggerCamera("iso")} title="Căn giữa khung hình">
+          <button className="tool-btn" onClick={() => triggerCamera("iso")} title="Căn giữa toàn cụm (Phím F)">
             <Maximize2 size={12} />
           </button>
           <select
             className="select"
-            style={{ width: 90, padding: "3px 4px", fontSize: 11 }}
+            style={{ width: 96, padding: "3px 4px", fontSize: 11 }}
             value={displayStyle}
             onChange={(e) => setDisplayStyle(e.target.value as DisplayStyle)}
           >
             <option value="shaded_edges">Khối + Cạnh</option>
             <option value="shaded">Khối mượt</option>
+            <option value="xray">X-Ray toàn cụm</option>
             <option value="wireframe">Khung dây</option>
           </select>
+          <button
+            className={`tool-btn ${viewportTheme === "light" ? "active" : ""}`}
+            onClick={() => setViewportTheme((t) => (t === "dark" ? "light" : "dark"))}
+            title="Đổi nền 3D Studio sáng (kiểu SolidWorks/Revit) / Nền tối CAD"
+          >
+            {viewportTheme === "light" ? <Sun size={12} /> : <Moon size={12} />}
+          </button>
+          <button
+            className={`tool-btn ${showGrid ? "active" : ""}`}
+            onClick={() => setShowGrid((v) => !v)}
+            title="Ẩn/hiện lưới tọa độ sàn"
+          >
+            <Grid size={12} />
+          </button>
           <button
             className={`tool-btn ${caliperEnabled ? "active" : ""}`}
             onClick={() => {
@@ -1164,33 +1906,68 @@ export function TabAssemblyWorkspace({
             </div>
           </div>
 
-          {/* 2. Cây thành phần cụm lắp ghép (Ẩn / Trong suốt X-Ray / Khóa vị trí / Xóa) */}
+          {/* 2. Cây thành phần cụm lắp ghép (Tìm kiếm / Cô lập / Ẩn / X-Ray / Khóa / Xóa) */}
           <div className="section-card">
             <div className="section-header">
               <div className="section-title">
-                <Layers size={13} /> Thành phần trong cụm ({assemblyItems.length})
+                <Layers size={13} /> Thành phần ({assemblyItems.length})
               </div>
-              {assemblyItems.length > 0 && (
-                <button
-                  className="tool-btn"
-                  style={{ fontSize: 10.5 }}
-                  onClick={() => {
-                    commitItems([]);
-                    setSelectedUid(null);
-                  }}
-                >
-                  Xóa hết
-                </button>
-              )}
+              <div style={{ display: "flex", gap: 3 }}>
+                {(hiddenCount > 0 || xrayCount > 0) && (
+                  <button
+                    className="tool-btn active"
+                    style={{ fontSize: 10, padding: "2px 5px" }}
+                    onClick={showAllItems}
+                    title="Hiện lại tất cả chi tiết đang ẩn hoặc X-Ray"
+                  >
+                    <Eye size={10} /> Hiện hết
+                  </button>
+                )}
+                {selectedUid && (
+                  <button
+                    className="tool-btn"
+                    style={{ fontSize: 10, padding: "2px 5px" }}
+                    onClick={toggleIsolateSelected}
+                    title="Cô lập chi tiết đang chọn (phím I — giống Revit/SolidWorks Isolate)"
+                  >
+                    <Focus size={10} /> Cô lập
+                  </button>
+                )}
+                {assemblyItems.length > 0 && (
+                  <button
+                    className="tool-btn"
+                    style={{ fontSize: 10, padding: "2px 5px" }}
+                    onClick={() => {
+                      commitItems([]);
+                      setSelectedUid(null);
+                    }}
+                  >
+                    Xóa hết
+                  </button>
+                )}
+              </div>
             </div>
+
+            {assemblyItems.length > 6 && (
+              <div style={{ position: "relative" }}>
+                <Search size={11} style={{ position: "absolute", left: 7, top: 7, color: "#64748b" }} />
+                <input
+                  className="input"
+                  style={{ paddingLeft: 22, paddingTop: 3, paddingBottom: 3, fontSize: 10.5 }}
+                  placeholder="Lọc nhanh bộ phận (VD: servo, leg, head, bearing)..."
+                  value={treeSearch}
+                  onChange={(e) => setTreeSearch(e.target.value)}
+                />
+              </div>
+            )}
 
             {assemblyItems.length === 0 ? (
               <div style={{ fontSize: 11.5, color: "#64748b" }}>
                 Chọn chi tiết hoặc linh kiện ở trên để bấm <b>Lắp</b>, sau đó nhấp trực tiếp trên 3D để kéo mũi tên định vị.
               </div>
             ) : (
-              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 155, overflowY: "auto" }}>
-                {assemblyItems.map((it) => {
+              <div style={{ display: "flex", flexDirection: "column", gap: 4, maxHeight: 165, overflowY: "auto" }}>
+                {filteredAssemblyItems.map((it) => {
                   const isSel = it.uid === selectedUid;
                   const isCol = analysis.collidingUids.has(it.uid);
                   return (
@@ -1226,6 +2003,18 @@ export function TabAssemblyWorkspace({
                         </span>
                       </div>
                       <div style={{ display: "flex", gap: 2, flexShrink: 0 }}>
+                        <button
+                          className="tool-btn"
+                          style={{ padding: "2px 3px" }}
+                          title="Phóng camera tới đúng chi tiết này"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedUid(it.uid);
+                            focusOnItem(it.uid);
+                          }}
+                        >
+                          <Focus size={10} />
+                        </button>
                         <button
                           className={`tool-btn ${it.transparent ? "active" : ""}`}
                           style={{ padding: "2px 4px", fontSize: 9.5 }}
@@ -1417,6 +2206,54 @@ export function TabAssemblyWorkspace({
                     <button className="btn" style={{ padding: "4px 3px", fontSize: 10 }} disabled={selectedItem.locked} onClick={() => snapToReference("side_py")}>Cạnh +Y</button>
                     <button className="btn" style={{ padding: "4px 3px", fontSize: 10, gridColumn: "span 2" }} disabled={selectedItem.locked} onClick={() => snapToReference("side_ny")}>Cạnh -Y</button>
                   </div>
+                  <div className="btn-row" style={{ marginTop: 4 }}>
+                    <button
+                      className="btn"
+                      style={{ flex: 1, fontSize: 10, padding: "3px 5px" }}
+                      onClick={() => {
+                        const parentUid = mateRefUid || assemblyItems.find((i) => i.uid !== selectedItem.uid)?.uid;
+                        if (!parentUid || parentUid === selectedItem.uid) return;
+                        const nm: AssemblyMateConstraint = {
+                          id: `mate_${Date.now().toString(36).slice(-5)}`,
+                          parentUid,
+                          childUid: selectedItem.uid,
+                          kind: "rigid",
+                          axis: "Z",
+                          angleDeg: 0,
+                          minDeg: -90,
+                          maxDeg: 90,
+                          baseRotDeg: [...selectedItem.rot_deg],
+                        };
+                        setMates((prev) => [...prev.filter((m) => m.childUid !== selectedItem.uid), nm]);
+                        onStatus(`Đã khóa cứng "${selectedItem.name}" đi theo chi tiết cha`);
+                      }}
+                    >
+                      <Lock size={10} /> Khóa cứng (Rigid)
+                    </button>
+                    <button
+                      className="btn"
+                      style={{ flex: 1, fontSize: 10, padding: "3px 5px" }}
+                      onClick={() => {
+                        const parentUid = mateRefUid || assemblyItems.find((i) => i.uid !== selectedItem.uid)?.uid;
+                        if (!parentUid || parentUid === selectedItem.uid) return;
+                        const nm: AssemblyMateConstraint = {
+                          id: `mate_${Date.now().toString(36).slice(-5)}`,
+                          parentUid,
+                          childUid: selectedItem.uid,
+                          kind: "revolute",
+                          axis: "Y",
+                          angleDeg: 0,
+                          minDeg: -90,
+                          maxDeg: 90,
+                          baseRotDeg: [...selectedItem.rot_deg],
+                        };
+                        setMates((prev) => [...prev.filter((m) => m.childUid !== selectedItem.uid), nm]);
+                        onStatus(`Đã gắn khớp quay (Revolute) cho "${selectedItem.name}"`);
+                      }}
+                    >
+                      <RotateCw size={10} /> Khớp quay
+                    </button>
+                  </div>
                 </>
               )}
 
@@ -1470,6 +2307,13 @@ export function TabAssemblyWorkspace({
               </div>
             ) : (
               <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10.5, borderColor: "#f59e0b", color: "#fde68a", background: "rgba(146, 64, 14, 0.28)" }}
+                  onClick={autoResolveAllCollisions}
+                >
+                  <Sparkles size={12} /> Tự tách tất cả va chạm ({analysis.collisions.length})
+                </button>
                 {analysis.collisions.map((c, idx) => (
                   <div
                     key={idx}
@@ -1493,6 +2337,45 @@ export function TabAssemblyWorkspace({
                 ))}
               </div>
             )}
+
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 5 }}>
+              <button
+                className="btn"
+                style={{ fontSize: 10.5, borderColor: "#0284c7", color: "#7dd3fc" }}
+                disabled={meshColBusy || assemblyItems.length < 2}
+                onClick={runMeshCollisionCheck}
+                title="Kiểm tra giao cắt tam giác 3D thật (trimesh BVH / Möller-Trumbore)"
+              >
+                <ShieldCheck size={11} /> {meshColBusy ? "Đang quét tam giác 3D..." : "Kiểm tra Va chạm 3D Thật (Mesh BVH)"}
+              </button>
+              {meshColResult && (
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    padding: "5px 7px",
+                    borderRadius: 5,
+                    background: meshColResult.collision_count === 0 ? "rgba(20,83,45,0.3)" : "rgba(127,29,29,0.35)",
+                    border: `1px solid ${meshColResult.collision_count === 0 ? "rgba(34,197,94,0.35)" : "rgba(239,68,68,0.45)"}`,
+                    color: meshColResult.collision_count === 0 ? "#86efac" : "#fecaca",
+                  }}
+                >
+                  <div style={{ fontWeight: 600 }}>
+                    {meshColResult.collision_count === 0
+                      ? `ĐẠT — 0 giao cắt tam giác (${meshColResult.checked_count} chi tiết)`
+                      : `${meshColResult.collision_count} cặp cấn thật (${meshColResult.backend})`}
+                  </div>
+                  {meshColResult.collisions.map((c, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => setSelectedUid(c.uid_b)}
+                      style={{ marginTop: 2, cursor: "pointer", color: "#fca5a5" }}
+                    >
+                      {c.name_a} cấn {c.name_b} tại ({c.contact_point_mm[0]}, {c.contact_point_mm[1]}, {c.contact_point_mm[2]}) mm
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* 4.5. Hệ thống Dây điện 3D (Wiring Harness) */}
@@ -1501,9 +2384,20 @@ export function TabAssemblyWorkspace({
               <div className="section-title">
                 <Cable size={13} /> Dây điện & Cáp 3D ({assemblyWires.length})
               </div>
-              <button className={`tool-btn ${showWires ? "active" : ""}`} style={{ fontSize: 10 }} onClick={() => setShowWires((v) => !v)}>
-                {showWires ? "Đang hiện" : "Đang ẩn"}
-              </button>
+              <div style={{ display: "flex", gap: 4 }}>
+                <button
+                  className="tool-btn"
+                  style={{ fontSize: 10, color: "#7dd3fc", borderColor: "rgba(56,189,248,0.4)" }}
+                  disabled={assemblyItems.length < 2}
+                  onClick={autoRouteSmartWires}
+                  title="Tự động nối dây nguồn, bus động cơ và tín hiệu cảm biến"
+                >
+                  <Sparkles size={10} /> Tự đi dây
+                </button>
+                <button className={`tool-btn ${showWires ? "active" : ""}`} style={{ fontSize: 10 }} onClick={() => setShowWires((v) => !v)}>
+                  {showWires ? "Đang hiện" : "Đang ẩn"}
+                </button>
+              </div>
             </div>
 
             {assemblyItems.length >= 2 && (
@@ -1598,7 +2492,122 @@ export function TabAssemblyWorkspace({
                 ))}
               </div>
             )}
+
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 5 }}>
+              <button
+                className="btn"
+                style={{ fontSize: 10.5, borderColor: "#0284c7", color: "#7dd3fc" }}
+                disabled={meshColBusy || assemblyItems.length < 2}
+                onClick={runMeshCollisionCheck}
+                title="Kiểm tra giao cắt tam giác 3D thật (trimesh BVH / Möller-Trumbore)"
+              >
+                <ShieldCheck size={11} /> {meshColBusy ? "Đang quét tam giác 3D..." : "Kiểm tra Va chạm 3D Thật (Mesh BVH)"}
+              </button>
+              {meshColResult && (
+                <div
+                  style={{
+                    fontSize: 10.5,
+                    padding: "5px 7px",
+                    borderRadius: 5,
+                    background: meshColResult.collision_count === 0 ? "rgba(20,83,45,0.3)" : "rgba(127,29,29,0.35)",
+                    border: `1px solid ${meshColResult.collision_count === 0 ? "rgba(34,197,94,0.35)" : "rgba(239,68,68,0.45)"}`,
+                    color: meshColResult.collision_count === 0 ? "#86efac" : "#fecaca",
+                  }}
+                >
+                  <div style={{ fontWeight: 600 }}>
+                    {meshColResult.collision_count === 0
+                      ? `ĐẠT — 0 giao cắt tam giác (${meshColResult.checked_count} chi tiết)`
+                      : `${meshColResult.collision_count} cặp cấn thật (${meshColResult.backend})`}
+                  </div>
+                  {meshColResult.collisions.map((c, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => setSelectedUid(c.uid_b)}
+                      style={{ marginTop: 2, cursor: "pointer", color: "#fca5a5" }}
+                    >
+                      {c.name_a} cấn {c.name_b} tại ({c.contact_point_mm[0]}, {c.contact_point_mm[1]}, {c.contact_point_mm[2]}) mm
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* 4.6. Ràng buộc khớp bền vững (Persistent Mates) & Quét va chạm góc quay */}
+          {mates.length > 0 && (
+            <div className="section-card">
+              <div className="section-title">
+                <Lock size={13} /> Ràng buộc khớp ({mates.length})
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                {mates.map((m) => {
+                  const pName = assemblyItems.find((i) => i.uid === m.parentUid)?.name ?? m.parentUid;
+                  const cName = assemblyItems.find((i) => i.uid === m.childUid)?.name ?? m.childUid;
+                  const axisIdx = m.axis === "X" ? 0 : m.axis === "Y" ? 1 : 2;
+                  return (
+                    <div key={m.id} style={{ padding: "5px 6px", borderRadius: 5, background: "#0d121a", border: "1px solid #222a36", fontSize: 10.5, display: "flex", flexDirection: "column", gap: 4 }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
+                        <span style={{ color: "#e2e8f0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          <b>{m.kind === "rigid" ? "Rigid" : "Rev"}:</b> {pName} -&gt; {cName}
+                        </span>
+                        <button className="tool-btn" style={{ padding: "1px 3px" }} onClick={() => setMates((prev) => prev.filter((x) => x.id !== m.id))}>
+                          <Trash2 size={10} />
+                        </button>
+                      </div>
+                      {m.kind === "revolute" && (
+                        <>
+                          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                            <select
+                              className="select"
+                              style={{ width: 52, padding: "1px 4px", fontSize: 10 }}
+                              value={m.axis}
+                              onChange={(e) => {
+                                const ax = e.target.value as "X" | "Y" | "Z";
+                                setMates((prev) => prev.map((x) => (x.id === m.id ? { ...x, axis: ax } : x)));
+                              }}
+                            >
+                              <option value="X">X</option>
+                              <option value="Y">Y</option>
+                              <option value="Z">Z</option>
+                            </select>
+                            <input
+                              type="range"
+                              style={{ flex: 1 }}
+                              min={m.minDeg}
+                              max={m.maxDeg}
+                              step={1}
+                              value={m.angleDeg}
+                              onChange={(e) => {
+                                const ang = Number(e.target.value);
+                                setMates((prev) => prev.map((x) => (x.id === m.id ? { ...x, angleDeg: ang } : x)));
+                                const nextRot: [number, number, number] = [...m.baseRotDeg];
+                                nextRot[axisIdx] = Number((nextRot[axisIdx] + ang).toFixed(1));
+                                patchItem(m.childUid, { rot_deg: nextRot }, false);
+                              }}
+                            />
+                            <span style={{ minWidth: 32, textAlign: "right", color: "#7dd3fc" }}>{m.angleDeg}°</span>
+                          </div>
+                          <button
+                            className="btn"
+                            style={{ fontSize: 10, padding: "2px 6px" }}
+                            disabled={sweepBusy}
+                            onClick={() => void runJointSweepCollision(m)}
+                          >
+                            {sweepBusy ? "Đang quét góc..." : "Quét va chạm dải góc (-45..+45°)"}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
+                {sweepReport && (
+                  <div style={{ fontSize: 10, color: sweepReport.includes("ĐẠT") ? "#86efac" : "#fca5a5" }}>
+                    {sweepReport}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* 5. Bảng BOM */}
           {analysis.bom.length > 0 && (
@@ -1607,17 +2616,79 @@ export function TabAssemblyWorkspace({
                 <div className="section-title">
                   <Package size={13} /> Bảng vật tư lắp ghép (BOM)
                 </div>
-                <span style={{ fontSize: 11, fontWeight: 700, color: "#38bdf8" }}>
-                  ${analysis.totalCostUsd.toFixed(2)}
-                </span>
+                <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: "#38bdf8" }}>
+                    ${analysis.totalCostUsd.toFixed(2)}
+                  </span>
+                  <button
+                    className="btn btn-primary"
+                    style={{ padding: "2px 6px", fontSize: 10 }}
+                    disabled={bomExportBusy}
+                    title="Xuất bảng vật tư BOM đa sheet ra Excel (.xlsx)"
+                    onClick={() => void handleExportBomServer("xlsx")}
+                  >
+                    <Download size={10} /> Excel
+                  </button>
+                  <button
+                    className="tool-btn"
+                    style={{ padding: "2px 6px", fontSize: 10 }}
+                    title="Xuất bảng vật tư BOM ra file CSV (mở chuẩn Excel)"
+                    onClick={async () => {
+                      const header = ["STT", "Ten linh kien", "So luong", "Tong khoi luong (g)", "Tong gia (USD)"];
+                      const rows = analysis.bom.map((b, idx) => [
+                        String(idx + 1),
+                        `"${b.name.replace(/"/g, '""')}"`,
+                        String(b.qty),
+                        b.massG.toFixed(1),
+                        b.costUsd.toFixed(2),
+                      ]);
+                      rows.push([
+                        "",
+                        '"TONG CONG"',
+                        String(assemblyItems.length),
+                        analysis.totalMassG.toFixed(1),
+                        analysis.totalCostUsd.toFixed(2),
+                      ]);
+                      const csv = "\uFEFF" + [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                      const saved = await saveExportBlob(blob, "robocad_assembly_bom.csv");
+                      if (saved.cancelled) return;
+                      onStatus(
+                        saved.path
+                          ? `Đã lưu bảng BOM (${analysis.bom.length} dòng) tại ${saved.path}`
+                          : `Đã xuất bảng vật tư BOM (${analysis.bom.length} dòng) ra robocad_assembly_bom.csv`
+                      );
+                    }}
+                  >
+                    <Download size={10} /> CSV
+                  </button>
+                </div>
               </div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 3 }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 3, maxHeight: 160, overflowY: "auto" }}>
                 {analysis.bom.map((b, i) => (
                   <div key={i} className="field-row" style={{ fontSize: 11, color: "#cbd5e1" }}>
                     <span><b>{b.qty}x</b> {b.name}</span>
                     <span style={{ color: "#94a3b8" }}>{b.massG.toFixed(1)} g</span>
                   </div>
                 ))}
+              </div>
+              <div className="btn-row" style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36" }}>
+                <button
+                  className="btn btn-primary"
+                  style={{ flex: 1, fontSize: 10.5 }}
+                  disabled={export3dBusy || assemblyItems.length === 0}
+                  onClick={() => void handleExportAssembly3D("glb")}
+                >
+                  <Download size={11} /> Xuất Cụm GLB
+                </button>
+                <button
+                  className="btn"
+                  style={{ flex: 1, fontSize: 10.5 }}
+                  disabled={export3dBusy || assemblyItems.length === 0}
+                  onClick={() => void handleExportAssembly3D("stl")}
+                >
+                  <Download size={11} /> Xuất Cụm STL
+                </button>
               </div>
             </div>
           )}
@@ -1650,7 +2721,7 @@ export function TabAssemblyWorkspace({
               </div>
               <div className="btn-row" style={{ justifyContent: "center" }}>
                 <button className="btn btn-primary" onClick={onOpenTemplates}>
-                  <Layers size={13} /> Mở mẫu MicroDuck / Rover SLAM
+                  <Layers size={13} /> Mở mẫu MicroDuck / Orion / Rover
                 </button>
                 <button className="btn" onClick={() => setShowImportModal(true)}>
                   <FileUp size={13} /> Nhập .STEP / .STL
@@ -1758,13 +2829,11 @@ export function TabAssemblyWorkspace({
                     </button>
                     <button
                       className="btn"
-                      style={{ fontSize: 11 }}
-                      onClick={() => {
-                        setExplodePlaying(false);
-                        setExplodeFactor(0);
-                      }}
+                      style={{ fontSize: 11, borderColor: "#38bdf8", color: "#7dd3fc" }}
+                      onClick={resetExplodeToDefault}
+                      title="Đưa khoảng cách về 0% và chế độ phân rã về mặc định"
                     >
-                      Thu gọn 0%
+                      <RotateCcw size={11} /> Về mặc định (0%)
                     </button>
                   </div>
                 </div>
@@ -1950,6 +3019,25 @@ export function TabAssemblyWorkspace({
                         />
                         Hiện khung mặt phẳng cắt trong suốt
                       </label>
+
+                      <div className="btn-row" style={{ paddingTop: 4, borderTop: "1px solid #222a36" }}>
+                        <button
+                          className="btn"
+                          style={{ flex: 1, fontSize: 10.5 }}
+                          onClick={resetSectionParamsOnly}
+                          title="Đưa góc nghiêng, góc xoay và vị trí cắt về mặc định (45° / 18° / 0mm)"
+                        >
+                          <RotateCcw size={11} /> Reset góc cắt
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ flex: 1.15, fontSize: 10.5, borderColor: "#f59e0b", color: "#fcd34d" }}
+                          onClick={resetSectionToDefault}
+                          title="Tắt mặt cắt và trả mô hình 3D về nguyên khối mặc định"
+                        >
+                          <RotateCcw size={11} /> Tắt & Về mặc định
+                        </button>
+                      </div>
                     </>
                   )}
                 </div>
@@ -1957,10 +3045,167 @@ export function TabAssemblyWorkspace({
             </div>
           )}
 
+          {faceMateMode && (
+            <div
+              className="overlay-card"
+              style={{
+                left: "50%",
+                right: "auto",
+                transform: "translateX(-50%)",
+                top: 12,
+                borderColor: "#38bdf8",
+                minWidth: 320,
+                maxWidth: 420,
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                <span style={{ fontWeight: 700, color: "#38bdf8", display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Link2 size={12} /> Ghép theo mặt 3D (Face-to-Face Mate)
+                </span>
+                <button
+                  className="tool-btn"
+                  style={{ padding: "1px 4px" }}
+                  onClick={() => {
+                    setFaceMateMode(false);
+                    resetFaceMatePicks();
+                  }}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 11 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", color: facePickA ? "#7dd3fc" : "#94a3b8" }}>
+                  <span>Mặt 1 (Di chuyển):</span>
+                  <b>{facePickA ? facePickA.itemName : "Chưa chọn — nhấp mặt trên 3D"}</b>
+                </div>
+                <div style={{ display: "flex", justifyContent: "space-between", color: facePickB ? "#fcd34d" : "#94a3b8" }}>
+                  <span>Mặt 2 (Chuẩn cố định):</span>
+                  <b>{facePickB ? facePickB.itemName : "Chưa chọn — nhấp chi tiết thứ 2"}</b>
+                </div>
+                {facePickA && facePickB && (
+                  <>
+                    <div className="segmented" style={{ width: "100%", marginTop: 2 }}>
+                      <button
+                        className={`seg-btn ${faceMateType === "coincident" ? "active" : ""}`}
+                        style={{ flex: 1, justifyContent: "center", fontSize: 10.5 }}
+                        onClick={() => {
+                          setFaceMateType("coincident");
+                          applyFaceMateTransform(facePickA, facePickB, "coincident", faceMateOffsetMm, faceMateSpinDeg, faceMateAlignPoint, faceMateBaseSnapshot);
+                        }}
+                      >
+                        Áp sát ngược mặt
+                      </button>
+                      <button
+                        className={`seg-btn ${faceMateType === "flush" ? "active" : ""}`}
+                        style={{ flex: 1, justifyContent: "center", fontSize: 10.5 }}
+                        onClick={() => {
+                          setFaceMateType("flush");
+                          applyFaceMateTransform(facePickA, facePickB, "flush", faceMateOffsetMm, faceMateSpinDeg, faceMateAlignPoint, faceMateBaseSnapshot);
+                        }}
+                      >
+                        Đồng phẳng cùng hướng
+                      </button>
+                    </div>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 4, flex: 1, fontSize: 10.5, color: "#cbd5e1" }}>
+                        <input
+                          type="checkbox"
+                          checked={faceMateAlignPoint}
+                          onChange={(e) => {
+                            const next = e.target.checked;
+                            setFaceMateAlignPoint(next);
+                            applyFaceMateTransform(facePickA, facePickB, faceMateType, faceMateOffsetMm, faceMateSpinDeg, next, faceMateBaseSnapshot);
+                          }}
+                        />
+                        Khớp trùng điểm nhấp
+                      </label>
+                      <label style={{ display: "inline-flex", alignItems: "center", gap: 4, fontSize: 10.5, color: "#cbd5e1" }}>
+                        Offset
+                        <input
+                          type="number"
+                          className="input"
+                          style={{ width: 56, padding: "2px 4px", fontSize: 10.5 }}
+                          step={0.5}
+                          value={faceMateOffsetMm}
+                          onChange={(e) => {
+                            const next = Number(e.target.value) || 0;
+                            setFaceMateOffsetMm(next);
+                            applyFaceMateTransform(facePickA, facePickB, faceMateType, next, faceMateSpinDeg, faceMateAlignPoint, faceMateBaseSnapshot);
+                          }}
+                        />
+                        mm
+                      </label>
+                    </div>
+                    <div style={{ display: "flex", gap: 4 }}>
+                      <button
+                        className="btn"
+                        style={{ flex: 1, fontSize: 10.5, justifyContent: "center" }}
+                        onClick={() => {
+                          const nextSpin = (faceMateSpinDeg + 90) % 360;
+                          setFaceMateSpinDeg(nextSpin);
+                          applyFaceMateTransform(facePickA, facePickB, faceMateType, faceMateOffsetMm, nextSpin, faceMateAlignPoint, faceMateBaseSnapshot);
+                        }}
+                      >
+                        <RotateCw size={11} /> Xoay 90° ({faceMateSpinDeg}°)
+                      </button>
+                      <button
+                        className="btn btn-primary"
+                        style={{ flex: 1.15, fontSize: 10.5, justifyContent: "center" }}
+                        onClick={() => {
+                          const mid = `mate_face_${Math.random().toString(36).slice(2, 7)}`;
+                          const childNow = assemblyItems.find((x) => x.uid === facePickA.uid);
+                          const baseRot: [number, number, number] = childNow ? [...childNow.rot_deg] : [0, 0, 0];
+                          setMates((prev) => [
+                            ...prev,
+                            {
+                              id: mid,
+                              parentUid: facePickB.uid,
+                              childUid: facePickA.uid,
+                              kind: "rigid",
+                              axis: "Z",
+                              angleDeg: 0,
+                              minDeg: -90,
+                              maxDeg: 90,
+                              baseRotDeg: baseRot,
+                            },
+                          ]);
+                          onStatus(`Đã lưu khớp cứng giữa "${facePickA.itemName}" và "${facePickB.itemName}".`);
+                          resetFaceMatePicks();
+                        }}
+                      >
+                        Lưu khớp cứng
+                      </button>
+                      <button
+                        className="btn"
+                        style={{ fontSize: 10.5, padding: "3px 6px" }}
+                        onClick={resetFaceMatePicks}
+                      >
+                        Chọn lại
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {caliperEnabled && (
-            <div className="overlay-card">
-              <div style={{ fontWeight: 600, color: "#fb7185", marginBottom: 4 }}>
-                Đo khe hở lắp ghép 3D
+            <div
+              className="overlay-card"
+              style={{ left: "50%", right: "auto", transform: "translateX(-50%)", top: 12, borderColor: "#fb7185" }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, marginBottom: 4 }}>
+                <span style={{ fontWeight: 600, color: "#fb7185" }}>Đo khe hở lắp ghép 3D</span>
+                <button
+                  className="tool-btn"
+                  style={{ padding: "1px 4px" }}
+                  onClick={() => {
+                    setCaliperEnabled(false);
+                    setCaliper({ p1: null, p2: null });
+                  }}
+                >
+                  <X size={11} />
+                </button>
               </div>
               {caliperDist ? (
                 <>
@@ -1975,24 +3220,26 @@ export function TabAssemblyWorkspace({
             </div>
           )}
 
-          {/* Shortcut & Gizmo hint bar at bottom-right */}
+          {/* Shortcut & Gizmo hint bar at bottom-left (no longer overlaps bottom-right HUD!) */}
           <div
             style={{
               position: "absolute",
-              right: 12,
+              left: 12,
               bottom: 12,
               zIndex: 10,
-              background: "rgba(17, 22, 31, 0.88)",
+              background: "rgba(17, 22, 31, 0.9)",
               border: "1px solid #222a36",
               borderRadius: 6,
               padding: "5px 9px",
               fontSize: 10.5,
               color: "#94a3b8",
+              backdropFilter: "blur(8px)",
             }}
           >
-            Phím tắt: <b style={{ color: "#eef2f6" }}>W</b> Kéo 3D | <b style={{ color: "#eef2f6" }}>E</b> Xoay 3D |{" "}
-            <b style={{ color: "#eef2f6" }}>Mũi tên</b> Dịch XY (<b style={{ color: "#eef2f6" }}>Shift+↑↓</b> Z) |{" "}
-            <b style={{ color: "#eef2f6" }}>Ctrl+D</b> Nhân bản | <b style={{ color: "#eef2f6" }}>Ctrl+Z</b> Hoàn tác
+            <b style={{ color: "#eef2f6" }}>W</b> Kéo | <b style={{ color: "#eef2f6" }}>E</b> Xoay |{" "}
+            <b style={{ color: "#eef2f6" }}>I</b> Cô lập | <b style={{ color: "#eef2f6" }}>H</b> Ẩn |{" "}
+            <b style={{ color: "#eef2f6" }}>F</b> Phóng tới | <b style={{ color: "#eef2f6" }}>1-7</b> Góc nhìn |{" "}
+            <b style={{ color: "#eef2f6" }}>Esc</b> Về bình thường
           </div>
 
           <div className="hud-card">
@@ -2035,6 +3282,10 @@ export function TabAssemblyWorkspace({
             showWires={showWires}
             selectedAssemblyUid={selectedUid}
             onSelectAssemblyUid={setSelectedUid}
+            onContextMenuItem={({ uid, clientX, clientY }) => {
+              setSelectedUid(uid);
+              setCtxMenu({ uid, x: clientX, y: clientY });
+            }}
             collidingUids={analysis.collidingUids}
             totalComMm={analysis.totalComMm}
             gizmoMode={gizmoMode}
@@ -2054,14 +3305,105 @@ export function TabAssemblyWorkspace({
             caliperEnabled={caliperEnabled}
             caliper={caliper}
             onCaliperPick={handleCaliperPick}
+            faceMateMode={faceMateMode}
+            faceMatePickA={facePickA}
+            faceMatePickB={facePickB}
+            onPickAssemblyFace={handlePickAssemblyFace}
             cameraPreset={cameraPreset}
             cameraPresetTick={cameraPresetTick}
-            focusCenter={analysis.totalComMm ?? [0, 0, 15]}
-            focusSize={160}
+            onSelectCameraPreset={triggerCamera}
+            viewportTheme={viewportTheme}
+            showGrid={showGrid}
+            focusCenter={customFocus?.center ?? analysis.totalComMm ?? [0, 0, 15]}
+            focusSize={customFocus?.size ?? 160}
             showComAndSupport={showCom}
           />
         </main>
       </div>
+
+      {ctxMenu && (() => {
+        const it = assemblyItems.find((x) => x.uid === ctxMenu.uid);
+        if (!it) return null;
+        const mx = Math.min(window.innerWidth - 224, Math.max(8, ctxMenu.x));
+        const my = Math.min(window.innerHeight - 310, Math.max(8, ctxMenu.y));
+        const isIsolated = assemblyItems.every((x) => x.uid === it.uid || x.hidden);
+        return (
+          <div
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              position: "fixed",
+              left: mx,
+              top: my,
+              zIndex: 90,
+              minWidth: 210,
+              background: "#0f1520",
+              border: "1px solid #334155",
+              borderRadius: 8,
+              padding: 5,
+              boxShadow: "0 16px 36px rgba(0,0,0,0.6)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 2,
+              fontSize: 11.5,
+            }}
+          >
+            <div style={{ padding: "4px 8px", fontSize: 10.5, fontWeight: 700, color: "#38bdf8", borderBottom: "1px solid #1e293b", marginBottom: 2, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+              {it.name}
+            </div>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { focusOnItem(it.uid); setCtxMenu(null); }}>
+              <Focus size={12} /> Phóng camera tới
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { setSelectedUid(it.uid); toggleIsolateSelected(); setCtxMenu(null); }}>
+              <Eye size={12} /> {isIsolated ? "Hiện tất cả" : "Cô lập chi tiết (I)"}
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { patchItem(it.uid, { transparent: !it.transparent }, false); setCtxMenu(null); }}>
+              <Layers size={12} /> {it.transparent ? "Tắt X-Ray" : "Bật X-Ray xuyên thấu"}
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { patchItem(it.uid, { hidden: !it.hidden }, false); setCtxMenu(null); }}>
+              <EyeOff size={12} /> {it.hidden ? "Hiện chi tiết" : "Ẩn chi tiết (H)"}
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { patchItem(it.uid, { locked: !it.locked }, false); setCtxMenu(null); }}>
+              {it.locked ? <Unlock size={12} /> : <Lock size={12} />} {it.locked ? "Mở khóa vị trí" : "Khóa cố định vị trí"}
+            </button>
+            <button
+              className="tool-btn"
+              style={{ justifyContent: "flex-start" }}
+              disabled={it.locked}
+              onClick={() => {
+                const b = analysis.aabbs.get(it.uid);
+                if (b) {
+                  patchItem(it.uid, {
+                    pos_mm: [it.pos_mm[0], it.pos_mm[1], Number((it.pos_mm[2] - b.minZ).toFixed(2))],
+                  });
+                }
+                setCtxMenu(null);
+              }}
+            >
+              <ArrowDownToLine size={12} /> Chạm sàn Z=0
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { setSelectedUid(it.uid); duplicateSelected(); setCtxMenu(null); }}>
+              <Copy size={12} /> Nhân bản (Ctrl+D)
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { setSelectedUid(it.uid); mirrorSelected("X"); setCtxMenu(null); }}>
+              <FlipVertical2 size={12} /> Đối xứng trục X
+            </button>
+            <button className="tool-btn" style={{ justifyContent: "flex-start" }} onClick={() => { setSelectedUid(it.uid); mirrorSelected("Y"); setCtxMenu(null); }}>
+              <FlipHorizontal2 size={12} /> Đối xứng trục Y
+            </button>
+            <button
+              className="tool-btn"
+              style={{ justifyContent: "flex-start", color: "#fda4af" }}
+              onClick={() => {
+                commitItems(assemblyItems.filter((x) => x.uid !== it.uid));
+                if (selectedUid === it.uid) setSelectedUid(null);
+                setCtxMenu(null);
+              }}
+            >
+              <Trash2 size={12} /> Xóa chi tiết
+            </button>
+          </div>
+        );
+      })()}
 
       {showHardwareModal && (
         <HardwareLibraryModal

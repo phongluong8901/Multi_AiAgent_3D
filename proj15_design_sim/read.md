@@ -1,55 +1,54 @@
-robo-cad-studio/
-├── ROBOCAD_BLUEPRINT.md                    # [Đã có] Tài liệu tổng thể v2.3
+# RoboCAD Studio v5.0 — Cau truc Thu muc & Khoi chay Nhanh
+
+```text
+proj15_design_sim/
+├── ARCHITECTURE.md                       # Tai lieu Kien truc he thong 7 Tab (v5.0)
+├── desktop_app.py                        # App PC native (pywebview Edge WebView2 GPU + session token)
+├── RoboCAD_Studio.vbs                    # Khoi chay nhanh App PC tren Windows
 ├── apps/
-│   └── desktop/                            # Tạo bằng: npm create tauri-app@latest desktop
-│       ├── src/
-│       │   ├── components/
-│       │   │   └── CadViewport.tsx         # [Đã có] Viewport Three.js + bắt Face ID
-│       │   ├── App.tsx                     # [Đã có] Bảng tham số, vật liệu & thông số vật lý
-│       │   └── main.tsx                    # Tự sinh bởi Tauri
-│       └── src-tauri/
-│           └── src/
-│               ├── lib.rs                  # [Đã có] Tự bật/tắt Python Sidecar
-│               └── main.rs                 # Tự sinh bởi Tauri
-├── engines/                                # Backend tính toán kỹ thuật (Python .venv)
-│   ├── cad_kernel/
-│   │   ├── __init__.py                     # File rỗng (để Python nhận package)
-│   │   └── parametric_cad.py               # [Đã có] OpenCascade (build123d), mesh & quán tính
-│   ├── assembly/                           # GĐ 2: Mate Connector, đọc .STEP, check va chạm
-│   ├── sim_mujoco/                         # GĐ 3: Xuất MJCF, servo thật, nạp .onnx, sụt áp pin
-│   ├── fea_calculix/                       # GĐ 4: Gmsh + CalculiX (ứng suất, mỏi S-N, nhiệt)
-│   ├── slicer_bridge/                      # GĐ 5: Gọi CLI OrcaSlicer / PrusaSlicer
-│   ├── mcp_server/                         # Nâng cấp: Mở API MCP cho AI Co-Pilot
-│   ├── requirements.txt
-│   └── server.py                           # [Đã có] FastAPI Sidecar (port 18472)
-├── library/
-│   ├── materials/
-│   │   └── 3d_print_profiles.json          # [Đã có] Hồ sơ PLA, PETG, PA-CF, Nhôm 6061, Cao su
-│   ├── parts/
-│   │   ├── step/                           # Nơi bỏ file .step tải từ KiCad, Pololu, Feetech
-│   │   ├── esp32_devkit_v1.part.json       # [Đã có] Mẫu linh kiện ESP32
-│   │   └── feetech_sts3215.part.json       # [Đã có] Mẫu servo STS3215
-│   └── templates/                          # Khung mẫu mở rộng (2 chân, 4 bánh, 4 chân, 2 bánh)
-└── workspace/                              # Dự án người dùng, báo cáo & snapshot so sánh A/B
+│   └── desktop/                          # React 18 + TypeScript + Vite (code-split) + Three.js + lucide-react
+│       ├── dist/                         # Production bundle duoc FastAPI host truc tiep
+│       └── src/
+│           ├── components/
+│           │   ├── Tab2DWorkspace.tsx        # Tab 1: AutoCAD 2D, Offset/Fillet/Constraints, fx, 3 mat chieu
+│           │   ├── Tab3DWorkspace.tsx        # Tab 2: SolidWorks 3D B-Rep, Studio PBR, C3D10 FEM + Deform
+│           │   ├── TabAssemblyWorkspace.tsx  # Tab 3: Lap ghep 3D, Mesh BVH, Mates, GLB/STL, BOM Excel
+│           │   ├── TabSimWorkspace.tsx       # Tab 4: MuJoCo 4-Block, Live WS (WASD/Push), MicroDuck/Orion
+│           │   ├── TabMathLabWorkspace.tsx   # Tab 5: ODE, LQR, Jacobian Bode/Poles & Codegen (.m/.h/.py)
+│           │   ├── TabAdvisorWorkspace.tsx   # Tab 6: Auto Sizing Advisor, A/B Compare & BOM Excel
+│           │   ├── TabSlamWorkspace.tsx      # Tab 7: Ban do 2D, LiDAR 360, SLAM & ROS2 PGM/YAML/SDF
+│           │   └── AiCopilotDrawer.tsx       # AI Design Co-Pilot (Gemini / OpenAI / Ollama / Offline)
+│           └── utils/
+│               ├── desktopBridge.ts          # Cau noi Web / PC App (save dialog, same-origin)
+│               └── paramEval.ts              # Bo danh gia bieu thuc tham so fx an toan
+├── engines/
+│   ├── server.py                         # FastAPI Sidecar v5.0 (HTTP + WS /ws/sim/live)
+│   ├── bom_exporter.py                   # Xuat BOM Excel (.xlsx) & CSV (UTF-8-SIG + base64)
+│   ├── cad_kernel/                       # OpenCascade (build123d), feature tree, DFM, ISO fasteners
+│   ├── assembly_engine/                  # MJCF/URDF loader, Mate system, trimesh BVH & GLB/STL export
+│   ├── sim_mujoco/                       # MuJoCo 4.1, LiveMuJoCoSession WS, ONNX, Domain Sweep
+│   ├── fea_calculix/                     # Gmsh C3D10 + Orthotropic 3D + SciPy sparse FEM
+│   ├── math_lab/                         # Safe AST + RK4 + SciPy CARE LQR + Numerical Jacobian Bode
+│   ├── sizing_advisor/                   # Auto Sizing Advisor 0-100 scoring
+│   ├── slam_sandbox/                     # 2D raycast LiDAR, Log-Odds SLAM, PGM/YAML/SDF export
+│   └── ai_copilot/                       # Closed-loop AI Designer + 7-tab pipeline + OS keyring
+├── library/                              # Vat lieu, oc vit, 32+ linh kien, MicroDuck & Orion templates
+├── tests/test_engines.py                 # Bo kiem thu tich hop toan bo 7 Tab
+└── workspace/                            # Ban ve, snapshots, reports, exports, policies, controllers
+```
 
+## Khoi chay nhanh
 
-# ---
-mkdir robo-cad-studio
-cd robo-cad-studio
-mkdir apps, workspace
-mkdir engines\cad_kernel, engines\assembly, engines\sim_mujoco, engines\fea_calculix, engines\slicer_bridge, engines\mcp_server
-mkdir library\materials, library\parts\step, library\templates
-New-Item -ItemType File -Path engines\cad_kernel\__init__.py -Force | Out-Null
+```powershell
+# Cach 1: Mo truc tiep App PC (khuyen nghi)
+wscript.exe RoboCAD_Studio.vbs
 
-
-# ---
-3. Hướng dẫn khởi chạy nhanh
-
-Xem chi tiết trong README.md:
-
-powershell
-# Terminal 1: Khởi chạy Python Engineering Sidecar (port 18472)
+# Cach 2: Chay dev mode (2 terminal)
+# Terminal 1: Backend Python Sidecar (port 18472)
 engines\.venv\Scripts\python.exe engines\server.py
-# Terminal 2: Khởi chạy giao diện Desktop/Web (port 1420)
-cd apps\desktop
+# Terminal 2: Giao dien Vite (port 1420)
+Set-Location apps\desktop
 npm run dev
+```
+
+```
