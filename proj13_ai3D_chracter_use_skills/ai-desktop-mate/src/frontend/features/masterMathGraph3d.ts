@@ -66,7 +66,7 @@ interface HubNodeMeta {
   label: THREE.Sprite;
 }
 
-function classifyLessonCategories(lesson: MathLessonItem): { primary: string; all: Set<string> } {
+export function classifyLessonCategories(lesson: MathLessonItem): { primary: string; all: Set<string> } {
   const sheet = getLessonFormulaSheet(lesson);
   const fullText = `${lesson.id} ${lesson.title} ${lesson.branchSubLabel} ${lesson.formulaTeX} ${sheet
     .map((e) => `${e.name} ${e.tex}`)
@@ -88,10 +88,43 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
   ) {
     all.add('stem_ai');
   }
-  if (fullText.includes('diện tích') || titleLow.includes('area') || titleLow.includes('heron') || titleLow.includes('rhombus') || titleLow.includes('trapezoid') || titleLow.includes('parallelogram')) {
+  if (
+    fullText.includes('diện tích') ||
+    titleLow.includes('area') ||
+    titleLow.includes('rect') ||
+    titleLow.includes('heron') ||
+    titleLow.includes('rhombus') ||
+    titleLow.includes('trapezoid') ||
+    titleLow.includes('parallelogram') ||
+    titleLow.includes('quadrilaterals') ||
+    titleLow.includes('hexagon') ||
+    titleLow.includes('circle') ||
+    titleLow.includes('ellipse') ||
+    titleLow.includes('box-3d') ||
+    titleLow.includes('cone-cyl') ||
+    titleLow.includes('solids-complete') ||
+    titleLow.includes('sphere-cavalieri')
+  ) {
     all.add('area');
   }
-  if (fullText.includes('chu vi') || titleLow.includes('rect') || titleLow.includes('polyline') || titleLow.includes('hexagon')) {
+  if (
+    fullText.includes('chu vi') ||
+    fullText.includes('độ dài cung') ||
+    titleLow.includes('rect') ||
+    titleLow.includes('polyline') ||
+    titleLow.includes('hexagon') ||
+    titleLow.includes('parallelogram') ||
+    titleLow.includes('rhombus') ||
+    titleLow.includes('trapezoid') ||
+    titleLow.includes('quadrilaterals') ||
+    titleLow.includes('triangle-area') ||
+    titleLow.includes('circle-complete') ||
+    titleLow.includes('g5-geo-circle') ||
+    titleLow.includes('ellipse') ||
+    titleLow.includes('area-volume-arc') ||
+    titleLow.includes('box-3d') ||
+    titleLow.includes('thales')
+  ) {
     all.add('perimeter');
   }
   if (
@@ -100,16 +133,23 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
     fullText.includes('hình nón') ||
     fullText.includes('hình trụ') ||
     fullText.includes('hình cầu') ||
+    fullText.includes('lăng trụ') ||
+    fullText.includes('mặt cầu') ||
     fullText.includes('oxyz') ||
     titleLow.includes('solid') ||
     titleLow.includes('box-3d') ||
     titleLow.includes('pyramid') ||
+    titleLow.includes('prism') ||
+    titleLow.includes('unit-area-vol') ||
     titleLow.includes('cone-cyl') ||
     titleLow.includes('sphere') ||
     titleLow.includes('simson-ratio') ||
     titleLow.includes('euler-poly') ||
     titleLow.includes('skew-lines') ||
-    titleLow.includes('point-plane')
+    titleLow.includes('point-plane') ||
+    titleLow.includes('revolution') ||
+    titleLow.includes('area-volume-arc') ||
+    titleLow.includes('space-')
   ) {
     all.add('volume');
   }
@@ -119,7 +159,8 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
     titleLow.includes('diff-sq') ||
     titleLow.includes('sq-diff') ||
     titleLow.includes('cubes') ||
-    titleLow.includes('binomial')
+    titleLow.includes('binomial') ||
+    titleLow.includes('factoring')
   ) {
     all.add('identities');
   }
@@ -210,8 +251,11 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
     fullText.includes('dirichlet') ||
     fullText.includes('ramsey') ||
     fullText.includes('bayes') ||
+    fullText.includes('tứ phân vị') ||
+    fullText.includes('markov') ||
     titleLow.includes('comb') ||
     titleLow.includes('prob') ||
+    titleLow.includes('grouped-stats') ||
     titleLow.includes('venn') ||
     titleLow.includes('stars-bars') ||
     titleLow.includes('normal-dist')
@@ -233,15 +277,15 @@ function classifyLessonCategories(lesson: MathLessonItem): { primary: string; al
   if (titleLow.includes('stem-') || titleLow.includes('linear-prog') || titleLow.includes('hyperbolic-series') || titleLow.includes('statistics')) primary = 'stem_ai';
   else if (titleLow.includes('trig')) primary = 'trig';
   else if (titleLow.includes('calc') || titleLow.includes('integral') || titleLow.includes('derivative') || titleLow.includes('differential') || titleLow.includes('revolution') || titleLow.includes('diff-eq') || titleLow.includes('squeeze')) primary = 'calculus';
-  else if (titleLow.includes('solid') || titleLow.includes('box-3d') || titleLow.includes('pyramid') || titleLow.includes('cone-cyl') || titleLow.includes('oxyz') || titleLow.includes('sphere') || titleLow.includes('point-plane') || titleLow.includes('skew-lines') || titleLow.includes('simson-ratio') || titleLow.includes('euler-poly')) primary = 'volume';
-  else if (titleLow.includes('-id') || titleLow.includes('diff-sq') || titleLow.includes('sq-diff') || titleLow.includes('cubes')) primary = 'identities';
+  else if (titleLow.includes('solid') || titleLow.includes('box-3d') || titleLow.includes('pyramid') || titleLow.includes('prism') || titleLow.includes('space-') || titleLow.includes('unit-area-vol') || titleLow.includes('cone-cyl') || titleLow.includes('oxyz') || titleLow.includes('sphere') || titleLow.includes('point-plane') || titleLow.includes('skew-lines') || titleLow.includes('simson-ratio') || titleLow.includes('euler-poly')) primary = 'volume';
+  else if (titleLow.includes('-id') || titleLow.includes('diff-sq') || titleLow.includes('sq-diff') || titleLow.includes('cubes') || titleLow.includes('factoring')) primary = 'identities';
   else if (titleLow.includes('ineq') || titleLow.includes('amgm') || titleLow.includes('cauchy-schwarz') || titleLow.includes('engel') || titleLow.includes('schur') || titleLow.includes('jensen') || titleLow.includes('holder') || titleLow.includes('abel')) primary = 'inequalities';
   else if (titleLow.includes('imo-nt') || titleLow.includes('nt-') || titleLow.includes('fermat') || titleLow.includes('euclid-gcd') || titleLow.includes('euler-totient') || titleLow.includes('crt') || titleLow.includes('wilson') || titleLow.includes('prime')) primary = 'number_theory';
-  else if (titleLow.includes('imo-comb') || titleLow.includes('comb') || titleLow.includes('prob') || titleLow.includes('bayes') || titleLow.includes('catalan') || titleLow.includes('dirichlet') || titleLow.includes('stars-bars') || titleLow.includes('normal-dist') || titleLow.includes('venn')) primary = 'combinatorics';
+  else if (titleLow.includes('imo-comb') || titleLow.includes('comb') || titleLow.includes('prob') || titleLow.includes('grouped-stats') || titleLow.includes('bayes') || titleLow.includes('catalan') || titleLow.includes('dirichlet') || titleLow.includes('stars-bars') || titleLow.includes('normal-dist') || titleLow.includes('venn')) primary = 'combinatorics';
   else if (titleLow.includes('rect') || titleLow.includes('polyline') || titleLow.includes('hexagon')) primary = 'perimeter';
   else if (titleLow.includes('area') || titleLow.includes('rhombus') || titleLow.includes('trapezoid') || titleLow.includes('parallelogram')) primary = 'area';
-  else if (titleLow.includes('circle') || titleLow.includes('inscribed') || titleLow.includes('tangent-chord') || titleLow.includes('power-point') || titleLow.includes('ptolemy') || titleLow.includes('ellipse') || titleLow.includes('conic') || titleLow.includes('inversion') || titleLow.includes('harmonic') || titleLow.includes('radical-axis') || titleLow.includes('simson-miquel') || titleLow.includes('mixtilinear') || titleLow.includes('nine-point') || titleLow.includes('symmedian')) primary = 'circle';
-  else if (titleLow.includes('tri') || titleLow.includes('pythagoras') || titleLow.includes('thales') || titleLow.includes('ceva') || titleLow.includes('menelaus') || titleLow.includes('stewart') || titleLow.includes('euler-line') || titleLow.includes('heron') || titleLow.includes('quad')) primary = 'triangle';
+  else if (titleLow.includes('circle') || titleLow.includes('cyclic') || titleLow.includes('inscribed') || titleLow.includes('tangent-chord') || titleLow.includes('power-point') || titleLow.includes('ptolemy') || titleLow.includes('ellipse') || titleLow.includes('conic') || titleLow.includes('inversion') || titleLow.includes('harmonic') || titleLow.includes('radical-axis') || titleLow.includes('simson-miquel') || titleLow.includes('mixtilinear') || titleLow.includes('nine-point') || titleLow.includes('symmedian')) primary = 'circle';
+  else if (titleLow.includes('tri') || titleLow.includes('symmetry') || titleLow.includes('vectors-basics') || titleLow.includes('pythagoras') || titleLow.includes('thales') || titleLow.includes('ceva') || titleLow.includes('menelaus') || titleLow.includes('stewart') || titleLow.includes('euler-line') || titleLow.includes('heron') || titleLow.includes('quad')) primary = 'triangle';
   else if (all.has('area')) primary = 'area';
   else if (all.has('perimeter')) primary = 'perimeter';
 
@@ -271,18 +315,20 @@ export class MasterMathGraph3D {
 
   private activeCategory = 'all';
   private activeQuery = '';
+  private completedIds = new Set<string>();
+  private selectedLessonId = '';
   private rafId: number | null = null;
   private visible = false;
   private autoSpin = true;
 
-  private onSelectLesson?: (lesson: MathLessonItem) => void;
+  private onSelectLesson?: (lesson: MathLessonItem, openImmediately?: boolean) => void;
   private onSelectCategory?: (catId: string) => void;
   private onHoverChange?: (info: { title: string; subtitle: string; x: number; y: number } | null) => void;
 
   constructor(
     canvas: HTMLCanvasElement,
     callbacks: {
-      onSelectLesson?: (lesson: MathLessonItem) => void;
+      onSelectLesson?: (lesson: MathLessonItem, openImmediately?: boolean) => void;
       onSelectCategory?: (catId: string) => void;
       onHoverChange?: (info: { title: string; subtitle: string; x: number; y: number } | null) => void;
     }
@@ -546,7 +592,7 @@ export class MasterMathGraph3D {
   }
 
   private bindPointerEvents(): void {
-    const updatePointer = (ev: PointerEvent) => {
+    const updatePointer = (ev: MouseEvent) => {
       const rect = this.canvas.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
       this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
@@ -573,10 +619,18 @@ export class MasterMathGraph3D {
         updatePointer(ev);
         this.performRaycast(ev.clientX, ev.clientY);
         if (this.hoveredLesson) {
-          this.onSelectLesson?.(this.hoveredLesson.lesson);
+          this.onSelectLesson?.(this.hoveredLesson.lesson, false);
         } else if (this.hoveredHub) {
           this.onSelectCategory?.(this.hoveredHub.cat.id);
         }
+      }
+    });
+
+    this.canvas.addEventListener('dblclick', (ev) => {
+      updatePointer(ev);
+      this.performRaycast(ev.clientX, ev.clientY);
+      if (this.hoveredLesson) {
+        this.onSelectLesson?.(this.hoveredLesson.lesson, true);
       }
     });
 
@@ -613,10 +667,11 @@ export class MasterMathGraph3D {
       this.hoveredLesson = found;
       this.hoveredHub = null;
       if (found) {
+        const doneTag = this.completedIds.has(found.lesson.id) ? 'Đã hoàn thành' : 'Chưa học';
         this.canvas.style.cursor = 'pointer';
         this.onHoverChange?.({
           title: `[Lớp ${found.lesson.grade}] ${found.lesson.title}`,
-          subtitle: `${getLessonFormulaCount(found.lesson)} công thức • Bấm để mở ngay`,
+          subtitle: `${getLessonFormulaCount(found.lesson)} CT • ${doneTag} • Bấm để xem chi tiết, nháy đúp để mở`,
           x: relX,
           y: relY,
         });
@@ -641,6 +696,26 @@ export class MasterMathGraph3D {
     }
   }
 
+  public setProgressState(completedIds: Set<string>, selectedLessonId?: string): void {
+    this.completedIds = new Set(completedIds);
+    if (selectedLessonId !== undefined) this.selectedLessonId = selectedLessonId;
+    this.setFilter(this.activeCategory, this.activeQuery);
+  }
+
+  public focusLesson(lessonId: string): void {
+    this.selectedLessonId = lessonId;
+    const node = this.nodes.find((n) => n.lesson.id === lessonId);
+    if (!node) return;
+    this.autoSpin = false;
+    this.controls.target.copy(node.basePos);
+    const outDir = node.basePos.clone().normalize();
+    this.camera.position.copy(
+      node.basePos.clone().add(outDir.multiplyScalar(7.5)).add(new THREE.Vector3(0, 2.5, 0))
+    );
+    this.controls.update();
+    this.setFilter(this.activeCategory, this.activeQuery);
+  }
+
   public setFilter(categoryId: string, query: string): GraphSearchMatch[] {
     this.activeCategory = categoryId || 'all';
     this.activeQuery = query.trim().toLowerCase();
@@ -654,15 +729,24 @@ export class MasterMathGraph3D {
       const catOk = this.activeCategory === 'all' || node.allCats.has(this.activeCategory);
       const qOk = tokens.length === 0 || tokens.every((tk) => node.searchHay.includes(tk));
       const matched = catOk && qOk;
+      const isDone = this.completedIds.has(node.lesson.id);
+      const isSelected = this.selectedLessonId === node.lesson.id;
 
       const mat = node.mesh.material as THREE.MeshStandardMaterial;
       if (matched) {
         const isHighlighted = hasFilter;
-        mat.color.setHex(isHighlighted ? 0xfbbf24 : node.baseColor);
-        mat.emissive.setHex(isHighlighted ? 0xf59e0b : node.baseColor);
-        mat.emissiveIntensity = isHighlighted ? 0.85 : 0.32;
+        const colorHex = isSelected
+          ? 0x38bdf8
+          : isDone
+            ? 0x10b981
+            : isHighlighted
+              ? 0xfbbf24
+              : node.baseColor;
+        mat.color.setHex(colorHex);
+        mat.emissive.setHex(colorHex);
+        mat.emissiveIntensity = isSelected ? 1.15 : isDone ? 0.68 : isHighlighted ? 0.82 : 0.32;
         mat.opacity = 1;
-        node.mesh.scale.setScalar(isHighlighted ? 1.32 : 1.0);
+        node.mesh.scale.setScalar(isSelected ? 1.75 : isHighlighted ? 1.3 : isDone ? 1.18 : 1.0);
 
         const matchedSub =
           tokens.length > 0

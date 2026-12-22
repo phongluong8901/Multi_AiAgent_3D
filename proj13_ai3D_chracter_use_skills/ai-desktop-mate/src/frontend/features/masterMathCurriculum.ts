@@ -1,6 +1,6 @@
 /**
- * Master Math 12-Year & International Olympiad Curriculum Barrel.
- * Exports unified types, 12-grade blueprints, and all 86+ lessons across Grades 1 - 12.
+ * Master Math 12-Year, 2025 National Exam, Olympiad & STEM AI Curriculum Barrel.
+ * Exports unified types, 12-grade blueprints, and all 213 lessons across Grades 1 - 12.
  * Strictly zero emojis.
  */
 
@@ -58,21 +58,23 @@ import { OLYMPIAD_LESSONS } from './mathCurriculum/olympiadLessons';
 import { TRANSFORMATION_MASTERY_LESSONS } from './mathCurriculum/transformationMasteryLessons';
 import { ESSENTIAL_MISSING_LESSONS } from './mathCurriculum/essentialMissingLessons';
 import { ADVANCED_STEM_AND_EXAM_LESSONS } from './mathCurriculum/advancedStemAndExamLessons';
+import { COMPLETE_FOUNDATION_EXPANSION_LESSONS } from './mathCurriculum/completeFoundationExpansion';
+import { COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS } from './mathCurriculum/completeHighAndStemExpansion';
 
 export const GRADE_BLUEPRINTS: MathGradeBlueprint[] = [
   {
     grade: 1,
     tier: 'primary',
     levelLabel: 'Tiểu học',
-    algebraRoadmap: ['Số tự nhiên 0-100', 'Cộng trừ qua mốc 10', 'Dãy số tăng đều cơ bản'],
-    geometryRoadmap: ['Tam giác, Vuông, Chữ nhật, Tròn', 'Đếm đỉnh và cạnh'],
+    algebraRoadmap: ['Tia số, So sánh < > = & Chục – Đơn vị', 'Số tự nhiên 0-100 & Cộng trừ qua mốc 10', 'Dãy số tăng đều cơ bản'],
+    geometryRoadmap: ['Tam giác, Vuông, Chữ nhật, Tròn', 'Khối lập phương & Khối hộp chữ nhật 3D', 'Đếm đỉnh và cạnh'],
     olympiadHighlights: ['Quy luật hình & dãy số Kangaroo Lớp 1'],
   },
   {
     grade: 2,
     tier: 'primary',
     levelLabel: 'Tiểu học',
-    algebraRoadmap: ['Cộng trừ có nhớ phạm vi 1000', 'Bảng nhân & chia', 'Bài toán trồng cây'],
+    algebraRoadmap: ['Cộng trừ có nhớ phạm vi 1000', 'Bảng nhân & chia', 'Xem đồng hồ, Lịch & Đổi đơn vị đo', 'Bài toán trồng cây'],
     geometryRoadmap: ['Đoạn thẳng, Đường gấp khúc', 'Khối trụ & Khối cầu'],
     olympiadHighlights: ['Bài toán khoảng cách & trồng cây hai đầu'],
   },
@@ -80,7 +82,7 @@ export const GRADE_BLUEPRINTS: MathGradeBlueprint[] = [
     grade: 3,
     tier: 'primary',
     levelLabel: 'Tiểu học',
-    algebraRoadmap: ['Tìm thành phần chưa biết x', 'Phép chia có dư', 'Tổng dãy số Gauss'],
+    algebraRoadmap: ['Tìm thành phần chưa biết x', 'Phép chia có dư', 'Bài toán Rút về đơn vị & Thứ tự phép tính', 'Tổng dãy số Gauss'],
     geometryRoadmap: ['Góc vuông, Đường tròn', 'Chu vi & Diện tích HCN, Hình vuông'],
     olympiadHighlights: ['Chứng minh công thức Gauss bằng cầu thang đôi'],
   },
@@ -89,72 +91,72 @@ export const GRADE_BLUEPRINTS: MathGradeBlueprint[] = [
     tier: 'primary',
     levelLabel: 'Tiểu học',
     algebraRoadmap: ['Phân số: Quy đồng & Cộng', 'Trung bình cộng', 'Tổng-Hiệu, Tổng-Tỉ, Hiệu-Tỉ'],
-    geometryRoadmap: ['Hình bình hành cắt ghép', 'Hình thoi cắt ghép 2 đường chéo'],
+    geometryRoadmap: ['Hình bình hành cắt ghép', 'Hình thoi cắt ghép 2 đường chéo', 'Bảng đổi đơn vị Diện tích & Thể tích'],
     olympiadHighlights: ['Nguyên lý Dirichlet (Chuồng bồ câu) & Chứng minh phản chứng'],
   },
   {
     grade: 5,
     tier: 'primary',
     levelLabel: 'Tiểu học',
-    algebraRoadmap: ['Tỉ số phần trăm lưới 100', 'Chuyển động đều, Ngược chiều, Cùng chiều'],
+    algebraRoadmap: ['Số thập phân toàn tập & 4 phép tính', 'Tỉ số phần trăm, Tỉ lệ bản đồ', 'Chuyển động đều, Ngược chiều, Cùng chiều'],
     geometryRoadmap: ['Tam giác, Hình thang nhân đôi', 'Archimedes C = 2πr & S = πr²', 'Thể tích Hộp 3D'],
-    olympiadHighlights: ['Chứng minh diện tích hình tròn bằng cắt múi Archimedes'],
+    olympiadHighlights: ['Công việc chung, Giả thiết tạm (Gà – Chó) & Cắt múi tròn Archimedes'],
   },
   {
     grade: 6,
     tier: 'middle',
     levelLabel: 'THCS',
-    algebraRoadmap: ['Lũy thừa & Đếm số ước', 'ƯCLN, BCNN & Lát vuông Euclid', 'Nguyên lý Bù trừ Venn'],
-    geometryRoadmap: ['Hình thang cân & Đường trung bình', 'Lục giác đều 6 tam giác đều'],
+    algebraRoadmap: ['Số nguyên âm & Phân số âm', 'Lũy thừa & Đếm số ước', 'ƯCLN, BCNN & Lát vuông Euclid', 'Nguyên lý Bù trừ Venn'],
+    geometryRoadmap: ['Trục đối xứng, Tâm đối xứng & Tia phân giác', 'Hình thang cân & Đường trung bình', 'Lục giác đều 6 tam giác đều'],
     olympiadHighlights: ['Đồng dư thức & Định lý nhỏ Fermat (mod p)'],
   },
   {
     grade: 7,
     tier: 'middle',
     levelLabel: 'THCS',
-    algebraRoadmap: ['Tỉ lệ thuận y = kx', 'Tỉ lệ nghịch Hyperbol xy = a'],
-    geometryRoadmap: ['Xé ghép 3 góc tam giác 180°', 'Bất đẳng thức tam giác', 'Đường thẳng Euler O-G-H'],
+    algebraRoadmap: ['Số vô tỉ, Căn bậc hai & Số thực R', 'Đa thức 1 biến & Nghiệm', 'Tỉ lệ thuận, Nghịch & Biểu đồ quạt – Xác suất thực nghiệm'],
+    geometryRoadmap: ['Xé ghép 3 góc 180° & Tam giác cân, đều, vuông', 'Lăng trụ đứng tam giác & tứ giác 3D', 'Đường thẳng Euler O-G-H'],
     olympiadHighlights: ['Chứng minh O, G, H thẳng hàng bằng Phép vị tự'],
   },
   {
     grade: 8,
     tier: 'middle',
     levelLabel: 'THCS',
-    algebraRoadmap: ['Trọn bộ 7 Hằng đẳng thức đáng nhớ (2D & 3D)', 'Hàm số bậc nhất y = ax + b'],
-    geometryRoadmap: ['Pythagore 3 mô hình CM', 'Thales & Đồng dạng', 'Tách Lập phương thành 3 Hình chóp'],
+    algebraRoadmap: ['Trọn bộ 7 Hằng đẳng thức & 7 kỹ thuật Phân tích đa thức thành nhân tử', 'Giải bài toán bằng lập phương trình', 'Hàm số bậc nhất y = ax + b'],
+    geometryRoadmap: ['Pythagore 3 mô hình CM', 'Thales & Đồng dạng', 'Hình chóp đều 3D & Tách Lập phương thành 3 Chóp'],
     olympiadHighlights: ['Tách bung 8 khối (a+b)³ & 3 khối (a³-b³) trong không gian 3D'],
   },
   {
     grade: 9,
     tier: 'middle',
     levelLabel: 'THCS',
-    algebraRoadmap: ['Hệ phương trình Cramer', 'Phương trình bậc hai, Delta & Viète', 'BĐT AM-GM'],
-    geometryRoadmap: ['Hệ thức lượng & Lượng giác', 'Góc nội tiếp', 'Trụ & Nón 1/3'],
+    algebraRoadmap: ['Hệ phương trình Cramer', 'Phương trình bậc hai, Delta, Viète & Tương giao Parabol – Đường thẳng', 'BĐT AM-GM'],
+    geometryRoadmap: ['Hệ thức lượng & Lượng giác', 'Góc nội tiếp & 4 Dấu hiệu Tứ giác nội tiếp thi vào 10', 'Trụ, Nón & Cầu'],
     olympiadHighlights: ['Cauchy-Schwarz R³, Engel/Titu, Phương tích & Định lý Ptolemy'],
   },
   {
     grade: 10,
     tier: 'high',
     levelLabel: 'THPT',
-    algebraRoadmap: ['Dấu tam thức bậc hai', 'Tổ hợp & Nhị thức Newton'],
-    geometryRoadmap: ['Cosin, Sin & Heron', 'Stewart & Trung tuyến', 'Tích vô hướng', 'Elip'],
+    algebraRoadmap: ['Hàm số tổng quát (Chẵn-Lẻ, Tịnh tiến)', 'Dấu tam thức & PT chứa căn – trị tuyệt đối', 'Quy hoạch tuyến tính, Tổ hợp & Nhị thức Newton'],
+    geometryRoadmap: ['Vectơ phẳng (3 điểm, Trung điểm, Trọng tâm)', 'Cosin, Sin, Heron & Tích vô hướng', 'Ba đường Conic (Elip, Hypebol, Parabol)'],
     olympiadHighlights: ['Stars & Bars, Định lý Euler φ(n), CRT, Schur bậc 3, Ceva & Menelaus'],
   },
   {
     grade: 11,
     tier: 'high',
     levelLabel: 'THPT',
-    algebraRoadmap: ['Đường tròn lượng giác & Cộng góc', 'Giới hạn Kẹp sin(x)/x = 1', 'Mũ-Logarit', 'Đạo hàm cát tuyến'],
-    geometryRoadmap: ['Góc trong chóp 3D', 'Tỉ số thể tích Simson'],
+    algebraRoadmap: ['Đường tròn lượng giác & Cộng góc', 'Giới hạn Kẹp, Hàm liên tục & Bolzano–Cauchy', 'Mũ-Logarit, Đạo hàm & Quy tắc Cộng – Nhân Xác suất'],
+    geometryRoadmap: ['Quan hệ Song song & Vuông góc Không gian', 'Định lý 3 đường vuông góc & Góc nhị diện', 'Khoảng cách 3 nét kẻ & Tỉ số thể tích Simson'],
     olympiadHighlights: ['BĐT Jensen, Định lý Wilson & LTE, Số Catalan, Euler đa diện V - E + F = 2'],
   },
   {
     grade: 12,
     tier: 'high',
     levelLabel: 'THPT',
-    algebraRoadmap: ['Tích phân Riemann', 'Vật thể tròn xoay Lathe 3D', 'Xác suất Bayes'],
-    geometryRoadmap: ['Tích có hướng Oxyz', 'Khoảng cách Điểm-Mặt phẳng', 'Mặt cầu cắt Mặt phẳng'],
-    olympiadHighlights: ['Số phức De Moivre 3D, AM-GM 3 biến đẳng tích & Khoảng cách 2 đường chéo nhau'],
+    algebraRoadmap: ['Khảo sát 4 hàm số & Tích phân Riemann', 'Thống kê mẫu ghép nhóm (Q1-Q3, s²)', 'Bài toán Lãi kép – Trả góp & Số phức toàn tập', 'Xác suất Bayes'],
+    geometryRoadmap: ['Tích có hướng Oxyz', 'Khoảng cách Điểm-Mặt phẳng & 2 đường chéo nhau', 'Mặt cầu cắt Mặt phẳng'],
+    olympiadHighlights: ['STEM AI & ĐH: Chuỗi Taylor, Fourier/FFT, Tích phân kép Green–Stokes, Xích Markov, Tối ưu lồi KKT & Backprop'],
   },
 ];
 
@@ -170,4 +172,6 @@ export const MASTER_MATH_LESSONS: MathLessonItem[] = [
   ...TRANSFORMATION_MASTERY_LESSONS,
   ...ESSENTIAL_MISSING_LESSONS,
   ...ADVANCED_STEM_AND_EXAM_LESSONS,
+  ...COMPLETE_FOUNDATION_EXPANSION_LESSONS,
+  ...COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS,
 ].sort((a, b) => a.grade - b.grade);

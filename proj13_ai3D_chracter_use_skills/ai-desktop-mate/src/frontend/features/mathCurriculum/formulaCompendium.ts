@@ -59,12 +59,14 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
     { name: 'Hiệu - Tỉ số', tex: 'A = \\frac{D}{|p - q|}\\cdot p,\\quad B = \\frac{D}{|p - q|}\\cdot q' },
   ],
   'g4-geo-parallelogram-rhombus': [
+    { name: 'Chu vi Hình bình hành', tex: 'P = 2(a + b)', proofTeX: '\\text{Hai cặp cạnh đối song song và bằng nhau } a, b' },
     { name: 'Diện tích Hình bình hành', tex: 'S = a \\cdot h,\\quad a = \\frac{S}{h},\\quad h = \\frac{S}{a}' },
-    { name: 'Chu vi Hình bình hành', tex: 'P = 2(a + b)' },
+    { name: 'Diện tích theo 2 cạnh & góc xen giữa', tex: 'S = a \\cdot b \\cdot \\sin\\alpha', level: 'advanced' },
   ],
   'g4-geo-rhombus': [
-    { name: 'Diện tích Hình thoi', tex: 'S = \\frac{m \\cdot n}{2},\\quad m = \\frac{2S}{n}' },
-    { name: 'Chu vi Hình thoi', tex: 'P = 4a,\\quad a = \\frac{\\sqrt{m^2 + n^2}}{2}' },
+    { name: 'Chu vi Hình thoi (4 cạnh bằng nhau)', tex: 'P = 4a,\\quad a = \\frac{\\sqrt{m^2 + n^2}}{2}', proofTeX: '\\text{Hai đường chéo vuông góc cắt nhau tại trung điểm mỗi đường}' },
+    { name: 'Diện tích Hình thoi (2 đường chéo)', tex: 'S = \\frac{m \\cdot n}{2},\\quad m = \\frac{2S}{n}' },
+    { name: 'Diện tích Hình thoi theo cạnh & góc', tex: 'S = a^2 \\sin\\alpha = a \\cdot h', level: 'advanced' },
   ],
   'g5-alg-svt': [
     { name: 'Công thức chuyển động đều', tex: 's = v\\cdot t,\\quad v = \\frac{s}{t},\\quad t = \\frac{s}{v}' },
@@ -87,7 +89,8 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
     { name: 'Định lý Sin & Diện tích theo bán kính ngoại tiếp R', tex: '\\frac{a}{\\sin A} = \\frac{b}{\\sin B} = \\frac{c}{\\sin C} = 2R, \\quad S = \\frac{abc}{4R}', level: 'olympiad' },
   ],
   'g5-geo-trapezoid-proof': [
-    { name: 'Diện tích Hình thang', tex: 'S = \\frac{(a + b)\\cdot h}{2}' },
+    { name: 'Chu vi Hình thang thường & Hình thang cân', tex: 'P = a + b + c + d, \\quad P_{\\text{cân}} = a + b + 2c' },
+    { name: 'Diện tích Hình thang', tex: 'S = \\frac{(a + b)\\cdot h}{2} = m \\cdot h \\quad \\left(m = \\frac{a+b}{2}\\right)' },
     { name: 'Tính chiều cao và tổng 2 đáy', tex: 'h = \\frac{2S}{a + b},\\quad a + b = \\frac{2S}{h}' },
   ],
   'g5-geo-circle': [
@@ -100,8 +103,10 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
     { name: 'Chứng minh Diện tích S = πr² bằng bóc vỏ đồng tâm', tex: 'S = \\int_0^R 2\\pi x\\,dx = \\frac{1}{2}(2\\pi R)\\cdot R = \\pi R^2', proofTeX: '\\text{Trải các vòng đồng tâm thành tam giác đáy } 2\\pi R, \\text{ cao } R', level: 'olympiad' },
   ],
   'g5-geo-box-3d': [
-    { name: 'Hình hộp chữ nhật (Sxq, Stp, V)', tex: 'S_{\\text{xq}} = 2(a+b)c,\\quad S_{\\text{tp}} = 2(ab+bc+ca),\\quad V = abc' },
-    { name: 'Hình lập phương (Sxq, Stp, V)', tex: 'S_{\\text{xq}} = 4a^2,\\quad S_{\\text{tp}} = 6a^2,\\quad V = a^3' },
+    { name: 'Chu vi đáy & Tổng độ dài 12 cạnh Hình hộp', tex: 'P_{\\text{đáy}} = 2(a + b), \\quad L_{12\\text{ cạnh}} = 4(a + b + c)' },
+    { name: 'Hình hộp chữ nhật (Sxq, Stp, V)', tex: 'S_{\\text{xq}} = P_{\\text{đáy}}\\cdot c = 2(a+b)c,\\quad S_{\\text{tp}} = 2(ab+bc+ca),\\quad V = abc' },
+    { name: 'Hình lập phương (Chu vi đáy, Sxq, Stp, V)', tex: 'P_{\\text{đáy}} = 4a,\\; L_{12} = 12a,\\; S_{\\text{xq}} = 4a^2,\\; S_{\\text{tp}} = 6a^2,\\; V = a^3' },
+    { name: 'Đường chéo không gian Hình hộp & Lập phương', tex: 'd_{\\text{hộp}} = \\sqrt{a^2 + b^2 + c^2}, \\quad d_{\\text{lp}} = a\\sqrt{3}', level: 'advanced' },
   ],
 
   // -------------------- THCS (LỚP 6 - 9) --------------------

@@ -92,6 +92,7 @@ const mimeTypes = {
   '.svg': 'image/svg+xml',
   '.stl': 'application/octet-stream',
   '.xml': 'application/xml',
+  '.tsv': 'text/tab-separated-values; charset=utf-8',
   '.onnx': 'application/octet-stream',
 };
 

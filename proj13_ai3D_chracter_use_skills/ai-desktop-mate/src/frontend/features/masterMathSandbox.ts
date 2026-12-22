@@ -75,6 +75,9 @@ export function getSandboxDimensionSpec(
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
   }
   if (kind === 'pythagoras_3d') {
+    if (variant === 'box_diag_3d') {
+      return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
+    }
     if (variant === 'trig_right') {
       return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
     }
@@ -87,7 +90,13 @@ export function getSandboxDimensionSpec(
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
   }
   if (kind === 'identity_3d') {
-    if (variant === 'cube_ab' || variant === 'cube_diff_ab' || variant === 'a3_minus_b3') {
+    if (
+      variant === 'cube_ab' ||
+      variant === 'cube_diff_ab' ||
+      variant === 'a3_minus_b3' ||
+      variant === 'a3_plus_b3' ||
+      variant === 'gauss_3cubes'
+    ) {
       return { is2D: false, plane: '3d', recommendedCamera: '3d', badgeText: '3D KHÔNG GIAN' };
     }
     return { is2D: true, plane: 'xz', recommendedCamera: 'top', badgeText: '2D PHẲNG' };
@@ -2578,10 +2587,268 @@ export class MasterMathSandbox3D {
     };
   }
 
-  // -------------------- 5. IDENTITY 3D (ALL 7 IDENTITIES) --------------------
+  // -------------------- 5. IDENTITY 3D (ALL 7 IDENTITIES + EXTENDED 3-VAR) --------------------
   private buildIdentity3D(variant: string, p: Record<string, number>): SandboxRenderResult {
     const a = p.a ?? 4;
     const b = p.b ?? 2;
+
+    if (variant === 'square_abc') {
+      const c = p.c ?? 1.5;
+      const expGap = ((p.explode ?? 25) > 3 ? ((p.explode ?? 25) / 100) * 0.36 : (p.explode ?? 0) * 0.25) + 0.05;
+      const total = Math.max(1, a + b + c);
+      const sc = 4.9 / total;
+      const lens = [a * sc, b * sc, c * sc];
+      const names = ['a', 'b', 'c'];
+      const vals = [a, b, c];
+      const span = lens[0] + lens[1] + lens[2] + 2 * expGap;
+      const ox = -span * 0.5;
+      const oz = -span * 0.5;
+      const pairColor = (i: number, j: number): number => {
+        if (i === j) return i === 0 ? 0x3b82f6 : i === 1 ? 0x10b981 : 0xf59e0b;
+        const pair = [i, j].sort().join('');
+        if (pair === '01') return 0x8b5cf6; // ab
+        if (pair === '12') return 0x06b6d4; // bc
+        return 0xf43f5e; // ca
+      };
+      let zCur = oz;
+      for (let r = 0; r < 3; r++) {
+        let xCur = ox;
+        for (let col = 0; col < 3; col++) {
+          const w = lens[col];
+          const d = lens[r];
+          const cx = xCur + w * 0.5;
+          const cz = zCur + d * 0.5;
+          const mesh = new THREE.Mesh(
+            new THREE.BoxGeometry(w, 0.04, d),
+            this.mat(pairColor(r, col), r === col ? 0.94 : 0.86)
+          );
+          mesh.position.set(cx, 0.03, cz);
+          this.contentGroup.add(mesh);
+          const areaVal = vals[r] * vals[col];
+          const term =
+            r === col
+              ? `${names[r]}²=${fmt(areaVal)}`
+              : `${names[Math.min(r, col)]}${names[Math.max(r, col)]}=${fmt(areaVal)}`;
+          this.makeLabel(term, new THREE.Vector3(cx, 0.34, cz), '#ffffff', 'rgba(15,23,42,0.82)', 0.72);
+          xCur += w + expGap;
+        }
+        zCur += lens[r] + expGap;
+      }
+      const sumSq = (a + b + c) ** 2;
+      const diagSq = a * a + b * b + c * c;
+      const cross = a * b + b * c + c * a;
+      return {
+        headline: `(${fmt(a)} + ${fmt(b)} + ${fmt(c)})² = ${fmt(a * a)} + ${fmt(b * b)} + ${fmt(c * c)} + 2(${fmt(a * b)} + ${fmt(b * c)} + ${fmt(c * a)}) = ${fmt(sumSq)}`,
+        detail: `9 mảnh ghép 3×3 tạo thành hình vuông cạnh ${fmt(a + b + c)}: tổng 3 ô vuông chéo = ${fmt(diagSq)}, cộng 3 cặp HCN đối xứng 2(ab+bc+ca) = ${fmt(2 * cross)}.`,
+      };
+    }
+
+    if (variant === 'lagrange_sq_abc') {
+      const c = p.c ?? 1.5;
+      const dAB = Math.abs(a - b);
+      const dBC = Math.abs(b - c);
+      const dCA = Math.abs(c - a);
+      const maxD = Math.max(1.2, dAB, dBC, dCA);
+      const sc = 2.0 / maxD;
+      const items = [
+        { label: '(a - b)²', diff: a - b, sq: dAB * dAB, col: 0x3b82f6, x: -2.45 },
+        { label: '(b - c)²', diff: b - c, sq: dBC * dBC, col: 0x10b981, x: 0 },
+        { label: '(c - a)²', diff: c - a, sq: dCA * dCA, col: 0xf59e0b, x: 2.45 },
+      ];
+      for (const it of items) {
+        const s = Math.max(0.24, Math.abs(it.diff) * sc);
+        const sqMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(s, 0.05, s),
+          this.mat(it.col, Math.abs(it.diff) < 0.05 ? 0.3 : 0.92)
+        );
+        sqMesh.position.set(it.x, 0.03, 0);
+        this.contentGroup.add(sqMesh);
+        this.makeLabel(
+          `${it.label} = ${fmt(it.sq)}`,
+          new THREE.Vector3(it.x, 0.36, -s * 0.5 - 0.42),
+          '#ffffff',
+          'rgba(15,23,42,0.85)',
+          0.78
+        );
+      }
+      const lhs = a * a + b * b + c * c - a * b - b * c - c * a;
+      const rhs = 0.5 * (dAB * dAB + dBC * dBC + dCA * dCA);
+      const isEq = dAB < 0.05 && dBC < 0.05;
+      return {
+        headline: `a²+b²+c² - (ab+bc+ca) = ${fmt(lhs)} = ½[${fmt(dAB * dAB)} + ${fmt(dBC * dBC)} + ${fmt(dCA * dCA)}] = ${fmt(rhs)} ≥ 0`,
+        detail: isEq
+          ? `Cả 3 hình vuông sai phân đều co về 0 khi a = b = c = ${fmt(a)}: dấu bằng đạt tuyệt đối!`
+          : `Mỗi hình vuông (a-b)², (b-c)², (c-a)² luôn không âm ⇒ tổng chia đôi luôn ≥ 0.`,
+        specialState: isEq
+          ? { kind: 'equality', badge: 'DẤU BẰNG: a = b = c', message: `Khi a = b = c = ${fmt(a)}, biểu thức bằng đúng 0!` }
+          : undefined,
+      };
+    }
+
+    if (variant === 'four_ab_frame') {
+      const mode = Math.round(p.mode ?? 0); // 0: (a+b)^2 - (a-b)^2 = 4ab, 1: (a+b)^2 + (a-b)^2 = 2(a^2+b^2)
+      const expGap = ((p.explode ?? 20) > 3 ? ((p.explode ?? 20) / 100) * 0.32 : (p.explode ?? 0) * 0.22) + 0.03;
+      const big = Math.max(a, b);
+      const small = Math.min(a, b);
+
+      if (mode === 1) {
+        const sc = 2.6 / Math.max(2, a + b);
+        const sSum = (a + b) * sc;
+        const sDiff = Math.max(0.18, Math.abs(a - b) * sc);
+        const mSum = new THREE.Mesh(new THREE.BoxGeometry(sSum, 0.05, sSum), this.mat(0x3b82f6, 0.88));
+        mSum.position.set(-1.75, 0.03, 0);
+        this.contentGroup.add(mSum);
+        this.makeLabel(`(a+b)²=${fmt((a + b) ** 2)}`, new THREE.Vector3(-1.75, 0.35, 0), '#ffffff', 'rgba(29,78,216,0.88)', 0.82);
+
+        const mDiff = new THREE.Mesh(new THREE.BoxGeometry(sDiff, 0.05, sDiff), this.mat(0xf59e0b, 0.92));
+        mDiff.position.set(1.75, 0.03, 0);
+        this.contentGroup.add(mDiff);
+        this.makeLabel(`(a-b)²=${fmt((a - b) ** 2)}`, new THREE.Vector3(1.75, 0.35, -sDiff * 0.5 - 0.35), '#ffffff', 'rgba(180,83,9,0.88)', 0.82);
+
+        const totalVal = (a + b) ** 2 + (a - b) ** 2;
+        return {
+          headline: `(${fmt(a)}+${fmt(b)})² + (${fmt(a)}-${fmt(b)})² = ${fmt((a + b) ** 2)} + ${fmt((a - b) ** 2)} = 2(${fmt(a * a)} + ${fmt(b * b)}) = ${fmt(totalVal)}`,
+          detail: `Khi cộng hai khai triển, cặp +2ab và -2ab triệt tiêu nhau hoàn toàn, còn đúng 2(a² + b²).`,
+        };
+      }
+
+      const sc = 4.5 / Math.max(2, big + small);
+      const sa = big * sc;
+      const sb = small * sc;
+      const side = sa + sb;
+      const half = side * 0.5;
+      const rects = [
+        { x: -half + sa * 0.5 - expGap * 0.4, z: -half + sb * 0.5 - expGap * 0.4, w: sa, d: sb, col: 0x3b82f6 },
+        { x: half - sb * 0.5 + expGap * 0.4, z: -half + sa * 0.5 - expGap * 0.4, w: sb, d: sa, col: 0x10b981 },
+        { x: half - sa * 0.5 + expGap * 0.4, z: half - sb * 0.5 + expGap * 0.4, w: sa, d: sb, col: 0x8b5cf6 },
+        { x: -half + sb * 0.5 - expGap * 0.4, z: half - sa * 0.5 + expGap * 0.4, w: sb, d: sa, col: 0x06b6d4 },
+      ];
+      for (const rc of rects) {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(rc.w, 0.045, rc.d), this.mat(rc.col, 0.9));
+        m.position.set(rc.x, 0.03, rc.z);
+        this.contentGroup.add(m);
+        this.makeLabel(`ab=${fmt(a * b)}`, new THREE.Vector3(rc.x, 0.34, rc.z), '#ffffff', 'rgba(15,23,42,0.8)', 0.72);
+      }
+      const holeSide = Math.abs(sa - sb);
+      if (holeSide > 0.08) {
+        const hole = new THREE.Mesh(new THREE.BoxGeometry(holeSide, 0.055, holeSide), this.mat(0xf59e0b, 0.92));
+        hole.position.set(0, 0.035, 0);
+        this.contentGroup.add(hole);
+        this.makeLabel(`(a-b)²=${fmt((a - b) ** 2)}`, new THREE.Vector3(0, 0.38, 0), '#ffffff', 'rgba(180,83,9,0.9)', 0.76);
+      }
+      const isEq = Math.abs(a - b) < 0.05;
+      return {
+        headline: `(${fmt(a)}+${fmt(b)})² - (${fmt(a)}-${fmt(b)})² = ${fmt((a + b) ** 2)} - ${fmt((a - b) ** 2)} = 4·${fmt(a * b)} = ${fmt(4 * a * b)}`,
+        detail: isEq
+          ? `Khi a = b = ${fmt(a)}, lõi vàng (a-b)² = 0 nên (a+b)² = 4ab (dấu bằng của BĐT (a+b)² ≥ 4ab)!`
+          : `4 HCN ab xếp chong chóng ôm trọn hình vuông lõi (a-b)² bên trong hình vuông lớn (a+b)², chứng minh (a+b)² = 4ab + (a-b)² ≥ 4ab.`,
+        specialState: isEq
+          ? { kind: 'equality', badge: 'DẤU BẰNG: a = b', message: `(a+b)² = 4ab = ${fmt(4 * a * b)} khi a = b!` }
+          : undefined,
+      };
+    }
+
+    if (variant === 'a3_plus_b3') {
+      const rawExp = p.explode ?? 45;
+      const exp = rawExp > 3 ? (rawExp / 100) * 1.15 : rawExp;
+      const sc = 3.6 / Math.max(2, a + b);
+      const sa = a * sc;
+      const sb = b * sc;
+
+      // Left visual: Cube a^3 + Cube b^3 stacked along height = (a + b)
+      const cubeA = new THREE.Mesh(new THREE.BoxGeometry(sa, sa, sa), this.mat(0x3b82f6, 0.9));
+      cubeA.position.set(-1.55 - exp * 0.25, sa * 0.5, 0);
+      this.contentGroup.add(cubeA);
+      this.makeLabel(`a³ = ${fmt(a ** 3)}`, new THREE.Vector3(-1.55 - exp * 0.25, sa + 0.38, 0), '#1d4ed8');
+
+      const cubeB = new THREE.Mesh(new THREE.BoxGeometry(sb, sb, sb), this.mat(0xf59e0b, 0.92));
+      cubeB.position.set(-1.55 - exp * 0.25 + (sa - sb) * 0.5, sa + sb * 0.5 + exp * 0.4, (sa - sb) * 0.5);
+      this.contentGroup.add(cubeB);
+      this.makeLabel(`b³ = ${fmt(b ** 3)}`, cubeB.position.clone().add(new THREE.Vector3(0, sb * 0.5 + 0.35, 0)), '#b45309');
+
+      // Right visual: Factored prism of height (a + b) with cross-section (a² - ab + b²)
+      const hTotal = sa + sb;
+      const rx = 1.65 + exp * 0.3;
+      const slabMain = new THREE.Mesh(
+        new THREE.BoxGeometry(Math.max(0.25, sa - sb), hTotal, sa),
+        this.mat(0x10b981, 0.88)
+      );
+      slabMain.position.set(rx - sb * 0.5, hTotal * 0.5, 0);
+      this.contentGroup.add(slabMain);
+
+      const slabWing = new THREE.Mesh(new THREE.BoxGeometry(sb, hTotal, sb), this.mat(0x8b5cf6, 0.88));
+      slabWing.position.set(rx + (sa - sb) * 0.5 + 0.04, hTotal * 0.5, (sa - sb) * 0.5);
+      this.contentGroup.add(slabWing);
+      this.makeLabel(
+        `(a+b)(a²-ab+b²)`,
+        new THREE.Vector3(rx, hTotal + 0.45, 0),
+        '#047857'
+      );
+
+      const factorQuad = a * a - a * b + b * b;
+      const sumCubes = a ** 3 + b ** 3;
+      return {
+        headline: `${fmt(a)}³ + ${fmt(b)}³ = (${fmt(a)} + ${fmt(b)})(${fmt(a * a)} - ${fmt(a * b)} + ${fmt(b * b)}) = ${fmt(a + b)} × ${fmt(factorQuad)} = ${fmt(sumCubes)}`,
+        detail: `Tổng 2 khối lập phương a³ + b³ (trái) có thể tích bằng đúng khối lăng trụ cao (a+b) đáy (a² - ab + b²) (phải), cũng bằng (a+b)³ - 3ab(a+b).`,
+      };
+    }
+
+    if (variant === 'gauss_3cubes') {
+      const c = p.c ?? 1;
+      const mode = Math.round(p.mode ?? 0); // 0: a^3+b^3+c^3-3abc, 1: (a+b+c)^3
+      const vals = [a, b, c];
+      const maxAbs = Math.max(1.5, Math.abs(a), Math.abs(b), Math.abs(c));
+      const sc = 2.0 / maxAbs;
+      const cols = [0x3b82f6, 0x10b981, 0xf59e0b];
+      const names = ['a', 'b', 'c'];
+
+      vals.forEach((v, idx) => {
+        const s = Math.max(0.26, Math.abs(v) * sc);
+        const x = (idx - 1) * 2.2;
+        const y = v >= 0 ? s * 0.5 : -s * 0.5;
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(s, s, s), this.mat(cols[idx], v >= 0 ? 0.9 : 0.6));
+        mesh.position.set(x, y, 0);
+        this.contentGroup.add(mesh);
+        this.makeLabel(
+          `${names[idx]}³=${fmt(v ** 3)}`,
+          new THREE.Vector3(x, v >= 0 ? s + 0.35 : -s - 0.35, 0),
+          '#ffffff',
+          'rgba(15,23,42,0.85)',
+          0.76
+        );
+      });
+
+      const sum3 = a ** 3 + b ** 3 + c ** 3;
+      const threeAbc = 3 * a * b * c;
+      const hBar = Math.min(3.4, Math.max(0.2, Math.abs(threeAbc) / Math.max(1, maxAbs ** 3) * 2.2));
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(1.1, hBar, 1.1), this.mat(0x8b5cf6, 0.85));
+      bar.position.set(0, threeAbc >= 0 ? hBar * 0.5 : -hBar * 0.5, -2.1);
+      this.contentGroup.add(bar);
+      this.makeLabel(`3abc=${fmt(threeAbc)}`, new THREE.Vector3(0, threeAbc >= 0 ? hBar + 0.35 : -hBar - 0.35, -2.1), '#6d28d9');
+
+      if (mode === 1) {
+        const lhs = (a + b + c) ** 3;
+        const extra = 3 * (a + b) * (b + c) * (c + a);
+        return {
+          headline: `(${fmt(a)}+${fmt(b)}+${fmt(c)})³ = ${fmt(sum3)} + 3(${fmt(a + b)})(${fmt(b + c)})(${fmt(c + a)}) = ${fmt(lhs)}`,
+          detail: `Tổng 3 lập phương a³+b³+c³ = ${fmt(sum3)}, phần bù 3(a+b)(b+c)(c+a) = ${fmt(extra)}, tổng đúng bằng (a+b+c)³ = ${fmt(lhs)}.`,
+        };
+      }
+
+      const diff = sum3 - threeAbc;
+      const sumLin = a + b + c;
+      const qTerm = a * a + b * b + c * c - a * b - b * c - c * a;
+      const isZero = Math.abs(sumLin) < 0.05 || (Math.abs(a - b) < 0.05 && Math.abs(b - c) < 0.05);
+      return {
+        headline: `a³+b³+c³ - 3abc = ${fmt(diff)} = (${fmt(sumLin)})·(${fmt(qTerm)})`,
+        detail: isZero
+          ? `Điều kiện dấu bằng thỏa mãn (${Math.abs(sumLin) < 0.05 ? 'a + b + c = 0' : 'a = b = c'}) ⇒ a³ + b³ + c³ = 3abc = ${fmt(threeAbc)}!`
+          : `Thử kéo sao cho a + b + c = 0 hoặc a = b = c để thấy a³ + b³ + c³ bằng đúng 3abc.`,
+        specialState: isZero
+          ? { kind: 'equality', badge: 'a³ + b³ + c³ = 3abc', message: `Đẳng thức đạt tại ${Math.abs(sumLin) < 0.05 ? 'a + b + c = 0' : 'a = b = c'}!` }
+          : undefined,
+      };
+    }
 
     if (variant === 'diff_square_ab') {
       const expGap = ((p.explode ?? 0) > 3 ? (p.explode / 100) * 0.45 : (p.explode ?? 0) * 0.3) + 0.04;
@@ -2802,6 +3069,48 @@ export class MasterMathSandbox3D {
     const a = p.a ?? 3;
     const b = p.b ?? 4;
     const c = Math.hypot(a, b);
+
+    if (variant === 'box_diag_3d') {
+      const h = p.c ?? p.h ?? 2.5;
+      const sc = 3.8 / Math.max(a, b, h, 2);
+      const sx = a * sc;
+      const sy = h * sc;
+      const sz = b * sc;
+      const boxGeo = new THREE.BoxGeometry(sx, sy, sz);
+      const boxMesh = new THREE.Mesh(boxGeo, this.mat(0x3b82f6, 0.16));
+      boxMesh.position.set(0, sy * 0.5, 0);
+      this.contentGroup.add(boxMesh);
+
+      const edges = new THREE.LineSegments(
+        new THREE.EdgesGeometry(boxGeo),
+        new THREE.LineBasicMaterial({ color: 0x3b82f6 })
+      );
+      edges.position.set(0, sy * 0.5, 0);
+      this.contentGroup.add(edges);
+
+      const A = new THREE.Vector3(-sx * 0.5, 0, sz * 0.5);
+      const B = new THREE.Vector3(sx * 0.5, 0, sz * 0.5);
+      const C = new THREE.Vector3(sx * 0.5, 0, -sz * 0.5);
+      const C1 = new THREE.Vector3(sx * 0.5, sy, -sz * 0.5);
+
+      this.addCylinderRod(A, B, 0.055, 0x3b82f6);
+      this.addCylinderRod(B, C, 0.055, 0x06b6d4);
+      this.addCylinderRod(A, C, 0.065, 0x10b981);
+      this.addCylinderRod(C, C1, 0.06, 0x8b5cf6);
+      this.addCylinderRod(A, C1, 0.08, 0xf59e0b);
+      [A, C, C1].forEach((pt) => this.addPointSphere(pt, 0.12, 0xf59e0b));
+
+      const baseDiag = Math.hypot(a, b);
+      const spaceDiag = Math.sqrt(a * a + b * b + h * h);
+      this.makeLabel(`d_đáy = √(${fmt(a)}²+${fmt(b)}²) = ${fmt(baseDiag)}`, A.clone().lerp(C, 0.5).add(new THREE.Vector3(0, 0.28, 0)), '#047857');
+      this.makeLabel(`d_3D = ${fmt(spaceDiag)}`, A.clone().lerp(C1, 0.5).add(new THREE.Vector3(-0.35, 0.35, 0)), '#b45309');
+      this.makeLabel(`c = ${fmt(h)}`, C.clone().lerp(C1, 0.5).add(new THREE.Vector3(0.45, 0, 0)), '#6d28d9');
+
+      return {
+        headline: `d² = ${fmt(a)}² + ${fmt(b)}² + ${fmt(h)}² = ${fmt(a * a + b * b + h * h)}  ⇒  d = ${fmt(spaceDiag, 3)}`,
+        detail: `Pythagore 2 bước trong không gian: d_đáy² = a² + b² = ${fmt(a * a + b * b)} (xanh lá), rồi d² = d_đáy² + c² (vàng).`,
+      };
+    }
 
     if (variant === 'trig_right') {
       const sc = 4.5 / Math.max(a, b);
@@ -3641,7 +3950,7 @@ export class MasterMathSandbox3D {
 
     if (variant === 'trig_symmetry') {
       const alphaDeg = p.alphaDeg ?? p.deg ?? 35;
-      const mode = Math.round(p.mode ?? 0); // 0: -a, 1: 180-a, 2: 90-a, 3: 180+a
+      const mode = Math.round(p.mode ?? 0); // 0: -a, 1: 180-a, 2: 90-a, 3: 180+a, 4: 90+a
       const R = 3.0;
       const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.055, 12, 64), this.mat(0x64748b));
       ring.rotation.x = Math.PI / 2;
@@ -3651,7 +3960,16 @@ export class MasterMathSandbox3D {
       this.addCylinderRod(new THREE.Vector3(0, 0.2, -3.8), new THREE.Vector3(0, 0.2, 3.8), 0.03, 0x94a3b8);
 
       const rad = (alphaDeg * Math.PI) / 180;
-      const betaDeg = mode === 0 ? -alphaDeg : mode === 1 ? 180 - alphaDeg : mode === 2 ? 90 - alphaDeg : 180 + alphaDeg;
+      const betaDeg =
+        mode === 0
+          ? -alphaDeg
+          : mode === 1
+            ? 180 - alphaDeg
+            : mode === 2
+              ? 90 - alphaDeg
+              : mode === 3
+                ? 180 + alphaDeg
+                : 90 + alphaDeg;
       const rad2 = (betaDeg * Math.PI) / 180;
 
       const O = new THREE.Vector3(0, 0.2, 0);
@@ -3669,12 +3987,21 @@ export class MasterMathSandbox3D {
       }
 
       this.makeLabel(`P(${alphaDeg}°)`, P1.clone().add(new THREE.Vector3(0, 0.48, 0)), '#1d4ed8');
-      const modeNames = ['Cos đối (-α)', 'Sin bù (180°-α)', 'Phụ chéo (90°-α)', 'Hơn kém π (180°+α)'];
+      const modeNames = [
+        'Cos đối (-α)',
+        'Sin bù (180°-α)',
+        'Phụ chéo (90°-α)',
+        'Hơn kém π (180°+α)',
+        'Hơn kém π/2 (90°+α)',
+      ];
       this.makeLabel(`P'(${betaDeg}°)`, P2.clone().add(new THREE.Vector3(0, 0.48, 0)), '#b45309');
 
       return {
         headline: `${modeNames[mode] || modeNames[0]}: cos=${fmt(Math.cos(rad2), 3)} | sin=${fmt(Math.sin(rad2), 3)}`,
-        detail: `Gốc α=${alphaDeg}° có (cos=${fmt(Math.cos(rad), 3)}; sin=${fmt(Math.sin(rad), 3)}). Đối xứng trực quan trên đường tròn đơn vị!`,
+        detail:
+          mode === 4
+            ? `Xoay P(${alphaDeg}°) ngược chiều kim đồng hồ 90° ⇒ sin(90°+α) = cos α = ${fmt(Math.cos(rad), 3)}, cos(90°+α) = -sin α = ${fmt(-Math.sin(rad), 3)}.`
+            : `Gốc α=${alphaDeg}° có (cos=${fmt(Math.cos(rad), 3)}; sin=${fmt(Math.sin(rad), 3)}). Đối xứng trực quan trên đường tròn đơn vị!`,
       };
     }
 
@@ -4852,6 +5179,9 @@ export class MasterMathSandbox3D {
           63: { label: '∫ e^(-x²) dx → √π/2 ≈ 0.886', f: (x) => Math.exp(-x * x), F: (x) => 0.5 * Math.sqrt(Math.PI) * erfApprox(x), a: 0, xMax: 2.8, scY: 2.2 },
           64: { label: '∫ dx/(x²-1) = ½ ln|(x-1)/(x+1)|', f: (x) => 1 / Math.max(0.2, x * x - 1), F: (x) => 0.5 * Math.log(Math.abs((x - 1) / (x + 1))), a: 1.35, xMax: 3.5, scY: 1.1 },
           65: { label: '∫ √(4-x²) dx (diện tích cung tròn)', f: (x) => Math.sqrt(Math.max(0, 4 - x * x)), F: (x) => 0.5 * x * Math.sqrt(Math.max(0, 4 - x * x)) + 2 * Math.asin(Math.max(-1, Math.min(1, x * 0.5))), a: 0, xMax: 1.98, scY: 0.85 },
+          66: { label: '∫ k dx = k·x + C (k = 1.5)', f: () => 1.5, F: (x) => 1.5 * x, a: 0, xMax: 2.6, scY: 0.9 },
+          67: { label: '∫ dx/sin(x) = ln|tan(x/2)| + C', f: (x) => 1 / Math.max(0.18, Math.sin(x)), F: (x) => Math.log(Math.max(0.08, Math.abs(Math.tan(x * 0.5)))), a: 0.5, xMax: 2.6, scY: 0.85 },
+          68: { label: '∫ dx/cos(x) = ln|tan(x/2 + π/4)| + C', f: (x) => 1 / Math.max(0.18, Math.cos(x)), F: (x) => Math.log(Math.max(0.08, Math.abs(Math.tan(x * 0.5 + Math.PI / 4)))), a: -0.9, xMax: 1.15, scY: 0.85 },
         };
         const sp = intSpecs[exprId] || intSpecs[30];
         const b = Math.max(sp.a + 0.15, Math.min(sp.xMax, x0 <= sp.a ? (sp.a + sp.xMax) * 0.65 : x0));
@@ -4910,6 +5240,25 @@ export class MasterMathSandbox3D {
         106: { title: 'log₂(x) ≡ ln(x) / ln(2) (Đổi cơ số)', lhs: (x) => Math.log2(Math.max(0.1, x)), rhs: (x) => Math.log(Math.max(0.1, x)) / Math.LN2, xMin: 0.2, xMax: 3.5, scY: 1.0 },
         107: { title: 'cos(2x) ≡ 1 - 2sin²(x)', lhs: (x) => Math.cos(2 * x), rhs: (x) => 1 - 2 * Math.sin(x) * Math.sin(x), xMin: -3.2, xMax: 3.2, scY: 1.6 },
         108: { title: 'cos(2x) ≡ cos²(x) - sin²(x)', lhs: (x) => Math.cos(2 * x), rhs: (x) => Math.cos(x) * Math.cos(x) - Math.sin(x) * Math.sin(x), xMin: -3.2, xMax: 3.2, scY: 1.6 },
+        109: { title: 'x⁴ - 1 ≡ (x - 1)(x + 1)(x² + 1)', lhs: (x) => Math.pow(x, 4) - 1, rhs: (x) => (x - 1) * (x + 1) * (x * x + 1), xMin: -1.65, xMax: 1.65, scY: 0.52 },
+        110: { title: 'Sophie Germain: x⁴ + 4 ≡ (x² - 2x + 2)(x² + 2x + 2)', lhs: (x) => Math.pow(x, 4) + 4, rhs: (x) => (x * x - 2 * x + 2) * (x * x + 2 * x + 2), xMin: -1.6, xMax: 1.6, scY: 0.34 },
+        111: { title: 'x⁴ + x² + 1 ≡ (x² - x + 1)(x² + x + 1)', lhs: (x) => Math.pow(x, 4) + x * x + 1, rhs: (x) => (x * x - x + 1) * (x * x + x + 1), xMin: -1.6, xMax: 1.6, scY: 0.38 },
+        112: { title: 'tan(2x) ≡ 2tan(x) / (1 - tan²(x))', lhs: (x) => Math.tan(2 * x), rhs: (x) => (2 * Math.tan(x)) / (1 - Math.tan(x) * Math.tan(x)), xMin: -0.62, xMax: 0.62, scY: 0.8 },
+        113: { title: 'cot(2x) ≡ (cot²(x) - 1) / (2cot(x))', lhs: (x) => 1 / Math.tan(2 * x), rhs: (x) => { const c = 1 / Math.tan(x); return (c * c - 1) / (2 * c); }, xMin: 0.28, xMax: 1.32, scY: 0.8 },
+        114: { title: 'tan(3x) ≡ (3tan x - tan³ x) / (1 - 3tan² x)', lhs: (x) => Math.tan(3 * x), rhs: (x) => { const t = Math.tan(x); return (3 * t - t * t * t) / (1 - 3 * t * t); }, xMin: -0.44, xMax: 0.44, scY: 0.72 },
+        115: { title: 'cos(x) ≡ (1 - t²)/(1 + t²) với t = tan(x/2)', lhs: (x) => Math.cos(x), rhs: (x) => { const t = Math.tan(x * 0.5); return (1 - t * t) / (1 + t * t); }, xMin: -2.6, xMax: 2.6, scY: 1.6 },
+        116: { title: 'tan(x) ≡ 2t/(1 - t²) với t = tan(x/2)', lhs: (x) => Math.tan(x), rhs: (x) => { const t = Math.tan(x * 0.5); return (2 * t) / (1 - t * t); }, xMin: -1.12, xMax: 1.12, scY: 0.9 },
+        117: { title: 'tan²(x) ≡ (1 - cos 2x)/(1 + cos 2x)', lhs: (x) => Math.tan(x) * Math.tan(x), rhs: (x) => (1 - Math.cos(2 * x)) / (1 + Math.cos(2 * x)), xMin: -1.08, xMax: 1.08, scY: 0.75 },
+        118: { title: 'cos(x)-cos(0.8) ≡ -2sin((x+0.8)/2)sin((x-0.8)/2)', lhs: (x) => Math.cos(x) - Math.cos(0.8), rhs: (x) => -2 * Math.sin((x + 0.8) / 2) * Math.sin((x - 0.8) / 2), xMin: -3.2, xMax: 3.2, scY: 1.2 },
+        119: { title: 'tan(x)+tan(0.5) ≡ sin(x+0.5)/(cos x·cos 0.5)', lhs: (x) => Math.tan(x) + Math.tan(0.5), rhs: (x) => Math.sin(x + 0.5) / (Math.cos(x) * Math.cos(0.5)), xMin: -1.1, xMax: 1.1, scY: 0.75 },
+        120: { title: 'BĐT tiếp tuyến: ln(x) ≤ x - 1 (dấu = tại x = 1)', lhs: (x) => Math.log(Math.max(0.08, x)), rhs: (x) => x - 1, xMin: 0.15, xMax: 3.2, scY: 1.1 },
+        121: { title: 'BĐT tiếp tuyến: eˣ ≥ x + 1 (dấu = tại x = 0)', lhs: (x) => Math.exp(x), rhs: (x) => x + 1, xMin: -2.0, xMax: 1.35, scY: 0.9 },
+        122: { title: 'Hyperbolic: cosh²(x) - sinh²(x) ≡ 1', lhs: (x) => Math.cosh(x) * Math.cosh(x) - Math.sinh(x) * Math.sinh(x), rhs: () => 1, xMin: -2.2, xMax: 2.2, scY: 1.5 },
+        123: { title: 'Chia đôi góc: sin²(x/2) ≡ (1 - cos x)/2', lhs: (x) => Math.sin(x * 0.5) ** 2, rhs: (x) => (1 - Math.cos(x)) * 0.5, xMin: -3.2, xMax: 3.2, scY: 1.9 },
+        124: { title: 'Chia đôi góc: cos²(x/2) ≡ (1 + cos x)/2', lhs: (x) => Math.cos(x * 0.5) ** 2, rhs: (x) => (1 + Math.cos(x)) * 0.5, xMin: -3.2, xMax: 3.2, scY: 1.9 },
+        125: { title: 'Chia đôi góc: tan(x/2) ≡ (1 - cos x)/sin(x)', lhs: (x) => Math.tan(x * 0.5), rhs: (x) => Math.abs(Math.sin(x)) < 0.02 ? 0 : (1 - Math.cos(x)) / Math.sin(x), xMin: -2.2, xMax: 2.2, scY: 1.0 },
+        126: { title: 'tan(x + 0.4) ≡ (tan x + tan 0.4)/(1 - tan x·tan 0.4)', lhs: (x) => Math.tan(x + 0.4), rhs: (x) => (Math.tan(x) + Math.tan(0.4)) / (1 - Math.tan(x) * Math.tan(0.4)), xMin: -0.95, xMax: 0.85, scY: 0.72 },
+        127: { title: 'tan(π/4 + x) ≡ (1 + tan x)/(1 - tan x)', lhs: (x) => Math.tan(Math.PI / 4 + x), rhs: (x) => (1 + Math.tan(x)) / (1 - Math.tan(x)), xMin: -0.95, xMax: 0.52, scY: 0.72 },
       };
       const sp = idSpecs[exprId] || idSpecs[1];
       const zSep = (1 - merge) * 1.4;

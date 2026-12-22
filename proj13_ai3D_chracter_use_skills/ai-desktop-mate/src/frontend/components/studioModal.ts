@@ -68,8 +68,12 @@ export const studioModalHtml = `
         <div class="studio-subcard" style="margin-top: 4px;">
           <div class="studio-subcard-title">Âm Thanh (Sound &amp; Voice TTS)</div>
           <label class="toggle-row">
-            <span>Giọng đọc Tiếng Việt của Vịt (Voice TTS)</span>
+            <span>Giọng đọc của Vịt (Chat &amp; Thông báo)</span>
             <input id="chk-cfg-voice-tts" type="checkbox" checked />
+          </label>
+          <label class="toggle-row">
+            <span>Âm thanh Học Tiếng Anh (Phát âm, Chữ cái &amp; Hội thoại)</span>
+            <input id="chk-cfg-english-voice" type="checkbox" checked />
           </label>
           <label class="toggle-row">
             <span>Âm thanh hiệu ứng vật lý (Spatial Sound FX)</span>

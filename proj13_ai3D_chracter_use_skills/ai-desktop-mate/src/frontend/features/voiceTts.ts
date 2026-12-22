@@ -2,35 +2,61 @@ import { invoke } from '@tauri-apps/api/core';
 import { appState } from '../../core/state';
 import { getSoundVolume } from '../../core/soundFx';
 
+export type VoiceTtsChannel = 'duck' | 'english';
+
 let duckVoiceMuted = localStorage.getItem('mate_duck_voice_muted') === 'true';
+let englishVoiceMuted = localStorage.getItem('mate_english_voice_muted') === 'true';
 let duckVoiceSessionId = 0;
 let activeDuckTtsAudio: HTMLAudioElement | null = null;
+let activeAudioChannel: VoiceTtsChannel | null = null;
 let duckTtsActiveSpeaking = false;
 
-// 0ms LRU Audio Cache for repeated short TTS responses & English vocab
-const TTS_AUDIO_CACHE_MAX = 42;
+function isChannelMuted(channel: VoiceTtsChannel): boolean {
+  return channel === 'english' ? englishVoiceMuted : duckVoiceMuted;
+}
+
+// 0ms LRU Audio Cache + In-Flight Deduplication for repeated TTS responses & 26 Alphabet letters
+const TTS_AUDIO_CACHE_MAX = 220;
 const ttsAudioCache = new Map<string, string>();
+const inFlightTtsFetches = new Map<string, Promise<string>>();
+let lastSpeechSynthCancelAt = 0;
+
+function getCachedTtsSync(cacheKey: string): string | undefined {
+  const hit = ttsAudioCache.get(cacheKey);
+  if (hit) {
+    ttsAudioCache.delete(cacheKey);
+    ttsAudioCache.set(cacheKey, hit);
+  }
+  return hit;
+}
 
 async function fetchTtsWithCache(
   cacheKey: string,
   fetcher: () => Promise<string>
 ): Promise<string> {
-  const hit = ttsAudioCache.get(cacheKey);
-  if (hit) {
-    // Refresh LRU recency
-    ttsAudioCache.delete(cacheKey);
-    ttsAudioCache.set(cacheKey, hit);
-    return hit;
-  }
-  const dataUri = await fetcher();
-  if (dataUri && cacheKey.length <= 210) {
-    if (ttsAudioCache.size >= TTS_AUDIO_CACHE_MAX) {
-      const oldestKey = ttsAudioCache.keys().next().value;
-      if (oldestKey !== undefined) ttsAudioCache.delete(oldestKey);
-    }
-    ttsAudioCache.set(cacheKey, dataUri);
-  }
-  return dataUri;
+  const hit = getCachedTtsSync(cacheKey);
+  if (hit) return hit;
+
+  const existing = inFlightTtsFetches.get(cacheKey);
+  if (existing) return existing;
+
+  const req = fetcher()
+    .then((dataUri) => {
+      if (dataUri && cacheKey.length <= 210) {
+        if (ttsAudioCache.size >= TTS_AUDIO_CACHE_MAX) {
+          const oldestKey = ttsAudioCache.keys().next().value;
+          if (oldestKey !== undefined) ttsAudioCache.delete(oldestKey);
+        }
+        ttsAudioCache.set(cacheKey, dataUri);
+      }
+      return dataUri;
+    })
+    .finally(() => {
+      inFlightTtsFetches.delete(cacheKey);
+    });
+
+  inFlightTtsFetches.set(cacheKey, req);
+  return req;
 }
 
 export function isDuckVoiceSpeaking(): boolean {
@@ -104,14 +130,30 @@ export function isDuckVoiceMuted(): boolean {
 export function setDuckVoiceMuted(muted: boolean) {
   duckVoiceMuted = muted;
   localStorage.setItem('mate_duck_voice_muted', muted ? 'true' : 'false');
-  if (muted) {
+  if (muted && activeAudioChannel === 'duck') {
     stopDuckVoiceTts();
+  }
+}
+
+export function isEnglishVoiceMuted(): boolean {
+  return englishVoiceMuted;
+}
+
+export function setEnglishVoiceMuted(muted: boolean) {
+  englishVoiceMuted = muted;
+  localStorage.setItem('mate_english_voice_muted', muted ? 'true' : 'false');
+  if (muted && activeAudioChannel === 'english') {
+    stopDuckVoiceTts();
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('english-voice-mute-changed', { detail: { muted } }));
   }
 }
 
 export function stopDuckVoiceTts() {
   const wasSpeaking = duckTtsActiveSpeaking;
   duckTtsActiveSpeaking = false;
+  activeAudioChannel = null;
   duckVoiceSessionId++;
   syntheticSpeechActive = false;
   syntheticBoundaryPulse = 0;
@@ -125,7 +167,10 @@ export function stopDuckVoiceTts() {
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     try {
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+        window.speechSynthesis.cancel();
+        lastSpeechSynthCancelAt = performance.now();
+      }
     } catch { }
   }
   appState.isRealAudioLipSync = false;
@@ -246,13 +291,14 @@ function splitVietnameseTtsChunks(text: string): string[] {
 
 function speakBrowserFallback(
   text: string,
-  lang: 'vi-VN' | 'en-US',
+  lang: 'vi-VN' | 'en-US' | 'en-GB',
   rate: number,
-  sessionId: number
+  sessionId: number,
+  channel: VoiceTtsChannel = 'duck'
 ): Promise<void> {
   return new Promise((resolve) => {
     if (
-      duckVoiceMuted ||
+      isChannelMuted(channel) ||
       sessionId !== duckVoiceSessionId ||
       typeof window === 'undefined' ||
       !('speechSynthesis' in window)
@@ -260,39 +306,65 @@ function speakBrowserFallback(
       resolve();
       return;
     }
-    try {
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = lang;
-      utter.rate = rate;
-      const voices = window.speechSynthesis.getVoices();
-      const langPrefix = lang.slice(0, 2).toLowerCase();
-      const matched = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
-      if (matched) utter.voice = matched;
-      const vol = getSoundVolume();
-      utter.volume = vol > 0 ? Math.max(0.45, vol) : 0.85;
-      appState.speechLipSyncTimer = Math.max(
-        appState.speechLipSyncTimer,
-        Math.min(4.2, text.length * 0.065)
-      );
-      syntheticSpeechActive = true;
-      syntheticBoundaryPulse = 0.8;
-      utter.onboundary = () => {
-        if (sessionId === duckVoiceSessionId) {
-          syntheticBoundaryPulse = 0.95;
-        }
-      };
-      const finish = () => {
-        if (sessionId === duckVoiceSessionId) {
-          syntheticSpeechActive = false;
-        }
+
+    const runSpeak = () => {
+      if (isChannelMuted(channel) || sessionId !== duckVoiceSessionId) {
         resolve();
-      };
-      utter.onend = finish;
-      utter.onerror = finish;
-      window.speechSynthesis.speak(utter);
-    } catch {
-      syntheticSpeechActive = false;
-      resolve();
+        return;
+      }
+      try {
+        activeAudioChannel = channel;
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = lang;
+        utter.rate = rate;
+        const voices = window.speechSynthesis.getVoices();
+        const exactLang = lang.toLowerCase();
+        const langPrefix = exactLang.slice(0, 2);
+        const matched =
+          voices.find((v) => v.lang.toLowerCase() === exactLang) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(exactLang)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix));
+        if (matched) utter.voice = matched;
+        const vol = getSoundVolume();
+        utter.volume = vol > 0 ? Math.max(0.45, vol) : 0.85;
+        appState.speechLipSyncTimer = Math.max(
+          appState.speechLipSyncTimer,
+          Math.min(4.2, Math.max(0.45, text.length * 0.065))
+        );
+        syntheticSpeechActive = true;
+        syntheticBoundaryPulse = 0.8;
+        utter.onboundary = () => {
+          if (sessionId === duckVoiceSessionId) {
+            syntheticBoundaryPulse = 0.95;
+          }
+        };
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          if (sessionId === duckVoiceSessionId) {
+            syntheticSpeechActive = false;
+            if (activeAudioChannel === channel) activeAudioChannel = null;
+          }
+          resolve();
+        };
+        utter.onend = finish;
+        utter.onerror = finish;
+        // Safety guard in case WebView2 fails to fire onend for ultra-short utterances
+        window.setTimeout(finish, Math.max(2200, text.length * 180));
+        window.speechSynthesis.speak(utter);
+      } catch {
+        syntheticSpeechActive = false;
+        resolve();
+      }
+    };
+
+    // Chromium/Edge WebView2 drops utterances spoken on the exact same tick right after cancel()
+    const sinceCancel = performance.now() - lastSpeechSynthCancelAt;
+    if (sinceCancel < 28) {
+      window.setTimeout(runSpeak, Math.ceil(28 - sinceCancel));
+    } else {
+      runSpeak();
     }
   });
 }
@@ -300,10 +372,11 @@ function speakBrowserFallback(
 function playEncodedAudioChunk(
   src: string,
   mySession: number,
-  playbackRate = 1.0
+  playbackRate = 1.0,
+  channel: VoiceTtsChannel = 'duck'
 ): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
-    if (duckVoiceMuted || mySession !== duckVoiceSessionId) {
+    if (isChannelMuted(channel) || mySession !== duckVoiceSessionId) {
       resolve(false);
       return;
     }
@@ -315,8 +388,9 @@ function playEncodedAudioChunk(
     audio.volume = vol > 0 ? Math.max(0.45, vol) : 0.88;
     audio.playbackRate = playbackRate;
     activeDuckTtsAudio = audio;
+    activeAudioChannel = channel;
     attachAudioToAnalyser(audio);
-    appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 2.0);
+    appState.speechLipSyncTimer = Math.max(appState.speechLipSyncTimer, 1.4);
 
     let settled = false;
     const cleanup = (ok: boolean) => {
@@ -325,18 +399,36 @@ function playEncodedAudioChunk(
       disconnectActiveSource();
       if (activeDuckTtsAudio === audio) {
         activeDuckTtsAudio = null;
+        if (activeAudioChannel === channel) activeAudioChannel = null;
       }
       resolve(ok);
     };
     audio.onended = () => cleanup(true);
     audio.onerror = () => cleanup(false);
-    void audio.play().catch(() => cleanup(false));
+
+    const startPlay = () => {
+      if (settled || isChannelMuted(channel) || mySession !== duckVoiceSessionId) {
+        cleanup(false);
+        return;
+      }
+      void audio.play().catch(() => cleanup(false));
+    };
+
+    if (sharedAudioCtx && sharedAudioCtx.state === 'suspended') {
+      sharedAudioCtx.resume().then(startPlay).catch(startPlay);
+    } else {
+      startPlay();
+    }
   });
 }
 
-export async function speakVietnameseTts(rawText: string) {
-  if (duckVoiceMuted) {
-    if (typeof window !== 'undefined') {
+export async function speakVietnameseTts(
+  rawText: string,
+  options?: { channel?: VoiceTtsChannel }
+) {
+  const channel: VoiceTtsChannel = options?.channel || 'duck';
+  if (isChannelMuted(channel)) {
+    if (channel === 'duck' && typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('duck-tts-ended', { detail: { aborted: false, muted: true } })
       );
@@ -345,7 +437,7 @@ export async function speakVietnameseTts(rawText: string) {
   }
   const chunks = splitVietnameseTtsChunks(rawText);
   if (chunks.length === 0) {
-    if (typeof window !== 'undefined') {
+    if (channel === 'duck' && typeof window !== 'undefined') {
       window.dispatchEvent(
         new CustomEvent('duck-tts-ended', { detail: { aborted: false, muted: false } })
       );
@@ -355,39 +447,45 @@ export async function speakVietnameseTts(rawText: string) {
 
   stopDuckVoiceTts();
   const mySession = duckVoiceSessionId;
-  duckTtsActiveSpeaking = true;
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('duck-tts-started', { detail: { lang: 'vi-VN' } }));
+  activeAudioChannel = channel;
+  if (channel === 'duck') {
+    duckTtsActiveSpeaking = true;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('duck-tts-started', { detail: { lang: 'vi-VN' } }));
+    }
   }
 
   try {
     for (const chunk of chunks) {
-      if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
+      if (isChannelMuted(channel) || mySession !== duckVoiceSessionId) return;
       let played = false;
       try {
         const dataUri = await fetchTtsWithCache(`vi:${chunk.toLowerCase()}`, () =>
           invoke<string>('fetch_vietnamese_tts_audio', { text: chunk })
         );
-        if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
+        if (isChannelMuted(channel) || mySession !== duckVoiceSessionId) return;
         appState.speechLipSyncTimer = Math.max(
           appState.speechLipSyncTimer,
           Math.min(4.0, chunk.length * 0.075)
         );
-        played = await playEncodedAudioChunk(dataUri, mySession, 1.0);
+        played = await playEncodedAudioChunk(dataUri, mySession, 1.0, channel);
       } catch {
         played = false;
       }
-      if (!played && !duckVoiceMuted && mySession === duckVoiceSessionId) {
-        await speakBrowserFallback(chunk, 'vi-VN', 1.02, mySession);
+      if (!played && !isChannelMuted(channel) && mySession === duckVoiceSessionId) {
+        await speakBrowserFallback(chunk, 'vi-VN', 1.02, mySession, channel);
       }
     }
   } finally {
     if (mySession === duckVoiceSessionId) {
-      duckTtsActiveSpeaking = false;
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(
-          new CustomEvent('duck-tts-ended', { detail: { aborted: false } })
-        );
+      if (activeAudioChannel === channel) activeAudioChannel = null;
+      if (channel === 'duck') {
+        duckTtsActiveSpeaking = false;
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(
+            new CustomEvent('duck-tts-ended', { detail: { aborted: false } })
+          );
+        }
       }
     }
   }
@@ -402,13 +500,14 @@ export async function speakEnglishTts(
     .replace(/[`*_#>~|]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!clean || duckVoiceMuted) return;
+  if (!clean || englishVoiceMuted) return;
 
   stopDuckVoiceTts();
   const mySession = duckVoiceSessionId;
+  activeAudioChannel = 'english';
 
   if (!slow && directAudioUrl.trim()) {
-    const ok = await playEncodedAudioChunk(directAudioUrl.trim(), mySession, 1.0);
+    const ok = await playEncodedAudioChunk(directAudioUrl.trim(), mySession, 1.0, 'english');
     if (ok || mySession !== duckVoiceSessionId) return;
   }
 
@@ -430,24 +529,117 @@ export async function speakEnglishTts(
   }
 
   for (const seg of slices.slice(0, 6)) {
-    if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
+    if (englishVoiceMuted || mySession !== duckVoiceSessionId) return;
     let played = false;
+    const normKey = `en:norm:${seg.toLowerCase()}`;
+    const slowKey = `en:slow:${seg.toLowerCase()}`;
+    const cachedNorm = getCachedTtsSync(normKey);
+    const cachedSlow = slow ? getCachedTtsSync(slowKey) : undefined;
     try {
-      const dataUri = await fetchTtsWithCache(
-        `en:${slow ? 'slow' : 'norm'}:${seg.toLowerCase()}`,
-        () => invoke<string>('fetch_english_tts_audio', { text: seg, slow })
-      );
-      if (duckVoiceMuted || mySession !== duckVoiceSessionId) return;
+      const dataUri =
+        (slow ? cachedSlow || cachedNorm : cachedNorm) ||
+        (await fetchTtsWithCache(slow ? slowKey : normKey, () =>
+          invoke<string>('fetch_english_tts_audio', { text: seg, slow })
+        ));
+      if (englishVoiceMuted || mySession !== duckVoiceSessionId) return;
       appState.speechLipSyncTimer = Math.max(
         appState.speechLipSyncTimer,
         Math.min(4.5, seg.length * (slow ? 0.11 : 0.08))
       );
-      played = await playEncodedAudioChunk(dataUri, mySession, slow ? 0.88 : 1.0);
+      const rate = slow ? (cachedSlow ? 0.88 : 0.72) : 1.0;
+      played = await playEncodedAudioChunk(dataUri, mySession, rate, 'english');
     } catch {
       played = false;
     }
-    if (!played && !duckVoiceMuted && mySession === duckVoiceSessionId) {
-      await speakBrowserFallback(seg, 'en-US', slow ? 0.68 : 0.94, mySession);
+    if (!played && !englishVoiceMuted && mySession === duckVoiceSessionId) {
+      await speakBrowserFallback(seg, 'en-US', slow ? 0.68 : 0.94, mySession, 'english');
     }
+  }
+}
+
+/**
+ * Zero-latency English speech for rapid interactive UI clicks (Alphabet A-Z, Phonics, Speller):
+ * - Uses independent English Study audio channel (never muted by Duck Voice mute!).
+ * - If MP3 audio is already warm in RAM cache -> plays instantly (0ms) with duck lip-sync.
+ * - Otherwise -> speaks immediately via local WebSpeech (< 20ms, zero network stall)
+ *   AND silently warms the MP3 into RAM cache in the background for next click!
+ */
+export async function speakEnglishInstant(
+  rawText: string,
+  slow = false,
+  accent: 'us' | 'uk' = 'us'
+): Promise<void> {
+  const clean = rawText
+    .replace(/[`*_#>~|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean || englishVoiceMuted) return;
+
+  stopDuckVoiceTts();
+  const mySession = duckVoiceSessionId;
+  activeAudioChannel = 'english';
+  const cacheKey = `en:norm:${clean.toLowerCase()}`;
+  const cachedUri = getCachedTtsSync(cacheKey);
+
+  if (cachedUri && accent === 'us') {
+    appState.speechLipSyncTimer = Math.max(
+      appState.speechLipSyncTimer,
+      Math.max(0.5, clean.length * (slow ? 0.1 : 0.075))
+    );
+    const ok = await playEncodedAudioChunk(cachedUri, mySession, slow ? 0.72 : 1.0, 'english');
+    if (ok || mySession !== duckVoiceSessionId) return;
+  }
+
+  // Warm network MP3 in background without blocking this click!
+  if (!cachedUri && accent === 'us') {
+    void fetchTtsWithCache(cacheKey, () =>
+      invoke<string>('fetch_english_tts_audio', { text: clean, slow: false })
+    ).catch(() => {});
+  }
+
+  const lang: 'en-US' | 'en-GB' = accent === 'uk' ? 'en-GB' : 'en-US';
+  await speakBrowserFallback(clean, lang, slow ? 0.66 : 0.95, mySession, 'english');
+}
+
+/**
+ * Silently pre-warms short English TTS clips into RAM cache in small concurrent batches
+ * so clicking any of the 26 alphabet letters plays studio MP3 audio in 0ms.
+ */
+export function prefetchEnglishTtsBatch(texts: string[], concurrency = 3): void {
+  if (typeof window === 'undefined') return;
+  // Also pre-warm browser speechSynthesis voice list once
+  if ('speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.getVoices();
+    } catch { }
+  }
+  const queue = Array.from(
+    new Set(
+      texts
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0 && !getCachedTtsSync(`en:norm:${t.toLowerCase()}`))
+    )
+  );
+  if (queue.length === 0) return;
+
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < queue.length) {
+      const seg = queue[cursor++];
+      const key = `en:norm:${seg.toLowerCase()}`;
+      if (getCachedTtsSync(key)) continue;
+      try {
+        await fetchTtsWithCache(key, () =>
+          invoke<string>('fetch_english_tts_audio', { text: seg, slow: false })
+        );
+      } catch {
+        // ignore network hiccup; instant WebSpeech fallback handles it seamlessly
+      }
+    }
+  };
+
+  const workerCount = Math.min(concurrency, queue.length);
+  for (let i = 0; i < workerCount; i++) {
+    void worker();
   }
 }

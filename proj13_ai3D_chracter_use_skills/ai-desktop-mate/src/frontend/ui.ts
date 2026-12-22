@@ -508,7 +508,9 @@ function refreshAutomationSkillSelect() {
 import { initPinnedChatFilesUi } from './features/pinnedChatFiles';
 import {
   isDuckVoiceMuted,
+  isEnglishVoiceMuted,
   setDuckVoiceMuted,
+  setEnglishVoiceMuted,
   speakEnglishTts,
   speakVietnameseTts,
   stopDuckVoiceTts,
@@ -779,6 +781,7 @@ let studioTabAvatar!: HTMLDivElement;
 let studioTabPhysics!: HTMLDivElement;
 let studioTabLlm!: HTMLDivElement;
 let chkCfgVoiceTts!: HTMLInputElement;
+let chkCfgEnglishVoice!: HTMLInputElement;
 let btnToggleChatSide!: HTMLButtonElement;
 let selectChatDockSide!: HTMLSelectElement;
 let inputCfgEnglishMin!: HTMLInputElement;
@@ -1020,6 +1023,7 @@ function bindDomRefs() {
   studioTabPhysics = document.getElementById('studio-tab-physics') as HTMLDivElement;
   studioTabLlm = document.getElementById('studio-tab-llm') as HTMLDivElement;
   chkCfgVoiceTts = document.getElementById('chk-cfg-voice-tts') as HTMLInputElement;
+  chkCfgEnglishVoice = document.getElementById('chk-cfg-english-voice') as HTMLInputElement;
   btnToggleChatSide = document.getElementById('btn-toggle-chat-side') as HTMLButtonElement;
   selectChatDockSide = document.getElementById('select-chat-dock-side') as HTMLSelectElement;
   inputCfgEnglishMin = document.getElementById('input-cfg-english-min') as HTMLInputElement;
@@ -1055,6 +1059,9 @@ let typewriterAcc = 0;
 export function syncDockVoiceUi() {
   if (chkCfgVoiceTts) {
     chkCfgVoiceTts.checked = !isDuckVoiceMuted();
+  }
+  if (chkCfgEnglishVoice) {
+    chkCfgEnglishVoice.checked = !isEnglishVoiceMuted();
   }
 }
 
@@ -4777,13 +4784,23 @@ export function initUi() {
     syncDockVoiceUi();
     void saveStudioConfigToSqlite();
     if (muteNow) {
-      typewriterTarget = '[ÂM THANH] Đã tắt giọng đọc của Vịt (chỉ hiển thị chữ).';
+      typewriterTarget = '[ÂM THANH] Đã tắt giọng đọc của Vịt (âm thanh Học Tiếng Anh vẫn giữ nguyên độc lập).';
       typewriterIndex = typewriterTarget.length;
       typewriterAcc = typewriterTarget.length;
       if (bubbleContent) bubbleContent.textContent = typewriterTarget;
     } else {
       speakMessage('[ÂM THANH] Đã bật lại giọng đọc Tiếng Việt của Vịt!');
     }
+  });
+
+  chkCfgEnglishVoice?.addEventListener('change', () => {
+    const muteEng = !chkCfgEnglishVoice.checked;
+    setEnglishVoiceMuted(muteEng);
+    syncDockVoiceUi();
+  });
+
+  window.addEventListener('english-voice-mute-changed', () => {
+    syncDockVoiceUi();
   });
 
   const bindScheduleInput = (
@@ -4926,6 +4943,13 @@ export function initUi() {
     closeBtn.addEventListener('click', hideEngAutoToast);
     head.append(badge, closeBtn);
 
+    const mediaRow = document.createElement('div');
+    mediaRow.className = 'eng-auto-toast-media-row';
+    mediaRow.style.cssText = 'display: flex; align-items: center; gap: 10px;';
+
+    const textCol = document.createElement('div');
+    textCol.style.cssText = 'display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1;';
+
     const titleLine = document.createElement('div');
     titleLine.className = 'eng-auto-toast-word-row';
     const wordStrong = document.createElement('strong');
@@ -4940,7 +4964,42 @@ export function initUi() {
     viEl.className = 'eng-auto-toast-vi';
     viEl.textContent = item.meaning_vi || item.definition_en || '';
 
-    el.append(head, titleLine, viEl);
+    textCol.append(titleLine, viEl);
+    mediaRow.appendChild(textCol);
+    el.dataset.activeWord = item.word.toLowerCase();
+    el.append(head, mediaRow);
+
+    // Async thumbnail hydration (zero impact on initial bundle or toast latency)
+    const toastWordKey = item.word.toLowerCase();
+    void import('./features/englishVocabImageService')
+      .then(async (imgSvc) => {
+        if (!imgSvc.isVocabImagesEnabled()) return;
+        const cached = imgSvc.getCachedVocabImagesSync(item.word, item.topic, item.part_of_speech);
+        const list = cached && cached.length > 0 ? cached : await imgSvc.resolveVocabImages(item);
+        if (!el || el.dataset.activeWord !== toastWordKey || list.length === 0) return;
+        const idx = imgSvc.getSelectedImageIndex(item.word, list.length);
+        const chosen = list[idx] || list[0];
+        const thumb = document.createElement('img');
+        thumb.className = 'eng-auto-toast-thumb';
+        thumb.alt = chosen.caption || item.word;
+        thumb.style.cssText =
+          'width: 54px; height: 54px; border-radius: 9px; object-fit: cover; flex-shrink: 0; border: 1px solid rgba(148, 163, 184, 0.35); background: rgba(15, 23, 42, 0.55);';
+        thumb.onerror = () => {
+          const fallback = imgSvc.buildOfflineVocabIllustration(
+            item.word,
+            item.topic,
+            item.part_of_speech
+          );
+          if (thumb.src !== fallback.thumb_url) {
+            thumb.src = fallback.thumb_url;
+          } else {
+            thumb.remove();
+          }
+        };
+        thumb.src = chosen.thumb_url || chosen.url;
+        mediaRow.prepend(thumb);
+      })
+      .catch(() => undefined);
 
     if (famChips.length > 0) {
       const famEl = document.createElement('div');

@@ -138,6 +138,7 @@ export function resolveSubFormulaSim(
 
   const nameLow = entry.name.toLowerCase();
   const texLow = entry.tex.toLowerCase();
+  const texCompact = texLow.replace(/\s+/g, '');
   const hay = `${nameLow} ${texLow}`;
   const isCalcLesson =
     lesson.id.includes('calc') ||
@@ -168,9 +169,14 @@ export function resolveSubFormulaSim(
     };
   }
   if (
-    (nameLow.includes('tổng bình phương') && !nameLow.includes('fermat') && !nameLow.includes('lagrange')) ||
     texLow.includes('\\sum_{k=1}^{n} k^2') ||
-    texLow.includes('1^2 + 2^2')
+    texLow.includes('1^2 + 2^2') ||
+    (nameLow.includes('tổng bình phương') &&
+      (nameLow.includes('liên tiếp') ||
+        nameLow.includes('tự nhiên') ||
+        nameLow.includes('tháp') ||
+        texLow.includes('n(n+1)(2n+1)') ||
+        texLow.includes('\\sum')))
   ) {
     return {
       sandboxKind: 'blocks_3d',
@@ -1049,8 +1055,10 @@ export function resolveSubFormulaSim(
     };
   }
   if (
+    lesson.sandboxKind !== 'solid_3d' &&
     (nameLow.includes('thales') || nameLow.includes('đồng dạng')) &&
     !nameLow.includes('thể tích') &&
+    !nameLow.includes('không gian') &&
     !lesson.id.includes('simson-ratio')
   ) {
     return {
@@ -1294,7 +1302,7 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Chia tam giác thành 3 tam giác con chung đỉnh I có cùng đường cao r → S = p·r.',
     };
   }
-  if (nameLow.includes('tam giác đều')) {
+  if (nameLow.includes('tam giác đều') && lesson.sandboxKind !== 'solid_3d' && !nameLow.includes('chóp')) {
     return {
       sandboxKind: 'polygon_3d',
       sandboxVariant: 'triangle_variants_lab',
@@ -1560,14 +1568,14 @@ export function resolveSubFormulaSim(
   // =========================================================================
   // SECTION C: CALCULUS (Checked BEFORE Trig Identities so (tan x)' / ∫ cos x match here!)
   // =========================================================================
-  if (lesson.branch === 'algebra' && (hay.includes('maclaurin') || hay.includes('taylor'))) {
-    if (hay.includes('e^x')) {
+  if (lesson.branch === 'algebra' && (hay.includes('maclaurin') || hay.includes('taylor') || lesson.id === 'stem-calc-taylor-maclaurin')) {
+    if (texCompact.includes('e^x')) {
       return makeIdentityLabSim(15, 0.7, 'Khai triển Maclaurin 3D của eˣ: đa thức bậc 3 ôm sát đường cong quanh x = 0.', -2.0, 1.3);
     }
-    if (hay.includes('\\cos x')) {
+    if (texCompact.includes('\\cosx') || nameLow.includes('cos x') || nameLow.includes('cos(x)')) {
       return makeIdentityLabSim(16, 0.9, 'Khai triển Maclaurin 3D của cos(x) ≈ 1 - x²/2 + x⁴/24.', -2.2, 2.2);
     }
-    if (hay.includes('\\ln(1+x)')) {
+    if (texCompact.includes('\\ln(1+x)') || nameLow.includes('ln(1 + x)') || nameLow.includes('ln(1+x)')) {
       return makeIdentityLabSim(17, 0.5, 'Khai triển Maclaurin 3D của ln(1+x) ≈ x - x²/2 + x³/3.', -0.65, 1.15);
     }
     return {
@@ -1629,8 +1637,38 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Quay đường cong f(x) quanh trục Ox tạo vật thể tròn xoay 3D có thể tích V = π∫[f(x)]²dx.',
     };
   }
-  // Integrals & Antiderivatives (exact function matching!)
-  if (hay.includes('\\int') || nameLow.includes('nguyên hàm') || nameLow.includes('tích phân')) {
+  // Hyperbolic identities & derivatives (guard before generic integral/log rules!)
+  if (texCompact.includes('\\cosh^2') && texCompact.includes('\\sinh^2')) {
+    return makeIdentityLabSim(122, 0.8, 'Đẳng thức Hyperbolic cơ bản: cosh²(x) - sinh²(x) ≡ 1 trên toàn ℝ.', -2.0, 2.0);
+  }
+  // Tangent-line inequalities e^x >= x + 1 and ln(x) <= x - 1
+  if (texCompact.includes('e^x\\gex+1') || nameLow.includes('tiếp tuyến hàm mũ')) {
+    return makeIdentityLabSim(121, 0.0, 'BĐT tiếp tuyến eˣ ≥ x + 1: đường thẳng y = x + 1 tiếp xúc eˣ tại đúng x = 0.', -1.8, 1.2);
+  }
+  if (texCompact.includes('\\lnx\\lex-1') || nameLow.includes('tiếp tuyến logarit')) {
+    return makeIdentityLabSim(120, 1.0, 'BĐT tiếp tuyến ln(x) ≤ x - 1: tiếp xúc tại đúng x = 1 với mọi x > 0.', 0.2, 3.0);
+  }
+
+  // Integrals & Antiderivatives (exact function matching; NEVER hijack inequalities, hyperbolic, diff-eq, or double integrals!)
+  if (
+    lesson.sandboxKind !== 'inequality_3d' &&
+    !nameLow.includes('hermite') &&
+    !nameLow.includes('cauchy-schwarz') &&
+    !nameLow.includes('hyperbolic') &&
+    !nameLow.includes('vi phân') &&
+    !nameLow.includes('fubini') &&
+    !texLow.includes('\\iint') &&
+    (hay.includes('\\int') || nameLow.includes('nguyên hàm') || nameLow.includes('tích phân'))
+  ) {
+    if (nameLow.includes('hằng số') || texCompact.includes('\\intk\\,dx') || texCompact.includes('\\int0\\,dx')) {
+      return makeIntegralLabSim(66, 2.0, 0.3, 2.5, 'Trực quan 2D: ∫ k dx = k·x + C (diện tích hình chữ nhật chiều cao k).');
+    }
+    if (nameLow.includes('1/sin x') || texCompact.includes('\\frac{dx}{\\sinx}')) {
+      return makeIntegralLabSim(67, 2.0, 0.7, 2.5, 'Trực quan 2D: ∫ dx/sin(x) = ln|tan(x/2)| + C.');
+    }
+    if (nameLow.includes('1/cos x') || texCompact.includes('\\frac{dx}{\\cosx}')) {
+      return makeIntegralLabSim(68, 0.8, -0.6, 1.1, 'Trực quan 2D: ∫ dx/cos(x) = ln|tan(x/2 + π/4)| + C.');
+    }
     if (hay.includes('e^{-x^2}') || nameLow.includes('tích phân chuẩn hóa gauss') || nameLow.includes('tích phân gauss')) {
       return makeIntegralLabSim(63, 2.0, 0.3, 2.8, 'Tích phân Gauss ∫₀ᵇ e^(-x²) dx hội tụ nhanh về √π/2 ≈ 0.8862!');
     }
@@ -1676,19 +1714,44 @@ export function resolveSubFormulaSim(
     if (nameLow.includes('nguyên hàm sin') || hay.includes('\\int \\sin') || nameLow.includes('wallis')) {
       return makeIntegralLabSim(33, 2.2, 0.4, 3.1, 'Trực quan 2D: ∫ sin(x) dx = -cos(x) + C.');
     }
-    return makeIntegralLabSim(30, 1.8, 0.4, 2.4, 'Trực quan 2D: tổng Riemann dưới f(x) = x² bằng đúng x³/3.');
+    if (
+      texCompact.includes('x^n') ||
+      texCompact.includes('x^{\\alpha}') ||
+      texCompact.includes('x^2') ||
+      nameLow.includes('lũy thừa') ||
+      nameLow.includes('riemann')
+    ) {
+      return makeIntegralLabSim(30, 1.8, 0.4, 2.4, 'Trực quan 2D: tổng Riemann dưới f(x) = x² bằng đúng x³/3.');
+    }
   }
 
-  // Derivatives (strictly exclude geometry transformations where x', y' denote image coordinates!)
+  // Derivatives (strictly exclude geometry transformations, integrals, hyperbolic, and "không cần đạo hàm"!)
   if (
     lesson.branch === 'algebra' &&
     !nameLow.includes('phép quay') &&
     !nameLow.includes('tịnh tiến') &&
+    !nameLow.includes('không cần đạo hàm') &&
+    !nameLow.includes('hyperbolic') &&
+    !texLow.includes('\\int') &&
     (nameLow.includes('đạo hàm') ||
       texLow.includes(")'") ||
       texLow.includes("f'(x)") ||
       (isCalcLesson && texLow.includes("y'")))
   ) {
+    if (nameLow.includes('định nghĩa đạo hàm') || texLow.includes('\\Delta x \\to 0')) {
+      return {
+        sandboxKind: 'function_3d',
+        sandboxVariant: 'secant_tangent',
+        defaultCamera: 'front',
+        params: [
+          { key: 'a', label: 'Độ cong a', min: 0.2, max: 1.5, step: 0.1, defaultValue: 0.5 },
+          { key: 'x0', label: 'Điểm x₀', min: -2, max: 2.5, step: 0.25, defaultValue: 1.25 },
+          { key: 'dx', label: 'Số gia Δx', min: 0.05, max: 2.0, step: 0.05, defaultValue: 0.9 },
+        ],
+        preset: { a: 0.5, x0: 1.25, dx: 0.9 },
+        sandboxHint: 'Kéo Δx tiến dần về 0.05 để thấy cát tuyến MN tiến tới đúng tiếp tuyến f\'(x₀).',
+      };
+    }
     if (nameLow.includes('hằng số') || hay.includes('(c)\' = 0')) {
       return makeDerivLabSim(55, 0.8, -2.5, 2.5, 'Đạo hàm hằng số (C)\' = 0: đồ thị nằm ngang có tiếp tuyến độ dốc 0.');
     }
@@ -1766,6 +1829,18 @@ export function resolveSubFormulaSim(
     };
   }
   // Addition formulas MUST come before Product-to-Sum!
+  if (nameLow.includes('góc lệch π/4') || texCompact.includes('\\tan(\\frac{\\pi}{4}') || texCompact.includes('\\tan\\left(\\frac{\\pi}{4}')) {
+    return makeIdentityLabSim(127, 0.2, 'Công thức góc lệch π/4: tan(π/4 + x) ≡ (1 + tan x)/(1 - tan x).', -0.9, 0.48);
+  }
+  if (
+    nameLow === 'tan tổng' ||
+    nameLow === 'tan hiệu' ||
+    nameLow === 'cot tổng' ||
+    nameLow === 'cot hiệu' ||
+    nameLow.includes('công thức cộng tan')
+  ) {
+    return makeIdentityLabSim(126, 0.3, 'Công thức cộng tan(a + b) ≡ (tan a + tan b)/(1 - tan a·tan b) với b = 0.4.', -0.9, 0.8);
+  }
   if (
     !nameLow.includes('thể tích') &&
     !nameLow.includes('tứ diện') &&
@@ -1774,11 +1849,7 @@ export function resolveSubFormulaSim(
       nameLow === 'cos tổng' ||
       nameLow === 'cos hiệu' ||
       nameLow === 'sin tổng' ||
-      nameLow === 'sin hiệu' ||
-      nameLow === 'tan tổng' ||
-      nameLow === 'tan hiệu' ||
-      nameLow === 'cot tổng' ||
-      nameLow === 'cot hiệu')
+      nameLow === 'sin hiệu')
   ) {
     return {
       sandboxKind: 'circle_3d',
@@ -1792,7 +1863,19 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Hai tam giác vuông ghép chồng cạnh huyền đơn vị chứng minh trực tiếp công thức cộng sin(a+b) & cos(a+b).',
     };
   }
-  // Power reduction MUST come before Double/Triple angle!
+  // Power reduction & Half-angle MUST come before Double/Triple angle!
+  if (nameLow.includes('hạ bậc tan') || texCompact.includes('\\tan^2a=\\frac{1-\\cos2a}')) {
+    return makeIdentityLabSim(117, 0.4, 'Hạ bậc tan²(x) ≡ (1 - cos 2x)/(1 + cos 2x).', -1.0, 1.0);
+  }
+  if (nameLow.includes('chia đôi góc sin') || texCompact.includes('\\sin^2\\frac{a}{2}')) {
+    return makeIdentityLabSim(123, 1.1, 'Công thức chia đôi góc: sin²(x/2) ≡ (1 - cos x)/2.');
+  }
+  if (nameLow.includes('chia đôi góc cos') || texCompact.includes('\\cos^2\\frac{a}{2}')) {
+    return makeIdentityLabSim(124, 1.1, 'Công thức chia đôi góc: cos²(x/2) ≡ (1 + cos x)/2.');
+  }
+  if (nameLow.includes('chia đôi góc tan') || texCompact.includes('\\tan\\frac{a}{2}=\\frac{1-\\cos')) {
+    return makeIdentityLabSim(125, 0.9, 'Công thức chia đôi góc: tan(x/2) ≡ (1 - cos x)/sin(x).', -2.0, 2.0);
+  }
   if (hay.includes('\\sin^6') || hay.includes('sin⁶')) {
     return makeIdentityLabSim(6, 0.7, 'Kiểm chứng 3D: sin⁶(x) + cos⁶(x) ≡ (5 + 3cos 4x)/8.');
   }
@@ -1842,6 +1925,21 @@ export function resolveSubFormulaSim(
   if (nameLow.includes('tích thành tổng') || nameLow.includes('tích cos·cos') || hay.includes('\\cos a\\cos b = \\frac{1}{2}')) {
     return makeIdentityLabSim(7, 0.9, 'Tích thành tổng: cos(x)·cos(0.7) ≡ ½[cos(x-0.7) + cos(x+0.7)].');
   }
+  if (nameLow.includes('nhân ba tan') || texCompact.includes('\\tan3a=')) {
+    return makeIdentityLabSim(114, 0.25, 'Công thức nhân ba tan(3x) ≡ (3tan x - tan³ x)/(1 - 3tan² x).', -0.4, 0.4);
+  }
+  if (nameLow.includes('nhân đôi tan') || texCompact.includes('\\tan2a=')) {
+    return makeIdentityLabSim(112, 0.3, 'Công thức nhân đôi tan(2x) ≡ 2tan(x)/(1 - tan²(x)).', -0.58, 0.58);
+  }
+  if (nameLow.includes('nhân đôi cot') || texCompact.includes('\\cot2a=')) {
+    return makeIdentityLabSim(113, 0.65, 'Công thức nhân đôi cot(2x) ≡ (cot²(x) - 1)/(2cot(x)).', 0.32, 1.25);
+  }
+  if (nameLow.includes('hiệu cos - cos') || texCompact.includes('\\cosa-\\cosb=')) {
+    return makeIdentityLabSim(118, 0.9, 'Hiệu thành tích: cos(x) - cos(0.8) ≡ -2sin((x+0.8)/2)sin((x-0.8)/2).');
+  }
+  if (nameLow === 'tổng tan' || nameLow === 'hiệu tan' || texCompact.includes('\\tana+\\tanb=') || texCompact.includes('\\tana-\\tanb=')) {
+    return makeIdentityLabSim(119, 0.45, 'Tổng tan: tan(x) + tan(0.5) ≡ sin(x+0.5)/(cos x·cos 0.5).', -1.0, 1.0);
+  }
   if (nameLow.includes('tổng cos + cos') || hay.includes('\\cos a + \\cos b')) {
     return makeIdentityLabSim(102, 0.9, 'Tổng thành tích: cos(x) + cos(0.8) ≡ 2cos((x+0.8)/2)cos((x-0.8)/2).');
   }
@@ -1882,7 +1980,13 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Sóng 3D chứng minh sin(2x) ≡ 2sin(x)cos(x).',
     };
   }
-  if (hay.includes('\\frac{2t}{1+t^2}') || hay.includes('\\frac{1-t^2}{1+t^2}') || hay.includes('theo t = \\tan')) {
+  if (texCompact.includes('\\frac{2t}{1-t^2}') || nameLow.includes('vạn năng tan')) {
+    return makeIdentityLabSim(116, 0.6, 'Công thức vạn năng theo t = tan(x/2): tan(x) ≡ 2t/(1 - t²).', -1.05, 1.05);
+  }
+  if (texCompact.includes('\\frac{1-t^2}{1+t^2}') || nameLow.includes('vạn năng cos')) {
+    return makeIdentityLabSim(115, 0.8, 'Công thức vạn năng theo t = tan(x/2): cos(x) ≡ (1 - t²)/(1 + t²).', -2.4, 2.4);
+  }
+  if (texCompact.includes('\\frac{2t}{1+t^2}') || nameLow.includes('vạn năng sin') || hay.includes('theo t = \\tan')) {
     return makeIdentityLabSim(13, 0.8, 'Biểu diễn theo t = tan(x/2): sin(x) ≡ 2t/(1+t²).');
   }
   if (hay.includes('cung đối') || hay.includes('(-\\alpha)')) {
@@ -1924,6 +2028,19 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Cung phụ (π/2 - α): đối xứng qua đường y = x nên sin ↔ cos, tan ↔ cot.',
     };
   }
+  if (nameLow.includes('hơn kém π/2') || texCompact.includes('\\frac{\\pi}{2}+\\alpha')) {
+    return {
+      sandboxKind: 'circle_3d',
+      sandboxVariant: 'trig_symmetry',
+      defaultCamera: 'top',
+      params: [
+        { key: 'alphaDeg', label: 'Góc α', min: 15, max: 75, step: 5, defaultValue: 35, unit: '°' },
+        { key: 'mode', label: 'Phép đối xứng (0–4)', min: 0, max: 4, step: 1, defaultValue: 4 },
+      ],
+      preset: { alphaDeg: 35, mode: 4 },
+      sandboxHint: 'Hơn kém π/2 (90° + α): xoay ngược chiều kim đồng hồ 90° nên sin(π/2 + α) = cos α, cos(π/2 + α) = -sin α.',
+    };
+  }
   if (hay.includes('hơn kém') || hay.includes('\\pi + \\alpha')) {
     return {
       sandboxKind: 'circle_3d',
@@ -1931,7 +2048,7 @@ export function resolveSubFormulaSim(
       defaultCamera: 'top',
       params: [
         { key: 'alphaDeg', label: 'Góc α', min: 15, max: 75, step: 5, defaultValue: 40, unit: '°' },
-        { key: 'mode', label: 'Phép đối xứng', min: 0, max: 3, step: 1, defaultValue: 3 },
+        { key: 'mode', label: 'Phép đối xứng (0–4)', min: 0, max: 4, step: 1, defaultValue: 3 },
       ],
       preset: { alphaDeg: 40, mode: 3 },
       sandboxHint: 'Hơn kém π: đối xứng qua gốc O nên tan(π + α) = tan α.',
@@ -1967,6 +2084,160 @@ export function resolveSubFormulaSim(
   // =========================================================================
   // SECTION E: ALGEBRAIC IDENTITIES, LOGARITHMS, COMPLEX, PROBABILITY, MATRICES
   // =========================================================================
+  // 1) Degree-4 binomials (a ± b)^4 -> Pascal's Triangle Row 4 (1, 4, 6, 4, 1)
+  if (lesson.branch === 'algebra' && (texCompact.includes('(a+b)^4') || texCompact.includes('(a-b)^4'))) {
+    return {
+      sandboxKind: 'number_theory_3d',
+      sandboxVariant: 'pascal_newton',
+      defaultCamera: 'front',
+      params: [
+        { key: 'n', label: 'Bậc khai triển n', min: 2, max: 7, step: 1, defaultValue: 4 },
+      ],
+      preset: { n: 4 },
+      sandboxHint: 'Hàng n = 4 của Tam giác Pascal cho đúng bộ hệ số khai triển (a ± b)⁴: 1, 4, 6, 4, 1.',
+    };
+  }
+  // 2) Specialized degree-4 algebraic factorizations (Sophie Germain, a^4 - b^4, x^4 + x^2 + 1)
+  if (lesson.branch === 'algebra' && (nameLow.includes('sophie germain') || texCompact.includes('a^4+4b^4') || texCompact.includes('x^4+4y^4'))) {
+    return makeIdentityLabSim(110, 0.8, 'Đẳng thức Sophie Germain: x⁴ + 4 ≡ (x² - 2x + 2)(x² + 2x + 2) (tại b = 1).', -1.5, 1.5);
+  }
+  if (lesson.branch === 'algebra' && (texCompact.includes('a^4-b^4') || nameLow.includes('lũy thừa bậc 4'))) {
+    return makeIdentityLabSim(109, 1.2, 'Phân tích hiệu lũy thừa bậc 4: x⁴ - 1 ≡ (x - 1)(x + 1)(x² + 1) (tại b = 1).', -1.55, 1.55);
+  }
+  if (lesson.branch === 'algebra' && texCompact.includes('x^4+x^2+1')) {
+    return makeIdentityLabSim(111, 0.9, 'Thêm bớt hạng tử: x⁴ + x² + 1 ≡ (x² - x + 1)(x² + x + 1).', -1.5, 1.5);
+  }
+  // 3) 3-variable identities MUST be checked BEFORE 2-variable identities!
+  if (
+    lesson.branch === 'algebra' &&
+    lesson.sandboxKind !== 'inequality_3d' &&
+    (texCompact.includes('(a+b+c)^2=') || (nameLow.includes('bình phương 3 số')))
+  ) {
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'square_abc',
+      defaultCamera: 'top',
+      params: [
+        { key: 'a', label: 'Cạnh a', min: 1, max: 5, step: 0.5, defaultValue: 3 },
+        { key: 'b', label: 'Cạnh b', min: 1, max: 4, step: 0.5, defaultValue: 2 },
+        { key: 'c', label: 'Cạnh c', min: 0.5, max: 3.5, step: 0.5, defaultValue: 1.5 },
+        { key: 'explode', label: 'Tách 9 mảnh 3×3', min: 0, max: 100, step: 5, defaultValue: 30, unit: '%' },
+      ],
+      preset: { a: 3, b: 2, c: 1.5, explode: 30 },
+      sandboxHint: 'Hình vuông cạnh (a + b + c) tách thành đúng 9 mảnh 2D: a² + b² + c² + 2ab + 2bc + 2ca.',
+    };
+  }
+  if (
+    lesson.branch === 'algebra' &&
+    (texCompact.includes('a^3+b^3+c^3-3abc') || texCompact.includes('a^3+b^3+c^3=3abc') || nameLow.includes('hđt gauss 3'))
+  ) {
+    const isZeroPreset = nameLow.includes('a + b + c = 0') || texCompact.includes('a+b+c=0');
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'gauss_3cubes',
+      defaultCamera: '3d',
+      params: [
+        { key: 'a', label: 'Biến a', min: -3, max: 3.5, step: 0.5, defaultValue: isZeroPreset ? 2 : 2.5 },
+        { key: 'b', label: 'Biến b', min: -3, max: 3.5, step: 0.5, defaultValue: isZeroPreset ? 1 : 1.5 },
+        { key: 'c', label: 'Biến c', min: -3, max: 3.5, step: 0.5, defaultValue: isZeroPreset ? -3 : 1 },
+        { key: 'mode', label: 'Chế độ (0: Gauss, 1: (a+b+c)³)', min: 0, max: 1, step: 1, defaultValue: 0 },
+      ],
+      preset: { a: isZeroPreset ? 2 : 2.5, b: isZeroPreset ? 1 : 1.5, c: isZeroPreset ? -3 : 1, mode: 0 },
+      sandboxHint: 'Kiểm chứng 3D hằng đẳng thức Gauss 3 biến: thử đặt a + b + c = 0 hoặc a = b = c để thấy a³ + b³ + c³ = 3abc!',
+    };
+  }
+  if (
+    lesson.branch === 'algebra' &&
+    (texCompact.includes('a^2+b^2+c^2-ab-bc-ca') || (nameLow.includes('lagrange') && nameLow.includes('hoàn thành bình phương')))
+  ) {
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'lagrange_sq_abc',
+      defaultCamera: 'top',
+      params: [
+        { key: 'a', label: 'Biến a', min: 0.5, max: 5, step: 0.5, defaultValue: 4 },
+        { key: 'b', label: 'Biến b', min: 0.5, max: 5, step: 0.5, defaultValue: 2.5 },
+        { key: 'c', label: 'Biến c', min: 0.5, max: 5, step: 0.5, defaultValue: 1.5 },
+      ],
+      preset: { a: 4, b: 2.5, c: 1.5 },
+      sandboxHint: 'Ba hình vuông (a-b)², (b-c)², (c-a)² luôn không âm ⇒ tổng chia đôi ≥ 0; kéo a = b = c để thấy dấu bằng!',
+    };
+  }
+  if (lesson.branch === 'algebra' && texCompact.includes('(a+b+c)^3')) {
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'gauss_3cubes',
+      defaultCamera: '3d',
+      params: [
+        { key: 'a', label: 'Biến a', min: 0.5, max: 3, step: 0.5, defaultValue: 2 },
+        { key: 'b', label: 'Biến b', min: 0.5, max: 3, step: 0.5, defaultValue: 1.5 },
+        { key: 'c', label: 'Biến c', min: 0.5, max: 3, step: 0.5, defaultValue: 1 },
+        { key: 'mode', label: 'Chế độ (0: Gauss, 1: (a+b+c)³)', min: 0, max: 1, step: 1, defaultValue: 1 },
+      ],
+      preset: { a: 2, b: 1.5, c: 1, mode: 1 },
+      sandboxHint: 'Kiểm chứng 3D khai triển lập phương 3 biến: (a+b+c)³ = a³ + b³ + c³ + 3(a+b)(b+c)(c+a).',
+    };
+  }
+  // 4) Sum & Difference of TWO Cubes (a^3 + b^3 and a^3 - b^3) MUST be checked BEFORE (a ± b)^3!
+  if (
+    lesson.branch === 'algebra' &&
+    (nameLow.includes('tổng hai lập phương') ||
+      nameLow.includes('hđt 6') ||
+      (texCompact.startsWith('a^3+b^3=') && !texCompact.includes('c^3')))
+  ) {
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'a3_plus_b3',
+      defaultCamera: '3d',
+      params: [
+        { key: 'a', label: 'Cạnh a', min: 1.5, max: 3.5, step: 0.5, defaultValue: 2.5 },
+        { key: 'b', label: 'Cạnh b', min: 0.8, max: 2.2, step: 0.2, defaultValue: 1.4 },
+        { key: 'explode', label: 'Tách khối 3D', min: 0, max: 100, step: 5, defaultValue: 45, unit: '%' },
+      ],
+      preset: { a: 2.5, b: 1.4, explode: 45 },
+      sandboxHint: 'Đối chiếu 3D: tổng 2 khối lập phương a³ + b³ bằng đúng lăng trụ cao (a + b) có diện tích đáy (a² - ab + b²).',
+    };
+  }
+  if (
+    lesson.branch === 'algebra' &&
+    (nameLow.includes('hiệu hai lập phương') ||
+      nameLow.includes('hđt 7') ||
+      (texCompact.startsWith('a^3-b^3=') && !texCompact.includes('c^3')))
+  ) {
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'a3_minus_b3',
+      defaultCamera: '3d',
+      params: [
+        { key: 'a', label: 'Cạnh a', min: 2, max: 4, step: 0.5, defaultValue: 3 },
+        { key: 'b', label: 'Cạnh b', min: 0.8, max: 2, step: 0.2, defaultValue: 1.4 },
+        { key: 'explode', label: 'Tách 3 khối hộp', min: 0, max: 100, step: 5, defaultValue: 50, unit: '%' },
+      ],
+      preset: { a: 3, b: 1.4, explode: 50 },
+      sandboxHint: 'Tách phần a³ - b³ thành 3 khối hộp có chung chiều dày (a - b): (a - b)(a² + ab + b²).',
+    };
+  }
+  // 5) Compound 2-var identities linking (a+b)^2 and (a-b)^2 with 4ab
+  if (
+    lesson.branch === 'algebra' &&
+    lesson.sandboxKind !== 'inequality_3d' &&
+    (texCompact.includes('4ab') || (texCompact.includes('(a+b)^2') && texCompact.includes('(a-b)^2')))
+  ) {
+    const isSumMode = texCompact.includes('(a+b)^2+(a-b)^2') && !texCompact.includes('(a+b)^2-(a-b)^2');
+    return {
+      sandboxKind: 'identity_3d',
+      sandboxVariant: 'four_ab_frame',
+      defaultCamera: 'top',
+      params: [
+        { key: 'a', label: 'Cạnh a', min: 1.5, max: 5, step: 0.5, defaultValue: 4 },
+        { key: 'b', label: 'Cạnh b', min: 1, max: 4.5, step: 0.5, defaultValue: 1.5 },
+        { key: 'explode', label: 'Tách 4 HCN ab', min: 0, max: 100, step: 5, defaultValue: 20, unit: '%' },
+        { key: 'mode', label: 'Chế độ (0: Hiệu 4ab, 1: Tổng 2(a²+b²))', min: 0, max: 1, step: 1, defaultValue: isSumMode ? 1 : 0 },
+      ],
+      preset: { a: 4, b: 1.5, explode: 20, mode: isSumMode ? 1 : 0 },
+      sandboxHint: '4 hình chữ nhật ab xếp chong chóng bao quanh hình vuông lõi (a - b)² bên trong (a + b)² ⇒ (a+b)² - (a-b)² = 4ab và (a+b)² ≥ 4ab!',
+    };
+  }
   if (hay.includes('(a+b)^3') || hay.includes('(a + b)^3') || nameLow.includes('lập phương một tổng')) {
     return {
       sandboxKind: 'identity_3d',
@@ -1997,22 +2268,10 @@ export function resolveSubFormulaSim(
   }
   if (
     lesson.branch === 'algebra' &&
-    (hay.includes('a^3 - b^3') || hay.includes('a^3 + b^3'))
+    lesson.sandboxKind !== 'inequality_3d' &&
+    !texCompact.includes('\\le') &&
+    (hay.includes('(a+b)^2') || hay.includes('(a + b)^2') || nameLow.includes('bình phương một tổng'))
   ) {
-    return {
-      sandboxKind: 'identity_3d',
-      sandboxVariant: 'a3_minus_b3',
-      defaultCamera: '3d',
-      params: [
-        { key: 'a', label: 'Cạnh a', min: 2, max: 4, step: 0.5, defaultValue: 3 },
-        { key: 'b', label: 'Cạnh b', min: 0.8, max: 2, step: 0.2, defaultValue: 1.4 },
-        { key: 'explode', label: 'Tách 3 khối hộp', min: 0, max: 100, step: 5, defaultValue: 50, unit: '%' },
-      ],
-      preset: { a: 3, b: 1.4, explode: 50 },
-      sandboxHint: 'Tách phần a³ - b³ thành 3 khối hộp có chung chiều dày (a - b).',
-    };
-  }
-  if (lesson.branch === 'algebra' && (hay.includes('(a+b)^2') || hay.includes('(a + b)^2') || nameLow.includes('bình phương một tổng'))) {
     return {
       sandboxKind: 'identity_3d',
       sandboxVariant: 'square_ab',
@@ -2028,6 +2287,7 @@ export function resolveSubFormulaSim(
   }
   if (
     lesson.branch === 'algebra' &&
+    lesson.sandboxKind !== 'inequality_3d' &&
     !nameLow.includes('finsler') &&
     !nameLow.includes('weitzenböck') &&
     (hay.includes('(a-b)^2') || hay.includes('(a - b)^2') || nameLow.includes('bình phương một hiệu'))
@@ -2045,7 +2305,11 @@ export function resolveSubFormulaSim(
       sandboxHint: 'Trực quan hóa (a - b)² = a² - 2ab + b² bằng cắt ghép diện tích 2D.',
     };
   }
-  if (lesson.branch === 'algebra' && (hay.includes('a^2 - b^2') || nameLow.includes('hiệu hai bình phương'))) {
+  if (
+    lesson.branch === 'algebra' &&
+    lesson.sandboxKind !== 'inequality_3d' &&
+    (hay.includes('a^2 - b^2') || nameLow.includes('hiệu hai bình phương'))
+  ) {
     return {
       sandboxKind: 'identity_3d',
       sandboxVariant: 'a2_minus_b2',
@@ -2062,18 +2326,27 @@ export function resolveSubFormulaSim(
   if (
     !nameLow.includes('giới hạn') &&
     !nameLow.includes('vô cùng bé') &&
+    !nameLow.includes('lãi kép') &&
+    !nameLow.includes('phân rã') &&
+    !nameLow.includes('hyperbolic') &&
+    !nameLow.includes('định nghĩa') &&
+    !nameLow.includes('giá trị cơ bản') &&
+    !nameLow.includes('bpt') &&
+    !nameLow.includes('logarit hóa') &&
     (hay.includes('\\log') || hay.includes('\\ln(') || nameLow.includes('logarit'))
   ) {
     if (nameLow.includes('đổi cơ số') || nameLow.includes('dây chuyền')) {
       return makeIdentityLabSim(106, 1.6, 'Đổi cơ số logarit: log₂(x) ≡ ln(x) / ln(2) trên toàn miền x > 0.', 0.3, 3.3);
     }
-    if (nameLow.includes('lũy thừa') || hay.includes('x^{\\alpha}')) {
+    if (nameLow.includes('lũy thừa') || hay.includes('x^{\\alpha}') || texCompact.includes('u^{2k}')) {
       return makeIdentityLabSim(105, 1.6, 'Quy tắc lũy thừa logarit: ln(x²) ≡ 2·ln(x) với mọi x > 0.', 0.35, 3.3);
     }
     if (nameLow.includes('thương') && !nameLow.includes('tích')) {
       return makeIdentityLabSim(104, 1.8, 'Logarit của thương: ln(x/2) ≡ ln(x) - ln(2).', 0.3, 3.3);
     }
-    return makeIdentityLabSim(14, 1.5, 'Quy tắc logarit: ln(2x) ≡ ln(2) + ln(x) tịnh tiến đều theo trục tung.', 0.25, 3.3);
+    if (nameLow.includes('tích') || texCompact.includes('(xy)') || texCompact.includes('(ab)') || texCompact.includes('ln(2x)')) {
+      return makeIdentityLabSim(14, 1.5, 'Quy tắc logarit của tích: ln(2x) ≡ ln(2) + ln(x) tịnh tiến đều theo trục tung.', 0.25, 3.3);
+    }
   }
   if (hay.includes('moivre') || hay.includes('e^{i') || nameLow.includes('số phức') || nameLow.includes('môđun')) {
     return {
@@ -2270,6 +2543,20 @@ export function resolveSubFormulaSim(
       ],
       preset: { r: 2.5, planeH: 1.25 },
       sandboxHint: 'Giao tuyến mặt cầu và mặt phẳng trong Oxyz: r² = R² - d².',
+    };
+  }
+  if (nameLow.includes('pythagore 3d') || texCompact.includes('d^2=a^2+b^2+c^2')) {
+    return {
+      sandboxKind: 'pythagoras_3d',
+      sandboxVariant: 'box_diag_3d',
+      defaultCamera: '3d',
+      params: [
+        { key: 'a', label: 'Chiều dài a', min: 1.5, max: 6, step: 0.5, defaultValue: 4 },
+        { key: 'b', label: 'Chiều rộng b', min: 1.5, max: 6, step: 0.5, defaultValue: 3 },
+        { key: 'c', label: 'Chiều cao c', min: 1.5, max: 6, step: 0.5, defaultValue: 2.5 },
+      ],
+      preset: { a: 4, b: 3, c: 2.5 },
+      sandboxHint: 'Định lý Pythagore 3D trong hình hộp chữ nhật: đường chéo không gian d² = (a² + b²) + c².',
     };
   }
   if (nameLow.includes('pythagore') && !nameLow.includes('đường tròn đơn vị') && !nameLow.includes('lượng giác')) {

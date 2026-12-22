@@ -5,11 +5,47 @@ import { EnglishVocabItem, TranslateResult } from '../../core/types';
 import { fireAnimationTrigger, previewClip } from '../../core/animationBinder';
 import { spawnParticles } from '../../core/particles';
 import { playAlertBeep, playSuccessChimeSound } from '../../core/soundFx';
-import { speakEnglishTts, stopDuckVoiceTts } from './voiceTts';
+import {
+  isEnglishVoiceMuted,
+  setEnglishVoiceMuted,
+  speakEnglishTts,
+  stopDuckVoiceTts,
+} from './voiceTts';
 import { englishCoachModalHtml } from '../components/englishCoachModal';
 import { ENGLISH_GRAMMAR_LESSONS, GRAMMAR_CATEGORIES } from './englishGrammar/index';
 import { initEnglishGrammarTab, refreshEnglishGrammarTab } from './englishGrammar/grammarUi';
+import {
+  initAlphabetLatinTab,
+  refreshAlphabetLatinTab,
+  stopAlphabetAutoPlay,
+} from './englishGrammar/alphabetLatinUi';
+import {
+  initBilingualDialogueTab,
+  refreshBilingualDialogueTab,
+  stopBilingualDialoguePlayback,
+  type AiDialogueGenOptions,
+  type DialogueWordLookupResult,
+} from './englishGrammar/bilingualDialogueUi';
+import type { BilingualDialogueScenario } from './englishGrammar/bilingualDialogueData';
 import { OFFLINE_ENGLISH_DECK } from './englishGrammar/offlineVocabDeck';
+import {
+  buildLemmaCandidates,
+  collectUnresolvedScenarioWords,
+  getMassiveDictCount,
+  lookupQuickWordSync,
+  preloadMassiveOfflineDict,
+  saveQuickWordCacheEntry,
+  searchMassiveDictPrefix,
+} from './englishGrammar/quickWordDict';
+import {
+  drawHybridOfflineBatch,
+  drawHybridOfflineFlashcard,
+  getFlashcardsBankCount,
+  preloadExamplesBank,
+  preloadExtraDialogues,
+  preloadFlashcardsBank,
+} from './englishGrammar/offlineBanksLoader';
+import { buildThreeFlashcardExamples } from './englishGrammar/vocabExamplesEngine';
 import {
   formatPosLabelVi,
   normalizePosGroup,
@@ -17,15 +53,29 @@ import {
 } from './englishGrammar/wordFamilyEngine';
 import {
   askEnglishCoachAi,
-  getCurrentEnglishVocabItem,
   playEnglishVocabAudio,
   setCurrentEnglishVocabItem,
   translateEnglishItemToVi,
 } from '../../backend/assistant';
+import {
+  buildOfflineVocabIllustration,
+  cycleVocabImageIndex,
+  EnglishVocabImage,
+  getCachedVocabImagesSync,
+  getSelectedImageIndex,
+  getVocabImagePackStatus,
+  isVocabImagesEnabled,
+  prefetchVocabImages,
+  removeCustomVocabImage,
+  resolveVocabImages,
+  saveCustomVocabImageFile,
+  setVocabImagesEnabled,
+  syncVocabImagePack,
+} from './englishVocabImageService';
 
-export type EngCoachTab = 'learn' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
+export type EngCoachTab = 'learn' | 'alphabet' | 'dialogue' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
-type QuizMode = 'mc' | 'vi2en' | 'cloze' | 'dictation' | 'grammar';
+type QuizMode = 'mc' | 'vi2en' | 'image' | 'cloze' | 'dictation' | 'grammar';
 type EngTheme = 'dark' | 'light';
 
 interface EngStreakMeta {
@@ -51,10 +101,33 @@ interface EngCoachHost {
 const STREAK_STORAGE_KEY = 'mate_eng_streak_v1';
 const TRANS_HISTORY_KEY = 'mate_eng_trans_history_v1';
 const ENG_THEME_STORAGE_KEY = 'mate_eng_theme_v1';
+const SEEN_WORDS_STORAGE_KEY = 'mate_eng_seen_words_v1';
+const ENG_FILTERS_STORAGE_KEY = 'mate_eng_filters_v1';
+const FRONT_VI_STORAGE_KEY = 'mate_eng_front_vi_v1';
+const CUSTOM_FC_DECKS_STORAGE_KEY = 'mate_eng_custom_fc_decks_v1';
+const MAX_PERSISTED_SEEN_WORDS = 1500;
+const AUTOPLAY_INTERVAL_MS = 6000;
+
+interface CustomAiFlashcardDeck {
+  id: string;
+  title: string;
+  level: string;
+  createdAt: number;
+  cards: EnglishVocabItem[];
+}
+
+let customAiDecks: CustomAiFlashcardDeck[] = [];
+const customAiDeckCursors = new Map<string, number>();
+let fcAiDrawerOpen = false;
+let fcAiGenerating = false;
 let activeEngTheme: EngTheme = 'dark';
 let isEngExpanded = false;
 let isEngMinimized = false;
 let savedEngBox: { left: string; top: string; width: string; height: string; transform: string } | null = null;
+let frontQuickViVisible = true;
+let cardHistoryStack: EnglishVocabItem[] = [];
+let autoPlayActive = false;
+let autoPlayTimer: number | null = null;
 
 interface EngTransHistoryItem {
   source: string;
@@ -81,7 +154,398 @@ let searchDebounceTimer: number | null = null;
 let prefetchQueue: EnglishVocabItem[] = [];
 let prefetchFilterKey = '';
 let prefetchInFlight = false;
+let seenWordsHydrated = false;
 const recentDrawnWords: string[] = [];
+const persistedSeenSet = new Set<string>();
+
+function hydrateSeenWordsOnce() {
+  if (seenWordsHydrated) return;
+  seenWordsHydrated = true;
+  try {
+    const raw = window.localStorage.getItem(SEEN_WORDS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const w of parsed) {
+          if (typeof w === 'string' && w.trim()) {
+            const low = w.trim().toLowerCase();
+            if (!persistedSeenSet.has(low)) {
+              persistedSeenSet.add(low);
+              recentDrawnWords.push(low);
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore corrupted history
+  }
+}
+
+function recordSeenVocabWord(word?: string) {
+  hydrateSeenWordsOnce();
+  const low = (word || '').trim().toLowerCase();
+  if (!low) return;
+  const idx = recentDrawnWords.indexOf(low);
+  if (idx !== -1) recentDrawnWords.splice(idx, 1);
+  recentDrawnWords.push(low);
+  persistedSeenSet.add(low);
+  while (recentDrawnWords.length > MAX_PERSISTED_SEEN_WORDS) {
+    const removed = recentDrawnWords.shift();
+    if (removed) persistedSeenSet.delete(removed);
+  }
+  try {
+    window.localStorage.setItem(SEEN_WORDS_STORAGE_KEY, JSON.stringify(recentDrawnWords));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+function buildAllExcludedWordsSet(): Set<string> {
+  hydrateSeenWordsOnce();
+  const set = new Set<string>(persistedSeenSet);
+  if (currentCard?.word) set.add(currentCard.word.toLowerCase());
+  srsDeck.forEach((w) => {
+    if (w?.word) set.add(w.word.toLowerCase());
+  });
+  prefetchQueue.forEach((w) => {
+    if (w?.word) set.add(w.word.toLowerCase());
+  });
+  return set;
+}
+
+function persistActiveFlashcardFilters() {
+  try {
+    const f = getActiveFlashcardFilters();
+    window.localStorage.setItem(
+      ENG_FILTERS_STORAGE_KEY,
+      JSON.stringify({ topic: f.topic, level: f.level, pos: f.pos })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+function loadCustomAiDecks(): void {
+  try {
+    const raw = window.localStorage.getItem(CUSTOM_FC_DECKS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      customAiDecks = parsed.filter(
+        (d) => d && typeof d.id === 'string' && typeof d.title === 'string' && Array.isArray(d.cards) && d.cards.length > 0
+      );
+    }
+  } catch {
+    customAiDecks = [];
+  }
+}
+
+function saveCustomAiDecks(): void {
+  try {
+    window.localStorage.setItem(CUSTOM_FC_DECKS_STORAGE_KEY, JSON.stringify(customAiDecks.slice(0, 25)));
+  } catch {
+    // ignore storage quota
+  }
+}
+
+function getSelectedAiDeck(): CustomAiFlashcardDeck | null {
+  const topic =
+    (document.getElementById('eng-coach-topic-select') as HTMLSelectElement | null)?.value || '';
+  if (!topic.startsWith('ai_deck:')) return null;
+  const deckId = topic.slice('ai_deck:'.length);
+  return customAiDecks.find((d) => d.id === deckId) || null;
+}
+
+function syncCustomAiTopicOptions(): void {
+  const group = document.getElementById('eng-fc-ai-topics-group') as HTMLOptGroupElement | null;
+  const select = document.getElementById('eng-coach-topic-select') as HTMLSelectElement | null;
+  if (!group || !select) return;
+  const prevVal = select.value;
+  group.innerHTML = '';
+  if (customAiDecks.length === 0) {
+    group.style.display = 'none';
+  } else {
+    group.style.display = '';
+    for (const d of customAiDecks) {
+      const opt = document.createElement('option');
+      opt.value = `ai_deck:${d.id}`;
+      opt.textContent = `[AI] ${d.title} (${d.cards.length} từ)`;
+      group.appendChild(opt);
+    }
+  }
+  if (prevVal && Array.from(select.options).some((o) => o.value === prevVal)) {
+    select.value = prevVal;
+  }
+  syncDeleteAiDeckBtnVisibility();
+}
+
+function syncDeleteAiDeckBtnVisibility(): void {
+  const delBtn = document.getElementById('btn-eng-fc-ai-delete') as HTMLButtonElement | null;
+  if (!delBtn) return;
+  delBtn.style.display = getSelectedAiDeck() ? '' : 'none';
+}
+
+function setFcAiStatus(msg: string, isError = false): void {
+  const el = document.getElementById('eng-fc-ai-status');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    el.classList.remove('is-error');
+    return;
+  }
+  el.style.display = 'block';
+  el.textContent = msg;
+  el.classList.toggle('is-error', isError);
+}
+
+function formatHybridBankSummary(): string {
+  const totalCards = OFFLINE_ENGLISH_DECK.length + getFlashcardsBankCount();
+  if (totalCards >= 1000) {
+    return `${(totalCards / 1000).toFixed(1)}K thẻ`;
+  }
+  return `${totalCards} thẻ`;
+}
+
+function updateHybridDefaultBadge(): void {
+  const badge = document.getElementById('eng-fc-speed-badge');
+  if (!badge) return;
+  if (badge.textContent?.includes('180 từ sẵn')) {
+    badge.textContent = `Hybrid 0ms • Kho ${formatHybridBankSummary()} + 100K từ + Live API`;
+  }
+}
+
+function parseAiFlashcardDeckReply(
+  rawReply: string,
+  topicTitle: string,
+  requestedLevel: string,
+  requestedCount: number
+): EnglishVocabItem[] {
+  const cleaned = (rawReply || '').replace(/```[a-z]*\s*/gi, '').replace(/```/g, '').trim();
+  if (!cleaned) return [];
+  const normLevel = (v?: string): string => {
+    const up = (v || '').trim().toUpperCase();
+    if (['A1', 'A2', 'B1', 'B2', 'C1', 'C2'].includes(up)) return up;
+    return requestedLevel && requestedLevel !== 'auto' ? requestedLevel : 'B1';
+  };
+  const cleanField = (s?: string) => (s || '').replace(/^[\s*"'`]+|[\s*"'`]+$/g, '').trim();
+
+  const cards: EnglishVocabItem[] = [];
+  const seen = new Set<string>();
+  const pushCard = (c: Partial<EnglishVocabItem>) => {
+    const word = cleanField(c.word);
+    if (!word || word.length < 2 || word.length > 48) return;
+    const key = word.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    cards.push({
+      word,
+      phonetic: cleanField(c.phonetic) || '',
+      part_of_speech: cleanField(c.part_of_speech) || 'noun',
+      level: normLevel(c.level),
+      topic: topicTitle,
+      meaning_vi: cleanField(c.meaning_vi) || 'Chưa có nghĩa tiếng Việt',
+      definition_en: cleanField(c.definition_en) || '',
+      example_en: cleanField(c.example_en) || '',
+      example_vi: cleanField(c.example_vi) || '',
+      audio_url: '',
+      synonyms: Array.isArray(c.synonyms) ? c.synonyms.map((s) => cleanField(s)).filter(Boolean).slice(0, 4) : [],
+    });
+  };
+
+  // Tier 1: Resilient pipe-delimited CARD || ... format
+  const lines = cleaned.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (const line of lines) {
+    if (!line.includes('|')) continue;
+    const sep = line.includes('||') ? /\s*\|\|\s*/ : /\s*\|\s*/;
+    const cols = line.split(sep).map((c) => cleanField(c));
+    const offset = /^CARD\b/i.test(cols[0] || '') || /^\d+\.?$/.test(cols[0] || '') ? 1 : 0;
+    const word = cols[offset] || '';
+    const ipa = cols[offset + 1] || '';
+    const pos = cols[offset + 2] || '';
+    const lvl = cols[offset + 3] || '';
+    const vi = cols[offset + 4] || '';
+    const defEn = cols[offset + 5] || '';
+    const exEn = cols[offset + 6] || '';
+    const exVi = cols[offset + 7] || '';
+    const synRaw = cols[offset + 8] || '';
+    if (word && vi && !/^word$/i.test(word)) {
+      pushCard({
+        word,
+        phonetic: ipa,
+        part_of_speech: pos,
+        level: lvl,
+        meaning_vi: vi,
+        definition_en: defEn,
+        example_en: exEn,
+        example_vi: exVi,
+        synonyms: synRaw ? synRaw.split(/[,;]/).map((s) => s.trim()).filter(Boolean) : [],
+      });
+    }
+    if (cards.length >= requestedCount) break;
+  }
+
+  // Tier 2: Tolerant JSON array fallback
+  if (cards.length < 2 && cleaned.includes('{')) {
+    try {
+      const a = cleaned.indexOf('[');
+      const b = cleaned.lastIndexOf(']');
+      if (a !== -1 && b > a) {
+        const arr = JSON.parse(cleaned.slice(a, b + 1).replace(/,\s*([}\]])/g, '$1'));
+        if (Array.isArray(arr)) {
+          for (const it of arr) {
+            if (!it || typeof it !== 'object') continue;
+            pushCard({
+              word: String(it.word || ''),
+              phonetic: String(it.phonetic || it.ipa || ''),
+              part_of_speech: String(it.part_of_speech || it.pos || 'noun'),
+              level: String(it.level || ''),
+              meaning_vi: String(it.meaning_vi || it.meaningVi || ''),
+              definition_en: String(it.definition_en || it.defEn || ''),
+              example_en: String(it.example_en || it.exEn || ''),
+              example_vi: String(it.example_vi || it.exVi || ''),
+              synonyms: Array.isArray(it.synonyms) ? it.synonyms.map(String) : [],
+            });
+            if (cards.length >= requestedCount) break;
+          }
+        }
+      }
+    } catch {
+      // fall through to Tier 3
+    }
+  }
+
+  // Tier 3: Simple "1. word (/ipa/) - meaning" fallback
+  if (cards.length < 2) {
+    for (const line of lines) {
+      const m = line.match(/^(?:\d+[.)]\s*|[-*]\s*)?([A-Za-z][A-Za-z\s'-]{1,32}?)(?:\s*\(([^)]+)\))?\s*[-–—:]\s*(.+)$/);
+      if (!m) continue;
+      pushCard({
+        word: m[1],
+        phonetic: m[2] && m[2].includes('/') ? m[2] : '',
+        meaning_vi: m[3],
+      });
+      if (cards.length >= requestedCount) break;
+    }
+  }
+
+  return cards.slice(0, requestedCount);
+}
+
+async function handleCreateAiFlashcardTopic(): Promise<void> {
+  if (fcAiGenerating) return;
+  const topicInp = document.getElementById('eng-fc-ai-topic') as HTMLInputElement | null;
+  const countSel = document.getElementById('eng-fc-ai-count') as HTMLSelectElement | null;
+  const levelSel = document.getElementById('eng-fc-ai-level') as HTMLSelectElement | null;
+  const createBtn = document.getElementById('btn-eng-fc-ai-create') as HTMLButtonElement | null;
+
+  const topic = (topicInp?.value || '').trim();
+  if (!topic) {
+    setFcAiStatus('[WARN] Hãy nhập tên chủ đề cần tạo bộ Flashcard (vd: Y tế, Phỏng vấn Backend, Xuất nhập khẩu).', true);
+    topicInp?.focus();
+    return;
+  }
+
+  const count = Math.max(4, Math.min(24, Number(countSel?.value || 10) || 10));
+  const level = levelSel?.value || 'auto';
+
+  fcAiGenerating = true;
+  if (createBtn) {
+    createBtn.disabled = true;
+    createBtn.textContent = 'Đang tạo...';
+  }
+  setFcAiStatus(`[AI] Đang tạo bộ ${count} Flashcard cho chủ đề "${topic}"${level !== 'auto' ? ` (cấp ${level})` : ''}...`);
+
+  try {
+    const systemPrompt = [
+      'You are an expert English-Vietnamese lexicographer and vocabulary curriculum author.',
+      'Follow the exact plain-text pipe format requested by the user.',
+      'Do NOT output JSON, do NOT output markdown fences, do NOT output emojis, and do NOT add extra intro or outro text.',
+    ].join(' ');
+    const prompt = [
+      `Generate EXACTLY ${count} high-value, practical English vocabulary flashcards for topic: "${topic}"${level !== 'auto' ? ` at CEFR level ${level}` : ''}.`,
+      'Output ONLY lines in this exact format (use " || " as separator):',
+      'CARD || <english word or collocation> || <IPA /.../> || <noun/verb/adjective/adverb> || <A2/B1/B2/C1> || <concise accurate Vietnamese meaning> || <short English definition> || <natural English example sentence> || <accurate Vietnamese translation of example> || <synonym1, synonym2>',
+      `Write all ${count} CARD lines now with diverse, useful vocabulary.`,
+    ].join('\n');
+
+    const res = await askEnglishCoachAi('English Vocabulary Deck Writer', prompt, [], systemPrompt);
+    const cards = parseAiFlashcardDeckReply(res.reply || '', topic, level, count);
+    if (cards.length < 2) {
+      setFcAiStatus('[ERROR] AI trả về định dạng chưa hợp lệ hoặc chưa kết nối AI. Hãy thử lại hoặc kiểm tra API Key trong Cài Đặt.', true);
+      return;
+    }
+
+    const newDeck: CustomAiFlashcardDeck = {
+      id: `deck-${Date.now()}`,
+      title: topic,
+      level: level === 'auto' ? cards[0]?.level || 'B1' : level,
+      createdAt: Date.now(),
+      cards,
+    };
+    customAiDecks.unshift(newDeck);
+    saveCustomAiDecks();
+    syncCustomAiTopicOptions();
+
+    const topicSel = document.getElementById('eng-coach-topic-select') as HTMLSelectElement | null;
+    if (topicSel) topicSel.value = `ai_deck:${newDeck.id}`;
+    syncDeleteAiDeckBtnVisibility();
+    persistActiveFlashcardFilters();
+
+    customAiDeckCursors.set(newDeck.id, 1);
+    prefetchQueue = cards.slice(1);
+    prefetchFilterKey = getActiveFlashcardFilters().key;
+    updatePrefetchPillUi();
+
+    renderFlashcard(cards[0], true);
+    playEnglishVocabAudio(cards[0], { slow: false });
+    setFlashcardSpeedBadge(`[AI CHỦ ĐỀ • ${topic} • 1/${cards.length} thẻ • ${res.engine}]`);
+    setFcAiStatus(`[THÀNH CÔNG] Đã tạo chủ đề "${topic}" (${cards.length} thẻ) và thêm vào menu Chủ đề!`);
+    if (topicInp) topicInp.value = '';
+    playSuccessChimeSound(appState.posX);
+  } catch (err) {
+    setFcAiStatus(`[ERROR] Không tạo được chủ đề AI: ${String(err)}`, true);
+  } finally {
+    fcAiGenerating = false;
+    if (createBtn) {
+      createBtn.disabled = false;
+      createBtn.textContent = 'Tạo Bộ Thẻ';
+    }
+  }
+}
+
+function handleDeleteSelectedAiDeck(): void {
+  const deck = getSelectedAiDeck();
+  if (!deck) return;
+  customAiDecks = customAiDecks.filter((d) => d.id !== deck.id);
+  customAiDeckCursors.delete(deck.id);
+  saveCustomAiDecks();
+  const topicSel = document.getElementById('eng-coach-topic-select') as HTMLSelectElement | null;
+  if (topicSel) topicSel.value = 'random';
+  syncCustomAiTopicOptions();
+  persistActiveFlashcardFilters();
+  prefetchQueue = [];
+  prefetchFilterKey = '';
+  setFcAiStatus(`[INFO] Đã xóa chủ đề AI "${deck.title}".`);
+  void handleDrawRandomCard();
+}
+
+function restoreSavedFlashcardFilters() {
+  try {
+    const raw = window.localStorage.getItem(ENG_FILTERS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { topic?: string; level?: string; pos?: string };
+    const topicEl = document.getElementById('eng-coach-topic-select') as HTMLSelectElement | null;
+    const levelEl = document.getElementById('eng-coach-level-select') as HTMLSelectElement | null;
+    const posEl = document.getElementById('eng-coach-pos-select') as HTMLSelectElement | null;
+    if (topicEl && parsed.topic) topicEl.value = parsed.topic;
+    if (levelEl && typeof parsed.level === 'string') levelEl.value = parsed.level;
+    if (posEl && parsed.pos) posEl.value = parsed.pos;
+  } catch {
+    // ignore
+  }
+}
 
 function setFlashcardSpeedBadge(text: string) {
   const el = document.getElementById('eng-fc-speed-badge');
@@ -90,7 +554,159 @@ function setFlashcardSpeedBadge(text: string) {
 
 function updatePrefetchPillUi() {
   const el = document.getElementById('eng-fc-prefetch-pill');
-  if (el) el.textContent = `Hàng đợi sẵn sàng: ${prefetchQueue.length} thẻ`;
+  if (el) el.textContent = `Hàng đợi: ${prefetchQueue.length} thẻ`;
+}
+
+function escapeHtmlSafe(s: string): string {
+  return (s || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function formatExampleWithHighlightHtml(sentence: string, targetWord: string): string {
+  const safe = escapeHtmlSafe(sentence);
+  const w = (targetWord || '').trim();
+  if (!w || w.length < 2) return safe;
+  const escapedW = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const exactRe = new RegExp(`\\b(${escapedW}[a-z]*)\\b`, 'gi');
+  if (exactRe.test(safe)) {
+    return safe.replace(exactRe, '<mark class="eng-word-hl">$1</mark>');
+  }
+  if (w.length >= 5) {
+    const stem = w.slice(0, Math.max(4, w.length - 2)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const stemRe = new RegExp(`\\b(${stem}[a-z]*)\\b`, 'gi');
+    return safe.replace(stemRe, '<mark class="eng-word-hl">$1</mark>');
+  }
+  return safe;
+}
+
+function extractQuickMeaningVi(item: EnglishVocabItem): string {
+  const raw = (item.meaning_vi || '').trim();
+  if (!raw) return '(Nhấn Dịch AI Sâu để lấy nghĩa tiếng Việt)';
+  // Keep front quick meaning punchy & scannable (up to ~78 chars)
+  const firstClause = raw.split(/\s+-\s+|\s*\|\s*/)[0]?.trim() || raw;
+  return firstClause.length > 82 ? `${firstClause.slice(0, 79).trim()}...` : firstClause;
+}
+
+function readFrontQuickViPref(): boolean {
+  try {
+    const v = window.localStorage.getItem(FRONT_VI_STORAGE_KEY);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+}
+
+function syncFrontQuickViUi() {
+  const btn = document.getElementById('btn-eng-fc-toggle-front-vi');
+  const lbl = document.getElementById('eng-fc-front-vi-label');
+  const viEl = document.getElementById('eng-fc-quick-vi');
+  if (lbl) lbl.textContent = frontQuickViVisible ? 'Nghĩa: Hiện' : 'Nghĩa: Ẩn';
+  btn?.classList.toggle('eng-btn-green', frontQuickViVisible);
+  if (viEl) {
+    viEl.classList.toggle('is-masked', !frontQuickViVisible);
+    viEl.classList.remove('is-revealed');
+  }
+}
+
+function updatePrevCardButtonUi() {
+  const btn = document.getElementById('btn-eng-fc-prev') as HTMLButtonElement | null;
+  if (btn) btn.disabled = cardHistoryStack.length === 0;
+}
+
+function goBackPreviousCard() {
+  const prev = cardHistoryStack.pop();
+  updatePrevCardButtonUi();
+  if (!prev) return;
+  renderFlashcard(prev, true, false);
+  playEnglishVocabAudio(prev, { slow: false });
+}
+
+function updateSm2AndMasteryUi(item: EnglishVocabItem) {
+  const savedMatch = srsDeck.find((s) => s.word.toLowerCase() === item.word.toLowerCase());
+  const mastery = savedMatch?.mastery_level ?? item.mastery_level ?? 0;
+  const badge = document.getElementById('eng-fc-mastery-badge');
+  if (badge) {
+    if (!savedMatch && mastery === 0) {
+      badge.textContent = 'Từ mới';
+      badge.className = 'badge eng-mastery-pill is-new';
+    } else if (mastery >= 4) {
+      badge.textContent = `Thành thạo • Lv.${mastery}`;
+      badge.className = 'badge eng-mastery-pill is-mastered';
+    } else {
+      badge.textContent = `${masteryLabel(mastery)} • Lv.${mastery}`;
+      badge.className = 'badge eng-mastery-pill is-learning';
+    }
+  }
+  const setHint = (id: string, txt: string) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  };
+  const hardDays = mastery <= 1 ? 1 : Math.min(4, mastery);
+  const goodDays = mastery === 0 ? 3 : mastery === 1 ? 4 : mastery === 2 ? 7 : Math.min(21, mastery * 5);
+  const easyDays = mastery === 0 ? 7 : Math.min(30, goodDays + 5);
+  setHint('eng-q1-hint', 'Ôn ngay');
+  setHint('eng-q3-hint', `${hardDays} ngày`);
+  setHint('eng-q4-hint', `${goodDays} ngày`);
+  setHint('eng-q5-hint', `${easyDays} ngày`);
+}
+
+function stopFlashcardAutoPlay() {
+  autoPlayActive = false;
+  if (autoPlayTimer !== null) {
+    window.clearTimeout(autoPlayTimer);
+    autoPlayTimer = null;
+  }
+  const btn = document.getElementById('btn-eng-fc-autoplay');
+  const lbl = document.getElementById('eng-fc-autoplay-label');
+  const bar = document.getElementById('eng-fc-autoplay-bar');
+  btn?.classList.remove('eng-btn-accent', 'active');
+  if (lbl) lbl.textContent = 'Tự Chạy';
+  if (bar) {
+    bar.style.transition = 'none';
+    bar.style.width = '0%';
+  }
+}
+
+function scheduleNextAutoPlayTick() {
+  if (!autoPlayActive || !appState.isEnglishCoachOpen || activeTab !== 'learn') {
+    stopFlashcardAutoPlay();
+    return;
+  }
+  const bar = document.getElementById('eng-fc-autoplay-bar');
+  if (bar) {
+    bar.style.transition = 'none';
+    bar.style.width = '0%';
+    void bar.offsetWidth;
+    bar.style.transition = `width ${AUTOPLAY_INTERVAL_MS}ms linear`;
+    bar.style.width = '100%';
+  }
+  if (autoPlayTimer !== null) window.clearTimeout(autoPlayTimer);
+  autoPlayTimer = window.setTimeout(() => {
+    if (!autoPlayActive || !appState.isEnglishCoachOpen || activeTab !== 'learn') {
+      stopFlashcardAutoPlay();
+      return;
+    }
+    void handleDrawRandomCard().finally(() => {
+      if (autoPlayActive) scheduleNextAutoPlayTick();
+    });
+  }, AUTOPLAY_INTERVAL_MS);
+}
+
+function toggleFlashcardAutoPlay() {
+  if (autoPlayActive) {
+    stopFlashcardAutoPlay();
+    return;
+  }
+  autoPlayActive = true;
+  const btn = document.getElementById('btn-eng-fc-autoplay');
+  const lbl = document.getElementById('eng-fc-autoplay-label');
+  btn?.classList.add('eng-btn-accent', 'active');
+  if (lbl) lbl.textContent = 'Đang Chạy...';
+  if (currentCard) playEnglishVocabAudio(currentCard, { slow: false });
+  scheduleNextAutoPlayTick();
 }
 
 function getActiveFlashcardFilters(): { topic: string; level: string; pos: string; key: string } {
@@ -113,9 +729,44 @@ function pickLocalFlashcard(
   topic: string,
   level: string,
   pos: string,
-  excludeSet: Set<string>
+  excludeSet: Set<string>,
+  strictUnseenOnly = false
 ): EnglishVocabItem | null {
-  const combined = [...OFFLINE_ENGLISH_DECK, ...srsDeck];
+  // Custom AI deck takes priority when selected
+  if (topic.startsWith('ai_deck:')) {
+    const deck = customAiDecks.find((d) => `ai_deck:${d.id}` === topic);
+    if (deck && deck.cards.length > 0) {
+      const filtered = deck.cards.filter(
+        (c) =>
+          (!level || (c.level || '').toUpperCase() === level.toUpperCase()) &&
+          itemMatchesPosFilter(c, pos)
+      );
+      const pool = filtered.length > 0 ? filtered : deck.cards;
+      const cur = customAiDeckCursors.get(deck.id) ?? 0;
+      const pick = pool[cur % pool.length];
+      customAiDeckCursors.set(deck.id, (cur + 1) % pool.length);
+      return pick || null;
+    }
+  }
+
+  // 1. Try curated 300-word rich deck first (mix 50/50 with 47,393-card bank once loaded!)
+  const bankLoaded = getFlashcardsBankCount() > 0;
+  const preferMassiveNow = bankLoaded && Math.random() < 0.65;
+
+  const tryMassiveBank = (): EnglishVocabItem | null =>
+    drawHybridOfflineFlashcard({
+      topic: topic === 'random' ? 'all' : topic,
+      level,
+      pos: pos === 'adj' ? 'adjective' : pos === 'adv' ? 'adverb' : pos,
+      excludeSet,
+    });
+
+  if (preferMassiveNow) {
+    const bankPick = tryMassiveBank();
+    if (bankPick) return bankPick;
+  }
+
+  const combined = [...OFFLINE_ENGLISH_DECK];
   const strict = combined.filter((w) => {
     const k = w.word.toLowerCase();
     if (excludeSet.has(k)) return false;
@@ -127,6 +778,11 @@ function pickLocalFlashcard(
   if (strict.length > 0) {
     return strict[Math.floor(Math.random() * strict.length)];
   }
+
+  // 2. Draw seamlessly in 0ms from the 47,393-card offline flashcard bank!
+  const bankPick = tryMassiveBank();
+  if (bankPick) return bankPick;
+
   const relaxed = combined.filter((w) => {
     const k = w.word.toLowerCase();
     if (excludeSet.has(k)) return false;
@@ -135,6 +791,11 @@ function pickLocalFlashcard(
   });
   if (relaxed.length > 0) {
     return relaxed[Math.floor(Math.random() * relaxed.length)];
+  }
+  if (strictUnseenOnly) return null;
+  const anyUnseen = combined.filter((w) => !excludeSet.has(w.word.toLowerCase()));
+  if (anyUnseen.length > 0) {
+    return anyUnseen[Math.floor(Math.random() * anyUnseen.length)];
   }
   return OFFLINE_ENGLISH_DECK[Math.floor(Math.random() * OFFLINE_ENGLISH_DECK.length)] || null;
 }
@@ -145,52 +806,76 @@ async function refillPrefetchQueue() {
     prefetchQueue = [];
     prefetchFilterKey = filters.key;
   }
+  // Custom AI deck manages its own queue locally (no external API needed)
+  if (filters.topic.startsWith('ai_deck:')) {
+    updatePrefetchPillUi();
+    return;
+  }
   updatePrefetchPillUi();
-  if (prefetchInFlight || prefetchQueue.length >= 3) return;
+  if (prefetchInFlight || prefetchQueue.length >= 6) return;
   prefetchInFlight = true;
   try {
     const targetKey = filters.key;
-    // 1. Try 1 fast remote API card in background (non-blocking for user)
-    const excludeWords = [
-      ...srsDeck.slice(0, 60).map((w) => w.word),
-      ...recentDrawnWords.slice(-20),
-      ...prefetchQueue.map((w) => w.word),
-    ];
-    if (filters.pos === 'all') {
-      try {
-        const fetched = await invoke<EnglishVocabItem>('fetch_real_english_lesson', {
-          topic: filters.topic,
-          level: filters.level || null,
-          excludeWords,
-        });
-        if (fetched && fetched.word && prefetchFilterKey === targetKey) {
-          let ready = fetched;
-          if (!ready.meaning_vi || ready.meaning_vi.toLowerCase() === ready.word.toLowerCase()) {
-            ready = await translateEnglishItemToVi(ready, false).catch(() => ready);
-          }
-          if (!prefetchQueue.some((q) => q.word.toLowerCase() === ready.word.toLowerCase())) {
-            prefetchQueue.push(ready);
-          }
+    const excludeSet = buildAllExcludedWordsSet();
+
+    // 1. INSTANT HYBRID FILL (0ms): fill up to 5 cards immediately from 47.6K offline bank + curated deck
+    const mappedPos =
+      filters.pos === 'adj' ? 'adjective' : filters.pos === 'adv' ? 'adverb' : filters.pos;
+    if (prefetchQueue.length < 5 && getFlashcardsBankCount() > 0) {
+      const batch = drawHybridOfflineBatch({
+        topic: filters.topic === 'random' ? 'all' : filters.topic,
+        level: filters.level,
+        pos: mappedPos,
+        excludeSet,
+        count: Math.max(0, 5 - prefetchQueue.length),
+      });
+      for (const item of batch) {
+        if (prefetchFilterKey !== targetKey) break;
+        const low = item.word.toLowerCase();
+        if (!excludeSet.has(low)) {
+          excludeSet.add(low);
+          prefetchQueue.push(item);
         }
-      } catch {
-        // Offline / slow remote -> fill cleanly from curated 180-word deck below
       }
     }
-    // 2. Top up remaining slots instantly from 180-word curated deck so next click is always 0ms!
-    const excludeSet = new Set<string>([
-      ...(currentCard ? [currentCard.word.toLowerCase()] : []),
-      ...recentDrawnWords.slice(-24).map((w) => w.toLowerCase()),
-      ...prefetchQueue.map((w) => w.word.toLowerCase()),
-    ]);
-    while (prefetchQueue.length < 3 && prefetchFilterKey === targetKey) {
-      const localPick = pickLocalFlashcard(filters.topic, filters.level, filters.pos, excludeSet);
+    while (prefetchQueue.length < 5 && prefetchFilterKey === targetKey) {
+      const localPick = pickLocalFlashcard(filters.topic, filters.level, filters.pos, excludeSet, true);
       if (!localPick) break;
       excludeSet.add(localPick.word.toLowerCase());
       prefetchQueue.push(localPick);
     }
+    updatePrefetchPillUi();
+
+    // 2. LIVE ONLINE API HYBRID TOP-UP (non-blocking): add 2 fresh online cards into the queue
+    const excludeWords = Array.from(excludeSet).slice(-140);
+    const fetchJobs = Array.from({ length: 2 }, () =>
+      invoke<EnglishVocabItem>('fetch_real_english_lesson', {
+        topic: filters.topic,
+        level: filters.level || null,
+        excludeWords,
+      }).catch(() => null)
+    );
+    const liveResults = await Promise.all(fetchJobs);
+    for (const fetched of liveResults) {
+      if (!fetched || !fetched.word || prefetchFilterKey !== targetKey) continue;
+      if (filters.pos !== 'all' && !itemMatchesPosFilter(fetched, filters.pos)) continue;
+      const low = fetched.word.toLowerCase();
+      if (excludeSet.has(low)) continue;
+      let ready = fetched;
+      if (!ready.meaning_vi || ready.meaning_vi.toLowerCase() === ready.word.toLowerCase()) {
+        ready = await translateEnglishItemToVi(ready, false).catch(() => ready);
+      }
+      if (!prefetchQueue.some((q) => q.word.toLowerCase() === low)) {
+        excludeSet.add(low);
+        prefetchQueue.push(ready);
+      }
+    }
   } finally {
     prefetchInFlight = false;
     updatePrefetchPillUi();
+    if (isVocabImagesEnabled() && prefetchQueue.length > 0) {
+      prefetchVocabImages(prefetchQueue.slice(0, 4));
+    }
   }
 }
 
@@ -256,6 +941,12 @@ let quizStreak = 0;
 let quizTarget: EnglishVocabItem | null = null;
 let quizAnswered = false;
 let quizAcceptedAnswers: Set<string> = new Set();
+let currentCardImages: EnglishVocabImage[] = [];
+let fcImageReqSeq = 0;
+let currentQuizImages: EnglishVocabImage[] = [];
+let quizImageReqSeq = 0;
+let imagePackSyncing = false;
+let initialAutoImageWarmupDone = false;
 
 let speakSampleMode: 'example' | 'word' = 'example';
 let recognition: any = null;
@@ -424,10 +1115,267 @@ async function refreshCloudStatsAndSrs() {
   }
   renderKpiBadges();
   renderSrsList();
+  void refreshVocabImagePackBadge();
+  if (isVocabImagesEnabled()) {
+    if (srsDeck.length > 0) {
+      prefetchVocabImages(srsDeck.slice(0, 3));
+    }
+    if (!initialAutoImageWarmupDone) {
+      initialAutoImageWarmupDone = true;
+      // Quietly batch-pull first 24 priority words (with full context) to local disk
+      const warmupItems = getAllPackCandidateItems().slice(0, 24);
+      if (warmupItems.length > 0) {
+        void syncVocabImagePack(warmupItems, 24)
+          .then(() => refreshVocabImagePackBadge())
+          .catch(() => undefined);
+      }
+    }
+  }
 }
 
-function renderFlashcard(item: EnglishVocabItem, resetFlip = true) {
+function getAllPackCandidateItems(): EnglishVocabItem[] {
+  const seen = new Set<string>();
+  const items: EnglishVocabItem[] = [];
+  const push = (it?: EnglishVocabItem | null) => {
+    const clean = (it?.word || '').trim();
+    const low = clean.toLowerCase();
+    if (it && clean && !seen.has(low)) {
+      seen.add(low);
+      items.push(it);
+    }
+  };
+  push(currentCard);
+  prefetchQueue.forEach((it) => push(it));
+  srsDeck.forEach((it) => push(it));
+  OFFLINE_ENGLISH_DECK.forEach((it) => push(it));
+  return items;
+}
+
+async function refreshVocabImagePackBadge() {
+  const lbl = document.getElementById('eng-fc-sync-imgs-label');
+  if (!lbl || imagePackSyncing) return;
+  const words = getAllPackCandidateItems().map((it) => it.word);
+  const status = await getVocabImagePackStatus(words);
+  if (imagePackSyncing) return;
+  if (status.cached_count >= status.total_count && status.total_count > 0) {
+    lbl.textContent = `Kho ảnh: ${status.cached_count}/${status.total_count}`;
+  } else if (status.cached_count > 0) {
+    lbl.textContent = `Kéo ảnh (${status.cached_count}/${status.total_count})`;
+  } else {
+    lbl.textContent = 'Kéo Kho Ảnh';
+  }
+}
+
+async function handleSyncFullVocabImagePack() {
+  if (imagePackSyncing) return;
+  const btn = document.getElementById('btn-eng-fc-sync-imgs') as HTMLButtonElement | null;
+  const lbl = document.getElementById('eng-fc-sync-imgs-label');
+  imagePackSyncing = true;
+  if (btn) btn.disabled = true;
+
+  try {
+    const items = getAllPackCandidateItems();
+    const words = items.map((it) => it.word);
+    let rounds = 0;
+    while (rounds < 8) {
+      rounds += 1;
+      const before = await getVocabImagePackStatus(words);
+      if (lbl) lbl.textContent = `Đang kéo ${before.cached_count}/${before.total_count}...`;
+      if (before.cached_count >= before.total_count) break;
+      const res = await syncVocabImagePack(items, 30);
+      if (lbl) {
+        const nowCount = Math.min(words.length, res.already_cached + res.newly_downloaded);
+        lbl.textContent = `Đang kéo ${nowCount}/${words.length}...`;
+      }
+      if (res.newly_downloaded === 0) break;
+    }
+    const finalStatus = await getVocabImagePackStatus(words);
+    if (lbl) {
+      lbl.textContent = `Kho ảnh: ${finalStatus.cached_count}/${finalStatus.total_count}`;
+    }
+    setFlashcardSpeedBadge(`[OFFLINE PACK • ${finalStatus.cached_count} ảnh trên máy]`);
+    if (currentCard && isVocabImagesEnabled()) {
+      void loadFlashcardImageAsync(currentCard);
+    }
+  } catch {
+    if (lbl) lbl.textContent = 'Kéo ảnh (Thử lại)';
+  } finally {
+    imagePackSyncing = false;
+    if (btn) btn.disabled = false;
+  }
+}
+
+function syncVocabImageToggleUi() {
+  const enabled = isVocabImagesEnabled();
+  const btn = document.getElementById('btn-eng-fc-toggle-img');
+  if (btn) {
+    const lbl = btn.querySelector('span');
+    if (lbl) lbl.textContent = enabled ? 'Ảnh: Bật' : 'Ảnh: Tắt';
+    btn.classList.toggle('eng-btn-accent', enabled);
+  }
+  const mediaWrap = document.getElementById('eng-fc-media-wrap');
+  const frontBody = document.querySelector('#english-coach-modal .eng-fc-front-body');
+  const backThumb = document.getElementById('eng-fc-back-thumb') as HTMLImageElement | null;
+  if (mediaWrap) mediaWrap.style.display = enabled ? 'flex' : 'none';
+  if (frontBody) frontBody.classList.toggle('no-media', !enabled);
+  if (backThumb && !enabled) backThumb.style.display = 'none';
+}
+
+function applyFlashcardImageState(item: EnglishVocabItem, images: EnglishVocabImage[]) {
+  const imgEl = document.getElementById('eng-fc-img') as HTMLImageElement | null;
+  const skelEl = document.getElementById('eng-fc-img-skeleton');
+  const srcEl = document.getElementById('eng-fc-img-source');
+  const nextBtn = document.getElementById('btn-eng-fc-img-next');
+  const counterEl = document.getElementById('eng-fc-img-counter');
+  const clearBtn = document.getElementById('btn-eng-fc-img-clear');
+  const backThumb = document.getElementById('eng-fc-back-thumb') as HTMLImageElement | null;
+  if (!imgEl) return;
+
+  const list =
+    images.length > 0
+      ? images
+      : [buildOfflineVocabIllustration(item.word, item.topic, item.part_of_speech)];
+  currentCardImages = list;
+
+  const idx = getSelectedImageIndex(item.word, list.length);
+  const chosen = list[idx] || list[0];
+  const fallbackSvg = buildOfflineVocabIllustration(item.word, item.topic, item.part_of_speech);
+
+  imgEl.classList.remove('is-loaded');
+  if (skelEl) {
+    skelEl.textContent = 'Đang tải ảnh...';
+    skelEl.style.display = 'flex';
+  }
+  if (srcEl) {
+    srcEl.textContent = chosen.source || 'Minh họa';
+    srcEl.title = chosen.attribution ? `${chosen.caption} (${chosen.attribution})` : chosen.caption;
+  }
+  if (counterEl) counterEl.textContent = `${idx + 1}/${list.length}`;
+  if (nextBtn) nextBtn.style.display = list.length > 1 ? 'inline-flex' : 'none';
+  if (clearBtn) clearBtn.style.display = chosen.isCustom ? 'inline-flex' : 'none';
+
+  let triedFallbackIdx = idx;
+  const showImage = (target: EnglishVocabImage) => {
+    imgEl.onload = () => {
+      imgEl.classList.add('is-loaded');
+      if (skelEl) skelEl.style.display = 'none';
+      if (backThumb && isVocabImagesEnabled()) {
+        backThumb.src = target.thumb_url || target.url;
+        backThumb.style.display = 'block';
+      }
+    };
+    imgEl.onerror = () => {
+      // Try next available remote photo before falling back to offline vector card
+      triedFallbackIdx += 1;
+      if (triedFallbackIdx < list.length) {
+        const alt = list[triedFallbackIdx];
+        if (srcEl) srcEl.textContent = alt.source || 'Minh họa';
+        showImage(alt);
+        return;
+      }
+      if (!target.isOfflineSvg) {
+        if (srcEl) srcEl.textContent = fallbackSvg.source;
+        showImage(fallbackSvg);
+        return;
+      }
+      if (skelEl) skelEl.style.display = 'none';
+    };
+    imgEl.alt = chosen.caption || `Ảnh minh họa cho ${item.word}`;
+    imgEl.src = target.thumb_url || target.url;
+  };
+  showImage(chosen);
+}
+
+async function loadFlashcardImageAsync(item: EnglishVocabItem) {
+  syncVocabImageToggleUi();
+  if (!isVocabImagesEnabled()) return;
+
+  const cached = getCachedVocabImagesSync(item.word, item.topic, item.part_of_speech);
+  if (cached && cached.length > 0) {
+    applyFlashcardImageState(item, cached);
+    return;
+  }
+
+  const seq = ++fcImageReqSeq;
+  currentCardImages = [];
+  const imgEl = document.getElementById('eng-fc-img') as HTMLImageElement | null;
+  const skelEl = document.getElementById('eng-fc-img-skeleton');
+  const srcEl = document.getElementById('eng-fc-img-source');
+  const nextBtn = document.getElementById('btn-eng-fc-img-next');
+  const clearBtn = document.getElementById('btn-eng-fc-img-clear');
+  const backThumb = document.getElementById('eng-fc-back-thumb') as HTMLImageElement | null;
+
+  // Instant visual card at 0ms while real photo resolves from disk or Wikipedia (~250ms)
+  const instantCard = buildOfflineVocabIllustration(item.word, item.topic, item.part_of_speech);
+  if (imgEl) {
+    imgEl.onload = () => imgEl.classList.add('is-loaded');
+    imgEl.alt = item.word;
+    imgEl.src = instantCard.thumb_url;
+    imgEl.classList.add('is-loaded');
+  }
+  if (skelEl) skelEl.style.display = 'none';
+  if (srcEl) srcEl.textContent = 'Đang tải ảnh...';
+  if (nextBtn) nextBtn.style.display = 'none';
+  if (clearBtn) clearBtn.style.display = 'none';
+  if (backThumb) backThumb.style.display = 'none';
+
+  const resolved = await resolveVocabImages(item);
+  if (seq !== fcImageReqSeq) return;
+  if (!currentCard || currentCard.word.toLowerCase() !== item.word.toLowerCase()) return;
+  applyFlashcardImageState(item, resolved);
+  void refreshVocabImagePackBadge();
+}
+
+function applyQuizImage(pick: EnglishVocabItem, images: EnglishVocabImage[]) {
+  const imgEl = document.getElementById('eng-quiz-img') as HTMLImageElement | null;
+  const srcEl = document.getElementById('eng-quiz-img-source');
+  const nextBtn = document.getElementById('btn-quiz-img-next');
+  if (!imgEl) return;
+
+  // Never render the English answer inside the SVG fallback in Quiz Image mode
+  const maskedFallback = buildOfflineVocabIllustration('???', pick.topic, pick.part_of_speech);
+  const realPhotos = images.filter((im) => !im.isOfflineSvg);
+  const list = realPhotos.length > 0 ? realPhotos : [maskedFallback];
+  currentQuizImages = list;
+
+  const idx = getSelectedImageIndex(pick.word, list.length);
+  const chosen = list[idx] || list[0];
+  if (srcEl) {
+    srcEl.textContent =
+      list.length > 1 ? `${chosen.source} (${idx + 1}/${list.length})` : chosen.source;
+  }
+  if (nextBtn) nextBtn.style.display = list.length > 1 ? 'inline-flex' : 'none';
+
+  let fallbackCursor = idx;
+  const loadTarget = (target: EnglishVocabImage) => {
+    imgEl.onerror = () => {
+      fallbackCursor += 1;
+      if (fallbackCursor < list.length) {
+        loadTarget(list[fallbackCursor]);
+        return;
+      }
+      if (!target.isOfflineSvg) {
+        if (srcEl) srcEl.textContent = 'Minh họa chủ đề';
+        loadTarget(maskedFallback);
+      }
+    };
+    imgEl.src = target.thumb_url || target.url;
+  };
+  loadTarget(chosen);
+}
+
+function renderFlashcard(item: EnglishVocabItem, resetFlip = true, pushHistory = true) {
+  if (
+    pushHistory &&
+    currentCard &&
+    currentCard.word.toLowerCase() !== item.word.toLowerCase()
+  ) {
+    cardHistoryStack.push(currentCard);
+    if (cardHistoryStack.length > 40) cardHistoryStack.shift();
+  }
   currentCard = item;
+  updatePrevCardButtonUi();
+  recordSeenVocabWord(item.word);
   setCurrentEnglishVocabItem(item);
 
   const inner = document.getElementById('eng-flashcard-inner');
@@ -443,11 +1391,69 @@ function renderFlashcard(item: EnglishVocabItem, resetFlip = true) {
   setText('eng-fc-pos', formatPosLabelVi(item.part_of_speech));
   setText('eng-fc-word', item.word);
   setText('eng-fc-ipa', item.phonetic || '/.../');
+  setText('eng-fc-quick-vi', extractQuickMeaningVi(item));
+  syncFrontQuickViUi();
+  updateSm2AndMasteryUi(item);
+
+  const quickExEl = document.getElementById('eng-fc-quick-ex');
+  if (quickExEl) {
+    const exText = (item.example_en || '').trim();
+    if (exText) {
+      quickExEl.innerHTML = `&ldquo;${formatExampleWithHighlightHtml(exText, item.word)}&rdquo;`;
+      quickExEl.style.display = 'block';
+    } else {
+      quickExEl.style.display = 'none';
+    }
+  }
+
   setText('eng-fc-back-title', `${item.word} ${item.phonetic || ''}`.trim());
   setText('eng-fc-vi', item.meaning_vi || '(Chưa có nghĩa tiếng Việt — nhấn Dịch AI Sâu)');
   setText('eng-fc-en', item.definition_en || 'Click AI Translate to inspect full English definition.');
-  setText('eng-fc-example', item.example_en || `We actively practice "${item.word}" every day.`);
-  setText('eng-fc-example-vi', item.example_vi || '');
+  const examplesListEl = document.getElementById('eng-fc-examples-list');
+  if (examplesListEl) {
+    const threeEx = buildThreeFlashcardExamples(item);
+    examplesListEl.innerHTML = '';
+    threeEx.forEach((ex, idx) => {
+      const card = document.createElement('div');
+      card.className = 'eng-fc-ex-card';
+
+      const top = document.createElement('div');
+      top.className = 'eng-fc-ex-top';
+
+      const meta = document.createElement('div');
+      meta.className = 'eng-fc-ex-meta';
+      const num = document.createElement('span');
+      num.className = 'eng-fc-ex-num';
+      num.textContent = String(idx + 1);
+      const tag = document.createElement('span');
+      tag.className = 'eng-fc-ex-tag';
+      tag.textContent = ex.tag;
+      meta.append(num, tag);
+
+      const speakBtn = document.createElement('button');
+      speakBtn.type = 'button';
+      speakBtn.className = 'eng-fc-ex-speak';
+      speakBtn.textContent = 'Nghe';
+      speakBtn.title = `Nghe đọc ví dụ ${idx + 1}`;
+      speakBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        void speakEnglishTts(ex.en, false);
+      });
+
+      top.append(meta, speakBtn);
+
+      const enEl = document.createElement('div');
+      enEl.className = 'eng-fc-ex-en';
+      enEl.innerHTML = formatExampleWithHighlightHtml(ex.en, item.word);
+
+      const viEl = document.createElement('div');
+      viEl.className = 'eng-fc-ex-vi';
+      viEl.textContent = ex.vi;
+
+      card.append(top, enEl, viEl);
+      examplesListEl.appendChild(card);
+    });
+  }
 
   // Render Word Family (Verb / Noun / Adjective / Adverb) on BOTH front preview & back interactive panel
   const family = resolveWordFamily(item.word, item.part_of_speech, item.word_family);
@@ -573,6 +1579,7 @@ function renderFlashcard(item: EnglishVocabItem, resetFlip = true) {
   }
 
   syncSpeakTargetFromCard();
+  void loadFlashcardImageAsync(item);
 }
 
 function renderSearchResults(items: EnglishVocabItem[], query: string) {
@@ -626,13 +1633,17 @@ async function handleDrawRandomCard() {
     prefetchFilterKey = filters.key;
   }
 
-  // 1. ZERO-WAIT PATH: pop immediately from background prefetch queue!
+  // 1. ZERO-WAIT PATH: pop immediately from background hybrid-prefetched queue!
   const prefetched = prefetchQueue.shift();
   if (prefetched) {
-    recentDrawnWords.push(prefetched.word);
-    if (recentDrawnWords.length > 40) recentDrawnWords.shift();
+    recordSeenVocabWord(prefetched.word);
     const ms = Math.max(1, Math.round(performance.now() - t0));
-    setFlashcardSpeedBadge(`[INSTANT • ${ms}ms • Hàng Đợi Tải Trước]`);
+    const aiDeck = getSelectedAiDeck();
+    setFlashcardSpeedBadge(
+      aiDeck
+        ? `[AI CHỦ ĐỀ • ${aiDeck.title} • ${ms}ms • Còn ${prefetchQueue.length} thẻ]`
+        : `Hybrid ${ms}ms • Kho ${formatHybridBankSummary()} + Live API • Đã học ${persistedSeenSet.size} từ`
+    );
     renderFlashcard(prefetched, true);
     playEnglishVocabAudio(prefetched, { slow: false });
     updatePrefetchPillUi();
@@ -640,40 +1651,55 @@ async function handleDrawRandomCard() {
     return;
   }
 
-  // 2. INSTANT LOCAL SEED + BACKGROUND REFILL (never stall user for 5-10 seconds!)
-  const excludeSet = new Set<string>([
-    ...(currentCard ? [currentCard.word.toLowerCase()] : []),
-    ...recentDrawnWords.slice(-24).map((w) => w.toLowerCase()),
-  ]);
-  const instantLocal = pickLocalFlashcard(filters.topic, filters.level, filters.pos, excludeSet);
-  if (instantLocal) {
-    recentDrawnWords.push(instantLocal.word);
-    if (recentDrawnWords.length > 40) recentDrawnWords.shift();
+  // 2. INSTANT UNSEEN HYBRID SEED (curated deck + 47,393-card offline bank + custom AI deck, 0ms!)
+  const excludeSet = buildAllExcludedWordsSet();
+  const instantUnseenLocal = pickLocalFlashcard(
+    filters.topic,
+    filters.level,
+    filters.pos,
+    excludeSet,
+    true
+  );
+  if (instantUnseenLocal) {
+    recordSeenVocabWord(instantUnseenLocal.word);
     const ms = Math.max(1, Math.round(performance.now() - t0));
-    setFlashcardSpeedBadge(`[INSTANT • ${ms}ms • Kho ${OFFLINE_ENGLISH_DECK.length} từ]`);
-    renderFlashcard(instantLocal, true);
-    playEnglishVocabAudio(instantLocal, { slow: false });
+    const aiDeck = getSelectedAiDeck();
+    setFlashcardSpeedBadge(
+      aiDeck
+        ? `[AI CHỦ ĐỀ • ${aiDeck.title} • ${ms}ms • ${aiDeck.cards.length} thẻ]`
+        : `Hybrid ${ms}ms • Kho ${formatHybridBankSummary()} + Live API • Đã học ${persistedSeenSet.size} từ`
+    );
+    renderFlashcard(instantUnseenLocal, true);
+    playEnglishVocabAudio(instantUnseenLocal, { slow: false });
     void refillPrefetchQueue();
     return;
   }
 
-  // 3. Remote fallback if local pool is empty for unusual custom filter
+  // 3. UNLIMITED ONLINE NEW WORDS (when all 180 local words seen or matching custom filter!)
   const btn = document.getElementById('btn-eng-random-card') as HTMLButtonElement | null;
   if (btn) btn.disabled = true;
   try {
     let fetched = await invoke<EnglishVocabItem>('fetch_real_english_lesson', {
       topic: filters.topic,
       level: filters.level || null,
-      excludeWords: srsDeck.slice(0, 80).map((w) => w.word),
+      excludeWords: Array.from(excludeSet).slice(-160),
     });
     if (!fetched.meaning_vi || fetched.meaning_vi.toLowerCase() === fetched.word.toLowerCase()) {
       fetched = await translateEnglishItemToVi(fetched, false);
     }
+    recordSeenVocabWord(fetched.word);
     const ms = Math.max(1, Math.round(performance.now() - t0));
-    setFlashcardSpeedBadge(`[LIVE API • ${ms}ms]`);
+    setFlashcardSpeedBadge(`Từ mới Online • ${ms}ms • Đã học ${persistedSeenSet.size} từ`);
     renderFlashcard(fetched, true);
     playEnglishVocabAudio(fetched, { slow: false });
     void refillPrefetchQueue();
+  } catch {
+    // Offline emergency fallback when all 180 words already seen & no internet
+    const fallback = pickLocalFlashcard(filters.topic, filters.level, filters.pos, new Set(), false);
+    if (fallback) {
+      renderFlashcard(fallback, true);
+      playEnglishVocabAudio(fallback, { slow: false });
+    }
   } finally {
     if (btn) btn.disabled = false;
   }
@@ -695,9 +1721,10 @@ async function handleSearchVocab(autoOpenFirst = false) {
   const levelFilter = filters.level;
   const posFilter = filters.pos;
 
-  // PHASE 1: Instant local + SRS + Word Family search (< 2ms, zero network blocking!)
-  const localMatches = [...srsDeck, ...OFFLINE_ENGLISH_DECK].filter((w) => {
-    if (topicFilter && w.topic !== topicFilter) return false;
+  // PHASE 1: Instant local + custom AI decks + SRS + Word Family search (< 2ms, zero network blocking!)
+  const customCardsFlat = customAiDecks.flatMap((d) => d.cards);
+  const localMatches = [...srsDeck, ...customCardsFlat, ...OFFLINE_ENGLISH_DECK].filter((w) => {
+    if (topicFilter && !topicFilter.startsWith('ai_deck:') && w.topic !== topicFilter) return false;
     if (levelFilter && (w.level || '').toUpperCase() !== levelFilter.toUpperCase()) return false;
     if (!itemMatchesPosFilter(w, posFilter)) return false;
     const wf = resolveWordFamily(w.word, w.part_of_speech, w.word_family);
@@ -707,6 +1734,33 @@ async function handleSearchVocab(autoOpenFirst = false) {
     const hay = `${w.word} ${w.meaning_vi || ''} ${w.definition_en || ''} ${(w.synonyms || []).join(' ')} ${wfTokens}`.toLowerCase();
     return hay.includes(qLow);
   });
+
+  // Merge instant hits from the 100,257-word offline EN-VI dictionary when local deck has few matches
+  if (q.length >= 2 && localMatches.length < 12) {
+    const seenWords = new Set(localMatches.map((m) => m.word.toLowerCase()));
+    const massiveHits = searchMassiveDictPrefix(q, 12);
+    for (const mh of massiveHits) {
+      const wLow = mh.word.toLowerCase();
+      if (seenWords.has(wLow)) continue;
+      const item: EnglishVocabItem = {
+        word: mh.word,
+        phonetic: mh.phonetic || '',
+        part_of_speech: mh.pos || 'word',
+        definition_en: mh.definitionEn || '',
+        meaning_vi: mh.meaningVi,
+        example_en: mh.exampleEn || '',
+        example_vi: mh.exampleVi || '',
+        audio_url: '',
+        synonyms: [],
+        topic: 'general',
+        level: 'B1',
+      };
+      if (!itemMatchesPosFilter(item, posFilter)) continue;
+      seenWords.add(wLow);
+      localMatches.push(item);
+      if (localMatches.length >= 16) break;
+    }
+  }
 
   // Sort exact prefix matches first
   localMatches.sort((a, b) => {
@@ -719,7 +1773,8 @@ async function handleSearchVocab(autoOpenFirst = false) {
 
   if (localMatches.length > 0) {
     const localMs = Math.max(1, Math.round(performance.now() - t0));
-    setFlashcardSpeedBadge(`[INSTANT • ${localMs}ms • ${localMatches.length} kết quả cục bộ]`);
+    const dictTag = getMassiveDictCount() > 0 ? ' • Kho 100k từ' : '';
+    setFlashcardSpeedBadge(`[INSTANT • ${localMs}ms • ${localMatches.length} kết quả${dictTag}]`);
     renderSearchResults(localMatches.slice(0, 16), q);
     if (autoOpenFirst && localMatches[0].word.toLowerCase() === qLow) {
       renderFlashcard(localMatches[0], true);
@@ -806,10 +1861,11 @@ async function handleSaveCurrentCardToSrs(silent = false) {
     playSuccessChimeSound(appState.posX);
     spawnParticles(appState.posX, appState.posY - 90, 12, 0x34d399);
     const btn = document.getElementById('btn-eng-fc-save');
-    if (btn) {
-      btn.textContent = 'Đã Lưu Sổ!';
+    const lbl = btn?.querySelector('span') || btn;
+    if (lbl) {
+      lbl.textContent = 'Đã Lưu Sổ!';
       window.setTimeout(() => {
-        btn.textContent = 'Lưu Vào Sổ SRS';
+        lbl.textContent = 'Lưu Vào Sổ SRS';
       }, 1400);
     }
   }
@@ -1027,11 +2083,15 @@ async function buildNextQuizQuestion() {
   const inputWrap = document.getElementById('eng-quiz-input-wrap');
   const textInp = document.getElementById('eng-quiz-text-input') as HTMLInputElement | null;
   const grFilterRow = document.getElementById('eng-quiz-grammar-filters');
+  const quizMediaBox = document.getElementById('eng-quiz-media-box');
 
   if (!promptEl || !hintEl || !optsEl || !inputWrap) return;
   optsEl.innerHTML = '';
   if (grFilterRow) {
     grFilterRow.style.display = quizMode === 'grammar' ? 'flex' : 'none';
+  }
+  if (quizMediaBox) {
+    quizMediaBox.style.display = quizMode === 'image' ? 'flex' : 'none';
   }
 
   if (quizMode === 'grammar') {
@@ -1149,6 +2209,46 @@ async function buildNextQuizQuestion() {
       });
       optsEl.appendChild(btn);
     });
+  } else if (quizMode === 'image') {
+    optsEl.style.display = 'grid';
+    inputWrap.style.display = 'none';
+    promptEl.textContent = 'Nhìn ảnh minh họa bên dưới và chọn từ tiếng Anh tương ứng:';
+    hintEl.textContent = `Chủ đề: ${pick.topic || 'general'} • Loại từ: ${formatPosLabelVi(pick.part_of_speech)} (${pick.level || 'B2'})`;
+
+    const distractors = candidates
+      .filter((c) => c.word.toLowerCase() !== pick.word.toLowerCase())
+      .sort(() => Math.random() - 0.5)
+      .slice(0, 3);
+    const choices = [pick, ...distractors].sort(() => Math.random() - 0.5);
+
+    choices.forEach((choice) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'eng-quiz-opt-btn';
+      btn.textContent = `${choice.word}${choice.phonetic ? ` (${choice.phonetic})` : ''}`;
+      btn.dataset.choiceWord = choice.word.toLowerCase();
+      btn.addEventListener('click', () => {
+        if (quizAnswered) return;
+        const ok = choice.word.toLowerCase() === pick.word.toLowerCase();
+        finishQuizAttempt(ok, pick, btn);
+      });
+      optsEl.appendChild(btn);
+    });
+
+    const qSeq = ++quizImageReqSeq;
+    const cachedImgs = getCachedVocabImagesSync(pick.word, pick.topic, pick.part_of_speech);
+    if (cachedImgs && cachedImgs.length > 0) {
+      applyQuizImage(pick, cachedImgs);
+    } else {
+      const srcEl = document.getElementById('eng-quiz-img-source');
+      const imgEl = document.getElementById('eng-quiz-img') as HTMLImageElement | null;
+      if (srcEl) srcEl.textContent = 'Đang tải ảnh...';
+      if (imgEl) imgEl.src = buildOfflineVocabIllustration('???', pick.topic, pick.part_of_speech).thumb_url;
+      void resolveVocabImages(pick).then((imgs) => {
+        if (qSeq !== quizImageReqSeq || quizTarget?.word.toLowerCase() !== pick.word.toLowerCase()) return;
+        applyQuizImage(pick, imgs);
+      });
+    }
   } else if (quizMode === 'cloze') {
     optsEl.style.display = 'none';
     inputWrap.style.display = 'flex';
@@ -1874,7 +2974,38 @@ async function handleQuickTranslate() {
   if (!text) return;
   const dir = dirSel?.value || 'en->vi';
   const targetLang = dir.endsWith('->en') ? 'en' : 'vi';
-  const isShortQuery = text.split(/\s+/).length <= 3;
+  const wordCount = text.split(/\s+/).length;
+  const isShortQuery = wordCount <= 3;
+
+  // 0ms Offline 100,257-word dictionary hit for 1-2 English words (en->vi)
+  if (targetLang === 'vi' && wordCount <= 2 && /^[a-zA-Z\s'-]+$/.test(text)) {
+    await preloadMassiveOfflineDict();
+    const localHit = lookupQuickWordSync(text);
+    if (localHit && localHit.meaningVi) {
+      const noteLines: string[] = [];
+      if (localHit.definitionEn) noteLines.push(`EN: ${localHit.definitionEn}`);
+      if (localHit.exampleEn) {
+        noteLines.push(
+          `VD: ${localHit.exampleEn}${localHit.exampleVi ? ` — ${localHit.exampleVi}` : ''}`
+        );
+      }
+      const rec: EngTransHistoryItem = {
+        source: text,
+        translated: localHit.meaningVi,
+        direction: dir,
+        phonetic: localHit.phonetic || '',
+        pos: localHit.pos || '',
+        exampleEn: localHit.exampleEn || '',
+        exampleVi: localHit.exampleVi || '',
+        aiNotes: noteLines.join('\n'),
+        engine: 'Offline Dict 100K (0ms)',
+        ts: Date.now(),
+      };
+      applyTransResultToUi(rec);
+      saveTransHistory(rec);
+      return;
+    }
+  }
 
   if (btnQuick) btnQuick.disabled = true;
   if (btnAi) btnAi.disabled = true;
@@ -1950,12 +3081,20 @@ function buildVocabItemFromTrans(rec: EngTransHistoryItem): EnglishVocabItem {
 }
 
 export function setCoachTab(tab: EngCoachTab) {
+  if (activeTab === 'alphabet' && tab !== 'alphabet') {
+    stopAlphabetAutoPlay();
+  }
+  if (activeTab === 'dialogue' && tab !== 'dialogue') {
+    stopBilingualDialoguePlayback();
+  }
   activeTab = tab;
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-eng-tab') === tab);
   });
   const paneIds: Record<EngCoachTab, string> = {
     learn: 'eng-pane-learn',
+    alphabet: 'eng-pane-alphabet',
+    dialogue: 'eng-pane-dialogue',
     grammar: 'eng-pane-grammar',
     translate: 'eng-pane-translate',
     srs: 'eng-pane-srs',
@@ -1967,7 +3106,11 @@ export function setCoachTab(tab: EngCoachTab) {
     if (el) el.style.display = k === tab ? 'block' : 'none';
   });
 
-  if (tab === 'grammar') {
+  if (tab === 'alphabet') {
+    refreshAlphabetLatinTab();
+  } else if (tab === 'dialogue') {
+    refreshBilingualDialogueTab();
+  } else if (tab === 'grammar') {
     refreshEnglishGrammarTab();
   } else if (tab === 'translate') {
     renderTransHistory();
@@ -2075,33 +3218,40 @@ export function toggleEnglishCoachModal(
     fireAnimationTrigger('event', 'panel:english-coach-modal', 'enter');
     setCoachTab(options?.tab || activeTab || 'learn');
 
-    const activeVocab = currentCard || getCurrentEnglishVocabItem();
-    if (activeVocab) {
-      renderFlashcard(activeVocab, true);
-      void refillPrefetchQueue();
-    } else if (!options?.wordQuery) {
-      void handleDrawRandomCard();
-    }
-
-    void refreshCloudStatsAndSrs();
-
     if (options?.wordQuery) {
       const inp = document.getElementById('eng-search-input') as HTMLInputElement | null;
       if (inp) inp.value = options.wordQuery;
+      void refreshCloudStatsAndSrs();
       void handleSearchVocab(true);
+    } else if (currentCard) {
+      renderFlashcard(currentCard, true);
+      void refillPrefetchQueue();
+      void refreshCloudStatsAndSrs();
+    } else {
+      // Fresh app startup: load SRS deck first so we NEVER repeat previously learned words!
+      void refreshCloudStatsAndSrs().finally(() => {
+        if (!currentCard && !options?.wordQuery) {
+          void handleDrawRandomCard();
+        }
+      });
     }
-  } else if (isMicListening) {
-    if (recognition) {
-      try {
-        recognition.stop();
-      } catch {
-        // ignore
+  } else {
+    stopFlashcardAutoPlay();
+    stopAlphabetAutoPlay();
+    stopBilingualDialoguePlayback();
+    if (isMicListening) {
+      if (recognition) {
+        try {
+          recognition.stop();
+        } catch {
+          // ignore
+        }
       }
+      if (speakMediaRec) {
+        stopMediaFallbackRecording();
+      }
+      isMicListening = false;
     }
-    if (speakMediaRec) {
-      stopMediaFallbackRecording();
-    }
-    isMicListening = false;
   }
 
   if (modal) {
@@ -2159,6 +3309,17 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   coachHost = host;
   if (initialized) return;
   initialized = true;
+
+  // Pre-warm all 4 massive offline banks in background (~100ms total, zero boot impact)
+  void preloadMassiveOfflineDict();
+  void preloadExamplesBank();
+  void preloadExtraDialogues();
+  void preloadFlashcardsBank().then((cnt) => {
+    if (cnt > 0) {
+      updateHybridDefaultBadge();
+      void refillPrefetchQueue();
+    }
+  });
 
   if (!document.getElementById('english-coach-modal')) {
     const hostEl = document.getElementById('english-coach-modal-host');
@@ -2228,8 +3389,22 @@ export function initEnglishCoachUi(host: EngCoachHost) {
         void handleGradeSrsQuality(5);
       } else if (ev.key.toLowerCase() === 's') {
         playEnglishVocabAudio(currentCard, { slow: false });
-      } else if (ev.key.toLowerCase() === 'n') {
+      } else if (ev.key.toLowerCase() === 'n' || ev.key === 'ArrowRight') {
+        ev.preventDefault();
         void handleDrawRandomCard();
+      } else if (ev.key.toLowerCase() === 'b' || ev.key === 'ArrowLeft') {
+        ev.preventDefault();
+        goBackPreviousCard();
+      } else if (ev.key.toLowerCase() === 'h') {
+        frontQuickViVisible = !frontQuickViVisible;
+        try {
+          window.localStorage.setItem(FRONT_VI_STORAGE_KEY, frontQuickViVisible ? '1' : '0');
+        } catch {
+          // ignore
+        }
+        syncFrontQuickViUi();
+      } else if (ev.key.toLowerCase() === 'a') {
+        toggleFlashcardAutoPlay();
       }
     }
   });
@@ -2237,13 +3412,142 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tab = (btn.getAttribute('data-eng-tab') || 'learn') as EngCoachTab;
+      if (tab !== 'learn') stopFlashcardAutoPlay();
       setCoachTab(tab);
     });
   });
 
   document.getElementById('eng-flashcard-inner')?.addEventListener('click', (ev) => {
-    if ((ev.target as HTMLElement)?.closest('button')) return;
+    if (
+      (ev.target as HTMLElement)?.closest(
+        'button, input, label, .eng-fc-img-controls, #eng-fc-word, #eng-fc-ipa, #eng-fc-quick-vi'
+      )
+    ) {
+      return;
+    }
     document.getElementById('eng-flashcard-inner')?.classList.toggle('is-flipped');
+  });
+
+  frontQuickViVisible = readFrontQuickViPref();
+  syncFrontQuickViUi();
+  syncVocabImageToggleUi();
+
+  document.getElementById('btn-eng-fc-toggle-front-vi')?.addEventListener('click', () => {
+    frontQuickViVisible = !frontQuickViVisible;
+    try {
+      window.localStorage.setItem(FRONT_VI_STORAGE_KEY, frontQuickViVisible ? '1' : '0');
+    } catch {
+      // ignore
+    }
+    syncFrontQuickViUi();
+  });
+
+  document.getElementById('eng-fc-quick-vi')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const el = ev.currentTarget as HTMLElement;
+    if (el.classList.contains('is-masked')) {
+      el.classList.toggle('is-revealed');
+    } else {
+      document.getElementById('eng-flashcard-inner')?.classList.toggle('is-flipped');
+    }
+  });
+
+  document.getElementById('eng-fc-word')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    playEnglishVocabAudio(currentCard, { slow: false });
+  });
+
+  document.getElementById('eng-fc-ipa')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    playEnglishVocabAudio(currentCard, { slow: true });
+  });
+
+  document.getElementById('btn-eng-fc-prev')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    goBackPreviousCard();
+  });
+
+  document.getElementById('btn-eng-fc-autoplay')?.addEventListener('click', () => {
+    toggleFlashcardAutoPlay();
+  });
+
+  document.getElementById('btn-eng-fc-sync-imgs')?.addEventListener('click', () => {
+    void handleSyncFullVocabImagePack();
+  });
+
+  document.getElementById('btn-eng-fc-toggle-img')?.addEventListener('click', () => {
+    const next = !isVocabImagesEnabled();
+    setVocabImagesEnabled(next);
+    syncVocabImageToggleUi();
+    if (next && currentCard) {
+      void loadFlashcardImageAsync(currentCard);
+    }
+  });
+
+  document.getElementById('btn-eng-fc-img-next')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (!currentCard || currentCardImages.length <= 1) return;
+    cycleVocabImageIndex(currentCard.word, currentCardImages.length);
+    applyFlashcardImageState(currentCard, currentCardImages);
+  });
+
+  document.getElementById('btn-eng-fc-img-upload')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const inp = document.getElementById('eng-fc-img-file-inp') as HTMLInputElement | null;
+    inp?.click();
+  });
+
+  document.getElementById('eng-fc-img-file-inp')?.addEventListener('change', async (ev) => {
+    const inp = ev.target as HTMLInputElement;
+    const file = inp.files?.[0];
+    inp.value = '';
+    if (!file || !currentCard) return;
+    try {
+      await saveCustomVocabImageFile(currentCard.word, file);
+      setVocabImagesEnabled(true);
+      await loadFlashcardImageAsync(currentCard);
+    } catch {
+      // ignore invalid image file
+    }
+  });
+
+  document.getElementById('btn-eng-fc-img-clear')?.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    if (!currentCard) return;
+    removeCustomVocabImage(currentCard.word);
+    void loadFlashcardImageAsync(currentCard);
+  });
+
+  document.getElementById('btn-quiz-img-next')?.addEventListener('click', () => {
+    if (!quizTarget || currentQuizImages.length <= 1) return;
+    cycleVocabImageIndex(quizTarget.word, currentQuizImages.length);
+    applyQuizImage(quizTarget, currentQuizImages);
+  });
+
+  document.getElementById('english-coach-modal')?.addEventListener('paste', (ev) => {
+    if (!appState.isEnglishCoachOpen || activeTab !== 'learn' || !currentCard) return;
+    const target = ev.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+    const items = (ev as ClipboardEvent).clipboardData?.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].type.startsWith('image/')) {
+        const imgFile = items[i].getAsFile();
+        if (imgFile) {
+          ev.preventDefault();
+          const cardRef = currentCard;
+          void saveCustomVocabImageFile(cardRef.word, imgFile)
+            .then(() => {
+              setVocabImagesEnabled(true);
+              if (currentCard?.word.toLowerCase() === cardRef.word.toLowerCase()) {
+                return loadFlashcardImageAsync(cardRef);
+              }
+            })
+            .catch(() => undefined);
+          break;
+        }
+      }
+    }
   });
 
   document.getElementById('btn-eng-fc-flip')?.addEventListener('click', () => {
@@ -2316,7 +3620,41 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     void handleDrawRandomCard();
   });
 
+  loadCustomAiDecks();
+  syncCustomAiTopicOptions();
+  restoreSavedFlashcardFilters();
+  syncDeleteAiDeckBtnVisibility();
+
+  document.getElementById('btn-eng-fc-toggle-ai')?.addEventListener('click', () => {
+    fcAiDrawerOpen = !fcAiDrawerOpen;
+    const drawer = document.getElementById('eng-fc-ai-drawer');
+    const toggleBtn = document.getElementById('btn-eng-fc-toggle-ai');
+    if (drawer) drawer.style.display = fcAiDrawerOpen ? 'flex' : 'none';
+    toggleBtn?.classList.toggle('active', fcAiDrawerOpen);
+    syncDeleteAiDeckBtnVisibility();
+    if (fcAiDrawerOpen) {
+      window.setTimeout(() => document.getElementById('eng-fc-ai-topic')?.focus(), 20);
+    }
+  });
+
+  document.getElementById('btn-eng-fc-ai-create')?.addEventListener('click', () => {
+    void handleCreateAiFlashcardTopic();
+  });
+
+  document.getElementById('eng-fc-ai-topic')?.addEventListener('keydown', (ev) => {
+    if ((ev as KeyboardEvent).key === 'Enter') {
+      ev.preventDefault();
+      void handleCreateAiFlashcardTopic();
+    }
+  });
+
+  document.getElementById('btn-eng-fc-ai-delete')?.addEventListener('click', () => {
+    handleDeleteSelectedAiDeck();
+  });
+
   const onFilterChanged = () => {
+    syncDeleteAiDeckBtnVisibility();
+    persistActiveFlashcardFilters();
     prefetchQueue = [];
     prefetchFilterKey = '';
     updatePrefetchPillUi();
@@ -2595,6 +3933,25 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     applyEngTheme('dark');
   }
 
+  const syncEngAudioBtn = () => {
+    const muted = isEnglishVoiceMuted();
+    const btn = document.getElementById('btn-eng-audio-toggle');
+    const lbl = document.getElementById('eng-audio-toggle-label');
+    if (btn) {
+      btn.classList.toggle('eng-btn-green', !muted);
+      btn.classList.toggle('eng-btn-rose', muted);
+    }
+    if (lbl) {
+      lbl.textContent = muted ? 'Âm TA: Tắt' : 'Âm TA: Bật';
+    }
+  };
+  syncEngAudioBtn();
+  document.getElementById('btn-eng-audio-toggle')?.addEventListener('click', () => {
+    setEnglishVoiceMuted(!isEnglishVoiceMuted());
+    syncEngAudioBtn();
+  });
+  window.addEventListener('english-voice-mute-changed', syncEngAudioBtn);
+
   document.getElementById('btn-eng-theme')?.addEventListener('click', () => {
     applyEngTheme(activeEngTheme === 'light' ? 'dark' : 'light');
   });
@@ -2607,6 +3964,400 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     setEngExpandedMode();
   });
 
+  const routeToSpeakingMic = (sentenceEn: string, noteVi?: string) => {
+    const targetTextEl = document.getElementById('eng-speak-target-text');
+    const targetIpaEl = document.getElementById('eng-speak-target-ipa');
+    const transEl = document.getElementById('eng-speak-transcript') as HTMLTextAreaElement | null;
+    const scoreBox = document.getElementById('eng-speak-score-box');
+    if (targetTextEl) targetTextEl.textContent = sentenceEn;
+    if (targetIpaEl) targetIpaEl.textContent = noteVi ? noteVi : 'Câu mẫu luyện phát âm Shadowing';
+    if (transEl) transEl.value = '';
+    if (scoreBox) scoreBox.textContent = 'Đã nạp mẫu luyện phát âm. Nhấn "Bật Mic Nói (en-US)" rồi đọc to để chấm khớp từng từ.';
+    setCoachTab('speak');
+    void speakEnglishTts(sentenceEn, false);
+  };
+
+  initAlphabetLatinTab({
+    onPracticeSpeaking: (sentenceEn, noteVi) => {
+      routeToSpeakingMic(sentenceEn, noteVi);
+    },
+  });
+
+  const inFlightDialogueLookup = new Map<string, Promise<DialogueWordLookupResult | null>>();
+
+  const isWordInSrsDeck = (target: string) =>
+    srsDeck.some((w) => w.word.toLowerCase() === target.toLowerCase());
+
+  const lookupDialogueWordInstant = (word: string): DialogueWordLookupResult | null => {
+    const clean = word.trim();
+    const key = clean.toLowerCase();
+    if (!key) return null;
+
+    // 1. Check user's saved SRS deck first (highest priority, 0ms)
+    const candidates = buildLemmaCandidates(clean);
+    for (const cand of candidates) {
+      const hit = srsDeck.find((w) => w.word.toLowerCase() === cand);
+      if (hit && hit.meaning_vi) {
+        return {
+          word: clean,
+          baseWord: hit.word,
+          phonetic: hit.phonetic || '',
+          pos: hit.part_of_speech || '',
+          meaningVi: hit.meaning_vi,
+          definitionEn: hit.definition_en || '',
+          exampleEn: hit.example_en || '',
+          exampleVi: hit.example_vi || '',
+          source: 'offline',
+          inSrs: true,
+        };
+      }
+    }
+
+    // 2. Check O(1) offline core dict + 125 irregular verbs + 300 offline deck + localStorage cache (0ms)
+    const localHit = lookupQuickWordSync(clean);
+    if (localHit) {
+      return {
+        ...localHit,
+        inSrs: isWordInSrsDeck(clean) || (localHit.baseWord ? isWordInSrsDeck(localHit.baseWord) : false),
+      };
+    }
+    return null;
+  };
+
+  initBilingualDialogueTab({
+    onPracticeSpeakingDeep: (sentenceEn, noteVi) => {
+      routeToSpeakingMic(sentenceEn, noteVi);
+    },
+    onTurnMastered: () => {
+      bumpDailyProgress(1);
+      playSuccessChimeSound(appState.posX);
+      previewClip('wing_flutter_joy');
+    },
+    onLookupWordSync: (word: string) => lookupDialogueWordInstant(word),
+    onPrefetchScenarioWords: (sentencesEn: string[]) => {
+      void preloadMassiveOfflineDict().then(() => {
+        const missing = collectUnresolvedScenarioWords(sentencesEn).slice(0, 48);
+        if (missing.length === 0) return;
+        // Single batched translation request warms ONLY the rare words not already in our 100k offline dict
+        const batchText = missing.join('\n');
+        void invoke<TranslateResult>('translate_text_quick', { text: batchText, targetLang: 'vi' })
+          .then((res) => {
+            const lines = (res?.translated_text || '')
+              .split(/\r?\n/)
+              .map((l) => l.trim());
+            if (lines.length !== missing.length) return;
+            for (let i = 0; i < missing.length; i++) {
+              const w = missing[i];
+              const vi = lines[i];
+              if (!vi || vi.toLowerCase() === w.toLowerCase()) continue;
+              saveQuickWordCacheEntry(w, {
+                word: w,
+                phonetic: '',
+                pos: '',
+                meaningVi: vi,
+                source: 'cache',
+              });
+            }
+          })
+          .catch(() => {
+            // silent background pre-warm failure
+          });
+      });
+    },
+    onLookupWord: async (word: string): Promise<DialogueWordLookupResult | null> => {
+      const clean = word.trim();
+      const key = clean.toLowerCase();
+      if (!key) return null;
+
+      // Wait briefly for the 100,257-word offline dictionary if it's still finishing initial load (~80ms)
+      await preloadMassiveOfflineDict();
+      const instant = lookupDialogueWordInstant(clean);
+      if (instant) return instant;
+
+      const existingPromise = inFlightDialogueLookup.get(key);
+      if (existingPromise) return existingPromise;
+
+      const task = (async (): Promise<DialogueWordLookupResult | null> => {
+        // Fast path: NEVER block on search_english_vocab (which may wait 3s on Cloud Hub)!
+        const transRes = await invoke<TranslateResult>('translate_text_quick', {
+          text: clean,
+          targetLang: 'vi',
+        }).catch(() => null);
+
+        const meaningVi = (transRes?.translated_text || '').trim();
+        if (!meaningVi) return null;
+
+        const res: DialogueWordLookupResult = {
+          word: clean,
+          phonetic: '',
+          pos: '',
+          meaningVi,
+          source: 'translate',
+          inSrs: isWordInSrsDeck(clean),
+        };
+        saveQuickWordCacheEntry(clean, {
+          word: clean,
+          phonetic: '',
+          pos: '',
+          meaningVi,
+          source: 'cache',
+        });
+
+        // Non-blocking background enrichment for IPA & POS on subsequent taps
+        void invoke<EnglishVocabItem[]>('search_english_vocab', {
+          query: clean,
+          topic: null,
+          level: null,
+          limit: 2,
+        })
+          .then((matches) => {
+            const exact = matches.find((m) => m.word.toLowerCase() === key);
+            if (exact && (exact.phonetic || exact.part_of_speech || exact.definition_en)) {
+              saveQuickWordCacheEntry(clean, {
+                word: clean,
+                baseWord: exact.word,
+                phonetic: exact.phonetic || '',
+                pos: exact.part_of_speech || '',
+                meaningVi: exact.meaning_vi || meaningVi,
+                definitionEn: exact.definition_en || '',
+                exampleEn: exact.example_en || '',
+                exampleVi: exact.example_vi || '',
+                source: 'vocab',
+              });
+            }
+          })
+          .catch(() => {});
+
+        return res;
+      })();
+
+      inFlightDialogueLookup.set(key, task);
+      try {
+        return await task;
+      } finally {
+        inFlightDialogueLookup.delete(key);
+      }
+    },
+    onSaveWordToSrs: async (info: DialogueWordLookupResult): Promise<boolean> => {
+      const targetWord = (info.baseWord || info.word || '').trim();
+      if (!targetWord) return false;
+      const item: EnglishVocabItem = {
+        word: targetWord,
+        phonetic: info.phonetic || '',
+        part_of_speech: info.pos || 'word',
+        definition_en: info.definitionEn || '',
+        meaning_vi: info.meaningVi || '',
+        example_en: info.exampleEn || '',
+        example_vi: info.exampleVi || '',
+        audio_url: '',
+        synonyms: [],
+        topic: 'dialogue',
+        level: 'B1',
+      };
+      const updatedList = await invoke<EnglishVocabItem[]>('vocab_save_word', { item }).catch(
+        () => null
+      );
+      if (updatedList) {
+        srsDeck = updatedList;
+        bumpDailyProgress(1);
+        renderKpiBadges();
+        renderSrsList();
+        playSuccessChimeSound(appState.posX);
+        return true;
+      }
+      return false;
+    },
+    onGenerateAiDialogue: async (
+      topic: string,
+      options?: AiDialogueGenOptions
+    ): Promise<BilingualDialogueScenario | null> => {
+      const requestedTurns = Math.max(4, Math.min(16, Math.round(options?.turnCount ?? 6)));
+      const requestedLevel =
+        options?.level && options.level !== 'auto' ? options.level : '';
+      const turnSequenceHint = Array.from({ length: requestedTurns }, (_, idx) =>
+        idx % 2 === 0 ? 'A' : 'B'
+      ).join(', ');
+      const systemPrompt = [
+        'You are an expert English-Vietnamese conversation curriculum writer.',
+        'Follow the exact plain-text pipe format requested by the user.',
+        'Do NOT output JSON, do NOT output markdown fences, do NOT output emojis, and do NOT add VN_HINT or extra commentary.',
+      ].join(' ');
+      const prompt = [
+        `Write a practical, natural ${requestedTurns}-turn English-Vietnamese dialogue for topic: "${topic}"${requestedLevel ? ` at CEFR level ${requestedLevel}` : ''}.`,
+        `Output ONLY lines in this exact format (use " || " as separator, EXACTLY ${requestedTurns} TURN lines alternating A and B):`,
+        'TITLE_EN: <short English title>',
+        'TITLE_VI: <short Vietnamese title>',
+        `LEVEL: ${requestedLevel || 'B1'}`,
+        'CONTEXT_VI: <1 short Vietnamese sentence describing the situation>',
+        'TURN || A || <Role A name> || <Natural English sentence 8-18 words> || <IPA /.../> || <Natural Vietnamese translation> || <Key English phrase> || <1 short Vietnamese speaking/pronunciation tip>',
+        'TURN || B || You || <Natural English sentence 8-18 words> || <IPA /.../> || <Natural Vietnamese translation> || <Key English phrase> || <1 short Vietnamese speaking/pronunciation tip>',
+        `Write all ${requestedTurns} TURN lines now (${turnSequenceHint}).`,
+      ].join('\n');
+
+      const res = await askEnglishCoachAi(
+        'Bilingual Conversation Script Writer',
+        prompt,
+        [],
+        systemPrompt
+      );
+      const raw = (res.reply || '').replace(/```[a-z]*\s*/gi, '').replace(/```/g, '').trim();
+      if (!raw) return null;
+
+      const normalizeLevel = (v?: string): 'A2' | 'B1' | 'B2' | 'C1' => {
+        const up = (v || '').trim().toUpperCase();
+        if (up === 'A2' || up === 'B1' || up === 'B2' || up === 'C1') return up;
+        if (up === 'A1') return 'A2';
+        if (up === 'C2') return 'C1';
+        return 'B1';
+      };
+
+      const cleanField = (s?: string) =>
+        (s || '').replace(/^[\s*"'`]+|[\s*"'`]+$/g, '').trim();
+
+      // Tier 1: Parse resilient pipe-delimited TURN lines (immune to quotes & truncation)
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      let titleEn = '';
+      let titleVi = '';
+      let levelRaw: string = requestedLevel || 'B1';
+      let contextVi = '';
+      const parsedTurns: BilingualDialogueScenario['turns'] = [];
+
+      for (const line of lines) {
+        const mTitleEn = line.match(/^TITLE_EN\s*:\s*(.+)$/i);
+        if (mTitleEn) { titleEn = cleanField(mTitleEn[1]); continue; }
+        const mTitleVi = line.match(/^TITLE_VI\s*:\s*(.+)$/i);
+        if (mTitleVi) { titleVi = cleanField(mTitleVi[1]); continue; }
+        const mLvl = line.match(/^LEVEL\s*:\s*([A-C][12])/i);
+        if (mLvl) { levelRaw = mLvl[1].toUpperCase(); continue; }
+        const mCtx = line.match(/^CONTEXT(?:_VI)?\s*:\s*(.+)$/i);
+        if (mCtx) { contextVi = cleanField(mCtx[1]); continue; }
+
+        if (/^TURN\b/i.test(line) || /^[AB]\s*\|\|?/i.test(line)) {
+          const sep = line.includes('||') ? /\s*\|\|\s*/ : /\s*\|\s*/;
+          const cols = line.split(sep).map((c) => cleanField(c));
+          const offset = /^TURN$/i.test(cols[0] || '') ? 1 : 0;
+          const spkRaw = (cols[offset] || '').toUpperCase();
+          const roleName = cols[offset + 1] || '';
+          const enText = cols[offset + 2] || '';
+          const ipaText = cols[offset + 3] || '';
+          const viText = cols[offset + 4] || '';
+          const phraseText = cols[offset + 5] || '';
+          const tipText = cols[offset + 6] || '';
+          if (enText.length >= 3) {
+            const idx = parsedTurns.length;
+            const speaker: 'A' | 'B' =
+              spkRaw.startsWith('B') || (!spkRaw.startsWith('A') && idx % 2 === 1) ? 'B' : 'A';
+            parsedTurns.push({
+              speaker,
+              speakerLabel: roleName || (speaker === 'B' ? 'You' : 'Partner'),
+              en: enText,
+              ipa: ipaText || '/.../',
+              vi: viText || 'Nhấn Nghe EN để luyện nhại câu này.',
+              keyPhrase: phraseText || enText.split(/\s+/).slice(0, 4).join(' '),
+              tipVi: tipText || 'Luyện đọc rõ ngữ điệu và nối âm tự nhiên.',
+            });
+          }
+        }
+      }
+
+      // Tier 2: Tolerant JSON + object-level recovery fallback (if model still replied in JSON)
+      if (parsedTurns.length < 2 && raw.includes('{')) {
+        try {
+          const firstBrace = raw.indexOf('{');
+          const lastBrace = raw.lastIndexOf('}');
+          const cleanedJson = raw
+            .slice(firstBrace, lastBrace + 1)
+            .replace(/,\s*([}\]])/g, '$1');
+          const obj = JSON.parse(cleanedJson) as Partial<BilingualDialogueScenario>;
+          if (obj.titleEn) titleEn = cleanField(obj.titleEn);
+          if (obj.titleVi) titleVi = cleanField(obj.titleVi);
+          if (obj.level) levelRaw = obj.level;
+          if (obj.contextVi) contextVi = cleanField(obj.contextVi);
+          if (Array.isArray(obj.turns)) {
+            obj.turns.slice(0, requestedTurns).forEach((t, i) => {
+              const en = cleanField(String(t.en || ''));
+              if (!en) return;
+              const speaker: 'A' | 'B' = t.speaker === 'B' || i % 2 === 1 ? 'B' : 'A';
+              parsedTurns.push({
+                speaker,
+                speakerLabel: cleanField(t.speakerLabel) || (speaker === 'B' ? 'You' : 'Partner'),
+                en,
+                ipa: cleanField(t.ipa) || '/.../',
+                vi: cleanField(t.vi) || '',
+                keyPhrase: cleanField(t.keyPhrase) || en.split(/\s+/).slice(0, 4).join(' '),
+                tipVi: cleanField(t.tipVi) || 'Luyện đọc rõ ngữ điệu và nối âm tự nhiên.',
+              });
+            });
+          }
+        } catch {
+          // Recover individual turn objects even if outer JSON was malformed/truncated
+          const turnRe = /"en"\s*:\s*"([^"]+)"[\s\S]*?(?:"vi"\s*:\s*"([^"]*)")?/gi;
+          let m: RegExpExecArray | null;
+          while ((m = turnRe.exec(raw)) !== null && parsedTurns.length < requestedTurns) {
+            const en = cleanField(m[1]);
+            const vi = cleanField(m[2] || '');
+            if (!en) continue;
+            const idx = parsedTurns.length;
+            const speaker: 'A' | 'B' = idx % 2 === 1 ? 'B' : 'A';
+            parsedTurns.push({
+              speaker,
+              speakerLabel: speaker === 'B' ? 'You' : 'Partner',
+              en,
+              ipa: '/.../',
+              vi: vi || 'Mở tab Dịch Từ hoặc nhấn nghe để luyện phản xạ.',
+              keyPhrase: en.split(/\s+/).slice(0, 4).join(' '),
+              tipVi: 'Luyện đọc rõ trọng âm và ngữ điệu cuối câu.',
+            });
+          }
+        }
+      }
+
+      // Tier 3: Plain A:/B: or Name: dialogue lines fallback
+      if (parsedTurns.length < 2) {
+        for (const line of lines) {
+          const mPlain = line.match(/^([A-Za-z][A-Za-z0-9\s]{0,18}):\s*(.+)$/);
+          if (!mPlain) continue;
+          const label = mPlain[1].trim();
+          if (/^(TITLE_EN|TITLE_VI|LEVEL|CONTEXT|CONTEXT_VI|VN_HINT)$/i.test(label)) continue;
+          const text = cleanField(mPlain[2]);
+          if (text.length < 4) continue;
+          const idx = parsedTurns.length;
+          const speaker: 'A' | 'B' =
+            /^B$/i.test(label) || /^you$/i.test(label) || idx % 2 === 1 ? 'B' : 'A';
+          parsedTurns.push({
+            speaker,
+            speakerLabel: label,
+            en: text,
+            ipa: '/.../',
+            vi: 'Nhấn Nghe EN để luyện nghe và nhại theo ngữ điệu tự nhiên.',
+            keyPhrase: text.split(/\s+/).slice(0, 4).join(' '),
+            tipVi: 'Tập nói rõ các từ mang nghĩa chính trong câu.',
+          });
+          if (parsedTurns.length >= requestedTurns) break;
+        }
+      }
+
+      if (parsedTurns.length < 2) return null;
+
+      const roleA = parsedTurns.find((t) => t.speaker === 'A')?.speakerLabel || 'Partner';
+      const roleB = parsedTurns.find((t) => t.speaker === 'B')?.speakerLabel || 'You';
+
+      return {
+        id: `ai-dlg-${Date.now()}`,
+        category: 'work',
+        categoryLabelVi: 'AI Tự Tạo',
+        level: normalizeLevel(requestedLevel || levelRaw),
+        titleVi: titleVi || topic,
+        titleEn: titleEn || topic,
+        contextVi: contextVi || `Hội thoại song ngữ thực hành chủ đề: ${topic}`,
+        roleALabel: roleA,
+        roleBLabel: roleB,
+        isAiGenerated: true,
+        turns: parsedTurns.slice(0, requestedTurns),
+      };
+    },
+  });
+
   initEnglishGrammarTab({
     onAskAi: async (lesson) => {
       const prompt = `Giải thích ngắn gọn, dễ nhớ bằng tiếng Việt về chuyên đề ngữ pháp "${lesson.title}" (${lesson.level}): nêu 2 mẹo tránh lỗi sai hay gặp và 2 câu ví dụ thực tế (kèm dịch). Giữ dưới 110 từ, không dùng emoji.`;
@@ -2614,16 +4365,10 @@ export function initEnglishCoachUi(host: EngCoachHost) {
       return `[AI GRAMMAR COACH • ${res.engine}] ${res.reply}`;
     },
     onPracticeSpeaking: (sentenceEn, noteVi) => {
-      const targetTextEl = document.getElementById('eng-speak-target-text');
-      const targetIpaEl = document.getElementById('eng-speak-target-ipa');
-      const transEl = document.getElementById('eng-speak-transcript') as HTMLTextAreaElement | null;
-      const scoreBox = document.getElementById('eng-speak-score-box');
-      if (targetTextEl) targetTextEl.textContent = sentenceEn;
-      if (targetIpaEl) targetIpaEl.textContent = noteVi ? `Câu mẫu từ Ngữ pháp: ${noteVi}` : 'Câu mẫu luyện phát âm Shadowing';
-      if (transEl) transEl.value = '';
-      if (scoreBox) scoreBox.textContent = 'Đã nạp câu mẫu từ tab Ngữ pháp. Nhấn "Bật Mic Nói (en-US)" rồi đọc to câu trên để chấm khớp từng từ.';
-      setCoachTab('speak');
-      void speakEnglishTts(sentenceEn, false);
+      routeToSpeakingMic(
+        sentenceEn,
+        noteVi ? `Câu mẫu từ Ngữ pháp: ${noteVi}` : 'Câu mẫu luyện phát âm Shadowing'
+      );
     },
   });
 }

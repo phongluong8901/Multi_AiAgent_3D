@@ -93,8 +93,9 @@ use crate::backend::skill_pack_adapter::{
 use crate::backend::tarot::{tarot_draw_card, tarot_get_status, tarot_save_ai_reading};
 use crate::backend::telemetry::{
     check_bitcoin, check_hardware, check_network, check_weather, fetch_english_tts_audio,
-    fetch_english_vocab_cloud_stats, fetch_live_news, fetch_real_english_lesson,
-    fetch_vietnamese_tts_audio, get_app_process_metrics, search_english_vocab,
+    fetch_english_vocab_cloud_stats, fetch_english_vocab_images, fetch_live_news,
+    fetch_real_english_lesson, fetch_vietnamese_tts_audio, get_app_process_metrics,
+    get_english_vocab_image_pack_status, search_english_vocab, sync_english_vocab_image_pack,
 };
 use crate::backend::tool_forge::{
     tool_forge_apply_healed_skill, tool_forge_delete_skill, tool_forge_execute_skill,
@@ -158,6 +159,9 @@ pub fn run() {
             fetch_real_english_lesson,
             search_english_vocab,
             fetch_english_vocab_cloud_stats,
+            fetch_english_vocab_images,
+            get_english_vocab_image_pack_status,
+            sync_english_vocab_image_pack,
             fetch_english_tts_audio,
             fetch_vietnamese_tts_audio,
             ask_ollama,

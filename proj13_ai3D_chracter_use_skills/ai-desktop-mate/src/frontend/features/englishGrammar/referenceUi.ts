@@ -19,6 +19,14 @@ import {
   type IrregularPattern,
   type IrregularVerbItem,
 } from './referenceTables';
+import {
+  ACADEMIC_LINKER_IPA,
+  COLLOCATION_IPA,
+  DEP_PREP_IPA,
+  IRREGULAR_VERB_IPA,
+  PHRASAL_VERB_IPA,
+  WORD_FAMILY_IPA,
+} from './referencePhonetics';
 import { speakEnglishTts } from '../voiceTts';
 
 type RefSubTab = 'irregular' | 'phrasal' | 'wordform' | 'colloc';
@@ -123,6 +131,7 @@ function renderIrregularTab(): string {
         </div>
         <div class="eng-ref-drill-target">
           <span class="eng-ref-v1-big">${esc(drillVerb.v1)}</span>
+          ${IRREGULAR_VERB_IPA[drillVerb.v1]?.[0] ? `<span class="eng-ref-ipa">${esc(IRREGULAR_VERB_IPA[drillVerb.v1][0])}</span>` : ''}
           <span class="eng-ref-pat-badge pat-${drillVerb.pattern.toLowerCase()}">${drillVerb.pattern}</span>
           <span style="font-size:12.5px;">${esc(drillVerb.meaningVi)}</span>
         </div>
@@ -146,15 +155,21 @@ function renderIrregularTab(): string {
       : filtered
           .map((v) => {
             const speakSeq = `${v.v1}, ${v.v2.replace('/', ', ')}, ${v.v3.replace('/', ', ')}`;
+            const ipaTriple = IRREGULAR_VERB_IPA[v.v1];
             return `
               <tr>
-                <td><strong>${esc(v.v1)}</strong></td>
-                <td class="eng-ref-v2">${esc(v.v2)}</td>
-                <td class="eng-ref-v3">${esc(v.v3)}</td>
+                <td>
+                  <div class="eng-ref-word-ipa"><strong>${esc(v.v1)}</strong>${ipaTriple?.[0] ? `<span class="eng-ref-ipa">${esc(ipaTriple[0])}</span>` : ''}</div>
+                </td>
+                <td class="eng-ref-v2">
+                  <div class="eng-ref-word-ipa"><span>${esc(v.v2)}</span>${ipaTriple?.[1] ? `<span class="eng-ref-ipa">${esc(ipaTriple[1])}</span>` : ''}</div>
+                </td>
+                <td class="eng-ref-v3">
+                  <div class="eng-ref-word-ipa"><span>${esc(v.v3)}</span>${ipaTriple?.[2] ? `<span class="eng-ref-ipa">${esc(ipaTriple[2])}</span>` : ''}</div>
+                </td>
                 <td><span class="eng-ref-pat-badge pat-${v.pattern.toLowerCase()}">${v.pattern}</span></td>
                 <td>
                   <div>${esc(v.meaningVi)}</div>
-                  ${v.ipa ? `<div class="eng-ref-sub-note">Phát âm: ${esc(v.ipa)}</div>` : ''}
                   ${v.trapVi ? `<div class="eng-ref-trap-note">[Bẫy] ${esc(v.trapVi)}</div>` : ''}
                 </td>
                 <td style="white-space:nowrap;">
@@ -218,10 +233,12 @@ function renderPhrasalTab(): string {
       ? `<tr><td colspan="5" style="text-align:center; padding:14px; opacity:0.7;">Không tìm thấy cụm động từ khớp từ khóa.</td></tr>`
       : filtered
           .map(
-            (p) => `
+            (p) => {
+              const pvIpa = PHRASAL_VERB_IPA[p.phrase] || '';
+              return `
             <tr>
               <td>
-                <strong>${esc(p.phrase)}</strong>
+                <div class="eng-ref-word-ipa"><strong>${esc(p.phrase)}</strong>${pvIpa ? `<span class="eng-ref-ipa">${esc(pvIpa)}</span>` : ''}</div>
                 <div class="eng-ref-sub-note">${p.separable ? 'Tách được (V + O + Adv)' : 'Không tách'} • ${esc(p.level)}</div>
               </td>
               <td><span class="eng-ref-syn">${esc(p.synonymEn)}</span></td>
@@ -232,7 +249,8 @@ function renderPhrasalTab(): string {
                 <button class="btn-mini-action eng-gr-shadow-btn" type="button" data-ref-shadow-en="${esc(p.exampleEn)}" data-ref-shadow-vi="${esc(p.phrase)} = ${esc(p.meaningVi)}">Nói</button>
               </td>
             </tr>
-          `
+          `;
+            }
           )
           .join('');
 
@@ -315,17 +333,18 @@ function renderWordFormTab(): string {
         </thead>
         <tbody>
           ${families
-            .map(
-              (f) => `
+            .map((f) => {
+              const wfIpa = WORD_FAMILY_IPA[f.verb];
+              return `
               <tr>
-                <td><strong>${esc(f.verb)}</strong></td>
-                <td>${esc(f.noun)}</td>
-                <td class="eng-ref-v2">${esc(f.adjective)}</td>
-                <td class="eng-ref-v3">${esc(f.adverb)}</td>
+                <td><div class="eng-ref-word-ipa"><strong>${esc(f.verb)}</strong>${wfIpa?.[0] ? `<span class="eng-ref-ipa">${esc(wfIpa[0])}</span>` : ''}</div></td>
+                <td><div class="eng-ref-word-ipa"><span>${esc(f.noun)}</span>${wfIpa?.[1] ? `<span class="eng-ref-ipa">${esc(wfIpa[1])}</span>` : ''}</div></td>
+                <td class="eng-ref-v2"><div class="eng-ref-word-ipa"><span>${esc(f.adjective)}</span>${wfIpa?.[2] ? `<span class="eng-ref-ipa">${esc(wfIpa[2])}</span>` : ''}</div></td>
+                <td class="eng-ref-v3"><div class="eng-ref-word-ipa"><span>${esc(f.adverb)}</span>${wfIpa?.[3] ? `<span class="eng-ref-ipa">${esc(wfIpa[3])}</span>` : ''}</div></td>
                 <td>${esc(f.meaningVi)}</td>
               </tr>
-            `
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>
@@ -370,18 +389,21 @@ function renderCollocTab(): string {
         </thead>
         <tbody>
           ${collocs
-            .map(
-              (c) => `
+            .map((c) => {
+              const cIpa = COLLOCATION_IPA[c.phrase] || '';
+              return `
               <tr>
                 <td><span class="eng-ref-pat-badge pat-abc">${esc(c.verb)}</span></td>
-                <td><strong>${esc(c.phrase)}</strong></td>
+                <td>
+                  <div class="eng-ref-word-ipa"><strong>${esc(c.phrase)}</strong>${cIpa ? `<span class="eng-ref-ipa">${esc(cIpa)}</span>` : ''}</div>
+                </td>
                 <td>
                   <div>${esc(c.meaningVi)}</div>
                   ${c.trapVi ? `<div class="eng-ref-trap-note">[Bẫy] ${esc(c.trapVi)}</div>` : ''}
                 </td>
               </tr>
-            `
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>
@@ -400,10 +422,13 @@ function renderCollocTab(): string {
         </thead>
         <tbody>
           ${preps
-            .map(
-              (p) => `
+            .map((p) => {
+              const pIpa = DEP_PREP_IPA[p.expression] || '';
+              return `
               <tr>
-                <td><strong>${esc(p.expression)}</strong></td>
+                <td>
+                  <div class="eng-ref-word-ipa"><strong>${esc(p.expression)}</strong>${pIpa ? `<span class="eng-ref-ipa">${esc(pIpa)}</span>` : ''}</div>
+                </td>
                 <td><span class="eng-ref-pat-badge pat-aaa">${esc(p.prep)}</span></td>
                 <td>
                   <div>${esc(p.meaningVi)}</div>
@@ -411,8 +436,8 @@ function renderCollocTab(): string {
                 </td>
                 <td><button class="btn-mini-action" type="button" data-ref-speak="${esc(p.exampleEn)}">Nghe</button></td>
               </tr>
-            `
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>
@@ -431,19 +456,22 @@ function renderCollocTab(): string {
         </thead>
         <tbody>
           ${linkers
-            .map(
-              (l) => `
+            .map((l) => {
+              const lIpa = ACADEMIC_LINKER_IPA[l.group] || '';
+              return `
               <tr>
                 <td><strong>${esc(l.group)}</strong><div class="eng-ref-sub-note">${esc(l.meaningVi)}</div></td>
-                <td class="eng-ref-v2">${esc(l.connectors)}</td>
+                <td class="eng-ref-v2">
+                  <div class="eng-ref-word-ipa"><span>${esc(l.connectors)}</span>${lIpa ? `<span class="eng-ref-ipa">${esc(lIpa)}</span>` : ''}</div>
+                </td>
                 <td>
                   <div class="eng-ref-trap-note">${esc(l.punctuationRule)}</div>
                   <div class="eng-ref-sub-note">${esc(l.exampleEn)}</div>
                 </td>
                 <td><button class="btn-mini-action" type="button" data-ref-speak="${esc(l.exampleEn)}">Nghe</button></td>
               </tr>
-            `
-            )
+            `;
+            })
             .join('')}
         </tbody>
       </table>

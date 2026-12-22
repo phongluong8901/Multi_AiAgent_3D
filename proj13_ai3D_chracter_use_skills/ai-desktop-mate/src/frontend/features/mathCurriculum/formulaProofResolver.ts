@@ -43,6 +43,68 @@ export function resolveSubFormulaProof(
     };
   }
 
+  // 1.4. BESPOKE PROOFS FOR EXTENDED ALGEBRAIC IDENTITIES (3-VAR, 4AB, CUBES, SOPHIE GERMAIN)
+  if (texLow.replace(/\s+/g, '').includes('(a+b+c)^2=')) {
+    return {
+      method: 'Nhóm nhị thức ((a + b) + c)² & Kiểm chứng 9 mảnh vuông 3×3',
+      steps: [
+        'Xem $(a + b)$ như một số hạng rồi áp dụng HĐT 1 hai lần: $((a+b)+c)^2 = (a+b)^2 + 2(a+b)c + c^2 = a^2 + 2ab + b^2 + 2ac + 2bc + c^2$.',
+        'Trực quan 2D trên khung 3×3 bên phải: hình vuông cạnh $(a+b+c)$ tách thành $3$ ô vuông đường chéo $a^2, b^2, c^2$ và $3$ cặp hình chữ nhật đối xứng $2ab, 2bc, 2ca$.',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+  if (texLow.replace(/\s+/g, '').includes('a^3+b^3+c^3-3abc') || texLow.replace(/\s+/g, '').includes('a^3+b^3+c^3=3abc')) {
+    return {
+      method: 'Biến đổi a³ + b³ = (a + b)³ - 3ab(a + b) và đặt nhân tử chung (a + b + c)',
+      steps: [
+        'Thay $a^3 + b^3 = (a+b)^3 - 3ab(a+b)$: $VT = [(a+b)^3 + c^3] - 3ab(a+b+c) = (a+b+c)[(a+b)^2 - (a+b)c + c^2 - 3ab]$.',
+        'Rút gọn ngoặc vuông thành $a^2 + b^2 + c^2 - ab - bc - ca = \\frac{1}{2}[(a-b)^2+(b-c)^2+(c-a)^2]$. Do đó $a^3+b^3+c^3 = 3abc \\iff a+b+c = 0 \\lor a = b = c$.',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+  if (texLow.replace(/\s+/g, '').includes('a^2+b^2+c^2-ab-bc-ca') || (nameLow.includes('lagrange') && nameLow.includes('hoàn thành bình phương'))) {
+    return {
+      method: 'Nhân đôi hai vế và ghép thành tổng 3 bình phương không âm',
+      steps: [
+        'Nhân cả biểu thức với $2$ rồi tách từng bình phương: $2(a^2+b^2+c^2-ab-bc-ca) = (a^2-2ab+b^2) + (b^2-2bc+c^2) + (c^2-2ca+a^2)$.',
+        'Thu gọn từng nhóm thành $(a-b)^2 + (b-c)^2 + (c-a)^2 \\ge 0$, chia lại cho $2$ suy ra đpcm (dấu bằng đạt khi và chỉ khi $a = b = c$).',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+  if (texLow.replace(/\s+/g, '').includes('4ab') || (texLow.replace(/\s+/g, '').includes('(a+b)^2') && texLow.replace(/\s+/g, '').includes('(a-b)^2'))) {
+    return {
+      method: 'Cộng / Trừ vế theo vế hai khai triển HĐT 1 & HĐT 2 kết hợp khung 4 HCN',
+      steps: [
+        'Ta có $(a+b)^2 = a^2 + 2ab + b^2$ và $(a-b)^2 = a^2 - 2ab + b^2$. Trừ vế theo vế khử $a^2, b^2$ thu ngay $(a+b)^2 - (a-b)^2 = 4ab \\implies (a+b)^2 = 4ab + (a-b)^2 \\ge 4ab$.',
+        'Cộng vế theo vế khử $\\pm 2ab$ thu ngay $(a+b)^2 + (a-b)^2 = 2(a^2 + b^2)$. Trực quan 2D: 4 HCN $ab$ xếp chong chóng ôm gọn lõi $(a-b)^2$ bên trong $(a+b)^2$.',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+  if (nameLow.includes('hđt 6') || nameLow.includes('tổng hai lập phương')) {
+    return {
+      method: 'Nhân phân phối khử hạng tử chéo & So sánh thể tích 3D',
+      steps: [
+        'Khai triển vế phải: $(a+b)(a^2-ab+b^2) = a^3 - a^2b + ab^2 + a^2b - ab^2 + b^3 = a^3 + b^3$ (các cặp $\\pm a^2b, \\pm ab^2$ tự triệt tiêu).',
+        'Hoặc rút từ HĐT 4: $(a+b)^3 = a^3 + b^3 + 3ab(a+b) \\implies a^3 + b^3 = (a+b)^3 - 3ab(a+b) = (a+b)[(a+b)^2 - 3ab] = (a+b)(a^2-ab+b^2)$.',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+  if (nameLow.includes('sophie germain') || texLow.replace(/\s+/g, '').includes('a^4+4b^4') || texLow.replace(/\s+/g, '').includes('x^4+4y^4')) {
+    return {
+      method: 'Thêm bớt hạng tử trung gian 4a²b² để xuất hiện Hiệu hai bình phương',
+      steps: [
+        'Thêm và bớt $4a^2b^2$: $a^4 + 4b^4 = (a^4 + 4a^2b^2 + 4b^4) - 4a^2b^2 = (a^2 + 2b^2)^2 - (2ab)^2$.',
+        'Áp dụng HĐT 3 $X^2 - Y^2 = (X - Y)(X + Y)$ thu ngay $(a^2 + 2b^2 - 2ab)(a^2 + 2b^2 + 2ab)$.',
+      ],
+      qedTeX: entry.tex,
+    };
+  }
+
   // =========================================================================
   // 1.5. BESPOKE VISUAL PROOFS, THPT QG & STEM/AI SPECIALIZED DERIVATIONS
   // =========================================================================

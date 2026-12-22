@@ -1,0 +1,382 @@
+[
+  {
+    "id": "dlg-extra-01-hair-salon",
+    "category": "daily",
+    "categoryLabelVi": "Đời sống",
+    "level": "A2",
+    "titleVi": "Cắt Tóc & Mô Tả Kiểu Tóc Mong Muốn",
+    "titleEn": "Getting a Haircut at the Salon",
+    "contextVi": "Trao đổi độ dài, kiểu mái và yêu cầu gội xả tự nhiên tại tiệm cắt tóc.",
+    "roleALabel": "Stylist",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Stylist", "en": "Hi there! How would you like your hair cut today?", "ipa": "/haɪ ðer haʊ wʊd juː laɪk jʊr her kʌt təˈdeɪ/", "vi": "Chào bạn! Hôm nay bạn muốn cắt tóc kiểu thế nào?", "keyPhrase": "How would you like your hair cut", "tipVi": "Nối âm 'would you' thành /wʊdʒuː/ nghe rất tự nhiên." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Just a light trim, please. Take about an inch off the sides.", "ipa": "/dʒʌst ə laɪt trɪm pliːz teɪk əˈbaʊt ən ɪntʃ ɔːf ðə saɪdz/", "vi": "Chỉ tỉa nhẹ thôi ạ. Cắt ngắn khoảng hai phân rưỡi hai bên nhé.", "keyPhrase": "Take about an inch off", "tipVi": "Đọc 'trim' gọn âm cuối /m/, nhấn vào 'light' và 'inch'." },
+      { "speaker": "A", "speakerLabel": "Stylist", "en": "Got it. Would you like me to thin out the top a little bit?", "ipa": "/ɡɑːt ɪt wʊd juː laɪk miː tuː θɪn aʊt ðə tɑːp ə ˈlɪtl bɪt/", "vi": "Tôi hiểu rồi. Bạn có muốn tôi tỉa mỏng phần đỉnh một chút không?", "keyPhrase": "thin out the top", "tipVi": "Âm /θ/ trong 'thin' đặt đầu lưỡi giữa hai răng, thổi hơi nhẹ." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, please, it gets quite heavy in humid weather.", "ipa": "/jes pliːz ɪt ɡets kwaɪt ˈhevi ɪn ˈhjuːmɪd ˈweðər/", "vi": "Vâng nhờ anh, trời ẩm tóc hay bị dày và nặng lắm.", "keyPhrase": "gets quite heavy in humid weather", "tipVi": "Nhấn âm tiết đầu ở 'humid' (/ˈhjuːmɪd/) và 'weather'." },
+      { "speaker": "A", "speakerLabel": "Stylist", "en": "All done! Take a look in the mirror and let me know what you think.", "ipa": "/ɔːl dʌn teɪk ə lʊk ɪn ðə ˈmɪrər ænd let miː noʊ wʌt juː θɪŋk/", "vi": "Xong rồi! Bạn nhìn vào gương xem thấy thế nào nhé.", "keyPhrase": "Take a look in the mirror", "tipVi": "Nối 'look in' thành /lʊkɪn/ để câu trôi chảy." },
+      { "speaker": "B", "speakerLabel": "You", "en": "It looks super clean and neat. Thank you so much!", "ipa": "/ɪt lʊks ˈsuːpər kliːn ænd niːt θæŋk juː soʊ mʌtʃ/", "vi": "Trông rất gọn gàng và sạch sẽ. Cảm ơn anh nhiều lắm!", "keyPhrase": "looks super clean and neat", "tipVi": "Giữ âm /t/ cuối 'neat' nhẹ nhàng, nâng giọng vui vẻ ở 'so much'." }
+    ]
+  },
+  {
+    "id": "dlg-extra-02-gym-membership",
+    "category": "daily",
+    "categoryLabelVi": "Đời sống",
+    "level": "B1",
+    "titleVi": "Đăng Ký Thẻ Tập Gym & Hỏi Quyền Lợi",
+    "titleEn": "Signing Up for a Gym Membership",
+    "contextVi": "Hỏi gói tập hàng tháng, lớp nhóm đi kèm và chính sách hủy thẻ tập.",
+    "roleALabel": "Receptionist",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Receptionist", "en": "Welcome to Peak Fitness! Are you looking for a monthly pass today?", "ipa": "/ˈwelkəm tuː piːk ˈfɪtnəs ɑːr juː ˈlʊkɪŋ fɔːr ə ˈmʌnθli pæs təˈdeɪ/", "vi": "Chào mừng đến Peak Fitness! Hôm nay bạn tìm gói tập theo tháng phải không?", "keyPhrase": "monthly pass", "tipVi": "Nhấn trọng âm 'Peak Fitness' và 'monthly'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, I want to know what is included in the standard membership.", "ipa": "/jes aɪ wɑːnt tuː noʊ wʌt ɪz ɪnˈkluːdɪd ɪn ðə ˈstændərd ˈmembərʃɪp/", "vi": "Vâng, tôi muốn biết gói hội viên tiêu chuẩn bao gồm những gì.", "keyPhrase": "what is included in", "tipVi": "Đọc 'included' rõ 3 âm tiết /ɪnˈkluːdɪd/." },
+      { "speaker": "A", "speakerLabel": "Receptionist", "en": "You get full access to the weights, cardio zone, and free yoga classes.", "ipa": "/juː ɡet fʊl ˈækses tuː ðə weɪts ˈkɑːrdioʊ zoʊn ænd friː ˈjoʊɡə ˈklæsɪz/", "vi": "Bạn được dùng toàn bộ khu tạ, máy chạy bộ và các lớp yoga miễn phí.", "keyPhrase": "full access to", "tipVi": "Nhấn mạnh 'full access' và ngắt nhịp nhẹ ở các dấu phẩy." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Sounds great. Is there a cancellation fee if I freeze my plan later?", "ipa": "/saʊndz ɡreɪt ɪz ðer ə ˌkænsəˈleɪʃn fiː ɪf aɪ friːz maɪ plæn ˈleɪtər/", "vi": "Nghe ổn đấy. Có phí hủy nếu sau này tôi bảo lưu gói tập không?", "keyPhrase": "cancellation fee / freeze my plan", "tipVi": "Trọng âm 'cancellation' rơi vào âm tiết thứ 3 (/ˌkænsəˈleɪʃn/)." },
+      { "speaker": "A", "speakerLabel": "Receptionist", "en": "No fee at all as long as you give us fourteen days notice.", "ipa": "/noʊ fiː æt ɔːl æz lɔːŋ æz juː ɡɪv ʌs ˌfɔːrˈtiːn deɪz ˈnoʊtɪs/", "vi": "Hoàn toàn không mất phí miễn là bạn báo trước 14 ngày.", "keyPhrase": "as long as you give us ... notice", "tipVi": "Nối âm 'at all' thành /æˈtɔːl/ và 'give us' thành /ɡɪvəs/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Perfect, let me sign up for the monthly plan and try a session right now.", "ipa": "/ˈpɜːrfɪkt let miː saɪn ʌp fɔːr ðə ˈmʌnθli plæn ænd traɪ ə ˈseʃn raɪt naʊ/", "vi": "Tuyệt vời, cho tôi đăng ký gói tháng và tập thử một buổi ngay bây giờ.", "keyPhrase": "sign up for", "tipVi": "Nối 'sign up' thành /saɪnʌp/, nhấn vào 'right now'." }
+    ]
+  },
+  {
+    "id": "dlg-extra-03-bank-account",
+    "category": "daily",
+    "categoryLabelVi": "Đời sống",
+    "level": "B1",
+    "titleVi": "Mở Tài Khoản Ngân Hàng & Thẻ Ghi Nợ",
+    "titleEn": "Opening a Bank Account",
+    "contextVi": "Làm thủ tục mở tài khoản thanh toán, hỏi phí duy trì và kích hoạt ứng dụng ngân hàng.",
+    "roleALabel": "Bank Officer",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Bank Officer", "en": "Good morning. What kind of account would you like to open?", "ipa": "/ɡʊd ˈmɔːrnɪŋ wʌt kaɪnd ʌv əˈkaʊnt wʊd juː laɪk tuː ˈoʊpən/", "vi": "Chào buổi sáng. Bạn muốn mở loại tài khoản nào?", "keyPhrase": "What kind of account", "tipVi": "Nối 'kind of' thành /kaɪndəv/ khi nói nhanh." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I'd like a checking account with a debit card for daily expenses.", "ipa": "/aɪd laɪk ə ˈtʃekɪŋ əˈkaʊnt wɪð ə ˈdebɪt kɑːrd fɔːr ˈdeɪli ɪkˈspensɪz/", "vi": "Tôi muốn mở tài khoản thanh toán kèm thẻ ghi nợ cho chi tiêu hàng ngày.", "keyPhrase": "checking account with a debit card", "tipVi": "Đọc 'debit' là /ˈdebɪt/, nhấn âm tiết đầu." },
+      { "speaker": "A", "speakerLabel": "Bank Officer", "en": "Sure. May I see your passport and proof of local address, please?", "ipa": "/ʃʊr meɪ aɪ siː jʊr ˈpæspɔːrt ænd pruːf ʌv ˈloʊkl ˈædres pliːz/", "vi": "Được ạ. Vui lòng cho tôi xem hộ chiếu và giấy xác nhận địa chỉ cư trú.", "keyPhrase": "proof of local address", "tipVi": "Nối 'May I' nhẹ nhàng, xuống giọng lịch sự ở 'please'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Here they are. Is there any monthly maintenance fee for this account?", "ipa": "/hɪr ðeɪ ɑːr ɪz ðer ˈeni ˈmʌnθli ˈmeɪntənəns fiː fɔːr ðɪs əˈkaʊnt/", "vi": "Đây ạ. Tài khoản này có phí duy trì hàng tháng không?", "keyPhrase": "monthly maintenance fee", "tipVi": "Đọc 'maintenance' là /ˈmeɪntənəns/, không đọc là 'maintain-ance'." },
+      { "speaker": "A", "speakerLabel": "Bank Officer", "en": "It is completely free if you keep a minimum balance of two hundred dollars.", "ipa": "/ɪt ɪz kəmˈpliːtli friː ɪf juː kiːp ə ˈmɪnɪməm ˈbæləns ʌv tuː ˈhʌndrəd ˈdɑːlərz/", "vi": "Hoàn toàn miễn phí nếu bạn duy trì số dư tối thiểu 200 đô la.", "keyPhrase": "minimum balance", "tipVi": "Nhấn vào 'completely free' và 'minimum balance'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "That works for me. Can I activate mobile banking on my phone today?", "ipa": "/ðæt wɜːrks fɔːr miː kæn aɪ ˈæktɪveɪt ˈmoʊbl ˈbæŋkɪŋ ɑːn maɪ foʊn təˈdeɪ/", "vi": "Hợp lý với tôi. Hôm nay tôi kích hoạt ngân hàng di động trên điện thoại luôn được không?", "keyPhrase": "activate mobile banking", "tipVi": "Đọc 'activate' rõ âm /k/ và /t/: /ˈæktɪveɪt/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-04-post-office",
+    "category": "daily",
+    "categoryLabelVi": "Đời sống",
+    "level": "A2",
+    "titleVi": "Gửi Bưu Phẩm Quốc Tế Tại Bưu Điện",
+    "titleEn": "Sending an International Package",
+    "contextVi": "Gửi kiện hàng ra nước ngoài, so sánh gói thường với chuyển phát nhanh và lấy mã vận đơn.",
+    "roleALabel": "Clerk",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Clerk", "en": "Next in line! Where are you shipping this package today?", "ipa": "/nekst ɪn laɪn wer ɑːr juː ˈʃɪpɪŋ ðɪs ˈpækɪdʒ təˈdeɪ/", "vi": "Mời người tiếp theo! Hôm nay bạn gửi kiện hàng này đi đâu?", "keyPhrase": "shipping this package", "tipVi": "Đọc âm /ʃ/ trong 'shipping' tròn môi." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I need to send it to Tokyo. How long does express shipping take?", "ipa": "/aɪ niːd tuː send ɪt tuː ˈtoʊkioʊ haʊ lɔːŋ dʌz ɪkˈspres ˈʃɪpɪŋ teɪk/", "vi": "Tôi cần gửi sang Tokyo. Chuyển phát nhanh mất bao lâu ạ?", "keyPhrase": "How long does express shipping take", "tipVi": "Nối 'send it' thành /sendɪt/." },
+      { "speaker": "A", "speakerLabel": "Clerk", "en": "Express delivery takes three business days and includes full tracking.", "ipa": "/ɪkˈspres dɪˈlɪvəri teɪks θriː ˈbɪznəs deɪz ænd ɪnˈkluːdz fʊl ˈtrækɪŋ/", "vi": "Chuyển phát nhanh mất 3 ngày làm việc và có theo dõi vận đơn đầy đủ.", "keyPhrase": "business days / full tracking", "tipVi": "'business' đọc 2 âm tiết /ˈbɪznəs/, không đọc 3 âm tiết." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Is there anything fragile I need to declare on the customs form?", "ipa": "/ɪz ðer ˈeniθɪŋ ˈfrædʒl aɪ niːd tuː dɪˈkler ɑːn ðə ˈkʌstəmz fɔːrm/", "vi": "Có món đồ dễ vỡ nào tôi cần khai trên tờ hải quan không?", "keyPhrase": "declare on the customs form", "tipVi": "Đọc 'fragile' chuẩn Mỹ là /ˈfrædʒl/." },
+      { "speaker": "A", "speakerLabel": "Clerk", "en": "Just list the items and total value here, and I will add a fragile sticker.", "ipa": "/dʒʌst lɪst ði ˈaɪtəmz ænd ˈtoʊtl ˈvæljuː hɪr ænd aɪ wɪl æd ə ˈfrædʒl ˈstɪkər/", "vi": "Chỉ cần liệt kê đồ và tổng giá trị vào đây, tôi sẽ dán nhãn hàng dễ vỡ.", "keyPhrase": "list the items and total value", "tipVi": "Đọc 'the items' là /ði ˈaɪtəmz/ vì đứng trước nguyên âm." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Great, here is the form. Could I get a receipt with the tracking number?", "ipa": "/ɡreɪt hɪr ɪz ðə fɔːrm kʊd aɪ ɡet ə rɪˈsiːt wɪð ðə ˈtrækɪŋ ˈnʌmbər/", "vi": "Tuyệt, tờ khai đây ạ. Cho tôi xin biên lai có mã vận đơn nhé?", "keyPhrase": "receipt with the tracking number", "tipVi": "Chữ 'p' trong 'receipt' (/rɪˈsiːt/) là âm CÂM!" }
+    ]
+  },
+  {
+    "id": "dlg-extra-05-car-rental",
+    "category": "travel",
+    "categoryLabelVi": "Du lịch",
+    "level": "B1",
+    "titleVi": "Thuê Xe Tự Lái Tại Sân Bay",
+    "titleEn": "Renting a Car at the Airport",
+    "contextVi": "Nhận xe thuê tự lái, hỏi bảo hiểm toàn diện và chính sách đổ đầy bình xăng khi trả xe.",
+    "roleALabel": "Agent",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Agent", "en": "Welcome to Swift Rentals. Do you have a reservation under your name?", "ipa": "/ˈwelkəm tuː swɪft ˈrentlz duː juː hæv ə ˌrezərˈveɪʃn ˈʌndər jʊr neɪm/", "vi": "Chào mừng đến Swift Rentals. Bạn có đặt xe trước dưới tên mình không?", "keyPhrase": "reservation under your name", "tipVi": "Nhấn âm 3 của 'reservation' (/ˌrezərˈveɪʃn/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, I booked a compact automatic car for five days.", "ipa": "/jes aɪ bʊkt ə ˈkɑːmpækt ˌɔːtəˈmætɪk kɑːr fɔːr faɪv deɪz/", "vi": "Có, tôi đã đặt một chiếc xe nhỏ số tự động trong năm ngày.", "keyPhrase": "compact automatic car", "tipVi": "Đuôi '-ed' của 'booked' đọc là /t/: /bʊkt/." },
+      { "speaker": "A", "speakerLabel": "Agent", "en": "Would you like to add full collision insurance for extra peace of mind?", "ipa": "/wʊd juː laɪk tuː æd fʊl kəˈlɪʒn ɪnˈʃʊrəns fɔːr ˈekstrə piːs ʌv maɪnd/", "vi": "Bạn có muốn mua thêm bảo hiểm va chạm toàn phần cho yên tâm không?", "keyPhrase": "peace of mind", "tipVi": "Đọc 'collision' rõ âm /ʒ/: /kəˈlɪʒn/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, please add it. What is your fuel policy when I return the car?", "ipa": "/jes pliːz æd ɪt wʌt ɪz jʊr ˈfjuːəl ˈpɑːləsi wen aɪ rɪˈtɜːrn ðə kɑːr/", "vi": "Có, thêm giúp tôi. Chính sách nhiên liệu khi tôi trả xe là gì?", "keyPhrase": "fuel policy", "tipVi": "Đọc 'fuel' hai nhịp mượt /ˈfjuːəl/." },
+      { "speaker": "A", "speakerLabel": "Agent", "en": "It is full-to-full, so just refill the tank before dropping it off.", "ipa": "/ɪt ɪz fʊl tuː fʊl soʊ dʒʌst ˌriːˈfɪl ðə tæŋk bɪˈfɔːr ˈdrɑːpɪŋ ɪt ɔːf/", "vi": "Nhận đầy trả đầy, nên bạn chỉ cần đổ đầy bình trước khi trả xe.", "keyPhrase": "full-to-full / dropping it off", "tipVi": "Nối 'dropping it off' mượt mà thành /ˈdrɑːpɪŋɪtɔːf/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Understood. Let me inspect the car for any existing scratches before driving away.", "ipa": "/ˌʌndərˈstʊd let miː ɪnˈspekt ðə kɑːr fɔːr ˈeni ɪɡˈzɪstɪŋ ˈskrætʃɪz bɪˈfɔːr ˈdraɪvɪŋ əˈweɪ/", "vi": "Tôi hiểu rồi. Để tôi kiểm tra xem xe có vết xước sẵn nào trước khi lái đi.", "keyPhrase": "inspect ... for any existing scratches", "tipVi": "Đọc 'scratches' đủ 2 âm tiết /ˈskrætʃɪz/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-06-lost-luggage",
+    "category": "travel",
+    "categoryLabelVi": "Du lịch",
+    "level": "B1",
+    "titleVi": "Báo Mất Hành Lý Ký Gửi Ở Sân Bay",
+    "titleEn": "Reporting Lost Luggage at the Airport",
+    "contextVi": "Làm việc với quầy hành lý thất lạc, mô tả va li và cung cấp địa chỉ khách sạn để giao tận nơi.",
+    "roleALabel": "Baggage Staff",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Baggage Staff", "en": "Hello, how can I help you? Did your suitcase not arrive on the belt?", "ipa": "/həˈloʊ haʊ kæn aɪ help juː dɪd jʊr ˈsuːtkeɪs nɑːt əˈraɪv ɑːn ðə belt/", "vi": "Xin chào, tôi giúp gì được bạn? Va li của bạn chưa ra trên băng chuyền à?", "keyPhrase": "arrive on the belt", "tipVi": "Lên giọng cuối câu hỏi Yes/No ở từ 'belt'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "No, I waited until the carousel stopped. Here is my baggage claim tag.", "ipa": "/noʊ aɪ ˈweɪtɪd ənˈtɪl ðə ˌkærəˈsel stɑːpt hɪr ɪz maɪ ˈbæɡɪdʒ kleɪm tæɡ/", "vi": "Không thấy ạ, tôi chờ tới lúc băng chuyền dừng hẳn. Đây là thẻ nhận hành lý của tôi.", "keyPhrase": "baggage claim tag", "tipVi": "Đọc 'waited' /ˈweɪtɪd/ và 'stopped' /stɑːpt/ đúng quy tắc đuôi -ed." },
+      { "speaker": "A", "speakerLabel": "Baggage Staff", "en": "Let me scan the barcode. Could you describe your suitcase for the report?", "ipa": "/let miː skæn ðə ˈbɑːrkoʊd kʊd juː dɪˈskraɪb jʊr ˈsuːtkeɪs fɔːr ðə rɪˈpɔːrt/", "vi": "Để tôi quét mã vạch. Bạn mô tả chiếc va li để lập biên bản nhé?", "keyPhrase": "describe your suitcase", "tipVi": "Nhấn âm 2 ở 'describe' và 'report'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "It is a medium dark-blue hard-shell case with a yellow ribbon on the handle.", "ipa": "/ɪt ɪz ə ˈmiːdiəm dɑːrk bluː hɑːrd ʃel keɪs wɪð ə ˈjeloʊ ˈrɪbən ɑːn ðə ˈhændl/", "vi": "Đó là va li vỏ cứng cỡ vừa màu xanh đậm có buộc ruy băng vàng ở tay cầm.", "keyPhrase": "hard-shell case with a yellow ribbon", "tipVi": "Đọc mượt cụm tính từ 'medium dark-blue hard-shell'." },
+      { "speaker": "A", "speakerLabel": "Baggage Staff", "en": "Good news: it was delayed on the connecting flight and arrives tonight. We will deliver it to your hotel.", "ipa": "/ɡʊd nuːz ɪt wʌz dɪˈleɪd ɑːn ðə kəˈnektɪŋ flaɪt ænd əˈraɪvz təˈnaɪt wiː wɪl dɪˈlɪvər ɪt tuː jʊr hoʊˈtel/", "vi": "Tin vui là nó bị trễ chuyến nối và tối nay sẽ tới. Chúng tôi sẽ giao thẳng về khách sạn cho bạn.", "keyPhrase": "connecting flight / deliver it to your hotel", "tipVi": "Đọc 'delayed' đuôi /d/: /dɪˈleɪd/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "What a relief! Please text me once the courier is on the way.", "ipa": "/wʌt ə rɪˈliːf pliːz tekst miː wʌns ðə ˈkʊriər ɪz ɑːn ðə weɪ/", "vi": "Thật nhẹ nhõm quá! Nhờ bên bạn nhắn tin khi người giao hàng bắt đầu đi nhé.", "keyPhrase": "What a relief / on the way", "tipVi": "Cảm thán tự nhiên 'What a relief!' nhấn mạnh vào 'relief'." }
+    ]
+  },
+  {
+    "id": "dlg-extra-07-museum-tour",
+    "category": "travel",
+    "categoryLabelVi": "Du lịch",
+    "level": "A2",
+    "titleVi": "Mua Vé Bảo Tàng & Thuê Tai Nghe Thuyết Minh",
+    "titleEn": "Buying Museum Tickets & Audio Guide",
+    "contextVi": "Mua vé vào cửa, hỏi ưu đãi sinh viên, quy định chụp ảnh và thuê máy thuyết minh tự động.",
+    "roleALabel": "Ticket Staff",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Ticket Staff", "en": "Good afternoon! How many tickets would you like for the main gallery?", "ipa": "/ɡʊd ˌæftərˈnuːn haʊ ˈmeni ˈtɪkɪts wʊd juː laɪk fɔːr ðə meɪn ˈɡæləri/", "vi": "Chào buổi chiều! Bạn muốn mua mấy vé cho khu trưng bày chính?", "keyPhrase": "main gallery", "tipVi": "Đọc 'gallery' nhấn âm đầu /ˈɡæləri/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Two adult tickets, please. Does admission include the special exhibition?", "ipa": "/tuː əˈdʌlt ˈtɪkɪts pliːz dʌz ədˈmɪʃn ɪnˈkluːd ðə ˈspeʃl ˌeksɪˈbɪʃn/", "vi": "Cho tôi hai vé người lớn. Vé vào cửa có gồm triển lãm đặc biệt không?", "keyPhrase": "Does admission include", "tipVi": "Đọc 'exhibition' là /ˌeksɪˈbɪʃn/ (chữ 'h' câm)." },
+      { "speaker": "A", "speakerLabel": "Ticket Staff", "en": "Yes, everything is covered. Would you like an English audio guide as well?", "ipa": "/jes ˈevriθɪŋ ɪz ˈkʌvərd wʊd juː laɪk ən ˈɪŋɡlɪʃ ˈɔːdioʊ ɡaɪd æz wel/", "vi": "Có ạ, bao gồm tất cả. Bạn có muốn thuê thêm máy thuyết minh Tiếng Anh không?", "keyPhrase": "audio guide as well", "tipVi": "Nối 'as well' tự nhiên ở cuối câu." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Definitely, two audio guides please. Are photos allowed inside?", "ipa": "/ˈdefɪnətli tuː ˈɔːdioʊ ɡaɪdz pliːz ɑːr ˈfoʊtoʊz əˈlaʊd ɪnˈsaɪd/", "vi": "Chắc chắn rồi, cho tôi hai máy. Bên trong có được chụp ảnh không ạ?", "keyPhrase": "Are photos allowed inside", "tipVi": "Đọc 'allowed' đuôi /d/: /əˈlaʊd/." },
+      { "speaker": "A", "speakerLabel": "Ticket Staff", "en": "You can take photos freely, just remember to turn off your flash.", "ipa": "/juː kæn teɪk ˈfoʊtoʊz ˈfriːli dʒʌst rɪˈmembər tuː tɜːrn ɔːf jʊr flæʃ/", "vi": "Bạn được chụp thoải mái, chỉ cần nhớ tắt đèn flash thôi.", "keyPhrase": "turn off your flash", "tipVi": "Nối 'turn off' thành /tɜːrnɔːf/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Got it, no flash. Which floor should we start on?", "ipa": "/ɡɑːt ɪt noʊ flæʃ wɪtʃ flɔːr ʃʊd wiː stɑːrt ɑːn/", "vi": "Rõ rồi, không bật flash. Chúng tôi nên bắt đầu tham quan từ tầng nào?", "keyPhrase": "Which floor should we start on", "tipVi": "Nhấn từ để hỏi 'Which floor'." }
+    ]
+  },
+  {
+    "id": "dlg-extra-08-train-ticket",
+    "category": "travel",
+    "categoryLabelVi": "Du lịch",
+    "level": "A2",
+    "titleVi": "Mua Vé Tàu Hỏa & Hỏi Sân Ga Khởi Hành",
+    "titleEn": "Buying a Train Ticket & Checking the Platform",
+    "contextVi": "Mua vé khứ hồi, chọn ghế cạnh cửa sổ và kiểm tra số sân ga khởi hành.",
+    "roleALabel": "Ticket Agent",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Ticket Agent", "en": "Hello! Single or return ticket today?", "ipa": "/həˈloʊ ˈsɪŋɡl ɔːr rɪˈtɜːrn ˈtɪkɪt təˈdeɪ/", "vi": "Xin chào! Hôm nay bạn mua vé một chiều hay khứ hồi?", "keyPhrase": "Single or return ticket", "tipVi": "Nhấn đối lập giữa 'Single' (lên giọng) và 'return' (xuống giọng)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "A return ticket to Kyoto, please. When is the next direct train?", "ipa": "/ə rɪˈtɜːrn ˈtɪkɪt tuː kiˈoʊtoʊ pliːz wen ɪz ðə nekst dəˈrekt treɪn/", "vi": "Một vé khứ hồi đi Kyoto ạ. Khi nào có chuyến tàu thẳng tiếp theo?", "keyPhrase": "next direct train", "tipVi": "Đọc cụm phụ âm /tr/ trong 'train' rõ ràng." },
+      { "speaker": "A", "speakerLabel": "Ticket Agent", "en": "The next express train leaves in twenty minutes from platform six.", "ipa": "/ðə nekst ɪkˈspres treɪn liːvz ɪn ˈtwenti ˈmɪnɪts frʌm ˈplætfɔːrm sɪks/", "vi": "Chuyến tàu tốc hành tiếp theo khởi hành trong 20 phút nữa tại sân ga số 6.", "keyPhrase": "leaves in twenty minutes from platform six", "tipVi": "Đọc 'leaves' có âm /z/ cuối: /liːvz/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Can I reserve a window seat in the quiet carriage?", "ipa": "/kæn aɪ rɪˈzɜːrv ə ˈwɪndoʊ siːt ɪn ðə ˈkwaɪət ˈkærɪdʒ/", "vi": "Tôi có thể đặt ghế cửa sổ ở toa yên tĩnh không?", "keyPhrase": "window seat in the quiet carriage", "tipVi": "Phân biệt 'quiet' (/ˈkwaɪət/ yên tĩnh) với 'quite' (/kwaɪt/ khá)." },
+      { "speaker": "A", "speakerLabel": "Ticket Agent", "en": "Seat 12A is available. Your return ticket is valid for seven days.", "ipa": "/siːt twelv eɪ ɪz əˈveɪləbl jʊr rɪˈtɜːrn ˈtɪkɪt ɪz ˈvælɪd fɔːr ˈsevn deɪz/", "vi": "Ghế 12A còn trống. Vé khứ hồi của bạn có hiệu lực trong 7 ngày.", "keyPhrase": "valid for seven days", "tipVi": "Đọc 'valid' nhấn âm đầu /ˈvælɪd/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Thanks! I will head straight to platform six right now.", "ipa": "/θæŋks aɪ wɪl hed streɪt tuː ˈplætfɔːrm sɪks raɪt naʊ/", "vi": "Cảm ơn! Tôi đi thẳng ra sân ga số 6 ngay đây.", "keyPhrase": "head straight to", "tipVi": "Đọc 'straight' âm /eɪ/, 'gh' câm: /streɪt/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-09-1on1-feedback",
+    "category": "work",
+    "categoryLabelVi": "Công việc",
+    "level": "B2",
+    "titleVi": "Họp 1-1 Với Quản Lý & Xin Phản Hồi Phát Triển",
+    "titleEn": "1-on-1 Check-In & Career Feedback",
+    "contextVi": "Trao đổi tiến độ công việc, xin góp ý thẳng thắn và đặt mục tiêu thăng tiến quý tới.",
+    "roleALabel": "Manager",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Manager", "en": "Thanks for setting up our 1-on-1. How are you feeling about your workload this month?", "ipa": "/θæŋks fɔːr ˈsetɪŋ ʌp aʊər wʌn ɑːn wʌn haʊ ɑːr juː ˈfiːlɪŋ əˈbaʊt jʊr ˈwɜːrkloʊd ðɪs mʌnθ/", "vi": "Cảm ơn đã đặt lịch họp 1-1. Tháng này bạn thấy khối lượng công việc thế nào?", "keyPhrase": "feeling about your workload", "tipVi": "Nối 'setting up' thành /ˈsetɪŋʌp/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Overall it is manageable, though I want to prioritize the client dashboard migration.", "ipa": "/ˌoʊvərˈɔːl ɪt ɪz ˈmænɪdʒəbl ðoʊ aɪ wɑːnt tuː praɪˈɔːrətaɪz ðə ˈklaɪənt ˈdæʃbɔːrd maɪˈɡreɪʃn/", "vi": "Nhìn chung vẫn kiểm soát được, nhưng tôi muốn ưu tiên chuyển đổi bảng điều khiển cho khách hàng.", "keyPhrase": "prioritize the ... migration", "tipVi": "Nhấn âm 2 của 'prioritize' (/praɪˈɔːrətaɪz/)." },
+      { "speaker": "A", "speakerLabel": "Manager", "en": "Good call. Your execution on the Q2 release was really strong.", "ipa": "/ɡʊd kɔːl jʊr ˌeksɪˈkjuːʃn ɑːn ðə kjuː tuː rɪˈliːs wʌz ˈriːəli strɔːŋ/", "vi": "Quyết định hợp lý. Khả năng triển khai của bạn ở bản phát hành quý 2 rất tốt.", "keyPhrase": "Good call / execution", "tipVi": "Đọc 'execution' rõ 4 âm tiết /ˌeksɪˈkjuːʃn/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I appreciate that. Is there one specific skill I should sharpen to reach senior level?", "ipa": "/aɪ əˈpriːʃieɪt ðæt ɪz ðer wʌn spəˈsɪfɪk skɪl aɪ ʃʊd ˈʃɑːrpən tuː riːtʃ ˈsiːnjər ˈlevl/", "vi": "Tôi rất cảm kích. Có kỹ năng cụ thể nào tôi cần mài giũa để lên cấp Senior không?", "keyPhrase": "sharpen to reach senior level", "tipVi": "Đọc 'specific' nhấn âm 2 (/spəˈsɪfɪk/)." },
+      { "speaker": "A", "speakerLabel": "Manager", "en": "Start leading cross-team design reviews so stakeholders see your strategic thinking.", "ipa": "/stɑːrt ˈliːdɪŋ krɔːs tiːm dɪˈzaɪn rɪˈvjuːz soʊ ˈsteɪkhoʊldərz siː jʊr strəˈtiːdʒɪk ˈθɪŋkɪŋ/", "vi": "Hãy bắt đầu dẫn dắt các buổi duyệt thiết kế liên nhóm để các bên thấy tư duy chiến lược của bạn.", "keyPhrase": "cross-team design reviews / strategic thinking", "tipVi": "Đọc 'strategic' nhấn âm 2 (/strəˈtiːdʒɪk/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "That is super actionable. I will volunteer to host next week's architecture sync.", "ipa": "/ðæt ɪz ˈsuːpər ˈækʃənəbl aɪ wɪl ˌvɑːlənˈtɪr tuː hoʊst nekst wiːks ˈɑːrkɪtektʃər sɪŋk/", "vi": "Góp ý rất dễ hành động. Tôi sẽ xung phong chủ trì buổi đồng bộ kiến trúc tuần tới.", "keyPhrase": "super actionable / volunteer to host", "tipVi": "Đọc 'architecture' rõ âm /k/: /ˈɑːrkɪtektʃər/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-10-deadline-extension",
+    "category": "work",
+    "categoryLabelVi": "Công việc",
+    "level": "B2",
+    "titleVi": "Đề Xuất Gia Hạn Deadline Chuyên Nghiệp",
+    "titleEn": "Requesting a Deadline Extension Professionally",
+    "contextVi": "Báo sớm rủi ro tiến độ, đưa phương án giảm thiểu và chốt mốc bàn giao mới thuyết phục.",
+    "roleALabel": "Project Lead",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Project Lead", "en": "Hey, quick check-in: are we still on track to deliver the analytics deck by Thursday?", "ipa": "/heɪ kwɪk tʃek ɪn ɑːr wiː stɪl ɑːn træk tuː dɪˈlɪvər ði ˌænəˈlɪtɪks dek baɪ ˈθɜːrzdeɪ/", "vi": "Này hỏi nhanh chút: chúng ta vẫn đúng tiến độ giao bộ slide phân tích vào thứ Năm chứ?", "keyPhrase": "still on track to deliver", "tipVi": "Nối 'check-in' và nhấn mạnh 'on track'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I wanted to flag this early: the raw sales feed came in late, so we may need one extra day.", "ipa": "/aɪ ˈwɑːntɪd tuː flæɡ ðɪs ˈɜːrli ðə rɔː seɪlz fiːd keɪm ɪn leɪt soʊ wiː meɪ niːd wʌn ˈekstrə deɪ/", "vi": "Tôi muốn báo sớm việc này: dữ liệu bán hàng thô về trễ nên có thể chúng ta cần thêm 1 ngày.", "keyPhrase": "flag this early / need one extra day", "tipVi": "Giữ giọng bình tĩnh, chủ động ở 'flag this early'." },
+      { "speaker": "A", "speakerLabel": "Project Lead", "en": "Thanks for the heads-up. Can we still share a preliminary summary on Thursday afternoon?", "ipa": "/θæŋks fɔːr ðə hedz ʌp kæn wiː stɪl ʃer ə prɪˈlɪmɪneri ˈsʌməri ɑːn ˈθɜːrzdeɪ ˌæftərˈnuːn/", "vi": "Cảm ơn đã báo trước. Chiều thứ Năm ta vẫn gửi được bản tóm tắt sơ bộ chứ?", "keyPhrase": "heads-up / preliminary summary", "tipVi": "Đọc 'preliminary' nhịp đều /prɪˈlɪmɪneri/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, I can send the executive highlights by 4 p.m. Thursday and the verified charts Friday morning.", "ipa": "/jes aɪ kæn send ði ɪɡˈzekjətɪv ˈhaɪlaɪts baɪ fɔːr piː em ˈθɜːrzdeɪ ænd ðə ˈverɪfaɪd tʃɑːrts ˈfraɪdeɪ ˈmɔːrnɪŋ/", "vi": "Được, tôi có thể gửi điểm nhấn lãnh đạo trước 4 giờ chiều thứ Năm và biểu đồ đã kiểm chứng vào sáng thứ Sáu.", "keyPhrase": "executive highlights / verified charts", "tipVi": "Nhấn mốc thời gian '4 p.m. Thursday' và 'Friday morning'." },
+      { "speaker": "A", "speakerLabel": "Project Lead", "en": "That completely protects the stakeholder review. Go ahead and update the milestone in Jira.", "ipa": "/ðæt kəmˈpliːtli prəˈtekts ðə ˈsteɪkhoʊldər rɪˈvjuː ɡoʊ əˈhed ænd ˈʌpdeɪt ðə ˈmaɪlstoʊn ɪn ˈdʒɪrə/", "vi": "Như vậy bảo vệ hoàn toàn buổi duyệt với các bên. Cứ cập nhật mốc mới trên Jira nhé.", "keyPhrase": "protects the stakeholder review", "tipVi": "Đọc 'milestone' rõ âm /aɪ/ và /oʊ/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Will do right away, and I will double-check all numbers before the final handoff.", "ipa": "/wɪl duː raɪt əˈweɪ ænd aɪ wɪl ˈdʌbl tʃek ɔːl ˈnʌmbərz bɪˈfɔːr ðə ˈfaɪnl ˈhændɔːf/", "vi": "Tôi làm ngay và sẽ kiểm tra kỹ toàn bộ số liệu trước khi bàn giao cuối cùng.", "keyPhrase": "Will do right away / final handoff", "tipVi": "'Will do' là câu đáp nhận việc rất tự nhiên trong môi trường công sở." }
+    ]
+  },
+  {
+    "id": "dlg-extra-11-client-onboarding",
+    "category": "work",
+    "categoryLabelVi": "Công việc",
+    "level": "B2",
+    "titleVi": "Họp Khởi Động Dự Án Với Khách Hàng (Kickoff)",
+    "titleEn": "Client Project Kickoff Meeting",
+    "contextVi": "Thống nhất phạm vi dự án, kênh liên lạc và tiêu chí nghiệm thu ngay từ buổi họp đầu.",
+    "roleALabel": "Client",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Client", "en": "We are excited to kick off this partnership. What does week one look like on your side?", "ipa": "/wiː ɑːr ɪkˈsaɪtɪd tuː kɪk ɔːf ðɪs ˈpɑːrtnərʃɪp wʌt dʌz wiːk wʌn lʊk laɪk ɑːn jʊr saɪd/", "vi": "Chúng tôi rất hào hứng khởi động hợp tác này. Tuần đầu bên bạn sẽ diễn ra thế nào?", "keyPhrase": "kick off this partnership", "tipVi": "Nối 'kick off' thành /kɪkɔːf/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "First, we will align on success metrics and audit your current workflow by Wednesday.", "ipa": "/fɜːrst wiː wɪl əˈlaɪn ɑːn səkˈses ˈmetrɪks ænd ˈɔːdɪt jʊr ˈkɜːrənt ˈwɜːrkfloʊ baɪ ˈwenzdeɪ/", "vi": "Đầu tiên, chúng tôi sẽ thống nhất chỉ số thành công và rà soát quy trình hiện tại của bạn trước thứ Tư.", "keyPhrase": "align on success metrics", "tipVi": "Đọc 'align' chữ 'g' câm: /əˈlaɪn/." },
+      { "speaker": "A", "speakerLabel": "Client", "en": "Sounds structured. Who should be our main point of contact for day-to-day questions?", "ipa": "/saʊndz ˈstrʌktʃərd huː ʃʊd biː aʊər meɪn pɔɪnt ʌv ˈkɑːntækt fɔːr deɪ tuː deɪ ˈkwestʃənz/", "vi": "Nghe rất bài bản. Ai sẽ là đầu mối liên hệ chính của chúng tôi cho các câu hỏi hàng ngày?", "keyPhrase": "main point of contact", "tipVi": "Nhấn vào 'point of contact' (đầu mối liên hệ)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I will be your dedicated lead, and we have a shared Slack channel for quick updates.", "ipa": "/aɪ wɪl biː jʊr ˈdedɪkeɪtɪd liːd ænd wiː hæv ə ʃerd slæk ˈtʃænl fɔːr kwɪk ˈʌpdeɪts/", "vi": "Tôi sẽ là người phụ trách chính của bạn, và ta có kênh Slack chung để cập nhật nhanh.", "keyPhrase": "dedicated lead / shared Slack channel", "tipVi": "Đọc 'dedicated' rõ 4 âm tiết /ˈdedɪkeɪtɪd/." },
+      { "speaker": "A", "speakerLabel": "Client", "en": "Great. Let us schedule a weekly thirty-minute demo every Friday to track progress.", "ipa": "/ɡreɪt let ʌs ˈskedʒuːl ə ˈwiːkli ˈθɜːrti ˈmɪnɪt ˈdemoʊ ˈevri ˈfraɪdeɪ tuː træk ˈprɑːɡres/", "vi": "Tuyệt. Ta đặt lịch demo 30 phút hàng tuần vào mỗi thứ Sáu để theo dõi tiến độ nhé.", "keyPhrase": "weekly ... demo ... to track progress", "tipVi": "Đọc 'schedule' giọng Mỹ /ˈskedʒuːl/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I will send the calendar invites and kickoff notes right after this call.", "ipa": "/aɪ wɪl send ðə ˈkæləndər ˈɪnvaɪts ænd ˈkɪkɔːf noʊts raɪt ˈæftər ðɪs kɔːl/", "vi": "Tôi sẽ gửi lời mời lịch và biên bản khởi động ngay sau cuộc gọi này.", "keyPhrase": "send the calendar invites", "tipVi": "Danh từ 'invites' nhấn âm đầu /ˈɪnvaɪts/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-12-networking",
+    "category": "work",
+    "categoryLabelVi": "Công việc",
+    "level": "B1",
+    "titleVi": "Kết Nối Giao Lưu Tại Hội Thảo Chuyên Ngành",
+    "titleEn": "Networking at a Tech Conference",
+    "contextVi": "Mở lời tự nhiên, giới thiệu bản thân ngắn gọn trong 15 giây và trao đổi LinkedIn.",
+    "roleALabel": "Attendee",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Attendee", "en": "That keynote on edge AI was fascinating! What did you think of it?", "ipa": "/ðæt ˈkiːnoʊt ɑːn edʒ eɪ aɪ wʌz ˈfæsɪneɪtɪŋ wʌt dɪd juː θɪŋk ʌv ɪt/", "vi": "Bài phát biểu chính về Edge AI vừa rồi hay thật! Bạn thấy thế nào?", "keyPhrase": "keynote ... was fascinating", "tipVi": "Đọc 'fascinating' nhấn âm đầu /ˈfæsɪneɪtɪŋ/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I loved the live latency benchmark. By the way, I am Minh—I build desktop AI tools.", "ipa": "/aɪ lʌvd ðə laɪv ˈleɪtənsi ˈbentʃmɑːrk baɪ ðə weɪ aɪ æm mɪn aɪ bɪld ˈdesktɑːp eɪ aɪ tuːlz/", "vi": "Tôi rất thích phần đo độ trễ trực tiếp. Nhân tiện, tôi là Minh—tôi xây các công cụ AI trên máy tính.", "keyPhrase": "By the way, I am ...", "tipVi": "Chuyển ý tự nhiên với 'By the way' và ngắt ngắn sau tên." },
+      { "speaker": "A", "speakerLabel": "Attendee", "en": "Nice to meet you, Minh! I am Claire, a product designer at a robotics startup.", "ipa": "/naɪs tuː miːt juː mɪn aɪ æm kler ə ˈprɑːdʌkt dɪˈzaɪnər æt ə roʊˈbɑːtɪks ˈstɑːrtʌp/", "vi": "Rất vui được gặp bạn, Minh! Tôi là Claire, thiết kế sản phẩm tại một startup robot.", "keyPhrase": "product designer at a ... startup", "tipVi": "Nối 'meet you' thành /miːtʃuː/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Oh, robotics! How are you tackling real-time 3D visualization for your operators?", "ipa": "/oʊ roʊˈbɑːtɪks haʊ ɑːr juː ˈtæklɪŋ rɪəl taɪm θriː diː ˌvɪʒuələˈzeɪʃn fɔːr jʊr ˈɑːpəreɪtərz/", "vi": "Ồ, mảng robot à! Bên bạn xử lý phần trực quan hóa 3D thời gian thực cho người vận hành thế nào?", "keyPhrase": "tackling real-time 3D visualization", "tipVi": "Đọc 'tackling' rõ âm /k/ và /l/: /ˈtæklɪŋ/." },
+      { "speaker": "A", "speakerLabel": "Attendee", "en": "We are actually revamping our dashboard right now. Would love to swap notes sometime!", "ipa": "/wiː ɑːr ˈæktʃuəli ˌriːˈvæmpɪŋ aʊər ˈdæʃbɔːrd raɪt naʊ wʊd lʌv tuː swɑːp noʊts ˈsʌmtaɪm/", "vi": "Bên tôi thực ra đang đại tu lại dashboard ngay lúc này. Rất muốn trao đổi kinh nghiệm hôm nào đó!", "keyPhrase": "swap notes sometime", "tipVi": "'swap notes' = trao đổi kinh nghiệm/ý tưởng rất tự nhiên." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Absolutely! Let us connect on LinkedIn—here is my QR code.", "ipa": "/ˌæbsəˈluːtli let ʌs kəˈnekt ɑːn lɪŋktˈɪn hɪr ɪz maɪ kjuː ɑːr koʊd/", "vi": "Hoàn toàn đồng ý! Kết nối LinkedIn nhé—mã QR của tôi đây.", "keyPhrase": "connect on LinkedIn", "tipVi": "Nối 'LinkedIn' thành /lɪŋktˈɪn/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-13-code-review",
+    "category": "tech",
+    "categoryLabelVi": "Công nghệ & Startup",
+    "level": "B2",
+    "titleVi": "Review Code & Góp Ý Tối Ưu Hiệu Năng",
+    "titleEn": "Constructive Code Review Discussion",
+    "contextVi": "Góp ý pull request khéo léo, đề xuất giảm truy vấn thừa và tránh lỗi race condition.",
+    "roleALabel": "Teammate",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Teammate", "en": "Hey, did you get a chance to look at my pull request for the search cache?", "ipa": "/heɪ dɪd juː ɡet ə tʃæns tuː lʊk æt maɪ pʊl rɪˈkwest fɔːr ðə sɜːrtʃ kæʃ/", "vi": "Này, bạn có kịp xem pull request của tôi cho phần cache tìm kiếm chưa?", "keyPhrase": "get a chance to look at", "tipVi": "Đọc 'cache' giống hệt 'cash' (/kæʃ/), không đọc là 'kết-chê'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Yes, the overall architecture is super clean! I left one minor comment on memory cleanup.", "ipa": "/jes ði ˌoʊvərˈɔːl ˈɑːrkɪtektʃər ɪz ˈsuːpər kliːn aɪ left wʌn ˈmaɪnər ˈkɑːment ɑːn ˈmeməri ˈkliːnʌp/", "vi": "Rồi, kiến trúc tổng thể rất gọn! Tôi có để lại một góp ý nhỏ về giải phóng bộ nhớ.", "keyPhrase": "left one minor comment on", "tipVi": "Khen trước rồi mới góp ý nhẹ nhàng ở 'minor comment'." },
+      { "speaker": "A", "speakerLabel": "Teammate", "en": "Good catch! Are you worried about the cache growing unbounded during long sessions?", "ipa": "/ɡʊd kætʃ ɑːr juː ˈwɜːrid əˈbaʊt ðə kæʃ ˈɡroʊɪŋ ʌnˈbaʊndɪd ˈdʊrɪŋ lɔːŋ ˈseʃnz/", "vi": "Bắt lỗi hay đấy! Bạn lo cache phình vô hạn trong các phiên chạy dài à?", "keyPhrase": "Good catch / growing unbounded", "tipVi": "'Good catch!' là câu khen cực chuẩn khi ai đó bắt ra bug." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Exactly. Adding a simple LRU cap of five hundred keys would keep RAM flat.", "ipa": "/ɪɡˈzæktli ˈædɪŋ ə ˈsɪmpl el ɑːr juː kæp ʌv faɪv ˈhʌndrəd kiːz wʊd kiːp ræm flæt/", "vi": "Chính xác. Thêm giới hạn LRU đơn giản 500 khóa sẽ giữ mức RAM ổn định.", "keyPhrase": "keep RAM flat", "tipVi": "Đọc từng chữ cái L-R-U rõ ràng." },
+      { "speaker": "A", "speakerLabel": "Teammate", "en": "Makes total sense. I will push that fix and add a unit test in ten minutes.", "ipa": "/meɪks ˈtoʊtl sens aɪ wɪl pʊʃ ðæt fɪks ænd æd ə ˈjuːnɪt test ɪn ten ˈmɪnɪts/", "vi": "Quá hợp lý. Tôi sẽ đẩy bản sửa đó và thêm unit test trong 10 phút nữa.", "keyPhrase": "Makes total sense / push that fix", "tipVi": "Đọc 'push' âm /ʊ/ ngắn, không kéo dài thành /uː/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Awesome—ping me once CI turns green and I will approve it immediately.", "ipa": "/ˈɔːsəm pɪŋ miː wʌns siː aɪ tɜːrnz ɡriːn ænd aɪ wɪl əˈpruːv ɪt ɪˈmiːdiətli/", "vi": "Tuyệt—nhắn tôi ngay khi CI xanh nhé, tôi sẽ duyệt luôn.", "keyPhrase": "once CI turns green / approve it", "tipVi": "Nhấn vào 'turns green' và 'approve'." }
+    ]
+  },
+  {
+    "id": "dlg-extra-14-incident-triage",
+    "category": "tech",
+    "categoryLabelVi": "Công nghệ & Startup",
+    "level": "C1",
+    "titleVi": "Xử Lý Sự Cố Production (Incident Triage)",
+    "titleEn": "Production Incident Triage Call",
+    "contextVi": "Khoanh vùng lỗi tăng đột biến 502 trên production, quyết định rollback an toàn và viết postmortem.",
+    "roleALabel": "SRE Lead",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "SRE Lead", "en": "Thanks for jumping on. Error rates spiked to twelve percent right after the 2 p.m. rollout.", "ipa": "/θæŋks fɔːr ˈdʒʌmpɪŋ ɑːn ˈerər reɪts spaɪkt tuː twelv pərˈsent raɪt ˈæftər ðə tuː piː em ˈroʊlaʊt/", "vi": "Cảm ơn đã vào họp gấp. Tỉ lệ lỗi tăng vọt lên 12% ngay sau đợt triển khai lúc 2 giờ chiều.", "keyPhrase": "Error rates spiked to", "tipVi": "Đọc 'spiked' đuôi /t/: /spaɪkt/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I see connection pool timeouts in the logs. Let us roll back the API pod first to stop user impact.", "ipa": "/aɪ siː kəˈnekʃn puːl ˈtaɪmaʊts ɪn ðə lɔːɡz let ʌs roʊl bæk ði eɪ piː aɪ pɑːd fɜːrst tuː stɑːp ˈjuːzər ˈɪmpækt/", "vi": "Tôi thấy lỗi hết thời gian chờ connection pool trong log. Hãy rollback pod API trước để chặn ảnh hưởng người dùng.", "keyPhrase": "roll back ... to stop user impact", "tipVi": "Danh từ 'impact' nhấn âm đầu /ˈɪmpækt/." },
+      { "speaker": "A", "speakerLabel": "SRE Lead", "en": "Agreed—initiating rollback now. Can you check whether the database migration is backward-compatible?", "ipa": "/əˈɡriːd ɪˈnɪʃieɪtɪŋ ˈroʊlbæk naʊ kæn juː tʃek ˈweðər ðə ˈdeɪtəbeɪs maɪˈɡreɪʃn ɪz ˈbækwərd kəmˈpætəbl/", "vi": "Đồng ý—đang kích hoạt rollback. Bạn kiểm tra xem migration cơ sở dữ liệu có tương thích ngược không?", "keyPhrase": "backward-compatible", "tipVi": "Đọc 'compatible' nhấn âm 2 (/kəmˈpætəbl/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Confirmed, it only added a nullable column, so rolling back is completely safe.", "ipa": "/kənˈfɜːrmd ɪt ˈoʊnli ˈædɪd ə ˈnʌləbl ˈkɑːləm soʊ ˈroʊlɪŋ bæk ɪz kəmˈpliːtli seɪf/", "vi": "Đã xác nhận, nó chỉ thêm một cột cho phép null nên rollback hoàn toàn an toàn.", "keyPhrase": "completely safe", "tipVi": "Chữ 'n' cuối 'column' (/ˈkɑːləm/) là âm CÂM!" },
+      { "speaker": "A", "speakerLabel": "SRE Lead", "en": "Traffic is recovering and latency is back under fifty milliseconds. Nice teamwork!", "ipa": "/ˈtræfɪk ɪz rɪˈkʌvərɪŋ ænd ˈleɪtənsi ɪz bæk ˈʌndər ˈfɪfti ˈmɪlɪsekəndz naɪs ˈtiːmwɜːrk/", "vi": "Lưu lượng đang hồi phục và độ trễ đã về dưới 50 mili-giây. Phối hợp rất tốt!", "keyPhrase": "Traffic is recovering", "tipVi": "Nhấn vào 'recovering' và 'under fifty milliseconds'." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I will reproduce the pool leak in staging and draft a blameless postmortem before EOD.", "ipa": "/aɪ wɪl ˌriːprəˈduːs ðə puːl liːk ɪn ˈsteɪdʒɪŋ ænd dræft ə ˈbleɪmləs ˌpoʊstˈmɔːrtəm bɪˈfɔːr iː oʊ diː/", "vi": "Tôi sẽ tái hiện lỗi rò rỉ pool trên staging và viết báo cáo rút kinh nghiệm không đổ lỗi trước cuối ngày.", "keyPhrase": "blameless postmortem", "tipVi": "EOD = End Of Day (cuối ngày làm việc)." }
+    ]
+  },
+  {
+    "id": "dlg-extra-15-ai-product-pitch",
+    "category": "tech",
+    "categoryLabelVi": "Công nghệ & Startup",
+    "level": "C1",
+    "titleVi": "Thuyết Trình Sản Phẩm AI Trước Nhà Đầu Tư",
+    "titleEn": "Pitching an AI Product to Investors",
+    "contextVi": "Trình bày ngắn gọn bài toán, lợi thế cạnh tranh (moat) và mô hình doanh thu trước quỹ đầu tư.",
+    "roleALabel": "Investor",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Investor", "en": "Love the demo! What stops a big tech incumbent from copying this feature next quarter?", "ipa": "/lʌv ðə ˈdemoʊ wʌt stɑːps ə bɪɡ tek ɪnˈkʌmbənt frʌm ˈkɑːpiɪŋ ðɪs ˈfiːtʃər nekst ˈkwɔːrtər/", "vi": "Rất thích bản demo! Điều gì ngăn các ông lớn công nghệ sao chép tính năng này vào quý sau?", "keyPhrase": "big tech incumbent", "tipVi": "Đọc 'incumbent' nhấn âm 2 (/ɪnˈkʌmbənt/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Our moat is deep local-first execution: zero-latency offline models paired with user-owned workflows.", "ipa": "/aʊər moʊt ɪz diːp ˈloʊkl fɜːrst ˌeksɪˈkjuːʃn ˈzɪroʊ ˈleɪtənsi ˈɔːflaɪn ˈmɑːdlz perd wɪð ˈjuːzər oʊnd ˈwɜːrkfloʊz/", "vi": "Lợi thế hào bảo vệ của chúng tôi là thực thi cục bộ sâu: mô hình offline độ trễ bằng 0 kết hợp quy trình thuộc quyền người dùng.", "keyPhrase": "Our moat is / local-first execution", "tipVi": "Nhấn mạnh 'moat' (/moʊt/ hào bảo vệ kinh doanh)." },
+      { "speaker": "A", "speakerLabel": "Investor", "en": "That resonates with privacy-conscious teams. What do your retention numbers look like?", "ipa": "/ðæt ˈrezəneɪts wɪð ˈpraɪvəsi ˈkɑːnʃəs tiːmz wʌt duː jʊr rɪˈtenʃn ˈnʌmbərz lʊk laɪk/", "vi": "Điều đó đánh trúng tâm lý các đội ngũ coi trọng bảo mật. Chỉ số giữ chân người dùng của bạn thế nào?", "keyPhrase": "resonates with / retention numbers", "tipVi": "Đọc 'conscious' là /ˈkɑːnʃəs/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Weekly active retention is at sixty-eight percent, and forty percent of new users come from referrals.", "ipa": "/ˈwiːkli ˈæktɪv rɪˈtenʃn ɪz æt ˈsɪksti eɪt pərˈsent ænd ˈfɔːrti pərˈsent ʌv nuː ˈjuːzərz kʌm frʌm rɪˈfɜːrəlz/", "vi": "Tỉ lệ giữ chân hoạt động hàng tuần đạt 68%, và 40% người dùng mới đến từ giới thiệu truyền miệng.", "keyPhrase": "Weekly active retention / referrals", "tipVi": "Đọc rõ từng con số 'sixty-eight percent' và 'forty percent'." },
+      { "speaker": "A", "speakerLabel": "Investor", "en": "Impressive organic pull. How are you planning to allocate this seed round?", "ipa": "/ɪmˈpresɪv ɔːrˈɡænɪk pʊl haʊ ɑːr juː ˈplænɪŋ tuː ˈæləkeɪt ðɪs siːd raʊnd/", "vi": "Sức hút tự nhiên ấn tượng đấy. Bạn định phân bổ vòng gọi vốn hạt giống này ra sao?", "keyPhrase": "allocate this seed round", "tipVi": "Đọc 'allocate' nhấn âm đầu /ˈæləkeɪt/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Sixty percent goes to core engineering, and forty percent to enterprise distribution and partnerships.", "ipa": "/ˈsɪksti pərˈsent ɡoʊz tuː kɔːr ˌendʒɪˈnɪrɪŋ ænd ˈfɔːrti pərˈsent tuː ˈentərpraɪz ˌdɪstrɪˈbjuːʃn ænd ˈpɑːrtnərʃɪps/", "vi": "60% dành cho kỹ thuật cốt lõi và 40% cho phân phối doanh nghiệp cùng đối tác.", "keyPhrase": "core engineering / enterprise distribution", "tipVi": "Giọng dứt khoát, rõ ràng ở các tỉ lệ phân bổ." }
+    ]
+  },
+  {
+    "id": "dlg-extra-16-system-design",
+    "category": "tech",
+    "categoryLabelVi": "Công nghệ & Startup",
+    "level": "C1",
+    "titleVi": "Phỏng Vấn Thiết Kế Hệ Thống (System Design)",
+    "titleEn": "System Design Interview: Real-Time Chat",
+    "contextVi": "Làm rõ yêu cầu, chọn giao thức WebSocket và bàn về khả năng mở rộng ngang (horizontal scaling).",
+    "roleALabel": "Interviewer",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Interviewer", "en": "Let us design a real-time chat system for ten million daily users. Where would you start?", "ipa": "/let ʌs dɪˈzaɪn ə rɪəl taɪm tʃæt ˈsɪstəm fɔːr ten ˈmɪljən ˈdeɪli ˈjuːzərz wer wʊd juː stɑːrt/", "vi": "Hãy thiết kế hệ thống chat thời gian thực cho 10 triệu người dùng mỗi ngày. Bạn sẽ bắt đầu từ đâu?", "keyPhrase": "Where would you start", "tipVi": "Đọc 'million' /ˈmɪljən/ rõ ràng." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Before drawing boxes, I would clarify scope: one-to-one chats, group sizes, and offline message delivery.", "ipa": "/bɪˈfɔːr ˈdrɔːɪŋ ˈbɑːksɪz aɪ wʊd ˈklærəfaɪ skoʊp wʌn tuː wʌn tʃæts ɡruːp ˈsaɪzɪz ænd ˈɔːflaɪn ˈmesɪdʒ dɪˈlɪvəri/", "vi": "Trước khi vẽ sơ đồ, tôi muốn làm rõ phạm vi: chat 1-1, kích thước nhóm và nhận tin khi offline.", "keyPhrase": "clarify scope", "tipVi": "Luôn mở đầu System Design bằng 'clarify scope' để ghi điểm." },
+      { "speaker": "A", "speakerLabel": "Interviewer", "en": "Assume up to five hundred users per group and strict message ordering. Which protocol would you pick?", "ipa": "/əˈsuːm ʌp tuː faɪv ˈhʌndrəd ˈjuːzərz pɜːr ɡruːp ænd strɪkt ˈmesɪdʒ ˈɔːrdərɪŋ wɪtʃ ˈproʊtəkɑːl wʊd juː pɪk/", "vi": "Giả sử tối đa 500 người mỗi nhóm và thứ tự tin nhắn chặt chẽ. Bạn chọn giao thức nào?", "keyPhrase": "strict message ordering", "tipVi": "Đọc 'protocol' nhấn âm đầu /ˈproʊtəkɑːl/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Persistent WebSockets for active clients, backed by a Redis pub/sub layer to route across gateways.", "ipa": "/pərˈsɪstənt ˈwebsɑːkɪts fɔːr ˈæktɪv ˈklaɪənts bækt baɪ ə ˈredɪs pʌb sʌb ˈleɪər tuː raʊt əˈkrɔːs ˈɡeɪtweɪz/", "vi": "Dùng WebSocket duy trì kết nối cho client đang online, phía sau là lớp Redis pub/sub để định tuyến qua các gateway.", "keyPhrase": "backed by ... to route across", "tipVi": "Đọc 'persistent' nhấn âm 2 (/pərˈsɪstənt/)." },
+      { "speaker": "A", "speakerLabel": "Interviewer", "en": "How would you store chat history so queries stay fast over several years?", "ipa": "/haʊ wʊd juː stɔːr tʃæt ˈhɪstəri soʊ ˈkwɪriz steɪ fæst ˈoʊvər ˈsevrəl jɪrz/", "vi": "Bạn lưu lịch sử chat thế nào để truy vấn vẫn nhanh suốt nhiều năm?", "keyPhrase": "queries stay fast", "tipVi": "Đọc 'queries' /ˈkwɪriz/ (truy vấn)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I would partition by channel ID and time-sorted message IDs in a wide-column store like Cassandra.", "ipa": "/aɪ wʊd pɑːrˈtɪʃn baɪ ˈtʃænl aɪ diː ænd taɪm ˈsɔːrtɪd ˈmesɪdʒ aɪ diːz ɪn ə waɪd ˈkɑːləm stɔːr laɪk kəˈsændrə/", "vi": "Tôi sẽ phân mảnh theo mã kênh và mã tin nhắn sắp theo thời gian trong cơ sở dữ liệu cột rộng như Cassandra.", "keyPhrase": "partition by channel ID", "tipVi": "Nhấn âm 2 của 'partition' (/pɑːrˈtɪʃn/)." }
+    ]
+  },
+  {
+    "id": "dlg-extra-17-ielts-environment",
+    "category": "ielts",
+    "categoryLabelVi": "IELTS & Học thuật",
+    "level": "B2",
+    "titleVi": "IELTS Speaking Part 3: Đô Thị Xanh & Giao Thông Công Cộng",
+    "titleEn": "IELTS Part 3: Green Cities & Public Transit",
+    "contextVi": "Trả lời câu hỏi học thuật IELTS Part 3 có cấu trúc quan điểm + lý do + ví dụ sắc nét.",
+    "roleALabel": "Examiner",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "Why do many commuters still prefer private cars over public transport?", "ipa": "/waɪ duː ˈmeni kəˈmjuːtərz stɪl prɪˈfɜːr ˈpraɪvət kɑːrz ˈoʊvər ˈpʌblɪk ˈtrænspɔːrt/", "vi": "Vì sao nhiều người đi làm vẫn thích ô tô cá nhân hơn giao thông công cộng?", "keyPhrase": "prefer private cars over public transport", "tipVi": "Đọc 'commuters' nhấn âm 2 (/kəˈmjuːtərz/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Mostly because of door-to-door convenience and unpredictable schedules on older bus routes.", "ipa": "/ˈmoʊstli bɪˈkɔːz ʌv dɔːr tuː dɔːr kənˈviːnjəns ænd ˌʌnprɪˈdɪktəbl ˈskedʒuːlz ɑːn ˈoʊldər bʌs ruːts/", "vi": "Chủ yếu do sự tiện lợi tận cửa và lịch trình khó đoán trên các tuyến xe buýt cũ.", "keyPhrase": "door-to-door convenience / unpredictable schedules", "tipVi": "Dùng 'unpredictable' ăn điểm từ vựng Band 7.5+." },
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "What practical policies could encourage people to switch to trains or cycling?", "ipa": "/wʌt ˈpræktɪkl ˈpɑːləsiz kʊd ɪnˈkɜːrɪdʒ ˈpiːpl tuː swɪtʃ tuː treɪnz ɔːr ˈsaɪklɪŋ/", "vi": "Chính sách thực tế nào có thể khuyến khích mọi người chuyển sang đi tàu hoặc đạp xe?", "keyPhrase": "encourage people to switch to", "tipVi": "Đọc 'policies' 3 âm tiết /ˈpɑːləsiz/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Investing in protected bike lanes and subsidizing monthly rail passes would make a huge difference.", "ipa": "/ɪnˈvestɪŋ ɪn prəˈtektɪd baɪk leɪnz ænd ˈsʌbsɪdaɪzɪŋ ˈmʌnθli reɪl ˈpæsɪz wʊd meɪk ə hjuːdʒ ˈdɪfrəns/", "vi": "Đầu tư làn xe đạp có rào chắn và trợ giá vé tàu tháng sẽ tạo ra khác biệt lớn.", "keyPhrase": "subsidizing ... would make a huge difference", "tipVi": "Đọc 'subsidizing' nhấn âm đầu /ˈsʌbsɪdaɪzɪŋ/." },
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "Do you think urban air quality will noticeably improve in the next decade?", "ipa": "/duː juː θɪŋk ˈɜːrbən er ˈkwɑːləti wɪl ˈnoʊtɪsəbli ɪmˈpruːv ɪn ðə nekst ˈdekeɪd/", "vi": "Bạn có nghĩ chất lượng không khí đô thị sẽ cải thiện rõ rệt trong thập kỷ tới không?", "keyPhrase": "noticeably improve in the next decade", "tipVi": "Đọc 'decade' nhấn âm đầu /ˈdekeɪd/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I am cautiously optimistic—as electric fleets scale up, cities should become far cleaner and quieter.", "ipa": "/aɪ æm ˈkɔːʃəsli ˌɑːptɪˈmɪstɪk æz ɪˈlektrɪk fliːts skeɪl ʌp ˈsɪtiz ʃʊd bɪˈkʌm fɑːr ˈkliːnər ænd ˈkwaɪətər/", "vi": "Tôi lạc quan một cách thận trọng—khi đội xe điện mở rộng, thành phố sẽ sạch và yên tĩnh hơn nhiều.", "keyPhrase": "cautiously optimistic", "tipVi": "Cụm 'cautiously optimistic' cực kỳ tự nhiên trong IELTS Speaking Part 3." }
+    ]
+  },
+  {
+    "id": "dlg-extra-18-ielts-remote-work",
+    "category": "ielts",
+    "categoryLabelVi": "IELTS & Học thuật",
+    "level": "C1",
+    "titleVi": "IELTS Part 3: Làm Việc Từ Xa & Cân Bằng Cuộc Sống",
+    "titleEn": "IELTS Part 3: Remote Work & Work-Life Balance",
+    "contextVi": "Phân tích hai mặt của làm việc từ xa bằng lập luận cân bằng, sắc thái học thuật cao.",
+    "roleALabel": "Examiner",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "Has remote work generally improved employees' quality of life?", "ipa": "/hæz rɪˈmoʊt wɜːrk ˈdʒenrəli ɪmˈpruːvd ɪmˈplɔɪiːz ˈkwɑːləti ʌv laɪf/", "vi": "Làm việc từ xa nhìn chung có cải thiện chất lượng cuộc sống của nhân viên không?", "keyPhrase": "quality of life", "tipVi": "Đọc 'remote' nhấn âm 2 (/rɪˈmoʊt/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "It is a double-edged sword: people save hours of commuting, yet the boundary between work and rest can blur.", "ipa": "/ɪt ɪz ə ˈdʌbl edʒd sɔːrd ˈpiːpl seɪv ˈaʊərz ʌv kəˈmjuːtɪŋ jet ðə ˈbaʊndri bɪˈtwiːn wɜːrk ænd rest kæn blɜːr/", "vi": "Đó là con dao hai lưỡi: mọi người tiết kiệm hàng giờ di chuyển, nhưng ranh giới giữa làm và nghỉ dễ bị mờ nhòa.", "keyPhrase": "a double-edged sword / boundary ... can blur", "tipVi": "Chữ 'w' trong 'sword' (/sɔːrd/) là âm CÂM!" },
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "How does working from home affect junior staff who are just starting their careers?", "ipa": "/haʊ dʌz ˈwɜːrkɪŋ frʌm hoʊm əˈfekt ˈdʒuːnjər stæf huː ɑːr dʒʌst ˈstɑːrtɪŋ ðer kəˈrɪrz/", "vi": "Làm ở nhà ảnh hưởng thế nào đến nhân sự trẻ mới bắt đầu sự nghiệp?", "keyPhrase": "affect junior staff", "tipVi": "Đọc động từ 'affect' nhấn âm 2 (/əˈfekt/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "They often miss out on informal mentorship, so hybrid schedules tend to strike the healthiest balance.", "ipa": "/ðeɪ ˈɔːfn mɪs aʊt ɑːn ɪnˈfɔːrml ˈmentɔːrʃɪp soʊ ˈhaɪbrɪd ˈskedʒuːlz tend tuː straɪk ðə ˈhelθiəst ˈbæləns/", "vi": "Họ thường bỏ lỡ sự kèm cặp tự nhiên, nên lịch làm kết hợp (hybrid) thường tạo cân bằng lành mạnh nhất.", "keyPhrase": "miss out on / strike the healthiest balance", "tipVi": "Collocation 'strike a balance' (đạt thế cân bằng) rất ăn điểm." },
+      { "speaker": "A", "speakerLabel": "Examiner", "en": "Will traditional downtown offices disappear completely in the future?", "ipa": "/wɪl trəˈdɪʃənl ˈdaʊntaʊn ˈɔːfɪsɪz ˌdɪsəˈpɪr kəmˈpliːtli ɪn ðə ˈfjuːtʃər/", "vi": "Các văn phòng truyền thống ở trung tâm có biến mất hoàn toàn trong tương lai không?", "keyPhrase": "disappear completely", "tipVi": "Đọc 'disappear' nhấn âm 3 (/ˌdɪsəˈpɪr/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Unlikely—they are simply evolving from rows of cubicles into collaborative hubs for creative sessions.", "ipa": "/ʌnˈlaɪkli ðeɪ ɑːr ˈsɪmpli ɪˈvɑːlvɪŋ frʌm roʊz ʌv ˈkjuːbɪklz ˈɪntuː kəˈlæbərətɪv hʌbz fɔːr kriˈeɪtɪv ˈseʃnz/", "vi": "Khó lắm—chúng chỉ đang tiến hóa từ những dãy bàn ngăn thành trung tâm cộng tác cho các buổi sáng tạo.", "keyPhrase": "evolving from ... into collaborative hubs", "tipVi": "Nhấn âm 2 của 'collaborative' (/kəˈlæbərətɪv/)." }
+    ]
+  },
+  {
+    "id": "dlg-extra-19-university-seminar",
+    "category": "ielts",
+    "categoryLabelVi": "IELTS & Học thuật",
+    "level": "B2",
+    "titleVi": "Thảo Luận Nhóm & Tranh Luận Nhã Nhặn Ở Đại Học",
+    "titleEn": "University Seminar Discussion",
+    "contextVi": "Đồng tình có bổ sung, phản biện lịch sự và trích dẫn bằng chứng trong buổi thảo luận học thuật.",
+    "roleALabel": "Classmate",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Classmate", "en": "Based on the reading, I think automation will eliminate most entry-level jobs within five years.", "ipa": "/beɪst ɑːn ðə ˈriːdɪŋ aɪ θɪŋk ˌɔːtəˈmeɪʃn wɪl ɪˈlɪmɪneɪt moʊst ˈentri ˈlevl dʒɑːbz wɪˈðɪn faɪv jɪrz/", "vi": "Dựa theo bài đọc, mình nghĩ tự động hóa sẽ xóa sổ phần lớn việc làm cơ bản trong 5 năm tới.", "keyPhrase": "Based on the reading", "tipVi": "Đọc 'eliminate' rõ 4 âm tiết /ɪˈlɪmɪneɪt/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I see where you are coming from, though historical data suggests roles usually transform rather than vanish.", "ipa": "/aɪ siː wer juː ɑːr ˈkʌmɪŋ frʌm ðoʊ hɪˈstɔːrɪkl ˈdeɪtə səˈdʒests roʊlz ˈjuːʒuəli trænsˈfɔːrm ˈræðər ðæn ˈvænɪʃ/", "vi": "Mình hiểu góc nhìn của bạn, nhưng dữ liệu lịch sử cho thấy công việc thường chuyển đổi hơn là biến mất hẳn.", "keyPhrase": "I see where you are coming from, though", "tipVi": "Cấu trúc phản biện học thuật cực lịch sự: 'I see where you're coming from, though...'." },
+      { "speaker": "A", "speakerLabel": "Classmate", "en": "Fair point. Could you give a concrete example from the case study we analyzed?", "ipa": "/fer pɔɪnt kʊd juː ɡɪv ə ˈkɑːnkriːt ɪɡˈzæmpl frʌm ðə keɪs ˈstʌdi wiː ˈænəlaɪzd/", "vi": "Ý hay đấy. Bạn nêu một ví dụ cụ thể từ tình huống ta đã phân tích được không?", "keyPhrase": "Fair point / concrete example", "tipVi": "Đọc 'concrete' nhấn âm đầu /ˈkɑːnkriːt/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Sure—when ATMs arrived, bank tellers shifted from counting cash to advising customers on financial products.", "ipa": "/ʃʊr wen eɪ tiː emz əˈraɪvd bæŋk ˈtelərz ˈʃɪftɪd frʌm ˈkaʊntɪŋ kæʃ tuː ədˈvaɪzɪŋ ˈkʌstəmərz ɑːn faɪˈnænʃl ˈprɑːdʌkts/", "vi": "Được—khi máy ATM xuất hiện, giao dịch viên chuyển từ đếm tiền sang tư vấn sản phẩm tài chính cho khách.", "keyPhrase": "shifted from ... to advising", "tipVi": "Nhấn đối lập giữa 'counting cash' và 'advising customers'." },
+      { "speaker": "A", "speakerLabel": "Classmate", "en": "That really strengthens our presentation. Let us include that comparison on slide four!", "ipa": "/ðæt ˈriːəli ˈstreŋθnz aʊər ˌpreznˈteɪʃn let ʌs ɪnˈkluːd ðæt kəmˈpærɪsn ɑːn slaɪd fɔːr/", "vi": "Ví dụ đó làm bài thuyết trình của ta thuyết phục hơn hẳn. Đưa so sánh đó vào slide 4 nhé!", "keyPhrase": "strengthens our presentation", "tipVi": "Đọc 'comparison' nhấn âm 2 (/kəmˈpærɪsn/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Sounds good—I will add the citation and double-check the source chart tonight.", "ipa": "/saʊndz ɡʊd aɪ wɪl æd ðə saɪˈteɪʃn ænd ˈdʌbl tʃek ðə sɔːrs tʃɑːrt təˈnaɪt/", "vi": "Ổn đấy—tối nay mình sẽ thêm trích dẫn và kiểm tra lại biểu đồ nguồn.", "keyPhrase": "add the citation", "tipVi": "Đọc 'citation' là /saɪˈteɪʃn/." }
+    ]
+  },
+  {
+    "id": "dlg-extra-20-library-research",
+    "category": "ielts",
+    "categoryLabelVi": "IELTS & Học thuật",
+    "level": "B1",
+    "titleVi": "Mượn Sách & Tra Cứu Tài Liệu Tại Thư Viện",
+    "titleEn": "Using the University Library & Archives",
+    "contextVi": "Tìm sách tham khảo, đặt phòng học nhóm và hỏi cách gia hạn sách mượn trực tuyến.",
+    "roleALabel": "Librarian",
+    "roleBLabel": "You",
+    "turns": [
+      { "speaker": "A", "speakerLabel": "Librarian", "en": "Hello! Are you looking for a specific textbook or journal today?", "ipa": "/həˈloʊ ɑːr juː ˈlʊkɪŋ fɔːr ə spəˈsɪfɪk ˈtekstbʊk ɔːr ˈdʒɜːrnl təˈdeɪ/", "vi": "Xin chào! Hôm nay bạn tìm giáo trình hay tạp chí khoa học cụ thể nào à?", "keyPhrase": "textbook or journal", "tipVi": "Đọc 'journal' âm /dʒɜːr/: /ˈdʒɜːrnl/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "I am trying to locate a statistics handbook, but the shelf says it is checked out.", "ipa": "/aɪ æm ˈtraɪɪŋ tuː ˈloʊkeɪt ə stəˈtɪstɪks ˈhændbʊk bʌt ðə ʃelf sez ɪt ɪz tʃekt aʊt/", "vi": "Em đang tìm cuốn sổ tay thống kê nhưng trên kệ báo đã có người mượn.", "keyPhrase": "locate ... / checked out", "tipVi": "Đọc 'statistics' nhấn âm 2 (/stəˈtɪstɪks/)." },
+      { "speaker": "A", "speakerLabel": "Librarian", "en": "You can place a hold on it, or read the digital copy through our campus portal.", "ipa": "/juː kæn pleɪs ə hoʊld ɑːn ɪt ɔːr riːd ðə ˈdɪdʒɪtl ˈkɑːpi θruː aʊər ˈkæmpəs ˈpɔːrtl/", "vi": "Em có thể đặt giữ chỗ hoặc đọc bản điện tử qua cổng thông tin trường.", "keyPhrase": "place a hold on it / digital copy", "tipVi": "Nối 'hold on it' thành /hoʊldɑːnɪt/." },
+      { "speaker": "B", "speakerLabel": "You", "en": "The digital copy works great! Also, how long can I borrow reference books?", "ipa": "/ðə ˈdɪdʒɪtl ˈkɑːpi wɜːrks ɡreɪt ˈɔːlsoʊ haʊ lɔːŋ kæn aɪ ˈbɑːroʊ ˈrefrəns bʊks/", "vi": "Bản điện tử tiện quá! À cho em hỏi sách tham khảo được mượn bao lâu ạ?", "keyPhrase": "borrow reference books", "tipVi": "Đọc 'reference' 2–3 nhịp mượt /ˈrefrəns/." },
+      { "speaker": "A", "speakerLabel": "Librarian", "en": "Standard loans are two weeks, and you can renew them twice online if nobody is waiting.", "ipa": "/ˈstændərd loʊnz ɑːr tuː wiːks ænd juː kæn rɪˈnuː ðem twaɪs ˌɔːnˈlaɪn ɪf ˈnoʊbədi ɪz ˈweɪtɪŋ/", "vi": "Mượn tiêu chuẩn là hai tuần, và em có thể gia hạn trực tuyến hai lần nếu không có ai đặt chờ.", "keyPhrase": "renew them twice online", "tipVi": "Đọc 'renew' nhấn âm 2 (/rɪˈnuː/)." },
+      { "speaker": "B", "speakerLabel": "You", "en": "Thank you! Could I also book a quiet study room for three o'clock?", "ipa": "/θæŋk juː kʊd aɪ ˈɔːlsoʊ bʊk ə ˈkwaɪət ˈstʌdi ruːm fɔːr θriː əˈklɑːk/", "vi": "Em cảm ơn! Em đặt luôn một phòng tự học yên tĩnh lúc 3 giờ được không ạ?", "keyPhrase": "book a quiet study room", "tipVi": "Nối 'Could I' thành /kʊdaɪ/." }
+    ]
+  }
+]

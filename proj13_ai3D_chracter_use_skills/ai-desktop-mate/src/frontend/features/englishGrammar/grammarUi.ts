@@ -34,9 +34,15 @@ import {
   type GrammarRoadmapTrackId,
 } from './grammarRoadmaps';
 import { renderReferenceHub } from './referenceUi';
-import { speakEnglishTts } from '../voiceTts';
+import { speakEnglishInstant } from '../voiceTts';
+import {
+  getExamplesBankCount,
+  mineGrammarExamplesFromBank,
+  preloadExamplesBank,
+} from './offlineBanksLoader';
+import { lookupQuickWordSync, preloadMassiveOfflineDict } from './quickWordDict';
 
-type GrammarInnerTab = 'method' | 'tables' | 'mistakes' | 'drill';
+type GrammarInnerTab = 'method' | 'tables' | 'mistakes' | 'examples' | 'drill';
 type GrammarViewMode = 'lessons' | 'roadmaps' | 'diagnostics' | 'reference';
 type LevelFilter = 'all' | GrammarLevel;
 
@@ -58,9 +64,34 @@ let activeViewMode: GrammarViewMode = 'lessons';
 let activeRoadmapTrack: GrammarRoadmapTrackId = 'foundation';
 let activeCategory: GrammarCategoryId = 'all';
 let activeLevel: LevelFilter = 'all';
+let onlyUncompleted = false;
 let searchQuery = '';
 let activeLessonId: string = ENGLISH_GRAMMAR_LESSONS[0]?.id || '';
 let activeInnerTab: GrammarInnerTab = 'method';
+
+// Active Recall & Collapsible Lab States
+let recallBlindMode = false;
+const revealedRecallIndices = new Set<number>();
+let widgetCollapsed = false;
+const aiCacheByLesson = new Map<string, string>();
+let aiDrawerVisible = false;
+let aiLoadingLessonId = '';
+
+// Grammar Examples Tab State (19K Bilingual Bank + 0ms Clickable Word Lookup)
+let examplesSearchQuery = '';
+let examplesHideVi = false;
+const examplesRevealedSet = new Set<string>();
+const examplesBankLimitByLesson = new Map<string, number>();
+interface GrammarExWordLookup {
+  lessonId: string;
+  exIdx: number;
+  word: string;
+  baseWord?: string;
+  phonetic: string;
+  pos: string;
+  meaningVi: string;
+}
+let activeExWordLookup: GrammarExWordLookup | null = null;
 
 // Interactive Widget States
 let tenseWidgetMode: 'single' | 'contrast' = 'single';
@@ -123,6 +154,7 @@ function getFilteredLessons(): GrammarLessonItem[] {
   return ENGLISH_GRAMMAR_LESSONS.filter((item) => {
     if (activeCategory !== 'all' && item.category !== activeCategory) return false;
     if (activeLevel !== 'all' && item.level !== activeLevel) return false;
+    if (onlyUncompleted && completedLessonIds.has(item.id)) return false;
     if (!q) return true;
     const hay = [
       item.title,
@@ -154,55 +186,55 @@ function updateStatsBadge(): void {
   if (!statsEl) return;
   const st = getGrammarStats();
   let totalCorrect = 0;
+  let totalAnswered = 0;
   for (const item of ENGLISH_GRAMMAR_LESSONS) {
     item.quickDrills.forEach((q, idx) => {
-      if (drillAnswers[`${item.id}:${idx}`] === q.answerIndex) totalCorrect++;
+      const ans = drillAnswers[`${item.id}:${idx}`];
+      if (ans !== undefined) {
+        totalAnswered++;
+        if (ans === q.answerIndex) totalCorrect++;
+      }
     });
   }
-  statsEl.textContent = `${completedLessonIds.size}/${st.lessons} Chuyên đề • ${st.formulas} Cấu trúc • Đúng ${totalCorrect}/${st.drills} câu`;
+  const accPart = totalAnswered > 0 ? ` • Đúng ${Math.round((totalCorrect / totalAnswered) * 100)}%` : '';
+  statsEl.textContent = `${completedLessonIds.size}/${st.lessons} bài${accPart}`;
 }
 
 function syncViewMode(): void {
   document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-view]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.grView === activeViewMode);
   });
-  const catStrip = document.getElementById('eng-gr-cat-strip');
+  const navArrows = document.getElementById('eng-gr-nav-arrows');
   const lessonsView = document.getElementById('eng-gr-lessons-view');
   const roadmapsView = document.getElementById('eng-gr-roadmaps-view');
   const diagView = document.getElementById('eng-gr-diagnostics-view');
   const refView = document.getElementById('eng-gr-reference-view');
-  if (catStrip) catStrip.style.display = activeViewMode === 'lessons' ? '' : 'none';
+  if (navArrows) navArrows.style.display = activeViewMode === 'lessons' ? 'inline-flex' : 'none';
   if (lessonsView) lessonsView.style.display = activeViewMode === 'lessons' ? '' : 'none';
   if (roadmapsView) roadmapsView.style.display = activeViewMode === 'roadmaps' ? 'flex' : 'none';
   if (diagView) diagView.style.display = activeViewMode === 'diagnostics' ? 'flex' : 'none';
   if (refView) refView.style.display = activeViewMode === 'reference' ? 'flex' : 'none';
 }
 
-function renderCategoryStrip(): void {
-  const strip = document.getElementById('eng-gr-cat-strip');
-  if (!strip) return;
-
-  strip.innerHTML = GRAMMAR_CATEGORIES.map((cat) => {
+function renderCategorySelect(): void {
+  const sel = document.getElementById('eng-gr-cat-select') as HTMLSelectElement | null;
+  if (!sel) return;
+  sel.innerHTML = GRAMMAR_CATEGORIES.map((cat) => {
     const cnt =
       cat.id === 'all'
         ? ENGLISH_GRAMMAR_LESSONS.length
         : ENGLISH_GRAMMAR_LESSONS.filter((x) => x.category === cat.id).length;
-    const act = cat.id === activeCategory ? ' active' : '';
-    return `<button class="eng-gr-cat-pill${act}" type="button" data-gr-cat="${cat.id}">${esc(cat.label)}<span class="eng-gr-cat-cnt">${cnt}</span></button>`;
+    return `<option value="${cat.id}" ${cat.id === activeCategory ? 'selected' : ''}>${esc(cat.label)} (${cnt})</option>`;
   }).join('');
-
-  strip.querySelectorAll<HTMLButtonElement>('[data-gr-cat]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeCategory = (btn.dataset.grCat as GrammarCategoryId) || 'all';
-      renderAll();
-    });
-  });
 }
 
-function syncLevelButtons(): void {
-  document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-level]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.grLevel === activeLevel);
-  });
+function syncFilterControls(filteredCount: number): void {
+  const lvlSel = document.getElementById('eng-gr-level-select') as HTMLSelectElement | null;
+  if (lvlSel) lvlSel.value = activeLevel;
+  const uncompBtn = document.getElementById('btn-eng-gr-uncompleted');
+  if (uncompBtn) uncompBtn.classList.toggle('active', onlyUncompleted);
+  const cntEl = document.getElementById('eng-gr-filter-count');
+  if (cntEl) cntEl.textContent = `${filteredCount} chuyên đề`;
 }
 
 function setInnerTab(tab: GrammarInnerTab): void {
@@ -214,6 +246,7 @@ function setInnerTab(tab: GrammarInnerTab): void {
     method: 'eng-gr-pane-method',
     tables: 'eng-gr-pane-tables',
     mistakes: 'eng-gr-pane-mistakes',
+    examples: 'eng-gr-pane-examples',
     drill: 'eng-gr-pane-drill',
   };
   (Object.keys(panes) as GrammarInnerTab[]).forEach((k) => {
@@ -224,13 +257,16 @@ function setInnerTab(tab: GrammarInnerTab): void {
 
 function bindSpeakAndShadowButtons(root: HTMLElement): void {
   root.querySelectorAll<HTMLButtonElement>('[data-gr-speak]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       const txt = btn.dataset.grSpeak || '';
-      if (txt) void speakEnglishTts(txt, false);
+      const isSlow = btn.dataset.grSlow === '1';
+      if (txt) void speakEnglishInstant(txt, isSlow, 'us');
     });
   });
   root.querySelectorAll<HTMLButtonElement>('[data-gr-shadow-en]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (ev) => {
+      ev.stopPropagation();
       const en = btn.dataset.grShadowEn || '';
       const vi = btn.dataset.grShadowVi || '';
       if (en && depsRef.onPracticeSpeaking) {
@@ -238,6 +274,153 @@ function bindSpeakAndShadowButtons(root: HTMLElement): void {
       }
     });
   });
+}
+
+function buildAudioGhostActions(exampleEn: string, exampleVi: string): string {
+  return `
+    <div class="eng-gr-ghost-actions">
+      <button class="eng-ghost-btn" type="button" data-gr-speak="${esc(exampleEn)}" title="Nghe phát âm chuẩn">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon><path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path></svg>
+        <span>Nghe</span>
+      </button>
+      <button class="eng-ghost-btn" type="button" data-gr-speak="${esc(exampleEn)}" data-gr-slow="1" title="Nghe chậm 0.7x">0.7x</button>
+      <button class="eng-ghost-btn is-mic" type="button" data-gr-shadow-en="${esc(exampleEn)}" data-gr-shadow-vi="${esc(exampleVi)}" title="Luyện nói câu này với Micro">
+        <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path></svg>
+        <span>Nói</span>
+      </button>
+    </div>
+  `;
+}
+
+function selectLessonById(lid: string, resetSubtab = false): void {
+  if (!lid) return;
+  activeLessonId = lid;
+  revealedRecallIndices.clear();
+  examplesSearchQuery = '';
+  examplesRevealedSet.clear();
+  activeExWordLookup = null;
+  aiDrawerVisible = aiCacheByLesson.has(lid);
+  if (resetSubtab) activeInnerTab = 'method';
+  renderAll();
+  const scrollWrap = document.querySelector('#eng-gr-detail .eng-gr-stage-scroll');
+  if (scrollWrap) scrollWrap.scrollTop = 0;
+}
+
+function renderClickableGrammarSentence(sentence: string, exIdx: number, lessonId: string): string {
+  const tokenRe = /[A-Za-z]+(?:['’-][A-Za-z]+)*/g;
+  let out = '';
+  let lastIdx = 0;
+  let m: RegExpExecArray | null;
+  const selWord =
+    activeExWordLookup &&
+    activeExWordLookup.lessonId === lessonId &&
+    activeExWordLookup.exIdx === exIdx
+      ? activeExWordLookup.word.toLowerCase()
+      : '';
+  while ((m = tokenRe.exec(sentence)) !== null) {
+    if (m.index > lastIdx) out += esc(sentence.slice(lastIdx, m.index));
+    const tok = m[0];
+    const clean = tok.replace(/^[^A-Za-z]+|[^A-Za-z]+$/g, '');
+    const isSel = !!selWord && clean.toLowerCase() === selWord;
+    out += `<button type="button" class="eng-dlg-word-btn${isSel ? ' is-selected' : ''}" data-gr-ex-word="${esc(clean)}" data-gr-ex-idx="${exIdx}" title="Nhấn để dịch nhanh 0ms và nghe từ này">${esc(tok)}</button>`;
+    lastIdx = m.index + tok.length;
+  }
+  if (lastIdx < sentence.length) out += esc(sentence.slice(lastIdx));
+  return out;
+}
+
+interface GrammarExampleItem {
+  tag: string;
+  en: string;
+  vi: string;
+  source: 'curated' | 'bank';
+}
+
+function collectExamplesForLesson(lesson: GrammarLessonItem): {
+  items: GrammarExampleItem[];
+  curatedTotal: number;
+  bankLimit: number;
+  bankLoadedCount: number;
+} {
+  const seenEn = new Set<string>();
+  const curated: GrammarExampleItem[] = [];
+  const addCurated = (tag: string, en: string, vi: string) => {
+    const cleanEn = (en || '').trim();
+    if (!cleanEn) return;
+    const key = cleanEn.toLowerCase();
+    if (seenEn.has(key)) return;
+    seenEn.add(key);
+    curated.push({ tag, en: cleanEn, vi: (vi || '').trim(), source: 'curated' });
+  };
+
+  for (const f of lesson.coreFormulas) {
+    addCurated(`Công thức: ${f.label}`, f.exampleEn, f.exampleVi);
+  }
+  for (const r of lesson.usageRules) {
+    addCurated('Quy tắc chuẩn', r.exampleEn, r.exampleVi);
+  }
+  for (const m of lesson.commonMistakes) {
+    addCurated('Câu chuẩn tránh sai', m.right, m.reason);
+  }
+  if (lesson.category === 'tenses') {
+    const allowedGroup =
+      lesson.id === 'gr-tenses-present'
+        ? 'present'
+        : lesson.id === 'gr-tenses-past'
+        ? 'past'
+        : lesson.id === 'gr-tenses-future'
+        ? 'future'
+        : 'all';
+    const tenseNodes =
+      allowedGroup === 'all'
+        ? TWELVE_TENSE_NODES
+        : TWELVE_TENSE_NODES.filter((n) => n.group === allowedGroup);
+    for (const n of tenseNodes) {
+      addCurated(`Trục ${n.shortName}`, n.exampleEn, n.exampleVi);
+    }
+  }
+
+  const q = examplesSearchQuery.trim().toLowerCase();
+  const filteredCurated = q
+    ? curated.filter(
+        (c) =>
+          c.en.toLowerCase().includes(q) ||
+          c.vi.toLowerCase().includes(q) ||
+          c.tag.toLowerCase().includes(q)
+      )
+    : curated;
+
+  const bankLimit = examplesBankLimitByLesson.get(lesson.id) ?? 15;
+  const mined = mineGrammarExamplesFromBank({
+    signalWords: lesson.signalWords,
+    category: lesson.category,
+    lessonId: lesson.id,
+    searchFilter: examplesSearchQuery,
+    limit: bankLimit,
+    excludeEnLower: seenEn,
+  });
+
+  const bankItems: GrammarExampleItem[] = mined.map((m) => ({
+    tag: `Kho 19K • "${m.matchedCue}"`,
+    en: m.en,
+    vi: m.vi,
+    source: 'bank',
+  }));
+
+  return {
+    items: [...filteredCurated, ...bankItems],
+    curatedTotal: curated.length,
+    bankLimit,
+    bankLoadedCount: getExamplesBankCount(),
+  };
+}
+
+function navigateRelativeLesson(delta: number): void {
+  const filtered = getFilteredLessons();
+  if (filtered.length === 0) return;
+  const idx = filtered.findIndex((l) => l.id === activeLessonId);
+  const nextIdx = idx === -1 ? 0 : (idx + delta + filtered.length) % filtered.length;
+  selectLessonById(filtered[nextIdx].id, false);
 }
 
 function initSentenceBuilderFor(item: SentenceBuilderItem): void {
@@ -510,26 +693,24 @@ function renderSidebar(filtered: GrammarLessonItem[]): void {
       })
       .join('');
 
-  listEl.querySelectorAll<HTMLButtonElement>('[data-gr-jump]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const lid = btn.dataset.grJump || '';
-      if (!lid) return;
-      activeCategory = 'all';
-      activeLevel = 'all';
-      activeLessonId = lid;
-      activeInnerTab = 'method';
-      renderAll();
+    listEl.querySelectorAll<HTMLButtonElement>('[data-gr-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lid = btn.dataset.grJump || '';
+        if (!lid) return;
+        activeCategory = 'all';
+        activeLevel = 'all';
+        onlyUncompleted = false;
+        selectLessonById(lid, true);
+      });
     });
-  });
 
-  listEl.querySelectorAll<HTMLButtonElement>('[data-gr-lesson]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const lid = btn.dataset.grLesson || '';
-      if (!lid) return;
-      activeLessonId = lid;
-      renderAll();
+    listEl.querySelectorAll<HTMLButtonElement>('[data-gr-lesson]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lid = btn.dataset.grLesson || '';
+        if (!lid) return;
+        selectLessonById(lid, false);
+      });
     });
-  });
 }
 
 function renderRoadmapsView(): void {
@@ -691,9 +872,12 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
   const refEl = document.getElementById('eng-gr-detail-ref');
   const lvlEl = document.getElementById('eng-gr-detail-lvl');
   const markBtn = document.getElementById('btn-eng-gr-mark-done') as HTMLButtonElement | null;
+  const aiHeaderBtn = document.getElementById('btn-eng-gr-ai-header') as HTMLButtonElement | null;
+  const aiDrawer = document.getElementById('eng-gr-ai-drawer') as HTMLElement | null;
   const methodPane = document.getElementById('eng-gr-pane-method');
   const tablesPane = document.getElementById('eng-gr-pane-tables');
   const mistakesPane = document.getElementById('eng-gr-pane-mistakes');
+  const examplesPane = document.getElementById('eng-gr-pane-examples');
   const drillPane = document.getElementById('eng-gr-pane-drill');
 
   if (!lesson) {
@@ -702,14 +886,17 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     if (refEl) refEl.textContent = '';
     if (lvlEl) lvlEl.textContent = '';
     if (markBtn) markBtn.style.display = 'none';
+    if (aiHeaderBtn) aiHeaderBtn.style.display = 'none';
+    if (aiDrawer) aiDrawer.style.display = 'none';
     if (methodPane) methodPane.innerHTML = '';
     if (tablesPane) tablesPane.innerHTML = '';
     if (mistakesPane) mistakesPane.innerHTML = '';
+    if (examplesPane) examplesPane.innerHTML = '';
     if (drillPane) drillPane.innerHTML = '';
     return;
   }
 
-  if (titleEl) titleEl.textContent = `${lesson.order}. ${lesson.title}`;
+  if (titleEl) titleEl.textContent = `${String(lesson.order).padStart(2, '0')}. ${lesson.title}`;
   if (subEl) subEl.textContent = lesson.subtitle;
   if (refEl) refEl.textContent = lesson.textbookRef;
   if (lvlEl) {
@@ -720,12 +907,80 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const isDone = completedLessonIds.has(lesson.id);
     markBtn.style.display = '';
     markBtn.classList.toggle('active', isDone);
-    markBtn.textContent = isDone ? 'Đã Hoàn Thành' : 'Đánh Dấu Đã Hiểu';
+    markBtn.textContent = isDone ? 'Đã Hiểu' : 'Đánh Dấu Hiểu';
+  }
+  if (aiHeaderBtn) {
+    aiHeaderBtn.style.display = depsRef.onAskAi ? '' : 'none';
+    aiHeaderBtn.classList.toggle('active', aiDrawerVisible);
+  }
+  if (aiDrawer) {
+    const cachedAi = aiCacheByLesson.get(lesson.id);
+    if (aiDrawerVisible && (cachedAi || aiLoadingLessonId === lesson.id)) {
+      aiDrawer.style.display = 'block';
+      aiDrawer.textContent =
+        aiLoadingLessonId === lesson.id
+          ? '[AI] Đang tổng hợp mẹo ghi nhớ ngắn gọn & 2 ví dụ thực tế cho bài này...'
+          : cachedAi || '';
+    } else {
+      aiDrawer.style.display = 'none';
+    }
   }
 
-  // 1. TAB METHOD & CORE FORMULAS (+ Interactive Timeline / Contrast / IPA / Decision Tree)
+  // Update live counts on the 5-step mastery tabs
+  let drillCorrect = 0;
+  lesson.quickDrills.forEach((q, idx) => {
+    if (drillAnswers[`${lesson.id}:${idx}`] === q.answerIndex) drillCorrect++;
+  });
+  const exBundle = collectExamplesForLesson(lesson);
+  const tabLabels: Record<GrammarInnerTab, string> = {
+    method: `1. Cốt Lõi (${lesson.coreFormulas.length})`,
+    tables: `2. Quy Tắc & Bảng`,
+    mistakes: `3. Bẫy Sai (${lesson.commonMistakes.length})`,
+    examples: `4. Ví Dụ (${exBundle.items.length})`,
+    drill: `5. Luyện Tập (${drillCorrect}/${lesson.quickDrills.length})`,
+  };
+  document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-subtab]').forEach((btn) => {
+    const k = btn.dataset.grSubtab as GrammarInnerTab | undefined;
+    if (k && tabLabels[k]) btn.textContent = tabLabels[k];
+  });
+
+  // 1. STEP 1: CORE FORMULAS (HERO) + INTERACTIVE LAB + COMPACT METHOD & SIGNAL WORDS
   if (methodPane) {
-    const widgetHtml = buildInteractiveWidgetHtml(lesson);
+    const rawWidgetHtml = buildInteractiveWidgetHtml(lesson);
+    const widgetBlockHtml = rawWidgetHtml
+      ? `
+        <div class="eng-gr-lab-shell">
+          <div class="eng-gr-lab-bar">
+            <span class="eng-gr-sec-kicker">MÔ PHỎNG TƯƠNG TÁC TRỰC QUAN</span>
+            <button class="eng-ghost-btn" type="button" data-gr-toggle-widget="1">${widgetCollapsed ? 'Mở Mô Phỏng' : 'Thu Gọn'}</button>
+          </div>
+          ${widgetCollapsed ? '' : rawWidgetHtml}
+        </div>
+      `
+      : '';
+
+    const formulasHtml = lesson.coreFormulas
+      .map((f, fIdx) => {
+        const isHidden = recallBlindMode && !revealedRecallIndices.has(fIdx);
+        return `
+          <div class="eng-gr-formula-card eng-gr-clean-card ${isHidden ? 'is-recall-veiled' : ''}" data-gr-recall-idx="${fIdx}">
+            <div class="eng-gr-formula-top">
+              <span class="eng-gr-formula-label">${esc(f.label)}</span>
+              ${buildAudioGhostActions(f.exampleEn, f.exampleVi)}
+            </div>
+            <div class="eng-gr-formula-struct">${esc(f.structure)}</div>
+            <div class="eng-gr-formula-ex-en">${esc(f.exampleEn)}</div>
+            ${
+              isHidden
+                ? `<div class="eng-gr-recall-mask">Nhấn vào thẻ để tự kiểm tra nghĩa Tiếng Việt &amp; ghi chú</div>`
+                : `<div class="eng-gr-formula-ex-vi">${esc(f.exampleVi)}</div>
+                   ${f.note ? `<div class="eng-gr-formula-note">${esc(f.note)}</div>` : ''}`
+            }
+          </div>
+        `;
+      })
+      .join('');
+
     const methodHtml = lesson.studyMethod
       .map(
         (m, i) => `
@@ -737,47 +992,59 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       )
       .join('');
 
-    const formulasHtml = lesson.coreFormulas
-      .map(
-        (f) => `
-          <div class="eng-gr-formula-card">
-            <div class="eng-gr-formula-top">
-              <span class="eng-gr-formula-label">${esc(f.label)}</span>
-              <div style="display:flex; gap:5px; flex-shrink:0;">
-                <button class="btn-mini-action eng-gr-speak-btn" type="button" data-gr-speak="${esc(f.exampleEn)}" title="Nghe phát âm ví dụ">Nghe Mẫu</button>
-                <button class="btn-mini-action eng-gr-shadow-btn" type="button" data-gr-shadow-en="${esc(f.exampleEn)}" data-gr-shadow-vi="${esc(f.exampleVi)}" title="Gửi câu này sang Tab Luyện Nói Shadowing">Luyện Nói</button>
-              </div>
-            </div>
-            <div class="eng-gr-formula-struct">${esc(f.structure)}</div>
-            <div class="eng-gr-formula-ex-en">${esc(f.exampleEn)}</div>
-            <div class="eng-gr-formula-ex-vi">${esc(f.exampleVi)}</div>
-            ${f.note ? `<div class="eng-gr-formula-note">${esc(f.note)}</div>` : ''}
-          </div>
-        `
-      )
-      .join('');
-
     const signalsHtml = lesson.signalWords
-      .map((s) => `<span class="eng-gr-signal-chip">${esc(s)}</span>`)
+      .map((s) => {
+        const speakClean = s.replace(/\([^)]*\)/g, '').split('/')[0].trim();
+        const isAscii = /[a-zA-Z]{2,}/.test(speakClean);
+        return isAscii
+          ? `<button type="button" class="eng-gr-signal-chip is-speakable" data-gr-speak="${esc(speakClean)}" title="Nhấn để nghe phát âm từ khóa">${esc(s)}</button>`
+          : `<span class="eng-gr-signal-chip">${esc(s)}</span>`;
+      })
       .join('');
 
     methodPane.innerHTML = `
-      ${widgetHtml}
+      ${widgetBlockHtml}
       <div class="eng-gr-section">
-        <div class="eng-gr-sec-title">PHƯƠNG PHÁP &amp; CÁCH HỌC CHUẨN</div>
-        <ol class="eng-gr-method-list">${methodHtml}</ol>
-      </div>
-      <div class="eng-gr-section">
-        <div class="eng-gr-sec-title">CÔNG THỨC &amp; CẤU TRÚC CỐT LÕI (${lesson.coreFormulas.length})</div>
+        <div class="eng-gr-sec-head-row">
+          <span class="eng-gr-sec-kicker">CÔNG THỨC &amp; CẤU TRÚC CỐT LÕI (${lesson.coreFormulas.length})</span>
+          <button class="eng-ghost-btn ${recallBlindMode ? 'active' : ''}" type="button" id="btn-eng-gr-recall" title="Ẩn nghĩa Tiếng Việt &amp; ghi chú để luyện tự nhớ chủ động">
+            <span>${recallBlindMode ? 'Tự Nhớ: Đang Bật' : 'Chế Độ Tự Nhớ'}</span>
+          </button>
+        </div>
         <div class="eng-gr-formula-list">${formulasHtml}</div>
       </div>
-      <div class="eng-gr-section">
-        <div class="eng-gr-sec-title">DẤU HIỆU NHẬN BIẾT &amp; TỪ KHÓA NHỚ NHANH</div>
-        <div class="eng-gr-signal-wrap">${signalsHtml}</div>
+      <div class="eng-gr-two-col">
+        <div class="eng-gr-section eng-gr-synth-box">
+          <div class="eng-gr-sec-kicker">3 BƯỚC HỌC NHANH</div>
+          <ol class="eng-gr-method-list">${methodHtml}</ol>
+        </div>
+        <div class="eng-gr-section eng-gr-synth-box">
+          <div class="eng-gr-sec-kicker">DẤU HIỆU NHẬN BIẾT (BẤM ĐỂ NGHE)</div>
+          <div class="eng-gr-signal-wrap">${signalsHtml}</div>
+        </div>
       </div>
     `;
     bindSpeakAndShadowButtons(methodPane);
 
+    methodPane.querySelector('#btn-eng-gr-recall')?.addEventListener('click', () => {
+      recallBlindMode = !recallBlindMode;
+      revealedRecallIndices.clear();
+      renderDetail(lesson);
+    });
+    methodPane.querySelectorAll<HTMLElement>('[data-gr-recall-idx]').forEach((card) => {
+      card.addEventListener('click', () => {
+        if (!recallBlindMode) return;
+        const idx = Number(card.dataset.grRecallIdx);
+        if (Number.isNaN(idx)) return;
+        if (revealedRecallIndices.has(idx)) revealedRecallIndices.delete(idx);
+        else revealedRecallIndices.add(idx);
+        renderDetail(lesson);
+      });
+    });
+    methodPane.querySelector('[data-gr-toggle-widget]')?.addEventListener('click', () => {
+      widgetCollapsed = !widgetCollapsed;
+      renderDetail(lesson);
+    });
     methodPane.querySelectorAll<HTMLButtonElement>('[data-gr-tl-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
         tenseWidgetMode = btn.dataset.grTlMode === 'contrast' ? 'contrast' : 'single';
@@ -808,7 +1075,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
         if (!sym) return;
         activeIpaSym = sym;
         const hit = IPA_44_PHONEMES.find((p) => p.sym === sym);
-        if (hit) void speakEnglishTts(hit.speakText, true);
+        if (hit) void speakEnglishInstant(hit.speakText, true, 'us');
         renderDetail(lesson);
       });
     });
@@ -833,19 +1100,19 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     });
   }
 
-  // 2. TAB USAGE RULES & REFERENCE TABLE
+  // 2. STEP 2: REFERENCE TABLE + CLEAN USAGE RULES
   if (tablesPane) {
     const rulesHtml = lesson.usageRules
       .map(
-        (r) => `
-          <div class="eng-gr-rule-card">
-            <div class="eng-gr-rule-text">${esc(r.rule)}</div>
+        (r, rIdx) => `
+          <div class="eng-gr-rule-card eng-gr-clean-card">
+            <div class="eng-gr-rule-head-row">
+              <span class="eng-gr-step-idx">${rIdx + 1}</span>
+              <div class="eng-gr-rule-text">${esc(r.rule)}</div>
+            </div>
             <div class="eng-gr-rule-ex-row">
               <div class="eng-gr-formula-ex-en">${esc(r.exampleEn)}</div>
-              <div style="display:flex; gap:5px; flex-shrink:0;">
-                <button class="btn-mini-action eng-gr-speak-btn" type="button" data-gr-speak="${esc(r.exampleEn)}">Nghe</button>
-                <button class="btn-mini-action eng-gr-shadow-btn" type="button" data-gr-shadow-en="${esc(r.exampleEn)}" data-gr-shadow-vi="${esc(r.exampleVi)}">Luyện Nói</button>
-              </div>
+              ${buildAudioGhostActions(r.exampleEn, r.exampleVi)}
             </div>
             <div class="eng-gr-formula-ex-vi">${esc(r.exampleVi)}</div>
           </div>
@@ -858,7 +1125,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       const t = lesson.referenceTable;
       tableHtml = `
         <div class="eng-gr-section">
-          <div class="eng-gr-sec-title">${esc(t.title.toUpperCase())}</div>
+          <div class="eng-gr-sec-kicker">${esc(t.title.toUpperCase())}</div>
           <div class="eng-gr-table-wrap">
             <table class="eng-gr-table">
               <thead>
@@ -874,29 +1141,32 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     }
 
     tablesPane.innerHTML = `
+      ${tableHtml}
       <div class="eng-gr-section">
-        <div class="eng-gr-sec-title">QUY TẮC SỬ DỤNG CHUẨN SÁCH NGỮ PHÁP</div>
+        <div class="eng-gr-sec-kicker">QUY TẮC SỬ DỤNG TRỌNG TÂM (${lesson.usageRules.length})</div>
         <div class="eng-gr-rules-list">${rulesHtml}</div>
       </div>
-      ${tableHtml}
     `;
     bindSpeakAndShadowButtons(tablesPane);
   }
 
-  // 3. TAB COMMON MISTAKES
+  // 3. STEP 3: COMMON MISTAKES (VISUAL DIFF CARDS)
   if (mistakesPane) {
     const mistakesHtml = lesson.commonMistakes
       .map(
         (m) => `
-          <div class="eng-gr-mistake-card">
+          <div class="eng-gr-mistake-card eng-gr-clean-card">
             <div class="eng-gr-mistake-wrong">
               <span class="eng-gr-tag-wrong">SAI</span>
               <span class="eng-gr-strike">${esc(m.wrong)}</span>
             </div>
             <div class="eng-gr-mistake-right">
               <span class="eng-gr-tag-right">ĐÚNG</span>
-              <span>${esc(m.right)}</span>
-              <button class="btn-mini-action eng-gr-speak-btn" type="button" data-gr-speak="${esc(m.right)}" style="margin-left: auto;">Nghe câu đúng</button>
+              <span class="eng-gr-right-text">${esc(m.right)}</span>
+              <div class="eng-gr-ghost-actions" style="margin-left: auto; opacity: 1;">
+                <button class="eng-ghost-btn" type="button" data-gr-speak="${esc(m.right)}" title="Nghe câu đúng">Nghe</button>
+                <button class="eng-ghost-btn" type="button" data-gr-speak="${esc(m.right)}" data-gr-slow="1" title="Nghe chậm 0.7x">0.7x</button>
+              </div>
             </div>
             <div class="eng-gr-mistake-reason">${esc(m.reason)}</div>
           </div>
@@ -906,14 +1176,181 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
 
     mistakesPane.innerHTML = `
       <div class="eng-gr-section">
-        <div class="eng-gr-sec-title">LỖI KINH ĐIỂN NGƯỜI HỌC HAY MẮC &amp; CÁCH SỬA</div>
+        <div class="eng-gr-sec-kicker">BẪY HAY MẮC &amp; CÁCH SỬA NGAY (${lesson.commonMistakes.length})</div>
         <div class="eng-gr-mistakes-list">${mistakesHtml}</div>
       </div>
     `;
     bindSpeakAndShadowButtons(mistakesPane);
   }
 
-  // 4. TAB INTERACTIVE QUICK DRILLS + SENTENCE BUILDER LAB + AI EXPLAIN
+  // 4. STEP 4: ABUNDANT BILINGUAL EXAMPLES (CURATED + 19,155-SENTENCE OFFLINE BANK + 0MS WORD LOOKUP)
+  if (examplesPane) {
+    const bankStatText =
+      exBundle.bankLoadedCount > 0
+        ? `Kho ${exBundle.bankLoadedCount.toLocaleString('en-US')} câu thực tế`
+        : 'Đang nạp kho 19K câu...';
+
+    const exCardsHtml =
+      exBundle.items.length === 0
+        ? `<div class="eng-gr-empty">Không có câu ví dụ nào khớp từ khóa "${esc(examplesSearchQuery)}".</div>`
+        : exBundle.items
+            .map((ex, idx) => {
+              const revKey = `${lesson.id}:${idx}`;
+              const hideViNow = examplesHideVi && !examplesRevealedSet.has(revKey);
+              const lookupHit =
+                activeExWordLookup &&
+                activeExWordLookup.lessonId === lesson.id &&
+                activeExWordLookup.exIdx === idx
+                  ? activeExWordLookup
+                  : null;
+              const lookupCardHtml = lookupHit
+                ? `
+                  <div class="eng-dlg-word-card eng-gr-ex-wl-card" role="region" aria-label="Tra nhanh từ vựng">
+                    <div class="eng-dlg-wl-head">
+                      <div class="eng-dlg-wl-title-wrap">
+                        <strong class="eng-dlg-wl-word">${esc(lookupHit.word)}</strong>
+                        ${lookupHit.phonetic ? `<span class="eng-dlg-wl-ipa">${esc(lookupHit.phonetic)}</span>` : ''}
+                        ${lookupHit.pos ? `<span class="eng-dlg-wl-pos">${esc(lookupHit.pos)}</span>` : ''}
+                        ${lookupHit.baseWord && lookupHit.baseWord.toLowerCase() !== lookupHit.word.toLowerCase() ? `<span class="eng-dlg-wl-base">Gốc: ${esc(lookupHit.baseWord)}</span>` : ''}
+                      </div>
+                      <div class="eng-dlg-wl-actions">
+                        <button type="button" class="eng-ghost-btn" data-gr-speak="${esc(lookupHit.word)}" title="Nghe phát âm">Nghe</button>
+                        <button type="button" class="eng-dlg-wl-close" data-gr-ex-wl-close="1" title="Đóng" aria-label="Đóng">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+                        </button>
+                      </div>
+                    </div>
+                    <div class="eng-dlg-wl-meaning">${esc(lookupHit.meaningVi)}</div>
+                  </div>
+                `
+                : '';
+
+              return `
+                <div class="eng-gr-ex-card eng-gr-clean-card">
+                  <div class="eng-gr-ex-top">
+                    <div class="eng-gr-ex-badges">
+                      <span class="eng-gr-ex-idx">#${idx + 1}</span>
+                      <span class="eng-gr-ex-tag ${ex.source === 'bank' ? 'is-bank' : 'is-curated'}">${esc(ex.tag)}</span>
+                    </div>
+                    ${buildAudioGhostActions(ex.en, ex.vi)}
+                  </div>
+                  <div class="eng-gr-ex-en">${renderClickableGrammarSentence(ex.en, idx, lesson.id)}</div>
+                  ${lookupCardHtml}
+                  ${
+                    hideViNow
+                      ? `<button type="button" class="eng-gr-ex-vi-mask" data-gr-ex-reveal="${idx}">Nhấn để xem nghĩa Tiếng Việt</button>`
+                      : `<div class="eng-gr-ex-vi">${esc(ex.vi)}</div>`
+                  }
+                </div>
+              `;
+            })
+            .join('');
+
+    const canLoadMore = exBundle.bankLoadedCount > 0 && exBundle.bankLimit < 90;
+    examplesPane.innerHTML = `
+      <div class="eng-gr-ex-toolbar">
+        <input id="eng-gr-ex-search" class="dash-input eng-gr-ex-search" type="text" value="${esc(examplesSearchQuery)}" placeholder="Lọc ví dụ trong bài hoặc tìm cụm từ trong kho 19K câu..." autocomplete="off" />
+        <button id="btn-eng-gr-ex-hide-vi" class="eng-ghost-pill ${examplesHideVi ? 'active' : ''}" type="button" title="Ẩn nghĩa Tiếng Việt để tự dịch câu trước khi kiểm tra">${examplesHideVi ? 'Đang ẩn nghĩa Việt' : 'Ẩn nghĩa Việt'}</button>
+        <span class="eng-gr-ex-stat-pill">${exBundle.items.length} ví dụ &middot; ${bankStatText}</span>
+      </div>
+      <div class="eng-gr-ex-tip">Mẹo: Nhấn vào bất kỳ từ Tiếng Anh nào trong câu ví dụ để dịch nhanh 0ms (từ điển 100K từ) &amp; nghe phát âm chuẩn.</div>
+      <div class="eng-gr-ex-list">${exCardsHtml}</div>
+      ${
+        canLoadMore
+          ? `<div class="eng-gr-ex-more-wrap">
+              <button id="btn-eng-gr-ex-more" class="eng-ghost-pill eng-gr-ex-more-btn" type="button">Tải thêm ví dụ từ kho 19K (+15 câu)</button>
+            </div>`
+          : ''
+      }
+    `;
+
+    bindSpeakAndShadowButtons(examplesPane);
+
+    const exSearchInp = examplesPane.querySelector('#eng-gr-ex-search') as HTMLInputElement | null;
+    exSearchInp?.addEventListener('input', () => {
+      const pos = exSearchInp.selectionStart ?? exSearchInp.value.length;
+      examplesSearchQuery = exSearchInp.value;
+      activeExWordLookup = null;
+      renderDetail(lesson);
+      const nextInp = document.getElementById('eng-gr-ex-search') as HTMLInputElement | null;
+      if (nextInp) {
+        nextInp.focus();
+        nextInp.setSelectionRange(pos, pos);
+      }
+    });
+
+    examplesPane.querySelector('#btn-eng-gr-ex-hide-vi')?.addEventListener('click', () => {
+      examplesHideVi = !examplesHideVi;
+      examplesRevealedSet.clear();
+      renderDetail(lesson);
+    });
+
+    examplesPane.querySelectorAll<HTMLButtonElement>('[data-gr-ex-reveal]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = btn.dataset.grExReveal;
+        if (idx !== undefined) {
+          examplesRevealedSet.add(`${lesson.id}:${idx}`);
+          renderDetail(lesson);
+        }
+      });
+    });
+
+    examplesPane.querySelectorAll<HTMLButtonElement>('[data-gr-ex-word]').forEach((btn) => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const word = (btn.dataset.grExWord || '').trim();
+        const exIdx = Number(btn.dataset.grExIdx);
+        if (!word || Number.isNaN(exIdx)) return;
+
+        if (
+          activeExWordLookup &&
+          activeExWordLookup.lessonId === lesson.id &&
+          activeExWordLookup.exIdx === exIdx &&
+          activeExWordLookup.word.toLowerCase() === word.toLowerCase()
+        ) {
+          activeExWordLookup = null;
+          renderDetail(lesson);
+          return;
+        }
+
+        void speakEnglishInstant(word, false, 'us');
+        const hit = lookupQuickWordSync(word);
+        activeExWordLookup = hit
+          ? {
+              lessonId: lesson.id,
+              exIdx,
+              word: hit.word || word,
+              baseWord: hit.baseWord,
+              phonetic: hit.phonetic || '',
+              pos: hit.pos || '',
+              meaningVi: hit.meaningVi || 'Chưa có nghĩa trong kho offline.',
+            }
+          : {
+              lessonId: lesson.id,
+              exIdx,
+              word,
+              phonetic: '',
+              pos: '',
+              meaningVi: 'Đang nạp từ điển 100K từ — nhấn lại sau giây lát hoặc mở tab Dịch Từ.',
+            };
+        renderDetail(lesson);
+      });
+    });
+
+    examplesPane.querySelector('[data-gr-ex-wl-close]')?.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      activeExWordLookup = null;
+      renderDetail(lesson);
+    });
+
+    examplesPane.querySelector('#btn-eng-gr-ex-more')?.addEventListener('click', () => {
+      const cur = examplesBankLimitByLesson.get(lesson.id) ?? 15;
+      examplesBankLimitByLesson.set(lesson.id, Math.min(90, cur + 15));
+      renderDetail(lesson);
+    });
+  }
+
+  // 5. STEP 5: QUICK DRILLS (HERO) + SENTENCE BUILDER LAB + NEXT LESSON CTA
   if (drillPane) {
     let correctCount = 0;
     let answeredCount = 0;
@@ -924,6 +1361,8 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
         if (drillAnswers[key] === q.answerIndex) correctCount++;
       }
     });
+    const drillPct =
+      lesson.quickDrills.length > 0 ? Math.round((correctCount / lesson.quickDrills.length) * 100) : 0;
 
     // Sentence Builder Lab (matched to lesson, or rotated across all 16 challenges)
     const sbItem =
@@ -951,7 +1390,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const sbTargetSentence = sbItem.targetTokens.join(' ');
     const sbFeedbackHtml =
       sbCheckedState === 'correct'
-        ? `<div class="eng-gr-drill-fb ok"><strong>[CHÍNH XÁC]</strong> ${esc(sbItem.explanationVi)} <button class="btn-mini-action eng-gr-speak-btn" type="button" data-gr-speak="${esc(sbTargetSentence)}" style="margin-left:6px;">Nghe Câu Chuẩn</button></div>`
+        ? `<div class="eng-gr-drill-fb ok"><strong>[CHÍNH XÁC]</strong> ${esc(sbItem.explanationVi)} <button class="eng-ghost-btn" type="button" data-gr-speak="${esc(sbTargetSentence)}" style="margin-left:6px;">Nghe Câu Chuẩn</button></div>`
         : sbCheckedState === 'wrong'
         ? `<div class="eng-gr-drill-fb err"><strong>[CHƯA ĐÚNG TRẬT TỰ]</strong> Đáp án chuẩn: "${esc(sbTargetSentence)}" — ${esc(sbItem.explanationVi)}</div>`
         : '';
@@ -959,10 +1398,10 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const sbHtml = `
       <div class="eng-gr-widget-card eng-sb-card">
         <div class="eng-tl-mode-row">
-          <span class="eng-gr-sec-title" style="margin:0;">THỰC HÀNH GHÉP CÂU CHUẨN TRẬT TỰ (SENTENCE BUILDER)</span>
+          <span class="eng-gr-sec-kicker" style="margin:0;">GHÉP CÂU CHUẨN TRẬT TỰ (SENTENCE BUILDER)</span>
           <div style="display:flex; gap:5px;">
-            <button class="btn-mini-action" type="button" id="btn-eng-sb-reset">Xóa Xếp Lại</button>
-            <button class="btn-mini-action eng-btn-green" type="button" id="btn-eng-sb-check">Kiểm Tra Câu</button>
+            <button class="eng-ghost-btn" type="button" id="btn-eng-sb-reset">Xếp Lại</button>
+            <button class="eng-primary-pill" style="height:27px; font-size:11.5px; padding:0 11px;" type="button" id="btn-eng-sb-check">Kiểm Tra</button>
           </div>
         </div>
         <div class="eng-sb-prompt">${esc(sbItem.promptVi)}</div>
@@ -991,8 +1430,8 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
             ? `<div class="eng-gr-drill-fb ${picked === q.answerIndex ? 'ok' : 'err'}"><strong>${picked === q.answerIndex ? '[CHÍNH XÁC]' : '[CHƯA ĐÚNG]'}</strong> ${esc(q.explanationVi)}</div>`
             : '';
         return `
-          <div class="eng-gr-drill-card">
-            <div class="eng-gr-drill-prompt">Câu ${qIdx + 1}: ${esc(q.prompt)}</div>
+          <div class="eng-gr-drill-card eng-gr-clean-card">
+            <div class="eng-gr-drill-prompt"><span class="eng-gr-q-num">Câu ${qIdx + 1}</span> ${esc(q.prompt)}</div>
             <div class="eng-gr-drill-opts">${optsHtml}</div>
             ${fbHtml}
           </div>
@@ -1001,16 +1440,18 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       .join('');
 
     drillPane.innerHTML = `
-      ${sbHtml}
-      <div class="eng-gr-drill-head">
-        <span class="badge">Trắc nghiệm bài này: ${correctCount}/${lesson.quickDrills.length} (đã làm ${answeredCount})</span>
-        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-          <button id="btn-eng-gr-reset-drill" class="btn-mini-action" type="button">Làm Lại</button>
-          <button id="btn-eng-gr-ask-ai" class="btn-mini-action eng-btn-accent" type="button">Hỏi Vịt AI Giảng Sâu</button>
+      <div class="eng-gr-drill-summary">
+        <div class="eng-gr-drill-summary-top">
+          <span>Trắc nghiệm nhanh: <strong>${correctCount}/${lesson.quickDrills.length}</strong> câu đúng (${answeredCount}/${lesson.quickDrills.length} đã làm)</span>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <button id="btn-eng-gr-reset-drill" class="eng-ghost-btn" type="button">Làm Lại</button>
+            <button id="btn-eng-gr-next-after-drill" class="eng-primary-pill" style="height:28px; font-size:11.5px; padding:0 11px;" type="button">Sang Bài Tiếp</button>
+          </div>
         </div>
+        <div class="eng-gr-rm-progress" style="height:5px; margin-top:6px;"><div class="eng-gr-rm-fill" style="width:${drillPct}%"></div></div>
       </div>
       <div class="eng-gr-drill-list">${drillsHtml}</div>
-      <div id="eng-gr-ai-box" class="eng-gr-ai-box" style="display: none;"></div>
+      ${sbHtml}
     `;
 
     bindSpeakAndShadowButtons(drillPane);
@@ -1046,7 +1487,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       const built = sbPickedIndices.map((i) => sbShuffledPool[i]?.text || '').join(' ').trim();
       sbCheckedState = built === sbTargetSentence ? 'correct' : 'wrong';
       if (sbCheckedState === 'correct') {
-        void speakEnglishTts(sbTargetSentence, false);
+        void speakEnglishInstant(sbTargetSentence, false, 'us');
       }
       renderDetail(lesson);
     });
@@ -1080,21 +1521,45 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       renderDetail(lesson);
     });
 
-    drillPane.querySelector('#btn-eng-gr-ask-ai')?.addEventListener('click', async () => {
-      const aiBox = drillPane.querySelector('#eng-gr-ai-box') as HTMLElement | null;
-      if (!aiBox || !depsRef.onAskAi) return;
-      aiBox.style.display = 'block';
-      aiBox.textContent = '[AI] Đang tổng hợp mẹo ghi nhớ & ví dụ mở rộng cho chuyên đề này...';
-      try {
-        const reply = await depsRef.onAskAi(lesson);
-        aiBox.textContent = reply;
-      } catch {
-        aiBox.textContent = '[WARN] Không thể kết nối AI ngay lúc này. Bạn vẫn có thể học đầy đủ ngoại tuyến theo bảng ngữ pháp chuẩn ở trên.';
-      }
+    drillPane.querySelector('#btn-eng-gr-next-after-drill')?.addEventListener('click', () => {
+      navigateRelativeLesson(1);
     });
   }
 
   setInnerTab(activeInnerTab);
+}
+
+async function handleHeaderAskAi(): Promise<void> {
+  const filtered = getFilteredLessons();
+  const lesson = getActiveLesson(filtered);
+  if (!lesson || !depsRef.onAskAi) return;
+
+  if (aiDrawerVisible && aiCacheByLesson.has(lesson.id)) {
+    aiDrawerVisible = false;
+    renderDetail(lesson);
+    return;
+  }
+
+  aiDrawerVisible = true;
+  if (aiCacheByLesson.has(lesson.id)) {
+    renderDetail(lesson);
+    return;
+  }
+
+  aiLoadingLessonId = lesson.id;
+  renderDetail(lesson);
+  try {
+    const reply = await depsRef.onAskAi(lesson);
+    aiCacheByLesson.set(lesson.id, reply);
+  } catch {
+    aiCacheByLesson.set(
+      lesson.id,
+      '[WARN] Không thể kết nối AI ngay lúc này. Bạn vẫn có thể học đầy đủ ngoại tuyến theo bảng ngữ pháp chuẩn bên dưới.'
+    );
+  } finally {
+    if (aiLoadingLessonId === lesson.id) aiLoadingLessonId = '';
+    renderDetail(lesson);
+  }
 }
 
 function renderAll(): void {
@@ -1117,9 +1582,9 @@ function renderAll(): void {
     }
     return;
   }
-  renderCategoryStrip();
-  syncLevelButtons();
+  renderCategorySelect();
   const filtered = getFilteredLessons();
+  syncFilterControls(filtered.length);
   const active = getActiveLesson(filtered);
   renderSidebar(filtered);
   renderDetail(active);
@@ -1152,12 +1617,35 @@ export function initEnglishGrammarTab(deps: GrammarTabDeps = {}): void {
     renderAll();
   });
 
-  document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-level]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeLevel = (btn.dataset.grLevel as LevelFilter) || 'all';
-      activeViewMode = 'lessons';
-      renderAll();
-    });
+  const catSel = document.getElementById('eng-gr-cat-select') as HTMLSelectElement | null;
+  catSel?.addEventListener('change', () => {
+    activeCategory = (catSel.value as GrammarCategoryId) || 'all';
+    activeViewMode = 'lessons';
+    renderAll();
+  });
+
+  const lvlSel = document.getElementById('eng-gr-level-select') as HTMLSelectElement | null;
+  lvlSel?.addEventListener('change', () => {
+    activeLevel = (lvlSel.value as LevelFilter) || 'all';
+    activeViewMode = 'lessons';
+    renderAll();
+  });
+
+  document.getElementById('btn-eng-gr-uncompleted')?.addEventListener('click', () => {
+    onlyUncompleted = !onlyUncompleted;
+    renderAll();
+  });
+
+  document.getElementById('btn-eng-gr-prev')?.addEventListener('click', () => {
+    navigateRelativeLesson(-1);
+  });
+
+  document.getElementById('btn-eng-gr-next')?.addEventListener('click', () => {
+    navigateRelativeLesson(1);
+  });
+
+  document.getElementById('btn-eng-gr-ai-header')?.addEventListener('click', () => {
+    void handleHeaderAskAi();
   });
 
   document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-subtab]').forEach((btn) => {
@@ -1179,4 +1667,11 @@ export function initEnglishGrammarTab(deps: GrammarTabDeps = {}): void {
   });
 
   renderAll();
+
+  void preloadMassiveOfflineDict();
+  void preloadExamplesBank().then((cnt) => {
+    if (cnt > 0 && activeViewMode === 'lessons') {
+      renderDetail(getActiveLesson(getFilteredLessons()));
+    }
+  });
 }

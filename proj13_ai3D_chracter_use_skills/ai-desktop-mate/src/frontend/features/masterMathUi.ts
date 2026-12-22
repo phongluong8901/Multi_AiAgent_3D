@@ -50,6 +50,16 @@ import {
   MasterMathGraph3D,
   type GraphSearchMatch,
 } from './masterMathGraph3d';
+import {
+  MasterMathLearningMap2D,
+  filterMathLearningLessons,
+  getGraphCategoryCounts,
+  getLessonLearningChain,
+  pickNextRecommendedLesson,
+  type MathGraphStatusFilter,
+  type MathGraphTierFilter,
+  type MathGraphViewMode,
+} from './masterMathLearningMap2d';
 import { fireAnimationTrigger } from '../../core/animationBinder';
 
 export interface MasterMathUiDeps {
@@ -699,6 +709,22 @@ function renderTopicStrip(): void {
   });
 }
 
+function syncActiveFilterBadge(): void {
+  let activeCount = 0;
+  if (activeBranch !== 'all') activeCount++;
+  if (activeDifficulty !== 'all') activeCount++;
+  if (activeTopic !== 'all') activeCount++;
+  const badge = document.getElementById('mm-filters-active-badge');
+  const toggleBtn = document.getElementById('btn-mm-toggle-filters');
+  if (badge) {
+    badge.style.display = activeCount > 0 ? 'inline-flex' : 'none';
+    badge.textContent = String(activeCount);
+  }
+  if (toggleBtn) {
+    toggleBtn.classList.toggle('has-active-filters', activeCount > 0);
+  }
+}
+
 function syncTopicUi(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-mm-topic]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mmTopic === activeTopic);
@@ -722,6 +748,7 @@ function syncTopicUi(): void {
       bannerTxt.textContent = '';
     }
   }
+  syncActiveFilterBadge();
 }
 
 function syncFilterButtons(): void {
@@ -731,6 +758,7 @@ function syncFilterButtons(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-mm-diff]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mmDiff === activeDifficulty);
   });
+  syncActiveFilterBadge();
 }
 
 function setLeftSubTab(tab: LeftSubTab): void {
@@ -1315,10 +1343,12 @@ function renderLessonContent(): void {
 
   const pitfallsCard = document.getElementById('mm-pitfalls-card');
   const pitfallsList = document.getElementById('mm-pitfalls-list');
+  const pitfallsCount = document.getElementById('mm-pitfalls-count');
   if (pitfallsCard && pitfallsList) {
     const pitfalls = resolveLessonPitfalls(activeLesson);
     if (pitfalls.length > 0) {
       pitfallsCard.style.display = 'flex';
+      if (pitfallsCount) pitfallsCount.textContent = `${pitfalls.length} lưu ý`;
       pitfallsList.innerHTML = pitfalls
         .map((item) => `<li class="mm-pitfall-item">${renderInlineMath(item)}</li>`)
         .join('');
@@ -2284,12 +2314,18 @@ function renderProblemBankAll(): void {
 }
 
 // =========================================================================
-// QUICK SEARCH HEADER & 3D FORMULA KNOWLEDGE GRAPH CONTROLLER
+// QUICK SEARCH HEADER & INTERACTIVE LEARNING MAP (2D ROADMAP + 3D GRAPH)
 // =========================================================================
 let graph3d: MasterMathGraph3D | null = null;
+let learningMap2d: MasterMathLearningMap2D | null = null;
 let graphOverlayOpen = false;
+let activeGraphView: MathGraphViewMode = 'map2d';
 let activeGraphCategory = 'all';
+let activeGraphStatus: MathGraphStatusFilter = 'all';
+let activeGraphTier: MathGraphTierFilter = 'all';
 let activeGraphQuery = '';
+let selectedGraphLessonId = '';
+let lastGraphMatches: GraphSearchMatch[] = [];
 
 function renderQuickSearchDropdown(rawQuery: string): void {
   const drop = document.getElementById('mm-quick-search-dropdown');
@@ -2353,20 +2389,48 @@ function renderQuickSearchDropdown(rawQuery: string): void {
   });
 }
 
+function ensureLearningMap2d(): MasterMathLearningMap2D | null {
+  if (learningMap2d) return learningMap2d;
+  const viewport = document.getElementById('mm-graph-2d-viewport');
+  if (!viewport) return null;
+  learningMap2d = new MasterMathLearningMap2D(viewport, {
+    onSelectLesson: (lesson, openImmediately) => {
+      selectedGraphLessonId = lesson.id;
+      renderGraphInspector();
+      highlightActiveSidebarRow();
+      if (openImmediately) {
+        toggleGraphOverlay(false);
+        jumpToLessonById(lesson.id);
+      }
+    },
+    onZoomChange: (pct) => {
+      const lbl = document.getElementById('mm-lmap-zoom-label');
+      if (lbl) lbl.textContent = `${pct}%`;
+    },
+  });
+  return learningMap2d;
+}
+
 function ensureGraph3d(): MasterMathGraph3D | null {
   if (graph3d) return graph3d;
   const canvas = document.getElementById('mm-graph-canvas') as HTMLCanvasElement | null;
   if (!canvas) return null;
   const tooltip = document.getElementById('mm-graph-tooltip');
   graph3d = new MasterMathGraph3D(canvas, {
-    onSelectLesson: (lesson) => {
-      toggleGraphOverlay(false);
-      jumpToLessonById(lesson.id);
+    onSelectLesson: (lesson, openImmediately) => {
+      selectedGraphLessonId = lesson.id;
+      renderGraphInspector();
+      highlightActiveSidebarRow();
+      graph3d?.setProgressState(completedLessonIds, selectedGraphLessonId);
+      if (openImmediately) {
+        toggleGraphOverlay(false);
+        jumpToLessonById(lesson.id);
+      }
     },
     onSelectCategory: (catId) => {
       activeGraphCategory = activeGraphCategory === catId ? 'all' : catId;
       renderGraphCategoryChips();
-      applyGraphFilter();
+      applyGraphFilter(true);
     },
     onHoverChange: (info) => {
       if (!tooltip) return;
@@ -2384,12 +2448,168 @@ function ensureGraph3d(): MasterMathGraph3D | null {
   return graph3d;
 }
 
+function syncGraphProgressHeader(matchCount: number): void {
+  const total = MASTER_MATH_LESSONS.length;
+  const done = completedLessonIds.size;
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+  const txtEl = document.getElementById('mm-graph-progress-text');
+  const fillEl = document.getElementById('mm-graph-progress-fill');
+  const badgeEl = document.getElementById('mm-graph-match-badge');
+  const sideCountEl = document.getElementById('mm-graph-side-count');
+  if (txtEl) txtEl.textContent = `Tiến độ: ${done}/${total} chuyên đề (${pct}%)`;
+  if (fillEl) fillEl.style.width = `${pct}%`;
+  if (badgeEl) badgeEl.textContent = `${matchCount} bài khớp`;
+  if (sideCountEl) sideCountEl.textContent = String(matchCount);
+}
+
+function syncGraphViewModeUi(): void {
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gview]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mmGview === activeGraphView);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gstatus]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mmGstatus === activeGraphStatus);
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gtier]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.mmGtier === activeGraphTier);
+  });
+
+  const vp2d = document.getElementById('mm-graph-2d-viewport');
+  const vp3d = document.getElementById('mm-graph-3d-viewport');
+  const zoomBar = document.getElementById('mm-graph-zoom-bar');
+  const hintEl = document.getElementById('mm-graph-hint-text');
+
+  const is3d = activeGraphView === 'graph3d';
+  if (vp2d) vp2d.style.display = is3d ? 'none' : 'block';
+  if (vp3d) vp3d.style.display = is3d ? 'block' : 'none';
+  if (zoomBar) zoomBar.style.display = is3d ? 'none' : 'inline-flex';
+  if (hintEl) {
+    hintEl.textContent = is3d
+      ? 'Kéo xoay 3D • Cuộn phóng to • Bấm chọn xem chi tiết • Nháy đúp mở bài học'
+      : 'Kéo di chuyển • Cuộn phóng to • Bấm xem chuỗi kiến thức • Nháy đúp mở bài học';
+  }
+
+  if (graphOverlayOpen) {
+    if (is3d) {
+      const engine = ensureGraph3d();
+      engine?.setTheme(activeTheme);
+      engine?.setVisible(true);
+    } else {
+      graph3d?.setVisible(false);
+    }
+  }
+}
+
+function highlightActiveSidebarRow(): void {
+  document.querySelectorAll<HTMLElement>('#mm-graph-results .mm-graph-res-item').forEach((row) => {
+    row.classList.toggle('is-selected', row.dataset.mmGresId === selectedGraphLessonId);
+  });
+}
+
+function focusLessonOnActiveGraph(lessonId: string): void {
+  selectedGraphLessonId = lessonId;
+  renderGraphInspector();
+  highlightActiveSidebarRow();
+  if (activeGraphView === 'graph3d') {
+    graph3d?.focusLesson(lessonId);
+  } else {
+    learningMap2d?.focusLesson(lessonId);
+  }
+}
+
+function renderGraphInspector(): void {
+  const host = document.getElementById('mm-graph-inspector');
+  if (!host) return;
+  const targetId = selectedGraphLessonId || activeLesson.id;
+  const chain = getLessonLearningChain(targetId);
+  if (!chain) {
+    host.innerHTML = `<div class="mm-graph-insp-empty">Chọn một chuyên đề trên sơ đồ để xem công thức chính, kiến thức nền tảng cần có và bài mở khóa tiếp theo.</div>`;
+    return;
+  }
+
+  const { lesson, category, stage, formulaCount, prereqs, unlocks } = chain;
+  const isDone = completedLessonIds.has(lesson.id);
+  const diffText =
+    lesson.difficulty === 'olympiad'
+      ? 'Olympic / IMO'
+      : lesson.difficulty === 'advanced'
+        ? 'Nâng cao'
+        : 'Cơ bản';
+
+  const prereqHtml =
+    prereqs.length > 0
+      ? prereqs
+          .slice(0, 3)
+          .map(
+            (p) =>
+              `<button class="mm-gi-link-chip is-prereq" type="button" data-mm-gi-focus="${p.id}">Lớp ${p.grade}: ${escapeHtml(p.title)}</button>`
+          )
+          .join('')
+      : `<span class="mm-gi-none">Bài nền tảng mở đầu nhánh</span>`;
+
+  const unlockHtml =
+    unlocks.length > 0
+      ? unlocks
+          .slice(0, 3)
+          .map(
+            (u) =>
+              `<button class="mm-gi-link-chip is-unlock" type="button" data-mm-gi-focus="${u.id}">Lớp ${u.grade}: ${escapeHtml(u.title)}</button>`
+          )
+          .join('')
+      : `<span class="mm-gi-none">Chuyên đề đỉnh cao cuối nhánh</span>`;
+
+  host.innerHTML = `
+    <div class="mm-gi-head">
+      <div class="mm-gi-badges">
+        <span class="mm-gi-cat-pill" style="--gcat:${category.cssColor};">${escapeHtml(category.label)}</span>
+        <span class="mm-gi-meta-pill">Lớp ${lesson.grade} &bull; ${escapeHtml(stage.stageLabel)}</span>
+        <span class="mm-gi-meta-pill">${diffText}</span>
+      </div>
+      <div class="mm-gi-title">${escapeHtml(lesson.title)}</div>
+    </div>
+    <div class="mm-gi-formula">${renderMathTeX(lesson.formulaTeX)}</div>
+    <div class="mm-gi-chain-sec">
+      <div class="mm-gi-chain-lbl">Cần nắm trước (${prereqs.length}):</div>
+      <div class="mm-gi-chain-list">${prereqHtml}</div>
+    </div>
+    <div class="mm-gi-chain-sec">
+      <div class="mm-gi-chain-lbl">Mở khóa tiếp theo (${unlocks.length}):</div>
+      <div class="mm-gi-chain-list">${unlockHtml}</div>
+    </div>
+    <div class="mm-gi-actions">
+      <button id="btn-mm-gi-open" class="mm-btn-accent" type="button">Học &amp; Mô Phỏng (${formulaCount} CT)</button>
+      <button id="btn-mm-gi-done" class="mm-btn-outline${isDone ? ' is-done' : ''}" type="button">${isDone ? 'Đã Hoàn Thành' : 'Đánh Dấu Xong'}</button>
+    </div>
+  `;
+
+  host.querySelectorAll<HTMLButtonElement>('[data-mm-gi-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const fid = btn.dataset.mmGiFocus;
+      if (fid) focusLessonOnActiveGraph(fid);
+    });
+  });
+
+  document.getElementById('btn-mm-gi-open')?.addEventListener('click', () => {
+    toggleGraphOverlay(false);
+    jumpToLessonById(lesson.id);
+  });
+
+  document.getElementById('btn-mm-gi-done')?.addEventListener('click', () => {
+    toggleLessonCompleted(lesson.id);
+    applyGraphFilter(false);
+  });
+}
+
 function renderGraphCategoryChips(): void {
   const host = document.getElementById('mm-graph-cat-chips');
   if (!host) return;
+  const counts = getGraphCategoryCounts();
   const chips = [
-    { id: 'all', label: `Tất Cả (${MASTER_MATH_LESSONS.length})`, cssColor: '#2563eb' },
-    ...GRAPH_CATEGORIES,
+    { id: 'all', label: `Tất Cả (${counts.all ?? MASTER_MATH_LESSONS.length})`, cssColor: '#2563eb' },
+    ...GRAPH_CATEGORIES.map((c) => ({
+      id: c.id,
+      label: `${c.label} (${counts[c.id] ?? 0})`,
+      cssColor: c.cssColor,
+    })),
   ];
   host.innerHTML = chips
     .map(
@@ -2402,36 +2622,47 @@ function renderGraphCategoryChips(): void {
     btn.addEventListener('click', () => {
       activeGraphCategory = btn.dataset.mmGcat || 'all';
       renderGraphCategoryChips();
-      applyGraphFilter();
+      applyGraphFilter(true);
     });
   });
 }
 
 function renderGraphResultsList(matches: GraphSearchMatch[]): void {
+  syncGraphProgressHeader(matches.length);
   const host = document.getElementById('mm-graph-results');
-  const badge = document.getElementById('mm-graph-match-badge');
-  if (badge) badge.textContent = `${matches.length} chuyên đề khớp`;
   if (!host) return;
   if (matches.length === 0) {
-    host.innerHTML = `<div class="mm-empty-note">Không có nút nào khớp từ khóa hiện tại.</div>`;
+    host.innerHTML = `<div class="mm-empty-note">Không có chuyên đề nào khớp bộ lọc hiện tại.</div>`;
     return;
   }
   host.innerHTML = matches
-    .slice(0, 60)
-    .map(
-      (m) => `
-      <button class="mm-graph-res-item" type="button" data-mm-gres-open="${m.lesson.id}">
-        <div class="mm-graph-res-top">
-          <span class="mm-graph-res-dot" style="background:${m.categoryColor};"></span>
-          <span class="mm-graph-res-meta">Lớp ${m.lesson.grade} &bull; ${escapeHtml(m.categoryLabel)}</span>
-          <span class="mm-qs-ct">${m.formulaCount} CT</span>
-        </div>
-        <div class="mm-graph-res-title">${escapeHtml(m.lesson.title)}</div>
-        ${m.matchedFormulaName ? `<div class="mm-qs-sub">CT: ${escapeHtml(m.matchedFormulaName)}</div>` : ''}
-      </button>
-    `
-    )
+    .slice(0, 80)
+    .map((m) => {
+      const isDone = completedLessonIds.has(m.lesson.id);
+      const isSel = selectedGraphLessonId === m.lesson.id;
+      return `
+      <div class="mm-graph-res-item${isDone ? ' is-done' : ''}${isSel ? ' is-selected' : ''}" data-mm-gres-id="${m.lesson.id}">
+        <button class="mm-graph-res-main" type="button" data-mm-gres-focus="${m.lesson.id}">
+          <div class="mm-graph-res-top">
+            <span class="mm-graph-res-dot" style="background:${isDone ? '#10b981' : m.categoryColor};"></span>
+            <span class="mm-graph-res-meta">Lớp ${m.lesson.grade} &bull; ${escapeHtml(m.categoryLabel)}</span>
+            <span class="mm-qs-ct">${m.formulaCount} CT</span>
+          </div>
+          <div class="mm-graph-res-title">${escapeHtml(m.lesson.title)}</div>
+          ${m.matchedFormulaName ? `<div class="mm-qs-sub">CT: ${escapeHtml(m.matchedFormulaName)}</div>` : ''}
+        </button>
+        <button class="mm-graph-res-go" type="button" data-mm-gres-open="${m.lesson.id}" title="Mở ngay bài học này">Mở</button>
+      </div>
+    `;
+    })
     .join('');
+
+  host.querySelectorAll<HTMLButtonElement>('[data-mm-gres-focus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lid = btn.dataset.mmGresFocus;
+      if (lid) focusLessonOnActiveGraph(lid);
+    });
+  });
 
   host.querySelectorAll<HTMLButtonElement>('[data-mm-gres-open]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -2444,11 +2675,49 @@ function renderGraphResultsList(matches: GraphSearchMatch[]): void {
   });
 }
 
-function applyGraphFilter(): void {
-  const engine = ensureGraph3d();
-  if (!engine) return;
-  const matches = engine.setFilter(activeGraphCategory, activeGraphQuery);
+function applyGraphFilter(autoFit = false): void {
+  const matches = filterMathLearningLessons({
+    categoryId: activeGraphCategory,
+    query: activeGraphQuery,
+    status: activeGraphStatus,
+    tier: activeGraphTier,
+    completedIds: completedLessonIds,
+  });
+  lastGraphMatches = matches;
+
+  const recommended = pickNextRecommendedLesson(matches, completedLessonIds);
+  if (
+    !selectedGraphLessonId ||
+    !matches.some((m) => m.lesson.id === selectedGraphLessonId)
+  ) {
+    selectedGraphLessonId =
+      matches.find((m) => m.lesson.id === activeLesson.id)?.lesson.id ||
+      recommended?.id ||
+      matches[0]?.lesson.id ||
+      '';
+  }
+
   renderGraphResultsList(matches);
+  renderGraphInspector();
+
+  if (activeGraphView === 'graph3d') {
+    const engine = ensureGraph3d();
+    if (engine) {
+      engine.setProgressState(completedLessonIds, selectedGraphLessonId);
+      engine.setFilter(activeGraphCategory, activeGraphQuery);
+    }
+  } else {
+    const map2d = ensureLearningMap2d();
+    map2d?.render({
+      layout: activeGraphView,
+      matches,
+      completedIds: completedLessonIds,
+      selectedLessonId: selectedGraphLessonId,
+      recommendedLessonId: recommended?.id || '',
+      activeCategory: activeGraphCategory,
+      autoFit,
+    });
+  }
 }
 
 function toggleGraphOverlay(force?: boolean): void {
@@ -2468,12 +2737,11 @@ function toggleGraphOverlay(force?: boolean): void {
     }
     const drop = document.getElementById('mm-quick-search-dropdown');
     if (drop) drop.style.display = 'none';
+    if (!selectedGraphLessonId) selectedGraphLessonId = activeLesson.id;
     renderGraphCategoryChips();
+    syncGraphViewModeUi();
     requestAnimationFrame(() => {
-      const engine = ensureGraph3d();
-      engine?.setTheme(activeTheme);
-      engine?.setVisible(true);
-      applyGraphFilter();
+      applyGraphFilter(true);
       gInp?.focus();
     });
   } else {
@@ -2551,17 +2819,60 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
   });
   document.getElementById('btn-mm-graph-reset')?.addEventListener('click', () => {
     activeGraphCategory = 'all';
+    activeGraphStatus = 'all';
+    activeGraphTier = 'all';
     activeGraphQuery = '';
     const gInp = document.getElementById('mm-graph-search-input') as HTMLInputElement | null;
     if (gInp) gInp.value = '';
     renderGraphCategoryChips();
+    syncGraphViewModeUi();
     graph3d?.resetCamera();
-    applyGraphFilter();
+    applyGraphFilter(true);
   });
+  document.getElementById('btn-mm-graph-next-rec')?.addEventListener('click', () => {
+    const rec = pickNextRecommendedLesson(lastGraphMatches, completedLessonIds);
+    if (rec) focusLessonOnActiveGraph(rec.id);
+  });
+  document.getElementById('btn-mm-lmap-zoom-in')?.addEventListener('click', () => {
+    learningMap2d?.zoomIn();
+  });
+  document.getElementById('btn-mm-lmap-zoom-out')?.addEventListener('click', () => {
+    learningMap2d?.zoomOut();
+  });
+  document.getElementById('btn-mm-lmap-fit')?.addEventListener('click', () => {
+    learningMap2d?.fitToView();
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gview]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const next = (btn.dataset.mmGview as MathGraphViewMode) || 'map2d';
+      if (next === activeGraphView) return;
+      activeGraphView = next;
+      syncGraphViewModeUi();
+      applyGraphFilter(true);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gstatus]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeGraphStatus = (btn.dataset.mmGstatus as MathGraphStatusFilter) || 'all';
+      syncGraphViewModeUi();
+      applyGraphFilter(true);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-mm-gtier]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeGraphTier = (btn.dataset.mmGtier as MathGraphTierFilter) || 'all';
+      syncGraphViewModeUi();
+      applyGraphFilter(true);
+    });
+  });
+
   const graphSearchInp = document.getElementById('mm-graph-search-input') as HTMLInputElement | null;
   graphSearchInp?.addEventListener('input', () => {
     activeGraphQuery = graphSearchInp.value;
-    applyGraphFilter();
+    applyGraphFilter(true);
   });
 
   document.getElementById('btn-mm-minimize')?.addEventListener('click', () => {
@@ -2570,6 +2881,47 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
 
   document.getElementById('btn-mm-expand')?.addEventListener('click', () => {
     toggleExpandedMode();
+  });
+
+  document.getElementById('btn-mm-toggle-filters')?.addEventListener('click', () => {
+    const drawer = document.getElementById('mm-filters-drawer');
+    const chevron = document.getElementById('mm-filters-chevron');
+    const btn = document.getElementById('btn-mm-toggle-filters');
+    if (!drawer) return;
+    const isOpen = drawer.style.display !== 'none';
+    drawer.style.display = isOpen ? 'none' : 'flex';
+    chevron?.classList.toggle('open', !isOpen);
+    btn?.classList.toggle('active', !isOpen);
+  });
+
+  document.getElementById('btn-mm-toggle-pitfalls')?.addEventListener('click', () => {
+    const card = document.getElementById('mm-pitfalls-card');
+    const body = document.getElementById('mm-pitfalls-list');
+    const chevron = document.getElementById('mm-pitfalls-chevron');
+    const btn = document.getElementById('btn-mm-toggle-pitfalls');
+    if (!body) return;
+    const isOpen = body.style.display !== 'none';
+    body.style.display = isOpen ? 'none' : 'flex';
+    chevron?.classList.toggle('open', !isOpen);
+    btn?.setAttribute('aria-expanded', String(!isOpen));
+    if (!isOpen) {
+      requestAnimationFrame(() => card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
+  });
+
+  document.getElementById('btn-mm-toggle-sheet')?.addEventListener('click', () => {
+    const card = document.getElementById('mm-formula-sheet-card');
+    const body = document.getElementById('mm-formula-sheet-body');
+    const chevron = document.getElementById('mm-sheet-chevron');
+    const btn = document.getElementById('btn-mm-toggle-sheet');
+    if (!body) return;
+    const isOpen = body.style.display !== 'none';
+    body.style.display = isOpen ? 'none' : 'flex';
+    chevron?.classList.toggle('open', !isOpen);
+    btn?.setAttribute('aria-expanded', String(!isOpen));
+    if (!isOpen) {
+      requestAnimationFrame(() => card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
+    }
   });
 
   document.getElementById('btn-mm-topic-clear')?.addEventListener('click', () => {

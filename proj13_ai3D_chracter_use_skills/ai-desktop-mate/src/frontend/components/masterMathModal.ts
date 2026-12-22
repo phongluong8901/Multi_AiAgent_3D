@@ -39,7 +39,7 @@ export const masterMathModalHtml = `
           <kbd class="mm-qs-kbd" aria-hidden="true">Ctrl K</kbd>
           <div id="mm-quick-search-dropdown" class="mm-qs-dropdown" style="display: none;"></div>
         </div>
-        <button id="btn-mm-graph-3d" class="mm-btn-graph" type="button" title="Mở Bản Đồ Tri Thức Graph 3D tìm nhanh toàn bộ công thức theo cụm">
+        <button id="btn-mm-graph-3d" class="mm-btn-graph" type="button" title="Mở Sơ Đồ Học Tập Toán Học (Lộ trình 2D, 13 Nhánh Kiến Thức &amp; Graph 3D)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="5" r="2.5"></circle>
             <circle cx="5" cy="18" r="2.5"></circle>
@@ -48,40 +48,7 @@ export const masterMathModalHtml = `
             <line x1="13.3" y1="7.2" x2="17.7" y2="15.8"></line>
             <line x1="7.5" y1="18" x2="16.5" y2="18"></line>
           </svg>
-          <span>Graph 3D</span>
-        </button>
-        <button id="btn-mm-print-pdf" class="mm-btn-outline" type="button" title="Xuất bảng công thức &amp; chứng minh chuẩn in A4 / Lưu PDF">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="6 9 6 2 18 2 18 9"></polyline>
-            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
-            <rect x="6" y="14" width="12" height="8"></rect>
-          </svg>
-          <span>In / PDF</span>
-        </button>
-        <button id="btn-mm-minimize" class="mm-btn-outline" type="button" title="Thu gọn cửa sổ thành thanh nổi (kéo thả tự do)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-          <span id="mm-minimize-label">Thu Gọn</span>
-        </button>
-        <button id="btn-mm-expand" class="mm-btn-outline" type="button" title="Phóng to hoặc thu nhỏ không gian học tập (Double-click tiêu đề)">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 3 21 3 21 9"></polyline>
-            <polyline points="9 21 3 21 3 15"></polyline>
-            <line x1="21" y1="3" x2="14" y2="10"></line>
-            <line x1="3" y1="21" x2="10" y2="14"></line>
-          </svg>
-          <span id="mm-expand-label">Phóng To</span>
-        </button>
-        <button id="btn-mm-theme" class="mm-btn-outline" type="button" title="Chuyển chế độ giao diện Sáng hoặc Tối">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2"></path><path d="M12 20v2"></path>
-            <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
-            <path d="M2 12h2"></path><path d="M20 12h2"></path>
-            <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
-          </svg>
-          <span id="mm-theme-label">Nền Tối</span>
+          <span>Sơ Đồ Học Tập</span>
         </button>
         <button id="btn-mm-duck-explain" class="mm-btn-accent" type="button" title="Nhờ Vịt AI 3D đọc và giảng nhanh công thức đang mở">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -90,16 +57,50 @@ export const masterMathModalHtml = `
           </svg>
           <span>Vịt AI Giảng</span>
         </button>
-        <button id="btn-mm-close" class="mm-icon-btn" type="button" title="Đóng Master Math (Esc)">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
-        </button>
+        <div class="mm-hdr-icon-group">
+          <button id="btn-mm-print-pdf" class="mm-icon-btn mm-icon-btn-util" type="button" title="Xuất bảng công thức &amp; chứng minh chuẩn in A4 / Lưu PDF">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 6 2 18 2 18 9"></polyline>
+              <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path>
+              <rect x="6" y="14" width="12" height="8"></rect>
+            </svg>
+          </button>
+          <button id="btn-mm-theme" class="mm-icon-btn mm-icon-btn-util" type="button" title="Chuyển chế độ giao diện Sáng / Tối">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"></circle>
+              <path d="M12 2v2"></path><path d="M12 20v2"></path>
+              <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+              <path d="M2 12h2"></path><path d="M20 12h2"></path>
+              <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+            </svg>
+            <span id="mm-theme-label" class="sr-only">Nền Tối</span>
+          </button>
+          <button id="btn-mm-minimize" class="mm-icon-btn mm-icon-btn-util" type="button" title="Thu gọn cửa sổ thành thanh nổi">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+            <span id="mm-minimize-label" class="sr-only">Thu Gọn</span>
+          </button>
+          <button id="btn-mm-expand" class="mm-icon-btn mm-icon-btn-util" type="button" title="Phóng to / Thu nhỏ không gian học tập (Double-click tiêu đề)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+            <span id="mm-expand-label" class="sr-only">Phóng To</span>
+          </button>
+          <button id="btn-mm-close" class="mm-icon-btn" type="button" title="Đóng Master Math (Esc)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- 2. UNIFIED CURRICULUM NAVIGATION RIBBON -->
+    <!-- 2. CLEAN SINGLE-ROW NAVIGATION + COLLAPSIBLE FILTER DRAWER -->
     <div class="mm-nav-bar">
       <div id="mm-tier-grade-row" class="mm-tier-grade-row">
         <div class="mm-nav-left-group">
@@ -111,6 +112,17 @@ export const masterMathModalHtml = `
           <div id="mm-grade-strip" class="mm-grade-strip" role="tablist" aria-label="Chọn lớp"></div>
         </div>
 
+        <button id="btn-mm-toggle-filters" class="mm-btn-outline mm-filter-toggle-btn" type="button" title="Mở bộ lọc Phân môn, Cấp độ IMO và 16 Chủ đề xuyên suốt 12 lớp">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+          </svg>
+          <span>Bộ lọc &amp; Chủ đề</span>
+          <span id="mm-filters-active-badge" class="mm-filter-count-badge" style="display: none;">0</span>
+          <svg id="mm-filters-chevron" class="mm-acc-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+        </button>
+      </div>
+
+      <div id="mm-filters-drawer" class="mm-filters-drawer" style="display: none;">
         <div class="mm-nav-right-group">
           <div class="mm-branch-tabs" role="tablist" aria-label="Phân môn Đại số hoặc Hình học">
             <button class="mm-branch-btn active" type="button" data-mm-branch="all">Tất Cả</button>
@@ -125,11 +137,11 @@ export const masterMathModalHtml = `
             <button class="mm-diff-btn mm-diff-imo" type="button" data-mm-diff="olympiad">IMO</button>
           </div>
         </div>
-      </div>
 
-      <div class="mm-topic-bar">
-        <span class="mm-topic-label">CHỦ ĐỀ</span>
-        <div id="mm-topic-strip" class="mm-topic-strip" role="tablist" aria-label="Lọc theo hình và chuyên đề xuyên suốt 12 lớp"></div>
+        <div class="mm-topic-bar">
+          <span class="mm-topic-label">CHỦ ĐỀ</span>
+          <div id="mm-topic-strip" class="mm-topic-strip" role="tablist" aria-label="Lọc theo hình và chuyên đề xuyên suốt 12 lớp"></div>
+        </div>
       </div>
 
       <div id="mm-topic-banner" class="mm-topic-banner" style="display: none;">
@@ -208,32 +220,39 @@ export const masterMathModalHtml = `
             <ul id="mm-symbol-list" class="mm-symbol-list"></ul>
           </div>
 
-          <div id="mm-pitfalls-card" class="mm-card mm-pitfalls-card" style="display: none;">
-            <div class="mm-pitfalls-head">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-                <line x1="12" y1="9" x2="12" y2="13"></line>
-                <line x1="12" y1="17" x2="12.01" y2="17"></line>
-              </svg>
-              <span class="mm-sec-title">BẪY &amp; LỖI SAI THƯỜNG GẶP KHI LÀM BÀI</span>
-            </div>
-            <ul id="mm-pitfalls-list" class="mm-pitfalls-list"></ul>
+          <div id="mm-pitfalls-card" class="mm-card mm-pitfalls-card mm-acc-card" style="display: none;">
+            <button id="btn-mm-toggle-pitfalls" class="mm-acc-trigger" type="button" aria-expanded="false">
+              <div class="mm-pitfalls-head">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
+                  <line x1="12" y1="9" x2="12" y2="13"></line>
+                  <line x1="12" y1="17" x2="12.01" y2="17"></line>
+                </svg>
+                <span class="mm-sec-title">BẪY &amp; LỖI SAI THƯỜNG GẶP</span>
+                <span id="mm-pitfalls-count" class="mm-sheet-count">0 lưu ý</span>
+              </div>
+              <svg id="mm-pitfalls-chevron" class="mm-acc-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <ul id="mm-pitfalls-list" class="mm-pitfalls-list" style="display: none;"></ul>
           </div>
 
-          <div id="mm-formula-sheet-card" class="mm-card mm-sheet-card" style="display: none;">
-            <div class="mm-sheet-head">
+          <div id="mm-formula-sheet-card" class="mm-card mm-sheet-card mm-acc-card" style="display: none;">
+            <button id="btn-mm-toggle-sheet" class="mm-acc-trigger" type="button" aria-expanded="false">
               <div class="mm-sheet-head-left">
                 <div class="mm-sec-title">BẢNG CÔNG THỨC MỞ RỘNG &amp; BIẾN THỂ</div>
                 <span id="mm-formula-sheet-count" class="mm-sheet-count">0 công thức</span>
               </div>
+              <svg id="mm-sheet-chevron" class="mm-acc-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+            <div id="mm-formula-sheet-body" class="mm-acc-body" style="display: none;">
               <div id="mm-sheet-filter-bar" class="mm-sheet-filter-bar" role="group" aria-label="Lọc mức độ công thức mở rộng">
                 <button class="mm-sheet-flt-btn active" type="button" data-mm-sheet-flt="all">Tất cả</button>
                 <button class="mm-sheet-flt-btn" type="button" data-mm-sheet-flt="basic">Cơ bản</button>
                 <button class="mm-sheet-flt-btn" type="button" data-mm-sheet-flt="advanced">Nâng cao</button>
                 <button class="mm-sheet-flt-btn" type="button" data-mm-sheet-flt="olympiad">IMO</button>
               </div>
+              <div id="mm-formula-sheet-list" class="mm-sheet-list"></div>
             </div>
-            <div id="mm-formula-sheet-list" class="mm-sheet-list"></div>
           </div>
         </div>
 
@@ -368,20 +387,64 @@ export const masterMathModalHtml = `
       </div>
     </div>
 
-    <!-- OVERLAY: 3D FORMULA KNOWLEDGE GRAPH -->
+    <!-- OVERLAY: INTERACTIVE LEARNING MAP 2D + 3D KNOWLEDGE GRAPH -->
     <div id="mm-graph-overlay" class="mm-graph-overlay" style="display: none;">
       <div class="mm-graph-topbar">
+        <div class="mm-graph-view-switch" role="tablist" aria-label="Chế độ hiển thị sơ đồ học tập">
+          <button class="mm-graph-view-btn active" type="button" data-mm-gview="map2d">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="6" height="6" rx="1"></rect><rect x="15" y="3" width="6" height="6" rx="1"></rect><rect x="15" y="15" width="6" height="6" rx="1"></rect><path d="M9 6h6"></path><path d="M6 9v9h9"></path></svg>
+            <span>Sơ Đồ Lộ Trình</span>
+          </button>
+          <button class="mm-graph-view-btn" type="button" data-mm-gview="tree2d">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="6" y1="3" x2="6" y2="15"></line><circle cx="18" cy="6" r="3"></circle><circle cx="6" cy="18" r="3"></circle><path d="M18 9a9 9 0 0 1-9 9"></path></svg>
+            <span>13 Nhánh Kiến Thức</span>
+          </button>
+          <button class="mm-graph-view-btn" type="button" data-mm-gview="graph3d">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.3"></circle><circle cx="5" cy="18" r="2.3"></circle><circle cx="19" cy="18" r="2.3"></circle><line x1="10.8" y1="7" x2="6.2" y2="16"></line><line x1="13.2" y1="7" x2="17.8" y2="16"></line></svg>
+            <span>Chòm Sao 3D</span>
+          </button>
+        </div>
+
         <div class="mm-graph-search-box">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
-          <input id="mm-graph-search-input" class="mm-graph-search-input" type="text" placeholder="Gõ để chiếu sáng nút 3D: căn thức, diện tích, chu vi, lượng giác, tích phân, mặt cầu..." autocomplete="off" />
+          <input id="mm-graph-search-input" class="mm-graph-search-input" type="text" placeholder="Tìm nhanh chuyên đề hoặc công thức trên sơ đồ (Pythagoras, tích phân, AM-GM, Oxyz...)" autocomplete="off" />
         </div>
+
         <div class="mm-graph-top-actions">
-          <span id="mm-graph-match-badge" class="mm-graph-match-badge">-- chuyên đề</span>
-          <button id="btn-mm-graph-reset" class="mm-btn-outline" type="button">Reset Góc 3D</button>
-          <button id="btn-mm-graph-close" class="mm-btn-accent" type="button">Đóng Graph 3D</button>
+          <button id="btn-mm-graph-next-rec" class="mm-btn-outline mm-graph-rec-btn" type="button" title="Tự động tìm và phóng tới bài học đề xuất tiếp theo chưa hoàn thành">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
+            <span>Bài Tiếp Theo</span>
+          </button>
+          <button id="btn-mm-graph-reset" class="mm-btn-outline" type="button" title="Đặt lại bộ lọc và căn vừa khung hình">Đặt Lại</button>
+          <button id="btn-mm-graph-close" class="mm-btn-accent" type="button">Đóng Sơ Đồ</button>
+        </div>
+      </div>
+
+      <div class="mm-graph-subbar">
+        <div class="mm-graph-progress-strip">
+          <span id="mm-graph-progress-text" class="mm-graph-progress-text">Tiến độ: 0/161 chuyên đề (0%)</span>
+          <div class="mm-graph-progress-track">
+            <div id="mm-graph-progress-fill" class="mm-graph-progress-fill" style="width: 0%;"></div>
+          </div>
+          <span id="mm-graph-match-badge" class="mm-graph-match-badge">-- bài khớp</span>
+        </div>
+
+        <div class="mm-graph-filter-groups">
+          <div class="mm-graph-seg" role="group" aria-label="Lọc trạng thái học">
+            <button class="mm-graph-seg-btn active" type="button" data-mm-gstatus="all">Tất cả</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gstatus="todo">Chưa học</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gstatus="done">Đã xong</button>
+          </div>
+          <div class="mm-graph-seg" role="group" aria-label="Lọc cấp học">
+            <button class="mm-graph-seg-btn active" type="button" data-mm-gtier="all">Mọi cấp</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gtier="primary">Tiểu học</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gtier="middle">THCS</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gtier="high">THPT</button>
+            <button class="mm-graph-seg-btn" type="button" data-mm-gtier="olympiad">Olympic/STEM</button>
+          </div>
         </div>
       </div>
 
@@ -389,12 +452,34 @@ export const masterMathModalHtml = `
 
       <div class="mm-graph-body">
         <div class="mm-graph-stage">
-          <canvas id="mm-graph-canvas"></canvas>
-          <div id="mm-graph-tooltip" class="mm-graph-tooltip" style="display: none;"></div>
-          <div class="mm-graph-hint">Kéo xoay 3D &bull; Cuộn phóng to &bull; Bấm cụm lớn để lọc &bull; Bấm nút cầu nhỏ để mở bài học ngay</div>
+          <div id="mm-graph-2d-viewport" class="mm-lmap-viewport"></div>
+          <div id="mm-graph-3d-viewport" class="mm-graph-3d-viewport" style="display: none;">
+            <canvas id="mm-graph-canvas"></canvas>
+            <div id="mm-graph-tooltip" class="mm-graph-tooltip" style="display: none;"></div>
+          </div>
+
+          <div id="mm-graph-zoom-bar" class="mm-graph-zoom-bar">
+            <button id="btn-mm-lmap-zoom-out" class="mm-graph-zoom-btn" type="button" title="Thu nhỏ">&minus;</button>
+            <span id="mm-lmap-zoom-label" class="mm-graph-zoom-label">88%</span>
+            <button id="btn-mm-lmap-zoom-in" class="mm-graph-zoom-btn" type="button" title="Phóng to">+</button>
+            <button id="btn-mm-lmap-fit" class="mm-graph-zoom-btn mm-graph-fit-btn" type="button" title="Căn vừa khung nhìn">Vừa khung</button>
+          </div>
+
+          <div class="mm-graph-legend">
+            <span class="mm-gl-item"><i class="mm-gl-dot is-prereq"></i>Cần nắm trước</span>
+            <span class="mm-gl-item"><i class="mm-gl-dot is-selected"></i>Đang xem</span>
+            <span class="mm-gl-item"><i class="mm-gl-dot is-unlock"></i>Mở khóa tiếp</span>
+            <span class="mm-gl-item"><i class="mm-gl-dot is-done"></i>Đã xong</span>
+            <span id="mm-graph-hint-text" class="mm-gl-hint">Kéo di chuyển &bull; Cuộn phóng to &bull; Bấm xem chuỗi &bull; Nháy đúp mở bài</span>
+          </div>
         </div>
+
         <div class="mm-graph-sidebar">
-          <div class="mm-graph-side-title">KẾT QUẢ KHỚP TRÊN GRAPH 3D</div>
+          <div id="mm-graph-inspector" class="mm-graph-inspector"></div>
+          <div class="mm-graph-side-head">
+            <span class="mm-graph-side-title">DANH SÁCH CHUYÊN ĐỀ KHỚP</span>
+            <span id="mm-graph-side-count" class="mm-graph-side-count">0</span>
+          </div>
           <div id="mm-graph-results" class="mm-graph-results"></div>
         </div>
       </div>

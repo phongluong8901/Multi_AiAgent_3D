@@ -341,9 +341,25 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
 
       try {
         const existing = await invoke<EnglishVocabItem[]>('vocab_list_words', {
-          limit: 120,
+          limit: 160,
         }).catch(() => [] as EnglishVocabItem[]);
-        const excludeWords = existing.map((e) => e.word);
+        let seenFromStorage: string[] = [];
+        try {
+          const rawSeen = localStorage.getItem('mate_eng_seen_words_v1');
+          if (rawSeen) {
+            const parsed = JSON.parse(rawSeen);
+            if (Array.isArray(parsed)) {
+              seenFromStorage = parsed.filter((x): x is string => typeof x === 'string');
+            }
+          }
+        } catch {
+          // ignore
+        }
+        const excludeSet = new Set<string>([
+          ...existing.map((e) => e.word.toLowerCase()),
+          ...seenFromStorage.slice(-180).map((w) => w.toLowerCase()),
+        ]);
+        const excludeWords = Array.from(excludeSet).slice(-180);
 
         const fetchPromise = invoke<EnglishVocabItem>('fetch_real_english_lesson', {
           topic: topicToUse,
@@ -351,10 +367,9 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
         });
         const timeoutFallback = new Promise<EnglishVocabItem>((resolve) => {
           window.setTimeout(() => {
-            const exclSet = new Set(excludeWords.map((w) => w.toLowerCase()));
             const pool = OFFLINE_ENGLISH_DECK.filter(
               (w) =>
-                !exclSet.has(w.word.toLowerCase()) &&
+                !excludeSet.has(w.word.toLowerCase()) &&
                 (topicToUse === 'random' || topicToUse === 'all' || w.topic === topicToUse)
             );
             const src = pool.length > 0 ? pool : OFFLINE_ENGLISH_DECK;
@@ -363,6 +378,19 @@ export function createEnglishCoachRunner(deps: EnglishCoachDeps) {
         });
         const rawItem = await Promise.race([fetchPromise, timeoutFallback]);
         const item = await translateEnglishItemToVi(rawItem, false);
+
+        try {
+          const low = item.word.trim().toLowerCase();
+          if (low && !seenFromStorage.includes(low)) {
+            seenFromStorage.push(low);
+            localStorage.setItem(
+              'mate_eng_seen_words_v1',
+              JSON.stringify(seenFromStorage.slice(-1500))
+            );
+          }
+        } catch {
+          // ignore
+        }
 
         await invoke<EnglishVocabItem[]>('vocab_save_word', { item }).catch(() => []);
         renderEnglishCard(item);

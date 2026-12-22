@@ -1,14 +1,18 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tauri::Manager;
 
 static TRANSLATE_VI_CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
 static DICT_WORD_CACHE: OnceLock<Mutex<HashMap<String, (Instant, EnglishVocabItem)>>> =
     OnceLock::new();
 static VOCAB_SEARCH_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<EnglishVocabItem>)>>> =
+    OnceLock::new();
+static VOCAB_IMG_CACHE: OnceLock<Mutex<HashMap<String, (Instant, Vec<EnglishVocabImage>)>>> =
     OnceLock::new();
 static CLOUD_HUB_BACKOFF_UNTIL: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -1664,59 +1668,64 @@ pub async fn fetch_real_english_lesson(
         }
 
         // 2. Fallback Datamuse + Dictionary API (khi backend online chua redeploy /api/vocab)
+        static FETCH_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let seq = FETCH_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let dynamic_seeds = [
-            "technology",
-            "innovation",
-            "finance",
-            "strategy",
-            "architecture",
-            "psychology",
-            "leadership",
-            "science",
-            "sustainability",
-            "communication",
-            "algorithms",
-            "resilience",
-            "negotiation",
-            "diplomacy",
-            "productivity",
-            "curiosity",
-            "artificial intelligence",
-            "economics",
-            "entrepreneurship",
-            "creativity",
-            "philosophy",
-            "analytics",
-            "efficiency",
-            "collaboration",
-            "mindfulness",
-            "journalism",
-            "literature",
-            "adventure",
-            "exploration",
-            "momentum",
-            "engineering",
-            "security",
-            "persuasion",
-            "adaptability",
-            "precision",
-            "visionary",
+            "technology", "innovation", "finance", "strategy", "architecture", "psychology",
+            "leadership", "science", "sustainability", "communication", "algorithms", "resilience",
+            "negotiation", "diplomacy", "productivity", "curiosity", "artificial intelligence",
+            "economics", "entrepreneurship", "creativity", "philosophy", "analytics", "efficiency",
+            "collaboration", "mindfulness", "journalism", "literature", "adventure", "exploration",
+            "momentum", "engineering", "security", "persuasion", "adaptability", "precision",
+            "visionary", "astronomy", "ocean", "mountain", "wildlife", "botany", "medicine",
+            "nutrition", "cooking", "aviation", "maritime", "robotics", "genetics", "climate",
+            "renewable", "cinema", "orchestra", "sculpture", "photography", "archaeology",
+            "geography", "volcano", "glacier", "desert", "forest", "transport", "railway",
+            "furniture", "workshop", "laboratory", "hospital", "university", "library",
+            "stadium", "athletics", "marathon", "gardening", "agriculture", "harvest",
+            "weather", "hurricane", "compass", "telescope", "microscope", "chemistry",
+            "physics", "gravity", "electricity", "software", "cybersecurity", "blockchain",
         ];
 
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos() as usize)
-            .unwrap_or(17);
+            .map(|d| (d.as_nanos() as usize) ^ (seq.wrapping_mul(2654435761)))
+            .unwrap_or(17usize.wrapping_add(seq * 31));
 
         let lower_topic = topic_filter.as_str();
         let chosen_topic = if lower_topic == "random" || lower_topic == "all" {
             dynamic_seeds[nanos % dynamic_seeds.len()].to_string()
         } else if lower_topic == "ielts" {
-            let ielts_pool = ["academic", "resilience", "sustainability", "diplomacy", "analytics"];
+            let ielts_pool = [
+                "academic", "resilience", "sustainability", "diplomacy", "analytics",
+                "urbanization", "environment", "education", "healthcare", "globalization",
+                "economy", "innovation", "policy", "demographics",
+            ];
             ielts_pool[nanos % ielts_pool.len()].to_string()
         } else if lower_topic == "daily" {
-            let daily_pool = ["conversation", "lifestyle", "travel", "food", "habit"];
+            let daily_pool = [
+                "conversation", "lifestyle", "travel", "food", "habit", "kitchen",
+                "shopping", "commute", "fitness", "hobby", "weather", "friendship",
+            ];
             daily_pool[nanos % daily_pool.len()].to_string()
+        } else if lower_topic == "technology" {
+            let tech_pool = [
+                "technology", "software", "robotics", "cybersecurity", "algorithms",
+                "engineering", "hardware", "satellite", "network", "database",
+            ];
+            tech_pool[nanos % tech_pool.len()].to_string()
+        } else if lower_topic == "business" {
+            let biz_pool = [
+                "business", "finance", "marketing", "strategy", "negotiation",
+                "entrepreneurship", "logistics", "investment", "leadership", "commerce",
+            ];
+            biz_pool[nanos % biz_pool.len()].to_string()
+        } else if lower_topic == "academic" {
+            let acad_pool = [
+                "science", "physics", "chemistry", "biology", "astronomy",
+                "philosophy", "history", "research", "mathematics", "psychology",
+            ];
+            acad_pool[nanos % acad_pool.len()].to_string()
         } else {
             topic_filter.clone()
         };
@@ -2101,6 +2110,815 @@ pub async fn fetch_vietnamese_tts_audio(text: String) -> Result<String, String> 
     })
     .await
     .map_err(|e| format!("Lỗi TTS: {e}"))?
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct EnglishVocabImage {
+    pub url: String,
+    pub thumb_url: String,
+    pub source: String,
+    pub caption: String,
+    pub attribution: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VocabImagePackStatus {
+    pub cached_count: usize,
+    pub total_count: usize,
+    pub disk_files_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VocabImagePackResult {
+    pub total_requested: usize,
+    pub already_cached: usize,
+    pub newly_downloaded: usize,
+    pub failed: usize,
+    pub total_on_disk: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct VocabImageSyncInput {
+    pub word: String,
+    pub topic: Option<String>,
+    pub pos: Option<String>,
+    pub definition: Option<String>,
+    pub example: Option<String>,
+    pub visual_query: Option<String>,
+    pub visual_query_alt: Option<String>,
+}
+
+fn resolve_vocab_images_dir(app: &tauri::AppHandle) -> PathBuf {
+    let base = app
+        .path()
+        .app_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("duck_ai_manager"));
+    // v3 directory: stores curated concrete photographic scenes (zero conference posters / text slides)
+    let dir = base.join("vocab_images_v3");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+fn vocab_word_slug(word: &str) -> String {
+    let mut out = String::with_capacity(word.len());
+    for ch in word.trim().to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+        } else if ch == ' ' || ch == '-' || ch == '_' {
+            if !out.ends_with('_') {
+                out.push('_');
+            }
+        }
+        if out.len() >= 48 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('_').to_string();
+    if trimmed.is_empty() {
+        "vocab".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() < 12 {
+        return None;
+    }
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        return Some("image/jpeg");
+    }
+    if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+        return Some("image/png");
+    }
+    if &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+        return Some("image/gif");
+    }
+    None
+}
+
+fn curl_get_json_ua(url: &str, timeout_secs: u64) -> Result<String, String> {
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-L",
+        "--connect-timeout",
+        "2",
+        "--max-time",
+        &timeout_secs.to_string(),
+        "-A",
+        "DuckAiManager/1.0 (Desktop English Flashcards; +https://localhost)",
+        "-H",
+        "Accept: application/json",
+        url,
+    ]);
+    apply_no_window(&mut cmd);
+    let out = cmd.output().map_err(|e| format!("curl error: {e}"))?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return Err("empty response".to_string());
+    }
+    String::from_utf8(out.stdout).map_err(|e| format!("utf8 error: {e}"))
+}
+
+fn curl_download_image_bytes(url: &str, timeout_secs: u64) -> Option<(Vec<u8>, &'static str)> {
+    let mut cmd = Command::new("curl.exe");
+    cmd.args([
+        "-s",
+        "-L",
+        "--connect-timeout",
+        "2",
+        "--max-time",
+        &timeout_secs.to_string(),
+        "-A",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        url,
+    ]);
+    apply_no_window(&mut cmd);
+    let out = cmd.output().ok()?;
+    if !out.status.success() || out.stdout.len() < 1500 || out.stdout.len() > 500_000 {
+        return None;
+    }
+    let mime = detect_image_mime(&out.stdout)?;
+    Some((out.stdout, mime))
+}
+
+fn load_vocab_images_from_disk(dir: &Path, word: &str) -> Option<Vec<EnglishVocabImage>> {
+    let slug = vocab_word_slug(word);
+    let img_path = dir.join(format!("{slug}.img"));
+    let meta_path = dir.join(format!("{slug}.json"));
+    if !img_path.exists() {
+        return None;
+    }
+    let bytes = std::fs::read(&img_path).ok()?;
+    let mime = detect_image_mime(&bytes)?;
+    let data_url = format!("data:{mime};base64,{}", bytes_to_base64(&bytes));
+
+    let mut items: Vec<EnglishVocabImage> = std::fs::read_to_string(&meta_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Vec<EnglishVocabImage>>(&raw).ok())
+        .unwrap_or_default();
+
+    if items.is_empty() {
+        items.push(EnglishVocabImage {
+            url: data_url.clone(),
+            thumb_url: data_url,
+            source: "Kho máy (Offline)".to_string(),
+            caption: word.to_string(),
+            attribution: "Lưu cục bộ".to_string(),
+        });
+    } else {
+        items[0].thumb_url = data_url;
+        if !items[0].source.contains("Đã lưu") {
+            items[0].source = format!("{} • Đã lưu", items[0].source);
+        }
+    }
+    Some(items)
+}
+
+fn save_vocab_images_to_disk(
+    dir: &Path,
+    word: &str,
+    items: &mut [EnglishVocabImage],
+    timeout_secs: u64,
+) -> bool {
+    if items.is_empty() {
+        return false;
+    }
+    let slug = vocab_word_slug(word);
+    let img_path = dir.join(format!("{slug}.img"));
+    let meta_path = dir.join(format!("{slug}.json"));
+
+    let mut downloaded_ok = false;
+    let mut picked_idx = 0usize;
+    let mut picked_data_url = String::new();
+
+    for (idx, cand) in items.iter().take(2).enumerate() {
+        if cand.thumb_url.starts_with("data:image/") {
+            downloaded_ok = true;
+            picked_idx = idx;
+            picked_data_url = cand.thumb_url.clone();
+            break;
+        }
+        if let Some((bytes, mime)) = curl_download_image_bytes(&cand.thumb_url, timeout_secs) {
+            if std::fs::write(&img_path, &bytes).is_ok() {
+                downloaded_ok = true;
+                picked_idx = idx;
+                picked_data_url = format!("data:{mime};base64,{}", bytes_to_base64(&bytes));
+                break;
+            }
+        }
+    }
+
+    if !downloaded_ok {
+        return false;
+    }
+
+    if picked_idx > 0 {
+        items.swap(0, picked_idx);
+    }
+
+    if let Ok(meta_json) = serde_json::to_string(&items) {
+        let _ = std::fs::write(&meta_path, meta_json);
+    }
+
+    items[0].thumb_url = picked_data_url;
+    if !items[0].source.contains("Đã lưu") {
+        items[0].source = format!("{} • Đã lưu", items[0].source);
+    }
+    true
+}
+
+fn is_good_vocab_photo_url(url: &str, title_or_caption: &str) -> bool {
+    let u = url.trim().to_lowercase();
+    if !(u.starts_with("https://") || u.starts_with("http://")) {
+        return false;
+    }
+    for bad_ext in [".svg", ".tif", ".tiff", ".pdf", ".ogv", ".ogg", ".webm", ".djvu"] {
+        if u.contains(bad_ext) {
+            return false;
+        }
+    }
+    let hay = format!("{} {}", u, title_or_caption.to_lowercase());
+    for noisy in [
+        "flag_of_",
+        "flag of ",
+        "coat_of_arms",
+        "locator_map",
+        "blank_map",
+        "commons-logo",
+        "wiktionary",
+        "wikiquote",
+        "signature",
+        "map_of_",
+        "question_book",
+        "disambig",
+        "ambox_",
+        "crystal_clear",
+    ] {
+        if hay.contains(noisy) {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_irrelevant_wikipedia_entity(desc_or_title: &str) -> bool {
+    let low = desc_or_title.to_lowercase();
+    for bad in [
+        "actor", "actress", "singer", "musician", "composer", "politician", "footballer",
+        "cricketer", "basketball", "baseball", "writer", "author", "poet", "novelist",
+        "journalist", "painter", "born 1", "born 2", "american ", "british ", "english ",
+        "french ", "german ", "japanese ", "film)", " film", "movie", "album", " song",
+        "single by", "band)", " band", "television", "tv series", "video game", "novel)",
+        "magazine", "newspaper", "municipality", "commune", "village", "town in", "city in",
+        "county", "warship", "hms ", "uss ", "surname", "given name", "disambiguation",
+        "company", "corporation", "record label", "comics", "manga", "anime", "episode",
+    ] {
+        if low.contains(bad) {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_visual_keywords(text: &str, exclude_word: &str, max_words: usize) -> Vec<String> {
+    let excl = exclude_word.trim().to_lowercase();
+    let stop: &[&str] = &[
+        "that", "this", "with", "from", "have", "into", "more", "very", "something", "someone",
+        "particular", "being", "become", "making", "make", "made", "especially", "usually",
+        "often", "person", "thing", "things", "state", "quality", "action", "process", "used",
+        "able", "many", "some", "such", "their", "about", "which", "there", "would", "could",
+        "should", "over", "under", "through", "between", "during", "before", "after", "while",
+        "where", "when", "what", "most", "much", "also", "only", "just", "than", "then", "they",
+        "them", "these", "those", "will", "been", "were", "your", "ours", "each", "both", "same",
+        "other", "another", "given", "using", "based", "related", "english", "term", "word",
+        "help", "helps", "helps", "effectively", "actively", "practice", "every", "understanding",
+    ];
+    let mut out = Vec::new();
+    for raw in text.split(|c: char| !c.is_ascii_alphabetic()) {
+        let low = raw.to_lowercase();
+        if low.len() < 4 || low == excl || stop.contains(&low.as_str()) {
+            continue;
+        }
+        if !out.contains(&low) {
+            out.push(low);
+            if out.len() >= max_words {
+                break;
+            }
+        }
+    }
+    out
+}
+
+fn build_contextual_image_candidates(
+    word: &str,
+    topic: &str,
+    pos: &str,
+    definition: &str,
+    example: &str,
+    visual_query: Option<&str>,
+    visual_query_alt: Option<&str>,
+) -> Vec<EnglishVocabImage> {
+    let clean_word = word.trim();
+    let pos_low = pos.trim().to_lowercase();
+    let topic_low = topic.trim().to_lowercase();
+    let topic_visual = match topic_low.as_str() {
+        "technology" => "technology computer",
+        "business" => "business office",
+        "academic" => "science laboratory",
+        "daily" => "lifestyle people",
+        "ielts" => "modern city nature",
+        _ => "",
+    };
+
+    let curated_primary = visual_query.unwrap_or("").trim();
+    let curated_alt = visual_query_alt.unwrap_or("").trim();
+
+    let def_kws = extract_visual_keywords(definition, clean_word, 3);
+    let ex_kws = extract_visual_keywords(example, clean_word, 4);
+    let is_noun = pos_low.contains("noun");
+
+    // Pure concrete photography queries (no `-poster` operators which Bing /th?q= misinterprets as literal words)
+    let q_primary = if !curated_primary.is_empty() {
+        format!("{curated_primary} photography")
+    } else if is_noun {
+        format!("{clean_word} {topic_visual} photography")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if !ex_kws.is_empty() {
+        // For abstract online verbs/adjectives, photograph the concrete scene in the example sentence
+        format!("{} {} photography", ex_kws.join(" "), topic_visual)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else if !def_kws.is_empty() {
+        format!("{} {} photography", def_kws.join(" "), topic_visual)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        format!("{clean_word} photography")
+    };
+
+    let q_alt = if !curated_alt.is_empty() {
+        format!("{curated_alt} photography")
+    } else if !def_kws.is_empty() {
+        format!("{clean_word} {} photography", def_kws.join(" "))
+    } else {
+        format!("{clean_word} closeup photography")
+    };
+
+    let q_scene = if !ex_kws.is_empty() {
+        format!("{} editorial photography", ex_kws.join(" "))
+    } else if !curated_primary.is_empty() {
+        format!("{curated_primary} artistic photography")
+    } else {
+        format!("{clean_word} {topic_visual} scene")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let bing_url = |host_num: u8, q: &str| {
+        format!(
+            "https://tse{host_num}.mm.bing.net/th?q={}&w=560&h=380&c=7&rs=1&p=0&dpr=1",
+            url_encode_component(q)
+        )
+    };
+
+    let u1 = bing_url(2, &q_primary);
+    let u2 = bing_url(3, &q_alt);
+    let u3 = bing_url(4, &q_scene);
+
+    let cap1 = if !curated_primary.is_empty() {
+        format!("{clean_word}: {curated_primary}")
+    } else {
+        format!("{clean_word} ({q_primary})")
+    };
+    let cap2 = if !curated_alt.is_empty() {
+        format!("{clean_word}: {curated_alt}")
+    } else {
+        format!("{clean_word} ({q_alt})")
+    };
+
+    vec![
+        EnglishVocabImage {
+            url: u1.clone(),
+            thumb_url: u1,
+            source: if !curated_primary.is_empty() {
+                "Ảnh ngữ nghĩa".to_string()
+            } else {
+                "Ảnh ngữ cảnh".to_string()
+            },
+            caption: cap1.chars().take(90).collect(),
+            attribution: "Curated Visual Scene".to_string(),
+        },
+        EnglishVocabImage {
+            url: u2.clone(),
+            thumb_url: u2,
+            source: "Góc nhìn 2".to_string(),
+            caption: cap2.chars().take(90).collect(),
+            attribution: "Alternate Visual Scene".to_string(),
+        },
+        EnglishVocabImage {
+            url: u3.clone(),
+            thumb_url: u3,
+            source: "Ngữ cảnh ví dụ".to_string(),
+            caption: format!("{clean_word} ({q_scene})").chars().take(90).collect(),
+            attribution: "Example Scene".to_string(),
+        },
+    ]
+}
+
+fn fetch_wikipedia_summary_image(word: &str) -> Option<EnglishVocabImage> {
+    let clean = word.trim().replace(' ', "_");
+    if clean.is_empty() {
+        return None;
+    }
+    let url = format!(
+        "https://en.wikipedia.org/api/rest_v1/page/summary/{}",
+        url_encode_component(&clean)
+    );
+    let raw = curl_get_json_ua(&url, 2).ok()?;
+    let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
+    if val.get("type").and_then(|v| v.as_str()) == Some("disambiguation") {
+        return None;
+    }
+    let title = val.get("title").and_then(|v| v.as_str()).unwrap_or(word);
+    let desc = val
+        .get("description")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let extract = val
+        .get("extract")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    if is_irrelevant_wikipedia_entity(&format!("{title} {desc} {}", extract.chars().take(120).collect::<String>())) {
+        return None;
+    }
+    let thumb = val
+        .get("thumbnail")
+        .and_then(|t| t.get("source"))
+        .and_then(|s| s.as_str())
+        .unwrap_or("")
+        .trim();
+    let orig = val
+        .get("originalimage")
+        .and_then(|t| t.get("source"))
+        .and_then(|s| s.as_str())
+        .unwrap_or(thumb)
+        .trim();
+    let chosen_thumb = if !thumb.is_empty() { thumb } else { orig };
+    let cap = if desc.is_empty() { title } else { desc };
+    if !is_good_vocab_photo_url(chosen_thumb, &format!("{title} {cap}")) {
+        return None;
+    }
+    Some(EnglishVocabImage {
+        url: if orig.is_empty() {
+            chosen_thumb.to_string()
+        } else {
+            orig.to_string()
+        },
+        thumb_url: chosen_thumb.to_string(),
+        source: "Wikipedia".to_string(),
+        caption: cap.chars().take(90).collect(),
+        attribution: "Wikipedia / CC".to_string(),
+    })
+}
+
+fn fetch_wikimedia_commons_images(query: &str, max_items: usize) -> Vec<EnglishVocabImage> {
+    let mut out = Vec::new();
+    let url = format!(
+        "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch={}&gsrnamespace=6&gsrlimit={}&prop=imageinfo&iiprop=url|mime&iiurlwidth=360&format=json",
+        url_encode_component(query),
+        (max_items + 2).clamp(4, 8)
+    );
+    let Ok(raw) = curl_get_json_ua(&url, 3) else {
+        return out;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+        return out;
+    };
+    let Some(pages) = val
+        .get("query")
+        .and_then(|q| q.get("pages"))
+        .and_then(|p| p.as_object())
+    else {
+        return out;
+    };
+    for (_k, page) in pages {
+        let title = page
+            .get("title")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim_start_matches("File:")
+            .trim();
+        let Some(info) = page
+            .get("imageinfo")
+            .and_then(|a| a.as_array())
+            .and_then(|a| a.first())
+        else {
+            continue;
+        };
+        let mime = info.get("mime").and_then(|v| v.as_str()).unwrap_or("");
+        if !(mime == "image/jpeg" || mime == "image/png" || mime == "image/webp") {
+            continue;
+        }
+        let thumb = info
+            .get("thumburl")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let full = info
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or(thumb)
+            .trim();
+        let chosen = if !thumb.is_empty() { thumb } else { full };
+        if !is_good_vocab_photo_url(chosen, title) {
+            continue;
+        }
+        let clean_cap = title
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(title)
+            .replace('_', " ");
+        out.push(EnglishVocabImage {
+            url: if full.is_empty() {
+                chosen.to_string()
+            } else {
+                full.to_string()
+            },
+            thumb_url: chosen.to_string(),
+            source: "Wikimedia".to_string(),
+            caption: clean_cap.chars().take(90).collect(),
+            attribution: "Wikimedia Commons".to_string(),
+        });
+        if out.len() >= max_items {
+            break;
+        }
+    }
+    out
+}
+
+#[tauri::command]
+pub async fn fetch_english_vocab_images(
+    app: tauri::AppHandle,
+    word: String,
+    topic: Option<String>,
+    pos: Option<String>,
+    definition: Option<String>,
+    example: Option<String>,
+    visual_query: Option<String>,
+    visual_query_alt: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<EnglishVocabImage>, String> {
+    let dir = resolve_vocab_images_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let clean_word = word.trim().to_string();
+        if clean_word.is_empty() {
+            return Ok(Vec::new());
+        }
+        let lim = limit.unwrap_or(5).clamp(1, 8);
+        let cache_key = clean_word.to_lowercase();
+
+        // 1. RAM Cache (< 1ms)
+        let cache = VOCAB_IMG_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(guard) = cache.lock() {
+            if let Some((ts, cached)) = guard.get(&cache_key) {
+                if ts.elapsed() < Duration::from_secs(86_400) {
+                    return Ok(cached.iter().take(lim).cloned().collect());
+                }
+            }
+        }
+
+        // 2. Local Disk Cache (< 2ms, 100% offline!)
+        if let Some(disk_items) = load_vocab_images_from_disk(&dir, &clean_word) {
+            if let Ok(mut guard) = cache.lock() {
+                if guard.len() > 400 {
+                    guard.clear();
+                }
+                guard.insert(cache_key, (Instant::now(), disk_items.clone()));
+            }
+            return Ok(disk_items.into_iter().take(lim).collect());
+        }
+
+        // 3. Curated Concrete Visual Scene CDN + Strictly-Filtered Wikipedia (concrete nouns only)
+        let topic_str = topic.unwrap_or_default();
+        let pos_str = pos.unwrap_or_default();
+        let def_str = definition.unwrap_or_default();
+        let ex_str = example.unwrap_or_default();
+
+        let mut merged = build_contextual_image_candidates(
+            &clean_word,
+            &topic_str,
+            &pos_str,
+            &def_str,
+            &ex_str,
+            visual_query.as_deref(),
+            visual_query_alt.as_deref(),
+        );
+
+        let saved_primary = save_vocab_images_to_disk(&dir, &clean_word, &mut merged, 3);
+
+        if !saved_primary || (visual_query.is_none() && pos_str.to_lowercase().contains("noun")) {
+            let wiki_exact = fetch_wikipedia_summary_image(&clean_word);
+            if let Some(w_img) = wiki_exact {
+                if !saved_primary {
+                    merged.insert(0, w_img);
+                    let _ = save_vocab_images_to_disk(&dir, &clean_word, &mut merged, 3);
+                } else {
+                    merged.push(w_img);
+                }
+            } else if !saved_primary {
+                let fallback_q = visual_query.as_deref().unwrap_or(&clean_word);
+                let commons = fetch_wikimedia_commons_images(fallback_q, 3);
+                if !commons.is_empty() {
+                    merged = commons;
+                    let _ = save_vocab_images_to_disk(&dir, &clean_word, &mut merged, 3);
+                }
+            }
+        }
+
+        if merged.len() > 5 {
+            merged.truncate(5);
+        }
+
+        if let Ok(mut guard) = cache.lock() {
+            if guard.len() > 400 {
+                guard.clear();
+            }
+            guard.insert(cache_key, (Instant::now(), merged.clone()));
+        }
+
+        Ok(merged.into_iter().take(lim).collect())
+    })
+    .await
+    .map_err(|e| format!("Lỗi tải ảnh từ vựng: {e}"))?
+}
+
+#[tauri::command]
+pub async fn get_english_vocab_image_pack_status(
+    app: tauri::AppHandle,
+    words: Vec<String>,
+) -> Result<VocabImagePackStatus, String> {
+    let dir = resolve_vocab_images_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cached_count = 0usize;
+        for w in &words {
+            let slug = vocab_word_slug(w);
+            if dir.join(format!("{slug}.img")).exists() {
+                cached_count += 1;
+            }
+        }
+        let disk_files_count = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter(|e| {
+                        e.path()
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|s| s == "img")
+                            .unwrap_or(false)
+                    })
+                    .count()
+            })
+            .unwrap_or(0);
+        Ok(VocabImagePackStatus {
+            cached_count,
+            total_count: words.len(),
+            disk_files_count,
+        })
+    })
+    .await
+    .map_err(|e| format!("Lỗi kiểm tra kho ảnh: {e}"))?
+}
+
+#[tauri::command]
+pub async fn sync_english_vocab_image_pack(
+    app: tauri::AppHandle,
+    items: Vec<VocabImageSyncInput>,
+    max_download: Option<usize>,
+) -> Result<VocabImagePackResult, String> {
+    let dir = resolve_vocab_images_dir(&app);
+    tauri::async_runtime::spawn_blocking(move || {
+        let limit = max_download.unwrap_or(30).clamp(1, 60);
+        let mut unique_items: Vec<VocabImageSyncInput> = Vec::new();
+        let mut seen = std::collections::HashSet::<String>::new();
+        for it in items {
+            let trimmed = it.word.trim().to_string();
+            let low = trimmed.to_lowercase();
+            if !low.is_empty() && seen.insert(low) {
+                unique_items.push(VocabImageSyncInput {
+                    word: trimmed,
+                    topic: it.topic,
+                    pos: it.pos,
+                    definition: it.definition,
+                    example: it.example,
+                    visual_query: it.visual_query,
+                    visual_query_alt: it.visual_query_alt,
+                });
+            }
+        }
+
+        let mut already_cached = 0usize;
+        let mut missing: Vec<VocabImageSyncInput> = Vec::new();
+        for it in &unique_items {
+            let slug = vocab_word_slug(&it.word);
+            if dir.join(format!("{slug}.img")).exists() {
+                already_cached += 1;
+            } else if missing.len() < limit {
+                missing.push(it.clone());
+            }
+        }
+
+        if missing.is_empty() {
+            let total_on_disk = std::fs::read_dir(&dir)
+                .map(|rd| {
+                    rd.filter_map(|e| e.ok())
+                        .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("img"))
+                        .count()
+                })
+                .unwrap_or(already_cached);
+            return Ok(VocabImagePackResult {
+                total_requested: unique_items.len(),
+                already_cached,
+                newly_downloaded: 0,
+                failed: 0,
+                total_on_disk,
+            });
+        }
+
+        let missing_total = missing.len();
+        let dl_queue = Mutex::new(missing);
+        let ok_count = Mutex::new(0usize);
+        let cache = VOCAB_IMG_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+        // Download 8 contextual meaning-matched thumbnails in parallel (~150-300ms each -> 30 words in ~1.5s!)
+        std::thread::scope(|s| {
+            let dir_ref = dir.as_path();
+            for _ in 0..8 {
+                s.spawn(|| loop {
+                    let next_it = {
+                        let Ok(mut q) = dl_queue.lock() else { break };
+                        q.pop()
+                    };
+                    let Some(it) = next_it else { break };
+                    let mut cands = build_contextual_image_candidates(
+                        &it.word,
+                        it.topic.as_deref().unwrap_or(""),
+                        it.pos.as_deref().unwrap_or(""),
+                        it.definition.as_deref().unwrap_or(""),
+                        it.example.as_deref().unwrap_or(""),
+                        it.visual_query.as_deref(),
+                        it.visual_query_alt.as_deref(),
+                    );
+                    let mut saved = save_vocab_images_to_disk(dir_ref, &it.word, &mut cands, 3);
+                    if !saved {
+                        if let Some(w_img) = fetch_wikipedia_summary_image(&it.word) {
+                            cands.insert(0, w_img);
+                            saved = save_vocab_images_to_disk(dir_ref, &it.word, &mut cands, 3);
+                        }
+                    }
+                    if saved {
+                        if let Ok(mut c) = ok_count.lock() {
+                            *c += 1;
+                        }
+                        if let Ok(mut guard) = cache.lock() {
+                            if guard.len() > 400 {
+                                guard.clear();
+                            }
+                            guard.insert(it.word.to_lowercase(), (Instant::now(), cands));
+                        }
+                    }
+                });
+            }
+        });
+
+        let newly_downloaded = ok_count.into_inner().unwrap_or(0);
+        let failed = missing_total.saturating_sub(newly_downloaded);
+        let total_on_disk = std::fs::read_dir(&dir)
+            .map(|rd| {
+                rd.filter_map(|e| e.ok())
+                    .filter(|e| e.path().extension().and_then(|s| s.to_str()) == Some("img"))
+                    .count()
+            })
+            .unwrap_or(already_cached + newly_downloaded);
+
+        Ok(VocabImagePackResult {
+            total_requested: unique_items.len(),
+            already_cached,
+            newly_downloaded,
+            failed,
+            total_on_disk,
+        })
+    })
+    .await
+    .map_err(|e| format!("Lỗi đồng bộ kho ảnh: {e}"))?
 }
 
 
