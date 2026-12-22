@@ -61,6 +61,12 @@ pub fn setup_system_tray(app: &App, hitbox: Arc<HitboxState>) -> tauri::Result<(
                 }
                 "tray_open_chat" => {
                     if let Some(win) = app_handle.get_webview_window("main") {
+                        let _ = win.set_ignore_cursor_events(false);
+                        #[cfg(target_os = "linux")]
+                        {
+                            hitbox_menu.manual_interactive.store(true, Ordering::Relaxed);
+                            crate::core::hitbox::apply_linux_input_region(&win, &hitbox_menu);
+                        }
                         let _ = win.show();
                         let _ = win.set_focus();
                     }

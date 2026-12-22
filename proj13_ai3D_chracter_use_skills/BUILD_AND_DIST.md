@@ -59,3 +59,28 @@ npm install
 npm run build
 node scripts/seed_skills_to_mongo.mjs
 ```
+
+---
+
+## 5. Build Cho Linux (`.deb` và `.AppImage`)
+
+Trên Ubuntu/Debian (đã cài `Node.js`, `Rust`, `libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf`):
+
+```bash
+cd ai-desktop-mate
+npm install
+npm run build:linux
+```
+
+Hoặc build riêng từng định dạng:
+
+```bash
+npm run build:deb       # Tạo gói .deb
+npm run build:appimage  # Tạo gói .AppImage
+```
+
+Cấu hình Linux nằm tại `ai-desktop-mate/src-tauri/tauri.linux.conf.json` (tự động loại bỏ `python_embed` của Windows và dùng `python3` / `libsqlite3-0` / `curl` hệ thống).
+
+### Kết quả xuất ra trên Linux:
+- `ai-desktop-mate/src-tauri/target/release/bundle/deb/Duck ai Manager_1.0.0_amd64.deb`
+- `ai-desktop-mate/src-tauri/target/release/bundle/appimage/Duck ai Manager_1.0.0_amd64.AppImage`

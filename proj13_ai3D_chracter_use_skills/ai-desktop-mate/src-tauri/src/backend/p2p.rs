@@ -2794,8 +2794,20 @@ fn handle_http_client(
         };
         #[cfg(not(windows))]
         let picked_paths: Vec<String> = {
-            let _ = (multiple, title, filter);
-            Vec::new()
+            let _ = filter;
+            let mut cmd = std::process::Command::new("zenity");
+            cmd.arg("--file-selection").arg(format!("--title={title}"));
+            if multiple {
+                cmd.arg("--multiple").arg("--separator=\n");
+            }
+            match cmd.output() {
+                Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(|l| l.trim().to_string())
+                    .filter(|l| !l.is_empty())
+                    .collect(),
+                _ => Vec::new(),
+            }
         };
 
         let files_meta: Vec<serde_json::Value> = picked_paths

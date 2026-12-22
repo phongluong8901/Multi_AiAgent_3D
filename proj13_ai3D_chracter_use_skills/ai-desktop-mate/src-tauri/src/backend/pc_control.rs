@@ -866,7 +866,7 @@ pub async fn translate_text_quick(
         let tl_arg = format!("tl={tl}");
         let q_arg = format!("q={cleaned}");
 
-        let mut g_cmd = Command::new("curl.exe");
+        let mut g_cmd = Command::new(crate::backend::curl_bin());
         g_cmd.args([
             "-s",
             "-m",
@@ -914,7 +914,7 @@ pub async fn translate_text_quick(
         let short_mm: String = cleaned.chars().take(480).collect();
         let mm_q = format!("q={short_mm}");
         let mm_pair = format!("langpair=en|{tl}");
-        let mut m_cmd = Command::new("curl.exe");
+        let mut m_cmd = Command::new(crate::backend::curl_bin());
         m_cmd.args([
             "-s",
             "-m",

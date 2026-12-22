@@ -459,7 +459,7 @@ Hãy đưa ra: (1) Tổng vận 6 giờ tới, (2) Việc nên làm ngay, (3) Đ
     try {
       const creds = savedDeps?.getLlmCreds() ?? {
         geminiApiKey: '',
-        geminiModel: 'gemini-3.5-flash',
+        geminiModel: 'gemini-2.5-flash',
         ollamaModel: 'qwen2.5:1.5b',
       };
       let aiReply = '';

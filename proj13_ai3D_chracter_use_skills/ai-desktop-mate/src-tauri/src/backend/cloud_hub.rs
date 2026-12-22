@@ -436,7 +436,7 @@ fn session_to_status(sess: Option<&CloudUserSession>) -> CloudAuthStatus {
 }
 
 fn curl_post_form(url: &str, fields: &[(&str, &str)], timeout_secs: u32) -> Result<String, String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     apply_no_window(&mut cmd);
     cmd.args([
         "-sS",
@@ -466,7 +466,7 @@ fn curl_post_form(url: &str, fields: &[(&str, &str)], timeout_secs: u32) -> Resu
 }
 
 fn curl_get_bearer(url: &str, bearer_token: &str, timeout_secs: u32) -> Result<String, String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     apply_no_window(&mut cmd);
     let mut args = vec![
         "-sS".to_string(),
@@ -559,7 +559,7 @@ pub fn curl_proxy_public_http(
         sanitized_headers.push((name.to_string(), val.to_string()));
     }
 
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     apply_no_window(&mut cmd);
     let mut args = vec![
         "-sS".to_string(),
@@ -653,7 +653,7 @@ fn curl_post_json_bearer(
     let payload_str = serde_json::to_string(body_json)
         .map_err(|e| format!("Không thể tuần tự hóa JSON: {e}"))?;
 
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     apply_no_window(&mut cmd);
     cmd.args([
         "-sS",
@@ -726,8 +726,15 @@ fn open_system_browser(url: &str) -> Result<(), String> {
     }
     #[cfg(not(windows))]
     {
-        let _ = url;
-        Err("Chỉ hỗ trợ mở trình duyệt trên Windows.".to_string())
+        #[cfg(target_os = "macos")]
+        let bin = "open";
+        #[cfg(not(target_os = "macos"))]
+        let bin = "xdg-open";
+        Command::new(bin)
+            .arg(url)
+            .spawn()
+            .map_err(|e| format!("Không mở được trình duyệt mặc định bằng {bin}: {e}"))?;
+        Ok(())
     }
 }
 
@@ -1416,7 +1423,7 @@ pub async fn cloud_install_community_skill(
 }
 
 fn curl_delete_bearer(url: &str, bearer_token: &str, timeout_secs: u32) -> Result<String, String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     apply_no_window(&mut cmd);
     cmd.args([
         "-sS",

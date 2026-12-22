@@ -179,7 +179,7 @@ pub fn get_installed_ollama_models() -> Result<Vec<String>, String> {
 
     let urls = ["http://127.0.0.1:11434/api/tags", "http://localhost:11434/api/tags"];
     for u in urls {
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(crate::backend::curl_bin());
         cmd.args(["-s", "-m", "3", "-X", "GET", u]);
         apply_no_window(&mut cmd);
         if let Ok(out) = cmd.output() {
@@ -219,7 +219,7 @@ fn post_ollama_json(url: &str, payload_str: String, timeout_secs: &str) -> Resul
 
     let mut last_err = String::new();
     for target_url in urls_to_try {
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(crate::backend::curl_bin());
         cmd.args([
             "-s",
             "-m",
@@ -378,7 +378,7 @@ pub async fn ask_ollama_stream(
 
         let mut last_err = String::new();
         for target_url in urls_to_try {
-            let mut cmd = Command::new("curl.exe");
+            let mut cmd = Command::new(crate::backend::curl_bin());
             cmd.args([
                 "-N",
                 "-s",
@@ -522,7 +522,7 @@ pub async fn ask_gemini(
     thinking_budget: Option<u32>,
 ) -> Result<String, String> {
     let requested_model = if model.trim().is_empty() {
-        "gemini-3.5-flash".to_string()
+        "gemini-2.5-flash".to_string()
     } else {
         model.trim().to_string()
     };
@@ -630,9 +630,9 @@ pub async fn ask_gemini(
             "45"
         };
 
-        // Danh sách dự phòng: requested_model -> gemini-3.5-flash -> gemini-2.5-flash -> gemini-2.0-flash
+        // Danh sách dự phòng: requested_model -> gemini-2.5-flash -> gemini-2.5-pro -> gemini-2.0-flash
         let mut models_to_try = vec![requested_model.clone()];
-        for candidate in ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"] {
+        for candidate in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"] {
             if !models_to_try.contains(&candidate.to_string()) {
                 models_to_try.push(candidate.to_string());
             }
@@ -716,7 +716,7 @@ pub async fn ask_gemini_vision(
         return Err("Chưa cấu hình GEMINI_API_KEY trong file .env (hoặc trong Studio 3D -> AI & Cảnh Báo).".to_string());
     }
     let requested_model = if model.trim().is_empty() {
-        "gemini-3.5-flash".to_string()
+        "gemini-2.5-flash".to_string()
     } else {
         model.trim().to_string()
     };
@@ -745,7 +745,7 @@ pub async fn ask_gemini_vision(
         });
 
         let mut models_to_try = vec![requested_model.clone()];
-        for candidate in ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"] {
+        for candidate in ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"] {
             if !models_to_try.contains(&candidate.to_string()) {
                 models_to_try.push(candidate.to_string());
             }

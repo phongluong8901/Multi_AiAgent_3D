@@ -384,12 +384,9 @@ export let ollamaModel = localStorage.getItem('mate_ollama_model') || 'qwen2.5:1
 export let geminiApiKey = '';
 localStorage.removeItem('mate_gemini_api_key');
 const rawGeminiModel = localStorage.getItem('mate_gemini_model') || '';
-export let geminiModel =
-  !rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash'
-    ? 'gemini-3.5-flash'
-    : rawGeminiModel;
-if (!rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash') {
-  localStorage.setItem('mate_gemini_model', 'gemini-3.5-flash');
+export let geminiModel = rawGeminiModel.trim() || 'gemini-3.5-flash-lite';
+if (!rawGeminiModel.trim()) {
+  localStorage.setItem('mate_gemini_model', geminiModel);
 }
 const savedLlmRoute = localStorage.getItem('mate_llm_route_mode');
 export let llmRouteMode: LlmRouteMode =
@@ -565,7 +562,7 @@ export function setGeminiApiKey(key: string, persistToEnv = false) {
 }
 
 export function setGeminiModel(model: string) {
-  const cleaned = model.trim() || 'gemini-3.5-flash';
+  const cleaned = model.trim() || 'gemini-2.5-flash';
   geminiModel = cleaned;
   localStorage.setItem('mate_gemini_model', cleaned);
   updateLlmBadge(isOllamaOnline);

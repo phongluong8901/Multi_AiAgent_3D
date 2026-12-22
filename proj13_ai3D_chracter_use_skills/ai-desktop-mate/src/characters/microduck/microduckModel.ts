@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { appState } from '../../core/state';
+import { isSoftwareWebGL } from '../../core/scene';
 import {
   setRigRoot,
   setRigHips,
@@ -819,9 +820,11 @@ function buildMicroDuckHierarchy(
   return { root, legL: leftLeg.hip, legR: rightLeg.hip };
 }
 
+let userForcedRlOnSoftwareWebGl = false;
+
 /** Tạo mô hình 3D OpenDuck Mini / MicroDuck đúng dáng thực tế (ưu tiên bản Real STL + MuJoCo RL nếu bật) */
 export function createMicroDuckCharacter() {
-  if (appState.microduckRlMode) {
+  if (appState.microduckRlMode && (!isSoftwareWebGL || userForcedRlOnSoftwareWebGl)) {
     if (isMicroDuckRlReady()) {
       if (createRealMicroDuckCharacter()) {
         return;
@@ -873,6 +876,9 @@ export function createMicroDuckCharacter() {
 }
 
 export function setMicroDuckRlMode(enabled: boolean) {
+  if (isSoftwareWebGL) {
+    userForcedRlOnSoftwareWebGl = enabled;
+  }
   appState.microduckRlMode = enabled;
   try {
     localStorage.setItem('mate_microduck_rl_mode_v2', enabled ? 'true' : 'false');

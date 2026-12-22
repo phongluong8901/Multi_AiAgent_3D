@@ -91,8 +91,118 @@ fn hwnd_has_transparent_clickthrough(window: &WebviewWindow) -> Option<bool> {
     Some((ex_style & (WS_EX_TRANSPARENT.0 as isize)) != 0)
 }
 
+/// Configures the GTK3 window on Linux as a persistent always-on-top transparent desktop overlay.
+/// Avoids GNOME Mutter's fullscreen-lowering heuristic (undecorated monitor-sized windows get
+/// pushed behind newly focused apps) by using workarea geometry + Utility hint + sticky + keep_above.
+#[cfg(target_os = "linux")]
+pub fn configure_linux_overlay_window(window: &WebviewWindow) {
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::gdk::prelude::MonitorExt;
+        use gtk::prelude::GtkWindowExt;
+        if let Ok(gtk_win) = win.gtk_window() {
+            gtk_win.unmaximize();
+            gtk_win.set_decorated(false);
+            gtk_win.set_type_hint(gtk::gdk::WindowTypeHint::Utility);
+            gtk_win.set_skip_taskbar_hint(true);
+            gtk_win.set_skip_pager_hint(true);
+            gtk_win.stick();
+            gtk_win.set_keep_above(true);
+
+            if let Some(display) = gtk::gdk::Display::default() {
+                let monitor = display
+                    .primary_monitor()
+                    .or_else(|| display.monitor(0));
+                if let Some(mon) = monitor {
+                    let wa = mon.workarea();
+                    let geo = mon.geometry();
+                    // Keep at least 1px smaller than exact monitor dimensions so Mutter
+                    // never misclassifies the undecorated overlay as a fullscreen app.
+                    let w = wa.width().max(640);
+                    let h = if wa.width() == geo.width() && wa.height() == geo.height() {
+                        (wa.height() - 1).max(480)
+                    } else {
+                        wa.height().max(480)
+                    };
+                    gtk_win.move_(wa.x(), wa.y());
+                    gtk_win.resize(w, h);
+                }
+            }
+            gtk_win.set_keep_above(true);
+        }
+    });
+}
+
+/// Applies exact native GTK3 input-shape click-through region on Linux (works on both X11/XWayland and Wayland).
+/// Transparent areas outside the duck and active UI panels pass clicks directly through to desktop apps
+/// at the compositor level with zero polling overhead.
+#[cfg(target_os = "linux")]
+pub fn apply_linux_input_region(window: &WebviewWindow, hitbox: &HitboxState) {
+    let manual = hitbox.manual_interactive.load(Ordering::Relaxed);
+    let is_dragging = hitbox.is_dragging.load(Ordering::Relaxed);
+    let cx = hitbox.char_x.load(Ordering::Relaxed);
+    let cy = hitbox.char_y.load(Ordering::Relaxed);
+    let rad = hitbox.char_r.load(Ordering::Relaxed).max(0);
+    let rects: Vec<UiRect> = hitbox
+        .ui_rects
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
+    let win = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        use gtk::prelude::{GtkWindowExt, WidgetExt};
+        if let Ok(gtk_win) = win.gtk_window() {
+            gtk_win.set_keep_above(true);
+            if manual || is_dragging {
+                gtk_win.input_shape_combine_region(None);
+                return;
+            }
+            let region = gtk::cairo::Region::create();
+            let mut has_any = false;
+            if cx > -5000 && cy > -5000 && rad > 0 {
+                let r = rad + 24;
+                let x0 = (cx - r).max(0);
+                let y0 = (cy - r).max(0);
+                let w = ((cx + r) - x0).max(1);
+                let h = ((cy + r) - y0).max(1);
+                let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x0, y0, w, h));
+                has_any = true;
+            }
+            for rect in &rects {
+                if rect.w > 0 && rect.h > 0 {
+                    let pad = 12;
+                    let x0 = (rect.x - pad).max(0);
+                    let y0 = (rect.y - pad).max(0);
+                    let w = rect.w + pad * 2;
+                    let h = rect.h + pad * 2;
+                    let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x0, y0, w, h));
+                    has_any = true;
+                }
+            }
+            if has_any {
+                gtk_win.input_shape_combine_region(Some(&region));
+            }
+        }
+    });
+}
+
 pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
+    #[cfg(target_os = "linux")]
+    {
+        // Linux uses native GTK3 `input_shape_combine_region` updated on demand by
+        // `update_character_hitbox` / `set_manual_interactive` — zero background polling needed.
+        configure_linux_overlay_window(&window);
+        let _ = window.set_ignore_cursor_events(false);
+        let _ = hitbox;
+        return;
+    }
+
+    #[cfg(windows)]
     let _ = window.set_ignore_cursor_events(true);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = window.set_ignore_cursor_events(false);
+    #[cfg(not(target_os = "linux"))]
     std::thread::spawn(move || {
         #[cfg(windows)]
         let mut audio_meter = {
@@ -302,6 +412,16 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                     currently_ignoring = false;
                 }
                 sleep_ms = 16;
+                continue;
+            }
+
+            #[cfg(not(windows))]
+            if !has_cursor {
+                if currently_ignoring {
+                    let _ = window.set_ignore_cursor_events(false);
+                    currently_ignoring = false;
+                }
+                sleep_ms = 250;
                 continue;
             }
 

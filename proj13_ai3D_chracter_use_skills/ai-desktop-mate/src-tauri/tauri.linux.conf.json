@@ -1,0 +1,13 @@
+{
+  "bundle": {
+    "targets": ["deb", "appimage"],
+    "resources": {
+      "resources/python_embed": null
+    },
+    "linux": {
+      "deb": {
+        "depends": ["curl", "libsqlite3-0", "python3"]
+      }
+    }
+  }
+}

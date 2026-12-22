@@ -468,11 +468,13 @@ export const studioModalHtml = `
           <button id="btn-toggle-9router-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện</button>
         </div>
 
-        <div style="display: grid; grid-template-columns: 1fr 125px; gap: 5px; margin-bottom: 5px;">
-          <input id="input-9router-model" class="studio-input" type="text" value="gemini-3.5-flash" placeholder="Tên model ưu tiên cho key này..." />
+        <div style="display: grid; grid-template-columns: 1fr auto 115px; gap: 5px; margin-bottom: 5px; align-items: center;">
+          <input id="input-9router-model" class="studio-input" type="text" list="datalist-9router-models" value="gemini-3.5-flash-lite" placeholder="Chọn hoặc tự gõ tên model bất kỳ..." />
+          <button id="btn-9router-fetch-models" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; white-space: nowrap; border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc;" title="Tải danh sách model mới nhất trực tiếp từ API của nhà cung cấp">Quét Model</button>
           <input id="input-9router-label" class="studio-input" type="text" placeholder="Nhãn (tùy chọn)" />
         </div>
-        <div id="studio-9router-model-chips" class="studio-chip-group" style="margin-bottom: 6px;"></div>
+        <datalist id="datalist-9router-models"></datalist>
+        <div id="studio-9router-model-chips" class="studio-chip-group" style="margin-bottom: 6px; max-height: 76px; overflow-y: auto;"></div>
 
         <div id="row-9router-account-id" class="url-row" style="display: none; margin-bottom: 6px;">
           <input id="input-9router-account-id" class="studio-input" type="text" placeholder="Cloudflare Account ID (bỏ trống sẽ tự dò từ API Token)" />
@@ -531,12 +533,12 @@ export const studioModalHtml = `
           <div class="url-row" style="margin-bottom: 5px;">
             <input id="input-gemini-key" class="studio-input" type="password" placeholder="Gemini API Key (đọc &amp; lưu trực tiếp tại file .env)" />
             <button id="btn-toggle-gemini-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện Key</button>
-            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.5-flash)" />
+            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-2.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-2.5-flash)" />
           </div>
           <div class="studio-chip-group" style="margin-bottom: 4px;">
-            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash">gemini-3.5-flash</button>
             <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
             <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.0-flash">gemini-2.0-flash</button>
           </div>
         </details>
       </div>

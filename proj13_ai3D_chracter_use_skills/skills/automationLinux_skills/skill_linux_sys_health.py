@@ -3,23 +3,30 @@ import re
 import shutil
 from pathlib import Path
 
-TOOL_SCHEMA = {   'name': 'skill_linux_sys_health',
-    'description': 'Giám sát sức khỏe Linux, kiểm tra CPU RAM bộ nhớ load average uptime, dung '
-                   'lượng ổ đĩa df. Monitor Linux system health using pure Python stdlib '
-                   '(`/proc/meminfo`, `/proc/loadavg`, `os.statvfs` / `shutil.disk_usage`) with '
-                   'injectable proc_dir or helper functions; also parse `uptime` and `df -B1` '
-                   'strings cleanly without requiring psutil.',
+TOOL_SCHEMA = {
+    'name': 'skill_linux_sys_health',
+    'description': 'Giám sát sức khỏe Linux, kiểm tra CPU RAM bộ nhớ load average uptime, dung lượng ổ đĩa df, và nhận diện phiên bản hệ điều hành Linux (os-release). Monitor Linux system health using pure Python stdlib (`/proc/meminfo`, `/proc/loadavg`, `/etc/os-release`, `shutil.disk_usage`).',
     'risk_level': 'safe',
-    'parameters': {   'type': 'object',
-                      'properties': {   'action': {   'enum': [   'get_cpu_ram_summary',
-                                                                  'get_disk_usage',
-                                                                  'parse_uptime_load'],
-                                                      'type': 'string'},
-                                        'proc_dir': {'type': 'string'},
-                                        'dry_run': {'type': 'boolean'},
-                                        'paths': {'type': 'array', 'items': {'type': 'string'}},
-                                        'raw_uptime': {'type': 'string'}},
-                      'required': ['action']}}
+    'parameters': {
+        'type': 'object',
+        'properties': {
+            'action': {
+                'enum': [
+                    'get_cpu_ram_summary',
+                    'get_disk_usage',
+                    'parse_uptime_load',
+                    'get_system_info'
+                ],
+                'type': 'string'
+            },
+            'proc_dir': {'type': 'string'},
+            'dry_run': {'type': 'boolean'},
+            'paths': {'type': 'array', 'items': {'type': 'string'}},
+            'raw_uptime': {'type': 'string'}
+        },
+        'required': ['action']
+    }
+}
 
 def _read_file(file_path: Path) -> str:
     with open(file_path, 'r', encoding='utf-8', errors='replace') as file:
@@ -117,6 +124,44 @@ def parse_uptime_load(raw_uptime: str = '', dry_run: bool = True) -> dict:
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
+def get_system_info(dry_run: bool = True) -> dict:
+    try:
+        if dry_run:
+            return {"ok": True, "dry_run": True, "data": {}}
+        
+        os_release = {}
+        os_release_path = Path('/etc/os-release')
+        if os_release_path.exists():
+            content = _read_file(os_release_path)
+            for line in content.splitlines():
+                if '=' in line:
+                    k, v = line.split('=', 1)
+                    os_release[k.strip()] = v.strip().strip('"').strip("'")
+        
+        uname_info = {}
+        try:
+            uname_result = os.uname()
+            uname_info = {
+                "sysname": uname_result.sysname,
+                "nodename": uname_result.nodename,
+                "release": uname_result.release,
+                "version": uname_result.version,
+                "machine": uname_result.machine
+            }
+        except Exception:
+            pass
+
+        return {
+            "ok": True,
+            "data": {
+                "os_release": os_release,
+                "uname": uname_info,
+                "distribution": os_release.get('PRETTY_NAME', os_release.get('NAME', 'Unknown Linux'))
+            }
+        }
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
 def execute(action: str = "get_cpu_ram_summary", **kwargs) -> dict:
     dry_run = kwargs.get('dry_run', True)
     if action == "get_cpu_ram_summary":
@@ -128,5 +173,7 @@ def execute(action: str = "get_cpu_ram_summary", **kwargs) -> dict:
     elif action == "parse_uptime_load":
         raw_uptime = kwargs.get('raw_uptime', '')
         return parse_uptime_load(raw_uptime=raw_uptime, dry_run=dry_run)
+    elif action == "get_system_info":
+        return get_system_info(dry_run=dry_run)
     else:
         return {"ok": False, "error": f"Unknown action: {action}"}

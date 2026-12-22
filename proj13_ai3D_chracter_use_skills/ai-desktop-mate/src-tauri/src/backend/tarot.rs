@@ -432,7 +432,7 @@ struct FetchedRawCard {
 }
 
 fn fetch_tarotapi_random_card(entropy: u64) -> FetchedRawCard {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-s",
         "-L",

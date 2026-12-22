@@ -24,9 +24,9 @@ interface ProviderPresetMeta {
 
 const PROVIDER_PRESETS: Record<string, ProviderPresetMeta> = {
   gemini: {
-    defaultModel: 'gemini-3.5-flash',
-    models: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'],
-    placeholder: 'AIzaSy... (1 hoặc nhiều key, ngăn cách dấu phẩy)',
+    defaultModel: 'gemini-3.5-flash-lite',
+    models: ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-2.5-pro'],
+    placeholder: 'AIzaSy... hoặc AQ.Ab8... (1 hoặc nhiều key, ngăn cách dấu phẩy)',
   },
   groq: {
     defaultModel: 'llama-3.3-70b-versatile',
@@ -78,25 +78,59 @@ function renderTestResultBanner(el: HTMLElement | null, res: RouterKeyTestResult
   }
 }
 
-export function sync9RouterFormForProvider(provRaw?: string) {
-  const provSel = document.getElementById('select-9router-provider') as HTMLSelectElement | null;
-  const prov = (provRaw || provSel?.value || 'gemini').toLowerCase();
-  const preset = PROVIDER_PRESETS[prov] || PROVIDER_PRESETS.gemini;
+interface RouterProviderModelsResult {
+  ok: boolean;
+  provider: string;
+  models: string[];
+  source: string;
+  error: string;
+}
 
-  const keyInput = document.getElementById('input-9router-keys') as HTMLInputElement | null;
+const LIVE_MODELS_CACHE_PREFIX = 'mate_9router_live_models_v1_';
+const autoFetchedProvidersThisSession = new Set<string>();
+
+function loadCachedLiveModels(prov: string): string[] {
+  try {
+    const raw = localStorage.getItem(`${LIVE_MODELS_CACHE_PREFIX}${prov}`);
+    if (!raw) return [];
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? arr.filter((x): x is string => typeof x === 'string' && x.trim().length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCachedLiveModels(prov: string, models: string[]) {
+  try {
+    localStorage.setItem(`${LIVE_MODELS_CACHE_PREFIX}${prov}`, JSON.stringify(models.slice(0, 40)));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function render9RouterModelChoices(prov: string, models: string[], updateInputIfDefault = false) {
   const modelInput = document.getElementById('input-9router-model') as HTMLInputElement | null;
   const chipsEl = document.getElementById('studio-9router-model-chips');
-  const accRow = document.getElementById('row-9router-account-id');
-  const urlRow = document.getElementById('row-9router-base-url');
+  const datalistEl = document.getElementById('datalist-9router-models');
+  const preset = PROVIDER_PRESETS[prov] || PROVIDER_PRESETS.gemini;
+  const merged = Array.from(new Set([...models, ...preset.models]));
 
-  if (keyInput) keyInput.placeholder = preset.placeholder;
-  if (modelInput) modelInput.value = preset.defaultModel;
-  if (accRow) accRow.style.display = preset.needsAccountId ? 'flex' : 'none';
-  if (urlRow) urlRow.style.display = preset.needsBaseUrl ? 'flex' : 'none';
+  if (updateInputIfDefault && modelInput && merged.length > 0 && !modelInput.value.trim()) {
+    modelInput.value = merged[0];
+  }
+
+  if (datalistEl) {
+    datalistEl.innerHTML = '';
+    for (const mdl of merged) {
+      const opt = document.createElement('option');
+      opt.value = mdl;
+      datalistEl.appendChild(opt);
+    }
+  }
 
   if (chipsEl) {
     chipsEl.innerHTML = '';
-    for (const mdl of preset.models) {
+    for (const mdl of merged.slice(0, 12)) {
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'chat-chip';
@@ -107,6 +141,85 @@ export function sync9RouterFormForProvider(provRaw?: string) {
       chipsEl.appendChild(chip);
     }
   }
+}
+
+export async function fetchLive9RouterModels(provRaw?: string, silent = false): Promise<string[]> {
+  const provSel = document.getElementById('select-9router-provider') as HTMLSelectElement | null;
+  const prov = (provRaw || provSel?.value || 'gemini').toLowerCase();
+  const keyRaw =
+    (document.getElementById('input-9router-keys') as HTMLInputElement | null)?.value.trim() || '';
+  const firstKey = keyRaw.split(/[,;\n\r]+/).map((s) => s.trim()).find(Boolean) || null;
+  const baseUrl =
+    (document.getElementById('input-9router-base-url') as HTMLInputElement | null)?.value.trim() ||
+    null;
+  const fetchBtn = document.getElementById('btn-9router-fetch-models') as HTMLButtonElement | null;
+  const testBanner = document.getElementById('studio-9router-test-result');
+
+  if (!silent && fetchBtn) {
+    fetchBtn.disabled = true;
+    fetchBtn.textContent = 'Đang quét...';
+  }
+  try {
+    const res = await invoke<RouterProviderModelsResult>('router_fetch_provider_models', {
+      provider: prov,
+      apiKey: firstKey,
+      baseUrl,
+    });
+    if (res.ok && res.models.length > 0) {
+      saveCachedLiveModels(prov, res.models);
+      const currentProv = (provSel?.value || 'gemini').toLowerCase();
+      if (currentProv === prov) {
+        render9RouterModelChoices(prov, res.models, false);
+      }
+      if (!silent && testBanner) {
+        testBanner.style.display = 'block';
+        testBanner.style.borderColor = 'rgba(56, 189, 248, 0.5)';
+        testBanner.style.background = 'rgba(12, 74, 110, 0.32)';
+        testBanner.style.color = '#7dd3fc';
+        testBanner.textContent = `[LIVE MODELS] Đã tải ${res.models.length} model mới nhất từ ${prov.toUpperCase()} API (bấm chip hoặc gõ vào ô model để tìm toàn bộ).`;
+      }
+      return res.models;
+    }
+    if (!silent && testBanner) {
+      testBanner.style.display = 'block';
+      testBanner.style.borderColor = 'rgba(251, 191, 36, 0.5)';
+      testBanner.style.background = 'rgba(120, 53, 15, 0.3)';
+      testBanner.style.color = '#fde68a';
+      testBanner.textContent = `[MODELS] ${res.error || 'Không tải được danh sách live, đang dùng gợi ý mặc định.'}`;
+    }
+  } catch (err) {
+    if (!silent && testBanner) {
+      testBanner.style.display = 'block';
+      testBanner.style.borderColor = 'rgba(248, 113, 113, 0.5)';
+      testBanner.style.color = '#fca5a5';
+      testBanner.textContent = `[MODELS ERR] ${String(err)}`;
+    }
+  } finally {
+    if (!silent && fetchBtn) {
+      fetchBtn.disabled = false;
+      fetchBtn.textContent = 'Quét Model';
+    }
+  }
+  return [];
+}
+
+export function sync9RouterFormForProvider(provRaw?: string) {
+  const provSel = document.getElementById('select-9router-provider') as HTMLSelectElement | null;
+  const prov = (provRaw || provSel?.value || 'gemini').toLowerCase();
+  const preset = PROVIDER_PRESETS[prov] || PROVIDER_PRESETS.gemini;
+
+  const keyInput = document.getElementById('input-9router-keys') as HTMLInputElement | null;
+  const modelInput = document.getElementById('input-9router-model') as HTMLInputElement | null;
+  const accRow = document.getElementById('row-9router-account-id');
+  const urlRow = document.getElementById('row-9router-base-url');
+
+  const cachedLive = loadCachedLiveModels(prov);
+  if (keyInput) keyInput.placeholder = preset.placeholder;
+  if (modelInput) modelInput.value = cachedLive[0] || preset.defaultModel;
+  if (accRow) accRow.style.display = preset.needsAccountId ? 'flex' : 'none';
+  if (urlRow) urlRow.style.display = preset.needsBaseUrl ? 'flex' : 'none';
+
+  render9RouterModelChoices(prov, cachedLive, false);
 }
 
 export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | null> {
@@ -223,6 +336,16 @@ export async function refresh9RouterStudioUi(): Promise<RouterStatusPayload | nu
     window.dispatchEvent(
       new CustomEvent('duck-9router-updated', { detail: { healthy: status.healthy_endpoints } })
     );
+    const activeProv =
+      (document.getElementById('select-9router-provider') as HTMLSelectElement | null)?.value ||
+      'gemini';
+    if (
+      status.vault_keys.some((k) => k.provider.toLowerCase() === activeProv.toLowerCase()) &&
+      !autoFetchedProvidersThisSession.has(activeProv.toLowerCase())
+    ) {
+      autoFetchedProvidersThisSession.add(activeProv.toLowerCase());
+      void fetchLive9RouterModels(activeProv, true);
+    }
     return status;
   } catch (err) {
     if (box) box.textContent = `[9ROUTER ERR] ${String(err)}`;
@@ -700,7 +823,25 @@ export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
   sync9RouterFormForProvider();
 
   document.getElementById('select-9router-provider')?.addEventListener('change', (ev) => {
-    sync9RouterFormForProvider((ev.target as HTMLSelectElement).value);
+    const prov = (ev.target as HTMLSelectElement).value;
+    sync9RouterFormForProvider(prov);
+    if (!autoFetchedProvidersThisSession.has(prov.toLowerCase())) {
+      autoFetchedProvidersThisSession.add(prov.toLowerCase());
+      void fetchLive9RouterModels(prov, true);
+    }
+  });
+
+  document.getElementById('btn-9router-fetch-models')?.addEventListener('click', () => {
+    void fetchLive9RouterModels(undefined, false);
+  });
+
+  document.getElementById('input-9router-keys')?.addEventListener('change', () => {
+    const val =
+      (document.getElementById('input-9router-keys') as HTMLInputElement | null)?.value.trim() ||
+      '';
+    if (val.length >= 12) {
+      void fetchLive9RouterModels(undefined, true);
+    }
   });
 
   document.getElementById('btn-toggle-9router-key')?.addEventListener('click', (ev) => {

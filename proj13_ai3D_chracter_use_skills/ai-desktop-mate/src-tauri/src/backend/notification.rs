@@ -107,11 +107,38 @@ fn load_winsqlite3() -> Result<SqliteApi, String> {
     }
 }
 
+#[cfg(unix)]
+fn load_unix_sqlite3() -> Result<SqliteApi, String> {
+    unsafe {
+        let module = crate::backend::unix_dlopen_sqlite3()?;
+        Ok(SqliteApi {
+            open: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_open\0")?),
+            close: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_close\0")?),
+            exec: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_exec\0")?),
+            prepare_v2: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_prepare_v2\0")?),
+            step: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_step\0")?),
+            finalize: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_finalize\0")?),
+            bind_text: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_bind_text\0")?),
+            bind_int64: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_bind_int64\0")?),
+            column_text: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_column_text\0")?),
+            column_int64: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_column_int64\0")?),
+        })
+    }
+}
+
 impl NotificationDb {
     fn open(path: &PathBuf) -> Result<Self, String> {
         #[cfg(windows)]
+        let api = load_winsqlite3()?;
+        #[cfg(unix)]
+        let api = load_unix_sqlite3()?;
+        #[cfg(not(any(windows, unix)))]
         {
-            let api = load_winsqlite3()?;
+            let _ = path;
+            return Err("Không hỗ trợ SQLite trên nền tảng này".to_string());
+        }
+        #[cfg(any(windows, unix))]
+        {
             let path_str = path.to_string_lossy().to_string();
             let c_path = CString::new(path_str).map_err(|e| e.to_string())?;
             let mut db: *mut c_void = std::ptr::null_mut();
@@ -122,11 +149,6 @@ impl NotificationDb {
             let instance = Self { api, db };
             instance.init_schema()?;
             Ok(instance)
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = path;
-            Err("Chỉ hỗ trợ SQLite trên Windows".to_string())
         }
     }
 

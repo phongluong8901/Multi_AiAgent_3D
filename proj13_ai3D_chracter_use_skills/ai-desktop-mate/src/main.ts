@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { listen } from '@tauri-apps/api/event';
 import { setHeartbeatHibernated } from './core/heartbeat';
 import { appState } from './core/state';
-import { initScene, renderSceneOptimized, updateGroundAura } from './core/scene';
+import { initScene, isSoftwareWebGL, renderSceneOptimized, updateGroundAura } from './core/scene';
 import { hasWideParticlesOrEffects, updateParticles } from './core/particles';
 import { hasActiveActionProps3D, updateActionProps3D } from './core/props3d';
 import { isWaterPoolActive, updateWaterPool } from './core/waterPool';
@@ -129,7 +129,7 @@ try {
   console.error('[INIT ERROR] initAnimationBinder failed:', err);
 }
 
-document.body.classList.toggle('eco-mode', appState.ecoMode);
+document.body.classList.toggle('eco-mode', appState.ecoMode || isSoftwareWebGL);
 
 const ACTIVE_MOTION_STATES = new Set([
   'DRAGGING',
@@ -271,22 +271,31 @@ function animate() {
     appState.state === 'FALLING' ||
     appState.state === 'JUMPING';
 
-  const isFullScreenMotion =
-    isFastInteractiveMotion ||
-    isWaterPoolActive() ||
-    isRlArena3dActive() ||
-    isWindowSwingActive() ||
-    hasRhythmGooseVisuals() ||
-    isP2pSessionActive() ||
-    isDesktopIconTaskActive() ||
-    appState.activeWindowTask !== null ||
-    appState.state === 'FLYING_ROCKET' ||
-    appState.state === 'PARACHUTING' ||
-    appState.state === 'CLIMBING' ||
-    appState.state === 'SWIMMING' ||
-    appState.state === 'SWINGING_WINDOW';
+  const isFullScreenMotion = isSoftwareWebGL
+    ? (
+        isWaterPoolActive() ||
+        isRlArena3dActive() ||
+        isWindowSwingActive() ||
+        isP2pSessionActive() ||
+        appState.state === 'SWIMMING'
+      )
+    : (
+        isFastInteractiveMotion ||
+        isWaterPoolActive() ||
+        isRlArena3dActive() ||
+        isWindowSwingActive() ||
+        hasRhythmGooseVisuals() ||
+        isP2pSessionActive() ||
+        isDesktopIconTaskActive() ||
+        appState.activeWindowTask !== null ||
+        appState.state === 'FLYING_ROCKET' ||
+        appState.state === 'PARACHUTING' ||
+        appState.state === 'CLIMBING' ||
+        appState.state === 'SWIMMING' ||
+        appState.state === 'SWINGING_WINDOW'
+      );
 
-  const needsFullScreen = isFullScreenMotion || hasWideParticlesOrEffects();
+  const needsFullScreen = isFullScreenMotion || (!isSoftwareWebGL && hasWideParticlesOrEffects());
 
   const isSettling =
     Math.abs(appState.posX - lastRenderedPosX) > 0.25 ||
@@ -335,8 +344,14 @@ function animate() {
   const activeCapMs = isFastInteractiveMotion
     ? 0
     : needsFullScreen
-      ? (appState.ecoMode ? 33 : 27)
+      ? (appState.ecoMode ? 33 : 0)
       : (appState.ecoMode ? 33 : 0);
+  if (isSoftwareWebGL && !deepIdle && now - lastFrameMs < 29) {
+    // Pure vsync-aligned 30 FPS on software WebGL (no setTimeout jitter, half CPU rasterization).
+    wasThrottledIdle = false;
+    scheduleNextFrame(0);
+    return;
+  }
   if (deepIdle) {
     if (now - lastFrameMs < deepIdleMs) {
       wasThrottledIdle = true;

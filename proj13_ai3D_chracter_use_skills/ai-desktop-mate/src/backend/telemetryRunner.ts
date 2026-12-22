@@ -769,7 +769,7 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
 
           const analysis = await invoke<string>('ask_gemini_vision', {
             apiKey,
-            model: deps.getGeminiModel() || 'gemini-3.5-flash',
+            model: deps.getGeminiModel() || 'gemini-2.5-flash',
             prompt: promptText,
             imageBase64: base64Img,
           });

@@ -106,7 +106,9 @@ pub fn apply_no_window(cmd: &mut Command) {
 #[tauri::command]
 pub async fn check_hardware() -> Result<HardwareInfo, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let ps_script = r#"
+        #[cfg(windows)]
+        {
+            let ps_script = r#"
 $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1 Name, LoadPercentage
 $os = Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize, FreePhysicalMemory
 $gpu = Get-CimInstance Win32_VideoController | Select-Object -First 1 Name
@@ -127,57 +129,213 @@ $top = Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First
 } | ConvertTo-Json -Compress
 "#;
 
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps_script]);
-        apply_no_window(&mut cmd);
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps_script]);
+            apply_no_window(&mut cmd);
 
-        let output = cmd
-            .output()
-            .map_err(|e| format!("Không thể chạy PowerShell: {e}"))?;
+            let output = cmd
+                .output()
+                .map_err(|e| format!("Không thể chạy PowerShell: {e}"))?;
 
-        if !output.status.success() {
-            let err = String::from_utf8_lossy(&output.stderr);
-            return Err(format!("Lỗi truy vấn phần cứng: {err}"));
+            if !output.status.success() {
+                let err = String::from_utf8_lossy(&output.stderr);
+                return Err(format!("Lỗi truy vấn phần cứng: {err}"));
+            }
+
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let v: serde_json::Value = serde_json::from_str(stdout.trim())
+                .map_err(|e| format!("Lỗi đọc JSON phần cứng: {e}"))?;
+
+            let ram_total_kb = v["ram_total_kb"].as_f64().unwrap_or(0.0);
+            let ram_free_kb = v["ram_free_kb"].as_f64().unwrap_or(0.0);
+            let ram_total_gb = ram_total_kb / (1024.0 * 1024.0);
+            let ram_used_gb = (ram_total_kb - ram_free_kb).max(0.0) / (1024.0 * 1024.0);
+            let ram_used_pct = if ram_total_gb > 0.0 {
+                (ram_used_gb / ram_total_gb) * 100.0
+            } else {
+                0.0
+            };
+
+            let disk_total_gb = v["disk_size"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0 * 1024.0);
+            let disk_free_gb = v["disk_free"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0 * 1024.0);
+
+            Ok(HardwareInfo {
+                cpu_name: v["cpu_name"]
+                    .as_str()
+                    .unwrap_or("Unknown CPU")
+                    .trim()
+                    .to_string(),
+                cpu_load_pct: v["cpu_load"].as_f64().unwrap_or(0.0),
+                ram_total_gb,
+                ram_used_gb,
+                ram_used_pct,
+                gpu_name: v["gpu_name"]
+                    .as_str()
+                    .unwrap_or("Unknown GPU")
+                    .trim()
+                    .to_string(),
+                disk_free_gb,
+                disk_total_gb,
+                battery_pct: v["bat_pct"].as_i64().unwrap_or(-1) as i32,
+                battery_charging: v["bat_charging"].as_bool().unwrap_or(false),
+                top_processes: v["top_procs"].as_str().unwrap_or("").trim().to_string(),
+            })
         }
 
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let v: serde_json::Value = serde_json::from_str(stdout.trim())
-            .map_err(|e| format!("Lỗi đọc JSON phần cứng: {e}"))?;
+        #[cfg(not(windows))]
+        {
+            let cpu_name = std::fs::read_to_string("/proc/cpuinfo")
+                .ok()
+                .and_then(|s| {
+                    s.lines()
+                        .find(|l| l.starts_with("model name"))
+                        .and_then(|l| l.split(':').nth(1))
+                        .map(|v| v.trim().to_string())
+                })
+                .unwrap_or_else(|| "Linux CPU".to_string());
 
-        let ram_total_kb = v["ram_total_kb"].as_f64().unwrap_or(0.0);
-        let ram_free_kb = v["ram_free_kb"].as_f64().unwrap_or(0.0);
-        let ram_total_gb = ram_total_kb / (1024.0 * 1024.0);
-        let ram_used_gb = (ram_total_kb - ram_free_kb).max(0.0) / (1024.0 * 1024.0);
-        let ram_used_pct = if ram_total_gb > 0.0 {
-            (ram_used_gb / ram_total_gb) * 100.0
-        } else {
-            0.0
-        };
+            let read_cpu_stat = || -> Option<(u64, u64)> {
+                let s = std::fs::read_to_string("/proc/stat").ok()?;
+                let line = s.lines().next()?;
+                let nums: Vec<u64> = line
+                    .split_whitespace()
+                    .skip(1)
+                    .filter_map(|x| x.parse::<u64>().ok())
+                    .collect();
+                if nums.len() >= 4 {
+                    let idle = nums[3] + nums.get(4).copied().unwrap_or(0);
+                    let total: u64 = nums.iter().sum();
+                    Some((idle, total))
+                } else {
+                    None
+                }
+            };
+            let cpu_load_pct = if let Some((i1, t1)) = read_cpu_stat() {
+                std::thread::sleep(Duration::from_millis(120));
+                if let Some((i2, t2)) = read_cpu_stat() {
+                    let dt = t2.saturating_sub(t1) as f64;
+                    let di = i2.saturating_sub(i1) as f64;
+                    if dt > 0.0 {
+                        (((dt - di) / dt) * 100.0).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            };
 
-        let disk_total_gb = v["disk_size"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0 * 1024.0);
-        let disk_free_gb = v["disk_free"].as_f64().unwrap_or(0.0) / (1024.0 * 1024.0 * 1024.0);
+            let mut mem_total_kb = 0.0_f64;
+            let mut mem_avail_kb = 0.0_f64;
+            if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+                for line in meminfo.lines() {
+                    if let Some(rest) = line.strip_prefix("MemTotal:") {
+                        mem_total_kb = rest
+                            .split_whitespace()
+                            .next()
+                            .and_then(|n| n.parse::<f64>().ok())
+                            .unwrap_or(0.0);
+                    } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+                        mem_avail_kb = rest
+                            .split_whitespace()
+                            .next()
+                            .and_then(|n| n.parse::<f64>().ok())
+                            .unwrap_or(0.0);
+                    }
+                }
+            }
+            let ram_total_gb = mem_total_kb / (1024.0 * 1024.0);
+            let ram_used_gb = (mem_total_kb - mem_avail_kb).max(0.0) / (1024.0 * 1024.0);
+            let ram_used_pct = if ram_total_gb > 0.0 {
+                (ram_used_gb / ram_total_gb) * 100.0
+            } else {
+                0.0
+            };
 
-        Ok(HardwareInfo {
-            cpu_name: v["cpu_name"]
-                .as_str()
-                .unwrap_or("Unknown CPU")
-                .trim()
-                .to_string(),
-            cpu_load_pct: v["cpu_load"].as_f64().unwrap_or(0.0),
-            ram_total_gb,
-            ram_used_gb,
-            ram_used_pct,
-            gpu_name: v["gpu_name"]
-                .as_str()
-                .unwrap_or("Unknown GPU")
-                .trim()
-                .to_string(),
-            disk_free_gb,
-            disk_total_gb,
-            battery_pct: v["bat_pct"].as_i64().unwrap_or(-1) as i32,
-            battery_charging: v["bat_charging"].as_bool().unwrap_or(false),
-            top_processes: v["top_procs"].as_str().unwrap_or("").trim().to_string(),
-        })
+            let gpu_name = Command::new("lspci")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    text.lines()
+                        .find(|l| l.contains("VGA compatible controller") || l.contains("3D controller"))
+                        .and_then(|l| l.splitn(3, ':').nth(2))
+                        .map(|v| v.trim().to_string())
+                })
+                .unwrap_or_else(|| "Linux GPU".to_string());
+
+            let (disk_total_gb, disk_free_gb) = Command::new("df")
+                .args(["-B1", "/"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .and_then(|o| {
+                    let text = String::from_utf8_lossy(&o.stdout);
+                    let line = text.lines().nth(1)?;
+                    let cols: Vec<&str> = line.split_whitespace().collect();
+                    let total = cols.get(1)?.parse::<f64>().ok()? / (1024.0 * 1024.0 * 1024.0);
+                    let avail = cols.get(3)?.parse::<f64>().ok()? / (1024.0 * 1024.0 * 1024.0);
+                    Some((total, avail))
+                })
+                .unwrap_or((0.0, 0.0));
+
+            let mut battery_pct = -1_i32;
+            let mut battery_charging = false;
+            if let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") {
+                for ent in entries.flatten() {
+                    let name = ent.file_name().to_string_lossy().to_string();
+                    if name.starts_with("BAT") {
+                        let p = ent.path();
+                        if let Ok(cap) = std::fs::read_to_string(p.join("capacity")) {
+                            if let Ok(v) = cap.trim().parse::<i32>() {
+                                battery_pct = v;
+                            }
+                        }
+                        if let Ok(st) = std::fs::read_to_string(p.join("status")) {
+                            battery_charging = st.trim().eq_ignore_ascii_case("Charging");
+                        }
+                        break;
+                    }
+                }
+            }
+
+            let top_processes = Command::new("ps")
+                .args(["-eo", "comm,rss", "--sort=-rss", "--no-headers"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| {
+                    String::from_utf8_lossy(&o.stdout)
+                        .lines()
+                        .take(3)
+                        .filter_map(|l| {
+                            let mut parts = l.split_whitespace();
+                            let name = parts.next()?;
+                            let rss_kb = parts.next()?.parse::<f64>().ok()?;
+                            Some(format!("{} ({}MB)", name, (rss_kb / 1024.0).round() as u64))
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+
+            Ok(HardwareInfo {
+                cpu_name,
+                cpu_load_pct: (cpu_load_pct * 10.0).round() / 10.0,
+                ram_total_gb,
+                ram_used_gb,
+                ram_used_pct,
+                gpu_name,
+                disk_free_gb,
+                disk_total_gb,
+                battery_pct,
+                battery_charging,
+                top_processes,
+            })
+        }
     })
     .await
     .map_err(|e| format!("Lỗi tác vụ nền: {e}"))?
@@ -222,30 +380,66 @@ pub async fn check_network() -> NetworkInfo {
         let mut wifi_ssid = "Ethernet/LAN".to_string();
         let mut conn_summary = "Không đọc được số kết nối".to_string();
 
-        let ps_net = r#"
+        #[cfg(windows)]
+        {
+            let ps_net = r#"
 $ip = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1 -ExpandProperty IPAddress)
 $wifi = (netsh wlan show interfaces 2>$null | Select-String '^\s*SSID\s*:' | Select-Object -First 1) -replace '^\s*SSID\s*:\s*',''
 $conns = @(Get-NetTCPConnection -State Established -ErrorAction SilentlyContinue | Where-Object { $_.RemoteAddress -notlike '127.*' -and $_.RemoteAddress -ne '::1' })
 @{ ip = [string]$ip; wifi = [string]$wifi.Trim(); est = $conns.Count } | ConvertTo-Json -Compress
 "#;
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps_net]);
-        apply_no_window(&mut cmd);
-        if let Ok(out) = cmd.output() {
-            if out.status.success() {
-                let text = String::from_utf8_lossy(&out.stdout);
-                if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim()) {
-                    let ip_val = v["ip"].as_str().unwrap_or("").trim();
-                    if !ip_val.is_empty() {
-                        local_ip = ip_val.to_string();
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", ps_net]);
+            apply_no_window(&mut cmd);
+            if let Ok(out) = cmd.output() {
+                if out.status.success() {
+                    let text = String::from_utf8_lossy(&out.stdout);
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(text.trim()) {
+                        let ip_val = v["ip"].as_str().unwrap_or("").trim();
+                        if !ip_val.is_empty() {
+                            local_ip = ip_val.to_string();
+                        }
+                        let wifi_val = v["wifi"].as_str().unwrap_or("").trim();
+                        if !wifi_val.is_empty() {
+                            wifi_ssid = wifi_val.to_string();
+                        }
+                        let est = v["est"].as_u64().unwrap_or(0);
+                        conn_summary = format!("{est} kết nối TCP đang mở");
                     }
-                    let wifi_val = v["wifi"].as_str().unwrap_or("").trim();
-                    if !wifi_val.is_empty() {
-                        wifi_ssid = wifi_val.to_string();
-                    }
-                    let est = v["est"].as_u64().unwrap_or(0);
-                    conn_summary = format!("{est} kết nối TCP đang mở");
                 }
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            if let Ok(sock) = std::net::UdpSocket::bind("0.0.0.0:0") {
+                if sock.connect("8.8.8.8:80").is_ok() {
+                    if let Ok(addr) = sock.local_addr() {
+                        local_ip = addr.ip().to_string();
+                    }
+                }
+            }
+            if let Ok(out) = Command::new("nmcli")
+                .args(["-t", "-f", "ACTIVE,SSID", "dev", "wifi"])
+                .output()
+            {
+                if out.status.success() {
+                    if let Some(ssid) = String::from_utf8_lossy(&out.stdout)
+                        .lines()
+                        .find_map(|l| l.strip_prefix("yes:"))
+                        .map(|s| s.trim())
+                        .filter(|s| !s.is_empty())
+                    {
+                        wifi_ssid = ssid.to_string();
+                    }
+                }
+            }
+            if let Ok(tcp) = std::fs::read_to_string("/proc/net/tcp") {
+                let est = tcp
+                    .lines()
+                    .skip(1)
+                    .filter(|l| l.split_whitespace().nth(3) == Some("01"))
+                    .count();
+                conn_summary = format!("{est} kết nối TCP đang mở");
             }
         }
 
@@ -357,7 +551,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
         } else {
             format!("https://wttr.in/{query_city}?format=j1&lang=vi")
         };
-        let mut wttr_cmd = Command::new("curl.exe");
+        let mut wttr_cmd = Command::new(crate::backend::curl_bin());
         wttr_cmd.args(["-s", "-m", "3", &wttr_url]);
         apply_no_window(&mut wttr_cmd);
 
@@ -440,7 +634,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
             let geo_url = format!(
                 "https://geocoding-api.open-meteo.com/v1/search?name={query_city}&count=1&language=vi"
             );
-            let mut geo_cmd = Command::new("curl.exe");
+            let mut geo_cmd = Command::new(crate::backend::curl_bin());
             geo_cmd.args(["-s", "-m", "3", &geo_url]);
             apply_no_window(&mut geo_cmd);
             if let Ok(gout) = geo_cmd.output() {
@@ -467,7 +661,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
         let om_url = format!(
             "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code,is_day"
         );
-        let mut om_cmd = Command::new("curl.exe");
+        let mut om_cmd = Command::new(crate::backend::curl_bin());
         om_cmd.args(["-s", "-m", "4", &om_url]);
         apply_no_window(&mut om_cmd);
 
@@ -509,7 +703,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
 #[tauri::command]
 pub async fn check_bitcoin() -> Result<BitcoinInfo, String> {
     tauri::async_runtime::spawn_blocking(|| {
-        let mut binance_cmd = Command::new("curl.exe");
+        let mut binance_cmd = Command::new(crate::backend::curl_bin());
         binance_cmd.args([
             "-s",
             "-m",
@@ -539,7 +733,7 @@ pub async fn check_bitcoin() -> Result<BitcoinInfo, String> {
             }
         }
 
-        let mut cg_cmd = Command::new("curl.exe");
+        let mut cg_cmd = Command::new(crate::backend::curl_bin());
         cg_cmd.args([
             "-s",
             "-m",
@@ -686,17 +880,55 @@ pub async fn get_app_process_metrics() -> Result<AppProcessMetrics, String> {
 
     #[cfg(not(windows))]
     {
+        let mut app_ram_mb = 0.0_f64;
+        let mut app_peak_ram_mb = 0.0_f64;
+        let mut app_virtual_mem_mb = 0.0_f64;
+        if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+            for line in status.lines() {
+                if let Some(v) = line.strip_prefix("VmRSS:") {
+                    app_ram_mb = v.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0;
+                } else if let Some(v) = line.strip_prefix("VmHWM:") {
+                    app_peak_ram_mb = v.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0;
+                } else if let Some(v) = line.strip_prefix("VmSize:") {
+                    app_virtual_mem_mb = v.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0) / 1024.0;
+                }
+            }
+        }
+        let app_handles = std::fs::read_dir("/proc/self/fd")
+            .map(|d| d.count() as u32)
+            .unwrap_or(0);
+        let system_cpu_cores = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4);
+        let mut mem_total_kb = 0.0_f64;
+        let mut mem_avail_kb = 0.0_f64;
+        if let Ok(meminfo) = std::fs::read_to_string("/proc/meminfo") {
+            for line in meminfo.lines() {
+                if let Some(v) = line.strip_prefix("MemTotal:") {
+                    mem_total_kb = v.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0);
+                } else if let Some(v) = line.strip_prefix("MemAvailable:") {
+                    mem_avail_kb = v.split_whitespace().next().and_then(|n| n.parse::<f64>().ok()).unwrap_or(0.0);
+                }
+            }
+        }
+        let system_ram_total_gb = mem_total_kb / (1024.0 * 1024.0);
+        let system_ram_used_gb = (mem_total_kb - mem_avail_kb).max(0.0) / (1024.0 * 1024.0);
+        let system_ram_used_pct = if system_ram_total_gb > 0.0 {
+            (system_ram_used_gb / system_ram_total_gb) * 100.0
+        } else {
+            0.0
+        };
         Ok(AppProcessMetrics {
             pid: std::process::id(),
             app_cpu_pct: 0.0,
-            app_ram_mb: 0.0,
-            app_peak_ram_mb: 0.0,
-            app_virtual_mem_mb: 0.0,
-            app_handles: 0,
-            system_cpu_cores: 4,
-            system_ram_total_gb: 16.0,
-            system_ram_used_gb: 8.0,
-            system_ram_used_pct: 50.0,
+            app_ram_mb: (app_ram_mb * 10.0).round() / 10.0,
+            app_peak_ram_mb: (app_peak_ram_mb * 10.0).round() / 10.0,
+            app_virtual_mem_mb: (app_virtual_mem_mb * 10.0).round() / 10.0,
+            app_handles,
+            system_cpu_cores,
+            system_ram_total_gb: (system_ram_total_gb * 10.0).round() / 10.0,
+            system_ram_used_gb: (system_ram_used_gb * 10.0).round() / 10.0,
+            system_ram_used_pct: (system_ram_used_pct * 10.0).round() / 10.0,
             uptime_seconds,
         })
     }
@@ -750,7 +982,7 @@ pub struct EnglishVocabItem {
 }
 
 fn fetch_url_utf8(url: &str, timeout_secs: u32) -> Result<String, String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     let timeout_str = timeout_secs.to_string();
     cmd.args([
         "-s",
@@ -1154,7 +1386,7 @@ pub async fn fetch_live_news(source: String) -> Result<Vec<NewsArticleItem>, Str
 }
 
 fn curl_json_get(base_url: &str, params: &[(&str, &str)], timeout_secs: u32) -> Option<String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     let timeout_str = timeout_secs.to_string();
     cmd.args([
         "-s",
@@ -2022,7 +2254,7 @@ pub async fn fetch_english_tts_audio(
         let url = format!(
             "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&ttsspeed={speed}&q={encoded}"
         );
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(crate::backend::curl_bin());
         cmd.args([
             "-s",
             "-L",
@@ -2086,7 +2318,7 @@ pub async fn fetch_vietnamese_tts_audio(text: String) -> Result<String, String> 
         let url = format!(
             "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q={encoded}"
         );
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(crate::backend::curl_bin());
         cmd.args([
             "-s",
             "-L",
@@ -2201,7 +2433,7 @@ fn detect_image_mime(bytes: &[u8]) -> Option<&'static str> {
 }
 
 fn curl_get_json_ua(url: &str, timeout_secs: u64) -> Result<String, String> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-s",
         "-L",
@@ -2224,7 +2456,7 @@ fn curl_get_json_ua(url: &str, timeout_secs: u64) -> Result<String, String> {
 }
 
 fn curl_download_image_bytes(url: &str, timeout_secs: u64) -> Option<(Vec<u8>, &'static str)> {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-s",
         "-L",

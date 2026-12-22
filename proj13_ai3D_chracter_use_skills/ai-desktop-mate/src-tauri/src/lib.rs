@@ -36,7 +36,8 @@ use crate::backend::llm::{
 };
 use crate::backend::llm_router::{
     ask_9router, ask_9router_agent, router_add_api_keys, router_cancel_active_turn,
-    router_clear_prompt_cache, router_delete_api_key, router_get_status, router_get_telemetry,
+    router_clear_prompt_cache, router_delete_api_key, router_fetch_provider_models,
+    router_get_status, router_get_telemetry,
     router_reload_pool, router_set_strategy, router_test_api_key, transcribe_audio_9router,
     vault_delete_web_credential, vault_list_web_credentials, vault_save_web_credential,
     RouterState,
@@ -318,6 +319,7 @@ pub fn run() {
             router_cancel_active_turn,
             router_add_api_keys,
             router_delete_api_key,
+            router_fetch_provider_models,
             router_test_api_key,
             ask_9router,
             ask_9router_agent,

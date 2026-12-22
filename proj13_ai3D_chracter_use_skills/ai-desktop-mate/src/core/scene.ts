@@ -6,15 +6,57 @@ export const scene = new THREE.Scene();
 export const camera = new THREE.OrthographicCamera(0, appState.W, 0, -appState.H, -1000, 1000);
 camera.position.z = 500;
 
+const isLinuxWebKit = typeof navigator !== 'undefined' && /Linux/i.test(navigator.userAgent);
+
+function detectSoftwareWebGl(): { isSoftware: boolean; rendererName: string } {
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 1;
+    probe.height = 1;
+    const gl = (probe.getContext('webgl2') || probe.getContext('webgl')) as
+      | WebGLRenderingContext
+      | WebGL2RenderingContext
+      | null;
+    if (!gl) return { isSoftware: false, rendererName: 'unknown' };
+    let rendererName = String(gl.getParameter(gl.RENDERER) || '');
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    if (dbg) {
+      const unmasked = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+      if (unmasked) rendererName = unmasked;
+    }
+    const lose = gl.getExtension('WEBGL_lose_context');
+    if (lose) lose.loseContext();
+    const isSoftware =
+      /llvmpipe|softpipe|swrast|swiftshader|basic render|mesa offscreen|lavapipe/i.test(
+        rendererName
+      );
+    return { isSoftware, rendererName };
+  } catch {
+    return { isSoftware: false, rendererName: 'unknown' };
+  }
+}
+
+const webGlProbe = detectSoftwareWebGl();
+export const isSoftwareWebGL = webGlProbe.isSoftware;
+export const detectedWebGlRenderer = webGlProbe.rendererName;
+if (isSoftwareWebGL) {
+  console.info(`[RENDER] Software WebGL detected (${detectedWebGlRenderer}) -> enabling No-GPU fast profile`);
+}
+
 export const renderer = new THREE.WebGLRenderer({
   alpha: true,
-  antialias: true,
+  antialias: !isSoftwareWebGL,
   stencil: false,
-  powerPreference: 'low-power',
+  precision: isSoftwareWebGL ? 'mediump' : 'highp',
+  powerPreference: isLinuxWebKit && !isSoftwareWebGL ? 'high-performance' : 'low-power',
 });
-renderer.setSize(512, 512);
+renderer.setSize(isSoftwareWebGL ? 320 : 512, isSoftwareWebGL ? 352 : 512);
 renderer.setPixelRatio(
-  appState.ecoMode ? 1 : Math.min(window.devicePixelRatio || 1, 1.25)
+  isSoftwareWebGL
+    ? 0.75
+    : appState.ecoMode
+      ? 1
+      : Math.min(window.devicePixelRatio || 1, 1.25)
 );
 renderer.setClearColor(0x000000, 0);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -67,7 +109,11 @@ function applyViewportLayout(
   const l = Math.max(0, Math.min(Math.max(0, screenW - w), Math.round(left)));
   const t = Math.max(0, Math.min(Math.max(0, screenH - h), Math.round(top)));
   const largeViewport = isFull || w * h > screenW * screenH * 0.42;
-  const dpr = appState.ecoMode || largeViewport ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+  const dpr = isSoftwareWebGL
+    ? (largeViewport ? 0.55 : 0.75)
+    : appState.ecoMode || largeViewport
+      ? 1
+      : Math.min(window.devicePixelRatio || 1, 1.25);
 
   if (w !== lastAppliedCanvasW || h !== lastAppliedCanvasH || dpr !== lastAppliedDpr) {
     renderer.setPixelRatio(dpr);
@@ -129,8 +175,25 @@ export function renderSceneOptimized(
   }
 
   const s = appState.modelScale || 1.0;
-  const baseBoxW = Math.max(256, Math.min(appState.W, Math.ceil((460 * s) / 64) * 64));
-  const baseBoxH = Math.max(256, Math.min(appState.H, Math.ceil((480 * s) / 64) * 64));
+  const baseBoxW = Math.max(
+    256,
+    Math.min(appState.W, Math.ceil(((isSoftwareWebGL ? 320 : 460) * s) / 64) * 64)
+  );
+  const baseBoxH = Math.max(
+    256,
+    Math.min(appState.H, Math.ceil(((isSoftwareWebGL ? 352 : 480) * s) / 64) * 64)
+  );
+  if (isSoftwareWebGL) {
+    // Keep a constant compact canvas size on software WebGL (zero setSize framebuffer reallocations);
+    // glide smoothly across the screen using CSS translate3d.
+    const maxSwLeft = Math.max(0, appState.W - baseBoxW);
+    const maxSwTop = Math.max(0, appState.H - baseBoxH);
+    const swLeft = Math.max(0, Math.min(maxSwLeft, appState.posX - baseBoxW * 0.5));
+    const swTop = Math.max(0, Math.min(maxSwTop, appState.posY - baseBoxH * 0.78));
+    applyViewportLayout(swLeft, swTop, baseBoxW, baseBoxH, false);
+    renderer.render(scene, camera);
+    return;
+  }
   if (baseBoxW >= appState.W * 0.85 && baseBoxH >= appState.H * 0.85 && !extraBounds) {
     applyViewportLayout(0, 0, appState.W, appState.H, true);
     renderer.render(scene, camera);

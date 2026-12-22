@@ -105,6 +105,7 @@ fn detect_external_fullscreen_now() -> bool {
 
 #[tauri::command]
 pub fn update_character_hitbox(
+    window: tauri::WebviewWindow,
     state: tauri::State<'_, Arc<HitboxState>>,
     x: i32,
     y: i32,
@@ -119,11 +120,23 @@ pub fn update_character_hitbox(
         *guard = ui_rects;
     }
     state.is_dragging.store(is_dragging, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    crate::core::hitbox::apply_linux_input_region(&window, &state);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
 }
 
 #[tauri::command]
-pub fn set_manual_interactive(state: tauri::State<'_, Arc<HitboxState>>, interactive: bool) {
+pub fn set_manual_interactive(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, Arc<HitboxState>>,
+    interactive: bool,
+) {
     state.manual_interactive.store(interactive, Ordering::Relaxed);
+    #[cfg(target_os = "linux")]
+    crate::core::hitbox::apply_linux_input_region(&window, &state);
+    #[cfg(not(target_os = "linux"))]
+    let _ = window;
 }
 
 #[tauri::command]

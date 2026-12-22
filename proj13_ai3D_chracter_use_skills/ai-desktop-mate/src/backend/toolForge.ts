@@ -21,7 +21,7 @@ export interface ToolForgeRuntimeCtx {
 }
 
 let ctxProvider: ToolForgeRuntimeCtx = {
-  getGeminiModel: () => localStorage.getItem('mate_gemini_model') || 'gemini-3.5-flash',
+  getGeminiModel: () => localStorage.getItem('mate_gemini_model') || 'gemini-2.5-flash',
   getGeminiApiKey: () => '',
   getOllamaModel: () => localStorage.getItem('mate_ollama_model') || 'qwen2.5:1.5b',
   isOllamaOnline: () => false,

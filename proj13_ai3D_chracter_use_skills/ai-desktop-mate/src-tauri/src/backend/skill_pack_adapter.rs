@@ -265,8 +265,20 @@ fn find_skills_root() -> Option<PathBuf> {
             candidates.push(dir.join("resources").join("skills"));
             if let Some(p) = dir.parent() {
                 candidates.push(p.join("skills"));
+                candidates.push(p.join("lib").join("Duck ai Manager").join("skills"));
+                candidates.push(p.join("lib").join("ai-desktop-mate").join("skills"));
             }
         }
+    }
+    #[cfg(unix)]
+    {
+        if let Ok(appdir) = std::env::var("APPDIR") {
+            let ad = PathBuf::from(appdir);
+            candidates.push(ad.join("usr").join("lib").join("Duck ai Manager").join("skills"));
+            candidates.push(ad.join("usr").join("lib").join("ai-desktop-mate").join("skills"));
+        }
+        candidates.push(PathBuf::from("/usr/lib/Duck ai Manager/skills"));
+        candidates.push(PathBuf::from("/usr/lib/ai-desktop-mate/skills"));
     }
     if !cfg!(debug_assertions) {
         if let Some(app_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
@@ -293,43 +305,80 @@ fn find_skills_root() -> Option<PathBuf> {
 
 fn find_python_exe(skills_root: Option<&Path>) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    // Bản release (.exe): ưu tiên Python Embeddable đóng gói kèm bộ cài đặt
+    // Bản release: ưu tiên Python Embeddable đóng gói kèm bộ cài đặt
     #[cfg(not(debug_assertions))]
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("python_embed").join("python.exe"));
-            candidates.push(dir.join("resources").join("python_embed").join("python.exe"));
+            #[cfg(windows)]
+            {
+                candidates.push(dir.join("python_embed").join("python.exe"));
+                candidates.push(dir.join("resources").join("python_embed").join("python.exe"));
+            }
+            #[cfg(not(windows))]
+            {
+                candidates.push(dir.join("python_embed").join("bin").join("python3"));
+                candidates.push(dir.join("resources").join("python_embed").join("bin").join("python3"));
+                if let Some(p) = dir.parent() {
+                    candidates.push(p.join("lib").join("Duck ai Manager").join("python_embed").join("bin").join("python3"));
+                }
+            }
         }
     }
     if let Some(sr) = skills_root {
         if let Some(proj_root) = sr.parent() {
-            candidates.push(proj_root.join(".venv").join("Scripts").join("python.exe"));
-            if let Some(ws_root) = proj_root.parent() {
-                candidates.push(
-                    ws_root
-                        .join("proj11_AI_use_Skills")
-                        .join(".venv")
-                        .join("Scripts")
-                        .join("python.exe"),
-                );
-                candidates.push(ws_root.join(".venv").join("Scripts").join("python.exe"));
+            #[cfg(windows)]
+            {
+                candidates.push(proj_root.join(".venv").join("Scripts").join("python.exe"));
+                if let Some(ws_root) = proj_root.parent() {
+                    candidates.push(
+                        ws_root
+                            .join("proj11_AI_use_Skills")
+                            .join(".venv")
+                            .join("Scripts")
+                            .join("python.exe"),
+                    );
+                    candidates.push(ws_root.join(".venv").join("Scripts").join("python.exe"));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                candidates.push(proj_root.join(".venv").join("bin").join("python3"));
+                candidates.push(proj_root.join(".venv").join("bin").join("python"));
+                if let Some(ws_root) = proj_root.parent() {
+                    candidates.push(ws_root.join("proj11_AI_use_Skills").join(".venv").join("bin").join("python3"));
+                    candidates.push(ws_root.join(".venv").join("bin").join("python3"));
+                    candidates.push(ws_root.join(".venv").join("bin").join("python"));
+                }
             }
         }
     }
     if let Some(app_root) = PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent() {
         if let Some(dev_proj12) = app_root.parent() {
-            candidates.push(dev_proj12.join(".venv").join("Scripts").join("python.exe"));
-            if let Some(dev_ws) = dev_proj12.parent() {
-                candidates.push(
-                    dev_ws
-                        .join("proj11_AI_use_Skills")
-                        .join(".venv")
-                        .join("Scripts")
-                        .join("python.exe"),
-                );
-                candidates.push(dev_ws.join(".venv").join("Scripts").join("python.exe"));
+            #[cfg(windows)]
+            {
+                candidates.push(dev_proj12.join(".venv").join("Scripts").join("python.exe"));
+                if let Some(dev_ws) = dev_proj12.parent() {
+                    candidates.push(
+                        dev_ws
+                            .join("proj11_AI_use_Skills")
+                            .join(".venv")
+                            .join("Scripts")
+                            .join("python.exe"),
+                    );
+                    candidates.push(dev_ws.join(".venv").join("Scripts").join("python.exe"));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                candidates.push(dev_proj12.join(".venv").join("bin").join("python3"));
+                candidates.push(dev_proj12.join(".venv").join("bin").join("python"));
+                if let Some(dev_ws) = dev_proj12.parent() {
+                    candidates.push(dev_ws.join("proj11_AI_use_Skills").join(".venv").join("bin").join("python3"));
+                    candidates.push(dev_ws.join(".venv").join("bin").join("python3"));
+                }
             }
         }
+        #[cfg(windows)]
         candidates.push(
             app_root
                 .join("src-tauri")
@@ -344,16 +393,40 @@ fn find_python_exe(skills_root: Option<&Path>) -> Option<PathBuf> {
         }
     }
 
-    let mut cmd = Command::new("where.exe");
-    cmd.arg("python");
-    apply_no_window(&mut cmd);
-    if let Ok(out) = cmd.output() {
-        if out.status.success() {
-            for line in String::from_utf8_lossy(&out.stdout).lines() {
-                let p = PathBuf::from(line.trim());
-                if p.is_file() && !line.contains("WindowsApps") {
-                    return Some(p);
+    #[cfg(windows)]
+    {
+        let mut cmd = Command::new("where.exe");
+        cmd.arg("python");
+        apply_no_window(&mut cmd);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let p = PathBuf::from(line.trim());
+                    if p.is_file() && !line.contains("WindowsApps") {
+                        return Some(p);
+                    }
                 }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        for bin in ["python3", "python"] {
+            if let Ok(out) = Command::new("which").arg(bin).output() {
+                if out.status.success() {
+                    for line in String::from_utf8_lossy(&out.stdout).lines() {
+                        let p = PathBuf::from(line.trim());
+                        if p.is_file() {
+                            return Some(p);
+                        }
+                    }
+                }
+            }
+        }
+        for fallback in ["/usr/bin/python3", "/usr/local/bin/python3"] {
+            let p = PathBuf::from(fallback);
+            if p.is_file() {
+                return Some(p);
             }
         }
     }

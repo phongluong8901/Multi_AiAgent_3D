@@ -963,7 +963,7 @@ fn cdp_fetch_tabs_sync(port: u16) -> Result<Vec<CdpTabInfo>, String> {
         return Err(format!("Cổng CDP {port} chưa mở."));
     }
     let url = format!("http://127.0.0.1:{port}/json/list");
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args(["-sS", "-m", "2", &url]);
     apply_no_window(&mut cmd);
     let out = cmd

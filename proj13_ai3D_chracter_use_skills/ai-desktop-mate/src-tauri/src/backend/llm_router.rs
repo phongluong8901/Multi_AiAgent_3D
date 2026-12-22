@@ -766,7 +766,7 @@ fn split_keys_csv(raw: &str) -> Vec<String> {
 }
 
 fn discover_cloudflare_account_id(api_token: &str) -> String {
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-sS",
         "-m",
@@ -798,7 +798,7 @@ fn is_supported_provider(prov: &str) -> bool {
 
 fn default_model_for_provider(prov: &str) -> &'static str {
     match prov {
-        "gemini" => "gemini-3.5-flash",
+        "gemini" => "gemini-3.5-flash-lite",
         "groq" => "llama-3.3-70b-versatile",
         "cloudflare" => "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "openai" => "gpt-4o-mini",
@@ -845,9 +845,10 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
     }
 
     let gemini_models = [
-        ("gemini-3.5-flash", 10),
-        ("gemini-2.5-flash", 28),
-        ("gemini-2.0-flash", 46),
+        ("gemini-3.5-flash-lite", 10),
+        ("gemini-2.5-flash", 18),
+        ("gemini-3.5-flash", 28),
+        ("gemini-2.5-pro", 40),
     ];
     for (idx, (gkey, custom_model)) in gemini_entries.iter().enumerate() {
         let key_num = idx + 1;
@@ -1212,9 +1213,9 @@ impl RouterState {
                 avail.insert(
                     0,
                     ProviderEndpoint {
-                        endpoint_id: "gemini#override:gemini-3.5-flash".to_string(),
+                        endpoint_id: "gemini#override:gemini-2.5-flash".to_string(),
                         provider: "gemini".to_string(),
-                        model: "gemini-3.5-flash".to_string(),
+                        model: "gemini-2.5-flash".to_string(),
                         api_key: trimmed.to_string(),
                         account_id: String::new(),
                         base_url: String::new(),
@@ -1424,7 +1425,7 @@ fn post_http_json_with_headers_cancellable(
     }
 
     // 2. Fallback: curl.exe (with active cancel polling & process kill)
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-sS",
         "-m",
@@ -1993,6 +1994,313 @@ pub fn router_add_api_keys(
     write_vault_file(&path, &vault)?;
     guard.endpoints = build_endpoints_from_sources(&vault);
     Ok(collect_status_snapshot(&mut guard))
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct RouterProviderModelsResult {
+    pub ok: bool,
+    pub provider: String,
+    pub models: Vec<String>,
+    pub source: String,
+    pub error: String,
+}
+
+fn score_gemini_model_for_chat(name: &str) -> i32 {
+    let low = name.to_ascii_lowercase();
+    if low == "gemini-3.5-flash-lite" {
+        return 1000;
+    }
+    if low == "gemini-2.5-flash" {
+        return 960;
+    }
+    if low == "gemini-3.5-flash" {
+        return 920;
+    }
+    if low == "gemini-2.5-pro" {
+        return 890;
+    }
+    if low == "gemini-flash-latest" {
+        return 860;
+    }
+    if low == "gemini-flash-lite-latest" {
+        return 850;
+    }
+    let mut score = 500;
+    if low.contains("flash-lite") {
+        score += 140;
+    } else if low.contains("flash") {
+        score += 120;
+    } else if low.contains("pro") {
+        score += 90;
+    }
+    if low.contains("gemini-4") {
+        score += 60;
+    } else if low.contains("gemini-3.8") || low.contains("gemini-3.7") || low.contains("gemini-3.6") {
+        score += 55;
+    } else if low.contains("gemini-3.5") {
+        score += 50;
+    } else if low.contains("gemini-3") {
+        score += 40;
+    } else if low.contains("gemini-2.5") {
+        score += 35;
+    }
+    if low.contains("preview") || low.contains("exp") {
+        score -= 35;
+    }
+    score
+}
+
+fn is_chat_capable_gemini_model(name: &str) -> bool {
+    let low = name.to_ascii_lowercase();
+    if !low.starts_with("gemini-") {
+        return false;
+    }
+    let excluded = [
+        "-tts",
+        "-image",
+        "nano-banana",
+        "transcribe",
+        "robotics",
+        "computer-use",
+        "embedding",
+        "imagen",
+        "veo",
+        "aqa",
+        "customtools",
+        "audio",
+    ];
+    !excluded.iter().any(|bad| low.contains(bad))
+}
+
+#[tauri::command]
+pub async fn router_fetch_provider_models(
+    router: State<'_, RouterState>,
+    provider: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+) -> Result<RouterProviderModelsResult, String> {
+    let prov = provider.trim().to_ascii_lowercase();
+    let mut key = api_key.unwrap_or_default().trim().to_string();
+    let mut burl = base_url.unwrap_or_default().trim().to_string();
+
+    if key.len() < 12 {
+        let vault = {
+            let guard = router.inner.lock().map_err(|e| e.to_string())?;
+            read_vault_file(&guard.vault_dir.join("api_keys.enc.json"))
+        };
+        if let Some(rec) = vault
+            .keys
+            .iter()
+            .find(|k| k.provider.eq_ignore_ascii_case(&prov))
+        {
+            if let Ok(dec) = dpapi_decrypt(&rec.key_enc) {
+                if dec.trim().len() >= 12 {
+                    key = dec.trim().to_string();
+                }
+            }
+            if burl.is_empty() {
+                burl = rec.base_url.trim().to_string();
+            }
+        }
+    }
+    if key.len() < 12 {
+        let env_keys: &[&str] = match prov.as_str() {
+            "gemini" => &["GEMINI_API_KEY", "GEMINI_API_KEYS"],
+            "groq" => &["GROQ_API_KEY", "GROQ_API_KEYS"],
+            "openai" => &["OPENAI_API_KEY", "OPENAI_API_KEYS"],
+            "openrouter" => &["OPENROUTER_API_KEY"],
+            "deepseek" => &["DEEPSEEK_API_KEY"],
+            _ => &[],
+        };
+        for env_name in env_keys {
+            if let Some(val) = read_env_value(env_name) {
+                if let Some(first) = split_keys_csv(&val).into_iter().next() {
+                    key = first;
+                    break;
+                }
+            }
+        }
+    }
+
+    if key.len() < 12 {
+        return Ok(RouterProviderModelsResult {
+            ok: false,
+            provider: prov,
+            models: Vec::new(),
+            source: "fallback".to_string(),
+            error: "Chưa có API Key để quét danh sách model live. Hãy dán key hoặc lưu key trước.".to_string(),
+        });
+    }
+
+    let prov_bg = prov.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = Command::new(crate::backend::curl_bin());
+        apply_no_window(&mut cmd);
+
+        if prov_bg == "gemini" {
+            let url = format!(
+                "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key={}",
+                key
+            );
+            cmd.args(["-sS", "-m", "10", &url]);
+            let out = cmd
+                .output()
+                .map_err(|e| format!("Không thể chạy curl quét model Gemini: {e}"))?;
+            let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            if txt.is_empty() {
+                return Ok(RouterProviderModelsResult {
+                    ok: false,
+                    provider: prov_bg,
+                    models: Vec::new(),
+                    source: "fallback".to_string(),
+                    error: format!("Endpoint không phản hồi ({err_txt})"),
+                });
+            }
+            let v: serde_json::Value = serde_json::from_str(&txt).map_err(|e| {
+                format!("Phản hồi danh sách model không phải JSON hợp lệ: {e}")
+            })?;
+            if let Some(em) = v["error"]["message"].as_str() {
+                return Ok(RouterProviderModelsResult {
+                    ok: false,
+                    provider: prov_bg,
+                    models: Vec::new(),
+                    source: "fallback".to_string(),
+                    error: em.to_string(),
+                });
+            }
+            let mut seen = HashSet::new();
+            let mut list: Vec<String> = Vec::new();
+            if let Some(arr) = v["models"].as_array() {
+                for item in arr {
+                    let raw_name = item["name"].as_str().unwrap_or("");
+                    let short = raw_name.strip_prefix("models/").unwrap_or(raw_name).trim();
+                    let supports_gen = item["supportedGenerationMethods"]
+                        .as_array()
+                        .map(|ms| ms.iter().any(|m| m.as_str() == Some("generateContent")))
+                        .unwrap_or(false);
+                    if supports_gen
+                        && is_chat_capable_gemini_model(short)
+                        && seen.insert(short.to_string())
+                    {
+                        list.push(short.to_string());
+                    }
+                }
+            }
+            list.sort_by(|a, b| {
+                score_gemini_model_for_chat(b)
+                    .cmp(&score_gemini_model_for_chat(a))
+                    .then_with(|| a.cmp(b))
+            });
+            return Ok(RouterProviderModelsResult {
+                ok: !list.is_empty(),
+                provider: prov_bg,
+                models: list,
+                source: "live_api".to_string(),
+                error: String::new(),
+            });
+        }
+
+        let models_url = match prov_bg.as_str() {
+            "groq" => "https://api.groq.com/openai/v1/models".to_string(),
+            "openai" => "https://api.openai.com/v1/models".to_string(),
+            "openrouter" => "https://openrouter.ai/api/v1/models".to_string(),
+            "deepseek" => "https://api.deepseek.com/models".to_string(),
+            "custom" => {
+                let clean = burl.trim_end_matches('/');
+                if clean.is_empty() {
+                    return Ok(RouterProviderModelsResult {
+                        ok: false,
+                        provider: prov_bg,
+                        models: Vec::new(),
+                        source: "fallback".to_string(),
+                        error: "Cần nhập Custom Base URL để quét model.".to_string(),
+                    });
+                }
+                if clean.ends_with("/chat/completions") {
+                    clean.replace("/chat/completions", "/models")
+                } else if clean.ends_with("/models") {
+                    clean.to_string()
+                } else {
+                    format!("{clean}/models")
+                }
+            }
+            _ => {
+                return Ok(RouterProviderModelsResult {
+                    ok: false,
+                    provider: prov_bg,
+                    models: Vec::new(),
+                    source: "fallback".to_string(),
+                    error: "Provider này chưa hỗ trợ quét danh sách model tự động.".to_string(),
+                });
+            }
+        };
+
+        cmd.args([
+            "-sS",
+            "-m",
+            "10",
+            "-H",
+            &format!("Authorization: Bearer {key}"),
+            &models_url,
+        ]);
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Không thể chạy curl quét model: {e}"))?;
+        let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        let err_txt = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if txt.is_empty() {
+            return Ok(RouterProviderModelsResult {
+                ok: false,
+                provider: prov_bg,
+                models: Vec::new(),
+                source: "fallback".to_string(),
+                error: format!("Endpoint không phản hồi ({err_txt})"),
+            });
+        }
+        let v: serde_json::Value = serde_json::from_str(&txt)
+            .map_err(|e| format!("Phản hồi JSON danh sách model không hợp lệ: {e}"))?;
+        if let Some(em) = v["error"]["message"].as_str() {
+            return Ok(RouterProviderModelsResult {
+                ok: false,
+                provider: prov_bg,
+                models: Vec::new(),
+                source: "fallback".to_string(),
+                error: em.to_string(),
+            });
+        }
+        let mut seen = HashSet::new();
+        let mut list: Vec<String> = Vec::new();
+        if let Some(arr) = v["data"].as_array() {
+            for item in arr {
+                if let Some(id) = item["id"].as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    let low = id.to_ascii_lowercase();
+                    if low.contains("whisper")
+                        || low.contains("embedding")
+                        || low.contains("tts")
+                        || low.contains("dall-e")
+                        || low.contains("moderation")
+                    {
+                        continue;
+                    }
+                    if seen.insert(id.to_string()) {
+                        list.push(id.to_string());
+                    }
+                }
+            }
+        }
+        list.sort();
+        list.truncate(40);
+        Ok(RouterProviderModelsResult {
+            ok: !list.is_empty(),
+            provider: prov_bg,
+            models: list,
+            source: "live_api".to_string(),
+            error: String::new(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ quét danh sách model: {e}"))?
 }
 
 #[tauri::command]
@@ -3465,7 +3773,7 @@ fn transcribe_with_groq_whisper(
     let file_arg = format!("file=@{}", tmp_path.to_string_lossy());
     let lang_arg = format!("language={}", if lang.trim().is_empty() { "vi" } else { lang.trim() });
 
-    let mut cmd = Command::new("curl.exe");
+    let mut cmd = Command::new(crate::backend::curl_bin());
     cmd.args([
         "-sS",
         "-m",
@@ -3683,9 +3991,9 @@ mod tests {
                 vault_dir: std::env::temp_dir(),
                 endpoints: vec![
                     ProviderEndpoint {
-                        endpoint_id: "gemini#1:gemini-3.5-flash".to_string(),
+                        endpoint_id: "gemini#1:gemini-2.5-flash".to_string(),
                         provider: "gemini".to_string(),
-                        model: "gemini-3.5-flash".to_string(),
+                        model: "gemini-2.5-flash".to_string(),
                         api_key: "key_one_1234567890".to_string(),
                         account_id: String::new(),
                         base_url: String::new(),
@@ -3721,10 +4029,10 @@ mod tests {
         };
 
         let initial = state.select_candidates(None, None);
-        assert_eq!(initial[0].endpoint_id, "gemini#1:gemini-3.5-flash");
+        assert_eq!(initial[0].endpoint_id, "gemini#1:gemini-2.5-flash");
 
         // Trigger 429 rate limit on gemini#1 -> should rotate to groq#1!
-        state.record_failure("gemini#1:gemini-3.5-flash", "HTTP 429: RESOURCE_EXHAUSTED");
+        state.record_failure("gemini#1:gemini-2.5-flash", "HTTP 429: RESOURCE_EXHAUSTED");
         let after_429 = state.select_candidates(None, None);
         assert_eq!(after_429.len(), 1);
         assert_eq!(after_429[0].endpoint_id, "groq#1:llama-3.3-70b-versatile");

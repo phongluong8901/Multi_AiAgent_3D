@@ -162,11 +162,38 @@ fn load_winsqlite3() -> Result<SqliteApi, String> {
     }
 }
 
+#[cfg(unix)]
+fn load_unix_sqlite3() -> Result<SqliteApi, String> {
+    unsafe {
+        let module = crate::backend::unix_dlopen_sqlite3()?;
+        Ok(SqliteApi {
+            open: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_open\0")?),
+            close: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_close\0")?),
+            exec: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_exec\0")?),
+            prepare_v2: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_prepare_v2\0")?),
+            step: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_step\0")?),
+            finalize: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_finalize\0")?),
+            bind_text: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_bind_text\0")?),
+            bind_int64: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_bind_int64\0")?),
+            column_text: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_column_text\0")?),
+            column_int64: std::mem::transmute(crate::backend::unix_dlsym(module, b"sqlite3_column_int64\0")?),
+        })
+    }
+}
+
 impl MemoryDb {
     fn open_raw(path: &PathBuf) -> Result<Self, String> {
         #[cfg(windows)]
+        let api = load_winsqlite3()?;
+        #[cfg(unix)]
+        let api = load_unix_sqlite3()?;
+        #[cfg(not(any(windows, unix)))]
         {
-            let api = load_winsqlite3()?;
+            let _ = path;
+            return Err("Không hỗ trợ SQLite trên nền tảng này".to_string());
+        }
+        #[cfg(any(windows, unix))]
+        {
             let path_str = path.to_string_lossy().to_string();
             let c_path = CString::new(path_str).map_err(|e| e.to_string())?;
             let mut db: *mut c_void = std::ptr::null_mut();
@@ -175,11 +202,6 @@ impl MemoryDb {
                 return Err(format!("Không thể mở SQLite DB (mã lỗi {rc})"));
             }
             Ok(Self { api, db })
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = path;
-            Err("Chỉ hỗ trợ SQLite trên Windows".to_string())
         }
     }
 
@@ -1091,17 +1113,34 @@ pub struct BrowserInsights {
 
 #[tauri::command]
 pub fn memory_scan_browser_history() -> Result<BrowserInsights, String> {
-    let local_app_data = std::env::var("LOCALAPPDATA")
-        .map_err(|_| "Không xác định được thư mục LOCALAPPDATA".to_string())?;
-    let base = PathBuf::from(local_app_data);
-
-    let candidates = [
-        ("Google Chrome", base.join(r"Google\Chrome\User Data\Default\History")),
-        ("Google Chrome (Profile 1)", base.join(r"Google\Chrome\User Data\Profile 1\History")),
-        ("Microsoft Edge", base.join(r"Microsoft\Edge\User Data\Default\History")),
-        ("Brave", base.join(r"BraveSoftware\Brave-Browser\User Data\Default\History")),
-        ("Cốc Cốc", base.join(r"CocCoc\Browser\User Data\Default\History")),
-    ];
+    #[cfg(windows)]
+    let candidates: Vec<(&str, PathBuf)> = {
+        let local_app_data = std::env::var("LOCALAPPDATA")
+            .map_err(|_| "Không xác định được thư mục LOCALAPPDATA".to_string())?;
+        let base = PathBuf::from(local_app_data);
+        vec![
+            ("Google Chrome", base.join(r"Google\Chrome\User Data\Default\History")),
+            ("Google Chrome (Profile 1)", base.join(r"Google\Chrome\User Data\Profile 1\History")),
+            ("Microsoft Edge", base.join(r"Microsoft\Edge\User Data\Default\History")),
+            ("Brave", base.join(r"BraveSoftware\Brave-Browser\User Data\Default\History")),
+            ("Cốc Cốc", base.join(r"CocCoc\Browser\User Data\Default\History")),
+        ]
+    };
+    #[cfg(not(windows))]
+    let candidates: Vec<(&str, PathBuf)> = {
+        let home = std::env::var("HOME")
+            .map_err(|_| "Không xác định được thư mục HOME".to_string())?;
+        let cfg_base = std::env::var("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from(&home).join(".config"));
+        vec![
+            ("Google Chrome", cfg_base.join("google-chrome/Default/History")),
+            ("Google Chrome (Profile 1)", cfg_base.join("google-chrome/Profile 1/History")),
+            ("Chromium", cfg_base.join("chromium/Default/History")),
+            ("Microsoft Edge", cfg_base.join("microsoft-edge/Default/History")),
+            ("Brave", cfg_base.join("BraveSoftware/Brave-Browser/Default/History")),
+        ]
+    };
 
     let mut chosen: Option<(&str, PathBuf)> = None;
     let mut best_mtime = std::time::UNIX_EPOCH;
@@ -1368,7 +1407,7 @@ impl Default for AvatarStudioConfig {
             window_interact_enabled: true,
             ollama_model: "qwen2.5:1.5b".to_string(),
             gemini_api_key: String::new(),
-            gemini_model: "gemini-3.5-flash".to_string(),
+            gemini_model: "gemini-2.5-flash".to_string(),
             llm_route_mode: "auto".to_string(),
             auto_check_enabled: true,
             cpu_alert_pct: 85.0,

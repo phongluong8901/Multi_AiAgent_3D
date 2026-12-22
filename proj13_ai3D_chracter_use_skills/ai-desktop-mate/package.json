@@ -12,7 +12,10 @@
     "test:live-web": "node scripts/test_live_web_gate.mjs",
     "test:dist": "node scripts/test_dist_bundle.mjs",
     "verify:release": "npm run build && npm run test:live-web && npm run test:dist",
-    "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis"
+    "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis",
+    "build:linux": "bash scripts/build_linux.sh deb,appimage",
+    "build:deb": "bash scripts/build_linux.sh deb",
+    "build:appimage": "bash scripts/build_linux.sh appimage"
   },
   "dependencies": {
     "@maplibre/maplibre-gl-geocoder": "^1.9.5",
