@@ -265,7 +265,17 @@ export const studioModalHtml = `
             <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
             <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
             <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
+            <button class="action-btn" type="button" data-rl-skill="headstand" style="background: rgba(236, 72, 153, 0.22); border-color: rgba(244, 114, 182, 0.48); color: #fbcfe8; font-weight: 600;">Trồng Cây Chuối</button>
+            <button class="action-btn" type="button" data-rl-skill="moonwalk" style="background: rgba(99, 102, 241, 0.2); border-color: rgba(129, 140, 248, 0.45); color: #c7d2fe;">Moonwalk</button>
+            <button class="action-btn" type="button" data-rl-skill="strut" style="background: rgba(245, 158, 11, 0.2); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Khệnh Khạng</button>
+            <button class="action-btn" type="button" data-rl-skill="pecking_around" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Mổ Mồi</button>
+            <button class="action-btn" type="button" data-rl-skill="deep_crouch">Nấp Thấp</button>
+            <button class="action-btn" type="button" data-rl-skill="backflip_circle" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.48); color: #e9d5ff;">Lộn Ngược</button>
+            <button class="action-btn" type="button" data-rl-skill="high_jump" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Nhảy Cao</button>
+            <button class="action-btn" type="button" data-rl-skill="long_jump" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Nhảy Xa</button>
+            <button class="action-btn" type="button" data-rl-skill="beak_throw" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.48); color: #fed7aa;">Hất Bóng</button>
             <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
+            <button class="action-btn" type="button" data-rl-skill="ball_duel" style="background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.5); color: #fecaca; font-weight: 600;">Đá Bóng 1v1</button>
             <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
             <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
             <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>

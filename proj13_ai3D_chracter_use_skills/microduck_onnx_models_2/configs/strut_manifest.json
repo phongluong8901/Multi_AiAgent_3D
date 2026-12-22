@@ -1,0 +1,40 @@
+{
+ "schema_version": 2,
+ "model_api": 2,
+ "obs_len": 61,
+ "action_len": 14,
+ "robot": {
+  "model": "microduck",
+  "hw_rev": 1,
+  "servos": "xl330",
+  "control_hz": 50
+ },
+ "name": "strut",
+ "kind": "episodic",
+ "duration_s": 10.45,
+ "chain": false,
+ "entry_pose": "standing",
+ "description": "Struts forward full of swagger, head bobbing on every step, then turns and poses.",
+ "command": {
+  "encoding": "constant",
+  "idle": [
+   0,
+   0,
+   0
+  ],
+  "twist": "unused: the move steers itself",
+  "head": "unused: the move steers itself",
+  "body": "unused (zeros)"
+ },
+ "training": {
+  "repo": "pollen-robotics/microduck-policies",
+  "checkpoint": "alpha_walking.onnx",
+  "sha256": "e36332d383997d51401897734cd3e79cf5038406feddb18b4d57ecfb141daa6c",
+  "exported": "scripted: a command timeline baked onto the walker"
+ },
+ "eval": {
+  "matches_walker": true,
+  "max_abs_diff": 0.0,
+  "ticks": 523
+ }
+}

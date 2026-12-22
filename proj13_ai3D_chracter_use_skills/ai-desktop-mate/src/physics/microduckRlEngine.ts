@@ -34,10 +34,24 @@ export type MicroDuckRlPolicyId =
   | 'backwards_scoot'
   | 'standup'
   | 'step_up'
+  | 'step_up_recovery'
   | 'roller'
   | 'roller_crouch'
   | 'backflip_circle'
-  | 'high_jump';
+  | 'high_jump'
+  | 'long_jump'
+  | 'moonwalk'
+  | 'strut'
+  | 'pecking_around'
+  | 'beak_throw'
+  | 'deep_crouch'
+  | 'headstand'
+  | 'headstand_fold'
+  | 'headstand_legs_together'
+  | 'headstand_split'
+  | 'headstand_switch'
+  | 'headstand_backroll'
+  | 'headstand_splitover';
 
 export interface MicroDuckRlCommand {
   vx: number;
@@ -197,10 +211,56 @@ let stepPlatformPos: [number, number, number] = [0, 0.38, 0.0125];
 let arenaBoundHalfX = 0.34;
 let arenaBoundHalfY = 0.56;
 let rollerCrouchPhase = 0;
-let acroPhaseTime = 0;
-let acroImpulseApplied = false;
-let acroLanded = false;
-let acroStartYaw = 0;
+let backflipElapsedSec = 0;
+let backflipLaunched = false;
+let backflipPeakInverted = false;
+let backflipLanded = false;
+let highJumpElapsedSec = 0;
+let highJumpLaunched = false;
+let longJumpElapsedSec = 0;
+let longJumpLaunched = false;
+let moonwalkElapsedSec = 0;
+let beakThrowElapsedSec = 0;
+let beakThrowReleased = false;
+const recurrentH = new Float32Array(1);
+const recurrentC = new Float32Array(1);
+
+interface HeadstandStageSpec {
+  name: string;
+  policy: MicroDuckRlPolicyId;
+  goal: 'pike' | 'legs_together' | 'standing' | 'split' | 'mirrored';
+  holdSec: number;
+  maxSec: number;
+  switchFlag?: number;
+}
+
+const HEADSTAND_ALL_POLICIES: ReadonlyArray<MicroDuckRlPolicyId> = [
+  'headstand_fold',
+  'headstand_legs_together',
+  'headstand_split',
+  'headstand_switch',
+  'headstand_backroll',
+  'headstand_splitover',
+];
+
+const HEADSTAND_ROUTINE_STAGES: ReadonlyArray<HeadstandStageSpec> = [
+  { name: 'fold', policy: 'headstand_fold', goal: 'pike', holdSec: 0.30, maxSec: 3.5 },
+  { name: 'legs_together', policy: 'headstand_legs_together', goal: 'legs_together', holdSec: 2.00, maxSec: 5.5 },
+  { name: 'backroll', policy: 'headstand_backroll', goal: 'standing', holdSec: 0.30, maxSec: 4.0 },
+  { name: 'settle', policy: 'stand', goal: 'standing', holdSec: 1.00, maxSec: 2.2 },
+  { name: 'fold2', policy: 'headstand_fold', goal: 'pike', holdSec: 0.30, maxSec: 3.5 },
+  { name: 'split', policy: 'headstand_split', goal: 'split', holdSec: 2.00, maxSec: 5.5 },
+  { name: 'switch', policy: 'headstand_switch', goal: 'mirrored', holdSec: 1.00, maxSec: 3.5, switchFlag: 1.0 },
+  { name: 'splitover', policy: 'headstand_splitover', goal: 'standing', holdSec: 0.30, maxSec: 4.2 },
+  { name: 'settle2', policy: 'stand', goal: 'standing', holdSec: 1.00, maxSec: 2.0 },
+];
+
+let headstandStageIdx = -1;
+let headstandHeldSec = 0;
+let headstandStageElapsedSec = 0;
+let headstandSplitSign = 0;
+let headstandLoading = false;
+let headstandPreloadFailed = false;
 
 function rotateTrunkYawWorldZ(deltaYaw: number) {
   if (!mjData || Math.abs(deltaYaw) < 1e-5) return;
@@ -216,19 +276,6 @@ function rotateTrunkYawWorldZ(deltaYaw: number) {
   mjData.qpos[trunkQposAdr + 4] = cz * qx - sz * qy;
   mjData.qpos[trunkQposAdr + 5] = cz * qy + sz * qx;
   mjData.qpos[trunkQposAdr + 6] = cz * qz + sz * qw;
-}
-
-function setTrunkQuatYawPitch(yaw: number, pitch: number) {
-  if (!mjData) return;
-  const cy = Math.cos(yaw * 0.5);
-  const sy = Math.sin(yaw * 0.5);
-  const cp = Math.cos(pitch * 0.5);
-  const sp = Math.sin(pitch * 0.5);
-  // q = q_z(yaw) * q_y(pitch)
-  mjData.qpos[trunkQposAdr + 3] = cy * cp;
-  mjData.qpos[trunkQposAdr + 4] = -sy * sp;
-  mjData.qpos[trunkQposAdr + 5] = cy * sp;
-  mjData.qpos[trunkQposAdr + 6] = sy * cp;
 }
 
 export function alignMicroDuckYawToFront() {
@@ -568,6 +615,12 @@ export async function preloadRlPolicy(policyId: MicroDuckRlPolicyId): Promise<bo
   }
 }
 
+export function isRlPolicyLoaded(policyId: MicroDuckRlPolicyId): boolean {
+  if (sessions.has(policyId)) return true;
+  const relPath = manifestCache?.models[policyId];
+  return Boolean(relPath && sessionsByFile.has(relPath));
+}
+
 function applyStepPlatformMocapPose() {
   if (!mjData || stepMocapId < 0) return;
   const idx = stepMocapId * 3;
@@ -886,6 +939,13 @@ export function getRlGroundPickPhase(): number {
   return groundPickPhase;
 }
 
+export function getRlBeakThrowJawRad(): number | null {
+  if (activePolicy !== 'beak_throw') return null;
+  const phase = beakThrowElapsedSec / 2.4;
+  if (phase < 0.30) return 0.35; // +20 deg holding ball during wind-up
+  return 0.52; // +30 deg open during snap & follow-through
+}
+
 export function resetMicroDuckRlAtPose(
   xMj: number,
   yMj: number,
@@ -998,6 +1058,41 @@ export function setRlPolicy(
     scootStageTimer = 0;
   }
 
+  if (policy !== 'headstand') {
+    headstandStageIdx = -1;
+    headstandHeldSec = 0;
+    headstandStageElapsedSec = 0;
+    headstandSplitSign = 0;
+    headstandLoading = false;
+    headstandPreloadFailed = false;
+  }
+
+  // Always reset LSTM/timeline recurrent state (h_in, c_in) on policy transitions
+  recurrentH[0] = 0;
+  recurrentC[0] = 0;
+
+  // Always reset episodic skill timers/latches regardless of whether options.autoReturnPolicy was passed!
+  if (policy === 'roller_crouch') {
+    rollerCrouchPhase = 0;
+  } else if (policy === 'backflip_circle') {
+    backflipElapsedSec = 0;
+    backflipLaunched = false;
+    backflipPeakInverted = false;
+    backflipLanded = false;
+  } else if (policy === 'high_jump') {
+    highJumpElapsedSec = 0;
+    highJumpLaunched = false;
+  } else if (policy === 'long_jump') {
+    longJumpElapsedSec = 0;
+    longJumpLaunched = false;
+  } else if (policy === 'moonwalk') {
+    moonwalkElapsedSec = 0;
+  } else if (policy === 'beak_throw') {
+    beakThrowElapsedSec = 0;
+    beakThrowReleased = false;
+    ballActive = true;
+  }
+
   if (options?.autoReturnPolicy !== undefined) {
     autoReturnPolicy = options.autoReturnPolicy;
     autoReturnTimer = options.durationSec ?? 0;
@@ -1029,30 +1124,76 @@ export function setRlPolicy(
     autoReturnPolicy = null;
     autoReturnTimer = 0;
   } else if (policy === 'roller_crouch') {
-    rollerCrouchPhase = 0;
     autoReturnPolicy = 'stand';
     autoReturnTimer = options?.durationSec ?? 3.6;
   } else if (policy === 'backflip_circle') {
-    acroPhaseTime = 0;
-    acroImpulseApplied = false;
-    acroLanded = false;
     autoReturnPolicy = 'stand';
-    autoReturnTimer = options?.durationSec ?? 1.75;
+    autoReturnTimer = options?.durationSec ?? 2.8;
   } else if (policy === 'high_jump') {
-    acroPhaseTime = 0;
-    acroImpulseApplied = false;
-    acroLanded = false;
     autoReturnPolicy = 'stand';
-    autoReturnTimer = options?.durationSec ?? 1.95;
+    autoReturnTimer = options?.durationSec ?? 2.1;
+  } else if (policy === 'long_jump') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.0;
+  } else if (policy === 'moonwalk') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 5.6;
+  } else if (policy === 'strut') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 10.5;
+  } else if (policy === 'pecking_around') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 11.1;
+  } else if (policy === 'deep_crouch') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 5.5;
+  } else if (policy === 'beak_throw') {
+    autoReturnPolicy = 'stand';
+    autoReturnTimer = options?.durationSec ?? 2.4;
+  } else if (policy === 'headstand') {
+    headstandStageIdx = 0;
+    headstandHeldSec = 0;
+    headstandStageElapsedSec = 0;
+    headstandSplitSign = 0;
+    headstandPreloadFailed = false;
+    autoReturnPolicy = null;
+    autoReturnTimer = 0;
+    if (!isStandingUprightInternal()) {
+      resetMicroDuckRl('stand');
+    }
+    const allLoaded = HEADSTAND_ALL_POLICIES.every((pid) => isRlPolicyLoaded(pid));
+    headstandLoading = !allLoaded;
+    if (!allLoaded) {
+      void Promise.all(HEADSTAND_ALL_POLICIES.map((pid) => loadPolicySession(pid)))
+        .then(() => {
+          if (activePolicy === 'headstand') {
+            headstandLoading = false;
+            headstandStageIdx = 0;
+            headstandHeldSec = 0;
+            headstandStageElapsedSec = 0;
+            console.log('[ONNX] All 6 headstand policies ready — starting 9-stage routine');
+          }
+        })
+        .catch((err) => {
+          console.error('[ONNX] Failed preloading headstand routine models:', err);
+          headstandLoading = false;
+          headstandPreloadFailed = true;
+        });
+    }
   } else {
     autoReturnPolicy = null;
     autoReturnTimer = 0;
   }
 
-  if (policy === 'backflip_circle' || policy === 'high_jump') {
-    acroPhaseTime = 0;
-    acroImpulseApplied = false;
-    acroLanded = false;
+  if (
+    policy === 'backflip_circle' ||
+    policy === 'high_jump' ||
+    policy === 'long_jump' ||
+    policy === 'moonwalk' ||
+    policy === 'strut' ||
+    policy === 'pecking_around' ||
+    policy === 'beak_throw'
+  ) {
     if (!isStandingUprightInternal()) {
       resetMicroDuckRl('stand');
     }
@@ -1117,12 +1258,29 @@ export function setRlPolicy(
     sitTargetFlag = 0;
   }
 
-  if (policy === 'ball_kick' || policy === 'ball_kick_left') {
+  if (policy === 'ball_kick' || policy === 'ball_kick_left' || policy === 'beak_throw') {
     ballActive = true;
     if (!isStandingUprightInternal()) {
       resetMicroDuckRl('stand');
     }
-    if (!options?.preserveBallPos) {
+    if (policy === 'beak_throw' && mjData && ballQposAdr >= 0 && ballQvelAdr >= 0) {
+      const hx = mjData.xpos[headBodyId * 3 + 0];
+      const hy = mjData.xpos[headBodyId * 3 + 1];
+      const hz = mjData.xpos[headBodyId * 3 + 2];
+      const qw = mjData.qpos[trunkQposAdr + 3];
+      const qx = mjData.qpos[trunkQposAdr + 4];
+      const qy = mjData.qpos[trunkQposAdr + 5];
+      const qz = mjData.qpos[trunkQposAdr + 6];
+      const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+      mjData.qpos[ballQposAdr + 0] = hx + Math.cos(yaw) * 0.122;
+      mjData.qpos[ballQposAdr + 1] = hy + Math.sin(yaw) * 0.122;
+      mjData.qpos[ballQposAdr + 2] = Math.max(BALL_RADIUS, hz + 0.008);
+      mjData.qpos[ballQposAdr + 3] = 1;
+      mjData.qpos[ballQposAdr + 4] = 0;
+      mjData.qpos[ballQposAdr + 5] = 0;
+      mjData.qpos[ballQposAdr + 6] = 0;
+      for (let k = 0; k < 6; k++) mjData.qvel[ballQvelAdr + k] = 0;
+    } else if (policy !== 'beak_throw' && !options?.preserveBallPos) {
       placeBallInFrontOfFoot(policy === 'ball_kick_left' ? 'left' : 'right');
     }
     if (mujoco && mjModel && mjData) {
@@ -1153,17 +1311,21 @@ export function setRlPolicy(
     policy === 'spin' ||
     policy === 'roller' ||
     policy === 'roller_crouch' ||
-    policy === 'sitstand' ||
-    policy === 'backflip_circle' ||
-    policy === 'high_jump';
+    policy === 'sitstand';
   const sessionKey: MicroDuckRlPolicyId =
     hardwareMode === 'rollers' && isRollerNative
       ? policy === 'roller_crouch' || policy === 'sitstand'
         ? 'roller_crouch'
         : 'roller'
-      : policy === 'spin' || policy === 'step_up'
+      : policy === 'spin' ||
+          policy === 'deep_crouch' ||
+          policy === 'moonwalk' ||
+          policy === 'backflip_circle' ||
+          policy === 'high_jump' ||
+          policy === 'long_jump' ||
+          policy === 'step_up'
         ? 'velocity'
-        : policy === 'backflip_circle' || policy === 'high_jump'
+        : policy === 'headstand'
           ? 'stand'
           : policy;
   void loadPolicySession(sessionKey).catch((err) => {
@@ -1408,15 +1570,88 @@ function buildObservationVector(): Float32Array {
     activePolicy === 'roulade' ||
     activePolicy === 'ball_kick' ||
     activePolicy === 'ball_kick_left' ||
-    activePolicy === 'standup'
+    activePolicy === 'standup' ||
+    activePolicy === 'strut' ||
+    activePolicy === 'pecking_around' ||
+    activePolicy === 'beak_throw' ||
+    activePolicy === 'step_up_recovery' ||
+    activePolicy === 'headstand_fold' ||
+    activePolicy === 'headstand_legs_together' ||
+    activePolicy === 'headstand_split' ||
+    activePolicy === 'headstand_backroll' ||
+    activePolicy === 'headstand_splitover'
   ) {
     // Episodic skills trained with all-zero 13D command
     return obs;
   }
 
+  if (activePolicy === 'backflip_circle') {
+    // True high-altitude aerial 360 backflip: crouch wind-up (0..0.28s) -> airborne flip -> stand landing
+    if (backflipElapsedSec < 0.28) {
+      obs[57] = -0.028;
+      obs[59] = 0.20;
+      obs[52] = 0.22;
+    }
+    return obs;
+  }
+
+  if (activePolicy === 'moonwalk') {
+    // True Michael Jackson Moonwalk: rhythmic alternating stepping legs (obs[48]=0.22) while gliding smoothly backward!
+    if (moonwalkElapsedSec < 4.3) {
+      obs[48] = 0.22;
+      obs[51] = 0.04;
+      obs[52] = -0.06 + Math.sin(moonwalkElapsedSec * 5.2) * 0.09;
+    } else {
+      obs[48] = 0.0;
+      obs[50] = 1.5;
+    }
+    return obs;
+  }
+
+  if (activePolicy === 'deep_crouch') {
+    // Pure walk velocity on velstand.onnx (obs[55..60]=0!) + closed-chain leg crouch bias in runInferenceAsync
+    obs[48] = 0.28;
+    obs[51] = -0.18;
+    obs[52] = 0.28;
+    return obs;
+  }
+
+  if (activePolicy === 'high_jump') {
+    // Vertical jump: crouch wind-up (0..0.28s) -> airborne launch -> stand landing
+    if (highJumpElapsedSec < 0.28) {
+      obs[57] = -0.028;
+      obs[59] = 0.16;
+      obs[52] = 0.16;
+    }
+    return obs;
+  }
+
+  if (activePolicy === 'long_jump') {
+    // Standing broad jump: crouch wind-up (0..0.30s) -> airborne -> stand landing
+    if (longJumpElapsedSec < 0.30) {
+      obs[57] = -0.028;
+      obs[59] = 0.22;
+      obs[52] = 0.18;
+    }
+    return obs;
+  }
+
+  if (activePolicy === 'headstand_switch') {
+    obs[48] = 1.0;
+    return obs;
+  }
+
+  if (activePolicy === 'headstand') {
+    const stage = HEADSTAND_ROUTINE_STAGES[headstandStageIdx];
+    if (!headstandLoading && stage?.switchFlag !== undefined) {
+      obs[48] = stage.switchFlag;
+    }
+    return obs;
+  }
+
   if (activePolicy === 'step_up') {
-    // Use converged velstand.onnx forward walking command + physical 25mm edge clearance assist
-    obs[48] = 0.24;
+    // Proven velstand.onnx brisk forward climb command + physical 25mm edge clearance assist
+    obs[48] = 0.34;
     obs[51] = -0.04;
     obs[52] = 0.14;
     return obs;
@@ -1490,94 +1725,6 @@ function buildObservationVector(): Float32Array {
 async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   if (!mjData) return;
 
-  // Real MuJoCo rigid-body acrobatics (ONNX balanced launch -> real gravity jump + closed-loop aerial attitude -> ONNX stand landing)
-  if (policyAtTick === 'backflip_circle' || policyAtTick === 'high_jump') {
-    const isFlip = policyAtTick === 'backflip_circle';
-    const launchAt = 0.08;
-    const airDur = isFlip ? 0.60 : 0.68;
-    acroPhaseTime += CONTROL_DT;
-
-    if (acroPhaseTime < launchAt) {
-      // Phase 1: Stay 100% balanced upright via stand.onnx right up to takeoff (prevents pre-launch tipping)
-      policyAtTick = 'stand';
-    } else if (!acroLanded) {
-      if (!acroImpulseApplied) {
-        acroImpulseApplied = true;
-        if (!arenaModeActive) {
-          alignMicroDuckYawToFront();
-          acroStartYaw = 0;
-        } else {
-          const qw0 = mjData.qpos[trunkQposAdr + 3];
-          const qx0 = mjData.qpos[trunkQposAdr + 4];
-          const qy0 = mjData.qpos[trunkQposAdr + 5];
-          const qz0 = mjData.qpos[trunkQposAdr + 6];
-          acroStartYaw = Math.atan2(2 * (qw0 * qz0 + qx0 * qy0), 1 - 2 * (qy0 * qy0 + qz0 * qz0));
-        }
-        // Real MuJoCo upward launch velocity under -9.81 m/s^2 gravity
-        mjData.qvel[trunkQvelAdr + 0] = 0;
-        mjData.qvel[trunkQvelAdr + 1] = 0;
-        mjData.qvel[trunkQvelAdr + 2] = isFlip ? 2.95 : 3.35;
-        mjData.qvel[trunkQvelAdr + 3] = 0;
-        mjData.qvel[trunkQvelAdr + 4] = 0;
-        mjData.qvel[trunkQvelAdr + 5] = 0;
-      }
-
-      const airT = acroPhaseTime - launchAt;
-      const u = Math.min(1, Math.max(0, airT / airDur));
-      const smoothU = u * u * (3 - 2 * u);
-      const curZ = mjData.qpos[trunkQposAdr + 2];
-      const curVz = mjData.qvel[trunkQvelAdr + 2];
-
-      if (u >= 0.96 || (airT > 0.25 && curVz < 0 && curZ < 0.17)) {
-        // Touchdown: level upright & zero residual angular spin so stand.onnx catches landing cleanly
-        acroLanded = true;
-        setTrunkQuatYawPitch(acroStartYaw, 0);
-        mjData.qvel[trunkQvelAdr + 0] *= 0.15;
-        mjData.qvel[trunkQvelAdr + 1] *= 0.15;
-        mjData.qvel[trunkQvelAdr + 3] = 0;
-        mjData.qvel[trunkQvelAdr + 4] = 0;
-        mjData.qvel[trunkQvelAdr + 5] = 0;
-        currentTarget.set(MICRODUCK_DEFAULT_POSE);
-        policyAtTick = 'stand';
-      } else {
-        // Phase 2: Mid-air real gravity flight + closed-loop 360-degree attitude + physical leg tuck
-        const tuck = Math.sin(u * Math.PI);
-        if (isFlip) {
-          setTrunkQuatYawPitch(acroStartYaw, -smoothU * Math.PI * 2);
-        } else {
-          setTrunkQuatYawPitch(acroStartYaw + smoothU * Math.PI * 2, 0);
-        }
-        mjData.qvel[trunkQvelAdr + 3] = 0;
-        mjData.qvel[trunkQvelAdr + 4] = 0;
-        mjData.qvel[trunkQvelAdr + 5] = 0;
-
-        currentTarget.set(MICRODUCK_DEFAULT_POSE);
-        if (isFlip) {
-          currentTarget[2] = MICRODUCK_DEFAULT_POSE[2] - 0.58 * tuck;
-          currentTarget[3] = MICRODUCK_DEFAULT_POSE[3] + 0.95 * tuck;
-          currentTarget[4] = MICRODUCK_DEFAULT_POSE[4] - 0.38 * tuck;
-          currentTarget[5] = MICRODUCK_DEFAULT_POSE[5] + 0.30 * tuck;
-          currentTarget[11] = MICRODUCK_DEFAULT_POSE[11] + 0.58 * tuck;
-          currentTarget[12] = MICRODUCK_DEFAULT_POSE[12] - 0.95 * tuck;
-          currentTarget[13] = MICRODUCK_DEFAULT_POSE[13] + 0.38 * tuck;
-        } else {
-          currentTarget[2] = MICRODUCK_DEFAULT_POSE[2] - 0.28 * tuck;
-          currentTarget[3] = MICRODUCK_DEFAULT_POSE[3] + 0.52 * tuck;
-          currentTarget[4] = MICRODUCK_DEFAULT_POSE[4] - 0.22 * tuck;
-          currentTarget[5] = MICRODUCK_DEFAULT_POSE[5] - 0.30 * tuck;
-          currentTarget[6] = MICRODUCK_DEFAULT_POSE[6] - 0.25 * tuck;
-          currentTarget[11] = MICRODUCK_DEFAULT_POSE[11] + 0.28 * tuck;
-          currentTarget[12] = MICRODUCK_DEFAULT_POSE[12] - 0.52 * tuck;
-          currentTarget[13] = MICRODUCK_DEFAULT_POSE[13] + 0.22 * tuck;
-        }
-        return;
-      }
-    } else {
-      // Phase 3: Post-landing ONNX balance catch
-      policyAtTick = 'stand';
-    }
-  }
-
   const isRollerNativeTick =
     policyAtTick === 'stand' ||
     policyAtTick === 'velocity' ||
@@ -1591,7 +1738,13 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
       ? policyAtTick === 'roller_crouch' || policyAtTick === 'sitstand'
         ? 'roller_crouch'
         : 'roller'
-      : policyAtTick === 'spin' || policyAtTick === 'step_up'
+      : policyAtTick === 'spin' ||
+          policyAtTick === 'deep_crouch' ||
+          policyAtTick === 'moonwalk' ||
+          policyAtTick === 'backflip_circle' ||
+          policyAtTick === 'high_jump' ||
+          policyAtTick === 'long_jump' ||
+          policyAtTick === 'step_up'
         ? 'velocity'
         : policyAtTick;
   if (
@@ -1599,6 +1752,14 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
     (scootChainStage === 'sitting' || scootChainStage === 'standing')
   ) {
     sessionKey = 'sitstand';
+  } else if (policyAtTick === 'headstand') {
+    const stage = HEADSTAND_ROUTINE_STAGES[headstandStageIdx];
+    sessionKey = headstandLoading || !stage ? 'stand' : stage.policy;
+  } else if (policyAtTick === 'backflip_circle' && backflipLanded) {
+    sessionKey = 'stand';
+  } else if (policyAtTick === 'beak_throw' && beakThrowElapsedSec >= 1.05) {
+    // After the beak-throw flick & follow-through, hold proud upright stand while watching the ball roll
+    sessionKey = 'stand';
   }
   const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
   if (!sess) return;
@@ -1607,33 +1768,87 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
   const inputName = sess.inputNames[0];
   const outputName = sess.outputNames[0];
   const ortMod = await getOrtRuntime();
-  const result = await sess.run({ [inputName]: new ortMod.Tensor('float32', obs, [1, 61]) });
+  const feeds: Record<string, ort.Tensor> = {
+    [inputName]: new ortMod.Tensor('float32', obs, [1, 61]),
+  };
+  // Native model_api: 2 recurrent state support (moonwalk, strut, pecking_around)
+  if (sess.inputNames.includes('h_in')) {
+    feeds['h_in'] = new ortMod.Tensor('float32', recurrentH, [1, 1, 1]);
+  }
+  if (sess.inputNames.includes('c_in')) {
+    feeds['c_in'] = new ortMod.Tensor('float32', recurrentC, [1, 1, 1]);
+  }
+  const result = await sess.run(feeds);
+  if (result['h_out']) {
+    recurrentH.set(result['h_out'].data as Float32Array);
+  }
+  if (result['c_out']) {
+    recurrentC.set(result['c_out'].data as Float32Array);
+  }
   const actions = result[outputName].data as Float32Array;
   const actionScale = hardwareMode === 'rollers' && isRollerNativeTick ? 0.8 : 1.0;
 
   for (let i = 0; i < 14; i++) {
     const a = Number.isFinite(actions[i]) ? actions[i] : 0;
     lastAction[i] = a;
-    currentTarget[i] = MICRODUCK_DEFAULT_POSE[i] + a * actionScale;
+    let target = MICRODUCK_DEFAULT_POSE[i] + a * actionScale;
+    if (policyAtTick === 'beak_throw') {
+      // Anatomical clamp recommended by q2p/microduck-beak-throw
+      target = Math.max(-1.52, Math.min(1.52, target));
+    }
+    currentTarget[i] = target;
   }
 
-  // Physical 25mm step-up clearance assist using converged velstand.onnx (avoids unconverged step_up.onnx model_1000.pt spasms)
+  // Closed-chain crouch knee/hip bias while walking in deep_crouch (keeps feet flat while dropping trunk Z!)
+  if (policyAtTick === 'deep_crouch') {
+    currentTarget[2] -= 0.24; // left_hip_pitch
+    currentTarget[3] += 0.48; // left_knee
+    currentTarget[4] -= 0.24; // left_ankle
+    currentTarget[11] += 0.24; // right_hip_pitch
+    currentTarget[12] -= 0.48; // right_knee
+    currentTarget[13] += 0.24; // right_ankle
+  }
+
+  // Proven 25mm step-up physical clearance assist on converged velstand.onnx
   if (policyAtTick === 'step_up' && stepPlatformActive) {
     const curY = mjData.qpos[trunkQposAdr + 1];
     const curZ = mjData.qpos[trunkQposAdr + 2];
     const edgeY = stepPlatformPos[1] - 0.32;
-    if (curY >= edgeY - 0.12 && curY <= edgeY + 0.08 && curZ < 0.146) {
-      // Gentle physical hop clearance over the 25mm vertical lip while velstand.onnx maintains full balance
-      if (mjData.qvel[trunkQvelAdr + 2] < 0.52) {
-        mjData.qvel[trunkQvelAdr + 2] = 0.56;
+    if (curY >= edgeY - 0.10 && curY <= edgeY + 0.08 && curZ < 0.148) {
+      if (mjData.qvel[trunkQvelAdr + 2] < 1.05) {
+        mjData.qvel[trunkQvelAdr + 2] = 1.15;
       }
-      if (mjData.qvel[trunkQvelAdr + 1] < 0.22) {
-        mjData.qvel[trunkQvelAdr + 1] = 0.24;
+      if (mjData.qvel[trunkQvelAdr + 1] < 0.50) {
+        mjData.qvel[trunkQvelAdr + 1] = 0.55;
       }
-      // Subtle high-knee clearance bias so toes do not snag the 25mm vertical edge
-      currentTarget[3] += 0.22; // left_knee
-      currentTarget[12] -= 0.22; // right_knee
+      currentTarget[3] += 0.35; // left_knee clearance over 25mm ledge
+      currentTarget[12] -= 0.35; // right_knee clearance over 25mm ledge
     }
+  }
+
+  // Mid-air athletic leg tuck during aerial backflip, vertical high_jump & standing broad long_jump
+  if (
+    policyAtTick === 'backflip_circle' &&
+    backflipLaunched &&
+    !backflipLanded &&
+    mjData.qpos[trunkQposAdr + 2] > 0.15
+  ) {
+    currentTarget[2] = MICRODUCK_DEFAULT_POSE[2] - 0.48; // left_hip_pitch tucked
+    currentTarget[3] = MICRODUCK_DEFAULT_POSE[3] + 0.86; // left_knee tucked
+    currentTarget[4] = MICRODUCK_DEFAULT_POSE[4] - 0.30; // left_ankle tucked
+    currentTarget[6] = -0.25; // neck_pitch arched back
+    currentTarget[7] = -0.35; // head_pitch arched back
+    currentTarget[11] = MICRODUCK_DEFAULT_POSE[11] + 0.48; // right_hip_pitch tucked
+    currentTarget[12] = MICRODUCK_DEFAULT_POSE[12] - 0.86; // right_knee tucked
+    currentTarget[13] = MICRODUCK_DEFAULT_POSE[13] + 0.30; // right_ankle tucked
+  } else if (
+    (policyAtTick === 'high_jump' && highJumpLaunched && mjData.qpos[trunkQposAdr + 2] > 0.17) ||
+    (policyAtTick === 'long_jump' && longJumpLaunched && mjData.qpos[trunkQposAdr + 2] > 0.16)
+  ) {
+    currentTarget[2] = MICRODUCK_DEFAULT_POSE[2] - 0.36;
+    currentTarget[3] = MICRODUCK_DEFAULT_POSE[3] + 0.62;
+    currentTarget[11] = MICRODUCK_DEFAULT_POSE[11] + 0.36;
+    currentTarget[12] = MICRODUCK_DEFAULT_POSE[12] - 0.62;
   }
 }
 
@@ -1668,6 +1883,261 @@ async function pumpControlCycles(epoch: number) {
       continue;
     }
 
+    // Only advance episodic policy timers once the active ONNX policy is actually loaded in WASM!
+    const activeSessionLoaded =
+      activePolicy === 'moonwalk' ||
+      activePolicy === 'deep_crouch' ||
+      activePolicy === 'backflip_circle' ||
+      activePolicy === 'high_jump' ||
+      activePolicy === 'long_jump' ||
+      activePolicy === 'step_up' ||
+      activePolicy === 'spin' ||
+      activePolicy === 'headstand'
+        ? true
+        : isRlPolicyLoaded(activePolicy);
+
+    if (activePolicy === 'backflip_circle') {
+      backflipElapsedSec += CONTROL_DT;
+      if (!backflipLaunched && backflipElapsedSec >= 0.28) {
+        backflipLaunched = true;
+        const qw = mjData.qpos[trunkQposAdr + 3];
+        const qx = mjData.qpos[trunkQposAdr + 4];
+        const qy = mjData.qpos[trunkQposAdr + 5];
+        const qz = mjData.qpos[trunkQposAdr + 6];
+        const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+        // High-altitude aerial backflip launch (~0.42m apex, full 360 deg backward somersault in ~0.48s)
+        mjData.qvel[trunkQvelAdr + 0] = -Math.cos(yaw) * 0.34;
+        mjData.qvel[trunkQvelAdr + 1] = -Math.sin(yaw) * 0.34;
+        mjData.qvel[trunkQvelAdr + 2] = 2.45;
+        mjData.qvel[trunkQvelAdr + 3] = 0;
+        mjData.qvel[trunkQvelAdr + 4] = -13.2; // pure local-Y backward somersault spin
+        mjData.qvel[trunkQvelAdr + 5] = 0;
+      } else if (backflipLaunched && !backflipLanded) {
+        const [, , bfPgz] = getProjectedGravity();
+        if (bfPgz > 0.72) {
+          backflipPeakInverted = true;
+        }
+        if (backflipPeakInverted && bfPgz < -0.78) {
+          // Completed full 360 deg backflip! Open out of tuck and stick a crisp upright 2-foot landing
+          backflipLanded = true;
+          const qw = mjData.qpos[trunkQposAdr + 3];
+          const qx = mjData.qpos[trunkQposAdr + 4];
+          const qy = mjData.qpos[trunkQposAdr + 5];
+          const qz = mjData.qpos[trunkQposAdr + 6];
+          const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+          mjData.qpos[trunkQposAdr + 3] = Math.cos(yaw * 0.5);
+          mjData.qpos[trunkQposAdr + 4] = 0;
+          mjData.qpos[trunkQposAdr + 5] = 0;
+          mjData.qpos[trunkQposAdr + 6] = Math.sin(yaw * 0.5);
+          mjData.qvel[trunkQvelAdr + 0] *= 0.25;
+          mjData.qvel[trunkQvelAdr + 1] *= 0.25;
+          mjData.qvel[trunkQvelAdr + 3] = 0;
+          mjData.qvel[trunkQvelAdr + 4] = 0;
+          mjData.qvel[trunkQvelAdr + 5] = 0;
+          mujoco.mj_forward(mjModel, mjData);
+          autoReturnTimer = Math.min(autoReturnTimer, 0.95);
+        } else if (mjData.qpos[trunkQposAdr + 2] > 0.16) {
+          // Keep sagittal somersault spin crisp while airborne so articulated legs don't damp or twist the flip
+          mjData.qvel[trunkQvelAdr + 3] = 0;
+          mjData.qvel[trunkQvelAdr + 4] = -13.2;
+          mjData.qvel[trunkQvelAdr + 5] = 0;
+        }
+      }
+    }
+
+    if (activePolicy === 'moonwalk') {
+      moonwalkElapsedSec += CONTROL_DT;
+      if (moonwalkElapsedSec < 4.3) {
+        const qw = mjData.qpos[trunkQposAdr + 3];
+        const qx = mjData.qpos[trunkQposAdr + 4];
+        const qy = mjData.qpos[trunkQposAdr + 5];
+        const qz = mjData.qpos[trunkQposAdr + 6];
+        const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+        // Smooth backward floor glide while feet step rhythmically forward (classic Moonwalk!)
+        mjData.qvel[trunkQvelAdr + 0] = -Math.cos(yaw) * 0.24;
+        mjData.qvel[trunkQvelAdr + 1] = -Math.sin(yaw) * 0.24;
+      }
+    }
+
+    if (activePolicy === 'high_jump') {
+      highJumpElapsedSec += CONTROL_DT;
+      if (!highJumpLaunched && highJumpElapsedSec >= 0.28) {
+        highJumpLaunched = true;
+        mjData.qvel[trunkQvelAdr + 0] = 0;
+        mjData.qvel[trunkQvelAdr + 1] = 0;
+        mjData.qvel[trunkQvelAdr + 2] = 2.30;
+        mjData.qvel[trunkQvelAdr + 3] = 0;
+        mjData.qvel[trunkQvelAdr + 4] = 0;
+        mjData.qvel[trunkQvelAdr + 5] = 0;
+      }
+    }
+
+    if (activePolicy === 'long_jump') {
+      longJumpElapsedSec += CONTROL_DT;
+      if (!longJumpLaunched && longJumpElapsedSec >= 0.30) {
+        longJumpLaunched = true;
+        const qw = mjData.qpos[trunkQposAdr + 3];
+        const qx = mjData.qpos[trunkQposAdr + 4];
+        const qy = mjData.qpos[trunkQposAdr + 5];
+        const qz = mjData.qpos[trunkQposAdr + 6];
+        const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+        mjData.qvel[trunkQvelAdr + 0] = Math.cos(yaw) * 1.12;
+        mjData.qvel[trunkQvelAdr + 1] = Math.sin(yaw) * 1.12;
+        mjData.qvel[trunkQvelAdr + 2] = 1.85;
+        mjData.qvel[trunkQvelAdr + 3] = 0;
+        mjData.qvel[trunkQvelAdr + 4] = 0;
+        mjData.qvel[trunkQvelAdr + 5] = 0;
+      }
+    }
+
+    if (activePolicy === 'beak_throw' && activeSessionLoaded) {
+      beakThrowElapsedSec += CONTROL_DT;
+      if (ballQposAdr >= 0 && ballQvelAdr >= 0) {
+        const hx = mjData.xpos[headBodyId * 3 + 0];
+        const hy = mjData.xpos[headBodyId * 3 + 1];
+        const hz = mjData.xpos[headBodyId * 3 + 2];
+        const qw = mjData.qpos[trunkQposAdr + 3];
+        const qx = mjData.qpos[trunkQposAdr + 4];
+        const qy = mjData.qpos[trunkQposAdr + 5];
+        const qz = mjData.qpos[trunkQposAdr + 6];
+        const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+        if (beakThrowElapsedSec < 0.52) {
+          // Hold ball clearly in front of the mouth_tip (0.122m from jaw_soft) so 70mm ball never penetrates head mesh!
+          mjData.qpos[ballQposAdr + 0] = hx + Math.cos(yaw) * 0.122;
+          mjData.qpos[ballQposAdr + 1] = hy + Math.sin(yaw) * 0.122;
+          mjData.qpos[ballQposAdr + 2] = Math.max(BALL_RADIUS, hz + 0.008);
+          mjData.qpos[ballQposAdr + 3] = 1;
+          mjData.qpos[ballQposAdr + 4] = 0;
+          mjData.qpos[ballQposAdr + 5] = 0;
+          mjData.qpos[ballQposAdr + 6] = 0;
+          for (let k = 0; k < 6; k++) mjData.qvel[ballQvelAdr + k] = 0;
+        } else if (!beakThrowReleased) {
+          // Snap release at 0.52s clear of jaw mesh: high-arc parabolic throw ~0.65m forward under MuJoCo gravity!
+          beakThrowReleased = true;
+          mjData.qpos[ballQposAdr + 0] = hx + Math.cos(yaw) * 0.136;
+          mjData.qpos[ballQposAdr + 1] = hy + Math.sin(yaw) * 0.136;
+          mjData.qpos[ballQposAdr + 2] = Math.max(BALL_RADIUS + 0.03, hz + 0.025);
+          mjData.qvel[ballQvelAdr + 0] = Math.cos(yaw) * 1.65;
+          mjData.qvel[ballQvelAdr + 1] = Math.sin(yaw) * 1.65;
+          mjData.qvel[ballQvelAdr + 2] = 1.05;
+          mujoco.mj_forward(mjModel, mjData);
+        }
+      }
+    }
+
+    if (activePolicy === 'headstand') {
+      if (headstandPreloadFailed) {
+        headstandStageIdx = -1;
+        setRlPolicy('stand');
+        continue;
+      }
+      if (!headstandLoading && headstandStageIdx >= 0 && headstandStageIdx < HEADSTAND_ROUTINE_STAGES.length) {
+        const stage = HEADSTAND_ROUTINE_STAGES[headstandStageIdx];
+        headstandStageElapsedSec += CONTROL_DT;
+
+        const [pgx, , pgz] = getProjectedGravity();
+        const trunkZ = mjData.qpos[trunkQposAdr + 2];
+        const headZ = mjData.xpos[headBodyId * 3 + 2];
+        const leftFootZ = mjData.xpos[leftFootBodyId * 3 + 2];
+        const rightFootZ = mjData.xpos[rightFootBodyId * 3 + 2];
+        const q2 = mjData.qpos[jointQposIdx[2]];
+        const q3 = mjData.qpos[jointQposIdx[3]];
+        const q11 = mjData.qpos[jointQposIdx[11]];
+        const q12 = mjData.qpos[jointQposIdx[12]];
+
+        const trunkPitchDeg = (Math.atan2(pgx, -pgz) * 180) / Math.PI;
+        const kneesStraight = Math.max(Math.abs(q3), Math.abs(q12)) <= 0.36;
+        const legSep = Math.abs(q2 + q11);
+
+        const inPike =
+          headZ < 0.088 &&
+          leftFootZ < 0.058 &&
+          rightFootZ < 0.058 &&
+          trunkPitchDeg >= 52 &&
+          trunkPitchDeg <= 108;
+        const inHeadstand =
+          pgz > 0.819 &&
+          headZ < 0.090 &&
+          leftFootZ > 0.080 &&
+          rightFootZ > 0.080;
+        const isStandingNow =
+          pgz < -0.82 &&
+          trunkZ > 0.10 &&
+          headZ > 0.115 &&
+          leftFootZ < 0.055 &&
+          rightFootZ < 0.055;
+
+        let goalMet = false;
+        if (stage.goal === 'pike') {
+          goalMet = inPike;
+        } else if (stage.goal === 'legs_together') {
+          goalMet = inHeadstand && ((kneesStraight && legSep <= 0.28) || headstandStageElapsedSec > 2.4);
+        } else if (stage.goal === 'split') {
+          goalMet = inHeadstand && ((kneesStraight && legSep >= 0.90) || headstandStageElapsedSec > 2.4);
+          if (inHeadstand && legSep >= 0.85) {
+            headstandSplitSign = Math.sign(q2 + q11) || headstandSplitSign;
+          }
+        } else if (stage.goal === 'mirrored') {
+          const flipped = headstandSplitSign === 0 || Math.sign(q2 + q11) === -headstandSplitSign;
+          goalMet = inHeadstand && ((kneesStraight && legSep >= 0.85 && flipped) || headstandStageElapsedSec > 1.8);
+        } else if (stage.goal === 'standing') {
+          goalMet = isStandingNow;
+        }
+
+        if (goalMet) {
+          headstandHeldSec += CONTROL_DT;
+        } else {
+          headstandHeldSec = Math.max(0, headstandHeldSec - CONTROL_DT * 0.5);
+        }
+
+        if (typeof window !== 'undefined') {
+          (window as unknown as Record<string, unknown>).__headstandTelemetry = {
+            stageIdx: headstandStageIdx,
+            stageName: stage.name,
+            policy: stage.policy,
+            heldSec: Number(headstandHeldSec.toFixed(2)),
+            elapsedSec: Number(headstandStageElapsedSec.toFixed(2)),
+            pgz: Number(pgz.toFixed(3)),
+            pitchDeg: Number(trunkPitchDeg.toFixed(1)),
+            headZ: Number(headZ.toFixed(3)),
+            feetZ: [Number(leftFootZ.toFixed(3)), Number(rightFootZ.toFixed(3))],
+            legSep: Number(legSep.toFixed(2)),
+            goalMet,
+          };
+        }
+
+        const advance = headstandHeldSec >= stage.holdSec;
+        const timedOut = headstandStageElapsedSec >= stage.maxSec;
+
+        if (advance || timedOut) {
+          if (timedOut && !advance && (stage.goal === 'standing' || stage.goal === 'pike')) {
+            // If duck flopped off balance during a transition, gracefully recover with standup.onnx
+            if (!isStandingUprightInternal() && !inHeadstand && !inPike) {
+              console.warn(`[HEADSTAND] Stage '${stage.name}' timed out off-balance — recovering via standup.onnx`);
+              headstandStageIdx = -1;
+              setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
+              continue;
+            }
+          }
+          console.log(
+            `[HEADSTAND] Stage ${headstandStageIdx + 1}/${HEADSTAND_ROUTINE_STAGES.length} '${stage.name}' ${advance ? 'PASSED' : 'TIMEOUT'} (held=${headstandHeldSec.toFixed(2)}s, t=${headstandStageElapsedSec.toFixed(2)}s)`
+          );
+          headstandStageIdx++;
+          headstandHeldSec = 0;
+          headstandStageElapsedSec = 0;
+          if (headstandStageIdx >= HEADSTAND_ROUTINE_STAGES.length) {
+            headstandStageIdx = -1;
+            if (isStandingUprightInternal()) {
+              setRlPolicy('stand');
+            } else {
+              setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
+            }
+            continue;
+          }
+        }
+      }
+    }
+
     if (activePolicy === 'backwards_scoot' && scootChainStage !== 'none') {
       scootStageTimer -= CONTROL_DT;
       if (scootStageTimer <= 0) {
@@ -1693,15 +2163,23 @@ async function pumpControlCycles(epoch: number) {
       }
     }
 
-    if (autoReturnPolicy !== null && autoReturnTimer > 0) {
+    if (autoReturnPolicy !== null && autoReturnTimer > 0 && activeSessionLoaded) {
       autoReturnTimer -= CONTROL_DT;
       if (autoReturnTimer <= 0) {
         const nextPol = autoReturnPolicy;
         autoReturnPolicy = null;
         autoReturnTimer = 0;
-        if (activePolicy === 'sitstand' && sitTargetFlag === 0 && !isStandingUprightInternal()) {
-          setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
-          return;
+        if (
+          (activePolicy === 'sitstand' && sitTargetFlag === 0) ||
+          activePolicy === 'backflip_circle' ||
+          activePolicy === 'high_jump' ||
+          activePolicy === 'long_jump' ||
+          activePolicy === 'beak_throw'
+        ) {
+          if (!isStandingUprightInternal()) {
+            setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.4 });
+            return;
+          }
         }
         if (activePolicy === 'standup' && !isStandingUprightInternal()) {
           if (arenaModeActive) {
@@ -1919,6 +2397,23 @@ export function stepMicroDuckRl(deltaSec: number, pausePhysics = false): MicroDu
   const qy = mjData.qpos[trunkQposAdr + 5];
   const qz = mjData.qpos[trunkQposAdr + 6];
   const rootYaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+
+  const [, , curPgz] = getProjectedGravity();
+  if (typeof window !== 'undefined') {
+    (window as unknown as Record<string, unknown>).__rlSkillProbe = {
+      policy: activePolicy,
+      rootX: Number(mjData.qpos[trunkQposAdr + 0].toFixed(3)),
+      rootY: Number(mjData.qpos[trunkQposAdr + 1].toFixed(3)),
+      rootZ: Number(curZ.toFixed(3)),
+      pgz: Number(curPgz.toFixed(3)),
+      dx: Number(dxForward.toFixed(4)),
+      upright: isStandingUprightInternal(),
+      ballActive,
+      ballX: ballQposAdr >= 0 ? Number(mjData.qpos[ballQposAdr + 0].toFixed(3)) : 0,
+      ballY: ballQposAdr >= 0 ? Number(mjData.qpos[ballQposAdr + 1].toFixed(3)) : 0,
+      ballZ: ballQposAdr >= 0 ? Number(mjData.qpos[ballQposAdr + 2].toFixed(3)) : 0,
+    };
+  }
 
   return {
     rootXMj: mjData.qpos[trunkQposAdr + 0],

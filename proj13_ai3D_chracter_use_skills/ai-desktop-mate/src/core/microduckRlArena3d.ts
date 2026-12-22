@@ -21,6 +21,7 @@ import {
   hideRlBall,
   isMicroDuckFallenOrStandingUp,
   isMicroDuckRlReady,
+  isRlPolicyLoaded,
   nudgeMicroDuckPosition,
   preloadRlPolicy,
   resetMicroDuckRlAtPose,
@@ -73,15 +74,17 @@ import {
   getRealMicroDuckMouthTipWorldPos,
   setRealMicroDuckJawOverride,
 } from '../characters/microduck/microduckRealModel';
+import { createCloneMicroDuckMesh } from '../characters/microduck/microduckModel';
 
 export type RlArenaMode =
   | 'ball_kick'
+  | 'ball_duel'
   | 'ground_pick'
   | 'step_up'
   | 'slam_foraging'
   | 'roller_rink';
 
-type BallKickPhase = 'APPROACH' | 'KICK' | 'WATCH_BALL';
+type BallKickPhase = 'APPROACH' | 'PLANT_AIM' | 'KICK' | 'WATCH_BALL';
 type GroundPickStage = 'APPROACH' | 'PICK' | 'CARRY_TO_PAD' | 'DROP' | 'RECOVER';
 type StepUpStage = 'APPROACH' | 'SETTLE' | 'CLIMB' | 'CELEBRATE' | 'DESCEND';
 type RollerRinkStage = 'SLALOM' | 'LIMBO_APPROACH' | 'LIMBO_CROUCH';
@@ -142,7 +145,7 @@ const ARENA_GOAL_HEIGHT = 0.22;
 const ARENA_GOAL_DEPTH = 0.14;
 
 const BALL_RADIUS = 0.035;
-const BALL_OFFSET_X = 0.09;
+const BALL_OFFSET_X = 0.088;
 const BALL_OFFSET_ABS_Y = 0.042; // Verified symmetric left (+0.042) / right (-0.042) foot kick pockets
 
 // Collection drop pad coordinates in MuJoCo meters
@@ -184,6 +187,8 @@ let sessionElapsed = 0;
 let roundsCompleted = 0;
 let goalsScored = 0;
 let reboundShotsThisRound = 0;
+let kickContactBoosted = false;
+let kickPrevBallSpd = 0;
 let itemsCollectedCount = 0;
 let stepsClimbed = 0;
 let goalScoredThisShot = false;
@@ -195,6 +200,8 @@ let activeKickSide: 'left' | 'right' = 'right';
 // Three.js scene objects
 let arenaGroup: THREE.Group | null = null;
 let soccerGroup: THREE.Group | null = null;
+let ballDuelGroup: THREE.Group | null = null;
+let ballSharedGroup: THREE.Group | null = null;
 let pickGroup: THREE.Group | null = null;
 let stepGroup: THREE.Group | null = null;
 let stepBeaconMats: THREE.MeshStandardMaterial[] = [];
@@ -202,12 +209,89 @@ let stepLandingRingMesh: THREE.Mesh | null = null;
 let rollerRinkGroup: THREE.Group | null = null;
 let goalBackNetMesh: THREE.Mesh | null = null;
 let goalBackNetBaseX = 0;
+let duelRightNetMesh: THREE.Mesh | null = null;
+let duelRightNetBaseX = 0;
+let duelLeftNetMesh: THREE.Mesh | null = null;
+let duelLeftNetBaseX = 0;
+let duelRightPostMats: THREE.MeshStandardMaterial[] = [];
+let duelLeftPostMats: THREE.MeshStandardMaterial[] = [];
+let duelRightGoalFlash = 0;
+let duelLeftGoalFlash = 0;
+let duelScore1 = 0;
+let duelScore2 = 0;
+let duelMatchState: 'PLAYING' | 'GOAL_CELEBRATE' = 'PLAYING';
+let duelGoalScorer: 1 | 2 | 0 = 0;
+let duelStateTimer = 0;
+let duelScoreboardCanvas: HTMLCanvasElement | null = null;
+let duelScoreboardTex: THREE.CanvasTexture | null = null;
+let duelDuck1RingMesh: THREE.Mesh | null = null;
+
+interface RivalDuckPlayer {
+  xMj: number;
+  yMj: number;
+  vx: number;
+  vy: number;
+  yaw: number;
+  phase: 'CHASE' | 'PLANT' | 'KICK' | 'CELEBRATE';
+  phaseTimer: number;
+  kickSide: 'left' | 'right';
+  kickImpacted: boolean;
+  bodyBlockCooldown: number;
+  stridePhase: number;
+  rootGroup: THREE.Group;
+  duckMesh: THREE.Group;
+  legL: THREE.Object3D | null;
+  legR: THREE.Object3D | null;
+  ringMesh: THREE.Mesh;
+}
+
+let rivalDuck: RivalDuckPlayer | null = null;
+let arenaSoccerBallMesh: THREE.Group | null = null;
 let ballShadowMesh: THREE.Mesh | null = null;
 let ballTrailLine: THREE.Line | null = null;
 let ballTrailPositions: Float32Array | null = null;
 const ballTrailPts: Array<{ x: number; y: number; z: number }> = [];
 const BALL_TRAIL_MAX = 20;
 
+interface RollerConeBody {
+  homeXMj: number;
+  homeYMj: number;
+  xMj: number;
+  yMj: number;
+  zMj: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  tiltAngle: number;
+  tiltVel: number;
+  fallDirThreeY: number;
+  settled: boolean;
+  knocked: boolean;
+  hitCooldown: number;
+  rootGroup: THREE.Group;
+  fallDirPivot: THREE.Group;
+  tiltPivot: THREE.Group;
+  shadowMesh: THREE.Mesh;
+}
+
+interface RollerLimboBarBody {
+  xMj: number;
+  yMj: number;
+  zMj: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  pitch: number;
+  yaw: number;
+  vPitch: number;
+  vYaw: number;
+  knocked: boolean;
+  mesh: THREE.Mesh;
+}
+
+let rollerConeBodies: RollerConeBody[] = [];
+let rollerLimboBarBody: RollerLimboBarBody | null = null;
+let rollerPostHitCooldown = 0;
 let rollerLimboBarMat: THREE.MeshStandardMaterial | null = null;
 let leftSkateTrailLine: THREE.Line | null = null;
 let rightSkateTrailLine: THREE.Line | null = null;
@@ -219,26 +303,27 @@ const SKATE_TRAIL_MAX = 44;
 
 // Long Roller / Ice Rink S-curve 6-cone slalom & Limbo Bar runway (MuJoCo meters)
 const ROLLER_SLALOM_CONES: ReadonlyArray<{ xMj: number; yMj: number }> = [
-  { xMj: -0.24, yMj: -0.84 },
-  { xMj: 0.02, yMj: -0.50 },
-  { xMj: -0.24, yMj: -0.16 },
-  { xMj: 0.02, yMj: 0.18 },
-  { xMj: -0.24, yMj: 0.52 },
-  { xMj: 0.02, yMj: 0.84 },
+  { xMj: -0.22, yMj: -0.78 },
+  { xMj: -0.02, yMj: -0.46 },
+  { xMj: -0.22, yMj: -0.14 },
+  { xMj: -0.02, yMj: 0.18 },
+  { xMj: -0.22, yMj: 0.50 },
+  { xMj: -0.02, yMj: 0.80 },
 ];
 const ROLLER_LIMBO_X_MJ = 0.24;
 const ROLLER_LIMBO_Y_MJ = 0.0;
+const ROLLER_LIMBO_HALF_SPAN_X = 0.145;
 const ROLLER_LIMBO_HEIGHT_M = 0.155;
 const ROLLER_SLALOM_WAYPOINTS: ReadonlyArray<{ xMj: number; yMj: number }> = [
-  { xMj: -0.30, yMj: -0.96 },
-  { xMj: -0.08, yMj: -0.68 },
-  { xMj: -0.32, yMj: -0.34 },
-  { xMj: -0.08, yMj: 0.0 },
-  { xMj: -0.32, yMj: 0.34 },
-  { xMj: -0.08, yMj: 0.68 },
-  { xMj: -0.20, yMj: 1.02 },
-  { xMj: 0.22, yMj: 1.02 },
-  { xMj: ROLLER_LIMBO_X_MJ, yMj: 0.62 },
+  { xMj: -0.35, yMj: -0.96 },
+  { xMj: -0.35, yMj: -0.76 },
+  { xMj: 0.11, yMj: -0.46 },
+  { xMj: -0.35, yMj: -0.14 },
+  { xMj: 0.11, yMj: 0.18 },
+  { xMj: -0.35, yMj: 0.50 },
+  { xMj: 0.11, yMj: 0.80 },
+  { xMj: 0.22, yMj: 1.04 },
+  { xMj: ROLLER_LIMBO_X_MJ, yMj: 0.64 },
   { xMj: ROLLER_LIMBO_X_MJ, yMj: 0.34 },
 ];
 let slamGroup: THREE.Group | null = null;
@@ -414,43 +499,77 @@ export function computeArenaSteeringCmd(
   ryaw: number,
   tx: number,
   ty: number,
-  targetYaw: number
-): { vx: number; vy: number; wz: number; arrived: boolean; dist: number } {
+  targetYaw: number,
+  opts?: { posTol?: number; yawTol?: number }
+): { vx: number; vy: number; wz: number; arrived: boolean; dist: number; yawErr: number } {
+  const posTol = opts?.posTol ?? 0.056;
+  const yawTol = opts?.yawTol ?? 0.24;
   const dx = tx - rx;
   const dy = ty - ry;
   const dist = Math.hypot(dx, dy);
   const finalYawErr = wrapPi(targetYaw - ryaw);
 
-  if (dist > 0.068) {
+  if (dist > Math.max(0.068, posTol + 0.022)) {
     const angleToTarget = Math.atan2(dy, dx);
     const yawErr = wrapPi(angleToTarget - ryaw);
-    if (Math.abs(yawErr) > 0.65) {
+    if (Math.abs(yawErr) > 0.62) {
+      const turnRate = Math.max(0.68, Math.min(1.25, Math.abs(yawErr) * 1.45));
       return {
-        vx: 0.05,
+        vx: 0.04,
         vy: 0,
-        wz: THREE.MathUtils.clamp(yawErr * 1.4, -1.2, 1.2),
+        wz: Math.sign(yawErr) * turnRate,
         arrived: false,
         dist,
+        yawErr: finalYawErr,
       };
     }
-    const forwardSpeed =
-      THREE.MathUtils.clamp(dist * 0.95, 0.12, 0.24) * Math.max(0.28, Math.cos(yawErr));
+    const rawFwd =
+      THREE.MathUtils.clamp(dist * 1.15, 0.16, 0.32) * Math.max(0.42, Math.cos(yawErr));
+    const forwardSpeed = Math.max(0.13, rawFwd);
     return {
       vx: forwardSpeed,
       vy: 0,
-      wz: THREE.MathUtils.clamp(yawErr * 1.45, -1.1, 1.1),
+      wz: THREE.MathUtils.clamp(yawErr * 1.45, -1.15, 1.15),
       arrived: false,
       dist,
+      yawErr: finalYawErr,
     };
   }
 
+  const arrived = dist < posTol && Math.abs(finalYawErr) < yawTol;
+  if (arrived) {
+    return { vx: 0, vy: 0, wz: 0, arrived: true, dist, yawErr: finalYawErr };
+  }
+
+  // Fine-alignment zone: enforce minimum actuation above velstand.onnx stand deadzone
   const localFwd = Math.cos(ryaw) * dx + Math.sin(ryaw) * dy;
   const localLeft = -Math.sin(ryaw) * dx + Math.cos(ryaw) * dy;
-  const vx = THREE.MathUtils.clamp(localFwd * 1.8, -0.1, 0.12);
-  const vy = THREE.MathUtils.clamp(localLeft * 1.6, -0.08, 0.08);
-  const wz = THREE.MathUtils.clamp(finalYawErr * 1.5, -1.1, 1.1);
-  const arrived = dist < 0.062 && Math.abs(finalYawErr) < 0.26;
-  return { vx, vy, wz, arrived, dist };
+  let vx = THREE.MathUtils.clamp(localFwd * 2.4, -0.14, 0.16);
+  let vy = THREE.MathUtils.clamp(localLeft * 2.2, -0.12, 0.12);
+  let wz = THREE.MathUtils.clamp(finalYawErr * 1.9, -1.2, 1.2);
+
+  if (Math.abs(localFwd) > posTol * 0.38 && Math.abs(vx) < 0.11) {
+    vx = Math.sign(localFwd) * 0.11;
+  }
+  if (Math.abs(localLeft) > posTol * 0.38 && Math.abs(vy) < 0.085) {
+    vy = Math.sign(localLeft) * 0.085;
+  }
+  if (Math.abs(finalYawErr) > yawTol * 0.72 && Math.abs(wz) < 0.52) {
+    wz = Math.sign(finalYawErr) * 0.52;
+  }
+  if (Math.abs(vx) < 0.09 && Math.abs(vy) < 0.07 && Math.abs(wz) < 0.45) {
+    if (dist >= posTol) {
+      if (Math.abs(localFwd) >= Math.abs(localLeft)) {
+        vx = (localFwd >= 0 ? 1 : -1) * 0.115;
+      } else {
+        vy = (localLeft >= 0 ? 1 : -1) * 0.09;
+      }
+    } else {
+      wz = (finalYawErr >= 0 ? 1 : -1) * 0.56;
+    }
+  }
+
+  return { vx, vy, wz, arrived: false, dist, yawErr: finalYawErr };
 }
 
 function buildSoccerSubgroup(parent: THREE.Group) {
@@ -547,8 +666,40 @@ function buildSoccerSubgroup(parent: THREE.Group) {
   goalGroup.add(topNet);
 
   sg.add(goalGroup);
+  parent.add(sg);
+  soccerGroup = sg;
 
-  // Dynamic ground contact shadow under the 3D soccer ball
+  // Shared world-fixed soccer ball, contact shadow & motion trail (used by both ball_kick & ball_duel)
+  const bsg = new THREE.Group();
+  bsg.name = 'rl_arena_ball_shared_layer';
+  const ballGroup = new THREE.Group();
+  const radiusPx = BALL_RADIUS * MICRODUCK_METERS_TO_PX;
+  const ballSphere = new THREE.Mesh(
+    new THREE.SphereGeometry(radiusPx, 24, 18),
+    new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.36,
+      metalness: 0.06,
+    })
+  );
+  ballGroup.add(ballSphere);
+  const patchMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.40,
+    metalness: 0.08,
+  });
+  const stripe1 = new THREE.Mesh(
+    new THREE.TorusGeometry(radiusPx * 0.96, radiusPx * 0.12, 8, 24),
+    patchMat
+  );
+  ballGroup.add(stripe1);
+  const stripe2 = stripe1.clone();
+  stripe2.rotation.y = Math.PI / 2;
+  ballGroup.add(stripe2);
+  ballGroup.visible = false;
+  bsg.add(ballGroup);
+  arenaSoccerBallMesh = ballGroup;
+
   const shadowRadius = BALL_RADIUS * MICRODUCK_METERS_TO_PX * 1.15;
   ballShadowMesh = new THREE.Mesh(
     new THREE.CircleGeometry(shadowRadius, 22),
@@ -563,9 +714,8 @@ function buildSoccerSubgroup(parent: THREE.Group) {
   ballShadowMesh.rotation.x = -Math.PI / 2;
   ballShadowMesh.position.set(0, 1.8, 0);
   ballShadowMesh.visible = false;
-  sg.add(ballShadowMesh);
+  bsg.add(ballShadowMesh);
 
-  // Pre-allocated 3D ball motion trail line
   ballTrailPositions = new Float32Array(BALL_TRAIL_MAX * 3);
   const trailGeo = new THREE.BufferGeometry();
   trailGeo.setAttribute('position', new THREE.BufferAttribute(ballTrailPositions, 3));
@@ -578,11 +728,299 @@ function buildSoccerSubgroup(parent: THREE.Group) {
       opacity: 0.78,
     })
   );
-  sg.add(ballTrailLine);
+  bsg.add(ballTrailLine);
   ballTrailPts.length = 0;
 
-  parent.add(sg);
-  soccerGroup = sg;
+  parent.add(bsg);
+  ballSharedGroup = bsg;
+}
+
+function redrawDuelScoreboard(statusText?: string) {
+  if (!duelScoreboardCanvas || !duelScoreboardTex) return;
+  const ctx = duelScoreboardCanvas.getContext('2d');
+  if (!ctx) return;
+  const w = duelScoreboardCanvas.width;
+  const h = duelScoreboardCanvas.height;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.roundRect(6, 6, w - 12, h - 12, 18);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#38bdf8';
+  ctx.fillRect(14, 18, 10, h - 36);
+  ctx.fillStyle = '#f97316';
+  ctx.fillRect(w - 24, 18, 10, h - 36);
+
+  ctx.textBaseline = 'middle';
+  ctx.font = '700 22px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = '#7dd3fc';
+  ctx.textAlign = 'left';
+  ctx.fillText('VIT 1 (XANH)', 34, 48);
+  ctx.fillStyle = '#fdba74';
+  ctx.textAlign = 'right';
+  ctx.fillText('VIT 2 (DO)', w - 34, 48);
+
+  ctx.font = '800 54px system-ui, -apple-system, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#f8fafc';
+  ctx.fillText(`${duelScore1}  -  ${duelScore2}`, w * 0.5, 62);
+
+  ctx.font = '600 18px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle =
+    duelMatchState === 'GOAL_CELEBRATE'
+      ? '#facc15'
+      : 'rgba(203, 213, 225, 0.9)';
+  ctx.fillText(statusText || 'TRAN DAU 1v1 MUJOCO 3D', w * 0.5, h - 30);
+
+  duelScoreboardTex.needsUpdate = true;
+}
+
+function buildMiniGoalMesh(
+  dirSign: 1 | -1,
+  accentHex: number,
+  netHex: number
+): {
+  group: THREE.Group;
+  postMat: THREE.MeshStandardMaterial;
+  backNet: THREE.Mesh;
+  backNetBaseX: number;
+} {
+  const goalX = dirSign * ARENA_GOAL_Y * MICRODUCK_METERS_TO_PX;
+  const gw = ARENA_GOAL_HALF_W * MICRODUCK_METERS_TO_PX;
+  const gh = ARENA_GOAL_HEIGHT * MICRODUCK_METERS_TO_PX;
+  const gd = dirSign * ARENA_GOAL_DEPTH * MICRODUCK_METERS_TO_PX;
+  const postR = 6.2;
+
+  const postMat = new THREE.MeshStandardMaterial({
+    color: 0xf8fafc,
+    roughness: 0.28,
+    metalness: 0.35,
+    emissive: accentHex,
+    emissiveIntensity: 0.22,
+  });
+
+  const g = new THREE.Group();
+  g.position.set(goalX, 0, 0);
+
+  for (const sgn of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(postR, postR, gh, 14), postMat);
+    post.position.set(0, gh * 0.5, sgn * gw);
+    g.add(post);
+
+    const backPost = new THREE.Mesh(
+      new THREE.CylinderGeometry(postR * 0.72, postR * 0.72, gh * 0.92, 12),
+      postMat
+    );
+    backPost.position.set(gd, gh * 0.46, sgn * gw);
+    g.add(backPost);
+
+    const sideBar = new THREE.Mesh(
+      new THREE.CylinderGeometry(postR * 0.7, postR * 0.7, Math.abs(gd), 10),
+      postMat
+    );
+    sideBar.rotation.z = Math.PI / 2;
+    sideBar.position.set(gd * 0.5, gh * 0.94, sgn * gw);
+    g.add(sideBar);
+
+    const baseSide = new THREE.Mesh(
+      new THREE.CylinderGeometry(postR * 0.65, postR * 0.65, Math.abs(gd), 10),
+      postMat
+    );
+    baseSide.rotation.z = Math.PI / 2;
+    baseSide.position.set(gd * 0.5, postR * 0.65, sgn * gw);
+    g.add(baseSide);
+  }
+
+  const crossbar = new THREE.Mesh(
+    new THREE.CylinderGeometry(postR, postR, gw * 2 + postR * 2, 14),
+    postMat
+  );
+  crossbar.rotation.x = Math.PI / 2;
+  crossbar.position.set(0, gh, 0);
+  g.add(crossbar);
+
+  const rearBar = new THREE.Mesh(
+    new THREE.CylinderGeometry(postR * 0.72, postR * 0.72, gw * 2, 12),
+    postMat
+  );
+  rearBar.rotation.x = Math.PI / 2;
+  rearBar.position.set(gd, gh * 0.92, 0);
+  g.add(rearBar);
+
+  const rearBase = new THREE.Mesh(
+    new THREE.CylinderGeometry(postR * 0.65, postR * 0.65, gw * 2, 12),
+    postMat
+  );
+  rearBase.rotation.x = Math.PI / 2;
+  rearBase.position.set(gd, postR * 0.65, 0);
+  g.add(rearBase);
+
+  const netMat = new THREE.MeshBasicMaterial({
+    color: netHex,
+    transparent: true,
+    opacity: 0.26,
+    wireframe: true,
+  });
+  const backNet = new THREE.Mesh(new THREE.PlaneGeometry(gw * 2, gh * 0.9, 10, 6), netMat);
+  backNet.rotation.y = Math.PI / 2;
+  backNet.position.set(gd, gh * 0.45, 0);
+  g.add(backNet);
+
+  for (const sgn of [-1, 1]) {
+    const sideNet = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(gd), gh * 0.9, 5, 6), netMat);
+    sideNet.position.set(gd * 0.5, gh * 0.45, sgn * gw);
+    g.add(sideNet);
+  }
+  const topNet = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(gd), gw * 2, 5, 10), netMat);
+  topNet.rotation.x = -Math.PI / 2;
+  topNet.position.set(gd * 0.5, gh * 0.94, 0);
+  g.add(topNet);
+
+  return { group: g, postMat, backNet, backNetBaseX: gd };
+}
+
+function buildBallDuelSubgroup(parent: THREE.Group) {
+  const dg = new THREE.Group();
+  dg.name = 'rl_arena_ball_duel_layer';
+  duelRightPostMats = [];
+  duelLeftPostMats = [];
+
+  const rightGoal = buildMiniGoalMesh(1, 0xf97316, 0xfb923c);
+  duelRightPostMats.push(rightGoal.postMat);
+  duelRightNetMesh = rightGoal.backNet;
+  duelRightNetBaseX = rightGoal.backNetBaseX;
+  dg.add(rightGoal.group);
+
+  const leftGoal = buildMiniGoalMesh(-1, 0x38bdf8, 0x38bdf8);
+  duelLeftPostMats.push(leftGoal.postMat);
+  duelLeftNetMesh = leftGoal.backNet;
+  duelLeftNetBaseX = leftGoal.backNetBaseX;
+  dg.add(leftGoal.group);
+
+  const lineMat = new THREE.LineBasicMaterial({
+    color: 0xe2e8f0,
+    transparent: true,
+    opacity: 0.42,
+  });
+  const halfX = ARENA_HALF_X * MICRODUCK_METERS_TO_PX;
+  const goalY = ARENA_GOAL_Y * MICRODUCK_METERS_TO_PX;
+  const midPts = [new THREE.Vector3(0, 2.2, -halfX), new THREE.Vector3(0, 2.2, halfX)];
+  dg.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(midPts), lineMat));
+
+  const borderPts = [
+    new THREE.Vector3(-goalY, 2.0, -halfX),
+    new THREE.Vector3(goalY, 2.0, -halfX),
+    new THREE.Vector3(goalY, 2.0, halfX),
+    new THREE.Vector3(-goalY, 2.0, halfX),
+    new THREE.Vector3(-goalY, 2.0, -halfX),
+  ];
+  dg.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(borderPts), lineMat));
+
+  const centerRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.115 * MICRODUCK_METERS_TO_PX, 0.125 * MICRODUCK_METERS_TO_PX, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+    })
+  );
+  centerRing.rotation.x = -Math.PI / 2;
+  centerRing.position.set(0, 2.1, 0);
+  dg.add(centerRing);
+
+  duelDuck1RingMesh = new THREE.Mesh(
+    new THREE.RingGeometry(0.056 * MICRODUCK_METERS_TO_PX, 0.068 * MICRODUCK_METERS_TO_PX, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+    })
+  );
+  duelDuck1RingMesh.rotation.x = -Math.PI / 2;
+  duelDuck1RingMesh.position.set(0, 2.0, 0);
+  dg.add(duelDuck1RingMesh);
+
+  const sbCanvas = document.createElement('canvas');
+  sbCanvas.width = 512;
+  sbCanvas.height = 148;
+  duelScoreboardCanvas = sbCanvas;
+  const sbTex = new THREE.CanvasTexture(sbCanvas);
+  duelScoreboardTex = sbTex;
+  redrawDuelScoreboard();
+
+  const sbMat = new THREE.MeshBasicMaterial({
+    map: sbTex,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const sbPlane = new THREE.Mesh(new THREE.PlaneGeometry(250, 72), sbMat);
+  sbPlane.position.set(0, 205, -halfX * 0.72);
+  sbPlane.rotation.x = -ARENA_TILT_X * 0.82;
+  dg.add(sbPlane);
+
+  const rivalRoot = new THREE.Group();
+  const rivalMesh = createCloneMicroDuckMesh(0xfef3c7, 0xef4444);
+  rivalMesh.scale.setScalar(0.92);
+  rivalRoot.add(rivalMesh);
+
+  const rivalRing = new THREE.Mesh(
+    new THREE.RingGeometry(0.056 * MICRODUCK_METERS_TO_PX, 0.068 * MICRODUCK_METERS_TO_PX, 28),
+    new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.82,
+      side: THREE.DoubleSide,
+    })
+  );
+  rivalRing.rotation.x = -Math.PI / 2;
+  rivalRing.position.set(0, 2.0, 0);
+  rivalRoot.add(rivalRing);
+
+  const rivalShadow = new THREE.Mesh(
+    new THREE.CircleGeometry(30, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.36,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  rivalShadow.rotation.x = -Math.PI / 2;
+  rivalShadow.position.set(0, 1.5, 0);
+  rivalRoot.add(rivalShadow);
+
+  dg.add(rivalRoot);
+  rivalDuck = {
+    xMj: 0,
+    yMj: 0.34,
+    vx: 0,
+    vy: 0,
+    yaw: -Math.PI * 0.5,
+    phase: 'CHASE',
+    phaseTimer: 0,
+    kickSide: 'right',
+    kickImpacted: false,
+    bodyBlockCooldown: 0,
+    stridePhase: 0,
+    rootGroup: rivalRoot,
+    duckMesh: rivalMesh,
+    legL: rivalMesh.getObjectByName('legL') || null,
+    legR: rivalMesh.getObjectByName('legR') || null,
+    ringMesh: rivalRing,
+  };
+
+  dg.visible = false;
+  parent.add(dg);
+  ballDuelGroup = dg;
 }
 
 function clearBallTrail() {
@@ -606,9 +1044,11 @@ function clearSkateTrails() {
 function buildRollerRinkSubgroup(parent: THREE.Group) {
   const rg = new THREE.Group();
   rg.name = 'rl_arena_roller_rink_layer';
+  rollerConeBodies = [];
+  rollerLimboBarBody = null;
+  rollerPostHitCooldown = 0;
 
-  // Pure floating 3D slalom cones & Limbo Bar (no floor backdrop / rink plate)
-  // 6 Orange-White Slalom Cones along the long S-curve
+  // Pure floating 3D slalom cones & Limbo Bar (with real rigid-body collision & knock-over physics!)
   const coneOrangeMat = new THREE.MeshStandardMaterial({
     color: 0xf97316,
     roughness: 0.32,
@@ -629,15 +1069,21 @@ function buildRollerRinkSubgroup(parent: THREE.Group) {
     metalness: 0.35,
   });
   for (const c of ROLLER_SLALOM_CONES) {
-    const cg = new THREE.Group();
-    cg.position.set(c.yMj * MICRODUCK_METERS_TO_PX, 0, c.xMj * MICRODUCK_METERS_TO_PX);
+    const rootGroup = new THREE.Group();
+    rootGroup.position.set(c.yMj * MICRODUCK_METERS_TO_PX, 0, c.xMj * MICRODUCK_METERS_TO_PX);
 
+    // Nested directional & tilt pivots prevent Euler gimbal-lock helicopter spinning when fallen
+    const fallDirPivot = new THREE.Group();
+    const tiltPivot = new THREE.Group();
     const base = new THREE.Mesh(new THREE.BoxGeometry(26, 4.5, 26), coneBaseMat);
     base.position.y = 2.25;
     const cone = new THREE.Mesh(new THREE.ConeGeometry(10.5, 42, 16), coneOrangeMat);
     cone.position.y = 23.5;
     const stripe = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 7.6, 8.5, 16), coneWhiteMat);
     stripe.position.y = 24;
+    tiltPivot.add(base, cone, stripe);
+    fallDirPivot.add(tiltPivot);
+
     const shadow = new THREE.Mesh(
       new THREE.CircleGeometry(16, 18),
       new THREE.MeshBasicMaterial({
@@ -650,15 +1096,37 @@ function buildRollerRinkSubgroup(parent: THREE.Group) {
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 1.2;
-    cg.add(base, cone, stripe, shadow);
-    rg.add(cg);
+
+    rootGroup.add(fallDirPivot, shadow);
+    rg.add(rootGroup);
+
+    rollerConeBodies.push({
+      homeXMj: c.xMj,
+      homeYMj: c.yMj,
+      xMj: c.xMj,
+      yMj: c.yMj,
+      zMj: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      tiltAngle: 0,
+      tiltVel: 0,
+      fallDirThreeY: 0,
+      settled: false,
+      knocked: false,
+      hitCooldown: 0,
+      rootGroup,
+      fallDirPivot,
+      tiltPivot,
+      shadowMesh: shadow,
+    });
   }
 
-  // Limbo Bar Archway on the return straight (duck crouches underneath!)
+  // Limbo Bar Archway on the return straight (solid steel posts + detachable physical crossbar!)
   const limboX = ROLLER_LIMBO_Y_MJ * MICRODUCK_METERS_TO_PX;
   const limboZ = ROLLER_LIMBO_X_MJ * MICRODUCK_METERS_TO_PX;
   const limboH = ROLLER_LIMBO_HEIGHT_M * MICRODUCK_METERS_TO_PX;
-  const limboHalfSpanZ = 0.145 * MICRODUCK_METERS_TO_PX;
+  const limboHalfSpanZ = ROLLER_LIMBO_HALF_SPAN_X * MICRODUCK_METERS_TO_PX;
 
   const postMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
@@ -684,14 +1152,28 @@ function buildRollerRinkSubgroup(parent: THREE.Group) {
     limboGroup.add(post, foot);
   }
 
-  // Horizontal glowing crossbar spanning across Z (width of the skating lane)
+  // Horizontal glowing crossbar (world-positioned inside rg so it can physically fall & tumble if hit!)
   const bar = new THREE.Mesh(
     new THREE.CylinderGeometry(4.2, 4.2, limboHalfSpanZ * 2 + 12, 14),
     rollerLimboBarMat
   );
   bar.rotation.x = Math.PI / 2;
-  bar.position.set(0, limboH, 0);
-  limboGroup.add(bar);
+  bar.position.set(limboX, limboH, limboZ);
+  rg.add(bar);
+  rollerLimboBarBody = {
+    xMj: ROLLER_LIMBO_X_MJ,
+    yMj: ROLLER_LIMBO_Y_MJ,
+    zMj: ROLLER_LIMBO_HEIGHT_M,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    pitch: 0,
+    yaw: 0,
+    vPitch: 0,
+    vYaw: 0,
+    knocked: false,
+    mesh: bar,
+  };
 
   // Floor target zone indicator beneath the limbo bar
   const limboRing = new THREE.Mesh(
@@ -777,6 +1259,7 @@ function buildArenaStage() {
   root.scale.setScalar((appState.modelScale || 1.0) * getActiveWorldScale());
 
   buildSoccerSubgroup(root);
+  buildBallDuelSubgroup(root);
   buildPickSubgroup(root);
   buildStepSubgroup(root);
   buildRollerRinkSubgroup(root);
@@ -1510,11 +1993,48 @@ function spawnCollectiblesWave() {
   itemsCollectedCount = 0;
 }
 
-function spawnFreshArenaBall() {
-  const bx = (Math.random() - 0.5) * 0.34; // [-0.17, +0.17] m
-  const by = 0.05 + Math.random() * 0.24; // [+0.05, +0.29] m
-  activeKickSide = bx > 0.02 ? 'left' : bx < -0.02 ? 'right' : activeKickSide === 'right' ? 'left' : 'right';
-  setRlBallWorldPose(bx, by, BALL_RADIUS, 0, 0, 0);
+function spawnFreshArenaBall(robotX = 0, robotY = -0.34) {
+  // If the duck finished the previous round far forward near the goal, reset cleanly to the penalty run-up mark
+  let rxCur = robotX;
+  let ryCur = robotY;
+  if (ryCur > 0.02 || Math.abs(rxCur) > 0.26) {
+    resetMicroDuckRlAtPose(0, -0.34, Math.PI * 0.5, false);
+    rxCur = 0;
+    ryCur = -0.34;
+  }
+
+  // Spawn ball 0.30m-0.42m ahead of the duck: far enough for a crisp multi-step run-up, close enough for lively pacing
+  let bestBx = 0;
+  let bestBy = THREE.MathUtils.clamp(ryCur + 0.35, -0.02, 0.24);
+  let bestScore = -1;
+
+  for (let attempt = 0; attempt < 24; attempt++) {
+    const bx = (Math.random() - 0.5) * 0.28; // [-0.14, +0.14] m
+    const minBy = Math.max(-0.04, ryCur + 0.28);
+    const maxBy = Math.min(0.24, ryCur + 0.41);
+    const by = minBy + Math.random() * Math.max(0.06, maxBy - minBy);
+    const distRobot = Math.hypot(bx - rxCur, by - ryCur);
+    const inSweetBand = distRobot >= 0.30 && distRobot <= 0.42;
+    const score = inSweetBand ? 20 - Math.abs(distRobot - 0.35) * 10 : 10 - Math.abs(distRobot - 0.35) * 10;
+    if (score > bestScore) {
+      bestScore = score;
+      bestBx = bx;
+      bestBy = by;
+    }
+    if (inSweetBand && by - ryCur >= 0.26) {
+      break;
+    }
+  }
+
+  activeKickSide =
+    bestBx > 0.02
+      ? 'left'
+      : bestBx < -0.02
+        ? 'right'
+        : activeKickSide === 'right'
+          ? 'left'
+          : 'right';
+  setRlBallWorldPose(bestBx, bestBy, BALL_RADIUS, 0, 0, 0);
   goalScoredThisShot = false;
   reboundShotsThisRound = 0;
   clearBallTrail();
@@ -1537,12 +2057,29 @@ function disposeArenaStage() {
   }
   arenaGroup = null;
   soccerGroup = null;
+  ballDuelGroup = null;
+  ballSharedGroup = null;
+  duelRightNetMesh = null;
+  duelLeftNetMesh = null;
+  duelRightPostMats = [];
+  duelLeftPostMats = [];
+  duelScoreboardCanvas = null;
+  if (duelScoreboardTex) {
+    duelScoreboardTex.dispose();
+    duelScoreboardTex = null;
+  }
+  duelDuck1RingMesh = null;
+  rivalDuck = null;
   pickGroup = null;
   stepGroup = null;
   stepBeaconMats = [];
   stepLandingRingMesh = null;
   rollerRinkGroup = null;
+  rollerConeBodies = [];
+  rollerLimboBarBody = null;
+  rollerPostHitCooldown = 0;
   goalBackNetMesh = null;
+  arenaSoccerBallMesh = null;
   ballShadowMesh = null;
   ballTrailLine = null;
   ballTrailPositions = null;
@@ -1631,6 +2168,8 @@ export function startRlArena3d(
   }
 
   if (soccerGroup) soccerGroup.visible = mode === 'ball_kick';
+  if (ballDuelGroup) ballDuelGroup.visible = mode === 'ball_duel';
+  if (ballSharedGroup) ballSharedGroup.visible = mode === 'ball_kick' || mode === 'ball_duel';
   if (pickGroup) pickGroup.visible = mode === 'ground_pick';
   if (stepGroup) stepGroup.visible = mode === 'step_up';
   if (rollerRinkGroup) rollerRinkGroup.visible = mode === 'roller_rink';
@@ -1723,18 +2262,35 @@ export function startRlArena3d(
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
     setRlCommand({ vx: 0.08, vy: 0, wz: 0 });
     arenaSpeak('[SLAM] Đã bật MicroDuck SLAM & Navigation Studio! Vịt đang quét LiDAR khám phá mê cung...');
+  } else if (mode === 'ball_duel') {
+    setRlArenaBounds(0.36, 0.60);
+    clearCollectibles();
+    void preloadRlPolicy('ball_kick');
+    void preloadRlPolicy('ball_kick_left');
+    if (!alreadyOpen) {
+      duelScore1 = 0;
+      duelScore2 = 0;
+    }
+    duelRightGoalFlash = 0;
+    duelLeftGoalFlash = 0;
+    resetDuelKickoff('GIAO BONG 1v1 — BAT DAU!');
+    arenaSpeak('[BÓNG ĐÁ 1v1] Bắt đầu trận đấu 2 vịt 3D! Vịt 1 (Xanh - MuJoCo) đấu Vịt 2 (Đỏ) tranh bóng ghi bàn!');
   } else if (mode === 'ball_kick') {
     setRlArenaBounds(0.34, 0.56);
     clearCollectibles();
+    void preloadRlPolicy('ball_kick');
+    void preloadRlPolicy('ball_kick_left');
     goalsScored = alreadyOpen ? goalsScored : 0;
-    spawnFreshArenaBall();
+    resetMicroDuckRlAtPose(0, -0.36, Math.PI * 0.5, false);
+    spawnFreshArenaBall(0, -0.36);
     ballKickPhase = 'APPROACH';
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: 0.14, vy: 0, wz: 0 });
-    arenaSpeak('[RL-ARENA] Mở sân bóng 3D MuJoCo! Vịt đang di chuyển 3D tới chọn góc sút vào khung thành!');
+    setRlCommand({ vx: 0.16, vy: 0, wz: 0 });
+    arenaSpeak('[RL-ARENA] Mở sân bóng 3D MuJoCo! Vịt đang chạy đà chọn góc sút vào khung thành!');
   } else if (mode === 'ground_pick') {
     setRlArenaBounds(0.34, 0.56);
     hideRlBall();
+    void preloadRlPolicy('ground_pick');
     spawnCollectiblesWave();
     groundPickStage = 'APPROACH';
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
@@ -1752,6 +2308,7 @@ export function startRlArena3d(
     rollerLimboClearedThisLap = false;
     rollerLimboFlashTimer = 0;
     rollerSparkCooldown = 0;
+    resetRollerRinkProps();
     if (options?.startAtLimbo) {
       rollerRinkStage = 'LIMBO_APPROACH';
       rollerWaypointIdx = ROLLER_SLALOM_WAYPOINTS.length - 1;
@@ -1760,7 +2317,7 @@ export function startRlArena3d(
     } else {
       rollerRinkStage = 'SLALOM';
       rollerWaypointIdx = 1;
-      resetMicroDuckRlAtPose(-0.30, -0.96, Math.PI * 0.42, false);
+      resetMicroDuckRlAtPose(-0.35, -0.96, Math.PI * 0.48, false);
       arenaSpeak('[RL-ARENA] Mở đường trượt băng/Patin 3D dài 2.5m! Vịt đang lướt chữ S qua 6 cọc tiêu và luồn xà Limbo!');
     }
     setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
@@ -1774,10 +2331,10 @@ export function startRlArena3d(
     stepSuccessFlashTimer = 0;
     stepDescendLanded = false;
     void preloadRlPolicy('step_up');
-    resetMicroDuckRlAtPose(0, -0.32, Math.PI * 0.5, false);
+    resetMicroDuckRlAtPose(0, -0.18, Math.PI * 0.5, false);
     stepUpStage = 'APPROACH';
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: 0.14, vy: 0, wz: 0 });
+    setRlCommand({ vx: 0.28, vy: 0, wz: 0 });
     arenaSpeak('[RL-ARENA] Mở bệ leo bậc thềm 3D cao 25mm (có thước laser & đèn dẫn đường)! Vịt đang tiến lại mép bậc...');
   }
 
@@ -1863,7 +2420,10 @@ function updateCollectiblesVisuals(delta: number, elapsed: number) {
         arenaGroup.updateWorldMatrix(true, false);
         tmpMouthLocal.copy(tmpMouthWorld);
         arenaGroup.worldToLocal(tmpMouthLocal);
-        it.group.position.set(tmpMouthLocal.x, tmpMouthLocal.y - 11, tmpMouthLocal.z);
+        const lerpAlpha = Math.min(1, delta * 22);
+        it.group.position.x = THREE.MathUtils.lerp(it.group.position.x, tmpMouthLocal.x, lerpAlpha);
+        it.group.position.y = THREE.MathUtils.lerp(it.group.position.y, tmpMouthLocal.y - 10, lerpAlpha);
+        it.group.position.z = THREE.MathUtils.lerp(it.group.position.z, tmpMouthLocal.z, lerpAlpha);
       }
       // Steady firm grip in beak (no wild arcade spinning)
       it.propGroup.rotation.y = 0;
@@ -1922,15 +2482,843 @@ function updateCollectiblesVisuals(delta: number, elapsed: number) {
   }
 }
 
-function updateBallVisualFx(ball: {
-  x: number;
-  y: number;
-  z: number;
-  vx: number;
-  vy: number;
-  vz: number;
-  visible: boolean;
-}) {
+function resetDuelKickoff(bannerText?: string) {
+  duelMatchState = 'PLAYING';
+  duelGoalScorer = 0;
+  duelStateTimer = 0;
+  ballKickPhase = 'APPROACH';
+  phaseTimer = 0;
+  goalScoredThisShot = false;
+  kickContactBoosted = false;
+  kickPrevBallSpd = 0;
+  clearBallTrail();
+
+  resetMicroDuckRlAtPose(0, -0.34, Math.PI * 0.5, false);
+  const initBx = (Math.random() - 0.5) * 0.08;
+  setRlBallWorldPose(initBx, 0, BALL_RADIUS, 0, 0, 0);
+  setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+  setRlCommand({ vx: 0.18, vy: 0, wz: 0 });
+
+  if (rivalDuck) {
+    rivalDuck.xMj = (Math.random() - 0.5) * 0.06;
+    rivalDuck.yMj = 0.34;
+    rivalDuck.vx = 0;
+    rivalDuck.vy = 0;
+    rivalDuck.yaw = -Math.PI * 0.5;
+    rivalDuck.phase = 'CHASE';
+    rivalDuck.phaseTimer = 0;
+    rivalDuck.kickImpacted = false;
+    rivalDuck.bodyBlockCooldown = 0;
+    rivalDuck.stridePhase = 0;
+    rivalDuck.rootGroup.position.set(
+      rivalDuck.yMj * MICRODUCK_METERS_TO_PX,
+      0,
+      rivalDuck.xMj * MICRODUCK_METERS_TO_PX
+    );
+    rivalDuck.duckMesh.position.y = 0;
+    rivalDuck.duckMesh.rotation.set(0, rivalDuck.yaw, 0);
+    if (rivalDuck.legL) rivalDuck.legL.rotation.x = 0;
+    if (rivalDuck.legR) rivalDuck.legR.rotation.x = 0;
+  }
+  redrawDuelScoreboard(bannerText || `TI SO ${duelScore1} - ${duelScore2} | TRAN DAU 1v1`);
+}
+
+function updateBallDuelMode(
+  frame: MicroDuckRlFrame,
+  ball: { x: number; y: number; z: number; vx: number; vy: number; vz: number; visible: boolean },
+  delta: number,
+  elapsed: number
+) {
+  const dt = Math.min(0.033, Math.max(0.001, delta));
+  const rx = frame.rootXMj;
+  const ry = frame.rootYMj;
+  const ryaw = frame.rootYawMj;
+  duelStateTimer += dt;
+
+  updateBallVisualFx(ball, frame);
+
+  // Sync Blue team ring under Duck #1
+  if (duelDuck1RingMesh) {
+    duelDuck1RingMesh.position.set(ry * MICRODUCK_METERS_TO_PX, 2.0, rx * MICRODUCK_METERS_TO_PX);
+    duelDuck1RingMesh.scale.setScalar(1 + Math.sin(elapsed * 5.0) * 0.07);
+  }
+
+  // Goal net ripple & post glow FX for both goals
+  if (duelRightGoalFlash > 0) {
+    duelRightGoalFlash = Math.max(0, duelRightGoalFlash - dt);
+    const p = Math.sin(duelRightGoalFlash * 22) * 0.5 + 0.5;
+    for (const m of duelRightPostMats) {
+      m.emissive.setHex(duelRightGoalFlash > 0.05 ? 0xfacc15 : 0xf97316);
+      m.emissiveIntensity = duelRightGoalFlash > 0.05 ? 0.55 + p * 0.45 : 0.22;
+    }
+    if (duelRightNetMesh) {
+      duelRightNetMesh.position.x =
+        duelRightNetBaseX +
+        (duelRightGoalFlash > 0.05 ? Math.sin(duelRightGoalFlash * 28) * 11 * (duelRightGoalFlash / 1.85) : 0);
+    }
+  } else if (duelRightNetMesh && duelRightNetMesh.position.x !== duelRightNetBaseX) {
+    duelRightNetMesh.position.x = duelRightNetBaseX;
+  }
+
+  if (duelLeftGoalFlash > 0) {
+    duelLeftGoalFlash = Math.max(0, duelLeftGoalFlash - dt);
+    const p = Math.sin(duelLeftGoalFlash * 22) * 0.5 + 0.5;
+    for (const m of duelLeftPostMats) {
+      m.emissive.setHex(duelLeftGoalFlash > 0.05 ? 0xfacc15 : 0x38bdf8);
+      m.emissiveIntensity = duelLeftGoalFlash > 0.05 ? 0.55 + p * 0.45 : 0.22;
+    }
+    if (duelLeftNetMesh) {
+      duelLeftNetMesh.position.x =
+        duelLeftNetBaseX -
+        (duelLeftGoalFlash > 0.05 ? Math.sin(duelLeftGoalFlash * 28) * 11 * (duelLeftGoalFlash / 1.85) : 0);
+    }
+  } else if (duelLeftNetMesh && duelLeftNetMesh.position.x !== duelLeftNetBaseX) {
+    duelLeftNetMesh.position.x = duelLeftNetBaseX;
+  }
+
+  if (duelMatchState === 'GOAL_CELEBRATE') {
+    // Animate Rival Duck #2 celebration hop-spin (if Duck #2 scored) or slump
+    if (rivalDuck) {
+      if (duelGoalScorer === 2) {
+        rivalDuck.yaw = wrapPi(rivalDuck.yaw + dt * 5.2);
+        rivalDuck.duckMesh.position.y = Math.abs(Math.sin(duelStateTimer * 8.5)) * 22;
+        if (rivalDuck.legL) rivalDuck.legL.rotation.x = Math.sin(duelStateTimer * 14) * 0.45;
+        if (rivalDuck.legR) rivalDuck.legR.rotation.x = -Math.sin(duelStateTimer * 14) * 0.45;
+      } else {
+        rivalDuck.duckMesh.position.y = 0;
+        if (rivalDuck.legL) rivalDuck.legL.rotation.x = 0;
+        if (rivalDuck.legR) rivalDuck.legR.rotation.x = 0;
+      }
+      rivalDuck.duckMesh.rotation.set(0, rivalDuck.yaw, 0);
+    }
+
+    // Keep ball inside goal net
+    let bx = ball.x;
+    let by = ball.y;
+    let bvx = ball.vx;
+    let bvy = ball.vy;
+    let hitNet = false;
+    if (duelGoalScorer === 1) {
+      if (by > ARENA_GOAL_Y + ARENA_GOAL_DEPTH - BALL_RADIUS) {
+        by = ARENA_GOAL_Y + ARENA_GOAL_DEPTH - BALL_RADIUS;
+        bvy = -Math.abs(bvy) * 0.3;
+        hitNet = true;
+      }
+    } else if (duelGoalScorer === 2) {
+      if (by < -(ARENA_GOAL_Y + ARENA_GOAL_DEPTH - BALL_RADIUS)) {
+        by = -(ARENA_GOAL_Y + ARENA_GOAL_DEPTH - BALL_RADIUS);
+        bvy = Math.abs(bvy) * 0.3;
+        hitNet = true;
+      }
+    }
+    if (Math.abs(bx) > ARENA_GOAL_HALF_W - BALL_RADIUS) {
+      bx = Math.sign(bx) * (ARENA_GOAL_HALF_W - BALL_RADIUS);
+      bvx = -bvx * 0.4;
+      hitNet = true;
+    }
+    if (hitNet) {
+      setRlBallWorldPose(bx, by, Math.max(BALL_RADIUS, ball.z), bvx, bvy, ball.vz * 0.7);
+    }
+
+    if (duelStateTimer >= 2.55) {
+      roundsCompleted++;
+      resetDuelKickoff();
+    }
+    return;
+  }
+
+  // --- LIVE 1v1 MATCH: GOAL DETECTION & SIDELINE PHYSICS ---
+  if (ball.y >= ARENA_GOAL_Y - 0.015 && Math.abs(ball.x) <= ARENA_GOAL_HALF_W) {
+    duelScore1++;
+    duelMatchState = 'GOAL_CELEBRATE';
+    duelGoalScorer = 1;
+    duelStateTimer = 0;
+    duelRightGoalFlash = 1.95;
+    const gScr = projectMjToScreen(0, ARENA_GOAL_Y + 0.04, 0.1);
+    spawnParticles(gScr.x, gScr.y, 26, 0x38bdf8);
+    spawnShockwave(gScr.x, gScr.y, 0xfacc15);
+    playSuccessChimeSound(gScr.x);
+    playDuckQuackSound(appState.posX);
+    appState.setExpression('happy', 3.0);
+    appState.changeMood(8);
+    setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 1.8 });
+    redrawDuelScoreboard(`VAO!! VIT 1 GHI BAN (${duelScore1} - ${duelScore2})`);
+    arenaSpeak(`[BÓNG ĐÁ 1v1] VÀO!! Vịt 1 (Xanh) ghi bàn! Tỉ số: ${duelScore1} - ${duelScore2}`);
+    return;
+  }
+
+  if (ball.y <= -(ARENA_GOAL_Y - 0.015) && Math.abs(ball.x) <= ARENA_GOAL_HALF_W) {
+    duelScore2++;
+    duelMatchState = 'GOAL_CELEBRATE';
+    duelGoalScorer = 2;
+    duelStateTimer = 0;
+    duelLeftGoalFlash = 1.95;
+    const gScr = projectMjToScreen(0, -(ARENA_GOAL_Y + 0.04), 0.1);
+    spawnParticles(gScr.x, gScr.y, 26, 0xf97316);
+    spawnShockwave(gScr.x, gScr.y, 0xef4444);
+    playSuccessChimeSound(gScr.x);
+    appState.setExpression('surprised', 2.4);
+    setRlPolicy('stand');
+    setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.25 });
+    redrawDuelScoreboard(`VAO!! VIT 2 GHI BAN (${duelScore1} - ${duelScore2})`);
+    arenaSpeak(`[BÓNG ĐÁ 1v1] VÀO!! Vịt 2 (Đỏ) sút tung lưới! Tỉ số: ${duelScore1} - ${duelScore2}`);
+    return;
+  }
+
+  // Bounce ball off sidelines & backline walls outside goal mouth
+  {
+    let bx = ball.x;
+    let by = ball.y;
+    let bvx = ball.vx;
+    let bvy = ball.vy;
+    let bounced = false;
+    if (bx > ARENA_HALF_X - BALL_RADIUS) {
+      bx = ARENA_HALF_X - BALL_RADIUS;
+      bvx = -Math.abs(bvx) * 0.72;
+      bounced = true;
+    } else if (bx < -ARENA_HALF_X + BALL_RADIUS) {
+      bx = -ARENA_HALF_X + BALL_RADIUS;
+      bvx = Math.abs(bvx) * 0.72;
+      bounced = true;
+    }
+    if (Math.abs(bx) > ARENA_GOAL_HALF_W - BALL_RADIUS * 0.5) {
+      if (by > ARENA_GOAL_Y - BALL_RADIUS) {
+        by = ARENA_GOAL_Y - BALL_RADIUS;
+        bvy = -Math.abs(bvy) * 0.72;
+        bounced = true;
+      } else if (by < -(ARENA_GOAL_Y - BALL_RADIUS)) {
+        by = -(ARENA_GOAL_Y - BALL_RADIUS);
+        bvy = Math.abs(bvy) * 0.72;
+        bounced = true;
+      }
+    }
+    if (bounced) {
+      setRlBallWorldPose(bx, by, Math.max(BALL_RADIUS, ball.z), bvx, bvy, ball.vz * 0.8);
+    }
+  }
+
+  // --- DUCK #1 (REAL MUJOCO ONNX — TEAM XANH, ATTACKING RIGHT GOAL +Y_mj) ---
+  if (ballKickPhase === 'APPROACH') {
+    const aimYaw = Math.atan2(ARENA_GOAL_Y - ball.y, 0 - ball.x);
+    const bdx = ball.x - rx;
+    const bdy = ball.y - ry;
+    const ballDistNow = Math.hypot(bdx, bdy);
+    const localBallFwd = Math.cos(ryaw) * bdx + Math.sin(ryaw) * bdy;
+    const localBallLeft = -Math.sin(ryaw) * bdx + Math.cos(ryaw) * bdy;
+
+    if (ballDistNow <= 0.16 && localBallFwd > 0.02) {
+      const leftErr = Math.abs(localBallLeft - BALL_OFFSET_ABS_Y);
+      const rightErr = Math.abs(localBallLeft + BALL_OFFSET_ABS_Y);
+      if (leftErr + 0.022 < rightErr) activeKickSide = 'left';
+      else if (rightErr + 0.022 < leftErr) activeKickSide = 'right';
+    }
+
+    const kickOffY = activeKickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
+    const desiredRx = THREE.MathUtils.clamp(
+      ball.x - Math.cos(aimYaw) * BALL_OFFSET_X + Math.sin(aimYaw) * kickOffY,
+      -ARENA_HALF_X + 0.08,
+      ARENA_HALF_X - 0.08
+    );
+    const desiredRy = THREE.MathUtils.clamp(
+      ball.y - Math.sin(aimYaw) * BALL_OFFSET_X - Math.cos(aimYaw) * kickOffY,
+      -ARENA_GOAL_Y + 0.10,
+      ARENA_GOAL_Y - 0.10
+    );
+
+    // Circle around ball if Duck #1 is on the right (+Y) side of the ball so it attacks Right Goal cleanly
+    let navX = desiredRx;
+    let navY = desiredRy;
+    let navYaw = aimYaw;
+    const robotAheadOfBall = (rx - ball.x) * Math.cos(aimYaw) + (ry - ball.y) * Math.sin(aimYaw);
+    let detour = false;
+    if (robotAheadOfBall > -0.02 && ballDistNow < 0.28) {
+      detour = true;
+      const sideSign = rx >= ball.x ? 1 : -1;
+      navX = THREE.MathUtils.clamp(ball.x + sideSign * 0.16, -ARENA_HALF_X + 0.07, ARENA_HALF_X - 0.07);
+      navY = THREE.MathUtils.clamp(ball.y - 0.13, -ARENA_GOAL_Y + 0.10, ARENA_GOAL_Y - 0.10);
+      navYaw = Math.atan2(navY - ry, navX - rx);
+    }
+
+    const steer = computeArenaSteeringCmd(rx, ry, ryaw, navX, navY, navYaw, {
+      posTol: 0.044,
+      yawTol: 0.24,
+    });
+    setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+    setRlCommand({
+      vx: steer.vx,
+      vy: steer.vy,
+      wz: steer.wz,
+      headYaw: THREE.MathUtils.clamp(wrapPi(Math.atan2(bdy, bdx) - ryaw) * 0.7, -0.45, 0.45),
+      headPitch: 0.22,
+      neckPitch: -0.05,
+      bodyZ: 0,
+      bodyPitch: 0,
+      bodyRoll: 0,
+    });
+
+    const aimYawErrNow = Math.abs(wrapPi(aimYaw - ryaw));
+    const inFootPocket =
+      !detour &&
+      localBallFwd >= 0.054 &&
+      localBallFwd <= 0.128 &&
+      Math.abs(localBallLeft - kickOffY) <= 0.042 &&
+      aimYawErrNow <= 0.28;
+
+    if (inFootPocket || (!detour && steer.arrived && ballDistNow <= 0.135)) {
+      ballKickPhase = 'PLANT_AIM';
+      phaseTimer = 0;
+      const kickPol = activeKickSide === 'left' ? 'ball_kick_left' : 'ball_kick';
+      void preloadRlPolicy(kickPol);
+      setRlPolicy('stand');
+      setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.26, headYaw: 0 });
+    }
+  } else if (ballKickPhase === 'PLANT_AIM') {
+    const kickPolicy = activeKickSide === 'left' ? 'ball_kick_left' : 'ball_kick';
+    void preloadRlPolicy(kickPolicy);
+    const kickOffY = activeKickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
+    const bdx = ball.x - rx;
+    const bdy = ball.y - ry;
+    const localBallFwd = Math.cos(ryaw) * bdx + Math.sin(ryaw) * bdy;
+    const localBallLeft = -Math.sin(ryaw) * bdx + Math.cos(ryaw) * bdy;
+    setRlPolicy('stand');
+    setRlCommand({
+      vx: 0,
+      vy: 0,
+      wz: 0,
+      headYaw: THREE.MathUtils.clamp(wrapPi(Math.atan2(bdy, bdx) - ryaw) * 0.7, -0.35, 0.35),
+      headPitch: 0.28,
+    });
+    const inReach =
+      localBallFwd >= 0.046 &&
+      localBallFwd <= 0.138 &&
+      Math.abs(localBallLeft - kickOffY) <= 0.058;
+    if (!inReach) {
+      ballKickPhase = 'APPROACH';
+      phaseTimer = 0;
+      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+    } else if ((phaseTimer >= 0.22 && isRlPolicyLoaded(kickPolicy)) || phaseTimer >= 1.2) {
+      ballKickPhase = 'KICK';
+      phaseTimer = 0;
+      kickContactBoosted = false;
+      kickPrevBallSpd = Math.hypot(ball.vx, ball.vy);
+      setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.18, headYaw: 0 });
+      setRlPolicy(kickPolicy, { preserveBallPos: true, autoReturnPolicy: null, durationSec: 0 });
+      playWhooshSound(appState.posX);
+    }
+  } else if (ballKickPhase === 'KICK') {
+    const curBallSpd = Math.hypot(ball.vx, ball.vy);
+    const ballDistKick = Math.hypot(ball.x - rx, ball.y - ry);
+    const impactDelta = curBallSpd - kickPrevBallSpd;
+    if (
+      !kickContactBoosted &&
+      phaseTimer >= 0.22 &&
+      ballDistKick <= 0.15 &&
+      impactDelta >= 0.045 &&
+      curBallSpd >= 0.08
+    ) {
+      kickContactBoosted = true;
+      const shotScr = projectMjToScreen(ball.x, ball.y, BALL_RADIUS + 0.02);
+      spawnParticles(shotScr.x, shotScr.y, 12, 0x38bdf8);
+      spawnShockwave(shotScr.x, shotScr.y, 0xfacc15);
+      if (curBallSpd < 0.76) {
+        const rawDir = Math.atan2(ball.vy, ball.vx);
+        const targetSpd = THREE.MathUtils.clamp(curBallSpd * 3.8, 0.64, 0.94);
+        setRlBallWorldPose(
+          ball.x,
+          ball.y,
+          Math.max(BALL_RADIUS, ball.z),
+          Math.cos(rawDir) * targetSpd,
+          Math.sin(rawDir) * targetSpd,
+          Math.max(ball.vz, 0.11)
+        );
+      }
+    }
+    kickPrevBallSpd = curBallSpd;
+    if (phaseTimer > 1.35) {
+      ballKickPhase = 'APPROACH';
+      phaseTimer = 0;
+      setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+    }
+  }
+
+  // --- DUCK #2 (AI RIVAL 3D MICRODUCK — TEAM ĐỎ, ATTACKING LEFT GOAL -Y_mj) ---
+  if (rivalDuck) {
+    const rd = rivalDuck;
+    rd.phaseTimer += dt;
+    if (rd.bodyBlockCooldown > 0) rd.bodyBlockCooldown = Math.max(0, rd.bodyBlockCooldown - dt);
+
+    // Physical duck-vs-duck shoulder collision (never clip through each other!)
+    const ddX = rd.xMj - rx;
+    const ddY = rd.yMj - ry;
+    const ddDist = Math.hypot(ddX, ddY);
+    const minDuckSep = 0.142;
+    if (ddDist < minDuckSep && ddDist > 1e-4) {
+      const nx = ddX / ddDist;
+      const ny = ddY / ddDist;
+      const overlap = minDuckSep - ddDist;
+      rd.xMj += nx * overlap * 0.6;
+      rd.yMj += ny * overlap * 0.6;
+      nudgeMicroDuckPosition(-nx * overlap * 0.4, -ny * overlap * 0.4);
+      rd.vx += nx * 0.12;
+      rd.vy += ny * 0.12;
+    }
+
+    // Physical ball-vs-RivalDuck body deflection / goalkeeper block!
+    const rbX = ball.x - rd.xMj;
+    const rbY = ball.y - rd.yMj;
+    const rbDist = Math.hypot(rbX, rbY);
+    const ballSpeedNow = Math.hypot(ball.vx, ball.vy);
+    if (
+      rbDist < 0.082 &&
+      rbDist > 1e-4 &&
+      rd.phase !== 'KICK' &&
+      rd.bodyBlockCooldown <= 0 &&
+      ballSpeedNow > 0.16
+    ) {
+      const nx = rbX / rbDist;
+      const ny = rbY / rbDist;
+      const relVn = (ball.vx - rd.vx) * nx + (ball.vy - rd.vy) * ny;
+      if (relVn < 0) {
+        rd.bodyBlockCooldown = 0.25;
+        const bounceVx = ball.vx - 1.65 * relVn * nx + rd.vx * 0.35;
+        const bounceVy = ball.vy - 1.65 * relVn * ny + rd.vy * 0.35;
+        setRlBallWorldPose(
+          rd.xMj + nx * 0.086,
+          rd.yMj + ny * 0.086,
+          Math.max(BALL_RADIUS, ball.z),
+          bounceVx,
+          bounceVy,
+          0.08
+        );
+        const blkScr = projectMjToScreen(ball.x, ball.y, BALL_RADIUS + 0.02);
+        spawnParticles(blkScr.x, blkScr.y, 10, 0xf97316);
+        playWhooshSound(blkScr.x);
+      }
+    }
+
+    // Rival Duck #2 Tactical AI (Attack Left Goal -Y_mj, defend Right Goal +Y_mj)
+    const aimLeftYaw = Math.atan2(-ARENA_GOAL_Y - ball.y, 0 - ball.x);
+    if (rd.phase === 'CHASE') {
+      // Goalkeeper intercept if Duck #1 just fired a fast shot toward Right Goal
+      const shotComingRight = ball.vy > 0.26 && ball.y > -0.05;
+      let targetX: number;
+      let targetY: number;
+      let targetYaw: number;
+
+      if (shotComingRight) {
+        const timeToLine = Math.max(0.05, (0.50 - ball.y) / Math.max(0.25, ball.vy));
+        targetX = THREE.MathUtils.clamp(ball.x + ball.vx * timeToLine, -ARENA_GOAL_HALF_W, ARENA_GOAL_HALF_W);
+        targetY = 0.50;
+        targetYaw = -Math.PI * 0.5;
+      } else {
+        const kickOffY = rd.kickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
+        const pktX = THREE.MathUtils.clamp(
+          ball.x - Math.cos(aimLeftYaw) * 0.086 + Math.sin(aimLeftYaw) * kickOffY,
+          -ARENA_HALF_X + 0.08,
+          ARENA_HALF_X - 0.08
+        );
+        const pktY = THREE.MathUtils.clamp(
+          ball.y - Math.sin(aimLeftYaw) * 0.086 - Math.cos(aimLeftYaw) * kickOffY,
+          -ARENA_GOAL_Y + 0.12,
+          ARENA_GOAL_Y - 0.10
+        );
+        // If Rival Duck #2 is on the wrong (-Y) side of the ball, circle smoothly around to the +Y side
+        const rivalAheadOfBall =
+          (rd.xMj - ball.x) * Math.cos(aimLeftYaw) + (rd.yMj - ball.y) * Math.sin(aimLeftYaw);
+        if (rivalAheadOfBall > -0.02 && rbDist < 0.26) {
+          const sideSign = rd.xMj >= ball.x ? 1 : -1;
+          targetX = THREE.MathUtils.clamp(ball.x + sideSign * 0.16, -ARENA_HALF_X + 0.08, ARENA_HALF_X - 0.08);
+          targetY = THREE.MathUtils.clamp(ball.y + 0.13, -ARENA_GOAL_Y + 0.12, ARENA_GOAL_Y - 0.10);
+          targetYaw = Math.atan2(targetY - rd.yMj, targetX - rd.xMj);
+        } else {
+          targetX = pktX;
+          targetY = pktY;
+          targetYaw = aimLeftYaw;
+        }
+      }
+
+      const tdx = targetX - rd.xMj;
+      const tdy = targetY - rd.yMj;
+      const tDist = Math.hypot(tdx, tdy);
+      const maxSpd = shotComingRight ? 0.27 : 0.22;
+      const desVx = tDist > 0.02 ? (tdx / tDist) * Math.min(maxSpd, tDist * 2.2) : 0;
+      const desVy = tDist > 0.02 ? (tdy / tDist) * Math.min(maxSpd, tDist * 2.2) : 0;
+      rd.vx = THREE.MathUtils.lerp(rd.vx, desVx, Math.min(1, dt * 6.5));
+      rd.vy = THREE.MathUtils.lerp(rd.vy, desVy, Math.min(1, dt * 6.5));
+
+      const moveSpd = Math.hypot(rd.vx, rd.vy);
+      const desiredHeading = tDist > 0.10 ? Math.atan2(tdy, tdx) : targetYaw;
+      const yawDiff = wrapPi(desiredHeading - rd.yaw);
+      rd.yaw = wrapPi(rd.yaw + THREE.MathUtils.clamp(yawDiff, -4.2 * dt, 4.2 * dt));
+
+      // Check if Rival Duck #2 is lined up right behind the ball ready to strike toward Left Goal
+      const localFwd = Math.cos(rd.yaw) * rbX + Math.sin(rd.yaw) * rbY;
+      const localLeft = -Math.sin(rd.yaw) * rbX + Math.cos(rd.yaw) * rbY;
+      if (
+        !shotComingRight &&
+        localFwd >= 0.050 &&
+        localFwd <= 0.125 &&
+        Math.abs(localLeft) <= 0.068 &&
+        Math.abs(wrapPi(aimLeftYaw - rd.yaw)) <= 0.34
+      ) {
+        rd.kickSide = localLeft >= 0 ? 'left' : 'right';
+        rd.phase = 'PLANT';
+        rd.phaseTimer = 0;
+      }
+
+      // Bipedal walk cycle animation synced to ground speed
+      rd.stridePhase += dt * (4.0 + moveSpd * 34);
+      const swing = Math.min(0.62, moveSpd * 2.8) * Math.sin(rd.stridePhase);
+      if (rd.legL) rd.legL.rotation.x = swing;
+      if (rd.legR) rd.legR.rotation.x = -swing;
+      rd.duckMesh.position.y = Math.abs(Math.sin(rd.stridePhase)) * Math.min(6, moveSpd * 24);
+      rd.duckMesh.rotation.z = Math.sin(rd.stridePhase) * Math.min(0.08, moveSpd * 0.35);
+    } else if (rd.phase === 'PLANT') {
+      rd.vx *= Math.exp(-10 * dt);
+      rd.vy *= Math.exp(-10 * dt);
+      const yawDiff = wrapPi(aimLeftYaw - rd.yaw);
+      rd.yaw = wrapPi(rd.yaw + THREE.MathUtils.clamp(yawDiff, -5.0 * dt, 5.0 * dt));
+      if (rd.legL) rd.legL.rotation.x = THREE.MathUtils.lerp(rd.legL.rotation.x, 0, dt * 12);
+      if (rd.legR) rd.legR.rotation.x = THREE.MathUtils.lerp(rd.legR.rotation.x, 0, dt * 12);
+      rd.duckMesh.position.y = 0;
+      rd.duckMesh.rotation.z = 0;
+
+      if (rbDist > 0.16) {
+        rd.phase = 'CHASE';
+        rd.phaseTimer = 0;
+      } else if (rd.phaseTimer >= 0.22) {
+        rd.phase = 'KICK';
+        rd.phaseTimer = 0;
+        rd.kickImpacted = false;
+        playWhooshSound(projectMjToScreen(rd.xMj, rd.yMj, 0.05).x);
+      }
+    } else if (rd.phase === 'KICK') {
+      rd.vx *= Math.exp(-12 * dt);
+      rd.vy *= Math.exp(-12 * dt);
+      const u = Math.min(1, rd.phaseTimer / 0.56);
+      // Backswing (0..0.38) -> crisp forward strike (0.38..0.62) -> follow-through recovery (0.62..1.0)
+      let legAng = 0;
+      if (u < 0.38) {
+        legAng = THREE.MathUtils.lerp(0, 0.68, u / 0.38);
+      } else if (u < 0.62) {
+        legAng = THREE.MathUtils.lerp(0.68, -0.92, (u - 0.38) / 0.24);
+      } else {
+        legAng = THREE.MathUtils.lerp(-0.92, 0, (u - 0.62) / 0.38);
+      }
+      const kickLeg = rd.kickSide === 'left' ? rd.legL : rd.legR;
+      const plantLeg = rd.kickSide === 'left' ? rd.legR : rd.legL;
+      if (kickLeg) kickLeg.rotation.x = legAng;
+      if (plantLeg) plantLeg.rotation.x = 0.08;
+      rd.duckMesh.position.y = Math.sin(u * Math.PI) * 5;
+      rd.duckMesh.rotation.z = (rd.kickSide === 'left' ? -1 : 1) * Math.sin(u * Math.PI) * 0.16;
+
+      // Exact physical foot-strike impact moment
+      if (!rd.kickImpacted && u >= 0.46) {
+        rd.kickImpacted = true;
+        if (rbDist <= 0.145) {
+          const shotAim = aimLeftYaw + (Math.random() - 0.5) * 0.26;
+          const shotSpd = 0.72 + Math.random() * 0.18;
+          setRlBallWorldPose(
+            ball.x,
+            ball.y,
+            Math.max(BALL_RADIUS, ball.z),
+            Math.cos(shotAim) * shotSpd,
+            Math.sin(shotAim) * shotSpd,
+            0.12
+          );
+          const sScr = projectMjToScreen(ball.x, ball.y, BALL_RADIUS + 0.02);
+          spawnParticles(sScr.x, sScr.y, 12, 0xf97316);
+          spawnShockwave(sScr.x, sScr.y, 0xef4444);
+        }
+      }
+
+      if (rd.phaseTimer >= 0.62) {
+        rd.phase = 'CHASE';
+        rd.phaseTimer = 0;
+        rd.duckMesh.rotation.z = 0;
+        rd.duckMesh.position.y = 0;
+      }
+    }
+
+    // Integrate Rival Duck #2 position & keep inside pitch
+    rd.xMj = THREE.MathUtils.clamp(rd.xMj + rd.vx * dt, -ARENA_HALF_X + 0.07, ARENA_HALF_X - 0.07);
+    rd.yMj = THREE.MathUtils.clamp(rd.yMj + rd.vy * dt, -ARENA_GOAL_Y + 0.09, ARENA_GOAL_Y - 0.09);
+
+    rd.rootGroup.position.set(
+      rd.yMj * MICRODUCK_METERS_TO_PX,
+      0,
+      rd.xMj * MICRODUCK_METERS_TO_PX
+    );
+    rd.duckMesh.rotation.y = rd.yaw;
+    rd.ringMesh.scale.setScalar(1 + Math.sin(elapsed * 5.0 + 1.5) * 0.07);
+  }
+}
+
+function resetRollerRinkProps() {
+  rollerPostHitCooldown = 0;
+  for (const c of rollerConeBodies) {
+    c.xMj = c.homeXMj;
+    c.yMj = c.homeYMj;
+    c.zMj = 0;
+    c.vx = 0;
+    c.vy = 0;
+    c.vz = 0;
+    c.tiltAngle = 0;
+    c.tiltVel = 0;
+    c.fallDirThreeY = 0;
+    c.settled = false;
+    c.knocked = false;
+    c.hitCooldown = 0;
+    c.rootGroup.position.set(c.yMj * MICRODUCK_METERS_TO_PX, 0, c.xMj * MICRODUCK_METERS_TO_PX);
+    c.fallDirPivot.position.set(0, 0, 0);
+    c.fallDirPivot.rotation.set(0, 0, 0);
+    c.tiltPivot.position.set(0, 0, 0);
+    c.tiltPivot.rotation.set(0, 0, 0);
+    c.shadowMesh.scale.setScalar(1);
+    (c.shadowMesh.material as THREE.MeshBasicMaterial).opacity = 0.34;
+  }
+  if (rollerLimboBarBody) {
+    rollerLimboBarBody.xMj = ROLLER_LIMBO_X_MJ;
+    rollerLimboBarBody.yMj = ROLLER_LIMBO_Y_MJ;
+    rollerLimboBarBody.zMj = ROLLER_LIMBO_HEIGHT_M;
+    rollerLimboBarBody.vx = 0;
+    rollerLimboBarBody.vy = 0;
+    rollerLimboBarBody.vz = 0;
+    rollerLimboBarBody.pitch = 0;
+    rollerLimboBarBody.yaw = 0;
+    rollerLimboBarBody.vPitch = 0;
+    rollerLimboBarBody.vYaw = 0;
+    rollerLimboBarBody.knocked = false;
+    rollerLimboBarBody.mesh.position.set(
+      ROLLER_LIMBO_Y_MJ * MICRODUCK_METERS_TO_PX,
+      ROLLER_LIMBO_HEIGHT_M * MICRODUCK_METERS_TO_PX,
+      ROLLER_LIMBO_X_MJ * MICRODUCK_METERS_TO_PX
+    );
+    rollerLimboBarBody.mesh.rotation.set(Math.PI / 2, 0, 0);
+  }
+}
+
+function stepRollerRinkPhysics(frame: MicroDuckRlFrame, delta: number) {
+  const dt = Math.min(0.033, Math.max(0.001, delta));
+  const rx = frame.rootXMj;
+  const ry = frame.rootYMj;
+  const tv = getMicroDuckTrunkVelocity();
+  const skateSpeed = Math.hypot(tv.vx, tv.vy);
+  const DUCK_R = 0.068;
+
+  if (rollerPostHitCooldown > 0) {
+    rollerPostHitCooldown = Math.max(0, rollerPostHitCooldown - dt);
+  }
+
+  // 1. Immovable solid steel Limbo side posts: resolve overlap + clean planar rebound (no wild trunk spin!)
+  const POST_R = 0.025;
+  const postMinDist = DUCK_R + POST_R;
+  for (const sgn of [-1, 1]) {
+    const px = ROLLER_LIMBO_X_MJ + sgn * ROLLER_LIMBO_HALF_SPAN_X;
+    const py = ROLLER_LIMBO_Y_MJ;
+    const dx = rx - px;
+    const dy = ry - py;
+    const d = Math.hypot(dx, dy);
+    if (d < postMinDist) {
+      const nx = d > 1e-4 ? dx / d : sgn;
+      const ny = d > 1e-4 ? dy / d : 1;
+      const overlap = postMinDist - d + 0.006;
+      nudgeMicroDuckPosition(nx * overlap, ny * overlap);
+      if (rollerPostHitCooldown <= 0) {
+        rollerPostHitCooldown = 0.32;
+        const vn = tv.vx * nx + tv.vy * ny;
+        const bounce = Math.max(0.22, -vn * 1.3 + 0.14);
+        applyExternalImpulse(tv.vx + nx * bounce, tv.vy + ny * bounce, 0.0);
+        const scr = projectMjToScreen(px, py, 0.08);
+        spawnParticles(scr.x, scr.y, 10, 0xfbbf24);
+        spawnShockwave(scr.x, scr.y, 0xf97316);
+        playWhooshSound(scr.x);
+        appState.setExpression('surprised', 1.2);
+      }
+    }
+  }
+
+  // 2. Detachable Limbo crossbar: check real MuJoCo head top height when passing under the archway
+  if (rollerLimboBarBody && !rollerLimboBarBody.knocked) {
+    const headZ =
+      frame.headBodyId >= 0 ? frame.bodyXpos[frame.headBodyId * 3 + 2] + 0.042 : frame.rootZMj + 0.08;
+    const inBarCorridor =
+      Math.abs(ry - ROLLER_LIMBO_Y_MJ) < 0.044 &&
+      Math.abs(rx - ROLLER_LIMBO_X_MJ) < ROLLER_LIMBO_HALF_SPAN_X + 0.015;
+    if (inBarCorridor && headZ > ROLLER_LIMBO_HEIGHT_M - 0.008) {
+      rollerLimboBarBody.knocked = true;
+      const dirY = tv.vy <= 0 ? -1 : 1;
+      rollerLimboBarBody.vx = tv.vx * 0.7 + (rx - ROLLER_LIMBO_X_MJ) * 1.8;
+      rollerLimboBarBody.vy = dirY * Math.max(0.45, Math.abs(tv.vy) * 1.35);
+      rollerLimboBarBody.vz = 0.42;
+      rollerLimboBarBody.vPitch = dirY * 4.8;
+      rollerLimboBarBody.vYaw = (rx - ROLLER_LIMBO_X_MJ) * 6.5;
+      applyExternalImpulse(tv.vx * 0.35, -dirY * 0.22, 0.0);
+      const scr = projectMjToScreen(rx, ROLLER_LIMBO_Y_MJ, ROLLER_LIMBO_HEIGHT_M);
+      spawnParticles(scr.x, scr.y, 14, 0xf97316);
+      spawnShockwave(scr.x, scr.y, 0xef4444);
+      playWhooshSound(scr.x);
+      appState.setExpression('surprised', 1.8);
+      arenaSpeak('[RL-ARENA] Vịt không cúi đủ thấp, va trúng làm rơi xà Limbo!');
+    }
+  }
+
+  if (rollerLimboBarBody && rollerLimboBarBody.knocked) {
+    const b = rollerLimboBarBody;
+    b.vz -= 9.81 * dt;
+    b.xMj += b.vx * dt;
+    b.yMj += b.vy * dt;
+    b.zMj += b.vz * dt;
+    b.pitch += b.vPitch * dt;
+    b.yaw += b.vYaw * dt;
+    if (b.zMj <= 0.012) {
+      b.zMj = 0.012;
+      if (Math.abs(b.vz) > 0.14) {
+        b.vz = -b.vz * 0.36;
+      } else {
+        b.vz = 0;
+      }
+      const damp = Math.exp(-5.5 * dt);
+      b.vx *= damp;
+      b.vy *= damp;
+      b.vPitch *= damp;
+      b.vYaw *= damp;
+      if (Math.abs(b.vPitch) < 0.15) b.vPitch = 0;
+      if (Math.abs(b.vYaw) < 0.15) b.vYaw = 0;
+    }
+    b.mesh.position.set(
+      b.yMj * MICRODUCK_METERS_TO_PX,
+      b.zMj * MICRODUCK_METERS_TO_PX,
+      b.xMj * MICRODUCK_METERS_TO_PX
+    );
+    b.mesh.rotation.set(Math.PI / 2 + b.pitch, b.yaw, 0);
+  }
+
+  // 3. Physical Slalom Cones: clean single-axis tip-over + floor slide (ZERO helicopter spinning or duck spin-out!)
+  const CONE_R = 0.040;
+  const coneMinDist = DUCK_R + CONE_R;
+  for (const c of rollerConeBodies) {
+    if (c.hitCooldown > 0) c.hitCooldown = Math.max(0, c.hitCooldown - dt);
+
+    const dx = c.xMj - rx;
+    const dy = c.yMj - ry;
+    const d = Math.hypot(dx, dy);
+    if (d < coneMinDist && c.zMj < 0.11 && c.hitCooldown <= 0) {
+      const nx = d > 1e-4 ? dx / d : 1;
+      const ny = d > 1e-4 ? dy / d : 0;
+      c.hitCooldown = 0.65;
+
+      if (!c.knocked) {
+        c.knocked = true;
+        c.settled = false;
+        c.fallDirThreeY = Math.atan2(-nx, ny);
+        const impactSpd = Math.max(0.38, skateSpeed * 1.25);
+        c.vx = nx * impactSpd + tv.vx * 0.5;
+        c.vy = ny * impactSpd + tv.vy * 0.5;
+        c.vz = 0.28 + skateSpeed * 0.32;
+        c.tiltVel = 6.2 + skateSpeed * 3.5;
+
+        // Subtle linear drag on duck (NO angular wz spin & NO vertical hop that breaks skating balance!)
+        applyExternalImpulse(tv.vx * 0.82 - nx * 0.08, tv.vy * 0.82 - ny * 0.08, 0.0);
+        const scr = projectMjToScreen(c.xMj, c.yMj, 0.04);
+        spawnParticles(scr.x, scr.y, 8, 0xf97316);
+        playWhooshSound(scr.x);
+      } else {
+        c.vx += nx * 0.30 + tv.vx * 0.35;
+        c.vy += ny * 0.30 + tv.vy * 0.35;
+      }
+    }
+
+    if (c.knocked) {
+      c.vz -= 9.81 * dt;
+      c.xMj += c.vx * dt;
+      c.yMj += c.vy * dt;
+      c.zMj += c.vz * dt;
+
+      if (!c.settled) {
+        c.tiltAngle += c.tiltVel * dt;
+        c.tiltVel += 9.5 * dt;
+        if (c.tiltAngle >= Math.PI * 0.48) {
+          c.tiltAngle = Math.PI * 0.48;
+          if (Math.abs(c.tiltVel) > 2.2) {
+            c.tiltVel = -c.tiltVel * 0.24;
+          } else {
+            c.tiltVel = 0;
+            c.settled = true;
+          }
+        }
+      }
+
+      if (c.zMj <= 0) {
+        c.zMj = 0;
+        if (Math.abs(c.vz) > 0.16) {
+          c.vz = -c.vz * 0.32;
+        } else {
+          c.vz = 0;
+        }
+        const damp = Math.exp(-4.8 * dt);
+        c.vx *= damp;
+        c.vy *= damp;
+        if (Math.hypot(c.vx, c.vy) < 0.015) {
+          c.vx = 0;
+          c.vy = 0;
+        }
+      }
+
+      if (Math.abs(c.xMj) > ROLLER_RINK_HALF_X + 0.16) {
+        c.xMj = Math.sign(c.xMj) * (ROLLER_RINK_HALF_X + 0.16);
+        c.vx = -c.vx * 0.35;
+      }
+      if (Math.abs(c.yMj) > ROLLER_RINK_HALF_Y + 0.12) {
+        c.yMj = Math.sign(c.yMj) * (ROLLER_RINK_HALF_Y + 0.12);
+        c.vy = -c.vy * 0.35;
+      }
+
+      c.rootGroup.position.set(c.yMj * MICRODUCK_METERS_TO_PX, 0, c.xMj * MICRODUCK_METERS_TO_PX);
+      const liftY = c.zMj * MICRODUCK_METERS_TO_PX + Math.sin(c.tiltAngle) * 11;
+      c.fallDirPivot.position.set(0, liftY, 0);
+      c.fallDirPivot.rotation.set(0, c.fallDirThreeY, 0);
+      c.tiltPivot.rotation.set(0, 0, -c.tiltAngle);
+
+      const shScale = THREE.MathUtils.clamp(1 - c.zMj * 2.5, 0.45, 1.15);
+      c.shadowMesh.scale.setScalar(shScale);
+      (c.shadowMesh.material as THREE.MeshBasicMaterial).opacity = 0.34 * shScale;
+    }
+  }
+}
+
+function updateBallVisualFx(
+  ball: {
+    x: number;
+    y: number;
+    z: number;
+    vx: number;
+    vy: number;
+    vz: number;
+    visible: boolean;
+  },
+  frame?: MicroDuckRlFrame
+) {
+  if (arenaSoccerBallMesh) {
+    arenaSoccerBallMesh.visible = ball.visible;
+    if (ball.visible) {
+      arenaSoccerBallMesh.position.set(
+        ball.y * MICRODUCK_METERS_TO_PX,
+        ball.z * MICRODUCK_METERS_TO_PX,
+        ball.x * MICRODUCK_METERS_TO_PX
+      );
+      if (frame && frame.ballBodyId >= 0) {
+        const q = frame.ballBodyId * 4;
+        arenaSoccerBallMesh.quaternion.set(
+          frame.bodyXquat[q + 2],
+          frame.bodyXquat[q + 3],
+          frame.bodyXquat[q + 1],
+          frame.bodyXquat[q + 0]
+        );
+      }
+    }
+  }
+
   if (ballShadowMesh) {
     ballShadowMesh.visible = ball.visible;
     if (ball.visible) {
@@ -2029,6 +3417,32 @@ export function updateRlArena3d(
   const ry = frame.rootYMj;
   const ryaw = frame.rootYawMj;
   const ball = getRlBallState();
+  (window as unknown as Record<string, unknown>).__rlArenaTelemetry = {
+    mode: arenaMode,
+    phase:
+      arenaMode === 'ball_kick'
+        ? ballKickPhase
+        : arenaMode === 'ground_pick'
+          ? groundPickStage
+          : arenaMode === 'slam_foraging'
+            ? slamStage
+            : arenaMode,
+    rx: Number(rx.toFixed(3)),
+    ry: Number(ry.toFixed(3)),
+    ryaw: Number(ryaw.toFixed(3)),
+    bx: Number(ball.x.toFixed(3)),
+    by: Number(ball.y.toFixed(3)),
+    bSpeed: Number(Math.hypot(ball.vx, ball.vy).toFixed(3)),
+    distToBall: Number(Math.hypot(ball.x - rx, ball.y - ry).toFixed(3)),
+    policy: frame.activePolicy,
+    phaseTimer: Number(phaseTimer.toFixed(2)),
+    goalsScored,
+    duelScore1,
+    duelScore2,
+    itemsCollectedCount,
+    conesKnocked: rollerConeBodies.filter((c) => c.knocked).length,
+    limboBarKnocked: Boolean(rollerLimboBarBody?.knocked),
+  };
 
   // Keep robot projected in exact 3D lockstep with arenaGroup
   const s = getEffectiveScalePxPerM();
@@ -2057,13 +3471,29 @@ export function updateRlArena3d(
     goalBackNetMesh.position.x = goalBackNetBaseX;
   }
 
-  if (arenaMode === 'ball_kick') {
-    updateBallVisualFx(ball);
+  if (arenaMode === 'ball_duel') {
+    updateBallDuelMode(frame, ball, delta, elapsed);
+  } else if (arenaMode === 'ball_kick') {
+    updateBallVisualFx(ball, frame);
 
     if (ballKickPhase === 'APPROACH') {
       // Aim through the ball toward the center of the 3D goal using the selected foot pocket
-      const kickOffY = activeKickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
       const aimYaw = Math.atan2(ARENA_GOAL_Y - ball.y, 0 - ball.x);
+      const bdx = ball.x - rx;
+      const bdy = ball.y - ry;
+      const ballDistNow = Math.hypot(bdx, bdy);
+      const localBallFwd = Math.cos(ryaw) * bdx + Math.sin(ryaw) * bdy;
+      const localBallLeft = -Math.sin(ryaw) * bdx + Math.cos(ryaw) * bdy;
+
+      // Pick whichever foot is naturally aligned once close behind the ball
+      if (ballDistNow <= 0.16 && localBallFwd > 0.02) {
+        const leftErr = Math.abs(localBallLeft - BALL_OFFSET_ABS_Y);
+        const rightErr = Math.abs(localBallLeft + BALL_OFFSET_ABS_Y);
+        if (leftErr + 0.022 < rightErr) activeKickSide = 'left';
+        else if (rightErr + 0.022 < leftErr) activeKickSide = 'right';
+      }
+
+      const kickOffY = activeKickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
       const desiredRx = THREE.MathUtils.clamp(
         ball.x - Math.cos(aimYaw) * BALL_OFFSET_X + Math.sin(aimYaw) * kickOffY,
         -ARENA_HALF_X + 0.08,
@@ -2075,13 +3505,52 @@ export function updateRlArena3d(
         ARENA_GOAL_Y - 0.12
       );
 
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredRx, desiredRy, aimYaw);
+      // Only detour around the ball when genuinely on the wrong (goal) side of the ball
+      let navTargetX = desiredRx;
+      let navTargetY = desiredRy;
+      let navTargetYaw = aimYaw;
+      const segDx = desiredRx - rx;
+      const segDy = desiredRy - ry;
+      const segLenSq = segDx * segDx + segDy * segDy;
+      const robotAheadOfBall =
+        (rx - ball.x) * Math.cos(aimYaw) + (ry - ball.y) * Math.sin(aimYaw);
+      let detourAroundBall = false;
+      if (robotAheadOfBall > -0.025 && segLenSq > 0.015) {
+        const projT = THREE.MathUtils.clamp(
+          ((ball.x - rx) * segDx + (ball.y - ry) * segDy) / segLenSq,
+          0,
+          1
+        );
+        const closestX = rx + segDx * projT;
+        const closestY = ry + segDy * projT;
+        const clearance = Math.hypot(ball.x - closestX, ball.y - closestY);
+        if (projT > 0.12 && projT < 0.90 && clearance < 0.088) {
+          detourAroundBall = true;
+          const sideSign = rx >= ball.x ? 1 : -1;
+          navTargetX = THREE.MathUtils.clamp(
+            ball.x - Math.cos(aimYaw) * 0.14 + sideSign * 0.16,
+            -ARENA_HALF_X + 0.07,
+            ARENA_HALF_X - 0.07
+          );
+          navTargetY = THREE.MathUtils.clamp(
+            ball.y - Math.sin(aimYaw) * 0.14,
+            -ARENA_HALF_Y + 0.08,
+            ARENA_GOAL_Y - 0.12
+          );
+          navTargetYaw = Math.atan2(navTargetY - ry, navTargetX - rx);
+        }
+      }
+
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, navTargetX, navTargetY, navTargetYaw, {
+        posTol: 0.042,
+        yawTol: 0.22,
+      });
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
         vx: steer.vx,
         vy: steer.vy,
         wz: steer.wz,
-        headYaw: THREE.MathUtils.clamp(wrapPi(Math.atan2(ball.y - ry, ball.x - rx) - ryaw) * 0.7, -0.45, 0.45),
+        headYaw: THREE.MathUtils.clamp(wrapPi(Math.atan2(bdy, bdx) - ryaw) * 0.7, -0.45, 0.45),
         headPitch: 0.22,
         neckPitch: -0.05,
         bodyZ: 0,
@@ -2089,25 +3558,113 @@ export function updateRlArena3d(
         bodyRoll: 0,
       });
 
-      if (steer.arrived || phaseTimer > 6.5) {
-        // Ensure ball is in the exact chosen foot pocket so kick connects cleanly
-        const pocketX = rx + Math.cos(ryaw) * BALL_OFFSET_X - Math.sin(ryaw) * kickOffY;
-        const pocketY = ry + Math.sin(ryaw) * BALL_OFFSET_X + Math.cos(ryaw) * kickOffY;
-        if (Math.hypot(ball.x - pocketX, ball.y - pocketY) > 0.045) {
-          setRlBallWorldPose(pocketX, pocketY, BALL_RADIUS, 0, 0, 0);
-        }
-        ballKickPhase = 'KICK';
+      const aimYawErrNow = Math.abs(wrapPi(aimYaw - ryaw));
+      const lookYawErrNow = Math.abs(wrapPi(Math.atan2(bdy, bdx) - ryaw));
+      // Strict physical foot-pocket check: duck MUST genuinely walk all the way to the stationary ball (zero ball teleport/pull!)
+      const inTrueFootPocket =
+        localBallFwd >= 0.056 &&
+        localBallFwd <= 0.124 &&
+        Math.abs(localBallLeft - kickOffY) <= 0.038 &&
+        aimYawErrNow <= 0.25;
+      const linedUpForKick =
+        !detourAroundBall &&
+        ((steer.arrived && localBallFwd >= 0.052 && localBallFwd <= 0.130 && Math.abs(localBallLeft - kickOffY) <= 0.044) ||
+          inTrueFootPocket ||
+          (phaseTimer > 7.5 &&
+            localBallFwd >= 0.048 &&
+            localBallFwd <= 0.134 &&
+            Math.abs(localBallLeft - kickOffY) <= 0.052 &&
+            lookYawErrNow <= 0.34));
+
+      if (linedUpForKick) {
+        ballKickPhase = 'PLANT_AIM';
         phaseTimer = 0;
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.18, headYaw: 0 });
-        setRlPolicy(activeKickSide === 'left' ? 'ball_kick_left' : 'ball_kick', {
-          preserveBallPos: true,
-          autoReturnPolicy: null,
-          durationSec: 0,
-        });
-        playWhooshSound(appState.posX);
+        const kickPol = activeKickSide === 'left' ? 'ball_kick_left' : 'ball_kick';
+        void preloadRlPolicy(kickPol);
+        setRlPolicy('stand');
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.26, headYaw: 0 });
+      } else if (phaseTimer > 11.5) {
+        spawnFreshArenaBall(rx, ry);
+        phaseTimer = 0;
+      }
+    } else if (ballKickPhase === 'PLANT_AIM') {
+      // Pure physical plant-and-aim: NEVER move or drag the ball! Only let the duck settle its feet.
+      const kickPolicy = activeKickSide === 'left' ? 'ball_kick_left' : 'ball_kick';
+      void preloadRlPolicy(kickPolicy);
+      const kickOffY = activeKickSide === 'left' ? BALL_OFFSET_ABS_Y : -BALL_OFFSET_ABS_Y;
+      const bdx = ball.x - rx;
+      const bdy = ball.y - ry;
+      const localBallFwd = Math.cos(ryaw) * bdx + Math.sin(ryaw) * bdy;
+      const localBallLeft = -Math.sin(ryaw) * bdx + Math.cos(ryaw) * bdy;
+      const lookErr = wrapPi(Math.atan2(bdy, bdx) - ryaw);
+
+      setRlPolicy('stand');
+      setRlCommand({
+        vx: 0,
+        vy: 0,
+        wz: 0,
+        headYaw: THREE.MathUtils.clamp(lookErr * 0.7, -0.35, 0.35),
+        headPitch: 0.28,
+        neckPitch: 0.04,
+      });
+
+      const ballInFootReach =
+        localBallFwd >= 0.046 &&
+        localBallFwd <= 0.138 &&
+        Math.abs(localBallLeft - kickOffY) <= 0.056;
+
+      // If duck drifted or ball rolled outside real foot strike reach, walk back into position
+      if (!ballInFootReach) {
+        ballKickPhase = 'APPROACH';
+        phaseTimer = 0;
+        setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+      } else {
+        const policyReady = isRlPolicyLoaded(kickPolicy);
+        if ((phaseTimer >= 0.26 && policyReady) || phaseTimer >= 1.45) {
+          ballKickPhase = 'KICK';
+          phaseTimer = 0;
+          kickContactBoosted = false;
+          kickPrevBallSpd = Math.hypot(ball.vx, ball.vy);
+          setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.18, headYaw: 0 });
+          setRlPolicy(kickPolicy, {
+            preserveBallPos: true,
+            autoReturnPolicy: null,
+            durationSec: 0,
+          });
+          playWhooshSound(appState.posX);
+        }
       }
     } else if (ballKickPhase === 'KICK') {
-      if (phaseTimer > 1.85) {
+      // Trigger elastic floorball restitution ONLY on a genuine new MuJoCo foot-to-ball velocity impulse right at the foot
+      const curBallSpd = Math.hypot(ball.vx, ball.vy);
+      const ballDistKick = Math.hypot(ball.x - rx, ball.y - ry);
+      const impactDelta = curBallSpd - kickPrevBallSpd;
+      if (
+        !kickContactBoosted &&
+        phaseTimer >= 0.25 &&
+        ballDistKick <= 0.145 &&
+        impactDelta >= 0.05 &&
+        curBallSpd >= 0.08
+      ) {
+        kickContactBoosted = true;
+        const shotScr = projectMjToScreen(ball.x, ball.y, BALL_RADIUS + 0.02);
+        spawnParticles(shotScr.x, shotScr.y, 10, 0xfacc15);
+        spawnShockwave(shotScr.x, shotScr.y, 0x38bdf8);
+        if (curBallSpd < 0.72) {
+          const rawDir = Math.atan2(ball.vy, ball.vx);
+          const targetSpd = THREE.MathUtils.clamp(curBallSpd * 3.6, 0.58, 0.88);
+          setRlBallWorldPose(
+            ball.x,
+            ball.y,
+            Math.max(BALL_RADIUS, ball.z),
+            Math.cos(rawDir) * targetSpd,
+            Math.sin(rawDir) * targetSpd,
+            Math.max(ball.vz, 0.10)
+          );
+        }
+      }
+      kickPrevBallSpd = curBallSpd;
+      if (phaseTimer > 1.75) {
         ballKickPhase = 'WATCH_BALL';
         phaseTimer = 0;
         setRlPolicy('stand');
@@ -2212,7 +3769,7 @@ export function updateRlArena3d(
             stopRlArena3d(false);
             return;
           }
-          spawnFreshArenaBall();
+          spawnFreshArenaBall(rx, ry);
           ballKickPhase = 'APPROACH';
           phaseTimer = 0;
           setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
@@ -2243,38 +3800,52 @@ export function updateRlArena3d(
       }
 
       const aimYaw = Math.atan2(targetItem.yMj - ry, targetItem.xMj - rx);
-      const standDist = 0.095;
+      // Stand right at true beak-dip distance (6.8cm ahead) so the beak physically reaches the item!
+      const standDist = 0.068;
       const desiredRx = THREE.MathUtils.clamp(
         targetItem.xMj - Math.cos(aimYaw) * standDist,
-        -ARENA_HALF_X + 0.08,
-        ARENA_HALF_X - 0.08
+        -ARENA_HALF_X + 0.06,
+        ARENA_HALF_X - 0.06
       );
       const desiredRy = THREE.MathUtils.clamp(
         targetItem.yMj - Math.sin(aimYaw) * standDist,
-        -ARENA_HALF_Y + 0.08,
-        ARENA_HALF_Y - 0.08
+        -ARENA_HALF_Y + 0.06,
+        ARENA_HALF_Y - 0.06
       );
 
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredRx, desiredRy, aimYaw);
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredRx, desiredRy, aimYaw, {
+        posTol: 0.044,
+        yawTol: 0.20,
+      });
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
         vx: steer.vx,
         vy: steer.vy,
         wz: steer.wz,
         headYaw: THREE.MathUtils.clamp(wrapPi(aimYaw - ryaw) * 0.7, -0.45, 0.45),
-        headPitch: 0.25,
-        neckPitch: -0.05,
+        headPitch: 0.28,
+        neckPitch: -0.04,
         bodyZ: 0,
         bodyPitch: 0,
         bodyRoll: 0,
       });
 
-      if (steer.arrived || phaseTimer > 6.5) {
+      const actualItemDist = Math.hypot(targetItem.xMj - rx, targetItem.yMj - ry);
+      const actualYawErr = Math.abs(wrapPi(aimYaw - ryaw));
+      const readyToBite =
+        (steer.arrived && actualItemDist <= 0.105) ||
+        (actualItemDist >= 0.040 && actualItemDist <= 0.102 && actualYawErr < 0.22);
+
+      if (readyToBite) {
         groundPickStage = 'PICK';
         phaseTimer = 0;
         currentItemPicked = false;
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.28, headYaw: 0 });
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.30, headYaw: 0 });
         setRlPolicy('ground_pick', { autoReturnPolicy: null, durationSec: 0 });
+      } else if (phaseTimer > 9.0) {
+        // Re-select closest reachable item instead of telekinetically grabbing from far away
+        phaseTimer = 0;
+        selectNextCollectible(rx, ry);
       }
     } else if (groundPickStage === 'PICK') {
       const pickPhase = getRlGroundPickPhase();
@@ -2287,7 +3858,19 @@ export function updateRlArena3d(
         setRealMicroDuckJawOverride(0.14);
       }
 
-      if (!currentItemPicked && (pickPhase >= 0.28 || phaseTimer >= 1.15)) {
+      // Verify actual 3D beak tip proximity to the item before snapping into beak
+      let beakNearItem = false;
+      if (targetItem && arenaGroup && getRealMicroDuckMouthTipWorldPos(tmpMouthWorld)) {
+        arenaGroup.updateWorldMatrix(true, false);
+        tmpMouthLocal.copy(tmpMouthWorld);
+        arenaGroup.worldToLocal(tmpMouthLocal);
+        const itemDistPx = tmpMouthLocal.distanceTo(targetItem.group.position);
+        if (itemDistPx <= 62) {
+          beakNearItem = true;
+        }
+      }
+
+      if (!currentItemPicked && ((pickPhase >= 0.26 && beakNearItem) || pickPhase >= 0.36 || phaseTimer >= 1.35)) {
         currentItemPicked = true;
         if (targetItem && !targetItem.collected) {
           targetItem.carrying = true;
@@ -2391,7 +3974,8 @@ export function updateRlArena3d(
   } else if (arenaMode === 'slam_foraging') {
     updateSlamForagingMode(frame, delta, elapsed);
   } else if (arenaMode === 'roller_rink') {
-    // 3D Roller Rink Slalom & Limbo Mode
+    // 3D Roller Rink Slalom & Limbo Mode with real solid-post, cone & limbo-bar collision physics
+    stepRollerRinkPhysics(frame, delta);
     const tv = getMicroDuckTrunkVelocity();
     const skateSpeed = Math.hypot(tv.vx, tv.vy);
     appendSkateTrailPoint('left', leftSkateTrailPts, leftSkateTrailLine, leftSkateTrailPositions, skateSpeed);
@@ -2410,7 +3994,7 @@ export function updateRlArena3d(
       }
     }
 
-    // Upright safety guard if a sharp turn tips MicroDuck on its rollers
+    // Upright safety guard if a sharp turn or obstacle impact tips MicroDuck on its rollers
     if (!frame.isStandingUpright && rollerRinkStage !== 'LIMBO_CROUCH') {
       rollerFallTimer += delta;
       if (rollerFallTimer > 0.75) {
@@ -2426,34 +4010,78 @@ export function updateRlArena3d(
 
     if (rollerRinkStage === 'SLALOM') {
       const wp = ROLLER_SLALOM_WAYPOINTS[rollerWaypointIdx];
-      const dx = wp.xMj - rx;
-      const dy = wp.yMj - ry;
-      const dist = Math.hypot(dx, dy);
-      const angleToWp = Math.atan2(dy, dx);
+      const prevWp =
+        ROLLER_SLALOM_WAYPOINTS[Math.max(0, rollerWaypointIdx - 1)] || ROLLER_SLALOM_WAYPOINTS[0];
+      let steerX = wp.xMj - rx;
+      let steerY = wp.yMj - ry;
+      const dist = Math.hypot(steerX, steerY);
+      if (dist > 1e-4) {
+        steerX /= dist;
+        steerY /= dist;
+      }
+
+      // Gentle avoidance only for upright cones / steel posts ahead of the duck (never fights waypoint turn!)
+      const fwdX = Math.cos(ryaw);
+      const fwdY = Math.sin(ryaw);
+      for (const c of rollerConeBodies) {
+        if (c.knocked) continue;
+        const toConeX = c.xMj - rx;
+        const toConeY = c.yMj - ry;
+        const od = Math.hypot(toConeX, toConeY);
+        const aheadDot = toConeX * fwdX + toConeY * fwdY;
+        if (od > 1e-4 && od < 0.21 && aheadDot > -0.02) {
+          const w = ((0.21 - od) / 0.21) * 0.65;
+          steerX -= (toConeX / od) * w;
+          steerY -= (toConeY / od) * w;
+        }
+      }
+      for (const sgn of [-1, 1]) {
+        const px = ROLLER_LIMBO_X_MJ + sgn * ROLLER_LIMBO_HALF_SPAN_X;
+        const toPostX = px - rx;
+        const toPostY = ROLLER_LIMBO_Y_MJ - ry;
+        const od = Math.hypot(toPostX, toPostY);
+        if (od > 1e-4 && od < 0.20) {
+          const w = ((0.20 - od) / 0.20) * 1.1;
+          steerX -= (toPostX / od) * w;
+          steerY -= (toPostY / od) * w;
+        }
+      }
+
+      const angleToWp = Math.atan2(steerY, steerX);
       const yawErr = wrapPi(angleToWp - ryaw);
-      const cmdWz = THREE.MathUtils.clamp(yawErr * 1.55, -1.15, 1.15);
+      // Smooth wide-arc roller steering (never spins in tight circles!)
+      const cmdWz = THREE.MathUtils.clamp(yawErr * 1.25, -0.85, 0.85);
       const cmdVx =
-        Math.abs(yawErr) > 0.85
-          ? 0.22
-          : THREE.MathUtils.clamp(0.38 + dist * 0.45, 0.38, 0.58) * Math.max(0.45, Math.cos(yawErr));
+        Math.abs(yawErr) > 1.05
+          ? 0.26
+          : THREE.MathUtils.clamp(0.40 + dist * 0.42, 0.40, 0.56) * Math.max(0.55, Math.cos(yawErr));
 
       setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
       setRlCommand({
         vx: cmdVx,
         vy: 0,
         wz: cmdWz,
-        headYaw: THREE.MathUtils.clamp(yawErr * 0.75, -0.52, 0.52),
+        headYaw: THREE.MathUtils.clamp(yawErr * 0.65, -0.45, 0.45),
         headPitch: 0.1,
         neckPitch: -0.02,
       });
 
-      if (Math.abs(cmdWz) > 0.72 && skateSpeed > 0.12 && rollerSparkCooldown <= 0) {
-        rollerSparkCooldown = 0.2;
+      if (Math.abs(cmdWz) > 0.62 && skateSpeed > 0.14 && rollerSparkCooldown <= 0) {
+        rollerSparkCooldown = 0.22;
         const scr = projectMjToScreen(rx, ry, 0.02);
         spawnParticles(scr.x, scr.y, 4, 0x38bdf8);
       }
 
-      if (dist < 0.15 || phaseTimer > 5.5) {
+      // Advance cleanly if reached OR if duck already skated past waypoint along segment (prevents looping back in circles!)
+      const segDx = wp.xMj - prevWp.xMj;
+      const segDy = wp.yMj - prevWp.yMj;
+      const segLen = Math.hypot(segDx, segDy);
+      const passedAlongTrack =
+        segLen > 0.05 &&
+        ((rx - wp.xMj) * (segDx / segLen) + (ry - wp.yMj) * (segDy / segLen)) > 0.03 &&
+        dist < 0.44;
+
+      if (dist < 0.22 || passedAlongTrack || phaseTimer > 4.2) {
         phaseTimer = 0;
         if (rollerWaypointIdx < ROLLER_SLALOM_WAYPOINTS.length - 1) {
           rollerWaypointIdx++;
@@ -2512,7 +4140,13 @@ export function updateRlArena3d(
         const scr = projectMjToScreen(rx, ry, 0.02);
         spawnParticles(scr.x, scr.y, 4, 0x22d3ee);
       }
-      if (!rollerLimboClearedThisLap && ry <= ROLLER_LIMBO_Y_MJ + 0.02 && phaseTimer > 0.35) {
+      if (
+        !rollerLimboClearedThisLap &&
+        !rollerLimboBarBody?.knocked &&
+        ry <= ROLLER_LIMBO_Y_MJ - 0.04 &&
+        Math.abs(rx - ROLLER_LIMBO_X_MJ) < ROLLER_LIMBO_HALF_SPAN_X &&
+        phaseTimer > 0.35
+      ) {
         rollerLimboClearedThisLap = true;
         rollerLapsCompleted++;
         rollerLimboFlashTimer = 1.6;
@@ -2531,6 +4165,7 @@ export function updateRlArena3d(
           stopRlArena3d(false);
           return;
         }
+        resetRollerRinkProps();
         rollerRinkStage = 'SLALOM';
         rollerWaypointIdx = 0;
         phaseTimer = 0;
@@ -2541,7 +4176,7 @@ export function updateRlArena3d(
   } else {
     // Step-Up 25mm 3D Mode (APPROACH -> SETTLE in stand -> CLIMB -> CELEBRATE -> DESCEND)
     const laneX = STEP_LANES_X_MJ[stepLaneIdx % STEP_LANES_X_MJ.length];
-    const targetRy = STEP_FRONT_EDGE_Y_MJ - 0.105;
+    const targetRy = STEP_FRONT_EDGE_Y_MJ - 0.085;
 
     // Sync landing target ring & corner LED beacons with active climb stage
     if (stepLandingRingMesh) {
@@ -2583,24 +4218,25 @@ export function updateRlArena3d(
       stepFallTimer = 0;
       const steer = computeArenaSteeringCmd(rx, ry, ryaw, laneX, targetRy, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+      const approachVx = steer.vx > 0.02 ? Math.max(0.28, Math.min(0.34, steer.vx)) : Math.max(-0.14, steer.vx);
       setRlCommand({
-        vx: Math.max(-0.14, Math.min(0.20, steer.vx)),
+        vx: approachVx,
         vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
         wz: Math.max(-0.65, Math.min(0.65, steer.wz)),
         headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.65, -0.35, 0.35),
-        headPitch: 0.24,
-        neckPitch: -0.02,
+        headPitch: 0.14,
+        neckPitch: 0,
       });
       const distToEdge = STEP_FRONT_EDGE_Y_MJ - ry;
       const yawErr = Math.abs(wrapPi(Math.PI * 0.5 - ryaw));
       const alignedForStep =
-        distToEdge >= 0.088 &&
-        distToEdge <= 0.138 &&
-        Math.abs(rx - laneX) < 0.065 &&
-        yawErr < 0.18 &&
+        distToEdge >= 0.015 &&
+        distToEdge <= 0.125 &&
+        Math.abs(rx - laneX) < 0.085 &&
+        yawErr < 0.28 &&
         frame.isStandingUpright;
-      if ((alignedForStep && phaseTimer > 0.35) || phaseTimer > 5.5 || !frame.isStandingUpright) {
-        if (!alignedForStep) {
+      if ((alignedForStep && phaseTimer > 0.20) || phaseTimer > 3.2 || !frame.isStandingUpright) {
+        if (!alignedForStep || distToEdge < 0.055) {
           resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
         }
         // Dừng ổn định bằng stand.onnx và liếc xuống quan sát mép bậc 25mm trước khi bước lên
@@ -2615,7 +4251,7 @@ export function updateRlArena3d(
         resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
         setRlPolicy('stand');
       }
-      if (phaseTimer > 0.48 && frame.isStandingUpright) {
+      if (phaseTimer > 0.32 && frame.isStandingUpright) {
         stepUpStage = 'CLIMB';
         phaseTimer = 0;
         stepFallTimer = 0;
@@ -2626,7 +4262,7 @@ export function updateRlArena3d(
     } else if (stepUpStage === 'CLIMB') {
       if (!frame.isStandingUpright) {
         stepFallTimer += delta;
-        if (stepFallTimer > 0.6) {
+        if (stepFallTimer > 0.65) {
           stepFallTimer = 0;
           resetMicroDuckRlAtPose(laneX, targetRy, Math.PI * 0.5, false);
           stepUpStage = 'SETTLE';
@@ -2640,10 +4276,10 @@ export function updateRlArena3d(
       }
 
       const onStep =
-        ry > STEP_FRONT_EDGE_Y_MJ + 0.105 &&
-        frame.rootZMj > 0.134 &&
+        ry > STEP_FRONT_EDGE_Y_MJ + 0.09 &&
+        frame.rootZMj > 0.133 &&
         frame.isStandingUpright;
-      if ((onStep && phaseTimer > 0.65) || phaseTimer > 3.6) {
+      if ((onStep && phaseTimer > 0.45) || phaseTimer > 4.5) {
         stepUpStage = 'CELEBRATE';
         phaseTimer = 0;
         stepFallTimer = 0;
@@ -2712,18 +4348,19 @@ export function updateRlArena3d(
         spawnParticles(landScr.x, landScr.y, 8, 0x38bdf8);
       }
 
-      const steer = computeArenaSteeringCmd(rx, ry, ryaw, nextLaneX, -0.30, Math.PI * 0.5);
+      const steer = computeArenaSteeringCmd(rx, ry, ryaw, nextLaneX, -0.20, Math.PI * 0.5);
       setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+      const descendVx = steer.vx > 0.02 ? Math.max(0.26, Math.min(0.32, steer.vx)) : Math.max(-0.15, steer.vx);
       setRlCommand({
-        vx: Math.max(-0.15, Math.min(0.18, steer.vx)),
+        vx: descendVx,
         vy: Math.max(-0.08, Math.min(0.08, steer.vy)),
         wz: Math.max(-0.6, Math.min(0.6, steer.wz)),
-        headPitch: ry > STEP_FRONT_EDGE_Y_MJ - 0.04 ? 0.28 : 0.12,
+        headPitch: ry > STEP_FRONT_EDGE_Y_MJ - 0.04 ? 0.22 : 0.10,
         headYaw: THREE.MathUtils.clamp(wrapPi(Math.PI * 0.5 - ryaw) * 0.5, -0.35, 0.35),
       });
-      if ((steer.dist < 0.11 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 5.2) {
-        if (phaseTimer > 5.2 || !frame.isStandingUpright) {
-          resetMicroDuckRlAtPose(nextLaneX, -0.30, Math.PI * 0.5, false);
+      if ((steer.dist < 0.11 && Math.abs(wrapPi(Math.PI * 0.5 - ryaw)) < 0.35) || phaseTimer > 4.2) {
+        if (phaseTimer > 4.2 || !frame.isStandingUpright) {
+          resetMicroDuckRlAtPose(nextLaneX, -0.20, Math.PI * 0.5, false);
         }
         stepUpStage = 'APPROACH';
         phaseTimer = 0;
@@ -2835,7 +4472,7 @@ function updateSlamLidarAndPathVisuals(rx: number, ry: number, ryaw: number) {
   }
 }
 
-function updateSlamFoodsVisuals(elapsed: number) {
+function updateSlamFoodsVisuals(elapsed: number, delta: number) {
   const foodById = new Map<number, SlamFoodItem>();
   for (const f of slamNav.foods) {
     foodById.set(f.id, f);
@@ -2852,7 +4489,10 @@ function updateSlamFoodsVisuals(elapsed: number) {
       arenaGroup.updateWorldMatrix(true, false);
       tmpMouthLocal.copy(tmpMouthWorld);
       arenaGroup.worldToLocal(tmpMouthLocal);
-      vis.group.position.set(tmpMouthLocal.x, tmpMouthLocal.y - 10, tmpMouthLocal.z);
+      const lerpAlpha = Math.min(1, delta * 22);
+      vis.group.position.x = THREE.MathUtils.lerp(vis.group.position.x, tmpMouthLocal.x, lerpAlpha);
+      vis.group.position.y = THREE.MathUtils.lerp(vis.group.position.y, tmpMouthLocal.y - 9, lerpAlpha);
+      vis.group.position.z = THREE.MathUtils.lerp(vis.group.position.z, tmpMouthLocal.z, lerpAlpha);
       vis.propGroup.rotation.y = elapsed * 1.4;
       vis.propGroup.position.y = 0;
       vis.propGroup.scale.setScalar(0.75);
@@ -3032,7 +4672,7 @@ function updateSlamForagingMode(frame: MicroDuckRlFrame, delta: number, elapsed:
   if (slamFoodsSyncedVersion !== slamNav.foodsVersion) {
     rebuildSlamFoods3d();
   }
-  updateSlamFoodsVisuals(elapsed);
+  updateSlamFoodsVisuals(elapsed, delta);
 
   if (!slamPaused && slamDynObsEnabled) {
     stepDynamicObstacle(slamDynObs, delta);
@@ -3499,19 +5139,23 @@ function updateSlamForagingMode(frame: MicroDuckRlFrame, delta: number, elapsed:
     }
 
     const aimYaw = Math.atan2(targetFood.yMj - ry, targetFood.xMj - rx);
-    const standDist = 0.095;
+    // Stand tightly at 6.8cm ahead so the beak physically reaches the food during ground_pick!
+    const standDist = 0.068;
     const desiredRx = THREE.MathUtils.clamp(
       targetFood.xMj - Math.cos(aimYaw) * standDist,
-      -SLAM_HALF_X + 0.08,
-      SLAM_HALF_X - 0.08
+      -SLAM_HALF_X + 0.06,
+      SLAM_HALF_X - 0.06
     );
     const desiredRy = THREE.MathUtils.clamp(
       targetFood.yMj - Math.sin(aimYaw) * standDist,
-      -SLAM_HALF_Y + 0.08,
-      SLAM_HALF_Y - 0.08
+      -SLAM_HALF_Y + 0.06,
+      SLAM_HALF_Y - 0.06
     );
 
-    const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredRx, desiredRy, aimYaw);
+    const steer = computeArenaSteeringCmd(rx, ry, ryaw, desiredRx, desiredRy, aimYaw, {
+      posTol: 0.044,
+      yawTol: 0.20,
+    });
     const gaze = slamGazeCtrl.update(
       rx,
       ry,
@@ -3527,19 +5171,30 @@ function updateSlamForagingMode(frame: MicroDuckRlFrame, delta: number, elapsed:
       vy: steer.vy + pushRec.dvy,
       wz: steer.wz,
       headYaw: gaze.headYaw,
-      headPitch: 0.25,
-      neckPitch: -0.05,
+      headPitch: 0.28,
+      neckPitch: -0.04,
       bodyZ: 0,
       bodyPitch: 0,
       bodyRoll: 0,
     });
 
-    if (steer.arrived || phaseTimer > 4.8) {
+    const actualFoodDist = Math.hypot(targetFood.xMj - rx, targetFood.yMj - ry);
+    const actualFoodYawErr = Math.abs(wrapPi(aimYaw - ryaw));
+    const closeEnoughToBite =
+      (steer.arrived && actualFoodDist <= 0.105) ||
+      (actualFoodDist >= 0.040 && actualFoodDist <= 0.102 && actualFoodYawErr < 0.22);
+
+    if (closeEnoughToBite) {
       slamStage = 'PICK_EAT';
       phaseTimer = 0;
       currentItemPicked = false;
-      setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.28, headYaw: 0 });
+      setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.30, headYaw: 0 });
       setRlPolicy('ground_pick', { autoReturnPolicy: null, durationSec: 0 });
+    } else if (phaseTimer > 6.5) {
+      // If obstructed on approach, return to A* path planning instead of biting thin air from far away
+      slamStage = 'EXPLORE_OR_SEEK';
+      phaseTimer = 0;
+      slamPlanAccumSec = 0.25;
     }
   } else if (slamStage === 'PICK_EAT') {
     const targetFood = slamNav.foods.find((f) => f.id === slamTargetFoodId) || null;
@@ -3548,10 +5203,23 @@ function updateSlamForagingMode(frame: MicroDuckRlFrame, delta: number, elapsed:
       const openProgress = THREE.MathUtils.clamp((pickPhase - 0.04) / 0.22, 0, 1);
       setRealMicroDuckJawOverride(THREE.MathUtils.lerp(0.08, 0.44, openProgress));
     } else {
-      setRealMicroDuckJawOverride(slamCarryToDock ? 0.14 : 0.08);
+      // Chomp jaw rhythm while chewing eaten food
+      const chewJaw = slamCarryToDock ? 0.14 : 0.08 + Math.abs(Math.sin(elapsed * 18)) * 0.22;
+      setRealMicroDuckJawOverride(chewJaw);
     }
 
-    if (!currentItemPicked && (pickPhase >= 0.28 || phaseTimer >= 1.15)) {
+    let mouthNearFood = false;
+    const foodVis = slamFoodVisuals.find((v) => v.id === slamTargetFoodId);
+    if (foodVis && arenaGroup && getRealMicroDuckMouthTipWorldPos(tmpMouthWorld)) {
+      arenaGroup.updateWorldMatrix(true, false);
+      tmpMouthLocal.copy(tmpMouthWorld);
+      arenaGroup.worldToLocal(tmpMouthLocal);
+      if (tmpMouthLocal.distanceTo(foodVis.group.position) <= 62) {
+        mouthNearFood = true;
+      }
+    }
+
+    if (!currentItemPicked && ((pickPhase >= 0.26 && mouthNearFood) || pickPhase >= 0.36 || phaseTimer >= 1.35)) {
       currentItemPicked = true;
       if (targetFood && !targetFood.eaten) {
         if (slamCarryToDock) {

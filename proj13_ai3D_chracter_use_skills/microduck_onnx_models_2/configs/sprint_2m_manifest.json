@@ -7,12 +7,13 @@
     "model": "microduck",
     "hw_rev": 1,
     "servos": "xl330",
-    "control_hz": 50
+    "control_hz": 50,
+    "accessories": []
   },
-  "name": "Quack to the Future",
+  "name": "sprint-2m-reference",
   "kind": "perpetual",
   "entry_pose": "standing",
-  "description": "Simulation-only 2 m sprint checkpoint 2150. Waddle today, time travel tomorrow.",
+  "description": "Pollen's reference for the Microduck Arena's 2 m Sprint: the sprint_2m challenge of microduck-challenges trained unchanged with its recipe (4096 envs, 3000 iterations, seed 1); checkpoint 1000, its fastest on the Arena.",
   "command": {
     "encoding": "constant",
     "idle": [
@@ -20,33 +21,39 @@
       0.0,
       0.0
     ],
-    "twist": "Arena-provided forward speed; trained at vx=1.20 m/s, vy=yaw_rate=0. The official evaluator scans its full command grid.",
+    "twist": "[forward speed m/s, lateral speed m/s, yaw rate rad/s]; the Arena commands [vx, 0, 0]",
     "head": "unused (zeros)",
     "body": "unused (zeros)"
   },
   "duration_s": null,
+  "slot": "walk",
   "training": {
-    "repo": "pollen-robotics/microduck_rl",
-    "run": "gpu_per_terminal_speed_official5_v1.2_seed17_n3584_h512_adaptive",
-    "checkpoint": 2150,
-    "algorithm": "PPO with prioritized rollout sampling",
-    "entropy_coef": 0.0,
-    "official_seeds": [
-      1,
-      2,
-      3,
-      4,
-      5
+    "repo": "https://github.com/pollen-robotics/microduck-challenges.git",
+    "commit": "7a668f11c",
+    "branch": "heading-hold",
+    "dirty": false,
+    "command": [
+      "train",
+      "Mjlab-Sprint2m-MicroDuck",
+      "--env.scene.num-envs",
+      "4096",
+      "--agent.max-iterations",
+      "3000",
+      "--agent.seed",
+      "1",
+      "--agent.logger",
+      "tensorboard",
+      "--agent.run-name",
+      "reference"
     ],
-    "command_vx": 1.2,
-    "checkpoint_sha256": "dfe0625a8666d099e613cdadcf53731b044f4c922c302f1a2f642f2b5d6b74c0",
-    "onnx_sha256": "fef18b33d640471d37702fcdae4ca7da682929fa57f8972a41e5f09b595205fc"
+    "seed": 1,
+    "base": "mjlab-microduck 0.1.0 @ 981a279c6",
+    "started": "2026-09-28T15:04:10Z",
+    "task_id": "Mjlab-Sprint2m-MicroDuck",
+    "checkpoint": 1000,
+    "source_file": "model_1000.pt"
   },
-  "eval": {
-    "event": "sprint-2m",
-    "protocol": "full official CPU evaluator: 21-command scan, three finalists, five seeds",
-    "score_s": 1.02,
-    "seeds_finished": 5,
-    "command_vx": 1.2
+  "arena": {
+    "event": "sprint-2m"
   }
 }

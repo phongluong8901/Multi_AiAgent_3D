@@ -61,11 +61,25 @@
     "ball_kick": "models/ball_kick_right.onnx",
     "ball_kick_left": "models/ball_kick_left.onnx",
     "ground_pick": "models/static_grasp.onnx",
-    "running": "models/running.onnx",
+    "running": "models/sprint_2m.onnx",
     "backwards_scoot": "models/backwards_scoot.onnx",
     "standup": "models/xinhuagu_standup_teacher_v3.onnx",
-    "step_up": "models/step_up.onnx",
+    "step_up": "models/step_up_walk.onnx",
+    "step_up_recovery": "models/step_up_stand_recovery.onnx",
     "roller": "models/roller.onnx",
-    "roller_crouch": "models/roller_crouch.onnx"
+    "roller_crouch": "models/roller_crouch.onnx",
+    "backflip_circle": "models/backflip.onnx",
+    "high_jump": "models/max_jump.onnx",
+    "long_jump": "models/long_jump.onnx",
+    "moonwalk": "models/moonwalk.onnx",
+    "strut": "models/strut.onnx",
+    "pecking_around": "models/pecking_around.onnx",
+    "beak_throw": "models/beak_throw.onnx",
+    "headstand_fold": "models/headstand_fold.onnx",
+    "headstand_legs_together": "models/headstand_legs_together.onnx",
+    "headstand_split": "models/headstand_split.onnx",
+    "headstand_switch": "models/headstand_switch.onnx",
+    "headstand_backroll": "models/headstand_backroll.onnx",
+    "headstand_splitover": "models/headstand_splitover.onnx"
   }
 }

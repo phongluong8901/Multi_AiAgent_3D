@@ -23,6 +23,13 @@ import {
   type DialogueCategoryId,
 } from './bilingualDialogueData';
 import { getExtraDialoguesSync, preloadExtraDialogues } from './offlineBanksLoader';
+import {
+  bindSceneBannerEvents,
+  buildSceneBannerHtml,
+  isSceneBannerEnabled,
+  renderSidebarSceneDotHtml,
+  setSceneBannerEnabled,
+} from './sceneMediaEngine';
 
 type DisplayMode = 'en_clean' | 'all_details' | 'vi_reflex';
 type PracticeMode = 'listen' | 'roleplay_b';
@@ -51,6 +58,10 @@ export interface BilingualDialogueHost {
     topic: string,
     options?: AiDialogueGenOptions
   ) => Promise<BilingualDialogueScenario | null>;
+  onContinueAiDialogue?: (
+    scenario: BilingualDialogueScenario,
+    addTurns: number
+  ) => Promise<BilingualDialogueTurn[]>;
   onPracticeSpeakingDeep?: (sentenceEn: string, noteVi: string) => void;
   onTurnMastered?: () => void;
   onLookupWordSync?: (word: string) => DialogueWordLookupResult | null;
@@ -101,10 +112,21 @@ let playSeqMode: PlaySequenceMode = 'none';
 let playSessionToken = 0;
 let activePlayingTurnIdx = -1;
 let isGeneratingAi = false;
+let isContinuingAi = false;
+let aiContinueError = '';
 let aiCreatorExpanded = false;
 let aiStatusMessage = '';
 let aiTurnCount = 6;
 let aiLevelChoice: 'auto' | 'A2' | 'B1' | 'B2' | 'C1' = 'auto';
+const extraTurnsByScenario = new Map<string, BilingualDialogueTurn[]>();
+
+const QUICK_AI_DIALOGUE_IDEAS = [
+  'Đàm phán lương Remote',
+  'Xử lý sự cố Server gấp',
+  'Thuê căn hộ nước ngoài',
+  'IELTS: AI thay đổi giáo dục',
+  'Gọi món & hỏi dị ứng đồ ăn',
+];
 
 // Quick Word Lookup state (click any English word in dialogue to translate & save)
 interface ActiveWordLookupState {
@@ -429,7 +451,12 @@ function updateSearchPlaceholder() {
 
 function getActiveScenario(): BilingualDialogueScenario {
   const all = getAllScenarios();
-  return all.find((s) => s.id === selectedScenarioId) || all[0];
+  const base = all.find((s) => s.id === selectedScenarioId) || all[0];
+  const appended = extraTurnsByScenario.get(base.id);
+  if (appended && appended.length > 0) {
+    return { ...base, turns: [...base.turns, ...appended] };
+  }
+  return base;
 }
 
 function normalizeWordsForScore(text: string): string[] {
@@ -774,6 +801,7 @@ function renderSidebar() {
       return `
         <button class="eng-dlg-item ${isSelected ? 'active' : ''}" data-dlg-id="${escHtml(sc.id)}" type="button">
           <div class="eng-dlg-item-top">
+            ${renderSidebarSceneDotHtml(sc.titleEn, sc.category, sc.level)}
             <span class="badge eng-dlg-lvl">${escHtml(sc.level)}</span>
             <span class="eng-dlg-cat-tag">${escHtml(sc.isAiGenerated ? 'AI Tự Tạo' : sc.categoryLabelVi)}</span>
             <span class="eng-dlg-prog">${done}/${total}</span>
@@ -928,6 +956,7 @@ function renderStage() {
           <div class="eng-dlg-stage-context">${escHtml(scenario.titleVi)} &middot; ${escHtml(scenario.contextVi)} &middot; <span class="eng-dlg-word-tip">Nhấn vào từng từ Tiếng Anh để tra dịch nhanh</span></div>
         </div>
         <div class="eng-dlg-play-bar">
+          <button id="btn-dlg-toggle-banner" class="eng-ghost-pill ${isSceneBannerEnabled() ? 'active' : ''}" type="button" title="Bật/Tắt ảnh minh họa ngữ cảnh cho hội thoại &amp; truyện">${isSceneBannerEnabled() ? 'Ảnh: Bật' : 'Ảnh: Tắt'}</button>
           <button id="btn-dlg-speed" class="eng-ghost-pill ${slowSpeed ? 'active' : ''}" type="button" title="Tốc độ đọc">${slowSpeed ? '0.7x' : '1.0x'}</button>
           <button id="btn-dlg-play-all-en" class="eng-primary-pill ${isPlayingEn ? 'is-stop' : ''}" type="button">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
@@ -953,7 +982,29 @@ function renderStage() {
       ${inlineMicStatus ? `<div class="eng-dlg-status-banner">${escHtml(inlineMicStatus)}</div>` : ''}
     </div>
 
-    <div class="eng-dlg-transcript">${turnsHtml}</div>
+    <div class="eng-dlg-transcript">
+      ${buildSceneBannerHtml({
+        prefix: 'dlg',
+        itemKey: `dlg:${scenario.id}`,
+        titleEn: scenario.titleEn,
+        titleVi: scenario.titleVi,
+        category: scenario.category,
+        level: scenario.level,
+        extraText: scenario.contextVi,
+      })}
+      ${turnsHtml}
+      ${
+        hostRef.onContinueAiDialogue
+          ? `<div class="eng-ai-continue-bar">
+              <button id="btn-dlg-ai-continue" class="eng-ghost-pill eng-ai-continue-btn" type="button" ${isContinuingAi ? 'disabled' : ''}>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L19 9.5l-4.2 3.1L16 18l-4-2.8L8 18l1.2-5.4L5 9.5l5.1-1.8L12 3z"></path></svg>
+                <span>${isContinuingAi ? 'AI đang viết tiếp 2 câu...' : '+ AI Viết Tiếp (+2 câu hội thoại)'}</span>
+              </button>
+              ${aiContinueError ? `<span class="eng-ai-continue-err">${escHtml(aiContinueError)}</span>` : ''}
+            </div>`
+          : ''
+      }
+    </div>
   `;
 
   // Bind display & practice toggles
@@ -976,6 +1027,25 @@ function renderStage() {
       renderStage();
     });
   });
+
+  document.getElementById('btn-dlg-toggle-banner')?.addEventListener('click', () => {
+    setSceneBannerEnabled(!isSceneBannerEnabled());
+    renderStage();
+  });
+
+  bindSceneBannerEvents(
+    stageEl,
+    {
+      prefix: 'dlg',
+      itemKey: `dlg:${scenario.id}`,
+      titleEn: scenario.titleEn,
+      titleVi: scenario.titleVi,
+      category: scenario.category,
+      level: scenario.level,
+      extraText: scenario.contextVi,
+    },
+    () => renderStage()
+  );
 
   document.getElementById('btn-dlg-speed')?.addEventListener('click', () => {
     slowSpeed = !slowSpeed;
@@ -1100,6 +1170,42 @@ function renderStage() {
     ev.stopPropagation();
     void handleSaveLookedUpWord();
   });
+
+  stageEl.querySelector<HTMLButtonElement>('#btn-dlg-ai-continue')?.addEventListener('click', () => {
+    void handleContinueAiScenario();
+  });
+}
+
+async function handleContinueAiScenario() {
+  if (isContinuingAi || !hostRef.onContinueAiDialogue) return;
+  const scenario = getActiveScenario();
+  isContinuingAi = true;
+  aiContinueError = '';
+  renderStage();
+  try {
+    const added = await hostRef.onContinueAiDialogue(scenario, 2);
+    if (!added || added.length === 0) {
+      aiContinueError = 'AI chưa tạo thêm được lượt nói — hãy kiểm tra cấu hình AI hoặc thử lại.';
+    } else if (scenario.isAiGenerated) {
+      const idx = customScenarios.findIndex((s) => s.id === scenario.id);
+      if (idx !== -1) {
+        customScenarios[idx] = {
+          ...customScenarios[idx],
+          turns: [...customScenarios[idx].turns, ...added],
+        };
+        saveCustomScenarios();
+      }
+    } else {
+      const prev = extraTurnsByScenario.get(scenario.id) || [];
+      extraTurnsByScenario.set(scenario.id, [...prev, ...added]);
+    }
+  } catch (err) {
+    aiContinueError = `Lỗi mở rộng AI: ${err instanceof Error ? err.message : String(err)}`;
+  } finally {
+    isContinuingAi = false;
+    renderSidebar();
+    renderStage();
+  }
 }
 
 async function handleCreateAiScenario() {
@@ -1194,6 +1300,12 @@ export function initBilingualDialogueTab(host: BilingualDialogueHost) {
               </select>
               <button id="btn-dlg-ai-create" class="eng-primary-pill" type="button" style="flex-shrink: 0;">Tạo</button>
             </div>
+            <div class="eng-ai-quick-chips">
+              ${QUICK_AI_DIALOGUE_IDEAS.map(
+                (idea) =>
+                  `<button type="button" class="eng-ai-quick-chip" data-dlg-ai-chip="${escHtml(idea)}" title="Bấm để điền nhanh & tạo ngay bằng AI">${escHtml(idea)}</button>`
+              ).join('')}
+            </div>
           </div>
           <div id="eng-dlg-ai-status" class="eng-dlg-ai-status" style="display: none;"></div>
         </div>
@@ -1243,6 +1355,17 @@ export function initBilingualDialogueTab(host: BilingualDialogueHost) {
       ev.preventDefault();
       void handleCreateAiScenario();
     }
+  });
+
+  pane.querySelectorAll<HTMLButtonElement>('[data-dlg-ai-chip]').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const idea = chip.dataset.dlgAiChip || '';
+      const inp = document.getElementById('eng-dlg-ai-topic') as HTMLInputElement | null;
+      if (inp && idea) {
+        inp.value = idea;
+        void handleCreateAiScenario();
+      }
+    });
   });
 
   renderSidebar();

@@ -419,14 +419,25 @@ function animate() {
     } else if (
       appState.state === 'WALKING' ||
       appState.state === 'JUMPING' ||
-      (isRealRl && (appState.activeRlPolicy === 'running' || appState.activeRlPolicy === 'backwards_scoot'))
+      (isRealRl &&
+        (appState.activeRlPolicy === 'running' ||
+          appState.activeRlPolicy === 'backwards_scoot' ||
+          appState.activeRlPolicy === 'moonwalk' ||
+          appState.activeRlPolicy === 'deep_crouch' ||
+          appState.activeRlPolicy === 'backflip_circle' ||
+          appState.activeRlPolicy === 'long_jump'))
     ) {
       targetFacing = appState.walkDir * (isRealRl || isRealJumper ? Math.PI * 0.44 : 0.78);
     } else if (
       isRealRl &&
       (appState.activeRlPolicy === 'ball_kick' ||
         appState.activeRlPolicy === 'ball_kick_left' ||
-        appState.activeRlPolicy === 'roulade')
+        appState.activeRlPolicy === 'roulade' ||
+        appState.activeRlPolicy === 'headstand' ||
+        appState.activeRlPolicy === 'high_jump' ||
+        appState.activeRlPolicy === 'beak_throw' ||
+        appState.activeRlPolicy === 'strut' ||
+        appState.activeRlPolicy === 'pecking_around')
     ) {
       targetFacing = appState.walkDir * 0.42;
     } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
@@ -443,7 +454,7 @@ function animate() {
   const activeTempC =
     appState.weatherSourceMode === 'custom' ? appState.weatherCustomTempC : appState.weatherTempC;
   const coldShiverX =
-    activeTempC < 10 && appState.state === 'IDLE'
+    !isRlArena3dActive() && activeTempC < 10 && appState.state === 'IDLE'
       ? Math.sin(performance.now() * 0.048) * 1.15
       : 0;
   appState.avatarGroup.position.set(appState.posX + coldShiverX, -appState.posY, appState.posZ || 0);

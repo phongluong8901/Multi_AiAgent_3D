@@ -71,7 +71,7 @@ export const englishCoachModalHtml = `
       <div id="eng-daily-progress-fill" class="eng-daily-progress-fill"></div>
     </div>
 
-    <div class="studio-tabs-bar eng-studio-tabs" style="grid-template-columns: repeat(8, minmax(0, 1fr)); margin-bottom: 10px;">
+    <div class="studio-tabs-bar eng-studio-tabs" style="grid-template-columns: repeat(9, minmax(0, 1fr)); margin-bottom: 10px;">
       <button id="tab-btn-eng-learn" class="studio-tab-btn active" data-eng-tab="learn" type="button" title="Flashcard 3D & Tra Từ">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
         <span>Flashcard</span>
@@ -83,6 +83,10 @@ export const englishCoachModalHtml = `
       <button id="tab-btn-eng-dialogue" class="studio-tab-btn" data-eng-tab="dialogue" type="button" title="Luyện Giao Tiếp Song Ngữ Anh-Việt (Nghe, Nhại, Đóng Vai & Chấm Mic)">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
         <span>Giao Tiếp</span>
+      </button>
+      <button id="tab-btn-eng-stories" class="studio-tab-btn" data-eng-tab="stories" type="button" title="Đọc Truyện & Đoạn Văn Song Ngữ (40 Bài + AI Tạo + Dán Bài Riêng + Tra Từ 0ms)">
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+        <span>Đọc Truyện</span>
       </button>
       <button id="tab-btn-eng-grammar" class="studio-tab-btn" data-eng-tab="grammar" type="button" title="Ngữ Pháp 50 Chuyên Đề, IPA & Bảng Tra Cứu">
         <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
@@ -112,6 +116,9 @@ export const englishCoachModalHtml = `
 
     <!-- TAB: LUYỆN GIAO TIẾP SONG NGỮ ANH - VIỆT -->
     <div id="eng-pane-dialogue" class="eng-coach-pane" style="display: none;"></div>
+
+    <!-- TAB: ĐỌC TRUYỆN & ĐOẠN VĂN SONG NGỮ (STORIES) -->
+    <div id="eng-pane-stories" class="eng-coach-pane" style="display: none;"></div>
 
     <!-- TAB 1: FLASHCARD 3D & TRA TỪ MONGODB -->
     <div id="eng-pane-learn" class="eng-coach-pane">

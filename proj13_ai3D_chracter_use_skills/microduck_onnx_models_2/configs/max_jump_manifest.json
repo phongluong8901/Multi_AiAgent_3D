@@ -1,0 +1,36 @@
+{
+  "schema_version": 2,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "name": "jump",
+  "kind": "episodic",
+  "entry_pose": "standing",
+  "description": "Jump: crouch, airborne, land standing. Trained 2026-11-10 on an M4 MacBook Air (custom task Mjlab-Jump-Flat-MicroDuck, 300 rounds x 256 envs). Probe: 100% of 192 episodes airborne, 0% fallen endings.",
+  "command": {
+    "encoding": "constant",
+    "idle": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "twist": "unused (zeros)",
+    "head": "unused (zeros)",
+    "body": "unused (zeros)"
+  },
+  "duration_s": 4.0,
+  "chain": false,
+  "training": {
+    "repo": "pollen-robotics/microduck_rl",
+    "commit": "0daab160d",
+    "branch": "develop",
+    "dirty": true,
+    "source_file": "jump300.onnx"
+  }
+}

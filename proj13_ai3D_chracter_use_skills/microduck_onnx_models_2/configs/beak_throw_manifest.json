@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "model_api": 1,
+  "obs_len": 61,
+  "action_len": 14,
+  "robot": {
+    "model": "microduck",
+    "hw_rev": 1,
+    "servos": "xl330",
+    "control_hz": 50
+  },
+  "description": "Experimental beak throw with a 2.4-second throw-to-stand handoff. Simulation-validated; hardware-unvalidated; patched runtime clamp required.",
+  "policies": [
+    {
+      "file": "beak_throw.onnx",
+      "name": "beak_throw",
+      "kind": "episodic",
+      "duration_s": 2.4,
+      "chain": true
+    },
+    {
+      "file": "alpha_stand.onnx",
+      "name": "stand_recovery",
+      "kind": "perpetual"
+    }
+  ]
+}

@@ -40,6 +40,10 @@ import {
 } from './masterMathCurriculum';
 import { renderInlineMath, renderMathTeX } from './mathCurriculum/mathRender';
 import {
+  initMathStepSolverBankPreload,
+  renderMathStepSolver,
+} from './mathCurriculum/mathStepSolverUi';
+import {
   MasterMathSandbox3D,
   getSandboxDimensionSpec,
   type SandboxRenderResult,
@@ -1723,7 +1727,7 @@ function redrawSandbox(): void {
 // =========================================================================
 // KHO ĐỀ & CHẤM ĐIỂM TỰ ĐỘNG + SRS (1/3/7 NGÀY) + MOCK TIMER + IMO 7-POINT
 // =========================================================================
-type ExamplesMode = 'local' | 'bank';
+type ExamplesMode = 'local' | 'solver' | 'bank';
 type BankFilterMode = 'all' | MathProblemLevel | 'due';
 
 interface BankSrsRecord {
@@ -1881,9 +1885,14 @@ function setExamplesMode(mode: ExamplesMode): void {
     btn.classList.toggle('active', btn.dataset.mmExMode === mode);
   });
   const localEl = document.getElementById('mm-ex-local-view');
+  const solverEl = document.getElementById('mm-ex-solver-view');
   const bankEl = document.getElementById('mm-ex-bank-view');
   if (localEl) localEl.style.display = mode === 'local' ? 'flex' : 'none';
+  if (solverEl) solverEl.style.display = mode === 'solver' ? 'flex' : 'none';
   if (bankEl) bankEl.style.display = mode === 'bank' ? 'flex' : 'none';
+  if (mode === 'solver' && solverEl) {
+    renderMathStepSolver(solverEl);
+  }
   if (mode === 'bank') {
     renderProblemBankAll();
   }
@@ -2989,6 +2998,13 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
       const mode = (btn.dataset.mmExMode as ExamplesMode) || 'local';
       setExamplesMode(mode);
     });
+  });
+
+  initMathStepSolverBankPreload(() => {
+    if (activeExamplesMode === 'solver') {
+      const solverEl = document.getElementById('mm-ex-solver-view');
+      if (solverEl) renderMathStepSolver(solverEl);
+    }
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-mm-cam]').forEach((btn) => {

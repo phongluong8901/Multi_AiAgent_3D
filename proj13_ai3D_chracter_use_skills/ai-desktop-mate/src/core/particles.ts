@@ -23,6 +23,13 @@ const particles: ParticleItem[] = [];
 const shockwaves: ShockwaveItem[] = [];
 const frameHighlights: FrameHighlightItem[] = [];
 let foodMesh: THREE.Group | null = null;
+let foodBiteVisual: {
+  active: boolean;
+  scale: number;
+  targetX: number;
+  targetY: number;
+  wobble: number;
+} | null = null;
 interface EnergyStepPlatform {
   id: number;
   x: number;
@@ -1222,7 +1229,30 @@ export function showParachute(visible: boolean) {
   parachuteMesh = group;
 }
 
+export function setFoodBiteVisual(
+  state: {
+    active: boolean;
+    scale: number;
+    targetX: number;
+    targetY: number;
+    wobble?: number;
+  } | null
+) {
+  if (!state || !state.active) {
+    foodBiteVisual = null;
+    return;
+  }
+  foodBiteVisual = {
+    active: true,
+    scale: Math.max(0.05, state.scale),
+    targetX: state.targetX,
+    targetY: state.targetY,
+    wobble: state.wobble ?? 0,
+  };
+}
+
 export function clearFoodItem() {
+  foodBiteVisual = null;
   if (foodMesh) {
     scene.remove(foodMesh);
     disposeObject3D(foodMesh);
@@ -1697,10 +1727,29 @@ export function updateParticles(delta: number) {
 
   if (foodMesh && appState.foodTarget) {
     const now = performance.now();
-    foodMesh.scale.setScalar(s);
-    foodMesh.rotation.y += delta * 2.8;
-    foodMesh.rotation.x = 0.55 + Math.sin(now * 0.005) * 0.15;
-    foodMesh.position.y = -appState.foodTarget.y + 18 * s + Math.sin(now * 0.006) * 5 * s;
+    if (foodBiteVisual && foodBiteVisual.active) {
+      const targetScale = s * foodBiteVisual.scale;
+      foodMesh.scale.setScalar(THREE.MathUtils.lerp(foodMesh.scale.x, targetScale, Math.min(1, delta * 18)));
+      foodMesh.position.x = THREE.MathUtils.lerp(
+        foodMesh.position.x,
+        foodBiteVisual.targetX,
+        Math.min(1, delta * 16)
+      );
+      foodMesh.position.y = THREE.MathUtils.lerp(
+        foodMesh.position.y,
+        -foodBiteVisual.targetY,
+        Math.min(1, delta * 16)
+      );
+      foodMesh.rotation.z = Math.sin(now * 0.032) * 0.24 * foodBiteVisual.wobble;
+      foodMesh.rotation.y += delta * 1.4;
+    } else {
+      foodMesh.scale.setScalar(s);
+      foodMesh.rotation.y += delta * 2.8;
+      foodMesh.rotation.x = 0.55 + Math.sin(now * 0.005) * 0.15;
+      foodMesh.rotation.z = 0;
+      foodMesh.position.x = appState.foodTarget.x;
+      foodMesh.position.y = -appState.foodTarget.y + 18 * s + Math.sin(now * 0.006) * 5 * s;
+    }
   }
 
   if (parachuteMesh) {

@@ -42,6 +42,7 @@ import {
   clearLadder,
   getCurrentFoodLabel,
   refreshNearestEnergyStep,
+  setFoodBiteVisual,
   show3DRadar,
   showJetpack,
   showParachute,
@@ -245,6 +246,14 @@ let energyStepCharges = MAX_ENERGY_STEP_CHARGES;
 let energyStepRechargeAccum = 0;
 let activeFoodStepPlan: FoodStepPlan | null = null;
 
+interface ActiveFoodBiteSeq {
+  elapsed: number;
+  duration: number;
+  biteStage: number; // 0 = lean & open beak, 1/2/3 = discrete chomp bites
+  foodLabel: string;
+}
+let activeFoodBite: ActiveFoodBiteSeq | null = null;
+
 export function triggerSantaSleighRide(interactive = false) {
   if (activeSantaSleighRide || appState.isEdgePeekMode || appState.isMigratedOut || isP2pSessionActive()) {
     return;
@@ -327,20 +336,42 @@ export function triggerSpawnRandomFood(announce = true) {
   }
 }
 
-function consumeFoodNow() {
+function startFoodBiteSequence() {
+  if (activeFoodBite || !appState.foodTarget) return;
   const foodLabel = getCurrentFoodLabel();
+  const dx = appState.foodTarget.x - appState.posX;
+  if (Math.abs(dx) > 2) {
+    appState.walkDir = dx >= 0 ? 1 : -1;
+  }
   activeFoodStepPlan = null;
-  clearFoodItem();
   clearLadder();
   showParachute(false);
   appState.velX = 0;
   appState.velY = 0;
   appState.setState('EATING');
-  appState.setExpression('happy', 3.5);
+  appState.setExpression('happy', 3.6);
+  activeFoodBite = {
+    elapsed: 0,
+    duration: 1.18,
+    biteStage: 0,
+    foodLabel,
+  };
+}
+
+function finishFoodBiteSequence() {
+  const foodLabel = activeFoodBite?.foodLabel || getCurrentFoodLabel();
+  activeFoodBite = null;
+  setFoodBiteVisual(null);
+  clearFoodItem();
+  clearLadder();
+  showParachute(false);
+  appState.velX = 0;
+  appState.velY = 0;
   appState.changeHunger(38);
   appState.changeEnergy(32);
   appState.changeMood(10);
-  spawnParticles(appState.posX, appState.posY - 90, 14, 0xfbbf24);
+  const s = appState.modelScale || 1.0;
+  spawnParticles(appState.posX + appState.walkDir * 16 * s, appState.posY - 82 * s, 14, 0xfbbf24);
   playSuccessChimeSound(appState.posX);
   fireAnimationTrigger('event', 'food_eat', 'enter');
   speak(`Măm măm! Ăn được ${foodLabel} ngon tuyệt cú mèo!`);
@@ -822,13 +853,69 @@ export function stepPhysicsAndRoam(delta: number) {
     energyStepRechargeAccum = 0;
   }
 
-  // Chạm & ăn đồ ăn ngay cả khi đang nhảy / rơi / đi bộ (giữ khoảng cách sát khi đang chạy kế hoạch nhảy bậc + đi bộ tới mồi)
+  // Tiến trình ngoạm & nhai đồ ăn 3 nhịp chân thực ngay tại đầu mỏ (không biến mất từ xa!)
+  if (activeFoodBite) {
+    if (!appState.foodTarget || appState.state === 'DRAGGING') {
+      activeFoodBite = null;
+      setFoodBiteVisual(null);
+    } else {
+      activeFoodBite.elapsed += delta;
+      refreshNearestEnergyStep(appState.posX, appState.posY);
+      const s = appState.modelScale || 1.0;
+      const t = activeFoodBite.elapsed;
+      const beakX = appState.posX + appState.walkDir * 22 * s;
+      const beakY = appState.posY - 76 * s;
+      const foodX = appState.foodTarget.x;
+      const foodY = appState.foodTarget.y - 18 * s;
+
+      if (t < 0.24) {
+        // Nhịp 0: Cúi mỏ há rộng sát đồ ăn trước khi ngoạm
+        const u = t / 0.24;
+        setFoodBiteVisual({
+          active: true,
+          scale: 1.0,
+          targetX: foodX + (beakX - foodX) * u * 0.35,
+          targetY: foodY + (beakY - foodY) * u * 0.35,
+          wobble: 0.25,
+        });
+      } else {
+        // 3 nhịp ngoạm thật: đồ ăn kéo sát vào mỏ và nhỏ dần theo từng miếng cắn
+        const nextStage = t < 0.56 ? 1 : t < 0.88 ? 2 : 3;
+        if (nextStage > activeFoodBite.biteStage) {
+          activeFoodBite.biteStage = nextStage;
+          appState.squashX = 1.12;
+          appState.squashY = 0.88;
+          spawnParticles(beakX, beakY, 6, 0xfbbf24);
+          if (nextStage === 1) {
+            playDuckQuackSound(appState.posX);
+          }
+        }
+        const scaleByBite = nextStage === 1 ? 0.74 : nextStage === 2 ? 0.42 : 0.14;
+        setFoodBiteVisual({
+          active: true,
+          scale: scaleByBite,
+          targetX: beakX,
+          targetY: beakY,
+          wobble: 1.0,
+        });
+      }
+
+      if (t >= activeFoodBite.duration) {
+        finishFoodBiteSequence();
+      }
+      return;
+    }
+  }
+
+  // Chỉ bắt đầu ngoạm khi mỏ Vịt thực sự đã đi sát tới cạnh đồ ăn (không ngoạm từ xa!)
   if (appState.foodTarget && appState.state !== 'DRAGGING' && appState.state !== 'EATING') {
+    const s = appState.modelScale || 1.0;
     const dx = appState.foodTarget.x - appState.posX;
     const dy = appState.foodTarget.y - appState.posY;
-    const eatRadius = activeFoodStepPlan && activeFoodStepPlan.phase !== 'WALK_TO_FOOD' ? 24 : 42;
-    if (Math.hypot(dx, dy) < eatRadius) {
-      consumeFoodNow();
+    const closeX = activeFoodStepPlan && activeFoodStepPlan.phase !== 'WALK_TO_FOOD' ? 18 * s : 24 * s;
+    const closeY = 20 * s;
+    if (Math.abs(dx) <= closeX && Math.abs(dy) <= closeY) {
+      startFoodBiteSequence();
       return;
     }
   }
@@ -973,15 +1060,19 @@ export function stepPhysicsAndRoam(delta: number) {
       }
 
       if (plan.phase === 'WALK_TO_FOOD') {
-        const remDx = appState.foodTarget.x - appState.posX;
-        appState.walkDir = remDx >= 0 ? 1 : -1;
+        const s = appState.modelScale || 1.0;
+        const standOffset = 18 * s;
+        const targetX =
+          appState.foodTarget.x - Math.sign(appState.foodTarget.x - appState.posX || 1) * standOffset;
+        const remDx = targetX - appState.posX;
+        appState.walkDir = appState.foodTarget.x >= appState.posX ? 1 : -1;
         appState.setState('WALKING');
         refreshNearestEnergyStep(appState.posX, appState.posY);
-        const stepWalk = Math.min(Math.abs(remDx), 145 * delta);
+        const stepWalk = Math.min(Math.abs(remDx), 135 * delta);
         appState.posX += Math.sign(remDx) * stepWalk;
         appState.posY = appState.foodTarget.y;
-        if (Math.abs(appState.foodTarget.x - appState.posX) < 30) {
-          consumeFoodNow();
+        if (Math.abs(appState.foodTarget.x - appState.posX) <= 22 * s) {
+          startFoodBiteSequence();
         }
         return;
       }

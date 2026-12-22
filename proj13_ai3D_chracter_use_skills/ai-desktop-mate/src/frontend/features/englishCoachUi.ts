@@ -26,6 +26,14 @@ import {
   type AiDialogueGenOptions,
   type DialogueWordLookupResult,
 } from './englishGrammar/bilingualDialogueUi';
+import {
+  initBilingualStoriesTab,
+  preloadBilingualStoriesBank,
+  refreshBilingualStoriesTab,
+  stopBilingualStoriesPlayback,
+  type AiStoryGenOptions,
+  type BilingualStoryItem,
+} from './englishGrammar/bilingualStoriesUi';
 import type { BilingualDialogueScenario } from './englishGrammar/bilingualDialogueData';
 import { OFFLINE_ENGLISH_DECK } from './englishGrammar/offlineVocabDeck';
 import {
@@ -73,7 +81,7 @@ import {
   syncVocabImagePack,
 } from './englishVocabImageService';
 
-export type EngCoachTab = 'learn' | 'alphabet' | 'dialogue' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
+export type EngCoachTab = 'learn' | 'alphabet' | 'dialogue' | 'stories' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
 type QuizMode = 'mc' | 'vi2en' | 'image' | 'cloze' | 'dictation' | 'grammar';
 type EngTheme = 'dark' | 'light';
@@ -3087,6 +3095,9 @@ export function setCoachTab(tab: EngCoachTab) {
   if (activeTab === 'dialogue' && tab !== 'dialogue') {
     stopBilingualDialoguePlayback();
   }
+  if (activeTab === 'stories' && tab !== 'stories') {
+    stopBilingualStoriesPlayback();
+  }
   activeTab = tab;
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
     btn.classList.toggle('active', btn.getAttribute('data-eng-tab') === tab);
@@ -3095,6 +3106,7 @@ export function setCoachTab(tab: EngCoachTab) {
     learn: 'eng-pane-learn',
     alphabet: 'eng-pane-alphabet',
     dialogue: 'eng-pane-dialogue',
+    stories: 'eng-pane-stories',
     grammar: 'eng-pane-grammar',
     translate: 'eng-pane-translate',
     srs: 'eng-pane-srs',
@@ -3110,6 +3122,8 @@ export function setCoachTab(tab: EngCoachTab) {
     refreshAlphabetLatinTab();
   } else if (tab === 'dialogue') {
     refreshBilingualDialogueTab();
+  } else if (tab === 'stories') {
+    refreshBilingualStoriesTab();
   } else if (tab === 'grammar') {
     refreshEnglishGrammarTab();
   } else if (tab === 'translate') {
@@ -3239,6 +3253,7 @@ export function toggleEnglishCoachModal(
     stopFlashcardAutoPlay();
     stopAlphabetAutoPlay();
     stopBilingualDialoguePlayback();
+    stopBilingualStoriesPlayback();
     if (isMicListening) {
       if (recognition) {
         try {
@@ -3310,10 +3325,11 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   if (initialized) return;
   initialized = true;
 
-  // Pre-warm all 4 massive offline banks in background (~100ms total, zero boot impact)
+  // Pre-warm all 5 massive offline banks in background (~110ms total, zero boot impact)
   void preloadMassiveOfflineDict();
   void preloadExamplesBank();
   void preloadExtraDialogues();
+  void preloadBilingualStoriesBank();
   void preloadFlashcardsBank().then((cnt) => {
     if (cnt > 0) {
       updateHybridDefaultBadge();
@@ -4356,6 +4372,60 @@ export function initEnglishCoachUi(host: EngCoachHost) {
         turns: parsedTurns.slice(0, requestedTurns),
       };
     },
+    onContinueAiDialogue: async (scenario, addTurns = 2) => {
+      const lastTurns = scenario.turns
+        .slice(-4)
+        .map((t) => `${t.speaker} (${t.speakerLabel}): ${t.en}`)
+        .join('\n');
+      const nextFirst: 'A' | 'B' =
+        scenario.turns[scenario.turns.length - 1]?.speaker === 'A' ? 'B' : 'A';
+      const nextSecond: 'A' | 'B' = nextFirst === 'A' ? 'B' : 'A';
+      const systemPrompt =
+        'You are an expert English-Vietnamese dialogue writer. Output ONLY TURN || lines in the exact pipe format, zero JSON, zero markdown fences, zero emojis.';
+      const prompt = [
+        `Continue this ${scenario.level} English-Vietnamese dialogue titled "${scenario.titleEn}" naturally with EXACTLY ${addTurns} new turns (${nextFirst} then ${nextSecond}).`,
+        'Previous turns:',
+        lastTurns,
+        'Output ONLY lines in this exact format:',
+        `TURN || ${nextFirst} || ${nextFirst === 'A' ? scenario.roleALabel : scenario.roleBLabel} || <Natural English sentence 8-18 words> || <IPA /.../> || <Natural Vietnamese translation> || <Key English phrase> || <1 short Vietnamese pronunciation/speaking tip>`,
+        `TURN || ${nextSecond} || ${nextSecond === 'A' ? scenario.roleALabel : scenario.roleBLabel} || <Natural English sentence 8-18 words> || <IPA /.../> || <Natural Vietnamese translation> || <Key English phrase> || <1 short Vietnamese pronunciation/speaking tip>`,
+      ].join('\n');
+
+      const res = await askEnglishCoachAi('Bilingual Dialogue Expander', prompt, [], systemPrompt);
+      const raw = (res.reply || '').replace(/```[a-z]*\s*/gi, '').replace(/```/g, '').trim();
+      if (!raw) return [];
+      const cleanF = (s?: string) => (s || '').replace(/^[\s*"'`]+|[\s*"'`]+$/g, '').trim();
+      const out: BilingualDialogueScenario['turns'] = [];
+      for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        if (!/^TURN\b/i.test(line) && !/^[AB]\s*\|/i.test(line)) continue;
+        const sep = line.includes('||') ? /\s*\|\|\s*/ : /\s*\|\s*/;
+        const cols = line.split(sep).map(cleanF);
+        const offset = /^TURN$/i.test(cols[0] || '') ? 1 : 0;
+        const spkRaw = (cols[offset] || '').toUpperCase();
+        const speaker: 'A' | 'B' =
+          spkRaw.startsWith('B')
+            ? 'B'
+            : spkRaw.startsWith('A')
+            ? 'A'
+            : out.length % 2 === 0
+            ? nextFirst
+            : nextSecond;
+        const en = cols[offset + 2] || '';
+        if (en.length < 4) continue;
+        out.push({
+          speaker,
+          speakerLabel:
+            cols[offset + 1] || (speaker === 'A' ? scenario.roleALabel : scenario.roleBLabel),
+          en,
+          ipa: cols[offset + 3] || '/.../',
+          vi: cols[offset + 4] || 'Nhấn nghe để luyện nhại câu mở rộng này.',
+          keyPhrase: cols[offset + 5] || en.split(/\s+/).slice(0, 4).join(' '),
+          tipVi: cols[offset + 6] || 'Luyện đọc rõ ngữ điệu tự nhiên.',
+        });
+        if (out.length >= addTurns) break;
+      }
+      return out;
+    },
   });
 
   initEnglishGrammarTab({
@@ -4369,6 +4439,195 @@ export function initEnglishCoachUi(host: EngCoachHost) {
         sentenceEn,
         noteVi ? `Câu mẫu từ Ngữ pháp: ${noteVi}` : 'Câu mẫu luyện phát âm Shadowing'
       );
+    },
+  });
+
+  initBilingualStoriesTab({
+    onPracticeSpeakingDeep: (sentenceEn, noteVi) => {
+      routeToSpeakingMic(sentenceEn, noteVi);
+    },
+    onStoryCompleted: () => {
+      bumpDailyProgress(2);
+      playSuccessChimeSound(appState.posX);
+      previewClip('wing_flutter_joy');
+    },
+    onLookupWordSync: (word: string) => lookupDialogueWordInstant(word),
+    onLookupWord: async (word: string): Promise<DialogueWordLookupResult | null> => {
+      const clean = word.trim();
+      const key = clean.toLowerCase();
+      if (!key) return null;
+      await preloadMassiveOfflineDict();
+      const instant = lookupDialogueWordInstant(clean);
+      if (instant) return instant;
+      const transRes = await invoke<TranslateResult>('translate_text_quick', {
+        text: clean,
+        targetLang: 'vi',
+      }).catch(() => null);
+      const meaningVi = (transRes?.translated_text || '').trim();
+      if (!meaningVi) return null;
+      saveQuickWordCacheEntry(clean, {
+        word: clean,
+        phonetic: '',
+        pos: '',
+        meaningVi,
+        source: 'cache',
+      });
+      return {
+        word: clean,
+        phonetic: '',
+        pos: '',
+        meaningVi,
+        source: 'translate',
+        inSrs: isWordInSrsDeck(clean),
+      };
+    },
+    onSaveWordToSrs: async (info: DialogueWordLookupResult): Promise<boolean> => {
+      const targetWord = (info.baseWord || info.word || '').trim();
+      if (!targetWord) return false;
+      const item: EnglishVocabItem = {
+        word: targetWord,
+        phonetic: info.phonetic || '',
+        part_of_speech: info.pos || 'word',
+        definition_en: info.definitionEn || '',
+        meaning_vi: info.meaningVi || '',
+        example_en: info.exampleEn || '',
+        example_vi: info.exampleVi || '',
+        audio_url: '',
+        synonyms: [],
+        topic: 'stories',
+        level: 'B1',
+      };
+      const updatedList = await invoke<EnglishVocabItem[]>('vocab_save_word', { item }).catch(
+        () => null
+      );
+      if (updatedList) {
+        srsDeck = updatedList;
+        bumpDailyProgress(1);
+        renderKpiBadges();
+        renderSrsList();
+        playSuccessChimeSound(appState.posX);
+        return true;
+      }
+      return false;
+    },
+    onGenerateAiStory: async (
+      topic: string,
+      options?: AiStoryGenOptions
+    ): Promise<BilingualStoryItem | null> => {
+      const paraCount = Math.max(2, Math.min(8, Math.round(options?.paragraphCount ?? 4)));
+      const reqLvl = options?.level && options.level !== 'auto' ? options.level : '';
+      const systemPrompt = [
+        'You are an expert English-Vietnamese bilingual story and reading curriculum author.',
+        'Follow the exact plain-text pipe format requested by the user.',
+        'Do NOT output JSON, markdown fences, or emojis.',
+      ].join(' ');
+      const prompt = [
+        `Write an engaging ${paraCount}-paragraph English-Vietnamese bilingual story/article about: "${topic}"${reqLvl ? ` at CEFR level ${reqLvl}` : ''}.`,
+        'Output ONLY lines in this exact format (use " || " as separator):',
+        'TITLE_EN: <short English title>',
+        'TITLE_VI: <short Vietnamese title>',
+        `LEVEL: ${reqLvl || 'B1'}`,
+        'SUMMARY_VI: <1 short Vietnamese summary sentence>',
+        'PARA || <natural English paragraph 35-55 words> || <natural Vietnamese translation> || <phrase1; phrase2; phrase3> || <1 short Vietnamese grammar/vocabulary note>',
+        `Write EXACTLY ${paraCount} PARA lines now.`,
+      ].join('\n');
+
+      const res = await askEnglishCoachAi('Bilingual Story Writer', prompt, [], systemPrompt);
+      const raw = (res.reply || '').replace(/```[a-z]*\s*/gi, '').replace(/```/g, '').trim();
+      if (!raw) return null;
+
+      const cleanF = (s?: string) => (s || '').replace(/^[\s*"'`]+|[\s*"'`]+$/g, '').trim();
+      const normLvl = (v?: string): 'A2' | 'B1' | 'B2' | 'C1' => {
+        const up = (v || '').trim().toUpperCase();
+        if (up === 'A2' || up === 'B1' || up === 'B2' || up === 'C1') return up;
+        return 'B1';
+      };
+
+      const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      let titleEn = '';
+      let titleVi = '';
+      let lvl: string = reqLvl || 'B1';
+      let summaryVi = '';
+      const paras: BilingualStoryItem['paragraphs'] = [];
+
+      for (const line of lines) {
+        const mTe = line.match(/^TITLE_EN\s*:\s*(.+)$/i);
+        if (mTe) { titleEn = cleanF(mTe[1]); continue; }
+        const mTv = line.match(/^TITLE_VI\s*:\s*(.+)$/i);
+        if (mTv) { titleVi = cleanF(mTv[1]); continue; }
+        const mLv = line.match(/^LEVEL\s*:\s*([A-C][12])/i);
+        if (mLv) { lvl = mLv[1].toUpperCase(); continue; }
+        const mSm = line.match(/^SUMMARY(?:_VI)?\s*:\s*(.+)$/i);
+        if (mSm) { summaryVi = cleanF(mSm[1]); continue; }
+        if (/^PARA\b/i.test(line) && line.includes('|')) {
+          const sep = line.includes('||') ? /\s*\|\|\s*/ : /\s*\|\s*/;
+          const cols = line.split(sep).map(cleanF);
+          const en = cols[1] || '';
+          const vi = cols[2] || '';
+          const phrasesRaw = cols[3] || '';
+          const noteVi = cols[4] || '';
+          if (en.length >= 15) {
+            paras.push({
+              en,
+              vi,
+              keyPhrases: phrasesRaw ? phrasesRaw.split(/[;,]/).map((p) => p.trim()).filter(Boolean).slice(0, 4) : [],
+              noteVi,
+            });
+          }
+        }
+      }
+
+      if (paras.length < 1) return null;
+      return {
+        id: `ai-story-${Date.now()}`,
+        category: 'custom',
+        categoryLabelVi: 'AI Tự Tạo',
+        level: normLvl(reqLvl || lvl),
+        readMinutes: Math.max(2, Math.round(paras.length * 0.7)),
+        titleEn: titleEn || topic,
+        titleVi: titleVi || topic,
+        summaryVi: summaryVi || `Bài đọc song ngữ AI soạn theo chủ đề: ${topic}`,
+        paragraphs: paras.slice(0, paraCount),
+        isAiGenerated: true,
+      };
+    },
+    onContinueAiStory: async (story, addParagraphs = 2) => {
+      const lastParas = story.paragraphs
+        .slice(-2)
+        .map((p, i) => `P${story.paragraphs.length - 1 + i}: ${p.en}`)
+        .join('\n');
+      const systemPrompt =
+        'You are an expert English-Vietnamese bilingual story writer. Output ONLY PARA || lines in exact pipe format, zero JSON, zero markdown fences, zero emojis.';
+      const prompt = [
+        `Continue this ${story.level} English-Vietnamese story titled "${story.titleEn}" naturally with EXACTLY ${addParagraphs} new paragraphs.`,
+        'Previous paragraphs:',
+        lastParas,
+        'Output ONLY lines in this exact format:',
+        'PARA || <natural English paragraph 35-55 words> || <natural Vietnamese translation> || <phrase1; phrase2; phrase3> || <1 short Vietnamese grammar/vocabulary note>',
+        `Write EXACTLY ${addParagraphs} PARA lines now.`,
+      ].join('\n');
+      const res = await askEnglishCoachAi('Bilingual Story Expander', prompt, [], systemPrompt);
+      const raw = (res.reply || '').replace(/```[a-z]*\s*/gi, '').replace(/```/g, '').trim();
+      if (!raw) return [];
+      const cleanF = (s?: string) => (s || '').replace(/^[\s*"'`]+|[\s*"'`]+$/g, '').trim();
+      const out: BilingualStoryItem['paragraphs'] = [];
+      for (const line of raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
+        if (!/^PARA\b/i.test(line) || !line.includes('|')) continue;
+        const sep = line.includes('||') ? /\s*\|\|\s*/ : /\s*\|\s*/;
+        const cols = line.split(sep).map(cleanF);
+        const en = cols[1] || '';
+        if (en.length < 15) continue;
+        out.push({
+          en,
+          vi: cols[2] || '',
+          keyPhrases: cols[3]
+            ? cols[3].split(/[;,]/).map((p) => p.trim()).filter(Boolean).slice(0, 4)
+            : [],
+          noteVi: cols[4] || '',
+        });
+        if (out.length >= addParagraphs) break;
+      }
+      return out;
     },
   });
 }

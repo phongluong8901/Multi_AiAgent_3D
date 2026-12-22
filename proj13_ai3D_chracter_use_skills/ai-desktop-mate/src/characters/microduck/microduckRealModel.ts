@@ -631,7 +631,8 @@ export function updateRealMicroDuckVisuals(
   frame: MicroDuckRlFrame,
   elapsed: number,
   delta: number,
-  overlayBeakOpen = 0
+  overlayBeakOpen = 0,
+  hideEmbeddedBall = false
 ) {
   if (!realMounted || !realRootGroup) return;
 
@@ -684,10 +685,11 @@ export function updateRealMicroDuckVisuals(
     }
   }
 
-  // Sync ball mesh during ball_kick
+  // Sync ball mesh during standalone desktop ball_kick (in 3D Arena mode, arenaGroup renders the world-fixed ball with zero lag/jitter)
   if (realSoccerBallMesh) {
-    realSoccerBallMesh.visible = frame.ballVisible;
-    if (frame.ballVisible && frame.ballBodyId >= 0) {
+    const showEmbedded = frame.ballVisible && !hideEmbeddedBall;
+    realSoccerBallMesh.visible = showEmbedded;
+    if (showEmbedded && frame.ballBodyId >= 0) {
       setTransformFromMjBodyQuat(
         realSoccerBallMesh,
         frame.ballBodyId,

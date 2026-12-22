@@ -1,0 +1,50 @@
+{
+  "id": "microduck-step-up-head-brake-20260830-r1",
+  "version": "0.1.0-sim",
+  "status": "simulation-validated-hardware-unvalidated",
+  "released_at": "2026-08-30",
+  "upstream": {
+    "repository": "https://github.com/pollen-robotics/microduck_rl",
+    "base_revision": "d424a0c899f6b33cbd3daeb279913134349c0b63"
+  },
+  "contract": {
+    "control_hz": 50,
+    "observation_dtype": "float32",
+    "observation_shape": [1, 61],
+    "action_dtype": "float32",
+    "action_shape": [1, 14],
+    "normalizer_baked_into_onnx": true
+  },
+  "policies": {
+    "walk": "policies/step_up_walk.onnx",
+    "stand": "policies/step_up_stand_recovery.onnx"
+  },
+  "runtime": {
+    "automatic_step_detection": false,
+    "operator_releases_forward_after_both_feet_are_on_platform": true,
+    "handoff_velocity_threshold": 0.05,
+    "action_scale": 1.0,
+    "standing_action_scale": 1.0,
+    "head_lowpass": 1.0,
+    "legs_lowpass": 1.0,
+    "initial_hardware_gain": 200,
+    "initial_standing_gain_ratio": 0.8
+  },
+  "simulation_evaluation": {
+    "step_height_m": 0.025,
+    "platform_width_m": 0.8,
+    "canonical_yaw_grid": {"passed": 5, "total": 5},
+    "offset_yaw_grid": {"passed": 8, "total": 9},
+    "combined": {"passed": 13, "total": 14},
+    "success": {
+      "both_feet_on_upper_platform": true,
+      "minimum_upright_cosine": 0.8,
+      "maximum_horizontal_speed_m_s": 0.05
+    },
+    "known_failure": "start_x=+0.02 m, yaw=-10 deg: reaches upper surface, then exits through the side"
+  },
+  "provenance_limitations": [
+    "The exact PyTorch checkpoint for the selected recovery ONNX was not retained.",
+    "No physical Microduck validation has been performed."
+  ]
+}

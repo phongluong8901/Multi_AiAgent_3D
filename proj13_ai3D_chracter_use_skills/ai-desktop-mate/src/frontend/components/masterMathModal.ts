@@ -299,16 +299,18 @@ export const masterMathModalHtml = `
           </div>
         </div>
 
-        <!-- TAB 3: WORKED EXAMPLES & OLYMPIAD PROBLEM BANK (SRS + MOCK TIMER) -->
+        <!-- TAB 3: WORKED EXAMPLES, STEP-BY-STEP SOLVER (4,197+ & INFINITE) & OLYMPIAD BANK -->
         <div id="mm-pane-examples" class="mm-subpane" style="display: none;">
           <div class="mm-ex-mode-bar" role="tablist" aria-label="Chế độ ví dụ và luyện đề">
             <button class="mm-ex-mode-btn active" type="button" data-mm-ex-mode="local">Ví Dụ Bài Này</button>
-            <button class="mm-ex-mode-btn" type="button" data-mm-ex-mode="bank">Kho Đề &amp; Chấm Điểm (<span id="mm-bank-tab-count">60</span>)</button>
+            <button class="mm-ex-mode-btn" type="button" data-mm-ex-mode="solver">Giải Từng Bước (<span id="mm-solver-tab-count">4,197+</span>)</button>
+            <button class="mm-ex-mode-btn" type="button" data-mm-ex-mode="bank">Kho Đề IMO (<span id="mm-bank-tab-count">60</span>)</button>
           </div>
           <div id="mm-ex-local-view" class="mm-ex-view">
             <div id="mm-examples-list" class="mm-examples-list"></div>
             <div id="mm-practice-card" class="mm-card mm-practice-card"></div>
           </div>
+          <div id="mm-ex-solver-view" class="mm-ex-view" style="display: none;"></div>
           <div id="mm-ex-bank-view" class="mm-ex-view" style="display: none;">
             <div id="mm-bank-timer-card" class="mm-card mm-bank-timer-card"></div>
             <div id="mm-bank-stats-card" class="mm-card mm-bank-stats-card"></div>

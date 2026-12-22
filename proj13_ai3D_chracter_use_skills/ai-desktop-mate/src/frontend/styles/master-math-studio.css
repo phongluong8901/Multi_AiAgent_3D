@@ -3022,5 +3022,363 @@
   }
 }
 
+/* ==========================================================================
+   INTERACTIVE STEP-BY-STEP MATH SOLVER (4,197+ BANK & INFINITE 0MS GENERATOR)
+   ========================================================================== */
+#master-math-modal .mm-ss-toolbar-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+}
+
+#master-math-modal .mm-ss-stats-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-stat-pill {
+  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--mm-border);
+  background: var(--mm-surface-2);
+  color: var(--mm-muted);
+}
+
+#master-math-modal .mm-ss-stat-pill strong {
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-ss-stat-pill.is-bank {
+  border-color: rgba(37, 99, 235, 0.35);
+}
+
+#master-math-modal .mm-ss-stat-pill.is-ok {
+  border-color: rgba(16, 185, 129, 0.35);
+}
+
+#master-math-modal .mm-ss-filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 0.9fr);
+  gap: 6px;
+}
+
+#master-math-modal .mm-ss-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-gen-btn {
+  margin-left: auto;
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--mm-accent);
+  background: var(--mm-accent);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: filter 0.14s ease, transform 0.14s ease;
+}
+
+#master-math-modal .mm-ss-gen-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+
+#master-math-modal .mm-ss-problem-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+}
+
+#master-math-modal .mm-ss-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-source-badge {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(37, 99, 235, 0.12);
+  border: 1px solid rgba(37, 99, 235, 0.35);
+  color: var(--mm-accent);
+}
+
+#master-math-modal .mm-ss-source-badge.is-gen {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(16, 185, 129, 0.42);
+  color: #10b981;
+}
+
+#master-math-modal .mm-ss-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--mm-text);
+  line-height: 1.35;
+}
+
+#master-math-modal .mm-ss-statement {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--mm-surface-2);
+  border: 1px solid var(--mm-border);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--mm-text);
+}
+
+#master-math-modal .mm-ss-steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#master-math-modal .mm-ss-step-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--mm-border);
+  background: var(--mm-surface-2);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color 0.15s ease;
+}
+
+#master-math-modal .mm-ss-step-card.is-ok {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.06);
+}
+
+#master-math-modal .mm-ss-step-card.is-err {
+  border-color: rgba(239, 68, 68, 0.55);
+  background: rgba(239, 68, 68, 0.06);
+}
+
+#master-math-modal .mm-ss-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-step-lbl {
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--mm-text);
+  line-height: 1.45;
+}
+
+#master-math-modal .mm-ss-step-badge {
+  font-size: 10px;
+  font-weight: 750;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--mm-border);
+  color: var(--mm-muted);
+  white-space: nowrap;
+}
+
+#master-math-modal .mm-ss-step-badge.is-ok {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(16, 185, 129, 0.45);
+  color: #10b981;
+}
+
+#master-math-modal .mm-ss-step-badge.is-err {
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #ef4444;
+}
+
+#master-math-modal .mm-ss-step-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#master-math-modal .mm-ss-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--mm-border-strong);
+  background: var(--mm-surface);
+  color: var(--mm-text);
+  font-size: 13px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+#master-math-modal .mm-ss-input:focus {
+  outline: none;
+  border-color: var(--mm-accent);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18);
+}
+
+#master-math-modal .mm-ss-check-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--mm-border-strong);
+  background: var(--mm-surface);
+  color: var(--mm-text);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#master-math-modal .mm-ss-check-btn:hover {
+  border-color: var(--mm-accent);
+  color: var(--mm-accent);
+}
+
+#master-math-modal .mm-ss-step-fb {
+  font-size: 12px;
+  line-height: 1.45;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+
+#master-math-modal .mm-ss-step-fb.is-ok {
+  color: #059669;
+  background: rgba(16, 185, 129, 0.1);
+}
+
+#master-math-modal.mm-theme-dark .mm-ss-step-fb.is-ok {
+  color: #6ee7b7;
+}
+
+#master-math-modal .mm-ss-step-fb.is-err {
+  color: #dc2626;
+  background: rgba(239, 68, 68, 0.09);
+}
+
+#master-math-modal.mm-theme-dark .mm-ss-step-fb.is-err {
+  color: #fca5a5;
+}
+
+#master-math-modal .mm-ss-actions-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-primary-btn {
+  padding: 7px 14px;
+  border-radius: 9px;
+  border: 1px solid var(--mm-accent);
+  background: var(--mm-accent);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#master-math-modal .mm-ss-complete-banner {
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: rgba(16, 185, 129, 0.12);
+  color: #059669;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.45;
+}
+
+#master-math-modal.mm-theme-dark .mm-ss-complete-banner {
+  color: #6ee7b7;
+}
+
+#master-math-modal .mm-ss-hint-ladder {
+  margin-top: 2px;
+  padding-top: 10px;
+  border-top: 1px solid var(--mm-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#master-math-modal .mm-ss-hint-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-hint-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+#master-math-modal .mm-ss-hints-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+#master-math-modal .mm-ss-hint-box {
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--mm-border);
+  background: var(--mm-surface-2);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+#master-math-modal .mm-ss-hint-box.tier-1 {
+  border-left: 3px solid #3b82f6;
+}
+
+#master-math-modal .mm-ss-hint-box.tier-2 {
+  border-left: 3px solid #f59e0b;
+}
+
+#master-math-modal .mm-ss-hint-box.tier-3 {
+  border-left: 3px solid #10b981;
+}
+
+#master-math-modal .mm-ss-hint-kicker {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--mm-muted);
+  margin-bottom: 3px;
+}
+
+#master-math-modal .mm-ss-ans-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+#master-math-modal .mm-ss-ans-chip {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--mm-surface);
+  border: 1px solid var(--mm-border);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
 
 

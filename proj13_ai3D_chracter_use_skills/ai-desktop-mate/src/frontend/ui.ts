@@ -300,6 +300,7 @@ import {
   setMicroDuckRollersMode,
   switchBuiltinCharacterType,
   triggerJumperAction,
+  triggerRealMicroDuckBallDuel,
   triggerRealMicroDuckSkill,
   triggerRealOrionSkill,
   equipAccessory3D,
@@ -5592,8 +5593,15 @@ export function initUi() {
     spin: 'Spin (Xoay Vòng)',
     roulade: 'Roulade (Lăn Trước 360)',
     sideroll: 'SideRoll (Lộn Ngang 360)',
-    backflip_circle: 'Backflip 360 (Nhảy Lộn Vòng)',
-    high_jump: 'High Jump (Nhảy Vọt Lên Cao)',
+    headstand: 'Headstand (Trồng Cây Chuối 6-Policy)',
+    backflip_circle: 'Backflip ONNX (Nhảy Lộn Ngược)',
+    high_jump: 'Max Jump ONNX (Nhảy Cao Tối Đa)',
+    long_jump: 'Long Jump ONNX (Nhảy Xa)',
+    moonwalk: 'Moonwalk (Trượt Lùi MJ)',
+    strut: 'Strut (Đi Khệnh Khạng)',
+    pecking_around: 'Pecking Around (Đi Mổ Mồi)',
+    deep_crouch: 'Deep Crouch (Cúi Nấp Thấp)',
+    beak_throw: 'Beak Throw (Ngậm & Hất Bóng)',
     ball_kick: 'Ball Kick (Đá Bóng 3D)',
     ball_kick_left: 'Ball Kick Left (Sút Chân Trái)',
     ground_pick: 'Ground Pick (Gắp Đồ Sàn)',
@@ -5618,6 +5626,25 @@ export function initUi() {
       speakMessage('[RL-PHYSICS] Đã đặt lại tư thế đứng chuẩn cho MicroDuck.');
       return;
     }
+    if (skill === 'ball_duel') {
+      if (appState.builtinModelType !== 'microduck' || appState.currentVrm || appState.currentGlbScene) {
+        appState.currentVrm = null;
+        appState.currentGlbScene = null;
+        appState.builtinModelType = 'microduck';
+        setMicroDuckRlMode(true);
+        void saveStudioConfigToSqlite('microduck', '');
+        syncStudioAvatarActiveUi();
+        syncRlToggleLabel();
+      }
+      if (!appState.microduckRlMode) {
+        setMicroDuckRlMode(true);
+        syncRlToggleLabel();
+      }
+      if (!triggerRealMicroDuckBallDuel()) {
+        speakMessage('[RL-PHYSICS] MuJoCo WASM đang khởi tạo, vui lòng bấm lại sau vài giây.');
+      }
+      return;
+    }
     if (
       skill === 'stand' ||
       skill === 'velocity' ||
@@ -5627,8 +5654,15 @@ export function initUi() {
       skill === 'spin' ||
       skill === 'roulade' ||
       skill === 'sideroll' ||
+      skill === 'headstand' ||
       skill === 'backflip_circle' ||
       skill === 'high_jump' ||
+      skill === 'long_jump' ||
+      skill === 'moonwalk' ||
+      skill === 'strut' ||
+      skill === 'pecking_around' ||
+      skill === 'deep_crouch' ||
+      skill === 'beak_throw' ||
       skill === 'ball_kick' ||
       skill === 'ball_kick_left' ||
       skill === 'ground_pick' ||
