@@ -140,6 +140,7 @@ interface ActiveWordLookupState {
   error: string;
 }
 let activeWordLookup: ActiveWordLookupState | null = null;
+let lastRenderedScenarioId = '';
 let wordLookupSeq = 0;
 const prefetchedScenarioIds = new Set<string>();
 
@@ -831,6 +832,11 @@ function renderStage() {
   if (!stageEl) return;
 
   const scenario = getActiveScenario();
+  const isSameScenario = lastRenderedScenarioId === scenario.id;
+  const prevTranscript = stageEl.querySelector<HTMLElement>('.eng-dlg-transcript');
+  const prevTranscriptScrollTop = isSameScenario && prevTranscript ? prevTranscript.scrollTop : 0;
+  const prevStageScrollTop = isSameScenario ? stageEl.scrollTop : 0;
+  lastRenderedScenarioId = scenario.id;
   triggerScenarioWordPrefetch(scenario);
   const isPlayingEn = playSeqMode === 'en' && activePlayingTurnIdx >= 0;
   const isPlayingBi = playSeqMode === 'bilingual' && activePlayingTurnIdx >= 0;
@@ -1006,6 +1012,26 @@ function renderStage() {
       }
     </div>
   `;
+
+  // Preserve transcript scroll position on in-place interactions (word lookup, expand detail, mic check, SRS save)
+  const nextTranscript = stageEl.querySelector<HTMLElement>('.eng-dlg-transcript');
+  if (isSameScenario) {
+    if (nextTranscript) nextTranscript.scrollTop = prevTranscriptScrollTop;
+    stageEl.scrollTop = prevStageScrollTop;
+    if (activeWordLookup && nextTranscript) {
+      const cardEl = nextTranscript.querySelector<HTMLElement>('.eng-dlg-word-card');
+      if (cardEl) {
+        const scRect = nextTranscript.getBoundingClientRect();
+        const cardRect = cardEl.getBoundingClientRect();
+        if (cardRect.bottom > scRect.bottom - 8) {
+          nextTranscript.scrollTop += cardRect.bottom - scRect.bottom + 14;
+        }
+      }
+    }
+  } else {
+    if (nextTranscript) nextTranscript.scrollTop = 0;
+    stageEl.scrollTop = 0;
+  }
 
   // Bind display & practice toggles
   stageEl.querySelectorAll<HTMLButtonElement>('[data-dlg-display]').forEach((btn) => {

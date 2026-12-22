@@ -174,6 +174,7 @@ interface StoryWordLookupState {
 }
 let activeWordLookup: StoryWordLookupState | null = null;
 let wordLookupSeq = 0;
+let lastRenderedStoryId = '';
 
 function esc(s: string): string {
   return (s || '')
@@ -642,6 +643,11 @@ function renderStage(): void {
   const stage = document.getElementById('eng-story-stage');
   if (!stage) return;
   const story = getActiveStory();
+  const isSameStory = lastRenderedStoryId === story.id;
+  const prevBodyScroll = stage.querySelector<HTMLElement>('.eng-story-body-scroll');
+  const prevBodyScrollTop = isSameStory && prevBodyScroll ? prevBodyScroll.scrollTop : 0;
+  const prevStageScrollTop = isSameStory ? stage.scrollTop : 0;
+  lastRenderedStoryId = story.id;
   const isRead = readStoryIds.has(story.id);
   const canDelete = Boolean(story.isAiGenerated || story.isCustomPasted);
 
@@ -793,6 +799,27 @@ function renderStage(): void {
       ${quizHtml}
     </div>
   `;
+
+  // Preserve reading scroll position on in-place interactions (word lookup, cloze reveal, SRS save, quiz)
+  const nextBodyScroll = stage.querySelector<HTMLElement>('.eng-story-body-scroll');
+  if (isSameStory) {
+    if (nextBodyScroll) nextBodyScroll.scrollTop = prevBodyScrollTop;
+    stage.scrollTop = prevStageScrollTop;
+    // If a word lookup card just opened near the bottom edge, nudge down slightly so it stays fully visible
+    if (activeWordLookup && nextBodyScroll) {
+      const cardEl = nextBodyScroll.querySelector<HTMLElement>('.eng-dlg-word-card');
+      if (cardEl) {
+        const scRect = nextBodyScroll.getBoundingClientRect();
+        const cardRect = cardEl.getBoundingClientRect();
+        if (cardRect.bottom > scRect.bottom - 8) {
+          nextBodyScroll.scrollTop += cardRect.bottom - scRect.bottom + 14;
+        }
+      }
+    }
+  } else {
+    if (nextBodyScroll) nextBodyScroll.scrollTop = 0;
+    stage.scrollTop = 0;
+  }
 
   // Bind display mode
   stage.querySelectorAll<HTMLButtonElement>('[data-story-mode]').forEach((btn) => {

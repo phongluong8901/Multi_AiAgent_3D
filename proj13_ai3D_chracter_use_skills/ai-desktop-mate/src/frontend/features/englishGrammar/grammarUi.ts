@@ -41,6 +41,11 @@ import {
   preloadExamplesBank,
 } from './offlineBanksLoader';
 import { lookupQuickWordSync, preloadMassiveOfflineDict } from './quickWordDict';
+import {
+  buildLessonSymbolGlossaryHtml,
+  renderVisualFormulaHtml,
+  type FormulaDisplayMode,
+} from './formulaVisualizer';
 
 type GrammarInnerTab = 'method' | 'tables' | 'mistakes' | 'examples' | 'drill';
 type GrammarViewMode = 'lessons' | 'roadmaps' | 'diagnostics' | 'reference';
@@ -52,6 +57,7 @@ export interface GrammarTabDeps {
 }
 
 const GRAMMAR_PROGRESS_STORAGE_KEY = 'mate_eng_grammar_progress_v1';
+const FORMULA_PREFS_STORAGE_KEY = 'mate_eng_formula_prefs_v1';
 
 interface SavedGrammarProgress {
   drillAnswers: Record<string, number>;
@@ -68,6 +74,38 @@ let onlyUncompleted = false;
 let searchQuery = '';
 let activeLessonId: string = ENGLISH_GRAMMAR_LESSONS[0]?.id || '';
 let activeInnerTab: GrammarInnerTab = 'method';
+
+// Visual Formula Display Preferences
+let formulaDisplayMode: FormulaDisplayMode = 'blocks';
+let formulaShowViLabels = true;
+let formulaGlossaryOpen = false;
+
+function loadFormulaPrefs(): void {
+  try {
+    const raw = localStorage.getItem(FORMULA_PREFS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { mode?: FormulaDisplayMode; showVi?: boolean };
+    if (parsed.mode === 'blocks' || parsed.mode === 'compact') {
+      formulaDisplayMode = parsed.mode;
+    }
+    if (typeof parsed.showVi === 'boolean') {
+      formulaShowViLabels = parsed.showVi;
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function saveFormulaPrefs(): void {
+  try {
+    localStorage.setItem(
+      FORMULA_PREFS_STORAGE_KEY,
+      JSON.stringify({ mode: formulaDisplayMode, showVi: formulaShowViLabels })
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 // Active Recall & Collapsible Lab States
 let recallBlindMode = false;
@@ -513,7 +551,7 @@ function buildInteractiveWidgetHtml(lesson: GrammarLessonItem): string {
         <div class="eng-tl-info">
           <div class="eng-tl-info-top">
             <strong>${esc(active.shortName)} (${esc(active.nameVi)})</strong>
-            <span class="eng-tl-formula">${esc(active.formula)}</span>
+            <div class="eng-tl-formula-visual">${renderVisualFormulaHtml(active.formula, { mode: formulaDisplayMode, showViLabels: false, inlineMini: true })}</div>
           </div>
           <div class="eng-tl-nuance">${esc(active.nuance)}</div>
           <div class="eng-tl-ex-row">
@@ -867,6 +905,8 @@ function renderDiagnosticsView(): void {
 }
 
 function renderDetail(lesson: GrammarLessonItem | null): void {
+  const stageScrollEl = document.querySelector<HTMLElement>('#eng-gr-detail .eng-gr-stage-scroll');
+  const prevStageScrollTop = stageScrollEl ? stageScrollEl.scrollTop : 0;
   const titleEl = document.getElementById('eng-gr-detail-title');
   const subEl = document.getElementById('eng-gr-detail-sub');
   const refEl = document.getElementById('eng-gr-detail-ref');
@@ -962,24 +1002,35 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const formulasHtml = lesson.coreFormulas
       .map((f, fIdx) => {
         const isHidden = recallBlindMode && !revealedRecallIndices.has(fIdx);
+        const structHtml = renderVisualFormulaHtml(f.structure, {
+          mode: formulaDisplayMode,
+          showViLabels: formulaShowViLabels,
+        });
         return `
           <div class="eng-gr-formula-card eng-gr-clean-card ${isHidden ? 'is-recall-veiled' : ''}" data-gr-recall-idx="${fIdx}">
             <div class="eng-gr-formula-top">
               <span class="eng-gr-formula-label">${esc(f.label)}</span>
               ${buildAudioGhostActions(f.exampleEn, f.exampleVi)}
             </div>
-            <div class="eng-gr-formula-struct">${esc(f.structure)}</div>
-            <div class="eng-gr-formula-ex-en">${esc(f.exampleEn)}</div>
-            ${
-              isHidden
-                ? `<div class="eng-gr-recall-mask">Nhấn vào thẻ để tự kiểm tra nghĩa Tiếng Việt &amp; ghi chú</div>`
-                : `<div class="eng-gr-formula-ex-vi">${esc(f.exampleVi)}</div>
-                   ${f.note ? `<div class="eng-gr-formula-note">${esc(f.note)}</div>` : ''}`
-            }
+            <div class="eng-gr-formula-struct-box">${structHtml}</div>
+            <div class="eng-gr-formula-ex-box">
+              <div class="eng-gr-formula-ex-en">${esc(f.exampleEn)}</div>
+              ${
+                isHidden
+                  ? `<div class="eng-gr-recall-mask">Nhấn vào thẻ để tự kiểm tra nghĩa Tiếng Việt &amp; ghi chú</div>`
+                  : `<div class="eng-gr-formula-ex-vi">${esc(f.exampleVi)}</div>
+                     ${f.note ? `<div class="eng-gr-formula-note">${esc(f.note)}</div>` : ''}`
+              }
+            </div>
           </div>
         `;
       })
       .join('');
+
+    const glossaryAvailable = buildLessonSymbolGlossaryHtml(
+      lesson.coreFormulas.map((f) => f.structure)
+    );
+    const glossaryHtml = formulaGlossaryOpen ? glossaryAvailable : '';
 
     const methodHtml = lesson.studyMethod
       .map(
@@ -1007,10 +1058,30 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       <div class="eng-gr-section">
         <div class="eng-gr-sec-head-row">
           <span class="eng-gr-sec-kicker">CÔNG THỨC &amp; CẤU TRÚC CỐT LÕI (${lesson.coreFormulas.length})</span>
-          <button class="eng-ghost-btn ${recallBlindMode ? 'active' : ''}" type="button" id="btn-eng-gr-recall" title="Ẩn nghĩa Tiếng Việt &amp; ghi chú để luyện tự nhớ chủ động">
-            <span>${recallBlindMode ? 'Tự Nhớ: Đang Bật' : 'Chế Độ Tự Nhớ'}</span>
-          </button>
+          <div class="eng-gr-formula-toolbar">
+            <button class="eng-ghost-btn ${formulaDisplayMode === 'blocks' ? 'active' : ''}" type="button" id="btn-eng-gr-formula-mode" title="Chuyển giữa dạng cấu trúc tách ô và dạng dòng rút gọn">
+              <span>${formulaDisplayMode === 'blocks' ? 'Tách Ô' : 'Dạng Dòng'}</span>
+            </button>
+            ${
+              formulaDisplayMode === 'blocks'
+                ? `<button class="eng-ghost-btn ${formulaShowViLabels ? 'active' : ''}" type="button" id="btn-eng-gr-formula-vi" title="Bật/tắt chú thích tiếng Việt nhỏ ngay dưới mỗi thành phần">
+                    <span>${formulaShowViLabels ? 'Chú Thích: Bật' : 'Chú Thích: Ẩn'}</span>
+                  </button>`
+                : ''
+            }
+            ${
+              glossaryAvailable
+                ? `<button class="eng-ghost-btn ${formulaGlossaryOpen ? 'active' : ''}" type="button" id="btn-eng-gr-formula-gloss" title="Xem bảng giải nghĩa nhanh các ký hiệu viết tắt trong bài">
+                    <span>Ký Hiệu</span>
+                  </button>`
+                : ''
+            }
+            <button class="eng-ghost-btn ${recallBlindMode ? 'active' : ''}" type="button" id="btn-eng-gr-recall" title="Ẩn nghĩa Tiếng Việt &amp; ghi chú để luyện tự nhớ chủ động">
+              <span>${recallBlindMode ? 'Tự Nhớ: Bật' : 'Tự Nhớ'}</span>
+            </button>
+          </div>
         </div>
+        ${glossaryHtml}
         <div class="eng-gr-formula-list">${formulasHtml}</div>
       </div>
       <div class="eng-gr-two-col">
@@ -1026,6 +1097,20 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     `;
     bindSpeakAndShadowButtons(methodPane);
 
+    methodPane.querySelector('#btn-eng-gr-formula-mode')?.addEventListener('click', () => {
+      formulaDisplayMode = formulaDisplayMode === 'blocks' ? 'compact' : 'blocks';
+      saveFormulaPrefs();
+      renderDetail(lesson);
+    });
+    methodPane.querySelector('#btn-eng-gr-formula-vi')?.addEventListener('click', () => {
+      formulaShowViLabels = !formulaShowViLabels;
+      saveFormulaPrefs();
+      renderDetail(lesson);
+    });
+    methodPane.querySelector('#btn-eng-gr-formula-gloss')?.addEventListener('click', () => {
+      formulaGlossaryOpen = !formulaGlossaryOpen;
+      renderDetail(lesson);
+    });
     methodPane.querySelector('#btn-eng-gr-recall')?.addEventListener('click', () => {
       recallBlindMode = !recallBlindMode;
       revealedRecallIndices.clear();
@@ -1527,6 +1612,9 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
   }
 
   setInnerTab(activeInnerTab);
+  if (stageScrollEl) {
+    stageScrollEl.scrollTop = prevStageScrollTop;
+  }
 }
 
 async function handleHeaderAskAi(): Promise<void> {
@@ -1600,6 +1688,7 @@ export function initEnglishGrammarTab(deps: GrammarTabDeps = {}): void {
   initialized = true;
 
   loadGrammarProgress();
+  loadFormulaPrefs();
 
   document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-view]').forEach((btn) => {
     btn.addEventListener('click', () => {

@@ -6062,3 +6062,328 @@
 #english-coach-modal .eng-scene-ctrl-btn.is-danger:hover {
   background: rgba(239, 68, 68, 0.88);
 }
+
+/* =========================================================================
+   CLEAN EDITORIAL GRAMMAR FORMULAS (2-TONE CALM HIERARCHY, ZERO CLUTTER)
+   ========================================================================= */
+#english-coach-modal .eng-gr-formula-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+#english-coach-modal .eng-f-glossary-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 10px;
+  border: 1px solid var(--eng-border);
+  background: rgba(15, 23, 42, 0.36);
+  flex-wrap: wrap;
+}
+
+#english-coach-modal .eng-f-gloss-title {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--eng-text-muted);
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+#english-coach-modal .eng-f-gloss-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  flex: 1 1 auto;
+}
+
+#english-coach-modal .eng-f-gloss-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--eng-text-muted);
+}
+
+#english-coach-modal .eng-f-gloss-item strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.14);
+  color: #e2e8f0;
+}
+
+#english-coach-modal .eng-gr-formula-struct-box {
+  margin: 10px 0 11px;
+}
+
+#english-coach-modal .eng-f-visual-wrap {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.38);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+#english-coach-modal .eng-f-visual-wrap.is-mini {
+  background: rgba(15, 23, 42, 0.28);
+  border-radius: 8px;
+}
+
+#english-coach-modal .eng-f-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 9px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+#english-coach-modal .eng-f-row:first-child {
+  border-top: none;
+}
+
+#english-coach-modal .eng-f-row.is-mini {
+  padding: 4px 8px;
+  gap: 6px;
+}
+
+#english-coach-modal .eng-f-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--eng-text-muted);
+  min-width: 92px;
+  flex-shrink: 0;
+}
+
+#english-coach-modal .eng-f-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #64748b;
+  flex-shrink: 0;
+}
+
+#english-coach-modal .eng-f-label.tone-pos .eng-f-dot {
+  background: #34d399;
+}
+
+#english-coach-modal .eng-f-label.tone-neg .eng-f-dot {
+  background: #fb7185;
+}
+
+#english-coach-modal .eng-f-label.tone-q .eng-f-dot {
+  background: #38bdf8;
+}
+
+#english-coach-modal .eng-f-label.tone-tag .eng-f-dot {
+  background: #94a3b8;
+}
+
+#english-coach-modal .eng-f-track {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 7px;
+  flex: 1 1 200px;
+}
+
+#english-coach-modal .eng-f-op {
+  font-size: 13px;
+  font-weight: 600;
+  color: rgba(148, 163, 184, 0.62);
+  padding: 0 1px;
+  user-select: none;
+}
+
+#english-coach-modal .eng-f-op.op-arrow,
+#english-coach-modal .eng-f-op.op-equiv {
+  color: var(--eng-accent);
+  font-size: 14px;
+  padding: 0 3px;
+}
+
+#english-coach-modal .eng-f-op.op-vs {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--eng-text-muted);
+}
+
+#english-coach-modal .eng-f-slot {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 10px;
+  border-radius: 8px;
+  line-height: 1.25;
+  border: 1px solid transparent;
+}
+
+#english-coach-modal .eng-f-visual-wrap.is-mini .eng-f-slot {
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+/* Base skeleton slots (S, O, N, Adj, Adv...) — calm neutral */
+#english-coach-modal .eng-f-slot.is-base {
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(148, 163, 184, 0.16);
+  color: #f1f5f9;
+}
+
+/* Grammar Core slots (V, Aux, Modal, Key Structure) — single restrained sky accent */
+#english-coach-modal .eng-f-slot.is-core {
+  background: rgba(56, 189, 248, 0.10);
+  border-color: rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+/* Negation slot (not, n't, never) — subtle warm coral accent */
+#english-coach-modal .eng-f-slot.is-neg {
+  background: rgba(244, 63, 94, 0.10);
+  border-color: rgba(251, 113, 133, 0.28);
+  color: #fda4af;
+}
+
+#english-coach-modal .eng-f-slot.is-opt {
+  border-style: dashed;
+  opacity: 0.84;
+}
+
+#english-coach-modal .eng-f-slot-main {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+#english-coach-modal .eng-f-visual-wrap.is-mini .eng-f-slot-main {
+  font-size: 11px;
+}
+
+#english-coach-modal .eng-f-slot-vi {
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(148, 163, 184, 0.92);
+  margin-top: 2px;
+  white-space: nowrap;
+}
+
+/* Clean Example Container below Formula */
+#english-coach-modal .eng-gr-formula-ex-box {
+  padding-left: 11px;
+  border-left: 2px solid rgba(56, 189, 248, 0.36);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+/* Compact Mode (minimal separated lines) */
+#english-coach-modal .eng-f-compact-wrap {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.34);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  overflow: hidden;
+}
+
+#english-coach-modal .eng-f-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+#english-coach-modal .eng-f-compact-row:first-child {
+  border-top: none;
+}
+
+#english-coach-modal .eng-f-compact-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  color: #e2e8f0;
+  line-height: 1.45;
+}
+
+#english-coach-modal .eng-tl-formula-visual {
+  max-width: 100%;
+}
+
+/* Light Theme Calm Editorial Overrides */
+#english-coach-modal.eng-theme-light .eng-f-glossary-bar {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-gloss-item strong {
+  background: #e2e8f0 !important;
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-visual-wrap,
+#english-coach-modal.eng-theme-light .eng-f-compact-wrap {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-row,
+#english-coach-modal.eng-theme-light .eng-f-compact-row {
+  border-top-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-label {
+  color: #475569 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-slot.is-base {
+  background: #f8fafc !important;
+  border-color: #cbd5e1 !important;
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-slot.is-core {
+  background: #f0f9ff !important;
+  border-color: #bae6fd !important;
+  color: #0369a1 !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-slot.is-neg {
+  background: #fff1f2 !important;
+  border-color: #fecdd3 !important;
+  color: #be123c !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-slot-vi {
+  color: #64748b !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-f-compact-text {
+  color: #0f172a !important;
+}
+
+#english-coach-modal.eng-theme-light .eng-gr-formula-ex-box {
+  border-left-color: rgba(2, 132, 199, 0.35) !important;
+}
