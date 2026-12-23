@@ -117,6 +117,69 @@ export function TabSimWorkspace({
   const [gravityZ, setGravityZ] = useState(-9.81);
   const [surfaceFriction, setSurfaceFriction] = useState(0.85);
   const [airDensity, setAirDensity] = useState(1.225);
+  const [windX, setWindX] = useState(0.0);
+  const [windY, setWindY] = useState(0.0);
+  const [dragCoeff, setDragCoeff] = useState(0.85);
+  const [liftCoeff, setLiftCoeff] = useState(-0.15);
+  const [showWindTunnel, setShowWindTunnel] = useState(true);
+  const [aeroReport, setAeroReport] = useState<{
+    relative_speed_mps: number;
+    reynolds_number: number;
+    flow_regime: string;
+    dynamic_pressure_pa: number;
+    drag_force_n: number;
+    lift_downforce_n: number;
+    aero_power_loss_w: number;
+    critical_tip_wind_mps: number;
+    verdict: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetch(`${API_BASE}/api/sim/wind-tunnel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dims_mm: [240, 180, 120],
+          mass_kg: Math.max(0.4, result?.sim_summary?.total_mass_kg ?? 1.8),
+          wind_mps: [windX, windY, 0],
+          robot_speed_mps: Math.max(0.2, result?.sim_summary?.avg_speed_mps ?? 0.5),
+          air_density: airDensity,
+          drag_coeff: dragCoeff,
+          lift_coeff: liftCoeff,
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setAeroReport(d))
+        .catch(() => {});
+    }, 140);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windX, windY, dragCoeff, liftCoeff, airDensity]);
+  const [hilCsv, setHilCsv] = useState("t_s,speed_mps,current_a\n0.0,0.0,0.3\n0.4,0.22,0.85\n0.8,0.39,1.05\n1.2,0.44,0.92\n1.6,0.45,0.88");
+  const [hilResult, setHilResult] = useState<{
+    samples_compared: number;
+    rmse_current_a: number;
+    correlation_r: number;
+    verdict: string;
+    recommended_calibration: { friction_scale: number; torque_scale: number; damping_scale: number };
+  } | null>(null);
+
+  const runHilCompare = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/sim/hil-compare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sim_result: result, csv_text: hilCsv }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const d = await res.json();
+      setHilResult(d);
+      onStatus(`[INFO] So sánh HIL (${d.samples_compared} mẫu): RMSE=${d.rmse_current_a}A | r=${d.correlation_r}`);
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi so sánh HIL CSV: ${String(err)}`);
+    }
+  };
   const [dropHeightM, setDropHeightM] = useState(0.0);
 
   // Real-to-Sim Calibration
@@ -288,6 +351,8 @@ export function TabSimWorkspace({
         gravity_z: gravityZ,
         surface_friction: surfaceFriction,
         air_density: airDensity,
+        wind_mps: [windX, windY, 0],
+        drag_coeff: dragCoeff,
         weight_config: weightCfg,
         actuator_config: actuatorCfg,
         control_config: controlCfg,
@@ -647,6 +712,8 @@ export function TabSimWorkspace({
         gravity_z: gravityZ,
         surface_friction: surfaceFriction,
         air_density: airDensity,
+        wind_mps: [windX, windY, 0],
+        drag_coeff: dragCoeff,
         drop_height_m: dropHeightM,
         onnx_model_path: onnxPath.trim() || null,
         policy_id: controller === "onnx_runner" && selectedPolicyId ? selectedPolicyId : undefined,
@@ -1181,6 +1248,82 @@ export function TabSimWorkspace({
                   onChange={(e) => setAirDensity(Math.max(0, Number(e.target.value) || 0))}
                 />
               </label>
+              <label className="field-label">
+                <span>Gió X (m/s)</span>
+                <input className="input" type="number" step={0.5} value={windX} onChange={(e) => setWindX(Number(e.target.value) || 0)} />
+              </label>
+              <label className="field-label">
+                <span>Gió Y (m/s)</span>
+                <input className="input" type="number" step={0.5} value={windY} onChange={(e) => setWindY(Number(e.target.value) || 0)} />
+              </label>
+              <label className="field-label">
+                <span>Hệ số cản Cd</span>
+                <input className="input" type="number" step={0.05} min={0} max={2.5} value={dragCoeff} onChange={(e) => setDragCoeff(Math.max(0, Number(e.target.value) || 0))} />
+              </label>
+              <label className="field-label">
+                <span>Hệ số nâng Cl</span>
+                <input className="input" type="number" step={0.05} min={-2} max={2} value={liftCoeff} onChange={(e) => setLiftCoeff(Number(e.target.value) || 0)} />
+              </label>
+            </div>
+            {/* Wind Tunnel Quick Presets & CFD Analytics Card */}
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #1e293b", display: "flex", flexDirection: "column", gap: 5 }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ fontSize: 10, fontWeight: 700, color: "#22d3ee" }}>Hầm gió Khí động học (CFD 3D)</span>
+                <label style={{ fontSize: 9.5, display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer", color: "#cbd5e1" }}>
+                  <input type="checkbox" checked={showWindTunnel} onChange={(e) => setShowWindTunnel(e.target.checked)} /> Luồng khí 3D
+                </label>
+              </div>
+              <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
+                {[
+                  { label: "Tắt (0)", wx: 0, wy: 0 },
+                  { label: "Nhẹ (5)", wx: -5, wy: 0 },
+                  { label: "Ngược (12)", wx: -12, wy: 0 },
+                  { label: "Bão ngang (18)", wx: -8, wy: 16 },
+                  { label: "UAV (25)", wx: -25, wy: 0 },
+                ].map((wp) => (
+                  <button
+                    key={wp.label}
+                    className="btn"
+                    style={{ fontSize: 9, padding: "2px 6px" }}
+                    onClick={() => {
+                      setWindX(wp.wx);
+                      setWindY(wp.wy);
+                      setShowWindTunnel(wp.wx !== 0 || wp.wy !== 0);
+                    }}
+                  >
+                    {wp.label}
+                  </button>
+                ))}
+              </div>
+              {aeroReport && (
+                <div style={{ fontSize: 9.5, color: "#cbd5e1", background: "#08101c", border: "1px solid rgba(6,182,212,0.35)", borderRadius: 5, padding: 6, lineHeight: 1.48 }}>
+                  <div>Re = <b>{Math.round(aeroReport.reynolds_number).toLocaleString()}</b> ({aeroReport.flow_regime})</div>
+                  <div>Áp suất động q = <b>{aeroReport.dynamic_pressure_pa} Pa</b> | Cản F_D = <b style={{ color: "#fb923c" }}>{aeroReport.drag_force_n} N</b></div>
+                  <div>Ép/Nâng F_L = <b>{aeroReport.lift_downforce_n} N</b> | Hao gió = <b>{aeroReport.aero_power_loss_w} W</b></div>
+                  <div>Ngưỡng lật xe V_tip = <b style={{ color: aeroReport.relative_speed_mps > aeroReport.critical_tip_wind_mps ? "#f87171" : "#4ade80" }}>{aeroReport.critical_tip_wind_mps} m/s</b></div>
+                  <div style={{ marginTop: 2, color: "#bae6fd" }}>{aeroReport.verdict}</div>
+                </div>
+              )}
+            </div>
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #1e293b", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#7dd3fc" }}>Hiệu chuẩn Thực nghiệm HIL (Sim-vs-Real CSV)</div>
+              <textarea
+                rows={3}
+                className="input"
+                style={{ fontSize: 9.5, fontFamily: "monospace", resize: "vertical" }}
+                value={hilCsv}
+                onChange={(e) => setHilCsv(e.target.value)}
+              />
+              <button className="btn" style={{ fontSize: 10 }} onClick={runHilCompare}>
+                Đối chiếu log thật &amp; Gợi ý hiệu chỉnh
+              </button>
+              {hilResult && (
+                <div style={{ fontSize: 9.5, color: "#cbd5e1", lineHeight: 1.4, background: "#0b1120", padding: 5, borderRadius: 4 }}>
+                  <div><b>{hilResult.verdict}</b></div>
+                  <div>RMSE dòng: {hilResult.rmse_current_a} A | Tương quan r: {hilResult.correlation_r}</div>
+                  <div>Gợi ý: friction x{hilResult.recommended_calibration.friction_scale}, torque x{hilResult.recommended_calibration.torque_scale}</div>
+                </div>
+              )}
             </div>
 
             <button
@@ -1881,6 +2024,13 @@ export function TabSimWorkspace({
             onPlaybackEnd={() => setPlaying(false)}
             liveMode={liveMode}
             liveLatestFrameRef={liveLatestFrameRef}
+            windMps={[windX, windY, 0]}
+            airDensity={airDensity}
+            dragCoeff={dragCoeff}
+            liftCoeff={liftCoeff}
+            showWindTunnel={showWindTunnel && (Math.hypot(windX, windY) > 0.1 || showWindTunnel)}
+            actuators={result?.actuators ?? []}
+            onSendBodyForceToFem={onSendForceToFem}
           />
 
           {/* Live Interactive MuJoCo HUD (WASD + Push Perturbation) */}

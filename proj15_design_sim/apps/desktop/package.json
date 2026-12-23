@@ -1,12 +1,14 @@
 {
   "name": "robocad-studio-desktop",
   "private": true,
-  "version": "2.3.0",
+  "version": "5.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "tauri:dev": "cargo tauri dev --target x86_64-pc-windows-gnu",
+    "tauri:build": "cargo tauri build --bundles nsis --target x86_64-pc-windows-gnu",
     "desktop": "tsc --noEmit && vite build && ..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py",
     "desktop:fast": "..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py",
     "desktop:dev": "..\\..\\engines\\.venv\\Scripts\\python.exe ..\\..\\desktop_app.py --dev"

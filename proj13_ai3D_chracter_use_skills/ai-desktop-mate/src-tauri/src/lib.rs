@@ -131,6 +131,10 @@ pub fn run() {
             app.manage(MiniScreenState::new());
             let _ = crate::core::tray::setup_system_tray(app, hitbox_tray);
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                {
+                    let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                }
                 spawn_cursor_tracker(window, hitbox_thread);
             }
             Ok(())

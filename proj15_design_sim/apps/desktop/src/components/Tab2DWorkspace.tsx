@@ -73,6 +73,7 @@ const ENTITY_NAME_VI: Record<SketchEntity["type"], string> = {
   slot: "Rãnh trượt",
   polygon: "Đa giác",
   spline: "Cong Spline",
+  curved_wall: "Thành cong",
   iso_hole: "Lỗ ISO",
 };
 
@@ -173,6 +174,9 @@ export function Tab2DWorkspace({
 
   const effectiveOrthoViews = activePart.stlOrthoViews ?? customOrthoViews;
   const has3dMesh = Boolean(cadResponse && !cadResponse.empty && cadResponse.vertices.length >= 9);
+  const meshFingerprint = has3dMesh
+    ? `${cadResponse?.vertices.length ?? 0}_${cadResponse?.indices.length ?? 0}_${cadResponse?.physics?.volume_cm3 ?? 0}`
+    : "";
 
   const rawViewMode = controlledViewMode ?? internalViewMode;
   const viewMode =
@@ -186,14 +190,14 @@ export function Tab2DWorkspace({
 
   useEffect(() => {
     setCustomOrthoViews(null);
-  }, [activePart.id]);
+  }, [activePart.id, meshFingerprint]);
 
   // Auto-generate 4-quadrant ISO technical drawing when entering ortho_3view for a custom B-Rep 3D part
   useEffect(() => {
     if (rawViewMode === "ortho_3view" && !activePart.stlOrthoViews && !customOrthoViews && has3dMesh && !buildingCustomOrtho) {
       void openOrtho3View();
     }
-  }, [rawViewMode, activePart.id, activePart.stlOrthoViews, customOrthoViews, has3dMesh, buildingCustomOrtho]);
+  }, [rawViewMode, activePart.id, activePart.stlOrthoViews, customOrthoViews, has3dMesh, meshFingerprint, buildingCustomOrtho]);
 
   const openOrtho3View = async () => {
     if (activePart.stlOrthoViews) {
@@ -290,6 +294,35 @@ export function Tab2DWorkspace({
   const [qHMm, setQHMm] = useState<number>(60);
   const [qRMm, setQRMm] = useState<number>(20);
   const [qSides, setQSides] = useState<number>(6);
+  const [gdtNominal, setGdtNominal] = useState<number>(8);
+  const [gdtFit, setGdtFit] = useState<string>("H7/k6");
+  const [gdtGrade, setGdtGrade] = useState<string>("m");
+  const [gdtRes, setGdtRes] = useState<{
+    fit_label: string;
+    fit_type: string;
+    iso2768_grade: string;
+    general_linear_tol_mm: number;
+    hole: { code: string; lower_um: number; upper_um: number; min_mm: number; max_mm: number };
+    shaft: { code: string; lower_um: number; upper_um: number; min_mm: number; max_mm: number };
+    min_clearance_um: number;
+    max_clearance_um: number;
+    gdt_callouts: Array<{ symbol: string; tolerance_mm: number; datum: string; note: string }>;
+  } | null>(null);
+
+  const runGdtCalc = async () => {
+    try {
+      const res = await fetch(
+        `${API_BASE}/api/cad/iso286-fit?nominal_mm=${encodeURIComponent(String(gdtNominal))}&fit_code=${encodeURIComponent(gdtFit)}&iso2768_grade=${encodeURIComponent(gdtGrade)}`
+      );
+      if (res.ok) {
+        const d = await res.json();
+        setGdtRes(d);
+        onStatus(`[INFO] Dung sai ISO 286 ${gdtFit} cho D${gdtNominal}mm (${d.iso2768_grade})`);
+      }
+    } catch {
+      onStatus("[ERROR] Không tính được dung sai ISO 286 GD&T.");
+    }
+  };
 
   const unitSpec = DISPLAY_UNITS[unit];
   const sketches = activePart.sketches;
@@ -989,6 +1022,43 @@ export function Tab2DWorkspace({
               gap: 5,
             }}
           >
+            <div style={{ fontSize: 10, fontWeight: 700, color: "#7dd3fc" }}>Dung sai ISO 286 &amp; GD&amp;T Sản xuất</div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+              <input type="number" min={3} max={120} className="input" value={gdtNominal} onChange={(e) => setGdtNominal(Number(e.target.value) || 8)} title="Đường kính danh nghĩa (mm)" />
+              <select className="select" value={gdtFit} onChange={(e) => setGdtFit(e.target.value)}>
+                <option value="H7/g6">H7/g6</option>
+                <option value="H7/h6">H7/h6</option>
+                <option value="H7/k6">H7/k6</option>
+                <option value="H7/p6">H7/p6</option>
+              </select>
+              <select className="select" value={gdtGrade} onChange={(e) => setGdtGrade(e.target.value)}>
+                <option value="f">2768-f</option>
+                <option value="m">2768-m</option>
+                <option value="c">2768-c</option>
+              </select>
+            </div>
+            <button className="btn" style={{ fontSize: 10 }} onClick={runGdtCalc}>Tính dung sai lỗ / trục &amp; GD&amp;T</button>
+            {gdtRes && (
+              <div style={{ fontSize: 9.5, color: "#cbd5e1", lineHeight: 1.4 }}>
+                <div><b>{gdtRes.fit_label}</b></div>
+                <div>Lỗ {gdtRes.hole.code}: {gdtRes.hole.min_mm} .. {gdtRes.hole.max_mm} mm ({gdtRes.hole.lower_um}/{gdtRes.hole.upper_um} um)</div>
+                <div>Trục {gdtRes.shaft.code}: {gdtRes.shaft.min_mm} .. {gdtRes.shaft.max_mm} mm ({gdtRes.shaft.lower_um}/{gdtRes.shaft.upper_um} um)</div>
+                <div>{gdtRes.iso2768_grade}: +/-{gdtRes.general_linear_tol_mm} mm | Độ đảo/vuông góc: {gdtRes.gdt_callouts[1]?.tolerance_mm} mm</div>
+              </div>
+            )}
+          </div>
+          <div
+            style={{
+              marginTop: 6,
+              padding: "6px 7px",
+              borderRadius: 6,
+              background: "#0b111b",
+              border: "1px solid #223047",
+              display: "flex",
+              flexDirection: "column",
+              gap: 5,
+            }}
+          >
             <div style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10.5, fontWeight: 700, color: "#7dd3fc" }}>
               <Sparkles size={11} /> Trợ lý Thông minh 2D
             </div>
@@ -1555,6 +1625,8 @@ export function Tab2DWorkspace({
             process={activePart.process}
             templateId={activePart.mjcfSourceTemplateId || "microduck_official"}
             meshKey={activePart.importedMeshKey}
+            meshVertices={cadResponse?.vertices}
+            meshIndices={cadResponse?.indices}
             physics={cadResponse?.physics ?? activePart.originalStlResponse?.physics ?? null}
             orthoViews={effectiveOrthoViews}
             unit={unit}

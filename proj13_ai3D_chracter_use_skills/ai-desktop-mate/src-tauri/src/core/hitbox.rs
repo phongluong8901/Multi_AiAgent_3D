@@ -1,5 +1,5 @@
 use serde::Deserialize;
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, WebviewWindow};
@@ -29,6 +29,7 @@ pub struct HitboxState {
     pub key_press_counter: AtomicI32,
     pub cursor_idle_ms: AtomicI32,
     pub goose_nudging: AtomicBool,
+    pub version: AtomicU64,
 }
 
 impl HitboxState {
@@ -50,7 +51,12 @@ impl HitboxState {
             key_press_counter: AtomicI32::new(0),
             cursor_idle_ms: AtomicI32::new(0),
             goose_nudging: AtomicBool::new(false),
+            version: AtomicU64::new(0),
         })
+    }
+
+    pub fn bump_version(&self) {
+        self.version.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -91,8 +97,95 @@ fn hwnd_has_transparent_clickthrough(window: &WebviewWindow) -> Option<bool> {
     Some((ex_style & (WS_EX_TRANSPARENT.0 as isize)) != 0)
 }
 
+#[cfg(target_os = "linux")]
+fn apply_region_recursive(widget: &gtk::Widget, region: Option<&gtk::cairo::Region>) {
+    use gtk::prelude::{Cast, ContainerExt, WidgetExt};
+
+    widget.input_shape_combine_region(region);
+    if let Ok(container) = widget.clone().downcast::<gtk::Container>() {
+        for child in container.children() {
+            apply_region_recursive(&child, region);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub fn apply_linux_input_region(window: &WebviewWindow, hitbox: &Arc<HitboxState>) {
+    use gtk::prelude::Cast;
+
+    let version = hitbox.version.load(Ordering::Acquire);
+    let is_dragging = hitbox.is_dragging.load(Ordering::Relaxed);
+    let manual_interactive = hitbox.manual_interactive.load(Ordering::Relaxed);
+    let char_x = hitbox.char_x.load(Ordering::Relaxed);
+    let char_y = hitbox.char_y.load(Ordering::Relaxed);
+    let char_r = hitbox.char_r.load(Ordering::Relaxed).max(40);
+    let rects: Vec<UiRect> = hitbox
+        .ui_rects
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_default();
+
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(gtk_win) = win_clone.gtk_window() else {
+            return;
+        };
+        let root_widget: gtk::Widget = gtk_win.upcast();
+
+        // Full-window capture while dragging the duck, during manual interactive modes
+        // (file drop, OCR snip, black-hole warp), or before the frontend sends its first hitbox.
+        if version == 0 || is_dragging || manual_interactive {
+            apply_region_recursive(&root_widget, None);
+            return;
+        }
+
+        let region = gtk::cairo::Region::create();
+        let mut added_any = false;
+
+        if char_x > -9000 && char_y > -9000 {
+            let pad = 22;
+            let x0 = (char_x - char_r - pad).max(0);
+            let y0 = (char_y - char_r - pad).max(0);
+            let x1 = char_x + char_r + pad;
+            let y1 = char_y + char_r + pad;
+            let w = (x1 - x0).max(1);
+            let h = (y1 - y0).max(1);
+            let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x0, y0, w, h));
+            added_any = true;
+        }
+
+        for r in rects.iter() {
+            if r.w <= 0 || r.h <= 0 {
+                continue;
+            }
+            let pad = 10;
+            let x0 = (r.x - pad).max(0);
+            let y0 = (r.y - pad).max(0);
+            let x1 = r.x + r.w + pad;
+            let y1 = r.y + r.h + pad;
+            let w = (x1 - x0).max(1);
+            let h = (y1 - y0).max(1);
+            let _ = region.union_rectangle(&gtk::cairo::RectangleInt::new(x0, y0, w, h));
+            added_any = true;
+        }
+
+        if added_any {
+            apply_region_recursive(&root_widget, Some(&region));
+        } else {
+            apply_region_recursive(&root_widget, None);
+        }
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn apply_linux_input_region(_window: &WebviewWindow, _hitbox: &Arc<HitboxState>) {}
+
 pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
+    #[cfg(not(target_os = "linux"))]
     let _ = window.set_ignore_cursor_events(true);
+    #[cfg(target_os = "linux")]
+    apply_linux_input_region(&window, &hitbox);
+
     std::thread::spawn(move || {
         #[cfg(windows)]
         let mut audio_meter = {
@@ -124,11 +217,72 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
         let mut last_beat_at = Instant::now() - Duration::from_secs(5);
 
         let mut currently_ignoring = false;
+        #[cfg(target_os = "linux")]
+        let mut last_applied_version: u64 = u64::MAX;
         let mut sleep_ms: u64 = 16;
         let mut last_touch_or_interact_at = Instant::now() - Duration::from_secs(5);
         loop {
             std::thread::sleep(Duration::from_millis(sleep_ms));
             tick_count = tick_count.wrapping_add(1);
+
+            #[cfg(target_os = "linux")]
+            {
+                let cur_ver = hitbox.version.load(Ordering::Acquire);
+                if cur_ver != last_applied_version || tick_count % 80 == 0 {
+                    last_applied_version = cur_ver;
+                    apply_linux_input_region(&window, &hitbox);
+                }
+
+                if let Ok(pt) = window.cursor_position() {
+                    if tick_count == 1 || tick_count % 30 == 0 {
+                        cached_scale = window.scale_factor().unwrap_or(1.0).max(0.5);
+                        cached_win_pos = window.outer_position().ok().map(|p| (p.x, p.y));
+                    }
+                    let raw_x = pt.x.round() as i32;
+                    let raw_y = pt.y.round() as i32;
+                    if !has_prev_raw {
+                        prev_raw_x = raw_x;
+                        prev_raw_y = raw_y;
+                        has_prev_raw = true;
+                    } else if (raw_x - prev_raw_x).abs() + (raw_y - prev_raw_y).abs() <= 2 {
+                        let cur = hitbox.cursor_idle_ms.load(Ordering::Relaxed);
+                        if cur < 3_600_000 {
+                            hitbox
+                                .cursor_idle_ms
+                                .store(cur.saturating_add(sleep_ms as i32), Ordering::Relaxed);
+                        }
+                    } else {
+                        hitbox.cursor_idle_ms.store(0, Ordering::Relaxed);
+                        prev_raw_x = raw_x;
+                        prev_raw_y = raw_y;
+                    }
+
+                    let (lx, ly) = if let Some((wx, wy)) = cached_win_pos {
+                        (
+                            ((pt.x - wx as f64) / cached_scale).round() as i32,
+                            ((pt.y - wy as f64) / cached_scale).round() as i32,
+                        )
+                    } else {
+                        (
+                            (pt.x / cached_scale).round() as i32,
+                            (pt.y / cached_scale).round() as i32,
+                        )
+                    };
+                    hitbox.cursor_x.store(lx, Ordering::Relaxed);
+                    hitbox.cursor_y.store(ly, Ordering::Relaxed);
+                }
+
+                let is_dragging = hitbox.is_dragging.load(Ordering::Relaxed);
+                let idle_ms = hitbox.cursor_idle_ms.load(Ordering::Relaxed);
+                sleep_ms = if is_dragging {
+                    16
+                } else if idle_ms > 2_000 {
+                    42
+                } else {
+                    24
+                };
+                continue;
+            }
 
             let mut cursor_x = hitbox.cursor_x.load(Ordering::Relaxed);
             let mut cursor_y = hitbox.cursor_y.load(Ordering::Relaxed);

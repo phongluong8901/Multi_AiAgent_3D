@@ -71,7 +71,11 @@ pub fn setup_system_tray(app: &App, hitbox: Arc<HitboxState>) -> tauri::Result<(
                         .manual_interactive
                         .store(false, Ordering::Relaxed);
                     hitbox_menu.is_dragging.store(false, Ordering::Relaxed);
+                    hitbox_menu.bump_version();
                     if let Some(win) = app_handle.get_webview_window("main") {
+                        #[cfg(target_os = "linux")]
+                        crate::core::hitbox::apply_linux_input_region(&win, &hitbox_menu);
+                        #[cfg(not(target_os = "linux"))]
                         let _ = win.set_ignore_cursor_events(true);
                     }
                     let _ = app_handle.emit("desktop-mate://tray-force-clickthrough", ());

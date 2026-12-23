@@ -15,7 +15,13 @@ from __future__ import annotations
 import ast
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -424,6 +430,216 @@ MATH_PRESETS: dict[str, dict[str, Any]] = {
         "plot_y_keys": ["q", "dq"],
         "phase_pair": ["q", "dq"],
     },
+    "robot_arm_2dof_ik": {
+        "id": "robot_arm_2dof_ik",
+        "name": "Cánh tay Robot 2-DOF (Động học ngược IK + PD)",
+        "category": "Robot Arm FK/IK",
+        "description": "Giải động học ngược (IK) giải tích cho cánh tay 2 bậc tự do (L1, L2) đưa đầu kẹp (EE) tới điểm mục tiêu (x_target, y_target). Nhấp trực tiếp lên khung hoạt hình để đổi điểm đích!",
+        "target_controller_kind": "arm_2dof_ik",
+        "equations_latex": [
+            "c2 = clip((x_target^2 + y_target^2 - L1^2 - L2^2) / (2*L1*L2), -1, 1)",
+            "q2_ref = elbow_sign * acos(c2),  q1_ref = atan2(y_target, x_target) - atan2(L2*sin(q2_ref), L1 + L2*cos(q2_ref))",
+            "tau1 = clip(Kp*(q1_ref - q1) - Kd*dq1, -tau_max, tau_max),  tau2 = clip(Kp*(q2_ref - q2) - Kd*dq2, -tau_max, tau_max)",
+            "ee_x = L1*cos(q1) + L2*cos(q1+q2),  ee_y = L1*sin(q1) + L2*sin(q1+q2)",
+        ],
+        "params": {
+            "L1": 0.26,
+            "L2": 0.20,
+            "x_target": 0.28,
+            "y_target": 0.22,
+            "elbow_sign": 1.0,
+            "Kp": 42.0,
+            "Kd": 12.0,
+            "tau_max": 18.0,
+        },
+        "states": [
+            {"name": "q1", "label": "Góc khớp vai q1", "unit": "rad", "init": 0.25, "expr": "dq1"},
+            {
+                "name": "dq1",
+                "label": "Vận tốc khớp 1",
+                "unit": "rad/s",
+                "init": 0.0,
+                "expr": "clip(Kp*((atan2(y_target, x_target) - atan2(L2*sin(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))), L1 + L2*cos(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))))) - q1) - Kd*dq1, -tau_max, tau_max)",
+            },
+            {"name": "q2", "label": "Góc khớp khuỷu q2", "unit": "rad", "init": 1.1, "expr": "dq2"},
+            {
+                "name": "dq2",
+                "label": "Vận tốc khớp 2",
+                "unit": "rad/s",
+                "init": 0.0,
+                "expr": "clip(Kp*(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999)) - q2) - Kd*dq2, -tau_max, tau_max)",
+            },
+        ],
+        "control_expr": "clip(Kp*((atan2(y_target, x_target) - atan2(L2*sin(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))), L1 + L2*cos(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))))) - q1) - Kd*dq1, -tau_max, tau_max)",
+        "aux_exprs": {
+            "ee_x": "L1*cos(q1) + L2*cos(q1 + q2)",
+            "ee_y": "L1*sin(q1) + L2*sin(q1 + q2)",
+            "q2_ref": "elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))",
+            "q1_ref": "atan2(y_target, x_target) - atan2(L2*sin(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))), L1 + L2*cos(elbow_sign*acos(clip((x_target**2+y_target**2-L1**2-L2**2)/(2*L1*L2), -0.9999, 0.9999))))",
+            "ee_err": "sqrt((L1*cos(q1) + L2*cos(q1 + q2) - x_target)**2 + (L1*sin(q1) + L2*sin(q1 + q2) - y_target)**2)",
+        },
+        "dt_s": 0.005,
+        "duration_s": 3.0,
+        "primary_state": "q1",
+        "ref_key": "q1_ref",
+        "plot_y_keys": ["q1", "q2", "ee_err"],
+        "phase_pair": ["ee_x", "ee_y"],
+    },
+    "robot_arm_2dof_fk": {
+        "id": "robot_arm_2dof_fk",
+        "name": "Cánh tay Robot 2-DOF (Động học thuận FK — Quỹ đạo khớp)",
+        "category": "Robot Arm FK/IK",
+        "description": "Động học thuận (FK): đặt quỹ đạo góc khớp q1(t), q2(t) và quan sát trực tiếp chuyển động đầu kẹp (ee_x, ee_y) quét trong không gian làm việc.",
+        "target_controller_kind": "arm_2dof_fk",
+        "equations_latex": [
+            "q1_ref(t) = q1_off + q1_amp*sin(2*pi*freq_hz*t),  q2_ref(t) = q2_off + q2_amp*cos(2*pi*freq_hz*t)",
+            "ee_x = L1*cos(q1) + L2*cos(q1 + q2),  ee_y = L1*sin(q1) + L2*sin(q1 + q2)",
+        ],
+        "params": {
+            "L1": 0.26,
+            "L2": 0.20,
+            "q1_off": 0.75,
+            "q1_amp": 0.70,
+            "q2_off": 0.65,
+            "q2_amp": 0.85,
+            "freq_hz": 0.45,
+            "Kp": 50.0,
+            "Kd": 14.0,
+        },
+        "states": [
+            {"name": "q1", "label": "Góc khớp vai q1", "unit": "rad", "init": 0.75, "expr": "dq1"},
+            {"name": "dq1", "label": "Vận tốc khớp 1", "unit": "rad/s", "init": 0.0, "expr": "Kp*(q1_off + q1_amp*sin(2*pi*freq_hz*t) - q1) - Kd*dq1"},
+            {"name": "q2", "label": "Góc khớp khuỷu q2", "unit": "rad", "init": 1.50, "expr": "dq2"},
+            {"name": "dq2", "label": "Vận tốc khớp 2", "unit": "rad/s", "init": 0.0, "expr": "Kp*(q2_off + q2_amp*cos(2*pi*freq_hz*t) - q2) - Kd*dq2"},
+        ],
+        "control_expr": "Kp*(q1_off + q1_amp*sin(2*pi*freq_hz*t) - q1) - Kd*dq1",
+        "aux_exprs": {
+            "ee_x": "L1*cos(q1) + L2*cos(q1 + q2)",
+            "ee_y": "L1*sin(q1) + L2*sin(q1 + q2)",
+            "q1_ref": "q1_off + q1_amp*sin(2*pi*freq_hz*t)",
+            "q2_ref": "q2_off + q2_amp*cos(2*pi*freq_hz*t)",
+        },
+        "dt_s": 0.005,
+        "duration_s": 4.0,
+        "primary_state": "q1",
+        "ref_key": "q1_ref",
+        "plot_y_keys": ["q1", "q2"],
+        "phase_pair": ["ee_x", "ee_y"],
+    },
+    "robot_arm_3d_ik": {
+        "id": "robot_arm_3d_ik",
+        "name": "Cánh tay Robot 3D 4-DOF (Động học ngược IK 3D — Gắp & Đặt)",
+        "category": "3D Robotics",
+        "description": "Bài toán thực tế cánh tay robot công nghiệp 3D (Đế xoay q1 + Vai q2 + Khuỷu q3 + Cổ tay giữ ngang) giải động học ngược 3D tới tọa độ (x_target, y_target, z_target) hoặc chạy quỹ đạo hàn/gắp 3D (traj_amp > 0).",
+        "target_controller_kind": "arm_3d_ik",
+        "equations_latex": [
+            "x_d = x_target + traj_amp*cos(2*pi*freq_hz*t),  y_d = y_target + traj_amp*sin(2*pi*freq_hz*t),  z_d = z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)",
+            "q1_ref = atan2(y_d, x_d),  r_h = sqrt(x_d^2 + y_d^2),  z_e = z_d - L0",
+            "q3_ref = elbow_sign * acos(clip((r_h^2 + z_e^2 - L1^2 - L2^2)/(2*L1*L2), -1, 1))",
+            "q2_ref = atan2(z_e, r_h) - atan2(L2*sin(q3_ref), L1 + L2*cos(q3_ref))",
+        ],
+        "params": {
+            "L0": 0.14,
+            "L1": 0.28,
+            "L2": 0.24,
+            "x_target": 0.26,
+            "y_target": 0.18,
+            "z_target": 0.26,
+            "traj_amp": 0.0,
+            "freq_hz": 0.35,
+            "elbow_sign": -1.0,
+            "Kp": 45.0,
+            "Kd": 13.0,
+            "tau_max": 22.0,
+        },
+        "states": [
+            {"name": "q1", "label": "Đế xoay Yaw q1", "unit": "rad", "init": -0.6, "expr": "dq1"},
+            {
+                "name": "dq1",
+                "label": "Vận tốc q1",
+                "unit": "rad/s",
+                "init": 0.0,
+                "expr": "clip(Kp*(atan2(y_target + traj_amp*sin(2*pi*freq_hz*t), x_target + traj_amp*cos(2*pi*freq_hz*t)) - q1) - Kd*dq1, -tau_max, tau_max)",
+            },
+            {"name": "q2", "label": "Khớp vai Pitch q2", "unit": "rad", "init": 1.25, "expr": "dq2"},
+            {
+                "name": "dq2",
+                "label": "Vận tốc q2",
+                "unit": "rad/s",
+                "init": 0.0,
+                "expr": "clip(Kp*((atan2((z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)) - L0, sqrt((x_target + traj_amp*cos(2*pi*freq_hz*t))**2 + (y_target + traj_amp*sin(2*pi*freq_hz*t))**2)) - atan2(L2*sin(elbow_sign*acos(clip(((x_target + traj_amp*cos(2*pi*freq_hz*t))**2 + (y_target + traj_amp*sin(2*pi*freq_hz*t))**2 + ((z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)) - L0)**2 - L1**2 - L2**2)/(2*L1*L2), -0.9999, 0.9999))), L1 + L2*cos(elbow_sign*acos(clip(((x_target + traj_amp*cos(2*pi*freq_hz*t))**2 + (y_target + traj_amp*sin(2*pi*freq_hz*t))**2 + ((z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)) - L0)**2 - L1**2 - L2**2)/(2*L1*L2), -0.9999, 0.9999))))) - q2) - Kd*dq2, -tau_max, tau_max)",
+            },
+            {"name": "q3", "label": "Khớp khuỷu Pitch q3", "unit": "rad", "init": -1.35, "expr": "dq3"},
+            {
+                "name": "dq3",
+                "label": "Vận tốc q3",
+                "unit": "rad/s",
+                "init": 0.0,
+                "expr": "clip(Kp*(elbow_sign*acos(clip(((x_target + traj_amp*cos(2*pi*freq_hz*t))**2 + (y_target + traj_amp*sin(2*pi*freq_hz*t))**2 + ((z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)) - L0)**2 - L1**2 - L2**2)/(2*L1*L2), -0.9999, 0.9999)) - q3) - Kd*dq3, -tau_max, tau_max)",
+            },
+        ],
+        "control_expr": "clip(Kp*(atan2(y_target + traj_amp*sin(2*pi*freq_hz*t), x_target + traj_amp*cos(2*pi*freq_hz*t)) - q1) - Kd*dq1, -tau_max, tau_max)",
+        "aux_exprs": {
+            "ee_x": "(L1*cos(q2) + L2*cos(q2 + q3)) * cos(q1)",
+            "ee_y": "(L1*cos(q2) + L2*cos(q2 + q3)) * sin(q1)",
+            "ee_z": "L0 + L1*sin(q2) + L2*sin(q2 + q3)",
+            "q1_ref": "atan2(y_target + traj_amp*sin(2*pi*freq_hz*t), x_target + traj_amp*cos(2*pi*freq_hz*t))",
+            "ee_err": "sqrt(((L1*cos(q2) + L2*cos(q2 + q3))*cos(q1) - (x_target + traj_amp*cos(2*pi*freq_hz*t)))**2 + ((L1*cos(q2) + L2*cos(q2 + q3))*sin(q1) - (y_target + traj_amp*sin(2*pi*freq_hz*t)))**2 + (L0 + L1*sin(q2) + L2*sin(q2 + q3) - (z_target + 0.5*traj_amp*sin(4*pi*freq_hz*t)))**2)",
+        },
+        "dt_s": 0.005,
+        "duration_s": 4.0,
+        "primary_state": "q1",
+        "ref_key": "q1_ref",
+        "plot_y_keys": ["q1", "q2", "q3"],
+        "phase_pair": ["ee_x", "ee_y"],
+    },
+    "quadcopter_3d_hover": {
+        "id": "quadcopter_3d_hover",
+        "name": "Drone Quadcopter 3D (Điều khiển Bay tới Waypoint PID)",
+        "category": "3D Robotics",
+        "description": "Bài toán bay 3D thực tế của Drone 4 cánh quạt: điều khiển lực đẩy tổng T_thrust giữ độ cao z_ref và điều khiển góc nghiêng pitch/roll đưa drone bám mục tiêu (x_ref, y_ref, z_ref).",
+        "target_controller_kind": "quadcopter_3d",
+        "equations_latex": [
+            "T_thrust = clip(m*g + Kp_z*(z_ref - z) - Kd_z*vz, 0, T_max)",
+            "pitch_cmd = clip(Kp_xy*(x_ref - x) - Kd_xy*vx, -0.35, 0.35),  roll_cmd = clip(-(Kp_xy*(y_ref - y) - Kd_xy*vy), -0.35, 0.35)",
+            "ax = (T_thrust/m)*sin(pitch) - drag*vx,  ay = -(T_thrust/m)*sin(roll) - drag*vy,  az = (T_thrust/m)*cos(pitch)*cos(roll) - g - drag*vz",
+        ],
+        "params": {
+            "m": 1.15,
+            "g": 9.81,
+            "drag": 0.35,
+            "x_ref": 1.2,
+            "y_ref": 0.8,
+            "z_ref": 1.4,
+            "Kp_z": 16.0,
+            "Kd_z": 7.5,
+            "Kp_xy": 0.42,
+            "Kd_xy": 0.48,
+            "tau_att": 0.12,
+            "T_max": 26.0,
+        },
+        "states": [
+            {"name": "x", "label": "Vị trí X", "unit": "m", "init": 0.0, "expr": "vx"},
+            {"name": "vx", "label": "Vận tốc Vx", "unit": "m/s", "init": 0.0, "expr": "(clip(m*g + Kp_z*(z_ref - z) - Kd_z*vz, 0, T_max)/m)*sin(pitch) - drag*vx"},
+            {"name": "y", "label": "Vị trí Y", "unit": "m", "init": 0.0, "expr": "vy"},
+            {"name": "vy", "label": "Vận tốc Vy", "unit": "m/s", "init": 0.0, "expr": "-(clip(m*g + Kp_z*(z_ref - z) - Kd_z*vz, 0, T_max)/m)*sin(roll) - drag*vy"},
+            {"name": "z", "label": "Độ cao Z", "unit": "m", "init": 0.1, "expr": "vz"},
+            {"name": "vz", "label": "Vận tốc Vz", "unit": "m/s", "init": 0.0, "expr": "(clip(m*g + Kp_z*(z_ref - z) - Kd_z*vz, 0, T_max)/m)*cos(pitch)*cos(roll) - g - drag*vz"},
+            {"name": "pitch", "label": "Góc nghiêng Pitch", "unit": "rad", "init": 0.0, "expr": "(clip(Kp_xy*(x_ref - x) - Kd_xy*vx, -0.35, 0.35) - pitch) / tau_att"},
+            {"name": "roll", "label": "Góc nghiêng Roll", "unit": "rad", "init": 0.0, "expr": "(clip(-(Kp_xy*(y_ref - y) - Kd_xy*vy), -0.35, 0.35) - roll) / tau_att"},
+        ],
+        "control_expr": "clip(m*g + Kp_z*(z_ref - z) - Kd_z*vz, 0, T_max)",
+        "aux_exprs": {
+            "ref": "z_ref",
+            "dist_err": "sqrt((x - x_ref)**2 + (y - y_ref)**2 + (z - z_ref)**2)",
+        },
+        "dt_s": 0.01,
+        "duration_s": 6.0,
+        "primary_state": "z",
+        "ref_key": "ref",
+        "plot_y_keys": ["x", "y", "z"],
+        "phase_pair": ["x", "y"],
+    },
     "custom_ode": {
         "id": "custom_ode",
         "name": "Hệ phương trình vi phân tùy chỉnh (MATLAB ODE)",
@@ -510,6 +726,13 @@ def _expr_to_matlab(expr: str) -> str:
     s = re.sub(r"\bclip\s*\(([^,]+),([^,]+),([^)]+)\)", r"min(max(\1,\2),\3)", s)
     s = re.sub(r"\bsat\s*\(([^,]+),([^)]+)\)", r"min(max(\1,-abs(\2)),abs(\2))", s)
     return s
+
+
+def _fmt_cpp_float(v: float) -> str:
+    s = f"{float(v):.6g}"
+    if "." not in s and "e" not in s and "E" not in s:
+        s += ".0"
+    return f"{s}f"
 
 
 def _expr_to_cpp(expr: str) -> str:
@@ -625,10 +848,10 @@ def generate_math_code(
         "struct Params {",
     ]
     for k, v in params.items():
-        c_lines.append(f"    float {k} = {float(v):.6g}f;")
+        c_lines.append(f"    float {k} = {_fmt_cpp_float(float(v))};")
     c_lines.extend(["};", "", "struct State {"])
     for st in states:
-        c_lines.append(f"    float {st['name']} = {float(st.get('init', 0.0)):.6g}f;")
+        c_lines.append(f"    float {st['name']} = {_fmt_cpp_float(float(st.get('init', 0.0)))};")
     c_lines.extend(
         [
             "};",
@@ -671,6 +894,22 @@ def generate_math_code(
         "def clip(x: float, lo: float, hi: float) -> float:",
         "    return max(lo, min(hi, x))",
         "",
+        "def sat(x: float, lim: float) -> float:",
+        "    a = abs(float(lim))",
+        "    return max(-a, min(a, float(x)))",
+        "",
+        "def sign(x: float) -> float:",
+        "    return 1.0 if x > 0 else (-1.0 if x < 0 else 0.0)",
+        "",
+        "def step(t: float, t0: float = 0.0, amp: float = 1.0) -> float:",
+        "    return float(amp) if t >= t0 else 0.0",
+        "",
+        "def ramp(t: float, t0: float = 0.0, slope: float = 1.0) -> float:",
+        "    return float(slope) * max(0.0, t - t0)",
+        "",
+        "def pulse(t: float, t0: float = 0.2, t1: float = 1.0, amp: float = 1.0) -> float:",
+        "    return float(amp) if (t0 <= t <= t1) else 0.0",
+        "",
         f"CONTROLLER_SPEC = {json.dumps({'name': name, 'kind': target_controller_kind, 'params': params, 'control_expr': control_expr, 'aux_exprs': aux_exprs}, ensure_ascii=False, indent=2)}",
         "",
         "class MathLabController:",
@@ -682,9 +921,16 @@ def generate_math_code(
         "",
         "    def compute_control(self, state_vars: dict[str, float]) -> float:",
         "        p = self.params",
-        "        sin, cos, tan, atan2, sqrt = math.sin, math.cos, math.tan, math.atan2, math.sqrt",
-        "        pi = math.pi",
-        "        locals_map = {**p, **state_vars, 'clip': clip, 'sin': sin, 'cos': cos, 'tan': tan, 'atan2': atan2, 'sqrt': sqrt, 'pi': pi}",
+        "        locals_map = {",
+        "            **p,",
+        "            **state_vars,",
+        "            'clip': clip, 'sat': sat, 'sign': sign, 'step': step, 'ramp': ramp, 'pulse': pulse,",
+        "            'sin': math.sin, 'cos': math.cos, 'tan': math.tan, 'atan2': math.atan2,",
+        "            'sinh': math.sinh, 'cosh': math.cosh, 'tanh': math.tanh,",
+        "            'sqrt': lambda x: math.sqrt(max(0.0, float(x))),",
+        "            'exp': lambda x: math.exp(max(-60.0, min(60.0, float(x)))),",
+        "            'abs': abs, 'min': min, 'max': max, 'pi': math.pi, 'e': math.e,",
+        "        }",
         f"        return float(eval({control_expr!r}, {{'__builtins__': {{}}}}, locals_map))",
     ]
     py_code = "\n".join(py_lines)
@@ -1319,4 +1565,522 @@ def compute_bode_response(
         "phase_margin_deg": phase_margin_deg,
         "gain_margin_db": gain_margin_db,
         "bandwidth_rad_s": bandwidth_rad_s,
+    }
+
+
+# ---------- Software-in-the-Loop (SIL) Generated Code Verification Runner ----------
+
+
+def _matlab_expr_to_python(expr: str) -> str:
+    s = expr.strip().rstrip(";")
+    # Convert MATLAB min(max(a, lo), hi) -> clip(a, lo, hi)
+    s = re.sub(
+        r"min\s*\(\s*max\s*\(\s*([^,]+)\s*,\s*([^)]+)\s*\)\s*,\s*([^)]+)\s*\)",
+        r"clip(\1, \2, \3)",
+        s,
+    )
+    s = s.replace("^", "**")
+    return s
+
+
+def _compare_sil_trajectories(
+    ref_t: list[float],
+    ref_y: list[float],
+    ref_u: list[float],
+    code_t: list[float],
+    code_y: list[float],
+    code_u: list[float],
+) -> dict[str, Any]:
+    if len(code_t) < 2 or len(code_y) < 2:
+        return {
+            "status": "FAILED",
+            "rmse_y": None,
+            "max_abs_err_y": None,
+            "rmse_u": None,
+            "max_abs_err_u": None,
+            "match_pct": 0.0,
+            "ref_y_aligned": ref_y,
+            "code_y_aligned": [],
+            "ref_u_aligned": ref_u,
+            "code_u_aligned": [],
+        }
+
+    rt = np.asarray(ref_t, dtype=np.float64)
+    ry = np.asarray(ref_y, dtype=np.float64)
+    ru = np.asarray(ref_u, dtype=np.float64)
+    ct = np.asarray(code_t, dtype=np.float64)
+    cy = np.asarray(code_y, dtype=np.float64)
+    cu = np.asarray(code_u, dtype=np.float64)
+
+    if not (np.all(np.isfinite(cy)) and np.all(np.isfinite(cu))):
+        return {
+            "status": "FAILED",
+            "rmse_y": None,
+            "max_abs_err_y": None,
+            "rmse_u": None,
+            "max_abs_err_u": None,
+            "match_pct": 0.0,
+            "ref_y_aligned": ref_y,
+            "code_y_aligned": [0.0 if not math.isfinite(v) else float(v) for v in cy[: len(ref_t)]],
+            "ref_u_aligned": ref_u,
+            "code_u_aligned": [0.0 if not math.isfinite(v) else float(v) for v in cu[: len(ref_t)]],
+        }
+
+    cy_interp = np.interp(rt, ct, cy)
+    cu_interp = np.interp(rt, ct, cu)
+
+    err_y = np.abs(cy_interp - ry)
+    err_u = np.abs(cu_interp - ru)
+    rmse_y = float(np.sqrt(np.mean((cy_interp - ry) ** 2)))
+    max_err_y = float(np.max(err_y))
+    rmse_u = float(np.sqrt(np.mean((cu_interp - ru) ** 2)))
+    max_err_u = float(np.max(err_u))
+
+    span_y = max(1.0, float(np.max(ry) - np.min(ry)), float(np.max(np.abs(ry))))
+    rel_rmse = rmse_y / span_y
+    match_pct = round(max(0.0, min(100.0, (1.0 - rel_rmse) * 100.0)), 2)
+
+    if rel_rmse <= 0.03 or rmse_y <= 1e-3:
+        status = "PASSED"
+    elif rel_rmse <= 0.15:
+        status = "WARN"
+    else:
+        status = "FAILED"
+
+    return {
+        "status": status,
+        "rmse_y": round(rmse_y, 6),
+        "max_abs_err_y": round(max_err_y, 6),
+        "rmse_u": round(rmse_u, 6),
+        "max_abs_err_u": round(max_err_u, 6),
+        "match_pct": match_pct,
+        "ref_y_aligned": [round(float(v), 5) for v in ry.tolist()],
+        "code_y_aligned": [round(float(v), 5) for v in cy_interp.tolist()],
+        "ref_u_aligned": [round(float(v), 5) for v in ru.tolist()],
+        "code_u_aligned": [round(float(v), 5) for v in cu_interp.tolist()],
+    }
+
+
+def _find_gpp() -> str | None:
+    found = shutil.which("g++")
+    if found:
+        return found
+    for cand in (
+        r"C:\msys64\ucrt64\bin\g++.exe",
+        r"C:\msys64\mingw64\bin\g++.exe",
+        r"C:\MinGW\bin\g++.exe",
+    ):
+        if Path(cand).is_file():
+            return cand
+    return None
+
+
+def _run_matlab_m_interpreter(
+    code: str,
+    states: list[dict[str, Any]],
+    params: dict[str, float],
+    dt_s: float,
+    duration_s: float,
+    primary_state: str,
+) -> tuple[list[float], list[float], list[float], str]:
+    """Parse and execute a RoboCAD MATLAB (.m) RK4 script directly with syntax validation."""
+    lines = code.splitlines()
+    # Basic structural balance check
+    for open_c, close_c in (("(", ")"), ("[", "]")):
+        bal = 0
+        for ln in lines:
+            code_part = ln.split("%", 1)[0]
+            bal += code_part.count(open_c) - code_part.count(close_c)
+        if bal != 0:
+            raise ValueError(f"Lỗi cú pháp MATLAB (.m): dấu ngoặc '{open_c}{close_c}' không cân bằng (lệch {bal}).")
+
+    m_params: dict[str, float] = {k: float(v) for k, v in params.items()}
+    m_dt = float(dt_s)
+    m_dur = float(duration_s)
+    m_init: list[float] | None = None
+    m_ctrl_expr: str | None = None
+
+    in_step_deriv = False
+    in_dy_block = False
+    dy_lines: list[str] = []
+
+    for raw_ln in lines:
+        ln = raw_ln.split("%", 1)[0].strip()
+        if not ln:
+            continue
+        if ln.startswith("function ") and "step_deriv" in ln:
+            in_step_deriv = True
+            continue
+        if in_step_deriv:
+            if ln == "end":
+                in_step_deriv = False
+                in_dy_block = False
+                continue
+            if ln.startswith("dy") and "=" in ln and "[" in ln:
+                in_dy_block = True
+                after = ln.split("[", 1)[1].strip()
+                if "]" in after:
+                    body = after.split("]", 1)[0].strip()
+                    if body:
+                        dy_lines.extend(p.strip() for p in body.split(";") if p.strip())
+                    in_dy_block = False
+                elif after:
+                    dy_lines.append(after.rstrip(";").strip())
+                continue
+            if in_dy_block:
+                if "]" in ln:
+                    before = ln.split("]", 1)[0].strip().rstrip(";")
+                    if before:
+                        dy_lines.append(before)
+                    in_dy_block = False
+                else:
+                    cleaned = ln.rstrip(";").strip()
+                    if cleaned:
+                        dy_lines.append(cleaned)
+                continue
+            # Parameter override inside step_deriv
+            pm = re.match(r"^([A-Za-z_]\w*)\s*=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*;?$", ln)
+            if pm:
+                m_params[pm.group(1)] = float(pm.group(2))
+            continue
+
+        # Top-level parameter & setting parsing
+        if re.match(r"^Y\s*\(\s*:\s*,\s*1\s*\)\s*=", ln):
+            bm = re.search(r"\[([^\]]+)\]", ln)
+            if bm:
+                parts = [p.strip() for p in re.split(r"[;,\s]+", bm.group(1).strip()) if p.strip()]
+                m_init = [float(p) for p in parts]
+            continue
+        if re.match(r"^u\s*=", ln) and not ln.startswith("U("):
+            m_ctrl_expr = _matlab_expr_to_python(ln.split("=", 1)[1])
+            continue
+        pm = re.match(r"^([A-Za-z_]\w*)\s*=\s*([-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)\s*;?$", ln)
+        if pm:
+            k_name = pm.group(1)
+            val = float(pm.group(2))
+            if k_name == "dt":
+                m_dt = max(1e-4, min(0.05, val))
+            elif k_name == "T":
+                m_dur = max(0.05, min(30.0, val))
+            else:
+                m_params[k_name] = val
+
+    if not m_ctrl_expr:
+        raise ValueError("Không tìm thấy biểu thức điều khiển 'u = ...;' trong script MATLAB (.m).")
+    if len(dy_lines) != len(states):
+        raise ValueError(
+            f"Số phương trình trong step_deriv ({len(dy_lines)}) không khớp số biến trạng thái ({len(states)})."
+        )
+
+    s_names = [str(st["name"]) for st in states]
+    p_idx = s_names.index(primary_state) if primary_state in s_names else 0
+    y = list(m_init) if (m_init and len(m_init) == len(states)) else [float(st.get("init", 0.0)) for st in states]
+
+    ctrl_ast = CompiledExpr(m_ctrl_expr, "matlab_u")
+    deriv_asts = [CompiledExpr(_matlab_expr_to_python(expr), f"matlab_dy_{i}") for i, expr in enumerate(dy_lines)]
+
+    n_steps = max(10, min(12000, int(round(m_dur / m_dt))))
+    stride = max(1, n_steps // 260)
+
+    def eval_deriv(t_val: float, y_vec: list[float], u_val: float) -> list[float]:
+        sc = {**m_params, "t": t_val, "u": u_val}
+        for nm, val in zip(s_names, y_vec):
+            sc[nm] = val
+        return [d.eval(sc) for d in deriv_asts]
+
+    out_t: list[float] = []
+    out_y: list[float] = []
+    out_u: list[float] = []
+
+    for k in range(n_steps + 1):
+        t_val = k * m_dt
+        sc_u = {**m_params, "t": t_val}
+        for nm, val in zip(s_names, y):
+            sc_u[nm] = val
+        u_val = ctrl_ast.eval(sc_u)
+        if k % stride == 0 or k == n_steps:
+            out_t.append(t_val)
+            out_y.append(y[p_idx])
+            out_u.append(u_val)
+        if k < n_steps:
+            k1 = eval_deriv(t_val, y, u_val)
+            k2 = eval_deriv(t_val + 0.5 * m_dt, [y[i] + 0.5 * m_dt * k1[i] for i in range(len(y))], u_val)
+            k3 = eval_deriv(t_val + 0.5 * m_dt, [y[i] + 0.5 * m_dt * k2[i] for i in range(len(y))], u_val)
+            k4 = eval_deriv(t_val + m_dt, [y[i] + m_dt * k3[i] for i in range(len(y))], u_val)
+            y = [y[i] + (m_dt / 6.0) * (k1[i] + 2.0 * k2[i] + 2.0 * k3[i] + k4[i]) for i in range(len(y))]
+            if any(not math.isfinite(v) or abs(v) > 1e7 for v in y):
+                raise ValueError(f"Script MATLAB phân kỳ (NaN/Inf) tại t = {t_val:.4f} s.")
+
+    log = (
+        f"[MATLAB-SIL] Parsed {len(m_params)} params, {len(deriv_asts)} ODEs, "
+        f"dt={m_dt}s, T={m_dur}s ({n_steps} RK4 steps).\n"
+        f"[MATLAB-SIL] Final {primary_state} = {out_y[-1]:.4f}, final u = {out_u[-1]:.4f}"
+    )
+    return out_t, out_y, out_u, log
+
+
+def verify_generated_code(
+    lang: str,
+    code: str,
+    name: str,
+    params: dict[str, Any],
+    states: list[dict[str, Any]],
+    control_expr: str,
+    aux_exprs: dict[str, str] | None = None,
+    dt_s: float = 0.002,
+    duration_s: float = 2.0,
+    target_controller_kind: str = "custom",
+    primary_state: str | None = None,
+    ref_key: str | None = None,
+) -> dict[str, Any]:
+    """Execute generated or user-edited code (Python / C++ / MATLAB .m) and verify against RK4 reference."""
+    if not code or not code.strip():
+        raise ValueError("Mã nguồn kiểm chứng đang rỗng.")
+
+    ref_sim = run_math_simulation(
+        name=name,
+        params=params,
+        states=states,
+        control_expr=control_expr,
+        aux_exprs=aux_exprs,
+        dt_s=dt_s,
+        duration_s=duration_s,
+        target_controller_kind=target_controller_kind,
+        primary_state=primary_state,
+        ref_key=ref_key,
+    )
+    p_state = ref_sim["primary_state"]
+    ref_t: list[float] = ref_sim["t"]
+    ref_y: list[float] = ref_sim["series"].get(p_state, [0.0] * len(ref_t))
+    ref_u: list[float] = ref_sim["series"].get("u", [0.0] * len(ref_t))
+    f_params = {str(k): float(v) for k, v in params.items()}
+
+    compile_ms = 0.0
+    t_start = time.perf_counter()
+    backend_used = ""
+    console_log = ""
+    error_msg: str | None = None
+    code_t: list[float] = []
+    code_y: list[float] = []
+    code_u: list[float] = []
+
+    try:
+        if lang == "python_py":
+            backend_used = f"Python {sys.version_info.major}.{sys.version_info.minor} Subprocess"
+            with tempfile.TemporaryDirectory(prefix="robocad_sil_py_") as tmpdir:
+                tmp = Path(tmpdir)
+                (tmp / "controller_sil.py").write_text(code, encoding="utf-8")
+                cfg = {
+                    "params": f_params,
+                    "states": states,
+                    "dt_s": float(dt_s),
+                    "duration_s": float(duration_s),
+                    "primary_state": p_state,
+                }
+                (tmp / "sil_cfg.json").write_text(json.dumps(cfg), encoding="utf-8")
+                harness = "\n".join(
+                    [
+                        "import json, math, sys",
+                        "from pathlib import Path",
+                        "sys.path.insert(0, str(Path(__file__).parent))",
+                        "import controller_sil",
+                        "cfg = json.loads((Path(__file__).parent / 'sil_cfg.json').read_text(encoding='utf-8'))",
+                        "ctrl = controller_sil.MathLabController()",
+                        "params = {**cfg['params'], **getattr(ctrl, 'params', {})}",
+                        "states = cfg['states']",
+                        "s_names = [s['name'] for s in states]",
+                        "p_idx = s_names.index(cfg['primary_state']) if cfg['primary_state'] in s_names else 0",
+                        "y = [float(s.get('init', 0.0)) for s in states]",
+                        "dt = float(cfg['dt_s'])",
+                        "n_steps = max(10, min(12000, int(round(float(cfg['duration_s']) / dt))))",
+                        "stride = max(1, n_steps // 260)",
+                        "def clip(x, lo, hi): return max(lo, min(hi, x))",
+                        "def sat(x, lim): a=abs(float(lim)); return max(-a, min(a, float(x)))",
+                        "def sign(x): return 1.0 if x>0 else (-1.0 if x<0 else 0.0)",
+                        "def step(t, t0=0.0, amp=1.0): return float(amp) if t>=t0 else 0.0",
+                        "def ramp(t, t0=0.0, slope=1.0): return float(slope)*max(0.0, t-t0)",
+                        "def pulse(t, t0=0.2, t1=1.0, amp=1.0): return float(amp) if (t0<=t<=t1) else 0.0",
+                        "base_fn = {'clip': clip, 'sat': sat, 'sign': sign, 'step': step, 'ramp': ramp, 'pulse': pulse, 'sin': math.sin, 'cos': math.cos, 'tan': math.tan, 'atan2': math.atan2, 'sqrt': lambda x: math.sqrt(max(0.0, float(x))), 'abs': abs, 'min': min, 'max': max, 'exp': lambda x: math.exp(max(-60.0, min(60.0, float(x)))), 'tanh': math.tanh, 'pi': math.pi, 'e': math.e}",
+                        "def deriv(t_v, y_v, u_v):",
+                        "    sc = {**base_fn, **params, 't': t_v, 'u': u_v}",
+                        "    for nm, vl in zip(s_names, y_v): sc[nm] = vl",
+                        "    return [float(eval(s['expr'], {'__builtins__': {}}, sc)) for s in states]",
+                        "out_t, out_y, out_u = [], [], []",
+                        "for k in range(n_steps + 1):",
+                        "    t_v = k * dt",
+                        "    sv = {'t': t_v}",
+                        "    for nm, vl in zip(s_names, y): sv[nm] = vl",
+                        "    u_v = float(ctrl.compute_control(sv))",
+                        "    if k % stride == 0 or k == n_steps:",
+                        "        out_t.append(round(t_v, 6)); out_y.append(y[p_idx]); out_u.append(u_v)",
+                        "    if k < n_steps:",
+                        "        k1 = deriv(t_v, y, u_v)",
+                        "        k2 = deriv(t_v + 0.5*dt, [y[i]+0.5*dt*k1[i] for i in range(len(y))], u_v)",
+                        "        k3 = deriv(t_v + 0.5*dt, [y[i]+0.5*dt*k2[i] for i in range(len(y))], u_v)",
+                        "        k4 = deriv(t_v + dt, [y[i]+dt*k3[i] for i in range(len(y))], u_v)",
+                        "        y = [y[i] + (dt/6.0)*(k1[i]+2*k2[i]+2*k3[i]+k4[i]) for i in range(len(y))]",
+                        "        if any((not math.isfinite(v)) or abs(v) > 1e7 for v in y):",
+                        "            raise RuntimeError(f'Diverged at t={t_v:.4f}s')",
+                        "print(json.dumps({'t': out_t, 'y': out_y, 'u': out_u}))",
+                    ]
+                )
+                (tmp / "run_sil.py").write_text(harness, encoding="utf-8")
+                proc = subprocess.run(
+                    [sys.executable, str(tmp / "run_sil.py")],
+                    capture_output=True,
+                    text=True,
+                    timeout=10.0,
+                )
+                if proc.returncode != 0:
+                    raise RuntimeError((proc.stderr or proc.stdout or "Python SIL execution failed").strip()[-900:])
+                parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+                code_t = [float(v) for v in parsed["t"]]
+                code_y = [float(v) for v in parsed["y"]]
+                code_u = [float(v) for v in parsed["u"]]
+                console_log = (
+                    f"[PY-SIL] Executed MathLabController.compute_control() in real {backend_used}.\n"
+                    f"[PY-SIL] Samples: {len(code_t)} | Final {p_state} = {code_y[-1]:.4f} | Final u = {code_u[-1]:.4f}"
+                )
+
+        elif lang == "cpp_h":
+            gpp = _find_gpp()
+            if not gpp:
+                raise RuntimeError("Không tìm thấy trình biên dịch C++ (g++) trên máy để biên dịch file .h.")
+            backend_used = "GCC g++ Native C++17 (float32)"
+            ns_match = re.search(r"namespace\s+([A-Za-z_]\w*)\s*\{", code)
+            ns = ns_match.group(1) if ns_match else (re.sub(r"[^a-zA-Z0-9_]+", "_", name).strip("_") or "robocad_controller")
+            n_steps = max(10, min(12000, int(round(float(duration_s) / float(dt_s)))))
+            stride = max(1, n_steps // 260)
+
+            with tempfile.TemporaryDirectory(prefix="robocad_sil_cpp_") as tmpdir:
+                tmp = Path(tmpdir)
+                (tmp / "controller_sil.h").write_text(code, encoding="utf-8")
+                main_cpp = "\n".join(
+                    [
+                        "#include <cstdio>",
+                        "#include <cmath>",
+                        '#include "controller_sil.h"',
+                        "int main() {",
+                        f"    {ns}::Params p;",
+                        f"    {ns}::State s;",
+                        f"    const float dt = {float(dt_s):.8f}f;",
+                        f"    const int N = {n_steps};",
+                        f"    const int stride = {stride};",
+                        "    for (int k = 0; k <= N; ++k) {",
+                        "        const float t = k * dt;",
+                        f"        const float u = {ns}::compute_control(p, s, t);",
+                        "        if (k % stride == 0 || k == N) {",
+                        f'            std::printf("%.6f,%.6f,%.6f\\n", t, (double)s.{p_state}, (double)u);',
+                        "        }",
+                        "        if (k < N) {",
+                        f"            {ns}::step(p, s, t, dt);",
+                        f"            if (!std::isfinite(s.{p_state}) || std::fabs(s.{p_state}) > 1e7f) {{",
+                        '                std::fprintf(stderr, "C++ SIL diverged at t=%.4fs\\n", t);',
+                        "                return 2;",
+                        "            }",
+                        "        }",
+                        "    }",
+                        "    return 0;",
+                        "}",
+                    ]
+                )
+                (tmp / "main.cpp").write_text(main_cpp, encoding="utf-8")
+                exe_path = tmp / ("sil_runner.exe" if sys.platform == "win32" else "sil_runner")
+                env = dict(os.environ)
+                gpp_dir = str(Path(gpp).parent)
+                env["PATH"] = f"{gpp_dir}{os.pathsep}{env.get('PATH', '')}"
+
+                t_cmp = time.perf_counter()
+                cmp_proc = subprocess.run(
+                    [gpp, "-O2", "-std=c++17", str(tmp / "main.cpp"), "-o", str(exe_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=15.0,
+                    env=env,
+                )
+                compile_ms = round((time.perf_counter() - t_cmp) * 1000.0, 1)
+                if cmp_proc.returncode != 0:
+                    raise RuntimeError(f"Lỗi biên dịch C++ (g++):\n{(cmp_proc.stderr or cmp_proc.stdout).strip()[-900:]}")
+
+                run_proc = subprocess.run(
+                    [str(exe_path)],
+                    capture_output=True,
+                    text=True,
+                    timeout=8.0,
+                    env=env,
+                )
+                if run_proc.returncode != 0:
+                    raise RuntimeError(f"Lỗi thực thi C++ SIL:\n{(run_proc.stderr or run_proc.stdout).strip()[-700:]}")
+
+                for line in run_proc.stdout.strip().splitlines():
+                    parts = line.split(",")
+                    if len(parts) == 3:
+                        code_t.append(float(parts[0]))
+                        code_y.append(float(parts[1]))
+                        code_u.append(float(parts[2]))
+                console_log = (
+                    f"[CPP-SIL] Compiled & executed {exe_path.name} with g++ -O2 -std=c++17 (compile {compile_ms:.0f} ms).\n"
+                    f"[CPP-SIL] Namespace: {ns} | Euler float32 steps: {n_steps} | Final {p_state} = {code_y[-1]:.4f}"
+                )
+
+        elif lang == "matlab_m":
+            backend_used = "Built-in MATLAB (.m) RK4 Interpreter"
+            code_t, code_y, code_u, console_log = _run_matlab_m_interpreter(
+                code=code,
+                states=states,
+                params=f_params,
+                dt_s=dt_s,
+                duration_s=duration_s,
+                primary_state=p_state,
+            )
+        else:
+            raise ValueError(f"Ngôn ngữ không hỗ trợ kiểm chứng: {lang}")
+
+    except Exception as exc:
+        error_msg = str(exc)
+        console_log = f"[ERROR] {error_msg}"
+
+    exec_ms = round((time.perf_counter() - t_start) * 1000.0, 1)
+    if error_msg:
+        return {
+            "lang": lang,
+            "status": "FAILED",
+            "backend_used": backend_used or lang,
+            "primary_state": p_state,
+            "compile_time_ms": compile_ms,
+            "exec_time_ms": exec_ms,
+            "rmse_y": None,
+            "max_abs_err_y": None,
+            "rmse_u": None,
+            "max_abs_err_u": None,
+            "match_pct": 0.0,
+            "error": error_msg,
+            "console_log": console_log,
+            "t": ref_t,
+            "ref_y": ref_y,
+            "code_y": [],
+            "ref_u": ref_u,
+            "code_u": [],
+        }
+
+    cmp_res = _compare_sil_trajectories(ref_t, ref_y, ref_u, code_t, code_y, code_u)
+    return {
+        "lang": lang,
+        "status": cmp_res["status"],
+        "backend_used": backend_used,
+        "primary_state": p_state,
+        "compile_time_ms": compile_ms,
+        "exec_time_ms": exec_ms,
+        "rmse_y": cmp_res["rmse_y"],
+        "max_abs_err_y": cmp_res["max_abs_err_y"],
+        "rmse_u": cmp_res["rmse_u"],
+        "max_abs_err_u": cmp_res["max_abs_err_u"],
+        "match_pct": cmp_res["match_pct"],
+        "error": None,
+        "console_log": console_log,
+        "t": ref_t,
+        "ref_y": cmp_res["ref_y_aligned"],
+        "code_y": cmp_res["code_y_aligned"],
+        "ref_u": cmp_res["ref_u_aligned"],
+        "code_u": cmp_res["code_u_aligned"],
     }

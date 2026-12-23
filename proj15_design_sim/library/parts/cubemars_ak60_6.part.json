@@ -1,0 +1,20 @@
+{
+  "id": "cubemars_ak60_6",
+  "name": "CubeMars AK60-6 QDD BLDC Actuator (9 N.m)",
+  "category": "actuator",
+  "step_file": "cubemars_ak60_6.step",
+  "dimensions_mm": { "length": 78.0, "width": 78.0, "height": 42.0 },
+  "physics": { "mass_kg": 0.368, "com_mm": [0.0, 0.0, 0.0] },
+  "actuator_profile": {
+    "nominal_voltage_v": 24.0,
+    "stall_torque_nm": 9.0,
+    "no_load_rpm": 420.0,
+    "gear_efficiency": 0.9,
+    "mujoco": { "kp": 60.0, "kd": 2.5, "armature": 0.008, "damping": 0.12, "frictionloss": 0.08, "forcerange": [-9.0, 9.0], "control_delay_ms": 5 }
+  },
+  "electrical_thermal": { "stall_current_a": 18.0, "idle_current_a": 0.25, "heat_dissipation_w": 18.0 },
+  "unit_price_usd": 319.0,
+  "mate_connectors": [
+    { "name": "shaft_axis", "pos_mm": [0.0, 0.0, 21.0], "normal": [0, 0, 1], "joint_type": "revolute" }
+  ]
+}

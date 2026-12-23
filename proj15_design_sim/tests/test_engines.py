@@ -1669,7 +1669,7 @@ def test_tab5_mathlab_ode_lqr_codegen_and_deploy_to_mujoco() -> None:
     presets_res = client.get("/api/mathlab/presets")
     assert presets_res.status_code == 200
     presets = {p["id"]: p for p in presets_res.json()["presets"]}
-    assert len(presets) == 6
+    assert len(presets) >= 6
     assert {"dc_motor_pid", "self_balancing_lqr", "diff_drive_kinematics", "mecanum_holonomic", "joint_servo_pd", "custom_ode"}.issubset(presets.keys())
 
     # 1. DC Motor PID converges near w_ref and emits valid MATLAB / C++ / Python code
@@ -2877,6 +2877,271 @@ def test_sim_live_websocket_drop_now_impact() -> None:
         ws.send_json({"cmd": "stop"})
 
 
+def test_tab5_mathlab_sil_code_verification() -> None:
+    """Verify Tab 5 SIL code execution for MATLAB (.m), Python (.py), and C++ (.h) + syntax error catching."""
+    client = TestClient(app)
+    r_pre = client.get("/api/mathlab/presets")
+    assert r_pre.status_code == 200
+    preset = next(p for p in r_pre.json()["presets"] if p["id"] == "dc_motor_pid")
+
+    sim_payload = {
+        "name": preset["name"],
+        "target_controller_kind": preset["target_controller_kind"],
+        "params": preset["params"],
+        "states": preset["states"],
+        "control_expr": preset["control_expr"],
+        "aux_exprs": preset["aux_exprs"],
+        "dt_s": 0.002,
+        "duration_s": 0.6,
+        "primary_state": preset["primary_state"],
+        "ref_key": preset["ref_key"],
+    }
+    r_sim = client.post("/api/mathlab/simulate", json=sim_payload)
+    assert r_sim.status_code == 200, r_sim.text
+    code_bundle = r_sim.json()["code"]
+
+    # 1) MATLAB (.m) SIL verification
+    r_mat = client.post(
+        "/api/mathlab/verify-code",
+        json={**sim_payload, "lang": "matlab_m", "code": code_bundle["matlab_m"]},
+    )
+    assert r_mat.status_code == 200, r_mat.text
+    dm = r_mat.json()
+    assert dm["status"] == "PASSED", dm
+    assert dm["match_pct"] >= 99.0
+    assert len(dm["code_y"]) == len(dm["t"])
+
+    # 2) Python (.py) real subprocess SIL verification
+    r_py = client.post(
+        "/api/mathlab/verify-code",
+        json={**sim_payload, "lang": "python_py", "code": code_bundle["python_py"]},
+    )
+    assert r_py.status_code == 200, r_py.text
+    dp = r_py.json()
+    assert dp["status"] == "PASSED", dp
+    assert dp["match_pct"] >= 99.0
+
+    # 3) C++ (.h) native g++ SIL verification (if g++ available)
+    r_cpp = client.post(
+        "/api/mathlab/verify-code",
+        json={**sim_payload, "lang": "cpp_h", "code": code_bundle["cpp_h"]},
+    )
+    assert r_cpp.status_code == 200, r_cpp.text
+    dc = r_cpp.json()
+    assert dc["status"] in ("PASSED", "WARN"), dc
+    assert dc["match_pct"] >= 90.0
+
+    # 4) Broken syntax detection
+    r_bad = client.post(
+        "/api/mathlab/verify-code",
+        json={**sim_payload, "lang": "python_py", "code": "def broken(:\n  pass"},
+    )
+    assert r_bad.status_code == 200
+    assert r_bad.json()["status"] == "FAILED"
+    assert r_bad.json()["error"]
+
+
+def test_tab5_robotics_3d_toolbox_ik_rne_and_cpp_firmware_sil() -> None:
+    """Verify general N-DOF DH SE(3) FK, 6-DOF DLS IK, Quintic Trajectory, RNEA, 4-target codegen & g++ firmware SIL."""
+    client = TestClient(app)
+
+    r_pre = client.get("/api/mathlab/robotics/presets")
+    assert r_pre.status_code == 200, r_pre.text
+    presets = r_pre.json()["presets"]
+    ids = {p["id"] for p in presets}
+    assert {"arm_6dof_ur_mini", "arm_4dof_scara", "leg_3dof_quadruped", "leg_5dof_biped"}.issubset(ids)
+
+    # 1) Full 6-DOF pose IK (position + orientation) on UR-Mini
+    ur = next(p for p in presets if p["id"] == "arm_6dof_ur_mini")
+    r_ik = client.post(
+        "/api/mathlab/robotics/ik",
+        json={
+            "dh_links": ur["dh_links"],
+            "target_pos_m": [0.30, 0.14, 0.24],
+            "target_rpy_deg": [180.0, 0.0, 25.0],
+            "solve_orientation": True,
+        },
+    )
+    assert r_ik.status_code == 200, r_ik.text
+    dik = r_ik.json()
+    assert dik["converged"] is True, dik
+    assert dik["pos_err_mm"] < 1.5, dik
+    assert dik["ori_err_deg"] < 2.0, dik
+    assert len(dik["joint_positions"]) == 7
+
+    # 1b) Real-time FK endpoint verification (returns 4x4 SE(3) matrix & joint axes)
+    r_fk = client.post(
+        "/api/mathlab/robotics/fk",
+        json={"dh_links": ur["dh_links"], "q_rad": dik["q_rad"]},
+    )
+    assert r_fk.status_code == 200, r_fk.text
+    dfk = r_fk.json()
+    assert len(dfk["joint_positions"]) == 7
+    assert len(dfk["ee_matrix"]) == 4 and len(dfk["ee_matrix"][0]) == 4
+    assert len(dfk["joint_axes"]) == 6
+
+    # 2) Multi-waypoint quintic trajectory + coupled RNEA + 4-target firmware codegen (6-DOF Arm)
+    r_plan = client.post(
+        "/api/mathlab/robotics/plan",
+        json={
+            "name": ur["name"],
+            "dh_links": ur["dh_links"],
+            "waypoints": ur["waypoints"],
+            "space": "joint",
+            "solve_orientation": True,
+            "payload_kg": 0.45,
+            "dt_s": 0.05,
+        },
+    )
+    assert r_plan.status_code == 200, r_plan.text
+    dp = r_plan.json()
+    assert dp["dof"] == 6
+    assert dp["summary"]["overall_peak_torque_nm"] > 0.5
+    assert set(["esp32_cpp", "stm32_c", "ros2_py", "matlab_m"]).issubset(dp["code"].keys())
+    assert "HAL_TIM_PeriodElapsedCallback" in dp["code"]["stm32_c"]
+    assert "rclpy" in dp["code"]["ros2_py"]
+    assert "rigidBodyTree" in dp["code"]["matlab_m"]
+    assert "xTaskCreatePinnedToCore" in dp["code"]["esp32_cpp"]
+
+    # 3) Cartesian 3D trajectory on 3-DOF Quadruped Leg
+    leg = next(p for p in presets if p["id"] == "leg_3dof_quadruped")
+    r_leg = client.post(
+        "/api/mathlab/robotics/plan",
+        json={
+            "name": leg["name"],
+            "dh_links": leg["dh_links"],
+            "waypoints": leg["waypoints"],
+            "space": "cartesian",
+            "solve_orientation": False,
+            "payload_kg": 1.2,
+            "dt_s": 0.05,
+        },
+    )
+    assert r_leg.status_code == 200, r_leg.text
+    assert r_leg.json()["summary"]["overall_peak_torque_nm"] > 0.5
+
+    # 4) Native g++ compilation & SIL verification of generated STM32/C++ MIMO header
+    r_fw = client.post(
+        "/api/mathlab/robotics/verify-firmware",
+        json={
+            "stm32_header_code": dp["code"]["stm32_c"],
+            "ref_frames": dp["frames"],
+        },
+    )
+    assert r_fw.status_code == 200, r_fw.text
+    dfw = r_fw.json()
+    assert dfw["status"] == "PASSED", dfw
+    assert dfw["max_err_mm"] < 0.5, dfw
+
+
+def test_v6_gazebo_nav2_overhang_step_collision_and_bundle() -> None:
+    """Verify full v6 robotics suite upgrades: Nav2 ZIP, FDM overhang, multi-body STEP, MoveIt avoidance, Tab 3 DH & bundle."""
+    import base64
+    import io
+    import zipfile
+
+    client = TestClient(app)
+
+    # 1) Hardware registry includes real-world pro robotics parts
+    hw_res = client.get("/api/registry/parts")
+    assert hw_res.status_code == 200, hw_res.text
+    raw_parts = hw_res.json().get("parts") or hw_res.json().get("items") or []
+    hw_ids = {p["id"] for p in raw_parts} if isinstance(raw_parts, list) else set(raw_parts.keys())
+    assert {"dynamixel_xl430_w250", "cubemars_ak60_6", "realsense_d435i", "lipo_4s_5000mah"}.issubset(hw_ids)
+
+    # 2) Tab 7 export includes full ROS2 Nav2 + slam_toolbox + bringup.launch.py
+    slam_res = client.post(
+        "/api/slam/run",
+        json={"preset_id": "office_corridor", "width_m": 6.0, "height_m": 5.0, "num_rays": 90},
+    )
+    assert slam_res.status_code == 200, slam_res.text
+    exp_res = client.post(
+        "/api/slam/export-map",
+        json={"filename": "pytest_nav2_v6", "slam_result": slam_res.json()},
+    )
+    assert exp_res.status_code == 200, exp_res.text
+    exp_data = exp_res.json()
+    assert exp_data.get("nav2_included") is True
+    zf = zipfile.ZipFile(io.BytesIO(base64.b64decode(exp_data["zip_base64"])))
+    names = set(zf.namelist())
+    assert {"nav2_params.yaml", "slam_toolbox_params.yaml", "bringup.launch.py"}.issubset(names)
+
+    # 3) Tab 2 FDM overhang analyzer: flat box resting on bed has 0 overhang; floating roof triggers SUPPORT_NEEDED
+    flat_verts = [
+        0, 0, 0,  20, 0, 0,  20, 20, 0,  0, 20, 0,
+        0, 0, 10, 20, 0, 10, 20, 20, 10, 0, 20, 10,
+    ]
+    flat_idx = [
+        0, 2, 1, 0, 3, 2,  # bottom (z=0)
+        4, 5, 6, 4, 6, 7,  # top (z=10)
+    ]
+    oh_ok = client.post("/api/cad/overhang-analysis", json={"vertices": flat_verts, "indices": flat_idx, "threshold_deg": 45})
+    assert oh_ok.status_code == 200 and oh_ok.json()["needs_support"] is False
+
+    roof_verts = [0, 0, 0,  0, 0, 10,  20, 0, 10,  20, 20, 10,  0, 20, 10]
+    roof_idx = [1, 3, 2,  1, 4, 3]  # downward-facing roof at z=10
+    oh_sup = client.post("/api/cad/overhang-analysis", json={"vertices": roof_verts, "indices": roof_idx, "threshold_deg": 45})
+    assert oh_sup.status_code == 200 and oh_sup.json()["needs_support"] is True
+
+    # 4) Tab 3 Multi-body ISO STEP export
+    step_res = client.post(
+        "/api/assembly/export-step",
+        json={
+            "filename": "pytest_v6",
+            "items": [
+                {"uid": "a", "name": "Chassis", "category": "frame", "pos_mm": [0, 0, 10], "rot_deg": [0, 0, 0], "dimensions_mm": {"length": 120, "width": 80, "height": 8}},
+                {"uid": "b", "name": "Wheel", "category": "wheel", "pos_mm": [40, 45, 20], "rot_deg": [90, 0, 0], "dimensions_mm": {"length": 60, "width": 20, "height": 60}},
+            ],
+        },
+    )
+    assert step_res.status_code == 200, step_res.text
+    step_bytes = base64.b64decode(step_res.json()["content_base64"])
+    assert b"ISO-10303-21" in step_bytes[:128]
+    Path(step_res.json()["path"]).unlink(missing_ok=True)
+
+    # 5) Tab 5 MoveIt 3D obstacle avoidance + Tab 3 -> DH extraction
+    ur = client.get("/api/mathlab/robotics/presets").json()["presets"][0]
+    plan_av = client.post(
+        "/api/mathlab/robotics/plan",
+        json={
+            "name": ur["name"],
+            "dh_links": ur["dh_links"],
+            "waypoints": [
+                {"name": "A", "pos_m": [0.24, 0.08, 0.14], "rpy_deg": [180, 0, 0], "duration_s": 0.0},
+                {"name": "B", "pos_m": [0.24, 0.30, 0.14], "rpy_deg": [180, 0, 0], "duration_s": 1.2},
+            ],
+            "obstacles_3d": [{"name": "Wall", "center_m": [0.24, 0.19, 0.14], "size_m": [0.16, 0.04, 0.22]}],
+            "dt_s": 0.05,
+        },
+    )
+    assert plan_av.status_code == 200, plan_av.text
+    assert plan_av.json()["avoidance_rerouted"] is True
+
+    dh_res = client.post(
+        "/api/mathlab/robotics/from-assembly",
+        json={
+            "items": [
+                {"name": "Base_Servo", "category": "actuator", "pos_mm": [0, 0, 60], "mass_g": 120},
+                {"name": "Shoulder_Servo", "category": "actuator", "pos_mm": [160, 0, 120], "mass_g": 180},
+                {"name": "Elbow_Servo", "category": "actuator", "pos_mm": [300, 40, 120], "mass_g": 110},
+            ]
+        },
+    )
+    assert dh_res.status_code == 200, dh_res.text
+    assert len(dh_res.json()["dh_links"]) == 3
+
+    # 6) Unified .robocad.zip project bundle
+    b_res = client.post(
+        "/api/project/export-bundle",
+        json={"project_name": "pytest_bundle", "state_json": {"version": "5.0.0", "tabs": 7}},
+    )
+    assert b_res.status_code == 200, b_res.text
+    bzf = zipfile.ZipFile(io.BytesIO(base64.b64decode(b_res.json()["content_base64"])))
+    assert {"project_state.json", "README_MANIFEST.txt"}.issubset(bzf.namelist())
+    Path(b_res.json()["path"]).unlink(missing_ok=True)
+    for fp_key in ("zip_path", "pgm_path", "yaml_path", "sdf_path", "json_path", "nav2_path", "slam_toolbox_path", "launch_path"):
+        if exp_data.get(fp_key):
+            Path(exp_data[fp_key]).unlink(missing_ok=True)
 
 
 
@@ -2890,3 +3155,267 @@ def test_sim_live_websocket_drop_now_impact() -> None:
 
 
 
+
+
+
+
+
+
+
+def test_v7_pcb_eda_kalman_dwa_cnc_hil_sensors_gdt() -> None:
+    """Verify v6.0 production upgrades: ISO 286 GD&T, CNC CAM, Wind/HIL, Kalman/EKF, Sensors, DWA+Depth & Tab 8 PCB EDA."""
+    import base64
+    import io
+    import zipfile
+
+    client = TestClient(app)
+
+    # 1) Tab 1: ISO 286 GD&T fit calculator
+    gdt_res = client.get("/api/cad/iso286-fit", params={"nominal_mm": 8, "fit_code": "H7/k6", "iso2768_grade": "m"})
+    assert gdt_res.status_code == 200, gdt_res.text
+    gd = gdt_res.json()
+    assert gd["hole"]["code"] == "H7" and gd["shaft"]["code"] == "k6"
+    assert len(gd["gdt_callouts"]) == 4
+
+    # 2) Tab 2: 3-axis CNC CAM G-code (.nc)
+    cnc_res = client.post(
+        "/api/cad/cnc-gcode",
+        json={"length_mm": 90, "width_mm": 60, "thickness_mm": 4, "tool_dia_mm": 3, "material": "alu_6061", "holes": [{"x_mm": -30, "y_mm": -20, "diameter_mm": 3.2}]},
+    )
+    assert cnc_res.status_code == 200, cnc_res.text
+    cd = cnc_res.json()
+    assert "G21" in cd["gcode"] and "M30" in cd["gcode"]
+    assert cd["stats"]["num_passes"] >= 2
+
+    # 3) Tab 4: Aerodynamic wind/drag force + HIL Sim-vs-Real CSV compare
+    sim_res = client.post(
+        "/api/sim/run",
+        json={
+            "template_id": "4_wheel_rover",
+            "duration_s": 0.6,
+            "wind_mps": [6.0, 2.0, 0.0],
+            "drag_coeff": 0.9,
+        },
+    )
+    assert sim_res.status_code == 200, sim_res.text
+    sd = sim_res.json()
+    assert sd["sim_summary"]["peak_aero_drag_n"] > 0.0
+
+    hil_res = client.post(
+        "/api/sim/hil-compare",
+        json={
+            "sim_result": sd,
+            "csv_text": "t_s,speed_mps,current_a\n0.0,0.0,0.3\n0.2,0.18,0.9\n0.4,0.32,1.1\n0.6,0.40,1.0",
+        },
+    )
+    assert hil_res.status_code == 200, hil_res.text
+    assert hil_res.json()["samples_compared"] == 4
+    assert "friction_scale" in hil_res.json()["recommended_calibration"]
+
+    # 4) Tab 5: Matrix Kalman & EKF sensor fusion + C++17 codegen
+    k_presets = client.get("/api/mathlab/kalman/presets")
+    assert k_presets.status_code == 200 and len(k_presets.json()["presets"]) == 3
+    for pid in ("imu_attitude_ekf", "mobile_robot_ekf_2d", "motor_velocity_kf"):
+        kr = client.post("/api/mathlab/kalman/simulate", json={"preset_id": pid})
+        assert kr.status_code == 200, kr.text
+        kd = kr.json()
+        assert kd["metrics"]["rmse_ekf"] <= kd["metrics"]["rmse_raw"]
+        assert "cpp_h" in kd["code"] and "python_py" in kd["code"]
+
+    # 5) Tab 6: Sensor Auto-Ranking
+    adv_res = client.post(
+        "/api/advisor/recommend",
+        json={"requirements": {"mission_profile": "navigation_slam"}},
+    )
+    assert adv_res.status_code == 200, adv_res.text
+    ad = adv_res.json()
+    assert len(ad["sensors_ranked"]) >= 3
+    assert ad["recommended_bundle"]["sensor"] is not None
+
+    # 6) Tab 7: DWA dynamic obstacle avoidance + RealSense depth matrix
+    slam_res = client.post(
+        "/api/slam/run",
+        json={
+            "preset_id": "open_arena_obstacles",
+            "width_m": 6.0,
+            "height_m": 6.0,
+            "num_rays": 90,
+            "enable_dwa": True,
+            "dynamic_obstacles": [{"id": "d1", "label": "Dyn", "x": 3.0, "y": 1.1, "radius_m": 0.3, "vx": 0.3, "vy": 0.0, "patrol_span_m": 1.0}],
+        },
+    )
+    assert slam_res.status_code == 200, slam_res.text
+    sld = slam_res.json()
+    assert sld["dwa_summary"]["enabled"] is True
+    assert sld["depth_frame"]["rows"] == 18 and sld["depth_frame"]["cols"] == 48
+
+    df_res = client.post(
+        "/api/slam/depth-frame",
+        json={"robot_pose": [1.5, 1.5, 0.0], "static_obstacles": sld["obstacles"], "cols": 32, "rows": 12},
+    )
+    assert df_res.status_code == 200 and len(df_res.json()["matrix"]) == 12
+
+    # 7) Tab 8: PCB EDA (IPC-2221 + Auto-Schematic/Route + ERC/DRC + Gerber/KiCad/BOM/CPL ZIP)
+    ipc_res = client.post("/api/pcb/ipc2221", json={"current_a": 6.0, "copper_oz": 1.0, "temp_rise_c": 20.0, "length_mm": 60.0})
+    assert ipc_res.status_code == 200 and ipc_res.json()["recommended_width_mm"] > 1.0
+
+    pcb_res = client.post("/api/pcb/from-assembly", json={"preset_id": "rover_esp32_dual_motor"})
+    assert pcb_res.status_code == 200, pcb_res.text
+    pcb_doc = pcb_res.json()
+    assert len(pcb_doc["components"]) >= 10
+    assert len(pcb_doc["tracks"]) >= 10
+    assert len(pcb_doc["vias"]) >= 1
+    assert "erc_drc" in pcb_doc
+
+    exp_res = client.post("/api/pcb/export-pack", json={"doc": pcb_doc, "filename": "pytest_pcb_v6"})
+    assert exp_res.status_code == 200, exp_res.text
+    ed = exp_res.json()
+    zf = zipfile.ZipFile(io.BytesIO(base64.b64decode(ed["content_base64"])))
+    names = set(zf.namelist())
+    assert {
+        "gerber/F_Cu.gbr",
+        "gerber/B_Cu.gbr",
+        "gerber/Edge_Cuts.gbr",
+        "gerber/drill.drl",
+        "kicad/board.kicad_pcb",
+        "kicad/schematic.kicad_sch",
+        "pcba/BOM_JLCPCB.csv",
+        "pcba/CPL_PickAndPlace.csv",
+    }.issubset(names)
+    assert b"%FSLAX46Y46*%" in zf.read("gerber/F_Cu.gbr")
+    assert b"M48" in zf.read("gerber/drill.drl")
+    assert b"(kicad_pcb" in zf.read("kicad/board.kicad_pcb")
+    Path(ed["path"]).unlink(missing_ok=True)
+
+
+def test_v8_tab2_curved_wall_face_extrude_and_3d_to_2d_dxf() -> None:
+    """Verify Tab 2 standalone curved_wall spline extrusion, CUSTOM 3D face boss, and universal 3D->2D 3-view+3D DXF export."""
+    client = TestClient(app)
+
+    sketches = [
+        {
+            "id": "sk_curve",
+            "name": "Curved Wall XY",
+            "plane": "XY",
+            "entities": [
+                {
+                    "id": "cw1",
+                    "type": "curved_wall",
+                    "op": "add",
+                    "points": [[-40, 0], [-15, 22], [15, -18], [40, 12]],
+                    "thickness_mm": 5.0,
+                }
+            ],
+        },
+        {
+            "id": "sk_face_boss",
+            "name": "Boss on Custom Face",
+            "plane": "CUSTOM",
+            "plane_origin": [0, 0, 24],
+            "plane_normal": [0, 0, 1],
+            "entities": [
+                {"id": "c1", "type": "circle", "op": "add", "x": 0, "y": 0, "radius": 8.0}
+            ],
+        },
+    ]
+    features = [
+        {
+            "id": "f1",
+            "name": "Extrude Curved Wall",
+            "type": "extrude_boss",
+            "sketch_id": "sk_curve",
+            "plane": "XY",
+            "height_mm": 24.0,
+            "z_offset_mm": 0.0,
+            "symmetric": False,
+        },
+        {
+            "id": "f2",
+            "name": "Face Boss",
+            "type": "extrude_boss",
+            "sketch_id": "sk_face_boss",
+            "plane": "CUSTOM",
+            "custom_origin": [0, 0, 24],
+            "custom_normal": [0, 0, 1],
+            "height_mm": 10.0,
+            "z_offset_mm": 0.0,
+            "symmetric": False,
+        },
+    ]
+
+    res = client.post(
+        "/api/cad/build-model",
+        json={"sketches": sketches, "features": features, "material_id": "PETG_Tough", "infill": 0.4},
+    )
+    assert res.status_code == 200, res.text
+    cad = res.json()
+    assert not cad.get("empty")
+    assert len(cad["vertices"]) >= 30 and len(cad["indices"]) >= 30
+    assert cad["physics"]["volume_cm3"] > 1.0
+    assert len(cad["face_metadata"]) >= 4
+
+    # 3D -> 2D Technical Drawing (3 orthographic views + isometric 3D)
+    td_res = client.post(
+        "/api/cad/technical-drawing",
+        json={"vertices": cad["vertices"], "indices": cad["indices"]},
+    )
+    assert td_res.status_code == 200, td_res.text
+    td = td_res.json()
+    assert {"top_xy", "front_xz", "side_yz"}.issubset(td["views"].keys())
+    assert "iso_3d" in td
+
+    # Universal 3D -> 2D 1:1 AutoCAD DXF export
+    dxf_res = client.post(
+        "/api/cad/export-3view-dxf-mesh",
+        json={
+            "vertices": cad["vertices"],
+            "indices": cad["indices"],
+            "part_name": "pytest_curved_wall",
+            "drawing_code": "V8-01",
+            "tolerance_note": "ISO 2768-mK",
+        },
+    )
+    assert dxf_res.status_code == 200, dxf_res.text
+    dx = dxf_res.json()
+    assert "VISIBLE_EDGES" in dx["dxf_content"]
+    assert "ISO_3D" in dx["dxf_content"]
+    assert "TITLEBLOCK" in dx["dxf_content"]
+    Path(dx["path"]).unlink(missing_ok=True)
+
+
+def test_v9_tab4_aerodynamic_wind_tunnel_and_summary() -> None:
+    """Verify Tab 4 Wind Tunnel CFD analysis, Reynolds/tip-over metrics, 3D streamlines, and sim_summary.aero_report."""
+    client = TestClient(app)
+
+    wt_res = client.post(
+        "/api/sim/wind-tunnel",
+        json={
+            "dims_mm": [260, 190, 130],
+            "mass_kg": 1.6,
+            "wind_mps": [-14.0, 4.0, 0.0],
+            "robot_speed_mps": 0.6,
+            "air_density": 1.225,
+            "drag_coeff": 0.85,
+            "lift_coeff": -0.2,
+        },
+    )
+    assert wt_res.status_code == 200, wt_res.text
+    wt = wt_res.json()
+    assert wt["reynolds_number"] > 10000
+    assert wt["dynamic_pressure_pa"] > 50
+    assert wt["drag_force_n"] > 0.5
+    assert wt["critical_tip_wind_mps"] > 1.0
+    assert len(wt["streamlines"]) == 18
+
+    sim_res = client.post(
+        "/api/sim/run",
+        json={
+            "template_id": "4_wheel_rover",
+            "duration_s": 0.5,
+            "wind_mps": [-10.0, 0.0, 0.0],
+            "drag_coeff": 0.85,
+        },
+    )
+    assert sim_res.status_code == 200, sim_res.text
+    aero = sim_res.json()["sim_summary"]["aero_report"]
+    assert aero["drag_force_n"] > 0.0 and aero["reynolds_number"] > 5000

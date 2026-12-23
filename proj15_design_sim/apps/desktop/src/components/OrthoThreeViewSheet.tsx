@@ -33,6 +33,8 @@ interface Props {
   process: string;
   templateId?: string;
   meshKey?: string;
+  meshVertices?: Float32Array | number[];
+  meshIndices?: Uint16Array | Uint32Array | number[];
   physics?: PhysicsInfo | null;
   orthoViews: StlOrthoViewsBundle;
   unit: DisplayUnit;
@@ -752,6 +754,8 @@ export function OrthoThreeViewSheet({
   process,
   templateId = "microduck_official",
   meshKey,
+  meshVertices,
+  meshIndices,
   physics,
   orthoViews,
   unit,
@@ -1030,26 +1034,38 @@ export function OrthoThreeViewSheet({
   };
 
   const export3ViewDxf = async () => {
-    if (!meshKey) {
-      onStatus?.("Chi tiết này chưa có mesh STL gốc — hãy dùng nút Xuất DXF bên thanh trái");
+    if (!meshKey && (!meshVertices || !meshIndices || meshVertices.length < 9)) {
+      onStatus?.("Chi tiết này chưa có mesh 3D — hãy dựng khối ở Tab 2 trước khi xuất DXF 3 mặt.");
       return;
     }
     setExportingDxf(true);
     try {
-      const res = await fetch(`${API_BASE}/api/templates/export-3view-dxf`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          template_id: templateId,
-          mesh_key: meshKey,
-          part_name: partName,
-          offset_z_mm: offsetZ,
-          offset_y_mm: offsetY,
-          offset_x_mm: offsetX,
-          drawing_code: titleBlock.drawingCode,
-          tolerance_note: titleBlock.standardNote,
-        }),
-      });
+      const res = meshKey
+        ? await fetch(`${API_BASE}/api/templates/export-3view-dxf`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              template_id: templateId,
+              mesh_key: meshKey,
+              part_name: partName,
+              offset_z_mm: offsetZ,
+              offset_y_mm: offsetY,
+              offset_x_mm: offsetX,
+              drawing_code: titleBlock.drawingCode,
+              tolerance_note: titleBlock.standardNote,
+            }),
+          })
+        : await fetch(`${API_BASE}/api/cad/export-3view-dxf-mesh`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              vertices: Array.from(meshVertices || []),
+              indices: Array.from(meshIndices || []),
+              part_name: partName,
+              drawing_code: titleBlock.drawingCode,
+              tolerance_note: titleBlock.standardNote,
+            }),
+          });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const out = await res.json();
       const blob = new Blob([out.dxf_content], { type: "application/dxf" });
@@ -1057,7 +1073,7 @@ export function OrthoThreeViewSheet({
       const saved = await saveExportBlob(blob, filename);
       if (saved.cancelled) return;
       onStatus?.(
-        `Đã xuất DXF AutoCAD 1:1 (3 mặt chiếu + 3D Isometric + 3 mặt cắt, ${(out.size_bytes / 1024).toFixed(1)} KB) tại ${saved.path || out.path}`
+        `Đã xuất DXF AutoCAD 1:1 (3 mặt chiếu + 3D Isometric, ${(out.size_bytes / 1024).toFixed(1)} KB) tại ${saved.path || out.path}`
       );
     } catch {
       onStatus?.("Không xuất được DXF 3 hình chiếu (hãy khởi động lại engines/server.py)");
@@ -1181,7 +1197,7 @@ export function OrthoThreeViewSheet({
           <button
             className="btn btn-primary"
             style={{ padding: "4px 9px", fontSize: 11 }}
-            disabled={exportingDxf || !meshKey}
+            disabled={exportingDxf || (!meshKey && (!meshVertices || meshVertices.length < 9))}
             onClick={export3ViewDxf}
           >
             <FileCode2 size={12} /> {exportingDxf ? "Đang xuất..." : "Xuất DXF 1:1"}

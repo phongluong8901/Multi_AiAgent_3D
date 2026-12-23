@@ -50,7 +50,11 @@ export function resolveApiBase(): string {
 export const API_BASE = resolveApiBase();
 
 export function isNativeDesktopApp(): boolean {
-  return typeof window !== "undefined" && Boolean(window.pywebview?.api);
+  if (typeof window === "undefined") return false;
+  return Boolean(
+    window.pywebview?.api ||
+      (window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  );
 }
 
 async function blobToBase64(blob: Blob): Promise<string> {

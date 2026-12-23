@@ -84,6 +84,7 @@ export function TabAdvisorWorkspace({
     ambient_temp_c: 30,
     process_filter: "all",
     actuator_filter: "all",
+    mission_profile: "navigation_slam",
     manual_torque_nm: null,
     manual_rpm: null,
     manual_shock_n: null,
@@ -566,6 +567,24 @@ export function TabAdvisorWorkspace({
               <option value="metal_cnc">Kim loại CNC (Nhôm 6061, Inox 304)</option>
             </select>
           </label>
+          <label className="field-label">
+            <span>Mục tiêu chọn Cảm biến</span>
+            <select
+              className="select"
+              value={req.mission_profile || "navigation_slam"}
+              onChange={(e) =>
+                setReq((p) => ({
+                  ...p,
+                  mission_profile: e.target.value as AdvisorRequirementsInput["mission_profile"],
+                }))
+              }
+            >
+              <option value="navigation_slam">Bản đồ SLAM 2D &amp; Nav2 (LiDAR)</option>
+              <option value="obstacle_3d_vision">Né vật cản 3D &amp; Vision (RGB-D)</option>
+              <option value="balance_imu">Cân bằng / Chân đi bộ (IMU + LQR)</option>
+              <option value="low_cost_edu">Tiết kiệm / Học tập (Siêu âm + IMU)</option>
+            </select>
+          </label>
         </div>
 
         <div className="section-card">
@@ -929,6 +948,35 @@ export function TabAdvisorWorkspace({
                   </table>
                 </div>
               </div>
+
+              {result.sensors_ranked && result.sensors_ranked.length > 0 && (
+                <div className="section-card">
+                  <div className="section-title">Cảm biến đề xuất theo bài toán ({result.sensors_ranked.length})</div>
+                  <table className="mini-table">
+                    <thead>
+                      <tr><th>Cảm biến</th><th>Điểm</th><th>Khối lượng</th><th>Giá</th><th></th></tr>
+                    </thead>
+                    <tbody>
+                      {result.sensors_ranked.map((sn) => (
+                        <tr key={sn.id}>
+                          <td>
+                            <b>{sn.name}</b>
+                            <div style={{ fontSize: 9.5, color: "#64748b" }}>{sn.reason}</div>
+                          </td>
+                          <td><ScoreBar score={sn.score} /></td>
+                          <td>{sn.mass_g} g</td>
+                          <td>${sn.unit_price_usd.toFixed(1)}</td>
+                          <td>
+                            <button className="btn" style={{ padding: "2px 5px", fontSize: 10 }} onClick={() => onAddHardwareBundle([{ id: sn.id, qty: 1 }])}>
+                              <Plus size={10} />
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </>
           ) : viewTab === "materials" ? (
             <div className="section-card">

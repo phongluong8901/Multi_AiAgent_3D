@@ -92,6 +92,7 @@ const ENTITY_LABELS: Record<SketchEntity["type"], string> = {
   slot: "Rãnh trượt",
   polygon: "Đa giác tự do",
   spline: "Đường cong Spline",
+  curved_wall: "Thành cong (Spline Wall)",
   iso_hole: "Lỗ tiêu chuẩn ISO",
 };
 

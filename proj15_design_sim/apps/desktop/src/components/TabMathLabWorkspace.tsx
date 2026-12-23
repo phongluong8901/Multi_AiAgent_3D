@@ -9,24 +9,52 @@ import {
   Download,
   Play,
   Plus,
+  RotateCcw,
   Send,
   Sparkles,
+  Terminal,
   Trash2,
 } from "lucide-react";
 import type {
+  AssemblySceneItem,
   DeployedMathController,
   MathPreset,
   MathSimResult,
   MathStateDef,
 } from "../types/robocad";
 import { API_BASE } from "../utils/desktopBridge";
+import { MathMotionAnimator } from "./MathMotionAnimator";
+import { RoboticsToolboxPanel } from "./RoboticsToolboxPanel";
+import { KalmanFilterPanel } from "./KalmanFilterPanel";
 
 type CodeLang = "matlab_m" | "cpp_h" | "python_py";
+
+interface SilVerifyResult {
+  lang: CodeLang;
+  status: "PASSED" | "WARN" | "FAILED";
+  backend_used: string;
+  primary_state: string;
+  compile_time_ms: number;
+  exec_time_ms: number;
+  rmse_y: number | null;
+  max_abs_err_y: number | null;
+  rmse_u: number | null;
+  max_abs_err_u: number | null;
+  match_pct: number;
+  error: string | null;
+  console_log: string;
+  t: number[];
+  ref_y: number[];
+  code_y: number[];
+  ref_u: number[];
+  code_u: number[];
+}
 
 const CURVE_COLORS = ["#38bdf8", "#f59e0b", "#22c55e", "#a78bfa", "#f43f5e", "#2dd4bf"];
 
 interface Props {
   initialResult?: MathSimResult | null;
+  assemblyItems?: AssemblySceneItem[];
   onResultChange?: (res: MathSimResult) => void;
   onControllerDeployed: (ctrl: DeployedMathController, switchToTab4: boolean) => void;
   onStatus: (msg: string) => void;
@@ -234,7 +262,7 @@ function PhasePlot({
   );
 }
 
-export function TabMathLabWorkspace({ initialResult = null, onResultChange, onControllerDeployed, onStatus }: Props) {
+export function TabMathLabWorkspace({ initialResult = null, assemblyItems = [], onResultChange, onControllerDeployed, onStatus }: Props) {
   const [presets, setPresets] = useState<MathPreset[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState("dc_motor_pid");
   const [modelName, setModelName] = useState("Động cơ DC + Điều khiển tốc độ PID");
@@ -489,6 +517,67 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
     return simResult.code[codeLang] || "";
   }, [simResult, codeLang]);
 
+  const [codeDraft, setCodeDraft] = useState("");
+  const [codeDirty, setCodeDirty] = useState(false);
+  const [verifyingCode, setVerifyingCode] = useState(false);
+  const [silResult, setSilResult] = useState<SilVerifyResult | null>(null);
+  const [subMode, setSubMode] = useState<"robotics_3d" | "ode" | "kalman">("robotics_3d");
+
+  useEffect(() => {
+    setCodeDraft(currentCode);
+    setCodeDirty(false);
+    setSilResult(null);
+  }, [currentCode]);
+
+  const handleVerifyCode = async () => {
+    if (!codeDraft.trim() || verifyingCode) return;
+    setVerifyingCode(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/mathlab/verify-code`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          lang: codeLang,
+          code: codeDraft,
+          name: modelName,
+          target_controller_kind: targetKind,
+          params,
+          states,
+          control_expr: controlExpr,
+          aux_exprs: auxExprs,
+          dt_s: dtS,
+          duration_s: durationS,
+          primary_state: primaryState,
+          ref_key: refKey,
+        }),
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const ej = await res.json();
+          if (ej?.detail) detail = String(ej.detail);
+        } catch {
+          // ignore
+        }
+        onStatus(`Kiểm chứng code SIL lỗi: ${detail}`);
+        return;
+      }
+      const data = (await res.json()) as SilVerifyResult;
+      setSilResult(data);
+      onStatus(
+        data.status === "PASSED"
+          ? `SIL [${data.backend_used}] ĐẠT (${data.match_pct}% khớp, RMSE=${data.rmse_y ?? 0}, ${data.exec_time_ms} ms)`
+          : data.status === "WARN"
+          ? `SIL [${data.backend_used}] LỆCH NHẸ (${data.match_pct}% khớp, RMSE=${data.rmse_y ?? 0})`
+          : `SIL [${data.backend_used}] LỖI: ${data.error ?? "Sai lệch lớn"}`
+      );
+    } catch {
+      onStatus("Không kết nối được Python Sidecar khi kiểm chứng code SIL.");
+    } finally {
+      setVerifyingCode(false);
+    }
+  };
+
   const controlDiagnosis = useMemo(() => {
     if (!simResult) return null;
     const issues: Array<{ level: "err" | "warn"; text: string }> = [];
@@ -560,9 +649,9 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
   };
 
   const handleCopyCode = async () => {
-    if (!currentCode) return;
+    if (!codeDraft) return;
     try {
-      await navigator.clipboard.writeText(currentCode);
+      await navigator.clipboard.writeText(codeDraft);
       setCopied(true);
       onStatus(`Đã sao chép mã nguồn ${codeLang === "matlab_m" ? "MATLAB (.m)" : codeLang === "cpp_h" ? "C/C++ (.h)" : "Python (.py)"}`);
       window.setTimeout(() => setCopied(false), 1800);
@@ -572,14 +661,14 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
   };
 
   const handleExportCode = async () => {
-    if (!currentCode) return;
+    if (!codeDraft) return;
     const ext = codeLang === "matlab_m" ? "m" : codeLang === "cpp_h" ? "h" : "py";
     try {
       const res = await fetch(`${API_BASE}/api/mathlab/export-code`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          code: currentCode,
+          code: codeDraft,
           filename: deployName || "robocad_mathlab",
           ext,
         }),
@@ -630,7 +719,58 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
   }, [simResult]);
 
   return (
-    <div className="workspace-body" style={{ overflow: "hidden" }}>
+    <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden" }}>
+      {/* Top Sub-Mode Bar: Robotics 3D Toolbox vs ODE/PID/LQR */}
+      <div
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 8,
+          padding: "6px 12px",
+          background: "#0d1320",
+          borderBottom: "1px solid #1e293b",
+          flexShrink: 0,
+        }}
+      >
+        <div style={{ display: "inline-flex", gap: 6 }}>
+          <button
+            className={`btn ${subMode === "robotics_3d" ? "btn-primary" : ""}`}
+            style={{ fontSize: 11, padding: "4px 10px" }}
+            onClick={() => setSubMode("robotics_3d")}
+          >
+            Robotics 3D Toolbox (DH • 6-DOF IK • Trajectory • RNEA • Firmware)
+          </button>
+          <button
+            className={`btn ${subMode === "ode" ? "btn-primary" : ""}`}
+            style={{ fontSize: 11, padding: "4px 10px" }}
+            onClick={() => setSubMode("ode")}
+          >
+            Điều khiển ODE • PID • LQR • Bode • SIL
+          </button>
+          <button
+            className={`btn ${subMode === "kalman" ? "btn-primary" : ""}`}
+            style={{ fontSize: 11, padding: "4px 10px" }}
+            onClick={() => setSubMode("kalman")}
+          >
+            Bộ lọc Kalman / EKF (Sensor Fusion)
+          </button>
+        </div>
+        <span style={{ fontSize: 10, color: "#64748b" }}>
+          {subMode === "robotics_3d"
+            ? "SE(3) DH • DLS IK 6D • Quintic • Newton-Euler • ESP32 / STM32 / ROS2 / MATLAB"
+            : subMode === "kalman"
+              ? "Covariance P/Q/R • IMU Bias EKF • Mobile 2D EKF • C++17 / ROS2"
+              : "AST ODE • SciPy CARE LQR • Bode Jacobian • g++ SIL"}
+        </span>
+      </div>
+
+      {subMode === "robotics_3d" ? (
+        <RoboticsToolboxPanel onStatus={onStatus} onSyncMathSummary={onResultChange} assemblyItems={assemblyItems} />
+      ) : subMode === "kalman" ? (
+        <KalmanFilterPanel onStatus={onStatus} />
+      ) : (
+      <div className="workspace-body" style={{ overflow: "hidden", flex: 1, minHeight: 0 }}>
       {/* LEFT SIDEBAR: Formula & Parameter Editor */}
       <aside className="sidebar" style={{ width: 356, gap: 8 }}>
         <div className="section-card">
@@ -1052,6 +1192,16 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
 
         {simResult && (
           <>
+            <MathMotionAnimator
+              simResult={simResult}
+              params={params}
+              onPatchParams={(patch, msg) => {
+                const nextParams = { ...params, ...patch };
+                setParams(nextParams);
+                runSimulation({ params: nextParams });
+                onStatus(msg);
+              }}
+            />
             <MultiCurvePlot
               title={`Đáp ứng Biến trạng thái (${plotYKeys.join(", ")})`}
               t={simResult.t}
@@ -1175,14 +1325,27 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
         <div className="section-card" style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
           <div className="section-header">
             <div className="section-title">
-              <Code2 size={12} /> Sinh mã tự động
+              <Code2 size={12} /> Sinh mã &amp; Giả lập Code (SIL)
             </div>
             <div style={{ display: "inline-flex", gap: 4 }}>
-              <button className="btn" style={{ padding: "3px 7px", fontSize: 10.5 }} onClick={handleCopyCode} disabled={!currentCode}>
+              {codeDirty && (
+                <button
+                  className="btn"
+                  style={{ padding: "3px 6px", fontSize: 10 }}
+                  onClick={() => {
+                    setCodeDraft(currentCode);
+                    setCodeDirty(false);
+                  }}
+                  title="Khôi phục code tự sinh ban đầu"
+                >
+                  <RotateCcw size={10} /> Gốc
+                </button>
+              )}
+              <button className="btn" style={{ padding: "3px 7px", fontSize: 10.5 }} onClick={handleCopyCode} disabled={!codeDraft}>
                 {copied ? <Check size={11} /> : <Copy size={11} />} {copied ? "Đã chép" : "Chép"}
               </button>
-              <button className="btn" style={{ padding: "3px 7px", fontSize: 10.5 }} onClick={handleExportCode} disabled={!currentCode}>
-                <Download size={11} /> Xuất file
+              <button className="btn" style={{ padding: "3px 7px", fontSize: 10.5 }} onClick={handleExportCode} disabled={!codeDraft}>
+                <Download size={11} /> Xuất
               </button>
             </div>
           </div>
@@ -1206,16 +1369,33 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
             ))}
           </div>
 
+          <button
+            className="btn btn-primary"
+            style={{ width: "100%", padding: "6px 10px", fontSize: 11, background: "#0284c7", borderColor: "#38bdf8" }}
+            disabled={!codeDraft.trim() || verifyingCode}
+            onClick={handleVerifyCode}
+          >
+            <Play size={12} />{" "}
+            {verifyingCode
+              ? "Đang biên dịch & chạy giả lập Code..."
+              : `Chạy giả lập Code ${codeLang === "matlab_m" ? "MATLAB (.m)" : codeLang === "cpp_h" ? "C++ (g++)" : "Python (.py)"} & Đối chiếu`}
+          </button>
+
           <textarea
-            readOnly
-            value={currentCode}
+            value={codeDraft}
+            onChange={(e) => {
+              setCodeDraft(e.target.value);
+              setCodeDirty(true);
+            }}
+            spellCheck={false}
             style={{
               flex: 1,
+              minHeight: silResult ? 180 : 280,
               width: "100%",
               resize: "none",
               background: "#070b12",
               color: "#e2e8f0",
-              border: "1px solid #1e293b",
+              border: `1px solid ${codeDirty ? "#38bdf8" : "#1e293b"}`,
               borderRadius: 6,
               padding: 8,
               fontFamily: "Consolas, 'Fira Code', monospace",
@@ -1223,8 +1403,153 @@ export function TabMathLabWorkspace({ initialResult = null, onResultChange, onCo
               lineHeight: 1.45,
             }}
           />
+
+          {silResult && (() => {
+            const hasCurves = silResult.t.length >= 2 && silResult.code_y.length === silResult.t.length;
+            const w = 340;
+            const h = 112;
+            const padL = 38;
+            const padR = 10;
+            const padT = 16;
+            const padB = 18;
+            let refPts = "";
+            let codePts = "";
+            let minY = 0;
+            let maxY = 1;
+            if (hasCurves) {
+              const allY = [...silResult.ref_y, ...silResult.code_y];
+              minY = Math.min(...allY);
+              maxY = Math.max(...allY);
+              if (Math.abs(maxY - minY) < 1e-6) {
+                minY -= 1;
+                maxY += 1;
+              }
+              const t0 = silResult.t[0];
+              const t1 = Math.max(t0 + 1e-6, silResult.t[silResult.t.length - 1]);
+              const toX = (tv: number) => padL + ((tv - t0) / (t1 - t0)) * (w - padL - padR);
+              const toY = (yv: number) => h - padB - ((yv - minY) / (maxY - minY)) * (h - padT - padB);
+              refPts = silResult.t.map((tv, i) => `${toX(tv).toFixed(1)},${toY(silResult.ref_y[i]).toFixed(1)}`).join(" ");
+              codePts = silResult.t.map((tv, i) => `${toX(tv).toFixed(1)},${toY(silResult.code_y[i]).toFixed(1)}`).join(" ");
+            }
+            const badgeClass =
+              silResult.status === "PASSED"
+                ? "badge-ok"
+                : silResult.status === "WARN"
+                ? "badge-warn"
+                : "badge-err";
+            const statusText =
+              silResult.status === "PASSED"
+                ? "ĐẠT (KHỚP CHUẨN)"
+                : silResult.status === "WARN"
+                ? "LỆCH NHẸ"
+                : "LỖI / KHÔNG KHỚP";
+            return (
+              <div
+                style={{
+                  marginTop: 6,
+                  padding: "7px 8px",
+                  borderRadius: 6,
+                  background: "#0a101d",
+                  border: `1px solid ${
+                    silResult.status === "PASSED"
+                      ? "rgba(34, 197, 94, 0.45)"
+                      : silResult.status === "WARN"
+                      ? "rgba(245, 158, 11, 0.45)"
+                      : "rgba(239, 68, 68, 0.5)"
+                  }`,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 5,
+                  fontSize: 10,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <span style={{ display: "inline-flex", alignItems: "center", gap: 4, fontWeight: 700, color: "#e2e8f0" }}>
+                    <Terminal size={11} color="#38bdf8" /> Kết quả giả lập SIL
+                  </span>
+                  <span className={`badge ${badgeClass}`} style={{ fontSize: 9 }}>
+                    {statusText}
+                  </span>
+                </div>
+                <div style={{ color: "#7dd3fc", fontFamily: "monospace", fontSize: 9.5 }}>
+                  {silResult.backend_used} | {silResult.exec_time_ms.toFixed(0)} ms
+                  {silResult.compile_time_ms > 0 ? ` (biên dịch ${silResult.compile_time_ms.toFixed(0)} ms)` : ""}
+                </div>
+                {silResult.error ? (
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: 6,
+                      borderRadius: 4,
+                      background: "rgba(127, 29, 29, 0.35)",
+                      color: "#fecaca",
+                      fontSize: 9.5,
+                      whiteSpace: "pre-wrap",
+                      maxHeight: 90,
+                      overflowY: "auto",
+                    }}
+                  >
+                    {silResult.error}
+                  </pre>
+                ) : (
+                  <>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 4 }}>
+                      <div className="spec-chip" style={{ padding: "3px 5px" }}>
+                        <div className="spec-k" style={{ fontSize: 8.5 }}>Độ khớp</div>
+                        <div className="spec-v" style={{ fontSize: 10.5, color: silResult.match_pct >= 97 ? "#86efac" : "#fde047" }}>
+                          {silResult.match_pct.toFixed(2)}%
+                        </div>
+                      </div>
+                      <div className="spec-chip" style={{ padding: "3px 5px" }}>
+                        <div className="spec-k" style={{ fontSize: 8.5 }}>RMSE ({silResult.primary_state})</div>
+                        <div className="spec-v" style={{ fontSize: 10.5 }}>
+                          {silResult.rmse_y != null ? silResult.rmse_y.toFixed(4) : "—"}
+                        </div>
+                      </div>
+                      <div className="spec-chip" style={{ padding: "3px 5px" }}>
+                        <div className="spec-k" style={{ fontSize: 8.5 }}>Sai số đỉnh</div>
+                        <div className="spec-v" style={{ fontSize: 10.5 }}>
+                          {silResult.max_abs_err_y != null ? silResult.max_abs_err_y.toFixed(4) : "—"}
+                        </div>
+                      </div>
+                    </div>
+                    {hasCurves && (
+                      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", background: "#070b12", border: "1px solid #1e293b", borderRadius: 5 }}>
+                        <text x={padL} y={11} fill="#cbd5e1" fontSize="8.5" fontWeight="600">
+                          Đối chiếu {silResult.primary_state}(t): Chuẩn RK4 (xanh) vs Code SIL (cam đứt)
+                        </text>
+                        <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="#334155" />
+                        <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke="#334155" />
+                        <text x={3} y={padT + 5} fill="#64748b" fontSize="8">{maxY.toFixed(1)}</text>
+                        <text x={3} y={h - padB} fill="#64748b" fontSize="8">{minY.toFixed(1)}</text>
+                        <polyline fill="none" stroke="#38bdf8" strokeWidth={2.0} points={refPts} />
+                        <polyline fill="none" stroke="#f59e0b" strokeWidth={1.6} strokeDasharray="5 3" points={codePts} />
+                      </svg>
+                    )}
+                    <pre
+                      style={{
+                        margin: 0,
+                        padding: 5,
+                        borderRadius: 4,
+                        background: "#070b12",
+                        color: "#94a3b8",
+                        fontSize: 9,
+                        whiteSpace: "pre-wrap",
+                        maxHeight: 54,
+                        overflowY: "auto",
+                      }}
+                    >
+                      {silResult.console_log}
+                    </pre>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </aside>
+      </div>
+      )}
     </div>
   );
 }

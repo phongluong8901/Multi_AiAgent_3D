@@ -525,11 +525,89 @@ def recommend_components_and_materials(
         )
     materials_ranked.sort(key=lambda x: x["score"], reverse=True)
 
+    # 8.5) Rank Sensors based on mission_profile & compute budget
+    mission_profile = str(req.get("mission_profile") or "navigation_slam").lower().strip()
+    sensors_ranked: list[dict[str, Any]] = []
+    for hid, hw in hardware_registry.items():
+        if str(hw.get("category") or "").lower() != "sensor":
+            continue
+        mass_g = round(_safe_float((hw.get("physics") or {}).get("mass_kg"), 0.025) * 1000.0, 1)
+        price = _safe_float(hw.get("unit_price_usd"), 15.0)
+        name_l = f"{hid} {hw.get('name', '')}".lower()
+
+        is_lidar = "lidar" in name_l
+        is_depth = "realsense" in name_l or "d435" in name_l
+        is_imu = "mpu" in name_l or "imu" in name_l
+        is_cam = "camera" in name_l
+        is_ultra = "hcsr04" in name_l or "ultrasonic" in name_l
+
+        score = 52.0
+        reason = "Cảm biến hỗ trợ bổ sung cho hệ thống."
+        if mission_profile == "navigation_slam":
+            if is_lidar:
+                score = 96.0
+                reason = "Tối ưu cho SLAM 2D & Nav2 (360 độ, tầm xa ổn định)."
+            elif is_imu:
+                score = 86.0
+                reason = "Cần thiết để gộp EKF/IMU giảm trôi góc yaw cho SLAM."
+            elif is_depth:
+                score = 82.0
+                reason = "Phát hiện vật cản 3D tầm gần rất tốt (yêu cầu SBC mạnh)."
+            elif is_ultra:
+                score = 58.0
+                reason = "Phù hợp chống va chạm phụ tầm ngắn."
+        elif mission_profile == "obstacle_3d_vision":
+            if is_depth:
+                score = 97.0
+                reason = "Tối ưu nhất cho né vật cản 3D RGB-D & Visual Odometry."
+            elif is_lidar:
+                score = 85.0
+                reason = "Kết hợp cực tốt với RGB-D cho bản đồ 360 độ."
+            elif is_cam:
+                score = 78.0
+                reason = "Nhận diện đối tượng / thị giác máy nhẹ, tiết kiệm chi phí."
+            elif is_imu:
+                score = 74.0
+                reason = "Ổn định khung hình và định hướng robot."
+        elif mission_profile == "balance_imu":
+            if is_imu:
+                score = 98.0
+                reason = "Bắt buộc cho robot tự cân bằng / chân đi bộ (LQR + EKF)."
+            elif is_ultra:
+                score = 64.0
+                reason = "Cảnh báo vật cản trước mặt siêu nhẹ."
+            elif is_lidar:
+                score = 60.0
+                reason = "Khối lượng lớn hơn với robot cân bằng cỡ nhỏ."
+        else:  # low_cost_edu
+            if is_imu:
+                score = 92.0
+                reason = "Rẻ, nhẹ, tương thích trực tiếp ESP32/Arduino qua I2C."
+            elif is_ultra:
+                score = 88.0
+                reason = "Chi phí rất thấp, dễ lập trình né vật cản cơ bản."
+            elif is_cam:
+                score = 76.0
+                reason = "Phù hợp học xử lý ảnh cơ bản trên Raspberry Pi."
+
+        sensors_ranked.append({
+            "id": hid,
+            "name": str(hw.get("name") or hid),
+            "mass_g": mass_g,
+            "unit_price_usd": round(price, 2),
+            "mission_profile": mission_profile,
+            "score": round(score, 1),
+            "verdict": _verdict(score, score >= 82.0, score >= 62.0),
+            "reason": reason,
+        })
+    sensors_ranked.sort(key=lambda x: x["score"], reverse=True)
+
     # 9) Compose Recommended Bundle
     top_motor = motors_ranked[0] if motors_ranked else None
     top_bat = batteries_ranked[0] if batteries_ranked else None
     top_drv = drivers_ranked[0] if drivers_ranked else None
     top_brd = boards_ranked[0] if boards_ranked else None
+    top_sen = sensors_ranked[0] if sensors_ranked else None
     top_mat = materials_ranked[0] if materials_ranked else None
 
     act_qty = sim_act_qty if sim_act_qty > 0 else (2 if math_kind == "balancer_lqr" else (1 if math_kind == "joint_pd" else 4))
@@ -547,11 +625,15 @@ def recommend_components_and_materials(
     if top_brd:
         total_usd += top_brd["unit_price_usd"]
         total_hw_g += top_brd["mass_g"]
+    if top_sen:
+        total_usd += top_sen["unit_price_usd"]
+        total_hw_g += top_sen["mass_g"]
 
     bundle_summary = (
         f"Combo tối ưu đề xuất: {act_qty}x {top_motor['name'] if top_motor else '—'}, "
         f"{top_bat['name'] if top_bat else '—'}, "
         f"{top_brd['name'] if top_brd else '—'}, "
+        f"{top_sen['name'] if top_sen else '—'}, "
         f"vật liệu khung {top_mat['id'] if top_mat else '—'}."
     )
 
@@ -606,6 +688,7 @@ def recommend_components_and_materials(
         "batteries_ranked": batteries_ranked,
         "drivers_ranked": drivers_ranked,
         "boards_ranked": boards_ranked,
+        "sensors_ranked": sensors_ranked,
         "materials_ranked": materials_ranked,
         "recommended_bundle": {
             "actuator_qty": act_qty,
@@ -613,6 +696,7 @@ def recommend_components_and_materials(
             "battery": top_bat,
             "driver": top_drv if (top_motor and top_motor["category"] == "motor") else None,
             "board": top_brd,
+            "sensor": top_sen,
             "material": top_mat,
             "estimated_bom_usd": round(total_usd, 2),
             "total_hardware_mass_g": round(total_hw_g, 1),

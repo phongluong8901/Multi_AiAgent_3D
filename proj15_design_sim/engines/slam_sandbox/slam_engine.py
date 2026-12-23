@@ -650,6 +650,8 @@ def run_slam_simulation(
     gyro_bias_rps: float = 0.015,
     robot_speed_mps: float = 0.45,
     seed: int = 42,
+    dynamic_obstacles: list[dict[str, Any]] | None = None,
+    enable_dwa: bool = True,
 ) -> dict[str, Any]:
     """Run vectorized 2D LiDAR raycasting + noisy odometry + Log-Odds Scan-Matching SLAM."""
     preset = MAP_PRESETS.get(preset_id, MAP_PRESETS["office_corridor"])
@@ -728,8 +730,73 @@ def run_slam_simulation(
     last_lin_v = eff_speed
     last_ang_w = 0.0
 
+    # Prepare dynamic moving obstacles for DWA local planner testing
+    dyn_defs: list[dict[str, Any]] = []
+    for idx, dob in enumerate(dynamic_obstacles or []):
+        dyn_defs.append({
+            "id": str(dob.get("id", f"dyn_{idx+1}")),
+            "label": str(dob.get("label", f"Vật cản động {idx+1}")),
+            "x0": float(dob.get("x", eff_w * 0.45)),
+            "y0": float(dob.get("y", eff_h * 0.45)),
+            "radius_m": max(0.12, float(dob.get("radius_m", 0.25))),
+            "vx": float(dob.get("vx", 0.35)),
+            "vy": float(dob.get("vy", 0.0)),
+            "patrol_span_m": max(0.3, float(dob.get("patrol_span_m", 1.2))),
+        })
+    dwa_evasions = 0
+    min_dynamic_clearance = 99.0
+    last_dyn_poses: list[dict[str, Any]] = []
+
     for k in range(n_steps):
+        t_s = k * dt_s
+        dyn_poses_k: list[dict[str, Any]] = []
+        for dd in dyn_defs:
+            span = dd["patrol_span_m"]
+            phase = math.sin(0.85 * t_s)
+            dx_o = dd["x0"] + (phase * span if abs(dd["vx"]) >= abs(dd["vy"]) else 0.0)
+            dy_o = dd["y0"] + (phase * span if abs(dd["vy"]) > abs(dd["vx"]) else 0.0)
+            dx_o = max(0.3, min(eff_w - 0.3, dx_o))
+            dy_o = max(0.3, min(eff_h - 0.3, dy_o))
+            dyn_poses_k.append({
+                "id": dd["id"],
+                "label": dd["label"],
+                "x": round(dx_o, 3),
+                "y": round(dy_o, 3),
+                "radius_m": dd["radius_m"],
+            })
+        last_dyn_poses = dyn_poses_k
+
         tx, ty, tth = float(true_poses[k, 0]), float(true_poses[k, 1]), float(true_poses[k, 2])
+        # Real Dynamic Window Approach (DWA) local evasive steering check against moving obstacles
+        dwa_active_k = False
+        if enable_dwa and dyn_poses_k:
+            nearest_d = 99.0
+            nearest_ob = None
+            for dp in dyn_poses_k:
+                dist = math.hypot(tx - dp["x"], ty - dp["y"]) - dp["radius_m"] - 0.18
+                if dist < nearest_d:
+                    nearest_d = dist
+                    nearest_ob = dp
+            if nearest_d < min_dynamic_clearance:
+                min_dynamic_clearance = nearest_d
+            if nearest_ob is not None and nearest_d < 0.75:
+                dwa_active_k = True
+                dwa_evasions += 1
+                # Score angular avoidance samples to pick best clearing deflection
+                best_ang = tth
+                best_score = -1e9
+                for d_ang in np.linspace(-1.0, 1.0, 9):
+                    cand_th = tth + float(d_ang)
+                    cx = tx + eff_speed * dt_s * 3.0 * math.cos(cand_th)
+                    cy = ty + eff_speed * dt_s * 3.0 * math.sin(cand_th)
+                    clr = math.hypot(cx - nearest_ob["x"], cy - nearest_ob["y"]) - nearest_ob["radius_m"]
+                    score = clr * 2.2 - abs(float(d_ang)) * 0.45
+                    if score > best_score:
+                        best_score = score
+                        best_ang = cand_th
+                tx = max(0.25, min(eff_w - 0.25, tx + 0.14 * math.cos(best_ang)))
+                ty = max(0.25, min(eff_h - 0.25, ty + 0.14 * math.sin(best_ang)))
+                tth = _wrap_angle(best_ang)
         if k >= 1:
             dx_w = tx - float(true_poses[k - 1, 0])
             dy_w = ty - float(true_poses[k - 1, 1])
@@ -821,6 +888,8 @@ def run_slam_simulation(
                 "scan_ranges_m": [round(float(r), 3) for r in ranges[vis_indices]],
                 "odom_err_m": round(odom_err, 4),
                 "slam_err_m": round(slam_err, 4),
+                "dynamic_obstacles": dyn_poses_k,
+                "dwa_active": dwa_active_k,
             }
         )
 
@@ -924,6 +993,18 @@ def run_slam_simulation(
         },
         "frames": frames,
         "ros2_bridge_preview": ros2_bridge_preview,
+        "dynamic_obstacles": dyn_defs,
+        "dwa_summary": {
+            "enabled": bool(enable_dwa),
+            "evasions": dwa_evasions,
+            "min_clearance_m": round(min_dynamic_clearance, 3) if min_dynamic_clearance < 90.0 else None,
+        },
+        "depth_frame": render_rgbd_depth_frame(
+            robot_pose=[float(last_slam[0]), float(last_slam[1]), float(last_slam[2])],
+            static_obstacles=clean_obs,
+            dynamic_obstacles=last_dyn_poses,
+            max_range_m=eff_max_r,
+        ),
     }
 
 
@@ -1007,21 +1088,173 @@ def export_slam_map(out_dir: Path, filename: str, slam_result: dict[str, Any]) -
     }
     json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    # Package all 4 ROS2/Gazebo artifacts into a single downloadable ZIP bundle
+    # Generate complete ROS2 Nav2 + slam_toolbox params & bringup.launch.py
+    occ = slam_result.get("occlusion") or {}
+    lidar_mount_mm = occ.get("lidar_mount_mm") or [0.0, 0.0, 85.0]
+    lx_m = round(float(lidar_mount_mm[0]) / 1000.0, 4) if len(lidar_mount_mm) > 0 else 0.0
+    ly_m = round(float(lidar_mount_mm[1]) / 1000.0, 4) if len(lidar_mount_mm) > 1 else 0.0
+    lz_m = round(float(lidar_mount_mm[2]) / 1000.0, 4) if len(lidar_mount_mm) > 2 else 0.085
+    max_range_m = float(slam_result.get("max_range_m", 6.0))
+    robot_radius_m = round(max(0.14, min(0.45, float(occ.get("robot_radius_m", 0.22)))), 3)
+
+    nav2_path = out_dir / "nav2_params.yaml"
+    nav2_yaml = f"""# RoboCAD Studio — Auto-generated ROS2 Nav2 Parameters
+amcl:
+  ros__parameters:
+    use_sim_time: true
+    base_frame_id: "base_link"
+    global_frame_id: "map"
+    odom_frame_id: "odom"
+    scan_topic: "/scan"
+    max_beams: 60
+    laser_max_range: {max_range_m:.2f}
+    robot_model_type: "nav2_amcl::DifferentialMotionModel"
+
+bt_navigator:
+  ros__parameters:
+    use_sim_time: true
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: /odom
+
+controller_server:
+  ros__parameters:
+    use_sim_time: true
+    controller_frequency: 20.0
+    FollowPath:
+      plugin: "dwb_core::DWBLocalPlanner"
+      max_vel_x: 0.55
+      max_vel_theta: 1.8
+
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: odom
+      robot_base_frame: base_link
+      rolling_window: true
+      width: 3
+      height: 3
+      resolution: {res}
+      robot_radius: {robot_radius_m}
+      plugins: ["obstacle_layer", "inflation_layer"]
+      obstacle_layer:
+        plugin: "nav2_costmap_2d::ObstacleLayer"
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          raytrace_max_range: {max_range_m:.2f}
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: {round(robot_radius_m + 0.18, 3)}
+
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      use_sim_time: true
+      global_frame: map
+      robot_base_frame: base_link
+      resolution: {res}
+      robot_radius: {robot_radius_m}
+      track_unknown_space: true
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      static_layer:
+        plugin: "nav2_costmap_2d::StaticLayer"
+        map_subscribe_transient_local: true
+      inflation_layer:
+        plugin: "nav2_costmap_2d::InflationLayer"
+        cost_scaling_factor: 3.0
+        inflation_radius: {round(robot_radius_m + 0.22, 3)}
+"""
+    nav2_path.write_text(nav2_yaml, encoding="utf-8")
+
+    slam_tb_path = out_dir / "slam_toolbox_params.yaml"
+    slam_tb_yaml = f"""# RoboCAD Studio — Auto-generated slam_toolbox (ROS2) Parameters
+slam_toolbox:
+  ros__parameters:
+    use_sim_time: true
+    solver_plugin: solver_plugins::CeresSolver
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_link
+    scan_topic: /scan
+    mode: mapping
+    resolution: {res}
+    max_laser_range: {max_range_m:.2f}
+    minimum_travel_distance: 0.2
+    minimum_travel_heading: 0.2
+    loop_closure_enabled: true
+"""
+    slam_tb_path.write_text(slam_tb_yaml, encoding="utf-8")
+
+    launch_path = out_dir / "bringup.launch.py"
+    launch_py = f'''"""RoboCAD Studio — Auto-generated ROS2 Nav2 / slam_toolbox Bringup Launch."""
+from launch import LaunchDescription
+from launch_ros.actions import Node
+from pathlib import Path
+
+MAP_DIR = Path(__file__).resolve().parent
+
+
+def generate_launch_description():
+    return LaunchDescription([
+        # Static TF base_link -> laser synced from Tab 3 Assembly
+        Node(
+            package="tf2_ros",
+            executable="static_transform_publisher",
+            name="base_to_laser_tf",
+            arguments=["{lx_m}", "{ly_m}", "{lz_m}", "0", "0", "0", "base_link", "laser"],
+        ),
+        Node(
+            package="nav2_map_server",
+            executable="map_server",
+            name="map_server",
+            output="screen",
+            parameters=[{{"yaml_filename": str(MAP_DIR / "{yaml_path.name}")}}],
+        ),
+        Node(
+            package="slam_toolbox",
+            executable="async_slam_toolbox_node",
+            name="slam_toolbox",
+            output="screen",
+            parameters=[str(MAP_DIR / "slam_toolbox_params.yaml")],
+        ),
+        Node(
+            package="nav2_lifecycle_manager",
+            executable="lifecycle_manager",
+            name="lifecycle_manager_localization",
+            output="screen",
+            parameters=[{{"use_sim_time": True, "autostart": True, "node_names": ["map_server"]}}],
+        ),
+    ])
+'''
+    launch_path.write_text(launch_py, encoding="utf-8")
+
+    # Package all ROS2 Nav2 + Gazebo artifacts into a single downloadable ZIP bundle
     import zipfile
 
+    bundle_files = [pgm_path, yaml_path, sdf_path, json_path, nav2_path, slam_tb_path, launch_path]
     zip_path = out_dir / f"{safe_name}_ros2_bundle.zip"
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for fp in (pgm_path, yaml_path, sdf_path, json_path):
+        for fp in bundle_files:
             zf.write(fp, arcname=fp.name)
     zip_bytes = zip_path.read_bytes()
 
     return {
         "status": "exported",
+        "nav2_included": True,
+        "bundle_files": [fp.name for fp in bundle_files],
         "pgm_path": str(pgm_path),
         "yaml_path": str(yaml_path),
         "sdf_path": str(sdf_path),
         "json_path": str(json_path),
+        "nav2_path": str(nav2_path),
+        "slam_toolbox_path": str(slam_tb_path),
+        "launch_path": str(launch_path),
         "zip_path": str(zip_path),
         "zip_filename": zip_path.name,
         "zip_bytes": len(zip_bytes),
@@ -1161,4 +1394,100 @@ def plan_astar_path(
         "path_length_m": round(total_len, 2),
         "expanded_nodes": expanded,
         "inflation_m": inf,
+    }
+
+
+def render_rgbd_depth_frame(
+    robot_pose: list[float],
+    static_obstacles: list[dict[str, Any]],
+    dynamic_obstacles: list[dict[str, Any]] | None = None,
+    fov_h_deg: float = 87.0,
+    fov_v_deg: float = 58.0,
+    cols: int = 48,
+    rows: int = 18,
+    max_range_m: float = 6.0,
+) -> dict[str, Any]:
+    """Render a real perspective RGB-D depth matrix (RealSense D435i raycast)."""
+    rx = float(robot_pose[0]) if len(robot_pose) > 0 else 1.0
+    ry = float(robot_pose[1]) if len(robot_pose) > 1 else 1.0
+    rth = float(robot_pose[2]) if len(robot_pose) > 2 else 0.0
+    eff_cols = max(16, min(96, int(cols)))
+    eff_rows = max(8, min(48, int(rows)))
+    half_h = math.radians(fov_h_deg) * 0.5
+    half_v = math.radians(fov_v_deg) * 0.5
+    cam_z = 0.25
+
+    box_list = []
+    for o in static_obstacles or []:
+        ox, oy = float(o.get("x", 0.0)), float(o.get("y", 0.0))
+        ow, oh = max(0.05, float(o.get("w", 0.2))), max(0.05, float(o.get("h", 0.2)))
+        box_list.append((ox, oy, ox + ow, oy + oh, 1.8))
+
+    dyn_list = [
+        (float(d.get("x", 0.0)), float(d.get("y", 0.0)), max(0.1, float(d.get("radius_m", 0.25))), 1.5)
+        for d in (dynamic_obstacles or [])
+    ]
+
+    rel_az = np.linspace(half_h, -half_h, eff_cols)
+    col_dist = np.full(eff_cols, max_range_m, dtype=np.float32)
+    col_height = np.full(eff_cols, 1.8, dtype=np.float32)
+
+    for ci, az in enumerate(rel_az):
+        ang = rth + float(az)
+        dx = math.cos(ang)
+        dy = math.sin(ang)
+        best_t = max_range_m
+        best_h = 1.8
+        for x0, y0, x1, y1, h_ob in box_list:
+            tx1 = (x0 - rx) / dx if abs(dx) > 1e-8 else -1e9
+            tx2 = (x1 - rx) / dx if abs(dx) > 1e-8 else 1e9
+            tmin_x, tmax_x = (tx1, tx2) if tx1 <= tx2 else (tx2, tx1)
+            ty1 = (y0 - ry) / dy if abs(dy) > 1e-8 else -1e9
+            ty2 = (y1 - ry) / dy if abs(dy) > 1e-8 else 1e9
+            tmin_y, tmax_y = (ty1, ty2) if ty1 <= ty2 else (ty2, ty1)
+            t_enter = max(tmin_x, tmin_y)
+            t_exit = min(tmax_x, tmax_y)
+            if t_exit >= max(0.05, t_enter) and 0.05 <= t_enter < best_t:
+                best_t = t_enter
+                best_h = h_ob
+        for cx, cy, rad, h_ob in dyn_list:
+            fx, fy = rx - cx, ry - cy
+            b = 2.0 * (fx * dx + fy * dy)
+            c = fx * fx + fy * fy - rad * rad
+            disc = b * b - 4.0 * c
+            if disc >= 0.0:
+                t_hit = (-b - math.sqrt(disc)) * 0.5
+                if 0.05 <= t_hit < best_t:
+                    best_t = t_hit
+                    best_h = h_ob
+        col_dist[ci] = best_t
+        col_height[ci] = best_h
+
+    matrix: list[list[float]] = []
+    rel_el = np.linspace(half_v, -half_v, eff_rows)
+    for el in rel_el:
+        row_vals: list[float] = []
+        s_el = math.sin(float(el))
+        for ci in range(eff_cols):
+            d_hit = float(col_dist[ci])
+            z_at_hit = cam_z + d_hit * math.tan(float(el))
+            if s_el < -0.02:
+                d_floor = cam_z / abs(s_el)
+                if d_floor < d_hit and d_floor < max_range_m:
+                    row_vals.append(round(d_floor, 2))
+                    continue
+            if 0.0 <= z_at_hit <= float(col_height[ci]):
+                row_vals.append(round(d_hit, 2))
+            else:
+                row_vals.append(round(max_range_m, 2))
+        matrix.append(row_vals)
+
+    return {
+        "cols": eff_cols,
+        "rows": eff_rows,
+        "max_range_m": round(max_range_m, 2),
+        "fov_h_deg": fov_h_deg,
+        "fov_v_deg": fov_v_deg,
+        "min_depth_m": round(float(np.min(col_dist)), 2),
+        "matrix": matrix,
     }

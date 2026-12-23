@@ -7,7 +7,10 @@ positive collisions.
 
 from __future__ import annotations
 
+import base64
 import math
+import re
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -287,5 +290,61 @@ def export_assembly_3d_file(
         "path": str(out_path),
         "size_bytes": len(raw),
         "part_count": len(scene_items),
+        "content_base64": base64.b64encode(raw).decode("ascii"),
+    }
+
+
+def export_assembly_step_file(
+    items: list[dict[str, Any]],
+    out_dir: str | Any,
+    filename: str = "robocad_assembly",
+) -> dict[str, Any]:
+    """Export all visible assembly items into a single multi-body ISO-10303-21 .step assembly."""
+    from pathlib import Path
+    import build123d as bd
+
+    out_path_dir = Path(out_dir)
+    out_path_dir.mkdir(parents=True, exist_ok=True)
+    safe_name = re.sub(r"[^a-zA-Z0-9_-]+", "_", (filename or "robocad_assembly").strip()).strip("_") or "robocad_assembly"
+    visible = [it for it in (items or []) if not it.get("hidden")]
+    if not visible:
+        raise ValueError("Cụm lắp ghép không có chi tiết hiển thị nào để xuất STEP.")
+
+    solids: list[Any] = []
+    for idx, it in enumerate(visible):
+        dims = it.get("dimensions_mm") or {}
+        lx = max(1.0, float(dims.get("length", 20.0)))
+        ly = max(1.0, float(dims.get("width", 20.0)))
+        lz = max(1.0, float(dims.get("height", 10.0)))
+        pos = it.get("pos_mm") or [0.0, 0.0, 0.0]
+        rot = it.get("rot_deg") or [0.0, 0.0, 0.0]
+        cat = str(it.get("category") or "")
+
+        if cat in ("wheel", "bearing"):
+            part = bd.Cylinder(radius=lx * 0.5, height=max(1.0, ly))
+        else:
+            part = bd.Box(lx, ly, lz)
+
+        placed = bd.Pos(float(pos[0]), float(pos[1]), float(pos[2])) * bd.Rot(
+            float(rot[0]), float(rot[1]), float(rot[2])
+        ) * part
+        raw_name = str(it.get("name") or it.get("ref_id") or f"part_{idx}")
+        try:
+            placed.label = re.sub(r"[^a-zA-Z0-9_-]+", "_", raw_name).strip("_")[:32]
+        except Exception:
+            pass
+        solids.append(placed)
+
+    compound = bd.Compound(children=solids)
+    out_path = out_path_dir / f"{safe_name}_assembly.step"
+    bd.export_step(compound, str(out_path))
+    raw = out_path.read_bytes()
+    return {
+        "status": "exported",
+        "format": "step",
+        "filename": out_path.name,
+        "path": str(out_path),
+        "size_bytes": len(raw),
+        "part_count": len(solids),
         "content_base64": base64.b64encode(raw).decode("ascii"),
     }

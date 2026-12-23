@@ -68,8 +68,14 @@ export function StudioEnvironment({
       />
       <directionalLight
         position={[-shadowExtent * 0.85, shadowExtent * 0.9, shadowExtent * 0.55]}
-        intensity={isLightBg ? 0.5 : 0.65}
-        color="#93c5fd"
+        intensity={isLightBg ? 0.5 : 0.72}
+        color="#a5c8ff"
+      />
+      {/* Crisp back-rim light for metallic chamfer & edge separation */}
+      <directionalLight
+        position={[0, shadowExtent * 1.15, shadowExtent * 0.45]}
+        intensity={isLightBg ? 0.35 : 0.58}
+        color="#e2e8f0"
       />
     </>
   );

@@ -31,3 +31,37 @@ engines\.venv\Scripts\pytest.exe -v tests\test_engines.py
 - `plugins/controllers/` & `plugins/templates/`: Pluggable robot controllers (`diff_drive`, `mecanum`, `ik_quadruped`, `onnx_runner`) and robot templates (`2_wheel_balancer`, `4_wheel_rover`, `quadruped_4leg`, `biped_microduck`).
 - `library/`: Material profiles (`library/materials/3d_print_profiles.json`) and Smart Hardware Registry (`library/parts/*.part.json` + `.step`).
 - `workspace/`: User exports (`.stl`, `.step`, `.3mf`), A/B design snapshots (`snapshots/`), and generated HTML/PDF technical reports (`reports/`).
+
+
+# ---
+Chạy Web Dev (Frontend + Backend Sidecar):
+Terminal 1 (Backend Python Sidecar trên 127.0.0.1:18472):
+powershell
+engines\.venv\Scripts\python.exe engines\server.py
+Terminal 2 (Frontend Vite HMR trên 127.0.0.1:1420):
+powershell
+cd apps\desktop
+npm run dev
+Chạy Desktop App kết nối Vite Dev (1420):
+Dùng pywebview:
+powershell
+cd apps\desktop
+npm run desktop:dev
+Hoặc dùng cửa sổ Tauri Dev (tự mở Vite + tự gọi Python Sidecar):
+powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;C:\msys64\ucrt64\bin;$env:PATH"
+cd apps\desktop
+cargo tauri dev --target x86_64-pc-windows-gnu
+
+
+# ---
+App PC chế độ Dev (có Hot Reload):
+powershell
+npm run desktop:dev
+App PC chế độ nhanh (dùng bản build sẵn, không cần Vite):
+powershell
+npm run desktop:fast
+App Tauri chế độ Dev:
+powershell
+$env:PATH = "$env:USERPROFILE\.cargo\bin;C:\msys64\ucrt64\bin;$env:PATH"
+npm run tauri:dev

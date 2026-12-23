@@ -8,9 +8,11 @@ workspace/policies/
 .env
 .env.*
 
-# Python & Node build/runtime artifacts
+# Python & Node & Tauri build/runtime artifacts
 engines/.venv/
 **/__pycache__/
 *.pyc
 .pytest_cache/
 apps/desktop/node_modules/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/

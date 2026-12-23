@@ -479,6 +479,78 @@ def export_part_file(
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
+def analyze_fdm_overhangs(
+    vertices: list[float],
+    indices: list[int],
+    threshold_deg: float = 45.0,
+) -> dict[str, Any]:
+    """Vectorized FDM overhang analyzer measuring downward-facing area steeper than threshold_deg."""
+    if not vertices or not indices or len(indices) < 3:
+        return {
+            "threshold_deg": threshold_deg,
+            "overhang_area_mm2": 0.0,
+            "total_area_mm2": 0.0,
+            "overhang_pct": 0.0,
+            "needs_support": False,
+            "status": "OK",
+            "advice": "Không có lưới 3D để phân tích.",
+        }
+
+    v = np.asarray(vertices, dtype=np.float64).reshape(-1, 3)
+    idx = np.asarray(indices, dtype=np.int64).reshape(-1, 3)
+    p0 = v[idx[:, 0]]
+    p1 = v[idx[:, 1]]
+    p2 = v[idx[:, 2]]
+    cross = np.cross(p1 - p0, p2 - p0)
+    dbl_area = np.linalg.norm(cross, axis=1)
+    areas = 0.5 * dbl_area
+    total_area = float(np.sum(areas))
+    if total_area < 1e-6:
+        return {
+            "threshold_deg": threshold_deg,
+            "overhang_area_mm2": 0.0,
+            "total_area_mm2": 0.0,
+            "overhang_pct": 0.0,
+            "needs_support": False,
+            "status": "OK",
+            "advice": "Diện tích bề mặt quá nhỏ.",
+        }
+
+    nz = np.where(dbl_area > 1e-9, cross[:, 2] / np.where(dbl_area > 1e-9, dbl_area, 1.0), 0.0)
+    centroids_z = (p0[:, 2] + p1[:, 2] + p2[:, 2]) / 3.0
+    min_z = float(np.min(v[:, 2]))
+
+    # Surface angle from vertical: 0=vertical wall, 45=45 deg overhang, 90=flat ceiling
+    thr = max(10.0, min(85.0, float(threshold_deg)))
+    nz_limit = -math.sin(math.radians(thr))
+    above_bed = centroids_z > (min_z + 0.6)
+    is_overhang = above_bed & (nz < nz_limit)
+    overhang_area = float(np.sum(areas[is_overhang]))
+    overhang_pct = (overhang_area / total_area) * 100.0
+    needs_support = overhang_area > 12.0 or overhang_pct > 2.5
+
+    if needs_support:
+        advice = (
+            f"Phát hiện {overhang_area:.1f} mm2 ({overhang_pct:.1f}%) mặt nhô vượt {thr:.0f} deg — "
+            "nên bật Tree Support trong slicer hoặc xoay hướng in tối ưu."
+        )
+        status = "SUPPORT_NEEDED"
+    else:
+        advice = f"Đạt chuẩn in 3D FDM không cần support (mặt nhô > {thr:.0f} deg chỉ chiếm {overhang_pct:.1f}%)."
+        status = "OK"
+
+    return {
+        "threshold_deg": round(thr, 1),
+        "overhang_area_mm2": round(overhang_area, 2),
+        "total_area_mm2": round(total_area, 2),
+        "overhang_pct": round(overhang_pct, 2),
+        "overhang_triangles": int(np.sum(is_overhang)),
+        "needs_support": needs_support,
+        "status": status,
+        "advice": advice,
+    }
+
+
 def _export_3mf_package(shape: bd.Shape, output_path: Path) -> None:
     """Write a valid 3MF OPC archive from the tessellated B-Rep solid."""
     mesh = export_mesh_and_physics(shape, tolerance=0.04, angular_tolerance=0.1)

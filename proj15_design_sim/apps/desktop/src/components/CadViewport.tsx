@@ -5,6 +5,12 @@ import { OrbitControls, Grid, Line, TransformControls } from "@react-three/drei"
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { BuiltinHardwareVisualModel } from "./HardwareVisualModels";
 import { StudioEnvironment } from "./StudioEnvironment";
+import {
+  ActiveSketch3D,
+  OriginPlanes3D,
+  SketchCameraAligner,
+  type LiveSketch3DState,
+} from "./CadSketch3DLayer";
 import type { AssemblyFacePick } from "../utils/assemblyFaceMate";
 import type {
   AssemblyAnalysis,
@@ -123,6 +129,11 @@ interface Props {
   showGrid?: boolean;
   showAxes?: boolean;
   datumPlane?: DatumPlaneVisual | null;
+  showOriginPlanes?: boolean;
+  onSelectOriginPlane?: (plane: "XY" | "XZ" | "YZ") => void;
+  liveSketch3D?: LiveSketch3DState | null;
+  onUpdateLiveSketch3D?: (updater: (prev: LiveSketch3DState) => LiveSketch3DState) => void;
+  sketchAlignTick?: number;
   focusCenter?: [number, number, number];
   focusSize?: number;
   showComAndSupport: boolean;
@@ -1728,6 +1739,11 @@ export function CadViewport({
   showGrid = true,
   showAxes = true,
   datumPlane = null,
+  showOriginPlanes = false,
+  onSelectOriginPlane,
+  liveSketch3D = null,
+  onUpdateLiveSketch3D,
+  sketchAlignTick = 0,
   focusCenter,
   focusSize,
   showComAndSupport,
@@ -1736,7 +1752,32 @@ export function CadViewport({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const rightClickMovedRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const [gizmoDragging, setGizmoDragging] = useState(false);
+  const [sketchDraggingArrow, setSketchDraggingArrow] = useState(false);
   const [hoveredInfo, setHoveredInfo] = useState<HoveredCadInfo | null>(null);
+
+  const isSketchDrawing = Boolean(liveSketch3D && liveSketch3D.tool !== "orbit");
+
+  // Always explicitly restore OrbitControls mouseButtons & enabled state when entering/exiting sketch mode
+  useEffect(() => {
+    if (!liveSketch3D) {
+      setSketchDraggingArrow(false);
+    }
+    const ctrl = controlsRef.current;
+    if (!ctrl) return;
+    ctrl.mouseButtons = isSketchDrawing
+      ? {
+          LEFT: null as unknown as THREE.MOUSE,
+          MIDDLE: THREE.MOUSE.ROTATE,
+          RIGHT: THREE.MOUSE.ROTATE,
+        }
+      : {
+          LEFT: THREE.MOUSE.ROTATE,
+          MIDDLE: THREE.MOUSE.DOLLY,
+          RIGHT: THREE.MOUSE.PAN,
+        };
+    ctrl.enabled = !gizmoDragging && !sketchDraggingArrow;
+    ctrl.update();
+  }, [liveSketch3D, isSketchDrawing, gizmoDragging, sketchDraggingArrow]);
   const sectionState = useMemo(() => {
     // Rich SolidWorks SectionConfig takes precedence when supplied
     if (sectionConfig) {
@@ -2016,7 +2057,29 @@ export function CadViewport({
             {sectionState.showPlane && sectionState.planes.length > 0 && (
               <SectionPlaneVisual planes={sectionState.planes} size={Math.max(120, (focusSize ?? 120) * 1.45)} />
             )}
-            {datumPlane && <WorkPlaneVisual datum={datumPlane} />}
+            {datumPlane && !liveSketch3D && <WorkPlaneVisual datum={datumPlane} />}
+            {showOriginPlanes && !liveSketch3D && onSelectOriginPlane && (
+              <OriginPlanes3D
+                size={Math.max(100, (focusSize ?? 120) * 0.9)}
+                onSelect={onSelectOriginPlane}
+              />
+            )}
+            {liveSketch3D && onUpdateLiveSketch3D && (
+              <>
+                <ActiveSketch3D
+                  sketch={liveSketch3D}
+                  spanMm={Math.max(120, focusSize ?? 120)}
+                  onUpdate={onUpdateLiveSketch3D}
+                  onDraggingHandleChange={setSketchDraggingArrow}
+                />
+                <SketchCameraAligner
+                  sketch={liveSketch3D}
+                  alignTick={sketchAlignTick}
+                  focusSize={focusSize}
+                  controlsRef={controlsRef}
+                />
+              </>
+            )}
             {showFasteners && heatmapMode === "none" && (
               <>
                 <FastenerOverlay fasteners={fasteners} clippingPlane={clippingPlane} />
@@ -2042,7 +2105,24 @@ export function CadViewport({
           <Line points={[caliper.p1, caliper.p2]} color="#fb7185" lineWidth={2.5} />
         )}
 
-        <OrbitControls ref={controlsRef} makeDefault enabled={!gizmoDragging} />
+        <OrbitControls
+          ref={controlsRef}
+          makeDefault
+          enabled={!gizmoDragging && !sketchDraggingArrow}
+          mouseButtons={
+            isSketchDrawing
+              ? {
+                  LEFT: null as unknown as THREE.MOUSE,
+                  MIDDLE: THREE.MOUSE.ROTATE,
+                  RIGHT: THREE.MOUSE.ROTATE,
+                }
+              : {
+                  LEFT: THREE.MOUSE.ROTATE,
+                  MIDDLE: THREE.MOUSE.DOLLY,
+                  RIGHT: THREE.MOUSE.PAN,
+                }
+          }
+        />
       </Canvas>
       {hoveredInfo && !gizmoDragging && (
         <div

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "RoboCAD Studio",
-  "version": "2.3.0",
+  "version": "5.0.0",
   "identifier": "com.robocad.studio",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,9 +12,9 @@
   "app": {
     "windows": [
       {
-        "title": "RoboCAD Studio v2.3",
-        "width": 1440,
-        "height": 900,
+        "title": "RoboCAD Studio v5.0",
+        "width": 1480,
+        "height": 920,
         "minWidth": 1100,
         "minHeight": 720,
         "resizable": true
@@ -22,6 +22,25 @@
     ],
     "security": {
       "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "RoboCAD Studio",
+    "shortDescription": "All-in-One Robotics CAD, MuJoCo, FEM & SLAM Desktop Studio",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English", "Vietnamese"],
+        "displayLanguageSelector": false
+      }
     }
   }
 }

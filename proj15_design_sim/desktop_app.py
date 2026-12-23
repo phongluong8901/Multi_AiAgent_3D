@@ -76,6 +76,33 @@ def _pick_server_port(preferred: int = DEFAULT_PORT) -> tuple[int, bool]:
     return preferred, False
 
 
+def _ensure_vite_dev_running(host: str = "127.0.0.1", port: int = 1420) -> subprocess.Popen[Any] | None:
+    """In --dev mode, reuse an existing Vite server on 1420 or auto-start it so WebView2 never shows 'No internet'."""
+    if _is_port_open(host, port):
+        print(f"[INFO] Reusing active Vite dev server on http://{host}:{port}")
+        return None
+    npm_bin = shutil.which("npm.cmd") or shutil.which("npm")
+    if not npm_bin:
+        raise RuntimeError("Khong tim thay npm de khoi dong Vite dev server.")
+    print(f"[INFO] Starting Vite dev server on http://{host}:{port} ...")
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    proc = subprocess.Popen(
+        [npm_bin, "run", "dev", "--", "--host", host, "--port", str(port)],
+        cwd=str(BASE_DIR / "apps" / "desktop"),
+        creationflags=creationflags,
+    )
+    deadline = time.monotonic() + 20.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"Vite dev server thoat som (code={proc.returncode}).")
+        if _is_port_open(host, port):
+            print(f"[SUCCESS] Vite dev server ready on http://{host}:{port}")
+            return proc
+        time.sleep(0.2)
+    proc.terminate()
+    raise RuntimeError(f"Vite dev server khong khoi dong kip tren http://{host}:{port}")
+
+
 def _ensure_frontend_built() -> None:
     index_html = DIST_DIR / "index.html"
     if index_html.is_file():
@@ -211,7 +238,10 @@ def main() -> int:
     parser.add_argument("--edge-fallback", action="store_true", help="Force Microsoft Edge App Window mode")
     args = parser.parse_args()
 
-    if not args.dev:
+    vite_proc: subprocess.Popen[Any] | None = None
+    if args.dev:
+        vite_proc = _ensure_vite_dev_running(DEFAULT_HOST, 1420)
+    else:
         _ensure_frontend_built()
 
     port, already_running = _pick_server_port(DEFAULT_PORT)
@@ -220,8 +250,13 @@ def main() -> int:
     if already_running:
         print(f"[INFO] Reusing active RoboCAD Sidecar on http://{DEFAULT_HOST}:{port}")
     else:
-        session_token = secrets.token_urlsafe(24)
-        os.environ["ROBOCAD_SESSION_TOKEN"] = session_token
+        if args.dev:
+            # In --dev mode, UI is served from Vite (127.0.0.1:1420) cross-origin to 18472,
+            # so skip cookie-bound session token to avoid 401 on API calls.
+            os.environ.pop("ROBOCAD_SESSION_TOKEN", None)
+        else:
+            session_token = secrets.token_urlsafe(24)
+            os.environ["ROBOCAD_SESSION_TOKEN"] = session_token
         print(f"[INFO] Starting embedded RoboCAD Engineering Sidecar on http://{DEFAULT_HOST}:{port}")
         server, _thread = _start_embedded_server(DEFAULT_HOST, port)
         print(f"[SUCCESS] Sidecar ready on http://{DEFAULT_HOST}:{port}")
@@ -258,6 +293,20 @@ def main() -> int:
         if server is not None:
             print("[INFO] Shutting down embedded RoboCAD Engineering Sidecar...")
             server.should_exit = True
+        if vite_proc is not None and vite_proc.poll() is None:
+            print("[INFO] Shutting down Vite dev server...")
+            try:
+                if sys.platform == "win32":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(vite_proc.pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                else:
+                    vite_proc.terminate()
+            except Exception:
+                vite_proc.terminate()
     return 0
 
 

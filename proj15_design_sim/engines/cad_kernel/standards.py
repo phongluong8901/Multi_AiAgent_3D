@@ -616,3 +616,118 @@ def run_dfm_validation(
         "process_name": proc["name"],
         "checks": checks,
     }
+
+
+# ---------- ISO 286 Hole/Shaft Fits & GD&T Callouts ----------
+
+ISO_286_FITS: dict[str, dict[str, Any]] = {
+    "H7/g6": {
+        "label": "Lắp lỏng trượt chính xác (Ổ bi / Bạc trượt)",
+        "type": "clearance",
+        "bands": [
+            (3, 6, 0, 12, -12, -4),
+            (6, 10, 0, 15, -14, -5),
+            (10, 18, 0, 18, -17, -6),
+            (18, 30, 0, 21, -20, -7),
+            (30, 50, 0, 25, -25, -9),
+            (50, 80, 0, 30, -29, -10),
+            (80, 120, 0, 35, -34, -12),
+        ],
+    },
+    "H7/h6": {
+        "label": "Lắp định vị nhẹ (Chốt định vị / Khớp tháo lắp tay)",
+        "type": "clearance",
+        "bands": [
+            (3, 6, 0, 12, -8, 0),
+            (6, 10, 0, 15, -9, 0),
+            (10, 18, 0, 18, -11, 0),
+            (18, 30, 0, 21, -13, 0),
+            (30, 50, 0, 25, -16, 0),
+            (50, 80, 0, 30, -19, 0),
+            (80, 120, 0, 35, -22, 0),
+        ],
+    },
+    "H7/k6": {
+        "label": "Lắp trung gian (Ổ bi 608ZZ / Puli / Bánh răng)",
+        "type": "transition",
+        "bands": [
+            (3, 6, 0, 12, 1, 9),
+            (6, 10, 0, 15, 1, 10),
+            (10, 18, 0, 18, 1, 12),
+            (18, 30, 0, 21, 2, 15),
+            (30, 50, 0, 25, 2, 18),
+            (50, 80, 0, 30, 2, 21),
+            (80, 120, 0, 35, 3, 25),
+        ],
+    },
+    "H7/p6": {
+        "label": "Lắp chặt ép (Press-fit chốt thép / Ổ trục tải lớn)",
+        "type": "interference",
+        "bands": [
+            (3, 6, 0, 12, 12, 20),
+            (6, 10, 0, 15, 15, 24),
+            (10, 18, 0, 18, 18, 29),
+            (18, 30, 0, 21, 22, 35),
+            (30, 50, 0, 25, 26, 42),
+            (50, 80, 0, 30, 32, 51),
+            (80, 120, 0, 35, 37, 59),
+        ],
+    },
+}
+
+_ISO2768_LINEAR: dict[str, dict[str, float]] = {
+    "f": {"up_to_6": 0.05, "up_to_30": 0.10, "up_to_120": 0.15, "up_to_400": 0.20},
+    "m": {"up_to_6": 0.10, "up_to_30": 0.20, "up_to_120": 0.30, "up_to_400": 0.50},
+    "c": {"up_to_6": 0.20, "up_to_30": 0.50, "up_to_120": 0.80, "up_to_400": 1.20},
+}
+
+
+def compute_iso286_fit(
+    nominal_mm: float = 8.0,
+    fit_code: str = "H7/g6",
+    iso2768_grade: str = "m",
+) -> dict[str, Any]:
+    """Compute ISO 286 hole/shaft micron tolerances and GD&T callouts."""
+    d = max(3.0, min(120.0, float(nominal_mm)))
+    code = fit_code if fit_code in ISO_286_FITS else "H7/g6"
+    spec = ISO_286_FITS[code]
+    band = next((b for b in spec["bands"] if b[0] <= d <= b[1]), spec["bands"][-1])
+    _, _, h_ei, h_es, s_ei, s_es = band
+
+    hole_min = d + h_ei / 1000.0
+    hole_max = d + h_es / 1000.0
+    shaft_min = d + s_ei / 1000.0
+    shaft_max = d + s_es / 1000.0
+
+    max_clearance_um = h_es - s_ei
+    min_clearance_um = h_ei - s_es
+
+    grade = iso2768_grade if iso2768_grade in _ISO2768_LINEAR else "m"
+    lin_map = _ISO2768_LINEAR[grade]
+    general_tol_mm = (
+        lin_map["up_to_6"]
+        if d <= 6
+        else lin_map["up_to_30"]
+        if d <= 30
+        else lin_map["up_to_120"]
+    )
+    gdt_mult = 0.5 if grade == "f" else (1.0 if grade == "m" else 2.0)
+
+    return {
+        "nominal_mm": round(d, 3),
+        "fit_code": code,
+        "fit_label": spec["label"],
+        "fit_type": spec["type"],
+        "iso2768_grade": f"ISO 2768-{grade}K",
+        "general_linear_tol_mm": general_tol_mm,
+        "hole": {"code": "H7", "lower_um": h_ei, "upper_um": h_es, "min_mm": round(hole_min, 4), "max_mm": round(hole_max, 4)},
+        "shaft": {"code": code.split("/")[1], "lower_um": s_ei, "upper_um": s_es, "min_mm": round(shaft_min, 4), "max_mm": round(shaft_max, 4)},
+        "min_clearance_um": min_clearance_um,
+        "max_clearance_um": max_clearance_um,
+        "gdt_callouts": [
+            {"symbol": "Flatness", "tolerance_mm": round(0.05 * gdt_mult, 3), "datum": "-", "note": "Độ phẳng mặt chuẩn lắp ghép"},
+            {"symbol": "Perpendicularity", "tolerance_mm": round(0.04 * gdt_mult, 3), "datum": "A", "note": "Độ vuông góc trục lỗ so với mặt đáy A"},
+            {"symbol": "Concentricity", "tolerance_mm": round(0.025 * gdt_mult, 3), "datum": "B", "note": "Độ đồng tâm ổ bi / trục dẫn động"},
+            {"symbol": "True Position", "tolerance_mm": round(0.08 * gdt_mult, 3), "datum": "A|B|C", "note": "Sai số vị trí lỗ bắt bu-lông ISO"},
+        ],
+    }

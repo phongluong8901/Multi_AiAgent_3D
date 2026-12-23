@@ -62,6 +62,94 @@ def _resolve_plane(
     return bd.Plane.XY.offset(offset_mm)
 
 
+def _sample_smooth_curve_ribbon(
+    raw_pts: list[list[float]],
+    thickness_mm: float = 3.0,
+) -> list[tuple[float, float]]:
+    """Build a closed non-self-intersecting 2D ribbon polygon along an open Catmull-Rom spline."""
+    ctrl: list[tuple[float, float]] = []
+    for p in raw_pts or []:
+        if len(p) >= 2:
+            pt = (round(float(p[0]), 3), round(float(p[1]), 3))
+            if not ctrl or math.hypot(pt[0] - ctrl[-1][0], pt[1] - ctrl[-1][1]) > 0.25:
+                ctrl.append(pt)
+    if len(ctrl) < 2:
+        return []
+
+    samples: list[tuple[float, float]] = []
+    if len(ctrl) == 2:
+        n_seg = 8
+        for i in range(n_seg + 1):
+            t = i / n_seg
+            samples.append((
+                ctrl[0][0] + (ctrl[1][0] - ctrl[0][0]) * t,
+                ctrl[0][1] + (ctrl[1][1] - ctrl[0][1]) * t,
+            ))
+    else:
+        ext = [ctrl[0]] + ctrl + [ctrl[-1]]
+        per_seg = max(6, min(16, int(80 / max(1, len(ctrl) - 1))))
+        for i in range(len(ctrl) - 1):
+            p0, p1, p2, p3 = ext[i], ext[i + 1], ext[i + 2], ext[i + 3]
+            steps = per_seg if i < len(ctrl) - 2 else per_seg
+            for s in range(steps):
+                t = s / steps
+                t2 = t * t
+                t3 = t2 * t
+                x = 0.5 * (
+                    (2 * p1[0])
+                    + (-p0[0] + p2[0]) * t
+                    + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2
+                    + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3
+                )
+                y = 0.5 * (
+                    (2 * p1[1])
+                    + (-p0[1] + p2[1]) * t
+                    + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2
+                    + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3
+                )
+                if not samples or math.hypot(x - samples[-1][0], y - samples[-1][1]) > 0.15:
+                    samples.append((x, y))
+        samples.append(ctrl[-1])
+
+    if len(samples) < 2:
+        return []
+
+    half_w = max(0.3, min(20.0, float(thickness_mm) * 0.5))
+    normals: list[tuple[float, float]] = []
+    for i in range(len(samples)):
+        p_prev = samples[max(0, i - 1)]
+        p_next = samples[min(len(samples) - 1, i + 1)]
+        tx = p_next[0] - p_prev[0]
+        ty = p_next[1] - p_prev[1]
+        tlen = math.hypot(tx, ty)
+        if tlen < 1e-6:
+            normals.append((0.0, 1.0))
+        else:
+            normals.append((-ty / tlen, tx / tlen))
+
+    left = [(samples[i][0] + normals[i][0] * half_w, samples[i][1] + normals[i][1] * half_w) for i in range(len(samples))]
+    right = [(samples[i][0] - normals[i][0] * half_w, samples[i][1] - normals[i][1] * half_w) for i in range(len(samples))]
+
+    # Rounded end caps (4 steps each) prevent sharp degenerate ends
+    end_cap: list[tuple[float, float]] = []
+    ex, ey = samples[-1]
+    enx, eny = normals[-1]
+    base_a_end = math.atan2(eny, enx)
+    for k in range(1, 5):
+        a = base_a_end - math.pi * (k / 5.0)
+        end_cap.append((ex + math.cos(a) * half_w, ey + math.sin(a) * half_w))
+
+    start_cap: list[tuple[float, float]] = []
+    sx, sy = samples[0]
+    snx, sny = normals[0]
+    base_a_start = math.atan2(-sny, -snx)
+    for k in range(1, 5):
+        a = base_a_start - math.pi * (k / 5.0)
+        start_cap.append((sx + math.cos(a) * half_w, sy + math.sin(a) * half_w))
+
+    return left + end_cap + list(reversed(right)) + start_cap
+
+
 def _build_sketch_face(
     entities: list[dict[str, Any]],
     plane: bd.Plane,
@@ -136,6 +224,20 @@ def _build_sketch_face(
                 with bd.BuildLine() as ln:
                     bd.Spline(*pts, periodic=True)
                 bd.make_face(ln.edges(), mode=mode)
+        elif etype == "curved_wall":
+            raw_pts = ent.get("points") or []
+            thick = max(0.6, min(40.0, float(ent.get("thickness_mm", 3.0))))
+            ribbon = _sample_smooth_curve_ribbon(raw_pts, thickness_mm=thick)
+            if len(ribbon) >= 6:
+                try:
+                    bd.Polygon(*ribbon, align=None, mode=mode)
+                except Exception:
+                    # Fallback: simplify via offset centerline with clean edges
+                    ctrl = [(float(p[0]), float(p[1])) for p in raw_pts if len(p) >= 2]
+                    if len(ctrl) >= 2:
+                        with bd.BuildLine() as ln:
+                            bd.Spline(*ctrl) if len(ctrl) >= 3 else bd.Line(ctrl[0], ctrl[1])
+                        bd.make_face(bd.offset(ln.edges(), amount=thick * 0.5), mode=mode)
         elif etype == "regular_polygon":
             cx = float(ent.get("x", 0.0))
             cy = float(ent.get("y", 0.0))

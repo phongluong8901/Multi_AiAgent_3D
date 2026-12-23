@@ -2852,3 +2852,114 @@ def export_3view_production_dxf(
         "size_bytes": out_path.stat().st_size,
         "dxf_content": dxf_text,
     }
+
+
+def export_3view_production_dxf_from_mesh(
+    vertices: list[float],
+    indices: list[int],
+    part_name: str,
+    out_dir: Path,
+    drawing_code: str = "RC-01",
+    tolerance_note: str = "ISO 2768-mK",
+) -> Dict[str, Any]:
+    """Generate a 1:1 mm 4-quadrant ISO First-Angle AutoCAD DXF directly from any Tab 2 3D B-Rep mesh."""
+    import ezdxf
+
+    verts_mm = np.asarray(vertices, dtype=np.float64).reshape(-1, 3)
+    faces = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+    ortho = _extract_3view_and_sections(verts_mm, faces)
+
+    doc = ezdxf.new("R2010")
+    doc.units = ezdxf.units.MM
+    msp = doc.modelspace()
+
+    doc.layers.add("OUTLINE", color=7)
+    doc.layers.add("VISIBLE_EDGES", color=7)
+    doc.layers.add("HIDDEN_EDGES", color=8, linetype="DASHED")
+    doc.layers.add("ISO_3D", color=7)
+    doc.layers.add("HOLES", color=4)
+    doc.layers.add("CENTERLINES", color=1, linetype="CENTER")
+    doc.layers.add("DIMENSIONS", color=3)
+    doc.layers.add("TITLEBLOCK", color=5)
+
+    L, W, H = ortho["dims_mm"]
+    gap = max(25.0, max(L, W, H) * 0.35)
+    pos_front = (0.0, 0.0)
+    pos_side = (L * 0.5 + gap + W * 0.5, 0.0)
+    pos_top = (0.0, -(H * 0.5 + gap + W * 0.5))
+    pos_iso = (L * 0.5 + gap + W * 0.5, -(H * 0.5 + gap + W * 0.5))
+
+    def _draw_view(view_key: str, ox: float, oy: float, label: str) -> None:
+        vd = ortho["views"][view_key]
+        su, sv = vd["span_mm"]
+        msp.add_line((ox - su * 0.5 - 6, oy), (ox + su * 0.5 + 6, oy), dxfattribs={"layer": "CENTERLINES"})
+        msp.add_line((ox, oy - sv * 0.5 - 6), (ox, oy + sv * 0.5 + 6), dxfattribs={"layer": "CENTERLINES"})
+        vis = vd.get("visible_edges") or []
+        hid = vd.get("hidden_edges") or []
+        for s in vis:
+            msp.add_line((ox + s[0], oy + s[1]), (ox + s[2], oy + s[3]), dxfattribs={"layer": "VISIBLE_EDGES"})
+        for s in hid:
+            msp.add_line((ox + s[0], oy + s[1]), (ox + s[2], oy + s[3]), dxfattribs={"layer": "HIDDEN_EDGES"})
+        outer = vd["outer"]
+        if len(outer) >= 3 and not vis:
+            msp.add_lwpolyline([(ox + p[0], oy + p[1]) for p in outer], close=True, dxfattribs={"layer": "OUTLINE"})
+        for h in vd["holes"]:
+            if h["type"] == "circle":
+                msp.add_circle((ox + h["x"], oy + h["y"]), h["radius"], dxfattribs={"layer": "HOLES"})
+            else:
+                msp.add_lwpolyline(
+                    [(ox + p[0], oy + p[1]) for p in h["points"]],
+                    close=True,
+                    dxfattribs={"layer": "HOLES"},
+                )
+        msp.add_line((ox - su * 0.5, oy - sv * 0.5 - 6), (ox + su * 0.5, oy - sv * 0.5 - 6), dxfattribs={"layer": "DIMENSIONS"})
+        msp.add_text(
+            f"{vd['axes'][0]}={su:.2f} mm",
+            height=2.6,
+            dxfattribs={"layer": "DIMENSIONS", "insert": (ox - 10, oy - sv * 0.5 - 10)},
+        )
+        msp.add_line((ox - su * 0.5 - 6, oy - sv * 0.5), (ox - su * 0.5 - 6, oy + sv * 0.5), dxfattribs={"layer": "DIMENSIONS"})
+        msp.add_text(
+            f"{vd['axes'][1]}={sv:.2f} mm",
+            height=2.6,
+            dxfattribs={"layer": "DIMENSIONS", "insert": (ox - su * 0.5 - 24, oy)},
+        )
+        msp.add_text(
+            label,
+            height=3.2,
+            dxfattribs={"layer": "TITLEBLOCK", "insert": (ox - su * 0.5, oy + sv * 0.5 + 6)},
+        )
+
+    _draw_view("front_xz", *pos_front, f"FRONT VIEW (XZ) - {part_name}")
+    _draw_view("side_yz", *pos_side, "SIDE VIEW (YZ)")
+    _draw_view("top_xy", *pos_top, "TOP VIEW (XY)")
+
+    iso = ortho.get("iso_3d") or {}
+    iox, ioy = pos_iso
+    for s in iso.get("visible_edges", []):
+        msp.add_line((iox + s[0], ioy + s[1]), (iox + s[2], ioy + s[3]), dxfattribs={"layer": "ISO_3D"})
+    for s in iso.get("hidden_edges", []):
+        msp.add_line((iox + s[0], ioy + s[1]), (iox + s[2], ioy + s[3]), dxfattribs={"layer": "HIDDEN_EDGES"})
+    msp.add_text(
+        "ISOMETRIC 3D VIEW",
+        height=3.2,
+        dxfattribs={"layer": "TITLEBLOCK", "insert": (iox - max(L, W) * 0.4, ioy + max(W, H) * 0.5 + 6)},
+    )
+    msp.add_text(
+        f"ROBOCAD STUDIO | {drawing_code} | {part_name} | {L:.2f}x{W:.2f}x{H:.2f} mm | {tolerance_note}",
+        height=3.5,
+        dxfattribs={"layer": "TITLEBLOCK", "insert": (-L * 0.5, pos_top[1] - max(W, H) * 0.5 - 20)},
+    )
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", part_name).strip("_") or "robocad_part"
+    out_path = out_dir / f"{safe}_3view_3D.dxf"
+    doc.saveas(str(out_path))
+    dxf_text = out_path.read_text(encoding="utf-8", errors="replace")
+    return {
+        "status": "exported",
+        "filename": out_path.name,
+        "path": str(out_path),
+        "size_bytes": out_path.stat().st_size,
+        "dxf_content": dxf_text,
+    }

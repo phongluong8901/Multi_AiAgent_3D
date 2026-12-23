@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Award, Bot, Box, Calculator, Download, FolderOpen, Layers, PenTool, Radar, RotateCcw, Save, Search, Sparkles, X } from "lucide-react";
+import { Activity, Award, Bot, Box, Calculator, ChevronDown, CircuitBoard, Download, FolderOpen, Layers, PanelLeftClose, PanelLeftOpen, PenTool, Radar, RotateCcw, Save, Search, Sparkles, X } from "lucide-react";
 import {
   RobotTemplatesModal,
   SavedDrawingsModal,
@@ -28,6 +28,9 @@ const TabAdvisorWorkspace = lazy(() =>
 );
 const TabSlamWorkspace = lazy(() =>
   import("./components/TabSlamWorkspace").then((m) => ({ default: m.TabSlamWorkspace }))
+);
+const TabPcbWorkspace = lazy(() =>
+  import("./components/TabPcbWorkspace").then((m) => ({ default: m.TabPcbWorkspace }))
 );
 import { FullRobotTemplate, ROBOT_TEMPLATES } from "./data/robotTemplates";
 import type {
@@ -247,7 +250,7 @@ function hydrateOfficialMjcfAssembly(
   };
 }
 
-type MainTab = "cad_2d" | "solid_3d" | "assembly_3d" | "sim_4d" | "math_lab" | "advisor_6" | "slam_7";
+type MainTab = "cad_2d" | "solid_3d" | "assembly_3d" | "sim_4d" | "math_lab" | "advisor_6" | "slam_7" | "pcb_8";
 
 const PART_COLORS = ["#64748b", "#0ea5e9", "#8b5cf6", "#14b8a6", "#f97316", "#ec4899"];
 
@@ -275,6 +278,8 @@ function createBlankPart(index: number): CadPartDocument {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<MainTab>("cad_2d");
+  const [focusMode, setFocusMode] = useState<boolean>(false);
+  const [showExportMenu, setShowExportMenu] = useState<boolean>(false);
   const [engineOnline, setEngineOnline] = useState(false);
   const [engineError, setEngineError] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState("Đang kết nối bộ giải OpenCascade CAD...");
@@ -1954,6 +1959,7 @@ export default function App() {
       { id: "nav_math5", group: "Điều hướng", label: "Mở Tab 5 — MathLab (Công thức & Sinh code MATLAB/C++)", hint: "Tab 5", run: () => setActiveTab("math_lab") },
       { id: "nav_adv6", group: "Điều hướng", label: "Mở Tab 6 — Gợi ý Chọn Động cơ / Pin / Vật liệu", hint: "Tab 6", run: () => setActiveTab("advisor_6") },
       { id: "nav_slam7", group: "Điều hướng", label: "Mở Tab 7 — Bản đồ, LiDAR 2D & SLAM Sandbox", hint: "Tab 7", run: () => setActiveTab("slam_7") },
+      { id: "nav_pcb8", group: "Điều hướng", label: "Mở Tab 8 — Thiết kế Mạch điện, PCB 2 lớp & Gerber/KiCad", hint: "Tab 8", run: () => setActiveTab("pcb_8") },
       { id: "feat_extrude", group: "Lệnh 3D SolidWorks", label: "Đùn khối (Extrude Boss)", hint: "extrude_boss", run: () => addQuickFeatureFromPalette("extrude_boss") },
       { id: "feat_loft", group: "Lệnh 3D SolidWorks", label: "Đùn chuyển tiết diện (Loft Boss)", hint: "loft_boss", run: () => addQuickFeatureFromPalette("loft_boss") },
       { id: "feat_sweep", group: "Lệnh 3D SolidWorks", label: "Quét ống cong (Sweep Boss)", hint: "sweep_boss", run: () => addQuickFeatureFromPalette("sweep_boss") },
@@ -2004,68 +2010,54 @@ export default function App() {
     }
   }, [recoveryOffer]);
 
+  const activeTabMeta: Record<MainTab, string> = {
+    cad_2d: "Bản vẽ 2D & ISO",
+    solid_3d: "Dựng khối 3D (B-Rep)",
+    assembly_3d: "Lắp ghép 3D",
+    sim_4d: "Mô phỏng & CFD",
+    math_lab: "MathLab & Robotics",
+    advisor_6: "Tư vấn Linh kiện",
+    slam_7: "Gazebo + RViz2",
+    pcb_8: "Mạch điện & PCB",
+  };
+
   return (
-    <div className="studio-shell">
-      {/* Thanh tiêu đề 3 Tab: AutoCAD 2D -> SolidWorks 3D -> Lắp ghép 3D (Khung + Board + Motor) */}
+    <div className={`studio-shell ${focusMode ? "focus-mode-active" : ""}`}>
+      {/* Minimal 40px Desktop Header (Fusion 360 / Linear / Foxglove style) */}
       <header className="topbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <Box size={15} />
+        <div className="topbar-left">
+          <div className="brand">
+            <div className="brand-icon">
+              <Box size={14} />
+            </div>
+            <span>RoboCAD Studio</span>
           </div>
-          <span>RoboCAD Studio</span>
+          <div className="topbar-breadcrumb">
+            <span>{activeTabMeta[activeTab]}</span>
+            {activePart && (
+              <>
+                <span style={{ opacity: 0.45 }}>/</span>
+                <b>{activePart.name}</b>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="segmented">
-          <button
-            className={`seg-btn ${activeTab === "cad_2d" ? "active" : ""}`}
-            onClick={() => setActiveTab("cad_2d")}
-            title="Tab 1: Bản vẽ 2D AutoCAD & Bản vẽ kỹ thuật 3 mặt chiếu"
-          >
-            <PenTool size={13} /> 1. 2D
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "solid_3d" ? "active" : ""}`}
-            onClick={() => openSolid3DTab()}
-            title="Tab 2: Dựng khối 3D tham số SolidWorks (B-Rep)"
-          >
-            <Box size={13} /> 2. 3D
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "assembly_3d" ? "active" : ""}`}
-            onClick={() => setActiveTab("assembly_3d")}
-            title="Tab 3: Lắp ghép 3D, linh kiện chuẩn & đi dây"
-          >
-            <Layers size={13} /> 3. Lắp ({assemblyItems.length})
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "sim_4d" ? "active" : ""}`}
-            onClick={() => setActiveTab("sim_4d")}
-            title="Tab 4: Mô phỏng động lực học 4-Block (MuJoCo)"
-          >
-            <Activity size={13} /> 4. Sim
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "math_lab" ? "active" : ""}`}
-            onClick={() => setActiveTab("math_lab")}
-            title="Tab 5: MathLab — Mô phỏng công thức & sinh mã MATLAB / C++ / Python"
-          >
-            <Calculator size={13} /> 5. Math
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "advisor_6" ? "active" : ""}`}
-            onClick={() => setActiveTab("advisor_6")}
-            title="Tab 6: Gợi ý chọn Động cơ / Pin / Bo mạch / Vật liệu từ Tab 4 & Tab 5"
-          >
-            <Award size={13} /> 6. Gợi ý
-          </button>
-          <button
-            className={`seg-btn ${activeTab === "slam_7" ? "active" : ""}`}
-            onClick={() => setActiveTab("slam_7")}
-            title="Tab 7: Bản đồ 2D, Cảm biến LiDAR & SLAM Sandbox (ROS2 Bridge)"
-          >
-            <Radar size={13} /> 7. SLAM
-          </button>
-        </div>
+        <button
+          className="cmd-pill"
+          onClick={() => {
+            setShowCommandPalette(true);
+            setPaletteQuery("");
+            setPaletteActiveIdx(0);
+          }}
+          title="Tìm nhanh lệnh, công cụ, chi tiết (Phím S hoặc Ctrl+K)"
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            <Search size={12} />
+            <span>Tìm lệnh, công cụ, chi tiết...</span>
+          </span>
+          <kbd>Ctrl+K</kbd>
+        </button>
 
         <div className="btn-row">
           <input
@@ -2077,49 +2069,63 @@ export default function App() {
           />
           <button
             className="btn"
+            style={{ borderColor: "rgba(56, 189, 248, 0.35)", color: "#7dd3fc" }}
+            title="Mở bản mẫu Robot hoàn chỉnh"
+            onClick={() => setShowTemplates(true)}
+          >
+            <Sparkles size={12} /> Mẫu
+          </button>
+          <button className="btn" title="Mở / Quản lý bản vẽ đã lưu" onClick={() => setShowSavedDrawings(true)}>
+            <FolderOpen size={12} /> Kho ({savedProjects.length})
+          </button>
+          <button className="btn" title="Lưu nhanh (Ctrl+S)" onClick={handleQuickSaveDrawing}>
+            <Save size={12} /> Lưu
+          </button>
+
+          <div className="export-menu-wrap">
+            <button
+              className="btn btn-primary"
+              onClick={() => setShowExportMenu((v) => !v)}
+              title="Xuất file sản xuất"
+            >
+              <Download size={12} /> Xuất <ChevronDown size={11} />
+            </button>
+            {showExportMenu && (
+              <div className="export-popover" onMouseLeave={() => setShowExportMenu(false)}>
+                <button onClick={() => { setShowExportMenu(false); exportFile("step"); }}>
+                  <span>STEP (ISO-10303)</span><small>CAD 3D</small>
+                </button>
+                <button onClick={() => { setShowExportMenu(false); exportFile("stl"); }}>
+                  <span>STL Mesh</span><small>In 3D</small>
+                </button>
+                <button onClick={() => { setShowExportMenu(false); exportFile("3mf"); }}>
+                  <span>3MF Package</span><small>Slicer</small>
+                </button>
+                <button onClick={() => { setShowExportMenu(false); exportFile("dxf"); }}>
+                  <span>DXF 1:1 mm</span><small>Laser/CNC</small>
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            className="btn"
             style={{
-              borderColor: showAiCopilot ? "#818cf8" : "#6366f1",
+              borderColor: showAiCopilot ? "rgba(129,140,248,0.8)" : "rgba(99,102,241,0.45)",
               color: showAiCopilot ? "#eef2ff" : "#c7d2fe",
-              background: showAiCopilot ? "rgba(99, 102, 241, 0.3)" : "rgba(99, 102, 241, 0.14)",
+              background: showAiCopilot ? "rgba(99,102,241,0.28)" : "rgba(99,102,241,0.12)",
             }}
-            title="Mở AI Design Co-Pilot để tạo hoặc chỉnh sửa sản phẩm 3D bằng ngôn ngữ tự nhiên"
+            title="AI Design Co-Pilot"
             onClick={() => setShowAiCopilot((v) => !v)}
           >
-            <Bot size={12} /> AI Thiết kế
+            <Bot size={12} /> AI
           </button>
           <button
             className="btn"
-            style={{ borderColor: "#475569", color: "#e2e8f0" }}
-            title="Mở bảng lệnh nhanh SolidWorks (Phím S hoặc Ctrl+K)"
-            onClick={() => {
-              setShowCommandPalette(true);
-              setPaletteQuery("");
-              setPaletteActiveIdx(0);
-            }}
+            onClick={() => setFocusMode((v) => !v)}
+            title={focusMode ? "Hiện các thanh công cụ hai bên" : "Ẩn thanh hai bên để xem toàn màn hình 3D"}
           >
-            <Search size={12} /> Lệnh (S)
-          </button>
-          <button className="btn" style={{ borderColor: "#38bdf8", color: "#7dd3fc" }} title="Mở bản mẫu Robot hoàn chỉnh (MicroDuck, Rover SLAM)" onClick={() => setShowTemplates(true)}>
-            <Sparkles size={12} /> Mẫu
-          </button>
-          <button className="btn" title="Mở / Quản lý nhiều bản vẽ đã lưu" onClick={() => setShowSavedDrawings(true)}>
-            <FolderOpen size={12} /> Kho ({savedProjects.length})
-          </button>
-          <button className="btn" title="Lưu nhanh bản vẽ hiện tại (Ctrl+S)" onClick={handleQuickSaveDrawing}>
-            <Save size={12} /> Lưu
-          </button>
-          <span className="tool-divider" />
-          <button className="btn" onClick={() => exportFile("dxf")}>
-            <Download size={12} /> DXF
-          </button>
-          <button className="btn" onClick={() => exportFile("stl")}>
-            <Download size={12} /> STL
-          </button>
-          <button className="btn" onClick={() => exportFile("3mf")}>
-            <Download size={12} /> 3MF
-          </button>
-          <button className="btn btn-primary" onClick={() => exportFile("step")}>
-            <Download size={12} /> STEP
+            {focusMode ? <PanelLeftOpen size={13} /> : <PanelLeftClose size={13} />}
           </button>
         </div>
       </header>
@@ -2131,28 +2137,28 @@ export default function App() {
             alignItems: "center",
             justifyContent: "space-between",
             gap: 12,
-            padding: "6px 14px",
-            background: "rgba(14, 116, 144, 0.22)",
-            borderBottom: "1px solid rgba(56, 189, 248, 0.45)",
-            fontSize: 12,
+            padding: "5px 14px",
+            background: "rgba(47, 129, 247, 0.14)",
+            borderBottom: "1px solid rgba(47, 129, 247, 0.35)",
+            fontSize: 11.5,
             color: "#e0f2fe",
           }}
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            <RotateCcw size={13} color="#38bdf8" />
+            <RotateCcw size={12} color="#60a5fa" />
             Phát hiện phiên tự lưu lúc <b>{formattedRecoveryTime}</b> ({recoveryOffer.projectName})
           </span>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             <button
-              className="btn"
-              style={{ padding: "3px 10px", fontSize: 11, borderColor: "#38bdf8", color: "#e0f2fe", background: "rgba(14, 165, 233, 0.25)" }}
+              className="btn btn-primary"
+              style={{ padding: "2px 9px", fontSize: 11 }}
               onClick={handleRestoreAutosave}
             >
-              <RotateCcw size={11} /> Khôi phục phiên
+              <RotateCcw size={11} /> Khôi phục
             </button>
             <button
               className="btn"
-              style={{ padding: "3px 8px", fontSize: 11 }}
+              style={{ padding: "2px 7px", fontSize: 11 }}
               onClick={handleDismissAutosave}
             >
               <X size={11} /> Bỏ qua
@@ -2160,6 +2166,43 @@ export default function App() {
           </span>
         </div>
       )}
+
+      <div className="studio-main-row">
+        {/* Sleek Left Vertical Activity Rail */}
+        <nav className="activity-rail" aria-label="Workspace navigation">
+          <button className={`rail-btn ${activeTab === "cad_2d" ? "active" : ""}`} onClick={() => setActiveTab("cad_2d")} title="Tab 1: Bản vẽ 2D AutoCAD & Bản vẽ kỹ thuật 3 mặt chiếu">
+            <PenTool size={16} /><span>2D</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "solid_3d" ? "active" : ""}`} onClick={() => openSolid3DTab()} title="Tab 2: Dựng khối 3D tham số SolidWorks / Fusion">
+            <Box size={16} /><span>3D</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "assembly_3d" ? "active" : ""}`} onClick={() => setActiveTab("assembly_3d")} title="Tab 3: Lắp ghép 3D & đi dây">
+            <Layers size={16} /><span>Lắp</span>
+            {assemblyItems.length > 0 && <i className="rail-badge">{assemblyItems.length}</i>}
+          </button>
+          <button className={`rail-btn ${activeTab === "sim_4d" ? "active" : ""}`} onClick={() => setActiveTab("sim_4d")} title="Tab 4: Mô phỏng MuJoCo, Lực & Hầm gió CFD">
+            <Activity size={16} /><span>Sim</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "math_lab" ? "active" : ""}`} onClick={() => setActiveTab("math_lab")} title="Tab 5: MathLab, Robotics 3D & Kalman EKF">
+            <Calculator size={16} /><span>Math</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "advisor_6" ? "active" : ""}`} onClick={() => setActiveTab("advisor_6")} title="Tab 6: Tư vấn Động cơ / Pin / Cảm biến / Vật liệu">
+            <Award size={16} /><span>Chọn</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "slam_7" ? "active" : ""}`} onClick={() => setActiveTab("slam_7")} title="Tab 7: Gazebo Harmonic + RViz2 Live">
+            <Radar size={16} /><span>SLAM</span>
+          </button>
+          <button className={`rail-btn ${activeTab === "pcb_8" ? "active" : ""}`} onClick={() => setActiveTab("pcb_8")} title="Tab 8: Mạch điện tử, PCB 2 lớp & 3D PCBA">
+            <CircuitBoard size={16} /><span>PCB</span>
+          </button>
+          <div className="rail-spacer" />
+          <button className="rail-btn" onClick={() => setFocusMode((v) => !v)} title={focusMode ? "Mở lại thanh công cụ" : "Thu gọn thanh công cụ (Focus 3D)"}>
+            {focusMode ? <PanelLeftOpen size={15} /> : <PanelLeftClose size={15} />}
+            <span>{focusMode ? "Mở" : "Gọn"}</span>
+          </button>
+        </nav>
+
+        <div className="studio-workspace-host">
 
       {activeTab === "cad_2d" && activePart && (
         <Tab2DWorkspace
@@ -2292,6 +2335,7 @@ export default function App() {
         {activeTab === "math_lab" && (
           <TabMathLabWorkspace
             initialResult={lastMathResult}
+            assemblyItems={assemblyItems}
             onResultChange={setLastMathResult}
             onControllerDeployed={(ctrl, switchToTab4) => {
               setDeployedControllers((prev) => {
@@ -2327,7 +2371,17 @@ export default function App() {
             onStatus={setStatusMsg}
           />
         )}
+
+        {activeTab === "pcb_8" && (
+          <TabPcbWorkspace
+            assemblyItems={assemblyItems}
+            assemblyWires={assemblyWires}
+            onStatus={setStatusMsg}
+          />
+        )}
       </Suspense>
+        </div>
+      </div>
 
       {showTemplates && (
         <RobotTemplatesModal

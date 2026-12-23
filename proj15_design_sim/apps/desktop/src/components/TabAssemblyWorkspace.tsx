@@ -483,6 +483,91 @@ export function TabAssemblyWorkspace({
     }
   };
 
+  const exportAssemblyStep = async () => {
+    if (assemblyItems.length === 0) return;
+    try {
+      const res = await fetch(`${API_BASE}/api/assembly/export-step`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: "robocad_assembly",
+          items: assemblyItems.map((it) => ({
+            uid: it.uid,
+            name: it.name,
+            category: it.category,
+            ref_id: it.ref_id,
+            pos_mm: it.pos_mm,
+            rot_deg: it.rot_deg,
+            dimensions_mm: it.dimensions_mm,
+            hidden: it.hidden,
+          })),
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      if (data.content_base64) {
+        const bin = atob(data.content_base64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        await saveExportBlob(new Blob([bytes], { type: "application/step" }), data.filename ?? "robocad_assembly.step");
+      }
+      onStatus(`Đã xuất STEP đa thân lắp ghép (${data.part_count} chi tiết): ${data.filename}`);
+    } catch {
+      onStatus("Xuất STEP đa thân thất bại.");
+    }
+  };
+
+  const electricalChecks = useMemo(() => {
+    const issues: Array<{ level: "ok" | "warn" | "err"; text: string }> = [];
+    const inferVoltage = (it: AssemblySceneItem): number => {
+      const h = `${it.name} ${it.ref_id}`.toLowerCase();
+      if (h.includes("4s") || h.includes("14.8")) return 14.8;
+      if (h.includes("3s") || h.includes("11.1") || h.includes("l298") || h.includes("jga25") || h.includes("nema")) return 11.1;
+      if (h.includes("2s") || h.includes("7.4") || h.includes("sts3215") || h.includes("mg996")) return 7.4;
+      if (h.includes("jetson")) return 19.0;
+      if (it.category === "board" || it.category === "sensor" || h.includes("esp32") || h.includes("rpi") || h.includes("arduino")) return 5.0;
+      if (h.includes("buck") || h.includes("lm2596")) return 5.0;
+      return 0;
+    };
+    const byUid = new Map(assemblyItems.map((it) => [it.uid, it]));
+    const powerWires = assemblyWires.filter((w) => w.wire_type === "power_pos");
+    const hasGnd = assemblyWires.some((w) => w.wire_type === "power_gnd");
+    let totalPeakA = 0;
+
+    for (const w of powerWires) {
+      const a = byUid.get(w.from_uid);
+      const b = byUid.get(w.to_uid);
+      if (!a || !b) continue;
+      const va = inferVoltage(a);
+      const vb = inferVoltage(b);
+      if (a.category === "battery" && b.category === "board" && va >= 9.0 && vb > 0 && vb <= 5.5) {
+        issues.push({
+          level: "err",
+          text: `NGUY HIỂM ÁP: Nối trực tiếp ${a.name} (${va}V) vào ${b.name} (${vb}V) — thiếu mạch hạ áp Buck/LM2596.`,
+        });
+      } else if (a.category === "battery" && b.category === "actuator" && va >= 11.0 && vb > 0 && vb <= 7.5) {
+        issues.push({
+          level: "warn",
+          text: `Kiểm tra áp servo: ${a.name} (${va}V) -> ${b.name} (định mức ~${vb}V).`,
+        });
+      }
+      totalPeakA += b.category === "driver" || b.category === "motor" ? 3.5 : b.category === "actuator" ? 2.2 : 1.0;
+    }
+    if (powerWires.length > 0 && !hasGnd) {
+      issues.push({ level: "warn", text: "Có dây nguồn +V nhưng chưa vẽ tuyến GND hồi tiếp." });
+    }
+    const awg = totalPeakA >= 15 ? "14 AWG" : totalPeakA >= 8 ? "16 AWG" : totalPeakA >= 4 ? "18 AWG" : "22 AWG";
+    if (powerWires.length > 0) {
+      issues.push({
+        level: issues.some((i) => i.level === "err") ? "warn" : "ok",
+        text: `ERC: Dòng ước tính ~${totalPeakA.toFixed(1)} A — khuyến nghị dây nguồn ${awg}.`,
+      });
+    } else {
+      issues.push({ level: "ok", text: "Chưa có dây nguồn +V để kiểm tra ERC / AWG." });
+    }
+    return issues;
+  }, [assemblyItems, assemblyWires]);
+
   const runMeshCollisionCheck = async () => {
     if (assemblyItems.length < 2) {
       onStatus("Cần ít nhất 2 chi tiết trong cụm lắp ghép để kiểm tra va chạm 3D.");
@@ -2338,7 +2423,36 @@ export function TabAssemblyWorkspace({
               </div>
             )}
 
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#7dd3fc" }}>Kiểm tra Điện &amp; Tiết diện Dây (ERC)</div>
+              <div style={{ fontSize: 9.2, color: "#94a3b8" }}>Thiết kế mạch in PCB 2 lớp, tự đi dây &amp; xuất Gerber/KiCad tại <b>Tab 8 (PCB)</b>.</div>
+              {electricalChecks.map((ck, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: 9.5,
+                    padding: "3px 6px",
+                    borderRadius: 4,
+                    background: ck.level === "err" ? "rgba(127,29,29,0.35)" : ck.level === "warn" ? "rgba(120,53,15,0.28)" : "rgba(20,83,45,0.24)",
+                    border: `1px solid ${ck.level === "err" ? "rgba(239,68,68,0.45)" : ck.level === "warn" ? "rgba(245,158,11,0.4)" : "rgba(34,197,94,0.35)"}`,
+                    color: ck.level === "err" ? "#fecaca" : ck.level === "warn" ? "#fde68a" : "#86efac",
+                  }}
+                >
+                  {ck.text}
+                </div>
+              ))}
+            </div>
+
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 5 }}>
+              <button
+                className="btn"
+                style={{ fontSize: 10.5, borderColor: "#22c55e", color: "#86efac" }}
+                disabled={assemblyItems.length === 0}
+                onClick={exportAssemblyStep}
+                title="Xuất toàn bộ cụm lắp ghép thành 1 file ISO .step đa thân cho CNC/SolidWorks"
+              >
+                <Download size={11} /> Xuất STEP Lắp ghép đa thân (.step)
+              </button>
               <button
                 className="btn"
                 style={{ fontSize: 10.5, borderColor: "#0284c7", color: "#7dd3fc" }}
@@ -2493,7 +2607,36 @@ export function TabAssemblyWorkspace({
               </div>
             )}
 
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#7dd3fc" }}>Kiểm tra Điện &amp; Tiết diện Dây (ERC)</div>
+              <div style={{ fontSize: 9.2, color: "#94a3b8" }}>Thiết kế mạch in PCB 2 lớp, tự đi dây &amp; xuất Gerber/KiCad tại <b>Tab 8 (PCB)</b>.</div>
+              {electricalChecks.map((ck, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    fontSize: 9.5,
+                    padding: "3px 6px",
+                    borderRadius: 4,
+                    background: ck.level === "err" ? "rgba(127,29,29,0.35)" : ck.level === "warn" ? "rgba(120,53,15,0.28)" : "rgba(20,83,45,0.24)",
+                    border: `1px solid ${ck.level === "err" ? "rgba(239,68,68,0.45)" : ck.level === "warn" ? "rgba(245,158,11,0.4)" : "rgba(34,197,94,0.35)"}`,
+                    color: ck.level === "err" ? "#fecaca" : ck.level === "warn" ? "#fde68a" : "#86efac",
+                  }}
+                >
+                  {ck.text}
+                </div>
+              ))}
+            </div>
+
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36", display: "flex", flexDirection: "column", gap: 5 }}>
+              <button
+                className="btn"
+                style={{ fontSize: 10.5, borderColor: "#22c55e", color: "#86efac" }}
+                disabled={assemblyItems.length === 0}
+                onClick={exportAssemblyStep}
+                title="Xuất toàn bộ cụm lắp ghép thành 1 file ISO .step đa thân cho CNC/SolidWorks"
+              >
+                <Download size={11} /> Xuất STEP Lắp ghép đa thân (.step)
+              </button>
               <button
                 className="btn"
                 style={{ fontSize: 10.5, borderColor: "#0284c7", color: "#7dd3fc" }}

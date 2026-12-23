@@ -5,6 +5,7 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 import { BuiltinHardwareVisualModel } from "./HardwareVisualModels";
 import { StudioEnvironment } from "./StudioEnvironment";
+import { WindTunnel3DOverlay } from "./WindTunnel3DOverlay";
 import type {
   AssemblySceneItem,
   CadMeshData,
@@ -32,6 +33,22 @@ interface SimViewportProps {
   onPlaybackEnd?: () => void;
   liveMode?: boolean;
   liveLatestFrameRef?: React.RefObject<SimTrajectoryFrame | null>;
+  windMps?: [number, number, number];
+  airDensity?: number;
+  dragCoeff?: number;
+  liftCoeff?: number;
+  showWindTunnel?: boolean;
+  actuators?: Array<{
+    joint_name: string;
+    hardware_name?: string;
+    peak_torque_nm: number;
+    rms_torque_nm: number;
+    peak_rpm: number;
+    stall_torque_nm?: number;
+    utilization_pct?: number;
+    overloaded?: boolean;
+  }>;
+  onSendBodyForceToFem?: (forceN: number) => void;
 }
 
 interface ForceHotspot {
@@ -442,6 +459,8 @@ function RobotBodies({
   rootTargetRef,
   containerRef,
   onHoverBody,
+  selectedBodyId,
+  onClickBody,
 }: {
   bodyCatalog: SimBodyCatalogItem[];
   frame: SimTrajectoryFrame | null;
@@ -462,6 +481,8 @@ function RobotBodies({
   rootTargetRef: React.MutableRefObject<THREE.Vector3 | null>;
   containerRef: React.RefObject<HTMLDivElement | null>;
   onHoverBody: React.Dispatch<React.SetStateAction<HoveredSimBodyInfo | null>>;
+  selectedBodyId: string | null;
+  onClickBody: (b: SimBodyCatalogItem) => void;
 }) {
   const groupRefs = useRef<Map<string, THREE.Group>>(new Map());
   const playCursorRef = useRef<number>(frameIdx);
@@ -686,6 +707,10 @@ function RobotBodies({
             }}
             position={pos}
             quaternion={q}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClickBody(b);
+            }}
             onPointerOver={(e) => {
               e.stopPropagation();
               document.body.style.cursor = "pointer";
@@ -701,6 +726,12 @@ function RobotBodies({
               onHoverBody((prev) => (prev?.id === b.id ? null : prev));
             }}
           >
+            {selectedBodyId === b.id && (
+              <lineSegments>
+                <edgesGeometry args={[new THREE.BoxGeometry(Math.max(8, lx + 4), Math.max(8, ly + 4), Math.max(8, lz + 4))]} />
+                <lineBasicMaterial color="#38bdf8" />
+              </lineSegments>
+            )}
             {isHazard ? (
               b.shape === "sphere" ? (
                 <mesh castShadow receiveShadow>
@@ -938,11 +969,19 @@ export const SimViewport3D = memo(function SimViewport3D({
   onPlaybackEnd,
   liveMode = false,
   liveLatestFrameRef,
+  windMps = [0, 0, 0],
+  airDensity = 1.225,
+  dragCoeff = 0.85,
+  liftCoeff = -0.15,
+  showWindTunnel = false,
+  actuators = [],
+  onSendBodyForceToFem,
 }: SimViewportProps) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const rootTargetRef = useRef<THREE.Vector3 | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hoveredBody, setHoveredBody] = useState<HoveredSimBodyInfo | null>(null);
+  const [selectedBody, setSelectedBody] = useState<SimBodyCatalogItem | null>(null);
   const currentFrame = frames.length > 0 ? frames[Math.max(0, Math.min(frames.length - 1, frameIdx))] : null;
   const { hotspots, maxContactN, maxTorqueNm } = useMemo(() => buildFrameHotspots(currentFrame), [currentFrame]);
 
@@ -982,8 +1021,8 @@ export const SimViewport3D = memo(function SimViewport3D({
         gl={{ antialias: true, powerPreference: "high-performance" }}
         camera={{ position: [420, -420, 310], up: [0, 0, 1], fov: 42, near: 2, far: 15000 }}
       >
-        <color attach="background" args={["#0b111d"]} />
-        <StudioEnvironment isLightBg={false} shadowExtent={1100} shadowMapSize={512} />
+        <color attach="background" args={["#0e1015"]} />
+        <StudioEnvironment isLightBg={false} shadowExtent={1100} shadowMapSize={1024} />
 
         {/* Shadow-receiving ground plane underneath the Z-up grid */}
         <mesh position={[0, 0, -0.4]} receiveShadow>
@@ -1035,7 +1074,24 @@ export const SimViewport3D = memo(function SimViewport3D({
           rootTargetRef={rootTargetRef}
           containerRef={containerRef}
           onHoverBody={setHoveredBody}
+          selectedBodyId={selectedBody?.id ?? null}
+          onClickBody={setSelectedBody}
         />
+        {showWindTunnel && currentFrame && (
+          <group
+            position={[currentFrame.root_pos_mm[0], currentFrame.root_pos_mm[1], 0]}
+            scale={[1000, 1000, 1000]}
+          >
+            <WindTunnel3DOverlay
+              robotPosM={[0, 0, 0]}
+              windMps={windMps}
+              airDensity={airDensity}
+              dragCoeff={dragCoeff}
+              liftCoeff={liftCoeff}
+              dimsM={[0.26, 0.2, 0.13]}
+            />
+          </group>
+        )}
         {showForceMap && <FloorThermalFootprints frame={currentFrame} />}
         {showForceArrows && <ForceVectorsOverlay frame={currentFrame} />}
         <ContactRingIndicator frame={currentFrame} />
@@ -1047,6 +1103,98 @@ export const SimViewport3D = memo(function SimViewport3D({
           enabled={followRobot}
         />
       </Canvas>
+
+      {/* Click-to-Inspect Engineering Force & Stress Detail Card */}
+      {selectedBody && (() => {
+        const bp = currentFrame?.bodies.find((x) => x.id === selectedBody.id);
+        const fN = bp?.force_n ?? 0;
+        const lr = Math.round((bp?.load_ratio ?? 0) * 100);
+        const dims = selectedBody.dims_mm ?? [30, 30, 20];
+        const minAreaMm2 = Math.max(12, Math.min(dims[0], dims[1]) * 2.5);
+        const estStressMpa = (fN / minAreaMm2) * 1.4;
+        const sf = 42.0 / Math.max(0.05, estStressMpa);
+        const statusColor = sf < 1.0 || lr >= 85 ? "#f87171" : sf < 1.6 || lr >= 55 ? "#fbbf24" : "#4ade80";
+        const statusLabel = sf < 1.0 || lr >= 85 ? "QUÁ TẢI" : sf < 1.6 || lr >= 55 ? "CẢNH BÁO" : "AN TOÀN";
+        const matchedAct = actuators.find(
+          (a) =>
+            a.joint_name.toLowerCase().includes(selectedBody.id.toLowerCase().slice(0, 6)) ||
+            selectedBody.name.toLowerCase().includes(a.joint_name.toLowerCase().replace("joint_", "").replace("j_", "").slice(0, 6))
+        );
+        const windSpd = Math.hypot(windMps[0], windMps[1], windMps[2]);
+        const shareDragN = 0.5 * airDensity * dragCoeff * windSpd * windSpd * ((dims[1] * dims[2]) / 1e6);
+
+        return (
+          <div
+            style={{
+              position: "absolute",
+              top: 12,
+              right: 12,
+              zIndex: 32,
+              width: 268,
+              background: "rgba(9, 14, 24, 0.94)",
+              border: `1px solid ${statusColor}`,
+              borderRadius: 9,
+              padding: "10px 12px",
+              backdropFilter: "blur(10px)",
+              boxShadow: "0 12px 28px rgba(0,0,0,0.5)",
+              fontSize: 10.5,
+              color: "#e2e8f0",
+              lineHeight: 1.48,
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, marginBottom: 4 }}>
+              <b style={{ color: "#f8fafc", fontSize: 11.5 }}>{selectedBody.name}</b>
+              <button
+                className="btn"
+                style={{ padding: "1px 6px", fontSize: 9.5 }}
+                onClick={() => setSelectedBody(null)}
+              >
+                Đóng
+              </button>
+            </div>
+            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 9.5, color: "#94a3b8", marginBottom: 6 }}>
+              <span>{simRoleLabelVi(selectedBody.role)} • {dims[0].toFixed(0)}x{dims[1].toFixed(0)}x{dims[2].toFixed(0)} mm</span>
+              <span style={{ color: statusColor, fontWeight: 700 }}>{statusLabel}</span>
+            </div>
+            <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4, marginBottom: 6 }}>
+              <div style={{ background: "#0f172a", padding: "4px 6px", borderRadius: 4 }}>
+                <div style={{ fontSize: 8.5, color: "#64748b" }}>Phản lực / Tải</div>
+                <div style={{ fontWeight: 700, color: "#38bdf8" }}>{fN.toFixed(2)} N ({lr}%)</div>
+              </div>
+              <div style={{ background: "#0f172a", padding: "4px 6px", borderRadius: 4 }}>
+                <div style={{ fontSize: 8.5, color: "#64748b" }}>Ứng suất / Hệ số SF</div>
+                <div style={{ fontWeight: 700, color: statusColor }}>{estStressMpa.toFixed(1)} MPa • {sf > 9 ? ">9" : sf.toFixed(2)}x</div>
+              </div>
+            </div>
+            {matchedAct && (
+              <div style={{ background: "rgba(30,41,59,0.65)", padding: "5px 6px", borderRadius: 4, marginBottom: 6, fontSize: 9.5 }}>
+                <div style={{ fontWeight: 700, color: "#fde68a" }}>Khớp: {matchedAct.hardware_name || matchedAct.joint_name}</div>
+                <div>Peak: <b>{matchedAct.peak_torque_nm.toFixed(3)} N.m</b> | RMS: {matchedAct.rms_torque_nm.toFixed(3)} N.m</div>
+                <div>Tốc độ đỉnh: <b>{matchedAct.peak_rpm.toFixed(0)} RPM</b> | Tải: {Math.round(matchedAct.utilization_pct ?? 0)}% stall</div>
+              </div>
+            )}
+            {windSpd > 0.2 && (
+              <div style={{ background: "rgba(6,182,212,0.12)", border: "1px solid rgba(6,182,212,0.35)", padding: "4px 6px", borderRadius: 4, marginBottom: 6, fontSize: 9.5, color: "#bae6fd" }}>
+                Cản gió cục bộ ({windSpd.toFixed(1)} m/s): <b>{shareDragN.toFixed(3)} N</b>
+              </div>
+            )}
+            <div style={{ fontSize: 9.5, color: "#cbd5e1", marginBottom: 7 }}>
+              {sf < 1.2
+                ? "Khuyến nghị: tăng bề dày thành >= 4mm, thêm gân hoặc chuyển sang PETG-CF / Nhôm 6061."
+                : "Chi tiết chịu tải ổn định ở khung thời gian hiện tại."}
+            </div>
+            {onSendBodyForceToFem && (
+              <button
+                className="btn btn-primary"
+                style={{ width: "100%", justifyContent: "center", fontSize: 10, padding: "5px 8px" }}
+                onClick={() => onSendBodyForceToFem(Math.max(10, Number(fN.toFixed(1))))}
+              >
+                Đẩy lực {Math.max(10, fN).toFixed(1)} N sang FEM 3D (Tab 2)
+              </button>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Zero-lag floating hover tooltip (single DOM node outside Canvas) */}
       {hoveredBody && (

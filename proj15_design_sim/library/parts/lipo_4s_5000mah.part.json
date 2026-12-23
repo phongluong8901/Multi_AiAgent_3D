@@ -1,0 +1,11 @@
+{
+  "id": "lipo_4s_5000mah",
+  "name": "Pin LiPo 4S 14.8V 5000mAh 50C",
+  "category": "battery",
+  "step_file": "lipo_4s_5000mah.step",
+  "dimensions_mm": { "length": 138.0, "width": 44.0, "height": 34.0 },
+  "physics": { "mass_kg": 0.48, "com_mm": [0.0, 0.0, 0.0] },
+  "battery_profile": { "voltage_v": 14.8, "capacity_mah": 5000, "internal_resistance_ohm": 0.018, "max_discharge_a": 100.0 },
+  "unit_price_usd": 52.0,
+  "mate_connectors": []
+}

@@ -390,6 +390,7 @@ export type SketchEntityType =
   | "slot"
   | "polygon"
   | "spline"
+  | "curved_wall"
   | "iso_hole";
 export type SketchEntityOp = "add" | "cut";
 
@@ -409,6 +410,7 @@ export interface SketchEntity {
   length?: number;
   rotation_deg?: number;
   points?: [number, number][];
+  thickness_mm?: number;
   thread_size?: string;
   hole_fit?: string;
   exprs?: Record<string, string>;
@@ -1089,6 +1091,7 @@ export interface AdvisorRequirementsInput {
   manual_current_a?: number | null;
   manual_shock_n?: number | null;
   manual_voltage_v?: number | null;
+  mission_profile?: "navigation_slam" | "obstacle_3d_vision" | "balance_imu" | "low_cost_edu";
 }
 
 export interface AdvisorRankedMotor {
@@ -1183,6 +1186,7 @@ export interface AdvisorResult {
   batteries_ranked: AdvisorRankedBattery[];
   drivers_ranked: AdvisorRankedGeneric[];
   boards_ranked: AdvisorRankedGeneric[];
+  sensors_ranked?: AdvisorRankedGeneric[];
   materials_ranked: AdvisorRankedMaterial[];
   recommended_bundle: {
     actuator_qty: number;
@@ -1190,6 +1194,7 @@ export interface AdvisorResult {
     battery: AdvisorRankedBattery | null;
     driver: AdvisorRankedGeneric | null;
     board: AdvisorRankedGeneric | null;
+    sensor?: AdvisorRankedGeneric | null;
     material: AdvisorRankedMaterial | null;
     estimated_bom_usd: number;
     total_hardware_mass_g: number;
@@ -1238,6 +1243,24 @@ export interface SlamOcclusionReport {
   advisories: string[];
 }
 
+export interface SlamDynamicObstacle {
+  id: string;
+  label: string;
+  x: number;
+  y: number;
+  radius_m: number;
+}
+
+export interface SlamDepthFrame {
+  cols: number;
+  rows: number;
+  max_range_m: number;
+  fov_h_deg: number;
+  fov_v_deg: number;
+  min_depth_m: number;
+  matrix: number[][];
+}
+
 export interface SlamFrame {
   t_s: number;
   true_pose: [number, number, number];
@@ -1246,6 +1269,8 @@ export interface SlamFrame {
   scan_ranges_m: number[];
   odom_err_m: number;
   slam_err_m: number;
+  dynamic_obstacles?: SlamDynamicObstacle[];
+  dwa_active?: boolean;
 }
 
 export interface SlamRunResult {
@@ -1276,6 +1301,12 @@ export interface SlamRunResult {
     odom: Record<string, unknown>;
     cmd_vel: Record<string, unknown>;
   };
+  dwa_summary?: {
+    enabled: boolean;
+    evasions: number;
+    min_clearance_m: number | null;
+  };
+  depth_frame?: SlamDepthFrame;
 }
 
 export interface AiPipelineStage {

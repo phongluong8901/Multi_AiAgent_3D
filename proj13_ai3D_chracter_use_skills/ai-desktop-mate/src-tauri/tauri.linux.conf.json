@@ -1,0 +1,35 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "linux": {
+      "deb": {
+        "depends": [
+          "libwebkit2gtk-4.1-0",
+          "libgtk-3-0",
+          "libayatana-appindicator3-1",
+          "python3"
+        ],
+        "section": "utility",
+        "priority": "optional"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    },
+    "resources": {
+      "../../skills": "skills",
+      "../../mcp-tools/mcp_servers.json": "mcp-tools/mcp_servers.json",
+      "../../mcp-tools/servers/browser/*.py": "mcp-tools/servers/browser/",
+      "../../mcp-tools/servers/computer_vision/*.py": "mcp-tools/servers/computer_vision/",
+      "../../mcp-tools/servers/data_analytics/*.py": "mcp-tools/servers/data_analytics/",
+      "../../mcp-tools/servers/google_workspace/*.py": "mcp-tools/servers/google_workspace/",
+      "../../mcp-tools/servers/llm_vlm/*.py": "mcp-tools/servers/llm_vlm/",
+      "../../mcp-tools/servers/pc/*.py": "mcp-tools/servers/pc/",
+      "../../mcp-tools/servers/research/*.py": "mcp-tools/servers/research/",
+      "../../mcp-tools/servers/security_net/*.py": "mcp-tools/servers/security_net/",
+      "../../mcp-tools/servers/web_dev/*.py": "mcp-tools/servers/web_dev/",
+      "resources/python_embed": null
+    }
+  }
+}

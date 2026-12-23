@@ -53,6 +53,7 @@ import {
   ViewportTheme,
 } from "./CadViewport";
 import { FastenerLibraryModal, MaterialLibraryModal } from "./LibraryDrawers";
+import type { LiveSketch3DState, LiveSketchTool } from "./CadSketch3DLayer";
 import type {
   CadFeature,
   CadFeatureType,
@@ -289,8 +290,242 @@ export function Tab3DWorkspace({
   const [showMaterialModal, setShowMaterialModal] = useState(false);
   const [showFastenerModal, setShowFastenerModal] = useState(false);
 
-  // SolidWorks Sketch-on-Face / Offset Datum Plane inline composer
+  // SolidWorks / Fusion 360 Native 3D Direct Sketching & Push/Pull Extrude
   const [showFaceSketchPanel, setShowFaceSketchPanel] = useState(false);
+  const [liveSketch3D, setLiveSketch3D] = useState<LiveSketch3DState | null>(null);
+  const [sketchAlignTick, setSketchAlignTick] = useState<number>(0);
+
+  const openInPlaceSketch = (
+    tool: LiveSketchTool,
+    plane: "selected_face" | "XY" | "XZ" | "YZ",
+    customOrigin?: [number, number, number],
+    customNormal?: [number, number, number],
+    customLabel?: string
+  ) => {
+    let origin: [number, number, number] = [0, 0, 0];
+    let normal: [number, number, number] = [0, 0, 1];
+    let label = "Mặt đáy XY";
+    let planeType: "XY" | "XZ" | "YZ" | "CUSTOM" = "XY";
+    if (customOrigin && customNormal) {
+      origin = customOrigin;
+      normal = customNormal;
+      label = customLabel || "Mặt đã chọn";
+      planeType = "CUSTOM";
+    } else if (plane === "selected_face" && selectedFace !== null) {
+      const fm = meshData?.face_metadata?.find((f) => f.face_id === selectedFace);
+      if (fm) {
+        origin = [...(fm.cad_center_mm ?? fm.center_mm)];
+        normal = [...(fm.cad_normal ?? fm.normal)];
+        label = `Mặt #${fm.face_id}`;
+        planeType = "CUSTOM";
+      }
+    } else if (plane === "XZ") {
+      normal = [0, -1, 0];
+      label = "Mặt đứng XZ";
+      planeType = "XZ";
+    } else if (plane === "YZ") {
+      normal = [1, 0, 0];
+      label = "Mặt cạnh YZ";
+      planeType = "YZ";
+    }
+    setShowFaceSketchPanel(false);
+    setLiveSketch3D({
+      label,
+      origin,
+      normal,
+      planeType,
+      tool,
+      entities: [],
+      draftPts: [],
+      gridSnapMm: 5,
+      wallThickMm: 4.0,
+      cornerRadiusMm: 2.0,
+      holeThread: "M3",
+      op: "boss",
+      heightMm: 18,
+      draftDeg: 0,
+      symmetric: false,
+      throughAll: false,
+      flipNormal: false,
+    });
+    setSketchAlignTick((t) => t + 1);
+    onStatus(`[INFO] Đang vẽ 3D trực tiếp trên ${label} — Chuột trái: Vẽ / Kéo mũi tên đùn | Chuột phải: Xoay 3D`);
+  };
+
+  const commitLiveSketchToSolid = () => {
+    if (!liveSketch3D) return;
+    let finalEnts = [...liveSketch3D.entities];
+    if (finalEnts.length === 0 && liveSketch3D.draftPts.length >= 2) {
+      if (liveSketch3D.tool === "curved_wall") {
+        finalEnts = [
+          {
+            id: `sk3_cw_${Math.random().toString(36).slice(2, 6)}`,
+            type: "curved_wall",
+            op: liveSketch3D.op === "cut" ? "cut" : "add",
+            points: liveSketch3D.draftPts,
+            thickness_mm: liveSketch3D.wallThickMm,
+          },
+        ];
+      } else if (liveSketch3D.tool === "spline" && liveSketch3D.draftPts.length >= 3) {
+        finalEnts = [
+          {
+            id: `sk3_sp_${Math.random().toString(36).slice(2, 6)}`,
+            type: "spline",
+            op: liveSketch3D.op === "cut" ? "cut" : "add",
+            points: liveSketch3D.draftPts,
+          },
+        ];
+      } else if (liveSketch3D.tool === "line" && liveSketch3D.draftPts.length >= 3) {
+        finalEnts = [
+          {
+            id: `sk3_pg_${Math.random().toString(36).slice(2, 6)}`,
+            type: "polygon",
+            op: liveSketch3D.op === "cut" ? "cut" : "add",
+            points: liveSketch3D.draftPts,
+          },
+        ];
+      }
+    }
+    if (finalEnts.length === 0) return;
+    const skId = `sk_ip_${Math.random().toString(36).slice(2, 7)}`;
+    const norm: [number, number, number] = liveSketch3D.flipNormal
+      ? [-liveSketch3D.normal[0], -liveSketch3D.normal[1], -liveSketch3D.normal[2]]
+      : [...liveSketch3D.normal];
+    const newSk: CadSketch = {
+      id: skId,
+      name: `Sketch ${liveSketch3D.label}`,
+      entities: finalEnts,
+      plane: liveSketch3D.planeType,
+      plane_origin: liveSketch3D.origin,
+      plane_normal: norm,
+    };
+    const featId = `f_ip_${Math.random().toString(36).slice(2, 7)}`;
+    const newFeat: CadFeature =
+      liveSketch3D.op === "revolve"
+        ? {
+            id: featId,
+            name: `Xoay tròn trên ${liveSketch3D.label}`,
+            type: "revolve_boss",
+            sketch_id: skId,
+            revolve_axis: "Z",
+            angle_deg: 360,
+          }
+        : liveSketch3D.op === "boss"
+          ? {
+              id: featId,
+              name: `Đùn trên ${liveSketch3D.label} (+${liveSketch3D.heightMm}mm)`,
+              type: "extrude_boss",
+              sketch_id: skId,
+              plane: liveSketch3D.planeType,
+              custom_origin: liveSketch3D.planeType === "CUSTOM" ? liveSketch3D.origin : undefined,
+              custom_normal: liveSketch3D.planeType === "CUSTOM" ? norm : undefined,
+              height_mm: Math.max(0.5, liveSketch3D.heightMm),
+              z_offset_mm: 0,
+              draft_deg: liveSketch3D.draftDeg,
+              symmetric: liveSketch3D.symmetric,
+              apply_sketch_cuts: true,
+            }
+          : {
+              id: featId,
+              name: `Khoét trên ${liveSketch3D.label}`,
+              type: "extrude_cut",
+              sketch_id: skId,
+              plane: liveSketch3D.planeType,
+              custom_origin: liveSketch3D.planeType === "CUSTOM" ? liveSketch3D.origin : undefined,
+              custom_normal: liveSketch3D.planeType === "CUSTOM" ? norm : undefined,
+              through_all: liveSketch3D.throughAll,
+              depth_mm: Math.max(0.5, liveSketch3D.heightMm),
+            };
+    setFeatUndoStack((prev) => [...prev.slice(-24), features]);
+    setFeatRedoStack([]);
+    onPatchActivePart({
+      sketches: [...sketches, newSk],
+      activeSketchId: skId,
+      features: [...features, newFeat],
+    });
+    setSelectedFeatureId(featId);
+    const doneLabel = liveSketch3D.label;
+    const doneH = liveSketch3D.heightMm;
+    setLiveSketch3D(null);
+    onStatus(`[SUCCESS] Đã dựng khối 3D trực tiếp từ ${doneLabel} (${doneH} mm)`);
+  };
+
+  // Keyboard shortcuts while live 3D sketching (Enter, Esc, Space Normal-To)
+  useEffect(() => {
+    if (!liveSketch3D) return;
+    const onKey = (ev: KeyboardEvent) => {
+      const tag = (ev.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (ev.key === "Escape") {
+        if (liveSketch3D.draftPts.length > 0) {
+          setLiveSketch3D((prev) => (prev ? { ...prev, draftPts: [] } : null));
+        } else {
+          setLiveSketch3D(null);
+        }
+      } else if (ev.key === "Enter") {
+        if (liveSketch3D.draftPts.length >= 2) {
+          setLiveSketch3D((prev) => {
+            if (!prev) return null;
+            if (prev.tool === "curved_wall" && prev.draftPts.length >= 2) {
+              return {
+                ...prev,
+                entities: [
+                  ...prev.entities,
+                  {
+                    id: `sk3_cw_${Math.random().toString(36).slice(2, 6)}`,
+                    type: "curved_wall",
+                    op: prev.op === "cut" ? "cut" : "add",
+                    points: prev.draftPts,
+                    thickness_mm: prev.wallThickMm,
+                  },
+                ],
+                draftPts: [],
+              };
+            }
+            if (prev.tool === "spline" && prev.draftPts.length >= 3) {
+              return {
+                ...prev,
+                entities: [
+                  ...prev.entities,
+                  {
+                    id: `sk3_sp_${Math.random().toString(36).slice(2, 6)}`,
+                    type: "spline",
+                    op: prev.op === "cut" ? "cut" : "add",
+                    points: prev.draftPts,
+                  },
+                ],
+                draftPts: [],
+              };
+            }
+            if (prev.tool === "line" && prev.draftPts.length >= 3) {
+              return {
+                ...prev,
+                entities: [
+                  ...prev.entities,
+                  {
+                    id: `sk3_pg_${Math.random().toString(36).slice(2, 6)}`,
+                    type: "polygon",
+                    op: prev.op === "cut" ? "cut" : "add",
+                    points: prev.draftPts,
+                  },
+                ],
+                draftPts: [],
+              };
+            }
+            return prev;
+          });
+        } else if (liveSketch3D.entities.length > 0) {
+          commitLiveSketchToSolid();
+        }
+      } else if (ev.key === " ") {
+        ev.preventDefault();
+        setSketchAlignTick((t) => t + 1);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveSketch3D]);
   const [fpSource, setFpSource] = useState<"selected_face" | "XY" | "XZ" | "YZ">("selected_face");
   const [fpOffsetMm, setFpOffsetMm] = useState<number>(0);
   const [fpFlipNormal, setFpFlipNormal] = useState<boolean>(false);
@@ -324,7 +559,84 @@ export function Tab3DWorkspace({
   const [slicerLayerMm, setSlicerLayerMm] = useState<number>(0.2);
   const [slicerWalls, setSlicerWalls] = useState<number>(3);
   const [slicerBusy, setSlicerBusy] = useState<boolean>(false);
+  const [overhangBusy, setOverhangBusy] = useState<boolean>(false);
+  const [overhangRes, setOverhangRes] = useState<{
+    threshold_deg: number;
+    overhang_area_mm2: number;
+    overhang_pct: number;
+    needs_support: boolean;
+    status: string;
+    advice: string;
+  } | null>(null);
+
+  const runOverhangCheck = async () => {
+    if (!cadResponse || cadResponse.vertices.length < 9 || overhangBusy) return;
+    setOverhangBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/overhang-analysis`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          vertices: Array.from(cadResponse.vertices),
+          indices: Array.from(cadResponse.indices),
+          threshold_deg: 45,
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = await res.json();
+      setOverhangRes(data);
+      onStatus(data.advice);
+    } catch {
+      onStatus("Không phân tích được góc nhô Overhang FDM.");
+    } finally {
+      setOverhangBusy(false);
+    }
+  };
   const [slicerRes, setSlicerRes] = useState<SlicerResult | null>(null);
+  const [cncToolDia, setCncToolDia] = useState<number>(3.0);
+  const [cncMat, setCncMat] = useState<string>("alu_6061");
+  const [cncBusy, setCncBusy] = useState<boolean>(false);
+  const [cncInfo, setCncInfo] = useState<{ filename: string; cutting_speed_m_min: number; est_time_min: number; num_passes: number } | null>(null);
+
+  const exportCncGcode = async () => {
+    if (!cadResponse || cncBusy) return;
+    setCncBusy(true);
+    try {
+      const dims = cadResponse.physics?.dimensions_mm ?? [100, 60, 4];
+      const res = await fetch(`${API_BASE}/api/cad/cnc-gcode`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          length_mm: dims[0],
+          width_mm: dims[1],
+          thickness_mm: Math.max(1, dims[2]),
+          tool_dia_mm: cncToolDia,
+          material: cncMat,
+          part_name: activePart.name.replace(/[^a-zA-Z0-9_-]+/g, "_") || "robocad_part",
+        }),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      setCncInfo({
+        filename: d.filename,
+        cutting_speed_m_min: d.stats.cutting_speed_m_min,
+        est_time_min: d.stats.est_time_min,
+        num_passes: d.stats.num_passes,
+      });
+      const blob = new Blob([d.gcode], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = d.filename;
+      a.click();
+      URL.revokeObjectURL(url);
+      onStatus(`[SUCCESS] Đã xuất G-code CNC 3 trục: ${d.filename} (${d.stats.est_time_min} phút)`);
+    } catch {
+      onStatus("[ERROR] Không sinh được G-code CNC 3 trục.");
+    } finally {
+      setCncBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (suggestedFemForceN && suggestedFemForceN > 0) {
@@ -1269,6 +1581,14 @@ export function Tab3DWorkspace({
             </button>
           )}
           <button
+            className="tool-btn"
+            style={{ borderColor: "#22c55e", color: "#86efac" }}
+            onClick={() => openInPlaceSketch("curved_wall", selectedFace !== null ? "selected_face" : "XY")}
+            title="Vẽ trực tiếp đường cong / thành cong hoặc biên dạng 2D ngay trong Tab 2 rồi kéo dày"
+          >
+            <Spline size={12} /> Vẽ Mặt cong
+          </button>
+          <button
             className={`tool-btn ${showAccessories ? "active" : ""}`}
             onClick={() => setShowAccessories((v) => !v)}
           >
@@ -1281,7 +1601,7 @@ export function Tab3DWorkspace({
               onClick={onOpenTechnicalDrawing}
               title="Xuất/Xem ngay Bản vẽ kỹ thuật ISO 3 Hình chiếu + 3D cho chi tiết này"
             >
-              <FileText size={12} /> Bản vẽ 3 Mặt
+              <FileText size={12} /> Xuất 2D (3 Mặt + 3D)
             </button>
           )}
           <button
@@ -3272,6 +3592,28 @@ export function Tab3DWorkspace({
                     </div>
                   </div>
                 )}
+                <button
+                  className="btn"
+                  style={{ fontSize: 10.5, borderColor: "#f59e0b", color: "#fde68a" }}
+                  disabled={isEmpty3D || overhangBusy}
+                  onClick={runOverhangCheck}
+                >
+                  {overhangBusy ? "Đang quét Overhang..." : "Kiểm tra Overhang (>45 deg)"}
+                </button>
+                {overhangRes && (
+                  <div
+                    style={{
+                      padding: "5px 7px",
+                      borderRadius: 5,
+                      fontSize: 10,
+                      background: overhangRes.needs_support ? "rgba(146,64,14,0.28)" : "rgba(20,83,45,0.28)",
+                      border: `1px solid ${overhangRes.needs_support ? "rgba(245,158,11,0.45)" : "rgba(34,197,94,0.4)"}`,
+                      color: overhangRes.needs_support ? "#fde68a" : "#86efac",
+                    }}
+                  >
+                    <b>{overhangRes.overhang_pct.toFixed(1)}%</b> ({overhangRes.overhang_area_mm2.toFixed(1)} mm2) — {overhangRes.advice}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -3286,6 +3628,31 @@ export function Tab3DWorkspace({
               <button className="btn" style={{ flex: 1 }} disabled={isEmpty3D} onClick={() => onExport("3mf")}>3MF</button>
               <button className="btn" style={{ flex: 1 }} disabled={isEmpty3D} onClick={() => onExport("dxf")}>DXF</button>
               <button className="btn btn-primary" style={{ flex: 1 }} disabled={isEmpty3D} onClick={() => onExport("step")}>STEP</button>
+            </div>
+            <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #1e293b", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 10, fontWeight: 700, color: "#93c5fd" }}>CAM Phay CNC 3 trục (GRBL / Fanuc .nc)</div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 78px", gap: 4 }}>
+                <select className="select" value={cncMat} onChange={(e) => setCncMat(e.target.value)}>
+                  <option value="alu_6061">Nhôm 6061-T6</option>
+                  <option value="pom_delrin">Nhựa POM/Delrin</option>
+                  <option value="carbon_fr4">Carbon / FR4</option>
+                  <option value="plywood">Plywood / MDF</option>
+                </select>
+                <select className="select" value={cncToolDia} onChange={(e) => setCncToolDia(Number(e.target.value))}>
+                  <option value={2}>D2 mm</option>
+                  <option value={3}>D3 mm</option>
+                  <option value={4}>D4 mm</option>
+                  <option value={6}>D6 mm</option>
+                </select>
+              </div>
+              <button className="btn" disabled={isEmpty3D || cncBusy} onClick={exportCncGcode} style={{ fontSize: 10.5, borderColor: "#38bdf8", color: "#bae6fd" }}>
+                {cncBusy ? "Đang sinh G-code..." : "Xuất G-code Phay CNC (.nc)"}
+              </button>
+              {cncInfo && (
+                <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
+                  {cncInfo.num_passes} lớp | Vc={cncInfo.cutting_speed_m_min} m/ph | ~{cncInfo.est_time_min} phút
+                </div>
+              )}
             </div>
           </div>
         </aside>
@@ -3322,36 +3689,37 @@ export function Tab3DWorkspace({
             </div>
           )}
 
-          {isEmpty3D && !engineError && (
+          {isEmpty3D && !engineError && !liveSketch3D && (
             <div
               style={{
                 position: "absolute",
-                top: "50%",
+                top: 12,
                 left: "50%",
-                transform: "translate(-50%, -50%)",
+                transform: "translateX(-50%)",
                 zIndex: 15,
-                background: "rgba(17, 22, 31, 0.9)",
-                border: "1px solid #222a36",
-                borderRadius: 10,
-                padding: "16px 20px",
-                textAlign: "center",
-                maxWidth: 360,
+                background: "rgba(15, 23, 42, 0.88)",
+                border: "1px solid #334155",
+                borderRadius: 999,
+                padding: "6px 14px",
+                display: "flex",
+                alignItems: "center",
+                gap: 8,
+                fontSize: 11.5,
+                color: "#e2e8f0",
+                backdropFilter: "blur(8px)",
+                boxShadow: "0 6px 20px rgba(0,0,0,0.35)",
               }}
             >
-              <div style={{ fontWeight: 600, fontSize: 13.5, color: "#eef2f6", marginBottom: 6 }}>
-                Chi tiết "{activePart.name}" chưa có khối 3D
-              </div>
-              <div style={{ fontSize: 12, color: "#94a3b8", marginBottom: 12 }}>
-                Vẽ biên dạng ở Tab 1 rồi bấm <b>Đùn khối</b>, hoặc tạo trực tiếp vỏ cong hữu cơ bằng <b>Vỏ cong (Loft)</b> / <b>Quét cong (Sweep)</b> ngay tại Tab 2.
-              </div>
-              <div className="btn-row" style={{ justifyContent: "center" }}>
-                <button className="btn btn-primary" onClick={createCurvedShellStarter}>
-                  <Sparkles size={13} /> Tạo Vỏ cong Robot mẫu (Loft + Shell)
-                </button>
-                <button className="btn" onClick={onBackTo2D}>
-                  Mở Tab 1 — Bản vẽ 2D
-                </button>
-              </div>
+              <span style={{ color: "#7dd3fc", fontWeight: 600 }}>
+                Click trực tiếp mặt phẳng XY / XZ / YZ trong không gian 3D để bắt đầu vẽ
+              </span>
+              <span className="tool-divider" />
+              <button className="btn btn-primary" style={{ padding: "3px 9px", fontSize: 10.5 }} onClick={() => openInPlaceSketch("curved_wall", "XY")}>
+                <Spline size={12} /> Vẽ Mặt cong
+              </button>
+              <button className="btn" style={{ padding: "3px 9px", fontSize: 10.5 }} onClick={createCurvedShellStarter}>
+                <Sparkles size={12} /> Vỏ mẫu
+              </button>
             </div>
           )}
 
@@ -3470,22 +3838,36 @@ export function Tab3DWorkspace({
               <span style={{ color: "#38bdf8", fontWeight: 700 }}>
                 Mặt #{selectedFaceMeta.face_id} ({selectedFaceMeta.is_planar ? "Phẳng" : "Cong"} • {selectedFaceMeta.area_mm2.toFixed(0)} mm²)
               </span>
-              {onStartFreeformFaceSketch && (
-                <button
-                  className="btn btn-primary"
-                  style={{ padding: "3px 9px", fontSize: 11 }}
-                  onClick={() =>
-                    onStartFreeformFaceSketch({
-                      faceId: selectedFaceMeta.face_id,
-                      label: `Mặt #${selectedFaceMeta.face_id}`,
-                      origin: selectedFaceMeta.cad_center_mm ?? selectedFaceMeta.center_mm,
-                      normal: selectedFaceMeta.cad_normal ?? selectedFaceMeta.normal,
-                    })
-                  }
-                >
-                  <PenTool size={11} /> Vẽ tự do 2D trên mặt này
-                </button>
-              )}
+              <button
+                className="btn btn-primary"
+                style={{ padding: "3px 9px", fontSize: 11 }}
+                onClick={() =>
+                  openInPlaceSketch(
+                    "rect",
+                    "selected_face",
+                    selectedFaceMeta.cad_center_mm ?? selectedFaceMeta.center_mm,
+                    selectedFaceMeta.cad_normal ?? selectedFaceMeta.normal,
+                    `Mặt #${selectedFaceMeta.face_id}`
+                  )
+                }
+              >
+                <PenTool size={11} /> Vẽ trực tiếp trên mặt này
+              </button>
+              <button
+                className="btn"
+                style={{ padding: "3px 9px", fontSize: 11, borderColor: "#22c55e", color: "#86efac" }}
+                onClick={() =>
+                  openInPlaceSketch(
+                    "curved_wall",
+                    "selected_face",
+                    selectedFaceMeta.cad_center_mm ?? selectedFaceMeta.center_mm,
+                    selectedFaceMeta.cad_normal ?? selectedFaceMeta.normal,
+                    `Mặt #${selectedFaceMeta.face_id}`
+                  )
+                }
+              >
+                <Spline size={11} /> Vẽ mặt cong
+              </button>
               <button
                 className="btn"
                 style={{ padding: "3px 9px", fontSize: 11 }}
@@ -3702,7 +4084,7 @@ export function Tab3DWorkspace({
                 >
                   Đảo chiều
                 </button>
-                {onStartFreeformFaceSketch && activePlaneFrames && (
+                {activePlaneFrames && (
                   <button
                     className="btn"
                     style={{ fontSize: 10.5, borderColor: "#38bdf8", color: "#7dd3fc" }}
@@ -3711,17 +4093,17 @@ export function Tab3DWorkspace({
                         fpSource === "selected_face" && selectedFace !== null
                           ? `Mặt #${selectedFace}`
                           : `${fpSource}${fpOffsetMm !== 0 ? ` (${fpOffsetMm > 0 ? "+" : ""}${fpOffsetMm}mm)` : ""}`;
-                      setShowFaceSketchPanel(false);
-                      onStartFreeformFaceSketch({
-                        faceId: fpSource === "selected_face" ? selectedFace : null,
-                        label,
-                        origin: activePlaneFrames.cad.origin,
-                        normal: activePlaneFrames.cad.normal,
-                      });
+                      openInPlaceSketch(
+                        "curved_wall",
+                        "selected_face",
+                        activePlaneFrames.cad.origin,
+                        activePlaneFrames.cad.normal,
+                        label
+                      );
                     }}
-                    title="Mở AutoCAD 2D để vẽ biên dạng bất kỳ (Spline, Đa giác, Lỗ ISO...) rồi đùn đúng lên mặt phẳng này"
+                    title="Mở Sketcher ngay trong Tab 2 để vẽ mặt cong / spline / đa giác rồi kéo dày"
                   >
-                    <PenTool size={11} /> Vẽ tự do
+                    <PenTool size={11} /> Sketch tại chỗ
                   </button>
                 )}
                 <button className="btn btn-primary" style={{ flex: 1, fontSize: 11 }} onClick={handleApplyFaceSketchFeature}>
@@ -4109,6 +4491,13 @@ export function Tab3DWorkspace({
                   viewportTheme={viewportTheme}
                   showGrid={showGrid}
                   datumPlane={activeDatumPlane}
+                  showOriginPlanes={isEmpty3D}
+                  onSelectOriginPlane={(pl) => openInPlaceSketch("rect", pl)}
+                  liveSketch3D={liveSketch3D}
+                  onUpdateLiveSketch3D={(updater) =>
+                    setLiveSketch3D((prev) => (prev ? updater(prev) : prev))
+                  }
+                  sketchAlignTick={sketchAlignTick}
                   focusCenter={physics?.com_mm}
                   focusSize={focusSize}
                   showComAndSupport={false}
@@ -4116,6 +4505,289 @@ export function Tab3DWorkspace({
               </>
             );
           })()}
+          {/* Fusion 360 / SolidWorks Translucent Floating Sketch Toolbar + Push/Pull PropertyManager */}
+          {liveSketch3D && (
+            <>
+              <div
+                style={{
+                  position: "absolute",
+                  top: 10,
+                  left: "50%",
+                  transform: "translateX(-50%)",
+                  zIndex: 28,
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 4,
+                  padding: "5px 8px",
+                  borderRadius: 10,
+                  background: "rgba(9, 15, 29, 0.90)",
+                  border: "1px solid rgba(56, 189, 248, 0.55)",
+                  backdropFilter: "blur(10px)",
+                  boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+                  flexWrap: "nowrap",
+                  maxWidth: "96%",
+                  overflowX: "auto",
+                }}
+              >
+                <span style={{ fontSize: 10.5, fontWeight: 700, color: "#7dd3fc", paddingRight: 6, whiteSpace: "nowrap" }}>
+                  {liveSketch3D.label}
+                </span>
+                {(
+                  [
+                    { id: "orbit", label: "Xoay 3D" },
+                    { id: "line", label: "Đoạn thẳng" },
+                    { id: "rect", label: "Chữ nhật" },
+                    { id: "circle", label: "Tròn" },
+                    { id: "spline", label: "Cong kín" },
+                    { id: "curved_wall", label: "Thành cong" },
+                    { id: "slot", label: "Rãnh" },
+                    { id: "iso_hole", label: "Lỗ ISO" },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    className={`btn ${liveSketch3D.tool === t.id ? "btn-primary" : ""}`}
+                    style={{ fontSize: 10.5, padding: "3px 7px", whiteSpace: "nowrap" }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, tool: t.id, draftPts: [] } : p))}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+                <span className="tool-divider" />
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 6px" }}
+                  onClick={() => setLiveSketch3D((p) => (p ? { ...p, gridSnapMm: p.gridSnapMm === 5 ? 1 : 5 } : p))}
+                  title="Đổi bước bắt lưới"
+                >
+                  <Grid size={11} /> {liveSketch3D.gridSnapMm}mm
+                </button>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 6px" }}
+                  onClick={() => setSketchAlignTick((t) => t + 1)}
+                  title="Nhìn vuông góc vào mặt đang vẽ (Space)"
+                >
+                  Vuông góc
+                </button>
+                {liveSketch3D.draftPts.length >= 2 && (
+                  <button
+                    className="btn"
+                    style={{ fontSize: 10, padding: "3px 7px", borderColor: "#facc15", color: "#fef08a" }}
+                    onClick={() => {
+                      const ev = new KeyboardEvent("keydown", { key: "Enter" });
+                      window.dispatchEvent(ev);
+                    }}
+                  >
+                    Chốt nét ({liveSketch3D.draftPts.length})
+                  </button>
+                )}
+                {liveSketch3D.entities.length > 0 && (
+                  <button
+                    className="btn"
+                    style={{ fontSize: 10, padding: "3px 6px" }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, entities: p.entities.slice(0, -1) } : p))}
+                    title="Xóa biên dạng vừa vẽ"
+                  >
+                    <Undo2 size={11} />
+                  </button>
+                )}
+                <button
+                  className="btn btn-primary"
+                  style={{ fontSize: 10.5, padding: "4px 10px", background: "#16a34a", borderColor: "#22c55e", fontWeight: 700, whiteSpace: "nowrap" }}
+                  disabled={liveSketch3D.entities.length === 0 && liveSketch3D.draftPts.length < 2}
+                  onClick={commitLiveSketchToSolid}
+                >
+                  Hoàn tất 3D
+                </button>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10.5, padding: "4px 7px" }}
+                  onClick={() => setLiveSketch3D(null)}
+                  title="Hủy (Esc)"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+
+              {/* Right-floating translucent PropertyManager pill */}
+              <div
+                style={{
+                  position: "absolute",
+                  top: 62,
+                  right: 12,
+                  zIndex: 27,
+                  width: 214,
+                  background: "rgba(9, 15, 29, 0.88)",
+                  border: "1px solid #334155",
+                  borderRadius: 9,
+                  padding: 9,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  fontSize: 10.5,
+                  color: "#e2e8f0",
+                  backdropFilter: "blur(10px)",
+                  boxShadow: "0 10px 28px rgba(0,0,0,0.45)",
+                }}
+              >
+                <div style={{ fontWeight: 700, color: "#7dd3fc", fontSize: 10.5 }}>
+                  Đẩy / Kéo khối 3D (Push-Pull)
+                </div>
+                <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
+                  Kéo mũi tên xanh ngay trên mô hình 3D hoặc nhập số chính xác bên dưới. Chuột phải để xoay góc nhìn.
+                </div>
+                <div className="segmented" style={{ width: "100%" }}>
+                  <button
+                    className={`seg-btn ${liveSketch3D.op === "boss" ? "active" : ""}`}
+                    style={{ flex: 1, fontSize: 10 }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "boss" } : p))}
+                  >
+                    + Khối
+                  </button>
+                  <button
+                    className={`seg-btn ${liveSketch3D.op === "cut" ? "active" : ""}`}
+                    style={{ flex: 1, fontSize: 10 }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "cut" } : p))}
+                  >
+                    - Cắt
+                  </button>
+                  <button
+                    className={`seg-btn ${liveSketch3D.op === "revolve" ? "active" : ""}`}
+                    style={{ flex: 1, fontSize: 10 }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "revolve" } : p))}
+                  >
+                    Xoay
+                  </button>
+                </div>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+                  <label className="field-label">
+                    <span>Cao/Sâu (mm)</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={0.5}
+                      max={250}
+                      className="input"
+                      value={liveSketch3D.heightMm}
+                      onChange={(e) =>
+                        setLiveSketch3D((p) =>
+                          p ? { ...p, heightMm: Math.max(0.5, Number(e.target.value) || 10) } : p
+                        )
+                      }
+                    />
+                  </label>
+                  <label className="field-label">
+                    <span>Vát Draft (deg)</span>
+                    <input
+                      type="number"
+                      step={1}
+                      min={-30}
+                      max={30}
+                      className="input"
+                      value={liveSketch3D.draftDeg}
+                      onChange={(e) =>
+                        setLiveSketch3D((p) => (p ? { ...p, draftDeg: Number(e.target.value) || 0 } : p))
+                      }
+                    />
+                  </label>
+                </div>
+                {liveSketch3D.tool === "curved_wall" && (
+                  <label className="field-label">
+                    <span>Độ dày thành cong (mm)</span>
+                    <input
+                      type="number"
+                      step={0.5}
+                      min={1}
+                      max={30}
+                      className="input"
+                      value={liveSketch3D.wallThickMm}
+                      onChange={(e) =>
+                        setLiveSketch3D((p) =>
+                          p ? { ...p, wallThickMm: Math.max(1, Number(e.target.value) || 4) } : p
+                        )
+                      }
+                    />
+                  </label>
+                )}
+                <div style={{ display: "flex", gap: 8, flexWrap: "wrap", fontSize: 10 }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={liveSketch3D.symmetric}
+                      onChange={(e) => setLiveSketch3D((p) => (p ? { ...p, symmetric: e.target.checked } : p))}
+                    />
+                    Đối xứng
+                  </label>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={liveSketch3D.flipNormal}
+                      onChange={(e) => setLiveSketch3D((p) => (p ? { ...p, flipNormal: e.target.checked } : p))}
+                    />
+                    Đảo chiều
+                  </label>
+                </div>
+                <div style={{ display: "flex", gap: 4 }}>
+                  <button
+                    className="btn"
+                    style={{ flex: 1, fontSize: 10 }}
+                    onClick={() =>
+                      setLiveSketch3D((p) =>
+                        p
+                          ? {
+                              ...p,
+                              entities: [
+                                ...p.entities,
+                                {
+                                  id: `sk3_qc_${Math.random().toString(36).slice(2, 6)}`,
+                                  type: "rect",
+                                  op: p.op === "cut" ? "cut" : "add",
+                                  x: 0,
+                                  y: 0,
+                                  width: 60,
+                                  height: 40,
+                                  corner_radius: 4,
+                                },
+                              ],
+                            }
+                          : p
+                      )
+                    }
+                  >
+                    + Khối 60x40
+                  </button>
+                  <button
+                    className="btn"
+                    style={{ flex: 1, fontSize: 10 }}
+                    onClick={() =>
+                      setLiveSketch3D((p) =>
+                        p
+                          ? {
+                              ...p,
+                              entities: [
+                                ...p.entities,
+                                {
+                                  id: `sk3_qd_${Math.random().toString(36).slice(2, 6)}`,
+                                  type: "circle",
+                                  op: p.op === "cut" ? "cut" : "add",
+                                  x: 0,
+                                  y: 0,
+                                  radius: 16,
+                                },
+                              ],
+                            }
+                          : p
+                      )
+                    }
+                  >
+                    + Tròn Ø32
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
         </main>
       </div>
 
@@ -4146,21 +4818,22 @@ export function Tab3DWorkspace({
             <div style={{ padding: "4px 8px", fontSize: 10.5, fontWeight: 700, color: "#38bdf8", borderBottom: "1px solid #1e293b", marginBottom: 2 }}>
               Mặt #{ctxMenu.faceId}{meta ? ` (${meta.is_planar ? "Phẳng" : "Cong"} • ${meta.area_mm2.toFixed(0)} mm²)` : ""}
             </div>
-            {meta && onStartFreeformFaceSketch && (
+            {meta && (
               <button
                 className="tool-btn"
                 style={{ justifyContent: "flex-start" }}
                 onClick={() => {
                   setCtxMenu(null);
-                  onStartFreeformFaceSketch({
-                    faceId: meta.face_id,
-                    label: `Mặt #${meta.face_id}`,
-                    origin: meta.cad_center_mm ?? meta.center_mm,
-                    normal: meta.cad_normal ?? meta.normal,
-                  });
+                  openInPlaceSketch(
+                    "rect",
+                    "selected_face",
+                    meta.cad_center_mm ?? meta.center_mm,
+                    meta.cad_normal ?? meta.normal,
+                    `Mặt #${meta.face_id}`
+                  );
                 }}
               >
-                <PenTool size={12} color="#38bdf8" /> Vẽ tự do 2D trên mặt #{ctxMenu.faceId}
+                <PenTool size={12} color="#38bdf8" /> Vẽ trực tiếp trên mặt #{ctxMenu.faceId}
               </button>
             )}
             <button

@@ -15,6 +15,7 @@ from plugins.controllers.ik_quadruped import QuadrupedIKController
 from plugins.controllers.mecanum import MecanumController
 from plugins.controllers.onnx_runner import ONNXPolicyController
 
+from .aero_tunnel import compute_wind_tunnel_analysis
 from .mjcf_exporter import assembly_to_mjcf, inject_hazards_into_worldbody
 
 
@@ -564,6 +565,8 @@ def run_mujoco_simulation(
     hazards: list[dict[str, Any]] | None = None,
     impact_material: dict[str, Any] | None = None,
     shell_wall_mm: float = 2.5,
+    wind_mps: list[float] | None = None,
+    drag_coeff: float = 0.85,
 ) -> dict[str, Any]:
     """Run MuJoCo 4-Block physics simulation with sensors, voltage sag, trajectory & BOM sizing."""
     wc = weight_config or {}
@@ -726,6 +729,18 @@ def run_mujoco_simulation(
         for idx, j in enumerate(actuated_joints)
     ]
     total_mass_sim_kg = float(np.sum(model.body_mass[1:])) if model.nbody > 1 else 0.5
+    wind_vec = np.array(
+        [
+            float(wind_mps[0]) if wind_mps and len(wind_mps) > 0 else 0.0,
+            float(wind_mps[1]) if wind_mps and len(wind_mps) > 1 else 0.0,
+            float(wind_mps[2]) if wind_mps and len(wind_mps) > 2 else 0.0,
+        ],
+        dtype=np.float64,
+    )
+    eff_cd = max(0.0, min(2.5, float(drag_coeff)))
+    root_bid = 1 if model.nbody > 1 else 0
+    peak_aero_drag_n = 0.0
+    ref_area_m2 = max(0.015, min(0.6, 0.04 * (total_mass_sim_kg ** 0.5)))
 
     for step in range(steps):
         t = step * dt
@@ -742,6 +757,18 @@ def run_mujoco_simulation(
             buf.append(float(targets.get(jn, 0.0)))
             if idx < model.nu:
                 data.ctrl[idx] = delayed_cmd * voltage_scale
+
+        # Quadratic aerodynamic wind/drag force: F = -0.5 * rho * Cd * A * |v_rel| * v_rel
+        if root_bid > 0 and (float(np.linalg.norm(wind_vec)) > 1e-4 or eff_cd > 0.0):
+            v_body = np.array(data.qvel[:3], dtype=np.float64) if len(data.qvel) >= 3 else np.zeros(3)
+            v_rel = v_body - wind_vec
+            speed_rel = float(np.linalg.norm(v_rel))
+            if speed_rel > 1e-4:
+                f_aero = -0.5 * float(air_density) * eff_cd * ref_area_m2 * speed_rel * v_rel
+                data.xfrc_applied[root_bid, :3] = f_aero
+                f_mag = float(np.linalg.norm(f_aero))
+                if f_mag > peak_aero_drag_n:
+                    peak_aero_drag_n = f_mag
 
         mujoco.mj_step(model, data)
 
@@ -1054,6 +1081,18 @@ def run_mujoco_simulation(
             "avg_speed_mps": round(final_displacement_m / max(0.1, duration_s), 3),
             "max_tilt_deg": round(max_tilt_deg, 1),
             "odom_drift_mm": round(odom_drift_mm, 1),
+            "peak_aero_drag_n": round(peak_aero_drag_n, 3),
+            "wind_mps": [round(float(x), 2) for x in wind_vec.tolist()],
+            "drag_coeff": round(eff_cd, 2),
+            "aero_report": compute_wind_tunnel_analysis(
+                dims_mm=[240.0, 180.0, 120.0],
+                mass_kg=total_mass_sim_kg,
+                wind_mps=wind_vec.tolist(),
+                robot_speed_mps=final_displacement_m / max(0.1, duration_s),
+                air_density=air_density,
+                drag_coeff=eff_cd,
+                include_streamlines=False,
+            ),
             "advisories": advisories,
         },
         "policy_runtime_info": policy_runtime_info,

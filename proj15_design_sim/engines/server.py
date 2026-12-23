@@ -48,11 +48,13 @@ from engines.assembly_engine.mate_system import (
 from engines.assembly_engine.mesh_collision import (
     check_assembly_mesh_collisions,
     export_assembly_3d_file,
+    export_assembly_step_file,
 )
 from engines.assembly_engine.mjcf_loader import (
     build_technical_drawing_from_mesh,
     discover_mjcf_templates,
     export_3view_production_dxf,
+    export_3view_production_dxf_from_mesh,
     import_mjcf_template_zip,
     load_generic_mjcf_template,
     load_official_microduck,
@@ -74,6 +76,7 @@ from engines.cad_kernel.library_manager import (
     upsert_material_profile,
 )
 from engines.cad_kernel.parametric_cad import (
+    analyze_fdm_overhangs,
     apply_print_orientation,
     export_mesh_and_physics,
     export_part_file,
@@ -81,10 +84,13 @@ from engines.cad_kernel.parametric_cad import (
     import_dxf_to_sketch_entities,
     pack_mesh_binary,
 )
+from engines.cad_kernel.cnc_cam import CNC_MATERIALS, generate_cnc_gcode
 from engines.cad_kernel.standards import (
+    ISO_286_FITS,
     ISO_METRIC_FASTENERS,
     MANUFACTURING_PROCESSES,
     build_fastener_placements,
+    compute_iso286_fit,
     resolve_hole_spec,
     run_dfm_validation,
 )
@@ -94,6 +100,16 @@ from engines.fea_calculix.fea_solver import (
     run_real_3d_fem_gmsh,
 )
 from engines.bom_exporter import export_bom_file
+from engines.math_lab.kalman_filter import KALMAN_PRESETS, run_kalman_filter_sim
+from engines.math_lab.robotics_toolbox import (
+    ROBOTICS_3D_PRESETS,
+    compute_fk_chain,
+    compute_jacobian,
+    extract_dh_from_assembly,
+    plan_robotics_trajectory,
+    solve_ik_dls,
+    verify_robotics_firmware_cpp,
+)
 from engines.math_lab.solver import (
     MATH_PRESETS,
     auto_tune_pid,
@@ -102,6 +118,7 @@ from engines.math_lab.solver import (
     load_deployed_controller,
     run_math_simulation,
     save_deployed_controller,
+    verify_generated_code,
 )
 from engines.report_exporter import (
     compare_snapshots,
@@ -110,13 +127,27 @@ from engines.report_exporter import (
     save_snapshot,
 )
 from engines.sizing_advisor.advisor import recommend_components_and_materials
+from engines.pcb_eda import (
+    PCB_PRESETS,
+    build_pcb_from_assembly,
+    compute_ipc2221_trace,
+    export_pcb_manufacturing_pack,
+    list_footprint_catalog,
+    route_pcb_2layer,
+    run_pcb_erc_drc,
+)
 from engines.slam_sandbox.slam_engine import (
     MAP_PRESETS,
     export_slam_map,
     plan_astar_path,
+    render_rgbd_depth_frame,
     run_slam_simulation,
 )
-from engines.sim_mujoco.calibration import calibrate_material_profile
+from engines.sim_mujoco.aero_tunnel import compute_wind_tunnel_analysis
+from engines.sim_mujoco.calibration import (
+    calibrate_material_profile,
+    compare_hil_experimental_log,
+)
 from engines.sim_mujoco.gazebo_exporter import (
     export_gazebo_sdf_xml,
     export_urdf_xml,
@@ -173,8 +204,11 @@ app.add_middleware(
         "http://localhost:1420",
         "http://127.0.0.1:18472",
         "http://localhost:18472",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+        "tauri://localhost",
     ],
-    allow_origin_regex=r"^http://(127\.0\.0\.1|localhost)(:\d+)?$",
+    allow_origin_regex=r"^(https?://(127\.0\.0\.1|localhost|tauri\.localhost)(:\d+)?|tauri://localhost)$",
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -296,6 +330,8 @@ class DomainSweepRequest(BaseModel):
     hazards: list[dict[str, Any]] = Field(default_factory=list)
     impact_material_id: str = "PETG_Tough"
     shell_wall_mm: float = 2.5
+    wind_mps: list[float] | None = None
+    drag_coeff: float = 0.85
     custom_controller_id: str | None = None
     duration_s: float = 1.0
 
@@ -350,6 +386,8 @@ class SimulationRequest(BaseModel):
     hazards: list[dict[str, Any]] = Field(default_factory=list)
     impact_material_id: str = "PETG_Tough"
     shell_wall_mm: float = 2.5
+    wind_mps: list[float] | None = None
+    drag_coeff: float = 0.85
 
 
 class PolicyUploadRequest(BaseModel):
@@ -465,6 +503,79 @@ class SlamRunRequest(BaseModel):
     gyro_bias_rps: float = 0.015
     robot_speed_mps: float = 0.45
     seed: int = 42
+    dynamic_obstacles: list[dict[str, Any]] | None = None
+    enable_dwa: bool = True
+
+
+class SlamDepthFrameRequest(BaseModel):
+    robot_pose: list[float]
+    static_obstacles: list[dict[str, Any]] = Field(default_factory=list)
+    dynamic_obstacles: list[dict[str, Any]] | None = None
+    fov_h_deg: float = 87.0
+    fov_v_deg: float = 58.0
+    cols: int = 48
+    rows: int = 18
+    max_range_m: float = 6.0
+
+
+class CncGcodeRequest(BaseModel):
+    length_mm: float = 100.0
+    width_mm: float = 60.0
+    thickness_mm: float = 4.0
+    holes: list[dict[str, Any]] = Field(default_factory=list)
+    tool_dia_mm: float = 3.0
+    flutes: int = 2
+    material: str = "alu_6061"
+    spindle_rpm: int | None = None
+    feed_mm_min: float | None = None
+    stepdown_mm: float | None = None
+    include_tabs: bool = True
+    part_name: str = "robocad_part"
+
+
+class HilCompareRequest(BaseModel):
+    sim_result: dict[str, Any] | None = None
+    csv_text: str
+
+
+class WindTunnelRequest(BaseModel):
+    dims_mm: list[float] = Field(default_factory=lambda: [240.0, 180.0, 120.0])
+    mass_kg: float = 1.8
+    wind_mps: list[float] = Field(default_factory=lambda: [-10.0, 0.0, 0.0])
+    robot_speed_mps: float = 0.5
+    air_density: float = 1.225
+    drag_coeff: float = 0.85
+    lift_coeff: float = -0.15
+
+
+class KalmanSimRequest(BaseModel):
+    preset_id: str = "imu_attitude_ekf"
+    params: dict[str, float] | None = None
+    duration_s: float | None = None
+    dt_s: float | None = None
+    seed: int = 42
+
+
+class PcbFromAssemblyRequest(BaseModel):
+    assembly_items: list[dict[str, Any]] | None = None
+    preset_id: str | None = None
+    board_w_mm: float | None = None
+    board_h_mm: float | None = None
+    copper_oz: float = 1.0
+    temp_rise_c: float = 20.0
+
+
+class PcbDocRequest(BaseModel):
+    doc: dict[str, Any]
+    filename: str = "robocad_pcb"
+
+
+class PcbIpc2221Request(BaseModel):
+    current_a: float = 5.0
+    copper_oz: float = 1.0
+    temp_rise_c: float = 20.0
+    length_mm: float = 50.0
+    layer: str = "external"
 
 
 class SlamExportRequest(BaseModel):
@@ -1522,6 +1633,31 @@ class TechnicalDrawingMeshRequest(BaseModel):
     indices: list[int]
 
 
+class Export3ViewMeshDxfRequest(BaseModel):
+    vertices: list[float]
+    indices: list[int]
+    part_name: str = "Part"
+    drawing_code: str = "RC-01"
+    tolerance_note: str = "ISO 2768-mK"
+
+
+@app.post("/api/cad/export-3view-dxf-mesh")
+def post_export_3view_dxf_mesh(req: Export3ViewMeshDxfRequest) -> dict[str, Any]:
+    if len(req.vertices) < 9 or len(req.indices) < 3:
+        raise HTTPException(status_code=400, detail="Mesh 3D rỗng, chưa thể xuất DXF 3 hình chiếu.")
+    try:
+        return export_3view_production_dxf_from_mesh(
+            vertices=req.vertices,
+            indices=req.indices,
+            part_name=req.part_name,
+            out_dir=EXPORTS_DIR,
+            drawing_code=req.drawing_code,
+            tolerance_note=req.tolerance_note,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi xuất DXF 3 mặt từ khối 3D: {exc}") from exc
+
+
 @app.post("/api/cad/technical-drawing")
 def post_build_technical_drawing(req: TechnicalDrawingMeshRequest) -> dict[str, Any]:
     if len(req.vertices) < 9 or len(req.indices) < 3:
@@ -1786,6 +1922,8 @@ def run_sim(req: SimulationRequest) -> dict[str, Any]:
             hazards=req.hazards,
             impact_material=imp_mat,
             shell_wall_mm=req.shell_wall_mm,
+            wind_mps=req.wind_mps,
+            drag_coeff=req.drag_coeff,
         )
     except (RuntimeError, FileNotFoundError, ValueError) as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -2049,11 +2187,241 @@ def post_mathlab_deploy(req: MathLabDeployRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+class MathLabVerifyCodeRequest(BaseModel):
+    lang: str = "matlab_m"
+    code: str
+    name: str = "Custom Model"
+    target_controller_kind: str = "custom"
+    params: dict[str, float] = Field(default_factory=dict)
+    states: list[dict[str, Any]] = Field(default_factory=list)
+    control_expr: str = "0"
+    aux_exprs: dict[str, str] = Field(default_factory=dict)
+    dt_s: float = 0.002
+    duration_s: float = 2.0
+    primary_state: str | None = None
+    ref_key: str | None = None
+
+
+@app.post("/api/mathlab/verify-code")
+def post_mathlab_verify_code(req: MathLabVerifyCodeRequest) -> dict[str, Any]:
+    try:
+        return verify_generated_code(
+            lang=req.lang,
+            code=req.code,
+            name=req.name,
+            params=req.params,
+            states=req.states,
+            control_expr=req.control_expr,
+            aux_exprs=req.aux_exprs,
+            dt_s=req.dt_s,
+            duration_s=req.duration_s,
+            target_controller_kind=req.target_controller_kind,
+            primary_state=req.primary_state,
+            ref_key=req.ref_key,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        print(f"[ERROR] MathLab SIL verify error: {exc}")
+        raise HTTPException(status_code=500, detail=f"Lỗi kiểm chứng code MathLab: {exc}") from exc
+
+
+class RoboticsFkRequest(BaseModel):
+    dh_links: list[dict[str, Any]]
+    q_rad: list[float]
+
+
+class RoboticsIkRequest(BaseModel):
+    dh_links: list[dict[str, Any]]
+    target_pos_m: list[float]
+    target_rpy_deg: list[float] | None = None
+    q_init: list[float] | None = None
+    solve_orientation: bool = False
+
+
+class RoboticsPlanRequest(BaseModel):
+    name: str = "Robot 3D"
+    dh_links: list[dict[str, Any]]
+    waypoints: list[dict[str, Any]]
+    space: str = "joint"
+    solve_orientation: bool = False
+    payload_kg: float = 0.0
+    dt_s: float = 0.025
+    obstacles_3d: list[dict[str, Any]] | None = None
+
+
+class RoboticsFromAssemblyRequest(BaseModel):
+    items: list[dict[str, Any]]
+
+
+class OverhangAnalysisRequest(BaseModel):
+    vertices: list[float]
+    indices: list[int]
+    threshold_deg: float = 45.0
+
+
+class AssemblyExportStepRequest(BaseModel):
+    filename: str = "robocad_assembly"
+    items: list[dict[str, Any]]
+
+
+class ProjectBundleRequest(BaseModel):
+    project_name: str = "robocad_project"
+    state_json: dict[str, Any] = Field(default_factory=dict)
+
+
+class RoboticsVerifyFirmwareRequest(BaseModel):
+    stm32_header_code: str
+    ref_frames: list[dict[str, Any]]
+
+
+@app.get("/api/mathlab/robotics/presets")
+def get_mathlab_robotics_presets() -> dict[str, Any]:
+    return {"presets": list(ROBOTICS_3D_PRESETS.values())}
+
+
+@app.post("/api/mathlab/robotics/fk")
+def post_mathlab_robotics_fk(req: RoboticsFkRequest) -> dict[str, Any]:
+    import math as _math
+
+    if len(req.dh_links) == 0:
+        raise HTTPException(status_code=400, detail="Danh sách khớp DH trống.")
+    if len(req.q_rad) != len(req.dh_links):
+        raise HTTPException(status_code=400, detail="Số góc khớp q_rad phải bằng số khớp DH.")
+    try:
+        fk = compute_fk_chain(req.dh_links, req.q_rad)
+        jac = compute_jacobian(req.dh_links, req.q_rad, fk)
+        q_deg = [
+            round(float(v), 4)
+            if str(req.dh_links[i].get("joint_type", "revolute")) == "prismatic"
+            else round(_math.degrees(float(v)), 2)
+            for i, v in enumerate(req.q_rad)
+        ]
+        return {
+            "q_rad": [round(float(v), 6) for v in req.q_rad],
+            "q_deg": q_deg,
+            "joint_positions": [[round(float(c), 5) for c in pt] for pt in fk["joint_positions"]],
+            "joint_axes": [[round(float(c), 5) for c in ax] for ax in fk["joint_axes"]],
+            "ee_pos": [round(float(v), 5) for v in fk["ee_pos"]],
+            "ee_rpy_deg": fk["ee_rpy_deg"],
+            "ee_axes": fk["ee_axes"],
+            "ee_matrix": fk["ee_matrix"],
+            "manipulability": jac["manipulability"],
+            "sigma_min": jac["sigma_min"],
+            "singularity_warning": jac["singularity_warning"],
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi tính FK 3D: {exc}") from exc
+
+
+@app.post("/api/mathlab/robotics/ik")
+def post_mathlab_robotics_ik(req: RoboticsIkRequest) -> dict[str, Any]:
+    try:
+        return solve_ik_dls(
+            dh_links=req.dh_links,
+            target_pos_m=req.target_pos_m,
+            target_rpy_deg=req.target_rpy_deg,
+            q_init=req.q_init,
+            solve_orientation=req.solve_orientation,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        print(f"[ERROR] Robotics IK error: {exc}")
+        raise HTTPException(status_code=500, detail=f"Lỗi giải IK 3D: {exc}") from exc
+
+
+@app.post("/api/mathlab/robotics/plan")
+def post_mathlab_robotics_plan(req: RoboticsPlanRequest) -> dict[str, Any]:
+    try:
+        return plan_robotics_trajectory(
+            name=req.name,
+            dh_links=req.dh_links,
+            waypoints=req.waypoints,
+            space=req.space,
+            solve_orientation=req.solve_orientation,
+            payload_kg=req.payload_kg,
+            dt_s=req.dt_s,
+            obstacles_3d=req.obstacles_3d,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        print(f"[ERROR] Robotics plan error: {exc}")
+        raise HTTPException(status_code=500, detail=f"Lỗi quy hoạch quỹ đạo 3D: {exc}") from exc
+
+
+@app.post("/api/mathlab/robotics/from-assembly")
+def post_mathlab_robotics_from_assembly(req: RoboticsFromAssemblyRequest) -> dict[str, Any]:
+    try:
+        return extract_dh_from_assembly(req.items)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi trích xuất DH từ Tab 3: {exc}") from exc
+
+
+@app.post("/api/cad/overhang-analysis")
+def post_cad_overhang_analysis(req: OverhangAnalysisRequest) -> dict[str, Any]:
+    return analyze_fdm_overhangs(req.vertices, req.indices, req.threshold_deg)
+
+
+@app.post("/api/assembly/export-step")
+def post_assembly_export_step(req: AssemblyExportStepRequest) -> dict[str, Any]:
+    try:
+        return export_assembly_step_file(req.items, EXPORTS_DIR, req.filename)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi xuất STEP đa thân: {exc}") from exc
+
+
+@app.post("/api/project/export-bundle")
+def post_project_export_bundle(req: ProjectBundleRequest) -> dict[str, Any]:
+    import base64
+    import re
+    import zipfile
+
+    safe = re.sub(r"[^a-zA-Z0-9_-]+", "_", (req.project_name or "robocad_project").strip()).strip("_") or "robocad_project"
+    EXPORTS_DIR.mkdir(parents=True, exist_ok=True)
+    zip_path = EXPORTS_DIR / f"{safe}.robocad.zip"
+    manifest = (
+        f"RoboCAD Studio v5.0 Unified Project Bundle\n"
+        f"Project: {req.project_name}\n"
+        f"Format: robocad-bundle-v1 (7 tabs unified)\n"
+    )
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("project_state.json", json.dumps(req.state_json, indent=2, ensure_ascii=False))
+        zf.writestr("README_MANIFEST.txt", manifest)
+    raw = zip_path.read_bytes()
+    return {
+        "status": "exported",
+        "filename": zip_path.name,
+        "path": str(zip_path),
+        "size_bytes": len(raw),
+        "content_base64": base64.b64encode(raw).decode("ascii"),
+    }
+
+
+@app.post("/api/mathlab/robotics/verify-firmware")
+def post_mathlab_robotics_verify_firmware(req: RoboticsVerifyFirmwareRequest) -> dict[str, Any]:
+    try:
+        return verify_robotics_firmware_cpp(
+            stm32_header_code=req.stm32_header_code,
+            ref_frames=req.ref_frames,
+        )
+    except Exception as exc:
+        print(f"[ERROR] Robotics firmware SIL error: {exc}")
+        raise HTTPException(status_code=500, detail=f"Lỗi kiểm chứng firmware C++: {exc}") from exc
+
+
 @app.post("/api/mathlab/export-code")
 def post_mathlab_export_code(req: MathLabExportCodeRequest) -> dict[str, Any]:
     ext = req.ext.lower().lstrip(".")
-    if ext not in ("m", "h", "py"):
-        raise HTTPException(status_code=400, detail="Định dạng xuất hỗ trợ: .m, .h, .py")
+    if ext not in ("m", "h", "py", "ino", "c"):
+        raise HTTPException(status_code=400, detail="Định dạng xuất hỗ trợ: .m, .h, .py, .ino, .c")
     if not req.code.strip():
         raise HTTPException(status_code=400, detail="Nội dung mã nguồn rỗng.")
     safe_name = "".join(ch for ch in req.filename if ch.isalnum() or ch in ("_", "-")) or "robocad_mathlab"
@@ -2118,12 +2486,148 @@ def post_slam_run(req: SlamRunRequest) -> dict[str, Any]:
             gyro_bias_rps=req.gyro_bias_rps,
             robot_speed_mps=req.robot_speed_mps,
             seed=req.seed,
+            dynamic_obstacles=req.dynamic_obstacles,
+            enable_dwa=req.enable_dwa,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         print(f"[ERROR] SLAM simulation failed: {exc}")
         raise HTTPException(status_code=500, detail=f"Lỗi mô phỏng SLAM Tab 7: {exc}") from exc
+
+
+@app.post("/api/slam/depth-frame")
+def post_slam_depth_frame(req: SlamDepthFrameRequest) -> dict[str, Any]:
+    return render_rgbd_depth_frame(
+        robot_pose=req.robot_pose,
+        static_obstacles=req.static_obstacles,
+        dynamic_obstacles=req.dynamic_obstacles,
+        fov_h_deg=req.fov_h_deg,
+        fov_v_deg=req.fov_v_deg,
+        cols=req.cols,
+        rows=req.rows,
+        max_range_m=req.max_range_m,
+    )
+
+
+# ---------- v6.0 Production Upgrades: GD&T ISO 286, CNC CAM, HIL, Kalman/EKF & Tab 8 PCB EDA ----------
+
+
+@app.get("/api/cad/iso286-fit")
+def get_iso286_fit(
+    nominal_mm: float = 8.0,
+    fit_code: str = "H7/g6",
+    iso2768_grade: str = "m",
+) -> dict[str, Any]:
+    return {
+        **compute_iso286_fit(nominal_mm=nominal_mm, fit_code=fit_code, iso2768_grade=iso2768_grade),
+        "available_fits": {k: v["label"] for k, v in ISO_286_FITS.items()},
+    }
+
+
+@app.post("/api/cad/cnc-gcode")
+def post_cnc_gcode(req: CncGcodeRequest) -> dict[str, Any]:
+    return {
+        **generate_cnc_gcode(
+            length_mm=req.length_mm,
+            width_mm=req.width_mm,
+            thickness_mm=req.thickness_mm,
+            holes=req.holes,
+            tool_dia_mm=req.tool_dia_mm,
+            flutes=req.flutes,
+            material=req.material,
+            spindle_rpm=req.spindle_rpm,
+            feed_mm_min=req.feed_mm_min,
+            stepdown_mm=req.stepdown_mm,
+            include_tabs=req.include_tabs,
+            part_name=req.part_name,
+        ),
+        "materials": {k: v["label"] for k, v in CNC_MATERIALS.items()},
+    }
+
+
+@app.post("/api/sim/hil-compare")
+def post_hil_compare(req: HilCompareRequest) -> dict[str, Any]:
+    try:
+        return compare_hil_experimental_log(req.sim_result, req.csv_text)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/sim/wind-tunnel")
+def post_wind_tunnel(req: WindTunnelRequest) -> dict[str, Any]:
+    return compute_wind_tunnel_analysis(
+        dims_mm=req.dims_mm,
+        mass_kg=req.mass_kg,
+        wind_mps=req.wind_mps,
+        robot_speed_mps=req.robot_speed_mps,
+        air_density=req.air_density,
+        drag_coeff=req.drag_coeff,
+        lift_coeff=req.lift_coeff,
+        include_streamlines=True,
+    )
+
+
+@app.get("/api/mathlab/kalman/presets")
+def get_kalman_presets() -> dict[str, Any]:
+    return {"presets": list(KALMAN_PRESETS.values())}
+
+
+@app.post("/api/mathlab/kalman/simulate")
+def post_kalman_simulate(req: KalmanSimRequest) -> dict[str, Any]:
+    return run_kalman_filter_sim(
+        preset_id=req.preset_id,
+        params=req.params,
+        duration_s=req.duration_s,
+        dt_s=req.dt_s,
+        seed=req.seed,
+    )
+
+
+@app.get("/api/pcb/presets")
+def get_pcb_presets() -> dict[str, Any]:
+    return {"presets": list(PCB_PRESETS.values())}
+
+
+@app.get("/api/pcb/catalog")
+def get_pcb_catalog() -> dict[str, Any]:
+    return {"catalog": list_footprint_catalog()}
+
+
+@app.post("/api/pcb/from-assembly")
+def post_pcb_from_assembly(req: PcbFromAssemblyRequest) -> dict[str, Any]:
+    return build_pcb_from_assembly(
+        assembly_items=req.assembly_items,
+        preset_id=req.preset_id,
+        board_w_mm=req.board_w_mm,
+        board_h_mm=req.board_h_mm,
+        copper_oz=req.copper_oz,
+        temp_rise_c=req.temp_rise_c,
+    )
+
+
+@app.post("/api/pcb/route-and-check")
+def post_pcb_route_and_check(req: PcbDocRequest) -> dict[str, Any]:
+    return route_pcb_2layer(req.doc)
+
+
+@app.post("/api/pcb/ipc2221")
+def post_pcb_ipc2221(req: PcbIpc2221Request) -> dict[str, Any]:
+    return compute_ipc2221_trace(
+        current_a=req.current_a,
+        copper_oz=req.copper_oz,
+        temp_rise_c=req.temp_rise_c,
+        length_mm=req.length_mm,
+        layer=req.layer,
+    )
+
+
+@app.post("/api/pcb/export-pack")
+def post_pcb_export_pack(req: PcbDocRequest) -> dict[str, Any]:
+    try:
+        return export_pcb_manufacturing_pack(req.doc, EXPORTS_DIR, filename=req.filename)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi xuất gói sản xuất PCB/Gerber: {exc}") from exc
 
 
 @app.post("/api/slam/export-map")
@@ -2509,5 +3013,13 @@ def serve_desktop_index() -> Response:
 
 
 if __name__ == "__main__":
+    import socket
+
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as _s:
+        if _s.connect_ex(("127.0.0.1", 18472)) == 0:
+            print("[WARN] Port 18472 is already in use by another RoboCAD sidecar/desktop process.")
+            print("[INFO] Close the old process first or open http://127.0.0.1:18472/health to verify.")
+            raise SystemExit(0)
     print("[INFO] Starting RoboCAD Studio Engineering Sidecar v5.0 on http://127.0.0.1:18472")
-    uvicorn.run(app, host="127.0.0.1", port=18472, log_level="warning")
+    print("[INFO] Health check: http://127.0.0.1:18472/health")
+    uvicorn.run(app, host="127.0.0.1", port=18472, log_level="info")
