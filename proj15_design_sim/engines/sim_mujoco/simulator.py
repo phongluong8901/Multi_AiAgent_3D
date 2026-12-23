@@ -1095,7 +1095,7 @@ def run_mujoco_simulation(
             ),
             "advisories": advisories,
         },
-        "policy_runtime_info": policy_runtime_info,
+        "policy_runtime_info": controller.runtime_info() if hasattr(controller, "runtime_info") else policy_runtime_info,
         "impact_assessment": compute_impact_failure_assessment(
             peak_impact_force_n=peak_contact_force_n,
             peak_accel_g=peak_accel_g,
@@ -1601,7 +1601,7 @@ def run_native_mjcf_simulation(
             "odom_drift_mm": 0.0,
             "advisories": advisories,
         },
-        "policy_runtime_info": policy_runtime_info,
+        "policy_runtime_info": controller.runtime_info() if hasattr(controller, "runtime_info") else policy_runtime_info,
         "impact_assessment": compute_impact_failure_assessment(
             peak_impact_force_n=peak_contact_force_n,
             peak_accel_g=max(peak_accel_g, min(120.0, peak_contact_force_n / max(0.2, total_mass_kg * 9.81))),
@@ -2087,7 +2087,7 @@ def run_native_orion_simulation(
             "odom_drift_mm": 0.0,
             "advisories": advisories,
         },
-        "policy_runtime_info": policy_runtime_info,
+        "policy_runtime_info": controller.runtime_info() if hasattr(controller, "runtime_info") else policy_runtime_info,
         "impact_assessment": compute_impact_failure_assessment(
             peak_impact_force_n=peak_contact_force_n,
             peak_accel_g=max(peak_accel_g, min(120.0, peak_contact_force_n / max(0.3, total_mass_kg * 9.81))),

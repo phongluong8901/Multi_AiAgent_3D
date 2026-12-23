@@ -270,3 +270,194 @@ def load_robot_templates(templates_dir: Path) -> dict[str, dict[str, Any]]:
         except (OSError, json.JSONDecodeError):
             continue
     return templates
+
+
+def _rodrigues_rotate(
+    vec: list[float], axis: list[float], angle_rad: float
+) -> list[float]:
+    """Rotate 3D vector `vec` around unit `axis` by `angle_rad` using Rodrigues formula."""
+    ax, ay, az = axis
+    nlen = math.sqrt(ax * ax + ay * ay + az * az) or 1.0
+    kx, ky, kz = ax / nlen, ay / nlen, az / nlen
+    ca = math.cos(angle_rad)
+    sa = math.sin(angle_rad)
+    vx, vy, vz = vec
+    dot = kx * vx + ky * vy + kz * vz
+    cx = ky * vz - kz * vy
+    cy = kz * vx - kx * vz
+    cz = kx * vy - ky * vx
+    return [
+        vx * ca + cx * sa + kx * dot * (1.0 - ca),
+        vy * ca + cy * sa + ky * dot * (1.0 - ca),
+        vz * ca + cz * sa + kz * dot * (1.0 - ca),
+    ]
+
+
+def solve_assembly_mates(
+    parts: list[dict[str, Any]],
+    mates: list[dict[str, Any]],
+    max_iters: int = 24,
+) -> dict[str, Any]:
+    """Multi-constraint Gauss-Seidel kinematic mate solver (SolidWorks-style).
+
+    Supports:
+      - `coincident`: flush faces along `axis` (X/Y/Z) with optional `offset_mm`
+      - `concentric`: align two perpendicular coordinates to parent centerline
+      - `distance`: enforce exact spacing `distance_mm` along `axis`
+      - `revolute`: rotate child around parent `anchor_mm` + `axis` by `angle_deg`
+    """
+    if not parts:
+        return {
+            "solved_parts": [],
+            "residual_mm": 0.0,
+            "iterations": 0,
+            "over_constrained": False,
+            "conflicts": [],
+            "estimated_dof": 0,
+            "mate_count": 0,
+        }
+
+    # Build working copies indexed by uid / id
+    part_map: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for idx, p in enumerate(parts):
+        pid = str(p.get("uid") or p.get("id") or f"part_{idx}")
+        pos = p.get("pos_mm") or [0.0, 0.0, 0.0]
+        rot = p.get("rot_deg") or [0.0, 0.0, 0.0]
+        dims = p.get("dimensions_mm") or {}
+        part_map[pid] = {
+            **p,
+            "_id": pid,
+            "pos_mm": [float(pos[0]), float(pos[1]), float(pos[2])],
+            "rot_deg": [float(rot[0]), float(rot[1]), float(rot[2])],
+            "_dims": [
+                float(dims.get("length", 40.0)),
+                float(dims.get("width", 40.0)),
+                float(dims.get("height", 20.0)),
+            ],
+            "_grounded": bool(p.get("grounded", False)),
+        }
+        order.append(pid)
+
+    # First part is implicitly grounded if none explicitly marked
+    if not any(v["_grounded"] for v in part_map.values()):
+        part_map[order[0]]["_grounded"] = True
+
+    axis_vec_map = {"X": [1.0, 0.0, 0.0], "Y": [0.0, 1.0, 0.0], "Z": [0.0, 0.0, 1.0]}
+    axis_idx_map = {"X": 0, "Y": 1, "Z": 2}
+
+    dof_removed = 0
+    conflicts: list[dict[str, Any]] = []
+    residual = 0.0
+    iters_done = 0
+
+    for it in range(max(1, min(60, int(max_iters)))):
+        iters_done = it + 1
+        max_err = 0.0
+        for m in mates:
+            p_id = str(m.get("parentUid") or m.get("parent") or "")
+            c_id = str(m.get("childUid") or m.get("child") or "")
+            if p_id not in part_map or c_id not in part_map or p_id == c_id:
+                continue
+            parent = part_map[p_id]
+            child = part_map[c_id]
+            kind = str(m.get("kind") or "coincident").lower().strip()
+            axis_name = str(m.get("axis") or "Z").upper().strip()
+            a_idx = axis_idx_map.get(axis_name, 2)
+            p_pos = parent["pos_mm"]
+            c_pos = child["pos_mm"]
+            p_dim = parent["_dims"]
+            c_dim = child["_dims"]
+
+            if kind in ("coincident", "rigid"):
+                off = float(m.get("offset_mm", 0.0))
+                target = p_pos[a_idx] + (p_dim[a_idx] + c_dim[a_idx]) * 0.5 + off
+                err = abs(target - c_pos[a_idx])
+                max_err = max(max_err, err)
+                if not child["_grounded"]:
+                    c_pos[a_idx] = target
+                elif not parent["_grounded"]:
+                    parent["pos_mm"][a_idx] -= (target - c_pos[a_idx])
+
+            elif kind == "concentric":
+                for k in range(3):
+                    if k == a_idx:
+                        continue
+                    err = abs(p_pos[k] - c_pos[k])
+                    max_err = max(max_err, err)
+                    if not child["_grounded"]:
+                        c_pos[k] = p_pos[k]
+                    elif not parent["_grounded"]:
+                        parent["pos_mm"][k] = c_pos[k]
+
+            elif kind == "distance":
+                dist = float(m.get("distance_mm", 10.0))
+                target = p_pos[a_idx] + dist
+                err = abs(target - c_pos[a_idx])
+                max_err = max(max_err, err)
+                if not child["_grounded"]:
+                    c_pos[a_idx] = target
+                elif not parent["_grounded"]:
+                    parent["pos_mm"][a_idx] = c_pos[a_idx] - dist
+
+            elif kind == "revolute":
+                ang_deg = float(m.get("angle_deg", m.get("angleDeg", 0.0)))
+                anchor = m.get("anchor_mm") or p_pos
+                if len(anchor) >= 3 and not child["_grounded"]:
+                    rel = [c_pos[k] - float(anchor[k]) for k in range(3)]
+                    if it == 0:
+                        rot_rel = _rodrigues_rotate(rel, axis_vec_map.get(axis_name, [0.0, 0.0, 1.0]), math.radians(ang_deg))
+                        child["pos_mm"] = [float(anchor[k]) + rot_rel[k] for k in range(3)]
+                        child["rot_deg"][a_idx] = float(m.get("baseRotDeg", [0.0, 0.0, 0.0])[a_idx]) + ang_deg
+
+        residual = round(max_err, 4)
+        if max_err < 1e-3 and it >= 1:
+            break
+
+    # Count DOF removed & detect conflicting same-axis mates on same child
+    axis_locks: dict[tuple[str, str], list[str]] = {}
+    for m in mates:
+        c_id = str(m.get("childUid") or m.get("child") or "")
+        kind = str(m.get("kind") or "coincident").lower().strip()
+        axis_name = str(m.get("axis") or "Z").upper().strip()
+        if kind == "rigid":
+            dof_removed += 6
+        elif kind == "revolute":
+            dof_removed += 5
+        elif kind == "concentric":
+            dof_removed += 4
+        else:
+            dof_removed += 1
+            axis_locks.setdefault((c_id, axis_name), []).append(kind)
+
+    for (c_id, axis_name), kinds in axis_locks.items():
+        if len(kinds) >= 2 and residual > 0.05:
+            conflicts.append({
+                "child": c_id,
+                "axis": axis_name,
+                "kinds": kinds,
+                "message": f"Chi tiết '{c_id}' bị khóa quá mức trên trục {axis_name} ({', '.join(kinds)}) — sai số dư {residual:.3f} mm.",
+            })
+
+    total_possible_dof = max(0, (len(order) - 1) * 6)
+    estimated_dof = max(0, total_possible_dof - dof_removed)
+
+    solved_parts = []
+    for pid in order:
+        item = part_map[pid]
+        solved_parts.append({
+            "uid": pid,
+            "pos_mm": [round(x, 3) for x in item["pos_mm"]],
+            "rot_deg": [round(x, 2) for x in item["rot_deg"]],
+            "grounded": item["_grounded"],
+        })
+
+    return {
+        "solved_parts": solved_parts,
+        "residual_mm": residual,
+        "iterations": iters_done,
+        "over_constrained": len(conflicts) > 0,
+        "conflicts": conflicts,
+        "estimated_dof": estimated_dof,
+        "mate_count": len(mates),
+    }

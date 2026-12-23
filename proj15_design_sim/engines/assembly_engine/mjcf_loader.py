@@ -2861,6 +2861,7 @@ def export_3view_production_dxf_from_mesh(
     out_dir: Path,
     drawing_code: str = "RC-01",
     tolerance_note: str = "ISO 2768-mK",
+    manual_annotations: list[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
     """Generate a 1:1 mm 4-quadrant ISO First-Angle AutoCAD DXF directly from any Tab 2 3D B-Rep mesh."""
     import ezdxf
@@ -2880,6 +2881,8 @@ def export_3view_production_dxf_from_mesh(
     doc.layers.add("HOLES", color=4)
     doc.layers.add("CENTERLINES", color=1, linetype="CENTER")
     doc.layers.add("DIMENSIONS", color=3)
+    doc.layers.add("MANUAL_DIM", color=4)
+    doc.layers.add("GDT_CALLOUT", color=2)
     doc.layers.add("TITLEBLOCK", color=5)
 
     L, W, H = ortho["dims_mm"]
@@ -2933,6 +2936,49 @@ def export_3view_production_dxf_from_mesh(
     _draw_view("front_xz", *pos_front, f"FRONT VIEW (XZ) - {part_name}")
     _draw_view("side_yz", *pos_side, "SIDE VIEW (YZ)")
     _draw_view("top_xy", *pos_top, "TOP VIEW (XY)")
+
+    # Write Paperspace Manual Linear Dimensions & ISO 1101 GD&T Callouts
+    view_origins = {
+        "front_xz": pos_front,
+        "side_yz": pos_side,
+        "top_xy": pos_top,
+    }
+    for ann in (manual_annotations or []):
+        vk = str(ann.get("viewKey", "front_xz"))
+        ox, oy = view_origins.get(vk, pos_front)
+        kind = str(ann.get("kind", "dim_linear"))
+        if kind == "dim_linear":
+            p1 = ann.get("p1") or [0.0, 0.0]
+            p2 = ann.get("p2") or [0.0, 0.0]
+            x1, y1 = ox + float(p1[0]), oy + float(p1[1])
+            x2, y2 = ox + float(p2[0]), oy + float(p2[1])
+            dist = math.hypot(x2 - x1, y2 - y1)
+            tol_txt = str(ann.get("label", "")).strip()
+            dim_text = f"{dist:.2f} mm {tol_txt}".strip()
+            nx, ny = (-(y2 - y1) / max(1e-6, dist), (x2 - x1) / max(1e-6, dist))
+            off = 6.0
+            dx1, dy1 = x1 + nx * off, y1 + ny * off
+            dx2, dy2 = x2 + nx * off, y2 + ny * off
+            msp.add_line((x1, y1), (dx1, dy1), dxfattribs={"layer": "MANUAL_DIM"})
+            msp.add_line((x2, y2), (dx2, dy2), dxfattribs={"layer": "MANUAL_DIM"})
+            msp.add_line((dx1, dy1), (dx2, dy2), dxfattribs={"layer": "MANUAL_DIM"})
+            msp.add_text(
+                dim_text,
+                height=2.4,
+                dxfattribs={"layer": "MANUAL_DIM", "insert": ((dx1 + dx2) * 0.5, (dy1 + dy2) * 0.5 + 1.2)},
+            )
+        elif kind == "gdt_callout":
+            p1 = ann.get("p1") or [0.0, 0.0]
+            x1, y1 = ox + float(p1[0]), oy + float(p1[1])
+            lx, ly = x1 + 14.0, y1 + 12.0
+            text_val = str(ann.get("label", "[perp|0.05|A]")).strip()
+            msp.add_line((x1, y1), (lx, ly), dxfattribs={"layer": "GDT_CALLOUT"})
+            msp.add_line((lx, ly), (lx + 24.0, ly), dxfattribs={"layer": "GDT_CALLOUT"})
+            msp.add_text(
+                text_val,
+                height=2.3,
+                dxfattribs={"layer": "GDT_CALLOUT", "insert": (lx + 1.0, ly + 1.2)},
+            )
 
     iso = ortho.get("iso_3d") or {}
     iox, ioy = pos_iso

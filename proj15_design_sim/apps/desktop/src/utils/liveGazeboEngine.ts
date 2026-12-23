@@ -132,6 +132,35 @@ export interface LiveSimConfig {
   showCostmapInTexture: boolean;
 }
 
+export type Nav2BtState =
+  | "IDLE"
+  | "PLANNING"
+  | "FOLLOWING"
+  | "AVOIDING"
+  | "RECOVERY_BACKUP"
+  | "RECOVERY_SPIN"
+  | "GOAL_REACHED";
+
+export interface FleetRobot {
+  id: string;
+  label: string;
+  color: string;
+  pose: [number, number, number];
+  vel: [number, number];
+  goal: [number, number];
+  trail: [number, number][];
+}
+
+export interface WorldSnapshot {
+  presetId: string;
+  obstacles: unknown[];
+  actors: unknown[];
+  goal: [number, number] | null;
+  waypoints?: [number, number][];
+  loopPatrol?: boolean;
+  fleetCount?: number;
+}
+
 export interface LiveSimState {
   presetId: string;
   widthM: number;
@@ -146,6 +175,15 @@ export interface LiveSimState {
   slamPose: [number, number, number];
   vel: [number, number]; // [v, w]
   goal: [number, number] | null;
+  waypoints: [number, number][];
+  activeWaypointIdx: number;
+  loopPatrol: boolean;
+  btState: Nav2BtState;
+  stuckTimerS: number;
+  recoveryTimerS: number;
+  lastProgressPose: [number, number];
+  fleetCount: number;
+  fleet: FleetRobot[];
   globalPath: [number, number][];
   dwaRollouts: DwaRollout[];
   numRays: number;
@@ -252,6 +290,15 @@ export function createLiveGazeboState(presetId: string): LiveSimState {
     slamPose: [...preset.startPose],
     vel: [0, 0],
     goal: [...preset.defaultGoal],
+    waypoints: [],
+    activeWaypointIdx: 0,
+    loopPatrol: true,
+    btState: "FOLLOWING",
+    stuckTimerS: 0,
+    recoveryTimerS: 0,
+    lastProgressPose: [preset.startPose[0], preset.startPose[1]],
+    fleetCount: 1,
+    fleet: [],
     globalPath: [],
     dwaRollouts: [],
     numRays,
@@ -285,6 +332,49 @@ export function createLiveGazeboState(presetId: string): LiveSimState {
   updateOccupancyGrid(state, true);
   castDepthCamera3D(state, 6.0);
   return state;
+}
+
+export function setFleetCount(state: LiveSimState, count: number): void {
+  const n = Math.max(1, Math.min(3, Math.round(count)));
+  state.fleetCount = n;
+  const extras = n - 1;
+  const specs = [
+    { id: "amr_2", label: "AMR-2", color: "#f59e0b", pose: [1.2, state.heightM - 1.4, -0.5] as [number, number, number], goal: [state.widthM - 1.4, 1.4] as [number, number] },
+    { id: "amr_3", label: "AMR-3", color: "#a855f7", pose: [state.widthM - 1.4, state.heightM - 1.5, Math.PI] as [number, number, number], goal: [1.4, 1.4] as [number, number] },
+  ];
+  state.fleet = specs.slice(0, extras).map((sp) => ({
+    ...sp,
+    vel: [0, 0],
+    trail: [[sp.pose[0], sp.pose[1]]],
+  }));
+}
+
+export function exportWorldSnapshot(state: LiveSimState): WorldSnapshot {
+  return {
+    presetId: state.presetId,
+    obstacles: state.obstacles.map((o) => ({ ...o })),
+    actors: state.actors.map((a) => ({ ...a })),
+    goal: state.goal ? [...state.goal] : null,
+    waypoints: state.waypoints.map((w) => [...w] as [number, number]),
+    loopPatrol: state.loopPatrol,
+    fleetCount: state.fleetCount,
+  };
+}
+
+export function applyWorldSnapshot(state: LiveSimState, snap: WorldSnapshot): void {
+  if (Array.isArray(snap.obstacles)) {
+    state.obstacles = (snap.obstacles as WorldObstacle[]).map((o) => ({ ...o }));
+  }
+  if (Array.isArray(snap.actors)) {
+    state.actors = (snap.actors as DynamicActor[]).map((a) => ({ ...a }));
+  }
+  if (snap.goal) state.goal = [Number(snap.goal[0]), Number(snap.goal[1])];
+  if (Array.isArray(snap.waypoints)) {
+    state.waypoints = snap.waypoints.map((w) => [Number(w[0]), Number(w[1])] as [number, number]);
+  }
+  if (typeof snap.loopPatrol === "boolean") state.loopPatrol = snap.loopPatrol;
+  if (typeof snap.fleetCount === "number") setFleetCount(state, snap.fleetCount);
+  rebuildWorldCostmap(state);
 }
 
 export function rebuildWorldCostmap(state: LiveSimState): void {
@@ -672,49 +762,145 @@ export function stepLiveGazebo(
     a.y = Math.max(0.4, Math.min(state.heightM - 0.4, ny));
   }
 
-  // 2) Compute control velocity (WASD Teleop override OR Autonomous A* + DWA)
+  // 2) Compute control velocity (WASD Teleop OR Nav2 Behavior Tree + A* + DWA + Recovery)
   let vCmd = 0;
   let wCmd = 0;
   if (teleopCmd && (Math.abs(teleopCmd.v) > 0.01 || Math.abs(teleopCmd.w) > 0.01)) {
     vCmd = teleopCmd.v * cfg.maxSpeedMps;
     wCmd = teleopCmd.w * 1.8;
     state.dwaRollouts = [];
+    state.btState = "FOLLOWING";
+    state.stuckTimerS = 0;
+  } else if (state.recoveryTimerS > 0) {
+    state.recoveryTimerS -= stepDt;
+    if (state.btState === "RECOVERY_BACKUP") {
+      vCmd = -0.32;
+      wCmd = 0.0;
+      if (state.recoveryTimerS <= 0) {
+        state.btState = "RECOVERY_SPIN";
+        state.recoveryTimerS = 1.1;
+      }
+    } else {
+      vCmd = 0.0;
+      wCmd = 1.25;
+      if (state.recoveryTimerS <= 0 && state.goal) {
+        state.btState = "PLANNING";
+        state.globalPath = computeAStarPath(state, [state.truePose[0], state.truePose[1]], state.goal);
+        state.btState = "FOLLOWING";
+      }
+    }
   } else if (state.goal && !state.goalReached) {
     const [rx, ry] = state.truePose;
     const distGoal = Math.hypot(state.goal[0] - rx, state.goal[1] - ry);
-    if (distGoal < 0.32) {
-      state.goalReached = true;
-      state.vel = [0, 0];
-      state.dwaRollouts = [];
+    if (distGoal < 0.34) {
+      if (state.waypoints.length > 0 && (state.loopPatrol || state.activeWaypointIdx + 1 < state.waypoints.length)) {
+        state.activeWaypointIdx = (state.activeWaypointIdx + 1) % state.waypoints.length;
+        state.goal = [...state.waypoints[state.activeWaypointIdx]];
+        state.globalPath = computeAStarPath(state, [rx, ry], state.goal);
+        state.btState = "FOLLOWING";
+      } else {
+        state.goalReached = true;
+        state.btState = "GOAL_REACHED";
+        state.vel = [0, 0];
+        state.dwaRollouts = [];
+      }
     } else {
-      // Pick lookahead point along global A* path (~1.3m ahead)
-      let look: [number, number] = state.goal;
-      for (let i = 0; i < state.globalPath.length; i++) {
-        if (Math.hypot(state.globalPath[i][0] - rx, state.globalPath[i][1] - ry) >= 1.1) {
-          look = state.globalPath[i];
-          break;
+      // Progress / stuck detector for Nav2 recovery behaviors
+      const moved = Math.hypot(rx - state.lastProgressPose[0], ry - state.lastProgressPose[1]);
+      if (moved > 0.14) {
+        state.lastProgressPose = [rx, ry];
+        state.stuckTimerS = 0;
+      } else {
+        state.stuckTimerS += stepDt;
+        if (state.stuckTimerS > 2.4) {
+          state.stuckTimerS = 0;
+          state.btState = "RECOVERY_BACKUP";
+          state.recoveryTimerS = 0.75;
         }
       }
-      const dwa = computeDwaControl(state, look, cfg.maxSpeedMps, cfg.enableDwa);
-      vCmd = dwa.v;
-      wCmd = dwa.w;
-      if (dwa.evading) state.dwaEvasions++;
-      if (dwa.minClr < state.minClearanceM) state.minClearanceM = Math.max(0, Number(dwa.minClr.toFixed(2)));
+
+      if (state.recoveryTimerS <= 0) {
+        let look: [number, number] = state.goal;
+        for (let i = 0; i < state.globalPath.length; i++) {
+          if (Math.hypot(state.globalPath[i][0] - rx, state.globalPath[i][1] - ry) >= 1.1) {
+            look = state.globalPath[i];
+            break;
+          }
+        }
+        const dwa = computeDwaControl(state, look, cfg.maxSpeedMps, cfg.enableDwa);
+        vCmd = dwa.v;
+        wCmd = dwa.w;
+        state.btState = dwa.evading ? "AVOIDING" : "FOLLOWING";
+        if (dwa.evading) state.dwaEvasions++;
+        if (dwa.minClr < state.minClearanceM) state.minClearanceM = Math.max(0, Number(dwa.minClr.toFixed(2)));
+      }
+    }
+  } else if (!state.goal) {
+    state.btState = "IDLE";
+  }
+
+  // 3) 2nd-Order Physics Integration (inertia acceleration limit + elastic bounce on impact)
+  const maxAccel = 1.45;
+  const maxAlpha = 3.2;
+  const dv = Math.max(-maxAccel * stepDt, Math.min(maxAccel * stepDt, vCmd - state.vel[0]));
+  const dw = Math.max(-maxAlpha * stepDt, Math.min(maxAlpha * stepDt, wCmd - state.vel[1]));
+  const vActual = state.vel[0] + dv;
+  const wActual = state.vel[1] + dw;
+
+  const [tx, ty, tth] = state.truePose;
+  const nth = wrapAngle(tth + wActual * stepDt);
+  const nx = Math.max(0.28, Math.min(state.widthM - 0.28, tx + vActual * Math.cos(nth) * stepDt));
+  const ny = Math.max(0.28, Math.min(state.heightM - 0.28, ty + vActual * Math.sin(nth) * stepDt));
+  const canMove = pointClearance(state, nx, ny) > 0.2;
+  if (canMove) {
+    state.truePose = [nx, ny, nth];
+    state.vel = [vActual, wActual];
+  } else {
+    // Small elastic rebound impulse away from obstacle
+    const bx = tx - Math.cos(nth) * 0.04;
+    const by = ty - Math.sin(nth) * 0.04;
+    state.truePose = pointClearance(state, bx, by) > 0.18 ? [bx, by, nth] : [tx, ty, nth];
+    state.vel = [-vActual * 0.25, wActual];
+  }
+
+  // 3b) Update autonomous Multi-Robot Fleet companions with inter-robot separation
+  for (const fr of state.fleet) {
+    const [fx, fy, fth] = fr.pose;
+    const dg = Math.hypot(fr.goal[0] - fx, fr.goal[1] - fy);
+    if (dg < 0.45) {
+      fr.goal = [
+        1.0 + ((fr.goal[0] < state.widthM * 0.5 ? state.widthM - 2.4 : 0.4)),
+        1.0 + ((fr.goal[1] < state.heightM * 0.5 ? state.heightM - 2.4 : 0.4)),
+      ];
+    }
+    let dirX = (fr.goal[0] - fx) / Math.max(0.1, dg);
+    let dirY = (fr.goal[1] - fy) / Math.max(0.1, dg);
+    // Repel from primary robot
+    const dMain = Math.hypot(fx - state.truePose[0], fy - state.truePose[1]);
+    if (dMain < 1.1 && dMain > 0.01) {
+      dirX += ((fx - state.truePose[0]) / dMain) * 1.4;
+      dirY += ((fy - state.truePose[1]) / dMain) * 1.4;
+    }
+    const targetYaw = Math.atan2(dirY, dirX);
+    const yawErr = wrapAngle(targetYaw - fth);
+    const fW = Math.max(-1.6, Math.min(1.6, yawErr * 2.2));
+    const fV = Math.abs(yawErr) < 0.9 ? 0.52 : 0.12;
+    const fnth = wrapAngle(fth + fW * stepDt);
+    const fnx = Math.max(0.32, Math.min(state.widthM - 0.32, fx + fV * Math.cos(fnth) * stepDt));
+    const fny = Math.max(0.32, Math.min(state.heightM - 0.32, fy + fV * Math.sin(fnth) * stepDt));
+    const fClear = pointClearance(state, fnx, fny) > 0.24;
+    fr.pose = fClear ? [fnx, fny, fnth] : [fx, fy, wrapAngle(fnth + 0.9 * stepDt)];
+    fr.vel = [fClear ? fV : 0, fW];
+    const lastF = fr.trail[fr.trail.length - 1];
+    if (!lastF || Math.hypot(fr.pose[0] - lastF[0], fr.pose[1] - lastF[1]) > 0.22) {
+      fr.trail.push([fr.pose[0], fr.pose[1]]);
+      if (fr.trail.length > 90) fr.trail.shift();
     }
   }
 
-  // 3) Integrate robot kinematics with collision clamp
-  const [tx, ty, tth] = state.truePose;
-  const nth = wrapAngle(tth + wCmd * stepDt);
-  const nx = Math.max(0.28, Math.min(state.widthM - 0.28, tx + vCmd * Math.cos(nth) * stepDt));
-  const ny = Math.max(0.28, Math.min(state.heightM - 0.28, ty + vCmd * Math.sin(nth) * stepDt));
-  const canMove = pointClearance(state, nx, ny) > 0.2;
-  state.truePose = canMove ? [nx, ny, nth] : [tx, ty, nth];
-  state.vel = [canMove ? vCmd : 0, wCmd];
-
   // 4) Noisy Odometry vs SLAM pose
-  const ds = canMove ? vCmd * stepDt : 0;
-  const dth = wCmd * stepDt;
+  const ds = canMove ? vActual * stepDt : 0;
+  const dth = wActual * stepDt;
   const slip = 1 + cfg.odomSlip;
   state.odomPose = [
     state.odomPose[0] + ds * slip * Math.cos(state.odomPose[2]),

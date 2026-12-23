@@ -21,6 +21,11 @@ import {
   XCircle,
 } from "lucide-react";
 import { SimViewport3D } from "./SimViewport3D";
+import {
+  cfdValueToRgb,
+  type CfdFieldMode,
+  type LbmCfdFieldData,
+} from "./WindTunnel3DOverlay";
 import { JointTrackingPlot, OdometryComparePlot, TelemetryCharts } from "./TelemetryCharts";
 import type {
   AssemblySceneItem,
@@ -122,6 +127,9 @@ export function TabSimWorkspace({
   const [dragCoeff, setDragCoeff] = useState(0.85);
   const [liftCoeff, setLiftCoeff] = useState(-0.15);
   const [showWindTunnel, setShowWindTunnel] = useState(true);
+  const [cfdMode, setCfdMode] = useState<CfdFieldMode>("speed");
+  const [bodyProfile, setBodyProfile] = useState<"rover" | "streamlined" | "biped" | "quadruped" | "box">("rover");
+  const cfdCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const [aeroReport, setAeroReport] = useState<{
     relative_speed_mps: number;
     reynolds_number: number;
@@ -132,6 +140,7 @@ export function TabSimWorkspace({
     aero_power_loss_w: number;
     critical_tip_wind_mps: number;
     verdict: string;
+    cfd_field?: LbmCfdFieldData | null;
   } | null>(null);
 
   useEffect(() => {
@@ -147,15 +156,53 @@ export function TabSimWorkspace({
           air_density: airDensity,
           drag_coeff: dragCoeff,
           lift_coeff: liftCoeff,
+          body_profile: bodyProfile,
+          run_lbm_cfd: true,
         }),
       })
         .then((r) => (r.ok ? r.json() : null))
         .then((d) => d && setAeroReport(d))
         .catch(() => {});
-    }, 140);
+    }, 180);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [windX, windY, dragCoeff, liftCoeff, airDensity]);
+  }, [windX, windY, dragCoeff, liftCoeff, airDensity, bodyProfile]);
+
+  useEffect(() => {
+    const cv = cfdCanvasRef.current;
+    const cf = aeroReport?.cfd_field;
+    if (!cv || !cf) return;
+    cv.width = cf.nx;
+    cv.height = cf.ny;
+    const ctx = cv.getContext("2d");
+    if (!ctx) return;
+    const img = ctx.createImageData(cf.nx, cf.ny);
+    const fld =
+      cfdMode === "pressure"
+        ? cf.pressure_cp
+        : cfdMode === "vorticity"
+        ? cf.vorticity_field
+        : cf.speed_field;
+    for (let y = 0; y < cf.ny; y++) {
+      const py = cf.ny - 1 - y;
+      for (let x = 0; x < cf.nx; x++) {
+        const idx = (py * cf.nx + x) * 4;
+        if (cf.obstacle_mask[y]?.[x] === 1) {
+          img.data[idx] = 15;
+          img.data[idx + 1] = 23;
+          img.data[idx + 2] = 42;
+          img.data[idx + 3] = 255;
+        } else {
+          const [r, g, b] = cfdValueToRgb(fld[y]?.[x] ?? 0, cfdMode);
+          img.data[idx] = r;
+          img.data[idx + 1] = g;
+          img.data[idx + 2] = b;
+          img.data[idx + 3] = 255;
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }, [aeroReport, cfdMode]);
   const [hilCsv, setHilCsv] = useState("t_s,speed_mps,current_a\n0.0,0.0,0.3\n0.4,0.22,0.85\n0.8,0.39,1.05\n1.2,0.44,0.92\n1.6,0.45,0.88");
   const [hilResult, setHilResult] = useState<{
     samples_compared: number;
@@ -1302,6 +1349,50 @@ export function TabSimWorkspace({
                   <div>Ép/Nâng F_L = <b>{aeroReport.lift_downforce_n} N</b> | Hao gió = <b>{aeroReport.aero_power_loss_w} W</b></div>
                   <div>Ngưỡng lật xe V_tip = <b style={{ color: aeroReport.relative_speed_mps > aeroReport.critical_tip_wind_mps ? "#f87171" : "#4ade80" }}>{aeroReport.critical_tip_wind_mps} m/s</b></div>
                   <div style={{ marginTop: 2, color: "#bae6fd" }}>{aeroReport.verdict}</div>
+                  {aeroReport.cfd_field && (
+                    <div style={{ marginTop: 6, paddingTop: 5, borderTop: "1px solid #1e293b" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4, marginBottom: 4, flexWrap: "wrap" }}>
+                        <span style={{ fontWeight: 700, color: "#22d3ee" }}>
+                          LBM D2Q9 ({aeroReport.cfd_field.nx}x{aeroReport.cfd_field.ny}) | Cd={aeroReport.cfd_field.lbm_cd}
+                        </span>
+                        <select
+                          className="select"
+                          style={{ width: 82, fontSize: 9.5, padding: "1px 3px" }}
+                          value={bodyProfile}
+                          onChange={(e) => setBodyProfile(e.target.value as "rover" | "streamlined" | "biped" | "quadruped" | "box")}
+                        >
+                          <option value="rover">Rover</option>
+                          <option value="streamlined">Khí động</option>
+                          <option value="biped">2 chân</option>
+                          <option value="quadruped">4 chân</option>
+                          <option value="box">Hộp vuông</option>
+                        </select>
+                      </div>
+                      <div style={{ display: "flex", gap: 3, marginBottom: 4 }}>
+                        {(["speed", "pressure", "vorticity"] as CfdFieldMode[]).map((m) => (
+                          <button
+                            key={m}
+                            className={`btn ${cfdMode === m ? "btn-primary" : ""}`}
+                            style={{ flex: 1, fontSize: 9, padding: "2px 4px" }}
+                            onClick={() => setCfdMode(m)}
+                          >
+                            {m === "speed" ? "Vận tốc |u|" : m === "pressure" ? "Áp suất Cp" : "Xoáy Kármán"}
+                          </button>
+                        ))}
+                      </div>
+                      <canvas
+                        ref={cfdCanvasRef}
+                        style={{
+                          width: "100%",
+                          height: 82,
+                          borderRadius: 4,
+                          border: "1px solid #1e293b",
+                          display: "block",
+                          imageRendering: "auto",
+                        }}
+                      />
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -1755,39 +1846,79 @@ export function TabSimWorkspace({
                         key={p.id}
                         style={{
                           display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: 5,
-                          padding: "4px 6px",
+                          flexDirection: "column",
+                          gap: 3,
+                          padding: "5px 6px",
                           borderRadius: 5,
                           border: selectedPolicyId === p.id ? "1px solid #38bdf8" : "1px solid #1e293b",
                           background: selectedPolicyId === p.id ? "rgba(56,189,248,0.12)" : "#0f172a",
                           fontSize: 10.5,
                         }}
                       >
-                        <label style={{ display: "flex", alignItems: "center", gap: 5, flex: 1, cursor: "pointer", minWidth: 0 }}>
-                          <input
-                            type="radio"
-                            checked={selectedPolicyId === p.id}
-                            onChange={() => setSelectedPolicyId(p.id)}
-                          />
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ color: "#e2e8f0", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                              {p.name}
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 4 }}>
+                          <label style={{ display: "flex", alignItems: "center", gap: 5, flex: 1, cursor: "pointer", minWidth: 0 }}>
+                            <input
+                              type="radio"
+                              checked={selectedPolicyId === p.id}
+                              onChange={() => {
+                                setSelectedPolicyId(p.id);
+                                setPolicyActionScale(p.action_scale);
+                                setPolicyControlHz(p.control_hz);
+                                setPolicyObsMode(p.obs_mode);
+                                setController("onnx_runner");
+                              }}
+                            />
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ color: "#e2e8f0", fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                                {p.name}
+                              </div>
+                              <div style={{ fontSize: 9.2, color: p.runtime_ready ? "#86efac" : "#fde047" }}>
+                                {p.builtin ? "TÍCH HỢP • " : "TỰ NẠP • "}
+                                {p.format.toUpperCase()} • {p.obs_dim ?? "?"}{"->"}{p.act_dim ?? "?"} • {p.runtime_ready ? p.runtime_backend : "thiếu runtime"}
+                              </div>
                             </div>
-                            <div style={{ fontSize: 9.5, color: p.runtime_ready ? "#86efac" : "#fde047" }}>
-                              {p.format.toUpperCase()} • {p.obs_dim ?? "?"}{"->"}{p.act_dim ?? "?"} • {p.runtime_ready ? p.runtime_backend : "thiếu runtime"}
-                            </div>
+                          </label>
+                          <div style={{ display: "flex", gap: 3 }}>
+                            <a
+                              className="btn"
+                              style={{ padding: "2px 4px", textDecoration: "none" }}
+                              href={`${API_BASE}/api/sim/policies/${encodeURIComponent(p.id)}/download`}
+                              title="Tải file policy về máy (.onnx / .npz / .json)"
+                            >
+                              <Download size={10} />
+                            </a>
+                            {!p.builtin && (
+                              <button
+                                className="btn"
+                                style={{ padding: "2px 4px" }}
+                                onClick={() => handleDeletePolicy(p.id)}
+                                title="Xóa policy"
+                              >
+                                <Trash2 size={10} />
+                              </button>
+                            )}
                           </div>
-                        </label>
-                        <button
-                          className="btn"
-                          style={{ padding: "2px 4px" }}
-                          onClick={() => handleDeletePolicy(p.id)}
-                          title="Xóa policy"
-                        >
-                          <Trash2 size={10} />
-                        </button>
+                        </div>
+                        {p.description && (
+                          <div style={{ fontSize: 9.2, color: "#94a3b8", lineHeight: 1.35 }}>{p.description}</div>
+                        )}
+                        {p.recommended_template && (
+                          <button
+                            className="btn"
+                            style={{ fontSize: 9.5, padding: "2px 6px", justifyContent: "center" }}
+                            onClick={() => {
+                              setSourceMode(p.recommended_template!);
+                              setController("onnx_runner");
+                              setSelectedPolicyId(p.id);
+                              setPolicyActionScale(p.action_scale);
+                              setPolicyControlHz(p.control_hz);
+                              setPolicyObsMode(p.obs_mode);
+                              onStatus(`[INFO] Đã nạp policy '${p.name}' -> Robot mẫu '${p.recommended_template}'. Bấm 'Chạy mô phỏng' để kiểm chứng.`);
+                            }}
+                          >
+                            <Play size={10} /> Chọn robot mẫu ({p.recommended_template})
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>
@@ -1801,7 +1932,7 @@ export function TabSimWorkspace({
                       type="number"
                       step={0.05}
                       min={0.05}
-                      max={1.0}
+                      max={15.0}
                       value={policyActionScale}
                       onChange={(e) => setPolicyActionScale(Number(e.target.value) || 0.25)}
                     />
@@ -1823,7 +1954,10 @@ export function TabSimWorkspace({
                   <span>Chuẩn Observation</span>
                   <select className="select" value={policyObsMode} onChange={(e) => setPolicyObsMode(e.target.value)}>
                     <option value="auto">Tự động (Auto)</option>
-                    <option value="microduck_rl">microduck_rl (gyro+g+cmd+q+dq+a)</option>
+                    <option value="microduck_rl">microduck_rl (54D: gyro+g+cmd+q+dq+a+clk)</option>
+                    <option value="go2_quadruped">go2_quadruped (48D: Unitree Go2 / Orion)</option>
+                    <option value="balancer_pid">balancer_pid (12D: 2 bánh cân bằng)</option>
+                    <option value="rover_vel">rover_vel (12D: Rover 4 bánh)</option>
                     <option value="qpos_qvel">qpos + qvel trực tiếp</option>
                   </select>
                 </label>
@@ -1839,8 +1973,15 @@ export function TabSimWorkspace({
                 </label>
 
                 {result?.policy_runtime_info && (
-                  <div style={{ fontSize: 10, color: "#93c5fd", borderTop: "1px solid #1e293b", paddingTop: 4 }}>
+                  <div style={{ fontSize: 10, color: "#93c5fd", borderTop: "1px solid #1e293b", paddingTop: 4, lineHeight: 1.45 }}>
                     Đang chạy: <b>{result.policy_runtime_info.mode}</b> ({result.policy_runtime_info.control_hz} Hz)
+                    {typeof result.policy_runtime_info.inferences_count === "number" && result.policy_runtime_info.inferences_count > 0 && (
+                      <div>
+                        Suy luận: <b>{result.policy_runtime_info.inferences_count}</b> bước • TB{" "}
+                        <b>{(result.policy_runtime_info.avg_inference_ms ?? 0).toFixed(3)} ms</b> • obs{" "}
+                        {result.policy_runtime_info.obs_dim ?? "?"}{"->"}act {result.policy_runtime_info.act_dim ?? "?"}
+                      </div>
+                    )}
                     {result.policy_runtime_info.warning ? ` — ${result.policy_runtime_info.warning}` : ""}
                   </div>
                 )}
@@ -2029,6 +2170,8 @@ export function TabSimWorkspace({
             dragCoeff={dragCoeff}
             liftCoeff={liftCoeff}
             showWindTunnel={showWindTunnel && (Math.hypot(windX, windY) > 0.1 || showWindTunnel)}
+            cfdField={aeroReport?.cfd_field ?? null}
+            cfdMode={cfdMode}
             actuators={result?.actuators ?? []}
             onSendBodyForceToFem={onSendForceToFem}
           />

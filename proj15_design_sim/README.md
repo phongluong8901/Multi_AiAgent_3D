@@ -1,6 +1,6 @@
-# RoboCAD Studio (v2.3)
+# RoboCAD Studio (v7.0 — 8-Tab Robotics Co-Design Suite)
 
-All-in-One Open-Source Robotics CAD, Smart Hardware Registry, MuJoCo Dynamics, Orthotropic FEA/Thermal, Slicer Bridge & A/B Reporting Suite — built according to [ARCHITECTURE.md](ARCHITECTURE.md).
+All-in-One Open-Source Robotics CAD, Paperspace Drafting, 3D B-Rep & CNC CAM, Assembly Mate Solver, MuJoCo + LBM D2Q9 Navier-Stokes CFD, MathLab/Simulink/EKF, Pareto Sizing Advisor, Live Gazebo Harmonic/Nav2 Fleet & 4-Layer PCB/PCBA Suite — built according to [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Quick Start
 

@@ -14,12 +14,87 @@ from __future__ import annotations
 
 import base64
 import csv
+import heapq
 import io
 import math
 import re
 import zipfile
 from pathlib import Path
 from typing import Any
+
+
+# ---------- IPC-2141 Single-Ended & Differential Impedance Calculator ----------
+
+
+def compute_impedance_ipc2141(
+    target_z_ohm: float = 90.0,
+    mode: str = "diff_microstrip",
+    layer_count: int = 4,
+    copper_oz: float = 1.0,
+    er: float = 4.5,
+    dielectric_mm: float | None = None,
+) -> dict[str, Any]:
+    """Compute IPC-2141A single-ended Z0 and differential Z_diff trace width W and spacing S.
+
+    Uses standard FR-4 stackup dielectric height (0.2104mm for JLCPCB JLC04161H-7628 4-layer,
+    or 1.5mm for standard 2-layer 1.6mm board) when `dielectric_mm` is omitted.
+    """
+    z_tgt = max(25.0, min(180.0, float(target_z_ohm)))
+    lc = 4 if int(layer_count) >= 4 else 2
+    t_mm = max(0.017, float(copper_oz) * 0.0348)
+    er_v = max(2.2, min(12.0, float(er)))
+    h_mm = float(dielectric_mm) if dielectric_mm is not None else (0.2104 if lc == 4 else 1.50)
+    h_mm = max(0.06, min(3.0, h_mm))
+    mode_norm = str(mode or "diff_microstrip").lower().strip()
+    is_diff = "diff" in mode_norm
+    is_stripline = "strip" in mode_norm and "micro" not in mode_norm
+
+    def _calc_z(w: float, s: float) -> float:
+        w = max(0.05, w)
+        if is_stripline:
+            b = max(h_mm * 2.0 + t_mm, 0.25)
+            z0 = (60.0 / math.sqrt(er_v)) * math.log((4.0 * b) / (0.67 * math.pi * (0.8 * w + t_mm)))
+        else:
+            z0 = (87.0 / math.sqrt(er_v + 1.41)) * math.log((5.98 * h_mm) / (0.8 * w + t_mm))
+        z0 = max(15.0, z0)
+        if not is_diff:
+            return z0
+        s = max(0.08, s)
+        coupling = math.exp(-0.96 * (s / h_mm)) if not is_stripline else math.exp(-2.9 * (s / (h_mm * 2.0)))
+        return max(20.0, 2.0 * z0 * (1.0 - 0.48 * coupling))
+
+    # Search practical JLCPCB geometry (min trace 0.10mm, gap 0.15..0.35mm)
+    gap_mm = 0.20 if is_diff else 0.0
+    best_w = 0.25
+    best_err = 1e9
+    w_lo, w_hi = 0.09, 3.2
+    for _ in range(36):
+        mid = 0.5 * (w_lo + w_hi)
+        z_cur = _calc_z(mid, gap_mm)
+        err = abs(z_cur - z_tgt)
+        if err < best_err:
+            best_err = err
+            best_w = mid
+        if z_cur > z_tgt:
+            w_lo = mid
+        else:
+            w_hi = mid
+
+    rec_w = max(0.10, round(best_w, 3))
+    achieved_z = _calc_z(rec_w, gap_mm)
+    return {
+        "target_z_ohm": round(z_tgt, 1),
+        "achieved_z_ohm": round(achieved_z, 1),
+        "mode": mode_norm,
+        "layer_count": lc,
+        "er": er_v,
+        "dielectric_mm": round(h_mm, 4),
+        "copper_oz": float(copper_oz),
+        "recommended_width_mm": rec_w,
+        "recommended_gap_mm": round(gap_mm, 3),
+        "stackup": "JLC04161H-7628 (4-Layer FR-4)" if lc == 4 else "Standard 2-Layer 1.6mm FR-4",
+        "within_tolerance": abs(achieved_z - z_tgt) <= z_tgt * 0.12,
+    }
 
 # ---------- IPC-2221 Trace Width & Copper Thermal Calculator ----------
 
@@ -707,12 +782,153 @@ def _emit_miter45_segments(
     return segs, vs
 
 
+def _astar_route_pair(
+    net_name: str,
+    color: str,
+    width_mm: float,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    bw: float,
+    bh: float,
+    occ_f: set[tuple[int, int]],
+    occ_b: set[tuple[int, int]],
+    step: float,
+    max_expansions: int = 3500,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
+    """Obstacle-avoiding 2-layer grid A* router with layer-change via penalty."""
+    gx1 = max(1, min(int(bw / step) - 1, int(round(x1 / step))))
+    gy1 = max(1, min(int(bh / step) - 1, int(round(y1 / step))))
+    gx2 = max(1, min(int(bw / step) - 1, int(round(x2 / step))))
+    gy2 = max(1, min(int(bh / step) - 1, int(round(y2 / step))))
+    max_x = max(2, int(bw / step) - 1)
+    max_y = max(2, int(bh / step) - 1)
+
+    start_f = (gx1, gy1, 0)
+    goal_xy = (gx2, gy2)
+    open_heap: list[tuple[float, float, int, int, int]] = [(abs(gx2 - gx1) + abs(gy2 - gy1), 0.0, gx1, gy1, 0)]
+    g_score: dict[tuple[int, int, int], float] = {start_f: 0.0}
+    came_from: dict[tuple[int, int, int], tuple[int, int, int]] = {}
+    expansions = 0
+    found: tuple[int, int, int] | None = None
+
+    dirs = ((1, 0, 1.0), (-1, 0, 1.0), (0, 1, 1.0), (0, -1, 1.0))
+
+    while open_heap and expansions < max_expansions:
+        _, g, cx, cy, cl = heapq.heappop(open_heap)
+        expansions += 1
+        if (cx, cy) == goal_xy:
+            found = (cx, cy, cl)
+            break
+        cur = (cx, cy, cl)
+        if g > g_score.get(cur, 1e18) + 1e-6:
+            continue
+
+        for dx, dy, cost in dirs:
+            nx, ny = cx + dx, cy + dy
+            if nx < 1 or nx > max_x or ny < 1 or ny > max_y:
+                continue
+            if (nx, ny) != goal_xy and (nx, ny) != (gx1, gy1):
+                if (cl == 0 and (nx, ny) in occ_f) or (cl == 1 and (nx, ny) in occ_b):
+                    continue
+            # Slight preference: F.Cu horizontal, B.Cu vertical (Manhattan classic)
+            dir_bias = 0.0 if ((cl == 0 and dy == 0) or (cl == 1 and dx == 0)) else 0.35
+            ng = g + cost + dir_bias
+            nxt = (nx, ny, cl)
+            if ng < g_score.get(nxt, 1e18):
+                g_score[nxt] = ng
+                came_from[nxt] = cur
+                h = abs(gx2 - nx) + abs(gy2 - ny)
+                heapq.heappush(open_heap, (ng + h, ng, nx, ny, cl))
+
+        # Layer transition via
+        nl = 1 - cl
+        if (cx, cy) not in (occ_b if nl == 1 else occ_f) or (cx, cy) == goal_xy or (cx, cy) == (gx1, gy1):
+            ng = g + 3.2
+            nxt = (cx, cy, nl)
+            if ng < g_score.get(nxt, 1e18):
+                g_score[nxt] = ng
+                came_from[nxt] = cur
+                h = abs(gx2 - cx) + abs(gy2 - cy)
+                heapq.heappush(open_heap, (ng + h, ng, cx, cy, nl))
+
+    if found is None:
+        return [], [], False
+
+    path: list[tuple[int, int, int]] = [found]
+    cur_n = found
+    while cur_n in came_from:
+        cur_n = came_from[cur_n]
+        path.append(cur_n)
+    path.reverse()
+
+    # Record occupied cells and merge collinear segments
+    segs: list[dict[str, Any]] = []
+    vs: list[dict[str, Any]] = []
+    seg_start = path[0]
+    for i in range(1, len(path)):
+        px, py, pl = path[i - 1]
+        cx, cy, cl = path[i]
+        if pl == 0:
+            occ_f.add((cx, cy))
+        else:
+            occ_b.add((cx, cy))
+        if cl != pl:
+            if (px, py) != (seg_start[0], seg_start[1]):
+                layer_name = "F.Cu" if pl == 0 else "B.Cu"
+                segs.append({
+                    "net": net_name,
+                    "layer": layer_name,
+                    "x1": round(seg_start[0] * step, 3),
+                    "y1": round(seg_start[1] * step, 3),
+                    "x2": round(px * step, 3),
+                    "y2": round(py * step, 3),
+                    "width_mm": round(width_mm, 3),
+                    "color": color,
+                })
+            vs.append({"net": net_name, "x_mm": round(px * step, 3), "y_mm": round(py * step, 3), "drill_mm": 0.3, "outer_mm": 0.6})
+            seg_start = path[i]
+        else:
+            # Split when direction changes
+            if i >= 2:
+                p0x, p0y, p0l = path[i - 2]
+                if p0l == pl and (px - p0x, py - p0y) != (cx - px, cy - py):
+                    layer_name = "F.Cu" if pl == 0 else "B.Cu"
+                    segs.append({
+                        "net": net_name,
+                        "layer": layer_name,
+                        "x1": round(seg_start[0] * step, 3),
+                        "y1": round(seg_start[1] * step, 3),
+                        "x2": round(px * step, 3),
+                        "y2": round(py * step, 3),
+                        "width_mm": round(width_mm, 3),
+                        "color": color,
+                    })
+                    seg_start = path[i - 1]
+    last = path[-1]
+    if (last[0], last[1]) != (seg_start[0], seg_start[1]):
+        segs.append({
+            "net": net_name,
+            "layer": "F.Cu" if last[2] == 0 else "B.Cu",
+            "x1": round(seg_start[0] * step, 3),
+            "y1": round(seg_start[1] * step, 3),
+            "x2": round(x2, 3),
+            "y2": round(y2, 3),
+            "width_mm": round(width_mm, 3),
+            "color": color,
+        })
+    return segs, vs, True
+
+
 def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
-    """Perform 2-layer 45-degree chamfered MST routing (preserving manual tracks), emit ratsnest & ERC/DRC."""
+    """Perform 2/4-layer Grid A* obstacle-avoiding MST routing (preserving manual tracks), emit ratsnest & ERC/DRC."""
     bw = max(30.0, float(doc.get("width_mm", 100.0)))
     bh = max(30.0, float(doc.get("height_mm", 75.0)))
     oz = max(0.5, float(doc.get("copper_oz", 1.0)))
     dt = max(5.0, float(doc.get("temp_rise_c", 20.0)))
+    layer_count = 4 if int(doc.get("layer_count", 4 if len(doc.get("layers") or []) >= 4 else 2)) >= 4 else 2
+    layers = ["F.Cu", "In1.Cu", "In2.Cu", "B.Cu"] if layer_count == 4 else ["F.Cu", "B.Cu"]
     components = list(doc.get("components") or [])
 
     # Preserve user-drawn manual tracks
@@ -723,13 +939,27 @@ def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
     vias: list[dict[str, Any]] = []
     ratsnest: list[dict[str, Any]] = []
 
+    step = max(1.2, max(bw, bh) / 84.0)
+    occ_f: set[tuple[int, int]] = set()
+    occ_b: set[tuple[int, int]] = set()
+    for mt in manual_tracks:
+        sx, sy = int(round(float(mt.get("x1", 0)) / step)), int(round(float(mt.get("y1", 0)) / step))
+        ex, ey = int(round(float(mt.get("x2", 0)) / step)), int(round(float(mt.get("y2", 0)) / step))
+        target_occ = occ_b if mt.get("layer") == "B.Cu" else occ_f
+        n_s = max(1, abs(ex - sx) + abs(ey - sy))
+        for k in range(n_s + 1):
+            target_occ.add((int(round(sx + (ex - sx) * (k / n_s))), int(round(sy + (ey - sy) * (k / n_s)))))
+
     for net_idx, net in enumerate(nets):
         nodes = net["nodes"]
         if len(nodes) < 2:
             continue
         is_power = bool(net["is_power"])
         current_a = float(net["current_a"])
-        if is_power:
+        # On 4-layer boards GND/PWR route via dedicated inner planes (thin thermal stub only)
+        if layer_count == 4 and net["name"] in ("GND", "5V", "3V3", "VBAT_PROT"):
+            width_mm = 0.45
+        elif is_power:
             ipc = compute_ipc2221_trace(current_a=current_a, copper_oz=oz, temp_rise_c=dt)
             width_mm = min(2.4, max(0.50, ipc["recommended_width_mm"]))
         else:
@@ -758,17 +988,26 @@ def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
             x1, y1 = float(nodes[u]["x_mm"]), float(nodes[u]["y_mm"])
             x2, y2 = float(nodes[v]["x_mm"]), float(nodes[v]["y_mm"])
             ratsnest.append({"net": net["name"], "x1": round(x1, 3), "y1": round(y1, 3), "x2": round(x2, 3), "y2": round(y2, 3)})
-            segs, vs = _emit_miter45_segments(
-                net["name"], net["color"], width_mm, x1, y1, x2, y2, y1 + lane_offset, bw, bh
+            segs, vs, ok = _astar_route_pair(
+                net["name"], net["color"], width_mm, x1, y1, x2, y2, bw, bh, occ_f, occ_b, step
             )
-            tracks.extend(segs)
-            vias.extend(vs)
+            if ok and segs:
+                tracks.extend(segs)
+                vias.extend(vs)
+            else:
+                segs2, vs2 = _emit_miter45_segments(
+                    net["name"], net["color"], width_mm, x1, y1, x2, y2, y1 + lane_offset, bw, bh
+                )
+                tracks.extend(segs2)
+                vias.extend(vs2)
 
     out = dict(doc)
     out["width_mm"] = bw
     out["height_mm"] = bh
     out["copper_oz"] = oz
     out["temp_rise_c"] = dt
+    out["layer_count"] = layer_count
+    out["layers"] = layers
     out["gnd_pour"] = bool(doc.get("gnd_pour", True))
     out["nets"] = nets
     out["tracks"] = tracks
@@ -1035,11 +1274,17 @@ def _kicad_pcb_sexpr(doc: dict[str, Any]) -> str:
     bh = float(doc["height_mm"])
     nets = doc.get("nets", [])
     net_id_map = {n["name"]: i + 1 for i, n in enumerate(nets)}
+    lc = 4 if int(doc.get("layer_count", 2)) >= 4 else 2
     lines = [
         '(kicad_pcb (version 20221018) (generator "robocad_studio")',
         "  (general (thickness 1.6))",
         "  (layers",
         '    (0 "F.Cu" signal)',
+        *(
+            ['    (1 "In1.Cu" power)', '    (2 "In2.Cu" power)']
+            if lc == 4
+            else []
+        ),
         '    (31 "B.Cu" signal)',
         '    (37 "F.SilkS" user)',
         '    (38 "B.Mask" user)',
@@ -1148,6 +1393,9 @@ def export_pcb_manufacturing_pack(
         "pcba/BOM_JLCPCB.csv": _build_bom_csv(routed),
         "pcba/CPL_PickAndPlace.csv": _build_cpl_csv(routed),
     }
+    if int(routed.get("layer_count", 2)) >= 4:
+        files_payload["gerber/In1_Cu_GND.g2l"] = _gerber_copper_layer("In1.Cu", routed)
+        files_payload["gerber/In2_Cu_PWR.g3l"] = _gerber_copper_layer("In2.Cu", routed)
 
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for arcname, content in files_payload.items():

@@ -338,6 +338,16 @@ export default function App() {
   const [lastMathResult, setLastMathResult] = useState<MathSimResult | null>(null);
   const [lastAdvisorResult, setLastAdvisorResult] = useState<AdvisorResult | null>(null);
   const [lastSlamResult, setLastSlamResult] = useState<SlamRunResult | null>(null);
+  const [pcbDoc, setPcbDoc] = useState<Record<string, unknown> | null>(null);
+  const [slamWorldSnapshot, setSlamWorldSnapshot] = useState<{
+    presetId: string;
+    obstacles: unknown[];
+    actors: unknown[];
+    goal: [number, number] | null;
+    waypoints?: [number, number][];
+    loopPatrol?: boolean;
+    fleetCount?: number;
+  } | null>(null);
 
   const reqSeqRef = useRef(0);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -875,7 +885,7 @@ export default function App() {
     const matesList = onlyPart ? [] : assemblyMates;
     return {
       format: "robocad-studio-project",
-      version: "4.7",
+      version: "7.0",
       saved_at: new Date().toISOString(),
       unit,
       paperSheet,
@@ -884,6 +894,8 @@ export default function App() {
       assemblyItems: strippedAsm,
       assemblyWires: wires,
       assemblyMates: matesList,
+      pcbDoc: onlyPart ? null : pcbDoc,
+      slamWorldSnapshot: onlyPart ? null : slamWorldSnapshot,
     };
   };
 
@@ -1226,6 +1238,23 @@ export default function App() {
       : [];
     setAssemblyItems(loadedAsm);
 
+    if (parsed.pcbDoc && typeof parsed.pcbDoc === "object") {
+      setPcbDoc(parsed.pcbDoc as Record<string, unknown>);
+    }
+    if (parsed.slamWorldSnapshot && typeof parsed.slamWorldSnapshot === "object") {
+      setSlamWorldSnapshot(
+        parsed.slamWorldSnapshot as {
+          presetId: string;
+          obstacles: unknown[];
+          actors: unknown[];
+          goal: [number, number] | null;
+          waypoints?: [number, number][];
+          loopPatrol?: boolean;
+          fleetCount?: number;
+        }
+      );
+    }
+
     // Re-hydrate STL meshes + 3-view/3-section drawings for ANY referenced MJCF template (MicroDuck or user ZIP)
     const neededTplIds = new Set<string>();
     for (const p of loadedParts) {
@@ -1473,6 +1502,8 @@ export default function App() {
       const docAsm = Array.isArray(doc.assemblyItems) ? (doc.assemblyItems as AssemblySceneItem[]) : [];
       const hasContent =
         docAsm.length > 0 ||
+        Boolean(doc.pcbDoc) ||
+        Boolean(doc.slamWorldSnapshot) ||
         docParts.some(
           (p) =>
             (Array.isArray(p.features) && p.features.length > 0) ||
@@ -1490,6 +1521,8 @@ export default function App() {
   useEffect(() => {
     const hasContent =
       assemblyItems.length > 0 ||
+      Boolean(pcbDoc) ||
+      Boolean(slamWorldSnapshot) ||
       parts.some(
         (p) =>
           p.features.length > 0 ||
@@ -1512,7 +1545,7 @@ export default function App() {
 
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parts, assemblyItems, assemblyWires, unit, paperSheet, titleBlock, currentProjectName]);
+  }, [parts, assemblyItems, assemblyWires, unit, paperSheet, titleBlock, currentProjectName, pcbDoc, slamWorldSnapshot]);
 
   const handleRestoreAutosave = () => {
     if (!recoveryOffer) return;
@@ -2368,6 +2401,8 @@ export default function App() {
             assemblyItems={assemblyItems}
             initialResult={lastSlamResult}
             onResultChange={setLastSlamResult}
+            worldSnapshot={slamWorldSnapshot}
+            onWorldSnapshotChange={setSlamWorldSnapshot}
             onStatus={setStatusMsg}
           />
         )}
@@ -2376,6 +2411,8 @@ export default function App() {
           <TabPcbWorkspace
             assemblyItems={assemblyItems}
             assemblyWires={assemblyWires}
+            initialDoc={pcbDoc}
+            onDocChange={setPcbDoc}
             onStatus={setStatusMsg}
           />
         )}

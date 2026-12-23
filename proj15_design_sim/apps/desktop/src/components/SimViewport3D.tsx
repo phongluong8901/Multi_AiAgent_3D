@@ -5,7 +5,11 @@ import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import * as THREE from "three";
 import { BuiltinHardwareVisualModel } from "./HardwareVisualModels";
 import { StudioEnvironment } from "./StudioEnvironment";
-import { WindTunnel3DOverlay } from "./WindTunnel3DOverlay";
+import {
+  WindTunnel3DOverlay,
+  type CfdFieldMode,
+  type LbmCfdFieldData,
+} from "./WindTunnel3DOverlay";
 import type {
   AssemblySceneItem,
   CadMeshData,
@@ -38,6 +42,8 @@ interface SimViewportProps {
   dragCoeff?: number;
   liftCoeff?: number;
   showWindTunnel?: boolean;
+  cfdField?: LbmCfdFieldData | null;
+  cfdMode?: CfdFieldMode;
   actuators?: Array<{
     joint_name: string;
     hardware_name?: string;
@@ -974,6 +980,8 @@ export const SimViewport3D = memo(function SimViewport3D({
   dragCoeff = 0.85,
   liftCoeff = -0.15,
   showWindTunnel = false,
+  cfdField = null,
+  cfdMode = "speed",
   actuators = [],
   onSendBodyForceToFem,
 }: SimViewportProps) {
@@ -1089,6 +1097,8 @@ export const SimViewport3D = memo(function SimViewport3D({
               dragCoeff={dragCoeff}
               liftCoeff={liftCoeff}
               dimsM={[0.26, 0.2, 0.13]}
+              cfdField={cfdField}
+              cfdMode={cfdMode}
             />
           </group>
         )}

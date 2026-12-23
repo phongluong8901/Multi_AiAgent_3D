@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  BarChart3,
   Camera,
+  Code2,
   Crosshair,
   Download,
   Eye,
@@ -13,17 +15,22 @@ import {
   RefreshCw,
   Terminal,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { AssemblySceneItem, SlamRunResult } from "../types/robocad";
 import { API_BASE, saveExportBlob } from "../utils/desktopBridge";
 import {
+  applyWorldSnapshot,
   createLiveGazeboState,
+  exportWorldSnapshot,
   GAZEBO_WORLDS,
   rebuildWorldCostmap,
+  setFleetCount,
   stepLiveGazebo,
   type LiveSimConfig,
   type LiveSimState,
   type ObstacleKind,
+  type WorldSnapshot,
   computeAStarPath,
 } from "../utils/liveGazeboEngine";
 import {
@@ -31,12 +38,79 @@ import {
   type CameraMode,
   type InteractionTool,
   type RvizDisplaysConfig,
+  type SlamEvalReplayData,
 } from "./GazeboWorld3D";
+
+interface SlamPolicyItem {
+  id: string;
+  name: string;
+  filename: string;
+  format: "onnx" | "npz" | "json" | "py";
+  obs_dim: number | null;
+  act_dim: number | null;
+  runtime_backend: string;
+  builtin?: boolean;
+  description?: string;
+}
+
+interface SlamEvalMetrics {
+  goal_reached: boolean;
+  final_dist_m: number;
+  progress_pct: number;
+  time_to_goal_s: number | null;
+  path_length_m: number;
+  collision_count: number;
+  min_clearance_m: number;
+  avg_speed_mps: number;
+  avg_inference_ms: number;
+  score_0_100: number;
+  verdict: "PASS" | "WARN" | "FAIL";
+}
+
+interface SlamEvalResponse {
+  policy_id: string;
+  policy_name: string;
+  format: string;
+  runtime_backend: string;
+  frames: Array<{ t: number; x: number; y: number; yaw: number; v: number; w: number; min_clearance_m: number }>;
+  metrics: SlamEvalMetrics;
+}
+
+interface SlamBenchmarkRow extends SlamEvalMetrics {
+  policy_id: string;
+  policy_name: string;
+  format: string;
+  runtime_backend: string;
+  error?: string;
+}
+
+const DEFAULT_CUSTOM_PY_TEMPLATE = `"""Thuat toan dieu huong tuy chinh (Sandbox an toan: chi math & np)."""
+import math
+
+def compute_cmd(scan_ranges, scan_angles, pose, goal, vel, dt):
+    x, y, yaw = pose
+    gx, gy = goal
+    dx, dy = gx - x, gy - y
+    dist = math.hypot(dx, dy)
+    if dist < 0.35:
+        return 0.0, 0.0
+    bearing = math.atan2(math.sin(math.atan2(dy, dx) - yaw), math.cos(math.atan2(dy, dx) - yaw))
+    front = [r for r, a in zip(scan_ranges, scan_angles) if abs(math.atan2(math.sin(a), math.cos(a))) < 0.65]
+    left = [r for r, a in zip(scan_ranges, scan_angles) if 0.5 <= math.atan2(math.sin(a), math.cos(a)) < 1.8]
+    right = [r for r, a in zip(scan_ranges, scan_angles) if -1.8 < math.atan2(math.sin(a), math.cos(a)) <= -0.5]
+    f_min = min(front) if front else 6.0
+    if f_min < 0.78:
+        turn = 1.55 if (min(left) if left else 6.0) >= (min(right) if right else 6.0) else -1.55
+        return 0.08, turn
+    return 0.82 * min(1.0, dist / 0.8), max(-1.8, min(1.8, bearing * 2.0))
+`;
 
 interface TabSlamWorkspaceProps {
   assemblyItems: AssemblySceneItem[];
   initialResult?: SlamRunResult | null;
   onResultChange?: (res: SlamRunResult) => void;
+  worldSnapshot?: WorldSnapshot | null;
+  onWorldSnapshotChange?: (snap: WorldSnapshot) => void;
   onStatus: (msg: string) => void;
 }
 
@@ -45,17 +119,202 @@ type SpawnKind = ObstacleKind | "person";
 
 export function TabSlamWorkspace({
   assemblyItems,
+  worldSnapshot = null,
+  onWorldSnapshotChange,
   onStatus,
 }: TabSlamWorkspaceProps) {
-  const [presetId, setPresetId] = useState<string>("warehouse_logistics");
-  const simRef = useRef<LiveSimState>(createLiveGazeboState("warehouse_logistics"));
+  const [presetId, setPresetId] = useState<string>(worldSnapshot?.presetId || "warehouse_logistics");
+  const simRef = useRef<LiveSimState>(
+    (() => {
+      const st = createLiveGazeboState(worldSnapshot?.presetId || "warehouse_logistics");
+      if (worldSnapshot) applyWorldSnapshot(st, worldSnapshot);
+      return st;
+    })()
+  );
   const [tickVersion, setTickVersion] = useState<number>(0);
+
+  const syncWorldSnapshot = useCallback(() => {
+    onWorldSnapshotChange?.(exportWorldSnapshot(simRef.current));
+  }, [onWorldSnapshotChange]);
+
+  useEffect(() => {
+    return () => {
+      onWorldSnapshotChange?.(exportWorldSnapshot(simRef.current));
+    };
+  }, [onWorldSnapshotChange]);
   const [playing, setPlaying] = useState<boolean>(true);
   const [tool, setTool] = useState<InteractionTool>("nav_goal");
   const [cameraMode, setCameraMode] = useState<CameraMode>("orbit");
   const [spawnKind, setSpawnKind] = useState<SpawnKind>("crate");
   const [topicTab, setTopicTab] = useState<TopicName>("/scan");
   const [exporting, setExporting] = useState<boolean>(false);
+
+  // SLAM Policy (.onnx / .npz / .json) & Custom Algorithm (.py) Verification Lab
+  const [slamPolicies, setSlamPolicies] = useState<SlamPolicyItem[]>([]);
+  const [selectedSlamPolicyId, setSelectedSlamPolicyId] = useState<string>("nav_lidar_ppo");
+  const [evalBusy, setEvalBusy] = useState<boolean>(false);
+  const [evalResult, setEvalResult] = useState<SlamEvalResponse | null>(null);
+  const [evalFrameIdx, setEvalFrameIdx] = useState<number>(0);
+  const [benchBusy, setBenchBusy] = useState<boolean>(false);
+  const [benchRows, setBenchRows] = useState<SlamBenchmarkRow[] | null>(null);
+  const [showPyEditor, setShowPyEditor] = useState<boolean>(false);
+  const [pyName, setPyName] = useState<string>("my_custom_nav");
+  const [pyCode, setPyCode] = useState<string>(DEFAULT_CUSTOM_PY_TEMPLATE);
+  const policyFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshSlamPolicies = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/slam/policies`);
+      if (!res.ok) return;
+      const d = await res.json();
+      const list = (d.policies ?? []) as SlamPolicyItem[];
+      setSlamPolicies(list);
+      if (list.length > 0 && !list.some((p) => p.id === selectedSlamPolicyId)) {
+        setSelectedSlamPolicyId(list[0].id);
+      }
+    } catch {
+      // ignore offline
+    }
+  }, [selectedSlamPolicyId]);
+
+  useEffect(() => {
+    void refreshSlamPolicies();
+  }, [refreshSlamPolicies]);
+
+  // Animate purple replay marker along evaluated policy trajectory
+  useEffect(() => {
+    if (!evalResult || evalResult.frames.length < 2) return;
+    setEvalFrameIdx(0);
+    const id = window.setInterval(() => {
+      setEvalFrameIdx((prev) => (prev + 1) % evalResult.frames.length);
+    }, 90);
+    return () => window.clearInterval(id);
+  }, [evalResult]);
+
+  const evalReplay: SlamEvalReplayData | null = useMemo(() => {
+    if (!evalResult || evalResult.frames.length < 2) return null;
+    const f = evalResult.frames[Math.min(evalFrameIdx, evalResult.frames.length - 1)];
+    return {
+      policyName: evalResult.policy_name,
+      path: evalResult.frames.map((fr) => [fr.x, fr.y] as [number, number]),
+      activePose: f ? [f.x, f.y, f.yaw] : null,
+    };
+  }, [evalResult, evalFrameIdx]);
+
+  const handleUploadSlamPolicy = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      const b64 = window.btoa(bin);
+      const res = await fetch(`${API_BASE}/api/slam/policies/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename: file.name, content_base64: b64, name: file.name.replace(/\.[^.]+$/, "") }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const d = await res.json();
+      await refreshSlamPolicies();
+      setSelectedSlamPolicyId(d.policy.id);
+      onStatus(`[SUCCESS] Đã nạp SLAM policy '${d.policy.name}' (${String(d.policy.format).toUpperCase()})`);
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi nạp SLAM policy: ${String(err)}`);
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  const handleSaveAndEvalPy = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/slam/policies/upload`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          filename: `${pyName.trim() || "my_custom_nav"}.py`,
+          code_text: pyCode,
+          name: pyName.trim() || "my_custom_nav",
+          description: "Thuật toán Python tự viết trực tiếp trên Tab 7.",
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const d = await res.json();
+      await refreshSlamPolicies();
+      setSelectedSlamPolicyId(d.policy.id);
+      setShowPyEditor(false);
+      onStatus(`[SUCCESS] Đã lưu thuật toán '${d.policy.name}.py' — Đang chạy kiểm nghiệm.`);
+      await runEvaluateSlamPolicy(d.policy.id);
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi biên dịch thuật toán .py: ${String(err)}`);
+    }
+  };
+
+  const runEvaluateSlamPolicy = async (pidOverride?: string) => {
+    const pid = pidOverride || selectedSlamPolicyId;
+    if (!pid) return;
+    const st = simRef.current;
+    const targetGoal = st.goal ?? [st.widthM - 1.4, st.heightM - 1.4];
+    setEvalBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/slam/evaluate-policy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          policy_id: pid,
+          width_m: st.widthM,
+          height_m: st.heightM,
+          obstacles: st.obstacles.map((o) => ({ id: o.id, label: o.label, x: o.x, y: o.y, w: o.w, h: o.h })),
+          start_pose: [st.truePose[0], st.truePose[1], st.truePose[2]],
+          goal: targetGoal,
+          max_speed_mps: cfg.maxSpeedMps,
+          max_range_m: cfg.maxRangeM,
+          max_time_s: 30.0,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = (await res.json()) as SlamEvalResponse;
+      setEvalResult(data);
+      onStatus(
+        `[SUCCESS] Kiểm nghiệm '${data.policy_name}' (${data.runtime_backend}): ${data.metrics.verdict} | Score ${data.metrics.score_0_100}/100 | Va chạm: ${data.metrics.collision_count}`
+      );
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi kiểm nghiệm SLAM policy: ${String(err)}`);
+    } finally {
+      setEvalBusy(false);
+    }
+  };
+
+  const runBenchmarkSlam = async () => {
+    const st = simRef.current;
+    const targetGoal = st.goal ?? [st.widthM - 1.4, st.heightM - 1.4];
+    setBenchBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/slam/benchmark`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          width_m: st.widthM,
+          height_m: st.heightM,
+          obstacles: st.obstacles.map((o) => ({ id: o.id, label: o.label, x: o.x, y: o.y, w: o.w, h: o.h })),
+          start_pose: [st.truePose[0], st.truePose[1], st.truePose[2]],
+          goal: targetGoal,
+          max_speed_mps: cfg.maxSpeedMps,
+          max_range_m: cfg.maxRangeM,
+          max_time_s: 28.0,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      setBenchRows((data.rankings ?? []) as SlamBenchmarkRow[]);
+      onStatus(`[SUCCESS] Benchmark xong ${data.count} policy/thuật toán — Dẫn đầu: ${data.winner ?? "—"}`);
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Benchmark SLAM: ${String(err)}`);
+    } finally {
+      setBenchBusy(false);
+    }
+  };
 
   const [displays, setDisplays] = useState<RvizDisplaysConfig>({
     map: true,
@@ -155,8 +414,23 @@ export function TabSlamWorkspace({
         st.goal = [Number(x.toFixed(2)), Number(y.toFixed(2))];
         st.goalReached = false;
         st.globalPath = computeAStarPath(st, [st.truePose[0], st.truePose[1]], st.goal);
+        st.btState = "FOLLOWING";
         setTickVersion((v) => v + 1);
+        syncWorldSnapshot();
         onStatus(`[INFO] 2D Nav Goal -> (${st.goal[0]}, ${st.goal[1]}) m | Đường đi A*: ${st.globalPath.length} nút`);
+      } else if (tool === "waypoint") {
+        const pt: [number, number] = [Number(x.toFixed(2)), Number(y.toFixed(2))];
+        st.waypoints.push(pt);
+        if (st.waypoints.length === 1) {
+          st.activeWaypointIdx = 0;
+          st.goal = [...pt];
+          st.goalReached = false;
+          st.globalPath = computeAStarPath(st, [st.truePose[0], st.truePose[1]], st.goal);
+          st.btState = "FOLLOWING";
+        }
+        setTickVersion((v) => v + 1);
+        syncWorldSnapshot();
+        onStatus(`[INFO] Đã thêm Waypoint WP${st.waypoints.length} tại (${pt[0]}, ${pt[1]}) m`);
       } else if (tool === "pose_estimate") {
         st.truePose = [x, y, st.truePose[2]];
         st.odomPose = [x, y, st.truePose[2]];
@@ -198,10 +472,11 @@ export function TabSlamWorkspace({
           rebuildWorldCostmap(st);
         }
         setTickVersion((v) => v + 1);
+        syncWorldSnapshot();
         onStatus(`[INFO] Đã thả '${spawnKind}' tại (${x.toFixed(2)}, ${y.toFixed(2)}) m — Đang tính lại bản đồ & đường đi A*`);
       }
     },
-    [tool, spawnKind, onStatus]
+    [tool, spawnKind, onStatus, syncWorldSnapshot]
   );
 
   const exportRos2Nav2Zip = useCallback(async () => {
@@ -379,10 +654,92 @@ export function TabSlamWorkspace({
               s.actors = s.actors.filter((a) => !a.id.startsWith("act_1"));
               rebuildWorldCostmap(s);
               setTickVersion((v) => v + 1);
+              syncWorldSnapshot();
             }}
           >
             <Trash2 size={11} /> Xóa vật cản đã thêm
           </button>
+        </div>
+
+        {/* Nav2 Behavior Tree + Multi-Waypoint Patrol + Multi-Robot Fleet */}
+        <div className="section-card" style={{ gap: 5, padding: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: "#7dd3fc" }}>NAV2 BT &amp; FLEET</span>
+            <span
+              style={{
+                fontSize: 9,
+                fontWeight: 700,
+                padding: "1px 5px",
+                borderRadius: 4,
+                background:
+                  s.btState === "RECOVERY_BACKUP" || s.btState === "RECOVERY_SPIN"
+                    ? "rgba(239,68,68,0.22)"
+                    : s.btState === "AVOIDING"
+                    ? "rgba(245,158,11,0.22)"
+                    : "rgba(34,197,94,0.18)",
+                color:
+                  s.btState === "RECOVERY_BACKUP" || s.btState === "RECOVERY_SPIN"
+                    ? "#fca5a5"
+                    : s.btState === "AVOIDING"
+                    ? "#fde68a"
+                    : "#86efac",
+              }}
+            >
+              {s.btState}
+            </span>
+          </div>
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              className={`btn ${tool === "waypoint" ? "btn-primary" : ""}`}
+              style={{ flex: 1, justifyContent: "center", fontSize: 10 }}
+              onClick={() => setTool("waypoint")}
+            >
+              <Flag size={10} /> + Waypoint ({s.waypoints.length})
+            </button>
+            <button
+              className="btn"
+              style={{ fontSize: 10, padding: "2px 6px" }}
+              onClick={() => {
+                s.waypoints = [];
+                s.activeWaypointIdx = 0;
+                setTickVersion((v) => v + 1);
+                syncWorldSnapshot();
+              }}
+              title="Xóa hết Waypoint tuần tra"
+            >
+              <Trash2 size={10} />
+            </button>
+          </div>
+          <label style={{ display: "flex", alignItems: "center", gap: 5, fontSize: 10, color: "#cbd5e1", cursor: "pointer" }}>
+            <input
+              type="checkbox"
+              checked={s.loopPatrol}
+              onChange={(e) => {
+                s.loopPatrol = e.target.checked;
+                setTickVersion((v) => v + 1);
+                syncWorldSnapshot();
+              }}
+            />
+            Lặp vòng tuần tra (Patrol Loop)
+          </label>
+          <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            <span style={{ fontSize: 10, color: "#94a3b8" }}>Fleet AMR:</span>
+            {[1, 2, 3].map((n) => (
+              <button
+                key={n}
+                className={`btn ${s.fleetCount === n ? "btn-primary" : ""}`}
+                style={{ flex: 1, fontSize: 10, padding: "2px 4px", justifyContent: "center" }}
+                onClick={() => {
+                  setFleetCount(s, n);
+                  setTickVersion((v) => v + 1);
+                  syncWorldSnapshot();
+                  onStatus(`[INFO] Đã đặt đội hình Multi-Robot: ${n} AMR tự hành.`);
+                }}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
         </div>
 
         {/* Sensor & Autonomy Tuning */}
@@ -443,6 +800,7 @@ export function TabSlamWorkspace({
             displays={displays}
             tool={tool}
             cameraMode={cameraMode}
+            evalReplay={evalReplay}
             onFloorClick={handleFloorClick}
           />
           {/* Minimal Floating Telemetry HUD */}
@@ -474,8 +832,130 @@ export function TabSlamWorkspace({
         </div>
       </main>
 
-      {/* RIGHT PANE: Live Depth Feed, Metrics, ROS2 Topics & Nav2 Export */}
+      {/* RIGHT PANE: Live Depth Feed, Policy Lab, Metrics, ROS2 Topics & Nav2 Export */}
       <aside style={{ borderLeft: "1px solid #1e293b", padding: 10, overflowY: "auto", display: "flex", flexDirection: "column", gap: 8, background: "#0c1220" }}>
+        {/* Policy (.onnx) & Python Algorithm Verification Lab */}
+        <div className="section-card" style={{ gap: 5, padding: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: "#d8b4fe" }}>
+              KIỂM NGHIỆM POLICY .ONNX / .PY
+            </span>
+            <input
+              ref={policyFileInputRef}
+              type="file"
+              accept=".onnx,.npz,.json,.py"
+              style={{ display: "none" }}
+              onChange={handleUploadSlamPolicy}
+            />
+            <div style={{ display: "flex", gap: 3 }}>
+              <button className="tool-btn" title="Nạp file .onnx / .npz / .json / .py từ máy" onClick={() => policyFileInputRef.current?.click()}>
+                <Upload size={11} />
+              </button>
+              <button className="tool-btn" title="Viết/sửa thuật toán Python trực tiếp" onClick={() => setShowPyEditor((v) => !v)}>
+                <Code2 size={11} />
+              </button>
+              {selectedSlamPolicyId && (
+                <a
+                  className="tool-btn"
+                  href={`${API_BASE}/api/slam/policies/${encodeURIComponent(selectedSlamPolicyId)}/download`}
+                  title="Tải file policy / thuật toán về máy"
+                  style={{ display: "inline-flex", alignItems: "center" }}
+                >
+                  <Download size={11} />
+                </a>
+              )}
+            </div>
+          </div>
+
+          <select
+            className="select"
+            style={{ fontSize: 10.5 }}
+            value={selectedSlamPolicyId}
+            onChange={(e) => setSelectedSlamPolicyId(e.target.value)}
+          >
+            {slamPolicies.map((p) => (
+              <option key={p.id} value={p.id}>
+                [{p.format.toUpperCase()}] {p.name} {p.builtin ? "(Sẵn)" : "(Tự nạp)"}
+              </option>
+            ))}
+          </select>
+
+          <div style={{ display: "flex", gap: 4 }}>
+            <button
+              className="btn btn-primary"
+              style={{ flex: 1, justifyContent: "center", fontSize: 10, padding: "4px 6px" }}
+              disabled={evalBusy || !selectedSlamPolicyId}
+              onClick={() => void runEvaluateSlamPolicy()}
+            >
+              <Play size={10} /> {evalBusy ? "Đang test..." : "Chạy kiểm nghiệm 3D"}
+            </button>
+            <button
+              className="btn"
+              style={{ fontSize: 10, padding: "4px 7px" }}
+              disabled={benchBusy || slamPolicies.length === 0}
+              onClick={() => void runBenchmarkSlam()}
+              title="Chạy so sánh tất cả policy & thuật toán trên cùng bản đồ"
+            >
+              <BarChart3 size={10} /> {benchBusy ? "..." : "Benchmark"}
+            </button>
+          </div>
+
+          {showPyEditor && (
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 6, borderRadius: 5, background: "#070b12", border: "1px solid #334155" }}>
+              <input className="input" style={{ fontSize: 10 }} value={pyName} onChange={(e) => setPyName(e.target.value)} placeholder="Tên thuật toán (.py)" />
+              <textarea
+                rows={7}
+                className="input"
+                style={{ fontSize: 9.2, fontFamily: "monospace", resize: "vertical" }}
+                value={pyCode}
+                onChange={(e) => setPyCode(e.target.value)}
+              />
+              <button className="btn btn-primary" style={{ fontSize: 10, justifyContent: "center" }} onClick={() => void handleSaveAndEvalPy()}>
+                Lưu .py &amp; Chạy kiểm nghiệm
+              </button>
+            </div>
+          )}
+
+          {evalResult && (
+            <div style={{ fontSize: 9.5, background: "#0a0e1a", border: `1px solid ${evalResult.metrics.verdict === "PASS" ? "#16a34a" : evalResult.metrics.verdict === "WARN" ? "#d97706" : "#dc2626"}`, borderRadius: 5, padding: 6, lineHeight: 1.45, color: "#cbd5e1" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: evalResult.metrics.verdict === "PASS" ? "#86efac" : evalResult.metrics.verdict === "WARN" ? "#fde68a" : "#fca5a5" }}>
+                <span>{evalResult.metrics.verdict} — Score {evalResult.metrics.score_0_100}/100</span>
+                <span>{evalResult.runtime_backend}</span>
+              </div>
+              <div>
+                Đích: <b>{evalResult.metrics.goal_reached ? `${evalResult.metrics.time_to_goal_s}s` : `${evalResult.metrics.progress_pct}%`}</b> | Va chạm: <b>{evalResult.metrics.collision_count}</b> | Hở min: <b>{evalResult.metrics.min_clearance_m}m</b>
+              </div>
+              <div>
+                Quãng đường: <b>{evalResult.metrics.path_length_m}m</b> | Latency: <b>{evalResult.metrics.avg_inference_ms} ms</b>
+              </div>
+              <button className="btn" style={{ marginTop: 4, width: "100%", justifyContent: "center", fontSize: 9.5, padding: "2px 4px" }} onClick={() => setEvalResult(null)}>
+                Ẩn quỹ đạo kiểm nghiệm (tím)
+              </button>
+            </div>
+          )}
+
+          {benchRows && benchRows.length > 0 && (
+            <div style={{ fontSize: 9.2, background: "#070b12", border: "1px solid #1e293b", borderRadius: 5, padding: 5, display: "flex", flexDirection: "column", gap: 3 }}>
+              <div style={{ fontWeight: 700, color: "#7dd3fc" }}>Bảng xếp hạng Benchmark (cùng bản đồ)</div>
+              {benchRows.map((r, i) => (
+                <div
+                  key={r.policy_id}
+                  style={{ display: "flex", justifyContent: "space-between", gap: 4, padding: "2px 4px", borderRadius: 3, background: i === 0 ? "rgba(34,197,94,0.12)" : "transparent", cursor: "pointer" }}
+                  onClick={() => void runEvaluateSlamPolicy(r.policy_id)}
+                  title="Click để phát lại quỹ đạo kiểm nghiệm trên 3D"
+                >
+                  <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "#e2e8f0" }}>
+                    #{i + 1} [{r.format.toUpperCase()}] {r.policy_name}
+                  </span>
+                  <b style={{ color: r.verdict === "PASS" ? "#86efac" : r.verdict === "WARN" ? "#fde68a" : "#fca5a5", flexShrink: 0 }}>
+                    {r.score_0_100} ({r.verdict})
+                  </b>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
         {/* Live rqt_image_view Depth Camera Feed */}
         <div className="section-card" style={{ gap: 5, padding: 8 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>

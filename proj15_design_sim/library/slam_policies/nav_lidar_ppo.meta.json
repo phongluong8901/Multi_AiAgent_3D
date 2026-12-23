@@ -1,0 +1,15 @@
+{
+  "id": "nav_lidar_ppo",
+  "name": "Nav LiDAR Reactive PPO (ONNX)",
+  "filename": "nav_lidar_ppo.onnx",
+  "format": "onnx",
+  "path": "library\\slam_policies\\nav_lidar_ppo.onnx",
+  "size_bytes": 1228,
+  "obs_dim": 29,
+  "act_dim": 2,
+  "runtime_backend": "onnxruntime",
+  "runtime_ready": true,
+  "builtin": true,
+  "description": "Mạng neural ONNX 29->2 nhận 24 sector LiDAR + hướng đích, tự điều tốc và né vật cản thời gian thực.",
+  "created_at": "2026-12-23T15:14:00"
+}

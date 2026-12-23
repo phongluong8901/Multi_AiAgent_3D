@@ -1,0 +1,15 @@
+{
+  "id": "algo_vfh_plus",
+  "name": "Vector Field Histogram+ (VFH+)",
+  "filename": "algo_vfh_plus.py",
+  "format": "py",
+  "path": "library\\slam_policies\\algo_vfh_plus.py",
+  "size_bytes": 2110,
+  "obs_dim": null,
+  "act_dim": null,
+  "runtime_backend": "python_sandbox",
+  "runtime_ready": true,
+  "builtin": true,
+  "description": "Chia 36 sector cực từ LiDAR, chọn thung lũng an toàn gần hướng đích nhất.",
+  "created_at": "2026-12-23T15:14:00"
+}

@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 from pathlib import Path
 from typing import Any
 
@@ -82,6 +83,9 @@ class ONNXPolicyController:
         self._control_dt = 1.0 / self.control_hz
         self._last_eval_t = -1e9
         self._last_raw_action: np.ndarray | None = None
+        self._pitch_int = 0.0
+        self._inferences_count = 0
+        self._total_infer_ms = 0.0
 
         if model_path:
             self._load_policy(Path(model_path))
@@ -187,6 +191,12 @@ class ONNXPolicyController:
         self._fail_or_warn(f"Định dạng locomotion policy không hỗ trợ: {ext}")
 
     def runtime_info(self) -> dict[str, Any]:
+        avg_ms = (self._total_infer_ms / self._inferences_count) if self._inferences_count > 0 else 0.0
+        preview = (
+            [round(float(v), 3) for v in self._last_raw_action[:6]]
+            if self._last_raw_action is not None
+            else []
+        )
         return {
             "mode": self.mode,
             "model_path": self.model_path,
@@ -195,16 +205,37 @@ class ONNXPolicyController:
             "control_hz": round(self.control_hz, 1),
             "action_scale": round(self.action_scale, 3),
             "obs_mode": self.obs_mode,
+            "inferences_count": self._inferences_count,
+            "avg_inference_ms": round(avg_ms, 4),
+            "last_action_preview": preview,
             "warning": self._warning,
         }
 
-    def _build_obs(self, state: dict[str, Any], joint_names: list[str], obs_dim: int) -> np.ndarray:
+    def _build_obs(self, state: dict[str, Any], joint_names: list[str], obs_dim: int, t: float = 0.0) -> np.ndarray:
         qpos = [float(v) for v in state.get("qpos", [])]
         qvel = [float(v) for v in state.get("qvel", [])]
         n_j = len(joint_names)
+        phase = 2.0 * math.pi * self.gait_freq_hz * t
+        clk_sin, clk_cos = math.sin(phase), math.cos(phase)
 
         has_free = len(qpos) >= 7 + n_j and len(qvel) >= 6 + n_j
-        if self.obs_mode == "qpos_qvel":
+        if self.obs_mode == "balancer_pid":
+            quat = qpos[3:7] if len(qpos) >= 7 else [1.0, 0.0, 0.0, 0.0]
+            w, x, y, z = quat[0], quat[1], quat[2], quat[3]
+            sinp = max(-1.0, min(1.0, 2.0 * (w * y - z * x)))
+            pitch = math.asin(sinp)
+            roll = math.atan2(2.0 * (w * x + y * z), 1.0 - 2.0 * (x * x + y * y))
+            pitch_rate = qvel[4] if len(qvel) >= 5 else 0.0
+            yaw_rate = qvel[5] if len(qvel) >= 6 else 0.0
+            vx = qvel[0] if len(qvel) >= 1 else 0.0
+            vy = qvel[1] if len(qvel) >= 2 else 0.0
+            self._pitch_int = max(-2.0, min(2.0, self._pitch_int + pitch * self._control_dt))
+            raw = [pitch, pitch_rate, roll, yaw_rate, vx, vy, self.command_vel[0], self.command_vel[2], self._pitch_int, 0.0, 0.0, 0.0]
+        elif self.obs_mode == "rover_vel":
+            lin_vel = qvel[0:3] if len(qvel) >= 3 else [0.0, 0.0, 0.0]
+            gyro = qvel[3:6] if len(qvel) >= 6 else [0.0, 0.0, 0.0]
+            raw = lin_vel + gyro + self.command_vel + [0.0, 0.0, 0.0]
+        elif self.obs_mode == "qpos_qvel":
             raw = qpos + qvel
         elif has_free:
             quat = qpos[3:7]
@@ -223,11 +254,21 @@ class ONNXPolicyController:
                 else [0.0] * n_j
             )
             if self.obs_mode == "microduck_rl":
-                raw = gyro + proj_g + self.command_vel + j_pos_rel + j_vel + prev_act
+                # 54 dims: gyro(3)+proj_g(3)+cmd(3)+q_rel(15)+dq(15)+prev_act(13)+clock(2)
+                p_list = (j_pos_rel + [0.0] * 15)[:15]
+                v_list = (j_vel + [0.0] * 15)[:15]
+                a_list = (prev_act + [0.0] * 13)[:13]
+                raw = gyro + proj_g + self.command_vel + p_list + v_list + a_list + [clk_sin, clk_cos]
+            elif self.obs_mode == "go2_quadruped":
+                # 48 dims: lin_vel(3)+gyro(3)+proj_g(3)+cmd(3)+q_rel(12)+dq(12)+prev_act(10)+clock(2)
+                p_list = (j_pos_rel + [0.0] * 12)[:12]
+                v_list = (j_vel + [0.0] * 12)[:12]
+                a_list = (prev_act + [0.0] * 10)[:10]
+                raw = lin_vel + gyro + proj_g + self.command_vel + p_list + v_list + a_list + [clk_sin, clk_cos]
             else:
-                raw = lin_vel + gyro + proj_g + self.command_vel + j_pos_rel + j_vel + prev_act
+                raw = lin_vel + gyro + proj_g + self.command_vel + j_pos_rel + j_vel + prev_act + [clk_sin, clk_cos]
         else:
-            raw = qpos + qvel + self.command_vel
+            raw = qpos + qvel + self.command_vel + [clk_sin, clk_cos]
 
         padded = (raw + [0.0] * obs_dim)[:obs_dim]
         return np.asarray(padded, dtype=np.float32)
@@ -250,8 +291,11 @@ class ONNXPolicyController:
             if self._last_raw_action is None or (t - self._last_eval_t) >= self._control_dt - 1e-6:
                 try:
                     obs_dim = self._obs_dim or (len(joint_names) * 3 + 9)
-                    obs = self._build_obs(state, joint_names, obs_dim)
+                    obs = self._build_obs(state, joint_names, obs_dim, t=t)
+                    t0 = time.perf_counter()
                     act = self._infer_action(obs)
+                    self._total_infer_ms += (time.perf_counter() - t0) * 1000.0
+                    self._inferences_count += 1
                     if act is None:
                         raise RuntimeError("Policy không trả về vector hành động.")
                     self._last_raw_action = np.clip(act, -1.0, 1.0)

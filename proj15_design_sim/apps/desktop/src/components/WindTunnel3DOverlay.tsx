@@ -3,6 +3,24 @@ import { useFrame } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 
+export interface LbmCfdFieldData {
+  nx: number;
+  ny: number;
+  steps: number;
+  body_profile: string;
+  re_lattice: number;
+  tau: number;
+  lbm_cd: number;
+  lbm_cl: number;
+  max_speed_ratio: number;
+  speed_field: number[][];
+  pressure_cp: number[][];
+  vorticity_field: number[][];
+  obstacle_mask: number[][];
+}
+
+export type CfdFieldMode = "speed" | "pressure" | "vorticity";
+
 interface WindTunnel3DOverlayProps {
   robotPosM: [number, number, number];
   windMps: [number, number, number];
@@ -10,6 +28,44 @@ interface WindTunnel3DOverlayProps {
   dragCoeff?: number;
   liftCoeff?: number;
   dimsM?: [number, number, number];
+  cfdField?: LbmCfdFieldData | null;
+  cfdMode?: CfdFieldMode;
+}
+
+export function cfdValueToRgb(val: number, mode: CfdFieldMode): [number, number, number] {
+  if (mode === "pressure") {
+    // Blue (low Cp=-1.5) -> White/Green (0) -> Red (stagnation +1.0)
+    const t = Math.max(0, Math.min(1, (val + 1.5) / 2.5));
+    if (t < 0.5) {
+      const k = t * 2;
+      return [Math.round(30 + k * 190), Math.round(90 + k * 140), Math.round(235 - k * 35)];
+    }
+    const k = (t - 0.5) * 2;
+    return [Math.round(220 + k * 30), Math.round(230 - k * 165), Math.round(200 - k * 165)];
+  }
+  if (mode === "vorticity") {
+    // Cyan/Blue (-2.0 CCW) -> Dark slate (0) -> Amber/Red (+2.0 CW)
+    const t = Math.max(-1, Math.min(1, val / 2.0));
+    if (t < 0) {
+      const k = -t;
+      return [Math.round(15 + k * 15), Math.round(28 + k * 165), Math.round(45 + k * 210)];
+    }
+    const k = t;
+    return [Math.round(15 + k * 235), Math.round(28 + k * 90), Math.round(45 - k * 20)];
+  }
+  // Speed magnitude |u|/U_inf: 0.0 -> 1.65 (turbo-like)
+  const t = Math.max(0, Math.min(1, val / 1.55));
+  if (t < 0.25) return [Math.round(30 + t * 40), Math.round(64 + t * 480), Math.round(220 + t * 120)];
+  if (t < 0.55) {
+    const k = (t - 0.25) / 0.3;
+    return [Math.round(40 - k * 10), Math.round(184 + k * 30), Math.round(250 - k * 150)];
+  }
+  if (t < 0.8) {
+    const k = (t - 0.55) / 0.25;
+    return [Math.round(30 + k * 215), Math.round(214 - k * 55), Math.round(100 - k * 85)];
+  }
+  const k = (t - 0.8) / 0.2;
+  return [Math.round(245 - k * 10), Math.round(159 - k * 105), Math.round(15 + k * 25)];
 }
 
 function speedToColor(ratio: number): string {
@@ -56,6 +112,8 @@ export function WindTunnel3DOverlay({
   dragCoeff = 0.85,
   liftCoeff = -0.15,
   dimsM = [0.28, 0.22, 0.14],
+  cfdField = null,
+  cfdMode = "speed",
 }: WindTunnel3DOverlayProps) {
   const particlesRef = useRef<THREE.Points | null>(null);
   const phaseRef = useRef<number>(0);
@@ -145,8 +203,53 @@ export function WindTunnel3DOverlay({
   const liftDir = liftN >= 0 ? 1 : -1;
   const liftLen = Math.min(0.45, Math.max(0.1, Math.abs(liftN) * 0.05));
 
+  // Build real LBM D2Q9 Navier-Stokes CFD slice texture projected on vertical mid-plane
+  const cfdTexture = useMemo(() => {
+    if (!cfdField) return null;
+    const { nx, ny, obstacle_mask } = cfdField;
+    const field =
+      cfdMode === "pressure"
+        ? cfdField.pressure_cp
+        : cfdMode === "vorticity"
+        ? cfdField.vorticity_field
+        : cfdField.speed_field;
+    const rgba = new Uint8Array(nx * ny * 4);
+    for (let y = 0; y < ny; y++) {
+      for (let x = 0; x < nx; x++) {
+        const idx = (y * nx + x) * 4;
+        if (obstacle_mask[y]?.[x] === 1) {
+          rgba[idx] = 20;
+          rgba[idx + 1] = 25;
+          rgba[idx + 2] = 35;
+          rgba[idx + 3] = 230;
+        } else {
+          const [r, g, b] = cfdValueToRgb(field[y]?.[x] ?? 0, cfdMode);
+          rgba[idx] = r;
+          rgba[idx + 1] = g;
+          rgba[idx + 2] = b;
+          rgba[idx + 3] = 138;
+        }
+      }
+    }
+    const tex = new THREE.DataTexture(rgba as unknown as BufferSource, nx, ny, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  }, [cfdField, cfdMode]);
+
+  const windYaw = Math.atan2(uy, ux);
+
   return (
     <group position={[robotPosM[0], robotPosM[1], 0]}>
+      {/* Live LBM D2Q9 Navier-Stokes Vertical Slice Plane */}
+      {cfdTexture && (
+        <mesh position={[0, 0, rzE * 1.15]} rotation={[Math.PI / 2, windYaw, 0]}>
+          <planeGeometry args={[1.95, 0.72]} />
+          <meshBasicMaterial map={cfdTexture} transparent depthWrite={false} side={THREE.DoubleSide} />
+        </mesh>
+      )}
+
       {/* Deflected 3D Potential-Flow Streamlines */}
       {streamlines.map((sl, i) => (
         <Line key={i} points={sl.pts} color={sl.color} lineWidth={1.15} transparent opacity={0.42} />

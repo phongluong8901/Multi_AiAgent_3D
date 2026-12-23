@@ -10,7 +10,7 @@ import type {
   WorldObstacle,
 } from "../utils/liveGazeboEngine";
 
-export type InteractionTool = "orbit" | "nav_goal" | "pose_estimate" | "spawn";
+export type InteractionTool = "orbit" | "nav_goal" | "pose_estimate" | "spawn" | "waypoint";
 export type CameraMode = "orbit" | "chase" | "fpv";
 
 export interface RvizDisplaysConfig {
@@ -27,12 +27,19 @@ export interface RvizDisplaysConfig {
   depthCone: boolean;
 }
 
+export interface SlamEvalReplayData {
+  policyName: string;
+  path: [number, number][];
+  activePose?: [number, number, number] | null;
+}
+
 interface GazeboWorld3DProps {
   simRef: React.MutableRefObject<LiveSimState>;
   tickVersion: number;
   displays: RvizDisplaysConfig;
   tool: InteractionTool;
   cameraMode: CameraMode;
+  evalReplay?: SlamEvalReplayData | null;
   onFloorClick: (x: number, y: number) => void;
 }
 
@@ -237,6 +244,7 @@ function LiveGazeboScene({
   displays,
   tool,
   cameraMode,
+  evalReplay = null,
   onFloorClick,
 }: GazeboWorld3DProps) {
   const { camera } = useThree();
@@ -431,6 +439,88 @@ function LiveGazeboScene({
       {displays.trails && s.odomTrail.length >= 2 && (
         <Line points={s.odomTrail.map(([x, y]) => [x, y, 0.035] as [number, number, number])} color="#f59e0b" lineWidth={1.4} dashed dashSize={0.14} gapSize={0.08} />
       )}
+
+      {/* Evaluated Policy / Algorithm Replay Trajectory (purple) */}
+      {evalReplay && evalReplay.path.length >= 2 && (
+        <Line
+          points={evalReplay.path.map(([x, y]) => [x, y, 0.08] as [number, number, number])}
+          color="#c084fc"
+          lineWidth={2.6}
+        />
+      )}
+      {evalReplay && evalReplay.activePose && (
+        <group position={[evalReplay.activePose[0], evalReplay.activePose[1], 0]} rotation={[0, 0, evalReplay.activePose[2]]}>
+          <mesh position={[0, 0, 0.19]}>
+            <cylinderGeometry args={[0.21, 0.21, 0.22, 18]} />
+            <meshStandardMaterial color="#a855f7" transparent opacity={0.75} emissive="#7e22ce" emissiveIntensity={0.6} />
+          </mesh>
+          <mesh position={[0.22, 0, 0.22]} rotation={[0, 0, -Math.PI / 2]}>
+            <coneGeometry args={[0.07, 0.14, 10]} />
+            <meshStandardMaterial color="#f5d0fe" />
+          </mesh>
+          <Html position={[0, 0, 0.48]} center style={{ pointerEvents: "none" }}>
+            <div style={{ fontSize: 9, fontWeight: 700, padding: "1px 5px", borderRadius: 4, background: "rgba(30,10,55,0.9)", color: "#e9d5ff", border: "1px solid #c084fc", whiteSpace: "nowrap" }}>
+              EVAL: {evalReplay.policyName}
+            </div>
+          </Html>
+        </group>
+      )}
+
+      {/* Multi-Waypoint Patrol Route & Flags */}
+      {s.waypoints.length >= 2 && (
+        <Line
+          points={[
+            ...s.waypoints.map(([x, y]) => [x, y, 0.06] as [number, number, number]),
+            ...(s.loopPatrol ? [[s.waypoints[0][0], s.waypoints[0][1], 0.06] as [number, number, number]] : []),
+          ]}
+          color="#eab308"
+          lineWidth={1.6}
+          dashed
+          dashSize={0.22}
+          gapSize={0.12}
+        />
+      )}
+      {s.waypoints.map(([wx, wy], idx) => (
+        <group key={`wp_${idx}`} position={[wx, wy, 0.04]}>
+          <mesh position={[0, 0, 0.22]}>
+            <cylinderGeometry args={[0.025, 0.025, 0.44, 8]} />
+            <meshStandardMaterial color="#facc15" />
+          </mesh>
+          <mesh position={[0, 0, 0.46]}>
+            <octahedronGeometry args={[0.11, 0]} />
+            <meshStandardMaterial color={idx === s.activeWaypointIdx ? "#22c55e" : "#eab308"} emissive={idx === s.activeWaypointIdx ? "#15803d" : "#854d0e"} emissiveIntensity={0.6} />
+          </mesh>
+          <Html position={[0, 0, 0.68]} center style={{ pointerEvents: "none" }}>
+            <div style={{ fontSize: 9, fontWeight: 700, padding: "1px 4px", borderRadius: 3, background: "rgba(9,15,29,0.85)", color: "#fde047", border: "1px solid #eab308" }}>
+              WP{idx + 1}
+            </div>
+          </Html>
+        </group>
+      ))}
+
+      {/* Multi-Robot Fleet Companion AMRs */}
+      {s.fleet.map((fr) => (
+        <group key={fr.id}>
+          {displays.trails && fr.trail.length >= 2 && (
+            <Line points={fr.trail.map(([x, y]) => [x, y, 0.04] as [number, number, number])} color={fr.color} lineWidth={1.5} transparent opacity={0.75} />
+          )}
+          <group position={[fr.pose[0], fr.pose[1], 0]} rotation={[0, 0, fr.pose[2]]}>
+            <mesh position={[0, 0, 0.14]} castShadow receiveShadow>
+              <boxGeometry args={[0.48, 0.36, 0.18]} />
+              <meshStandardMaterial color={fr.color} metalness={0.35} roughness={0.4} />
+            </mesh>
+            <mesh position={[0.14, 0, 0.25]}>
+              <cylinderGeometry args={[0.055, 0.055, 0.07, 16]} />
+              <meshStandardMaterial color="#0f172a" />
+            </mesh>
+            <Html position={[0, 0, 0.42]} center style={{ pointerEvents: "none" }}>
+              <div style={{ fontSize: 8.5, fontWeight: 700, padding: "1px 4px", borderRadius: 3, background: "rgba(9,15,29,0.85)", color: fr.color, border: `1px solid ${fr.color}` }}>
+                {fr.label}
+              </div>
+            </Html>
+          </group>
+        </group>
+      ))}
 
       {/* RViz2 3D LaserScan PointCloud (/scan) */}
       {displays.laserScan && (

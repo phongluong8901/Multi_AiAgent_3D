@@ -1,0 +1,20 @@
+{
+  "id": "orion_go2_trot",
+  "name": "Orion / Unitree Go2 12-DOF Trot (ONNX)",
+  "filename": "orion_go2_trot.onnx",
+  "format": "onnx",
+  "path": "library\\policies\\orion_go2_trot.onnx",
+  "size_bytes": 2679,
+  "obs_dim": 48,
+  "act_dim": 12,
+  "runtime_ready": true,
+  "runtime_backend": "onnxruntime",
+  "action_scale": 0.32,
+  "control_hz": 50.0,
+  "obs_mode": "go2_quadruped",
+  "recommended_template": "orion_quadruped",
+  "description": "Policy ONNX 48->12 chuẩn observation Unitree Go2/Orion, dáng bước trot chéo chân + ổn định thân.",
+  "builtin": true,
+  "created_at": "2026-12-23T15:11:47",
+  "warning": ""
+}

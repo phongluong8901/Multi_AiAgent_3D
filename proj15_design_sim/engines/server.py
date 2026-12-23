@@ -44,6 +44,7 @@ from engines.assembly_engine.mate_system import (
     analyze_assembly,
     generate_pcb_standoffs,
     load_robot_templates,
+    solve_assembly_mates,
 )
 from engines.assembly_engine.mesh_collision import (
     check_assembly_mesh_collisions,
@@ -130,11 +131,21 @@ from engines.sizing_advisor.advisor import recommend_components_and_materials
 from engines.pcb_eda import (
     PCB_PRESETS,
     build_pcb_from_assembly,
+    compute_impedance_ipc2141,
     compute_ipc2221_trace,
     export_pcb_manufacturing_pack,
     list_footprint_catalog,
     route_pcb_2layer,
     run_pcb_erc_drc,
+)
+from engines.slam_sandbox.nav_policy_manager import (
+    benchmark_slam_policies,
+    delete_slam_policy,
+    ensure_builtin_slam_policies,
+    evaluate_nav_policy,
+    list_slam_policies,
+    load_slam_policy,
+    save_slam_policy,
 )
 from engines.slam_sandbox.slam_engine import (
     MAP_PRESETS,
@@ -152,6 +163,7 @@ from engines.sim_mujoco.gazebo_exporter import (
     export_gazebo_sdf_xml,
     export_urdf_xml,
 )
+from engines.sim_mujoco.onnx_builder import ensure_builtin_locomotion_policies
 from engines.sim_mujoco.policy_manager import (
     delete_uploaded_policy,
     list_uploaded_policies,
@@ -190,6 +202,17 @@ MAPS_DIR = WORKSPACE_DIR / "maps"
 MAPS_DIR.mkdir(parents=True, exist_ok=True)
 POLICIES_DIR = WORKSPACE_DIR / "policies"
 POLICIES_DIR.mkdir(parents=True, exist_ok=True)
+BUILTIN_POLICIES_DIR = BASE_DIR / "library" / "policies"
+BUILTIN_POLICIES_DIR.mkdir(parents=True, exist_ok=True)
+SLAM_POLICIES_DIR = WORKSPACE_DIR / "slam_policies"
+SLAM_POLICIES_DIR.mkdir(parents=True, exist_ok=True)
+BUILTIN_SLAM_POLICIES_DIR = BASE_DIR / "library" / "slam_policies"
+BUILTIN_SLAM_POLICIES_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    ensure_builtin_locomotion_policies(BUILTIN_POLICIES_DIR)
+    ensure_builtin_slam_policies(BUILTIN_SLAM_POLICIES_DIR)
+except Exception as _exc:
+    print(f"[WARN] Could not initialize built-in ONNX locomotion/SLAM policies: {_exc}")
 
 for _d in (DRAWING_PROJECTS_DIR, DRAWING_PARTS_DIR, IMPORTED_TEMPLATES_DIR, BUILTIN_TEMPLATES_DIR):
     _d.mkdir(parents=True, exist_ok=True)
@@ -546,6 +569,8 @@ class WindTunnelRequest(BaseModel):
     air_density: float = 1.225
     drag_coeff: float = 0.85
     lift_coeff: float = -0.15
+    body_profile: str = "rover"
+    run_lbm_cfd: bool = True
 
 
 class KalmanSimRequest(BaseModel):
@@ -1639,6 +1664,7 @@ class Export3ViewMeshDxfRequest(BaseModel):
     part_name: str = "Part"
     drawing_code: str = "RC-01"
     tolerance_note: str = "ISO 2768-mK"
+    manual_annotations: list[dict[str, Any]] | None = None
 
 
 @app.post("/api/cad/export-3view-dxf-mesh")
@@ -1653,6 +1679,7 @@ def post_export_3view_dxf_mesh(req: Export3ViewMeshDxfRequest) -> dict[str, Any]
             out_dir=EXPORTS_DIR,
             drawing_code=req.drawing_code,
             tolerance_note=req.tolerance_note,
+            manual_annotations=req.manual_annotations,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Lỗi xuất DXF 3 mặt từ khối 3D: {exc}") from exc
@@ -1712,6 +1739,21 @@ def analyze_template(template_id: str) -> dict[str, Any]:
 def post_analyze_assembly(req: AssemblyAnalyzeRequest) -> dict[str, Any]:
     registry = load_hardware_registry(PARTS_DIR)
     return analyze_assembly(req.assembly, hardware_registry=registry)
+
+
+class SolveMatesRequest(BaseModel):
+    parts: list[dict[str, Any]]
+    mates: list[dict[str, Any]]
+    max_iters: int = 24
+
+
+@app.post("/api/assembly/solve-mates")
+def post_solve_mates(req: SolveMatesRequest) -> dict[str, Any]:
+    try:
+        return solve_assembly_mates(req.parts, req.mates, max_iters=req.max_iters)
+    except Exception as exc:
+        print(f"[ERROR] Mate solver failed: {exc}")
+        raise HTTPException(status_code=500, detail=f"Lỗi giải hệ ràng buộc Mate: {exc}") from exc
 
 
 @app.post("/api/assembly/mesh-collisions")
@@ -1778,7 +1820,23 @@ def post_pcb_standoffs(req: PcbStandoffRequest) -> dict[str, Any]:
 
 @app.get("/api/sim/policies")
 def get_uploaded_policies() -> dict[str, Any]:
-    return {"policies": list_uploaded_policies(POLICIES_DIR)}
+    return {"policies": list_uploaded_policies(POLICIES_DIR, builtin_dir=BUILTIN_POLICIES_DIR)}
+
+
+@app.get("/api/sim/policies/{policy_id}/download")
+def download_policy_file(policy_id: str) -> Response:
+    meta = load_policy_meta(POLICIES_DIR, policy_id, builtin_dir=BUILTIN_POLICIES_DIR)
+    if meta is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy policy: {policy_id}")
+    fpath = Path(str(meta.get("path") or ""))
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail=f"Thiếu file policy trên ổ đĩa: {fpath.name}")
+    raw = fpath.read_bytes()
+    return Response(
+        content=raw,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{meta.get("filename") or fpath.name}"'},
+    )
 
 
 @app.post("/api/sim/policies/upload")
@@ -1814,7 +1872,7 @@ def delete_policy_api(policy_id: str) -> dict[str, Any]:
 @app.post("/api/sim/run")
 def run_sim(req: SimulationRequest) -> dict[str, Any]:
     registry = load_hardware_registry(PARTS_DIR)
-    policy_meta = load_policy_meta(POLICIES_DIR, req.policy_id) if req.policy_id else None
+    policy_meta = load_policy_meta(POLICIES_DIR, req.policy_id, builtin_dir=BUILTIN_POLICIES_DIR) if req.policy_id else None
     if policy_meta and req.policy_config:
         policy_meta = {**policy_meta, **{k: v for k, v in req.policy_config.items() if v is not None}}
 
@@ -1978,7 +2036,7 @@ def export_mjcf_file(req: ExportMjcfRequest) -> dict[str, Any]:
 @app.post("/api/sim/domain-sweep")
 def post_sim_domain_sweep(req: DomainSweepRequest) -> dict[str, Any]:
     registry = load_hardware_registry(PARTS_DIR)
-    policy_meta = load_policy_meta(POLICIES_DIR, req.policy_id) if req.policy_id else None
+    policy_meta = load_policy_meta(POLICIES_DIR, req.policy_id, builtin_dir=BUILTIN_POLICIES_DIR) if req.policy_id else None
     if policy_meta and req.policy_config:
         policy_meta = {**policy_meta, **{k: v for k, v in req.policy_config.items() if v is not None}}
     custom_ctrl = load_deployed_controller(CONTROLLERS_DIR, req.custom_controller_id) if req.custom_controller_id else None
@@ -2435,34 +2493,129 @@ def post_mathlab_export_code(req: MathLabExportCodeRequest) -> dict[str, Any]:
     }
 
 
-# ---------- Tab 6: Auto Sizing Advisor (Motors / Batteries / Boards / Materials) ----------
-
-
-@app.post("/api/advisor/recommend")
-def post_advisor_recommend(req: AdvisorRecommendRequest) -> dict[str, Any]:
-    try:
-        registry = load_hardware_registry(PARTS_DIR)
-        materials = _load_materials()
-        return recommend_components_and_materials(
-            hardware_registry=registry,
-            materials=materials,
-            sim_data=req.sim_data,
-            math_data=req.math_data,
-            part_physics=req.part_physics,
-            requirements=req.requirements,
-            fem_data=req.fem_data,
-        )
-    except Exception as exc:
-        print(f"[ERROR] Advisor recommendation failed: {exc}")
-        raise HTTPException(status_code=500, detail=f"Lỗi phân tích gợi ý Tab 6: {exc}") from exc
-
-
 # ---------- Tab 7: Map, Sensor & SLAM Sandbox ----------
 
 
 @app.get("/api/slam/presets")
 def get_slam_presets() -> dict[str, Any]:
     return {"presets": list(MAP_PRESETS.values())}
+
+
+class SlamPolicyUploadRequest(BaseModel):
+    filename: str
+    content_base64: str | None = None
+    code_text: str | None = None
+    name: str | None = None
+    description: str | None = None
+
+
+class SlamEvalPolicyRequest(BaseModel):
+    policy_id: str
+    width_m: float = 12.0
+    height_m: float = 10.0
+    obstacles: list[dict[str, Any]] = Field(default_factory=list)
+    start_pose: list[float] = Field(default_factory=lambda: [1.4, 1.5, 0.0])
+    goal: list[float] = Field(default_factory=lambda: [10.2, 8.2])
+    max_speed_mps: float = 0.9
+    max_range_m: float = 6.5
+    max_time_s: float = 30.0
+
+
+class SlamBenchmarkRequest(BaseModel):
+    policy_ids: list[str] | None = None
+    width_m: float = 12.0
+    height_m: float = 10.0
+    obstacles: list[dict[str, Any]] = Field(default_factory=list)
+    start_pose: list[float] = Field(default_factory=lambda: [1.4, 1.5, 0.0])
+    goal: list[float] = Field(default_factory=lambda: [10.2, 8.2])
+    max_speed_mps: float = 0.9
+    max_range_m: float = 6.5
+    max_time_s: float = 28.0
+
+
+@app.get("/api/slam/policies")
+def get_slam_policies() -> dict[str, Any]:
+    return {"policies": list_slam_policies(SLAM_POLICIES_DIR, builtin_dir=BUILTIN_SLAM_POLICIES_DIR)}
+
+
+@app.post("/api/slam/policies/upload")
+def post_upload_slam_policy(req: SlamPolicyUploadRequest) -> dict[str, Any]:
+    try:
+        meta = save_slam_policy(
+            SLAM_POLICIES_DIR,
+            filename=req.filename,
+            content_base64=req.content_base64,
+            code_text=req.code_text,
+            name=req.name,
+            description=req.description,
+        )
+        return {"status": "uploaded", "policy": meta}
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi nạp policy/thuật toán SLAM: {exc}") from exc
+
+
+@app.delete("/api/slam/policies/{policy_id}")
+def delete_slam_policy_api(policy_id: str) -> dict[str, Any]:
+    ok = delete_slam_policy(SLAM_POLICIES_DIR, policy_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Không thể xóa policy (không tồn tại hoặc mặc định): {policy_id}")
+    return {"deleted": policy_id}
+
+
+@app.get("/api/slam/policies/{policy_id}/download")
+def download_slam_policy_file(policy_id: str) -> Response:
+    meta = load_slam_policy(SLAM_POLICIES_DIR, policy_id, builtin_dir=BUILTIN_SLAM_POLICIES_DIR)
+    if meta is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy SLAM policy: {policy_id}")
+    fpath = Path(str(meta.get("path") or ""))
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail="File policy không tồn tại trên ổ đĩa.")
+    raw = fpath.read_bytes()
+    return Response(
+        content=raw,
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{meta.get("filename") or fpath.name}"'},
+    )
+
+
+@app.post("/api/slam/evaluate-policy")
+def post_slam_evaluate_policy(req: SlamEvalPolicyRequest) -> dict[str, Any]:
+    meta = load_slam_policy(SLAM_POLICIES_DIR, req.policy_id, builtin_dir=BUILTIN_SLAM_POLICIES_DIR)
+    if meta is None:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy SLAM policy: {req.policy_id}")
+    try:
+        return evaluate_nav_policy(
+            meta,
+            width_m=req.width_m,
+            height_m=req.height_m,
+            obstacles=req.obstacles,
+            start_pose=req.start_pose,
+            goal=req.goal,
+            max_speed_mps=req.max_speed_mps,
+            max_range_m=req.max_range_m,
+            max_time_s=req.max_time_s,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Lỗi chạy kiểm nghiệm SLAM policy: {exc}") from exc
+
+
+@app.post("/api/slam/benchmark")
+def post_slam_benchmark(req: SlamBenchmarkRequest) -> dict[str, Any]:
+    return benchmark_slam_policies(
+        SLAM_POLICIES_DIR,
+        BUILTIN_SLAM_POLICIES_DIR,
+        policy_ids=req.policy_ids,
+        width_m=req.width_m,
+        height_m=req.height_m,
+        obstacles=req.obstacles,
+        start_pose=req.start_pose,
+        goal=req.goal,
+        max_speed_mps=req.max_speed_mps,
+        max_range_m=req.max_range_m,
+        max_time_s=req.max_time_s,
+    )
 
 
 @app.post("/api/slam/run")
@@ -2565,6 +2718,8 @@ def post_wind_tunnel(req: WindTunnelRequest) -> dict[str, Any]:
         drag_coeff=req.drag_coeff,
         lift_coeff=req.lift_coeff,
         include_streamlines=True,
+        body_profile=req.body_profile,
+        run_lbm_cfd=req.run_lbm_cfd,
     )
 
 
@@ -2609,6 +2764,27 @@ def post_pcb_from_assembly(req: PcbFromAssemblyRequest) -> dict[str, Any]:
 @app.post("/api/pcb/route-and-check")
 def post_pcb_route_and_check(req: PcbDocRequest) -> dict[str, Any]:
     return route_pcb_2layer(req.doc)
+
+
+class PcbImpedanceRequest(BaseModel):
+    target_z_ohm: float = 90.0
+    mode: str = "diff_microstrip"
+    layer_count: int = 4
+    copper_oz: float = 1.0
+    er: float = 4.5
+    dielectric_mm: float | None = None
+
+
+@app.post("/api/pcb/impedance")
+def post_pcb_impedance(req: PcbImpedanceRequest) -> dict[str, Any]:
+    return compute_impedance_ipc2141(
+        target_z_ohm=req.target_z_ohm,
+        mode=req.mode,
+        layer_count=req.layer_count,
+        copper_oz=req.copper_oz,
+        er=req.er,
+        dielectric_mm=req.dielectric_mm,
+    )
 
 
 @app.post("/api/pcb/ipc2221")

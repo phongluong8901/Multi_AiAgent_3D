@@ -1,0 +1,20 @@
+{
+  "id": "microduck_rl_walk",
+  "name": "MicroDuck 15-DOF RL Walk (ONNX)",
+  "filename": "microduck_rl_walk.onnx",
+  "format": "onnx",
+  "path": "library\\policies\\microduck_rl_walk.onnx",
+  "size_bytes": 3630,
+  "obs_dim": 54,
+  "act_dim": 15,
+  "runtime_ready": true,
+  "runtime_backend": "onnxruntime",
+  "action_scale": 0.35,
+  "control_hz": 50.0,
+  "obs_mode": "microduck_rl",
+  "recommended_template": "microduck_official",
+  "description": "Policy ONNX 54->15 chuẩn dáng đi luân phiên 2 chân + giữ thăng bằng gyro/gravity cho MicroDuck.",
+  "builtin": true,
+  "created_at": "2026-12-23T15:11:47",
+  "warning": ""
+}

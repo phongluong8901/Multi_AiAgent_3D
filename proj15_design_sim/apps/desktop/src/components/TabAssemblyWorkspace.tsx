@@ -392,6 +392,74 @@ export function TabAssemblyWorkspace({
   };
   const [sweepBusy, setSweepBusy] = useState(false);
   const [sweepReport, setSweepReport] = useState<string | null>(null);
+  const [solverBusy, setSolverBusy] = useState(false);
+  const [solverReport, setSolverReport] = useState<{
+    residual_mm: number;
+    iterations: number;
+    estimated_dof: number;
+    over_constrained: boolean;
+    conflicts: Array<{ message: string }>;
+  } | null>(null);
+  const [newMateKind, setNewMateKind] = useState<"coincident" | "concentric" | "distance" | "revolute">("coincident");
+  const [newMateAxis, setNewMateAxis] = useState<"X" | "Y" | "Z">("Z");
+  const [newMateDist, setNewMateDist] = useState<number>(10);
+
+  const runMateSolver = async () => {
+    if (assemblyItems.length < 2 || mates.length === 0) {
+      onStatus("[WARN] Cần ít nhất 2 chi tiết và 1 ràng buộc Mate để chạy bộ giải.");
+      return;
+    }
+    setSolverBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/assembly/solve-mates`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          parts: assemblyItems.map((it) => ({
+            uid: it.uid,
+            name: it.name,
+            pos_mm: it.pos_mm,
+            rot_deg: it.rot_deg,
+            dimensions_mm: it.dimensions_mm,
+          })),
+          mates: mates.map((m) => ({
+            ...m,
+            distance_mm: m.distanceMm ?? 10,
+            offset_mm: m.offsetMm ?? 0,
+            angle_deg: m.angleDeg,
+          })),
+          max_iters: 24,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const out = await res.json();
+      const solvedMap = new Map<string, { pos_mm: [number, number, number]; rot_deg: [number, number, number] }>();
+      for (const sp of out.solved_parts || []) {
+        solvedMap.set(sp.uid, { pos_mm: sp.pos_mm, rot_deg: sp.rot_deg });
+      }
+      const nextItems = assemblyItems.map((it) => {
+        const s = solvedMap.get(it.uid);
+        return s ? { ...it, pos_mm: s.pos_mm, rot_deg: s.rot_deg } : it;
+      });
+      onUpdateAssemblyItems(nextItems);
+      setSolverReport({
+        residual_mm: Number(out.residual_mm ?? 0),
+        iterations: Number(out.iterations ?? 0),
+        estimated_dof: Number(out.estimated_dof ?? 0),
+        over_constrained: Boolean(out.over_constrained),
+        conflicts: Array.isArray(out.conflicts) ? out.conflicts : [],
+      });
+      onStatus(
+        out.over_constrained
+          ? `[WARN] Mate Solver: phát hiện ${out.conflicts?.length ?? 0} xung đột (sai số ${out.residual_mm} mm)`
+          : `[SUCCESS] Mate Solver hội tụ sau ${out.iterations} vòng lặp | Sai số ${out.residual_mm} mm | DOF còn lại: ${out.estimated_dof}`
+      );
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi chạy Mate Solver: ${String(err)}`);
+    } finally {
+      setSolverBusy(false);
+    }
+  };
 
   const runJointSweepCollision = async (mate: AssemblyMateConstraint) => {
     setSweepBusy(true);
@@ -2676,22 +2744,103 @@ export function TabAssemblyWorkspace({
             </div>
           </div>
 
-          {/* 4.6. Ràng buộc khớp bền vững (Persistent Mates) & Quét va chạm góc quay */}
-          {mates.length > 0 && (
+          {/* 4.6. Ràng buộc khớp bền vững (Persistent Mates) & Bộ giải đa khớp Mate Solver */}
+          {assemblyItems.length >= 2 && (
             <div className="section-card">
-              <div className="section-title">
-                <Lock size={13} /> Ràng buộc khớp ({mates.length})
+              <div className="section-title" style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                  <Lock size={13} /> Bộ giải Mate ({mates.length})
+                </span>
+                <button
+                  className="btn btn-primary"
+                  style={{ fontSize: 9.5, padding: "2px 7px" }}
+                  disabled={solverBusy || mates.length === 0}
+                  onClick={() => void runMateSolver()}
+                >
+                  {solverBusy ? "Đang giải..." : "Giải hệ Mate"}
+                </button>
               </div>
+              {selectedUid && mateRefUid && mateRefUid !== selectedUid && (
+                <div style={{ display: "flex", gap: 4, alignItems: "center", marginBottom: 6, flexWrap: "wrap" }}>
+                  <select className="select" style={{ flex: 1, minWidth: 92, fontSize: 10, padding: "2px 4px" }} value={newMateKind} onChange={(e) => setNewMateKind(e.target.value as "coincident" | "concentric" | "distance" | "revolute")}>
+                    <option value="coincident">Tiếp xúc mặt</option>
+                    <option value="concentric">Đồng tâm</option>
+                    <option value="distance">Khoảng cách</option>
+                    <option value="revolute">Khớp quay</option>
+                  </select>
+                  <select className="select" style={{ width: 46, fontSize: 10, padding: "2px 4px" }} value={newMateAxis} onChange={(e) => setNewMateAxis(e.target.value as "X" | "Y" | "Z")}>
+                    <option value="X">X</option>
+                    <option value="Y">Y</option>
+                    <option value="Z">Z</option>
+                  </select>
+                  {newMateKind === "distance" && (
+                    <input type="number" className="input" style={{ width: 52, fontSize: 10, padding: "2px 4px" }} value={newMateDist} onChange={(e) => setNewMateDist(Number(e.target.value))} />
+                  )}
+                  <button
+                    className="btn"
+                    style={{ fontSize: 10, padding: "2px 6px" }}
+                    onClick={() => {
+                      const child = assemblyItems.find((i) => i.uid === selectedUid);
+                      if (!child) return;
+                      setMates((prev) => [
+                        ...prev,
+                        {
+                          id: `mate_${Date.now()}`,
+                          parentUid: mateRefUid,
+                          childUid: selectedUid,
+                          kind: newMateKind,
+                          axis: newMateAxis,
+                          angleDeg: 0,
+                          minDeg: -90,
+                          maxDeg: 90,
+                          baseRotDeg: [...child.rot_deg],
+                          distanceMm: newMateDist,
+                        },
+                      ]);
+                    }}
+                  >
+                    + Thêm Mate
+                  </button>
+                </div>
+              )}
+              {solverReport && (
+                <div
+                  style={{
+                    fontSize: 10,
+                    padding: "4px 6px",
+                    marginBottom: 6,
+                    borderRadius: 4,
+                    background: solverReport.over_constrained ? "rgba(239,68,68,0.12)" : "rgba(34,197,94,0.1)",
+                    border: `1px solid ${solverReport.over_constrained ? "#ef4444" : "#22c55e"}`,
+                    color: solverReport.over_constrained ? "#fca5a5" : "#86efac",
+                  }}
+                >
+                  Residual: {solverReport.residual_mm} mm | DOF: {solverReport.estimated_dof} | {solverReport.iterations} vòng lặp
+                  {solverReport.conflicts.map((c, idx) => (
+                    <div key={idx} style={{ marginTop: 2 }}>{c.message}</div>
+                  ))}
+                </div>
+              )}
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {mates.map((m) => {
                   const pName = assemblyItems.find((i) => i.uid === m.parentUid)?.name ?? m.parentUid;
                   const cName = assemblyItems.find((i) => i.uid === m.childUid)?.name ?? m.childUid;
                   const axisIdx = m.axis === "X" ? 0 : m.axis === "Y" ? 1 : 2;
+                  const kindLabel =
+                    m.kind === "rigid"
+                      ? "Rigid"
+                      : m.kind === "revolute"
+                      ? "Rev"
+                      : m.kind === "concentric"
+                      ? "Đồng tâm"
+                      : m.kind === "distance"
+                      ? `Cách ${m.distanceMm ?? 10}mm`
+                      : "Tiếp xúc";
                   return (
                     <div key={m.id} style={{ padding: "5px 6px", borderRadius: 5, background: "#0d121a", border: "1px solid #222a36", fontSize: 10.5, display: "flex", flexDirection: "column", gap: 4 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4 }}>
                         <span style={{ color: "#e2e8f0", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          <b>{m.kind === "rigid" ? "Rigid" : "Rev"}:</b> {pName} -&gt; {cName}
+                          <b>{kindLabel} ({m.axis}):</b> {pName} -&gt; {cName}
                         </span>
                         <button className="tool-btn" style={{ padding: "1px 3px" }} onClick={() => setMates((prev) => prev.filter((x) => x.id !== m.id))}>
                           <Trash2 size={10} />

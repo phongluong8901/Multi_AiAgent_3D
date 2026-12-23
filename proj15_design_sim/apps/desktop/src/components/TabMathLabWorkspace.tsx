@@ -26,6 +26,7 @@ import { API_BASE } from "../utils/desktopBridge";
 import { MathMotionAnimator } from "./MathMotionAnimator";
 import { RoboticsToolboxPanel } from "./RoboticsToolboxPanel";
 import { KalmanFilterPanel } from "./KalmanFilterPanel";
+import { SimulinkBlockEditor } from "./SimulinkBlockEditor";
 
 type CodeLang = "matlab_m" | "cpp_h" | "python_py";
 
@@ -521,7 +522,7 @@ export function TabMathLabWorkspace({ initialResult = null, assemblyItems = [], 
   const [codeDirty, setCodeDirty] = useState(false);
   const [verifyingCode, setVerifyingCode] = useState(false);
   const [silResult, setSilResult] = useState<SilVerifyResult | null>(null);
-  const [subMode, setSubMode] = useState<"robotics_3d" | "ode" | "kalman">("robotics_3d");
+  const [subMode, setSubMode] = useState<"robotics_3d" | "ode" | "kalman" | "simulink">("robotics_3d");
 
   useEffect(() => {
     setCodeDraft(currentCode);
@@ -755,13 +756,22 @@ export function TabMathLabWorkspace({ initialResult = null, assemblyItems = [], 
           >
             Bộ lọc Kalman / EKF (Sensor Fusion)
           </button>
+          <button
+            className={`btn ${subMode === "simulink" ? "btn-primary" : ""}`}
+            style={{ fontSize: 11, padding: "4px 10px" }}
+            onClick={() => setSubMode("simulink")}
+          >
+            Sơ đồ Khối (Simulink)
+          </button>
         </div>
         <span style={{ fontSize: 10, color: "#64748b" }}>
           {subMode === "robotics_3d"
             ? "SE(3) DH • DLS IK 6D • Quintic • Newton-Euler • ESP32 / STM32 / ROS2 / MATLAB"
             : subMode === "kalman"
               ? "Covariance P/Q/R • IMU Bias EKF • Mobile 2D EKF • C++17 / ROS2"
-              : "AST ODE • SciPy CARE LQR • Bode Jacobian • g++ SIL"}
+              : subMode === "simulink"
+                ? "Kéo-thả Block Diagram • RK4 Scope • C++17 / Python / MATLAB Codegen"
+                : "AST ODE • SciPy CARE LQR • Bode Jacobian • g++ SIL"}
         </span>
       </div>
 
@@ -769,6 +779,8 @@ export function TabMathLabWorkspace({ initialResult = null, assemblyItems = [], 
         <RoboticsToolboxPanel onStatus={onStatus} onSyncMathSummary={onResultChange} assemblyItems={assemblyItems} />
       ) : subMode === "kalman" ? (
         <KalmanFilterPanel onStatus={onStatus} />
+      ) : subMode === "simulink" ? (
+        <SimulinkBlockEditor onStatus={onStatus} />
       ) : (
       <div className="workspace-body" style={{ overflow: "hidden", flex: 1, minHeight: 0 }}>
       {/* LEFT SIDEBAR: Formula & Parameter Editor */}

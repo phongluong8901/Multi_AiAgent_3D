@@ -1,0 +1,20 @@
+{
+  "id": "rover_4wheel_vel_track",
+  "name": "4-Wheel Rover Velocity Track (ONNX)",
+  "filename": "rover_4wheel_vel_track.onnx",
+  "format": "onnx",
+  "path": "library\\policies\\rover_4wheel_vel_track.onnx",
+  "size_bytes": 543,
+  "obs_dim": 12,
+  "act_dim": 4,
+  "runtime_ready": true,
+  "runtime_backend": "onnxruntime",
+  "action_scale": 8.0,
+  "control_hz": 50.0,
+  "obs_mode": "rover_vel",
+  "recommended_template": "4_wheel_rover",
+  "description": "Bộ điều khiển vòng kín ONNX 12->4 bám vận tốc tiến và góc quay cho robot 4 bánh.",
+  "builtin": true,
+  "created_at": "2026-12-23T15:11:47",
+  "warning": ""
+}

@@ -983,6 +983,47 @@ export function Tab3DWorkspace({
         keep: "positive",
       };
       setDrillClickActive(false);
+    } else if (type === "rib") {
+      next = {
+        id,
+        name: "Gân tăng cứng (Rib)",
+        type,
+        x1_mm: -25,
+        y1_mm: 0,
+        x2_mm: 25,
+        y2_mm: 0,
+        thickness_mm: 3.5,
+        height_mm: 18,
+        z_base_mm: 0,
+        gusset: true,
+      };
+      setDrillClickActive(false);
+    } else if (type === "revolve_cut") {
+      next = {
+        id,
+        name: "Tiện rãnh (Revolve Cut)",
+        type,
+        sketch_id: skId,
+        revolve_axis: "Z",
+        angle_deg: 360,
+      };
+      setDrillClickActive(false);
+    } else if (type === "gear_involute") {
+      next = {
+        id,
+        name: "Bánh răng thân khai (ISO Gear)",
+        type,
+        module_mm: 2.0,
+        teeth: 20,
+        pressure_angle_deg: 20,
+        thickness_mm: 8,
+        bore_d_mm: 5,
+        hub_d_mm: 14,
+        hub_h_mm: 4,
+        keyway_w_mm: 0,
+        z_offset_mm: 0,
+      };
+      setDrillClickActive(false);
     } else {
       next = { id, name: "Đối xứng 3D (Mirror)", type, plane: "XZ" };
       setDrillClickActive(false);
@@ -1465,6 +1506,30 @@ export function Tab3DWorkspace({
             title="Tách khối vỏ thành 2 nửa theo mặt phẳng để in 3D & lắp ghép"
           >
             <Scissors size={12} color="#c084fc" /> Tách vỏ
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px" }}
+            onClick={() => addFeature("rib")}
+            title="Thêm gân tăng cứng / ke tam giác chịu lực (SolidWorks Rib)"
+          >
+            <Plus size={12} color="#34d399" /> Gân Rib
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px" }}
+            onClick={() => addFeature("revolve_cut")}
+            title="Tiện rãnh vòng bi / O-ring bằng phép quay trừ Boolean"
+          >
+            <RotateCw size={12} color="#f472b6" /> Tiện rãnh
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px" }}
+            onClick={() => addFeature("gear_involute")}
+            title="Sinh bánh răng thân khai chuẩn toán học ISO (module, Z, lỗ trục, then hoa)"
+          >
+            <Settings2 size={12} color="#38bdf8" /> Bánh răng
           </button>
           <button className="btn" style={{ padding: "5px 8px" }} onClick={() => addFeature("mirror")}>
             <FlipHorizontal2 size={13} /> Đối xứng
@@ -2927,6 +2992,86 @@ export function Tab3DWorkspace({
                       Giữ nửa âm (-)
                     </button>
                   </div>
+                </div>
+              )}
+
+              {selectedFeature.type === "rib" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                    <label className="field-label">
+                      <span>X1 (mm)</span>
+                      <input type="number" className="input" value={selectedFeature.x1_mm ?? -25} onChange={(e) => patchFeature(selectedFeature.id, { x1_mm: Number(e.target.value) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Y1 (mm)</span>
+                      <input type="number" className="input" value={selectedFeature.y1_mm ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { y1_mm: Number(e.target.value) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>X2 (mm)</span>
+                      <input type="number" className="input" value={selectedFeature.x2_mm ?? 25} onChange={(e) => patchFeature(selectedFeature.id, { x2_mm: Number(e.target.value) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Y2 (mm)</span>
+                      <input type="number" className="input" value={selectedFeature.y2_mm ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { y2_mm: Number(e.target.value) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Dày gân (mm)</span>
+                      <input type="number" step={0.5} className="input" value={selectedFeature.thickness_mm ?? 3.5} onChange={(e) => patchFeature(selectedFeature.id, { thickness_mm: Math.max(1, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Cao (mm)</span>
+                      <input type="number" step={1} className="input" value={selectedFeature.height_mm ?? 18} onChange={(e) => patchFeature(selectedFeature.id, { height_mm: Math.max(2, Number(e.target.value)) })} />
+                    </label>
+                  </div>
+                  <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#cbd5e1" }}>
+                    <input type="checkbox" checked={selectedFeature.gusset !== false} onChange={(e) => patchFeature(selectedFeature.id, { gusset: e.target.checked })} />
+                    Dạng ke tam giác (Gusset)
+                  </label>
+                </div>
+              )}
+
+              {selectedFeature.type === "revolve_cut" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                  <label className="field-label">
+                    <span>Trục quay cắt</span>
+                    <select className="select" value={selectedFeature.revolve_axis ?? "Z"} onChange={(e) => patchFeature(selectedFeature.id, { revolve_axis: e.target.value as "Z" | "X" })}>
+                      <option value="Z">Trục Z</option>
+                      <option value="X">Trục X</option>
+                    </select>
+                  </label>
+                  <label className="field-label">
+                    <span>Góc quay (độ)</span>
+                    <input type="number" min={10} max={360} className="input" value={selectedFeature.angle_deg ?? 360} onChange={(e) => patchFeature(selectedFeature.id, { angle_deg: Math.max(10, Math.min(360, Number(e.target.value))) })} />
+                  </label>
+                </div>
+              )}
+
+              {selectedFeature.type === "gear_involute" && (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
+                  <label className="field-label">
+                    <span>Module m (mm)</span>
+                    <input type="number" step={0.5} min={0.5} max={10} className="input" value={selectedFeature.module_mm ?? 2.0} onChange={(e) => patchFeature(selectedFeature.id, { module_mm: Math.max(0.5, Number(e.target.value)) })} />
+                  </label>
+                  <label className="field-label">
+                    <span>Số răng Z</span>
+                    <input type="number" min={8} max={80} className="input" value={selectedFeature.teeth ?? 20} onChange={(e) => patchFeature(selectedFeature.id, { teeth: Math.max(8, Math.min(80, Math.round(Number(e.target.value)))) })} />
+                  </label>
+                  <label className="field-label">
+                    <span>Bề dày (mm)</span>
+                    <input type="number" step={0.5} min={1.5} className="input" value={selectedFeature.thickness_mm ?? 8} onChange={(e) => patchFeature(selectedFeature.id, { thickness_mm: Math.max(1.5, Number(e.target.value)) })} />
+                  </label>
+                  <label className="field-label">
+                    <span>Lỗ trục Ø (mm)</span>
+                    <input type="number" step={0.5} min={0} className="input" value={selectedFeature.bore_d_mm ?? 5} onChange={(e) => patchFeature(selectedFeature.id, { bore_d_mm: Math.max(0, Number(e.target.value)) })} />
+                  </label>
+                  <label className="field-label">
+                    <span>May-ơ Ø (mm)</span>
+                    <input type="number" step={0.5} min={0} className="input" value={selectedFeature.hub_d_mm ?? 14} onChange={(e) => patchFeature(selectedFeature.id, { hub_d_mm: Math.max(0, Number(e.target.value)) })} />
+                  </label>
+                  <label className="field-label">
+                    <span>Then hoa (mm)</span>
+                    <input type="number" step={0.5} min={0} className="input" value={selectedFeature.keyway_w_mm ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { keyway_w_mm: Math.max(0, Number(e.target.value)) })} />
+                  </label>
                 </div>
               )}
 

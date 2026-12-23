@@ -199,43 +199,71 @@ def save_uploaded_policy(
     return meta
 
 
-def load_policy_meta(policies_dir: Path, policy_id: str) -> dict[str, Any] | None:
+def load_policy_meta(
+    policies_dir: Path,
+    policy_id: str,
+    builtin_dir: Path | None = None,
+) -> dict[str, Any] | None:
     safe_id = _safe_policy_id(policy_id)
-    meta_path = policies_dir / f"{safe_id}.meta.json"
-    if not meta_path.is_file():
-        return None
-    try:
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        fpath = Path(str(meta.get("path") or ""))
-        if not fpath.is_file():
-            return None
-        # Re-check runtime availability live in case onnxruntime was installed after upload
-        if meta.get("format") == "onnx" and not meta.get("runtime_ready") and _is_onnxruntime_available():
-            fresh = inspect_policy_file(fpath)
-            meta.update(
-                {
-                    "obs_dim": fresh["obs_dim"],
-                    "act_dim": fresh["act_dim"],
-                    "runtime_ready": fresh["runtime_ready"],
-                    "runtime_backend": fresh["runtime_backend"],
-                    "warning": fresh.get("warning", ""),
-                }
-            )
-            meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-        return meta
-    except Exception:
-        return None
+    search_dirs: list[tuple[Path, bool]] = [(policies_dir, False)]
+    if builtin_dir is not None:
+        search_dirs.append((builtin_dir, True))
+
+    for d, is_builtin in search_dirs:
+        meta_path = d / f"{safe_id}.meta.json"
+        if not meta_path.is_file():
+            continue
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            fpath = Path(str(meta.get("path") or ""))
+            if not fpath.is_file():
+                continue
+            meta.setdefault("builtin", is_builtin)
+            # Re-check runtime availability live in case onnxruntime was installed after upload
+            if meta.get("format") == "onnx" and not meta.get("runtime_ready") and _is_onnxruntime_available():
+                fresh = inspect_policy_file(fpath)
+                meta.update(
+                    {
+                        "obs_dim": fresh["obs_dim"],
+                        "act_dim": fresh["act_dim"],
+                        "runtime_ready": fresh["runtime_ready"],
+                        "runtime_backend": fresh["runtime_backend"],
+                        "warning": fresh.get("warning", ""),
+                    }
+                )
+                meta_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+            return meta
+        except Exception:
+            continue
+    return None
 
 
-def list_uploaded_policies(policies_dir: Path) -> list[dict[str, Any]]:
-    if not policies_dir.is_dir():
-        return []
+def list_uploaded_policies(
+    policies_dir: Path,
+    builtin_dir: Path | None = None,
+) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
-    for mp in sorted(policies_dir.glob("*.meta.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        pid = mp.name.replace(".meta.json", "")
-        meta = load_policy_meta(policies_dir, pid)
-        if meta is not None:
-            out.append(meta)
+    seen: set[str] = set()
+    # User-uploaded policies first
+    if policies_dir.is_dir():
+        for mp in sorted(policies_dir.glob("*.meta.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+            pid = mp.name.replace(".meta.json", "")
+            meta = load_policy_meta(policies_dir, pid)
+            if meta is not None:
+                meta["builtin"] = False
+                out.append(meta)
+                seen.add(meta["id"])
+    # Built-in real ONNX Policy Zoo
+    if builtin_dir is not None and builtin_dir.is_dir():
+        for mp in sorted(builtin_dir.glob("*.meta.json")):
+            pid = mp.name.replace(".meta.json", "")
+            if pid in seen:
+                continue
+            meta = load_policy_meta(policies_dir, pid, builtin_dir=builtin_dir)
+            if meta is not None:
+                meta["builtin"] = True
+                out.append(meta)
+                seen.add(meta["id"])
     return out
 
 
@@ -243,6 +271,8 @@ def delete_uploaded_policy(policies_dir: Path, policy_id: str) -> bool:
     safe_id = _safe_policy_id(policy_id)
     meta = load_policy_meta(policies_dir, safe_id)
     meta_path = policies_dir / f"{safe_id}.meta.json"
+    if meta is not None and meta.get("builtin"):
+        return False
     deleted = False
     if meta is not None:
         fpath = Path(str(meta.get("path") or ""))

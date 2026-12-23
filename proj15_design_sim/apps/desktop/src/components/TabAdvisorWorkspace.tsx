@@ -93,6 +93,16 @@ export function TabAdvisorWorkspace({
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AdvisorResult | null>(initialResult);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [hoveredParetoId, setHoveredParetoId] = useState<string | null>(null);
+  const [showAddPart, setShowAddPart] = useState(false);
+  const [cpName, setCpName] = useState("");
+  const [cpCat, setCpCat] = useState<"motor" | "servo" | "battery" | "sensor" | "board">("motor");
+  const [cpMassG, setCpMassG] = useState(85);
+  const [cpPriceUsd, setCpPriceUsd] = useState(28);
+  const [cpTorqueNm, setCpTorqueNm] = useState(0.95);
+  const [cpRpm, setCpRpm] = useState(280);
+  const [cpVoltage, setCpVoltage] = useState(12);
+  const [cpCapacityMah, setCpCapacityMah] = useState(2200);
 
   // Snapshots & A/B Comparison
   const [snapLabel, setSnapLabel] = useState("Phuong_an_1");
@@ -764,7 +774,160 @@ export function TabAdvisorWorkspace({
                   <button className="btn" onClick={handleExportBundleBomExcel}>
                     <Download size={12} /> Xuất BOM Excel (.xlsx)
                   </button>
+                  <button className="btn" onClick={() => setShowAddPart((v) => !v)}>
+                    <Plus size={12} /> Thêm linh kiện hãng ngoài
+                  </button>
                 </div>
+
+                {showAddPart && (
+                  <div style={{ marginTop: 8, padding: 10, borderRadius: 6, background: "#0d121a", border: "1px solid #263244", display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: "#7dd3fc" }}>Nhập linh kiện thực tế vào thư viện (POST /api/registry/parts)</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 120px 80px 80px", gap: 6 }}>
+                      <input className="input" placeholder="Tên (VD: Maxon ECX 22)" value={cpName} onChange={(e) => setCpName(e.target.value)} />
+                      <select className="select" value={cpCat} onChange={(e) => setCpCat(e.target.value as "motor" | "servo" | "battery" | "sensor" | "board")}>
+                        <option value="motor">Motor DC/BLDC</option>
+                        <option value="servo">Servo</option>
+                        <option value="battery">Pin LiPo/Li-ion</option>
+                        <option value="sensor">Cảm biến</option>
+                        <option value="board">MCU / SBC</option>
+                      </select>
+                      <input type="number" className="input" placeholder="g" value={cpMassG} onChange={(e) => setCpMassG(Number(e.target.value))} title="Khối lượng (g)" />
+                      <input type="number" className="input" placeholder="USD" value={cpPriceUsd} onChange={(e) => setCpPriceUsd(Number(e.target.value))} title="Giá (USD)" />
+                    </div>
+                    <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                      {(cpCat === "motor" || cpCat === "servo") && (
+                        <>
+                          <label style={{ fontSize: 10, color: "#94a3b8" }}>Torque (N.m) <input type="number" step={0.05} className="input" style={{ width: 66 }} value={cpTorqueNm} onChange={(e) => setCpTorqueNm(Number(e.target.value))} /></label>
+                          <label style={{ fontSize: 10, color: "#94a3b8" }}>RPM <input type="number" className="input" style={{ width: 66 }} value={cpRpm} onChange={(e) => setCpRpm(Number(e.target.value))} /></label>
+                        </>
+                      )}
+                      {cpCat === "battery" && (
+                        <>
+                          <label style={{ fontSize: 10, color: "#94a3b8" }}>V <input type="number" step={0.1} className="input" style={{ width: 58 }} value={cpVoltage} onChange={(e) => setCpVoltage(Number(e.target.value))} /></label>
+                          <label style={{ fontSize: 10, color: "#94a3b8" }}>mAh <input type="number" className="input" style={{ width: 70 }} value={cpCapacityMah} onChange={(e) => setCpCapacityMah(Number(e.target.value))} /></label>
+                        </>
+                      )}
+                      <span style={{ flex: 1 }} />
+                      <button
+                        className="btn btn-primary"
+                        style={{ fontSize: 10.5 }}
+                        onClick={async () => {
+                          if (!cpName.trim()) {
+                            onStatus("[WARN] Vui lòng nhập tên linh kiện.");
+                            return;
+                          }
+                          const slug = cpName.trim().toLowerCase().replace(/[^a-z0-9]+/g, "_");
+                          try {
+                            const res = await fetch(`${API_BASE}/api/registry/parts`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({
+                                id: `custom_${slug}`,
+                                name: cpName.trim(),
+                                category: cpCat,
+                                dimensions_mm: { length: 42, width: 32, height: 24 },
+                                physics: { mass_kg: Math.max(0.005, cpMassG / 1000) },
+                                commercial: { unit_price_usd: Math.max(0.5, cpPriceUsd) },
+                                specs: {
+                                  stall_torque_nm: cpTorqueNm,
+                                  no_load_rpm: cpRpm,
+                                  nominal_voltage_v: cpVoltage,
+                                  capacity_mah: cpCapacityMah,
+                                },
+                              }),
+                            });
+                            if (!res.ok) throw new Error(await res.text());
+                            onStatus(`[SUCCESS] Đã thêm linh kiện '${cpName.trim()}' vào thư viện — đang chấm điểm lại.`);
+                            setCpName("");
+                            setShowAddPart(false);
+                            await runAdvisor();
+                          } catch (err) {
+                            onStatus(`[ERROR] Không thêm được linh kiện: ${String(err)}`);
+                          }
+                        }}
+                      >
+                        Lưu &amp; Phân tích lại
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {result.pareto_frontier && result.pareto_frontier.points.length > 0 && (() => {
+                  const pf = result.pareto_frontier;
+                  const pts = pf.points;
+                  const W = 620, H = 225, PL = 52, PR = 20, PT = 24, PB = 34;
+                  const minM = Math.min(...pts.map((p) => p.total_mass_g)) * 0.92;
+                  const maxM = Math.max(...pts.map((p) => p.total_mass_g)) * 1.06;
+                  const minC = Math.min(...pts.map((p) => p.total_cost_usd)) * 0.9;
+                  const maxC = Math.max(...pts.map((p) => p.total_cost_usd)) * 1.08;
+                  const toX = (m: number) => PL + ((m - minM) / Math.max(1, maxM - minM)) * (W - PL - PR);
+                  const toY = (c: number) => H - PB - ((c - minC) / Math.max(1, maxC - minC)) * (H - PT - PB);
+                  const paretoSorted = pts.filter((p) => p.pareto_optimal).sort((a, b) => a.total_mass_g - b.total_mass_g);
+                  const lineD = paretoSorted.map((p, i) => `${i === 0 ? "M" : "L"}${toX(p.total_mass_g).toFixed(1)},${toY(p.total_cost_usd).toFixed(1)}`).join(" ");
+                  const hovered = pts.find((p) => p.id === hoveredParetoId) ?? paretoSorted[0] ?? null;
+                  return (
+                    <div style={{ marginTop: 10, padding: 10, borderRadius: 6, background: "#0b1018", border: "1px solid #1e293b" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
+                        <span style={{ fontSize: 11.5, fontWeight: 700, color: "#e2e8f0" }}>
+                          Biên tối ưu Pareto ({pf.pareto_count}/{pf.total_evaluated} cấu hình không bị trội)
+                        </span>
+                        <span style={{ fontSize: 10, color: "#64748b" }}>Click điểm xanh để áp dụng combo Motor + Pin + Vật liệu</span>
+                      </div>
+                      <svg viewBox={`0 0 ${W} ${H}`} style={{ width: "100%", height: 225, background: "#070b12", borderRadius: 5 }}>
+                        <line x1={PL} y1={PT} x2={PL} y2={H - PB} stroke="#334155" />
+                        <line x1={PL} y1={H - PB} x2={W - PR} y2={H - PB} stroke="#334155" />
+                        {lineD && <path d={lineD} fill="none" stroke="#22d3ee" strokeWidth={1.6} strokeDasharray="4 3" />}
+                        {pts.map((p) => {
+                          const r = Math.max(4, Math.min(10, 3 + p.est_runtime_min / 15));
+                          const isHov = p.id === hoveredParetoId;
+                          return (
+                            <g
+                              key={p.id}
+                              style={{ cursor: p.pareto_optimal ? "pointer" : "default" }}
+                              onMouseEnter={() => setHoveredParetoId(p.id)}
+                              onClick={() => {
+                                if (!p.pareto_optimal) return;
+                                onApplyMaterial(p.material_id);
+                                onAddHardwareBundle([
+                                  { id: p.motor_id, qty: result.recommended_bundle.actuator_qty },
+                                  { id: p.battery_id, qty: 1 },
+                                ]);
+                                onStatus(`[SUCCESS] Đã áp dụng điểm Pareto '${p.tag || p.motor_id}' (${p.total_mass_g}g, $${p.total_cost_usd}, ${p.est_runtime_min}p)`);
+                              }}
+                            >
+                              <circle
+                                cx={toX(p.total_mass_g)}
+                                cy={toY(p.total_cost_usd)}
+                                r={isHov ? r + 2 : r}
+                                fill={p.tag ? "#f59e0b" : p.pareto_optimal ? "#22d3ee" : "#475569"}
+                                fillOpacity={p.pareto_optimal ? 0.9 : 0.45}
+                                stroke={isHov ? "#ffffff" : "none"}
+                                strokeWidth={1.5}
+                              />
+                              {p.tag && (
+                                <text x={toX(p.total_mass_g)} y={toY(p.total_cost_usd) - r - 4} textAnchor="middle" fill="#fde68a" fontSize="8.5" fontWeight="700">
+                                  {p.tag}
+                                </text>
+                              )}
+                            </g>
+                          );
+                        })}
+                        <text x={(PL + W - PR) / 2} y={H - 8} textAnchor="middle" fill="#94a3b8" fontSize="10">Tổng khối lượng (g) — thấp hơn tốt hơn</text>
+                        <text x={14} y={(PT + H - PB) / 2} textAnchor="middle" fill="#94a3b8" fontSize="10" transform={`rotate(-90 14 ${(PT + H - PB) / 2})`}>Chi phí (USD)</text>
+                        <text x={W - PR} y={14} textAnchor="end" fill="#64748b" fontSize="9">Bán kính = Thời lượng pin (phút)</text>
+                      </svg>
+                      {hovered && (
+                        <div style={{ marginTop: 6, fontSize: 10.5, color: "#cbd5e1", display: "flex", gap: 12, flexWrap: "wrap" }}>
+                          <span><b>{hovered.tag || (hovered.pareto_optimal ? "Pareto" : "Bị trội")}:</b> {hovered.motor_name} + {hovered.battery_name} + {hovered.material_id}</span>
+                          <span>Khối lượng: <b>{hovered.total_mass_g} g</b></span>
+                          <span>Giá: <b>${hovered.total_cost_usd}</b></span>
+                          <span>Pin: <b>{hovered.est_runtime_min} phút</b></span>
+                          <span>SF: <b>{hovered.safety_factor}x</b></span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Derived Requirements */}

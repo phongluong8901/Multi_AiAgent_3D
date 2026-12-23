@@ -15,6 +15,8 @@ import {
   ShieldAlert,
   Sliders,
   Trash2,
+  Undo2,
+  Redo2,
   Waypoints,
   Zap,
 } from "lucide-react";
@@ -98,6 +100,7 @@ interface PcbDocument {
   height_mm: number;
   copper_oz: number;
   temp_rise_c: number;
+  layer_count?: number;
   gnd_pour?: boolean;
   layers: string[];
   components: PcbComponent[];
@@ -139,9 +142,20 @@ interface Ipc2221Result {
   verdict: string;
 }
 
+interface Ipc2141Result {
+  target_z_ohm: number;
+  achieved_z_ohm: number;
+  recommended_width_mm: number;
+  recommended_gap_mm: number;
+  stackup: string;
+  within_tolerance: boolean;
+}
+
 interface Props {
   assemblyItems: AssemblySceneItem[];
   assemblyWires: AssemblyWireRoute[];
+  initialDoc?: Record<string, unknown> | null;
+  onDocChange?: (doc: Record<string, unknown> | null) => void;
   onStatus: (msg: string) => void;
 }
 
@@ -301,10 +315,58 @@ function SchematicSymbol({
   );
 }
 
-export function TabPcbWorkspace({ assemblyItems, assemblyWires, onStatus }: Props) {
+export function TabPcbWorkspace({ assemblyItems, assemblyWires, initialDoc = null, onDocChange, onStatus }: Props) {
   const [viewMode, setViewMode] = useState<PcbViewMode>("pcb_2d");
   const [presetId, setPresetId] = useState<string>("rover_esp32_dual_motor");
-  const [doc, setDoc] = useState<PcbDocument | null>(null);
+  const [doc, setDocState] = useState<PcbDocument | null>(() =>
+    initialDoc && typeof initialDoc === "object" && Array.isArray((initialDoc as { components?: unknown }).components)
+      ? (initialDoc as unknown as PcbDocument)
+      : null
+  );
+  const [undoStack, setUndoStack] = useState<PcbDocument[]>([]);
+  const [redoStack, setRedoStack] = useState<PcbDocument[]>([]);
+  const [layerCount, setLayerCount] = useState<2 | 4>(() =>
+    (initialDoc as { layer_count?: number } | null)?.layer_count === 4 ? 4 : 2
+  );
+  const [impTargetZ, setImpTargetZ] = useState<number>(90);
+  const [impMode, setImpMode] = useState<string>("diff_microstrip");
+  const [impResult, setImpResult] = useState<Ipc2141Result | null>(null);
+
+  const setDoc = useCallback(
+    (next: PcbDocument | null, pushHistory = false) => {
+      setDocState((prev) => {
+        if (pushHistory && prev && next) {
+          setUndoStack((st) => [...st.slice(-24), structuredClone(prev)]);
+          setRedoStack([]);
+        }
+        return next;
+      });
+      onDocChange?.(next ? (next as unknown as Record<string, unknown>) : null);
+    },
+    [onDocChange]
+  );
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((st) => {
+      if (st.length === 0) return st;
+      const prevDoc = st[st.length - 1];
+      if (doc) setRedoStack((r) => [...r.slice(-24), structuredClone(doc)]);
+      setDocState(prevDoc);
+      onDocChange?.(prevDoc as unknown as Record<string, unknown>);
+      return st.slice(0, -1);
+    });
+  }, [doc, onDocChange]);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((st) => {
+      if (st.length === 0) return st;
+      const nextDoc = st[st.length - 1];
+      if (doc) setUndoStack((u) => [...u.slice(-24), structuredClone(doc)]);
+      setDocState(nextDoc);
+      onDocChange?.(nextDoc as unknown as Record<string, unknown>);
+      return st.slice(0, -1);
+    });
+  }, [doc, onDocChange]);
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
   const [addCatalogKey, setAddCatalogKey] = useState<string>("res_pullup");
   const [loading, setLoading] = useState<boolean>(false);
@@ -399,16 +461,27 @@ export function TabPcbWorkspace({ assemblyItems, assemblyWires, onStatus }: Prop
         const res = await fetch(`${API_BASE}/api/pcb/route-and-check`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ doc: { ...nextDoc, gnd_pour: showGndPour } }),
+          body: JSON.stringify({ doc: { ...nextDoc, layer_count: layerCount, gnd_pour: showGndPour } }),
         });
         if (!res.ok) throw new Error(await res.text());
-        setDoc(await res.json());
+        setDoc(await res.json(), true);
       } catch (err) {
         onStatus(`[ERROR] Lỗi auto-route / DRC: ${String(err)}`);
       }
     },
-    [showGndPour, onStatus]
+    [showGndPour, layerCount, onStatus, setDoc]
   );
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/pcb/impedance`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target_z_ohm: impTargetZ, mode: impMode, layer_count: layerCount, copper_oz: copperOz }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => d && setImpResult(d))
+      .catch(() => {});
+  }, [impTargetZ, impMode, layerCount, copperOz]);
 
   useEffect(() => {
     fetch(`${API_BASE}/api/pcb/catalog`)
@@ -440,6 +513,12 @@ export function TabPcbWorkspace({ assemblyItems, assemblyWires, onStatus }: Prop
       if (ev.key === "Escape") {
         setRouteStart(null);
         setTool("select");
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+        ev.preventDefault();
+        handleUndo();
+      } else if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "y") {
+        ev.preventDefault();
+        handleRedo();
       } else if ((ev.key === "r" || ev.key === "R") && selectedRef && doc) {
         const next: PcbDocument = {
           ...doc,
@@ -588,6 +667,50 @@ export function TabPcbWorkspace({ assemblyItems, assemblyWires, onStatus }: Prop
             <div style={{ fontSize: 10, color: "#cbd5e1", background: "#080c14", padding: 5, borderRadius: 4, border: "1px solid #1e293b", lineHeight: 1.45 }}>
               Rộng chuẩn: <b style={{ color: "#38bdf8" }}>{ipcResult.recommended_width_mm} mm</b> | dV: <b>{ipcResult.voltage_drop_v} V</b><br />
               Tổn hao: <b>{ipcResult.power_loss_w} W</b> | +{ipcResult.estimated_temp_rise_c} C ({ipcResult.verdict})
+            </div>
+          )}
+        </div>
+
+        {/* Stackup 2/4 Layers + IPC-2141 Impedance + Undo/Redo */}
+        <div className="section-card" style={{ gap: 5, padding: 8 }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+            <span style={{ fontSize: 10, fontWeight: 700, color: "#38bdf8" }}>STACKUP &amp; IPC-2141</span>
+            <div style={{ display: "flex", gap: 3 }}>
+              <button className="tool-btn" disabled={undoStack.length === 0} onClick={handleUndo} title="Hoàn tác (Ctrl+Z)"><Undo2 size={11} /></button>
+              <button className="tool-btn" disabled={redoStack.length === 0} onClick={handleRedo} title="Làm lại (Ctrl+Y)"><Redo2 size={11} /></button>
+            </div>
+          </div>
+          <div style={{ display: "flex", gap: 4 }}>
+            {([2, 4] as const).map((lc) => (
+              <button
+                key={lc}
+                className={`btn ${layerCount === lc ? "btn-primary" : ""}`}
+                style={{ flex: 1, fontSize: 10, justifyContent: "center", padding: "3px 4px" }}
+                onClick={() => {
+                  setLayerCount(lc);
+                  if (doc) reRouteAndCheck({ ...doc, layer_count: lc });
+                }}
+              >
+                {lc} Lớp {lc === 4 ? "(GND/PWR)" : ""}
+              </button>
+            ))}
+          </div>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+            <select className="select" style={{ fontSize: 9.5 }} value={impMode} onChange={(e) => setImpMode(e.target.value)}>
+              <option value="diff_microstrip">Diff Microstrip</option>
+              <option value="single_microstrip">Single Microstrip</option>
+              <option value="diff_stripline">Diff Stripline</option>
+            </select>
+            <select className="select" style={{ fontSize: 9.5 }} value={impTargetZ} onChange={(e) => setImpTargetZ(Number(e.target.value))}>
+              <option value={50}>50 Ohm (RF)</option>
+              <option value={90}>90 Ohm (USB)</option>
+              <option value={100}>100 Ohm (Eth)</option>
+              <option value={120}>120 Ohm (CAN)</option>
+            </select>
+          </div>
+          {impResult && (
+            <div style={{ fontSize: 9.5, color: "#cbd5e1", background: "#080c14", padding: 5, borderRadius: 4, border: "1px solid #1e293b", lineHeight: 1.45 }}>
+              W=<b>{impResult.recommended_width_mm}mm</b> | S=<b>{impResult.recommended_gap_mm}mm</b> -&gt; <b>{impResult.achieved_z_ohm} Ohm</b>
             </div>
           )}
         </div>

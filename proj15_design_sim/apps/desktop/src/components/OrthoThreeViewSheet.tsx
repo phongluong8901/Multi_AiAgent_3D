@@ -14,6 +14,9 @@ import {
   Scissors,
   Sun,
   Table2,
+  Tag,
+  Trash2,
+  Undo2,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
@@ -57,6 +60,28 @@ interface BlueprintMeasure {
   p1: [number, number] | null;
   p2: [number, number] | null;
 }
+
+type DraftingTool = "none" | "measure" | "dim_linear" | "gdt_callout";
+
+interface ManualAnnotation {
+  id: string;
+  kind: "dim_linear" | "gdt_callout";
+  viewKey: ViewKey;
+  p1: [number, number];
+  p2?: [number, number];
+  label: string;
+}
+
+const DIM_TOL_OPTIONS = ["", "±0.05", "±0.10", "±0.20", "H7/g6", "H7/h6", "H7/k6", "H7/p6"];
+const GDT_PRESET_OPTIONS = [
+  "[POS | 0.05 | A | B]",
+  "[PERP | 0.02 | A]",
+  "[CONC | 0.03 | A]",
+  "[FLAT | 0.02]",
+  "[PAR | 0.03 | A]",
+  "Ra 1.6 um",
+  "Ra 0.8 um",
+];
 
 interface SheetPalette {
   sheetBg: string;
@@ -166,6 +191,8 @@ function ViewPanelSvg({
   cuttingLine,
   measureActive,
   measurePts,
+  annotations,
+  pendingDimStart,
   onPickPoint,
 }: {
   view: StlOrthoViewData;
@@ -186,6 +213,8 @@ function ViewPanelSvg({
   cuttingLine?: { orientation: "horizontal" | "vertical"; offsetMm: number; label: string };
   measureActive: boolean;
   measurePts: { p1: [number, number] | null; p2: [number, number] | null } | null;
+  annotations?: ManualAnnotation[];
+  pendingDimStart?: [number, number] | null;
   onPickPoint?: (ptMm: [number, number]) => void;
 }) {
   const cx = boxX + boxW / 2 + 8;
@@ -512,6 +541,113 @@ function ViewPanelSvg({
             )}
           </g>
         )}
+
+        {/* Paperspace Manual Linear Dimensions & ISO 1101 GD&T Callouts */}
+        {(annotations && annotations.length > 0 || pendingDimStart) && (
+          <g pointerEvents="none">
+            {pendingDimStart && (
+              <circle
+                cx={pendingDimStart[0]}
+                cy={-pendingDimStart[1]}
+                r={3.5 / scale}
+                fill="#06b6d4"
+                stroke="#ffffff"
+                strokeWidth={0.8 / scale}
+              />
+            )}
+            {(annotations || []).map((ann) => {
+              if (ann.kind === "dim_linear" && ann.p2) {
+                const x1 = ann.p1[0];
+                const y1 = -ann.p1[1];
+                const x2 = ann.p2[0];
+                const y2 = -ann.p2[1];
+                const dx = x2 - x1;
+                const dy = y2 - y1;
+                const dist = Math.hypot(ann.p2[0] - ann.p1[0], ann.p2[1] - ann.p1[1]);
+                const lenPx = Math.max(1e-4, Math.hypot(dx, dy));
+                const nx = -dy / lenPx;
+                const ny = dx / lenPx;
+                const off = 14 / scale;
+                const dx1 = x1 + nx * off;
+                const dy1 = y1 + ny * off;
+                const dx2 = x2 + nx * off;
+                const dy2 = y2 + ny * off;
+                const mx = (dx1 + dx2) * 0.5;
+                const my = (dy1 + dy2) * 0.5;
+                const txt = `${formatUnit(dist, unit)}${ann.label ? ` ${ann.label}` : ""}`;
+                const boxW = Math.max(46, txt.length * 6.0) / scale;
+                return (
+                  <g key={ann.id}>
+                    <line x1={x1} y1={y1} x2={dx1} y2={dy1} stroke="#0891b2" strokeWidth={0.75 / scale} />
+                    <line x1={x2} y1={y2} x2={dx2} y2={dy2} stroke="#0891b2" strokeWidth={0.75 / scale} />
+                    <line x1={dx1} y1={dy1} x2={dx2} y2={dy2} stroke="#06b6d4" strokeWidth={1.25 / scale} />
+                    <circle cx={x1} cy={y1} r={2.2 / scale} fill="#06b6d4" />
+                    <circle cx={x2} cy={y2} r={2.2 / scale} fill="#06b6d4" />
+                    <rect
+                      x={mx - boxW * 0.5}
+                      y={my - 8 / scale}
+                      width={boxW}
+                      height={14 / scale}
+                      rx={2 / scale}
+                      fill={palette.panelBg}
+                      stroke="#06b6d4"
+                      strokeWidth={0.8 / scale}
+                    />
+                    <text
+                      x={mx}
+                      y={my + 2.2 / scale}
+                      textAnchor="middle"
+                      fill="#06b6d4"
+                      fontSize={8.2 / scale}
+                      fontWeight={700}
+                      fontFamily="monospace"
+                    >
+                      {txt}
+                    </text>
+                  </g>
+                );
+              }
+              if (ann.kind === "gdt_callout") {
+                const px = ann.p1[0];
+                const py = -ann.p1[1];
+                const lx = px + 26 / scale;
+                const ly = py - 24 / scale;
+                const fW = Math.max(70, ann.label.length * 5.8 + 10) / scale;
+                return (
+                  <g key={ann.id}>
+                    <circle cx={px} cy={py} r={2.6 / scale} fill="#d97706" />
+                    <polyline
+                      points={`${px},${py} ${lx},${ly} ${lx + 8 / scale},${ly}`}
+                      fill="none"
+                      stroke="#d97706"
+                      strokeWidth={1.1 / scale}
+                    />
+                    <rect
+                      x={lx + 8 / scale}
+                      y={ly - 8.5 / scale}
+                      width={fW}
+                      height={16 / scale}
+                      fill="#fffbeb"
+                      stroke="#b45309"
+                      strokeWidth={1.0 / scale}
+                    />
+                    <text
+                      x={lx + 13 / scale}
+                      y={ly + 2.5 / scale}
+                      fill="#78350f"
+                      fontSize={8.0 / scale}
+                      fontWeight={700}
+                      fontFamily="monospace"
+                    >
+                      {ann.label}
+                    </text>
+                  </g>
+                );
+              }
+              return null;
+            })}
+          </g>
+        )}
       </g>
 
       {/* Staggered Non-Overlapping Hole Leader Callouts (in screen px for crisp readability!) */}
@@ -773,6 +909,11 @@ export function OrthoThreeViewSheet({
   const [showSpecTable, setShowSpecTable] = useState<boolean>(true);
   const [measureMode, setMeasureMode] = useState<boolean>(false);
   const [measure, setMeasure] = useState<BlueprintMeasure | null>(null);
+  const [draftTool, setDraftTool] = useState<DraftingTool>("none");
+  const [dimTolLabel, setDimTolLabel] = useState<string>("±0.10");
+  const [gdtPreset, setGdtPreset] = useState<string>("[POS | 0.05 | A | B]");
+  const [manualAnnotations, setManualAnnotations] = useState<ManualAnnotation[]>([]);
+  const [pendingDim, setPendingDim] = useState<{ viewKey: ViewKey; p1: [number, number] } | null>(null);
   const [exportingDxf, setExportingDxf] = useState<boolean>(false);
 
   // CAD SVG Viewport Zoom & Pan state (viewBox-based for razor-sharp vector rendering up to 1000%)
@@ -820,6 +961,8 @@ export function OrthoThreeViewSheet({
     setOffsetX(0);
     setLiveSlice(null);
     setMeasure(null);
+    setPendingDim(null);
+    setManualAnnotations([]);
     setVp({ zoom: 1, panX: 0, panY: 0 });
   }, [meshKey, partName]);
 
@@ -965,7 +1108,7 @@ export function OrthoThreeViewSheet({
 
   const handleCanvasMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const isMiddle = e.button === 1;
-    const isLeftPan = e.button === 0 && !measureMode;
+    const isLeftPan = e.button === 0 && draftTool === "none" && !measureMode;
     if (!isMiddle && !isLeftPan) return;
     const svg = svgRef.current;
     if (!svg) return;
@@ -999,7 +1142,7 @@ export function OrthoThreeViewSheet({
   };
 
   const handleCanvasDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (measureMode) return;
+    if (measureMode || draftTool !== "none") return;
     if (vp.zoom > 1.05) {
       resetZoom();
     } else {
@@ -1009,6 +1152,37 @@ export function OrthoThreeViewSheet({
   };
 
   const handlePickMeasure = (viewKey: ViewKey, ptMm: [number, number]) => {
+    if (draftTool === "dim_linear") {
+      if (!pendingDim || pendingDim.viewKey !== viewKey) {
+        setPendingDim({ viewKey, p1: ptMm });
+        onStatus?.(`[INFO] Đã chọn điểm đầu kích thước trên ${viewKey}. Click điểm thứ 2 để ghim.`);
+      } else {
+        const ann: ManualAnnotation = {
+          id: `dim_${Date.now()}`,
+          kind: "dim_linear",
+          viewKey,
+          p1: pendingDim.p1,
+          p2: ptMm,
+          label: dimTolLabel,
+        };
+        setManualAnnotations((prev) => [...prev, ann]);
+        setPendingDim(null);
+        onStatus?.(`[SUCCESS] Đã ghim kích thước tuyến tính thủ công (${dimTolLabel || "chuẩn"}).`);
+      }
+      return;
+    }
+    if (draftTool === "gdt_callout") {
+      const ann: ManualAnnotation = {
+        id: `gdt_${Date.now()}`,
+        kind: "gdt_callout",
+        viewKey,
+        p1: ptMm,
+        label: gdtPreset,
+      };
+      setManualAnnotations((prev) => [...prev, ann]);
+      onStatus?.(`[SUCCESS] Đã gắn ghi chú GD&T ${gdtPreset} trên ${viewKey}.`);
+      return;
+    }
     setMeasure((prev) => {
       if (!prev || prev.viewKey !== viewKey || (prev.p1 && prev.p2)) {
         return { viewKey, p1: ptMm, p2: null };
@@ -1064,6 +1238,13 @@ export function OrthoThreeViewSheet({
               part_name: partName,
               drawing_code: titleBlock.drawingCode,
               tolerance_note: titleBlock.standardNote,
+              manual_annotations: manualAnnotations.map((a) => ({
+                kind: a.kind,
+                viewKey: a.viewKey,
+                p1: a.p1,
+                p2: a.p2,
+                label: a.label,
+              })),
             }),
           });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -1165,15 +1346,94 @@ export function OrthoThreeViewSheet({
           </button>
 
           <button
-            className={`tool-btn ${measureMode ? "active" : ""}`}
+            className={`tool-btn ${measureMode && draftTool === "measure" ? "active" : ""}`}
             onClick={() => {
-              setMeasureMode((v) => !v);
+              const next = draftTool === "measure" ? "none" : "measure";
+              setDraftTool(next);
+              setMeasureMode(next === "measure");
+              setPendingDim(null);
               setMeasure(null);
             }}
             title="Nhấp 2 điểm bất kỳ trên hình chiếu để đo kích thước thật"
           >
             <Ruler size={12} /> Đo 2 điểm
           </button>
+
+          <button
+            className={`tool-btn ${draftTool === "dim_linear" ? "active" : ""}`}
+            onClick={() => {
+              const next = draftTool === "dim_linear" ? "none" : "dim_linear";
+              setDraftTool(next);
+              setMeasureMode(next !== "none");
+              setPendingDim(null);
+            }}
+            title="Paperspace: Click 2 điểm trên hình chiếu để ghim kích thước + dung sai ISO"
+          >
+            <Ruler size={12} /> Ghim K.Thước
+          </button>
+          {draftTool === "dim_linear" && (
+            <select
+              className="select"
+              style={{ width: 78, padding: "2px 4px", fontSize: 10.5 }}
+              value={dimTolLabel}
+              onChange={(e) => setDimTolLabel(e.target.value)}
+            >
+              {DIM_TOL_OPTIONS.map((t) => (
+                <option key={t || "none"} value={t}>
+                  {t || "Không DS"}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <button
+            className={`tool-btn ${draftTool === "gdt_callout" ? "active" : ""}`}
+            onClick={() => {
+              const next = draftTool === "gdt_callout" ? "none" : "gdt_callout";
+              setDraftTool(next);
+              setMeasureMode(next !== "none");
+              setPendingDim(null);
+            }}
+            title="Paperspace: Click 1 điểm để đặt khung dung sai hình học GD&T ISO 1101"
+          >
+            <Tag size={12} /> GD&amp;T
+          </button>
+          {draftTool === "gdt_callout" && (
+            <select
+              className="select"
+              style={{ width: 132, padding: "2px 4px", fontSize: 10.5 }}
+              value={gdtPreset}
+              onChange={(e) => setGdtPreset(e.target.value)}
+            >
+              {GDT_PRESET_OPTIONS.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {manualAnnotations.length > 0 && (
+            <>
+              <button
+                className="tool-btn"
+                title="Hoàn tác ghi chú Paperspace gần nhất"
+                onClick={() => setManualAnnotations((prev) => prev.slice(0, -1))}
+              >
+                <Undo2 size={12} /> ({manualAnnotations.length})
+              </button>
+              <button
+                className="tool-btn"
+                title="Xóa hết ghi chú thủ công"
+                onClick={() => {
+                  setManualAnnotations([]);
+                  setPendingDim(null);
+                }}
+              >
+                <Trash2 size={12} />
+              </button>
+            </>
+          )}
 
           <button
             className={`tool-btn ${showSpecTable ? "active" : ""}`}
@@ -1426,8 +1686,10 @@ export function OrthoThreeViewSheet({
                   showStepDims={showStepDims}
                   sectionOnly={false}
                   cuttingLine={{ orientation: "horizontal", offsetMm: offsetZ, label: "A" }}
-                  measureActive={measureMode}
-                  measurePts={measure?.viewKey === "front_xz" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  measureActive={measureMode || draftTool !== "none"}
+                  measurePts={draftTool === "measure" && measure?.viewKey === "front_xz" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  annotations={manualAnnotations.filter((a) => a.viewKey === "front_xz")}
+                  pendingDimStart={pendingDim?.viewKey === "front_xz" ? pendingDim.p1 : null}
                   onPickPoint={(pt) => handlePickMeasure("front_xz", pt)}
                 />
 
@@ -1449,8 +1711,10 @@ export function OrthoThreeViewSheet({
                   showStepDims={showStepDims}
                   sectionOnly={false}
                   cuttingLine={{ orientation: "vertical", offsetMm: offsetY, label: "B" }}
-                  measureActive={measureMode}
-                  measurePts={measure?.viewKey === "side_yz" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  measureActive={measureMode || draftTool !== "none"}
+                  measurePts={draftTool === "measure" && measure?.viewKey === "side_yz" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  annotations={manualAnnotations.filter((a) => a.viewKey === "side_yz")}
+                  pendingDimStart={pendingDim?.viewKey === "side_yz" ? pendingDim.p1 : null}
                   onPickPoint={(pt) => handlePickMeasure("side_yz", pt)}
                 />
 
@@ -1472,8 +1736,10 @@ export function OrthoThreeViewSheet({
                   showStepDims={showStepDims}
                   sectionOnly={false}
                   cuttingLine={{ orientation: "vertical", offsetMm: offsetX, label: "C" }}
-                  measureActive={measureMode}
-                  measurePts={measure?.viewKey === "top_xy" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  measureActive={measureMode || draftTool !== "none"}
+                  measurePts={draftTool === "measure" && measure?.viewKey === "top_xy" ? { p1: measure.p1, p2: measure.p2 } : null}
+                  annotations={manualAnnotations.filter((a) => a.viewKey === "top_xy")}
+                  pendingDimStart={pendingDim?.viewKey === "top_xy" ? pendingDim.p1 : null}
                   onPickPoint={(pt) => handlePickMeasure("top_xy", pt)}
                 />
 

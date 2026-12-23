@@ -351,15 +351,29 @@ def evaluate_feature_tree(
                 if sk_obj is None:
                     raise ValueError("Bản phác thảo chưa có hình tạo khối (Tạo khối / ADD) để đùn 3D")
 
+                draft_deg = float(feat.get("draft_angle_deg", feat.get("draft_deg", 0.0)))
+                draft_deg = max(-30.0, min(30.0, draft_deg))
                 taper_kw = {"taper": draft_deg} if abs(draft_deg) >= 0.2 else {}
-                if symmetric:
-                    solid = bd.extrude(sk_obj, amount=height / 2.0, both=True, **taper_kw)
-                    mid_z = offset_mm
-                    top_z = offset_mm + height / 2.0
-                else:
-                    solid = bd.extrude(sk_obj, amount=height, **taper_kw)
-                    mid_z = offset_mm + height / 2.0
-                    top_z = offset_mm + height
+                taper_note = f", góc thoát {draft_deg:+.1f}°" if abs(draft_deg) >= 0.2 else ""
+                try:
+                    if symmetric:
+                        solid = bd.extrude(sk_obj, amount=height / 2.0, both=True, **taper_kw)
+                        mid_z = offset_mm
+                        top_z = offset_mm + height / 2.0
+                    else:
+                        solid = bd.extrude(sk_obj, amount=height, **taper_kw)
+                        mid_z = offset_mm + height / 2.0
+                        top_z = offset_mm + height
+                except Exception:
+                    if symmetric:
+                        solid = bd.extrude(sk_obj, amount=height / 2.0, both=True)
+                        mid_z = offset_mm
+                        top_z = offset_mm + height / 2.0
+                    else:
+                        solid = bd.extrude(sk_obj, amount=height)
+                        mid_z = offset_mm + height / 2.0
+                        top_z = offset_mm + height
+                    taper_note = " (fallback không góc thoát)"
 
                 if current_part is None:
                     current_part = solid
@@ -382,7 +396,7 @@ def evaluate_feature_tree(
                                         bd.Cylinder(radius=cb_r, height=cb_d + 0.2)
                                 current_part = current_part - cb_builder.part
 
-                draft_note = f", côn {draft_deg:+.0f}°" if abs(draft_deg) >= 0.2 else ""
+                draft_note = taper_note
                 plane_label = "Mặt chọn 3D" if plane_name == "CUSTOM" else plane_name
                 feature_log.append(
                     {
@@ -1059,6 +1073,184 @@ def evaluate_feature_tree(
                         "type": ftype,
                         "status": "OK",
                         "message": f"Tách vỏ theo {plane_name} ({offset_mm:+.1f} mm, giữ {keep_lbl})",
+                    }
+                )
+
+            elif ftype == "revolve_cut":
+                if current_part is None:
+                    raise ValueError("Cần tạo khối 3D cơ sở trước khi dùng lệnh Tiện rãnh (Revolve Cut)")
+                sk_id = feat.get("sketch_id")
+                sk_def = sketch_map.get(sk_id)
+                if not sk_def:
+                    raise ValueError(f"Không tìm thấy bản phác thảo '{sk_id}'")
+                angle_deg = max(10.0, min(360.0, float(feat.get("angle_deg", 360.0))))
+                rev_axis_name = str(feat.get("revolve_axis", "Z")).upper()
+                plane = bd.Plane.XY if rev_axis_name == "X" else bd.Plane.XZ
+                rev_axis = bd.Axis.X if rev_axis_name == "X" else bd.Axis.Z
+                ents = sk_def.get("entities", [])
+                target_ents = ents if any(e.get("op") == "add" for e in ents) else [{**e, "op": "add"} for e in ents]
+                sk_obj, _ = _build_sketch_face(
+                    target_ents,
+                    plane=plane,
+                    operation_filter="add",
+                    material=material,
+                    process=process,
+                    apply_tolerance=apply_tolerance,
+                    kerf_mm=kerf_mm,
+                )
+                if sk_obj is None:
+                    raise ValueError("Bản phác thảo tiện rãnh chưa có biên dạng hợp lệ ở phía dương trục quay")
+                cut_solid = bd.revolve(sk_obj, axis=rev_axis, revolution_arc=angle_deg)
+                current_part = current_part - cut_solid
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Tiện rãnh {angle_deg:.0f}° quanh trục {rev_axis_name}",
+                    }
+                )
+
+            elif ftype == "rib":
+                # SolidWorks structural stiffening rib / triangular gusset connecting (x1,y1)->(x2,y2)
+                x1 = float(feat.get("x1_mm", -25.0))
+                y1 = float(feat.get("y1_mm", 0.0))
+                x2 = float(feat.get("x2_mm", 25.0))
+                y2 = float(feat.get("y2_mm", 0.0))
+                thickness_mm = max(1.0, float(feat.get("thickness_mm", feat.get("wall_thickness_mm", 3.5))))
+                height_mm = max(2.0, float(feat.get("height_mm", 18.0)))
+                z_base = float(feat.get("z_base_mm", 0.0))
+                gusset = bool(feat.get("gusset", True))
+                length = math.hypot(x2 - x1, y2 - y1)
+                if length < 2.0:
+                    raise ValueError("Chiều dài gân tăng cứng phải >= 2 mm")
+                angle_deg = math.degrees(math.atan2(y2 - y1, x2 - x1))
+                cx_r = (x1 + x2) * 0.5
+                cy_r = (y1 + y2) * 0.5
+                rib_plane = bd.Plane(
+                    origin=(cx_r, cy_r, z_base),
+                    x_dir=(math.cos(math.radians(angle_deg)), math.sin(math.radians(angle_deg)), 0.0),
+                    z_dir=(-math.sin(math.radians(angle_deg)), math.cos(math.radians(angle_deg)), 0.0),
+                )
+                with bd.BuildSketch(rib_plane) as rsk:
+                    if gusset:
+                        bd.Polygon([(-length * 0.5, 0.0), (length * 0.5, 0.0), (-length * 0.5, height_mm)], align=None)
+                    else:
+                        bd.Polygon(
+                            [
+                                (-length * 0.5, 0.0),
+                                (length * 0.5, 0.0),
+                                (length * 0.5, height_mm),
+                                (-length * 0.5, height_mm),
+                            ],
+                            align=None,
+                        )
+                rib_solid = bd.extrude(rsk.sketch, amount=thickness_mm * 0.5, both=True)
+                if current_part is None:
+                    current_part = rib_solid
+                    primary_thickness = thickness_mm
+                else:
+                    current_part = current_part + rib_solid
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Gân tăng cứng {'tam giác' if gusset else 'chữ nhật'} L={length:.1f} x H={height_mm:.1f} x t={thickness_mm:.1f} mm",
+                    }
+                )
+
+            elif ftype == "gear_involute":
+                # True mathematical ISO involute spur gear with bore, optional hub & keyway
+                mod = max(0.5, min(10.0, float(feat.get("module_mm", 2.0))))
+                z_teeth = max(8, min(80, int(feat.get("teeth", 20))))
+                pa_deg = max(14.5, min(25.0, float(feat.get("pressure_angle_deg", 20.0))))
+                thk = max(1.5, float(feat.get("thickness_mm", feat.get("height_mm", 8.0))))
+                bore_d = max(0.0, float(feat.get("bore_d_mm", 5.0)))
+                hub_d = max(0.0, float(feat.get("hub_d_mm", 0.0)))
+                hub_h = max(0.0, float(feat.get("hub_h_mm", 0.0)))
+                keyway_w = max(0.0, float(feat.get("keyway_w_mm", 0.0)))
+                z_off = float(feat.get("z_offset_mm", 0.0))
+
+                alpha = math.radians(pa_deg)
+                r_p = 0.5 * mod * z_teeth
+                r_b = r_p * math.cos(alpha)
+                r_a = r_p + mod
+                r_f = max(1.0, r_p - 1.25 * mod)
+                inv_alpha = math.tan(alpha) - alpha
+                half_tooth_ang = math.pi / (2.0 * z_teeth) + inv_alpha
+
+                t_start = math.sqrt(max(0.0, (max(r_f, r_b) / r_b) ** 2 - 1.0))
+                t_end = math.sqrt(max(0.0, (r_a / r_b) ** 2 - 1.0))
+                n_flank = 5
+
+                gear_pts: list[tuple[float, float]] = []
+                for k in range(z_teeth):
+                    theta_c = (2.0 * math.pi * k) / z_teeth
+                    # Root arc start -> left involute flank up -> tip -> right flank down
+                    flank_l_ang = theta_c - half_tooth_ang
+                    flank_r_ang = theta_c + half_tooth_ang
+                    if r_f < r_b:
+                        gear_pts.append((r_f * math.cos(flank_l_ang), r_f * math.sin(flank_l_ang)))
+                    for s in range(n_flank):
+                        t = t_start + (t_end - t_start) * (s / max(1, n_flank - 1))
+                        r_t = r_b * math.sqrt(1.0 + t * t)
+                        inv_t = math.atan(t) - t
+                        ang = flank_l_ang - inv_t
+                        gear_pts.append((r_t * math.cos(ang), r_t * math.sin(ang)))
+                    for s in range(n_flank - 1, -1, -1):
+                        t = t_start + (t_end - t_start) * (s / max(1, n_flank - 1))
+                        r_t = r_b * math.sqrt(1.0 + t * t)
+                        inv_t = math.atan(t) - t
+                        ang = flank_r_ang + inv_t
+                        gear_pts.append((r_t * math.cos(ang), r_t * math.sin(ang)))
+                    if r_f < r_b:
+                        gear_pts.append((r_f * math.cos(flank_r_ang), r_f * math.sin(flank_r_ang)))
+
+                # Deduplicate adjacent close vertices
+                clean_pts: list[tuple[float, float]] = []
+                for pt in gear_pts:
+                    if not clean_pts or math.hypot(pt[0] - clean_pts[-1][0], pt[1] - clean_pts[-1][1]) > 0.04:
+                        clean_pts.append(pt)
+                if len(clean_pts) >= 3 and math.hypot(clean_pts[0][0] - clean_pts[-1][0], clean_pts[0][1] - clean_pts[-1][1]) < 0.04:
+                    clean_pts.pop()
+
+                gear_plane = bd.Plane.XY.offset(z_off)
+                with bd.BuildSketch(gear_plane) as gsk:
+                    bd.Polygon(clean_pts, align=None)
+                gear_solid = bd.extrude(gsk.sketch, amount=thk)
+
+                if hub_d > bore_d + 1.5 and hub_h > 0.5:
+                    with bd.BuildPart() as hub_bp:
+                        with bd.Locations((0.0, 0.0, z_off + thk + hub_h * 0.5)):
+                            bd.Cylinder(radius=hub_d * 0.5, height=hub_h)
+                    gear_solid = gear_solid + hub_bp.part
+
+                total_h = thk + (hub_h if (hub_d > bore_d + 1.5 and hub_h > 0.5) else 0.0)
+                if bore_d > 0.8 and bore_d < r_f * 1.85:
+                    with bd.BuildPart() as bore_bp:
+                        with bd.Locations((0.0, 0.0, z_off + total_h * 0.5)):
+                            bd.Cylinder(radius=bore_d * 0.5, height=total_h + 2.0)
+                    gear_solid = gear_solid - bore_bp.part
+                    if keyway_w > 0.6 and keyway_w < bore_d * 0.7:
+                        kw_depth = keyway_w * 0.55
+                        with bd.BuildPart() as kw_bp:
+                            with bd.Locations((bore_d * 0.5, 0.0, z_off + total_h * 0.5)):
+                                bd.Box(kw_depth * 2.0, keyway_w, total_h + 2.0)
+                        gear_solid = gear_solid - kw_bp.part
+
+                if current_part is None:
+                    current_part = gear_solid
+                    primary_thickness = thk
+                else:
+                    current_part = current_part + gear_solid
+
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Bánh răng thân khai m={mod:.1f}, Z={z_teeth} (Dp={2*r_p:.1f} mm, Da={2*r_a:.1f} mm, lỗ Ø{bore_d:.1f})",
                     }
                 )
 

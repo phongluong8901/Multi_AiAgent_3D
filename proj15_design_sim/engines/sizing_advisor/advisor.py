@@ -15,6 +15,116 @@ import math
 from typing import Any
 
 
+def compute_pareto_frontier(
+    motors_ranked: list[dict[str, Any]],
+    batteries_ranked: list[dict[str, Any]],
+    materials_ranked: list[dict[str, Any]],
+    actuator_qty: int = 2,
+    base_cost_usd: float = 0.0,
+    base_mass_g: float = 0.0,
+    part_vol_cm3: float = 35.0,
+) -> dict[str, Any]:
+    """Evaluate top 4 Motor x 4 Battery x 4 Material combos and find true Pareto-optimal frontier.
+
+    Minimizes (total_mass_g, total_cost_usd) while maximizing est_runtime_min.
+    """
+    m_cands = [m for m in motors_ranked if m.get("verdict") != "UNDERSIZED"][:4] or motors_ranked[:4]
+    b_cands = [b for b in batteries_ranked if b.get("verdict") != "UNDERSIZED"][:4] or batteries_ranked[:4]
+    mat_cands = [mt for mt in materials_ranked if mt.get("verdict") != "UNDERSIZED"][:4] or materials_ranked[:4]
+
+    points: list[dict[str, Any]] = []
+    qty = max(1, int(actuator_qty))
+    vol_cm3 = max(5.0, float(part_vol_cm3))
+
+    for mo in m_cands:
+        for ba in b_cands:
+            for mt in mat_cands:
+                # Approximate part mass from material density and part volume
+                mat_dens = _safe_float(mt.get("density_g_cm3"), 1.24)
+                mat_mass_g = vol_cm3 * mat_dens
+                mat_cost_usd = mat_mass_g * (0.08 if "CF" in str(mt.get("id", "")) or "Al" in str(mt.get("id", "")) else 0.03)
+                total_mass_g = base_mass_g + qty * _safe_float(mo.get("mass_g"), 40.0) + _safe_float(ba.get("mass_g"), 120.0) + mat_mass_g
+                total_cost_usd = base_cost_usd + qty * _safe_float(mo.get("unit_price_usd"), 15.0) + _safe_float(ba.get("unit_price_usd"), 20.0) + mat_cost_usd
+                runtime_min = _safe_float(ba.get("est_runtime_min"), 25.0)
+                sf_combo = min(_safe_float(mo.get("torque_sf"), 1.5), _safe_float(mt.get("sf_xy"), 2.0))
+                points.append({
+                    "id": f"{mo.get('id')}__{ba.get('id')}__{mt.get('id')}",
+                    "motor_id": mo.get("id"),
+                    "motor_name": mo.get("name"),
+                    "battery_id": ba.get("id"),
+                    "battery_name": ba.get("name"),
+                    "material_id": mt.get("id"),
+                    "total_mass_g": round(total_mass_g, 1),
+                    "total_cost_usd": round(total_cost_usd, 2),
+                    "est_runtime_min": round(runtime_min, 1),
+                    "safety_factor": round(sf_combo, 2),
+                    "pareto_optimal": False,
+                    "tag": "",
+                })
+
+    # Non-dominated sort: p is dominated if another q has mass<=, cost<=, runtime>= and strictly better in >=1
+    for i, p in enumerate(points):
+        dominated = False
+        for j, q in enumerate(points):
+            if i == j:
+                continue
+            if (
+                q["total_mass_g"] <= p["total_mass_g"]
+                and q["total_cost_usd"] <= p["total_cost_usd"]
+                and q["est_runtime_min"] >= p["est_runtime_min"]
+                and (
+                    q["total_mass_g"] < p["total_mass_g"]
+                    or q["total_cost_usd"] < p["total_cost_usd"]
+                    or q["est_runtime_min"] > p["est_runtime_min"]
+                )
+            ):
+                dominated = True
+                break
+        p["pareto_optimal"] = not dominated
+
+    pareto_pts = [p for p in points if p["pareto_optimal"]]
+    highlights: dict[str, dict[str, Any] | None] = {
+        "lightest": None,
+        "cheapest": None,
+        "longest_runtime": None,
+        "balanced": None,
+    }
+    if pareto_pts:
+        lightest = min(pareto_pts, key=lambda x: x["total_mass_g"])
+        cheapest = min(pareto_pts, key=lambda x: x["total_cost_usd"])
+        longest = max(pareto_pts, key=lambda x: x["est_runtime_min"])
+        # Normalized utopia distance for balanced pick
+        m_min = min(x["total_mass_g"] for x in pareto_pts)
+        m_span = max(1.0, max(x["total_mass_g"] for x in pareto_pts) - m_min)
+        c_min = min(x["total_cost_usd"] for x in pareto_pts)
+        c_span = max(1.0, max(x["total_cost_usd"] for x in pareto_pts) - c_min)
+        r_max = max(x["est_runtime_min"] for x in pareto_pts)
+        r_span = max(1.0, r_max - min(x["est_runtime_min"] for x in pareto_pts))
+        balanced = min(
+            pareto_pts,
+            key=lambda x: ((x["total_mass_g"] - m_min) / m_span) ** 2
+            + ((x["total_cost_usd"] - c_min) / c_span) ** 2
+            + ((r_max - x["est_runtime_min"]) / r_span) ** 2,
+        )
+        lightest["tag"] = "Siêu nhẹ"
+        cheapest["tag"] = "Rẻ nhất"
+        longest["tag"] = "Chạy lâu nhất"
+        balanced["tag"] = "Cân bằng tối ưu"
+        highlights = {
+            "lightest": lightest,
+            "cheapest": cheapest,
+            "longest_runtime": longest,
+            "balanced": balanced,
+        }
+
+    return {
+        "total_evaluated": len(points),
+        "pareto_count": len(pareto_pts),
+        "points": points,
+        "highlights": highlights,
+    }
+
+
 def _safe_float(val: Any, default: float = 0.0) -> float:
     try:
         n = float(val)
@@ -656,6 +766,27 @@ def recommend_components_and_materials(
             "Chưa có dữ liệu thực đo từ Tab 4 (MuJoCo) hoặc Tab 5 (MathLab) — đang dùng mức tham chiếu tối thiểu. Hãy chạy Tab 4/Tab 5 hoặc nhập thông số tay trước khi chốt linh kiện.",
         )
 
+    base_cost_usd = (
+        (_safe_float(top_drv.get("unit_price_usd"), 0.0) if (top_drv and top_motor and top_motor["category"] == "motor") else 0.0)
+        + (_safe_float(top_brd.get("unit_price_usd"), 0.0) if top_brd else 0.0)
+        + (_safe_float(top_sen.get("unit_price_usd"), 0.0) if top_sen else 0.0)
+    )
+    base_mass_g = (
+        (_safe_float(top_drv.get("mass_g"), 0.0) if (top_drv and top_motor and top_motor["category"] == "motor") else 0.0)
+        + (_safe_float(top_brd.get("mass_g"), 0.0) if top_brd else 0.0)
+        + (_safe_float(top_sen.get("mass_g"), 0.0) if top_sen else 0.0)
+    )
+    part_vol_cm3 = _safe_float((part_physics or {}).get("volume_cm3"), 35.0)
+    pareto_frontier = compute_pareto_frontier(
+        motors_ranked=motors_ranked,
+        batteries_ranked=batteries_ranked,
+        materials_ranked=materials_ranked,
+        actuator_qty=act_qty,
+        base_cost_usd=base_cost_usd,
+        base_mass_g=base_mass_g,
+        part_vol_cm3=part_vol_cm3,
+    )
+
     return {
         "derived_requirements": {
             "target_safety_factor": target_sf,
@@ -705,4 +836,5 @@ def recommend_components_and_materials(
             "material_sf_xy": top_mat["sf_xy"] if top_mat else 0.0,
             "summary": bundle_summary,
         },
+        "pareto_frontier": pareto_frontier,
     }

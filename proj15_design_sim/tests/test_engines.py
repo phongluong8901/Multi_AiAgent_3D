@@ -3419,3 +3419,296 @@ def test_v9_tab4_aerodynamic_wind_tunnel_and_summary() -> None:
     assert sim_res.status_code == 200, sim_res.text
     aero = sim_res.json()["sim_summary"]["aero_report"]
     assert aero["drag_force_n"] > 0.0 and aero["reynolds_number"] > 5000
+
+
+def test_v10_tab1_manual_annotations_dxf() -> None:
+    """Verify Tab 1 Paperspace manual linear dimensions & ISO 1101 GD&T callouts export into DXF layers."""
+    client = TestClient(app)
+    cad_res = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [{"id": "s1", "entities": [{"id": "r1", "type": "rect", "op": "add", "x": 0, "y": 0, "width": 60, "height": 40}]}],
+            "features": [{"id": "f1", "type": "extrude_boss", "sketch_id": "s1", "height_mm": 12}],
+        },
+    )
+    assert cad_res.status_code == 200
+    cad = cad_res.json()
+    dxf_res = client.post(
+        "/api/cad/export-3view-dxf-mesh",
+        json={
+            "vertices": cad["vertices"],
+            "indices": cad["indices"],
+            "part_name": "pytest_paperspace",
+            "manual_annotations": [
+                {"kind": "dim_linear", "viewKey": "front_xz", "p1": [-20, 0], "p2": [20, 0], "label": "H7/g6"},
+                {"kind": "gdt_callout", "viewKey": "top_xy", "p1": [0, 0], "label": "[POS | 0.05 | A | B]"},
+            ],
+        },
+    )
+    assert dxf_res.status_code == 200, dxf_res.text
+    content = dxf_res.json()["dxf_content"]
+    assert "MANUAL_DIM" in content
+    assert "GDT_CALLOUT" in content
+    assert "H7/g6" in content
+    Path(dxf_res.json()["path"]).unlink(missing_ok=True)
+
+
+def test_v10_tab2_rib_revolve_cut_draft_and_involute_gear() -> None:
+    """Verify Tab 2 SolidWorks Pro features: draft_angle_deg, rib, revolve_cut, and mathematical ISO involute gear."""
+    client = TestClient(app)
+    # 1. Extrude with draft + rib + revolve_cut
+    res1 = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [
+                {"id": "s1", "entities": [{"id": "r1", "type": "rect", "op": "add", "x": 0, "y": 0, "width": 60, "height": 40}]},
+                {"id": "s_cut", "entities": [{"id": "c1", "type": "rect", "op": "add", "x": 16, "y": 6, "width": 3, "height": 3}]},
+            ],
+            "features": [
+                {"id": "f1", "type": "extrude_boss", "sketch_id": "s1", "height_mm": 14, "draft_angle_deg": 3.0},
+                {"id": "f2", "type": "rib", "x1_mm": -20, "y1_mm": 0, "x2_mm": 20, "y2_mm": 0, "thickness_mm": 3.5, "height_mm": 12, "z_base_mm": 14, "gusset": True},
+                {"id": "f3", "type": "revolve_cut", "sketch_id": "s_cut", "revolve_axis": "Z", "angle_deg": 360},
+            ],
+        },
+    )
+    assert res1.status_code == 200, res1.text
+    d1 = res1.json()
+    assert not d1["empty"]
+    assert all(f["status"] == "OK" for f in d1["feature_log"]), d1["feature_log"]
+
+    # 2. Mathematical ISO involute spur gear
+    res2 = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [],
+            "features": [
+                {
+                    "id": "g1",
+                    "type": "gear_involute",
+                    "module_mm": 2.0,
+                    "teeth": 16,
+                    "pressure_angle_deg": 20,
+                    "thickness_mm": 8,
+                    "bore_d_mm": 6,
+                    "hub_d_mm": 14,
+                    "hub_h_mm": 4,
+                    "keyway_w_mm": 2.0,
+                }
+            ],
+        },
+    )
+    assert res2.status_code == 200, res2.text
+    d2 = res2.json()
+    assert not d2["empty"]
+    assert d2["feature_log"][0]["status"] == "OK"
+    assert d2["physics"]["dimensions_mm"][0] > 34.0
+
+
+def test_v10_tab3_multi_constraint_mate_solver() -> None:
+    """Verify Tab 3 Gauss-Seidel multi-constraint Mate Solver aligns coincident/concentric/distance/revolute parts."""
+    client = TestClient(app)
+    res = client.post(
+        "/api/assembly/solve-mates",
+        json={
+            "parts": [
+                {"uid": "base", "pos_mm": [0, 0, 0], "rot_deg": [0, 0, 0], "dimensions_mm": {"length": 100, "width": 80, "height": 10}},
+                {"uid": "cover", "pos_mm": [15, -12, 40], "rot_deg": [0, 0, 0], "dimensions_mm": {"length": 100, "width": 80, "height": 6}},
+            ],
+            "mates": [
+                {"id": "m1", "parentUid": "base", "childUid": "cover", "kind": "concentric", "axis": "Z"},
+                {"id": "m2", "parentUid": "base", "childUid": "cover", "kind": "coincident", "axis": "Z", "offset_mm": 0},
+            ],
+        },
+    )
+    assert res.status_code == 200, res.text
+    out = res.json()
+    assert out["residual_mm"] < 0.01
+    cover = next(p for p in out["solved_parts"] if p["uid"] == "cover")
+    assert abs(cover["pos_mm"][0]) < 0.01 and abs(cover["pos_mm"][1]) < 0.01
+    assert abs(cover["pos_mm"][2] - 8.0) < 0.01
+
+
+def test_v10_tab4_lbm_navier_stokes_cfd_field() -> None:
+    """Verify Tab 4 vectorized LBM D2Q9 Navier-Stokes CFD solver returns valid velocity, Cp, vorticity & Cd."""
+    client = TestClient(app)
+    res = client.post(
+        "/api/sim/wind-tunnel",
+        json={
+            "dims_mm": [240, 180, 120],
+            "mass_kg": 1.8,
+            "wind_mps": [-12.0, 0.0, 0.0],
+            "robot_speed_mps": 0.5,
+            "body_profile": "rover",
+            "run_lbm_cfd": True,
+        },
+    )
+    assert res.status_code == 200, res.text
+    cfd = res.json()["cfd_field"]
+    assert cfd is not None
+    assert cfd["nx"] == 96 and cfd["ny"] == 40
+    assert len(cfd["speed_field"]) == 40 and len(cfd["speed_field"][0]) == 96
+    assert 0.2 <= cfd["lbm_cd"] <= 2.5
+    assert cfd["max_speed_ratio"] > 0.8
+
+
+def test_v10_tab6_pareto_frontier_optimizer() -> None:
+    """Verify Tab 6 Pareto Frontier optimizer produces non-dominated configs and 4 highlight labels."""
+    client = TestClient(app)
+    res = client.post(
+        "/api/advisor/recommend",
+        json={"requirements": {"target_safety_factor": 1.4, "target_runtime_min": 25}},
+    )
+    assert res.status_code == 200, res.text
+    pf = res.json()["pareto_frontier"]
+    assert pf["total_evaluated"] >= 4
+    assert pf["pareto_count"] >= 1
+    assert pf["highlights"]["balanced"] is not None
+    assert pf["highlights"]["cheapest"] is not None
+
+
+def test_v10_tab8_4layer_impedance_and_astar_router() -> None:
+    """Verify Tab 8 IPC-2141 impedance calculator, 4-layer Grid A* router & 4-layer Gerber/KiCad export."""
+    client = TestClient(app)
+    imp = client.post(
+        "/api/pcb/impedance",
+        json={"target_z_ohm": 90.0, "mode": "diff_microstrip", "layer_count": 4, "copper_oz": 1.0},
+    )
+    assert imp.status_code == 200, imp.text
+    idata = imp.json()
+    assert abs(idata["achieved_z_ohm"] - 90.0) < 10.0
+    assert idata["recommended_width_mm"] >= 0.1
+
+    pcb = client.post("/api/pcb/from-assembly", json={"preset_id": "rover_esp32_dual_motor"})
+    assert pcb.status_code == 200
+    doc = pcb.json()
+    doc["layer_count"] = 4
+    routed = client.post("/api/pcb/route-and-check", json={"doc": doc})
+    assert routed.status_code == 200, routed.text
+    rdoc = routed.json()
+    assert rdoc["layer_count"] == 4
+    assert "In1.Cu" in rdoc["layers"] and "In2.Cu" in rdoc["layers"]
+    assert len(rdoc["tracks"]) > 10
+
+    exp = client.post("/api/pcb/export-pack", json={"doc": rdoc, "filename": "pytest_4layer"})
+    assert exp.status_code == 200, exp.text
+    files = exp.json()["files"]
+    assert "gerber/In1_Cu_GND.g2l" in files and "gerber/In2_Cu_PWR.g3l" in files
+    Path(exp.json()["path"]).unlink(missing_ok=True)
+
+
+def test_v11_tab4_builtin_onnx_zoo_microduck_balancer_go2() -> None:
+    """Verify Tab 4 built-in real .onnx Policy Zoo runs on MicroDuck, 2-Wheel Balancer, Orion/Go2 & Rover."""
+    client = TestClient(app)
+
+    pol_res = client.get("/api/sim/policies")
+    assert pol_res.status_code == 200, pol_res.text
+    pols = pol_res.json()["policies"]
+    by_id = {p["id"]: p for p in pols}
+    for pid in ("microduck_rl_walk", "balancer_2wheel_pid", "orion_go2_trot", "rover_4wheel_vel_track"):
+        assert pid in by_id, f"Missing built-in ONNX policy: {pid}"
+        assert by_id[pid]["format"] == "onnx"
+        assert by_id[pid]["runtime_ready"] is True
+        assert by_id[pid]["builtin"] is True
+        # Download endpoint serves real binary ONNX
+        dl = client.get(f"/api/sim/policies/{pid}/download")
+        assert dl.status_code == 200 and len(dl.content) > 200
+
+    # Run genuine onnxruntime inference inside MuJoCo for all 4 robot archetypes
+    for pid, tpl in (
+        ("microduck_rl_walk", "microduck_official"),
+        ("balancer_2wheel_pid", "2_wheel_balancer"),
+        ("orion_go2_trot", "orion_quadruped"),
+        ("rover_4wheel_vel_track", "4_wheel_rover"),
+    ):
+        sim_res = client.post(
+            "/api/sim/run",
+            json={
+                "template_id": tpl,
+                "controller": "onnx_runner",
+                "policy_id": pid,
+                "duration_s": 0.45,
+            },
+        )
+        assert sim_res.status_code == 200, f"{pid}/{tpl}: {sim_res.text}"
+        pr = sim_res.json()["policy_runtime_info"]
+        assert pr["mode"] == "onnxruntime", pr
+        assert pr["inferences_count"] > 0, pr
+
+
+def test_v11_tab7_slam_onnx_and_python_algorithm_verification() -> None:
+    """Verify Tab 7 SLAM built-in .onnx & .py algorithms, custom .py upload/eval/delete & benchmark."""
+    client = TestClient(app)
+
+    res = client.get("/api/slam/policies")
+    assert res.status_code == 200, res.text
+    by_id = {p["id"]: p for p in res.json()["policies"]}
+    for pid in ("nav_lidar_ppo", "algo_vfh_plus", "algo_potential_field", "algo_pure_pursuit_safety"):
+        assert pid in by_id
+
+    # Download real nav_lidar_ppo.onnx
+    dl = client.get("/api/slam/policies/nav_lidar_ppo/download")
+    assert dl.status_code == 200 and len(dl.content) > 500
+
+    # Evaluate built-in ONNX reactive policy
+    ev_onnx = client.post(
+        "/api/slam/evaluate-policy",
+        json={
+            "policy_id": "nav_lidar_ppo",
+            "width_m": 8.0,
+            "height_m": 8.0,
+            "obstacles": [{"x": 3.0, "y": 3.0, "w": 1.0, "h": 1.0}],
+            "start_pose": [1.0, 1.0, 0.4],
+            "goal": [6.5, 6.5],
+            "max_time_s": 14.0,
+        },
+    )
+    assert ev_onnx.status_code == 200, ev_onnx.text
+    assert ev_onnx.json()["runtime_backend"] == "onnxruntime"
+    assert len(ev_onnx.json()["frames"]) > 5
+
+    # Upload custom Python navigation algorithm, evaluate it, then delete it
+    custom_code = (
+        "import math\n"
+        "def compute_cmd(scan_ranges, scan_angles, pose, goal, vel, dt):\n"
+        "    x, y, yaw = pose\n"
+        "    gx, gy = goal\n"
+        "    b = math.atan2(math.sin(math.atan2(gy-y, gx-x)-yaw), math.cos(math.atan2(gy-y, gx-x)-yaw))\n"
+        "    return 0.65, max(-1.5, min(1.5, b * 2.0))\n"
+    )
+    up = client.post(
+        "/api/slam/policies/upload",
+        json={"filename": "pytest_nav.py", "code_text": custom_code, "name": "pytest_nav"},
+    )
+    assert up.status_code == 200, up.text
+    ev_py = client.post(
+        "/api/slam/evaluate-policy",
+        json={
+            "policy_id": "pytest_nav",
+            "width_m": 8.0,
+            "height_m": 8.0,
+            "obstacles": [],
+            "start_pose": [1.0, 1.0, 0.0],
+            "goal": [4.0, 1.0],
+            "max_time_s": 10.0,
+        },
+    )
+    assert ev_py.status_code == 200, ev_py.text
+    assert ev_py.json()["metrics"]["goal_reached"] is True
+    assert client.delete("/api/slam/policies/pytest_nav").status_code == 200
+
+    # Benchmark all built-in SLAM controllers together
+    bench = client.post(
+        "/api/slam/benchmark",
+        json={
+            "width_m": 8.0,
+            "height_m": 8.0,
+            "obstacles": [{"x": 3.0, "y": 3.0, "w": 1.0, "h": 1.0}],
+            "start_pose": [1.0, 1.0, 0.4],
+            "goal": [6.5, 6.5],
+            "max_time_s": 18.0,
+        },
+    )
+    assert bench.status_code == 200, bench.text
+    assert bench.json()["count"] >= 4
+    assert bench.json()["rankings"][0]["score_0_100"] >= 70.0
+

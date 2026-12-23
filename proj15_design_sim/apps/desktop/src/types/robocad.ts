@@ -324,12 +324,14 @@ export interface AssemblyMateConstraint {
   id: string;
   parentUid: string;
   childUid: string;
-  kind: "rigid" | "revolute";
+  kind: "rigid" | "revolute" | "coincident" | "concentric" | "distance";
   axis: "X" | "Y" | "Z";
   angleDeg: number;
   minDeg: number;
   maxDeg: number;
   baseRotDeg: [number, number, number];
+  distanceMm?: number;
+  offsetMm?: number;
 }
 
 export interface AssemblySceneItem {
@@ -450,7 +452,10 @@ export type CadFeatureType =
   | "mirror"
   | "pattern_3d"
   | "mounting_boss"
-  | "split_body";
+  | "split_body"
+  | "rib"
+  | "revolve_cut"
+  | "gear_involute";
 
 export interface CadFeature {
   id: string;
@@ -506,6 +511,21 @@ export interface CadFeature {
   inner_d_mm?: number;
   z_base_mm?: number;
   keep?: "positive" | "negative";
+  // v7.0 SolidWorks Pro features (Draft / Rib / Revolve Cut / Involute Gear)
+  draft_angle_deg?: number;
+  x1_mm?: number;
+  y1_mm?: number;
+  x2_mm?: number;
+  y2_mm?: number;
+  thickness_mm?: number;
+  gusset?: boolean;
+  module_mm?: number;
+  teeth?: number;
+  pressure_angle_deg?: number;
+  bore_d_mm?: number;
+  hub_d_mm?: number;
+  hub_h_mm?: number;
+  keyway_w_mm?: number;
   exprs?: Record<string, string>;
 }
 
@@ -834,6 +854,9 @@ export interface UploadedPolicyInfo {
   action_scale: number;
   control_hz: number;
   obs_mode: string;
+  recommended_template?: string;
+  description?: string;
+  builtin?: boolean;
   created_at: string;
   warning: string;
 }
@@ -846,6 +869,9 @@ export interface SimPolicyRuntimeInfo {
   control_hz: number;
   action_scale: number;
   obs_mode: string;
+  inferences_count?: number;
+  avg_inference_ms?: number;
+  last_action_preview?: number[];
   warning: string;
 }
 
@@ -1202,6 +1228,30 @@ export interface AdvisorResult {
     motor_torque_sf: number;
     material_sf_xy: number;
     summary: string;
+  };
+  pareto_frontier?: {
+    total_evaluated: number;
+    pareto_count: number;
+    points: Array<{
+      id: string;
+      motor_id: string;
+      motor_name: string;
+      battery_id: string;
+      battery_name: string;
+      material_id: string;
+      total_mass_g: number;
+      total_cost_usd: number;
+      est_runtime_min: number;
+      safety_factor: number;
+      pareto_optimal: boolean;
+      tag: string;
+    }>;
+    highlights: {
+      lightest: Record<string, unknown> | null;
+      cheapest: Record<string, unknown> | null;
+      longest_runtime: Record<string, unknown> | null;
+      balanced: Record<string, unknown> | null;
+    };
   };
 }
 
