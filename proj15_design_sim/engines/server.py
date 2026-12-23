@@ -62,7 +62,15 @@ from engines.assembly_engine.mjcf_loader import (
     slice_upright_mesh_sections,
 )
 from engines.cache_manager import ContentAddressableCache
-from engines.cad_kernel.feature_engine import evaluate_feature_tree
+from engines.cad_kernel.feature_engine import evaluate_feature_tree, evaluate_feature_tree_with_bodies
+from engines.cad_kernel.sketch_boolean import run_sketch_boolean
+from engines.cad_kernel.sketch_topology import (
+    analyze_sketch_topology,
+    apply_sketch_regions,
+    extend_line_at_point,
+    project_face_to_sketch,
+    trim_segment_at_point,
+)
 from engines.cad_kernel.hardware_shapes import (
     get_hardware_part_preview,
     import_external_cad_part,
@@ -154,7 +162,8 @@ from engines.slam_sandbox.slam_engine import (
     render_rgbd_depth_frame,
     run_slam_simulation,
 )
-from engines.sim_mujoco.aero_tunnel import compute_wind_tunnel_analysis
+from engines.rust_accel import get_rust_accel_status, rust_lidar_raycast, rust_pcb_astar
+from engines.sim_mujoco.aero_tunnel import compute_wind_tunnel_analysis, solve_lbm_cfd_field
 from engines.sim_mujoco.calibration import (
     calibrate_material_profile,
     compare_hil_experimental_log,
@@ -571,6 +580,7 @@ class WindTunnelRequest(BaseModel):
     lift_coeff: float = -0.15
     body_profile: str = "rover"
     run_lbm_cfd: bool = True
+    cfd_resolution: str = "standard"
 
 
 class KalmanSimRequest(BaseModel):
@@ -829,8 +839,10 @@ def _generate_cached_part(
 def health() -> dict[str, Any]:
     return {
         "status": "ready",
-        "version": "5.0.0",
+        "version": "7.2.0",
+        "rust_accel": get_rust_accel_status(),
         "capabilities": [
+            "rust_native_accel",
             "build_model",
             "hole_wizard",
             "revolve_boss",
@@ -1256,7 +1268,7 @@ def build_custom_cad_model(req: CustomCadModelRequest) -> dict[str, Any]:
 
     def compute() -> dict[str, Any]:
         is_solid = mat.get("category") in ("metal_cnc", "sheet_cut") or req.process != "3d_print_fdm"
-        raw_part, iso_holes, primary_t, feature_log = evaluate_feature_tree(
+        raw_part, iso_holes, primary_t, feature_log, bodies_metadata = evaluate_feature_tree_with_bodies(
             sketches=req.sketches,
             features=req.features,
             material=mat,
@@ -1358,10 +1370,177 @@ def build_custom_cad_model(req: CustomCadModelRequest) -> dict[str, Any]:
         data["dfm_report"] = dfm_report
         data["drawing_2d"] = drawing_2d
         data["feature_log"] = feature_log
+        data["bodies_metadata"] = bodies_metadata
         return data
 
     result, hit, key = cache.get_or_compute("custom_cad_v3", payload, compute, persist=False)
     return {**result, "cache": {"hit": hit, "key": key, **cache.stats()}}
+
+
+class SketchBooleanRequest(BaseModel):
+    entities: list[dict[str, Any]]
+    operation: str = "union"
+    target_ids: list[str] | None = None
+    click_point: list[float] | None = None
+    material_id: str = "PLA_Standard"
+    process: str = "3d_print_fdm"
+    apply_tolerance: bool = True
+    kerf_mm: float = 0.15
+
+
+@app.post("/api/cad/sketch-boolean")
+def api_sketch_boolean(req: SketchBooleanRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        return run_sketch_boolean(
+            entities=req.entities,
+            operation=req.operation,
+            target_ids=req.target_ids,
+            click_point=req.click_point,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi xử lý Boolean 2D OpenCascade: {exc}") from exc
+
+
+class SketchTopologyRequest(BaseModel):
+    entities: list[dict[str, Any]]
+    material_id: str = "PLA_Standard"
+    process: str = "3d_print_fdm"
+    apply_tolerance: bool = True
+    kerf_mm: float = 0.15
+
+
+class SketchPointOpRequest(BaseModel):
+    entities: list[dict[str, Any]]
+    click_point: list[float]
+    tol_mm: float | None = None
+    material_id: str = "PLA_Standard"
+    process: str = "3d_print_fdm"
+    apply_tolerance: bool = True
+    kerf_mm: float = 0.15
+
+
+class SketchRegionsApplyRequest(BaseModel):
+    entities: list[dict[str, Any]]
+    region_ids: list[str]
+    mode: str = "keep"
+    material_id: str = "PLA_Standard"
+    process: str = "3d_print_fdm"
+    apply_tolerance: bool = True
+    kerf_mm: float = 0.15
+
+
+class ProjectFaceRequest(BaseModel):
+    sketches: list[dict[str, Any]]
+    features: list[dict[str, Any]]
+    face_id: int
+    origin: list[float]
+    normal: list[float]
+    material_id: str = "PLA_Standard"
+    process: str = "3d_print_fdm"
+    apply_tolerance: bool = True
+    kerf_mm: float = 0.15
+
+
+@app.post("/api/cad/sketch-topology")
+def api_sketch_topology(req: SketchTopologyRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        return analyze_sketch_topology(
+            entities=req.entities,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi phân tích topology 2D: {exc}") from exc
+
+
+@app.post("/api/cad/sketch-trim-segment")
+def api_sketch_trim_segment(req: SketchPointOpRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        return trim_segment_at_point(
+            entities=req.entities,
+            click_point=req.click_point,
+            tol_mm=req.tol_mm if req.tol_mm is not None else 6.0,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi Power-Trim 2D: {exc}") from exc
+
+
+@app.post("/api/cad/sketch-extend")
+def api_sketch_extend(req: SketchPointOpRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        return extend_line_at_point(
+            entities=req.entities,
+            click_point=req.click_point,
+            tol_mm=req.tol_mm if req.tol_mm is not None else 15.0,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi Extend 2D: {exc}") from exc
+
+
+@app.post("/api/cad/sketch-regions-apply")
+def api_sketch_regions_apply(req: SketchRegionsApplyRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        return apply_sketch_regions(
+            entities=req.entities,
+            region_ids=req.region_ids,
+            mode=req.mode,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi chọn/xóa vùng kín 2D: {exc}") from exc
+
+
+@app.post("/api/cad/project-face")
+def api_project_face(req: ProjectFaceRequest) -> dict[str, Any]:
+    materials = _load_materials()
+    mat = materials.get(req.material_id, materials["PLA_Standard"])
+    try:
+        raw_part, _, _, _ = evaluate_feature_tree(
+            sketches=req.sketches,
+            features=req.features,
+            material=mat,
+            process=req.process,
+            apply_tolerance=req.apply_tolerance,
+            kerf_mm=req.kerf_mm,
+        )
+        if raw_part is None:
+            raise ValueError("Chưa có khối 3D nào để chiếu cạnh (Convert Entities).")
+        return project_face_to_sketch(raw_part, req.face_id, req.origin, req.normal)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Lỗi Convert Entities: {exc}") from exc
 
 
 @app.post("/api/cad/export-model")
@@ -2720,7 +2899,54 @@ def post_wind_tunnel(req: WindTunnelRequest) -> dict[str, Any]:
         include_streamlines=True,
         body_profile=req.body_profile,
         run_lbm_cfd=req.run_lbm_cfd,
+        cfd_resolution=req.cfd_resolution,
     )
+
+
+@app.get("/api/system/accel")
+def get_system_accel() -> dict[str, Any]:
+    return get_rust_accel_status()
+
+
+@app.post("/api/system/benchmark-rust")
+def post_benchmark_rust() -> dict[str, Any]:
+    import time as _time
+    import numpy as _np
+
+    status = get_rust_accel_status()
+    # 1. LBM D2Q9 benchmark (96x40 x 140 steps)
+    r_py = solve_lbm_cfd_field(nx=96, ny=40, steps=140, force_python=True)
+    r_rs = solve_lbm_cfd_field(nx=96, ny=40, steps=140, force_python=False)
+    py_lbm_ms = float(r_py.get("solve_time_ms", 0.0))
+    rs_lbm_ms = float(r_rs.get("solve_time_ms", 0.0))
+    lbm_speedup = round(py_lbm_ms / max(0.05, rs_lbm_ms), 2) if status["available"] else 1.0
+
+    # 2. PCB A* benchmark (120x90 grid with barrier wall)
+    occ_f = _np.zeros((90, 120), dtype=_np.uint8)
+    occ_b = _np.zeros((90, 120), dtype=_np.uint8)
+    occ_f[20:70, 58] = 1
+    t0 = _time.perf_counter()
+    p_rs = rust_pcb_astar(120, 90, 10, 45, 108, 45, occ_f, occ_b)
+    astar_rust_ms = (_time.perf_counter() - t0) * 1000.0
+
+    # 3. LiDAR 180-ray benchmark (20 scans)
+    ang = _np.linspace(-_np.pi, _np.pi, 180, endpoint=False)
+    segs = _np.array([[0, 0, 12, 0], [12, 0, 12, 10], [12, 10, 0, 10], [0, 10, 0, 0], [4, 3, 6, 3], [6, 3, 6, 7], [6, 7, 4, 7], [4, 7, 4, 3]], dtype=_np.float64)
+    t0 = _time.perf_counter()
+    for _ in range(20):
+        rust_lidar_raycast((2.0, 2.0, 0.3), ang, segs, 8.0)
+    lidar_rust_ms = (_time.perf_counter() - t0) * 1000.0
+
+    return {
+        "rust_available": status["available"],
+        "cpu_threads": status["cpu_threads"],
+        "lbm_96x40_x140_py_ms": round(py_lbm_ms, 2),
+        "lbm_96x40_x140_rust_ms": round(rs_lbm_ms, 2),
+        "lbm_speedup_x": lbm_speedup,
+        "astar_120x90_rust_ms": round(astar_rust_ms, 3),
+        "astar_path_len": len(p_rs or []),
+        "lidar_20x180ray_rust_ms": round(lidar_rust_ms, 3),
+    }
 
 
 @app.get("/api/mathlab/kalman/presets")

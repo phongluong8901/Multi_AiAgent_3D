@@ -790,12 +790,30 @@ export default function App() {
     const seq = ++reqSeqRef.current;
     setLoadingCad(true);
     try {
+      const resolvedFeatures = activePart.features.map((f) => {
+        if (f.type === "boolean_combine" && f.tool_part_id) {
+          const toolPart = parts.find((p) => p.id === f.tool_part_id);
+          if (toolPart && toolPart.id !== activePart.id) {
+            return {
+              ...f,
+              tool_part_payload: {
+                name: toolPart.name,
+                sketches: toolPart.sketches,
+                features: toolPart.features,
+                offset_mm: f.tool_offset_mm ?? [0, 0, 0],
+                rot_deg: f.tool_rot_deg ?? [0, 0, 0],
+              },
+            };
+          }
+        }
+        return f;
+      });
       const res = await fetch(`${API_BASE}/api/cad/build-model`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sketches: activePart.sketches,
-          features: activePart.features,
+          features: resolvedFeatures,
           material_id: activePart.materialId,
           infill: activePart.infill,
           process: activePart.process,

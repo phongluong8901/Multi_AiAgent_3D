@@ -11,9 +11,12 @@ Provides real physical engineering metrics for Tab 4 (MuJoCo Dynamics Studio):
 from __future__ import annotations
 
 import math
+import time
 from typing import Any
 
 import numpy as np
+
+from engines.rust_accel import RUST_AVAILABLE, rust_lbm_d2q9
 
 
 # D2Q9 discrete lattice velocities & weights for vectorized LBM Navier-Stokes solver
@@ -30,15 +33,17 @@ def solve_lbm_cfd_field(
     nx: int = 96,
     ny: int = 40,
     steps: int = 180,
+    force_python: bool = False,
 ) -> dict[str, Any]:
-    """Run a genuine vectorized 2D Lattice-Boltzmann (LBM D2Q9) Navier-Stokes CFD simulation.
+    """Run a genuine 2D Lattice-Boltzmann (LBM D2Q9) Navier-Stokes CFD simulation.
 
-    Computes real velocity magnitude |u|/U_inf, pressure coefficient Cp, vorticity field
-    (showing authentic Karman vortex shedding downstream), and momentum-exchange Cd/Cl.
+    Uses the multi-threaded native Rust kernel (`robocad_rust_core.dll`) when available,
+    falling back seamlessly to vectorized NumPy.
     """
-    nx = max(48, min(128, int(nx)))
-    ny = max(24, min(64, int(ny)))
-    steps = max(80, min(280, int(steps)))
+    t0 = time.perf_counter()
+    nx = max(48, min(200, int(nx)))
+    ny = max(24, min(96, int(ny)))
+    steps = max(80, min(320, int(steps)))
 
     # Keep lattice Mach number <= 0.10 for unconditional BGK stability
     u_in = min(0.10, max(0.04, 0.055 + 0.0025 * min(20.0, abs(float(relative_speed_mps)))))
@@ -84,6 +89,30 @@ def solve_lbm_cfd_field(
     obs[:, -4:] = False
     obs[:2, :] = False
     obs[-2:, :] = False
+
+    # Fast-path: multi-threaded native Rust LBM D2Q9 kernel
+    if RUST_AVAILABLE and not force_python:
+        rust_out = rust_lbm_d2q9(obs, u_in, tau, steps)
+        if rust_out is not None:
+            speed_norm, cp_field, vort, lbm_cd, lbm_cl = rust_out
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return {
+                "nx": nx,
+                "ny": ny,
+                "steps": steps,
+                "body_profile": prof,
+                "re_lattice": round(re_eff, 1),
+                "tau": round(tau, 3),
+                "lbm_cd": round(lbm_cd, 3),
+                "lbm_cl": round(lbm_cl, 3),
+                "max_speed_ratio": round(float(np.max(speed_norm)), 2),
+                "solver_backend": "rust_native_mt",
+                "solve_time_ms": round(elapsed_ms, 2),
+                "speed_field": np.round(speed_norm, 3).tolist(),
+                "pressure_cp": np.round(cp_field, 3).tolist(),
+                "vorticity_field": np.round(vort, 3).tolist(),
+                "obstacle_mask": obs.astype(np.uint8).tolist(),
+            }
 
     def _feq(rho_a: np.ndarray, ux_a: np.ndarray, uy_a: np.ndarray) -> np.ndarray:
         usq = ux_a * ux_a + uy_a * uy_a
@@ -190,6 +219,7 @@ def solve_lbm_cfd_field(
         lbm_cd = 0.85
         lbm_cl = 0.0
 
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
     return {
         "nx": nx,
         "ny": ny,
@@ -200,6 +230,8 @@ def solve_lbm_cfd_field(
         "lbm_cd": round(lbm_cd, 3),
         "lbm_cl": round(lbm_cl, 3),
         "max_speed_ratio": round(float(np.max(speed_norm)), 2),
+        "solver_backend": "numpy_d2q9",
+        "solve_time_ms": round(elapsed_ms, 2),
         "speed_field": np.round(speed_norm, 3).tolist(),
         "pressure_cp": np.round(cp_field, 3).tolist(),
         "vorticity_field": np.round(vort, 3).tolist(),
@@ -219,6 +251,7 @@ def compute_wind_tunnel_analysis(
     include_streamlines: bool = True,
     body_profile: str = "rover",
     run_lbm_cfd: bool = True,
+    cfd_resolution: str = "standard",
 ) -> dict[str, Any]:
     """Compute full aerodynamic engineering report and optional 3D streamlines."""
     lx = max(0.05, float(dims_mm[0] if len(dims_mm) > 0 else 240.0) / 1000.0)
@@ -329,11 +362,21 @@ def compute_wind_tunnel_analysis(
 
     cfd_field: dict[str, Any] | None = None
     if run_lbm_cfd:
-        cfd_field = solve_lbm_cfd_field(
-            dims_mm=dims_mm,
-            relative_speed_mps=speed,
-            body_profile=body_profile,
-        )
+        if str(cfd_resolution).lower() == "high" and RUST_AVAILABLE:
+            cfd_field = solve_lbm_cfd_field(
+                dims_mm=dims_mm,
+                relative_speed_mps=speed,
+                body_profile=body_profile,
+                nx=160,
+                ny=64,
+                steps=240,
+            )
+        else:
+            cfd_field = solve_lbm_cfd_field(
+                dims_mm=dims_mm,
+                relative_speed_mps=speed,
+                body_profile=body_profile,
+            )
 
     return {
         "relative_wind_mps": [round(vx, 2), round(vy, 2), round(vz, 2)],

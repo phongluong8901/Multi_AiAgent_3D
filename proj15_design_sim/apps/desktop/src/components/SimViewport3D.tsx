@@ -7,6 +7,7 @@ import { BuiltinHardwareVisualModel } from "./HardwareVisualModels";
 import { StudioEnvironment } from "./StudioEnvironment";
 import {
   WindTunnel3DOverlay,
+  type CfdCutPlane,
   type CfdFieldMode,
   type LbmCfdFieldData,
 } from "./WindTunnel3DOverlay";
@@ -42,6 +43,8 @@ interface SimViewportProps {
   dragCoeff?: number;
   liftCoeff?: number;
   showWindTunnel?: boolean;
+  showCutPlot?: boolean;
+  cutPlane?: CfdCutPlane;
   cfdField?: LbmCfdFieldData | null;
   cfdMode?: CfdFieldMode;
   actuators?: Array<{
@@ -980,6 +983,8 @@ export const SimViewport3D = memo(function SimViewport3D({
   dragCoeff = 0.85,
   liftCoeff = -0.15,
   showWindTunnel = false,
+  showCutPlot = false,
+  cutPlane = "vertical_xz",
   cfdField = null,
   cfdMode = "speed",
   actuators = [],
@@ -992,6 +997,38 @@ export const SimViewport3D = memo(function SimViewport3D({
   const [selectedBody, setSelectedBody] = useState<SimBodyCatalogItem | null>(null);
   const currentFrame = frames.length > 0 ? frames[Math.max(0, Math.min(frames.length - 1, frameIdx))] : null;
   const { hotspots, maxContactN, maxTorqueNm } = useMemo(() => buildFrameHotspots(currentFrame), [currentFrame]);
+
+  // Compute real robot bounding box (meters) excluding falling hazards (`haz_*`) so CFD wraps tightly!
+  const robotAeroBounds = useMemo(() => {
+    const bodyById = new Map((currentFrame?.bodies ?? []).map((b) => [b.id, b]));
+    const rPos = currentFrame?.root_pos_mm ?? [0, 0, 80];
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    for (const bc of bodyCatalog) {
+      if (bc.id.startsWith("haz_") || bc.role === "hazard") continue;
+      const bp = bodyById.get(bc.id);
+      if (!bp) continue;
+      const d = bc.dims_mm ?? [40, 40, 30];
+      const rx = bp.pos_mm[0] - rPos[0];
+      const ry = bp.pos_mm[1] - rPos[1];
+      const rz = bp.pos_mm[2];
+      minX = Math.min(minX, rx - d[0] * 0.5);
+      maxX = Math.max(maxX, rx + d[0] * 0.5);
+      minY = Math.min(minY, ry - d[1] * 0.5);
+      maxY = Math.max(maxY, ry + d[1] * 0.5);
+      minZ = Math.min(minZ, rz - d[2] * 0.5);
+      maxZ = Math.max(maxZ, rz + d[2] * 0.5);
+    }
+    if (!Number.isFinite(minX) || maxX <= minX) {
+      return { dimsM: [0.26, 0.2, 0.14] as [number, number, number], centerZ: 0.085 };
+    }
+    const lx = Math.max(0.12, Math.min(0.55, (maxX - minX) / 1000));
+    const ly = Math.max(0.12, Math.min(0.55, (maxY - minY) / 1000));
+    const lz = Math.max(0.10, Math.min(0.45, (maxZ - minZ) / 1000));
+    const cz = Math.max(0.05, Math.min(0.32, ((Math.max(0, minZ) + maxZ) * 0.5) / 1000));
+    return { dimsM: [lx, ly, lz] as [number, number, number], centerZ: cz };
+  }, [bodyCatalog, currentFrame]);
 
   const { truePathPts, odomPathPts } = useMemo(() => {
     const tp: [number, number, number][] = [];
@@ -1086,21 +1123,20 @@ export const SimViewport3D = memo(function SimViewport3D({
           onClickBody={setSelectedBody}
         />
         {showWindTunnel && currentFrame && (
-          <group
-            position={[currentFrame.root_pos_mm[0], currentFrame.root_pos_mm[1], 0]}
-            scale={[1000, 1000, 1000]}
-          >
-            <WindTunnel3DOverlay
-              robotPosM={[0, 0, 0]}
-              windMps={windMps}
-              airDensity={airDensity}
-              dragCoeff={dragCoeff}
-              liftCoeff={liftCoeff}
-              dimsM={[0.26, 0.2, 0.13]}
-              cfdField={cfdField}
-              cfdMode={cfdMode}
-            />
-          </group>
+          <WindTunnel3DOverlay
+            robotPosMm={[currentFrame.root_pos_mm[0], currentFrame.root_pos_mm[1], 0]}
+            followTargetRef={rootTargetRef}
+            windMps={windMps}
+            airDensity={airDensity}
+            dragCoeff={dragCoeff}
+            liftCoeff={liftCoeff}
+            dimsM={robotAeroBounds.dimsM}
+            robotCenterZ_m={robotAeroBounds.centerZ}
+            cfdField={cfdField}
+            cfdMode={cfdMode}
+            showCutPlot={showCutPlot}
+            cutPlane={cutPlane}
+          />
         )}
         {showForceMap && <FloorThermalFootprints frame={currentFrame} />}
         {showForceArrows && <ForceVectorsOverlay frame={currentFrame} />}
@@ -1115,6 +1151,57 @@ export const SimViewport3D = memo(function SimViewport3D({
       </Canvas>
 
       {/* Click-to-Inspect Engineering Force & Stress Detail Card */}
+      {/* Click-to-Inspect Engineering Force & Stress Detail Card */}
+      {showWindTunnel && (
+        <div
+          style={{
+            position: "absolute",
+            left: 12,
+            bottom: 12,
+            zIndex: 20,
+            pointerEvents: "none",
+            background: "rgba(9, 14, 24, 0.88)",
+            border: "1px solid rgba(56, 189, 248, 0.35)",
+            borderRadius: 7,
+            padding: "6px 10px",
+            backdropFilter: "blur(8px)",
+            fontSize: 9.5,
+            color: "#e2e8f0",
+            fontFamily: "monospace",
+            minWidth: 196,
+          }}
+        >
+          <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 3, fontWeight: 700, color: "#7dd3fc" }}>
+            <span>
+              CFD {cfdMode === "pressure" ? "Áp suất Cp" : cfdMode === "vorticity" ? "Xoáy Kármán" : "Vận tốc |u|/U"}
+            </span>
+            <span>{Math.max(0.5, Math.hypot(windMps[0], windMps[1], windMps[2])).toFixed(1)} m/s</span>
+          </div>
+          <div
+            style={{
+              height: 7,
+              borderRadius: 3,
+              background:
+                cfdMode === "pressure"
+                  ? "linear-gradient(90deg, #1c5cee, #e2edd0, #fa4822)"
+                  : cfdMode === "vorticity"
+                  ? "linear-gradient(90deg, #1ac6fe, #0e1a2e, #fc7216)"
+                  : "linear-gradient(90deg, #1a3ee1, #25b8fc, #1ed868, #f8a010, #ec3428)",
+            }}
+          />
+          <div style={{ display: "flex", justifyContent: "space-between", fontSize: 8.5, color: "#94a3b8", marginTop: 2 }}>
+            <span>{cfdMode === "pressure" ? "-1.5" : cfdMode === "vorticity" ? "-2.0" : "0.0"}</span>
+            <span>{cfdMode === "pressure" ? "0.0" : cfdMode === "vorticity" ? "0.0" : "0.8"}</span>
+            <span>{cfdMode === "pressure" ? "+1.0" : cfdMode === "vorticity" ? "+2.0" : "1.55+"}</span>
+          </div>
+          {cfdField && (
+            <div style={{ fontSize: 8.5, color: "#cbd5e1", marginTop: 3 }}>
+              {cfdField.solver_backend === "rust_native_mt" ? "Rust" : "LBM"} {cfdField.nx}x{cfdField.ny} • Cd={cfdField.lbm_cd} • {(cfdField.solve_time_ms ?? 0).toFixed(0)}ms
+            </div>
+          )}
+        </div>
+      )}
+
       {selectedBody && (() => {
         const bp = currentFrame?.bodies.find((x) => x.id === selectedBody.id);
         const fN = bp?.force_n ?? 0;

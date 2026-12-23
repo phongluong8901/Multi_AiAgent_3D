@@ -18,9 +18,14 @@ import heapq
 import io
 import math
 import re
+import time
 import zipfile
 from pathlib import Path
 from typing import Any
+
+import numpy as np
+
+from engines.rust_accel import RUST_AVAILABLE, rust_pcb_astar
 
 
 # ---------- IPC-2141 Single-Ended & Differential Impedance Calculator ----------
@@ -782,6 +787,70 @@ def _emit_miter45_segments(
     return segs, vs
 
 
+def _simplify_grid_path_to_segs(
+    path: list[tuple[int, int, int]],
+    net_name: str,
+    color: str,
+    width_mm: float,
+    x2: float,
+    y2: float,
+    step: float,
+    occ_f: set[tuple[int, int]],
+    occ_b: set[tuple[int, int]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    segs: list[dict[str, Any]] = []
+    vs: list[dict[str, Any]] = []
+    seg_start = path[0]
+    for i in range(1, len(path)):
+        px, py, pl = path[i - 1]
+        cx, cy, cl = path[i]
+        if pl == 0:
+            occ_f.add((cx, cy))
+        else:
+            occ_b.add((cx, cy))
+        if cl != pl:
+            if (px, py) != (seg_start[0], seg_start[1]):
+                segs.append({
+                    "net": net_name,
+                    "layer": "F.Cu" if pl == 0 else "B.Cu",
+                    "x1": round(seg_start[0] * step, 3),
+                    "y1": round(seg_start[1] * step, 3),
+                    "x2": round(px * step, 3),
+                    "y2": round(py * step, 3),
+                    "width_mm": round(width_mm, 3),
+                    "color": color,
+                })
+            vs.append({"net": net_name, "x_mm": round(px * step, 3), "y_mm": round(py * step, 3), "drill_mm": 0.3, "outer_mm": 0.6})
+            seg_start = path[i]
+        elif i >= 2:
+            p0x, p0y, p0l = path[i - 2]
+            if p0l == pl and (px - p0x, py - p0y) != (cx - px, cy - py):
+                segs.append({
+                    "net": net_name,
+                    "layer": "F.Cu" if pl == 0 else "B.Cu",
+                    "x1": round(seg_start[0] * step, 3),
+                    "y1": round(seg_start[1] * step, 3),
+                    "x2": round(px * step, 3),
+                    "y2": round(py * step, 3),
+                    "width_mm": round(width_mm, 3),
+                    "color": color,
+                })
+                seg_start = path[i - 1]
+    last = path[-1]
+    if (last[0], last[1]) != (seg_start[0], seg_start[1]):
+        segs.append({
+            "net": net_name,
+            "layer": "F.Cu" if last[2] == 0 else "B.Cu",
+            "x1": round(seg_start[0] * step, 3),
+            "y1": round(seg_start[1] * step, 3),
+            "x2": round(x2, 3),
+            "y2": round(y2, 3),
+            "width_mm": round(width_mm, 3),
+            "color": color,
+        })
+    return segs, vs
+
+
 def _astar_route_pair(
     net_name: str,
     color: str,
@@ -796,14 +865,35 @@ def _astar_route_pair(
     occ_b: set[tuple[int, int]],
     step: float,
     max_expansions: int = 3500,
+    occ_f_grid: np.ndarray | None = None,
+    occ_b_grid: np.ndarray | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], bool]:
-    """Obstacle-avoiding 2-layer grid A* router with layer-change via penalty."""
+    """Obstacle-avoiding 2-layer grid A* router (uses native Rust DLL when available)."""
     gx1 = max(1, min(int(bw / step) - 1, int(round(x1 / step))))
     gy1 = max(1, min(int(bh / step) - 1, int(round(y1 / step))))
     gx2 = max(1, min(int(bw / step) - 1, int(round(x2 / step))))
     gy2 = max(1, min(int(bh / step) - 1, int(round(y2 / step))))
     max_x = max(2, int(bw / step) - 1)
     max_y = max(2, int(bh / step) - 1)
+
+    if RUST_AVAILABLE and occ_f_grid is not None and occ_b_grid is not None:
+        r_path = rust_pcb_astar(
+            occ_f_grid.shape[1],
+            occ_f_grid.shape[0],
+            gx1, gy1, gx2, gy2,
+            occ_f_grid, occ_b_grid,
+            max_expansions=max(20000, max_expansions),
+        )
+        if r_path:
+            segs, vs = _simplify_grid_path_to_segs(r_path, net_name, color, width_mm, x2, y2, step, occ_f, occ_b)
+            for cx, cy, cl in r_path:
+                if 0 <= cy < occ_f_grid.shape[0] and 0 <= cx < occ_f_grid.shape[1]:
+                    if cl == 0:
+                        occ_f_grid[cy, cx] = 1
+                    else:
+                        occ_b_grid[cy, cx] = 1
+            return segs, vs, True
+        return [], [], False
 
     start_f = (gx1, gy1, 0)
     goal_xy = (gx2, gy2)
@@ -923,6 +1013,7 @@ def _astar_route_pair(
 
 def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
     """Perform 2/4-layer Grid A* obstacle-avoiding MST routing (preserving manual tracks), emit ratsnest & ERC/DRC."""
+    t0 = time.perf_counter()
     bw = max(30.0, float(doc.get("width_mm", 100.0)))
     bh = max(30.0, float(doc.get("height_mm", 75.0)))
     oz = max(0.5, float(doc.get("copper_oz", 1.0)))
@@ -939,16 +1030,27 @@ def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
     vias: list[dict[str, Any]] = []
     ratsnest: list[dict[str, Any]] = []
 
-    step = max(1.2, max(bw, bh) / 84.0)
+    use_rust = RUST_AVAILABLE
+    step = max(0.75, max(bw, bh) / 132.0) if use_rust else max(1.2, max(bw, bh) / 84.0)
+    grid_w = max(8, int(bw / step) + 2)
+    grid_h = max(8, int(bh / step) + 2)
+    occ_f_grid = np.zeros((grid_h, grid_w), dtype=np.uint8) if use_rust else None
+    occ_b_grid = np.zeros((grid_h, grid_w), dtype=np.uint8) if use_rust else None
     occ_f: set[tuple[int, int]] = set()
     occ_b: set[tuple[int, int]] = set()
     for mt in manual_tracks:
         sx, sy = int(round(float(mt.get("x1", 0)) / step)), int(round(float(mt.get("y1", 0)) / step))
         ex, ey = int(round(float(mt.get("x2", 0)) / step)), int(round(float(mt.get("y2", 0)) / step))
-        target_occ = occ_b if mt.get("layer") == "B.Cu" else occ_f
+        is_b = mt.get("layer") == "B.Cu"
+        target_occ = occ_b if is_b else occ_f
+        target_grid = occ_b_grid if is_b else occ_f_grid
         n_s = max(1, abs(ex - sx) + abs(ey - sy))
         for k in range(n_s + 1):
-            target_occ.add((int(round(sx + (ex - sx) * (k / n_s))), int(round(sy + (ey - sy) * (k / n_s)))))
+            cx = int(round(sx + (ex - sx) * (k / n_s)))
+            cy = int(round(sy + (ey - sy) * (k / n_s)))
+            target_occ.add((cx, cy))
+            if target_grid is not None and 0 <= cy < grid_h and 0 <= cx < grid_w:
+                target_grid[cy, cx] = 1
 
     for net_idx, net in enumerate(nets):
         nodes = net["nodes"]
@@ -989,7 +1091,8 @@ def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
             x2, y2 = float(nodes[v]["x_mm"]), float(nodes[v]["y_mm"])
             ratsnest.append({"net": net["name"], "x1": round(x1, 3), "y1": round(y1, 3), "x2": round(x2, 3), "y2": round(y2, 3)})
             segs, vs, ok = _astar_route_pair(
-                net["name"], net["color"], width_mm, x1, y1, x2, y2, bw, bh, occ_f, occ_b, step
+                net["name"], net["color"], width_mm, x1, y1, x2, y2, bw, bh, occ_f, occ_b, step,
+                occ_f_grid=occ_f_grid, occ_b_grid=occ_b_grid,
             )
             if ok and segs:
                 tracks.extend(segs)
@@ -1013,6 +1116,8 @@ def route_pcb_2layer(doc: dict[str, Any]) -> dict[str, Any]:
     out["tracks"] = tracks
     out["vias"] = vias
     out["ratsnest"] = ratsnest
+    out["router_backend"] = "rust_astar_native" if use_rust else "python_astar"
+    out["route_time_ms"] = round((time.perf_counter() - t0) * 1000.0, 2)
     out["erc_drc"] = run_pcb_erc_drc(out)
     return out
 

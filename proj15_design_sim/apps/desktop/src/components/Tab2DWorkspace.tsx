@@ -29,6 +29,7 @@ import {
   applyGeometricConstraint,
   filletSketchEntity,
   generateMountingHolePattern,
+  joinOpenEntitiesToClosedPolygon,
   offsetSketchEntity,
   runSmart2DDfmCheck,
 } from "../utils/sketch2dOps";
@@ -40,6 +41,7 @@ import type {
   LibraryAccessoryItem,
   SketchEntity,
   SketchEntityOp,
+  SketchTopologyData,
   StlOrthoViewsBundle,
 } from "../types/robocad";
 import { API_BASE } from "../utils/desktopBridge";
@@ -73,6 +75,8 @@ const ENTITY_NAME_VI: Record<SketchEntity["type"], string> = {
   slot: "Rãnh trượt",
   polygon: "Đa giác",
   spline: "Cong Spline",
+  line: "Đoạn thẳng",
+  arc: "Cung tròn 3D",
   curved_wall: "Thành cong",
   iso_hole: "Lỗ ISO",
 };
@@ -239,8 +243,191 @@ export function Tab2DWorkspace({
   const [fxExprW, setFxExprW] = useState("");
   const [fxExprH, setFxExprH] = useState("");
   const [importingDxf, setImportingDxf] = useState(false);
+  const [booleanBusy, setBooleanBusy] = useState(false);
+  const [topology, setTopology] = useState<SketchTopologyData | null>(null);
   const [offsetDistMm, setOffsetDistMm] = useState<number>(3);
   const [filletRadiusMm, setFilletRadiusMm] = useState<number>(4);
+
+  const handleTrimSegment = async (pt: [number, number]) => {
+    if (!activeSketch || activeSketch.entities.length === 0 || booleanBusy) return;
+    setBooleanBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-trim-segment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: activeSketch.entities,
+          click_point: pt,
+          tol_mm: 6.5,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.entities)) {
+        onUpdateActiveEntities(data.entities as SketchEntity[]);
+        setSelectedIds([]);
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data?.message || data?.detail || "Không tìm thấy đoạn giao để cắt."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Power-Trim: ${String(err)}`);
+    } finally {
+      setBooleanBusy(false);
+    }
+  };
+
+  const handleExtendAtPoint = async (pt: [number, number]) => {
+    if (!activeSketch || activeSketch.entities.length < 2 || booleanBusy) return;
+    setBooleanBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-extend`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: activeSketch.entities,
+          click_point: pt,
+          tol_mm: 18.0,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.entities)) {
+        onUpdateActiveEntities(data.entities as SketchEntity[]);
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data?.message || data?.detail || "Không kéo dài được đoạn thẳng."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Extend: ${String(err)}`);
+    } finally {
+      setBooleanBusy(false);
+    }
+  };
+
+  const handleApplyRegions = async (regionIds: string[], mode: "keep" | "delete") => {
+    if (!activeSketch || regionIds.length === 0 || booleanBusy) return;
+    setBooleanBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-regions-apply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: activeSketch.entities,
+          region_ids: regionIds,
+          mode,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.entities)) {
+        onUpdateActiveEntities(data.entities as SketchEntity[]);
+        setSelectedIds([]);
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data?.message || data?.detail || "Không áp dụng được vùng kín."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi áp dụng vùng kín: ${String(err)}`);
+    } finally {
+      setBooleanBusy(false);
+    }
+  };
+
+  const handleBoolean2D = async (op: "union" | "subtract" | "intersect" | "xor") => {
+    if (!activeSketch || activeSketch.entities.length < 2 || booleanBusy) return;
+    setBooleanBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-boolean`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: activeSketch.entities,
+          operation: op,
+          target_ids: selectedIds.length >= 2 ? selectedIds : undefined,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onStatus(`[ERROR] ${data?.detail || `HTTP ${res.status}`}`);
+        return;
+      }
+      if (data.ok && Array.isArray(data.entities)) {
+        onUpdateActiveEntities(data.entities as SketchEntity[]);
+        setSelectedIds([]);
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data.message || "Không thể thực hiện phép toán Boolean 2D."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi gọi API Boolean 2D: ${String(err)}`);
+    } finally {
+      setBooleanBusy(false);
+    }
+  };
+
+  const handleTrimAtPoint = async (pt: [number, number]) => {
+    if (!activeSketch || activeSketch.entities.length === 0 || booleanBusy) return;
+    setBooleanBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-boolean`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: activeSketch.entities,
+          operation: "trim_region",
+          target_ids: selectedIds.length >= 2 ? selectedIds : undefined,
+          click_point: pt,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onStatus(`[ERROR] ${data?.detail || `HTTP ${res.status}`}`);
+        return;
+      }
+      if (data.ok && Array.isArray(data.entities)) {
+        onUpdateActiveEntities(data.entities as SketchEntity[]);
+        setSelectedIds([]);
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data.message || "Hãy nhấp đúng vào vùng chồng giao nhau hoặc phần thừa."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Trim 2D: ${String(err)}`);
+    } finally {
+      setBooleanBusy(false);
+    }
+  };
+
+  const handleJoinEntities = async () => {
+    if (!activeSketch || activeSketch.entities.length < 2 || booleanBusy) return;
+    const joined = joinOpenEntitiesToClosedPolygon(activeSketch.entities, selectedIds, 2.0);
+    if (joined.joinedCount >= 2) {
+      onUpdateActiveEntities(joined.entities);
+      setSelectedIds([]);
+      onStatus(`[SUCCESS] ${joined.message}`);
+      return;
+    }
+    // Fallback for overlapping closed shapes: merge via OpenCascade 2D Union
+    await handleBoolean2D("union");
+  };
   const primaryBossHeight =
     activePart.features.find((f) => f.type === "extrude_boss")?.height_mm ?? 5;
   const [extrudeMmText, setExtrudeMmText] = useState<string>(String(primaryBossHeight));
@@ -327,6 +514,35 @@ export function Tab2DWorkspace({
   const unitSpec = DISPLAY_UNITS[unit];
   const sketches = activePart.sketches;
   const activeSketch = sketches.find((s) => s.id === activePart.activeSketchId) ?? sketches[0];
+
+  // Live OpenCascade Planar Arrangement (Intersections + Atomic Split Segments + Shaded Contours)
+  useEffect(() => {
+    if (!activeSketch || activeSketch.entities.length === 0) {
+      setTopology(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/cad/sketch-topology`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entities: activeSketch.entities,
+            material_id: activePart.materialId,
+            process: activePart.process,
+            apply_tolerance: activePart.applyTolerance,
+            kerf_mm: activePart.kerfMm,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as SketchTopologyData;
+        if (data?.ok) setTopology(data);
+      } catch {
+        // silent background topology refresh
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [activeSketch?.id, activeSketch?.entities, activePart.materialId, activePart.process]);
   const smartDfmChecks = useMemo(
     () => runSmart2DDfmCheck(activeSketch?.entities ?? []),
     [activeSketch?.entities]
@@ -1373,6 +1589,59 @@ export function Tab2DWorkspace({
             );
           })()}
 
+          {activeSketch && activeSketch.entities.length >= 2 && (
+            <div style={{ marginTop: 6, padding: 6, borderRadius: 5, background: "#0b111b", border: "1px solid rgba(245,158,11,0.38)", display: "flex", flexDirection: "column", gap: 4 }}>
+              <div style={{ fontSize: 10, color: "#fde68a", fontWeight: 600 }}>
+                Tổ hợp biên dạng 2D (Boolean / Trim)
+              </div>
+              <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
+                Shift+Click để chọn riêng (hình đầu là hình gốc khi Cắt hiệu), hoặc áp dụng cho tất cả.
+              </div>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 4 }}>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 5px", justifyContent: "center" }}
+                  disabled={booleanBusy}
+                  onClick={() => void handleBoolean2D("union")}
+                >
+                  Hợp biên (Union)
+                </button>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 5px", justifyContent: "center" }}
+                  disabled={booleanBusy}
+                  onClick={() => void handleBoolean2D("subtract")}
+                >
+                  Cắt hiệu (Sub)
+                </button>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 5px", justifyContent: "center" }}
+                  disabled={booleanBusy}
+                  onClick={() => void handleBoolean2D("intersect")}
+                >
+                  Phần giao (Int)
+                </button>
+                <button
+                  className="btn"
+                  style={{ fontSize: 10, padding: "3px 5px", justifyContent: "center" }}
+                  disabled={booleanBusy}
+                  onClick={() => void handleBoolean2D("xor")}
+                >
+                  Cắt giữa (XOR)
+                </button>
+              </div>
+              <button
+                className="btn"
+                style={{ fontSize: 10, padding: "3px 6px", justifyContent: "center" }}
+                disabled={booleanBusy}
+                onClick={() => void handleJoinEntities()}
+              >
+                Nối nét kín (Join)
+              </button>
+            </div>
+          )}
+
           {activeSketch && selectedIds.length >= 2 && (
             <div style={{ marginTop: 6, padding: 6, borderRadius: 5, background: "#0b111b", border: "1px solid rgba(56,189,248,0.45)", display: "flex", flexDirection: "column", gap: 4 }}>
               <div style={{ fontSize: 10, color: "#7dd3fc", fontWeight: 600 }}>
@@ -1660,6 +1929,14 @@ export function Tab2DWorkspace({
             materialName={activePart.materialId}
             onUpdateEntities={onUpdateActiveEntities}
             onBuild3D={onGoTo3D}
+            onRunBoolean2D={(op) => void handleBoolean2D(op)}
+            onTrimAtPoint={(pt) => void handleTrimAtPoint(pt)}
+            onJoinEntities={() => void handleJoinEntities()}
+            booleanBusy={booleanBusy}
+            topology={topology}
+            onTrimSegment={(pt) => void handleTrimSegment(pt)}
+            onExtendAtPoint={(pt) => void handleExtendAtPoint(pt)}
+            onApplyRegions={(rids, mode) => void handleApplyRegions(rids, mode)}
           />
         ) : null}
         </div>

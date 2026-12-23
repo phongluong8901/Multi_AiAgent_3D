@@ -23,6 +23,7 @@ Tài liệu này định nghĩa kiến trúc hoàn chỉnh **8 Tab làm việc l
 
 - **Neutral-Obsidian Desktop Shell:** Activity Rail dọc bên trái (`56px`) cho 8 Tab, Header tối giản `40px` (`Ctrl+K` Command Bar, nút `Xuất`, chế độ `Focus 3D`), bảng màu `#0b0c10` / `#12141a` / `#181b23` + `#2f81f7`, chuẩn Zero-Emoji (chỉ dùng icon SVG `lucide-react`).
 - **Lưu bền xuyên suốt 8 Tab:** `App.tsx` giữ state đầy đủ cho cả `parts`, `assemblyItems`, `assemblyWires`, `assemblyMates`, `pcbDoc` (Tab 8) và `slamWorldSnapshot` (Tab 7 — vật cản, waypoint, đội hình fleet) trong `localStorage` autosave (`robocad_autosave_v1`) và file dự án `.robocad.json` (`version: "7.0"`).
+- **Hybrid Rust Native Compute (`engines/rust_core/robocad_rust_core.dll`, v7.2):** Crate Rust thuần (`std` + đa luồng `std::thread::scope`, `opt-level = 3`, `lto = true`, nạp qua `ctypes` ở `engines/rust_accel.py` với fallback NumPy tự động) tăng tốc 3 nhân lặp nặng nhất: **LBM D2Q9 CFD 160x64x240 đa luồng (Tab 4)**, **PCB 2/4-Layer Flat-Array A\* Router (Tab 8)**, và **2D LiDAR Batch Raycaster (Tab 7)**. Kèm **Built-in ONNX Policy Zoo** (`library/policies/` & `library/slam_policies/`) chạy thật bằng `onnxruntime`.
 
 ---
 

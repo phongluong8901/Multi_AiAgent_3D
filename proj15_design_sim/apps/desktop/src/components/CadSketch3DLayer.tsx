@@ -3,17 +3,20 @@ import * as THREE from "three";
 import { ThreeEvent, useThree } from "@react-three/fiber";
 import { Html, Line } from "@react-three/drei";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
-import type { SketchEntity } from "../types/robocad";
+import type { SketchEntity, SketchTopologyData } from "../types/robocad";
+import { pointToPolylineDist2D, sampleThreePointArc } from "../utils/cad2dGeom";
 
 export type LiveSketchTool =
   | "orbit"
   | "line"
+  | "arc"
   | "rect"
   | "circle"
   | "spline"
   | "curved_wall"
   | "slot"
-  | "iso_hole";
+  | "iso_hole"
+  | "trim";
 
 export interface LiveSketch3DState {
   label: string;
@@ -27,7 +30,7 @@ export interface LiveSketch3DState {
   wallThickMm: number;
   cornerRadiusMm: number;
   holeThread: "M2" | "M3" | "M4" | "M5" | "M6";
-  op: "boss" | "cut" | "revolve";
+  op: "boss" | "cut" | "intersect" | "xor" | "new_body" | "revolve";
   heightMm: number;
   draftDeg: number;
   symmetric: boolean;
@@ -118,7 +121,7 @@ function buildRibbonPolygon2D(rawPts: [number, number][], thicknessMm: number): 
 }
 
 function entityToShape(ent: SketchEntity): THREE.Shape | null {
-  if (ent.type === "iso_hole") return null;
+  if (ent.type === "iso_hole" || ent.type === "line" || ent.type === "arc") return null;
   const shape = new THREE.Shape();
   if (ent.type === "rect") {
     const cx = ent.x ?? 0;
@@ -201,6 +204,20 @@ function getEntityCentroid2D(ent: SketchEntity): [number, number] {
 }
 
 function getOutlinePoints2D(ent: SketchEntity): [number, number][] {
+  if (ent.type === "line") {
+    return [
+      [ent.x ?? 0, ent.y ?? 0],
+      [ent.x2 ?? ent.x ?? 0, ent.y2 ?? ent.y ?? 0],
+    ];
+  }
+  if (ent.type === "arc") {
+    return sampleThreePointArc(
+      [ent.x ?? 0, ent.y ?? 0],
+      [ent.xm ?? ent.x ?? 0, ent.ym ?? ent.y ?? 0],
+      [ent.x2 ?? ent.x ?? 0, ent.y2 ?? ent.y ?? 0],
+      24
+    );
+  }
   if (ent.type === "rect") {
     const cx = ent.x ?? 0;
     const cy = ent.y ?? 0;
@@ -387,11 +404,15 @@ export function ActiveSketch3D({
   spanMm = 140,
   onUpdate,
   onDraggingHandleChange,
+  topology = null,
+  onTrim3DAtUv,
 }: {
   sketch: LiveSketch3DState;
   spanMm?: number;
   onUpdate: (updater: (prev: LiveSketch3DState) => LiveSketch3DState) => void;
   onDraggingHandleChange: (dragging: boolean) => void;
+  topology?: SketchTopologyData | null;
+  onTrim3DAtUv?: (uv: [number, number]) => void;
 }) {
   const { camera, gl } = useThree();
   const [cursorUv, setCursorUv] = useState<[number, number]>([0, 0]);
@@ -534,6 +555,38 @@ export function ActiveSketch3D({
       return;
     }
 
+    if (sketch.tool === "trim") {
+      onTrim3DAtUv?.(pt);
+      return;
+    }
+
+    if (sketch.tool === "arc") {
+      if (sketch.draftPts.length < 2) {
+        onUpdate((prev) => ({ ...prev, draftPts: [...prev.draftPts, pt] }));
+      } else {
+        const [p1, p2] = sketch.draftPts;
+        onUpdate((prev) => ({
+          ...prev,
+          entities: [
+            ...prev.entities,
+            {
+              id: `sk3_arc_${Math.random().toString(36).slice(2, 6)}`,
+              type: "arc",
+              op: prev.op === "cut" ? "cut" : "add",
+              x: p1[0],
+              y: p1[1],
+              xm: pt[0],
+              ym: pt[1],
+              x2: p2[0],
+              y2: p2[1],
+            },
+          ],
+          draftPts: [],
+        }));
+      }
+      return;
+    }
+
     if (sketch.tool === "line" || sketch.tool === "spline" || sketch.tool === "curved_wall") {
       // Auto-close polygon/spline when clicking back onto first vertex
       if (
@@ -651,7 +704,12 @@ export function ActiveSketch3D({
       if (Math.abs(snapped) < 0.5) return;
       onUpdate((prev) => ({
         ...prev,
-        op: snapped >= 0 ? "boss" : "cut",
+        op:
+          snapped >= 0
+            ? prev.op === "cut" || prev.op === "revolve"
+              ? "boss"
+              : prev.op
+            : "cut",
         heightMm: Math.min(250, Math.max(0.5, Math.abs(snapped))),
       }));
     };
@@ -741,12 +799,16 @@ export function ActiveSketch3D({
     return [cx, cy, zTip];
   }, [sketch.entities, sketch.heightMm, sketch.op, sketch.flipNormal, sketch.symmetric]);
 
-  // Draft preview loop on the 3D plane
+  // Live draft preview for Line / Arc / Polyline / Curved Wall
   const draftLinePts = useMemo<[number, number, number][]>(() => {
     if (sketch.draftPts.length === 0) return [];
+    if (sketch.tool === "arc" && sketch.draftPts.length === 2) {
+      return sampleThreePointArc(sketch.draftPts[0], cursorUv, sketch.draftPts[1], 24).map(([x, y]) => [x, y, 0.35]);
+    }
     const pts = [...sketch.draftPts, cursorUv];
     if (sketch.tool === "curved_wall") {
-      return buildRibbonPolygon2D(pts, sketch.wallThickMm).concat([buildRibbonPolygon2D(pts, sketch.wallThickMm)[0] ?? pts[0]]).map(([x, y]) => [x, y, 0.35]);
+      const rib = buildRibbonPolygon2D(pts, sketch.wallThickMm);
+      return rib.concat([rib[0] ?? pts[0]]).map(([x, y]) => [x, y, 0.35]);
     }
     if (sketch.tool === "spline" && pts.length >= 3) {
       return sampleCatmullRom2D(pts, true).map(([x, y]) => [x, y, 0.35]);
@@ -754,8 +816,66 @@ export function ActiveSketch3D({
     return pts.map(([x, y]) => [x, y, 0.35]);
   }, [sketch.draftPts, cursorUv, sketch.tool, sketch.wallThickMm]);
 
+  const hoveredTrimSeg3D = useMemo(() => {
+    if (sketch.tool !== "trim" || !topology?.segments?.length) return null;
+    let best = null as (typeof topology.segments)[number] | null;
+    let bestD = 7.0;
+    for (const seg of topology.segments) {
+      const d = pointToPolylineDist2D(cursorUv[0], cursorUv[1], seg.points);
+      if (d < bestD) {
+        bestD = d;
+        best = seg;
+      }
+    }
+    return best;
+  }, [sketch.tool, topology?.segments, cursorUv]);
+
+  // Shaded Sketch Contour region meshes on 3D face sketch plane
+  const regionGeos = useMemo(() => {
+    if (!topology?.regions?.length) return [];
+    const list: Array<{ id: string; geo: THREE.ShapeGeometry }> = [];
+    for (const reg of topology.regions) {
+      if (reg.outer_points.length < 3) continue;
+      const sh = new THREE.Shape();
+      sh.moveTo(reg.outer_points[0][0], reg.outer_points[0][1]);
+      for (let i = 1; i < reg.outer_points.length; i++) {
+        sh.lineTo(reg.outer_points[i][0], reg.outer_points[i][1]);
+      }
+      sh.closePath();
+      for (const hp of reg.hole_points) {
+        if (hp.length < 3) continue;
+        const hole = new THREE.Path();
+        hole.moveTo(hp[0][0], hp[0][1]);
+        for (let i = 1; i < hp.length; i++) hole.lineTo(hp[i][0], hp[i][1]);
+        hole.closePath();
+        sh.holes.push(hole);
+      }
+      try {
+        list.push({ id: reg.id, geo: new THREE.ShapeGeometry(sh) });
+      } catch {
+        // skip invalid region shape
+      }
+    }
+    return list;
+  }, [topology?.regions]);
+
+  useEffect(() => {
+    return () => {
+      for (const rg of regionGeos) rg.geo.dispose();
+    };
+  }, [regionGeos]);
+
   const signedDir = (sketch.op === "cut" ? -1 : 1) * (sketch.flipNormal ? -1 : 1);
-  const ghostColor = sketch.op === "cut" ? "#f43f5e" : "#0ea5e9";
+  const ghostColor =
+    sketch.op === "cut"
+      ? "#f43f5e"
+      : sketch.op === "intersect"
+      ? "#06b6d4"
+      : sketch.op === "xor"
+      ? "#f59e0b"
+      : sketch.op === "new_body"
+      ? "#a855f7"
+      : "#22c55e";
   const borderPts: [number, number, number][] = [
     [-half, -half, 0.1],
     [half, -half, 0.1],
@@ -826,6 +946,13 @@ export function ActiveSketch3D({
         <Line points={[[alignGuide.v, -half, 0.25], [alignGuide.v, half, 0.25]]} color="#22d3ee" lineWidth={1.1} dashed dashSize={3} gapSize={2} />
       )}
 
+      {/* Shaded Sketch Contours on 3D Sketch Plane */}
+      {regionGeos.map((rg) => (
+        <mesh key={rg.id} geometry={rg.geo} position={[0, 0, 0.16]}>
+          <meshBasicMaterial color="#38bdf8" transparent opacity={0.14} side={THREE.DoubleSide} depthWrite={false} />
+        </mesh>
+      ))}
+
       {/* Committed Sketch Curves on Face */}
       {sketch.entities.map((ent) => {
         const pts = getOutlinePoints2D(ent);
@@ -834,11 +961,20 @@ export function ActiveSketch3D({
           <Line
             key={`ol_${ent.id}`}
             points={pts.map(([x, y]) => [x, y, 0.3])}
-            color={ent.op === "cut" ? "#fb7185" : "#38bdf8"}
+            color={ent.construction ? "#94a3b8" : ent.op === "cut" ? "#fb7185" : "#38bdf8"}
             lineWidth={2.4}
           />
         );
       })}
+
+      {/* Glowing Red Preview for 3D Power-Trim */}
+      {hoveredTrimSeg3D && hoveredTrimSeg3D.points.length >= 2 && (
+        <Line
+          points={hoveredTrimSeg3D.points.map(([x, y]) => [x, y, 0.44])}
+          color="#ef4444"
+          lineWidth={4.5}
+        />
+      )}
 
       {/* Live Draft Polyline / Thickened Curved Wall Preview */}
       {draftLinePts.length >= 2 && (

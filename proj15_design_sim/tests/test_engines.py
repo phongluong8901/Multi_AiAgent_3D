@@ -3712,3 +3712,335 @@ def test_v11_tab7_slam_onnx_and_python_algorithm_verification() -> None:
     assert bench.json()["count"] >= 4
     assert bench.json()["rankings"][0]["score_0_100"] >= 70.0
 
+
+def test_v12_rust_native_acceleration_and_speedup() -> None:
+    """Verify Hybrid Rust Native Compute DLL (`robocad_rust_core.dll`) accelerates Tab 4, Tab 7 & Tab 8."""
+    client = TestClient(app)
+
+    acc = client.get("/api/system/accel")
+    assert acc.status_code == 200, acc.text
+    adata = acc.json()
+    assert adata["available"] is True, adata
+    assert adata["abi_version"] == 720
+    assert adata["cpu_threads"] >= 1
+
+    # Tab 4 high-res LBM D2Q9 CFD (160x64 x 240 steps) via multi-threaded Rust
+    cfd_res = client.post(
+        "/api/sim/wind-tunnel",
+        json={
+            "dims_mm": [240, 180, 120],
+            "mass_kg": 1.8,
+            "wind_mps": [-12.0, 0.0, 0.0],
+            "robot_speed_mps": 0.5,
+            "body_profile": "rover",
+            "run_lbm_cfd": True,
+            "cfd_resolution": "high",
+        },
+    )
+    assert cfd_res.status_code == 200, cfd_res.text
+    cfd = cfd_res.json()["cfd_field"]
+    assert cfd["solver_backend"] == "rust_native_mt"
+    assert cfd["nx"] == 160 and cfd["ny"] == 64
+    assert 0.2 <= cfd["lbm_cd"] <= 2.5
+
+    # Tab 8 PCB A* router via native Rust
+    pcb = client.post("/api/pcb/from-assembly", json={"preset_id": "rover_esp32_dual_motor"})
+    assert pcb.status_code == 200
+    assert pcb.json()["router_backend"] == "rust_astar_native"
+    assert len(pcb.json()["tracks"]) > 10
+
+    # Tab 7 SLAM raycaster via native Rust
+    ev = client.post(
+        "/api/slam/evaluate-policy",
+        json={
+            "policy_id": "algo_potential_field",
+            "width_m": 8.0,
+            "height_m": 8.0,
+            "obstacles": [{"x": 3.0, "y": 3.0, "w": 1.0, "h": 1.0}],
+            "start_pose": [1.0, 1.0, 0.4],
+            "goal": [6.5, 6.5],
+            "max_time_s": 16.0,
+        },
+    )
+    assert ev.status_code == 200, ev.text
+    assert ev.json()["raycast_backend"] == "rust_native"
+
+    # Real benchmark: Rust vs NumPy/Python LBM D2Q9
+    bm = client.post("/api/system/benchmark-rust")
+    assert bm.status_code == 200, bm.text
+    bdata = bm.json()
+    assert bdata["rust_available"] is True
+    assert bdata["lbm_speedup_x"] > 1.5, bdata
+    assert bdata["astar_path_len"] > 50
+
+
+def test_v13_tab1_2d_boolean_trim_and_tab2_3d_multibody_combine() -> None:
+    """Verify Tab 1 OpenCascade 2D Face Boolean/Trim and Tab 2 3D Multi-Body & Boolean Combine."""
+    client = TestClient(app)
+
+    # 1. Overlapping 2D rectangles: each 50x40 = 2000 mm^2; overlap = 20x40 = 800 mm^2
+    rect_left = {"id": "r1", "type": "rect", "op": "add", "x": -15, "y": 0, "width": 50, "height": 40}
+    rect_right = {"id": "r2", "type": "rect", "op": "add", "x": 15, "y": 0, "width": 50, "height": 40}
+
+    def _extruded_vol_cm3(entities: list[dict[str, Any]], h: float = 10.0) -> float:
+        r = client.post(
+            "/api/cad/build-model",
+            json={
+                "sketches": [{"id": "sk1", "name": "S", "entities": entities}],
+                "features": [{"id": "f1", "type": "extrude_boss", "sketch_id": "sk1", "plane": "XY", "height_mm": h}],
+                "material_id": "PLA_Standard",
+                "infill": 1.0,
+            },
+        )
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert not d.get("empty"), d.get("feature_log")
+        assert all(l["status"] == "OK" for l in d["feature_log"]), d["feature_log"]
+        return float(d["physics"]["volume_cm3"])
+
+    # Union -> 3200 mm^2 * 10 mm = 32.0 cm^3
+    u_res = client.post("/api/cad/sketch-boolean", json={"entities": [rect_left, rect_right], "operation": "union"})
+    assert u_res.status_code == 200 and u_res.json()["ok"], u_res.text
+    assert abs(_extruded_vol_cm3(u_res.json()["entities"]) - 32.0) < 0.6
+
+    # Intersect -> 800 mm^2 * 10 mm = 8.0 cm^3
+    i_res = client.post("/api/cad/sketch-boolean", json={"entities": [rect_left, rect_right], "operation": "intersect"})
+    assert i_res.status_code == 200 and i_res.json()["ok"], i_res.text
+    assert abs(_extruded_vol_cm3(i_res.json()["entities"]) - 8.0) < 0.4
+
+    # Subtract -> 1200 mm^2 * 10 mm = 12.0 cm^3
+    s_res = client.post(
+        "/api/cad/sketch-boolean",
+        json={"entities": [rect_left, rect_right], "operation": "subtract", "target_ids": ["r1", "r2"]},
+    )
+    assert s_res.status_code == 200 and s_res.json()["ok"], s_res.text
+    assert abs(_extruded_vol_cm3(s_res.json()["entities"]) - 12.0) < 0.5
+
+    # XOR (cut overlapping middle!) -> 2400 mm^2 * 10 mm = 24.0 cm^3
+    x_res = client.post("/api/cad/sketch-boolean", json={"entities": [rect_left, rect_right], "operation": "xor"})
+    assert x_res.status_code == 200 and x_res.json()["ok"], x_res.text
+    assert abs(_extruded_vol_cm3(x_res.json()["entities"]) - 24.0) < 0.8
+
+    # Trim middle overlap by clicking [0, 0] -> carves out middle (24.0 cm^3)
+    tm_res = client.post(
+        "/api/cad/sketch-boolean",
+        json={"entities": [rect_left, rect_right], "operation": "trim_region", "click_point": [0, 0]},
+    )
+    assert tm_res.status_code == 200 and tm_res.json()["ok"], tm_res.text
+    assert abs(_extruded_vol_cm3(tm_res.json()["entities"]) - 24.0) < 0.8
+
+    # Trim right protruding wing by clicking [30, 0] -> leaves rect_left (2000 mm^2 -> 20.0 cm^3)
+    tw_res = client.post(
+        "/api/cad/sketch-boolean",
+        json={"entities": [rect_left, rect_right], "operation": "trim_region", "click_point": [30, 0]},
+    )
+    assert tw_res.status_code == 200 and tw_res.json()["ok"], tw_res.text
+    assert abs(_extruded_vol_cm3(tw_res.json()["entities"]) - 20.0) < 0.8
+
+    # 2. Tab 2 SolidWorks 3D orthogonal Intersect (XY extrude & XZ extrude)
+    # XY rect: 60x40 extruded z in [0, 40]; XZ rect: centered (0, 20) width 40 height 30 extruded y in [-30, 30]
+    # Intersection volume = 40 * 40 * 30 = 48000 mm^3 = 48.0 cm^3
+    int_3d = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [
+                {"id": "sk_xy", "name": "Top", "entities": [{"id": "e1", "type": "rect", "op": "add", "x": 0, "y": 0, "width": 60, "height": 40}]},
+                {"id": "sk_xz", "name": "Front", "entities": [{"id": "e2", "type": "rect", "op": "add", "x": 0, "y": 20, "width": 40, "height": 30}]},
+            ],
+            "features": [
+                {"id": "f1", "type": "extrude_boss", "sketch_id": "sk_xy", "plane": "XY", "height_mm": 40},
+                {"id": "f2", "type": "extrude_boss", "sketch_id": "sk_xz", "plane": "XZ", "height_mm": 60, "symmetric": True, "boolean_op": "intersect"},
+            ],
+            "material_id": "PLA_Standard",
+            "infill": 1.0,
+        },
+    )
+    assert int_3d.status_code == 200, int_3d.text
+    id3 = int_3d.json()
+    assert not id3.get("empty") and all(l["status"] == "OK" for l in id3["feature_log"]), id3["feature_log"]
+    assert abs(float(id3["physics"]["volume_cm3"]) - 48.0) < 1.0
+
+    # 3. Tab 2 Multi-body (new_body) + boolean_combine (subtract & xor)
+    # Body1: 50x40x10 = 20 cm^3 centered (-15, 0, 5)
+    # Body2: 50x40x10 = 20 cm^3 centered (+15, 0, 5), overlap = 20x40x10 = 8 cm^3
+    for cop, expected_cm3 in (("subtract", 12.0), ("xor", 24.0)):
+        mb_res = client.post(
+            "/api/cad/build-model",
+            json={
+                "sketches": [
+                    {"id": "s_a", "name": "A", "entities": [{"id": "a1", "type": "rect", "op": "add", "x": -15, "y": 0, "width": 50, "height": 40}]},
+                    {"id": "s_b", "name": "B", "entities": [{"id": "b1", "type": "rect", "op": "add", "x": 15, "y": 0, "width": 50, "height": 40}]},
+                ],
+                "features": [
+                    {"id": "f_a", "type": "extrude_boss", "sketch_id": "s_a", "plane": "XY", "height_mm": 10, "body_name": "Body1"},
+                    {"id": "f_b", "type": "extrude_boss", "sketch_id": "s_b", "plane": "XY", "height_mm": 10, "boolean_op": "new_body", "body_name": "Body2"},
+                    {"id": "f_c", "type": "boolean_combine", "combine_op": cop, "target_body": "Body1", "tool_body": "Body2"},
+                ],
+                "material_id": "PLA_Standard",
+                "infill": 1.0,
+            },
+        )
+        assert mb_res.status_code == 200, mb_res.text
+        md = mb_res.json()
+        assert not md.get("empty") and all(l["status"] == "OK" for l in md["feature_log"]), md["feature_log"]
+        assert abs(float(md["physics"]["volume_cm3"]) - expected_cm3) < 0.8
+
+
+def test_v14_cad_topology_line_arc_trim_extend_regions_helix_convert_entities() -> None:
+    """Verify AutoCAD planar topology (BOPAlgo_Splitter), Line/Arc extrusion, Power-Trim, Extend, Regions, Helix, Convert Entities & Cross-Part Combine."""
+    client = TestClient(app)
+
+    # 1. Mixed overlapping sketch: rect + circle + open line + 3-pt arc + construction centerline
+    mixed_ents = [
+        {"id": "r1", "type": "rect", "op": "add", "x": 0, "y": 0, "width": 60, "height": 40},
+        {"id": "c1", "type": "circle", "op": "add", "x": 20, "y": 0, "radius": 25},
+        {"id": "l1", "type": "line", "op": "add", "x": -40, "y": 0, "x2": 50, "y2": 0},
+        {"id": "a1", "type": "arc", "op": "add", "x": -30, "y": 20, "xm": 0, "ym": 35, "x2": 30, "y2": 20},
+        {"id": "cl", "type": "line", "op": "add", "x": 0, "y": -50, "x2": 0, "y2": 50, "construction": True},
+    ]
+    topo_res = client.post("/api/cad/sketch-topology", json={"entities": mixed_ents})
+    assert topo_res.status_code == 200, topo_res.text
+    td = topo_res.json()
+    assert td["ok"] is True
+    assert len(td["intersections"]) >= 4, td
+    assert len(td["segments"]) >= 8, td
+    assert len(td["regions"]) >= 4, td
+
+    # 2. Power-Trim a single segment (top arch arc at [0, 35])
+    trim_res = client.post(
+        "/api/cad/sketch-trim-segment",
+        json={"entities": mixed_ents, "click_point": [0, 35], "tol_mm": 6.0},
+    )
+    assert trim_res.status_code == 200 and trim_res.json()["ok"], trim_res.text
+    assert trim_res.json()["trimmed_length_mm"] > 10.0
+
+    # 3. AutoCAD Extend open line (-20,0)->(5,0) to vertical line at x=30
+    ext_res = client.post(
+        "/api/cad/sketch-extend",
+        json={
+            "entities": [
+                {"id": "l_open", "type": "line", "op": "add", "x": -20, "y": 0, "x2": 5, "y2": 0},
+                {"id": "l_wall", "type": "line", "op": "add", "x": 30, "y": -25, "x2": 30, "y2": 25},
+            ],
+            "click_point": [4, 0],
+            "tol_mm": 15.0,
+        },
+    )
+    assert ext_res.status_code == 200 and ext_res.json()["ok"], ext_res.text
+    extended_l = next(e for e in ext_res.json()["entities"] if e["id"] == "l_open")
+    assert abs(extended_l["x2"] - 30.0) < 0.1 and abs(extended_l["y2"] - 0.0) < 0.1
+
+    # 4. Shaded Contour Region keep / delete
+    reg_id0 = td["regions"][0]["id"]
+    rk_res = client.post(
+        "/api/cad/sketch-regions-apply",
+        json={"entities": mixed_ents, "region_ids": [reg_id0], "mode": "keep"},
+    )
+    assert rk_res.status_code == 200 and rk_res.json()["ok"], rk_res.text
+    assert rk_res.json()["region_count"] == 1
+
+    # 5. Direct 3D extrusion of a closed D-shape made ONLY of open line + 3-pt arc + ignored construction line
+    # Rect 40x20 + semicircle R=20 => area = 800 + 0.5*pi*400 = 1428.32 mm^2 * 10 = 14.28 cm^3
+    d_ents = [
+        {"id": "d_bot", "type": "line", "op": "add", "x": -20, "y": -20, "x2": 20, "y2": -20},
+        {"id": "d_left", "type": "line", "op": "add", "x": -20, "y": -20, "x2": -20, "y2": 0},
+        {"id": "d_right", "type": "line", "op": "add", "x": 20, "y": -20, "x2": 20, "y2": 0},
+        {"id": "d_arc", "type": "arc", "op": "add", "x": -20, "y": 0, "xm": 0, "ym": 20, "x2": 20, "y2": 0},
+        {"id": "d_ref", "type": "line", "op": "add", "x": 0, "y": -30, "x2": 0, "y2": 30, "construction": True},
+    ]
+    d_build = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [{"id": "sk_d", "name": "D", "entities": d_ents}],
+            "features": [{"id": "f_d", "type": "extrude_boss", "sketch_id": "sk_d", "plane": "XY", "height_mm": 10}],
+            "material_id": "PLA_Standard",
+            "infill": 1.0,
+        },
+    )
+    assert d_build.status_code == 200, d_build.text
+    dd = d_build.json()
+    assert not dd.get("empty") and all(l["status"] == "OK" for l in dd["feature_log"]), dd["feature_log"]
+    assert abs(float(dd["physics"]["volume_cm3"]) - 14.28) < 0.8
+    assert len(dd.get("bodies_metadata", [])) == 1
+
+    # 6. SolidWorks Helix/Leadscrew Sweep (trapezoidal TR thread + core shaft)
+    hx_build = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": [],
+            "features": [
+                {
+                    "id": "f_hx",
+                    "type": "helix_sweep",
+                    "profile_shape": "trapezoidal",
+                    "pitch_mm": 4.0,
+                    "height_mm": 20.0,
+                    "radius_mm": 6.0,
+                    "profile_w_mm": 1.6,
+                    "profile_h_mm": 1.5,
+                    "add_core_shaft": True,
+                }
+            ],
+            "material_id": "Aluminum_6061_T6",
+        },
+    )
+    assert hx_build.status_code == 200, hx_build.text
+    hd = hx_build.json()
+    assert not hd.get("empty") and hd["feature_log"][0]["status"] == "OK", hd["feature_log"]
+    assert float(hd["physics"]["volume_cm3"]) > 1.8
+
+    # 7. Convert Entities (project 3D top face with M4 hole onto local 2D UV sketch)
+    box_sk = [{"id": "sb", "name": "B", "entities": [{"id": "rb", "type": "rect", "op": "add", "x": 0, "y": 0, "width": 60, "height": 40}]}]
+    box_ft = [
+        {"id": "fb", "type": "extrude_boss", "sketch_id": "sb", "plane": "XY", "height_mm": 10},
+        {"id": "fh", "type": "hole_wizard", "thread_size": "M4", "hole_fit": "clearance_normal", "face": "top", "through_all": True, "points": [[0, 0]]},
+    ]
+    b_res = client.post("/api/cad/build-model", json={"sketches": box_sk, "features": box_ft, "material_id": "PLA_Standard"})
+    assert b_res.status_code == 200
+    top_face = max(b_res.json()["face_metadata"], key=lambda fm: fm["center_mm"][2])
+    conv = client.post(
+        "/api/cad/project-face",
+        json={
+            "sketches": box_sk,
+            "features": box_ft,
+            "face_id": top_face["face_id"],
+            "origin": top_face["center_mm"],
+            "normal": top_face["normal"],
+        },
+    )
+    assert conv.status_code == 200 and conv.json()["ok"], conv.text
+    assert len(conv.json()["entities"]) >= 2  # outer rect + inner hole loop!
+
+    # 8. Cross-Part 3D Boolean Combine (box 60x40x10 = 24 cm^3 minus cylinder R=10 H=20 offset [0,0,-5] -> pi*1*1 = 3.14 cm^3 => ~20.86 cm^3)
+    cp_res = client.post(
+        "/api/cad/build-model",
+        json={
+            "sketches": box_sk,
+            "features": [
+                {"id": "fb", "type": "extrude_boss", "sketch_id": "sb", "plane": "XY", "height_mm": 10, "body_name": "BasePlate"},
+                {
+                    "id": "fcp",
+                    "type": "boolean_combine",
+                    "combine_op": "subtract",
+                    "target_body": "BasePlate",
+                    "tool_part_payload": {
+                        "name": "PinTool",
+                        "sketches": [{"id": "sp", "name": "C", "entities": [{"id": "cp", "type": "circle", "op": "add", "x": 0, "y": 0, "radius": 10}]}],
+                        "features": [{"id": "fp", "type": "extrude_boss", "sketch_id": "sp", "plane": "XY", "height_mm": 20}],
+                        "offset_mm": [0, 0, -5],
+                        "rot_deg": [0, 0, 0],
+                    },
+                },
+            ],
+            "material_id": "PLA_Standard",
+            "infill": 1.0,
+        },
+    )
+    assert cp_res.status_code == 200, cp_res.text
+    cpd = cp_res.json()
+    assert not cpd.get("empty") and all(l["status"] == "OK" for l in cpd["feature_log"]), cpd["feature_log"]
+    assert abs(float(cpd["physics"]["volume_cm3"]) - 20.86) < 0.6
+    assert cpd["bodies_metadata"][0]["name"] == "BasePlate"
+
+
+

@@ -72,6 +72,7 @@ interface SlamEvalResponse {
   policy_name: string;
   format: string;
   runtime_backend: string;
+  raycast_backend?: string;
   frames: Array<{ t: number; x: number; y: number; yaw: number; v: number; w: number; min_clearance_m: number }>;
   metrics: SlamEvalMetrics;
 }
@@ -920,7 +921,7 @@ export function TabSlamWorkspace({
             <div style={{ fontSize: 9.5, background: "#0a0e1a", border: `1px solid ${evalResult.metrics.verdict === "PASS" ? "#16a34a" : evalResult.metrics.verdict === "WARN" ? "#d97706" : "#dc2626"}`, borderRadius: 5, padding: 6, lineHeight: 1.45, color: "#cbd5e1" }}>
               <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, color: evalResult.metrics.verdict === "PASS" ? "#86efac" : evalResult.metrics.verdict === "WARN" ? "#fde68a" : "#fca5a5" }}>
                 <span>{evalResult.metrics.verdict} — Score {evalResult.metrics.score_0_100}/100</span>
-                <span>{evalResult.runtime_backend}</span>
+                <span>{evalResult.runtime_backend}{evalResult.raycast_backend === "rust_native" ? " + Rust" : ""}</span>
               </div>
               <div>
                 Đích: <b>{evalResult.metrics.goal_reached ? `${evalResult.metrics.time_to_goal_s}s` : `${evalResult.metrics.progress_pct}%`}</b> | Va chạm: <b>{evalResult.metrics.collision_count}</b> | Hở min: <b>{evalResult.metrics.min_clearance_m}m</b>

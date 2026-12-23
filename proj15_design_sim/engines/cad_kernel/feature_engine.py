@@ -163,10 +163,27 @@ def _build_sketch_face(
     filtered = [
         e
         for e in entities
-        if operation_filter is None or e.get("op", "add") == operation_filter
+        if not e.get("construction")
+        and (operation_filter is None or e.get("op", "add") == operation_filter)
     ]
     if not filtered:
         return None, []
+
+    # Open line / 3-point arc contours -> solve exact closed planar faces via BOPAlgo_Splitter!
+    has_open_curves = any(
+        str(e.get("type", "")).lower() in ("line", "arc") for e in filtered
+    )
+    if has_open_curves:
+        from .sketch_topology import extract_faces_from_mixed_entities
+
+        return extract_faces_from_mixed_entities(
+            filtered,
+            plane=plane,
+            material=material,
+            process=process,
+            apply_tolerance=apply_tolerance,
+            kerf_mm=kerf_mm,
+        )
 
     iso_holes: list[dict[str, Any]] = []
     add_entities = [e for e in filtered if e.get("op", "add") == "add"]
@@ -300,6 +317,124 @@ def _build_sketch_face(
     return sk.sketch, iso_holes
 
 
+def _shape_solids(shape: Any) -> list[Any]:
+    if shape is None:
+        return []
+    try:
+        sols = list(shape.solids())
+        return [s for s in sols if float(s.volume) > 1e-4]
+    except Exception:
+        try:
+            if float(shape.volume) > 1e-4:
+                return [shape]
+        except Exception:
+            pass
+        return []
+
+
+def _combine_bodies_to_part(bodies: dict[str, Any]) -> Any:
+    valid_items = [b for b in bodies.values() if _shape_solids(b)]
+    if not valid_items:
+        return None
+    if len(valid_items) == 1:
+        return valid_items[0]
+    return bd.Compound(children=valid_items)
+
+
+def _apply_binary_solid_op(a: Any, b: Any, op: str) -> tuple[Any, str]:
+    """Execute exact OpenCascade 3D Boolean between two solid shapes."""
+    op_n = (op or "add").lower().strip()
+    if op_n in ("add", "union", "fuse"):
+        try:
+            res = a + b
+        except Exception:
+            res = bd.Compound(children=[a, b])
+        if not _shape_solids(res):
+            raise ValueError("Phép Hợp nhất 3D (Union) trả về khối rỗng.")
+        return res, "hợp nhất 3D (Union)"
+    if op_n in ("cut", "subtract"):
+        res = a - b
+        if not _shape_solids(res):
+            raise ValueError("Lệnh cắt/trừ 3D đã cắt hết toàn bộ khối gốc.")
+        return res, "cắt trừ 3D (Subtract)"
+    if op_n == "intersect":
+        res = a & b
+        if not _shape_solids(res):
+            raise ValueError("Hai khối 3D không giao nhau — phép Lấy phần giao (Intersect) rỗng.")
+        return res, "lấy phần giao 3D (Intersect)"
+    if op_n in ("xor", "cut_overlap", "cut_middle_xor"):
+        a_only = a - b
+        b_only = b - a
+        parts: list[Any] = []
+        if _shape_solids(a_only):
+            parts.append(a_only)
+        if _shape_solids(b_only):
+            parts.append(b_only)
+        if not parts:
+            raise ValueError("Phép Cắt bỏ phần chồng giữa 3D (XOR) trả về khối rỗng.")
+        if len(parts) == 1:
+            return parts[0], "cắt phần chồng giữa 3D (XOR)"
+        try:
+            res = parts[0] + parts[1]
+            if not _shape_solids(res):
+                res = bd.Compound(children=parts)
+        except Exception:
+            res = bd.Compound(children=parts)
+        return res, "cắt phần chồng giữa 3D (XOR)"
+    raise ValueError(f"Phép Boolean 3D không hỗ trợ: '{op}'")
+
+
+def _apply_solid_boolean(
+    current_part: Any,
+    bodies: dict[str, Any],
+    active_body: str,
+    new_solid: Any,
+    feat: dict[str, Any],
+) -> tuple[Any, str, str]:
+    """Integrate a newly created 3D solid into current_part & multi-body map."""
+    b_op = str(feat.get("boolean_op", "add")).lower().strip()
+    req_body = str(feat.get("body_name", "")).strip()
+
+    if current_part is None:
+        bname = req_body or "Body1"
+        bodies.clear()
+        bodies[bname] = new_solid
+        return new_solid, bname, (f", khối '{bname}'" if req_body else "")
+
+    if b_op == "new_body":
+        if not bodies:
+            bodies[active_body] = current_part
+        base_name = req_body or f"Body{len(bodies) + 1}"
+        bname = base_name
+        suffix = 2
+        while bname in bodies:
+            bname = f"{base_name}_{suffix}"
+            suffix += 1
+        bodies[bname] = new_solid
+        return _combine_bodies_to_part(bodies), bname, f", khối mới '{bname}'"
+
+    if b_op in ("cut", "subtract", "intersect", "xor", "cut_overlap", "cut_middle_xor"):
+        res, op_note = _apply_binary_solid_op(current_part, new_solid, b_op)
+        bname = req_body or active_body or "Body1"
+        bodies.clear()
+        bodies[bname] = res
+        return res, bname, f", {op_note}"
+
+    # Default: fuse with current body (or active body)
+    if len(bodies) > 1 and active_body in bodies:
+        try:
+            fused = bodies[active_body] + new_solid
+            bodies[active_body] = fused
+        except Exception:
+            bodies[active_body] = bd.Compound(children=[bodies[active_body], new_solid])
+        return _combine_bodies_to_part(bodies), active_body, ""
+
+    res, _ = _apply_binary_solid_op(current_part, new_solid, "add")
+    bodies.clear()
+    bodies[active_body] = res
+    return res, active_body, ""
+
+
 def evaluate_feature_tree(
     sketches: list[dict[str, Any]],
     features: list[dict[str, Any]],
@@ -308,9 +443,31 @@ def evaluate_feature_tree(
     apply_tolerance: bool = True,
     kerf_mm: float = 0.15,
 ) -> tuple[bd.Part | None, list[dict[str, Any]], float, list[dict[str, Any]]]:
-    """Evaluate ordered SolidWorks 3D features on 2D sketches into a single B-Rep solid."""
+    """Evaluate ordered SolidWorks 3D features on 2D sketches into a B-Rep solid or multi-body compound."""
+    part, holes, primary_t, log, _bodies_meta = evaluate_feature_tree_with_bodies(
+        sketches=sketches,
+        features=features,
+        material=material,
+        process=process,
+        apply_tolerance=apply_tolerance,
+        kerf_mm=kerf_mm,
+    )
+    return part, holes, primary_t, log
+
+
+def evaluate_feature_tree_with_bodies(
+    sketches: list[dict[str, Any]],
+    features: list[dict[str, Any]],
+    material: dict[str, Any],
+    process: str = "3d_print_fdm",
+    apply_tolerance: bool = True,
+    kerf_mm: float = 0.15,
+) -> tuple[bd.Part | None, list[dict[str, Any]], float, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Evaluate ordered SolidWorks 3D features returning solid, holes, thickness, log, and Solid Bodies metadata."""
     sketch_map = {s["id"]: s for s in sketches if "id" in s}
-    current_part: bd.Part | None = None
+    current_part: Any = None
+    bodies: dict[str, Any] = {}
+    active_body = "Body1"
     all_iso_holes: list[dict[str, Any]] = []
     primary_thickness = 4.0
     feature_log: list[dict[str, Any]] = []
@@ -376,10 +533,10 @@ def evaluate_feature_tree(
                     taper_note = " (fallback không góc thoát)"
 
                 if current_part is None:
-                    current_part = solid
                     primary_thickness = height
-                else:
-                    current_part = current_part + solid
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, solid, feat
+                )
 
                 if plane_name == "XY":
                     for h in holes:
@@ -395,6 +552,8 @@ def evaluate_feature_tree(
                                     with bd.Locations((h["pos_mm"][0], h["pos_mm"][1], top_z - cb_d / 2.0)):
                                         bd.Cylinder(radius=cb_r, height=cb_d + 0.2)
                                 current_part = current_part - cb_builder.part
+                                bodies.clear()
+                                bodies[active_body] = current_part
 
                 draft_note = taper_note
                 plane_label = "Mặt chọn 3D" if plane_name == "CUSTOM" else plane_name
@@ -403,7 +562,7 @@ def evaluate_feature_tree(
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Đùn +{height:.1f} mm ({plane_label}{draft_note})",
+                        "message": f"Đùn +{height:.1f} mm ({plane_label}{draft_note}{bool_note})",
                     }
                 )
 
@@ -459,18 +618,18 @@ def evaluate_feature_tree(
 
                 solid = bd.loft(built_sections, ruled=ruled)
                 if current_part is None:
-                    current_part = solid
                     bb_s = solid.bounding_box()
                     primary_thickness = max(2.0, float(bb_s.size.Z))
-                else:
-                    current_part = current_part + solid
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, solid, feat
+                )
 
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Chuyển tiếp Loft {len(built_sections)} tiết diện ({'mượt cong' if not ruled else 'thẳng'}, trục {loft_axis})",
+                        "message": f"Chuyển tiếp Loft {len(built_sections)} tiết diện ({'mượt cong' if not ruled else 'thẳng'}, trục {loft_axis}{bool_note})",
                     }
                 )
 
@@ -531,17 +690,17 @@ def evaluate_feature_tree(
 
                 solid = bd.sweep(prof_sk, path=path_builder.wire())
                 if current_part is None:
-                    current_part = solid
                     primary_thickness = min(pw, ph)
-                else:
-                    current_part = current_part + solid
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, solid, feat
+                )
 
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Quét đường cong Sweep ({len(pts_3d)} điểm, tiết diện {pw:.0f}x{ph:.0f} mm)",
+                        "message": f"Quét đường cong Sweep ({len(pts_3d)} điểm, tiết diện {pw:.0f}x{ph:.0f} mm{bool_note})",
                     }
                 )
 
@@ -572,19 +731,22 @@ def evaluate_feature_tree(
                     dome_secs.append(dsk.sketch)
                 dome_solid = bd.loft(dome_secs, ruled=False)
                 if current_part is None:
-                    current_part = dome_solid
                     primary_thickness = dome_h
                 else:
-                    # Overlap slightly 0.4mm into base solid for clean watertight boolean union
-                    dome_solid = dome_solid.moved(bd.Location((0.0, 0.0, -z_sign * 0.4)))
-                    current_part = current_part + dome_solid
+                    dome_b_op = str(feat.get("boolean_op", "add")).lower().strip()
+                    if dome_b_op == "add":
+                        # Overlap slightly 0.4mm into base solid for clean watertight boolean union
+                        dome_solid = dome_solid.moved(bd.Location((0.0, 0.0, -z_sign * 0.4)))
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, dome_solid, feat
+                )
 
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Tạo vòm cong Dome cao {dome_h:.1f} mm (mặt {dome_face})",
+                        "message": f"Tạo vòm cong Dome cao {dome_h:.1f} mm (mặt {dome_face}{bool_note})",
                     }
                 )
 
@@ -618,17 +780,16 @@ def evaluate_feature_tree(
                     raise ValueError("Bản phác thảo chưa có tiết diện (Tạo khối) ở phía dương trục quay")
 
                 solid = bd.revolve(sk_obj, axis=rev_axis, revolution_arc=angle_deg)
-                if current_part is None:
-                    current_part = solid
-                else:
-                    current_part = current_part + solid
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, solid, feat
+                )
 
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Quay tròn {angle_deg:.0f} độ quanh trục {rev_axis_name}",
+                        "message": f"Quay tròn {angle_deg:.0f} độ quanh trục {rev_axis_name}{bool_note}",
                     }
                 )
 
@@ -1240,19 +1401,204 @@ def evaluate_feature_tree(
                         gear_solid = gear_solid - kw_bp.part
 
                 if current_part is None:
-                    current_part = gear_solid
                     primary_thickness = thk
-                else:
-                    current_part = current_part + gear_solid
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, gear_solid, feat
+                )
 
                 feature_log.append(
                     {
                         "id": fid,
                         "type": ftype,
                         "status": "OK",
-                        "message": f"Bánh răng thân khai m={mod:.1f}, Z={z_teeth} (Dp={2*r_p:.1f} mm, Da={2*r_a:.1f} mm, lỗ Ø{bore_d:.1f})",
+                        "message": f"Bánh răng thân khai m={mod:.1f}, Z={z_teeth} (Dp={2*r_p:.1f} mm, Da={2*r_a:.1f} mm, lỗ Ø{bore_d:.1f}{bool_note})",
                     }
                 )
+
+            elif ftype == "helix_sweep":
+                # SolidWorks Helix/Spiral Sweep (Leadscrew TR/ACME threads, springs, worms)
+                pitch = max(0.8, min(40.0, float(feat.get("pitch_mm", 4.0))))
+                height = max(2.0, min(300.0, float(feat.get("height_mm", 36.0))))
+                radius = max(1.5, min(80.0, float(feat.get("radius_mm", 6.0))))
+                prof_shape = str(feat.get("profile_shape", "trapezoidal")).lower().strip()
+                pw = max(0.4, min(pitch * 0.72, float(feat.get("profile_w_mm", min(1.6, pitch * 0.5)))))
+                ph = max(0.4, min(radius * 0.85, float(feat.get("profile_h_mm", 1.5))))
+                lefthand = bool(feat.get("lefthand", False))
+                add_core_shaft = bool(feat.get("add_core_shaft", True))
+                z_off = float(feat.get("z_offset_mm", 0.0))
+
+                hx = bd.Helix(
+                    pitch=pitch,
+                    height=height,
+                    radius=radius,
+                    center=(0.0, 0.0, z_off),
+                    lefthand=lefthand,
+                )
+                prof_plane = hx ^ 0
+                with bd.BuildSketch(prof_plane) as psk:
+                    if prof_shape == "circle":
+                        bd.Circle(radius=pw * 0.5)
+                    elif prof_shape == "rect":
+                        bd.Rectangle(ph, pw)
+                    elif prof_shape == "triangular":
+                        bd.Polygon(
+                            [
+                                (-ph * 0.3, -pw * 0.5),
+                                (ph * 0.7, 0.0),
+                                (-ph * 0.3, pw * 0.5),
+                            ],
+                            align=None,
+                        )
+                    else:
+                        # Standard trapezoidal TR/ACME leadscrew thread tooth
+                        bd.Polygon(
+                            [
+                                (-ph * 0.35, -pw * 0.5),
+                                (ph * 0.65, -pw * 0.24),
+                                (ph * 0.65, pw * 0.24),
+                                (-ph * 0.35, pw * 0.5),
+                            ],
+                            align=None,
+                        )
+
+                try:
+                    thread_solid = bd.sweep(psk.sketch, path=hx, is_frenet=True)
+                except Exception:
+                    thread_solid = bd.sweep(psk.sketch, path=hx)
+
+                if add_core_shaft:
+                    core_r = max(0.8, radius - ph * 0.15)
+                    with bd.BuildPart() as shaft_bp:
+                        with bd.Locations((0.0, 0.0, z_off + height * 0.5)):
+                            bd.Cylinder(radius=core_r, height=height)
+                    try:
+                        solid = shaft_bp.part + thread_solid
+                    except Exception:
+                        solid = bd.Compound(children=[shaft_bp.part, thread_solid])
+                else:
+                    solid = thread_solid
+
+                if current_part is None:
+                    primary_thickness = ph
+                current_part, active_body, bool_note = _apply_solid_boolean(
+                    current_part, bodies, active_body, solid, feat
+                )
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Xoắn ốc {prof_shape} R={radius:.1f} p={pitch:.1f} H={height:.0f} mm{' (lõi đặc)' if add_core_shaft else ''}{bool_note}",
+                    }
+                )
+
+            elif ftype == "datum_plane":
+                base_name = str(feat.get("base_plane", "XY")).upper().strip()
+                off = float(feat.get("offset_mm", feat.get("z_offset_mm", 0.0)))
+                tx = math.radians(float(feat.get("tilt_x_deg", 0.0)))
+                ty = math.radians(float(feat.get("tilt_y_deg", 0.0)))
+                if base_name == "XZ":
+                    orig = (0.0, -off, 0.0)
+                    nx, ny, nz = 0.0, -1.0, 0.0
+                elif base_name == "YZ":
+                    orig = (off, 0.0, 0.0)
+                    nx, ny, nz = 1.0, 0.0, 0.0
+                else:
+                    orig = (0.0, 0.0, off)
+                    nx, ny, nz = 0.0, 0.0, 1.0
+                # Rotate normal by tilt_x then tilt_y
+                ny1 = ny * math.cos(tx) - nz * math.sin(tx)
+                nz1 = ny * math.sin(tx) + nz * math.cos(tx)
+                nx2 = nx * math.cos(ty) + nz1 * math.sin(ty)
+                nz2 = -nx * math.sin(ty) + nz1 * math.cos(ty)
+                nlen = math.hypot(nx2, ny1, nz2) or 1.0
+                norm = [round(nx2 / nlen, 4), round(ny1 / nlen, 4), round(nz2 / nlen, 4)]
+                feature_log.append(
+                    {
+                        "id": fid,
+                        "type": ftype,
+                        "status": "OK",
+                        "message": f"Mặt chuẩn từ {base_name} (offset {off:+.1f} mm)",
+                        "datum_origin": [round(orig[0], 3), round(orig[1], 3), round(orig[2], 3)],
+                        "datum_normal": norm,
+                    }
+                )
+
+            elif ftype == "boolean_combine":
+                combine_op = str(feat.get("combine_op", "subtract")).lower().strip()
+                tool_payload = feat.get("tool_part_payload")
+                if isinstance(tool_payload, dict) and (tool_payload.get("features") or []):
+                    # Cross-Part 3D Boolean Combine!
+                    tool_part_raw, _, _, _ = evaluate_feature_tree(
+                        sketches=tool_payload.get("sketches") or [],
+                        features=tool_payload.get("features") or [],
+                        material=material,
+                        process=process,
+                        apply_tolerance=apply_tolerance,
+                        kerf_mm=kerf_mm,
+                    )
+                    if tool_part_raw is None:
+                        raise ValueError("Chi tiết công cụ (Cross-Part) chưa có khối 3D hợp lệ.")
+                    rx, ry, rz = (tool_payload.get("rot_deg") or [0.0, 0.0, 0.0])[:3]
+                    dx, dy, dz = (tool_payload.get("offset_mm") or [0.0, 0.0, 0.0])[:3]
+                    tool_solid: Any = tool_part_raw
+                    if abs(float(rx)) > 1e-4:
+                        tool_solid = tool_solid.rotate(bd.Axis.X, float(rx))
+                    if abs(float(ry)) > 1e-4:
+                        tool_solid = tool_solid.rotate(bd.Axis.Y, float(ry))
+                    if abs(float(rz)) > 1e-4:
+                        tool_solid = tool_solid.rotate(bd.Axis.Z, float(rz))
+                    if math.hypot(float(dx), float(dy), float(dz)) > 1e-4:
+                        tool_solid = tool_solid.moved(bd.Location((float(dx), float(dy), float(dz))))
+                    if current_part is None:
+                        raise ValueError("Cần tạo khối gốc trước khi tổ hợp với chi tiết khác (Cross-Part).")
+                    target_name = str(feat.get("target_body", "")).strip() or active_body
+                    base_shape = bodies.get(target_name, current_part)
+                    res, op_note = _apply_binary_solid_op(base_shape, tool_solid, combine_op)
+                    bodies[target_name] = res
+                    active_body = target_name
+                    current_part = _combine_bodies_to_part(bodies)
+                    tool_lbl = str(tool_payload.get("name") or feat.get("tool_part_id") or "Part khác")
+                    feature_log.append(
+                        {
+                            "id": fid,
+                            "type": ftype,
+                            "status": "OK",
+                            "message": f"Tổ hợp chéo '{target_name}' với '{tool_lbl}': {op_note}",
+                        }
+                    )
+                else:
+                    avail = list(bodies.keys())
+                    if len(avail) < 2:
+                        raise ValueError(
+                            "Lệnh Tổ hợp khối 3D (Combine) cần ít nhất 2 khối độc lập hoặc chọn 1 chi tiết khác (Cross-Part). "
+                            "Hãy tạo thêm khối với chế độ 'Khối mới (New Body)'."
+                        )
+                    target_name = str(feat.get("target_body", "")).strip() or avail[0]
+                    tool_name = str(feat.get("tool_body", "")).strip() or (
+                        avail[-1] if avail[-1] != target_name else avail[0]
+                    )
+                    if target_name not in bodies or tool_name not in bodies:
+                        raise ValueError(
+                            f"Không tìm thấy khối '{target_name}' hoặc '{tool_name}'. Khối hiện có: {avail}"
+                        )
+                    if target_name == tool_name:
+                        raise ValueError(
+                            f"Khối gốc và khối công cụ phải khác nhau (đang đều là '{target_name}')."
+                        )
+                    res, op_note = _apply_binary_solid_op(bodies[target_name], bodies[tool_name], combine_op)
+                    del bodies[tool_name]
+                    bodies[target_name] = res
+                    active_body = target_name
+                    current_part = _combine_bodies_to_part(bodies)
+                    feature_log.append(
+                        {
+                            "id": fid,
+                            "type": ftype,
+                            "status": "OK",
+                            "message": f"Tổ hợp '{target_name}' với '{tool_name}': {op_note} (còn {len(bodies)} khối)",
+                        }
+                    )
 
             else:
                 feature_log.append(
@@ -1262,5 +1608,39 @@ def evaluate_feature_tree(
             feature_log.append(
                 {"id": fid, "type": ftype, "status": "ERROR", "message": str(exc)}
             )
+        else:
+            # Keep single-body map synced after mutating features (cut/fillet/chamfer/shell/split/hole/rib/etc.)
+            if (
+                current_part is not None
+                and ftype
+                not in (
+                    "extrude_boss",
+                    "loft_boss",
+                    "sweep_boss",
+                    "dome",
+                    "revolve_boss",
+                    "gear_involute",
+                    "helix_sweep",
+                    "datum_plane",
+                    "boolean_combine",
+                )
+            ):
+                bodies.clear()
+                bodies[active_body] = current_part
 
-    return current_part, all_iso_holes, primary_thickness, feature_log
+    bodies_metadata: list[dict[str, Any]] = []
+    for bname, bshape in bodies.items():
+        try:
+            bb = bshape.bounding_box()
+            bodies_metadata.append(
+                {
+                    "name": bname,
+                    "volume_cm3": round(float(bshape.volume) / 1000.0, 4),
+                    "bbox_min_mm": [round(float(bb.min.X), 2), round(float(bb.min.Y), 2), round(float(bb.min.Z), 2)],
+                    "bbox_max_mm": [round(float(bb.max.X), 2), round(float(bb.max.Y), 2), round(float(bb.max.Z), 2)],
+                }
+            )
+        except Exception:
+            continue
+
+    return current_part, all_iso_holes, primary_thickness, feature_log, bodies_metadata

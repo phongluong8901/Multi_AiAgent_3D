@@ -101,6 +101,8 @@ interface PcbDocument {
   copper_oz: number;
   temp_rise_c: number;
   layer_count?: number;
+  router_backend?: string;
+  route_time_ms?: number;
   gnd_pour?: boolean;
   layers: string[];
   components: PcbComponent[];
@@ -635,8 +637,13 @@ export function TabPcbWorkspace({ assemblyItems, assemblyWires, initialDoc = nul
           </div>
           {doc && (
             <button className="btn btn-primary" style={{ width: "100%", justifyContent: "center", fontSize: 10.5 }} onClick={() => reRouteAndCheck({ ...doc, width_mm: boardW, height_mm: boardH, copper_oz: copperOz, temp_rise_c: tempRise })}>
-              <Zap size={11} /> Auto-Route 45 deg &amp; DRC
+              <Zap size={11} /> Auto-Route A* &amp; DRC
             </button>
+          )}
+          {doc?.router_backend && (
+            <div style={{ fontSize: 9.2, color: doc.router_backend === "rust_astar_native" ? "#86efac" : "#94a3b8", textAlign: "center" }}>
+              {doc.router_backend === "rust_astar_native" ? "Rust Native A*" : "Python A*"} • {doc.route_time_ms ?? 0} ms
+            </div>
           )}
         </div>
 

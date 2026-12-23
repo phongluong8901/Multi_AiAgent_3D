@@ -28,14 +28,28 @@ import {
   RotateCcw,
   RotateCw,
   Ruler,
+  Scissors,
+  Link2,
+  Combine,
   Square,
   Target,
   Trash2,
   Undo2,
   ZoomIn,
   ZoomOut,
+  Terminal,
+  GitBranch,
+  MoveUpRight,
+  Scan,
 } from "lucide-react";
-import type { CadSketch, SketchEntity, SketchEntityOp } from "../types/robocad";
+import type { CadSketch, SketchEntity, SketchEntityOp, SketchTopologyData } from "../types/robocad";
+import {
+  buildLineChainFromTokens,
+  parseCoordToken,
+  pointToPolylineDist2D,
+  scaleEntity2D,
+  threePointArcToSvg,
+} from "../utils/cad2dGeom";
 import {
   DISPLAY_UNITS,
   DisplayUnit,
@@ -49,6 +63,8 @@ import {
 
 export type SketchTool =
   | "select"
+  | "line"
+  | "arc"
   | "rect"
   | "circle"
   | "ellipse"
@@ -57,7 +73,10 @@ export type SketchTool =
   | "polygon"
   | "spline"
   | "iso_hole"
-  | "measure";
+  | "measure"
+  | "trim"
+  | "extend"
+  | "region";
 
 interface Props {
   sketch: CadSketch;
@@ -72,6 +91,14 @@ interface Props {
   materialName: string;
   onUpdateEntities: (entities: SketchEntity[]) => void;
   onBuild3D: () => void;
+  onRunBoolean2D?: (op: "union" | "subtract" | "intersect" | "xor") => void;
+  onTrimAtPoint?: (pt: [number, number]) => void;
+  onJoinEntities?: () => void;
+  booleanBusy?: boolean;
+  topology?: SketchTopologyData | null;
+  onTrimSegment?: (pt: [number, number]) => void;
+  onExtendAtPoint?: (pt: [number, number]) => void;
+  onApplyRegions?: (regionIds: string[], mode: "keep" | "delete") => void;
 }
 
 const ISO_HOLE_SPECS: Record<string, { clear: number; tap: number; insert: number; cbore: number }> = {
@@ -93,6 +120,8 @@ const ENTITY_LABELS: Record<SketchEntity["type"], string> = {
   polygon: "Đa giác tự do",
   spline: "Đường cong Spline",
   curved_wall: "Thành cong (Spline Wall)",
+  line: "Đoạn thẳng (Line)",
+  arc: "Cung tròn 3 điểm (Arc)",
   iso_hole: "Lỗ tiêu chuẩn ISO",
 };
 
@@ -107,7 +136,7 @@ interface EntityBounds {
   h: number;
 }
 
-type OsnapKind = "corner" | "midpoint" | "center" | "quadrant";
+type OsnapKind = "corner" | "midpoint" | "center" | "quadrant" | "intersection";
 
 interface OsnapPoint {
   x: number;
@@ -149,7 +178,31 @@ function getEntityBounds(ent: SketchEntity): EntityBounds {
     const ry = ent.ry ?? 12;
     return { minX: cx - rx, maxX: cx + rx, minY: cy - ry, maxY: cy + ry, cx, cy, w: rx * 2, h: ry * 2 };
   }
-  if ((ent.type === "polygon" || ent.type === "spline") && ent.points && ent.points.length > 0) {
+  if (ent.type === "line") {
+    const x1 = ent.x ?? 0;
+    const y1 = ent.y ?? 0;
+    const x2 = ent.x2 ?? x1;
+    const y2 = ent.y2 ?? y1;
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    const minY = Math.min(y1, y2);
+    const maxY = Math.max(y1, y2);
+    return { minX, maxX, minY, maxY, cx: (x1 + x2) / 2, cy: (y1 + y2) / 2, w: maxX - minX, h: maxY - minY };
+  }
+  if (ent.type === "arc") {
+    const x1 = ent.x ?? 0;
+    const y1 = ent.y ?? 0;
+    const xm = ent.xm ?? x1;
+    const ym = ent.ym ?? y1;
+    const x2 = ent.x2 ?? x1;
+    const y2 = ent.y2 ?? y1;
+    const minX = Math.min(x1, xm, x2);
+    const maxX = Math.max(x1, xm, x2);
+    const minY = Math.min(y1, ym, y2);
+    const maxY = Math.max(y1, ym, y2);
+    return { minX, maxX, minY, maxY, cx: (minX + maxX) / 2, cy: (minY + maxY) / 2, w: maxX - minX, h: maxY - minY };
+  }
+  if ((ent.type === "polygon" || ent.type === "spline" || ent.type === "curved_wall") && ent.points && ent.points.length > 0) {
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
@@ -264,6 +317,24 @@ function extractOsnapPoints(entities: SketchEntity[], excludeId?: string): Osnap
           label: "Trung điểm",
         });
       }
+    } else if (ent.type === "line") {
+      const x1 = ent.x ?? 0;
+      const y1 = ent.y ?? 0;
+      const x2 = ent.x2 ?? x1;
+      const y2 = ent.y2 ?? y1;
+      pts.push({ x: x1, y: y1, kind: "corner", label: "Đầu mút" });
+      pts.push({ x: x2, y: y2, kind: "corner", label: "Đầu mút" });
+      pts.push({ x: (x1 + x2) * 0.5, y: (y1 + y2) * 0.5, kind: "midpoint", label: "Trung điểm" });
+    } else if (ent.type === "arc") {
+      const x1 = ent.x ?? 0;
+      const y1 = ent.y ?? 0;
+      const xm = ent.xm ?? x1;
+      const ym = ent.ym ?? y1;
+      const x2 = ent.x2 ?? x1;
+      const y2 = ent.y2 ?? y1;
+      pts.push({ x: x1, y: y1, kind: "corner", label: "Đầu cung" });
+      pts.push({ x: xm, y: ym, kind: "midpoint", label: "Giữa cung" });
+      pts.push({ x: x2, y: y2, kind: "corner", label: "Cuối cung" });
     } else {
       pts.push({ x: ent.x ?? 0, y: ent.y ?? 0, kind: "center", label: ent.type === "iso_hole" ? "Tâm lỗ" : "Tâm" });
     }
@@ -272,10 +343,30 @@ function extractOsnapPoints(entities: SketchEntity[], excludeId?: string): Osnap
 }
 
 function translateEntity(ent: SketchEntity, dx: number, dy: number): SketchEntity {
-  if ((ent.type === "polygon" || ent.type === "spline") && ent.points) {
+  if ((ent.type === "polygon" || ent.type === "spline" || ent.type === "curved_wall") && ent.points) {
     return {
       ...ent,
       points: ent.points.map(([px, py]) => [Number((px + dx).toFixed(3)), Number((py + dy).toFixed(3))]),
+    };
+  }
+  if (ent.type === "line") {
+    return {
+      ...ent,
+      x: Number(((ent.x ?? 0) + dx).toFixed(3)),
+      y: Number(((ent.y ?? 0) + dy).toFixed(3)),
+      x2: Number(((ent.x2 ?? 0) + dx).toFixed(3)),
+      y2: Number(((ent.y2 ?? 0) + dy).toFixed(3)),
+    };
+  }
+  if (ent.type === "arc") {
+    return {
+      ...ent,
+      x: Number(((ent.x ?? 0) + dx).toFixed(3)),
+      y: Number(((ent.y ?? 0) + dy).toFixed(3)),
+      xm: Number(((ent.xm ?? 0) + dx).toFixed(3)),
+      ym: Number(((ent.ym ?? 0) + dy).toFixed(3)),
+      x2: Number(((ent.x2 ?? 0) + dx).toFixed(3)),
+      y2: Number(((ent.y2 ?? 0) + dy).toFixed(3)),
     };
   }
   return {
@@ -351,6 +442,14 @@ export function SketchCanvas({
   materialName,
   onUpdateEntities,
   onBuild3D,
+  onRunBoolean2D,
+  onTrimAtPoint,
+  onJoinEntities,
+  booleanBusy = false,
+  topology = null,
+  onTrimSegment,
+  onExtendAtPoint,
+  onApplyRegions,
 }: Props) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -358,6 +457,22 @@ export function SketchCanvas({
 
   const [tool, setTool] = useState<SketchTool>("rect");
   const [drawOp, setDrawOp] = useState<SketchEntityOp>("add");
+  const [drawConstruction, setDrawConstruction] = useState<boolean>(false);
+  const [showRegions, setShowRegions] = useState<boolean>(true);
+  const [selectedRegionIds, setSelectedRegionIds] = useState<string[]>([]);
+  const [hoveredRegionId, setHoveredRegionId] = useState<string | null>(null);
+  const [lineDraftStart, setLineDraftStart] = useState<[number, number] | null>(null);
+  const [arcDraftPts, setArcDraftPts] = useState<[number, number][]>([]);
+  const [cmdText, setCmdText] = useState<string>("");
+  const [cmdFeedback, setCmdFeedback] = useState<string>("Sẵn sàng — gõ lệnh: L, C, R, A, TR, EX, REG, O, F, RO, SC, MI, U, XOR");
+  const [draggingGrip, setDraggingGrip] = useState<{
+    entityId: string;
+    gripKind: "rect_corner" | "circle_r" | "line_p1" | "line_p2" | "arc_p1" | "arc_pm" | "arc_p2" | "poly_vertex";
+    vertexIdx?: number;
+    snapshot: SketchEntity[];
+  } | null>(null);
+  const trimSwipingRef = useRef<boolean>(false);
+  const lastTrimPtRef = useRef<[number, number] | null>(null);
   const [regSides, setRegSides] = useState<number>(6);
   const [snapMm, setSnapMm] = useState<number>(5);
   const [osnapEnabled, setOsnapEnabled] = useState<boolean>(true);
@@ -502,10 +617,179 @@ export function SketchCanvas({
   const vbY = -vbH / 2 - pan.y / zoom;
   const pxScale = 1 / zoom;
 
-  const osnapPoints = useMemo(
-    () => extractOsnapPoints(sketch.entities, movingEntity?.id),
-    [sketch.entities, movingEntity?.id]
-  );
+  const osnapPoints = useMemo(() => {
+    const base = extractOsnapPoints(sketch.entities, movingEntity?.id);
+    if (topology?.intersections?.length) {
+      for (const [ix, iy] of topology.intersections) {
+        base.push({ x: ix, y: iy, kind: "intersection", label: "Giao điểm (INT)" });
+      }
+    }
+    return base;
+  }, [sketch.entities, movingEntity?.id, topology?.intersections]);
+
+  const hoveredTrimSeg = useMemo(() => {
+    if (tool !== "trim" || !topology?.segments?.length) return null;
+    const tol = Math.max(4.5, 14 * pxScale);
+    let best = null as (typeof topology.segments)[number] | null;
+    let bestD = tol;
+    for (const seg of topology.segments) {
+      const d = pointToPolylineDist2D(cursorMm[0], cursorMm[1], seg.points);
+      if (d < bestD) {
+        bestD = d;
+        best = seg;
+      }
+    }
+    return best;
+  }, [tool, topology?.segments, cursorMm, pxScale]);
+
+  const executeCadCommand = (rawCmd: string) => {
+    const raw = rawCmd.trim();
+    if (!raw) return;
+    const parts = raw.split(/\s+/);
+    const cmd = parts[0].toUpperCase();
+    const args = parts.slice(1);
+
+    if (cmd === "L" || cmd === "LINE") {
+      if (args.length >= 2) {
+        const created = buildLineChainFromTokens(args, drawOp, drawConstruction);
+        if (created.length > 0) {
+          commitEntities([...sketch.entities, ...created]);
+          setCmdFeedback(`Đã vẽ ${created.length} đoạn thẳng (Line).`);
+          return;
+        }
+      }
+      setTool("line");
+      setLineDraftStart(null);
+      setCmdFeedback("LINE: Nhấp điểm đầu trên bản vẽ (Shift khóa ngang/dọc, Esc kết thúc).");
+      return;
+    }
+    if (cmd === "C" || cmd === "CIRCLE") {
+      if (args.length >= 2) {
+        const cp = parseCoordToken(args[0], [0, 0]);
+        const r = parseFloat(args[1]);
+        if (cp && Number.isFinite(r) && r > 0.2) {
+          const ent: SketchEntity = { id: makeId("circ"), type: "circle", op: drawOp, x: cp[0], y: cp[1], radius: Number(r.toFixed(3)), construction: drawConstruction };
+          commitEntities([...sketch.entities, ent]);
+          onSelectIds([ent.id]);
+          setCmdFeedback(`Đã vẽ hình tròn (${cp[0]}, ${cp[1]}) R=${r}.`);
+          return;
+        }
+      }
+      setTool("circle");
+      setCmdFeedback("CIRCLE: Kéo tâm và bán kính trên bản vẽ.");
+      return;
+    }
+    if (cmd === "R" || cmd === "REC" || cmd === "RECT") {
+      if (args.length >= 3) {
+        const cp = parseCoordToken(args[0], [0, 0]);
+        const w = parseFloat(args[1]);
+        const h = parseFloat(args[2]);
+        if (cp && Number.isFinite(w) && Number.isFinite(h) && w > 0.5 && h > 0.5) {
+          const ent: SketchEntity = { id: makeId("rect"), type: "rect", op: drawOp, x: cp[0], y: cp[1], width: w, height: h, corner_radius: 0, rotation_deg: 0, construction: drawConstruction };
+          commitEntities([...sketch.entities, ent]);
+          onSelectIds([ent.id]);
+          setCmdFeedback(`Đã vẽ hình chữ nhật (${cp[0]}, ${cp[1]}) ${w}x${h}.`);
+          return;
+        }
+      }
+      setTool("rect");
+      setCmdFeedback("RECT: Kéo góc đối diện trên bản vẽ.");
+      return;
+    }
+    if (cmd === "A" || cmd === "ARC") {
+      if (args.length >= 3) {
+        const p1 = parseCoordToken(args[0], [0, 0]);
+        const pm = parseCoordToken(args[1], p1);
+        const p2 = parseCoordToken(args[2], pm);
+        if (p1 && pm && p2) {
+          const ent: SketchEntity = { id: makeId("arc"), type: "arc", op: drawOp, x: p1[0], y: p1[1], xm: pm[0], ym: pm[1], x2: p2[0], y2: p2[1], construction: drawConstruction };
+          commitEntities([...sketch.entities, ent]);
+          onSelectIds([ent.id]);
+          setCmdFeedback("Đã vẽ cung tròn 3 điểm.");
+          return;
+        }
+      }
+      setTool("arc");
+      setArcDraftPts([]);
+      setCmdFeedback("ARC: Nhấp 3 điểm (đầu -> giữa/phồng -> cuối).");
+      return;
+    }
+    if (cmd === "TR" || cmd === "TRIM") {
+      setTool("trim");
+      setCmdFeedback("TRIM: Nhấp hoặc kéo chuột qua đoạn màu đỏ để cắt bỏ.");
+      return;
+    }
+    if (cmd === "EX" || cmd === "EXTEND") {
+      setTool("extend");
+      setCmdFeedback("EXTEND: Nhấp gần đầu mút đoạn thẳng để kéo dài tới biên giao.");
+      return;
+    }
+    if (cmd === "REG" || cmd === "REGION") {
+      setTool("region");
+      setShowRegions(true);
+      setCmdFeedback("REGION: Nhấp chọn các vùng kín tô màu xanh rồi bấm Giữ/Xóa.");
+      return;
+    }
+    if (cmd === "RO" || cmd === "ROTATE") {
+      const deg = parseFloat(args[0] ?? "45");
+      if (selectedEntity && Number.isFinite(deg)) {
+        updateSingleEntity(selectedEntity.id, { rotation_deg: Number(((selectedEntity.rotation_deg ?? 0) + deg).toFixed(2)) });
+        setCmdFeedback(`Đã xoay +${deg} deg.`);
+      } else {
+        setCmdFeedback("Hãy chọn 1 đối tượng trước khi gõ RO <góc>.");
+      }
+      return;
+    }
+    if (cmd === "SC" || cmd === "SCALE") {
+      const fac = parseFloat(args[0] ?? "1.2");
+      if (selectedIds.length > 0 && Number.isFinite(fac) && fac > 0.05) {
+        const sSet = new Set(selectedIds);
+        commitEntities(sketch.entities.map((e) => (sSet.has(e.id) ? scaleEntity2D(e, fac) : e)));
+        setCmdFeedback(`Đã phóng tỉ lệ x${fac}.`);
+      } else {
+        setCmdFeedback("Hãy chọn đối tượng trước khi gõ SC <hệ số>.");
+      }
+      return;
+    }
+    if (cmd === "MI" || cmd === "MIRROR") {
+      const ax = (args[0] ?? "Y").toUpperCase() === "X" ? "X" : "Y";
+      if (selectedEntity) {
+        mirrorSelected(ax);
+        setCmdFeedback(`Đã đối xứng qua trục ${ax}.`);
+      }
+      return;
+    }
+    if (cmd === "U" || cmd === "UNDO") {
+      handleUndo();
+      setCmdFeedback("Đã hoàn tác (Undo).");
+      return;
+    }
+    if (cmd === "XOR" || cmd === "UNI" || cmd === "UNION" || cmd === "SUB" || cmd === "INT") {
+      if (onRunBoolean2D) {
+        const map: Record<string, "union" | "subtract" | "intersect" | "xor"> = {
+          XOR: "xor",
+          UNI: "union",
+          UNION: "union",
+          SUB: "subtract",
+          INT: "intersect",
+        };
+        onRunBoolean2D(map[cmd]);
+        setCmdFeedback(`Đã gọi Boolean 2D: ${map[cmd].toUpperCase()}.`);
+      }
+      return;
+    }
+    if (cmd === "DEL" || cmd === "DELETE") {
+      deleteSelected();
+      setCmdFeedback("Đã xóa đối tượng chọn.");
+      return;
+    }
+    if (cmd === "Z" || cmd === "FIT") {
+      fitPaperView();
+      setCmdFeedback("Đã căn vừa khổ giấy.");
+      return;
+    }
+    setCmdFeedback(`Không hiểu lệnh '${raw}'. Gợi ý: L, C, R, A, TR, EX, REG, RO, SC, MI, XOR, UNION, SUB, INT, U, DEL.`);
+  };
 
   const rawClientToWorldMm = (clientX: number, clientY: number): [number, number] => {
     const svg = svgRef.current;
@@ -916,6 +1200,9 @@ export function SketchCanvas({
       if (e.key === "Escape") {
         setTool("select");
         setPolyPoints([]);
+        setLineDraftStart(null);
+        setArcDraftPts([]);
+        setSelectedRegionIds([]);
         setDragStart(null);
         setDragCurrent(null);
         onSelectIds([]);
@@ -944,12 +1231,24 @@ export function SketchCanvas({
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         const k = e.key.toLowerCase();
         if (k === "v") setTool("select");
-        else if (k === "r") setTool("rect");
+        else if (k === "l") {
+          setTool("line");
+          setLineDraftStart(null);
+        } else if (k === "a") {
+          setTool("arc");
+          setArcDraftPts([]);
+        } else if (k === "r") setTool("rect");
         else if (k === "c") setTool("circle");
         else if (k === "h") setTool("iso_hole");
-        else if (k === "m") {
+        else if (k === "x") setDrawConstruction((v) => !v);
+        else if (k === "g") {
+          setTool("region");
+          setShowRegions(true);
+        } else if (k === "m") {
           setTool("measure");
           setMeasurePts({ p1: null, p2: null });
+        } else if (k === "t") {
+          setTool("trim");
         } else if (k === "f") {
           e.preventDefault();
           fitPaperView();
@@ -987,6 +1286,77 @@ export function SketchCanvas({
       setMeasurePts((prev) =>
         !prev.p1 || (prev.p1 && prev.p2) ? { p1: pt, p2: null } : { p1: prev.p1, p2: pt }
       );
+      return;
+    }
+
+    if (tool === "trim") {
+      trimSwipingRef.current = true;
+      lastTrimPtRef.current = pt;
+      if (onTrimSegment) onTrimSegment(pt);
+      else onTrimAtPoint?.(pt);
+      return;
+    }
+
+    if (tool === "extend") {
+      onExtendAtPoint?.(pt);
+      return;
+    }
+
+    if (tool === "region") {
+      return;
+    }
+
+    if (tool === "line") {
+      if (!lineDraftStart) {
+        setLineDraftStart(pt);
+      } else {
+        let targetPt = pt;
+        if (e.shiftKey) {
+          if (Math.abs(pt[0] - lineDraftStart[0]) >= Math.abs(pt[1] - lineDraftStart[1])) {
+            targetPt = [pt[0], lineDraftStart[1]];
+          } else {
+            targetPt = [lineDraftStart[0], pt[1]];
+          }
+        }
+        if (Math.hypot(targetPt[0] - lineDraftStart[0], targetPt[1] - lineDraftStart[1]) >= 0.4) {
+          const ent: SketchEntity = {
+            id: makeId("line"),
+            type: "line",
+            op: drawOp,
+            x: lineDraftStart[0],
+            y: lineDraftStart[1],
+            x2: targetPt[0],
+            y2: targetPt[1],
+            construction: drawConstruction,
+          };
+          commitEntities([...sketch.entities, ent]);
+          setLineDraftStart(targetPt);
+        }
+      }
+      return;
+    }
+
+    if (tool === "arc") {
+      if (arcDraftPts.length < 2) {
+        setArcDraftPts((prev) => [...prev, pt]);
+      } else {
+        const [p1, p2] = arcDraftPts;
+        const ent: SketchEntity = {
+          id: makeId("arc"),
+          type: "arc",
+          op: drawOp,
+          x: p1[0],
+          y: p1[1],
+          xm: pt[0],
+          ym: pt[1],
+          x2: p2[0],
+          y2: p2[1],
+          construction: drawConstruction,
+        };
+        commitEntities([...sketch.entities, ent]);
+        onSelectIds([ent.id]);
+        setArcDraftPts([]);
+      }
       return;
     }
 
@@ -1038,6 +1408,51 @@ export function SketchCanvas({
 
     const pt = clientToWorldMm(e.clientX, e.clientY);
     setCursorMm(pt);
+
+    if (draggingGrip) {
+      const target = sketch.entities.find((it) => it.id === draggingGrip.entityId);
+      if (target) {
+        if (draggingGrip.gripKind === "line_p1") {
+          updateSingleEntity(target.id, { x: pt[0], y: pt[1] }, false);
+        } else if (draggingGrip.gripKind === "line_p2") {
+          updateSingleEntity(target.id, { x2: pt[0], y2: pt[1] }, false);
+        } else if (draggingGrip.gripKind === "arc_p1") {
+          updateSingleEntity(target.id, { x: pt[0], y: pt[1] }, false);
+        } else if (draggingGrip.gripKind === "arc_pm") {
+          updateSingleEntity(target.id, { xm: pt[0], ym: pt[1] }, false);
+        } else if (draggingGrip.gripKind === "arc_p2") {
+          updateSingleEntity(target.id, { x2: pt[0], y2: pt[1] }, false);
+        } else if (draggingGrip.gripKind === "circle_r") {
+          const r = Math.max(0.8, Math.hypot(pt[0] - (target.x ?? 0), pt[1] - (target.y ?? 0)));
+          updateSingleEntity(target.id, { radius: Number(r.toFixed(2)) }, false);
+        } else if (draggingGrip.gripKind === "rect_corner") {
+          const cx = target.x ?? 0;
+          const cy = target.y ?? 0;
+          const w = Math.max(2, Math.abs(pt[0] - cx) * 2);
+          const h = Math.max(2, Math.abs(pt[1] - cy) * 2);
+          updateSingleEntity(target.id, { width: Number(w.toFixed(2)), height: Number(h.toFixed(2)) }, false);
+        } else if (
+          draggingGrip.gripKind === "poly_vertex" &&
+          draggingGrip.vertexIdx !== undefined &&
+          target.points
+        ) {
+          const nextPts = target.points.map((p, idx) => (idx === draggingGrip.vertexIdx ? pt : p));
+          updateSingleEntity(target.id, { points: nextPts }, false);
+        }
+      }
+      return;
+    }
+
+    if (tool === "trim" && trimSwipingRef.current && onTrimSegment) {
+      const last = lastTrimPtRef.current;
+      if (!last || Math.hypot(pt[0] - last[0], pt[1] - last[1]) >= 4.0) {
+        if (hoveredTrimSeg && !booleanBusy) {
+          lastTrimPtRef.current = pt;
+          onTrimSegment(pt);
+        }
+      }
+      return;
+    }
 
     if (movingEntity) {
       const rawPt = rawClientToWorldMm(e.clientX, e.clientY);
@@ -1128,6 +1543,14 @@ export function SketchCanvas({
   };
 
   const handleMouseUp = (e: React.MouseEvent<SVGSVGElement>) => {
+    trimSwipingRef.current = false;
+    lastTrimPtRef.current = null;
+    if (draggingGrip) {
+      setUndoStack((prev) => [...prev.slice(-29), draggingGrip.snapshot]);
+      setRedoStack([]);
+      setDraggingGrip(null);
+      return;
+    }
     if (panning) {
       // Short right-click (< 5px drag) opens professional CAD Context Menu!
       if (panning.isRightButton && panning.movedPx < 5) {
@@ -1280,10 +1703,29 @@ export function SketchCanvas({
   const renderEntity = (ent: SketchEntity) => {
     const selIdx = selectedIds.indexOf(ent.id);
     const isSel = selIdx >= 0;
+    const isConst = Boolean(ent.construction);
     const isCut = ent.op === "cut" || ent.type === "iso_hole";
-    const stroke = selIdx === 0 ? "#facc15" : isSel ? "#fb923c" : isCut ? "#f43f5e" : "#38bdf8";
-    const fill = isCut ? "rgba(244, 63, 94, 0.13)" : "rgba(56, 189, 248, 0.14)";
-    const dash = isCut ? `${4 * pxScale} ${2.5 * pxScale}` : undefined;
+    const stroke = isConst
+      ? selIdx === 0
+        ? "#fde047"
+        : "#94a3b8"
+      : selIdx === 0
+      ? "#facc15"
+      : isSel
+      ? "#fb923c"
+      : isCut
+      ? "#f43f5e"
+      : "#38bdf8";
+    const fill = isConst
+      ? "none"
+      : isCut
+      ? "rgba(244, 63, 94, 0.13)"
+      : "rgba(56, 189, 248, 0.12)";
+    const dash = isConst
+      ? `${6 * pxScale} ${3 * pxScale} ${1.5 * pxScale} ${3 * pxScale}`
+      : isCut
+      ? `${4 * pxScale} ${2.5 * pxScale}`
+      : undefined;
 
     const onEntityMouseDown = (e: React.MouseEvent) => {
       // Right-click on entity: prepare context menu (or pan if dragged)
@@ -1351,7 +1793,7 @@ export function SketchCanvas({
           <line x1={cx - 3 * pxScale} y1={cy} x2={cx + 3 * pxScale} y2={cy} stroke={stroke} strokeOpacity={0.55} strokeWidth={0.9 * pxScale} />
           <line x1={cx} y1={cy - 3 * pxScale} x2={cx} y2={cy + 3 * pxScale} stroke={stroke} strokeOpacity={0.55} strokeWidth={0.9 * pxScale} />
 
-          {/* Corner grips when selected */}
+          {/* Draggable Corner grips when selected */}
           {isSel && (
             <>
               {[
@@ -1362,13 +1804,19 @@ export function SketchCanvas({
               ].map(([gx, gy], idx) => (
                 <rect
                   key={idx}
-                  x={gx - 2.2 * pxScale}
-                  y={gy - 2.2 * pxScale}
-                  width={4.4 * pxScale}
-                  height={4.4 * pxScale}
+                  x={gx - 2.6 * pxScale}
+                  y={gy - 2.6 * pxScale}
+                  width={5.2 * pxScale}
+                  height={5.2 * pxScale}
                   fill="#0b111c"
                   stroke="#facc15"
-                  strokeWidth={1.1 * pxScale}
+                  strokeWidth={1.3 * pxScale}
+                  style={{ cursor: "nwse-resize" }}
+                  onMouseDown={(ev) => {
+                    if (ev.button !== 0) return;
+                    ev.stopPropagation();
+                    setDraggingGrip({ entityId: ent.id, gripKind: "rect_corner", snapshot: sketch.entities });
+                  }}
                 />
               ))}
             </>
@@ -1423,6 +1871,23 @@ export function SketchCanvas({
           <circle cx={cx} cy={cy} r={r} fill={fill} stroke={stroke} strokeWidth={(isSel ? 2.2 : 1.5) * pxScale} strokeDasharray={dash} />
           <line x1={cx - 3.5 * pxScale} y1={cy} x2={cx + 3.5 * pxScale} y2={cy} stroke={stroke} strokeWidth={1 * pxScale} />
           <line x1={cx} y1={cy - 3.5 * pxScale} x2={cx} y2={cy + 3.5 * pxScale} stroke={stroke} strokeWidth={1 * pxScale} />
+          {isSel && (
+            <rect
+              x={cx + r - 2.6 * pxScale}
+              y={cy - 2.6 * pxScale}
+              width={5.2 * pxScale}
+              height={5.2 * pxScale}
+              fill="#0b111c"
+              stroke="#facc15"
+              strokeWidth={1.3 * pxScale}
+              style={{ cursor: "ew-resize" }}
+              onMouseDown={(ev) => {
+                if (ev.button !== 0) return;
+                ev.stopPropagation();
+                setDraggingGrip({ entityId: ent.id, gripKind: "circle_r", snapshot: sketch.entities });
+              }}
+            />
+          )}
           {(showDimensions || isSel) && (
             <g>
               <line
@@ -1541,7 +2006,21 @@ export function SketchCanvas({
           <path d={pathD} fill={fill} stroke={stroke} strokeWidth={(isSel ? 2.2 : 1.5) * pxScale} strokeDasharray={dash} />
           {isSel &&
             ent.points.map(([px, py], i) => (
-              <circle key={i} cx={px} cy={-py} r={2.4 * pxScale} fill="#facc15" stroke="#0f172a" strokeWidth={0.8 * pxScale} />
+              <circle
+                key={i}
+                cx={px}
+                cy={-py}
+                r={3 * pxScale}
+                fill="#facc15"
+                stroke="#0f172a"
+                strokeWidth={0.9 * pxScale}
+                style={{ cursor: "grab" }}
+                onMouseDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  ev.stopPropagation();
+                  setDraggingGrip({ entityId: ent.id, gripKind: "poly_vertex", vertexIdx: i, snapshot: sketch.entities });
+                }}
+              />
             ))}
         </g>
       );
@@ -1550,16 +2029,122 @@ export function SketchCanvas({
     if (ent.type === "polygon" && ent.points && ent.points.length >= 3) {
       const ptStr = ent.points.map(([px, py]) => `${px},${-py}`).join(" ");
       return (
-        <polygon
-          key={ent.id}
-          points={ptStr}
-          fill={fill}
-          stroke={stroke}
-          strokeWidth={(isSel ? 2.2 : 1.5) * pxScale}
-          strokeDasharray={dash}
-          onMouseDown={onEntityMouseDown}
-          style={{ cursor: tool === "select" ? "move" : "crosshair" }}
-        />
+        <g key={ent.id} onMouseDown={onEntityMouseDown} style={{ cursor: tool === "select" ? "move" : "crosshair" }}>
+          <polygon points={ptStr} fill={fill} stroke={stroke} strokeWidth={(isSel ? 2.2 : 1.5) * pxScale} strokeDasharray={dash} />
+          {isSel &&
+            ent.points.map(([px, py], i) => (
+              <rect
+                key={i}
+                x={px - 2.3 * pxScale}
+                y={-py - 2.3 * pxScale}
+                width={4.6 * pxScale}
+                height={4.6 * pxScale}
+                fill="#0b111c"
+                stroke="#facc15"
+                strokeWidth={1.1 * pxScale}
+                style={{ cursor: "grab" }}
+                onMouseDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  ev.stopPropagation();
+                  setDraggingGrip({ entityId: ent.id, gripKind: "poly_vertex", vertexIdx: i, snapshot: sketch.entities });
+                }}
+              />
+            ))}
+        </g>
+      );
+    }
+
+    if (ent.type === "line") {
+      const x1 = ent.x ?? 0;
+      const y1 = ent.y ?? 0;
+      const x2 = ent.x2 ?? x1;
+      const y2 = ent.y2 ?? y1;
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      return (
+        <g key={ent.id} onMouseDown={onEntityMouseDown} style={{ cursor: tool === "select" ? "move" : "crosshair" }}>
+          <line x1={x1} y1={-y1} x2={x2} y2={-y2} stroke="transparent" strokeWidth={Math.max(5, 8 * pxScale)} />
+          <line x1={x1} y1={-y1} x2={x2} y2={-y2} stroke={stroke} strokeWidth={(isSel ? 2.3 : 1.6) * pxScale} strokeDasharray={dash} strokeLinecap="round" />
+          {isSel && (
+            <>
+              <circle
+                cx={x1}
+                cy={-y1}
+                r={3.2 * pxScale}
+                fill="#0b111c"
+                stroke="#facc15"
+                strokeWidth={1.3 * pxScale}
+                style={{ cursor: "grab" }}
+                onMouseDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  ev.stopPropagation();
+                  setDraggingGrip({ entityId: ent.id, gripKind: "line_p1", snapshot: sketch.entities });
+                }}
+              />
+              <circle
+                cx={x2}
+                cy={-y2}
+                r={3.2 * pxScale}
+                fill="#0b111c"
+                stroke="#facc15"
+                strokeWidth={1.3 * pxScale}
+                style={{ cursor: "grab" }}
+                onMouseDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  ev.stopPropagation();
+                  setDraggingGrip({ entityId: ent.id, gripKind: "line_p2", snapshot: sketch.entities });
+                }}
+              />
+              <text x={(x1 + x2) * 0.5} y={-((y1 + y2) * 0.5) - 5 * pxScale} fill="#fde047" fontSize={9.5 * pxScale} textAnchor="middle">
+                L={formatUnit(len, unit)}
+              </text>
+            </>
+          )}
+        </g>
+      );
+    }
+
+    if (ent.type === "arc") {
+      const p1: [number, number] = [ent.x ?? 0, ent.y ?? 0];
+      const pm: [number, number] = [ent.xm ?? p1[0], ent.ym ?? p1[1]];
+      const p2: [number, number] = [ent.x2 ?? p1[0], ent.y2 ?? p1[1]];
+      const arcInfo = threePointArcToSvg(p1, pm, p2);
+      return (
+        <g key={ent.id} onMouseDown={onEntityMouseDown} style={{ cursor: tool === "select" ? "move" : "crosshair" }}>
+          <path d={arcInfo.svgPath} fill="none" stroke="transparent" strokeWidth={Math.max(5, 8 * pxScale)} />
+          <path d={arcInfo.svgPath} fill="none" stroke={stroke} strokeWidth={(isSel ? 2.3 : 1.6) * pxScale} strokeDasharray={dash} strokeLinecap="round" />
+          {isSel && (
+            <>
+              {(
+                [
+                  [p1, "arc_p1"],
+                  [pm, "arc_pm"],
+                  [p2, "arc_p2"],
+                ] as const
+              ).map(([pt, gk]) => (
+                <circle
+                  key={gk}
+                  cx={pt[0]}
+                  cy={-pt[1]}
+                  r={3.2 * pxScale}
+                  fill={gk === "arc_pm" ? "#38bdf8" : "#0b111c"}
+                  stroke="#facc15"
+                  strokeWidth={1.3 * pxScale}
+                  style={{ cursor: "grab" }}
+                  onMouseDown={(ev) => {
+                    if (ev.button !== 0) return;
+                    ev.stopPropagation();
+                    setDraggingGrip({ entityId: ent.id, gripKind: gk, snapshot: sketch.entities });
+                  }}
+                />
+              ))}
+              {arcInfo.r > 0 && (
+                <text x={pm[0]} y={-pm[1] - 6 * pxScale} fill="#fde047" fontSize={9.5 * pxScale} textAnchor="middle">
+                  R={formatUnit(arcInfo.r, unit)}
+                </text>
+              )}
+            </>
+          )}
+        </g>
       );
     }
 
@@ -1643,6 +2228,26 @@ export function SketchCanvas({
           <button className={`tool-btn ${tool === "select" ? "active" : ""}`} onClick={() => setTool("select")}>
             <MousePointer2 size={13} /> Chọn
           </button>
+          <button
+            className={`tool-btn ${tool === "line" ? "active" : ""}`}
+            onClick={() => {
+              setTool("line");
+              setLineDraftStart(null);
+            }}
+            title="Vẽ đoạn thẳng nối tiếp liên tục (Phím L, giữ Shift khóa ngang/dọc)"
+          >
+            <Minus size={13} style={{ transform: "rotate(-35deg)" }} /> Đường thẳng
+          </button>
+          <button
+            className={`tool-btn ${tool === "arc" ? "active" : ""}`}
+            onClick={() => {
+              setTool("arc");
+              setArcDraftPts([]);
+            }}
+            title="Vẽ cung tròn 3 điểm: Đầu -> Cuối -> Độ phồng (Phím A)"
+          >
+            <GitBranch size={13} /> Cung 3đ
+          </button>
           <button className={`tool-btn ${tool === "rect" ? "active" : ""}`} onClick={() => setTool("rect")}>
             <Square size={13} /> Chữ nhật
           </button>
@@ -1703,6 +2308,120 @@ export function SketchCanvas({
           >
             <Ruler size={13} /> Đo 2D
           </button>
+
+          {onTrimAtPoint && (
+            <button
+              className={`tool-btn ${tool === "trim" ? "active" : ""}`}
+              style={
+                tool === "trim"
+                  ? { borderColor: "#f59e0b", color: "#fde68a", background: "rgba(245,158,11,0.18)" }
+                  : undefined
+              }
+              onClick={() => setTool("trim")}
+              title="Power-Trim: nhấp hoặc quét qua đoạn giao màu đỏ để cắt bỏ chính xác (Phím T)"
+            >
+              <Scissors size={13} /> Cắt giao (Trim)
+            </button>
+          )}
+          {onExtendAtPoint && (
+            <button
+              className={`tool-btn ${tool === "extend" ? "active" : ""}`}
+              style={
+                tool === "extend"
+                  ? { borderColor: "#22d3ee", color: "#67e8f9", background: "rgba(6,182,212,0.16)" }
+                  : undefined
+              }
+              onClick={() => setTool("extend")}
+              title="Extend: nhấp gần đầu mút đoạn thẳng để kéo dài tới giao điểm biên"
+            >
+              <MoveUpRight size={13} /> Kéo dài
+            </button>
+          )}
+          {onApplyRegions && (
+            <button
+              className={`tool-btn ${tool === "region" ? "active" : ""}`}
+              style={
+                tool === "region"
+                  ? { borderColor: "#38bdf8", color: "#bae6fd", background: "rgba(14,165,233,0.22)" }
+                  : undefined
+              }
+              onClick={() => {
+                setTool("region");
+                setShowRegions(true);
+              }}
+              title="Chọn vùng kín (Shaded Sketch Contours) để Giữ lại hoặc Xóa bỏ (Phím G)"
+            >
+              <Scan size={13} /> Vùng kín{topology?.regions?.length ? ` (${topology.regions.length})` : ""}
+            </button>
+          )}
+          <button
+            className={`tool-btn ${drawConstruction ? "active" : ""}`}
+            style={
+              drawConstruction
+                ? { borderColor: "#94a3b8", color: "#f1f5f9", background: "rgba(148,163,184,0.22)" }
+                : undefined
+            }
+            onClick={() => {
+              if (selectedEntity && tool === "select") {
+                updateSingleEntity(selectedEntity.id, { construction: !selectedEntity.construction });
+              } else {
+                setDrawConstruction((v) => !v);
+              }
+            }}
+            title="Chuyển nét dẫn / đường tâm tham chiếu (Phím X — không tham gia đùn 3D)"
+          >
+            Nét dẫn
+          </button>
+
+          {onRunBoolean2D && (
+            <>
+              <span className="tool-divider" />
+              <div style={{ display: "inline-flex", gap: 2, alignItems: "center" }}>
+                <button
+                  className="tool-btn"
+                  disabled={booleanBusy || sketch.entities.length < 2}
+                  onClick={() => onRunBoolean2D("union")}
+                  title="Hợp biên các hình chồng nhau thành 1 đường viền sạch (Union)"
+                >
+                  <Combine size={12} /> Hợp biên
+                </button>
+                <button
+                  className="tool-btn"
+                  disabled={booleanBusy || sketch.entities.length < 2}
+                  onClick={() => onRunBoolean2D("subtract")}
+                  title="Cắt bỏ hình sau khỏi hình gốc đầu tiên (Subtract — Shift+Click để chọn thứ tự)"
+                >
+                  Cắt hiệu
+                </button>
+                <button
+                  className="tool-btn"
+                  disabled={booleanBusy || sketch.entities.length < 2}
+                  onClick={() => onRunBoolean2D("intersect")}
+                  title="Chỉ giữ lại phần giao nhau chung (Intersect)"
+                >
+                  Phần giao
+                </button>
+                <button
+                  className="tool-btn"
+                  disabled={booleanBusy || sketch.entities.length < 2}
+                  onClick={() => onRunBoolean2D("xor")}
+                  title="Cắt bỏ phần chồng ở giữa, giữ lại các cánh hai bên (XOR)"
+                >
+                  Cắt giữa
+                </button>
+                {onJoinEntities && (
+                  <button
+                    className="tool-btn"
+                    disabled={booleanBusy || sketch.entities.length < 2}
+                    onClick={() => onJoinEntities()}
+                    title="Nối các nét hở chạm nhau thành đa giác kín (hoặc Hợp biên nếu là hình kín)"
+                  >
+                    <Link2 size={12} /> Nối kín
+                  </button>
+                )}
+              </div>
+            </>
+          )}
 
           {polyPoints.length >= 3 && (
             <button className="btn btn-primary" style={{ padding: "4px 8px", fontSize: 11 }} onClick={() => finishPolygon(polyPoints)}>
@@ -2076,7 +2795,114 @@ export function SketchCanvas({
             </g>
           )}
 
+          {/* SolidWorks Shaded Sketch Contours (Closed Planar Regions from BOPAlgo_Splitter) */}
+          {(showRegions || tool === "region") &&
+            topology?.regions?.map((reg) => {
+              const isRegSel = selectedRegionIds.includes(reg.id);
+              const isRegHov = hoveredRegionId === reg.id;
+              const pathOuter = reg.outer_points.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${-p[1]}`).join(" ") + " Z";
+              const pathHoles = reg.hole_points
+                .map((hp) => hp.map((p, i) => `${i === 0 ? "M" : "L"} ${p[0]} ${-p[1]}`).join(" ") + " Z")
+                .join(" ");
+              const fullD = pathHoles ? `${pathOuter} ${pathHoles}` : pathOuter;
+              const regFill = isRegSel
+                ? "rgba(245, 158, 11, 0.36)"
+                : isRegHov && tool === "region"
+                ? "rgba(56, 189, 248, 0.32)"
+                : tool === "region"
+                ? "rgba(56, 189, 248, 0.14)"
+                : "rgba(56, 189, 248, 0.05)";
+              return (
+                <g key={reg.id}>
+                  <path
+                    d={fullD}
+                    fillRule="evenodd"
+                    fill={regFill}
+                    stroke={isRegSel ? "#fbbf24" : isRegHov && tool === "region" ? "#38bdf8" : "none"}
+                    strokeWidth={isRegSel ? 1.8 * pxScale : 1.1 * pxScale}
+                    style={{ cursor: tool === "region" ? "pointer" : undefined, pointerEvents: tool === "region" ? "auto" : "none" }}
+                    onMouseEnter={() => setHoveredRegionId(reg.id)}
+                    onMouseLeave={() => setHoveredRegionId(null)}
+                    onMouseDown={(ev) => {
+                      if (tool !== "region" || ev.button !== 0) return;
+                      ev.stopPropagation();
+                      setSelectedRegionIds((prev) =>
+                        prev.includes(reg.id) ? prev.filter((id) => id !== reg.id) : [...prev, reg.id]
+                      );
+                    }}
+                  />
+                  {tool === "region" && (isRegHov || isRegSel) && (
+                    <text
+                      x={reg.centroid[0]}
+                      y={-reg.centroid[1]}
+                      fill="#e0f2fe"
+                      fontSize={9.5 * pxScale}
+                      fontWeight="700"
+                      textAnchor="middle"
+                      pointerEvents="none"
+                    >
+                      {reg.area_mm2.toFixed(0)} mm2
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+
           {sketch.entities.map(renderEntity)}
+
+          {/* Power-Trim Glowing Red Preview of Exact Atomic Split Segment */}
+          {tool === "trim" && hoveredTrimSeg && (
+            <polyline
+              points={hoveredTrimSeg.points.map(([px, py]) => `${px},${-py}`).join(" ")}
+              fill="none"
+              stroke="#ef4444"
+              strokeWidth={4.2 * pxScale}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              pointerEvents="none"
+            />
+          )}
+
+          {/* Live Line rubber-band preview */}
+          {tool === "line" && lineDraftStart && (
+            <g pointerEvents="none">
+              <line x1={lineDraftStart[0]} y1={-lineDraftStart[1]} x2={cursorMm[0]} y2={-cursorMm[1]} stroke="#facc15" strokeWidth={1.6 * pxScale} strokeDasharray={`${4 * pxScale} ${2 * pxScale}`} />
+              <circle cx={lineDraftStart[0]} cy={-lineDraftStart[1]} r={2.8 * pxScale} fill="#22c55e" />
+              <text
+                x={(lineDraftStart[0] + cursorMm[0]) * 0.5}
+                y={-((lineDraftStart[1] + cursorMm[1]) * 0.5) - 6 * pxScale}
+                fill="#fde047"
+                fontSize={10 * pxScale}
+                fontWeight="700"
+                textAnchor="middle"
+              >
+                L={formatUnit(Math.hypot(cursorMm[0] - lineDraftStart[0], cursorMm[1] - lineDraftStart[1]), unit)} | {((Math.atan2(cursorMm[1] - lineDraftStart[1], cursorMm[0] - lineDraftStart[0]) * 180) / Math.PI).toFixed(1)} deg
+              </text>
+            </g>
+          )}
+
+          {/* Live 3-Point Arc preview */}
+          {tool === "arc" && arcDraftPts.length === 1 && (
+            <g pointerEvents="none">
+              <line x1={arcDraftPts[0][0]} y1={-arcDraftPts[0][1]} x2={cursorMm[0]} y2={-cursorMm[1]} stroke="#38bdf8" strokeWidth={1.4 * pxScale} strokeDasharray={`${4 * pxScale} ${2 * pxScale}`} />
+              <circle cx={arcDraftPts[0][0]} cy={-arcDraftPts[0][1]} r={3 * pxScale} fill="#22c55e" />
+            </g>
+          )}
+          {tool === "arc" && arcDraftPts.length === 2 && (() => {
+            const info = threePointArcToSvg(arcDraftPts[0], cursorMm, arcDraftPts[1]);
+            return (
+              <g pointerEvents="none">
+                <path d={info.svgPath} fill="none" stroke="#facc15" strokeWidth={2 * pxScale} />
+                <circle cx={arcDraftPts[0][0]} cy={-arcDraftPts[0][1]} r={2.8 * pxScale} fill="#22c55e" />
+                <circle cx={arcDraftPts[1][0]} cy={-arcDraftPts[1][1]} r={2.8 * pxScale} fill="#22c55e" />
+                {info.r > 0 && (
+                  <text x={cursorMm[0]} y={-cursorMm[1] - 7 * pxScale} fill="#fde047" fontSize={10 * pxScale} fontWeight="700" textAnchor="middle">
+                    R={formatUnit(info.r, unit)}
+                  </text>
+                )}
+              </g>
+            );
+          })()}
 
           {/* LIVE EDITABLE MARGIN DIMENSION LINES (Trái / Phải / Trên / Dưới tới khung cha) */}
           {marginContext && selectedEntity && (
@@ -2341,6 +3167,12 @@ export function SketchCanvas({
                   stroke="#c084fc"
                   strokeWidth={1.8 * pxScale}
                 />
+              )}
+              {activeOsnap.kind === "intersection" && (
+                <g stroke="#f59e0b" strokeWidth={2.0 * pxScale}>
+                  <line x1={activeOsnap.x - 5 * pxScale} y1={-activeOsnap.y - 5 * pxScale} x2={activeOsnap.x + 5 * pxScale} y2={-activeOsnap.y + 5 * pxScale} />
+                  <line x1={activeOsnap.x - 5 * pxScale} y1={-activeOsnap.y + 5 * pxScale} x2={activeOsnap.x + 5 * pxScale} y2={-activeOsnap.y - 5 * pxScale} />
+                </g>
               )}
               <text
                 x={activeOsnap.x + 8 * pxScale}
@@ -2924,6 +3756,104 @@ export function SketchCanvas({
           )}
         </div>
       )}
+
+      {/* Floating Shaded Contour Region Bar */}
+      {tool === "region" && selectedRegionIds.length > 0 && onApplyRegions && (
+        <div
+          style={{
+            position: "absolute",
+            left: "50%",
+            bottom: 44,
+            transform: "translateX(-50%)",
+            zIndex: 24,
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "6px 12px",
+            borderRadius: 8,
+            background: "rgba(15, 23, 42, 0.94)",
+            border: "1px solid #38bdf8",
+            boxShadow: "0 10px 26px rgba(0,0,0,0.45)",
+            fontSize: 11,
+          }}
+        >
+          <span style={{ color: "#bae6fd", fontWeight: 600 }}>
+            Đã chọn {selectedRegionIds.length} vùng kín
+          </span>
+          <button
+            className="btn btn-primary"
+            style={{ fontSize: 10.5, padding: "3px 9px" }}
+            disabled={booleanBusy}
+            onClick={() => {
+              onApplyRegions(selectedRegionIds, "keep");
+              setSelectedRegionIds([]);
+            }}
+          >
+            Giữ vùng chọn
+          </button>
+          <button
+            className="btn"
+            style={{ fontSize: 10.5, padding: "3px 9px", borderColor: "#f43f5e", color: "#fecdd3" }}
+            disabled={booleanBusy}
+            onClick={() => {
+              onApplyRegions(selectedRegionIds, "delete");
+              setSelectedRegionIds([]);
+            }}
+          >
+            Xóa vùng chọn
+          </button>
+          <button
+            className="btn"
+            style={{ fontSize: 10.5, padding: "3px 7px" }}
+            onClick={() => setSelectedRegionIds([])}
+          >
+            Bỏ chọn
+          </button>
+        </div>
+      )}
+
+      {/* AutoCAD Bottom Command Line */}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          executeCadCommand(cmdText);
+          setCmdText("");
+        }}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          gap: 8,
+          padding: "4px 10px",
+          background: "#0b111b",
+          borderTop: "1px solid #1f2937",
+          fontSize: 11,
+          flexShrink: 0,
+        }}
+      >
+        <Terminal size={12} color="#38bdf8" />
+        <input
+          type="text"
+          className="input"
+          style={{
+            flex: 1,
+            maxWidth: 380,
+            padding: "2px 8px",
+            fontSize: 11,
+            fontFamily: "monospace",
+            background: "#070b12",
+            borderColor: "#263143",
+          }}
+          placeholder="Lệnh CAD: L 0,0 @50,0 @0,30 C | C 0,0 20 | TR | EX | REG | RO 45 | XOR"
+          value={cmdText}
+          onChange={(e) => setCmdText(e.target.value)}
+        />
+        <span style={{ color: "#94a3b8", fontSize: 10.5, flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
+          {cmdFeedback}
+        </span>
+        <span style={{ color: "#64748b", fontSize: 10, fontFamily: "monospace" }}>
+          INT:{topology?.intersections?.length ?? 0} | REG:{topology?.regions?.length ?? 0}
+        </span>
+      </form>
     </div>
   );
 }

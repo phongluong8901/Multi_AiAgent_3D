@@ -23,6 +23,7 @@ import {
 import { SimViewport3D } from "./SimViewport3D";
 import {
   cfdValueToRgb,
+  type CfdCutPlane,
   type CfdFieldMode,
   type LbmCfdFieldData,
 } from "./WindTunnel3DOverlay";
@@ -126,7 +127,9 @@ export function TabSimWorkspace({
   const [windY, setWindY] = useState(0.0);
   const [dragCoeff, setDragCoeff] = useState(0.85);
   const [liftCoeff, setLiftCoeff] = useState(-0.15);
-  const [showWindTunnel, setShowWindTunnel] = useState(true);
+  const [showWindTunnel, setShowWindTunnel] = useState(false);
+  const [showCutPlot, setShowCutPlot] = useState(false);
+  const [cutPlane, setCutPlane] = useState<CfdCutPlane>("vertical_xz");
   const [cfdMode, setCfdMode] = useState<CfdFieldMode>("speed");
   const [bodyProfile, setBodyProfile] = useState<"rover" | "streamlined" | "biped" | "quadruped" | "box">("rover");
   const cfdCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -142,31 +145,6 @@ export function TabSimWorkspace({
     verdict: string;
     cfd_field?: LbmCfdFieldData | null;
   } | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      fetch(`${API_BASE}/api/sim/wind-tunnel`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          dims_mm: [240, 180, 120],
-          mass_kg: Math.max(0.4, result?.sim_summary?.total_mass_kg ?? 1.8),
-          wind_mps: [windX, windY, 0],
-          robot_speed_mps: Math.max(0.2, result?.sim_summary?.avg_speed_mps ?? 0.5),
-          air_density: airDensity,
-          drag_coeff: dragCoeff,
-          lift_coeff: liftCoeff,
-          body_profile: bodyProfile,
-          run_lbm_cfd: true,
-        }),
-      })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((d) => d && setAeroReport(d))
-        .catch(() => {});
-    }, 180);
-    return () => window.clearTimeout(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [windX, windY, dragCoeff, liftCoeff, airDensity, bodyProfile]);
 
   useEffect(() => {
     const cv = cfdCanvasRef.current;
@@ -285,6 +263,48 @@ export function TabSimWorkspace({
   const [result, setResult] = useState<SimulationResult | null>(initialResult);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [showMjcf, setShowMjcf] = useState(false);
+
+  const robotDimsMm = useMemo<[number, number, number]>(() => {
+    const cat = result?.body_catalog ?? [];
+    if (cat.length > 0) {
+      let lx = 0, ly = 0, lz = 0;
+      for (const b of cat) {
+        if (b.id.startsWith("haz_") || b.role === "hazard") continue;
+        const d = b.dims_mm ?? [40, 40, 30];
+        lx = Math.max(lx, d[0]);
+        ly = Math.max(ly, d[1]);
+        lz += d[2] * 0.45;
+      }
+      if (lx > 40) return [Math.min(1200, Math.round(lx * 1.2)), Math.min(1200, Math.round(Math.max(ly, 100) * 1.15)), Math.min(900, Math.round(Math.max(lz, 100)))];
+    }
+    return [240, 180, 120];
+  }, [result?.body_catalog]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      fetch(`${API_BASE}/api/sim/wind-tunnel`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dims_mm: robotDimsMm,
+          mass_kg: Math.max(0.4, result?.sim_summary?.total_mass_kg ?? 1.8),
+          wind_mps: [windX, windY, 0],
+          robot_speed_mps: Math.max(0.2, result?.sim_summary?.avg_speed_mps ?? 0.5),
+          air_density: airDensity,
+          drag_coeff: dragCoeff,
+          lift_coeff: liftCoeff,
+          body_profile: bodyProfile,
+          run_lbm_cfd: true,
+          cfd_resolution: "high",
+        }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => d && setAeroReport(d))
+        .catch(() => {});
+    }, 180);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [windX, windY, dragCoeff, liftCoeff, airDensity, bodyProfile, robotDimsMm]);
 
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -1314,11 +1334,27 @@ export function TabSimWorkspace({
             </div>
             {/* Wind Tunnel Quick Presets & CFD Analytics Card */}
             <div style={{ marginTop: 6, paddingTop: 6, borderTop: "1px solid #1e293b", display: "flex", flexDirection: "column", gap: 5 }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
                 <span style={{ fontSize: 10, fontWeight: 700, color: "#22d3ee" }}>Hầm gió Khí động học (CFD 3D)</span>
-                <label style={{ fontSize: 9.5, display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer", color: "#cbd5e1" }}>
-                  <input type="checkbox" checked={showWindTunnel} onChange={(e) => setShowWindTunnel(e.target.checked)} /> Luồng khí 3D
-                </label>
+                <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <label style={{ fontSize: 9.5, display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer", color: "#cbd5e1" }}>
+                    <input type="checkbox" checked={showCutPlot} onChange={(e) => setShowCutPlot(e.target.checked)} /> Cut Plot
+                  </label>
+                  {showCutPlot && (
+                    <select
+                      className="select"
+                      style={{ width: 68, fontSize: 9, padding: "1px 2px" }}
+                      value={cutPlane}
+                      onChange={(e) => setCutPlane(e.target.value as CfdCutPlane)}
+                    >
+                      <option value="vertical_xz">Dọc XZ</option>
+                      <option value="horizontal_xy">Ngang XY</option>
+                    </select>
+                  )}
+                  <label style={{ fontSize: 9.5, display: "inline-flex", alignItems: "center", gap: 3, cursor: "pointer", color: "#cbd5e1" }}>
+                    <input type="checkbox" checked={showWindTunnel} onChange={(e) => setShowWindTunnel(e.target.checked)} /> Ống dòng
+                  </label>
+                </div>
               </div>
               <div style={{ display: "flex", flexWrap: "wrap", gap: 3 }}>
                 {[
@@ -1353,7 +1389,9 @@ export function TabSimWorkspace({
                     <div style={{ marginTop: 6, paddingTop: 5, borderTop: "1px solid #1e293b" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 4, marginBottom: 4, flexWrap: "wrap" }}>
                         <span style={{ fontWeight: 700, color: "#22d3ee" }}>
-                          LBM D2Q9 ({aeroReport.cfd_field.nx}x{aeroReport.cfd_field.ny}) | Cd={aeroReport.cfd_field.lbm_cd}
+                          {aeroReport.cfd_field.solver_backend === "rust_native_mt" ? "RUST MT " : "LBM D2Q9 "}
+                          ({aeroReport.cfd_field.nx}x{aeroReport.cfd_field.ny}) | Cd={aeroReport.cfd_field.lbm_cd}
+                          {typeof aeroReport.cfd_field.solve_time_ms === "number" ? ` | ${aeroReport.cfd_field.solve_time_ms.toFixed(0)}ms` : ""}
                         </span>
                         <select
                           className="select"
@@ -2169,7 +2207,9 @@ export function TabSimWorkspace({
             airDensity={airDensity}
             dragCoeff={dragCoeff}
             liftCoeff={liftCoeff}
-            showWindTunnel={showWindTunnel && (Math.hypot(windX, windY) > 0.1 || showWindTunnel)}
+            showWindTunnel={showWindTunnel}
+            showCutPlot={showCutPlot}
+            cutPlane={cutPlane}
             cfdField={aeroReport?.cfd_field ?? null}
             cfdMode={cfdMode}
             actuators={result?.actuators ?? []}

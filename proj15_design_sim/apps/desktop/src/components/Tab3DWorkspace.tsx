@@ -6,6 +6,7 @@ import {
   ArrowUp,
   Box,
   CheckCircle2,
+  Combine,
   Copy,
   Crosshair,
   Download,
@@ -69,6 +70,7 @@ import type {
   PhysicsInfo,
   PlacedAccessoryInstance,
   SketchEntity,
+  SketchTopologyData,
   SlicerResult,
 } from "../types/robocad";
 import { API_BASE } from "../utils/desktopBridge";
@@ -293,7 +295,154 @@ export function Tab3DWorkspace({
   // SolidWorks / Fusion 360 Native 3D Direct Sketching & Push/Pull Extrude
   const [showFaceSketchPanel, setShowFaceSketchPanel] = useState(false);
   const [liveSketch3D, setLiveSketch3D] = useState<LiveSketch3DState | null>(null);
+  const [liveSketchFaceId, setLiveSketchFaceId] = useState<number | null>(null);
+  const [liveSketchTopology, setLiveSketchTopology] = useState<SketchTopologyData | null>(null);
   const [sketchAlignTick, setSketchAlignTick] = useState<number>(0);
+  const [liveBoolBusy, setLiveBoolBusy] = useState<boolean>(false);
+  const [rollbackActiveCount, setRollbackActiveCount] = useState<number | null>(null);
+
+  // Live OpenCascade planar topology for Direct 3D Face Sketcher
+  useEffect(() => {
+    if (!liveSketch3D || liveSketch3D.entities.length === 0) {
+      setLiveSketchTopology(null);
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/cad/sketch-topology`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            entities: liveSketch3D.entities,
+            material_id: activePart.materialId,
+            process: activePart.process,
+            apply_tolerance: activePart.applyTolerance,
+            kerf_mm: activePart.kerfMm,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as SketchTopologyData;
+        if (data?.ok) setLiveSketchTopology(data);
+      } catch {
+        // silent
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [liveSketch3D?.entities, activePart.materialId, activePart.process]);
+
+  const handleTrim3DAtUv = async (uv: [number, number]) => {
+    if (!liveSketch3D || liveSketch3D.entities.length === 0 || liveBoolBusy) return;
+    setLiveBoolBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-trim-segment`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: liveSketch3D.entities,
+          click_point: uv,
+          tol_mm: 7.0,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.entities)) {
+        setLiveSketch3D((prev) => (prev ? { ...prev, entities: data.entities as SketchEntity[] } : null));
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data?.message || data?.detail || "Không cắt được đoạn giao trong mặt 3D."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Trim 3D: ${String(err)}`);
+    } finally {
+      setLiveBoolBusy(false);
+    }
+  };
+
+  const handleConvertFaceEntities = async () => {
+    if (!liveSketch3D || liveSketchFaceId === null || liveBoolBusy) return;
+    setLiveBoolBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/project-face`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sketches,
+          features,
+          face_id: liveSketchFaceId,
+          origin: liveSketch3D.origin,
+          normal: liveSketch3D.normal,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok && data.ok && Array.isArray(data.entities)) {
+        setLiveSketch3D((prev) =>
+          prev ? { ...prev, entities: [...prev.entities, ...(data.entities as SketchEntity[])] } : null
+        );
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data?.detail || data?.message || "Không chiếu được cạnh mặt 3D."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Convert Entities: ${String(err)}`);
+    } finally {
+      setLiveBoolBusy(false);
+    }
+  };
+
+  const applyRollbackToCount = (count: number | null) => {
+    setRollbackActiveCount(count);
+    const effCount = count === null ? features.length : count;
+    const next = features.map((f, idx) => ({ ...f, suppressed: idx >= effCount }));
+    updateFeatures(next);
+    onStatus(
+      count === null || count >= features.length
+        ? "[INFO] Đã mở lại toàn bộ cây tính năng 3D."
+        : `[INFO] Rollback về bước ${count}/${features.length} (đã tạm ẩn các bước phía sau).`
+    );
+  };
+
+  const handleLiveSketchBoolean2D = async (op: "union" | "subtract" | "intersect" | "xor") => {
+    if (!liveSketch3D || liveSketch3D.entities.length < 2 || liveBoolBusy) return;
+    setLiveBoolBusy(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/cad/sketch-boolean`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          entities: liveSketch3D.entities,
+          operation: op,
+          material_id: activePart.materialId,
+          process: activePart.process,
+          apply_tolerance: activePart.applyTolerance,
+          kerf_mm: activePart.kerfMm,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        onStatus(`[ERROR] ${data?.detail || `HTTP ${res.status}`}`);
+        return;
+      }
+      if (data.ok && Array.isArray(data.entities)) {
+        setLiveSketch3D((prev) =>
+          prev ? { ...prev, entities: data.entities as SketchEntity[], draftPts: [] } : null
+        );
+        onStatus(`[SUCCESS] ${data.message}`);
+      } else {
+        onStatus(`[WARN] ${data.message || "Không thể tổ hợp biên dạng 2D trong bản phác thảo 3D."}`);
+      }
+    } catch (err) {
+      onStatus(`[ERROR] Lỗi Boolean 2D trên mặt 3D: ${String(err)}`);
+    } finally {
+      setLiveBoolBusy(false);
+    }
+  };
 
   const openInPlaceSketch = (
     tool: LiveSketchTool,
@@ -306,6 +455,7 @@ export function Tab3DWorkspace({
     let normal: [number, number, number] = [0, 0, 1];
     let label = "Mặt đáy XY";
     let planeType: "XY" | "XZ" | "YZ" | "CUSTOM" = "XY";
+    let pickedFaceId: number | null = null;
     if (customOrigin && customNormal) {
       origin = customOrigin;
       normal = customNormal;
@@ -318,6 +468,7 @@ export function Tab3DWorkspace({
         normal = [...(fm.cad_normal ?? fm.normal)];
         label = `Mặt #${fm.face_id}`;
         planeType = "CUSTOM";
+        pickedFaceId = fm.face_id;
       }
     } else if (plane === "XZ") {
       normal = [0, -1, 0];
@@ -328,6 +479,7 @@ export function Tab3DWorkspace({
       label = "Mặt cạnh YZ";
       planeType = "YZ";
     }
+    setLiveSketchFaceId(pickedFaceId);
     setShowFaceSketchPanel(false);
     setLiveSketch3D({
       label,
@@ -399,6 +551,11 @@ export function Tab3DWorkspace({
       plane_origin: liveSketch3D.origin,
       plane_normal: norm,
     };
+    const existingBodyNames = new Set<string>(["Body1"]);
+    for (const f of features) {
+      if (f.body_name && f.body_name.trim()) existingBodyNames.add(f.body_name.trim());
+    }
+    const nextNewBodyName = `Body${existingBodyNames.size + 1}`;
     const featId = `f_ip_${Math.random().toString(36).slice(2, 7)}`;
     const newFeat: CadFeature =
       liveSketch3D.op === "revolve"
@@ -410,10 +567,28 @@ export function Tab3DWorkspace({
             revolve_axis: "Z",
             angle_deg: 360,
           }
-        : liveSketch3D.op === "boss"
+        : liveSketch3D.op === "cut"
           ? {
               id: featId,
-              name: `Đùn trên ${liveSketch3D.label} (+${liveSketch3D.heightMm}mm)`,
+              name: `Khoét trên ${liveSketch3D.label}`,
+              type: "extrude_cut",
+              sketch_id: skId,
+              plane: liveSketch3D.planeType,
+              custom_origin: liveSketch3D.planeType === "CUSTOM" ? liveSketch3D.origin : undefined,
+              custom_normal: liveSketch3D.planeType === "CUSTOM" ? norm : undefined,
+              through_all: liveSketch3D.throughAll,
+              depth_mm: Math.max(0.5, liveSketch3D.heightMm),
+            }
+          : {
+              id: featId,
+              name:
+                liveSketch3D.op === "intersect"
+                  ? `Giao khối trên ${liveSketch3D.label}`
+                  : liveSketch3D.op === "xor"
+                    ? `Cắt phần chồng giữa (XOR) ${liveSketch3D.label}`
+                    : liveSketch3D.op === "new_body"
+                      ? `Khối mới ${nextNewBodyName} (${liveSketch3D.label})`
+                      : `Đùn trên ${liveSketch3D.label} (+${liveSketch3D.heightMm}mm)`,
               type: "extrude_boss",
               sketch_id: skId,
               plane: liveSketch3D.planeType,
@@ -424,17 +599,8 @@ export function Tab3DWorkspace({
               draft_deg: liveSketch3D.draftDeg,
               symmetric: liveSketch3D.symmetric,
               apply_sketch_cuts: true,
-            }
-          : {
-              id: featId,
-              name: `Khoét trên ${liveSketch3D.label}`,
-              type: "extrude_cut",
-              sketch_id: skId,
-              plane: liveSketch3D.planeType,
-              custom_origin: liveSketch3D.planeType === "CUSTOM" ? liveSketch3D.origin : undefined,
-              custom_normal: liveSketch3D.planeType === "CUSTOM" ? norm : undefined,
-              through_all: liveSketch3D.throughAll,
-              depth_mm: Math.max(0.5, liveSketch3D.heightMm),
+              boolean_op: liveSketch3D.op === "boss" ? "add" : liveSketch3D.op,
+              body_name: liveSketch3D.op === "new_body" ? nextNewBodyName : undefined,
             };
     setFeatUndoStack((prev) => [...prev.slice(-24), features]);
     setFeatRedoStack([]);
@@ -1024,6 +1190,52 @@ export function Tab3DWorkspace({
         z_offset_mm: 0,
       };
       setDrillClickActive(false);
+    } else if (type === "boolean_combine") {
+      const bNames = Array.from(
+        new Set([
+          "Body1",
+          ...features
+            .filter((f) => f.body_name && f.body_name.trim())
+            .map((f) => f.body_name!.trim()),
+          "Body2",
+        ])
+      );
+      next = {
+        id,
+        name: "Tổ hợp khối 3D (Combine)",
+        type,
+        combine_op: "xor",
+        target_body: bNames[0] || "Body1",
+        tool_body: bNames[1] || "Body2",
+      };
+      setDrillClickActive(false);
+    } else if (type === "helix_sweep") {
+      next = {
+        id,
+        name: "Xoắn ốc / Vít me TR",
+        type,
+        profile_shape: "trapezoidal",
+        pitch_mm: 4.0,
+        height_mm: 36.0,
+        radius_mm: 6.0,
+        profile_w_mm: 1.6,
+        profile_h_mm: 1.5,
+        add_core_shaft: true,
+        lefthand: false,
+        z_offset_mm: 0,
+      };
+      setDrillClickActive(false);
+    } else if (type === "datum_plane") {
+      next = {
+        id,
+        name: "Mặt chuẩn (Datum Plane)",
+        type,
+        base_plane: "XY",
+        offset_mm: 20,
+        tilt_x_deg: 0,
+        tilt_y_deg: 0,
+      };
+      setDrillClickActive(false);
     } else {
       next = { id, name: "Đối xứng 3D (Mirror)", type, plane: "XZ" };
       setDrillClickActive(false);
@@ -1531,6 +1743,30 @@ export function Tab3DWorkspace({
           >
             <Settings2 size={12} color="#38bdf8" /> Bánh răng
           </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px", borderColor: "rgba(245,158,11,0.5)" }}
+            onClick={() => addFeature("boolean_combine")}
+            title="Tổ hợp 2 khối 3D độc lập hoặc giữa 2 chi tiết khác nhau (Union / Subtract / Intersect / XOR)"
+          >
+            <Combine size={12} color="#fbbf24" /> Tổ hợp 3D
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px" }}
+            onClick={() => addFeature("helix_sweep")}
+            title="Tạo trục vít me ren thang TR, ren tam giác ISO hoặc lò xo xoắn ốc 3D thật (bd.Helix)"
+          >
+            <RotateCw size={12} color="#a78bfa" /> Vít me / Xoắn
+          </button>
+          <button
+            className="btn"
+            style={{ padding: "5px 8px" }}
+            onClick={() => addFeature("datum_plane")}
+            title="Tạo mặt phẳng chuẩn tham chiếu (Datum Plane) dịch chuyển/nghiêng để vẽ trực tiếp"
+          >
+            <Layers size={12} color="#22d3ee" /> Mặt chuẩn
+          </button>
           <button className="btn" style={{ padding: "5px 8px" }} onClick={() => addFeature("mirror")}>
             <FlipHorizontal2 size={13} /> Đối xứng
           </button>
@@ -1743,6 +1979,101 @@ export function Tab3DWorkspace({
                 <Layers size={13} /> Cây tính năng 3D ({features.length})
               </div>
             </div>
+
+            {/* Solid Bodies Folder (SolidWorks Multi-Body Manager) */}
+            {(cadResponse?.bodies_metadata?.length ?? 0) > 0 && (
+              <div
+                style={{
+                  marginBottom: 8,
+                  padding: "6px 8px",
+                  borderRadius: 6,
+                  background: "rgba(168, 85, 247, 0.08)",
+                  border: "1px solid rgba(168, 85, 247, 0.35)",
+                  fontSize: 10.5,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 4,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ fontWeight: 700, color: "#d8b4fe" }}>
+                    Thân khối 3D ({cadResponse!.bodies_metadata!.length})
+                  </span>
+                  {cadResponse!.bodies_metadata!.length >= 2 && (
+                    <button
+                      className="btn"
+                      style={{ fontSize: 9.5, padding: "2px 6px", borderColor: "#f59e0b", color: "#fde68a" }}
+                      onClick={() => addFeature("boolean_combine")}
+                    >
+                      <Combine size={10} /> Tổ hợp 2 khối
+                    </button>
+                  )}
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                  {cadResponse!.bodies_metadata!.map((b) => (
+                    <span
+                      key={b.name}
+                      style={{
+                        padding: "2px 6px",
+                        borderRadius: 4,
+                        background: "#0f172a",
+                        border: "1px solid #334155",
+                        color: "#e2e8f0",
+                        fontSize: 10,
+                      }}
+                    >
+                      <b>{b.name}</b> ({b.volume_cm3.toFixed(1)} cm3)
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Feature Rollback Bar */}
+            {features.length >= 2 && (
+              <div
+                style={{
+                  marginBottom: 8,
+                  padding: "5px 8px",
+                  borderRadius: 6,
+                  background: "#0b111b",
+                  border: "1px solid #263143",
+                  fontSize: 10,
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 3,
+                }}
+              >
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                  <span style={{ color: "#94a3b8" }}>
+                    Thanh cuộn lịch sử (Rollback):{" "}
+                    <b style={{ color: "#7dd3fc" }}>
+                      {rollbackActiveCount === null ? features.length : rollbackActiveCount}/{features.length}
+                    </b>
+                  </span>
+                  {rollbackActiveCount !== null && rollbackActiveCount < features.length && (
+                    <button
+                      className="tool-btn"
+                      style={{ fontSize: 9.5, padding: "1px 5px" }}
+                      onClick={() => applyRollbackToCount(null)}
+                    >
+                      Mở hết
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="range"
+                  min={1}
+                  max={features.length}
+                  step={1}
+                  value={rollbackActiveCount === null ? features.length : Math.min(features.length, rollbackActiveCount)}
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    applyRollbackToCount(n >= features.length ? null : n);
+                  }}
+                />
+              </div>
+            )}
 
             {activePart.importedMeshKey && (
               <div
@@ -3103,6 +3434,244 @@ export function Tab3DWorkspace({
                       <option value="right">Mặt phải (+X)</option>
                     </select>
                   </label>
+                </div>
+              )}
+
+              {selectedFeature.type === "helix_sweep" && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                  <label className="field-label">
+                    <span>Biên dạng ren / xoắn ốc</span>
+                    <select
+                      className="select"
+                      value={selectedFeature.profile_shape ?? "trapezoidal"}
+                      onChange={(e) =>
+                        patchFeature(selectedFeature.id, {
+                          profile_shape: e.target.value as "trapezoidal" | "triangular" | "circle" | "rect",
+                        })
+                      }
+                    >
+                      <option value="trapezoidal">Ren thang TR / Vít me</option>
+                      <option value="triangular">Ren tam giác ISO</option>
+                      <option value="rect">Ren vuông truyền lực</option>
+                      <option value="circle">Lò xo tròn xoắn ốc</option>
+                    </select>
+                  </label>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                    <label className="field-label">
+                      <span>Bước p (mm)</span>
+                      <input type="number" step={0.5} min={0.8} className="input" value={selectedFeature.pitch_mm ?? 4} onChange={(e) => patchFeature(selectedFeature.id, { pitch_mm: Math.max(0.8, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Cao H (mm)</span>
+                      <input type="number" step={2} min={2} className="input" value={selectedFeature.height_mm ?? 36} onChange={(e) => patchFeature(selectedFeature.id, { height_mm: Math.max(2, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Bán kính R</span>
+                      <input type="number" step={0.5} min={1.5} className="input" value={selectedFeature.radius_mm ?? 6} onChange={(e) => patchFeature(selectedFeature.id, { radius_mm: Math.max(1.5, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Rộng răng</span>
+                      <input type="number" step={0.2} min={0.4} className="input" value={selectedFeature.profile_w_mm ?? 1.6} onChange={(e) => patchFeature(selectedFeature.id, { profile_w_mm: Math.max(0.4, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Cao răng</span>
+                      <input type="number" step={0.2} min={0.4} className="input" value={selectedFeature.profile_h_mm ?? 1.5} onChange={(e) => patchFeature(selectedFeature.id, { profile_h_mm: Math.max(0.4, Number(e.target.value)) })} />
+                    </label>
+                    <label className="field-label">
+                      <span>Dịch Z</span>
+                      <input type="number" step={1} className="input" value={selectedFeature.z_offset_mm ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { z_offset_mm: Number(e.target.value) })} />
+                    </label>
+                  </div>
+                  <div style={{ display: "flex", gap: 12, fontSize: 10.5 }}>
+                    <label className="check-row">
+                      <input type="checkbox" checked={selectedFeature.add_core_shaft ?? true} onChange={(e) => patchFeature(selectedFeature.id, { add_core_shaft: e.target.checked })} />
+                      Tạo lõi trục đặc
+                    </label>
+                    <label className="check-row">
+                      <input type="checkbox" checked={selectedFeature.lefthand ?? false} onChange={(e) => patchFeature(selectedFeature.id, { lefthand: e.target.checked })} />
+                      Ren trái
+                    </label>
+                  </div>
+                </div>
+              )}
+
+              {selectedFeature.type === "datum_plane" && (() => {
+                const logEntry = featureLog.find((l) => l.id === selectedFeature.id);
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
+                      <label className="field-label">
+                        <span>Mặt gốc</span>
+                        <select
+                          className="select"
+                          value={selectedFeature.base_plane ?? "XY"}
+                          onChange={(e) => patchFeature(selectedFeature.id, { base_plane: e.target.value as "XY" | "XZ" | "YZ" })}
+                        >
+                          <option value="XY">Mặt đáy XY</option>
+                          <option value="XZ">Mặt đứng XZ</option>
+                          <option value="YZ">Mặt cạnh YZ</option>
+                        </select>
+                      </label>
+                      <label className="field-label">
+                        <span>Khoảng dịch (mm)</span>
+                        <input type="number" step={2} className="input" value={selectedFeature.offset_mm ?? 20} onChange={(e) => patchFeature(selectedFeature.id, { offset_mm: Number(e.target.value) })} />
+                      </label>
+                      <label className="field-label">
+                        <span>Nghiêng X (deg)</span>
+                        <input type="number" step={5} className="input" value={selectedFeature.tilt_x_deg ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { tilt_x_deg: Number(e.target.value) })} />
+                      </label>
+                      <label className="field-label">
+                        <span>Nghiêng Y (deg)</span>
+                        <input type="number" step={5} className="input" value={selectedFeature.tilt_y_deg ?? 0} onChange={(e) => patchFeature(selectedFeature.id, { tilt_y_deg: Number(e.target.value) })} />
+                      </label>
+                    </div>
+                    <button
+                      className="btn btn-primary"
+                      style={{ fontSize: 10.5, justifyContent: "center" }}
+                      onClick={() => {
+                        const dOrig = logEntry?.datum_origin ?? [0, 0, selectedFeature.offset_mm ?? 20];
+                        const dNorm = logEntry?.datum_normal ?? [0, 0, 1];
+                        openInPlaceSketch("rect", "XY", dOrig, dNorm, selectedFeature.name);
+                      }}
+                    >
+                      <PenTool size={11} /> Vẽ trực tiếp trên mặt chuẩn này
+                    </button>
+                  </div>
+                );
+              })()}
+
+              {selectedFeature.type === "boolean_combine" && (() => {
+                const bodyCandidates = Array.from(
+                  new Set([
+                    "Body1",
+                    "Body2",
+                    ...features
+                      .filter((f) => f.body_name && f.body_name.trim())
+                      .map((f) => f.body_name!.trim()),
+                  ])
+                );
+                const otherParts = parts.filter((p) => p.id !== activePart.id);
+                return (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div style={{ fontSize: 10, color: "#fde68a" }}>
+                      Có thể tổ hợp 2 thân khối (Body) trong cùng chi tiết hoặc lấy 1 chi tiết khác (Cross-Part) để trừ/giao!
+                    </div>
+                    <label className="field-label">
+                      <span>Phép tổ hợp 3D</span>
+                      <select
+                        className="select"
+                        value={selectedFeature.combine_op ?? "xor"}
+                        onChange={(e) =>
+                          patchFeature(selectedFeature.id, {
+                            combine_op: e.target.value as "union" | "subtract" | "intersect" | "xor",
+                          })
+                        }
+                      >
+                        <option value="union">Hợp nhất (Union)</option>
+                        <option value="subtract">Trừ khối (Subtract: Target - Tool)</option>
+                        <option value="intersect">Lấy phần giao chung (Intersect)</option>
+                        <option value="xor">Cắt bỏ phần chồng giữa (XOR)</option>
+                      </select>
+                    </label>
+                    <label className="field-label">
+                      <span>Khối gốc (Target)</span>
+                      <select
+                        className="select"
+                        value={selectedFeature.target_body ?? bodyCandidates[0] ?? "Body1"}
+                        onChange={(e) => patchFeature(selectedFeature.id, { target_body: e.target.value })}
+                      >
+                        {bodyCandidates.map((bn) => (
+                          <option key={bn} value={bn}>{bn}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {otherParts.length > 0 && (
+                      <label className="field-label">
+                        <span>Hoặc dùng Chi tiết khác (Cross-Part)</span>
+                        <select
+                          className="select"
+                          value={selectedFeature.tool_part_id ?? ""}
+                          onChange={(e) =>
+                            patchFeature(selectedFeature.id, {
+                              tool_part_id: e.target.value || undefined,
+                            })
+                          }
+                        >
+                          <option value="">-- Dùng Body nội bộ --</option>
+                          {otherParts.map((op) => (
+                            <option key={op.id} value={op.id}>{op.name}</option>
+                          ))}
+                        </select>
+                      </label>
+                    )}
+                    {!selectedFeature.tool_part_id ? (
+                      <label className="field-label">
+                        <span>Khối công cụ (Tool Body)</span>
+                        <select
+                          className="select"
+                          value={selectedFeature.tool_body ?? bodyCandidates[1] ?? "Body2"}
+                          onChange={(e) => patchFeature(selectedFeature.id, { tool_body: e.target.value })}
+                        >
+                          {bodyCandidates.map((bn) => (
+                            <option key={bn} value={bn}>{bn}</option>
+                          ))}
+                        </select>
+                      </label>
+                    ) : (
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 4 }}>
+                        {(["dX", "dY", "dZ"] as const).map((lbl, idx) => (
+                          <label key={lbl} className="field-label">
+                            <span>{lbl} (mm)</span>
+                            <input
+                              type="number"
+                              step={1}
+                              className="input"
+                              value={(selectedFeature.tool_offset_mm ?? [0, 0, 0])[idx]}
+                              onChange={(e) => {
+                                const off: [number, number, number] = [...(selectedFeature.tool_offset_mm ?? [0, 0, 0])];
+                                off[idx] = Number(e.target.value) || 0;
+                                patchFeature(selectedFeature.id, { tool_offset_mm: off });
+                              }}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
+
+              {["extrude_boss", "revolve_boss", "loft_boss", "sweep_boss", "dome", "gear_involute", "helix_sweep"].includes(selectedFeature.type) && (
+                <div style={{ display: "flex", gap: 6, marginTop: 6, paddingTop: 6, borderTop: "1px solid #222a36" }}>
+                  <label className="field-label" style={{ flex: 1.4 }}>
+                    <span style={{ color: "#fbbf24", fontSize: 10 }}>Chế độ Boolean 3D</span>
+                    <select
+                      className="select"
+                      value={selectedFeature.boolean_op ?? "add"}
+                      onChange={(e) =>
+                        patchFeature(selectedFeature.id, {
+                          boolean_op: e.target.value as "add" | "cut" | "intersect" | "xor" | "new_body",
+                        })
+                      }
+                    >
+                      <option value="add">Cộng khối (+ Union)</option>
+                      <option value="cut">Cắt trừ (- Subtract)</option>
+                      <option value="intersect">Lấy phần giao (Intersect)</option>
+                      <option value="xor">Cắt bỏ phần chồng giữa (XOR)</option>
+                      <option value="new_body">Tách khối mới (New Body)</option>
+                    </select>
+                  </label>
+                  {(selectedFeature.boolean_op === "new_body" || selectedFeature.body_name) && (
+                    <label className="field-label" style={{ flex: 1 }}>
+                      <span style={{ fontSize: 10 }}>Tên khối</span>
+                      <input
+                        className="input"
+                        placeholder="vd: Body2"
+                        value={selectedFeature.body_name ?? ""}
+                        onChange={(e) => patchFeature(selectedFeature.id, { body_name: e.target.value })}
+                      />
+                    </label>
+                  )}
                 </div>
               )}
 
@@ -4642,6 +5211,8 @@ export function Tab3DWorkspace({
                   onUpdateLiveSketch3D={(updater) =>
                     setLiveSketch3D((prev) => (prev ? updater(prev) : prev))
                   }
+                  liveSketchTopology={liveSketchTopology}
+                  onTrim3DAtUv={(uv) => void handleTrim3DAtUv(uv)}
                   sketchAlignTick={sketchAlignTick}
                   focusCenter={physics?.com_mm}
                   focusSize={focusSize}
@@ -4681,23 +5252,43 @@ export function Tab3DWorkspace({
                   [
                     { id: "orbit", label: "Xoay 3D" },
                     { id: "line", label: "Đoạn thẳng" },
+                    { id: "arc", label: "Cung 3đ" },
                     { id: "rect", label: "Chữ nhật" },
                     { id: "circle", label: "Tròn" },
                     { id: "spline", label: "Cong kín" },
                     { id: "curved_wall", label: "Thành cong" },
                     { id: "slot", label: "Rãnh" },
                     { id: "iso_hole", label: "Lỗ ISO" },
+                    { id: "trim", label: "Cắt giao" },
                   ] as const
                 ).map((t) => (
                   <button
                     key={t.id}
                     className={`btn ${liveSketch3D.tool === t.id ? "btn-primary" : ""}`}
-                    style={{ fontSize: 10.5, padding: "3px 7px", whiteSpace: "nowrap" }}
+                    style={{
+                      fontSize: 10.5,
+                      padding: "3px 7px",
+                      whiteSpace: "nowrap",
+                      ...(t.id === "trim" && liveSketch3D.tool === "trim"
+                        ? { background: "#d97706", borderColor: "#f59e0b" }
+                        : {}),
+                    }}
                     onClick={() => setLiveSketch3D((p) => (p ? { ...p, tool: t.id, draftPts: [] } : p))}
                   >
                     {t.label}
                   </button>
                 ))}
+                {liveSketchFaceId !== null && (
+                  <button
+                    className="btn"
+                    style={{ fontSize: 10, padding: "3px 6px", borderColor: "#22d3ee", color: "#67e8f9", whiteSpace: "nowrap" }}
+                    disabled={liveBoolBusy}
+                    onClick={() => void handleConvertFaceEntities()}
+                    title="SolidWorks Convert Entities: chiếu toàn bộ biên dạng ngoài & lỗ từ mặt 3D đang chọn vào bản phác thảo"
+                  >
+                    Chiếu cạnh mặt
+                  </button>
+                )}
                 <span className="tool-divider" />
                 <button
                   className="btn"
@@ -4782,29 +5373,86 @@ export function Tab3DWorkspace({
                 <div style={{ fontSize: 9.5, color: "#94a3b8" }}>
                   Kéo mũi tên xanh ngay trên mô hình 3D hoặc nhập số chính xác bên dưới. Chuột phải để xoay góc nhìn.
                 </div>
-                <div className="segmented" style={{ width: "100%" }}>
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 3, width: "100%" }}>
                   <button
                     className={`seg-btn ${liveSketch3D.op === "boss" ? "active" : ""}`}
-                    style={{ flex: 1, fontSize: 10 }}
+                    style={{ fontSize: 9.5, justifyContent: "center", padding: "3px 4px" }}
                     onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "boss" } : p))}
                   >
                     + Khối
                   </button>
                   <button
                     className={`seg-btn ${liveSketch3D.op === "cut" ? "active" : ""}`}
-                    style={{ flex: 1, fontSize: 10 }}
+                    style={{ fontSize: 9.5, justifyContent: "center", padding: "3px 4px" }}
                     onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "cut" } : p))}
                   >
                     - Cắt
                   </button>
                   <button
+                    className={`seg-btn ${liveSketch3D.op === "intersect" ? "active" : ""}`}
+                    style={{
+                      fontSize: 9.5,
+                      justifyContent: "center",
+                      padding: "3px 4px",
+                      color: liveSketch3D.op === "intersect" ? "#67e8f9" : undefined,
+                    }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "intersect" } : p))}
+                  >
+                    Phần giao
+                  </button>
+                  <button
+                    className={`seg-btn ${liveSketch3D.op === "xor" ? "active" : ""}`}
+                    style={{
+                      fontSize: 9.5,
+                      justifyContent: "center",
+                      padding: "3px 4px",
+                      color: liveSketch3D.op === "xor" ? "#fde68a" : undefined,
+                    }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "xor" } : p))}
+                  >
+                    Cắt giữa
+                  </button>
+                  <button
+                    className={`seg-btn ${liveSketch3D.op === "new_body" ? "active" : ""}`}
+                    style={{
+                      fontSize: 9.5,
+                      justifyContent: "center",
+                      padding: "3px 4px",
+                      color: liveSketch3D.op === "new_body" ? "#d8b4fe" : undefined,
+                    }}
+                    onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "new_body" } : p))}
+                  >
+                    Khối mới
+                  </button>
+                  <button
                     className={`seg-btn ${liveSketch3D.op === "revolve" ? "active" : ""}`}
-                    style={{ flex: 1, fontSize: 10 }}
+                    style={{ fontSize: 9.5, justifyContent: "center", padding: "3px 4px" }}
                     onClick={() => setLiveSketch3D((p) => (p ? { ...p, op: "revolve" } : p))}
                   >
                     Xoay
                   </button>
                 </div>
+                {liveSketch3D.entities.length >= 2 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 3, padding: "5px 6px", borderRadius: 6, background: "rgba(245,158,11,0.08)", border: "1px solid rgba(245,158,11,0.35)" }}>
+                    <div style={{ fontSize: 9.5, color: "#fde68a", fontWeight: 600 }}>
+                      Tổ hợp 2D trước khi đùn ({liveSketch3D.entities.length} nét)
+                    </div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 3 }}>
+                      <button className="btn" style={{ fontSize: 9.5, padding: "2px 4px", justifyContent: "center" }} disabled={liveBoolBusy} onClick={() => void handleLiveSketchBoolean2D("union")}>
+                        Hợp biên
+                      </button>
+                      <button className="btn" style={{ fontSize: 9.5, padding: "2px 4px", justifyContent: "center" }} disabled={liveBoolBusy} onClick={() => void handleLiveSketchBoolean2D("subtract")}>
+                        Cắt hiệu
+                      </button>
+                      <button className="btn" style={{ fontSize: 9.5, padding: "2px 4px", justifyContent: "center" }} disabled={liveBoolBusy} onClick={() => void handleLiveSketchBoolean2D("intersect")}>
+                        Phần giao
+                      </button>
+                      <button className="btn" style={{ fontSize: 9.5, padding: "2px 4px", justifyContent: "center" }} disabled={liveBoolBusy} onClick={() => void handleLiveSketchBoolean2D("xor")}>
+                        Cắt giữa (XOR)
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 5 }}>
                   <label className="field-label">
                     <span>Cao/Sâu (mm)</span>

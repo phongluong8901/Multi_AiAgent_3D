@@ -356,6 +356,36 @@ export interface AssemblySceneItem {
   transparent?: boolean;
 }
 
+export interface SolidBodyMeta {
+  name: string;
+  volume_cm3: number;
+  bbox_min_mm: [number, number, number];
+  bbox_max_mm: [number, number, number];
+}
+
+export interface SketchTopologySegment {
+  id: string;
+  points: [number, number][];
+  midpoint: [number, number];
+  length_mm: number;
+  geom_type: string;
+}
+
+export interface SketchTopologyRegion {
+  id: string;
+  area_mm2: number;
+  centroid: [number, number];
+  outer_points: [number, number][];
+  hole_points: [number, number][][];
+}
+
+export interface SketchTopologyData {
+  ok: boolean;
+  intersections: [number, number][];
+  segments: SketchTopologySegment[];
+  regions: SketchTopologyRegion[];
+}
+
 export interface CadResponse extends CadMeshData {
   empty?: boolean;
   physics: PhysicsInfo | null;
@@ -369,11 +399,14 @@ export interface CadResponse extends CadMeshData {
   fasteners?: FastenersBundle;
   dfm_report?: DfmReport | null;
   drawing_2d?: Drawing2DProfile | null;
+  bodies_metadata?: SolidBodyMeta[];
   feature_log?: Array<{
     id: string;
     type: string;
     status: "OK" | "WARN" | "ERROR" | "SUPPRESSED";
     message: string;
+    datum_origin?: [number, number, number];
+    datum_normal?: [number, number, number];
   }>;
   cache?: {
     hit: boolean;
@@ -393,6 +426,8 @@ export type SketchEntityType =
   | "polygon"
   | "spline"
   | "curved_wall"
+  | "line"
+  | "arc"
   | "iso_hole";
 export type SketchEntityOp = "add" | "cut";
 
@@ -402,6 +437,11 @@ export interface SketchEntity {
   op: SketchEntityOp;
   x?: number;
   y?: number;
+  x2?: number;
+  y2?: number;
+  xm?: number;
+  ym?: number;
+  construction?: boolean;
   width?: number;
   height?: number;
   corner_radius?: number;
@@ -455,7 +495,10 @@ export type CadFeatureType =
   | "split_body"
   | "rib"
   | "revolve_cut"
-  | "gear_involute";
+  | "gear_involute"
+  | "boolean_combine"
+  | "helix_sweep"
+  | "datum_plane";
 
 export interface CadFeature {
   id: string;
@@ -478,6 +521,28 @@ export interface CadFeature {
   points?: [number, number][];
   radius_mm?: number;
   distance_mm?: number;
+  boolean_op?: "add" | "cut" | "intersect" | "xor" | "new_body";
+  body_name?: string;
+  combine_op?: "union" | "subtract" | "intersect" | "xor";
+  target_body?: string;
+  tool_body?: string;
+  tool_part_id?: string;
+  tool_offset_mm?: [number, number, number];
+  tool_rot_deg?: [number, number, number];
+  tool_part_payload?: {
+    name?: string;
+    sketches: CadSketch[];
+    features: CadFeature[];
+    offset_mm?: [number, number, number];
+    rot_deg?: [number, number, number];
+  };
+  pitch_mm?: number;
+  lefthand?: boolean;
+  add_core_shaft?: boolean;
+  base_plane?: "XY" | "XZ" | "YZ";
+  offset_mm?: number;
+  tilt_x_deg?: number;
+  tilt_y_deg?: number;
   edges?: "vertical" | "top" | "bottom" | "all" | "selected";
   edge_ids?: number[];
   wall_thickness_mm?: number;
@@ -489,7 +554,7 @@ export interface CadFeature {
   loft_sections?: LoftSectionSpec[];
   loft_axis?: "Z" | "X" | "Y";
   ruled?: boolean;
-  profile_shape?: "circle" | "ellipse" | "rect" | "sketch";
+  profile_shape?: "circle" | "ellipse" | "rect" | "sketch" | "trapezoidal" | "triangular";
   profile_w_mm?: number;
   profile_h_mm?: number;
   path_plane?: "XZ" | "YZ" | "XY";

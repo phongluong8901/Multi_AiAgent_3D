@@ -23,6 +23,7 @@ from typing import Any, Callable
 
 import numpy as np
 
+from engines.rust_accel import RUST_AVAILABLE, rust_lidar_raycast
 from engines.sim_mujoco.onnx_builder import build_mlp_onnx_bytes
 
 ALLOWED_SLAM_EXTS = {".onnx", ".npz", ".json", ".py"}
@@ -501,6 +502,10 @@ def _cast_lidar_vec(
     segs: np.ndarray,
     max_range_m: float,
 ) -> np.ndarray:
+    if RUST_AVAILABLE:
+        r_out = rust_lidar_raycast(pose, angles_rel, segs, max_range_m)
+        if r_out is not None:
+            return r_out
     ox, oy, yaw = pose
     world_ang = angles_rel + yaw
     dx = np.cos(world_ang)[:, None]  # (R, 1)
@@ -724,6 +729,7 @@ def evaluate_nav_policy(
         "policy_name": meta["name"],
         "format": meta["format"],
         "runtime_backend": backend,
+        "raycast_backend": "rust_native" if RUST_AVAILABLE else "numpy_vec",
         "frames": frames,
         "metrics": {
             "goal_reached": goal_reached,

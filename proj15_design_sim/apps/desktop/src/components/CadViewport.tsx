@@ -20,6 +20,7 @@ import type {
   EdgeMetadata,
   FastenerPlacement,
   PlacedAccessoryInstance,
+  SketchTopologyData,
 } from "../types/robocad";
 
 export type ViewportMode = "part" | "assembly";
@@ -133,6 +134,8 @@ interface Props {
   onSelectOriginPlane?: (plane: "XY" | "XZ" | "YZ") => void;
   liveSketch3D?: LiveSketch3DState | null;
   onUpdateLiveSketch3D?: (updater: (prev: LiveSketch3DState) => LiveSketch3DState) => void;
+  liveSketchTopology?: SketchTopologyData | null;
+  onTrim3DAtUv?: (uv: [number, number]) => void;
   sketchAlignTick?: number;
   focusCenter?: [number, number, number];
   focusSize?: number;
@@ -1743,6 +1746,8 @@ export function CadViewport({
   onSelectOriginPlane,
   liveSketch3D = null,
   onUpdateLiveSketch3D,
+  liveSketchTopology = null,
+  onTrim3DAtUv,
   sketchAlignTick = 0,
   focusCenter,
   focusSize,
@@ -2071,6 +2076,8 @@ export function CadViewport({
                   spanMm={Math.max(120, focusSize ?? 120)}
                   onUpdate={onUpdateLiveSketch3D}
                   onDraggingHandleChange={setSketchDraggingArrow}
+                  topology={liveSketchTopology}
+                  onTrim3DAtUv={onTrim3DAtUv}
                 />
                 <SketchCameraAligner
                   sketch={liveSketch3D}

@@ -492,3 +492,94 @@ export function runSmart2DDfmCheck(
   }
   return results;
 }
+
+export function joinOpenEntitiesToClosedPolygon(
+  entities: SketchEntity[],
+  selectedIds: string[],
+  tolMm = 2.0
+): { entities: SketchEntity[]; joinedCount: number; message: string } {
+  const selSet = new Set(selectedIds);
+  const candidates =
+    selectedIds.length >= 2
+      ? entities.filter(
+          (e) =>
+            selSet.has(e.id) &&
+            (e.type === "curved_wall" || e.type === "polygon" || e.type === "spline") &&
+            (e.points?.length ?? 0) >= 2
+        )
+      : entities.filter((e) => e.type === "curved_wall" && (e.points?.length ?? 0) >= 2);
+
+  if (candidates.length < 2) {
+    return {
+      entities,
+      joinedCount: 0,
+      message: "Chưa đủ nét hở (curved_wall / đoạn thẳng) để nối kín.",
+    };
+  }
+
+  const dist = (a: [number, number], b: [number, number]) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const used = new Set<string>([candidates[0].id]);
+  const chain: [number, number][] = candidates[0].points!.map((p) => [p[0], p[1]]);
+  let mergedAny = true;
+
+  while (mergedAny) {
+    mergedAny = false;
+    const head = chain[0];
+    const tail = chain[chain.length - 1];
+    for (const seg of candidates) {
+      if (used.has(seg.id) || !seg.points || seg.points.length < 2) continue;
+      const pts = seg.points;
+      const sStart = pts[0];
+      const sEnd = pts[pts.length - 1];
+
+      if (dist(tail, sStart) <= tolMm) {
+        for (let i = 1; i < pts.length; i++) chain.push([pts[i][0], pts[i][1]]);
+        used.add(seg.id);
+        mergedAny = true;
+      } else if (dist(tail, sEnd) <= tolMm) {
+        for (let i = pts.length - 2; i >= 0; i--) chain.push([pts[i][0], pts[i][1]]);
+        used.add(seg.id);
+        mergedAny = true;
+      } else if (dist(head, sEnd) <= tolMm) {
+        const prefix: [number, number][] = [];
+        for (let i = 0; i < pts.length - 1; i++) prefix.push([pts[i][0], pts[i][1]]);
+        chain.unshift(...prefix);
+        used.add(seg.id);
+        mergedAny = true;
+      } else if (dist(head, sStart) <= tolMm) {
+        const prefix: [number, number][] = [];
+        for (let i = pts.length - 1; i >= 1; i--) prefix.push([pts[i][0], pts[i][1]]);
+        chain.unshift(...prefix);
+        used.add(seg.id);
+        mergedAny = true;
+      }
+    }
+  }
+
+  if (used.size < 2 || chain.length < 3) {
+    return {
+      entities,
+      joinedCount: 0,
+      message: `Các nét chọn không chạm đầu mút nhau (dung sai ${tolMm.toFixed(1)} mm).`,
+    };
+  }
+
+  // Remove closing duplicate if already closed
+  if (chain.length > 3 && dist(chain[0], chain[chain.length - 1]) <= tolMm * 2.0) {
+    chain.pop();
+  }
+
+  const joinedPoly: SketchEntity = {
+    id: `join_${Math.random().toString(36).slice(2, 7)}`,
+    type: "polygon",
+    op: candidates[0].op,
+    points: chain.map(([x, y]) => [Number(x.toFixed(3)), Number(y.toFixed(3))]),
+  };
+
+  const remaining = entities.filter((e) => !used.has(e.id));
+  return {
+    entities: [...remaining, joinedPoly],
+    joinedCount: used.size,
+    message: `Đã nối ${used.size} nét thành 1 đa giác kín (${joinedPoly.points?.length ?? 0} đỉnh).`,
+  };
+}
