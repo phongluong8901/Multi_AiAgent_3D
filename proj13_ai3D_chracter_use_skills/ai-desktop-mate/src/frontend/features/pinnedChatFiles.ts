@@ -19,7 +19,7 @@ export interface PinnedChatFilesUiDeps {
 }
 
 export const MAX_PINNED_FILES = 5;
-export const DEFAULT_CHAT_PLACEHOLDER = 'Hỏi đáp hoặc kéo thả file vào Vịt để ghim xử lý...';
+export const DEFAULT_CHAT_PLACEHOLDER = 'Nhắn tin…';
 
 const pinnedFiles: PinnedChatFile[] = [];
 let deps: PinnedChatFilesUiDeps | null = null;
@@ -229,7 +229,7 @@ export function buildPinnedFilesPromptContext(isRichModel: boolean): string {
 }
 
 const DEFAULT_DWS_CHAT_PLACEHOLDER =
-  'Nhập yêu cầu cho Vịt AI, kéo thả/đính kèm tệp hoặc Ctrl+V dán ảnh chụp màn hình... Enter để gửi';
+  'Nhập câu hỏi, thả tệp hoặc dán ảnh…';
 
 function populatePinnedFilesBarElement(bar: HTMLElement): void {
   const latest = pinnedFiles[pinnedFiles.length - 1];

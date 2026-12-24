@@ -39,7 +39,7 @@ const CODE_LOG_EXTS = new Set([
   'html', 'css', 'sql', 'sh', 'ps1', 'yaml', 'yml', 'toml', 'log', 'err', 'trace',
 ]);
 const DATA_DOC_EXTS = new Set([
-  'csv', 'tsv', 'xlsx', 'xls', 'json', 'pdf', 'txt', 'md', 'docx', 'doc', 'srt', 'vtt', 'xml',
+  'csv', 'tsv', 'xlsx', 'xls', 'json', 'jsonl', 'ndjson', 'pdf', 'txt', 'md', 'docx', 'doc', 'srt', 'vtt', 'xml',
 ]);
 const STOPWORDS_EN = new Set([
   'about', 'above', 'after', 'again', 'against', 'all', 'also', 'always', 'among', 'another',
@@ -211,6 +211,7 @@ function renderDropzoneContent() {
   setStatusBox('');
 
   const names = currentItems.map(itemBaseName);
+  let activeItem = Math.max(0, currentItems.findIndex(item => DATA_DOC_EXTS.has(itemExt(item))));
   const exts = currentItems.map(itemExt);
   const osPaths = currentItems.filter((x): x is string => typeof x === 'string');
   const imgPaths = osPaths.filter((p) => IMAGE_EXTS.has(itemExt(p)));
@@ -249,6 +250,13 @@ function renderDropzoneContent() {
       chipsWrap.appendChild(chip);
     });
     summaryEl.appendChild(chipsWrap);
+    const chooser = document.createElement('select');
+    chooser.className = 'studio-input';
+    chooser.setAttribute('aria-label', 'Chọn tệp phân tích');
+    names.forEach((name, i) => chooser.add(new Option('Phân tích · ' + name, String(i))));
+    chooser.selectedIndex = activeItem;
+    chooser.onchange = () => { activeItem = chooser.selectedIndex; };
+    summaryEl.appendChild(chooser);
   } else if (osPaths.length === 1) {
     const pathSub = document.createElement('div');
     pathSub.className = 'sdz-summary-path';
@@ -284,11 +292,11 @@ function renderDropzoneContent() {
     },
   });
 
-  if (hasDataOrDoc || (!hasAnyImage && currentItems.length === 1)) {
+  if (hasDataOrDoc || hasAnyImage || currentItems.length > 0) {
     actions.push({
       id: 'open_dashboard',
-      title: 'Mở Dashboard Phân Tích & Biểu Đồ',
-      sub: 'Vẽ biểu đồ cột/tương quan, thống kê Min/Avg/Max & đọc bảng',
+      title: 'Phân tích tệp đã chọn',
+      sub: 'Tổng quan, hồ sơ dữ liệu, bảng và Power BI',
       accent: 'sky',
       iconSvg: SVG_CHART,
       run: async () => {
@@ -296,7 +304,7 @@ function renderDropzoneContent() {
         isBusyRunning = true;
         closeSmartDropzoneModal();
         try {
-          const analysis = await handleDroppedAnyFile(currentItems[0]);
+          const analysis = await handleDroppedAnyFile(currentItems[activeItem]);
           if (analysis) {
             hostRef?.openDashboard(analysis);
           }
@@ -318,7 +326,7 @@ function renderDropzoneContent() {
       isBusyRunning = true;
       closeSmartDropzoneModal();
       try {
-        const analysis = await handleDroppedAnyFile(currentItems[0]);
+        const analysis = await handleDroppedAnyFile(currentItems[activeItem]);
         if (analysis) {
           await summarizeLastIngestedFile(analysis);
         }
@@ -573,7 +581,7 @@ export function openSmartDropzoneForItems(items: Array<File | string>) {
     return;
   }
 
-  currentItems = items.slice(0, 12);
+  currentItems = [...new Set(items)].slice(0, 12);
   const modal = document.getElementById('smart-dropzone-modal');
   if (!modal) return;
 

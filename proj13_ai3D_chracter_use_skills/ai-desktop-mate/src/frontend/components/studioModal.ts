@@ -7,8 +7,7 @@ export const studioModalHtml = `
           <path d="M2 17l10 5 10-5"></path>
           <path d="M2 12l10 5 10-5"></path>
         </svg>
-        <span>3D Studio &amp; Cấu Hình Hệ Thống</span>
-        <span class="badge" style="background: rgba(52, 211, 153, 0.16); color: #6ee7b7; border-color: rgba(52, 211, 153, 0.35); font-size: 9.5px; text-transform: none;">[SQLite: mate_memory.db]</span>
+        <span>Studio 3D và cài đặt</span>
         <button id="studio-perf-hud-pill" class="badge" type="button" style="cursor: pointer; background: rgba(56, 189, 248, 0.16); color: #7dd3fc; border-color: rgba(56, 189, 248, 0.38); font-size: 9.5px; text-transform: none;" title="Bấm để bật/tắt nhanh Chế độ Tiết kiệm (Eco Mode)">[Balanced]</button>
       </div>
       <button id="btn-close-studio" class="icon-btn-tiny" type="button" title="Đóng Studio (Esc)">
@@ -31,6 +30,38 @@ export const studioModalHtml = `
     <div id="studio-tab-system" class="studio-tab-pane">
       <div class="studio-section" style="margin-bottom: 10px;">
         <div class="studio-section-title">Giao Diện, Âm Thanh &amp; Thông Báo</div>
+        <div class="studio-subcard studio-theme-card" style="margin-top: 0; margin-bottom: 8px;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Chế độ giao diện (Sáng / Tối)</span>
+            <span id="studio-theme-active-badge" class="badge" style="font-size: 9px; text-transform: none;">[Nền Tối]</span>
+          </div>
+          <div id="studio-theme-segmented" class="studio-theme-segmented" role="group" aria-label="Chọn chế độ giao diện Sáng hoặc Tối">
+            <button id="btn-cfg-theme-light" class="studio-theme-choice-btn" type="button" data-app-theme-choice="light" aria-pressed="false" title="Chuyển toàn bộ giao diện sang Nền Sáng">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="4"></circle>
+                <path d="M12 2v2"></path><path d="M12 20v2"></path>
+                <path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path>
+                <path d="M2 12h2"></path><path d="M20 12h2"></path>
+                <path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path>
+              </svg>
+              <span>Sáng</span>
+            </button>
+            <button id="btn-cfg-theme-dark" class="studio-theme-choice-btn active" type="button" data-app-theme-choice="dark" aria-pressed="true" title="Chuyển toàn bộ giao diện sang Nền Tối">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+              <span>Tối</span>
+            </button>
+            <button id="btn-cfg-theme-system" class="studio-theme-choice-btn" type="button" data-app-theme-choice="system" aria-pressed="false" title="Tự động đổi Sáng / Tối theo cài đặt Windows">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
+                <line x1="8" y1="21" x2="16" y2="21"></line>
+                <line x1="12" y1="17" x2="12" y2="21"></line>
+              </svg>
+              <span>Hệ thống</span>
+            </button>
+          </div>
+        </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;">
           <button id="btn-cfg-hide-all" class="action-btn" type="button">Ẩn Hết Bảng &amp; Chat</button>
           <button id="btn-cfg-show-ui" class="action-btn" type="button" style="border-color: rgba(56, 189, 248, 0.42); color: #bae6fd;">Hiện Lại Giao Diện</button>
@@ -97,7 +128,7 @@ export const studioModalHtml = `
       </div>
 
       <div class="studio-section" style="margin-bottom: 10px;">
-        <div class="studio-section-title">Lịch Tự Động Quét Radar &amp; Hiển Thị (Phút, nhập 0 để tắt)</div>
+        <div class="studio-section-title">Lịch quét radar · phút, nhập 0 để tắt</div>
         <div class="cfg-eng-highlight-box">
           <div class="cfg-schedule-row" style="margin-bottom: 5px;">
             <span style="font-size: 12.5px; font-weight: 700; color: #ddd6fe;">Học Tiếng Anh mỗi (phút):</span>
@@ -212,13 +243,46 @@ export const studioModalHtml = `
             </button>
           </div>
         </div>
+
+        <div class="studio-subcard" style="margin-top: 8px; margin-bottom: 0;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Tuyết Bồi Quanh Vịt (Real-time &amp; Setup)</span>
+            <span id="badge-weather-snow-pileup" class="badge" style="font-size: 9px; text-transform: none;">0% · 0/120p</span>
+          </div>
+          <div class="cfg-schedule-row" style="margin-top: 4px; margin-bottom: 6px;">
+            <span style="font-size: 11px;">Thời gian phủ kín (phút):</span>
+            <input id="input-cfg-snow-bury-min" class="studio-input" type="number" min="1" max="360" step="1" value="120" style="width: 68px;" />
+            <div style="display: flex; gap: 3px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snow-duration-min="1" style="padding: 2px 6px; font-size: 10px;">1p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="5" style="padding: 2px 6px; font-size: 10px;">5p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="30" style="padding: 2px 6px; font-size: 10px;">30p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="120" style="padding: 2px 6px; font-size: 10px;">2h</button>
+            </div>
+          </div>
+          <div class="slider-row" style="margin-top: 2px; margin-bottom: 6px;">
+            <div class="slider-label" style="margin-bottom: 3px;">
+              <span>Độ dày tuyết hiện tại (kéo giả lập hoặc xem dày dần real-time)</span>
+            </div>
+            <input id="range-cfg-snow-pileup" type="range" min="0" max="100" step="1" value="0" style="width: 100%; accent-color: #38bdf8;" />
+          </div>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="0" style="padding: 2px 7px; font-size: 10px;">0%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="25" style="padding: 2px 7px; font-size: 10px;">25%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="50" style="padding: 2px 7px; font-size: 10px;">50%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="75" style="padding: 2px 7px; font-size: 10px;">75%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="100" style="padding: 2px 7px; font-size: 10px;">100%</button>
+            </div>
+            <span style="font-size: 10px; color: var(--text-muted);">Rê chuột vào Vịt để phủi tuyết</span>
+          </div>
+        </div>
       </div>
     </div>
 
     <!-- TAB 2: NHÂN VẬT & SKIN -->
     <div id="studio-tab-avatar" class="studio-tab-pane" style="display: none;">
       <div class="studio-section" style="margin-bottom: 0;">
-        <div class="studio-section-title">Kho Nhân Vật 3D &amp; VRM Thực Tế</div>
+        <div class="studio-section-title">Nhân vật 3D và VRM</div>
         <div class="preset-list">
           <button id="preset-microduck-rl" class="preset-btn" type="button">
             <span>MicroDuck Real RL (MuJoCo + 11 ONNX Skills)</span>

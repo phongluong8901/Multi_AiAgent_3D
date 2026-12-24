@@ -1,6 +1,7 @@
 export const workspaceChatModalHtml = `
   <style>
     #duck-workspace-modal {
+      container-type: inline-size;
       position: fixed;
       top: 6vh;
       left: max(16px, calc(50vw - min(520px, 46vw)));
@@ -24,8 +25,8 @@ export const workspaceChatModalHtml = `
       height: 95vh !important;
     }
     .dws-header {
-      height: 46px;
-      padding: 0 12px;
+      height: 52px;
+      padding: 0 14px;
       background: rgba(22, 32, 54, 0.96);
       border-bottom: 1px solid rgba(148, 163, 184, 0.18);
       display: flex;
@@ -293,9 +294,10 @@ export const workspaceChatModalHtml = `
       min-width: 0;
     }
     .dws-msg {
+      flex-shrink: 0;
       max-width: min(780px, 88%);
-      font-size: 13px;
-      line-height: 1.6;
+      font-size: 14px;
+      line-height: 1.62;
       box-sizing: border-box;
       overflow-wrap: anywhere;
       word-break: break-word;
@@ -492,6 +494,45 @@ export const workspaceChatModalHtml = `
       align-items: flex-end;
       flex-shrink: 0;
     }
+    .dws-welcome {
+      width: min(520px,100%); margin: auto; padding: 22px 0; color: #f1f5f9;
+    }
+    .dws-welcome h2 { font-size: clamp(21px, 3cqw, 30px); letter-spacing: -.035em; margin: 0 0 20px; }
+    .dws-starters { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+    .dws-starters button {
+      display:flex; align-items:center; gap:12px; padding:15px 12px; font:inherit; font-size:13px;
+      text-align:left; color:#e5efff; background:#17243a; border:1px solid #2b405e; border-radius:12px; cursor:pointer;
+    }
+    .dws-starters svg { color:#80d6ff; flex:none; }
+    .dws-starters button:nth-child(even) svg { color:#a8a5ff; }
+    .dws-starters button:hover { background:#1e324f; border-color:#5791b9; }
+    #duck-workspace-modal .dws-input-bar {
+      margin:8px 16px 14px; padding:10px; border:1px solid #374b68; border-radius:16px; background:#131f33;
+    }
+    #duck-workspace-modal .dws-input-bar:focus-within { border-color:#72c7f3; box-shadow:0 0 0 3px #38bdf815; }
+    #duck-workspace-modal #dws-chat-input {
+      flex:1; min-width:0; resize:none; background:transparent; color:#f0f6ff;
+      font:inherit; font-size:14px; line-height:1.55; min-height:42px; max-height:145px;
+      border:none; outline:0; box-shadow:none; padding:9px 4px; box-sizing:border-box;
+    }
+    #duck-workspace-modal #dws-chat-input::placeholder { color:#9aafca; }
+    #duck-workspace-modal #btn-dws-send { border-radius:10px; background:#7dd3fc; color:#092439; border:0; }
+    #duck-workspace-modal #btn-dws-send:disabled { opacity:.58; }
+    #duck-workspace-modal .dws-quick-row { background:transparent; padding-top:10px; }
+    #duck-workspace-modal .dws-quick-row button { flex-shrink:0; }
+    #duck-workspace-modal button:focus-visible { outline:2px solid #7dd3fc; outline-offset:2px; }
+    #duck-workspace-modal .dws-chat-main { min-height:0; min-width:0; }
+    #dws-session-list .dws-list-item[hidden] { display:none; }
+    #dws-session-empty { margin: 5px 0; color:#abbcd3; font-size:12px; }
+    @container (max-width: 850px) {
+      .dws-starters { grid-template-columns:1fr; }
+      .dws-starters button { padding:10px; }
+      .dws-header { flex-wrap:wrap; height:auto; padding:7px 10px; }
+      .dws-tabs { order:3; width:100%; }
+      #duck-workspace-modal .dws-input-bar { margin:6px; padding:6px; gap:4px; }
+      .dws-sidebar { width:175px; padding:8px; }
+      #duck-workspace-modal #btn-dws-send { padding:0 10px !important; }
+    }
     /* TAB 2: UNIFIED SKILL & TOOL STUDIO */
     .dws-studio-shell {
       display: flex;
@@ -631,6 +672,29 @@ export const workspaceChatModalHtml = `
     }
   </style>
 
+  <template id="dws-welcome-template">
+    <div class="dws-welcome">
+      <h2>Bạn cần hỗ trợ gì?</h2>
+      <div class="dws-starters">
+        <button type="button" data-start="file">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 3h9l5 5v13H5zM14 3v6h5M8 17v-4m4 4v-6m4 6v-3"/></svg>
+          Phân tích tệp
+        </button>
+        <button type="button" data-start="web">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M10 9v11"/></svg>
+          Tạo ứng dụng web
+        </button>
+        <button type="button" data-prompt="Giúp tôi lên kế hoạch cho ">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18M9 15l2 2 4-4"/></svg>
+          Lên kế hoạch
+        </button>
+        <button type="button" data-prompt="Giải thích từng bước cách khắc phục lỗi sau: ">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M8 6l-6 6 6 6m8-12 6 6-6 6M14 4l-4 16"/></svg>
+          Tìm cách sửa lỗi
+        </button>
+      </div>
+    </div>
+  </template>
   <div id="duck-workspace-modal" style="display: none;">
     <div id="dws-drag-header" class="dws-header">
       <div class="dws-brand">
@@ -640,7 +704,7 @@ export const workspaceChatModalHtml = `
           <path d="M15 2v2M9 2v2M20 15h2M20 9h2M15 20v2M9 20v2M2 15h2M2 9h2"></path>
         </svg>
         <span class="dws-brand-title">Duck Workspace</span>
-        <span id="dws-tools-pill" class="badge" style="background: rgba(16, 185, 129, 0.16); color: #6ee7b7; font-size: 9.5px; white-space: nowrap;">[250+ SKILLS]</span>
+        <span id="dws-tools-pill" class="badge" style="background: rgba(16, 185, 129, 0.16); color: #6ee7b7; font-size: 9.5px; white-space: nowrap;">Đang tải…</span>
       </div>
 
       <div class="dws-tabs">
@@ -698,17 +762,18 @@ export const workspaceChatModalHtml = `
       <aside class="dws-sidebar">
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-            <span class="dws-sec-label" style="margin: 0;">Phiên Chat (SQLite)</span>
+            <span class="dws-sec-label" style="margin: 0;">Hội thoại</span>
             <button id="btn-dws-new-session" class="action-btn" type="button" style="padding: 2px 8px; font-size: 10.5px;">+ Mới</button>
           </div>
           <input id="inp-dws-session-search" class="studio-input" type="text" placeholder="Tìm phiên chat..." style="width: 100%; margin-bottom: 6px; padding: 4px 8px; font-size: 11px;" />
           <div id="dws-session-list" class="dws-list"></div>
+          <div id="dws-session-empty" hidden>Không tìm thấy phiên phù hợp.</div>
         </div>
 
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-bottom: 5px;">
             <span class="dws-sec-label" style="margin: 0; display: inline-flex; align-items: center; gap: 5px;">
-              <span>App / Web (Live)</span>
+              <span>Live Web</span>
               <span id="dws-live-apps-count" class="badge" style="font-size: 9px; padding: 1px 5px; background: rgba(56, 189, 248, 0.18); color: #7dd3fc;">0</span>
             </span>
             <div style="display: flex; gap: 3px;">
@@ -721,7 +786,7 @@ export const workspaceChatModalHtml = `
 
         <div>
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 5px;">
-            <span class="dws-sec-label" style="margin: 0;">Tệp Xuất Ra (outputs/)</span>
+            <span class="dws-sec-label" style="margin: 0;">Tệp đã xuất</span>
             <button id="btn-dws-refresh-outputs" class="action-btn" type="button" style="padding: 2px 7px; font-size: 10px;">Làm mới</button>
           </div>
           <div id="dws-output-list" class="dws-list"></div>
@@ -769,7 +834,7 @@ export const workspaceChatModalHtml = `
             </svg>
             <span id="dws-attach-count" class="dws-attach-count">0</span>
           </button>
-          <textarea id="dws-chat-input" class="studio-input" rows="2" style="flex: 1; resize: none; min-height: 42px; font-size: 12.5px;" placeholder="Nhập yêu cầu cho Vịt AI, kéo thả/đính kèm tệp hoặc Ctrl+V dán ảnh chụp màn hình... Enter để gửi"></textarea>
+          <textarea id="dws-chat-input" class="studio-input" rows="1" aria-label="Tin nhắn" placeholder="Nhập câu hỏi, thả tệp hoặc dán ảnh…" title="Enter để gửi · Shift + Enter để xuống dòng"></textarea>
           <button id="btn-dws-voice-ptt" class="action-btn" type="button" style="height: 42px; width: 42px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; border-color: rgba(192, 132, 252, 0.45); color: #c084fc;" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp (Ctrl+Space)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
               <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
@@ -779,7 +844,7 @@ export const workspaceChatModalHtml = `
             </svg>
           </button>
           <button id="btn-dws-send" class="studio-btn-primary" type="button" style="height: 42px; padding: 0 18px; font-weight: 600;">
-            Gửi Lệnh
+            Gửi
           </button>
         </div>
       </main>
@@ -805,6 +870,8 @@ export const workspaceChatModalHtml = `
 
             <div id="dws-existing-skill-box" style="display: none;">
               <div class="dws-sec-label">Chọn Skill Cần Sửa / Nâng Cấp</div>
+              <input id="dws-filter-skills" type="search" placeholder="Lọc theo tên skill hoặc pack…" aria-label="Lọc danh sách skill">
+              <div id="dws-skill-help" role="status">Chọn skill để xem hướng dẫn. Kiểm tra cả mã nguồn và tệp kiểm thử trước khi lưu.</div>
               <select id="dws-skill-select" class="studio-input" style="background: #0b1120; color: #f8fafc;"></select>
             </div>
 
@@ -871,7 +938,7 @@ export const workspaceChatModalHtml = `
         <div class="studio-tabs-bar" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 10px; flex-shrink: 0;">
           <button id="tab-btn-tf-packs" class="studio-tab-btn active" type="button">
             <span>Kho 6 Pack (BM25)</span>
-            <span id="tf-packs-count" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 6px; background: rgba(56, 189, 248, 0.2); color: #7dd3fc;">209</span>
+            <span id="tf-packs-count" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 6px; background: rgba(56, 189, 248, 0.2); color: #7dd3fc;">…</span>
           </button>
           <button id="tab-btn-tf-skills" class="studio-tab-btn" type="button">
             <span>Skill Đã Đóng Gói</span>
@@ -881,7 +948,7 @@ export const workspaceChatModalHtml = `
           <button id="tab-btn-tf-auto" class="studio-tab-btn" type="button">Tự Động Hóa &amp; CDP</button>
         </div>
 
-        <!-- SUB-PANE 1: 209 PACK SKILLS -->
+        <!-- SUB-PANE 1: PACK SKILLS -->
         <div id="tf-pane-packs" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
           <div class="studio-section" style="margin-bottom: 8px; flex-shrink: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">

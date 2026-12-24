@@ -296,6 +296,12 @@ function stepRealBlink(delta: number): number {
   return 0;
 }
 
+// Chỉ chia sẻ tư thế. MapLibre sở hữu bản sao hình học riêng và không khởi tạo MuJoCo lần hai.
+export function getMapRigSource() {
+  if (!realMounted || !realRootGroup?.userData.poseReady || !appState.microduckRlMode) return null;
+  return { id: realRootGroup.uuid, entries: realGeomEntries };
+}
+
 export function isRealMicroDuckMounted(): boolean {
   return realMounted && realRootGroup !== null;
 }
@@ -636,6 +642,7 @@ export function updateRealMicroDuckVisuals(
 ) {
   if (!realMounted || !realRootGroup) return;
 
+  realRootGroup.userData.poseReady = true;
   realRootGroup.scale.setScalar(appState.modelScale);
 
   const { rootXMj, rootYMj, geomXpos, geomXmat, bodyXpos, bodyXquat } = frame;

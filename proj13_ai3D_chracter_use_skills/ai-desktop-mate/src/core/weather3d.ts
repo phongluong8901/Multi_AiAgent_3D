@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SnowSpirit } from './snowSpirit';
 import { scene } from './scene';
 import { appState } from './state';
 import {
@@ -197,12 +198,20 @@ export function triggerWeatherRainbow3D(durationSec = 20) {
   appState.weatherRainbowTimer = Math.max(appState.weatherRainbowTimer, durationSec);
 }
 
+interface SnowPileupRefs {
+  root: THREE.Group;
+  baseRing: THREE.Group;
+  midBanks: THREE.Group;
+  topBuryDome: THREE.Group;
+}
+
 interface WeatherSceneRefs {
   skyAnchor: THREE.Group;
   groundCarpet: THREE.Group;
   mascotAnchor: THREE.Group;
   rainbowGroup: THREE.Group;
   rainbowMats: THREE.MeshBasicMaterial[];
+  snowPileup: SnowPileupRefs;
   cloud: THREE.Object3D | null;
   sunRays: THREE.Object3D | null;
   lightning: THREE.Object3D | null;
@@ -215,6 +224,21 @@ interface WeatherSceneRefs {
   lanterns: THREE.Object3D | null;
   heatHaze: THREE.Object3D | null;
   humidClouds: THREE.Object3D | null;
+}
+
+const SNOW_BURY_DURATION_STORAGE_KEY = 'mate_snow_bury_duration_min';
+const DEFAULT_SNOW_BURY_DURATION_MIN = 120; // 2 giờ mặc định
+
+function loadInitialSnowBuryDurationMin(): number {
+  try {
+    const raw = Number(localStorage.getItem(SNOW_BURY_DURATION_STORAGE_KEY));
+    if (Number.isFinite(raw) && raw >= 1) {
+      return Math.max(1, Math.min(360, Math.round(raw)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return DEFAULT_SNOW_BURY_DURATION_MIN;
 }
 
 let weatherPropGroup: THREE.Group | null = null;
@@ -231,6 +255,82 @@ let mascotVelX = 0;
 let mascotVelY = 0;
 let mascotFollowInit = false;
 let breathMistCooldown = 0;
+let snowBuryDurationMin = loadInitialSnowBuryDurationMin();
+let snowAccumSec = 0;
+let lastSnowWallMs = 0;
+let snowBrushPuffCooldown = 0;
+let snowManualPreviewHold = false;
+let snowPreviewGraceUntilMs = 0;
+let lastSnowUiEmitMs = 0;
+let lastSnowUiEmitKey = '';
+
+function emitSnowProgressEvent(force = false, isSnowingNow = true) {
+  if (typeof window === 'undefined') return;
+  const totalSec = Math.max(60, snowBuryDurationMin * 60);
+  const pct = Math.round(THREE.MathUtils.clamp((snowAccumSec / totalSec) * 100, 0, 100));
+  const elapsedMin = Math.round((snowAccumSec / 60) * 10) / 10;
+  const key = `${pct}|${elapsedMin}|${snowBuryDurationMin}|${isSnowingNow ? 1 : 0}`;
+  const now = performance.now();
+  if (!force && (key === lastSnowUiEmitKey || now - lastSnowUiEmitMs < 400)) return;
+  lastSnowUiEmitMs = now;
+  lastSnowUiEmitKey = key;
+  window.dispatchEvent(
+    new CustomEvent('weather-snow-pileup-progress', {
+      detail: {
+        percent: pct,
+        elapsedMin,
+        durationMin: snowBuryDurationMin,
+        isSnowing: isSnowingNow,
+      },
+    })
+  );
+}
+
+export function getSnowBuryDurationMin(): number {
+  return snowBuryDurationMin;
+}
+
+export function setSnowBuryDurationMin(minutes: number) {
+  const prevTotalSec = Math.max(60, snowBuryDurationMin * 60);
+  const prevRatio = THREE.MathUtils.clamp(snowAccumSec / prevTotalSec, 0, 1);
+  const clamped = Math.max(1, Math.min(360, Math.round(minutes)));
+  snowBuryDurationMin = clamped;
+  snowAccumSec = prevRatio * clamped * 60;
+  try {
+    localStorage.setItem(SNOW_BURY_DURATION_STORAGE_KEY, String(clamped));
+  } catch {
+    // ignore storage errors
+  }
+  emitSnowProgressEvent(true);
+}
+
+export function setSnowPileupProgressPct(percent: number | null) {
+  if (percent === null || percent <= 0) {
+    snowManualPreviewHold = false;
+    snowAccumSec = 0;
+    emitSnowProgressEvent(true);
+    return;
+  }
+  const clampedPct = Math.max(0, Math.min(100, percent));
+  const totalSec = Math.max(60, snowBuryDurationMin * 60);
+  snowAccumSec = (clampedPct / 100) * totalSec;
+  snowManualPreviewHold = true;
+  snowPreviewGraceUntilMs = performance.now() + 1500;
+  emitSnowProgressEvent(true);
+}
+
+export function getSnowPileupSnapshot(): {
+  percent: number;
+  elapsedMin: number;
+  durationMin: number;
+} {
+  const totalSec = Math.max(60, snowBuryDurationMin * 60);
+  return {
+    percent: Math.round(THREE.MathUtils.clamp((snowAccumSec / totalSec) * 100, 0, 100)),
+    elapsedMin: Math.round((snowAccumSec / 60) * 10) / 10,
+    durationMin: snowBuryDurationMin,
+  };
+}
 
 export function disposeWeather3D() {
   weatherFollowInit = false;
@@ -463,54 +563,6 @@ function buildUnderCloudPrecip3D(
   return drops;
 }
 
-function buildMiniSnowman3D(s: number): THREE.Group {
-  const snowman = new THREE.Group();
-  snowman.name = 'snowman';
-  snowman.position.set(0, 0, 0);
-  const snowMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85 });
-  const coalMat = new THREE.MeshBasicMaterial({ color: 0x0f172a });
-  const carrotMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.4 });
-  const scarfMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.65 });
-  const twigMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.9 });
-
-  const bodyLower = new THREE.Mesh(new THREE.SphereGeometry(14.5 * s, 14, 12), snowMat);
-  bodyLower.position.y = 14.5 * s;
-  const bodyHead = new THREE.Mesh(new THREE.SphereGeometry(10 * s, 14, 12), snowMat);
-  bodyHead.position.y = 35 * s;
-  const scarf = new THREE.Mesh(new THREE.TorusGeometry(8.5 * s, 2.3 * s, 8, 18), scarfMat);
-  scarf.rotation.x = Math.PI / 2;
-  scarf.position.y = 27 * s;
-
-  const btn1 = new THREE.Mesh(new THREE.SphereGeometry(1.4 * s, 8, 8), coalMat);
-  btn1.position.set(0, 18 * s, 14 * s);
-  const btn2 = new THREE.Mesh(new THREE.SphereGeometry(1.4 * s, 8, 8), coalMat);
-  btn2.position.set(0, 11 * s, 13.8 * s);
-
-  const armL = new THREE.Mesh(new THREE.CylinderGeometry(1 * s, 1.2 * s, 12 * s, 6), twigMat);
-  armL.position.set(-14 * s, 21 * s, 0);
-  armL.rotation.z = 0.85;
-  const armR = new THREE.Mesh(new THREE.CylinderGeometry(1 * s, 1.2 * s, 12 * s, 6), twigMat);
-  armR.position.set(14 * s, 21 * s, 0);
-  armR.rotation.z = -0.85;
-
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(2.1 * s, 8.5 * s, 8), carrotMat);
-  nose.rotation.x = Math.PI / 2;
-  nose.position.set(0, 35 * s, 11 * s);
-
-  const eyeL = new THREE.Mesh(new THREE.SphereGeometry(1.35 * s, 8, 8), coalMat);
-  eyeL.position.set(-3.4 * s, 37.5 * s, 8.8 * s);
-  const eyeR = new THREE.Mesh(new THREE.SphereGeometry(1.35 * s, 8, 8), coalMat);
-  eyeR.position.set(3.4 * s, 37.5 * s, 8.8 * s);
-
-  const hatBrim = new THREE.Mesh(new THREE.CylinderGeometry(11 * s, 11 * s, 1.6 * s, 16), coalMat);
-  hatBrim.position.y = 43.5 * s;
-  const hatTop = new THREE.Mesh(new THREE.CylinderGeometry(7.2 * s, 7.6 * s, 8 * s, 16), coalMat);
-  hatTop.position.y = 48 * s;
-
-  snowman.add(bodyLower, bodyHead, scarf, btn1, btn2, armL, armR, nose, eyeL, eyeR, hatBrim, hatTop);
-  return snowman;
-}
-
 function buildSeasonalMascot3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
   const anchor = new THREE.Group();
   anchor.name = 'mascotAnchor';
@@ -532,8 +584,7 @@ function buildSeasonalMascot3D(summary: ResolvedWeatherSummary, s: number): THRE
   anchor.add(shadowRing);
 
   if (isWinterPad) {
-    const sm = buildMiniSnowman3D(s * 0.82);
-    anchor.add(sm);
+    anchor.add(new SnowSpirit(s * 0.82));
     return anchor;
   }
 
@@ -694,6 +745,103 @@ function buildRainbow3D(s: number): { rainbowGroup: THREE.Group; rainbowMats: TH
     rainbowGroup.add(arc);
   }
   return { rainbowGroup, rainbowMats };
+}
+
+function buildSnowPileup3D(s: number): SnowPileupRefs {
+  const root = new THREE.Group();
+  root.name = 'snowPileupRoot';
+  root.visible = false;
+
+  const snowTopMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    emissive: 0xe0f2fe,
+    emissiveIntensity: 0.22,
+    roughness: 0.84,
+    metalness: 0.02,
+  });
+  const snowMidMat = new THREE.MeshStandardMaterial({
+    color: 0xf0f9ff,
+    emissive: 0xbae6fd,
+    emissiveIntensity: 0.14,
+    roughness: 0.9,
+    metalness: 0.02,
+  });
+  const snowShadeMat = new THREE.MeshStandardMaterial({
+    color: 0xe0f2fe,
+    emissive: 0x93c5fd,
+    emissiveIntensity: 0.08,
+    roughness: 0.94,
+    metalness: 0.01,
+  });
+
+  // Tầng 1: Vành tuyết bồi quanh chân vịt (lộ sớm khi tuyết bắt đầu rơi)
+  const baseRing = new THREE.Group();
+  baseRing.name = 'snowBaseRing';
+  const baseLobes: Array<[number, number, number, number, number, number, THREE.Material]> = [
+    [0, 5, 22, 34, 0.42, 0.72, snowTopMat],
+    [-30, 5, 18, 25, 0.46, 0.76, snowMidMat],
+    [30, 5, 18, 25, 0.46, 0.76, snowMidMat],
+    [-46, 3, 6, 19, 0.4, 0.78, snowShadeMat],
+    [46, 3, 6, 19, 0.4, 0.78, snowShadeMat],
+    [-22, 6, -24, 24, 0.48, 0.8, snowShadeMat],
+    [22, 6, -24, 24, 0.48, 0.8, snowShadeMat],
+    [0, 6, -28, 28, 0.5, 0.82, snowMidMat],
+  ];
+  for (const [x, y, z, r, sy, sz, mat] of baseLobes) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r * s, 14, 10), mat);
+    m.position.set(x * s, y * s, z * s);
+    m.scale.set(1.18, sy, sz);
+    baseRing.add(m);
+  }
+
+  // Tầng 2: Đống tuyết dày dâng cao bao quanh thân & hai bên cánh vịt
+  const midBanks = new THREE.Group();
+  midBanks.name = 'snowMidBanks';
+  const midLobes: Array<[number, number, number, number, number, number, THREE.Material]> = [
+    [0, 26, 26, 36, 0.78, 0.72, snowTopMat],
+    [-28, 24, 20, 29, 0.84, 0.78, snowMidMat],
+    [28, 24, 20, 29, 0.84, 0.78, snowMidMat],
+    [-40, 18, 8, 23, 0.72, 0.82, snowShadeMat],
+    [40, 18, 8, 23, 0.72, 0.82, snowShadeMat],
+    [0, 28, -22, 34, 0.82, 0.78, snowMidMat],
+  ];
+  for (const [x, y, z, r, sy, sz, mat] of midLobes) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r * s, 14, 12), mat);
+    m.position.set(x * s, y * s, z * s);
+    m.scale.set(1.12, sy, sz);
+    midBanks.add(m);
+  }
+
+  // Tầng 3: Mái vòm tuyết cao dần che phủ toàn thân và đầu vịt sau 2 giờ
+  const topBuryDome = new THREE.Group();
+  topBuryDome.name = 'snowTopBuryDome';
+  const topLobes: Array<[number, number, number, number, number, number, THREE.Material]> = [
+    [0, 56, 28, 42, 0.96, 0.78, snowTopMat],
+    [-26, 48, 22, 31, 0.92, 0.8, snowMidMat],
+    [26, 48, 22, 31, 0.92, 0.8, snowMidMat],
+    [0, 86, 24, 34, 0.88, 0.82, snowTopMat],
+    [-16, 76, 18, 24, 0.82, 0.78, snowMidMat],
+    [16, 76, 18, 24, 0.82, 0.78, snowMidMat],
+    [0, 108, 20, 24, 0.72, 0.8, snowTopMat],
+  ];
+  for (const [x, y, z, r, sy, sz, mat] of topLobes) {
+    const m = new THREE.Mesh(new THREE.SphereGeometry(r * s, 14, 12), mat);
+    m.position.set(x * s, y * s, z * s);
+    m.scale.set(1.08, sy, sz);
+    topBuryDome.add(m);
+  }
+
+  root.add(baseRing, midBanks, topBuryDome);
+  return { root, baseRing, midBanks, topBuryDome };
+}
+
+function isSnowAccumulationWeather(summary: ResolvedWeatherSummary): boolean {
+  return (
+    summary.season === 'winter' ||
+    summary.isCold ||
+    summary.precip === 'snow' ||
+    summary.precip === 'hail'
+  );
 }
 
 function buildGroundCarpet3D(summary: ResolvedWeatherSummary, s: number): THREE.Group {
@@ -941,8 +1089,9 @@ function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
   const groundCarpet = buildGroundCarpet3D(summary, s);
   const mascotAnchor = buildSeasonalMascot3D(summary, s);
   const { rainbowGroup, rainbowMats } = buildRainbow3D(s);
+  const snowPileup = buildSnowPileup3D(s);
 
-  group.add(rainbowGroup, groundCarpet, mascotAnchor, skyAnchor);
+  group.add(rainbowGroup, groundCarpet, mascotAnchor, snowPileup.root, skyAnchor);
 
   const initScale = appState.modelScale || 1.0;
   group.scale.setScalar(initScale);
@@ -956,6 +1105,7 @@ function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
     mascotAnchor,
     rainbowGroup,
     rainbowMats,
+    snowPileup,
     cloud: skyAnchor.getObjectByName('cloudFloat') ?? null,
     sunRays: skyAnchor.getObjectByName('sunRays') ?? null,
     lightning: skyAnchor.getObjectByName('lightning') ?? null,
@@ -975,7 +1125,8 @@ function animateWeatherMeshes(
   summary: ResolvedWeatherSummary,
   delta: number,
   s: number,
-  tNow: number
+  tNow: number,
+  emitParticle: WeatherParticleEmitter
 ) {
   if (!weatherPropGroup || !weatherRefs) return;
   weatherPropGroup.scale.setScalar(s);
@@ -1030,6 +1181,7 @@ function animateWeatherMeshes(
     mascotAnchor,
     rainbowGroup,
     rainbowMats,
+    snowPileup,
     cloud,
     sunRays,
     lightning,
@@ -1072,6 +1224,115 @@ function animateWeatherMeshes(
     appState.state === 'CLIMBING';
   groundCarpet.visible = !isAirborne;
 
+  // Tích tụ tuyết dày dần theo thời gian thực quanh chân vịt (mặc định 120 phút, setup được trong Cài đặt)
+  const nowWallMs = performance.now();
+  const realDtSec =
+    lastSnowWallMs > 0
+      ? Math.min(30, Math.max(0, (nowWallMs - lastSnowWallMs) / 1000))
+      : dt;
+  lastSnowWallMs = nowWallMs;
+
+  const totalBurySec = Math.max(60, snowBuryDurationMin * 60);
+  const isSnowing = isSnowAccumulationWeather(summary);
+  const dxCursor = appState.globalCursorX - appState.posX;
+  const dyCursor = appState.globalCursorY - (appState.posY - 72 * s);
+  const inDuckBounds = Math.abs(dxCursor) <= 72 * s && Math.abs(dyCursor) <= 92 * s;
+  let isCursorBlockedByPanel = false;
+  if (inDuckBounds && typeof document !== 'undefined') {
+    const topEl = document.elementFromPoint(appState.globalCursorX, appState.globalCursorY);
+    if (topEl && topEl.closest('.glass-panel')) {
+      isCursorBlockedByPanel = true;
+    }
+  }
+  const isCursorOnDuck =
+    inDuckBounds && !isCursorBlockedByPanel && nowWallMs >= snowPreviewGraceUntilMs;
+  const isClearedByMotion =
+    appState.state === 'DRAGGING' || appState.state === 'SWIMMING';
+
+  if (snowBrushPuffCooldown > 0) {
+    snowBrushPuffCooldown = Math.max(0, snowBrushPuffCooldown - dt);
+  }
+
+  if (isCursorOnDuck || isClearedByMotion) {
+    if (snowAccumSec > 0) {
+      const prevSec = snowAccumSec;
+      const clearRate = Math.max(120, totalBurySec * 1.85);
+      snowAccumSec = Math.max(0, snowAccumSec - dt * clearRate);
+      if (snowBrushPuffCooldown <= 0 && prevSec > totalBurySec * 0.005) {
+        snowBrushPuffCooldown = 0.065;
+        const burstRatio = Math.min(1, prevSec / Math.max(60, totalBurySec * 0.25));
+        const burstCount = 3 + Math.round(burstRatio * 5);
+        for (let i = 0; i < burstCount; i++) {
+          emitParticle({
+            x: appState.posX + (Math.random() - 0.5) * 76 * s,
+            y: appState.posY - (8 + Math.random() * (40 + burstRatio * 85)) * s,
+            z: 32,
+            vx: (Math.random() - 0.5) * 4.4,
+            vy: 1.4 + Math.random() * 2.4,
+            colorHex: Math.random() < 0.65 ? 0xffffff : 0xe0f2fe,
+            opacity: 0.92,
+            scale: 0.72 + Math.random() * 0.45,
+            maxLife: 0.65 + Math.random() * 0.35,
+          });
+        }
+      }
+      if (snowAccumSec <= 0) {
+        snowManualPreviewHold = false;
+      }
+      emitSnowProgressEvent(snowAccumSec <= 0, isSnowing);
+    }
+  } else if (isSnowing) {
+    // Luôn tiếp tục dày lên theo thời gian thực khi đang mùa Đông / trời lạnh / tuyết rơi
+    snowManualPreviewHold = false;
+    snowAccumSec = Math.min(totalBurySec, snowAccumSec + realDtSec);
+    emitSnowProgressEvent(false, true);
+  } else if (!snowManualPreviewHold && snowAccumSec > 0) {
+    snowAccumSec = Math.max(0, snowAccumSec - realDtSec * Math.max(6, totalBurySec * 0.025));
+    emitSnowProgressEvent(snowAccumSec <= 0, false);
+  } else {
+    emitSnowProgressEvent(false, false);
+  }
+
+  const rawSnowProgress = THREE.MathUtils.clamp(snowAccumSec / totalBurySec, 0, 1);
+  const footIntro = THREE.MathUtils.clamp(
+    snowAccumSec / Math.min(40, totalBurySec * 0.12),
+    0,
+    1
+  );
+  const showSnowPile =
+    !isAirborne &&
+    appState.state !== 'SWIMMING' &&
+    (footIntro > 0.01 || rawSnowProgress > 0.001);
+  snowPileup.root.visible = showSnowPile;
+  if (showSnowPile) {
+    // Tầng 1: Tuyết phủ quanh chân vịt xuất hiện sớm rồi dày và rộng dần theo thời gian thực
+    const baseVis = Math.min(1, footIntro * 0.42 + rawSnowProgress * 0.75);
+    const baseScaleXZ = 0.52 + baseVis * 0.72;
+    const baseScaleY = 0.22 + footIntro * 0.35 + rawSnowProgress * 1.18;
+    snowPileup.baseRing.visible = true;
+    snowPileup.baseRing.scale.set(baseScaleXZ, baseScaleY, baseScaleXZ);
+
+    // Tầng 2: Tuyết dâng cao bao quanh chân, bụng, cánh
+    const midProgress = THREE.MathUtils.clamp((rawSnowProgress - 0.03) / 0.62, 0, 1);
+    snowPileup.midBanks.visible = midProgress > 0.005;
+    if (snowPileup.midBanks.visible) {
+      const midXZ = 0.48 + midProgress * 0.68;
+      const midY = 0.14 + midProgress * 1.24;
+      snowPileup.midBanks.scale.set(midXZ, midY, midXZ);
+      snowPileup.midBanks.position.y = -10 + midProgress * 16;
+    }
+
+    // Tầng 3: Mái vòm tuyết dâng cao che kín toàn thân & đầu vịt đạt 100% khi đủ thời gian setup
+    const topProgress = THREE.MathUtils.clamp((rawSnowProgress - 0.28) / 0.72, 0, 1);
+    snowPileup.topBuryDome.visible = topProgress > 0.005;
+    if (snowPileup.topBuryDome.visible) {
+      const topXZ = 0.42 + topProgress * 0.76;
+      const topY = 0.12 + topProgress * 1.18;
+      snowPileup.topBuryDome.scale.set(topXZ, topY, topXZ);
+      snowPileup.topBuryDome.position.y = -24 + topProgress * 32;
+    }
+  }
+
   // 7-color Rainbow after rain
   const rainbowVisible = appState.weatherRainbowTimer > 0 && summary.timeOfDay !== 'night';
   rainbowGroup.visible = rainbowVisible;
@@ -1113,8 +1374,18 @@ function animateWeatherMeshes(
       }
     });
   }
-  if (snowman) {
-    snowman.rotation.z = Math.sin(tNow * 2.4) * 0.05;
+  if (snowman instanceof SnowSpirit) {
+    snowman.updateTime(Date.now(),tNow);
+  } else if (snowman) {
+    // Đổi nhịp theo giờ tại máy, kể cả sau khi ngủ đông hoặc đổi múi giờ.
+    const minute = Math.floor(Date.now() / 60000);
+    if (snowman.userData.minute !== minute) {
+      const clock = new Date();
+      const progress = (clock.getHours() * 60 + clock.getMinutes()) / 1440;
+      snowman.userData.minute = minute;
+      snowman.userData.tempo = 1.8 - 0.6 * Math.cos(progress * Math.PI * 2);
+    }
+    snowman.rotation.z = Math.sin(tNow * snowman.userData.tempo) * 0.05;
   }
   if (vortex) {
     vortex.rotation.y += delta * 8.5;
@@ -1185,7 +1456,7 @@ function emitWeatherParticlesAndReactions(
   const { precip, season, timeOfDay, isMonsoonWind, windKmh, isHumidMist, isBlazingHot, tempC } = summary;
   const windVx = isMonsoonWind ? 3.2 + Math.min(3.0, windKmh * 0.07) : windKmh >= 12 ? 0.9 : -0.35;
 
-  // 1. Precipitation Particles (Hail / Snow / Rain / Drizzle)
+  // 1. Precipitation Particles (Hail / Snow / Rain / Drizzle) — giữ nguyên hiệu ứng tuyết rơi gốc
   if (precip !== 'none') {
     const rate = precip === 'rain' ? 22 : precip === 'hail' ? 18 : precip === 'drizzle' ? 14 : 9;
     if (Math.random() < delta * rate) {
@@ -1387,6 +1658,6 @@ export function updateWeather3D(
   ensureWeatherSceneProps(summary);
 
   const tNow = performance.now() * 0.001;
-  animateWeatherMeshes(summary, delta, s, tNow);
+  animateWeatherMeshes(summary, delta, s, tNow, emitParticle);
   emitWeatherParticlesAndReactions(summary, delta, s, tNow, emitParticle, emitRipple);
 }

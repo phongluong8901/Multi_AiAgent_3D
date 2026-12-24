@@ -437,6 +437,10 @@ fn collect_native_uia_with_elements(
             let Some(ct_name) = uia_control_type_name(ct_id) else {
                 continue;
             };
+            // Không đọc tên hoặc giá trị của ô mật khẩu kể cả khi app đã đăng nhập.
+            if el.CurrentIsPassword().map(|b| b.as_bool()).unwrap_or(true) {
+                continue;
+            }
             let name = el
                 .CurrentName()
                 .map(|b| b.to_string())
@@ -464,12 +468,16 @@ fn collect_native_uia_with_elements(
                 .CurrentAutomationId()
                 .map(|b| b.to_string())
                 .unwrap_or_default();
-            let value = el
+            let value = if matches!(ct_name, "Edit" | "ComboBox") {
+                String::new()
+            } else {
+                el
                 .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                 .ok()
                 .and_then(|vp| vp.CurrentValue().ok())
                 .map(|b| b.to_string())
-                .unwrap_or_default();
+                .unwrap_or_default()
+            };
 
             idx += 1;
             let info = UiaElementInfo {

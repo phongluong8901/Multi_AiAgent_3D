@@ -102,6 +102,8 @@ pub struct PackRouteResult {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct PackExecResult {
+    #[serde(default)]
+    pub module_name: String,
     pub ok: bool,
     pub tool_name: String,
     pub pack: String,
@@ -1440,6 +1442,12 @@ fn build_mcp_server_entries(
 }
 
 #[tauri::command]
+pub fn pack_get_tool_count(pack_state: State<'_, SkillPackState>) -> Result<usize, String> {
+    let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
+    Ok(guard.entries.len())
+}
+
+#[tauri::command]
 pub fn pack_get_catalog(pack_state: State<'_, SkillPackState>) -> Result<PackCatalogSummary, String> {
     let guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
     let mut packs: HashMap<String, usize> = HashMap::new();
@@ -1585,7 +1593,7 @@ pub fn pack_route_skills(
     let mut guard = pack_state.inner.lock().map_err(|e| e.to_string())?;
     let total_indexed = guard.entries.len();
     let python_available = guard.python_exe.is_some();
-    let k = top_k.unwrap_or(8).clamp(2, 12);
+    let k = top_k.unwrap_or(8).clamp(2, 28);
     let candidate_k = (k * 4).clamp(16, 48);
 
     let cache_key = format!(
@@ -1656,7 +1664,7 @@ pub fn pack_route_skills(
     let mut prompt_lines = Vec::new();
     if !ranked.is_empty() && python_available {
         prompt_lines.push(format!(
-            "KHO SKILL PROJ11 ({} tools san sang - da dinh tuyen BM25 Top-{} sat nhat voi yeu cau):",
+            "Danh mục có {} công cụ đã lập chỉ mục. Top {} kết quả phù hợp:",
             total_indexed,
             ranked.len()
         ));
@@ -1723,7 +1731,7 @@ pub fn pack_route_skills(
             ));
         }
         prompt_lines.push(
-            "Cach goi Skill Pack: [TOOL:pack_skill:{\"tool\":\"<tool_name>\",\"args\":{...}}] hoac chay chuoi nhieu buoc: [TOOL:pack_pipeline:{\"steps\":[{\"tool\":\"...\",\"args\":{...}}]}] hoac tim them tu 209 tools: [TOOL:discover_tools:{\"query\":\"...\"}]".to_string(),
+            "Cach goi Skill Pack: [TOOL:pack_skill:{\"tool\":\"<tool_name>\",\"args\":{...}}] hoac chay chuoi nhieu buoc: [TOOL:pack_pipeline:{\"steps\":[{\"tool\":\"...\",\"args\":{...}}]}] hoac tim them trong danh muc: [TOOL:discover_tools:{\"query\":\"...\"}]".to_string(),
         );
     }
 
@@ -2689,6 +2697,7 @@ pub fn execute_single_pack_tool_sync(
             record_skill_health(pack_state, &entry.tool_name, false, duration_ms);
             return Ok(PackExecResult {
                 ok: false,
+                module_name: entry.module_name,
                 tool_name: entry.tool_name,
                 pack: entry.pack,
                 mem_ref: String::new(),
@@ -2710,6 +2719,7 @@ pub fn execute_single_pack_tool_sync(
             record_skill_health(pack_state, &entry.tool_name, false, duration_ms);
             return Ok(PackExecResult {
                 ok: false,
+                module_name: entry.module_name,
                 tool_name: entry.tool_name,
                 pack: entry.pack,
                 mem_ref: String::new(),
@@ -2783,6 +2793,7 @@ pub fn execute_single_pack_tool_sync(
 
     Ok(PackExecResult {
         ok,
+        module_name: entry.module_name,
         tool_name: entry.tool_name,
         pack: entry.pack,
         mem_ref,

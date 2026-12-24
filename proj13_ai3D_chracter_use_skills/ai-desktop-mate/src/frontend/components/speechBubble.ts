@@ -1,23 +1,13 @@
 export const speechBubbleHtml = `
   <!-- CỤM THOẠI & CHAT GỌN DUCK AI MATE -->
   <div id="speech-bubble" class="glass-panel duck-speech-balloon">
-    <!-- HEADER ĐIỀU KHIỂN & TRẠNG THÁI AI (GỌN GÀNG, KHÔNG TRÀN VIỀN) -->
     <div class="bubble-header">
-      <div class="bubble-header-left">
-        <span class="badge badge-duck-tag"><span class="duck-live-dot" aria-hidden="true"></span>[DUCK]</span>
-        <span id="llm-badge" class="badge badge-chat-tag">[LLM: ...]</span>
-        <span id="duck-mood-indicator" class="badge badge-mood-tag" style="display: none;">Live</span>
-      </div>
-      <div class="bubble-header-right">
-        <button id="btn-open-rich-workspace" class="btn-expand-history" type="button" title="Mở Trung Tâm Hội Thoại &amp; Xưởng Skill AI" style="border-color: rgba(56, 189, 248, 0.55); color: #7dd3fc;">
-          Mở Rộng
-        </button>
-        <button id="btn-minimize-bubble" class="icon-btn-tiny" type="button" title="Thu nhỏ khung chat nhanh">
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <line x1="5" y1="12" x2="19" y2="12"></line>
-          </svg>
-        </button>
-      </div>
+      <span class="bubble-grip" aria-hidden="true"></span>
+      <span id="llm-badge" hidden></span>
+      <span id="duck-mood-indicator" hidden></span>
+      <button id="btn-minimize-bubble" type="button" aria-label="Thu nhỏ" title="Thu nhỏ">
+        <svg viewBox="0 0 20 20" width="16" height="16" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M5 10h10"/></svg>
+      </button>
     </div>
 
     <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
@@ -27,14 +17,14 @@ export const speechBubbleHtml = `
           <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
         </svg>
       </span>
-      <span id="bubble-thinking-label" class="thinking-label">Duck AI đang suy luận...</span>
+      <span id="bubble-thinking-label" class="thinking-label">Đang suy nghĩ…</span>
       <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
     </div>
 
     <!-- KHUNG THOẠI CHÍNH & CẢNH BÁO TÀI NGUYÊN / TƯƠNG TÁC -->
     <div class="bubble-dialogue-card">
       <div id="bubble-content" class="bubble-text">
-        Quạc quạc! Tớ là Duck AI Manager. Hãy click vào Chrome hoặc bất kỳ cửa sổ nào để tớ tương tác nhé!
+        Bạn muốn mình giúp gì?
       </div>
 
       <div id="suggestion-actions" style="display: none; gap: 6px; margin-top: 8px;">
@@ -117,13 +107,16 @@ export const speechBubbleHtml = `
 
     <!-- KHUNG NHẬP HỎI ĐÁP & RA LỆNH NHANH -->
     <div class="bubble-input-row">
-      <input id="bubble-input" class="bubble-input" type="text" placeholder="Hỏi nhanh, kéo thả file hoặc Ctrl+V dán ảnh..." />
-      <input id="any-file-input" type="file" multiple accept=".pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.log,.md" style="display: none;" />
+      <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn tin…" />
+      <input id="any-file-input" type="file" multiple accept=".docx,.pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.jsonl,.ndjson,.log,.md" style="display: none;" />
       <button id="btn-feed-file-btn" class="bubble-btn-file" type="button" title="Chọn hoặc kéo thả file vào Vịt để ghim vào thanh chat">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-          <polyline points="17 8 12 3 7 8"></polyline>
-          <line x1="12" y1="3" x2="12" y2="15"></line>
+          <path d="m20 11-9 9a6 6 0 1 1-8-9l9-9a4 4 0 1 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/>
+        </svg>
+      </button>
+      <button id="btn-open-rich-workspace" type="button" title="Mở rộng trò chuyện" aria-label="Mở rộng trò chuyện">
+        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M14 4h6v6m0-6-7 7m-3 9H4v-6m0 6 7-7"/>
         </svg>
       </button>
       <button id="btn-voice-ptt" class="bubble-btn-file" type="button" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp với Vịt AI (Ctrl+Space)">
@@ -136,8 +129,7 @@ export const speechBubbleHtml = `
       </button>
       <button id="btn-send-msg" class="bubble-btn-send" type="button" title="Gửi tin nhắn">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="22" y1="2" x2="11" y2="13"></line>
-          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+          <path d="M12 20V4m-7 7 7-7 7 7"/>
         </svg>
       </button>
     </div>
@@ -301,7 +293,7 @@ export const speechBubbleHtml = `
           <div id="fd-stats-grid" class="fd-stats-grid"></div>
         </div>
         <div id="fd-corr-section" class="fd-section" style="display: none;">
-          <div class="fd-sec-label">CẶP CỘT TƯƠNG QUAN MẠNH NHẤT (PEARSON TOÀN FILE)</div>
+          <div class="fd-sec-label">CẶP CỘT TƯƠNG QUAN MẠNH NHẤT (PEARSON TRÊN DỮ LIỆU ĐÃ NẠP)</div>
           <div id="fd-corr-list" class="fd-corr-list"></div>
         </div>
       </div>

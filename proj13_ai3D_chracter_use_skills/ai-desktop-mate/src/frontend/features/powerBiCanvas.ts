@@ -1,3 +1,4 @@
+import { isDocumentExcerpt } from './powerQueryEngine';
 import '../styles/powerbi-studio.css';
 import { IngestedFileAnalysis } from '../../core/types';
 import {
@@ -474,8 +475,12 @@ export function renderPowerBiCanvas(
   const abortCtrl = new AbortController();
   canvasListenerMap.set(container, abortCtrl);
 
-  const rawCols = analysis.columns || [];
-  const rawRows = analysis.sample_rows || [];
+  const excerpt = isDocumentExcerpt(analysis.file_type, analysis.columns || []);
+  const rawCols = excerpt ? [...analysis.columns, 'Số từ', 'Số ký tự'] : analysis.columns || [];
+  const rawRows = excerpt ? (analysis.sample_rows || []).map(row => {
+    const text = row[1] || '';
+    return [...row, String(text.split(/\s+/).filter(Boolean).length), String(text.length)];
+  }) : analysis.sample_rows || [];
   if (!rawCols.length || !rawRows.length) {
     container.innerHTML = `<div class="pbi-empty">File này không chứa dữ liệu dạng bảng (CSV/Excel/JSON) để mở Power BI Desktop Studio.</div>`;
     return;
@@ -1414,7 +1419,7 @@ export function renderPowerBiCanvas(
     const growthDeltaText =
       tiGlobal.growthPct !== null
         ? `${tiGlobal.growthPct >= 0 ? '+' : ''}${tiGlobal.growthPct.toFixed(1)}%`
-        : `${curPage.visuals.length} visual`;
+        : 'Chưa đủ dữ liệu';
 
     const computeMetricForKpi = (rows: string[][], colIdx: number, agg: AggMode): number => {
       if (colIdx < 0) return rows.length;
@@ -1510,7 +1515,7 @@ export function renderPowerBiCanvas(
         sharePct >= 50 ? 'pos' : 'neu',
         `${sharePct.toFixed(0)}%`,
         sharePct,
-        `Toàn tập: ${escHtml(fmtNum(totalAll.val))}`
+        `Đã nạp · ${escHtml(fmtNum(totalAll.val))}`
       ),
       avg: renderCustomOrDefaultKpi(
         'avg',
@@ -1548,13 +1553,13 @@ export function renderPowerBiCanvas(
         'Tăng trưởng & Dự báo',
         tiGlobal.growthPct !== null
           ? `${tiGlobal.growthPct >= 0 ? '+' : ''}${tiGlobal.growthPct.toFixed(1)}%`
-          : `${state.pages.length} Trang`,
+          : '—',
         growthDeltaClass,
         growthDeltaText,
         null,
         tiGlobal.growthPct !== null
           ? `${escHtml(tiGlobal.growthLabel)} • R2=${tiGlobal.r2 !== null ? tiGlobal.r2.toFixed(2) : '--'}`
-          : `${curPage.visuals.length} biểu đồ`
+          : state.dateCol < 0 ? 'Chọn cột ngày' : 'Cần hai kỳ liên tiếp và kỳ gốc khác 0'
       ),
     };
     const kpiStripHtml = state.kpiOrder.map((k) => kpiCardMap[k]).join('');
@@ -2768,13 +2773,14 @@ export function renderPowerBiCanvas(
     // ==================== FULL WINDOWS POWER BI SHELL ====================
     container.innerHTML = `
       <div class="pbi-win-shell ${state.themeMode === 'dark' ? 'pbi-theme-dark' : ''}">
+        ${excerpt ? '<div class="duck-data-scope">Thống kê từ và ký tự trên từng đoạn đã trích xuất.</div>' : analysis.row_count > rawRows.length ? '<div class="duck-data-scope sample">Báo cáo trên mẫu ' + rawRows.length.toLocaleString('vi-VN') + ' trong ' + analysis.row_count.toLocaleString('vi-VN') + ' dòng đầu vào.</div>' : ''}
         <!-- TOP RIBBON HEADER + Q&A COPILOT OMNIBOX -->
         <div class="pbi-ribbon-head">
           <div class="pbi-brand-pill">
             <span class="pbi-brand-icon">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="12" width="4" height="9" rx="1"/><rect x="10" y="7" width="4" height="14" rx="1"/><rect x="16" y="3" width="4" height="18" rx="1"/></svg>
             </span>
-            <span>Power BI Studio</span>
+            <span>Power BI · ${filteredRows.length.toLocaleString('vi-VN')} / ${allRows.length.toLocaleString('vi-VN')} dòng</span>
           </div>
 
           <div class="pbi-undo-group">

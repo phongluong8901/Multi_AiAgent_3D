@@ -1,24 +1,11 @@
+import { toolNote } from './toolNotes';
 /**
  * Lazy-loaded MCP Control Center, Tool Playground & LLM Telemetry Dashboard.
  * Strictly zero emojis; uses clean inline SVGs.
  */
 import { invoke } from '@tauri-apps/api/core';
 
-interface McpServerItem {
-  name: string;
-  enabled: boolean;
-  command?: string;
-  args?: string[];
-  transport?: string;
-  tool_count?: number;
-}
-
-interface PackCatalogSkill {
-  tool_name: string;
-  pack?: string;
-  description?: string;
-  source?: string;
-}
+import type { McpServerConfigEntry, PackCatalogSummary, PackExecResult, PackSkillEntry } from '../../core/types';
 
 interface LlmTelemetrySnapshot {
   total_requests: number;
@@ -42,7 +29,12 @@ interface LlmTelemetrySnapshot {
 }
 
 let modalEl: HTMLDivElement | null = null;
-let cachedTools: PackCatalogSkill[] = [];
+let cachedTools: PackSkillEntry[] = [];
+let indexedTools: string[] = [];
+
+function searchText(value: string) {
+  return value.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[_-]+/g, ' ');
+}
 
 function esc(raw: unknown): string {
   return String(raw ?? '')
@@ -113,6 +105,7 @@ function ensureModal(): HTMLDivElement {
         <input id="mcc-pg-search" type="text" placeholder="Lọc tool MCP / Skill (vd: mcp_..., weather, finance)..." style="flex:1;min-width:220px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#f1f5f9;font-size:12.5px;" />
         <select id="mcc-pg-select" style="flex:1.2;min-width:260px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.92);color:#f1f5f9;font-size:12.5px;"></select>
       </div>
+      <span id="mcc-pg-count" style="font-size:11px;color:#7dd3fc" aria-live="polite"></span>
       <div id="mcc-pg-desc" style="font-size:12px;color:#94a3b8;min-height:18px;"></div>
       <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:10px;flex:1;min-height:280px;">
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -229,7 +222,7 @@ async function loadServersTab() {
   if (!listEl) return;
   try {
     const [servers, poolStatus] = await Promise.all([
-      invoke<McpServerItem[]>('pack_get_mcp_servers').catch(() => [] as McpServerItem[]),
+      invoke<McpServerConfigEntry[]>('pack_get_mcp_servers'),
       invoke<Record<string, unknown>>('pack_get_mcp_pool_status').catch(() => ({} as Record<string, unknown>)),
     ]);
     const idleW = Number((poolStatus as Record<string, unknown>).workers_idle ?? 0);
@@ -250,7 +243,7 @@ async function loadServersTab() {
           <strong style="font-size:13px;color:#f8fafc;">${esc(s.name)}</strong>
           <button data-mcc-toggle="${esc(s.name)}" data-mcc-enabled="${s.enabled ? '1' : '0'}" type="button" style="padding:3px 9px;border-radius:999px;border:none;font-size:11px;font-weight:600;cursor:pointer;background:${s.enabled ? 'rgba(16,185,129,0.22)' : 'rgba(148,163,184,0.18)'};color:${s.enabled ? '#6ee7b7' : '#94a3b8'};">${s.enabled ? 'Đang bật' : 'Đã tắt'}</button>
         </div>
-        <div style="font-size:11.5px;color:#94a3b8;word-break:break-all;">${esc(s.command || s.transport || 'stdio')} ${esc((s.args || []).slice(0, 2).join(' '))}</div>
+        <div style="font-size:11.5px;color:#94a3b8;word-break:break-all;">${s.tool_count.toLocaleString('vi-VN')} công cụ · ${esc(s.script)}</div>
       </div>`
       )
       .join('');
@@ -261,9 +254,11 @@ async function loadServersTab() {
         const cur = btn.dataset.mccEnabled === '1';
         btn.disabled = true;
         try {
-          await invoke('pack_update_mcp_server', { serverName: name, enabled: !cur });
+          await invoke('pack_update_mcp_server', { name, enabled: !cur });
+          window.dispatchEvent(new Event('duck-catalog-changed'));
           await loadServersTab();
-        } catch {
+        } catch (error) {
+          if (sumEl) sumEl.textContent = '[ERROR] ' + String(error);
           btn.disabled = false;
         }
       });
@@ -274,13 +269,17 @@ async function loadServersTab() {
 }
 
 async function loadPlaygroundTab() {
-  if (cachedTools.length === 0) {
-    try {
-      const cat = await invoke<{ skills?: PackCatalogSkill[] }>('pack_get_catalog');
-      cachedTools = Array.isArray(cat?.skills) ? cat.skills : [];
-    } catch {
-      cachedTools = [];
-    }
+  const status = ensureModal().querySelector('#mcc-pg-status');
+  if (status) status.textContent = 'Đang tải danh mục…';
+  try {
+    const catalog = await invoke<PackCatalogSummary>('pack_get_catalog');
+    cachedTools = catalog.entries;
+    indexedTools = cachedTools.map(t => searchText([t.tool_name, t.pack, t.description, toolNote(t.tool_name, t.pack, t.params)].join(' ')));
+    if (status) status.textContent = '';
+  } catch (error) {
+    cachedTools = [];
+    indexedTools = [];
+    if (status) status.textContent = '[ERROR] ' + String(error);
   }
   renderPlaygroundOptions();
 }
@@ -290,12 +289,20 @@ function renderPlaygroundOptions() {
   const q = ((el.querySelector('#mcc-pg-search') as HTMLInputElement | null)?.value || '').trim().toLowerCase();
   const sel = el.querySelector('#mcc-pg-select') as HTMLSelectElement | null;
   if (!sel) return;
-  const filtered = cachedTools
-    .filter((t) => !q || t.tool_name.toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q))
-    .slice(0, 120);
+  const words = searchText(q).split(/\s+/).filter(Boolean);
+  const matches = cachedTools.filter((_, index) => words.every(w => indexedTools[index].includes(w)));
+  const filtered = matches.slice(0, 120);
+  const count = el.querySelector('#mcc-pg-count');
+  if (count) count.textContent = filtered.length < matches.length
+    ? `Hiện ${filtered.length} / ${matches.length.toLocaleString('vi-VN')} kết quả · Gõ thêm để lọc`
+    : `${matches.length} kết quả`;
+  const selected = sel.value;
   sel.innerHTML = filtered
     .map((t) => `<option value="${esc(t.tool_name)}">${esc(t.tool_name)}</option>`)
     .join('');
+  if (filtered.some(item => item.tool_name.toLowerCase() === q)) {
+    sel.value = filtered.find(item => item.tool_name.toLowerCase() === q)!.tool_name;
+  } else if (filtered.some(item => item.tool_name === selected)) sel.value = selected;
   updatePlaygroundDesc();
 }
 
@@ -305,7 +312,10 @@ function updatePlaygroundDesc() {
   const descEl = el.querySelector('#mcc-pg-desc');
   if (!sel || !descEl) return;
   const found = cachedTools.find((t) => t.tool_name === sel.value);
-  descEl.textContent = found ? `[${found.pack || found.source || 'tool'}] ${found.description || ''}` : '';
+  const args = found?.params.map(p => p.name + (p.required ? '*' : '') + ' (' + p.param_type + ')');
+  descEl.textContent = found
+    ? `[${found.pack} · ${found.risk_level}] ${found.description}\n${toolNote(found.tool_name, found.pack, found.params)}\n${args?.length ? ' · ' + args.join(', ') : ''}`
+    : 'Không có công cụ phù hợp.';
 }
 
 async function runPlaygroundTool() {
@@ -319,26 +329,35 @@ async function runPlaygroundTool() {
   if (!toolName) return;
   const argsJson = argsEl.value.trim() || '{}';
   try {
-    JSON.parse(argsJson);
+    const args = JSON.parse(argsJson);
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Cần một đối tượng JSON.');
+    const required = cachedTools.find(t => t.tool_name === toolName)?.params.filter(p => p.required) ?? [];
+    const missing = required.filter(p => !Object.prototype.hasOwnProperty.call(args, p.name));
+    if (missing.length) {
+      if (statusEl) statusEl.textContent = 'Thiếu tham số bắt buộc: ' + missing.map(p => p.name).join(', ');
+      return;
+    }
   } catch (e) {
     if (statusEl) statusEl.textContent = `[ERROR] JSON không hợp lệ: ${String(e)}`;
     return;
   }
   const t0 = performance.now();
+  const runButton = el.querySelector<HTMLButtonElement>('#mcc-pg-run');
+  if (runButton?.disabled) return;
+  if (runButton) runButton.disabled = true;
+  outEl.textContent = '';
   if (statusEl) statusEl.textContent = '[RUNNING] Đang thực thi...';
   try {
-    const res = await invoke<unknown>('pack_execute_skill', {
-      toolName,
-      argsJson,
-      workingMemoryJson: '{}',
-    });
+    const res = await invoke<PackExecResult>('pack_execute_skill', { toolName, argsJson });
     const ms = Math.round(performance.now() - t0);
-    if (statusEl) statusEl.textContent = `[OK] ${ms} ms`;
+    if (statusEl) statusEl.textContent = `[${res.ok ? "OK" : "ERROR"}] ${toolName} · ${ms} ms`;
     outEl.textContent = typeof res === 'string' ? res : JSON.stringify(res, null, 2);
   } catch (err) {
     const ms = Math.round(performance.now() - t0);
     if (statusEl) statusEl.textContent = `[ERR] ${ms} ms`;
     outEl.textContent = String(err);
+  } finally {
+    if (runButton) runButton.disabled = false;
   }
 }
 
@@ -403,8 +422,10 @@ async function loadTelemetryTab() {
   }
 }
 
-export function openMcpControlCenter(initialTab: 'servers' | 'playground' | 'telemetry' = 'servers') {
+export function openMcpControlCenter(initialTab: 'servers' | 'playground' | 'telemetry' = 'servers', tool?: string) {
   const el = ensureModal();
+  const search = el.querySelector<HTMLInputElement>('#mcc-pg-search');
+  if (search && tool) search.value = tool;
   el.style.display = 'flex';
   switchTab(initialTab);
 }

@@ -3972,6 +3972,13 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     applyEngTheme(activeEngTheme === 'light' ? 'dark' : 'light');
   });
 
+  window.addEventListener('app-theme-changed', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ resolved?: EngTheme; syncStudios?: boolean }>).detail;
+    if (detail?.syncStudios && (detail.resolved === 'light' || detail.resolved === 'dark')) {
+      applyEngTheme(detail.resolved);
+    }
+  });
+
   document.getElementById('btn-eng-minimize')?.addEventListener('click', () => {
     setEngMinimizedMode();
   });

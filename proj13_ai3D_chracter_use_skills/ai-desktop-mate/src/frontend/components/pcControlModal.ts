@@ -24,6 +24,19 @@ export const pcControlModalHtml = `
     </div>
 
     <div id="pc-pane-main">
+      <details id="pc-window-reader" class="studio-section" style="padding:12px;margin-bottom:10px">
+        <summary style="cursor:pointer;font-weight:600;color:#9ce7da">Hỗ trợ trong ứng dụng đang mở</summary>
+        <div class="url-row" style="margin:10px 0;gap:6px">
+          <select class="studio-input" aria-label="Cửa sổ cần đọc" style="min-width:0;flex:1"></select>
+          <button type="button" class="action-btn" data-refresh>Làm mới</button>
+        </div>
+        <small role="status" style="display:block;line-height:1.5"></small>
+        <textarea class="studio-input" aria-label="Nhãn giao diện, có thể chỉnh sửa" hidden rows="5" style="width:100%;margin:6px 0"></textarea>
+        <div class="url-row" style="gap:6px;margin-top:8px">
+          <button type="button" class="action-btn" data-read disabled>Đọc nhãn cửa sổ</button>
+          <button type="button" class="studio-btn-primary" data-use disabled>Đưa vào nháp chat</button>
+        </div>
+      </details>
     <!-- PHẦN 1: GOOGLE & MỞ NHANH ỨNG DỤNG -->
     <div class="studio-section" style="margin-bottom: 10px;">
       <div class="studio-section-title">Google Search &amp; Mở Nhanh Web / Ứng Dụng</div>

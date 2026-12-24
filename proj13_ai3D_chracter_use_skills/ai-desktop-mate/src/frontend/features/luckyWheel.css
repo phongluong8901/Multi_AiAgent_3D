@@ -1,0 +1,92 @@
+#lucky-wheel {
+  position:fixed; z-index:10040; inset:50% auto auto 50%; transform:translate(-50%,-50%);
+  width:min(756px,calc(100vw - 24px)); max-height:calc(100vh - 24px); overflow:auto;
+  color:#f7f6ff; background:#191823; border:1px solid #484456; border-radius:24px;
+  font:14px/1.45 "Segoe UI",system-ui,sans-serif; box-shadow:0 24px 60px #0b071b5c;
+  pointer-events:auto; scrollbar-width:thin; isolation:isolate; container-type:inline-size;
+}
+#lucky-wheel [hidden], #lucky-wheel[hidden] {display:none!important}
+#lucky-wheel :is(button,textarea,select,input) {font:inherit; color:inherit; pointer-events:auto;}
+#lucky-wheel :is(button,select,input) {cursor:pointer}
+#lucky-wheel button {display:inline-flex;justify-content:center;align-items:center;gap:6px;background:none;border:none;border-radius:10px;padding:5px;font-weight:600;transition:background-color .15s,color .15s}
+#lucky-wheel button:disabled {opacity:.55;cursor:default}
+#lucky-wheel button:hover:not(:disabled) {background-color:#ffffff12;color:white}
+#lucky-wheel :focus-visible {outline:2px solid #af9bff;outline-offset:1px}
+.lw-top,.lw-row {display:flex;align-items:center;gap:8px}
+.lw-top {padding:14px 20px;gap:11px;position:sticky;top:0;background:#1c1b29;border-bottom:1px solid #ffffff0f;z-index:3}
+.lw-top strong {font-size:17px;font-weight:650;letter-spacing:-.35px}
+.lw-logo {display:grid;place-items:center;color:#ffe3a4;background:#ffe2a414;border-radius:11px;width:32px;height:32px}
+#lucky-wheel .lw-close {margin-left:auto;color:#b9b7c9}
+.lw-layout {display:grid;grid-template-columns:1.24fr 1fr}
+.lw-stage {position:relative;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:36px 24px 24px;
+  background:radial-gradient(ellipse at 48% 42%, #483967 0%, #29243f 50%, #1b192b 82%)}
+.lw-stage::before {content:'';position:absolute;inset:0;opacity:.45;pointer-events:none;
+  background-image:radial-gradient(#fff9 1px,transparent 1.4px),radial-gradient(#ffeca9 1px,transparent 1.5px);
+  background-size:53px 57px,98px 89px;background-position:0 0,13px 22px;mask-image:linear-gradient(black 40%,transparent 87%)}
+.lw-orbit {position:relative;width:min(100%,334px);aspect-ratio:1;padding:7px;border-radius:50%;
+  background:linear-gradient(135deg,#d8c9ff,#514777 38%,#9984d9 79%,#f5edff);
+  box-shadow:0 6px 0 #413664,0 14px 30px #10092f99,0 0 0 8px #bdadff0c,0 0 0 9px #b69eff22}
+.lw-orbit canvas {display:block;position:static!important;width:100%!important;height:100%!important;pointer-events:none;box-shadow:0 0 0 2px #272039;border-radius:50%;background:#29263b}
+.lw-hub {position:absolute;inset:40%;background:linear-gradient(150deg,#433a5d,#1d1b32);border-radius:100%;border:3px solid #fff6d7;box-shadow:0 4px 9px #10072b66;display:grid;place-items:center}
+.lw-hub svg {width:86%}
+.lw-pin {position:absolute;top:-5%;left:43.5%;width:13%;filter:drop-shadow(0 4px 3px #24112c55)}
+.lw-confetti {position:absolute;top:50%;left:50%;width:6px;height:10px;border-radius:2px}
+.lw-stage output {max-width:100%;margin:21px 0 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:20px;font-weight:650;letter-spacing:-.4px}
+.lw-result {color:#ffdb92}
+#lucky-wheel .lw-spin {width:min(244px,90%);padding:12px 24px;gap:9px;font-size:16px;border-radius:16px;background:#ffdb91;color:#2b2038;box-shadow:inset 0 1px 0 #fff8,0 4px 0 #c58750,0 10px 20px #0b082c44}
+#lucky-wheel .lw-spin:hover:not(:disabled){background:#ffe5ac;color:#241836}
+#lucky-wheel .lw-spin:active:not(:disabled){transform:translateY(2px)}
+.lw-config {min-width:0;padding:21px 24px;display:flex;flex-direction:column;border-left:1px solid #ffffff0c}
+.lw-row {justify-content:space-between;font-size:13px;font-weight:600}
+#lucky-wheel .lw-row button {font-size:12px;color:#c8b5ff}
+.lw-row svg {width:15px;height:15px}
+.lw-row small {color:#b8adce;background:#ffffff0e;padding:2px 6px;border-radius:7px;margin-left:4px;font-weight:500}
+#lucky-wheel select,#lucky-wheel textarea {background:#242230;border:1px solid #413c51;border-radius:12px;padding:10px;min-width:0;width:100%;user-select:text}
+#lucky-wheel select {margin:6px 0 17px;font-weight:600}
+#lucky-wheel textarea,.lw-options {height:272px;margin-top:6px;overflow:auto;scrollbar-width:thin;scrollbar-color:#544d6a transparent}
+#lucky-wheel textarea {line-height:1.95;resize:none}
+.lw-options>div {height:34px;border-bottom:1px solid #ffffff0a;display:flex;align-items:center;gap:10px}
+.lw-options>div::before {content:'';background:var(--swatch);width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.lw-options span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#lucky-wheel .lw-options button {margin-left:auto;color:#88859b;padding:4px}
+.lw-options svg {height:15px;width:15px}
+.lw-excluded {opacity:.52;text-decoration:line-through}
+.lw-hint {color:#bbb5cc;font-size:12px;min-height:26px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:6px 0}
+.lw-foot {border-top:1px solid #ffffff15;padding-top:11px;margin-top:auto}
+.lw-foot label {display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:500}
+.lw-foot input {accent-color:#b8a3ff;width:16px;height:16px;margin:0}
+@container (max-width:600px) {
+  .lw-layout {grid-template-columns:1fr}
+  .lw-orbit {max-width:218px}
+  .lw-stage {padding:24px 18px 18px}
+  .lw-stage output {margin:14px 0 9px;font-size:17px}
+  #lucky-wheel textarea,.lw-options {height:150px}
+  .lw-config {padding:12px 20px}
+}
+/* Game là cửa sổ riêng trong desktop. */
+body #lucky-wheel {border-radius:26px;box-shadow:var(--mate-depth),0 24px 64px #192c4b25}
+#lucky-wheel .lw-top {background:#ffffff52;border-bottom:1px solid #5a6a8d18}
+#lucky-wheel .lw-logo {color:#ffffff;background:linear-gradient(145deg,#94a7ff,#7457ed);box-shadow:0 2px 5px #7965ef29,inset 0 1px #ffffff5c}
+#lucky-wheel .lw-close {background:#52668416;color:#425069;border-radius:50%;width:27px;height:27px}
+#lucky-wheel .lw-close svg {width:15px}
+#lucky-wheel .lw-stage {background:radial-gradient(circle at 68% 18%,#fff4c299,transparent 44%),radial-gradient(ellipse at 22% 70%,#bfe5ffcc,transparent 58%),linear-gradient(150deg,#e2d9ff88,#cbd5ff66)}
+#lucky-wheel .lw-stage::before {opacity:.65;background-size:43px 43px,79px 71px}
+#lucky-wheel .lw-orbit {background:linear-gradient(135deg,#ffffff,#ffffff80 60%,#f8faff);padding:8px;box-shadow:0 4px 1px #9babc440,0 16px 34px #364e8e39,0 0 0 9px #ffffff35,0 0 0 10px #ffffff99}
+#lucky-wheel .lw-orbit canvas {background:#d9deee;box-shadow:0 0 0 1px #51618b15}
+#lucky-wheel .lw-hub {background:linear-gradient(145deg,#fff,#f7f9ff);box-shadow:0 4px 14px #273e6b4d;border-color:#ffffffbd}
+#lucky-wheel .lw-hub svg {filter:drop-shadow(0 2px 1px #b15b1922)}
+#lucky-wheel .lw-result {color:#105bbd}
+#lucky-wheel .lw-spin {background:linear-gradient(180deg,#328bff,#0868e8);color:white;border-radius:24px;font-weight:600;box-shadow:inset 0 1px 1px #ffffff85,0 6px 14px #0075ff32}
+#lucky-wheel .lw-spin:hover:not(:disabled){color:white;background:#0567df}
+#lucky-wheel .lw-config {background:#ffffff4d;border-left:1px solid #fff8}
+#lucky-wheel .lw-row button {color:#1463c8}
+#lucky-wheel .lw-row button:hover:not(:disabled),#lucky-wheel .lw-close:hover {background:#3260b514;color:#0646ae}
+#lucky-wheel :focus-visible {outline:2px solid #247bff80;outline-offset:2px}
+#lucky-wheel .lw-row small {color:#49556d;background:#1e426b12}
+#lucky-wheel select,#lucky-wheel textarea {background-color:#ffffff8f;border:1px solid #52698c21;color:#253451;box-shadow:0 1px 3px #2336710c}
+#lucky-wheel select option {background:white}
+#lucky-wheel .lw-options>div,#lucky-wheel .lw-foot {border-color:#5167871a}
+#lucky-wheel .lw-options>div::before {box-shadow:inset 0 0 0 1px #33446315}
+#lucky-wheel .lw-hint {color:#56627a}
+#lucky-wheel .lw-options button:hover {color:#cf4853;background:#df294416}
+#lucky-wheel .lw-foot input {accent-color:#0875ef}

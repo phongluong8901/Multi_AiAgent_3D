@@ -1,0 +1,836 @@
+/* ============================================================================
+ * Global Application Theme Stylesheet (Dark & Light Mode)
+ * Controlled via body.app-theme-light / body.app-theme-dark (from Settings).
+ * Scoped to avoid interfering with dedicated Studio themes (English Coach,
+ * Master Math, Power BI), which synchronize via the app-theme-changed event.
+ * ============================================================================ */
+
+/* Settings segmented theme selector */
+.studio-theme-segmented {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  border-radius: 11px;
+  background: rgba(6, 11, 25, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.studio-theme-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.studio-theme-choice-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+}
+
+.studio-theme-choice-btn.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.28), rgba(99, 102, 241, 0.34));
+  border-color: rgba(125, 211, 252, 0.55);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+/* ============================================================================
+ * GLOBAL DARK MODE — OUTER CHAT BUBBLE, COMPANION DOCK & LUCKY WHEEL
+ * Overrides desktopUpgrade.css light-only --mate-sheet when Dark Mode is active
+ * ============================================================================ */
+body.app-theme-dark {
+  --mate-sheet: linear-gradient(148deg, rgba(20, 27, 45, 0.92), rgba(11, 16, 30, 0.94) 58%, rgba(16, 22, 38, 0.92));
+  --mate-ink: #f1f5f9;
+  --mate-depth:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 1px rgba(15, 23, 42, 0.45),
+    0 0 0 1px rgba(148, 163, 184, 0.18),
+    0 14px 36px rgba(2, 6, 23, 0.62),
+    0 3px 10px rgba(2, 6, 23, 0.42);
+}
+
+body.app-theme-dark.eco-mode {
+  --mate-sheet: linear-gradient(150deg, #161e31, #0d1323);
+}
+
+body.app-theme-dark #speech-bubble.duck-speech-balloon,
+body.app-theme-dark #companion-dock.is-expanded,
+body.app-theme-dark #companion-dock.is-expanded .dock-extra:not([hidden]),
+body.app-theme-dark #lucky-wheel {
+  color: #f1f5f9;
+  background: var(--mate-sheet);
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  box-shadow: var(--mate-depth);
+}
+
+body.app-theme-dark #speech-bubble .bubble-grip {
+  background: rgba(203, 213, 225, 0.32);
+}
+
+body.app-theme-dark #speech-bubble .bubble-text {
+  color: #f1f5f9;
+}
+
+body.app-theme-dark #speech-bubble .bubble-input-row {
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.78);
+  box-shadow: inset 0 1px 2px rgba(2, 6, 23, 0.38);
+}
+
+body.app-theme-dark #speech-bubble .bubble-input-row:focus-within {
+  border-color: rgba(56, 189, 248, 0.65);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+}
+
+body.app-theme-dark #speech-bubble #bubble-input {
+  color: #f8fafc;
+  caret-color: #38bdf8;
+}
+
+body.app-theme-dark #speech-bubble #bubble-input::placeholder {
+  color: #94a3b8;
+}
+
+body.app-theme-dark #speech-bubble #btn-minimize-bubble,
+body.app-theme-dark #speech-bubble .bubble-input-row button {
+  color: #cbd5e1;
+}
+
+body.app-theme-dark #speech-bubble #btn-minimize-bubble:hover,
+body.app-theme-dark #speech-bubble .bubble-input-row button:hover {
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.14);
+}
+
+body.app-theme-dark #speech-bubble #btn-send-msg {
+  color: #ffffff;
+  background: linear-gradient(180deg, #38bdf8, #2563eb);
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.4), inset 0 1px rgba(255, 255, 255, 0.26);
+}
+
+body.app-theme-dark #speech-bubble #btn-send-msg:hover {
+  color: #ffffff;
+  background: linear-gradient(180deg, #0ea5e9, #1d4ed8);
+}
+
+body.app-theme-dark #speech-bubble .bubble-thinking-bar {
+  color: #7dd3fc;
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-btn {
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.56);
+  border-color: rgba(148, 163, 184, 0.16);
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-btn:hover {
+  background: rgba(56, 189, 248, 0.2);
+  border-color: rgba(125, 211, 252, 0.5);
+  color: #ffffff;
+  box-shadow: 0 3px 10px rgba(2, 6, 23, 0.45);
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-btn.active,
+body.app-theme-dark #companion-dock.is-expanded .dock-btn[aria-controls][aria-expanded="true"] {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.34), rgba(99, 102, 241, 0.42));
+  border-color: rgba(125, 211, 252, 0.62);
+  color: #ffffff;
+  box-shadow: 0 2px 10px rgba(37, 99, 235, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+body.app-theme-dark #companion-dock.is-expanded #dock-btn-toggle {
+  color: #f8fafc;
+  background: rgba(148, 163, 184, 0.2);
+  border-color: rgba(148, 163, 184, 0.32);
+}
+
+body.app-theme-dark #companion-dock.is-expanded #dock-btn-toggle:hover {
+  background: rgba(56, 189, 248, 0.28);
+  color: #ffffff;
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra button.dock-btn {
+  color: #e2e8f0;
+  background: rgba(30, 41, 59, 0.55);
+  border-color: rgba(148, 163, 184, 0.14);
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra button.dock-btn:hover {
+  color: #ffffff;
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.45);
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra button.dock-btn svg {
+  color: #38bdf8;
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra button.dock-btn:nth-child(3n) svg {
+  color: #a78bfa;
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra button.dock-btn:nth-child(3n+1) svg {
+  color: #34d399;
+}
+
+body.app-theme-dark #companion-dock.is-expanded #dock-btn-wheel svg {
+  stroke: #fb923c;
+}
+
+body.app-theme-dark #companion-dock.is-expanded .dock-extra .dock-caption {
+  color: #e2e8f0;
+}
+
+body.app-theme-dark #lucky-wheel {
+  color: #f7f6ff;
+  background: #191823;
+  border-color: #484456;
+}
+
+body.app-theme-dark #lucky-wheel .lw-top {
+  background: #1c1b29;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+body.app-theme-dark #lucky-wheel .lw-close {
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+body.app-theme-dark #lucky-wheel .lw-stage {
+  background: radial-gradient(ellipse at 48% 42%, #483967 0%, #29243f 50%, #1b192b 82%);
+}
+
+body.app-theme-dark #lucky-wheel .lw-result {
+  color: #ffdb92;
+}
+
+body.app-theme-dark #lucky-wheel .lw-config {
+  background: #191823;
+  border-left-color: rgba(255, 255, 255, 0.08);
+}
+
+body.app-theme-dark #lucky-wheel select,
+body.app-theme-dark #lucky-wheel textarea {
+  background-color: #242230;
+  border-color: #413c51;
+  color: #f8fafc;
+}
+
+body.app-theme-dark #lucky-wheel select option {
+  background: #1e1c2b;
+  color: #f8fafc;
+}
+
+body.app-theme-dark #lucky-wheel .lw-row button {
+  color: #c8b5ff;
+}
+
+body.app-theme-dark #lucky-wheel .lw-row small {
+  color: #cbd5e1;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+body.app-theme-dark #lucky-wheel .lw-hint {
+  color: #94a3b8;
+}
+
+/* ============================================================================
+ * GLOBAL LIGHT MODE (body.app-theme-light)
+ * ============================================================================ */
+body.app-theme-light {
+  --glass-bg: rgba(248, 250, 252, 0.96);
+  --glass-card: rgba(255, 255, 255, 0.88);
+  --glass-card-elevated: rgba(241, 245, 249, 0.95);
+  --glass-border: rgba(15, 23, 42, 0.13);
+  --glass-border-strong: rgba(37, 99, 235, 0.35);
+  --glass-highlight: rgba(255, 255, 255, 0.9);
+  --text-main: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --surface-dark: rgba(241, 245, 249, 0.94);
+  --shadow-panel: 0 18px 44px rgba(15, 23, 42, 0.16), 0 4px 14px rgba(15, 23, 42, 0.08);
+  --mate-panel: linear-gradient(148deg, rgba(255, 255, 255, 0.94), rgba(241, 245, 249, 0.92) 58%, rgba(248, 250, 252, 0.95));
+  color: var(--text-main);
+}
+
+body.app-theme-light.eco-mode {
+  --mate-panel: linear-gradient(150deg, #ffffff, #f1f5f9);
+}
+
+body.app-theme-light.eco-mode .glass-panel,
+body.app-theme-light.eco-mode #left-telemetry-panel .panel-header {
+  background: #f8fafc;
+  box-shadow: 0 8px 22px rgba(15, 23, 42, 0.12);
+}
+
+/* Core glass panels in Light Mode */
+body.app-theme-light :is(
+  #studio-panel,
+  #long-memory-panel,
+  #notification-panel,
+  #pc-control-modal,
+  #tarot-modal,
+  #p2p-arena-panel,
+  #ocr-translate-modal,
+  #tool-forge-modal,
+  #file-dashboard-modal,
+  #left-telemetry-panel,
+  #right-action-panel,
+  #smart-dropzone-modal,
+  #duck-workspace-modal,
+  #live-web-studio-modal,
+  #live-web-app-modal,
+  #anim-manager-modal,
+  #slam-training-modal,
+  #mini-screen-panel
+).glass-panel {
+  background: var(--mate-panel) !important;
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    0 18px 46px rgba(15, 23, 42, 0.16),
+    0 3px 10px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Panel headers & titles */
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #tarot-modal,
+  #long-memory-panel,
+  #notification-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #anim-manager-modal,
+  #live-web-studio-modal,
+  #live-web-app-modal,
+  #smart-dropzone-modal,
+  #left-telemetry-panel,
+  #right-action-panel
+) > .panel-header {
+  background: rgba(241, 245, 249, 0.94) !important;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.1) !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #tarot-modal,
+  #long-memory-panel,
+  #notification-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #anim-manager-modal,
+  #live-web-studio-modal,
+  #live-web-app-modal,
+  #smart-dropzone-modal,
+  #left-telemetry-panel,
+  #right-action-panel
+) .panel-title {
+  color: #0f172a !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #tarot-modal,
+  #long-memory-panel,
+  #notification-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #anim-manager-modal,
+  #live-web-studio-modal,
+  #live-web-app-modal,
+  #smart-dropzone-modal,
+  #left-telemetry-panel,
+  #right-action-panel
+) .icon-btn-tiny {
+  color: #334155 !important;
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #tarot-modal,
+  #long-memory-panel,
+  #notification-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #anim-manager-modal,
+  #live-web-studio-modal,
+  #live-web-app-modal,
+  #smart-dropzone-modal,
+  #left-telemetry-panel,
+  #right-action-panel
+) .icon-btn-tiny:hover {
+  color: #0f172a !important;
+  background: rgba(37, 99, 235, 0.12) !important;
+}
+
+/* Settings segmented control in Light Mode */
+body.app-theme-light .studio-theme-segmented {
+  background: #e2e8f0;
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+body.app-theme-light .studio-theme-choice-btn {
+  color: #475569;
+}
+
+body.app-theme-light .studio-theme-choice-btn:hover {
+  background: rgba(255, 255, 255, 0.65);
+  color: #0f172a;
+}
+
+body.app-theme-light .studio-theme-choice-btn.active {
+  background: #ffffff;
+  border-color: rgba(37, 99, 235, 0.35);
+  color: #1d4ed8;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
+}
+
+/* Studio Panel (Settings) Light Mode */
+body.app-theme-light #studio-panel .studio-tabs-bar {
+  background: #e2e8f0 !important;
+  border: 1px solid rgba(15, 23, 42, 0.09);
+}
+
+body.app-theme-light #studio-panel .studio-tab-btn {
+  color: #475569 !important;
+  background: transparent;
+}
+
+body.app-theme-light #studio-panel .studio-tab-btn:hover {
+  color: #0f172a !important;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+body.app-theme-light #studio-panel .studio-tab-btn.active {
+  background: #ffffff !important;
+  color: #1d4ed8 !important;
+  border: 1px solid rgba(37, 99, 235, 0.25) !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+}
+
+body.app-theme-light #studio-panel .studio-lookup {
+  background: rgba(248, 250, 252, 0.92) !important;
+  color: #334155 !important;
+}
+
+body.app-theme-light #studio-panel .studio-lookup input,
+body.app-theme-light #studio-panel .studio-lookup button {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+}
+
+body.app-theme-light #studio-panel .studio-lookup input::placeholder {
+  color: #64748b !important;
+}
+
+body.app-theme-light #studio-panel .studio-section {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  color: #0f172a;
+}
+
+body.app-theme-light #studio-panel .studio-section-title {
+  color: #0f172a !important;
+}
+
+body.app-theme-light #studio-panel .studio-subcard {
+  background: #f8fafc !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+}
+
+body.app-theme-light #studio-panel .studio-subcard-title {
+  color: #1e293b !important;
+}
+
+body.app-theme-light #studio-panel .toggle-row,
+body.app-theme-light #studio-panel .slider-label,
+body.app-theme-light #studio-panel .url-row > span,
+body.app-theme-light #studio-panel .cfg-schedule-row > span {
+  color: #1e293b !important;
+}
+
+body.app-theme-light #studio-panel .slider-val {
+  color: #1d4ed8 !important;
+}
+
+body.app-theme-light #studio-panel .cfg-eng-highlight-box {
+  background: rgba(238, 242, 255, 0.9) !important;
+  border-color: rgba(99, 102, 241, 0.28) !important;
+}
+
+body.app-theme-light #studio-panel #studio-weather-live-preview {
+  background: #eff6ff !important;
+  color: #1e3a8a !important;
+  border-color: rgba(59, 130, 246, 0.28) !important;
+}
+
+body.app-theme-light #studio-panel .badge {
+  background: rgba(37, 99, 235, 0.1) !important;
+  color: #1d4ed8 !important;
+  border-color: rgba(37, 99, 235, 0.28) !important;
+}
+
+body.app-theme-light #studio-panel .preset-btn {
+  background: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light #studio-panel .preset-btn:hover,
+body.app-theme-light #studio-panel .preset-btn.active {
+  background: #eff6ff !important;
+  border-color: rgba(37, 99, 235, 0.45) !important;
+}
+
+body.app-theme-light #studio-panel .preset-tag {
+  background: rgba(15, 23, 42, 0.07) !important;
+  color: #334155 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+/* Shared form controls & buttons in Light Mode */
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #notification-panel,
+  #long-memory-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #tarot-modal,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #left-telemetry-panel,
+  #right-action-panel,
+  #anim-manager-modal
+) :is(.studio-input, .dash-mini-select, .dash-mini-input, select, input[type="text"], input[type="number"], input[type="password"], input[type="search"], textarea) {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.18) !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #notification-panel,
+  #long-memory-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #tarot-modal,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #left-telemetry-panel,
+  #right-action-panel,
+  #anim-manager-modal
+) :is(.action-btn, .btn-mini-action) {
+  background: #ffffff !important;
+  color: #1e293b !important;
+  border: 1px solid rgba(15, 23, 42, 0.15) !important;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05) !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #pc-control-modal,
+  #notification-panel,
+  #long-memory-panel,
+  #ocr-translate-modal,
+  #p2p-arena-panel,
+  #tarot-modal,
+  #duck-workspace-modal,
+  #file-dashboard-modal,
+  #left-telemetry-panel,
+  #right-action-panel,
+  #anim-manager-modal
+) :is(.action-btn, .btn-mini-action):hover {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border-color: rgba(37, 99, 235, 0.42) !important;
+}
+
+body.app-theme-light :is(
+  #studio-panel,
+  #right-action-panel,
+  #left-telemetry-panel
+) :is(.action-btn, .btn-mini-action).active {
+  background: #dbeafe !important;
+  color: #1d4ed8 !important;
+  border-color: rgba(37, 99, 235, 0.55) !important;
+}
+
+/* Left Telemetry Panel & Right Action Panel */
+body.app-theme-light .dash-card,
+body.app-theme-light .vitals-box,
+body.app-theme-light .section-block {
+  background: rgba(255, 255, 255, 0.88) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06) !important;
+}
+
+body.app-theme-light .dash-label,
+body.app-theme-light .vital-label {
+  color: #475569 !important;
+}
+
+body.app-theme-light .dash-value,
+body.app-theme-light .mood-val {
+  color: #0f172a !important;
+}
+
+body.app-theme-light .dash-sub {
+  color: #475569 !important;
+}
+
+body.app-theme-light .section-label {
+  color: #1d4ed8 !important;
+}
+
+body.app-theme-light .win-target-label {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border-color: rgba(37, 99, 235, 0.24) !important;
+}
+
+body.app-theme-light .progress-track,
+body.app-theme-light .mood-bar {
+  background: #e2e8f0 !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08) !important;
+}
+
+body.app-theme-light .btc-price {
+  color: #b45309 !important;
+}
+
+body.app-theme-light .btc-change {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+body.app-theme-light .btc-change.up {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #15803d;
+}
+
+body.app-theme-light .btc-change.down {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #b91c1c;
+}
+
+body.app-theme-light .alert-box {
+  background: #fffbeb !important;
+  border-color: rgba(217, 119, 6, 0.35) !important;
+}
+
+body.app-theme-light .alert-title {
+  color: #b45309 !important;
+}
+
+body.app-theme-light .alert-item {
+  color: #1e293b !important;
+  border-bottom-color: rgba(15, 23, 42, 0.08) !important;
+}
+
+body.app-theme-light .news-item-row,
+body.app-theme-light .eng-word-chip {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  color: #0f172a !important;
+}
+
+body.app-theme-light .news-item-title {
+  color: #0f172a !important;
+}
+
+body.app-theme-light .news-item-meta {
+  color: #64748b !important;
+}
+
+body.app-theme-light .btn-footer {
+  background: linear-gradient(180deg, #eff6ff, #dbeafe) !important;
+  color: #1e40af !important;
+  border-color: rgba(37, 99, 235, 0.3) !important;
+}
+
+body.app-theme-light .btn-footer:hover {
+  background: linear-gradient(180deg, #2563eb, #1d4ed8) !important;
+  color: #ffffff !important;
+}
+
+/* Speech Bubble chat history & action bars in Light Mode */
+body.app-theme-light #companion-dock:not(.is-expanded) .dock-btn-toggle {
+  border-color: rgba(37, 99, 235, 0.52);
+  background: radial-gradient(circle at 32% 28%,
+      rgba(255, 255, 255, 0.98) 0%,
+      rgba(186, 230, 253, 0.96) 36%,
+      rgba(59, 130, 246, 0.92) 78%,
+      rgba(37, 99, 235, 0.96) 100%);
+  box-shadow:
+    0 6px 16px rgba(37, 99, 235, 0.28),
+    0 0 12px rgba(56, 189, 248, 0.28),
+    inset 0 -2px 5px rgba(30, 64, 175, 0.22),
+    inset 0 1px 2px rgba(255, 255, 255, 0.95);
+  color: #ffffff;
+}
+
+body.app-theme-light #speech-bubble #chat-dialog-panel {
+  background: rgba(248, 250, 252, 0.96) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light #speech-bubble .chat-history-toolbar > span {
+  color: #1d4ed8 !important;
+}
+
+body.app-theme-light #speech-bubble .btn-expand-history {
+  background: #ffffff !important;
+  color: #1d4ed8 !important;
+  border-color: rgba(37, 99, 235, 0.32) !important;
+}
+
+body.app-theme-light #speech-bubble .btn-expand-history:hover {
+  background: #eff6ff !important;
+}
+
+body.app-theme-light #speech-bubble #chat-dialog-panel .icon-btn-tiny {
+  color: #475569 !important;
+  background: rgba(15, 23, 42, 0.06) !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light #speech-bubble .chat-msg {
+  color: #0f172a;
+}
+
+body.app-theme-light #speech-bubble .chat-msg .msg-author-tag {
+  color: #1d4ed8;
+}
+
+body.app-theme-light #speech-bubble .chat-msg.msg-assistant .msg-bubble,
+body.app-theme-light #speech-bubble .chat-msg.assistant {
+  background: #ffffff;
+  border-color: rgba(15, 23, 42, 0.1);
+  color: #0f172a;
+}
+
+body.app-theme-light #speech-bubble .chat-msg.msg-user .msg-bubble,
+body.app-theme-light #speech-bubble .chat-msg.user {
+  background: #dbeafe;
+  border-color: rgba(37, 99, 235, 0.24);
+  color: #1e3a8a;
+}
+
+body.app-theme-light #speech-bubble :is(
+  #notif-quick-reply-bar,
+  #agent-suggest-tool-bar,
+  #suggestion-actions,
+  #chat-pinned-files-bar
+):not([style*="display: none"]) {
+  background: rgba(241, 245, 249, 0.96) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light #speech-bubble #notif-qr-header {
+  color: #0369a1 !important;
+}
+
+body.app-theme-light #speech-bubble #notif-qr-input {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.18) !important;
+}
+
+body.app-theme-light #speech-bubble #btn-notif-qr-busy,
+body.app-theme-light #speech-bubble #btn-notif-qr-ok,
+body.app-theme-light #speech-bubble #btn-sug-dismiss,
+body.app-theme-light #speech-bubble #btn-agent-dismiss-tool {
+  background: #ffffff !important;
+  color: #334155 !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+body.app-theme-light #speech-bubble #btn-sug-accept,
+body.app-theme-light #speech-bubble #btn-agent-save-as-tool {
+  background: #dcfce7 !important;
+  color: #15803d !important;
+  border-color: #86efac !important;
+}
+
+body.app-theme-light #speech-bubble #agent-suggest-tool-text {
+  color: #065f46 !important;
+}
+
+body.app-theme-light #speech-bubble .chat-chip,
+body.app-theme-light #speech-bubble .pinned-file-chip {
+  background: #ffffff !important;
+  color: #1e293b !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+}
+
+body.app-theme-light #speech-bubble .chat-chip:hover {
+  background: #eff6ff !important;
+  color: #1d4ed8 !important;
+  border-color: rgba(37, 99, 235, 0.35) !important;
+}
+
+/* Tarot, File Dashboard & Workspace notes in Light Mode */
+body.app-theme-light #tarot-ai-box {
+  background: #f5f3ff !important;
+  color: #1e1b4b !important;
+  border-color: rgba(124, 58, 237, 0.25) !important;
+}
+
+body.app-theme-light .tarot-focus small,
+body.app-theme-light #file-dashboard-modal #fd-meta {
+  color: #475569 !important;
+}
+
+body.app-theme-light #dws-skill-help,
+body.app-theme-light #mcc-pg-desc,
+body.app-theme-light .duck-note {
+  background: #eff6ff !important;
+  color: #1e3a8a !important;
+  border-left-color: #2563eb !important;
+}
+
+body.app-theme-light .duck-data-scope {
+  background: #ecfdf5 !important;
+  color: #065f46 !important;
+  border-color: #6ee7b7 !important;
+}
+
+body.app-theme-light .duck-data-scope.sample {
+  background: #fffbeb !important;
+  color: #92400e !important;
+  border-color: #fcd34d !important;
+}

@@ -1,4 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
+import './styles/desktopUpgrade.css';
+import './styles/app-theme.css';
+import { initAppTheme } from './features/appTheme';
+import { initWindowReader } from './features/windowReader';
+import { initStudioSearch } from './features/studioSearch';
+import { organizeDock } from './features/organizeDock';
 import { listen } from '@tauri-apps/api/event';
 import { registerHeartbeatTask } from '../core/heartbeat';
 import type { EnglishVocabItem } from '../core/types';
@@ -185,6 +191,9 @@ import {
 } from '../core/types';
 import {
   describeTempTierVi,
+  getSnowBuryDurationMin,
+  setSnowBuryDurationMin,
+  setSnowPileupProgressPct,
   triggerWeatherRainbow3D,
 } from '../core/weather3dBridge';
 import {
@@ -333,7 +342,6 @@ import {
 } from '../core/rlArenaBridge';
 import {
   clearTemporaryAccessoryTimer,
-  triggerGooseMischiefMode,
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
@@ -437,7 +445,7 @@ import {
 } from '../physics/desktopIconInteract';
 import { mountUi } from './components/mountUi';
 import { renderQrCodeSvg } from './components/qrCodeSvg';
-import { DialogInteractOptions, makeDialogDraggable } from './dialogs/dragHelper';
+import { DialogInteractOptions, makeDialogDraggable, followDialogs } from './dialogs/dragHelper';
 import type { initSiriVoiceOverlay as InitSiriVoiceOverlayFn } from './features/siriVoiceUi';
 import type { initLiveWebEggUi as InitLiveWebEggUiFn } from './features/liveWebEggUi';
 
@@ -737,7 +745,6 @@ let btnAddLongMem!: HTMLButtonElement;
 let btnActBlackHole!: HTMLButtonElement;
 let btnActHat!: HTMLButtonElement;
 let btnActBeat!: HTMLButtonElement;
-let btnActGoose!: HTMLButtonElement;
 let btnActSwim!: HTMLButtonElement;
 let btnOpenNotif!: HTMLButtonElement;
 let dockBtnToggle!: HTMLButtonElement;
@@ -746,6 +753,30 @@ let dockBtnP2p!: HTMLButtonElement;
 let dockBtnTarot!: HTMLButtonElement;
 let dockTarotReadyDot!: HTMLSpanElement;
 let isDockExpanded = false;
+let dockMenu: HTMLElement | null = null;
+let luckyWheel: ReturnType<typeof import('./features/luckyWheel').createLuckyWheel> | undefined;
+let wheelLoading = false;
+function closeWheel() {
+  luckyWheel?.close();
+  syncHitboxToRust(true);
+}
+async function openWheel() {
+  if (wheelLoading) return;
+  wheelLoading = true;
+  try {
+    if (!luckyWheel) {
+      const {createLuckyWheel} = await import('./features/luckyWheel');
+      luckyWheel = createLuckyWheel(closeWheel);
+      makeDialogDraggable(luckyWheel.el,'.lw-top',syncHitboxToRust,{resizable:false});
+    }
+    closeOtherPopupModals('wheel');
+    toggleCompanionDock(false);
+    luckyWheel.open();
+    syncHitboxToRust(true);
+  } catch (error) {
+    speakMessage('Không mở được vòng quay. ' + String(error));
+  } finally { wheelLoading=false; }
+}
 let btnCloseNotif!: HTMLButtonElement;
 let btnCloseP2p!: HTMLButtonElement;
 let notifMasterToggle!: HTMLInputElement;
@@ -972,7 +1003,6 @@ function bindDomRefs() {
   btnActBlackHole = document.getElementById('btn-act-blackhole') as HTMLButtonElement;
   btnActHat = document.getElementById('btn-act-hat') as HTMLButtonElement;
   btnActBeat = document.getElementById('btn-act-beat') as HTMLButtonElement;
-  btnActGoose = document.getElementById('btn-act-goose') as HTMLButtonElement;
   btnActSwim = document.getElementById('btn-act-swim') as HTMLButtonElement;
   btnOpenNotif = document.getElementById('btn-open-notif') as HTMLButtonElement;
   dockBtnToggle = document.getElementById('dock-btn-toggle') as HTMLButtonElement;
@@ -1553,13 +1583,13 @@ export function hideSuggestionButtons() {
 }
 
 let activeDashboardAnalysis: IngestedFileAnalysis | null = null;
-let cachedDashboardSummaryMap: Record<string, string> = {};
+const cachedDashboardSummaryMap = new WeakMap<IngestedFileAnalysis, string>();
 
-export function renderDashboardAiSummary(fileName: string, summaryText: string) {
-  cachedDashboardSummaryMap[fileName] = summaryText;
+export function renderDashboardAiSummary(analysis: IngestedFileAnalysis, summaryText: string) {
+  cachedDashboardSummaryMap.set(analysis, summaryText);
   const sec = document.getElementById('fd-ai-summary-section');
   const box = document.getElementById('fd-ai-summary-box');
-  if (sec && box && activeDashboardAnalysis?.file_name === fileName) {
+  if (sec && box && activeDashboardAnalysis === analysis) {
     sec.style.display = 'block';
     box.textContent = summaryText;
   }
@@ -1608,8 +1638,9 @@ export function closeFileAnalyticsDashboard() {
 export function openFileAnalyticsDashboard(analysis: IngestedFileAnalysis) {
   activeDashboardAnalysis = analysis;
   void import('./features/fileDashboardUi').then(({ renderFileAnalyticsDashboard }) => {
+    if (analysis !== activeDashboardAnalysis) return;
     renderFileAnalyticsDashboard(analysis, {
-      cachedSummary: cachedDashboardSummaryMap[analysis.file_name],
+      getSummary: item => cachedDashboardSummaryMap.get(item),
       closeOtherPopupModals: () => closeOtherPopupModals('filedash'),
       syncHitbox: (force) => syncHitboxToRust(force),
     });
@@ -2212,6 +2243,7 @@ export function toggleBubbleVisibility(forceState?: boolean) {
         r.right > (appState.W || window.innerWidth) + 40
       ) {
         speechBubble.classList.remove('dialog-dragged');
+        delete speechBubble.dataset.lastPos;
         speechBubble.style.left = '';
         speechBubble.style.top = '';
         speechBubble.style.right = '';
@@ -2367,7 +2399,9 @@ function closeOtherPopupModals(
     | 'english'
     | 'dropzone'
     | 'mastermath'
+    | 'wheel'
 ) {
+  if (except !== 'wheel' && luckyWheel && !luckyWheel.el.hidden) closeWheel();
   if (except !== 'workspace' && except !== 'toolforge' && isWorkspaceModalOpen()) {
     toggleWorkspaceModal(false);
   }
@@ -4352,12 +4386,19 @@ export function syncHitboxToRust(force = false) {
     document.querySelectorAll<HTMLElement>('.map-floating-window').forEach((winEl) => {
       pushRect(winEl, true);
     });
+    pushRect(luckyWheel?.el,Boolean(luckyWheel && !luckyWheel.el.hidden));
     cachedStaticPanelRects = scanned;
   }
 
   // Always combine cached panel rects with fast dynamic rects (dock/orb + floating web eggs)
   const uiRects: Array<{ x: number; y: number; w: number; h: number }> = cachedStaticPanelRects.slice();
   if (isDockExpanded) {
+    if (dockMenu && !dockMenu.hidden) {
+      const menu = dockMenu.getBoundingClientRect();
+      if (menu.width && menu.height) uiRects.push({
+        x: Math.floor(menu.x), y: Math.floor(menu.y), w: Math.ceil(menu.width), h: Math.ceil(menu.height)
+      });
+    }
     const dr = companionDock.getBoundingClientRect();
     if (dr.width > 0 && dr.height > 0) {
       uiRects.push({
@@ -4628,6 +4669,8 @@ export function initUi() {
     }
   });
 
+  organizeDock(companionDock, () => { updateUiPosition(); syncHitboxToRust(true); }, () => void openWheel());
+  dockMenu = document.getElementById('dock-extra');
   dockBtnLeft.addEventListener('click', () => toggleLeftPanel());
   dockBtnChat.addEventListener('click', () => {
     if (isWorkspaceModalOpen()) {
@@ -4741,6 +4784,16 @@ export function initUi() {
 
   document.getElementById('btn-cfg-open-notif')?.addEventListener('click', () => {
     toggleNotificationModal(true);
+  });
+
+  initAppTheme((pref, resolved) => {
+    const label =
+      pref === 'system'
+        ? `Theo hệ thống (${resolved === 'light' ? 'Nền Sáng' : 'Nền Tối'})`
+        : resolved === 'light'
+          ? 'Nền Sáng'
+          : 'Nền Tối';
+    speakMessage(`[THEME] Đã chuyển giao diện ứng dụng sang chế độ ${label}.`);
   });
 
   const chkCfgEcoMode = document.getElementById('chk-cfg-eco-mode') as HTMLInputElement | null;
@@ -5229,6 +5282,114 @@ export function initUi() {
   document.getElementById('btn-cfg-trigger-rainbow')?.addEventListener('click', () => {
     triggerWeatherRainbow3D(20);
     updateStudioWeatherPreviewUi();
+  });
+
+  const rangeCfgSnowPileup = document.getElementById(
+    'range-cfg-snow-pileup'
+  ) as HTMLInputElement | null;
+  const inputCfgSnowBuryMin = document.getElementById(
+    'input-cfg-snow-bury-min'
+  ) as HTMLInputElement | null;
+  const badgeWeatherSnowPileup = document.getElementById(
+    'badge-weather-snow-pileup'
+  ) as HTMLElement | null;
+
+  let currentSnowDurationMin = getSnowBuryDurationMin();
+  if (inputCfgSnowBuryMin) {
+    inputCfgSnowBuryMin.value = String(currentSnowDurationMin);
+  }
+
+  const renderSnowPileupUi = (
+    percent: number,
+    elapsedMin?: number,
+    durationMin?: number,
+    isSnowing?: boolean
+  ) => {
+    const pct = Math.max(0, Math.min(100, Math.round(percent)));
+    const dur = durationMin ?? currentSnowDurationMin;
+    const elapsed =
+      elapsedMin !== undefined ? elapsedMin : Math.round(((pct / 100) * dur) * 10) / 10;
+    if (rangeCfgSnowPileup && document.activeElement !== rangeCfgSnowPileup) {
+      rangeCfgSnowPileup.value = String(pct);
+    }
+    if (badgeWeatherSnowPileup) {
+      if (isSnowing === false && pct <= 0) {
+        badgeWeatherSnowPileup.textContent = `0% · Chờ Mùa Đông/Tuyết`;
+        return;
+      }
+      const stage =
+        pct <= 0
+          ? 'Đang bồi...'
+          : pct < 22
+            ? 'Phủ chân'
+            : pct < 65
+              ? 'Dâng thân'
+              : pct < 96
+                ? 'Ngập cổ'
+                : 'Phủ kín';
+      badgeWeatherSnowPileup.textContent = `${pct}% · ${elapsed}/${dur}p · ${stage}`;
+    }
+  };
+
+  renderSnowPileupUi(0, 0, currentSnowDurationMin);
+
+  const applySnowDurationMin = (mins: number) => {
+    const clamped = Math.max(1, Math.min(360, Math.round(mins)));
+    currentSnowDurationMin = clamped;
+    if (inputCfgSnowBuryMin) {
+      inputCfgSnowBuryMin.value = String(clamped);
+    }
+    setSnowBuryDurationMin(clamped);
+    renderSnowPileupUi(Number(rangeCfgSnowPileup?.value || 0), undefined, clamped);
+  };
+
+  inputCfgSnowBuryMin?.addEventListener('change', () => {
+    const val = Number(inputCfgSnowBuryMin.value);
+    applySnowDurationMin(Number.isFinite(val) && val >= 1 ? val : 120);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-snow-duration-min]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mins = Number(btn.dataset.snowDurationMin ?? '120');
+      applySnowDurationMin(Number.isFinite(mins) ? mins : 120);
+    });
+  });
+
+  rangeCfgSnowPileup?.addEventListener('input', () => {
+    const pct = Number(rangeCfgSnowPileup.value) || 0;
+    setSnowPileupProgressPct(pct <= 0 ? null : pct);
+    renderSnowPileupUi(pct);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-snow-preview-pct]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pct = Number(btn.dataset.snowPreviewPct ?? '0');
+      const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : 0;
+      if (rangeCfgSnowPileup) rangeCfgSnowPileup.value = String(clamped);
+      setSnowPileupProgressPct(clamped <= 0 ? null : clamped);
+      renderSnowPileupUi(clamped);
+    });
+  });
+
+  window.addEventListener('weather-snow-pileup-progress', (ev: Event) => {
+    const detail = (
+      ev as CustomEvent<{
+        percent?: number;
+        elapsedMin?: number;
+        durationMin?: number;
+        isSnowing?: boolean;
+      }>
+    ).detail;
+    if (!detail) return;
+    if (typeof detail.durationMin === 'number') {
+      currentSnowDurationMin = detail.durationMin;
+    }
+    renderSnowPileupUi(
+      detail.percent ?? 0,
+      detail.elapsedMin,
+      detail.durationMin,
+      detail.isSnowing
+    );
   });
 
   selectCfgWeatherSource?.addEventListener('change', () => {
@@ -5876,9 +6037,6 @@ export function initUi() {
   });
   btnActBeat?.addEventListener('click', () => {
     triggerManualBeatDance();
-  });
-  btnActGoose?.addEventListener('click', () => {
-    triggerGooseMischiefMode(true);
   });
   btnActDefend?.addEventListener('click', () => {
     triggerTerritoryDefenseMode(true);
@@ -7823,6 +7981,24 @@ export function initUi() {
     }
     syncHitboxToRust(true);
   };
+  window.addEventListener('duck-resume-follow',() => {
+    updateUiPosition();
+    syncHitboxToRust(true);
+  });
+  window.addEventListener('resize', () => {
+    updateUiPosition();
+    syncHitboxToRust(true);
+  });
+  initStudioSearch();
+  initWindowReader(text => {
+    const input = document.querySelector<HTMLInputElement>('#bubble-input');
+    if (!input) return;
+    togglePcControlModal(false);
+    toggleBubbleVisibility(true);
+    input.value = [input.value.trim(),text].filter(Boolean).join(' ');
+    input.focus();
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  });
   tabBtnStudioSystem?.addEventListener('click', () => switchStudioTab('system'));
   tabBtnStudioAvatar?.addEventListener('click', () => switchStudioTab('avatar'));
   tabBtnStudioPhysics?.addEventListener('click', () => switchStudioTab('physics'));
@@ -7855,7 +8031,8 @@ export function initUi() {
     if (e.key === 'Escape') {
       const uvModal = document.getElementById('p2p-ultraview-modal');
       const fileDash = document.getElementById('file-dashboard-modal');
-      if (appState.isOcrSnipMode) finishSnipOverlayReset();
+      if (luckyWheel && !luckyWheel.el.hidden) closeWheel();
+      else if (appState.isOcrSnipMode) finishSnipOverlayReset();
       else if (uvModal && uvModal.style.display !== 'none') openUltraViewModal(false);
       else if (fileDash && fileDash.style.display !== 'none') closeFileAnalyticsDashboard();
       else if (appState.isSmartDropzoneOpen) {
@@ -8956,10 +9133,9 @@ function setPosIfChanged(el: HTMLElement | null | undefined, leftPx: number, top
 }
 
 export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
-  if (!winTargetName) return;
   const nowPerf = performance.now();
 
-  if (!fromAnimLoop || nowPerf - lastUiMetaSyncAt >= 250) {
+  if (winTargetName && (!fromAnimLoop || nowPerf - lastUiMetaSyncAt >= 250)) {
     lastUiMetaSyncAt = nowPerf;
     const targetWin = findTargetWindow();
     winTargetName.textContent = targetWin
@@ -9037,13 +9213,16 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
   const viewportH = Math.min(appState.H || window.innerHeight, window.innerHeight || appState.H);
 
   // 1. Cụm Thoại Duck + Cửa sổ Chat luôn đi theo bên Trái hoặc bên Phải nhân vật (không đè lên đầu/thân vịt)
+  const flyoutSpace = isDockExpanded && dockMenu && !dockMenu.hidden ? dockMenu.offsetHeight + 10 : 0;
   let bubbleDockX = 0;
   let bubbleDockW = 0;
   let actualBubbleSide: 'left' | 'right' = appState.chatDockSide;
   if (appState.isBubbleVisible && speechBubble) {
     const bubbleW = curBubbleW || speechBubble.offsetWidth || 320;
     const bubbleH = curBubbleH || speechBubble.offsetHeight || 155;
-    const maxBubbleTop = Math.max(12, viewportH - bubbleH - 58);
+    // Khi mở nhóm con, giữ đủ chỗ cho cả hai hàng nút ngay cả ở mép dưới.
+    const dockSpace = isDockExpanded ? (companionDock?.offsetHeight || 44) + 20 + flyoutSpace : 58;
+    const maxBubbleTop = Math.max(12, viewportH - bubbleH - dockSpace);
     const charSideGap = Math.round(62 * s);
     const leftCandidate = uiFollowX - charSideGap - bubbleW;
     const rightCandidate = uiFollowX + charSideGap;
@@ -9073,7 +9252,8 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
       }
     }
 
-    const desiredTop = uiFollowY - Math.round(135 * s) - bubbleH * 0.45;
+    const naturalTop = uiFollowY - Math.round(135 * s) - bubbleH * 0.45;
+    const desiredTop = isDockExpanded ? Math.min(naturalTop, uiFollowY - bubbleH - 4 - flyoutSpace) : naturalTop;
     const bubbleTop = Math.max(12, Math.min(maxBubbleTop, desiredTop));
     speechBubble.classList.add('side-mode');
     speechBubble.classList.toggle('follow-left', actualBubbleSide === 'left');
@@ -9094,6 +9274,8 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     lastBubbleLayoutW = 0;
     lastBubbleLayoutH = 0;
   }
+
+  if (followDialogs(uiFollowX,uiFollowY,s)) lastUiPanelStateSig = '';
 
   if (siriOpen && siriOverlayEl) {
     const siriW = curSiriW || 240;
@@ -9148,11 +9330,21 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     const dockH = companionDock.offsetHeight || 36;
 
     if (isDockExpanded) {
-      setPosIfChanged(
-        companionDock,
-        Math.max(12, Math.min(viewportW - dockW - 12, uiFollowX - dockW / 2)),
-        Math.max(12, Math.min(viewportH - dockH - 8, uiFollowY + 10))
-      );
+      const left = Math.max(12, Math.min(viewportW - dockW - 12, uiFollowX - dockW / 2));
+      let top = Math.max(12, Math.min(viewportH - dockH - 8, uiFollowY + 10));
+      if (appState.isBubbleVisible && speechBubble && left < bubbleDockX + bubbleDockW && left + dockW > bubbleDockX) {
+        const bottom = speechBubble.getBoundingClientRect().bottom;
+        if (top < bottom + 8 && bottom + dockH + 16 <= viewportH) top = bottom + 8;
+      }
+      setPosIfChanged(companionDock, left, top);
+      if (dockMenu && flyoutSpace) {
+        // Neo nhóm phụ theo nút đang chọn. Đo hitbox riêng cho vùng nổi, chừa khoảng trống để xuyên chuột.
+        const width = dockMenu.offsetWidth;
+        const origin = Number(dockMenu.dataset.center) || dockW/2;
+        const x = Math.max(8-left, Math.min(viewportW-left-width-10, origin-width/2));
+        const y = top+10 < flyoutSpace+16 ? dockH+9 : -flyoutSpace;
+        setPosIfChanged(dockMenu, x, y);
+      }
     } else {
       const dt = Math.min(0.05, Math.max(0.001, delta));
       if (!orbInited) {

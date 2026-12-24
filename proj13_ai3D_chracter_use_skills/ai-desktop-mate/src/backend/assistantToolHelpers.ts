@@ -72,7 +72,7 @@ export function buildNativeToolDecls(
   decls.push({
     name: 'discover_tools',
     description:
-      'Tìm và mở khóa thêm các skill/tool chuyên biệt trong kho 209+ tools nếu chưa có tool phù hợp trong danh sách hiện tại.',
+      'Tìm và mở khóa thêm các skill/tool chuyên biệt trong danh mục hiện tại nếu chưa có tool phù hợp trong danh sách hiện tại.',
     parameters: {
       type: 'object',
       properties: {
@@ -111,6 +111,6 @@ export async function buildContextualDesktopPrompt(userText: string): Promise<st
     return DESKTOP_TOOLSET_PROMPT;
   }
   return `[DESKTOP TOOLS RÚT GỌN]
-- Ưu tiên gọi trực tiếp các công cụ Native Function Calling đã cung cấp (kho 209+ skills) hoặc \`discover_tools\` để tìm thêm tool khi cần.
+- Ưu tiên gọi trực tiếp các công cụ Native Function Calling đã cung cấp hoặc \`discover_tools\` để tìm thêm tool khi cần.
 - Nếu cần thao tác desktop Windows nhanh (mở app/web, chụp ảnh màn hình, kiểm tra CPU/RAM, ghi chú lịch hẹn), có thể dùng thẻ [TOOL:pc_open:{"target":"..."}], [TOOL:screenshot:{}], [TOOL:hardware:{}], [TOOL:schedule_note:{"content":"..."}].`;
 }

@@ -386,7 +386,6 @@ export type AutoBehaviorKey =
   | 'window_push_resize'
   | 'swim_pool'
   | 'territory_defense'
-  | 'goose_mischief'
   | 'beat_dance'
   | 'drag_desktop_icon'
   | 'clip_ai_thinking_orbit'
@@ -564,7 +563,6 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'window_push_resize', label: 'Đẩy & Co giãn cửa sổ', group: 'action', defaultEnabled: true },
   { key: 'swim_pool', label: 'Hồ Bơi 3D & Đi Bơi Ra Xa', group: 'action', defaultEnabled: true },
   { key: 'territory_defense', label: 'Bảo Vệ Lãnh Thổ (Kiếm / UFO)', group: 'action', defaultEnabled: true },
-  { key: 'goose_mischief', label: 'Vịt Tinh Nghịch (Goose Mode)', group: 'action', defaultEnabled: true },
   { key: 'beat_dance', label: 'Nhảy theo nhạc & Cổ vũ gõ phím', group: 'action', defaultEnabled: true },
   { key: 'drag_desktop_icon', label: 'Kéo Icon Desktop đi dạo', group: 'action', defaultEnabled: false },
 ];
@@ -858,6 +856,7 @@ export interface PackRouteResult {
 }
 
 export interface PackExecResult {
+  module_name?: string;
   ok: boolean;
   tool_name: string;
   pack: string;

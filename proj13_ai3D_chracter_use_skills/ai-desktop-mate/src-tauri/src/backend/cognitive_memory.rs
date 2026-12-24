@@ -296,23 +296,26 @@ pub fn tool_cache_put_db(
     }
 }
 
+fn sensitive_turn(text: &str) -> bool {
+    let low = normalize_vi_ascii(text);
+    ["mat khau", "password", "passcode", "api_key", "api key", "bearer ", "access_token", "ma otp", "private key"]
+        .iter().any(|word| low.contains(word))
+}
+
 fn read_cross_session_faint_memories(db: &MemoryDb, q_vec: &[f32; 128]) -> Vec<String> {
     let mut candidates: Vec<(f32, String)> = Vec::new();
     if let Ok(stmt) = db.prepare(
-        "SELECT user_prompt, tools_csv, summary FROM episodic_logs ORDER BY created_at DESC LIMIT 80",
+        "SELECT summary, tool_csv FROM episodic_logs ORDER BY id DESC LIMIT 128",
     ) {
         unsafe {
             while (db.api.step)(stmt) == SQLITE_ROW {
-                let up = db.col_str(stmt, 0);
+                let summary = db.col_str(stmt, 0);
                 let tools = db.col_str(stmt, 1);
-                let sum = db.col_str(stmt, 2);
-                let text = format!("{up} {tools} {sum}");
-                let sim = cosine_sim_128(q_vec, &embed_text_128(&text));
+                if sensitive_turn(&summary) { continue; }
+                let sim = cosine_sim_128(q_vec, &embed_text_128(&format!("{summary} {tools}")));
                 if sim >= 0.34 {
-                    let snippet = format!(
-                        "Từng hỏi '{}' -> {} ({})",
-                        up.chars().take(65).collect::<String>(),
-                        sum.chars().take(90).collect::<String>(),
+                    let snippet = format!("Phiên trước · {} ({})",
+                        summary.chars().take(200).collect::<String>(),
                         if tools.is_empty() { "chat" } else { &tools }
                     );
                     candidates.push((sim, snippet));
@@ -327,7 +330,7 @@ fn read_cross_session_faint_memories(db: &MemoryDb, q_vec: &[f32; 128]) -> Vec<S
         unsafe {
             while (db.api.step)(stmt) == SQLITE_ROW {
                 let content = db.col_str(stmt, 1);
-                if content.trim().len() < 12 {
+                if content.trim().len() < 12 || sensitive_turn(&content) {
                     continue;
                 }
                 let sim = cosine_sim_128(q_vec, &embed_text_128(&content));
@@ -661,7 +664,7 @@ pub fn extract_and_learn_sync(
     executed_tools: &[String],
 ) -> usize {
     let raw = user_prompt.trim();
-    if raw.len() < 4 {
+    if raw.len() < 4 || sensitive_turn(raw) || sensitive_turn(assistant_reply) {
         return 0;
     }
     let norm = normalize_vi_ascii(raw);
@@ -1176,43 +1179,49 @@ pub fn cog_consolidate_sleep(state: State<'_, MemoryState>) -> Result<SleepConso
     }
 
     let consolidated_events = unconsolidated.len();
-    for (row_id, summary, tool_csv) in unconsolidated {
-        if !tool_csv.trim().is_empty() {
-            let pb_id = format!("sleep_{}", tool_csv.replace(',', "_").chars().take(36).collect::<String>());
-            let kws: Vec<String> = tokenize_vi_set(&summary).into_iter().take(6).collect();
-            if !kws.is_empty() {
-                if let Ok(pb_stmt) = db.prepare(
-                    "INSERT INTO tool_playbooks (playbook_id, trigger_keywords, tools_csv, strategy_hint, success_count, updated_at)
-                     VALUES (?1, ?2, ?3, ?4, 1, ?5)
-                     ON CONFLICT(playbook_id) DO UPDATE SET
-                        success_count = tool_playbooks.success_count + 1,
-                        updated_at = excluded.updated_at",
-                ) {
+    db.exec_sql("BEGIN IMMEDIATE")?;
+    let batch = (|| -> Result<(), String> {
+        for (row_id, summary, tool_csv) in unconsolidated {
+            if !tool_csv.trim().is_empty() && !sensitive_turn(&summary) {
+                let pb_id = format!("sleep_{}", tool_csv);
+                let mut kws: Vec<String> = tokenize_vi_set(&summary).into_iter().collect();
+                kws.sort_by(|a,b| b.len().cmp(&a.len()).then(a.cmp(b)));
+                kws.truncate(8);
+                if !kws.is_empty() {
+                    let pb_stmt = db.prepare(
+                        "INSERT INTO tool_playbooks (playbook_id, trigger_keywords, tools_csv, strategy_hint, success_count, updated_at)
+                         VALUES (?1, ?2, ?3, ?4, 1, ?5)
+                         ON CONFLICT(playbook_id) DO UPDATE SET
+                            success_count = tool_playbooks.success_count + 1,
+                            updated_at = excluded.updated_at",
+                    )?;
                     db.bind_str(pb_stmt, 1, &pb_id);
                     db.bind_str(pb_stmt, 2, &kws.join(" "));
                     db.bind_str(pb_stmt, 3, &tool_csv);
                     db.bind_str(pb_stmt, 4, &summary.chars().take(120).collect::<String>());
                     unsafe {
                         (db.api.bind_int64)(pb_stmt, 5, now);
-                        (db.api.step)(pb_stmt);
-                        (db.api.finalize)(pb_stmt);
                     }
+                    finish_session_write(db, pb_stmt)?;
                 }
             }
-        }
-        if let Ok(upd) = db.prepare("UPDATE episodic_logs SET consolidated = 1 WHERE id = ?1") {
+            let upd = db.prepare("UPDATE episodic_logs SET consolidated = 1 WHERE id = ?1")?;
             unsafe {
                 (db.api.bind_int64)(upd, 1, row_id);
-                (db.api.step)(upd);
-                (db.api.finalize)(upd);
             }
+            finish_session_write(db, upd)?;
         }
+        db.exec_sql("COMMIT")
+    })();
+    if let Err(err) = batch {
+        let _ = db.exec_sql("ROLLBACK");
+        return Err(err);
     }
 
     // Prune episodic logs older than 14 days
     let cutoff = now - 14 * 86_400;
     let mut pruned_old_logs = 0usize;
-    if let Ok(cnt_stmt) = db.prepare("SELECT COUNT(*) FROM episodic_logs WHERE created_at < ?1") {
+    if let Ok(cnt_stmt) = db.prepare("SELECT COUNT(*) FROM episodic_logs WHERE consolidated = 1 AND created_at < ?1") {
         unsafe {
             (db.api.bind_int64)(cnt_stmt, 1, cutoff);
             if (db.api.step)(cnt_stmt) == SQLITE_ROW {
@@ -1222,7 +1231,7 @@ pub fn cog_consolidate_sleep(state: State<'_, MemoryState>) -> Result<SleepConso
         }
     }
     if pruned_old_logs > 0 {
-        if let Ok(del_stmt) = db.prepare("DELETE FROM episodic_logs WHERE created_at < ?1") {
+        if let Ok(del_stmt) = db.prepare("DELETE FROM episodic_logs WHERE consolidated = 1 AND created_at < ?1") {
             unsafe {
                 (db.api.bind_int64)(del_stmt, 1, cutoff);
                 (db.api.step)(del_stmt);
@@ -1383,6 +1392,28 @@ pub fn ws_session_list(state: State<'_, MemoryState>) -> Result<Vec<WsChatSessio
     Ok(list)
 }
 
+fn session_transaction(db: &MemoryDb, write: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+    db.exec_sql("BEGIN IMMEDIATE")?;
+    if let Err(error) = write().and_then(|_| db.exec_sql("COMMIT")) {
+        let _ = db.exec_sql("ROLLBACK");
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn finish_session_write(db: &MemoryDb, stmt: *mut std::ffi::c_void) -> Result<(), String> {
+    let status = unsafe {
+        let status = (db.api.step)(stmt);
+        (db.api.finalize)(stmt);
+        status
+    };
+    const SQLITE_DONE: i32 = 101;
+    if status != SQLITE_DONE {
+        return Err(format!("Không thể ghi bộ nhớ (SQLite {status})"));
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn ws_session_create(
     state: State<'_, MemoryState>,
@@ -1391,7 +1422,10 @@ pub fn ws_session_create(
     let guard = state.inner.lock().map_err(|e| e.to_string())?;
     let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
     let now = now_unix();
-    let sid = format!("sess_{}_{}", now, (now % 9973));
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    let sid = format!("sess_{}_{}", now, timestamp.as_nanos());
     let clean_title = title
         .as_deref()
         .map(|s| s.trim())
@@ -1407,9 +1441,8 @@ pub fn ws_session_create(
     db.bind_str(stmt, 2, &clean_title);
     unsafe {
         (db.api.bind_int64)(stmt, 3, now);
-        (db.api.step)(stmt);
-        (db.api.finalize)(stmt);
     }
+    finish_session_write(db, stmt)?;
     Ok(WsChatSessionSummary {
         session_id: sid,
         title: clean_title,
@@ -1428,8 +1461,10 @@ pub fn ws_session_load(
     let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
     let mut out = Vec::new();
     let stmt = db.prepare(
-        "SELECT id, session_id, role, content, meta_json, created_at
-         FROM ws_chat_messages WHERE session_id = ?1 ORDER BY id ASC LIMIT 300",
+        "SELECT * FROM (
+            SELECT id, session_id, role, content, meta_json, created_at
+            FROM ws_chat_messages WHERE session_id = ?1 ORDER BY id DESC LIMIT 300
+         ) ORDER BY id ASC",
     )?;
     db.bind_str(stmt, 1, session_id.trim());
     unsafe {
@@ -1464,70 +1499,37 @@ pub fn ws_session_append(
     }
     let now = now_unix();
 
-    // Ensure session exists
-    if let Ok(ins_s) = db.prepare(
-        "INSERT OR IGNORE INTO ws_chat_sessions (session_id, title, created_at, updated_at)
-         VALUES (?1, 'Phiên mới', ?2, ?2)",
-    ) {
-        db.bind_str(ins_s, 1, sid);
+    let title: String = content.trim().lines().next().unwrap_or("Hội thoại").chars().take(40).collect();
+    let is_user = role.trim() == "user";
+    session_transaction(db, || {
+        let session = db.prepare(
+            "INSERT INTO ws_chat_sessions (session_id, title, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?3)
+             ON CONFLICT(session_id) DO UPDATE SET
+             title = CASE WHEN ?4 AND title IN ('Phiên mới', 'Phiên làm việc mới')
+                          THEN excluded.title ELSE title END,
+             updated_at = excluded.updated_at",
+        )?;
+        db.bind_str(session, 1, sid);
+        db.bind_str(session, 2, if is_user { &title } else { "Phiên mới" });
         unsafe {
-            (db.api.bind_int64)(ins_s, 2, now);
-            (db.api.step)(ins_s);
-            (db.api.finalize)(ins_s);
+            (db.api.bind_int64)(session, 3, now);
+            (db.api.bind_int64)(session, 4, i64::from(is_user));
         }
-    }
-
-    let stmt = db.prepare(
-        "INSERT INTO ws_chat_messages (session_id, role, content, meta_json, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
-    )?;
-    db.bind_str(stmt, 1, sid);
-    db.bind_str(stmt, 2, role.trim());
-    db.bind_str(stmt, 3, content.trim());
-    db.bind_str(stmt, 4, meta_json.as_deref().unwrap_or("{}"));
-    unsafe {
-        (db.api.bind_int64)(stmt, 5, now);
-        (db.api.step)(stmt);
-        (db.api.finalize)(stmt);
-    }
-
-    // Auto-title session from first user prompt
-    if role.trim() == "user" {
-        let short_title: String = content
-            .trim()
-            .lines()
-            .next()
-            .unwrap_or("Hội thoại")
-            .chars()
-            .take(40)
-            .collect();
-        if let Ok(upd) = db.prepare(
-            "UPDATE ws_chat_sessions
-             SET title = CASE WHEN title IN ('Phiên mới', 'Phiên làm việc mới') THEN ?1 ELSE title END,
-                 updated_at = ?2
-             WHERE session_id = ?3",
-        ) {
-            db.bind_str(upd, 1, &short_title);
-            unsafe {
-                (db.api.bind_int64)(upd, 2, now);
-            }
-            db.bind_str(upd, 3, sid);
-            unsafe {
-                (db.api.step)(upd);
-                (db.api.finalize)(upd);
-            }
-        }
-    } else if let Ok(upd) = db.prepare("UPDATE ws_chat_sessions SET updated_at = ?1 WHERE session_id = ?2") {
+        finish_session_write(db, session)?;
+        let stmt = db.prepare(
+            "INSERT INTO ws_chat_messages (session_id, role, content, meta_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )?;
+        db.bind_str(stmt, 1, sid);
+        db.bind_str(stmt, 2, role.trim());
+        db.bind_str(stmt, 3, content.trim());
+        db.bind_str(stmt, 4, meta_json.as_deref().unwrap_or("{}"));
         unsafe {
-            (db.api.bind_int64)(upd, 1, now);
+            (db.api.bind_int64)(stmt, 5, now);
         }
-        db.bind_str(upd, 2, sid);
-        unsafe {
-            (db.api.step)(upd);
-            (db.api.finalize)(upd);
-        }
-    }
-    Ok(())
+        finish_session_write(db, stmt)
+    })
 }
 
 #[tauri::command]
@@ -1538,18 +1540,17 @@ pub fn ws_session_delete(
     let guard = state.inner.lock().map_err(|e| e.to_string())?;
     let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
     let sid = session_id.trim();
-    for sql in [
-        "DELETE FROM ws_chat_messages WHERE session_id = ?1",
-        "DELETE FROM ws_chat_sessions WHERE session_id = ?1",
-    ] {
-        if let Ok(stmt) = db.prepare(sql) {
+    session_transaction(db, || {
+        for sql in [
+            "DELETE FROM ws_chat_messages WHERE session_id = ?1",
+            "DELETE FROM ws_chat_sessions WHERE session_id = ?1",
+        ] {
+            let stmt = db.prepare(sql)?;
             db.bind_str(stmt, 1, sid);
-            unsafe {
-                (db.api.step)(stmt);
-                (db.api.finalize)(stmt);
-            }
+            finish_session_write(db, stmt)?;
         }
-    }
+        Ok(())
+    })?;
     drop(guard);
     ws_session_list(state)
 }
@@ -1560,6 +1561,8 @@ mod tests {
 
     #[test]
     fn test_time_decay_and_vi_normalization() {
+        assert!(sensitive_turn("Đổi MẬT KHẨU giúp tôi"));
+        assert!(!sensitive_turn("Hãy tổng kết dữ liệu hôm qua"));
         let now = 1_800_000_000;
         let fresh = compute_decay_score(100, now, 3, now);
         let stale = compute_decay_score(100, now - 30 * 86_400, 1, now);

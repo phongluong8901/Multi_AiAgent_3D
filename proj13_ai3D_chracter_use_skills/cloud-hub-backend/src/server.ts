@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { syncMemory } from './memorySync.js';
 import cors from 'cors';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type { Collection, MongoClient } from 'mongodb';
@@ -665,60 +666,14 @@ app.post('/api/memory/sync', requireAuth, requireMongo, async (req: AuthedReques
       return;
     }
     const userSub = req.googleUser!.sub || req.googleUser!.email;
-    const existing = await memoryCollection.findOne({ user_sub: userSub });
-
-    const factMap = new Map((existing?.facts || []).map((f) => [f.key, f]));
-    for (const f of checked.clean.facts) {
-      const prev = factMap.get(f.key);
-      if (!prev || f.updated_at >= prev.updated_at) {
-        factMap.set(f.key, f);
-      }
-    }
-
-    const ruleMap = new Map((existing?.rules || []).map((r) => [r.rule_key, r]));
-    for (const r of checked.clean.rules) {
-      const prev = ruleMap.get(r.rule_key);
-      if (!prev || r.updated_at >= prev.updated_at) {
-        ruleMap.set(r.rule_key, r);
-      }
-    }
-
-    const pbMap = new Map((existing?.playbooks || []).map((p) => [p.playbook_id, p]));
-    for (const p of checked.clean.playbooks) {
-      const prev = pbMap.get(p.playbook_id);
-      if (!prev) {
-        pbMap.set(p.playbook_id, p);
-      } else {
-        pbMap.set(p.playbook_id, {
-          ...p,
-          success_count: Math.max(prev.success_count, p.success_count),
-          updated_at: Math.max(prev.updated_at, p.updated_at),
-        });
-      }
-    }
-
-    const nowMs = Date.now();
-    const mergedDoc: CognitiveMemorySyncDocument = {
-      user_sub: userSub,
-      facts: Array.from(factMap.values()).slice(0, 150),
-      rules: Array.from(ruleMap.values()).slice(0, 80),
-      playbooks: Array.from(pbMap.values()).slice(0, 80),
-      updated_at_ms: nowMs,
-    };
-
-    await memoryCollection.updateOne(
-      { user_sub: userSub },
-      { $set: mergedDoc },
-      { upsert: true }
-    );
-
+    const mergedDoc = await syncMemory(memoryCollection, userSub, checked.clean);
     res.json({
       ok: true,
       bundle: {
         facts: mergedDoc.facts,
         rules: mergedDoc.rules,
         playbooks: mergedDoc.playbooks,
-        exported_at_ms: nowMs,
+        exported_at_ms: mergedDoc.updated_at_ms,
       },
     });
   } catch (err) {

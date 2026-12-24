@@ -1,3 +1,4 @@
+import { toolNote } from './toolNotes';
 import { invoke } from '@tauri-apps/api/core';
 import { syncCognitiveMemoryWithCloud } from '../../backend/cloudHubClient';
 import {
@@ -326,6 +327,7 @@ export async function refreshMcpServersUi(): Promise<void> {
             enabled: patch.enabled ?? null,
             priorityTier: patch.priorityTier ?? null,
           });
+          window.dispatchEvent(new Event('duck-catalog-changed'));
           await refreshProj11PacksUi(false);
         } catch (err) {
           if (metaLog) metaLog.textContent = `[MCP CONFIG ERR] ${String(err)}`;
@@ -362,6 +364,7 @@ export async function refreshProj11PacksUi(forceReload = false): Promise<void> {
       forceReload ? 'pack_reload_catalog' : 'pack_get_catalog'
     );
     cachedPackCatalog = cat;
+    if (forceReload) window.dispatchEvent(new Event('duck-catalog-changed'));
     if (countBadge) countBadge.textContent = String(cat.total_tools);
     if (wmBadge) wmBadge.textContent = `[$mem: ${cat.working_memory_keys.length}]`;
     renderProfileBarState(cat.active_profile || 'all');
@@ -440,7 +443,7 @@ function renderPackEntriesList(items: RenderableSkillItem[]) {
   if (!listEl) return;
   listEl.innerHTML = '';
   if (items.length === 0) {
-    listEl.innerHTML = '<div class="dash-sub">Không tìm thấy tool phù hợp trong kho 6 pack.</div>';
+    listEl.innerHTML = '<div class="dash-sub">Không tìm thấy công cụ. Thử tìm bằng tên hàm hoặc nhóm kỹ năng.</div>';
     return;
   }
 
@@ -489,7 +492,8 @@ function renderPackEntriesList(items: RenderableSkillItem[]) {
     desc.style.fontSize = '10.5px';
     desc.style.color = '#cbd5e1';
     desc.style.margin = '4px 0 6px';
-    desc.textContent = it.description;
+    desc.className = 'duck-note';
+    desc.textContent = it.description + '\n' + toolNote(it.tool_name, it.pack, params);
 
     const actRow = document.createElement('div');
     actRow.style.display = 'flex';
@@ -864,6 +868,7 @@ export function initProj12BrainUi(onSpeak?: (msg: string) => void) {
           .then((applied) => {
             renderProfileBarState(applied);
             if (cachedPackCatalog) cachedPackCatalog.active_profile = applied;
+            window.dispatchEvent(new Event('duck-catalog-changed'));
             const metaLog = document.getElementById('tf-pack-meta-log');
             if (metaLog) {
               metaLog.textContent = `[PROFILE] Đã bật hồ sơ ưu tiên "${applied}" cho BM25 Router (giảm nhiễu và tiết kiệm token).`;

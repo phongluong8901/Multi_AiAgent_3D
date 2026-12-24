@@ -1,0 +1,10 @@
+google-genai>=1.0.0
+mss>=9.0.1
+Pillow>=10.0.0
+numpy>=1.26.0
+pyautogui>=0.9.54
+pynput>=1.7.7
+python-dotenv>=1.0.1
+uiautomation>=2.0.29
+simplejpeg>=1.8.0
+dxcam>=0.0.5

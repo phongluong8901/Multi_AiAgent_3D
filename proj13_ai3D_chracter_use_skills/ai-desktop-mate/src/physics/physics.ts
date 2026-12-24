@@ -92,7 +92,6 @@ import { stepDuckMapInfiltration } from '../frontend/features/mapWorld/mapDuckBr
 import {
   clearTemporaryAccessoryTimer,
   isGooseModeActive,
-  triggerGooseMischiefMode,
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
@@ -1741,10 +1740,7 @@ export function stepPhysicsAndRoam(delta: number) {
         ) {
           continue;
         }
-        if (
-          (item.key === 'territory_defense' || item.key === 'goose_mischief') &&
-          isGooseModeActive()
-        ) {
+        if (item.key === 'territory_defense' && isGooseModeActive()) {
           continue;
         }
         actionKeys.push(item.key);
@@ -1874,9 +1870,6 @@ export function triggerAutoBehaviorNow(key: AutoBehaviorKey, interactive = false
       break;
     case 'territory_defense':
       triggerTerritoryDefenseMode(interactive);
-      break;
-    case 'goose_mischief':
-      triggerGooseMischiefMode(interactive);
       break;
     case 'beat_dance':
       triggerManualBeatDance();

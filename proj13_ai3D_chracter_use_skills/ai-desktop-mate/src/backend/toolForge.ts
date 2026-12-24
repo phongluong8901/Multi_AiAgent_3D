@@ -1731,6 +1731,11 @@ Write-Output "KET_QUA: DA_CHAY_XONG | TARGET=$target"
   return draft;
 }
 
+function isTemporaryFailure(run: SkillExecResult) {
+  return run.timed_out || /(?:HTTP(?: Error)?\s*(?:401|403|429|502|503|504)|too many requests|rate limit|connection(?:error| refused| reset)|timed? out|network is unreachable|getaddrinfo|permission denied|access is denied)/i
+    .test(run.error_summary + ' ' + run.stderr);
+}
+
 async function executeSavedSkillWithSelfHealInner(
   skillId: string,
   args: Record<string, unknown>,
@@ -1814,7 +1819,11 @@ async function executeSavedSkillWithSelfHealInner(
     return `[SKILL: ${skillLabel} v${skill?.version ?? 1}] (${firstRun.duration_ms}ms)\n${out}`;
   }
 
-  // Runtime failure -> Automatic Self-Healing loop with Gemini + Sandbox re-verification
+  // Network, authorization and quota failures rarely justify rewriting a working script.
+  if (isTemporaryFailure(firstRun)) {
+    return `[SKILL LỖI] ${skillLabel}: ${firstRun.error_summary || firstRun.stderr || 'Quá thời gian chờ'}. Giữ phiên bản hiện tại để thử lại.`;
+  }
+
   if (!skill) {
     return `[SKILL LỖI] Không thể chạy "${skillId}": ${firstRun.error_summary}`;
   }
@@ -1860,10 +1869,17 @@ async function executeSavedSkillWithSelfHealInner(
         continue;
       }
 
-      const [healedSkill] = await invoke<[CustomSkillRecord, SandboxRunResult]>(
+      if (patchedCode.trim() === curCode.trim()) {
+        lastErr = 'Bản vá trùng với phiên bản vừa thất bại. ' + lastErr;
+        continue;
+      }
+      onProgress?.(`[SELF-HEAL ${attempt}/2] Đang kiểm thử bản vá và chạy lại tác vụ…`);
+      const [healedSkill, , retryRun] = await invoke<[CustomSkillRecord, SandboxRunResult, SkillExecResult]>(
         'tool_forge_apply_healed_skill',
         {
           id: skill.id,
+          baseVersion: skill.version,
+          retryArgsJson: argsJson,
           patchedCode,
           healNote,
           testArgsJson: skill.test_args_json || '{}',
@@ -1871,21 +1887,15 @@ async function executeSavedSkillWithSelfHealInner(
         }
       );
 
-      await refreshCustomSkills();
-      onProgress?.(
-        `[SELF-HEAL PASS] Đã kiểm chứng bản vá v${healedSkill.version} trên Sandbox (${healNote}). Đang chạy lại yêu cầu của bạn...`
-      );
-
-      const retryRun = await invoke<SkillExecResult>('tool_forge_execute_skill', {
-        id: skill.id,
-        argsJson,
-      });
-
       if (retryRun.ok) {
         await refreshCustomSkills();
         return `[SELF-HEALED v${healedSkill.version}] Đã tự vá lỗi (${healNote}), kiểm nghiệm lại Sandbox và thực thi thành công:\n${retryRun.stdout}`;
       }
 
+      if (isTemporaryFailure(retryRun)) {
+        lastErr = retryRun.error_summary || retryRun.stderr;
+        break;
+      }
       curCode = patchedCode;
       curOut = retryRun.stdout;
       curStderr = retryRun.stderr;
@@ -1893,8 +1903,7 @@ async function executeSavedSkillWithSelfHealInner(
     } catch (healErr) {
       const healErrStr = String(healErr);
       lastErr = `${lastErr} | Self-heal: ${healErrStr}`;
-      // Thoát ngay nếu lỗi kết nối hoặc thiếu GEMINI_API_KEY để không lặp vô ích
-      break;
+      if (!/Sandbox|bản vá chưa đạt|thiếu từ khóa|lỗi cú pháp/i.test(healErrStr)) break;
     }
   }
 

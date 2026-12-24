@@ -2944,6 +2944,13 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     applyTheme(activeTheme === 'light' ? 'dark' : 'light');
   });
 
+  window.addEventListener('app-theme-changed', (ev: Event) => {
+    const detail = (ev as CustomEvent<{ resolved?: SandboxTheme; syncStudios?: boolean }>).detail;
+    if (detail?.syncStudios && (detail.resolved === 'light' || detail.resolved === 'dark')) {
+      applyTheme(detail.resolved);
+    }
+  });
+
   document.getElementById('btn-mm-duck-explain')?.addEventListener('click', () => {
     const ex = activeLesson.examples[0];
     const msg = `[MASTER MATH 3D • LỚP ${activeLesson.grade}] ${activeLesson.title}: ${lastResult.headline}. ${ex ? `${ex.title}: ${ex.resultText}.` : ''}`;

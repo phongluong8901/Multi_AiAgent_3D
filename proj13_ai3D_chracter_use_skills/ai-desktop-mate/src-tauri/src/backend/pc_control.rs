@@ -1674,6 +1674,22 @@ fn split_csv_line(line: &str, sep: char) -> Vec<String> {
     fields
 }
 
+// Tệp nhị phân từ WebView có thể lớn hơn giới hạn biến môi trường Windows.
+fn store_drop_bytes(dir: &std::path::Path, ext: &str, payload: Option<&str>) -> Result<PathBuf, String> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SERIAL: AtomicU64 = AtomicU64::new(0);
+    let bytes = super::skill_evolver_bridge::b64_dec_bytes(payload.ok_or("Không nhận được nội dung tệp")?)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let id = SERIAL.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("ingest_{stamp}_{id}.{ext}"));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+        .map_err(|e| format!("Không tạo được tệp tạm: {e}"))?;
+    file.write_all(&bytes).map_err(|e| format!("Không ghi được tệp tạm: {e}"))?;
+    Ok(path)
+}
+
 struct TabularProfile {
     columns: Vec<String>,
     sample_rows: Vec<Vec<String>>,
@@ -1686,16 +1702,96 @@ struct TabularProfile {
     correlation_pairs: Vec<CorrelationPair>,
 }
 
-fn parse_cell_f64(raw: &str) -> Option<f64> {
-    let norm = raw
-        .trim()
-        .replace(',', "")
-        .replace('%', "")
-        .replace('$', "");
-    if norm.is_empty() {
-        return None;
+// Đếm bản ghi logic. Dòng mới trong ô đã đặt trong dấu nháy không tạo thêm hàng.
+fn csv_records(input: &str, sep: char) -> Result<(Vec<Vec<String>>, usize), String> {
+    let input = input.trim_start_matches('\u{feff}');
+    let mut rows = Vec::new();
+    let mut count = 0usize;
+    let mut start = 0;
+    let mut quoted = false;
+    let mut cells = 0;
+    for (i, ch) in input.char_indices().chain(std::iter::once((input.len(), '\n'))) {
+        if ch == '"' { quoted = !quoted; }
+        if ch == '\n' && !quoted {
+            let line = input[start..i].trim_end_matches('\r');
+            if !line.trim().is_empty() {
+                count += 1;
+                if count <= 10_001 && cells < 300_000 {
+                    let row = split_csv_line(line, sep);
+                    if row.len() > 4096 {
+                        return Err("Tệp vượt 4.096 cột. Kiểm tra lại dấu phân cách.".into());
+                    }
+                    cells += row.len();
+                    rows.push(row);
+                }
+            }
+            start = i + 1;
+        }
     }
-    norm.parse::<f64>().ok().filter(|v| v.is_finite())
+    if quoted { return Err("CSV thiếu dấu nháy đóng. Kiểm tra ô có nhiều dòng.".into()); }
+    Ok((rows, count.saturating_sub(1)))
+}
+
+#[cfg(test)]
+mod dashboard_checks {
+    use super::*;
+
+    #[test]
+    fn vietnamese_amounts_and_quoted_rows() {
+        for (s, n) in [("12,5",12.5), ("0,123",0.123), ("1.234,50 ₫",1234.5),
+            ("1,234.50",1234.5), ("(3 200)",-3200.), ("12,5%",12.5)] {
+            assert_eq!(parse_cell_f64(s), Some(n), "{s}");
+        }
+        assert!(parse_cell_f64("01/01/2025").is_none());
+        let (rows, count) = csv_records("\u{feff}Tên;Giá;Giá\n\"A\nB\";12,5;3\n\"A;B\";2,5;4", ';').unwrap();
+        assert_eq!(count, 2);
+        let p = build_tabular_profile(&rows);
+        assert_eq!(p.sample_rows[0][0], "A\nB");
+        assert_ne!(p.columns[1], p.columns[2]);
+        assert_eq!(p.numeric_stats[0].sum, 15.);
+        assert!(csv_records("\"abc", ',').is_err());
+    }
+
+    #[test]
+    fn dashboard_retains_rows_after_250() {
+        let (rows, count) = csv_records(&format!("x,y\n{}", "1,2\n".repeat(301)), ',').unwrap();
+        assert_eq!(count, 301);
+        assert_eq!(build_tabular_profile(&rows).sample_rows.len(), count);
+    }
+}
+
+fn parse_cell_f64(raw: &str) -> Option<f64> {
+    // Dùng cùng quy ước với Power Query. Phần trăm hiển thị theo điểm phần trăm.
+    let t = raw.trim().trim_start_matches(['$', '€', '₫']).trim()
+        .trim_end_matches(["VND", "USD", "vnd"].iter().find(|s| raw.trim().ends_with(**s)).copied().unwrap_or("\0"))
+        .trim_end_matches(['%', '₫', 'đ', '$', '€']).trim();
+    let negative = t.starts_with('(') && t.ends_with(')');
+    let s = if negative { &t[1..t.len()-1] } else { t };
+    let s = s.replace([' ', '\u{a0}', '\u{202f}'], "");
+    let digits = s.strip_prefix(['-', '+']).unwrap_or(&s);
+    if digits.is_empty() || (negative && digits != s) { return None; }
+    let mantissa = digits.split(['e','E']).next()?;
+    let comma = mantissa.rfind(',');
+    let dot = mantissa.rfind('.');
+    let grouped = |sep: char, v: &str| {
+        let mut parts = v.split(sep);
+        let first = parts.next().unwrap_or("");
+        !first.is_empty() && first.len() <= 3 && first != "0"
+            && parts.all(|p| p.len() == 3 && p.bytes().all(|b| b.is_ascii_digit()))
+    };
+    let norm = match (comma, dot) {
+        (Some(c), Some(d)) => {
+            let (thousands, decimal) = if c > d { ('.', ',') } else { (',', '.') };
+            if !grouped(thousands, &mantissa[..c.max(d)]) { return None; }
+            s.replace(thousands, "").replace(decimal, ".")
+        }
+        (Some(_), None) if grouped(',', mantissa) => s.replace(',', ""),
+        (Some(_), None) => s.replace(',', "."),
+        (None, Some(_)) if mantissa.matches('.').count() > 1 && grouped('.', mantissa) => s.replace('.', ""),
+        _ => s,
+    };
+    let n = norm.parse::<f64>().ok().filter(|v| v.is_finite())?;
+    Some(if negative { -n } else { n })
 }
 
 fn build_tabular_profile(rows: &[Vec<String>]) -> TabularProfile {
@@ -1712,27 +1808,27 @@ fn build_tabular_profile(rows: &[Vec<String>]) -> TabularProfile {
             correlation_pairs: Vec::new(),
         };
     }
-    let columns: Vec<String> = rows[0]
-        .iter()
-        .enumerate()
-        .map(|(i, h)| {
-            let t = h.trim();
-            if t.is_empty() {
-                format!("Col_{}", i + 1)
-            } else {
-                t.to_string()
-            }
-        })
-        .collect();
+    let mut used = std::collections::HashSet::new();
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let columns: Vec<String> = (0..width).map(|i| {
+        let raw = rows[0].get(i).map(|s| s.trim()).unwrap_or("");
+        let base = if raw.is_empty() { format!("Col_{}", i+1) } else { raw.to_owned() };
+        let mut title = base.clone();
+        let mut n = 1;
+        while !used.insert(title.to_lowercase()) {
+            n += 1;
+            title = format!("{base} ({n})");
+        }
+        title
+    }).collect();
 
     let data_rows = &rows[1..];
-    let profile_limit = data_rows.len().min(10_000);
+    let profile_limit = data_rows.len().min(10_000).min((300_000 / width.max(1)).max(1));
     let profiled = &data_rows[..profile_limit];
 
-    // Giữ tối đa 250 dòng mẫu (đầy đủ tất cả cột) cho bảng tương tác Search/Sort/Filter & Group-By Pivot
+    // Dùng cùng phạm vi hàng cho thống kê, bộ lọc và Power BI.
     let sample_rows: Vec<Vec<String>> = profiled
         .iter()
-        .take(250)
         .map(|r| {
             (0..columns.len())
                 .map(|c| r.get(c).cloned().unwrap_or_default())
@@ -1934,11 +2030,11 @@ fn build_tabular_profile(rows: &[Vec<String>]) -> TabularProfile {
 
     for &cat_idx in categorical_col_indices.iter().take(3) {
         let mut freq: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for r in profiled.iter().take(2000) {
+        for r in profiled {
             if let Some(cell) = r.get(cat_idx) {
                 let cleaned = cell.trim();
                 if !cleaned.is_empty() {
-                    let key: String = cleaned.chars().take(16).collect();
+                    let key = cleaned.to_owned();
                     *freq.entry(key).or_insert(0) += 1;
                 }
             }
@@ -2109,25 +2205,12 @@ pub async fn analyze_ingested_file(
             let temp_img = if !path_str.is_empty() && PathBuf::from(&path_str).exists() {
                 PathBuf::from(&path_str)
             } else {
-                let b64 = content_base64.unwrap_or_default();
                 let safe_ext = clean_name
                     .rsplit('.')
                     .next()
                     .filter(|e| e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
                     .unwrap_or("png");
-                let p = dir.join(format!("ingest_{}.{}", std::process::id(), safe_ext));
-                if !b64.is_empty() {
-                    let ps_w = format!(
-                        "[System.IO.File]::WriteAllBytes('{}', [Convert]::FromBase64String($env:DUCK_DROP_B64))",
-                        p.to_string_lossy().replace('\'', "''")
-                    );
-                    let mut c = Command::new("powershell.exe");
-                    c.env("DUCK_DROP_B64", &b64);
-                    c.args(["-NoProfile", "-NonInteractive", "-Command", &ps_w]);
-                    apply_no_window(&mut c);
-                    let _ = c.output();
-                }
-                p
+                store_drop_bytes(&dir, safe_ext, content_base64.as_deref())?
             };
 
             let escaped = temp_img.to_string_lossy().replace('\'', "''");
@@ -2270,20 +2353,11 @@ $stream.Dispose(); $fs.Dispose()
             let first_line = text_data.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
             let sep = if lower.ends_with(".tsv") {
                 '\t'
-            } else if !first_line.contains(',') && first_line.contains(';') {
-                ';'
             } else {
-                ','
+                [',', ';', '\t'].into_iter()
+                    .max_by_key(|&c| (split_csv_line(first_line, c).len(), c == ',')).unwrap_or(',')
             };
-            let parsed_rows: Vec<Vec<String>> = text_data
-                .lines()
-                .map(|l| l.trim())
-                .filter(|l| !l.is_empty())
-                .take(10_000)
-                .map(|l| split_csv_line(l, sep))
-                .collect();
-
-            let total_rows = text_data.lines().filter(|l| !l.trim().is_empty()).count().saturating_sub(1);
+            let (parsed_rows, total_rows) = csv_records(&text_data, sep)?;
             let prof = build_tabular_profile(&parsed_rows);
             let overview = format!(
                 "[CSV] \"{}\" | {} dòng x {} cột | Chất lượng: {:.1}% (Thiếu: {}, Trùng: {}) | {} cột số.",
@@ -2367,19 +2441,7 @@ $stream.Dispose(); $fs.Dispose()
             let docx_path = if !path_str.is_empty() && PathBuf::from(&path_str).exists() {
                 PathBuf::from(&path_str)
             } else {
-                let p = dir.join(format!("ingest_{}.docx", std::process::id()));
-                if let Some(b64) = content_base64.clone() {
-                    let ps_w = format!(
-                        "[System.IO.File]::WriteAllBytes('{}', [Convert]::FromBase64String($env:DUCK_DROP_B64))",
-                        p.to_string_lossy().replace('\'', "''")
-                    );
-                    let mut c = Command::new("powershell.exe");
-                    c.env("DUCK_DROP_B64", &b64);
-                    c.args(["-NoProfile", "-NonInteractive", "-Command", &ps_w]);
-                    apply_no_window(&mut c);
-                    let _ = c.output();
-                }
-                p
+                store_drop_bytes(&dir, "docx", content_base64.as_deref())?
             };
             let escaped_docx = docx_path.to_string_lossy().replace('\'', "''");
             let ps_docx = format!(
@@ -2522,19 +2584,7 @@ try {{
             let excel_path = if !path_str.is_empty() && PathBuf::from(&path_str).exists() {
                 PathBuf::from(&path_str)
             } else {
-                let p = dir.join(format!("ingest_{}.xlsx", std::process::id()));
-                if let Some(b64) = content_base64.clone() {
-                    let ps_w = format!(
-                        "[System.IO.File]::WriteAllBytes('{}', [Convert]::FromBase64String($env:DUCK_DROP_B64))",
-                        p.to_string_lossy().replace('\'', "''")
-                    );
-                    let mut c = Command::new("powershell.exe");
-                    c.env("DUCK_DROP_B64", &b64);
-                    c.args(["-NoProfile", "-NonInteractive", "-Command", &ps_w]);
-                    apply_no_window(&mut c);
-                    let _ = c.output();
-                }
-                p
+                store_drop_bytes(&dir, if lower.ends_with(".xls") { "xls" } else { "xlsx" }, content_base64.as_deref())?
             };
 
             let requested_sheet = sheet_name.clone().unwrap_or_default().trim().to_string();
@@ -2544,7 +2594,9 @@ try {{
                 r#"
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$rowsOut = @()
+$rowsOut = New-Object 'System.Collections.Generic.List[object]'
+$totalRows = 0
+$cellCount = 0
 $sheetNames = @()
 $activeSheet = ''
 try {{
@@ -2581,16 +2633,39 @@ try {{
     }}
   }}
   if ($sheetNames.Count -gt 0) {{ $activeSheet = $sheetNames[$targetIdx] }}
+  $sheetEntry = $null
+  $relsEntry = $zip.GetEntry('xl/_rels/workbook.xml.rels')
+  if ($relsEntry -and $sheetNames.Count -gt 0) {{
+    $srRel = New-Object System.IO.StreamReader($relsEntry.Open())
+    [xml]$rels = $srRel.ReadToEnd()
+    $srRel.Close()
+    $sh = @($wbXml.workbook.sheets.sheet)[$targetIdx]
+    $rid = $sh.GetAttribute('id','http://schemas.openxmlformats.org/officeDocument/2006/relationships')
+    $rel = $rels.Relationships.Relationship | Where-Object {{ $_.Id -eq $rid }} | Select-Object -First 1
+    if ($rel) {{
+      $part = [string]$rel.Target
+      if ($part.StartsWith('/')) {{ $part = $part.TrimStart('/') }} else {{ $part = 'xl/' + $part }}
+      $sheetEntry = $zip.GetEntry($part)
+    }}
+  }}
   $sheetEntries = @($zip.Entries | Where-Object {{ $_.FullName -like 'xl/worksheets/sheet*.xml' }} | Sort-Object {{ [int]($_.Name -replace '[^0-9]','') }})
-  $sheetEntry = if ($targetIdx -lt $sheetEntries.Count) {{ $sheetEntries[$targetIdx] }} else {{ $sheetEntries | Select-Object -First 1 }}
+  if (!$sheetEntry) {{ $sheetEntry = if ($targetIdx -lt $sheetEntries.Count) {{ $sheetEntries[$targetIdx] }} else {{ $sheetEntries | Select-Object -First 1 }} }}
   if ($sheetEntry) {{
     $srS = New-Object System.IO.StreamReader($sheetEntry.Open(), [System.Text.Encoding]::UTF8)
     [xml]$shXml = $srS.ReadToEnd()
     $srS.Close()
-    $xmlRows = $shXml.worksheet.sheetData.row | Select-Object -First 2000
+    $xmlRows = @($shXml.worksheet.sheetData.row | Where-Object {{ $_.c }})
+    $totalRows = [Math]::Max(0, $xmlRows.Count - 1)
     foreach ($xr in $xmlRows) {{
+      if ($rowsOut.Count -ge 10001 -or $cellCount -ge 300000) {{ break }}
       $rowVals = New-Object System.Collections.Generic.List[string]
       foreach ($c in $xr.c) {{
+        # Excel bỏ qua ô trống trong XML. Khôi phục chỉ số theo địa chỉ A1 trước khi thêm giá trị.
+        $colNumber = 0
+        $ref = ([string]$c.r -replace '[^A-Za-z]', '').ToUpperInvariant()
+        foreach ($letter in $ref.ToCharArray()) {{ $colNumber = 26 * $colNumber + [int]$letter - 64 }}
+        if ($colNumber -gt 16384) {{ throw 'Invalid column reference' }}
+        while ($rowVals.Count + 1 -lt $colNumber) {{ $rowVals.Add('') }}
         $val = ''
         if ($c.t -eq 's') {{
           $idx = [int]$c.v
@@ -2602,12 +2677,12 @@ try {{
         }}
         $rowVals.Add($val)
       }}
-      if ($rowVals.Count -gt 0) {{ $rowsOut += ,($rowVals.ToArray()) }}
+      if ($rowVals.Count -gt 0) {{ $rowsOut.Add($rowVals.ToArray()); $cellCount += $rowVals.Count }}
     }}
   }}
   $zip.Dispose()
-}} catch {{ }}
-@{{ sheets = $sheetNames; active_sheet = $activeSheet; rows = $rowsOut }} | ConvertTo-Json -Depth 5 -Compress
+}} catch {{ exit 2 }}
+@{{ total = $totalRows; sheets = $sheetNames; active_sheet = $activeSheet; rows = $rowsOut }} | ConvertTo-Json -Depth 5 -Compress
 "#
             );
 
@@ -2615,6 +2690,9 @@ try {{
             cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_xl]);
             apply_no_window(&mut cmd);
             let out = cmd.output().map_err(|e| format!("Lỗi đọc Excel: {e}"))?;
+            if !out.status.success() {
+                return Err("Không đọc được bảng tính. Kiểm tra mật khẩu, định dạng hoặc lưu dưới dạng .xlsx.".into());
+            }
             let text_out = String::from_utf8_lossy(&out.stdout);
             let v: serde_json::Value =
                 serde_json::from_str(text_out.trim()).unwrap_or(serde_json::json!({}));
@@ -2653,7 +2731,11 @@ try {{
                 })
                 .unwrap_or_default();
 
-            let total_rows = parsed_rows.len().saturating_sub(1);
+            if parsed_rows.is_empty() {
+                return Err("Không tìm thấy hàng dữ liệu trong trang tính đã chọn.".into());
+            }
+            let total_rows = v["total"].as_u64().map(|n| n as usize)
+                .unwrap_or_else(|| parsed_rows.len().saturating_sub(1));
             let prof = build_tabular_profile(&parsed_rows);
             let raw_excerpt = parsed_rows
                 .iter()
@@ -2699,19 +2781,7 @@ try {{
             let pdf_path = if !path_str.is_empty() && PathBuf::from(&path_str).exists() {
                 PathBuf::from(&path_str)
             } else {
-                let p = dir.join(format!("ingest_{}.pdf", std::process::id()));
-                if let Some(b64) = content_base64.clone() {
-                    let ps_w = format!(
-                        "[System.IO.File]::WriteAllBytes('{}', [Convert]::FromBase64String($env:DUCK_DROP_B64))",
-                        p.to_string_lossy().replace('\'', "''")
-                    );
-                    let mut c = Command::new("powershell.exe");
-                    c.env("DUCK_DROP_B64", &b64);
-                    c.args(["-NoProfile", "-NonInteractive", "-Command", &ps_w]);
-                    apply_no_window(&mut c);
-                    let _ = c.output();
-                }
-                p
+                store_drop_bytes(&dir, "pdf", content_base64.as_deref())?
             };
 
             // Ưu tiên Python (fitz/pdfplumber/pypdf) để đọc PDF tiếng Việt có dấu chuẩn xác + tách bảng, fallback sang PowerShell nếu không có

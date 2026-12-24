@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { invoke } from '@tauri-apps/api/core';
 import { scene } from './scene';
 import { appState, getDesktopFloorY } from './state';
 import {
@@ -25,21 +24,8 @@ interface FootprintItem {
   maxLife: number;
 }
 
-interface GooseState {
-  phase: 'chasing_cursor' | 'tugging_cursor';
-  stepsDone: number;
-  maxSteps: number;
-  stepTimer: number;
-  dirX: number;
-  dirY: number;
-  expectedCursorX: number;
-  expectedCursorY: number;
-  inFlight: boolean;
-}
-
 const footprints: FootprintItem[] = [];
 let footprintSpawnTimer = 0;
-let beakTetherLine: THREE.Line | null = null;
 
 let lastKeyPressTotal = -1;
 let typingKps = 0;
@@ -207,8 +193,6 @@ let ambientRoamHatElapsed = 0;
 let temporaryHatTimer = 0;
 
 let gooseActiveTimer = 0;
-let gooseCooldown = 45;
-let gooseState: GooseState | null = null;
 
 interface TerritoryDefenseState {
   combatMode: 'sword' | 'ufo_gun';
@@ -265,37 +249,6 @@ export function clearTemporaryAccessoryTimer() {
   ambientRoamHatElapsed = 0;
 }
 
-function ensureBeakTether() {
-  if (beakTetherLine) return;
-  const geo = new THREE.BufferGeometry();
-  const pts = new Float32Array([0, 0, 14, 0, 0, 14]);
-  geo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
-  const mat = new THREE.LineBasicMaterial({
-    color: 0xf97316,
-    transparent: true,
-    opacity: 0.95,
-  });
-  beakTetherLine = new THREE.Line(geo, mat);
-  beakTetherLine.visible = false;
-  scene.add(beakTetherLine);
-}
-
-function updateBeakTether(charX: number, charY: number, cursorX: number, cursorY: number) {
-  ensureBeakTether();
-  if (!beakTetherLine) return;
-  beakTetherLine.visible = true;
-  const attr = beakTetherLine.geometry.getAttribute('position') as THREE.BufferAttribute;
-  attr.setXYZ(0, charX, -(charY - 95 * appState.modelScale), 14);
-  attr.setXYZ(1, cursorX, -cursorY, 14);
-  attr.needsUpdate = true;
-}
-
-function hideBeakTether() {
-  if (beakTetherLine) {
-    beakTetherLine.visible = false;
-  }
-}
-
 function spawnDuckFootprint(x: number, y: number, walkDir: number) {
   const fp = new THREE.Group();
   const mat = new THREE.MeshBasicMaterial({
@@ -325,54 +278,6 @@ function spawnDuckFootprint(x: number, y: number, walkDir: number) {
   footprints.push({ mesh: fp, life: 0, maxLife: 3.2 });
 }
 
-function dropGooseNoteToast(x: number, y: number) {
-  const root = document.getElementById('app-ui') || document.body;
-  const notes = [
-    'Quạc! Đừng quên uống nước và chớp mắt 20 giây nhé!',
-    'Con trỏ chuột đứng im lâu quá nên tớ tha đi dạo một vòng đó!',
-    'MicroDuck đã ghé qua để lại dấu chân 3D trên màn hình của bạn!',
-    'Nghỉ tay vươn vai một chút trước khi code tiếp nhé Chủ nhân!',
-  ];
-  const noteText = notes[Math.floor(Math.random() * notes.length)];
-
-  const el = document.createElement('div');
-  el.style.cssText = [
-    'position: fixed',
-    `left: ${Math.max(16, Math.min((appState.W || window.innerWidth) - 260, Math.round(x - 110)))}px`,
-    `top: ${Math.max(16, Math.min((appState.H || window.innerHeight) - 110, Math.round(y + 18)))}px`,
-    'width: 235px',
-    'padding: 9px 11px',
-    'border-radius: 10px',
-    'background: rgba(15, 23, 42, 0.92)',
-    'border: 1px solid rgba(249, 115, 22, 0.65)',
-    'box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5)',
-    'color: #f8fafc',
-    'font-size: 11.5px',
-    'line-height: 1.4',
-    'z-index: 9995',
-    'pointer-events: none',
-    'transition: opacity 0.6s ease',
-  ].join(';');
-
-  const tag = document.createElement('div');
-  tag.style.cssText = 'color: #fb923c; font-size: 10px; font-weight: 700; margin-bottom: 3px; letter-spacing: 0.4px;';
-  tag.textContent = '[GOOSE NOTE]';
-
-  const body = document.createElement('div');
-  body.textContent = noteText;
-
-  el.appendChild(tag);
-  el.appendChild(body);
-  root.appendChild(el);
-
-  setTimeout(() => {
-    el.style.opacity = '0';
-  }, 5400);
-  setTimeout(() => {
-    el.remove();
-  }, 6050);
-}
-
 export function triggerManualBeatDance() {
   if (isWaterPoolActive()) {
     triggerStopSwimming(false);
@@ -389,44 +294,10 @@ export function triggerManualBeatDance() {
 }
 
 export function triggerGooseMischiefMode(manual = true) {
-  if (isDesktopIconTaskActive() || appState.state === 'DRAGGING') return;
-  if (isWaterPoolActive()) {
-    triggerStopSwimming(false);
-  }
-  appState.activeWindowTask = null;
-  appState.attachedWindowHwnd = null;
-
-  gooseActiveTimer = 14.0;
-  gooseCooldown = 150.0;
-
-  const targetX = appState.globalCursorX;
-  const targetY = appState.globalCursorY;
-  const pullDirX = targetX > appState.W * 0.5 ? -1 : 1;
-  const pullDirY = targetY > appState.H * 0.5 ? -1 : 1;
-
-  gooseState = {
-    phase: 'chasing_cursor',
-    stepsDone: 0,
-    maxSteps: 10,
-    stepTimer: 0,
-    dirX: pullDirX * 9,
-    dirY: pullDirY * 5,
-    expectedCursorX: targetX,
-    expectedCursorY: targetY,
-    inFlight: false,
-  };
-
-  appState.velX = 0;
-  appState.velY = 0;
-  appState.walkDir = targetX >= appState.posX ? 1 : -1;
-  appState.setState('WALKING');
-  appState.setExpression('happy', 3.5);
-  playDuckQuackSound(appState.posX);
-
+  // Đã gỡ bỏ hiệu ứng vịt chạy theo bám và kéo con trỏ chuột theo yêu cầu người dùng.
+  gooseActiveTimer = 0;
   if (manual) {
-    speak('[GOOSE MODE] Chế độ Vịt Tinh Nghịch đã bật! Tớ chạy đi bắt con trỏ chuột đây quạc quạc!');
-  } else {
-    speak('[GOOSE MODE] Thấy con trỏ chuột đứng im nãy giờ... Tớ lén chạy ra tha đi dạo nhé!');
+    speak('[INFO] Hiệu ứng vịt chạy theo bám chuột đã được tắt.');
   }
 }
 
@@ -698,10 +569,6 @@ export function triggerTerritoryDefenseMode(_manual = true, forcedType?: 'sword'
   if (isDesktopIconTaskActive() || appState.state === 'DRAGGING') return;
   if (isWaterPoolActive()) {
     triggerStopSwimming(false);
-  }
-  if (gooseState) {
-    hideBeakTether();
-    gooseState = null;
   }
   appState.activeWindowTask = null;
   appState.attachedWindowHwnd = null;
@@ -1014,12 +881,11 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
 }
 
 export function isGooseModeActive(): boolean {
-  return gooseState !== null || territoryState !== null;
+  return territoryState !== null;
 }
 
 export function hasRhythmGooseVisuals(): boolean {
   return (
-    gooseState !== null ||
     territoryState !== null ||
     footprints.length > 0 ||
     laserBolts.length > 0 ||
@@ -1049,7 +915,6 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
   if (manualBeatTimer > 0) manualBeatTimer = Math.max(0, manualBeatTimer - delta);
   if (typingReactionCooldown > 0) typingReactionCooldown = Math.max(0, typingReactionCooldown - delta);
   if (musicReactionCooldown > 0) musicReactionCooldown = Math.max(0, musicReactionCooldown - delta);
-  if (gooseCooldown > 0) gooseCooldown = Math.max(0, gooseCooldown - delta);
   if (territoryCooldown > 0) territoryCooldown = Math.max(0, territoryCooldown - delta);
 
   const audioBoost = appState.systemAudioPeak * 1.35;
@@ -1165,30 +1030,13 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     }
   }
 
-  // 4. Tự động kích hoạt Desktop Goose Mode khi chuột đứng im >= 48 giây
-  if (
-    canRunAmbient &&
-    appState.autoRoamEnabled &&
-    appState.isAutoBehaviorEnabled('goose_mischief') &&
-    !gooseState &&
-    gooseCooldown <= 0 &&
-    appState.cursorIdleMs >= 48000 &&
-    !isDesktopIconTaskActive() &&
-    appState.state !== 'DRAGGING' &&
-    appState.state !== 'SWIMMING' &&
-    appState.state !== 'SLEEP'
-  ) {
-    triggerGooseMischiefMode(false);
-  }
-
-  // 4b. Thỉnh thoảng có vịt lạ lẻn vào lãnh thổ để bảo vệ màn hình
+  // 4. Thỉnh thoảng có vịt lạ lẻn vào lãnh thổ để bảo vệ màn hình
   if (
     canRunAmbient &&
     appState.autoRoamEnabled &&
     appState.randomFeatureEnabled &&
     appState.isAutoBehaviorEnabled('territory_defense') &&
     !territoryState &&
-    !gooseState &&
     territoryCooldown <= 0 &&
     !isDesktopIconTaskActive() &&
     appState.state === 'IDLE'
@@ -1221,7 +1069,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
 
   if (gooseActiveTimer > 0) {
     gooseActiveTimer = Math.max(0, gooseActiveTimer - delta);
-    if (appState.state === 'WALKING' || appState.state === 'PULLING' || gooseState !== null) {
+    if (appState.state === 'WALKING' || appState.state === 'PULLING') {
       footprintSpawnTimer += delta;
       if (footprintSpawnTimer >= 0.24) {
         footprintSpawnTimer = 0;
@@ -1230,92 +1078,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     }
   }
 
-  // 6. Điều phối Bảo vệ Lãnh thổ (Đấu kiếm đuổi vịt xâm phạm) hoặc Desktop Goose Mode
-  if (stepTerritoryDefense(delta, elapsed)) return;
-  if (!gooseState) return;
-  const g = gooseState;
-
-  if (appState.state === 'DRAGGING') {
-    hideBeakTether();
-    gooseState = null;
-    return;
-  }
-
-  if (g.phase === 'chasing_cursor') {
-    const tx = appState.globalCursorX;
-    const ty = Math.min(getDesktopFloorY(), Math.max(85, appState.globalCursorY + 36));
-    const dx = tx - appState.posX;
-    const dy = ty - appState.posY;
-    const dist = Math.hypot(dx, dy);
-
-    if (dist <= 28) {
-      g.phase = 'tugging_cursor';
-      g.stepTimer = 0.08;
-      g.expectedCursorX = appState.globalCursorX;
-      g.expectedCursorY = appState.globalCursorY;
-      appState.setState('PULLING');
-      playDuckQuackSound(appState.posX);
-      updateBeakTether(appState.posX, appState.posY, appState.globalCursorX, appState.globalCursorY);
-      speak('[GOOSE MODE] Bắt được con trỏ chuột rồi! Quạc quạc, lôi đi dạo nhé!');
-      return;
-    }
-
-    const move = Math.min(1, (390 * delta) / Math.max(1, dist));
-    appState.posX += dx * move;
-    appState.posY += dy * move;
-    appState.walkDir = dx >= 0 ? 1 : -1;
-    appState.setState('WALKING');
-    return;
-  }
-
-  // phase === 'tugging_cursor'
-  // Nếu người dùng tự giật chuột ra xa quá 55px -> thả chuột ngay để không cản trở thao tác
-  const userDistFromExpected = Math.hypot(
-    appState.globalCursorX - g.expectedCursorX,
-    appState.globalCursorY - g.expectedCursorY
-  );
-  if (userDistFromExpected > 55) {
-    hideBeakTether();
-    gooseState = null;
-    appState.setState('FALLING');
-    speak('[GOOSE MODE] Ái! Chủ nhân giật lại chuột rồi, tớ thả ra ngay đây quạc!');
-    return;
-  }
-
-  updateBeakTether(appState.posX, appState.posY, appState.globalCursorX, appState.globalCursorY);
-
-  g.stepTimer += delta;
-  if (g.stepTimer >= 0.11 && !g.inFlight) {
-    g.stepTimer = 0;
-    if (g.stepsDone >= g.maxSteps) {
-      hideBeakTether();
-      const noteX = appState.globalCursorX;
-      const noteY = appState.globalCursorY;
-      gooseState = null;
-      appState.nextRoamDuration = appState.getAutoActionDelay();
-      appState.setState('FALLING');
-      playSuccessChimeSound(appState.posX);
-      spawnParticles(noteX, noteY, 12, 0xf97316);
-      dropGooseNoteToast(noteX, noteY);
-      return;
-    }
-
-    g.stepsDone++;
-    g.inFlight = true;
-    const dpr = window.devicePixelRatio || 1;
-    const physDx = Math.round(g.dirX * dpr);
-    const physDy = Math.round(g.dirY * dpr);
-    g.expectedCursorX += g.dirX;
-    g.expectedCursorY += g.dirY;
-    appState.posX = Math.max(36, Math.min(appState.W - 36, appState.posX + g.dirX));
-    appState.posY = Math.max(85, Math.min(getDesktopFloorY(), appState.posY + g.dirY));
-    appState.walkDir = g.dirX >= 0 ? -1 : 1;
-
-    void invoke('nudge_cursor_pos', { dx: physDx, dy: physDy })
-      .catch(() => { })
-      .finally(() => {
-        if (gooseState) gooseState.inFlight = false;
-      });
-  }
+  // 6. Điều phối Bảo vệ Lãnh thổ (Đấu kiếm đuổi vịt xâm phạm)
+  stepTerritoryDefense(delta, elapsed);
 }
 

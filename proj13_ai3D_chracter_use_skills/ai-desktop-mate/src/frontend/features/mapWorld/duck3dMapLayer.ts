@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import * as maplibregl from 'maplibre-gl';
 import { appState } from '../../../core/state';
+import { getMapRigSource } from '../../../characters/microduck/microduckRealModel';
 import { createCloneMicroDuckMesh } from '../../../characters/microduck/microduckModel';
 import { getMapDuckLayerSnapshot, type MapWindowKind } from './mapDuckBridge';
 
@@ -56,12 +57,23 @@ export function createDuck3dMapLayer(
   let lastFrameMs = performance.now();
   let stridePhase = 0;
 
+  let rigPairs: [THREE.Mesh, THREE.Mesh][] = [];
+  const syncRig = () => {
+    for (const [source, copy] of rigPairs) {
+      copy.position.copy(source.position);
+      copy.quaternion.copy(source.quaternion);
+      copy.scale.copy(source.scale);
+      copy.visible = source.visible;
+      copy.updateMatrix();
+    }
+  };
   const rebuildDuckMesh = () => {
     if (!duckVisualPivot) return;
     const bodyCol = appState.duckBodyColor || '#f4f4f6';
     const accentCol = appState.duckAccentColor || '#f97316';
-    const sig = `${bodyCol}_${accentCol}`;
-    if (builtColorSignature === sig && duckModel) return;
+    const rig = appState.builtinModelType === 'microduck' ? getMapRigSource() : null;
+    const sig = bodyCol + '_' + accentCol + '_' + (rig?.id || 'classic');
+    if (builtColorSignature === sig && duckModel) { syncRig(); return; }
     builtColorSignature = sig;
 
     if (duckModel) {
@@ -70,7 +82,19 @@ export function createDuck3dMapLayer(
       duckModel = null;
     }
 
-    const mesh = createCloneMicroDuckMesh(bodyCol, accentCol);
+    rigPairs = [];
+    const mesh = rig ? new THREE.Group() : createCloneMicroDuckMesh(bodyCol, accentCol);
+    if (rig) {
+      for (const { mesh: source } of rig.entries) {
+        const copy = source.clone(true);
+        copy.traverse(o => {
+          if (o instanceof THREE.Mesh) o.geometry = o.geometry.clone();
+        });
+        rigPairs.push([source, copy]);
+        mesh.add(copy);
+      }
+      syncRig();
+    }
     mesh.scale.setScalar(1);
     mesh.position.set(0, 0, 0);
     // Đảm bảo DoubleSide để ma trận Mercator Y-flip không bao giờ làm khuất mặt lưới
@@ -346,6 +370,7 @@ export function createDuck3dMapLayer(
       duckHeadingRoot = null;
       duckVisualPivot = null;
       duckModel = null;
+      rigPairs = [];
       jetpackGroup = null;
       flameCones = [];
       sleighGroup = null;

@@ -4,6 +4,8 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
+import { chooseWebBuild, type InstantTemplate, type StudioMode } from './liveWebModes';
+import { hasPendingTurn, runWorkspaceTurn } from '../core/workspaceSession';
 import { appState } from '../core/state';
 import { fireAnimationTrigger, stopAllThinkingClips } from '../core/animationBinder';
 import { spawnParticles } from '../core/particles';
@@ -50,6 +52,7 @@ export interface LiveWebBuilderDeps {
   isBusy: () => boolean;
   setBusy: (v: boolean) => void;
   nextTurnId: () => number;
+  isTurnCurrent: (id: number) => boolean;
   clearTurnAbortReject: () => void;
   startCloudStreamSession: (fromWeb?: boolean) => string;
   getActiveCloudStreamId: () => string;
@@ -619,15 +622,34 @@ function rankSkillRichness(s: PackRouteResult['routed'][number]): number {
   return score;
 }
 
+// Reuse the Studio preview for the next build, including an unfinished route request.
+let previewRoute: { query: string; expires: number; result: Promise<PackRouteResult | null> } | undefined;
+window.addEventListener('duck-catalog-changed', () => {
+  previewRoute = undefined;
+  LIVE_PROBE_CACHE.clear();
+});
+
+async function routeWebQuery(query: string) {
+  if (previewRoute?.query === query && performance.now() < previewRoute.expires) {
+    return previewRoute.result;
+  }
+  let timer = 0;
+  const result = Promise.race([
+    invoke<PackRouteResult>('pack_route_skills', { query, topK: 28 }).catch(() => null),
+    new Promise<null>(resolve => { timer = window.setTimeout(() => resolve(null), 2500); }),
+  ]).finally(() => window.clearTimeout(timer));
+  previewRoute = { query, result, expires: performance.now() + 15000 };
+  const route = await result;
+  if (!route && previewRoute?.result === result) previewRoute = undefined;
+  return route;
+}
+
 async function selectRelevantSafeLiveSkills(
   rawQuery: string
 ): Promise<Array<PackRouteResult['routed'][number]>> {
   const q = normalizeLiveWebSkillQuery(rawQuery);
   if (!q) return [];
-  const routed = await Promise.race<PackRouteResult | null>([
-    invoke<PackRouteResult>('pack_route_skills', { query: q, topK: 28 }).catch(() => null),
-    new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2500)),
-  ]);
+  const routed = await routeWebQuery(q);
   if (!routed || !Array.isArray(routed.routed) || routed.routed.length === 0) {
     return [];
   }
@@ -1091,7 +1113,11 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       });
       liveWebHtmlCache.set(rec.id, cleanStripped);
       return rec;
-    } catch {
+    } catch (error) {
+      if (existingApp && !existingApp.url.startsWith('blob:')) {
+        throw new Error('Không lưu được phiên bản mới. ' + String(error));
+      }
+      console.warn('[LIVE WEB] Chỉ mở được bản tạm trong bộ nhớ.', error);
       if (existingApp?.url.startsWith('blob:')) {
         try {
           URL.revokeObjectURL(existingApp.url);
@@ -1134,7 +1160,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     opts?: {
       fromWeb?: boolean;
       skillMode?: 'auto' | 'none';
-      buildMode?: 'pro' | 'fast';
+      buildMode?: StudioMode;
+      preset?: InstantTemplate;
       fromStudio?: boolean;
     }
   ) {
@@ -1147,8 +1174,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       return;
     }
 
-    const skillMode = opts?.skillMode || 'auto';
-    const buildMode = opts?.buildMode || 'pro';
+    const { mode: buildMode, template } = chooseWebBuild(cleanReq, opts?.buildMode ?? 'auto', opts?.preset);
+    const skillMode = template ? 'none' : opts?.skillMode || 'auto';
     appState.isChatting = true;
     deps.setBusy(true);
     const myTurnId = deps.nextTurnId();
@@ -1195,6 +1222,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       fireAnimationTrigger('event', 'ai_thinking', 'enter');
 
       liveSkillsCtx = await buildSafeLiveSkillsPromptBlock(cleanReq, skillMode);
+      if (!deps.isTurnCurrent(myTurnId)) throw new Error('USER_ABORTED');
       const liveSkillAppendix = liveSkillsCtx.block ? `\n${liveSkillsCtx.block}` : '';
 
       const passTraces: Array<{
@@ -1292,7 +1320,24 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       let lastIssues: string[] = [];
       const pass2Start = performance.now();
 
-      for (let attempt = 1; attempt <= 2; attempt++) {
+      let instant = false;
+      if (template) {
+        emitStudioProgress('verifying', 'Đang kiểm tra mẫu cục bộ…');
+        const source = template === 'kanban'
+          ? await import('./templates/kanban.html?raw')
+          : await import('./templates/budget.html?raw');
+        const check = validateGeneratedWebAppHtml(source.default);
+        if (check.ok && (await smokeTestWebAppInHiddenIframe(source.default)).ok) {
+          instant = true;
+          usedEngine = 'Local';
+          extractedHtml = source.default;
+          lastRawReply = template === 'kanban'
+            ? 'TITLE: Bảng công việc\nSUMMARY: Kanban, ưu tiên, tìm kiếm và xuất CSV\nACCENT: #73e1c5'
+            : 'TITLE: Sổ thu chi\nSUMMARY: Theo dõi thu chi, biểu đồ danh mục và xuất CSV\nACCENT: #88afff';
+        }
+      }
+      for (let attempt = 1; !instant && attempt <= 2; attempt++) {
+        if (!deps.isTurnCurrent(myTurnId)) throw new Error('USER_ABORTED');
         const prevHtmlLow = (extractedHtml || '').toLowerCase();
         const isTruncatedHtml =
           Boolean(extractedHtml) &&
@@ -1594,8 +1639,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       }
 
       const updatedStats = recordLiveWebBuildTelemetry({
-        templateId: layoutBlueprint.id,
-        buildMode,
+        templateId: instant && template ? template : layoutBlueprint.id,
+        buildMode: instant ? 'instant' : buildMode,
         pass1Parsed: Boolean(blueprint),
         pass2CoreOk: corePassedQuality,
         pass3Outcome,
@@ -1605,7 +1650,11 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         new CustomEvent('duck-live-web-telemetry-updated', { detail: updatedStats })
       );
 
-      deps.emitTurnStatus('WEB_PUBLISH', 'Đang nạp DuckAppDB & khởi chạy Web Server...');
+      if (!deps.isTurnCurrent(myTurnId)) throw new Error('USER_ABORTED');
+      if (!corePassedQuality) {
+        throw new Error('Chưa thể mở ứng dụng. ' + lastIssues.slice(0, 2).join(' '));
+      }
+      deps.emitTurnStatus('WEB_PUBLISH', 'Đang lưu ứng dụng…');
       setBubbleThinkingState(true, '[LIVE WEB] Đang khởi chạy server & lưu database...');
       emitStudioProgress('publishing', 'Đang lưu đĩa & khởi chạy server nội bộ...');
 
@@ -1619,7 +1668,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       };
       const rec = await publishOrFallbackLiveApp(extractedHtml, metaFields);
       lastActiveLiveWebApp = rec;
-      emitStudioProgress('done', `Đã sẵn sàng: "${rec.title}"`, {
+      const temporary = rec.url.startsWith('blob:');
+      emitStudioProgress('done', temporary ? 'Bản tạm · Hãy tải HTML để lưu.' : `Đã lưu “${rec.title}”`, {
         app: rec,
         skills: liveSkillsCtx.skillNames,
         elapsedMs: Math.round(performance.now() - turnStartMs),
@@ -1631,7 +1681,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       appState.setState('JUMPING');
       appState.setExpression('happy', 3.4);
       spawnParticles(appState.posX, appState.posY - 45, 18, 0x38bdf8);
-      playSuccessChimeSound();
+      if (!temporary) playSuccessChimeSound();
 
       window.dispatchEvent(
         new CustomEvent('duck-hatch-web-egg', {
@@ -1639,20 +1689,12 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         })
       );
 
-      const modeTag =
-        proUpgradeAppliedCount > 0
-          ? `Multi-Pass Pro (3 bước, +${proUpgradeAppliedCount} gói nâng cấp)`
-          : buildMode === 'pro'
-            ? 'Core Verified'
-            : 'Fast 1-Pass';
-      const checkSummary =
-        lastIssues.length === 0
-          ? `${modeTag} | JS Syntax Check: PASS`
-          : `Cảnh báo kiểm định (${lastIssues.length}): ${lastIssues[0]}`;
-      const urlInfo = rec.url.startsWith('blob:')
-        ? 'Chạy trực tiếp trên RAM (restart tauri dev để lưu đĩa vĩnh viễn + mở qua LAN)'
-        : `URL: ${rec.url}${rec.lan_url ? ` | LAN: ${rec.lan_url}` : ''}`;
-      const finalMsg = `[LIVE WEB APP] Đã dựng & chạy thật "${rec.title}" (${urlInfo} | ${checkSummary}). Bạn có thể sửa tiếp hoặc tải code .html ngay trong cửa sổ Web App.`;
+      const modeTag = instant ? 'Mẫu cục bộ' : buildMode === 'fast' ? 'Nhanh'
+        : proUpgradeAppliedCount > 0 ? 'Pro' : 'Pro · bản cơ sở đã kiểm tra';
+      const elapsed = ((performance.now() - turnStartMs) / 1000).toFixed(1);
+      const finalMsg = temporary
+        ? `Đã mở bản tạm “${rec.title}”. Không lưu được vào thư viện. Hãy tải HTML trước khi đóng ứng dụng.`
+        : `Đã tạo “${rec.title}” trong ${elapsed} giây (${modeTag}). Mở tại ${rec.url}${rec.lan_url ? ' · LAN: ' + rec.lan_url : ''}`;
 
       deps.pushChatHistory('assistant', finalMsg);
       deps.speak(finalMsg);
@@ -1675,12 +1717,13 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
                   module_name: 'live_web_apps',
                   args: {
                     title: rec.title,
-                    build_mode: buildMode,
+                    build_mode: instant ? 'instant' : buildMode,
                     pro_patches: proUpgradeAppliedCount,
                     chars: extractedHtml.length,
                     syntax_ok: lastIssues.length === 0,
                   },
-                  ok: lastIssues.length === 0,
+                  ok: !temporary,
+                  error: temporary ? 'Chỉ mở bản tạm, chưa lưu vào thư viện.' : undefined,
                   elapsed_ms: Math.round(performance.now() - turnStartMs),
                 },
               ],
@@ -2126,15 +2169,19 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           ? parsedMeta.accentColor
           : appRec.accent_color || '#38bdf8',
       };
+      if (!deps.isTurnCurrent(myTurnId)) throw new Error('USER_ABORTED');
       const updatedRec = await publishOrFallbackLiveApp(nextHtml, metaFields, appRec);
       lastActiveLiveWebApp = updatedRec;
 
       const modeLabel = mode === 'patch' ? 'Patch nhanh' : 'Viết lại toàn bộ';
-      const statusMsg = runtimeError
+      const temporary = updatedRec.url.startsWith('blob:');
+      const statusMsg = temporary
+        ? 'Chỉ cập nhật được bản tạm. Hãy tải HTML trước khi đóng.'
+        : runtimeError
         ? `[SELF-HEAL PASS] Đã tự sửa lỗi (${modeLabel}) và nạp lại ứng dụng!`
         : `[ĐÃ CẬP NHẬT] Đã nâng cấp "${updatedRec.title}" (${modeLabel} | giữ nguyên dữ liệu đã lưu)!`;
 
-      playSuccessChimeSound();
+      if (!temporary) playSuccessChimeSound();
       spawnParticles(appState.posX, appState.posY - 50, 14, 0x34d399);
       window.dispatchEvent(
         new CustomEvent('duck-live-app-updated', {
@@ -2151,7 +2198,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
           lastIssues.length === 0
             ? 'JS Syntax Check: PASS'
             : `Cảnh báo kiểm định (${lastIssues.length}): ${lastIssues[0]}`;
-        const finalMsg = `[LIVE WEB UPDATED] Đã nâng cấp "${updatedRec.title}" (Chế độ: ${modeLabel} | ${checkSummary} | giữ nguyên dữ liệu đã lưu). Cửa sổ Web App và Trứng đã được nạp lại phiên bản mới!`;
+        const finalMsg = temporary ? statusMsg : `[LIVE WEB UPDATED] Đã nâng cấp "${updatedRec.title}" (Chế độ: ${modeLabel} | ${checkSummary} | giữ nguyên dữ liệu đã lưu). Cửa sổ Web App và Trứng đã được nạp lại phiên bản mới!`;
         deps.pushChatHistory('assistant', finalMsg);
         deps.speak(finalMsg);
         window.dispatchEvent(
@@ -2242,6 +2289,19 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     }
   }
 
+  function startStudioTurn(action: () => Promise<void>, appId?: string) {
+    if (hasPendingTurn()) {
+      const message = 'Đang xử lý yêu cầu trước. Bạn có thể thử lại khi hoàn tất.';
+      if (appId) window.dispatchEvent(new CustomEvent('duck-live-app-refine-status', {
+        detail: { appId, busy: false, message }
+      }));
+      else emitStudioProgress('error', message);
+      deps.speak(message);
+      return;
+    }
+    void runWorkspaceTurn(action);
+  }
+
   function approvePendingLiveWebApp(explicitPrompt?: string) {
     const req = (explicitPrompt || pendingLiveWebAppPrompt || '').trim();
     const fromWeb = Boolean(pendingLiveWebAppFromWeb || pendingLiveWebAppRefine?.fromWeb);
@@ -2250,7 +2310,7 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     pendingLiveWebAppRefine = null;
     hideSuggestionButtons();
     if (req) {
-      void runConfirmedLiveWebAppBuild(req, { fromWeb });
+      startStudioTurn(() => runConfirmedLiveWebAppBuild(req, { fromWeb }));
     }
   }
 
@@ -2290,10 +2350,10 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     pendingLiveWebAppRefine = null;
     hideSuggestionButtons();
     if (targetApp && inst) {
-      void runLiveWebAppRefine(targetApp, inst, undefined, {
+      startStudioTurn(() => runLiveWebAppRefine(targetApp, inst, undefined, {
         fromChatSession: true,
         fromWeb,
-      });
+      }));
     }
   }
 
@@ -2606,7 +2666,8 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
       ev as CustomEvent<{
         prompt?: string;
         skillMode?: 'auto' | 'none';
-        buildMode?: 'pro' | 'fast';
+        buildMode?: StudioMode;
+        preset?: InstantTemplate;
       }>
     ).detail;
     const p = (det?.prompt || '').trim();
@@ -2614,11 +2675,12 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
     pendingLiveWebAppPrompt = null;
     pendingLiveWebAppRefine = null;
     hideSuggestionButtons();
-    void runConfirmedLiveWebAppBuild(p, {
+    startStudioTurn(() => runConfirmedLiveWebAppBuild(p, {
       fromStudio: true,
       skillMode: det?.skillMode || 'auto',
-      buildMode: det?.buildMode === 'fast' ? 'fast' : 'pro',
-    });
+      buildMode: det?.buildMode,
+      preset: det?.preset,
+    }));
   });
 
   window.addEventListener('duck-refine-live-web-app', (ev: Event) => {
@@ -2629,8 +2691,9 @@ export function createLiveWebBuilder(deps: LiveWebBuilderDeps) {
         runtimeError?: string;
       }>
     ).detail;
-    if (det?.app) {
-      void runLiveWebAppRefine(det.app, det.instruction || '', det.runtimeError);
+    const app = det?.app;
+    if (app) {
+      startStudioTurn(() => runLiveWebAppRefine(app, det.instruction || '', det.runtimeError), app.id);
     }
   });
 

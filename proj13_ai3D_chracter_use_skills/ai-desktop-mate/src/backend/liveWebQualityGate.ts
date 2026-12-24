@@ -565,12 +565,16 @@ export function injectDuckAppRuntimeShim(
   };
   window.DuckAppKV = window.DuckAppStore;
 
+  var pendingDbWrite = Promise.resolve(true);
   window.DuckAppDB = {
     appId: appId,
     async load(defaultVal) {
       if (isHttp) {
         try {
-          var res = await fetch('/api/apps/' + encodeURIComponent(appId) + '/data', { cache: 'no-store' });
+          await pendingDbWrite;
+          var res = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/data'), {
+            cache: 'no-store', headers: withPinHeaders({})
+          });
           if (res.ok) {
             var json = await res.json();
             if (json && json.__duck_db_v === 1 && Object.prototype.hasOwnProperty.call(json, 'data')) {
@@ -594,17 +598,32 @@ export function injectDuckAppRuntimeShim(
       return cloneVal(defaultVal);
     },
     async save(data) {
-      try { localStorage.setItem(storageKey, JSON.stringify(data)); } catch (_) {}
-      if (isHttp) {
+      var serialized = JSON.stringify(data);
+      var localOk = false;
+      try {
+        localStorage.setItem(storageKey, serialized);
+        localOk = true;
+      } catch (_) {}
+      if (!isHttp) return localOk;
+      // Snapshot before scheduling. A slow older response must never overwrite a newer edit.
+      var payload = JSON.stringify({ __duck_db_v: 1, data: data });
+      pendingDbWrite = pendingDbWrite.then(async function() {
+        var controller = new AbortController();
+        var timer = setTimeout(function() { controller.abort(); }, 12000);
         try {
-          await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/data'), {
+          var response = await fetch(withPinQuery('/api/apps/' + encodeURIComponent(appId) + '/data'), {
             method: 'POST',
             headers: withPinHeaders({ 'Content-Type': 'application/json', 'X-Duck-Client': clientId }),
-            body: JSON.stringify({ __duck_db_v: 1, data: data })
+            body: payload, signal: controller.signal
           });
-        } catch (_) {}
-      }
-      return true;
+          return response.ok;
+        } catch (_) {
+          return false;
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+      return pendingDbWrite;
     },
     async patch(partial) {
       var cur = await this.load({});
@@ -2018,10 +2037,10 @@ export function buildSmokeTestHarnessScript(
 export async function smokeTestWebAppInHiddenIframe(
   rawHtml: string,
   probeDataMap: Record<string, unknown> = {},
-  timeoutMs = 1600
+  timeoutMs = 3500
 ): Promise<WebAppSmokeResult> {
   if (typeof document === 'undefined' || !document.body) {
-    return { ok: true, errors: [], calledSkills: [], textLen: 100 };
+    return { ok: false, errors: ['Thiếu môi trường trình duyệt để chạy thử.'], calledSkills: [], textLen: 0 };
   }
 
   const token = `smoke_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -2045,7 +2064,7 @@ export async function smokeTestWebAppInHiddenIframe(
     const iframe = document.createElement('iframe');
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.style.cssText =
-      'position:fixed;left:-9999px;top:-9999px;width:960px;height:640px;visibility:hidden;pointer-events:none;';
+      'position:fixed;left:-9999px;top:-9999px;width:960px;height:640px;opacity:0;pointer-events:none;';
 
     let settled = false;
     let timerId = 0;
@@ -2075,21 +2094,21 @@ export async function smokeTestWebAppInHiddenIframe(
         calledSkills?: unknown[];
         textLen?: number;
       } | null;
-      if (!d || d.type !== 'duck-smoke-result' || d.token !== token) return;
+      if (ev.source !== iframe.contentWindow || !d || d.type !== 'duck-smoke-result' || d.token !== token) return;
       const errors = Array.isArray(d.errors) ? d.errors.map((x) => String(x)).filter(Boolean) : [];
       const calledSkills = Array.isArray(d.calledSkills)
         ? d.calledSkills.map((x) => String(x))
         : [];
       const textLen = Number(d.textLen || 0);
-      if (textLen < 12) {
-        errors.push('Trang render bị trắng hoặc không có nội dung hiển thị sau khi khởi tạo.');
+      if (!Number.isFinite(textLen) || textLen < 0 || !Array.isArray(d.errors)) {
+        errors.push('Kết quả chạy thử không hợp lệ.');
       }
       finish({ ok: errors.length === 0, errors, calledSkills, textLen });
     };
 
     window.addEventListener('message', onMsg);
     timerId = window.setTimeout(() => {
-      finish({ ok: true, errors: [], calledSkills: [], textLen: 100 });
+      finish({ ok: false, errors: [`Chạy thử quá thời gian chờ (${timeoutMs} ms).`], calledSkills: [], textLen: 0 });
     }, timeoutMs);
 
     iframe.srcdoc = smokeHtml;
@@ -2372,7 +2391,7 @@ export interface LiveWebTelemetryStats {
 
 export interface LiveWebBuildTelemetryEvent {
   templateId: string;
-  buildMode: 'pro' | 'fast';
+  buildMode: 'pro' | 'fast' | 'instant';
   pass1Parsed: boolean;
   pass2CoreOk: boolean;
   pass3Outcome: 'patched' | 'full_fallback' | 'kept_core' | 'skipped';

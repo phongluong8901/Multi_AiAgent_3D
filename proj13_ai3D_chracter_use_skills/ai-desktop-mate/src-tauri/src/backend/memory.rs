@@ -189,7 +189,7 @@ impl MemoryDb {
         Ok(instance)
     }
 
-    fn exec_sql(&self, sql: &str) -> Result<(), String> {
+    pub(crate) fn exec_sql(&self, sql: &str) -> Result<(), String> {
         let c_sql = CString::new(sql).map_err(|e| e.to_string())?;
         let rc = unsafe {
             (self.api.exec)(
@@ -2238,6 +2238,45 @@ pub(crate) fn db_upsert_custom_skill(
         (db.api.bind_int64)(stmt, 20, now);
         (db.api.step)(stmt);
         (db.api.finalize)(stmt);
+    }
+    Ok(())
+}
+
+// Commit only the version that was tested. Preserve concurrent usage and settings.
+pub(crate) fn db_commit_skill_repair(
+    state: &MemoryState,
+    rec: &CustomSkillRecord,
+    base_hash: &str,
+) -> Result<(), String> {
+    let guard = state.inner.lock().map_err(|e| e.to_string())?;
+    let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
+    let stmt = db.prepare(
+        "UPDATE custom_skills SET code=?1, code_hash=?2, version=version+1,
+         heal_count=heal_count+1, last_heal_note=?3, last_test_output=?4,
+         last_test_ms=?5, updated_at=?6
+         WHERE id=?7 AND version=?8 AND code_hash=?9 AND enabled=1 AND verified=1",
+    )?;
+    db.bind_str(stmt, 1, &rec.code);
+    db.bind_str(stmt, 2, &rec.code_hash);
+    db.bind_str(stmt, 3, &rec.last_heal_note);
+    db.bind_str(stmt, 4, &rec.last_test_output);
+    db.bind_str(stmt, 7, &rec.id);
+    db.bind_str(stmt, 9, base_hash);
+    unsafe {
+        (db.api.bind_int64)(stmt, 5, rec.last_test_ms);
+        (db.api.bind_int64)(stmt, 6, now_unix());
+        (db.api.bind_int64)(stmt, 8, rec.version - 1);
+        let status = (db.api.step)(stmt);
+        (db.api.finalize)(stmt);
+        if status != 101 {
+            return Err(format!("Lỗi lưu bản vá SQLite ({status})"));
+        }
+        let check = db.prepare("SELECT changes()")?;
+        let updated = (db.api.step)(check) == SQLITE_ROW && (db.api.column_int64)(check, 0) == 1;
+        (db.api.finalize)(check);
+        if !updated {
+            return Err("Phiên bản skill đã thay đổi hoặc bị tắt trong lúc kiểm tra.".into());
+        }
     }
     Ok(())
 }

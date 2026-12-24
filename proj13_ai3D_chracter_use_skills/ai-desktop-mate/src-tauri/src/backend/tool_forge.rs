@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::State;
 
 use crate::backend::memory::{
-    db_delete_custom_skill, db_get_custom_skill, db_increment_skill_usage, db_list_custom_skills,
+    db_commit_skill_repair, db_delete_custom_skill, db_get_custom_skill,
+    db_increment_skill_usage, db_list_custom_skills,
     db_toggle_custom_skill, db_upsert_custom_skill, skills_storage_dir, CustomSkillRecord,
     MemoryState,
 };
@@ -574,6 +575,9 @@ pub fn run_script_isolated(
             )
         };
         false
+    } else if let Some(message) = structured_skill_failure(&stdout) {
+        failure_reason = message;
+        false
     } else if stdout.trim().is_empty() {
         failure_reason = "Script chạy xong (exit 0) nhưng không in kết quả ra stdout để kiểm chứng.".to_string();
         false
@@ -847,6 +851,34 @@ pub fn tool_forge_toggle_skill(
     db_toggle_custom_skill(&mem_state, &clean_id, enabled)
 }
 
+fn structured_skill_failure(stdout: &str) -> Option<String> {
+    let text = stdout.trim();
+    let json = serde_json::from_str::<serde_json::Value>(text)
+        .or_else(|_| serde_json::from_str(text.lines().last().unwrap_or_default()))
+        .ok()?;
+    if json.get("ok").or_else(|| json.get("success"))?.as_bool()? {
+        return None;
+    }
+    let reason = json.get("error").or_else(|| json.get("message"))
+        .and_then(|s| s.as_str()).unwrap_or("Skill trả về trạng thái thất bại");
+    Some(reason.chars().take(400).collect())
+}
+
+fn execution_result(skill_id: String, run: SandboxRunResult) -> SkillExecResult {
+    let ok = run.static_safe && !run.timed_out && run.exit_code == 0
+        && structured_skill_failure(&run.stdout).is_none();
+    SkillExecResult {
+        ok,
+        skill_id,
+        exit_code: run.exit_code,
+        timed_out: run.timed_out,
+        duration_ms: run.duration_ms,
+        stdout: run.stdout,
+        stderr: run.stderr,
+        error_summary: if ok { String::new() } else { run.failure_reason },
+    }
+}
+
 #[tauri::command]
 pub async fn tool_forge_execute_skill(
     mem_state: State<'_, MemoryState>,
@@ -878,21 +910,11 @@ pub async fn tool_forge_execute_skill(
     .await
     .map_err(|e| format!("Lỗi chạy tác vụ skill: {e}"))?;
 
-    let ok = run.static_safe && !run.timed_out && run.exit_code == 0;
-    if ok {
-        db_increment_skill_usage(&mem_state, &sid);
+    let result = execution_result(sid, run);
+    if result.ok {
+        db_increment_skill_usage(&mem_state, &result.skill_id);
     }
-
-    Ok(SkillExecResult {
-        ok,
-        skill_id: sid,
-        exit_code: run.exit_code,
-        timed_out: run.timed_out,
-        duration_ms: run.duration_ms,
-        stdout: run.stdout,
-        stderr: run.stderr,
-        error_summary: if ok { String::new() } else { run.failure_reason },
-    })
+    Ok(result)
 }
 
 #[tauri::command]
@@ -904,11 +926,16 @@ pub async fn tool_forge_apply_healed_skill(
     heal_note: String,
     test_args_json: String,
     expected_keywords: Vec<String>,
-) -> Result<(CustomSkillRecord, SandboxRunResult), String> {
+    base_version: Option<i64>,
+    retry_args_json: Option<String>,
+) -> Result<(CustomSkillRecord, SandboxRunResult, Option<SkillExecResult>), String> {
     let clean_id = sanitize_skill_id(&id);
     let mut skill = db_get_custom_skill(&mem_state, &clean_id)
         .ok_or_else(|| format!("Không tìm thấy skill '{clean_id}' để tự vá."))?;
 
+    if !skill.enabled || !skill.verified || base_version.is_some_and(|v| v != skill.version) {
+        return Err("Phiên bản skill đã thay đổi hoặc không còn hoạt động.".into());
+    }
     let lang = skill.language.clone();
     let code_clone = patched_code.clone();
     let args_to_use = if test_args_json.trim().is_empty() {
@@ -959,6 +986,30 @@ pub async fn tool_forge_apply_healed_skill(
         guard.insert(final_res.code_hash.clone(), final_res.clone());
     }
 
+    // Trial runs use the candidate directly. The stored skill remains usable on failure.
+    let trial = if let Some(args) = retry_args_json {
+        let current = db_get_custom_skill(&mem_state, &clean_id)
+            .ok_or("Skill đã bị xóa trong lúc kiểm tra.")?;
+        if !current.enabled || !current.verified || current.version != skill.version
+            || current.code_hash != skill.code_hash {
+            return Err("Phiên bản skill đã thay đổi trong lúc kiểm tra.".into());
+        }
+        let lang = skill.language.clone();
+        let code = patched_code.clone();
+        let run = tauri::async_runtime::spawn_blocking(move || {
+            run_script_isolated(&lang, &code, &args, false, 45)
+        })
+        .await
+        .map_err(|e| format!("Không chạy được bản vá: {e}"))?;
+        let result = execution_result(clean_id.clone(), run);
+        if !result.ok {
+            return Ok((skill, final_res, Some(result)));
+        }
+        Some(result)
+    } else {
+        None
+    };
+    let base_hash = skill.code_hash.clone();
     skill.code = patched_code;
     skill.code_hash = final_res.code_hash.clone();
     skill.verified = true;
@@ -968,15 +1019,26 @@ pub async fn tool_forge_apply_healed_skill(
     skill.last_test_output = final_res.stdout.chars().take(1200).collect();
     skill.last_test_ms = final_res.duration_ms;
 
-    db_upsert_custom_skill(&mem_state, &skill)?;
-    write_packaged_skill_files(&skills_storage_dir(&mem_state), &skill);
+    db_commit_skill_repair(&mem_state, &skill, &base_hash)?;
+    if trial.is_some() {
+        db_increment_skill_usage(&mem_state, &clean_id);
+    }
     let refreshed = db_get_custom_skill(&mem_state, &clean_id).unwrap_or(skill);
-    Ok((refreshed, final_res))
+    write_packaged_skill_files(&skills_storage_dir(&mem_state), &refreshed);
+    Ok((refreshed, final_res, trial))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_failure_even_if_script_exits_cleanly() {
+        assert_eq!(structured_skill_failure("log\n{\"ok\":false,\"error\":\"bad\"}").as_deref(), Some("bad"));
+        assert!(structured_skill_failure(r#"{"success": false}"#).is_some());
+        assert!(structured_skill_failure(r#"{"ok":true}"#).is_none());
+        assert!(structured_skill_failure("plain text").is_none());
+    }
 
     #[test]
     fn test_safety_audit_blocks_dangerous_and_secret_access() {

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bảng công việc</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin:0; background:#0e1522; color:#eff5ff; font:14px/1.55 "Segoe UI",sans-serif; color-scheme:dark }
+    main { max-width:1180px; margin:auto; padding:clamp(14px,4vw,48px) }
+    header,form,nav,.actions,h2 { display:flex; align-items:center; gap:9px; flex-wrap:wrap }
+    header { justify-content:space-between; margin-bottom:24px }
+    h1 { font-size:clamp(24px,4vw,34px); margin:0; letter-spacing:-.04em }
+    h2 { font-size:14px; margin:4px 0 18px }
+    h2::before { content:""; width:9px; height:9px; background:var(--color); border-radius:50% }
+    small,output { color:#abbcd3; font-size:13px }
+    input,select,button { color:inherit; font:inherit; border:1px solid #354660; background:#182437; padding:9px 12px; border-radius:9px; min-width:0 }
+    button { cursor:pointer; font-weight:600 }
+    button:hover,button:focus-visible,input:focus,select:focus { border-color:#77dcca; outline:2px solid #77dcca33 }
+    button:disabled { opacity:.55; cursor:default }
+    form { background:#162236; padding:14px; border:1px solid #31425f; border-radius:16px }
+    input { flex:1 1 180px; background:#0f1929 }
+    button.primary { background:#73e1c5; color:#062421 }
+    nav { margin:18px 0; justify-content:space-between }
+    #board { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:14px }
+    section { background:#131e30; border:1px solid #243550; padding:13px; border-radius:15px; min-height:180px }
+    article { background:#1e2c43; border:1px solid #31425b; margin-bottom:10px; padding:14px; border-radius:12px; box-shadow:0 4px 12px #080e192b }
+    article p { overflow-wrap:anywhere; font-weight:600; font-size:15px; margin:9px 0 16px }
+    .actions button,.actions select { padding:5px 7px; font-size:12px }
+    .actions button:last-child { color:#fda4af }
+    .empty { text-align:center; color:#a7b6cc; padding:16px 5px; border:1px dashed #3a4e6b; border-radius:9px }
+    @media(max-width:760px){#board{grid-template-columns:1fr}section{min-height:110px}}
+  </style>
+</head>
+<body>
+<main>
+  <header><div><h1>Bảng công việc</h1><output id="count"></output></div><button id="download">Xuất CSV</button></header>
+  <form id="add">
+    <input id="title" aria-label="Tên công việc" placeholder="Bạn cần làm gì?" required maxlength="240">
+    <select id="priority" aria-label="Độ ưu tiên"><option>Bình thường</option><option>Cao</option><option>Thấp</option></select>
+    <button class="primary" disabled>Thêm việc</button>
+  </form>
+  <nav>
+    <input type="search" id="search" placeholder="Tìm công việc…" aria-label="Tìm công việc">
+    <select id="filter" aria-label="Lọc ưu tiên"><option value="">Mọi ưu tiên</option><option>Cao</option><option>Bình thường</option><option>Thấp</option></select>
+  </nav>
+  <div id="board"></div>
+  <output id="status" role="status"></output>
+</main>
+<script>
+const get = id => document.getElementById(id);
+const stages = ['Cần làm','Đang làm','Hoàn thành'];
+const colors = ['#94baff','#fdc679','#73e1c5'];
+let state = { tasks: [] };
+function node(tag, text) {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+function commit() {
+  render();
+  window.DuckAppDB.save(state).then(ok => {
+    get('status').textContent = ok ? '' : 'Chưa lưu được thay đổi. Hãy xuất CSV trước khi đóng.';
+  });
+}
+function move(id, stage) {
+  const task = state.tasks.find(item => item.id === id);
+  if (task && task.stage !== stage) {
+    task.stage = stage;
+    commit();
+  }
+}
+function taskView(task) {
+  const card = document.createElement('article');
+  card.draggable = true;
+  card.addEventListener('dragstart', event => event.dataTransfer.setData('text/plain',task.id));
+  const badge = node('small',task.priority);
+  if (task.priority === 'Cao') badge.style.color = '#fdba74';
+  const actions = document.createElement('div');
+  actions.className = 'actions';
+  const stage = document.createElement('select');
+  stage.setAttribute('aria-label','Chuyển trạng thái');
+  stages.forEach(label => stage.add(new Option(label,label)));
+  stage.selectedIndex = task.stage;
+  stage.addEventListener('change',() => move(task.id,stage.selectedIndex));
+  const edit = node('button','Sửa');
+  edit.addEventListener('click',async () => {
+    const title = await DuckUI.promptBox('Tên công việc',{value:task.title,title:'Sửa công việc'});
+    if (title && title.trim()) {
+      task.title = title.trim();
+      commit();
+    }
+  });
+  const remove = node('button','Xóa');
+  remove.addEventListener('click',async () => {
+    if (await DuckUI.confirmBox('Xóa công việc này?')) {
+      state.tasks = state.tasks.filter(item => item.id !== task.id);
+      commit();
+    }
+  });
+  actions.append(stage,edit,remove);
+  card.append(badge,node('p',task.title),actions);
+  return card;
+}
+function render() {
+  const query = get('search').value.toLowerCase().trim();
+  const priority = get('filter').value;
+  const visible = state.tasks.filter(t => t.title.toLowerCase().includes(query) && (!priority || t.priority === priority));
+  get('count').textContent = state.tasks.filter(t => t.stage === 2).length + ' / ' + state.tasks.length + ' việc đã hoàn thành';
+  get('board').replaceChildren();
+  stages.forEach((name,index) => {
+    const column = document.createElement('section');
+    column.style.setProperty('--color',colors[index]);
+    const tasks = visible.filter(t => t.stage === index);
+    column.append(node('h2',name + ' · ' + tasks.length));
+    for (const task of tasks) column.append(taskView(task));
+    if (!tasks.length) {
+      const empty = node('div',query || priority ? 'Không có kết quả' : 'Thả công việc vào đây');
+      empty.className = 'empty';
+      column.append(empty);
+    }
+    column.addEventListener('dragover',event => event.preventDefault());
+    column.addEventListener('drop',event => {
+      event.preventDefault();
+      move(event.dataTransfer.getData('text/plain'),index);
+    });
+    get('board').append(column);
+  });
+}
+get('search').addEventListener('input',render);
+get('filter').addEventListener('change',render);
+get('add').addEventListener('submit',event => {
+  event.preventDefault();
+  const title = get('title').value.trim();
+  if (!title) return;
+  state.tasks.unshift({id:crypto.getRandomValues(new Uint32Array(4)).join('-'),title,stage:0,priority:get('priority').value});
+  get('title').value = get('search').value = get('filter').value = '';
+  get('title').focus();
+  commit();
+});
+get('download').addEventListener('click',() => {
+  if (!state.tasks.length) return DuckUI.toast('Chưa có công việc để xuất.');
+  const rows = state.tasks.map(t => ({
+    'Công việc': /^[=+@-]/.test(t.title) ? "'" + t.title : t.title,
+    'Ưu tiên': t.priority, 'Trạng thái': stages[t.stage]
+  }));
+  DuckUI.download('cong-viec.csv','\uFEFF'+DuckUI.toCSV(rows),'text/csv;charset=utf-8');
+});
+async function init() {
+  state = await window.DuckAppDB.load(state);
+  render();
+  get('add').querySelector('button').disabled = false;
+}
+init();
+</script>
+</body>
+</html>

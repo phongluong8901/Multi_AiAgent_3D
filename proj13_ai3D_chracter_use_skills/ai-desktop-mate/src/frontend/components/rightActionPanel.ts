@@ -166,7 +166,6 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-blackhole" class="action-btn" type="button" style="background: rgba(139, 92, 246, 0.25); border-color: rgba(168, 85, 247, 0.45); color: #e9d5ff;">Hố Đen Vũ Trụ</button>
         <button id="btn-act-hat" class="action-btn" type="button">Đổi Phụ Kiện 3D</button>
         <button id="btn-act-beat" class="action-btn" type="button" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.42); color: #fbcfe8;">Nhảy Theo Nhạc</button>
-        <button id="btn-act-goose" class="action-btn" type="button" style="grid-column: span 2; background: rgba(249, 115, 22, 0.22); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Vịt Tinh Nghịch (Goose Mode)</button>
         <button id="btn-act-defend" class="action-btn" type="button" style="grid-column: span 2; background: rgba(239, 68, 68, 0.22); border-color: rgba(248, 113, 113, 0.5); color: #fecaca;">Bảo Vệ Lãnh Thổ (Đấu Kiếm 3D)</button>
         <button id="btn-act-swim" class="action-btn" type="button" style="grid-column: span 2; background: rgba(14, 165, 233, 0.22); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Hồ Bơi 3D &amp; Đi Bơi Ra Xa</button>
         <button id="btn-act-swing" class="action-btn" type="button" style="background: rgba(249, 115, 22, 0.16); border-color: rgba(251, 146, 60, 0.42); color: #fed7aa;">Đu Cửa Sổ (Tay Dài)</button>

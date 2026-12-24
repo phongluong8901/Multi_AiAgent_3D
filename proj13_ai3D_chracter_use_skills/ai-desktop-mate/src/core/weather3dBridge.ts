@@ -40,6 +40,45 @@ export function triggerWeatherRainbow3D(durationSec = 20) {
   }
 }
 
+export function getSnowBuryDurationMin(): number {
+  if (weatherMod) return weatherMod.getSnowBuryDurationMin();
+  try {
+    const raw = Number(localStorage.getItem('mate_snow_bury_duration_min'));
+    if (Number.isFinite(raw) && raw >= 1) {
+      return Math.max(1, Math.min(360, Math.round(raw)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return 120;
+}
+
+export function setSnowBuryDurationMin(minutes: number) {
+  const clamped = Math.max(1, Math.min(360, Math.round(minutes)));
+  try {
+    localStorage.setItem('mate_snow_bury_duration_min', String(clamped));
+  } catch {
+    // ignore storage errors
+  }
+  if (weatherMod) {
+    weatherMod.setSnowBuryDurationMin(clamped);
+    return;
+  }
+  void ensureWeather3dModule().then((m) => {
+    m.setSnowBuryDurationMin(clamped);
+  });
+}
+
+export function setSnowPileupProgressPct(percent: number | null) {
+  if (weatherMod) {
+    weatherMod.setSnowPileupProgressPct(percent);
+    return;
+  }
+  void ensureWeather3dModule().then((m) => {
+    m.setSnowPileupProgressPct(percent);
+  });
+}
+
 export function getResolvedWeatherSummary(): ResolvedWeatherSummary {
   if (weatherMod) return weatherMod.getResolvedWeatherSummary();
   const tempC =

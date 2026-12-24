@@ -213,17 +213,34 @@ export function stripDiacritics(raw: string): string {
     .toLowerCase();
 }
 
+export function isDocumentExcerpt(fileType: string, columns: string[]) {
+  return ['PDF','TEXT','IMAGE'].includes(fileType) || (fileType === 'DOCX' && columns[1] === 'Nội dung Word');
+}
+
 export function parseNumberCell(raw: string | undefined): number | null {
-  const s = String(raw ?? '').trim();
-  if (!s) return null;
-  // Ignore obvious date strings
-  if (/^\d{4}[-/]\d{1,2}([-/]\d{1,2})?/.test(s) || /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}/.test(s)) {
-    return null;
+  // Đồng bộ với parse_cell_f64 trong bộ phân tích Rust, giữ nguyên đơn vị %.
+  const text = String(raw ?? '').trim().replace(/^[$€₫]\s*/, '').replace(/(VND|USD|vnd|[%₫đ$€])$/, '').trim();
+  const negative = /^\(.*\)$/.test(text);
+  let s = (negative ? text.slice(1,-1) : text).replace(/[ \u00a0\u202f]/g,'');
+  if (!s || (negative && /^[+-]/.test(s))) return null;
+  const mantissa = s.replace(/^[+-]/,'').split(/[eE]/)[0];
+  const comma = mantissa.lastIndexOf(','), dot = mantissa.lastIndexOf('.');
+  const grouped = (str: string, sep: string) => {
+    const [head, ...groups] = str.split(sep);
+    return /^\d{1,3}$/.test(head) && head !== '0' && groups.every(t => /^\d{3}$/.test(t));
+  };
+  if (comma >= 0 && dot >= 0) {
+    const sep = comma > dot ? '.' : ',';
+    if (!grouped(mantissa.slice(0, Math.max(dot,comma)),sep)) return null;
+    s = s.split(sep).join('').replace(',','.');
+  } else if (comma >= 0) {
+    s = grouped(mantissa, ',') ? s.replace(/,/g,'') : s.replace(',','.');
+  } else if (dot !== mantissa.indexOf('.') && grouped(mantissa,'.')) {
+    s = s.replace(/\./g,'');
   }
-  const cleaned = s.replace(/[,%$\s]/g, '');
-  if (!cleaned) return null;
-  const n = Number(cleaned);
-  return Number.isFinite(n) ? n : null;
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(s)) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? (negative ? -n : n) : null;
 }
 
 export function parseDateCell(raw: string | undefined): Date | null {
@@ -910,9 +927,13 @@ function nextPeriodLabels(lastKey: string, gran: TimeGranularity, steps: number)
     }
     return out;
   }
-  // Week or fallback
-  for (let s = 1; s <= steps; s++) {
-    out.push({ key: `+${s}`, label: `+${s} kỳ` });
+  const match = lastKey.match(/^(\d{4})-W(\d{2})$/);
+  if (!match) return out;
+  const first = new Date(Date.UTC(Number(match[1]), 0, 4));
+  const monday = first.getTime() - ((first.getUTCDay() || 7) - 1) * 86400000;
+  for (let i = 1; i <= steps; i++) {
+    const period = getIsoWeekKey(new Date(monday + (Number(match[2])-1+i)*604800000));
+    out.push({key:period.key,label:period.label+'*'});
   }
   return out;
 }
@@ -947,7 +968,7 @@ export function computeTimeIntelligence(
 
       const rawLabel = String(r[metricColIdx >= 0 ? metricColIdx : dateColIdx] ?? '').trim();
       const v = metricColIdx >= 0 ? parseNumberCell(r[metricColIdx]) : 1;
-      if (metricColIdx >= 0 && v === null) continue;
+      if (metricColIdx >= 0 && v === null && agg !== 'count' && agg !== 'distinct') continue;
       const num = v ?? 1;
 
       const { key, label } = formatBucketKey(dt, granularity);
@@ -970,7 +991,7 @@ export function computeTimeIntelligence(
       for (const r of slice) {
         const rawLabel = String(r[metricColIdx >= 0 ? metricColIdx : 0] ?? '').trim();
         const v = metricColIdx >= 0 ? parseNumberCell(r[metricColIdx]) : 1;
-        if (metricColIdx >= 0 && v === null) continue;
+        if (metricColIdx >= 0 && v === null && agg !== 'count' && agg !== 'distinct') continue;
         acc.vals.push(v ?? 1);
         acc.raws.push(rawLabel);
       }
@@ -1005,7 +1026,10 @@ export function computeTimeIntelligence(
     year: 'YoY',
   };
   let growthPct: number | null = null;
-  if (points.length >= 2) {
+  // Thứ tự nhập tệp không chứng minh các nhóm là những kỳ liên tiếp.
+  const adjacent = (i: number) => dateColIdx >= 0 && i > 0 &&
+    nextPeriodLabels(points[i-1].key,granularity,1)[0]?.key === points[i].key;
+  if (adjacent(points.length - 1)) {
     const prev = points[points.length - 2].value;
     const curr = points[points.length - 1].value;
     if (prev !== 0) {
@@ -1018,7 +1042,7 @@ export function computeTimeIntelligence(
   let slope = 0;
   const forecastPoints: TimeSeriesPoint[] = [];
 
-  if (points.length >= 3) {
+  if (points.length >= 3 && points.every((_,i)=>i === 0 || adjacent(i))) {
     const n = points.length;
     const meanX = (n - 1) / 2;
     const meanY = points.reduce((s, p) => s + p.value, 0) / n;
@@ -1047,13 +1071,7 @@ export function computeTimeIntelligence(
       const dof = Math.max(1, n - 2);
       const se = Math.sqrt(sse / dof);
       const lastKey = points[points.length - 1].key;
-      const futureMeta =
-        dateColIdx >= 0
-          ? nextPeriodLabels(lastKey, granularity, forecastSteps)
-          : Array.from({ length: forecastSteps }, (_, idx) => ({
-              key: `+${idx + 1}`,
-              label: `+${idx + 1} kỳ*`,
-            }));
+      const futureMeta = nextPeriodLabels(lastKey, granularity, forecastSteps);
 
       for (let s = 1; s <= forecastSteps; s++) {
         const x = n - 1 + s;
@@ -1077,7 +1095,7 @@ export function computeTimeIntelligence(
     points,
     forecastPoints,
     growthPct,
-    growthLabel: dateColIdx >= 0 ? growthLabelMap[granularity] : 'Kỳ trước',
+    growthLabel: dateColIdx >= 0 ? growthLabelMap[granularity] : 'Chưa có cột ngày',
     r2,
     slope,
   };

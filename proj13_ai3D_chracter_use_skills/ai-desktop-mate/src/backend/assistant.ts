@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { hasPendingTurn, runWorkspaceTurn } from '../core/workspaceSession';
 import { listen } from '@tauri-apps/api/event';
 import {
   clearSpeechMessage,
@@ -485,6 +486,8 @@ let proactiveStep = 0;
 
 const chatHistory: OllamaMessage[] = [];
 let sessionRollingSummary = '';
+let historyVersion = 0;
+let currentWorkspaceId: string | undefined;
 
 window.addEventListener('duck-ws-session-changed', (ev: Event) => {
   const det = (
@@ -493,6 +496,9 @@ window.addEventListener('duck-ws-session-changed', (ev: Event) => {
       messages?: Array<{ role?: string; content?: string }>;
     }>
   ).detail;
+  historyVersion++;
+  if (currentWorkspaceId !== det?.sessionId) approvedHighRiskToolsSession.clear();
+  currentWorkspaceId = det?.sessionId;
   chatHistory.length = 0;
   sessionRollingSummary = '';
   if (Array.isArray(det?.messages)) {
@@ -514,7 +520,9 @@ window.addEventListener('duck-ws-compact-context', () => {
         older
       );
     } else {
+      const version = historyVersion;
       void loadContextCompactor().then((m) => {
+        if (version !== historyVersion) return;
         sessionRollingSummary = m.compactOverflowTurnsToSummary(sessionRollingSummary, older);
       });
     }
@@ -1190,7 +1198,9 @@ function pushChatHistory(role: 'user' | 'assistant', content: string) {
         dropped
       );
     } else {
+      const version = historyVersion;
       void loadContextCompactor().then((m) => {
+        if (version !== historyVersion) return;
         sessionRollingSummary = m.compactOverflowTurnsToSummary(sessionRollingSummary, dropped);
       });
     }
@@ -2011,7 +2021,7 @@ export async function summarizeLastIngestedFile(
   appState.setState('WAVING');
   appState.setExpression('happy', 3.4);
   fireAnimationTrigger('tool', 'file_cleanup', 'success');
-  renderDashboardAiSummary(analysis.file_name, finalSummary);
+  renderDashboardAiSummary(analysis, finalSummary);
   pushChatHistory('assistant', finalSummary);
   pushDashboardAlert(`[TÓM TẮT] ${analysis.file_name}: ${finalSummary.slice(0, 120)}...`);
   speak(finalSummary);
@@ -2048,6 +2058,7 @@ export async function handleDroppedAnyFile(
     lower.endsWith('.bmp') ||
     lower.endsWith('.webp') ||
     lower.endsWith('.gif') ||
+    lower.endsWith('.docx') ||
     lower.endsWith('.pdf') ||
     lower.endsWith('.xlsx') ||
     lower.endsWith('.xls');
@@ -2074,7 +2085,8 @@ export async function handleDroppedAnyFile(
         textPreview: null,
       });
     } else if (isBinaryDoc) {
-      const buf = await fileOrPath.slice(0, 6_000_000).arrayBuffer();
+      if (fileOrPath.size > 32 * 1024 * 1024) throw new Error('Tệp trên 32 MB. Mở từ đường dẫn gốc để tránh cắt dữ liệu.');
+      const buf = await fileOrPath.arrayBuffer();
       const b64 = arrayBufferToBase64(buf);
       analysis = await invoke<IngestedFileAnalysis>('analyze_ingested_file', {
         filePath: null,
@@ -2083,7 +2095,8 @@ export async function handleDroppedAnyFile(
         textPreview: null,
       });
     } else {
-      const previewText = await fileOrPath.slice(0, 120_000).text();
+      if (fileOrPath.size > 32 * 1024 * 1024) throw new Error('Tệp trên 32 MB. Mở từ đường dẫn gốc để tránh cắt dữ liệu.');
+      const previewText = await fileOrPath.text();
       analysis = await invoke<IngestedFileAnalysis>('analyze_ingested_file', {
         filePath: null,
         fileName,
@@ -2799,6 +2812,7 @@ let lastToolOutputSummary = '';
 interface ToolCallCapture {
   summary: string;
   okOverride?: boolean;
+  images: string[];
 }
 
 /**
@@ -2807,11 +2821,11 @@ interface ToolCallCapture {
  */
 export async function dispatchAiToolCallWithSummary(
   toolCall: ToolCallItem
-): Promise<{ executed: boolean; ok: boolean; summary: string }> {
+): Promise<{ executed: boolean; ok: boolean; summary: string; images: string[] }> {
   const toolName = String(toolCall.tool || '').toLowerCase().trim();
   fireAnimationTrigger('tool', toolName, 'start');
   activeToolAnimDepth++;
-  const capture: ToolCallCapture = { summary: '' };
+  const capture: ToolCallCapture = { summary: '', images: [] };
   let executed = false;
   let ok = false;
   try {
@@ -2821,8 +2835,8 @@ export async function dispatchAiToolCallWithSummary(
     activeToolAnimDepth = Math.max(0, activeToolAnimDepth - 1);
     fireAnimationTrigger('tool', toolName, ok ? 'success' : 'error');
   }
-  const summary = capture.summary || lastToolOutputSummary || (ok ? 'Thực thi thành công.' : 'Thực thi thất bại.');
-  return { executed, ok, summary };
+  const summary = capture.summary || (ok ? 'Thực thi thành công.' : 'Thực thi thất bại.');
+  return { executed, ok, summary, images: capture.images };
 }
 
 /**
@@ -2831,21 +2845,19 @@ export async function dispatchAiToolCallWithSummary(
  */
 export async function dispatchAiToolCall(toolCall: ToolCallItem): Promise<boolean> {
   const res = await dispatchAiToolCallWithSummary(toolCall);
+  lastToolOutputSummary = res.summary;
   return res.executed;
 }
 
 async function dispatchAiToolCallInner(
   toolCall: ToolCallItem,
-  capture?: ToolCallCapture
+  capture: ToolCallCapture
 ): Promise<boolean> {
   const { tool, params } = toolCall;
   const toolName = tool.toLowerCase().trim();
   const setSummary = (s: string, okOverride?: boolean) => {
-    lastToolOutputSummary = s;
-    if (capture) {
-      capture.summary = s;
-      if (okOverride !== undefined) capture.okOverride = okOverride;
-    }
+    capture.summary = s;
+    capture.okOverride = okOverride;
   };
 
   try {
@@ -3128,12 +3140,12 @@ async function dispatchAiToolCallInner(
           (toolName === 'ocr' ? 'ocr' : 'capture')
         ).toLowerCase().trim();
         if (mode === 'ocr' || mode === 'read') {
-          lastToolOutputSummary = await runOcrAndSummarize(true);
+          capture.summary = await runOcrAndSummarize(true);
         } else if (mode === 'open') {
           await runOpenLatestScreenshot(false);
-          lastToolOutputSummary = 'Đã mở ảnh chụp màn hình gần nhất.';
+          capture.summary = 'Đã mở ảnh chụp màn hình gần nhất.';
         } else {
-          lastToolOutputSummary = await runPcScreenshot();
+          capture.summary = await runPcScreenshot();
         }
         return true;
       }
@@ -3141,7 +3153,7 @@ async function dispatchAiToolCallInner(
       case 'reminder': {
         const act = String(params.action || '').toLowerCase().trim();
         if (act === 'stop' || act === 'cancel' || act === 'off') {
-          lastToolOutputSummary = stopCustomTimer();
+          capture.summary = stopCustomTimer();
           return true;
         }
         let mins = Number(params.minutes ?? params.mins ?? params.duration ?? params.time ?? 0);
@@ -3150,7 +3162,7 @@ async function dispatchAiToolCallInner(
           mins = secs > 0 ? secs / 60 : 5;
         }
         const taskNote = String(params.task || params.note || params.label || params.message || 'Hẹn giờ').trim();
-        lastToolOutputSummary = startCustomTimer(mins, taskNote);
+        capture.summary = startCustomTimer(mins, taskNote);
         return true;
       }
       case 'process':
@@ -3164,21 +3176,21 @@ async function dispatchAiToolCallInner(
         const act: 'top' | 'kill' =
           rawAct === 'kill' || rawAct === 'close' || rawAct === 'stop' ? 'kill' : 'top';
         const target = String(params.target || params.name || params.app || '').trim();
-        lastToolOutputSummary = await runProcessManager(act, target, false);
+        capture.summary = await runProcessManager(act, target, false);
         return true;
       }
       case 'web_search':
       case 'search': {
         const engine = String(params.engine || params.site || 'google').trim();
         const query = String(params.query || params.q || params.keyword || params.target || '').trim();
-        lastToolOutputSummary = await runSmartWebSearch(engine, query, true);
+        capture.summary = await runSmartWebSearch(engine, query, true);
         return true;
       }
       case 'sticky_note':
       case 'note': {
         const act = String(params.action || params.type || 'pin').toLowerCase().trim();
         if (act === 'clear' || act === 'delete' || act === 'reset') {
-          lastToolOutputSummary = await clearStickyNotes();
+          capture.summary = await clearStickyNotes();
           return true;
         }
         const noteText = String(params.text || params.content || params.note || params.target || '').trim();
@@ -3187,11 +3199,11 @@ async function dispatchAiToolCallInner(
         const scheduleTime = String(params.time || params.schedule_time || '').trim();
         const repeatDaily = Boolean(params.daily ?? params.repeat_daily);
         if (noteText) {
-          lastToolOutputSummary = await pinStickyNote(noteText, saveDesktop, scheduleTime, repeatDaily);
+          capture.summary = await pinStickyNote(noteText, saveDesktop, scheduleTime, repeatDaily);
           return true;
         }
         toggleStickyNotesWidget(true);
-        lastToolOutputSummary = 'Đã mở bảng Ghi chú & Lịch hẹn trên màn hình.';
+        capture.summary = 'Đã mở bảng Ghi chú & Lịch hẹn trên màn hình.';
         return true;
       }
       case 'clipboard': {
@@ -3205,7 +3217,7 @@ async function dispatchAiToolCallInner(
                 ? 'translate'
                 : 'read';
         const clipText = String(params.text || params.content || '').trim();
-        lastToolOutputSummary = await runClipboardTool(clipAction, clipText, false);
+        capture.summary = await runClipboardTool(clipAction, clipText, false);
         return true;
       }
       case 'system_control':
@@ -3218,7 +3230,7 @@ async function dispatchAiToolCallInner(
         ).toLowerCase().trim();
         const param = String(params.param || params.target || params.minutes || '').trim();
         if (act) {
-          lastToolOutputSummary = await runDeepSystemControl(act, param, false);
+          capture.summary = await runDeepSystemControl(act, param, false);
           return true;
         }
         break;
@@ -3227,7 +3239,7 @@ async function dispatchAiToolCallInner(
       case 'briefing':
       case 'db_support': {
         const act = String(params.action || 'briefing').toLowerCase().trim();
-        lastToolOutputSummary = await runSmartDbSupportBriefing(
+        capture.summary = await runSmartDbSupportBriefing(
           act === 'restore' || act === 'launch' || act === 'open'
         );
         return true;
@@ -3274,7 +3286,7 @@ async function dispatchAiToolCallInner(
         const actRaw = String(params.action || 'list').toLowerCase().trim();
         const act: 'list' | 'kill' = actRaw === 'kill' || actRaw === 'close' ? 'kill' : 'list';
         const portNum = Number(params.port ?? params.target ?? 0) || undefined;
-        lastToolOutputSummary = await runPortManager(act, portNum, false);
+        capture.summary = await runPortManager(act, portNum, false);
         return true;
       }
       case 'git_status':
@@ -3287,9 +3299,9 @@ async function dispatchAiToolCallInner(
         const act = String(params.action || 'list').toLowerCase().trim();
         if (act === 'clear') {
           await invoke('clipboard_history_clear').catch(() => { });
-          lastToolOutputSummary = 'Đã xóa lịch sử Clipboard trong SQLite.';
+          capture.summary = 'Đã xóa lịch sử Clipboard trong SQLite.';
         } else {
-          lastToolOutputSummary = await runClipboardHistoryCheck(false);
+          capture.summary = await runClipboardHistoryCheck(false);
         }
         return true;
       }
@@ -3299,11 +3311,11 @@ async function dispatchAiToolCallInner(
         const name = String(params.name || params.target || '').trim();
         if (act === 'create' || act === 'add') {
           const cmds = String(params.commands || params.actions || '').trim();
-          lastToolOutputSummary = await createCustomMacroFromText(name, cmds);
+          capture.summary = await createCustomMacroFromText(name, cmds);
         } else if (act === 'list') {
-          lastToolOutputSummary = await runMacroRoutine('list', false);
+          capture.summary = await runMacroRoutine('list', false);
         } else {
-          lastToolOutputSummary = await runMacroRoutine(name || 'list', false);
+          capture.summary = await runMacroRoutine(name || 'list', false);
         }
         return true;
       }
@@ -3318,12 +3330,12 @@ async function dispatchAiToolCallInner(
       }
       case 'tarot': {
         toggleTarotModal(true);
-        lastToolOutputSummary = 'Đã mở bàn trải bài Tarot & Tử Vi 6H.';
+        capture.summary = 'Đã mở bàn trải bài Tarot & Tử Vi 6H.';
         return true;
       }
       case 'mini_screen': {
         toggleMiniScreenPanel(true, 'web');
-        lastToolOutputSummary = 'Đã mở Màn Hình Mini (PiP).';
+        capture.summary = 'Đã mở Màn Hình Mini (PiP).';
         return true;
       }
       case 'news':
@@ -3346,19 +3358,19 @@ async function dispatchAiToolCallInner(
               },
             })
           );
-          lastToolOutputSummary = word
+          capture.summary = word
             ? `Đã mở Duck English Coach và tra từ "${word}".`
             : 'Đã mở Duck English Coach Studio 4 Tab.';
         } else if (act === 'quiz' || act === 'test') {
-          lastToolOutputSummary = await runEnglishMiniQuiz();
+          capture.summary = await runEnglishMiniQuiz();
         } else {
-          lastToolOutputSummary = await loadNextEnglishLesson(topic, true);
+          capture.summary = await loadNextEnglishLesson(topic, true);
         }
         return true;
       }
       case 'random_fx':
       case 'random_effect': {
-        lastToolOutputSummary = await triggerRandomFeatureOrEffect(true);
+        capture.summary = await triggerRandomFeatureOrEffect(true);
         return true;
       }
       case 'edge_peek':
@@ -3369,7 +3381,7 @@ async function dispatchAiToolCallInner(
           : act === 'off' || act === 'stop' || act === 'disable'
             ? false
             : undefined;
-        lastToolOutputSummary = toggleEdgePeekMode(force);
+        capture.summary = toggleEdgePeekMode(force);
         return true;
       }
       case 'custom_skill': {
@@ -3398,15 +3410,16 @@ async function dispatchAiToolCallInner(
               [...chatHistory].reverse().find((m) => m.role === 'user')?.content || '';
             const unsafeReason = validateSendChatSkillArgs(lastUserMsg, rawArgs);
             if (unsafeReason) {
-              lastToolOutputSummary = `[AN TOÀN] ${unsafeReason}`;
+              setSummary(`[AN TOÀN] ${unsafeReason}`, false);
               return true;
             }
           }
-          lastToolOutputSummary = await executeSavedSkillWithSelfHeal(
+          capture.summary = await executeSavedSkillWithSelfHeal(
             skillId,
             rawArgs,
             (msg) => setStreamSpeechText(msg)
           );
+          if (/^\[SKILL (?:LỖI|ERROR)/.test(capture.summary)) capture.okOverride = false;
           return true;
         }
         break;
@@ -3456,7 +3469,7 @@ async function dispatchAiToolCallInner(
           richTraceThisTurn.push({
             tool: res.tool_name,
             pack: res.pack || 'auto_skills',
-            module_name: basePrefix.startsWith('skill_') ? basePrefix : `skill_${basePrefix}`,
+            module_name: res.module_name ? res.module_name : basePrefix.startsWith('skill_') ? basePrefix : `skill_${basePrefix}`,
             args: rawArgsObj,
             ok: res.ok,
             elapsed_ms: res.duration_ms,
@@ -3465,11 +3478,11 @@ async function dispatchAiToolCallInner(
             created_files: res.created_files,
           });
           for (const fp of res.created_files || []) {
-            if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(fp) && !createdImagesThisTurn.includes(fp)) {
-              createdImagesThisTurn.push(fp);
+            if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(fp) && !capture.images.includes(fp)) {
+              capture.images.push(fp);
             }
           }
-          setSummary(res.summary_text, res.ok);
+          setSummary(res.ok ? res.summary_text : res.error || res.summary_text, res.ok);
           return true;
         }
         break;
@@ -3514,7 +3527,7 @@ async function dispatchAiToolCallInner(
             richTraceThisTurn.push({
               tool: r.tool_name,
               pack: r.pack || 'auto_skills',
-              module_name: basePrefix.startsWith('skill_') ? basePrefix : `skill_${basePrefix}`,
+              module_name: r.module_name ? r.module_name : basePrefix.startsWith('skill_') ? basePrefix : `skill_${basePrefix}`,
               args: {},
               ok: r.ok,
               elapsed_ms: r.duration_ms,
@@ -3523,13 +3536,13 @@ async function dispatchAiToolCallInner(
               created_files: r.created_files,
             });
             for (const fp of r.created_files || []) {
-              if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(fp) && !createdImagesThisTurn.includes(fp)) {
-                createdImagesThisTurn.push(fp);
+              if (/\.(png|jpg|jpeg|webp|gif|svg)$/i.test(fp) && !capture.images.includes(fp)) {
+                capture.images.push(fp);
               }
             }
           }
-          const allOk = results.length > 0 && results.every((r) => r.ok);
-          setSummary(results.map((r) => r.summary_text).join('\n'), allOk);
+          const allOk = results.length === mappedSteps.length && results.every((r) => r.ok);
+          setSummary(results.map(r => r.ok ? r.summary_text : r.error || r.summary_text).join('\n'), allOk);
           return true;
         }
         break;
@@ -3562,7 +3575,7 @@ async function dispatchAiToolCallInner(
             });
             const strongMatches = (routed?.routed || []).filter((t) => Number(t.score || 0) >= 2.8);
             if (strongMatches.length > 0) {
-              lastToolOutputSummary = `[SKILL DA CO SAN - KHONG CAN TAO MOI] He thong da co san skill phu hop: ${strongMatches
+              capture.summary = `[SKILL DA CO SAN - KHONG CAN TAO MOI] He thong da co san skill phu hop: ${strongMatches
                 .map((t) => `${t.tool_name} (${t.pack}) — ${t.description}`)
                 .join('; ')}. Hay goi truc tiep tool nay bang [TOOL:pack_exec:{"tool":"${strongMatches[0].tool_name}","args":{...}}] ngay bay gio thay vi goi forge_tool!\n${routed.prompt_block || ''}`;
               return true;
@@ -3574,7 +3587,7 @@ async function dispatchAiToolCallInner(
           window.dispatchEvent(
             new CustomEvent('duck-open-tool-forge', { detail: { requestText: reqText } })
           );
-          lastToolOutputSummary = `[XUONG SKILL] Da mo Xuong Skill Python va dien san mo ta yeu cau: "${reqText}". Chua tao code tu dong — hay thong bao nguoi dung bam nut "AI Tu De Code + Pytest + Hot-Reload" trong Xuong Skill neu muon tao skill moi.`;
+          capture.summary = `[XUONG SKILL] Da mo Xuong Skill Python va dien san mo ta yeu cau: "${reqText}". Chua tao code tu dong — hay thong bao nguoi dung bam nut "AI Tu De Code + Pytest + Hot-Reload" trong Xuong Skill neu muon tao skill moi.`;
           return true;
         }
         break;
@@ -3583,8 +3596,8 @@ async function dispatchAiToolCallInner(
       case 'automate': {
         const goalText = String(params.goal || params.task || params.request || '').trim();
         if (goalText) {
-          lastToolOutputSummary = await runDesktopAgentGoal(goalText);
-          speak(lastToolOutputSummary);
+          capture.summary = await runDesktopAgentGoal(goalText);
+          speak(capture.summary);
           return true;
         }
         break;
@@ -3601,10 +3614,16 @@ async function dispatchAiToolCallInner(
           return true;
         }
         try {
+          const gate = await import('./liveWebQualityGate');
+          const clean = gate.sanitizeGeneratedWebAppHtml(gate.stripDuckRuntimeShim(rawHtml));
+          const check = gate.validateGeneratedWebAppHtml(clean);
+          if (!check.ok) throw new Error(check.issues.join(' '));
+          const smoke = await gate.smokeTestWebAppInHiddenIframe(clean);
+          if (!smoke.ok) throw new Error(smoke.errors.join(' '));
           const rec = await invoke<LiveWebAppRecord>('live_app_publish', {
             title,
             summary,
-            htmlContent: rawHtml,
+            htmlContent: gate.injectDuckAppRuntimeShim(clean, 'app_' + Date.now(), accentColor),
             accentColor,
           });
           appState.velY = -7;
@@ -3630,6 +3649,8 @@ async function dispatchAiToolCallInner(
       }
     }
   } catch (err) {
+    if (err instanceof Error && err.message === 'USER_ABORTED') throw err;
+    setSummary(String(err), false);
     console.error('[DISPATCH_TOOL_ERROR]', toolName, err);
   }
   return false;
@@ -4594,6 +4615,7 @@ const liveWebBuilderDeps: LiveWebBuilderDeps = {
   isBusy: () => isBusy,
   setBusy: (v) => { isBusy = v; },
   nextTurnId: () => ++activeTurnSeq,
+  isTurnCurrent: (id) => id === activeTurnSeq,
   clearTurnAbortReject: () => { activeTurnAbortReject = null; },
   startCloudStreamSession: (fromWeb) => {
     activeCloudStreamId = 's_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
@@ -4664,6 +4686,17 @@ function getLiveWebBuilder(): Promise<LiveWebBuilderInstance> {
 }
 
 export async function chatWithLocalLlm(
+  userText: string,
+  opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean; imagePaths?: string[] }
+) {
+  if (hasPendingTurn()) {
+    speak('[CHỜ CHÚT] Tớ đang xử lý câu trước.');
+    return;
+  }
+  await runWorkspaceTurn(() => processChatTurn(userText, opts));
+}
+
+async function processChatTurn(
     userText: string,
     opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean; imagePaths?: string[] }
   ) {
@@ -4672,6 +4705,7 @@ export async function chatWithLocalLlm(
       speak('[CHỜ CHÚT] Tớ đang suy nghĩ câu trước, đợi xíu nhé...');
       return;
     }
+    lastToolOutputSummary = '';
     activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     skipNextCloudUserPush = Boolean(opts?.fromWeb);
     hideSuggestionButtons();
@@ -4802,12 +4836,10 @@ export async function chatWithLocalLlm(
         !looksLikeToolTask &&
         !hasPinnedFiles &&
         !hasUserImages &&
-        userText.trim().length < 48 &&
-        !/^(?:hãy|hay|làm|lam|viết|viet|kiểm tra|kiem tra|chạy|chay|tính|tinh|xem|tra|lấy|lay)\b/i.test(
-          userText.trim()
-        );
+        /^(?:xin chào|xin chao|chào|chao|hello|hi|hey|cảm ơn|cam on|thank you|thanks|tạm biệt|bye|bạn khỏe không|bạn khoẻ không|bạn là ai)(?: (?:duck|vịt|bạn|nhé|nha|ơi|ai))*[.!?,\s]*$/i.test(userText.trim());
       const routeTopK = isCasualChat ? 0 : looksLikeToolTask || userText.trim().length >= 48 ? 6 : 3;
-      const [insights, longMemoryBlock, schedules, ollamaSemHits, hybridHits, cogContext, packRoute] =
+      const [insights, longMemoryBlock, schedules, ollamaSemHits, hybridHits, cogContext, packRoute,
+        contextualDesktopPrompt, ctxCompactor, { COMPACT_LOCAL_TOOLSET_PROMPT }] =
         await Promise.all([
           withTimeout(runMemoryCheck(false), 500, null),
           withTimeout(buildLongMemoryPromptBlock(), 500, ''),
@@ -4831,6 +4863,9 @@ export async function chatWithLocalLlm(
           routeTopK > 0
             ? withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK: routeTopK }), 1000, null)
             : Promise.resolve(null),
+          buildContextualDesktopPrompt(userText),
+          loadContextCompactor(),
+          import('./assistantPromptTexts'),
         ]);
       const semanticHits = Array.from(new Set([...hybridHits, ...ollamaSemHits])).slice(0, 5);
 
@@ -4879,17 +4914,15 @@ export async function chatWithLocalLlm(
         ? 'trả lời đầy đủ, rõ ràng, có cấu trúc dựa trên dữ liệu file đang ghim'
         : '2-4 câu ngắn gọn, trọn vẹn ý, tiếng Việt';
 
-      const { COMPACT_LOCAL_TOOLSET_PROMPT } = await import('./assistantPromptTexts');
       const localSystemPrompt = `Bạn là Duck AI Manager - trợ lý 3D đồng hành trên Windows.
 ${COMPACT_LOCAL_TOOLSET_PROMPT}${customSkillsBlock}${compactLongBlock}
 ${temporalStr}${memoryBlock}${pinnedLocalBlock}
 YÊU CẦU:
 - Tận dụng lịch hẹn, thói quen, hồ sơ chủ nhân, các CUSTOM SKILLS và FILE ĐANG GHIM ở trên để trả lời hữu ích, đúng ngữ cảnh (${lengthRule}).
 - TUYỆT ĐỐI KHÔNG dùng emoji.
-- Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng kho 209 tools, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
+- Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng công cụ trong danh mục, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
 - Nếu người dùng yêu cầu một tác vụ chuyên biệt mà kho công cụ hiện tại CHƯA CÓ skill phù hợp (ví dụ lấy dữ liệu API đặc thù mới), hãy giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const contextualDesktopPrompt = await buildContextualDesktopPrompt(userText);
       const geminiSystemPrompt = `Bạn là Duck AI Manager - trợ lý AI đồng hành thông minh trên Windows (hỗ trợ Multi-Step ReAct Tool Calling).
 ${contextualDesktopPrompt}${customSkillsBlock}${longMemoryBlock}
 ${temporalStr}${memoryBlock}${pinnedRichBlock}
@@ -4901,10 +4934,9 @@ YÊU CẦU:
           ? '\n- Yêu cầu tạo Web App đã được người dùng XÁC NHẬN: hãy gọi trực tiếp tool `create_live_web_app` với mã HTML5+CSS+JS hoàn chỉnh, tự chạy 100%, giao diện đẹp (KHÔNG dùng emoji, dùng SVG) để hệ thống hiển thị chạy thật ngay và Vịt đẻ quả trứng bay theo sau.'
           : ''
         }
-- Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong kho 209+ tools.
+- Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong danh mục hiện tại.
 - Nếu kho công cụ thực sự CHƯA CÓ skill chuyên biệt phù hợp, giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const ctxCompactor = await loadContextCompactor();
       const messagesToSend = ctxCompactor.buildCompactedHistoryWindow(
         chatHistory,
         userText,
@@ -4941,7 +4973,11 @@ YÊU CẦU:
         const circuitBreaker = new ToolCircuitBreaker();
         lastToolOutputSummary = '';
 
+        const checkTurn = () => {
+          if (myTurnId !== activeTurnSeq) throw new Error('USER_ABORTED');
+        };
         for (let step = 1; step <= MAX_REACT_STEPS; step++) {
+          checkTurn();
           isStreamingActive = true;
           streamingBuffer = '';
           if (step > 1) {
@@ -5027,27 +5063,13 @@ YÊU CẦU:
             break;
           }
 
-          // Có tool call -> chạy song song các tool chỉ đọc risk_level=="low", tuần tự cho tool chỉnh sửa/rủi ro
-          const parallelBatch: ToolCallItem[] = [];
-          const sequentialBatch: ToolCallItem[] = [];
-          for (const tc of stepToolCalls) {
-            const targetName =
-              tc.tool === 'pack_skill'
-                ? String(tc.params.tool || tc.params.name || tc.params.id || '').trim()
-                : tc.tool;
-            const rk = routedRiskMap.get(targetName);
-            if (isParallelSafeTool(targetName || tc.tool, rk)) {
-              parallelBatch.push(tc);
-            } else {
-              sequentialBatch.push(tc);
-            }
-          }
-
           const stepObservations: string[] = [];
+          const outcomes: string[] = [];
           let stepHadFailure = false;
           let stepHadSuccess = false;
 
-          const runOneToolAndCapture = async (tc: ToolCallItem): Promise<void> => {
+          const runOneToolAndCapture = async (tc: ToolCallItem, index: number): Promise<void> => {
+            checkTurn();
             // Đặc biệt: xử lý discover_tools trực tiếp để mở khóa schema cho bước kế tiếp!
             if (tc.tool === 'discover_tools') {
               const q = String(tc.params.query || tc.params.q || userText).trim();
@@ -5065,14 +5087,15 @@ YÊU CẦU:
                   }
                 }
                 executedTool = true;
-                stepHadSuccess = true;
-                stepObservations.push(
-                  `[TOOL_RESULT discover_tools ok=true] Đã mở khóa thêm ${unlockedNames.length} tools mới vào danh sách gọi trực tiếp: ${(disc.routed || []).map((r) => `${r.tool_name} (${r.description.slice(0, 80)})`).join(' ; ') || 'không tìm thấy thêm'
+                stepHadSuccess ||= disc.routed.length > 0;
+                stepHadFailure ||= disc.routed.length === 0;
+                stepObservations[index] = (
+                  `[TOOL_RESULT discover_tools ok=${disc.routed.length > 0}] Đã mở khóa thêm ${unlockedNames.length} tools mới vào danh sách gọi trực tiếp: ${(disc.routed || []).map((r) => `${r.tool_name} (${r.description.slice(0, 80)})`).join(' ; ') || 'không tìm thấy thêm'
                   }`
                 );
               } catch (e) {
                 stepHadFailure = true;
-                stepObservations.push(`[TOOL_RESULT discover_tools ok=false] Lỗi: ${String(e)}`);
+                stepObservations[index] = (`[TOOL_RESULT discover_tools ok=false] Lỗi: ${String(e)}`);
               }
               return;
             }
@@ -5101,7 +5124,7 @@ YÊU CẦU:
             );
             if (guardCheck.blocked) {
               stepHadFailure = true;
-              stepObservations.push(
+              stepObservations[index] = (
                 `[TOOL_RESULT ${targetToolName || tc.tool} ok=false] ${guardCheck.reason}`
               );
               return;
@@ -5116,6 +5139,7 @@ YÊU CẦU:
                 repairedArgs,
                 resolvedRisk || 'high'
               );
+              checkTurn();
               if (decision === 'session') {
                 approvedHighRiskToolsSession.add(toolLabelForGate);
               } else if (decision === 'deny') {
@@ -5129,19 +5153,21 @@ YÊU CẦU:
                   elapsed_ms: 0,
                   error: '[DENIED] Người dùng từ chối cấp quyền thực thi công cụ rủi ro cao.',
                 });
-                stepObservations.push(
+                stepObservations[index] = (
                   `[TOOL_RESULT ${toolLabelForGate} ok=false] Người dùng đã từ chối cấp quyền thực thi công cụ rủi ro cao này.`
                 );
                 return;
               }
             }
 
-            const imgsBefore = createdImagesThisTurn.length;
+            checkTurn();
             const callRes = await dispatchAiToolCallWithSummary(repairedTc);
             executedTool = callRes.executed || executedTool;
 
-            const newImgs = createdImagesThisTurn.slice(imgsBefore);
-            for (const imgPath of newImgs) {
+            checkTurn();
+            outcomes[index] = callRes.summary;
+            for (const imgPath of callRes.images) {
+              if (!createdImagesThisTurn.includes(imgPath)) createdImagesThisTurn.push(imgPath);
               if (!seenVisionPaths.has(imgPath)) {
                 seenVisionPaths.add(imgPath);
                 pendingVisionPaths.push(imgPath);
@@ -5157,18 +5183,28 @@ YÊU CẦU:
             const toolLabel = targetToolName || tc.tool;
             const snippet = callRes.summary.slice(0, 1800);
             circuitBreaker.recordOutcome(toolLabel, repairedArgs, callRes.ok, snippet);
-            stepObservations.push(`[TOOL_RESULT ${toolLabel} ok=${callRes.ok}] ${snippet}`);
+            stepObservations[index] = (`[TOOL_RESULT ${toolLabel} ok=${callRes.ok}] ${snippet}`);
           };
 
-          if (parallelBatch.length > 0) {
-            await Promise.all(parallelBatch.map((tc) => runOneToolAndCapture(tc)));
-          }
-          for (let i = 0; i < sequentialBatch.length; i++) {
-            await runOneToolAndCapture(sequentialBatch[i]);
-            if (i < sequentialBatch.length - 1) {
-              await new Promise((r) => setTimeout(r, 450));
+          // Preserve dependencies across mutations. Only adjacent reads may run together.
+          const reads: Promise<void>[] = [];
+          for (const [index, call] of stepToolCalls.entries()) {
+            const name = call.tool === 'pack_skill'
+              ? String(call.params.tool || call.params.name || call.params.id || '').trim()
+              : call.tool;
+            const risk = routedRiskMap.get(name);
+            const parallel = isParallelSafeTool(name, risk) && !isHighRiskToolCall(name, risk)
+              && !JSON.stringify(call.params).includes('$mem_');
+            if (!parallel || reads.length >= 4) {
+              await Promise.all(reads);
+              reads.length = 0;
             }
+            if (parallel) reads.push(runOneToolAndCapture(call, index));
+            else await runOneToolAndCapture(call, index);
           }
+          await Promise.all(reads);
+          checkTurn();
+          lastToolOutputSummary = outcomes.filter(Boolean).join('\n');
 
           if (stepHadFailure && !stepHadSuccess) {
             consecutiveToolFailures += 1;
@@ -5206,10 +5242,9 @@ YÊU CẦU:
 
           // Nếu chỉ chạy tool 3D / thao tác cửa sổ thuần túy (không phải tool lấy dữ liệu / pack_skill) và LLM đã viết câu trả lời gọn -> không cần tốn thêm 1 vòng LLM
           const onlyPureDesktopAction =
-            parallelBatch.length === 0 &&
-            sequentialBatch.length > 0 &&
-            stepCleanText.length >= 12 &&
-            pendingVisionPaths.length === 0;
+            !stepHadFailure && stepHadSuccess &&
+            stepToolCalls.every(t => ['control_window', 'open_app', 'open_folder', 'open_file', 'desktop_icon'].includes(t.tool)) &&
+            stepCleanText.length >= 12 && pendingVisionPaths.length === 0;
           if (onlyPureDesktopAction) {
             finalCleanText = stepCleanText;
             break;
@@ -5234,12 +5269,14 @@ YÊU CẦU:
           });
 
           if (step === MAX_REACT_STEPS) {
-            finalCleanText = stepCleanText || lastToolOutputSummary || 'Tớ đã thực hiện yêu cầu của bạn ngay đây!';
+            finalCleanText = stepHadFailure
+              ? 'Một số thao tác chưa hoàn tất.\n' + stepObservations.join('\n')
+              : lastToolOutputSummary || stepCleanText || 'Chưa có kết quả để xác nhận.';
           }
         }
 
         if (!finalCleanText) {
-          finalCleanText = lastToolOutputSummary || 'Tớ đã thực hiện yêu cầu của bạn ngay đây!';
+          finalCleanText = lastToolOutputSummary || 'Chưa có kết quả để xác nhận.';
           applyAutoEmotionFromText(finalCleanText);
         }
 
@@ -5332,7 +5369,8 @@ YÊU CẦU:
             detail: { content: finalCleanText, meta: richMeta },
           })
         );
-        void saveSemanticMemory(`Chủ nhân: ${userText} -> Trợ lý: ${finalCleanText}`);
+        const sensitive = /mật khẩu|password|passcode|api[_ ]?key|bearer |access_token|mã otp|private key/i;
+        if (!sensitive.test(userText + ' ' + finalCleanText)) void saveSemanticMemory(`Chủ nhân: ${userText} -> Trợ lý: ${finalCleanText}`);
         void invoke('cog_learn_from_turn', {
           userPrompt: userText,
           prevUserPrompt: prevUserTurn,
@@ -5920,6 +5958,7 @@ YÊU CẦU:
         // Khôi phục lịch sử hội thoại gần nhất từ SQLite (kết hợp Topic-Clustered Compactor giữ ngữ cảnh dài)
         void invoke<ChatEntry[]>('memory_get_recent_chats', { limit: 16 })
           .then((entries) => {
+            if (historyVersion || chatHistory.length || hasPendingTurn()) return;
             for (const e of entries) {
               if (e.role === 'user' || e.role === 'assistant') {
                 chatHistory.push({ role: e.role, content: e.content });

@@ -850,10 +850,10 @@ export function buildSmartNarrativeHtml(params: {
 }): string {
   const parts: string[] = [];
   parts.push(
-    `Đang phân tích <b>${fmtNum(params.filteredCount)}</b>/${fmtNum(params.totalCount)} bản ghi (${params.activeFilterCount > 0 ? `${params.activeFilterCount} bộ lọc đang bật` : 'toàn bộ tập dữ liệu'}).`
+    `Đang phân tích <b>${fmtNum(params.filteredCount)}</b>/${fmtNum(params.totalCount)} bản ghi (${params.activeFilterCount > 0 ? `${params.activeFilterCount} bộ lọc đang bật` : 'toàn bộ phần đã nạp'}).`
   );
   parts.push(
-    `Chỉ số <b>${escHtml(params.aggLabel)} ${escHtml(params.metricName)}</b> đạt <b>${escHtml(fmtNum(params.metricValue))}</b> (${params.sharePct.toFixed(1)}% tổng toàn tập).`
+    `Chỉ số <b>${escHtml(params.aggLabel)} ${escHtml(params.metricName)}</b> đạt <b>${escHtml(fmtNum(params.metricValue))}</b> (${params.sharePct.toFixed(1)}% so với phần đã nạp).`
   );
   if (params.topBucket) {
     parts.push(
@@ -861,7 +861,7 @@ export function buildSmartNarrativeHtml(params: {
     );
   }
   if (params.growthPct !== null) {
-    const dir = params.growthPct >= 0 ? 'tăng' : 'giảm';
+    const dir = params.growthPct === 0 ? 'thay đổi' : params.growthPct > 0 ? 'tăng' : 'giảm';
     parts.push(
       `Xu hướng thời gian (${escHtml(params.growthLabel)}) <b>${dir} ${Math.abs(params.growthPct).toFixed(1)}%</b>${params.r2 !== null ? ` (độ khớp R2 = ${params.r2.toFixed(2)})` : ''}.`
     );

@@ -294,16 +294,8 @@ pub fn translate_tarot_card_vi(
         }
     }
 
-    let suit_prefix = if low_short.len() >= 2 {
-        &low_short[..2]
-    } else {
-        ""
-    };
-    let rank_suffix = if low_short.len() >= 4 {
-        &low_short[2..4]
-    } else {
-        ""
-    };
+    let suit_prefix = low_short.get(..2).unwrap_or("");
+    let rank_suffix = low_short.get(2..4).unwrap_or("");
 
     let (suit_vi, suit_up, suit_rev) = match suit_prefix {
         "wa" => (
@@ -454,7 +446,13 @@ fn fetch_tarotapi_random_card(entropy: u64) -> FetchedRawCard {
                     let arcana_type = card["type"].as_str().unwrap_or("major").trim().to_string();
                     let meaning_up_en = card["meaning_up"].as_str().unwrap_or("").trim().to_string();
                     let meaning_rev_en = card["meaning_rev"].as_str().unwrap_or("").trim().to_string();
-                    if !name_en.is_empty() && !name_short.is_empty() {
+                    let major = MAJOR_ARCANA.iter().any(|m| m.short == name_short && m.name_en.eq_ignore_ascii_case(&name_en));
+                    let minor = name_short.len() == 4
+                        && matches!(name_short.get(..2), Some("wa" | "cu" | "sw" | "pe"))
+                        && matches!(name_short.get(2..), Some("ac" | "02" | "03" | "04" | "05" | "06" | "07" | "08" | "09" | "10" | "pa" | "kn" | "qu" | "ki"));
+                    if (major || minor) && !name_en.is_empty() && name_en.len() <= 80
+                        && !name_en.contains(['<','>']) && !meaning_up_en.is_empty() && !meaning_rev_en.is_empty()
+                        && meaning_up_en.len() <= 2000 && meaning_rev_en.len() <= 2000 {
                         return FetchedRawCard {
                             name_en,
                             name_short,
@@ -577,6 +575,7 @@ pub async fn tarot_draw_card(
     mem_state: State<'_, MemoryState>,
     force: Option<bool>,
 ) -> Result<TarotStatusResponse, String> {
+    static DRAWING: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let now_ms = now_unix_ms();
     if !force.unwrap_or(false) {
         if let Some(latest) = db_get_latest_tarot(&mem_state) {
@@ -598,6 +597,12 @@ pub async fn tarot_draw_card(
         .await
         .map_err(|e| format!("Lỗi tác vụ bốc Tarot: {e}"))?;
 
+    // Hai cửa sổ có thể bốc đồng thời trong lúc chờ API. Kiểm tra lại sau khi nhận lá.
+    let _guard = DRAWING.lock().map_err(|e| e.to_string())?;
+    if !force.unwrap_or(false) && db_get_latest_tarot(&mem_state)
+        .is_some_and(|latest| now_ms < latest.next_draw_at_ms) {
+        return Ok(build_tarot_status(&mem_state, now_ms, true));
+    }
     let tu_vi = compute_tu_vi_for_unix_secs(now_ms / 1000);
     let card_vi = translate_tarot_card_vi(&raw.name_short, &raw.name_en, &raw.arcana_type);
     let is_reversed = ((entropy >> 7) % 100) < 28;

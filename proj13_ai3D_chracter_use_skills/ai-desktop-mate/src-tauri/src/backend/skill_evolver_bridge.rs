@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::sync::{LazyLock, Mutex};
+use std::collections::HashSet;
+use std::io::Read;
 use tauri::State;
 
 use crate::backend::llm_router::{ask_9router_ref, RouterState};
@@ -282,12 +285,14 @@ pub fn evolver_get_skill_source(
     version: Option<String>,
 ) -> Result<SkillSourcePayload, String> {
     let root = resolve_proj12_root().ok_or("Không tìm thấy thư mục gốc proj12.")?;
-    let clean_pack = pack.trim();
+    let pack = validate_evolver_pack(Some(pack))?;
+    let clean_pack = pack.as_str();
     let mod_name = sanitize_mod_name(&module_name);
     let (active_ver, versions) = read_versions_manifest(&root, clean_pack, &mod_name);
 
     let requested_ver = version.unwrap_or_default().trim().to_string();
     let (skill_path, test_path, shown_ver) = if !requested_ver.is_empty() {
+        validate_version(&requested_ver, &versions)?;
         let vdir = root
             .join("data")
             .join("skill_versions")
@@ -347,11 +352,73 @@ fn extract_python_code_block(raw: &str) -> String {
 }
 
 fn now_iso_tag() -> String {
-    let secs = std::time::SystemTime::now()
+    let stamp = std::time::SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    format!("ts_{secs}")
+        .unwrap_or_default().as_nanos();
+    format!("ts_{stamp}")
+}
+
+static EDITING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+struct SkillEdit(String);
+
+impl SkillEdit {
+    fn begin(pack: &str, module: &str) -> Result<Self, String> {
+        let key = format!("{pack}/{module}");
+        if !EDITING.lock().map_err(|e| e.to_string())?.insert(key.clone()) {
+            return Err(format!("Đang kiểm tra hoặc cập nhật {key}."));
+        }
+        Ok(Self(key))
+    }
+}
+
+impl Drop for SkillEdit {
+    fn drop(&mut self) {
+        if let Ok(mut editing) = EDITING.lock() {
+            editing.remove(&self.0);
+        }
+    }
+}
+
+fn validate_version(id: &str, versions: &[SkillVersionEntry]) -> Result<(), String> {
+    if !id.strip_prefix('v').is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+        || !versions.iter().any(|v| v.version == id) {
+        return Err("Không tìm thấy phiên bản trong lịch sử skill.".into());
+    }
+    Ok(())
+}
+
+// File-backed output keeps verbose tests from filling a pipe before the timeout.
+fn run_check(cmd: &mut Command, stage: &Path, seconds: u64) -> Result<(bool, String), String> {
+    let log = stage.join("check.log");
+    let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
+    cmd.stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
+    apply_no_window(cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("Không chạy được Python: {e}"))?;
+    let start = Instant::now();
+    let success = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status.success(),
+            Ok(None) if start.elapsed() < Duration::from_secs(seconds) => {
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            result => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(match result {
+                    Err(e) => e.to_string(),
+                    _ => format!("Quá thời gian kiểm tra ({seconds}s)."),
+                });
+            }
+        }
+    };
+    let mut file = std::fs::File::open(log).map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    use std::io::{Seek, SeekFrom};
+    let len = file.metadata().map_err(|e| e.to_string())?.len();
+    file.seek(SeekFrom::Start(len.saturating_sub(32768))).map_err(|e| e.to_string())?;
+    file.read_to_end(&mut buf).map_err(|e| e.to_string())?;
+    Ok((success, String::from_utf8_lossy(&buf).trim().to_string()))
 }
 
 fn verify_skill_staging_sync(
@@ -361,6 +428,9 @@ fn verify_skill_staging_sync(
     skill_code: &str,
     test_code: &str,
 ) -> (bool, String) {
+    if skill_code.trim().is_empty() {
+        return (false, "[ERROR] Mã skill trống. Giữ nguyên bản đang hoạt động.".into());
+    }
     let Some(py) = resolve_python_for_proj12(root) else {
         return (
             false,
@@ -397,7 +467,7 @@ fn verify_skill_staging_sync(
     ast_cmd
         .args([
             "-c",
-            "import ast, sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())",
+            "import ast, sys; tree = ast.parse(open(sys.argv[1], encoding='utf-8-sig').read()); sys.exit(0 if tree.body else 'Empty skill')",
             &skill_file.to_string_lossy(),
         ])
         .env("PYTHONUTF8", "1")
@@ -427,76 +497,75 @@ fn verify_skill_staging_sync(
         return (false, format!("[ERROR] Không ghi được file test staging: {e}"));
     }
 
-    let pythonpath = format!(
-        "{};{}",
-        stage_dir.to_string_lossy(),
-        root.join("skills").to_string_lossy()
-    );
-    let mut pt_cmd = Command::new(&py);
-    pt_cmd
-        .args(["-m", "pytest", "-q", &test_file.to_string_lossy()])
-        .current_dir(&stage_dir)
-        .env("PYTHONPATH", pythonpath)
-        .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONUTF8", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_no_window(&mut pt_cmd);
-
-    let pt_res = pt_cmd.output();
-
-    let final_res = match pt_res {
-        Ok(o) => {
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&o.stdout).trim(),
-                String::from_utf8_lossy(&o.stderr).trim()
-            )
-            .trim()
-            .to_string();
-            if o.status.success() {
-                (true, combined)
-            } else if combined.contains("No module named pytest") {
-                // Fallback: kiểm tra import thực tế + kiểm tra TOOL_SCHEMA & hàm execute()
-                let mut smoke = Command::new(&py);
-                smoke
-                    .args([
-                        "-c",
-                        &format!(
-                            "import importlib, sys; sys.path.insert(0, r'{}'); m = importlib.import_module('{}'); assert callable(getattr(m, 'execute', None)) or any(not n.startswith('_') for n in dir(m)); print('[SMOKE IMPORT OK]', m.__name__)",
-                            stage_dir.to_string_lossy(),
-                            mod_name
-                        ),
-                    ])
-                    .env("PYTHONUTF8", "1")
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped());
-                apply_no_window(&mut smoke);
-                match smoke.output() {
-                    Ok(so) if so.status.success() => (
-                        true,
-                        format!(
-                            "[AST + IMPORT OK] (Không có pytest ở Python hiện tại, đã chạy smoke import thành công)\n{}",
-                            String::from_utf8_lossy(&so.stdout).trim()
-                        ),
-                    ),
-                    Ok(so) => (
-                        false,
-                        format!(
-                            "[IMPORT SMOKE FAIL]\n{}",
-                            String::from_utf8_lossy(&so.stderr).trim()
-                        ),
-                    ),
-                    Err(e) => (false, format!("[IMPORT SMOKE ERR] {e}")),
-                }
-            } else {
-                (false, combined)
-            }
+    let result = (|| -> Result<(bool, String), String> {
+        let active_pack = root.join("skills").join(clean_pack);
+        let pythonpath = std::env::join_paths([stage_dir.clone(), root.join("skills"), active_pack])
+            .map_err(|e| e.to_string())?;
+        let mut cmd = Command::new(&py);
+        cmd.args(["-m", "pytest", "-q", "--disable-warnings", "--tb=short"])
+            .arg(&test_file)
+            .current_dir(&stage_dir)
+            .env("PYTHONPATH", pythonpath)
+            .env("PYTHONIOENCODING", "utf-8")
+            .env("PYTHONUTF8", "1");
+        let (ok, output) = run_check(&mut cmd, &stage_dir, 45)?;
+        if output.contains("No module named pytest") {
+            return Err("Môi trường Python thiếu pytest. Chưa thể xác minh bản vá.".into());
         }
-        Err(e) => (false, format!("[PYTEST ERROR] {e}")),
-    };
+        if ok && !output.lines().last().unwrap_or("").contains(" passed") {
+            return Ok((false, format!("[PYTEST] Chưa có kiểm thử nào đạt.\n{output}")));
+        }
+        Ok((ok, output))
+    })();
+    let final_res = result.unwrap_or_else(|e| (false, format!("[ENV] {e}")));
     let _ = std::fs::remove_dir_all(&stage_dir);
     final_res
+}
+
+fn publish_version(
+    pack_dir: &Path,
+    versions: &Path,
+    module: &str,
+    code: &str,
+    tests: &str,
+    manifest: &serde_json::Value,
+) -> Result<(), String> {
+    let metadata = serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?;
+    let files = [
+        (pack_dir.join(format!("{module}.py")), code),
+        (pack_dir.join(format!("test_{module}.py")), tests),
+        (versions.join("manifest.json"), metadata.as_str()),
+    ];
+    let mut previous = Vec::new();
+    for (path, _) in &files {
+        let content = match std::fs::read(path) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        previous.push(content);
+    }
+    for (i, (path, content)) in files.iter().enumerate() {
+        let tmp = path.with_extension(format!("{}.tmp", now_iso_tag()));
+        let write = if i == 1 && content.trim().is_empty() {
+            if previous[i].is_some() { std::fs::remove_file(path) } else { Ok(()) }
+        } else {
+            std::fs::write(&tmp, content).and_then(|_| std::fs::rename(&tmp, path))
+        };
+        if let Err(error) = write {
+            let _ = std::fs::remove_file(&tmp);
+            for j in (0..i).rev() {
+                let target = &files[j].0;
+                if let Some(old) = &previous[j] {
+                    std::fs::write(target, old).map_err(|e| format!("{error}. Không khôi phục được: {e}"))?;
+                } else if target.exists() {
+                    std::fs::remove_file(target).map_err(|e| e.to_string())?;
+                }
+            }
+            return Err(format!("Chưa kích hoạt phiên bản: {error}"));
+        }
+    }
+    Ok(())
 }
 
 fn save_version_snapshot(
@@ -510,22 +579,36 @@ fn save_version_snapshot(
 ) -> Result<(String, Vec<SkillVersionEntry>), String> {
     let pack_dir = root.join("skills").join(pack);
     std::fs::create_dir_all(&pack_dir).map_err(|e| format!("Không tạo được thư mục pack: {e}"))?;
-    std::fs::write(pack_dir.join(format!("{mod_name}.py")), skill_code)
-        .map_err(|e| format!("Không lưu được file skill: {e}"))?;
-    if !test_code.trim().is_empty() {
-        std::fs::write(pack_dir.join(format!("test_{mod_name}.py")), test_code)
-            .map_err(|e| format!("Không lưu được file test: {e}"))?;
-    }
-
     let ver_root = root.join("data").join("skill_versions").join(pack).join(mod_name);
     std::fs::create_dir_all(&ver_root)
         .map_err(|e| format!("Không tạo được thư mục skill_versions: {e}"))?;
 
     let (_, mut existing) = read_versions_manifest(root, pack, mod_name);
-    let next_num = existing.len() + 1;
+    let current = pack_dir.join(format!("{mod_name}.py"));
+    if existing.is_empty() && current.is_file() {
+        if ver_root.join("manifest.json").exists() {
+            return Err("Không đọc được lịch sử phiên bản hiện tại.".into());
+        }
+        let original = ver_root.join("v0");
+        std::fs::create_dir_all(&original).map_err(|e| e.to_string())?;
+        std::fs::copy(&current, original.join(format!("{mod_name}.py"))).map_err(|e| e.to_string())?;
+        let test_name = format!("test_{mod_name}.py");
+        if pack_dir.join(&test_name).exists() {
+            std::fs::copy(pack_dir.join(&test_name), original.join(test_name)).map_err(|e| e.to_string())?;
+        }
+        existing.push(SkillVersionEntry {
+            version: "v0".into(), created_at: now_iso_tag(), source: "original".into(),
+            note: "Bản gốc trước lần nâng cấp đầu tiên".into(), is_active: false,
+        });
+    }
+    let mut next_num = existing.iter().filter_map(|item| item.version.strip_prefix('v')?.parse::<u64>().ok())
+        .max().unwrap_or(0) + 1;
+    while ver_root.join(format!("v{next_num}")).exists() {
+        next_num += 1;
+    }
     let ver_name = format!("v{next_num}");
     let vdir = ver_root.join(&ver_name);
-    std::fs::create_dir_all(&vdir).map_err(|e| format!("Không tạo được thư mục {ver_name}: {e}"))?;
+    std::fs::create_dir(&vdir).map_err(|e| format!("Không tạo được thư mục {ver_name}: {e}"))?;
     std::fs::write(vdir.join(format!("{mod_name}.py")), skill_code)
         .map_err(|e| format!("Không lưu snapshot skill: {e}"))?;
     if !test_code.trim().is_empty() {
@@ -553,12 +636,7 @@ fn save_version_snapshot(
             "note": v.note,
         })).collect::<Vec<_>>(),
     });
-    std::fs::write(
-        ver_root.join("manifest.json"),
-        serde_json::to_string_pretty(&manifest_json).unwrap_or_default(),
-    )
-    .map_err(|e| format!("Không ghi được manifest.json: {e}"))?;
-
+    publish_version(&pack_dir, &ver_root, mod_name, skill_code, test_code, &manifest_json)?;
     Ok((ver_name, existing))
 }
 
@@ -606,19 +684,19 @@ fn run_live_smoke_probe_sync(
     skill_code: &str,
 ) -> (bool, String) {
     let Some(py) = resolve_python_for_proj12(root) else {
-        return (true, "[LIVE SMOKE SKIP] Không tìm thấy Python để chạy Live Smoke Probe.".to_string());
+        return (false, "[ENV] Không tìm thấy Python để chạy Live Smoke Probe.".to_string());
     };
     let stage_dir = root
         .join("data")
         .join("skill_staging")
         .join(format!("smoke_{mod_name}_{}", now_iso_tag()));
     if std::fs::create_dir_all(&stage_dir).is_err() {
-        return (true, "[LIVE SMOKE SKIP] Không tạo được thư mục staging.".to_string());
+        return (false, "[ENV] Không tạo được thư mục staging.".to_string());
     }
     let skill_file = stage_dir.join(format!("{mod_name}.py"));
     if std::fs::write(&skill_file, skill_code).is_err() {
         let _ = std::fs::remove_dir_all(&stage_dir);
-        return (true, "[LIVE SMOKE SKIP] Không ghi được file smoke staging.".to_string());
+        return (false, "[ENV] Không ghi được file smoke staging.".to_string());
     }
     let clean_pack = if pack.trim().is_empty() { "auto_skills" } else { pack.trim() };
     let stage_pack_dir = stage_dir.join(clean_pack);
@@ -660,6 +738,8 @@ if risk != "safe":
     sys.exit(0)
 
 params = (schema or {}).get("parameters") or {}
+if isinstance(params.get("properties"), dict):
+    params = params["properties"]
 sig = inspect.signature(fn)
 call_args = {}
 missing_req = []
@@ -681,6 +761,10 @@ if "action" in sig.parameters and "action" not in call_args:
     else:
         missing_req.append("action")
 
+for name, param in sig.parameters.items():
+    if param.default is inspect.Parameter.empty and param.kind not in (param.VAR_KEYWORD, param.VAR_POSITIONAL):
+        if name not in call_args and name not in missing_req:
+            missing_req.append(name)
 if missing_req:
     print(json.dumps({"ok": True, "skipped": True, "reason": f"Missing enum/default for {missing_req} (schema OK)"}))
     sys.exit(0)
@@ -705,12 +789,15 @@ if isinstance(res, str):
     except Exception:
         pass
 
-if isinstance(res, dict) and res.get("ok") is False:
+if res is None or res is False:
+    print(json.dumps({"ok": False, "reason": "execute returned no usable result"}))
+    sys.exit(0)
+if isinstance(res, dict) and (res.get("ok") is False or res.get("success") is False):
     err_str = str(res.get("error") or "")
     low = err_str.lower()
     net_markers = ("timed out", "timeout", "nameresolutionerror", "getaddrinfo", "urlerror", "connectionerror", "temporary failure in name resolution", "network is unreachable", "remotedisconnected")
     if any(m in low for m in net_markers):
-        print(json.dumps({"ok": True, "skipped": True, "reason": f"Offline/network transient ({err_str[:120]})"}))
+        print(json.dumps({"ok": False, "temporary": True, "reason": f"Offline/network transient ({err_str[:120]})"}))
     else:
         print(json.dumps({"ok": False, "reason": f"execute returned ok=False: {err_str[:220]}"}))
     sys.exit(0)
@@ -718,87 +805,39 @@ if isinstance(res, dict) and res.get("ok") is False:
 print(json.dumps({"ok": True, "reason": "Live Smoke Probe PASS"}))
 "#;
 
-    let pythonpath = format!(
-        "{};{}",
-        stage_dir.to_string_lossy(),
-        root.join("skills").to_string_lossy()
-    );
     let mut cmd = Command::new(&py);
     cmd.args(["-c", probe_py, mod_name])
         .current_dir(&stage_dir)
-        .env("PYTHONPATH", pythonpath)
         .env("PYTHONIOENCODING", "utf-8")
-        .env("PYTHONUTF8", "1")
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    apply_no_window(&mut cmd);
-
-    let mut child = match cmd.spawn() {
-        Ok(c) => c,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&stage_dir);
-            return (true, format!("[LIVE SMOKE SKIP] Không khởi chạy được Python probe: {e}"));
-        }
-    };
-
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let mut timed_out = false;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if std::time::Instant::now() >= deadline {
-                    timed_out = true;
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            Err(_) => break,
-        }
+        .env("PYTHONUTF8", "1");
+    if let Ok(paths) = std::env::join_paths([stage_dir.clone(), root.join("skills")]) {
+        cmd.env("PYTHONPATH", paths);
     }
-
-    if timed_out {
-        let _ = std::fs::remove_dir_all(&stage_dir);
-        return (
-            true,
-            "[LIVE SMOKE WARN] Live Smoke Probe quá 10s (mạng chậm hoặc chờ I/O), bỏ qua để tránh treo.".to_string(),
-        );
-    }
-
-    let out = match child.wait_with_output() {
-        Ok(o) => o,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&stage_dir);
-            return (true, format!("[LIVE SMOKE SKIP] {e}"));
-        }
-    };
+    let result = run_check(&mut cmd, &stage_dir, 10);
+    drop(cmd);
     let _ = std::fs::remove_dir_all(&stage_dir);
+    match result {
+        Err(e) => (false, format!("[ENV] {e}")),
+        Ok((false, output)) => (false, format!("[LIVE SMOKE FAIL] {output}")),
+        Ok((true, output)) => parse_smoke_result(&output),
+    }
+}
 
-    let stdout_str = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    let stderr_str = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    if let Some(last_line) = stdout_str.lines().last() {
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(last_line.trim()) {
-            let ok = v.get("ok").and_then(|b| b.as_bool()).unwrap_or(false);
-            let reason = v.get("reason").and_then(|s| s.as_str()).unwrap_or("");
-            if ok {
-                let tag = if v.get("skipped").and_then(|b| b.as_bool()).unwrap_or(false) {
-                    "[LIVE SMOKE SKIP]"
-                } else {
-                    "[LIVE SMOKE PASS]"
-                };
-                return (true, format!("{tag} {reason}"));
-            } else {
-                return (false, format!("[LIVE SMOKE FAIL] {reason}"));
-            }
-        }
+fn parse_smoke_result(output: &str) -> (bool, String) {
+    let Ok(json) = serde_json::from_str::<serde_json::Value>(output.lines().last().unwrap_or("")) else {
+        return (false, "[LIVE SMOKE FAIL] Thiếu kết quả kiểm tra hợp lệ.".into());
+    };
+    let reason = json["reason"].as_str().unwrap_or("");
+    if json["temporary"] == true {
+        return (false, format!("[ENV] {reason}"));
     }
-    if out.status.success() {
-        (true, format!("[LIVE SMOKE PASS] {stdout_str}"))
-    } else {
-        (false, format!("[LIVE SMOKE FAIL] {stderr_str}"))
+    if json["ok"] != true {
+        return (false, format!("[LIVE SMOKE FAIL] {reason}"));
     }
+    if json["skipped"] == true {
+        return (true, format!("[LIVE SMOKE SKIP] {reason}"));
+    }
+    (true, format!("[LIVE SMOKE PASS] {reason}"))
 }
 
 #[tauri::command]
@@ -818,14 +857,25 @@ pub async fn evolver_evolve_skill(
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
     let clean_mod = sanitize_mod_name(&module_name);
     let target_pack = validate_evolver_pack(pack)?;
+    let _edit = SkillEdit::begin(&target_pack, &clean_mod)?;
     let is_rewrite = mode.trim() == "rewrite";
     let preferred_model = model.filter(|m| !m.trim().is_empty());
     let max_rounds = max_fix_rounds.unwrap_or(3).clamp(1, 4);
     let do_live_smoke = live_smoke_test.unwrap_or(false);
 
+    let pack_path = root.join("skills").join(&target_pack);
+    let source_file = pack_path.join(format!("{clean_mod}.py"));
+    if !is_rewrite && source_file.exists() {
+        return Err("Tên skill đã tồn tại. Chọn chế độ nâng cấp để giữ lịch sử và kiểm thử.".into());
+    }
     let existing_code = if is_rewrite {
-        std::fs::read_to_string(root.join("skills").join(&target_pack).join(format!("{clean_mod}.py")))
-            .unwrap_or_default()
+        std::fs::read_to_string(&source_file).map_err(|e| format!("Không đọc được skill gốc: {e}"))?
+    } else {
+        String::new()
+    };
+    let old_test = pack_path.join(format!("test_{clean_mod}.py"));
+    let baseline = if old_test.is_file() {
+        std::fs::read_to_string(old_test).map_err(|e| format!("Không đọc được kiểm thử gốc: {e}"))?
     } else {
         String::new()
     };
@@ -836,9 +886,13 @@ pub async fn evolver_evolve_skill(
         if is_rewrite { "nâng cấp" } else { "khởi tạo" }
     ));
 
-    let coder_sys = "You are a senior Python tool engineer. Output ONLY one ```python ... ``` code block implementing a clean, self-contained Python 3.11+ skill module with TOOL_SCHEMA dict (name, description, risk_level MUST be strictly 'safe' for read-only/public-API/compute tools or 'confirm' for mutating OS/file/messaging actions — NEVER use 'low', parameters with action enum) and `def execute(action: str, **kwargs) -> dict:` returning `{\"ok\": True, ...}`. Set sensible defaults for optional arguments, include a browser User-Agent header when calling urllib.request.Request, use stdlib first, and avoid backslashes inside f-string expressions.";
+    let coder_sys = if is_rewrite {
+        "Repair the supplied Python module. Preserve its public interface, class names, all public methods, tool name, risk level, data formats and behavior. Keep class-based modules class-based. Output only a complete fenced python code block."
+    } else {
+        "You are a senior Python tool engineer. Output ONLY one ```python ... ``` code block implementing a clean, self-contained Python 3.11+ skill module with TOOL_SCHEMA dict (name, description, risk_level MUST be strictly 'safe' for read-only/public-API/compute tools or 'confirm' for mutating OS/file/messaging actions — NEVER use 'low', parameters with action enum) and `def execute(action: str, **kwargs) -> dict:` returning `{\"ok\": True, ...}`. Set sensible defaults for optional arguments, include a browser User-Agent header when calling urllib.request.Request, use stdlib first, and avoid backslashes inside f-string expressions."
+    };
     let coder_prompt = format!(
-        "Mode: {}\nModule: {clean_mod}\nPack: {target_pack}\nRequirement:\n{}\n{}\n{}",
+        "Add concise Vietnamese docstrings and comments explaining inputs, outputs, side effects and error handling. Keep all existing public names and signatures.\nMode: {}\nModule: {clean_mod}\nPack: {target_pack}\nRequirement:\n{}\n{}\n{}",
         if is_rewrite { "REWRITE/UPGRADE" } else { "CREATE" },
         requirement,
         if !existing_code.is_empty() {
@@ -864,7 +918,7 @@ pub async fn evolver_evolve_skill(
     let mut skill_code = extract_python_code_block(&raw_skill);
     logs.push(format!("[CODER] Đã sinh mã nguồn ({} ký tự).", skill_code.len()));
 
-    let tester_sys = "You are a Python pytest engineer. Output ONLY one ```python ... ``` code block containing offline deterministic pytest tests (mock network/external calls) importing the skill module directly by its module name (e.g. `import skill_xxx`, NOT `auto_skills.skill_xxx`) and testing `execute(...)` happy path + error handling.";
+    let tester_sys = "You are a Python pytest engineer. Output ONLY one ```python ... ``` code block containing offline deterministic pytest tests (mock network/external calls) importing the skill module directly by its module name (e.g. `import skill_xxx`, NOT `auto_skills.skill_xxx`) and testing the actual public API (class methods or execute) for success and failure. Include meaningful assertions.";
     let tester_prompt = format!(
         "Write pytest file `test_{clean_mod}.py` for module `{clean_mod}` (import directly via `import {clean_mod}`):\n```python\n{skill_code}\n```"
     );
@@ -877,6 +931,9 @@ pub async fn evolver_evolve_skill(
     )
     .await?;
     let mut test_code = extract_python_code_block(&raw_test);
+    if test_code.trim().is_empty() {
+        return Err("AI chưa tạo được kiểm thử. Bản đang dùng vẫn được giữ.".into());
+    }
     logs.push(format!("[TESTER] Đã sinh pytest ({} ký tự).", test_code.len()));
 
     let mut passed = false;
@@ -890,7 +947,14 @@ pub async fn evolver_evolve_skill(
         let mod_c = clean_mod.clone();
         let sc_c = skill_code.clone();
         let tc_c = test_code.clone();
+        let previous = baseline.clone();
         let (ok, out) = tauri::async_runtime::spawn_blocking(move || {
+            if !previous.trim().is_empty() && previous != tc_c {
+                let (ok, out) = verify_skill_staging_sync(&root_c, &pack_c, &mod_c, &sc_c, &previous);
+                if !ok {
+                    return (false, format!("[REGRESSION] {out}"));
+                }
+            }
             verify_skill_staging_sync(&root_c, &pack_c, &mod_c, &sc_c, &tc_c)
         })
         .await
@@ -914,7 +978,12 @@ pub async fn evolver_evolve_skill(
                 }
                 if smoke_ok {
                     passed = true;
-                    logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} PASS (AST + Pytest + Smoke)."));
+                    let checks = if smoke_msg.starts_with("[LIVE SMOKE SKIP]") {
+                        "AST + pytest, kiểm tra trực tiếp không áp dụng"
+                    } else {
+                        "AST + pytest + chạy thử"
+                    };
+                    logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} PASS ({checks})."));
                     break;
                 }
                 logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} Pytest PASS nhưng Live Smoke FAIL -> gọi Fixer..."));
@@ -926,9 +995,15 @@ pub async fn evolver_evolve_skill(
         } else {
             logs.push(format!("[VERIFY] Vòng {round}/{max_rounds} FAIL -> đang gọi Fixer..."));
         }
+        if last_out.contains("[ENV]") {
+            logs.push("[ENV] Dừng vá mã vì lỗi môi trường kiểm thử.".into());
+            break;
+        }
         if round < max_rounds {
-            let err_in_test = last_out.contains(&format!("test_{clean_mod}.py"))
-                && !last_out.contains(&format!("{clean_mod}.py:"));
+            let err_in_test = !last_out.starts_with("[REGRESSION]")
+                && last_out.contains(&format!("test_{clean_mod}.py"))
+                && (last_out.contains("SyntaxError") || last_out.contains("Error collecting"))
+                && !last_out.contains(&format!("File \"{clean_mod}.py\""));
             if err_in_test {
                 let fix_test_prompt = format!(
                     "Fix the pytest file `test_{clean_mod}.py` so it passes against `{clean_mod}.py` (import directly via `import {clean_mod}`).\nSkill code:\n```python\n{skill_code}\n```\nFailing test:\n```python\n{test_code}\n```\nPytest Error:\n{last_out}\nOutput ONLY the fixed ```python ... ``` block for `test_{clean_mod}.py`."
@@ -974,6 +1049,10 @@ pub async fn evolver_evolve_skill(
     let mut total_tools = 0usize;
 
     if passed {
+        if !baseline.trim().is_empty() {
+            test_code = baseline;
+            logs.push("[REGRESSION] Đã chạy cả bộ test cũ và test AI. Giữ bộ test gốc.".into());
+        }
         let (ver, vlist) = save_version_snapshot(
             &root,
             &target_pack,
@@ -985,10 +1064,9 @@ pub async fn evolver_evolve_skill(
         )?;
         version = ver;
         versions = vlist;
-        logs.push(format!("[SAVED] Đã lưu {target_pack}/{clean_mod} ({version}) và hot-reload."));
-        if let Ok(cat) = pack_reload_catalog(pack_state) {
-            total_tools = cat.total_tools;
-        }
+        total_tools = pack_reload_catalog(pack_state)
+            .map_err(|e| format!("Đã lưu {version}, chưa nạp lại danh mục: {e}"))?.total_tools;
+        logs.push(format!("[SAVED] Đã lưu {target_pack}/{clean_mod} ({version}) và nạp lại danh mục."));
     }
 
     Ok(SkillEvolutionPayload {
@@ -1018,6 +1096,7 @@ pub async fn evolver_manual_save(
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
     let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
+    let _edit = SkillEdit::begin(&clean_pack, &clean_mod)?;
 
     let root_c = root.clone();
     let pack_c = clean_pack.clone();
@@ -1048,9 +1127,8 @@ pub async fn evolver_manual_save(
         version = ver;
         versions = vlist;
         logs.push(format!("[MANUAL] Đã kiểm chứng và lưu {clean_pack}/{clean_mod} ({version})."));
-        if let Ok(cat) = pack_reload_catalog(pack_state) {
-            total_tools = cat.total_tools;
-        }
+        total_tools = pack_reload_catalog(pack_state)
+            .map_err(|e| format!("Đã lưu {version}, chưa nạp lại danh mục: {e}"))?.total_tools;
     } else {
         logs.push("[MANUAL] Không thể lưu vì kiểm tra AST/Pytest thất bại.".to_string());
     }
@@ -1081,6 +1159,7 @@ pub async fn evolver_activate_version(
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
     let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
+    let _edit = SkillEdit::begin(&clean_pack, &clean_mod)?;
     let clean_ver = version.trim().to_string();
 
     let ver_root = root
@@ -1088,20 +1167,27 @@ pub async fn evolver_activate_version(
         .join("skill_versions")
         .join(&clean_pack)
         .join(&clean_mod);
+    let (_, mut versions) = read_versions_manifest(&root, &clean_pack, &clean_mod);
+    validate_version(&clean_ver, &versions)?;
     let vdir = ver_root.join(&clean_ver);
     let skill_code = std::fs::read_to_string(vdir.join(format!("{clean_mod}.py")))
         .map_err(|e| format!("Không tìm thấy bản {clean_ver} của {clean_mod}: {e}"))?;
     let test_code = std::fs::read_to_string(vdir.join(format!("test_{clean_mod}.py"))).unwrap_or_default();
 
     let pack_dir = root.join("skills").join(&clean_pack);
-    std::fs::create_dir_all(&pack_dir).map_err(|e| format!("Không tạo được thư mục pack: {e}"))?;
-    std::fs::write(pack_dir.join(format!("{clean_mod}.py")), &skill_code)
-        .map_err(|e| format!("Không ghi được file skill: {e}"))?;
-    if !test_code.trim().is_empty() {
-        let _ = std::fs::write(pack_dir.join(format!("test_{clean_mod}.py")), &test_code);
+    std::fs::create_dir_all(&pack_dir).map_err(|e| e.to_string())?;
+    let verify_root = root.clone();
+    let verify_mod = clean_mod.clone();
+    let verify_pack = clean_pack.clone();
+    let candidate = skill_code.clone();
+    let tests = test_code.clone();
+    let (ok, output) = tauri::async_runtime::spawn_blocking(move || {
+        verify_skill_staging_sync(&verify_root, &verify_pack, &verify_mod, &candidate, &tests)
+    }).await.map_err(|e| e.to_string())?;
+    if !ok {
+        return Err(format!("Không thể kích hoạt {clean_ver}: {output}"));
     }
 
-    let (_, mut versions) = read_versions_manifest(&root, &clean_pack, &clean_mod);
     for v in &mut versions {
         v.is_active = v.version == clean_ver;
     }
@@ -1114,14 +1200,8 @@ pub async fn evolver_activate_version(
             "note": v.note,
         })).collect::<Vec<_>>(),
     });
-    let _ = std::fs::write(
-        ver_root.join("manifest.json"),
-        serde_json::to_string_pretty(&manifest_json).unwrap_or_default(),
-    );
-
-    let total_tools = pack_reload_catalog(pack_state)
-        .map(|c| c.total_tools)
-        .unwrap_or(0);
+    publish_version(&pack_dir, &ver_root, &clean_mod, &skill_code, &test_code, &manifest_json)?;
+    let total_tools = pack_reload_catalog(pack_state)?.total_tools;
 
     Ok(SkillEvolutionPayload {
         ok: true,
@@ -1148,6 +1228,7 @@ pub async fn evolver_delete_skill(
         .ok_or("Không tìm thấy thư mục skills/ của ứng dụng.")?;
     let clean_pack = validate_evolver_pack(Some(pack))?;
     let clean_mod = sanitize_mod_name(&module_name);
+    let _edit = SkillEdit::begin(&clean_pack, &clean_mod)?;
     let pack_dir = root.join("skills").join(&clean_pack);
     let backup_dir = root
         .join("data")
@@ -1291,7 +1372,7 @@ pub fn workspace_read_image_data_url(file_path: String) -> Result<String, String
     Ok(format!("data:{mime};base64,{}", b64_enc_bytes(&bytes)))
 }
 
-fn b64_dec_bytes(input: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn b64_dec_bytes(input: &str) -> Result<Vec<u8>, String> {
     let clean: Vec<u8> = input
         .bytes()
         .filter(|b| !b.is_ascii_whitespace())
@@ -1392,7 +1473,32 @@ pub fn workspace_open_output_file(file_path: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::validate_evolver_pack;
+    use super::*;
+
+    #[test]
+    fn smoke_requires_evidence() {
+        assert!(!parse_smoke_result("").0);
+        assert!(!parse_smoke_result(r#"{"ok":false,"temporary":true}"#).0);
+        assert!(parse_smoke_result(r#"{"ok":true,"skipped":true}"#).1.contains("SKIP"));
+        assert!(parse_smoke_result(r#"{"ok":true}"#).0);
+    }
+
+    #[test]
+    fn versions_keep_original_and_reject_concurrent_edits() {
+        let root = std::env::temp_dir().join(format!("duck_test_{}", now_iso_tag()));
+        let pack = root.join("skills/auto_skills");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::write(pack.join("skill_sample.py"), "old").unwrap();
+        let _guard = SkillEdit::begin("auto_skills", "skill_sample").unwrap();
+        assert!(SkillEdit::begin("auto_skills", "skill_sample").is_err());
+        let (id, history) = save_version_snapshot(&root, "auto_skills", "skill_sample", "new", "", "test", "").unwrap();
+        assert_eq!(id, "v1");
+        assert!(validate_version("v0", &history).is_ok());
+        assert!(validate_version("../v1", &history).is_err());
+        assert_eq!(std::fs::read_to_string(root.join("data/skill_versions/auto_skills/skill_sample/v0/skill_sample.py")).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(pack.join("skill_sample.py")).unwrap(), "new");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn evolver_pack_whitelist_blocks_virtual_and_traversal() {

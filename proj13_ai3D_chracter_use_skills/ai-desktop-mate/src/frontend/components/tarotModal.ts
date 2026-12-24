@@ -6,7 +6,7 @@ export const tarotModalHtml = `
           <rect x="4" y="2" width="16" height="20" rx="2.5"></rect>
           <polygon points="12 7 13.4 10.6 17 12 13.4 13.4 12 17 10.6 13.4 7 12 10.6 10.6 12 7"></polygon>
         </svg>
-        <span>Tarot &amp; Tử Vi Vận Mệnh</span>
+        <span>Tarot · Nhật ký lá bài</span>
         <span class="badge" style="background: rgba(168, 85, 247, 0.22); color: #e9d5ff; border-color: rgba(192, 132, 252, 0.45); font-size: 9.5px;">[MỖI 6 GIỜ]</span>
       </div>
       <button id="btn-close-tarot" class="icon-btn-tiny" type="button" title="Đóng Bảng Tarot (Esc)">
@@ -18,7 +18,7 @@ export const tarotModalHtml = `
     </div>
 
     <div class="studio-tabs-bar" style="grid-template-columns: 1fr 1fr; margin-bottom: 9px;">
-      <button id="tab-btn-tarot-today" class="studio-tab-btn active" type="button">Bốc Quẻ Hôm Nay</button>
+      <button id="tab-btn-tarot-today" class="studio-tab-btn active" type="button">Lá hiện tại</button>
       <button id="tab-btn-tarot-history" class="studio-tab-btn" type="button">
         <span>Lịch Sử Quẻ</span>
         <span id="tarot-history-count" class="badge" style="margin-left: 4px; font-size: 9px; padding: 1px 6px;">0</span>
@@ -35,7 +35,7 @@ export const tarotModalHtml = `
     <div id="tarot-pane-today">
       <!-- TRẠNG THÁI CHỜ KHI CHƯA CÓ QUẺ NÀO -->
       <div id="tarot-spread-picker" class="tarot-spread-box" style="display: none;">
-        <div class="tarot-spread-sub">Nhấn nút dưới để Vịt làm phép lật thẻ 3D trước, sau đó sẽ mở lá bài định vận 6 giờ tới:</div>
+        <div class="tarot-spread-sub">Dành một chút thời gian nghĩ về câu hỏi của bạn trước khi rút bài.</div>
         <button id="btn-tarot-draw-now" class="studio-btn-primary" type="button" style="width: 100%; background: linear-gradient(135deg, #7c3aed, #2563eb);">
           Bốc &amp; Lật Thẻ Tarot 3D Ngay
         </button>
@@ -100,11 +100,16 @@ export const tarotModalHtml = `
             </div>
           </div>
 
+          <div class="tarot-focus">
+            <select id="tarot-topic" aria-label="Góc nhìn"><option>Tổng quan</option><option>Công việc</option><option>Tình cảm</option><option>Học tập</option><option>Thói quen</option></select>
+            <input id="tarot-question" maxlength="360" placeholder="Bạn muốn suy ngẫm điều gì?" aria-label="Câu hỏi cho lá bài">
+            <small>Gợi ý để suy ngẫm. Điểm may mắn chỉ mang tính giải trí.</small>
+          </div>
           <div id="tarot-ai-box" class="tarot-ai-box" style="display: none;"></div>
 
           <div class="tarot-actions-row">
             <button id="btn-tarot-ai-deep" class="studio-btn-primary" type="button" style="flex: 1; background: linear-gradient(135deg, #6d28d9, #0ea5e9);">
-              Luận Giải Sâu AI (Tử Vi x Tarot)
+              Phân tích theo câu hỏi
             </button>
             <button id="btn-tarot-force-draw" class="action-btn" type="button">
               Bốc Quẻ Mới Ngay

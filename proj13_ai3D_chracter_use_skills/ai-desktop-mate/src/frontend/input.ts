@@ -93,6 +93,7 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (appState.isRightPanelOpen && rightActionPanel.contains(node)) return true;
   if (appState.isBubbleVisible && speechBubble.contains(node)) return true;
   if (companionDock.contains(node)) return true;
+  if (target instanceof Element && target.closest('#lucky-wheel')) return true;
   if (appState.isStudioOpen && studioPanel.contains(node)) return true;
   if (appState.isLongMemoryOpen && longMemoryPanel.contains(node)) return true;
   if (appState.isNotificationManagerOpen && notificationPanel && notificationPanel.contains(node)) return true;

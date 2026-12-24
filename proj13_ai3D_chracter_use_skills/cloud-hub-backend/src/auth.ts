@@ -229,7 +229,7 @@ export function validateCognitiveMemoryPayload(body: unknown): CognitiveMemoryVa
 
   const nowSec = Math.floor(Date.now() / 1000);
   const facts: CleanCognitiveFact[] = [];
-  for (const item of rawFacts.slice(0, 150)) {
+  for (const item of rawFacts) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const key = String(r.key ?? '').trim().slice(0, 80);
@@ -248,7 +248,7 @@ export function validateCognitiveMemoryPayload(body: unknown): CognitiveMemoryVa
   }
 
   const rules: CleanCognitiveRule[] = [];
-  for (const item of rawRules.slice(0, 80)) {
+  for (const item of rawRules) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const rule_key = String(r.rule_key ?? '').trim().slice(0, 80);
@@ -266,7 +266,7 @@ export function validateCognitiveMemoryPayload(body: unknown): CognitiveMemoryVa
   }
 
   const playbooks: CleanToolPlaybook[] = [];
-  for (const item of rawPlaybooks.slice(0, 80)) {
+  for (const item of rawPlaybooks) {
     if (!item || typeof item !== 'object') continue;
     const r = item as Record<string, unknown>;
     const playbook_id = String(r.playbook_id ?? '').trim().slice(0, 80);

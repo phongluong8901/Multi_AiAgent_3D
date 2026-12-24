@@ -86,7 +86,7 @@ use crate::backend::skill_evolver_bridge::{
     workspace_read_image_data_url, workspace_save_clipboard_image,
 };
 use crate::backend::skill_pack_adapter::{
-    pack_execute_pipeline, pack_execute_skill, pack_get_catalog, pack_get_mcp_pool_status,
+    pack_execute_pipeline, pack_execute_skill, pack_get_catalog, pack_get_mcp_pool_status, pack_get_tool_count,
     pack_get_mcp_servers, pack_reload_catalog, pack_restart_mcp_pool, pack_route_skills,
     pack_set_profile, pack_update_mcp_server, SkillPackState,
 };
@@ -338,6 +338,7 @@ pub fn run() {
             cog_record_tool_outcome,
             cog_consolidate_sleep,
             pack_get_catalog,
+            pack_get_tool_count,
             pack_get_mcp_pool_status,
             pack_restart_mcp_pool,
             pack_get_mcp_servers,
