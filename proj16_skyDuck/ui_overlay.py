@@ -3,7 +3,7 @@ from ctypes import wintypes
 import tkinter as tk
 from typing import Callable, List, Optional, Set, Tuple
 
-from screen import get_monitor_rect
+from screen import force_foreground_hwnd, get_monitor_rect
 
 GWL_EXSTYLE = -20
 WS_EX_LAYERED = 0x00080000
@@ -367,12 +367,13 @@ class SkyDuckUI:
         )
 
     def focus_input(self):
-        """Bring focus directly to skyDuck chat input for seamless continuous chatting."""
+        """Force Windows foreground focus directly into skyDuck's chat entry box."""
         def _apply():
             try:
                 hwnd = _get_top_hwnd(self.root)
-                _user32.SetForegroundWindow(hwnd)
+                force_foreground_hwnd(hwnd)
                 self.root.lift()
+                self.root.focus_force()
                 self.entry.focus_force()
                 self.entry.icursor(tk.END)
             except Exception:
@@ -835,6 +836,41 @@ class SkyDuckUI:
                 duration_ms,
                 lambda: (self.canvas.delete(line), self.canvas.delete(p1), self.canvas.delete(p2)),
             )
+
+        self._safe_after(_draw)
+
+    def flash_grounding_box(
+        self,
+        px1: int,
+        py1: int,
+        px2: int,
+        py2: int,
+        label: str = "",
+        duration_ms: int = 650,
+    ):
+        x1, y1 = self._to_local(px1, py1)
+        x2, y2 = self._to_local(px2, py2)
+        self._last_anchor_px = ((px1 + px2) // 2, (py1 + py2) // 2)
+
+        def _draw():
+            rect = self.canvas.create_rectangle(x1, y1, x2, y2, outline="#22c55e", width=2)
+            tag_item = None
+            if label:
+                tag_item = self.canvas.create_text(
+                    max(6, x1),
+                    max(10, y1 - 11),
+                    text=label[:28],
+                    fill="#4ade80",
+                    font=("Consolas", 8, "bold"),
+                    anchor="w",
+                )
+
+            def _clear():
+                self.canvas.delete(rect)
+                if tag_item is not None:
+                    self.canvas.delete(tag_item)
+
+            self.overlay.after(duration_ms, _clear)
 
         self._safe_after(_draw)
 

@@ -45,20 +45,38 @@ def enable_dpi_awareness() -> None:
 enable_dpi_awareness()
 
 _user32 = ctypes.windll.user32
+_kernel32 = ctypes.windll.kernel32
 _user32.GetForegroundWindow.argtypes = []
 _user32.GetForegroundWindow.restype = wintypes.HWND
 _user32.SetForegroundWindow.argtypes = [wintypes.HWND]
 _user32.SetForegroundWindow.restype = wintypes.BOOL
+_user32.BringWindowToTop.argtypes = [wintypes.HWND]
+_user32.BringWindowToTop.restype = wintypes.BOOL
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.ShowWindow.restype = wintypes.BOOL
+_user32.IsIconic.argtypes = [wintypes.HWND]
+_user32.IsIconic.restype = wintypes.BOOL
 _user32.IsWindow.argtypes = [wintypes.HWND]
 _user32.IsWindow.restype = wintypes.BOOL
 _user32.IsWindowVisible.argtypes = [wintypes.HWND]
 _user32.IsWindowVisible.restype = wintypes.BOOL
+_user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+_user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+_user32.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD, wintypes.BOOL]
+_user32.AttachThreadInput.restype = wintypes.BOOL
+_user32.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
+_user32.AllowSetForegroundWindow.restype = wintypes.BOOL
+_kernel32.GetCurrentThreadId.argtypes = []
+_kernel32.GetCurrentThreadId.restype = wintypes.DWORD
 _user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
 _user32.GetWindowTextLengthW.restype = ctypes.c_int
 _user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 _user32.GetWindowTextW.restype = ctypes.c_int
 _user32.GetCursorPos.argtypes = [ctypes.POINTER(wintypes.POINT)]
 _user32.GetCursorPos.restype = wintypes.BOOL
+
+SW_RESTORE = 9
+ASFW_ANY = 0xFFFFFFFF
 
 
 def get_monitor_rect(monitor_index: int = 1) -> dict:
@@ -93,14 +111,48 @@ def get_active_window_title() -> str:
     return get_window_title(get_foreground_hwnd())
 
 
+def force_foreground_hwnd(hwnd: int) -> bool:
+    """Reliably bring any window to foreground on Windows using AttachThreadInput."""
+    if not hwnd or not _user32.IsWindow(hwnd):
+        return False
+    try:
+        if _user32.IsIconic(hwnd):
+            _user32.ShowWindow(hwnd, SW_RESTORE)
+
+        fg_hwnd = _user32.GetForegroundWindow()
+        if fg_hwnd and int(fg_hwnd) == int(hwnd):
+            return True
+
+        cur_tid = _kernel32.GetCurrentThreadId()
+        fg_tid = _user32.GetWindowThreadProcessId(fg_hwnd, None) if fg_hwnd else 0
+        tgt_tid = _user32.GetWindowThreadProcessId(hwnd, None)
+
+        attached_fg = False
+        attached_tgt = False
+        try:
+            _user32.AllowSetForegroundWindow(ASFW_ANY)
+            if fg_tid and fg_tid != cur_tid:
+                attached_fg = bool(_user32.AttachThreadInput(cur_tid, fg_tid, True))
+            if tgt_tid and tgt_tid != cur_tid and tgt_tid != fg_tid:
+                attached_tgt = bool(_user32.AttachThreadInput(cur_tid, tgt_tid, True))
+
+            _user32.BringWindowToTop(hwnd)
+            ok = bool(_user32.SetForegroundWindow(hwnd))
+            return ok
+        finally:
+            if attached_tgt:
+                _user32.AttachThreadInput(cur_tid, tgt_tid, False)
+            if attached_fg:
+                _user32.AttachThreadInput(cur_tid, fg_tid, False)
+    except Exception:
+        return False
+
+
 def restore_foreground_hwnd(hwnd: int) -> bool:
     """Bring a previously tracked external window back into foreground focus."""
     if not hwnd or not _user32.IsWindow(hwnd) or not _user32.IsWindowVisible(hwnd):
         return False
-    try:
-        return bool(_user32.SetForegroundWindow(hwnd))
-    except Exception:
-        return False
+    return force_foreground_hwnd(hwnd)
 
 
 def get_cursor_physical() -> Tuple[int, int]:
@@ -528,6 +580,21 @@ class ScreenCapturer:
             output_width,
             draw_cursor,
         ).result()
+
+    def capture_clean_jpeg(self, max_width: int = 1600, quality: int = 80) -> bytes:
+        """Capture a crisp, unobstructed screenshot (no grid/cursor) for dedicated Vision Grounding."""
+        def _run():
+            rgb, mon, _ = self._grab_rgb_on_thread()
+            img = Image.fromarray(rgb, mode="RGB")
+            w, h = img.size
+            if w > max_width:
+                ratio = max_width / float(w)
+                img = img.resize((max_width, int(round(h * ratio))), Image.Resampling.BILINEAR)
+            jpg = self._encode_jpeg(img, quality)
+            self._maybe_save_debug(jpg, "clean_ground")
+            return jpg
+
+        return self._executor.submit(_run).result()
 
     def _capture_som_on_thread(self, elements: list) -> bytes:
         rgb, mon, _ = self._grab_rgb_on_thread()

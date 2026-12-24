@@ -373,6 +373,41 @@ class OSController:
                 "active_window": get_active_window_title(),
             }
 
+        # For short search queries / chat inputs (<= 50 chars), send per-character with 6ms pacing
+        # so Electron/React apps (Zalo, Discord, VS Code, Chrome) trigger onInput/search reliably.
+        if len(s) <= 50:
+            i = 0
+            while i < len(s):
+                if self.killed:
+                    return {"status": "aborted", "reason": "kill_switch_active"}
+                ch = s[i]
+                if ch == "\r":
+                    _send_vk(VK_RETURN)
+                    if i + 1 < len(s) and s[i + 1] == "\n":
+                        i += 1
+                elif ch == "\n":
+                    _send_vk(VK_RETURN)
+                elif ch == "\t":
+                    _send_vk(VK_TAB)
+                else:
+                    raw = ch.encode("utf-16-le")
+                    units = [int.from_bytes(raw[j : j + 2], "little") for j in range(0, len(raw), 2)]
+                    _send_unicode_units_batch(units)
+                time.sleep(0.006)
+                i += 1
+
+            if press_enter and not self.killed:
+                time.sleep(0.05)
+                _send_vk(VK_RETURN)
+
+            return {
+                "status": "ok",
+                "method": "unicode_paced",
+                "typed_len": len(s),
+                "press_enter": bool(press_enter),
+                "active_window": get_active_window_title(),
+            }
+
         batch: List[int] = []
 
         def _flush():

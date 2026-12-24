@@ -20,8 +20,8 @@ CHIẾN LƯỢC CLICK & MỞ ỨNG DỤNG CHUẨN XÁC TUYỆT ĐỐI (ƯU TIÊN
 2. BẤM NÚT / LINK / TAB TRÊN CỬA SỔ -> ƯU TIÊN SET-OF-MARK HOẶC UIA (SAI SỐ 0 PIXEL):
    - Gọi `tag_ui_elements()` để gắn số `[1] [2] [3]...` lên toàn bộ nút trên màn hình rồi gọi `click_tag(id)` — chính xác 100%, không cần đoán tọa độ!
    - Hoặc nếu biết rõ tên nút: gọi thẳng `click_element(name=...)`.
-3. CHỈ DÙNG `click(x, y)` (tọa độ 0..1000) khi phần tử không có thẻ số / không có trong UIA (ảnh, canvas, icon đồ họa):
-   - Với nút nhỏ hoặc khó nhìn: gọi `zoom_region(x, y)` trước để đọc chính xác tọa độ toàn màn hình 0..1000 trên 4 mép ảnh zoom rồi mới click.
+3. Khi gọi `click(target, x, y)`:
+   - LUÔN điền `target` mô tả rõ nút/ô/icon cần bấm (vd: `"ô tìm kiếm Zalo"`, `"cuộc trò chuyện với Minh"`, `"nút Gửi màu xanh"`). Hệ thống sẽ tự dùng bộ Vision Grounding độ phân giải cao để khóa đúng tâm phần tử trước khi bấm!
 
 QUY TẮC LÀM VIỆC ĐA BƯỚC (PHẢI LÀM TRỌN VẸN ĐẾN CÙNG):
 4. Khi người dùng giao tác vụ nhiều bước (ví dụ: "mở Google tìm Trump, tra cứu tiểu sử và copy vào Notepad"):
@@ -204,19 +204,23 @@ TOOL_DECLARATIONS = [
     types.FunctionDeclaration(
         name="click",
         description=(
-            "Di chuyển chuột và nhấn tại tọa độ chuẩn hóa (x, y) trong khoảng 0..1000 "
-            "theo lưới màu xanh lơ trên ảnh màn hình. Luôn nhắm vào chính giữa nút mục tiêu."
+            "Nhấn chuột vào một phần tử trên màn hình. LUÔN truyền `target` mô tả RÕ RÀNG nút/ô/icon cần bấm "
+            "(vd: 'ô tìm kiếm Zalo', 'nút Gửi màu xanh', 'tab YouTube') để bộ định vị Vision Grounding khóa đúng tâm nút 0px!"
         ),
         parameters=types.Schema(
             type=types.Type.OBJECT,
             properties={
+                "target": types.Schema(
+                    type=types.Type.STRING,
+                    description="Mô tả cụ thể và ngắn gọn phần tử cần bấm (bắt buộc để định vị chính xác).",
+                ),
                 "x": types.Schema(
                     type=types.Type.INTEGER,
-                    description="Tọa độ ngang (0 = mép trái, 1000 = mép phải), đọc theo lưới xanh.",
+                    description="Tọa độ ngang ước lượng (0..1000) để hỗ trợ phân biệt khi có nhiều nút giống nhau.",
                 ),
                 "y": types.Schema(
                     type=types.Type.INTEGER,
-                    description="Tọa độ dọc (0 = mép trên, 1000 = mép dưới), đọc theo lưới xanh.",
+                    description="Tọa độ dọc ước lượng (0..1000) để hỗ trợ phân biệt khi có nhiều nút giống nhau.",
                 ),
                 "button": types.Schema(
                     type=types.Type.STRING,
@@ -228,7 +232,7 @@ TOOL_DECLARATIONS = [
                     description="Số lần nhấn: 1 (click thường) hoặc 2 (double click).",
                 ),
             },
-            required=["x", "y"],
+            required=["target", "x", "y"],
         ),
     ),
     types.FunctionDeclaration(

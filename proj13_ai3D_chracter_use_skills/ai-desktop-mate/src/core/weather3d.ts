@@ -1258,9 +1258,9 @@ function animateWeatherMeshes(
       const prevSec = snowAccumSec;
       const clearRate = Math.max(120, totalBurySec * 1.85);
       snowAccumSec = Math.max(0, snowAccumSec - dt * clearRate);
-      if (snowBrushPuffCooldown <= 0 && prevSec > totalBurySec * 0.005) {
+      if (snowBrushPuffCooldown <= 0 && prevSec > totalBurySec * 0.5) {
         snowBrushPuffCooldown = 0.065;
-        const burstRatio = Math.min(1, prevSec / Math.max(60, totalBurySec * 0.25));
+        const burstRatio = THREE.MathUtils.clamp((prevSec / totalBurySec - 0.5) / 0.5, 0.15, 1);
         const burstCount = 3 + Math.round(burstRatio * 5);
         for (let i = 0; i < burstCount; i++) {
           emitParticle({
@@ -1293,27 +1293,32 @@ function animateWeatherMeshes(
     emitSnowProgressEvent(false, false);
   }
 
+  // Chia theo tỉ lệ 4-1-1-1-1 (tổng 8 phần):
+  // - 4 phần đầu (0% -> 50%): chỉ có tuyết rơi, chưa đọng nền tuyết dưới chân
+  // - Phần 5 (50% -> 62.5%): bắt đầu hình thành nền tuyết mỏng quanh chân vịt
+  // - Phần 6 (62.5% -> 75%): tuyết bồi dày lên ngang chân & bụng
+  // - Phần 7 (75% -> 87.5%): tuyết dâng cao ngang thân, cánh & cổ
+  // - Phần 8 (87.5% -> 100%): mái vòm tuyết phủ kín toàn thân & đầu vịt
   const rawSnowProgress = THREE.MathUtils.clamp(snowAccumSec / totalBurySec, 0, 1);
-  const footIntro = THREE.MathUtils.clamp(
-    snowAccumSec / Math.min(40, totalBurySec * 0.12),
-    0,
-    1
-  );
+  const stage1 = THREE.MathUtils.clamp((rawSnowProgress - 0.5) / 0.125, 0, 1);
+  const stage2 = THREE.MathUtils.clamp((rawSnowProgress - 0.625) / 0.125, 0, 1);
+  const stage3 = THREE.MathUtils.clamp((rawSnowProgress - 0.75) / 0.125, 0, 1);
+  const stage4 = THREE.MathUtils.clamp((rawSnowProgress - 0.875) / 0.125, 0, 1);
+
   const showSnowPile =
     !isAirborne &&
     appState.state !== 'SWIMMING' &&
-    (footIntro > 0.01 || rawSnowProgress > 0.001);
+    rawSnowProgress > 0.5;
   snowPileup.root.visible = showSnowPile;
   if (showSnowPile) {
-    // Tầng 1: Tuyết phủ quanh chân vịt xuất hiện sớm rồi dày và rộng dần theo thời gian thực
-    const baseVis = Math.min(1, footIntro * 0.42 + rawSnowProgress * 0.75);
-    const baseScaleXZ = 0.52 + baseVis * 0.72;
-    const baseScaleY = 0.22 + footIntro * 0.35 + rawSnowProgress * 1.18;
+    // Tầng 1 (Phần 5 -> 7): Nền tuyết quanh chân xuất hiện từ mốc 50%
+    const baseScaleXZ = 0.45 + stage1 * 0.47 + stage2 * 0.23 + stage3 * 0.09;
+    const baseScaleY = 0.12 + stage1 * 0.6 + stage2 * 0.43 + stage3 * 0.4;
     snowPileup.baseRing.visible = true;
     snowPileup.baseRing.scale.set(baseScaleXZ, baseScaleY, baseScaleXZ);
 
-    // Tầng 2: Tuyết dâng cao bao quanh chân, bụng, cánh
-    const midProgress = THREE.MathUtils.clamp((rawSnowProgress - 0.03) / 0.62, 0, 1);
+    // Tầng 2 (Phần 6 -> 7): Đống tuyết dâng ngang bụng & thân từ mốc 62.5%
+    const midProgress = stage2 * 0.55 + stage3 * 0.45;
     snowPileup.midBanks.visible = midProgress > 0.005;
     if (snowPileup.midBanks.visible) {
       const midXZ = 0.48 + midProgress * 0.68;
@@ -1322,8 +1327,8 @@ function animateWeatherMeshes(
       snowPileup.midBanks.position.y = -10 + midProgress * 16;
     }
 
-    // Tầng 3: Mái vòm tuyết dâng cao che kín toàn thân & đầu vịt đạt 100% khi đủ thời gian setup
-    const topProgress = THREE.MathUtils.clamp((rawSnowProgress - 0.28) / 0.72, 0, 1);
+    // Tầng 3 (Phần 7 -> 8): Mái vòm tuyết dâng cao che cổ & phủ kín đầu từ mốc 75% -> 100%
+    const topProgress = stage3 * 0.42 + stage4 * 0.58;
     snowPileup.topBuryDome.visible = topProgress > 0.005;
     if (snowPileup.topBuryDome.visible) {
       const topXZ = 0.42 + topProgress * 0.76;

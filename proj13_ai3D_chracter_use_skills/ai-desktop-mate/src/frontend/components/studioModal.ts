@@ -267,11 +267,12 @@ export const studioModalHtml = `
           </div>
           <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
             <div style="display: flex; gap: 4px; flex-wrap: wrap;">
-              <button class="btn-mini-action" type="button" data-snow-preview-pct="0" style="padding: 2px 7px; font-size: 10px;">0%</button>
-              <button class="btn-mini-action" type="button" data-snow-preview-pct="25" style="padding: 2px 7px; font-size: 10px;">25%</button>
-              <button class="btn-mini-action" type="button" data-snow-preview-pct="50" style="padding: 2px 7px; font-size: 10px;">50%</button>
-              <button class="btn-mini-action" type="button" data-snow-preview-pct="75" style="padding: 2px 7px; font-size: 10px;">75%</button>
-              <button class="btn-mini-action" type="button" data-snow-preview-pct="100" style="padding: 2px 7px; font-size: 10px;">100%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="0" style="padding: 2px 6px; font-size: 10px;">0%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="50" style="padding: 2px 6px; font-size: 10px;">50% (4/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="63" style="padding: 2px 6px; font-size: 10px;">63% (5/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="75" style="padding: 2px 6px; font-size: 10px;">75% (6/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="88" style="padding: 2px 6px; font-size: 10px;">88% (7/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="100" style="padding: 2px 6px; font-size: 10px;">100%</button>
             </div>
             <span style="font-size: 10px; color: var(--text-muted);">Rê chuột vào Vịt để phủi tuyết</span>
           </div>

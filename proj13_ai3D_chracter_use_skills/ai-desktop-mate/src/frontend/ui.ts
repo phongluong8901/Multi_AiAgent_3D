@@ -5318,15 +5318,17 @@ export function initUi() {
         return;
       }
       const stage =
-        pct <= 0
-          ? 'Đang bồi...'
-          : pct < 22
-            ? 'Phủ chân'
-            : pct < 65
-              ? 'Dâng thân'
-              : pct < 96
-                ? 'Ngập cổ'
-                : 'Phủ kín';
+        pct <= 50
+          ? 'Rơi tuyết (chưa đọng nền)'
+          : pct < 63
+            ? 'Đọng chân (5/8)'
+            : pct < 75
+              ? 'Bồi bụng (6/8)'
+              : pct < 88
+                ? 'Dâng cổ (7/8)'
+                : pct < 100
+                  ? 'Sắp phủ kín (8/8)'
+                  : 'Phủ kín 100%';
       badgeWeatherSnowPileup.textContent = `${pct}% · ${elapsed}/${dur}p · ${stage}`;
     }
   };

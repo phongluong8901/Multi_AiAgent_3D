@@ -20,8 +20,9 @@ from screen import (
 enable_dpi_awareness()
 
 from agent import create_client_and_config
+from grounder import VisionGrounder
 from os_control import OSController
-from uia_control import scan_som_elements
+from uia_control import find_ui_element, scan_som_elements
 from ui_overlay import SkyDuckUI
 
 load_dotenv()
@@ -47,6 +48,9 @@ def _format_action(name: str, args: dict) -> str:
         btn = args.get("button", "left")
         clk = args.get("clicks", 1)
         prefix = "dblclick" if clk == 2 else ("rclick" if btn == "right" else "click")
+        tgt = str(args.get("target", "")).strip()
+        if tgt:
+            return f'{prefix}("{tgt[:18]}")'
         return f"{prefix}({args.get('x')}, {args.get('y')})"
     if name == "click_element":
         return f'uia_click("{str(args.get("name", ""))[:20]}")'
@@ -127,6 +131,7 @@ class SkyDuckRuntime:
             on_cancel=self._on_single_esc,
             on_focus_chat=self.ui.focus_input,
         )
+        self.grounder = VisionGrounder()
 
     def _refresh_telemetry(self):
         rtt_part = f"RTT {self._last_rtt_ms}ms" if self._last_rtt_ms is not None else "RTT --"
@@ -502,7 +507,78 @@ class SkyDuckRuntime:
             self.ui.set_action(label)
             print(f"\n[ACTION] {fc.name}({args})")
 
-            if fc.name == "click_tag":
+            if fc.name == "click" and str(args.get("target", "")).strip():
+                target_desc = str(args["target"]).strip()
+                hint_x = args.get("x")
+                hint_y = args.get("y")
+                await asyncio.to_thread(self._ensure_external_focus)
+
+                resolved_px = None
+                resolved_by = "raw_coords"
+                ground_info = {}
+
+                # Tier 1: Fast Vision Grounding on crisp unobstructed screenshot (native 2D box_2d)
+                if self.grounder.enabled:
+                    self.ui.set_status("Khóa mục tiêu...", "#22c55e")
+                    clean_jpg = await asyncio.to_thread(self.capturer.capture_clean_jpeg, 1600, 80)
+                    g_res = await asyncio.to_thread(
+                        self.grounder.locate,
+                        target_desc,
+                        clean_jpg,
+                        hint_x,
+                        hint_y,
+                    )
+                    if g_res.get("found"):
+                        gx, gy = g_res["x"], g_res["y"]
+                        b = g_res["box_2d"]  # [ymin, xmin, ymax, xmax]
+                        p1 = self.controller.norm_to_pixel(b[1], b[0])
+                        p2 = self.controller.norm_to_pixel(b[3], b[2])
+                        self.ui.flash_grounding_box(p1[0], p1[1], p2[0], p2[1], label=g_res.get("label", target_desc))
+                        resolved_px = self.controller.norm_to_pixel(gx, gy)
+                        resolved_by = f"vision_ground({g_res.get('ground_ms', 0)}ms)"
+                        ground_info = {"grounded_norm": [gx, gy], "box_2d": b}
+                    else:
+                        print(f"[WARN] Vision grounder miss for {target_desc!r}: {g_res.get('reason')}")
+
+                # Tier 2: UIA exact match fallback if vision grounder missed
+                if resolved_px is None:
+                    uia_hit = await asyncio.to_thread(
+                        find_ui_element,
+                        target_desc,
+                        "",
+                        0,
+                        self.monitor_index,
+                    )
+                    if uia_hit.get("status") == "ok" and "pixel" in uia_hit:
+                        resolved_px = tuple(uia_hit["pixel"])
+                        resolved_by = "uia_fallback"
+                        ground_info = {"element_name": uia_hit.get("name"), "grounded_norm": uia_hit.get("norm")}
+
+                # Tier 3: Raw (x, y) fallback
+                if resolved_px is None and hint_x is not None and hint_y is not None:
+                    resolved_px = self.controller.norm_to_pixel(hint_x, hint_y)
+
+                prev_win = get_active_window_title()
+                t_exec = time.perf_counter()
+                if resolved_px is not None:
+                    self.ui.show_ai_cursor(resolved_px[0], resolved_px[1])
+                    self.ui.flash_click(resolved_px[0], resolved_px[1], button=args.get("button", "left"))
+                    result = await asyncio.to_thread(
+                        self.controller.click_pixel,
+                        resolved_px[0],
+                        resolved_px[1],
+                        args.get("button", "left"),
+                        int(args.get("clicks", 1)),
+                    )
+                    result["target"] = target_desc
+                    result["locator"] = resolved_by
+                    result.update(ground_info)
+                else:
+                    result = {"status": "error", "error": f"Could not locate target: {target_desc}"}
+                exec_ms = int((time.perf_counter() - t_exec) * 1000)
+                self._track_external_window()
+                self._recent_actions.append(label)
+            elif fc.name == "click_tag":
                 tid = int(args.get("id", -1))
                 el = self._som_elements.get(tid)
                 if not el:
@@ -648,10 +724,14 @@ class SkyDuckRuntime:
                                 self.ui.set_status("Đang tạm dừng", "#eab308")
                             else:
                                 self.ui.set_status("Sẵn sàng", "#22c55e")
-                                # Auto-focus skyDuck chat input when done so user can chat continuously!
+                                # Delay auto-focus slightly so it never interrupts a quick follow-up tool call.
                                 if self.ui.auto_focus and not self._task_cancelled:
                                     self._track_external_window()
-                                    self.ui.focus_input()
+                                    async def _delayed_focus():
+                                        await asyncio.sleep(0.32)
+                                        if not self._busy and not self.paused and self.ui.auto_focus:
+                                            self.ui.focus_input()
+                                    asyncio.create_task(_delayed_focus())
 
                     if response.tool_call and response.tool_call.function_calls:
                         if self._awaiting_first_response:
