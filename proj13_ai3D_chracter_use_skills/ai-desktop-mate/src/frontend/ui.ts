@@ -192,8 +192,10 @@ import {
 import {
   describeTempTierVi,
   getSnowBuryDurationMin,
+  getSnowmanMeltSchedule,
   setSnowBuryDurationMin,
   setSnowPileupProgressPct,
+  setSnowmanMeltSchedule,
   triggerWeatherRainbow3D,
 } from '../core/weather3dBridge';
 import {
@@ -5392,6 +5394,64 @@ export function initUi() {
       detail.durationMin,
       detail.isSnowing
     );
+  });
+
+  const inputCfgSnowmanStartH = document.getElementById(
+    'input-cfg-snowman-start-h'
+  ) as HTMLInputElement | null;
+  const inputCfgSnowmanEndH = document.getElementById(
+    'input-cfg-snowman-end-h'
+  ) as HTMLInputElement | null;
+  const badgeSnowmanMeltStatus = document.getElementById(
+    'badge-snowman-melt-status'
+  ) as HTMLElement | null;
+
+  const renderSnowmanMeltUi = (startH: number, endH: number) => {
+    if (inputCfgSnowmanStartH) inputCfgSnowmanStartH.value = String(startH);
+    if (inputCfgSnowmanEndH) inputCfgSnowmanEndH.value = String(endH);
+    if (badgeSnowmanMeltStatus) {
+      const now = new Date();
+      const hourNow = now.getHours() + now.getMinutes() / 60;
+      const pct =
+        hourNow <= startH
+          ? 0
+          : hourNow >= endH
+            ? 100
+            : Math.round(((hourNow - startH) / Math.max(1, endH - startH)) * 100);
+      badgeSnowmanMeltStatus.textContent =
+        pct <= 0
+          ? `Nguyên vẹn 0% · ${startH}h → ${endH}h`
+          : pct >= 100
+            ? `Đã tan 100% · ${startH}h → ${endH}h`
+            : `Đang tan ${pct}% · ${startH}h → ${endH}h`;
+    }
+  };
+
+  const initSnowmanSchedule = getSnowmanMeltSchedule();
+  renderSnowmanMeltUi(initSnowmanSchedule.startHour, initSnowmanSchedule.endHour);
+
+  const applySnowmanScheduleFromInputs = () => {
+    const startVal = Number(inputCfgSnowmanStartH?.value ?? '8');
+    const endVal = Number(inputCfgSnowmanEndH?.value ?? '24');
+    const saved = setSnowmanMeltSchedule(
+      Number.isFinite(startVal) ? startVal : 8,
+      Number.isFinite(endVal) ? endVal : 24
+    );
+    renderSnowmanMeltUi(saved.startHour, saved.endHour);
+  };
+
+  inputCfgSnowmanStartH?.addEventListener('change', applySnowmanScheduleFromInputs);
+  inputCfgSnowmanEndH?.addEventListener('change', applySnowmanScheduleFromInputs);
+
+  document.querySelectorAll<HTMLButtonElement>('[data-snowman-melt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const parts = (btn.dataset.snowmanMelt || '8,24').split(',').map(Number);
+      const saved = setSnowmanMeltSchedule(
+        Number.isFinite(parts[0]) ? parts[0] : 8,
+        Number.isFinite(parts[1]) ? parts[1] : 24
+      );
+      renderSnowmanMeltUi(saved.startHour, saved.endHour);
+    });
   });
 
   selectCfgWeatherSource?.addEventListener('change', () => {

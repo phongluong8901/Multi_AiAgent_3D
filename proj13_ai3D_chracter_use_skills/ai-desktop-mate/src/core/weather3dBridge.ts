@@ -79,6 +79,46 @@ export function setSnowPileupProgressPct(percent: number | null) {
   });
 }
 
+export function getSnowmanMeltSchedule(): { startHour: number; endHour: number } {
+  if (weatherMod) return weatherMod.getSnowmanMeltSchedule();
+  let startHour = 8;
+  let endHour = 24;
+  try {
+    const rawStart = Number(localStorage.getItem('mate_snowman_melt_start_hour'));
+    if (Number.isFinite(rawStart)) {
+      startHour = Math.max(0, Math.min(23, Math.round(rawStart)));
+    }
+    const rawEnd = Number(localStorage.getItem('mate_snowman_melt_end_hour'));
+    if (Number.isFinite(rawEnd)) {
+      endHour = Math.max(startHour + 1, Math.min(24, Math.round(rawEnd)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { startHour, endHour };
+}
+
+export function setSnowmanMeltSchedule(
+  startHour: number,
+  endHour: number
+): { startHour: number; endHour: number } {
+  const safeStart = Math.max(0, Math.min(23, Math.round(startHour)));
+  const safeEnd = Math.max(safeStart + 1, Math.min(24, Math.round(endHour)));
+  try {
+    localStorage.setItem('mate_snowman_melt_start_hour', String(safeStart));
+    localStorage.setItem('mate_snowman_melt_end_hour', String(safeEnd));
+  } catch {
+    // ignore storage errors
+  }
+  if (weatherMod) {
+    return weatherMod.setSnowmanMeltSchedule(safeStart, safeEnd);
+  }
+  void ensureWeather3dModule().then((m) => {
+    m.setSnowmanMeltSchedule(safeStart, safeEnd);
+  });
+  return { startHour: safeStart, endHour: safeEnd };
+}
+
 export function getResolvedWeatherSummary(): ResolvedWeatherSummary {
   if (weatherMod) return weatherMod.getResolvedWeatherSummary();
   const tempC =

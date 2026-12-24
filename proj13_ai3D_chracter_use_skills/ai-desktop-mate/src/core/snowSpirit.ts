@@ -1,5 +1,63 @@
 import * as THREE from 'three';
 
+const SNOWMAN_MELT_START_KEY = 'mate_snowman_melt_start_hour';
+const SNOWMAN_MELT_END_KEY = 'mate_snowman_melt_end_hour';
+const DEFAULT_MELT_START_HOUR = 8; // Bắt đầu tan từ 8:00 sáng
+const DEFAULT_MELT_END_HOUR = 24; // Tan hoàn toàn vào cuối ngày (24:00)
+
+function readHourStorage(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = Number(localStorage.getItem(key));
+    if (Number.isFinite(raw)) {
+      return Math.max(min, Math.min(max, Math.round(raw)));
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return fallback;
+}
+
+let meltStartHour = readHourStorage(SNOWMAN_MELT_START_KEY, DEFAULT_MELT_START_HOUR, 0, 23);
+let meltEndHour = Math.max(
+  meltStartHour + 1,
+  readHourStorage(SNOWMAN_MELT_END_KEY, DEFAULT_MELT_END_HOUR, 1, 24)
+);
+let meltScheduleVersion = 0;
+
+export function getSnowmanMeltSchedule(): { startHour: number; endHour: number } {
+  return { startHour: meltStartHour, endHour: meltEndHour };
+}
+
+export function setSnowmanMeltSchedule(
+  startHour: number,
+  endHour: number
+): { startHour: number; endHour: number } {
+  const safeStart = Math.max(0, Math.min(23, Math.round(startHour)));
+  const safeEnd = Math.max(safeStart + 1, Math.min(24, Math.round(endHour)));
+  meltStartHour = safeStart;
+  meltEndHour = safeEnd;
+  meltScheduleVersion += 1;
+  try {
+    localStorage.setItem(SNOWMAN_MELT_START_KEY, String(safeStart));
+    localStorage.setItem(SNOWMAN_MELT_END_KEY, String(safeEnd));
+  } catch {
+    // ignore storage errors
+  }
+  return { startHour: safeStart, endHour: safeEnd };
+}
+
+export function computeSnowmanMeltProgress(
+  now: number,
+  startHour: number = meltStartHour,
+  endHour: number = meltEndHour
+): number {
+  const local = new Date(now);
+  const currentHour = local.getHours() + local.getMinutes() / 60;
+  if (currentHour <= startHour) return 0;
+  if (currentHour >= endHour) return 1;
+  return THREE.MathUtils.clamp((currentHour - startHour) / Math.max(1, endHour - startHour), 0, 1);
+}
+
 // Chỉ tạo lưới một lần. Mỗi phút, tính lại bề mặt từ tọa độ gốc để không tích lũy sai số.
 function snowMass(parent: THREE.Group, material: THREE.Material) {
   const geo = new THREE.SphereGeometry(1, 32, 20);
@@ -30,6 +88,7 @@ export class SnowSpirit extends THREE.Group {
   private readonly reshape: (day: number) => void;
   private readonly animateWater: (seconds: number) => void;
   private minute = -1;
+  private appliedScheduleVersion = -1;
   constructor(size: number) {
     super();
     this.name = 'snowman';
@@ -149,10 +208,10 @@ export class SnowSpirit extends THREE.Group {
 
   updateTime(now:number, seconds:number) {
     const minute = Math.floor(now/60000);
-    if (minute !== this.minute) {
+    if (minute !== this.minute || meltScheduleVersion !== this.appliedScheduleVersion) {
       this.minute = minute;
-      const local = new Date(now);
-      this.reshape((local.getHours()*60 + local.getMinutes()) / 1440);
+      this.appliedScheduleVersion = meltScheduleVersion;
+      this.reshape(computeSnowmanMeltProgress(now));
     }
     this.animateWater(seconds);
   }

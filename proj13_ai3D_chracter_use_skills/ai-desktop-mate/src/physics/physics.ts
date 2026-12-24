@@ -98,6 +98,7 @@ import {
 import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   cancelWindowSwing,
+  isWindowSwingActive,
   stepWindowSwing,
   triggerHulkRageMode,
   triggerWindowPaperCrash,
@@ -1578,7 +1579,7 @@ export function stepPhysicsAndRoam(delta: number) {
     appState.autoRoamEnabled &&
     (appState.state === 'IDLE' || appState.state === 'SITTING_WINDOW')
   ) {
-    // Khi đang mở khung Chat, đang bận hoặc đang PK: không chen ngang hành động tự động
+    // Khi đang mở khung Chat, đang bận, đang phát hoạt ảnh/hiệu ứng 3D hoặc đang PK: không chen ngang hành động tự động
     if (
       appState.isChatOpen ||
       appState.isChatting ||
@@ -1587,6 +1588,9 @@ export function stepPhysicsAndRoam(delta: number) {
       isGooseModeActive() ||
       isDesktopIconTaskActive() ||
       isWaterPoolActive() ||
+      isAnimationOverlayActive() ||
+      isWindowSwingActive() ||
+      isRlArena3dActive() ||
       (typeof document !== 'undefined' && document.activeElement?.id === 'bubble-input')
     ) {
       return;

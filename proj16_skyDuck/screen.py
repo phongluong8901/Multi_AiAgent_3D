@@ -697,18 +697,27 @@ class ScreenCapturer:
         poll_interval: float = 0.05,
         change_threshold: float = 1.5,
         settle_time: float = 0.12,
+        draw_grid: bool = True,
+        draw_cursor: bool = True,
     ) -> Tuple[str, bytes]:
         """Wait for UI settle and encode the final settled frame directly (zero double capture)."""
-        reason, jpg = self._executor.submit(
-            self._wait_and_capture_on_thread,
-            prev_window,
-            timeout,
-            poll_interval,
-            change_threshold,
-            settle_time,
-            True,
-        ).result()
-        return reason, jpg
+        def _run():
+            reason, _ = self._wait_and_capture_on_thread(
+                prev_window,
+                timeout,
+                poll_interval,
+                change_threshold,
+                settle_time,
+                False,
+            )
+            rgb, mon, _ = self._grab_rgb_on_thread()
+            self._last_thumb = self._make_thumb_from_rgb(rgb)
+            jpg = self._render_rgb_to_jpeg(
+                rgb, mon, draw_grid=draw_grid, draw_cursor=draw_cursor, tag="post"
+            )
+            return reason, jpg
+
+        return self._executor.submit(_run).result()
 
     def smart_wait_for_ui(
         self,

@@ -277,6 +277,32 @@ export const studioModalHtml = `
             <span style="font-size: 10px; color: var(--text-muted);">Rê chuột vào Vịt để phủi tuyết</span>
           </div>
         </div>
+
+        <div class="studio-subcard" style="margin-top: 8px; margin-bottom: 0;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Người Tuyết Tan Theo Giờ (Mặc định từ 8h sáng)</span>
+            <span id="badge-snowman-melt-status" class="badge" style="font-size: 9px; text-transform: none;">8h → 24h</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; margin-bottom: 6px;">
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Giờ bắt đầu tan (0–23h)</span></div>
+              <input id="input-cfg-snowman-start-h" class="studio-input" type="number" min="0" max="23" step="1" value="8" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Giờ tan hoàn toàn (1–24h)</span></div>
+              <input id="input-cfg-snowman-end-h" class="studio-input" type="number" min="1" max="24" step="1" value="24" />
+            </div>
+          </div>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,18" style="padding: 2px 7px; font-size: 10px;">8h–18h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,20" style="padding: 2px 7px; font-size: 10px;">8h–20h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,24" style="padding: 2px 7px; font-size: 10px;">8h–24h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="6,22" style="padding: 2px 7px; font-size: 10px;">6h–22h</button>
+            </div>
+            <span style="font-size: 10px; color: var(--text-muted);">Trước giờ bắt đầu: nguyên vẹn</span>
+          </div>
+        </div>
       </div>
     </div>
 

@@ -20,9 +20,8 @@ from screen import (
 enable_dpi_awareness()
 
 from agent import create_client_and_config
-from grounder import VisionGrounder
 from os_control import OSController
-from uia_control import find_ui_element, scan_som_elements
+from uia_control import scan_som_elements
 from ui_overlay import SkyDuckUI
 
 load_dotenv()
@@ -33,17 +32,6 @@ def _format_action(name: str, args: dict) -> str:
         t = str(args.get("target", ""))
         short = t if len(t) <= 24 else t[:21] + "..."
         return f'open("{short}")'
-    if name == "tag_ui_elements":
-        q = str(args.get("query", ""))
-        return f'tag_ui("{q[:16]}")' if q else "tag_ui()"
-    if name == "click_tag":
-        return f"click_tag(#{args.get('id')})"
-    if name == "get_clipboard":
-        return "get_clipboard()"
-    if name == "set_clipboard":
-        return f"set_clipboard({len(str(args.get('text', '')))}c)"
-    if name == "wait":
-        return f"wait({args.get('seconds', 1.0)}s)"
     if name == "click":
         btn = args.get("button", "left")
         clk = args.get("clicks", 1)
@@ -57,6 +45,11 @@ def _format_action(name: str, args: dict) -> str:
     if name == "list_ui_elements":
         q = str(args.get("query", ""))
         return f'uia_scan("{q[:16]}")' if q else "uia_scan()"
+    if name == "tag_ui_elements":
+        q = str(args.get("query", ""))
+        return f'tag_ui("{q[:16]}")' if q else "tag_ui()"
+    if name == "click_tag":
+        return f"click_tag(#{args.get('id')})"
     if name == "move_mouse":
         return f"move({args.get('x')}, {args.get('y')})"
     if name == "drag":
@@ -69,18 +62,28 @@ def _format_action(name: str, args: dict) -> str:
         return f"key({'+'.join(str(k) for k in args.get('keys', []))})"
     if name == "scroll":
         return f"scroll({args.get('amount')})"
+    if name == "wait":
+        return f"wait({args.get('seconds', 1.0)}s)"
     if name == "zoom_region":
         return f"zoom({args.get('x')}, {args.get('y')})"
     if name == "annotate":
         return f"annotate({args.get('x')}, {args.get('y')})"
     if name == "clear_annotations":
         return "clear_annotations"
+    if name == "get_clipboard":
+        return "get_clipboard()"
+    if name == "set_clipboard":
+        return f"set_clipboard({len(str(args.get('text', '')))}c)"
+    if name == "wait_for_user":
+        return "wait_for_user"
     if name == "request_confirmation":
         return "confirm_action"
     return name
 
 
 class SkyDuckRuntime:
+    """Real-time Gemini Live streaming desktop agent with zero-lag DWM UI & batch-aware tool execution."""
+
     def __init__(self):
         self.monitor_index = int(os.getenv("SKYD_MONITOR", "1"))
         self.loop = asyncio.new_event_loop()
@@ -93,12 +96,11 @@ class SkyDuckRuntime:
         self._turn_had_text = False
         self._capture_lock = asyncio.Lock()
 
-        # Capture the user's real active window BEFORE creating skyDuck's HUD.
+        # Track real active external window BEFORE creating HUD.
         self._last_external_hwnd = get_foreground_hwnd()
         self._last_stream_window = get_window_title(self._last_external_hwnd)
         self._fast_stream_until = 0.0
 
-        # Telemetry & session resilience state
         self._model_name = os.getenv("GEMINI_LIVE_MODEL") or os.getenv("SKYDUCK_MODEL") or "gemini-live-1"
         self._last_rtt_ms: Optional[int] = None
         self._cmd_sent_at = 0.0
@@ -107,6 +109,7 @@ class SkyDuckRuntime:
         self._recent_actions: Deque[str] = deque(maxlen=6)
         self._last_user_cmd = ""
         self._confirm_future: Optional[asyncio.Future] = None
+        self._handoff_future: Optional[asyncio.Future] = None
         self._som_elements = {}
 
         initial_width = int(os.getenv("SKYD_CAPTURE_WIDTH", "1280"))
@@ -131,13 +134,12 @@ class SkyDuckRuntime:
             on_cancel=self._on_single_esc,
             on_focus_chat=self.ui.focus_input,
         )
-        self.grounder = VisionGrounder()
 
     def _refresh_telemetry(self):
         rtt_part = f"RTT {self._last_rtt_ms}ms" if self._last_rtt_ms is not None else "RTT --"
-        short_model = self._model_name.replace("gemini-live-", "")
+        short_model = self._model_name.replace("gemini-live-", "live-")
         self.ui.set_telemetry(
-            f"{short_model} | {self.capturer.backend_label} | {rtt_part} | Ctrl+Alt+Space: chat | Esc: hủy | Esc x2: tắt"
+            f"{short_model} | {self.capturer.backend_label} | {rtt_part} | Ctrl+Alt+Space: chat | Esc: hủy"
         )
 
     def _set_busy(self, busy: bool):
@@ -150,7 +152,6 @@ class SkyDuckRuntime:
             self._last_external_hwnd = hwnd
 
     def _ensure_external_focus(self) -> str:
-        """Restore focus to the user's real active app if skyDuck HUD currently owns focus."""
         cur = get_foreground_hwnd()
         if cur and not self.ui.is_own_hwnd(cur):
             self._last_external_hwnd = cur
@@ -162,28 +163,29 @@ class SkyDuckRuntime:
         return get_active_window_title()
 
     def _on_single_esc(self):
-        # Only intercept single Esc as task cancel while skyDuck is actively running a command.
-        if self._busy:
+        if self._busy or self._confirm_future is not None or self._handoff_future is not None:
             self.cancel_current_task()
 
     def cancel_current_task(self):
-        if not self._busy and self._confirm_future is None:
+        if not self._busy and self._confirm_future is None and self._handoff_future is None:
             return
         self._task_cancelled = True
         self._set_busy(False)
         self.ui.hide_confirmation()
-        if self._confirm_future is not None and not self._confirm_future.done():
-            try:
-                self.loop.call_soon_threadsafe(self._confirm_future.set_result, False)
-            except RuntimeError:
-                pass
+        self.ui.hide_handoff_bar()
+        for fut in (self._confirm_future, self._handoff_future):
+            if fut is not None and not fut.done():
+                try:
+                    self.loop.call_soon_threadsafe(fut.set_result, False)
+                except RuntimeError:
+                    pass
         print("\n[INFO] Active task cancelled by user")
-        self.ui.set_status("Đã hủy lệnh", "#f59e0b")
+        self.ui.set_status("Đã hủy", "#f59e0b")
         self.ui.show_chat_bubble("Đã dừng tác vụ hiện tại.", action_tag="cancelled", fade_ms=3000)
 
     def submit_command(self, text: str):
         if self.paused:
-            self.ui.set_status("Đang tạm dừng", "#eab308")
+            self.ui.set_status("Tạm dừng", "#eab308")
             self.ui.show_chat_bubble("Đang tạm dừng. Bấm Tiếp tục để chạy lệnh.", action_tag="paused")
             return
         self._task_cancelled = False
@@ -192,9 +194,9 @@ class SkyDuckRuntime:
     def set_paused(self, paused: bool):
         self.paused = paused
         if paused:
-            self.ui.show_chat_bubble("Đã tạm dừng điều khiển.", action_tag="paused", fade_ms=4000)
+            self.ui.show_chat_bubble("Đã tạm dừng điều khiển.", action_tag="paused", fade_ms=3500)
         else:
-            self.ui.show_chat_bubble("Tiếp tục quan sát màn hình.", action_tag="ready", fade_ms=3000)
+            self.ui.show_chat_bubble("Tiếp tục quan sát màn hình.", action_tag="ready", fade_ms=2500)
 
     def set_resolution(self, max_width: int):
         quality = 62 if max_width <= 960 else 68
@@ -205,17 +207,18 @@ class SkyDuckRuntime:
         self.ui.show_chat_bubble(
             f"Đã chuyển độ phân giải: {max_width}px ({mode})",
             action_tag="config",
-            fade_ms=2600,
+            fade_ms=2400,
         )
 
     def request_stop(self):
         print("\n[INFO] Stopping skyDuck...")
         self.controller.killed = True
-        if self._confirm_future is not None and not self._confirm_future.done():
-            try:
-                self.loop.call_soon_threadsafe(self._confirm_future.set_result, False)
-            except RuntimeError:
-                pass
+        for fut in (self._confirm_future, self._handoff_future):
+            if fut is not None and not fut.done():
+                try:
+                    self.loop.call_soon_threadsafe(fut.set_result, False)
+                except RuntimeError:
+                    pass
         if not self.loop.is_closed():
             try:
                 self.loop.call_soon_threadsafe(self.stop_event.set)
@@ -263,7 +266,6 @@ class SkyDuckRuntime:
                         first_frame = False
                         self._fast_stream_until = max(self._fast_stream_until, time.perf_counter() + 1.8)
 
-                # Adaptive FPS: 0.30s during activity/window switches, 0.85s when idle.
                 interval = 0.30 if time.perf_counter() < self._fast_stream_until else 0.85
                 await asyncio.sleep(interval)
             except asyncio.CancelledError:
@@ -281,7 +283,7 @@ class SkyDuckRuntime:
                 self._last_user_cmd = cmd
                 self._task_cancelled = False
                 self._set_busy(True)
-                self.ui.set_status("Đang xử lý...", "#38bdf8")
+                self.ui.set_status("Đang xử lý", "#38bdf8")
 
                 active_win = await asyncio.to_thread(self._ensure_external_focus)
                 self.ui.show_chat_bubble(f"Đang xử lý: {cmd}", action_tag="thinking", fade_ms=10000)
@@ -303,6 +305,57 @@ class SkyDuckRuntime:
                 session_stop.set()
                 break
 
+    async def _wait_for_user_handoff(
+        self,
+        reason: str,
+        auto_resume: bool = True,
+        timeout_sec: float = 300.0,
+    ) -> Tuple[bool, str]:
+        fut: asyncio.Future = self.loop.create_future()
+        self._handoff_future = fut
+        start_win = get_active_window_title()
+
+        def _on_done(done: bool):
+            if not fut.done():
+                try:
+                    self.loop.call_soon_threadsafe(fut.set_result, ("manual" if done else "cancelled"))
+                except RuntimeError:
+                    pass
+
+        self.ui.set_status("Chờ bạn...", "#38bdf8")
+        self.ui.show_handoff_bar(reason, _on_done)
+        self.ui.show_chat_bubble(
+            f"Mình nhường màn hình cho bạn: {reason}. Làm xong bấm 'Đã xong, tiếp tục' nhé.",
+            action_tag="handoff",
+            fade_ms=12000,
+        )
+
+        async def _watch_window_change():
+            if not auto_resume or not start_win:
+                return
+            await asyncio.sleep(2.5)
+            while not fut.done() and not self.stop_event.is_set():
+                cur = get_active_window_title()
+                if cur and cur != start_win and not self.ui.is_own_hwnd(get_foreground_hwnd()):
+                    await asyncio.sleep(1.2)
+                    cur2 = get_active_window_title()
+                    if cur2 and cur2 != start_win and not fut.done():
+                        fut.set_result("auto_window_changed")
+                        return
+                await asyncio.sleep(0.6)
+
+        watcher = asyncio.create_task(_watch_window_change())
+        try:
+            outcome = await asyncio.wait_for(fut, timeout=timeout_sec)
+            resumed = outcome in ("manual", "auto_window_changed")
+            return resumed, str(outcome)
+        except asyncio.TimeoutError:
+            return False, "timeout"
+        finally:
+            watcher.cancel()
+            self.ui.hide_handoff_bar()
+            self._handoff_future = None
+
     async def _ask_user_confirmation(self, summary: str, timeout_sec: float = 30.0) -> bool:
         fut: asyncio.Future = self.loop.create_future()
         self._confirm_future = fut
@@ -314,7 +367,7 @@ class SkyDuckRuntime:
                 except RuntimeError:
                     pass
 
-        self.ui.set_status("Chờ xác nhận", "#f59e0b")
+        self.ui.set_status("Xác nhận", "#f59e0b")
         self.ui.show_confirmation(summary, _on_decision)
         try:
             return bool(await asyncio.wait_for(fut, timeout=timeout_sec))
@@ -327,6 +380,10 @@ class SkyDuckRuntime:
     async def _handle_tool_call(self, session, function_calls):
         func_responses = []
         post_frame_jpg: Optional[bytes] = None
+        last_os_call_name = ""
+        last_os_args = {}
+        prev_win_before_batch = get_active_window_title()
+        needs_post_capture = False
 
         for fc in function_calls:
             args = dict(fc.args) if fc.args else {}
@@ -338,107 +395,92 @@ class SkyDuckRuntime:
                     if self.paused
                     else ("cancelled_by_user" if self._task_cancelled else "aborted")
                 )
-                result = {
-                    "status": status,
-                    "active_window": get_active_window_title(),
-                }
                 func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
+                    types.FunctionResponse(
+                        id=fc.id,
+                        name=fc.name,
+                        response={"status": status, "active_window": get_active_window_title()},
+                    )
                 )
                 continue
 
-            # 1. On-screen safety confirmation tool
+            if fc.name == "wait_for_user":
+                reason = str(args.get("reason", "Vui lòng hoàn thành thao tác"))
+                auto_res = bool(args.get("auto_resume", True))
+                print(f"\n[ACTION] wait_for_user({reason!r}, auto_resume={auto_res})")
+                resumed, how = await self._wait_for_user_handoff(reason, auto_resume=auto_res)
+                if resumed:
+                    post_frame_jpg = await asyncio.to_thread(
+                        self.capturer.capture_jpeg, True, True, True, "post_handoff"
+                    )
+                    self.ui.set_status("Tiếp tục...", "#22c55e")
+                result = {
+                    "status": "ok" if resumed else "cancelled_by_user",
+                    "resumed": resumed,
+                    "resume_trigger": how,
+                    "active_window": get_active_window_title(),
+                }
+                print(f"[RESULT] {result}")
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
+                continue
+
             if fc.name == "request_confirmation":
                 summary = str(args.get("action_summary", "Thao tác nhạy cảm"))
                 print(f"\n[ACTION] request_confirmation({summary!r})")
                 approved = await self._ask_user_confirmation(summary)
                 result = {"status": "ok", "approved": approved}
                 print(f"[RESULT] {result}")
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                 continue
 
-            # 2a. Set-of-Mark visual tagging: draws [1..N] directly on controls for 0px click accuracy
             if fc.name == "tag_ui_elements":
-                self.ui.set_status("Gắn thẻ UI...", "#38bdf8")
+                self.ui.set_status("Gắn thẻ UI", "#38bdf8")
                 self.ui.set_action(label)
                 await asyncio.to_thread(self._ensure_external_focus)
                 print(f"\n[ACTION] tag_ui_elements({args})")
                 try:
-                    t_s = time.perf_counter()
-                    query = str(args.get("query", ""))
                     win_title, tagged = await asyncio.to_thread(
-                        scan_som_elements,
-                        self.monitor_index,
-                        query,
-                        35,
+                        scan_som_elements, self.monitor_index, str(args.get("query", "")), 35
                     )
                     self._som_elements = {el["id"]: el for el in tagged}
                     som_jpg = await asyncio.to_thread(self.capturer.capture_som_jpeg, tagged)
                     await self._send_jpeg_bytes(session, som_jpg)
-                    s_ms = int((time.perf_counter() - t_s) * 1000)
-                    compact = [
-                        {"id": el["id"], "name": el["name"][:45], "type": el["type"]}
-                        for el in tagged
-                    ]
-                    result = {
-                        "status": "ok",
-                        "window": win_title,
-                        "count": len(compact),
-                        "tags": compact,
-                        "note": "Tagged image sent. Call click_tag(id) to click any tagged element with 0px error.",
-                    }
+                    compact = [{"id": el["id"], "name": el["name"][:45], "type": el["type"]} for el in tagged]
+                    result = {"status": "ok", "window": win_title, "count": len(compact), "tags": compact}
                     self._recent_actions.append(label)
-                    print(f"[RESULT] som count={len(compact)} size={len(som_jpg)}B  [PERF som={s_ms}ms]")
+                    print(f"[RESULT] som count={len(compact)}")
                 except Exception as exc:
                     result = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-                    print(f"[RESULT] {result}")
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                 continue
 
-            # 2b. Precision zoom tool: sends high-detail global-coordinate crop directly
             if fc.name == "zoom_region":
-                self.ui.set_status("Đang zoom...", "#facc15")
+                self.ui.set_status("Đang zoom", "#facc15")
                 self.ui.set_action(label)
                 print(f"\n[ACTION] zoom_region({args})")
                 try:
-                    t_z = time.perf_counter()
-                    zx = float(args["x"])
-                    zy = float(args["y"])
-                    span = float(args.get("span", 180))
                     zoom_jpg, meta = await asyncio.to_thread(
                         self.capturer.capture_zoom_jpeg,
-                        zx,
-                        zy,
-                        span,
+                        float(args["x"]),
+                        float(args["y"]),
+                        float(args.get("span", 180)),
                         860,
                         True,
                     )
                     cp = meta["crop_pixel"]
-                    self.ui.flash_zoom_box(cp[0], cp[1], cp[2], cp[3], duration_ms=1100)
+                    self.ui.flash_zoom_box(cp[0], cp[1], cp[2], cp[3], duration_ms=1000)
                     await self._send_jpeg_bytes(session, zoom_jpg)
-                    z_ms = int((time.perf_counter() - t_z) * 1000)
-                    meta["note"] = (
-                        "Zoomed image sent. Coordinates printed on its edges are GLOBAL 0..1000; "
-                        "pass them directly to click(x, y)."
-                    )
+                    meta["note"] = "Coordinates on edges are GLOBAL 0..1000; pass directly to click(x, y)."
                     result = meta
                     self._recent_actions.append(label)
-                    print(f"[RESULT] zoom={meta['crop_norm']} size={len(zoom_jpg)}B  [PERF zoom={z_ms}ms]")
+                    print(f"[RESULT] zoom={meta['crop_norm']}")
                 except Exception as exc:
                     result = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-                    print(f"[RESULT] {result}")
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                 continue
 
-            # 3. Local Skydive visual overlay tools: zero OS/capture overhead
             if fc.name == "annotate":
-                self.ui.set_status("Đang chỉ dẫn", "#38bdf8")
+                self.ui.set_status("Chỉ dẫn", "#38bdf8")
                 self.ui.set_action(label)
                 print(f"\n[ACTION] annotate({args})")
                 try:
@@ -459,158 +501,52 @@ class SkyDuckRuntime:
                     self._recent_actions.append(label)
                 except Exception as exc:
                     result = {"status": "error", "error": f"{type(exc).__name__}: {exc}"}
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                 continue
 
             if fc.name == "clear_annotations":
                 print("\n[ACTION] clear_annotations()")
                 self.ui.clear_annotations()
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response={"status": "ok"})
-                )
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response={"status": "ok"}))
                 continue
 
-            # 4. Read-only UIA tree inspection: instant, no screen refresh needed
-            if fc.name == "list_ui_elements":
-                self.ui.set_status("Quét UI...", "#38bdf8")
+            if fc.name in ("list_ui_elements", "get_clipboard", "set_clipboard"):
                 self.ui.set_action(label)
-                await asyncio.to_thread(self._ensure_external_focus)
-                print(f"\n[ACTION] list_ui_elements({args})")
+                if fc.name == "list_ui_elements":
+                    await asyncio.to_thread(self._ensure_external_focus)
+                print(f"\n[ACTION] {fc.name}({args})")
                 result = await asyncio.to_thread(self.controller.execute, fc.name, args)
-                print(
-                    f"[RESULT] uia count={result.get('count', 0)} scan={result.get('scan_ms', 0)}ms "
-                    f"win={result.get('window', '')!r}"
-                )
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
+                print(f"[RESULT] {fc.name} status={result.get('status')}")
+                func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
                 continue
 
-            # 4b. Read/write clipboard tools: instant, no screen refresh needed
-            if fc.name in ("get_clipboard", "set_clipboard"):
-                self.ui.set_action(label)
-                print(f"\n[ACTION] {fc.name}()")
-                result = await asyncio.to_thread(self.controller.execute, fc.name, args)
-                print(f"[RESULT] {fc.name} status={result.get('status')} len={result.get('length', 0)}")
-                func_responses.append(
-                    types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-                )
-                continue
-
-            # 5. Active OS control tools (click, click_tag, click_element, open_app, wait, move, drag, type, hotkey, scroll)
-            if fc.name in ("type_text", "press_hotkey", "press_key", "click_element", "click_tag"):
+            # Active OS actions: execute fast, capture ONLY ONCE at the end of the batch!
+            if fc.name in ("click", "click_tag", "click_element", "type_text", "press_hotkey", "press_key"):
                 await asyncio.to_thread(self._ensure_external_focus)
 
-            self.ui.set_status(f"Chạy: {fc.name}", "#f97316")
+            self.ui.set_status(f"Chạy: {fc.name[:9]}", "#f97316")
             self.ui.set_action(label)
             print(f"\n[ACTION] {fc.name}({args})")
 
-            if fc.name == "click" and str(args.get("target", "")).strip():
-                target_desc = str(args["target"]).strip()
-                hint_x = args.get("x")
-                hint_y = args.get("y")
-                await asyncio.to_thread(self._ensure_external_focus)
-
-                resolved_px = None
-                resolved_by = "raw_coords"
-                ground_info = {}
-
-                # Tier 1: Fast Vision Grounding on crisp unobstructed screenshot (native 2D box_2d)
-                if self.grounder.enabled:
-                    self.ui.set_status("Khóa mục tiêu...", "#22c55e")
-                    clean_jpg = await asyncio.to_thread(self.capturer.capture_clean_jpeg, 1600, 80)
-                    g_res = await asyncio.to_thread(
-                        self.grounder.locate,
-                        target_desc,
-                        clean_jpg,
-                        hint_x,
-                        hint_y,
-                    )
-                    if g_res.get("found"):
-                        gx, gy = g_res["x"], g_res["y"]
-                        b = g_res["box_2d"]  # [ymin, xmin, ymax, xmax]
-                        p1 = self.controller.norm_to_pixel(b[1], b[0])
-                        p2 = self.controller.norm_to_pixel(b[3], b[2])
-                        self.ui.flash_grounding_box(p1[0], p1[1], p2[0], p2[1], label=g_res.get("label", target_desc))
-                        resolved_px = self.controller.norm_to_pixel(gx, gy)
-                        resolved_by = f"vision_ground({g_res.get('ground_ms', 0)}ms)"
-                        ground_info = {"grounded_norm": [gx, gy], "box_2d": b}
-                    else:
-                        print(f"[WARN] Vision grounder miss for {target_desc!r}: {g_res.get('reason')}")
-
-                # Tier 2: UIA exact match fallback if vision grounder missed
-                if resolved_px is None:
-                    uia_hit = await asyncio.to_thread(
-                        find_ui_element,
-                        target_desc,
-                        "",
-                        0,
-                        self.monitor_index,
-                    )
-                    if uia_hit.get("status") == "ok" and "pixel" in uia_hit:
-                        resolved_px = tuple(uia_hit["pixel"])
-                        resolved_by = "uia_fallback"
-                        ground_info = {"element_name": uia_hit.get("name"), "grounded_norm": uia_hit.get("norm")}
-
-                # Tier 3: Raw (x, y) fallback
-                if resolved_px is None and hint_x is not None and hint_y is not None:
-                    resolved_px = self.controller.norm_to_pixel(hint_x, hint_y)
-
-                prev_win = get_active_window_title()
-                t_exec = time.perf_counter()
-                if resolved_px is not None:
-                    self.ui.show_ai_cursor(resolved_px[0], resolved_px[1])
-                    self.ui.flash_click(resolved_px[0], resolved_px[1], button=args.get("button", "left"))
-                    result = await asyncio.to_thread(
-                        self.controller.click_pixel,
-                        resolved_px[0],
-                        resolved_px[1],
-                        args.get("button", "left"),
-                        int(args.get("clicks", 1)),
-                    )
-                    result["target"] = target_desc
-                    result["locator"] = resolved_by
-                    result.update(ground_info)
-                else:
-                    result = {"status": "error", "error": f"Could not locate target: {target_desc}"}
-                exec_ms = int((time.perf_counter() - t_exec) * 1000)
-                self._track_external_window()
-                self._recent_actions.append(label)
-            elif fc.name == "click_tag":
+            t_exec = time.perf_counter()
+            if fc.name == "click_tag":
                 tid = int(args.get("id", -1))
                 el = self._som_elements.get(tid)
                 if not el:
-                    result = {
-                        "status": "error",
-                        "error": f"Tag #{tid} not found. Call tag_ui_elements() first.",
-                        "active_window": get_active_window_title(),
-                    }
-                    print(f"[RESULT] {result}")
-                    func_responses.append(
-                        types.FunctionResponse(id=fc.id, name=fc.name, response=result)
+                    result = {"status": "error", "error": f"Tag #{tid} not found. Call tag_ui_elements() first."}
+                else:
+                    px, py = el["pixel"]
+                    self.ui.show_ai_cursor(px, py)
+                    self.ui.flash_click(px, py, button=args.get("button", "left"))
+                    result = await asyncio.to_thread(
+                        self.controller.click_pixel,
+                        px,
+                        py,
+                        args.get("button", "left"),
+                        int(args.get("clicks", 1)),
                     )
-                    continue
-                px, py = el["pixel"]
-                self.ui.show_ai_cursor(px, py)
-                self.ui.flash_click(px, py, button=args.get("button", "left"))
-                prev_win = get_active_window_title()
-                t_exec = time.perf_counter()
-                result = await asyncio.to_thread(
-                    self.controller.click_pixel,
-                    px,
-                    py,
-                    args.get("button", "left"),
-                    int(args.get("clicks", 1)),
-                )
-                result["tag_id"] = tid
-                result["element_name"] = el["name"]
-                result["element_type"] = el["type"]
-                result["norm"] = [el["x"], el["y"]]
-                exec_ms = int((time.perf_counter() - t_exec) * 1000)
-                self._track_external_window()
-                self._recent_actions.append(label)
+                    result["tag_id"] = tid
+                    result["element_name"] = el["name"]
             else:
                 if fc.name in ("click", "move_mouse") and "x" in args and "y" in args:
                     px, py = self.controller.norm_to_pixel(args["x"], args["y"])
@@ -618,54 +554,50 @@ class SkyDuckRuntime:
                     if fc.name == "click":
                         self.ui.flash_click(px, py, button=args.get("button", "left"))
                 elif fc.name == "drag" and all(k in args for k in ("x1", "y1", "x2", "y2")):
-                    px1, py1 = self.controller.norm_to_pixel(args["x1"], args["y1"])
-                    px2, py2 = self.controller.norm_to_pixel(args["x2"], args["y2"])
-                    self.ui.flash_drag(px1, py1, px2, py2)
-                    self.ui.show_ai_cursor(px2, py2)
+                    p1 = self.controller.norm_to_pixel(args["x1"], args["y1"])
+                    p2 = self.controller.norm_to_pixel(args["x2"], args["y2"])
+                    self.ui.flash_drag(p1[0], p1[1], p2[0], p2[1])
+                    self.ui.show_ai_cursor(p2[0], p2[1])
 
-                prev_win = get_active_window_title()
-                t_exec = time.perf_counter()
                 result = await asyncio.to_thread(self.controller.execute, fc.name, args)
-                exec_ms = int((time.perf_counter() - t_exec) * 1000)
-                self._track_external_window()
-                self._recent_actions.append(label)
-
-                # Show AI cursor & ripple on exact pixel clicked by UIA click_element
                 if fc.name == "click_element" and result.get("status") == "ok" and "pixel" in result:
                     px, py = result["pixel"]
                     self.ui.show_ai_cursor(px, py)
                     self.ui.flash_click(px, py, button=args.get("button", "left"))
 
-            if fc.name == "open_app":
-                timeout, poll, settle = 1.8, 0.06, 0.22
-            elif fc.name == "wait":
-                timeout, poll, settle = 0.15, 0.05, 0.05
-            elif fc.name in ("click", "click_tag", "click_element", "press_hotkey", "drag") or args.get("press_enter"):
-                timeout, poll, settle = 1.3, 0.05, 0.12
-            elif fc.name in ("move_mouse", "scroll"):
-                timeout, poll, settle = 0.30, 0.05, 0.07
+            exec_ms = int((time.perf_counter() - t_exec) * 1000)
+            self._track_external_window()
+            self._recent_actions.append(label)
+            needs_post_capture = True
+            last_os_call_name = fc.name
+            last_os_args = args
+            print(f"[RESULT] {result}  [PERF exec={exec_ms}ms]")
+            func_responses.append(types.FunctionResponse(id=fc.id, name=fc.name, response=result))
+
+        # Capture ONLY ONE settled frame after the entire tool_call batch (no per-step capture overhead)
+        if needs_post_capture and post_frame_jpg is None:
+            if last_os_call_name == "open_app":
+                timeout, poll, settle = 1.6, 0.06, 0.20
+            elif last_os_call_name == "wait":
+                timeout, poll, settle = 0.12, 0.04, 0.04
+            elif last_os_call_name in ("click", "click_tag", "click_element", "press_hotkey", "drag") or last_os_args.get("press_enter"):
+                timeout, poll, settle = 1.1, 0.05, 0.12
             else:
                 timeout, poll, settle = 0.22, 0.04, 0.05
 
-            # Zero-double-grab: wait for settle and encode the final settled frame directly.
             t_wait = time.perf_counter()
             wait_reason, post_frame_jpg = await asyncio.to_thread(
                 self.capturer.wait_and_capture_jpeg,
-                prev_win,
+                prev_win_before_batch,
                 timeout,
                 poll,
                 1.5,
                 settle,
+                True,
+                True,
             )
             wait_ms = int((time.perf_counter() - t_wait) * 1000)
-
-            result["active_window"] = get_active_window_title()
-            result["ui_wait"] = wait_reason
-            print(f"[RESULT] {result}  [PERF exec={exec_ms}ms wait+enc={wait_ms}ms]")
-
-            func_responses.append(
-                types.FunctionResponse(id=fc.id, name=fc.name, response=result)
-            )
+            print(f"[PERF] batch_wait+enc={wait_ms}ms ({wait_reason})")
 
         if post_frame_jpg is not None:
             await self._send_jpeg_bytes(session, post_frame_jpg)
@@ -673,7 +605,7 @@ class SkyDuckRuntime:
 
         await session.send_tool_response(function_responses=func_responses)
         if not self._task_cancelled:
-            self.ui.set_status("Đang quan sát...", "#22c55e")
+            self.ui.set_status("Quan sát", "#22c55e")
 
     async def _receive_loop(self, session, session_stop: asyncio.Event):
         try:
@@ -682,7 +614,6 @@ class SkyDuckRuntime:
                     if self.stop_event.is_set() or session_stop.is_set():
                         break
 
-                    # Track session resumption handle for seamless reconnects
                     sru = getattr(response, "session_resumption_update", None)
                     if sru and getattr(sru, "resumable", False) and getattr(sru, "new_handle", None):
                         self._resumption_handle = sru.new_handle
@@ -721,16 +652,17 @@ class SkyDuckRuntime:
                                 print()
                                 self._turn_had_text = False
                             if self.paused:
-                                self.ui.set_status("Đang tạm dừng", "#eab308")
+                                self.ui.set_status("Tạm dừng", "#eab308")
                             else:
                                 self.ui.set_status("Sẵn sàng", "#22c55e")
-                                # Delay auto-focus slightly so it never interrupts a quick follow-up tool call.
                                 if self.ui.auto_focus and not self._task_cancelled:
                                     self._track_external_window()
+
                                     async def _delayed_focus():
                                         await asyncio.sleep(0.32)
                                         if not self._busy and not self.paused and self.ui.auto_focus:
                                             self.ui.focus_input()
+
                                     asyncio.create_task(_delayed_focus())
 
                     if response.tool_call and response.tool_call.function_calls:
@@ -770,7 +702,7 @@ class SkyDuckRuntime:
             session_stop = asyncio.Event()
             connected_ok = False
             try:
-                self.ui.set_status("Đang kết nối...", "#eab308")
+                self.ui.set_status("Kết nối...", "#eab308")
                 mode_tag = "resuming" if self._resumption_handle else "fresh"
                 print(f"\n[CONNECTING] Model: {model} ({mode_tag})")
                 async with client.aio.live.connect(model=model, config=config) as session:
@@ -782,12 +714,11 @@ class SkyDuckRuntime:
 
                     if reconnect_count == 0:
                         self.ui.show_chat_bubble(
-                            "Đã sẵn sàng (UIA + Zoom + DXGI). Nhập yêu cầu bên dưới.",
+                            "Live Stream sẵn sàng. Nhập yêu cầu bên dưới.",
                             action_tag="online",
-                            fade_ms=4500,
+                            fade_ms=4000,
                         )
                     elif not self._resumption_handle and self._recent_actions:
-                        # Fallback rolling context injection if session resumed without handle
                         summary = (
                             f"[CONTEXT_RESTORED] Kết nối vừa khôi phục. "
                             f"Mục tiêu gần nhất: {self._last_user_cmd!r}. "
@@ -840,31 +771,24 @@ class SkyDuckRuntime:
                     return
 
                 if is_quota and model != "gemini-live-1":
-                    print("[WARN] Quota exceeded on %s -> falling back to gemini-live-1" % model)
                     override_model = "gemini-live-1"
-                    self.ui.set_status("Đổi sang live-1", "#eab308")
-                    self.ui.show_chat_bubble(
-                        f"{model} hết quota, tự chuyển về gemini-live-1...",
-                        action_tag="fallback",
-                        fade_ms=5000,
-                    )
+                    self.ui.set_status("Đổi live-1", "#eab308")
                     await asyncio.sleep(1.0)
                     continue
 
                 if is_quota:
                     self._set_busy(False)
-                    self.ui.set_status("Hết quota API", "#ef4444")
+                    self.ui.set_status("Hết quota", "#ef4444")
                     self.ui.show_chat_bubble(
-                        "API key đã hết quota/billing cho Gemini Live. Vui lòng kiểm tra gói API hoặc đổi key trong .env.",
+                        "API key đã hết quota/billing cho Gemini Live. Vui lòng kiểm tra gói API trong .env.",
                         action_tag="quota_error",
                         fade_ms=20000,
                     )
-                    print("[ERROR] Stopping reconnect loop due to API quota/billing limit.")
                     return
 
             if not self.stop_event.is_set():
                 self._set_busy(False)
-                self.ui.set_status(f"Thử lại ({int(backoff_sec)}s)...", "#eab308")
+                self.ui.set_status(f"Thử lại {int(backoff_sec)}s", "#eab308")
                 await asyncio.sleep(backoff_sec)
                 if not connected_ok:
                     backoff_sec = min(30.0, backoff_sec * 2.0)

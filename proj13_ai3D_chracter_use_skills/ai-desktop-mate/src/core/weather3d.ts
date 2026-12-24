@@ -1,5 +1,12 @@
 import * as THREE from 'three';
-import { SnowSpirit } from './snowSpirit';
+import {
+  SnowSpirit,
+  computeSnowmanMeltProgress,
+  getSnowmanMeltSchedule,
+  setSnowmanMeltSchedule,
+} from './snowSpirit';
+
+export { computeSnowmanMeltProgress, getSnowmanMeltSchedule, setSnowmanMeltSchedule };
 import { scene } from './scene';
 import { appState } from './state';
 import {

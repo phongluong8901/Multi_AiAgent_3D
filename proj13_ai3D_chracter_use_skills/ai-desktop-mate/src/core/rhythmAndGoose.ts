@@ -17,6 +17,10 @@ import { createCloneMicroDuckMesh } from '../characters/characterRig';
 import { isDesktopIconTaskActive } from '../physics/desktopIconInteract';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
 import { isP2pSessionActive } from './p2pArenaBridge';
+import { isAnimationOverlayActive, stopAllClips } from './animationBinder';
+import { hasActiveActionProps3D } from './props3d';
+import { cancelWindowSwing, isWindowSwingActive } from '../physics/windowSwing';
+import { isRlArena3dActive, stopRlArena3d } from './rlArenaBridge';
 
 interface FootprintItem {
   mesh: THREE.Group;
@@ -565,8 +569,39 @@ function spawnLaserBolt(
   });
 }
 
-export function triggerTerritoryDefenseMode(_manual = true, forcedType?: 'sword' | 'ufo') {
+function isAnotherEffectBusyForTerritory(): boolean {
+  return (
+    isDesktopIconTaskActive() ||
+    isWaterPoolActive() ||
+    isWindowSwingActive() ||
+    isRlArena3dActive() ||
+    isAnimationOverlayActive() ||
+    hasActiveActionProps3D() ||
+    isP2pSessionActive() ||
+    appState.activeWindowTask !== null ||
+    appState.foodTarget !== null ||
+    appState.isMapInfiltrationActive ||
+    appState.isEdgePeekMode ||
+    appState.isMigratedOut ||
+    appState.quietCompanionMode ||
+    appState.state !== 'IDLE'
+  );
+}
+
+export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' | 'ufo') {
   if (isDesktopIconTaskActive() || appState.state === 'DRAGGING') return;
+  if (!manual && (territoryState !== null || isAnotherEffectBusyForTerritory())) {
+    return;
+  }
+  if (manual) {
+    stopAllClips();
+    if (isWindowSwingActive()) {
+      cancelWindowSwing();
+    }
+    if (isRlArena3dActive()) {
+      stopRlArena3d(false);
+    }
+  }
   if (isWaterPoolActive()) {
     triggerStopSwimming(false);
   }
@@ -1030,7 +1065,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     }
   }
 
-  // 4. Thỉnh thoảng có vịt lạ lẻn vào lãnh thổ để bảo vệ màn hình
+  // 4. Thỉnh thoảng có vịt lạ lẻn vào lãnh thổ để bảo vệ màn hình (chỉ chạy khi không có hiệu ứng nào khác đang diễn ra)
   if (
     canRunAmbient &&
     appState.autoRoamEnabled &&
@@ -1038,8 +1073,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     appState.isAutoBehaviorEnabled('territory_defense') &&
     !territoryState &&
     territoryCooldown <= 0 &&
-    !isDesktopIconTaskActive() &&
-    appState.state === 'IDLE'
+    !isAnotherEffectBusyForTerritory()
   ) {
     triggerTerritoryDefenseMode(false);
   }
