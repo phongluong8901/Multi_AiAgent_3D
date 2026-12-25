@@ -722,6 +722,95 @@ export function toggleAnimationManager(force?: boolean, tab?: typeof currentTab)
   window.setTimeout(() => syncHitboxToRust(true), 30);
 }
 
+function normalizeViSearch(text: string): string {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function bindActionsSearchBar(actionsPane: HTMLElement) {
+  const input = actionsPane.querySelector<HTMLInputElement>('#anim-actions-search');
+  const clearBtn = actionsPane.querySelector<HTMLButtonElement>('#btn-anim-actions-search-clear');
+  const countEl = actionsPane.querySelector<HTMLElement>('#anim-actions-search-count');
+  if (!input || input.dataset.boundSearch === '1') return;
+  input.dataset.boundSearch = '1';
+
+  const applyFilter = () => {
+    const rawQ = input.value || '';
+    const q = normalizeViSearch(rawQ);
+    const tokens = q ? q.split(' ').filter(Boolean) : [];
+    if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
+
+    const sections = Array.from(actionsPane.querySelectorAll<HTMLElement>('.anim-actions-grid > .section-block'));
+    let matchedCount = 0;
+    let totalCount = 0;
+
+    for (const sec of sections) {
+      // Respect hidden robot-specific sections (e.g. Orion section when MicroDuck is active)
+      if (!sec.dataset.baseHiddenChecked) {
+        sec.dataset.baseHiddenChecked = '1';
+      }
+      const isOrion = sec.id === 'panel-orion-ik-section';
+      const isRl = sec.id === 'panel-microduck-rl-section';
+      const buttons = Array.from(sec.querySelectorAll<HTMLButtonElement>('.action-btn'));
+      if (buttons.length === 0) continue;
+
+      const secLabel = normalizeViSearch(sec.querySelector('.section-label')?.textContent || '');
+      let secMatches = 0;
+      for (const btn of buttons) {
+        totalCount++;
+        const hay = normalizeViSearch(
+          `${btn.textContent || ''} ${btn.title || ''} ${btn.dataset.searchTags || ''} ${btn.dataset.rlSkill || ''} ${btn.dataset.playClip || ''} ${secLabel}`
+        );
+        const ok = tokens.length === 0 || tokens.every((t) => hay.includes(t));
+        btn.style.display = ok ? '' : 'none';
+        if (ok) {
+          secMatches++;
+          matchedCount++;
+        }
+      }
+
+      if (tokens.length === 0) {
+        if (!isOrion && !isRl) {
+          sec.style.display = '';
+        } else if (sec.dataset.searchHid === '1') {
+          sec.style.display = '';
+          delete sec.dataset.searchHid;
+        }
+      } else {
+        if (secMatches > 0) {
+          if (sec.style.display === 'none' && !isOrion && !isRl) {
+            sec.style.display = '';
+          }
+          if (sec.dataset.searchHid === '1') {
+            sec.style.display = '';
+            delete sec.dataset.searchHid;
+          }
+        } else if (sec.style.display !== 'none') {
+          sec.style.display = 'none';
+          sec.dataset.searchHid = '1';
+        }
+      }
+    }
+
+    if (countEl) {
+      countEl.textContent = tokens.length > 0 ? `${matchedCount} kết quả` : `${totalCount} mục`;
+    }
+  };
+
+  input.addEventListener('input', applyFilter);
+  clearBtn?.addEventListener('click', () => {
+    input.value = '';
+    applyFilter();
+    input.focus();
+  });
+  applyFilter();
+}
+
 export function initAnimationManagerUi() {
   if (!$('anim-manager-modal')) {
     const host = $('anim-manager-modal-host') || $('app-ui');
@@ -740,6 +829,7 @@ export function initAnimationManagerUi() {
     } else if (!actionsPane.firstElementChild) {
       actionsPane.innerHTML = rightActionControlsInnerHtml;
     }
+    bindActionsSearchBar(actionsPane);
   }
   const modal = $('anim-manager-modal');
   if (!modal) return;

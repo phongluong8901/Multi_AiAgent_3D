@@ -21,6 +21,7 @@ import { isAnimationOverlayActive, stopAllClips } from './animationBinder';
 import { hasActiveActionProps3D } from './props3d';
 import { cancelWindowSwing, isWindowSwingActive } from '../physics/windowSwing';
 import { isRlArena3dActive, stopRlArena3d } from './rlArenaBridge';
+import { cancelFetchBall3D, isFetchBallActive } from './fetchBall3d';
 
 interface FootprintItem {
   mesh: THREE.Group;
@@ -575,6 +576,7 @@ function isAnotherEffectBusyForTerritory(): boolean {
     isWaterPoolActive() ||
     isWindowSwingActive() ||
     isRlArena3dActive() ||
+    isFetchBallActive() ||
     isAnimationOverlayActive() ||
     hasActiveActionProps3D() ||
     isP2pSessionActive() ||
@@ -600,6 +602,9 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
     }
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
+    }
+    if (isFetchBallActive()) {
+      cancelFetchBall3D();
     }
   }
   if (isWaterPoolActive()) {

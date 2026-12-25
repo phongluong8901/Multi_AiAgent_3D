@@ -1,10 +1,5 @@
-/**
- * Universal Sub-Formula 2D/3D Simulation Resolver for Master Math Studio.
- * Maps every formula in every lesson's formula sheet to its exact, mathematically
- * accurate Three.js 2D/3D visual proof model with 100% live-wired parameter keys.
- * Strictly zero emojis.
- */
-
+import { foundationModel } from './foundationSurfaces';
+import { formulaPlot } from './formulaAlgebra';
 import type {
   MathCameraPreset,
   MathFormulaEntry,
@@ -14,6 +9,7 @@ import type {
 } from './types';
 
 export interface ResolvedFormulaSim {
+  shared?: boolean;
   sandboxKind: MathSandboxKind;
   sandboxVariant: string;
   defaultCamera: MathCameraPreset;
@@ -86,28 +82,22 @@ function makeIntegralLabSim(
 function buildLessonFallbackSim(
   lesson: MathLessonItem,
   entry: MathFormulaEntry,
-  entryIndex: number
+  _entryIndex: number
 ): ResolvedFormulaSim {
   const preset: Record<string, number> = {};
   for (const p of lesson.params) {
     preset[p.key] = p.defaultValue;
   }
-  const adjustable = lesson.params.filter((p) => p.max > p.min);
-  if (adjustable.length > 0) {
-    const target = adjustable[entryIndex % adjustable.length];
-    const fractions = [0.25, 0.55, 0.78, 0.4, 0.88, 0.65];
-    const frac = fractions[entryIndex % fractions.length];
-    const raw = target.min + (target.max - target.min) * frac;
-    const snapped = Math.round((raw - target.min) / target.step) * target.step + target.min;
-    preset[target.key] = Number(Math.max(target.min, Math.min(target.max, snapped)).toFixed(4));
-  }
+  const plot = (lesson.grade<=5 ? foundationModel(entry.name) : null) ?? formulaPlot(entry);
+  if (plot) return plot;
   return {
+    shared:true,
     sandboxKind: lesson.sandboxKind,
     sandboxVariant: lesson.sandboxVariant,
     defaultCamera: lesson.defaultCamera || '3d',
     params: lesson.params,
     preset,
-    sandboxHint: `Đang mô phỏng công thức: ${entry.name}. Kéo các thanh trượt để kiểm chứng trực quan.`,
+    sandboxHint: `Mô hình chung của bài ${lesson.title}. Mở Gia sư để dựng mô hình riêng cho ${entry.name}.`,
   };
 }
 
@@ -2603,6 +2593,6 @@ export function resolveSubFormulaSim(
     };
   }
 
-  // Universal fallback: drives the lesson's own tailored 2D/3D engine with a distinct preset
+  // Thử dựng trực tiếp từ biểu thức trước khi chọn mô hình chung.
   return buildLessonFallbackSim(lesson, entry, entryIndex);
 }

@@ -816,7 +816,8 @@ fn has_linux_context(norm_query: &str) -> bool {
     [
         "linux", "ubuntu", "debian", "wsl", "systemd", "systemctl", "nginx", "ufw",
         "crontab", "journalctl", "journald", "sshd", "tailscale", "wireguard", "chmod",
-        "chown", "rsync", "lsblk", "ttyusb", "i2c",
+        "chown", "rsync", "lsblk", "ttyusb", "i2c", "gnome", "gsettings", "sysctl",
+        "apt-get", "apt-cache", "dpkg", "vmstat", "meminfo", "/proc/", "ubu_", "flatpak",
     ]
     .iter()
     .any(|kw| norm_query.contains(kw))
@@ -920,6 +921,7 @@ fn domain_hint_bonus(tool_prefix: &str, norm_goal: &str) -> f64 {
         ("web_virtual_list_merger", &["virtual list", "infinite scroll", "gop danh sach ao"], 4.8),
         ("web_visual_diff_comparator", &["visual diff", "so sanh dom", "dom snapshot", "khac biet giao dien"], 5.0),
         ("web_vitals_ssl_sla_auditor", &["web vitals", "ssl cert", "chung chi ssl", "sla web", "bao mat web"], 5.2),
+        ("mcp_linux_ubuntu", &["linux", "ubuntu", "wsl", "dpkg", "apt-get", "sysctl", "systemd", "gnome"], 3.4),
         ("mcp_web_dev", &["next.js", "nextjs", "react", "tailwind", "shadcn", "css", "html", "frontend", "web dev", "component", "landing page", "fastapi", "graphql", "websocket", "pwa", "seo", "a11y", "lighthouse"], 3.4),
         ("mcp_computer_vision", &["computer vision", "opencv", "yolo", "object detection", "segmentation", "ocr", "nhan dien anh", "xu ly anh", "camera", "pose estimation", "face detection", "sam2", "depth estimation", "train anh", "training anh", "trainning anh", "phan loai anh", "huan luyen anh"], 3.8),
         ("mcp_llm_vlm", &["llm", "vlm", "rag", "embedding", "fine-tune", "finetune", "lora", "vllm", "ollama", "gguf", "quantization", "prompt engineering", "token count", "eval benchmark", "multimodal"], 3.8),
@@ -1056,7 +1058,7 @@ fn route_entries_bm25_cached(
         return (Vec::new(), Vec::new());
     }
     let full_norm = normalize_vi_ascii(query);
-    let linux_ok = has_linux_context(&full_norm);
+    let linux_ok = cfg!(target_os = "linux") || has_linux_context(&full_norm);
     let sub_goals = split_sub_goals(query);
     let n_docs = entries.len() as f64;
     let df = &cache.df;
@@ -1074,7 +1076,11 @@ fn route_entries_bm25_cached(
 
         for (idx, e) in entries.iter().enumerate() {
             // OS-Affinity Guard: suppress linux_* skills on Windows unless query explicitly mentions Linux/DevOps
-            if (e.pack == "automationLinux_skills" || e.module_name.starts_with("skill_linux_")) && !linux_ok {
+            if (e.pack == "automationLinux_skills"
+                || e.module_name == "linux_ubuntu"
+                || e.module_name.starts_with("skill_linux_"))
+                && !linux_ok
+            {
                 continue;
             }
             let prefix = e.tool_name.split("__").next().unwrap_or(&e.tool_name);
@@ -1154,6 +1160,13 @@ pub fn infer_capability_group(entry: &PackSkillEntry) -> String {
     let low_pack = entry.pack.to_ascii_lowercase();
     let low_desc = entry.description.to_ascii_lowercase();
 
+    // Tên chỉ số Linux hay phần XML có thể chứa "drive", "sheet" hoặc "schedule".
+    if low_pack == "mcp_linux_ubuntu" {
+        return "linux_ubuntu".to_string();
+    }
+    if low_pack == "mcp_pc" && low_name.contains("_inspect_") {
+        return "pc_system".to_string();
+    }
     if low_name.contains("gmail") || low_name.contains("email") || low_desc.contains("gmail") {
         return "google_mail".to_string();
     }

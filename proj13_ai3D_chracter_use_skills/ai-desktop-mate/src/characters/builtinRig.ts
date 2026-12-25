@@ -57,6 +57,8 @@ import {
   getSitTargetFlag,
   isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
+  isRlPolicyLoaded,
+  preloadRlPolicy,
   resetMicroDuckRl,
   setRlCommand,
   setRlHardwareMode,
@@ -247,10 +249,23 @@ export function triggerRealMicroDuckSkill(
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
     setRlCommand({ vx: appState.microduckRollersMode ? 0.52 : 0.26, vy: 0, wz: 0 });
   } else if (policy === 'running') {
-    appState.rlManualOverrideTimer = durationSec ?? (appState.microduckRollersMode ? 3.5 : 3.0);
-    appState.setState('WALKING');
-    setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: durationSec ?? (appState.microduckRollersMode ? 3.4 : 2.8) });
-    setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
+    const dur = durationSec ?? (appState.microduckRollersMode ? 3.5 : 3.0);
+    const launchSprint = () => {
+      appState.rlManualOverrideTimer = dur;
+      appState.setState('WALKING');
+      setRlPolicy('running', {
+        autoReturnPolicy: 'stand',
+        durationSec: durationSec ?? (appState.microduckRollersMode ? 3.4 : 3.2),
+      });
+      setRlCommand({ vx: appState.microduckRollersMode ? 0.76 : 0.50, vy: 0, wz: 0 });
+    };
+    if (!appState.microduckRollersMode && !isRlPolicyLoaded('running')) {
+      void preloadRlPolicy('running').then((ok) => {
+        if (ok) launchSprint();
+      });
+    } else {
+      launchSprint();
+    }
   } else if (policy === 'stand') {
     appState.rlManualOverrideTimer = 0;
     appState.setState('IDLE');

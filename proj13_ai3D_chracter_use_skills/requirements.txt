@@ -17,6 +17,7 @@ websocket-client>=1.8.0
 
 # Document, Tabular Analysis, Charts & Export
 pypdf>=5.0.0
+sympy>=1.13,<2
 markitdown>=0.1.0
 youtube-transcript-api>=0.6.2
 pandas>=2.2.0

@@ -11,6 +11,7 @@
  */
 
 import * as THREE from 'three';
+import { drawPlot } from './mathCurriculum/functionPlot';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MathCameraPreset, MathLessonItem } from './mathCurriculum/types';
 
@@ -57,6 +58,8 @@ export function getSandboxDimensionSpec(
   variant: string,
   params?: Record<string, number>
 ): SandboxDimensionSpec {
+  if (/^(surface|path):/.test(variant)) return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
+  if (/^(curve|field|polar):/.test(variant)) return {is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
   if (kind === 'blocks_3d' && variant === 'sum_cubes_squares') {
     return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
   }
@@ -542,6 +545,9 @@ export class MasterMathSandbox3D {
 
   public renderLesson(lesson: MathLessonItem, params: Record<string, number>): SandboxRenderResult {
     disposeGroup(this.contentGroup);
+    const surface=lesson.sandboxVariant?.startsWith('surface:');
+    this.contentGroup.scale.setScalar(surface ? .82 : 1);
+    this.contentGroup.position.y=surface ? .4 : 0;
 
     if (!this.isWebGlAvailable) {
       return {
@@ -580,7 +586,14 @@ export class MasterMathSandbox3D {
         res = this.buildCircle3D(lesson.sandboxVariant, params);
         break;
       case 'function_3d':
-        res = this.buildFunction3D(lesson.sandboxVariant, params);
+        res = /^(surface|path|field|curve|polar):/.test(lesson.sandboxVariant)
+          ? drawPlot(this.contentGroup,lesson.sandboxVariant,lesson.params,params,this.theme==='dark')
+          : this.buildFunction3D(lesson.sandboxVariant, params);
+        if (lesson.sandboxVariant.startsWith('surface:')) {
+          this.makeLabel('x',new THREE.Vector3(3.8,-1.4,3.5),'#1856ac');
+          this.makeLabel('y',new THREE.Vector3(-3.85,-1.4,-3.8),'#047857');
+          this.makeLabel('F',new THREE.Vector3(-3.5,3.65,3.5),'#963a15');
+        }
         break;
       case 'inequality_3d':
         res = this.buildInequality3D(lesson.sandboxVariant, params);

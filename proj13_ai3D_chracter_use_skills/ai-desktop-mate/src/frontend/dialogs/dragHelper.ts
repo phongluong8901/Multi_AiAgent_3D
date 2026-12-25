@@ -1,128 +1,42 @@
 import { appState } from '../../core/state';
 
-// Các bảng gọn dùng chung tọa độ đã nội suy của vịt. Cửa sổ làm việc lớn vẫn neo tại chỗ.
-const sidePanels = new Set(['speech-bubble','left-telemetry-panel','right-action-panel']);
-const compact = new Set(['studio-panel','pc-control-modal','long-memory-panel','notification-panel',
-  'tarot-modal','ocr-translate-modal','smart-dropzone-modal','tool-forge-modal','p2p-arena-panel']);
-const following = new Set<HTMLElement>();
-const pinned = (el:HTMLElement) => el.classList.contains('dialog-dragged');
-const clamp = (value:number, max:number) => Math.max(10,Math.min(value,max));
-
-export function followDialogs(x:number, y:number, scale:number) {
-  if (!following.size) return false;
-  const vw = innerWidth, vh = innerHeight;
-  const gap = Math.max(58, Math.min(140, 70 * scale));
-  const bubble = appState.isBubbleVisible ? document.getElementById('speech-bubble')?.getBoundingClientRect() : null;
-  let changed = false;
-  for (const el of following) {
-    if (pinned(el) || !el.isConnected || el.matches(':hover, :focus-within')) continue;
-    const w = el.offsetWidth, h = el.offsetHeight;
-    if (!w || !h) continue;
-    const right = x + gap, left = x - gap - w;
-    const leftFits = left >= 10, rightFits = right + w <= vw - 10;
-    const prev = el.dataset.followSide;
-    let side = prev || (bubble && bubble.left > x ? 'left' : 'right');
-    // Chỉ đổi bên khi cần. Không nhảy qua lại nếu vịt đi sát ranh giới.
-    if (!rightFits && leftFits) side='left';
-    if (!leftFits && rightFits) side='right';
-    if (leftFits && rightFits && bubble && bubble.width) {
-      side = bubble.left > x ? 'left' : 'right';
-    }
-    el.dataset.followSide = side;
-    const bothTight = !leftFits && !rightFits;
-    const px = clamp(bothTight ? (vw-w)/2 : side==='left' ? left : right, vw-w-10);
-    const py = clamp(y - 90*scale - h*.53,vh-h-10);
-    const sig = Math.round(px)+','+Math.round(py);
-    if (el.dataset.followPos === sig) continue;
-    el.dataset.followPos = sig;
-    // Các modal dùng translate(-50%, -50%) cho cả hiệu ứng bật lên.
-    el.style.left = Math.round(px+w/2)+'px';
-    el.style.top = Math.round(py+h/2)+'px';
-    changed=true;
-  }
-  return changed;
-}
-
-let nextDialogZ = 10032;
+// Chat và bảng cảnh báo nhận tọa độ nội suy từ updateUiPosition.
+const anchored = new Set(['speech-bubble', 'left-telemetry-panel', 'sticky-notes-widget']);
 const managed = new Set<HTMLElement>();
-function positionDialog(el: HTMLElement, sync: (force:boolean)=>void, resizeOnly = false) {
-  if (!el.isConnected || !el.offsetWidth || !el.offsetHeight || el.id === 'speech-bubble') return;
-  const style = getComputedStyle(el);
-  if (style.position !== 'fixed' || style.visibility === 'hidden') return;
-  // Không dùng kích thước thu nhỏ giữa hoạt ảnh mở cửa sổ để tính vị trí cuối.
-  const spring = el.getAnimations().find(a => 'animationName' in a && a.animationName === 'modalSpringIn' && a.playState === 'running');
-  if (spring) {
-    void spring.finished.then(() => positionDialog(el,sync,resizeOnly), () => {});
-    return;
-  }
-  const box = el.getBoundingClientRect();
-  const vw = window.innerWidth, vh = window.innerHeight;
-  if (box.width >= vw - 12 || box.height >= vh - 12) return;
-  const maxX = vw - box.width - 8, maxY = vh - box.height - 8;
-  const x = Math.max(8, Math.min(maxX, box.left)), y = Math.max(8, Math.min(maxY, box.top));
-  let best = { x, y, score: Infinity };
-  if (!resizeOnly && !el.dataset.userPlaced) {
-    const obstacles = [...managed].filter(o => o !== el && o.isConnected && o.offsetWidth && !o.contains(el) && !el.contains(o))
-      .map(o => ({...o.getBoundingClientRect().toJSON(), weight: 5}));
-    for (const w of appState.openWindows.slice(0, 16)) {
-      if (!w.is_maximized && w.width > 0 && w.height > 0 && w.width*w.height < .94*vw*vh) {
-        obstacles.push({left:w.x,top:w.y,right:w.x+w.width,bottom:w.y+w.height,weight:1});
-      }
-    }
-    for (const px of [x,8,maxX,(8+maxX)/2]) for (const py of [y,8,maxY,(8+maxY)/2]) {
-      let score = (Math.abs(x-px)+Math.abs(y-py))*12;
-      for (const w of obstacles) {
-        const overlapW = Math.max(0,Math.min(px+box.width,w.right+6)-Math.max(px,w.left-6));
-        const overlapH = Math.max(0,Math.min(py+box.height,w.bottom+6)-Math.max(py,w.top-6));
-        score += w.weight * overlapW * overlapH;
-      }
-      if (score < best.score) best = {x:px,y:py,score};
-    }
-  }
-  if (Math.abs(best.x-box.left) < 1 && Math.abs(best.y-box.top) < 1) return;
-  el.classList.remove('ui-pop-in');
-  Object.assign(el.style, {left:Math.round(best.x)+'px', top:Math.round(best.y)+'px', transform:'none', right:'auto', bottom:'auto'});
-  sync(true);
+let nextDialogZ = 10032;
+
+function centerDialog(el: HTMLElement) {
+  if (anchored.has(el.id) || getComputedStyle(el).position !== 'fixed' ||
+      el.matches('.dws-maximized,.eng-expanded,.mm-expanded,.eng-minimized,.mm-minimized')) return;
+  el.classList.remove('dialog-dragged');
+  delete el.dataset.userPlaced;
+  Object.assign(el.style, {
+    left: '50%', top: '50%', right: 'auto', bottom: 'auto',
+    transform: 'translate(-50%, -50%)',
+  });
 }
 
-function trackDialog(el:HTMLElement, sync:(force:boolean)=>void) {
-  if (sidePanels.has(el.id)) return;
+function trackDialog(el: HTMLElement, sync: (force: boolean) => void) {
+  if (anchored.has(el.id)) return;
   managed.add(el);
-  const floats = compact.has(el.id);
-  const resume = () => {
-    if (floats && !pinned(el) && following.has(el)) {
-      window.dispatchEvent(new Event('duck-resume-follow'));
-    }
-  };
-  if (floats) {
-    el.addEventListener('pointerleave',resume);
-    el.addEventListener('focusout',()=>requestAnimationFrame(resume));
-  }
   let visible = false;
-  // Chỉ dàn cửa sổ khi mở. Không di chuyển theo ứng dụng khác lúc người dùng đang thao tác.
+  // Chỉ đặt lại tâm khi mở. Giữ vị trí kéo tay trong lần mở hiện tại.
   const observer = new ResizeObserver(() => {
     const open = el.offsetWidth > 0 && el.offsetHeight > 0;
-    if (floats) {
-      if (open) following.add(el); else following.delete(el);
-      if (!pinned(el)) {
-        delete el.dataset.followPos;
-        if (open && !visible) bringDialogToFront(el);
-        visible = open;
-        if (open) resume();
-        return;
-      }
-    }
     if (open && !visible) {
+      centerDialog(el);
       bringDialogToFront(el);
-      requestAnimationFrame(() => positionDialog(el, sync));
+      sync(true);
     }
-    if (open && visible) requestAnimationFrame(() => positionDialog(el,sync,true));
     visible = open;
   });
   observer.observe(el);
   window.addEventListener('resize', () => {
-    if (visible && floats && !pinned(el)) resume();
-    else if (visible) positionDialog(el, sync, true);
+    if (!visible || !el.classList.contains('dialog-dragged')) return;
+    const box = el.getBoundingClientRect();
+    el.style.left = Math.max(0, Math.min(box.left, innerWidth - box.width)) + 'px';
+    el.style.top = Math.max(0, Math.min(box.top, innerHeight - box.height)) + 'px';
+    sync(true);
   });
 }
 
@@ -359,7 +273,6 @@ export function resetDialogPositionAndSize(
   if (!dialogEl) return;
   dialogEl.classList.remove('dialog-dragged', 'dialog-resized');
   delete dialogEl.dataset.userPlaced;
-  delete dialogEl.dataset.followPos;
   dialogEl.style.left = '';
   dialogEl.style.top = '';
   dialogEl.style.right = '';
@@ -370,6 +283,7 @@ export function resetDialogPositionAndSize(
   dialogEl.style.maxHeight = '';
   dialogEl.style.transform = '';
   delete dialogEl.dataset.lastPos;
+  centerDialog(dialogEl);
   window.dispatchEvent(new Event('duck-resume-follow'));
   onSyncHitbox?.(true);
 }

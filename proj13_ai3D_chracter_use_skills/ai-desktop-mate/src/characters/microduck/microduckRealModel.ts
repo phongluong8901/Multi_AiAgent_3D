@@ -32,6 +32,7 @@ import {
   getMicroDuckVisualGeoms,
   isMicroDuckRlReady,
   type MicroDuckGeomRole,
+  type MicroDuckRivalRlFrame,
   type MicroDuckRlFrame,
 } from '../../physics/microduckRlEngine';
 
@@ -775,5 +776,116 @@ export function updateRealMicroDuckVisuals(
     eyeRingMaterial.color.lerp(new THREE.Color(targetRingHex), Math.min(1, delta * 8));
     eyeRingMaterial.emissive.copy(eyeRingMaterial.color);
     eyeRingMaterial.emissiveIntensity = appState.state === 'SLEEP' ? 0.05 : 0.25;
+  }
+}
+
+function makeMaterialForRoleDetached(
+  role: MicroDuckGeomRole,
+  rgba: [number, number, number, number],
+  matName: string
+): THREE.MeshStandardMaterial {
+  const baseColor = new THREE.Color(rgba[0], rgba[1], rgba[2]);
+  if (role === 'shell') {
+    const bodyHex = appState.duckBodyColor || '#f4f4f6';
+    const isSoft = matName.includes('jaw_soft') || matName.includes('soft_mouth');
+    const tint = isSoft
+      ? new THREE.Color(bodyHex).lerp(new THREE.Color('#e2e8f0'), 0.25)
+      : new THREE.Color(bodyHex);
+    return new THREE.MeshStandardMaterial({
+      color: tint,
+      roughness: 0.42,
+      metalness: 0.08,
+    });
+  }
+  if (role === 'accent') {
+    const accentHex = appState.duckAccentColor || '#f97316';
+    const isRing = matName.includes('noenoeil');
+    const col = isRing ? new THREE.Color(0xf59e0b) : new THREE.Color(accentHex);
+    return new THREE.MeshStandardMaterial({
+      color: col,
+      emissive: isRing ? new THREE.Color(0xf59e0b) : new THREE.Color(0x000000),
+      emissiveIntensity: isRing ? 0.28 : 0,
+      roughness: isRing ? 0.28 : 0.45,
+      metalness: isRing ? 0.25 : 0.08,
+    });
+  }
+  if (role === 'servo') {
+    return new THREE.MeshStandardMaterial({ color: 0x1e2028, roughness: 0.5, metalness: 0.18 });
+  }
+  if (role === 'metal') {
+    return new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.72 });
+  }
+  if (role === 'eye') {
+    return new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.12, metalness: 0.65 });
+  }
+  if (role === 'pcb') {
+    return new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.48, metalness: 0.22 });
+  }
+  return new THREE.MeshStandardMaterial({ color: baseColor, roughness: 0.5, metalness: 0.15 });
+}
+
+export interface RealMicroDuckRivalVisuals {
+  root: THREE.Group;
+  entries: Array<{ geomId: number; mesh: THREE.Mesh }>;
+}
+
+/**
+ * Builds the exact 70-mesh Real CAD STL MicroDuck for Duck #2 in 1v1 Soccer,
+ * driven 1:1 from its own real MuJoCo `rivalMjData` physics transforms (zero fake gait!).
+ */
+export function createRealMicroDuckRivalVisuals(): RealMicroDuckRivalVisuals | null {
+  const geoms = getMicroDuckVisualGeoms();
+  if (!geoms || geoms.length === 0) return null;
+
+  const root = new THREE.Group();
+  root.name = 'microduck_real_rival_mujoco';
+  const entries: Array<{ geomId: number; mesh: THREE.Mesh }> = [];
+  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+
+  for (const desc of geoms) {
+    const geo = new THREE.BufferGeometry();
+    const verts = permuteVerticesMjToThree(desc.vertices, MICRODUCK_METERS_TO_PX);
+    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geo.setIndex(new THREE.BufferAttribute(desc.indices, 1));
+    geo.computeVertexNormals();
+
+    const cacheKey = `${desc.role}:${desc.matName}:${desc.rgba.join(',')}`;
+    let mat = matCache.get(cacheKey);
+    if (!mat) {
+      mat = makeMaterialForRoleDetached(desc.role, desc.rgba, desc.matName);
+      matCache.set(cacheKey, mat);
+    }
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = desc.geomName;
+    root.add(mesh);
+    entries.push({ geomId: desc.geomId, mesh });
+  }
+
+  return { root, entries };
+}
+
+/**
+ * Syncs every CAD STL mesh of Duck #2 directly from its live MuJoCo physics frame
+ * in world arena space (rootXMj=0, rootYMj=0 so it sits at its real (xMj, yMj, zMj) on the pitch!).
+ */
+export function updateRealMicroDuckRivalVisuals(
+  visuals: RealMicroDuckRivalVisuals,
+  rivalFrame: MicroDuckRivalRlFrame
+) {
+  const { geomXpos, geomXmat } = rivalFrame;
+  for (let i = 0; i < visuals.entries.length; i++) {
+    const entry = visuals.entries[i];
+    const g = entry.geomId;
+    setTransformFromMj(
+      entry.mesh,
+      geomXpos[g * 3 + 0],
+      geomXpos[g * 3 + 1],
+      geomXpos[g * 3 + 2],
+      geomXmat,
+      g * 9,
+      0,
+      0
+    );
   }
 }

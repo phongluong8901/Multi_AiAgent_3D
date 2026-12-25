@@ -1,4 +1,5 @@
 from mcp.server.mcpserver import MCPServer
+from responsive_css_tools import register_responsive_css_tools
 from code_tools import register_code_tools
 from http_tools import register_http_tools
 from dev_utils_tools import register_dev_utils_tools
@@ -109,6 +110,8 @@ register_wd10_perfect_ux_qa_guards_tools(mcp)
 register_wd10_realtime_apps_patterns_tools(mcp)
 register_wd11_canvas_media_interactive_tools(mcp)
 register_wd12_ai_studio_multimodel_ui_tools(mcp)
+
+register_responsive_css_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")

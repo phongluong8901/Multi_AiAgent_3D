@@ -1,5 +1,17 @@
 {
   "servers": {
+    "math": {
+      "args": ["servers/math/server.py"],
+      "enabled": true,
+      "priority_tier": "local_preferred",
+      "default_group": "math"
+    },
+    "linux_ubuntu": {
+      "args": ["servers/linux_ubuntu/server.py"],
+      "enabled": true,
+      "priority_tier": "local_preferred",
+      "default_group": "linux_ubuntu"
+    },
     "google_workspace": {
       "args": ["servers/google_workspace/server.py"],
       "enabled": true,

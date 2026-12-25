@@ -95,6 +95,7 @@ import {
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
+import { cancelFetchBall3D, isFetchBallActive } from '../core/fetchBall3d';
 import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   cancelWindowSwing,
@@ -638,6 +639,13 @@ export function stepPhysicsAndRoam(delta: number) {
     appState.isMigratedOut ||
     (isP2pSessionActive() && appState.state !== 'DRAGGING')
   ) {
+    cancelWindowSwing();
+    return;
+  }
+
+  if (appState.state === 'DRAGGING') {
+    cancelFetchBall3D();
+  } else if (isFetchBallActive()) {
     cancelWindowSwing();
     return;
   }

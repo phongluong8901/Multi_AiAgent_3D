@@ -12,6 +12,11 @@ import {
   registerRhythmGooseSpeakCallback,
   updateRhythmAndGoose,
 } from './core/rhythmAndGoose';
+import {
+  hasFetchBallVisuals,
+  registerFetchBallSpeakCallback,
+  updateFetchBall3D,
+} from './core/fetchBall3d';
 import { updateP2pArena, isP2pSessionActive } from './core/p2pArenaBridge';
 import {
   createMicroDuckCharacter,
@@ -101,6 +106,7 @@ registerWindowSpeakCallback(speakMessage);
 registerWindowSwingSpeakCallback(speakMessage);
 registerAccessorySpeakCallback(speakMessage);
 registerRhythmGooseSpeakCallback(speakMessage);
+registerFetchBallSpeakCallback(speakMessage);
 registerContextCompanionSpeakCallback(speakMessage);
 registerAssistantCallbacks(speakMessage, triggerDance);
 
@@ -277,6 +283,7 @@ function animate() {
     isRlArena3dActive() ||
     isWindowSwingActive() ||
     hasRhythmGooseVisuals() ||
+    hasFetchBallVisuals() ||
     isP2pSessionActive() ||
     isDesktopIconTaskActive() ||
     appState.activeWindowTask !== null ||
@@ -527,6 +534,7 @@ function animate() {
 
   updateAccessoryAnimation(elapsed, delta);
   updateRhythmAndGoose(delta, elapsed);
+  updateFetchBall3D(delta, elapsed);
   updateParticles(delta);
   updateActionProps3D(delta, elapsed);
   updateWaterPool(delta, elapsed);

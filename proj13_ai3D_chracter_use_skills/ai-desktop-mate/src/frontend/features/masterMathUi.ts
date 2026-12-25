@@ -7,6 +7,10 @@
  */
 
 import '../styles/master-math-studio.css';
+import '../styles/mathWorkbench.css';
+import { createRecall } from './mathCurriculum/formulaRecall';
+import { initLab } from './mathCurriculum/mathLab';
+import { numericAnswer } from './mathCurriculum/expression';
 import { masterMathModalHtml } from '../components/masterMathModal';
 import {
   GRADE_BLUEPRINTS,
@@ -40,7 +44,7 @@ import {
 } from './masterMathCurriculum';
 import { renderInlineMath, renderMathTeX } from './mathCurriculum/mathRender';
 import {
-  initMathStepSolverBankPreload,
+  initMathStepSolverBankPreload, startLessonPractice, repeatTopic, stepContext,
   renderMathStepSolver,
 } from './mathCurriculum/mathStepSolverUi';
 import {
@@ -66,7 +70,19 @@ import {
 } from './masterMathLearningMap2d';
 import { fireAnimationTrigger } from '../../core/animationBinder';
 
+let recall:ReturnType<typeof createRecall>;
+function practiceFormula(lesson:MathLessonItem,idx:number){
+  setLeftSubTab('examples');
+  setExamplesMode('local');
+  const area=document.getElementById('mm-recall')!;
+  area.hidden=false;
+  recall(lesson,idx);
+  area.scrollIntoView({block:'nearest'});
+}
+let studioLab:ReturnType<typeof initLab>|undefined;
+
 export interface MasterMathUiDeps {
+  mathAi:()=>{apiKey:string;model:string;local:boolean;ollama:string};
   closeOthers: () => void;
   syncHitboxToRust: (force: boolean) => void;
   speakMessage: (msg: string) => void;
@@ -76,7 +92,7 @@ export interface MasterMathUiDeps {
 
 type BranchFilter = 'all' | MathBranch;
 type DifficultyFilter = 'all' | MathDifficulty;
-type LeftSubTab = 'formula' | 'proof' | 'examples' | 'catalog' | 'roadmap';
+type LeftSubTab = 'lab' | 'formula' | 'proof' | 'examples' | 'catalog' | 'roadmap';
 
 const THEME_STORAGE_KEY = 'mate_mm_theme';
 const PROGRESS_STORAGE_KEY = 'mate_mm_imo_progress_v1';
@@ -137,7 +153,7 @@ function exportFormulaSheetPdf(): void {
             <div class="f-row">
               <div class="f-name">${i + 1}. ${escapeHtml(e.name)}</div>
               <div class="f-math">${renderMathTeX(e.tex)}</div>
-              <div class="f-proof"><strong>Chứng minh (${escapeHtml(pr.method)}):</strong> ${renderInlineMath(pr.steps[0] || '')}</div>
+              <div class="f-proof"><strong>${escapeHtml(pr.method)}</strong> ${pr.steps.map(step=>renderInlineMath(step)).join("<br>")}</div>
             </div>
           `;
         })
@@ -550,7 +566,7 @@ function stopSandboxAnimation(): void {
   }
   const lbl = document.getElementById('mm-animate-label');
   const btn = document.getElementById('btn-mm-animate');
-  if (lbl) lbl.textContent = 'Mô Phỏng Động';
+  if (lbl) lbl.textContent = 'Phát';
   btn?.classList.remove('active');
 }
 
@@ -580,7 +596,7 @@ function toggleSandboxAnimation(): void {
 
   const lbl = document.getElementById('mm-animate-label');
   const btn = document.getElementById('btn-mm-animate');
-  if (lbl) lbl.textContent = 'Dừng Động';
+  if (lbl) lbl.textContent = 'Dừng';
   btn?.classList.add('active');
 
   let lastTs = performance.now();
@@ -766,11 +782,14 @@ function syncFilterButtons(): void {
 }
 
 function setLeftSubTab(tab: LeftSubTab): void {
+  if(tab!=='lab'&&activeSubFormulaSim?.idx===-1)clearSubFormulaSim();
   activeSubTab = tab;
   document.querySelectorAll<HTMLButtonElement>('[data-mm-subtab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mmSubtab === tab);
+    btn.setAttribute('aria-selected', String(btn.dataset.mmSubtab===tab));
   });
   const panes: Record<LeftSubTab, string> = {
+    lab:'mm-pane-lab',
     formula: 'mm-pane-formula',
     proof: 'mm-pane-proof',
     examples: 'mm-pane-examples',
@@ -823,7 +842,7 @@ function renderLessonPicker(): void {
         const dText = diffLabel(item.difficulty);
         const prefix =
           activeTopic !== 'all' ? `Lớp ${item.grade} &bull; ${dText}` : `${bText} &bull; ${dText}`;
-        return `<option value="${item.id}"${item.id === activeLesson.id ? ' selected' : ''}>[${prefix}] ${escapeHtml(item.title)}</option>`;
+        return `<option value="${item.id}"${item.id === activeLesson.id ? ' selected' : ''} title="${prefix}">${escapeHtml(item.title)}</option>`;
       })
       .join('');
   }
@@ -1279,6 +1298,10 @@ function selectLesson(lesson: MathLessonItem, preset?: Record<string, number>): 
   activeSubFormulaSim = null;
   activeSheetLevelFilter = 'all';
   activeLesson = lesson;
+  studioLab?.stop();
+  const recallHost=document.getElementById('mm-recall');
+  if(recallHost)recallHost.hidden=true;
+  if(activeSubTab==='lab') setLeftSubTab('formula');
   activeProofStep = 0;
   resetParamsForLesson(lesson, preset);
   renderLessonPicker();
@@ -1303,7 +1326,7 @@ function renderLessonContent(): void {
 
   const bTag = document.getElementById('mm-lesson-branch-tag');
   if (bTag) {
-    bTag.textContent = activeLesson.branchSubLabel.toUpperCase();
+    bTag.textContent = activeLesson.branchSubLabel;
     bTag.className = `mm-branch-tag ${activeLesson.branch}`;
   }
 
@@ -1315,6 +1338,8 @@ function renderLessonContent(): void {
 
   const titleEl = document.getElementById('mm-lesson-title');
   if (titleEl) titleEl.textContent = activeLesson.title;
+  const quick=document.getElementById('mm-current-practice');
+  if(quick) quick.hidden=!activeLesson.id.startsWith('lab-');
   syncMarkDoneBtn();
 
   const fMain = document.getElementById('mm-formula-main');
@@ -1412,12 +1437,12 @@ function renderLessonContent(): void {
           );
           const idxBadge = `<span class="mm-sheet-idx-badge">${String(sIdx + 1).padStart(2, '0')}</span>`;
           const copyBtn = `<button class="mm-sheet-copy-btn" type="button" data-mm-sheet-copy="${sIdx}" title="Sao chép mã LaTeX"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
-          const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewDim.is2D ? '2D' : '3D'}</span></button>`;
-          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">Chứng minh</button>`;
+          const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewSim.shared?'Mẫu chung':previewDim.is2D ? '2D' : '3D'}</span></button>`;
+          const resolvedProof = resolveSubFormulaProof(activeLesson, entry);
+          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${resolvedProof.guide?"Gợi ý":"Chứng minh"}</button>`;
           const noteHtml = entry.note
             ? `<div class="mm-sheet-item-note">${renderInlineMath(entry.note)}</div>`
             : '';
-          const resolvedProof = resolveSubFormulaProof(activeLesson, entry);
           const proofStepsHtml = resolvedProof.steps
             .map((st, idx) => `<div class="mm-sheet-proof-step"><strong>B${idx + 1}:</strong> ${renderInlineMath(st)}</div>`)
             .join('');
@@ -1425,7 +1450,9 @@ function renderLessonContent(): void {
             <div class="mm-sheet-proof-drawer" id="mm-sheet-proof-drawer-${sIdx}" style="display: none;">
               <div class="mm-sheet-proof-method"><strong>Phương pháp:</strong> ${renderInlineMath(resolvedProof.method)}</div>
               ${proofStepsHtml}
-              <div class="mm-sheet-proof-qed"><span class="mm-sheet-proof-lbl">ĐPCM:</span> ${renderMathTeX(resolvedProof.qedTeX)}</div>
+              <button type="button" class="mm-btn-tiny" data-ml-recall="${sIdx}">Ôn công thức này</button>
+              <button type="button" class="mm-btn-tiny" data-ml-ask="${sIdx}">Hỏi gia sư về công thức này</button>
+              <div class="mm-sheet-proof-qed"><span class="mm-sheet-proof-lbl">${resolvedProof.guide?"Cần chỉ ra":"Kết luận"}</span> ${renderMathTeX(resolvedProof.qedTeX)}</div>
             </div>
           `;
           const isAct = activeSubFormulaSim !== null && activeSubFormulaSim.idx === sIdx ? ' active' : '';
@@ -1462,6 +1489,11 @@ function renderLessonContent(): void {
         redrawSandbox();
       };
 
+      sheetList.querySelectorAll<HTMLButtonElement>('[data-ml-recall]').forEach(btn=>btn.onclick=()=>practiceFormula(activeLesson,Number(btn.dataset.mlRecall)));
+      sheetList.querySelectorAll<HTMLButtonElement>('[data-ml-ask]').forEach(btn=>btn.onclick=()=>{
+        activateSubFormulaSim(Number(btn.dataset.mlAsk));
+        studioLab?.ask('Chứng minh công thức đang chọn, ghi rõ giả thiết và từng suy luận.');
+      });
       sheetList.querySelectorAll<HTMLButtonElement>('[data-mm-sheet-sim]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.dataset.mmSheetSim);
@@ -1822,22 +1854,7 @@ function recordBankResult(problem: MathExamProblem, isCorrect: boolean, rubricSc
   return intervalDays;
 }
 
-function parseMathNumericInput(raw: string): number | null {
-  const cleaned = raw.trim().replace(/,/g, '.').replace(/\s+/g, '');
-  if (!cleaned) return null;
-  if (/^[+-]?\d+(\.\d+)?\/[+-]?\d+(\.\d+)?$/.test(cleaned)) {
-    const [numStr, denStr] = cleaned.split('/');
-    const num = Number(numStr);
-    const den = Number(denStr);
-    if (!Number.isFinite(num) || !Number.isFinite(den) || Math.abs(den) < 1e-12) return null;
-    return num / den;
-  }
-  if (/^[+-]?(\d+(\.\d+)?|\.\d+)$/.test(cleaned)) {
-    const val = Number(cleaned);
-    return Number.isFinite(val) ? val : null;
-  }
-  return null;
-}
+const parseMathNumericInput=numericAnswer;
 
 function formatTimerClock(sec: number): string {
   const clamped = Math.max(0, Math.floor(sec));
@@ -2774,6 +2791,7 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
 
   try {
     const savedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    if(!savedTheme && document.documentElement.dataset.appTheme==='dark')activeTheme='dark';
     if (savedTheme === 'dark' || savedTheme === 'light') {
       activeTheme = savedTheme;
     }
@@ -2781,6 +2799,45 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     // keep default light
   }
   applyTheme(activeTheme);
+
+  recall=createRecall(document.getElementById('mm-recall')!,MASTER_MATH_LESSONS,(lesson,idx)=>{
+    if(idx<0){jumpToLessonById(lesson.id);setLeftSubTab('proof');return;}
+    jumpToLessonFormula(lesson.id,idx);
+    const toggle=document.getElementById('btn-mm-toggle-sheet')!;
+    if(toggle.getAttribute('aria-expanded')!=='true')toggle.click();
+    const drawer=document.getElementById('mm-sheet-proof-drawer-'+idx);
+    if(drawer?.style.display==='none')document.querySelector<HTMLButtonElement>('[data-mm-sheet-proof="'+idx+'"]')?.click();
+  });
+  document.getElementById('mm-recall-now')!.onclick=()=>practiceFormula(activeLesson,-1);
+  studioLab=initLab(document.getElementById('mm-pane-lab')!,{
+    ai:deps.mathAi,
+    topicName:topic=>MASTER_MATH_LESSONS.find(l=>l.id===topic)?.title,
+    context:()=>{
+      const current=activeSubFormulaSim;
+      const entry=current?getLessonFormulaSheet(activeLesson)[current.idx]:null;
+      return 'Lớp '+activeLesson.grade+' · '+activeLesson.title+'\n'+(entry?entry.name+' · '+entry.tex:activeLesson.formulaTeX);
+    },
+    activate:()=>setLeftSubTab('lab'),
+    practice:topic=>{
+      const lesson=MASTER_MATH_LESSONS.find(l=>l.id===topic);
+      if(lesson&&!topic.startsWith('lab-')){jumpToLessonById(topic);practiceFormula(lesson,-1);return;}
+      repeatTopic(topic);setLeftSubTab('examples');setExamplesMode('solver');
+    },
+    show:(sim,name)=>{
+      stopSandboxAnimation();stopProofPlayback();
+      activeSubFormulaSim={idx:-1,name,sim};
+      currentParams=Object.fromEntries(sim.params.map(p=>[p.key,p.defaultValue]));
+      document.getElementById('mm-sandbox-hint')!.textContent=sim.sandboxHint;
+      syncActiveSimBanner();renderParamSliders();syncDimBadgeAndCamera(true);redrawSandbox();
+    },
+  });
+  document.getElementById('mm-ask')!.onclick=()=>{
+    const q=activeSubTab==='examples'&&activeExamplesMode==='solver' ? 'Hãy kiểm tra bài làm của tôi.\n'+stepContext():'Giải thích từng bước công thức đang chọn, nêu điều kiện và một ví dụ.';
+    studioLab?.ask(q);
+  };
+  document.getElementById('mm-current-practice')!.onclick=()=>{
+    if(startLessonPractice(activeLesson.id)){setLeftSubTab('examples');setExamplesMode('solver');}
+  };
 
   deps.makeDialogDraggable(modal, '#mm-modal-drag-handle', deps.syncHitboxToRust, {
     resizable: true,
@@ -3207,6 +3264,7 @@ export function toggleMasterMathModal(force?: boolean): void {
     stopSandboxAnimation();
     stopProofPlayback();
     stopMockTimer();
+    studioLab?.stop();
     toggleGraphOverlay(false);
     sandbox3d?.setVisible(false);
     modal.classList.add('hidden');

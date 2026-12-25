@@ -1,18 +1,5 @@
 [
   {
-    "id": "app_1798100544069_s__thu_chi",
-    "title": "Sổ thu chi",
-    "summary": "Theo dõi thu chi, biểu đồ danh mục và xuất CSV",
-    "accent_color": "#88afff",
-    "created_at_ms": 1798100544069,
-    "url": "http://127.0.0.1:39282/apps/app_1798100544069_s__thu_chi",
-    "lan_url": "http://10.0.0.46:39282/apps/app_1798100544069_s__thu_chi?token=ba64476264dbba2b8390635f",
-    "file_path": "D:\\A_Self_Proj\\learn_mlflow\\proj13_ai3D_chracter_use_skills\\outputs_live_web\\app_1798100544069_s__thu_chi\\index.html",
-    "app_token": "ba64476264dbba2b8390635f",
-    "allowed_mcp": [],
-    "allowed_skills": []
-  },
-  {
     "id": "app_1798083960132_b_ng_theo_d_i_gi",
     "title": "Bảng Theo Dõi Giá Vàng & Lịch Sử Tỷ Giá",
     "summary": "Ứng dụng cập nhật và phân tích giá vàng (SJC, 24K, 9999, XAU/USD) theo ngày tháng năm với biểu đồ trực quan, lọc mốc thời gian và tự động làm mới.",

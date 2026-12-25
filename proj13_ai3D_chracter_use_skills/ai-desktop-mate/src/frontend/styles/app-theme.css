@@ -834,3 +834,22 @@ body.app-theme-light .duck-data-scope.sample {
   color: #92400e !important;
   border-color: #fcd34d !important;
 }
+
+body.app-theme-light .anim-actions-search-bar {
+  background: rgba(255, 255, 255, 0.96) !important;
+  border-color: rgba(37, 99, 235, 0.28) !important;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+}
+
+body.app-theme-light #anim-actions-search {
+  color: #0f172a !important;
+}
+
+body.app-theme-light #anim-actions-search::placeholder {
+  color: #64748b !important;
+}
+
+body.app-theme-light #btn-anim-actions-search-clear {
+  background: rgba(15, 23, 42, 0.08) !important;
+  color: #334155 !important;
+}

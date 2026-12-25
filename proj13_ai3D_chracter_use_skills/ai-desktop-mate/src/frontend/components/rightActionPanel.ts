@@ -38,6 +38,13 @@ export const rightActionControlsInnerHtml = `
       </div>
     </div>
 
+    <div class="anim-actions-search-bar" style="position: sticky; top: 0; z-index: 6; display: flex; align-items: center; gap: 6px; padding: 6px 9px; margin-bottom: 8px; border-radius: 10px; background: rgba(15, 23, 42, 0.92); border: 1px solid rgba(56, 189, 248, 0.38); backdrop-filter: blur(8px);">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+      <input id="anim-actions-search" type="search" placeholder="Tìm nhanh hiệu ứng / hoạt ảnh (vd: thả bóng, đá bóng, chạy nhanh, hulk, bơi)..." autocomplete="off" style="flex: 1; min-width: 0; border: none; background: transparent; color: #f8fafc; font-size: 11.5px; outline: none;" />
+      <span id="anim-actions-search-count" style="font-size: 10px; color: #94a3b8; white-space: nowrap;"></span>
+      <button id="btn-anim-actions-search-clear" type="button" title="Xóa từ khóa tìm kiếm" style="display: none; border: none; background: rgba(148, 163, 184, 0.2); color: #e2e8f0; border-radius: 6px; width: 20px; height: 20px; cursor: pointer; font-size: 12px; line-height: 1;">&times;</button>
+    </div>
+
     <div class="anim-actions-grid">
       <div id="panel-microduck-rl-section" class="section-block" style="border-color: rgba(52, 211, 153, 0.35);">
         <div class="section-label" style="color: #6ee7b7;">
@@ -160,6 +167,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-timer" class="action-btn" type="button">Pomodoro 25p</button>
         <button id="btn-act-center" class="action-btn" type="button">Về giữa màn</button>
         <button id="btn-act-feed" class="action-btn" type="button">Thả đồ ăn</button>
+        <button id="btn-act-fetch-ball" class="action-btn" type="button" data-search-tags="tha bong 3d fetch ball ngoam nay lan nhat bong" style="grid-column: span 2; background: rgba(132, 204, 22, 0.2); border-color: rgba(163, 230, 53, 0.5); color: #ecfccb; font-weight: 600;">Thả Bóng 3D (Nảy &amp; Vịt Ngoạm Về)</button>
         <button id="btn-act-wheel" class="action-btn" type="button">Gập Lướt Xe</button>
         <button id="btn-act-radar" class="action-btn" type="button">Quét Radar</button>
         <button id="btn-act-sleep" class="action-btn" type="button">Ngủ Đông</button>

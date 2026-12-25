@@ -2007,6 +2007,11 @@ pub async fn fetch_english_vocab_cloud_stats(
     .map_err(|e| format!("Lỗi lấy thống kê từ vựng: {e}"))?
 }
 
+#[cfg(windows)]
+const TTS_CURL_BIN: &str = "curl.exe";
+#[cfg(not(windows))]
+const TTS_CURL_BIN: &str = "curl";
+
 #[tauri::command]
 pub async fn fetch_english_tts_audio(
     text: String,
@@ -2022,7 +2027,7 @@ pub async fn fetch_english_tts_audio(
         let url = format!(
             "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=en&ttsspeed={speed}&q={encoded}"
         );
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(TTS_CURL_BIN);
         cmd.args([
             "-s",
             "-L",
@@ -2086,7 +2091,7 @@ pub async fn fetch_vietnamese_tts_audio(text: String) -> Result<String, String> 
         let url = format!(
             "https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=vi&q={encoded}"
         );
-        let mut cmd = Command::new("curl.exe");
+        let mut cmd = Command::new(TTS_CURL_BIN);
         cmd.args([
             "-s",
             "-L",

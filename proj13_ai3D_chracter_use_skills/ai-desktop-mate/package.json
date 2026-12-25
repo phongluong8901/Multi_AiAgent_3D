@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "test:live-web": "node scripts/test_live_web_gate.mjs",
     "test:dist": "node scripts/test_dist_bundle.mjs",
-    "verify:release": "npm run build && npm run test:live-web && npm run test:dist",
+    "test:math": "node scripts/test_math.cjs",
+    "verify:release": "npm run build && npm run test:math && npm run test:live-web && npm run test:dist",
     "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis",
     "build:ubuntu": "bash scripts/build_ubuntu.sh"
   },
@@ -26,6 +27,7 @@
     "lucide-react": "^1.84.0",
     "maplibre-gl": "^6.20.0",
     "onnxruntime-web": "^1.31.1",
+    "pdfjs-dist": "^4.10.38",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-map-gl": "^8.1.3",

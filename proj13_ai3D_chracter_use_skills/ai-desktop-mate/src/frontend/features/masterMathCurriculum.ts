@@ -1,6 +1,6 @@
 /**
  * Master Math 12-Year, 2025 National Exam, Olympiad & STEM AI Curriculum Barrel.
- * Exports unified types, 12-grade blueprints, and all 213 lessons across Grades 1 - 12.
+ * Exports unified types, 12-grade blueprints, and application lessons across Grades 1 - 12.
  * Strictly zero emojis.
  */
 
@@ -47,6 +47,7 @@ export {
   type MathRubricStep,
 } from './mathCurriculum/olympiadProblemBank';
 import type { MathGradeBlueprint, MathLessonItem } from './mathCurriculum/types';
+import { applied } from './mathCurriculum/appliedLessons';
 import { PRIMARY_LESSONS } from './mathCurriculum/primaryLessons';
 import { MIDDLE_LESSONS } from './mathCurriculum/middleLessons';
 import { HIGH_LESSONS } from './mathCurriculum/highLessons';
@@ -174,4 +175,5 @@ export const MASTER_MATH_LESSONS: MathLessonItem[] = [
   ...ADVANCED_STEM_AND_EXAM_LESSONS,
   ...COMPLETE_FOUNDATION_EXPANSION_LESSONS,
   ...COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS,
+  ...applied.map(item=>item.lesson),
 ].sort((a, b) => a.grade - b.grade);

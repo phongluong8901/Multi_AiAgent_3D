@@ -28,6 +28,7 @@ export function organizeDock(dock: HTMLElement, refresh: () => void, play: () =>
   for (const [key, title] of Object.entries({
     left:'Dashboard',anim:'Quản lý hoạt ảnh', 'pc-control':'Điều khiển máy tính',
     'live-web':'Live Web Studio', 'slam':'SLAM', english:'Tiếng Anh', 'master-math':'Toán',
+    books:'Sách & Sách nói',
     tarot:'Tarot',p2p:'Đấu hai máy',map:'Bản đồ','voice-siri':'Giọng nói · Ctrl+Space'
   })) {
     get(key).title = title;
@@ -36,12 +37,12 @@ export function organizeDock(dock: HTMLElement, refresh: () => void, play: () =>
   const groups: [HTMLButtonElement, HTMLButtonElement[]][] = [
     [chat, [get('voice-siri')]],
     [studio, ['pc-control','left','anim','slam','live-web'].map(get)],
-    [study, [get('english'),get('master-math')]],
+    [study, [get('english'),get('master-math'),get('books')]],
     [games, [get('tarot'),get('p2p'),wheel]]
   ];
   const names:Record<string,string> = {
     'voice-siri':'Giọng nói', 'pc-control':'Máy tính', left:'Dashboard', anim:'Hoạt ảnh',
-    slam:'SLAM','live-web':'Live Web', english:'Tiếng Anh','master-math':'Toán',
+    slam:'SLAM','live-web':'Live Web', english:'Tiếng Anh','master-math':'Toán',books:'Sách & Nói',
     tarot:'Tarot',p2p:'Đấu đôi',wheel:'Vòng quay'
   };
   extra.setAttribute('role','group');

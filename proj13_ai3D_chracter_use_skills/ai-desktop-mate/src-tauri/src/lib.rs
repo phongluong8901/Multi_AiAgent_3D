@@ -26,6 +26,7 @@ use crate::backend::desktop_icons::{
     begin_desktop_icon_drag, end_desktop_icon_drag, list_desktop_icons, move_desktop_icon,
     place_desktop_icon,
 };
+use crate::backend::edge_tts::{fetch_book_url_text, fetch_edge_neural_tts_audio};
 use crate::backend::live_web_apps::{
     live_app_delete, live_app_get_source, live_app_history_count, live_app_list,
     live_app_open_folder, live_app_open_native_window, live_app_publish, live_app_rollback,
@@ -168,6 +169,8 @@ pub fn run() {
             sync_english_vocab_image_pack,
             fetch_english_tts_audio,
             fetch_vietnamese_tts_audio,
+            fetch_edge_neural_tts_audio,
+            fetch_book_url_text,
             ask_ollama,
             ask_ollama_stream,
             list_ollama_models,

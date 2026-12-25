@@ -172,6 +172,10 @@ export class SnowSpirit extends THREE.Group {
       scarf.position.set(-slip*3.6,mix(height-2,2.4,slip),slip*2);
       scarf.rotation.z = .07 + .19*Math.sin(slip*Math.PI);
       tail.rotation.x = -.44 - 1.12*slip;
+      // Giữ đầu khăn ở cổ khi phần đuôi trượt dần xuống vũng nước.
+      tail.position.set(0, -3.5, 0).applyEuler(tail.rotation);
+      tail.position.x += 3.8;
+      tail.position.z += 7.8;
       const loose = smooth(t,.62,.78);
       nose.position.set(mix(-melt*1.5,6,loose),mix(faceY,2.7,loose),mix(h+2,9,loose));
       nose.rotation.z = loose*.8;

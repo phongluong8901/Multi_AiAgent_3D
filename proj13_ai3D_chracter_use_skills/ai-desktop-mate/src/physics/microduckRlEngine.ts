@@ -565,6 +565,28 @@ function compileHardwareScene(mode: MicroDuckHardwareMode) {
   hardwareMode = mode;
   ballActive = false;
   resetMicroDuckRl('stand');
+  if (mjData) {
+    neutralPoseSnapshot = {
+      rootXMj: mjData.qpos[0] || 0,
+      rootYMj: mjData.qpos[1] || 0,
+      rootZMj: mjData.qpos[2] || 0.12,
+      geomXpos: new Float64Array(mjData.geom_xpos as Float64Array),
+      geomXmat: new Float64Array(mjData.geom_xmat as Float64Array),
+      bodyXpos: new Float64Array(mjData.xpos as Float64Array),
+    };
+  }
+  if (rivalMjData) {
+    try {
+      rivalMjData.delete();
+    } catch {
+      // ignore
+    }
+    rivalMjData = null;
+  }
+  if (rivalActive && mjModel) {
+    rivalMjData = new mujoco.MjData(mjModel);
+    resetRlRivalAtPose(0, 0.34, -Math.PI * 0.5);
+  }
 }
 
 export function getRlHardwareMode(): MicroDuckHardwareMode {
@@ -772,6 +794,21 @@ export function getMicroDuckRlError(): string | null {
   return engineError;
 }
 
+export interface MicroDuckNeutralPoseSnapshot {
+  rootXMj: number;
+  rootYMj: number;
+  rootZMj: number;
+  geomXpos: Float64Array;
+  geomXmat: Float64Array;
+  bodyXpos: Float64Array;
+}
+
+let neutralPoseSnapshot: MicroDuckNeutralPoseSnapshot | null = null;
+
+export function getMicroDuckNeutralPoseSnapshot(): MicroDuckNeutralPoseSnapshot | null {
+  return neutralPoseSnapshot;
+}
+
 export function getMicroDuckVisualGeoms(): MicroDuckVisualGeomDesc[] {
   return visualGeomCache;
 }
@@ -882,23 +919,28 @@ export function setRlBallWorldPose(
   zMj = BALL_RADIUS,
   vx = 0,
   vy = 0,
-  vz = 0
+  vz = 0,
+  preserveSpin = false
 ) {
   if (!mujoco || !mjModel || !mjData || ballQposAdr < 0 || ballQvelAdr < 0) return;
   ballActive = true;
   mjData.qpos[ballQposAdr + 0] = xMj;
   mjData.qpos[ballQposAdr + 1] = yMj;
   mjData.qpos[ballQposAdr + 2] = zMj;
-  mjData.qpos[ballQposAdr + 3] = 1;
-  mjData.qpos[ballQposAdr + 4] = 0;
-  mjData.qpos[ballQposAdr + 5] = 0;
-  mjData.qpos[ballQposAdr + 6] = 0;
+  if (!preserveSpin) {
+    mjData.qpos[ballQposAdr + 3] = 1;
+    mjData.qpos[ballQposAdr + 4] = 0;
+    mjData.qpos[ballQposAdr + 5] = 0;
+    mjData.qpos[ballQposAdr + 6] = 0;
+  }
   mjData.qvel[ballQvelAdr + 0] = vx;
   mjData.qvel[ballQvelAdr + 1] = vy;
   mjData.qvel[ballQvelAdr + 2] = vz;
-  mjData.qvel[ballQvelAdr + 3] = 0;
-  mjData.qvel[ballQvelAdr + 4] = 0;
-  mjData.qvel[ballQvelAdr + 5] = 0;
+  if (!preserveSpin) {
+    mjData.qvel[ballQvelAdr + 3] = 0;
+    mjData.qvel[ballQvelAdr + 4] = 0;
+    mjData.qvel[ballQvelAdr + 5] = 0;
+  }
   mujoco.mj_forward(mjModel, mjData);
 }
 
@@ -1664,8 +1706,8 @@ function buildObservationVector(): Float32Array {
   }
 
   if (activePolicy === 'running') {
-    // Verified sprint command (head/body zeros as trained)
-    obs[48] = commandState.vx > 0.35 ? commandState.vx : 0.85;
+    // Verified sprint_2m.onnx peak velocity sweet spot (~0.41 m/s upright, 3.4x faster than walking; >0.70 goes OOD!)
+    obs[48] = 0.50;
     return obs;
   }
 
@@ -2238,6 +2280,11 @@ async function pumpControlCycles(epoch: number) {
       mujoco.mj_step(mjModel, mjData);
     }
 
+    if (rivalActive && rivalMjData) {
+      await stepRivalRealRlCycle();
+      if (epoch !== simEpoch || !engineReady || !mujoco || !mjModel || !mjData) return;
+    }
+
     const curX = mjData.qpos[trunkQposAdr + 0];
     const curY = mjData.qpos[trunkQposAdr + 1];
     const curZ = mjData.qpos[trunkQposAdr + 2];
@@ -2436,4 +2483,347 @@ export function stepMicroDuckRl(deltaSec: number, pausePhysics = false): MicroDu
     rightFootBodyId,
     ballBodyId,
   };
+}
+
+// ============================================================================
+// REAL 2ND MUJOCO + ONNX RL MICRODUCK (1v1 SOCCER TWIN AGENT)
+// ============================================================================
+
+export type RivalRlPolicyId = 'stand' | 'velocity' | 'ball_kick' | 'ball_kick_left' | 'standup';
+
+export interface MicroDuckRivalRlFrame {
+  rootXMj: number;
+  rootYMj: number;
+  rootZMj: number;
+  rootYawMj: number;
+  vxMj: number;
+  vyMj: number;
+  activePolicy: RivalRlPolicyId;
+  isFallen: boolean;
+  geomXpos: Float64Array;
+  geomXmat: Float64Array;
+  bodyXpos: Float64Array;
+  bodyXquat: Float64Array;
+  trunkBodyId: number;
+  headBodyId: number;
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+let rivalMjData: any = null;
+let rivalActive = false;
+let rivalPolicy: RivalRlPolicyId = 'stand';
+let rivalAutoReturnTimer = 0;
+let rivalFallenTimeSec = 0;
+let rivalStandupCooldown = 0;
+let rivalStandupStableTimer = 0;
+const rivalCmd = { vx: 0, vy: 0, wz: 0, neckPitch: 0, headPitch: 0, headYaw: 0 };
+const rivalLastAction = new Float32Array(14);
+const rivalCurrentTarget = new Float32Array(MICRODUCK_DEFAULT_POSE);
+const rivalDelayQueue: Float32Array[] = Array.from(
+  { length: 6 },
+  () => new Float32Array(MICRODUCK_DEFAULT_POSE)
+);
+
+function getRivalProjectedGravity(): [number, number, number] {
+  if (!rivalMjData) return [0, 0, -1];
+  const b = trunkBodyId * 4;
+  const w = rivalMjData.xquat[b + 0];
+  const x = rivalMjData.xquat[b + 1];
+  const y = rivalMjData.xquat[b + 2];
+  const z = rivalMjData.xquat[b + 3];
+  const tx = -2 * y;
+  const ty = 2 * x;
+  return [-w * tx - z * ty, -w * ty + z * tx, -1 + x * ty - y * tx];
+}
+
+export function setRlRivalActive(active: boolean) {
+  rivalActive = active;
+  if (!active) {
+    if (rivalMjData) {
+      try {
+        rivalMjData.delete();
+      } catch {
+        // ignore
+      }
+      rivalMjData = null;
+    }
+    rivalPolicy = 'stand';
+    rivalAutoReturnTimer = 0;
+    rivalFallenTimeSec = 0;
+    return;
+  }
+  if (mujoco && mjModel && !rivalMjData) {
+    rivalMjData = new mujoco.MjData(mjModel);
+    resetRlRivalAtPose(0, 0.34, -Math.PI * 0.5);
+  }
+}
+
+export function resetRlRivalAtPose(xMj: number, yMj: number, yawRad: number) {
+  if (!mujoco || !mjModel) return;
+  if (!rivalMjData) {
+    rivalMjData = new mujoco.MjData(mjModel);
+  }
+  mujoco.mj_resetData(mjModel, rivalMjData);
+  rivalMjData.qpos[trunkQposAdr + 0] = xMj;
+  rivalMjData.qpos[trunkQposAdr + 1] = yMj;
+  rivalMjData.qpos[trunkQposAdr + 2] = 0.125;
+  rivalMjData.qpos[trunkQposAdr + 3] = Math.cos(yawRad * 0.5);
+  rivalMjData.qpos[trunkQposAdr + 4] = 0;
+  rivalMjData.qpos[trunkQposAdr + 5] = 0;
+  rivalMjData.qpos[trunkQposAdr + 6] = Math.sin(yawRad * 0.5);
+
+  for (let i = 0; i < 14; i++) {
+    rivalMjData.qpos[jointQposIdx[i]] = MICRODUCK_DEFAULT_POSE[i];
+    rivalMjData.ctrl[i] = MICRODUCK_DEFAULT_POSE[i];
+  }
+  rivalLastAction.fill(0);
+  rivalCurrentTarget.set(MICRODUCK_DEFAULT_POSE);
+  for (const q of rivalDelayQueue) q.set(MICRODUCK_DEFAULT_POSE);
+
+  if (mjData && ballActive && ballQposAdr >= 0 && ballQvelAdr >= 0) {
+    for (let i = 0; i < 7; i++) rivalMjData.qpos[ballQposAdr + i] = mjData.qpos[ballQposAdr + i];
+    for (let i = 0; i < 6; i++) rivalMjData.qvel[ballQvelAdr + i] = mjData.qvel[ballQvelAdr + i];
+  } else if (ballQposAdr >= 0) {
+    rivalMjData.qpos[ballQposAdr + 2] = -5.0;
+  }
+
+  rivalPolicy = 'velocity';
+  rivalAutoReturnTimer = 0;
+  rivalFallenTimeSec = 0;
+  rivalStandupStableTimer = 0;
+  rivalCmd.vx = 0;
+  rivalCmd.vy = 0;
+  rivalCmd.wz = 0;
+  rivalCmd.neckPitch = 0;
+  rivalCmd.headPitch = 0;
+  rivalCmd.headYaw = 0;
+  mujoco.mj_forward(mjModel, rivalMjData);
+}
+
+export function setRlRivalPolicy(policy: RivalRlPolicyId, durationSec = 0) {
+  rivalPolicy = policy;
+  rivalAutoReturnTimer = durationSec > 0 ? durationSec : 0;
+  if (policy === 'ball_kick' || policy === 'ball_kick_left') {
+    void loadPolicySession(policy).catch(() => {});
+  } else if (policy === 'standup') {
+    void loadPolicySession('standup').catch(() => {});
+  }
+}
+
+export function setRlRivalCommand(partial: {
+  vx?: number;
+  vy?: number;
+  wz?: number;
+  neckPitch?: number;
+  headPitch?: number;
+  headYaw?: number;
+}) {
+  if (partial.vx !== undefined) rivalCmd.vx = Math.max(-0.3, Math.min(0.42, partial.vx));
+  if (partial.vy !== undefined) rivalCmd.vy = Math.max(-0.22, Math.min(0.22, partial.vy));
+  if (partial.wz !== undefined) rivalCmd.wz = Math.max(-1.6, Math.min(1.6, partial.wz));
+  if (partial.neckPitch !== undefined) rivalCmd.neckPitch = Math.max(-0.5, Math.min(0.5, partial.neckPitch));
+  if (partial.headPitch !== undefined) rivalCmd.headPitch = Math.max(-0.6, Math.min(0.6, partial.headPitch));
+  if (partial.headYaw !== undefined) rivalCmd.headYaw = Math.max(-0.8, Math.min(0.8, partial.headYaw));
+}
+
+export function nudgeRlRivalPosition(dxMj: number, dyMj: number) {
+  if (!mujoco || !mjModel || !rivalMjData) return;
+  rivalMjData.qpos[trunkQposAdr + 0] += dxMj;
+  rivalMjData.qpos[trunkQposAdr + 1] += dyMj;
+  mujoco.mj_forward(mjModel, rivalMjData);
+}
+
+export function getRlRivalFrame(): MicroDuckRivalRlFrame | null {
+  if (!rivalActive || !rivalMjData || !engineReady) return null;
+  const rx = rivalMjData.qpos[trunkQposAdr + 0];
+  const ry = rivalMjData.qpos[trunkQposAdr + 1];
+  const rz = rivalMjData.qpos[trunkQposAdr + 2];
+  const qw = rivalMjData.qpos[trunkQposAdr + 3];
+  const qx = rivalMjData.qpos[trunkQposAdr + 4];
+  const qy = rivalMjData.qpos[trunkQposAdr + 5];
+  const qz = rivalMjData.qpos[trunkQposAdr + 6];
+  const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+  const [, , pgz] = getRivalProjectedGravity();
+  return {
+    rootXMj: rx,
+    rootYMj: ry,
+    rootZMj: rz,
+    rootYawMj: yaw,
+    vxMj: rivalMjData.qvel[trunkQvelAdr + 0] || 0,
+    vyMj: rivalMjData.qvel[trunkQvelAdr + 1] || 0,
+    activePolicy: rivalPolicy,
+    isFallen: rivalPolicy === 'standup' || pgz > -0.52 || rz < 0.072,
+    geomXpos: rivalMjData.geom_xpos as Float64Array,
+    geomXmat: rivalMjData.geom_xmat as Float64Array,
+    bodyXpos: rivalMjData.xpos as Float64Array,
+    bodyXquat: rivalMjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+  };
+}
+
+function buildRivalObservationVector(): Float32Array {
+  const obs = new Float32Array(61);
+  if (!rivalMjData) return obs;
+
+  obs[0] = rivalMjData.sensordata[imuAngVelAdr + 0];
+  obs[1] = rivalMjData.sensordata[imuAngVelAdr + 1];
+  obs[2] = rivalMjData.sensordata[imuAngVelAdr + 2];
+
+  const [pgx, pgy, pgz] = getRivalProjectedGravity();
+  obs[3] = pgx;
+  obs[4] = pgy;
+  obs[5] = pgz;
+
+  for (let i = 0; i < 14; i++) {
+    obs[6 + i] = rivalMjData.qpos[jointQposIdx[i]] - MICRODUCK_DEFAULT_POSE[i];
+    obs[20 + i] = rivalMjData.qvel[jointQvelIdx[i]];
+    obs[34 + i] = rivalLastAction[i];
+  }
+
+  if (rivalPolicy === 'ball_kick' || rivalPolicy === 'ball_kick_left' || rivalPolicy === 'standup') {
+    return obs;
+  }
+
+  if (hardwareMode === 'rollers') {
+    obs[48] = rivalCmd.vx > 0.05 ? Math.max(0.42, rivalCmd.vx) : rivalCmd.vx;
+    obs[49] = rivalCmd.vy;
+    obs[50] = rivalCmd.wz;
+    obs[51] = rivalCmd.neckPitch;
+    obs[52] = rivalCmd.headPitch;
+    obs[53] = rivalCmd.headYaw;
+    return obs;
+  }
+
+  if (rivalPolicy === 'velocity') {
+    obs[48] = rivalCmd.vx;
+    obs[49] = rivalCmd.vy;
+    obs[50] = rivalCmd.wz;
+  }
+  obs[51] = rivalCmd.neckPitch;
+  obs[52] = rivalCmd.headPitch;
+  obs[53] = rivalCmd.headYaw;
+  return obs;
+}
+
+async function stepRivalRealRlCycle() {
+  if (!mujoco || !mjModel || !mjData || !rivalMjData) return;
+
+  if (rivalStandupCooldown > 0) {
+    rivalStandupCooldown = Math.max(0, rivalStandupCooldown - CONTROL_DT);
+  }
+  if (rivalAutoReturnTimer > 0) {
+    rivalAutoReturnTimer -= CONTROL_DT;
+    if (rivalAutoReturnTimer <= 0) {
+      rivalAutoReturnTimer = 0;
+      rivalPolicy = 'velocity';
+    }
+  }
+
+  // Sync shared ball from Duck #1 world -> Duck #2 world before physics step
+  let preBvx = 0;
+  let preBvy = 0;
+  const syncBall = ballActive && ballQposAdr >= 0 && ballQvelAdr >= 0;
+  if (syncBall) {
+    for (let i = 0; i < 7; i++) rivalMjData.qpos[ballQposAdr + i] = mjData.qpos[ballQposAdr + i];
+    for (let i = 0; i < 6; i++) rivalMjData.qvel[ballQvelAdr + i] = mjData.qvel[ballQvelAdr + i];
+    preBvx = mjData.qvel[ballQvelAdr + 0];
+    preBvy = mjData.qvel[ballQvelAdr + 1];
+    mujoco.mj_forward(mjModel, rivalMjData);
+  }
+
+  // Pick the exact same ONNX neural policy as Duck #1
+  const isRollerTick =
+    hardwareMode === 'rollers' && (rivalPolicy === 'stand' || rivalPolicy === 'velocity');
+  const sessionKey: MicroDuckRlPolicyId = isRollerTick ? 'roller' : rivalPolicy;
+  const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
+  if (sess) {
+    const obs = buildRivalObservationVector();
+    const inputName = sess.inputNames[0];
+    const outputName = sess.outputNames[0];
+    const ortMod = await getOrtRuntime();
+    const result = await sess.run({
+      [inputName]: new ortMod.Tensor('float32', obs, [1, 61]),
+    });
+    const actions = result[outputName].data as Float32Array;
+    const actionScale = isRollerTick ? 0.8 : 1.0;
+    for (let i = 0; i < 14; i++) {
+      const a = Number.isFinite(actions[i]) ? actions[i] : 0;
+      rivalLastAction[i] = a;
+      rivalCurrentTarget[i] = MICRODUCK_DEFAULT_POSE[i] + a * actionScale;
+    }
+  }
+
+  // Step real MuJoCo physics for Duck #2 (exact same DECIMATION=4 substeps)
+  for (let sub = 0; sub < DECIMATION; sub++) {
+    rivalDelayQueue.shift();
+    rivalDelayQueue.push(new Float32Array(rivalCurrentTarget));
+    const delayed = rivalDelayQueue[rivalDelayQueue.length - 1 - DEFAULT_LAG];
+    for (let i = 0; i < 14; i++) {
+      rivalMjData.ctrl[i] = delayed[i];
+    }
+    mujoco.mj_step(mjModel, rivalMjData);
+  }
+
+  // If Duck #2 physically struck/kicked the shared ball in MuJoCo (horizontal contact impulse near Duck #2), transfer it back to mjData!
+  if (syncBall) {
+    const postBvx = rivalMjData.qvel[ballQvelAdr + 0];
+    const postBvy = rivalMjData.qvel[ballQvelAdr + 1];
+    const ballRivalDist = Math.hypot(
+      rivalMjData.qpos[ballQposAdr + 0] - rivalMjData.qpos[trunkQposAdr + 0],
+      rivalMjData.qpos[ballQposAdr + 1] - rivalMjData.qpos[trunkQposAdr + 1]
+    );
+    const dvXY = Math.hypot(postBvx - preBvx, postBvy - preBvy);
+    if (ballRivalDist < 0.175 && dvXY > 0.04) {
+      for (let i = 0; i < 7; i++) mjData.qpos[ballQposAdr + i] = rivalMjData.qpos[ballQposAdr + i];
+      for (let i = 0; i < 6; i++) mjData.qvel[ballQvelAdr + i] = rivalMjData.qvel[ballQvelAdr + i];
+      mujoco.mj_forward(mjModel, mjData);
+    }
+  }
+
+  // Keep Duck #2 inside pitch bounds & handle real fall/standup recovery
+  const rx = rivalMjData.qpos[trunkQposAdr + 0];
+  const ry = rivalMjData.qpos[trunkQposAdr + 1];
+  const rz = rivalMjData.qpos[trunkQposAdr + 2];
+  const clampedX = Math.max(-arenaBoundHalfX + 0.05, Math.min(arenaBoundHalfX - 0.05, rx));
+  const clampedY = Math.max(-arenaBoundHalfY + 0.06, Math.min(arenaBoundHalfY - 0.06, ry));
+  if (clampedX !== rx || clampedY !== ry) {
+    rivalMjData.qpos[trunkQposAdr + 0] = clampedX;
+    rivalMjData.qpos[trunkQposAdr + 1] = clampedY;
+    mujoco.mj_forward(mjModel, rivalMjData);
+  }
+
+  const [, , pgz] = getRivalProjectedGravity();
+  if (rivalPolicy === 'standup') {
+    if (pgz < -0.78 && rz > 0.095) {
+      rivalStandupStableTimer += CONTROL_DT;
+      if (rivalStandupStableTimer >= 0.45) {
+        rivalStandupStableTimer = 0;
+        rivalPolicy = 'velocity';
+        rivalAutoReturnTimer = 0;
+      }
+    } else {
+      rivalStandupStableTimer = 0;
+    }
+  } else if (rivalPolicy === 'stand' || rivalPolicy === 'velocity') {
+    if (pgz > -0.55 || rz < 0.078) {
+      rivalFallenTimeSec += CONTROL_DT;
+      if (rivalFallenTimeSec > 0.85) {
+        rivalFallenTimeSec = 0;
+        if (rivalStandupCooldown <= 0) {
+          rivalStandupCooldown = 5.5;
+          setRlRivalPolicy('standup', 3.4);
+        } else {
+          const qw = rivalMjData.qpos[trunkQposAdr + 3];
+          const qx = rivalMjData.qpos[trunkQposAdr + 4];
+          const qy = rivalMjData.qpos[trunkQposAdr + 5];
+          const qz = rivalMjData.qpos[trunkQposAdr + 6];
+          const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+          resetRlRivalAtPose(clampedX, clampedY, yaw);
+        }
+      }
+    } else {
+      rivalFallenTimeSec = 0;
+    }
+  }
 }

@@ -24,6 +24,7 @@ import type {
 } from './features/miniScreenUi';
 import type { initSlamTrainingUi as InitSlamTrainingUiFn } from './features/slamTrainingUi';
 import type { initMasterMathUi as InitMasterMathUiFn } from './features/masterMathUi';
+import type { initBookStudioUi as InitBookStudioUiFn } from './features/bookStudioUi';
 
 let proj12Mod: typeof import('./features/proj12BrainUi') | null = null;
 let proj12InitPromise: Promise<typeof import('./features/proj12BrainUi')> | null = null;
@@ -159,6 +160,30 @@ function isMasterMathModalOpen(): boolean {
 }
 function getMasterMathHitboxRects() {
   return masterMathUiMod ? masterMathUiMod.getMasterMathHitboxRects() : [];
+}
+
+let bookStudioUiMod: typeof import('./features/bookStudioUi') | null = null;
+let bookStudioInitPromise: Promise<typeof import('./features/bookStudioUi')> | null = null;
+let bookStudioDepsCache: Parameters<typeof InitBookStudioUiFn>[0] | null = null;
+function ensureBookStudioUi() {
+  if (bookStudioUiMod) return Promise.resolve(bookStudioUiMod);
+  if (!bookStudioInitPromise) {
+    bookStudioInitPromise = import('./features/bookStudioUi').then((m) => {
+      bookStudioUiMod = m;
+      if (bookStudioDepsCache) m.initBookStudioUi(bookStudioDepsCache);
+      return m;
+    });
+  }
+  return bookStudioInitPromise;
+}
+function toggleBookStudioModal(force?: boolean) {
+  void ensureBookStudioUi().then((m) => m.toggleBookStudioModal(force));
+}
+function isBookStudioModalOpen(): boolean {
+  return bookStudioUiMod ? bookStudioUiMod.isBookStudioModalOpen() : false;
+}
+function getBookStudioHitboxRects() {
+  return bookStudioUiMod ? bookStudioUiMod.getBookStudioHitboxRects() : [];
 }
 import { appState } from '../core/state';
 import { applyRendererEcoQuality } from '../core/scene';
@@ -347,6 +372,7 @@ import {
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
+import { triggerFetchBallDrop } from '../core/fetchBall3d';
 import { registerMapDuckSpeakCallback } from './features/mapWorld/mapDuckBridge';
 import {
   disconnectP2pRoom,
@@ -447,7 +473,7 @@ import {
 } from '../physics/desktopIconInteract';
 import { mountUi } from './components/mountUi';
 import { renderQrCodeSvg } from './components/qrCodeSvg';
-import { DialogInteractOptions, makeDialogDraggable, followDialogs } from './dialogs/dragHelper';
+import { DialogInteractOptions, makeDialogDraggable } from './dialogs/dragHelper';
 import type { initSiriVoiceOverlay as InitSiriVoiceOverlayFn } from './features/siriVoiceUi';
 import type { initLiveWebEggUi as InitLiveWebEggUiFn } from './features/liveWebEggUi';
 
@@ -1480,6 +1506,11 @@ export function triggerHeadpat() {
 }
 
 export function toggleLeftPanel(forceState?: boolean) {
+  if (!appState.isLeftPanelOpen && forceState !== false && leftTelemetryPanel) {
+    leftTelemetryPanel.classList.remove('dialog-dragged');
+    delete leftTelemetryPanel.dataset.lastPos;
+    delete leftTelemetryPanel.dataset.userPlaced;
+  }
   appState.isLeftPanelOpen =
     forceState !== undefined ? forceState : !appState.isLeftPanelOpen;
   leftTelemetryPanel.style.display = appState.isLeftPanelOpen ? 'block' : 'none';
@@ -2231,6 +2262,11 @@ async function loadStudioConfigFromSqlite() {
 let chatHistoryLoadedFromDb = false;
 
 export function toggleBubbleVisibility(forceState?: boolean) {
+  if (!appState.isBubbleVisible && forceState !== false && speechBubble) {
+    speechBubble.classList.remove('dialog-dragged');
+    delete speechBubble.dataset.lastPos;
+    delete speechBubble.dataset.userPlaced;
+  }
   appState.isBubbleVisible =
     forceState !== undefined ? forceState : !appState.isBubbleVisible;
   if (speechBubble) {
@@ -2401,6 +2437,7 @@ function closeOtherPopupModals(
     | 'english'
     | 'dropzone'
     | 'mastermath'
+    | 'books'
     | 'wheel'
 ) {
   if (except !== 'wheel' && luckyWheel && !luckyWheel.el.hidden) closeWheel();
@@ -2458,6 +2495,9 @@ function closeOtherPopupModals(
   }
   if (except !== 'mastermath' && isMasterMathModalOpen()) {
     toggleMasterMathModal(false);
+  }
+  if (except !== 'books' && isBookStudioModalOpen()) {
+    toggleBookStudioModal(false);
   }
 }
 
@@ -4267,14 +4307,14 @@ export function syncHitboxToRust(force = false) {
     isSiriVoiceOverlayOpen() ? 1 : 0,
     isSlamTrainingModalOpen() ? 1 : 0,
     isMasterMathModalOpen() ? 1 : 0,
+    isBookStudioModalOpen() ? 1 : 0,
     arenaKey,
   ].join('');
 
   const needPanelRescan =
     force ||
     panelVisSig !== lastUiPanelStateSig ||
-    now - lastHitboxUiScanAt >= 450 ||
-    cachedStaticPanelRects.length === 0;
+    now - lastHitboxUiScanAt >= 450;
 
   if (needPanelRescan) {
     lastUiPanelStateSig = panelVisSig;
@@ -4300,9 +4340,7 @@ export function syncHitboxToRust(force = false) {
       });
     };
 
-    pushRect(leftTelemetryPanel, appState.isLeftPanelOpen);
     pushRect(rightActionPanel, appState.isRightPanelOpen);
-    pushRect(speechBubble, appState.isBubbleVisible);
     if (chatDialogPanel && !speechBubble?.contains(chatDialogPanel)) {
       pushRect(chatDialogPanel, appState.isChatOpen);
     }
@@ -4394,6 +4432,14 @@ export function syncHitboxToRust(force = false) {
 
   // Always combine cached panel rects with fast dynamic rects (dock/orb + floating web eggs)
   const uiRects: Array<{ x: number; y: number; w: number; h: number }> = cachedStaticPanelRects.slice();
+  // Hai bảng này di chuyển từng khung hình, không lưu vùng bấm vào bộ đệm tĩnh.
+  for (const el of [appState.isBubbleVisible && speechBubble, appState.isLeftPanelOpen && leftTelemetryPanel]) {
+    if (!el) continue;
+    const box = el.getBoundingClientRect();
+    if (box.width && box.height) uiRects.push({
+      x: Math.round(box.x), y: Math.round(box.y), w: Math.round(box.width), h: Math.round(box.height),
+    });
+  }
   if (isDockExpanded) {
     if (dockMenu && !dockMenu.hidden) {
       const menu = dockMenu.getBoundingClientRect();
@@ -4428,7 +4474,8 @@ export function syncHitboxToRust(force = false) {
   uiRects.push(
     ...getWebEggHitboxRects(),
     ...getSlamModalHitboxRects(),
-    ...getMasterMathHitboxRects()
+    ...getMasterMathHitboxRects(),
+    ...getBookStudioHitboxRects()
   );
 
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
@@ -4693,6 +4740,12 @@ export function initUi() {
   });
   window.addEventListener('duck-open-master-math', () => {
     toggleMasterMathModal(true);
+  });
+  document.getElementById('dock-btn-books')?.addEventListener('click', () => {
+    toggleBookStudioModal();
+  });
+  window.addEventListener('duck-open-book-studio', () => {
+    toggleBookStudioModal(true);
   });
   document.getElementById('dock-btn-slam')?.addEventListener('click', () => {
     toggleSlamTrainingModal();
@@ -6124,6 +6177,10 @@ export function initUi() {
     });
   }
   btnActFeed.addEventListener('click', () => triggerSpawnRandomFood(true));
+  document.getElementById('btn-act-fetch-ball')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+    triggerFetchBallDrop(true);
+  });
   btnActEdgePeek?.addEventListener('click', () => {
     void toggleEdgePeekMode();
   });
@@ -6917,7 +6974,21 @@ export function initUi() {
   };
 
   masterMathDepsCache = {
+    mathAi:()=>({apiKey:geminiApiKey,model:geminiModel,local:llmRouteMode==='local'||(llmRouteMode==='auto'&&!geminiApiKey.trim()),ollama:ollamaModel}),
     closeOthers: () => closeOtherPopupModals('mastermath'),
+    syncHitboxToRust,
+    speakMessage,
+    makeDialogDraggable,
+  };
+
+  bookStudioDepsCache = {
+    getAiConfig: () => ({
+      apiKey: geminiApiKey,
+      model: geminiModel,
+      local: llmRouteMode === 'local' || (llmRouteMode === 'auto' && !geminiApiKey.trim()),
+      ollama: ollamaModel,
+    }),
+    closeOthers: () => closeOtherPopupModals('books'),
     syncHitboxToRust,
     speakMessage,
     makeDialogDraggable,
@@ -8102,6 +8173,7 @@ export function initUi() {
         syncHitboxToRust(true);
       }
       else if (appState.isEnglishCoachOpen) toggleEnglishCoachModalLazy(false);
+      else if (isBookStudioModalOpen()) toggleBookStudioModal(false);
       else if (appState.isTarotModalOpen) toggleTarotModal(false);
       else if (appState.isToolForgeOpen) toggleToolForgeModal(false);
       else if (appState.isOcrModalOpen) toggleOcrTranslateModal(false);
@@ -9337,8 +9409,6 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     lastBubbleLayoutH = 0;
   }
 
-  if (followDialogs(uiFollowX,uiFollowY,s)) lastUiPanelStateSig = '';
-
   if (siriOpen && siriOverlayEl) {
     const siriW = curSiriW || 240;
     const siriH = curSiriH || 156;
@@ -9580,10 +9650,19 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
   let leftX = uiFollowX - gap - leftW;
   let rightX = uiFollowX + gap;
 
-  if (appState.isBubbleVisible && bubbleDockW > 0) {
+  if (!appState.isRightPanelOpen) {
+    // Ưu tiên phía đối diện chat. Sát mép màn hình thì xếp tiếp sau chat.
+    const chatOpen = appState.isBubbleVisible && bubbleDockW > 0;
+    const preferRight = chatOpen && actualBubbleSide === 'left';
+    if (preferRight) {
+      leftX = rightX + leftW <= viewportW - 12 ? rightX : bubbleDockX - leftW - 10;
+    } else if (leftX < 12) {
+      leftX = chatOpen ? bubbleDockX + bubbleDockW + 10 : rightX;
+    }
+  } else if (appState.isBubbleVisible && bubbleDockW > 0) {
     if (actualBubbleSide === 'right') {
       const afterBubble = bubbleDockX + bubbleDockW + 10;
-      if (afterBubble + rightW <= appState.W - 12) {
+      if (afterBubble + rightW <= viewportW - 12) {
         rightX = afterBubble;
       } else {
         rightX = Math.max(12, uiFollowX - gap - rightW);
@@ -9596,23 +9675,23 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
       if (beforeBubble >= 12) {
         leftX = beforeBubble;
       } else {
-        leftX = Math.min(appState.W - leftW - 12, uiFollowX + gap);
+        leftX = Math.min(viewportW - leftW - 12, uiFollowX + gap);
         if (rightX < leftX + leftW + 10) {
-          rightX = Math.min(appState.W - rightW - 12, leftX + leftW + 10);
+          rightX = Math.min(viewportW - rightW - 12, leftX + leftW + 10);
         }
       }
     }
   } else {
     if (leftX < 12) {
-      rightX = Math.min(appState.W - rightW - 12, uiFollowX + gap);
-      leftX = Math.min(appState.W - leftW - 12, rightX + rightW + 10);
-    } else if (rightX + rightW > appState.W - 12) {
+      rightX = Math.min(viewportW - rightW - 12, uiFollowX + gap);
+      leftX = Math.min(viewportW - leftW - 12, rightX + rightW + 10);
+    } else if (rightX + rightW > viewportW - 12) {
       leftX = Math.max(12, uiFollowX - gap - leftW);
       rightX = Math.max(12, leftX - rightW - 10);
     }
   }
 
-  if (rightX + rightW > appState.W - 12) {
+  if (rightX + rightW > viewportW - 12) {
     const anchorLeft =
       appState.isBubbleVisible && bubbleDockW > 0 && actualBubbleSide === 'left'
         ? bubbleDockX
@@ -9624,19 +9703,19 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
       appState.isBubbleVisible && bubbleDockW > 0 && actualBubbleSide === 'right'
         ? bubbleDockX + bubbleDockW
         : uiFollowX + gap;
-    leftX = Math.min(appState.W - leftW - 12, anchorRight + 10);
+    leftX = Math.min(viewportW - leftW - 12, anchorRight + 10);
   }
-  leftX = Math.max(12, Math.min(appState.W - leftW - 12, leftX));
-  rightX = Math.max(12, Math.min(appState.W - rightW - 12, rightX));
+  leftX = Math.max(12, Math.min(viewportW - leftW - 12, leftX));
+  rightX = Math.max(12, Math.min(viewportW - rightW - 12, rightX));
 
   if (appState.isLeftPanelOpen && leftTelemetryPanel && !leftTelemetryPanel.classList.contains('dialog-dragged')) {
-    const maxLeftY = Math.max(12, appState.H - leftH - 52);
+    const maxLeftY = Math.max(12, viewportH - leftH - 52);
     const leftY = Math.max(12, Math.min(maxLeftY, uiFollowY - leftH * 0.55));
     setPosIfChanged(leftTelemetryPanel, leftX, leftY);
   }
 
   if (appState.isRightPanelOpen && rightActionPanel && !rightActionPanel.classList.contains('dialog-dragged')) {
-    const maxRightY = Math.max(12, appState.H - rightH - 52);
+    const maxRightY = Math.max(12, viewportH - rightH - 52);
     const rightY = Math.max(12, Math.min(maxRightY, uiFollowY - rightH * 0.48));
     setPosIfChanged(rightActionPanel, rightX, rightY);
   }

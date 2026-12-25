@@ -40,6 +40,7 @@ export function mountUi() {
     '<div id="live-web-app-modal-host"></div>',
     '<div id="slam-training-modal-host"></div>',
     '<div id="master-math-modal-host"></div>',
+    '<div id="book-studio-modal-host"></div>',
   ].join('\n');
   mounted = true;
 }

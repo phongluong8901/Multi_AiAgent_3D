@@ -1,14 +1,9 @@
-/**
- * Universal Sub-Formula Proof Resolver for Master Math Studio.
- * Guarantees every sub-formula across Grades 1-12 and International Olympiad
- * receives a mathematically rigorous, domain-accurate derivation synchronized
- * with its interactive 2D/3D simulation.
- * Strictly zero emojis.
- */
-
+import { foundationProofs } from './foundationProofs';
+import { polynomialProof } from './formulaAlgebra';
 import type { MathFormulaEntry, MathLessonItem } from './types';
 
 export interface ResolvedFormulaProof {
+  guide?: boolean;
   method: string;
   steps: string[];
   qedTeX: string;
@@ -18,6 +13,13 @@ export function resolveSubFormulaProof(
   lesson: MathLessonItem,
   entry: MathFormulaEntry
 ): ResolvedFormulaProof {
+  const foundation=foundationProofs[lesson.id+'|'+entry.name];
+  if(foundation) return {
+    method:entry.name,
+    steps:foundation.split(/(?<=\.)\s+/u),qedTeX:entry.tex,
+  };
+  const proof = polynomialProof(entry.tex);
+  if (proof && !entry.proofTeX) return proof;
   const nameLow = entry.name.toLowerCase();
   const texLow = entry.tex.toLowerCase();
   const hay = `${nameLow} ${texLow}`;
@@ -1279,20 +1281,16 @@ export function resolveSubFormulaProof(
   }
 
   // =========================================================================
-  // 10. FALLBACK INHERITING PARENT LESSON'S PROOF CONTEXT
-  // =========================================================================
-  const baseMethod = lesson.proof?.methodName || `Chứng minh trong chuyên đề ${lesson.title}`;
-  const baseStep =
-    lesson.proof?.steps?.[0]?.explanation ||
-    'Xuất phát từ định nghĩa và các tiên đề cơ bản của chuyên đề.';
+  // Không lấy bước đầu của một định lý khác để làm chứng minh.
+  const parts = entry.tex.split(/\\(?:iff|Rightarrow|implies)|=/);
+  const goal = parts.length===2
+    ? 'Phân tách hai biểu thức $'+parts[0]+'$ và $'+parts[1]+'$. Xác định giả thiết cần dùng trước khi biến đổi.'
+    : 'Ghi lại giả thiết và kết luận của “'+entry.name+'”.';
   return {
-    method: baseMethod,
-    steps: [
-      baseStep,
-      entry.note
-        ? `Áp dụng & điều kiện cho công thức này: ${entry.note}`
-        : `Từ kết quả cơ sở của chuyên đề "${lesson.title}", suy ra trực tiếp hệ thức trên và kiểm chứng trực quan bằng thanh trượt mô phỏng.`,
-    ],
-    qedTeX: entry.tex,
+    guide: true,
+    method: 'Hướng tiếp cận · '+entry.name,
+    steps: [goal,entry.note || 'Đối chiếu điều kiện với bài “'+lesson.title+'”.',
+      'Mở Gia sư để phân tích từng bước. Mô hình chỉ minh họa, chưa thay thế chứng minh.'],
+    qedTeX:entry.tex,
   };
 }

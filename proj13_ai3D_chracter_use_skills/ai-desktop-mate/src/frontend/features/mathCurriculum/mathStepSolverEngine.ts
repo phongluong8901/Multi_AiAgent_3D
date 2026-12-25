@@ -1,11 +1,5 @@
-/**
- * Interactive Step-by-Step Math Solver Engine:
- * - Lazy-loads 4,400 pre-generated & mathematically verified problems from /math/math_problems_bank.json
- * - Infinite 0ms offline parametric generator across 22 templates (6 categories, 3 difficulty levels)
- * - Smart math answer comparator supporting integers, decimals, reduced/unreduced fractions (e.g. 3/4),
- *   expressions with pi/sqrt (e.g. 2*pi, sqrt(2)), and floating-point tolerance.
- * Strictly zero emojis.
- */
+import { applied } from './appliedLessons';
+import { numericAnswer } from './expression';
 
 export type StepSolverCategory =
   | 'all'
@@ -63,13 +57,14 @@ export function preloadMathProblemsBank(): Promise<number> {
       const resp = await fetch('/math/math_problems_bank.json');
       if (!resp.ok) return 0;
       const parsed = (await resp.json()) as MathStepProblem[];
-      bankProblems = Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed) || !parsed.length || !parsed.every(p=>p.id && Array.isArray(p.steps) &&
+          p.steps.length && p.steps.every((s:MathSolverStep)=>Number.isFinite(s.numericValue)))) return 0;
+      bankProblems = parsed;
       return bankProblems.length;
     } catch {
-      bankProblems = [];
       return 0;
     }
-  })();
+  })().finally(()=>{bankLoadPromise=null;});
 
   return bankLoadPromise;
 }
@@ -85,38 +80,13 @@ export function getMathProblemsBankCount(): number {
 /**
  * Evaluates user math input like "-3/4", "1.5", "2,5", "sqrt(2)", "1/2 + 1/3", etc.
  */
-export function parseStepMathInput(raw: string): number | null {
-  const cleaned = (raw || '')
-    .trim()
-    .replace(/,/g, '.')
-    .replace(/\s+/g, '')
-    .replace(/−/g, '-')
-    .replace(/×/g, '*')
-    .replace(/÷/g, '/');
-  if (!cleaned) return null;
-
-  // Allow safe numeric / fraction / pi / sqrt expressions only
-  const normalized = cleaned
-    .replace(/pi/gi, String(Math.PI))
-    .replace(/π/g, String(Math.PI))
-    .replace(/sqrt\(([^()]+)\)/gi, 'Math.sqrt($1)');
-
-  if (!/^[0-9+\-*/().Mathsqrt\s]+$/.test(normalized)) return null;
-  if (/Math(?!\.sqrt)/.test(normalized)) return null;
-
-  try {
-    // eslint-disable-next-line no-new-func
-    const val = Function(`"use strict"; return (${normalized});`)();
-    return typeof val === 'number' && Number.isFinite(val) ? val : null;
-  } catch {
-    return null;
-  }
-}
+export const parseStepMathInput = numericAnswer;
 
 export function checkStepAnswer(step: MathSolverStep, userRaw: string): boolean {
   const parsed = parseStepMathInput(userRaw);
   if (parsed === null) return false;
   const tol = step.tolerance ?? 1e-3;
+  if (parsed === 0 && step.numericValue !== 0 && Math.abs(step.numericValue)>1e-12) return false;
   return Math.abs(parsed - step.numericValue) <= tol;
 }
 
@@ -190,6 +160,7 @@ interface TemplateDef {
 }
 
 const TEMPLATES: TemplateDef[] = [
+  ...applied.map(item=>item.template),
   // 1. Linear Equation
   {
     id: 'linear_eq',
@@ -1201,7 +1172,7 @@ const TEMPLATES: TemplateDef[] = [
       const target = randInt(-6, 6);
       let w0 = randInt(-8, 8);
       if (w0 === target) w0 += 3;
-      const lrDen = pick([4, 5, 10]);
+      const lrDen = pick([4, 5, 10].filter(n => n > a));
       const lr = 1 / lrDen;
       const grad = 2 * a * (w0 - target);
       const w1Frac = fmtFrac(w0 * lrDen - grad, lrDen);
@@ -1247,24 +1218,25 @@ export function generateInfiniteMathProblem(
   difficulty: StepSolverDiff,
   seenStatements: Set<string>
 ): MathStepProblem {
-  let pool = TEMPLATES.filter(
+  const pool = TEMPLATES.filter(
     (t) =>
       (category === 'all' || t.category === category) &&
       (difficulty === 'all' || t.difficulty === difficulty)
   );
-  if (pool.length === 0) {
-    pool = TEMPLATES.filter((t) => category === 'all' || t.category === category);
-  }
-  if (pool.length === 0) pool = TEMPLATES;
+  if (!pool.length) throw Error('Chưa có dạng bài phù hợp bộ lọc.');
 
   for (let attempt = 0; attempt < 25; attempt++) {
     const tpl = pick(pool);
     const prob = tpl.build(`inf-${tpl.id}-${Date.now()}-${infiniteCounter++}`);
     if (!seenStatements.has(prob.statement)) {
+      if (seenStatements.size >= 2500) seenStatements.clear();
       seenStatements.add(prob.statement);
       return prob;
     }
   }
   const tpl = pick(pool);
-  return tpl.build(`inf-${tpl.id}-${Date.now()}-${infiniteCounter++}`);
+  const next = tpl.build(`inf-${tpl.id}-${Date.now()}-${infiniteCounter++}`);
+  seenStatements.delete(next.statement);
+  seenStatements.add(next.statement);
+  return next;
 }

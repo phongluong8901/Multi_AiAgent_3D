@@ -12,6 +12,7 @@ export const APP_THEME_CHANGED_EVENT = 'app-theme-changed';
 
 const ENG_THEME_STORAGE_KEY = 'mate_eng_theme_v1';
 const MM_THEME_STORAGE_KEY = 'mate_mm_theme_v1';
+const BOOK_THEME_STORAGE_KEY = 'mate_book_theme_v1';
 
 export interface AppThemeChangedDetail {
   preference: AppThemePreference;
@@ -96,6 +97,7 @@ export function applyAppTheme(
     try {
       localStorage.setItem(ENG_THEME_STORAGE_KEY, resolved);
       localStorage.setItem(MM_THEME_STORAGE_KEY, resolved);
+      localStorage.setItem(BOOK_THEME_STORAGE_KEY, resolved);
     } catch {
       // ignore quota errors
     }

@@ -27,6 +27,10 @@ export function isRlArena3dActive(): boolean {
   return rlArenaMod ? rlArenaMod.isRlArena3dActive() : false;
 }
 
+export function getRlArena3dMode(): ReturnType<RlArenaMod['getRlArena3dMode']> | null {
+  return rlArenaMod ? rlArenaMod.getRlArena3dMode() : null;
+}
+
 export function getRlArenaPose3d(): ReturnType<RlArenaMod['getRlArenaPose3d']> {
   return rlArenaMod
     ? rlArenaMod.getRlArenaPose3d()
@@ -60,4 +64,15 @@ export function startRlArena3d(
   if (rlArenaMod) return rlArenaMod.startRlArena3d(...args);
   void ensureRlArenaModule().then((m) => m.startRlArena3d(...args));
   return true;
+}
+
+if (import.meta.hot) {
+  import.meta.hot.accept('./microduckRlArena3d', (newMod) => {
+    if (newMod) {
+      rlArenaMod = newMod as unknown as RlArenaMod;
+      if (pendingSpeakCb) {
+        rlArenaMod.registerRlArenaSpeakCallback(pendingSpeakCb);
+      }
+    }
+  });
 }

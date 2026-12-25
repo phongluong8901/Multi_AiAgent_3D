@@ -1,4 +1,5 @@
 from mcp.server.mcpserver import MCPServer
+from office_parts_tools import register_office_parts_tools
 from filesystem_tools import register_filesystem_tools
 from system_tools import register_system_tools
 from utils_tools import register_utils_tools
@@ -55,6 +56,8 @@ register_auto_media_doc_batch_tools(mcp)
 register_pc_auto5_rpa_gui_workflow_tools(mcp)
 register_pc_auto6_dev_sys_power_tools(mcp)
 register_pc_auto7_gpu_perf_net_ops_tools(mcp)
+
+register_office_parts_tools(mcp)
 
 if __name__ == "__main__":
     mcp.run(transport="stdio")
