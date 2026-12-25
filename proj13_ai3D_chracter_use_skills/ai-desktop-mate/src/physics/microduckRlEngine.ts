@@ -205,6 +205,8 @@ let fallenHoldTimer = 0;
 let fallenAutoStandup = true;
 let standupStableTimer = 0;
 let hardwareMode: MicroDuckHardwareMode = 'standard';
+let wheelDofIndices: number[] = [];
+let wheelBrakeEngaged = false;
 let stepMocapId = -1;
 let stepPlatformActive = false;
 let stepPlatformPos: [number, number, number] = [0, 0.38, 0.0125];
@@ -560,6 +562,17 @@ function compileHardwareScene(mode: MicroDuckHardwareMode) {
 
   jointQposIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_qposadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
   jointQvelIdx = MICRODUCK_JOINT_NAMES.map((n) => mjModel!.jnt_dofadr[mujoco!.mj_name2id(mjModel!, objJoint, n)]);
+
+  wheelDofIndices = [];
+  wheelBrakeEngaged = false;
+  if (mode === 'rollers') {
+    for (const wName of ['passive_LF_wheel', 'passive_LR_wheel', 'passive_RF_wheel', 'passive_RR_wheel']) {
+      const wId = mujoco.mj_name2id(mjModel, objJoint, wName);
+      if (wId >= 0) {
+        wheelDofIndices.push(mjModel.jnt_dofadr[wId]);
+      }
+    }
+  }
 
   visualGeomCache = buildVisualGeoms();
   hardwareMode = mode;
@@ -1258,11 +1271,23 @@ export function setRlPolicy(
 
   if (policy === 'sitstand') {
     if (hardwareMode === 'rollers') {
-      rollerCrouchPhase = 0;
-      sitTargetFlag = 1;
-      sitAutoStandTimer = 0;
-      autoReturnPolicy = 'stand';
-      autoReturnTimer = 3.6;
+      if (options?.sitFlag !== undefined) {
+        sitTargetFlag = options.sitFlag;
+      } else if (prevPolicy === 'sitstand') {
+        sitTargetFlag = sitTargetFlag === 1 ? 0 : 1;
+      } else {
+        sitTargetFlag = 1;
+      }
+      rollerCrouchPhase = sitTargetFlag === 1 ? 0.15 : 0.62;
+      if (sitTargetFlag === 0) {
+        sitAutoStandTimer = 0;
+        autoReturnPolicy = 'stand';
+        autoReturnTimer = options?.durationSec ?? 1.4;
+      } else {
+        sitAutoStandTimer = options?.autoStandAfterSec ?? 0;
+        autoReturnPolicy = options?.autoReturnPolicy ?? null;
+        autoReturnTimer = options?.durationSec ?? 0;
+      }
     } else {
       if (options?.sitFlag !== undefined) {
         sitTargetFlag = options.sitFlag;
@@ -1803,6 +1828,34 @@ async function runInferenceAsync(policyAtTick: MicroDuckRlPolicyId) {
     // After the beak-throw flick & follow-through, hold proud upright stand while watching the ball roll
     sessionKey = 'stand';
   }
+  // Engage magnetic skate wheel brakes during non-roller tricks/acrobatics/recovery so wheels
+  // never slip out from under the duck and the user keeps their roller skates equipped!
+  if (hardwareMode === 'rollers' && mjModel && wheelDofIndices.length > 0) {
+    const needBrake = !isRollerNativeTick;
+    if (needBrake !== wheelBrakeEngaged) {
+      wheelBrakeEngaged = needBrake;
+      const damp = needBrake ? 2.6 : 0.0;
+      const fl = needBrake ? 0.48 : 0.0;
+      for (let i = 0; i < wheelDofIndices.length; i++) {
+        const dof = wheelDofIndices[i];
+        if (mjModel.dof_damping && dof < mjModel.dof_damping.length) {
+          mjModel.dof_damping[dof] = damp;
+        }
+        if (mjModel.dof_frictionloss && dof < mjModel.dof_frictionloss.length) {
+          mjModel.dof_frictionloss[dof] = fl;
+        }
+      }
+    }
+    if (needBrake) {
+      for (let i = 0; i < wheelDofIndices.length; i++) {
+        const dof = wheelDofIndices[i];
+        if (dof < mjData.qvel.length) {
+          mjData.qvel[dof] *= 0.12;
+        }
+      }
+    }
+  }
+
   const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
   if (!sess) return;
 
@@ -1914,9 +1967,9 @@ async function pumpControlCycles(epoch: number) {
         mujoco.mj_step(mjModel, mjData);
       }
       if (fallenHoldTimer <= 0) {
-        if (fallenAutoStandup && hardwareMode === 'standard') {
+        if (fallenAutoStandup) {
           standupStableTimer = 0;
-          setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 2.8 });
+          setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.0 });
         } else {
           resetMicroDuckRl('stand');
           setRlPolicy('stand');
@@ -2253,13 +2306,26 @@ async function pumpControlCycles(epoch: number) {
       if (groundPickPhase >= 0.7) {
         setRlPolicy('stand');
       }
-    } else if (
-      activePolicy === 'roller_crouch' ||
-      (hardwareMode === 'rollers' && activePolicy === 'sitstand')
-    ) {
+    } else if (activePolicy === 'roller_crouch') {
       rollerCrouchPhase += CONTROL_DT / 5.0;
       if (rollerCrouchPhase >= 0.7) {
         setRlPolicy('stand');
+      }
+    } else if (hardwareMode === 'rollers' && activePolicy === 'sitstand') {
+      if (sitTargetFlag === 1) {
+        // Hold steady crouched pose while seated (e.g. SITTING_WINDOW) instead of bouncing back to stand!
+        rollerCrouchPhase = Math.min(0.45, rollerCrouchPhase + CONTROL_DT * 0.45);
+        if (sitAutoStandTimer > 0) {
+          sitAutoStandTimer -= CONTROL_DT;
+          if (sitAutoStandTimer <= 0) {
+            sitTargetFlag = 0;
+          }
+        }
+      } else {
+        rollerCrouchPhase += CONTROL_DT * 0.5;
+        if (rollerCrouchPhase >= 0.72) {
+          setRlPolicy('stand');
+        }
       }
     }
 
@@ -2383,9 +2449,12 @@ async function pumpControlCycles(epoch: number) {
       activePolicy === 'spin' ||
       activePolicy === 'running'
     ) {
-      if (pgz > -0.55 || curZ < 0.078) {
+      const fallPgzThresh = hardwareMode === 'rollers' ? -0.40 : -0.55;
+      const fallZThresh = hardwareMode === 'rollers' ? 0.066 : 0.078;
+      const fallDurThresh = hardwareMode === 'rollers' ? 1.15 : 0.85;
+      if (pgz > fallPgzThresh || curZ < fallZThresh) {
         fallenTimeSec += CONTROL_DT;
-        if (fallenTimeSec > 0.85) {
+        if (fallenTimeSec > fallDurThresh) {
           fallenTimeSec = 0;
           if (!standupRecoveryUsed && standupAttemptCooldown <= 0) {
             standupRecoveryUsed = true;
@@ -2736,6 +2805,15 @@ async function stepRivalRealRlCycle() {
   const isRollerTick =
     hardwareMode === 'rollers' && (rivalPolicy === 'stand' || rivalPolicy === 'velocity');
   const sessionKey: MicroDuckRlPolicyId = isRollerTick ? 'roller' : rivalPolicy;
+  if (hardwareMode === 'rollers' && !isRollerTick && wheelDofIndices.length > 0) {
+    for (let i = 0; i < wheelDofIndices.length; i++) {
+      const dof = wheelDofIndices[i];
+      if (dof < rivalMjData.qvel.length) {
+        rivalMjData.qvel[dof] *= 0.12;
+      }
+    }
+  }
+
   const sess = sessions.get(sessionKey) || (await loadPolicySession(sessionKey).catch(() => null));
   if (sess) {
     const obs = buildRivalObservationVector();

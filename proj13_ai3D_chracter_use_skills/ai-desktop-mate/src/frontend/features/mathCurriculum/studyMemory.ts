@@ -25,18 +25,24 @@ function read(k:string):Attempt[] {
 function put(k:string,rows:Attempt[]) {
   try {localStorage.setItem(k,JSON.stringify(rows.slice(-2000)));} catch { /* Chế độ riêng tư */ }
 }
-let syncing=false;
-export async function syncStudy() {
-  if(syncing) return;
-  syncing=true;
-  try {
-    for(const row of read(queueKey).slice(0,30)) {
-      const {event_id,topic,problem,passed,seconds,hints}=row;
-      await mathMcp('record_attempt',{event_id,topic,problem,passed,seconds,hints});
-      put(queueKey,read(queueKey).filter(r=>r.event_id!==row.event_id));
-    }
-  } catch { /* Giữ hàng chờ nếu MCP đang ngoại tuyến. */ }
-  finally {syncing=false;}
+let syncing:Promise<void>|undefined;
+async function flushAttempts(){
+  // Lấy lại hàng đợi sau mỗi lần ghi vì nộp đề có thể bổ sung nhiều lượt liên tiếp.
+  for(let i=0;i<30;i++){
+    const row=read(queueKey)[0];
+    if(!row)return;
+    const {event_id,topic,problem,passed,seconds,hints,time}=row;
+    await mathMcp('record_attempt',{event_id,topic,problem,passed,seconds,hints,recorded_at:Math.floor(time/1000)});
+    const rest=read(queueKey).filter(r=>r.event_id!==event_id);
+    put(queueKey,rest);
+    if(read(queueKey)[0]?.event_id===event_id)return;
+  }
+}
+export function syncStudy():Promise<void>{
+  if(!syncing){
+    syncing=flushAttempts().catch(()=>{ /* Thử lại khi MCP hoạt động. */ }).finally(()=>{syncing=undefined;});
+  }
+  return syncing;
 }
 export function recordPractice(p:Pick<MathStepProblem,'id'|'linkedTopic'|'category'>,passed:boolean,start:number,hints:number) {
   const time=Date.now();

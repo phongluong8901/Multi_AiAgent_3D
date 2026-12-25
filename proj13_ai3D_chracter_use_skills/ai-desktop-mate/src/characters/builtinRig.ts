@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { appState } from '../core/state';
+import { isClackStandoffActive } from '../core/clackCompanion3d';
 import {
   rigRoot,
   rigHips,
@@ -169,16 +170,7 @@ export function triggerRealMicroDuckBallDuel(): boolean {
   ) {
     return false;
   }
-  if (getRlHardwareMode() === 'rollers') {
-    void setMicroDuckRollersMode(false)
-      .then((ok) => {
-        if (ok) startRlArena3d('ball_duel', { autoRoam: false });
-      })
-      .catch((err) => {
-        console.error('[RL-PHYSICS] Failed switching off rollers for ball_duel:', err);
-      });
-    return true;
-  }
+  // Keep roller skates equipped during 1v1 soccer (magnetic skate brakes engage automatically for kicks!)
   return startRlArena3d('ball_duel', { autoRoam: false });
 }
 
@@ -206,16 +198,6 @@ export function triggerRealMicroDuckSkill(
         : policy === 'step_up'
           ? 'step_up'
           : 'ball_kick';
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false)
-        .then((ok) => {
-          if (ok) startRlArena3d(arenaTarget, { autoRoam: false });
-        })
-        .catch((err) => {
-          console.error('[RL-PHYSICS] Failed switching off rollers for arena:', err);
-        });
-      return true;
-    }
     return startRlArena3d(arenaTarget, { autoRoam: false });
   }
   if (policy === 'roller' || policy === 'roller_crouch') {
@@ -291,41 +273,17 @@ export function triggerRealMicroDuckSkill(
     appState.setState('IDLE');
     setRlPolicy('sideroll', { autoReturnPolicy: 'stand', durationSec: 1.5 });
   } else if (policy === 'backflip_circle') {
-    const startFlip = () => {
-      appState.rlManualOverrideTimer = durationSec ?? 3.2;
-      appState.setState('IDLE');
-      setRlPolicy('backflip_circle', { autoReturnPolicy: 'stand', durationSec: 2.65 });
-      appState.activeRlPolicy = getActiveRlPolicy();
-    };
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false).then((ok) => { if (ok) startFlip(); }).catch(() => {});
-      return true;
-    }
-    startFlip();
+    appState.rlManualOverrideTimer = durationSec ?? 3.2;
+    appState.setState('IDLE');
+    setRlPolicy('backflip_circle', { autoReturnPolicy: 'stand', durationSec: 2.65 });
   } else if (policy === 'high_jump') {
-    const startJump = () => {
-      appState.rlManualOverrideTimer = durationSec ?? 2.8;
-      appState.setState('IDLE');
-      setRlPolicy('high_jump', { autoReturnPolicy: 'stand', durationSec: 2.4 });
-      appState.activeRlPolicy = getActiveRlPolicy();
-    };
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false).then((ok) => { if (ok) startJump(); }).catch(() => {});
-      return true;
-    }
-    startJump();
+    appState.rlManualOverrideTimer = durationSec ?? 2.8;
+    appState.setState('IDLE');
+    setRlPolicy('high_jump', { autoReturnPolicy: 'stand', durationSec: 2.4 });
   } else if (policy === 'long_jump') {
-    const startLongJump = () => {
-      appState.rlManualOverrideTimer = durationSec ?? 2.4;
-      appState.setState('IDLE');
-      setRlPolicy('long_jump', { autoReturnPolicy: 'stand', durationSec: 2.0 });
-      appState.activeRlPolicy = getActiveRlPolicy();
-    };
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false).then((ok) => { if (ok) startLongJump(); }).catch(() => {});
-      return true;
-    }
-    startLongJump();
+    appState.rlManualOverrideTimer = durationSec ?? 2.4;
+    appState.setState('IDLE');
+    setRlPolicy('long_jump', { autoReturnPolicy: 'stand', durationSec: 2.0 });
   } else if (policy === 'moonwalk' || policy === 'strut' || policy === 'pecking_around' || policy === 'deep_crouch' || policy === 'beak_throw') {
     const durMap: Record<string, number> = {
       moonwalk: 5.6,
@@ -335,17 +293,9 @@ export function triggerRealMicroDuckSkill(
       beak_throw: 2.4,
     };
     const dSec = durationSec ?? durMap[policy] ?? 6.0;
-    const startMove = () => {
-      appState.rlManualOverrideTimer = dSec + 0.4;
-      appState.setState('IDLE');
-      setRlPolicy(policy, { autoReturnPolicy: 'stand', durationSec: dSec });
-      appState.activeRlPolicy = getActiveRlPolicy();
-    };
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false).then((ok) => { if (ok) startMove(); }).catch(() => {});
-      return true;
-    }
-    startMove();
+    appState.rlManualOverrideTimer = dSec + 0.4;
+    appState.setState('IDLE');
+    setRlPolicy(policy, { autoReturnPolicy: 'stand', durationSec: dSec });
   } else if (policy === 'backwards_scoot') {
     appState.rlManualOverrideTimer = durationSec ?? 6.5;
     appState.setState('IDLE');
@@ -362,24 +312,10 @@ export function triggerRealMicroDuckSkill(
       setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.0 });
     }
   } else if (policy === 'headstand') {
-    const startHeadstand = () => {
-      appState.rlManualOverrideTimer = durationSec ?? 28;
-      appState.setState('IDLE');
-      setRlPolicy('headstand');
-      setRlCommand({ vx: 0, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
-      appState.activeRlPolicy = getActiveRlPolicy();
-    };
-    if (getRlHardwareMode() === 'rollers') {
-      void setMicroDuckRollersMode(false)
-        .then((ok) => {
-          if (ok) startHeadstand();
-        })
-        .catch((err) => {
-          console.error('[RL-PHYSICS] Failed switching off rollers for headstand:', err);
-        });
-      return true;
-    }
-    startHeadstand();
+    appState.rlManualOverrideTimer = durationSec ?? 28;
+    appState.setState('IDLE');
+    setRlPolicy('headstand');
+    setRlCommand({ vx: 0, vy: 0, wz: 0, bodyZ: 0, bodyPitch: 0, bodyRoll: 0 });
   } else if (policy === 'spin') {
     appState.rlManualOverrideTimer = durationSec ?? 2.5;
     appState.setState('IDLE');
@@ -770,6 +706,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         if (frame) {
           appState.activeOrionSkill = frame.activeSkill;
           if (
+            !isClackStandoffActive() &&
             (frame.activeSkill === 'trot' || frame.activeSkill === 'run') &&
             Math.abs(frame.dxForwardMeters) > 1e-6
           ) {
@@ -979,6 +916,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         if (frame) {
           appState.activeRlPolicy = frame.activePolicy;
           if (
+            !isClackStandoffActive() &&
             (frame.activePolicy === 'velocity' ||
               frame.activePolicy === 'running' ||
               frame.activePolicy === 'backwards_scoot' ||

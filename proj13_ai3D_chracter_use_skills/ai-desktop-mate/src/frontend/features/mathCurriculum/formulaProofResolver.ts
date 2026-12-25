@@ -1,9 +1,11 @@
+import { discreteRow, proofFor } from './discreteModels';
 import { foundationProofs } from './foundationProofs';
 import { polynomialProof } from './formulaAlgebra';
 import type { MathFormulaEntry, MathLessonItem } from './types';
 
 export interface ResolvedFormulaProof {
   guide?: boolean;
+  sketch?: boolean;
   method: string;
   steps: string[];
   qedTeX: string;
@@ -13,8 +15,9 @@ export function resolveSubFormulaProof(
   lesson: MathLessonItem,
   entry: MathFormulaEntry
 ): ResolvedFormulaProof {
-  const foundation=foundationProofs[lesson.id+'|'+entry.name];
+  const foundation=proofFor(lesson.id,entry.name,entry.tex)??foundationProofs[lesson.id+'|'+entry.name]??discreteRow(lesson.grade,entry.name)?.[5];
   if(foundation) return {
+    sketch:/Zsigmondy|Các số Ramsey kinh điển|Định lý số nguyên tố \(PNT\)/i.test(entry.name),
     method:entry.name,
     steps:foundation.split(/(?<=\.)\s+/u),qedTeX:entry.tex,
   };
@@ -39,7 +42,7 @@ export function resolveSubFormulaProof(
         `Xuất phát từ bản chất hình học / đại số: $${entry.proofTeX}$`,
         entry.note
           ? `Lưu ý điều kiện & nhận xét: ${entry.note}`
-          : `Đối chiếu trực quan trên khung mô phỏng bên phải để kiểm chứng đẳng thức với mọi giá trị tham số.`,
+          : `Mô hình giúp thử từng trường hợp. Kết luận tổng quát phụ thuộc vào lập luận ở trên.`,
       ],
       qedTeX: entry.tex,
     };

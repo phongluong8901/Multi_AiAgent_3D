@@ -17,6 +17,13 @@ import {
   registerFetchBallSpeakCallback,
   updateFetchBall3D,
 } from './core/fetchBall3d';
+import {
+  getClackDeskScreenBounds,
+  hasClackVisuals,
+  isClackStandoffActive,
+  registerClackSpeakCallback,
+  updateClackCompanion3d,
+} from './core/clackCompanion3d';
 import { updateP2pArena, isP2pSessionActive } from './core/p2pArenaBridge';
 import {
   createMicroDuckCharacter,
@@ -57,6 +64,7 @@ import {
 import { initInput } from './frontend/input';
 import { initAssistant, registerAssistantCallbacks } from './backend/assistant';
 import { initAnimationBinder, isAnimationOverlayActive, onAnimationFired, trackCharacterStateTransition, applyAnimationOverlayFrame, beginAnimationOverlayFrame, playClip } from './core/animationBinder';
+import { initSnowIconRenderer } from './core/snowIconRenderer';
 import { initProactiveContextCompanion, registerContextCompanionSpeakCallback } from './core/contextCompanion';
 import { initUiMotion } from './frontend/uiMotion';
 import { sampleActiveVoiceLipSync } from './frontend/features/voiceTts';
@@ -90,6 +98,7 @@ if (activeType === 'idol') {
 
 try {
   initUi();
+initSnowIconRenderer();
 } catch (err) {
   console.error('[INIT ERROR] initUi failed:', err);
 }
@@ -107,6 +116,7 @@ registerWindowSwingSpeakCallback(speakMessage);
 registerAccessorySpeakCallback(speakMessage);
 registerRhythmGooseSpeakCallback(speakMessage);
 registerFetchBallSpeakCallback(speakMessage);
+registerClackSpeakCallback(speakMessage);
 registerContextCompanionSpeakCallback(speakMessage);
 registerAssistantCallbacks(speakMessage, triggerDance);
 
@@ -284,6 +294,7 @@ function animate() {
     isWindowSwingActive() ||
     hasRhythmGooseVisuals() ||
     hasFetchBallVisuals() ||
+    isClackStandoffActive() ||
     isP2pSessionActive() ||
     isDesktopIconTaskActive() ||
     appState.activeWindowTask !== null ||
@@ -315,6 +326,7 @@ function animate() {
     (isRealOrionMounted() && appState.activeOrionSkill !== 'stand') ||
     appState.rhythmIntensity > 0.12 ||
     hasActiveActionProps3D() ||
+    hasClackVisuals() ||
     cursorWake ||
     isSettling ||
     appState.isFileDragHovering ||
@@ -401,6 +413,14 @@ function animate() {
     appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
       appState.avatarGroup.rotation.x,
       getRlArenaPose3d().tiltX,
+      Math.min(1, delta * 12)
+    );
+  } else if (isClackStandoffActive()) {
+    // Standoff controller owns facingAngle and avatarGroup transform for zero-jitter sync
+    appState.avatarGroup.visible = true;
+    appState.avatarGroup.rotation.x = THREE.MathUtils.lerp(
+      appState.avatarGroup.rotation.x,
+      0,
       Math.min(1, delta * 12)
     );
   } else {
@@ -535,6 +555,7 @@ function animate() {
   updateAccessoryAnimation(elapsed, delta);
   updateRhythmAndGoose(delta, elapsed);
   updateFetchBall3D(delta, elapsed);
+  updateClackCompanion3d(delta, elapsed);
   updateParticles(delta);
   updateActionProps3D(delta, elapsed);
   updateWaterPool(delta, elapsed);
@@ -557,7 +578,20 @@ function animate() {
   lastRenderedPosX = appState.posX;
   lastRenderedPosY = appState.posY;
   lastRenderedFacing = appState.facingAngle;
-  renderSceneOptimized(needsFullScreen, delta, getWebEggScreenBounds());
+  const eggBounds = getWebEggScreenBounds();
+  const deskBounds = getClackDeskScreenBounds();
+  let extraRenderBounds = eggBounds;
+  if (eggBounds && deskBounds) {
+    extraRenderBounds = {
+      minX: Math.min(eggBounds.minX, deskBounds.minX),
+      minY: Math.min(eggBounds.minY, deskBounds.minY),
+      maxX: Math.max(eggBounds.maxX, deskBounds.maxX),
+      maxY: Math.max(eggBounds.maxY, deskBounds.maxY),
+    };
+  } else if (deskBounds) {
+    extraRenderBounds = deskBounds;
+  }
+  renderSceneOptimized(needsFullScreen, delta, extraRenderBounds);
   wasThrottledIdle = shouldThrottleIdle;
   scheduleNextFrame(deepIdle ? deepIdleMs : shouldThrottleIdle ? lightIdleMs : activeCapMs);
 }

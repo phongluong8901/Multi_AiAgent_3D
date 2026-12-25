@@ -34,6 +34,8 @@ class MathTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"LOCALAPPDATA": tmp}):
             for _ in range(2):
                 math_server.math_record_attempt('t1', 'algebra', 'abc', True, 9, 1)
+            # Bài làm hơn 30 ngày trước đồng bộ lại không được cộng vào tháng hiện tại.
+            math_server.math_record_attempt('old', 'algebra', 'abc', False, 12, 0, recorded_at=1)
             row = math_server.math_study_summary()['topics'][0]
             self.assertEqual((row['attempts'], row['seconds'], row['helped']), (1, 9, 1))
             with self.assertRaises(ValueError):

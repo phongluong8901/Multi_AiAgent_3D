@@ -1,6 +1,9 @@
 import type { MathLessonItem } from './types';
 import { getLessonFormulaSheet } from './formulaCompendium';
 import { renderMathTeX } from './mathRender';
+import { discreteRow } from './discreteModels';
+import { resolveSubFormulaSim } from './formulaSimResolver';
+import { evaluate, parseExpression, numericAnswer } from './expression';
 import { recordPractice } from './studyMemory';
 
 const progressKey='mate.math.recall.v1';
@@ -15,7 +18,24 @@ export function formulaDeck(lessons:MathLessonItem[]):Item[] {
   ]);
 }
 
-export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:MathLessonItem,idx:number)=>void) {
+// Bài thay số lấy dữ kiện từ chính mô hình, không gửi đề cho dịch vụ bên ngoài.
+export function numericDrill(card:Item){
+  const {lesson,idx,name}=card;
+  const sim=idx<0?lesson:resolveSubFormulaSim(lesson,getLessonFormulaSheet(lesson)[idx],idx);
+  const row=idx>=0?discreteRow(lesson.grade,name,lesson.id,card.tex):undefined;
+  const surface=sim.sandboxVariant?.startsWith('surface:');
+  if(('shared' in sim && sim.shared)||(!surface&&!row))return null;
+  const tree=surface?parseExpression(sim.sandboxVariant.slice(8),'xy'):null;
+  const [a,b]=sim.params;
+  const draw=(p:typeof a)=>Math.ceil(p.min)+Math.floor(Math.random()*(Math.floor(p.max)-Math.ceil(p.min)+1));
+  const x=draw(a),y=draw(b);
+  const answer=tree?evaluate(tree,{x,y}):row![4](x,y);
+  if(!Number.isFinite(answer)||Math.abs(answer)>1e12)return null;
+  const title=row?row[3]:'F(x,y) = '+sim.sandboxVariant.slice(8);
+  return {task:title+' · '+a.label+' = '+x+' · '+b.label+' = '+y,answer};
+}
+
+export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:MathLessonItem,idx:number)=>void,review:(text:string)=>void) {
   const deck=formulaDeck(lessons);
   let history:History={};
   try{history=JSON.parse(localStorage.getItem(progressKey)||'{}')||{};}catch{/* Bản lưu không hợp lệ */}
@@ -41,6 +61,11 @@ export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:M
       <button data-recall="due" ${due.length?'':'disabled'}>Đến hạn (${due.length})</button></div>
       <p>Chọn đúng thẻ theo tên trong sổ công thức.</p><h3></h3>
       <div class="mr-options"></div><output aria-live="polite"></output>
+      <details class="mr-work"><summary>Tự lập luận</summary>
+        <p>Ghi giả thiết, điều cần chứng minh và lý do cho từng bước. Với định nghĩa, hãy nêu một ví dụ và một phản ví dụ.</p>
+        <textarea rows="4" maxlength="5000" aria-label="Lập luận của bạn" placeholder="Viết lời giải ở đây…"></textarea>
+        <div class="ml-row"><button data-recall="review">Mở trong Gia sư</button><small></small></div>
+      </details>
       <div class="ml-row"><button data-recall="open">Xem lập luận</button><button data-recall="next" class="ml-primary">Thẻ khác</button></div>`;
     host.querySelector('h3')!.textContent=current.name;
     const candidates=[current];
@@ -72,6 +97,39 @@ export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:M
       area.append(b);
     }
     const go=(key:string,fn:()=>void)=>{host.querySelector<HTMLButtonElement>('[data-recall='+key+']')!.onclick=fn;};
+    const work=host.querySelector<HTMLElement>('.mr-work')!;
+    const note=work.querySelector('textarea')!;
+    const status=work.querySelector('small')!;
+    const key='mate.math.draft.'+current.id;
+    try{note.value=localStorage.getItem(key)||'';}catch{/* Lưu trữ có thể bị tắt. */}
+    note.oninput=()=>{
+      try{
+        if(note.value)localStorage.setItem(key,note.value);
+        else localStorage.removeItem(key);
+        status.textContent=note.value?'Đã lưu trên máy':'Đã xóa bản nháp';
+      }catch{status.textContent='Không thể lưu bản nháp.';}
+    };
+    go('review',()=>review('Hãy kiểm tra bài làm của tôi.\n'+current.name+' · '+current.tex+'\n'+note.value));
+    const drill=numericDrill(current);
+    if(drill){
+      const section=document.createElement('details');
+      section.className='mr-work';
+      section.innerHTML='<summary>Bài tập thay số</summary><p></p><div class="ml-row"><input aria-label="Kết quả" placeholder="Làm tròn đến 4 chữ số thập phân"><button>Kiểm tra</button></div><output aria-live="polite"></output>';
+      section.querySelector('p')!.textContent=drill.task;
+      const input=section.querySelector('input')!,btn=section.querySelector('button')!;
+      let recorded=false;
+      btn.onclick=()=>{
+        const val=numericAnswer(input.value);
+        const correct=val!==null&&Math.abs(val-drill.answer)<=.000050001;
+        section.querySelector('output')!.textContent=val===null?'Nhập số hoặc biểu thức hợp lệ.':correct?'Đúng. Kết quả xấp xỉ '+Number(drill.answer.toPrecision(10)):'Chưa đúng. Kiểm tra thứ tự phép tính và đơn vị.';
+        if(val!==null&&!recorded){
+          recorded=true;
+          recordPractice({id:current.id+':calc',linkedTopic:lesson.id,category:'algebra'},correct,now,0);
+        }
+      };
+      input.onkeydown=e=>{if(e.key==='Enter')btn.click();};
+      work.before(section);
+    }
     go('open',()=>open(current.lesson,current.idx));
     go('next',()=>{
       if(pool.length>1)show(lesson);

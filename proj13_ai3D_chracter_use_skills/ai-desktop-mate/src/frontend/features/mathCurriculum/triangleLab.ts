@@ -1,45 +1,151 @@
-/** Dựng hình trong hệ tọa độ phẳng. Chiếu lên cạnh đáy để xác định chân đường cao. */
-export function setupConstruction(host:HTMLElement){
-  host.innerHTML=`<h3>Dựng tam giác</h3><p>Kéo các đỉnh hoặc dùng phím mũi tên. Mỗi ô lưới bằng một đơn vị.</p>
-    <svg viewBox="0 0 400 300" aria-label="Tam giác tương tác">
-    <defs><pattern id="ml-grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="currentColor" opacity=".18"/></pattern></defs>
-    <rect width="400" height="300" fill="url(#ml-grid)"/>
-    <polygon fill="#398aed25" stroke="#4086f5" stroke-width="2"/>
-    <path id="ml-height" stroke="#dc8a19" stroke-width="2" stroke-dasharray="5 3" fill="none"/>
-    <circle id="ml-center" r="4" fill="#18a579"/>
-    ${['A','B','C'].map((x,i)=>'<g data-point="'+i+'" tabindex="0" aria-label="Đỉnh '+x+'"><circle r="10" fill="#235ec7"/><text y="4" text-anchor="middle" font-size="11" fill="white">'+x+'</text></g>').join('')}</svg>
-    <output></output><button>Đặt lại hình</button>`;
-  const svg=host.querySelector('svg')!,result=host.querySelector('output')!;
-  const nodes=Array.from(svg.querySelectorAll('g'));
-  const initial=()=>[[60,240],[320,240],[160,60]];
-  let points=initial();
-  function render(){
-    nodes.forEach((node,i)=>node.setAttribute('transform','translate('+points[i].join(' ')+')'));
-    const [[a,b],[x,y],[u,v]]=points;
-    const base=Math.hypot(x-a,y-b),area=Math.abs((x-a)*(v-b)-(u-a)*(y-b))/800;
-    const t=base?((u-a)*(x-a)+(v-b)*(y-b))/(base*base):0;
-    svg.querySelector('polygon')!.setAttribute('points',points.map(p=>p.join(',')).join(' '));
-    svg.querySelector('#ml-height')!.setAttribute('d','M'+u+' '+v+' L'+(a+t*(x-a))+' '+(b+t*(y-b))+' L'+a+' '+b);
-    const center=svg.querySelector('#ml-center')!;
-    center.setAttribute('cx',String((a+x+u)/3));center.setAttribute('cy',String((b+y+v)/3));
-    result.textContent=area?'Đáy AB = '+(base/20).toFixed(2)+' · Cao = '+(40*area/base).toFixed(2)+' · Diện tích = '+area.toFixed(3)+'\nĐiểm xanh là trọng tâm. Đường nét đứt đi qua chân đường cao.':'Hình suy biến. Hãy tách ba đỉnh khỏi cùng một đường thẳng.';
+/** Tọa độ Descartes theo ô lưới. Phép dựng giữ nguyên dữ kiện khi thay đổi lớp hiển thị. */
+type Pt=[number,number];
+const distance=(a:Pt,b:Pt)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+const fmt=(v:number)=>Number(v.toFixed(3));
+const presets:Record<string,Pt[]>={
+  triangle:[[-7,-4.5],[6,-4.5],[-2,4.5]],right:[[-5,-4],[5,-4],[-5,4]],
+  quadrilateral:[[-6,-4],[6,-4],[4,3],[-3,5]],circle:[[0,0],[4,2]],segment:[[-5,-2],[5,4]],
+};
+export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];names:string[];kind:string})=>void){
+  host.innerHTML=`<div class="ml-row"><select aria-label="Hình cần dựng">
+    <option value="triangle">Tam giác ABC</option><option value="right">Mẫu tam giác vuông</option>
+    <option value="quadrilateral">Tứ giác ABCD</option><option value="circle">Đường tròn tâm O</option>
+    <option value="segment">Đoạn thẳng AB</option></select><button>Đặt lại hình</button></div>
+    <div class="ml-row ml-options">
+    <label><input type="checkbox" data-option="snap">Bám lưới</label>
+    <label><input type="checkbox" data-option="names" checked>Tên điểm</label>
+    <label><input type="checkbox" data-option="helpers" checked>Đường phụ</label>
+    <label><input type="checkbox" data-option="outer">Ngoại tiếp</label>
+    <label><input type="checkbox" data-option="inner">Nội tiếp</label></div>
+    <svg viewBox="0 0 400 300" aria-label="Dựng hình tương tác">
+      <defs><pattern id="ml-grid" width="20" height="20" patternUnits="userSpaceOnUse" y="10"><path d="M20 0H0V20" fill="none" stroke="currentColor" opacity=".16"/></pattern></defs>
+      <rect width="400" height="300" fill="url(#ml-grid)"/><path d="M0 150H400M200 0V300" stroke="currentColor" opacity=".32"/>
+      <path id="ml-ink"/><g id="ml-lines" pointer-events="none"></g><g id="ml-points"></g>
+    </svg>
+    <small>Kéo điểm hoặc nhập tọa độ. Mỗi ô bằng 1, trục y hướng lên. Dùng phím mũi tên để chỉnh từng điểm.</small>
+    <div class="ml-coords"></div><output aria-live="polite"></output>`;
+  const svg=host.querySelector('svg')!,result=host.querySelector('output')!,select=host.querySelector('select')!;
+  const coords=host.querySelector<HTMLElement>('.ml-coords')!;
+  const inp=(k:string)=>host.querySelector<HTMLInputElement>('[data-option='+k+']')!;
+  const screen=([x,y]:Pt):Pt=>[200+20*x,150-20*y];
+  let points:Pt[]=[],names:string[]=[];
+  let handles:SVGGElement[]=[],boxes:HTMLInputElement[]=[];
+  function render(keep=false){
+    const [a,b,c,e]=points;
+    let marks='',extra='',warning='';
+    const labels=inp('names').checked,helpers=inp('helpers').checked;
+    function segment(p:Pt,q:Pt){
+      const [x,y]=screen(p),[u,v]=screen(q);
+      marks+='<path d="M'+x+' '+y+'L'+u+' '+v+'" stroke="#df8a2a" stroke-width="1.7" stroke-dasharray="5 3"/>';
+    }
+    function circle(p:Pt,r:number,color:string){
+      const [x,y]=screen(p);
+      if(r>80){warning='Đường tròn vượt khung vì ba điểm gần thẳng hàng.';return;}
+      marks+='<circle cx="'+x+'" cy="'+y+'" r="'+20*r+'" fill="none" stroke="'+color+'" stroke-width="1.7"/>';
+    }
+    function mark(p:Pt,label:string){
+      const [x,y]=screen(p);
+      if(x<0||x>400||y<0||y>300){extra+=' · '+label+' ngoài khung';return;}
+      marks+='<circle cx="'+x+'" cy="'+y+'" r="4" fill="#129676"/>';
+      if(labels)marks+='<text x="'+(x+(x>374?-16:6))+'" y="'+(y+(y<18?16:-7))+'" fill="currentColor" font-size="12" font-weight="700">'+label+'</text>';
+    }
+    const mid:Pt=[(a[0]+b[0])/2,(a[1]+b[1])/2];
+    const base=distance(a,b);
+    const shape=svg.querySelector('#ml-ink')!;
+    shape.setAttribute('d','M'+points.map(p=>screen(p).join(' ')).join(' L')+(c?'Z':''));
+    shape.setAttribute('stroke','#4086f5');shape.setAttribute('stroke-width','2');
+    shape.setAttribute('fill',c?'#398aed25':'none');
+    let answer='';
+    if(!c){
+      if(select.value==='circle'){
+        circle(a,base,'#398aed');
+        answer='Bán kính = '+fmt(base)+' · Chu vi = '+fmt(2*Math.PI*base)+' · Diện tích = '+fmt(Math.PI*base**2);
+        if(helpers){const q:Pt=[2*a[0]-b[0],2*a[1]-b[1]];segment(a,q);mark(q,'B');}
+      }else{
+        if(helpers)mark(mid,'M');
+        answer='AB = '+fmt(base)+' · M = ('+fmt(mid[0])+', '+fmt(mid[1])+') · '+(a[0]===b[0]?'Đường đứng':'Hệ số góc = '+fmt((b[1]-a[1])/(b[0]-a[0])));
+      }
+      if(!base)warning='Hai điểm trùng nhau.';
+    }else if(e){
+      const cross=(p:Pt,q:Pt,r:Pt)=>(q[0]-p[0])*(r[1]-p[1])-(q[1]-p[1])*(r[0]-p[0]);
+      const bad=(p:Pt,q:Pt,r:Pt,s:Pt)=>cross(p,q,r)*cross(p,q,s)<0&&cross(r,s,p)*cross(r,s,q)<0;
+      if(helpers){segment(a,c);segment(b,e);}
+      const area=Math.abs(cross(a,b,c)+cross(a,c,e))/2;
+      answer=bad(a,b,c,e)||bad(b,c,e,a)?'Tứ giác tự cắt. Đổi thứ tự các đỉnh.':
+        !area||points.some((p,i)=>Math.abs(cross(p,points[(i+1)%4],points[(i+2)%4]))<1e-9)?'Tứ giác suy biến.':
+        'Chu vi = '+fmt(base+distance(b,c)+distance(c,e)+distance(e,a))+' · Diện tích = '+fmt(area)+' · AC = '+fmt(distance(a,c))+' · BD = '+fmt(distance(b,e));
+    }else{
+      const [ax,ay]=a, dx=b[0]-ax,dy=b[1]-ay,ux=c[0]-ax,uy=c[1]-ay;
+      const det=dx*uy-dy*ux,area=Math.abs(det)/2;
+      if(area<1e-8)answer='Tam giác suy biến. Di chuyển một đỉnh ra khỏi đường thẳng.';
+      else{
+        const ca=distance(c,a),bc=distance(b,c),per=base+ca+bc;
+        const t=(ux*dx+uy*dy)/(base*base);
+        const foot:Pt=[ax+t*dx,ay+t*dy];
+        const center:Pt=[ax+(base*base*uy-ca*ca*dy)/(2*det),ay+(ca*ca*dx-base*base*ux)/(2*det)];
+        if(helpers){
+          segment(c,foot);segment(c,mid);
+          if(t<0||t>1)segment(foot,t<0?a:b);
+          mark(foot,'H');mark(mid,'M');mark([(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3],'G');
+        }
+        if(inp('outer').checked){const r=distance(a,center);circle(center,r,'#9b72e5');mark(center,'O');extra+=' · R = '+fmt(r);}
+        if(inp('inner').checked){
+          const point:Pt=[(bc*ax+ca*b[0]+base*c[0])/per,(bc*ay+ca*b[1]+base*c[1])/per];
+          circle(point,2*area/per,'#17a58d');mark(point,'I');extra+=' · r = '+fmt(2*area/per);
+        }
+        answer='AB = '+fmt(base)+' · BC = '+fmt(bc)+' · CA = '+fmt(ca)+' · CH = '+fmt(2*area/base)+'\nDiện tích = '+area.toFixed(3)+' · Chu vi = '+fmt(per);
+        if(helpers)extra+='\nH là chân đường cao, M là trung điểm AB, G là trọng tâm.';
+      }
+    }
+    svg.querySelector('#ml-lines')!.innerHTML=marks;
+    if(!host.hidden)update({points,names,kind:select.value});
+    handles.forEach((node,i)=>{
+      node.setAttribute('transform','translate('+screen(points[i]).join(' ')+')');
+      node.querySelector('text')!.style.display=labels?'':'none';
+    });
+    if(!keep)boxes.forEach((input,i)=>input.value=String(fmt(points[Math.floor(i/2)][i%2])));
+    result.textContent=answer+extra+(warning?'\n'+warning:'');
   }
   function move(i:number,x:number,y:number){
-    points[i]=[Math.max(14,Math.min(386,x)),Math.max(14,Math.min(286,y))];render();
+    const step=inp('snap').checked?1:.05;
+    const clamp=(v:number,max:number)=>fmt(Math.min(max,Math.max(-max,Math.round(v/step)*step)));
+    points[i]=[clamp(x,9),clamp(y,6)];render();
   }
-  nodes.forEach((node,i)=>{
-    node.onpointerdown=e=>node.setPointerCapture(e.pointerId);
-    node.onpointermove=e=>{
-      if(!node.hasPointerCapture(e.pointerId))return;
-      const xy=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
-      move(i,Math.round(xy.x),Math.round(xy.y));
-    };
-    node.onkeydown=e=>{
-      if(!e.key.startsWith('Arrow'))return;
-      e.preventDefault();e.stopPropagation();
-      move(i,points[i][0]+(e.key==='ArrowLeft'?-5:e.key==='ArrowRight'?5:0),points[i][1]+(e.key==='ArrowUp'?-5:e.key==='ArrowDown'?5:0));
-    };
-  });
-  host.querySelector('button')!.onclick=()=>{points=initial();render();};
-  render();
+  function reset(){
+    const kind=select.value;
+    points=presets[kind].map(([x,y])=>[x,y]);
+    names=points.map((_,i)=>kind==='circle'?['O','A'][i]:'ABCD'[i]);
+    for(const key of ['inner','outer'])inp(key).parentElement!.hidden=points.length!==3;
+    const layer=svg.querySelector('#ml-points')!;
+    layer.innerHTML=names.map((name,i)=>'<g data-point="'+i+'" tabindex="0" aria-label="Điểm '+name+'"><circle r="10" fill="#235ec7"/><text y="4" text-anchor="middle" font-size="11" fill="white">'+name+'</text></g>').join('');
+    handles=Array.from(layer.querySelectorAll<SVGGElement>('[data-point]'));
+    coords.innerHTML=names.map(n=>'<label>'+n+'</label>'+['x','y'].map((axis,j)=>'<input aria-label="'+n+' '+axis+'" step="any" type="number" min="'+(j?-6:-9)+'" max="'+(j?6:9)+'">').join('')).join('');
+    boxes=Array.from(coords.querySelectorAll('input'));
+    boxes.forEach((box,i)=>{
+      box.oninput=()=>{
+        if(!box.value||!box.validity.valid){result.textContent='Nhập tọa độ x từ −9 đến 9, y từ −6 đến 6.';return;}
+        points[Math.floor(i/2)][i%2]=box.valueAsNumber;render(true);
+      };
+      box.onblur=()=>render();
+    });
+    handles.forEach((node,i)=>{
+      node.onpointerdown=e=>{e.stopPropagation();node.setPointerCapture(e.pointerId);};
+      node.onpointermove=e=>{
+        if(!node.hasPointerCapture(e.pointerId))return;
+        const xy=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
+        move(i,(xy.x-200)/20,(150-xy.y)/20);
+      };
+      node.onkeydown=e=>{
+        if(!e.key.startsWith('Arrow'))return;
+        e.preventDefault();e.stopPropagation();
+        const h=inp('snap').checked?1:.25;
+        move(i,points[i][0]+(e.key==='ArrowLeft'?-h:e.key==='ArrowRight'?h:0),points[i][1]+(e.key==='ArrowUp'?h:e.key==='ArrowDown'?-h:0));
+      };
+    });
+    render();
+  }
+  host.querySelectorAll<HTMLInputElement>('input[data-option]').forEach(box=>box.onchange=()=>render());
+  select.onchange=reset;host.querySelector('button')!.onclick=reset;
+  reset();
+  return render;
 }

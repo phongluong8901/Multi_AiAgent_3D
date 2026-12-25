@@ -877,9 +877,11 @@ export function initMiniScreenUi(deps: MiniScreenUiDeps) {
         JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) })
       );
       deps.syncHitboxToRust(true);
+      requestAnimationFrame(() => deps.syncHitboxToRust(true));
     };
     dragHandle?.addEventListener('pointerup', finishMiniDrag);
     dragHandle?.addEventListener('pointercancel', finishMiniDrag);
+    dragHandle?.addEventListener('lostpointercapture', finishMiniDrag);
 
     // Free-form edge / corner resize
     miniScreenPanel.querySelectorAll('.mini-resize-handle').forEach((el) => {
@@ -950,9 +952,11 @@ export function initMiniScreenUi(deps: MiniScreenUiDeps) {
           JSON.stringify({ left: Math.round(r.left), top: Math.round(r.top) })
         );
         applyPanelSize(miniScreenPanel, r.width, r.height, true);
+        requestAnimationFrame(() => deps.syncHitboxToRust(true));
       };
       handle.addEventListener('pointerup', finishResize);
       handle.addEventListener('pointercancel', finishResize);
+      handle.addEventListener('lostpointercapture', finishResize);
     });
   }
 
@@ -998,6 +1002,7 @@ export function initMiniScreenUi(deps: MiniScreenUiDeps) {
       stopMiniDisplayMedia();
     }
     deps.syncHitboxToRust(true);
+    requestAnimationFrame(() => deps.syncHitboxToRust(true));
   });
 
   document.getElementById('mini-screen-opacity')?.addEventListener('input', (e) => {

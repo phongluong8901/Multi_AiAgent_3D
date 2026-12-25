@@ -782,7 +782,9 @@ function syncFilterButtons(): void {
 }
 
 function setLeftSubTab(tab: LeftSubTab): void {
+  if(activeSubTab==='lab'&&tab!=='lab')studioLab?.stop();
   if(tab!=='lab'&&activeSubFormulaSim?.idx===-1)clearSubFormulaSim();
+  if(tab==='lab'&&activeSubTab!=='lab')studioLab?.resume();
   activeSubTab = tab;
   document.querySelectorAll<HTMLButtonElement>('[data-mm-subtab]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.mmSubtab === tab);
@@ -1439,7 +1441,7 @@ function renderLessonContent(): void {
           const copyBtn = `<button class="mm-sheet-copy-btn" type="button" data-mm-sheet-copy="${sIdx}" title="Sao chép mã LaTeX"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
           const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewSim.shared?'Mẫu chung':previewDim.is2D ? '2D' : '3D'}</span></button>`;
           const resolvedProof = resolveSubFormulaProof(activeLesson, entry);
-          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${resolvedProof.guide?"Gợi ý":"Chứng minh"}</button>`;
+          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${resolvedProof.guide?"Gợi ý":resolvedProof.sketch?"Phác thảo":"Chứng minh"}</button>`;
           const noteHtml = entry.note
             ? `<div class="mm-sheet-item-note">${renderInlineMath(entry.note)}</div>`
             : '';
@@ -2466,8 +2468,10 @@ function ensureGraph3d(): MasterMathGraph3D | null {
       }
       tooltip.innerHTML = `<div class="mm-gt-title">${escapeHtml(info.title)}</div><div class="mm-gt-sub">${escapeHtml(info.subtitle)}</div>`;
       tooltip.style.display = 'block';
-      tooltip.style.left = `${Math.min(Math.max(12, info.x + 14), 560)}px`;
-      tooltip.style.top = `${Math.max(10, info.y - 12)}px`;
+      const bounds=tooltip.parentElement!;
+      const left=info.x+tooltip.offsetWidth+18<bounds.clientWidth?info.x+14:info.x-tooltip.offsetWidth-14;
+      tooltip.style.left=Math.max(6,left)+'px';
+      tooltip.style.top=Math.max(6,Math.min(info.y+8,bounds.clientHeight-tooltip.offsetHeight-8))+'px';
     },
   });
   graph3d.setTheme(activeTheme);
@@ -2505,12 +2509,13 @@ function syncGraphViewModeUi(): void {
   const hintEl = document.getElementById('mm-graph-hint-text');
 
   const is3d = activeGraphView === 'graph3d';
+  vp3d?.parentElement?.classList.toggle('mm-is-space',is3d);
   if (vp2d) vp2d.style.display = is3d ? 'none' : 'block';
   if (vp3d) vp3d.style.display = is3d ? 'block' : 'none';
   if (zoomBar) zoomBar.style.display = is3d ? 'none' : 'inline-flex';
   if (hintEl) {
     hintEl.textContent = is3d
-      ? 'Kéo xoay 3D • Cuộn phóng to • Bấm chọn xem chi tiết • Nháy đúp mở bài học'
+      ? 'Kéo để xoay · Chọn tên cụm để khám phá · Nháy đúp vào sao để mở bài'
       : 'Kéo di chuyển • Cuộn phóng to • Bấm xem chuỗi kiến thức • Nháy đúp mở bài học';
   }
 
@@ -2730,7 +2735,7 @@ function applyGraphFilter(autoFit = false): void {
     const engine = ensureGraph3d();
     if (engine) {
       engine.setProgressState(completedLessonIds, selectedGraphLessonId);
-      engine.setFilter(activeGraphCategory, activeGraphQuery);
+      engine.setFilter(activeGraphCategory, matches);
     }
   } else {
     const map2d = ensureLearningMap2d();
@@ -2807,7 +2812,7 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     if(toggle.getAttribute('aria-expanded')!=='true')toggle.click();
     const drawer=document.getElementById('mm-sheet-proof-drawer-'+idx);
     if(drawer?.style.display==='none')document.querySelector<HTMLButtonElement>('[data-mm-sheet-proof="'+idx+'"]')?.click();
-  });
+  },text=>studioLab?.ask(text));
   document.getElementById('mm-recall-now')!.onclick=()=>practiceFormula(activeLesson,-1);
   studioLab=initLab(document.getElementById('mm-pane-lab')!,{
     ai:deps.mathAi,
@@ -2825,7 +2830,9 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     },
     show:(sim,name)=>{
       stopSandboxAnimation();stopProofPlayback();
+      const editing=sim.sandboxVariant.startsWith('construction:')&&activeSubFormulaSim?.sim.sandboxVariant.startsWith('construction:');
       activeSubFormulaSim={idx:-1,name,sim};
+      if(editing){redrawSandbox();return;}
       currentParams=Object.fromEntries(sim.params.map(p=>[p.key,p.defaultValue]));
       document.getElementById('mm-sandbox-hint')!.textContent=sim.sandboxHint;
       syncActiveSimBanner();renderParamSliders();syncDimBadgeAndCamera(true);redrawSandbox();

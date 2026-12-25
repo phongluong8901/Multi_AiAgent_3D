@@ -6,10 +6,10 @@ import type { SandboxRenderResult } from '../masterMathSandbox';
 
 export type PlotMode = 'surface'|'curve'|'polar'|'path'|'field';
 export function plotSpec(mode:PlotMode,source:string):ResolvedFormulaSim {
-  const input=source.trim();
+  const input=source.trim().split(/[;\n]/).map(v=>v.trim().replace(/^(?:[xyzr]|[fgh]\([xt]\))\s*=\s*/i,'')).join(';');
   const items=input.split(';');
   const count=mode==='path'?3:mode==='field'?2:1;
-  if (items.length!==count) throw Error('Nhập '+count+' biểu thức cách nhau bằng dấu chấm phẩy.');
+  if (mode==='curve'?items.length>4:items.length!==count) throw Error(mode==='curve'?'Chỉ vẽ tối đa bốn hàm cùng lúc.':'Nhập '+count+' biểu thức cách nhau bằng dấu chấm phẩy.');
   for(const item of items) parseExpression(item,mode==='polar'||mode==='path'?'t':mode==='curve'?'x':'xy');
   const params:MathParamDef[]=(mode==='surface'||mode==='field'?['x','y']:mode==='curve'?['x']:['t']).map(key=>({
     key,label:key,min:key==='t'?0:-4,max:key==='t'?6.28:4,step:.01,defaultValue:1,
@@ -23,9 +23,9 @@ function line(g:T.Group, points:T.Vector3[],color:number,opacity=1) {
   g.add(new T.LineSegments(new T.BufferGeometry().setFromPoints(points),
     new T.LineBasicMaterial({color,transparent:opacity<1,opacity})));
 }
-function marker(g:T.Group,p:T.Vector3) {
+function marker(g:T.Group,p:T.Vector3,name='M') {
   const point=new T.Mesh(new T.SphereGeometry(.125,20,16),new T.MeshStandardMaterial({color:0xffaf35,emissive:0x683708,depthTest:false}));
-  point.renderOrder=5;point.position.copy(p);g.add(point);
+  point.userData.pointName=name;point.renderOrder=5;point.position.copy(p);g.add(point);
 }
 
 export function drawPlot(g:T.Group,variant:string,params:MathParamDef[],p:Record<string,number>,dark:boolean):SandboxRenderResult {
@@ -79,36 +79,86 @@ export function drawPlot(g:T.Group,variant:string,params:MathParamDef[],p:Record
     line(g,axes,ink);
     return {headline:'F('+fmt(p.x)+', '+fmt(p.y)+') = '+fmt(val),detail:'Trục x, y và độ cao dùng thang riêng. Giá trị trên lưới từ '+fmt(low)+' đến '+fmt(high)+'.'};
   }
-  line(g,[new V(-4,0,0),new V(4,0,0),new V(0,-4,0),new V(0,4,0)],ink,.6);
+  const min=params[0].min,max=params[0].max;
   const points:T.Vector3[]=[];
   if(mode==='field'){
+    const [a,b]=params;
+    const dx=(a.max-a.min)/8,dy=(b.max-b.min)/8;
     for(let i=-4;i<=4;i++)for(let j=-4;j<=4;j++){
-      const vec=new V(sample(i,j),sample(i,j,1),0);
-      if(!Number.isFinite(vec.length()) || !vec.length())continue;
+      const x=a.min+(i+4)*dx,y=b.min+(j+4)*dy;
+      const vec=new V(sample(x,y)/dx,sample(x,y,1)/dy,0);
+      if(!Number.isFinite(vec.length())||!vec.length())continue;
       const start=new V(i,j,0),end=start.clone().addScaledVector(vec.normalize(),.58);
       const side=new V(-vec.y,vec.x,0).multiplyScalar(.09);
       const head=end.clone().addScaledVector(vec,-.16);
       points.push(start,end,end,head.clone().add(side),end,head.sub(side));
     }
-    line(g,points,accent);marker(g,new V(p.x,p.y,0));
-    return {headline:'V = ('+fmt(sample(p.x,p.y))+', '+fmt(sample(p.x,p.y,1))+')',detail:'Mũi tên biểu diễn hướng đã chuẩn hóa.'};
+    line(g,points,accent);
+    if(Number.isFinite(sample(p.x,p.y))&&Number.isFinite(sample(p.x,p.y,1)))
+      marker(g,new V((p.x-a.min)/dx-4,(p.y-b.min)/dy-4,0));
+    return {headline:'V = ('+fmt(sample(p.x,p.y))+', '+fmt(sample(p.x,p.y,1))+')',detail:'M = ('+fmt(p.x)+', '+fmt(p.y)+'). Hướng mũi tên theo tỉ lệ trục.'};
   }
-  function pos(t:number){
-    const z=sample(t);
+  function pos(t:number,index=0){
+    const z=sample(t,0,index);
     if(mode==='polar')return new V(z*Math.cos(t),z*Math.sin(t),0);
     if(mode==='path')return new V(z,sample(t,0,1),sample(t,0,2));
     return new V(t,z,0);
   }
-  const min=params[0].min,max=params[0].max;
-  let prev=pos(min);
-  for(let i=1;i<=420;i++){
-    const next=pos(min+(max-min)*i/420);
-    if(prev.length()<10&&next.length()<10&&prev.distanceTo(next)<1.25)points.push(prev,next);
-    prev=next;
+  // Đưa miền tùy chọn vào khung nhìn. Bỏ cực trị ngoại lai khi lấy mẫu gần tiệm cận.
+  const n=640,series=Array.from({length:mode==='curve'?trees.length:1},(_,k)=>
+    Array.from({length:n+1},(_,i)=>pos(min+(max-min)*i/n,k)));
+  const finite=series.flat().filter(pt=>Number.isFinite(pt.length()));
+  if(!finite.length)return {headline:'Ngoài miền xác định',detail:'Đổi khoảng khảo sát hoặc kiểm tra biểu thức.'};
+  const range=(k:'x'|'y'|'z')=>{
+    const sorted=finite.map(pt=>pt[k]).sort((a,b)=>a-b);
+    const trim=Math.floor(sorted.length*.01);
+    const l=sorted[trim],h=sorted[sorted.length-1-trim],span=Math.max(1,h-l);
+    return [Math.max(sorted[0],l-span),Math.min(sorted[sorted.length-1],h+span)];
+  };
+  const [lo,hi]=range('y'),[left,right]=range('x'),[back,front]=range('z');
+  const yMin=hi===lo?lo-1:lo,yMax=hi===lo?hi+1:hi;
+  const center=new V((left+right)/2,(hi+lo)/2,(back+front)/2);
+  const scale=6.5/Math.max(1e-9,right-left,hi-lo,front-back);
+  const map=(point:T.Vector3)=>mode==='curve'
+    ?new V((point.x-min)*8/(max-min)-4,(point.y-yMin)*6.5/(yMax-yMin)-2.9,0)
+    :point.clone().sub(center).multiplyScalar(scale);
+  if(mode==='curve'){
+    const grid:T.Vector3[]=[],axes:T.Vector3[]=[];
+    for(let i=0;i<=8;i++){
+      grid.push(new V(i-4,-2.9,0),new V(i-4,3.6,0),new V(-4,-2.9+i*6.5/8,0),new V(4,-2.9+i*6.5/8,0));
+    }
+    if(min<=0&&max>=0)axes.push(map(new V(0,yMin,0)),map(new V(0,yMax,0)));
+    if(yMin<=0&&yMax>=0)axes.push(map(new V(min,0,0)),map(new V(max,0,0)));
+    line(g,grid,ink,.22);line(g,axes,ink,.88);
+    const xAxis=Math.max(-2.9,Math.min(3.6,map(new V()).y));
+    const yAxis=Math.max(-4,Math.min(4,map(new V()).x));
+    for(const [title,pt] of [['x = '+fmt(min),new V(-4,xAxis,0)],['x = '+fmt(max),new V(4,xAxis,0)],
+      ['y = '+fmt(yMax),new V(yAxis,3.6,0)],['y = '+fmt(yMin),new V(yAxis,-2.9,0)]] as const){
+      const label=new T.Object3D();label.position.copy(pt);label.userData.pointName=title;g.add(label);
+    }
+  }else{
+    const origin=map(new V());
+    if(origin.length()<5)line(g,[new V(-3.7,origin.y,origin.z),new V(3.7,origin.y,origin.z),new V(origin.x,-3.7,origin.z),new V(origin.x,3.7,origin.z)],ink,.45);
   }
-  line(g,points,accent);
-  const t=p.t??p.x,pt=pos(t);
-  if(pt.length()<10)marker(g,pt);
-  return {headline:'M = ('+pt.toArray().map(fmt).join(', ')+')',detail:'Khoảng khảo sát ['+min+', '+max+']. Kéo thanh trượt để lần theo đường cong.'};
+  const colors=[accent,0xf07159,0x8d6cf2,0x149865];
+  series.forEach((set,k)=>{
+    const segment:T.Vector3[]=[];
+    let prev=map(set[0]);
+    for(let i=1;i<set.length;i++){
+      const next=map(set[i]);
+      if(prev.length()<8&&next.length()<8&&prev.distanceTo(next)<1.8)segment.push(prev,next);
+      prev=next;
+    }
+    if(segment.length)line(g,segment,colors[k]);
+  });
+  const t=p.t??p.x,pt=pos(t),mapped=map(pt);
+  if(mode==='curve'&&series.length>1){
+    series.forEach((_,i)=>{
+      const q=map(pos(t,i));
+      if(q.length()<7)marker(g,q,'M'+(i+1));
+    });
+  }else if(mapped.length()<7)marker(g,mapped);
+  return {headline:mode==='curve'?'x = '+fmt(t)+' · '+series.map((_,i)=>'y'+(i+1)+' = '+fmt(sample(t,0,i))).join(' · '):'M = ('+pt.toArray().map(fmt).join(', ')+')',
+    detail:'Khoảng ['+fmt(min)+', '+fmt(max)+']'+(mode==='curve'?' · y từ '+fmt(yMin)+' đến '+fmt(yMax)+' · Hai trục dùng thang riêng.':' · Các trục cùng tỉ lệ.')};
 }
 

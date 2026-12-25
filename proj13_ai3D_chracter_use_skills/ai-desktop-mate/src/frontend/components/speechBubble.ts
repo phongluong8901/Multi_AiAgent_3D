@@ -401,11 +401,11 @@ export const speechBubbleHtml = `
     </div>
 
     <button id="dock-btn-toggle" class="dock-btn dock-btn-toggle" type="button" aria-expanded="false" title="Mở Menu Công Cụ Nhanh">
-      <svg class="dock-toggle-icon-menu" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="3" y="3" width="7" height="7" rx="1.8"></rect>
-        <rect x="14" y="3" width="7" height="7" rx="1.8"></rect>
-        <rect x="14" y="14" width="7" height="7" rx="1.8"></rect>
-        <rect x="3" y="14" width="7" height="7" rx="1.8"></rect>
+      <svg class="dock-toggle-icon-menu" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="7" height="7" rx="2"></rect>
+        <rect x="14" y="3" width="7" height="7" rx="2"></rect>
+        <rect x="14" y="14" width="7" height="7" rx="2"></rect>
+        <rect x="3" y="14" width="7" height="7" rx="2"></rect>
       </svg>
       <svg class="dock-toggle-icon-close" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
         <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -463,6 +463,29 @@ export const speechBubbleHtml = `
           <rect x="3" y="3" width="18" height="18" rx="2"></rect>
           <line x1="15" y1="3" x2="15" y2="21"></line>
           <polyline points="9 9 12 12 9 15"></polyline>
+        </svg>
+      </button>
+      <button id="dock-btn-rollers" class="dock-btn dock-btn-rollers" type="button" data-rl-toggle-rollers="icon" aria-pressed="false" title="Bật / Tắt Bánh Xe Patin 3D">
+        <svg class="roller-skate-svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <g class="roller-trails">
+            <line x1="1.5" y1="12.5" x2="4.5" y2="12.5"></line>
+            <line x1="2.2" y1="15.5" x2="5.0" y2="15.5"></line>
+          </g>
+          <g class="roller-boot">
+            <path d="M8 4.5h5.2v4.8c0 1.4.8 2.4 2.4 2.7l2.6.5c1.1.2 1.8 1.1 1.8 2.2v1.3H7.2a1.2 1.2 0 0 1-1.2-1.2V6.5A2 2 0 0 1 8 4.5z" fill="currentColor" fill-opacity="0.16"></path>
+            <path d="M11 7.2h2.2M11 9.6h2.2"></path>
+            <line x1="6.5" y1="16.4" x2="19.5" y2="16.4"></line>
+          </g>
+          <g class="roller-wheel roller-wheel-l">
+            <circle cx="9.2" cy="19.2" r="2.1"></circle>
+            <line x1="9.2" y1="17.5" x2="9.2" y2="20.9"></line>
+            <line x1="7.5" y1="19.2" x2="10.9" y2="19.2"></line>
+          </g>
+          <g class="roller-wheel roller-wheel-r">
+            <circle cx="17.0" cy="19.2" r="2.1"></circle>
+            <line x1="17.0" y1="17.5" x2="17.0" y2="20.9"></line>
+            <line x1="15.3" y1="19.2" x2="18.7" y2="19.2"></line>
+          </g>
         </svg>
       </button>
       <span class="dock-sep" aria-hidden="true"></span>

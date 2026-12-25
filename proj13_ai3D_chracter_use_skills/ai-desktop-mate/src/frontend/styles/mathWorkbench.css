@@ -99,5 +99,72 @@
 #master-math-modal .mm-grade-pill.active{background:#2058b8!important;color:white!important}
 #master-math-modal .mm-param-slider{overflow:visible!important;margin-block:6px}
 #master-math-modal #mm-recall-now,#master-math-modal #mm-current-practice{align-self:flex-start;padding:6px 12px;border-radius:10px}
+#master-math-modal .mr-work{border-top:1px solid var(--mm-border-strong);padding-top:10px}
+#master-math-modal .mr-work summary{font-weight:600;cursor:pointer}
+#master-math-modal .mr-work p{margin:10px 0}
+#master-math-modal .mr-work input{flex:1;min-width:120px}
+#master-math-modal .mr-work textarea{width:100%;box-sizing:border-box}
 #master-math-modal [hidden]{display:none!important}
-
+/* Bản đồ cần chiều cao hữu hạn để khung 2D, 3D đo đúng kích thước. */
+#master-math-modal #mm-graph-overlay{flex-direction:column;box-sizing:border-box;overflow:auto;container:mathmap / inline-size;overscroll-behavior:contain}
+#master-math-modal .mm-graph-overlay>:not(.mm-graph-body){flex:none;min-width:0}
+#master-math-modal .mm-graph-body{display:grid;flex:1 1 0;grid-template-rows:minmax(0,1fr);min-height:310px;min-width:0}
+#master-math-modal .mm-graph-overlay :is(.mm-graph-stage,.mm-graph-sidebar,.mm-graph-results){min-height:0;min-width:0}
+#master-math-modal .mm-graph-results{display:flex;flex-direction:column;gap:5px;overflow:auto;flex:1 1 auto;padding-right:4px;overscroll-behavior:contain}
+#master-math-modal .mm-graph-results>*{flex:none}
+#master-math-modal .mm-graph-sidebar .mm-graph-inspector{max-height:50%;overflow:auto}
+#master-math-modal .mm-graph-search-box{position:relative}
+#master-math-modal .mm-graph-search-box svg{position:absolute;left:11px;top:50%;transform:translateY(-50%);pointer-events:none}
+#master-math-modal #mm-graph-search-input{width:100%;box-sizing:border-box}
+#master-math-modal #mm-graph-3d-viewport{position:absolute;inset:0;overflow:hidden}
+#master-math-modal #mm-graph-canvas{width:100%;height:100%;display:block;touch-action:none}
+#master-math-modal .mm-graph-tooltip{position:absolute;pointer-events:none;z-index:5;max-width:220px;color:white}
+#master-math-modal #mm-graph-cat-chips{scrollbar-width:thin;padding-bottom:4px}
+#master-math-modal #mm-graph-cat-chips::-webkit-scrollbar{display:block;height:5px}
+#master-math-modal #mm-graph-cat-chips::-webkit-scrollbar-thumb{background:var(--mg-border);border-radius:6px}
+#master-math-modal .mm-graph-side-head{display:flex;align-items:center;justify-content:space-between}
+@container mathmap (max-width:940px){
+ #master-math-modal .mm-graph-body{grid-template-columns:minmax(0,1fr) 265px}
+ #master-math-modal .mm-graph-filter-groups{overflow:auto;flex-wrap:nowrap;width:100%}
+ #master-math-modal .mm-graph-seg-btn{white-space:nowrap}
+ #master-math-modal .mm-gl-hint{display:none}
+}
+@container mathmap (max-width:680px){
+ #master-math-modal .mm-graph-body{grid-template-columns:minmax(0,1fr);grid-template-rows:340px 380px;min-height:730px}
+ #master-math-modal .mm-graph-view-switch{max-width:100%;overflow:auto}
+}
+#master-math-modal .mm-lmap-node.is-dimmed{opacity:.79;filter:none}
+#master-math-modal #mm-point-overlay{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2}
+#master-math-modal #btn-mm-point-labels{position:absolute;right:9px;top:8px;z-index:4;padding:5px 10px;border-radius:14px;color:var(--mm-text-muted);border:1px solid var(--mm-border);background:var(--mm-surface-2);cursor:pointer}
+#master-math-modal #btn-mm-point-labels[aria-pressed=true]{color:var(--mm-accent);background:var(--ml-tone)}
+#master-math-modal .ml-stack [hidden]{display:none!important}
+#master-math-modal :is(.ml-range,.ml-coords){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;align-items:center}
+#master-math-modal .ml-coords{grid-template-columns:22px repeat(2,minmax(0,1fr));font-weight:650}
+#master-math-modal .ml-range label{display:grid;gap:4px;font-size:12px;color:var(--mm-text-muted)}
+#master-math-modal .ml-stack :is(.ml-range,.ml-coords,.ml-options) label{margin:0}
+#master-math-modal .ml-stack .ml-options label{display:flex;gap:5px;align-items:center;padding:4px 7px;border:1px solid var(--mm-border);border-radius:8px;cursor:pointer;font-size:12px}
+#master-math-modal .ml-stack .ml-options label:has(:checked){background:var(--ml-tone);color:var(--mm-accent)}
+#master-math-modal .ml-stack input[type=checkbox]{width:14px;height:14px;accent-color:var(--mm-accent);margin:0}
+#master-math-modal #ml-construct svg{border-radius:12px;background:var(--mm-surface-2);border:1px solid var(--mm-border);aspect-ratio:4/3;user-select:none}
+#master-math-modal .ml-stack :is(input,textarea,select){min-width:0;max-width:100%;box-sizing:border-box}
+#master-math-modal .ml-stack :is(input,textarea,select,button):focus-visible{outline:2px solid var(--mm-accent);outline-offset:2px}
+#master-math-modal #ml-run{flex:1}
+#master-math-modal .ml-stack :is(#ml-variable,#ml-op){width:auto}
+#master-math-modal .ml-stack #ml-variable{flex:0 0 64px}
+#master-math-modal .mm-orbit-tools{position:absolute;top:10px;right:10px;display:flex;align-items:center;gap:3px;padding:4px;border-radius:13px;border:1px solid #92bbff4d;background:#091329b8;backdrop-filter:blur(12px);box-shadow:0 6px 22px #01051433}
+#master-math-modal .mm-orbit-tools button{border:none;background:transparent;color:#cddfff;cursor:pointer;border-radius:8px;padding:0 8px;height:26px;min-width:26px;font:600 11px system-ui;display:grid;place-items:center}
+#master-math-modal .mm-orbit-tools button:is([data-orbit=in],[data-orbit=out]){font-size:16px}
+#master-math-modal .mm-orbit-tools button[aria-pressed=true]{color:#ceebff;background:#334f846b}
+#master-math-modal .mm-orbit-tools button:hover{background:#4466a3aa;color:white}
+#master-math-modal .mm-is-space .mm-graph-legend{justify-content:center;background:#071025bd;border-color:#b3d7ff30}
+#master-math-modal .mm-is-space .mm-gl-item:nth-child(odd){display:none}
+#master-math-modal .mm-is-space :is(.mm-gl-item,.mm-gl-hint){color:#d4defa}
+#master-math-modal .mm-is-space .mm-graph-tooltip{background:#091329f5;padding:10px 13px;border-radius:12px;box-shadow:0 6px 20px #0005;border:1px solid #b3d7ff50}
+#master-math-modal .mm-is-space .mm-gt-title{color:#f6faff;font-size:13px;font-weight:650}
+#master-math-modal .mm-is-space .mm-gt-sub{color:#c4d9ff;font-size:11px;margin-top:5px}
+#master-math-modal .mm-graph-inspector>*{flex-shrink:0}
+#master-math-modal .mm-graph-overlay .mm-gi-formula{min-height:38px}
+@container math (max-width:980px){
+  #master-math-modal #mm-graph-overlay{top:6px;bottom:6px;left:6px;right:6px}
+  #master-math-modal .mm-graph-overlay .mm-graph-search-box{min-width:165px}
+}

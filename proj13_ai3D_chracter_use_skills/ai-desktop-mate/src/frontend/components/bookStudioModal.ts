@@ -163,9 +163,12 @@ export const bookStudioModalHtml = `
 
       <!-- SPACIOUS RIGHT MAIN STAGE -->
       <section class="bk-main-stage">
+        <!-- FLOATING ACTION FEEDBACK TOAST -->
+        <div id="bk-toast" class="bk-toast" role="status" aria-live="polite" style="display: none;"></div>
         <!-- LIVE DOWNLOAD PROGRESS & ETA BAR -->
         <div id="bk-download-bar" class="bk-download-bar" style="display: none;" role="status" aria-live="polite">
           <div class="bk-download-top">
+            <svg class="bk-spin-svg bk-dl-spin" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
             <span id="bk-download-stage" class="bk-download-stage">Đang kết nối...</span>
             <span id="bk-download-meta" class="bk-download-meta">0.0s</span>
             <button id="btn-bk-download-cancel" class="bk-btn-subtle is-danger bk-dl-cancel-btn" type="button">Dừng tải</button>
@@ -189,19 +192,30 @@ export const bookStudioModalHtml = `
         <!-- VIEW 2: ONLINE OPEN-LIBRARY SEARCH -->
         <div id="bk-view-online" class="bk-stage-view bk-panel-view" style="display: none;">
           <div class="bk-panel-hero">
-            <h2 class="bk-panel-title">Kho Sách Mở Trực Tuyến</h2>
-            <p class="bk-panel-sub">Tra cứu hơn 70.000 đầu sách chữ &amp; sách nói MP3 miễn phí từ Project Gutenberg, LibriVox, Wikisource Tiếng Việt và Internet Archive.</p>
+            <h2 class="bk-panel-title">Kho Sách Mở Trực Tuyến (Giáo Trình VN &amp; Quốc Tế Tự Dịch)</h2>
+            <p class="bk-panel-sub">Kho học liệu &amp; sách mở Tiếng Việt từ Wikibooks VI, VOER (Giáo trình đại học mở VN), Wikisource VI và Internet Archive Việt — cộng thêm 70.000+ sách kinh điển Gutenberg tự động dịch Tiếng Việt và lưu offline vào máy.</p>
             <div class="bk-provider-row" role="group" aria-label="Chọn thư viện trực tuyến">
-              <button class="bk-chip active" type="button" data-bk-provider="gutenberg">Project Gutenberg (70k+)</button>
-              <button class="bk-chip" type="button" data-bk-provider="librivox">LibriVox Sách Nói MP3</button>
+              <button class="bk-chip active" type="button" data-bk-provider="wikibooks">Wikibooks Tiếng Việt</button>
+              <button class="bk-chip" type="button" data-bk-provider="voer">VOER Giáo Trình VN</button>
               <button class="bk-chip" type="button" data-bk-provider="wikisource">Wikisource Tiếng Việt</button>
-              <button class="bk-chip" type="button" data-bk-provider="archive">Internet Archive Audio</button>
+              <button class="bk-chip" type="button" data-bk-provider="archive_vi">Sách &amp; Audio Việt (Archive)</button>
+              <button class="bk-chip" type="button" data-bk-provider="gutenberg">Gutenberg (70k+ · Tự Dịch VI)</button>
+              <button class="bk-chip" type="button" data-bk-provider="librivox">LibriVox Audio MP3</button>
             </div>
             <div class="bk-search-row bk-search-row-lg">
-              <input id="bk-online-query" class="bk-input" type="text" placeholder="Nhập tên sách, tác giả hoặc chủ đề (vd: economics, psychology, marketing, sử lược)..." autocomplete="off" />
+              <input id="bk-online-query" class="bk-input" type="text" placeholder="Tìm giáo trình &amp; sách Tiếng Việt (vd: Kinh tế, Quản trị kinh doanh, Marketing, Tâm lý học, Lập trình)..." autocomplete="off" />
               <button id="btn-bk-online-search" class="bk-btn-primary" type="button">Tìm Sách</button>
             </div>
-            <div id="bk-online-status" class="bk-status-line">Chọn thư viện phía trên và nhập từ khóa để bắt đầu.</div>
+            <div class="bk-provider-row" style="margin-top: 8px;" aria-label="Gợi ý tìm nhanh sách Tiếng Việt">
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Kinh tế học">Kinh tế học</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Quản trị kinh doanh">Quản trị kinh doanh</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Marketing">Marketing</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Tâm lý học">Tâm lý học</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Bán hàng">Bán hàng</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Khoa học máy tính">Công nghệ &amp; IT</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Việt Nam sử lược">Vĩ nhân &amp; Sử lược</button>
+            </div>
+            <div id="bk-online-status" class="bk-status-line">Đang sẵn sàng tìm kiếm kho sách Tiếng Việt mở...</div>
           </div>
           <div id="bk-online-results" class="bk-cards-grid"></div>
         </div>
@@ -209,8 +223,8 @@ export const bookStudioModalHtml = `
         <!-- VIEW 3: PERSONAL LIBRARY & LOCAL FILE IMPORT -->
         <div id="bk-view-library" class="bk-stage-view bk-panel-view" style="display: none;">
           <div class="bk-panel-hero">
-            <h2 class="bk-panel-title">Tủ Sách Của Tôi</h2>
-            <p class="bk-panel-sub">Lưu trữ sách offline trên máy và nạp trực tiếp file .EPUB, .TXT, .MD, .HTML để tự động tách chương và đọc thành Sách Nói Neural.</p>
+            <h2 class="bk-panel-title">Tủ Sách Offline Của Tôi</h2>
+            <p id="bk-library-sub" class="bk-panel-sub">Sách bạn tải từ Kho Online hoặc nạp từ file .EPUB / .TXT đều được lưu cứng trên máy — mở đọc &amp; nghe tức thì 0ms không cần tải lại.</p>
           </div>
           <div id="bk-import-dropzone" class="bk-import-box">
             <div class="bk-import-icon">
@@ -277,10 +291,18 @@ export const bookStudioModalHtml = `
                 <button id="btn-bk-next-ch" class="bk-btn-subtle" type="button" title="Chương tiếp theo">Sau</button>
               </div>
               <div class="bk-action-btns">
-                <button id="btn-bk-load-full" class="bk-btn-subtle" type="button" style="display: none;" title="Nạp thêm toàn văn nguyên tác (bấm lại để dừng)">Tải Toàn Văn Gốc</button>
+                <button id="btn-bk-load-full" class="bk-btn-subtle" type="button" style="display: none;" title="Nạp thêm toàn văn nguyên tác (ưu tiên Tiếng Việt, bản Tiếng Anh sẽ tự động dịch sang Tiếng Việt)">Tải Toàn Văn Gốc</button>
                 <button id="btn-bk-load-audio" class="bk-btn-subtle" type="button" style="display: none;" title="Nạp playlist Sách Nói MP3 giọng người thật">Nạp Audio Thật</button>
                 <button id="btn-bk-save-shelf" class="bk-btn-subtle" type="button" title="Lưu cuốn này vào Tủ Của Tôi">Lưu Tủ</button>
-                <button id="btn-bk-translate-ch" class="bk-btn-subtle" type="button" title="Dịch song ngữ nội dung sang Tiếng Việt">Dịch Việt</button>
+                <button id="btn-bk-auto-vi-toggle" class="bk-btn-subtle active" type="button" title="Tự động dịch sách Tiếng Anh sang Tiếng Việt &amp; lưu offline vào máy">Tự Dịch Việt: BẬT</button>
+                <select id="bk-translate-engine-select" class="bk-select-mini" title="Chọn chế độ dịch: Nhanh Free hoặc Văn Phong Sách AI (Gemini/Ollama)">
+                  <option value="fast" selected>Dịch Nhanh (Free)</option>
+                  <option value="ai">Văn Phong Sách (AI)</option>
+                </select>
+                <button id="btn-bk-translate-ch" class="bk-btn-subtle" type="button" title="Dịch ngay toàn bộ chương hiện tại theo chế độ đang chọn và lưu offline">Dịch Chương</button>
+                <button id="btn-bk-translate-book" class="bk-btn-subtle" type="button" style="display: none;" title="Dịch sẵn &amp; lưu offline cả cuốn sách sang Tiếng Việt vào máy để đọc tức thì">Dịch Cả Sách</button>
+                <button id="btn-bk-build-chapter-mp3" class="bk-btn-subtle" type="button" title="Ghép cả chương thành 1 file MP3 lưu offline trong máy — phát 0ms, tua mượt không khựng giữa đoạn">Tạo MP3 Chương</button>
+                <button id="btn-bk-piper-setup" class="bk-btn-subtle" type="button" title="Cài bộ đọc dự phòng Piper ONNX chạy thẳng trên CPU (0ms, không cần mạng, ~85MB)">Cài Piper 0ms</button>
                 <button id="btn-bk-ai-summary" class="bk-btn-accent" type="button" title="Nhờ Vịt AI tóm tắt &amp; rút bài học cốt lõi">Vịt AI Tóm Tắt</button>
               </div>
             </div>
@@ -316,6 +338,7 @@ export const bookStudioModalHtml = `
 
         <!-- STICKY AUDIBLE-STYLE AUDIOBOOK & NEURAL TTS DOCK -->
         <footer class="bk-player-bar">
+          <div id="bk-player-loading-line" class="bk-player-loading-line" aria-hidden="true"></div>
           <div class="bk-player-now-mini">
             <div id="bk-player-cover-mini" class="bk-player-cover-mini" aria-hidden="true">
               <span id="bk-eq-bars" class="bk-eq-bars"><i></i><i></i><i></i><i></i></span>
@@ -332,6 +355,7 @@ export const bookStudioModalHtml = `
                 <button id="btn-bk-player-play" class="bk-play-main-btn" type="button" title="Phát / Tạm dừng Sách Nói">
                   <svg id="bk-play-icon-play" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
                   <svg id="bk-play-icon-pause" width="15" height="15" viewBox="0 0 24 24" fill="currentColor" style="display: none;" aria-hidden="true"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+                  <svg id="bk-play-icon-spin" class="bk-spin-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" style="display: none;" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>
                 </button>
                 <button id="btn-bk-player-next" class="bk-icon-btn" type="button" title="Đoạn tiếp / Tới 15s">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"></polygon><line x1="19" y1="5" x2="19" y2="19"></line></svg>
@@ -342,7 +366,10 @@ export const bookStudioModalHtml = `
 
           <div class="bk-player-center">
             <div class="bk-player-now-row">
-              <span id="bk-player-status" class="bk-player-status">Chọn sách trên Kệ hoặc bấm Play để nghe ngay</span>
+              <div class="bk-player-status-wrap">
+                <span id="bk-player-state-dot" class="bk-player-state-dot" aria-hidden="true"></span>
+                <span id="bk-player-status" class="bk-player-status">Chọn sách trên Kệ hoặc bấm Play để nghe ngay</span>
+              </div>
               <span id="bk-player-time" class="bk-player-time">0 / 0</span>
             </div>
             <input id="bk-player-seek" class="bk-player-seek" type="range" min="0" max="100" step="1" value="0" aria-label="Tiến độ đọc và nghe" />
@@ -354,6 +381,7 @@ export const bookStudioModalHtml = `
               <option value="vi-VN-HoaiMyNeural">Hoài My · Nữ tự nhiên (VI)</option>
               <option value="en-US-AndrewNeural">Andrew · Nam tự nhiên (EN)</option>
               <option value="en-US-AriaNeural">Aria · Nữ truyền cảm (EN)</option>
+              <option value="piper-local-vi">Piper Offline · CPU 0ms (Backup VI)</option>
               <option value="auto">Tự động (Nam Minh / Andrew)</option>
             </select>
             <select id="bk-speed-select" class="bk-select-mini" title="Tốc độ đọc sách nói">

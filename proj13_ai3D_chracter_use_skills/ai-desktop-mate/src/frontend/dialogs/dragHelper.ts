@@ -7,7 +7,7 @@ let nextDialogZ = 10032;
 
 function centerDialog(el: HTMLElement) {
   if (anchored.has(el.id) || getComputedStyle(el).position !== 'fixed' ||
-      el.matches('.dws-maximized,.eng-expanded,.mm-expanded,.eng-minimized,.mm-minimized')) return;
+      el.matches('.dws-maximized,.eng-expanded,.mm-expanded,.bk-expanded,.eng-minimized,.mm-minimized')) return;
   el.classList.remove('dialog-dragged');
   delete el.dataset.userPlaced;
   Object.assign(el.style, {
@@ -20,13 +20,37 @@ function trackDialog(el: HTMLElement, sync: (force: boolean) => void) {
   if (anchored.has(el.id)) return;
   managed.add(el);
   let visible = false;
-  // Chỉ đặt lại tâm khi mở. Giữ vị trí kéo tay trong lần mở hiện tại.
+  let lastW = 0;
+  let lastH = 0;
+  let rafId = 0;
+  const scheduleSync = () => {
+    if (rafId) cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      sync(true);
+    });
+  };
+  // Theo dõi cả lúc mở, đóng, phóng to, thu nhỏ, hay kéo co giãn để luôn đồng bộ hitbox với Rust.
   const observer = new ResizeObserver(() => {
-    const open = el.offsetWidth > 0 && el.offsetHeight > 0;
+    const w = Math.round(el.offsetWidth);
+    const h = Math.round(el.offsetHeight);
+    const open = w > 0 && h > 0;
     if (open && !visible) {
       centerDialog(el);
       bringDialogToFront(el);
+      lastW = Math.round(el.offsetWidth);
+      lastH = Math.round(el.offsetHeight);
       sync(true);
+      scheduleSync();
+    } else if (!open && visible) {
+      lastW = 0;
+      lastH = 0;
+      sync(true);
+      scheduleSync();
+    } else if (open && (Math.abs(w - lastW) >= 2 || Math.abs(h - lastH) >= 2)) {
+      lastW = w;
+      lastH = h;
+      scheduleSync();
     }
     visible = open;
   });
@@ -84,6 +108,7 @@ function detectResizeDir(
     el.classList.contains('dws-maximized') ||
     el.classList.contains('eng-expanded') ||
     el.classList.contains('mm-expanded') ||
+    el.classList.contains('bk-expanded') ||
     el.classList.contains('eng-minimized') ||
     el.classList.contains('mm-minimized')
   ) {
@@ -137,6 +162,7 @@ export function makeDialogResizable(
   let startX = 0;
   let startY = 0;
   let startRect = { left: 0, top: 0, width: 0, height: 0 };
+  let lastLiveSyncAt = 0;
 
   dialogEl.addEventListener(
     'pointermove',
@@ -182,7 +208,11 @@ export function makeDialogResizable(
           delete dialogEl.dataset.lastPos;
         }
 
-        onSyncHitbox(false);
+        const now = performance.now();
+        if (now - lastLiveSyncAt >= 65) {
+          lastLiveSyncAt = now;
+          onSyncHitbox(true);
+        }
         return;
       }
 
@@ -260,10 +290,12 @@ export function makeDialogResizable(
       // ignore
     }
     onSyncHitbox(true);
+    requestAnimationFrame(() => onSyncHitbox(true));
   };
 
   dialogEl.addEventListener('pointerup', finishResize);
   dialogEl.addEventListener('pointercancel', finishResize);
+  dialogEl.addEventListener('lostpointercapture', finishResize);
 }
 
 export function resetDialogPositionAndSize(
@@ -332,6 +364,7 @@ export function makeDialogDraggable(
     if (
       dialogEl.classList.contains('eng-expanded') ||
       dialogEl.classList.contains('mm-expanded') ||
+      dialogEl.classList.contains('bk-expanded') ||
       dialogEl.classList.contains('dws-maximized')
     ) {
       return;
@@ -357,6 +390,8 @@ export function makeDialogDraggable(
     }
   });
 
+  let lastDragSyncAt = 0;
+
   handle.addEventListener('pointermove', (e) => {
     if (!origin) return;
     if (!dragging) {
@@ -380,7 +415,11 @@ export function makeDialogDraggable(
     dialogEl.style.left = `${Math.round(nx)}px`;
     dialogEl.style.top = `${Math.round(ny)}px`;
     delete dialogEl.dataset.lastPos;
-    onSyncHitbox(false);
+    const now = performance.now();
+    if (now - lastDragSyncAt >= 65) {
+      lastDragSyncAt = now;
+      onSyncHitbox(true);
+    }
   });
 
   const finishDrag = () => {
@@ -389,6 +428,7 @@ export function makeDialogDraggable(
     dragging = false;
     handle.classList.remove('is-dragging');
     onSyncHitbox(true);
+    requestAnimationFrame(() => onSyncHitbox(true));
   };
   handle.addEventListener('pointerup', finishDrag);
   handle.addEventListener('pointercancel', finishDrag);

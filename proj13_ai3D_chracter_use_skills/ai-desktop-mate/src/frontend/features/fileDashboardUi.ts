@@ -266,6 +266,7 @@ function bindDashboardInteractiveControlsOnce() {
     const wide = modal.classList.toggle('fd-wide');
     if (btn) btn.textContent = wide ? 'Chuẩn' : 'Rộng';
     currentDashboardDeps?.syncHitbox(true);
+    requestAnimationFrame(() => currentDashboardDeps?.syncHitbox(true));
   });
 
   document.getElementById('fd-sheet-select')?.addEventListener('change', (ev) => {

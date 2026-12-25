@@ -144,6 +144,10 @@ pub fn write_env_value(key: &str, value: &str) -> Result<String, String> {
     if !out.ends_with('\n') {
         out.push('\n');
     }
+    // Skip disk write when content is unchanged so dev file watchers never reload unnecessarily
+    if out == existing || out.trim_end() == existing.trim_end() {
+        return Ok(target.to_string_lossy().to_string());
+    }
     std::fs::write(&target, out).map_err(|e| format!("Không thể ghi file .env: {e}"))?;
     Ok(target.to_string_lossy().to_string())
 }

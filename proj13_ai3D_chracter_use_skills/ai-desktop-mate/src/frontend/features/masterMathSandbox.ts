@@ -1,3 +1,5 @@
+import { drawConstruction } from './mathCurriculum/construction3d';
+import { PointLabels } from './mathCurriculum/pointLabels';
 /**
  * Master Math Interactive Three.js 3D Sandbox & Proof Morph Engine (Grades 1 - 12 + IMO).
  * Renders real 3D tactile objects AND step-by-step visual mathematical proofs:
@@ -11,6 +13,8 @@
  */
 
 import * as THREE from 'three';
+import { drawBars } from './mathCurriculum/discreteModels';
+import { drawObject } from './mathCurriculum/foundationObjects';
 import { drawPlot } from './mathCurriculum/functionPlot';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { MathCameraPreset, MathLessonItem } from './mathCurriculum/types';
@@ -58,7 +62,7 @@ export function getSandboxDimensionSpec(
   variant: string,
   params?: Record<string, number>
 ): SandboxDimensionSpec {
-  if (/^(surface|path):/.test(variant)) return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
+  if (/^(surface|path|bars|object|construction):/.test(variant)) return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
   if (/^(curve|field|polar):/.test(variant)) return {is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
   if (kind === 'blocks_3d' && variant === 'sum_cubes_squares') {
     return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
@@ -206,7 +210,9 @@ export class MasterMathSandbox3D {
   private needsFrame = false;
   public readonly isWebGlAvailable: boolean;
 
+  private readonly pointLabels: PointLabels;
   constructor(canvas: HTMLCanvasElement) {
+    this.pointLabels=new PointLabels(canvas,()=>this.requestRender());
     this.canvas = canvas;
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf0f6ff);
@@ -351,6 +357,7 @@ export class MasterMathSandbox3D {
       const changed = this.controls ? this.controls.update() : false;
       if (this.needsFrame || changed || this.autoRotate) {
         this.renderer.render(this.scene, this.camera);
+        this.pointLabels.paint(this.camera,this.contentGroup,this.theme==='dark');
         this.needsFrame = false;
         idleTicks = 0;
       } else {
@@ -429,6 +436,7 @@ export class MasterMathSandbox3D {
     tex.needsUpdate = true;
     const spMat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
     const sp = new THREE.Sprite(spMat);
+    sp.userData.caption=text;
     sp.position.copy(pos);
     const aspect = cvs.width / Math.max(1, cvs.height);
     sp.scale.set(0.62 * aspect * scaleFactor, 0.62 * scaleFactor, 1);
@@ -545,6 +553,7 @@ export class MasterMathSandbox3D {
 
   public renderLesson(lesson: MathLessonItem, params: Record<string, number>): SandboxRenderResult {
     disposeGroup(this.contentGroup);
+    this.pointLabels.reset();
     const surface=lesson.sandboxVariant?.startsWith('surface:');
     this.contentGroup.scale.setScalar(surface ? .82 : 1);
     this.contentGroup.position.y=surface ? .4 : 0;
@@ -586,10 +595,22 @@ export class MasterMathSandbox3D {
         res = this.buildCircle3D(lesson.sandboxVariant, params);
         break;
       case 'function_3d':
+        if(lesson.sandboxVariant?.startsWith('construction:')){
+          res=drawConstruction(this.contentGroup,lesson.sandboxVariant,params.height??4);
+          break;
+        }
+        if(lesson.sandboxVariant?.startsWith('bars:')){
+          res=drawBars(this.contentGroup,lesson.sandboxVariant,params);
+          break;
+        }
+        if(lesson.sandboxVariant?.startsWith('object:')){
+          res=drawObject(this.contentGroup,lesson.sandboxVariant,params);
+          break;
+        }
         res = /^(surface|path|field|curve|polar):/.test(lesson.sandboxVariant)
           ? drawPlot(this.contentGroup,lesson.sandboxVariant,lesson.params,params,this.theme==='dark')
           : this.buildFunction3D(lesson.sandboxVariant, params);
-        if (lesson.sandboxVariant.startsWith('surface:')) {
+        if (surface) {
           this.makeLabel('x',new THREE.Vector3(3.8,-1.4,3.5),'#1856ac');
           this.makeLabel('y',new THREE.Vector3(-3.85,-1.4,-3.8),'#047857');
           this.makeLabel('F',new THREE.Vector3(-3.5,3.65,3.5),'#963a15');
@@ -611,6 +632,7 @@ export class MasterMathSandbox3D {
         break;
     }
 
+    this.pointLabels.collect(this.contentGroup);
     res.dimensionMode = dimSpec.is2D ? '2d' : '3d';
     res.recommendedCamera = dimSpec.recommendedCamera;
     if (!res.specialState) {
@@ -1679,6 +1701,7 @@ export class MasterMathSandbox3D {
         const B = new THREE.Vector3(w * 0.5, -h * 0.5, 0);
         const C = new THREE.Vector3(w * 0.5, h * 0.5, 0);
         const D = new THREE.Vector3(-w * 0.5, h * 0.5, 0);
+        this.pointLabels.add({A,B,C,D});
         const sh = new THREE.Shape();
         sh.moveTo(A.x, A.y); sh.lineTo(B.x, B.y); sh.lineTo(C.x, C.y); sh.lineTo(D.x, D.y); sh.closePath();
         this.contentGroup.add(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.16, side: THREE.DoubleSide })));
@@ -1833,6 +1856,7 @@ export class MasterMathSandbox3D {
         const C = new THREE.Vector3(L * 0.5, -H * 0.45, 0);
         const A = new THREE.Vector3(0, H * 0.55, 0);
         const M = new THREE.Vector3(0, -H * 0.45, 0);
+        this.pointLabels.add({A,B,C,M});
         const sh = new THREE.Shape();
         sh.moveTo(B.x, B.y); sh.lineTo(C.x, C.y); sh.lineTo(A.x, A.y); sh.closePath();
         this.contentGroup.add(new THREE.Mesh(new THREE.ShapeGeometry(sh), new THREE.MeshBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.22, side: THREE.DoubleSide })));
@@ -1865,6 +1889,7 @@ export class MasterMathSandbox3D {
         const Ix = (a * A.x + b * B.x + c * C.x) / (a + b + c);
         const Iy = (a * A.y + b * B.y + c * C.y) / (a + b + c);
         const I = new THREE.Vector3(Ix, Iy, 0.04);
+        this.pointLabels.add({A,B,C,I});
         const subTris: Array<[THREE.Vector3, THREE.Vector3, number]> = [
           [B, C, 0x3b82f6],
           [C, A, 0x10b981],
@@ -1899,6 +1924,7 @@ export class MasterMathSandbox3D {
         const ox = ((A.lengthSq() * (B.y - C.y) + B.lengthSq() * (C.y - A.y) + C.lengthSq() * (A.y - B.y)) / d);
         const oy = ((A.lengthSq() * (C.x - B.x) + B.lengthSq() * (A.x - C.x) + C.lengthSq() * (B.x - A.x)) / d);
         const O = new THREE.Vector3(ox, oy, 0);
+        this.pointLabels.add({O});
         const cRing = new THREE.Mesh(new THREE.TorusGeometry(Rsc, 0.04, 16, 64), this.mat(0x10b981, 0.9));
         cRing.position.copy(O);
         this.contentGroup.add(cRing);
@@ -1983,6 +2009,7 @@ export class MasterMathSandbox3D {
       const B = new THREE.Vector3(A.x + ab * sc * 0.8, 1.5, 0);
       const C = new THREE.Vector3(B.x + bc * sc * 0.8, -0.2, 0);
       const D = new THREE.Vector3(C.x + cd * sc * 0.8, 1.7, 0);
+      this.pointLabels.add({A,B,C,D});
       this.addCylinderRod(A, B, 0.09, 0x3b82f6);
       this.addCylinderRod(B, C, 0.09, 0x10b981);
       this.addCylinderRod(C, D, 0.09, 0xf59e0b);
@@ -2502,6 +2529,7 @@ export class MasterMathSandbox3D {
       const pG = new THREE.Vector3(Gx, 0.09, -Gy);
       const pH = new THREE.Vector3(Hx, 0.09, -Hy);
       const pI = new THREE.Vector3(Ix, 0.09, -Iy);
+      this.pointLabels.add({A:pA,B:pB,C:pC,D:pD,O:pO,G:pG,H:pH,I:pI});
       this.addCylinderRod(pO, pH, 0.04, 0xf59e0b);
 
       this.addPointSphere(pO, 0.11, 0x2563eb);
@@ -3105,6 +3133,7 @@ export class MasterMathSandbox3D {
       const B = new THREE.Vector3(sx * 0.5, 0, sz * 0.5);
       const C = new THREE.Vector3(sx * 0.5, 0, -sz * 0.5);
       const C1 = new THREE.Vector3(sx * 0.5, sy, -sz * 0.5);
+      this.pointLabels.add({A,B,C,C1});
 
       this.addCylinderRod(A, B, 0.055, 0x3b82f6);
       this.addCylinderRod(B, C, 0.055, 0x06b6d4);
@@ -3141,6 +3170,7 @@ export class MasterMathSandbox3D {
 
       const tProj = (bp * bp) / (ap * ap + bp * bp);
       const H = A.clone().lerp(B, tProj);
+      this.pointLabels.add({A,B,C,H});
       this.addCylinderRod(C, H, 0.07, 0xef4444);
       this.addPointSphere(H, 0.12, 0xef4444);
 
@@ -3479,6 +3509,7 @@ export class MasterMathSandbox3D {
       const opStar = (R * R) / op;
       const P = new THREE.Vector3(d, py, 0);
       const Pstar = new THREE.Vector3((d / op) * opStar, (py / op) * opStar, 0.05);
+      this.pointLabels.add({P,'P*':Pstar});
 
       this.addCylinderRod(new THREE.Vector3(0, 0, 0), P, 0.03, 0x6366f1);
       this.addPointSphere(P, 0.14, 0xf59e0b);
@@ -3548,6 +3579,7 @@ export class MasterMathSandbox3D {
       const fA = proj(A, B, C);
       const fB = proj(B, C, A);
       const fC = proj(C, A, B);
+      this.pointLabels.add({A,B,C,O,G,H,N,'M₁':midBC,'M₂':midCA,'M₃':midAB,'H₁':fA,'H₂':fB,'H₃':fC,'E₁':eA,'E₂':eB,'E₃':eC});
 
       [midBC, midCA, midAB].forEach((pt) => this.addPointSphere(pt.setZ(0.06), 0.1, 0x2563eb));
       [fA, fB, fC].forEach((pt) => this.addPointSphere(pt.setZ(0.06), 0.1, 0xf59e0b));
@@ -3598,6 +3630,7 @@ export class MasterMathSandbox3D {
       const kx = (c1 * b2 - c2 * b1) / det;
       const ky = (a1 * c2 - a2 * c1) / det;
       const K = new THREE.Vector3(kx, ky, 0.06);
+      this.pointLabels.add({O1,O2,O3,K});
 
       // Draw 3 radical axes passing through K perpendicular to OiOj
       const drawAxis = (U: THREE.Vector3, V: THREE.Vector3, col: number) => {
@@ -3650,6 +3683,7 @@ export class MasterMathSandbox3D {
       const D = proj(P, B, C).setZ(0.05);
       const E = proj(P, C, A).setZ(0.05);
       const F = proj(P, A, B).setZ(0.05);
+      this.pointLabels.add({A,B,C,P,D,E,F});
 
       // Perpendicular drops
       this.addCylinderRod(P, D, 0.025, 0xf59e0b);
@@ -3718,6 +3752,7 @@ export class MasterMathSandbox3D {
       const C = P.clone().addScaledVector(dir, tC);
       const D = P.clone().addScaledVector(dir, tD);
       const Q = P.clone().addScaledVector(dir, tQ);
+      this.pointLabels.add({A,B,C,D,P,Q});
 
       this.addCylinderRod(P, D, 0.042, 0xf59e0b);
       this.addPointSphere(P, 0.14, 0xef4444);
@@ -3843,6 +3878,7 @@ export class MasterMathSandbox3D {
       const A = new THREE.Vector3(O.x + R, 0.2, O.z);
       const P = new THREE.Vector3(O.x + R * Math.cos(x), 0.2, O.z - R * Math.sin(x));
       const T = new THREE.Vector3(O.x + R, 0.2, O.z - R * Math.tan(x));
+      this.pointLabels.add({O,A,P,T});
 
       // 1. Outer tangent triangle OAT (amber)
       this.addExtrudedShape([[O.x, -O.z], [A.x, -A.z], [T.x, -T.z]], 0.14, 0xf59e0b, 0.36, -Math.PI / 2, 0.08);
@@ -3928,6 +3964,7 @@ export class MasterMathSandbox3D {
       const py = cy + R * Math.sin(rad);
       const P = new THREE.Vector3(px, py, 0);
       const Px = new THREE.Vector3(px, cy, 0);
+      this.pointLabels.add({P,Px});
 
       this.addCylinderRod(new THREE.Vector3(cx - R - 0.45, cy, 0), new THREE.Vector3(4.65, cy, 0), 0.025, 0x94a3b8);
       this.addCylinderRod(new THREE.Vector3(cx, cy - R - 0.45, 0), new THREE.Vector3(cx, cy + R + 0.45, 0), 0.025, 0x94a3b8);
@@ -3988,6 +4025,7 @@ export class MasterMathSandbox3D {
       const O = new THREE.Vector3(0, 0.2, 0);
       const P1 = new THREE.Vector3(R * Math.cos(rad), 0.2, -R * Math.sin(rad));
       const P2 = new THREE.Vector3(R * Math.cos(rad2), 0.2, -R * Math.sin(rad2));
+      this.pointLabels.add({O,P1,P2});
 
       this.addCylinderRod(O, P1, 0.06, 0x3b82f6);
       this.addCylinderRod(O, P2, 0.06, 0xf59e0b);
@@ -4032,6 +4070,7 @@ export class MasterMathSandbox3D {
       const Qx = new THREE.Vector3(Q.x, 0.2, O.z);
       const Px = new THREE.Vector3(P.x, 0.2, O.z);
       const Rcorner = new THREE.Vector3(P.x, 0.2, Q.z);
+      this.pointLabels.add({O,Q,P,Qx,Px});
 
       this.addCylinderRod(O, P, 0.065, 0xf59e0b);
       this.addCylinderRod(O, Q, 0.055, 0x3b82f6);
@@ -4081,6 +4120,7 @@ export class MasterMathSandbox3D {
         d2 = (rad2 * 180) / Math.PI;
         const P1 = new THREE.Vector3(R * Math.cos(rad1), 0.2, -R * Math.sin(rad1));
         const P2 = new THREE.Vector3(R * Math.cos(rad2), 0.2, -R * Math.sin(rad2));
+        this.pointLabels.add({O,P1,P2});
         this.addCylinderRod(O, P1, 0.055, 0xf59e0b);
         this.addCylinderRod(O, P2, 0.055, 0x3b82f6);
         this.addPointSphere(P1, 0.16, 0xf59e0b);
@@ -4099,6 +4139,7 @@ export class MasterMathSandbox3D {
       d2 = -d1;
       const P1 = new THREE.Vector3(R * Math.cos(rad1), 0.2, -R * Math.sin(rad1));
       const P2 = new THREE.Vector3(R * Math.cos(-rad1), 0.2, -R * Math.sin(-rad1));
+      this.pointLabels.add({O,P1,P2});
       this.addCylinderRod(O, P1, 0.055, 0xf59e0b);
       this.addCylinderRod(O, P2, 0.055, 0x3b82f6);
       this.addPointSphere(P1, 0.16, 0xf59e0b);
@@ -4182,6 +4223,7 @@ export class MasterMathSandbox3D {
       const A = new THREE.Vector3(R * Math.cos(aA), 0.25, R * Math.sin(aA));
       const B = new THREE.Vector3(R * Math.cos(aB), 0.25, R * Math.sin(aB));
       const M = new THREE.Vector3(R * Math.cos(aM), 0.25, R * Math.sin(aM));
+      this.pointLabels.add({O,A,B,M});
 
       this.addCylinderRod(A, O, 0.05, 0xf59e0b);
       this.addCylinderRod(O, B, 0.05, 0xf59e0b);
@@ -4214,6 +4256,7 @@ export class MasterMathSandbox3D {
       const A = new THREE.Vector3(R * Math.cos(angA), 0.25, R * Math.sin(angA));
       const B = new THREE.Vector3(R * Math.cos(angB), 0.25, R * Math.sin(angB));
       const M = new THREE.Vector3(R * Math.cos(angM), 0.25, R * Math.sin(angM));
+      this.pointLabels.add({O,A,B,M});
       const Tright = new THREE.Vector3(3.4, 0.25, R);
       const Tleft = new THREE.Vector3(-1.8, 0.25, R);
 
@@ -4268,6 +4311,7 @@ export class MasterMathSandbox3D {
         const projDist = D * Math.cos(secDeg);
         const A = P.clone().addScaledVector(dir, projDist - dx);
         const B = P.clone().addScaledVector(dir, projDist + dx);
+        this.pointLabels.add({O,P,T,A,B});
         this.addCylinderRod(P, B, 0.06, 0x3b82f6);
         this.addPointSphere(A, 0.12, 0x3b82f6);
         this.addPointSphere(B, 0.12, 0x3b82f6);
@@ -4298,6 +4342,7 @@ export class MasterMathSandbox3D {
       const F1 = new THREE.Vector3(-c, 0.25, 0);
       const F2 = new THREE.Vector3(c, 0.25, 0);
       const M = new THREE.Vector3(a * Math.cos(t), 0.25, b * Math.sin(t));
+      this.pointLabels.add({F1,F2,M});
       this.addPointSphere(F1, 0.14, 0xf59e0b);
       this.addPointSphere(F2, 0.14, 0xf59e0b);
       this.addPointSphere(M, 0.16, 0x10b981);
@@ -4332,6 +4377,7 @@ export class MasterMathSandbox3D {
         const perp = new THREE.Vector3(-dir.y, dir.x, 0).normalize();
         const tSlide = ((deg - 180) / 180) * 2.2;
         const M = mid.clone().addScaledVector(perp, tSlide);
+        this.pointLabels.add({A,B,M});
         this.addCylinderRod(mid.clone().addScaledVector(perp, -2.5), mid.clone().addScaledVector(perp, 2.5), 0.05, 0x10b981);
         this.addCylinderRod(A, B, 0.03, 0x94a3b8, 0.6);
         this.addCylinderRod(A, M, 0.045, 0x3b82f6);
@@ -4360,6 +4406,7 @@ export class MasterMathSandbox3D {
         const F1 = new THREE.Vector3(-c, cy, 0);
         const F2 = new THREE.Vector3(c, cy, 0);
         const M = new THREE.Vector3(a * Math.cos(rad), cy + b * Math.sin(rad), 0);
+        this.pointLabels.add({F1,F2,M});
         this.addCylinderRod(F1, M, 0.045, 0x10b981);
         this.addCylinderRod(F2, M, 0.045, 0xf59e0b);
         this.addPointSphere(F1, 0.12, 0x10b981);
@@ -4380,6 +4427,7 @@ export class MasterMathSandbox3D {
       this.contentGroup.add(ring);
       const M = new THREE.Vector3(I.x + R * Math.cos(rad), I.y + R * Math.sin(rad), 0);
       const O = new THREE.Vector3(0, cy, 0);
+      this.pointLabels.add({I,M,O});
       this.addCylinderRod(I, M, 0.04, 0x10b981);
       this.addCylinderRod(O, M, 0.05, 0xf59e0b);
       this.addCylinderRod(O, I, 0.03, 0x94a3b8, 0.6);
@@ -4411,6 +4459,7 @@ export class MasterMathSandbox3D {
       const dz = E.z - F.z;
       const tLine = Math.abs(dz) > 1e-4 ? (1.9 - F.z) / dz : 2.0;
       const D = new THREE.Vector3(F.x + tLine * (E.x - F.x), 0.25, 1.9);
+      this.pointLabels.add({A,B,C,D,E,F});
       const dDB = D.distanceTo(B);
       const dDC = D.distanceTo(C);
       const dEC = E.distanceTo(C);
@@ -4453,6 +4502,7 @@ export class MasterMathSandbox3D {
     const D = B.clone().lerp(C, rBD / (1 + rBD));
     const E = C.clone().lerp(A, rCE / (1 + rCE));
     const F = A.clone().lerp(B, rAF / (1 + rAF));
+    this.pointLabels.add({A,B,C,D,E,F});
 
     const tInt = (E.x - B.x) * (D.z - A.z) - (E.z - B.z) * (D.x - A.x);
     let P = A.clone().add(B).add(C).divideScalar(3);
@@ -4543,6 +4593,7 @@ export class MasterMathSandbox3D {
         sols.push(`(${xk},${yk})`);
         if (xk * sc <= 4.2 && yk * sc <= 3.5) {
           const P = new THREE.Vector3(xk * sc, yk * sc, 0.08);
+          this.pointLabels.add({P});
           this.addPointSphere(P, 0.14, k === 1 ? 0x10b981 : 0xf59e0b);
           this.makeLabel(`(${xk},${yk})`, P.clone().add(new THREE.Vector3(0.35, 0.28, 0.1)), '#047857');
         }
@@ -4689,6 +4740,7 @@ export class MasterMathSandbox3D {
         const fn = (x: number) => (x * x * x + pVal * x + qVal) * ySc;
         sampleCurve(fn, -3.4, 3.4, 0x3b82f6, 0.07);
         const Ipt = new THREE.Vector3(0, qVal * ySc, 0.06);
+        this.pointLabels.add({I:Ipt});
         this.addPointSphere(Ipt, 0.13, 0x8b5cf6);
         this.makeLabel(`I(0; ${fmt(qVal)})`, Ipt.clone().add(new THREE.Vector3(0.55, 0.3, 0)), '#6d28d9');
 
@@ -4699,6 +4751,7 @@ export class MasterMathSandbox3D {
           const y2 = xe ** 3 + pVal * xe + qVal;
           const P1 = new THREE.Vector3(-xe, y1 * ySc, 0.08);
           const P2 = new THREE.Vector3(xe, y2 * ySc, 0.08);
+          this.pointLabels.add({P1,P2});
           this.addPointSphere(P1, 0.14, 0x10b981);
           this.addPointSphere(P2, 0.14, 0xf59e0b);
           // Line through 2 extrema: y = (2/3) p x + q
@@ -4734,6 +4787,7 @@ export class MasterMathSandbox3D {
           const yb = qVal - (b * b) / (4 * a);
           const B = new THREE.Vector3(-xb, yb * ySc, 0.08);
           const C = new THREE.Vector3(xb, yb * ySc, 0.08);
+          this.pointLabels.add({A,B,C});
           this.addPointSphere(B, 0.14, 0x10b981);
           this.addPointSphere(C, 0.14, 0x10b981);
           this.addCylinderRod(A, B, 0.036, 0xf59e0b);
@@ -4773,6 +4827,7 @@ export class MasterMathSandbox3D {
         this.addCylinderRod(new THREE.Vector3(1, -3.8, 0), new THREE.Vector3(1, 3.8, 0), 0.028, 0xef4444);
         this.addCylinderRod(new THREE.Vector3(-3.8, pVal, 0), new THREE.Vector3(4.0, pVal, 0), 0.028, 0x10b981);
         const Ipt = new THREE.Vector3(1, pVal, 0.08);
+        this.pointLabels.add({I:Ipt});
         this.addPointSphere(Ipt, 0.14, 0xf59e0b);
         this.makeLabel(`TCĐ x=1`, new THREE.Vector3(1.55, 3.2, 0), '#dc2626');
         this.makeLabel(`TCN y=${fmt(pVal)}`, new THREE.Vector3(-2.6, pVal + 0.38, 0), '#047857');
@@ -4793,6 +4848,7 @@ export class MasterMathSandbox3D {
       const yInt = pVal * 0.4;
       sampleCurve((x) => 0.5 * x + yInt, -3.8, 4.0, 0x10b981, 0.032);
       const Ipt = new THREE.Vector3(1, 0.5 + yInt, 0.08);
+      this.pointLabels.add({I:Ipt});
       this.addPointSphere(Ipt, 0.14, 0xf59e0b);
       this.makeLabel(`TCX y=0.5x+${fmt(yInt)}`, new THREE.Vector3(-2.1, -1.0 + yInt + 0.5, 0), '#047857');
       this.makeLabel(`I(1; ${fmt(0.5 + yInt)})`, Ipt.clone().add(new THREE.Vector3(0.65, 0.38, 0)), '#b45309');
@@ -5148,6 +5204,7 @@ export class MasterMathSandbox3D {
         const y0 = sp.f(xSafe);
         const k = sp.df(xSafe);
         const P = new THREE.Vector3(xSafe, y0 * sp.scY, 0);
+        this.pointLabels.add({P});
         const dLine = 1.1;
         this.addCylinderRod(
           new THREE.Vector3(xSafe - dLine, (y0 - k * dLine) * sp.scY, 0.06),
@@ -5291,6 +5348,7 @@ export class MasterMathSandbox3D {
       const vR = sp.rhs(xSafe);
       this.addPointSphere(new THREE.Vector3(xSafe, vL * sp.scY, -zSep * 0.5), 0.14, 0x3b82f6);
       this.addPointSphere(new THREE.Vector3(xSafe, vR * sp.scY, zSep * 0.5), 0.14, 0xf59e0b);
+      this.pointLabels.add({L:new THREE.Vector3(xSafe,vL*sp.scY,-zSep*.5),R:new THREE.Vector3(xSafe,vR*sp.scY,zSep*.5)});
       this.makeLabel('Vế trái (LHS)', new THREE.Vector3(-2.1, 2.5, -zSep * 0.5), '#1d4ed8');
       this.makeLabel('Vế phải (RHS)', new THREE.Vector3(2.1, 2.5, zSep * 0.5), '#b45309');
       return {
@@ -5415,6 +5473,7 @@ export class MasterMathSandbox3D {
       const slope = (B.y - A.y) / (B.x - A.x);
       const c = (a + b) * 0.5;
       const C = new THREE.Vector3(c, fn(c), 0);
+      this.pointLabels.add({A,B,C});
 
       this.addCylinderRod(A, B, 0.055, 0x10b981);
       this.addPointSphere(A, 0.14, 0x10b981);
@@ -5877,6 +5936,7 @@ export class MasterMathSandbox3D {
     const curveY = fn(xm);
     const Pchord = new THREE.Vector3(xm, chordY, 0);
     const Pcurve = new THREE.Vector3(xm, curveY, 0);
+    this.pointLabels.add({P1,P2,U:Pchord,V:Pcurve});
     this.addCylinderRod(Pcurve, Pchord, 0.065, 0xef4444);
     this.addPointSphere(Pchord, 0.14, 0xf59e0b);
     this.addPointSphere(Pcurve, 0.14, 0x10b981);
@@ -6196,6 +6256,7 @@ export class MasterMathSandbox3D {
       const O = new THREE.Vector3(0, 0, 0);
       const V = new THREE.Vector3(vx * 1.4, vy * 1.4, 0.04);
       const AV = new THREE.Vector3(avx * 1.4, avy * 1.4, 0.08);
+      this.pointLabels.add({O,V,AV});
       this.addArrow3D(O, V, 0x2563eb, 0.075);
       this.addArrow3D(O, AV, isEigen ? 0x10b981 : 0xf59e0b, 0.085);
       this.makeLabel('v', V.clone().multiplyScalar(1.16), '#1d4ed8');
@@ -6303,6 +6364,7 @@ export class MasterMathSandbox3D {
 
       const H = new THREE.Vector3(shiftX, 0, 0);
       const K = new THREE.Vector3(shiftX, gapZ, 0);
+      this.pointLabels.add({H,K});
       this.addCylinderRod(H, K, 0.085, 0xef4444);
       this.addPointSphere(H, 0.14, 0xf59e0b);
       this.addPointSphere(K, 0.14, 0xf59e0b);
@@ -6524,6 +6586,7 @@ export class MasterMathSandbox3D {
       const B = new THREE.Vector3(A.x + ab * sc, 0, A.z);
       const C = new THREE.Vector3(A.x, 0, A.z + ac * sc);
       const S = new THREE.Vector3(A.x, sa * sc, A.z);
+      this.pointLabels.add({S,A,B,C});
 
       // Stroke 1: E = foot of A on BC
       const BC = C.clone().sub(B);
@@ -6675,6 +6738,7 @@ export class MasterMathSandbox3D {
 
       const M = new THREE.Vector3(x0, z0, y0);
       const H = new THREE.Vector3(x0, dPlane, y0);
+      this.pointLabels.add({M,H});
       this.addPointSphere(M, 0.16, 0x3b82f6);
       this.addPointSphere(H, 0.14, 0xf59e0b);
       this.addCylinderRod(M, H, 0.065, 0xef4444);
@@ -6703,6 +6767,7 @@ export class MasterMathSandbox3D {
       );
       edges.position.y = ch * 0.5;
       this.contentGroup.add(edges);
+      this.pointLabels.add({'A':new THREE.Vector3(-aw/2,0,bw/2), 'B':new THREE.Vector3(aw/2,0,bw/2), 'C':new THREE.Vector3(aw/2,0,-bw/2), 'D':new THREE.Vector3(-aw/2,0,-bw/2), 'A′':new THREE.Vector3(-aw/2,ch,bw/2), 'B′':new THREE.Vector3(aw/2,ch,bw/2), 'C′':new THREE.Vector3(aw/2,ch,-bw/2), 'D′':new THREE.Vector3(-aw/2,ch,-bw/2)});
 
       for (let i = 0; i < Math.round(a); i++) {
         for (let j = 0; j < Math.round(b); j++) {
@@ -6757,6 +6822,7 @@ export class MasterMathSandbox3D {
       const Ap = S.clone().lerp(A, pp);
       const Bp = S.clone().lerp(B, qq);
       const Cp = S.clone().lerp(C, rr);
+      this.pointLabels.add({S,A,B,C,"A′":Ap,"B′":Bp,"C′":Cp});
 
       [
         [S, A], [S, B], [S, C], [A, B], [B, C], [C, A],
@@ -6870,6 +6936,7 @@ export class MasterMathSandbox3D {
     const O = new THREE.Vector3(0, 0.15, 0);
     const S = new THREE.Vector3(0, 0.15 + H, 0);
     const M = B.clone().add(C).multiplyScalar(0.5);
+    this.pointLabels.add({A,B,C,D,S,M,O});
 
     [
       [A, B], [B, C], [C, D], [D, A], [S, A], [S, B], [S, C], [S, D],

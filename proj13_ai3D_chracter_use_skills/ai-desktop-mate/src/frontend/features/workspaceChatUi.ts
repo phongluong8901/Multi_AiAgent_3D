@@ -1766,9 +1766,19 @@ export function initWorkspaceChatUi(opts: {
   attachFilesCallback = opts.onAttachFiles || null;
 
   const modalEl = document.getElementById('duck-workspace-modal');
+  const toggleWorkspaceMaximize = () => {
+    if (!modalEl) return;
+    const isMax = modalEl.classList.toggle('dws-maximized');
+    const maxBtn = document.getElementById('btn-dws-maximize') as HTMLButtonElement | null;
+    if (maxBtn) maxBtn.textContent = isMax ? 'Thu Vừa' : 'Phóng To';
+    syncHitboxCallback?.();
+    requestAnimationFrame(() => syncHitboxCallback?.());
+  };
+
   makeDialogDraggable(modalEl, '#dws-drag-header', () => syncHitboxCallback?.(), {
     minWidth: 560,
     minHeight: 380,
+    onHeaderDblClick: toggleWorkspaceMaximize,
   });
 
   document.getElementById('dws-tab-btn-chat')?.addEventListener('click', () => {
@@ -1804,12 +1814,8 @@ export function initWorkspaceChatUi(opts: {
       if (cmd) sendChatCallback?.(cmd);
     });
   });
-  document.getElementById('btn-dws-maximize')?.addEventListener('click', (ev) => {
-    const btn = ev.currentTarget as HTMLButtonElement;
-    if (!modalEl) return;
-    const isMax = modalEl.classList.toggle('dws-maximized');
-    btn.textContent = isMax ? 'Thu Vừa' : 'Phóng To';
-    syncHitboxCallback?.();
+  document.getElementById('btn-dws-maximize')?.addEventListener('click', () => {
+    toggleWorkspaceMaximize();
   });
   document.getElementById('btn-dws-close')?.addEventListener('click', () => {
     toggleWorkspaceModal(false);

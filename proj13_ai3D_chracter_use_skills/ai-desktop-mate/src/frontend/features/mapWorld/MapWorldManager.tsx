@@ -187,7 +187,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
 
   useEffect(() => {
     triggerSyncHitbox();
-  }, [launcherVisible, openWindows, pois, poiStatusText, triggerSyncHitbox]);
+  }, [launcherVisible, openWindows, maximizedKind, pois, poiStatusText, triggerSyncHitbox]);
 
   const broadcastCamera = useCallback(
     (

@@ -96,6 +96,7 @@ import {
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
 import { cancelFetchBall3D, isFetchBallActive } from '../core/fetchBall3d';
+import { cancelClackStandoff, isClackStandoffActive } from '../core/clackCompanion3d';
 import { isP2pSessionActive } from '../core/p2pArenaBridge';
 import {
   cancelWindowSwing,
@@ -645,7 +646,8 @@ export function stepPhysicsAndRoam(delta: number) {
 
   if (appState.state === 'DRAGGING') {
     cancelFetchBall3D();
-  } else if (isFetchBallActive()) {
+    cancelClackStandoff();
+  } else if (isFetchBallActive() || isClackStandoffActive()) {
     cancelWindowSwing();
     return;
   }

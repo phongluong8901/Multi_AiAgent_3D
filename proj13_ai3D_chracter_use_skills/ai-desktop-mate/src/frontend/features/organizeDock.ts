@@ -23,7 +23,7 @@ export function organizeDock(dock: HTMLElement, refresh: () => void, play: () =>
   study.id = 'dock-btn-study';
   const games = make('Trò chơi','<path d="M7 6h10q4 0 5 11-1 5-6-1H8q-5 6-6 1Q3 6 7 6zM6 11h4M8 9v4m7-1h.1m2.9-2h.1"/>');
   games.id = 'dock-btn-games';
-  const chat = get('chat'), studio = get('studio'), edge = get('edge-peek');
+  const chat = get('chat'), studio = get('studio'), edge = get('edge-peek'), rollers = get('rollers');
   edge.innerHTML = make(edge.title, '<path d="M21 3v18M2 12q5 2 7-1a5 5 0 1 1 9-3l2 2-3 1q2 9-7 9-7 0-8-8z" fill="#fcd34d" stroke="#d48115"/><circle cx="15" cy="7" r=".6" stroke="#182338"/>').innerHTML;
   for (const [key, title] of Object.entries({
     left:'Dashboard',anim:'Quản lý hoạt ảnh', 'pc-control':'Điều khiển máy tính',
@@ -75,9 +75,9 @@ export function organizeDock(dock: HTMLElement, refresh: () => void, play: () =>
   extra.addEventListener('click', e => {
     if ((e.target as Element).closest('button')) select(null);
   });
-  for (const button of [get('map'),edge]) button.addEventListener('click',()=>select(null));
+  for (const button of [get('map'),edge,rollers].filter(Boolean)) button.addEventListener('click',()=>select(null));
   left.replaceChildren(chat,studio,study);
-  right.replaceChildren(get('map'),edge,games);
+  right.replaceChildren(...[get('map'),edge,rollers,games].filter(Boolean));
   chat.title = 'Chat nhanh và giọng nói';
   studio.title = 'Cài đặt và công cụ';
   select(null);

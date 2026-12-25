@@ -6,14 +6,20 @@
 //! Also provides `fetch_book_url_text` for CORS-free open-library book downloads
 //! (Project Gutenberg, Wikisource, Internet Archive, LibriVox) on Windows & Linux.
 
-use std::process::Command;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
-use std::sync::Once;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Once, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use futures_util::{SinkExt, StreamExt};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
-use tokio_tungstenite::connect_async;
+use tauri::Manager;
+use tokio::net::TcpStream;
+use tokio::sync::Mutex as TokioMutex;
+use tokio_tungstenite::{connect_async, MaybeTlsStream, WebSocketStream};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::{
     HeaderName, HeaderValue, CACHE_CONTROL, COOKIE, ORIGIN, PRAGMA, USER_AGENT,
@@ -25,10 +31,25 @@ const CHROMIUM_FULL_VERSION: &str = "143.0.3650.75";
 const CHROMIUM_MAJOR: &str = "143";
 const SEC_MS_GEC_VERSION: &str = "2-143.0.3650.75";
 const WIN_EPOCH_SECS: i64 = 11_644_473_600;
+const EDGE_WS_KEEPALIVE_SECS: u64 = 25;
+const EDGE_WS_MAX_IDLE_POOL: usize = 2;
 
 static RUSTLS_INIT: Once = Once::new();
 static CLOCK_SKEW_SECS: AtomicI64 = AtomicI64::new(0);
 static NONCE_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+type EdgeWsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+struct EdgeWsSession {
+    stream: EdgeWsStream,
+    last_used: Instant,
+}
+
+static EDGE_WS_POOL: OnceLock<TokioMutex<Vec<EdgeWsSession>>> = OnceLock::new();
+
+fn edge_ws_pool() -> &'static TokioMutex<Vec<EdgeWsSession>> {
+    EDGE_WS_POOL.get_or_init(|| TokioMutex::new(Vec::new()))
+}
 
 // ============================================================================
 // SEC-MS-GEC V2 CRYPTOGRAPHY (CS64 + CUSTOM SHA-256 SCHEDULE, MATCHING EDGE-TTS 7.3+)
@@ -535,14 +556,8 @@ fn bytes_to_base64(input: &[u8]) -> String {
     out
 }
 
-async fn synthesize_once(
-    text: &str,
-    short_voice: &str,
-    rate: &str,
-    pitch: &str,
-) -> Result<Vec<u8>, (String, Option<i64>)> {
+async fn open_edge_ws_stream() -> Result<EdgeWsStream, (String, Option<i64>)> {
     let conn_id = gen_random_hex_32(false);
-    let req_id = gen_random_hex_32(false);
     let muid = gen_random_hex_32(true);
     let sec_ms_gec = generate_sec_ms_gec();
 
@@ -607,13 +622,25 @@ async fn synthesize_once(
 
     let ts = format_edge_timestamp();
     let config_msg = format!(
-        "X-Timestamp:{ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{{\"context\":{{\"synthesis\":{{\"audio\":{{\"metadataoptions\":{{\"sentenceBoundaryEnabled\":\"true\",\"wordBoundaryEnabled\":\"false\"}},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}}}}}\r\n"
+        "X-Timestamp:{ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n{{\"context\":{{\"synthesis\":{{\"audio\":{{\"metadataoptions\":{{\"sentenceBoundaryEnabled\":\"false\",\"wordBoundaryEnabled\":\"false\"}},\"outputFormat\":\"audio-24khz-48kbitrate-mono-mp3\"}}}}}}}}\r\n"
     );
     ws_stream
         .send(Message::Text(config_msg.into()))
         .await
         .map_err(|e| (format!("Lỗi gửi cấu hình Edge TTS: {e}"), None))?;
 
+    Ok(ws_stream)
+}
+
+async fn synthesize_on_stream(
+    ws_stream: &mut EdgeWsStream,
+    text: &str,
+    short_voice: &str,
+    rate: &str,
+    pitch: &str,
+) -> Result<(Vec<u8>, bool), String> {
+    let req_id = gen_random_hex_32(false);
+    let ts = format_edge_timestamp();
     let full_voice = to_full_ssml_voice_name(short_voice);
     let escaped = escape_ssml_text(text);
     let ssml_msg = format!(
@@ -622,9 +649,11 @@ async fn synthesize_once(
     ws_stream
         .send(Message::Text(ssml_msg.into()))
         .await
-        .map_err(|e| (format!("Lỗi gửi SSML Edge TTS: {e}"), None))?;
+        .map_err(|e| format!("Lỗi gửi SSML Edge TTS: {e}"))?;
 
     let mut audio_bytes: Vec<u8> = Vec::with_capacity(32 * 1024);
+    let mut keep_alive_ok = false;
+
     let read_result = tokio::time::timeout(Duration::from_secs(18), async {
         while let Some(frame_res) = ws_stream.next().await {
             match frame_res {
@@ -645,6 +674,7 @@ async fn synthesize_once(
                 }
                 Ok(Message::Text(txt)) => {
                     if txt.contains("Path:turn.end") {
+                        keep_alive_ok = true;
                         break;
                     }
                 }
@@ -662,27 +692,96 @@ async fn synthesize_once(
     })
     .await;
 
-    let _ = ws_stream.close(None).await;
-
     match read_result {
         Ok(Ok(())) => {}
         Ok(Err(e)) => {
             if audio_bytes.len() < 256 {
-                return Err((e, None));
+                return Err(e);
             }
+            keep_alive_ok = false;
         }
         Err(_) => {
             if audio_bytes.len() < 256 {
-                return Err(("Hết thời gian nhận âm thanh Edge TTS".to_string(), None));
+                return Err("Hết thời gian nhận âm thanh Edge TTS".to_string());
             }
+            keep_alive_ok = false;
         }
     }
 
     if audio_bytes.len() < 128 {
-        return Err(("Edge TTS không trả về dữ liệu âm thanh MP3".to_string(), None));
+        return Err("Edge TTS không trả về dữ liệu âm thanh MP3".to_string());
     }
 
-    Ok(audio_bytes)
+    Ok((audio_bytes, keep_alive_ok))
+}
+
+async fn synthesize_with_keepalive(
+    text: &str,
+    short_voice: &str,
+    rate: &str,
+    pitch: &str,
+) -> Result<Vec<u8>, (String, Option<i64>)> {
+    // 1. Pop an idle Keep-Alive WebSocket WITHOUT holding the lock during network I/O,
+    //    so 2 parallel TTS producer workers synthesize truly concurrently!
+    let cached_session = {
+        let mut pool = edge_ws_pool().lock().await;
+        let mut chosen: Option<EdgeWsSession> = None;
+        while let Some(s) = pool.pop() {
+            if s.last_used.elapsed() < Duration::from_secs(EDGE_WS_KEEPALIVE_SECS) {
+                chosen = Some(s);
+                break;
+            }
+            // Drop expired session quietly
+        }
+        chosen
+    };
+
+    if let Some(mut session) = cached_session {
+        if let Ok((bytes, keep_ok)) =
+            synthesize_on_stream(&mut session.stream, text, short_voice, rate, pitch).await
+        {
+            if keep_ok {
+                session.last_used = Instant::now();
+                let mut pool = edge_ws_pool().lock().await;
+                if pool.len() < EDGE_WS_MAX_IDLE_POOL {
+                    pool.push(session);
+                } else {
+                    drop(pool);
+                    let _ = session.stream.close(None).await;
+                }
+            } else {
+                let _ = session.stream.close(None).await;
+            }
+            return Ok(bytes);
+        }
+        let _ = session.stream.close(None).await;
+    }
+
+    // 2. Fresh connection + return to pool for subsequent chunks
+    let mut stream = open_edge_ws_stream().await?;
+    match synthesize_on_stream(&mut stream, text, short_voice, rate, pitch).await {
+        Ok((bytes, keep_ok)) => {
+            if keep_ok {
+                let mut pool = edge_ws_pool().lock().await;
+                if pool.len() < EDGE_WS_MAX_IDLE_POOL {
+                    pool.push(EdgeWsSession {
+                        stream,
+                        last_used: Instant::now(),
+                    });
+                } else {
+                    drop(pool);
+                    let _ = stream.close(None).await;
+                }
+            } else {
+                let _ = stream.close(None).await;
+            }
+            Ok(bytes)
+        }
+        Err(err) => {
+            let _ = stream.close(None).await;
+            Err((err, None))
+        }
+    }
 }
 
 #[tauri::command]
@@ -703,31 +802,324 @@ pub async fn fetch_edge_neural_tts_audio(
     let safe_rate = sanitize_prosody_rate(rate);
     let safe_pitch = sanitize_prosody_pitch(pitch);
 
-    match synthesize_once(&clean_text, &safe_voice, &safe_rate, &safe_pitch).await {
+    match synthesize_with_keepalive(&clean_text, &safe_voice, &safe_rate, &safe_pitch).await {
         Ok(bytes) => Ok(format!("data:audio/mpeg;base64,{}", bytes_to_base64(&bytes))),
         Err((err_msg, Some(server_unix))) => {
             let new_skew = server_unix - current_unix_secs();
             CLOCK_SKEW_SECS.store(new_skew, Ordering::Relaxed);
-            let retry_bytes = synthesize_once(&clean_text, &safe_voice, &safe_rate, &safe_pitch)
-                .await
-                .map_err(|(e2, _)| format!("{err_msg}; thử lại sau đồng bộ giờ thất bại: {e2}"))?;
+            let retry_bytes =
+                synthesize_with_keepalive(&clean_text, &safe_voice, &safe_rate, &safe_pitch)
+                    .await
+                    .map_err(|(e2, _)| {
+                        format!("{err_msg}; thử lại sau đồng bộ giờ thất bại: {e2}")
+                    })?;
             Ok(format!(
                 "data:audio/mpeg;base64,{}",
                 bytes_to_base64(&retry_bytes)
             ))
         }
         Err((err_msg, None)) => {
-            // One fast retry for transient Bing edge node resets
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let retry_bytes = synthesize_once(&clean_text, &safe_voice, &safe_rate, &safe_pitch)
-                .await
-                .map_err(|(e2, _)| format!("{err_msg}; thử lại thất bại: {e2}"))?;
+            tokio::time::sleep(Duration::from_millis(220)).await;
+            let retry_bytes =
+                synthesize_with_keepalive(&clean_text, &safe_voice, &safe_rate, &safe_pitch)
+                    .await
+                    .map_err(|(e2, _)| format!("{err_msg}; thử lại thất bại: {e2}"))?;
             Ok(format!(
                 "data:audio/mpeg;base64,{}",
                 bytes_to_base64(&retry_bytes)
             ))
         }
     }
+}
+
+// ============================================================================
+// PIPER ONNX LOCAL OFFLINE CPU TTS (0ms NETWORK / BACKUP ENGINE — WIN & LINUX)
+// ============================================================================
+
+const PIPER_VI_MODEL_NAME: &str = "vi_VN-vais1000-medium.onnx";
+const PIPER_VI_MODEL_URL: &str =
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx";
+const PIPER_VI_CONFIG_URL: &str =
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/vi/vi_VN/vais1000/medium/vi_VN-vais1000-medium.onnx.json";
+
+#[cfg(windows)]
+const PIPER_BIN_ARCHIVE_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_windows_amd64.zip";
+#[cfg(not(windows))]
+const PIPER_BIN_ARCHIVE_URL: &str =
+    "https://github.com/rhasspy/piper/releases/download/2023.11.14-2/piper_linux_x86_64.tar.gz";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PiperTtsStatus {
+    pub installed: bool,
+    pub binary_ready: bool,
+    pub vi_model_ready: bool,
+    pub dir: String,
+    pub status_text: String,
+}
+
+fn piper_base_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Không xác định được thư mục dữ liệu app: {e}"))?;
+    Ok(base.join("piper"))
+}
+
+fn find_piper_binary(base_dir: &Path) -> Option<PathBuf> {
+    #[cfg(windows)]
+    let candidates = [
+        base_dir.join("piper").join("piper.exe"),
+        base_dir.join("piper.exe"),
+    ];
+    #[cfg(not(windows))]
+    let candidates = [
+        base_dir.join("piper").join("piper"),
+        base_dir.join("piper"),
+    ];
+    for c in candidates {
+        if c.is_file() {
+            return Some(c);
+        }
+    }
+    None
+}
+
+fn piper_vi_model_paths(base_dir: &Path) -> (PathBuf, PathBuf) {
+    let models_dir = base_dir.join("models");
+    let onnx = models_dir.join(PIPER_VI_MODEL_NAME);
+    let json = models_dir.join(format!("{PIPER_VI_MODEL_NAME}.json"));
+    (onnx, json)
+}
+
+fn inspect_piper_status(base_dir: &Path) -> PiperTtsStatus {
+    let binary_ready = find_piper_binary(base_dir).is_some();
+    let (onnx, json) = piper_vi_model_paths(base_dir);
+    let vi_model_ready = onnx
+        .metadata()
+        .map(|m| m.len() > 1_000_000)
+        .unwrap_or(false)
+        && json.metadata().map(|m| m.len() > 100).unwrap_or(false);
+    let installed = binary_ready && vi_model_ready;
+    let status_text = if installed {
+        "Piper ONNX Offline (CPU 0ms · Tiếng Việt) đã sẵn sàng làm dự phòng.".to_string()
+    } else if binary_ready {
+        "Đã có bộ chạy Piper, thiếu model giọng Tiếng Việt (~63MB).".to_string()
+    } else {
+        "Chưa cài Piper Offline (CPU 0ms, ~85MB). Bấm Cài Piper để dùng dự phòng không cần mạng."
+            .to_string()
+    };
+    PiperTtsStatus {
+        installed,
+        binary_ready,
+        vi_model_ready,
+        dir: base_dir.to_string_lossy().to_string(),
+        status_text,
+    }
+}
+
+fn run_hidden_command(cmd: &mut Command) -> Result<std::process::Output, String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    cmd.output().map_err(|e| format!("Lỗi thực thi tiến trình: {e}"))
+}
+
+fn curl_download_file(url: &str, dest: &Path) -> Result<(), String> {
+    if let Some(parent) = dest.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Không tạo được thư mục {}: {e}", parent.display()))?;
+    }
+    let tmp = dest.with_extension("part");
+    let mut cmd = Command::new(BOOK_CURL_BIN);
+    cmd.args([
+        "-sS",
+        "-L",
+        "--fail",
+        "--connect-timeout",
+        "12",
+        "-m",
+        "240",
+        "-o",
+    ]);
+    cmd.arg(&tmp);
+    cmd.arg(url);
+    let out = run_hidden_command(&mut cmd)?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&tmp);
+        let err_s = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("Tải thất bại ({url}): {}", err_s.trim()));
+    }
+    let meta = std::fs::metadata(&tmp).map_err(|e| format!("Không đọc được file vừa tải: {e}"))?;
+    if meta.len() < 128 {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("File tải về từ {url} bị trống hoặc hỏng"));
+    }
+    let _ = std::fs::remove_file(dest);
+    std::fs::rename(&tmp, dest).map_err(|e| format!("Không lưu được file tải về: {e}"))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_piper_tts_status(app: tauri::AppHandle) -> Result<PiperTtsStatus, String> {
+    let base_dir = piper_base_dir(&app)?;
+    Ok(inspect_piper_status(&base_dir))
+}
+
+#[tauri::command]
+pub async fn install_piper_offline_tts(app: tauri::AppHandle) -> Result<PiperTtsStatus, String> {
+    let base_dir = piper_base_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        std::fs::create_dir_all(&base_dir)
+            .map_err(|e| format!("Không tạo được thư mục Piper: {e}"))?;
+
+        // 1. Download & extract Piper runtime if missing
+        if find_piper_binary(&base_dir).is_none() {
+            #[cfg(windows)]
+            {
+                let archive = base_dir.join("piper_windows_amd64.zip");
+                curl_download_file(PIPER_BIN_ARCHIVE_URL, &archive)?;
+                let mut ps = Command::new("powershell");
+                ps.args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-Command",
+                    &format!(
+                        "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+                        archive.to_string_lossy().replace('\'', "''"),
+                        base_dir.to_string_lossy().replace('\'', "''")
+                    ),
+                ]);
+                let out = run_hidden_command(&mut ps)?;
+                let _ = std::fs::remove_file(&archive);
+                if !out.status.success() {
+                    return Err(format!(
+                        "Giải nén Piper thất bại: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+            }
+            #[cfg(not(windows))]
+            {
+                let archive = base_dir.join("piper_linux_x86_64.tar.gz");
+                curl_download_file(PIPER_BIN_ARCHIVE_URL, &archive)?;
+                let mut tar = Command::new("tar");
+                tar.args(["-xzf"]);
+                tar.arg(&archive);
+                tar.arg("-C");
+                tar.arg(&base_dir);
+                let out = run_hidden_command(&mut tar)?;
+                let _ = std::fs::remove_file(&archive);
+                if !out.status.success() {
+                    return Err(format!(
+                        "Giải nén Piper thất bại: {}",
+                        String::from_utf8_lossy(&out.stderr).trim()
+                    ));
+                }
+            }
+        }
+
+        // 2. Download Vietnamese ONNX voice model + config if missing
+        let (onnx_path, json_path) = piper_vi_model_paths(&base_dir);
+        if !onnx_path
+            .metadata()
+            .map(|m| m.len() > 1_000_000)
+            .unwrap_or(false)
+        {
+            curl_download_file(PIPER_VI_MODEL_URL, &onnx_path)?;
+        }
+        if !json_path.metadata().map(|m| m.len() > 100).unwrap_or(false) {
+            curl_download_file(PIPER_VI_CONFIG_URL, &json_path)?;
+        }
+
+        let status = inspect_piper_status(&base_dir);
+        if !status.installed {
+            return Err("Đã tải nhưng không tìm thấy file chạy Piper hoặc model ONNX.".to_string());
+        }
+        Ok(status)
+    })
+    .await
+    .map_err(|e| format!("Lỗi tác vụ cài đặt Piper: {e}"))?
+}
+
+#[tauri::command]
+pub async fn synthesize_piper_local_tts(
+    app: tauri::AppHandle,
+    text: String,
+    length_scale: Option<f32>,
+) -> Result<String, String> {
+    let clean_text: String = text.trim().chars().take(1600).collect();
+    if clean_text.is_empty() {
+        return Err("Nội dung đọc trống".to_string());
+    }
+    let base_dir = piper_base_dir(&app)?;
+    let bin_path = find_piper_binary(&base_dir)
+        .ok_or_else(|| "Piper Offline chưa được cài đặt.".to_string())?;
+    let (onnx_path, json_path) = piper_vi_model_paths(&base_dir);
+    if !onnx_path.is_file() || !json_path.is_file() {
+        return Err("Thiếu model giọng Tiếng Việt Piper ONNX.".to_string());
+    }
+
+    let safe_scale = length_scale.unwrap_or(1.0).clamp(0.55, 1.8);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let wav_path = base_dir.join(format!("tmp_piper_{}_{seq}.wav", std::process::id()));
+
+        let mut cmd = Command::new(&bin_path);
+        if let Some(bin_dir) = bin_path.parent() {
+            cmd.current_dir(bin_dir);
+        }
+        cmd.arg("--model")
+            .arg(&onnx_path)
+            .arg("--config")
+            .arg(&json_path)
+            .arg("--output_file")
+            .arg(&wav_path)
+            .arg("--length_scale")
+            .arg(format!("{safe_scale:.2}"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000);
+        }
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Không khởi chạy được Piper ONNX: {e}"))?;
+
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(clean_text.as_bytes());
+            let _ = stdin.write_all(b"\n");
+        }
+
+        let out = child
+            .wait_with_output()
+            .map_err(|e| format!("Lỗi chờ tiến trình Piper ONNX: {e}"))?;
+
+        if !out.status.success() {
+            let _ = std::fs::remove_file(&wav_path);
+            let err_s = String::from_utf8_lossy(&out.stderr);
+            return Err(format!("Piper ONNX lỗi tổng hợp giọng: {}", err_s.trim()));
+        }
+
+        let wav_bytes = std::fs::read(&wav_path)
+            .map_err(|e| format!("Không đọc được file WAV từ Piper: {e}"))?;
+        let _ = std::fs::remove_file(&wav_path);
+
+        if wav_bytes.len() < 128 {
+            return Err("Piper ONNX trả về dữ liệu WAV trống.".to_string());
+        }
+        Ok(format!("data:audio/wav;base64,{}", bytes_to_base64(&wav_bytes)))
+    })
+    .await
+    .map_err(|e| format!("Lỗi chạy Piper ONNX: {e}"))?
 }
 
 // ============================================================================
@@ -746,6 +1138,12 @@ fn is_allowed_open_library_url(url: &str) -> bool {
         "https://gutendex.com/",
         "https://en.wikisource.org/",
         "https://vi.wikisource.org/",
+        "https://vi.wikibooks.org/",
+        "https://en.wikibooks.org/",
+        "https://voer.edu.vn/",
+        "http://voer.edu.vn/",
+        "https://www.voer.edu.vn/",
+        "http://www.voer.edu.vn/",
         "https://archive.org/",
         "https://librivox.org/",
     ];
@@ -758,6 +1156,7 @@ pub async fn fetch_book_url_text(url: String) -> Result<String, String> {
     if !is_allowed_open_library_url(&trimmed) {
         return Err("URL không nằm trong danh sách thư viện mở được hỗ trợ".to_string());
     }
+    let allow_html = trimmed.contains("voer.edu.vn/");
 
     tauri::async_runtime::spawn_blocking(move || {
         let mut cmd = Command::new(BOOK_CURL_BIN);
@@ -785,12 +1184,13 @@ pub async fn fetch_book_url_text(url: String) -> Result<String, String> {
             let err_s = String::from_utf8_lossy(&out.stderr);
             return Err(format!("Tải sách thất bại: {}", err_s.trim()));
         }
-        if out.stdout.len() < 120 {
+        if out.stdout.len() < 24 {
             return Err("Nội dung tải về quá ngắn hoặc trống".to_string());
         }
         let text = String::from_utf8_lossy(&out.stdout).to_string();
-        if text.trim_start().starts_with("<!DOCTYPE html")
-            || text.trim_start().starts_with("<html")
+        if !allow_html
+            && (text.trim_start().starts_with("<!DOCTYPE html")
+                || text.trim_start().starts_with("<html"))
         {
             return Err("Nguồn trả về trang HTML thay vì dữ liệu sách".to_string());
         }

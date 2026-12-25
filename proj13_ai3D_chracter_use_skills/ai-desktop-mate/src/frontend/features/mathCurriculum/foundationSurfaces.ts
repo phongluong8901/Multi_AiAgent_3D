@@ -1,7 +1,25 @@
+import { objectSpec } from './foundationObjects';
 import { plotSpec } from './functionPlot';
 
 // Tên trong sổ công thức | độ cao | ý nghĩa hai trục. ^ và $ giới hạn vị trí khớp.
-const rows=`Tách gộp tròn chục|x+(10-x)+(y-(10-x))|Số hạng đầu|Số hạng sau
+const rows=`Kết hợp phép cộng|(x+y)+3|Số đầu|Số thứ hai, số cuối 3
+Tính chất số 0|x+0|Số hạng|Lát cắt
+Số liền trước|x+2*y-1|Số tự nhiên|0 trước, 1 sau
+So sánh số có 2 chữ số|10*x+y-45|Hàng chục|Đơn vị, so với 45
+Số lớn nhất / bé nhất|10*x+y|Hàng chục|Hàng đơn vị
+Chia hết cho 1|x/1|Số bị chia|Lát cắt
+Tính chất số 1 và số 0|x*y|Thừa số|Nhân với 0 hoặc 1
+Tính chất tổng độ lệch|(x-(x+y)/2)+(y-(x+y)/2)|Số thứ nhất|Số thứ hai
+Tổng - Tỉ số|60*x/(x+y)|p, tổng 60|q, tìm số thứ nhất
+Hiệu - Tỉ số|12*x/(x-y)|p, hiệu 12|q, tìm số lớn
+Tìm hai số từ Tổng|60*x/(x+y)|p, tổng 60|q, tìm số thứ nhất
+Tìm hai số từ Hiệu|12*x/(x-y)|p, hiệu 12|q, tìm số lớn
+Diện tích Hình bình hành theo góc|x*5*sin(y*pi/12)|Cạnh a, cạnh b = 5|Góc theo bậc 15°
+Bất đẳng thức diện tích Hình bình hành|x*5*(1-sin(y*pi/12))|Cạnh a, b = 5|Góc theo bậc 15°, F = ab − S
+Chu vi Hình thang|x+(x+6)+2*sqrt(y^2+9)|Đáy bé, đáy lớn hơn 6|Chiều cao thang cân
+Mẹo chia nhẩm|x/(1/y)|Số bị chia|Nghịch đảo số chia
+Giả thiết tạm|(10*10-(50+5*x))/5|S = 50 + 5x|N = 10, a = 10, b = 5
+Tách gộp tròn chục|x+(10-x)+(y-(10-x))|Số hạng đầu|Số hạng sau
 Trừ qua 10|10+x-y|Hàng đơn vị|Số trừ
 cộng và trừ ngược|x+y|Số hạng a|Số hạng b
 Quy luật cộng đều|2+(x-1)*y|Số thứ tự n|Bước d, đầu là 2
@@ -101,6 +119,8 @@ Một vòi chảy vào|x*(x+y)/y|Thời gian chảy vào|Chênh lệch thời gi
 Ba đội cùng|1/(1/x+1/y+1/6)|Thời gian đội 1|Thời gian đội 2, đội 3 là 6`.split('\n').map(row=>row.split('|'));
 
 export function foundationModel(name:string) {
+  const object=objectSpec(name);
+  if(object)return object;
   const row=rows.find(([pattern])=>{
     const key=pattern.replace(/^[\^]|\$$/g,'').toLowerCase();
     const s=name.toLowerCase();
@@ -116,6 +136,11 @@ export function foundationModel(name:string) {
   if(key.startsWith('Tách'))for(const p of spec.params)Object.assign(p,{min:6,defaultValue:7});
   if(key.startsWith('Trừ qua')){a.max=4;b.min=5;b.defaultValue=6;}
   if(/số hạng chưa|Tổng$|tính tuổi|Cộng\/trừ cùng/.test(key)){a.min=5;a.defaultValue=7;b.max=4;}
+  if(key.startsWith('Hiệu -')||key.startsWith('Tìm hai số từ Hiệu')){
+    a.min=5;a.defaultValue=7;b.max=4;
+  }
+  if(key.startsWith('Số liền')||key.startsWith('Tính chất số 1'))Object.assign(b,{min:0,max:1,defaultValue:1});
+  if(key.startsWith('Số lớn nhất')||key.startsWith('So sánh số'))b.min=0;
   if(key.startsWith('Thang đo'))b.max=6;
   if(single)Object.assign(b,{min:0,max:1,defaultValue:0,label:'y · '+y+' (không đổi kết quả)'});
   spec.sandboxHint='Độ cao F = '+expr+'. '+(single?'Hai lát cắt cùng giá trị. ':'')+'Với bài đếm, chỉ đọc tại các điểm nguyên hợp lệ.';

@@ -227,7 +227,7 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
   'g10-alg-cubic-eq': [
     { name: 'Hệ thức Viète bậc ba', tex: 'x_1+x_2+x_3 = -\\frac{b}{a},\\quad \\sum x_1 x_2 = \\frac{c}{a},\\quad x_1 x_2 x_3 = -\\frac{d}{a}' },
     { name: 'Phép khử bậc hai (Cardano)', tex: 'x = t - \\frac{b}{3a} \\Rightarrow t^3 + p t + q = 0' },
-    { name: 'Công thức nghiệm Cardano (Δ_3 < 0)', tex: 't = \\sqrt[3]{-\\frac{q}{2} + \\sqrt{\\frac{q^2}{4}+\\frac{p^3}{27}}} + \\sqrt[3]{-\\frac{q}{2} - \\sqrt{\\frac{q^2}{4}+\\frac{p^3}{27}}}', level: 'olympiad' },
+    { name: 'Công thức nghiệm Cardano thực (Δ₃ ≥ 0)', tex: 't = \\sqrt[3]{-\\frac{q}{2} + \\sqrt{\\frac{q^2}{4}+\\frac{p^3}{27}}} + \\sqrt[3]{-\\frac{q}{2} - \\sqrt{\\frac{q^2}{4}+\\frac{p^3}{27}}}', level: 'olympiad' },
   ],
   'g10-alg-binomial': [
     { name: 'Khai triển Nhị thức Newton', tex: '(a+b)^n = \\sum_{k=0}^{n} C_n^k a^{n-k} b^k' },

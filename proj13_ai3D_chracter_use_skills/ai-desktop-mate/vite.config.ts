@@ -84,8 +84,15 @@ export default defineConfig(() => ({
       }
       : undefined,
     watch: {
-      // 3. tell Vite to ignore watching `src-tauri` and `data`
-      ignored: ["**/src-tauri/**", "**/data/**"],
+      // 3. Tell Vite (Chokidar v4+) via RegExp to ignore `src-tauri`, `data`, `.env`, and SQLite WAL files
+      // so saving skin/character/settings NEVER triggers a full dev-server reload!
+      ignored: [
+        /(^|[\\/])src-tauri([\\/]|$)/,
+        /(^|[\\/])data([\\/]|$)/,
+        /(^|[\\/])\.env(\..+)?$/,
+        /(^|[\\/])debug\.log$/,
+        /\.db(-wal|-shm|-journal)?$/i,
+      ],
     },
   },
   build: {

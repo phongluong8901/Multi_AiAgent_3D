@@ -45,7 +45,7 @@ export interface BookItem {
   year?: string;
   language: BookLanguage;
   category: Exclude<BookCategory, 'all'>;
-  source: 'curated' | 'gutenberg' | 'librivox' | 'wikisource' | 'archive' | 'local';
+  source: 'curated' | 'gutenberg' | 'librivox' | 'wikisource' | 'wikibooks' | 'voer' | 'archive' | 'archive_vi' | 'local';
   coverAccent: string;
   summaryVi: string;
   keyTakeawaysVi: string[];
@@ -310,15 +310,45 @@ export interface OnlineSearchResult {
   title: string;
   author: string;
   language: BookLanguage;
-  source: 'gutenberg' | 'librivox' | 'wikisource' | 'archive';
+  source: 'gutenberg' | 'librivox' | 'wikisource' | 'wikibooks' | 'voer' | 'archive' | 'archive_vi';
   subtitle: string;
   gutenbergId?: number;
   textUrl?: string;
   wikisourceTitle?: string;
+  wikibooksTitle?: string;
+  voerUrl?: string;
   librivoxId?: string;
   archiveIdentifier?: string;
+  archiveMediaType?: 'texts' | 'audio';
   audioTracks?: AudioTrackItem[];
   sourceUrl?: string;
+}
+
+export function isLikelyVietnameseText(sampleText: string): boolean {
+  const sample = (sampleText || '').slice(0, 1400);
+  if (!sample.trim()) return true;
+  const viChars = sample.match(
+    /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/gi
+  );
+  const ratio = (viChars ? viChars.length : 0) / Math.max(1, sample.replace(/\s+/g, '').length);
+  return (viChars !== null && viChars.length >= 6 && ratio >= 0.03) || (viChars !== null && viChars.length >= 16);
+}
+
+export async function translateTextToVietnamese(rawText: string): Promise<string> {
+  const cleaned = (rawText || '').trim();
+  if (!cleaned) return '';
+  if (isLikelyVietnameseText(cleaned)) return cleaned;
+  try {
+    const res = await invoke<string | { translated_text?: string }>('translate_text_quick', {
+      text: cleaned.slice(0, 3200),
+      targetLang: 'vi',
+    });
+    const out = typeof res === 'string' ? res : res?.translated_text || '';
+    if (out.trim()) return out.trim();
+  } catch {
+    // fallback below
+  }
+  return '';
 }
 
 export async function searchGutenbergBooks(query: string, topic = ''): Promise<OnlineSearchResult[]> {
@@ -326,9 +356,11 @@ export async function searchGutenbergBooks(query: string, topic = ''): Promise<O
   if (query.trim()) params.set('search', query.trim());
   if (topic.trim()) params.set('topic', topic.trim());
   const url = `https://gutendex.com/books/?${params.toString()}`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Gutendex HTTP ${resp.status}`);
-  const data = (await resp.json()) as {
+  const rawJson =
+    (await fetchUrlTextViaRust(url)) ||
+    (await fetchWithTimeout(url, 11000).then((r) => (r.ok ? r.text() : '')));
+  if (!rawJson) throw new Error('Không kết nối được Gutendex / Project Gutenberg.');
+  const data = JSON.parse(rawJson) as {
     results?: Array<{
       id: number;
       title: string;
@@ -369,7 +401,7 @@ async function fetchUrlTextViaRust(url: string, signal?: AbortSignal): Promise<s
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
   const text = await invoke<string>('fetch_book_url_text', { url }).catch(() => '');
   if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-  return text && text.length > 150 ? text : null;
+  return text && text.length > 24 ? text : null;
 }
 
 export async function fetchGutenbergFullText(
@@ -493,102 +525,239 @@ export async function fetchGutenbergFullText(
   throw new Error('Không tải được bản full-text từ Project Gutenberg (kiểm tra kết nối mạng).');
 }
 
-export async function fetchWikisourceContentByLang(
-  lang: 'vi' | 'en',
+function naturalChapterSort(a: string, b: string): number {
+  return a.localeCompare(b, 'vi', { numeric: true, sensitivity: 'base' });
+}
+
+function parseMediaWikiHtmlToCleanText(html: string): string {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, 'text/html');
+  doc
+    .querySelectorAll(
+      'script, style, .mw-editsection, .toc, #toc, .navbox, .vertical-navbox, .metadata, .ambox, .mbox-small, .printfooter, .catlinks, .mw-empty-elt, sup.reference, .noprint, table.infobox, .sisterproject'
+    )
+    .forEach((el) => el.remove());
+
+  const blocks: string[] = [];
+  const els = doc.querySelectorAll('h2, h3, h4, p, blockquote, li');
+  els.forEach((el) => {
+    // Skip nested li/p already captured or tiny nav links
+    if (el.closest('table.navbox, .toc')) return;
+    const raw = (el.textContent || '').replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.length < 3) return;
+    if (/^(mục lục|xem thêm|tham khảo|liên kết ngoài|chú thích|nguồn|thể loại)$/i.test(raw)) return;
+    if (/^H[234]$/.test(el.tagName)) {
+      blocks.push(`\n${raw}\n`);
+    } else {
+      blocks.push(raw);
+    }
+  });
+
+  if (blocks.length === 0) {
+    return (doc.body?.textContent || '').replace(/\s+/g, ' ').trim();
+  }
+  return blocks.join('\n\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+async function fetchMediaWikiPageParsed(
+  host: string,
   pageTitle: string,
+  signal?: AbortSignal
+): Promise<{ text: string; links: string[]; resolvedTitle: string }> {
+  const parseUrl =
+    `https://${host}/w/api.php?action=parse&prop=text|links&redirects=1&format=json&origin=*&page=${encodeURIComponent(pageTitle)}`;
+  const rawJson =
+    (await fetchUrlTextViaRust(parseUrl, signal)) ||
+    (await fetchWithTimeout(parseUrl, 9000, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+
+  if (rawJson) {
+    try {
+      const data = JSON.parse(rawJson) as {
+        parse?: {
+          title?: string;
+          text?: { '*'?: string };
+          links?: Array<{ ns?: number; '*'?: string; exists?: string }>;
+        };
+      };
+      if (data.parse) {
+        const html = data.parse.text?.['*'] || '';
+        const text = parseMediaWikiHtmlToCleanText(html);
+        const links = (data.parse.links || [])
+          .filter((l) => l.ns === 0 && typeof l['*'] === 'string' && l.exists !== undefined)
+          .map((l) => l['*']!.trim())
+          .filter(
+            (t) =>
+              t.length >= 2 &&
+              t !== pageTitle &&
+              !/^(Trang Chính|Wikibooks|Wikisource|Thảo luận|Đặc biệt|Thể loại|Bản mẫu)/i.test(t)
+          );
+        return {
+          text,
+          links,
+          resolvedTitle: data.parse.title || pageTitle,
+        };
+      }
+    } catch {
+      // fallback to TextExtracts below
+    }
+  }
+
+  // Fallback to MediaWiki TextExtracts API
+  const extUrl =
+    `https://${host}/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(pageTitle)}`;
+  const extJson =
+    (await fetchUrlTextViaRust(extUrl, signal)) ||
+    (await fetchWithTimeout(extUrl, 8000, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+  if (extJson) {
+    try {
+      const data = JSON.parse(extJson) as {
+        query?: { pages?: Record<string, { title?: string; extract?: string }> };
+      };
+      const first = Object.values(data.query?.pages || {})[0];
+      return {
+        text: (first?.extract || '').trim(),
+        links: [],
+        resolvedTitle: first?.title || pageTitle,
+      };
+    } catch {
+      // ignore
+    }
+  }
+  return { text: '', links: [], resolvedTitle: pageTitle };
+}
+
+async function fetchMediaWikiBookRecursive(
+  host: string,
+  pageTitle: string,
+  sourceLabel: string,
   signal?: AbortSignal,
   onProgress?: DownloadProgressCallback
 ): Promise<string> {
   const startedAt = Date.now();
-  const host = lang === 'vi' ? 'vi.wikisource.org' : 'en.wikisource.org';
-  const baseStage = `Đang tải nội dung từ Wikisource ${lang.toUpperCase()}...`;
   onProgress?.({
-    stage: baseStage,
+    stage: `Đang tải mục lục & nội dung từ ${sourceLabel}...`,
     loadedBytes: 0,
     totalBytes: null,
-    percent: 15,
+    percent: 12,
     elapsedMs: 0,
     etaSec: null,
     speedBps: 0,
   });
 
-  const fetchExtract = async (title: string): Promise<string> => {
-    const u = `https://${host}/w/api.php?action=query&prop=extracts&explaintext=1&redirects=1&format=json&origin=*&titles=${encodeURIComponent(title)}`;
-    const rawJson =
-      (await fetchUrlTextViaRust(u, signal)) ||
-      (await fetchWithTimeout(u, 8000, signal).then((r) => (r.ok ? r.text() : '')));
-    if (!rawJson) return '';
-    const data = JSON.parse(rawJson) as {
-      query?: { pages?: Record<string, { title?: string; extract?: string }> };
-    };
-    const first = Object.values(data.query?.pages || {})[0];
-    return (first?.extract || '').trim();
+  const rootTitle = pageTitle.includes('/') ? pageTitle.split('/')[0].trim() : pageTitle.trim();
+  const mainPage = await fetchMediaWikiPageParsed(host, pageTitle, signal);
+
+  // If the user clicked a short subpage (e.g. "Book/13"), also inspect the root page for its full TOC!
+  let rootPage = mainPage;
+  if (rootTitle !== pageTitle && mainPage.text.length < 2200) {
+    const candidateRoot = await fetchMediaWikiPageParsed(host, rootTitle, signal);
+    if (candidateRoot.links.length > mainPage.links.length || candidateRoot.text.length > mainPage.text.length) {
+      rootPage = candidateRoot;
+    }
+  }
+
+  // Collect chapter pages from BOTH prefixsearch (Title/Subpage) AND real internal TOC links!
+  const candidateTitles: string[] = [];
+  const seen = new Set<string>();
+  const addCandidate = (t: string) => {
+    const clean = t.trim();
+    if (!clean || seen.has(clean)) return;
+    if (/\/(Mục lục|Bìa|Giới thiệu ngắn|Thảo luận)$/i.test(clean)) return;
+    seen.add(clean);
+    candidateTitles.push(clean);
   };
 
-  let text = await fetchExtract(pageTitle);
+  // 1. Subpages via prefixsearch (sorted naturally so /1, /2 ... /10, /13 stay in order!)
+  try {
+    onProgress?.({
+      stage: `Đang quét danh sách các chương con trên ${sourceLabel}...`,
+      loadedBytes: mainPage.text.length,
+      totalBytes: null,
+      percent: 24,
+      elapsedMs: Date.now() - startedAt,
+      etaSec: null,
+      speedBps: 0,
+    });
+    const subUrl = `https://${host}/w/api.php?action=query&list=prefixsearch&pslimit=40&format=json&origin=*&pssearch=${encodeURIComponent(rootTitle + '/')}`;
+    const subJson =
+      (await fetchUrlTextViaRust(subUrl, signal)) ||
+      (await fetchWithTimeout(subUrl, 7500, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+    if (subJson) {
+      const subData = JSON.parse(subJson) as {
+        query?: { prefixsearch?: Array<{ title: string }> };
+      };
+      const subs = (subData.query?.prefixsearch || [])
+        .map((s) => s.title)
+        .filter((t) => t !== rootTitle)
+        .sort(naturalChapterSort);
+      subs.forEach(addCandidate);
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+  }
 
-  if (text.length < 1800) {
-    try {
+  // 2. Internal links from the TOC page (crucial for Wikibooks VI where chapters are linked by name like "Hiến pháp của các tiểu bang"!)
+  const looksLikeToc =
+    mainPage.text.length < 2400 ||
+    /mục lục|nội dung chính|danh sách chương|table of contents/i.test(mainPage.text.slice(0, 600));
+  if (looksLikeToc) {
+    // First prioritize links belonging to the book prefix, then direct TOC chapter links
+    const allTocLinks = [...mainPage.links, ...rootPage.links];
+    const prefixedLinks = allTocLinks.filter((l) => l.startsWith(rootTitle + '/'));
+    prefixedLinks.forEach(addCandidate);
+    if (candidateTitles.length < 4) {
+      allTocLinks.forEach(addCandidate);
+    }
+  }
+
+  const chaptersToFetch = candidateTitles.slice(0, 28);
+  let text = mainPage.text;
+
+  if (chaptersToFetch.length > 0 && (looksLikeToc || !pageTitle.includes('/'))) {
+    const sections: string[] = [];
+    // Keep intro text only if it's substantial and not purely a short TOC stub
+    if (mainPage.text.length > 350 && !looksLikeToc) {
+      sections.push(`CHAPTER 1: ${mainPage.resolvedTitle}\n\n${mainPage.text}`);
+    }
+    let totalBytes = 0;
+    for (let i = 0; i < chaptersToFetch.length; i++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const chTitle = chaptersToFetch[i];
+      const pct = Math.round(28 + ((i + 1) / chaptersToFetch.length) * 68);
       onProgress?.({
-        stage: 'Đang lấy mục lục các chương con trên Wikisource...',
-        loadedBytes: text.length,
+        stage: `Đang tải chương ${i + 1}/${chaptersToFetch.length} từ ${sourceLabel}...`,
+        loadedBytes: totalBytes,
         totalBytes: null,
-        percent: 32,
+        percent: pct,
         elapsedMs: Date.now() - startedAt,
         etaSec: null,
         speedBps: 0,
       });
-      const subUrl = `https://${host}/w/api.php?action=query&list=prefixsearch&pslimit=16&format=json&origin=*&pssearch=${encodeURIComponent(pageTitle + '/')}`;
-      const subJson =
-        (await fetchUrlTextViaRust(subUrl, signal)) ||
-        (await fetchWithTimeout(subUrl, 7000, signal).then((r) => (r.ok ? r.text() : '')));
-      if (subJson) {
-        const subData = JSON.parse(subJson) as {
-          query?: { prefixsearch?: Array<{ title: string }> };
-        };
-        const subTitles = (subData.query?.prefixsearch || [])
-          .map((s) => s.title)
-          .filter((t) => t !== pageTitle)
-          .slice(0, 12);
-        if (subTitles.length > 0) {
-          // Fetch each subpage individually because MediaWiki TextExtracts only returns 1 full extract per call!
-          const sections: string[] = [];
-          let totalBytes = 0;
-          for (let i = 0; i < subTitles.length; i++) {
-            if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-            const subTitle = subTitles[i];
-            const pct = Math.round(36 + ((i + 1) / subTitles.length) * 60);
-            onProgress?.({
-              stage: `Đang tải chương ${i + 1}/${subTitles.length} từ Wikisource ${lang.toUpperCase()}...`,
-              loadedBytes: totalBytes,
-              totalBytes: null,
-              percent: pct,
-              elapsedMs: Date.now() - startedAt,
-              etaSec: null,
-              speedBps: 0,
-            });
-            const body = await fetchExtract(subTitle).catch(() => '');
-            if (body.length > 100) {
-              totalBytes += body.length;
-              const shortHeading = subTitle.includes('/')
-                ? subTitle.split('/').slice(1).join(' — ')
-                : subTitle;
-              sections.push(`CHAPTER ${i + 1}: ${shortHeading}\n\n${body}`);
-            }
-          }
-          const combined = sections.join('\n\n');
-          if (combined.length > text.length) {
-            text = combined;
-          }
-        }
+      const chData = await fetchMediaWikiPageParsed(host, chTitle, signal).catch(() => ({
+        text: '',
+        links: [],
+        resolvedTitle: chTitle,
+      }));
+      // Skip tiny TOC-only or stub pages (< 120 chars)
+      if (chData.text.length >= 120) {
+        totalBytes += chData.text.length;
+        const shortHeading = chTitle.includes('/')
+          ? chTitle.split('/').slice(1).join(' — ')
+          : chData.resolvedTitle || chTitle;
+        sections.push(`CHAPTER ${sections.length + 1}: ${shortHeading}\n\n${chData.text}`);
       }
-    } catch (err) {
-      if (signal?.aborted) throw err;
+    }
+    const combined = sections.join('\n\n');
+    if (combined.length > text.length) {
+      text = combined;
     }
   }
-  if (!text) throw new Error(`Wikisource ${lang.toUpperCase()} chưa có nội dung trực tiếp.`);
+
+  if (!text || text.length < 40) {
+    throw new Error(`${sourceLabel} chưa có nội dung văn bản cho trang này.`);
+  }
   onProgress?.({
-    stage: 'Hoàn tất tải nội dung Wikisource!',
+    stage: `Hoàn tất tải nội dung từ ${sourceLabel}!`,
     loadedBytes: text.length,
     totalBytes: text.length,
     percent: 100,
@@ -597,6 +766,22 @@ export async function fetchWikisourceContentByLang(
     speedBps: 0,
   });
   return text;
+}
+
+export async function fetchWikisourceContentByLang(
+  lang: 'vi' | 'en',
+  pageTitle: string,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgressCallback
+): Promise<string> {
+  const host = lang === 'vi' ? 'vi.wikisource.org' : 'en.wikisource.org';
+  return fetchMediaWikiBookRecursive(
+    host,
+    pageTitle,
+    `Wikisource ${lang.toUpperCase()}`,
+    signal,
+    onProgress
+  );
 }
 
 export async function fetchRealAudiobookTracksForBook(
@@ -679,9 +864,11 @@ export async function searchLibriVoxAudiobooks(query: string): Promise<OnlineSea
   const url = q ? `${base}&title=${encodeURIComponent('^' + q)}` : `${base}&offset=0`;
 
   const fetchList = async (targetUrl: string) => {
-    const r = await fetch(targetUrl);
-    if (!r.ok) throw new Error(`LibriVox HTTP ${r.status}`);
-    const json = (await r.json()) as {
+    const rawJson =
+      (await fetchUrlTextViaRust(targetUrl)) ||
+      (await fetchWithTimeout(targetUrl, 10000).then((r) => (r.ok ? r.text() : '')));
+    if (!rawJson) throw new Error('Không kết nối được LibriVox API');
+    const json = JSON.parse(rawJson) as {
       books?: Array<{
         id: string;
         title: string;
@@ -690,6 +877,7 @@ export async function searchLibriVoxAudiobooks(query: string): Promise<OnlineSea
         totaltime?: string;
         url_librivox?: string;
         url_iarchive?: string;
+        url_text_source?: string;
         authors?: Array<{ first_name?: string; last_name?: string }>;
         sections?: Array<{
           id?: string;
@@ -724,18 +912,92 @@ export async function searchLibriVoxAudiobooks(query: string): Promise<OnlineSea
         durationSec: Number(s.playtime) || undefined,
         reader: s.readers?.[0]?.display_name,
       }));
+    const gutMatch = (b.url_text_source || '').match(/gutenberg\.org\/(?:ebooks|etext|files|cache\/epub)\/(\d+)/i);
+    const gutenbergId = gutMatch ? Number(gutMatch[1]) : undefined;
     return {
       id: `librivox-${b.id}`,
       title: b.title,
       author,
       language: (b.language || '').toLowerCase().includes('viet') ? 'vi' : 'en',
       source: 'librivox',
-      subtitle: `Audiobook · ${tracks.length} chương${b.totaltime ? ` · ${b.totaltime}` : ''}`,
+      subtitle: `Audiobook MP3${gutenbergId ? ' + Chữ đọc kèm' : ''} · ${tracks.length} chương${b.totaltime ? ` · ${b.totaltime}` : ''}`,
       librivoxId: b.id,
+      gutenbergId,
       audioTracks: tracks,
       sourceUrl: b.url_librivox || b.url_iarchive,
     };
   });
+}
+
+export async function fetchPairedFullTextForAudioBook(opts: {
+  title: string;
+  language: BookLanguage;
+  gutenbergId?: number;
+  archiveIdentifier?: string;
+  signal?: AbortSignal;
+}): Promise<{ rawText: string; sourceName: string } | null> {
+  const { title, language, gutenbergId, archiveIdentifier, signal } = opts;
+
+  // 1. Direct Gutenberg ID from LibriVox url_text_source (exact match!)
+  if (gutenbergId) {
+    try {
+      const txt = await fetchGutenbergFullText(gutenbergId, undefined, signal);
+      if (txt && txt.length > 400) {
+        return { rawText: txt, sourceName: 'Project Gutenberg' };
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+
+  // 2. Companion .txt inside the same Internet Archive item (if any)
+  if (archiveIdentifier) {
+    try {
+      const txt = await fetchArchiveBookFullText(archiveIdentifier, signal);
+      if (txt && txt.length > 400) {
+        return { rawText: txt, sourceName: 'Internet Archive TXT' };
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+
+  // 3. Clean title search on Wikisource VI (for Vietnamese audio) or Gutenberg (for English audio)
+  const cleanTitle = title
+    .replace(/\([^)]*\)/g, '')
+    .replace(/\b(audiobook|audio\s*book|sách\s*nói|mp3|full|version\s*\d+|dramatic\s*reading)\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanTitle.length < 3) return null;
+
+  if (language === 'vi') {
+    try {
+      const wsHits = await searchWikisourceVi(cleanTitle);
+      if (wsHits.length > 0 && wsHits[0].wikisourceTitle) {
+        const txt = await fetchWikisourceViContent(wsHits[0].wikisourceTitle, signal);
+        if (txt && txt.length > 350) {
+          return { rawText: txt, sourceName: 'Wikisource Tiếng Việt' };
+        }
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  } else {
+    try {
+      const gutHits = await searchGutenbergBooks(cleanTitle);
+      const best = gutHits.find((g) => Boolean(g.gutenbergId));
+      if (best?.gutenbergId) {
+        const txt = await fetchGutenbergFullText(best.gutenbergId, best.textUrl, signal);
+        if (txt && txt.length > 400) {
+          return { rawText: txt, sourceName: 'Project Gutenberg' };
+        }
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+
+  return null;
 }
 
 export async function searchArchiveAudiobooks(query: string): Promise<OnlineSearchResult[]> {
@@ -745,9 +1007,11 @@ export async function searchArchiveAudiobooks(query: string): Promise<OnlineSear
     `https://archive.org/advancedsearch.php?q=${encodeURIComponent(lucene)}` +
     `&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=language&fl[]=downloads&sort[]=downloads+desc&rows=18&page=1&output=json`;
 
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Internet Archive HTTP ${resp.status}`);
-  const data = (await resp.json()) as {
+  const rawJson =
+    (await fetchUrlTextViaRust(url)) ||
+    (await fetchWithTimeout(url, 10000).then((r) => (r.ok ? r.text() : '')));
+  if (!rawJson) throw new Error('Không kết nối được Internet Archive.');
+  const data = JSON.parse(rawJson) as {
     response?: {
       docs?: Array<{
         identifier: string;
@@ -792,13 +1056,14 @@ export async function fetchArchiveAudioTracks(
     etaSec: null,
     speedBps: 0,
   });
-  const resp = await fetchWithTimeout(
-    `https://archive.org/metadata/${encodeURIComponent(identifier)}`,
-    9500,
-    signal
-  );
-  if (!resp.ok) throw new Error(`Archive metadata HTTP ${resp.status}`);
-  const rawMeta = await readResponseTextWithProgress(resp, stage, startedAt, onProgress, signal);
+  const metaUrl = `https://archive.org/metadata/${encodeURIComponent(identifier)}`;
+  const rawMeta =
+    (await fetchUrlTextViaRust(metaUrl, signal)) ||
+    (await fetchWithTimeout(metaUrl, 10500, signal).then((r) => {
+      if (!r.ok) throw new Error(`Archive metadata HTTP ${r.status}`);
+      return readResponseTextWithProgress(r, stage, startedAt, onProgress, signal);
+    }));
+  if (!rawMeta) throw new Error('Không lấy được metadata âm thanh từ Internet Archive.');
   const meta = JSON.parse(rawMeta) as {
     files?: Array<{
       name?: string;
@@ -836,13 +1101,134 @@ export async function fetchArchiveAudioTracks(
   });
 }
 
+export async function searchArchiveVietnameseBooks(query: string): Promise<OnlineSearchResult[]> {
+  const cleanQ = query.trim().replace(/["()]/g, '');
+  const langClause = '(language:Vietnamese OR language:vie OR language:vietnamese)';
+  const topicClause = cleanQ
+    ? ` AND (${cleanQ})`
+    : ' AND (mediatype:texts OR mediatype:audio)';
+  const lucene = `${langClause} AND (mediatype:texts OR mediatype:audio)${cleanQ ? topicClause : ''}`;
+  const url =
+    `https://archive.org/advancedsearch.php?q=${encodeURIComponent(lucene)}` +
+    `&fl[]=identifier&fl[]=title&fl[]=creator&fl[]=mediatype&fl[]=downloads&sort[]=downloads+desc&rows=20&page=1&output=json`;
+
+  const rawJson =
+    (await fetchUrlTextViaRust(url)) ||
+    (await fetchWithTimeout(url, 9500).then((r) => (r.ok ? r.text() : '')));
+  if (!rawJson) throw new Error('Không kết nối được Internet Archive Tiếng Việt.');
+
+  const data = JSON.parse(rawJson) as {
+    response?: {
+      docs?: Array<{
+        identifier: string;
+        title?: string;
+        creator?: string | string[];
+        mediatype?: string;
+        downloads?: number;
+      }>;
+    };
+  };
+  const docs = data.response?.docs || [];
+  return docs.map((d) => {
+    const creator = Array.isArray(d.creator) ? d.creator[0] : d.creator || 'Kho Mở Tiếng Việt';
+    const isAudio = d.mediatype === 'audio';
+    return {
+      id: `archive-vi-${d.identifier}`,
+      title: d.title || d.identifier,
+      author: creator,
+      language: 'vi',
+      source: 'archive_vi',
+      archiveMediaType: isAudio ? 'audio' : 'texts',
+      subtitle: `${isAudio ? 'Sách Nói Tiếng Việt MP3' : 'Sách Chữ Tiếng Việt'}${d.downloads ? ` · ${d.downloads.toLocaleString()} lượt` : ''}`,
+      archiveIdentifier: d.identifier,
+      sourceUrl: `https://archive.org/details/${d.identifier}`,
+    };
+  });
+}
+
+export async function fetchArchiveBookFullText(
+  identifier: string,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgressCallback
+): Promise<string> {
+  const startedAt = Date.now();
+  onProgress?.({
+    stage: 'Đang kiểm tra tệp văn bản Tiếng Việt trên Internet Archive...',
+    loadedBytes: 0,
+    totalBytes: null,
+    percent: 22,
+    elapsedMs: 0,
+    etaSec: null,
+    speedBps: 0,
+  });
+
+  const metaUrl = `https://archive.org/metadata/${encodeURIComponent(identifier)}`;
+  const rawMeta =
+    (await fetchUrlTextViaRust(metaUrl, signal)) ||
+    (await fetchWithTimeout(metaUrl, 9500, signal).then((r) => (r.ok ? r.text() : '')));
+  if (!rawMeta) throw new Error('Không đọc được metadata sách trên Internet Archive.');
+
+  const meta = JSON.parse(rawMeta) as {
+    files?: Array<{ name?: string; format?: string; size?: string }>;
+  };
+  const files = meta.files || [];
+  const txtCandidates = files.filter(
+    (f) =>
+      f.name &&
+      /\.txt$/i.test(f.name) &&
+      !/_meta\.txt$/i.test(f.name) &&
+      !/_files\.xml$/i.test(f.name)
+  );
+  // Prefer plain .txt over OCR _djvu.txt
+  txtCandidates.sort((a, b) => {
+    const aDjvu = /_djvu\.txt$/i.test(a.name || '') ? 1 : 0;
+    const bDjvu = /_djvu\.txt$/i.test(b.name || '') ? 1 : 0;
+    return aDjvu - bDjvu;
+  });
+
+  if (txtCandidates.length === 0) {
+    throw new Error('Cuốn này trên Archive.org chỉ có bản PDF ảnh scan, chưa có bản chữ TXT mở.');
+  }
+
+  const chosen = txtCandidates[0].name!;
+  const dlUrl = `https://archive.org/download/${encodeURIComponent(identifier)}/${encodeURIComponent(chosen)}`;
+  onProgress?.({
+    stage: `Đang tải toàn văn Tiếng Việt (${chosen})...`,
+    loadedBytes: 0,
+    totalBytes: null,
+    percent: 58,
+    elapsedMs: Date.now() - startedAt,
+    etaSec: null,
+    speedBps: 0,
+  });
+
+  const text =
+    (await fetchUrlTextViaRust(dlUrl, signal)) ||
+    (await fetchWithTimeout(dlUrl, 14000, signal).then((r) => (r.ok ? r.text() : '')));
+  if (!text || text.trim().length < 180) {
+    throw new Error('Không tải được nội dung chữ từ Internet Archive.');
+  }
+  onProgress?.({
+    stage: 'Đã tải xong toàn văn Tiếng Việt!',
+    loadedBytes: text.length,
+    totalBytes: text.length,
+    percent: 100,
+    elapsedMs: Date.now() - startedAt,
+    etaSec: 0,
+    speedBps: 0,
+  });
+  return text;
+}
+
 export async function searchWikisourceVi(query: string): Promise<OnlineSearchResult[]> {
   const q = query.trim() || 'Việt Nam sử lược';
   const url =
-    `https://vi.wikisource.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=16&format=json&origin=*&srsearch=${encodeURIComponent(q)}`;
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Wikisource VI HTTP ${resp.status}`);
-  const data = (await resp.json()) as {
+    `https://vi.wikisource.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=18&format=json&origin=*&srsearch=${encodeURIComponent(q)}`;
+  const rawJson =
+    (await fetchUrlTextViaRust(url)) ||
+    (await fetchWithTimeout(url, 9500).then((r) => (r.ok ? r.text() : '')));
+  if (!rawJson) throw new Error('Không kết nối được Wikisource Tiếng Việt.');
+  const data = JSON.parse(rawJson) as {
     query?: {
       search?: Array<{
         pageid: number;
@@ -874,6 +1260,280 @@ export async function fetchWikisourceViContent(
   onProgress?: DownloadProgressCallback
 ): Promise<string> {
   return fetchWikisourceContentByLang('vi', pageTitle, signal, onProgress);
+}
+
+// ============================================================================
+// WIKIBOOKS TIẾNG VIỆT (Official MediaWiki API — Free Open Vietnamese Textbooks)
+// ============================================================================
+
+export async function searchWikibooksVi(query: string): Promise<OnlineSearchResult[]> {
+  const q = query.trim() || 'Kinh tế';
+  const url =
+    `https://vi.wikibooks.org/w/api.php?action=query&list=search&srnamespace=0&srlimit=24&format=json&origin=*&srsearch=${encodeURIComponent(q)}`;
+  const rawJson =
+    (await fetchUrlTextViaRust(url)) ||
+    (await fetchWithTimeout(url, 8500).then((r) => (r.ok ? r.text() : '')));
+  if (!rawJson) throw new Error('Không kết nối được Wikibooks Tiếng Việt.');
+  const data = JSON.parse(rawJson) as {
+    query?: {
+      search?: Array<{
+        pageid: number;
+        title: string;
+        snippet?: string;
+        wordcount?: number;
+      }>;
+    };
+  };
+  const items = data.query?.search || [];
+  // Collapse subpage hits (e.g. "Book/13") cleanly to root book or highest-content entry so user gets full multi-chapter books!
+  const byRoot = new Map<
+    string,
+    { pageid: number; title: string; rootTitle: string; snippet: string; wordcount: number; subHits: number }
+  >();
+  for (const item of items) {
+    const rootTitle = item.title.includes('/') ? item.title.split('/')[0].trim() : item.title.trim();
+    const snippetClean = (item.snippet || '').replace(/<[^>]+>/g, '').trim();
+    const wc = item.wordcount || 0;
+    const existing = byRoot.get(rootTitle);
+    if (!existing) {
+      byRoot.set(rootTitle, {
+        pageid: item.pageid,
+        title: item.title,
+        rootTitle,
+        snippet: snippetClean,
+        wordcount: wc,
+        subHits: item.title.includes('/') ? 1 : 0,
+      });
+    } else {
+      existing.subHits += item.title.includes('/') ? 1 : 0;
+      if (item.title === rootTitle || (existing.title !== rootTitle && wc > existing.wordcount)) {
+        existing.title = item.title;
+        existing.pageid = item.pageid;
+        existing.wordcount = Math.max(existing.wordcount, wc);
+        if (snippetClean) existing.snippet = snippetClean;
+      }
+    }
+  }
+
+  return Array.from(byRoot.values())
+    .slice(0, 18)
+    .map((entry) => {
+      const targetTitle = entry.subHits > 0 ? entry.rootTitle : entry.title;
+      return {
+        id: `wikibooks-${entry.pageid}`,
+        title: entry.rootTitle,
+        author: 'Wikibooks Tiếng Việt (Sách mở CC-BY-SA)',
+        language: 'vi',
+        source: 'wikibooks',
+        subtitle: `${entry.subHits > 0 ? 'Bộ sách nhiều chương · ' : ''}${entry.wordcount ? `${entry.wordcount.toLocaleString()} từ · ` : ''}${entry.snippet.slice(0, 68)}`,
+        wikibooksTitle: targetTitle,
+        sourceUrl: `https://vi.wikibooks.org/wiki/${encodeURIComponent(targetTitle)}`,
+      };
+    });
+}
+
+export async function fetchWikibooksViContent(
+  pageTitle: string,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgressCallback
+): Promise<string> {
+  return fetchMediaWikiBookRecursive(
+    'vi.wikibooks.org',
+    pageTitle,
+    'Wikibooks Tiếng Việt',
+    signal,
+    onProgress
+  );
+}
+
+// ============================================================================
+// VOER — THƯ VIỆN HỌC LIỆU MỞ VIỆT NAM (voer.edu.vn · Giấy phép CC-BY)
+// ============================================================================
+
+export async function searchVoerVi(query: string): Promise<OnlineSearchResult[]> {
+  const q = query.trim() || 'Kinh tế';
+  const urls = [
+    `https://voer.edu.vn/tim-kiem?q=${encodeURIComponent(q)}`,
+    `http://voer.edu.vn/tim-kiem?q=${encodeURIComponent(q)}`,
+  ];
+
+  let html = '';
+  for (const u of urls) {
+    const raw =
+      (await fetchUrlTextViaRust(u)) ||
+      (await fetchWithTimeout(u, 8000).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+    if (raw && raw.length > 400 && /<html|<body|<a\s/i.test(raw)) {
+      html = raw;
+      break;
+    }
+  }
+
+  const results: OnlineSearchResult[] = [];
+  if (html) {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const seen = new Set<string>();
+    const anchors = Array.from(doc.querySelectorAll<HTMLAnchorElement>('a[href]'));
+    for (const a of anchors) {
+      const hrefRaw = a.getAttribute('href') || '';
+      const match = hrefRaw.match(/^(?:https?:\/\/(?:www\.)?voer\.edu\.vn)?(\/(?:c|m)\/[^?#\s]+)/i);
+      if (!match) continue;
+      const relPath = match[1].replace(/\/+$/, '');
+      if (seen.has(relPath)) continue;
+      const title = (a.textContent || '').replace(/\s+/g, ' ').trim();
+      if (title.length < 4 || /^(đọc tiếp|xem thêm|chi tiết|tải về)$/i.test(title)) continue;
+      seen.add(relPath);
+      const isCollection = relPath.toLowerCase().startsWith('/c/');
+      const fullUrl = `https://voer.edu.vn${relPath}`;
+      results.push({
+        id: `voer-${relPath.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
+        title,
+        author: 'VOER · Học Liệu Mở Đại Học VN (CC-BY)',
+        language: 'vi',
+        source: 'voer',
+        subtitle: isCollection ? 'Giáo trình / Tuyển tập đầy đủ (VOER)' : 'Bài giảng / Chương học liệu (VOER)',
+        voerUrl: fullUrl,
+        sourceUrl: fullUrl,
+      });
+      if (results.length >= 20) break;
+    }
+  }
+
+  // Graceful fallback if VOER portal is slow/offline: supplement with Wikibooks VI open textbooks
+  if (results.length === 0) {
+    const wbFallback = await searchWikibooksVi(q).catch(() => []);
+    return wbFallback.map((item) => ({
+      ...item,
+      subtitle: `[Dự phòng Wikibooks VI vì VOER tạm chậm] ${item.subtitle}`,
+    }));
+  }
+  return results;
+}
+
+function extractMainVoerText(html: string): { title: string; paragraphs: string[]; moduleUrls: string[] } {
+  const parser = new DOMParser();
+  const doc = parser.parseFromString(html, 'text/html');
+  const title =
+    doc.querySelector('h1, .material-title, .collection-title, title')?.textContent?.replace(/\s+/g, ' ').trim() ||
+    'Giáo trình VOER';
+
+  // Collect child module links if this is a VOER collection (/c/...)
+  const moduleUrls: string[] = [];
+  const seenMod = new Set<string>();
+  doc.querySelectorAll<HTMLAnchorElement>('a[href]').forEach((a) => {
+    const href = a.getAttribute('href') || '';
+    const m = href.match(/^(?:https?:\/\/(?:www\.)?voer\.edu\.vn)?(\/m\/[^?#\s]+)/i);
+    if (m) {
+      const full = `https://voer.edu.vn${m[1].replace(/\/+$/, '')}`;
+      if (!seenMod.has(full)) {
+        seenMod.add(full);
+        moduleUrls.push(full);
+      }
+    }
+  });
+
+  doc
+    .querySelectorAll('script, style, nav, header, footer, aside, form, .navbar, .sidebar, .breadcrumb, .comment, .comments, .footer')
+    .forEach((el) => el.remove());
+
+  const contentRoot =
+    doc.querySelector('#material-content, .material-content, .module-content, article, main, #content') ||
+    doc.body;
+
+  const paragraphs: string[] = [];
+  contentRoot.querySelectorAll('h1, h2, h3, h4, p, li, blockquote').forEach((el) => {
+    const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (txt.length >= 16) {
+      paragraphs.push(txt);
+    }
+  });
+  return { title, paragraphs, moduleUrls };
+}
+
+export async function fetchVoerViContent(
+  voerUrl: string,
+  signal?: AbortSignal,
+  onProgress?: DownloadProgressCallback
+): Promise<string> {
+  const startedAt = Date.now();
+  onProgress?.({
+    stage: 'Đang tải giáo trình từ VOER Việt Nam...',
+    loadedBytes: 0,
+    totalBytes: null,
+    percent: 18,
+    elapsedMs: 0,
+    etaSec: null,
+    speedBps: 0,
+  });
+
+  const html =
+    (await fetchUrlTextViaRust(voerUrl, signal)) ||
+    (await fetchWithTimeout(voerUrl, 10000, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+  if (!html) throw new Error('Không tải được trang giáo trình VOER (máy chủ VOER không phản hồi).');
+
+  const parsed = extractMainVoerText(html);
+  const isCollection = /\/c\//i.test(voerUrl);
+
+  // If it's a VOER Collection (/c/...) containing multiple modules (/m/...), crawl up to 14 modules!
+  if (isCollection && parsed.moduleUrls.length > 0) {
+    const targets = parsed.moduleUrls.slice(0, 14);
+    const sections: string[] = [];
+    if (parsed.paragraphs.length >= 2) {
+      sections.push(`CHAPTER 1: Tổng quan — ${parsed.title}\n\n${parsed.paragraphs.join('\n\n')}`);
+    }
+    let totalBytes = 0;
+    for (let i = 0; i < targets.length; i++) {
+      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+      const pct = Math.round(25 + ((i + 1) / targets.length) * 72);
+      onProgress?.({
+        stage: `Đang tải bài giảng ${i + 1}/${targets.length} từ giáo trình VOER...`,
+        loadedBytes: totalBytes,
+        totalBytes: null,
+        percent: pct,
+        elapsedMs: Date.now() - startedAt,
+        etaSec: null,
+        speedBps: 0,
+      });
+      const modHtml =
+        (await fetchUrlTextViaRust(targets[i], signal)) ||
+        (await fetchWithTimeout(targets[i], 8000, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
+      if (!modHtml) continue;
+      const modParsed = extractMainVoerText(modHtml);
+      if (modParsed.paragraphs.length > 0) {
+        const body = modParsed.paragraphs.join('\n\n');
+        totalBytes += body.length;
+        sections.push(`CHAPTER ${sections.length + 1}: ${modParsed.title}\n\n${body}`);
+      }
+    }
+    if (sections.length > 0) {
+      const full = sections.join('\n\n');
+      onProgress?.({
+        stage: 'Hoàn tất tải giáo trình VOER!',
+        loadedBytes: full.length,
+        totalBytes: full.length,
+        percent: 100,
+        elapsedMs: Date.now() - startedAt,
+        etaSec: 0,
+        speedBps: 0,
+      });
+      return full;
+    }
+  }
+
+  const singleText = parsed.paragraphs.join('\n\n');
+  if (singleText.length < 80) {
+    throw new Error('Không trích xuất được nội dung văn bản từ trang VOER này.');
+  }
+  onProgress?.({
+    stage: 'Hoàn tất tải học liệu VOER!',
+    loadedBytes: singleText.length,
+    totalBytes: singleText.length,
+    percent: 100,
+    elapsedMs: Date.now() - startedAt,
+    etaSec: 0,
+    speedBps: 0,
+  });
+  return singleText;
 }
 
 // ============================================================================
@@ -1122,9 +1782,44 @@ export async function parseImportedBookFile(file: File): Promise<BookItem> {
 // ============================================================================
 
 const IDB_NAME = 'duck_book_studio_db_v1';
+const IDB_VERSION = 3;
 const IDB_STORE_BOOKS = 'user_books';
+const IDB_STORE_TRANSLATIONS = 'translated_chapters';
+const IDB_STORE_TTS_CACHE = 'tts_audio_cache';
+const IDB_STORE_CHAPTER_AUDIO = 'chapter_audiobooks';
 const HIGHLIGHTS_KEY = 'mate_book_studio_highlights_v1';
 const PROGRESS_KEY = 'mate_book_studio_progress_v1';
+
+export type BookTranslateEngine = 'fast' | 'ai';
+
+export interface CachedChapterTranslation {
+  key: string;
+  bookId: string;
+  chapterIdx: number;
+  engine: BookTranslateEngine;
+  paragraphs: string[];
+  updatedAt: number;
+}
+
+export interface CachedTtsAudioChunk {
+  key: string;
+  voice: string;
+  dataUri: string;
+  sizeBytes: number;
+  updatedAt: number;
+}
+
+export interface OfflineChapterAudioRecord {
+  key: string;
+  bookId: string;
+  chapterIdx: number;
+  voice: string;
+  chapterTitle: string;
+  mp3Bytes: ArrayBuffer;
+  mimeType: string;
+  sizeBytes: number;
+  updatedAt: number;
+}
 
 function openBookDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -1132,16 +1827,220 @@ function openBookDb(): Promise<IDBDatabase> {
       reject(new Error('IndexedDB unavailable'));
       return;
     }
-    const req = indexedDB.open(IDB_NAME, 1);
+    const req = indexedDB.open(IDB_NAME, IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(IDB_STORE_BOOKS)) {
         db.createObjectStore(IDB_STORE_BOOKS, { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains(IDB_STORE_TRANSLATIONS)) {
+        db.createObjectStore(IDB_STORE_TRANSLATIONS, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(IDB_STORE_TTS_CACHE)) {
+        db.createObjectStore(IDB_STORE_TTS_CACHE, { keyPath: 'key' });
+      }
+      if (!db.objectStoreNames.contains(IDB_STORE_CHAPTER_AUDIO)) {
+        db.createObjectStore(IDB_STORE_CHAPTER_AUDIO, { keyPath: 'key' });
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('Failed to open book DB'));
   });
+}
+
+function hashTtsChunkKey(voice: string, text: string): string {
+  // Fast deterministic 64-bit-ish FNV-1a pair hash to keep IDB keys compact & collision-free
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + i;
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  return `${voice}::${text.length}::${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+}
+
+let ttsCachePruneCounter = 0;
+
+export async function loadCachedTtsAudioUri(voice: string, text: string): Promise<string | null> {
+  try {
+    const db = await openBookDb();
+    const key = hashTtsChunkKey(voice, text.trim());
+    return await new Promise<string | null>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE_TTS_CACHE, 'readonly');
+        const req = tx.objectStore(IDB_STORE_TTS_CACHE).get(key);
+        req.onsuccess = () => {
+          const rec = req.result as CachedTtsAudioChunk | undefined;
+          resolve(rec && rec.dataUri && rec.dataUri.length > 64 ? rec.dataUri : null);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedTtsAudioUri(voice: string, text: string, dataUri: string): Promise<void> {
+  if (!dataUri || dataUri.length < 64) return;
+  try {
+    const db = await openBookDb();
+    const rec: CachedTtsAudioChunk = {
+      key: hashTtsChunkKey(voice, text.trim()),
+      voice,
+      dataUri,
+      sizeBytes: dataUri.length,
+      updatedAt: Date.now(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_TTS_CACHE, 'readwrite');
+      tx.objectStore(IDB_STORE_TTS_CACHE).put(rec);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    // Periodic LRU prune (keep latest 240 chunks / ~55MB max)
+    ttsCachePruneCounter++;
+    if (ttsCachePruneCounter % 24 === 0) {
+      const tx = db.transaction(IDB_STORE_TTS_CACHE, 'readwrite');
+      const store = tx.objectStore(IDB_STORE_TTS_CACHE);
+      const allReq = store.getAll();
+      allReq.onsuccess = () => {
+        const items = (allReq.result as CachedTtsAudioChunk[]) || [];
+        if (items.length <= 240) return;
+        items.sort((a, b) => a.updatedAt - b.updatedAt);
+        const toDrop = items.slice(0, items.length - 200);
+        for (const item of toDrop) {
+          store.delete(item.key);
+        }
+      };
+    }
+  } catch {
+    // ignore IDB quota errors cleanly
+  }
+}
+
+export async function loadOfflineChapterAudio(
+  bookId: string,
+  chapterIdx: number,
+  voice?: string
+): Promise<OfflineChapterAudioRecord | null> {
+  try {
+    const db = await openBookDb();
+    if (voice) {
+      const exact = await new Promise<OfflineChapterAudioRecord | null>((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE_CHAPTER_AUDIO, 'readonly');
+          const req = tx.objectStore(IDB_STORE_CHAPTER_AUDIO).get(`${bookId}::${chapterIdx}::${voice}`);
+          req.onsuccess = () => resolve((req.result as OfflineChapterAudioRecord) || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+      if (exact) return exact;
+    }
+    // Fallback: match any saved voice for this book + chapter
+    const prefix = `${bookId}::${chapterIdx}::`;
+    return await new Promise<OfflineChapterAudioRecord | null>((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE_CHAPTER_AUDIO, 'readonly');
+        const req = tx.objectStore(IDB_STORE_CHAPTER_AUDIO).getAll();
+        req.onsuccess = () => {
+          const list = ((req.result as OfflineChapterAudioRecord[]) || []).filter((r) =>
+            r.key.startsWith(prefix)
+          );
+          list.sort((a, b) => b.updatedAt - a.updatedAt);
+          resolve(list[0] || null);
+        };
+        req.onerror = () => resolve(null);
+      } catch {
+        resolve(null);
+      }
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function saveOfflineChapterAudio(record: OfflineChapterAudioRecord): Promise<void> {
+  try {
+    const db = await openBookDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_CHAPTER_AUDIO, 'readwrite');
+      tx.objectStore(IDB_STORE_CHAPTER_AUDIO).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore IDB write error
+  }
+}
+
+export async function loadCachedChapterTranslation(
+  bookId: string,
+  chapterIdx: number,
+  preferredEngine: BookTranslateEngine
+): Promise<CachedChapterTranslation | null> {
+  try {
+    const db = await openBookDb();
+    const readOne = (engine: BookTranslateEngine) =>
+      new Promise<CachedChapterTranslation | null>((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE_TRANSLATIONS, 'readonly');
+          const req = tx.objectStore(IDB_STORE_TRANSLATIONS).get(`${bookId}::${chapterIdx}::${engine}`);
+          req.onsuccess = () => resolve((req.result as CachedChapterTranslation) || null);
+          req.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
+      });
+
+    // Always prefer 'ai' cache if available, or match preferredEngine
+    const exact = await readOne(preferredEngine);
+    if (exact && Array.isArray(exact.paragraphs) && exact.paragraphs.length > 0) return exact;
+    if (preferredEngine === 'fast') {
+      const aiUpgrade = await readOne('ai');
+      if (aiUpgrade && Array.isArray(aiUpgrade.paragraphs) && aiUpgrade.paragraphs.length > 0) {
+        return aiUpgrade;
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveCachedChapterTranslation(
+  bookId: string,
+  chapterIdx: number,
+  engine: BookTranslateEngine,
+  paragraphs: string[]
+): Promise<void> {
+  try {
+    const db = await openBookDb();
+    const record: CachedChapterTranslation = {
+      key: `${bookId}::${chapterIdx}::${engine}`,
+      bookId,
+      chapterIdx,
+      engine,
+      paragraphs,
+      updatedAt: Date.now(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE_TRANSLATIONS, 'readwrite');
+      tx.objectStore(IDB_STORE_TRANSLATIONS).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore IDB write error
+  }
 }
 
 export async function loadSavedUserBooks(): Promise<BookItem[]> {

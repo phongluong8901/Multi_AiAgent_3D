@@ -3926,7 +3926,7 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
     appState.rlManualOverrideTimer = Math.max(durationSec, appState.microduckRollersMode ? 3.5 : 3.0);
     appState.setState('WALKING');
     setRlPolicy('running', { autoReturnPolicy: 'stand', durationSec: appState.microduckRollersMode ? 3.4 : 2.8 });
-    setRlCommand({ vx: 0.85, vy: 0, wz: 0 });
+    setRlCommand({ vx: appState.microduckRollersMode ? 0.74 : 0.50, vy: 0, wz: 0 });
   } else if (targetPolicy === 'stand') {
     appState.rlManualOverrideTimer = 0;
     appState.setState('IDLE');

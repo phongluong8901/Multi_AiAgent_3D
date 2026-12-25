@@ -1,0 +1,12 @@
+# Ignore runtime data, SQLite databases, logs, and .env so `tauri dev` never restarts on settings/skin saves
+../data/
+../.env
+../.env.*
+../debug.log
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+target/
+target_check/
+target_release/

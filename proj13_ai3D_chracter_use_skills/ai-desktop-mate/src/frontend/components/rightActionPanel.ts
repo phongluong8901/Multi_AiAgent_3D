@@ -168,6 +168,12 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-center" class="action-btn" type="button">Về giữa màn</button>
         <button id="btn-act-feed" class="action-btn" type="button">Thả đồ ăn</button>
         <button id="btn-act-fetch-ball" class="action-btn" type="button" data-search-tags="tha bong 3d fetch ball ngoam nay lan nhat bong" style="grid-column: span 2; background: rgba(132, 204, 22, 0.2); border-color: rgba(163, 230, 53, 0.5); color: #ecfccb; font-weight: 600;">Thả Bóng 3D (Nảy &amp; Vịt Ngoạm Về)</button>
+        <button id="btn-clack-swap-demo" class="action-btn" type="button" data-search-tags="clack clack doi skin huc dau dau mat duoi con cu" style="grid-column: span 2; background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.52); color: #fef3c7; font-weight: 600;">Đổi Skin Húc Đầu 3D (Đấu Mặt 3s)</button>
+        <button class="action-btn" type="button" data-clack-desk="auto" data-search-tags="clack ban phim co tu dong hien khi go phim" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Phím Cơ 3D: Khi Gõ</button>
+        <button class="action-btn" type="button" data-clack-desk="keyboard" data-search-tags="clack ban phim co luon hien 3d thock" style="background: rgba(99, 102, 241, 0.2); border-color: rgba(129, 140, 248, 0.45); color: #c7d2fe;">Luôn Hiện Phím 3D</button>
+        <button class="action-btn" type="button" data-clack-desk="off" data-search-tags="tat ban phim co 3d clack off">Tắt Phím 3D</button>
+        <button id="btn-clack-thock-toggle" class="action-btn" type="button" data-search-tags="am thanh phim co thock clack">Âm Phím Cơ: BẬT</button>
+        <button id="btn-clack-swap-toggle" class="action-btn" type="button" data-search-tags="huc dau khi doi skin clack" style="grid-column: span 2;">Húc Đầu Khi Đổi Skin/Con Mới: BẬT</button>
         <button id="btn-act-wheel" class="action-btn" type="button">Gập Lướt Xe</button>
         <button id="btn-act-radar" class="action-btn" type="button">Quét Radar</button>
         <button id="btn-act-sleep" class="action-btn" type="button">Ngủ Đông</button>

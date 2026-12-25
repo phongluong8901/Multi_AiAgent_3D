@@ -796,4 +796,94 @@ export function playDramaticFlopSound(posX?: number) {
   osc.stop(now + 0.67);
 }
 
+/** 11. Tiếng gõ bàn phím cơ (Creamy Thock + Clack nhẹ) cho chế độ Context Desk */
+export function playMechanicalKeyThockSound(posX?: number, isSpacebar = false) {
+  const audio = withAudioOut(posX);
+  if (!audio) return;
+  const { ctx, out, now } = audio;
+
+  const jitter = 0.92 + Math.random() * 0.16;
+
+  // Low-mid resonant PBT "thock" body
+  const thockOsc = ctx.createOscillator();
+  const thockGain = ctx.createGain();
+  thockOsc.type = 'triangle';
+  const baseFreq = (isSpacebar ? 165 : 235) * jitter;
+  thockOsc.frequency.setValueAtTime(baseFreq * 1.45, now);
+  thockOsc.frequency.exponentialRampToValueAtTime(baseFreq * 0.55, now + (isSpacebar ? 0.058 : 0.042));
+
+  thockGain.gain.setValueAtTime(0.001, now);
+  thockGain.gain.linearRampToValueAtTime((isSpacebar ? 0.24 : 0.18) * soundVolume, now + 0.004);
+  thockGain.gain.exponentialRampToValueAtTime(0.001, now + (isSpacebar ? 0.065 : 0.048));
+
+  thockOsc.connect(thockGain);
+  thockGain.connect(out);
+  thockOsc.start(now);
+  thockOsc.stop(now + 0.072);
+
+  // Short filtered stem click transient ("clack")
+  const clickDur = isSpacebar ? 0.024 : 0.018;
+  const bufLen = Math.max(64, Math.floor(ctx.sampleRate * clickDur));
+  const buf = ctx.createBuffer(1, bufLen, ctx.sampleRate);
+  const ch = buf.getChannelData(0);
+  for (let i = 0; i < bufLen; i++) {
+    ch[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.28));
+  }
+  const noise = ctx.createBufferSource();
+  noise.buffer = buf;
+
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.setValueAtTime((isSpacebar ? 1450 : 2150) * jitter, now);
+  bp.Q.setValueAtTime(2.2, now);
+
+  const clickGain = ctx.createGain();
+  clickGain.gain.setValueAtTime((isSpacebar ? 0.22 : 0.17) * soundVolume, now);
+  clickGain.gain.exponentialRampToValueAtTime(0.001, now + clickDur);
+
+  noise.connect(bp);
+  bp.connect(clickGain);
+  clickGain.connect(out);
+  noise.start(now);
+}
+
+/** 12. Tiếng húc đầu đấu mặt kiểu Clack-Clack (Bonk / Clash vui tai) */
+export function playHeadbuttBonkSound(posX?: number, heavy = false) {
+  const audio = withAudioOut(posX);
+  if (!audio) return;
+  const { ctx, out, now } = audio;
+
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = heavy ? 'triangle' : 'sine';
+  const startF = heavy ? 310 : 260 + Math.random() * 55;
+  const endF = heavy ? 78 : 105;
+  osc.frequency.setValueAtTime(startF, now);
+  osc.frequency.exponentialRampToValueAtTime(endF, now + (heavy ? 0.17 : 0.11));
+
+  gain.gain.setValueAtTime(0.001, now);
+  gain.gain.linearRampToValueAtTime((heavy ? 0.56 : 0.34) * soundVolume, now + 0.008);
+  gain.gain.exponentialRampToValueAtTime(0.001, now + (heavy ? 0.19 : 0.12));
+
+  osc.connect(gain);
+  gain.connect(out);
+  osc.start(now);
+  osc.stop(now + (heavy ? 0.2 : 0.13));
+
+  if (heavy) {
+    // Comic spring pop overtone for the knockout bump
+    const pop = ctx.createOscillator();
+    const popGain = ctx.createGain();
+    pop.type = 'sine';
+    pop.frequency.setValueAtTime(210, now + 0.02);
+    pop.frequency.exponentialRampToValueAtTime(520, now + 0.14);
+    popGain.gain.setValueAtTime(0.24 * soundVolume, now + 0.02);
+    popGain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+    pop.connect(popGain);
+    popGain.connect(out);
+    pop.start(now + 0.02);
+    pop.stop(now + 0.17);
+  }
+}
+
 

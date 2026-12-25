@@ -1,3 +1,4 @@
+import { discreteSpec } from './discreteModels';
 import { foundationModel } from './foundationSurfaces';
 import { formulaPlot } from './formulaAlgebra';
 import type {
@@ -88,7 +89,7 @@ function buildLessonFallbackSim(
   for (const p of lesson.params) {
     preset[p.key] = p.defaultValue;
   }
-  const plot = (lesson.grade<=5 ? foundationModel(entry.name) : null) ?? formulaPlot(entry);
+  const plot = (lesson.grade<=5 ? foundationModel(entry.name) : discreteSpec(lesson.grade,entry.name,lesson.id,entry.tex)) ?? formulaPlot(entry);
   if (plot) return plot;
   return {
     shared:true,

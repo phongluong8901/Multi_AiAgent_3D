@@ -26,7 +26,10 @@ use crate::backend::desktop_icons::{
     begin_desktop_icon_drag, end_desktop_icon_drag, list_desktop_icons, move_desktop_icon,
     place_desktop_icon,
 };
-use crate::backend::edge_tts::{fetch_book_url_text, fetch_edge_neural_tts_audio};
+use crate::backend::edge_tts::{
+    fetch_book_url_text, fetch_edge_neural_tts_audio, get_piper_tts_status,
+    install_piper_offline_tts, synthesize_piper_local_tts,
+};
 use crate::backend::live_web_apps::{
     live_app_delete, live_app_get_source, live_app_history_count, live_app_list,
     live_app_open_folder, live_app_open_native_window, live_app_publish, live_app_rollback,
@@ -109,6 +112,7 @@ use crate::backend::window_control::{
     update_character_hitbox,
 };
 use crate::core::hitbox::{spawn_cursor_tracker, HitboxState};
+use crate::core::tray::update_app_snow_icon;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -170,6 +174,9 @@ pub fn run() {
             fetch_english_tts_audio,
             fetch_vietnamese_tts_audio,
             fetch_edge_neural_tts_audio,
+            get_piper_tts_status,
+            install_piper_offline_tts,
+            synthesize_piper_local_tts,
             fetch_book_url_text,
             ask_ollama,
             ask_ollama_stream,
@@ -374,7 +381,8 @@ pub fn run() {
             live_app_delete,
             live_app_history_count,
             live_app_rollback,
-            live_app_open_folder
+            live_app_open_folder,
+            update_app_snow_icon
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

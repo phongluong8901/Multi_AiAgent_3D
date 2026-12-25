@@ -1,10 +1,43 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, Emitter, Manager};
+use tauri::{App, AppHandle, Emitter, Manager};
 
 use crate::core::hitbox::HitboxState;
+
+#[tauri::command]
+pub fn update_app_snow_icon(
+    app: AppHandle,
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    if width < 16 || width > 256 || height < 16 || height > 256 {
+        return Err("Invalid icon dimensions".to_string());
+    }
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(4))
+        .ok_or_else(|| "Icon size overflow".to_string())?;
+    if rgba.len() != expected {
+        return Err(format!(
+            "Invalid RGBA buffer length: got {}, expected {}",
+            rgba.len(),
+            expected
+        ));
+    }
+
+    let img = Image::new_owned(rgba, width, height);
+    if let Some(tray) = app.tray_by_id("duck-main-tray") {
+        let _ = tray.set_icon(Some(img.clone()));
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.set_icon(img);
+    }
+    Ok(())
+}
 
 pub fn setup_system_tray(app: &App, hitbox: Arc<HitboxState>) -> tauri::Result<()> {
     let toggle_visible =

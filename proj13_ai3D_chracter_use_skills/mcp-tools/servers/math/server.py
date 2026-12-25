@@ -6,6 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import time
 from mcp.server.mcpserver import MCPServer
 
 mcp = MCPServer("math")
@@ -38,17 +39,22 @@ def database():
 
 
 @mcp.tool()
-def math_record_attempt(event_id: str, topic: str, problem: str, passed: bool, seconds: int, hints: int) -> dict:
+def math_record_attempt(event_id: str, topic: str, problem: str, passed: bool, seconds: int, hints: int,
+                        recorded_at: int | None = None) -> dict:
     """Lưu một lượt làm toán vào SQLite cục bộ. Chỉ lưu mã bài và kết quả, không lưu đề cá nhân."""
     if not all(re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", v) for v in (event_id, topic, problem)):
         raise ValueError("Mã lượt hoặc bài học không hợp lệ.")
     if not 0 <= seconds <= 86400 or not 0 <= hints <= 3:
         raise ValueError("Thời gian hoặc số gợi ý không hợp lệ.")
+    now = int(time.time())
+    timestamp = now if recorded_at is None else min(now, recorded_at)
+    if timestamp < 0:
+        raise ValueError("Thời điểm làm bài không hợp lệ.")
     db = database()
     try:
         with db:
-            db.execute("INSERT OR IGNORE INTO attempts(event_id,topic,problem,passed,seconds,hints) VALUES(?,?,?,?,?,?)",
-                       (event_id, topic, problem, int(passed), seconds, hints))
+            db.execute("INSERT OR IGNORE INTO attempts(event_id,topic,problem,passed,seconds,hints,ts) VALUES(?,?,?,?,?,?,?)",
+                       (event_id, topic, problem, int(passed), seconds, hints, timestamp))
         return {"saved": True}
     finally:
         db.close()

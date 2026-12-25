@@ -10,28 +10,44 @@ import {
   BookHighlight,
   BookItem,
   BookLanguage,
+  BookTranslateEngine,
   CURATED_BOOKS,
   DownloadProgressInfo,
   OnlineSearchResult,
   deleteUserBook,
   fetchArchiveAudioTracks,
+  fetchArchiveBookFullText,
   fetchGutenbergFullText,
+  fetchPairedFullTextForAudioBook,
   fetchRealAudiobookTracksForBook,
+  fetchVoerViContent,
+  fetchWikibooksViContent,
   fetchWikisourceContentByLang,
   fetchWikisourceViContent,
   isAbortError,
+  isLikelyVietnameseText,
   loadAllBookProgress,
   loadBookHighlights,
+  loadCachedChapterTranslation,
+  loadCachedTtsAudioUri,
+  loadOfflineChapterAudio,
   loadSavedUserBooks,
   parseImportedBookFile,
   saveBookHighlights,
   saveBookProgress,
+  saveCachedChapterTranslation,
+  saveCachedTtsAudioUri,
+  saveOfflineChapterAudio,
   saveUserBook,
   searchArchiveAudiobooks,
+  searchArchiveVietnameseBooks,
   searchGutenbergBooks,
   searchLibriVoxAudiobooks,
+  searchVoerVi,
+  searchWikibooksVi,
   searchWikisourceVi,
   splitRawTextIntoChapters,
+  translateTextToVietnamese,
 } from './bookStudio/bookCatalog';
 
 export interface BookStudioAiConfig {
@@ -55,7 +71,7 @@ export interface BookStudioDeps {
 }
 
 type BookNavView = 'shelf' | 'reader' | 'online' | 'library' | 'notes';
-type OnlineProvider = 'gutenberg' | 'librivox' | 'wikisource' | 'archive';
+type OnlineProvider = 'wikibooks' | 'voer' | 'wikisource' | 'archive_vi' | 'gutenberg' | 'librivox' | 'archive';
 type BookReaderTheme = 'dark' | 'light' | 'sepia';
 type BookPlayMode = 'tts' | 'audio';
 type BookFontFamily = 'serif' | 'sans';
@@ -64,6 +80,7 @@ type NeuralVoicePref =
   | 'vi-VN-HoaiMyNeural'
   | 'en-US-AndrewNeural'
   | 'en-US-AriaNeural'
+  | 'piper-local-vi'
   | 'auto';
 
 const NEURAL_VOICE_LABELS: Record<NeuralVoicePref, string> = {
@@ -71,13 +88,24 @@ const NEURAL_VOICE_LABELS: Record<NeuralVoicePref, string> = {
   'vi-VN-HoaiMyNeural': 'Hoài My',
   'en-US-AndrewNeural': 'Andrew',
   'en-US-AriaNeural': 'Aria',
+  'piper-local-vi': 'Piper Offline (CPU)',
   auto: 'Tự động',
 };
+
+interface PiperTtsStatusInfo {
+  installed: boolean;
+  binary_ready: boolean;
+  vi_model_ready: boolean;
+  dir: string;
+  status_text: string;
+}
 
 const BOOK_THEME_KEY = 'mate_book_theme_v1';
 const BOOK_FONT_KEY = 'mate_book_font_px_v1';
 const BOOK_FONT_FAMILY_KEY = 'mate_book_font_family_v2';
 const BOOK_TTS_VOICE_KEY = 'mate_book_tts_voice_v1';
+const BOOK_AUTO_VI_KEY = 'mate_book_auto_vi_v1';
+const BOOK_TRANSLATE_ENGINE_KEY = 'mate_book_translate_engine_v1';
 
 let depsRef: BookStudioDeps | null = null;
 let initialized = false;
@@ -88,10 +116,15 @@ let isFocusMode = false;
 let activeNavView: BookNavView = 'shelf';
 let activeCategory: BookCategory = 'all';
 let curatedSearchQuery = '';
-let activeProvider: OnlineProvider = 'gutenberg';
+let activeProvider: OnlineProvider = 'wikibooks';
 let activeReaderTheme: BookReaderTheme = 'dark';
 let readerFontPx = 16;
 let readerFontFamily: BookFontFamily = 'sans';
+let autoTranslateToVi: boolean = localStorage.getItem(BOOK_AUTO_VI_KEY) !== 'false';
+let translateEnginePref: BookTranslateEngine =
+  localStorage.getItem(BOOK_TRANSLATE_ENGINE_KEY) === 'ai' ? 'ai' : 'fast';
+let chapterTranslateToken = 0;
+const prefetchedChapterKeys = new Set<string>();
 
 let userBooks: BookItem[] = [];
 let highlights: BookHighlight[] = [];
@@ -109,6 +142,9 @@ let playMode: BookPlayMode = 'tts';
 let playbackSpeed = 1.0;
 let ttsVoicePref: NeuralVoicePref = 'vi-VN-NamMinhNeural';
 let isPlaying = false;
+let isBuffering = false;
+let toastTimerHandle: number | null = null;
+let onlineSearchSeq = 0;
 let ttsSessionToken = 0;
 let ttsAudioEl: HTMLAudioElement | null = null;
 let mp3AudioEl: HTMLAudioElement | null = null;
@@ -119,6 +155,12 @@ let sleepTickHandle: number | null = null;
 let fullTextAbortCtrl: AbortController | null = null;
 let audioLoadAbortCtrl: AbortController | null = null;
 let onlineLoadAbortCtrl: AbortController | null = null;
+let bookTranslateAbortCtrl: AbortController | null = null;
+let chapterMp3AbortCtrl: AbortController | null = null;
+let offlineChapterBlobUrl: string | null = null;
+let warmUpTimerHandle: number | null = null;
+let piperInstalled = false;
+let piperInstalling = false;
 let dlStartMs = 0;
 let dlTickHandle: number | null = null;
 let dlLastProgress: DownloadProgressInfo | null = null;
@@ -216,6 +258,14 @@ function cancelActiveDownloads(): void {
   if (onlineLoadAbortCtrl) {
     onlineLoadAbortCtrl.abort();
     onlineLoadAbortCtrl = null;
+  }
+  if (bookTranslateAbortCtrl) {
+    bookTranslateAbortCtrl.abort();
+    bookTranslateAbortCtrl = null;
+  }
+  if (chapterMp3AbortCtrl) {
+    chapterMp3AbortCtrl.abort();
+    chapterMp3AbortCtrl = null;
   }
   endDownloadProgress();
 }
@@ -377,6 +427,9 @@ function switchNavView(view: BookNavView): void {
   if (view === 'shelf') renderDiscoveryShelf();
   if (view === 'library') renderLibraryList();
   if (view === 'notes') renderNotesList();
+  if (view === 'online' && onlineResults.length === 0) {
+    void runOnlineSearch();
+  }
 }
 
 function toggleFocusMode(force?: boolean): void {
@@ -387,25 +440,131 @@ function toggleFocusMode(force?: boolean): void {
   document.getElementById('btn-bk-focus')?.classList.toggle('active', isFocusMode);
 }
 
-function updatePlayButtonUi(): void {
-  const playSvg = document.getElementById('bk-play-icon-play');
-  const pauseSvg = document.getElementById('bk-play-icon-pause');
-  if (playSvg) playSvg.style.display = isPlaying ? 'none' : 'block';
-  if (pauseSvg) pauseSvg.style.display = isPlaying ? 'block' : 'none';
-  const eq = document.getElementById('bk-eq-bars');
-  if (eq) eq.classList.toggle('is-playing', isPlaying);
-  const pill = getMinimizedPill();
-  if (pill) {
-    const span = pill.querySelector('span');
-    if (span) {
-      span.textContent = `${activeBook.title.slice(0, 26)}${isPlaying ? ' · Đang phát' : ''}`;
+const BK_SPINNER_SVG = `<svg class="bk-spin-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-6.219-8.56"></path></svg>`;
+
+const BK_TOAST_ICONS: Record<'info' | 'success' | 'error', string> = {
+  info: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`,
+  success: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg>`,
+  error: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>`,
+};
+
+function showStudioToast(
+  message: string,
+  tone: 'info' | 'success' | 'error' = 'info',
+  durationMs = 3400
+): void {
+  const el = document.getElementById('bk-toast');
+  if (!el) return;
+  if (toastTimerHandle !== null) {
+    window.clearTimeout(toastTimerHandle);
+    toastTimerHandle = null;
+  }
+  el.className = `bk-toast is-${tone}`;
+  el.innerHTML = `<span class="bk-toast-icon">${BK_TOAST_ICONS[tone]}</span><span>${escHtml(message)}</span>`;
+  el.style.display = 'inline-flex';
+  toastTimerHandle = window.setTimeout(() => {
+    el.style.display = 'none';
+    toastTimerHandle = null;
+  }, durationMs);
+}
+
+function setButtonBusy(
+  btn: HTMLButtonElement | null,
+  busy: boolean,
+  busyLabel?: string,
+  allowClickWhileBusy = false
+): void {
+  if (!btn) return;
+  if (busy) {
+    if (btn.dataset.bkOrigHtml === undefined) {
+      btn.dataset.bkOrigHtml = btn.innerHTML;
+    }
+    btn.classList.add('bk-btn-busy');
+    if (!allowClickWhileBusy) btn.disabled = true;
+    const text = busyLabel || btn.textContent?.trim() || 'Đang xử lý...';
+    btn.innerHTML = `${BK_SPINNER_SVG}<span>${escHtml(text)}</span>`;
+  } else {
+    btn.classList.remove('bk-btn-busy');
+    btn.disabled = false;
+    if (btn.dataset.bkOrigHtml !== undefined) {
+      btn.innerHTML = btn.dataset.bkOrigHtml;
+      delete btn.dataset.bkOrigHtml;
     }
   }
 }
 
-function setPlayerStatus(text: string): void {
+function setParagraphLoadingUi(pIdx: number, loading: boolean): void {
+  document.querySelectorAll<HTMLElement>('#bk-reader-article .bk-para').forEach((el) => {
+    const idx = Number(el.dataset.pIdx);
+    el.classList.toggle('is-loading', loading && idx === pIdx);
+  });
+}
+
+function setPlayerLoadingLine(active: boolean): void {
+  document.getElementById('bk-player-loading-line')?.classList.toggle('is-active', active);
+}
+
+function setPlayerStateIndicator(state: 'idle' | 'loading' | 'playing' | 'error'): void {
+  const dot = document.getElementById('bk-player-state-dot');
+  const statusEl = document.getElementById('bk-player-status');
+  if (dot) {
+    dot.classList.toggle('is-loading', state === 'loading');
+    dot.classList.toggle('is-playing', state === 'playing');
+    dot.classList.toggle('is-error', state === 'error');
+  }
+  if (statusEl) {
+    statusEl.classList.toggle('is-error', state === 'error');
+  }
+}
+
+function setPlayerBuffering(buffering: boolean): void {
+  isBuffering = buffering;
+  updatePlayButtonUi();
+  setPlayerLoadingLine(buffering);
+  if (buffering) {
+    setPlayerStateIndicator('loading');
+  } else if (isPlaying) {
+    setPlayerStateIndicator('playing');
+  } else {
+    setPlayerStateIndicator('idle');
+  }
+}
+
+function updatePlayButtonUi(): void {
+  const playSvg = document.getElementById('bk-play-icon-play');
+  const pauseSvg = document.getElementById('bk-play-icon-pause');
+  const spinSvg = document.getElementById('bk-play-icon-spin');
+  const playBtn = document.getElementById('btn-bk-player-play');
+
+  const showSpin = isPlaying && isBuffering;
+  if (playSvg) playSvg.style.display = !isPlaying ? 'block' : 'none';
+  if (pauseSvg) pauseSvg.style.display = isPlaying && !showSpin ? 'block' : 'none';
+  if (spinSvg) spinSvg.style.display = showSpin ? 'block' : 'none';
+  if (playBtn) playBtn.classList.toggle('is-buffering', showSpin);
+
+  const eq = document.getElementById('bk-eq-bars');
+  if (eq) eq.classList.toggle('is-playing', isPlaying && !showSpin);
+  const pill = getMinimizedPill();
+  if (pill) {
+    const span = pill.querySelector('span');
+    if (span) {
+      span.textContent = `${activeBook.title.slice(0, 26)}${isPlaying ? (showSpin ? ' · Đang tải...' : ' · Đang phát') : ''}`;
+    }
+  }
+}
+
+function setPlayerStatus(text: string, tone?: 'normal' | 'loading' | 'playing' | 'error'): void {
   const el = document.getElementById('bk-player-status');
   if (el) el.textContent = text;
+  if (tone === 'error' || text.startsWith('[LỖI')) {
+    setPlayerStateIndicator('error');
+  } else if (tone === 'loading') {
+    setPlayerStateIndicator('loading');
+  } else if (tone === 'playing') {
+    setPlayerStateIndicator('playing');
+  } else if (!isBuffering) {
+    setPlayerStateIndicator(isPlaying ? 'playing' : 'idle');
+  }
 }
 
 function setPlayerTime(text: string): void {
@@ -422,6 +581,14 @@ function setSeekPercent(pct: number): void {
 
 function stopTtsEngineOnly(): void {
   ttsSessionToken++;
+  // Immediately discard stale queued TTS prefetch tasks so new playback starts with 0 queue lag!
+  for (let i = edgeTtsQueue.length - 1; i >= 0; i--) {
+    const t = edgeTtsQueue[i];
+    if (t.sessionToken !== undefined && t.sessionToken !== ttsSessionToken) {
+      edgeTtsQueue.splice(i, 1);
+      t.cancel();
+    }
+  }
   if (ttsAudioEl) {
     try {
       ttsAudioEl.pause();
@@ -452,8 +619,12 @@ function stopMp3EngineOnly(): void {
 
 function stopAllPlayback(): void {
   isPlaying = false;
+  isBuffering = false;
   stopTtsEngineOnly();
   stopMp3EngineOnly();
+  setPlayerLoadingLine(false);
+  setPlayerStateIndicator('idle');
+  setParagraphLoadingUi(-1, false);
   updatePlayButtonUi();
   highlightActiveParagraph(-1);
 }
@@ -519,6 +690,13 @@ function detectTextLanguage(text: string): BookLanguage {
 }
 
 function resolveNeuralVoice(text: string): { voice: string; lang: BookLanguage; displayName: string } {
+  if (ttsVoicePref === 'piper-local-vi') {
+    return {
+      voice: 'piper-local-vi',
+      lang: 'vi',
+      displayName: NEURAL_VOICE_LABELS['piper-local-vi'],
+    };
+  }
   if (ttsVoicePref !== 'auto') {
     const lang: BookLanguage = ttsVoicePref.startsWith('vi-') ? 'vi' : 'en';
     return {
@@ -574,21 +752,516 @@ function splitForTtsSafeChunks(text: string, maxChars = 420): string[] {
   return chunks;
 }
 
-async function requestNeuralTtsDataUri(
-  chunk: string,
-  voice: string
-): Promise<{ uri: string | null; err?: string }> {
-  try {
-    const uri = await invoke<string>('fetch_edge_neural_tts_audio', {
-      text: chunk,
-      voice,
-      rate: '+0%',
-      pitch: '+0Hz',
-    });
-    return uri && uri.length > 64 ? { uri } : { uri: null, err: 'Không nhận được dữ liệu MP3 từ Edge Neural' };
-  } catch (e) {
-    return { uri: null, err: e instanceof Error ? e.message : String(e) };
+const TTS_CHUNK_MAX_CHARS = 640;
+const TTS_FAST_FIRST_MAX_CHARS = 240;
+
+/**
+ * Balanced Fast-Start Splitter:
+ * Isolates ~140-240 chars (~7-9 seconds of speech) for chunk 0 so playback starts fast (~0.4-0.6s),
+ * while giving the 2 parallel TTS producer workers plenty of runway to finish chunks 1, 2, 3
+ * well BEFORE chunk 0 ends -> ZERO mid-paragraph stalls!
+ */
+function splitTtsChunksTurbo(text: string, fastFirst = false): string[] {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return [];
+  if (!fastFirst || clean.length <= TTS_FAST_FIRST_MAX_CHARS + 60) {
+    return splitForTtsSafeChunks(clean, TTS_CHUNK_MAX_CHARS);
   }
+
+  // Find a natural sentence boundary between 110 and 260 chars (7-9s of spoken audio!)
+  let cutIdx = -1;
+  const sentenceRe = /[.!?;:。！？]+(?:\s+|$)/g;
+  let m: RegExpExecArray | null;
+  while ((m = sentenceRe.exec(clean)) !== null) {
+    const endPos = m.index + m[0].length;
+    if (endPos >= 110 && endPos <= TTS_FAST_FIRST_MAX_CHARS + 30) {
+      cutIdx = endPos;
+      break;
+    }
+    if (endPos > TTS_FAST_FIRST_MAX_CHARS + 30) break;
+  }
+
+  if (cutIdx === -1) {
+    const commaIdx = clean.lastIndexOf(', ', TTS_FAST_FIRST_MAX_CHARS);
+    if (commaIdx >= 110) {
+      cutIdx = commaIdx + 2;
+    } else {
+      const spaceIdx = clean.lastIndexOf(' ', TTS_FAST_FIRST_MAX_CHARS);
+      if (spaceIdx >= 110) cutIdx = spaceIdx + 1;
+    }
+  }
+
+  if (cutIdx <= 0 || cutIdx >= clean.length - 40) {
+    return splitForTtsSafeChunks(clean, TTS_CHUNK_MAX_CHARS);
+  }
+
+  const head = clean.slice(0, cutIdx).trim();
+  const tail = clean.slice(cutIdx).trim();
+  return [head, ...splitForTtsSafeChunks(tail, TTS_CHUNK_MAX_CHARS)];
+}
+
+async function synthesizePiperLocalChunk(chunk: string): Promise<PreparedTtsChunk> {
+  try {
+    const uri = await invoke<string>('synthesize_piper_local_tts', {
+      text: chunk,
+      lengthScale: 1.0,
+    });
+    if (uri && uri.length > 64) {
+      piperInstalled = true;
+      return { uri, audio: createPreloadedAudioEl(uri) };
+    }
+    return { uri: null, audio: null, err: 'Piper trả về âm thanh trống' };
+  } catch (e) {
+    return { uri: null, audio: null, err: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+async function refreshPiperStatus(): Promise<PiperTtsStatusInfo | null> {
+  const btn = document.getElementById('btn-bk-piper-setup') as HTMLButtonElement | null;
+  try {
+    const st = await invoke<PiperTtsStatusInfo>('get_piper_tts_status');
+    piperInstalled = Boolean(st.installed);
+    if (btn && !piperInstalling) {
+      btn.classList.toggle('active', piperInstalled);
+      btn.textContent = piperInstalled ? 'Piper 0ms: Sẵn sàng' : 'Cài Piper 0ms';
+      btn.title = st.status_text;
+    }
+    return st;
+  } catch {
+    return null;
+  }
+}
+
+function base64DataUriToBytes(dataUri: string): Uint8Array | null {
+  const commaIdx = dataUri.indexOf(',');
+  if (commaIdx === -1) return null;
+  try {
+    const b64 = dataUri.slice(commaIdx + 1);
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      arr[i] = bin.charCodeAt(i);
+    }
+    return arr;
+  } catch {
+    return null;
+  }
+}
+
+async function refreshChapterMp3ButtonUi(): Promise<void> {
+  const btn = document.getElementById('btn-bk-build-chapter-mp3') as HTMLButtonElement | null;
+  if (!btn || chapterMp3AbortCtrl) return;
+  const cached = await loadOfflineChapterAudio(activeBook.id, activeChapterIdx);
+  if (chapterMp3AbortCtrl) return;
+  if (cached) {
+    btn.classList.add('active');
+    btn.textContent = 'Nghe MP3 Chương';
+    btn.title = `Đã có file MP3 offline cả chương (${formatBytesHuman(cached.sizeBytes)}) — bấm để phát mượt 0ms không cần mạng`;
+  } else {
+    btn.classList.remove('active');
+    btn.textContent = 'Tạo MP3 Chương';
+    btn.title = 'Ghép cả chương thành 1 file MP3 lưu offline trong máy — phát 0ms, tua mượt không khựng giữa đoạn';
+  }
+}
+
+function playOfflineChapterBlob(mp3Bytes: ArrayBuffer, mimeType: string, chapterTitle: string): void {
+  stopDuckVoiceTts();
+  stopTtsEngineOnly();
+  playMode = 'audio';
+  syncPlayModeButtons();
+
+  if (offlineChapterBlobUrl) {
+    try {
+      URL.revokeObjectURL(offlineChapterBlobUrl);
+    } catch {
+      // ignore
+    }
+    offlineChapterBlobUrl = null;
+  }
+  const blob = new Blob([mp3Bytes], { type: mimeType || 'audio/mpeg' });
+  offlineChapterBlobUrl = URL.createObjectURL(blob);
+
+  const audio = ensureMp3AudioEl();
+  audio.src = offlineChapterBlobUrl;
+  audio.playbackRate = playbackSpeed;
+  isPlaying = true;
+  setPlayerBuffering(false);
+  setPlayerStatus(`MP3 Offline 0ms · ${chapterTitle}`, 'playing');
+  void audio.play().catch(() => {
+    isPlaying = false;
+    setPlayerBuffering(false);
+    setPlayerStatus('Bấm nút Play để phát file MP3 offline.', 'error');
+  });
+}
+
+async function buildOrPlayOfflineChapterMp3(): Promise<void> {
+  const btn = document.getElementById('btn-bk-build-chapter-mp3') as HTMLButtonElement | null;
+  if (chapterMp3AbortCtrl) {
+    chapterMp3AbortCtrl.abort();
+    chapterMp3AbortCtrl = null;
+    endDownloadProgress();
+    if (btn) {
+      btn.classList.remove('is-danger', 'bk-btn-busy');
+    }
+    void refreshChapterMp3ButtonUi();
+    setPlayerStatus('Đã dừng tạo file MP3 chương.');
+    showStudioToast('Đã dừng tạo MP3 chương.', 'info', 2200);
+    return;
+  }
+
+  const targetBook = activeBook;
+  const targetChIdx = activeChapterIdx;
+  const ch = targetBook.chapters[targetChIdx];
+  if (!ch || ch.paragraphs.length === 0) {
+    showStudioToast('Chương này chưa có nội dung văn bản.', 'error');
+    return;
+  }
+
+  // Instant 0ms offline playback if already built for this chapter!
+  const existing = await loadOfflineChapterAudio(targetBook.id, targetChIdx);
+  if (existing && existing.mp3Bytes.byteLength > 256) {
+    playOfflineChapterBlob(existing.mp3Bytes, existing.mimeType, ch.title);
+    showStudioToast(`Đang phát MP3 Offline 0ms (${formatBytesHuman(existing.sizeBytes)}) — tua mượt không khựng!`, 'success', 3000);
+    return;
+  }
+
+  const ctrl = new AbortController();
+  chapterMp3AbortCtrl = ctrl;
+  if (btn) {
+    btn.classList.remove('active');
+    btn.classList.add('is-danger', 'bk-btn-busy');
+    btn.innerHTML = `${BK_SPINNER_SVG}<span>Dừng tạo MP3</span>`;
+  }
+
+  beginDownloadProgress(`Đang chuẩn bị tạo MP3 Offline cho "${ch.title}"...`);
+  setPlayerStatus(`Đang tổng hợp cả chương thành 1 file MP3 offline...`, 'loading');
+  const startedAt = Date.now();
+
+  try {
+    // 1. Collect chapter paragraphs (prefer Vietnamese translations if Auto-VI is ON)
+    const texts: string[] = [];
+    for (let i = 0; i < ch.paragraphs.length; i++) {
+      if (ctrl.signal.aborted) return;
+      const raw = ch.paragraphs[i];
+      if (!raw || !raw.trim()) continue;
+      if (autoTranslateToVi && !isLikelyVietnameseText(raw)) {
+        const key = `${targetBook.id}:${targetChIdx}:${i}`;
+        const cachedVi = translatedParagraphs.get(key);
+        if (cachedVi) {
+          texts.push(cachedVi);
+        } else {
+          const vi = await translateTextToVietnamese(raw);
+          if (ctrl.signal.aborted) return;
+          if (vi) {
+            translatedParagraphs.set(key, vi);
+            texts.push(vi);
+          } else {
+            texts.push(raw);
+          }
+        }
+      } else {
+        texts.push(raw);
+      }
+    }
+
+    const combinedText = texts.join('. ');
+    const resolvedVoice =
+      ttsVoicePref === 'piper-local-vi'
+        ? { voice: 'vi-VN-NamMinhNeural', displayName: 'Nam Minh' }
+        : resolveNeuralVoice(combinedText);
+    const chunks = splitForTtsSafeChunks(combinedText, 900);
+    if (chunks.length === 0) {
+      throw new Error('Không có văn bản hợp lệ để tạo MP3.');
+    }
+
+    const byteParts: Uint8Array[] = [];
+    let totalBytes = 0;
+
+    for (let i = 0; i < chunks.length; i++) {
+      if (ctrl.signal.aborted) return;
+      const chunk = chunks[i];
+      const res = await getOrPrefetchNeuralChunk(chunk, resolvedVoice.voice, true);
+      if (ctrl.signal.aborted) return;
+      if (!res.uri) {
+        throw new Error(res.err || `Không tạo được đoạn ${i + 1}/${chunks.length}`);
+      }
+      const bytes = base64DataUriToBytes(res.uri);
+      if (bytes && bytes.byteLength > 64) {
+        byteParts.push(bytes);
+        totalBytes += bytes.byteLength;
+      }
+
+      const elapsedMs = Date.now() - startedAt;
+      const avgPerChunk = elapsedMs / Math.max(1, i + 1);
+      const etaSec = Math.ceil(((chunks.length - (i + 1)) * avgPerChunk) / 1000);
+      updateDownloadProgress({
+        stage: `Đang tạo MP3 (${resolvedVoice.displayName}): đoạn ${i + 1}/${chunks.length} · ${formatBytesHuman(totalBytes)}`,
+        loadedBytes: totalBytes,
+        totalBytes: null,
+        percent: Math.round(((i + 1) / chunks.length) * 100),
+        elapsedMs,
+        etaSec: etaSec > 0 ? etaSec : 0,
+        speedBps: elapsedMs > 0 ? Math.round((totalBytes * 1000) / elapsedMs) : 0,
+      });
+    }
+
+    if (byteParts.length === 0 || totalBytes < 256) {
+      throw new Error('Dữ liệu MP3 sau khi ghép bị trống.');
+    }
+
+    // 2. Concatenate identical 24kHz 48kbps mono MPEG frames into 1 single gapless MP3 buffer!
+    const merged = new Uint8Array(totalBytes);
+    let offset = 0;
+    for (const part of byteParts) {
+      merged.set(part, offset);
+      offset += part.byteLength;
+    }
+
+    await saveOfflineChapterAudio({
+      key: `${targetBook.id}::${targetChIdx}::${resolvedVoice.voice}`,
+      bookId: targetBook.id,
+      chapterIdx: targetChIdx,
+      voice: resolvedVoice.voice,
+      chapterTitle: ch.title,
+      mp3Bytes: merged.buffer,
+      mimeType: 'audio/mpeg',
+      sizeBytes: totalBytes,
+      updatedAt: Date.now(),
+    });
+
+    endDownloadProgress();
+    showStudioToast(
+      `Đã tạo xong MP3 Offline cả chương (${formatBytesHuman(totalBytes)}) — phát 0ms không khựng!`,
+      'success',
+      4200
+    );
+    if (activeBook.id === targetBook.id && activeChapterIdx === targetChIdx) {
+      playOfflineChapterBlob(merged.buffer, 'audio/mpeg', ch.title);
+    }
+  } catch (err) {
+    if (!ctrl.signal.aborted) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setPlayerStatus(`[LỖI] Tạo MP3 chương thất bại: ${msg}`, 'error');
+      showStudioToast(`Tạo MP3 chương thất bại: ${msg.slice(0, 80)}`, 'error', 4400);
+    }
+  } finally {
+    if (chapterMp3AbortCtrl === ctrl) {
+      chapterMp3AbortCtrl = null;
+      endDownloadProgress();
+    }
+    if (btn) {
+      btn.classList.remove('is-danger', 'bk-btn-busy');
+    }
+    void refreshChapterMp3ButtonUi();
+  }
+}
+
+function warmUpActiveChapterTts(): void {
+  if (warmUpTimerHandle !== null) {
+    window.clearTimeout(warmUpTimerHandle);
+    warmUpTimerHandle = null;
+  }
+  if (isPlaying || activeNavView !== 'reader') return;
+  const bookRef = activeBook;
+  const chIdx = activeChapterIdx;
+  const pIdx = activeParagraphIdx;
+  const ch = bookRef.chapters[chIdx];
+  if (!ch || !ch.paragraphs[pIdx]) return;
+
+  warmUpTimerHandle = window.setTimeout(() => {
+    warmUpTimerHandle = null;
+    if (isPlaying || activeBook.id !== bookRef.id || activeChapterIdx !== chIdx) return;
+    const raw = ch.paragraphs[pIdx];
+    if (!raw || !raw.trim()) return;
+    let textToWarm = raw;
+    if (autoTranslateToVi && !isLikelyVietnameseText(raw)) {
+      const cachedVi = translatedParagraphs.get(`${bookRef.id}:${chIdx}:${pIdx}`);
+      if (!cachedVi) return; // wait until translation finishes
+      textToWarm = cachedVi;
+    }
+    const resolved = resolveNeuralVoice(textToWarm);
+    if (resolved.voice === 'piper-local-vi' && !piperInstalled) return;
+    const chunks = splitTtsChunksTurbo(textToWarm, true);
+    if (chunks.length > 0) {
+      // Silently pre-warm chunk 0 (and chunk 1 if same paragraph has a 2nd chunk!) -> 0ms Play start + 0ms mid-paragraph!
+      void getOrPrefetchNeuralChunk(chunks[0], resolved.voice, 10);
+      if (chunks.length > 1) {
+        void getOrPrefetchNeuralChunk(chunks[1], resolved.voice, 11);
+      }
+    }
+  }, 340);
+}
+
+interface PreparedTtsChunk {
+  uri: string | null;
+  audio: HTMLAudioElement | null;
+  err?: string;
+}
+
+// Shared cross-paragraph & cross-chapter lookahead cache (pre-fetched + pre-decoded HTMLAudioElement -> 0ms gap!)
+const ttsChunkPrefetchCache = new Map<string, Promise<PreparedTtsChunk>>();
+
+// 2-Lane Strictly-Ordered Concurrent Priority Queue for Edge Neural TTS:
+// Runs up to 2 parallel Keep-Alive WebSocket workers (fast stream-like throughput, zero burst throttling!)
+// and strictly honors numeric priority (lower priority number ALWAYS runs first so the current paragraph's
+// remaining chunks NEVER get starved by upcoming paragraphs!).
+const EDGE_TTS_MAX_CONCURRENCY = 2;
+interface EdgeTtsQueueTask {
+  priority: number; // 0 = playing now, 1..N = strict sequential lookahead, 10+ = pre-warm
+  seq: number;
+  sessionToken?: number;
+  run: () => Promise<void>;
+  cancel: () => void;
+}
+const edgeTtsQueue: EdgeTtsQueueTask[] = [];
+let edgeTtsActiveCount = 0;
+let edgeTtsTaskSeq = 0;
+
+function pumpEdgeTtsQueue(): void {
+  while (edgeTtsActiveCount < EDGE_TTS_MAX_CONCURRENCY && edgeTtsQueue.length > 0) {
+    // Always pick lowest priority (and earliest seq on ties)
+    let bestIdx = 0;
+    for (let i = 1; i < edgeTtsQueue.length; i++) {
+      const a = edgeTtsQueue[i];
+      const b = edgeTtsQueue[bestIdx];
+      if (a.priority < b.priority || (a.priority === b.priority && a.seq < b.seq)) {
+        bestIdx = i;
+      }
+    }
+    const next = edgeTtsQueue.splice(bestIdx, 1)[0];
+    if (next.sessionToken !== undefined && next.sessionToken !== ttsSessionToken) {
+      next.cancel();
+      continue;
+    }
+    edgeTtsActiveCount++;
+    void next
+      .run()
+      .finally(() => {
+        edgeTtsActiveCount = Math.max(0, edgeTtsActiveCount - 1);
+        pumpEdgeTtsQueue();
+      });
+  }
+}
+
+function scheduleEdgeTtsTask<T>(
+  priority: number,
+  work: () => Promise<T>,
+  cancelledFallback: T,
+  sessionToken?: number
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const task: EdgeTtsQueueTask = {
+      priority,
+      seq: ++edgeTtsTaskSeq,
+      sessionToken,
+      run: async () => {
+        try {
+          resolve(await work());
+        } catch (err) {
+          reject(err);
+        }
+      },
+      cancel: () => resolve(cancelledFallback),
+    };
+    edgeTtsQueue.push(task);
+    pumpEdgeTtsQueue();
+  });
+}
+
+function createPreloadedAudioEl(dataUri: string): HTMLAudioElement {
+  const audio = new Audio(dataUri);
+  audio.preload = 'auto';
+  const extAudio = audio as HTMLAudioElement & { preservesPitch?: boolean };
+  if ('preservesPitch' in extAudio) {
+    extAudio.preservesPitch = true;
+  }
+  try {
+    audio.load();
+  } catch {
+    // ignore
+  }
+  return audio;
+}
+
+async function fetchEdgeNeuralWithRetries(chunk: string, voice: string): Promise<PreparedTtsChunk> {
+  let lastErr = '';
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const uri = await invoke<string>('fetch_edge_neural_tts_audio', {
+        text: chunk,
+        voice,
+        rate: '+0%',
+        pitch: '+0Hz',
+      });
+      if (uri && uri.length > 64) {
+        return { uri, audio: createPreloadedAudioEl(uri) };
+      }
+      lastErr = 'Không nhận được dữ liệu MP3 từ Edge Neural';
+    } catch (e) {
+      lastErr = e instanceof Error ? e.message : String(e);
+    }
+    if (attempt < 2) {
+      await new Promise((r) => window.setTimeout(r, 320 * (attempt + 1)));
+    }
+  }
+  return { uri: null, audio: null, err: lastErr || 'Lỗi kết nối Edge Neural' };
+}
+
+function getOrPrefetchNeuralChunk(
+  chunk: string,
+  voice: string,
+  priority: number | boolean = 2,
+  sessionToken?: number
+): Promise<PreparedTtsChunk> {
+  const numPriority = typeof priority === 'boolean' ? (priority ? 0 : 2) : priority;
+  const clean = chunk.trim();
+  const key = `${voice}::${clean}`;
+  const existing = ttsChunkPrefetchCache.get(key);
+  if (existing) return existing;
+
+  // Keep cache bounded cleanly (max 18 pre-decoded chunks in RAM)
+  if (ttsChunkPrefetchCache.size >= 18) {
+    const oldestKey = ttsChunkPrefetchCache.keys().next().value;
+    if (oldestKey) ttsChunkPrefetchCache.delete(oldestKey);
+  }
+
+  const p = (async (): Promise<PreparedTtsChunk> => {
+    // 1. Check persistent IndexedDB offline audio cache FIRST -> 0ms instant hit, zero network!
+    const cachedUri = await loadCachedTtsAudioUri(voice, clean);
+    if (cachedUri) {
+      return { uri: cachedUri, audio: createPreloadedAudioEl(cachedUri) };
+    }
+
+    // 2. Local Piper ONNX CPU Engine (0ms network, ~100ms CPU)
+    if (voice === 'piper-local-vi') {
+      const piperRes = await synthesizePiperLocalChunk(clean);
+      if (piperRes.uri) {
+        void saveCachedTtsAudioUri(voice, clean, piperRes.uri);
+      } else {
+        ttsChunkPrefetchCache.delete(key);
+      }
+      return piperRes;
+    }
+
+    // 3. 2-Lane Concurrent Keep-Alive Edge Neural WSS (strict numeric priority order)
+    return scheduleEdgeTtsTask(
+      numPriority,
+      async () => {
+        const res = await fetchEdgeNeuralWithRetries(clean, voice);
+        if (res.uri) {
+          void saveCachedTtsAudioUri(voice, clean, res.uri);
+        } else {
+          ttsChunkPrefetchCache.delete(key);
+        }
+        return res;
+      },
+      { uri: null, audio: null, err: 'cancelled' },
+      sessionToken
+    );
+  })();
+
+  ttsChunkPrefetchCache.set(key, p);
+  return p;
 }
 
 async function requestFallbackGoogleTtsUri(chunk: string, lang: BookLanguage): Promise<string | null> {
@@ -601,17 +1274,31 @@ async function requestFallbackGoogleTtsUri(chunk: string, lang: BookLanguage): P
   }
 }
 
-async function playAudioDataUri(dataUri: string, token: number): Promise<boolean> {
+async function playAudioDataUri(
+  dataUri: string,
+  token: number,
+  preloadedEl?: HTMLAudioElement | null
+): Promise<boolean> {
   if (token !== ttsSessionToken || !isPlaying) return false;
   return new Promise<boolean>((resolve) => {
-    const audio = new Audio(dataUri);
+    const audio = preloadedEl || createPreloadedAudioEl(dataUri);
+    try {
+      audio.currentTime = 0;
+    } catch {
+      // ignore before metadata loaded
+    }
     audio.playbackRate = playbackSpeed;
-    // Preserve natural timbre when speeding up / slowing down
     const extAudio = audio as HTMLAudioElement & { preservesPitch?: boolean };
     if ('preservesPitch' in extAudio) {
       extAudio.preservesPitch = true;
     }
     ttsAudioEl = audio;
+    audio.onplaying = () => {
+      if (token === ttsSessionToken && isPlaying) {
+        setPlayerBuffering(false);
+        setParagraphLoadingUi(-1, false);
+      }
+    };
     audio.onended = () => {
       if (ttsAudioEl === audio) ttsAudioEl = null;
       resolve(true);
@@ -620,7 +1307,12 @@ async function playAudioDataUri(dataUri: string, token: number): Promise<boolean
       if (ttsAudioEl === audio) ttsAudioEl = null;
       resolve(false);
     };
-    void audio.play().catch(() => {
+    void audio.play().then(() => {
+      if (token === ttsSessionToken && isPlaying) {
+        setPlayerBuffering(false);
+        setParagraphLoadingUi(-1, false);
+      }
+    }).catch(() => {
       if (ttsAudioEl === audio) ttsAudioEl = null;
       resolve(false);
     });
@@ -647,74 +1339,139 @@ async function speakViaBrowserFallback(chunk: string, lang: BookLanguage): Promi
   });
 }
 
-async function speakSingleTextBlock(
-  text: string,
+async function playResolvedSegmentWithBackup(
+  chunkText: string,
+  resolved: { voice: string; lang: BookLanguage; displayName: string },
+  chunkPromise: Promise<PreparedTtsChunk>,
   token: number,
-  chapterLabel = ''
+  statusPrefix: string,
+  chapterLabel: string
 ): Promise<boolean> {
-  const clean = text.replace(/\s+/g, ' ').trim();
-  if (!clean) return true;
-  const resolved = resolveNeuralVoice(clean);
-  // Edge Neural TTS handles natural multi-sentence 420-char chunks smoothly with emotional cadence
-  const chunks = splitForTtsSafeChunks(clean, 420);
-  if (chunks.length === 0) return true;
-
-  // Prefetch 2 chunks ahead so playback transitions are continuous (0ms gap)
-  const prefetched = new Map<number, Promise<{ uri: string | null; err?: string }>>();
-  const ensurePrefetch = (idx: number) => {
-    if (idx < chunks.length && !prefetched.has(idx)) {
-      prefetched.set(idx, requestNeuralTtsDataUri(chunks[idx], resolved.voice));
+  let settledQuickly = false;
+  const spinTimer = window.setTimeout(() => {
+    if (!settledQuickly && token === ttsSessionToken && isPlaying) {
+      setPlayerBuffering(true);
+      setParagraphLoadingUi(activeParagraphIdx, true);
+      setPlayerStatus(
+        `Đang tạo giọng ${resolved.displayName}...${chapterLabel ? ` · ${chapterLabel}` : ''}`,
+        'loading'
+      );
     }
-  };
+  }, 150);
 
-  ensurePrefetch(0);
-  ensurePrefetch(1);
+  const neuralRes = await chunkPromise;
+  settledQuickly = true;
+  window.clearTimeout(spinTimer);
+  ttsChunkPrefetchCache.delete(`${resolved.voice}::${chunkText.trim()}`);
+  if (token !== ttsSessionToken || !isPlaying) return false;
 
-  for (let i = 0; i < chunks.length; i++) {
+  if (neuralRes.uri) {
+    setPlayerStatus(`${statusPrefix}${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'playing');
+    const ok = await playAudioDataUri(neuralRes.uri, token, neuralRes.audio);
     if (token !== ttsSessionToken || !isPlaying) return false;
-    ensurePrefetch(i + 1);
-    ensurePrefetch(i + 2);
+    if (ok) return true;
+  }
 
-    const neuralRes = await (prefetched.get(i) || requestNeuralTtsDataUri(chunks[i], resolved.voice));
-    prefetched.delete(i);
+  // BACKUP #1 (Offline CPU 0ms): Local Piper ONNX when Edge Neural fails / no internet!
+  if (resolved.voice !== 'piper-local-vi' && piperInstalled) {
+    setPlayerStatus(`[Dự phòng Piper CPU 0ms]${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'loading');
+    const piperRes = await synthesizePiperLocalChunk(chunkText);
     if (token !== ttsSessionToken || !isPlaying) return false;
+    if (piperRes.uri) {
+      setPlayerStatus(`Piper Offline (Backup CPU 0ms)${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'playing');
+      const ok = await playAudioDataUri(piperRes.uri, token, piperRes.audio);
+      if (token !== ttsSessionToken || !isPlaying) return false;
+      if (ok) return true;
+    }
+  }
 
-    if (neuralRes.uri) {
-      if (chapterLabel) {
-        setPlayerStatus(`${resolved.displayName} (Neural) · ${chapterLabel}`);
-      }
-      const ok = await playAudioDataUri(neuralRes.uri, token);
+  // BACKUP #2: cross-platform Google TTS
+  const reasonShort = neuralRes.err ? ` (${neuralRes.err.slice(0, 48)})` : '';
+  setPlayerStatus(`[Dự phòng Google TTS]${reasonShort}${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'loading');
+  const fallbackPieces = splitForTtsSafeChunks(chunkText, 168);
+  for (const sub of fallbackPieces) {
+    if (token !== ttsSessionToken || !isPlaying) return false;
+    const gUri = await requestFallbackGoogleTtsUri(sub, resolved.lang);
+    if (token !== ttsSessionToken || !isPlaying) return false;
+    if (gUri) {
+      const ok = await playAudioDataUri(gUri, token);
       if (token !== ttsSessionToken || !isPlaying) return false;
       if (ok) continue;
     }
-
-    // Fallback 1: cross-platform Google TTS (honestly report fallback instead of pretending Neural!)
-    const reasonShort = neuralRes.err ? ` (${neuralRes.err.slice(0, 48)})` : '';
-    setPlayerStatus(`[Dự phòng Google TTS]${reasonShort}${chapterLabel ? ` · ${chapterLabel}` : ''}`);
-    const fallbackPieces = splitForTtsSafeChunks(chunks[i], 168);
-    for (const sub of fallbackPieces) {
-      if (token !== ttsSessionToken || !isPlaying) return false;
-      const gUri = await requestFallbackGoogleTtsUri(sub, resolved.lang);
-      if (token !== ttsSessionToken || !isPlaying) return false;
-      if (gUri) {
-        const ok = await playAudioDataUri(gUri, token);
-        if (token !== ttsSessionToken || !isPlaying) return false;
-        if (ok) continue;
-      }
-      // Fallback 2: browser speechSynthesis
-      await speakViaBrowserFallback(sub, resolved.lang);
-    }
+    // BACKUP #3: browser speechSynthesis
+    setPlayerBuffering(false);
+    setParagraphLoadingUi(-1, false);
+    await speakViaBrowserFallback(sub, resolved.lang);
   }
   return token === ttsSessionToken && isPlaying;
 }
 
+async function speakSingleTextBlock(
+  text: string,
+  token: number,
+  chapterLabel = '',
+  fastFirst = false
+): Promise<boolean> {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return true;
+  const resolved = resolveNeuralVoice(clean);
+  const chunks = splitTtsChunksTurbo(clean, fastFirst);
+  if (chunks.length === 0) return true;
+
+  // Strictly ordered priorities: chunk 0 -> prio 0, chunk 1 -> prio 1, chunk 2 -> prio 2...
+  const promises = chunks.map((c, idx) =>
+    idx < 3 ? getOrPrefetchNeuralChunk(c, resolved.voice, idx, token) : null
+  );
+
+  for (let i = 0; i < chunks.length; i++) {
+    if (token !== ttsSessionToken || !isPlaying) return false;
+    // Keep 3 chunks lookahead strictly ahead of current chunk
+    for (let k = 1; k <= 3; k++) {
+      if (i + k < chunks.length && !promises[i + k]) {
+        promises[i + k] = getOrPrefetchNeuralChunk(chunks[i + k], resolved.voice, k, token);
+      }
+    }
+    const curPromise = promises[i] || getOrPrefetchNeuralChunk(chunks[i], resolved.voice, 0, token);
+    const engineTag = resolved.voice === 'piper-local-vi' ? 'CPU 0ms Offline' : 'Neural';
+    const ok = await playResolvedSegmentWithBackup(
+      chunks[i],
+      resolved,
+      curPromise,
+      token,
+      `${resolved.displayName} (${engineTag})`,
+      chapterLabel
+    );
+    if (!ok) return false;
+  }
+  return token === ttsSessionToken && isPlaying;
+}
+
+interface TtsPipelineSegment {
+  chIdx: number;
+  pIdx: number;
+  totalP: number;
+  chTitle: string;
+  text: string;
+  resolved: { voice: string; lang: BookLanguage; displayName: string };
+  promise: Promise<PreparedTtsChunk> | null;
+  ready: boolean;
+}
+
+/**
+ * 3-Worker Multi-Threaded Producer-Consumer Audiobook Pipeline:
+ * - Worker 1 (Translation Producer): independently translates paragraphs N+1..N+8 in parallel batches.
+ * - Worker 2 (TTS Audio Producer): runs 2 concurrent Keep-Alive TTS lanes keeping a 4-segment
+ *   pre-decoded audio buffer strictly ordered ahead of playCursor (NEVER starves current paragraph!).
+ * - Worker 3 (Audio Consumer): plays pre-decoded HTMLAudioElements back-to-back with 0ms gap!
+ */
 async function runTtsLoop(startParagraphIdx: number): Promise<void> {
   stopDuckVoiceTts();
   stopMp3EngineOnly();
   stopTtsEngineOnly();
 
-  const chapter = activeBook.chapters[activeChapterIdx];
-  if (!chapter || chapter.paragraphs.length === 0) {
+  const bookRef = activeBook;
+  const startCh = bookRef.chapters[activeChapterIdx];
+  if (!startCh || startCh.paragraphs.length === 0) {
     setPlayerStatus('Chương này chưa có nội dung chữ để đọc.');
     return;
   }
@@ -723,46 +1480,275 @@ async function runTtsLoop(startParagraphIdx: number): Promise<void> {
   syncPlayModeButtons();
   isPlaying = true;
   const myToken = ++ttsSessionToken;
-  activeParagraphIdx = Math.max(0, Math.min(chapter.paragraphs.length - 1, startParagraphIdx));
-  updatePlayButtonUi();
+  activeParagraphIdx = Math.max(0, Math.min(startCh.paragraphs.length - 1, startParagraphIdx));
+  setPlayerBuffering(true);
+  highlightActiveParagraph(activeParagraphIdx);
+  setParagraphLoadingUi(activeParagraphIdx, true);
+  setPlayerStatus(`Đang khởi tạo đa luồng giọng ${NEURAL_VOICE_LABELS[ttsVoicePref]}...`, 'loading');
+
+  // --- WORKER 1: INDEPENDENT TRANSLATION PRODUCER (deduplicated per paragraph + parallel batching) ---
+  const paraTextPromises = new Map<string, Promise<string>>();
+
+  const getTranslatedParagraphText = (chIdx: number, pIdx: number): Promise<string> => {
+    const k = `${chIdx}:${pIdx}`;
+    const existing = paraTextPromises.get(k);
+    if (existing) return existing;
+
+    const ch = bookRef.chapters[chIdx];
+    const raw = ch?.paragraphs[pIdx] || '';
+    if (!raw.trim() || !autoTranslateToVi || isLikelyVietnameseText(raw)) {
+      const p = Promise.resolve(raw);
+      paraTextPromises.set(k, p);
+      return p;
+    }
+    const cacheKey = `${bookRef.id}:${chIdx}:${pIdx}`;
+    const cached = translatedParagraphs.get(cacheKey);
+    if (cached) {
+      const p = Promise.resolve(cached);
+      paraTextPromises.set(k, p);
+      return p;
+    }
+
+    const p = translateTextToVietnamese(raw).then((vi) => {
+      if (vi && myToken === ttsSessionToken) {
+        translatedParagraphs.set(cacheKey, vi);
+        if (activeBook.id === bookRef.id && activeChapterIdx === chIdx) {
+          updateRenderedParagraphDom(pIdx, raw, vi);
+        }
+        return vi;
+      }
+      return raw;
+    });
+    paraTextPromises.set(k, p);
+    return p;
+  };
+
+  // Batch translation background runner (stays 6 paragraphs ahead of playback independently of TTS!)
+  const pretranslateAhead = (fromChIdx: number, fromPIdx: number): void => {
+    if (!autoTranslateToVi) return;
+    const ch = bookRef.chapters[fromChIdx];
+    if (!ch) return;
+    const batchIdxs: number[] = [];
+    for (let i = fromPIdx; i < Math.min(ch.paragraphs.length, fromPIdx + 6); i++) {
+      const k = `${fromChIdx}:${i}`;
+      const raw = ch.paragraphs[i];
+      if (!raw || !raw.trim() || isLikelyVietnameseText(raw)) continue;
+      if (translatedParagraphs.has(`${bookRef.id}:${fromChIdx}:${i}`) || paraTextPromises.has(k)) continue;
+      batchIdxs.push(i);
+      if (batchIdxs.length >= 4) break;
+    }
+    if (batchIdxs.length === 0) return;
+
+    const SEP = '\n\n[[P_SPLIT]]\n\n';
+    const joined = batchIdxs.map((i) => ch.paragraphs[i]).join(SEP);
+    const batchPromise = translateTextToVietnamese(joined).then((out) => {
+      const parts = out ? out.split(/\s*\[\[\s*P_SPLIT\s*\]\]\s*/i).map((s) => s.trim()) : [];
+      return parts.length === batchIdxs.length ? parts : null;
+    });
+
+    for (let j = 0; j < batchIdxs.length; j++) {
+      const pIdx = batchIdxs[j];
+      const raw = ch.paragraphs[pIdx];
+      const k = `${fromChIdx}:${pIdx}`;
+      const cacheKey = `${bookRef.id}:${fromChIdx}:${pIdx}`;
+      const p = batchPromise.then(async (parts) => {
+        if (myToken !== ttsSessionToken) return raw;
+        const vi = parts?.[j] || (await translateTextToVietnamese(raw));
+        if (vi) {
+          translatedParagraphs.set(cacheKey, vi);
+          if (activeBook.id === bookRef.id && activeChapterIdx === fromChIdx) {
+            updateRenderedParagraphDom(pIdx, raw, vi);
+          }
+          return vi;
+        }
+        return raw;
+      });
+      paraTextPromises.set(k, p);
+    }
+  };
+
+  // --- WORKER 2: STRICTLY-ORDERED SEGMENT PRODUCER (Lookahead Buffer = 4 full audio chunks!) ---
+  const LOOKAHEAD_SEGMENTS = 4;
+  const segments: TtsPipelineSegment[] = [];
+  let prodChIdx = activeChapterIdx;
+  let prodPIdx = activeParagraphIdx;
+  let prodIsFirstPara = true;
+  let prodDone = false;
+  let prodBuilding = false;
+  let playCursor = 0;
+
+  const advanceProducerPointer = (): boolean => {
+    while (prodChIdx < bookRef.chapters.length) {
+      const ch = bookRef.chapters[prodChIdx];
+      if (ch && prodPIdx < ch.paragraphs.length) return true;
+      prodChIdx += 1;
+      prodPIdx = 0;
+    }
+    prodDone = true;
+    return false;
+  };
+
+  const scheduleBufferFetches = (): void => {
+    if (myToken !== ttsSessionToken || !isPlaying) return;
+    const limit = Math.min(segments.length, playCursor + LOOKAHEAD_SEGMENTS);
+    for (let idx = playCursor; idx < limit; idx++) {
+      const seg = segments[idx];
+      if (!seg.promise) {
+        // Strict sequential priority: 0 = playing now, 1 = very next chunk, 2 = next+1, 3 = next+2!
+        const relPriority = idx - playCursor;
+        const p = getOrPrefetchNeuralChunk(seg.text, seg.resolved.voice, relPriority, myToken);
+        seg.promise = p;
+        void p.then((res) => {
+          if (res.uri) seg.ready = true;
+        });
+      }
+    }
+  };
+
+  const ensureSegmentsAhead = async (targetLen = playCursor + LOOKAHEAD_SEGMENTS + 1): Promise<void> => {
+    if (prodBuilding) return;
+    prodBuilding = true;
+    try {
+      while (
+        myToken === ttsSessionToken &&
+        isPlaying &&
+        !prodDone &&
+        segments.length < targetLen
+      ) {
+        if (!advanceProducerPointer()) break;
+        const cIdx = prodChIdx;
+        const pIdx = prodPIdx;
+        const ch = bookRef.chapters[cIdx];
+        prodPIdx += 1;
+
+        // Kick off independent background batch translation 6 paragraphs ahead!
+        pretranslateAhead(cIdx, pIdx + 1);
+
+        const paraText = await getTranslatedParagraphText(cIdx, pIdx);
+        if (myToken !== ttsSessionToken || !isPlaying) break;
+
+        const clean = paraText.replace(/\s+/g, ' ').trim();
+        if (!clean) continue;
+        const resolved = resolveNeuralVoice(clean);
+        const chunks = splitTtsChunksTurbo(clean, prodIsFirstPara);
+        prodIsFirstPara = false;
+
+        for (const chunkText of chunks) {
+          segments.push({
+            chIdx: cIdx,
+            pIdx,
+            totalP: ch.paragraphs.length,
+            chTitle: ch.title,
+            text: chunkText,
+            resolved,
+            promise: null,
+            ready: false,
+          });
+        }
+        // Immediately dispatch 2-lane TTS fetches as soon as chunks are added!
+        scheduleBufferFetches();
+      }
+    } finally {
+      prodBuilding = false;
+    }
+  };
+
+  // --- WORKER 3: GAPLESS AUDIO CONSUMER LOOP ---
+  let lastRenderedChIdx = activeChapterIdx;
+  let lastHighlightedPIdx = -1;
 
   while (myToken === ttsSessionToken && isPlaying) {
-    const ch = activeBook.chapters[activeChapterIdx];
-    if (!ch) break;
-    if (activeParagraphIdx >= ch.paragraphs.length) {
-      if (activeChapterIdx + 1 < activeBook.chapters.length) {
-        activeChapterIdx += 1;
-        activeParagraphIdx = 0;
-        renderActiveChapter();
-        persistCurrentProgress();
-        continue;
-      } else {
+    // Ensure current segment exists
+    if (playCursor >= segments.length) {
+      if (prodDone) {
         isPlaying = false;
-        updatePlayButtonUi();
+        setPlayerBuffering(false);
         highlightActiveParagraph(-1);
         setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
         break;
       }
+      await ensureSegmentsAhead(playCursor + 1);
+      if (myToken !== ttsSessionToken || !isPlaying) break;
+      if (playCursor >= segments.length) {
+        if (prodDone) {
+          isPlaying = false;
+          setPlayerBuffering(false);
+          highlightActiveParagraph(-1);
+          setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
+        }
+        break;
+      }
     }
 
-    const totalP = ch.paragraphs.length;
-    const paraText = ch.paragraphs[activeParagraphIdx];
-    const voiceInfo = resolveNeuralVoice(paraText);
-    highlightActiveParagraph(activeParagraphIdx);
-    setPlayerStatus(`${voiceInfo.displayName} (Neural) · ${ch.title}`);
-    setPlayerTime(`Đoạn ${activeParagraphIdx + 1} / ${totalP}`);
-    setSeekPercent(((activeParagraphIdx + 1) / Math.max(1, totalP)) * 100);
-    persistCurrentProgress();
+    // Fire-and-forget Producer top-up so next 4 chunks + next 6 translations run IN PARALLEL while we play!
+    scheduleBufferFetches();
+    void ensureSegmentsAhead();
 
-    const ok = await speakSingleTextBlock(paraText, myToken, ch.title);
+    const seg = segments[playCursor];
+
+    // Switch rendered chapter seamlessly when consumer crosses chapter boundary
+    if (seg.chIdx !== lastRenderedChIdx) {
+      lastRenderedChIdx = seg.chIdx;
+      activeChapterIdx = seg.chIdx;
+      activeParagraphIdx = seg.pIdx;
+      renderActiveChapter();
+      persistCurrentProgress();
+    }
+
+    if (seg.pIdx !== lastHighlightedPIdx || seg.chIdx !== activeChapterIdx) {
+      lastHighlightedPIdx = seg.pIdx;
+      activeParagraphIdx = seg.pIdx;
+      highlightActiveParagraph(seg.pIdx);
+      setPlayerTime(`Đoạn ${seg.pIdx + 1} / ${seg.totalP}`);
+      setSeekPercent(((seg.pIdx + 1) / Math.max(1, seg.totalP)) * 100);
+      persistCurrentProgress();
+    }
+
+    // Count how many upcoming chunks are already pre-decoded in buffer
+    let readyAhead = 0;
+    const aheadEnd = Math.min(segments.length, playCursor + LOOKAHEAD_SEGMENTS);
+    for (let k = playCursor + 1; k < aheadEnd; k++) {
+      if (segments[k].ready) readyAhead++;
+    }
+    const engineTag = seg.resolved.voice === 'piper-local-vi' ? 'CPU 0ms Offline' : 'Neural';
+    const bufTag = readyAhead > 0 ? ` · Đệm ${readyAhead}/${LOOKAHEAD_SEGMENTS - 1}` : '';
+
+    const curPromise =
+      seg.promise || getOrPrefetchNeuralChunk(seg.text, seg.resolved.voice, 0, myToken);
+
+    const ok = await playResolvedSegmentWithBackup(
+      seg.text,
+      seg.resolved,
+      curPromise,
+      myToken,
+      `${seg.resolved.displayName} (${engineTag}${bufTag})`,
+      seg.chTitle
+    );
     if (!ok || myToken !== ttsSessionToken || !isPlaying) break;
-    activeParagraphIdx += 1;
+
+    playCursor += 1;
   }
 }
 
 function ensureMp3AudioEl(): HTMLAudioElement {
   if (!mp3AudioEl) {
     mp3AudioEl = new Audio();
+    mp3AudioEl.addEventListener('loadstart', () => {
+      if (playMode === 'audio' && isPlaying) setPlayerBuffering(true);
+    });
+    mp3AudioEl.addEventListener('waiting', () => {
+      if (playMode === 'audio' && isPlaying) {
+        setPlayerBuffering(true);
+        setPlayerStatus('Đang tải đệm luồng Audio MP3...', 'loading');
+      }
+    });
+    mp3AudioEl.addEventListener('playing', () => {
+      if (playMode === 'audio' && isPlaying) {
+        setPlayerBuffering(false);
+        const track = activeBook.audioTracks?.[activeAudioTrackIdx];
+        if (track) setPlayerStatus(`Đang phát Audio · ${track.title}`, 'playing');
+      }
+    });
     mp3AudioEl.addEventListener('timeupdate', () => {
       if (!mp3AudioEl || playMode !== 'audio') return;
       const dur = mp3AudioEl.duration || 0;
@@ -778,6 +1764,9 @@ function ensureMp3AudioEl(): HTMLAudioElement {
         void playAudioTrack(activeAudioTrackIdx, 0);
       } else {
         isPlaying = false;
+        isBuffering = false;
+        setPlayerLoadingLine(false);
+        setPlayerStateIndicator('idle');
         updatePlayButtonUi();
         setPlayerStatus('Đã phát hết danh sách chương Audio.');
       }
@@ -785,8 +1774,12 @@ function ensureMp3AudioEl(): HTMLAudioElement {
     mp3AudioEl.addEventListener('error', () => {
       if (playMode !== 'audio') return;
       isPlaying = false;
+      isBuffering = false;
+      setPlayerLoadingLine(false);
       updatePlayButtonUi();
-      setPlayerStatus('[LỖI] Không phát được luồng Audio MP3 này. Thử chuyển chương hoặc dùng chế độ TTS.');
+      const errMsg = '[LỖI] Không phát được luồng Audio MP3 này. Thử chuyển chương hoặc dùng chế độ TTS.';
+      setPlayerStatus(errMsg, 'error');
+      showStudioToast('Không tải được file MP3 này — bạn có thể bấm chuyển sang TTS để nghe ngay.', 'error', 4200);
     });
   }
   return mp3AudioEl;
@@ -796,6 +1789,7 @@ async function playAudioTrack(trackIdx: number, startSec = 0): Promise<void> {
   const tracks = activeBook.audioTracks || [];
   if (tracks.length === 0) {
     setPlayerStatus('Cuốn này chưa nạp Audio MP3. Bấm "Nạp Audio Thật" hoặc dùng giọng đọc Neural TTS.');
+    showStudioToast('Cuốn này chưa có link MP3 — hãy bấm "Nạp Audio Thật" hoặc chuyển sang TTS.', 'info');
     return;
   }
 
@@ -823,15 +1817,17 @@ async function playAudioTrack(trackIdx: number, startSec = 0): Promise<void> {
   }
 
   isPlaying = true;
-  updatePlayButtonUi();
-  setPlayerStatus(`Đang phát Audio · ${track.title}`);
+  setPlayerBuffering(true);
+  setPlayerStatus(`Đang kết nối Audio MP3 · ${track.title}...`, 'loading');
   try {
     await audio.play();
+    setPlayerBuffering(false);
+    setPlayerStatus(`Đang phát Audio · ${track.title}`, 'playing');
     persistCurrentProgress();
   } catch {
     isPlaying = false;
-    updatePlayButtonUi();
-    setPlayerStatus('Trình duyệt tạm chặn tự phát. Bấm lại nút Play để nghe.');
+    setPlayerBuffering(false);
+    setPlayerStatus('Trình duyệt tạm chặn tự phát. Bấm lại nút Play để nghe.', 'error');
   }
 }
 
@@ -996,27 +1992,61 @@ function setActiveCategory(cat: BookCategory): void {
   switchNavView('shelf');
 }
 
+function persistBookToOfflineShelf(book: BookItem): void {
+  const stamped: BookItem = { ...book, addedAt: book.addedAt || Date.now() };
+  runtimeFullBookCache.set(stamped.id, stamped);
+  userBooks = [stamped, ...userBooks.filter((x) => x.id !== stamped.id)];
+  void saveUserBook(stamped);
+  renderLibraryList();
+  renderOnlineResults();
+}
+
 function renderLibraryList(): void {
   updateRailCounts();
   const container = document.getElementById('bk-library-list');
+  const subEl = document.getElementById('bk-library-sub');
+  if (subEl) {
+    subEl.textContent =
+      userBooks.length > 0
+        ? `Đang lưu ${userBooks.length} cuốn offline trên máy — bấm vào sách bất kỳ để mở tức thì 0ms và đọc tiếp đúng vị trí cũ.`
+        : 'Sách bạn tải từ Kho Online hoặc nạp từ file .EPUB / .TXT đều được lưu cứng trên máy — mở đọc & nghe tức thì 0ms không cần tải lại.';
+  }
   if (!container) return;
   if (userBooks.length === 0) {
     container.innerHTML =
-      '<div class="bk-status-line" style="grid-column: 1 / -1; padding: 8px 2px;">Tủ sách cá nhân đang trống. Hãy kéo thả file .EPUB / .TXT / .MD ở khung trên hoặc bấm "Lưu Tủ" khi đang đọc sách.</div>';
+      '<div class="bk-status-line" style="grid-column: 1 / -1; padding: 8px 2px;">Tủ sách offline đang trống. Vào Kho Online bấm "Tải về Tủ" hoặc kéo thả file .EPUB / .TXT ở khung trên để lưu về máy đọc dần!</div>';
     return;
   }
+
+  const allProg = loadAllBookProgress();
+  const srcLabels: Record<BookItem['source'], string> = {
+    curated: 'Tinh tuyển',
+    wikibooks: 'Wikibooks VI',
+    voer: 'VOER VN',
+    wikisource: 'Wikisource VI',
+    archive_vi: 'Archive Việt',
+    gutenberg: 'Gutenberg',
+    librivox: 'LibriVox MP3',
+    archive: 'Archive Audio',
+    local: 'File máy tính',
+  };
 
   container.innerHTML = userBooks
     .map((b) => {
       const isActive = b.id === activeBook.id;
       const stats = getBookWordCountAndMinutes(b);
+      const prog = allProg[b.id];
+      const chTotal = Math.max(1, b.chapters.length);
+      const chCur = prog ? Math.min(chTotal, (prog.chapterIdx || 0) + 1) : 1;
+      const pct = prog ? Math.min(100, Math.round((chCur / chTotal) * 100)) : 0;
       return `
         <div class="bk-card ${isActive ? 'active' : ''}" data-open-user-book="${escHtml(b.id)}">
           <span class="bk-card-spine" style="background: ${escHtml(b.coverAccent || '#2563eb')};"></span>
           <div class="bk-card-body">
-            <div class="bk-card-title">${escHtml(b.title)}</div>
-            <div class="bk-card-meta">${escHtml(b.author)} · ${b.chapters.length} chương · ~${stats.minutes} phút nghe</div>
+            <div class="bk-card-title">${escHtml(b.title)} <span class="bk-lang-tag" style="margin-left: 4px; font-size: 9px;">OFFLINE</span></div>
+            <div class="bk-card-meta">${escHtml(srcLabels[b.source] || b.source)} · ${b.chapters.length} chương · ~${stats.minutes}p nghe${prog ? ` · Đang ở ch.${chCur}/${chTotal} (${pct}%)` : ''}</div>
           </div>
+          <button class="bk-btn-subtle" type="button" data-listen-user-book="${escHtml(b.id)}" style="padding: 4px 8px; font-size: 11px; flex-shrink: 0;" title="Mở &amp; Nghe Sách Nói ngay">Nghe</button>
           <button class="bk-icon-btn bk-icon-btn-close" type="button" data-del-user-book="${escHtml(b.id)}" title="Xóa sách khỏi tủ">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
           </button>
@@ -1027,9 +2057,22 @@ function renderLibraryList(): void {
 
   container.querySelectorAll<HTMLElement>('[data-open-user-book]').forEach((card) => {
     card.addEventListener('click', (ev) => {
-      if ((ev.target as HTMLElement).closest('[data-del-user-book]')) return;
+      if ((ev.target as HTMLElement).closest('[data-del-user-book], [data-listen-user-book]')) return;
       const found = userBooks.find((x) => x.id === card.dataset.openUserBook);
       if (found) openBook(found, true);
+    });
+  });
+
+  container.querySelectorAll<HTMLButtonElement>('[data-listen-user-book]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const found = userBooks.find((x) => x.id === btn.dataset.listenUserBook);
+      if (!found) return;
+      openBook(found, true);
+      if (found.audioTracks && found.audioTracks.length > 0 && found.source === 'librivox') {
+        void playAudioTrack(activeAudioTrackIdx, 0);
+      } else {
+        void runTtsLoop(activeParagraphIdx);
+      }
     });
   });
 
@@ -1039,7 +2082,9 @@ function renderLibraryList(): void {
       if (!id) return;
       await deleteUserBook(id);
       userBooks = userBooks.filter((x) => x.id !== id);
+      runtimeFullBookCache.delete(id);
       renderLibraryList();
+      renderOnlineResults();
     });
   });
 }
@@ -1093,73 +2138,262 @@ function renderOnlineResults(): void {
     return;
   }
   const accentMap: Record<OnlineProvider, string> = {
+    wikibooks: '#0284c7',
+    voer: '#059669',
+    wikisource: '#0f766e',
+    archive_vi: '#e11d48',
     gutenberg: '#2563eb',
     librivox: '#ea580c',
-    wikisource: '#0f766e',
     archive: '#7c3aed',
   };
 
   container.innerHTML = onlineResults
-    .map(
-      (r, idx) => `
-      <button class="bk-card" type="button" data-open-online-idx="${idx}">
+    .map((r, idx) => {
+      const savedCopy = userBooks.find((u) => u.id === r.id);
+      return `
+      <div class="bk-card" data-open-online-idx="${idx}" role="button" tabindex="0">
         <span class="bk-card-spine" style="background: ${accentMap[r.source]};"></span>
         <div class="bk-card-body">
-          <div class="bk-card-title">${escHtml(r.title)}</div>
+          <div class="bk-card-title">${escHtml(r.title)} <span class="bk-lang-tag" style="margin-left: 4px; font-size: 9px;">${r.language === 'vi' ? 'VI' : 'EN -> Tự Dịch VI'}</span></div>
           <div class="bk-card-meta">${escHtml(r.author)} · ${escHtml(r.subtitle)}</div>
         </div>
-      </button>
+        ${
+          savedCopy
+            ? `<button class="bk-btn-subtle active" type="button" data-open-saved-idx="${idx}" style="padding: 4px 8px; font-size: 11px; flex-shrink: 0; border-color: rgba(16,185,129,0.5); color: #10b981;" title="Đã lưu sẵn trên máy (${savedCopy.chapters.length} chương) — mở tức thì 0ms">Đã Lưu (${savedCopy.chapters.length}ch)</button>`
+            : `<button class="bk-btn-subtle" type="button" data-save-online-idx="${idx}" style="padding: 4px 8px; font-size: 11px; flex-shrink: 0;" title="Tải toàn bộ cuốn này lưu thẳng vào Tủ Của Tôi để đọc offline sau">Tải về Tủ</button>`
+        }
+      </div>
+    `;
+    })
+    .join('');
+
+  container.querySelectorAll<HTMLElement>('[data-open-online-idx]').forEach((card) => {
+    card.addEventListener('click', (ev) => {
+      const saveBtn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-save-online-idx]');
+      const idx = Number(card.dataset.openOnlineIdx);
+      const item = onlineResults[idx];
+      if (!item) return;
+      if (saveBtn) {
+        void openOnlineSearchResult(item, false, card, saveBtn);
+        return;
+      }
+      const actionBtn = card.querySelector<HTMLButtonElement>('button');
+      void openOnlineSearchResult(item, true, card, actionBtn);
+    });
+  });
+}
+
+function renderOnlineSearchSkeletons(): void {
+  const container = document.getElementById('bk-online-results');
+  if (!container) return;
+  container.innerHTML = Array.from({ length: 6 })
+    .map(
+      () => `
+      <div class="bk-skeleton-card" aria-hidden="true">
+        <span class="bk-skel-spine"></span>
+        <div class="bk-skel-lines">
+          <div class="bk-skel-line" style="width: 72%;"></div>
+          <div class="bk-skel-line" style="width: 48%; height: 9px;"></div>
+        </div>
+      </div>
     `
     )
     .join('');
-
-  container.querySelectorAll<HTMLButtonElement>('[data-open-online-idx]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.openOnlineIdx);
-      const item = onlineResults[idx];
-      if (item) void openOnlineSearchResult(item);
-    });
-  });
 }
 
 async function runOnlineSearch(): Promise<void> {
   const input = document.getElementById('bk-online-query') as HTMLInputElement | null;
   const statusEl = document.getElementById('bk-online-status');
+  const searchBtn = document.getElementById('btn-bk-online-search') as HTMLButtonElement | null;
+  const container = document.getElementById('bk-online-results');
   const query = input?.value.trim() || '';
+  const mySeq = ++onlineSearchSeq;
 
-  if (statusEl) statusEl.textContent = `Đang tìm trên ${activeProvider.toUpperCase()}...`;
+  const providerLabels: Record<OnlineProvider, string> = {
+    wikibooks: 'Wikibooks Tiếng Việt (Sách & Giáo trình mở)',
+    voer: 'VOER — Học Liệu Mở Đại Học Việt Nam',
+    wikisource: 'Wikisource Tiếng Việt',
+    archive_vi: 'Kho Sách & Audio Tiếng Việt (Archive.org)',
+    gutenberg: 'Project Gutenberg (70k+ · Tự Dịch Việt)',
+    librivox: 'LibriVox Sách Nói MP3',
+    archive: 'Internet Archive Audio Quốc Tế',
+  };
+
+  setButtonBusy(searchBtn, true, 'Đang tìm...');
+  renderOnlineSearchSkeletons();
+  if (statusEl) {
+    statusEl.className = 'bk-status-line is-loading';
+    statusEl.innerHTML = `${BK_SPINNER_SVG}<span>Đang tìm trên ${escHtml(providerLabels[activeProvider])}...</span>`;
+  }
+
   try {
-    if (activeProvider === 'gutenberg') {
-      onlineResults = await searchGutenbergBooks(query || 'economics');
-    } else if (activeProvider === 'librivox') {
-      onlineResults = await searchLibriVoxAudiobooks(query || 'Meditations');
+    let found: OnlineSearchResult[] = [];
+    if (activeProvider === 'wikibooks') {
+      found = await searchWikibooksVi(query || 'Kinh tế');
+    } else if (activeProvider === 'voer') {
+      found = await searchVoerVi(query || 'Kinh tế');
     } else if (activeProvider === 'wikisource') {
-      onlineResults = await searchWikisourceVi(query || 'Việt Nam sử lược');
+      found = await searchWikisourceVi(query || 'Việt Nam sử lược');
+    } else if (activeProvider === 'archive_vi') {
+      found = await searchArchiveVietnameseBooks(query);
+    } else if (activeProvider === 'gutenberg') {
+      found = await searchGutenbergBooks(query || 'economics');
+    } else if (activeProvider === 'librivox') {
+      found = await searchLibriVoxAudiobooks(query || 'Meditations');
     } else {
-      onlineResults = await searchArchiveAudiobooks(query || 'psychology');
+      found = await searchArchiveAudiobooks(query || 'psychology');
     }
 
+    if (mySeq !== onlineSearchSeq) return;
+    onlineResults = found;
+
     if (statusEl) {
+      statusEl.className = 'bk-status-line';
       statusEl.textContent =
         onlineResults.length > 0
-          ? `Tìm thấy ${onlineResults.length} đầu sách. Bấm vào cuốn bất kỳ để nạp đọc và nghe.`
-          : 'Không tìm thấy kết quả khớp. Hãy thử từ khóa ngắn hoặc tiếng Anh.';
+          ? `Tìm thấy ${onlineResults.length} đầu sách trên ${providerLabels[activeProvider]}. Bấm vào cuốn bất kỳ để tải & mở đọc ngay.`
+          : 'Không tìm thấy kết quả khớp. Thử từ khóa Tiếng Việt ngắn gọn hơn (vd: Kinh tế, Tâm lý, Binh pháp, Sử lược) hoặc đổi nguồn.';
     }
     renderOnlineResults();
   } catch (err) {
+    if (mySeq !== onlineSearchSeq) return;
+    const msg = err instanceof Error ? err.message : String(err);
     if (statusEl) {
-      statusEl.textContent = `[LỖI MẠNG] Không kết nối được nguồn ${activeProvider}: ${err instanceof Error ? err.message : String(err)}`;
+      statusEl.className = 'bk-status-line is-error';
+      statusEl.textContent = `[LỖI MẠNG] Không kết nối được nguồn ${providerLabels[activeProvider]}: ${msg}`;
+    }
+    if (container) {
+      container.innerHTML = `
+        <div class="bk-empty-error">
+          <div class="bk-empty-error-left">
+            <span class="bk-empty-error-icon">${BK_TOAST_ICONS.error}</span>
+            <div>
+              <div class="bk-empty-error-title">Không kết nối được ${escHtml(providerLabels[activeProvider])}</div>
+              <div class="bk-empty-error-sub">${escHtml(msg)} — Kiểm tra lại mạng hoặc bấm Thử lại / đổi sang nguồn khác ở trên.</div>
+            </div>
+          </div>
+          <button id="btn-bk-online-retry" class="bk-btn-subtle" type="button">Thử lại</button>
+        </div>
+      `;
+      document.getElementById('btn-bk-online-retry')?.addEventListener('click', () => {
+        void runOnlineSearch();
+      });
+    }
+    showStudioToast(`Lỗi tìm kiếm trên ${activeProvider}: ${msg.slice(0, 72)}`, 'error', 4200);
+  } finally {
+    if (mySeq === onlineSearchSeq) {
+      setButtonBusy(searchBtn, false);
     }
   }
 }
 
-async function openOnlineSearchResult(item: OnlineSearchResult): Promise<void> {
+function inferBookCategoryFromTitle(title: string, fallback: Exclude<BookCategory, 'all'>): Exclude<BookCategory, 'all'> {
+  const s = (title || '').toLowerCase();
+  if (/marketing|quảng cáo|thương hiệu|truyền thông|seo|content/.test(s)) return 'marketing';
+  if (/bán hàng|sales|thuyết phục|đàm phán|chốt/.test(s)) return 'sales';
+  if (/kinh tế|tài chính|tiền tệ|đầu tư|ngân hàng|thị trường|vĩ mô|vi mô/.test(s)) return 'economics';
+  if (/tâm lý|cảm xúc|não bộ|hành vi|nhận thức|tư duy/.test(s)) return 'psychology';
+  if (/kinh doanh|quản trị|doanh nghiệp|khởi nghiệp|chiến lược|lãnh đạo|binh pháp/.test(s)) return 'business';
+  if (/lập trình|máy tính|công nghệ|khoa học|vật lý|toán|hóa học|sinh học|python|javascript|ai/.test(s)) return 'tech_science';
+  if (/sử|lịch sử|vĩ nhân|tiểu sử|chính phủ|đế quốc|chiến tranh|danh nhân|mỹ|việt nam/.test(s)) return 'biographies';
+  return fallback;
+}
+
+function attachPairedTextToRunningAudioBook(
+  targetBook: BookItem,
+  opts: { gutenbergId?: number; archiveIdentifier?: string }
+): void {
+  void fetchPairedFullTextForAudioBook({
+    title: targetBook.title,
+    language: targetBook.language,
+    gutenbergId: opts.gutenbergId,
+    archiveIdentifier: opts.archiveIdentifier,
+  })
+    .then((found) => {
+      if (!found || activeBook.id !== targetBook.id) return;
+      const chapters = splitRawTextIntoChapters(found.rawText, targetBook.title);
+      if (chapters.length === 0) return;
+
+      // Seamlessly upgrade activeBook chapters WITHOUT stopping active MP3 audio playback!
+      const upgraded: BookItem = {
+        ...activeBook,
+        chapters,
+        summaryVi: `${activeBook.summaryVi} Đã tự động ghép văn bản đọc kèm từ ${found.sourceName} (${chapters.length} chương).`,
+      };
+      activeBook = upgraded;
+      persistBookToOfflineShelf(upgraded);
+      activeChapterIdx = Math.min(activeAudioTrackIdx, chapters.length - 1);
+      activeParagraphIdx = 0;
+
+      const authorEl = document.getElementById('bk-active-author');
+      if (authorEl) {
+        const stats = getBookWordCountAndMinutes(upgraded);
+        authorEl.textContent = `${upgraded.author} · ${upgraded.chapters.length} chương chữ + ${(upgraded.audioTracks || []).length} MP3 · ~${stats.words.toLocaleString()} chữ`;
+      }
+      renderActiveChapter();
+      setPlayerStatus(
+        `Đang phát MP3 · Đã tự động nạp ${chapters.length} chương văn bản đọc kèm (${found.sourceName})`
+      );
+    })
+    .catch(() => {
+      // No paired text available; MP3 continues uninterrupted
+    });
+}
+
+async function openOnlineSearchResult(
+  item: OnlineSearchResult,
+  openImmediately = true,
+  cardEl?: HTMLElement | null,
+  actionBtn?: HTMLButtonElement | null
+): Promise<void> {
   const statusEl = document.getElementById('bk-online-status');
+
+  // Instant 0ms offline open if already saved in Tủ Của Tôi!
+  const alreadySaved = userBooks.find((u) => u.id === item.id);
+  if (alreadySaved && alreadySaved.chapters.length > 0) {
+    if (openImmediately) {
+      openBook(alreadySaved, true);
+      setPlayerStatus(`Đã mở tức thì bản offline từ Tủ Của Tôi (${alreadySaved.chapters.length} chương).`);
+      showStudioToast(`Mở tức thì "${alreadySaved.title}" từ Tủ Offline (${alreadySaved.chapters.length} chương).`, 'success', 2600);
+    } else {
+      if (statusEl) {
+        statusEl.className = 'bk-status-line';
+        statusEl.textContent = `"${alreadySaved.title}" đã có sẵn trong Tủ Của Tôi (${alreadySaved.chapters.length} chương offline).`;
+      }
+      showStudioToast(`"${alreadySaved.title}" đã có sẵn trong Tủ Của Tôi.`, 'info', 2600);
+    }
+    return;
+  }
+
   cancelActiveDownloads();
   const ctrl = new AbortController();
   onlineLoadAbortCtrl = ctrl;
-  if (statusEl) statusEl.textContent = `Đang tải nội dung "${item.title}"...`;
-  beginDownloadProgress(`Đang tải "${item.title}"...`);
+
+  if (cardEl) cardEl.classList.add('is-loading');
+  setButtonBusy(actionBtn || null, true, 'Đang tải...');
+  setPlayerLoadingLine(true);
+  if (statusEl) {
+    statusEl.className = 'bk-status-line is-loading';
+    statusEl.innerHTML = `${BK_SPINNER_SVG}<span>Đang tải &amp; lưu về máy "${escHtml(item.title)}"...</span>`;
+  }
+  beginDownloadProgress(`Đang tải & lưu vào Tủ "${item.title}"...`);
+
+  const finalizeBook = (book: BookItem, doneMsg: string, autoPlayAudio = false) => {
+    persistBookToOfflineShelf(book);
+    endDownloadProgress();
+    if (openImmediately) {
+      openBook(book, true);
+      if (autoPlayAudio && book.audioTracks && book.audioTracks.length > 0) {
+        void playAudioTrack(0, 0);
+      }
+    }
+    if (statusEl) {
+      statusEl.className = 'bk-status-line';
+      statusEl.textContent = doneMsg;
+    }
+    setPlayerStatus(doneMsg);
+    showStudioToast(doneMsg, 'success', 3600);
+  };
 
   try {
     if (item.source === 'gutenberg' && item.gutenbergId) {
@@ -1176,20 +2410,67 @@ async function openOnlineSearchResult(item: OnlineSearchResult): Promise<void> {
         title: item.title,
         author: item.author,
         language: item.language,
-        category: 'selfhelp',
+        category: inferBookCategoryFromTitle(item.title, 'selfhelp'),
         source: 'gutenberg',
         coverAccent: '#2563eb',
-        summaryVi: `Sách chữ đầy đủ từ Project Gutenberg (${chapters.length} chương). Hỗ trợ đọc, dịch Việt, Vịt AI tóm tắt và nghe Neural TTS.`,
+        summaryVi: `Đã lưu offline từ Project Gutenberg (${chapters.length} chương). Hỗ trợ đọc, tự dịch Tiếng Việt lưu vào máy & nghe Neural TTS.`,
         keyTakeawaysVi: [],
         chapters,
         gutenbergId: item.gutenbergId,
         librivoxQuery: item.title,
         sourceUrl: item.sourceUrl,
       };
-      runtimeFullBookCache.set(book.id, book);
-      endDownloadProgress();
-      openBook(book, true);
-      if (statusEl) statusEl.textContent = `Đã nạp ${chapters.length} chương từ Project Gutenberg.`;
+      finalizeBook(book, `Đã tải & lưu offline "${item.title}" (${chapters.length} chương) vào Tủ Của Tôi.`);
+      return;
+    }
+
+    if (item.source === 'wikibooks' && item.wikibooksTitle) {
+      const raw = await fetchWikibooksViContent(
+        item.wikibooksTitle,
+        ctrl.signal,
+        updateDownloadProgress
+      );
+      if (ctrl.signal.aborted) return;
+      const chapters = splitRawTextIntoChapters(raw, item.title);
+      const book: BookItem = {
+        id: item.id,
+        title: item.title,
+        author: item.author,
+        language: 'vi',
+        category: inferBookCategoryFromTitle(item.title, 'tech_science'),
+        source: 'wikibooks',
+        coverAccent: '#0284c7',
+        summaryVi: `Đã lưu offline giáo trình Tiếng Việt từ Wikibooks (${chapters.length} chương). Bấm Play để nghe giọng Hoài My / Nam Minh.`,
+        keyTakeawaysVi: [],
+        chapters,
+        sourceUrl: item.sourceUrl,
+      };
+      finalizeBook(book, `Đã tải & lưu offline "${item.title}" (${chapters.length} chương) vào Tủ Của Tôi.`);
+      return;
+    }
+
+    if (item.source === 'voer' && item.voerUrl) {
+      const raw = await fetchVoerViContent(
+        item.voerUrl,
+        ctrl.signal,
+        updateDownloadProgress
+      );
+      if (ctrl.signal.aborted) return;
+      const chapters = splitRawTextIntoChapters(raw, item.title);
+      const book: BookItem = {
+        id: item.id,
+        title: item.title,
+        author: item.author,
+        language: 'vi',
+        category: inferBookCategoryFromTitle(item.title, 'economics'),
+        source: 'voer',
+        coverAccent: '#059669',
+        summaryVi: `Đã lưu offline giáo trình đại học mở Việt Nam từ VOER (${chapters.length} phần, CC-BY). Bấm Play để nghe giọng Nam Minh / Hoài My.`,
+        keyTakeawaysVi: [],
+        chapters,
+        sourceUrl: item.sourceUrl,
+      };
+      finalizeBook(book, `Đã tải & lưu offline "${item.title}" (${chapters.length} phần) vào Tủ Của Tôi.`);
       return;
     }
 
@@ -1206,19 +2487,81 @@ async function openOnlineSearchResult(item: OnlineSearchResult): Promise<void> {
         title: item.title,
         author: item.author,
         language: 'vi',
-        category: 'biographies',
+        category: inferBookCategoryFromTitle(item.title, 'biographies'),
         source: 'wikisource',
         coverAccent: '#0f766e',
-        summaryVi: `Tác phẩm tiếng Việt từ Wikisource (${chapters.length} phần). Bấm Play để nghe giọng Hoài My / Nam Minh.`,
+        summaryVi: `Đã lưu offline tác phẩm tiếng Việt từ Wikisource (${chapters.length} phần). Bấm Play để nghe giọng Hoài My / Nam Minh.`,
         keyTakeawaysVi: [],
         chapters,
         wikisourceTitle: item.wikisourceTitle,
         sourceUrl: item.sourceUrl,
       };
-      runtimeFullBookCache.set(book.id, book);
-      endDownloadProgress();
-      openBook(book, true);
-      if (statusEl) statusEl.textContent = `Đã nạp ${chapters.length} phần từ Wikisource Tiếng Việt.`;
+      finalizeBook(book, `Đã tải & lưu offline "${item.title}" (${chapters.length} phần) vào Tủ Của Tôi.`);
+      return;
+    }
+
+    if (item.source === 'archive_vi' && item.archiveIdentifier) {
+      if (item.archiveMediaType === 'audio') {
+        const tracks = await fetchArchiveAudioTracks(
+          item.archiveIdentifier,
+          ctrl.signal,
+          updateDownloadProgress
+        );
+        if (ctrl.signal.aborted) return;
+        const book: BookItem = {
+          id: item.id,
+          title: item.title,
+          author: item.author,
+          language: 'vi',
+          category: inferBookCategoryFromTitle(item.title, 'selfhelp'),
+          source: 'archive_vi',
+          coverAccent: '#e11d48',
+          summaryVi: `Sách nói Tiếng Việt trên Internet Archive (${tracks.length} bản ghi MP3) đã lưu vào Tủ Của Tôi.`,
+          keyTakeawaysVi: [],
+          chapters: [
+            {
+              id: 'ia-vi-audio',
+              title: 'Danh sách Sách Nói Tiếng Việt (MP3)',
+              paragraphs:
+                tracks.length > 0
+                  ? tracks.map(
+                      (t, i) =>
+                        `Chương ${i + 1}: ${t.title}${t.durationSec ? ` (${formatSec(t.durationSec)})` : ''}`
+                    )
+                  : ['Bản ghi này chưa có file MP3 mở trực tiếp.'],
+            },
+          ],
+          audioTracks: tracks,
+          sourceUrl: item.sourceUrl,
+        };
+        finalizeBook(book, `Đã lưu "${item.title}" (${tracks.length} chương MP3 Tiếng Việt) vào Tủ Của Tôi.`, true);
+        if (openImmediately) {
+          attachPairedTextToRunningAudioBook(book, { archiveIdentifier: item.archiveIdentifier });
+        }
+        return;
+      }
+
+      const raw = await fetchArchiveBookFullText(
+        item.archiveIdentifier,
+        ctrl.signal,
+        updateDownloadProgress
+      );
+      if (ctrl.signal.aborted) return;
+      const chapters = splitRawTextIntoChapters(raw, item.title);
+      const book: BookItem = {
+        id: item.id,
+        title: item.title,
+        author: item.author,
+        language: 'vi',
+        category: inferBookCategoryFromTitle(item.title, 'selfhelp'),
+        source: 'archive_vi',
+        coverAccent: '#e11d48',
+        summaryVi: `Đã lưu offline sách chữ Tiếng Việt từ Internet Archive (${chapters.length} phần).`,
+        keyTakeawaysVi: [],
+        chapters,
+        sourceUrl: item.sourceUrl,
+      };
+      finalizeBook(book, `Đã tải & lưu offline "${item.title}" (${chapters.length} phần) vào Tủ Của Tôi.`);
       return;
     }
 
@@ -1229,34 +2572,33 @@ async function openOnlineSearchResult(item: OnlineSearchResult): Promise<void> {
         title: item.title,
         author: item.author,
         language: item.language,
-        category: 'selfhelp',
+        category: inferBookCategoryFromTitle(item.title, 'selfhelp'),
         source: 'librivox',
         coverAccent: '#ea580c',
-        summaryVi: `Sách nói giọng người thật từ LibriVox (${tracks.length} chương audio MP3).`,
+        summaryVi: `Sách nói giọng người thật từ LibriVox (${tracks.length} chương MP3) đã lưu vào Tủ Của Tôi.`,
         keyTakeawaysVi: [],
         chapters: [
           {
             id: 'lv-overview',
-            title: 'Danh sách chương Sách Nói (LibriVox)',
+            title: 'Danh sách chương Sách Nói MP3 (Đang tự động tìm bản chữ đọc kèm...)',
             paragraphs:
               tracks.length > 0
-                ? tracks.map(
-                    (t, i) =>
-                      `Chương ${i + 1}: ${t.title}${t.durationSec ? ` (${formatSec(t.durationSec)})` : ''}${t.reader ? ` — Người đọc: ${t.reader}` : ''}`
-                  )
+                ? [
+                    'Đang tự động tra cứu toàn văn bản chữ tương ứng từ Project Gutenberg để hiển thị đọc song song với Audio MP3...',
+                    ...tracks.map(
+                      (t, i) =>
+                        `Chương ${i + 1}: ${t.title}${t.durationSec ? ` (${formatSec(t.durationSec)})` : ''}${t.reader ? ` — Người đọc: ${t.reader}` : ''}`
+                    ),
+                  ]
                 : ['Không tìm thấy link MP3 trực tiếp cho đầu sách này.'],
           },
         ],
+        gutenbergId: item.gutenbergId,
         audioTracks: tracks,
         sourceUrl: item.sourceUrl,
       };
-      runtimeFullBookCache.set(book.id, book);
-      endDownloadProgress();
-      openBook(book, true);
-      if (tracks.length > 0) {
-        void playAudioTrack(0, 0);
-      }
-      if (statusEl) statusEl.textContent = `Đã nạp ${tracks.length} chương Sách Nói LibriVox.`;
+      finalizeBook(book, `Đã lưu "${item.title}" (${tracks.length} chương MP3 LibriVox) vào Tủ Của Tôi.`, true);
+      attachPairedTextToRunningAudioBook(book, { gutenbergId: item.gutenbergId });
       return;
     }
 
@@ -1272,47 +2614,59 @@ async function openOnlineSearchResult(item: OnlineSearchResult): Promise<void> {
         title: item.title,
         author: item.author,
         language: item.language,
-        category: 'selfhelp',
+        category: inferBookCategoryFromTitle(item.title, 'selfhelp'),
         source: 'archive',
         coverAccent: '#7c3aed',
-        summaryVi: `Sách nói từ Internet Archive (${tracks.length} bản ghi MP3).`,
+        summaryVi: `Sách nói từ Internet Archive (${tracks.length} bản ghi MP3) đã lưu vào Tủ Của Tôi.`,
         keyTakeawaysVi: [],
         chapters: [
           {
             id: 'ia-overview',
-            title: 'Danh sách bản ghi âm (Internet Archive)',
+            title: 'Danh sách bản ghi âm MP3 (Đang tìm văn bản đọc kèm...)',
             paragraphs:
               tracks.length > 0
-                ? tracks.map(
-                    (t, i) =>
-                      `Track ${i + 1}: ${t.title}${t.durationSec ? ` (${formatSec(t.durationSec)})` : ''}`
-                  )
+                ? [
+                    'Đang tự động tìm bản văn bản tương ứng để hiển thị đọc kèm (nếu bản ghi có bản chữ công khai)...',
+                    ...tracks.map(
+                      (t, i) =>
+                        `Track ${i + 1}: ${t.title}${t.durationSec ? ` (${formatSec(t.durationSec)})` : ''}`
+                    ),
+                  ]
                 : ['Bản ghi này không có file MP3 mở trực tiếp.'],
           },
         ],
         audioTracks: tracks,
         sourceUrl: item.sourceUrl,
       };
-      runtimeFullBookCache.set(book.id, book);
-      endDownloadProgress();
-      openBook(book, true);
-      if (tracks.length > 0) {
-        void playAudioTrack(0, 0);
-      }
-      if (statusEl) statusEl.textContent = `Đã nạp ${tracks.length} track MP3 từ Internet Archive.`;
+      finalizeBook(book, `Đã lưu "${item.title}" (${tracks.length} track MP3) vào Tủ Của Tôi.`, true);
+      attachPairedTextToRunningAudioBook(book, { archiveIdentifier: item.archiveIdentifier });
     }
   } catch (err) {
     if (ctrl.signal.aborted || isAbortError(err)) {
-      if (statusEl) statusEl.textContent = 'Đã dừng tải sách.';
+      if (statusEl) {
+        statusEl.className = 'bk-status-line';
+        statusEl.textContent = 'Đã dừng tải sách.';
+      }
       setPlayerStatus('Đã dừng tải sách.');
-    } else if (statusEl) {
-      statusEl.textContent = `[LỖI] ${err instanceof Error ? err.message : String(err)}`;
+      showStudioToast('Đã dừng tải sách.', 'info', 2400);
+    } else {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (statusEl) {
+        statusEl.className = 'bk-status-line is-error';
+        statusEl.textContent = `[LỖI] ${msg}`;
+      }
+      setPlayerStatus(`[LỖI] Không tải được "${item.title}": ${msg}`, 'error');
+      showStudioToast(`Không tải được "${item.title}": ${msg.slice(0, 80)}`, 'error', 4800);
     }
   } finally {
+    if (cardEl) cardEl.classList.remove('is-loading');
+    setButtonBusy(actionBtn || null, false);
+    if (!isBuffering) setPlayerLoadingLine(false);
     if (onlineLoadAbortCtrl === ctrl) {
       onlineLoadAbortCtrl = null;
       endDownloadProgress();
     }
+    renderOnlineResults();
   }
 }
 
@@ -1336,6 +2690,253 @@ function renderAudioTracksBar(): void {
     )
     .join('');
   if (info) info.textContent = `${tracks.length} chương MP3`;
+}
+
+function updateRenderedParagraphDom(pIdx: number, rawText: string, viText: string): void {
+  const el = document.querySelector<HTMLElement>(`#bk-reader-article .bk-para[data-p-idx="${pIdx}"]`);
+  if (!el) return;
+  const mainDiv = el.querySelector<HTMLElement>('.bk-para-main');
+  const subDiv = el.querySelector<HTMLElement>('.bk-para-sub');
+  if (autoTranslateToVi && !isLikelyVietnameseText(rawText)) {
+    if (mainDiv) mainDiv.textContent = viText;
+    if (subDiv) {
+      subDiv.textContent = rawText;
+      subDiv.className = 'bk-para-sub bk-para-orig-en';
+      subDiv.style.display = 'block';
+    }
+  } else {
+    if (mainDiv) mainDiv.textContent = rawText;
+    if (subDiv) {
+      subDiv.textContent = viText;
+      subDiv.className = 'bk-para-sub bk-para-vi';
+      subDiv.style.display = 'block';
+    }
+  }
+}
+
+async function translateBatchWithEngine(
+  joinedText: string,
+  engine: BookTranslateEngine
+): Promise<{ text: string; usedEngine: BookTranslateEngine }> {
+  if (engine === 'ai') {
+    const prompt = [
+      'Dịch chính xác, trôi chảy theo văn phong sách xuất bản Tiếng Việt (giữ đúng thuật ngữ chuyên ngành kinh tế/tâm lý/kinh doanh/marketing/công nghệ, không dùng emoji, không thêm lời mở đầu hay giải thích).',
+      'BẮT BUỘC giữ nguyên đúng các dấu phân cách [[P_SPLIT]] giữa các đoạn.',
+      '',
+      joinedText,
+    ].join('\n');
+    const aiOut = await askBookAi(prompt);
+    if (aiOut && aiOut.trim().length >= 20) {
+      return { text: aiOut.trim(), usedEngine: 'ai' };
+    }
+  }
+  const fastOut = await translateTextToVietnamese(joinedText);
+  return { text: fastOut, usedEngine: 'fast' };
+}
+
+async function prefetchNextChapterTranslationInBg(bookRef: BookItem, nextChIdx: number): Promise<void> {
+  if (!autoTranslateToVi || translateEnginePref !== 'fast') return;
+  const ch = bookRef.chapters[nextChIdx];
+  if (!ch || ch.paragraphs.length === 0) return;
+  if (isLikelyVietnameseText(ch.paragraphs.slice(0, 4).join(' '))) return;
+
+  const prefetchKey = `${bookRef.id}::${nextChIdx}`;
+  if (prefetchedChapterKeys.has(prefetchKey)) return;
+  prefetchedChapterKeys.add(prefetchKey);
+
+  const existing = await loadCachedChapterTranslation(bookRef.id, nextChIdx, 'fast');
+  if (existing && existing.paragraphs.length >= ch.paragraphs.length) return;
+
+  const SEP = '\n\n[[P_SPLIT]]\n\n';
+  const results = new Array<string>(ch.paragraphs.length).fill('');
+  let cursor = 0;
+  while (cursor < ch.paragraphs.length) {
+    if (activeBook.id !== bookRef.id) return;
+    const batchIdxs: number[] = [];
+    let budget = 0;
+    while (cursor < ch.paragraphs.length && batchIdxs.length < 5) {
+      const len = ch.paragraphs[cursor].length;
+      if (batchIdxs.length > 0 && budget + len > 2000) break;
+      batchIdxs.push(cursor);
+      budget += len + SEP.length;
+      cursor++;
+    }
+    const joined = batchIdxs.map((i) => ch.paragraphs[i]).join(SEP);
+    const fastOut = await translateTextToVietnamese(joined);
+    const parts = fastOut ? fastOut.split(/\s*\[\[\s*P_SPLIT\s*\]\]\s*/i).map((s) => s.trim()) : [];
+    if (parts.length === batchIdxs.length) {
+      for (let j = 0; j < batchIdxs.length; j++) {
+        results[batchIdxs[j]] = parts[j] || ch.paragraphs[batchIdxs[j]];
+        translatedParagraphs.set(`${bookRef.id}:${nextChIdx}:${batchIdxs[j]}`, results[batchIdxs[j]]);
+      }
+    } else {
+      for (const idx of batchIdxs) {
+        const single = await translateTextToVietnamese(ch.paragraphs[idx]);
+        results[idx] = single || ch.paragraphs[idx];
+        translatedParagraphs.set(`${bookRef.id}:${nextChIdx}:${idx}`, results[idx]);
+      }
+    }
+  }
+  await saveCachedChapterTranslation(bookRef.id, nextChIdx, 'fast', results);
+}
+
+async function translateActiveChapterInPlace(forceAll = false): Promise<void> {
+  const bookRef = activeBook;
+  const chIdx = activeChapterIdx;
+  const ch = bookRef.chapters[chIdx];
+  if (!ch || ch.paragraphs.length === 0) return;
+
+  const sampleText = ch.paragraphs.slice(0, 4).join(' ');
+  if (!forceAll && isLikelyVietnameseText(sampleText)) return;
+
+  const myToken = ++chapterTranslateToken;
+  const targetEngine = translateEnginePref;
+
+  // 1. Instant 0ms offline cache hit from IndexedDB (unless user explicitly clicked force re-translate)
+  if (!forceAll) {
+    const cached = await loadCachedChapterTranslation(bookRef.id, chIdx, targetEngine);
+    if (myToken !== chapterTranslateToken || activeBook.id !== bookRef.id || activeChapterIdx !== chIdx) {
+      return;
+    }
+    if (cached && cached.paragraphs.length > 0) {
+      for (let i = 0; i < Math.min(ch.paragraphs.length, cached.paragraphs.length); i++) {
+        const vi = cached.paragraphs[i];
+        if (vi) {
+          translatedParagraphs.set(`${bookRef.id}:${chIdx}:${i}`, vi);
+          updateRenderedParagraphDom(i, ch.paragraphs[i], vi);
+        }
+      }
+      if (!isPlaying) {
+        const modeTag = cached.engine === 'ai' ? 'Văn phong sách AI' : 'Dịch nhanh';
+        setPlayerStatus(`Đã mở bản Tiếng Việt lưu sẵn offline (${modeTag}) · ${ch.title}`);
+      }
+      // Pre-cache next chapter silently so page turn is 0ms
+      if (chIdx + 1 < bookRef.chapters.length) {
+        void prefetchNextChapterTranslationInBg(bookRef, chIdx + 1);
+      }
+      return;
+    }
+  }
+
+  const pendingIndices: number[] = [];
+  for (let i = 0; i < ch.paragraphs.length; i++) {
+    const p = ch.paragraphs[i];
+    const key = `${bookRef.id}:${chIdx}:${i}`;
+    if ((forceAll || !translatedParagraphs.has(key)) && !isLikelyVietnameseText(p)) {
+      pendingIndices.push(i);
+    }
+  }
+  if (pendingIndices.length === 0) {
+    renderActiveChapter();
+    return;
+  }
+
+  const engineLabel = targetEngine === 'ai' ? 'Văn phong sách AI' : 'Dịch nhanh Free';
+  const btnTranslateCh = document.getElementById('btn-bk-translate-ch') as HTMLButtonElement | null;
+  setButtonBusy(btnTranslateCh, true, `Đang dịch (0/${pendingIndices.length})...`);
+  setPlayerLoadingLine(true);
+  setPlayerStatus(`Đang dịch ${pendingIndices.length} đoạn sang Tiếng Việt (${engineLabel})...`, 'loading');
+
+  // Batch 3-5 paragraphs (~2,000 chars) per call for fast full-chapter translation
+  const SEP = '\n\n[[P_SPLIT]]\n\n';
+  let doneCount = 0;
+  let cursor = 0;
+  let actualUsedEngine: BookTranslateEngine = targetEngine;
+  try {
+    while (cursor < pendingIndices.length) {
+      if (myToken !== chapterTranslateToken || activeBook.id !== bookRef.id || activeChapterIdx !== chIdx) {
+        return;
+      }
+      const batchIdxs: number[] = [];
+      let charBudget = 0;
+      const maxBatchParas = targetEngine === 'ai' ? 4 : 5;
+      const maxBatchChars = targetEngine === 'ai' ? 1800 : 2000;
+      while (cursor < pendingIndices.length && batchIdxs.length < maxBatchParas) {
+        const idx = pendingIndices[cursor];
+        const len = ch.paragraphs[idx].length;
+        if (batchIdxs.length > 0 && charBudget + len > maxBatchChars) break;
+        batchIdxs.push(idx);
+        charBudget += len + SEP.length;
+        cursor++;
+      }
+
+      const joined = batchIdxs.map((i) => ch.paragraphs[i]).join(SEP);
+      const batchRes = await translateBatchWithEngine(joined, targetEngine);
+      actualUsedEngine = batchRes.usedEngine;
+      if (myToken !== chapterTranslateToken || activeBook.id !== bookRef.id || activeChapterIdx !== chIdx) {
+        return;
+      }
+
+      const parts = batchRes.text
+        ? batchRes.text.split(/\s*\[\[\s*P_SPLIT\s*\]\]\s*/i).map((s) => s.trim())
+        : [];
+
+      if (parts.length === batchIdxs.length) {
+        for (let j = 0; j < batchIdxs.length; j++) {
+          const pIdx = batchIdxs[j];
+          const vi = parts[j];
+          if (vi) {
+            translatedParagraphs.set(`${bookRef.id}:${chIdx}:${pIdx}`, vi);
+            updateRenderedParagraphDom(pIdx, ch.paragraphs[pIdx], vi);
+          }
+        }
+      } else {
+        for (const pIdx of batchIdxs) {
+          if (myToken !== chapterTranslateToken || activeBook.id !== bookRef.id || activeChapterIdx !== chIdx) {
+            return;
+          }
+          const singleRes = await translateBatchWithEngine(ch.paragraphs[pIdx], targetEngine);
+          actualUsedEngine = singleRes.usedEngine;
+          if (singleRes.text) {
+            translatedParagraphs.set(`${bookRef.id}:${chIdx}:${pIdx}`, singleRes.text);
+            updateRenderedParagraphDom(pIdx, ch.paragraphs[pIdx], singleRes.text);
+          }
+        }
+      }
+
+      doneCount += batchIdxs.length;
+      if (btnTranslateCh && doneCount < pendingIndices.length) {
+        btnTranslateCh.innerHTML = `${BK_SPINNER_SVG}<span>Đang dịch (${doneCount}/${pendingIndices.length})...</span>`;
+      }
+      if (!isPlaying) {
+        setPlayerStatus(
+          doneCount < pendingIndices.length
+            ? `Đang dịch Tiếng Việt (${doneCount}/${pendingIndices.length} đoạn · ${actualUsedEngine === 'ai' ? 'AI' : 'Nhanh'})...`
+            : `Đã dịch xong & lưu offline vào máy (${actualUsedEngine === 'ai' ? 'Văn phong AI' : 'Dịch nhanh'}) · Sẵn sàng nghe ${NEURAL_VOICE_LABELS[ttsVoicePref]}`,
+          doneCount < pendingIndices.length ? 'loading' : 'normal'
+        );
+      }
+    }
+
+    // Persist translated chapter permanently to IndexedDB so it loads in 0ms next time!
+    const allTranslated = ch.paragraphs.map(
+      (orig, idx) => translatedParagraphs.get(`${bookRef.id}:${chIdx}:${idx}`) || orig
+    );
+    await saveCachedChapterTranslation(bookRef.id, chIdx, actualUsedEngine, allTranslated);
+    if (forceAll) {
+      showStudioToast(`Đã dịch xong chương (${actualUsedEngine === 'ai' ? 'Văn phong AI' : 'Dịch nhanh'}) và lưu offline.`, 'success', 3200);
+    }
+
+    // Silently pre-translate next chapter in background for 0ms page flip
+    if (chIdx + 1 < bookRef.chapters.length) {
+      void prefetchNextChapterTranslationInBg(bookRef, chIdx + 1);
+    }
+  } finally {
+    if (myToken === chapterTranslateToken) {
+      setButtonBusy(btnTranslateCh, false);
+      if (!isBuffering) setPlayerLoadingLine(false);
+    }
+  }
+}
+
+function syncAutoViButtonUi(): void {
+  const btn = document.getElementById('btn-bk-auto-vi-toggle');
+  if (btn) {
+    btn.classList.toggle('active', autoTranslateToVi);
+    btn.textContent = autoTranslateToVi ? 'Tự Dịch Việt: BẬT' : 'Tự Dịch Việt: TẮT';
+  }
+  const sel = document.getElementById('bk-translate-engine-select') as HTMLSelectElement | null;
+  if (sel) sel.value = translateEnginePref;
 }
 
 function renderActiveChapter(): void {
@@ -1379,13 +2980,15 @@ function renderActiveChapter(): void {
       .map((p, idx) => {
         const transKey = `${activeBook.id}:${activeChapterIdx}:${idx}`;
         const viTrans = translatedParagraphs.get(transKey);
+        const isEnPara = !isLikelyVietnameseText(p);
+        const showViAsMain = Boolean(viTrans && autoTranslateToVi && isEnPara);
         return `
           <div class="bk-para ${isPlaying && playMode === 'tts' && idx === activeParagraphIdx ? 'is-speaking' : ''}" data-p-idx="${idx}">
-            <div>${escHtml(p)}</div>
-            ${viTrans ? `<div class="bk-para-vi">${escHtml(viTrans)}</div>` : ''}
+            <div class="bk-para-main">${escHtml(showViAsMain ? viTrans! : p)}</div>
+            <div class="bk-para-sub ${showViAsMain ? 'bk-para-orig-en' : 'bk-para-vi'}" style="display: ${viTrans ? 'block' : 'none'};">${escHtml(showViAsMain ? p : viTrans || '')}</div>
             <div class="bk-para-actions">
               <button class="bk-para-mini-btn" type="button" data-para-act="speak" data-p-idx="${idx}">Nghe từ đây</button>
-              ${activeBook.language === 'en' ? `<button class="bk-para-mini-btn" type="button" data-para-act="translate" data-p-idx="${idx}">Dịch Việt</button>` : ''}
+              ${isEnPara ? `<button class="bk-para-mini-btn" type="button" data-para-act="translate" data-p-idx="${idx}">Dịch Việt</button>` : ''}
               <button class="bk-para-mini-btn" type="button" data-para-act="highlight" data-p-idx="${idx}">Lưu trích dẫn</button>
             </div>
           </div>
@@ -1403,7 +3006,7 @@ function renderActiveChapter(): void {
         if (act === 'speak') {
           void runTtsLoop(idx);
         } else if (act === 'translate') {
-          void translateSingleParagraph(idx);
+          void translateSingleParagraph(idx, btn);
         } else if (act === 'highlight') {
           addParagraphHighlight(idx);
         }
@@ -1426,6 +3029,14 @@ function renderActiveChapter(): void {
   if (playMode === 'tts') {
     setPlayerTime(`Đoạn ${Math.min(activeParagraphIdx + 1, chapter.paragraphs.length)} / ${chapter.paragraphs.length}`);
   }
+
+  // Automatically translate English chapters into Vietnamese right in-place when Auto-VI is ON
+  if (autoTranslateToVi && !isLikelyVietnameseText(chapter.paragraphs.slice(0, 4).join(' '))) {
+    void translateActiveChapterInPlace(false).then(() => warmUpActiveChapterTts());
+  } else {
+    warmUpActiveChapterTts();
+  }
+  void refreshChapterMp3ButtonUi();
 }
 
 function openBook(book: BookItem, enterReader = true): void {
@@ -1480,6 +3091,22 @@ function openBook(book: BookItem, enterReader = true): void {
     btnLoadAudio.textContent = 'Nạp Audio Thật';
   }
 
+  const btnTranslateBook = document.getElementById('btn-bk-translate-book');
+  if (btnTranslateBook) {
+    const hasEnChapters = book.chapters.some(
+      (c) => c.paragraphs.length > 0 && !isLikelyVietnameseText(c.paragraphs.slice(0, 3).join(' '))
+    );
+    btnTranslateBook.style.display = hasEnChapters ? 'inline-flex' : 'none';
+    btnTranslateBook.classList.remove('is-danger');
+    btnTranslateBook.textContent = 'Dịch Cả Sách';
+  }
+  const btnSaveShelf = document.getElementById('btn-bk-save-shelf');
+  if (btnSaveShelf) {
+    const isSaved = userBooks.some((u) => u.id === book.id);
+    btnSaveShelf.textContent = isSaved ? 'Đã Lưu Tủ' : 'Lưu Tủ';
+    btnSaveShelf.classList.toggle('active', isSaved);
+  }
+
   const aiDrawer = document.getElementById('bk-ai-drawer');
   if (aiDrawer) aiDrawer.style.display = 'none';
 
@@ -1498,6 +3125,7 @@ function openBook(book: BookItem, enterReader = true): void {
     playMode = 'tts';
   }
   syncPlayModeButtons();
+  syncAutoViButtonUi();
   const voiceLabel = NEURAL_VOICE_LABELS[ttsVoicePref];
   setPlayerStatus(`${book.title} · Sẵn sàng đọc giọng ${voiceLabel}`);
 }
@@ -1519,37 +3147,43 @@ function addParagraphHighlight(pIdx: number): void {
   saveBookHighlights(highlights);
   renderNotesList();
   setPlayerStatus('Đã lưu trích dẫn vào mục Trích Dẫn.');
+  showStudioToast('Đã lưu trích dẫn vào mục Trích Dẫn.', 'success', 2400);
 }
 
-async function translateSingleParagraph(pIdx: number): Promise<void> {
+async function translateSingleParagraph(pIdx: number, triggerBtn?: HTMLButtonElement | null): Promise<void> {
   const ch = activeBook.chapters[activeChapterIdx];
   const text = ch?.paragraphs[pIdx];
   if (!text) return;
   const key = `${activeBook.id}:${activeChapterIdx}:${pIdx}`;
-  setPlayerStatus('Đang dịch đoạn văn sang Tiếng Việt...');
+  setButtonBusy(triggerBtn || null, true, 'Đang dịch...');
+  setParagraphLoadingUi(pIdx, true);
+  setPlayerLoadingLine(true);
+  setPlayerStatus('Đang dịch đoạn văn sang Tiếng Việt...', 'loading');
 
   try {
-    const translated = await invoke<string>('translate_text_quick', {
-      text,
-      targetLang: 'vi',
-    });
-    if (translated && translated.trim()) {
-      translatedParagraphs.set(key, translated.trim());
-      renderActiveChapter();
-      setPlayerStatus('Đã dịch song ngữ đoạn văn.');
+    const translated = await translateTextToVietnamese(text);
+    if (translated) {
+      translatedParagraphs.set(key, translated);
+      updateRenderedParagraphDom(pIdx, text, translated);
+      setPlayerStatus('Đã dịch đoạn văn sang Tiếng Việt.');
       return;
     }
-  } catch {
-    // fallback to AI prompt below
-  }
 
-  const aiText = await askBookAi(
-    `Dịch chính xác, tự nhiên sang tiếng Việt đoạn văn sau (chỉ trả về bản dịch, không thêm lời giải thích):\n\n${text}`
-  );
-  if (aiText) {
-    translatedParagraphs.set(key, aiText.trim());
-    renderActiveChapter();
-    setPlayerStatus('Đã dịch song ngữ bằng AI.');
+    const aiText = await askBookAi(
+      `Dịch chính xác, tự nhiên sang tiếng Việt đoạn văn sau (chỉ trả về bản dịch, không thêm lời giải thích):\n\n${text}`
+    );
+    if (aiText) {
+      translatedParagraphs.set(key, aiText.trim());
+      renderActiveChapter();
+      setPlayerStatus('Đã dịch song ngữ bằng AI.');
+      return;
+    }
+    setPlayerStatus('[LỖI] Không dịch được đoạn văn lúc này — kiểm tra lại mạng.', 'error');
+    showStudioToast('Không dịch được đoạn văn lúc này. Thử lại sau.', 'error');
+  } finally {
+    setButtonBusy(triggerBtn || null, false);
+    setParagraphLoadingUi(-1, false);
+    if (!isBuffering) setPlayerLoadingLine(false);
   }
 }
 
@@ -1585,9 +3219,13 @@ async function summarizeCurrentChapterWithAi(): Promise<void> {
   const drawer = document.getElementById('bk-ai-drawer');
   const titleEl = document.getElementById('bk-ai-drawer-title');
   const bodyEl = document.getElementById('bk-ai-drawer-body');
+  const btn = document.getElementById('btn-bk-ai-summary') as HTMLButtonElement | null;
+  setButtonBusy(btn, true, 'Đang tóm tắt...');
   if (drawer) drawer.style.display = 'block';
   if (titleEl) titleEl.textContent = `[VỊT AI] Tóm tắt & Ý cốt lõi — ${ch.title}`;
-  if (bodyEl) bodyEl.textContent = 'Vịt AI đang đọc kỹ chương sách và rút trích ý chính...';
+  if (bodyEl) {
+    bodyEl.innerHTML = `<div class="bk-ai-loading-box">${BK_SPINNER_SVG}<span>Vịt AI đang đọc kỹ chương sách và rút trích ý chính...</span></div>`;
+  }
 
   const excerpt = ch.paragraphs.slice(0, 14).join('\n\n').slice(0, 4200);
   const prompt = [
@@ -1600,77 +3238,81 @@ async function summarizeCurrentChapterWithAi(): Promise<void> {
     excerpt,
   ].join('\n');
 
-  const aiReply = await askBookAi(prompt);
-  if (aiReply) {
-    lastAiText = aiReply;
-    if (bodyEl) bodyEl.textContent = aiReply;
-    return;
-  }
+  try {
+    const aiReply = await askBookAi(prompt);
+    if (aiReply) {
+      lastAiText = aiReply;
+      if (bodyEl) bodyEl.textContent = aiReply;
+      return;
+    }
 
-  const fallbackLines = [
-    `[TÓM TẮT NHANH OFFLINE] ${activeBook.title} — ${ch.title}`,
-    '',
-    activeBook.summaryVi || 'Chưa kết nối Gemini API hoặc Ollama để phân tích AI sâu.',
-    '',
-    'Trích đoạn mở đầu chương:',
-    ...ch.paragraphs.slice(0, 3).map((p, i) => `${i + 1}. ${p.slice(0, 220)}${p.length > 220 ? '...' : ''}`),
-  ].join('\n');
-  lastAiText = fallbackLines;
-  if (bodyEl) bodyEl.textContent = fallbackLines;
+    const fallbackLines = [
+      `[TÓM TẮT NHANH OFFLINE] ${activeBook.title} — ${ch.title}`,
+      '',
+      activeBook.summaryVi || 'Chưa kết nối Gemini API hoặc Ollama để phân tích AI sâu.',
+      '',
+      'Trích đoạn mở đầu chương:',
+      ...ch.paragraphs.slice(0, 3).map((p, i) => `${i + 1}. ${p.slice(0, 220)}${p.length > 220 ? '...' : ''}`),
+    ].join('\n');
+    lastAiText = fallbackLines;
+    if (bodyEl) bodyEl.textContent = fallbackLines;
+  } finally {
+    setButtonBusy(btn, false);
+  }
 }
 
 async function translateActiveChapterExcerpt(): Promise<void> {
   const ch = activeBook.chapters[activeChapterIdx];
   if (!ch) return;
-  const drawer = document.getElementById('bk-ai-drawer');
-  const titleEl = document.getElementById('bk-ai-drawer-title');
-  const bodyEl = document.getElementById('bk-ai-drawer-body');
-  if (drawer) drawer.style.display = 'block';
-  if (titleEl) titleEl.textContent = `[DỊCH SONG NGỮ] ${ch.title}`;
-  if (bodyEl) bodyEl.textContent = 'Đang dịch nội dung chương sang Tiếng Việt...';
-
-  const sample = ch.paragraphs.slice(0, 6).join('\n\n').slice(0, 2800);
-  try {
-    const res = await invoke<string>('translate_text_quick', { text: sample, targetLang: 'vi' });
-    if (res && res.trim()) {
-      lastAiText = res.trim();
-      if (bodyEl) bodyEl.textContent = lastAiText;
-      return;
-    }
-  } catch {
-    // fallback AI
+  if (isLikelyVietnameseText(ch.paragraphs.slice(0, 4).join(' '))) {
+    setPlayerStatus('Chương này đã là Tiếng Việt rồi.');
+    showStudioToast('Chương này đã là Tiếng Việt sẵn rồi.', 'info', 2400);
+    return;
   }
-
-  const aiRes = await askBookAi(`Dịch sang Tiếng Việt mượt mà, dễ hiểu (không emoji):\n\n${sample}`);
-  lastAiText = aiRes || 'Chưa kết nối được bộ dịch trực tuyến hoặc AI. Hãy kiểm tra kết nối mạng / API Key trong Cài đặt.';
-  if (bodyEl) bodyEl.textContent = lastAiText;
+  await translateActiveChapterInPlace(true);
 }
 
 async function handleImportFiles(fileList: FileList | null): Promise<void> {
   if (!fileList || fileList.length === 0) return;
   const statusEl = document.getElementById('bk-import-status');
+  const pickBtn = document.getElementById('btn-bk-pick-file') as HTMLButtonElement | null;
+  setButtonBusy(pickBtn, true, 'Đang nạp sách...');
   let importedCount = 0;
   let lastBook: BookItem | null = null;
 
-  for (const file of Array.from(fileList)) {
-    try {
-      if (statusEl) statusEl.textContent = `Đang đọc và tách chương: ${file.name}...`;
-      const book = await parseImportedBookFile(file);
-      await saveUserBook(book);
-      userBooks = [book, ...userBooks.filter((x) => x.id !== book.id)];
-      lastBook = book;
-      importedCount++;
-    } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = `[LỖI] ${file.name}: ${err instanceof Error ? err.message : String(err)}`;
+  try {
+    for (const file of Array.from(fileList)) {
+      try {
+        if (statusEl) {
+          statusEl.className = 'bk-status-line is-loading';
+          statusEl.innerHTML = `${BK_SPINNER_SVG}<span>Đang đọc và tách chương: ${escHtml(file.name)}...</span>`;
+        }
+        const book = await parseImportedBookFile(file);
+        await saveUserBook(book);
+        userBooks = [book, ...userBooks.filter((x) => x.id !== book.id)];
+        lastBook = book;
+        importedCount++;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (statusEl) {
+          statusEl.className = 'bk-status-line is-error';
+          statusEl.textContent = `[LỖI] ${file.name}: ${msg}`;
+        }
+        showStudioToast(`Lỗi nạp file "${file.name}": ${msg.slice(0, 72)}`, 'error', 4200);
       }
     }
-  }
 
-  renderLibraryList();
-  if (importedCount > 0 && lastBook) {
-    if (statusEl) statusEl.textContent = `Đã nạp ${importedCount} cuốn vào Tủ Của Tôi.`;
-    openBook(lastBook, true);
+    renderLibraryList();
+    if (importedCount > 0 && lastBook) {
+      if (statusEl) {
+        statusEl.className = 'bk-status-line';
+        statusEl.textContent = `Đã nạp ${importedCount} cuốn vào Tủ Của Tôi.`;
+      }
+      showStudioToast(`Đã nạp thành công "${lastBook.title}" (${lastBook.chapters.length} chương) vào Tủ.`, 'success');
+      openBook(lastBook, true);
+    }
+  } finally {
+    setButtonBusy(pickBtn, false);
   }
 }
 
@@ -1763,6 +3405,8 @@ function bindEvents(): void {
     isMinimized = true;
     modal.classList.add('hidden');
     showMinimizedPill();
+    depsRef?.syncHitboxToRust(true);
+    requestAnimationFrame(() => depsRef?.syncHitboxToRust(true));
   });
 
   document.getElementById('btn-bk-expand')?.addEventListener('click', () => toggleExpandModal());
@@ -1771,10 +3415,27 @@ function bindEvents(): void {
   // Online provider chips
   document.querySelectorAll<HTMLButtonElement>('[data-bk-provider]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      activeProvider = (btn.dataset.bkProvider as OnlineProvider) || 'gutenberg';
+      activeProvider = (btn.dataset.bkProvider as OnlineProvider) || 'wikisource';
       document.querySelectorAll<HTMLButtonElement>('[data-bk-provider]').forEach((b) => {
         b.classList.toggle('active', b === btn);
       });
+      void runOnlineSearch();
+    });
+  });
+
+  // Quick Vietnamese search suggestion chips
+  document.querySelectorAll<HTMLButtonElement>('[data-bk-quick-q]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const q = btn.dataset.bkQuickQ || '';
+      const input = document.getElementById('bk-online-query') as HTMLInputElement | null;
+      if (input) input.value = q;
+      const viProviders: OnlineProvider[] = ['wikibooks', 'voer', 'wikisource', 'archive_vi'];
+      if (!viProviders.includes(activeProvider)) {
+        activeProvider = 'wikibooks';
+        document.querySelectorAll<HTMLButtonElement>('[data-bk-provider]').forEach((b) => {
+          b.classList.toggle('active', b.dataset.bkProvider === 'wikibooks');
+        });
+      }
       void runOnlineSearch();
     });
   });
@@ -1806,12 +3467,16 @@ function bindEvents(): void {
 
   // Export notes
   document.getElementById('btn-bk-export-notes')?.addEventListener('click', () => {
-    if (highlights.length === 0) return;
+    if (highlights.length === 0) {
+      showStudioToast('Chưa có trích dẫn nào để sao chép.', 'info', 2200);
+      return;
+    }
     const text = highlights
       .map((h, i) => `${i + 1}. [${h.bookTitle} — ${h.chapterTitle}]\n"${h.text}"`)
       .join('\n\n');
     void navigator.clipboard?.writeText(text).then(() => {
       setPlayerStatus(`Đã sao chép ${highlights.length} trích dẫn vào Clipboard.`);
+      showStudioToast(`Đã sao chép ${highlights.length} trích dẫn vào Clipboard.`, 'success', 2400);
     });
   });
 
@@ -1848,15 +3513,26 @@ function bindEvents(): void {
     cancelActiveDownloads();
     const btnFull = document.getElementById('btn-bk-load-full');
     if (btnFull) {
-      btnFull.classList.remove('is-danger');
+      btnFull.classList.remove('is-danger', 'bk-btn-busy');
       btnFull.textContent = 'Tải Toàn Văn Gốc';
     }
     const btnAudio = document.getElementById('btn-bk-load-audio');
     if (btnAudio) {
-      btnAudio.classList.remove('is-danger');
+      btnAudio.classList.remove('is-danger', 'bk-btn-busy');
       btnAudio.textContent = 'Nạp Audio Thật';
     }
-    setPlayerStatus('Đã dừng tải theo yêu cầu.');
+    const btnTrBook = document.getElementById('btn-bk-translate-book');
+    if (btnTrBook) {
+      btnTrBook.classList.remove('is-danger', 'bk-btn-busy');
+      btnTrBook.textContent = 'Dịch Cả Sách';
+    }
+    const btnChMp3 = document.getElementById('btn-bk-build-chapter-mp3');
+    if (btnChMp3) {
+      btnChMp3.classList.remove('is-danger', 'bk-btn-busy');
+    }
+    void refreshChapterMp3ButtonUi();
+    setPlayerStatus('Đã dừng tác vụ theo yêu cầu.');
+    showStudioToast('Đã dừng tác vụ đang chạy.', 'info', 2200);
   });
 
   // Load Full Original Text on demand — click again to cancel immediately (AbortController)
@@ -1876,16 +3552,27 @@ function bindEvents(): void {
     fullTextAbortCtrl = ctrl;
     const targetBook = activeBook;
     if (btn) {
-      btn.classList.add('is-danger');
-      btn.textContent = 'Dừng tải';
+      btn.classList.add('is-danger', 'bk-btn-busy');
+      btn.innerHTML = `${BK_SPINNER_SVG}<span>Dừng tải</span>`;
     }
     beginDownloadProgress(`Đang tải toàn văn "${targetBook.title}"...`);
-    setPlayerStatus(`Đang tải toàn văn "${targetBook.title}"...`);
+    setPlayerStatus(`Đang tải toàn văn "${targetBook.title}"...`, 'loading');
 
     try {
       let raw = '';
-      // Prefer full unabridged Gutenberg book first (CORS-free via Rust), then Wikisource fallback
-      if (targetBook.gutenbergId && !ctrl.signal.aborted) {
+      // ALWAYS prioritize Vietnamese Wikisource first, then Gutenberg / EN Wikisource (which Auto-Translate to VI!)
+      if (targetBook.wikisourceTitle && !ctrl.signal.aborted) {
+        raw = await fetchWikisourceContentByLang(
+          'vi',
+          targetBook.wikisourceTitle,
+          ctrl.signal,
+          updateDownloadProgress
+        ).catch((e) => {
+          if (ctrl.signal.aborted || isAbortError(e)) throw e;
+          return '';
+        });
+      }
+      if ((!raw || raw.length < 800) && targetBook.gutenbergId && !ctrl.signal.aborted) {
         raw = await fetchGutenbergFullText(
           targetBook.gutenbergId,
           undefined,
@@ -1895,14 +3582,6 @@ function bindEvents(): void {
           if (ctrl.signal.aborted || isAbortError(e)) throw e;
           return '';
         });
-      }
-      if ((!raw || raw.length < 800) && targetBook.wikisourceTitle && !ctrl.signal.aborted) {
-        raw = await fetchWikisourceContentByLang(
-          'vi',
-          targetBook.wikisourceTitle,
-          ctrl.signal,
-          updateDownloadProgress
-        );
       }
       if ((!raw || raw.length < 800) && targetBook.enWikisourceTitle && !ctrl.signal.aborted) {
         raw = await fetchWikisourceContentByLang(
@@ -1948,17 +3627,21 @@ function bindEvents(): void {
           renderActiveChapter();
           persistCurrentProgress();
         }
-        setPlayerStatus(
-          `Đã nạp thêm +${fetchedChapters.length} chương mới (Tổng: ${upgraded.chapters.length} chương).`
-        );
+        const okMsg = `Đã nạp thêm +${fetchedChapters.length} chương mới (Tổng: ${upgraded.chapters.length} chương).`;
+        setPlayerStatus(okMsg);
+        showStudioToast(okMsg, 'success', 3600);
       } else {
-        setPlayerStatus('Không lấy được toàn văn trực tuyến cho cuốn này (máy chủ trả về nội dung trống).');
+        setPlayerStatus('Không lấy được toàn văn trực tuyến cho cuốn này (máy chủ trả về nội dung trống).', 'error');
+        showStudioToast('Máy chủ không có bản toàn văn mở cho cuốn này.', 'error', 3600);
       }
     } catch (err) {
       if (ctrl.signal.aborted || isAbortError(err)) {
         setPlayerStatus('Đã dừng tải toàn văn.');
+        showStudioToast('Đã dừng tải toàn văn.', 'info', 2200);
       } else {
-        setPlayerStatus(`[LỖI] ${err instanceof Error ? err.message : String(err)}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        setPlayerStatus(`[LỖI] ${msg}`, 'error');
+        showStudioToast(`Lỗi tải toàn văn: ${msg.slice(0, 80)}`, 'error', 4200);
       }
     } finally {
       if (fullTextAbortCtrl === ctrl) {
@@ -1966,7 +3649,7 @@ function bindEvents(): void {
         endDownloadProgress();
       }
       if (btn) {
-        btn.classList.remove('is-danger');
+        btn.classList.remove('is-danger', 'bk-btn-busy');
         btn.textContent = 'Tải Toàn Văn Gốc';
       }
     }
@@ -1989,11 +3672,11 @@ function bindEvents(): void {
     audioLoadAbortCtrl = ctrl;
     const targetBook = activeBook;
     if (btn) {
-      btn.classList.add('is-danger');
-      btn.textContent = 'Dừng nạp';
+      btn.classList.add('is-danger', 'bk-btn-busy');
+      btn.innerHTML = `${BK_SPINNER_SVG}<span>Dừng nạp</span>`;
     }
     beginDownloadProgress(`Đang nạp Sách Nói MP3 cho "${targetBook.title}"...`);
-    setPlayerStatus(`Đang nạp Sách Nói MP3 cho "${targetBook.title}"...`);
+    setPlayerStatus(`Đang nạp Sách Nói MP3 cho "${targetBook.title}"...`, 'loading');
 
     try {
       const tracks = await fetchRealAudiobookTracksForBook(
@@ -2009,15 +3692,20 @@ function bindEvents(): void {
         endDownloadProgress();
         renderAudioTracksBar();
         if (btn) btn.style.display = 'none';
+        showStudioToast(`Đã nạp ${tracks.length} chương Sách Nói MP3.`, 'success', 3200);
         void playAudioTrack(0, 0);
       } else {
         setPlayerStatus('Chưa tìm thấy bản MP3 khớp; bạn có thể nghe liền mạch bằng giọng đọc Neural TTS.');
+        showStudioToast('Không tìm thấy bản MP3 cho cuốn này — bạn hãy nghe bằng giọng Neural TTS.', 'info', 3600);
       }
     } catch (err) {
       if (ctrl.signal.aborted || isAbortError(err)) {
         setPlayerStatus('Đã dừng nạp Audio.');
+        showStudioToast('Đã dừng nạp Audio.', 'info', 2200);
       } else {
-        setPlayerStatus(`[LỖI] ${err instanceof Error ? err.message : String(err)}`);
+        const msg = err instanceof Error ? err.message : String(err);
+        setPlayerStatus(`[LỖI] ${msg}`, 'error');
+        showStudioToast(`Lỗi nạp Audio MP3: ${msg.slice(0, 80)}`, 'error', 4200);
       }
     } finally {
       if (audioLoadAbortCtrl === ctrl) {
@@ -2025,7 +3713,7 @@ function bindEvents(): void {
         endDownloadProgress();
       }
       if (btn) {
-        btn.classList.remove('is-danger');
+        btn.classList.remove('is-danger', 'bk-btn-busy');
         btn.textContent = 'Nạp Audio Thật';
       }
     }
@@ -2033,16 +3721,215 @@ function bindEvents(): void {
 
   // Save current book into offline user library
   document.getElementById('btn-bk-save-shelf')?.addEventListener('click', async () => {
-    const copy: BookItem = { ...activeBook, addedAt: Date.now() };
-    await saveUserBook(copy);
-    userBooks = [copy, ...userBooks.filter((x) => x.id !== copy.id)];
-    renderLibraryList();
-    setPlayerStatus(`Đã lưu "${activeBook.title}" vào Tủ Của Tôi.`);
+    const btn = document.getElementById('btn-bk-save-shelf') as HTMLButtonElement | null;
+    setButtonBusy(btn, true, 'Đang lưu...');
+    try {
+      const copy: BookItem = { ...activeBook, addedAt: Date.now() };
+      await saveUserBook(copy);
+      userBooks = [copy, ...userBooks.filter((x) => x.id !== copy.id)];
+      renderLibraryList();
+      setPlayerStatus(`Đã lưu "${activeBook.title}" vào Tủ Của Tôi.`);
+      showStudioToast(`Đã lưu "${activeBook.title}" vào Tủ Của Tôi (mở 0ms offline).`, 'success', 2800);
+    } finally {
+      setButtonBusy(btn, false);
+      if (btn) {
+        btn.textContent = 'Đã Lưu Tủ';
+        btn.classList.add('active');
+      }
+    }
   });
 
-  // AI Summary & Translate
+  // AI Summary, Auto-VI Toggle, Engine Selector & Chapter Translate
+  document.getElementById('btn-bk-auto-vi-toggle')?.addEventListener('click', () => {
+    autoTranslateToVi = !autoTranslateToVi;
+    try {
+      localStorage.setItem(BOOK_AUTO_VI_KEY, autoTranslateToVi ? 'true' : 'false');
+    } catch {
+      // ignore
+    }
+    syncAutoViButtonUi();
+    renderActiveChapter();
+    setPlayerStatus(
+      autoTranslateToVi
+        ? 'Đã BẬT Tự Dịch Tiếng Việt (tự lưu offline vào máy).'
+        : 'Đã TẮT Tự Dịch Tiếng Việt (hiển thị nguyên văn gốc).'
+    );
+  });
+  const transEngineSel = document.getElementById('bk-translate-engine-select') as HTMLSelectElement | null;
+  if (transEngineSel) {
+    transEngineSel.value = translateEnginePref;
+    transEngineSel.addEventListener('change', () => {
+      translateEnginePref = transEngineSel.value === 'ai' ? 'ai' : 'fast';
+      try {
+        localStorage.setItem(BOOK_TRANSLATE_ENGINE_KEY, translateEnginePref);
+      } catch {
+        // ignore
+      }
+      setPlayerStatus(
+        translateEnginePref === 'ai'
+          ? 'Đã chuyển sang Dịch Văn Phong Sách AI (bấm "Dịch Chương" để nâng cấp chương đang mở).'
+          : 'Đã chuyển sang Dịch Nhanh Free (1-3s/chương, tự lưu offline).'
+      );
+    });
+  }
   document.getElementById('btn-bk-ai-summary')?.addEventListener('click', () => void summarizeCurrentChapterWithAi());
   document.getElementById('btn-bk-translate-ch')?.addEventListener('click', () => void translateActiveChapterExcerpt());
+  document.getElementById('btn-bk-build-chapter-mp3')?.addEventListener('click', () => void buildOrPlayOfflineChapterMp3());
+  document.getElementById('btn-bk-piper-setup')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-bk-piper-setup') as HTMLButtonElement | null;
+    if (piperInstalling) return;
+    if (piperInstalled) {
+      ttsVoicePref = 'piper-local-vi';
+      try {
+        localStorage.setItem(BOOK_TTS_VOICE_KEY, 'piper-local-vi');
+      } catch {
+        // ignore
+      }
+      const sel = document.getElementById('bk-tts-voice-select') as HTMLSelectElement | null;
+      if (sel) sel.value = 'piper-local-vi';
+      showStudioToast('Đã chuyển sang Piper Offline CPU 0ms (không cần mạng). Bạn vẫn có thể chọn lại Nam Minh/Hoài My bất kỳ lúc nào.', 'success', 3800);
+      setPlayerStatus('Đã bật giọng dự phòng Piper Offline (CPU 0ms, không cần mạng).');
+      if (isPlaying && playMode === 'tts') void runTtsLoop(activeParagraphIdx);
+      return;
+    }
+
+    piperInstalling = true;
+    setButtonBusy(btn, true, 'Đang tải Piper (~85MB)...');
+    beginDownloadProgress('Đang tải bộ đọc Offline Piper ONNX + Model Tiếng Việt (~85MB)...');
+    setPlayerStatus('Đang cài đặt Piper ONNX Offline (chạy CPU 0ms, chỉ tải 1 lần duy nhất)...', 'loading');
+    try {
+      const st = await invoke<PiperTtsStatusInfo>('install_piper_offline_tts');
+      piperInstalled = Boolean(st.installed);
+      endDownloadProgress();
+      showStudioToast('Cài đặt Piper Offline CPU 0ms thành công! Tự động dùng làm backup khi mất mạng.', 'success', 4200);
+      setPlayerStatus(st.status_text);
+    } catch (err) {
+      endDownloadProgress();
+      const msg = err instanceof Error ? err.message : String(err);
+      setPlayerStatus(`[LỖI] Cài Piper thất bại: ${msg}`, 'error');
+      showStudioToast(`Cài Piper thất bại: ${msg.slice(0, 90)}`, 'error', 4800);
+    } finally {
+      piperInstalling = false;
+      setButtonBusy(btn, false);
+      void refreshPiperStatus();
+    }
+  });
+  document.getElementById('btn-bk-translate-book')?.addEventListener('click', async () => {
+    const btn = document.getElementById('btn-bk-translate-book') as HTMLButtonElement | null;
+    if (bookTranslateAbortCtrl) {
+      bookTranslateAbortCtrl.abort();
+      bookTranslateAbortCtrl = null;
+      endDownloadProgress();
+      if (btn) {
+        btn.classList.remove('is-danger');
+        btn.textContent = 'Dịch Cả Sách';
+      }
+      setPlayerStatus('Đã dừng dịch cả cuốn (các chương đã dịch xong vẫn được lưu offline trên máy).');
+      return;
+    }
+
+    const targetBook = activeBook;
+    const ctrl = new AbortController();
+    bookTranslateAbortCtrl = ctrl;
+    if (btn) {
+      btn.classList.add('is-danger', 'bk-btn-busy');
+      btn.innerHTML = `${BK_SPINNER_SVG}<span>Dừng dịch</span>`;
+    }
+    const enIndices = targetBook.chapters
+      .map((c, idx) => ({ idx, isEn: c.paragraphs.length > 0 && !isLikelyVietnameseText(c.paragraphs.slice(0, 3).join(' ')) }))
+      .filter((x) => x.isEn)
+      .map((x) => x.idx);
+
+    if (enIndices.length === 0) {
+      endDownloadProgress();
+      bookTranslateAbortCtrl = null;
+      if (btn) {
+        btn.classList.remove('is-danger');
+        btn.textContent = 'Dịch Cả Sách';
+      }
+      setPlayerStatus('Cuốn này đã là Tiếng Việt sẵn rồi!');
+      return;
+    }
+
+    beginDownloadProgress(`Đang dịch & lưu offline 0/${enIndices.length} chương...`);
+    const startedAt = Date.now();
+    const SEP = '\n\n[[P_SPLIT]]\n\n';
+    let doneCh = 0;
+
+    try {
+      for (const cIdx of enIndices) {
+        if (ctrl.signal.aborted) break;
+        const ch = targetBook.chapters[cIdx];
+        const existing = await loadCachedChapterTranslation(targetBook.id, cIdx, translateEnginePref);
+        if (!existing || existing.paragraphs.length < ch.paragraphs.length) {
+          const translatedList = new Array<string>(ch.paragraphs.length).fill('');
+          let cursor = 0;
+          while (cursor < ch.paragraphs.length) {
+            if (ctrl.signal.aborted) break;
+            const batchIdxs: number[] = [];
+            let budget = 0;
+            while (cursor < ch.paragraphs.length && batchIdxs.length < 5) {
+              const len = ch.paragraphs[cursor].length;
+              if (batchIdxs.length > 0 && budget + len > 2000) break;
+              batchIdxs.push(cursor);
+              budget += len + SEP.length;
+              cursor++;
+            }
+            const joined = batchIdxs.map((i) => ch.paragraphs[i]).join(SEP);
+            const res = await translateBatchWithEngine(joined, translateEnginePref);
+            const parts = res.text ? res.text.split(/\s*\[\[\s*P_SPLIT\s*\]\]\s*/i).map((s) => s.trim()) : [];
+            if (parts.length === batchIdxs.length) {
+              for (let j = 0; j < batchIdxs.length; j++) {
+                translatedList[batchIdxs[j]] = parts[j] || ch.paragraphs[batchIdxs[j]];
+                translatedParagraphs.set(`${targetBook.id}:${cIdx}:${batchIdxs[j]}`, translatedList[batchIdxs[j]]);
+              }
+            } else {
+              for (const pIdx of batchIdxs) {
+                if (ctrl.signal.aborted) break;
+                const single = await translateBatchWithEngine(ch.paragraphs[pIdx], translateEnginePref);
+                translatedList[pIdx] = single.text || ch.paragraphs[pIdx];
+                translatedParagraphs.set(`${targetBook.id}:${cIdx}:${pIdx}`, translatedList[pIdx]);
+              }
+            }
+          }
+          if (!ctrl.signal.aborted) {
+            await saveCachedChapterTranslation(targetBook.id, cIdx, translateEnginePref, translatedList);
+          }
+        }
+        doneCh++;
+        const elapsedMs = Date.now() - startedAt;
+        const avgPerCh = elapsedMs / Math.max(1, doneCh);
+        const etaSec = Math.ceil(((enIndices.length - doneCh) * avgPerCh) / 1000);
+        updateDownloadProgress({
+          stage: `Đang dịch & lưu offline chương ${doneCh}/${enIndices.length}: ${ch.title.slice(0, 38)}`,
+          loadedBytes: doneCh * 4096,
+          totalBytes: enIndices.length * 4096,
+          percent: Math.round((doneCh / enIndices.length) * 100),
+          elapsedMs,
+          etaSec: etaSec > 0 ? etaSec : 0,
+          speedBps: 0,
+        });
+        if (activeBook.id === targetBook.id && activeChapterIdx === cIdx) {
+          renderActiveChapter();
+        }
+      }
+      persistBookToOfflineShelf(targetBook);
+      if (!ctrl.signal.aborted) {
+        const msg = `Hoàn tất! Đã dịch & lưu offline toàn bộ ${doneCh} chương Tiếng Việt vào Tủ Của Tôi.`;
+        setPlayerStatus(msg);
+        showStudioToast(msg, 'success', 4000);
+      }
+    } finally {
+      if (bookTranslateAbortCtrl === ctrl) {
+        bookTranslateAbortCtrl = null;
+        endDownloadProgress();
+      }
+      if (btn) {
+        btn.classList.remove('is-danger', 'bk-btn-busy');
+        btn.textContent = 'Dịch Cả Sách';
+      }
+    }
+  });
   document.getElementById('btn-bk-ai-close')?.addEventListener('click', () => {
     const drawer = document.getElementById('bk-ai-drawer');
     if (drawer) drawer.style.display = 'none';
@@ -2052,13 +3939,13 @@ function bindEvents(): void {
     stopAllPlayback();
     isPlaying = true;
     const tok = ++ttsSessionToken;
-    updatePlayButtonUi();
+    setPlayerBuffering(true);
     const voiceLabel = NEURAL_VOICE_LABELS[ttsVoicePref];
-    setPlayerStatus(`Đang đọc tóm tắt bằng giọng ${voiceLabel} (Neural)...`);
+    setPlayerStatus(`Đang khởi tạo giọng ${voiceLabel} đọc tóm tắt...`, 'loading');
     void speakSingleTextBlock(lastAiText, tok).then(() => {
       if (tok === ttsSessionToken) {
         isPlaying = false;
-        updatePlayButtonUi();
+        setPlayerBuffering(false);
         setPlayerStatus('Đã đọc xong phần tóm tắt.');
       }
     });
@@ -2099,6 +3986,16 @@ function bindEvents(): void {
       return;
     }
     if (playMode === 'audio') {
+      if (mp3AudioEl && offlineChapterBlobUrl && mp3AudioEl.src === offlineChapterBlobUrl) {
+        isPlaying = true;
+        setPlayerBuffering(false);
+        setPlayerStatus(`MP3 Offline 0ms · ${activeBook.chapters[activeChapterIdx]?.title || activeBook.title}`, 'playing');
+        void mp3AudioEl.play().catch(() => {
+          isPlaying = false;
+          setPlayerBuffering(false);
+        });
+        return;
+      }
       const resumeSec = mp3AudioEl ? mp3AudioEl.currentTime || 0 : 0;
       void playAudioTrack(activeAudioTrackIdx, resumeSec);
     } else {
@@ -2157,11 +4054,19 @@ function bindEvents(): void {
         } catch {
           // ignore
         }
+        if (val === 'piper-local-vi' && !piperInstalled) {
+          showStudioToast('Chưa cài Piper Offline (~85MB) — bấm nút "Cài Piper 0ms" ở thanh công cụ phía trên để tải 1 lần.', 'info', 4400);
+        }
         renderDiscoveryShelf();
         if (isPlaying && playMode === 'tts') {
           void runTtsLoop(activeParagraphIdx);
         } else {
-          setPlayerStatus(`Đã chọn giọng đọc: ${NEURAL_VOICE_LABELS[val]} (Edge Neural)`);
+          setPlayerStatus(
+            val === 'piper-local-vi'
+              ? 'Đã chọn giọng dự phòng: Piper Offline (CPU 0ms, không cần mạng)'
+              : `Đã chọn giọng đọc: ${NEURAL_VOICE_LABELS[val]} (Edge Neural)`
+          );
+          warmUpActiveChapterTts();
         }
       }
     });
@@ -2188,6 +4093,7 @@ function toggleExpandModal(): void {
   isExpanded = !isExpanded;
   modal.classList.toggle('bk-expanded', isExpanded);
   depsRef?.syncHitboxToRust(true);
+  requestAnimationFrame(() => depsRef?.syncHitboxToRust(true));
 }
 
 export function initBookStudioUi(deps: BookStudioDeps): void {
@@ -2232,16 +4138,14 @@ export function initBookStudioUi(deps: BookStudioDeps): void {
 
   void loadSavedUserBooks().then((saved) => {
     userBooks = saved;
-    // Restore any previously downloaded full-text chapters for curated books
+    // Hydrate ALL saved offline books (both curated full-text upgrades and online downloads) into fast cache
     for (const sb of saved) {
-      const base = CURATED_BOOKS.find((c) => c.id === sb.id);
-      if (base && sb.chapters.length > base.chapters.length) {
-        runtimeFullBookCache.set(sb.id, sb);
-      }
+      runtimeFullBookCache.set(sb.id, sb);
     }
     renderLibraryList();
     renderDiscoveryShelf();
   });
+  void refreshPiperStatus();
 }
 
 export function isBookStudioModalOpen(): boolean {
@@ -2279,14 +4183,24 @@ export function getBookStudioHitboxRects(): Array<{ x: number; y: number; w: num
   if (modal && !modal.classList.contains('hidden')) {
     const r = modal.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
-      rects.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+      rects.push({
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      });
     }
   }
   const pill = getMinimizedPill();
   if (pill && isMinimized) {
     const r = pill.getBoundingClientRect();
     if (r.width > 0 && r.height > 0) {
-      rects.push({ x: r.left, y: r.top, w: r.width, h: r.height });
+      rects.push({
+        x: Math.round(r.left),
+        y: Math.round(r.top),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+      });
     }
   }
   return rects;

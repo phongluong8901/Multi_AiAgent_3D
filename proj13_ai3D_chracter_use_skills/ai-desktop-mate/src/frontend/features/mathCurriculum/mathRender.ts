@@ -403,7 +403,7 @@ function parseTeXInner(s: string): string {
         continue;
       }
 
-      if (cmd === 'text' || cmd === 'mathrm') {
+      if (cmd === 'text' || cmd === 'mathrm' || cmd === 'operatorname') {
         const body = readArg(s, j);
         out += `<span class="mm-text">${escapeHtmlText(body.content)}</span>`;
         i = body.next;

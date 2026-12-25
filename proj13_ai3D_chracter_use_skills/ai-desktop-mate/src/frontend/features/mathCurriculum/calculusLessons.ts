@@ -178,7 +178,7 @@ export const CALCULUS_LESSONS: MathLessonItem[] = [
       { name: 'Tiêu chuẩn đơn điệu', tex: 'f\'(x) \\ge 0\\; \\forall x \\in K \\text{ (bằng 0 hữu hạn điểm)} \\Rightarrow f \\text{ đồng biến trên } K' },
       { name: 'Quy tắc Cực trị bậc 2', tex: 'f\'(x_0) = 0,\\; f\'\'(x_0) < 0 \\Rightarrow \\text{Cực đại};\\quad f\'\'(x_0) > 0 \\Rightarrow \\text{Cực tiểu}' },
       { name: 'Cực trị hàm bậc ba', tex: 'y = ax^3 + bx^2 + cx + d \\text{ có 2 cực trị} \\iff b^2 - 3ac > 0' },
-      { name: 'Số cực trị hàm hợp |f(x)|', tex: 'S_{\\text{CT}}|f(x)| = S_{\\text{CT}}(f) + \\text{số nghiệm đơn cắt } Ox' },
+      { name: 'Số cực trị hàm hợp |f(x)|', tex: 'S_{\\text{CT}}|f(x)| = S_{\\text{CT}}(f) + \\text{số nghiệm đổi dấu của đa thức không hằng } f' },
       { name: 'Điểm uốn đồ thị', tex: 'f\'\'(x_0) = 0 \\;\\land\\; f\'\' \\text{ đổi dấu qua } x_0' },
       { name: 'Tiệm cận đứng (TCĐ)', tex: 'x = x_0 \\text{ là TCĐ} \\iff \\lim_{x \\to x_0^+} f(x) = \\pm\\infty \\text{ hoặc } \\lim_{x \\to x_0^-} f(x) = \\pm\\infty' },
       { name: 'Tiệm cận ngang (TCN)', tex: 'y = y_0 \\text{ là TCN} \\iff \\lim_{x \\to +\\infty} f(x) = y_0 \\text{ hoặc } \\lim_{x \\to -\\infty} f(x) = y_0' },

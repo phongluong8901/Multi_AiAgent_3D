@@ -1489,7 +1489,13 @@ pub fn save_avatar_studio_config(
     state: tauri::State<'_, MemoryState>,
     config: AvatarStudioConfig,
 ) -> Result<String, String> {
-    let env_res = crate::backend::llm::write_env_value("GEMINI_API_KEY", config.gemini_api_key.trim());
+    let incoming_key = config.gemini_api_key.trim();
+    let existing_key = crate::backend::llm::read_env_value("GEMINI_API_KEY").unwrap_or_default();
+    let env_res = if !incoming_key.is_empty() && incoming_key != existing_key {
+        crate::backend::llm::write_env_value("GEMINI_API_KEY", incoming_key)
+    } else {
+        Ok(String::new())
+    };
     let mut sanitized = config;
     sanitized.gemini_api_key.clear();
 

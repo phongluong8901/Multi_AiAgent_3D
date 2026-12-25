@@ -3180,6 +3180,8 @@ function setEngMinimizedMode(force?: boolean) {
   minBtn?.classList.toggle('active', wantMin);
   if (minLbl) minLbl.textContent = wantMin ? 'Mở Rộng' : 'Thu Gọn';
   coachHost?.syncHitbox();
+  requestAnimationFrame(() => coachHost?.syncHitbox());
+  window.setTimeout(() => coachHost?.syncHitbox(), 120);
 }
 
 function setEngExpandedMode(force?: boolean) {
@@ -3217,6 +3219,8 @@ function setEngExpandedMode(force?: boolean) {
   expBtn?.classList.toggle('active', wantExpand);
   if (expLbl) expLbl.textContent = wantExpand ? 'Thu Nhỏ' : 'Phóng To';
   coachHost?.syncHitbox();
+  requestAnimationFrame(() => coachHost?.syncHitbox());
+  window.setTimeout(() => coachHost?.syncHitbox(), 120);
 }
 
 export function toggleEnglishCoachModal(

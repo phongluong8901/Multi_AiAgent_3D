@@ -1,16 +1,7 @@
-/**
- * Interactive 3D Formula Knowledge Graph for Master Math Studio.
- * Organizes all 161 lessons & 1,256 formulas into a 3D orbital constellation
- * by semantic hubs (Diện tích, Chu vi, Thể tích, Hằng đẳng thức, Lượng giác, ...)
- * with live search highlighting, category filtering, and Raycaster 3D node picking.
- * Strictly zero emojis.
- */
-
+/** Chòm sao kiến thức. Dùng chung dữ liệu đã lọc với bản đồ hai chiều. */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
-  MASTER_MATH_LESSONS,
-  getLessonFormulaCount,
   getLessonFormulaSheet,
   type MathLessonItem,
 } from './masterMathCurriculum';
@@ -46,24 +37,6 @@ export interface GraphSearchMatch {
   categoryColor: string;
   formulaCount: number;
   matchedFormulaName?: string;
-}
-
-interface LessonNodeMeta {
-  lesson: MathLessonItem;
-  primaryCat: string;
-  allCats: Set<string>;
-  searchHay: string;
-  sheetEntries: Array<{ name: string; tex: string; note?: string }>;
-  mesh: THREE.Mesh;
-  basePos: THREE.Vector3;
-  baseColor: number;
-}
-
-interface HubNodeMeta {
-  cat: GraphCategoryDef;
-  mesh: THREE.Mesh;
-  pos: THREE.Vector3;
-  label: THREE.Sprite;
 }
 
 export function classifyLessonCategories(lesson: MathLessonItem): { primary: string; all: Set<string> } {
@@ -293,553 +266,378 @@ export function classifyLessonCategories(lesson: MathLessonItem): { primary: str
   return { primary, all };
 }
 
+type Pos = { x:number; y:number; depth:number };
+type Star = {
+  world:THREE.Vector3; screen:Pos; color:string;
+  lesson?:MathLessonItem; category:GraphCategoryDef; count:number;
+};
+type Bounds={x:number;y:number;w:number;h:number};
+const tau=2*Math.PI;
+const slots=[
+  [-12.6,2,1],[-9.2,7.7,-2],[12.4,2.3,0],[-5.5,2.4,2],
+  [8.6,7.5,-1],[4.1,-7.8,-2],[-12,-4,-1],[12.6,-4,1],
+  [-.6,7,-3],[-4.4,-7.8,1],[5.6,2.2,2],[5.4,-3,-1],[-5.3,-3,1],
+];
+const tones=['#5498ff','#49dafa','#35e6ba','#ffbf56','#bd8aff','#ff7798','#7ddd80','#55baff','#8b90ff','#ff9167','#64eddc','#f790ef','#5bcdff'];
+const origin=new THREE.Vector3();
+const makeStar=(world:THREE.Vector3,category:GraphCategoryDef,color:string,count:number,lesson?:MathLessonItem):Star=>
+  ({world,screen:{x:0,y:0,depth:0},color,category,count,lesson});
+
+/** Vẽ nền một lần khi kích thước hoặc chủ đề thay đổi. Hạt bụi có vị trí ổn định khi lọc bài. */
+function paintSky(ctx:CanvasRenderingContext2D,w:number,h:number,dark:boolean){
+  let seed=7301;
+  const random=()=>((seed=seed*16807%2147483647)/2147483647);
+  ctx.fillStyle=dark?'#040919':'#0c1735';ctx.fillRect(0,0,w,h);
+  ctx.globalCompositeOperation='lighter';
+  function cloud(x:number,y:number,size:number,color:string){
+    const g=ctx.createRadialGradient(x,y,0,x,y,size);
+    g.addColorStop(0,color);g.addColorStop(1,'transparent');
+    ctx.fillStyle=g;ctx.fillRect(x-size,y-size,size*2,size*2);
+  }
+  cloud(w*.22,h*.26,w*.48,'#33267868');cloud(w*.75,h*.62,w*.5,'#044a785f');
+  cloud(w*.45,h*.81,w*.33,'#44228342');
+  for(let i=0;i<250;i++){
+    const t=random(),y=.72-.52*t+.11*Math.sin(t*6.28);
+    cloud(w*t,h*(y+(random()-.5)*.35),w*(.025+random()*.11),t<.5?'#4823a00d':'#087fd30c');
+  }
+  for(let i=0;i<Math.min(5000,w*h/195);i++){
+    const x=random()*w,y=random()*h,r=.18+.86*random()**5;
+    ctx.fillStyle='rgba(189,217,255,'+(.14+random()*.62)+')';
+    ctx.beginPath();ctx.arc(x,y,r,0,tau);ctx.fill();
+    if(i%93===0){
+      cloud(x,y,6,'#6fbfff88');ctx.fillRect(x-3,y,6,.55);ctx.fillRect(x,y-3,.55,6);
+    }
+  }
+  ctx.globalCompositeOperation='source-over';
+}
+
+// Dùng camera phối cảnh và OrbitControls cho cả máy không mở được thêm ngữ cảnh WebGL.
+// Chấm sáng, nhãn và vùng nhấn dùng chung phép chiếu theo pixel CSS.
 export class MasterMathGraph3D {
-  private canvas: HTMLCanvasElement;
-  private renderer: THREE.WebGLRenderer;
-  private scene: THREE.Scene;
-  private camera: THREE.PerspectiveCamera;
-  private controls: OrbitControls;
-  private rootGroup: THREE.Group;
-  private edgeGroup: THREE.Group;
+  private readonly camera=new THREE.PerspectiveCamera(43,1,.1,200);
+  private readonly controls:OrbitControls;
+  private readonly ctx:CanvasRenderingContext2D;
+  private readonly sky=document.createElement('canvas');
+  private readonly scratch=new THREE.Vector3();
+  private readonly sprites=new Map<string,HTMLCanvasElement>();
+  private readonly reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  private hubStars:Star[]=[];
+  private lessons:Star[]=[];
+  private labels:{star:Star;box:Bounds}[]=[];
+  private hovered?:Star;
+  private start?:{x:number;y:number};
+  private focus?:{target:THREE.Vector3;eye:THREE.Vector3};
+  private activeCategory='all';
+  private selected='';
+  private completed=new Set<string>();
+  private visible=false;
+  private frame=0;
+  private last=0;
+  private phase=0;
+  private dark=true;
+  private moving=!this.reduced.matches;
+  private names=true;
+  private home=true;
+  private width=0;
+  private height=0;
+  private dpr=1;
 
-  private hubs: HubNodeMeta[] = [];
-  private nodes: LessonNodeMeta[] = [];
-  private coreMesh: THREE.Mesh;
-
-  private raycaster = new THREE.Raycaster();
-  private pointer = new THREE.Vector2(-99, -99);
-  private hoveredLesson: LessonNodeMeta | null = null;
-  private hoveredHub: HubNodeMeta | null = null;
-  private isPointerDown = false;
-  private pointerDownPos = { x: 0, y: 0 };
-
-  private activeCategory = 'all';
-  private activeQuery = '';
-  private completedIds = new Set<string>();
-  private selectedLessonId = '';
-  private rafId: number | null = null;
-  private visible = false;
-  private autoSpin = true;
-
-  private onSelectLesson?: (lesson: MathLessonItem, openImmediately?: boolean) => void;
-  private onSelectCategory?: (catId: string) => void;
-  private onHoverChange?: (info: { title: string; subtitle: string; x: number; y: number } | null) => void;
-
-  constructor(
-    canvas: HTMLCanvasElement,
-    callbacks: {
-      onSelectLesson?: (lesson: MathLessonItem, openImmediately?: boolean) => void;
-      onSelectCategory?: (catId: string) => void;
-      onHoverChange?: (info: { title: string; subtitle: string; x: number; y: number } | null) => void;
+  constructor(private canvas:HTMLCanvasElement,private callbacks:{
+    onSelectLesson?:(lesson:MathLessonItem,openImmediately?:boolean)=>void;
+    onSelectCategory?:(catId:string)=>void;
+    onHoverChange?:(info:{title:string;subtitle:string;x:number;y:number}|null)=>void;
+  }){
+    this.ctx=canvas.getContext('2d')!;
+    this.controls=new OrbitControls(this.camera,canvas);
+    this.controls.minDistance=4;this.controls.maxDistance=130;
+    this.controls.enableDamping=true;this.controls.dampingFactor=.14;
+    this.controls.addEventListener('start',()=>{this.focus=undefined;this.home=false;this.hover();});
+    this.controls.addEventListener('change',()=>this.schedule());
+    const button=(name:string)=>canvas.parentElement!.querySelector<HTMLButtonElement>('[data-orbit="'+name+'"]')!;
+    button('center').onclick=()=>this.resetCamera();
+    for(const key of ['in','out']){
+      button(key).onclick=()=>{
+        this.home=false;this.focus=undefined;
+        this.camera.position.sub(this.controls.target).multiplyScalar(key==='in'?.8:1.25).add(this.controls.target);
+        this.controls.update();
+      };
     }
-  ) {
-    this.canvas = canvas;
-    this.onSelectLesson = callbacks.onSelectLesson;
-    this.onSelectCategory = callbacks.onSelectCategory;
-    this.onHoverChange = callbacks.onHoverChange;
-
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-
-    this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x090f1e, 0.014);
-    this.camera = new THREE.PerspectiveCamera(44, 1.4, 0.1, 200);
-    this.camera.position.set(0, 13, 30);
-
-    this.controls = new OrbitControls(this.camera, canvas);
-    this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.07;
-    this.controls.minDistance = 9;
-    this.controls.maxDistance = 56;
-
-    const amb = new THREE.AmbientLight(0xdbeafe, 0.9);
-    this.scene.add(amb);
-    const dir = new THREE.DirectionalLight(0xffffff, 0.95);
-    dir.position.set(16, 24, 18);
-    this.scene.add(dir);
-    const rim = new THREE.PointLight(0x6366f1, 1.4, 48);
-    rim.position.set(-14, -8, -14);
-    this.scene.add(rim);
-
-    this.rootGroup = new THREE.Group();
-    this.edgeGroup = new THREE.Group();
-    this.rootGroup.add(this.edgeGroup);
-    this.scene.add(this.rootGroup);
-
-    // Subtle cosmic micro-starfield for crisp 3D depth perception
-    const starPositions = new Float32Array(220 * 3);
-    for (let i = 0; i < 220; i++) {
-      const r = 24 + (i % 19) * 1.4;
-      const th = i * 2.39996;
-      const ph = Math.acos(1 - (2 * (i + 0.5)) / 220);
-      starPositions[i * 3] = r * Math.sin(ph) * Math.cos(th);
-      starPositions[i * 3 + 1] = r * Math.cos(ph);
-      starPositions[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
-    }
-    const starGeo = new THREE.BufferGeometry();
-    starGeo.setAttribute('position', new THREE.BufferAttribute(starPositions, 3));
-    this.scene.add(
-      new THREE.Points(
-        starGeo,
-        new THREE.PointsMaterial({ color: 0x94a3b8, size: 0.14, transparent: true, opacity: 0.45 })
-      )
-    );
-
-    // Core glowing center node with wireframe geodesic halo
-    this.coreMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.82, 28, 28),
-      new THREE.MeshStandardMaterial({
-        color: 0x3b82f6,
-        emissive: 0x2563eb,
-        emissiveIntensity: 0.65,
-        roughness: 0.2,
-        metalness: 0.35,
-      })
-    );
-    this.rootGroup.add(this.coreMesh);
-    const coreHalo = new THREE.Mesh(
-      new THREE.IcosahedronGeometry(1.22, 1),
-      new THREE.MeshBasicMaterial({ color: 0x60a5fa, wireframe: true, transparent: true, opacity: 0.28 })
-    );
-    this.rootGroup.add(coreHalo);
-    this.rootGroup.add(this.makeGlowSprite('#3b82f6', new THREE.Vector3(0, 0, 0), 4.2));
-    this.rootGroup.add(this.makeSpriteLabel('MASTER MATH 3D', new THREE.Vector3(0, 1.65, 0), '#60a5fa', 0.92));
-
-    this.buildGraphGeometry();
-    this.setTheme('light');
-    this.bindPointerEvents();
-    this.resize();
+    const sync=()=>{
+      button('names').setAttribute('aria-pressed',String(this.names));
+      button('motion').setAttribute('aria-pressed',String(this.moving));
+      button('motion').textContent=this.moving?'Dừng chuyển động':'Bật chuyển động';
+      this.schedule();
+    };
+    button('motion').onclick=()=>{this.moving=!this.moving;sync();};
+    button('names').onclick=()=>{this.names=!this.names;sync();};
+    sync();
+    this.bindPointer();
+    new ResizeObserver(()=>{if(this.visible)this.resize();}).observe(canvas.parentElement!);
   }
 
-  private makeGlowSprite(colorHex: string, pos: THREE.Vector3, size: number): THREE.Sprite {
-    const c = document.createElement('canvas');
-    c.width = 128;
-    c.height = 128;
-    const ctx = c.getContext('2d');
-    if (ctx) {
-      const grad = ctx.createRadialGradient(64, 64, 4, 64, 64, 62);
-      grad.addColorStop(0, colorHex);
-      grad.addColorStop(0.35, `${colorHex}66`);
-      grad.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 128, 128);
-    }
-    const tex = new THREE.CanvasTexture(c);
-    const mat = new THREE.SpriteMaterial({
-      map: tex,
-      transparent: true,
-      opacity: 0.65,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const spr = new THREE.Sprite(mat);
-    spr.position.copy(pos);
-    spr.scale.set(size, size, 1);
-    return spr;
-  }
-
-  private makeSpriteLabel(text: string, pos: THREE.Vector3, colorHex: string, scaleMul = 1): THREE.Sprite {
-    const c = document.createElement('canvas');
-    c.width = 360;
-    c.height = 68;
-    const ctx = c.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, c.width, c.height);
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-      ctx.strokeStyle = `${colorHex}cc`;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.roundRect(14, 12, c.width - 28, c.height - 24, 22);
-      ctx.fill();
-      ctx.stroke();
-
-      // Tiny glowing status dot inside pill
-      ctx.fillStyle = colorHex;
-      ctx.beginPath();
-      ctx.arc(36, c.height / 2, 5.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.font = '700 22px "Inter", "Segoe UI", Arial, sans-serif';
-      ctx.fillStyle = '#f8fafc';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, c.width / 2 + 6, c.height / 2 + 1);
-    }
-    const tex = new THREE.CanvasTexture(c);
-    tex.needsUpdate = true;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
-    const spr = new THREE.Sprite(mat);
-    spr.position.copy(pos);
-    spr.scale.set(3.45 * scaleMul, 0.65 * scaleMul, 1);
-    return spr;
-  }
-
-  private buildGraphGeometry(): void {
-    const hubRadius = 10.2;
-    const hubMap = new Map<string, HubNodeMeta>();
-    const coreEdgePts: THREE.Vector3[] = [];
-
-    // 1. Place 12 category hubs in a spacious 3D constellation
-    GRAPH_CATEGORIES.forEach((cat, idx) => {
-      const angle = (idx / GRAPH_CATEGORIES.length) * Math.PI * 2;
-      const yOff = idx % 2 === 0 ? 2.6 : -2.6;
-      const pos = new THREE.Vector3(Math.cos(angle) * hubRadius, yOff, Math.sin(angle) * hubRadius);
-
-      const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(0.48, 22, 22),
-        new THREE.MeshStandardMaterial({
-          color: cat.colorHex,
-          emissive: cat.colorHex,
-          emissiveIntensity: 0.55,
-          roughness: 0.22,
-          metalness: 0.25,
-        })
-      );
-      mesh.position.copy(pos);
-      mesh.userData = { kind: 'hub', catId: cat.id };
-      this.rootGroup.add(mesh);
-      this.rootGroup.add(this.makeGlowSprite(cat.cssColor, pos, 2.5));
-
-      const label = this.makeSpriteLabel(cat.label, pos.clone().add(new THREE.Vector3(0, 1.02, 0)), cat.cssColor, 0.84);
-      this.rootGroup.add(label);
-
-      coreEdgePts.push(new THREE.Vector3(0, 0, 0), pos.clone());
-      const meta: HubNodeMeta = { cat, mesh, pos, label };
-      this.hubs.push(meta);
-      hubMap.set(cat.id, meta);
-    });
-
-    // Draw subtle luminous core-to-hub spoke lines
-    const coreLineGeo = new THREE.BufferGeometry().setFromPoints(coreEdgePts);
-    this.edgeGroup.add(
-      new THREE.LineSegments(
-        coreLineGeo,
-        new THREE.LineBasicMaterial({ color: 0x3b82f6, transparent: true, opacity: 0.26 })
-      )
-    );
-
-    // 2. Group all 161 lessons by primary hub and arrange in crisp 3D Fibonacci spheres around each hub
-    const byHub = new Map<string, Array<{ lesson: MathLessonItem; allCats: Set<string> }>>();
-    for (const lesson of MASTER_MATH_LESSONS) {
-      const cls = classifyLessonCategories(lesson);
-      if (!byHub.has(cls.primary)) byHub.set(cls.primary, []);
-      byHub.get(cls.primary)!.push({ lesson, allCats: cls.all });
-    }
-
-    const lessonEdgePts: THREE.Vector3[] = [];
-    const lessonGeo = new THREE.SphereGeometry(0.19, 14, 14);
-    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-
-    byHub.forEach((items, catId) => {
-      const hub = hubMap.get(catId);
-      if (!hub) return;
-      const n = items.length;
-      const orbitR = Math.min(4.4, 2.2 + Math.sqrt(n) * 0.42);
-      const radialOut = hub.pos.clone().normalize();
-
-      items.forEach(({ lesson, allCats }, idx) => {
-        const y = 1 - (idx / Math.max(1, n - 1)) * 2;
-        const radAtY = Math.sqrt(Math.max(0, 1 - y * y));
-        const theta = goldenAngle * idx;
-        const localOff = new THREE.Vector3(
-          Math.cos(theta) * radAtY * orbitR,
-          y * orbitR * 0.8,
-          Math.sin(theta) * radAtY * orbitR
-        );
-        const pos = hub.pos.clone().add(radialOut.clone().multiplyScalar(2.3)).add(localOff);
-
-        const mat = new THREE.MeshStandardMaterial({
-          color: hub.cat.colorHex,
-          emissive: hub.cat.colorHex,
-          emissiveIntensity: 0.32,
-          roughness: 0.25,
-          metalness: 0.15,
-          transparent: true,
-          opacity: 0.92,
-        });
-        const mesh = new THREE.Mesh(lessonGeo, mat);
-        mesh.position.copy(pos);
-        mesh.userData = { kind: 'lesson', lessonId: lesson.id };
-        this.rootGroup.add(mesh);
-
-        lessonEdgePts.push(hub.pos.clone(), pos.clone());
-
-        const sheetEntries = getLessonFormulaSheet(lesson);
-        const searchHay = `${lesson.title} lop ${lesson.grade} ${lesson.branchSubLabel} ${lesson.formulaTeX} ${sheetEntries
-          .map((e) => `${e.name} ${e.tex} ${e.note || ''}`)
-          .join(' ')}`.toLowerCase();
-
-        this.nodes.push({
-          lesson,
-          primaryCat: catId,
-          allCats,
-          searchHay,
-          sheetEntries,
-          mesh,
-          basePos: pos,
-          baseColor: hub.cat.colorHex,
-        });
+  public setFilter(category:string,matches:GraphSearchMatch[]){
+    this.hover();
+    const changed=this.activeCategory!==category;
+    this.activeCategory=category;
+    this.lessons=[];this.hubStars=[];
+    const single=category!=='all';
+    GRAPH_CATEGORIES.forEach((cat,index)=>{
+      const items=single?category===cat.id?matches:[]:matches.filter(m=>m.categoryId===cat.id);
+      if(!items.length)return;
+      const center=single?origin.clone():new THREE.Vector3(...slots[index]);
+      const color=tones[index]||cat.cssColor;
+      this.hubStars.push(makeStar(center,cat,color,items.length));
+      items.forEach((match,i)=>{
+        const angle=i*2.39996+index*1.74;
+        const f=Math.sqrt((i+.65)/items.length);
+        const r=single?2.2+7*f:.68+f*Math.min(2.25,.64+Math.sqrt(items.length)*.17);
+        const pos=new THREE.Vector3(r*Math.cos(angle)*(single?1.4:1.12),r*Math.sin(angle)*.89,r*Math.sin(angle*1.6)*.53);
+        this.lessons.push(makeStar(pos.add(center),cat,color,match.formulaCount,match.lesson));
       });
     });
-
-    const lessonLineGeo = new THREE.BufferGeometry().setFromPoints(lessonEdgePts);
-    this.edgeGroup.add(
-      new THREE.LineSegments(
-        lessonLineGeo,
-        new THREE.LineBasicMaterial({ color: 0x64748b, transparent: true, opacity: 0.2 })
-      )
-    );
+    this.focus=undefined;
+    if(changed||!this.home)this.resetCamera();
+    this.schedule();
   }
+  public setProgressState(ids:Set<string>,selected?:string){
+    this.completed=new Set(ids);this.selected=selected??'';this.schedule();
+  }
+  public focusLesson(id:string){
+    const node=this.lessons.find(n=>n.lesson?.id===id);
+    if(!node)return;
+    this.selected=id;this.home=false;
+    const target=node.world;
+    this.focus={target,eye:target.clone().add(new THREE.Vector3(0,1,this.activeCategory==='all'?11:19))};
+    this.schedule();
+  }
+  public resetCamera(){
+    this.home=true;this.focus=undefined;
+    this.controls.target.set(0,0,0);
+    this.camera.position.set(0,0,Math.max(this.height<430?33:30,42/this.camera.aspect));
+    this.controls.update();this.schedule();
+  }
+  public setTheme(theme:SandboxTheme){
+    if(this.dark===(theme==='dark'))return;
+    this.dark=theme==='dark';this.refreshSky();
+  }
+  private refreshSky(){
+    if(!this.width||!this.height)return;
+    this.sky.width=this.canvas.width;this.sky.height=this.canvas.height;
+    const ctx=this.sky.getContext('2d')!;
+    ctx.scale(this.dpr,this.dpr);paintSky(ctx,this.width,this.height,this.dark);this.schedule();
+  }
+  public resize(){
+    const w=this.canvas.clientWidth,h=this.canvas.clientHeight,dpr=Math.min(2,window.devicePixelRatio||1);
+    if(!w||!h||w===this.width&&h===this.height&&dpr===this.dpr)return;
+    this.width=w;this.height=h;this.dpr=dpr;
+    this.canvas.width=Math.round(w*dpr);this.canvas.height=Math.round(h*dpr);
+    this.camera.aspect=w/h;this.camera.updateProjectionMatrix();
+    this.refreshSky();if(this.home)this.resetCamera();
+  }
+  public setVisible(show:boolean){
+    this.visible=show;
+    if(show){this.resize();this.schedule();}
+    else{this.hover();cancelAnimationFrame(this.frame);this.frame=0;}
+  }
+  private schedule(){
+    if(this.visible&&!this.frame)this.frame=requestAnimationFrame(this.tick);
+  }
+  private tick=(time:number)=>{
+    this.frame=0;
+    if(!this.visible)return;
+    const dt=Math.min(60,time-this.last);
+    if(this.moving&&dt<32&&!this.start&&!this.focus&&!this.hovered){this.schedule();return;}
+    this.last=time;
+    if(this.focus){
+      const t=this.reduced.matches?1:1-Math.exp(-dt/120);
+      this.controls.target.lerp(this.focus.target,t);this.camera.position.lerp(this.focus.eye,t);
+      if(this.camera.position.distanceTo(this.focus.eye)<.012)this.focus=undefined;
+    }
+    if(this.moving&&!this.hovered&&!this.start){
+      this.phase+=dt/1000;
+      if(this.home){
+        const radius=this.camera.position.length();
+        this.camera.position.set(Math.sin(this.phase*.21)*.115,Math.sin(this.phase*.27)*.066,1).setLength(radius);
+      }
+    }
+    this.controls.update();this.camera.updateMatrixWorld();
+    if(this.width&&this.height)this.draw();
+    if(this.focus||this.moving&&!this.hovered)this.schedule();
+  };
 
-  private bindPointerEvents(): void {
-    const updatePointer = (ev: MouseEvent) => {
-      const rect = this.canvas.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      this.pointer.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
-      this.pointer.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+  private project(at:THREE.Vector3):Pos{
+    const p=this.scratch.copy(at).project(this.camera);
+    return {x:(p.x+1)*this.width/2,y:(1-p.y)*this.height/2,depth:p.z};
+  }
+  private glow(p:Pos,r:number,color:string){
+    let tile=this.sprites.get(color);
+    if(!tile){
+      tile=document.createElement('canvas');tile.width=128;tile.height=128;
+      const c=tile.getContext('2d')!,g=c.createRadialGradient(64,64,0,64,64,64);
+      for(const [s,a] of [[0,'ff'],[.13,'b0'],[.32,'57'],[.6,'1b'],[1,'00']] as const)g.addColorStop(s,color+a);
+      c.fillStyle=g;c.fillRect(0,0,128,128);this.sprites.set(color,tile);
+    }
+    this.ctx.drawImage(tile,p.x-r,p.y-r,2*r,2*r);
+  }
+  private draw(){
+    const c=this.ctx,w=this.width,h=this.height;
+    c.setTransform(this.dpr,0,0,this.dpr,0,0);
+    c.drawImage(this.sky,0,0,w,h);
+    this.labels=[];
+    if(!this.lessons.length){
+      c.fillStyle='#daeaff';c.font='600 15px system-ui';c.textAlign='center';
+      c.fillText('Không có bài phù hợp với bộ lọc',w/2,h/2);return;
+    }
+    const single=this.activeCategory!=='all';
+    const hubMap=new Map<string,Star>();
+    for(const star of this.hubStars){star.screen=this.project(star.world);hubMap.set(star.category.id,star);}
+    for(const star of this.lessons)star.screen=this.project(star.world);
+    const center=this.project(origin);
+    const valid=(p:Pos)=>Math.abs(p.depth)<1;
+    const ring=(p:Pos,r:number,color:string,ry=r,angle=0)=>{
+      c.strokeStyle=color;c.beginPath();c.ellipse(p.x,p.y,r,ry,angle,0,tau);c.stroke();
     };
-
-    this.canvas.addEventListener('pointerdown', (ev) => {
-      this.isPointerDown = true;
-      this.autoSpin = false;
-      this.pointerDownPos = { x: ev.clientX, y: ev.clientY };
-      updatePointer(ev);
-    });
-
-    this.canvas.addEventListener('pointermove', (ev) => {
-      updatePointer(ev);
-      if (this.isPointerDown) return;
-      this.performRaycast(ev.clientX, ev.clientY);
-    });
-
-    this.canvas.addEventListener('pointerup', (ev) => {
-      const dist = Math.hypot(ev.clientX - this.pointerDownPos.x, ev.clientY - this.pointerDownPos.y);
-      this.isPointerDown = false;
-      if (dist < 6) {
-        updatePointer(ev);
-        this.performRaycast(ev.clientX, ev.clientY);
-        if (this.hoveredLesson) {
-          this.onSelectLesson?.(this.hoveredLesson.lesson, false);
-        } else if (this.hoveredHub) {
-          this.onSelectCategory?.(this.hoveredHub.cat.id);
+    const dot=(p:Pos,r:number,color:string)=>{
+      c.fillStyle=color;c.beginPath();c.arc(p.x,p.y,r,0,tau);c.fill();
+    };
+    const zoom=Math.min(2,Math.max(.72,Math.min(w/800,h/550)*31/this.camera.position.distanceTo(this.controls.target)));
+    c.globalCompositeOperation='lighter';c.lineWidth=1;
+    if(valid(center)){
+      for(const hub of this.hubStars){
+        if(single||!valid(hub.screen))continue;
+        const p=hub.screen,dx=p.x-center.x,dy=p.y-center.y;
+        const hx=center.x+dx*.52-dy*.21,hy=center.y+dy*.52+dx*.21;
+        const path=c.createLinearGradient(center.x,center.y,p.x,p.y);
+        path.addColorStop(0,'#79baff70');path.addColorStop(.6,hub.color+'42');path.addColorStop(1,hub.color+'ab');
+        c.strokeStyle=path;c.beginPath();c.moveTo(center.x,center.y);c.quadraticCurveTo(hx,hy,p.x,p.y);c.stroke();
+        const t=(this.phase*.11+Math.abs(hub.world.x*.61))%1,s=1-t;
+        this.glow({x:s*s*center.x+2*s*t*hx+t*t*p.x,y:s*s*center.y+2*s*t*hy+t*t*p.y,depth:0},4,hub.color);
+      }
+      if(!single){
+        this.glow(center,90*zoom,'#4353ff');this.glow(center,46*zoom,'#43bfff');
+        for(let j=0;j<3;j++)ring(center,34*zoom,'#7cc8ff96',11*zoom,this.phase*.09+j*Math.PI/3);
+        ring(center,19*zoom,'#cfefffaa');dot(center,12*zoom,'#fcffff');
+      }
+    }
+    for(const star of this.lessons){
+      const hub=hubMap.get(star.category.id)!,p=star.screen;
+      if(!valid(p)||!valid(hub.screen))continue;
+      const hot=this.hovered===star||star.lesson!.id===this.selected;
+      c.strokeStyle=hot?'#81edffee':star.color+(this.hovered===hub?'80':single?'3c':'44');
+      c.lineWidth=hot?1.6:.7;c.beginPath();c.moveTo(hub.screen.x,hub.screen.y);c.lineTo(p.x,p.y);c.stroke();
+    }
+    c.lineWidth=1;
+    for(const hub of this.hubStars){
+      const p=hub.screen;
+      if(!valid(p))continue;
+      const r=(single?14:this.hovered===hub?11:8)*zoom;
+      this.glow(p,7*r,hub.color);this.glow(p,2.3*r,hub.color);
+      ring(p,r*1.5,hub.color+'c0');
+      ring(p,r*2.6,hub.color+'dc',r*.72,hub.world.y*.19+this.phase*.08);
+      c.globalCompositeOperation='source-over';
+      const sphere=c.createRadialGradient(p.x-r*.28,p.y-r*.4,r*.07,p.x,p.y,r);
+      sphere.addColorStop(0,'#ffffff');sphere.addColorStop(.48,hub.color);sphere.addColorStop(1,'#172953');
+      c.fillStyle=sphere;c.beginPath();c.arc(p.x,p.y,r,0,tau);c.fill();
+      ring(p,r,hub.color);c.globalCompositeOperation='lighter';
+    }
+    const sorted=this.lessons.filter(s=>valid(s.screen)).sort((a,b)=>b.screen.depth-a.screen.depth);
+    for(const star of sorted){
+      const p=star.screen,chosen=star.lesson!.id===this.selected,hot=this.hovered===star;
+      const dense=hubMap.get(star.category.id)!.count>55&&!single;
+      const r=(hot||chosen?5:single?3.9:dense?1.85:2.55)*zoom;
+      const color=chosen?'#6eeaff':this.completed.has(star.lesson!.id)?'#49ffc5':star.color;
+      if(hot||chosen){
+        this.glow(p,5*r,color);ring(p,2*r,'#ffffff');
+        ring(p,r*(2.9+.27*Math.sin(this.phase*3)),color+'88');
+      }
+      c.globalAlpha=.7;this.glow(p,r*3.7,color);c.globalAlpha=1;
+      c.globalCompositeOperation='source-over';
+      dot(p,r,color);dot(p,r*.57,'#effaff');
+      c.globalCompositeOperation='lighter';
+    }
+    c.globalCompositeOperation='source-over';
+    if(!this.names)return;
+    const selected=sorted.find(s=>s.lesson!.id===this.selected);
+    const label=(star:Star)=>{
+      const p=star.screen;
+      if(!valid(p)||p.x<0||p.x>w||p.y<0||p.y>h)return;
+      const name=star.lesson?.title||star.category.label;
+      const limit=w<500?16:27;
+      const txt=star.lesson&&name.length>limit?name.slice(0,limit-1)+'…':name;
+      const size=w<640||h<430?10:12;
+      c.font='600 '+size+'px system-ui';
+      const width=Math.ceil(c.measureText(txt).width)+26;
+      const offset=star.lesson?15:Math.max(16,zoom*18);
+      for(const dy of [offset,-offset-23,offset+26,-offset-49,offset+52,-offset-75]){
+        const b={x:Math.min(w-width-6,Math.max(6,p.x-width/2)),y:p.y+dy,w:width,h:23};
+        if(b.y<6||b.y>h-67||b.y<47&&b.x+width>w-340)continue;
+        if(selected&&selected!==star&&Math.abs(selected.screen.y-b.y-11)<24&&Math.abs(selected.screen.x-b.x-width/2)<width/2+12)continue;
+        if(star.lesson&&sorted.some(n=>Math.abs(n.screen.y-b.y-11)<15&&Math.abs(n.screen.x-b.x-width/2)<width/2+5))continue;
+        if(this.labels.some(({box:a})=>a.x<b.x+b.w+4&&a.x+a.w+4>b.x&&a.y<b.y+27&&a.y+27>b.y))continue;
+        if(this.hubStars.some(({screen:q})=>Math.abs(q.y-b.y-11)<20&&Math.abs(q.x-b.x-width/2)<width/2+7))continue;
+        if(Math.abs(dy)>offset+23){
+          c.strokeStyle=star.color+'bb';c.beginPath();c.moveTo(p.x,p.y);c.lineTo(p.x,b.y+11);c.stroke();
         }
+        this.labels.push({box:b,star});
+        c.fillStyle=this.hovered===star?'#244472':'#0b1634ee';
+        c.strokeStyle=star.color+(this.hovered===star?'ff':'92');
+        c.beginPath();c.roundRect(b.x,b.y,b.w,b.h,9);c.fill();c.stroke();
+        dot({x:b.x+10,y:b.y+11.5,depth:0},3,star.color);
+        c.textAlign='left';c.textBaseline='middle';c.fillStyle='#f2f7ff';
+        c.fillText(txt,b.x+17,b.y+11.5);break;
       }
+    };
+    this.hubStars.forEach(label);
+    if(selected&&(single||!this.home||sorted.length<12))label(selected);
+    if(single||sorted.length<12||this.camera.position.distanceTo(this.controls.target)<16){
+      const cap=Math.min(13,Math.ceil(w*h/53000));
+      for(const star of sorted.reverse()){
+        if(this.labels.length>=cap+this.hubStars.length)break;
+        if(star!==selected)label(star);
+      }
+    }
+  }
+
+  private pick(e:MouseEvent){
+    const rect=this.canvas.getBoundingClientRect(),x=e.clientX-rect.left,y=e.clientY-rect.top;
+    for(const {star,box:b} of this.labels)if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h)return star;
+    let best:Star|undefined,distance=Infinity;
+    for(const s of [...this.hubStars,...this.lessons]){
+      const p=s.screen;
+      if(Math.abs(p.depth)>=1)continue;
+      const d=Math.hypot(x-p.x,y-p.y);
+      if(d<distance&&d<(s.lesson?10:15)){best=s;distance=d;}
+    }
+    return best;
+  }
+  private hover(star?:Star,e?:MouseEvent){
+    this.hovered=star;this.schedule();
+    this.canvas.style.cursor=star?'pointer':'grab';
+    if(!star||!e){this.callbacks.onHoverChange?.(null);return;}
+    const rect=this.canvas.getBoundingClientRect();
+    const lesson=star.lesson;
+    this.callbacks.onHoverChange?.({
+      title:lesson?'Lớp '+lesson.grade+' · '+lesson.title:star.category.label,
+      subtitle:lesson?star.count+' công thức · '+(this.completed.has(lesson.id)?'Đã học':'Chưa học')+' · Nháy đúp để mở':
+        star.count+' bài trong cụm · '+(this.activeCategory==='all'?'Xem các bài liên quan':'Về toàn cảnh'),
+      x:e.clientX-rect.left,y:e.clientY-rect.top,
     });
-
-    this.canvas.addEventListener('dblclick', (ev) => {
-      updatePointer(ev);
-      this.performRaycast(ev.clientX, ev.clientY);
-      if (this.hoveredLesson) {
-        this.onSelectLesson?.(this.hoveredLesson.lesson, true);
-      }
+  }
+  private bindPointer(){
+    this.canvas.addEventListener('pointerdown',e=>{this.start={x:e.clientX,y:e.clientY};this.hover();});
+    this.canvas.addEventListener('pointermove',e=>{if(!this.start)this.hover(this.pick(e),e);});
+    this.canvas.addEventListener('pointerup',e=>{
+      const down=this.start;this.start=undefined;
+      if(!down||Math.hypot(e.clientX-down.x,e.clientY-down.y)>5)return;
+      const star=this.pick(e);
+      if(star?.lesson)this.callbacks.onSelectLesson?.(star.lesson,false);
+      else if(star)this.callbacks.onSelectCategory?.(star.category.id);
     });
-
-    this.canvas.addEventListener('pointerleave', () => {
-      this.hoveredLesson = null;
-      this.hoveredHub = null;
-      this.canvas.style.cursor = 'grab';
-      this.onHoverChange?.(null);
+    this.canvas.addEventListener('dblclick',e=>{
+      const star=this.pick(e);
+      if(star?.lesson)this.callbacks.onSelectLesson?.(star.lesson,true);
     });
-  }
-
-  private performRaycast(clientX: number, clientY: number): void {
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const targets: THREE.Object3D[] = [
-      ...this.nodes.map((n) => n.mesh),
-      ...this.hubs.map((h) => h.mesh),
-    ];
-    const hits = this.raycaster.intersectObjects(targets, false);
-    if (hits.length === 0) {
-      this.hoveredLesson = null;
-      this.hoveredHub = null;
-      this.canvas.style.cursor = 'grab';
-      this.onHoverChange?.(null);
-      return;
-    }
-
-    const hitObj = hits[0].object;
-    const rect = this.canvas.getBoundingClientRect();
-    const relX = clientX - rect.left;
-    const relY = clientY - rect.top;
-
-    if (hitObj.userData?.kind === 'lesson') {
-      const found = this.nodes.find((n) => n.lesson.id === hitObj.userData.lessonId) || null;
-      this.hoveredLesson = found;
-      this.hoveredHub = null;
-      if (found) {
-        const doneTag = this.completedIds.has(found.lesson.id) ? 'Đã hoàn thành' : 'Chưa học';
-        this.canvas.style.cursor = 'pointer';
-        this.onHoverChange?.({
-          title: `[Lớp ${found.lesson.grade}] ${found.lesson.title}`,
-          subtitle: `${getLessonFormulaCount(found.lesson)} CT • ${doneTag} • Bấm để xem chi tiết, nháy đúp để mở`,
-          x: relX,
-          y: relY,
-        });
-      }
-      return;
-    }
-
-    if (hitObj.userData?.kind === 'hub') {
-      const foundHub = this.hubs.find((h) => h.cat.id === hitObj.userData.catId) || null;
-      this.hoveredHub = foundHub;
-      this.hoveredLesson = null;
-      if (foundHub) {
-        const cnt = this.nodes.filter((n) => n.allCats.has(foundHub.cat.id)).length;
-        this.canvas.style.cursor = 'pointer';
-        this.onHoverChange?.({
-          title: `Cụm: ${foundHub.cat.label}`,
-          subtitle: `${cnt} chuyên đề liên quan • Bấm để lọc cụm này`,
-          x: relX,
-          y: relY,
-        });
-      }
-    }
-  }
-
-  public setProgressState(completedIds: Set<string>, selectedLessonId?: string): void {
-    this.completedIds = new Set(completedIds);
-    if (selectedLessonId !== undefined) this.selectedLessonId = selectedLessonId;
-    this.setFilter(this.activeCategory, this.activeQuery);
-  }
-
-  public focusLesson(lessonId: string): void {
-    this.selectedLessonId = lessonId;
-    const node = this.nodes.find((n) => n.lesson.id === lessonId);
-    if (!node) return;
-    this.autoSpin = false;
-    this.controls.target.copy(node.basePos);
-    const outDir = node.basePos.clone().normalize();
-    this.camera.position.copy(
-      node.basePos.clone().add(outDir.multiplyScalar(7.5)).add(new THREE.Vector3(0, 2.5, 0))
-    );
-    this.controls.update();
-    this.setFilter(this.activeCategory, this.activeQuery);
-  }
-
-  public setFilter(categoryId: string, query: string): GraphSearchMatch[] {
-    this.activeCategory = categoryId || 'all';
-    this.activeQuery = query.trim().toLowerCase();
-    const tokens = this.activeQuery.split(/\s+/).filter(Boolean);
-    const hasFilter = this.activeCategory !== 'all' || tokens.length > 0;
-
-    const matches: GraphSearchMatch[] = [];
-    const catLookup = new Map(GRAPH_CATEGORIES.map((c) => [c.id, c]));
-
-    for (const node of this.nodes) {
-      const catOk = this.activeCategory === 'all' || node.allCats.has(this.activeCategory);
-      const qOk = tokens.length === 0 || tokens.every((tk) => node.searchHay.includes(tk));
-      const matched = catOk && qOk;
-      const isDone = this.completedIds.has(node.lesson.id);
-      const isSelected = this.selectedLessonId === node.lesson.id;
-
-      const mat = node.mesh.material as THREE.MeshStandardMaterial;
-      if (matched) {
-        const isHighlighted = hasFilter;
-        const colorHex = isSelected
-          ? 0x38bdf8
-          : isDone
-            ? 0x10b981
-            : isHighlighted
-              ? 0xfbbf24
-              : node.baseColor;
-        mat.color.setHex(colorHex);
-        mat.emissive.setHex(colorHex);
-        mat.emissiveIntensity = isSelected ? 1.15 : isDone ? 0.68 : isHighlighted ? 0.82 : 0.32;
-        mat.opacity = 1;
-        node.mesh.scale.setScalar(isSelected ? 1.75 : isHighlighted ? 1.3 : isDone ? 1.18 : 1.0);
-
-        const matchedSub =
-          tokens.length > 0
-            ? node.sheetEntries.find((e) => {
-                const eh = `${e.name} ${e.tex}`.toLowerCase();
-                return tokens.every((tk) => eh.includes(tk));
-              })
-            : undefined;
-        const catInfo = catLookup.get(node.primaryCat) || GRAPH_CATEGORIES[0];
-        matches.push({
-          lesson: node.lesson,
-          categoryId: catInfo.id,
-          categoryLabel: catInfo.label,
-          categoryColor: catInfo.cssColor,
-          formulaCount: getLessonFormulaCount(node.lesson),
-          matchedFormulaName: matchedSub?.name,
-        });
-      } else {
-        mat.color.setHex(0x334155);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
-        mat.opacity = 0.14;
-        node.mesh.scale.setScalar(0.65);
-      }
-    }
-
-    // Highlight matching hubs
-    for (const hub of this.hubs) {
-      const mat = hub.mesh.material as THREE.MeshStandardMaterial;
-      const isSelected = this.activeCategory === hub.cat.id;
-      mat.emissiveIntensity = isSelected ? 0.65 : 0.22;
-      hub.mesh.scale.setScalar(isSelected ? 1.28 : 1.0);
-    }
-
-    // Focus camera gently toward selected category hub
-    if (this.activeCategory !== 'all') {
-      const hub = this.hubs.find((h) => h.cat.id === this.activeCategory);
-      if (hub) {
-        this.autoSpin = false;
-        this.controls.target.copy(hub.pos);
-        const outDir = hub.pos.clone().normalize();
-        this.camera.position.copy(hub.pos.clone().add(outDir.multiplyScalar(13)).add(new THREE.Vector3(0, 5, 0)));
-        this.controls.update();
-      }
-    }
-
-    return matches.sort((a, b) => a.lesson.grade - b.lesson.grade);
-  }
-
-  public resetCamera(): void {
-    this.autoSpin = true;
-    this.controls.target.set(0, 0, 0);
-    this.camera.position.set(0, 14, 29);
-    this.controls.update();
-  }
-
-  public setTheme(theme: SandboxTheme): void {
-    const bgHex = theme === 'dark' ? 0x060a14 : 0x0b1224;
-    this.scene.background = new THREE.Color(bgHex);
-    this.scene.fog = new THREE.FogExp2(bgHex, 0.014);
-  }
-
-  public resize(): void {
-    const rect = this.canvas.parentElement?.getBoundingClientRect();
-    const w = Math.max(320, Math.floor(rect?.width || 640));
-    const h = Math.max(260, Math.floor(rect?.height || 440));
-    this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
-  }
-
-  public setVisible(show: boolean): void {
-    this.visible = show;
-    if (show) {
-      this.resize();
-      if (this.rafId === null) {
-        const loop = () => {
-          if (!this.visible) {
-            this.rafId = null;
-            return;
-          }
-          if (this.autoSpin) {
-            this.rootGroup.rotation.y += 0.0022;
-          }
-          this.controls.update();
-          this.renderer.render(this.scene, this.camera);
-          this.rafId = requestAnimationFrame(loop);
-        };
-        this.rafId = requestAnimationFrame(loop);
-      }
-    } else if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
+    this.canvas.addEventListener('pointerleave',()=>this.hover());
+    this.canvas.addEventListener('pointercancel',()=>{this.start=undefined;this.hover();});
   }
 }

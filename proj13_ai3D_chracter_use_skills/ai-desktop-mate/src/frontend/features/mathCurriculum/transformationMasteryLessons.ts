@@ -133,7 +133,7 @@ export const TRANSFORMATION_MASTERY_LESSONS: MathLessonItem[] = [
       { name: 'Phép thế tỉ số cho abc = 1 (Dạng 2: Đối xứng)', tex: 'a = \\frac{yz}{x^2}, \\; b = \\frac{zx}{y^2}, \\; c = \\frac{xy}{z^2}', level: 'olympiad' },
       { name: 'Phép thế Ravi cho 3 cạnh tam giác', tex: 'a = y + z, \\; b = z + x, \\; c = x + y', level: 'olympiad' },
       { name: 'Phép thế cho điều kiện 1/(1+a) + 1/(1+b) + 1/(1+c) = 1', tex: 'a = \\frac{y+z}{x}, \\; b = \\frac{z+x}{y}, \\; c = \\frac{x+y}{z} \\implies abc \\ge 8', level: 'olympiad' },
-      { name: 'Phép thế cho điều kiện a + b + c + abc = 4', tex: 'a = \\frac{2x}{y+z}, \\; b = \\frac{2y}{z+x}, \\; c = \\frac{2z}{x+y}', level: 'olympiad' },
+      { name: 'Phép thế cho điều kiện a + b + c + abc = 4', tex: 'a=x,\\quad b=y,\\quad c=\\frac{4-x-y}{1+xy}\\quad (x,y>0,\\ x+y<4)', level: 'olympiad' },
       { name: 'Kỹ thuật đồng bậc hóa (Homogenization)', tex: 'abc = 1 \\implies \\text{thay hằng số } 1 \\text{ bằng } (abc)^{k/3} \\text{ để cùng bậc } k', level: 'olympiad' },
       { name: 'Phương pháp Tiếp tuyến tách biến (Tangent Line)', tex: 'f(a) + f(b) + f(c) \\ge 3f(1) \\impliedby f(x) \\ge f(1) + f\'(1)(x - 1)', level: 'olympiad' },
       { name: 'Kỹ thuật Cô-si ngược dấu (Reverse AM-GM)', tex: '\\frac{a}{1 + b^2} = a - \\frac{ab^2}{1 + b^2} \\ge a - \\frac{ab}{2}', level: 'olympiad' },

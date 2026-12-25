@@ -375,6 +375,8 @@ export const masterMathModalHtml = `
 
         <div class="mm-canvas-wrap">
           <canvas id="mm-sandbox-canvas"></canvas>
+          <canvas id="mm-point-overlay" aria-hidden="true"></canvas>
+          <button id="btn-mm-point-labels" type="button" class="mm-btn-tiny" aria-pressed="true">Tên điểm</button>
           <div id="mm-sandbox-hint" class="mm-canvas-hint">--</div>
         </div>
 
@@ -462,7 +464,14 @@ export const masterMathModalHtml = `
         <div class="mm-graph-stage">
           <div id="mm-graph-2d-viewport" class="mm-lmap-viewport"></div>
           <div id="mm-graph-3d-viewport" class="mm-graph-3d-viewport" style="display: none;">
-            <canvas id="mm-graph-canvas"></canvas>
+            <canvas id="mm-graph-canvas" aria-label="Bản đồ chòm sao kiến thức"></canvas>
+            <div class="mm-orbit-tools">
+              <button type="button" data-orbit="motion">Dừng chuyển động</button>
+              <button type="button" data-orbit="names" aria-pressed="true">Nhãn</button>
+              <button type="button" data-orbit="out" aria-label="Thu nhỏ">−</button>
+              <button type="button" data-orbit="in" aria-label="Phóng to">+</button>
+              <button type="button" data-orbit="center" title="Vừa khung" aria-label="Vừa khung"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/><circle cx="12" cy="12" r="3"/></svg></button>
+            </div>
             <div id="mm-graph-tooltip" class="mm-graph-tooltip" style="display: none;"></div>
           </div>
 

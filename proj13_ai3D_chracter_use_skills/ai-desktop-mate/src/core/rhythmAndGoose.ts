@@ -22,6 +22,7 @@ import { hasActiveActionProps3D } from './props3d';
 import { cancelWindowSwing, isWindowSwingActive } from '../physics/windowSwing';
 import { isRlArena3dActive, stopRlArena3d } from './rlArenaBridge';
 import { cancelFetchBall3D, isFetchBallActive } from './fetchBall3d';
+import { cancelClackStandoff, isClackStandoffActive } from './clackCompanion3d';
 
 interface FootprintItem {
   mesh: THREE.Group;
@@ -577,6 +578,7 @@ function isAnotherEffectBusyForTerritory(): boolean {
     isWindowSwingActive() ||
     isRlArena3dActive() ||
     isFetchBallActive() ||
+    isClackStandoffActive() ||
     isAnimationOverlayActive() ||
     hasActiveActionProps3D() ||
     isP2pSessionActive() ||
@@ -605,6 +607,9 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
     }
     if (isFetchBallActive()) {
       cancelFetchBall3D();
+    }
+    if (isClackStandoffActive()) {
+      cancelClackStandoff();
     }
   }
   if (isWaterPoolActive()) {

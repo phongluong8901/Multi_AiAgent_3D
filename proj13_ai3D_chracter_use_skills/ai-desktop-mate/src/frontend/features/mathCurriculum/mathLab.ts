@@ -4,6 +4,8 @@ import { plotSpec, type PlotMode } from './functionPlot';
 import type { ResolvedFormulaSim } from './formulaSimResolver';
 import { mathMcp, studyStats, syncStudy } from './studyMemory';
 import { setupExam } from './practiceExam';
+import { quickSolve, calculateAt } from './quickSolve';
+import { constructionSpec } from './construction3d';
 import { setupConstruction } from './triangleLab';
 
 interface LabDeps {
@@ -70,7 +72,7 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
         <select id="ml-op" aria-label="Phép toán">
           <option value="solve">Giải phương trình</option><option value="simplify">Tính và rút gọn</option>
           <option value="factor">Phân tích nhân tử</option><option value="differentiate">Đạo hàm</option>
-          <option value="integrate">Nguyên hàm</option><option value="verify">Kiểm tra hai vế</option>
+          <option value="integrate">Nguyên hàm</option><option value="verify">Kiểm tra hai vế</option><option value="at">Tính tại điểm</option><option value="definite">Tích phân có cận</option>
         </select>
         <select id="ml-variable" aria-label="Biến số">${'xyzabctuv'.split('').map(x=>'<option>'+x+'</option>').join('')}</select>
         <select id="ml-plot" aria-label="Dạng đồ thị">
@@ -80,6 +82,18 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
         </select>
       </div>
       <textarea id="ml-input" rows="3" aria-label="Đề bài hoặc biểu thức" spellcheck="false" maxlength="12000"></textarea>
+      <div id="ml-range" class="ml-range">
+        <label><span id="ml-lower-label">Từ</span><input id="ml-min" value="-4" aria-label="Cận dưới"></label>
+        <label><span id="ml-upper-label">Đến</span><input id="ml-max" value="4" aria-label="Cận trên"></label>
+        <label><span>y nhỏ nhất</span><input id="ml-ymin" value="-4"></label>
+        <label><span>y lớn nhất</span><input id="ml-ymax" value="4"></label>
+      </div>
+      <div id="ml-tools" class="ml-row">
+        <button id="ml-demo">Ví dụ khác</button>
+        <button id="ml-send-plot">Xem đồ thị</button>
+        <button id="ml-shape">Thêm hàm</button>
+        <button id="ml-clear">Xóa</button>
+      </div>
       <div id="ml-import" class="ml-stack">
         <input type="file" accept="image/*,.pdf,.txt,.tex" aria-label="Chọn ảnh đề bài, PDF hoặc văn bản">
         <button id="ml-vision">Gửi ảnh cho Gemini để đọc đề</button>
@@ -97,9 +111,11 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
   const run=el<HTMLButtonElement>('run'),out=el('out'),model=el<HTMLButtonElement>('model');
   const file=host.querySelector<HTMLInputElement>('input[type=file]')!,vision=el<HTMLButtonElement>('vision');
   const exam=setupExam(el('exam'));
-  setupConstruction(el('construct'));
+  el('construct').hidden=true;
+  const refreshConstruction=setupConstruction(el('construct'),drawing=>deps.show(constructionSpec(drawing),'Dựng hình'));
   const drafts:Record<string,string>={solve:'x^2 - 5x + 6 = 0',plot:samples.surface,tutor:''};
   let mode='',request=0;
+  let tutorContext='';
   function stats(){
     const panel=el('stats'),s=studyStats();
     panel.replaceChildren();
@@ -124,8 +140,56 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
       }catch{result.textContent='Đang dùng dữ liệu cục bộ của giao diện. Đồng bộ lại khi MCP Math khả dụng.';}
     });
   }
+  const variable=el<HTMLSelectElement>('variable');
+  const boxes=['min','max','ymin','ymax'].map(key=>el<HTMLInputElement>(key));
+  const plotSamples:Record<PlotMode,string[]>={
+    curve:['x^2 - 2','x^2; 2*x+1','sin(x); cos(x)','1/x'],
+    surface:['sin(x)*cos(y)','x^2-y^2','exp(-(x^2+y^2))','sqrt(9-x^2-y^2)'],
+    polar:['3cos(3t)','1+cos(t)','t/3'],
+    path:['3cos(t);3sin(t);t-3','sin(2t);sin(3t);cos(t)','t;t^2;t^3'],
+    field:['-y;x','x;y','sin(y);cos(x)'],
+  };
+  const examples:Record<string,string[]>={
+    solve:['x^2 - 5x + 6 = 0','2(x+3)=18','x^2 = 2','1/x=1'],
+    simplify:['(2x+1)^2 - 4x^2','1/3+2/5'],factor:['x^2-9','2x^2-6x'],
+    verify:['(x+1)^2=x^2+2x+1','x^2+1=(x+1)^2'],
+    differentiate:['x^3-4x+1','sin(x)'],integrate:['3x^2+1','cos(x)'],
+    at:['sqrt(x^2+1)','sin(x)'],definite:['x^2','sin(x)'],
+  };
+  let demo=0;
+  let previousVariable=variable.value;
+  const ranges:Record<string,string[]>={};
+  let previous='';
+  function configure(){
+    const isPlot=mode==='plot',kind=isPlot?plot.value:op.value;
+    const key=mode+'/'+kind;
+    if(previous!==key){
+      if(previous)ranges[previous]=boxes.map(box=>box.value);
+      previous=key;
+      const init=ranges[key]??(kind==='path'||kind==='polar'?['0','2π']:isPlot?['-4','4','-4','4']:['0','1']);
+      boxes.forEach((box,i)=>box.value=init[i]??'0');
+      demo=0;
+    }
+    el('range').hidden=!isPlot&&!(mode==='solve'&&['at','definite'].includes(kind));
+    el('tools').hidden=mode==='tutor';
+    el('shape').hidden=kind!=='curve';
+    el('send-plot').hidden=isPlot;
+    const axis=kind==='polar'||kind==='path'?'t':isPlot?'x':variable.value;
+    el('lower-label').textContent=kind==='at'?axis+' =':axis+' từ';
+    el('upper-label').textContent=axis+' đến';
+    boxes.forEach((box,i)=>box.parentElement!.hidden=i>1?!['field','surface'].includes(kind):i===1&&kind==='at');
+    if(isPlot)el('help').textContent=kind==='curve'?'Nhập tối đa 4 hàm, mỗi dòng một hàm. Màu theo thứ tự xanh lam, cam, tím, lục.':
+      kind==='surface'?'Nhập f(x,y) theo x và y, ví dụ sin(x) * cos(y).':kind==='polar'?'Bán kính r(t), góc t tính bằng radian.':kind==='field'?'Dùng P(x,y) và Q(x,y) cách nhau bằng dấu chấm phẩy.':'Dùng x(t), y(t), z(t) cách nhau bằng dấu chấm phẩy.';
+    if(!isPlot&&mode==='solve')el('help').textContent=mathHelp+' Ctrl + Enter để tính.';
+  }
+  function number(i:number){
+    const n=numericAnswer(boxes[i].value);
+    if(n===null||Math.abs(n)>1e6)throw Error('Cận cần là số hữu hạn trong khoảng ±1.000.000. Có thể nhập π hoặc 2π.');
+    return n;
+  }
   function choose(next:string){
     if(mode in drafts)drafts[mode]=input.value;
+    if(next==='tutor'&&mode!=='tutor')tutorContext=deps.context();
     mode=next;request++;out.textContent='';input.value=drafts[next]||'';
     run.disabled=model.disabled=vision.disabled=false;
     host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
@@ -141,10 +205,44 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     el('help').textContent=mode==='solve'?mathHelp:mode==='plot'?'Dùng dấu chấm phẩy giữa các tọa độ. Góc tính theo radian.':
       'Khi bấm hỏi hoặc đề nghị mô hình, nội dung ô nhập và công thức đang chọn được gửi tới '+(deps.ai().local?'Ollama tại máy.':'Gemini. Kiểm tra lại suy luận của AI.');
     if(mode==='stats')stats();
+    if(mode==='construct')refreshConstruction();
+    configure();
   }
   host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b=>b.onclick=()=>choose(b.dataset.mode!));
-  plot.onchange=()=>{input.value=samples[plot.value as PlotMode];out.textContent='';};
-  op.onchange=()=>{if(input.value.includes('=')&&!['verify','solve'].includes(op.value))input.value=input.value.split('=')[0];};
+  const plotDrafts:Record<string,string>={};
+  let lastPlot=plot.value;
+  plot.onchange=()=>{
+    plotDrafts[lastPlot]=input.value;lastPlot=plot.value;
+    input.value=plotDrafts[lastPlot]??samples[plot.value as PlotMode];out.textContent='';configure();
+  };
+  op.onchange=()=>{
+    if(!input.value.trim()||Object.values(examples).some(list=>list.includes(input.value))){
+      input.value=examples[op.value][0];previousVariable=variable.value='x';
+    }
+    out.textContent='';configure();
+  };
+  variable.onchange=()=>{
+    // Đổi biến trong mẫu dựng sẵn, giữ nguyên biểu thức tự nhập.
+    const sample=examples[op.value].find(text=>text.replace(/x/g,previousVariable)===input.value);
+    if(sample)input.value=sample.replace(/x/g,variable.value);
+    previousVariable=variable.value;
+    configure();
+  };
+  el('demo').onclick=()=>{
+    const list=mode==='plot'?plotSamples[plot.value as PlotMode]:examples[op.value];
+    const start=list.indexOf(input.value);
+    demo=(start>=0?start+1:demo)%list.length;
+    input.value=list[demo];if(mode==='solve')previousVariable=variable.value='x';configure();out.textContent='';
+  };
+  el('clear').onclick=()=>{input.value='';input.focus();out.textContent='';};
+  el('shape').onclick=()=>{if(input.value.split(/[;\n]/).length<4)input.value+='\n';input.focus();input.setSelectionRange(input.value.length,input.value.length);};
+  input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();run.click();}};
+  el('send-plot').onclick=()=>{
+    const expr=input.value.trim().replace(/^f\(x\)\s*=\s*/i,'').split('=');
+    if(variable.value!=='x'){out.textContent='Hãy dùng biến x để chuyển sang đồ thị.';return;}
+    choose('plot');if(plot.value!=='curve'){plot.value='curve';plot.dispatchEvent(new Event('change'));}
+    input.value=expr.join('\n');run.click();
+  };
   async function perform(fn:()=>Promise<string>){
     const ticket=++request;
     run.disabled=model.disabled=vision.disabled=true;
@@ -172,9 +270,10 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     return 'Đã đọc ảnh. Hãy đối chiếu lại với bản gốc.';
   });
   async function tutor(wantPlot:boolean){
+    if(!tutorContext)tutorContext=deps.context();
     const ai=deps.ai(),t=request;
     const system=tutorRule+(wantPlot?' Chỉ trả JSON {"steps":["Giả thiết","Từng suy luận kèm lý do","Kết luận"],"formula":"sin(x)*cos(y)","description":"..."}. Chứng minh công thức đang hỏi trong steps. Nếu chưa chứng minh được, nêu rõ giới hạn. Dùng formula minh họa đúng đề bằng độ cao f(x,y), miền [-4,4]². Chỉ dùng x,y, số, + - * / ^ và sqrt sin cos exp ln abs. Mô tả rõ ý nghĩa mỗi trục. Nếu không thể mô tả trung thực, để formula rỗng.':'');
-    const messages=[{role:'user',content:(input.value.startsWith('Hãy kiểm tra bài làm của tôi.')?'':deps.context())+'\n'+input.value}];
+    const messages=[{role:'user',content:(input.value.startsWith('Hãy kiểm tra bài làm của tôi.')?'':tutorContext)+'\n'+input.value}];
     const answer=ai.local?await invoke<string>('ask_ollama',{model:ai.ollama,messages:[{role:'system',content:system},...messages]}):
       await invoke<string>('ask_gemini',{apiKey:ai.apiKey,model:ai.model,systemPrompt:system,messages,jsonMode:wantPlot});
     if(!wantPlot || request!==t)return answer;
@@ -193,20 +292,36 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     const text=input.value.trim();
     if(mode==='tutor')return tutor(false);
     if(mode==='plot'){
-      deps.show(plotSpec(plot.value as PlotMode,text),'Đồ thị tự do');
+      const spec=plotSpec(plot.value as PlotMode,text);
+      spec.params.forEach((p,i)=>{
+        const min=number(i*2),max=number(i*2+1);
+        if(max-min<.0001)throw Error('Cận sau phải lớn hơn cận trước ít nhất 0,0001.');
+        p.min=min;p.max=max;p.defaultValue=min<=1&&max>=1?1:(min+max)/2;
+        p.step=Math.max(1e-7,Number(((max-min)/800).toPrecision(6)));
+      });
+      deps.show(spec,'Đồ thị tự do');
       return 'Đã vẽ mô hình. Kéo thanh trượt để đọc tọa độ.';
     }
-    const expression=text.split('=').map(s=>expressionText(parseExpression(s,'xyzabctuv'))).join('=');
+    const body=text.replace(/^f\([xyzabctuv]\)\s*=\s*/i,'');
+    const trees=body.split('=').map(s=>parseExpression(s,'xyzabctuv'));
+    const expression=trees.map(expressionText).join('=');
     const value=numericAnswer(text);
     const operation=value!==null&&op.value==='solve'?'simplify':op.value;
+    if(operation==='at'||operation==='definite'){
+      if(trees.length!==1)throw Error('Nhập một hàm, ví dụ x^2.');
+      return calculateAt(trees[0],variable.value,number(0),operation==='at'?undefined:number(1));
+    }
+    const quick=quickSolve(trees,operation,variable.value);
+    if(quick)return quick;
     try{
       const result=await mathMcp<{detail:string;result:string}>('symbolic',{expression,operation,variable:el<HTMLSelectElement>('variable').value});
       return result.detail+'\n'+result.result.replace(/\*\*/g,'^')+(value===null||operation!=='simplify'?'':'\nGiá trị số ≈ '+Number(value.toPrecision(12)));
     }catch(e){
       if(value!==null && operation==='simplify')return 'Giá trị gần đúng · '+value+'\nBộ đại số đang ngoại tuyến.';
+      if(!('__TAURI_INTERNALS__' in window))throw Error('Biểu thức này cần SymPy trong ứng dụng desktop. Các phép đa thức, thay số và tích phân có cận vẫn chạy tại đây.');
       throw e;
     }
   });
   choose('solve');
-  return {ask:(question:string)=>{deps.activate();choose('tutor');input.value=question;input.focus();},stop:()=>{request++;run.disabled=model.disabled=vision.disabled=false;exam.pause();}};
+  return {resume:()=>{if(mode==='construct')refreshConstruction();},ask:(question:string)=>{deps.activate();choose('tutor');tutorContext=deps.context();input.value=question;input.focus();},stop:()=>{request++;tutorContext='';run.disabled=model.disabled=vision.disabled=false;exam.pause();}};
 }

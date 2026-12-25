@@ -53,24 +53,39 @@ export function drawObject(g:T.Group,variant:string,p:Record<string,number>):San
     if(r)mesh(new T.BoxGeometry(.5,3*r/d,1),amber).position.set(n*.35,1.5*r/d-1,0);
     return {headline:x+' = '+q+' × '+d+' + '+r,detail:'Số kiểm tra '+check+(r?' không':'')+' chia hết cho '+d+'. '+(q>9?'Chỉ hiển thị 9 nhóm cuối và phần dư.':'')};
   }
+  function label(name:string,x:number,y:number,z:number){
+    const anchor=new T.Object3D();
+    anchor.position.set(x,y,z);anchor.userData.pointName=name;g.add(anchor);
+  }
   const w=x*.56,h=y*.56;
   let detail='6 mặt chữ nhật, 12 cạnh, 8 đỉnh.';
   if(v==='sphere'){
     mesh(new T.SphereGeometry(w*.6,40,26));
+    label('O',0,0,0);label('A',w*.6,0,0);
     detail='Mọi điểm trên mặt cách tâm một bán kính. Không có cạnh hay đỉnh.';
   }else if(v==='cylinder'){
     mesh(new T.CylinderGeometry(w*.55,w*.55,h,48),blue,true);
+    label('O',0,-h/2,0);label('O′',0,h/2,0);
     detail='Hai đáy hình tròn song song và một mặt xung quanh cong.';
   }else if(v==='triangle'){
     const path=new T.Shape();
     path.moveTo(-w/2,-h/2);path.lineTo(w/2,-h/2);path.lineTo(-w*.15,h/2);path.closePath();
     mesh(new T.ShapeGeometry(path),blue,true);
-    for(const pt of path.getPoints().slice(0,3))mesh(new T.SphereGeometry(.105),amber).position.set(pt.x,pt.y,0);
+    path.getPoints().slice(0,3).forEach((pt,i)=>{
+      mesh(new T.SphereGeometry(.105),amber).position.set(pt.x,pt.y,0);
+      label('ABC'[i],pt.x,pt.y,0);
+    });
     detail='3 đỉnh, 3 cạnh. Diện tích = '+x*y/2+'.';
   }else{
     const square=v==='square'||v==='cube';
     const flat=v==='rectangle'||v==='square';
-    mesh(new T.BoxGeometry(w,square?w:h,flat?.015:square?w:1.68),blue,true);
+    const height=square?w:h,depth=flat?.015:square?w:1.68;
+    mesh(new T.BoxGeometry(w,height,depth),blue,true);
+    for(let i=0;i<(flat?4:8);i++){
+      const px=[1,2].includes(i%4)?w/2:-w/2;
+      const py=flat?(i<2?-height/2:height/2):(i<4?-height/2:height/2);
+      label('ABCD'[i%4]+(i<4?'':'′'),px,py,flat||i%4<2?depth/2:-depth/2);
+    }
     if(flat)detail='4 góc vuông. Diện tích = '+x*(square?x:y)+'.';
     else if(square)detail='6 mặt vuông, 12 cạnh bằng nhau, 8 đỉnh.';
     else detail+=' Chiều rộng cố định bằng 3.';

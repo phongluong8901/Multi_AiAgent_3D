@@ -329,7 +329,6 @@ import {
   isRealJumperMounted,
   isRealMicroDuckMounted,
   isRealOrionMounted,
-  reattachActiveAccessory,
   registerAccessorySpeakCallback,
   registerCostumeColorSyncCallback,
   setMicroDuckRlMode,
@@ -373,6 +372,16 @@ import {
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
 import { triggerFetchBallDrop } from '../core/fetchBall3d';
+import {
+  getClackDeskPreference,
+  getClackSwapStandoffEnabled,
+  getClackThockSoundEnabled,
+  setClackDeskPreference,
+  setClackSwapStandoffEnabled,
+  setClackThockSoundEnabled,
+  triggerCharacterSwapStandoff,
+  type ClackDeskPreference,
+} from '../core/clackCompanion3d';
 import { registerMapDuckSpeakCallback } from './features/mapWorld/mapDuckBridge';
 import {
   disconnectP2pRoom,
@@ -4478,11 +4487,25 @@ export function syncHitboxToRust(force = false) {
     ...getBookStudioHitboxRects()
   );
 
+  // CRITICAL: Rust UiRect expects strict i32 integers — any fractional float (e.g. 142.5 from DPI scaling
+  // or translate(-50%,-50%)) causes Serde deserialization to fail silently and leaves stale hitboxes!
+  const sanitizedRects: Array<{ x: number; y: number; w: number; h: number }> = [];
+  for (const r of uiRects) {
+    if (!r) continue;
+    const x = Math.round(r.x);
+    const y = Math.round(r.y);
+    const w = Math.round(r.w);
+    const h = Math.round(r.h);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      sanitizedRects.push({ x, y, w, h });
+    }
+  }
+
   if (force && !appState.isFileDragHovering && !appState.isOcrSnipMode && !appState.blackHoleWarpMode) {
     invoke('set_manual_interactive', { interactive: false }).catch(() => { });
   }
 
-  const sig = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${uiRects
+  const sig = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${sanitizedRects
     .map((r) => `${r.x},${r.y},${r.w},${r.h}`)
     .join(';')}`;
   if (!force && sig === lastHitboxSig) {
@@ -4494,7 +4517,7 @@ export function syncHitboxToRust(force = false) {
     x: cx,
     y: cy,
     radius: rad,
-    uiRects,
+    uiRects: sanitizedRects,
     isDragging,
   }).catch(() => { });
 }
@@ -5714,6 +5737,15 @@ export function initUi() {
   const syncRollersToggleUi = () => {
     const active = appState.microduckRollersMode;
     document.querySelectorAll<HTMLButtonElement>('[data-rl-toggle-rollers]').forEach((btn) => {
+      if (btn.dataset.rlToggleRollers === 'icon') {
+        btn.classList.toggle('active', active);
+        btn.classList.toggle('is-rollers-on', active);
+        btn.setAttribute('aria-pressed', String(active));
+        btn.title = active
+          ? 'Bánh Xe Patin: ĐANG BẬT (Bấm để tháo bánh)'
+          : 'Bật Bánh Xe Patin 3D (Trượt Patin)';
+        return;
+      }
       btn.textContent = active
         ? 'Bánh Xe Patin: BẬT (Đang Mang Bánh)'
         : 'Bánh Xe Patin: TẮT (Chân Phẳng)';
@@ -6099,10 +6131,26 @@ export function initUi() {
           : appState.builtinModelType === 'jumper'
             ? 'idol'
             : 'microduck';
+    const prevBodyColor = appState.duckBodyColor || '#f4f4f6';
+    const prevAccentColor = appState.duckAccentColor || '#f97316';
     localStorage.setItem('mate_active_character_type', nextType);
     switchBuiltinCharacterType(nextType);
     void saveStudioConfigToSqlite(nextType, '');
     syncStudioAvatarActiveUi();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({
+        oldBodyColor: prevBodyColor,
+        oldAccentColor: prevAccentColor,
+        label:
+          nextType === 'jumper'
+            ? 'Jumper Crab'
+            : nextType === 'orion'
+              ? 'Orion Robot Dog'
+              : nextType === 'microduck'
+                ? 'MicroDuck 3D'
+                : 'Cyber Idol 3D',
+      });
+    });
     spawnParticles(
       appState.posX,
       appState.posY - 90,
@@ -6181,6 +6229,99 @@ export function initUi() {
     window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
     triggerFetchBallDrop(true);
   });
+
+  // Clack-Clack 3D Auto-Context Desk Modes (zero keylogging!) & 3s Headbutt Swap Standoff
+  const CLACK_DEMO_SKINS: Array<{ body: string; accent: string; name: string }> = [
+    { body: '#f4f4f6', accent: '#f97316', name: 'MicroDuck Trắng Cam' },
+    { body: '#1e293b', accent: '#38bdf8', name: 'MicroDuck Cyber Đen Xanh' },
+    { body: '#fef08a', accent: '#ea580c', name: 'MicroDuck Vàng Nắng' },
+    { body: '#fbcfe8', accent: '#ec4899', name: 'MicroDuck Hồng Pastel' },
+    { body: '#dcfce7', accent: '#10b981', name: 'MicroDuck Matcha Xanh' },
+    { body: '#e0e7ff', accent: '#6366f1', name: 'MicroDuck Tím Indigo' },
+  ];
+  let clackDemoSkinIdx = 0;
+
+  const syncClackDeskUi = () => {
+    const curPref = getClackDeskPreference();
+    document.querySelectorAll<HTMLButtonElement>('[data-clack-desk]').forEach((btn) => {
+      const isAct = btn.dataset.clackDesk === curPref;
+      btn.style.boxShadow = isAct ? '0 0 0 1.5px #38bdf8 inset' : '';
+      btn.style.fontWeight = isAct ? '700' : '';
+    });
+    const thockBtn = document.getElementById('btn-clack-thock-toggle');
+    if (thockBtn) {
+      thockBtn.textContent = `Âm Phím Cơ: ${getClackThockSoundEnabled() ? 'BẬT' : 'TẮT'}`;
+    }
+    const swapBtn = document.getElementById('btn-clack-swap-toggle');
+    if (swapBtn) {
+      swapBtn.textContent = `Húc Đầu Khi Đổi Skin/Con Mới: ${getClackSwapStandoffEnabled() ? 'BẬT' : 'TẮT'}`;
+    }
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-clack-desk]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const pref = (btn.dataset.clackDesk || 'auto') as ClackDeskPreference;
+      setClackDeskPreference(pref, true);
+      syncClackDeskUi();
+    });
+  });
+
+  document.getElementById('btn-clack-thock-toggle')?.addEventListener('click', () => {
+    const next = !getClackThockSoundEnabled();
+    setClackThockSoundEnabled(next);
+    syncClackDeskUi();
+    speakMessage(next ? '[CLACK-DESK] Đã bật âm thanh gõ phím cơ (Thock/Clack).' : '[CLACK-DESK] Đã tắt âm thanh gõ phím cơ.');
+  });
+
+  document.getElementById('btn-clack-swap-toggle')?.addEventListener('click', () => {
+    const next = !getClackSwapStandoffEnabled();
+    setClackSwapStandoffEnabled(next);
+    syncClackDeskUi();
+    speakMessage(
+      next
+        ? '[CLACK-SWAP] Đã bật hiệu ứng húc đầu đấu mặt 3 giây khi đổi skin/nhân vật!'
+        : '[CLACK-SWAP] Đã tắt hiệu ứng húc đầu khi đổi skin/nhân vật.'
+    );
+  });
+
+  document.getElementById('btn-clack-swap-demo')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
+    clackDemoSkinIdx = (clackDemoSkinIdx + 1) % CLACK_DEMO_SKINS.length;
+    let nextSkin = CLACK_DEMO_SKINS[clackDemoSkinIdx];
+    if (nextSkin.body.toLowerCase() === oldBody.toLowerCase()) {
+      clackDemoSkinIdx = (clackDemoSkinIdx + 1) % CLACK_DEMO_SKINS.length;
+      nextSkin = CLACK_DEMO_SKINS[clackDemoSkinIdx];
+    }
+    appState.duckBodyColor = nextSkin.body;
+    appState.duckAccentColor = nextSkin.accent;
+    if (colorDuckBody) colorDuckBody.value = nextSkin.body;
+    if (colorDuckAccent) colorDuckAccent.value = nextSkin.accent;
+    if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
+      if (isRealMicroDuckMounted()) {
+        applyRealMicroDuckColors(nextSkin.body, nextSkin.accent);
+      } else {
+        createMicroDuckCharacter();
+      }
+    } else if (appState.builtinModelType === 'orion' && isRealOrionMounted()) {
+      applyRealOrionColors(nextSkin.body, nextSkin.accent);
+    } else if (appState.builtinModelType === 'jumper' && isRealJumperMounted()) {
+      applyJumperSkinColors(nextSkin.body, nextSkin.accent);
+    }
+    void saveStudioConfigToSqlite();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({
+        oldBodyColor: oldBody,
+        oldAccentColor: oldAccent,
+        label: nextSkin.name,
+        force: true,
+      });
+    });
+  });
+
+  window.addEventListener('duck-clack-state-changed', syncClackDeskUi);
+  syncClackDeskUi();
   btnActEdgePeek?.addEventListener('click', () => {
     void toggleEdgePeekMode();
   });
@@ -7722,6 +7863,9 @@ export function initUi() {
   btnLoadVrm?.addEventListener('click', () => fileInput?.click());
   btnStudioFile?.addEventListener('click', () => fileInput?.click());
 
+  let lastCommittedBodyColor = appState.duckBodyColor || '#f4f4f6';
+  let lastCommittedAccentColor = appState.duckAccentColor || '#f97316';
+
   if (colorDuckBody) {
     colorDuckBody.value = appState.duckBodyColor;
     colorDuckBody.addEventListener('input', () => {
@@ -7743,8 +7887,18 @@ export function initUi() {
       }
     });
     colorDuckBody.addEventListener('change', () => {
+      const prevBody = lastCommittedBodyColor;
+      const prevAccent = lastCommittedAccentColor;
       appState.duckBodyColor = colorDuckBody.value;
+      lastCommittedBodyColor = appState.duckBodyColor;
       void saveStudioConfigToSqlite();
+      if (prevBody.toLowerCase() !== appState.duckBodyColor.toLowerCase()) {
+        triggerCharacterSwapStandoff({
+          oldBodyColor: prevBody,
+          oldAccentColor: prevAccent,
+          label: 'skin mới',
+        });
+      }
     });
   }
 
@@ -7769,12 +7923,24 @@ export function initUi() {
       }
     });
     colorDuckAccent.addEventListener('change', () => {
+      const prevBody = lastCommittedBodyColor;
+      const prevAccent = lastCommittedAccentColor;
       appState.duckAccentColor = colorDuckAccent.value;
+      lastCommittedAccentColor = appState.duckAccentColor;
       void saveStudioConfigToSqlite();
+      if (prevAccent.toLowerCase() !== appState.duckAccentColor.toLowerCase()) {
+        triggerCharacterSwapStandoff({
+          oldBodyColor: prevBody,
+          oldAccentColor: prevAccent,
+          label: 'màu phụ mới',
+        });
+      }
     });
   }
 
   presetBuiltin.addEventListener('click', async () => {
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
@@ -7784,11 +7950,16 @@ export function initUi() {
     toggleStudioModal(false);
     void saveStudioConfigToSqlite('idol', '');
     syncStudioAvatarActiveUi();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({ oldBodyColor: oldBody, oldAccentColor: oldAccent, label: 'Cyber Idol 3D' });
+    });
     spawnParticles(appState.posX, appState.posY - 90, 10, 0x38bdf8);
     speakMessage('Đã chuyển về Cyber Idol 3D mặc định!');
   });
 
   presetMicroduckRl?.addEventListener('click', async () => {
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
     await clearCachedVrm();
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(true);
@@ -7797,11 +7968,16 @@ export function initUi() {
     void saveStudioConfigToSqlite('microduck', '');
     syncStudioAvatarActiveUi();
     syncRlToggleLabel();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({ oldBodyColor: oldBody, oldAccentColor: oldAccent, label: 'MicroDuck Real RL' });
+    });
     spawnParticles(appState.posX, appState.posY - 90, 14, 0x10b981);
     speakMessage('[RL-PHYSICS] Đã kích hoạt MicroDuck Real RL (MuJoCo + 11 ONNX Skills)!');
   });
 
   presetOrionIk?.addEventListener('click', async () => {
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
@@ -7811,11 +7987,16 @@ export function initUi() {
     toggleStudioModal(false);
     void saveStudioConfigToSqlite('orion', '');
     syncStudioAvatarActiveUi();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({ oldBodyColor: oldBody, oldAccentColor: oldAccent, label: 'Orion Robot Dog' });
+    });
     spawnParticles(appState.posX, appState.posY - 90, 14, 0x38bdf8);
     speakMessage('[ORION-IK] Đã kích hoạt Orion Quadruped 3D (MuJoCo WASM + 3-DOF Leg IK)!');
   });
 
   presetJumperRl?.addEventListener('click', async () => {
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
@@ -7826,11 +8007,16 @@ export function initUi() {
     toggleStudioModal(false);
     void saveStudioConfigToSqlite('jumper', '');
     syncStudioAvatarActiveUi();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({ oldBodyColor: oldBody, oldAccentColor: oldAccent, label: 'Jumper Crab' });
+    });
     spawnParticles(appState.posX, appState.posY - 90, 14, 0xef4444);
     speakMessage('[JUMPER-RL] Đã kích hoạt Jumper Crab 22-DoF (MuJoCo + WebFsm + 11 ONNX Skills)!');
   });
 
   presetMicroduck.addEventListener('click', async () => {
+    const oldBody = appState.duckBodyColor || '#f4f4f6';
+    const oldAccent = appState.duckAccentColor || '#f97316';
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
@@ -7842,33 +8028,49 @@ export function initUi() {
     void saveStudioConfigToSqlite('microduck', '');
     syncStudioAvatarActiveUi();
     syncRlToggleLabel();
+    requestAnimationFrame(() => {
+      triggerCharacterSwapStandoff({ oldBodyColor: oldBody, oldAccentColor: oldAccent, label: 'MicroDuck Classic' });
+    });
     spawnParticles(appState.posX, appState.posY - 90, 14, 0x76b900);
     speakMessage('Quạc quạc! Đã kích hoạt NVIDIA MicroDuck Classic (BDX Droid 3D)!');
   });
 
   registerAccessorySpeakCallback(speakMessage);
   registerCostumeColorSyncCallback((bodyColor: string, accentColor: string) => {
+    const prevBody = lastCommittedBodyColor;
+    const prevAccent = lastCommittedAccentColor;
     appState.duckBodyColor = bodyColor;
     appState.duckAccentColor = accentColor;
+    lastCommittedBodyColor = bodyColor;
+    lastCommittedAccentColor = accentColor;
     if (colorDuckBody) colorDuckBody.value = bodyColor;
     if (colorDuckAccent) colorDuckAccent.value = accentColor;
     if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
       if (isRealMicroDuckMounted()) {
         applyRealMicroDuckColors(bodyColor, accentColor);
-        reattachActiveAccessory();
       } else {
         createMicroDuckCharacter();
       }
     } else if (appState.builtinModelType === 'orion' && !appState.currentVrm && !appState.currentGlbScene) {
       if (isRealOrionMounted()) {
         applyRealOrionColors(bodyColor, accentColor);
-        reattachActiveAccessory();
       }
     } else if (appState.builtinModelType === 'jumper' && !appState.currentVrm && !appState.currentGlbScene) {
       if (isRealJumperMounted()) {
         applyJumperSkinColors(bodyColor, accentColor);
-        reattachActiveAccessory();
       }
+    }
+    if (
+      prevBody.toLowerCase() !== bodyColor.toLowerCase() ||
+      prevAccent.toLowerCase() !== accentColor.toLowerCase()
+    ) {
+      requestAnimationFrame(() => {
+        triggerCharacterSwapStandoff({
+          oldBodyColor: prevBody,
+          oldAccentColor: prevAccent,
+          label: 'trang phục mới',
+        });
+      });
     }
   });
 
