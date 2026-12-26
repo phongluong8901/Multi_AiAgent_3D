@@ -33,15 +33,24 @@ import { getCachedCustomSkills, refreshCustomSkills } from '../../backend/toolFo
 import { syncHitboxToRust } from '../ui';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
 import { rightActionControlsInnerHtml } from './rightActionPanel';
+import {
+  cancelActiveSpriteCapture,
+  captureLiveSpriteSheetForClip,
+  clearAllSpritePreviews,
+  getSpriteCacheStats,
+  getSpritePreview,
+  hydrateSpritePreviews,
+} from '../features/animSpritePreview';
 
 const ICON_CLOSE = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>`;
 const ICON_PLAY = `<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>`;
 const ICON_STOP = `<svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>`;
+const ICON_CAM = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path><circle cx="12" cy="13" r="4"></circle></svg>`;
 const ICON_EDIT = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>`;
 const ICON_TRASH = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>`;
 const ICON_LINK = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>`;
 // Isometric CAD SVG silhouettes matching real MuJoCo ONNX MicroDuck / Orion / Jumper (0 KB GIF overhead, 0% idle CPU)
-const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="60" height="60" viewBox="0 0 44 44" fill="none" aria-hidden="true">
   <!-- Neck & hips (dark slate) -->
   <rect x="18" y="19" width="6" height="8" rx="1.5" fill="#334155"/>
   <!-- Left & right legs + orange-gold feet -->
@@ -63,14 +72,14 @@ const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox=
   <path d="M12.5 16.5h19v2.6a1.4 1.4 0 0 1-1.4 1.4H13.9a1.4 1.4 0 0 1-1.4-1.4v-2.6z" fill="#f97316"/>
 </svg>`;
 
-const ORION_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+const ORION_GLYPH = `<svg class="anim-duck-glyph" width="60" height="60" viewBox="0 0 44 44" fill="none" aria-hidden="true">
   <rect x="10" y="16" width="24" height="9" rx="3" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.2"/>
   <rect x="13" y="13" width="7" height="3.5" rx="1" fill="#38bdf8"/>
   <rect x="29" y="17.5" width="4" height="4" rx="1" fill="#0ea5e9"/>
   <path d="M13 25l-2 11h3.5l2-11zM19 25l-1 11h3.2l1.2-11zM27 25l1 11h3.2l-1.2-11zM31 25l2 11h3.5l-2-11z" fill="#475569"/>
 </svg>`;
 
-const JUMPER_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+const JUMPER_GLYPH = `<svg class="anim-duck-glyph" width="60" height="60" viewBox="0 0 44 44" fill="none" aria-hidden="true">
   <path d="M12 22L5 17M32 22l7-5M11 26l-6 4M33 26l6 4M14 29l-4 7M30 29l4 7" stroke="#f87171" stroke-width="2.2" stroke-linecap="round"/>
   <ellipse cx="22" cy="23" rx="11" ry="7.5" fill="#1e293b" stroke="#f87171" stroke-width="1.3"/>
   <rect x="16" y="19.5" width="12" height="4.5" rx="2" fill="#38bdf8"/>
@@ -251,6 +260,13 @@ export const animationManagerModalHtml = `
             <button type="button" data-lib-grp="work">${GROUP_LABEL.work}</button>
             <button type="button" data-lib-grp="special">${GROUP_LABEL.special}</button>
           </div>
+          <div class="anim-sprite-bar">
+            <span id="anim-sprite-stats" class="anim-sprite-stats">Preview 3D WebP: 0/${CLIP_CATALOG.length} (0 KB) · Bấm Chạy hoặc Quay để tạo ảnh động 3D thật</span>
+            <div class="anim-sprite-bar-actions">
+              <button id="btn-anim-batch-capture" class="action-btn anim-sprite-rec-btn" type="button" title="Tự động quay Sprite Sheet WebP 3D thật cho các clip đang lọc (nhẹ ~45KB/clip, chỉ động khi rê chuột)">${ICON_CAM}<span>Quay Preview 3D</span></button>
+              <button id="btn-anim-clear-sprites" class="action-btn" type="button" title="Xóa cache ảnh động 3D trong IndexedDB">Xóa cache</button>
+            </div>
+          </div>
         </div>
         <div id="anim-library-grid" class="anim-library-grid"></div>
       </div>
@@ -272,6 +288,8 @@ let isOpen = false;
 let currentTab: 'actions' | 'bind' | 'library' | 'log' = 'actions';
 let libFilter: 'all' | 'featured' | 'mujoco' | 'jumper' | 'orion' | ClipGroup = 'all';
 let libSearchQuery = '';
+let batchCapturing = false;
+let batchAbortRequested = false;
 let activeActionCat: 'all' | 'featured' | 'robot' | 'fun' | 'hero' | 'desktop' | 'tools' = 'all';
 let formType: AnimTriggerType = 'tool';
 let editingId: string | null = null;
@@ -612,15 +630,43 @@ const GLYPH_ANIM: Record<string, string> = {
   love_serenade: 'g-wiggle',
 };
 
-function renderLibrary() {
-  const grid = $('anim-library-grid');
-  if (!grid) return;
-  const usage = new Map<string, number>();
-  getBindings().forEach((b) => usage.set(b.clipId, (usage.get(b.clipId) || 0) + 1));
+function updateSpriteStatsBar(progressText?: string) {
+  const statsEl = $('anim-sprite-stats');
+  if (!statsEl) return;
+  if (progressText) {
+    statsEl.textContent = progressText;
+    return;
+  }
+  const st = getSpriteCacheStats();
+  const sizeLabel =
+    st.totalBytes >= 1024 * 1024
+      ? `${(st.totalBytes / (1024 * 1024)).toFixed(2)} MB`
+      : `${Math.round(st.totalBytes / 1024)} KB`;
+  statsEl.textContent =
+    st.count > 0
+      ? `Preview 3D WebP: ${st.count}/${CLIP_CATALOG.length} (${sizeLabel}) · 0% CPU lúc nghỉ, rê chuột để xem động`
+      : `Preview 3D WebP: 0/${CLIP_CATALOG.length} (0 KB) · Bấm Chạy hoặc Quay Preview 3D để thu ảnh thật`;
+}
 
+function patchSingleCardSpriteStage(clipId: string) {
+  const sprite = getSpritePreview(clipId);
+  if (!sprite) return;
+  const card = $('anim-library-grid')?.querySelector<HTMLElement>(
+    `.anim-clip-card[data-clip="${CSS.escape(clipId)}"]`
+  );
+  if (!card) return;
+  const stage = card.querySelector<HTMLElement>('.anim-clip-stage');
+  if (stage) {
+    stage.classList.add('has-sprite');
+    stage.innerHTML = `<div class="anim-sprite-preview" style="background-image: url('${esc(sprite.url)}')"></div>`;
+  }
+  updateSpriteStatsBar();
+}
+
+function getFilteredLibraryClips() {
   const q = normalizeViSearch(libSearchQuery);
   const tokens = q ? q.split(' ').filter(Boolean) : [];
-  const clips = CLIP_CATALOG.filter((c) => {
+  return CLIP_CATALOG.filter((c) => {
     const grpOk =
       libFilter === 'all'
         ? true
@@ -638,11 +684,21 @@ function renderLibrary() {
     const hay = normalizeViSearch(`${c.label} ${c.description} ${c.id} ${GROUP_LABEL[c.group]}`);
     return tokens.every((t) => hay.includes(t));
   });
+}
+
+function renderLibrary() {
+  const grid = $('anim-library-grid');
+  if (!grid) return;
+  const usage = new Map<string, number>();
+  getBindings().forEach((b) => usage.set(b.clipId, (usage.get(b.clipId) || 0) + 1));
+
+  const clips = getFilteredLibraryClips();
 
   const libCountEl = $('anim-lib-count');
   if (libCountEl) {
     libCountEl.textContent = `${clips.length} / ${CLIP_CATALOG.length} clip`;
   }
+  updateSpriteStatsBar();
 
   if (clips.length === 0) {
     grid.innerHTML = `<div class="dash-sub" style="grid-column: 1 / -1; padding: 18px; text-align: center;">Không tìm thấy hoạt ảnh nào khớp bộ lọc.</div>`;
@@ -651,7 +707,11 @@ function renderLibrary() {
 
   grid.innerHTML = clips
     .map((c, i) => {
+      const sprite = getSpritePreview(c.id);
       const tags: string[] = [];
+      if (sprite) {
+        tags.push('<span class="anim-tag-feat" style="background: rgba(16,185,129,0.22); color: #a7f3d0; border-color: rgba(52,211,153,0.45);">3D WEBP</span>');
+      }
       if (c.jumperSkill) {
         tags.push('<span class="anim-tag-feat" style="background: rgba(239,68,68,0.22); color: #fca5a5; border-color: rgba(248,113,113,0.45);">JUMPER ONNX</span>');
       } else if (c.orionSkill) {
@@ -667,9 +727,12 @@ function renderLibrary() {
       if (c.soundCues && c.soundCues.length > 0) tags.push('<span class="anim-tag-feat">ÂM THANH</span>');
       if (c.recommendedLoop) tags.push('<span class="anim-tag-feat">LOOP</span>');
       const glyphSvg = c.jumperSkill ? JUMPER_GLYPH : c.orionSkill ? ORION_GLYPH : DUCK_GLYPH;
+      const stageInner = sprite
+        ? `<div class="anim-sprite-preview" style="background-image: url('${esc(sprite.url)}')"></div>`
+        : glyphSvg;
       return `
       <div class="anim-clip-card grp-${c.group}${c.featured ? ' is-featured' : ''}" data-clip="${c.id}" style="animation-delay: ${Math.min(i, 20) * 20}ms">
-        <div class="anim-clip-stage ${GLYPH_ANIM[c.id] || 'g-hop'}">${glyphSvg}</div>
+        <div class="anim-clip-stage ${sprite ? 'has-sprite' : GLYPH_ANIM[c.id] || 'g-hop'}">${stageInner}</div>
         <div class="anim-clip-name">${esc(c.label)}</div>
         <div class="anim-clip-desc" title="${esc(c.phaseNote || c.description)}">${esc(c.description)}</div>
         ${tags.length ? `<div class="anim-clip-tags">${tags.join('')}</div>` : ''}
@@ -678,9 +741,10 @@ function renderLibrary() {
           <span class="anim-dim">${c.defaultDuration.toFixed(1)}s</span>
           ${usage.get(c.id) ? `<span class="anim-fire-count">${usage.get(c.id)} gắn</span>` : ''}
         </div>
-        <div class="anim-clip-actions">
+        <div class="anim-clip-actions anim-clip-actions-3">
           <button class="action-btn" data-act="run" type="button">${ICON_PLAY}<span>Chạy</span></button>
-          <button class="action-btn" data-act="bind" type="button">${ICON_LINK}<span>Gắn nhanh</span></button>
+          <button class="action-btn" data-act="bind" type="button">${ICON_LINK}<span>Gắn</span></button>
+          <button class="action-btn anim-clip-rec-mini" data-act="rec" type="button" title="Quay lại ảnh động 3D WebP cho thẻ này">${ICON_CAM}</button>
         </div>
       </div>`;
     })
@@ -718,7 +782,13 @@ function setTab(tab: typeof currentTab) {
     const el = $(panes[k]);
     if (el) el.style.display = k === tab ? '' : 'none';
   });
-  if (tab === 'library') renderLibrary();
+  if (tab === 'library') {
+    renderLibrary();
+    void hydrateSpritePreviews().then((n) => {
+      if (n > 0 && currentTab === 'library') renderLibrary();
+      else updateSpriteStatsBar();
+    });
+  }
   if (tab === 'log') renderLog();
   window.setTimeout(() => syncHitboxToRust(true), 30);
 }
@@ -733,6 +803,10 @@ export function toggleAnimationManager(force?: boolean, tab?: typeof currentTab)
   }
   modal.style.display = isOpen ? 'flex' : 'none';
   $('dock-btn-anim')?.classList.toggle('active', isOpen);
+  if (!isOpen && batchCapturing) {
+    batchAbortRequested = true;
+    cancelActiveSpriteCapture();
+  }
   if (isOpen) {
     const master = $('anim-mgr-master') as HTMLInputElement | null;
     if (master) master.checked = isAnimBinderEnabled();
@@ -1047,6 +1121,63 @@ export function initAnimationManagerUi() {
     renderLibrary();
   });
 
+  $('btn-anim-clear-sprites')?.addEventListener('click', () => {
+    batchAbortRequested = true;
+    batchCapturing = false;
+    void clearAllSpritePreviews().then(() => {
+      renderLibrary();
+      showToast('[CLEAR] Đã xóa toàn bộ cache preview 3D WebP');
+    });
+  });
+
+  $('btn-anim-batch-capture')?.addEventListener('click', async () => {
+    const recBtn = $('btn-anim-batch-capture') as HTMLButtonElement | null;
+    if (batchCapturing) {
+      batchAbortRequested = true;
+      cancelActiveSpriteCapture();
+      return;
+    }
+    const candidates = getFilteredLibraryClips().filter((c) => !getSpritePreview(c.id));
+    if (candidates.length === 0) {
+      showToast('[INFO] Tất cả clip đang lọc đã có ảnh động 3D WebP (bấm biểu tượng máy ảnh trên thẻ để quay lại)');
+      return;
+    }
+    batchCapturing = true;
+    batchAbortRequested = false;
+    if (recBtn) {
+      recBtn.classList.add('is-recording');
+      recBtn.innerHTML = `${ICON_STOP}<span>Dừng quay</span>`;
+    }
+    let done = 0;
+    try {
+      for (const clip of candidates) {
+        if (batchAbortRequested || !isOpen) break;
+        updateSpriteStatsBar(`Đang quay 3D thật (${done + 1}/${candidates.length}): ${clip.label}...`);
+        previewClip(clip.id);
+        const rec = await captureLiveSpriteSheetForClip(clip.id, {
+          warmupMs: 280,
+          durationMs: Math.min(1350, Math.max(850, clip.defaultDuration * 550)),
+        });
+        if (rec) {
+          done++;
+          patchSingleCardSpriteStage(clip.id);
+        }
+      }
+      stopAllClips();
+      if (done > 0) {
+        showToast(`[PREVIEW 3D] Đã quay xong ${done} ảnh động WebP thật — rê chuột lên thẻ để xem!`);
+      }
+    } finally {
+      batchCapturing = false;
+      batchAbortRequested = false;
+      if (recBtn) {
+        recBtn.classList.remove('is-recording');
+        recBtn.innerHTML = `${ICON_CAM}<span>Quay Preview 3D</span>`;
+      }
+      updateSpriteStatsBar();
+    }
+  });
+
   $('anim-lib-filters')?.addEventListener('click', (e) => {
     const btn = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
     if (!btn?.dataset.libGrp) return;
@@ -1147,11 +1278,29 @@ export function initAnimationManagerUi() {
     const actEl = target.closest('[data-act]') as HTMLElement | null;
     if (!card || !actEl) return;
     const clipId = card.dataset.clip || '';
-    if (actEl.dataset.act === 'run') {
+    if (actEl.dataset.act === 'run' || actEl.dataset.act === 'rec') {
+      const forceRec = actEl.dataset.act === 'rec';
       previewClip(clipId);
       card.classList.remove('played');
       void card.offsetWidth;
       card.classList.add('played');
+      if (!batchCapturing && (forceRec || !getSpritePreview(clipId))) {
+        const clip = getClipById(clipId);
+        updateSpriteStatsBar(`Đang thu preview 3D WebP: ${clip?.label || clipId}...`);
+        void captureLiveSpriteSheetForClip(clipId, {
+          warmupMs: 260,
+          durationMs: Math.min(1300, Math.max(900, (clip?.defaultDuration || 2) * 520)),
+        }).then((rec) => {
+          if (rec) {
+            patchSingleCardSpriteStage(clipId);
+            showToast(
+              `[3D WEBP] Đã lưu preview "${clip?.label || clipId}" (${Math.round(rec.sizeBytes / 1024)} KB) — rê chuột để xem động!`
+            );
+          } else {
+            updateSpriteStatsBar();
+          }
+        });
+      }
     } else if (actEl.dataset.act === 'bind') {
       const clip = getClipById(clipId);
       setTab('bind');

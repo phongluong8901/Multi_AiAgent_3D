@@ -710,7 +710,22 @@ body.app-theme-light .anim-dim {
   color: #475569 !important;
 }
 body.app-theme-light .anim-clip-stage {
-  background: #f1f5f9 !important;
+  background: radial-gradient(circle at 50% 62%, rgba(37, 99, 235, 0.08), #f1f5f9 78%) !important;
+}
+
+body.app-theme-light .anim-sprite-bar {
+  background: #f8fafc !important;
+  border-color: rgba(16, 185, 129, 0.32) !important;
+}
+
+body.app-theme-light .anim-sprite-stats {
+  color: #475569 !important;
+}
+
+body.app-theme-light .anim-sprite-rec-btn {
+  background: #ecfdf5 !important;
+  border-color: rgba(16, 185, 129, 0.45) !important;
+  color: #065f46 !important;
 }
 
 body.app-theme-light .dash-value,

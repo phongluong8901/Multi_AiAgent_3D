@@ -1465,13 +1465,96 @@ body:not(.eco-mode) #companion-dock.is-expanded .dock-wing-right {
 }
 
 .anim-clip-stage {
-  height: 44px;
+  height: 118px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: rgba(2, 6, 23, 0.6);
+  background: radial-gradient(circle at 50% 62%, rgba(56, 189, 248, 0.12), rgba(2, 6, 23, 0.65) 75%);
   border-radius: 8px;
   overflow: hidden;
+  position: relative;
+}
+
+.anim-clip-stage.has-sprite {
+  background: radial-gradient(circle at 50% 65%, rgba(16, 185, 129, 0.14), rgba(2, 6, 23, 0.72) 78%);
+}
+
+@keyframes animSpritePlay {
+  from {
+    background-position: 0 0;
+  }
+  to {
+    background-position: -1368px 0;
+  }
+}
+
+.anim-sprite-preview {
+  width: 114px;
+  height: 114px;
+  background-repeat: no-repeat;
+  background-size: 1368px 114px;
+  background-position: 0 0;
+  image-rendering: auto;
+  will-change: background-position;
+}
+
+.anim-clip-card:hover .anim-sprite-preview,
+.anim-clip-card.played .anim-sprite-preview {
+  animation: animSpritePlay 1.15s steps(12) infinite;
+}
+
+.anim-sprite-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(52, 211, 153, 0.25);
+}
+
+.anim-sprite-stats {
+  font-size: 10px;
+  color: #94a3b8;
+  flex: 1;
+  min-width: 180px;
+}
+
+.anim-sprite-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.anim-sprite-bar-actions .action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  font-size: 10px;
+}
+
+.anim-sprite-rec-btn {
+  background: rgba(16, 185, 129, 0.2) !important;
+  border-color: rgba(52, 211, 153, 0.48) !important;
+  color: #a7f3d0 !important;
+}
+
+.anim-sprite-rec-btn.is-recording {
+  background: rgba(239, 68, 68, 0.28) !important;
+  border-color: rgba(248, 113, 113, 0.65) !important;
+  color: #fecaca !important;
+}
+
+.anim-clip-actions.anim-clip-actions-3 {
+  grid-template-columns: 1fr 1fr 28px;
+}
+
+.anim-clip-rec-mini {
+  padding: 4px !important;
 }
 
 .anim-duck-glyph {
