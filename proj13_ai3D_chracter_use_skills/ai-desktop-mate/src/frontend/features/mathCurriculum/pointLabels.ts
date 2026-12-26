@@ -1,4 +1,4 @@
-import type { Camera, Group, Object3D, Vector3 } from 'three';
+import type { Camera, Group, Vector3 } from 'three';
 
 type Rect = {x:number, y:number, w:number, h:number};
 const overlaps=(a:Rect,b:Rect)=>a.x<b.x+b.w+2 && a.x+a.w+2>b.x && a.y<b.y+b.h+2 && a.y+a.h+2>b.y;
@@ -6,8 +6,14 @@ const key='mate.math.labels.v1';
 
 /** Chiếu điểm trong hệ tọa độ mô hình ra màn hình, giữ cỡ chữ khi xoay và thu phóng. */
 export class PointLabels {
-  private anchors=new Map<string,Vector3>();
-  private original:Object3D[]=[];
+  // Một số có thể xuất hiện ở nhiều điểm khác nhau, chẳng hạn số mũ và ước nguyên tố.
+  private anchors:[string,Vector3][]=[];
+  private names=new Set<string>();
+  private register(name:string,p:Vector3){
+    this.anchors.push([name,p]);this.names.add(name);
+  }
+  private captions:[string,Vector3][]=[];
+  caption(text:string,at:Vector3){this.captions.push([text,at]);}
   private enabled=true;
   private canvas:HTMLCanvasElement|null;
   constructor(view:HTMLCanvasElement, refresh:()=>void){
@@ -18,7 +24,6 @@ export class PointLabels {
     const sync=()=>{
       button.setAttribute('aria-pressed',String(this.enabled));
       button.title=this.enabled?'Ẩn tên điểm':'Hiện tên điểm';
-      this.original.forEach(o=>o.visible=this.enabled);
     };
     sync();
     button.onclick=()=>{
@@ -27,19 +32,19 @@ export class PointLabels {
       sync();refresh();
     };
   }
-  reset(){this.anchors.clear();this.original=[];}
+  reset(){this.anchors=[];this.names.clear();this.captions=[];}
   add(points:Record<string,Vector3>){
-    for(const [name,point] of Object.entries(points))this.anchors.set(name,point);
+    for(const [name,point] of Object.entries(points))this.register(name,point);
   }
   collect(group:Group){
     if(!this.canvas)return;
     group.traverse(obj=>{
-      const {pointName,caption}=obj.userData;
-      if(pointName)this.anchors.set(pointName,obj.position);
-      if(typeof caption!=='string'||!/^([A-Z][0-9₀-₉'′*x]?|AV)$/.test(caption))return;
-      if(this.anchors.has(caption))obj.visible=false;
-      else {this.original.push(obj);obj.visible=this.enabled;}
+      const {pointName}=obj.userData;
+      if(pointName)this.register(pointName,obj.position);
     });
+    for(const [name,p] of this.captions){
+      if(!this.names.has(name)||!/^([A-Z][0-9₀-₉'′*x]?|AV)$/.test(name))this.anchors.push([name,p]);
+    }
   }
   paint(camera:Camera, group:Group, dark:boolean){
     const canvas=this.canvas;
@@ -53,17 +58,17 @@ export class PointLabels {
     if(!ctx)return;
     ctx.setTransform(dpr,0,0,dpr,0,0);
     ctx.clearRect(0,0,w,h);
-    if(!this.enabled||!this.anchors.size)return;
+    if(!this.enabled||!this.anchors.length)return;
     const points:{x:number,y:number,name:string}[]=[];
     for(const [name,v] of this.anchors){
       const p=v.clone().applyMatrix4(group.matrixWorld).project(camera);
       if(!(Math.abs(p.x)<=1&&Math.abs(p.y)<=1&&Math.abs(p.z)<=1))continue;
       const x=(1+p.x)*w/2,y=(1-p.y)*h/2;
       const same=points.find(q=>Math.hypot(q.x-x,q.y-y)<3);
-      if(same)same.name+=' / '+name;
+      if(same){if(!same.name.split(' / ').includes(name))same.name+=' / '+name;}
       else points.push({x,y,name});
     }
-    const busy:Rect[]=[{x:w-96,y:0,w:96,h:39},...points.map(p=>({x:p.x-4,y:p.y-4,w:8,h:8}))];
+    const busy:Rect[]=[{x:0,y:0,w:165,h:44},{x:w-96,y:0,w:96,h:39},...points.map(p=>({x:p.x-4,y:p.y-4,w:8,h:8}))];
     ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
     for(const {x,y,name} of points){
       const width=Math.max(22,Math.ceil(ctx.measureText(name).width)+12);

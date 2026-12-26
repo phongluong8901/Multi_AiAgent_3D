@@ -353,7 +353,7 @@ export const models: Row[] = [
   ["imo-nt-fibonacci-fermat|Định lý Zeckendorf (Biểu diễn Fibonacci)", ["x",1,6], ["y",1,6],
     "Số số hạng trong phân tích Zeckendorf của 10x+y", (x,y) => zeck(10*x+y)],
   ["imo-nt-fibonacci-fermat|Định lý Fermat Tổng hai Bình phương", ["x",1,6], ["y",1,6],
-    "Tổng hai bình phương, xét các cột có giá trị nguyên tố", (x,y) => x*x+y*y],
+    "Tổng hai bình phương, xét các giá trị nguyên tố", (x,y) => x*x+y*y],
   ["imo-nt-fibonacci-fermat|Định lý Lagrange Tổng bốn Bình phương", ["x",1,6], ["y",1,6],
     "Tổng bốn bình phương x,y,3,4", (x,y) => x*x+y*y+9+16],
   ["g12-alg-grouped-stats|Số trung bình cộng mẫu ghép nhóm", ["x",1,6], ["y",1,6],
@@ -482,7 +482,7 @@ export const reasoning: Record<string,string> = {
   "imo-comb-graph-ramsey-turan|Định lý Mantel (Không chứa K₃)": "Với mỗi cạnh uv, hai tập láng giềng rời nên d(u)+d(v)≤n. Cộng trên cạnh được tổng bình phương bậc ≤nE. Cauchy chặn dưới bởi 4E²/n, suy ra E≤n²/4.",
   "imo-comb-graph-ramsey-turan|Định lý Turán (Không chứa K_{r+1})": "Chọn đồ thị cực đại số cạnh, trong đó tổng bình phương bậc lớn nhất. Hai đỉnh không kề phải có cùng bậc, nếu không thay đỉnh bậc nhỏ bằng bản sao láng giềng của đỉnh lớn, không tạo clique mới. Nếu cùng bậc nhưng láng giềng khác nhau, một trong hai cách sao chép tăng tổng bình phương bậc do tính lồi nghiêm. Vậy đồ thị đầy đủ nhiều phía với tối đa r phần. Cauchy cho tổng bình phương cỡ phần ít nhất n²/r, suy ra cận.",
   "imo-comb-graph-ramsey-turan|Định lý Ramsey cơ sở": "Từ một đỉnh trong K₆ có ít nhất ba cạnh cùng màu. Nếu giữa ba đầu kia có cạnh màu đó ta có tam giác, nếu không cả ba nối bằng màu còn lại. Tô chu trình 5 cạnh và phần bù bằng hai màu cho cận dưới 6.",
-  "imo-comb-graph-ramsey-turan|Các số Ramsey kinh điển": "Các giá trị lớn dùng các kết quả Ramsey riêng. Với R(3,4), giả sử đồ thị 9 đỉnh không tam giác, không tập độc lập 4. Mỗi bậc ≤3, đồng thời ≥3 vì nếu có sáu đỉnh không kề cùng một đỉnh thì R(3,3)=6 cho mâu thuẫn. Tổng bậc 27 vô lý. Chu trình 8 thêm bốn đường kính cho cận dưới. Các giá trị 18 và 17 là kết quả tra cứu, không suy ra chỉ từ truy hồi.",
+
   "imo-comb-graph-ramsey-turan|Định lý Hôn nhân Hall": "Điều kiện cần vì mỗi đỉnh của tập phải ghép với láng giềng khác nhau. Đủ bằng quy nạp. Nếu tập con thực sự khác rỗng đạt đẳng thức, ghép riêng nó rồi ghép phần còn lại, dùng Hall cho hợp với tập đó. Nếu mọi tập con thực sự đều dư láng giềng thì bỏ một cặp kề tùy ý vẫn giữ Hall.",
   "imo-comb-graph-ramsey-turan|Định lý Dirac (Chu trình Hamilton)": "Lấy đường đi dài nhất v₁,…,vₖ. Hai đầu chỉ kề các đỉnh trên đường. Do tổng bậc ít nhất n>k−1, có i sao cho v₁ kề vᵢ₊₁ và vₖ kề vᵢ. Nối lại được chu trình qua cả k đỉnh. Đồ thị liên thông vì mỗi thành phần cần hơn n/2 đỉnh. Nếu k<n có cạnh nối ra ngoài cho đường dài hơn.",
   "imo-comb-graph-ramsey-turan|Định lý Cayley (Đếm cây khung)": "Mỗi bước xóa lá nhãn nhỏ nhất và ghi nhãn đỉnh kề cho tới còn hai đỉnh. Dãy Prüfer dài n−2. Đảo bằng ghép nhãn nhỏ nhất còn lại không xuất hiện trong dãy với phần tử đầu rồi xóa phần tử ấy. Đây là song ánh với n mũ n−2 dãy.",
@@ -532,7 +532,7 @@ export const reasoning: Record<string,string> = {
   "imo-geo-3d-solid-olympiad|Điều kiện tứ diện trực tâm (Orthocentric)": "Nếu các đường cao đồng quy, hiệu hai vectơ từ trực tâm tới hai đỉnh vuông cạnh đối. Đảo lại lấy A làm gốc. Ba cặp cạnh đối vuông tương đương B·C=C·D=D·B=k. Giải H·B=H·C=H·D=k cho điểm H trên cả bốn đường cao. Khi khai triển hiệu hai tổng bình phương cạnh đối, ta được hai lần tích vô hướng của cặp cạnh đối còn lại theo hướng thích hợp. Do đó đẳng thức tương đương vuông góc.",
   "imo-geo-3d-solid-olympiad|Thể tích khối tứ diện theo 3 cạnh đồng quy": "Lập ma trận Gram ba vectơ cạnh. Định thức bằng bình phương tích hỗn tạp. Rút các độ dài khỏi hàng và cột, khai triển định thức cos rồi lấy căn và chia 6.",
   "imo-nt-arithmetic-functions-dirichlet|Đẳng thức tích chập kinh điển": "Trong định nghĩa tích chập, mỗi ước góp 1 cho τ hoặc d cho σ. Với φ, nhóm các số từ 1 tới n theo mẫu của phân số k/n tối giản. Mẫu d xuất hiện φ(d) lần, tổng là n.",
-  "imo-nt-arithmetic-functions-dirichlet|Định lý số nguyên tố (PNT)": "Dùng dạng tương đương đã biết θ(t)=Σ log p trên p≤t thỏa θ(t)∼t. Cộng từng phần cho π(t)=θ(t)/ln t+∫₂ᵗθ(u)/(u ln²u)du. Tách tích phân tại √t cho số dư bậc nhỏ hơn t/ln t. Bước θ(t)∼t cần định lý số nguyên tố dạng Chebyshev.",
+
   "imo-nt-arithmetic-functions-dirichlet|Công thức tích Euler (Hàm Zeta)": "Với phần thực s lớn hơn 1, khai triển từng thừa số thành chuỗi hình học. Tích hữu hạn liệt kê mỗi số chỉ có các ước nguyên tố đã chọn đúng một lần theo phân tích duy nhất. Hội tụ tuyệt đối cho phép lấy giới hạn.",
   "imo-nt-gaussian-integers|Chuẩn nhân tính trên Z[i]": "Chuẩn z bằng z nhân liên hợp. Liên hợp bảo toàn tích nên N(zw)=N(z)N(w).",
   "imo-nt-gaussian-integers|Phân loại số nguyên tố Gauss": "Nếu cả hai tọa độ khác 0, phần tử có chuẩn nguyên tố là bất khả quy theo tính nhân. Ngược lại một nguyên tố Gauss chia chuẩn của nó nên chia một nguyên tố hữu tỉ. Số 2 phân nhánh, nguyên tố 1 modulo 4 tách theo định lý hai bình phương, còn loại 3 modulo 4 không có chuẩn bằng nó nên không tách. Các liên kết sai khác một đơn vị.",

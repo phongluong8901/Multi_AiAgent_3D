@@ -59,6 +59,8 @@ import { OLYMPIAD_LESSONS } from './mathCurriculum/olympiadLessons';
 import { TRANSFORMATION_MASTERY_LESSONS } from './mathCurriculum/transformationMasteryLessons';
 import { ESSENTIAL_MISSING_LESSONS } from './mathCurriculum/essentialMissingLessons';
 import { ADVANCED_STEM_AND_EXAM_LESSONS } from './mathCurriculum/advancedStemAndExamLessons';
+import {focusSpec} from './mathCurriculum/sceneKit';
+import { curriculumAdditions } from './mathCurriculum/curriculumAdditions';
 import { COMPLETE_FOUNDATION_EXPANSION_LESSONS } from './mathCurriculum/completeFoundationExpansion';
 import { COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS } from './mathCurriculum/completeHighAndStemExpansion';
 
@@ -176,4 +178,9 @@ export const MASTER_MATH_LESSONS: MathLessonItem[] = [
   ...COMPLETE_FOUNDATION_EXPANSION_LESSONS,
   ...COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS,
   ...applied.map(item=>item.lesson),
-].sort((a, b) => a.grade - b.grade);
+  ...curriculumAdditions,
+].map((lesson):MathLessonItem=>{
+  const model=focusSpec(lesson.id);
+  if(!model||lesson.sandboxVariant===model.sandboxVariant)return lesson;
+  return {...lesson,...model,sandboxHint:lesson.title,exampleModel:lesson};
+}).sort((a, b) => a.grade - b.grade);

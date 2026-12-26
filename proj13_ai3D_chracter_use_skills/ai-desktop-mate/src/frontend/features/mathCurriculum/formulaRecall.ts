@@ -2,7 +2,7 @@ import type { MathLessonItem } from './types';
 import { getLessonFormulaSheet } from './formulaCompendium';
 import { renderMathTeX } from './mathRender';
 import { discreteRow } from './discreteModels';
-import { resolveSubFormulaSim } from './formulaSimResolver';
+import { calculationSpec } from './formulaSimResolver';
 import { evaluate, parseExpression, numericAnswer } from './expression';
 import { recordPractice } from './studyMemory';
 
@@ -21,7 +21,8 @@ export function formulaDeck(lessons:MathLessonItem[]):Item[] {
 // Bài thay số lấy dữ kiện từ chính mô hình, không gửi đề cho dịch vụ bên ngoài.
 export function numericDrill(card:Item){
   const {lesson,idx,name}=card;
-  const sim=idx<0?lesson:resolveSubFormulaSim(lesson,getLessonFormulaSheet(lesson)[idx],idx);
+  if(idx>=0&&getLessonFormulaSheet(lesson)[idx]?.derivation)return null;
+  const sim=idx<0?(lesson.exampleModel??lesson):calculationSpec(lesson,getLessonFormulaSheet(lesson)[idx],idx);
   const row=idx>=0?discreteRow(lesson.grade,name,lesson.id,card.tex):undefined;
   const surface=sim.sandboxVariant?.startsWith('surface:');
   if(('shared' in sim && sim.shared)||(!surface&&!row))return null;

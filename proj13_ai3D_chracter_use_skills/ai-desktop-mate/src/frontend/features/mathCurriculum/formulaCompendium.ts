@@ -5,6 +5,7 @@
  * Strictly zero emojis.
  */
 
+import { moreFormulas } from './moreFormulas';
 import type { MathFormulaEntry, MathLessonItem } from './types';
 import { EXTRA_LESSON_FORMULA_COMPENDIUM } from './formulaCompendiumExtended';
 
@@ -320,8 +321,9 @@ export function getLessonFormulaSheet(lesson: MathLessonItem): MathFormulaEntry[
   const inline = lesson.formulaSheet || [];
   const mapped = LESSON_FORMULA_SHEETS[lesson.id] || [];
   const extra = EXTRA_LESSON_FORMULA_COMPENDIUM[lesson.id] || [];
-  if (inline.length === 0 && extra.length === 0) return mapped;
-  return [...inline, ...mapped, ...extra];
+  const additions = moreFormulas[lesson.id] ?? [];
+  if (!inline.length && !extra.length && !additions.length) return mapped;
+  return [...inline, ...mapped, ...extra, ...additions];
 }
 
 export function getLessonFormulaCount(lesson: MathLessonItem): number {

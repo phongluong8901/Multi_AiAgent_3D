@@ -13,7 +13,10 @@ import { PointLabels } from './mathCurriculum/pointLabels';
  */
 
 import * as THREE from 'three';
-import { drawBars } from './mathCurriculum/discreteModels';
+import { isSolid } from './mathCurriculum/solidModels';
+import {drawFocus,inSpace} from './mathCurriculum/sceneKit';
+import { drawSystem } from './mathCurriculum/linearSystem';
+import { drawDiagram } from './mathCurriculum/discreteModels';
 import { drawObject } from './mathCurriculum/foundationObjects';
 import { drawPlot } from './mathCurriculum/functionPlot';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -62,7 +65,13 @@ export function getSandboxDimensionSpec(
   variant: string,
   params?: Record<string, number>
 ): SandboxDimensionSpec {
-  if (/^(surface|path|bars|object|construction):/.test(variant)) return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
+  if(variant.startsWith('linked:'))return {is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
+  if(variant.startsWith('focus:'))return inSpace(variant)?{is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'}:{is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
+  if(variant.startsWith('diagram:')){
+    if(params?.compare||isSolid(Number(variant.slice(8))))return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
+    return {is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
+  }
+  if (/^(surface|path|object|construction):/.test(variant)) return {is2D:false,plane:'3d',recommendedCamera:'3d',badgeText:'3D'};
   if (/^(curve|field|polar):/.test(variant)) return {is2D:true,plane:'xy',recommendedCamera:'front',badgeText:'2D'};
   if (kind === 'blocks_3d' && variant === 'sum_cubes_squares') {
     return { is2D: true, plane: 'xy', recommendedCamera: 'front', badgeText: '2D PHẲNG' };
@@ -215,7 +224,7 @@ export class MasterMathSandbox3D {
     this.pointLabels=new PointLabels(canvas,()=>this.requestRender());
     this.canvas = canvas;
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xf0f6ff);
+    this.scene.background = null;
 
     const rect = canvas.getBoundingClientRect();
     const w = Math.max(320, rect.width || 480);
@@ -240,7 +249,7 @@ export class MasterMathSandbox3D {
       this.renderer = new THREE.WebGLRenderer({
         canvas,
         antialias: true,
-        alpha: false,
+        alpha: true,
         powerPreference: 'low-power',
       });
       this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
@@ -282,7 +291,7 @@ export class MasterMathSandbox3D {
 
   public setTheme(theme: SandboxTheme): void {
     this.theme = theme;
-    this.scene.background = new THREE.Color(theme === 'light' ? 0xf0f6ff : 0x091122);
+    this.scene.background = null;
     this.rebuildGrid();
     this.requestRender();
   }
@@ -399,50 +408,9 @@ export class MasterMathSandbox3D {
     });
   }
 
-  private makeLabel(
-    text: string,
-    pos: THREE.Vector3,
-    textColor = '#0f172a',
-    bgColor = 'rgba(255, 255, 255, 0.92)',
-    scaleFactor = 1.0
-  ): THREE.Sprite {
-    const cvs = document.createElement('canvas');
-    const fontPx = 28;
-    const ctx = cvs.getContext('2d');
-    if (ctx) {
-      ctx.font = `700 ${fontPx}px system-ui, -apple-system, sans-serif`;
-      const tw = Math.ceil(ctx.measureText(text).width);
-      cvs.width = Math.max(64, tw + 26);
-      cvs.height = 46;
-      ctx.font = `700 ${fontPx}px system-ui, -apple-system, sans-serif`;
-      ctx.fillStyle =
-        this.theme === 'dark' && bgColor === 'rgba(255, 255, 255, 0.92)'
-          ? 'rgba(15, 23, 42, 0.9)'
-          : bgColor;
-      ctx.beginPath();
-      ctx.roundRect(2, 2, cvs.width - 4, cvs.height - 4, 12);
-      ctx.fill();
-      ctx.strokeStyle =
-        this.theme === 'dark' ? 'rgba(56, 189, 248, 0.65)' : 'rgba(148, 163, 184, 0.55)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-      ctx.fillStyle =
-        this.theme === 'dark' && textColor === '#0f172a' ? '#f8fafc' : textColor;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, cvs.width * 0.5, cvs.height * 0.5 + 1);
-    }
-    const tex = new THREE.CanvasTexture(cvs);
-    tex.needsUpdate = true;
-    const spMat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
-    const sp = new THREE.Sprite(spMat);
-    sp.userData.caption=text;
-    sp.position.copy(pos);
-    const aspect = cvs.width / Math.max(1, cvs.height);
-    sp.scale.set(0.62 * aspect * scaleFactor, 0.62 * scaleFactor, 1);
-    sp.renderOrder = 12;
-    this.contentGroup.add(sp);
-    return sp;
+  // Nhãn dùng chung lớp phủ HiDPI, tránh tạo texture và vật liệu mới mỗi lần kéo.
+  private makeLabel(text:string,pos:THREE.Vector3,_color?:string,_bg?:string,_scale?:number) {
+    this.pointLabels.caption(text,pos);
   }
 
   private addCylinderRod(
@@ -490,8 +458,8 @@ export class MasterMathSandbox3D {
 
   private addAxes3D(len = 4.6, showZ = true): void {
     const origin = new THREE.Vector3(0, 0, 0);
-    this.addArrow3D(new THREE.Vector3(-len, 0, 0), new THREE.Vector3(len, 0, 0), 0xef4444, 0.032);
-    this.addArrow3D(new THREE.Vector3(0, -len * 0.75, 0), new THREE.Vector3(0, len, 0), 0x10b981, 0.032);
+    this.addArrow3D(new THREE.Vector3(-len, 0, 0), new THREE.Vector3(len, 0, 0), 0x7895bd, 0.018);
+    this.addArrow3D(new THREE.Vector3(0, -len * 0.75, 0), new THREE.Vector3(0, len, 0), 0x7895bd, 0.018);
     this.makeLabel('x', new THREE.Vector3(len + 0.35, 0, 0), '#dc2626', 'rgba(255,255,255,0.88)', 0.85);
     this.makeLabel('y', new THREE.Vector3(0, len + 0.35, 0), '#059669', 'rgba(255,255,255,0.88)', 0.85);
     if (showZ) {
@@ -567,7 +535,7 @@ export class MasterMathSandbox3D {
 
     const dimSpec = getSandboxDimensionSpec(lesson.sandboxKind, lesson.sandboxVariant, params);
     if (this.gridHelper) {
-      this.gridHelper.visible = dimSpec.plane !== 'xy';
+      this.gridHelper.visible = dimSpec.plane !== 'xy' && ! /^(diagram|focus):/.test(lesson.sandboxVariant);
     }
 
     let res: SandboxRenderResult = { headline: lesson.title, detail: '' };
@@ -595,12 +563,12 @@ export class MasterMathSandbox3D {
         res = this.buildCircle3D(lesson.sandboxVariant, params);
         break;
       case 'function_3d':
-        if(lesson.sandboxVariant?.startsWith('construction:')){
+        if(lesson.sandboxVariant?.startsWith('construction:')||lesson.sandboxVariant?.startsWith('linked:')){
           res=drawConstruction(this.contentGroup,lesson.sandboxVariant,params.height??4);
           break;
         }
-        if(lesson.sandboxVariant?.startsWith('bars:')){
-          res=drawBars(this.contentGroup,lesson.sandboxVariant,params);
+        if(lesson.sandboxVariant?.startsWith('diagram:')){
+          res=drawDiagram(this.contentGroup,lesson.sandboxVariant,params);
           break;
         }
         if(lesson.sandboxVariant?.startsWith('object:')){
@@ -4530,6 +4498,8 @@ export class MasterMathSandbox3D {
 
   // -------------------- 8. FUNCTION 3D --------------------
   private buildFunction3D(variant: string, p: Record<string, number>): SandboxRenderResult {
+    if(variant.startsWith('focus:'))return drawFocus(this.contentGroup,variant,p);
+    if (variant==='system_2d'||variant.startsWith('system:')) return drawSystem(this.contentGroup,variant,p);
     if (variant === 'roots_of_unity_3d') {
       const n = Math.max(3, Math.min(12, Math.round(p.n ?? 6)));
       const R = 2.4;
@@ -4702,32 +4672,7 @@ export class MasterMathSandbox3D {
       };
     }
 
-    if (variant === 'system_2d') {
-      const a1 = p.a1 ?? 1;
-      const b1 = Math.abs(p.b1 ?? 1) < 0.2 ? 1 : (p.b1 ?? 1);
-      const c1 = p.c1 ?? 3;
-      const a2 = p.a2 ?? 1;
-      const b2 = Math.abs(p.b2 ?? -1) < 0.2 ? -1 : (p.b2 ?? -1);
-      const c2 = p.c2 ?? 1;
 
-      sampleCurve((x) => (c1 - a1 * x) / b1, -4, 4, 0x3b82f6);
-      sampleCurve((x) => (c2 - a2 * x) / b2, -4, 4, 0x10b981);
-      const D = a1 * b2 - a2 * b1;
-      if (Math.abs(D) > 1e-5) {
-        const x = (c1 * b2 - c2 * b1) / D;
-        const y = (a1 * c2 - a2 * c1) / D;
-        this.addPointSphere(new THREE.Vector3(x, y, 0), 0.16, 0xf59e0b);
-        this.makeLabel(`M(${fmt(x)}; ${fmt(y)})`, new THREE.Vector3(x + 0.4, y + 0.5, 0), '#b45309');
-        return {
-          headline: `D = ${D} ≠ 0   =>   Nghiệm duy nhất (${fmt(x)}; ${fmt(y)})`,
-          detail: `Hai đường thẳng cắt nhau tại giao điểm vàng M(${fmt(x)}; ${fmt(y)}).`,
-        };
-      }
-      return {
-        headline: `D = 0 (Hai đường song song hoặc trùng nhau)`,
-        detail: `Thay đổi hệ số sao cho a1·b2 - a2·b1 ≠ 0 để có nghiệm duy nhất.`,
-      };
-    }
 
     if (variant === 'function_graphs_4_types') {
       const mode = Math.max(0, Math.min(3, Math.round(p.mode ?? 0)));

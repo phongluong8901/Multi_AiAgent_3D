@@ -1,4 +1,12 @@
-import * as T from 'three';
+import type * as T from 'three';
+import { diagramIndex } from './diagramIndex';
+import { Diagram, valueText } from './diagram';
+import { planeGeometry } from './planeModels';
+import { isSolid, solidModel } from './solidModels';
+import { analysisModel } from './analysisModels';
+import { counting, primitive } from './countingModels';
+import { concept } from './conceptModels';
+import { relation, sampleSpace, trace } from './relationModels';
 import * as middle from './grade789Cases';
 import * as year10 from './grade10Cases';
 import * as year11 from './grade11Cases';
@@ -23,7 +31,7 @@ function bezout(x:number,y:number):number {
 const count:Axis=['Số phần tử chỉ ở A',0,8],overlap:Axis=['Số phần tử chung',0,6];
 const even:Axis=['Nửa số cạnh',2,6],prime:Axis=['Chỉ số p trong 2, 3, 5, 7',1,4];
 const primes=[0,2,3,5,7];
-// Kết quả được tính trực tiếp từ dữ kiện. Các cột lân cận thay đổi đúng một biến nguyên.
+// Dữ kiện của mỗi ví dụ được dùng chung cho mô hình, phép tính và bài tập.
 const rows:Row[]=[
  ['Nhân & Chia cùng cơ số',m,n,'2ᵐ × 2ⁿ',(x,y)=>2**(x+y),'Viết mỗi lũy thừa thành tích các thừa số a. Khi nhân có m+n thừa số. Khi chia với a khác 0, khử từng cặp ở tử và mẫu. Nếu m nhỏ hơn n, phần còn lại ở mẫu.'],
  ['Lũy thừa của lũy thừa',m,n,'(2ᵐ)ⁿ',(x,y)=>2**(x*y),'Với m, n nguyên dương, ta có n nhóm, mỗi nhóm m thừa số bằng a. Bỏ ngoặc được mn thừa số a.'],
@@ -62,7 +70,7 @@ const rows:Row[]=[
  ['Quy tắc dấu ngoặc',a,b,'−(a + b − 3)',(x,y)=>-(x+y-3),'Nhân từng hạng tử trong ngoặc với −1 theo tính phân phối. Trong a+b=c, trừ b ở cả hai vế cho a=c−b. Cộng lại b cho chiều ngược.'],
  ['Quy tắc nhân chia dấu',u,v,'Tích xy',(x,y)=>x*y,'Vì ab+(−a)b=0 nên (−a)b đối với ab. Áp dụng hai lần được (−a)(−b)=ab. Quy tắc chia suy ra từ phép nhân ngược với số chia khác 0.'],
  ['Tính chất cơ bản của |x|',u,v,'|xy|',(x,y)=>Math.abs(x*y),'Khoảng cách đến 0 không âm và không đổi khi lấy số đối. Bình phương khoảng cách bằng x². Hai số không âm |xy| và |x||y| có cùng bình phương x²y² nên bằng nhau.'],
- ['Giải PT & BPT',u,['a',0,5],'|x| − a, cột không dương tương ứng |x| ≤ a',(x,y)=>Math.abs(x)-y,'Với a≥0, khoảng cách đến 0 không quá a nghĩa là x nằm trong đoạn từ −a đến a. Khoảng cách ít nhất a nghĩa là x nằm ngoài khoảng mở đó. Hai đầu mút cho dấu bằng.'],
+ ['Giải PT & BPT',u,['a',0,5],'|x| − a, giá trị không dương tương ứng |x| ≤ a',(x,y)=>Math.abs(x)-y,'Với a≥0, khoảng cách đến 0 không quá a nghĩa là x nằm trong đoạn từ −a đến a. Khoảng cách ít nhất a nghĩa là x nằm ngoài khoảng mở đó. Hai đầu mút cho dấu bằng.'],
  ['Bất đẳng thức tam giác trị',u,v,'|x| + |y| − |x + y|',(x,y)=>Math.abs(x)+Math.abs(y)-Math.abs(x+y)],
  ['Cực trị tổng khoảng cách',u,['b',0,5],'Khoảng cách đến −2 và đến b cộng lại',(x,y)=>Math.abs(x+2)+Math.abs(x-y),'Giả sử a≤b. Nếu x nằm giữa hai đầu mút, tổng bằng x−a+b−x=b−a. Nếu x ở ngoài, tổng tăng thêm hai lần khoảng cách từ x tới đầu mút gần nhất.'],
  ['Rút gọn phân số',a,b,'Tử số sau khi rút gọn a/b',(x,y)=>x/gcd(x,y),'Với b khác 0, chia cả tử và mẫu cho cùng ƯCLN d không đổi giá trị. Nếu hai số mới còn ước chung lớn hơn 1 thì nhân nó với d sẽ cho ước chung lớn hơn d, vô lý.'],
@@ -80,6 +88,11 @@ for(const pack of packs)for(const row of pack.models){
   index.set(row[0],row);
   rows.push(row);
 }
+const extensions:Row[]=[
+  ['imo-nt-lte-orders|Định lý Zsigmondy (Ước nguyên tố mới)',['Cơ số a',2,4],['Số mũ n',2,8],'Số ước nguyên tố mới của aⁿ − 1',(x,y)=>primitive(x,y).length],
+  ['imo-comb-graph-ramsey-turan|Các số Ramsey kinh điển',['Cách tô 1–4',1,4],['Màu 0–3 · 0 hiện tất cả',0,3],'Số đỉnh của ví dụ Ramsey theo thứ tự bốn công thức',(x)=>[5,8,17,16][x-1]],
+];
+for(const row of extensions){index.set(row[0],row);rows.push(row);}
 function caseKey(id:string,name:string,tex:string){
   return id+'|'+name+(id==='g7-alg-direct-prop'&&name==='Tính chất dãy tỉ số bằng nhau'&&tex.includes('y_1')?'|dãy':'');
 }
@@ -98,30 +111,46 @@ export function discreteSpec(grade:number,name:string,id='',tex=''):ResolvedForm
   const params=[row[1],row[2]].map(([label,min,max],i)=>({
     key:i?'y':'x',label,min,max,step:1,defaultValue:Math.round((min+max)/2),
   }));
-  return {sandboxKind:'function_3d',sandboxVariant:'bars:'+rows.indexOf(row),params,preset:{},defaultCamera:'3d',
-    sandboxHint:row[3]+'. Cột cam là lựa chọn hiện tại. Các cột cùng hàng thay đổi '+row[1][0]+'.'};
+  const idCode=diagramIndex.get(row[0]);
+  if(idCode===undefined)throw Error('Thiếu mô hình cho '+row[0]);
+  const labels:Record<number,[string,string]>={
+    108:['Diện tích đáy','Chiều cao'],110:['Cạnh đáy','Chiều cao'],111:['Cạnh đáy x','Chiều cao SH'],
+    130:['Cạnh đáy','Chiều cao'],161:['Bán kính','Chiều cao'],162:['Bán kính trong','Bề rộng'],
+    165:['Bán kính','Khoảng cách từ M tới đường tròn'],496:['Khoảng cách OH','Phần còn lại R − OH'],
+    638:['Phần còn lại R − OH','Khoảng cách OH'],597:['Cận đếm theo chục',''],
+    511:['Nửa độ rộng x','Bậc chẵn 2y'],512:['Nửa độ rộng x','Tham số y của bậc 2y+1'],
+  };
+  if(labels[idCode])params.forEach((p,j)=>p.label=labels[idCode][j]||p.label);
+  if(idCode===676)params[0].defaultValue=2;
+  if(params[0].defaultValue===params[1].defaultValue&&params[1].defaultValue<params[1].max)params[1].defaultValue++;
+  const space=isSolid(idCode);
+  return {sandboxKind:'function_3d',sandboxVariant:'diagram:'+idCode,params,preset:{},defaultCamera:space?'3d':'front',
+    sandboxHint:row[3]};
 }
 
-export function drawBars(g:T.Group,variant:string,p:Record<string,number>):SandboxRenderResult {
-  const [,a,b,title,calc]=rows[Number(variant.slice(5))];
-  const x=Math.round(p.x),y=Math.round(p.y);
-  const cells=[];
-  let max=0;
-  for(let i=a[1];i<=a[2];i++)for(let j=b[1];j<=b[2];j++){
-    const value=calc(i,j);
-    cells.push({i,j,value});
-    max=Math.max(max,Math.abs(value));
+const diagrams=new Map(rows.map(r=>[diagramIndex.get(r[0]),r]));
+export function drawDiagram(group:T.Group,variant:string,p:Record<string,number>):SandboxRenderResult {
+  const code=Number(variant.slice(8)),row=diagrams.get(code);
+  if(!row)throw Error('Mã hình không hợp lệ.');
+  const [,a,b,title,calc]=row;
+  const clamp=(n:number,axis:Axis)=>Math.max(axis[1],Math.min(axis[2],Math.round(n??axis[1])));
+  const x=clamp(p.x,a),y=clamp(p.y,b);
+  const value=calc(x,y);
+  const g=new Diagram(group);
+  const space=isSolid(code)||!!p.compare;
+  let detail:string|undefined;
+  if(!p.compare){
+    detail=space?solidModel(g,code,x,y,value):planeGeometry(g,code,x,y,value)
+      ??analysisModel(g,code,x,y,value)??counting(g,code,x,y,value)??relation(g,code,row,x,y,value)??concept(g,code,row,x,y,value);
   }
-  const width=6/(a[2]-a[1]+1),depth=5/Math.max(3,b[2]-b[1]+1);
-  const shape=new T.BoxGeometry(width*.73,1,depth*.73);
-  const colors=[0x478cea,0xdd6684,0xffb12b].map(color=>new T.MeshStandardMaterial({color,roughness:.43}));
-  for(const cell of cells){
-    const h=cell.value/(max||1)*2.8;
-    const bar=new T.Mesh(shape,colors[cell.i===x&&cell.j===y?2:cell.value<0?1:0]);
-    bar.scale.y=Math.max(.035,Math.abs(h));
-    bar.position.set((cell.i-(a[1]+a[2])/2)*width,.6+h/2,((b[1]+b[2])/2-cell.j)*depth);
-    if(cell.i===x&&cell.j===y)bar.userData.pointName='M ('+x+', '+y+')';
-    g.add(bar);
-  }
-  return {headline:title+' = '+Number(calc(x,y).toPrecision(9)),detail:a[0]+' = '+x+' · '+b[0]+' = '+y+' · '+cells.length+' trường hợp. Cột âm hướng xuống.'};
+  if(p.compare)detail=sampleSpace(g,row,x,y);
+  group.userData.sampled=!detail;
+  if(!detail)detail=trace(g,row,x,y);
+  g.fit(space);
+  const headline=code===677?'Đồ thị '+value+' đỉnh · '+['Tất cả các màu','Xanh lam','Hồng','Xanh ngọc'][y===3&&x!==4?0:y]:
+    code===676?'Ước mới của '+x+'^'+y+' − 1 · '+(primitive(x,y).join(', ')||'Không có'):
+    code===496||code===638?'HP = √(OP² − OH²) = '+valueText(value):
+    code===111?'SM = √(SH² + HM²) = '+valueText(value):
+    title+'   →   '+valueText(value);
+  return {headline,detail};
 }

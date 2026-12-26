@@ -218,6 +218,7 @@ export const masterMathModalHtml = `
             <button id="mm-current-practice" class="mm-btn-tiny" type="button" hidden>Luyện bài này</button>
             <div id="mm-formula-main" class="mm-formula-box">--</div>
             <div id="mm-formula-sub" class="mm-formula-sub" style="display: none;"></div>
+            <div id="mm-related" aria-label="Công thức liên quan"></div>
           </div>
 
           <div class="mm-card">
@@ -242,14 +243,22 @@ export const masterMathModalHtml = `
           </div>
 
           <div id="mm-formula-sheet-card" class="mm-card mm-sheet-card mm-acc-card" style="display: none;">
-            <button id="btn-mm-toggle-sheet" class="mm-acc-trigger" type="button" aria-expanded="false">
+            <button id="btn-mm-toggle-sheet" class="mm-acc-trigger" type="button" aria-expanded="true">
               <div class="mm-sheet-head-left">
                 <div class="mm-sec-title">Công thức mở rộng</div>
                 <span id="mm-formula-sheet-count" class="mm-sheet-count">0 công thức</span>
               </div>
-              <svg id="mm-sheet-chevron" class="mm-acc-chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
+              <svg id="mm-sheet-chevron" class="mm-acc-chevron open" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>
             </button>
-            <div id="mm-formula-sheet-body" class="mm-acc-body" style="display: none;">
+            <div id="mm-formula-sheet-body" class="mm-acc-body" style="display: flex;">
+              <div class="mm-lookup-tools">
+                <input id="mm-query" type="search" aria-label="Tìm công thức mở rộng" placeholder="Tên, ký hiệu, ví dụ…">
+                <select id="mm-scope" aria-label="Phạm vi tra công thức">
+                  <option value="local">Bài này</option><option value="grade">Cùng lớp</option><option value="all">Lớp 1–12</option>
+                </select>
+              </div>
+              <small id="mm-found" role="status"></small>
+              <div id="mm-results"></div>
               <div id="mm-sheet-filter-bar" class="mm-sheet-filter-bar" role="group" aria-label="Lọc mức độ công thức mở rộng">
                 <button class="mm-sheet-flt-btn active" type="button" data-mm-sheet-flt="all">Tất cả</button>
                 <button class="mm-sheet-flt-btn" type="button" data-mm-sheet-flt="basic">Cơ bản</button>
@@ -351,7 +360,7 @@ export const masterMathModalHtml = `
         <div class="mm-sandbox-topbar">
           <div class="mm-cam-group" role="group" aria-label="Góc nhìn 2D và 3D">
             <span id="mm-dim-badge" class="mm-dim-badge mode-3d">3D KHÔNG GIAN</span>
-            <button class="mm-cam-btn active" type="button" data-mm-cam="3d">3D</button>
+            <button class="mm-cam-btn active" type="button" data-mm-cam="3d">Phối cảnh</button>
             <button class="mm-cam-btn" type="button" data-mm-cam="front">Mặt trước</button>
             <button class="mm-cam-btn" type="button" data-mm-cam="top">Từ trên</button>
           </div>
@@ -374,20 +383,30 @@ export const masterMathModalHtml = `
         </div>
 
         <div class="mm-canvas-wrap">
+          <div class="mm-view-tools">
+            <button id="mm-model-focus" type="button" title="Phóng rộng mô hình" aria-pressed="false" aria-label="Phóng rộng mô hình">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"><path d="M8 3H3v5m18 0V3h-5M3 16v5h5m8 0h5v-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"/></svg>
+            </button>
+            <button id="mm-model-compare" type="button" title="So sánh các giá trị theo tham số" aria-pressed="false" hidden>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"><path d="m12 3 10 5-10 5L2 8zM2 12l10 5 10-5M2 16l10 5 10-5"/></svg>
+              <span>So sánh 3D</span>
+            </button>
+          </div>
           <canvas id="mm-sandbox-canvas"></canvas>
           <canvas id="mm-point-overlay" aria-hidden="true"></canvas>
           <button id="btn-mm-point-labels" type="button" class="mm-btn-tiny" aria-pressed="true">Tên điểm</button>
-          <div id="mm-sandbox-hint" class="mm-canvas-hint">--</div>
+          <div id="mm-system-legend" hidden><span></span><span></span></div>
         </div>
 
         <div id="mm-live-readout" class="mm-live-readout">
           <div class="mm-live-top">
             <span class="mm-live-dot" aria-hidden="true"></span>
-            <span class="mm-live-tag">Kết quả trực tiếp</span>
+            <span class="mm-live-tag">Kết quả trực tiếp</span><span id="mm-view-values"></span>
             <span id="mm-special-badge" class="mm-special-badge" style="display: none;"></span>
           </div>
           <div id="mm-live-headline" class="mm-live-headline">--</div>
           <div id="mm-live-detail" class="mm-live-detail">--</div>
+          <details id="mm-hint-more"><summary>Cách đọc hình</summary><div id="mm-sandbox-hint"></div></details>
           <div id="mm-special-msg" class="mm-special-msg" style="display: none;"></div>
         </div>
 

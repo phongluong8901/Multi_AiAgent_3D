@@ -6,6 +6,7 @@ import { mathMcp, studyStats, syncStudy } from './studyMemory';
 import { setupExam } from './practiceExam';
 import { quickSolve, calculateAt } from './quickSolve';
 import { constructionSpec } from './construction3d';
+import {measure,pathOf,curveParts,constructionFrom,intersectionText} from './labBridge';
 import { setupConstruction } from './triangleLab';
 
 interface LabDeps {
@@ -91,6 +92,8 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
       <div id="ml-tools" class="ml-row">
         <button id="ml-demo">Ví dụ khác</button>
         <button id="ml-send-plot">Xem đồ thị</button>
+        <button id="ml-send-solve">Tìm giao điểm</button>
+        <button id="ml-send-geometry">Dựng từ hàm</button>
         <button id="ml-shape">Thêm hàm</button>
         <button id="ml-clear">Xóa</button>
       </div>
@@ -112,7 +115,7 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
   const file=host.querySelector<HTMLInputElement>('input[type=file]')!,vision=el<HTMLButtonElement>('vision');
   const exam=setupExam(el('exam'));
   el('construct').hidden=true;
-  const refreshConstruction=setupConstruction(el('construct'),drawing=>deps.show(constructionSpec(drawing),'Dựng hình'));
+  const drawingLab=setupConstruction(el('construct'),drawing=>deps.show(constructionSpec(drawing),'Dựng hình'));
   const drafts:Record<string,string>={solve:'x^2 - 5x + 6 = 0',plot:samples.surface,tutor:''};
   let mode='',request=0;
   let tutorContext='';
@@ -174,6 +177,8 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     el('tools').hidden=mode==='tutor';
     el('shape').hidden=kind!=='curve';
     el('send-plot').hidden=isPlot;
+    el('send-solve').hidden=!isPlot||kind!=='curve';
+    el('send-geometry').hidden=isPlot&&kind!=='curve';
     const axis=kind==='polar'||kind==='path'?'t':isPlot?'x':variable.value;
     el('lower-label').textContent=kind==='at'?axis+' =':axis+' từ';
     el('upper-label').textContent=axis+' đến';
@@ -205,7 +210,7 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     el('help').textContent=mode==='solve'?mathHelp:mode==='plot'?'Dùng dấu chấm phẩy giữa các tọa độ. Góc tính theo radian.':
       'Khi bấm hỏi hoặc đề nghị mô hình, nội dung ô nhập và công thức đang chọn được gửi tới '+(deps.ai().local?'Ollama tại máy.':'Gemini. Kiểm tra lại suy luận của AI.');
     if(mode==='stats')stats();
-    if(mode==='construct')refreshConstruction();
+    if(mode==='construct')drawingLab.refresh();
     configure();
   }
   host.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach(b=>b.onclick=()=>choose(b.dataset.mode!));
@@ -237,12 +242,44 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
   el('clear').onclick=()=>{input.value='';input.focus();out.textContent='';};
   el('shape').onclick=()=>{if(input.value.split(/[;\n]/).length<4)input.value+='\n';input.focus();input.setSelectionRange(input.value.length,input.value.length);};
   input.onkeydown=e=>{if(e.key==='Enter'&&(e.ctrlKey||e.metaKey)){e.preventDefault();run.click();}};
-  el('send-plot').onclick=()=>{
-    const expr=input.value.trim().replace(/^f\(x\)\s*=\s*/i,'').split('=');
-    if(variable.value!=='x'){out.textContent='Hãy dùng biến x để chuyển sang đồ thị.';return;}
-    choose('plot');if(plot.value!=='curve'){plot.value='curve';plot.dispatchEvent(new Event('change'));}
-    input.value=expr.join('\n');run.click();
-  };
+  function transfer(action:()=>void){
+    const message=mode==='construct'?el('geo-error'):out;
+    message.textContent='';
+    try{action();}catch(error){message.textContent=error instanceof Error?error.message:String(error);}
+  }
+  function drawSource(kind:PlotMode,text:string,max?:number){
+    plotSpec(kind,text);
+    choose('plot');
+    if(plot.value!==kind){plot.value=kind;plot.dispatchEvent(new Event('change'));}
+    if(max!==undefined){boxes[0].value='0';boxes[1].value=String(max);}
+    input.value=text;run.click();
+  }
+  let linkedCalculation='';
+  function solveSource(text:string,explanation=''){
+    linkedCalculation=text;
+    choose('solve');previousVariable=variable.value='x';
+    op.value=text.includes('=')?'solve':'simplify';input.value=text;configure();
+    if(explanation)el('help').textContent=explanation;
+    run.click();
+  }
+  el('send-plot').onclick=()=>transfer(()=>drawSource('curve',curveParts(input.value,variable.value).join('\n')));
+  el('send-solve').onclick=()=>transfer(()=>{
+    const [a,b='0']=curveParts(input.value);
+    solveSource(a+'='+b,'Hoành độ giao điểm thỏa hai biểu thức bằng nhau. Một hàm được so với trục Ox.');
+  });
+  el('send-geometry').onclick=()=>transfer(()=>{
+    const plotting=mode==='plot';
+    const data=constructionFrom(curveParts(input.value,plotting?'x':variable.value),plotting?number(0):-4,plotting?number(1):4);
+    choose('construct');drawingLab.load(data);
+  });
+  el('calculate').onclick=()=>transfer(()=>{
+    const [text,why]=measure(drawingLab.read(),el<HTMLSelectElement>('measure').value);
+    solveSource(text,why);
+  });
+  el('path').onclick=()=>transfer(()=>{
+    const {source,max}=pathOf(drawingLab.read());
+    drawSource('path',source,max);
+  });
   async function perform(fn:()=>Promise<string>){
     const ticket=++request;
     run.disabled=model.disabled=vision.disabled=true;
@@ -302,6 +339,9 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
       deps.show(spec,'Đồ thị tự do');
       return 'Đã vẽ mô hình. Kéo thanh trượt để đọc tọa độ.';
     }
+    const localValue=numericAnswer(text);
+    if(text===linkedCalculation&&op.value==='simplify'&&localValue!==null&&Number.isFinite(localValue))
+      return 'Giá trị ≈ '+Number(localValue.toPrecision(12));
     const body=text.replace(/^f\([xyzabctuv]\)\s*=\s*/i,'');
     const trees=body.split('=').map(s=>parseExpression(s,'xyzabctuv'));
     const expression=trees.map(expressionText).join('=');
@@ -312,7 +352,10 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
       return calculateAt(trees[0],variable.value,number(0),operation==='at'?undefined:number(1));
     }
     const quick=quickSolve(trees,operation,variable.value);
-    if(quick)return quick;
+    if(quick){
+      const coordinates=operation==='solve'&&variable.value==='x'&&trees.length===2?intersectionText(trees[0],trees[1]):'';
+      return quick+coordinates;
+    }
     try{
       const result=await mathMcp<{detail:string;result:string}>('symbolic',{expression,operation,variable:el<HTMLSelectElement>('variable').value});
       return result.detail+'\n'+result.result.replace(/\*\*/g,'^')+(value===null||operation!=='simplify'?'':'\nGiá trị số ≈ '+Number(value.toPrecision(12)));
@@ -323,5 +366,5 @@ export function initLab(host:HTMLElement, deps:LabDeps) {
     }
   });
   choose('solve');
-  return {resume:()=>{if(mode==='construct')refreshConstruction();},ask:(question:string)=>{deps.activate();choose('tutor');tutorContext=deps.context();input.value=question;input.focus();},stop:()=>{request++;tutorContext='';run.disabled=model.disabled=vision.disabled=false;exam.pause();}};
+  return {resume:()=>{if(mode==='construct')drawingLab.refresh();},ask:(question:string)=>{deps.activate();choose('tutor');tutorContext=deps.context();input.value=question;input.focus();},stop:()=>{request++;tutorContext='';run.disabled=model.disabled=vision.disabled=false;exam.pause();}};
 }

@@ -8,6 +8,7 @@
 
 import '../styles/master-math-studio.css';
 import '../styles/mathWorkbench.css';
+import { showExplorer } from './mathCurriculum/formulaExplorer';
 import { createRecall } from './mathCurriculum/formulaRecall';
 import { initLab } from './mathCurriculum/mathLab';
 import { numericAnswer } from './mathCurriculum/expression';
@@ -327,13 +328,9 @@ function syncActiveSimBanner(): void {
   const label = document.getElementById('mm-active-sim-label');
   if (banner && label) {
     if (activeSubFormulaSim) {
-      const dim = getSandboxDimensionSpec(
-        activeSubFormulaSim.sim.sandboxKind,
-        activeSubFormulaSim.sim.sandboxVariant,
-        activeSubFormulaSim.sim.preset
-      );
+
       banner.style.display = 'flex';
-      label.textContent = `Đang mô phỏng ${dim.is2D ? '2D' : '3D'}: ${activeSubFormulaSim.name}`;
+      label.textContent = activeSubFormulaSim.name;
     } else {
       banner.style.display = 'none';
       label.textContent = '--';
@@ -619,6 +616,9 @@ function toggleSandboxAnimation(): void {
       const raw = mid + Math.sin(animPhase) * amp;
       const snapped =
         Math.round((raw - firstParam.min) / firstParam.step) * firstParam.step + firstParam.min;
+      if(currentParams[firstParam.key]===Number(snapped.toFixed(4))){
+        animRafId=requestAnimationFrame(tick);return;
+      }
       currentParams[firstParam.key] = Number(snapped.toFixed(4));
       syncSliderDomValues();
     }
@@ -631,6 +631,15 @@ function toggleSandboxAnimation(): void {
 
 function resetParamsForLesson(lesson: MathLessonItem, preset?: Record<string, number>): void {
   currentParams = {};
+  if(preset && lesson.exampleModel){
+    const original=lesson.exampleModel;
+    activeSubFormulaSim={idx:-2,name:'Dữ kiện của ví dụ',sim:{
+      sandboxKind:original.sandboxKind,sandboxVariant:original.sandboxVariant,
+      defaultCamera:original.defaultCamera??'3d',params:original.params,preset,sandboxHint:original.sandboxHint,
+    }};
+    lesson=original;
+    syncActiveSimBanner();
+  }
   for (const p of lesson.params) {
     currentParams[p.key] = preset && preset[p.key] !== undefined ? preset[p.key] : p.defaultValue;
   }
@@ -1193,7 +1202,7 @@ function applyProofStep(stepIdx: number, applyPreset = true): void {
     activeSubFormulaSim = null;
     syncActiveSimBanner();
     resetParamsForLesson(activeLesson, step?.sandboxPreset);
-    if (hadSub) {
+    if (hadSub || activeLesson.exampleModel) {
       const hintEl = document.getElementById('mm-sandbox-hint');
       if (hintEl) hintEl.textContent = activeLesson.sandboxHint;
       renderParamSliders();
@@ -1441,7 +1450,7 @@ function renderLessonContent(): void {
           const copyBtn = `<button class="mm-sheet-copy-btn" type="button" data-mm-sheet-copy="${sIdx}" title="Sao chép mã LaTeX"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
           const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewSim.shared?'Mẫu chung':previewDim.is2D ? '2D' : '3D'}</span></button>`;
           const resolvedProof = resolveSubFormulaProof(activeLesson, entry);
-          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${resolvedProof.guide?"Gợi ý":resolvedProof.sketch?"Phác thảo":"Chứng minh"}</button>`;
+          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${entry.derivation?"Giải thích":resolvedProof.guide?"Gợi ý":"Chứng minh"}</button>`;
           const noteHtml = entry.note
             ? `<div class="mm-sheet-item-note">${renderInlineMath(entry.note)}</div>`
             : '';
@@ -1525,9 +1534,10 @@ function renderLessonContent(): void {
         });
       });
     } else {
-      sheetCard.style.display = 'none';
+      sheetCard.style.display = 'flex';
       sheetList.innerHTML = '';
     }
+    showExplorer(activeLesson, MASTER_MATH_LESSONS, jumpToLessonFormula);
   }
 
   const exList = document.getElementById('mm-examples-list');
@@ -1558,11 +1568,11 @@ function renderLessonContent(): void {
         activeSubFormulaSim = null;
         syncActiveSimBanner();
         resetParamsForLesson(activeLesson, ex.presetParams);
-        if (hadSub) {
+        if (hadSub || activeLesson.exampleModel) {
           const hintEl = document.getElementById('mm-sandbox-hint');
           if (hintEl) hintEl.textContent = activeLesson.sandboxHint;
           renderParamSliders();
-          setCameraPreset(activeLesson.defaultCamera || '3d');
+          syncDimBadgeAndCamera(true);
         } else {
           syncSliderDomValues();
         }
@@ -1643,10 +1653,14 @@ function renderParamSliders(): void {
         <div class="mm-param-row">
           <div class="mm-param-label-row">
             <span class="mm-param-name">${escapeHtml(p.label)}</span>
-            <span class="mm-param-val" data-mm-val-for="${p.key}" data-mm-reset-param="${p.key}" title="Nhấp đúp để đặt lại mặc định (${p.defaultValue}${escapeHtml(unit)})">${val}${escapeHtml(unit)}</span>
+            <div class="mm-number-wrap"><input type="number" class="mm-number" aria-label="Nhập ${escapeHtml(p.label)}" min="${p.min}" max="${p.max}" step="${p.step}" value="${val}" data-mm-val-for="${p.key}" />${escapeHtml(unit)}
+              <button type="button" data-mm-reset-param="${p.key}" title="Đặt lại ${escapeHtml(p.label)}" aria-label="Đặt lại ${escapeHtml(p.label)}">
+                <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 1 3 7M3 5v7h7"/></svg>
+              </button>
+            </div>
           </div>
           <input
-            class="mm-param-slider"
+            class="mm-param-slider" aria-label="${escapeHtml(p.label)}"
             type="range"
             min="${p.min}"
             max="${p.max}"
@@ -1664,14 +1678,29 @@ function renderParamSliders(): void {
     slider.addEventListener('input', () => {
       const key = slider.dataset.mmParam;
       if (!key) return;
+      stopSandboxAnimation();
       currentParams[key] = Number(slider.value);
       syncSliderDomValues();
       redrawSandbox();
     });
   });
 
+  host.querySelectorAll<HTMLInputElement>('[data-mm-val-for]').forEach(box=>{
+    const key=box.dataset.mmValFor!;
+    const range=host.querySelector<HTMLInputElement>('[data-mm-param="'+key+'"]')!;
+    const commit=()=>{
+      if(Number.isFinite(box.valueAsNumber)){
+        range.value=box.value;
+        range.dispatchEvent(new Event('input'));
+      }
+      box.value=range.value;
+    };
+    box.onfocus=()=>stopSandboxAnimation();
+    box.onchange=commit;
+    box.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();box.blur();}};
+  });
   host.querySelectorAll<HTMLElement>('[data-mm-reset-param]').forEach((badge) => {
-    badge.addEventListener('dblclick', () => {
+    badge.addEventListener('click', () => {
       const key = badge.dataset.mmResetParam;
       if (!key) return;
       const pDef = spec.params.find((x) => x.key === key);
@@ -1691,16 +1720,17 @@ function syncSliderDomValues(): void {
     if (p.max <= p.min) continue;
     const val = currentParams[p.key] ?? p.defaultValue;
     const pct = Math.max(0, Math.min(100, ((val - p.min) / Math.max(1e-6, p.max - p.min)) * 100));
-    const unit = p.unit ? ` ${p.unit}` : '';
     const slider = host.querySelector<HTMLInputElement>(`[data-mm-param="${p.key}"]`);
     if (slider) {
       if (slider.value !== String(val)) slider.value = String(val);
       slider.style.setProperty('--mm-pct', `${pct.toFixed(1)}%`);
     }
-    const badge = host.querySelector<HTMLElement>(`[data-mm-val-for="${p.key}"]`);
-    if (badge) badge.textContent = `${val}${unit}`;
+    const badge = host.querySelector<HTMLInputElement>(`[data-mm-val-for="${p.key}"]`);
+    if (badge && badge!==document.activeElement) badge.value=String(val);
   }
 }
+
+import {solveSystem,equation} from './mathCurriculum/linearSystem';
 
 function redrawSandbox(): void {
   const engine = ensureSandbox3d();
@@ -1715,11 +1745,37 @@ function redrawSandbox(): void {
       }
     : activeLesson;
   lastResult = engine.renderLesson(virtualLesson, currentParams);
+  const compare=document.getElementById('mm-model-compare');
+  const diagram=spec.sandboxVariant.startsWith('diagram:');
+  if(compare){
+    compare.hidden=!diagram;
+    compare.setAttribute('aria-pressed',String(!!currentParams.compare));
+    compare.querySelector('span')!.textContent=currentParams.compare?'Về hình gốc':'So sánh 3D';
+  }
+  const hint=document.getElementById('mm-sandbox-hint');
+  const system=spec.sandboxVariant==='system_2d'||spec.sandboxVariant.startsWith('system:');
+  if(hint){
+    hint.textContent=spec.sandboxHint;
+    hint.hidden=diagram||system||spec.sandboxVariant.startsWith('focus:')||!hint.textContent||hint.textContent===lastResult.detail;
+  }
+  const legend=document.getElementById('mm-system-legend');
+  if(legend){
+    legend.hidden=!system;
+    if(system)solveSystem(currentParams).lines.forEach((line,i)=>legend.children[i].textContent=(i?'d₂   ':'d₁   ')+equation(line));
+  }
+  const values=document.getElementById('mm-view-values');
+  if(values)values.textContent=diagram?spec.params.filter(p=>p.max>p.min).map(p=>{
+    const label=spec.sandboxVariant==='diagram:676'?(p.key==='x'?'a':'n'):p.key;
+    return label+' = '+currentParams[p.key];
+  }).join('   ·   '):'';
   syncDimBadgeAndCamera(false);
   const hEl = document.getElementById('mm-live-headline');
   const dEl = document.getElementById('mm-live-detail');
   if (hEl) hEl.textContent = lastResult.headline;
-  if (dEl) dEl.textContent = lastResult.detail;
+  if (dEl) {
+    if(spec.sandboxVariant.startsWith('focus:')&&lastResult.detail.includes('$'))dEl.innerHTML=renderInlineMath(lastResult.detail);
+    else dEl.textContent=lastResult.detail;
+  }
 
   const readoutEl = document.getElementById('mm-live-readout');
   const badgeEl = document.getElementById('mm-special-badge');
@@ -2830,7 +2886,7 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     },
     show:(sim,name)=>{
       stopSandboxAnimation();stopProofPlayback();
-      const editing=sim.sandboxVariant.startsWith('construction:')&&activeSubFormulaSim?.sim.sandboxVariant.startsWith('construction:');
+      const editing=['construction:','linked:'].some(prefix=>sim.sandboxVariant.startsWith(prefix)&&activeSubFormulaSim?.sim.sandboxVariant.startsWith(prefix));
       activeSubFormulaSim={idx:-1,name,sim};
       if(editing){redrawSandbox();return;}
       currentParams=Object.fromEntries(sim.params.map(p=>[p.key,p.defaultValue]));
@@ -3159,6 +3215,19 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
     clearSubFormulaSim(true);
   });
 
+  const focusModel=document.getElementById('mm-model-focus')!;
+  focusModel.onclick=()=>{
+    const wide=focusModel.closest('.mm-studio-body')!.classList.toggle('mm-wide-scene');
+    focusModel.setAttribute('aria-pressed',String(wide));
+    focusModel.title=wide?'Thu gọn mô hình':'Phóng rộng mô hình';
+    focusModel.setAttribute('aria-label',focusModel.title);
+  };
+  document.getElementById('mm-model-compare')!.onclick=()=>{
+    stopSandboxAnimation();
+    currentParams.compare=currentParams.compare?0:1;
+    syncDimBadgeAndCamera(true);
+    redrawSandbox();
+  };
   document.getElementById('btn-mm-reset')?.addEventListener('click', () => {
     stopSandboxAnimation();
     const subEl = document.getElementById('mm-modal-subtitle');
@@ -3185,6 +3254,9 @@ export function initMasterMathUi(deps: MasterMathUiDeps): void {
   window.addEventListener('keydown', (e) => {
     if (!isMasterMathModalOpen()) return;
     if (e.key === 'Escape') {
+      if(!graphOverlayOpen&&focusModel.getAttribute('aria-pressed')==='true'){
+        focusModel.click();return;
+      }
       if (graphOverlayOpen) {
         toggleGraphOverlay(false);
         return;

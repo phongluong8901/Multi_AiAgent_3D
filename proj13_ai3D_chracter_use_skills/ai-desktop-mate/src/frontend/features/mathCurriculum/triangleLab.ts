@@ -6,28 +6,46 @@ const presets:Record<string,Pt[]>={
   triangle:[[-7,-4.5],[6,-4.5],[-2,4.5]],right:[[-5,-4],[5,-4],[-5,4]],
   quadrilateral:[[-6,-4],[6,-4],[4,3],[-3,5]],circle:[[0,0],[4,2]],segment:[[-5,-2],[5,4]],
 };
-export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];names:string[];kind:string})=>void){
+export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];names:string[];kind:string;curves?:string[]})=>void){
   host.innerHTML=`<div class="ml-row"><select aria-label="Hình cần dựng">
     <option value="triangle">Tam giác ABC</option><option value="right">Mẫu tam giác vuông</option>
     <option value="quadrilateral">Tứ giác ABCD</option><option value="circle">Đường tròn tâm O</option>
     <option value="segment">Đoạn thẳng AB</option></select><button>Đặt lại hình</button></div>
     <div class="ml-row ml-options">
-    <label><input type="checkbox" data-option="snap">Bám lưới</label>
+    <label><input type="checkbox" data-option="snap">Bám số nguyên</label>
+    <label hidden><input type="checkbox" data-option="solid">Dựng khối 3D</label>
     <label><input type="checkbox" data-option="names" checked>Tên điểm</label>
     <label><input type="checkbox" data-option="helpers" checked>Đường phụ</label>
     <label><input type="checkbox" data-option="outer">Ngoại tiếp</label>
     <label><input type="checkbox" data-option="inner">Nội tiếp</label></div>
     <svg viewBox="0 0 400 300" aria-label="Dựng hình tương tác">
       <defs><pattern id="ml-grid" width="20" height="20" patternUnits="userSpaceOnUse" y="10"><path d="M20 0H0V20" fill="none" stroke="currentColor" opacity=".16"/></pattern></defs>
-      <rect width="400" height="300" fill="url(#ml-grid)"/><path d="M0 150H400M200 0V300" stroke="currentColor" opacity=".32"/>
+      <rect width="400" height="300" fill="url(#ml-grid)"/><path id="ml-axes" d="M0 150H400M200 0V300" stroke="currentColor" opacity=".32"/>
       <path id="ml-ink"/><g id="ml-lines" pointer-events="none"></g><g id="ml-points"></g>
     </svg>
-    <small>Kéo điểm hoặc nhập tọa độ. Mỗi ô bằng 1, trục y hướng lên. Dùng phím mũi tên để chỉnh từng điểm.</small>
+    <small>Kéo điểm hoặc nhập tọa độ. <span id="ml-grid-unit">Mỗi ô = 1</span>, trục y hướng lên. Dùng phím mũi tên để chỉnh từng điểm.</small>
     <div class="ml-coords"></div><output aria-live="polite"></output>`;
   const svg=host.querySelector('svg')!,result=host.querySelector('output')!,select=host.querySelector('select')!;
   const coords=host.querySelector<HTMLElement>('.ml-coords')!;
   const inp=(k:string)=>host.querySelector<HTMLInputElement>('[data-option='+k+']')!;
-  const screen=([x,y]:Pt):Pt=>[200+20*x,150-20*y];
+  let centerX=0,centerY=0,scale=20,curves:string[]|undefined;
+  const screen=([x,y]:Pt):Pt=>[200+scale*(x-centerX),150-scale*(y-centerY)];
+  function fitGrid(){
+    const x=points.map(p=>p[0]),y=points.map(p=>p[1]);
+    const w=Math.max(...x)-Math.min(...x),h=Math.max(...y)-Math.min(...y);
+    scale=curves?Math.min(2400,276/(w||.001),176/(h||.001)):20;
+    centerX=curves?(Math.max(...x)+Math.min(...x))/2:0;
+    centerY=curves?(Math.max(...y)+Math.min(...y))/2:0;
+    const [ox,oy]=screen([0,0]);
+    svg.querySelector('#ml-axes')!.setAttribute('d','M0 '+oy+'H400M'+ox+' 0V300');
+    const unit=scale>=1400?.01:scale>=560?.05:scale>=140?.1:scale>=60?.5:1;
+    const step=unit*scale;
+    const grid=svg.querySelector('#ml-grid')!;
+    grid.setAttribute('width',String(step));grid.setAttribute('height',String(step));
+    grid.setAttribute('x',String(ox%step));grid.setAttribute('y',String(oy%step));
+    grid.querySelector('path')!.setAttribute('d','M'+step+' 0H0V'+step);
+    host.querySelector('#ml-grid-unit')!.textContent='Mỗi ô = '+unit;
+  }
   let points:Pt[]=[],names:string[]=[];
   let handles:SVGGElement[]=[],boxes:HTMLInputElement[]=[];
   function render(keep=false){
@@ -41,7 +59,7 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
     function circle(p:Pt,r:number,color:string){
       const [x,y]=screen(p);
       if(r>80){warning='Đường tròn vượt khung vì ba điểm gần thẳng hàng.';return;}
-      marks+='<circle cx="'+x+'" cy="'+y+'" r="'+20*r+'" fill="none" stroke="'+color+'" stroke-width="1.7"/>';
+      marks+='<circle cx="'+x+'" cy="'+y+'" r="'+scale*r+'" fill="none" stroke="'+color+'" stroke-width="1.7"/>';
     }
     function mark(p:Pt,label:string){
       const [x,y]=screen(p);
@@ -86,7 +104,9 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
         if(helpers){
           segment(c,foot);segment(c,mid);
           if(t<0||t>1)segment(foot,t<0?a:b);
-          mark(foot,'H');mark(mid,'M');mark([(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3],'G');
+          if(distance(foot,mid)<1e-9)mark(foot,'H = M');
+          else {mark(foot,'H');mark(mid,'M');}
+          mark([(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3],'G');
         }
         if(inp('outer').checked){const r=distance(a,center);circle(center,r,'#9b72e5');mark(center,'O');extra+=' · R = '+fmt(r);}
         if(inp('inner').checked){
@@ -98,22 +118,26 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
       }
     }
     svg.querySelector('#ml-lines')!.innerHTML=marks;
-    if(!host.hidden)update({points,names,kind:select.value});
+    if(!host.hidden)update({points,names,kind:select.value,curves:inp('solid').checked?undefined:curves});
     handles.forEach((node,i)=>{
       node.setAttribute('transform','translate('+screen(points[i]).join(' ')+')');
       node.querySelector('text')!.style.display=labels?'':'none';
     });
-    if(!keep)boxes.forEach((input,i)=>input.value=String(fmt(points[Math.floor(i/2)][i%2])));
+    if(!keep)boxes.forEach((input,i)=>input.value=String(Number(points[Math.floor(i/2)][i%2].toFixed(9))));
     result.textContent=answer+extra+(warning?'\n'+warning:'');
   }
   function move(i:number,x:number,y:number){
-    const step=inp('snap').checked?1:.05;
+    origin.textContent='Đã chỉnh điểm. Dùng dữ kiện hiện tại để tính lại.';
+    const step=inp('snap').checked?1:scale>600?.001:scale>100?.01:.05;
     const clamp=(v:number,max:number)=>fmt(Math.min(max,Math.max(-max,Math.round(v/step)*step)));
     points[i]=[clamp(x,9),clamp(y,6)];render();
   }
-  function reset(){
+  function reset(source?:{points:Pt[],curves:string[]}){
+    curves=source?.curves;
+    inp('solid').checked=false;inp('solid').parentElement!.hidden=!source;
     const kind=select.value;
-    points=presets[kind].map(([x,y])=>[x,y]);
+    points=source?.points??presets[kind].map(([x,y])=>[x,y]);
+    fitGrid();
     names=points.map((_,i)=>kind==='circle'?['O','A'][i]:'ABCD'[i]);
     for(const key of ['inner','outer'])inp(key).parentElement!.hidden=points.length!==3;
     const layer=svg.querySelector('#ml-points')!;
@@ -124,7 +148,7 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
     boxes.forEach((box,i)=>{
       box.oninput=()=>{
         if(!box.value||!box.validity.valid){result.textContent='Nhập tọa độ x từ −9 đến 9, y từ −6 đến 6.';return;}
-        points[Math.floor(i/2)][i%2]=box.valueAsNumber;render(true);
+        origin.textContent='Dữ kiện đã chỉnh theo tọa độ mới.';points[Math.floor(i/2)][i%2]=box.valueAsNumber;fitGrid();render(true);
       };
       box.onblur=()=>render();
     });
@@ -133,19 +157,42 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
       node.onpointermove=e=>{
         if(!node.hasPointerCapture(e.pointerId))return;
         const xy=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
-        move(i,(xy.x-200)/20,(150-xy.y)/20);
+        move(i,centerX+(xy.x-200)/scale,centerY+(150-xy.y)/scale);
       };
+      node.onpointerup=()=>{fitGrid();render();};
       node.onkeydown=e=>{
         if(!e.key.startsWith('Arrow'))return;
         e.preventDefault();e.stopPropagation();
-        const h=inp('snap').checked?1:.25;
+        const h=inp('snap').checked?1:Math.min(.25,5/scale);
         move(i,points[i][0]+(e.key==='ArrowLeft'?-h:e.key==='ArrowRight'?h:0),points[i][1]+(e.key==='ArrowUp'?h:e.key==='ArrowDown'?-h:0));
       };
     });
     render();
   }
   host.querySelectorAll<HTMLInputElement>('input[data-option]').forEach(box=>box.onchange=()=>render());
-  select.onchange=reset;host.querySelector('button')!.onclick=reset;
   reset();
-  return render;
+  const bridge=document.createElement('div');
+  bridge.className='ml-bridge';
+  bridge.innerHTML='<small id="ml-origin"></small><div class="ml-row"><select id="ml-measure" aria-label="Đại lượng cần tính"></select><button id="ml-calculate">Giải từ hình</button><button id="ml-path">Vẽ biên</button></div><small id="ml-geo-error" role="status"></small>';
+  host.insertBefore(bridge,svg);
+  const measure=bridge.querySelector('select')!,origin=bridge.querySelector('small')!;
+  function choices(){
+    const items=select.value==='segment'?[['length','Độ dài AB'],['line','Đường thẳng AB']]:
+      [['area','Diện tích'],['perimeter','Chu vi'],['length',select.value==='circle'?'Bán kính':'Độ dài AB']];
+    if(points.length===3)items.push(['height','Đường cao CH'],['angle','Góc BAC (độ)'],
+      ['median','Trung tuyến CM'],['inradius','Bán kính nội tiếp'],['circumradius','Bán kính ngoại tiếp']);
+    measure.replaceChildren(...items.map(([value,label])=>new Option(label,value)));
+  }
+  choices();
+  select.onchange=host.querySelector('button')!.onclick=()=>{origin.textContent='';reset();choices();};
+  return {
+    refresh:()=>render(),
+    load(data:{kind:string,points:Pt[],note:string,curves:string[]}){
+      select.value=data.kind;reset(data);choices();origin.textContent=data.note;
+    },
+    read(){
+      if(boxes.some(b=>!b.value||!b.validity.valid)||/tự cắt|suy biến|trùng nhau/.test(result.textContent||''))throw Error('Kiểm tra lại tọa độ và thứ tự đỉnh.');
+      return {kind:select.value,points:points.map(([x,y]):Pt=>[x,y])};
+    }
+  };
 }

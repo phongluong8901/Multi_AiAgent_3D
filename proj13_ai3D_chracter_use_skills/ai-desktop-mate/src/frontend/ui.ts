@@ -373,6 +373,7 @@ import {
 } from '../core/rhythmAndGoose';
 import { triggerFetchBallDrop } from '../core/fetchBall3d';
 import {
+  captureOutgoingCharacterSnapshot,
   getClackDeskPreference,
   getClackSwapStandoffEnabled,
   getClackThockSoundEnabled,
@@ -6120,6 +6121,7 @@ export function initUi() {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     const isCustomModel = appState.currentVrm !== null || appState.currentGlbScene !== null;
     const nextType: 'idol' | 'microduck' | 'orion' | 'jumper' = isCustomModel
@@ -6286,6 +6288,7 @@ export function initUi() {
 
   document.getElementById('btn-clack-swap-demo')?.addEventListener('click', () => {
     window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+    captureOutgoingCharacterSnapshot();
     const oldBody = appState.duckBodyColor || '#f4f4f6';
     const oldAccent = appState.duckAccentColor || '#f97316';
     clackDemoSkinIdx = (clackDemoSkinIdx + 1) % CLACK_DEMO_SKINS.length;
@@ -7865,10 +7868,20 @@ export function initUi() {
 
   let lastCommittedBodyColor = appState.duckBodyColor || '#f4f4f6';
   let lastCommittedAccentColor = appState.duckAccentColor || '#f97316';
+  let colorSnapCaptured = false;
+
+  const ensureColorSwapSnapshot = () => {
+    if (colorSnapCaptured) return;
+    colorSnapCaptured = true;
+    captureOutgoingCharacterSnapshot();
+  };
 
   if (colorDuckBody) {
     colorDuckBody.value = appState.duckBodyColor;
+    colorDuckBody.addEventListener('pointerdown', ensureColorSwapSnapshot);
+    colorDuckBody.addEventListener('focus', ensureColorSwapSnapshot);
     colorDuckBody.addEventListener('input', () => {
+      ensureColorSwapSnapshot();
       appState.duckBodyColor = colorDuckBody.value;
       if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
         if (isRealMicroDuckMounted()) {
@@ -7891,6 +7904,7 @@ export function initUi() {
       const prevAccent = lastCommittedAccentColor;
       appState.duckBodyColor = colorDuckBody.value;
       lastCommittedBodyColor = appState.duckBodyColor;
+      colorSnapCaptured = false;
       void saveStudioConfigToSqlite();
       if (prevBody.toLowerCase() !== appState.duckBodyColor.toLowerCase()) {
         triggerCharacterSwapStandoff({
@@ -7904,7 +7918,10 @@ export function initUi() {
 
   if (colorDuckAccent) {
     colorDuckAccent.value = appState.duckAccentColor;
+    colorDuckAccent.addEventListener('pointerdown', ensureColorSwapSnapshot);
+    colorDuckAccent.addEventListener('focus', ensureColorSwapSnapshot);
     colorDuckAccent.addEventListener('input', () => {
+      ensureColorSwapSnapshot();
       appState.duckAccentColor = colorDuckAccent.value;
       if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
         if (isRealMicroDuckMounted()) {
@@ -7927,6 +7944,7 @@ export function initUi() {
       const prevAccent = lastCommittedAccentColor;
       appState.duckAccentColor = colorDuckAccent.value;
       lastCommittedAccentColor = appState.duckAccentColor;
+      colorSnapCaptured = false;
       void saveStudioConfigToSqlite();
       if (prevAccent.toLowerCase() !== appState.duckAccentColor.toLowerCase()) {
         triggerCharacterSwapStandoff({
@@ -7944,6 +7962,7 @@ export function initUi() {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     createDetailedAnimeCharacter();
     btnActDuck.textContent = 'Đổi Vịt BDX';
@@ -7960,6 +7979,7 @@ export function initUi() {
   presetMicroduckRl?.addEventListener('click', async () => {
     const oldBody = appState.duckBodyColor || '#f4f4f6';
     const oldAccent = appState.duckAccentColor || '#f97316';
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(true);
@@ -7981,6 +8001,7 @@ export function initUi() {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     appState.builtinModelType = 'orion';
     createOrionCharacter();
@@ -8000,6 +8021,7 @@ export function initUi() {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     appState.builtinModelType = 'jumper';
     localStorage.setItem('mate_active_character_type', 'jumper');
@@ -8020,6 +8042,7 @@ export function initUi() {
     if (isRlArena3dActive()) {
       stopRlArena3d(false);
     }
+    captureOutgoingCharacterSnapshot();
     await clearCachedVrm();
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(false);
@@ -8075,6 +8098,7 @@ export function initUi() {
   });
 
   const applyCostumePreset = (accId: AccessoryType) => {
+    captureOutgoingCharacterSnapshot();
     clearTemporaryAccessoryTimer();
     equipAccessory3D(accId, true);
     syncStudioCostumeActiveUi();

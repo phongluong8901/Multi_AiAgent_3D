@@ -1,3 +1,4 @@
+import { extendedProofs } from './olympiadProofs';
 import { discreteRow, proofFor } from './discreteModels';
 import { foundationProofs } from './foundationProofs';
 import { polynomialProof } from './formulaAlgebra';
@@ -5,7 +6,7 @@ import type { MathFormulaEntry, MathLessonItem } from './types';
 
 export interface ResolvedFormulaProof {
   guide?: boolean;
-  sketch?: boolean;
+
   method: string;
   steps: string[];
   qedTeX: string;
@@ -15,9 +16,12 @@ export function resolveSubFormulaProof(
   lesson: MathLessonItem,
   entry: MathFormulaEntry
 ): ResolvedFormulaProof {
+  if(entry.derivation)return {method:entry.name,steps:entry.derivation,qedTeX:entry.tex};
+  const extended=extendedProofs[lesson.id+'|'+entry.name];
+  if(extended)return {...extended,qedTeX:entry.tex};
   const foundation=proofFor(lesson.id,entry.name,entry.tex)??foundationProofs[lesson.id+'|'+entry.name]??discreteRow(lesson.grade,entry.name)?.[5];
   if(foundation) return {
-    sketch:/Zsigmondy|Các số Ramsey kinh điển|Định lý số nguyên tố \(PNT\)/i.test(entry.name),
+
     method:entry.name,
     steps:foundation.split(/(?<=\.)\s+/u),qedTeX:entry.tex,
   };

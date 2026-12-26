@@ -73,7 +73,7 @@ export const models: Row[] = [
   ["g7-geo-congruent-parallel|Đường trung tuyến ứng cạnh huyền tam giác vuông", ["x",1,6], ["y",1,6],
     "Trung tuyến từ góc vuông", (x,y) => Math.hypot(x,y)/2],
   ["g7-alg-real-numbers|Quan hệ bao hàm 4 tập số", ["x",1,6], ["y",1,6],
-    "x/y là số nguyên nếu cột bằng 1", (x,y) => Number(x%y===0)],
+    "x/y là số nguyên nếu kết quả bằng 1", (x,y) => Number(x%y===0)],
   ["g7-alg-real-numbers|Điều kiện phân số tối giản viết được thập phân hữu hạn", ["x",1,6], ["y",1,6],
     "Số chữ số cần sau dấu phẩy của 1/(2ˣ5ʸ)", (x,y) => Math.max(x,y)],
   ["g7-alg-real-numbers|Đổi nhanh số thập phân tuần hoàn đơn", ["x",1,6], ["y",1,6],

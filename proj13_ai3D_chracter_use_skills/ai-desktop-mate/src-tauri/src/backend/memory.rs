@@ -573,25 +573,68 @@ impl MemoryDb {
 }
 
 pub fn init_memory_state(app_data_dir: Option<PathBuf>) -> MemoryState {
-    // Ưu tiên lưu DB ngay trong thư mục dự án (ai-desktop-mate/data/mate_memory.db) để dễ quản lý & kiểm tra
-    let project_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+    // Lưu SQLite DB vào thư mục AppData của hệ điều hành (ngoài thư mục mã nguồn dự án)
+    // để việc lưu cấu hình/skin/nhân vật/chat KHÔNG BAO GIỜ kích hoạt file-watcher của Vite/Tauri dev!
+    let legacy_project_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
-        .map(|p| p.to_path_buf());
+        .map(|p| p.join("data"));
 
-    let dir = match project_root {
-        Some(ref root) if root.exists() => root.join("data"),
-        _ => app_data_dir.clone().unwrap_or_else(|| PathBuf::from(".")),
+    let dir = match app_data_dir {
+        Some(ref app_dir) => app_dir.clone(),
+        None => legacy_project_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(".")),
     };
 
     let _ = std::fs::create_dir_all(&dir);
     let db_path = dir.join("mate_memory.db");
 
-    // Tự động di chuyển dữ liệu cũ từ AppData vào thư mục dự án nếu chưa có
-    if !db_path.exists() {
-        if let Some(ref legacy_dir) = app_data_dir {
+    // Tự động di chuyển 1 lần dữ liệu cũ từ ai-desktop-mate/data/mate_memory.db (kèm -wal/-shm) sang AppData
+    if let Some(ref legacy_dir) = legacy_project_dir {
+        if *legacy_dir != dir {
             let legacy_db = legacy_dir.join("mate_memory.db");
             if legacy_db.exists() {
-                let _ = std::fs::copy(&legacy_db, &db_path);
+                let legacy_wal = legacy_dir.join("mate_memory.db-wal");
+                let legacy_shm = legacy_dir.join("mate_memory.db-shm");
+                let target_wal = dir.join("mate_memory.db-wal");
+                let target_shm = dir.join("mate_memory.db-shm");
+
+                let latest_mtime = |p1: &PathBuf, p2: &PathBuf| {
+                    let m1 = std::fs::metadata(p1).and_then(|m| m.modified()).ok();
+                    let m2 = std::fs::metadata(p2).and_then(|m| m.modified()).ok();
+                    match (m1, m2) {
+                        (Some(a), Some(b)) => Some(a.max(b)),
+                        (Some(a), None) => Some(a),
+                        (None, Some(b)) => Some(b),
+                        (None, None) => None,
+                    }
+                };
+
+                let should_migrate = if !db_path.exists() {
+                    true
+                } else {
+                    match (
+                        latest_mtime(&legacy_db, &legacy_wal),
+                        latest_mtime(&db_path, &target_wal),
+                    ) {
+                        (Some(src_t), Some(dst_t)) => src_t > dst_t,
+                        _ => false,
+                    }
+                };
+
+                if should_migrate {
+                    let _ = std::fs::copy(&legacy_db, &db_path);
+                    if legacy_wal.exists() {
+                        let _ = std::fs::copy(&legacy_wal, &target_wal);
+                    } else {
+                        let _ = std::fs::remove_file(&target_wal);
+                    }
+                    if legacy_shm.exists() {
+                        let _ = std::fs::copy(&legacy_shm, &target_shm);
+                    } else {
+                        let _ = std::fs::remove_file(&target_shm);
+                    }
+                }
             }
         }
     }

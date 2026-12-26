@@ -433,7 +433,7 @@ export const reasoning: Record<string,string> = {
   "imo-alg-schur-sos-pqr|Phép thế Ravi (Tam giác)": "Lấy x=p−a, y=p−b, z=p−c. Bất đẳng thức tam giác cho ba số dương và y+z=a theo định nghĩa p. Đảo lại từng hiệu tổng hai cạnh trừ cạnh còn lại bằng hai lần biến dương.",
   "imo-nt-lte-orders|Tính chất cơ bản của cấp số nguyên": "Với a nguyên tố cùng nhau m, chia k cho cấp h được k=qh+r. Khi ấy aᵏ đồng dư aʳ. Nếu đồng dư 1 thì r=0 do h tối tiểu, chiều đảo theo định nghĩa.",
   "imo-nt-lte-orders|Định lý Căn nguyên thủy": "Theo định lý nhóm đơn vị của lũy thừa nguyên tố, nhóm ứng với p lẻ cyclic, còn với 2ᵏ khi k≥3 là tích nhóm cấp 2 và nhóm cấp 2ᵏ⁻². Dùng CRT, hai thành phần có cấp chẵn không thể cho tích cyclic. Do đó chỉ còn môđun 1,2,4, lũy thừa nguyên tố lẻ và gấp đôi chúng.",
-  "imo-nt-lte-orders|Định lý Zsigmondy (Ước nguyên tố mới)": "Đây là định lý Bang–Zsigmondy dùng làm bổ đề. Hai ngoại lệ được kiểm tra riêng. Khi n=2 và a+b là lũy thừa của 2 thì a,b đều lẻ nên 2 đã chia a−b. Khi n=6 và (a,b)=(2,1), 63=3²·7 và 3,7 đã xuất hiện ở số mũ 2,3. Phần tồn tại tổng quát cần định lý về ước nguyên tố nguyên thủy.",
+
   "imo-nt-lte-orders|Bổ đề ước nguyên tố 4k+3 của a² + b²": "Nếu p không chia b thì (a/b)² đồng dư −1. Nâng lên số mũ (p−1)/2 lẻ trái với Fermat nhỏ. Vậy p chia b, suy ra p chia a.",
   "imo-nt-lte-orders|Tính chất ước nguyên tố của x² + x + 1": "Nhân với x−1 suy ra x³ đồng dư 1. Nếu x đồng dư 1 thì p chia 3. Nếu không, cấp là 3 nên chia p−1.",
   "imo-nt-crt-euler-wilson|Định lý Euler": "Nhân hệ thặng dư thu gọn với a nguyên tố cùng nhau n hoán vị hệ. Nhân mọi phần tử trước và sau rồi khử tích khả nghịch được kết luận.",

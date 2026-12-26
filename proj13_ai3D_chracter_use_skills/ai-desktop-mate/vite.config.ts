@@ -64,6 +64,9 @@ function dedupePublicWasmAssets(): Plugin {
 export default defineConfig(() => ({
   plugins: [dedupePublicWasmAssets()],
 
+  // Frontend does not read import.meta.env.*; disable envDir watching so editing .env never restarts Vite
+  envDir: false,
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

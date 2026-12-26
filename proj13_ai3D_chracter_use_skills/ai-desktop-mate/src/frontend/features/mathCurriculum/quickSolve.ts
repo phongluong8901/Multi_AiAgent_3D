@@ -51,6 +51,21 @@ function poly(t:Expr,v:string):Poly{
   }
   throw Error('Cần giải có xét miền xác định.');
 }
+/** Tọa độ dựng hình dùng hệ số đa thức thật, không dò nghiệm bằng mẫu. */
+export function realIntercepts(left:Expr,right?:Expr):number[]|null{
+  let p:Poly;
+  try{p=poly(left,'x');if(right)p=sum(p,poly(right,'x').map(neg));}
+  catch{return null;}
+  if(p.length>3)return null;
+  if(p.length===1)return [];
+  const [c,b,a]=p.map(([u,v])=>Number(u)/Number(v));
+  if(p.length===2)return [-c/b];
+  const d=add(mul(p[1],p[1]),neg(mul(q(4n),mul(p[0],p[2]))));
+  if(d[0]<0n)return [];
+  if(!d[0])return [-b/(2*a)];
+  const z=-.5*(b+(b<0?-1:1)*Math.sqrt(Number(d[0])/Number(d[1])));
+  return [z/a,c/z].sort((l,r)=>l-r);
+}
 function format(p:Poly,v:string){
   return p.map(([a,b],i)=>{
     if(!a)return '';

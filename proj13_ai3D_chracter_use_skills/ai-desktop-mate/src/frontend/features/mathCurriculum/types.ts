@@ -71,6 +71,7 @@ export interface MathProofSpec {
 }
 
 export interface MathFormulaEntry {
+  derivation?: string[];
   name: string;
   tex: string;
   note?: string;
@@ -88,6 +89,8 @@ export interface MathWorkedExample {
 }
 
 export interface MathLessonItem {
+  /** Giữ tham số gốc cho các ví dụ và bước chứng minh có sẵn. */
+  exampleModel?: MathLessonItem;
   id: string;
   grade: MathGrade;
   branch: MathBranch;

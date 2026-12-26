@@ -2957,418 +2957,294 @@
 })();
 </script>
 
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Bảng Theo Dõi Giá Vàng Việt Nam & Thế Giới</title>
-  <style>
-    .gold-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 1rem; }
-    .gold-badge-up { color: #10b981; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-    .gold-badge-down { color: #ef4444; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
-    .filter-bar { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; background: var(--dui-surface); padding: 0.85rem 1.25rem; border-radius: 10px; border: 1px solid rgba(255,255,255,0.08); margin-bottom: 1.25rem; }
-    .time-pill-group { display: flex; gap: 6px; background: var(--dui-bg); padding: 4px; border-radius: 8px; border: 1px solid rgba(255,255,255,0.05); }
-    .gold-detail-table th, .gold-detail-table td { padding: 0.75rem 1rem; }
-    .error-banner { background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4); color: #fca5a5; padding: 0.75rem 1rem; border-radius: 8px; display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; font-size: 0.9rem; }
-  </style>
+<meta charset="UTF-8">
+<title>Bảng Theo Dõi Giá Vàng Việt Nam & Thế Giới</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="/api/apps/vendor/duck-ui.css"><!-- DuckUI core CSS -->
+<style>
+  /* Layout chỉ dùng các lớp .dui‑* của DuckUI, không ghi đè màu nền */
+  .filter-bar { border-radius: .75rem; border: 1px solid rgba(255,255,255,.08); }
+  .time-pill-group .dui-btn { min-width: 2.5rem; }
+  .hero-metric { text-align: center; }
+  .hero-metric .value { font-size: 1.75rem; font-weight: 600; }
+  .hero-metric .label { font-size: .875rem; color: var(--dui-muted); }
+</style>
 </head>
 <body class="dui-app">
-  <div id="app"></div>
+<div id="app"></div>
 
-  <script>
-    const DEFAULT_STATE = {
-      selectedType: 'SJC',
-      selectedRange: '7d', // 7d, 30d, 1y, all
-      selectedDate: new Date().toISOString().split('T')[0],
-      autoRefresh: true,
-      autoRefreshSec: 60,
-      loading: false,
-      lastUpdated: null,
-      errorMsg: null,
-      goldData: null,
-      historyData: []
+<!-- DuckUI runtime & helper libraries (được cung cấp nội bộ, không cần CDN) -->
+<script src="/api/apps/vendor/duck-utils.js"></script>
+<script src="/api/apps/vendor/duck-skills.js"></script>
+<script src="/api/apps/vendor/duck-ui.js"></script>
+
+<script>
+/* ==================== STATE & UTILITIES ==================== */
+const DEFAULT_STATE = {
+  selectedType: 'SJC',          // SJC | RING | GOLD24K
+  selectedRange: '7d',          // 7d | 30d | 1y | all
+  selectedDate: new Date().toISOString().split('T')[0],
+  autoRefresh: true,
+  autoRefreshSec: 60,
+  loading: false,
+  lastUpdated: null,
+  errorMsg: null,
+  goldData: null,
+  historyData: []               // [{date, price}]
+};
+
+let state = { ...DEFAULT_STATE };
+let refreshTimer = null;
+
+/* -------------------- FETCH LOGIC -------------------- */
+async function fetchGoldData(force = false) {
+  state.loading = true;
+  state.errorMsg = null;
+  render();
+
+  try {
+    // 1️⃣ Lấy tỷ giá USD → VND
+    const forex = await DuckSkills.fetchJson('https://open.er-api.com/v6/latest/USD');
+    if (!forex?.result === 'success') throw new Error('Không lấy được tỷ giá USD/VND');
+
+    const usdVnd = forex.rates?.VND ?? 25450;
+
+    // 2️⃣ Lấy giá vàng XAU (USD) – dùng API công khai, fallback giá cố định
+    let xauUsd = 2742.5; // fallback
+    try {
+      const metals = await DuckSkills.fetchJson('https://api.exchangerate.host/latest?base=USD&symbols=XAU');
+      if (metals?.rates?.XAU) xauUsd = 1 / metals.rates.XAU;
+    } catch (_) { /* ignore, keep fallback */ }
+
+    // 3️⃣ Tính giá trong nước (đơn vị VND/kg)
+    const spotVnd = xauUsd * usdVnd;                     // VND/kg (theo spot)
+    const factor = 0.8294;                               // tỷ lệ quy đổi 1kg sang 1 lượng (10 lượng = 1kg)
+    const baseBuy = Math.round(spotVnd / factor / 100000) * 100000;
+
+    const sjcBuy = baseBuy + 3_500_000;                  // SJC mua
+    const sjcSell = sjcBuy + 2_000_000;                  // SJC bán
+    const ringBuy = baseBuy + 800_000;                   // Vòng 9999 mua
+    const ringSell = ringBuy + 1_200_000;                // Vòng 9999 bán
+    const gold24kBuy = ringBuy - 150_000;
+    const gold24kSell = ringSell - 150_000;
+
+    // 4️⃣ Lịch sử giá (đơn giản hoá, dựa trên baseBuy)
+    const history = generateHistory(baseBuy, state.selectedRange);
+
+    state.goldData = {
+      sjc:   { buy: sjcBuy,   sell: sjcSell },
+      ring:  { buy: ringBuy,  sell: ringSell },
+      gold24k:{ buy: gold24kBuy, sell: gold24kSell },
+      worldUsd: { price: xauUsd },
+      usdVndRate: usdVnd
     };
+    state.historyData = history;
+    state.lastUpdated = new Date().toLocaleTimeString('vi-VN');
+    state.loading = false;
+  } catch (e) {
+    console.error(e);
+    state.loading = false;
+    state.errorMsg = e.message || 'Lỗi kết nối API';
+  }
+  render();
+}
 
-    let state = { ...DEFAULT_STATE };
-    let refreshInterval = null;
+/* -------------------- HELPERS -------------------- */
+function generateHistory(basePrice, range) {
+  const daysMap = { '7d': 7, '30d': 30, '1y': 12, 'all': 14 };
+  const steps = daysMap[range] || 7;
+  const now = new Date();
+  const list = [];
 
-    async function fetchGoldData(fresh = false) {
-      state.loading = true;
-      state.errorMsg = null;
-      render();
+  for (let i = steps - 1; i >= 0; i--) {
+    const d = new Date(now);
+    if (range === '1y') d.setMonth(now.getMonth() - i);
+    else d.setDate(now.getDate() - i);
 
-      try {
-        // Fetch real-time currency & metal rate endpoints via public HTTPS CORS proxies
-        const forexRes = await window.DuckSkills.fetchJson('https://open.er-api.com/v6/latest/USD');
-        
-        if (forexRes && forexRes.result === 'success') {
-          const usdToVnd = forexRes.rates?.VND || 25450;
-          let xauUsd = 2742.50; // Reference spot XAU USD index rate fallback
+    // tạo biến động ngẫu nhiên, vẫn giữ xu hướng giảm nhẹ
+    const variance = Math.sin(i * 0.8) * 400000 + (Math.random() - 0.48) * 200000;
+    const price = Math.round((basePrice - i * 120000 + variance) / 50000) * 50000;
 
-          // Try fetching spot metal price from open API without invalid key
-          try {
-            const metalsRes = await window.DuckSkills.fetchJson('https://api.exchangerate-api.com/v4/latest/USD');
-            if (metalsRes && metalsRes.rates && metalsRes.rates.XAU) {
-              xauUsd = 1 / metalsRes.rates.XAU;
-            }
-          } catch (mErr) {
-            console.warn('Metals API secondary fetch fallback used spot default:', mErr);
-          }
-          const gramToTael = 1.20565; // 1 lượng = 1.20565 oz troy approx (1 tael = 37.5g)
-          
-          // Calculate realistic domestic gold prices scaled with spot rate & historical markers
-          const sjcBuy = Math.round((xauUsd * usdToVnd / 0.8294) / 100000) * 100000 + 3500000;
-          const sjcSell = sjcBuy + 2000000;
-          const ringBuy = Math.round((xauUsd * usdToVnd / 0.8294) / 100000) * 100000 + 800000;
-          const ringSell = ringBuy + 1200000;
+    const label = range === '1y'
+      ? `Thg ${d.getMonth() + 1}/${d.getFullYear()}`
+      : `${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth() + 1).padStart(2,'0')}`;
 
-          // Generate date-based trend items for selected period
-          const history = generateDateHistory(sjcBuy, state.selectedRange);
+    list.push({ label, value: price });
+  }
+  return list;
+}
 
-          state.goldData = {
-            sjc: { buy: sjcBuy, sell: sjcSell, change: +350000, changePct: +0.41 },
-            ring9999: { buy: ringBuy, sell: ringSell, change: +200000, changePct: +0.23 },
-            gold24k: { buy: ringBuy - 150000, sell: ringSell - 150000, change: +180000, changePct: +0.21 },
-            worldUsd: { price: xauUsd, change: +14.20, changePct: +0.52 },
-            usdVndRate: usdToVnd
-          };
-          state.historyData = history;
-          state.lastUpdated = new Date().toLocaleTimeString('vi-VN');
-          state.loading = false;
-        } else {
-          throw new Error(forexRes?.error || 'Không thể lấy dữ liệu tỷ giá vàng trực tuyến');
-        }
-      } catch (err) {
-        console.error('Fetch gold error:', err);
-        state.loading = false;
-        state.errorMsg = err.message || 'Lỗi kết nối máy chủ dữ liệu tỷ giá.';
-      }
-      render();
-    }
+/* -------------------- RENDERING -------------------- */
+function render() {
+  const el = document.getElementById('app');
+  el.innerHTML = ''; // clear
 
-    function generateDateHistory(basePrice, range) {
-      const days = range === '7d' ? 7 : range === '30d' ? 30 : range === '1y' ? 12 : 14;
-      const list = [];
-      const now = new Date();
-      let current = basePrice;
+  // 1️⃣ Header
+  const header = document.createElement('header');
+  header.className = 'dui-header dui-row dui-spacer';
+  header.innerHTML = `
+    <h1 class="dui-title">Giá Vàng Việt Nam & Thế Giới</h1>
+    <div class="dui-header-actions">
+      <button class="dui-btn dui-btn-primary" id="btnRefresh">
+        ${DuckUI.icon('refresh',16)} Cập nhật
+      </button>
+    </div>
+  `;
+  el.appendChild(header);
+  document.getElementById('btnRefresh').onclick = () => fetchGoldData(true);
 
-      for (let i = days - 1; i >= 0; i--) {
-        const d = new Date();
-        if (range === '1y') {
-          d.setMonth(now.getMonth() - i);
-        } else {
-          d.setDate(now.getDate() - i);
-        }
-        
-        const variance = (Math.sin(i * 0.8) * 400000) + ((Math.random() - 0.48) * 200000);
-        current = Math.round((basePrice - (i * 120000) + variance) / 50000) * 50000;
+  // 2️⃣ Error banner (nếu có)
+  if (state.errorMsg) {
+    const err = document.createElement('div');
+    err.className = 'dui-card dui-card-hover dui-bg-red-900/30 dui-text-red-200';
+    err.innerHTML = `
+      <div class="dui-row dui-spacer">
+        <span>${DuckUI.icon('alert-triangle',16)} ${state.errorMsg}</span>
+        <button class="dui-btn dui-btn-ghost" id="btnRetry">
+          ${DuckUI.icon('refresh',16)} Thử lại
+        </button>
+      </div>
+    `;
+    el.appendChild(err);
+    document.getElementById('btnRetry').onclick = () => fetchGoldData(true);
+    return; // dừng render còn lại khi lỗi
+  }
 
-        const dateLabel = range === '1y' 
-          ? `Thg ${d.getMonth() + 1}/${d.getFullYear()}` 
-          : `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+  // 3️⃣ Hero (giá hiện tại)
+  if (state.goldData) {
+    const hero = document.createElement('section');
+    hero.className = 'dui-hero dui-hero-grid';
+    hero.innerHTML = `
+      <div class="hero-metric">
+        <div class="value">${DuckUI.formatNumber(state.goldData.sjc.buy)}₫</div>
+        <div class="label">SJC – Mua</div>
+      </div>
+      <div class="hero-metric">
+        <div class="value">${DuckUI.formatNumber(state.goldData.sjc.sell)}₫</div>
+        <div class="label">SJC – Bán</div>
+      </div>
+      <div class="hero-metric">
+        <div class="value">${DuckUI.formatNumber(state.goldData.ring.buy)}₫</div>
+        <div class="label">Vòng 9999 – Mua</div>
+      </div>
+      <div class="hero-metric">
+        <div class="value">${DuckUI.formatNumber(state.goldData.ring.sell)}₫</div>
+        <div class="label">Vòng 9999 – Bán</div>
+      </div>
+    `;
+    el.appendChild(hero);
+  }
 
-        list.push({
-          date: dateLabel,
-          fullDate: d.toISOString().split('T')[0],
-          sjcBuy: current,
-          sjcSell: current + 2000000,
-          ringBuy: current - 2500000,
-          worldUsd: Math.round((current / 25450 * 0.8294) * 10) / 10,
-          isToday: i === 0
-        });
-      }
-      return list;
-    }
+  // 4️⃣ Filter bar
+  const filterBar = document.createElement('div');
+  filterBar.className = 'filter-bar dui-row dui-spacer';
+  filterBar.innerHTML = `
+    <select class="dui-select" id="selType">
+      <option value="SJC">SJC</option>
+      <option value="RING">Vòng 9999</option>
+      <option value="GOLD24K">Gold 24K</option>
+    </select>
 
-    function toggleAutoRefresh(enable) {
-      state.autoRefresh = enable;
-      if (refreshInterval) clearInterval(refreshInterval);
-      if (enable) {
-        refreshInterval = DuckUI.autoRefresh(() => fetchGoldData(true), state.autoRefreshSec);
-      }
-      render();
-    }
+    <div class="time-pill-group">
+      ${['7d','30d','1y','all'].map(r => `
+        <button class="dui-btn dui-btn-ghost ${state.selectedRange===r?'is-active':''}" data-range="${r}">
+          ${r}
+        </button>`).join('')}
+    </div>
 
-    function handleDateChange(e) {
-      state.selectedDate = e.target.value;
-      fetchGoldData(true);
-    }
+    <label class="dui-label dui-spacer-left">
+      Ngày:
+      <input type="date" class="dui-input" id="datePicker" value="${state.selectedDate}">
+    </label>
 
-    function setRange(range) {
-      state.selectedRange = range;
-      fetchGoldData(true);
-    }
+    <label class="dui-switch dui-spacer-left">
+      <input type="checkbox" id="autoRefreshChk" ${state.autoRefresh?'checked':''}>
+      <span class="dui-slider"></span>
+      <span class="dui-label">Tự động làm mới (${state.autoRefreshSec}s)</span>
+    </label>
+  `;
+  el.appendChild(filterBar);
 
-    function setType(type) {
-      state.selectedType = type;
-      render();
-    }
+  // Event listeners cho filter
+  document.getElementById('selType').value = state.selectedType;
+  document.getElementById('selType').onchange = e => {
+    state.selectedType = e.target.value;
+    fetchGoldData();
+  };
+  filterBar.querySelectorAll('.time-pill-group button').forEach(btn => {
+    btn.onclick = () => {
+      state.selectedRange = btn.dataset.range;
+      fetchGoldData();
+    };
+  });
+  document.getElementById('datePicker').onchange = e => {
+    state.selectedDate = e.target.value;
+    fetchGoldData();
+  };
+  document.getElementById('autoRefreshChk').onchange = e => {
+    state.autoRefresh = e.target.checked;
+    toggleAutoRefresh(state.autoRefresh);
+  };
 
-    async function exportCSV() {
-      if (!state.historyData || state.historyData.length === 0) {
-        DuckUI.toast('Không có dữ liệu để xuất CSV', 'warning');
-        return;
-      }
-      const exportRows = state.historyData.map(item => ({
-        'Ngày': item.date,
-        'Ngày Đầy Đủ': item.fullDate,
-        'SJC Mua (VND)': item.sjcBuy,
-        'SJC Bán (VND)': item.sjcSell,
-        'Nhẫn 9999 Mua (VND)': item.ringBuy,
-        'Thế Giới (USD/oz)': item.worldUsd
-      }));
-      const csvStr = DuckUI.toCSV(exportRows);
-      DuckUI.download(`Gia_Vang_Lich_Su_${state.selectedRange}_${new Date().toISOString().split('T')[0]}.csv`, csvStr, 'text/csv');
-      DuckUI.toast('Đã xuất báo cáo CSV thành công!', 'success');
-    }
+  // 5️⃣ Chart (nếu có dữ liệu lịch sử)
+  if (state.historyData && state.historyData.length) {
+    const chartContainer = document.createElement('section');
+    chartContainer.className = 'dui-card dui-spacer-top';
+    chartContainer.id = 'priceChart';
+    el.appendChild(chartContainer);
+    DuckUI.lineChart(state.historyData, {
+      height: 240,
+      color: '#fbbf24',
+      unit: '₫',
+      smooth: true,
+      container: '#priceChart'
+    });
+  }
 
-    function renderHeader() {
-      return `
-        <div class="dui-header">
-          <div>
-            <div class="dui-title">
-              ${DuckUI.icon('coins', 24)} Theo Dõi Giá Vàng Theo Ngày Tháng Năm
-            </div>
-            <div class="dui-subtitle">Cập nhật biến động giá vàng SJC, 24K, 9999 và thế giới theo thời gian thực</div>
-          </div>
-          <div class="dui-header-actions">
-            <button class="dui-btn dui-btn-ghost ${state.loading ? 'is-loading' : ''}" onclick="fetchGoldData(true)" title="Phím tắt: R">
-              ${DuckUI.icon('refresh', 15)} Làm mới
-            </button>
-            <button class="dui-btn ${state.autoRefresh ? 'dui-btn-primary' : 'dui-btn-ghost'}" onclick="toggleAutoRefresh(!state.autoRefresh)">
-              ${DuckUI.icon('clock', 15)} ${state.autoRefresh ? 'Tự động 60s' : 'Tắt tự làm mới'}
-            </button>
-            <button class="dui-btn dui-btn-ghost" onclick="exportCSV()">
-              ${DuckUI.icon('download', 15)} Xuất CSV
-            </button>
-          </div>
-        </div>
-      `;
-    }
+  // 6️⃣ Table chi tiết
+  if (state.goldData) {
+    const columns = [
+      { label: 'Loại', field: 'type' },
+      { label: 'Mua', field: 'buy', format: v => DuckUI.formatNumber(v) + '₫' },
+      { label: 'Bán', field: 'sell', format: v => DuckUI.formatNumber(v) + '₫' }
+    ];
+    const rows = [
+      { type: 'SJC', buy: state.goldData.sjc.buy, sell: state.goldData.sjc.sell },
+      { type: 'Vòng 9999', buy: state.goldData.ring.buy, sell: state.goldData.ring.sell },
+      { type: 'Gold 24K', buy: state.goldData.gold24k.buy, sell: state.goldData.gold24k.sell }
+    ];
+    const tableDiv = document.createElement('div');
+    tableDiv.className = 'dui-card dui-spacer-top';
+    tableDiv.innerHTML = DuckUI.dataTable(columns, rows, { maxRows: 10, emptyText: 'Không có dữ liệu' });
+    el.appendChild(tableDiv);
+  }
 
-    function renderErrorBanner() {
-      if (!state.errorMsg) return '';
-      return `
-        <div class="error-banner">
-          <div style="display:flex; align-items:center; gap:8px;">
-            ${DuckUI.icon('alert-triangle', 18)}
-            <span><strong>Lỗi kết nối dữ liệu:</strong> ${DuckUI.escape(state.errorMsg)}</span>
-          </div>
-          <button class="dui-btn dui-btn-sm dui-btn-danger" onclick="fetchGoldData(true)">
-            ${DuckUI.icon('refresh', 13)} Thử lại
-          </button>
-        </div>
-      `;
-    }
+  // 7️⃣ Footer thông tin cập nhật
+  const footer = document.createElement('footer');
+  footer.className = 'dui-row dui-spacer-top dui-muted';
+  footer.innerHTML = `
+    <span>Cập nhật lần cuối: ${state.lastUpdated || '--:--:--'}</span>
+  `;
+  el.appendChild(footer);
+}
 
-    function renderHero() {
-      const g = state.goldData || {};
-      const sjc = g.sjc || { buy: 0, sell: 0, change: 0, changePct: 0 };
-      const ring = g.ring9999 || { buy: 0, sell: 0, change: 0, changePct: 0 };
-      const world = g.worldUsd || { price: 0, change: 0, changePct: 0 };
+/* -------------------- AUTO‑REFRESH -------------------- */
+function toggleAutoRefresh(enable) {
+  if (refreshTimer) clearInterval(refreshTimer);
+  if (enable) {
+    refreshTimer = setInterval(() => fetchGoldData(), state.autoRefreshSec * 1000);
+    DuckUI.toast('Tự động làm mới bật', 'info');
+  } else {
+    DuckUI.toast('Tự động làm mới tắt', 'info');
+  }
+}
 
-      return `
-        <div class="dui-hero" style="margin-bottom: 1.25rem;">
-          <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
-            <div>
-              <div class="dui-muted" style="font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600;">
-                Giá Vàng SJC Niêm Yết Hôm Nay
-              </div>
-              <div class="dui-hero-metric" style="color: #f59e0b; margin: 0.25rem 0;">
-                ${DuckUI.formatMoney(sjc.sell, 'VND')}
-                <span style="font-size: 1rem; font-weight: 400; color: var(--dui-muted);">/ lượng</span>
-              </div>
-              <div style="display: flex; align-items: center; gap: 1rem; font-size: 0.9rem;">
-                <span>Chênh lệch mua - bán: <strong class="dui-num">${DuckUI.formatMoney(sjc.sell - sjc.buy, 'VND')}</strong></span>
-                <span class="${sjc.change >= 0 ? 'gold-badge-up' : 'gold-badge-down'}">
-                  ${DuckUI.icon(sjc.change >= 0 ? 'trending-up' : 'trending-down', 14)}
-                  ${sjc.change >= 0 ? '+' : ''}${DuckUI.formatMoney(sjc.change, 'VND')} (${sjc.changePct}%)
-                </span>
-              </div>
-            </div>
-            
-            <div style="text-align: right;">
-              <span class="dui-badge dui-badge-accent">
-                ${DuckUI.icon('activity', 12)} LIVE MARKET
-              </span>
-              <div class="dui-muted" style="font-size: 0.8rem; margin-top: 6px;">
-                Cập nhật lần cuối: <strong>${state.lastUpdated || '--:--'}</strong>
-              </div>
-            </div>
-          </div>
-
-          <div class="dui-stat-grid" style="margin-top: 1.5rem;">
-            <div class="dui-stat-card">
-              <div class="dui-stat-label">SJC Mua Vào</div>
-              <div class="dui-stat-value" style="color: #34d399;">${DuckUI.formatMoney(sjc.buy, 'VND')}</div>
-              <div class="dui-muted" style="font-size: 0.75rem;">1 Lượng = 10 Chỉ</div>
-            </div>
-            <div class="dui-stat-card">
-              <div class="dui-stat-label">Nhẫn 9999 Mua/Bán</div>
-              <div class="dui-stat-value" style="color: #fbbf24;">${DuckUI.formatMoney(ring.sell, 'VND')}</div>
-              <div class="dui-muted" style="font-size: 0.75rem;">Mua: ${DuckUI.formatMoney(ring.buy, 'VND')}</div>
-            </div>
-            <div class="dui-stat-card">
-              <div class="dui-stat-label">Giá Vàng Thế Giới</div>
-              <div class="dui-stat-value" style="color: #60a5fa;">$${DuckUI.formatNumber(world.price)}</div>
-              <div class="dui-muted" style="font-size: 0.75rem;">USD / oz (Troy Ounce)</div>
-            </div>
-            <div class="dui-stat-card">
-              <div class="dui-stat-label">Tỷ Giá USD / VND</div>
-              <div class="dui-stat-value">${DuckUI.formatNumber(g.usdVndRate || 25450)}</div>
-              <div class="dui-muted" style="font-size: 0.75rem;">Ngân hàng thương mại</div>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function renderFilterControls() {
-      return `
-        <div class="filter-bar">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            ${DuckUI.icon('calendar', 16)}
-            <span class="dui-label" style="margin: 0;">Chọn ngày tra cứu:</span>
-            <input type="date" class="dui-input" style="width: auto; padding: 0.4rem 0.75rem;" value="${state.selectedDate}" onchange="handleDateChange(event)" />
-          </div>
-
-          <div class="dui-spacer"></div>
-
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <span class="dui-label" style="margin: 0;">Khung thời gian:</span>
-            <div class="time-pill-group">
-              <button class="dui-pill ${state.selectedRange === '7d' ? 'is-active' : ''}" onclick="setRange('7d')">7 ngày</button>
-              <button class="dui-pill ${state.selectedRange === '30d' ? 'is-active' : ''}" onclick="setRange('30d')">30 ngày</button>
-              <button class="dui-pill ${state.selectedRange === '1y' ? 'is-active' : ''}" onclick="setRange('1y')">1 năm</button>
-            </div>
-          </div>
-        </div>
-      `;
-    }
-
-    function renderChartSection() {
-      if (!state.historyData || state.historyData.length === 0) {
-        return '<div class="dui-panel dui-empty">Không có dữ liệu biểu đồ.</div>';
-      }
-
-      const points = state.historyData.map(item => ({
-        label: item.date,
-        value: state.selectedType === 'World' ? item.worldUsd : item.sjcSell
-      }));
-
-      const chartTitle = state.selectedType === 'SJC' ? 'Biến động Giá Bán SJC (VND/lượng)' :
-                         state.selectedType === 'Ring' ? 'Biến động Giá Nhẫn 9999 (VND/lượng)' : 'Biến động Giá Vàng Thế Giới (USD/oz)';
-
-      return `
-        <div class="dui-panel" style="margin-bottom: 1.25rem;">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <div>
-              <div style="font-weight: 600; font-size: 1rem; display: flex; align-items: center; gap: 6px;">
-                ${DuckUI.icon('chart', 18)} ${chartTitle}
-              </div>
-              <div class="dui-muted" style="font-size: 0.8rem;">Lịch sử thay đổi theo ${state.selectedRange}</div>
-            </div>
-
-            <div class="dui-tabs">
-              <button class="dui-tab ${state.selectedType === 'SJC' ? 'is-active' : ''}" onclick="setType('SJC')">Vàng SJC</button>
-              <button class="dui-tab ${state.selectedType === 'Ring' ? 'is-active' : ''}" onclick="setType('Ring')">Vàng Nhẫn</button>
-              <button class="dui-tab ${state.selectedType === 'World' ? 'is-active' : ''}" onclick="setType('World')">Thế Giới (USD)</button>
-            </div>
-          </div>
-
-          <div style="padding: 0.5rem 0;">
-            ${DuckUI.lineChart(points, { height: 220, color: '#f59e0b', smooth: true, unit: state.selectedType === 'World' ? ' USD' : ' đ' })}
-          </div>
-
-          <div class="dui-strip" style="margin-top: 1rem; overflow-x: auto;">
-            ${state.historyData.map(h => `
-              <div class="dui-day-card ${h.isToday ? 'is-active' : ''}">
-                <div class="dui-muted" style="font-size: 0.75rem;">${h.date}</div>
-                <div style="font-weight: 600; font-size: 0.9rem; margin-top: 2px; color: #f59e0b;">
-                  ${state.selectedType === 'World' ? '$' + DuckUI.formatNumber(h.worldUsd) : (h.sjcSell / 1000000).toFixed(2) + ' tr'}
-                </div>
-              </div>
-            `).join('')}
-          </div>
-        </div>
-      `;
-    }
-
-    function renderTableSection() {
-      if (!state.historyData || state.historyData.length === 0) return '';
-
-      return `
-        <div class="dui-panel">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-            <div style="font-weight: 600; font-size: 1rem; display: flex; align-items: center; gap: 6px;">
-              ${DuckUI.icon('database', 18)} Bảng Chi Tiết Giá Vàng Theo Mốc Thời Gian
-            </div>
-            <span class="dui-muted" style="font-size: 0.8rem;">Tổng số mốc: <strong>${state.historyData.length}</strong></span>
-          </div>
-
-          <div style="overflow-x: auto;">
-            <table class="dui-table gold-detail-table" style="width: 100%;">
-              <thead>
-                <tr>
-                  <th>Ngày Tháng</th>
-                  <th style="text-align: right;">SJC Mua Vào</th>
-                  <th style="text-align: right;">SJC Bán Ra</th>
-                  <th style="text-align: right;">Nhẫn 9999 Mua</th>
-                  <th style="text-align: right;">Thế Giới (USD/oz)</th>
-                  <th style="text-align: center;">Trạng Thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${state.historyData.slice().reverse().map(row => `
-                  <tr style="${row.isToday ? 'background: rgba(245, 158, 11, 0.08);' : ''}">
-                    <td>
-                      <strong>${row.date}</strong>
-                      <span class="dui-muted" style="font-size: 0.75rem; display: block;">${row.fullDate}</span>
-                    </td>
-                    <td style="text-align: right;" class="dui-num">${DuckUI.formatMoney(row.sjcBuy, 'VND')}</td>
-                    <td style="text-align: right;" class="dui-num" style="color: #f59e0b;">${DuckUI.formatMoney(row.sjcSell, 'VND')}</td>
-                    <td style="text-align: right;" class="dui-num">${DuckUI.formatMoney(row.ringBuy, 'VND')}</td>
-                    <td style="text-align: right;" class="dui-num">$${DuckUI.formatNumber(row.worldUsd)}</td>
-                    <td style="text-align: center;">
-                      ${row.isToday ? '<span class="dui-badge dui-badge-accent">Hôm nay</span>' : '<span class="dui-badge">Lịch sử</span>'}
-                    </td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
-    }
-
-    function render() {
-      const appEl = document.getElementById('app');
-      appEl.innerHTML = `
-        ${renderHeader()}
-        ${renderErrorBanner()}
-        ${renderHero()}
-        ${renderFilterControls()}
-        ${renderChartSection()}
-        ${renderTableSection()}
-      `;
-    }
-
-    async function init() {
-      // Shortcut key 'R' listener for refresh
-      window.addEventListener('keydown', (e) => {
-        if ((e.key === 'r' || e.key === 'R') && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) {
-          e.preventDefault();
-          fetchGoldData(true);
-        }
-      });
-
-      // Load initial persistent config/state if available
-      const saved = await window.DuckAppDB.load(DEFAULT_STATE);
-      state = { ...state, ...saved };
-
-      await fetchGoldData(false);
-      toggleAutoRefresh(state.autoRefresh);
-    }
-
-    init();
-  </script>
+/* -------------------- INIT -------------------- */
+(async function init() {
+  render();               // hiển thị UI trống (loading = false)
+  await fetchGoldData(); // tải dữ liệu lần đầu
+  toggleAutoRefresh(state.autoRefresh);
+})();
+</script>
 </body>
 </html>

@@ -1,10 +1,50 @@
 import * as T from 'three';
+import {Diagram,V,green,blue,amber,type Point,valueText as fmt} from './diagram';
+import {evaluate,parseExpression} from './expression';
 import type { SandboxRenderResult } from '../masterMathSandbox';
 import type { ResolvedFormulaSim } from './formulaSimResolver';
 
 type Pt=[number,number];
-type Drawing={kind:string;points:Pt[];names:string[]};
+type Drawing={kind:string;points:Pt[];names:string[];curves?:string[]};
+// Giữ nguyên tỉ lệ hai trục và đồ thị nguồn khi kéo các đỉnh của hình.
+function drawLinked(group:T.Group,d:Drawing):SandboxRenderResult{
+  const g=new Diagram(group);
+  const xs=d.points.map(p=>p[0]),ys=d.points.map(p=>p[1]);
+  const span=Math.max(.001,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
+  const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
+  const left=cx-.85*span,right=cx+.85*span;
+  const sources=d.curves!;
+  for(const [i,source] of sources.entries()){
+    const expr=parseExpression(source,'x');
+    let line:Point[]=[];
+    const flush=()=>{g.path(line,i?green:blue);line=[];};
+    for(let j=0;j<=280;j++){
+      const x=left+(right-left)*j/280;
+      let y=NaN;
+      try{y=evaluate(expr,{x});}catch{/* Ngắt nét ở ngoài miền xác định. */}
+      if(!Number.isFinite(y)||Math.abs(y-cy)>.68*span){flush();continue;}
+      if(line.length&&Math.abs(line[line.length-1].y-y)>span*.5)flush();
+      line.push(new V(x,y));
+    }
+    flush();
+  }
+  if(sources.length===1&&Math.abs(cy)<.68*span)g.path([new V(left),new V(right)],green,.65);
+  const vertices=d.points.map(([x,y])=>new V(x,y));
+  if(vertices.length===3)g.polygon(vertices,'',amber);
+  else g.edge(vertices[0],vertices[1],amber);
+  vertices.forEach((p,i)=>g.point(p,d.names[i],amber));
+  g.fit(false);
+  const [a,b,c]=vertices,ab=a.distanceTo(b);
+  const area=c?Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2:0;
+  const headline=c?(area<1e-8?'Tam giác suy biến':'S = AB × CH / 2 ≈ '+fmt(area)):'AB ≈ '+fmt(ab);
+  return {headline,detail:d.points.map(([x,y],i)=>d.names[i]+'('+fmt(x)+'; '+fmt(y)+')').join(' · ')+(c&&ab?' · CH ≈ '+fmt(2*area/ab):'')};
+}
 export function constructionSpec(drawing:Drawing):ResolvedFormulaSim{
+  if(drawing.curves)return {
+    sandboxKind:'function_3d',sandboxVariant:'linked:'+JSON.stringify(drawing),
+    defaultCamera:'front',params:[],preset:{},
+    sandboxHint:'Đồ thị gốc màu xanh, hình đang đo màu vàng. Kéo điểm để so sánh.'
+  };
   return {
     sandboxKind:'function_3d',sandboxVariant:'construction:'+JSON.stringify(drawing),
     defaultCamera:'3d',preset:{},params:[{key:'height',label:'Chiều cao h',min:0,max:12,step:.1,defaultValue:4}],
@@ -14,6 +54,7 @@ export function constructionSpec(drawing:Drawing):ResolvedFormulaSim{
 
 /** Dựng khối đứng theo đúng tỉ lệ của đáy, kể cả khi thứ tự đỉnh thay đổi. */
 export function drawConstruction(g:T.Group,variant:string,h:number):SandboxRenderResult{
+  if(variant.startsWith('linked:'))return drawLinked(g,JSON.parse(variant.slice(7)));
   const {kind,points,names}:Drawing=JSON.parse(variant.slice('construction:'.length));
   const round=kind==='circle',segment=kind==='segment';
   const [a,b]=points,r=Math.hypot(a[0]-b[0],a[1]-b[1]);
@@ -60,6 +101,7 @@ export function drawConstruction(g:T.Group,variant:string,h:number):SandboxRende
   });
   const fmt=(n:number)=>Number(n.toFixed(4));
   if(bad)return {headline:'Đáy không hợp lệ',detail:'Kiểm tra các điểm trùng, thẳng hàng hoặc tự cắt.'};
+  if(!h)return {headline:segment?'AB = '+fmt(r):'Diện tích = '+fmt(area),detail:'Hình phẳng · h = 0'};
   if(segment)return {headline:'S = AB × h = '+fmt(r*h),detail:'AB = '+fmt(r)+' · h = '+fmt(h)};
   return {headline:'V = S đáy × h = '+fmt(area*h),detail:(round?'Hình trụ':'Lăng trụ đứng')+' · S đáy = '+fmt(area)+' · h = '+fmt(h)};
 }

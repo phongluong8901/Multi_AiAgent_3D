@@ -31,7 +31,7 @@ try:
   def ck(sel):
    page.locator(sel).first.click(timeout=3500)
    page.wait_for_timeout(250)
-  ck('#btn-mm-toggle-sheet')
+  if page.locator('#btn-mm-toggle-sheet').get_attribute('aria-expanded')!='true':ck('#btn-mm-toggle-sheet')
   ck('[data-mm-sheet-proof="0"]')
   ck('[data-ml-recall="0"]')
   ck('.mr-options button')
@@ -89,7 +89,7 @@ try:
   page.mouse.up()
   assert before!=page.locator('#ml-construct output').text_content()
   print('geometry',page.locator('#ml-construct output').text_content())
-  page.locator('#ml-construct select').select_option('circle')
+  page.locator('#ml-construct select[aria-label="Hình cần dựng"]').select_option('circle')
   page.locator('#ml-construct input[aria-label="A x"]').fill('3')
   page.locator('#ml-construct input[aria-label="A y"]').fill('4')
   assert 'Bán kính = 5' in page.locator('#ml-construct output').text_content()
@@ -107,8 +107,16 @@ try:
   if page.locator('#btn-mm-toggle-sheet').get_attribute('aria-expanded')!='true':ck('#btn-mm-toggle-sheet')
   ck('[data-mm-sheet-sim="0"]')
   assert 'ƯCLN' in page.locator('#mm-live-headline').text_content()
-  assert page.locator('[data-mm-sheet-sim="0"]').inner_text().strip()=='3D'
-  shot('bars')
+  assert page.locator('[data-mm-sheet-sim="0"]').inner_text().strip()=='2D'
+  ck('#mm-model-compare')
+  assert page.locator('#mm-dim-badge').text_content()=='3D'
+  ck('#mm-model-focus')
+  assert page.locator('#mm-model-focus').get_attribute('aria-pressed')=='true'
+  shot('compare')
+  ck('#mm-model-focus')
+  ck('#mm-model-compare')
+  assert page.locator('#mm-dim-badge').text_content()=='2D'
+  shot('euclid')
   ck('[data-mm-tier=primary]')
   page.locator('#mm-lesson-select').select_option('lab-tens',timeout=2000)
   page.wait_for_timeout(300)

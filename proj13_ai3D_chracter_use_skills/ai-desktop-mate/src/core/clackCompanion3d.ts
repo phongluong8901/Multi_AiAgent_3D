@@ -14,6 +14,7 @@
  *      & comic sparks -> decisive knockback chases the old character off-screen!
  */
 import * as THREE from 'three';
+import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { scene } from './scene';
 import { appState, getDesktopFloorY } from './state';
 import { disposeObject3D } from './threeDispose';
@@ -90,18 +91,31 @@ interface MechanicalKeyboardRig {
 
 let keyboardRig: MechanicalKeyboardRig | null = null;
 
-// Pooled outgoing duck for zero-allocation, zero-stutter skin swap standoff
-interface PooledStandoffClone {
+// Pixel-perfect 3D snapshot of the ACTUAL outgoing character (MicroDuck RL, Orion, Jumper, Idol, VRM + costumes!)
+interface OutgoingCharacterSnapshot {
   group: THREE.Group;
-  mesh: THREE.Group;
-  legL: THREE.Group | null;
-  legR: THREE.Group | null;
+  inner: THREE.Group;
+  legL: THREE.Object3D | null;
+  legR: THREE.Object3D | null;
   shadow: THREE.Mesh;
-  bodyMats: THREE.MeshStandardMaterial[];
-  accentMats: THREE.MeshStandardMaterial[];
+  halfWidth: number;
+  height: number;
+  capturedAtMs: number;
 }
 
-let pooledClone: PooledStandoffClone | null = null;
+interface ImpactStarburstFx {
+  root: THREE.Group;
+  ring: THREE.Mesh;
+  ringMat: THREE.MeshBasicMaterial;
+  spikes: THREE.Group;
+  spikeMat: THREE.MeshBasicMaterial;
+  life: number;
+  maxLife: number;
+  isBig: boolean;
+}
+
+let pendingOutgoingSnapshot: OutgoingCharacterSnapshot | null = null;
+let impactFx: ImpactStarburstFx | null = null;
 
 type StandoffPhase = 'WALK_IN' | 'STANDOFF' | 'CHASE_OUT';
 
@@ -111,14 +125,18 @@ interface StandoffSession {
   homeX: number;
   floorY: number;
   enterDir: 1 | -1;
+  startNewX: number;
+  meetGap: number;
+  impactY: number;
   newX: number;
   oldX: number;
   oldVelX: number;
   oldStride: number;
-  clashTimer: number;
-  clashCount: number;
-  knockoutTriggered: boolean;
-  clone: PooledStandoffClone;
+  oldYaw: number;
+  oldStartleDone: boolean;
+  clashTriggered: [boolean, boolean, boolean];
+  victoryBounceDone: boolean;
+  snapshot: OutgoingCharacterSnapshot;
   label: string;
 }
 
@@ -239,10 +257,27 @@ export function getClackDeskScreenBounds(): {
   maxX: number;
   maxY: number;
 } | null {
+  const s = (appState.modelScale || 1.0) * (appState.swimDepthScale || 1.0);
+
+  // CRITICAL: During character swap standoff, include BOTH incoming and outgoing characters
+  // so renderSceneOptimized NEVER clips either character off-screen!
+  if (standoff) {
+    const padX = Math.max(150 * s, (standoff.snapshot.halfWidth + 85) * s);
+    const padTop = Math.max(240 * s, (standoff.snapshot.height + 90) * s);
+    const padBot = 64 * s;
+    const leftX = Math.min(appState.posX, standoff.oldX, standoff.snapshot.group.position.x);
+    const rightX = Math.max(appState.posX, standoff.oldX, standoff.snapshot.group.position.x);
+    return {
+      minX: leftX - padX,
+      minY: standoff.floorY - padTop,
+      maxX: rightX + padX,
+      maxY: standoff.floorY + padBot,
+    };
+  }
+
   if (!keyboardRig || !keyboardRig.root.visible || deskVisibleAlpha <= 0.02) {
     return null;
   }
-  const s = (appState.modelScale || 1.0) * (appState.swimDepthScale || 1.0);
   const cx = keyboardRig.root.position.x;
   const cy = -keyboardRig.root.position.y;
   const padX = 96 * s;
@@ -662,52 +697,144 @@ function resolveClearDeskSide(s: number): 1 | -1 {
 }
 
 // ============================================================================
-// PART 2: ZERO-STUTTER POOLED CHARACTER / SKIN SWAP 3-SECOND HEADBUTT STANDOFF
+// PART 2: PIXEL-PERFECT REAL CHARACTER SNAPSHOT & 3-SECOND HEADBUTT STANDOFF
 // ============================================================================
 
-function getOrCreatePooledStandoffClone(): PooledStandoffClone {
-  if (pooledClone) return pooledClone;
-
-  const sentinelBody = '#e1e2e3';
-  const sentinelAccent = '#f47216';
-  const bodyRef = new THREE.Color(sentinelBody);
-  const accentRef = new THREE.Color(sentinelAccent);
-
-  const mesh = createCloneMicroDuckMesh(sentinelBody, sentinelAccent);
-  const bodyMats: THREE.MeshStandardMaterial[] = [];
-  const accentMats: THREE.MeshStandardMaterial[] = [];
-  const seen = new Set<THREE.Material>();
-
-  mesh.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-    for (const m of mats) {
-      if (!(m instanceof THREE.MeshStandardMaterial) || seen.has(m)) continue;
-      seen.add(m);
-      const dBody =
-        Math.abs(m.color.r - bodyRef.r) +
-        Math.abs(m.color.g - bodyRef.g) +
-        Math.abs(m.color.b - bodyRef.b);
-      const dAccent =
-        Math.abs(m.color.r - accentRef.r) +
-        Math.abs(m.color.g - accentRef.g) +
-        Math.abs(m.color.b - accentRef.b);
-      if (dBody < 0.08) {
-        bodyMats.push(m);
-      } else if (dAccent < 0.08) {
-        accentMats.push(m);
+function disposeSnapshotResources(snap: OutgoingCharacterSnapshot) {
+  scene.remove(snap.group);
+  scene.remove(snap.shadow);
+  // Dispose ONLY our cloned geometries & materials (preserve shared textures owned by live models!)
+  snap.group.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      try {
+        obj.geometry?.dispose();
+      } catch {
+        // ignore
+      }
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        try {
+          m?.dispose();
+        } catch {
+          // ignore
+        }
       }
     }
   });
+  try {
+    snap.shadow.geometry.dispose();
+    (snap.shadow.material as THREE.Material).dispose();
+  } catch {
+    // ignore
+  }
+}
 
-  const group = new THREE.Group();
-  group.name = 'clack_outgoing_standoff_duck_pooled';
-  group.add(mesh);
-  group.visible = false;
-  scene.add(group);
+function clearPendingOutgoingSnapshot() {
+  if (!pendingOutgoingSnapshot) return;
+  disposeSnapshotResources(pendingOutgoingSnapshot);
+  pendingOutgoingSnapshot = null;
+}
 
+function measureLocalCharacterMetrics(rootObj: THREE.Object3D): {
+  halfWidth: number;
+  height: number;
+} {
+  try {
+    rootObj.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    rootObj.traverse((obj) => {
+      if (obj === appState.hitBoxMesh || !obj.visible) return;
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+        if (mat && 'opacity' in mat && (mat as THREE.Material).opacity <= 0.02) return;
+        box.expandByObject(obj);
+      }
+    });
+    if (!box.isEmpty()) {
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      const s = appState.modelScale || 1.0;
+      const halfW = THREE.MathUtils.clamp(Math.max(size.x, size.z) * 0.45, 28 * s, 96 * s);
+      const height = THREE.MathUtils.clamp(size.y, 72 * s, 215 * s);
+      return { halfWidth: halfW, height };
+    }
+  } catch {
+    // fallback below
+  }
+  const s = appState.modelScale || 1.0;
+  return { halfWidth: 40 * s, height: 122 * s };
+}
+
+function buildSnapshotFromCurrentAvatar(
+  fallbackBodyColor?: string,
+  fallbackAccentColor?: string
+): OutgoingCharacterSnapshot {
+  const outer = new THREE.Group();
+  outer.name = 'clack_outgoing_character_snapshot';
+
+  const inner = new THREE.Group();
+  outer.add(inner);
+
+  appState.avatarGroup.updateMatrixWorld(true);
+  let clonedAnyMesh = false;
+
+  for (const child of appState.avatarGroup.children) {
+    if (!child || !child.visible || child === appState.hitBoxMesh) continue;
+    let hasSkinned = false;
+    child.traverse((o) => {
+      if (o instanceof THREE.SkinnedMesh) hasSkinned = true;
+    });
+
+    let cloned: THREE.Object3D;
+    try {
+      cloned = hasSkinned ? SkeletonUtils.clone(child) : child.clone(true);
+    } catch {
+      cloned = child.clone(true);
+    }
+
+    // Deep-clone geometries and materials so clearAvatarGroup() or in-place color swaps
+    // NEVER mutate or dispose the outgoing character's appearance!
+    cloned.traverse((obj) => {
+      if (obj === appState.hitBoxMesh) {
+        obj.visible = false;
+        return;
+      }
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry) {
+          obj.geometry = obj.geometry.clone();
+        }
+        if (Array.isArray(obj.material)) {
+          obj.material = obj.material.map((m) => (m ? m.clone() : m));
+        } else if (obj.material) {
+          obj.material = obj.material.clone();
+        }
+        clonedAnyMesh = true;
+      }
+    });
+
+    inner.add(cloned);
+  }
+
+  // Only fall back to procedural duck if avatarGroup was literally empty
+  if (!clonedAnyMesh) {
+    const s = appState.modelScale || 1.0;
+    const fallbackMesh = createCloneMicroDuckMesh(
+      fallbackBodyColor || appState.duckBodyColor || '#f4f4f6',
+      fallbackAccentColor || appState.duckAccentColor || '#f97316'
+    );
+    fallbackMesh.scale.setScalar(s);
+    inner.add(fallbackMesh);
+  }
+
+  // Measure real dimensions in neutral facing orientation
+  outer.position.set(0, 0, 0);
+  outer.rotation.set(0, 0, 0);
+  outer.scale.set(1, 1, 1);
+  const metrics = measureLocalCharacterMetrics(inner);
+
+  const shadowRadius = THREE.MathUtils.clamp(metrics.halfWidth * 0.72, 22, 54);
   const shadow = new THREE.Mesh(
-    new THREE.CircleGeometry(26, 20),
+    new THREE.CircleGeometry(shadowRadius, 24),
     new THREE.MeshBasicMaterial({
       color: 0x0f172a,
       transparent: true,
@@ -718,45 +845,29 @@ function getOrCreatePooledStandoffClone(): PooledStandoffClone {
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.visible = false;
+
+  outer.visible = false;
+  scene.add(outer);
   scene.add(shadow);
 
-  pooledClone = {
-    group,
-    mesh,
-    legL: (mesh.getObjectByName('legL') as THREE.Group) || null,
-    legR: (mesh.getObjectByName('legR') as THREE.Group) || null,
+  return {
+    group: outer,
+    inner,
+    legL: inner.getObjectByName('legL') || inner.getObjectByName('left_hip_pitch') || null,
+    legR: inner.getObjectByName('legR') || inner.getObjectByName('right_hip_pitch') || null,
     shadow,
-    bodyMats,
-    accentMats,
+    halfWidth: metrics.halfWidth,
+    height: metrics.height,
+    capturedAtMs: performance.now(),
   };
-  return pooledClone;
 }
 
-function retintPooledClone(clone: PooledStandoffClone, bodyHex: string, accentHex: string) {
-  for (let i = 0; i < clone.bodyMats.length; i++) {
-    clone.bodyMats[i].color.set(bodyHex);
-  }
-  for (let i = 0; i < clone.accentMats.length; i++) {
-    clone.accentMats[i].color.set(accentHex);
-  }
-}
-
-export function cancelClackStandoff() {
-  if (!standoff) return;
-  standoff.clone.group.visible = false;
-  standoff.clone.shadow.visible = false;
-  if (standoff.clone.legL) standoff.clone.legL.rotation.x = 0;
-  if (standoff.clone.legR) standoff.clone.legR.rotation.x = 0;
-  standoff = null;
-}
-
-export function triggerCharacterSwapStandoff(options?: {
-  oldBodyColor?: string;
-  oldAccentColor?: string;
-  label?: string;
-  force?: boolean;
-}): boolean {
-  if (!options?.force && !swapStandoffEnabled) return false;
+/**
+ * Call RIGHT BEFORE changing skin color, costume, or switching characters so the standoff
+ * renders a 100% faithful clone of the ACTUAL previous character (MicroDuck RL, Orion, Jumper, Idol, VRM, etc.)!
+ */
+export function captureOutgoingCharacterSnapshot(): void {
+  if (!swapStandoffEnabled) return;
   if (
     appState.state === 'DRAGGING' ||
     isWaterPoolActive() ||
@@ -769,33 +880,162 @@ export function triggerCharacterSwapStandoff(options?: {
     appState.isEdgePeekMode ||
     appState.isMigratedOut
   ) {
+    return;
+  }
+  clearPendingOutgoingSnapshot();
+  pendingOutgoingSnapshot = buildSnapshotFromCurrentAvatar();
+}
+
+function ensureImpactStarburstFx(): ImpactStarburstFx {
+  if (impactFx) return impactFx;
+
+  const root = new THREE.Group();
+  root.name = 'clack_standoff_impact_fx';
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(8, 13.5, 24), ringMat);
+  root.add(ring);
+
+  const spikes = new THREE.Group();
+  const spikeMat = new THREE.MeshBasicMaterial({
+    color: 0xf97316,
+    transparent: true,
+    opacity: 0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const spikeGeo = new THREE.ConeGeometry(2.6, 16, 4);
+  for (let i = 0; i < 6; i++) {
+    const ang = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const sMesh = new THREE.Mesh(spikeGeo, spikeMat);
+    sMesh.position.set(Math.cos(ang) * 18, Math.sin(ang) * 18, 0);
+    sMesh.rotation.z = ang - Math.PI / 2;
+    spikes.add(sMesh);
+  }
+  root.add(spikes);
+
+  root.visible = false;
+  scene.add(root);
+
+  impactFx = {
+    root,
+    ring,
+    ringMat,
+    spikes,
+    spikeMat,
+    life: 0,
+    maxLife: 0.34,
+    isBig: false,
+  };
+  return impactFx;
+}
+
+function triggerImpactStarburst(worldX: number, worldY: number, isBig: boolean) {
+  const fx = ensureImpactStarburstFx();
+  fx.root.position.set(worldX, -worldY, 44);
+  fx.root.rotation.z = Math.random() * Math.PI;
+  fx.life = isBig ? 0.44 : 0.3;
+  fx.maxLife = fx.life;
+  fx.isBig = isBig;
+  fx.ringMat.color.setHex(isBig ? 0x38bdf8 : 0xfacc15);
+  fx.spikeMat.color.setHex(isBig ? 0xfacc15 : 0xf97316);
+  fx.root.visible = true;
+}
+
+function updateImpactStarburst(dt: number) {
+  if (!impactFx || impactFx.life <= 0) return;
+  impactFx.life = Math.max(0, impactFx.life - dt);
+  const t = 1 - impactFx.life / Math.max(0.01, impactFx.maxLife);
+  const s = (appState.modelScale || 1.0) * (impactFx.isBig ? 1.55 : 1.0);
+  const ease = 1 - Math.pow(1 - t, 3);
+  impactFx.root.scale.setScalar((0.35 + ease * 1.45) * s);
+  impactFx.spikes.rotation.z += dt * (impactFx.isBig ? 3.5 : 2.2);
+  const alpha = Math.max(0, 1 - t * t);
+  impactFx.ringMat.opacity = alpha * 0.92;
+  impactFx.spikeMat.opacity = alpha * 0.95;
+  if (impactFx.life <= 0) {
+    impactFx.root.visible = false;
+  }
+}
+
+export function cancelClackStandoff() {
+  if (impactFx) {
+    impactFx.life = 0;
+    impactFx.root.visible = false;
+  }
+  if (!standoff) return;
+  disposeSnapshotResources(standoff.snapshot);
+  appState.avatarGroup.rotation.z = 0;
+  standoff = null;
+}
+
+export function triggerCharacterSwapStandoff(options?: {
+  oldBodyColor?: string;
+  oldAccentColor?: string;
+  label?: string;
+  force?: boolean;
+}): boolean {
+  if (!options?.force && !swapStandoffEnabled) {
+    clearPendingOutgoingSnapshot();
+    return false;
+  }
+  if (
+    appState.state === 'DRAGGING' ||
+    isWaterPoolActive() ||
+    isRlArena3dActive() ||
+    isFetchBallActive() ||
+    isP2pSessionActive() ||
+    isWindowSwingActive() ||
+    isDesktopIconTaskActive() ||
+    appState.isMapInfiltrationActive ||
+    appState.isEdgePeekMode ||
+    appState.isMigratedOut
+  ) {
+    clearPendingOutgoingSnapshot();
     return false;
   }
 
   cancelClackStandoff();
 
+  // Consume exact pre-captured outgoing character snapshot (or capture fallback if caller didn't pre-capture)
+  let snapshot: OutgoingCharacterSnapshot;
+  if (pendingOutgoingSnapshot && performance.now() - pendingOutgoingSnapshot.capturedAtMs < 6000) {
+    snapshot = pendingOutgoingSnapshot;
+    pendingOutgoingSnapshot = null;
+  } else {
+    clearPendingOutgoingSnapshot();
+    snapshot = buildSnapshotFromCurrentAvatar(options?.oldBodyColor, options?.oldAccentColor);
+  }
+
   const s = appState.modelScale || 1.0;
   const w = appState.W || window.innerWidth || 1920;
   const floorY = getDesktopFloorY(appState.H || window.innerHeight || 1080);
-  const homeX = THREE.MathUtils.clamp(appState.posX, 160, Math.max(160, w - 160));
+  const homeX = THREE.MathUtils.clamp(appState.posX, 180, Math.max(180, w - 180));
 
-  const enterDir: 1 | -1 = homeX < 280 ? -1 : 1;
-  const runwayPx = Math.min(310 * s, enterDir > 0 ? homeX - 50 : w - 50 - homeX);
-  const startNewX = THREE.MathUtils.clamp(homeX - enterDir * Math.max(170, runwayPx), 44, w - 44);
+  // Measure the NEW character's actual bounding box so they meet EXACT forehead-to-forehead!
+  const newMetrics = measureLocalCharacterMetrics(appState.avatarGroup);
+  const meetGap = Math.max(54 * s, (snapshot.halfWidth + newMetrics.halfWidth) * 0.88);
+  const impactY = floorY - Math.min(snapshot.height, newMetrics.height) * 0.72;
 
-  // Instant zero-allocation reuse of pooled standoff clone!
-  const clone = getOrCreatePooledStandoffClone();
-  retintPooledClone(clone, options?.oldBodyColor || '#cbd5e1', options?.oldAccentColor || '#38bdf8');
-  clone.mesh.scale.setScalar(s);
-  clone.group.position.set(homeX, -floorY, 6);
-  clone.group.rotation.set(0, -enterDir * 1.18, 0);
-  clone.group.visible = true;
-  if (clone.legL) clone.legL.rotation.x = 0;
-  if (clone.legR) clone.legR.rotation.x = 0;
+  // Enter from whichever side has more open runway on screen
+  const enterDir: 1 | -1 = homeX >= w * 0.42 ? 1 : -1;
+  const runwayPx = Math.min(360 * s, enterDir > 0 ? homeX - 48 : w - 48 - homeX);
+  const startNewX = THREE.MathUtils.clamp(homeX - enterDir * Math.max(195 * s, runwayPx), 42, w - 42);
 
-  clone.shadow.scale.setScalar(s);
-  clone.shadow.position.set(homeX, -(floorY - 2), 2);
-  clone.shadow.visible = true;
+  // Position the REAL old character right where it was standing, initially facing forward!
+  snapshot.group.position.set(homeX, -floorY, 6);
+  snapshot.group.rotation.set(0, 0, 0);
+  snapshot.group.scale.set(1, 1, 1);
+  snapshot.group.visible = true;
+
+  snapshot.shadow.position.set(homeX, -(floorY - 2), 2);
+  snapshot.shadow.visible = true;
 
   standoff = {
     phase: 'WALK_IN',
@@ -803,14 +1043,18 @@ export function triggerCharacterSwapStandoff(options?: {
     homeX,
     floorY,
     enterDir,
+    startNewX,
+    meetGap,
+    impactY,
     newX: startNewX,
     oldX: homeX,
     oldVelX: 0,
     oldStride: 0,
-    clashTimer: 0.12,
-    clashCount: 0,
-    knockoutTriggered: false,
-    clone,
+    oldYaw: 0,
+    oldStartleDone: false,
+    clashTriggered: [false, false, false],
+    victoryBounceDone: false,
+    snapshot,
     label: options?.label || 'nhân vật mới',
   };
 
@@ -819,12 +1063,13 @@ export function triggerCharacterSwapStandoff(options?: {
   appState.posX = startNewX;
   appState.posY = floorY;
   appState.walkDir = enterDir;
-  appState.facingAngle = enterDir * 1.18;
+  appState.facingAngle = enterDir * 1.32;
   appState.avatarGroup.position.set(startNewX, -floorY, appState.posZ || 0);
   appState.avatarGroup.rotation.y = appState.facingAngle;
+  appState.avatarGroup.rotation.z = 0;
   appState.setState('WALKING');
   appState.setExpression('happy', 1.2);
-  appState.rlManualOverrideTimer = 5.4;
+  appState.rlManualOverrideTimer = 5.6;
 
   if (
     appState.builtinModelType === 'microduck' &&
@@ -833,15 +1078,17 @@ export function triggerCharacterSwapStandoff(options?: {
     isMicroDuckRlReady()
   ) {
     setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-    setRlCommand({ vx: 0.28, vy: 0, wz: 0, headPitch: 0.08, headYaw: 0 });
+    setRlCommand({ vx: 0.34, vy: 0, wz: 0, headPitch: 0.06, headYaw: 0 });
   }
 
   playWhooshSound(startNewX);
-  speak(`[CLACK-SWAP] ${standoff.label} đang tiến vào tranh chỗ với con cũ!`);
+  speak(`[SWAP] ${standoff.label} đang tiến vào đấu mặt 3 giây với bản cũ!`);
   return true;
 }
 
 function updateStandoff(dt: number, elapsed: number) {
+  updateImpactStarburst(dt);
+
   const st = standoff;
   if (!st) return;
 
@@ -861,7 +1108,7 @@ function updateStandoff(dt: number, elapsed: number) {
   const w = appState.W || window.innerWidth || 1920;
   st.phaseTimer += dt;
   appState.rlManualOverrideTimer = Math.max(appState.rlManualOverrideTimer, 0.5);
-  appState.posY += (st.floorY - appState.posY) * Math.min(1, dt * 16);
+  appState.posY += (st.floorY - appState.posY) * Math.min(1, dt * 18);
 
   const isRlDuck =
     appState.builtinModelType === 'microduck' &&
@@ -869,138 +1116,210 @@ function updateStandoff(dt: number, elapsed: number) {
     isRealMicroDuckMounted() &&
     isMicroDuckRlReady();
 
-  const meetGap = 72 * s;
-  const meetNewX = st.homeX - st.enterDir * meetGap;
+  const meetNewX = st.homeX - st.enterDir * st.meetGap;
+  let newRollZ = 0;
+  let newHopY = 0;
 
   if (st.phase === 'WALK_IN') {
-    const walkSpd = 350 * s;
-    const dist = Math.abs(meetNewX - st.newX);
-    const step = Math.min(dist, walkSpd * dt);
-    st.newX += Math.sign(meetNewX - st.newX) * step;
+    const enterDur = 0.85;
+    const t = Math.min(1, st.phaseTimer / enterDur);
+    // Smooth cubic ease-out march from screen edge into nose-to-nose distance
+    const easeOut = 1 - Math.pow(1 - t, 3);
+    st.newX = THREE.MathUtils.lerp(st.startNewX, meetNewX, easeOut);
+    newHopY = Math.abs(Math.sin(t * Math.PI * 5.0)) * 7.5 * s * (1 - t * 0.5);
+    newRollZ = -st.enterDir * (0.07 + Math.sin(t * Math.PI * 5.0) * 0.04);
+
     appState.posX = st.newX;
     appState.walkDir = st.enterDir;
-    appState.facingAngle = st.enterDir * 1.18;
+    appState.facingAngle = st.enterDir * 1.32;
     appState.setState('WALKING');
 
-    st.clone.group.rotation.y = -st.enterDir * 1.18;
-    st.clone.group.position.set(st.oldX, -st.floorY, 6);
-    st.clone.group.rotation.z = Math.sin(elapsed * 18) * 0.035;
-    st.clone.shadow.position.set(st.oldX, -(st.floorY - 2), 2);
+    if (Math.random() < 0.16 && t < 0.85) {
+      spawnParticles(st.newX - st.enterDir * 14 * s, st.floorY - 6, 1, 0xe2e8f0);
+    }
 
-    if (dist <= 3 || st.phaseTimer >= 1.25) {
+    // Old character notices newcomer at t=0.20s -> surprised hop & whips around to face them!
+    let oldHopY = 0;
+    if (st.phaseTimer >= 0.16) {
+      if (!st.oldStartleDone) {
+        st.oldStartleDone = true;
+        spawnParticles(st.oldX, st.impactY - 22 * s, 5, 0xfacc15);
+      }
+      const hopT = Math.min(1, (st.phaseTimer - 0.16) / 0.34);
+      oldHopY = Math.sin(hopT * Math.PI) * 19 * s;
+      const targetOldYaw = -st.enterDir * 1.32;
+      st.oldYaw = THREE.MathUtils.lerp(st.oldYaw, targetOldYaw, Math.min(1, dt * 15));
+    }
+
+    st.snapshot.group.position.set(st.oldX, -(st.floorY - oldHopY), 6);
+    st.snapshot.group.rotation.set(0, st.oldYaw, Math.sin(elapsed * 16) * 0.025);
+    st.snapshot.group.scale.set(1, 1, 1);
+    st.snapshot.shadow.position.set(st.oldX, -(st.floorY - 2), 2);
+
+    if (t >= 1) {
       st.phase = 'STANDOFF';
       st.phaseTimer = 0;
-      st.clashTimer = 0.08;
-      st.clashCount = 0;
-      st.knockoutTriggered = false;
+      st.oldYaw = -st.enterDir * 1.34;
       appState.setState('IDLE');
       appState.setExpression('surprised', 3.4);
       if (isRlDuck) {
         setRlPolicy('stand');
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.24, bodyPitch: 0.22, headYaw: 0 });
+        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.22, bodyPitch: 0.18, headYaw: 0 });
       }
     }
   } else if (st.phase === 'STANDOFF') {
     const standoffDur = 3.0;
-    const p = Math.min(1, st.phaseTimer / standoffDur);
-    const tremor = Math.sin(elapsed * 42) * 1.8 * s;
+    const t = st.phaseTimer;
 
-    const clashPulse = Math.max(0, Math.sin(st.phaseTimer * 10.5));
-    const finalWindup = p > 0.84 ? -((p - 0.84) / 0.16) * 18 * s : 0;
+    // 3 timed punchy headbutt clashes at 0.38s, 1.22s, 2.04s + big final charge at 2.48s..3.0s
+    const clashTimes = [0.38, 1.22, 2.04];
+    let lungeAmt = 0; // negative = pull back windup, positive = lunge forward into headbutt!
+    let oldRecoil = 0;
+
+    for (let c = 0; c < clashTimes.length; c++) {
+      const ct = clashTimes[c];
+      const rel = t - ct;
+      if (rel >= -0.24 && rel < 0) {
+        // Clear anticipation pull-back
+        const u = (rel + 0.24) / 0.24;
+        lungeAmt = -Math.sin(u * Math.PI) * 13 * s;
+      } else if (rel >= 0 && rel < 0.22) {
+        // Snappy headbutt lunge + recoil
+        const u = rel / 0.22;
+        lungeAmt = Math.sin(u * Math.PI) * 16 * s;
+        oldRecoil = Math.sin(u * Math.PI) * 9 * s;
+        if (!st.clashTriggered[c]) {
+          st.clashTriggered[c] = true;
+          const midX = (meetNewX + st.oldX) * 0.5;
+          playHeadbuttBonkSound(midX, false);
+          triggerImpactStarburst(midX, st.impactY, false);
+          spawnParticles(midX, st.impactY, 9, c % 2 === 0 ? 0xfacc15 : 0xf97316);
+          appState.squashX = 1.13;
+          appState.squashY = 0.89;
+          if (c === 0) playDuckQuackSound(midX);
+        }
+      }
+    }
+
+    // Dramatic final charge windup (2.48s -> 3.0s)
+    const isFinalWindup = t >= 2.48;
+    let finalChargePull = 0;
+    let oldTremble = 0;
+    if (isFinalWindup) {
+      const wu = Math.min(1, (t - 2.48) / 0.52);
+      finalChargePull = -Math.pow(wu, 1.4) * 24 * s;
+      oldTremble = Math.sin(elapsed * 58) * (2.6 * wu) * s;
+      if (Math.random() < 0.35) {
+        spawnParticles(meetNewX + st.enterDir * finalChargePull, st.impactY, 1, 0xfacc15);
+      }
+    }
+
+    const microQuiver = Math.sin(elapsed * 34) * 1.1 * s;
+    const newShift = lungeAmt + finalChargePull;
+    const oldShift = -lungeAmt * 0.82 + oldRecoil;
 
     appState.walkDir = st.enterDir;
-    appState.facingAngle = st.enterDir * 1.24;
-    appState.posX = meetNewX + st.enterDir * (clashPulse * 8.5 * s + finalWindup) + tremor * 0.45;
-    appState.squashX = 1 + clashPulse * 0.055;
-    appState.squashY = 1 - clashPulse * 0.035;
+    appState.facingAngle = st.enterDir * 1.36;
+    appState.posX = meetNewX + st.enterDir * newShift + microQuiver * 0.4;
+    newRollZ = -st.enterDir * (0.08 + (newShift / Math.max(1, 22 * s)) * 0.16);
+    newHopY = Math.max(0, lungeAmt * 0.28);
 
-    st.clone.group.position.set(
-      st.oldX - st.enterDir * (clashPulse * 7.5 * s) - tremor * 0.5,
-      -st.floorY,
+    const oldScaleX = oldRecoil > 2 ? 1.1 : 1.0;
+    const oldScaleY = oldRecoil > 2 ? 0.91 : 1.0;
+    st.snapshot.group.position.set(
+      st.oldX + st.enterDir * oldShift + oldTremble - microQuiver * 0.4,
+      -(st.floorY - Math.max(0, oldRecoil * 0.35)),
       6
     );
-    st.clone.group.rotation.y = -st.enterDir * 1.24;
-    st.clone.group.rotation.z = st.enterDir * (0.18 + clashPulse * 0.11);
-    st.clone.shadow.position.set(st.clone.group.position.x, -(st.floorY - 2), 2);
+    st.snapshot.group.rotation.set(
+      0,
+      -st.enterDir * 1.36,
+      st.enterDir * (0.09 + (Math.max(0, lungeAmt) / Math.max(1, 20 * s)) * 0.14)
+    );
+    st.snapshot.group.scale.set(oldScaleX, oldScaleY, oldScaleX);
+    st.snapshot.shadow.position.set(st.snapshot.group.position.x, -(st.floorY - 2), 2);
 
     if (isRlDuck) {
       setRlPolicy('stand');
+      const pitchBoost = Math.max(-0.18, Math.min(0.28, (newShift / Math.max(1, 24 * s)) * 0.24));
       setRlCommand({
         vx: 0,
         vy: 0,
         wz: 0,
-        bodyPitch: 0.22 + clashPulse * 0.14,
-        headPitch: 0.26 + clashPulse * 0.12,
-        neckPitch: 0.12,
+        bodyPitch: 0.16 + pitchBoost,
+        headPitch: 0.22 + pitchBoost * 1.1,
+        neckPitch: 0.1,
         headYaw: 0,
       });
     }
 
-    st.clashTimer -= dt;
-    if (st.clashTimer <= 0 && p < 0.85) {
-      st.clashCount++;
-      st.clashTimer = 0.56;
-      const midX = (appState.posX + st.clone.group.position.x) * 0.5;
-      const midY = st.floorY - 96 * s;
-      playHeadbuttBonkSound(midX, false);
-      spawnParticles(midX, midY, 8, st.clashCount % 2 === 0 ? 0xfacc15 : 0xf97316);
-      if (st.clashCount === 1) {
-        playDuckQuackSound(midX);
-      }
-    }
-
-    if (st.phaseTimer >= standoffDur) {
+    if (t >= standoffDur) {
       st.phase = 'CHASE_OUT';
       st.phaseTimer = 0;
-      st.knockoutTriggered = true;
-      st.oldVelX = st.enterDir * 440 * s;
-      const midX = (appState.posX + st.clone.group.position.x) * 0.5;
-      const midY = st.floorY - 92 * s;
+      st.oldVelX = st.enterDir * 460 * s;
+      const midX = (meetNewX + st.oldX) * 0.5;
       playHeadbuttBonkSound(midX, true);
       playDuckQuackSound(appState.posX);
-      spawnShockwave(midX, midY, 0xfacc15);
-      spawnParticles(midX, midY, 16, 0x38bdf8);
+      triggerImpactStarburst(midX, st.impactY, true);
+      spawnShockwave(midX, st.impactY, 0xfacc15);
+      spawnParticles(midX, st.impactY, 18, 0x38bdf8);
       appState.setExpression('happy', 3.0);
-      appState.squashX = 1.16;
-      appState.squashY = 0.89;
+      appState.squashX = 1.18;
+      appState.squashY = 0.86;
       if (isRlDuck) {
         setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
-        setRlCommand({ vx: 0.22, vy: 0, wz: 0, bodyPitch: 0, headPitch: 0, neckPitch: 0 });
+        setRlCommand({ vx: 0.26, vy: 0, wz: 0, bodyPitch: 0, headPitch: 0, neckPitch: 0 });
       }
     }
   } else if (st.phase === 'CHASE_OUT') {
-    st.oldVelX = THREE.MathUtils.lerp(st.oldVelX, st.enterDir * 540 * s, Math.min(1, dt * 4.5));
+    const t = st.phaseTimer;
+    // Initial comedic knockback arc (0..0.28s), then panic spin & frantic sprint off-screen!
+    st.oldVelX = THREE.MathUtils.lerp(st.oldVelX, st.enterDir * 640 * s, Math.min(1, dt * 4.2));
     st.oldX += st.oldVelX * dt;
-    st.oldStride += dt * 22;
+    st.oldStride += dt * 26;
 
-    const hopY = Math.abs(Math.sin(st.oldStride)) * 11 * s;
-    st.clone.group.position.set(st.oldX, -(st.floorY - hopY), 6);
-    st.clone.group.rotation.y = st.enterDir * 1.32;
-    st.clone.group.rotation.z = -st.enterDir * 0.16;
-    if (st.clone.legL) st.clone.legL.rotation.x = Math.sin(st.oldStride) * 0.72;
-    if (st.clone.legR) st.clone.legR.rotation.x = -Math.sin(st.oldStride) * 0.72;
-    st.clone.shadow.position.set(st.oldX, -(st.floorY - 2), 2);
+    const knockArc = t < 0.28 ? Math.sin((t / 0.28) * Math.PI) * 28 * s : 0;
+    const sprintHop = t >= 0.28 ? Math.abs(Math.sin(st.oldStride)) * 12 * s : 0;
+    const targetFleeYaw = st.enterDir * 1.44;
+    st.oldYaw = THREE.MathUtils.lerp(st.oldYaw, targetFleeYaw, Math.min(1, dt * 16));
+    const panicTilt = t < 0.28
+      ? -st.enterDir * 0.24
+      : -st.enterDir * (0.14 + Math.sin(st.oldStride) * 0.1);
 
-    if (Math.random() < 0.22) {
-      spawnParticles(st.oldX - st.enterDir * 18 * s, st.floorY - 12, 2, 0xe2e8f0);
+    st.snapshot.group.position.set(st.oldX, -(st.floorY - knockArc - sprintHop), 6);
+    st.snapshot.group.rotation.set(0, st.oldYaw, panicTilt);
+    st.snapshot.group.scale.set(1, 1, 1);
+    if (st.snapshot.legL) st.snapshot.legL.rotation.x = Math.sin(st.oldStride) * 0.68;
+    if (st.snapshot.legR) st.snapshot.legR.rotation.x = -Math.sin(st.oldStride) * 0.68;
+    st.snapshot.shadow.position.set(st.oldX, -(st.floorY - 2), 2);
+
+    if (Math.random() < 0.28) {
+      spawnParticles(st.oldX - st.enterDir * 18 * s, st.floorY - 10, 2, 0xe2e8f0);
     }
 
+    // New character struts cleanly into homeX, does a happy victory bounce, and faces front!
     const dxHome = st.homeX - appState.posX;
     if (Math.abs(dxHome) > 4) {
-      appState.posX += Math.sign(dxHome) * Math.min(Math.abs(dxHome), 185 * s * dt);
+      appState.posX += Math.sign(dxHome) * Math.min(Math.abs(dxHome), 210 * s * dt);
+      newHopY = Math.abs(Math.sin(t * 16)) * 6 * s;
       appState.setState('WALKING');
     } else {
       appState.posX = st.homeX;
       appState.setState('IDLE');
       appState.facingAngle = THREE.MathUtils.lerp(appState.facingAngle, 0, Math.min(1, dt * 10));
+      if (!st.victoryBounceDone) {
+        st.victoryBounceDone = true;
+        appState.squashX = 0.88;
+        appState.squashY = 1.14;
+      }
       if (isRlDuck) {
         setRlPolicy('stand');
         setRlCommand({ vx: 0, vy: 0, wz: 0, bodyPitch: 0, headPitch: 0, headYaw: 0 });
       }
     }
 
-    const exited = st.enterDir > 0 ? st.oldX > w + 120 : st.oldX < -120;
-    if (exited || st.phaseTimer >= 1.55) {
+    const exited = st.enterDir > 0 ? st.oldX > w + 160 : st.oldX < -160;
+    if (exited || t >= 1.55) {
       appState.posX = st.homeX;
       appState.posY = st.floorY;
       appState.facingAngle = 0;
@@ -1012,14 +1331,16 @@ function updateStandoff(dt: number, elapsed: number) {
       }
       appState.avatarGroup.position.set(appState.posX, -appState.posY, appState.posZ || 0);
       appState.avatarGroup.rotation.y = appState.facingAngle;
+      appState.avatarGroup.rotation.z = 0;
       cancelClackStandoff();
       return;
     }
   }
 
-  // Lock avatarGroup transform in the exact same frame as clone (eliminates 1-frame phase jitter!)
-  appState.avatarGroup.position.set(appState.posX, -appState.posY, appState.posZ || 0);
+  // Lock avatarGroup transform in the exact same frame as outgoing snapshot (zero 1-frame phase jitter!)
+  appState.avatarGroup.position.set(appState.posX, -(appState.posY - newHopY), appState.posZ || 0);
   appState.avatarGroup.rotation.y = appState.facingAngle;
+  appState.avatarGroup.rotation.z = newRollZ;
 }
 
 // ============================================================================
@@ -1176,16 +1497,15 @@ export function updateClackCompanion3d(delta: number, elapsed: number) {
 
 export function disposeClackCompanion3d() {
   cancelClackStandoff();
+  clearPendingOutgoingSnapshot();
   if (keyboardRig) {
     scene.remove(keyboardRig.root);
     disposeObject3D(keyboardRig.root);
     keyboardRig = null;
   }
-  if (pooledClone) {
-    scene.remove(pooledClone.group);
-    disposeObject3D(pooledClone.group);
-    scene.remove(pooledClone.shadow);
-    disposeObject3D(pooledClone.shadow);
-    pooledClone = null;
+  if (impactFx) {
+    scene.remove(impactFx.root);
+    disposeObject3D(impactFx.root);
+    impactFx = null;
   }
 }

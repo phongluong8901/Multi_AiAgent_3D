@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "tauri:dev:stable": "tauri dev --no-watch",
     "test:live-web": "node scripts/test_live_web_gate.mjs",
     "test:dist": "node scripts/test_dist_bundle.mjs",
     "test:math": "node scripts/test_math.cjs",

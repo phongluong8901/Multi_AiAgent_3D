@@ -1,3 +1,19 @@
+import './angleAndCalculusScenes';
+import './matrixScenes';
+import './statisticScenes';
+import './advancedScenes';
+import './solidScenes';
+import './combinatorialScenes';
+import './waveScenes';
+import './functionScenes';
+import './coordinateScenes';
+import './projectiveScenes';
+import './numberScenes';
+import './quantityScenes';
+import './triangleScenes';
+import './circleScenes';
+import './algebraScenes';
+import { focusSpec } from './sceneKit';
 import { discreteSpec } from './discreteModels';
 import { foundationModel } from './foundationSurfaces';
 import { formulaPlot } from './formulaAlgebra';
@@ -110,6 +126,23 @@ export function resolveSubFormulaSim(
   entry: MathFormulaEntry,
   entryIndex: number
 ): ResolvedFormulaSim {
+  const focus=focusSpec(lesson.id+'|'+entry.name);
+  if(focus)return focus;
+  return calculationSpec(lesson,entry,entryIndex);
+}
+
+// Các bài tính nhẩm vẫn dùng biểu thức số và miền giá trị gốc.
+export function calculationSpec(lesson:MathLessonItem,entry:MathFormulaEntry,entryIndex:number):ResolvedFormulaSim{
+  lesson=lesson.exampleModel??lesson;
+  if(lesson.id==='g9-alg-cramer'&&['Định thức hệ 2 ẩn','Công thức nghiệm Cramer'].includes(entry.name)){
+    return {sandboxKind:'function_3d',sandboxVariant:entry.name.startsWith('Định thức')?'system:det':'system:cramer',
+      params:lesson.params,defaultCamera:'front',preset:{},sandboxHint:entry.name};
+  }
+  if(lesson.id==='imo-nt-lte-orders'&&entry.name.startsWith('Định lý Zsigmondy')||
+     lesson.id==='imo-comb-graph-ramsey-turan'&&entry.name==='Các số Ramsey kinh điển'){
+    const spec=discreteSpec(lesson.grade,entry.name,lesson.id,entry.tex);
+    if(spec){spec.params[1].defaultValue=entry.name.startsWith('Định lý Zsigmondy')?6:0;return spec;}
+  }
   // 1. Always respect explicit hand-crafted sandbox presets on the formula entry first.
   if (entry.sandboxPreset && Object.keys(entry.sandboxPreset).length > 0) {
     const preset: Record<string, number> = {};
