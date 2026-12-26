@@ -27,6 +27,7 @@ import {
   Gauge,
   Gift,
   Globe2,
+  Heart,
   Landmark,
   Layers,
   Link2,
@@ -39,6 +40,7 @@ import {
   Minimize2,
   Navigation,
   Navigation2,
+  Radio,
   Rocket,
   RotateCw,
   Route,
@@ -46,6 +48,7 @@ import {
   ShieldCheck,
   Sparkles,
   Star,
+  Trophy,
   Unlink2,
   Utensils,
   Video,
@@ -85,6 +88,8 @@ import {
   setDuckMapScale,
   setDuckMapTravelStyle,
   setDuckMapWallCollision,
+  startMapArcadeMode,
+  stopMapArcadeMode,
   stopMapCheckpointRace,
   switchMapRobotCharacter,
   toggleMapRollersBoost,
@@ -154,6 +159,7 @@ export interface MapWindowProps {
   onRouteToPoi: (kind: MapWindowKind, poi: PoiItem, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
   onToggleTreasureHunt: (kind: MapWindowKind, center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
   onToggleCheckpointRace?: (kind: MapWindowKind, center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
+  onToggleArcadeMode?: (kind: MapWindowKind, mode: 'treasure' | 'escape', center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
 }
 
 function GeocoderControl({
@@ -393,6 +399,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
   onRouteToPoi,
   onToggleTreasureHunt,
   onToggleCheckpointRace,
+  onToggleArcadeMode,
 }) => {
   const mapRef = useRef<MapRef | null>(null);
   const winRef = useRef<HTMLDivElement | null>(null);
@@ -940,15 +947,23 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           <button
             type="button"
             className="map-icon-btn"
-            title="Mini-game Săn Sao / Kho Báu trên phố"
+            title="Săn Kho Báu Combo 60s (x5 Combo + Nam Châm / Turbo)"
             style={
-              treasureActive
+              infiltration.arcade.active && infiltration.arcade.mode === 'treasure'
                 ? { background: 'rgba(245, 158, 11, 0.45)', borderColor: '#fbbf24', color: '#fef08a' }
                 : undefined
             }
             onClick={() => {
               const rect = getBodyBounds();
-              if (rect) {
+              if (rect && onToggleArcadeMode) {
+                onToggleArcadeMode(
+                  kind,
+                  'treasure',
+                  { lng: viewState.longitude, lat: viewState.latitude },
+                  rect,
+                  viewState.zoom
+                );
+              } else if (rect) {
                 onToggleTreasureHunt(
                   kind,
                   { lng: viewState.longitude, lat: viewState.latitude },
@@ -959,6 +974,30 @@ export const MapWindow: React.FC<MapWindowProps> = ({
             }}
           >
             <Star size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
+            title="Trốn Drone Tuần Tra 3D (3 Tim + Bấm Q tung Sóng Xung Kích)"
+            style={
+              infiltration.arcade.active && infiltration.arcade.mode === 'escape'
+                ? { background: 'rgba(239, 68, 68, 0.48)', borderColor: '#f87171', color: '#fecaca' }
+                : undefined
+            }
+            onClick={() => {
+              const rect = getBodyBounds();
+              if (rect && onToggleArcadeMode) {
+                onToggleArcadeMode(
+                  kind,
+                  'escape',
+                  { lng: viewState.longitude, lat: viewState.latitude },
+                  rect,
+                  viewState.zoom
+                );
+              }
+            }}
+          >
+            <Radio size={13} />
           </button>
           <button
             type="button"
@@ -1195,6 +1234,52 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                 );
               })}
 
+          {/* Marker Arcade trên bản đồ 2D/3D để dễ nhìn tổng thể vị trí Sao, Power-up & Drone */}
+          {infiltration.arcade.active &&
+            kind !== 'fpv' &&
+            infiltration.arcade.stars
+              .filter((s) => !s.collected)
+              .map((s) => (
+                <Marker key={s.id} longitude={s.lng} latitude={s.lat} anchor="center">
+                  <div className="map-arcade-star-dot" title="Ngôi sao kho báu (+100 x Combo)">
+                    <Star size={11} fill="#facc15" color="#fef08a" />
+                  </div>
+                </Marker>
+              ))}
+          {infiltration.arcade.active &&
+            kind !== 'fpv' &&
+            infiltration.arcade.powerups
+              .filter((p) => !p.collected)
+              .map((p) => (
+                <Marker key={p.id} longitude={p.lng} latitude={p.lat} anchor="center">
+                  <div
+                    className={`map-arcade-pw-dot pw-${p.kind}`}
+                    title={
+                      p.kind === 'magnet'
+                        ? 'Nam Châm Hút Sao (9s)'
+                        : p.kind === 'turbo'
+                          ? 'Turbo X2 Tốc Độ (7s)'
+                          : 'Đồng Hồ (+12 giây)'
+                    }
+                  >
+                    {p.kind === 'magnet' ? 'M' : p.kind === 'turbo' ? 'T' : '+'}
+                  </div>
+                </Marker>
+              ))}
+          {infiltration.arcade.active &&
+            infiltration.arcade.mode === 'escape' &&
+            kind !== 'fpv' &&
+            infiltration.arcade.drones.map((d) => (
+              <Marker key={`dr-${d.id}`} longitude={d.lng} latitude={d.lat} anchor="center">
+                <div
+                  className={`map-arcade-drone-dot ${d.stunTimerSec > 0 ? 'stunned' : ''}`}
+                  title={d.stunTimerSec > 0 ? 'Drone bị choáng!' : 'Drone Tuần Tra Đang Truy Đuổi'}
+                >
+                  <Radio size={11} />
+                </div>
+              </Marker>
+            ))}
+
           {/* Marker Ngôi sao Kho Báu Mini-game */}
           {treasureActive &&
             treasures
@@ -1293,6 +1378,90 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           )}
         </div>
 
+        {/* Bảng Duck City Arcade (Kho Báu Combo 60s / Trốn Drone 3D) */}
+        {isDuckInsideThis && infiltration.arcade.mode !== 'none' && (
+          <div className="map-arcade-hud" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="map-race-row">
+              <span className="map-race-title">
+                <Trophy size={11} />
+                {infiltration.arcade.mode === 'treasure'
+                  ? `KHO BÁU · ĐỢT ${infiltration.arcade.wave}`
+                  : `TRỐN DRONE · ĐỢT ${infiltration.arcade.wave}`}
+              </span>
+              <span className="map-race-timer">{Math.round(infiltration.arcade.score)}đ</span>
+              {infiltration.arcade.combo > 1 && (
+                <span className="map-combo-pill">x{infiltration.arcade.combo} COMBO</span>
+              )}
+              {infiltration.arcade.mode === 'treasure' ? (
+                <span className="map-race-best" style={{ color: infiltration.arcade.timeLeftSec < 12 ? '#f87171' : '#e2e8f0' }}>
+                  {infiltration.arcade.timeLeftSec.toFixed(1)}s
+                </span>
+              ) : (
+                <span className="map-hearts-row" title="Số mạng còn lại">
+                  {Array.from({ length: infiltration.arcade.maxHearts }).map((_, idx) => (
+                    <Heart
+                      key={idx}
+                      size={11}
+                      fill={idx < infiltration.arcade.hearts ? '#ef4444' : 'none'}
+                      color={idx < infiltration.arcade.hearts ? '#f87171' : '#64748b'}
+                    />
+                  ))}
+                </span>
+              )}
+              {infiltration.arcade.magnetSec > 0 && (
+                <span className="map-pw-active-pill pw-magnet">
+                  NAM CHÂM {Math.ceil(infiltration.arcade.magnetSec)}s
+                </span>
+              )}
+              {infiltration.arcade.turboSec > 0 && (
+                <span className="map-pw-active-pill pw-turbo">
+                  TURBO {Math.ceil(infiltration.arcade.turboSec)}s
+                </span>
+              )}
+              {infiltration.arcade.active && infiltration.arcade.hasNearestTarget && (
+                <span className="map-race-dist">
+                  <Navigation2
+                    size={11}
+                    style={{
+                      transform: `rotate(${Math.round(infiltration.arcade.nearestTargetBearingDeg - viewState.bearing)}deg)`,
+                    }}
+                  />
+                  {formatDistanceVi(infiltration.arcade.nearestTargetDistM)}
+                </span>
+              )}
+              {infiltration.arcade.finished && (
+                <>
+                  <span className="map-rank-pill">Hạng {infiltration.arcade.rank}</span>
+                  <button
+                    type="button"
+                    className="map-hud-btn active"
+                    style={{ padding: '2px 7px', fontSize: '10px' }}
+                    onClick={() => {
+                      const m = infiltration.arcade.mode;
+                      if (m === 'treasure' || m === 'escape') {
+                        startMapArcadeMode(m);
+                      }
+                    }}
+                  >
+                    Chơi lại
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="map-pill-clear-btn"
+                title="Thoát Arcade"
+                onClick={() => stopMapArcadeMode()}
+              >
+                <X size={10} />
+              </button>
+            </div>
+            {infiltration.arcade.statusBanner && (
+              <div className="map-arcade-sub">{infiltration.arcade.statusBanner}</div>
+            )}
+          </div>
+        )}
+
         {/* Bảng Đua Checkpoint 3D Real-time */}
         {isDuckInsideThis && (infiltration.race.active || infiltration.race.finished) && (
           <div className="map-race-banner" onMouseDown={(e) => e.stopPropagation()}>
@@ -1300,7 +1469,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
               <span className="map-race-title">
                 <Flag size={11} />
                 {infiltration.race.finished
-                  ? 'HOÀN THÀNH ĐƯỜNG ĐUA'
+                  ? `HOÀN THÀNH · Hạng ${infiltration.race.rank || 'A'}`
                   : `CỔNG ${infiltration.race.currentIdx + 1}/${infiltration.race.checkpoints.length}`}
               </span>
               <span className="map-race-timer">{infiltration.race.elapsedSec.toFixed(1)}s</span>

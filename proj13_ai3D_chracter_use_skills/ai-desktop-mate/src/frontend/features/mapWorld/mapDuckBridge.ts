@@ -30,6 +30,13 @@ import {
   type DuckTravelStyle,
 } from './mapData';
 import type { MapBuildingCollider } from './mapBuildingCollider';
+import {
+  createEmptyArcadeSnapshot,
+  createStartedArcadeState,
+  stepArcadeGame,
+  triggerArcadeShockwave,
+  type ArcadeGameSnapshot,
+} from './mapArcadeGame';
 
 export type MapWindowKind = 'map2d' | 'map3d' | 'globe' | 'fpv';
 
@@ -69,6 +76,7 @@ export interface MapRaceSnapshot {
   nextDistM: number;
   nextBearingDeg: number;
   totalDistM: number;
+  rank: 'S' | 'A' | 'B' | 'C' | null;
 }
 
 export interface MapInfiltrationState {
@@ -99,6 +107,7 @@ export interface MapInfiltrationState {
   activeRobot: MapRobotKind;
   rollersActive: boolean;
   race: MapRaceSnapshot;
+  arcade: ArcadeGameSnapshot;
 }
 
 export interface MapDuckLayerSnapshot {
@@ -117,6 +126,7 @@ export interface MapDuckLayerSnapshot {
   travelStyle: DuckTravelStyle;
   scaleFactor: number;
   race: MapRaceSnapshot;
+  arcade: ArcadeGameSnapshot;
 }
 
 export interface MapDuckPose3D {
@@ -141,6 +151,7 @@ function createEmptyRaceState(): MapRaceSnapshot {
     nextDistM: 0,
     nextBearingDeg: 0,
     totalDistM: 0,
+    rank: null,
   };
 }
 
@@ -195,6 +206,7 @@ const mapState: MapInfiltrationState = {
   activeRobot: 'microduck',
   rollersActive: false,
   race: createEmptyRaceState(),
+  arcade: createEmptyArcadeSnapshot(),
 };
 
 let savedDesktopScale = 1.0;
@@ -204,11 +216,16 @@ let jetSmokeTimer = 0;
 let steerBankInput = 0; // -1 trái, +1 phải khi lái WASD
 let currentSpeedMps = 0;
 let duckVelZ = 0;
+let jumpWindupTimer = 0;
+let jumpPendingVelZ = 0;
+let wasAirborneInMap = false;
+let gateBoostTimer = 0;
 let manualFlightOffsetM = 0;
 let wallBumpTimer = 0;
 let wallStuckSec = 0;
 let lastWallBonkMs = 0;
 let raceNotifyAccumSec = 0;
+let arcadeNotifyAccumSec = 0;
 let currentProjectedVisible = true;
 let activeProjector: MapCameraProjectionContext['project'] | null = null;
 let buildingChecker: ((lng: number, lat: number) => boolean) | null = null;
@@ -244,6 +261,12 @@ function notifyListeners() {
     race: {
       ...mapState.race,
       checkpoints: mapState.race.checkpoints.map((c) => ({ ...c })),
+    },
+    arcade: {
+      ...mapState.arcade,
+      stars: mapState.arcade.stars.map((s) => ({ ...s })),
+      powerups: mapState.arcade.powerups.map((p) => ({ ...p })),
+      drones: mapState.arcade.drones.map((d) => ({ ...d })),
     },
   };
   listeners.forEach((fn) => fn(snap));
@@ -346,23 +369,70 @@ export function switchMapRobotCharacter(target: MapRobotKind) {
   notifyListeners();
 }
 
+export function isMapArcadeTurboActive(): boolean {
+  return gateBoostTimer > 0 || mapState.arcade.turboSec > 0;
+}
+
+export function startMapArcadeMode(mode: 'treasure' | 'escape', centerLng?: number, centerLat?: number) {
+  stopMapCheckpointRace();
+  const lng = centerLng ?? mapState.duckGeo?.lng ?? 105.8542;
+  const lat = centerLat ?? mapState.duckGeo?.lat ?? 21.0285;
+  const snapOpen = (sLng: number, sLat: number) => {
+    if (activeBuildingCollider && mapState.wallCollisionEnabled) {
+      const safe = activeBuildingCollider.findNearestOpenPoint(sLng, sLat, 3.0, 0);
+      return { lng: safe.lng, lat: safe.lat };
+    }
+    return { lng: sLng, lat: sLat };
+  };
+  mapState.arcade = createStartedArcadeState(mode, lng, lat, snapOpen);
+  arcadeNotifyAccumSec = 0;
+  playSuccessChimeSound();
+  speak(
+    mode === 'treasure'
+      ? '[ARCADE] Bắt đầu Săn Kho Báu Combo 60s! Nhặt sao liên tiếp để nhân x5 điểm + Hộp Nam Châm / Turbo!'
+      : '[ARCADE] Bắt đầu Trốn Drone 3D! Lách tòa nhà, nhảy lên mái (Space) và bấm Q tung Sóng Xung Kích đẩy lùi Drone!'
+  );
+  notifyListeners();
+}
+
+export function stopMapArcadeMode() {
+  if (mapState.arcade.mode === 'none') return;
+  mapState.arcade = createEmptyArcadeSnapshot();
+  notifyListeners();
+}
+
 export function triggerMapStreetSkill() {
   if (!mapState.active) return;
+
+  // Khi đang chơi Arcade, phím Q tung thêm Sóng Xung Kích 3D đẩy lùi Drone & hút sao gần!
+  if (mapState.arcade.active && mapState.duckGeo) {
+    const res = triggerArcadeShockwave(mapState.arcade, mapState.duckGeo.lng, mapState.duckGeo.lat);
+    spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
+    if (res.stunnedDrones > 0 || res.grabbedStars > 0) {
+      playSuccessChimeSound();
+      const parts: string[] = [];
+      if (res.stunnedDrones > 0) parts.push(`đẩy lùi ${res.stunnedDrones} Drone`);
+      if (res.grabbedStars > 0) parts.push(`hút ${res.grabbedStars} sao`);
+      mapState.arcade.statusBanner = `SÓNG XUNG KÍCH (Q): ${parts.join(' + ')}!`;
+      notifyListeners();
+    }
+  }
+
   const robot = resolveActiveMapRobot();
   if (robot === 'orion') {
-    if (!triggerRealOrionSkill('dance', 2.8)) {
-      triggerRealOrionSkill('spin', 2.4);
+    if (!triggerRealOrionSkill('dance', 2.4)) {
+      triggerRealOrionSkill('spin', 2.1);
     }
     speak('[MAP SKILL] Orion đang diễn điệu nhảy giữa phố!');
     return;
   }
   if (robot === 'jumper') {
-    triggerJumperAction('dance_crab', 3.0);
+    triggerJumperAction('dance_crab', 2.4);
     speak('[MAP SKILL] Jumper Crab đang nhảy điệu cua giữa ngã tư!');
     return;
   }
   // MicroDuck ONNX street stunt!
-  if (!triggerRealMicroDuckSkill('backflip_circle', 2.4)) {
+  if (!triggerRealMicroDuckSkill('backflip_circle', 2.1)) {
     previewClip('front_flip');
   }
   speak('[MAP SKILL] MicroDuck ONNX lộn ngược giữa phố!');
@@ -403,6 +473,7 @@ export function startMapCheckpointRace(
   const cur = mapState.duckGeo || gates[0];
   const nextDist = haversineDistanceMeters(cur.lng, cur.lat, checkpoints[0].lng, checkpoints[0].lat);
   const nextBearing = computeBearingDeg(cur.lng, cur.lat, checkpoints[0].lng, checkpoints[0].lat);
+  mapState.arcade = createEmptyArcadeSnapshot();
   mapState.race = {
     active: true,
     finished: false,
@@ -414,6 +485,7 @@ export function startMapCheckpointRace(
     nextDistM: nextDist,
     nextBearingDeg: nextBearing,
     totalDistM,
+    rank: null,
   };
   raceNotifyAccumSec = 0;
   playSuccessChimeSound();
@@ -440,6 +512,7 @@ function updateCheckpointRaceProgress(lng: number, lat: number, dt: number) {
   if (dist <= 22) {
     target.passed = true;
     race.currentIdx += 1;
+    gateBoostTimer = 1.8; // Turbo Surge mỗi lần lao xuyên cổng!
     playSuccessChimeSound();
     const s = appState.modelScale || 0.72;
     spawnParticles(appState.posX, appState.posY - 36 * s, 20, 0x38bdf8);
@@ -449,6 +522,8 @@ function updateCheckpointRaceProgress(lng: number, lat: number, dt: number) {
       race.finished = true;
       race.active = false;
       const finalSec = race.elapsedSec;
+      const avgMps = race.totalDistM / Math.max(1, finalSec);
+      race.rank = avgMps >= 22 ? 'S' : avgMps >= 15 ? 'A' : avgMps >= 10 ? 'B' : 'C';
       const isNewRecord = race.bestSec === null || finalSec < race.bestSec;
       if (isNewRecord) {
         race.bestSec = finalSec;
@@ -456,7 +531,7 @@ function updateCheckpointRaceProgress(lng: number, lat: number, dt: number) {
       }
       spawnParticles(appState.posX, appState.posY - 56 * s, 36, 0xfacc15);
       speak(
-        `[CHECKPOINT RACE] Cán đích sau ${finalSec.toFixed(1)}s!${isNewRecord ? ' Kỷ lục cá nhân MỚI!' : ` (Kỷ lục: ${race.bestSec?.toFixed(1)}s)`}`
+        `[CHECKPOINT RACE] Cán đích sau ${finalSec.toFixed(1)}s — Hạng ${race.rank}!${isNewRecord ? ' Kỷ lục cá nhân MỚI!' : ` (Kỷ lục: ${race.bestSec?.toFixed(1)}s)`}`
       );
       notifyListeners();
       return;
@@ -623,22 +698,30 @@ export function triggerDuckMapJump() {
     manualFlightOffsetM = Math.min(180, manualFlightOffsetM + 18);
     return;
   }
+  if (jumpWindupTimer > 0) return;
+
   const curRoof =
     activeBuildingCollider && mapState.duckGeo
       ? activeBuildingCollider.getRoofAltitudeAt(mapState.duckGeo.lng, mapState.duckGeo.lat)
       : 0;
   const groundRef = mapState.altitudeM >= curRoof - 2.5 ? curRoof : 0;
-  if (mapState.altitudeM <= groundRef + 1.5) {
-    // Đủ lực nhảy vọt leo lên nóc tòa nhà thấp (<= 16m) nếu nhảy từ mép tường!
-    duckVelZ = 34;
-    appState.setExpression('surprised', 0.9);
+  if (mapState.altitudeM <= groundRef + 1.2) {
+    // Pha 1: Khuỵu gối lấy đà TRÊN MẶT ĐẤT trước khi bật lên để khớp 100% với policy ONNX!
     const robot = resolveActiveMapRobot();
+    const highBoost = mapState.boostActive || isMapArcadeTurboActive();
+    jumpPendingVelZ = highBoost ? 36 : 26;
+    appState.setExpression('surprised', 0.9);
     if (robot === 'orion') {
-      triggerRealOrionSkill('hop', 1.2);
+      jumpWindupTimer = 0.12;
+      triggerRealOrionSkill('hop', 1.15);
     } else if (robot === 'jumper') {
-      triggerJumperAction('jump', 1.3);
-    } else if (!triggerRealMicroDuckSkill('high_jump', 1.25)) {
-      previewClip('hop');
+      jumpWindupTimer = 0.14;
+      triggerJumperAction('jump', 1.25);
+    } else {
+      jumpWindupTimer = 0.2;
+      if (!triggerRealMicroDuckSkill('high_jump', 1.25)) {
+        previewClip('hop');
+      }
     }
   }
 }
@@ -671,13 +754,14 @@ export function getMapDuckLayerSnapshot(): MapDuckLayerSnapshot | null {
     altitudeM: mapState.altitudeM,
     speedMps: currentSpeedMps,
     steerInput: steerBankInput,
-    boostActive: mapState.boostActive,
+    boostActive: mapState.boostActive || isMapArcadeTurboActive(),
     wallBlocked: mapState.wallBlocked || wallBumpTimer > 0.05,
     onnxActive: onnxLive,
     activeRobot: resolveActiveMapRobot(),
     travelStyle: mapState.travelStyle,
     scaleFactor,
     race: mapState.race,
+    arcade: mapState.arcade,
   };
 }
 
@@ -882,7 +966,12 @@ export function exitMapInfiltration(announce = true) {
   mapState.wallBlocked = false;
   mapState.onnxActive = false;
   mapState.race = createEmptyRaceState();
+  mapState.arcade = createEmptyArcadeSnapshot();
   duckVelZ = 0;
+  jumpWindupTimer = 0;
+  jumpPendingVelZ = 0;
+  wasAirborneInMap = false;
+  gateBoostTimer = 0;
   manualFlightOffsetM = 0;
   wallBumpTimer = 0;
   wallStuckSec = 0;
@@ -1121,8 +1210,62 @@ export function stepDuckMapInfiltration(delta: number): boolean {
     notifyListeners();
   }
 
+  if (gateBoostTimer > 0) {
+    gateBoostTimer = Math.max(0, gateBoostTimer - delta);
+  }
+
   if (mapState.duckGeo && mapState.race.active) {
     updateCheckpointRaceProgress(mapState.duckGeo.lng, mapState.duckGeo.lat, delta);
+  }
+
+  if (mapState.duckGeo && mapState.arcade.active) {
+    const snapOpen = (sLng: number, sLat: number) => {
+      if (activeBuildingCollider && mapState.wallCollisionEnabled) {
+        const safe = activeBuildingCollider.findNearestOpenPoint(sLng, sLat, 3.0, 0);
+        return { lng: safe.lng, lat: safe.lat };
+      }
+      return { lng: sLng, lat: sLat };
+    };
+    const changed = stepArcadeGame(
+      mapState.arcade,
+      mapState.duckGeo.lng,
+      mapState.duckGeo.lat,
+      mapState.altitudeM,
+      delta,
+      {
+        snapOpen,
+        onStarCollected: (_pts, combo) => {
+          playSuccessChimeSound();
+          if (combo >= 3) {
+            appState.setExpression('happy', 1.8);
+          }
+        },
+        onPowerupCollected: () => {
+          playSuccessChimeSound();
+          spawnShockwave(appState.posX, appState.posY, 0xfacc15);
+        },
+        onWaveCleared: (w) => {
+          playSuccessChimeSound();
+          speak(`[ARCADE] Quét sạch đợt ${w - 1}! Bắt đầu Đợt ${w} (+400 điểm thưởng)!`);
+        },
+        onDroneHit: (heartsLeft) => {
+          playHeadbuttBonkSound(appState.posX, true);
+          appState.setExpression('surprised', 1.6);
+          if (heartsLeft > 0) {
+            speak(`[ARCADE] Bị Drone tuần tra tóm! Còn ${heartsLeft} tim — bấm Q tung Sóng Xung Kích!`);
+          }
+        },
+        onGameFinished: (snap) => {
+          playSuccessChimeSound();
+          speak(`[ARCADE] ${snap.statusBanner}`);
+        },
+      }
+    );
+    arcadeNotifyAccumSec += delta;
+    if (changed || arcadeNotifyAccumSec >= 0.14) {
+      arcadeNotifyAccumSec = 0;
+      notifyListeners();
+    }
   }
 
   if (wallBumpTimer > 0) {
@@ -1133,11 +1276,23 @@ export function stepDuckMapInfiltration(delta: number): boolean {
     }
   }
 
+  // Pha 2 của nhảy 3 pha: đúng lúc kết thúc lấy đà khuỵu gối (0.12-0.20s), bật vọt lên mượt mà!
+  if (jumpWindupTimer > 0) {
+    jumpWindupTimer -= delta;
+    if (jumpWindupTimer <= 0) {
+      jumpWindupTimer = 0;
+      duckVelZ = jumpPendingVelZ;
+      jumpPendingVelZ = 0;
+      wasAirborneInMap = true;
+      spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
+    }
+  }
+
   // Mô phỏng trọng lực nhảy (Space), đậu lên mái nhà khi hạ độ cao & độ cao bay mượt trong không gian 3D
   let floorAltM = 0;
-  if (activeBuildingCollider && mapState.duckGeo && mapState.wallCollisionEnabled && mapState.altitudeM >= 6) {
+  if (activeBuildingCollider && mapState.duckGeo && mapState.wallCollisionEnabled && mapState.altitudeM >= 5) {
     const roofM = activeBuildingCollider.getRoofAltitudeAt(mapState.duckGeo.lng, mapState.duckGeo.lat);
-    if (roofM > 4 && mapState.altitudeM >= roofM - 2.5) {
+    if (roofM > 4 && mapState.altitudeM >= roofM - 2.8) {
       floorAltM = roofM;
     }
   }
@@ -1148,11 +1303,18 @@ export function stepDuckMapInfiltration(delta: number): boolean {
         ? Math.max(floorAltM + 2, 9 + manualFlightOffsetM)
         : floorAltM;
   if (mapState.altitudeM > baseAlt || duckVelZ > 0) {
-    duckVelZ -= 42 * delta;
+    duckVelZ -= 46 * delta;
     mapState.altitudeM += duckVelZ * delta;
     if (mapState.altitudeM <= baseAlt) {
       mapState.altitudeM = baseAlt;
       duckVelZ = 0;
+      if (wasAirborneInMap) {
+        wasAirborneInMap = false;
+        // Pha 3 tiếp đất: trả quyền mượt cho locomotion ONNX (không bị đứng hình tư thế nhảy)
+        appState.rlManualOverrideTimer = Math.min(appState.rlManualOverrideTimer, 0.08);
+        appState.orionManualOverrideTimer = Math.min(appState.orionManualOverrideTimer, 0.08);
+        appState.jumperManualOverrideTimer = Math.min(appState.jumperManualOverrideTimer, 0.08);
+      }
     }
   } else {
     mapState.altitudeM += (baseAlt - mapState.altitudeM) * Math.min(1, delta * 6);

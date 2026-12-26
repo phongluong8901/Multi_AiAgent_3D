@@ -45,12 +45,15 @@ import {
   enterMapInfiltration,
   exitMapInfiltration,
   getMapInfiltrationState,
+  isMapArcadeTurboActive,
   onMapInfiltrationChange,
   registerMapDuckGeoSyncCallback,
   resolveMapGeoStepWithWallSlide,
   setDuckMapRouteMotion,
   setDuckMapWasdMotion,
+  startMapArcadeMode,
   startMapCheckpointRace,
+  stopMapArcadeMode,
   stopMapCheckpointRace,
   toggleMapRollersBoost,
   triggerDuckMapJump,
@@ -553,6 +556,32 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
     [deps]
   );
 
+  const handleToggleArcadeMode = useCallback(
+    (
+      kind: MapWindowKind,
+      mode: 'treasure' | 'escape',
+      center: { lng: number; lat: number },
+      bounds: { left: number; top: number; width: number; height: number },
+      zoom: number
+    ) => {
+      const inf = getMapInfiltrationState();
+      if (inf.arcade.active && inf.arcade.mode === mode) {
+        stopMapArcadeMode();
+        deps.speakMessage('[ARCADE] Đã dừng chế độ chơi phố.');
+        return;
+      }
+      setTreasureActive(false);
+      setTreasures([]);
+      const startGeo = inf.active && inf.duckGeo ? inf.duckGeo : center;
+      if (!inf.active || inf.windowId !== kind) {
+        enterMapInfiltration(kind, bounds, Math.max(zoom, 16.9), startGeo);
+      }
+      startMapArcadeMode(mode, startGeo.lng, startGeo.lat);
+      window.dispatchEvent(new CustomEvent('duck-map-focus-camera'));
+    },
+    [deps]
+  );
+
   const handleToggleCheckpointRace = useCallback(
     async (
       kind: MapWindowKind,
@@ -701,14 +730,18 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         adjustDuckFlightAltitude(climbDir, dt);
       }
 
-      const zoom = activeZoomRef.current || 16.4;
+      const zoom = activeZoomRef.current || 16.8;
       const rollerBoost =
-        inf.travelStyle === 'walk' && inf.rollersActive ? 1.45 : 1.0;
+        inf.travelStyle === 'walk' && inf.rollersActive ? 1.48 : 1.0;
+      const arcadeTurbo = isMapArcadeTurboActive() ? 1.42 : 1.0;
+      const shiftBoost = shiftPressedRef.current ? 1.75 : 1.0;
+      // Tốc độ chuẩn tỷ lệ bước chân ONNX (~13.5 m/s đi bộ, ~23.5 m/s chạy nước rút, ~31 m/s Patin) -> chân bám đường, không trượt băng!
       const baseMps =
-        (inf.travelStyle === 'ironman' ? 58 : inf.travelStyle === 'santa' ? 42 : 24) *
+        (inf.travelStyle === 'ironman' ? 48 : inf.travelStyle === 'santa' ? 36 : 13.5) *
         rollerBoost *
-        (shiftPressedRef.current ? 1.85 : 1.0);
-      const zoomBoost = Math.max(0.55, Math.min(16, Math.pow(2, 15.8 - zoom)));
+        arcadeTurbo *
+        shiftBoost;
+      const zoomBoost = Math.max(0.75, Math.min(8, Math.pow(2, 16.6 - zoom)));
       const maxSpeedMps = baseMps * zoomBoost;
 
       const cur = inf.duckGeo || duckGeoRef.current;
@@ -776,6 +809,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           return;
         }
 
+        let computedSteer = 0;
         if (hasInput) {
           const len = Math.hypot(sx, sy);
           sx /= len;
@@ -784,10 +818,13 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           const east = sx * Math.cos(camRad) + sy * Math.sin(camRad);
           const north = sy * Math.cos(camRad) - sx * Math.sin(camRad);
           const targetBearing = ((Math.atan2(east, north) * 180) / Math.PI + 360) % 360;
+          const prevBearing = fpvBearingRef.current;
+          const rawDelta = ((targetBearing - prevBearing + 540) % 360) - 180;
+          computedSteer = Math.max(-1, Math.min(1, rawDelta / 38));
           fpvBearingRef.current = lerpAngleDeg(
-            fpvBearingRef.current,
+            prevBearing,
             targetBearing,
-            Math.min(1, dt * 12)
+            Math.min(1, dt * 11)
           );
         }
 
@@ -811,8 +848,8 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
           nextLat,
           fpvBearingRef.current,
           effectiveSpeed,
-          steer * 0.6,
-          shiftPressedRef.current
+          computedSteer,
+          shiftPressedRef.current || isMapArcadeTurboActive()
         );
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
@@ -1499,6 +1536,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
             onRouteToPoi={handleRouteToPoi}
             onToggleTreasureHunt={handleToggleTreasureHunt}
             onToggleCheckpointRace={handleToggleCheckpointRace}
+            onToggleArcadeMode={handleToggleArcadeMode}
           />
         );
       })}

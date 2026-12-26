@@ -48,6 +48,11 @@ export function createDuck3dMapLayer(
   let cpActiveRing: THREE.Mesh | null = null;
   let cpActiveBeacon: THREE.Mesh | null = null;
   let cpPreviewGroup: THREE.Group | null = null;
+  let guidanceArrowPivot: THREE.Group | null = null;
+  let shockwaveRingMesh: THREE.Mesh | null = null;
+  const arcadeStarMeshes: THREE.Group[] = [];
+  const arcadePowerupMeshes: THREE.Group[] = [];
+  const arcadeDroneMeshes: THREE.Group[] = [];
   let groundShadowGroup: THREE.Group | null = null;
   let ringMesh: THREE.Mesh | null = null;
   let duckHeadingRoot: THREE.Group | null = null;
@@ -253,6 +258,147 @@ export function createDuck3dMapLayer(
       previewRing.position.set(0, 0, 8);
       cpPreviewGroup.add(previewRing);
       originGroup.add(cpPreviewGroup);
+
+      // Mũi tên Radar 3D xoay quanh chân Vịt chỉ thẳng về mục tiêu gần nhất (Sao / Cổng Checkpoint)
+      guidanceArrowPivot = new THREE.Group();
+      guidanceArrowPivot.visible = false;
+      guidanceArrowPivot.position.z = 0.35;
+      const guideCone = new THREE.Mesh(
+        new THREE.ConeGeometry(2.0, 5.2, 4),
+        new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      guideCone.rotation.z = Math.PI;
+      guideCone.position.set(0, -10.5, 0);
+      guidanceArrowPivot.add(guideCone);
+      originGroup.add(guidanceArrowPivot);
+
+      // Sóng Xung Kích 3D mở rộng khi bấm phím Q
+      shockwaveRingMesh = new THREE.Mesh(
+        new THREE.RingGeometry(4.5, 6.2, 36),
+        new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.85,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      shockwaveRingMesh.visible = false;
+      shockwaveRingMesh.position.z = 1.6;
+      originGroup.add(shockwaveRingMesh);
+
+      // Pool 10 Ngôi sao 3D vàng phát sáng (Arcade Treasure / Escape)
+      const starGemGeo = new THREE.OctahedronGeometry(3.4, 0);
+      const starGemMat = new THREE.MeshStandardMaterial({
+        color: 0xfacc15,
+        emissive: 0xca8a04,
+        emissiveIntensity: 0.65,
+        metalness: 0.4,
+        roughness: 0.2,
+        side: THREE.DoubleSide,
+      });
+      const starRingGeo = new THREE.RingGeometry(3.6, 4.6, 20);
+      const starRingMat = new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.6,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      for (let i = 0; i < 10; i++) {
+        const g = new THREE.Group();
+        g.visible = false;
+        const gem = new THREE.Mesh(starGemGeo, starGemMat);
+        gem.position.z = 4.8;
+        const ring = new THREE.Mesh(starRingGeo, starRingMat);
+        ring.position.z = 0.2;
+        g.add(gem, ring);
+        originGroup.add(g);
+        arcadeStarMeshes.push(g);
+      }
+
+      // Pool 3 Hộp Năng Lượng Power-up 3D (Nam Châm / Turbo / Thời gian)
+      const pwGeo = new THREE.IcosahedronGeometry(3.8, 0);
+      for (let i = 0; i < 3; i++) {
+        const g = new THREE.Group();
+        g.visible = false;
+        const mat = new THREE.MeshStandardMaterial({
+          color: 0xa855f7,
+          emissive: 0x7c3aed,
+          emissiveIntensity: 0.7,
+          roughness: 0.25,
+          side: THREE.DoubleSide,
+        });
+        const orb = new THREE.Mesh(pwGeo, mat);
+        orb.name = 'orb';
+        orb.position.z = 5.4;
+        const halo = new THREE.Mesh(
+          new THREE.RingGeometry(4.2, 5.4, 24),
+          new THREE.MeshBasicMaterial({
+            color: 0xe9d5ff,
+            transparent: true,
+            opacity: 0.65,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        halo.position.z = 0.25;
+        g.add(orb, halo);
+        originGroup.add(g);
+        arcadePowerupMeshes.push(g);
+      }
+
+      // Pool 3 Drone Tuần Tra Đỏ 3D (Chế độ Trốn Drone)
+      for (let i = 0; i < 3; i++) {
+        const g = new THREE.Group();
+        g.visible = false;
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(3.2, 2.4, 2.2, 12),
+          new THREE.MeshStandardMaterial({
+            color: 0x1e293b,
+            metalness: 0.7,
+            roughness: 0.25,
+            side: THREE.DoubleSide,
+          })
+        );
+        body.rotation.x = Math.PI / 2;
+        const eye = new THREE.Mesh(
+          new THREE.SphereGeometry(1.5, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0xef4444 })
+        );
+        eye.name = 'eye';
+        eye.position.set(0, -2.5, 0);
+        const rotor = new THREE.Mesh(
+          new THREE.TorusGeometry(4.4, 0.35, 6, 20),
+          new THREE.MeshBasicMaterial({
+            color: 0xf87171,
+            transparent: true,
+            opacity: 0.75,
+            side: THREE.DoubleSide,
+          })
+        );
+        rotor.name = 'rotor';
+        rotor.position.z = 1.2;
+        const spot = new THREE.Mesh(
+          new THREE.ConeGeometry(5.5, 9, 16, 1, true),
+          new THREE.MeshBasicMaterial({
+            color: 0xef4444,
+            transparent: true,
+            opacity: 0.22,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+          })
+        );
+        spot.rotation.x = -Math.PI / 2;
+        spot.position.z = -4.8;
+        g.add(body, eye, rotor, spot);
+        originGroup.add(g);
+        arcadeDroneMeshes.push(g);
+      }
 
       // Bóng tiếp đất + vòng định hướng công nghệ dưới chân Vịt (nằm sát mặt đường z = 0.08m)
       groundShadowGroup = new THREE.Group();
@@ -477,12 +623,14 @@ export function createDuck3dMapLayer(
       }
 
       // Cập nhật vị trí Cổng Checkpoint 3D tương đối theo tọa độ mét quanh Vịt
+      const cosLatMap = Math.max(0.2, Math.cos((snap.lat * Math.PI) / 180));
+      const mPerDegLng = 111320 * cosLatMap;
+
       if (checkpointGroup && cpPreviewGroup) {
         const race = snap.race;
         const curGate = race?.active ? race.checkpoints[race.currentIdx] : null;
         if (curGate) {
-          const cosLat = Math.max(0.2, Math.cos((snap.lat * Math.PI) / 180));
-          const dxM = (curGate.lng - snap.lng) * 111320 * cosLat;
+          const dxM = (curGate.lng - snap.lng) * mPerDegLng;
           // Trục Y trong Mercator hướng về phía Nam, nên North = -dyM
           const dyM = -(curGate.lat - snap.lat) * 111320;
           checkpointGroup.visible = true;
@@ -499,7 +647,7 @@ export function createDuck3dMapLayer(
 
           const nextGate = race.checkpoints[race.currentIdx + 1];
           if (nextGate) {
-            const nxM = (nextGate.lng - snap.lng) * 111320 * cosLat;
+            const nxM = (nextGate.lng - snap.lng) * mPerDegLng;
             const nyM = -(nextGate.lat - snap.lat) * 111320;
             cpPreviewGroup.visible = true;
             cpPreviewGroup.position.set(nxM, nyM, 0);
@@ -509,6 +657,95 @@ export function createDuck3dMapLayer(
         } else {
           checkpointGroup.visible = false;
           cpPreviewGroup.visible = false;
+        }
+      }
+
+      // Mũi tên Radar 3D dẫn hướng về mục tiêu kế tiếp (Cổng Checkpoint hoặc Ngôi Sao gần nhất)
+      if (guidanceArrowPivot) {
+        if (snap.race?.active) {
+          guidanceArrowPivot.visible = true;
+          guidanceArrowPivot.rotation.z = (snap.race.nextBearingDeg * Math.PI) / 180;
+        } else if (snap.arcade?.active && snap.arcade.hasNearestTarget) {
+          guidanceArrowPivot.visible = true;
+          guidanceArrowPivot.rotation.z = (snap.arcade.nearestTargetBearingDeg * Math.PI) / 180;
+        } else {
+          guidanceArrowPivot.visible = false;
+        }
+      }
+
+      // Sóng Xung Kích 3D mở rộng khi nhấn Q
+      if (shockwaveRingMesh) {
+        const sw = snap.arcade?.shockwaveSec ?? 0;
+        if (sw > 0) {
+          const p = 1 - sw / 0.75;
+          shockwaveRingMesh.visible = true;
+          shockwaveRingMesh.scale.setScalar(1 + p * 8.5);
+          (shockwaveRingMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - p) * 0.85);
+        } else {
+          shockwaveRingMesh.visible = false;
+        }
+      }
+
+      // Cập nhật 10 Ngôi sao 3D + 3 Power-up 3D + 3 Drone Tuần Tra 3D
+      const arc = snap.arcade;
+      for (let i = 0; i < arcadeStarMeshes.length; i++) {
+        const mesh = arcadeStarMeshes[i];
+        const st = arc?.active ? arc.stars[i] : null;
+        if (st && !st.collected) {
+          mesh.visible = true;
+          mesh.position.set(
+            (st.lng - snap.lng) * mPerDegLng,
+            -(st.lat - snap.lat) * 111320,
+            Math.sin(nowMs * 0.005 + i) * 1.1
+          );
+          mesh.rotation.z = nowMs * 0.003 + i;
+        } else {
+          mesh.visible = false;
+        }
+      }
+
+      for (let i = 0; i < arcadePowerupMeshes.length; i++) {
+        const mesh = arcadePowerupMeshes[i];
+        const pw = arc?.active ? arc.powerups[i] : null;
+        if (pw && !pw.collected) {
+          mesh.visible = true;
+          mesh.position.set(
+            (pw.lng - snap.lng) * mPerDegLng,
+            -(pw.lat - snap.lat) * 111320,
+            Math.sin(nowMs * 0.006 + i * 2) * 1.3
+          );
+          mesh.rotation.z = nowMs * 0.004;
+          const orb = mesh.getObjectByName('orb') as THREE.Mesh | undefined;
+          if (orb) {
+            const mat = orb.material as THREE.MeshStandardMaterial;
+            const hex = pw.kind === 'magnet' ? 0xa855f7 : pw.kind === 'turbo' ? 0xf59e0b : 0x06b6d4;
+            mat.color.setHex(hex);
+            mat.emissive.setHex(hex);
+          }
+        } else {
+          mesh.visible = false;
+        }
+      }
+
+      for (let i = 0; i < arcadeDroneMeshes.length; i++) {
+        const mesh = arcadeDroneMeshes[i];
+        const dr = arc?.active && arc.mode === 'escape' ? arc.drones[i] : null;
+        if (dr) {
+          mesh.visible = true;
+          mesh.position.set(
+            (dr.lng - snap.lng) * mPerDegLng,
+            -(dr.lat - snap.lat) * 111320,
+            dr.altitudeM + Math.sin(nowMs * 0.008 + i) * 0.8
+          );
+          mesh.rotation.z = (dr.headingDeg * Math.PI) / 180;
+          const eye = mesh.getObjectByName('eye') as THREE.Mesh | undefined;
+          if (eye) {
+            (eye.material as THREE.MeshBasicMaterial).color.setHex(
+              dr.stunTimerSec > 0 ? 0xfacc15 : 0xef4444
+            );
+          }
+        } else {
+          mesh.visible = false;
         }
       }
 

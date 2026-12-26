@@ -906,37 +906,53 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
             });
           } else if (absMapSpeed > 0.45) {
             const wantSprint =
-              Boolean(mapSnap?.boostActive) || absMapSpeed >= 26;
-            if (wantSprint && (appState.microduckRollersMode || isRlPolicyLoaded('running'))) {
+              Boolean(mapSnap?.boostActive) || absMapSpeed >= 18;
+            if (appState.microduckRollersMode) {
+              // Đang đeo bánh xe Patin: chạy đúng policy 'roller' ONNX thật!
+              if (curPol !== 'roller') {
+                setRlPolicy('roller', { autoReturnPolicy: null, durationSec: 0 });
+              }
+              const forwardSign = (mapSnap?.speedMps ?? 0) >= 0 ? 1 : -1;
+              const vxMag = THREE.MathUtils.clamp(0.4 + absMapSpeed / 38, 0.42, 0.78);
+              setRlCommand({
+                vx: forwardSign > 0 ? vxMag : -0.24,
+                vy: 0,
+                wz: THREE.MathUtils.clamp(-steerIn * 0.95, -1.0, 1.0),
+                headYaw: THREE.MathUtils.clamp(-steerIn * 0.45, -0.45, 0.45),
+                headPitch: -0.05,
+                neckPitch: 0.04,
+                bodyPitch: 0.06,
+                bodyRoll: THREE.MathUtils.clamp(-steerIn * 0.16, -0.22, 0.22),
+              });
+            } else if (wantSprint && isRlPolicyLoaded('running')) {
               if (curPol !== 'running') {
                 setRlPolicy('running', { autoReturnPolicy: null, durationSec: 0 });
               }
               setRlCommand({
-                vx: appState.microduckRollersMode ? 0.72 : 0.48,
+                vx: THREE.MathUtils.clamp(0.38 + absMapSpeed / 55, 0.42, 0.56),
                 vy: 0,
-                wz: THREE.MathUtils.clamp(-steerIn * 0.85, -0.9, 0.9),
-                headYaw: THREE.MathUtils.clamp(-steerIn * 0.42, -0.45, 0.45),
+                wz: THREE.MathUtils.clamp(-steerIn * 0.9, -0.95, 0.95),
+                headYaw: THREE.MathUtils.clamp(-steerIn * 0.45, -0.45, 0.45),
                 headPitch: -0.06,
                 neckPitch: 0.04,
                 bodyPitch: 0.06,
                 bodyRoll: 0,
               });
             } else {
-              if (wantSprint && !appState.microduckRollersMode && !isRlPolicyLoaded('running')) {
+              if (wantSprint && !isRlPolicyLoaded('running')) {
                 void preloadRlPolicy('running');
               }
               if (curPol !== 'velocity') {
                 setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
               }
               const forwardSign = (mapSnap?.speedMps ?? 0) >= 0 ? 1 : -1;
-              const vxMag = appState.microduckRollersMode
-                ? THREE.MathUtils.clamp(0.32 + absMapSpeed / 55, 0.34, 0.66)
-                : THREE.MathUtils.clamp(0.2 + absMapSpeed / 48, 0.22, 0.44);
+              // Tỷ lệ vx khớp trực tiếp với bước chân thực tế trên đường phố (12-15 m/s) -> không bị trượt chân!
+              const vxMag = THREE.MathUtils.clamp(0.18 + absMapSpeed / 30, 0.22, 0.46);
               setRlCommand({
                 vx: forwardSign > 0 ? vxMag : -0.2,
                 vy: 0,
-                wz: THREE.MathUtils.clamp(-steerIn * 0.85, -0.9, 0.9),
-                headYaw: THREE.MathUtils.clamp(-steerIn * 0.42, -0.45, 0.45),
+                wz: THREE.MathUtils.clamp(-steerIn * 0.9, -0.95, 0.95),
+                headYaw: THREE.MathUtils.clamp(-steerIn * 0.45, -0.45, 0.45),
                 headPitch: 0.02,
                 neckPitch: 0,
                 bodyPitch: 0,

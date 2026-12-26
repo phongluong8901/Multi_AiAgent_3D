@@ -1132,3 +1132,118 @@ body.duck-map-infiltration #canvas-container {
   border-color: #fef08a;
   box-shadow: 0 0 16px rgba(52, 211, 153, 0.9);
 }
+
+.map-arcade-hud {
+  position: absolute;
+  top: 42px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 15;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(250, 204, 21, 0.55);
+  border-radius: 12px;
+  padding: 5px 12px;
+  box-shadow: 0 10px 26px rgba(2, 6, 23, 0.55);
+  max-width: calc(100% - 24px);
+}
+
+.map-arcade-sub {
+  font-size: 9.5px;
+  color: #cbd5e1;
+  text-align: center;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-combo-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #f59e0b, #ef4444);
+  color: #ffffff;
+}
+
+.map-hearts-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.map-pw-active-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.map-pw-active-pill.pw-magnet {
+  background: rgba(168, 85, 247, 0.35);
+  border: 1px solid #c084fc;
+  color: #f3e8ff;
+}
+
+.map-pw-active-pill.pw-turbo {
+  background: rgba(245, 158, 11, 0.35);
+  border: 1px solid #fbbf24;
+  color: #fef08a;
+}
+
+.map-rank-pill {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: rgba(16, 185, 129, 0.32);
+  border: 1px solid #34d399;
+  color: #a7f3d0;
+}
+
+.map-arcade-star-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.28);
+  border: 1px solid rgba(250, 204, 21, 0.85);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-arcade-pw-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1.5px solid #ffffff;
+}
+
+.map-arcade-pw-dot.pw-magnet { background: #9333ea; }
+.map-arcade-pw-dot.pw-turbo { background: #d97706; }
+.map-arcade-pw-dot.pw-time { background: #0891b2; }
+
+.map-arcade-drone-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.88);
+  border: 1.5px solid #fecaca;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.85);
+}
+
+.map-arcade-drone-dot.stunned {
+  background: rgba(245, 158, 11, 0.88);
+  border-color: #fef08a;
+  box-shadow: 0 0 10px rgba(250, 204, 21, 0.8);
+}
