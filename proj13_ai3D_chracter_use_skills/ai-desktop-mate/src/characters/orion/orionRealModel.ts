@@ -189,6 +189,17 @@ export function isRealOrionMounted(): boolean {
   return orionMounted && orionRootGroup !== null;
 }
 
+export function getOrionMapRigSource() {
+  if (!orionMounted || !orionRootGroup || !orionRootGroup.userData.poseReady || orionGeomEntries.length === 0) {
+    return null;
+  }
+  return {
+    id: `orion_${orionRootGroup.uuid}`,
+    entries: orionGeomEntries,
+    yawOffsetRad: Math.PI / 2,
+  };
+}
+
 export function disposeRealOrionVisuals() {
   orionMounted = false;
   orionRootGroup = null;
@@ -435,6 +446,7 @@ export function updateRealOrionVisuals(
       rootYMj
     );
   }
+  orionRootGroup.userData.poseReady = true;
 
   if (orionChassisAnchor && frame.chassisBodyId >= 0) {
     setOrionTransformFromMjBodyQuat(

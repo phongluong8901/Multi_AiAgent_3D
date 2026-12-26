@@ -20,8 +20,10 @@ import {
   Cpu,
   Crosshair,
   Eye,
+  Flag,
   Footprints,
   Fuel,
+  Gamepad2,
   Gauge,
   Gift,
   Globe2,
@@ -38,14 +40,17 @@ import {
   Navigation,
   Navigation2,
   Rocket,
+  RotateCw,
   Route,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Star,
   Unlink2,
   Utensils,
   Video,
   X,
+  Zap,
 } from 'lucide-react';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import '@maplibre/maplibre-gl-geocoder/dist/maplibre-gl-geocoder.css';
@@ -76,12 +81,18 @@ import {
   setDuckMapAutoRoam,
   setDuckMapAutoScale,
   setDuckMapChaseCamera,
+  setDuckMapControlMode,
   setDuckMapScale,
   setDuckMapTravelStyle,
   setDuckMapWallCollision,
+  stopMapCheckpointRace,
+  switchMapRobotCharacter,
+  toggleMapRollersBoost,
   triggerDuckMapJump,
+  triggerMapStreetSkill,
   updateMapWindowProjection,
   type MapInfiltrationState,
+  type MapRobotKind,
   type MapWindowKind,
 } from './mapDuckBridge';
 import { createDuck3dMapLayer } from './duck3dMapLayer';
@@ -142,6 +153,7 @@ export interface MapWindowProps {
   onClearRoute: () => void;
   onRouteToPoi: (kind: MapWindowKind, poi: PoiItem, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
   onToggleTreasureHunt: (kind: MapWindowKind, center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
+  onToggleCheckpointRace?: (kind: MapWindowKind, center: { lng: number; lat: number }, bounds: { left: number; top: number; width: number; height: number }, zoom: number) => void;
 }
 
 function GeocoderControl({
@@ -380,10 +392,13 @@ export const MapWindow: React.FC<MapWindowProps> = ({
   onClearRoute,
   onRouteToPoi,
   onToggleTreasureHunt,
+  onToggleCheckpointRace,
 }) => {
   const mapRef = useRef<MapRef | null>(null);
   const winRef = useRef<HTMLDivElement | null>(null);
   const lastAppliedSyncSeqRef = useRef<number>(0);
+  const manualCamPauseUntilRef = useRef<number>(0);
+  const [camPresetIdx, setCamPresetIdx] = useState<number>(1); // 0=Gần, 1=Vừa, 2=Xa
 
   const [baseStyle, setBaseStyle] = useState<MapBaseStyleId>('dark_matter');
   const [viewState, setViewState] = useState(() => ({
@@ -462,16 +477,27 @@ export const MapWindow: React.FC<MapWindowProps> = ({
         syncedCamera.chase &&
         infiltration.chaseCamera
       ) {
+        // Tôn trọng thao tác xoay/kéo chuột thủ công của người dùng (không giật camera ngược lại!)
+        const userControllingCam = performance.now() < manualCamPauseUntilRef.current;
+        if (userControllingCam) {
+          return {
+            ...prev,
+            longitude: syncedCamera.lng,
+            latitude: syncedCamera.lat,
+          };
+        }
+        // Ở chế độ Camera-Relative ('camera'), bám mượt tọa độ (lng, lat) và giữ nguyên góc xoay người dùng chọn!
+        // Chỉ xoay góc nhìn sau lưng nhân vật khi ở chế độ 'steer' (Lái 3D) hoặc đang chạy tuyến OSRM.
+        const shouldAutoRotateBearing =
+          infiltration.controlMode === 'steer' || infiltration.routeFollowing;
         const nextBearing =
-          typeof syncedCamera.bearing === 'number'
-            ? lerpAngleDeg(prev.bearing, syncedCamera.bearing, 0.24)
+          shouldAutoRotateBearing && typeof syncedCamera.bearing === 'number'
+            ? lerpAngleDeg(prev.bearing, syncedCamera.bearing, 0.22)
             : prev.bearing;
         return {
           ...prev,
           longitude: syncedCamera.lng,
           latitude: syncedCamera.lat,
-          zoom: Math.max(16.2, prev.zoom),
-          pitch: Math.max(58, prev.pitch),
           bearing: nextBearing,
         };
       }
@@ -492,7 +518,48 @@ export const MapWindow: React.FC<MapWindowProps> = ({
         zoom: nextZoom,
       };
     });
-  }, [syncedCamera, kind, syncMaps, infiltration.travelStyle, infiltration.chaseCamera]);
+  }, [syncedCamera, kind, syncMaps, infiltration.travelStyle, infiltration.chaseCamera, infiltration.controlMode, infiltration.routeFollowing]);
+
+  const focusCameraOnRobot = useCallback(
+    (presetOverride?: number) => {
+      const inst = mapRef.current?.getMap();
+      const targetGeo = infiltration.duckGeo || duckGeo;
+      if (!inst || !targetGeo) return;
+      const idx = presetOverride ?? camPresetIdx;
+      const presets = [
+        { zoom: 17.8, pitch: 66 }, // Gần (chi tiết khớp ONNX)
+        { zoom: 16.9, pitch: 58 }, // Vừa (dễ điều khiển & quan sát phố)
+        { zoom: 15.7, pitch: 44 }, // Xa (toàn cảnh đường đua / khu phố)
+      ];
+      const p = presets[idx] || presets[1];
+      manualCamPauseUntilRef.current = 0;
+      inst.flyTo({
+        center: [targetGeo.lng, targetGeo.lat],
+        zoom: kind === 'map2d' ? Math.max(15.6, p.zoom - 0.5) : p.zoom,
+        pitch: kind === 'map2d' ? 0 : p.pitch,
+        duration: 550,
+      });
+    },
+    [camPresetIdx, duckGeo, infiltration.duckGeo, kind]
+  );
+
+  useEffect(() => {
+    if (!isDuckInsideThis) return;
+    const onFocusCam = () => focusCameraOnRobot();
+    const onRotateCam = (ev: Event) => {
+      const deltaDeg = Number((ev as CustomEvent)?.detail?.deltaDeg || 45);
+      const inst = mapRef.current?.getMap();
+      if (!inst) return;
+      manualCamPauseUntilRef.current = performance.now() + 2400;
+      inst.easeTo({ bearing: inst.getBearing() + deltaDeg, duration: 280 });
+    };
+    window.addEventListener('duck-map-focus-camera', onFocusCam);
+    window.addEventListener('duck-map-rotate-camera', onRotateCam);
+    return () => {
+      window.removeEventListener('duck-map-focus-camera', onFocusCam);
+      window.removeEventListener('duck-map-rotate-camera', onRotateCam);
+    };
+  }, [focusCameraOnRobot, isDuckInsideThis]);
 
   const syncWindowBoundsToBridge = useCallback(
     (zoomOverride?: number, bearingOverride?: number, pitchOverride?: number) => {
@@ -850,6 +917,29 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           <button
             type="button"
             className="map-icon-btn"
+            title="Chế độ Đua Checkpoint 3D trên đường phố thật"
+            style={
+              infiltration.race.active
+                ? { background: 'rgba(16, 185, 129, 0.45)', borderColor: '#34d399', color: '#ecfdf5' }
+                : undefined
+            }
+            onClick={() => {
+              const rect = getBodyBounds();
+              if (rect && onToggleCheckpointRace) {
+                onToggleCheckpointRace(
+                  kind,
+                  { lng: viewState.longitude, lat: viewState.latitude },
+                  rect,
+                  viewState.zoom
+                );
+              }
+            }}
+          >
+            <Flag size={13} />
+          </button>
+          <button
+            type="button"
+            className="map-icon-btn"
             title="Mini-game Săn Sao / Kho Báu trên phố"
             style={
               treasureActive
@@ -953,6 +1043,9 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           {...viewState}
           onMove={(evt) => {
             setViewState(evt.viewState);
+            if (evt.originalEvent) {
+              manualCamPauseUntilRef.current = performance.now() + 2200;
+            }
             if (isDuckInsideThis) {
               syncWindowBoundsToBridge(
                 evt.viewState.zoom,
@@ -1084,6 +1177,24 @@ export const MapWindow: React.FC<MapWindowProps> = ({
             );
           })}
 
+          {/* Marker Cổng Đua Checkpoint trên đường phố */}
+          {infiltration.race.active &&
+            infiltration.race.checkpoints
+              .filter((g) => !g.passed)
+              .map((gate) => {
+                const isNext = gate.id === infiltration.race.currentIdx + 1;
+                return (
+                  <Marker key={`cp-${gate.id}`} longitude={gate.lng} latitude={gate.lat} anchor="center">
+                    <div
+                      className={`map-cp-marker ${isNext ? 'is-next' : ''}`}
+                      title={`Cổng Checkpoint #${gate.id}`}
+                    >
+                      {gate.id}
+                    </div>
+                  </Marker>
+                );
+              })}
+
           {/* Marker Ngôi sao Kho Báu Mini-game */}
           {treasureActive &&
             treasures
@@ -1182,6 +1293,43 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           )}
         </div>
 
+        {/* Bảng Đua Checkpoint 3D Real-time */}
+        {isDuckInsideThis && (infiltration.race.active || infiltration.race.finished) && (
+          <div className="map-race-banner" onMouseDown={(e) => e.stopPropagation()}>
+            <div className="map-race-row">
+              <span className="map-race-title">
+                <Flag size={11} />
+                {infiltration.race.finished
+                  ? 'HOÀN THÀNH ĐƯỜNG ĐUA'
+                  : `CỔNG ${infiltration.race.currentIdx + 1}/${infiltration.race.checkpoints.length}`}
+              </span>
+              <span className="map-race-timer">{infiltration.race.elapsedSec.toFixed(1)}s</span>
+              {infiltration.race.bestSec !== null && (
+                <span className="map-race-best">Kỷ lục: {infiltration.race.bestSec.toFixed(1)}s</span>
+              )}
+              {!infiltration.race.finished && (
+                <span className="map-race-dist">
+                  <Navigation2
+                    size={11}
+                    style={{
+                      transform: `rotate(${Math.round(infiltration.race.nextBearingDeg - viewState.bearing)}deg)`,
+                    }}
+                  />
+                  {formatDistanceVi(infiltration.race.nextDistM)}
+                </span>
+              )}
+              <button
+                type="button"
+                className="map-pill-clear-btn"
+                title="Đóng đường đua"
+                onClick={() => stopMapCheckpointRace()}
+              >
+                <X size={10} />
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Cụm Đồng Hồ Game Telemetry & Hướng dẫn phím khi Vịt nhập vai vào Map */}
         {isDuckInsideThis && (
           <div className="map-game-telemetry">
@@ -1191,6 +1339,7 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                 {Math.round(Math.abs(infiltration.speedMps || 0) * 3.6)} km/h
               </span>
               {infiltration.boostActive && <span className="map-turbo-pill">TURBO</span>}
+              {infiltration.rollersActive && <span className="map-patin-pill">PATIN</span>}
               {infiltration.wallBlocked && (
                 <span className="map-wall-pill">
                   <ShieldAlert size={10} />
@@ -1211,11 +1360,9 @@ export const MapWindow: React.FC<MapWindowProps> = ({
               )}
             </div>
             <div className="map-telemetry-sub">
-              {kind === 'map3d'
-                ? infiltration.travelStyle === 'walk'
-                  ? 'W/S: Tiến-Lùi | A/D: Rẽ | Space: Nhảy | Shift: Turbo'
-                  : 'W/S: Tiến-Lùi | A/D: Rẽ | Space/E: Bay cao | C: Hạ độ cao'
-                : 'WASD: Di chuyển | Space: Nhảy/Bay | Shift: Turbo'}
+              {infiltration.controlMode === 'camera'
+                ? 'WASD: Đi theo góc nhìn | Space: Nhảy leo mái | Q: Chiêu | R: Patin | F: Tìm Vịt | [/]: Xoay Cam'
+                : 'W/S: Tiến-Lùi | A/D: Bẻ lái | Space: Nhảy | Q: Chiêu | R: Patin | Shift: Turbo'}
             </div>
           </div>
         )}
@@ -1230,10 +1377,82 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                 onClick={handleToggleDuckInfiltration}
               >
                 {isDuckInsideThis ? <LogOut size={12} /> : <LogIn size={12} />}
-                <span>{isDuckInsideThis ? 'Thoát Game' : 'Nhập Vai Vịt 3D'}</span>
+                <span>{isDuckInsideThis ? 'Thoát Map' : 'Nhập Vai 3D'}</span>
               </button>
               {isDuckInsideThis && (
                 <>
+                  <div className="map-hud-seg" title="Chuyển nhanh robot chạy trên đường phố 3D">
+                    {(['microduck', 'orion', 'jumper'] as MapRobotKind[]).map((rk) => (
+                      <button
+                        key={rk}
+                        type="button"
+                        className={`map-hud-seg-btn ${infiltration.activeRobot === rk ? 'active' : ''}`}
+                        onClick={() => switchMapRobotCharacter(rk)}
+                      >
+                        {rk === 'microduck' ? 'Vịt' : rk === 'orion' ? 'Orion' : 'Cua'}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={`map-hud-btn ${infiltration.controlMode === 'camera' ? 'active' : ''}`}
+                    title="Chuyển kiểu điều khiển: Theo góc nhìn màn hình (dễ) hoặc Lái 3D (kiểu xe)"
+                    onClick={() =>
+                      setDuckMapControlMode(
+                        infiltration.controlMode === 'camera' ? 'steer' : 'camera'
+                      )
+                    }
+                  >
+                    <Gamepad2 size={11} />
+                    <span>{infiltration.controlMode === 'camera' ? 'WASD: Cam' : 'WASD: Lái'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="map-hud-btn"
+                    title="Đưa camera về ngay vị trí nhân vật (Phím F)"
+                    onClick={() => focusCameraOnRobot()}
+                  >
+                    <Crosshair size={11} />
+                    <span>Tìm (F)</span>
+                  </button>
+                  {kind === 'map3d' && (
+                    <>
+                      <button
+                        type="button"
+                        className="map-hud-btn"
+                        title="Đổi cự ly góc nhìn: Gần / Vừa / Xa"
+                        onClick={() => {
+                          const next = (camPresetIdx + 1) % 3;
+                          setCamPresetIdx(next);
+                          focusCameraOnRobot(next);
+                        }}
+                      >
+                        <Eye size={11} />
+                        <span>{camPresetIdx === 0 ? 'Gần' : camPresetIdx === 1 ? 'Vừa' : 'Xa'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="map-hud-btn"
+                        title="Xoay góc nhìn 45 độ (Phím [ / ])"
+                        onClick={() => {
+                          window.dispatchEvent(
+                            new CustomEvent('duck-map-rotate-camera', { detail: { deltaDeg: 45 } })
+                          );
+                        }}
+                      >
+                        <RotateCw size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className={`map-hud-btn ${infiltration.chaseCamera ? 'active' : ''}`}
+                        title="Camera tự bám theo nhân vật khi di chuyển"
+                        onClick={() => setDuckMapChaseCamera(!infiltration.chaseCamera)}
+                      >
+                        <Video size={11} />
+                        <span>Bám</span>
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     className={`map-hud-btn ${infiltration.travelStyle !== 'walk' ? 'active' : ''}`}
@@ -1249,15 +1468,24 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                     )}
                     <span>{travelStyleLabel}</span>
                   </button>
-                  {kind === 'map3d' && (
+                  <button
+                    type="button"
+                    className="map-hud-btn"
+                    title="Biểu diễn kỹ năng ONNX giữa phố (Phím Q)"
+                    onClick={() => triggerMapStreetSkill()}
+                  >
+                    <Sparkles size={11} />
+                    <span>Chiêu (Q)</span>
+                  </button>
+                  {infiltration.activeRobot === 'microduck' && (
                     <button
                       type="button"
-                      className={`map-hud-btn ${infiltration.chaseCamera ? 'active' : ''}`}
-                      title="Camera 3D tự xoay bám sau lưng Vịt khi lái hoặc chạy tuyến OSRM"
-                      onClick={() => setDuckMapChaseCamera(!infiltration.chaseCamera)}
+                      className={`map-hud-btn ${infiltration.rollersActive ? 'active' : ''}`}
+                      title="Bật/Tắt Bánh Xe Patin tăng tốc +45% (Phím R)"
+                      onClick={() => void toggleMapRollersBoost()}
                     >
-                      <Video size={11} />
-                      <span>Cam Bám</span>
+                      <Zap size={11} />
+                      <span>Patin</span>
                     </button>
                   )}
                   <button
@@ -1265,13 +1493,13 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                     className="map-hud-btn"
                     title={
                       infiltration.travelStyle === 'walk'
-                        ? 'Nhảy qua vật cản (Phím Space)'
+                        ? 'Nhảy cao / leo lên nóc tòa nhà thấp (Phím Space)'
                         : 'Bay vọt lên trên nóc tòa nhà (Phím Space / E)'
                     }
                     onClick={() => triggerDuckMapJump()}
                   >
                     <ArrowUpFromLine size={11} />
-                    <span>{infiltration.travelStyle === 'walk' ? 'Nhảy' : 'Bay Lên'}</span>
+                    <span>{infiltration.travelStyle === 'walk' ? 'Nhảy' : 'Bay'}</span>
                   </button>
                   {infiltration.travelStyle !== 'walk' && infiltration.altitudeM > 16 && (
                     <button
@@ -1298,15 +1526,16 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                   <button
                     type="button"
                     className={`map-hud-btn ${infiltration.wallCollisionEnabled ? 'active' : ''}`}
-                    title="Chống đi xuyên tường tòa nhà 3D (Circle-vs-Polygon + trượt mượt theo tường)"
+                    title="Chống đi xuyên tường tòa nhà 3D (Circle-vs-Polygon + lách góc nhà)"
                     onClick={() => setDuckMapWallCollision(!infiltration.wallCollisionEnabled)}
                   >
                     <ShieldCheck size={11} />
-                    <span>{infiltration.wallCollisionEnabled ? 'Tường: BẬT' : 'Tường: TẮT'}</span>
+                    <span>{infiltration.wallCollisionEnabled ? 'Tường' : 'Xuyên'}</span>
                   </button>
                   <button
                     type="button"
                     className={`map-hud-btn ${infiltration.autoRoamInMap ? 'active' : ''}`}
+                    title="Tự dạo quanh phố và tự lách tòa nhà"
                     onClick={() => setDuckMapAutoRoam(!infiltration.autoRoamInMap)}
                   >
                     <Navigation size={11} />

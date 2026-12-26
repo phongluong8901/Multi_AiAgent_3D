@@ -195,6 +195,17 @@ export function isRealJumperMounted(): boolean {
   return jumperMounted && jumperRootGroup !== null && jumperGeomEntries.length > 0;
 }
 
+export function getJumperMapRigSource() {
+  if (!jumperMounted || !jumperRootGroup || !jumperRootGroup.userData.poseReady || jumperGeomEntries.length === 0) {
+    return null;
+  }
+  return {
+    id: `jumper_${jumperRootGroup.uuid}`,
+    entries: jumperGeomEntries,
+    yawOffsetRad: 0,
+  };
+}
+
 export function applyJumperSkinColors(shellHex?: string | null, accentHex?: string | null) {
   if (shellHex) {
     const col = new THREE.Color(shellHex);
@@ -389,6 +400,7 @@ export function syncRealJumperFromRlFrame(frame: JumperRlFrame, elapsed: number)
       rootYMj
     );
   }
+  if (jumperRootGroup) jumperRootGroup.userData.poseReady = true;
 
   if (jumperShellAnchor && frame.shellBodyId > 0) {
     setJumperTransformFromMjBodyQuat(

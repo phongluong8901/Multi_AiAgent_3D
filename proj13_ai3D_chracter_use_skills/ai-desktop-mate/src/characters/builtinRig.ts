@@ -502,6 +502,48 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
   // 3. Chạy diễn hoạt chuyên biệt cho từng nhân vật (không chồng chéo xương giữa Idol / MicroDuck / Orion / Jumper)
   if (appState.builtinModelType === 'jumper') {
     if (isRealJumperMounted() && isJumperRlReady()) {
+      // LIVE Jumper Crab 22-DoF ONNX right inside Map World!
+      if (appState.isMapInfiltrationActive) {
+        if (wasNonGroundJumper) {
+          wasNonGroundJumper = false;
+          resetJumperRl();
+        }
+        if (appState.jumperManualOverrideTimer > 0) {
+          appState.jumperManualOverrideTimer = Math.max(0, appState.jumperManualOverrideTimer - delta);
+        }
+        const mapSnap = getMapDuckLayerSnapshot();
+        const absMapSpeed = Math.abs(mapSnap?.speedMps ?? 0);
+        const steerIn = mapSnap?.steerInput ?? 0;
+        const wallBlocked = Boolean(mapSnap?.wallBlocked);
+        if (appState.jumperManualOverrideTimer <= 0) {
+          const curSkill = getActiveJumperSkill();
+          if (curSkill !== 'locomotion') triggerJumperSkill('locomotion');
+          if (wallBlocked && absMapSpeed < 0.8) {
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          } else if (absMapSpeed > 0.45) {
+            const forwardSign = (mapSnap?.speedMps ?? 0) >= 0 ? 1 : -1;
+            const vxMag = THREE.MathUtils.clamp(
+              0.38 + absMapSpeed / (mapSnap?.boostActive ? 36 : 48),
+              0.4,
+              0.82
+            );
+            setJumperCommand({
+              vx: forwardSign > 0 ? vxMag : -0.32,
+              vy: 0,
+              wz: THREE.MathUtils.clamp(-steerIn * 1.35, -1.5, 1.5),
+            });
+          } else {
+            setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+          }
+        }
+        const mapJumperFrame = stepJumperRl(delta);
+        if (mapJumperFrame) {
+          appState.activeJumperSkill = mapJumperFrame.activeMode;
+          syncRealJumperFromRlFrame(mapJumperFrame, elapsed);
+        }
+        return;
+      }
+
       const groundJumperEligible =
         !NON_GROUND_RL_STATES.has(appState.state) &&
         !appState.isMapInfiltrationActive &&
@@ -589,6 +631,73 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
 
   if (appState.builtinModelType === 'orion') {
     if (isRealOrionMounted() && isOrionIkReady()) {
+      // LIVE Orion Robot Dog 3-DOF IK right inside Map World!
+      if (appState.isMapInfiltrationActive) {
+        if (wasNonGroundOrion) {
+          wasNonGroundOrion = false;
+          if (!isOrionFallenOrRecovering()) {
+            resetOrionIk('stand');
+          }
+        }
+        prevDesktopStateForOrion = appState.state;
+        if (appState.orionManualOverrideTimer > 0) {
+          appState.orionManualOverrideTimer = Math.max(0, appState.orionManualOverrideTimer - delta);
+        }
+        const mapSnap = getMapDuckLayerSnapshot();
+        const absMapSpeed = Math.abs(mapSnap?.speedMps ?? 0);
+        const steerIn = mapSnap?.steerInput ?? 0;
+        const wallBlocked = Boolean(mapSnap?.wallBlocked);
+        if (appState.orionManualOverrideTimer <= 0 && !isOrionFallenOrRecovering()) {
+          const curSkill = getActiveOrionSkill();
+          if (wallBlocked && absMapSpeed < 0.8) {
+            if (curSkill !== 'stand') setOrionSkill('stand');
+            setOrionCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyPitch: -0.1,
+              bodyYaw: Math.sin(elapsed * 8) * 0.14,
+              bodyRoll: 0,
+              bodyZ: 0,
+            });
+          } else if (absMapSpeed > 0.45) {
+            const wantRun = Boolean(mapSnap?.boostActive) || absMapSpeed >= 24;
+            const targetGait = wantRun ? 'run' : 'trot';
+            if (curSkill !== targetGait) setOrionSkill(targetGait);
+            const forwardSign = (mapSnap?.speedMps ?? 0) >= 0 ? 1 : -1;
+            const vxMag = wantRun ? 0.92 : THREE.MathUtils.clamp(0.42 + absMapSpeed / 50, 0.45, 0.82);
+            setOrionCommand({
+              vx: forwardSign > 0 ? vxMag : -0.35,
+              vy: 0,
+              wz: THREE.MathUtils.clamp(-steerIn * 1.1, -1.2, 1.2),
+              bodyZ: 0,
+              bodyPitch: wantRun ? 0.06 : 0,
+              bodyRoll: THREE.MathUtils.clamp(-steerIn * 0.14, -0.2, 0.2),
+              bodyYaw: THREE.MathUtils.clamp(-steerIn * 0.28, -0.32, 0.32),
+            });
+          } else {
+            if (curSkill !== 'stand') setOrionSkill('stand');
+            setOrionCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyX: 0,
+              bodyY: 0,
+              bodyZ: 0,
+              bodyPitch: Math.cos(elapsed * 0.7) * 0.05,
+              bodyRoll: 0,
+              bodyYaw: Math.sin(elapsed * 0.85) * 0.2,
+            });
+          }
+        }
+        const mapOrionFrame = stepOrionIk(delta, false, 0);
+        if (mapOrionFrame) {
+          appState.activeOrionSkill = mapOrionFrame.activeSkill;
+          updateRealOrionVisuals(mapOrionFrame, elapsed, delta);
+        }
+        return;
+      }
+
       const groundOrionEligible =
         !NON_GROUND_RL_STATES.has(appState.state) &&
         !appState.isMapInfiltrationActive &&

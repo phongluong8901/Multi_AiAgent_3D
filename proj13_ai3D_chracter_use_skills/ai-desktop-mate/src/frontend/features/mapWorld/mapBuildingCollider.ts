@@ -47,6 +47,14 @@ export interface MapBuildingCollider {
     altitudeM?: number
   ) => { lng: number; lat: number; moved: boolean };
   getRoofAltitudeAt: (lng: number, lat: number) => number;
+  computeSmartSteerHeading: (
+    curLng: number,
+    curLat: number,
+    desiredHeadingDeg: number,
+    prevHeadingDeg: number,
+    radiusM: number,
+    altitudeM: number
+  ) => { headingDeg: number; detouring: boolean };
   getCachedCount: () => number;
 }
 
@@ -530,12 +538,83 @@ export function createMapBuildingCollider(map: maplibregl.Map): MapBuildingColli
     return maxRoof;
   };
 
+  /**
+   * Local Pathfinding / Obstacle Steering bằng cảm biến đa tia phía trước:
+   * Khi đi tới điểm đích hoặc Tự dạo gặp tường tòa nhà, tự quét các góc mở quanh góc nhà
+   * (ưu tiên góc gần hướng đích nhất và nhất quán với hướng lách hiện tại để không lắc qua lại).
+   */
+  const computeSmartSteerHeading = (
+    curLng: number,
+    curLat: number,
+    desiredHeadingDeg: number,
+    prevHeadingDeg: number,
+    radiusM: number,
+    altitudeM: number
+  ): { headingDeg: number; detouring: boolean } => {
+    refresh(false, curLng, curLat);
+    if (cachedRings.length === 0) {
+      return { headingDeg: desiredHeadingDeg, detouring: false };
+    }
+    const cosLat = Math.max(0.2, Math.cos((curLat * Math.PI) / 180));
+    const metersPerDegLng = METERS_PER_DEG_LAT * cosLat;
+
+    const rayClearScore = (angleDeg: number): number => {
+      const rad = (angleDeg * Math.PI) / 180;
+      const sinA = Math.sin(rad);
+      const cosA = Math.cos(rad);
+      // Probe 4 lookahead distances along ray: 5m, 11m, 18m, 26m
+      const probes = [5, 11, 18, 26];
+      let clearDist = 0;
+      for (const distM of probes) {
+        const tLng = curLng + (sinA * distM) / metersPerDegLng;
+        const tLat = curLat + (cosA * distM) / METERS_PER_DEG_LAT;
+        if (testCollision(tLng, tLat, radiusM * 1.05, altitudeM).hit) {
+          return clearDist;
+        }
+        clearDist = distM;
+      }
+      return clearDist;
+    };
+
+    // If straight path toward target is clear at least 11m ahead, go straight!
+    const directClear = rayClearScore(desiredHeadingDeg);
+    if (directClear >= 11) {
+      return { headingDeg: desiredHeadingDeg, detouring: false };
+    }
+
+    // Fan search around desired heading: +/-20, 42, 65, 90, 118, 145 deg
+    const offsets = [20, -20, 42, -42, 65, -65, 90, -90, 118, -118, 145, -145];
+    let bestHeading = desiredHeadingDeg;
+    let bestScore = directClear - 10;
+
+    const angleDiff = (a: number, b: number) => {
+      let d = ((a - b + 540) % 360) - 180;
+      return Math.abs(d);
+    };
+
+    for (const off of offsets) {
+      const cand = (desiredHeadingDeg + off + 360) % 360;
+      const clearM = rayClearScore(cand);
+      // Score rewards clear distance, closeness to desired target, and continuity with prev heading
+      const targetPenalty = Math.abs(off) * 0.14;
+      const continuityPenalty = angleDiff(cand, prevHeadingDeg) * 0.06;
+      const score = clearM - targetPenalty - continuityPenalty;
+      if (score > bestScore) {
+        bestScore = score;
+        bestHeading = cand;
+      }
+    }
+
+    return { headingDeg: bestHeading, detouring: true };
+  };
+
   return {
     refresh,
     testCollision,
     resolveStep,
     findNearestOpenPoint,
     getRoofAltitudeAt,
+    computeSmartSteerHeading,
     getCachedCount: () => cachedRings.length,
   };
 }

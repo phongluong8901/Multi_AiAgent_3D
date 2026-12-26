@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import * as maplibregl from 'maplibre-gl';
 import { appState } from '../../../core/state';
 import { getMapRigSource } from '../../../characters/microduck/microduckRealModel';
+import { getOrionMapRigSource } from '../../../characters/orion/orionRealModel';
+import { getJumperMapRigSource } from '../../../characters/jumper/jumperRealModel';
 import { createCloneMicroDuckMesh } from '../../../characters/microduck/microduckModel';
 import { getMapDuckLayerSnapshot, type MapWindowKind } from './mapDuckBridge';
 
@@ -42,6 +44,10 @@ export function createDuck3dMapLayer(
   let camera: THREE.Camera | null = null;
 
   let originGroup: THREE.Group | null = null;
+  let checkpointGroup: THREE.Group | null = null;
+  let cpActiveRing: THREE.Mesh | null = null;
+  let cpActiveBeacon: THREE.Mesh | null = null;
+  let cpPreviewGroup: THREE.Group | null = null;
   let groundShadowGroup: THREE.Group | null = null;
   let ringMesh: THREE.Mesh | null = null;
   let duckHeadingRoot: THREE.Group | null = null;
@@ -83,8 +89,20 @@ export function createDuck3dMapLayer(
     if (!duckVisualPivot) return;
     const bodyCol = appState.duckBodyColor || '#f4f4f6';
     const accentCol = appState.duckAccentColor || '#f97316';
-    const rig = appState.builtinModelType === 'microduck' ? getMapRigSource() : null;
+    const rig =
+      appState.builtinModelType === 'orion'
+        ? getOrionMapRigSource()
+        : appState.builtinModelType === 'jumper'
+          ? getJumperMapRigSource()
+          : appState.builtinModelType === 'microduck'
+            ? (() => {
+                const m = getMapRigSource();
+                return m ? { ...m, yawOffsetRad: 0 } : null;
+              })()
+            : null;
     const sig =
+      appState.builtinModelType +
+      '_' +
       bodyCol +
       '_' +
       accentCol +
@@ -116,6 +134,7 @@ export function createDuck3dMapLayer(
         rigPairs.push([source, copy]);
         mesh.add(copy);
       }
+      mesh.rotation.y = rig.yawOffsetRad || 0;
       syncRig();
     }
     mesh.scale.setScalar(1);
@@ -177,6 +196,63 @@ export function createDuck3dMapLayer(
 
       originGroup = new THREE.Group();
       scene.add(originGroup);
+
+      // Cổng Checkpoint 3D phát sáng cho chế độ Đua Phố (render trực tiếp trong không gian 3D bản đồ)
+      checkpointGroup = new THREE.Group();
+      checkpointGroup.visible = false;
+      const pillarMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+        side: THREE.DoubleSide,
+      });
+      for (const ox of [-9.5, 9.5]) {
+        const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.3, 18, 12), pillarMat);
+        pillar.rotation.x = Math.PI / 2;
+        pillar.position.set(ox, 0, 9);
+        checkpointGroup.add(pillar);
+      }
+      cpActiveRing = new THREE.Mesh(
+        new THREE.TorusGeometry(9.5, 0.85, 10, 32),
+        new THREE.MeshBasicMaterial({
+          color: 0xfacc15,
+          transparent: true,
+          opacity: 0.92,
+          side: THREE.DoubleSide,
+        })
+      );
+      cpActiveRing.position.set(0, 0, 10.5);
+      checkpointGroup.add(cpActiveRing);
+
+      cpActiveBeacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.1, 4.8, 72, 16, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: 0x34d399,
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      cpActiveBeacon.rotation.x = Math.PI / 2;
+      cpActiveBeacon.position.set(0, 0, 36);
+      checkpointGroup.add(cpActiveBeacon);
+      originGroup.add(checkpointGroup);
+
+      cpPreviewGroup = new THREE.Group();
+      cpPreviewGroup.visible = false;
+      const previewRing = new THREE.Mesh(
+        new THREE.TorusGeometry(8.5, 0.55, 8, 28),
+        new THREE.MeshBasicMaterial({
+          color: 0xa78bfa,
+          transparent: true,
+          opacity: 0.55,
+          side: THREE.DoubleSide,
+        })
+      );
+      previewRing.position.set(0, 0, 8);
+      cpPreviewGroup.add(previewRing);
+      originGroup.add(cpPreviewGroup);
 
       // Bóng tiếp đất + vòng định hướng công nghệ dưới chân Vịt (nằm sát mặt đường z = 0.08m)
       groundShadowGroup = new THREE.Group();
@@ -398,6 +474,42 @@ export function createDuck3dMapLayer(
               ? 0x10b981
               : 0x38bdf8;
         ringMat.color.setHex(ringHex);
+      }
+
+      // Cập nhật vị trí Cổng Checkpoint 3D tương đối theo tọa độ mét quanh Vịt
+      if (checkpointGroup && cpPreviewGroup) {
+        const race = snap.race;
+        const curGate = race?.active ? race.checkpoints[race.currentIdx] : null;
+        if (curGate) {
+          const cosLat = Math.max(0.2, Math.cos((snap.lat * Math.PI) / 180));
+          const dxM = (curGate.lng - snap.lng) * 111320 * cosLat;
+          // Trục Y trong Mercator hướng về phía Nam, nên North = -dyM
+          const dyM = -(curGate.lat - snap.lat) * 111320;
+          checkpointGroup.visible = true;
+          checkpointGroup.position.set(dxM, dyM, 0);
+          if (cpActiveRing) {
+            cpActiveRing.rotation.z = nowMs * 0.0022;
+            const ringPulse = 1 + Math.sin(nowMs * 0.006) * 0.08;
+            cpActiveRing.scale.setScalar(ringPulse);
+          }
+          if (cpActiveBeacon) {
+            (cpActiveBeacon.material as THREE.MeshBasicMaterial).opacity =
+              0.18 + Math.sin(nowMs * 0.005) * 0.08;
+          }
+
+          const nextGate = race.checkpoints[race.currentIdx + 1];
+          if (nextGate) {
+            const nxM = (nextGate.lng - snap.lng) * 111320 * cosLat;
+            const nyM = -(nextGate.lat - snap.lat) * 111320;
+            cpPreviewGroup.visible = true;
+            cpPreviewGroup.position.set(nxM, nyM, 0);
+          } else {
+            cpPreviewGroup.visible = false;
+          }
+        } else {
+          checkpointGroup.visible = false;
+          cpPreviewGroup.visible = false;
+        }
       }
 
       renderer.resetState();

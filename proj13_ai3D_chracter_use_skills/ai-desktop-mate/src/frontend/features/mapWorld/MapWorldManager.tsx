@@ -50,8 +50,12 @@ import {
   resolveMapGeoStepWithWallSlide,
   setDuckMapRouteMotion,
   setDuckMapWasdMotion,
+  startMapCheckpointRace,
+  stopMapCheckpointRace,
+  toggleMapRollersBoost,
   triggerDuckMapJump,
   triggerDuckMapTreasureCollectFx,
+  triggerMapStreetSkill,
   type MapInfiltrationState,
   type MapWindowKind,
 } from './mapDuckBridge';
@@ -549,6 +553,92 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
     [deps]
   );
 
+  const handleToggleCheckpointRace = useCallback(
+    async (
+      kind: MapWindowKind,
+      center: { lng: number; lat: number },
+      bounds: { left: number; top: number; width: number; height: number },
+      zoom: number
+    ) => {
+      const inf = getMapInfiltrationState();
+      if (inf.race.active || inf.race.finished) {
+        stopMapCheckpointRace();
+        setActiveRoute(null);
+        deps.speakMessage('[CHECKPOINT RACE] Đã dừng đường đua Checkpoint.');
+        return;
+      }
+
+      const startGeo = inf.active && inf.duckGeo ? inf.duckGeo : center;
+      if (!inf.active || inf.windowId !== kind) {
+        enterMapInfiltration(kind, bounds, Math.max(zoom, 16.8), startGeo);
+      }
+
+      deps.speakMessage('[CHECKPOINT RACE] Đang tạo lộ trình đua 7 cổng trên đường phố thật...');
+      const cosLat = Math.max(0.2, Math.cos((startGeo.lat * Math.PI) / 180));
+      const ang1 = Math.random() * Math.PI * 2;
+      const dist1 = 360;
+      const midPt: LngLatPoint = {
+        lng: startGeo.lng + (Math.sin(ang1) * dist1) / (111320 * cosLat),
+        lat: startGeo.lat + (Math.cos(ang1) * dist1) / 111320,
+        label: 'Cổng giữa',
+      };
+      const ang2 = ang1 + 1.15;
+      const dist2 = 420;
+      const endPt: LngLatPoint = {
+        lng: startGeo.lng + (Math.sin(ang2) * dist2) / (111320 * cosLat),
+        lat: startGeo.lat + (Math.cos(ang2) * dist2) / 111320,
+        label: 'Đích Checkpoint',
+      };
+
+      const segA = await fetchOsrmStreetRoute(
+        { lng: startGeo.lng, lat: startGeo.lat, label: 'Xuất phát' },
+        midPt
+      );
+      const segB = await fetchOsrmStreetRoute(midPt, endPt);
+      const mergedCoords = [...segA.coordinates, ...segB.coordinates.slice(1)];
+      const totalDistM = segA.distanceM + segB.distanceM;
+
+      setActiveRoute({
+        from: { lng: startGeo.lng, lat: startGeo.lat, label: 'Xuất phát' },
+        to: endPt,
+        coordinates: mergedCoords,
+        distanceM: totalDistM,
+        durationSec: segA.durationSec + segB.durationSec,
+        fallback: segA.fallback && segB.fallback,
+      });
+
+      // Lấy 7 cổng phân bố đều dọc đường phố OSRM (bỏ điểm sát chân xuất phát)
+      const gateCount = 7;
+      const gates: Array<{ lng: number; lat: number }> = [];
+      if (mergedCoords.length >= gateCount + 2) {
+        for (let i = 1; i <= gateCount; i++) {
+          const idx = Math.min(
+            mergedCoords.length - 1,
+            Math.round((i / gateCount) * (mergedCoords.length - 1))
+          );
+          gates.push({ lng: mergedCoords[idx][0], lat: mergedCoords[idx][1] });
+        }
+      } else {
+        for (let i = 1; i <= gateCount; i++) {
+          const a = ang1 + (i / gateCount) * Math.PI * 1.4;
+          const r = 75 + i * 38;
+          gates.push({
+            lng: startGeo.lng + (Math.sin(a) * r) / (111320 * cosLat),
+            lat: startGeo.lat + (Math.cos(a) * r) / 111320,
+          });
+        }
+      }
+
+      const areaKey = `${startGeo.lat.toFixed(2)}_${startGeo.lng.toFixed(2)}`;
+      startMapCheckpointRace(gates, areaKey, totalDistM);
+      window.dispatchEvent(new CustomEvent('duck-map-focus-camera'));
+      deps.speakMessage(
+        `[CHECKPOINT RACE] BẮT ĐẦU! Chạy xuyên ${gates.length} cổng phát sáng (${formatDistanceVi(totalDistM)}) — giữ Shift hoặc bật Patin (R) để bứt tốc!`
+      );
+    },
+    [deps]
+  );
+
   // Đồng bộ vị trí khi user click điểm bất kỳ hoặc Vịt tự dạo trong Map
   useEffect(() => {
     registerMapDuckGeoSyncCallback((lng, lat, headingDeg, speedMps) => {
@@ -611,15 +701,20 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         adjustDuckFlightAltitude(climbDir, dt);
       }
 
-      const zoom = activeZoomRef.current || 15.8;
+      const zoom = activeZoomRef.current || 16.4;
+      const rollerBoost =
+        inf.travelStyle === 'walk' && inf.rollersActive ? 1.45 : 1.0;
       const baseMps =
         (inf.travelStyle === 'ironman' ? 58 : inf.travelStyle === 'santa' ? 42 : 24) *
+        rollerBoost *
         (shiftPressedRef.current ? 1.85 : 1.0);
       const zoomBoost = Math.max(0.55, Math.min(16, Math.pow(2, 15.8 - zoom)));
       const maxSpeedMps = baseMps * zoomBoost;
 
       const cur = inf.duckGeo || duckGeoRef.current;
-      const isSteer3DMode = inf.windowId === 'map3d' || inf.windowId === 'fpv';
+      // Mặc định dùng Camera-Relative WASD (W đi thẳng theo màn hình, A/D trái/phải trực quan);
+      // chỉ dùng Tank-Steer khi user chủ động bật 'Lái 3D' hoặc đang ở cửa sổ FPV.
+      const isSteer3DMode = inf.controlMode === 'steer' || inf.windowId === 'fpv';
 
       if (isSteer3DMode) {
         // Chế độ 3D chuẩn game: A/D rẽ trái-phải theo hướng mũi Vịt, W/S tiến-lùi
@@ -722,7 +817,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
           speedKmh: Math.abs(effectiveSpeed) * 3.6,
-          chase: false,
+          chase: inf.windowId === 'map3d',
         });
         checkTreasureCollision(nextLng, nextLat);
       }
@@ -750,6 +845,30 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
       if (ev.code === 'Space') {
         ev.preventDefault();
         triggerDuckMapJump();
+        return;
+      }
+      if (ev.code === 'KeyQ') {
+        ev.preventDefault();
+        triggerMapStreetSkill();
+        return;
+      }
+      if (ev.code === 'KeyR') {
+        ev.preventDefault();
+        void toggleMapRollersBoost();
+        return;
+      }
+      if (ev.code === 'KeyF') {
+        ev.preventDefault();
+        window.dispatchEvent(new CustomEvent('duck-map-focus-camera'));
+        return;
+      }
+      if (ev.code === 'BracketLeft' || ev.code === 'BracketRight') {
+        ev.preventDefault();
+        window.dispatchEvent(
+          new CustomEvent('duck-map-rotate-camera', {
+            detail: { deltaDeg: ev.code === 'BracketLeft' ? -45 : 45 },
+          })
+        );
         return;
       }
       if (!DRIVE_KEYS.has(ev.code)) return;
@@ -1379,6 +1498,7 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
             onClearRoute={handleClearRoute}
             onRouteToPoi={handleRouteToPoi}
             onToggleTreasureHunt={handleToggleTreasureHunt}
+            onToggleCheckpointRace={handleToggleCheckpointRace}
           />
         );
       })}

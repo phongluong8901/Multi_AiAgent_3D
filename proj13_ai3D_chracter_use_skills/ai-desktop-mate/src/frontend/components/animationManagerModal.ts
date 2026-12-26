@@ -40,7 +40,41 @@ const ICON_STOP = `<svg width="10" height="10" viewBox="0 0 24 24" fill="current
 const ICON_EDIT = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>`;
 const ICON_TRASH = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>`;
 const ICON_LINK = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>`;
-const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="34" height="34" viewBox="0 0 40 40" fill="none"><ellipse cx="20" cy="26" rx="11" ry="8" fill="#e2e8f0" stroke="#94a3b8" stroke-width="1.2"/><circle cx="21" cy="14" r="7" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.2"/><path d="M27 14 L33 15.5 L27 17 Z" fill="#f59e0b"/><circle cx="23" cy="12.5" r="1.4" fill="#0f172a"/><rect x="15" y="33" width="3" height="4" rx="1" fill="#f59e0b"/><rect x="22" y="33" width="3" height="4" rx="1" fill="#f59e0b"/></svg>`;
+// Isometric CAD SVG silhouettes matching real MuJoCo ONNX MicroDuck / Orion / Jumper (0 KB GIF overhead, 0% idle CPU)
+const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+  <!-- Neck & hips (dark slate) -->
+  <rect x="18" y="19" width="6" height="8" rx="1.5" fill="#334155"/>
+  <!-- Left & right legs + orange-gold feet -->
+  <rect x="11" y="29" width="5" height="6" rx="1.2" fill="#475569"/>
+  <rect x="24" y="29" width="5" height="6" rx="1.2" fill="#475569"/>
+  <path d="M10 34h8l1.2 4.5H10z" fill="#f59e0b" stroke="#ea580c" stroke-width="0.9"/>
+  <path d="M23 34h8.5l1.2 4.5H23z" fill="#fbbf24" stroke="#ea580c" stroke-width="0.9"/>
+  <!-- Boxy white CAD body -->
+  <rect x="13" y="23" width="16" height="9" rx="2" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1"/>
+  <rect x="24" y="24" width="5" height="7" rx="1" fill="#e2e8f0"/>
+  <!-- Boxy MicroDuck head -->
+  <rect x="12" y="5" width="20" height="13" rx="2.4" fill="#fffbeb" stroke="#cbd5e1" stroke-width="1"/>
+  <!-- Recessed dark visor cavity -->
+  <rect x="14" y="7" width="12" height="8.5" rx="1.4" fill="#64748b"/>
+  <!-- Signature square orange camera lens + dark pupil -->
+  <rect x="16" y="8" width="6.8" height="6.8" rx="1.2" fill="#fbbf24" stroke="#ea580c" stroke-width="1"/>
+  <rect x="17.8" y="9.8" width="3.2" height="3.2" rx="0.6" fill="#1e293b"/>
+  <!-- Orange lower beak lip -->
+  <path d="M12.5 16.5h19v2.6a1.4 1.4 0 0 1-1.4 1.4H13.9a1.4 1.4 0 0 1-1.4-1.4v-2.6z" fill="#f97316"/>
+</svg>`;
+
+const ORION_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+  <rect x="10" y="16" width="24" height="9" rx="3" fill="#e2e8f0" stroke="#38bdf8" stroke-width="1.2"/>
+  <rect x="13" y="13" width="7" height="3.5" rx="1" fill="#38bdf8"/>
+  <rect x="29" y="17.5" width="4" height="4" rx="1" fill="#0ea5e9"/>
+  <path d="M13 25l-2 11h3.5l2-11zM19 25l-1 11h3.2l1.2-11zM27 25l1 11h3.2l-1.2-11zM31 25l2 11h3.5l-2-11z" fill="#475569"/>
+</svg>`;
+
+const JUMPER_GLYPH = `<svg class="anim-duck-glyph" width="40" height="40" viewBox="0 0 44 44" fill="none" aria-hidden="true">
+  <path d="M12 22L5 17M32 22l7-5M11 26l-6 4M33 26l6 4M14 29l-4 7M30 29l4 7" stroke="#f87171" stroke-width="2.2" stroke-linecap="round"/>
+  <ellipse cx="22" cy="23" rx="11" ry="7.5" fill="#1e293b" stroke="#f87171" stroke-width="1.3"/>
+  <rect x="16" y="19.5" width="12" height="4.5" rx="2" fill="#38bdf8"/>
+</svg>`;
 
 const GROUP_LABEL: Record<ClipGroup, string> = {
   emotion: 'Cảm xúc & Xã hội',
@@ -632,9 +666,10 @@ function renderLibrary() {
       if (c.ledColor) tags.push('<span class="anim-tag-feat">LED</span>');
       if (c.soundCues && c.soundCues.length > 0) tags.push('<span class="anim-tag-feat">ÂM THANH</span>');
       if (c.recommendedLoop) tags.push('<span class="anim-tag-feat">LOOP</span>');
+      const glyphSvg = c.jumperSkill ? JUMPER_GLYPH : c.orionSkill ? ORION_GLYPH : DUCK_GLYPH;
       return `
       <div class="anim-clip-card grp-${c.group}${c.featured ? ' is-featured' : ''}" data-clip="${c.id}" style="animation-delay: ${Math.min(i, 20) * 20}ms">
-        <div class="anim-clip-stage ${GLYPH_ANIM[c.id] || 'g-hop'}">${DUCK_GLYPH}</div>
+        <div class="anim-clip-stage ${GLYPH_ANIM[c.id] || 'g-hop'}">${glyphSvg}</div>
         <div class="anim-clip-name">${esc(c.label)}</div>
         <div class="anim-clip-desc" title="${esc(c.phaseNote || c.description)}">${esc(c.description)}</div>
         ${tags.length ? `<div class="anim-clip-tags">${tags.join('')}</div>` : ''}

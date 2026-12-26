@@ -1,14 +1,24 @@
 import * as THREE from 'three';
 import { appState } from '../../../core/state';
 import {
+  createJumperCharacter,
+  createOrionCharacter,
+  isRealJumperMounted,
+  isRealMicroDuckMounted,
+  isRealOrionMounted,
   rigRoot,
   setMicroDuckRlMode,
-  isRealMicroDuckMounted,
+  setMicroDuckRollersMode,
+  triggerJumperAction,
+  triggerRealMicroDuckSkill,
+  triggerRealOrionSkill,
 } from '../../../characters/characterRig';
 import {
   isMicroDuckRlReady,
   preloadRlPolicy,
 } from '../../../physics/microduckRlEngine';
+import { initOrionIkEngine, isOrionIkReady } from '../../../physics/orionIkBridge';
+import { initJumperRlEngine, isJumperRlReady } from '../../../physics/jumperRlBridge';
 import { applyVrmScaleAndOffset, applyGlbScaleAndOffset } from '../../../characters/vrmManager';
 import { showJetpack, spawnDriftSmoke, spawnParticles, spawnShockwave } from '../../../core/particles';
 import { previewClip } from '../../../core/animationBinder';
@@ -38,6 +48,29 @@ export interface MapCameraProjectionContext {
   project: (lng: number, lat: number) => { x: number; y: number } | null;
 }
 
+export type MapControlMode = 'camera' | 'steer';
+export type MapRobotKind = 'microduck' | 'orion' | 'jumper';
+
+export interface MapCheckpointGate {
+  id: number;
+  lng: number;
+  lat: number;
+  passed: boolean;
+}
+
+export interface MapRaceSnapshot {
+  active: boolean;
+  finished: boolean;
+  checkpoints: MapCheckpointGate[];
+  currentIdx: number;
+  elapsedSec: number;
+  bestSec: number | null;
+  areaKey: string;
+  nextDistM: number;
+  nextBearingDeg: number;
+  totalDistM: number;
+}
+
 export interface MapInfiltrationState {
   active: boolean;
   windowId: MapWindowKind | null;
@@ -49,6 +82,7 @@ export interface MapInfiltrationState {
   manualScale: number;
   autoRoamInMap: boolean;
   chaseCamera: boolean;
+  controlMode: MapControlMode;
   flyWithRocket: boolean;
   travelStyle: DuckTravelStyle;
   routeFollowing: boolean;
@@ -62,6 +96,9 @@ export interface MapInfiltrationState {
   wallCollisionEnabled: boolean;
   wallBlocked: boolean;
   onnxActive: boolean;
+  activeRobot: MapRobotKind;
+  rollersActive: boolean;
+  race: MapRaceSnapshot;
 }
 
 export interface MapDuckLayerSnapshot {
@@ -76,8 +113,10 @@ export interface MapDuckLayerSnapshot {
   boostActive: boolean;
   wallBlocked: boolean;
   onnxActive: boolean;
+  activeRobot: MapRobotKind;
   travelStyle: DuckTravelStyle;
   scaleFactor: number;
+  race: MapRaceSnapshot;
 }
 
 export interface MapDuckPose3D {
@@ -88,17 +127,58 @@ export interface MapDuckPose3D {
   visibleInViewport: boolean;
 }
 
+const RACE_BEST_STORAGE_KEY = 'mate_map_race_best_v1';
+
+function createEmptyRaceState(): MapRaceSnapshot {
+  return {
+    active: false,
+    finished: false,
+    checkpoints: [],
+    currentIdx: 0,
+    elapsedSec: 0,
+    bestSec: null,
+    areaKey: '',
+    nextDistM: 0,
+    nextBearingDeg: 0,
+    totalDistM: 0,
+  };
+}
+
+function loadRaceBestSec(areaKey: string): number | null {
+  try {
+    const raw = localStorage.getItem(RACE_BEST_STORAGE_KEY);
+    if (!raw) return null;
+    const map = JSON.parse(raw) as Record<string, number>;
+    const val = map[areaKey];
+    return typeof val === 'number' && Number.isFinite(val) && val > 1 ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveRaceBestSec(areaKey: string, sec: number) {
+  try {
+    const raw = localStorage.getItem(RACE_BEST_STORAGE_KEY);
+    const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+    map[areaKey] = Number(sec.toFixed(2));
+    localStorage.setItem(RACE_BEST_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage errors
+  }
+}
+
 const mapState: MapInfiltrationState = {
   active: false,
   windowId: null,
   bounds: null,
-  zoom: 15.8,
+  zoom: 16.6,
   cameraBearing: 0,
   cameraPitch: 0,
   autoScaleByZoom: true,
   manualScale: 0.72,
   autoRoamInMap: false,
   chaseCamera: true,
+  controlMode: 'camera',
   flyWithRocket: false,
   travelStyle: 'walk',
   routeFollowing: false,
@@ -112,6 +192,9 @@ const mapState: MapInfiltrationState = {
   wallCollisionEnabled: true,
   wallBlocked: false,
   onnxActive: false,
+  activeRobot: 'microduck',
+  rollersActive: false,
+  race: createEmptyRaceState(),
 };
 
 let savedDesktopScale = 1.0;
@@ -125,6 +208,7 @@ let manualFlightOffsetM = 0;
 let wallBumpTimer = 0;
 let wallStuckSec = 0;
 let lastWallBonkMs = 0;
+let raceNotifyAccumSec = 0;
 let currentProjectedVisible = true;
 let activeProjector: MapCameraProjectionContext['project'] | null = null;
 let buildingChecker: ((lng: number, lat: number) => boolean) | null = null;
@@ -157,6 +241,10 @@ function notifyListeners() {
     bounds: mapState.bounds ? { ...mapState.bounds } : null,
     duckGeo: mapState.duckGeo ? { ...mapState.duckGeo } : null,
     targetGeo: mapState.targetGeo ? { ...mapState.targetGeo } : null,
+    race: {
+      ...mapState.race,
+      checkpoints: mapState.race.checkpoints.map((c) => ({ ...c })),
+    },
   };
   listeners.forEach((fn) => fn(snap));
 }
@@ -175,15 +263,217 @@ export function registerMapDuckGeoSyncCallback(
   geoBroadcastCb = cb;
 }
 
-function isMicroDuckOnnxLive(): boolean {
+function resolveActiveMapRobot(): MapRobotKind {
+  if (appState.builtinModelType === 'orion') return 'orion';
+  if (appState.builtinModelType === 'jumper') return 'jumper';
+  return 'microduck';
+}
+
+function isActiveRobotPhysicsLive(): boolean {
+  if (appState.currentVrm || appState.currentGlbScene) return false;
+  if (appState.builtinModelType === 'orion') {
+    return isRealOrionMounted() && isOrionIkReady();
+  }
+  if (appState.builtinModelType === 'jumper') {
+    return isRealJumperMounted() && isJumperRlReady();
+  }
   return (
     appState.builtinModelType === 'microduck' &&
-    !appState.currentVrm &&
-    !appState.currentGlbScene &&
     appState.microduckRlMode &&
     isRealMicroDuckMounted() &&
     isMicroDuckRlReady()
   );
+}
+
+function isMicroDuckOnnxLive(): boolean {
+  return isActiveRobotPhysicsLive();
+}
+
+export function setDuckMapControlMode(mode: MapControlMode) {
+  mapState.controlMode = mode;
+  notifyListeners();
+  speak(
+    mode === 'camera'
+      ? '[MAP VIEW] Chế độ Theo Góc Nhìn: W/A/S/D đi đúng theo hướng màn hình hiện tại (kéo chuột xoay tự do).'
+      : '[MAP VIEW] Chế độ Lái 3D: W/S tiến-lùi, A/D bẻ lái theo mũi nhân vật.'
+  );
+}
+
+export function switchMapRobotCharacter(target: MapRobotKind) {
+  appState.currentVrm = null;
+  appState.currentGlbScene = null;
+  appState.builtinModelType = target;
+  localStorage.setItem('mate_active_character_type', target);
+  if (target === 'orion') {
+    if (!isOrionIkReady()) {
+      void initOrionIkEngine().then((ok) => {
+        if (ok && appState.builtinModelType === 'orion') {
+          createOrionCharacter();
+          mapState.activeRobot = 'orion';
+          mapState.onnxActive = isActiveRobotPhysicsLive();
+          notifyListeners();
+        }
+      });
+    } else {
+      createOrionCharacter();
+    }
+    speak('[MAP ROBOT] Đã đưa Orion Robot Dog (4 chân IK) vào đường phố 3D!');
+  } else if (target === 'jumper') {
+    if (!isJumperRlReady()) {
+      void initJumperRlEngine().then((ok) => {
+        if (ok && appState.builtinModelType === 'jumper') {
+          createJumperCharacter();
+          mapState.activeRobot = 'jumper';
+          mapState.onnxActive = isActiveRobotPhysicsLive();
+          notifyListeners();
+        }
+      });
+    } else {
+      createJumperCharacter();
+    }
+    speak('[MAP ROBOT] Đã đưa Jumper Crab (6 chân ONNX 22-DoF) vào đường phố 3D!');
+  } else {
+    setMicroDuckRlMode(true);
+    void preloadRlPolicy('velocity');
+    void preloadRlPolicy('running');
+    void preloadRlPolicy('stand');
+    speak('[MAP ROBOT] Đã đưa MicroDuck MuJoCo ONNX vào đường phố 3D!');
+  }
+  mapState.activeRobot = target;
+  mapState.rollersActive = target === 'microduck' && appState.microduckRollersMode;
+  mapState.onnxActive = isActiveRobotPhysicsLive();
+  window.dispatchEvent(new CustomEvent('duck-avatar-changed', { detail: { type: target } }));
+  notifyListeners();
+}
+
+export function triggerMapStreetSkill() {
+  if (!mapState.active) return;
+  const robot = resolveActiveMapRobot();
+  if (robot === 'orion') {
+    if (!triggerRealOrionSkill('dance', 2.8)) {
+      triggerRealOrionSkill('spin', 2.4);
+    }
+    speak('[MAP SKILL] Orion đang diễn điệu nhảy giữa phố!');
+    return;
+  }
+  if (robot === 'jumper') {
+    triggerJumperAction('dance_crab', 3.0);
+    speak('[MAP SKILL] Jumper Crab đang nhảy điệu cua giữa ngã tư!');
+    return;
+  }
+  // MicroDuck ONNX street stunt!
+  if (!triggerRealMicroDuckSkill('backflip_circle', 2.4)) {
+    previewClip('front_flip');
+  }
+  speak('[MAP SKILL] MicroDuck ONNX lộn ngược giữa phố!');
+}
+
+export async function toggleMapRollersBoost(): Promise<boolean> {
+  if (!mapState.active) return false;
+  if (resolveActiveMapRobot() !== 'microduck') {
+    speak('[PATIN] Bánh xe Patin chỉ hỗ trợ cho MicroDuck ONNX.');
+    return false;
+  }
+  const next = !appState.microduckRollersMode;
+  const ok = await setMicroDuckRollersMode(next);
+  mapState.rollersActive = appState.microduckRollersMode;
+  notifyListeners();
+  if (ok) {
+    speak(
+      next
+        ? '[PATIN] Đã bật Bánh Xe Patin — tốc độ lướt phố tăng +45%!'
+        : '[PATIN] Đã tắt Bánh Xe Patin — quay về chân phẳng.'
+    );
+  }
+  return ok;
+}
+
+export function startMapCheckpointRace(
+  gates: Array<{ lng: number; lat: number }>,
+  areaKey: string,
+  totalDistM: number
+) {
+  if (gates.length < 2) return;
+  const checkpoints: MapCheckpointGate[] = gates.map((g, i) => ({
+    id: i + 1,
+    lng: g.lng,
+    lat: g.lat,
+    passed: false,
+  }));
+  const cur = mapState.duckGeo || gates[0];
+  const nextDist = haversineDistanceMeters(cur.lng, cur.lat, checkpoints[0].lng, checkpoints[0].lat);
+  const nextBearing = computeBearingDeg(cur.lng, cur.lat, checkpoints[0].lng, checkpoints[0].lat);
+  mapState.race = {
+    active: true,
+    finished: false,
+    checkpoints,
+    currentIdx: 0,
+    elapsedSec: 0,
+    bestSec: loadRaceBestSec(areaKey),
+    areaKey,
+    nextDistM: nextDist,
+    nextBearingDeg: nextBearing,
+    totalDistM,
+  };
+  raceNotifyAccumSec = 0;
+  playSuccessChimeSound();
+  notifyListeners();
+}
+
+export function stopMapCheckpointRace() {
+  if (!mapState.race.active && !mapState.race.finished) return;
+  mapState.race = createEmptyRaceState();
+  notifyListeners();
+}
+
+function updateCheckpointRaceProgress(lng: number, lat: number, dt: number) {
+  const race = mapState.race;
+  if (!race.active || race.finished) return;
+  race.elapsedSec += dt;
+  const target = race.checkpoints[race.currentIdx];
+  if (!target) return;
+
+  const dist = haversineDistanceMeters(lng, lat, target.lng, target.lat);
+  race.nextDistM = dist;
+  race.nextBearingDeg = computeBearingDeg(lng, lat, target.lng, target.lat);
+
+  if (dist <= 22) {
+    target.passed = true;
+    race.currentIdx += 1;
+    playSuccessChimeSound();
+    const s = appState.modelScale || 0.72;
+    spawnParticles(appState.posX, appState.posY - 36 * s, 20, 0x38bdf8);
+    spawnShockwave(appState.posX, appState.posY, 0x34d399);
+
+    if (race.currentIdx >= race.checkpoints.length) {
+      race.finished = true;
+      race.active = false;
+      const finalSec = race.elapsedSec;
+      const isNewRecord = race.bestSec === null || finalSec < race.bestSec;
+      if (isNewRecord) {
+        race.bestSec = finalSec;
+        saveRaceBestSec(race.areaKey, finalSec);
+      }
+      spawnParticles(appState.posX, appState.posY - 56 * s, 36, 0xfacc15);
+      speak(
+        `[CHECKPOINT RACE] Cán đích sau ${finalSec.toFixed(1)}s!${isNewRecord ? ' Kỷ lục cá nhân MỚI!' : ` (Kỷ lục: ${race.bestSec?.toFixed(1)}s)`}`
+      );
+      notifyListeners();
+      return;
+    } else {
+      const nxt = race.checkpoints[race.currentIdx];
+      race.nextDistM = haversineDistanceMeters(lng, lat, nxt.lng, nxt.lat);
+      race.nextBearingDeg = computeBearingDeg(lng, lat, nxt.lng, nxt.lat);
+      notifyListeners();
+      return;
+    }
+  }
+
+  raceNotifyAccumSec += dt;
+  if (raceNotifyAccumSec >= 0.12) {
+    raceNotifyAccumSec = 0;
+    notifyListeners();
+  }
 }
 
 function getDuckCollisionRadiusMeters(): number {
@@ -333,10 +623,23 @@ export function triggerDuckMapJump() {
     manualFlightOffsetM = Math.min(180, manualFlightOffsetM + 18);
     return;
   }
-  if (mapState.altitudeM <= 1.2) {
-    duckVelZ = 22;
+  const curRoof =
+    activeBuildingCollider && mapState.duckGeo
+      ? activeBuildingCollider.getRoofAltitudeAt(mapState.duckGeo.lng, mapState.duckGeo.lat)
+      : 0;
+  const groundRef = mapState.altitudeM >= curRoof - 2.5 ? curRoof : 0;
+  if (mapState.altitudeM <= groundRef + 1.5) {
+    // Đủ lực nhảy vọt leo lên nóc tòa nhà thấp (<= 16m) nếu nhảy từ mép tường!
+    duckVelZ = 34;
     appState.setExpression('surprised', 0.9);
-    previewClip('hop');
+    const robot = resolveActiveMapRobot();
+    if (robot === 'orion') {
+      triggerRealOrionSkill('hop', 1.2);
+    } else if (robot === 'jumper') {
+      triggerJumperAction('jump', 1.3);
+    } else if (!triggerRealMicroDuckSkill('high_jump', 1.25)) {
+      previewClip('hop');
+    }
   }
 }
 
@@ -371,8 +674,10 @@ export function getMapDuckLayerSnapshot(): MapDuckLayerSnapshot | null {
     boostActive: mapState.boostActive,
     wallBlocked: mapState.wallBlocked || wallBumpTimer > 0.05,
     onnxActive: onnxLive,
+    activeRobot: resolveActiveMapRobot(),
     travelStyle: mapState.travelStyle,
     scaleFactor,
+    race: mapState.race,
   };
 }
 
@@ -513,6 +818,8 @@ export function enterMapInfiltration(
     void preloadRlPolicy('running');
     void preloadRlPolicy('stand');
   }
+  mapState.activeRobot = resolveActiveMapRobot();
+  mapState.rollersActive = mapState.activeRobot === 'microduck' && appState.microduckRollersMode;
   mapState.onnxActive = isMicroDuckOnnxLive();
 
   // Tránh spawn kẹt bên trong tường tòa nhà: đẩy mượt ra mặt phố gần nhất
@@ -574,6 +881,7 @@ export function exitMapInfiltration(announce = true) {
   mapState.boostActive = false;
   mapState.wallBlocked = false;
   mapState.onnxActive = false;
+  mapState.race = createEmptyRaceState();
   duckVelZ = 0;
   manualFlightOffsetM = 0;
   wallBumpTimer = 0;
@@ -800,9 +1108,21 @@ export function stepDuckMapInfiltration(delta: number): boolean {
   }
 
   const onnxNow = isMicroDuckOnnxLive();
-  if (onnxNow !== mapState.onnxActive) {
+  const robotNow = resolveActiveMapRobot();
+  const rollersNow = robotNow === 'microduck' && appState.microduckRollersMode;
+  if (
+    onnxNow !== mapState.onnxActive ||
+    robotNow !== mapState.activeRobot ||
+    rollersNow !== mapState.rollersActive
+  ) {
     mapState.onnxActive = onnxNow;
+    mapState.activeRobot = robotNow;
+    mapState.rollersActive = rollersNow;
     notifyListeners();
+  }
+
+  if (mapState.duckGeo && mapState.race.active) {
+    updateCheckpointRaceProgress(mapState.duckGeo.lng, mapState.duckGeo.lat, delta);
   }
 
   if (wallBumpTimer > 0) {
@@ -877,18 +1197,33 @@ export function stepDuckMapInfiltration(delta: number): boolean {
       appState.setState('IDLE');
       notifyListeners();
     } else {
-      const targetBearing = computeBearingDeg(
+      const rawBearing = computeBearingDeg(
         mapState.duckGeo.lng,
         mapState.duckGeo.lat,
         mapState.targetGeo.lng,
         mapState.targetGeo.lat
       );
+      // Local Pathfinding: tự lách vòng qua góc tòa nhà khi gặp tường!
+      let targetBearing = rawBearing;
+      if (activeBuildingCollider && mapState.wallCollisionEnabled && !isFly) {
+        const smart = activeBuildingCollider.computeSmartSteerHeading(
+          mapState.duckGeo.lng,
+          mapState.duckGeo.lat,
+          rawBearing,
+          mapState.duckHeadingDeg,
+          getDuckCollisionRadiusMeters(),
+          mapState.altitudeM
+        );
+        targetBearing = smart.headingDeg;
+      }
       mapState.duckHeadingDeg = lerpAngleDeg(
         mapState.duckHeadingDeg,
         targetBearing,
         Math.min(1, delta * 9)
       );
-      const stepM = speedMps * delta;
+      const rollerMul =
+        !isFly && mapState.activeRobot === 'microduck' && appState.microduckRollersMode ? 1.45 : 1.0;
+      const stepM = speedMps * rollerMul * delta;
       const rad = (mapState.duckHeadingDeg * Math.PI) / 180;
       const cosLat = Math.max(0.2, Math.cos((mapState.duckGeo.lat * Math.PI) / 180));
       const candLat = Math.max(
@@ -951,10 +1286,19 @@ export function stepDuckMapInfiltration(delta: number): boolean {
       const angle = Math.random() * Math.PI * 2;
       const roamRadiusM = 55 + Math.random() * 95;
       const cosLat = Math.max(0.2, Math.cos((mapState.duckGeo.lat * Math.PI) / 180));
-      mapState.targetGeo = {
-        lng: mapState.duckGeo.lng + (Math.sin(angle) * roamRadiusM) / (111320 * cosLat),
-        lat: mapState.duckGeo.lat + (Math.cos(angle) * roamRadiusM) / 111320,
-      };
+      let candLng = mapState.duckGeo.lng + (Math.sin(angle) * roamRadiusM) / (111320 * cosLat);
+      let candLat = mapState.duckGeo.lat + (Math.cos(angle) * roamRadiusM) / 111320;
+      if (activeBuildingCollider && mapState.wallCollisionEnabled) {
+        const safe = activeBuildingCollider.findNearestOpenPoint(
+          candLng,
+          candLat,
+          getDuckCollisionRadiusMeters(),
+          0
+        );
+        candLng = safe.lng;
+        candLat = safe.lat;
+      }
+      mapState.targetGeo = { lng: candLng, lat: candLat };
       appState.setState(isFly ? 'FLYING_ROCKET' : 'WALKING');
     }
   }
