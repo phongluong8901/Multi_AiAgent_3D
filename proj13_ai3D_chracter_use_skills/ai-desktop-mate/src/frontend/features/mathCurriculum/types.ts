@@ -11,6 +11,7 @@ export type MathDifficulty = 'basic' | 'advanced' | 'olympiad';
 export type MathCameraPreset = '3d' | 'front' | 'top';
 export type MathTopicId =
   | 'all'
+  | 'school_basics'
   | 'triangle'
   | 'circle'
   | 'rectangle'
@@ -71,6 +72,7 @@ export interface MathProofSpec {
 }
 
 export interface MathFormulaEntry {
+  solution?: import('./theoremProofs').ProofSet;
   derivation?: string[];
   name: string;
   tex: string;

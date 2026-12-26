@@ -1,4 +1,4 @@
-/** Bài ứng dụng dùng cùng một biểu thức cho đề, đáp án, ví dụ và bề mặt tương tác. */
+/** Bài ứng dụng dùng cùng một biểu thức cho đề, đáp án, ví dụ và hình tương tác. */
 import { evaluate, parseExpression } from './expression';
 import type { MathLessonItem, MathParamDef } from './types';
 import type { MathStepProblem } from './mathStepSolverEngine';
@@ -109,6 +109,6 @@ export const applied = source.split('\n').map(row=>{
       hint1:why,hint2:therefore,hint3:'$F(x,y)='+tex+'$ nên $F('+x+','+y+') \\approx '+answer+'$.',
     };
   }
-  return {lesson,template:{id:key,category,difficulty,build}};
+  return {lesson,result,template:{id:key,category,difficulty,build}};
 });
 

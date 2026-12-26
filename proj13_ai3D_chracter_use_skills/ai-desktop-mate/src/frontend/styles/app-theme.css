@@ -598,6 +598,121 @@ body.app-theme-light .vital-label {
   color: #475569 !important;
 }
 
+/* Redesigned Animation Manager Hub (Light Mode) */
+body.app-theme-light .anim-sticky-controls,
+body.app-theme-light .anim-lib-toolbar {
+  background: rgba(248, 250, 252, 0.96) !important;
+  border-bottom-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+body.app-theme-light .anim-actions-search-bar {
+  background: #ffffff !important;
+  border-color: rgba(37, 99, 235, 0.28) !important;
+}
+
+body.app-theme-light .anim-actions-search-bar input[type='search'] {
+  color: #0f172a !important;
+  border: none !important;
+  background: transparent !important;
+}
+
+body.app-theme-light .anim-cat-pill,
+body.app-theme-light .anim-lib-filters button {
+  background: #f1f5f9 !important;
+  border-color: rgba(15, 23, 42, 0.14) !important;
+  color: #334155 !important;
+}
+
+body.app-theme-light .anim-cat-pill.active,
+body.app-theme-light .anim-lib-filters button.active {
+  background: #2563eb !important;
+  border-color: #1d4ed8 !important;
+  color: #ffffff !important;
+}
+
+body.app-theme-light .anim-recent-strip {
+  background: rgba(238, 242, 255, 0.85) !important;
+  border-color: rgba(99, 102, 241, 0.25) !important;
+}
+
+body.app-theme-light .anim-recent-title {
+  color: #4338ca !important;
+}
+
+body.app-theme-light .anim-recent-chip {
+  background: #ffffff !important;
+  border-color: rgba(99, 102, 241, 0.32) !important;
+  color: #312e81 !important;
+}
+
+body.app-theme-light .anim-group-tag,
+body.app-theme-light .anim-summary-chevron {
+  background: #f1f5f9 !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #475569 !important;
+}
+
+body.app-theme-light .anim-sub-label {
+  color: #64748b !important;
+}
+
+body.app-theme-light .anim-lbl-emerald { color: #047857 !important; }
+body.app-theme-light .anim-lbl-cyan { color: #0369a1 !important; }
+body.app-theme-light .anim-lbl-amber { color: #b45309 !important; }
+body.app-theme-light .anim-lbl-violet { color: #6d28d9 !important; }
+body.app-theme-light .anim-lbl-rose { color: #be123c !important; }
+
+body.app-theme-light #anim-pane-actions .action-btn.tone-emerald {
+  background: #ecfdf5 !important;
+  border-color: rgba(16, 185, 129, 0.4) !important;
+  color: #065f46 !important;
+}
+body.app-theme-light #anim-pane-actions .action-btn.tone-cyan {
+  background: #f0f9ff !important;
+  border-color: rgba(14, 165, 233, 0.4) !important;
+  color: #075985 !important;
+}
+body.app-theme-light #anim-pane-actions .action-btn.tone-blue {
+  background: #eff6ff !important;
+  border-color: rgba(59, 130, 246, 0.4) !important;
+  color: #1e40af !important;
+}
+body.app-theme-light #anim-pane-actions .action-btn.tone-amber {
+  background: #fffbeb !important;
+  border-color: rgba(245, 158, 11, 0.45) !important;
+  color: #92400e !important;
+}
+body.app-theme-light #anim-pane-actions .action-btn.tone-violet {
+  background: #faf5ff !important;
+  border-color: rgba(168, 85, 247, 0.4) !important;
+  color: #5b21b6 !important;
+}
+body.app-theme-light #anim-pane-actions .action-btn.tone-rose {
+  background: #fff1f2 !important;
+  border-color: rgba(244, 63, 94, 0.4) !important;
+  color: #9f1239 !important;
+}
+body.app-theme-light .anim-clip-card,
+body.app-theme-light .anim-form-card,
+body.app-theme-light .anim-bind-row,
+body.app-theme-light .anim-log-row {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  color: #0f172a !important;
+}
+body.app-theme-light .anim-clip-name,
+body.app-theme-light .anim-bind-key {
+  color: #0f172a !important;
+}
+body.app-theme-light .anim-clip-desc,
+body.app-theme-light .anim-bind-sub,
+body.app-theme-light .anim-dim {
+  color: #475569 !important;
+}
+body.app-theme-light .anim-clip-stage {
+  background: #f1f5f9 !important;
+}
+
 body.app-theme-light .dash-value,
 body.app-theme-light .mood-val {
   color: #0f172a !important;

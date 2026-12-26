@@ -825,7 +825,7 @@ export const COMPLETE_FOUNDATION_EXPANSION_LESSONS: MathLessonItem[] = [
       { name: 'Tổng hệ số & Hệ số tự do', tex: 'a_0 = P(0); \\quad \\sum a_i = P(1); \\quad \\sum a_{\\text{chẵn}} = \\frac{P(1)+P(-1)}{2}' },
       { name: 'Phép nhân đa thức phân phối', tex: '(A + B)(C + D) = AC + AD + BC + BD' },
       { name: 'Định lý chia đa thức có dư', tex: 'P(x) = B(x)\\cdot Q(x) + R(x), \\quad \\deg R < \\deg B' },
-      { name: 'Kiểm tra nghiệm nguyên của đa thức hệ số nguyên', tex: 'x_0 \\in \\mathbb{Z},\\; P(x_0) = 0 \\implies x_0 \\mid a_0', level: 'advanced' },
+      { name: 'Kiểm tra nghiệm nguyên của đa thức hệ số nguyên', tex: '0\\ne x_0\\in\\mathbb Z,\\;P(x_0)=0\\implies x_0\\mid a_0', level: 'advanced' },
     ],
     pitfalls: [
       'Xác định nhầm bậc đa thức trước khi thu gọn các đơn thức đồng dạng (nếu hạng tử bậc cao nhất triệt tiêu thành $0$ thì bậc sẽ giảm!).',

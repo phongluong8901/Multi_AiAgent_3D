@@ -119,6 +119,10 @@ family(["g5-geo-triangle-area|Chứng minh S = p · r (Chia 3 tam giác tâm n�
  if([15,18,19,28].includes(k)){const ext=k===15,U=ext?J:I,t=ext?S/(s-a):r;dot(U,ext?'Iₐ':'I');g.circle(U,t,purple);
   if(dist(N,U)>1e-7)dot(mix(N,U,R/(2*dist(N,U))),'F');
   if(k===28)g.circle(T,R);
+  if(k===19){
+    g.edge(N,I,amber);const d=dist(N,I);
+    return ['NI = '+fmt(d)+' · R/2 − r = '+fmt(R/2-r),'F là tiếp điểm. Độ lệch |NI − (R/2 − r)| = '+fmt(Math.abs(d-R/2+r))+'.'];
+  }
   return ['Khoảng cách hai tâm = '+fmt(dist(N,U)),ext?'Tiếp xúc ngoài khi NIₐ = R/2 + rₐ.':'Tiếp xúc trong khi NI = R/2 − r.'];
  }
  return [k===12?'GH = 2GO = '+fmt(dist(G,H)):'Bán kính 9 điểm = '+fmt(R/2),'N là trung điểm OH, G nằm trên đường Euler.'];

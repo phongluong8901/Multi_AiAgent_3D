@@ -63,9 +63,7 @@ family(["trans-trig-substitution|Thế Hyperbolic khi x² - y² = 1",
 });
 family(["g12-alg-hyperbolic-series|Chuỗi Fourier Sóng vuông & Tổng hợp Epicycle",
   "stem-calc-fourier-fft|Chuỗi Fourier dạng thực (chu kỳ 2π)",
-  "stem-calc-fourier-fft|Chuỗi Fourier dạng phức gọn đẹp",
-  ["stem-calc-fourier-fft|Biến đổi Fourier liên tục (FT & IFT)",'x']],['Bậc n',1,9,4],['Vị trí',-3,3,1,.1],(g,n,x,k)=>{
- if(k===3){chart(g,[t=>Math.exp(-t*t),t=>sqrt(pi)*Math.exp(-t*t/4)],-3,3,x,['f','F']);return ['Biến đổi Gauss','Quy ước hạt nhân exp(−iωt), biến đổi của exp(−t²).'];}
+  "stem-calc-fourier-fft|Chuỗi Fourier dạng phức gọn đẹp"],['Bậc n',1,9,4],['Vị trí',-3,3,1,.1],(g,n,x,k)=>{
  const f=(t:number)=>series(n,i=>k===0?4/pi*sin((2*i+1)*t)/(2*i+1):k===1?cos((i+1)*t)/(i+1)**2:sin((i+1)*t)/(i+1)).reduce((s,v)=>s+v,0);
  chart(g,k?[f]:[f,t=>Math.sign(t)],-pi,pi,x,['S','Dấu']);
  return ['Sₙ = '+fmt(f(x)),['Tổng các họa âm lẻ tiến gần sóng vuông.','Hệ số cos bậc k bằng 1/k².','Ghép hai mũ phức liên hợp để thu sin(kt)/k.'][k]];

@@ -1,14 +1,15 @@
+import { theoremProofs, type ProofSet } from './theoremProofs';
+import { specificReasoning } from './specificReasoning';
 import { extendedProofs } from './olympiadProofs';
 import { discreteRow, proofFor } from './discreteModels';
 import { foundationProofs } from './foundationProofs';
 import { polynomialProof } from './formulaAlgebra';
 import type { MathFormulaEntry, MathLessonItem } from './types';
 
-export interface ResolvedFormulaProof {
+export interface ResolvedFormulaProof extends ProofSet {
   guide?: boolean;
+  outline?: boolean;
 
-  method: string;
-  steps: string[];
   qedTeX: string;
 }
 
@@ -16,6 +17,15 @@ export function resolveSubFormulaProof(
   lesson: MathLessonItem,
   entry: MathFormulaEntry
 ): ResolvedFormulaProof {
+  const key=lesson.id+'|'+entry.name;
+  const full=entry.solution??theoremProofs[key];
+  if(full)return {...full,qedTeX:entry.tex};
+  const dedicated=specificReasoning[key];
+  if(dedicated){
+    const outline=dedicated.startsWith('?');
+    const steps=dedicated.slice(outline?1:0).split(/(?<=\.)\|/);
+    return {outline,method:(outline?'Lược đồ · ':'Lập luận · ')+entry.name,steps,qedTeX:entry.tex};
+  }
   if(entry.derivation)return {method:entry.name,steps:entry.derivation,qedTeX:entry.tex};
   const extended=extendedProofs[lesson.id+'|'+entry.name];
   if(extended)return {...extended,qedTeX:entry.tex};
@@ -483,24 +493,16 @@ export function resolveSubFormulaProof(
       qedTeX: entry.tex,
     };
   }
-  if (nameLow.includes('dirichlet') && nameLow.includes('cấp số cộng')) {
-    return {
-      method: 'Hàm L-Dirichlet & Khai triển tích Euler (Giải tích Số học)',
-      steps: [
-        'Sử dụng tính trực giao của các đặc trưng Dirichlet $\\chi \\pmod d$ để tách tổng $\\sum_{p \\equiv a \\pmod d} p^{-s}$ theo $\\ln L(s, \\chi)$.',
-        'Chứng minh $L(1, \\chi) \\ne 0$ với mọi $\\chi \\ne \\chi_0$, trong khi $L(s, \\chi_0)$ phân kỳ khi $s \\to 1^+$, suy ra có vô hạn số nguyên tố $p \\equiv a \\pmod d$.',
-      ],
-      qedTeX: entry.tex,
-    };
-  }
+
   if (nameLow.includes('cauchy-davenport')) {
     return {
-      method: 'Phương pháp đa thức (Combinatorial Nullstellensatz trên F_p)',
+      method: 'Đếm giao và áp dụng Nullstellensatz tổ hợp',
       steps: [
-        'Giả sử phản chứng $|A + B| \\le |A| + |B| - 2 < p$, xét đa thức $P(x, y) = \\prod_{c \\in A + B} (x + y - c)$ có bậc nhỏ hơn $|A| + |B| - 1$.',
-        'Triệt tiêu trên $A \\times B$ nhưng hệ số đơn thức dẫn đầu $x^{|A|-1}y^{|B|-1}$ khác $0$ trong $\\mathbb{F}_p$, mâu thuẫn với định lý Alon!',
-      ],
-      qedTeX: entry.tex,
+        'Xét A, B khác rỗng trong trường có p phần tử, p nguyên tố. Nếu |A|+|B|>p thì A và t−B luôn giao nhau với mọi t, nên A+B là cả trường.',
+        'Nếu |A|+|B|≤p, đặt m=|A|−1 và n=|B|−1. Giả sử |A+B|≤m+n. Bổ sung phần tử để có tập C chứa A+B và có đúng m+n phần tử.',
+        'Đa thức P(X,Y)=∏_{c∈C}(X+Y−c) triệt tiêu trên A×B. Hệ số của X^m Y^n là C(m+n,m) khác 0 modulo p vì m+n<p.',
+        'Bậc P bằng m+n. Theo Nullstellensatz tổ hợp, P không thể triệt tiêu trên tích hai tập có kích thước m+1 và n+1. Mâu thuẫn.',
+      ],qedTeX:entry.tex,
     };
   }
   if (nameLow.includes('pt hàm cauchy') || nameLow.includes('phương trình hàm cauchy')) {

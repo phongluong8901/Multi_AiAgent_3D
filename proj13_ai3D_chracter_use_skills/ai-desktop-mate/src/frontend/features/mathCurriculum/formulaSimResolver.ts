@@ -1,6 +1,7 @@
 import './angleAndCalculusScenes';
 import './matrixScenes';
 import './statisticScenes';
+import './theoremScenes';
 import './advancedScenes';
 import './solidScenes';
 import './combinatorialScenes';
@@ -10,6 +11,8 @@ import './coordinateScenes';
 import './projectiveScenes';
 import './numberScenes';
 import './quantityScenes';
+import './elementaryScenes';
+import './appliedScenes';
 import './triangleScenes';
 import './circleScenes';
 import './algebraScenes';

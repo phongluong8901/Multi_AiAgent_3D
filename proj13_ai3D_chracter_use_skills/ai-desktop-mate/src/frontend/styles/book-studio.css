@@ -1427,6 +1427,29 @@
   color: var(--bk-text);
 }
 
+/* Live Karaoke Sentence-by-Sentence Highlight */
+#book-studio-modal .bk-sent {
+  border-radius: 5px;
+  padding: 1px 0;
+  transition: background-color 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
+}
+
+#book-studio-modal .bk-sent.is-active-sent {
+  background: rgba(56, 189, 248, 0.24);
+  color: var(--bk-text);
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.16);
+}
+
+#book-studio-modal.bk-theme-light .bk-sent.is-active-sent {
+  background: rgba(37, 99, 235, 0.15);
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.1);
+}
+
+#book-studio-modal.bk-theme-sepia .bk-sent.is-active-sent {
+  background: rgba(180, 83, 9, 0.18);
+  box-shadow: 0 0 0 2px rgba(180, 83, 9, 0.12);
+}
+
 #book-studio-modal .bk-para-actions {
   position: absolute;
   top: -12px;

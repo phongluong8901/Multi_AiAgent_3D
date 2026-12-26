@@ -17,6 +17,7 @@ import {
   Building2,
   Coffee,
   Compass,
+  Cpu,
   Crosshair,
   Eye,
   Footprints,
@@ -38,6 +39,8 @@ import {
   Navigation2,
   Rocket,
   Route,
+  ShieldAlert,
+  ShieldCheck,
   Star,
   Unlink2,
   Utensils,
@@ -63,22 +66,26 @@ import {
   type TreasureStarItem,
 } from './mapData';
 import {
+  activateMicroDuckOnnxForMap,
   adjustDuckFlightAltitude,
   commandDuckMoveInMap,
   enterMapInfiltration,
   exitMapInfiltration,
+  registerMapBuildingCollider,
   registerMapBuildingCollisionChecker,
   setDuckMapAutoRoam,
   setDuckMapAutoScale,
   setDuckMapChaseCamera,
   setDuckMapScale,
   setDuckMapTravelStyle,
+  setDuckMapWallCollision,
   triggerDuckMapJump,
   updateMapWindowProjection,
   type MapInfiltrationState,
   type MapWindowKind,
 } from './mapDuckBridge';
 import { createDuck3dMapLayer } from './duck3dMapLayer';
+import { createMapBuildingCollider } from './mapBuildingCollider';
 
 // Dang ky URL worker MapLibre v6 cho Vite & Tauri WebView2
 maplibregl.setWorkerUrl(maplibreWorkerUrl);
@@ -236,7 +243,39 @@ function ensure3DBuildingsLayer(
     }
     return;
   }
-  if (!enabled) return;
+  if (!enabled) {
+    // Trên Map 2D hoặc nền Vệ tinh, vẫn đảm bảo có lớp chân đế tòa nhà siêu mờ (opacity 0.001)
+    // để MapLibre tải vector tiles phục vụ chống xuyên tường chuẩn Polygon 2D!
+    const hasBuildingSourceLayer = (style.layers || []).some((l) => {
+      const sl = (l as { 'source-layer'?: string })['source-layer'];
+      return Boolean(sl && sl.toLowerCase().includes('building'));
+    });
+    if (!hasBuildingSourceLayer && !map.getLayer('building-collision-footprint')) {
+      const customId = 'openfreemap-3d-buildings';
+      if (!map.getSource(customId)) {
+        map.addSource(customId, {
+          type: 'vector',
+          url: 'https://tiles.openfreemap.org/planet',
+        });
+      }
+      try {
+        map.addLayer({
+          id: 'building-collision-footprint',
+          source: customId,
+          'source-layer': 'building',
+          type: 'fill',
+          minzoom: 12,
+          paint: {
+            'fill-color': '#38bdf8',
+            'fill-opacity': 0.001,
+          },
+        });
+      } catch {
+        // ignore if style transitioning
+      }
+    }
+    return;
+  }
 
   let vectorSourceId = 'openmaptiles';
   if (!style.sources[vectorSourceId]) {
@@ -569,43 +608,39 @@ export const MapWindow: React.FC<MapWindowProps> = ({
     }
   }, [atmosphere, configureLoadedStyle]);
 
-  // Kích hoạt kiểm tra va chạm tòa nhà 3D thực tế & repaint WebGL CustomLayer khi Vịt ở trong Map
+  // Kích hoạt kiểm tra va chạm chân đế tòa nhà GeoJSON Polygon chuẩn game trên cả Map 3D & Map 2D
   useEffect(() => {
     if (!isDuckInsideThis) return;
-    if (kind === 'map3d') {
-      registerMapBuildingCollisionChecker((lng, lat) => {
-        const inst = mapRef.current?.getMap();
-        if (!inst || !inst.getLayer('3d-buildings-extrusion')) return false;
-        try {
-          const pt = inst.project([lng, lat]);
-          const hits = inst.queryRenderedFeatures(
-            [
-              [pt.x - 4, pt.y - 4],
-              [pt.x + 4, pt.y + 4],
-            ],
-            { layers: ['3d-buildings-extrusion'] }
-          );
-          return hits.some((f) => {
-            const h = Number(
-              f.properties?.render_height ?? f.properties?.height ?? 16
-            );
-            return Number.isFinite(h) && h > 4;
-          });
-        } catch {
-          return false;
-        }
-      });
+    const inst = mapRef.current?.getMap();
+    if (!inst) return;
+
+    let onSourceData: (() => void) | null = null;
+    if (kind === 'map3d' || kind === 'map2d') {
+      const collider = createMapBuildingCollider(inst);
+      collider.refresh(true);
+      registerMapBuildingCollider(collider);
+      registerMapBuildingCollisionChecker(null);
+      onSourceData = () => {
+        collider.refresh(true);
+      };
+      inst.on('idle', onSourceData);
+      inst.on('sourcedata', onSourceData);
     } else {
+      registerMapBuildingCollider(null);
       registerMapBuildingCollisionChecker(null);
     }
-    const inst = mapRef.current?.getMap();
-    inst?.triggerRepaint();
+    inst.triggerRepaint();
     return () => {
-      if (kind === 'map3d') {
+      if (onSourceData) {
+        inst.off('idle', onSourceData);
+        inst.off('sourcedata', onSourceData);
+      }
+      if (kind === 'map3d' || kind === 'map2d') {
+        registerMapBuildingCollider(null);
         registerMapBuildingCollisionChecker(null);
       }
     };
-  }, [isDuckInsideThis, kind]);
+  }, [isDuckInsideThis, kind, baseStyle]);
 
   const cycleBaseStyle = () => {
     const nextIdx = (STYLE_CYCLE.indexOf(baseStyle) + 1) % STYLE_CYCLE.length;
@@ -769,7 +804,11 @@ export const MapWindow: React.FC<MapWindowProps> = ({
           )}
           <span className="map-win-title">{WINDOW_TITLES[kind]}</span>
           {kind === 'fpv' && <span className="map-win-badge">FPV CAM</span>}
-          {isDuckInsideThis && <span className="map-win-badge duck">3D IN MAP</span>}
+          {isDuckInsideThis && (
+            <span className={`map-win-badge ${infiltration.onnxActive ? 'onnx' : 'duck'}`}>
+              {infiltration.onnxActive ? 'ONNX 3D' : '3D IN MAP'}
+            </span>
+          )}
         </div>
         <div className="map-win-actions">
           {onToggleMaximize && (
@@ -1152,6 +1191,12 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                 {Math.round(Math.abs(infiltration.speedMps || 0) * 3.6)} km/h
               </span>
               {infiltration.boostActive && <span className="map-turbo-pill">TURBO</span>}
+              {infiltration.wallBlocked && (
+                <span className="map-wall-pill">
+                  <ShieldAlert size={10} />
+                  Chạm tường
+                </span>
+              )}
               <span className="map-telemetry-stat">
                 ALT {Math.round(Math.max(0, infiltration.altitudeM || 0))} m
               </span>
@@ -1239,6 +1284,26 @@ export const MapWindow: React.FC<MapWindowProps> = ({
                       <span>Hạ</span>
                     </button>
                   )}
+                  {!infiltration.onnxActive && (
+                    <button
+                      type="button"
+                      className="map-hud-btn"
+                      title="Chuyển sang MicroDuck MuJoCo ONNX 3D thật ngay trong bản đồ"
+                      onClick={() => activateMicroDuckOnnxForMap()}
+                    >
+                      <Cpu size={11} />
+                      <span>Bật ONNX</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`map-hud-btn ${infiltration.wallCollisionEnabled ? 'active' : ''}`}
+                    title="Chống đi xuyên tường tòa nhà 3D (Circle-vs-Polygon + trượt mượt theo tường)"
+                    onClick={() => setDuckMapWallCollision(!infiltration.wallCollisionEnabled)}
+                  >
+                    <ShieldCheck size={11} />
+                    <span>{infiltration.wallCollisionEnabled ? 'Tường: BẬT' : 'Tường: TẮT'}</span>
+                  </button>
                   <button
                     type="button"
                     className={`map-hud-btn ${infiltration.autoRoamInMap ? 'active' : ''}`}

@@ -270,7 +270,7 @@ export const EXTRA_LESSON_FORMULA_COMPENDIUM: Record<string, MathFormulaEntry[]>
   ],
   'g12-alg-revolution': [
     { name: 'Thể tích tròn xoay quanh trục Ox (Đĩa trụ)', tex: 'V_x = \\pi \\int_a^b [f(x)]^2\\,dx' },
-    { name: 'Thể tích hình vành khăn tròn xoay (2 đường cong)', tex: 'V_x = \\pi \\int_a^b \\left|[f(x)]^2 - [g(x)]^2\\right| dx' },
+    { name: 'Thể tích hình vành khăn tròn xoay (2 đường cong)', tex: 'fg\\ge 0,\\quad V_x = \\pi \\int_a^b \\left|[f(x)]^2 - [g(x)]^2\\right| dx' },
     { name: 'Thể tích tròn xoay quanh trục Oy (Vỏ trụ Shell)', tex: 'V_y = 2\\pi \\int_a^b x |f(x)|\\,dx', level: 'olympiad' },
     { name: 'Diện tích mặt tròn xoay quanh Ox', tex: 'S_x = 2\\pi \\int_a^b |f(x)|\\sqrt{1 + [f\'(x)]^2}\\,dx', level: 'olympiad' },
   ],
@@ -396,7 +396,7 @@ export const EXTRA_LESSON_FORMULA_COMPENDIUM: Record<string, MathFormulaEntry[]>
   // ==================== BỔ SUNG ĐỒNG ĐỀU 20 BÀI CÒN 3 CÔNG THỨC LÊN >= 6 CÔNG THỨC ====================
   'g1-alg-add-sub': [
     { name: 'Tách gộp tròn chục (Cộng qua 10)', tex: 'a + b = (a + (10 - a)) + (b - (10 - a)) = 10 + (a + b - 10)' },
-    { name: 'Trừ qua 10 (Tách số trừ)', tex: '1a - b = 10 - (b - a) \\quad (b > a)' },
+    { name: 'Trừ qua 10 (Tách số trừ)', tex: '\\overline{1a} - b = 10 - (b - a) \\quad (b > a)' },
     { name: 'Quan hệ cộng và trừ ngược nhau', tex: 'a + b = c \\iff c - a = b \\iff c - b = a' },
   ],
   'g2-alg-mul-div': [

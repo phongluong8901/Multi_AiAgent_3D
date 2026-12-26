@@ -83,210 +83,148 @@ const ORION_IK_COUNT = CLIP_CATALOG.filter((c) => Boolean(c.orionSkill)).length;
 
 export const animationManagerModalHtml = `
   <div id="anim-manager-modal" class="glass-panel" style="display: none;">
-    <div class="panel-header">
+    <div class="panel-header anim-modal-header">
       <div class="panel-title" style="flex-wrap: wrap;">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#f0abfc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.9 5.8L20 10l-5 3.6L16.8 20 12 16.6 7.2 20 9 13.6 4 10l6.1-1.2z"></path>
         </svg>
-        <span>Quản Lý Hoạt Ảnh &amp; Hành Động</span>
+        <span>Trung Tâm Hoạt Ảnh &amp; Hành Động</span>
         <span id="anim-mgr-count" class="badge anim-badge-pink">0 GẮN KẾT</span>
       </div>
       <div style="display: flex; align-items: center; gap: 8px;">
-        <button id="anim-btn-stop" class="action-btn anim-btn-stop" type="button" title="Dừng ngay mọi hoạt ảnh / vòng lặp đang phát">${ICON_STOP}<span>Dừng</span></button>
-        <label class="anim-switch" title="Bật / tắt toàn bộ hệ thống hoạt ảnh gắn kết">
+        <button id="anim-btn-stop" class="action-btn anim-btn-stop" type="button" title="Dừng ngay mọi hoạt ảnh / vòng lặp đang phát">${ICON_STOP}<span>Dừng ngay</span></button>
+        <label class="anim-switch" title="Bật / tắt toàn bộ hệ thống hoạt ảnh tự động gắn kết">
           <input id="anim-mgr-master" type="checkbox" />
           <span class="anim-switch-track"><span class="anim-switch-thumb"></span></span>
-          <span class="anim-switch-lbl">Kích hoạt</span>
+          <span class="anim-switch-lbl">Tự động</span>
         </label>
         <button id="btn-close-anim-mgr" class="icon-btn-tiny" type="button" title="Đóng (Esc)">${ICON_CLOSE}</button>
       </div>
     </div>
 
     <div class="studio-tabs-bar anim-tabs" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 10px;">
-      <button class="studio-tab-btn" data-anim-tab="actions" type="button">Hành Động &amp; Trạng Thái</button>
-      <button class="studio-tab-btn active" data-anim-tab="bind" type="button">Gắn Kết</button>
+      <button class="studio-tab-btn active" data-anim-tab="actions" type="button">Diễn Nhanh</button>
       <button class="studio-tab-btn" data-anim-tab="library" type="button">Thư Viện (${CLIP_CATALOG.length})</button>
+      <button class="studio-tab-btn" data-anim-tab="bind" type="button">Tự Động Gắn</button>
       <button class="studio-tab-btn" data-anim-tab="log" type="button">Nhật Ký</button>
     </div>
 
-    <div id="anim-pane-actions" class="anim-pane" style="display: none;"></div>
+    <div class="anim-panes-viewport">
+      <div id="anim-pane-actions" class="anim-pane"></div>
 
-    <div id="anim-pane-bind" class="anim-pane">
-      <div class="anim-form-card">
-        <div class="anim-form-title">
-          <span id="anim-form-mode">Tạo gắn kết mới</span>
-          <label class="anim-loop-check" title="Tự động lặp lại cho tới khi thoát trạng thái hoặc bấm Dừng">
-            <input id="anim-f-loop" type="checkbox" />
-            <span>Lặp lại (Loop)</span>
-          </label>
+      <div id="anim-pane-bind" class="anim-pane" style="display: none;">
+        <div class="anim-form-card">
+          <div class="anim-form-title">
+            <span id="anim-form-mode">Tạo gắn kết mới</span>
+            <label class="anim-loop-check" title="Tự động lặp lại cho tới khi thoát trạng thái hoặc bấm Dừng">
+              <input id="anim-f-loop" type="checkbox" />
+              <span>Lặp lại (Loop)</span>
+            </label>
+          </div>
+          <div class="anim-seg" id="anim-trigger-seg">
+            <button type="button" data-tt="tool" class="active">Tool AI</button>
+            <button type="button" data-tt="skill">Custom Skill</button>
+            <button type="button" data-tt="state">Trạng thái</button>
+            <button type="button" data-tt="event">Sự kiện / Trang</button>
+          </div>
+          <div class="anim-form-grid">
+            <label class="anim-field anim-span-2">
+              <span>Khi xảy ra</span>
+              <select id="anim-f-key"></select>
+            </label>
+            <label class="anim-field" id="anim-f-phase-wrap">
+              <span>Thời điểm</span>
+              <select id="anim-f-phase">
+                <option value="start">Khi bắt đầu</option>
+                <option value="success">Khi thành công</option>
+                <option value="error">Khi lỗi</option>
+              </select>
+            </label>
+            <label class="anim-field">
+              <span>Hoạt ảnh</span>
+              <select id="anim-f-clip"></select>
+            </label>
+            <label class="anim-field">
+              <span>Thời lượng <b id="anim-f-dur-val">1.5s</b></span>
+              <input id="anim-f-dur" type="range" min="0.4" max="10" step="0.1" value="1.5" />
+            </label>
+            <label class="anim-field">
+              <span>Hồi chiêu (giây)</span>
+              <input id="anim-f-cd" type="number" min="0" max="60" step="0.5" value="1.5" />
+            </label>
+            <label class="anim-field">
+              <span>Hiệu ứng 3D</span>
+              <select id="anim-f-fx">${opts(FX_CATALOG, 'none')}</select>
+            </label>
+            <label class="anim-field">
+              <span>Biểu cảm</span>
+              <select id="anim-f-expr">${opts(EXPRESSION_CATALOG, 'none')}</select>
+            </label>
+            <label class="anim-field">
+              <span>Âm thanh</span>
+              <select id="anim-f-sound">${opts(SOUND_CATALOG, 'clip')}</select>
+            </label>
+          </div>
+          <div class="anim-form-actions">
+            <button id="anim-btn-preview" class="action-btn" type="button">${ICON_PLAY}<span>Xem thử</span></button>
+            <button id="anim-btn-cancel" class="action-btn" type="button" style="display: none;">Huỷ sửa</button>
+            <button id="anim-btn-save" class="studio-btn-primary anim-btn-save" type="button">${ICON_LINK}<span>Lưu gắn kết</span></button>
+          </div>
         </div>
-        <div class="anim-seg" id="anim-trigger-seg">
-          <button type="button" data-tt="tool" class="active">Tool AI</button>
-          <button type="button" data-tt="skill">Custom Skill</button>
-          <button type="button" data-tt="state">Trạng thái</button>
-          <button type="button" data-tt="event">Sự kiện / Trang</button>
+
+        <div class="anim-list-toolbar">
+          <input id="anim-filter" class="anim-filter" type="text" placeholder="Lọc theo tool, trạng thái, hoạt ảnh..." />
+          <select id="anim-filter-type" class="anim-filter-type">
+            <option value="all">Tất cả</option>
+            <option value="tool">Tool AI</option>
+            <option value="skill">Skill</option>
+            <option value="state">Trạng thái</option>
+            <option value="event">Sự kiện</option>
+          </select>
         </div>
-        <div class="anim-form-grid">
-          <label class="anim-field anim-span-2">
-            <span>Khi xảy ra</span>
-            <select id="anim-f-key"></select>
-          </label>
-          <label class="anim-field" id="anim-f-phase-wrap">
-            <span>Thời điểm</span>
-            <select id="anim-f-phase">
-              <option value="start">Khi bắt đầu</option>
-              <option value="success">Khi thành công</option>
-              <option value="error">Khi lỗi</option>
-            </select>
-          </label>
-          <label class="anim-field">
-            <span>Hoạt ảnh</span>
-            <select id="anim-f-clip"></select>
-          </label>
-          <label class="anim-field">
-            <span>Thời lượng <b id="anim-f-dur-val">1.5s</b></span>
-            <input id="anim-f-dur" type="range" min="0.4" max="10" step="0.1" value="1.5" />
-          </label>
-          <label class="anim-field">
-            <span>Hồi chiêu (giây)</span>
-            <input id="anim-f-cd" type="number" min="0" max="60" step="0.5" value="1.5" />
-          </label>
-          <label class="anim-field">
-            <span>Hiệu ứng 3D</span>
-            <select id="anim-f-fx">${opts(FX_CATALOG, 'none')}</select>
-          </label>
-          <label class="anim-field">
-            <span>Biểu cảm</span>
-            <select id="anim-f-expr">${opts(EXPRESSION_CATALOG, 'none')}</select>
-          </label>
-          <label class="anim-field">
-            <span>Âm thanh</span>
-            <select id="anim-f-sound">${opts(SOUND_CATALOG, 'clip')}</select>
-          </label>
+        <div id="anim-binding-list" class="anim-binding-list"></div>
+
+        <div class="anim-footer-row">
+          <button id="anim-btn-export" class="action-btn" type="button">Sao chép JSON</button>
+          <button id="anim-btn-import" class="action-btn" type="button">Nhập JSON</button>
+          <button id="anim-btn-reset" class="action-btn anim-btn-danger" type="button">Khôi phục mặc định</button>
         </div>
-        <div class="anim-form-actions">
-          <button id="anim-btn-preview" class="action-btn" type="button">${ICON_PLAY}<span>Xem thử</span></button>
-          <button id="anim-btn-cancel" class="action-btn" type="button" style="display: none;">Huỷ sửa</button>
-          <button id="anim-btn-save" class="studio-btn-primary anim-btn-save" type="button">${ICON_LINK}<span>Lưu gắn kết</span></button>
+        <div id="anim-import-box" class="anim-import-box" style="display: none;">
+          <textarea id="anim-import-text" placeholder="Dán JSON danh sách gắn kết vào đây..."></textarea>
+          <div style="display: flex; gap: 6px; justify-content: flex-end;">
+            <button id="anim-btn-import-cancel" class="action-btn" type="button">Đóng</button>
+            <button id="anim-btn-import-apply" class="studio-btn-primary" type="button">Áp dụng</button>
+          </div>
         </div>
       </div>
 
-      <div class="anim-list-toolbar">
-        <input id="anim-filter" class="anim-filter" type="text" placeholder="Lọc theo tool, trạng thái, hoạt ảnh..." />
-        <select id="anim-filter-type" class="anim-filter-type">
-          <option value="all">Tất cả</option>
-          <option value="tool">Tool AI</option>
-          <option value="skill">Skill</option>
-          <option value="state">Trạng thái</option>
-          <option value="event">Sự kiện</option>
-        </select>
+      <div id="anim-pane-library" class="anim-pane" style="display: none;">
+        <div class="anim-lib-toolbar">
+          <div class="anim-actions-search-bar anim-lib-search-bar">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#c084fc" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input id="anim-lib-search" type="search" placeholder="Tìm trong ${CLIP_CATALOG.length} hoạt ảnh 3D (vd: chào, nhảy, cà phê, mưa, bóng)..." autocomplete="off" />
+            <span id="anim-lib-count" class="anim-search-count">${CLIP_CATALOG.length} clip</span>
+          </div>
+          <div id="anim-lib-filters" class="anim-lib-filters">
+            <button type="button" data-lib-grp="all" class="active">Tất cả (${CLIP_CATALOG.length})</button>
+            <button type="button" data-lib-grp="featured">Nổi bật (${FEATURED_COUNT})</button>
+            <button type="button" data-lib-grp="mujoco" class="chip-emerald">MicroDuck RL (${MUJOCO_RL_COUNT})</button>
+            <button type="button" data-lib-grp="jumper" class="chip-rose">Jumper ONNX (${JUMPER_ONNX_COUNT})</button>
+            <button type="button" data-lib-grp="orion" class="chip-cyan">Orion IK (${ORION_IK_COUNT})</button>
+            <button type="button" data-lib-grp="emotion">${GROUP_LABEL.emotion}</button>
+            <button type="button" data-lib-grp="lifelike">${GROUP_LABEL.lifelike}</button>
+            <button type="button" data-lib-grp="motion">${GROUP_LABEL.motion}</button>
+            <button type="button" data-lib-grp="work">${GROUP_LABEL.work}</button>
+            <button type="button" data-lib-grp="special">${GROUP_LABEL.special}</button>
+          </div>
+        </div>
+        <div id="anim-library-grid" class="anim-library-grid"></div>
       </div>
-      <div id="anim-binding-list" class="anim-binding-list"></div>
 
-      <div class="anim-footer-row">
-        <button id="anim-btn-export" class="action-btn" type="button">Sao chép JSON</button>
-        <button id="anim-btn-import" class="action-btn" type="button">Nhập JSON</button>
-        <button id="anim-btn-reset" class="action-btn anim-btn-danger" type="button">Khôi phục mặc định</button>
-      </div>
-      <div id="anim-import-box" class="anim-import-box" style="display: none;">
-        <textarea id="anim-import-text" placeholder="Dán JSON danh sách gắn kết vào đây..."></textarea>
-        <div style="display: flex; gap: 6px; justify-content: flex-end;">
-          <button id="anim-btn-import-cancel" class="action-btn" type="button">Đóng</button>
-          <button id="anim-btn-import-apply" class="studio-btn-primary" type="button">Áp dụng</button>
+      <div id="anim-pane-log" class="anim-pane" style="display: none;">
+        <div id="anim-log-list" class="anim-log-list">
+          <div class="dash-sub">Chưa có hoạt ảnh nào được kích hoạt.</div>
         </div>
-      </div>
-    </div>
-
-    <div id="anim-pane-library" class="anim-pane" style="display: none;">
-      <div class="anim-form-card" style="margin-bottom: 10px; border-color: rgba(52, 211, 153, 0.4);">
-        <div class="anim-form-title" style="color: #6ee7b7; margin-bottom: 6px;">
-          <span>Kỹ Năng Vật Lý MuJoCo RL (11 ONNX Skills cho MicroDuck Real RL)</span>
-        </div>
-        <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
-          <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ 3D</button>
-          <button class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
-          <button class="action-btn" type="button" data-rl-skill="stand">Thăng Bằng</button>
-          <button class="action-btn" type="button" data-rl-skill="sitstand">Ngồi / Đứng</button>
-          <button class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
-          <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
-          <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
-          <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
-          <button class="action-btn" type="button" data-rl-skill="headstand" style="background: rgba(236, 72, 153, 0.22); border-color: rgba(244, 114, 182, 0.48); color: #fbcfe8; font-weight: 600;">Trồng Cây Chuối</button>
-          <button class="action-btn" type="button" data-rl-skill="moonwalk" style="background: rgba(99, 102, 241, 0.2); border-color: rgba(129, 140, 248, 0.45); color: #c7d2fe;">Moonwalk</button>
-          <button class="action-btn" type="button" data-rl-skill="strut" style="background: rgba(245, 158, 11, 0.2); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Khệnh Khạng</button>
-          <button class="action-btn" type="button" data-rl-skill="pecking_around" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Mổ Mồi</button>
-          <button class="action-btn" type="button" data-rl-skill="deep_crouch">Nấp Thấp</button>
-          <button class="action-btn" type="button" data-rl-skill="backflip_circle" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.48); color: #e9d5ff;">Lộn Ngược</button>
-          <button class="action-btn" type="button" data-rl-skill="high_jump" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Nhảy Cao</button>
-          <button class="action-btn" type="button" data-rl-skill="long_jump" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Nhảy Xa</button>
-          <button class="action-btn" type="button" data-rl-skill="beak_throw" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.48); color: #fed7aa;">Hất Bóng</button>
-          <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
-          <button class="action-btn" type="button" data-rl-skill="ball_duel" style="background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.5); color: #fecaca; font-weight: 600;">Đá Bóng 1v1</button>
-          <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
-          <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
-          <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
-          <button class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
-          <button class="action-btn" type="button" data-rl-skill="reset">Reset Tư Thế</button>
-        </div>
-      </div>
-      <div class="anim-form-card" style="margin-bottom: 8px; border-color: rgba(248, 113, 113, 0.4);">
-        <div class="anim-form-title" style="color: #fca5a5; margin-bottom: 6px;">
-          <span>Kỹ Năng MuJoCo ONNX 22-DoF (Jumper Crab)</span>
-        </div>
-        <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
-          <button class="action-btn" type="button" data-jumper-skill="locomotion" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ 6 Chân</button>
-          <button class="action-btn" type="button" data-jumper-skill="jump" style="background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.48); color: #fde68a;">Bật Nhảy Cao</button>
-          <button class="action-btn" type="button" data-jumper-skill="claw_left" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Trái</button>
-          <button class="action-btn" type="button" data-jumper-skill="claw_right" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Phải</button>
-          <button class="action-btn" type="button" data-jumper-skill="dance_crab" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cua</button>
-          <button class="action-btn" type="button" data-jumper-skill="dance_brazilian" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Brazil</button>
-          <button class="action-btn" type="button" data-jumper-skill="dance_dream_wings" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cánh Mơ</button>
-          <button class="action-btn" type="button" data-jumper-skill="dance_maze" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Mê Cung</button>
-          <button class="action-btn" type="button" data-jumper-skill="gesture_hello" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Chào</button>
-          <button class="action-btn" type="button" data-jumper-skill="gesture_bow" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Cúi Chào</button>
-          <button class="action-btn" type="button" data-jumper-skill="gesture_paw" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Bắt Tay</button>
-          <button class="action-btn" type="button" data-jumper-skill="gesture_salute" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Chào Kiểu Lính</button>
-          <button class="action-btn" type="button" data-jumper-skill="reset">Reset Jumper</button>
-        </div>
-      </div>
-      <div class="anim-form-card" style="margin-bottom: 10px; border-color: rgba(56, 189, 248, 0.4);">
-        <div class="anim-form-title" style="color: #7dd3fc; margin-bottom: 6px;">
-          <span>Dáng Đi &amp; Hoạt Ảnh MuJoCo 3-DOF IK (Orion Robot Dog)</span>
-        </div>
-        <div class="action-grid" style="grid-template-columns: repeat(4, 1fr); gap: 5px;">
-          <button class="action-btn" type="button" data-orion-skill="trot" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ (Trot)</button>
-          <button class="action-btn" type="button" data-orion-skill="run" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
-          <button class="action-btn" type="button" data-orion-skill="stand">Đứng Yên</button>
-          <button class="action-btn" type="button" data-orion-skill="sit">Ngồi Xuống</button>
-          <button class="action-btn" type="button" data-orion-skill="sleep">Nằm Nghỉ</button>
-          <button class="action-btn" type="button" data-orion-skill="wave" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Tay Chào</button>
-          <button class="action-btn" type="button" data-orion-skill="bow" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Cúi Chào</button>
-          <button class="action-btn" type="button" data-orion-skill="dance" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Theo Nhịp</button>
-          <button class="action-btn" type="button" data-orion-skill="spin">Xoay Vòng</button>
-          <button class="action-btn" type="button" data-orion-skill="hop" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Bật Nhảy (Hop)</button>
-          <button class="action-btn" type="button" data-orion-skill="recover">Ngã &amp; Đứng Dậy</button>
-          <button class="action-btn" type="button" data-orion-skill="reset">Reset Orion</button>
-        </div>
-      </div>
-      <div class="dash-sub" style="margin-bottom: 6px;">Rê chuột để xem mô phỏng, bấm Chạy để nhân vật (MicroDuck / Jumper Crab / Orion) diễn thật kèm âm thanh &amp; đèn LED, hoặc Gắn nhanh để đưa vào biểu mẫu.</div>
-      <div id="anim-lib-filters" class="anim-lib-filters">
-        <button type="button" data-lib-grp="all" class="active">Tất cả (${CLIP_CATALOG.length})</button>
-        <button type="button" data-lib-grp="mujoco" style="border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">MicroDuck RL (${MUJOCO_RL_COUNT})</button>
-        <button type="button" data-lib-grp="jumper" style="border-color: rgba(248, 113, 113, 0.45); color: #fca5a5;">Jumper ONNX (${JUMPER_ONNX_COUNT})</button>
-        <button type="button" data-lib-grp="orion" style="border-color: rgba(56, 189, 248, 0.45); color: #7dd3fc;">Orion IK (${ORION_IK_COUNT})</button>
-        <button type="button" data-lib-grp="featured">Nổi bật (${FEATURED_COUNT})</button>
-        <button type="button" data-lib-grp="emotion">${GROUP_LABEL.emotion}</button>
-        <button type="button" data-lib-grp="lifelike">${GROUP_LABEL.lifelike}</button>
-        <button type="button" data-lib-grp="motion">${GROUP_LABEL.motion}</button>
-        <button type="button" data-lib-grp="work">${GROUP_LABEL.work}</button>
-        <button type="button" data-lib-grp="special">${GROUP_LABEL.special}</button>
-      </div>
-      <div id="anim-library-grid" class="anim-library-grid"></div>
-    </div>
-
-    <div id="anim-pane-log" class="anim-pane" style="display: none;">
-      <div id="anim-log-list" class="anim-log-list">
-        <div class="dash-sub">Chưa có hoạt ảnh nào được kích hoạt.</div>
       </div>
     </div>
 
@@ -297,11 +235,42 @@ export const animationManagerModalHtml = `
 /* ------------------------------------------------------------------ */
 
 let isOpen = false;
-let currentTab: 'actions' | 'bind' | 'library' | 'log' = 'bind';
+let currentTab: 'actions' | 'bind' | 'library' | 'log' = 'actions';
 let libFilter: 'all' | 'featured' | 'mujoco' | 'jumper' | 'orion' | ClipGroup = 'all';
+let libSearchQuery = '';
+let activeActionCat: 'all' | 'featured' | 'robot' | 'fun' | 'hero' | 'desktop' | 'tools' = 'all';
 let formType: AnimTriggerType = 'tool';
 let editingId: string | null = null;
 const fireLog: Array<{ at: number; text: string; kind: AnimTriggerType | 'preview' }> = [];
+
+const RECENT_STORAGE_KEY = 'mate_anim_recent_v1';
+interface RecentActionEntry {
+  key: string;
+  label: string;
+}
+let recentActions: RecentActionEntry[] = loadRecentActions();
+
+function loadRecentActions(): RecentActionEntry[] {
+  try {
+    const raw = localStorage.getItem(RECENT_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x) => x && typeof x.key === 'string' && typeof x.label === 'string')
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentActions() {
+  try {
+    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentActions.slice(0, 6)));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function $(id: string): HTMLElement | null {
   return document.getElementById(id);
@@ -615,14 +584,36 @@ function renderLibrary() {
   const usage = new Map<string, number>();
   getBindings().forEach((b) => usage.set(b.clipId, (usage.get(b.clipId) || 0) + 1));
 
+  const q = normalizeViSearch(libSearchQuery);
+  const tokens = q ? q.split(' ').filter(Boolean) : [];
   const clips = CLIP_CATALOG.filter((c) => {
-    if (libFilter === 'all') return true;
-    if (libFilter === 'mujoco') return Boolean(c.rlPolicy);
-    if (libFilter === 'jumper') return Boolean(c.jumperSkill);
-    if (libFilter === 'orion') return Boolean(c.orionSkill);
-    if (libFilter === 'featured') return Boolean(c.featured);
-    return c.group === libFilter;
+    const grpOk =
+      libFilter === 'all'
+        ? true
+        : libFilter === 'mujoco'
+          ? Boolean(c.rlPolicy)
+          : libFilter === 'jumper'
+            ? Boolean(c.jumperSkill)
+            : libFilter === 'orion'
+              ? Boolean(c.orionSkill)
+              : libFilter === 'featured'
+                ? Boolean(c.featured)
+                : c.group === libFilter;
+    if (!grpOk) return false;
+    if (tokens.length === 0) return true;
+    const hay = normalizeViSearch(`${c.label} ${c.description} ${c.id} ${GROUP_LABEL[c.group]}`);
+    return tokens.every((t) => hay.includes(t));
   });
+
+  const libCountEl = $('anim-lib-count');
+  if (libCountEl) {
+    libCountEl.textContent = `${clips.length} / ${CLIP_CATALOG.length} clip`;
+  }
+
+  if (clips.length === 0) {
+    grid.innerHTML = `<div class="dash-sub" style="grid-column: 1 / -1; padding: 18px; text-align: center;">Không tìm thấy hoạt ảnh nào khớp bộ lọc.</div>`;
+    return;
+  }
 
   grid.innerHTML = clips
     .map((c, i) => {
@@ -705,7 +696,7 @@ export function toggleAnimationManager(force?: boolean, tab?: typeof currentTab)
     window.dispatchEvent(new CustomEvent('duck-close-other-modals'));
     if (tab) setTab(tab);
   }
-  modal.style.display = isOpen ? 'block' : 'none';
+  modal.style.display = isOpen ? 'flex' : 'none';
   $('dock-btn-anim')?.classList.toggle('active', isOpen);
   if (isOpen) {
     const master = $('anim-mgr-master') as HTMLInputElement | null;
@@ -732,41 +723,102 @@ function normalizeViSearch(text: string): string {
     .trim();
 }
 
+function getActionButtonKey(btn: HTMLButtonElement): string | null {
+  if (btn.id) return `id:${btn.id}`;
+  if (btn.dataset.rlSkill) return `rl:${btn.dataset.rlSkill}`;
+  if (btn.dataset.orionSkill) return `orion:${btn.dataset.orionSkill}`;
+  if (btn.dataset.jumperSkill) return `jumper:${btn.dataset.jumperSkill}`;
+  if (btn.dataset.playClip) return `clip:${btn.dataset.playClip}`;
+  return null;
+}
+
+function findActionButtonByKey(actionsPane: HTMLElement, key: string): HTMLButtonElement | null {
+  if (key.startsWith('id:')) return document.getElementById(key.slice(3)) as HTMLButtonElement | null;
+  if (key.startsWith('rl:')) return actionsPane.querySelector<HTMLButtonElement>(`[data-rl-skill="${CSS.escape(key.slice(3))}"]`);
+  if (key.startsWith('orion:')) return actionsPane.querySelector<HTMLButtonElement>(`[data-orion-skill="${CSS.escape(key.slice(6))}"]`);
+  if (key.startsWith('jumper:')) return actionsPane.querySelector<HTMLButtonElement>(`[data-jumper-skill="${CSS.escape(key.slice(7))}"]`);
+  if (key.startsWith('clip:')) return actionsPane.querySelector<HTMLButtonElement>(`[data-play-clip="${CSS.escape(key.slice(5))}"]`);
+  return null;
+}
+
+function renderRecentActions(actionsPane: HTMLElement) {
+  const strip = actionsPane.querySelector<HTMLElement>('#anim-recent-strip');
+  const list = actionsPane.querySelector<HTMLElement>('#anim-recent-list');
+  if (!strip || !list) return;
+  if (recentActions.length === 0) {
+    strip.style.display = 'none';
+    return;
+  }
+  strip.style.display = '';
+  list.innerHTML = recentActions
+    .map(
+      (item) =>
+        `<button type="button" class="anim-recent-chip" data-recent-key="${esc(item.key)}" title="Chạy lại: ${esc(item.label)}">${ICON_PLAY}<span>${esc(item.label)}</span></button>`
+    )
+    .join('');
+}
+
 function bindActionsSearchBar(actionsPane: HTMLElement) {
   const input = actionsPane.querySelector<HTMLInputElement>('#anim-actions-search');
   const clearBtn = actionsPane.querySelector<HTMLButtonElement>('#btn-anim-actions-search-clear');
   const countEl = actionsPane.querySelector<HTMLElement>('#anim-actions-search-count');
+  const pillsWrap = actionsPane.querySelector<HTMLElement>('#anim-cat-pills');
+  const recentClearBtn = actionsPane.querySelector<HTMLButtonElement>('#btn-anim-recent-clear');
+  const recentList = actionsPane.querySelector<HTMLElement>('#anim-recent-list');
   if (!input || input.dataset.boundSearch === '1') return;
   input.dataset.boundSearch = '1';
+
+  const getRobotSectionHiddenByAvatar = (sec: HTMLElement): boolean => {
+    const activeChar = localStorage.getItem('mate_active_character_type') || 'microduck';
+    if (sec.id === 'panel-orion-ik-section') return activeChar !== 'orion';
+    if (sec.id === 'panel-jumper-rl-section') return activeChar !== 'jumper';
+    if (sec.id === 'panel-microduck-rl-section') return activeChar === 'orion' || activeChar === 'jumper';
+    return false;
+  };
 
   const applyFilter = () => {
     const rawQ = input.value || '';
     const q = normalizeViSearch(rawQ);
     const tokens = q ? q.split(' ').filter(Boolean) : [];
+    const hasSearch = tokens.length > 0;
     if (clearBtn) clearBtn.style.display = q ? 'inline-flex' : 'none';
 
-    const sections = Array.from(actionsPane.querySelectorAll<HTMLElement>('.anim-actions-grid > .section-block'));
+    const sections = Array.from(actionsPane.querySelectorAll<HTMLElement>('.anim-actions-stack > .section-block'));
     let matchedCount = 0;
     let totalCount = 0;
 
     for (const sec of sections) {
-      // Respect hidden robot-specific sections (e.g. Orion section when MicroDuck is active)
-      if (!sec.dataset.baseHiddenChecked) {
-        sec.dataset.baseHiddenChecked = '1';
-      }
-      const isOrion = sec.id === 'panel-orion-ik-section';
-      const isRl = sec.id === 'panel-microduck-rl-section';
-      const buttons = Array.from(sec.querySelectorAll<HTMLButtonElement>('.action-btn'));
-      if (buttons.length === 0) continue;
+      const cat = sec.dataset.animCat || '';
+      const isRobotSec =
+        sec.id === 'panel-microduck-rl-section' ||
+        sec.id === 'panel-orion-ik-section' ||
+        sec.id === 'panel-jumper-rl-section';
 
+      // When filtering strictly by 'robot', allow user to see the active robot's panel (or search across all!)
+      const hiddenByAvatar = isRobotSec && !hasSearch && getRobotSectionHiddenByAvatar(sec);
+      const catAllowed =
+        hasSearch ||
+        activeActionCat === 'all' ||
+        activeActionCat === 'featured' ||
+        cat === activeActionCat;
+
+      if (hiddenByAvatar || !catAllowed) {
+        sec.style.display = 'none';
+        continue;
+      }
+
+      const buttons = Array.from(sec.querySelectorAll<HTMLButtonElement>('.action-btn, .btn-footer'));
       const secLabel = normalizeViSearch(sec.querySelector('.section-label')?.textContent || '');
       let secMatches = 0;
+
       for (const btn of buttons) {
         totalCount++;
+        const isFeaturedOk = hasSearch || activeActionCat !== 'featured' || btn.dataset.featured === '1';
         const hay = normalizeViSearch(
-          `${btn.textContent || ''} ${btn.title || ''} ${btn.dataset.searchTags || ''} ${btn.dataset.rlSkill || ''} ${btn.dataset.playClip || ''} ${secLabel}`
+          `${btn.textContent || ''} ${btn.title || ''} ${btn.dataset.searchTags || ''} ${btn.dataset.rlSkill || ''} ${btn.dataset.orionSkill || ''} ${btn.dataset.jumperSkill || ''} ${btn.dataset.playClip || ''} ${secLabel}`
         );
-        const ok = tokens.length === 0 || tokens.every((t) => hay.includes(t));
+        const searchOk = !hasSearch || tokens.every((t) => hay.includes(t));
+        const ok = isFeaturedOk && searchOk;
         btn.style.display = ok ? '' : 'none';
         if (ok) {
           secMatches++;
@@ -774,33 +826,63 @@ function bindActionsSearchBar(actionsPane: HTMLElement) {
         }
       }
 
-      if (tokens.length === 0) {
-        if (!isOrion && !isRl) {
-          sec.style.display = '';
-        } else if (sec.dataset.searchHid === '1') {
-          sec.style.display = '';
-          delete sec.dataset.searchHid;
+      // Hide sub-labels & combo rows whose following grid has zero visible buttons
+      const subLabels = Array.from(sec.querySelectorAll<HTMLElement>('.anim-sub-label'));
+      for (const lbl of subLabels) {
+        const nextEl = lbl.nextElementSibling as HTMLElement | null;
+        if (nextEl && (nextEl.classList.contains('anim-btn-grid') || nextEl.classList.contains('anim-toggle-row'))) {
+          const hasVis = Array.from(nextEl.querySelectorAll<HTMLButtonElement>('button')).some(
+            (b) => b.style.display !== 'none'
+          );
+          lbl.style.display = hasVis ? '' : 'none';
+          nextEl.style.display = hasVis ? '' : 'none';
         }
+      }
+      const comboStack = sec.querySelector<HTMLElement>('.anim-combo-stack');
+      if (comboStack) {
+        comboStack.style.display = !hasSearch && activeActionCat === 'featured' ? 'none' : '';
+      }
+
+      if (secMatches === 0) {
+        sec.style.display = 'none';
       } else {
-        if (secMatches > 0) {
-          if (sec.style.display === 'none' && !isOrion && !isRl) {
-            sec.style.display = '';
+        sec.style.display = '';
+        if (sec instanceof HTMLDetailsElement) {
+          if (hasSearch || activeActionCat === cat) {
+            sec.open = true;
+          } else if (activeActionCat === 'all' && !sec.dataset.userToggled) {
+            sec.open = false;
           }
-          if (sec.dataset.searchHid === '1') {
-            sec.style.display = '';
-            delete sec.dataset.searchHid;
-          }
-        } else if (sec.style.display !== 'none') {
-          sec.style.display = 'none';
-          sec.dataset.searchHid = '1';
         }
       }
     }
 
     if (countEl) {
-      countEl.textContent = tokens.length > 0 ? `${matchedCount} kết quả` : `${totalCount} mục`;
+      countEl.textContent = hasSearch
+        ? `${matchedCount}/${totalCount} kết quả`
+        : activeActionCat === 'featured'
+          ? `${matchedCount} nổi bật`
+          : `${matchedCount} mục`;
     }
+    window.setTimeout(() => syncHitboxToRust(true), 20);
   };
+
+  actionsPane.querySelectorAll<HTMLDetailsElement>('details.anim-collapsible').forEach((det) => {
+    det.addEventListener('toggle', () => {
+      det.dataset.userToggled = '1';
+      window.setTimeout(() => syncHitboxToRust(true), 20);
+    });
+  });
+
+  pillsWrap?.addEventListener('click', (e) => {
+    const pill = (e.target as HTMLElement).closest<HTMLButtonElement>('.anim-cat-pill');
+    if (!pill?.dataset.cat) return;
+    activeActionCat = pill.dataset.cat as typeof activeActionCat;
+    pillsWrap.querySelectorAll<HTMLButtonElement>('.anim-cat-pill').forEach((p) => {
+      p.classList.toggle('active', p === pill);
+    });
+    applyFilter();
+  });
 
   input.addEventListener('input', applyFilter);
   clearBtn?.addEventListener('click', () => {
@@ -808,6 +890,46 @@ function bindActionsSearchBar(actionsPane: HTMLElement) {
     applyFilter();
     input.focus();
   });
+
+  // Track recently used animation/action buttons for instant 1-click replay
+  actionsPane.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.anim-actions-stack .action-btn');
+    if (!btn) return;
+    const key = getActionButtonKey(btn);
+    const label = (btn.textContent || '').replace(/\s+/g, ' ').trim();
+    if (!key || !label) return;
+    // Skip toggle/setting buttons from recent list
+    if (
+      key === 'id:btn-rl-toggle-mode' ||
+      key === 'id:btn-rl-toggle-rollers' ||
+      key === 'id:btn-clack-thock-toggle' ||
+      key === 'id:btn-clack-swap-toggle'
+    ) {
+      return;
+    }
+    recentActions = [{ key, label }, ...recentActions.filter((x) => x.key !== key)].slice(0, 6);
+    saveRecentActions();
+    renderRecentActions(actionsPane);
+  });
+
+  recentList?.addEventListener('click', (e) => {
+    const chip = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-recent-key]');
+    if (!chip?.dataset.recentKey) return;
+    const targetBtn = findActionButtonByKey(actionsPane, chip.dataset.recentKey);
+    if (targetBtn) {
+      targetBtn.click();
+    }
+  });
+
+  recentClearBtn?.addEventListener('click', () => {
+    recentActions = [];
+    saveRecentActions();
+    renderRecentActions(actionsPane);
+  });
+
+  window.addEventListener('duck-avatar-changed', applyFilter);
+
+  renderRecentActions(actionsPane);
   applyFilter();
 }
 
@@ -883,6 +1005,11 @@ export function initAnimationManagerUi() {
 
   modal.querySelectorAll<HTMLButtonElement>('[data-anim-tab]').forEach((b) => {
     b.addEventListener('click', () => setTab(b.dataset.animTab as typeof currentTab));
+  });
+
+  $('anim-lib-search')?.addEventListener('input', (e) => {
+    libSearchQuery = (e.target as HTMLInputElement).value || '';
+    renderLibrary();
   });
 
   $('anim-lib-filters')?.addEventListener('click', (e) => {

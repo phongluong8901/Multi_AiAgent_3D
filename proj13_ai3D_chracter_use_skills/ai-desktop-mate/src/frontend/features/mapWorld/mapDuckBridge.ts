@@ -1,16 +1,25 @@
 import * as THREE from 'three';
 import { appState } from '../../../core/state';
-import { rigRoot } from '../../../characters/characterRig';
+import {
+  rigRoot,
+  setMicroDuckRlMode,
+  isRealMicroDuckMounted,
+} from '../../../characters/characterRig';
+import {
+  isMicroDuckRlReady,
+  preloadRlPolicy,
+} from '../../../physics/microduckRlEngine';
 import { applyVrmScaleAndOffset, applyGlbScaleAndOffset } from '../../../characters/vrmManager';
 import { showJetpack, spawnDriftSmoke, spawnParticles, spawnShockwave } from '../../../core/particles';
 import { previewClip } from '../../../core/animationBinder';
-import { playSuccessChimeSound } from '../../../core/soundFx';
+import { playHeadbuttBonkSound, playSuccessChimeSound } from '../../../core/soundFx';
 import {
   computeBearingDeg,
   haversineDistanceMeters,
   lerpAngleDeg,
   type DuckTravelStyle,
 } from './mapData';
+import type { MapBuildingCollider } from './mapBuildingCollider';
 
 export type MapWindowKind = 'map2d' | 'map3d' | 'globe' | 'fpv';
 
@@ -50,6 +59,9 @@ export interface MapInfiltrationState {
   altitudeM: number;
   speedMps: number;
   boostActive: boolean;
+  wallCollisionEnabled: boolean;
+  wallBlocked: boolean;
+  onnxActive: boolean;
 }
 
 export interface MapDuckLayerSnapshot {
@@ -61,6 +73,9 @@ export interface MapDuckLayerSnapshot {
   altitudeM: number;
   speedMps: number;
   steerInput: number;
+  boostActive: boolean;
+  wallBlocked: boolean;
+  onnxActive: boolean;
   travelStyle: DuckTravelStyle;
   scaleFactor: number;
 }
@@ -94,6 +109,9 @@ const mapState: MapInfiltrationState = {
   altitudeM: 0,
   speedMps: 0,
   boostActive: false,
+  wallCollisionEnabled: true,
+  wallBlocked: false,
+  onnxActive: false,
 };
 
 let savedDesktopScale = 1.0;
@@ -104,9 +122,13 @@ let steerBankInput = 0; // -1 trái, +1 phải khi lái WASD
 let currentSpeedMps = 0;
 let duckVelZ = 0;
 let manualFlightOffsetM = 0;
+let wallBumpTimer = 0;
+let wallStuckSec = 0;
+let lastWallBonkMs = 0;
 let currentProjectedVisible = true;
 let activeProjector: MapCameraProjectionContext['project'] | null = null;
 let buildingChecker: ((lng: number, lat: number) => boolean) | null = null;
+let activeBuildingCollider: MapBuildingCollider | null = null;
 let speakCb: ((msg: string) => void) | null = null;
 let geoBroadcastCb: ((lng: number, lat: number, headingDeg: number, speedMps: number) => void) | null =
   null;
@@ -153,37 +175,155 @@ export function registerMapDuckGeoSyncCallback(
   geoBroadcastCb = cb;
 }
 
+function isMicroDuckOnnxLive(): boolean {
+  return (
+    appState.builtinModelType === 'microduck' &&
+    !appState.currentVrm &&
+    !appState.currentGlbScene &&
+    appState.microduckRlMode &&
+    isRealMicroDuckMounted() &&
+    isMicroDuckRlReady()
+  );
+}
+
+function getDuckCollisionRadiusMeters(): number {
+  const scaleFactor = mapState.autoScaleByZoom
+    ? THREE.MathUtils.clamp(1.0 + (15.8 - mapState.zoom) * 0.12, 0.72, 2.0)
+    : THREE.MathUtils.clamp(mapState.manualScale * 1.25, 0.5, 2.2);
+  // Bán kính thân vịt khớp với kích thước hiển thị 3D trên bản đồ (~2.8m tại scale 1.0)
+  return THREE.MathUtils.clamp(2.8 * scaleFactor, 2.0, 6.2);
+}
+
 export function registerMapBuildingCollisionChecker(
   fn: ((lng: number, lat: number) => boolean) | null
 ) {
   buildingChecker = fn;
 }
 
+export function registerMapBuildingCollider(collider: MapBuildingCollider | null) {
+  activeBuildingCollider = collider;
+  if (collider && mapState.active && mapState.duckGeo && mapState.wallCollisionEnabled) {
+    const safe = collider.findNearestOpenPoint(
+      mapState.duckGeo.lng,
+      mapState.duckGeo.lat,
+      getDuckCollisionRadiusMeters(),
+      mapState.altitudeM
+    );
+    if (safe.moved) {
+      mapState.duckGeo = { lng: safe.lng, lat: safe.lat };
+      syncDuckScreenPositionFromGeo();
+      notifyListeners();
+    }
+  }
+}
+
+export function setDuckMapWallCollision(enabled: boolean) {
+  mapState.wallCollisionEnabled = enabled;
+  if (!enabled) {
+    mapState.wallBlocked = false;
+    wallBumpTimer = 0;
+    wallStuckSec = 0;
+  } else if (activeBuildingCollider && mapState.duckGeo) {
+    const safe = activeBuildingCollider.findNearestOpenPoint(
+      mapState.duckGeo.lng,
+      mapState.duckGeo.lat,
+      getDuckCollisionRadiusMeters(),
+      mapState.altitudeM
+    );
+    if (safe.moved) {
+      mapState.duckGeo = { lng: safe.lng, lat: safe.lat };
+      syncDuckScreenPositionFromGeo();
+    }
+  }
+  notifyListeners();
+}
+
+export function activateMicroDuckOnnxForMap(): boolean {
+  appState.currentVrm = null;
+  appState.currentGlbScene = null;
+  appState.builtinModelType = 'microduck';
+  localStorage.setItem('mate_active_character_type', 'microduck');
+  setMicroDuckRlMode(true);
+  void preloadRlPolicy('velocity');
+  void preloadRlPolicy('running');
+  void preloadRlPolicy('stand');
+  mapState.onnxActive = isMicroDuckOnnxLive();
+  notifyListeners();
+  speak('[MAP ONNX] Đã kích hoạt MicroDuck MuJoCo ONNX 3D chạy trực tiếp trong bản đồ (chống xuyên tường)!');
+  return mapState.onnxActive;
+}
+
 export function isPointInsideMapBuilding(lng: number, lat: number): boolean {
+  if (!mapState.wallCollisionEnabled) return false;
+  if (activeBuildingCollider) {
+    return activeBuildingCollider.testCollision(
+      lng,
+      lat,
+      getDuckCollisionRadiusMeters(),
+      mapState.altitudeM
+    ).hit;
+  }
   if (!buildingChecker) return false;
-  // Khi đang bay cao hoặc nhảy qua mái nhà (> 10m), không bị tường chặn
-  if (mapState.altitudeM >= 10) return false;
+  if (mapState.altitudeM >= 14) return false;
   return buildingChecker(lng, lat);
 }
 
-/** Tính bước di chuyển có trượt mượt dọc tường tòa nhà 3D (Wall Sliding như game) */
+/** Tính bước di chuyển có chống xuyên tường chuẩn hình học Circle-vs-Polygon + Vector Wall Sliding */
 export function resolveMapGeoStepWithWallSlide(
   curLng: number,
   curLat: number,
   nextLng: number,
   nextLat: number
-): { lng: number; lat: number; blocked: boolean } {
-  if (!isPointInsideMapBuilding(nextLng, nextLat)) {
-    return { lng: nextLng, lat: nextLat, blocked: false };
+): { lng: number; lat: number; blocked: boolean; slid?: boolean } {
+  if (!mapState.wallCollisionEnabled) {
+    mapState.wallBlocked = false;
+    return { lng: nextLng, lat: nextLat, blocked: false, slid: false };
   }
-  // Thử trượt riêng theo trục Đông-Tây hoặc Bắc-Nam
+
+  if (activeBuildingCollider) {
+    const res = activeBuildingCollider.resolveStep(
+      curLng,
+      curLat,
+      nextLng,
+      nextLat,
+      getDuckCollisionRadiusMeters(),
+      mapState.altitudeM
+    );
+    if (res.blocked) {
+      wallBumpTimer = 0.45;
+      if (!mapState.wallBlocked) {
+        mapState.wallBlocked = true;
+        notifyListeners();
+      }
+      const now = performance.now();
+      if (now - lastWallBonkMs > 900) {
+        lastWallBonkMs = now;
+        appState.setExpression('surprised', 0.9);
+        if (!appState.quietCompanionMode) {
+          playHeadbuttBonkSound(appState.posX, false);
+        }
+      }
+    } else if (res.slid) {
+      wallBumpTimer = Math.max(wallBumpTimer, 0.14);
+    }
+    return { lng: res.lng, lat: res.lat, blocked: res.blocked, slid: res.slid };
+  }
+
+  if (!isPointInsideMapBuilding(nextLng, nextLat)) {
+    return { lng: nextLng, lat: nextLat, blocked: false, slid: false };
+  }
   if (!isPointInsideMapBuilding(nextLng, curLat)) {
-    return { lng: nextLng, lat: curLat, blocked: false };
+    return { lng: nextLng, lat: curLat, blocked: false, slid: true };
   }
   if (!isPointInsideMapBuilding(curLng, nextLat)) {
-    return { lng: curLng, lat: nextLat, blocked: false };
+    return { lng: curLng, lat: nextLat, blocked: false, slid: true };
   }
-  return { lng: curLng, lat: curLat, blocked: true };
+  wallBumpTimer = 0.45;
+  if (!mapState.wallBlocked) {
+    mapState.wallBlocked = true;
+    notifyListeners();
+  }
+  return { lng: curLng, lat: curLat, blocked: true, slid: false };
 }
 
 export function triggerDuckMapJump() {
@@ -216,8 +356,9 @@ export function adjustDuckFlightAltitude(climbDir: -1 | 0 | 1, delta: number) {
 export function getMapDuckLayerSnapshot(): MapDuckLayerSnapshot | null {
   if (!mapState.active || !mapState.duckGeo) return null;
   const scaleFactor = mapState.autoScaleByZoom
-    ? THREE.MathUtils.clamp(1.0 + (15.8 - mapState.zoom) * 0.14, 0.72, 2.2)
-    : THREE.MathUtils.clamp(mapState.manualScale * 1.35, 0.5, 2.6);
+    ? THREE.MathUtils.clamp(1.0 + (15.8 - mapState.zoom) * 0.12, 0.72, 2.0)
+    : THREE.MathUtils.clamp(mapState.manualScale * 1.25, 0.5, 2.3);
+  const onnxLive = isMicroDuckOnnxLive();
   return {
     active: true,
     windowId: mapState.windowId,
@@ -227,6 +368,9 @@ export function getMapDuckLayerSnapshot(): MapDuckLayerSnapshot | null {
     altitudeM: mapState.altitudeM,
     speedMps: currentSpeedMps,
     steerInput: steerBankInput,
+    boostActive: mapState.boostActive,
+    wallBlocked: mapState.wallBlocked || wallBumpTimer > 0.05,
+    onnxActive: onnxLive,
     travelStyle: mapState.travelStyle,
     scaleFactor,
   };
@@ -353,9 +497,36 @@ export function enterMapInfiltration(
   mapState.targetGeo = null;
   mapState.duckGeo = initialLngLat ? { ...initialLngLat } : mapState.duckGeo;
   mapState.duckHeadingDeg = cameraMeta?.bearing ?? mapState.duckHeadingDeg;
+  mapState.wallBlocked = false;
+  wallBumpTimer = 0;
+  wallStuckSec = 0;
   roamWaitTimer = 0;
   steerBankInput = 0;
   currentSpeedMps = 0;
+
+  // Tự động kích hoạt MicroDuck ONNX thật + nạp sẵn policy đi/chạy khi vào bản đồ
+  if (appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene) {
+    if (!appState.microduckRlMode) {
+      setMicroDuckRlMode(true);
+    }
+    void preloadRlPolicy('velocity');
+    void preloadRlPolicy('running');
+    void preloadRlPolicy('stand');
+  }
+  mapState.onnxActive = isMicroDuckOnnxLive();
+
+  // Tránh spawn kẹt bên trong tường tòa nhà: đẩy mượt ra mặt phố gần nhất
+  if (activeBuildingCollider && mapState.duckGeo && mapState.wallCollisionEnabled) {
+    const safe = activeBuildingCollider.findNearestOpenPoint(
+      mapState.duckGeo.lng,
+      mapState.duckGeo.lat,
+      getDuckCollisionRadiusMeters(),
+      mapState.altitudeM
+    );
+    if (safe.moved) {
+      mapState.duckGeo = { lng: safe.lng, lat: safe.lat };
+    }
+  }
 
   appState.attachedWindowHwnd = null;
   appState.activeWindowTask = null;
@@ -401,10 +572,15 @@ export function exitMapInfiltration(announce = true) {
   mapState.altitudeM = 0;
   mapState.speedMps = 0;
   mapState.boostActive = false;
+  mapState.wallBlocked = false;
+  mapState.onnxActive = false;
   duckVelZ = 0;
   manualFlightOffsetM = 0;
+  wallBumpTimer = 0;
+  wallStuckSec = 0;
   activeProjector = null;
   buildingChecker = null;
+  activeBuildingCollider = null;
   steerBankInput = 0;
   currentSpeedMps = 0;
   currentProjectedVisible = true;
@@ -623,13 +799,34 @@ export function stepDuckMapInfiltration(delta: number): boolean {
     applyScaleToActiveModel(lerped);
   }
 
-  // Mô phỏng trọng lực nhảy (Space) & độ cao bay mượt trong không gian 3D
+  const onnxNow = isMicroDuckOnnxLive();
+  if (onnxNow !== mapState.onnxActive) {
+    mapState.onnxActive = onnxNow;
+    notifyListeners();
+  }
+
+  if (wallBumpTimer > 0) {
+    wallBumpTimer = Math.max(0, wallBumpTimer - delta);
+    if (wallBumpTimer <= 0 && mapState.wallBlocked) {
+      mapState.wallBlocked = false;
+      notifyListeners();
+    }
+  }
+
+  // Mô phỏng trọng lực nhảy (Space), đậu lên mái nhà khi hạ độ cao & độ cao bay mượt trong không gian 3D
+  let floorAltM = 0;
+  if (activeBuildingCollider && mapState.duckGeo && mapState.wallCollisionEnabled && mapState.altitudeM >= 6) {
+    const roofM = activeBuildingCollider.getRoofAltitudeAt(mapState.duckGeo.lng, mapState.duckGeo.lat);
+    if (roofM > 4 && mapState.altitudeM >= roofM - 2.5) {
+      floorAltM = roofM;
+    }
+  }
   const baseAlt =
     mapState.travelStyle === 'ironman'
-      ? Math.max(2, 14 + manualFlightOffsetM)
+      ? Math.max(floorAltM + 2, 14 + manualFlightOffsetM)
       : mapState.travelStyle === 'santa'
-        ? Math.max(2, 9 + manualFlightOffsetM)
-        : 0;
+        ? Math.max(floorAltM + 2, 9 + manualFlightOffsetM)
+        : floorAltM;
   if (mapState.altitudeM > baseAlt || duckVelZ > 0) {
     duckVelZ -= 42 * delta;
     mapState.altitudeM += duckVelZ * delta;
@@ -710,12 +907,25 @@ export function stepDuckMapInfiltration(delta: number): boolean {
       mapState.duckGeo.lng = slid.lng;
       currentSpeedMps = slid.blocked ? 0 : speedMps;
 
+      if (slid.blocked) {
+        wallStuckSec += delta;
+        if (wallStuckSec >= 0.65) {
+          wallStuckSec = 0;
+          mapState.targetGeo = null;
+          currentSpeedMps = 0;
+          appState.setState('IDLE');
+          notifyListeners();
+        }
+      } else {
+        wallStuckSec = 0;
+      }
+
       syncDuckScreenPositionFromGeo();
       geoBroadcastCb?.(
         mapState.duckGeo.lng,
         mapState.duckGeo.lat,
         mapState.duckHeadingDeg,
-        speedMps
+        currentSpeedMps
       );
 
       if (isFly) {

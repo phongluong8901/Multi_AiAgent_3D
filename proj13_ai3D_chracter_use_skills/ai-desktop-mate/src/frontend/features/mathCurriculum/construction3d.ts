@@ -5,7 +5,7 @@ import type { SandboxRenderResult } from '../masterMathSandbox';
 import type { ResolvedFormulaSim } from './formulaSimResolver';
 
 type Pt=[number,number];
-type Drawing={kind:string;points:Pt[];names:string[];curves?:string[]};
+type Drawing={kind:string;points:Pt[];names:string[];curves?:string[];system?:string};
 // Giữ nguyên tỉ lệ hai trục và đồ thị nguồn khi kéo các đỉnh của hình.
 function drawLinked(group:T.Group,d:Drawing):SandboxRenderResult{
   const g=new Diagram(group);
@@ -13,7 +13,14 @@ function drawLinked(group:T.Group,d:Drawing):SandboxRenderResult{
   const span=Math.max(.001,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys));
   const cx=(Math.min(...xs)+Math.max(...xs))/2,cy=(Math.min(...ys)+Math.max(...ys))/2;
   const left=cx-.85*span,right=cx+.85*span;
-  const sources=d.curves!;
+  const sources=d.curves??[];
+  if(d.system){
+    const [a,b,c]=d.points.map(([x,y])=>new V(x,y));
+    for(const [i,p] of [b,c].entries()){
+      const u=p.clone().sub(a).normalize();
+      g.path([a.clone().addScaledVector(u,-span*.34),p.clone().addScaledVector(u,span*.34)],i?green:blue);
+    }
+  }
   for(const [i,source] of sources.entries()){
     const expr=parseExpression(source,'x');
     let line:Point[]=[];
@@ -33,17 +40,17 @@ function drawLinked(group:T.Group,d:Drawing):SandboxRenderResult{
   if(vertices.length===3)g.polygon(vertices,'',amber);
   else g.edge(vertices[0],vertices[1],amber);
   vertices.forEach((p,i)=>g.point(p,d.names[i],amber));
-  g.fit(false);
+  group.userData.labView=g.fit(false,group.userData.lockedView);
   const [a,b,c]=vertices,ab=a.distanceTo(b);
   const area=c?Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/2:0;
   const headline=c?(area<1e-8?'Tam giác suy biến':'S = AB × CH / 2 ≈ '+fmt(area)):'AB ≈ '+fmt(ab);
   return {headline,detail:d.points.map(([x,y],i)=>d.names[i]+'('+fmt(x)+'; '+fmt(y)+')').join(' · ')+(c&&ab?' · CH ≈ '+fmt(2*area/ab):'')};
 }
 export function constructionSpec(drawing:Drawing):ResolvedFormulaSim{
-  if(drawing.curves)return {
+  if(drawing.curves||drawing.system)return {
     sandboxKind:'function_3d',sandboxVariant:'linked:'+JSON.stringify(drawing),
     defaultCamera:'front',params:[],preset:{},
-    sandboxHint:'Đồ thị gốc màu xanh, hình đang đo màu vàng. Kéo điểm để so sánh.'
+    sandboxHint:'Kéo trực tiếp các điểm vàng để thay đổi hình. Các đường màu xanh biểu diễn hai vế.'
   };
   return {
     sandboxKind:'function_3d',sandboxVariant:'construction:'+JSON.stringify(drawing),

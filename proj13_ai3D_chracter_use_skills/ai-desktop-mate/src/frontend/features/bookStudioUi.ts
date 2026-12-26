@@ -152,6 +152,7 @@ let activeAudioTrackIdx = 0;
 let sleepTimerHandle: number | null = null;
 let sleepEndMs = 0;
 let sleepTickHandle: number | null = null;
+let sleepAfterChapter = false;
 let fullTextAbortCtrl: AbortController | null = null;
 let audioLoadAbortCtrl: AbortController | null = null;
 let onlineLoadAbortCtrl: AbortController | null = null;
@@ -626,6 +627,7 @@ function stopAllPlayback(): void {
   setPlayerStateIndicator('idle');
   setParagraphLoadingUi(-1, false);
   updatePlayButtonUi();
+  clearActiveKaraokeSentence();
   highlightActiveParagraph(-1);
 }
 
@@ -639,6 +641,20 @@ function clearSleepTimer(): void {
     sleepTickHandle = null;
   }
   sleepEndMs = 0;
+  sleepAfterChapter = false;
+}
+
+function setSleepTimerMode(mode: string): void {
+  clearSleepTimer();
+  if (mode === 'chapter') {
+    sleepAfterChapter = true;
+    setPlayerStatus('Hẹn tắt: sẽ tự động tạm dừng khi đọc hết chương hiện tại.');
+    showStudioToast('Đã bật hẹn tắt: tự dừng khi hết chương này.', 'info', 3000);
+    return;
+  }
+  const mins = Number(mode) || 0;
+  setSleepTimerMinutes(mins);
+  setPlayerStatus(mins > 0 ? `Đã hẹn tự tắt sách nói sau ${mins} phút.` : 'Đã tắt hẹn giờ.');
 }
 
 function setSleepTimerMinutes(mins: number): void {
@@ -672,7 +688,74 @@ function persistCurrentProgress(): void {
   });
 }
 
+function splitDisplaySentences(text: string): string[] {
+  if (!text) return [];
+  const matches = text.match(/[^.!?。！？;…]+(?:[.!?。！？;…]+["”’')\]»]*\s*|\s*$)/g);
+  if (!matches || matches.length === 0) return [text];
+  const merged: string[] = [];
+  for (const part of matches) {
+    if (
+      merged.length > 0 &&
+      part.trim().length < 14 &&
+      !/[.!?。！？]$/.test(merged[merged.length - 1].trim())
+    ) {
+      merged[merged.length - 1] += part;
+    } else {
+      merged.push(part);
+    }
+  }
+  return merged;
+}
+
+function renderSentenceSpansHtml(text: string): string {
+  const sents = splitDisplaySentences(text);
+  return sents
+    .map((s, sIdx) => `<span class="bk-sent" data-sent-idx="${sIdx}">${escHtml(s)}</span>`)
+    .join('');
+}
+
+function clearActiveKaraokeSentence(): void {
+  document
+    .querySelectorAll<HTMLElement>('#bk-reader-article .bk-sent.is-active-sent')
+    .forEach((el) => el.classList.remove('is-active-sent'));
+}
+
+function highlightKaraokeAtCharOffset(pIdx: number, charOffset: number): void {
+  if (pIdx < 0) return;
+  const mainEl = document.querySelector<HTMLElement>(
+    `#bk-reader-article .bk-para[data-p-idx="${pIdx}"] .bk-para-main`
+  );
+  if (!mainEl) return;
+  const spans = Array.from(mainEl.querySelectorAll<HTMLElement>('.bk-sent'));
+  if (spans.length === 0) return;
+
+  let targetSpan = spans[spans.length - 1];
+  let acc = 0;
+  for (const sp of spans) {
+    const len = (sp.textContent || '').length;
+    if (charOffset < acc + len) {
+      targetSpan = sp;
+      break;
+    }
+    acc += len;
+  }
+
+  if (targetSpan.classList.contains('is-active-sent')) return;
+  clearActiveKaraokeSentence();
+  targetSpan.classList.add('is-active-sent');
+
+  const scrollBox = document.getElementById('bk-reader-scroll');
+  if (scrollBox) {
+    const boxRect = scrollBox.getBoundingClientRect();
+    const spRect = targetSpan.getBoundingClientRect();
+    if (spRect.top < boxRect.top + 32 || spRect.bottom > boxRect.bottom - 32) {
+      targetSpan.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+}
+
 function highlightActiveParagraph(pIdx: number): void {
+  clearActiveKaraokeSentence();
   document.querySelectorAll<HTMLElement>('#bk-reader-article .bk-para').forEach((el) => {
     const idx = Number(el.dataset.pIdx);
     const active = idx === pIdx;
@@ -1274,10 +1357,17 @@ async function requestFallbackGoogleTtsUri(chunk: string, lang: BookLanguage): P
   }
 }
 
+interface KaraokeSyncContext {
+  pIdx: number;
+  charStart: number;
+  charEnd: number;
+}
+
 async function playAudioDataUri(
   dataUri: string,
   token: number,
-  preloadedEl?: HTMLAudioElement | null
+  preloadedEl?: HTMLAudioElement | null,
+  karaokeCtx?: KaraokeSyncContext
 ): Promise<boolean> {
   if (token !== ttsSessionToken || !isPlaying) return false;
   return new Promise<boolean>((resolve) => {
@@ -1293,27 +1383,55 @@ async function playAudioDataUri(
       extAudio.preservesPitch = true;
     }
     ttsAudioEl = audio;
+
+    let karaokeTimer: number | null = null;
+    const syncKaraoke = () => {
+      if (!karaokeCtx || token !== ttsSessionToken || !isPlaying) return;
+      const dur = audio.duration;
+      const cur = audio.currentTime || 0;
+      const ratio =
+        Number.isFinite(dur) && dur > 0.05 ? Math.max(0, Math.min(0.999, cur / dur)) : 0;
+      const spanLen = Math.max(1, karaokeCtx.charEnd - karaokeCtx.charStart);
+      const charPos = karaokeCtx.charStart + Math.floor(ratio * spanLen);
+      highlightKaraokeAtCharOffset(karaokeCtx.pIdx, charPos);
+    };
+    const cleanupAudio = () => {
+      if (karaokeTimer !== null) {
+        window.clearInterval(karaokeTimer);
+        karaokeTimer = null;
+      }
+      audio.ontimeupdate = null;
+      if (ttsAudioEl === audio) ttsAudioEl = null;
+    };
+
+    if (karaokeCtx) {
+      audio.ontimeupdate = syncKaraoke;
+      karaokeTimer = window.setInterval(syncKaraoke, 120);
+    }
+
     audio.onplaying = () => {
       if (token === ttsSessionToken && isPlaying) {
         setPlayerBuffering(false);
         setParagraphLoadingUi(-1, false);
+        syncKaraoke();
       }
     };
     audio.onended = () => {
-      if (ttsAudioEl === audio) ttsAudioEl = null;
+      cleanupAudio();
       resolve(true);
     };
     audio.onerror = () => {
-      if (ttsAudioEl === audio) ttsAudioEl = null;
+      cleanupAudio();
       resolve(false);
     };
     void audio.play().then(() => {
       if (token === ttsSessionToken && isPlaying) {
         setPlayerBuffering(false);
         setParagraphLoadingUi(-1, false);
+        syncKaraoke();
       }
     }).catch(() => {
-      if (ttsAudioEl === audio) ttsAudioEl = null;
+      cleanupAudio();
       resolve(false);
     });
   });
@@ -1345,7 +1463,8 @@ async function playResolvedSegmentWithBackup(
   chunkPromise: Promise<PreparedTtsChunk>,
   token: number,
   statusPrefix: string,
-  chapterLabel: string
+  chapterLabel: string,
+  karaokeCtx?: KaraokeSyncContext
 ): Promise<boolean> {
   let settledQuickly = false;
   const spinTimer = window.setTimeout(() => {
@@ -1367,7 +1486,7 @@ async function playResolvedSegmentWithBackup(
 
   if (neuralRes.uri) {
     setPlayerStatus(`${statusPrefix}${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'playing');
-    const ok = await playAudioDataUri(neuralRes.uri, token, neuralRes.audio);
+    const ok = await playAudioDataUri(neuralRes.uri, token, neuralRes.audio, karaokeCtx);
     if (token !== ttsSessionToken || !isPlaying) return false;
     if (ok) return true;
   }
@@ -1379,7 +1498,7 @@ async function playResolvedSegmentWithBackup(
     if (token !== ttsSessionToken || !isPlaying) return false;
     if (piperRes.uri) {
       setPlayerStatus(`Piper Offline (Backup CPU 0ms)${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'playing');
-      const ok = await playAudioDataUri(piperRes.uri, token, piperRes.audio);
+      const ok = await playAudioDataUri(piperRes.uri, token, piperRes.audio, karaokeCtx);
       if (token !== ttsSessionToken || !isPlaying) return false;
       if (ok) return true;
     }
@@ -1389,16 +1508,26 @@ async function playResolvedSegmentWithBackup(
   const reasonShort = neuralRes.err ? ` (${neuralRes.err.slice(0, 48)})` : '';
   setPlayerStatus(`[Dự phòng Google TTS]${reasonShort}${chapterLabel ? ` · ${chapterLabel}` : ''}`, 'loading');
   const fallbackPieces = splitForTtsSafeChunks(chunkText, 168);
+  let subOffset = karaokeCtx ? karaokeCtx.charStart : 0;
   for (const sub of fallbackPieces) {
     if (token !== ttsSessionToken || !isPlaying) return false;
+    const subKaraoke = karaokeCtx
+      ? {
+          pIdx: karaokeCtx.pIdx,
+          charStart: subOffset,
+          charEnd: Math.min(karaokeCtx.charEnd, subOffset + sub.length),
+        }
+      : undefined;
+    subOffset += sub.length + 1;
     const gUri = await requestFallbackGoogleTtsUri(sub, resolved.lang);
     if (token !== ttsSessionToken || !isPlaying) return false;
     if (gUri) {
-      const ok = await playAudioDataUri(gUri, token);
+      const ok = await playAudioDataUri(gUri, token, null, subKaraoke);
       if (token !== ttsSessionToken || !isPlaying) return false;
       if (ok) continue;
     }
     // BACKUP #3: browser speechSynthesis
+    if (subKaraoke) highlightKaraokeAtCharOffset(subKaraoke.pIdx, subKaraoke.charStart);
     setPlayerBuffering(false);
     setParagraphLoadingUi(-1, false);
     await speakViaBrowserFallback(sub, resolved.lang);
@@ -1452,6 +1581,8 @@ interface TtsPipelineSegment {
   totalP: number;
   chTitle: string;
   text: string;
+  charStart: number;
+  charEnd: number;
   resolved: { voice: string; lang: BookLanguage; displayName: string };
   promise: Promise<PreparedTtsChunk> | null;
   ready: boolean;
@@ -1633,13 +1764,20 @@ async function runTtsLoop(startParagraphIdx: number): Promise<void> {
         const chunks = splitTtsChunksTurbo(clean, prodIsFirstPara);
         prodIsFirstPara = false;
 
+        let chunkCursor = 0;
         for (const chunkText of chunks) {
+          const foundAt = clean.indexOf(chunkText, chunkCursor);
+          const charStart = foundAt >= 0 ? foundAt : chunkCursor;
+          const charEnd = Math.min(clean.length, charStart + chunkText.length);
+          chunkCursor = charEnd;
           segments.push({
             chIdx: cIdx,
             pIdx,
             totalP: ch.paragraphs.length,
             chTitle: ch.title,
             text: chunkText,
+            charStart,
+            charEnd,
             resolved,
             promise: null,
             ready: false,
@@ -1661,20 +1799,34 @@ async function runTtsLoop(startParagraphIdx: number): Promise<void> {
     // Ensure current segment exists
     if (playCursor >= segments.length) {
       if (prodDone) {
-        isPlaying = false;
-        setPlayerBuffering(false);
-        highlightActiveParagraph(-1);
-        setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
+        const wasChapterSleep = sleepAfterChapter;
+        stopAllPlayback();
+        if (wasChapterSleep) {
+          clearSleepTimer();
+          const sel = document.getElementById('bk-sleep-select') as HTMLSelectElement | null;
+          if (sel) sel.value = '0';
+          setPlayerStatus('[SLEEP TIMER] Đã đọc hết chương cuối và tự động tạm dừng.');
+          showStudioToast('Đã đọc hết chương này — tự động tạm dừng theo hẹn giờ.', 'success', 3800);
+        } else {
+          setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
+        }
         break;
       }
       await ensureSegmentsAhead(playCursor + 1);
       if (myToken !== ttsSessionToken || !isPlaying) break;
       if (playCursor >= segments.length) {
         if (prodDone) {
-          isPlaying = false;
-          setPlayerBuffering(false);
-          highlightActiveParagraph(-1);
-          setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
+          const wasChapterSleep = sleepAfterChapter;
+          stopAllPlayback();
+          if (wasChapterSleep) {
+            clearSleepTimer();
+            const sel = document.getElementById('bk-sleep-select') as HTMLSelectElement | null;
+            if (sel) sel.value = '0';
+            setPlayerStatus('[SLEEP TIMER] Đã đọc hết chương cuối và tự động tạm dừng.');
+            showStudioToast('Đã đọc hết chương này — tự động tạm dừng theo hẹn giờ.', 'success', 3800);
+          } else {
+            setPlayerStatus('Đã đọc xong toàn bộ cuốn sách.');
+          }
         }
         break;
       }
@@ -1686,8 +1838,17 @@ async function runTtsLoop(startParagraphIdx: number): Promise<void> {
 
     const seg = segments[playCursor];
 
-    // Switch rendered chapter seamlessly when consumer crosses chapter boundary
+    // Switch rendered chapter seamlessly when consumer crosses chapter boundary (or stop if sleep-after-chapter is active!)
     if (seg.chIdx !== lastRenderedChIdx) {
+      if (sleepAfterChapter) {
+        stopAllPlayback();
+        clearSleepTimer();
+        const sel = document.getElementById('bk-sleep-select') as HTMLSelectElement | null;
+        if (sel) sel.value = '0';
+        setPlayerStatus('[SLEEP TIMER] Đã đọc hết chương và tự động tạm dừng.');
+        showStudioToast('Đã đọc hết chương này — tự động tạm dừng theo hẹn giờ.', 'success', 3800);
+        break;
+      }
       lastRenderedChIdx = seg.chIdx;
       activeChapterIdx = seg.chIdx;
       activeParagraphIdx = seg.pIdx;
@@ -1722,7 +1883,8 @@ async function runTtsLoop(startParagraphIdx: number): Promise<void> {
       curPromise,
       myToken,
       `${seg.resolved.displayName} (${engineTag}${bufTag})`,
-      seg.chTitle
+      seg.chTitle,
+      { pIdx: seg.pIdx, charStart: seg.charStart, charEnd: seg.charEnd }
     );
     if (!ok || myToken !== ttsSessionToken || !isPlaying) break;
 
@@ -1758,6 +1920,15 @@ function ensureMp3AudioEl(): HTMLAudioElement {
     });
     mp3AudioEl.addEventListener('ended', () => {
       if (playMode !== 'audio') return;
+      if (sleepAfterChapter) {
+        stopAllPlayback();
+        clearSleepTimer();
+        const sel = document.getElementById('bk-sleep-select') as HTMLSelectElement | null;
+        if (sel) sel.value = '0';
+        setPlayerStatus('[SLEEP TIMER] Đã phát hết chương Audio này và tự động tạm dừng.');
+        showStudioToast('Đã phát hết chương Audio — tự động tạm dừng theo hẹn giờ.', 'success', 3800);
+        return;
+      }
       const tracks = activeBook.audioTracks || [];
       if (activeAudioTrackIdx + 1 < tracks.length) {
         activeAudioTrackIdx += 1;
@@ -2698,14 +2869,14 @@ function updateRenderedParagraphDom(pIdx: number, rawText: string, viText: strin
   const mainDiv = el.querySelector<HTMLElement>('.bk-para-main');
   const subDiv = el.querySelector<HTMLElement>('.bk-para-sub');
   if (autoTranslateToVi && !isLikelyVietnameseText(rawText)) {
-    if (mainDiv) mainDiv.textContent = viText;
+    if (mainDiv) mainDiv.innerHTML = renderSentenceSpansHtml(viText);
     if (subDiv) {
       subDiv.textContent = rawText;
       subDiv.className = 'bk-para-sub bk-para-orig-en';
       subDiv.style.display = 'block';
     }
   } else {
-    if (mainDiv) mainDiv.textContent = rawText;
+    if (mainDiv) mainDiv.innerHTML = renderSentenceSpansHtml(rawText);
     if (subDiv) {
       subDiv.textContent = viText;
       subDiv.className = 'bk-para-sub bk-para-vi';
@@ -2984,7 +3155,7 @@ function renderActiveChapter(): void {
         const showViAsMain = Boolean(viTrans && autoTranslateToVi && isEnPara);
         return `
           <div class="bk-para ${isPlaying && playMode === 'tts' && idx === activeParagraphIdx ? 'is-speaking' : ''}" data-p-idx="${idx}">
-            <div class="bk-para-main">${escHtml(showViAsMain ? viTrans! : p)}</div>
+            <div class="bk-para-main">${renderSentenceSpansHtml(showViAsMain ? viTrans! : p)}</div>
             <div class="bk-para-sub ${showViAsMain ? 'bk-para-orig-en' : 'bk-para-vi'}" style="display: ${viTrans ? 'block' : 'none'};">${escHtml(showViAsMain ? p : viTrans || '')}</div>
             <div class="bk-para-actions">
               <button class="bk-para-mini-btn" type="button" data-para-act="speak" data-p-idx="${idx}">Nghe từ đây</button>
@@ -4081,9 +4252,7 @@ function bindEvents(): void {
 
   const sleepSel = document.getElementById('bk-sleep-select') as HTMLSelectElement | null;
   sleepSel?.addEventListener('change', () => {
-    const mins = Number(sleepSel.value) || 0;
-    setSleepTimerMinutes(mins);
-    setPlayerStatus(mins > 0 ? `Đã hẹn tự tắt sách nói sau ${mins} phút.` : 'Đã tắt hẹn giờ.');
+    setSleepTimerMode(sleepSel.value);
   });
 }
 

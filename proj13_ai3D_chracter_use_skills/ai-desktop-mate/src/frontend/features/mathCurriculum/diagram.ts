@@ -72,15 +72,16 @@ export class Diagram {
     this.circle(c,r);this.circle(c,r,blue,false);
     for(let i=-3;i<=3;i++)this.circle(c.clone().add(new V(0,r*i/4,0)),r*Math.sqrt(1-i*i/16),blue,false);
   }
-  fit(space:boolean){
+  fit(space:boolean,view?:{center:Point,scale:number}){
     if(this.bounds.isEmpty())return;
-    const center=this.bounds.getCenter(new V()),span=this.bounds.getSize(new V());
-    const k=space?Math.min(10/Math.max(.001,span.length()),7.8/Math.max(.001,span.y)):Math.min(10/Math.max(.001,span.x),6.8/Math.max(.001,span.y));
+    const center=view?.center??this.bounds.getCenter(new V()),span=this.bounds.getSize(new V());
+    const k=view?view.scale:space?Math.min(10/Math.max(.001,span.length()),7.8/Math.max(.001,span.y)):Math.min(10/Math.max(.001,span.x),6.8/Math.max(.001,span.y));
     for(const obj of this.group.children){
       obj.position.sub(center).multiplyScalar(k);obj.position.y+=space?1.05:.82;
       obj.scale.multiplyScalar(k);
     }
     for(const m of this.nodes)m.scale.multiplyScalar(.107/k);
     for(const m of this.rods){m.scale.x*=.031/k;m.scale.z*=.031/k;}
+    return {center,scale:k};
   }
 }

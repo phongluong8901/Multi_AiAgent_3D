@@ -139,3 +139,83 @@ export function calculateAt(t:Expr,v:string,a:number,b?:number){
   if(!Number.isFinite(hi)||Math.abs(lo-hi)>1e-6*(1+Math.abs(hi)))throw Error('Ước lượng chưa ổn định. Hãy tách khoảng và kiểm tra điểm gián đoạn.');
   return 'Tích phân từ '+a+' đến '+b+' ≈ '+Number(hi.toPrecision(10))+'\nSimpson ghép, giả sử hàm liên tục trên đoạn.';
 }
+
+// Thu hệ số bằng phân số thay vì suy đoán tính tuyến tính từ một số điểm mẫu.
+type Affine=[Q,Q,Q];
+function affine(t:Expr):Affine{
+  if(t==='x')return [one,zero,zero];
+  if(t==='y')return [zero,one,zero];
+  if(typeof t==='string')return [zero,zero,poly(t,'x')[0]];
+  const a=affine(t[1]),scale=(v:Affine,k:Q):Affine=>[mul(v[0],k),mul(v[1],k),mul(v[2],k)];
+  if(t.length===2){
+    if(t[0]==='neg')return scale(a,q(-1n));
+    throw Error('Hệ bậc nhất chỉ nhận hệ số hữu tỉ.');
+  }
+  const b=affine(t[2]);
+  const constant=([x,y]:Affine)=>!x[0]&&!y[0];
+  if(t[0]==='+'||t[0]==='-'){
+    const term=(i:number)=>add(a[i],t[0]==='+'?b[i]:neg(b[i]));
+    return [term(0),term(1),term(2)];
+  }
+  if(t[0]==='*'&&constant(a))return scale(b,a[2]);
+  if(t[0]==='*'&&constant(b))return scale(a,b[2]);
+  if(t[0]==='/'&&constant(b))return scale(a,div(one,b[2]));
+  throw Error('Mỗi phương trình cần có dạng ax + by = c, không có tích hai ẩn hay mẫu chứa ẩn.');
+}
+
+export function integerLine(t:Expr){
+  const [a,b,c]=affine(t),nums=[a[0]*b[1]*c[1],b[0]*a[1]*c[1],-c[0]*a[1]*b[1]];
+  function gcd(x:bigint,y:bigint){
+    while(y)[x,y]=[y,x%y];
+    return x<0n?-x:x;
+  }
+  const k=nums.reduce(gcd)||1n;
+  const line=nums.map(n=>Number(n/k));
+  if(line.some(n=>Math.abs(n)>10000000))throw Error('Hệ số sau quy đồng quá lớn để vẽ chính xác.');
+  return line;
+}
+
+export function exactRatio(n:number,d:number){return str(q(BigInt(n),BigInt(d)));}
+
+// Xét dấu trên phân số chính xác. Chỉ tọa độ để vẽ mới cần đổi sang số thực.
+export function solveInequality(left:Expr,right:Expr,sign:string,variable='x'){
+  if(!['<','<=','>','>='].includes(sign))throw Error('Dấu bất phương trình không hợp lệ.');
+  let p:Poly;
+  try{p=sum(poly(left,variable),poly(right,variable).map(neg));}
+  catch{throw Error('Xét dấu cục bộ cần hai vế là đa thức một biến.');}
+  if(p.length>3)throw Error('Xét dấu cục bộ hỗ trợ đa thức đến bậc hai.');
+  const [c,b,a]=p,closed=sign.length===2,want=sign[0]==='>'?1:-1;
+  const direction=p[p.length-1][0];
+  const outer=direction>0n?1:direction<0n?-1:0;
+  const symbol=sign==='<='?'≤':sign==='>='?'≥':sign;
+  const intro='Đưa về '+format(p,variable)+' '+symbol+' 0';
+  const roots:string[]=[];
+  let note='';
+  if(a){
+    const delta=add(mul(b,b),mul(q(-4n),mul(a,c)));
+    note='Δ = '+str(delta);
+    if(delta[0]>=0n){
+      const root=q(sqroot(delta[0]),sqroot(delta[1]));
+      const den=mul(q(2n),a),center=div(neg(b),den);
+      if(!delta[0])roots.push(str(center));
+      else if(str(mul(root,root))===str(delta)){
+        const offset=div(root,outer<0?neg(den):den);
+        roots.push(str(add(center,neg(offset))),str(add(center,offset)));
+      }else{
+        const offset='√('+str(delta)+') / ('+str(outer<0?neg(den):den)+')';
+        roots.push(str(center)+' − '+offset,str(center)+' + '+offset);
+      }
+    }
+  }else if(b)roots.push(str(div(neg(c),b)));
+  const same=outer===want,open=closed?'[':'(',end=closed?']':')';
+  const [l,r]=roots;
+  let answer:string;
+  if(!l)answer=same||(!outer&&closed)?'ℝ':'∅';
+  else if(!a)answer=same?open+l+'; +∞)':'(−∞; '+l+end;
+  else if(!r)answer=same?(closed?'ℝ':'ℝ ∖ {'+l+'}'):(closed?'{'+l+'}':'∅');
+  else answer=same?'(−∞; '+l+end+' ∪ '+open+r+'; +∞)':open+l+'; '+r+end;
+  const label=(v:number)=>v>0?'+':v<0?'−':'0';
+  const table=r?[outer,-outer,outer]:l?[a?outer:-outer,outer]:[outer];
+  return [intro,note,roots.length?'Mốc xét dấu · '+roots.join(' và '):'',
+    'Dấu từ trái sang phải · '+table.map(label).join('  0  '),'Tập nghiệm S = '+answer].filter(Boolean).join('\n');
+}

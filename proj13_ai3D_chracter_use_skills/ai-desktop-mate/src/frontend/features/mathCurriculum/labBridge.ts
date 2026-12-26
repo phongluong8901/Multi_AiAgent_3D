@@ -1,4 +1,5 @@
 import {parseExpression,evaluate} from './expression';
+import {analyzeCurves} from './labAnalysis';
 import {realIntercepts} from './quickSolve';
 
 export type Pt=[number,number];
@@ -46,11 +47,15 @@ export function pathOf({points:p,kind}:Drawing){
   }).join('')).join(';')+';0';
   return {source,max:points.length-1};
 }
+export function relation(text:string){
+ const op=text.match(/<=|>=|<|>|≤|≥/)?.[0];
+ return op==='≤'?'<=':op==='≥'?'>=':op??'=';
+}
 export function curveParts(text:string,variable='x'){
  const parts=text.trim().split(/[\n;]/).map(s=>{
    const body=s.trim().replace(/^[fgh]\([xyzabctuv]\)\s*=\s*/i,'');
    return variable==='y'?body:body.replace(/^y\s*=\s*/i,'');
- }).flatMap(v=>v.split('='));
+ }).flatMap(v=>v.split(/<=|>=|=|<|>|≤|≥/)).map(part=>part.trim());
  if(!parts.length||parts.length>2||parts.some(v=>!v.trim()))throw Error('Dùng một hàm hoặc hai vế để tìm giao điểm.');
  return parts.map(part=>{
    parseExpression(part,variable);
@@ -64,27 +69,44 @@ export function intersectionText(a:ReturnType<typeof parseExpression>,b:ReturnTy
  if(!coords.flat().every(Number.isFinite))return '';
  return '\nGiao điểm ≈ '+coords.map(p=>'('+p.map(num).join('; ')+')').join(', ');
 }
-export function constructionFrom(parts:string[],lo:number,hi:number){
+export function constructionFrom(parts:string[],lo:number,hi:number,start=0,expand=false){
  const [a,b]=parts.map(t=>parseExpression(t,'x'));
  const point=(x:number):Pt=>[x,evaluate(a,{x})];
- const roots=realIntercepts(a,b);
+ const {hits,numeric,coincident}=analyzeCurves(parts,lo,hi);
+ if(coincident)throw Error('Hai đường trùng nhau. Không có giao điểm duy nhất để dựng.');
+ const limitX=expand?10000:9,limitY=expand?10000:6;
+ const valid=([x,y]:Pt)=>Number.isFinite(x+y)&&Math.abs(x)<=limitX&&Math.abs(y)<=limitY;
  let points:Pt[],note:string;
- if(roots?.length===2){
-   const [l,r]=roots,P=point(l),Q=point(r),M=point((l+r)/2);
-   points=[P,Q,M];note='A và B là hai giao điểm. C thuộc đường thứ nhất ở hoành độ trung bình.';
-   if(Math.abs((Q[0]-P[0])*(M[1]-P[1])-(M[0]-P[0])*(Q[1]-P[1]))<1e-8&&b){
-     M[1]=evaluate(b,{x:M[0]});note=note.replace('thứ nhất','thứ hai');
+ if(hits.length>=2){
+   const index=Math.max(0,Math.min(hits.length-2,start));
+   const l=hits[index].x,r=hits[index+1].x,P=point(l),Q=point(r);
+   const ratio=(p:Pt)=>Math.abs((Q[0]-l)*(p[1]-P[1])-(p[0]-l)*(Q[1]-P[1]));
+   let third:Pt|undefined,which='';
+   for(const f of [.5,1/3,2/3]){
+     const x=l+(r-l)*f;
+     for(const [i,tree] of [a,b].entries()){
+       if(!tree)continue;
+       const p:Pt=[x,evaluate(tree,{x})];
+       if(valid(p)&&ratio(p)>2e-8){third=p;which=i?'thứ hai':'thứ nhất';break;}
+     }
+     if(third)break;
    }
- }else if(roots?.length===1){
-   const x=roots[0];points=[point(x),point(x+(x>0?-1:1))];note='A là giao điểm. B là điểm thứ hai trên đồ thị thứ nhất.';
+   points=third?[P,Q,third]:[P,Q];
+   note='A và B là hai giao điểm.'+(third?' C thuộc đường '+which+' tại x ≈ '+num(third[0])+'.':' Dựng đoạn AB.');
+ }else if(hits.length===1){
+   const x=hits[0].x,A=point(x);
+   const other=[x>0?-1:1,x>0?1:-1,.25,-.25,.01,-.01].map(d=>point(x+d)).find(valid);
+   if(!valid(A)||!other)throw Error('Giao điểm hoặc điểm phụ vượt lưới dựng hình.');
+   points=[A,other];note='A là giao điểm. B là điểm thứ hai trên đồ thị thứ nhất.';
  }else{
-   if(b)throw Error('Chưa xác định được giao điểm thực. Hỗ trợ hiệu hai hàm là đa thức bậc một hoặc hai.');
-   const l=Math.max(lo,-9),r=Math.min(hi,9);
+   if(b)throw Error(numeric?'Chưa tìm được giao điểm trong khoảng đã chọn.':'Hai đồ thị không có giao điểm thực.');
+   const l=Math.max(lo,-limitX),r=Math.min(hi,limitX);
    if(l>=r)throw Error('Chọn khoảng nằm trong lưới dựng hình.');
-   const ps=Array.from({length:25},(_,i)=>point(l+(r-l)*i/24)).filter(p=>Number.isFinite(p[1])&&Math.abs(p[1])<=6);
+   const ps=Array.from({length:25},(_,i)=>point(l+(r-l)*i/24)).filter(valid);
    if(ps.length<2)throw Error('Không đủ hai điểm trong lưới. Điều chỉnh miền đồ thị.');
    points=[ps[0],ps[ps.length-1]];note='AB là dây nối hai điểm lấy mẫu trong khung, không phải hai nghiệm.';
  }
- if(points.some(([x,y])=>!Number.isFinite(x+y)||Math.abs(x)>9||Math.abs(y)>6))throw Error('Giao điểm vượt lưới x từ −9 đến 9, y từ −6 đến 6. Giữ nguyên hình cũ.');
+ if(!points.every(valid))throw Error('Giao điểm vượt lưới dựng hình. Giữ nguyên hình cũ.');
+ if(numeric&&hits.length)note+=' Giao điểm gần đúng.';
  return {points,kind:points.length===2?'segment':'triangle',note,curves:parts};
 }

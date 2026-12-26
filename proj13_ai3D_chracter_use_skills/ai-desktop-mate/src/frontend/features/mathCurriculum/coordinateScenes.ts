@@ -38,22 +38,36 @@ family(["g10-geo-oxy-conics-complete|Elip chính tắc","g10-geo-oxy-conics-comp
  if(k!==2){g.edge(F,P,green);g.point(F,'F');if(k!==6)g.edge(H,P,green);}
  return [['a = '+x+' · b = '+fmt(b),'MF = '+fmt(dist(P,F)),'S = '+fmt(pi*x*b),'MF + MF′ = '+2*x,'','X·'+fmt(P.x/x**2)+' + Y·'+fmt(P.y/b**2)+' = 1','MF / MH = '+fmt(c/x)][k],['Tổng khoảng cách tới hai tiêu điểm bằng 2a.','MF = a − eX.','Co hình tròn theo tỉ lệ b/a.','Tiếp tuyến tạo hai góc phản xạ bằng nhau.','','Tiếp tuyến tại M của elip.','Đường chuẩn có phương trình X = a²/c.'][k]];
 });
+register("g10-alg-linear-prog|Nhận diện vô nghiệm",a,fixed,(g,x)=>{
+ axis(g,6,5);g.edge(new V(x,-2),new V(x,4));g.edge(new V(x+1,-2),new V(x+1,4),pink);
+ return ['Miền rỗng','X ≤ '+x+' và X ≥ '+(x+1)+' không thể đồng thời đúng.'];
+});
+register("g10-alg-linear-prog|Điều kiện miền nghiệm là đa giác lồi bị chặn",['Hệ số của Y',-1,2,1],['Giới hạn c',2,6,4],(g,b,c)=>{
+ axis(g,7,7);
+ if(b>0){
+   const X=new V(c),Y=new V(0,c/b);
+   g.polygon([O,X,Y],'OAB',green);
+   return ['Miền bị chặn · S = '+fmt(c*c/(2*b)),'X + '+b+'Y ≤ '+c+' trong góc phần tư thứ nhất. Đặt hệ số Y bằng 0 để bỏ giới hạn trên theo trục đứng.'];
+ }
+ const D=new V(c),T=new V(c-6*b,6);
+ g.face([O,D,T,new V(0,6)],blue);g.edge(D,T,green);g.edge(O,new V(0,7),pink);
+ g.point(new V(0,5),'(0,t)',pink);
+ return ['Miền không bị chặn','X '+(b?'− Y ':'')+'≤ '+c+'. Mọi điểm (0,t) với t ≥ 0 đều thỏa. Màu nền chỉ biểu diễn phần trong khung.'];
+});
 family(["g10-alg-linear-prog|Cách thử nửa mặt phẳng nghiệm",
   "g10-alg-linear-prog|Định lý Cực trị Quy hoạch tuyến tính",
-  "g10-alg-linear-prog|Điều kiện miền nghiệm là đa giác lồi bị chặn",
   ["g10-alg-linear-prog|Tìm tọa độ đỉnh bằng hệ bậc nhất 2 ẩn",'xy'],
-  "g10-alg-linear-prog|Đường đồng mức hàm mục tiêu",
-  ["g10-alg-linear-prog|Nhận diện vô nghiệm",'y']],a,['Hệ số b',1,5,2],(g,x,y,k)=>{
+  "g10-alg-linear-prog|Đường đồng mức hàm mục tiêu"],a,['Hệ số b',1,5,2],(g,x,y,k)=>{
  axis(g,6,6);const A=new V(5),B=new V(0,5),C=new V(3,2),D=new V(3);
- if(k===5){g.edge(new V(x,-2),new V(x,4));g.edge(new V(x+1,-2),new V(x+1,4),pink);return ['Miền rỗng','X ≤ '+x+' và X ≥ '+(x+1)+' không thể đồng thời đúng.'];}
  if(k===0){g.edge(A,B);g.point(new V(x,y),'M',x+y<=5?green:pink);return [x+y<=5?'Thuộc miền nghiệm':'Ngoài miền nghiệm','Thay M vào X+Y ≤ 5.'];}
  g.polygon([O,D,C,B],'OACB');
+ if(k===2){g.edge(A,B,green);mark(g,D,C,'X=3');return ['C = (3, 2)','Giao của X = 3 và X + Y = 5 thỏa cả bốn điều kiện.'];}
  const m=Math.max(5*y,3*x+2*y);
- if(k===1)g.point(x>=y?C:B,'Max');
- if(k===2)g.edge(O,C,green);
- if(k===3){g.edge(A,B,green);mark(g,D,C,'X=3');}
- if(k===4)g.edge(new V(m/x),new V(0,m/y),amber);
- return [k===3?'C = (3, 2)':'max(aX+bY) = '+m,'X, Y ≥ 0, X ≤ 3, X + Y ≤ 5. So sánh giá trị tại bốn đỉnh.'];
+ if(k===1){
+   if(x===y)g.edge(C,B,amber,2);
+   else g.point(x>y?C:B,'Max');
+ }else g.edge(new V(m/x),new V(0,m/y),amber);
+ return ['max(aX+bY) = '+m,x===y?'Mọi điểm trên đoạn BC cùng đạt cực đại.':'X, Y ≥ 0, X ≤ 3, X + Y ≤ 5. So sánh giá trị tại bốn đỉnh.'];
 });
 family([["imo-geo-inversion|Định nghĩa phép nghịch đảo",'y'],
   ["imo-geo-inversion|Nghịch đảo đường tròn không qua O",'y'],

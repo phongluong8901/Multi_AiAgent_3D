@@ -400,7 +400,7 @@ export const CALCULUS_LESSONS: MathLessonItem[] = [
       { name: 'Diện tích 2 đường cong theo y', tex: 'S = \\int_c^d |\\varphi(y) - \\psi(y)|\\,dy' },
       { name: 'Thể tích vật thể bất kỳ theo mặt cắt S(x)', tex: 'V = \\int_a^b S(x)\\,dx' },
       { name: 'Thể tích tròn xoay quanh Ox (1 đường)', tex: 'V = \\pi \\int_a^b [f(x)]^2\\,dx' },
-      { name: 'Thể tích tròn xoay quanh Ox (vành khăn 2 đường)', tex: 'V = \\pi \\int_a^b |f^2(x) - g^2(x)|\\,dx' },
+      { name: 'Thể tích tròn xoay quanh Ox (vành khăn 2 đường)', tex: 'fg\\ge 0,\\quad V = \\pi \\int_a^b |f^2(x) - g^2(x)|\\,dx' },
       { name: 'Thể tích tròn xoay quanh Oy (vỏ trụ)', tex: 'V = 2\\pi \\int_a^b x |f(x)|\\,dx\\quad (0 \\le a < b)', level: 'advanced' },
       { name: 'Độ dài cung y = f(x)', tex: 'L = \\int_a^b \\sqrt{1 + [f\'(x)]^2}\\,dx', level: 'advanced' },
       { name: 'Độ dài cung tham số (x(t), y(t))', tex: 'L = \\int_{t_1}^{t_2} \\sqrt{[x\'(t)]^2 + [y\'(t)]^2}\\,dt', level: 'advanced' },

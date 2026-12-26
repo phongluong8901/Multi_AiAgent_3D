@@ -22,12 +22,12 @@ export const EXTENDED_TOPICS_LESSONS: MathLessonItem[] = [
       { symbolTeX: 'F(x, y)', meaning: 'Hàm mục tiêu đạt cực trị tại ít nhất một đỉnh giao điểm của miền đa giác lồi', colorTag: 'amber' },
     ],
     formulaSheet: [
-      { name: 'Cách thử nửa mặt phẳng nghiệm', tex: '\\text{Thay } O(0; 0) \\text{ vào } ax + by \\le c \\text{ để chọn nửa mặt phẳng đúng}' },
-      { name: 'Định lý Cực trị Quy hoạch tuyến tính', tex: '\\max / \\min F(x, y) \\text{ luôn đạt tại đỉnh giao điểm } M_k(x_k; y_k)' },
-      { name: 'Điều kiện miền nghiệm là đa giác lồi bị chặn', tex: 'x \\ge 0,\\; y \\ge 0,\\; a_i x + b_i y \\le c_i' },
+      { name: 'Cách thử nửa mặt phẳng nghiệm', tex: '\\text{Thử }P\\notin\\{ax+by=c\\}\\text{ vào } ax+by\\le c' },
+      { name: 'Định lý Cực trị Quy hoạch tuyến tính', tex: 'F\\text{ tuyến tính trên đa giác lồi đóng, bị chặn, khác rỗng}\\implies \\min F,\\max F\\text{ đạt tại đỉnh}' },
+      { name: 'Điều kiện miền nghiệm là đa giác lồi bị chặn', tex: 'x,y\\ge0,\\;a_ix+b_iy\\le c_i,\\;c_i\\ge0,\\;\\exists j:\\ a_j,b_j>0\\implies\\text{miền bị chặn}' },
       { name: 'Tìm tọa độ đỉnh bằng hệ bậc nhất 2 ẩn', tex: 'D = a_1 b_2 - a_2 b_1 \\ne 0 \\Rightarrow M = \\left(\\frac{D_x}{D};\\; \\frac{D_y}{D}\\right)' },
       { name: 'Đường đồng mức hàm mục tiêu', tex: 'p x + q y = k \\;\\text{(dịch song song đến điểm chạm cuối cùng của đa giác)}' },
-      { name: 'Nhận diện vô nghiệm', tex: '\\text{Hai nửa mặt phẳng song song không có phần giao chung}' },
+      { name: 'Nhận diện vô nghiệm', tex: '\\bigcap_i H_i=\\varnothing\\iff\\text{hệ vô nghiệm}' },
     ],
     proof: {
       methodName: 'Dịch chuyển song song đường thẳng đồng mức $F(x,y) = c_1 x + c_2 y$ quét qua đa giác lồi',

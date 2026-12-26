@@ -336,7 +336,7 @@ export const ADVANCED_GEOMETRY_LESSONS: MathLessonItem[] = [
       { name: 'Bán kính mặt cầu ngoại tiếp chóp đều', tex: 'R = \\frac{\\text{cạnh bên}^2}{2 h} = \\frac{b^2}{2 h}' },
       { name: 'Bán kính mặt cầu nội tiếp đa diện', tex: 'r = \\frac{3 V}{S_{\\text{tp}}}', level: 'advanced' },
       { name: 'Mối liên hệ mặt bên vuông đáy (lăng trụ/chóp)', tex: 'R^2 = R_{\\text{đáy}}^2 + R_{\\text{mặt bên}}^2 - \\frac{AB^2}{4}', note: '$AB$ là giao tuyến hai mặt vuông góc', level: 'olympiad' },
-      { name: 'Bất đẳng thức đẳng chu 3D', tex: 'V^2 \\le \\frac{S^3}{36\\pi}\\quad (\\text{Hình cầu đạt cực đại } V \\text{ khi cố định } S)', level: 'olympiad' },
+      { name: 'Bất đẳng thức đẳng chu 3D', note: 'Khối lồi hoặc khối có biên trơn. So sánh các khối cùng diện tích mặt.', tex: 'V^2 \\le \\frac{S^3}{36\\pi}\\quad (\\text{Hình cầu đạt cực đại } V \\text{ khi cố định } S)', level: 'olympiad' },
     ],
     proof: {
       methodName: 'Hiệu hai hình chóp đồng dạng cho chóp cụt & Nguyên lý Cavalieri',

@@ -395,6 +395,7 @@ export const bookStudioModalHtml = `
             </select>
             <select id="bk-sleep-select" class="bk-select-mini" title="Hẹn giờ tắt sách nói">
               <option value="0">Hẹn tắt: Off</option>
+              <option value="chapter">Hết chương này</option>
               <option value="15">15 phút</option>
               <option value="30">30 phút</option>
               <option value="60">60 phút</option>

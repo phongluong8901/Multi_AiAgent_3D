@@ -58,12 +58,24 @@ export function createDuck3dMapLayer(
   let stridePhase = 0;
 
   let rigPairs: [THREE.Mesh, THREE.Mesh][] = [];
+  let isUsingRealOnnxRig = false;
   const syncRig = () => {
     for (const [source, copy] of rigPairs) {
       copy.position.copy(source.position);
       copy.quaternion.copy(source.quaternion);
       copy.scale.copy(source.scale);
       copy.visible = source.visible;
+      // Sync live skin/LED colors from active real MicroDuck
+      if (
+        !Array.isArray(source.material) &&
+        !Array.isArray(copy.material) &&
+        'color' in source.material &&
+        'color' in copy.material
+      ) {
+        (copy.material as THREE.MeshStandardMaterial).color.copy(
+          (source.material as THREE.MeshStandardMaterial).color
+        );
+      }
       copy.updateMatrix();
     }
   };
@@ -72,8 +84,18 @@ export function createDuck3dMapLayer(
     const bodyCol = appState.duckBodyColor || '#f4f4f6';
     const accentCol = appState.duckAccentColor || '#f97316';
     const rig = appState.builtinModelType === 'microduck' ? getMapRigSource() : null;
-    const sig = bodyCol + '_' + accentCol + '_' + (rig?.id || 'classic');
-    if (builtColorSignature === sig && duckModel) { syncRig(); return; }
+    const sig =
+      bodyCol +
+      '_' +
+      accentCol +
+      '_' +
+      (rig?.id || 'classic') +
+      '_' +
+      (rig ? rig.entries.length : 0);
+    if (builtColorSignature === sig && duckModel) {
+      if (isUsingRealOnnxRig) syncRig();
+      return;
+    }
     builtColorSignature = sig;
 
     if (duckModel) {
@@ -83,11 +105,12 @@ export function createDuck3dMapLayer(
     }
 
     rigPairs = [];
+    isUsingRealOnnxRig = Boolean(rig);
     const mesh = rig ? new THREE.Group() : createCloneMicroDuckMesh(bodyCol, accentCol);
     if (rig) {
       for (const { mesh: source } of rig.entries) {
         const copy = source.clone(true);
-        copy.traverse(o => {
+        copy.traverse((o) => {
           if (o instanceof THREE.Mesh) o.geometry = o.geometry.clone();
         });
         rigPairs.push([source, copy]);
@@ -117,14 +140,16 @@ export function createDuck3dMapLayer(
 
     const box = new THREE.Box3().setFromObject(mesh);
     const sizeY = box.max.y - box.min.y;
-    duckHeightUnits = Number.isFinite(sizeY) && sizeY > 5 ? sizeY : 120;
-    // Đặt chân chạm đúng gốc y = 0
-    if (Number.isFinite(box.min.y)) {
+    duckHeightUnits = Number.isFinite(sizeY) && sizeY > 5 ? sizeY : 155;
+    // Với MicroDuck ONNX thật, mặt đất MuJoCo đã ở y = 0 (không dịch chuyển để bước chân bám sát mặt đường)
+    if (!isUsingRealOnnxRig && Number.isFinite(box.min.y)) {
       mesh.position.y = -box.min.y;
+    } else {
+      mesh.position.y = 0;
     }
 
-    legLNode = mesh.getObjectByName('legL') ?? null;
-    legRNode = mesh.getObjectByName('legR') ?? null;
+    legLNode = isUsingRealOnnxRig ? null : (mesh.getObjectByName('legL') ?? null);
+    legRNode = isUsingRealOnnxRig ? null : (mesh.getObjectByName('legR') ?? null);
     duckModel = mesh;
     duckVisualPivot.add(mesh);
   };
@@ -279,8 +304,8 @@ export function createDuck3dMapLayer(
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 
-      // Tính kích thước thật (~13.5m tại zoom mặc định, tự phóng nhẹ khi zoom xa để không mất hút)
-      const targetHeightMeters = 13.5 * snap.scaleFactor;
+      // Tính kích thước thật (~9.5m tại zoom mặc định để đi lọt gọn các con phố giữa tòa nhà 3D)
+      const targetHeightMeters = 9.5 * snap.scaleFactor;
       const modelToMeters = targetHeightMeters / Math.max(10, duckHeightUnits);
 
       const coord = maplibregl.MercatorCoordinate.fromLngLat([snap.lng, snap.lat], 0);
@@ -305,29 +330,47 @@ export function createDuck3dMapLayer(
       const isMoving = absSpeed > 0.5;
       const isFly = snap.travelStyle === 'ironman' || snap.travelStyle === 'santa';
 
-      if (isMoving) {
-        stridePhase += dt * (isFly ? 7 : 12.5);
-        const hopOffset = isFly ? Math.sin(stridePhase) * 0.55 : Math.abs(Math.sin(stridePhase)) * 0.7;
-        duckHeadingRoot.position.z += hopOffset;
-        if (legLNode && legRNode) {
-          const swing = isFly ? 0.32 : Math.sin(stridePhase) * 0.58;
-          legLNode.rotation.x = swing;
-          legRNode.rotation.x = isFly ? 0.32 : -swing;
+      if (isUsingRealOnnxRig) {
+        // Khi dùng MicroDuck ONNX thật: MuJoCo đã diễn hoạt đôi chân & trọng tâm thật 100%, không cộng hop giả!
+        if (isFly && isMoving) {
+          stridePhase += dt * 6.5;
+          duckHeadingRoot.position.z += Math.sin(stridePhase) * 0.45;
         }
+        const flyLean = isFly && isMoving ? 0.18 : 0;
+        const flyBank = isFly
+          ? THREE.MathUtils.clamp(-snap.steerInput * 0.3, -0.35, 0.35)
+          : 0;
+        duckVisualPivot.rotation.x = Math.PI / 2 + flyLean;
+        duckVisualPivot.rotation.z = flyBank;
       } else {
-        // Thở nhịp nhẹ khi đứng chờ trên phố
-        stridePhase += dt * 2.4;
-        if (legLNode && legRNode) {
-          legLNode.rotation.x *= 0.85;
-          legRNode.rotation.x *= 0.85;
+        if (isMoving) {
+          stridePhase += dt * (isFly ? 7 : 12.5);
+          const hopOffset = isFly
+            ? Math.sin(stridePhase) * 0.55
+            : Math.abs(Math.sin(stridePhase)) * 0.7;
+          duckHeadingRoot.position.z += hopOffset;
+          if (legLNode && legRNode) {
+            const swing = isFly ? 0.32 : Math.sin(stridePhase) * 0.58;
+            legLNode.rotation.x = swing;
+            legRNode.rotation.x = isFly ? 0.32 : -swing;
+          }
+        } else {
+          stridePhase += dt * 2.4;
+          if (legLNode && legRNode) {
+            legLNode.rotation.x *= 0.85;
+            legRNode.rotation.x *= 0.85;
+          }
         }
-      }
 
-      // Chúi mũi tới & nghiêng cánh khi vào cua
-      const leanForward = isMoving ? (isFly ? 0.24 : 0.11) : 0;
-      const bankAngle = THREE.MathUtils.clamp(-snap.steerInput * (isFly ? 0.35 : 0.18), -0.4, 0.4);
-      duckVisualPivot.rotation.x = Math.PI / 2 + leanForward;
-      duckVisualPivot.rotation.z = bankAngle;
+        const leanForward = isMoving ? (isFly ? 0.24 : 0.11) : 0;
+        const bankAngle = THREE.MathUtils.clamp(
+          -snap.steerInput * (isFly ? 0.35 : 0.18),
+          -0.4,
+          0.4
+        );
+        duckVisualPivot.rotation.x = Math.PI / 2 + leanForward;
+        duckVisualPivot.rotation.z = bankAngle;
+      }
 
       if (jetpackGroup) {
         jetpackGroup.visible = snap.travelStyle === 'ironman';
@@ -342,10 +385,19 @@ export function createDuck3dMapLayer(
 
       if (groundShadowGroup && ringMesh) {
         const shadowShrink = Math.max(0.38, 1 - snap.altitudeM * 0.012);
-        groundShadowGroup.scale.setScalar(shadowShrink * snap.scaleFactor);
+        groundShadowGroup.scale.setScalar(shadowShrink * snap.scaleFactor * 0.76);
         ringMesh.rotation.z = (snap.headingDeg * Math.PI) / 180;
-        const pulse = 1 + Math.sin(nowMs * 0.005) * 0.06;
+        const pulse = 1 + Math.sin(nowMs * (snap.wallBlocked ? 0.02 : 0.005)) * 0.06;
         ringMesh.scale.setScalar(pulse);
+        const ringMat = ringMesh.material as THREE.MeshBasicMaterial;
+        const ringHex = snap.wallBlocked
+          ? 0xef4444
+          : snap.boostActive
+            ? 0xfacc15
+            : snap.onnxActive
+              ? 0x10b981
+              : 0x38bdf8;
+        ringMat.color.setHex(ringHex);
       }
 
       renderer.resetState();

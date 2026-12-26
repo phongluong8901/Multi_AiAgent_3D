@@ -1,5 +1,5 @@
 import {register,rectangle,range,samples,type Axis} from './sceneKit';
-import {V,O,tau,blue,green,purple,amber,valueText as fmt} from './diagram';
+import {V,O,tau,blue,green,purple,valueText as fmt} from './diagram';
 import {family,chart,pi,sqrt,choose,fact,series,mark} from './sceneTools';
 const p:Axis=['Xác suất p (%)',10,90,60,5],n:Axis=['Số lần n',3,12,6];
 family(["g10-alg-classical-prob|Xác suất có điều kiện",
@@ -37,12 +37,12 @@ family([["g12-alg-normal-dist|Quy tắc 1σ (68.27%)",'y'],"g12-alg-normal-dist|
  return [k===1?'f(x) = '+fmt(f(x)):'Z = '+fmt(x/s),'Mô hình có trung bình 0 và độ lệch chuẩn '+fmt(s)+'.'];
 });
 family(["g11-alg-bernoulli-prob|Công thức xác suất nhị thức Bernoulli",
-  "g11-alg-prob-rules-adv|Công thức Bernoulli (n phép thử độc lập)",["stem-prob-info-theory|Định lý Giới hạn Trung tâm (CLT)",'y']],n,p,(g,x,y,k)=>{
- const t=k===2?.5:y/100,ps=series(x+1,j=>choose(x,j)*t**j*(1-t)**(x-j)),m=Math.round(x*t);
+  "g11-alg-prob-rules-adv|Công thức Bernoulli (n phép thử độc lập)"],n,p,(g,x,y,k)=>{
+ const t=y/100,ps=series(x+1,j=>choose(x,j)*t**j*(1-t)**(x-j)),m=Math.round(x*t);
  if(!k)ps.forEach((v,i)=>{g.edge(new V(i),new V(i,v*x),blue);g.point(new V(i,v*x),i===m?fmt(v):'');});
  else samples(g,ps,m);
- if(k===2){const sd=sqrt(x/4);range(g,0,x,t=>Math.exp(-.5*((t-x/2)/sd)**2)*(x+1)*.55,amber);}
- return ['P(X = '+m+') = '+fmt(ps[m]),k===2?'So sánh hình dạng nhị thức cân đối với đường chuông chuẩn hóa theo đỉnh.':'X đếm số lần thành công sau n phép thử độc lập, p = '+t+'.'];
+
+ return ['P(X = '+m+') = '+fmt(ps[m]),'X đếm số lần thành công sau n phép thử độc lập, p = '+t+'.'];
 });
 family([["stem-prob-info-theory|Entropy Shannon rời rạc",'y'],
   "stem-prob-info-theory|Cross-Entropy (Hàm mất mát AI/LLM)",

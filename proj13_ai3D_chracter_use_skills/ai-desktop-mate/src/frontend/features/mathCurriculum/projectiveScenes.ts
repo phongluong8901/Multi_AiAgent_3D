@@ -36,7 +36,7 @@ family(["imo-geo-harmonic-pole-polar|Định lý La Hire (Cực - Đối cực)"
  return ['OP · OQ (tích vô hướng) = 1',k?'Các cực của một hàng điểm cho các đường đồng quy tại P.':'Q thuộc đối cực của P và ngược lại.'];
 });
 family(["imo-geo-harmonic-pole-polar|Định lý Pascal (Lục giác nội tiếp)","imo-geo-harmonic-pole-polar|Định lý Brianchon (Lục giác ngoại tiếp)","imo-geo-harmonic-pole-polar|Định lý Brokard (Tứ giác nội tiếp)","imo-geo-projective-cross-ratio|Định lý Desargues về phép đối hợp (DDIT)"],angle,fixed,(g,x,_y,k)=>{
- const p=[0,55,132,174,242,293].map(v=>polar(1,(v+x)*rad));g.circle(O,1);
+ const p=(k===0?[0,128,55,218,300,167+x/3]:[0,55,132,174,242,293]).map(v=>polar(1,(v+(k===0?0:x))*rad));g.circle(O,1);
  if(k===1){
   const q=p.map((a,i)=>{const b=p[(i+1)%6];return mix(a,b,.5).multiplyScalar(2/(1+a.dot(b)));});
   g.polygon(q,'ABCDEF');for(let j=0;j<3;j++)g.edge(q[j],q[j+3],green);g.point(cross(q[0],q[3],q[1],q[4]),'P');
@@ -44,8 +44,9 @@ family(["imo-geo-harmonic-pole-polar|Định lý Pascal (Lục giác nội tiế
  }
  if(k===0){
   g.polygon(p,'ABCDEF');const q=seq(3,j=>cross(p[j],p[j+1],p[j+3],p[(j+4)%6]));
-  q.forEach((v,j)=>{g.point(v,'PQR'[j]);g.edge(v,p[j],amber);g.edge(v,p[j+3],purple);});g.path(q,green);
-  return ['P, Q, R thẳng hàng','Kéo dài ba cặp cạnh đối được đường Pascal.'];
+  q.forEach((v,j)=>{g.point(v,'PQR'[j]);g.edge(v,p[j],amber);g.edge(v,p[j+3],purple);});const longest=q.flatMap(a=>q.map(b=>({a,b,d:dist(a,b)}))).sort((a,b)=>b.d-a.d)[0];g.edge(longest.a,longest.b,green);
+  const error=dist(q[0],foot(q[0],q[1],q[2]));
+  return ['Khoảng cách P đến QR = '+fmt(error),'Thay đổi đỉnh F. P = AB ∩ DE, Q = BC ∩ EF và R = CD ∩ FA.'];
  }
  const [A,B,C,D]=[p[0],p[1],p[2],p[4]];g.polygon([A,B,C,D],'ABCD');
  const pairs=[[A,B,C,D],[A,D,B,C],[A,C,B,D]];
@@ -69,21 +70,60 @@ family(["imo-geo-spiral-similarity","imo-geo-spiral-similarity|Dựng tâm vị 
  if(k)g.edge(A,C,amber);else arc(g,.6,0,x*rad);
  return ['OC / OA = OD / OB = '+fmt(y),'Quay quanh O góc '+x+'° rồi nhân độ dài với cùng hệ số.'];
 });
-family(["imo-geo-simson-miquel|Giao điểm Simson và đường tròn 9 điểm","imo-geo-simson-miquel|Định lý Simson","imo-geo-simson-miquel|Định lý Đường thẳng Steiner","imo-geo-simson-miquel|Góc giữa hai đường thẳng Simson",
-  "imo-geo-simson-miquel|Diện tích tam giác bàn đạp (Euler)","imo-geo-simson-miquel|Tam giác bàn đạp & Độ dài cạnh",
-  "imo-geo-symmedian-isogonal|Định lý đường tròn bàn đạp liên hợp đẳng giác"],angle,fixed,(g,x,_y,k)=>{
- const p=ring(3),P=polar(k===4||k>=5?.6:1,(x+12)*rad),project=(P:Point)=>p.map((v,i)=>foot(P,v,p[(i+1)%3]));
- g.polygon(p,'ABC');g.circle(O,1);g.point(P,'P');const q=project(P);
- q.forEach((v,i)=>{g.edge(P,v,green);g.point(v,'DEF'[i]);});
- if(k<4){g.path(q,amber);if(!k){g.circle(O,.5);g.point(mix(P,O),'N');}
- if(k===2)g.path(q.map(v=>mix(P,v,2)),purple);
- if(k===3)g.path(project(polar(1,pi)),pink);
- return [k===3?'Góc giữa hai đường = '+fmt((180-x-12)/2)+'°':'D, E, F thẳng hàng',['Trung điểm PH nằm trên đường Simson và đường tròn chín điểm.','Ba chân vuông góc của P.','Đường Steiner qua ba điểm đối xứng của P.','Góc bằng nửa góc ở tâm chắn cung giữa hai điểm.'][k]];}
- g.polygon(q,'DEF',green);
- if(k===5)mark(g,q[0],q[1],'DE');
- if(k===6){const w=p.map((_,i)=>1/dist(P,foot(P,p[(i+1)%3],p[(i+2)%3]))),U=p.reduce((s,v,i)=>s.addScaledVector(v,w[i]),new V()).divideScalar(w.reduce((a,b)=>a+b)),Q=project(U);g.polygon(Q,'',purple);const center=mix(P,U);g.circle(center,dist(center,q[0]),amber);}
- return [k===4?'SDEF / SABC = '+fmt((1-P.lengthSq())/4):'DE = '+fmt(dist(q[0],q[1])),'Tam giác bàn đạp nối các hình chiếu trực giao.'];
-});
+// Hình chiếu dùng đúng thứ tự D trên BC, E trên CA và F trên AB.
+function pedal(g:Parameters<typeof mark>[0],x:number,rho:number,k:number):[string,string]{
+ const p=[polar(1,0),polar(1,2.14),polar(1,4.46)];
+ const P=polar(rho,(x+12)*rad),project=(z:Point)=>p.map((_,i)=>foot(z,p[(i+1)%3],p[(i+2)%3]));
+ const q=project(P);
+ g.circle(O,1);g.polygon(p,'ABC');g.point(O,'O',blue);g.edge(O,P,blue,.6);g.point(P,'P');
+ q.forEach((v,i)=>{
+   const a=p[(i+1)%3],b=p[(i+2)%3];
+   if(v.clone().sub(a).dot(v.clone().sub(b))>1e-8)g.path([v,dist(v,a)<dist(v,b)?a:b],blue,.55);
+   g.edge(P,v,green);g.point(v,'DEF'[i],green);
+ });
+ const area=([a,b,c]:Point[])=>Math.abs((b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y))/2;
+ const ratio=area(q)/area(p);
+ if(ratio<1e-9){
+   const path=(ps:Point[],color:number)=>{
+     const v=ps[0],u=ps.reduce((a,b)=>dist(b,v)>dist(a,v)?b:a,v).clone().sub(v).normalize();
+     const t=ps.map(a=>a.clone().sub(v).dot(u));
+     g.edge(v.clone().addScaledVector(u,Math.min(...t)-.32),v.clone().addScaledVector(u,Math.max(...t)+.32),color);
+   };
+   path(q,amber);
+   if(!k){
+     const h=p.reduce((v,z)=>v.add(z),new V());
+     g.point(h,'H');g.circle(mix(O,h),.5);g.point(mix(P,h),'N');
+   }
+   if(k===2)path(q.map(v=>mix(P,v,2)),purple);
+   if(k===3)path(project(polar(1,pi)),pink);
+   if(k<4)return [k===3?'Góc giữa hai đường = '+fmt(Math.abs(180-x-12)/2)+'°':'D, E, F thẳng hàng',
+    ['N là trung điểm PH, thuộc cả đường Simson và đường tròn chín điểm.',
+     'OP = R. Đổi OP/R để kiểm tra chiều đảo của định lý Simson.',
+     'Đường Steiner là ảnh của đường Simson qua phép vị tự tâm P tỉ số 2.',
+     'Góc giữa hai đường Simson bằng nửa số đo cung nhỏ nối hai điểm nguồn.'][k]];
+ }else g.polygon(q,'',green);
+ if(k===1)return ['D, E, F không thẳng hàng','OP/R = '+fmt(rho)+' · SDEF/SABC = '+fmt(ratio)+'. Đặt tỉ số bán kính bằng 1 để ba chân thẳng hàng.'];
+ if(k===4)return ['SDEF / SABC = '+fmt(ratio),'Đo diện tích từ ba hình chiếu · |1 − (OP/R)²| / 4 = '+fmt(Math.abs(1-rho*rho)/4)+'.'];
+ if(k===5){mark(g,q[1],q[2],'EF');return ['EF = '+fmt(dist(q[1],q[2])),'So sánh PA × BC / (2R) = '+fmt(dist(P,p[0])*dist(p[1],p[2])/2)+'.'];}
+ const bary=p.map((_,i)=>{
+   const a=p[(i+1)%3],b=p[(i+2)%3];
+   return b.clone().sub(a).cross(P.clone().sub(a)).z;
+ });
+ const w=p.map((_,i)=>dist(p[(i+1)%3],p[(i+2)%3])**2*bary[(i+1)%3]*bary[(i+2)%3]);
+ const sum=w.reduce((a,b)=>a+b,0);
+ if(Math.abs(sum)<1e-8)return ['Cấu hình suy biến','Thay đổi góc để có điểm liên hợp hữu hạn.'];
+ const U=p.reduce((v,z,i)=>v.addScaledVector(z,w[i]/sum),new V()),center=mix(P,U);
+ const Q=project(U);g.polygon(Q,'XYZ',purple);g.point(U,'P′',purple);
+ g.circle(center,dist(center,q[0]),amber);
+ return ['Sáu chân chiếu đồng viên','Tâm là trung điểm PP′. Hai tam giác bàn đạp được tô khác màu.'];
+}
+register("imo-geo-simson-miquel|Giao điểm Simson và đường tròn 9 điểm",angle,fixed,(g,x,r)=>pedal(g,x,r,0));
+register("imo-geo-simson-miquel|Định lý Simson",angle,['OP / R',0,1.6,1,.05],(g,x,r)=>pedal(g,x,r,1));
+register("imo-geo-simson-miquel|Định lý Đường thẳng Steiner",angle,fixed,(g,x,r)=>pedal(g,x,r,2));
+register("imo-geo-simson-miquel|Góc giữa hai đường thẳng Simson",angle,fixed,(g,x,r)=>pedal(g,x,r,3));
+register("imo-geo-simson-miquel|Diện tích tam giác bàn đạp (Euler)",angle,['OP / R',0,1.6,0.6,.05],(g,x,r)=>pedal(g,x,r,4));
+register("imo-geo-simson-miquel|Tam giác bàn đạp & Độ dài cạnh",angle,['OP / R',0,1.6,0.6,.05],(g,x,r)=>pedal(g,x,r,5));
+register("imo-geo-symmedian-isogonal|Định lý đường tròn bàn đạp liên hợp đẳng giác",angle,fixed,(g,x)=>pedal(g,x,.35,6));
 register("imo-geo-simson-miquel|Định lý Miquel cho tam giác",angle,fixed,(g,x)=>{
  const p=ring(3),q=p.map((a,i)=>mix(a,p[(i+1)%3],i===0?x/100:.5));
  g.polygon(p,'ABC');g.polygon(q,'DEF',green);

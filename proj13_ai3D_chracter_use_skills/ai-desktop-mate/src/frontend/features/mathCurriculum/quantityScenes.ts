@@ -25,12 +25,7 @@ family(["g1-alg-pattern|Dãy số tam giác (Kangaroo Lớp 1-3)",
  return [k<2?'1 + … + '+x+' = '+x*(x+1)/2:x+'² = '+x*x,
  ['Hàng i có i chấm.','Hai màu đối chiếu hai nửa. Cả hình có n(n+1) chấm.','Số hàng bằng số cột.','Viền chữ L mới có '+(2*x-1)+' chấm.'][k]];
 });
-family(["lab-less",
-  "lab-compare"],['Số lượng x',11,19,15],['Số lượng y',2,9,5],(g,x,y,k)=>{
- if(k){dots(g,x,x);dots(g,y,y,green,0,2);for(let i=0;i<y;i++)g.path([new V(i),new V(i,2)]);}
- else {dots(g,x-y,6);dots(g,y,5,pink,7);g.path([new V(6,-1),new V(6,4)],pink);}
- return [(k?'Nhiều hơn ':'Còn lại ')+(x-y),k?'Ghép từng cặp rồi đếm số chưa ghép.':'Phần màu hồng đã cho đi.'];
-});
+
 family(["g2-alg-mul-div|Giao hoán & Kết hợp phép nhân",
   "g2-alg-mul-div|Bản chất phép nhân là cộng lặp",
   "g3-alg-find-x|Tìm số bị chia & số chia (Phép chia)",

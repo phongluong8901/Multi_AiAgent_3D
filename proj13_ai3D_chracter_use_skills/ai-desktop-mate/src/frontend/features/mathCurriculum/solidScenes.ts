@@ -41,13 +41,14 @@ family([["g9-geo-cone-cyl|Hình cầu: Diện tích mặt cầu & Thể tích",'
   ["g9-geo-cone-cyl|Định lý Archimedes Nón : Cầu : Trụ (1 : 2 : 3)",'y'],
   ["g11-geo-solids-complete|Mặt cầu & Khối cầu",'y'],
   "g11-geo-solids-complete|Chỏm cầu chiều cao h",
-  ["g11-geo-solids-complete|Bất đẳng thức đẳng chu 3D",'y'],
+
   "g12-geo-sphere-cavalieri|Thể tích hình cầu (Cavalieri)",
   ["g12-geo-sphere-cavalieri|Diện tích mặt cầu",'y'],
   "g12-geo-sphere-cavalieri|Đẳng thức thiết diện Cavalieri ở độ cao h",
   ["g12-geo-sphere-cavalieri|Tỉ số Archimedes Nón : Cầu : Trụ",'y'],
   "g12-geo-sphere-cavalieri|Diện tích chỏm cầu chiều cao h",
-  "g12-geo-sphere-cavalieri|Thể tích chỏm cầu chiều cao h","g12-geo-oxyz-complete|Bán kính đường tròn giao tuyến (P) cắt (S)",["g12-geo-sphere-plane|Điều kiện mặt phẳng tiếp xúc mặt cầu",'y']],a,['Độ cao theo % bán kính',10,90,40,5],(g,r,t,k)=>{
+  "g12-geo-sphere-cavalieri|Thể tích chỏm cầu chiều cao h","g12-geo-oxyz-complete|Bán kính đường tròn giao tuyến (P) cắt (S)",["g12-geo-sphere-plane|Điều kiện mặt phẳng tiếp xúc mặt cầu",'y']],a,['Độ cao theo % bán kính',10,90,40,5],(g,r,t,idx)=>{
+ const k=idx>=4?idx+1:idx; // Mã 4 có mô hình so sánh riêng.
  const cap=[3,9,10].includes(k),h=r*t/100,d=k===12?r:cap?r-h:h,R=sqrt(Math.max(0,r*r-d*d)),H=new V(0,d);
  g.ball(O,r);g.point(O,'O');mark(g,O,new V(r),'R');
  if(k===1||k===8||k===5||k===7){
@@ -57,7 +58,7 @@ family([["g9-geo-cone-cyl|Hình cầu: Diện tích mặt cầu & Thể tích",'
  if(k===12)g.polygon([new V(-r,r,r),new V(r,r,r),new V(r,r,-r),new V(-r,r,-r)],'',green);
  if(k===0)mark(g,new V(-r),new V(r),'2R');
  if(k===8)g.face(flat(r,48,r),amber);
- if(k===4)g.polygon(flat(r,4),'ABCD',purple);
+
  if(k===9)g.face(flat(R,48,d),purple);
  if(k===7)mark(g,H,new V(R,d),'ρ');
  if(k===0||k===6)g.circle(O,r,green,false);

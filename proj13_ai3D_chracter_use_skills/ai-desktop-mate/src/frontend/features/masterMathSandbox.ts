@@ -1,4 +1,5 @@
 import { drawConstruction } from './mathCurriculum/construction3d';
+import { bindLabDrag } from './mathCurriculum/labDrag';
 import { PointLabels } from './mathCurriculum/pointLabels';
 /**
  * Master Math Interactive Three.js 3D Sandbox & Proof Morph Engine (Grades 1 - 12 + IMO).
@@ -219,6 +220,8 @@ export class MasterMathSandbox3D {
   private needsFrame = false;
   public readonly isWebGlAvailable: boolean;
 
+  public onLabDrag?: (index:number,x:number,y:number,done:boolean)=>void;
+  private readonly removeLabDrag:()=>void;
   private readonly pointLabels: PointLabels;
   constructor(canvas: HTMLCanvasElement) {
     this.pointLabels=new PointLabels(canvas,()=>this.requestRender());
@@ -234,6 +237,7 @@ export class MasterMathSandbox3D {
 
     this.contentGroup = new THREE.Group();
     this.scene.add(this.contentGroup);
+    this.removeLabDrag=bindLabDrag(canvas,this.camera,this.contentGroup,(...args)=>this.onLabDrag?.(...args));
 
     const hemi = new THREE.HemisphereLight(0xffffff, 0x94a3b8, 1.15);
     this.scene.add(hemi);
@@ -382,6 +386,7 @@ export class MasterMathSandbox3D {
   }
 
   public dispose(): void {
+    this.removeLabDrag();
     this.setVisible(false);
     disposeGroup(this.contentGroup);
     if (this.gridHelper) {
@@ -522,6 +527,11 @@ export class MasterMathSandbox3D {
   public renderLesson(lesson: MathLessonItem, params: Record<string, number>): SandboxRenderResult {
     disposeGroup(this.contentGroup);
     this.pointLabels.reset();
+    if(!lesson.sandboxVariant?.startsWith('linked:')){
+      if(this.contentGroup.userData.labView)this.canvas.style.cursor='';
+      delete this.contentGroup.userData.labView;
+      delete this.contentGroup.userData.lockedView;
+    }
     const surface=lesson.sandboxVariant?.startsWith('surface:');
     this.contentGroup.scale.setScalar(surface ? .82 : 1);
     this.contentGroup.position.y=surface ? .4 : 0;

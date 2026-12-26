@@ -6250,14 +6250,7 @@ button.eng-kpi-pill:hover {
 
 /* CONSOLIDATED ANIMATION ACTIONS TAB & DOCKED MINI SCREEN */
 #anim-manager-modal {
-  width: min(740px, calc(100vw - 32px));
-}
-
-.anim-actions-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(285px, 1fr));
-  gap: 10px;
-  align-items: start;
+  width: min(800px, calc(100vw - 32px));
 }
 
 #anim-pane-actions .footer-grid {

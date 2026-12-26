@@ -438,7 +438,7 @@ export const ADVANCED_STEM_AND_EXAM_LESSONS: MathLessonItem[] = [
       'Tưởng mọi ma trận vuông đều chéo hóa được: ma trận cỡ $n\\times n$ chỉ chéo hóa được khi có đủ $n$ vectơ riêng độc lập tuyến tính.',
     ],
     formulaSheet: [
-      { name: 'Phương trình trị riêng – vectơ riêng', tex: 'Av = \\lambda v \\iff \\det(A - \\lambda I) = 0 \\quad (v \\ne \\vec{0})', note: 'Đa thức đặc trưng bậc n có tối đa n trị riêng', level: 'basic' },
+      { name: 'Phương trình trị riêng – vectơ riêng', tex: '\\exists v\\ne0:\\; Av=\\lambda v\\iff\\det(A-\\lambda I)=0', note: 'Đa thức đặc trưng bậc n có tối đa n trị riêng', level: 'basic' },
       { name: 'Hệ thức Vi-ét cho trị riêng (Vết & Định thức)', tex: '\\tr(A) = \\sum_{i=1}^{n} \\lambda_i, \\qquad \\det(A) = \\prod_{i=1}^{n} \\lambda_i', note: 'Kiểm tra nhanh kết quả tìm trị riêng', level: 'basic' },
       { name: 'Định lý Hạng – Số chiều (Rank–Nullity)', tex: '\\rank(A) + \\dim(\\ker A) = n', note: 'Số chiều không gian cột cộng số chiều hạt nhân bằng số cột', level: 'advanced' },
       { name: 'Chéo hóa ma trận & Lũy thừa bậc k', tex: 'A = P D P^{-1} \\implies A^k = P D^k P^{-1}', note: 'Tính lũy thừa ma trận bậc lớn trong O(1)', level: 'advanced' },
@@ -609,7 +609,7 @@ export const ADVANCED_STEM_AND_EXAM_LESSONS: MathLessonItem[] = [
       { name: 'Phân phối Poisson (sự kiện hiếm)', tex: 'P(X = k) = \\frac{\\lambda^k e^{-\\lambda}}{k!}, \\quad \\mathbb{E}[X] = \\Var(X) = \\lambda', note: 'Giới hạn của Nhị thức B(n,p) khi n → ∞, np → λ', level: 'basic' },
       { name: 'Phân phối Mũ (Thời gian chờ)', tex: 'f(x) = \\lambda e^{-\\lambda x}\\; (x\\ge 0), \\quad \\mathbb{E}[X] = \\frac{1}{\\lambda}, \\quad \\Var(X) = \\frac{1}{\\lambda^2}', note: 'Tính không nhớ: P(X > s+t | X > s) = P(X > t)', level: 'advanced' },
       { name: 'Chuẩn hóa Z-score (Phân phối Chuẩn)', tex: 'Z = \\frac{X - \\mu}{\\sigma} \\sim \\mathcal{N}(0, 1)', note: 'Quy tắc 68 - 95 - 99.7% trong ±1σ, ±2σ, ±3σ', level: 'basic' },
-      { name: 'Định lý Giới hạn Trung tâm (CLT)', tex: '\\frac{\\bar{X}_n - \\mu}{\\sigma / \\sqrt{n}} \\xrightarrow{d} \\mathcal{N}(0, 1) \\quad (n \\to \\infty)', note: 'Trung bình nhiều biến độc lập hội tụ về đường cong chuông', level: 'advanced' },
+      { name: 'Định lý Giới hạn Trung tâm (CLT)', tex: '\\frac{\\bar{X}_n - \\mu}{\\sigma / \\sqrt{n}} \\xrightarrow{d} \\mathcal{N}(0, 1) \\quad (n \\to \\infty)', note: 'Các biến độc lập cùng phân phối, phương sai dương hữu hạn. Trung bình đã chuẩn hóa hội tụ theo phân phối về chuẩn tắc.', level: 'advanced' },
       { name: 'Khoảng tin cậy trung bình (mức 1 - α)', tex: '\\mu \\in \\left[\\bar{x} - z_{\\alpha/2}\\frac{\\sigma}{\\sqrt{n}},\\; \\bar{x} + z_{\\alpha/2}\\frac{\\sigma}{\\sqrt{n}}\\right]', note: 'Với độ tin cậy 95%, z_{0.025} ≈ 1.96', level: 'basic' },
     ],
     proof: {

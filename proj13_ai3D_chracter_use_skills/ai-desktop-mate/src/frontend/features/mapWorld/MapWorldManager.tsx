@@ -647,19 +647,23 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         const stepped = resolveMapGeoStepWithWallSlide(cur.lng, cur.lat, candLng, candLat);
         const nextLat = stepped.lat;
         const nextLng = stepped.lng;
+        if (stepped.blocked) {
+          driveSpeedRef.current *= 0.2;
+        }
+        const effectiveSpeed = stepped.blocked ? 0 : driveSpeedRef.current;
 
         setDuckMapWasdMotion(
           true,
           nextLng,
           nextLat,
           fpvBearingRef.current,
-          driveSpeedRef.current,
+          effectiveSpeed,
           steer,
           shiftPressedRef.current
         );
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
-          speedKmh: Math.abs(driveSpeedRef.current) * 3.6,
+          speedKmh: Math.abs(effectiveSpeed) * 3.6,
           chase: true,
         });
         checkTreasureCollision(nextLng, nextLat);
@@ -701,19 +705,23 @@ const MapWorldApp: React.FC<{ deps: MapWorldControllerDeps }> = ({ deps }) => {
         const stepped = resolveMapGeoStepWithWallSlide(cur.lng, cur.lat, candLng, candLat);
         const nextLat = stepped.lat;
         const nextLng = stepped.lng;
+        if (stepped.blocked) {
+          driveSpeedRef.current *= 0.2;
+        }
+        const effectiveSpeed = stepped.blocked ? 0 : driveSpeedRef.current;
 
         setDuckMapWasdMotion(
           true,
           nextLng,
           nextLat,
           fpvBearingRef.current,
-          driveSpeedRef.current,
+          effectiveSpeed,
           steer * 0.6,
           shiftPressedRef.current
         );
         broadcastCamera('system', nextLng, nextLat, zoom, {
           bearing: fpvBearingRef.current,
-          speedKmh: Math.abs(driveSpeedRef.current) * 3.6,
+          speedKmh: Math.abs(effectiveSpeed) * 3.6,
           chase: false,
         });
         checkTreasureCollision(nextLng, nextLat);

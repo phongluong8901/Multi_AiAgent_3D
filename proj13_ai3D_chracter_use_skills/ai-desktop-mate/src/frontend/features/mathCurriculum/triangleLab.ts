@@ -1,12 +1,14 @@
 /** Tọa độ Descartes theo ô lưới. Phép dựng giữ nguyên dữ kiện khi thay đổi lớp hiển thị. */
 type Pt=[number,number];
+export type Sketch={kind:string,points:Pt[],curves?:string[],system?:string,note:string,measure?:string,solid?:boolean};
+type OnEdit=(drawing:Sketch)=>{curves?:string[],system?:string,note?:string}|undefined;
 const distance=(a:Pt,b:Pt)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 const fmt=(v:number)=>Number(v.toFixed(3));
 const presets:Record<string,Pt[]>={
   triangle:[[-7,-4.5],[6,-4.5],[-2,4.5]],right:[[-5,-4],[5,-4],[-5,4]],
   quadrilateral:[[-6,-4],[6,-4],[4,3],[-3,5]],circle:[[0,0],[4,2]],segment:[[-5,-2],[5,4]],
 };
-export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];names:string[];kind:string;curves?:string[]})=>void){
+export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];names:string[];kind:string;curves?:string[];system?:string})=>void,edited?:OnEdit){
   host.innerHTML=`<div class="ml-row"><select aria-label="Hình cần dựng">
     <option value="triangle">Tam giác ABC</option><option value="right">Mẫu tam giác vuông</option>
     <option value="quadrilateral">Tứ giác ABCD</option><option value="circle">Đường tròn tâm O</option>
@@ -28,17 +30,17 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
   const svg=host.querySelector('svg')!,result=host.querySelector('output')!,select=host.querySelector('select')!;
   const coords=host.querySelector<HTMLElement>('.ml-coords')!;
   const inp=(k:string)=>host.querySelector<HTMLInputElement>('[data-option='+k+']')!;
-  let centerX=0,centerY=0,scale=20,curves:string[]|undefined;
+  let centerX=0,centerY=0,scale=20,curves:string[]|undefined,system:string|undefined;
   const screen=([x,y]:Pt):Pt=>[200+scale*(x-centerX),150-scale*(y-centerY)];
   function fitGrid(){
     const x=points.map(p=>p[0]),y=points.map(p=>p[1]);
     const w=Math.max(...x)-Math.min(...x),h=Math.max(...y)-Math.min(...y);
-    scale=curves?Math.min(2400,276/(w||.001),176/(h||.001)):20;
-    centerX=curves?(Math.max(...x)+Math.min(...x))/2:0;
-    centerY=curves?(Math.max(...y)+Math.min(...y))/2:0;
+    scale=curves||system?Math.min(2400,276/(w||.001),176/(h||.001)):20;
+    centerX=curves||system?(Math.max(...x)+Math.min(...x))/2:0;
+    centerY=curves||system?(Math.max(...y)+Math.min(...y))/2:0;
     const [ox,oy]=screen([0,0]);
     svg.querySelector('#ml-axes')!.setAttribute('d','M0 '+oy+'H400M'+ox+' 0V300');
-    const unit=scale>=1400?.01:scale>=560?.05:scale>=140?.1:scale>=60?.5:1;
+    const unit=scale<12?10**Math.ceil(Math.log10(12/scale)):scale>=1400?.01:scale>=560?.05:scale>=140?.1:scale>=60?.5:1;
     const step=unit*scale;
     const grid=svg.querySelector('#ml-grid')!;
     grid.setAttribute('width',String(step));grid.setAttribute('height',String(step));
@@ -118,7 +120,7 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
       }
     }
     svg.querySelector('#ml-lines')!.innerHTML=marks;
-    if(!host.hidden)update({points,names,kind:select.value,curves:inp('solid').checked?undefined:curves});
+    if(!host.hidden)update({points,names,kind:select.value,system:inp('solid').checked?undefined:system,curves:inp('solid').checked?undefined:curves});
     handles.forEach((node,i)=>{
       node.setAttribute('transform','translate('+screen(points[i]).join(' ')+')');
       node.querySelector('text')!.style.display=labels?'':'none';
@@ -126,29 +128,44 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
     if(!keep)boxes.forEach((input,i)=>input.value=String(Number(points[Math.floor(i/2)][i%2].toFixed(9))));
     result.textContent=answer+extra+(warning?'\n'+warning:'');
   }
+  function snapshot():Sketch{
+    return {kind:select.value,points:points.map(([x,y]):Pt=>[x,y]),curves:curves?.slice(),system,
+      note:origin.textContent??'',measure:measure.value,solid:inp('solid').checked};
+  }
+  function change(keep=false){
+    const result=edited?.(snapshot());
+    if(result?.note)origin.textContent=result.note;
+    if(result?.system)system=result.system;
+    if(result?.curves){
+      curves=result.curves;
+      inp('solid').parentElement!.hidden=false;
+    }
+    render(keep);
+  }
+  function limit(j:number){return curves||system?10000:j?6:9;}
   function move(i:number,x:number,y:number){
     origin.textContent='Đã chỉnh điểm. Dùng dữ kiện hiện tại để tính lại.';
     const step=inp('snap').checked?1:scale>600?.001:scale>100?.01:.05;
     const clamp=(v:number,max:number)=>fmt(Math.min(max,Math.max(-max,Math.round(v/step)*step)));
-    points[i]=[clamp(x,9),clamp(y,6)];render();
+    points[i]=[clamp(x,limit(0)),clamp(y,limit(1))];change();
   }
-  function reset(source?:{points:Pt[],curves:string[]}){
-    curves=source?.curves;
-    inp('solid').checked=false;inp('solid').parentElement!.hidden=!source;
+  function reset(source?:Sketch){
+    curves=source?.curves;system=source?.system;
+    inp('solid').checked=!!source?.solid;inp('solid').parentElement!.hidden=!curves&&!system;
     const kind=select.value;
-    points=source?.points??presets[kind].map(([x,y])=>[x,y]);
+    points=(source?.points??presets[kind]).map(([x,y])=>[x,y]);
     fitGrid();
     names=points.map((_,i)=>kind==='circle'?['O','A'][i]:'ABCD'[i]);
     for(const key of ['inner','outer'])inp(key).parentElement!.hidden=points.length!==3;
     const layer=svg.querySelector('#ml-points')!;
     layer.innerHTML=names.map((name,i)=>'<g data-point="'+i+'" tabindex="0" aria-label="Điểm '+name+'"><circle r="10" fill="#235ec7"/><text y="4" text-anchor="middle" font-size="11" fill="white">'+name+'</text></g>').join('');
     handles=Array.from(layer.querySelectorAll<SVGGElement>('[data-point]'));
-    coords.innerHTML=names.map(n=>'<label>'+n+'</label>'+['x','y'].map((axis,j)=>'<input aria-label="'+n+' '+axis+'" step="any" type="number" min="'+(j?-6:-9)+'" max="'+(j?6:9)+'">').join('')).join('');
+    coords.innerHTML=names.map(n=>'<label>'+n+'</label>'+['x','y'].map((axis,j)=>'<input aria-label="'+n+' '+axis+'" step="any" type="number" min="'+(-limit(j))+'" max="'+limit(j)+'">').join('')).join('');
     boxes=Array.from(coords.querySelectorAll('input'));
     boxes.forEach((box,i)=>{
       box.oninput=()=>{
-        if(!box.value||!box.validity.valid){result.textContent='Nhập tọa độ x từ −9 đến 9, y từ −6 đến 6.';return;}
-        origin.textContent='Dữ kiện đã chỉnh theo tọa độ mới.';points[Math.floor(i/2)][i%2]=box.valueAsNumber;fitGrid();render(true);
+        if(!box.value||!box.validity.valid){result.textContent='Tọa độ hợp lệ từ '+box.min+' đến '+box.max+'.';return;}
+        origin.textContent='Dữ kiện đã chỉnh theo tọa độ mới.';points[Math.floor(i/2)][i%2]=box.valueAsNumber;fitGrid();change(true);
       };
       box.onblur=()=>render();
     });
@@ -159,7 +176,7 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
         const xy=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM()!.inverse());
         move(i,centerX+(xy.x-200)/scale,centerY+(150-xy.y)/scale);
       };
-      node.onpointerup=()=>{fitGrid();render();};
+      node.onpointerup=node.onpointercancel=()=>{fitGrid();render();};
       node.onkeydown=e=>{
         if(!e.key.startsWith('Arrow'))return;
         e.preventDefault();e.stopPropagation();
@@ -184,11 +201,18 @@ export function setupConstruction(host:HTMLElement,update:(data:{points:Pt[];nam
     measure.replaceChildren(...items.map(([value,label])=>new Option(label,value)));
   }
   choices();
-  select.onchange=host.querySelector('button')!.onclick=()=>{origin.textContent='';reset();choices();};
+  select.onchange=host.querySelector('button')!.onclick=()=>{origin.textContent='';reset();choices();change();};
   return {
     refresh:()=>render(),
-    load(data:{kind:string,points:Pt[],note:string,curves:string[]}){
+    snapshot,
+    dragPoint(index:number,x:number,y:number,done:boolean){
+      if(!points[index]||(!curves&&!system)||inp('solid').checked)return;
+      if(done){fitGrid();render();}
+      else move(index,x,y);
+    },
+    load(data:Sketch){
       select.value=data.kind;reset(data);choices();origin.textContent=data.note;
+      if(data.measure&&Array.from(measure.options).some(o=>o.value===data.measure))measure.value=data.measure;
     },
     read(){
       if(boxes.some(b=>!b.value||!b.validity.valid)||/tự cắt|suy biến|trùng nhau/.test(result.textContent||''))throw Error('Kiểm tra lại tọa độ và thứ tự đỉnh.');

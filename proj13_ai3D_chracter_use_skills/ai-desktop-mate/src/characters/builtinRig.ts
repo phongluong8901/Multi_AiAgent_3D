@@ -78,6 +78,7 @@ import {
 } from '../core/rlArenaBridge';
 import { isWindowSwingActive } from '../physics/windowSwing';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
+import { getMapDuckLayerSnapshot } from '../frontend/features/mapWorld/mapDuckBridge';
 
 // Only true airborne / off-ground states pause ground MuJoCo RL physics.
 // Seated & ground states (SITTING_WINDOW, SLEEP, TIRED, FISHING, BUTT_PLANT) run live in MuJoCo!
@@ -744,6 +745,129 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
 
   if (appState.builtinModelType === 'microduck') {
     if (appState.microduckRlMode && isRealMicroDuckMounted() && isMicroDuckRlReady()) {
+      // LIVE MuJoCo + ONNX physics right inside Map World (2D/3D/FPV)!
+      if (appState.isMapInfiltrationActive) {
+        if (isRlArena3dActive()) {
+          stopRlArena3d(false);
+        }
+        if (wasNonGroundRl) {
+          wasNonGroundRl = false;
+          if (!isMicroDuckFallenOrRecovering()) {
+            resetMicroDuckRl('stand');
+          }
+        }
+        prevDesktopStateForRl = appState.state;
+
+        if (appState.rlManualOverrideTimer > 0) {
+          appState.rlManualOverrideTimer = Math.max(0, appState.rlManualOverrideTimer - delta);
+        }
+
+        const mapSnap = getMapDuckLayerSnapshot();
+        const isFlyInMap =
+          mapSnap?.travelStyle === 'ironman' || mapSnap?.travelStyle === 'santa';
+        const absMapSpeed = Math.abs(mapSnap?.speedMps ?? 0);
+        const steerIn = mapSnap?.steerInput ?? 0;
+        const wallBlocked = Boolean(mapSnap?.wallBlocked);
+
+        if (appState.rlManualOverrideTimer <= 0 && !isMicroDuckFallenOrRecovering()) {
+          const curPol = getActiveRlPolicy();
+          if (isFlyInMap) {
+            if (curPol !== 'stand') setRlPolicy('stand');
+            setRlCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyPitch: absMapSpeed > 1 ? 0.24 : 0.08,
+              bodyRoll: THREE.MathUtils.clamp(-steerIn * 0.28, -0.35, 0.35),
+              headYaw: THREE.MathUtils.clamp(-steerIn * 0.35, -0.4, 0.4),
+              headPitch: -0.18,
+              neckPitch: 0.1,
+            });
+          } else if (wallBlocked && absMapSpeed < 0.8) {
+            if (curPol !== 'stand') setRlPolicy('stand');
+            setRlCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyPitch: -0.1,
+              bodyRoll: 0,
+              headPitch: -0.22,
+              headYaw: Math.sin(elapsed * 9) * 0.16,
+              neckPitch: 0.05,
+            });
+          } else if (absMapSpeed > 0.45) {
+            const wantSprint =
+              Boolean(mapSnap?.boostActive) || absMapSpeed >= 26;
+            if (wantSprint && (appState.microduckRollersMode || isRlPolicyLoaded('running'))) {
+              if (curPol !== 'running') {
+                setRlPolicy('running', { autoReturnPolicy: null, durationSec: 0 });
+              }
+              setRlCommand({
+                vx: appState.microduckRollersMode ? 0.72 : 0.48,
+                vy: 0,
+                wz: THREE.MathUtils.clamp(-steerIn * 0.85, -0.9, 0.9),
+                headYaw: THREE.MathUtils.clamp(-steerIn * 0.42, -0.45, 0.45),
+                headPitch: -0.06,
+                neckPitch: 0.04,
+                bodyPitch: 0.06,
+                bodyRoll: 0,
+              });
+            } else {
+              if (wantSprint && !appState.microduckRollersMode && !isRlPolicyLoaded('running')) {
+                void preloadRlPolicy('running');
+              }
+              if (curPol !== 'velocity') {
+                setRlPolicy('velocity', { autoReturnPolicy: null, durationSec: 0 });
+              }
+              const forwardSign = (mapSnap?.speedMps ?? 0) >= 0 ? 1 : -1;
+              const vxMag = appState.microduckRollersMode
+                ? THREE.MathUtils.clamp(0.32 + absMapSpeed / 55, 0.34, 0.66)
+                : THREE.MathUtils.clamp(0.2 + absMapSpeed / 48, 0.22, 0.44);
+              setRlCommand({
+                vx: forwardSign > 0 ? vxMag : -0.2,
+                vy: 0,
+                wz: THREE.MathUtils.clamp(-steerIn * 0.85, -0.9, 0.9),
+                headYaw: THREE.MathUtils.clamp(-steerIn * 0.42, -0.45, 0.45),
+                headPitch: 0.02,
+                neckPitch: 0,
+                bodyPitch: 0,
+                bodyRoll: 0,
+              });
+            }
+          } else {
+            if (curPol !== 'stand') setRlPolicy('stand');
+            setRlCommand({
+              vx: 0,
+              vy: 0,
+              wz: 0,
+              bodyX: 0,
+              bodyY: 0,
+              bodyZ: 0,
+              bodyPitch: 0,
+              bodyRoll: 0,
+              bodyYaw: 0,
+              headYaw: Math.sin(elapsed * 0.9) * 0.24,
+              headPitch: Math.cos(elapsed * 0.65) * 0.08,
+              neckPitch: 0,
+            });
+          }
+        }
+
+        const mapRlFrame = stepMicroDuckRl(delta, false);
+        if (mapRlFrame) {
+          appState.activeRlPolicy = mapRlFrame.activePolicy;
+          const rlOv = getAnimationRlOverlayCommand();
+          const beakThrowJaw = getRlBeakThrowJawRad();
+          updateRealMicroDuckVisuals(
+            mapRlFrame,
+            elapsed,
+            delta,
+            beakThrowJaw !== null ? beakThrowJaw : rlOv.active ? rlOv.beakOpen : 0
+          );
+        }
+        return;
+      }
+
       const groundRlEligible =
         !NON_GROUND_RL_STATES.has(appState.state) &&
         !appState.isMapInfiltrationActive &&

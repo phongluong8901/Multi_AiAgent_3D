@@ -26,6 +26,7 @@ import {
 } from './ui';
 import { loadVrmFromBuffer } from '../characters/vrmManager';
 import { isP2pDuelActive, performP2pSkill } from '../core/p2pArenaBridge';
+import { isClackStandoffActive, skipClackStandoff } from '../core/clackCompanion3d';
 
 const raycaster = new THREE.Raycaster();
 const mouseNDC = new THREE.Vector2();
@@ -480,6 +481,11 @@ export function initInput() {
     }
 
     if (checkCharacterIntersect(e.clientX, e.clientY, isTouchLike)) {
+      if (isClackStandoffActive()) {
+        e.preventDefault();
+        skipClackStandoff();
+        return;
+      }
       if (isTouchLike) {
         e.preventDefault();
       }

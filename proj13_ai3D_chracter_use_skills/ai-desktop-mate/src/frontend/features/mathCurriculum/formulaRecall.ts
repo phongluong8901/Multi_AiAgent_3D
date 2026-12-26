@@ -4,6 +4,7 @@ import { renderMathTeX } from './mathRender';
 import { discreteRow } from './discreteModels';
 import { calculationSpec } from './formulaSimResolver';
 import { evaluate, parseExpression, numericAnswer } from './expression';
+import { schoolDrill } from './school/lesson';
 import { recordPractice } from './studyMemory';
 
 const progressKey='mate.math.recall.v1';
@@ -21,6 +22,8 @@ export function formulaDeck(lessons:MathLessonItem[]):Item[] {
 // Bài thay số lấy dữ kiện từ chính mô hình, không gửi đề cho dịch vụ bên ngoài.
 export function numericDrill(card:Item){
   const {lesson,idx,name}=card;
+  const custom=schoolDrill(idx===-1?lesson.id:lesson.id+'|'+name);
+  if(custom)return custom;
   if(idx>=0&&getLessonFormulaSheet(lesson)[idx]?.derivation)return null;
   const sim=idx<0?(lesson.exampleModel??lesson):calculationSpec(lesson,getLessonFormulaSheet(lesson)[idx],idx);
   const row=idx>=0?discreteRow(lesson.grade,name,lesson.id,card.tex):undefined;
@@ -87,7 +90,7 @@ export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:M
         const days=[0,1,3,7,14,30][Math.min(streak,5)];
         history[current.id]={streak,due:Date.now()+days*86400000};
         try{localStorage.setItem(progressKey,JSON.stringify(history));}catch{/* Nếu bộ nhớ đầy, giữ trong phiên. */}
-        recordPractice({id:current.id,linkedTopic:lesson.id,category:'algebra'},passed,now,0);
+        recordPractice({id:current.id,linkedTopic:lesson.id,category:lesson.branch},passed,now,0);
         area.querySelectorAll('button').forEach((el,i)=>{
           el.disabled=true;
           el.classList.toggle('mr-right',candidates[i]===current);
@@ -114,6 +117,7 @@ export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:M
     const drill=numericDrill(current);
     if(drill){
       const section=document.createElement('details');
+      if('explanation' in drill)section.open=true;
       section.className='mr-work';
       section.innerHTML='<summary>Bài tập thay số</summary><p></p><div class="ml-row"><input aria-label="Kết quả" placeholder="Làm tròn đến 4 chữ số thập phân"><button>Kiểm tra</button></div><output aria-live="polite"></output>';
       section.querySelector('p')!.textContent=drill.task;
@@ -123,9 +127,10 @@ export function createRecall(host:HTMLElement,lessons:MathLessonItem[],open:(l:M
         const val=numericAnswer(input.value);
         const correct=val!==null&&Math.abs(val-drill.answer)<=.000050001;
         section.querySelector('output')!.textContent=val===null?'Nhập số hoặc biểu thức hợp lệ.':correct?'Đúng. Kết quả xấp xỉ '+Number(drill.answer.toPrecision(10)):'Chưa đúng. Kiểm tra thứ tự phép tính và đơn vị.';
+        if(correct && 'explanation' in drill)section.querySelector('output')!.textContent='Đúng. '+drill.explanation;
         if(val!==null&&!recorded){
           recorded=true;
-          recordPractice({id:current.id+':calc',linkedTopic:lesson.id,category:'algebra'},correct,now,0);
+          recordPractice({id:current.id+':calc',linkedTopic:lesson.id,category:lesson.branch},correct,now,0);
         }
       };
       input.onkeydown=e=>{if(e.key==='Enter')btn.click();};

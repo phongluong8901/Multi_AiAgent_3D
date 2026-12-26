@@ -113,7 +113,7 @@ export const masterMathModalHtml = `
           <div id="mm-grade-strip" class="mm-grade-strip" role="tablist" aria-label="Chọn lớp"></div>
         </div>
 
-        <button id="btn-mm-toggle-filters" class="mm-btn-outline mm-filter-toggle-btn" type="button" title="Mở bộ lọc Phân môn, Cấp độ IMO và 16 Chủ đề xuyên suốt 12 lớp">
+        <button id="btn-mm-toggle-filters" class="mm-btn-outline mm-filter-toggle-btn" type="button" title="Mở bộ lọc Phân môn, Cấp độ IMO và các chủ đề xuyên suốt 12 lớp">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
           </svg>
@@ -405,6 +405,7 @@ export const masterMathModalHtml = `
             <span id="mm-special-badge" class="mm-special-badge" style="display: none;"></span>
           </div>
           <div id="mm-live-headline" class="mm-live-headline">--</div>
+          <div id="mm-variation" hidden></div>
           <div id="mm-live-detail" class="mm-live-detail">--</div>
           <details id="mm-hint-more"><summary>Cách đọc hình</summary><div id="mm-sandbox-hint"></div></details>
           <div id="mm-special-msg" class="mm-special-msg" style="display: none;"></div>

@@ -51,7 +51,7 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
   'g4-alg-average': [
     { name: 'Trung bình cộng n số', tex: '\\overline{x} = \\frac{x_1 + x_2 + \\dots + x_n}{n}' },
     { name: 'Tìm tổng khi biết TBC', tex: 'x_1 + \\dots + x_n = n \\cdot \\overline{x}' },
-    { name: 'Trung bình cộng dãy cách đều', tex: '\\overline{x} = \\frac{\\text{Số đầu} + \\text{Số cuối}}{2} = \\text{Số chính giữa}', level: 'advanced' },
+    { name: 'Trung bình cộng dãy cách đều', tex: '\\overline{x} = \\frac{\\text{Số đầu} + \\text{Số cuối}}{2} \\quad (\\text{bằng số giữa nếu có lẻ số hạng})', level: 'advanced' },
   ],
   'g4-alg-sum-diff': [
     { name: 'Số lớn (Tổng + Hiệu)', tex: 'A = \\frac{S + D}{2}' },
@@ -211,7 +211,7 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
   'g9-alg-cauchy-schwarz': [
     { name: 'Cauchy-Schwarz 2 bộ (n số)', tex: '(a_1^2 + \\dots + a_n^2)(b_1^2 + \\dots + b_n^2) \\ge (a_1 b_1 + \\dots + a_n b_n)^2' },
     { name: 'BĐT Engel / Titu (Cộng mẫu số)', tex: '\\sum_{i=1}^{n}\\frac{x_i^2}{a_i} \\ge \\frac{(x_1 + \\dots + x_n)^2}{a_1 + \\dots + a_n}\\quad (a_i > 0)', level: 'olympiad' },
-    { name: 'BĐT Holder 3 dãy', tex: '(\\sum a_i^3)(\\sum b_i^3)(\\sum c_i^3) \\ge (\\sum a_i b_i c_i)^3', level: 'olympiad' },
+    { name: 'BĐT Holder 3 dãy', tex: 'a_i,b_i,c_i\\ge0,\\quad (\\sum a_i^3)(\\sum b_i^3)(\\sum c_i^3) \\ge (\\sum a_i b_i c_i)^3', level: 'olympiad' },
   ],
   'g9-geo-trig-right': [
     { name: '4 Hệ thức cạnh & đường cao', tex: 'b^2 = a b\',\\quad h^2 = b\' c\',\\quad a h = b c,\\quad \\frac{1}{h^2} = \\frac{1}{b^2} + \\frac{1}{c^2}' },
@@ -317,13 +317,16 @@ export const LESSON_FORMULA_SHEETS: Record<string, MathFormulaEntry[]> = {
   ],
 };
 
+import {companions} from './labCompanions';
+
 export function getLessonFormulaSheet(lesson: MathLessonItem): MathFormulaEntry[] {
   const inline = lesson.formulaSheet || [];
   const mapped = LESSON_FORMULA_SHEETS[lesson.id] || [];
   const extra = EXTRA_LESSON_FORMULA_COMPENDIUM[lesson.id] || [];
   const additions = moreFormulas[lesson.id] ?? [];
-  if (!inline.length && !extra.length && !additions.length) return mapped;
-  return [...inline, ...mapped, ...extra, ...additions];
+  const worked = companions[lesson.id] ?? [];
+  if (!inline.length && !extra.length && !additions.length && !worked.length) return mapped;
+  return [...inline, ...mapped, ...extra, ...additions, ...worked];
 }
 
 export function getLessonFormulaCount(lesson: MathLessonItem): number {

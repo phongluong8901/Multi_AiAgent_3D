@@ -488,7 +488,7 @@ export const ESSENTIAL_MISSING_LESSONS: MathLessonItem[] = [
       { name: 'Hình chóp đều / Chóp có các cạnh bên bằng nhau', tex: 'R = \\frac{b^2}{2h} = \\frac{h^2 + R_{\\text{đáy}}^2}{2h}', proofTeX: '\\triangle SMI \\sim \\triangle SHA \\implies R = SA^2 / (2SH)' },
       { name: 'Chóp có mặt bên vuông góc với đáy (giao tuyến a)', tex: 'R = \\sqrt{R_{\\text{đáy}}^2 + R_{\\text{bên}}^2 - \\frac{a^2}{4}}', level: 'advanced' },
       { name: 'Tứ diện vuông tại O (OA = a, OB = b, OC = c)', tex: 'R = \\frac{\\sqrt{a^2 + b^2 + c^2}}{2}, \\quad V = \\frac{abc}{6}' },
-      { name: 'Hình hộp chữ nhật & Lập phương ngoại tiếp cầu', tex: 'R_{\\text{hộp}} = \\frac{\\sqrt{a^2+b^2+c^2}}{2};\\quad R_{\\text{LP}} = \\frac{a\\sqrt{3}}{2}' },
+      { name: 'Mặt cầu ngoại tiếp hình hộp chữ nhật và hình lập phương', tex: 'R_{\\text{hộp}} = \\frac{\\sqrt{a^2+b^2+c^2}}{2};\\quad R_{\\text{LP}} = \\frac{a\\sqrt{3}}{2}' },
       { name: 'Tứ diện đều cạnh a (R ngoại tiếp & r nội tiếp)', tex: 'R = \\frac{a\\sqrt{6}}{4},\\quad r = \\frac{a\\sqrt{6}}{12} = \\frac{R}{3}', level: 'advanced' },
       { name: 'Hình trụ & Hình nón nội tiếp mặt cầu', tex: 'R_{\\text{trụ}} = \\sqrt{r^2 + \\frac{h^2}{4}};\\quad R_{\\text{nón}} = \\frac{l^2}{2h} = \\frac{h^2 + r^2}{2h}' },
       { name: 'Mặt cầu nội tiếp chóp đều (r = 3V / S_tp)', tex: 'r = \\frac{3V}{S_{\\text{tp}}} = \\frac{h\\cdot r_{\\text{đáy}}}{r_{\\text{đáy}} + d_{\\text{trung đoạn}}}', level: 'advanced' },

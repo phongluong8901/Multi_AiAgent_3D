@@ -4,13 +4,14 @@ import type {MathParamDef} from './types';
 import type {ResolvedFormulaSim} from './formulaSimResolver';
 
 export type Axis=[label:string,min:number,max:number,initial:number,step?:number];
-type Paint=(g:Diagram,x:number,y:number)=>[headline:string,detail:string];
+type Paint=(g:Diagram,x:number,y:number,progress:number)=>[headline:string,detail:string];
 type Model={params:MathParamDef[],paint:Paint,space:boolean};
 const models=new Map<string,Model>();
 export const registeredScenes=()=>models.keys();
-export function register(key:string,x:Axis,y:Axis,paint:Paint,space=false){
+export function register(key:string,x:Axis,y:Axis,paint:Paint,space=false,progress?:Axis){
   if(models.has(key))throw Error('Trùng mô phỏng '+key);
-  const params=[x,y].map(([label,min,max,defaultValue,step=1],i)=>({key:i?'y':'x',label,min,max,step,defaultValue}));
+  const axes=progress?[x,y,progress]:[x,y];
+  const params=axes.map(([label,min,max,defaultValue,step=1],i)=>({key:['x','y','progress'][i],label,min,max,step,defaultValue}));
   models.set(key,{params,paint,space});
 }
 export function focusSpec(key:string):ResolvedFormulaSim|undefined{
@@ -24,8 +25,8 @@ export function drawFocus(group:Group,variant:string,p:Record<string,number>){
   const model=models.get(variant.slice(6));
   if(!model)throw Error('Thiếu mô hình '+variant);
   const g=new Diagram(group);
-  const [x,y]=model.params.map(a=>Math.min(a.max,Math.max(a.min,a.min+Math.round(((p[a.key]??a.defaultValue)-a.min)/a.step)*a.step)));
-  const [headline,detail]=model.paint(g,x,y);
+  const [x,y,progress=100]=model.params.map(a=>Math.min(a.max,Math.max(a.min,a.min+Math.round(((p[a.key]??a.defaultValue)-a.min)/a.step)*a.step)));
+  const [headline,detail]=model.paint(g,x,y,progress);
   g.fit(model.space);
   return {headline,detail};
 }

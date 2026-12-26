@@ -910,7 +910,7 @@ export const COMPLETE_HIGH_AND_STEM_EXPANSION_LESSONS: MathLessonItem[] = [
     formulaSheet: [
       { name: 'Chuỗi Fourier dạng thực (chu kỳ 2π)', tex: 'f(x) = \\frac{a_0}{2} + \\sum_{n=1}^{\\infty}(a_n \\cos nx + b_n \\sin nx)' },
       { name: 'Chuỗi Fourier dạng phức gọn đẹp', tex: 'f(x) = \\sum_{n=-\\infty}^{\\infty} c_n e^{inx}, \\qquad c_n = \\frac{1}{2\\pi}\\int_{-\\pi}^{\\pi} f(x)e^{-inx}\\,dx' },
-      { name: 'Biến đổi Fourier liên tục (FT & IFT)', tex: '\\hat{f}(\\omega) = \\int_{-\\infty}^{\\infty} f(t)e^{-i\\omega t}\\,dt; \\qquad f(t) = \\frac{1}{2\\pi}\\int_{-\\infty}^{\\infty} \\hat{f}(\\omega)e^{i\\omega t}\\,d\\omega' },
+      { name: 'Biến đổi Fourier liên tục (FT & IFT)', note: 'Công thức nghịch đảo tại mọi điểm với hàm Schwartz, theo quy ước tần số góc.', tex: '\\hat{f}(\\omega) = \\int_{-\\infty}^{\\infty} f(t)e^{-i\\omega t}\\,dt; \\qquad f(t) = \\frac{1}{2\\pi}\\int_{-\\infty}^{\\infty} \\hat{f}(\\omega)e^{i\\omega t}\\,d\\omega' },
       { name: 'Định lý Tích chập (Convolution Theorem)', tex: '\\mathcal{F}\\{f * g\\} = \\mathcal{F}\\{f\\} \\cdot \\mathcal{F}\\{g\\} \\quad (\\text{Tích chập miền thời gian} = \\text{Nhân miền tần số!})', level: 'advanced' },
       { name: 'Định lý lấy mẫu Nyquist–Shannon', tex: 'f_s > 2 f_{\\max} \\quad (\\text{Âm thanh CD } 44.1\\text{ kHz} > 2 \\times 20\\text{ kHz})', level: 'advanced' },
     ],

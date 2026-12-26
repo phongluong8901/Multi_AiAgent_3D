@@ -114,8 +114,32 @@ interface ImpactStarburstFx {
   isBig: boolean;
 }
 
+interface ComicBubbleSprite {
+  sprite: THREE.Sprite;
+  mat: THREE.SpriteMaterial;
+  tex: THREE.CanvasTexture;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  currentText: string;
+  life: number;
+  maxLife: number;
+}
+
+export type CharacterMoveStyle = 'duck' | 'orion' | 'jumper' | 'idol';
+type StandoffOutcome = 'classic_ko' | 'comeback_rally' | 'instant_flee';
+
+interface SkinSpinSession {
+  timer: number;
+  duration: number;
+  baseYaw: number;
+  floorY: number;
+}
+
 let pendingOutgoingSnapshot: OutgoingCharacterSnapshot | null = null;
 let impactFx: ImpactStarburstFx | null = null;
+let bubbleNew: ComicBubbleSprite | null = null;
+let bubbleOld: ComicBubbleSprite | null = null;
+let skinSpin: SkinSpinSession | null = null;
 
 type StandoffPhase = 'WALK_IN' | 'STANDOFF' | 'CHASE_OUT';
 
@@ -128,6 +152,7 @@ interface StandoffSession {
   startNewX: number;
   meetGap: number;
   impactY: number;
+  newHeight: number;
   newX: number;
   oldX: number;
   oldVelX: number;
@@ -136,6 +161,10 @@ interface StandoffSession {
   oldStartleDone: boolean;
   clashTriggered: [boolean, boolean, boolean];
   victoryBounceDone: boolean;
+  moveStyle: CharacterMoveStyle;
+  outcome: StandoffOutcome;
+  slowMoTimer: number;
+  koSlowMoStarted: boolean;
   snapshot: OutgoingCharacterSnapshot;
   label: string;
 }
@@ -244,11 +273,11 @@ export function setClackSwapStandoffEnabled(enabled: boolean) {
 }
 
 export function isClackStandoffActive(): boolean {
-  return standoff !== null;
+  return standoff !== null || skinSpin !== null;
 }
 
 export function hasClackVisuals(): boolean {
-  return standoff !== null || (keyboardRig !== null && deskVisibleAlpha > 0.02);
+  return standoff !== null || skinSpin !== null || (keyboardRig !== null && deskVisibleAlpha > 0.02);
 }
 
 export function getClackDeskScreenBounds(): {
@@ -964,13 +993,223 @@ function updateImpactStarburst(dt: number) {
   }
 }
 
+function createComicBubbleSprite(): ComicBubbleSprite {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  sprite.visible = false;
+  sprite.renderOrder = 25;
+  scene.add(sprite);
+  return { sprite, mat, tex, canvas, ctx, currentText: '', life: 0, maxLife: 0.9 };
+}
+
+function showComicBubble(
+  which: 'new' | 'old',
+  text: string,
+  accentHex: string,
+  durationSec = 0.95
+) {
+  let b = which === 'new' ? bubbleNew : bubbleOld;
+  if (!b) {
+    b = createComicBubbleSprite();
+    if (which === 'new') bubbleNew = b;
+    else bubbleOld = b;
+  }
+  const key = `${text}|${accentHex}`;
+  if (b.currentText !== key) {
+    b.currentText = key;
+    const { ctx, canvas } = b;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Crisp comic callout pill with small bottom tail (strictly zero emojis)
+    const bx = 34;
+    const by = 14;
+    const bw = 188;
+    const bh = 74;
+    const r = 24;
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(bx + r, by);
+    ctx.lineTo(bx + bw - r, by);
+    ctx.quadraticCurveTo(bx + bw, by, bx + bw, by + r);
+    ctx.lineTo(bx + bw, by + bh - r);
+    ctx.quadraticCurveTo(bx + bw, by + bh, bx + bw - r, by + bh);
+    ctx.lineTo(142, by + bh);
+    ctx.lineTo(128, by + bh + 22);
+    ctx.lineTo(114, by + bh);
+    ctx.lineTo(bx + r, by + bh);
+    ctx.quadraticCurveTo(bx, by + bh, bx, by + bh - r);
+    ctx.lineTo(bx, by + r);
+    ctx.quadraticCurveTo(bx, by, bx + r, by);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '800 40px "Segoe UI", "Noto Sans", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 128, by + bh * 0.52);
+    ctx.restore();
+    b.tex.needsUpdate = true;
+  }
+  b.life = durationSec;
+  b.maxLife = durationSec;
+  b.mat.opacity = 1;
+  b.sprite.visible = true;
+}
+
+function updateComicBubble(b: ComicBubbleSprite | null, dt: number, worldX: number, topY: number) {
+  if (!b || b.life <= 0) {
+    if (b) b.sprite.visible = false;
+    return;
+  }
+  b.life = Math.max(0, b.life - dt);
+  const progress = 1 - b.life / Math.max(0.05, b.maxLife);
+  const s = appState.modelScale || 1.0;
+  const pop = progress < 0.16 ? 0.4 + (progress / 0.16) * 0.72 : 1.0 + Math.sin(progress * Math.PI) * 0.05;
+  const fade = b.life < 0.18 ? b.life / 0.18 : 1.0;
+  b.sprite.position.set(worldX, -(topY - 12 * s - progress * 8 * s), 52);
+  b.sprite.scale.set(84 * s * pop, 42 * s * pop, 1);
+  b.mat.opacity = Math.max(0, Math.min(1, fade));
+  b.sprite.visible = b.life > 0;
+}
+
+function hideComicBubbles() {
+  if (bubbleNew) {
+    bubbleNew.life = 0;
+    bubbleNew.sprite.visible = false;
+  }
+  if (bubbleOld) {
+    bubbleOld.life = 0;
+    bubbleOld.sprite.visible = false;
+  }
+}
+
+function resolveCurrentMoveStyle(): CharacterMoveStyle {
+  if (appState.builtinModelType === 'orion') return 'orion';
+  if (appState.builtinModelType === 'jumper') return 'jumper';
+  if (appState.builtinModelType === 'idol') return 'idol';
+  return 'duck';
+}
+
+function pickRandomOutcome(): StandoffOutcome {
+  const r = Math.random();
+  if (r < 0.55) return 'classic_ko';
+  if (r < 0.8) return 'comeback_rally';
+  return 'instant_flee';
+}
+
+/**
+ * Snappy ~0.65s 360-degree celebratory spin + glow ring for skin / color / costume tweaks
+ * so adjusting colors repeatedly feels crisp without sitting through a 3s duel every time.
+ */
+export function triggerSkinFlashSpin(options?: { label?: string; accentHex?: string }): boolean {
+  clearPendingOutgoingSnapshot();
+  if (
+    appState.state === 'DRAGGING' ||
+    isWaterPoolActive() ||
+    isRlArena3dActive() ||
+    isFetchBallActive() ||
+    isP2pSessionActive() ||
+    isWindowSwingActive() ||
+    isDesktopIconTaskActive() ||
+    appState.isMapInfiltrationActive ||
+    appState.isEdgePeekMode ||
+    appState.isMigratedOut
+  ) {
+    return false;
+  }
+  if (standoff) cancelClackStandoff();
+
+  const floorY = getDesktopFloorY(appState.H || window.innerHeight || 1080);
+  const s = appState.modelScale || 1.0;
+  const hexNum = (() => {
+    try {
+      return new THREE.Color(options?.accentHex || appState.duckAccentColor || '#38bdf8').getHex();
+    } catch {
+      return 0x38bdf8;
+    }
+  })();
+
+  skinSpin = {
+    timer: 0,
+    duration: 0.62,
+    baseYaw: appState.facingAngle || 0,
+    floorY,
+  };
+
+  appState.squashX = 0.88;
+  appState.squashY = 1.15;
+  appState.setExpression('happy', 1.5);
+  appState.rlManualOverrideTimer = 0.85;
+  spawnShockwave(appState.posX, floorY - 70 * s, hexNum);
+  spawnParticles(appState.posX, floorY - 76 * s, 14, hexNum);
+  playWhooshSound(appState.posX);
+  return true;
+}
+
+export function skipClackStandoff(): boolean {
+  if (skinSpin) {
+    skinSpin = null;
+    appState.facingAngle = 0;
+    appState.avatarGroup.rotation.y = 0;
+    appState.avatarGroup.rotation.x = 0;
+    appState.avatarGroup.rotation.z = 0;
+    appState.rlManualOverrideTimer = 0;
+    return true;
+  }
+  if (!standoff) return false;
+  const homeX = standoff.homeX;
+  const floorY = standoff.floorY;
+  const isRlDuck =
+    appState.builtinModelType === 'microduck' &&
+    appState.microduckRlMode &&
+    isRealMicroDuckMounted() &&
+    isMicroDuckRlReady();
+
+  cancelClackStandoff();
+  appState.posX = homeX;
+  appState.posY = floorY;
+  appState.facingAngle = 0;
+  appState.rlManualOverrideTimer = 0;
+  appState.setState('IDLE');
+  if (isRlDuck) {
+    setRlPolicy('stand');
+    setRlCommand({ vx: 0, vy: 0, wz: 0, bodyPitch: 0, headPitch: 0, headYaw: 0, neckPitch: 0 });
+  }
+  appState.avatarGroup.position.set(homeX, -floorY, appState.posZ || 0);
+  appState.avatarGroup.rotation.set(0, 0, 0);
+  spawnParticles(homeX, floorY - 56, 8, 0x38bdf8);
+  return true;
+}
+
 export function cancelClackStandoff() {
+  hideComicBubbles();
   if (impactFx) {
     impactFx.life = 0;
     impactFx.root.visible = false;
   }
+  skinSpin = null;
   if (!standoff) return;
   disposeSnapshotResources(standoff.snapshot);
+  appState.avatarGroup.rotation.x = 0;
   appState.avatarGroup.rotation.z = 0;
   standoff = null;
 }
@@ -979,6 +1218,7 @@ export function triggerCharacterSwapStandoff(options?: {
   oldBodyColor?: string;
   oldAccentColor?: string;
   label?: string;
+  moveStyle?: CharacterMoveStyle;
   force?: boolean;
 }): boolean {
   if (!options?.force && !swapStandoffEnabled) {
@@ -1037,6 +1277,9 @@ export function triggerCharacterSwapStandoff(options?: {
   snapshot.shadow.position.set(homeX, -(floorY - 2), 2);
   snapshot.shadow.visible = true;
 
+  const moveStyle = options?.moveStyle || resolveCurrentMoveStyle();
+  const outcome = pickRandomOutcome();
+
   standoff = {
     phase: 'WALK_IN',
     phaseTimer: 0,
@@ -1046,6 +1289,7 @@ export function triggerCharacterSwapStandoff(options?: {
     startNewX,
     meetGap,
     impactY,
+    newHeight: newMetrics.height,
     newX: startNewX,
     oldX: homeX,
     oldVelX: 0,
@@ -1054,6 +1298,10 @@ export function triggerCharacterSwapStandoff(options?: {
     oldStartleDone: false,
     clashTriggered: [false, false, false],
     victoryBounceDone: false,
+    moveStyle,
+    outcome,
+    slowMoTimer: 0,
+    koSlowMoStarted: false,
     snapshot,
     label: options?.label || 'nhân vật mới',
   };
@@ -1065,11 +1313,10 @@ export function triggerCharacterSwapStandoff(options?: {
   appState.walkDir = enterDir;
   appState.facingAngle = enterDir * 1.32;
   appState.avatarGroup.position.set(startNewX, -floorY, appState.posZ || 0);
-  appState.avatarGroup.rotation.y = appState.facingAngle;
-  appState.avatarGroup.rotation.z = 0;
+  appState.avatarGroup.rotation.set(0, appState.facingAngle, 0);
   appState.setState('WALKING');
   appState.setExpression('happy', 1.2);
-  appState.rlManualOverrideTimer = 5.6;
+  appState.rlManualOverrideTimer = 5.8;
 
   if (
     appState.builtinModelType === 'microduck' &&
@@ -1082,15 +1329,54 @@ export function triggerCharacterSwapStandoff(options?: {
   }
 
   playWhooshSound(startNewX);
-  speak(`[SWAP] ${standoff.label} đang tiến vào đấu mặt 3 giây với bản cũ!`);
+  const styleLabel: Record<CharacterMoveStyle, string> = {
+    duck: 'húc đầu',
+    orion: 'chồm vồ sủa',
+    jumper: 'kẹp càng',
+    idol: 'đẩy chưởng',
+  };
+  speak(`[SWAP] ${standoff.label} đang tiến vào (${styleLabel[moveStyle]}) — bấm vào nhân vật để bỏ qua!`);
   return true;
 }
 
-function updateStandoff(dt: number, elapsed: number) {
-  updateImpactStarburst(dt);
+function updateSkinSpin(dt: number) {
+  const sp = skinSpin;
+  if (!sp) return;
+  sp.timer += dt;
+  const t = Math.min(1, sp.timer / sp.duration);
+  const ease = 1 - Math.pow(1 - t, 3);
+  const s = appState.modelScale || 1.0;
+  const hopY = Math.sin(t * Math.PI) * 26 * s;
+  const spinYaw = sp.baseYaw + ease * Math.PI * 2;
 
+  appState.rlManualOverrideTimer = Math.max(appState.rlManualOverrideTimer, 0.25);
+  appState.facingAngle = spinYaw % (Math.PI * 2);
+  appState.avatarGroup.position.set(appState.posX, -(sp.floorY - hopY), appState.posZ || 0);
+  appState.avatarGroup.rotation.set(0, spinYaw, Math.sin(t * Math.PI * 2) * 0.08);
+
+  if (t >= 1) {
+    skinSpin = null;
+    appState.facingAngle = 0;
+    appState.rlManualOverrideTimer = 0;
+    appState.avatarGroup.position.set(appState.posX, -sp.floorY, appState.posZ || 0);
+    appState.avatarGroup.rotation.set(0, 0, 0);
+    appState.squashX = 1.1;
+    appState.squashY = 0.92;
+  }
+}
+
+function updateStandoff(rawDt: number, elapsed: number) {
   const st = standoff;
   if (!st) return;
+
+  // Apply 0.28s dramatic slow-motion (0.26x speed) around the decisive KO hit!
+  let dt = rawDt;
+  if (st.slowMoTimer > 0) {
+    st.slowMoTimer = Math.max(0, st.slowMoTimer - rawDt);
+    dt = rawDt * 0.26;
+  }
+
+  updateImpactStarburst(dt);
 
   if (
     appState.state === 'DRAGGING' ||
@@ -1117,16 +1403,17 @@ function updateStandoff(dt: number, elapsed: number) {
     isMicroDuckRlReady();
 
   const meetNewX = st.homeX - st.enterDir * st.meetGap;
+  let newPitchX = 0;
   let newRollZ = 0;
   let newHopY = 0;
+  let newYawExtra = 0;
 
   if (st.phase === 'WALK_IN') {
-    const enterDur = 0.85;
+    const enterDur = 0.82;
     const t = Math.min(1, st.phaseTimer / enterDur);
-    // Smooth cubic ease-out march from screen edge into nose-to-nose distance
     const easeOut = 1 - Math.pow(1 - t, 3);
     st.newX = THREE.MathUtils.lerp(st.startNewX, meetNewX, easeOut);
-    newHopY = Math.abs(Math.sin(t * Math.PI * 5.0)) * 7.5 * s * (1 - t * 0.5);
+    newHopY = Math.abs(Math.sin(t * Math.PI * 5.0)) * 7.5 * s * (1 - t * 0.45);
     newRollZ = -st.enterDir * (0.07 + Math.sin(t * Math.PI * 5.0) * 0.04);
 
     appState.posX = st.newX;
@@ -1138,15 +1425,16 @@ function updateStandoff(dt: number, elapsed: number) {
       spawnParticles(st.newX - st.enterDir * 14 * s, st.floorY - 6, 1, 0xe2e8f0);
     }
 
-    // Old character notices newcomer at t=0.20s -> surprised hop & whips around to face them!
+    // Old character notices newcomer -> startled hop + "?!" comic bubble!
     let oldHopY = 0;
     if (st.phaseTimer >= 0.16) {
       if (!st.oldStartleDone) {
         st.oldStartleDone = true;
+        showComicBubble('old', '?!', '#facc15', 0.85);
         spawnParticles(st.oldX, st.impactY - 22 * s, 5, 0xfacc15);
       }
       const hopT = Math.min(1, (st.phaseTimer - 0.16) / 0.34);
-      oldHopY = Math.sin(hopT * Math.PI) * 19 * s;
+      oldHopY = Math.sin(hopT * Math.PI) * 20 * s;
       const targetOldYaw = -st.enterDir * 1.32;
       st.oldYaw = THREE.MathUtils.lerp(st.oldYaw, targetOldYaw, Math.min(1, dt * 15));
     }
@@ -1157,72 +1445,137 @@ function updateStandoff(dt: number, elapsed: number) {
     st.snapshot.shadow.position.set(st.oldX, -(st.floorY - 2), 2);
 
     if (t >= 1) {
-      st.phase = 'STANDOFF';
       st.phaseTimer = 0;
       st.oldYaw = -st.enterDir * 1.34;
-      appState.setState('IDLE');
-      appState.setExpression('surprised', 3.4);
-      if (isRlDuck) {
-        setRlPolicy('stand');
-        setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.22, bodyPitch: 0.18, headYaw: 0 });
+
+      // Random outcome 3: Old character gets terrified and bolts immediately without fighting!
+      if (st.outcome === 'instant_flee') {
+        st.phase = 'CHASE_OUT';
+        st.oldVelX = st.enterDir * 520 * s;
+        showComicBubble('old', 'Á!', '#ef4444', 1.1);
+        showComicBubble('new', '?', '#38bdf8', 1.2);
+        playDuckQuackSound(st.oldX);
+        appState.setExpression('surprised', 1.4);
+      } else {
+        st.phase = 'STANDOFF';
+        showComicBubble('new', 'Hừ!', '#f97316', 0.8);
+        appState.setState('IDLE');
+        appState.setExpression('surprised', 3.4);
+        if (isRlDuck) {
+          setRlPolicy('stand');
+          setRlCommand({ vx: 0, vy: 0, wz: 0, headPitch: 0.22, bodyPitch: 0.18, headYaw: 0 });
+        }
       }
     }
   } else if (st.phase === 'STANDOFF') {
     const standoffDur = 3.0;
     const t = st.phaseTimer;
-
-    // 3 timed punchy headbutt clashes at 0.38s, 1.22s, 2.04s + big final charge at 2.48s..3.0s
-    const clashTimes = [0.38, 1.22, 2.04];
-    let lungeAmt = 0; // negative = pull back windup, positive = lunge forward into headbutt!
+    const clashTimes = [0.4, 1.24, 2.04];
+    let lungeAmt = 0;
     let oldRecoil = 0;
+    let newRecoilBack = 0;
 
     for (let c = 0; c < clashTimes.length; c++) {
       const ct = clashTimes[c];
       const rel = t - ct;
+      // In 'comeback_rally', OLD character wins Round 1 (c === 0)!
+      const oldWinsThisRound = st.outcome === 'comeback_rally' && c === 0;
+
       if (rel >= -0.24 && rel < 0) {
-        // Clear anticipation pull-back
         const u = (rel + 0.24) / 0.24;
-        lungeAmt = -Math.sin(u * Math.PI) * 13 * s;
-      } else if (rel >= 0 && rel < 0.22) {
-        // Snappy headbutt lunge + recoil
-        const u = rel / 0.22;
-        lungeAmt = Math.sin(u * Math.PI) * 16 * s;
-        oldRecoil = Math.sin(u * Math.PI) * 9 * s;
+        lungeAmt = -Math.sin(u * Math.PI) * 14 * s;
+      } else if (rel >= 0 && rel < 0.24) {
+        const u = rel / 0.24;
+        const wave = Math.sin(u * Math.PI);
+        if (oldWinsThisRound) {
+          lungeAmt = -wave * 10 * s;
+          newRecoilBack = wave * 18 * s;
+          oldRecoil = -wave * 15 * s;
+        } else {
+          lungeAmt = wave * 17 * s;
+          oldRecoil = wave * 11 * s;
+        }
+
         if (!st.clashTriggered[c]) {
           st.clashTriggered[c] = true;
           const midX = (meetNewX + st.oldX) * 0.5;
           playHeadbuttBonkSound(midX, false);
           triggerImpactStarburst(midX, st.impactY, false);
-          spawnParticles(midX, st.impactY, 9, c % 2 === 0 ? 0xfacc15 : 0xf97316);
-          appState.squashX = 1.13;
-          appState.squashY = 0.89;
+          const sparkColor =
+            st.moveStyle === 'orion'
+              ? 0x38bdf8
+              : st.moveStyle === 'idol'
+                ? 0xa855f7
+                : st.moveStyle === 'jumper'
+                  ? 0xf97316
+                  : c % 2 === 0
+                    ? 0xfacc15
+                    : 0xf97316;
+          spawnParticles(midX, st.impactY, 10, sparkColor);
+          if (st.moveStyle === 'orion' || st.moveStyle === 'idol') {
+            spawnShockwave(midX, st.impactY, sparkColor);
+          }
+          appState.squashX = oldWinsThisRound ? 0.88 : 1.14;
+          appState.squashY = oldWinsThisRound ? 1.12 : 0.88;
+          if (oldWinsThisRound) {
+            showComicBubble('old', 'Hừ!', '#facc15', 0.85);
+            showComicBubble('new', 'Á!', '#ef4444', 0.85);
+          } else if (c === 1) {
+            showComicBubble('new', 'Hừ!', '#f97316', 0.75);
+          } else if (c === 2) {
+            showComicBubble('old', '?!', '#facc15', 0.75);
+          }
           if (c === 0) playDuckQuackSound(midX);
         }
       }
     }
 
-    // Dramatic final charge windup (2.48s -> 3.0s)
-    const isFinalWindup = t >= 2.48;
+    // Dramatic final charge windup (2.46s -> 3.0s) + trigger 0.28s slow-mo right before KO impact!
     let finalChargePull = 0;
     let oldTremble = 0;
-    if (isFinalWindup) {
-      const wu = Math.min(1, (t - 2.48) / 0.52);
-      finalChargePull = -Math.pow(wu, 1.4) * 24 * s;
-      oldTremble = Math.sin(elapsed * 58) * (2.6 * wu) * s;
+    if (t >= 2.46) {
+      const wu = Math.min(1, (t - 2.46) / 0.54);
+      finalChargePull = -Math.pow(wu, 1.35) * 24 * s;
+      oldTremble = Math.sin(elapsed * 58) * (2.8 * wu) * s;
       if (Math.random() < 0.35) {
         spawnParticles(meetNewX + st.enterDir * finalChargePull, st.impactY, 1, 0xfacc15);
       }
+      if (!st.koSlowMoStarted && t >= 2.93) {
+        st.koSlowMoStarted = true;
+        st.slowMoTimer = 0.28;
+      }
     }
 
-    const microQuiver = Math.sin(elapsed * 34) * 1.1 * s;
-    const newShift = lungeAmt + finalChargePull;
-    const oldShift = -lungeAmt * 0.82 + oldRecoil;
+    const microQuiver = Math.sin(elapsed * 34) * 1.0 * s;
+    const newShift = lungeAmt + finalChargePull - newRecoilBack;
+    const oldShift = -lungeAmt * 0.75 + oldRecoil;
+
+    // Apply per-character signature attack kinematics!
+    const normLunge = Math.max(-1, Math.min(1, newShift / Math.max(1, 20 * s)));
+    if (st.moveStyle === 'orion') {
+      // Orion Robot Dog: rears up on hind legs & pounces with snappy vertical bark leaps!
+      newPitchX = -Math.max(0, normLunge) * 0.34;
+      newHopY = Math.max(0, normLunge) * 18 * s;
+      newRollZ = -st.enterDir * normLunge * 0.08;
+    } else if (st.moveStyle === 'jumper') {
+      // Jumper Crab: rapid sideways crab scuttle wobble + snapping forward pincer jab!
+      newRollZ = Math.sin(elapsed * 26) * 0.14 - st.enterDir * normLunge * 0.12;
+      newHopY = Math.abs(Math.sin(elapsed * 26)) * 6 * s;
+      newYawExtra = Math.sin(elapsed * 22) * 0.18;
+    } else if (st.moveStyle === 'idol') {
+      // Cyber Idol: stylish twirl windup + crisp twin-palm push!
+      newYawExtra = t >= 2.46 ? ((t - 2.46) / 0.54) * Math.PI * 2 : 0;
+      newRollZ = -st.enterDir * normLunge * 0.16;
+      newHopY = Math.max(0, normLunge) * 10 * s;
+    } else {
+      // MicroDuck: signature forehead headbutt lean!
+      newRollZ = -st.enterDir * (0.08 + normLunge * 0.18);
+      newHopY = Math.max(0, normLunge) * 6 * s;
+    }
 
     appState.walkDir = st.enterDir;
-    appState.facingAngle = st.enterDir * 1.36;
+    appState.facingAngle = st.enterDir * 1.36 + newYawExtra;
     appState.posX = meetNewX + st.enterDir * newShift + microQuiver * 0.4;
-    newRollZ = -st.enterDir * (0.08 + (newShift / Math.max(1, 22 * s)) * 0.16);
-    newHopY = Math.max(0, lungeAmt * 0.28);
 
     const oldScaleX = oldRecoil > 2 ? 1.1 : 1.0;
     const oldScaleY = oldRecoil > 2 ? 0.91 : 1.0;
@@ -1241,7 +1594,7 @@ function updateStandoff(dt: number, elapsed: number) {
 
     if (isRlDuck) {
       setRlPolicy('stand');
-      const pitchBoost = Math.max(-0.18, Math.min(0.28, (newShift / Math.max(1, 24 * s)) * 0.24));
+      const pitchBoost = Math.max(-0.18, Math.min(0.28, normLunge * 0.25));
       setRlCommand({
         vx: 0,
         vy: 0,
@@ -1256,13 +1609,15 @@ function updateStandoff(dt: number, elapsed: number) {
     if (t >= standoffDur) {
       st.phase = 'CHASE_OUT';
       st.phaseTimer = 0;
-      st.oldVelX = st.enterDir * 460 * s;
+      st.oldVelX = st.enterDir * 480 * s;
       const midX = (meetNewX + st.oldX) * 0.5;
       playHeadbuttBonkSound(midX, true);
       playDuckQuackSound(appState.posX);
       triggerImpactStarburst(midX, st.impactY, true);
       spawnShockwave(midX, st.impactY, 0xfacc15);
       spawnParticles(midX, st.impactY, 18, 0x38bdf8);
+      showComicBubble('old', 'Á!', '#ef4444', 1.15);
+      showComicBubble('new', 'Win!', '#10b981', 1.1);
       appState.setExpression('happy', 3.0);
       appState.squashX = 1.18;
       appState.squashY = 0.86;
@@ -1273,18 +1628,18 @@ function updateStandoff(dt: number, elapsed: number) {
     }
   } else if (st.phase === 'CHASE_OUT') {
     const t = st.phaseTimer;
-    // Initial comedic knockback arc (0..0.28s), then panic spin & frantic sprint off-screen!
-    st.oldVelX = THREE.MathUtils.lerp(st.oldVelX, st.enterDir * 640 * s, Math.min(1, dt * 4.2));
+    st.oldVelX = THREE.MathUtils.lerp(st.oldVelX, st.enterDir * 660 * s, Math.min(1, dt * 4.4));
     st.oldX += st.oldVelX * dt;
     st.oldStride += dt * 26;
 
-    const knockArc = t < 0.28 ? Math.sin((t / 0.28) * Math.PI) * 28 * s : 0;
-    const sprintHop = t >= 0.28 ? Math.abs(Math.sin(st.oldStride)) * 12 * s : 0;
+    const knockArc = t < 0.28 && st.outcome !== 'instant_flee' ? Math.sin((t / 0.28) * Math.PI) * 28 * s : 0;
+    const sprintHop = Math.abs(Math.sin(st.oldStride)) * 12 * s;
     const targetFleeYaw = st.enterDir * 1.44;
     st.oldYaw = THREE.MathUtils.lerp(st.oldYaw, targetFleeYaw, Math.min(1, dt * 16));
-    const panicTilt = t < 0.28
-      ? -st.enterDir * 0.24
-      : -st.enterDir * (0.14 + Math.sin(st.oldStride) * 0.1);
+    const panicTilt =
+      t < 0.28 && st.outcome !== 'instant_flee'
+        ? -st.enterDir * 0.24
+        : -st.enterDir * (0.14 + Math.sin(st.oldStride) * 0.1);
 
     st.snapshot.group.position.set(st.oldX, -(st.floorY - knockArc - sprintHop), 6);
     st.snapshot.group.rotation.set(0, st.oldYaw, panicTilt);
@@ -1297,10 +1652,9 @@ function updateStandoff(dt: number, elapsed: number) {
       spawnParticles(st.oldX - st.enterDir * 18 * s, st.floorY - 10, 2, 0xe2e8f0);
     }
 
-    // New character struts cleanly into homeX, does a happy victory bounce, and faces front!
     const dxHome = st.homeX - appState.posX;
     if (Math.abs(dxHome) > 4) {
-      appState.posX += Math.sign(dxHome) * Math.min(Math.abs(dxHome), 210 * s * dt);
+      appState.posX += Math.sign(dxHome) * Math.min(Math.abs(dxHome), 215 * s * dt);
       newHopY = Math.abs(Math.sin(t * 16)) * 6 * s;
       appState.setState('WALKING');
     } else {
@@ -1330,17 +1684,24 @@ function updateStandoff(dt: number, elapsed: number) {
         setRlCommand({ vx: 0, vy: 0, wz: 0, bodyPitch: 0, headPitch: 0, headYaw: 0, neckPitch: 0 });
       }
       appState.avatarGroup.position.set(appState.posX, -appState.posY, appState.posZ || 0);
-      appState.avatarGroup.rotation.y = appState.facingAngle;
-      appState.avatarGroup.rotation.z = 0;
+      appState.avatarGroup.rotation.set(0, 0, 0);
       cancelClackStandoff();
       return;
     }
   }
 
+  // Update comic speech bubbles cleanly above both characters' real heads
+  updateComicBubble(bubbleNew, rawDt, appState.posX, st.floorY - st.newHeight - 16 * s);
+  updateComicBubble(
+    bubbleOld,
+    rawDt,
+    st.snapshot.group.position.x,
+    st.floorY - st.snapshot.height - 16 * s
+  );
+
   // Lock avatarGroup transform in the exact same frame as outgoing snapshot (zero 1-frame phase jitter!)
   appState.avatarGroup.position.set(appState.posX, -(appState.posY - newHopY), appState.posZ || 0);
-  appState.avatarGroup.rotation.y = appState.facingAngle;
-  appState.avatarGroup.rotation.z = newRollZ;
+  appState.avatarGroup.rotation.set(newPitchX, appState.facingAngle, newRollZ);
 }
 
 // ============================================================================
@@ -1352,10 +1713,15 @@ const glowColorTmp = new THREE.Color();
 export function updateClackCompanion3d(delta: number, elapsed: number) {
   const dt = Math.min(0.05, Math.max(0.001, delta));
 
-  // 1. Update Character Swap Standoff if active
+  // 1. Update Character Swap Standoff or Quick Skin Spin if active
   if (standoff) {
     if (keyboardRig) keyboardRig.root.visible = false;
     updateStandoff(dt, elapsed);
+    return;
+  }
+  if (skinSpin) {
+    if (keyboardRig) keyboardRig.root.visible = false;
+    updateSkinSpin(dt);
     return;
   }
 
@@ -1508,4 +1874,12 @@ export function disposeClackCompanion3d() {
     disposeObject3D(impactFx.root);
     impactFx = null;
   }
+  for (const b of [bubbleNew, bubbleOld]) {
+    if (!b) continue;
+    scene.remove(b.sprite);
+    b.tex.dispose();
+    b.mat.dispose();
+  }
+  bubbleNew = null;
+  bubbleOld = null;
 }

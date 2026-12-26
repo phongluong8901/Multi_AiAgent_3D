@@ -154,7 +154,8 @@ function exportFormulaSheetPdf(): void {
             <div class="f-row">
               <div class="f-name">${i + 1}. ${escapeHtml(e.name)}</div>
               <div class="f-math">${renderMathTeX(e.tex)}</div>
-              <div class="f-proof"><strong>${escapeHtml(pr.method)}</strong> ${pr.steps.map(step=>renderInlineMath(step)).join("<br>")}</div>
+              ${e.note?'<div>'+renderInlineMath(e.note)+'</div>':''}
+              ${[pr,...(pr.alternatives??[])].map(p=>`<div class="f-proof">${proofContent(p)}</div>`).join("")}
             </div>
           `;
         })
@@ -512,6 +513,14 @@ function toggleExpandedMode(force?: boolean): void {
   });
 }
 
+function proofContent(path: import('./mathCurriculum/theoremProofs').ProofPath):string {
+  const method='<div class="mm-sheet-proof-method">'+renderInlineMath(path.method)+'</div>';
+  const premise=path.requires?'<div class="mm-proof-prereq"><strong>Điều kiện và kiến thức dùng</strong>'+renderInlineMath(path.requires)+'</div>':'';
+  const steps=path.steps.map((step,i)=>'<div class="mm-sheet-proof-step"><strong>'+(i+1)+'.</strong> '+renderInlineMath(step)+'</div>').join('');
+  const ref=path.reference?'<div class="mm-proof-ref">'+escapeHtml(path.reference)+'</div>':'';
+  return method+premise+steps+ref;
+}
+
 function escapeHtml(raw: string): string {
   return raw
     .replace(/&/g, '&amp;')
@@ -525,6 +534,7 @@ function ensureSandbox3d(): MasterMathSandbox3D | null {
   const canvas = document.getElementById('mm-sandbox-canvas') as HTMLCanvasElement | null;
   if (!canvas) return null;
   sandbox3d = new MasterMathSandbox3D(canvas);
+  sandbox3d.onLabDrag=(...args)=>studioLab?.dragPoint(...args);
   sandbox3d.setTheme(activeTheme);
   sandbox3d.setAutoRotate(autoRotateOn);
   sandbox3d.setCameraPreset(activeCamera);
@@ -1450,20 +1460,20 @@ function renderLessonContent(): void {
           const copyBtn = `<button class="mm-sheet-copy-btn" type="button" data-mm-sheet-copy="${sIdx}" title="Sao chép mã LaTeX"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg></button>`;
           const simBtn = `<button class="mm-sheet-sim-btn" type="button" data-mm-sheet-sim="${sIdx}"><svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg><span>${previewSim.shared?'Mẫu chung':previewDim.is2D ? '2D' : '3D'}</span></button>`;
           const resolvedProof = resolveSubFormulaProof(activeLesson, entry);
-          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}">${entry.derivation?"Giải thích":resolvedProof.guide?"Gợi ý":"Chứng minh"}</button>`;
+          const proofBtn = `<button class="mm-sheet-proof-btn" type="button" data-mm-sheet-proof="${sIdx}" aria-expanded="false" aria-controls="mm-sheet-proof-drawer-${sIdx}">${resolvedProof.alternatives?.length?`${1+resolvedProof.alternatives.length} cách giải`:resolvedProof.outline?"Lược đồ":entry.derivation?"Giải thích":resolvedProof.guide?"Gợi ý":"Chứng minh"}</button>`;
           const noteHtml = entry.note
             ? `<div class="mm-sheet-item-note">${renderInlineMath(entry.note)}</div>`
             : '';
-          const proofStepsHtml = resolvedProof.steps
-            .map((st, idx) => `<div class="mm-sheet-proof-step"><strong>B${idx + 1}:</strong> ${renderInlineMath(st)}</div>`)
-            .join('');
+          const paths=[resolvedProof,...(resolvedProof.alternatives??[])];
           const proofDrawerHtml = `
             <div class="mm-sheet-proof-drawer" id="mm-sheet-proof-drawer-${sIdx}" style="display: none;">
-              <div class="mm-sheet-proof-method"><strong>Phương pháp:</strong> ${renderInlineMath(resolvedProof.method)}</div>
-              ${proofStepsHtml}
+              ${paths.length>1?`<div role="group" aria-label="Chọn cách giải" class="mm-proof-choices">
+                ${paths.map((p,i)=>`<button type="button" data-mm-path="${i}" title="${escapeHtml(p.method)}" aria-pressed="${i===0}">Cách ${i+1}</button>`).join('')}
+              </div>`:''}
+              ${paths.map((p,i)=>`<section class="mm-proof-path" data-mm-method="${i}"${i?' hidden':''}>${proofContent(p)}</section>`).join('')}
               <button type="button" class="mm-btn-tiny" data-ml-recall="${sIdx}">Ôn công thức này</button>
               <button type="button" class="mm-btn-tiny" data-ml-ask="${sIdx}">Hỏi gia sư về công thức này</button>
-              <div class="mm-sheet-proof-qed"><span class="mm-sheet-proof-lbl">${resolvedProof.guide?"Cần chỉ ra":"Kết luận"}</span> ${renderMathTeX(resolvedProof.qedTeX)}</div>
+              <div class="mm-sheet-proof-qed"><span class="mm-sheet-proof-lbl">${resolvedProof.outline?"Mệnh đề":resolvedProof.guide?"Cần chỉ ra":"Kết luận"}</span> ${renderMathTeX(resolvedProof.qedTeX)}</div>
             </div>
           `;
           const isAct = activeSubFormulaSim !== null && activeSubFormulaSim.idx === sIdx ? ' active' : '';
@@ -1474,8 +1484,8 @@ function renderLessonContent(): void {
                 <span class="mm-sheet-actions">${lvlBadge}${copyBtn}${proofBtn}${simBtn}</span>
               </div>
               <div class="mm-sheet-item-math">${renderMathTeX(entry.tex)}</div>
-              ${proofDrawerHtml}
               ${noteHtml}
+              ${proofDrawerHtml}
             </div>
           `;
         })
@@ -1520,6 +1530,13 @@ function renderLessonContent(): void {
         });
       });
 
+      sheetList.querySelectorAll<HTMLButtonElement>('[data-mm-path]').forEach(choice=>{
+        choice.addEventListener('click',()=>{
+          const parent=choice.closest('.mm-sheet-proof-drawer');
+          parent?.querySelectorAll<HTMLButtonElement>('[data-mm-path]').forEach(el=>el.setAttribute('aria-pressed',String(el===choice)));
+          parent?.querySelectorAll<HTMLElement>('[data-mm-method]').forEach(el=>{el.hidden=el.dataset.mmMethod!==choice.dataset.mmPath;});
+        });
+      });
       sheetList.querySelectorAll<HTMLButtonElement>('[data-mm-sheet-proof]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const idx = Number(btn.dataset.mmSheetProof);
@@ -1528,8 +1545,11 @@ function renderLessonContent(): void {
           const opening = drawer.style.display === 'none';
           drawer.style.display = opening ? 'flex' : 'none';
           btn.classList.toggle('active', opening);
+          btn.setAttribute('aria-expanded',String(opening));
           if (opening) {
-            activateSubFormulaSim(idx);
+            if(activeSubFormulaSim?.idx!==idx)activateSubFormulaSim(idx);
+            const item=btn.closest<HTMLElement>('.mm-sheet-item');
+            item?.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
           }
         });
       });
@@ -1772,6 +1792,19 @@ function redrawSandbox(): void {
   const hEl = document.getElementById('mm-live-headline');
   const dEl = document.getElementById('mm-live-detail');
   if (hEl) hEl.textContent = lastResult.headline;
+  const variation=document.getElementById('mm-variation');
+  if(variation){
+    variation.hidden=spec.sandboxVariant!=='focus:school-12-variation';
+    if(!variation.hidden){
+      const {x:a,y:b}=currentParams;
+      const values=[['t','−∞','',-a,'',a,'','+∞'],
+        ['f′(t)','','+','0','−','0','+',''],
+        ['f(t)','−∞','↗',b+2*a**3,'↘',b-2*a**3,'↗','+∞']];
+      variation.innerHTML='<table aria-label="Bảng biến thiên"><tbody>'+values.map(([title,...row])=>
+        '<tr><th scope="row">'+title+'</th>'+row.map(v=>'<td>'+v+'</td>').join('')+'</tr>'
+      ).join('')+'</tbody></table>';
+    }else if(variation.firstChild)variation.replaceChildren();
+  }
   if (dEl) {
     if(spec.sandboxVariant.startsWith('focus:')&&lastResult.detail.includes('$'))dEl.innerHTML=renderInlineMath(lastResult.detail);
     else dEl.textContent=lastResult.detail;

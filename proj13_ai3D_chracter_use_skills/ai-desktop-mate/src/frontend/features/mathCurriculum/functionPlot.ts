@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {analyzeCurves} from './labAnalysis';
 import { parseExpression, evaluate } from './expression';
 import type { MathParamDef } from './types';
 import type { ResolvedFormulaSim } from './formulaSimResolver';
@@ -29,7 +30,7 @@ function marker(g:T.Group,p:T.Vector3,name='M') {
 }
 
 export function drawPlot(g:T.Group,variant:string,params:MathParamDef[],p:Record<string,number>,dark:boolean):SandboxRenderResult {
-  const [mode,source]=variant.split(':');
+  const [mode,source,sign]=variant.split(':');
   const trees=source.split(';').map(x=>parseExpression(x,'xyt'));
   const ink=dark?0xb8c9ef:0x425877;
   const sample=(x:number,y=0,i=0)=>evaluate(trees[i],{x,y,t:x});
@@ -140,6 +141,22 @@ export function drawPlot(g:T.Group,variant:string,params:MathParamDef[],p:Record
     const origin=map(new V());
     if(origin.length()<5)line(g,[new V(-3.7,origin.y,origin.z),new V(3.7,origin.y,origin.z),new V(origin.x,-3.7,origin.z),new V(origin.x,3.7,origin.z)],ink,.45);
   }
+  if(mode==='curve'&&sign&&series.length===2){
+    // Tô phần giữa hai đồ thị ở nơi bất đẳng thức đúng trên khoảng mở.
+    const fill:number[]=[];
+    for(let i=1;i<=n;i++){
+      const a=series[0][i-1],b=series[1][i-1],c=series[0][i],d=series[1][i];
+      const delta=(a.y+c.y-b.y-d.y)/2;
+      if(sign[0]==='<'?delta>=0:delta<=0)continue;
+      const corners=[a,b,c,d].map(map);
+      if(corners.every(p=>p.length()<8))for(const k of [0,1,2,2,1,3])fill.push(...corners[k].toArray());
+    }
+    if(fill.length){
+      const geo=new T.BufferGeometry();
+      geo.setAttribute('position',new T.Float32BufferAttribute(fill,3));
+      g.add(new T.Mesh(geo,new T.MeshBasicMaterial({color:0x27bd91,opacity:.3,transparent:true,depthWrite:false,side:T.DoubleSide})));
+    }
+  }
   const colors=[accent,0xf07159,0x8d6cf2,0x149865];
   series.forEach((set,k)=>{
     const segment:T.Vector3[]=[];
@@ -152,6 +169,19 @@ export function drawPlot(g:T.Group,variant:string,params:MathParamDef[],p:Record
     if(segment.length)line(g,segment,colors[k]);
   });
   const t=p.t??p.x,pt=pos(t),mapped=map(pt);
+  if(mode==='curve'&&trees.length<=2){
+    const data=analyzeCurves(source.split(';'),min,max);
+    let visible=0;
+    for(const [index,hit] of data.hits.entries()){
+      if(hit.x<min||hit.x>max||hit.y<yMin||hit.y>yMax||visible>=8)continue;
+      visible++;
+      const label=index<26?String.fromCharCode(65+index):'P'+(index+1);
+      const p=map(new V(hit.x,hit.y,0));
+      marker(g,p,label+' ('+fmt(hit.x)+'; '+fmt(hit.y)+')');
+      const axis=Math.min(yMax,Math.max(yMin,0));
+      line(g,[p,map(new V(hit.x,axis,0))],0xe5a245,.65);
+    }
+  }
   if(mode==='curve'&&series.length>1){
     series.forEach((_,i)=>{
       const q=map(pos(t,i));
