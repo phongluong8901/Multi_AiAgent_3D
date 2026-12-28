@@ -436,3 +436,93 @@ export function syncRealJumperFromRlFrame(frame: JumperRlFrame, elapsed: number)
     visorLedMat.emissiveIntensity = 1.15 + 0.35 * Math.sin(elapsed * 5.0);
   }
 }
+
+export interface DetachedJumperRivalVisuals {
+  root: THREE.Group;
+  entries: Array<{ geomId: number; mesh: THREE.Mesh }>;
+}
+
+/**
+ * Builds a detached villain-tinted real CAD Jumper Crab 22-DoF for Territory Defense
+ * driven directly from live MuJoCo ONNX locomotion frames without touching the active player rig.
+ */
+export function createDetachedJumperRivalVisuals(villainTint = true): DetachedJumperRivalVisuals | null {
+  const geoms = getJumperVisualGeoms();
+  if (!geoms || geoms.length === 0) return null;
+
+  const root = new THREE.Group();
+  root.name = 'jumper_detached_enemy';
+  const entries: Array<{ geomId: number; mesh: THREE.Mesh }> = [];
+  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+
+  for (const g of geoms) {
+    const geom = new THREE.BufferGeometry();
+    const verts = permuteVerticesJumperMjToThree(g.vertices, JUMPER_METERS_TO_PX);
+    geom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geom.setIndex(new THREE.BufferAttribute(g.indices, 1));
+    geom.computeVertexNormals();
+
+    const key = `${g.role}:${g.rgba.join(',')}`;
+    let mat = matCache.get(key);
+    if (!mat) {
+      if (villainTint) {
+        if (g.role === 'shell') {
+          mat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.32, metalness: 0.38 });
+        } else if (g.role === 'claw' || g.role === 'leg') {
+          const isAccent = g.rgba[0] > 0.55 && g.rgba[1] < 0.25;
+          mat = new THREE.MeshStandardMaterial({
+            color: isAccent ? 0xe11d48 : 0x27272a,
+            roughness: 0.36,
+            metalness: 0.42,
+          });
+        } else if (g.role === 'sensor') {
+          mat = new THREE.MeshStandardMaterial({
+            color: 0xef4444,
+            emissive: 0xef4444,
+            emissiveIntensity: 0.85,
+            roughness: 0.18,
+            metalness: 0.45,
+          });
+        } else {
+          mat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.5, metalness: 0.3 });
+        }
+      } else {
+        mat = new THREE.MeshStandardMaterial({
+          color: new THREE.Color(g.rgba[0], g.rgba[1], g.rgba[2]),
+          roughness: 0.4,
+          metalness: 0.3,
+        });
+      }
+      matCache.set(key, mat);
+    }
+
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.name = `EnemyJumper_${g.geomName}`;
+    root.add(mesh);
+    entries.push({ geomId: g.geomId, mesh });
+  }
+
+  return { root, entries };
+}
+
+export function updateDetachedJumperRivalVisuals(
+  visuals: DetachedJumperRivalVisuals,
+  frame: JumperRlFrame
+): void {
+  const { geomXpos, geomXmat, rootXMj, rootYMj } = frame;
+  for (let i = 0; i < visuals.entries.length; i++) {
+    const entry = visuals.entries[i];
+    const pOff = entry.geomId * 3;
+    const mOff = entry.geomId * 9;
+    setJumperTransformFromMj(
+      entry.mesh,
+      geomXpos[pOff + 0],
+      geomXpos[pOff + 1],
+      geomXpos[pOff + 2],
+      geomXmat,
+      mOff,
+      rootXMj,
+      rootYMj
+    );
+  }
+}

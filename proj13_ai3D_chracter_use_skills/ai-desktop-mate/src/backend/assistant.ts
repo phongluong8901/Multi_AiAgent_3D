@@ -2653,7 +2653,7 @@ export async function triggerRandomFeatureOrEffect(interactive = true): Promise<
       if (interactive) speak(msg);
       return msg;
     }
-    const hats: AccessoryType[] = ['crown', 'cyber_visor', 'headset', 'propeller', 'halo'];
+    const hats: AccessoryType[] = ['crown', 'cyber_visor', 'headset', 'bamboo_copter', 'halo'];
     const randomHat = hats[Math.floor(Math.random() * hats.length)];
     clearTemporaryAccessoryTimer();
     equipAccessory3D(randomHat, false);
@@ -2665,7 +2665,7 @@ export async function triggerRandomFeatureOrEffect(interactive = true): Promise<
   }
   if (roll < 0.68) {
     triggerTerritoryDefenseMode(true);
-    return `[HIỆU ỨNG RANDOM] ${fxLabels[fxName] || fxName} + Bảo Vệ Lãnh Thổ: Rút Kiếm Cyber!`;
+    return `[HIỆU ỨNG RANDOM] ${fxLabels[fxName] || fxName} + Bảo Vệ Lãnh Thổ (Random Vũ Khí 3D)!`;
   }
   if (roll < 0.78) {
     return triggerWindowSwing();
@@ -4427,8 +4427,8 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
     triggerTerritoryDefenseMode(true, isUfoCmd ? 'ufo' : undefined);
     pushChatHistory('user', text);
     const reply = isUfoCmd
-      ? 'Báo động đĩa bay xâm nhập! Rút Súng Laser bắn hạ UFO bảo vệ lãnh thổ ngay!'
-      : 'Kích hoạt chế độ Bảo vệ Lãnh thổ! Đánh đuổi vịt xâm phạm ngay!';
+      ? 'Báo động đĩa bay xâm nhập! Kích hoạt Bảo Vệ Lãnh Thổ, rút ngẫu nhiên vũ khí 3D bắn hạ UFO ngay!'
+      : 'Kích hoạt chế độ Bảo Vệ Lãnh Thổ! Rút ngẫu nhiên vũ khí 3D đánh đuổi kẻ xâm phạm ngay!';
     pushChatHistory('assistant', reply);
     return true;
   }
@@ -5388,7 +5388,7 @@ YÊU CẦU:
         stopAllThinkingClips();
         setBubbleThinkingState(false);
         fireAnimationTrigger('event', 'chat_reply', 'enter');
-        setStreamSpeechText(`[${engine}] ${finalCleanText}`);
+        setStreamSpeechText(`[${engine}] ${finalCleanText}`, finalCleanText);
         void speakVietnameseTts(finalCleanText);
       } catch (err) {
         stopAllThinkingClips();
@@ -5943,7 +5943,7 @@ YÊU CẦU:
                 streamEmotionApplied = true;
                 applyAutoEmotionFromText(cleanPartial);
               }
-              setStreamSpeechText(`[${activeStreamEngine}] ${cleanPartial}`);
+              setStreamSpeechText(`[${activeStreamEngine}] ${cleanPartial}`, cleanPartial);
               if (webStreamTimerRef === null) {
                 webStreamTimerRef = window.setTimeout(flushWebStreamChunk, 140);
               }

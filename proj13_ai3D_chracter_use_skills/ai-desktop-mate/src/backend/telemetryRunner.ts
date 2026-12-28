@@ -75,7 +75,7 @@ const WEATHER_ACCESSORY_SET = new Set<AccessoryType>([
   'sun_hat_glasses',
   'rain_umbrella',
   'winter_beanie',
-  'propeller',
+  'bamboo_copter',
   'halo',
 ]);
 
@@ -292,7 +292,7 @@ export function applyWeatherAccessory(mode: WeatherEffectMode) {
         : mode === 'cold'
           ? 'winter_beanie'
           : mode === 'wind'
-            ? 'propeller'
+            ? 'bamboo_copter'
             : mode === 'night'
               ? 'halo'
               : 'none';

@@ -6387,3 +6387,152 @@
 #english-coach-modal.eng-theme-light .eng-gr-formula-ex-box {
   border-left-color: rgba(2, 132, 199, 0.35) !important;
 }
+
+/* English Studio — điều hướng và không gian thực hành chung */
+#english-coach-modal:not(.eng-minimized) {
+  container-type: inline-size;
+  background: radial-gradient(ellipse at 95% 0%,var(--eng-accent-soft),transparent 45%),color-mix(in srgb,var(--eng-bg) 95%, transparent) !important;
+  backdrop-filter:blur(26px) saturate(130%);
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  color:var(--eng-text);
+}
+#english-coach-modal #eng-coach-source-badge,
+#english-coach-modal #eng-coach-mongo-badge,
+#english-coach-modal #eng-coach-mongo-badge + span {display:none!important}
+#english-coach-modal #eng-notice:not(:empty){
+  position:sticky;top:0;z-index:10;padding:12px 16px;background:var(--eng-surface);
+  border:1px solid var(--eng-rose);font-size:14px;border-radius:12px;
+}
+#english-coach-modal #eng-main-nav {
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;
+  background:var(--eng-surface-2);border:1px solid var(--eng-border);
+  border-radius:16px;padding:5px;margin:12px 0;
+}
+#english-coach-modal :where(#eng-main-nav,.es-page) button {
+  font:inherit;font-weight:600;color:var(--eng-text);cursor:pointer;
+  border:1px solid transparent;border-radius:10px;padding:10px 13px;
+  background:transparent;transition:background-color .16s,border-color .16s;
+}
+#english-coach-modal #eng-main-nav button {
+  display:flex;align-items:center;justify-content:center;gap:8px;
+  font-size:13px;color:var(--eng-text-muted);padding:11px 4px;
+}
+#eng-main-nav svg {width:17px;height:17px;flex:none}
+#english-coach-modal #eng-sub-nav {align-items:center;justify-content:flex-start;gap:5px;flex-wrap:wrap;background:none;border:0;padding:0}
+#english-coach-modal #eng-sub-nav button {flex:0 1 auto;font-size:13px;padding:9px 16px;min-width:0}
+#english-coach-modal :where(#eng-main-nav,.es-page) button:hover {background:var(--eng-accent-soft);color:var(--eng-text)}
+#english-coach-modal #eng-main-nav button[aria-pressed=true] {
+  background:var(--eng-surface);border-color:var(--eng-border);color:var(--eng-accent);
+  box-shadow:0 2px 7px #02061712;
+}
+#english-coach-modal :is(button,input,select,textarea,summary):focus-visible {outline:2px solid var(--eng-accent);outline-offset:2px}
+#english-coach-modal .es-page {font:14px/1.55 "Segoe UI",sans-serif;color:var(--eng-text);padding:2px 1px 6px;text-align:left}
+.es-page * {box-sizing:border-box}
+.es-row,.es-count {display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.es-switch {margin-bottom:14px;gap:12px}
+.es-switch label {font-weight:600;color:var(--eng-text-muted);font-size:13px}
+.es-switch select {flex:1 1 230px}
+.es-page :is(select,textarea,input) {
+  font:inherit;padding:9px 12px;background:var(--eng-surface);border:1px solid var(--eng-border);
+  border-radius:10px;color:var(--eng-text);max-width:100%;min-width:0
+}
+.es-page select {font-size:13px;cursor:pointer;font-weight:600}
+.es-page input {flex:1 1 135px}
+.es-page textarea {resize:vertical;width:100%;line-height:1.7}
+.es-hero {position:relative;isolation:isolate;overflow:hidden;padding:22px 26px;border-radius:20px;
+  background:radial-gradient(ellipse at 76% 130%,#318f9e,transparent 53%),linear-gradient(114deg,#15294d,#244b8c 58%,#18546f);
+  color:white;box-shadow:inset 0 0 0 1px #ffffff1f}
+.es-hero .es-flight {position:absolute;width:32%;height:100%;right:1%;top:0;z-index:-1;pointer-events:none}
+#english-coach-modal .es-page h2 {font-size:clamp(23px,3cqw,32px);letter-spacing:-.7px;color:white;margin:3px 0;line-height:1.3}
+.es-page small {color:var(--eng-accent);font-size:12px;font-weight:650;letter-spacing:.35px}
+.es-hero small {color:#b8e9ff}
+.es-hero p {max-width:68%;margin:4px 0 18px;color:#e2edff}
+#english-coach-modal .es-page .es-btn {font-size:13px;padding:8px 14px;background:var(--eng-surface-2);border-color:var(--eng-border)}
+#english-coach-modal .es-page .es-hero .es-btn {color:white;background:#ffffff0f;border-color:#ffffff50}
+#english-coach-modal .es-page .es-btn:hover:not(:disabled) {border-color:var(--eng-accent);background:var(--eng-accent-soft)}
+#english-coach-modal .es-page .es-btn.es-primary {background:#1961cb;color:#fff}
+#english-coach-modal .es-page .es-hero .es-btn.es-primary {color:#133567;background:#fff}
+#english-coach-modal .es-page .es-btn.es-primary:hover:not(:disabled) {background:#c1ebff;color:#12314d}
+.es-grid {display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:14px;margin-top:14px;align-items:start}
+.es-card {padding:18px 20px;border-radius:18px;border:1px solid var(--eng-border);background:var(--eng-surface);overflow-wrap:anywhere;box-shadow:0 5px 19px #02061708}
+.es-card>.es-row:first-child {justify-content:space-between}
+.es-card h3 {font-size:19px;letter-spacing:-.35px;margin:9px 0}
+.es-card p {margin:9px 0}
+.es-card strong {font-size:17px}
+.es-options {margin:15px 0 10px}
+#english-coach-modal .es-options button {flex:1}
+#english-coach-modal .es-page .es-btn.es-good {border-color:var(--eng-green);background:#10b9811c}
+#english-coach-modal .es-page .es-btn.es-bad {border-color:var(--eng-rose);background:#fb71851c}
+.es-page button:disabled {cursor:default}
+.es-page details {border-top:1px solid var(--eng-border);padding-top:11px;margin-top:16px}
+.es-page summary {cursor:pointer;color:var(--eng-accent);font-size:13px;font-weight:600}
+.es-page details[open] summary {margin-bottom:12px}
+.es-page progress {display:block;width:100%;height:7px;border:0;accent-color:var(--eng-accent)}
+.es-page progress::-webkit-progress-bar {background:var(--eng-surface-2);border-radius:9px}
+.es-page progress::-webkit-progress-value {background:linear-gradient(90deg,#399ae8,#29b6a0);border-radius:9px}
+.es-count {margin:14px 0;gap:6px 14px}
+.es-count b {color:var(--eng-text)}
+.es-count,.es-muted,#es-count,.es-rec {font-size:13px;color:var(--eng-text-muted)}
+#es-count {margin:5px 0 12px}
+#es-advice {margin-top:16px;white-space:pre-wrap;line-height:1.7}
+#english-coach-modal .es-page .es-error {display:block;width:100%;text-align:left;border-bottom:1px solid var(--eng-border)}
+.es-rec {margin:10px 0}
+.es-rec audio {height:32px;max-width:100%}
+@container (max-width: 720px) {
+  .es-grid {grid-template-columns:1fr}
+  #english-coach-modal #eng-main-nav button {flex-direction:column;font-size:12px;gap:3px}
+  .es-switch label {width:100%}
+  .es-flight {opacity:.35}
+  .es-hero p {max-width:100%}
+  .es-hero,.es-card {padding:16px}
+  #english-coach-modal #eng-sub-nav button {padding:8px;font-size:12px}
+}
+@container (max-width:480px) {
+  #english-coach-modal #eng-main-nav button {font-size:11px}
+  #english-coach-modal .es-hero .es-btn {padding:7px 9px}
+  .es-hero .es-flight {display:none}
+  #english-coach-modal .eng-kpi-clean {flex-wrap:wrap}
+}
+#english-coach-modal.eng-minimized #eng-main-nav {display:none!important}
+
+#english-coach-modal .ec-pair {
+  background:var(--eng-surface-2);color:var(--eng-text);
+  padding:14px;border:1px solid var(--eng-border);border-radius:14px;
+  font:14px/1.55 "Segoe UI",sans-serif;text-align:left
+}
+.ec-pair-top,.ec-pair-actions {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ec-pair-top {justify-content:space-between}
+.ec-pair-grid {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+#english-coach-modal .ec-pair :is(button,select) {
+  background:var(--eng-surface);color:var(--eng-text);font:600 13px/1.45 "Segoe UI",sans-serif;
+  padding:7px 12px;border-radius:10px;border:1px solid var(--eng-border);cursor:pointer;max-width:100%
+}
+#english-coach-modal .ec-pair-grid button {
+  display:flex;gap:6px 14px;align-items:center;justify-content:center;flex-wrap:wrap;
+  font-size:18px;padding:13px 8px
+}
+#english-coach-modal .ec-pair button:hover {border-color:var(--eng-accent);background:var(--eng-accent-soft)}
+#english-coach-modal .ec-pair-grid button span {color:var(--eng-accent);font:500 16px/1.35 "Segoe UI",sans-serif}
+#english-coach-modal .ec-pair p {margin:12px 0;color:var(--eng-text);line-height:1.6}
+
+#english-coach-modal .ec-focus {
+  color:var(--eng-text);font:14px/1.55 "Segoe UI",sans-serif;
+  background:var(--eng-surface);border:1px solid var(--eng-border);padding:14px;border-radius:15px;
+  margin-bottom:12px;overflow-wrap:anywhere;container-type:inline-size;
+}
+.ec-focus-title {font-size:15px;font-weight:700;margin-bottom:10px}
+.ec-focus-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.ec-focus-grid article {padding:12px;border-radius:12px;background:var(--eng-surface-2);display:flex;flex-direction:column;align-items:flex-start}
+.ec-focus-grid article p {color:var(--eng-text-muted);flex:1}
+.ec-focus p {margin:7px 0}
+#english-coach-modal .ec-focus mark {background:var(--eng-accent-soft);color:var(--eng-accent);border-radius:4px;padding:0 2px}
+.ec-focus summary {cursor:pointer;font-weight:600;color:var(--eng-accent)}
+.ec-fix {display:grid;gap:5px;padding-left:10px;border-left:2px solid var(--eng-green)}
+.ec-fix del {text-decoration-color:var(--eng-rose)}
+#english-coach-modal #eng-word-notes {font-size:13px;line-height:1.5;text-align:left;color:var(--eng-text)}
+#eng-word-notes p {margin:6px 0}
+#english-coach-modal #eng-word-notes b {color:var(--eng-accent)}
+#eng-usage-feedback {white-space:pre-wrap;font-size:13px;line-height:1.5;color:var(--eng-text)}
+#english-coach-modal .eng-fc-ex-tag {white-space:normal;overflow-wrap:anywhere}
+@container(max-width: 485px){.ec-focus-grid{grid-template-columns:1fr}}

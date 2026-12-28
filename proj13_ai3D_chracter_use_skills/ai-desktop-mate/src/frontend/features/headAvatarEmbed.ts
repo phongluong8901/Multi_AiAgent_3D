@@ -26,23 +26,26 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
   const EXPR_URL = '${exprUrl}';
   const EXPR_INDEX = {
     neutral: 0,
-    happy: 1,
-    talk: 2,
+    talk: 1,
+    happy: 2,
     surprised: 3,
     sad: 4,
     wink: 5,
-    thinking: 6,
-    excited: 7
+    angry: 6,
+    thinking: 7,
+    excited: 2
   };
-  const CYCLE = ['happy', 'wink', 'excited', 'surprised', 'thinking', 'neutral'];
+  const CYCLE = ['happy', 'wink', 'surprised', 'thinking', 'neutral'];
 
   class MicroDuckAvatarElement extends HTMLElement {
     constructor() {
       super();
       this._expr = 'happy';
+      this._aiState = 'idle';
       this._talking = false;
       this._talkTimer = null;
       this._bubbleTimer = null;
+      this._actionTimer = null;
       this._cycleIdx = 0;
       const root = this.attachShadow({ mode: 'open' });
       const sz = Number(this.getAttribute('size')) || ${size};
@@ -58,13 +61,47 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
             font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
           }
           .wrap { position: relative; width: \${sz}px; height: \${sz}px; }
+          .ring {
+            position: absolute;
+            inset: -5px;
+            border-radius: 50%;
+            border: 2px solid transparent;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s ease, border-color 0.2s ease;
+          }
+          .wrap.ai-listening .ring {
+            opacity: 1;
+            border-color: rgba(34, 211, 238, 0.85);
+            animation: mdPulseRing 1.2s ease-out infinite;
+          }
+          .wrap.ai-thinking .ring {
+            opacity: 1;
+            border-color: rgba(168, 85, 247, 0.9) transparent rgba(56, 189, 248, 0.9) transparent;
+            animation: mdSpinRing 0.95s linear infinite;
+          }
+          .wrap.ai-speaking .ring {
+            opacity: 1;
+            border-color: rgba(56, 189, 248, 0.85);
+            animation: mdSpeakRing 0.55s ease-in-out infinite alternate;
+          }
+          .wrap.ai-success .ring {
+            opacity: 1;
+            border-color: rgba(16, 185, 129, 0.92);
+            box-shadow: 0 0 14px rgba(16, 185, 129, 0.45);
+          }
+          .wrap.ai-error .ring {
+            opacity: 1;
+            border-color: rgba(239, 68, 68, 0.92);
+            box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+          }
           .btn {
             width: 100%; height: 100%; padding: 0; border-radius: 50%;
             border: 2px solid rgba(125, 211, 252, 0.72);
             background-color: #0f172a;
             background-image: url(\${EXPR_URL});
             background-size: \${sz * 8}px \${sz}px;
-            background-position: -\${sz}px 0;
+            background-position: -\${sz * 2}px 0;
             background-repeat: no-repeat;
             box-shadow: 0 10px 26px rgba(2, 6, 23, 0.45), 0 0 0 3px rgba(56, 189, 248, 0.16);
             cursor: grab;
@@ -77,9 +114,47 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
             background-position: 0 0;
             animation: mdLipSync 0.68s steps(8) infinite;
           }
+          .btn.act-nod { animation: mdNod 0.72s ease-in-out 2; }
+          .btn.act-shake { animation: mdShake 0.62s ease-in-out 2; }
+          .btn.act-boop { animation: mdBoop 0.56s ease-in-out 2; }
+          .btn.act-laugh { animation: mdLaugh 0.42s ease-in-out 4; }
+          .btn.act-peek { animation: mdPeek 1.1s ease-in-out 1; }
           @keyframes mdLipSync {
             from { background-position: 0 0; }
             to { background-position: -\${sz * 8}px 0; }
+          }
+          @keyframes mdPulseRing {
+            0% { transform: scale(0.94); opacity: 0.9; }
+            100% { transform: scale(1.24); opacity: 0; }
+          }
+          @keyframes mdSpinRing {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+          }
+          @keyframes mdSpeakRing {
+            from { transform: scale(0.98); opacity: 0.55; }
+            to { transform: scale(1.1); opacity: 1; }
+          }
+          @keyframes mdNod {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            45% { transform: translateY(5px) rotate(-4deg); }
+          }
+          @keyframes mdShake {
+            0%, 100% { transform: translateX(0) rotate(0deg); }
+            25% { transform: translateX(-6px) rotate(-8deg); }
+            75% { transform: translateX(6px) rotate(8deg); }
+          }
+          @keyframes mdBoop {
+            0%, 100% { transform: scale(1); }
+            45% { transform: scale(1.14) translateY(3px); }
+          }
+          @keyframes mdLaugh {
+            0%, 100% { transform: translateY(0) rotate(0deg); }
+            50% { transform: translateY(-5px) rotate(6deg); }
+          }
+          @keyframes mdPeek {
+            0%, 100% { transform: scale(1) rotate(0deg); }
+            45% { transform: scale(1.12) rotate(12deg); }
           }
           .bubble {
             position: absolute;
@@ -102,12 +177,14 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
           }
           .bubble.show { opacity: 1; transform: translateY(0); }
         </style>
-        <div class="wrap">
+        <div class="wrap ai-idle">
+          <div class="ring" part="ring"></div>
           <div class="bubble" part="bubble"></div>
           <button class="btn" type="button" aria-label="MicroDuck 3D Assistant"></button>
         </div>
       \`;
       this._sz = sz;
+      this._wrap = root.querySelector('.wrap');
       this._btn = root.querySelector('.btn');
       this._bubble = root.querySelector('.bubble');
       this._bindInteractions();
@@ -142,16 +219,60 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
         if (moved) return;
         const next = CYCLE[this._cycleIdx++ % CYCLE.length];
         this.setExpression(next);
+        this.playAction('boop');
         this.speak('${greeting}');
       });
     }
 
     setExpression(name) {
-      const idx = Object.prototype.hasOwnProperty.call(EXPR_INDEX, name) ? EXPR_INDEX[name] : 1;
+      const idx = Object.prototype.hasOwnProperty.call(EXPR_INDEX, name) ? EXPR_INDEX[name] : 2;
       this._expr = name;
       if (!this._talking) {
         this._btn.style.backgroundImage = 'url(' + EXPR_URL + ')';
         this._btn.style.backgroundPosition = (-idx * this._sz) + 'px 0';
+      }
+      return this;
+    }
+
+    playAction(actionName) {
+      const allowed = ['nod', 'shake', 'boop', 'laugh', 'peek'];
+      const act = allowed.includes(actionName) ? actionName : 'boop';
+      this._btn.classList.remove('act-nod', 'act-shake', 'act-boop', 'act-laugh', 'act-peek');
+      void this._btn.offsetWidth;
+      this._btn.classList.add('act-' + act);
+      if (this._actionTimer) clearTimeout(this._actionTimer);
+      this._actionTimer = setTimeout(() => {
+        this._btn.classList.remove('act-' + act);
+      }, 1500);
+      return this;
+    }
+
+    setAiState(stateName) {
+      const st = ['idle', 'listening', 'thinking', 'speaking', 'success', 'error'].includes(stateName)
+        ? stateName
+        : 'idle';
+      this._aiState = st;
+      this._wrap.className = 'wrap ai-' + st;
+      if (st === 'idle') {
+        this.stopTalking();
+        this.setExpression('neutral');
+      } else if (st === 'listening') {
+        this.stopTalking();
+        this.setExpression('surprised');
+        this.playAction('peek');
+      } else if (st === 'thinking') {
+        this.stopTalking();
+        this.setExpression('thinking');
+      } else if (st === 'speaking') {
+        this.startTalking(0);
+      } else if (st === 'success') {
+        this.stopTalking();
+        this.setExpression('happy');
+        this.playAction('nod');
+      } else if (st === 'error') {
+        this.stopTalking();
+        this.setExpression('angry');
+        this.playAction('shake');
       }
       return this;
     }
@@ -180,9 +301,13 @@ export function buildMicroDuckWebComponentSnippet(opts: MicroDuckEmbedOptions): 
       const ms = Math.min(4800, Math.max(1200, msg.length * 52));
       this._bubble.textContent = msg;
       this._bubble.classList.add('show');
+      this._wrap.className = 'wrap ai-speaking';
       this.startTalking(ms);
       if (this._bubbleTimer) clearTimeout(this._bubbleTimer);
-      this._bubbleTimer = setTimeout(() => this._bubble.classList.remove('show'), ms + 600);
+      this._bubbleTimer = setTimeout(() => {
+        this._bubble.classList.remove('show');
+        this._wrap.className = 'wrap ai-' + (this._aiState || 'idle');
+      }, ms + 600);
       return this;
     }
   }
@@ -225,7 +350,7 @@ export function buildStandaloneDemoHtml(opts: MicroDuckEmbedOptions): string {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MicroDuck Circular 3D Avatar — Embeddable Web Component</title>
+  <title>Circular 3D Head Avatar — Embeddable AI Web Component</title>
   <style>
     body {
       margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
@@ -233,15 +358,16 @@ export function buildStandaloneDemoHtml(opts: MicroDuckEmbedOptions): string {
       color: #f1f5f9; font-family: 'Segoe UI', system-ui, sans-serif;
     }
     .card {
-      width: min(560px, 100%); padding: 22px; border-radius: 18px;
+      width: min(620px, 100%); padding: 22px; border-radius: 18px;
       background: rgba(15, 23, 42, 0.88); border: 1px solid rgba(56, 189, 248, 0.3);
       box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
     }
     h1 { margin: 0 0 8px; font-size: 18px; color: #7dd3fc; }
-    p { margin: 0 0 14px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+    h2 { margin: 12px 0 6px; font-size: 12.5px; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.4px; }
+    p { margin: 0 0 12px; font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+    .row { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 10px; }
     button {
-      padding: 7px 12px; border-radius: 9px; border: 1px solid rgba(148, 163, 184, 0.35);
+      padding: 7px 11px; border-radius: 9px; border: 1px solid rgba(148, 163, 184, 0.35);
       background: rgba(30, 41, 59, 0.85); color: #f8fafc; font-size: 12px; font-weight: 600; cursor: pointer;
     }
     button:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.2); }
@@ -254,20 +380,36 @@ export function buildStandaloneDemoHtml(opts: MicroDuckEmbedOptions): string {
 </head>
 <body>
   <div class="card">
-    <h1>&lt;microduck-avatar&gt; — Standalone Web Component</h1>
-    <p>Nút Đầu Vịt Tròn 3D ở góc dưới bên phải có thể kéo di chuyển và điều khiển qua API <code>window.MicroDuckAvatar.setExpression()</code>, <code>startTalking()</code>, <code>stopTalking()</code>, <code>speak(text)</code>.</p>
+    <h1>&lt;microduck-avatar&gt; — Standalone AI Web Component</h1>
+    <p>Nút Đầu Tròn 3D ở góc dưới bên phải hỗ trợ đầy đủ API: <code>setAiState()</code>, <code>playAction()</code>, <code>setExpression()</code>, <code>startTalking()</code>, <code>speak(text)</code>.</p>
+    <h2>Trạng thái AI chuẩn</h2>
+    <div class="row">
+      <button onclick="MicroDuckAvatar.setAiState('idle')">AI Idle</button>
+      <button onclick="MicroDuckAvatar.setAiState('listening')">AI Listening</button>
+      <button onclick="MicroDuckAvatar.setAiState('thinking')">AI Thinking</button>
+      <button onclick="MicroDuckAvatar.setAiState('speaking')">AI Speaking</button>
+      <button onclick="MicroDuckAvatar.setAiState('success')">AI Success</button>
+      <button onclick="MicroDuckAvatar.setAiState('error')">AI Error</button>
+    </div>
+    <h2>Hành động một nhịp</h2>
+    <div class="row">
+      <button onclick="MicroDuckAvatar.playAction('nod')">Gật đồng ý</button>
+      <button onclick="MicroDuckAvatar.playAction('shake')">Lắc từ chối</button>
+      <button onclick="MicroDuckAvatar.playAction('boop')">Gõ kính</button>
+      <button onclick="MicroDuckAvatar.playAction('laugh')">Cười hả hê</button>
+      <button onclick="MicroDuckAvatar.playAction('peek')">Tò mò soi</button>
+    </div>
+    <h2>Biểu cảm &amp; Lip-Sync</h2>
     <div class="row">
       <button onclick="MicroDuckAvatar.setExpression('happy')">Vui vẻ</button>
-      <button onclick="MicroDuckAvatar.setExpression('excited')">Hào hứng</button>
       <button onclick="MicroDuckAvatar.setExpression('wink')">Nháy mắt</button>
       <button onclick="MicroDuckAvatar.setExpression('surprised')">Ngạc nhiên</button>
       <button onclick="MicroDuckAvatar.setExpression('thinking')">Suy nghĩ</button>
       <button onclick="MicroDuckAvatar.setExpression('sad')">Buồn</button>
-      <button onclick="MicroDuckAvatar.startTalking(2600)">Nhép mỏ (2.6s)</button>
-      <button onclick="MicroDuckAvatar.stopTalking()">Dừng nói</button>
+      <button onclick="MicroDuckAvatar.setExpression('angry')">Quyết tâm</button>
     </div>
     <div class="row">
-      <input id="txt" value="Xin chào! Tớ đang chạy dưới dạng Web Component độc lập!" />
+      <input id="txt" value="Xin chào! Tớ đang chạy dưới dạng Web Component AI độc lập!" />
       <button onclick="MicroDuckAvatar.speak(document.getElementById('txt').value)">Phát lời nói</button>
     </div>
   </div>

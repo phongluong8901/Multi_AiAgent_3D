@@ -1,3 +1,5 @@
+import { bindDynamics, syncDynamics } from './features/dynamicsUi';
+import { updateCompactReply } from './features/compactThread';
 import { invoke } from '@tauri-apps/api/core';
 import './styles/desktopUpgrade.css';
 import './styles/app-theme.css';
@@ -17,6 +19,14 @@ import {
   isAccessoriesModalOpen,
   toggleAccessoriesModal,
 } from './features/accessoriesModalUi';
+import {
+  activeCalendarTabIsReminders,
+  initCalendarStudioUi,
+  isCalendarAlarmBannerOpen,
+  isCalendarStudioOpen,
+  openCalendarStudio,
+  toggleCalendarStudio,
+} from './features/calendarStudioUi';
 import { listen } from '@tauri-apps/api/event';
 import { registerHeartbeatTask } from '../core/heartbeat';
 import type { EnglishVocabItem } from '../core/types';
@@ -280,6 +290,10 @@ import {
   describeTempTierVi,
   getSnowBuryDurationMin,
   getSnowmanMeltSchedule,
+  getWeatherMascotHitboxRect,
+  getWeatherMascotHitboxSig,
+  getWeatherSkyHitboxRect,
+  getWeatherSkyHitboxSig,
   setSnowBuryDurationMin,
   setSnowPileupProgressPct,
   setSnowmanMeltSchedule,
@@ -811,10 +825,6 @@ let colorDuckBody!: HTMLInputElement;
 let colorDuckAccent!: HTMLInputElement;
 let sliderScale!: HTMLInputElement;
 let valScale!: HTMLSpanElement;
-let sliderGravity!: HTMLInputElement;
-let valGravity!: HTMLSpanElement;
-let sliderBounce!: HTMLInputElement;
-let valBounce!: HTMLSpanElement;
 let chkSoundFx!: HTMLInputElement;
 let sliderSoundVolume!: HTMLInputElement;
 let valSoundVolume!: HTMLSpanElement;
@@ -1067,10 +1077,6 @@ function bindDomRefs() {
 
   sliderScale = document.getElementById('slider-scale') as HTMLInputElement;
   valScale = document.getElementById('val-scale') as HTMLSpanElement;
-  sliderGravity = document.getElementById('slider-gravity') as HTMLInputElement;
-  valGravity = document.getElementById('val-gravity') as HTMLSpanElement;
-  sliderBounce = document.getElementById('slider-bounce') as HTMLInputElement;
-  valBounce = document.getElementById('val-bounce') as HTMLSpanElement;
   chkSoundFx = document.getElementById('chk-sound-fx') as HTMLInputElement;
   sliderSoundVolume = document.getElementById('slider-sound-volume') as HTMLInputElement;
   valSoundVolume = document.getElementById('val-sound-volume') as HTMLSpanElement;
@@ -1401,14 +1407,14 @@ export function appendStreamMessage(token: string) {
   );
 }
 
-export function setStreamSpeechText(text: string) {
-  typewriterTarget = text;
-  if (typewriterIndex > text.length) {
-    typewriterIndex = text.length;
+export function setStreamSpeechText(text: string, compactText = text) {
+  typewriterTarget = compactText;
+  if (typewriterIndex > compactText.length) {
+    typewriterIndex = compactText.length;
     typewriterAcc = typewriterIndex;
   }
   if (bubbleContent) {
-    bubbleContent.textContent = typewriterTarget.slice(0, typewriterIndex);
+    updateCompactReply(bubbleContent, typewriterTarget.slice(0, typewriterIndex));
   }
   window.dispatchEvent(
     new CustomEvent('duck-ws-stream-chunk', { detail: { text } })
@@ -1435,8 +1441,7 @@ export function updateTypewriter(delta: number) {
     const nextIdx = Math.min(typewriterTarget.length, Math.floor(typewriterAcc));
     if (nextIdx > typewriterIndex) {
       typewriterIndex = nextIdx;
-      bubbleContent.textContent = typewriterTarget.slice(0, typewriterIndex);
-      bubbleContent.scrollTop = bubbleContent.scrollHeight;
+      updateCompactReply(bubbleContent, typewriterTarget.slice(0, typewriterIndex));
       if (speechBubble && speechBubble.offsetHeight !== lastBubbleLayoutH) {
         updateUiPosition();
       }
@@ -1670,6 +1675,49 @@ export function showTelemetrySection(
   syncHitboxToRust(true);
 }
 
+export function openWeatherDashboardFromSkyProp() {
+  const weatherEl = document.getElementById('card-weather');
+  const otherCardIds = [
+    'card-group-hw',
+    'card-group-app-metrics',
+    'card-net',
+    'card-btc',
+    'card-news',
+    'card-english',
+    'card-alerts',
+    'card-memory',
+  ];
+  const isOnlyWeatherVisible =
+    appState.isLeftPanelOpen &&
+    Boolean(weatherEl && weatherEl.style.display !== 'none') &&
+    otherCardIds.every((id) => {
+      const el = document.getElementById(id);
+      return !el || el.style.display === 'none';
+    });
+
+  if (isOnlyWeatherVisible) {
+    toggleLeftPanel(false);
+    return;
+  }
+
+  if (!appState.isLeftPanelOpen && leftTelemetryPanel) {
+    leftTelemetryPanel.classList.remove('dialog-dragged');
+    delete leftTelemetryPanel.dataset.lastPos;
+    delete leftTelemetryPanel.dataset.userPlaced;
+  }
+  showTelemetrySection('weather');
+  updateUiPosition();
+  syncHitboxToRust(true);
+}
+
+export function openRemindersDashboardFromSpirit() {
+  if (isCalendarStudioOpen() && activeCalendarTabIsReminders()) {
+    toggleCalendarStudio(false);
+    return;
+  }
+  openCalendarStudio('reminders');
+}
+
 let activeSugAccept: (() => void) | null = null;
 let activeSugDismiss: (() => void) | null = null;
 
@@ -1875,6 +1923,9 @@ export interface AvatarStudioConfig {
   model_scale: number;
   gravity: number;
   bounce_factor: number;
+  body_mass: number;
+  air_drag: number;
+  drive_power: number;
   auto_roam_enabled: boolean;
   look_at_enabled: boolean;
   window_interact_enabled: boolean;
@@ -1991,6 +2042,9 @@ export async function saveStudioConfigToSqlite(
     model_scale: appState.modelScale,
     gravity: appState.gravity,
     bounce_factor: appState.bounceFactor,
+    body_mass: appState.bodyMass,
+    air_drag: appState.airDrag,
+    drive_power: appState.drivePower,
     auto_roam_enabled: appState.autoRoamEnabled,
     look_at_enabled: appState.lookAtEnabled,
     window_interact_enabled: appState.windowInteractEnabled,
@@ -2051,13 +2105,12 @@ async function loadStudioConfigFromSqlite() {
     if (sliderScale) sliderScale.value = String(appState.modelScale);
     if (valScale) valScale.textContent = `${appState.modelScale.toFixed(2)}x`;
 
-    appState.gravity = cfg.gravity ?? 0.68;
-    if (sliderGravity) sliderGravity.value = String(appState.gravity);
-    if (valGravity) valGravity.textContent = appState.gravity.toFixed(2);
-
-    appState.bounceFactor = cfg.bounce_factor ?? 0.42;
-    if (sliderBounce) sliderBounce.value = String(appState.bounceFactor);
-    if (valBounce) valBounce.textContent = appState.bounceFactor.toFixed(2);
+    appState.gravity = cfg.gravity;
+    appState.bounceFactor = cfg.bounce_factor;
+    appState.bodyMass = cfg.body_mass;
+    appState.airDrag = cfg.air_drag;
+    appState.drivePower = cfg.drive_power;
+    syncDynamics(appState);
 
     appState.autoRoamEnabled = cfg.auto_roam_enabled ?? true;
     if (chkAutoroam) chkAutoroam.checked = appState.autoRoamEnabled;
@@ -2148,6 +2201,7 @@ async function loadStudioConfigFromSqlite() {
       localStorage.setItem('mate_btc_interval_min', String(appState.btcIntervalMin));
     }
     if (inputCfgBtcMin) inputCfgBtcMin.value = String(appState.btcIntervalMin);
+    window.dispatchEvent(new CustomEvent('duck-radar-schedule-sync'));
 
     if (cfg.weather_source_mode === 'custom' || cfg.weather_source_mode === 'api') {
       appState.weatherSourceMode = cfg.weather_source_mode;
@@ -2539,10 +2593,12 @@ function closeOtherPopupModals(
     | 'storage'
     | 'head_avatar'
     | 'accessories'
+    | 'calendar'
     | 'wheel'
 ) {
   if (except !== 'wheel' && luckyWheel && !luckyWheel.el.hidden) closeWheel();
   if (except !== 'accessories' && isAccessoriesModalOpen()) toggleAccessoriesModal(false);
+  if (except !== 'calendar' && isCalendarStudioOpen()) toggleCalendarStudio(false);
   if (except !== 'workspace' && except !== 'toolforge' && isWorkspaceModalOpen()) {
     toggleWorkspaceModal(false);
   }
@@ -3810,6 +3866,7 @@ function loadEnglishCoachModule(): Promise<EngCoachModule> {
 }
 
 function hideEnglishCoachFast() {
+  window.dispatchEvent(new Event('english-coach-hidden'));
   appState.isEnglishCoachOpen = false;
   const el = document.getElementById('english-coach-modal');
   if (el) el.style.display = 'none';
@@ -4569,8 +4626,10 @@ export function syncHitboxToRust(force = false) {
     ? 'exp'
     : `${Math.round(orbX / 6)},${Math.round(orbY / 6)}`;
   const eggHitKey = getWebEggHitboxSig();
+  const skyHitKey = getWeatherSkyHitboxSig();
+  const mascotHitKey = getWeatherMascotHitboxSig();
   const arenaKey = isRlArena3dActive() ? 1 : 0;
-  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}|${eggHitKey}|${arenaKey}`;
+  const charKey = `${cx}|${cy}|${rad}|${isDragging ? 1 : 0}|${orbHitKey}|${eggHitKey}|${skyHitKey}|${mascotHitKey}|${arenaKey}`;
 
   if (!force) {
     if (charKey === lastCharHitboxKey && now - lastHitboxUiScanAt < 450) {
@@ -4615,6 +4674,8 @@ export function syncHitboxToRust(force = false) {
     isStorageManagerModalOpen() ? 1 : 0,
     isHeadAvatarStudioModalOpen() ? 1 : 0,
     isFloatingHeadAvatarOpen() ? 1 : 0,
+    isCalendarStudioOpen() ? 1 : 0,
+    isCalendarAlarmBannerOpen() ? 1 : 0,
     arenaKey,
   ].join('');
 
@@ -4725,6 +4786,14 @@ export function syncHitboxToRust(force = false) {
     if (accessoriesModalEl && accessoriesModalEl.style.display !== 'none') {
       pushRect(accessoriesModalEl, true);
     }
+    const calendarModalEl = document.getElementById('calendar-studio-modal');
+    if (calendarModalEl && calendarModalEl.style.display !== 'none') {
+      pushRect(calendarModalEl, true);
+    }
+    const calendarAlarmEl = document.getElementById('calendar-alarm-banner');
+    if (calendarAlarmEl && calendarAlarmEl.style.display !== 'none') {
+      pushRect(calendarAlarmEl, true);
+    }
     const cmdPalEl = document.getElementById('command-palette-backdrop');
     if (cmdPalEl && cmdPalEl.style.display !== 'none') {
       pushRect(cmdPalEl, true);
@@ -4802,6 +4871,14 @@ export function syncHitboxToRust(force = false) {
         });
       }
     }
+  }
+  const weatherSkyRect = getWeatherSkyHitboxRect();
+  if (weatherSkyRect) {
+    uiRects.push(weatherSkyRect);
+  }
+  const weatherMascotRect = getWeatherMascotHitboxRect();
+  if (weatherMascotRect) {
+    uiRects.push(weatherMascotRect);
   }
   uiRects.push(
     ...getWebEggHitboxRects(),
@@ -4887,6 +4964,7 @@ export function handleSendMessage(overrideImagePaths?: string[] | Event) {
       : pendingBubblePastedImages.map((i) => i.path);
   if (!rawText && pastedPaths.length === 0) return;
   const text = rawText || 'Hãy phân tích ảnh chụp màn hình tôi vừa dán.';
+  clearSpeechMessage();
   bubbleInput.value = '';
   pendingBubblePastedImages = [];
   renderBubblePastePreview();
@@ -4974,6 +5052,7 @@ export function initUi() {
   }
   if (btnClearChat) {
     btnClearChat.addEventListener('click', () => {
+      clearSpeechMessage();
       if (chatHistoryList) {
         chatHistoryList.innerHTML = '';
         appendChatMessage('assistant', 'Đã làm mới cuộc hội thoại với AI Mate!');
@@ -5081,6 +5160,9 @@ export function initUi() {
   dockBtnCharacter?.addEventListener('click', () => toggleCharacterStudioModal());
   document.getElementById('dock-btn-accessories')?.addEventListener('click', () => {
     toggleAccessoriesModal();
+  });
+  document.getElementById('dock-btn-calendar')?.addEventListener('click', () => {
+    toggleCalendarStudio(undefined, 'calendar');
   });
   document.getElementById('btn-open-accessories-from-studio')?.addEventListener('click', () => {
     toggleCharacterStudioModal(false);
@@ -5293,7 +5375,7 @@ export function initUi() {
       typewriterTarget = '[ÂM THANH] Đã tắt giọng đọc của Vịt (âm thanh Học Tiếng Anh vẫn giữ nguyên độc lập).';
       typewriterIndex = typewriterTarget.length;
       typewriterAcc = typewriterTarget.length;
-      if (bubbleContent) bubbleContent.textContent = typewriterTarget;
+      if (bubbleContent) updateCompactReply(bubbleContent, typewriterTarget);
     } else {
       speakMessage('[ÂM THANH] Đã bật lại giọng đọc Tiếng Việt của Vịt!');
     }
@@ -5337,6 +5419,74 @@ export function initUi() {
     });
   };
 
+  type RadarScheduleKey = 'news' | 'weather' | 'app_metrics' | 'btc';
+  const radarLastNonZeroMin: Record<RadarScheduleKey, number> = {
+    news: appState.newsIntervalMin > 0 ? appState.newsIntervalMin : 20,
+    weather: appState.weatherIntervalMin > 0 ? appState.weatherIntervalMin : 30,
+    app_metrics: appState.appMetricsIntervalMin > 0 ? appState.appMetricsIntervalMin : 25,
+    btc: appState.btcIntervalMin > 0 ? appState.btcIntervalMin : 30,
+  };
+  let englishLastNonZeroMin = appState.englishIntervalMin > 0 ? appState.englishIntervalMin : 15;
+
+  const getRadarMin = (key: RadarScheduleKey): number => {
+    if (key === 'news') return appState.newsIntervalMin;
+    if (key === 'weather') return appState.weatherIntervalMin;
+    if (key === 'app_metrics') return appState.appMetricsIntervalMin;
+    return appState.btcIntervalMin;
+  };
+
+  const setRadarMin = (key: RadarScheduleKey, val: number) => {
+    const v = Math.max(0, Math.min(360, Math.round(val)));
+    if (v > 0) radarLastNonZeroMin[key] = v;
+    if (key === 'news') {
+      appState.newsIntervalMin = v;
+      if (inputCfgNewsMin) inputCfgNewsMin.value = String(v);
+      localStorage.setItem('mate_news_interval_min', String(v));
+    } else if (key === 'weather') {
+      appState.weatherIntervalMin = v;
+      if (inputCfgWeatherMin) inputCfgWeatherMin.value = String(v);
+      localStorage.setItem('mate_weather_interval_min', String(v));
+    } else if (key === 'app_metrics') {
+      appState.appMetricsIntervalMin = v;
+      if (inputCfgAppMetricsMin) inputCfgAppMetricsMin.value = String(v);
+      localStorage.setItem('mate_app_metrics_interval_min', String(v));
+    } else {
+      appState.btcIntervalMin = v;
+      if (inputCfgBtcMin) inputCfgBtcMin.value = String(v);
+      localStorage.setItem('mate_btc_interval_min', String(v));
+    }
+    resetContentScheduleTimer(key);
+  };
+
+  const syncRadarToggleRowsUi = () => {
+    const keys: RadarScheduleKey[] = ['news', 'weather', 'app_metrics', 'btc'];
+    for (const k of keys) {
+      const mins = getRadarMin(k);
+      if (mins > 0) radarLastNonZeroMin[k] = mins;
+      const isOn = mins > 0;
+      const row = document.querySelector<HTMLElement>(`#studio-panel [data-radar-row="${k}"]`);
+      const btn = document.querySelector<HTMLButtonElement>(`#studio-panel [data-radar-toggle="${k}"]`);
+      row?.classList.toggle('is-off', !isOn);
+      if (btn) {
+        btn.textContent = isOn ? 'Bật' : 'Tắt';
+        btn.setAttribute('aria-pressed', String(isOn));
+        btn.classList.toggle('is-on', isOn);
+        btn.classList.toggle('is-off', !isOn);
+      }
+    }
+    const allOff =
+      appState.englishIntervalMin <= 0 &&
+      appState.newsIntervalMin <= 0 &&
+      appState.weatherIntervalMin <= 0 &&
+      appState.appMetricsIntervalMin <= 0 &&
+      appState.btcIntervalMin <= 0;
+    const btnAll = document.getElementById('btn-cfg-radar-toggle-all') as HTMLButtonElement | null;
+    if (btnAll) {
+      btnAll.textContent = allOff ? 'Bật lại tất cả' : 'Tắt tất cả';
+      btnAll.classList.toggle('active', allOff);
+    }
+  };
+
   if (inputCfgEnglishMin) inputCfgEnglishMin.value = String(appState.englishIntervalMin);
   if (inputCfgNewsMin) inputCfgNewsMin.value = String(appState.newsIntervalMin);
   if (inputCfgWeatherMin) inputCfgWeatherMin.value = String(appState.weatherIntervalMin);
@@ -5345,19 +5495,25 @@ export function initUi() {
 
   bindScheduleInput(inputCfgEnglishMin, 'english', 'mate_english_interval_min', (v) => {
     appState.englishIntervalMin = v;
+    if (v > 0) englishLastNonZeroMin = v;
     syncEnglishScheduleStatusUi();
+    syncRadarToggleRowsUi();
   });
   bindScheduleInput(inputCfgNewsMin, 'news', 'mate_news_interval_min', (v) => {
     appState.newsIntervalMin = v;
+    syncRadarToggleRowsUi();
   });
   bindScheduleInput(inputCfgWeatherMin, 'weather', 'mate_weather_interval_min', (v) => {
     appState.weatherIntervalMin = v;
+    syncRadarToggleRowsUi();
   });
   bindScheduleInput(inputCfgAppMetricsMin, 'app_metrics', 'mate_app_metrics_interval_min', (v) => {
     appState.appMetricsIntervalMin = v;
+    syncRadarToggleRowsUi();
   });
   bindScheduleInput(inputCfgBtcMin, 'btc', 'mate_btc_interval_min', (v) => {
     appState.btcIntervalMin = v;
+    syncRadarToggleRowsUi();
   });
 
   const syncEnglishScheduleStatusUi = () => {
@@ -5377,16 +5533,81 @@ export function initUi() {
     statusEl.textContent = `Đang bật: mỗi ${mins}p • Lần tới sau ${mm}:${ss}`;
   };
   syncEnglishScheduleStatusUi();
+  syncRadarToggleRowsUi();
+
+  window.addEventListener('duck-radar-schedule-sync', () => {
+    syncEnglishScheduleStatusUi();
+    syncRadarToggleRowsUi();
+  });
+
+  const radarLabelMap: Record<RadarScheduleKey, string> = {
+    news: 'Đọc Tin Mới',
+    weather: 'Thời Tiết & Độ Ẩm',
+    app_metrics: 'Hiệu Năng App (CPU/RAM)',
+    btc: 'Giá Bitcoin (BTC)',
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('#studio-panel [data-radar-toggle]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.radarToggle as RadarScheduleKey | undefined;
+      if (!key) return;
+      const cur = getRadarMin(key);
+      const next = cur > 0 ? 0 : Math.max(1, radarLastNonZeroMin[key] || 30);
+      setRadarMin(key, next);
+      syncRadarToggleRowsUi();
+      void saveStudioConfigToSqlite();
+      speakMessage(
+        next === 0
+          ? `[CẤU HÌNH] Đã tắt tự động quét ${radarLabelMap[key]}.`
+          : `[CẤU HÌNH] Đã bật lại tự động quét ${radarLabelMap[key]} mỗi ${next} phút.`
+      );
+    });
+  });
+
+  document.getElementById('btn-cfg-radar-toggle-all')?.addEventListener('click', () => {
+    const allOff =
+      appState.englishIntervalMin <= 0 &&
+      appState.newsIntervalMin <= 0 &&
+      appState.weatherIntervalMin <= 0 &&
+      appState.appMetricsIntervalMin <= 0 &&
+      appState.btcIntervalMin <= 0;
+    const keys: RadarScheduleKey[] = ['news', 'weather', 'app_metrics', 'btc'];
+    if (allOff) {
+      appState.englishIntervalMin = Math.max(1, englishLastNonZeroMin || 15);
+      if (inputCfgEnglishMin) inputCfgEnglishMin.value = String(appState.englishIntervalMin);
+      localStorage.setItem('mate_english_interval_min', String(appState.englishIntervalMin));
+      resetContentScheduleTimer('english');
+      for (const k of keys) {
+        setRadarMin(k, Math.max(1, radarLastNonZeroMin[k] || 30));
+      }
+      speakMessage('[CẤU HÌNH] Đã bật lại toàn bộ lịch quét Radar tự động.');
+    } else {
+      if (appState.englishIntervalMin > 0) englishLastNonZeroMin = appState.englishIntervalMin;
+      appState.englishIntervalMin = 0;
+      if (inputCfgEnglishMin) inputCfgEnglishMin.value = '0';
+      localStorage.setItem('mate_english_interval_min', '0');
+      resetContentScheduleTimer('english');
+      for (const k of keys) {
+        setRadarMin(k, 0);
+      }
+      speakMessage('[CẤU HÌNH] Đã tắt toàn bộ lịch quét Radar tự động.');
+    }
+    syncEnglishScheduleStatusUi();
+    syncRadarToggleRowsUi();
+    void saveStudioConfigToSqlite();
+  });
 
   document.querySelectorAll<HTMLButtonElement>('#studio-panel [data-eng-interval]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const val = Math.max(0, Math.min(360, Math.round(Number(btn.dataset.engInterval) || 0)));
+      if (val > 0) englishLastNonZeroMin = val;
       appState.englishIntervalMin = val;
       if (inputCfgEnglishMin) inputCfgEnglishMin.value = String(val);
       localStorage.setItem('mate_english_interval_min', String(val));
       resetContentScheduleTimer('english');
       void saveStudioConfigToSqlite();
       syncEnglishScheduleStatusUi();
+      syncRadarToggleRowsUi();
       speakMessage(
         val === 0
           ? '[CẤU HÌNH] Đã tắt tự động hiển thị Học Tiếng Anh.'
@@ -8722,21 +8943,7 @@ export function initUi() {
     void saveStudioConfigToSqlite();
   });
 
-  sliderGravity.addEventListener('input', () => {
-    appState.gravity = parseFloat(sliderGravity.value);
-    valGravity.textContent = appState.gravity.toFixed(2);
-  });
-  sliderGravity.addEventListener('change', () => {
-    void saveStudioConfigToSqlite();
-  });
-
-  sliderBounce.addEventListener('input', () => {
-    appState.bounceFactor = parseFloat(sliderBounce.value);
-    valBounce.textContent = appState.bounceFactor.toFixed(2);
-  });
-  sliderBounce.addEventListener('change', () => {
-    void saveStudioConfigToSqlite();
-  });
+  bindDynamics(appState, () => { void saveStudioConfigToSqlite(); });
 
   chkAutoroam.addEventListener('change', () => {
     appState.autoRoamEnabled = chkAutoroam.checked;
@@ -8909,6 +9116,11 @@ export function initUi() {
       void saveStudioConfigToSqlite();
     },
   });
+  initCalendarStudioUi({
+    syncHitboxToRust,
+    speakMessage,
+    onBeforeOpen: () => closeOtherPopupModals('calendar'),
+  });
   initCommandPaletteUi({
     syncHitboxToRust,
     speakMessage,
@@ -9011,6 +9223,10 @@ export function initUi() {
 
   let chatBlurTimer: number | null = null;
   btnSendMsg.addEventListener('click', handleSendMessage);
+  // Bấm lên lời vịt để nhập ngay, vẫn cho phép kéo chọn và sao chép lời đáp.
+  bubbleContent.addEventListener('click', () => {
+    if (window.getSelection()?.isCollapsed !== false) bubbleInput.focus({ preventScroll: true });
+  });
   bubbleInput.addEventListener('focus', () => {
     if (chatBlurTimer !== null) {
       window.clearTimeout(chatBlurTimer);
@@ -9036,7 +9252,7 @@ export function initUi() {
     }, 10000);
   });
   bubbleInput.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Enter' && !e.isComposing) {
       handleSendMessage();
     }
   });
@@ -9270,7 +9486,7 @@ export function initUi() {
     toggleTarotModal(!appState.isTarotModalOpen);
   });
   document.getElementById('dock-btn-english')?.addEventListener('click', () => toggleEnglishCoachModalLazy());
-  document.getElementById('btn-open-english-coach')?.addEventListener('click', () => toggleEnglishCoachModalLazy(true, { tab: 'learn' }));
+  document.getElementById('btn-open-english-coach')?.addEventListener('click', () => toggleEnglishCoachModalLazy(true));
   void refreshTarotReadyDotOnly();
   document.getElementById('btn-minimize-p2p')?.addEventListener('click', () => toggleP2pArenaModal(false));
   document.getElementById('btn-p2p-expand-modal')?.addEventListener('click', () => toggleP2pArenaModal());

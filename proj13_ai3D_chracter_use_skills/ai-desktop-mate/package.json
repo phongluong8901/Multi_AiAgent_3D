@@ -12,8 +12,10 @@
     "tauri:dev:stable": "tauri dev --no-watch",
     "test:live-web": "node scripts/test_live_web_gate.mjs",
     "test:dist": "node scripts/test_dist_bundle.mjs",
+    "test:dynamics": "node scripts/test_dynamics.mjs",
+    "test:english": "node scripts/test_english.mjs",
     "test:math": "node scripts/test_math.cjs",
-    "verify:release": "npm run build && npm run test:math && npm run test:live-web && npm run test:dist",
+    "verify:release": "npm run build && npm run test:english && npm run test:dynamics && npm run test:math && npm run test:live-web && npm run test:dist",
     "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis",
     "build:ubuntu": "bash scripts/build_ubuntu.sh"
   },

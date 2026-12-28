@@ -1361,6 +1361,9 @@ pub struct AvatarStudioConfig {
     pub model_scale: f64,
     pub gravity: f64,
     pub bounce_factor: f64,
+    pub body_mass: f64,
+    pub air_drag: f64,
+    pub drive_power: f64,
     pub auto_roam_enabled: bool,
     pub look_at_enabled: bool,
     pub window_interact_enabled: bool,
@@ -1406,6 +1409,9 @@ impl Default for AvatarStudioConfig {
             model_scale: 1.0,
             gravity: 0.68,
             bounce_factor: 0.42,
+            body_mass: 1.0,
+            air_drag: 0.48,
+            drive_power: 1.0,
             auto_roam_enabled: true,
             look_at_enabled: true,
             window_interact_enabled: true,
@@ -1883,16 +1889,21 @@ pub fn macro_delete(state: tauri::State<'_, MemoryState>, id: i64) -> Result<(),
 }
 
 fn read_vocab_list(db: &MemoryDb, limit: i64) -> Result<Vec<EnglishVocabItem>, String> {
+    query_words(db, limit, "")
+}
+
+fn query_words(db: &MemoryDb, limit: i64, word: &str) -> Result<Vec<EnglishVocabItem>, String> {
     let stmt = db.prepare(
         "SELECT word, phonetic, part_of_speech, meaning_vi, definition_en, example_en, example_vi, audio_url, topic,
                 COALESCE(synonyms_json, '[]'), COALESCE(level, 'B1'), COALESCE(mastery_level, 0),
                 COALESCE(next_review_at, 0), COALESCE(correct_count, 0), COALESCE(wrong_count, 0),
                 COALESCE(is_starred, 0), learned_at
-         FROM english_vocab_log
+         FROM english_vocab_log WHERE ?2 = '' OR word = ?2
          ORDER BY learned_at DESC, id DESC
          LIMIT ?1",
     )?;
     let mut list = Vec::new();
+    db.bind_str(stmt, 2, word);
     unsafe {
         (db.api.bind_int64)(stmt, 1, limit.max(1));
         while (db.api.step)(stmt) == SQLITE_ROW {
@@ -1933,6 +1944,13 @@ pub fn vocab_save_word(
     state: tauri::State<'_, MemoryState>,
     item: EnglishVocabItem,
 ) -> Result<Vec<EnglishVocabItem>, String> {
+    let guard = state.inner.lock().map_err(|e| e.to_string())?;
+    let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
+    save_vocab_item(db, &item)?;
+    read_vocab_list(db, i64::MAX)
+}
+
+fn save_vocab_item(db: &MemoryDb, item: &EnglishVocabItem) -> Result<(), String> {
     let word_clean = item.word.trim().to_lowercase();
     if word_clean.is_empty() {
         return Err("Từ vựng không được để trống".to_string());
@@ -1943,8 +1961,7 @@ pub fn vocab_save_word(
     } else {
         item.level.trim().to_uppercase()
     };
-    let guard = state.inner.lock().map_err(|e| e.to_string())?;
-    let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
+
     let stmt = db.prepare(
         "INSERT INTO english_vocab_log (
             word, phonetic, part_of_speech, meaning_vi, definition_en, example_en, example_vi,
@@ -1954,20 +1971,16 @@ pub fn vocab_save_word(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
          ON CONFLICT(word) DO UPDATE SET
            phonetic = CASE WHEN excluded.phonetic != '' THEN excluded.phonetic ELSE english_vocab_log.phonetic END,
-           part_of_speech = excluded.part_of_speech,
-           meaning_vi = excluded.meaning_vi,
-           definition_en = excluded.definition_en,
-           example_en = excluded.example_en,
+           part_of_speech = COALESCE(NULLIF(excluded.part_of_speech, ''), english_vocab_log.part_of_speech),
+           meaning_vi = COALESCE(NULLIF(excluded.meaning_vi, ''), english_vocab_log.meaning_vi),
+           definition_en = COALESCE(NULLIF(excluded.definition_en, ''), english_vocab_log.definition_en),
+           example_en = COALESCE(NULLIF(excluded.example_en, ''), english_vocab_log.example_en),
            example_vi = CASE WHEN excluded.example_vi != '' THEN excluded.example_vi ELSE english_vocab_log.example_vi END,
            audio_url = CASE WHEN excluded.audio_url != '' THEN excluded.audio_url ELSE english_vocab_log.audio_url END,
-           topic = excluded.topic,
+           topic = COALESCE(NULLIF(excluded.topic, ''), english_vocab_log.topic),
            learned_at = excluded.learned_at,
            synonyms_json = CASE WHEN excluded.synonyms_json != '[]' THEN excluded.synonyms_json ELSE english_vocab_log.synonyms_json END,
            level = CASE WHEN excluded.level != '' THEN excluded.level ELSE english_vocab_log.level END,
-           mastery_level = MAX(english_vocab_log.mastery_level, excluded.mastery_level),
-           next_review_at = CASE WHEN english_vocab_log.next_review_at > 0 THEN english_vocab_log.next_review_at ELSE excluded.next_review_at END,
-           correct_count = MAX(english_vocab_log.correct_count, excluded.correct_count),
-           wrong_count = MAX(english_vocab_log.wrong_count, excluded.wrong_count),
            is_starred = MAX(english_vocab_log.is_starred, excluded.is_starred)",
     )?;
     db.bind_str(stmt, 1, &word_clean);
@@ -1988,10 +2001,39 @@ pub fn vocab_save_word(
         (db.api.bind_int64)(stmt, 15, item.correct_count.max(0));
         (db.api.bind_int64)(stmt, 16, item.wrong_count.max(0));
         (db.api.bind_int64)(stmt, 17, if item.is_starred { 1 } else { 0 });
-        (db.api.step)(stmt);
+        let status = (db.api.step)(stmt);
         (db.api.finalize)(stmt);
+        if status != 101 {
+            return Err(format!("Lỗi ghi sổ từ vựng SQLite ({status})"));
+        }
     }
-    read_vocab_list(db, 200)
+    Ok(())
+}
+
+// Số phút ứng với mức nhớ 0..5. Giao diện dùng cùng bảng để báo ngày ôn.
+fn review_plan(mastery: i64, quality: i32) -> (i64, i64) {
+    let schedule: [[i64; 6]; 5] = serde_json::from_str(include_str!("../../../src/core/englishIntervals.json"))
+        .expect("English review schedule");
+    let m = mastery.clamp(0, 5);
+    let next = match quality {
+        1 | 2 => 0,
+        3 => m.max(1),
+        4 => (m + 1).min(5),
+        _ => (m + 2).min(5),
+    };
+    (next, schedule[(quality - 1) as usize][m as usize] * 60)
+}
+
+#[test]
+fn english_review_intervals() {
+    assert_eq!(review_plan(5, 2), (0, 600));
+    assert_eq!(review_plan(0, 3), (1, 86400));
+    assert_eq!(review_plan(0, 4), (1, 259200));
+    assert_eq!(review_plan(0, 5), (2, 604800));
+    for m in 0..=5 {
+        assert!(review_plan(m, 3).1 < review_plan(m, 4).1);
+        assert!(review_plan(m, 4).1 < review_plan(m, 5).1);
+    }
 }
 
 #[tauri::command]
@@ -2000,44 +2042,61 @@ pub fn vocab_record_review(
     word: String,
     quality: i32,
 ) -> Result<EnglishVocabItem, String> {
+    review_word(state, word, quality, None)
+}
+
+#[tauri::command]
+pub fn english_review_card(
+    state: tauri::State<'_, MemoryState>,
+    item: EnglishVocabItem,
+    quality: i32,
+) -> Result<EnglishVocabItem, String> {
+    review_word(state, item.word.clone(), quality, Some(item))
+}
+
+fn review_word(
+    state: tauri::State<'_, MemoryState>,
+    word: String,
+    quality: i32,
+    item: Option<EnglishVocabItem>,
+) -> Result<EnglishVocabItem, String> {
     let clean = word.trim().to_lowercase();
-    if clean.is_empty() {
-        return Err("Từ vựng không hợp lệ".to_string());
+    if clean.is_empty() || !(1..=5).contains(&quality) {
+        return Err("Từ hoặc mức đánh giá không hợp lệ".into());
     }
     let guard = state.inner.lock().map_err(|e| e.to_string())?;
     let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
-
-    let mut cur_mastery = 0i64;
-    let mut cur_correct = 0i64;
-    let mut cur_wrong = 0i64;
-    if let Ok(q_stmt) = db.prepare(
-        "SELECT COALESCE(mastery_level, 0), COALESCE(correct_count, 0), COALESCE(wrong_count, 0)
-         FROM english_vocab_log WHERE word = ?1 LIMIT 1",
-    ) {
-        db.bind_str(q_stmt, 1, &clean);
-        unsafe {
-            if (db.api.step)(q_stmt) == SQLITE_ROW {
-                cur_mastery = (db.api.column_int64)(q_stmt, 0);
-                cur_correct = (db.api.column_int64)(q_stmt, 1);
-                cur_wrong = (db.api.column_int64)(q_stmt, 2);
+    db.exec_sql("BEGIN IMMEDIATE")?;
+    let result = (|| {
+        let existing = query_words(db, 1, &clean)?.pop();
+        let card = match (existing, item) {
+            (Some(saved), _) => saved,
+            (None, Some(mut new)) => {
+                new.correct_count = 0;
+                new.wrong_count = 0;
+                new.mastery_level = 0;
+                save_vocab_item(db, &new)?;
+                new
             }
-            (db.api.finalize)(q_stmt);
+            _ => return Err("Không tìm thấy từ trong sổ".to_string()),
+        };
+        update_review(db, &clean, quality, card)
+    })();
+    match result.and_then(|card| db.exec_sql("COMMIT").map(|_| card)) {
+        Ok(card) => Ok(card),
+        Err(e) => {
+            let _ = db.exec_sql("ROLLBACK");
+            Err(e)
         }
     }
+}
 
+fn update_review(db: &MemoryDb, clean: &str, quality: i32, card: EnglishVocabItem) -> Result<EnglishVocabItem, String> {
     let now = now_unix();
-    let (new_mastery, interval_sec, new_correct, new_wrong) = if quality <= 1 {
-        (0, 600i64, cur_correct, cur_wrong + 1)
-    } else if quality == 2 {
-        (cur_mastery.clamp(1, 5), 14_400i64, cur_correct + 1, cur_wrong)
-    } else {
-        let next_m = (cur_mastery + 1).clamp(1, 5);
-        let intervals = [86_400i64, 259_200, 604_800, 1_209_600, 2_592_000];
-        let iv = intervals[(next_m as usize).saturating_sub(1).min(4)];
-        (next_m, iv, cur_correct + 1, cur_wrong)
-    };
+    let (new_mastery, interval_sec) = review_plan(card.mastery_level, quality);
+    let new_correct = card.correct_count + i64::from(quality >= 3);
+    let new_wrong = card.wrong_count + i64::from(quality < 3);
     let next_review_at = now + interval_sec;
-
     let upd = db.prepare(
         "UPDATE english_vocab_log
          SET mastery_level = ?1, next_review_at = ?2, correct_count = ?3, wrong_count = ?4, learned_at = ?5
@@ -2052,11 +2111,14 @@ pub fn vocab_record_review(
     }
     db.bind_str(upd, 6, &clean);
     unsafe {
-        (db.api.step)(upd);
+        let status = (db.api.step)(upd);
         (db.api.finalize)(upd);
+        if status != 101 {
+            return Err(format!("Lỗi ghi sổ từ vựng SQLite ({status})"));
+        }
     }
 
-    let all = read_vocab_list(db, 200)?;
+    let all = query_words(db, 1, clean)?;
     all.into_iter()
         .find(|w| w.word.eq_ignore_ascii_case(&clean))
         .ok_or_else(|| format!("Không tìm thấy từ '{clean}' trong sổ SQLite"))
@@ -2080,8 +2142,11 @@ pub fn vocab_toggle_star(
     }
     db.bind_str(stmt, 2, &clean);
     unsafe {
-        (db.api.step)(stmt);
+        let status = (db.api.step)(stmt);
         (db.api.finalize)(stmt);
+        if status != 101 {
+            return Err(format!("Lỗi ghi sổ từ vựng SQLite ({status})"));
+        }
     }
     Ok(starred)
 }
@@ -2108,10 +2173,13 @@ pub fn vocab_delete_word(
     let stmt = db.prepare("DELETE FROM english_vocab_log WHERE word = ?1")?;
     db.bind_str(stmt, 1, &clean);
     unsafe {
-        (db.api.step)(stmt);
+        let status = (db.api.step)(stmt);
         (db.api.finalize)(stmt);
+        if status != 101 {
+            return Err(format!("Lỗi ghi sổ từ vựng SQLite ({status})"));
+        }
     }
-    read_vocab_list(db, 100)
+    read_vocab_list(db, i64::MAX)
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]

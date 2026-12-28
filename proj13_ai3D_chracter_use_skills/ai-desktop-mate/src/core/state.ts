@@ -1,3 +1,4 @@
+import { defaults, newDrive } from '../physics/desktopDynamics';
 import * as THREE from 'three';
 import { VRM } from '@pixiv/three-vrm';
 import type { MicroDuckRlPolicyId } from '../physics/microduckRlEngine';
@@ -83,8 +84,12 @@ export class AppState {
   nextRoamDuration: number = this.autoActionIntervalSec;
 
   modelScale: number = 1.0;
-  gravity: number = 0.68;
-  bounceFactor: number = 0.42;
+  gravity = defaults.gravity;
+  bounceFactor = defaults.bounceFactor;
+  bodyMass = defaults.bodyMass;
+  airDrag = defaults.airDrag;
+  drivePower = defaults.drivePower;
+  drive = newDrive();
   autoRoamEnabled: boolean = true;
   autoBehaviors: AutoBehaviorConfig = loadInitialAutoBehaviors();
   lookAtEnabled: boolean = true;
@@ -138,6 +143,10 @@ export class AppState {
     return this.activeBackAccessory === 'mini_wings' || this.activeAccessory === 'mini_wings';
   }
 
+  hasBackJetpack(): boolean {
+    return this.activeBackAccessory === 'back_jetpack' || this.activeAccessory === 'back_jetpack';
+  }
+
   hasBootThrusters(): boolean {
     return (
       this.activeFeetAccessory === 'boot_thrusters' ||
@@ -148,13 +157,18 @@ export class AppState {
   hasBambooCopter(): boolean {
     return (
       this.activeHeadAccessory === 'bamboo_copter' ||
-      this.activeHeadAccessory === 'propeller' ||
-      this.activeAccessory === 'bamboo_copter' ||
-      this.activeAccessory === 'propeller'
+      this.activeAccessory === 'bamboo_copter'
     );
   }
 
-  getAirGlideAccessory(): 'boot_thrusters' | 'both' | 'mini_wings' | 'bamboo_copter' | null {
+  getAirGlideAccessory():
+    | 'back_jetpack'
+    | 'boot_thrusters'
+    | 'both'
+    | 'mini_wings'
+    | 'bamboo_copter'
+    | null {
+    if (this.hasBackJetpack()) return 'back_jetpack';
     if (this.hasBootThrusters()) return 'boot_thrusters';
     const wings = this.hasMiniWings();
     const copter = this.hasBambooCopter();
@@ -402,6 +416,11 @@ export class AppState {
 
   setState(next: CharacterState) {
     if (this.state !== next) {
+      if (this.state === 'PARACHUTING' || next === 'PARACHUTING') this.drive = newDrive();
+      if (next !== 'PARACHUTING' && next !== 'FLYING_ROCKET') {
+        this.thrusterThrottle = 0;
+        this.thrusterFlightPhase = 'idle';
+      }
       this.state = next;
       this.stateTimer = 0;
       const stateBadge = document.getElementById('state-badge');

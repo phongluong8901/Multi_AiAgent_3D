@@ -1,3 +1,4 @@
+import { dynamicsHtml } from '../features/dynamicsUi';
 export const characterStudioModalHtml = `
   <div id="character-studio-panel" class="glass-panel" style="display: none;">
     <div class="panel-header">
@@ -249,21 +250,7 @@ export const characterStudioModalHtml = `
           <input id="slider-scale" type="range" min="0.6" max="1.8" step="0.05" value="1.0" />
         </div>
 
-        <div class="slider-row">
-          <div class="slider-label">
-            <span>Trọng lực (Gravity)</span>
-            <span id="val-gravity" class="slider-val">0.68</span>
-          </div>
-          <input id="slider-gravity" type="range" min="0.2" max="1.5" step="0.05" value="0.68" />
-        </div>
-
-        <div class="slider-row" style="margin-bottom: 0;">
-          <div class="slider-label">
-            <span>Độ nảy khi rơi/ném (Bounce)</span>
-            <span id="val-bounce" class="slider-val">0.42</span>
-          </div>
-          <input id="slider-bounce" type="range" min="0.0" max="0.75" step="0.05" value="0.42" />
-        </div>
+        ${dynamicsHtml}
 
         <div class="studio-subcard" style="margin-top: 8px;">
           <div class="studio-subcard-title">Hành Vi Tự Động &amp; Thời Gian Hiển Thị</div>

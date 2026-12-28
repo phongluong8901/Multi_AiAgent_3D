@@ -56,7 +56,7 @@ use crate::backend::memory::{
     memory_save_profile, memory_scan_browser_history, memory_search_hybrid,
     memory_search_similar, save_avatar_studio_config, schedule_note_add, schedule_note_clear_all,
     schedule_note_delete, schedule_note_list, schedule_note_mark_triggered,
-    schedule_note_toggle_done, vocab_delete_word, vocab_list_words, vocab_record_review,
+    schedule_note_toggle_done, english_review_card, vocab_delete_word, vocab_list_words, vocab_record_review,
     vocab_save_word, vocab_toggle_star,
 };
 use crate::backend::notification::{
@@ -245,6 +245,7 @@ pub fn run() {
             vocab_save_word,
             vocab_list_words,
             vocab_delete_word,
+            english_review_card,
             vocab_record_review,
             vocab_toggle_star,
             get_avatar_studio_config,

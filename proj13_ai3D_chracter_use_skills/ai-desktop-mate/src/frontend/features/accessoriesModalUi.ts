@@ -2,6 +2,7 @@ import '../styles/accessories-modal.css';
 import { appState } from '../../core/state';
 import {
   ACCESSORY_CATALOG,
+  WEAPON_TO_CLIP_MAP,
   clearAccessorySlot3D,
   equipAccessory3D,
   getAccessoryCatalogItem,
@@ -10,6 +11,7 @@ import {
   triggerWeaponAction3D,
   type AccessoryType,
 } from '../../characters/characterRig';
+import { previewClip } from '../../core/animationBinder';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
 import { triggerClimbWindow } from '../../physics/physics';
 
@@ -52,22 +54,21 @@ const DEFAULT_RANDOM_CFG: RandomAccessoryConfig = {
 
 const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
   mini_wings: 'Màu cam đồng bộ chân · Tự bung rộng khi bay',
+  back_jetpack: 'Động cơ đẩy đôi sau lưng · Phóng lệch ngang, không rơi thẳng',
   boot_thrusters: 'Phản lực Iron Man 2 bàn chân · Chuẩn ONNX',
-  weapon_blaster: 'Súng năng lượng nòng phát sáng · Khai hỏa tia cyan',
+  weapon_ironman_gauntlet: 'Giáp tay Mark 85 đỏ-vàng · Phóng xung Repulsor',
   weapon_sword: 'Lưỡi ánh sáng Cyber phát sáng · Chém nghiêng 3D',
   weapon_web_shooter: 'Đôi ống phóng tơ 2 bên · Bắn tia tơ trắng',
   weapon_mjolnir: 'Búa thép Uru Asgard · 2 vòng sét xanh xoay',
   weapon_cap_shield: 'Khiên tròn Vibranium sao 5 cánh · Sườn trái',
-  weapon_ironman_gauntlet: 'Giáp tay Mark 85 đỏ-vàng · Phóng xung Repulsor',
   weapon_thanos_gauntlet: 'Găng vàng Vô Cực · Đủ 6 Viên Đá phát sáng',
   bamboo_copter: 'Quay tít khi bay · Thay nhảy dù',
   crown: 'Vương miện vàng nạm ngọc',
   cyber_visor: 'Kính neon cyberpunk phát sáng',
   headset: 'Tai nghe chụp tai LED cyan',
-  propeller: 'Mũ lưỡi trai cánh quạt xoay',
   halo: 'Vòng sáng lơ lửng trên đầu',
   sun_hat_glasses: 'Nón rơm đi nắng kèm kính râm',
-  rain_umbrella: 'Ô che mưa vòm xanh 3D',
+  rain_umbrella: 'Ô dù 8 nan sọc xanh-trắng, tay gỗ cong',
   winter_beanie: 'Mũ len đỏ giữ ấm mùa đông',
   captain_america: 'Mặt nạ A & khiên Vibranium',
   thor: 'Mũ cánh, áo choàng & búa Mjolnir',
@@ -79,10 +80,10 @@ const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
 const ITEM_SVGS: Partial<Record<AccessoryType, string>> = {
   mini_wings:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12L3 6l2 6-2 4 9-1z"></path><path d="M12 12l9-6-2 6 2 4-9-1z"></path><circle cx="12" cy="12" r="2"></circle></svg>',
+  back_jetpack:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="5.5" height="11" rx="2.5"></rect><rect x="14.5" y="4" width="5.5" height="11" rx="2.5"></rect><line x1="9.5" y1="8.5" x2="14.5" y2="8.5"></line><path d="M5.5 15l1.25 5 1.25-5"></path><path d="M16 15l1.25 5 1.25-5"></path></svg>',
   boot_thrusters:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8l-1 8H9L8 4z"></path><path d="M9.5 12h5l1.5 3h-8l1.5-3z"></path><path d="M12 15v6"></path><path d="M9 17.5L12 21l3-3.5"></path></svg>',
-  weapon_blaster:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h14l3 2v3H9l-2 6H4l1.5-6H3V8z"></path><line x1="17" y1="10.5" x2="21.5" y2="10.5"></line><line x1="7" y1="6" x2="12" y2="6"></line></svg>',
   weapon_sword:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline><line x1="13" y1="19" x2="19" y2="13"></line><line x1="16" y1="16" x2="20" y2="20"></line><line x1="19" y1="21" x2="21" y2="19"></line></svg>',
   weapon_web_shooter:
@@ -103,8 +104,6 @@ const ITEM_SVGS: Partial<Record<AccessoryType, string>> = {
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="8" width="19" height="8" rx="3"></rect><line x1="6" y1="12" x2="18" y2="12"></line></svg>',
   headset:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13a8 8 0 0 1 16 0"></path><rect x="2.5" y="12" width="4" height="7" rx="1.5"></rect><rect x="17.5" y="12" width="4" height="7" rx="1.5"></rect></svg>',
-  propeller:
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="5" y1="5" x2="19" y2="5"></line><line x1="12" y1="5" x2="12" y2="10"></line><path d="M4 18a8 8 0 0 1 16 0Z"></path></svg>',
   halo:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="11" rx="8.5" ry="3.5"></ellipse></svg>',
   sun_hat_glasses:
@@ -297,7 +296,7 @@ const MODAL_HTML = `
             <span class="acc-random-row-lbl">Phạm vi random:</span>
             <div class="acc-pill-group">
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeHead">Đầu</button>
-              <button type="button" class="acc-cfg-pill" data-rnd-scope="includeBack">Lưng (Cánh Cam)</button>
+              <button type="button" class="acc-cfg-pill" data-rnd-scope="includeBack">Lưng (Cánh / Tên Lửa)</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeWeapon">Vũ Khí 3D</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeCostume">Bộ Siêu Anh Hùng</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeRollers">Chân (Patin / Tên Lửa)</button>
@@ -319,7 +318,7 @@ const MODAL_HTML = `
     <div class="acc-body">
       <div id="acc-sec-weapon" class="acc-section">
         <div class="acc-section-head">
-          <span class="acc-section-title">Vũ Khí 3D (Súng · Kiếm · Búa Thor · Khiên · Găng Tay)</span>
+          <span class="acc-section-title">Vũ Khí 3D (Găng Iron Man · Kiếm · Tơ Nhện · Búa Thor · Khiên · Thanos)</span>
         </div>
         <div id="acc-modal-weapon-grid" class="acc-grid"></div>
       </div>
@@ -392,9 +391,11 @@ export function triggerRandomOutfitCombo(announce = true): void {
   }
 
   if (cfg.includeBack) {
-    // 65% cơ hội đeo Cánh Robot khi random Lưng, 35% tháo gọn cho đa dạng
-    if (Math.random() < 0.65) {
-      equipAccessory3D('mini_wings', false);
+    // 70% cơ hội đeo phụ kiện Lưng (Cánh Robot Cam hoặc Tên Lửa Đẩy Lưng), 30% tháo gọn
+    const backs = ACCESSORY_CATALOG.filter((x) => x.slot === 'back').map((x) => x.id);
+    if (Math.random() < 0.7 && backs.length > 0) {
+      const pool = backs.filter((id) => id !== appState.activeBackAccessory);
+      equipAccessory3D(pickRandom(pool.length > 0 ? pool : backs), false);
     } else if (appState.activeBackAccessory !== 'none') {
       clearAccessorySlot3D('back', false);
     }
@@ -545,7 +546,16 @@ export function syncAccessoriesModalUi(): void {
 
   const testFlightBtn = $('btn-acc-test-flight');
   if (testFlightBtn) {
-    testFlightBtn.style.display = appState.getAirGlideAccessory() !== null ? 'inline-flex' : 'none';
+    const glide = appState.getAirGlideAccessory();
+    testFlightBtn.style.display = glide !== null ? 'inline-flex' : 'none';
+    const labelSpan = testFlightBtn.querySelector('span');
+    if (labelSpan) {
+      labelSpan.textContent = glide === 'back_jetpack' ? 'Đẩy Thử' : 'Bay Thử';
+    }
+    testFlightBtn.title =
+      glide === 'back_jetpack'
+        ? 'Đánh lửa Tên Lửa Lưng phóng đẩy lệch ngang qua màn hình ngay'
+        : 'Cất cánh bay thử Tên Lửa Chân / Cánh Robot / Chong Chóng Tre ngay';
   }
 
   const badge = $('acc-modal-active-badge');
@@ -805,7 +815,13 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
   $('btn-close-accessories-modal')?.addEventListener('click', () => toggleAccessoriesModal(false));
 
   $('btn-acc-test-weapon')?.addEventListener('click', () => {
-    triggerWeaponAction3D(true);
+    const w = appState.activeWeaponAccessory;
+    const clipId = WEAPON_TO_CLIP_MAP[w];
+    if (clipId) {
+      previewClip(clipId);
+    } else {
+      triggerWeaponAction3D(true);
+    }
   });
 
   $('btn-acc-test-flight')?.addEventListener('click', () => {

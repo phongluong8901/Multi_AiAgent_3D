@@ -179,7 +179,7 @@ export const ENGLISH_ALPHABET_ENTRIES: AlphabetLetterEntry[] = [
       {
         soundIpa: '/æ/',
         labelVi: 'A ngắn (mở miệng rộng)',
-        ruleVi: 'Trong âm tiết đóng (kết thúc bằng phụ âm)',
+        ruleVi: 'Thường gặp khi a đứng trước phụ âm cuối trong âm tiết có trọng âm, như cat. Có ngoại lệ như all.',
         examples: [
           { word: 'cat', ipa: '/kæt/', vi: 'con mèo' },
           { word: 'map', ipa: '/mæp/', vi: 'bản đồ' },
@@ -188,7 +188,7 @@ export const ENGLISH_ALPHABET_ENTRIES: AlphabetLetterEntry[] = [
       {
         soundIpa: '/eɪ/',
         labelVi: 'A dài (tên chữ cái)',
-        ruleVi: 'Khi có Magic E (a_e) hoặc tổ hợp ai, ay',
+        ruleVi: 'Thường gặp ở mẫu a…e hoặc ai, ay. So sánh late với have và rain với said.',
         examples: [
           { word: 'cake', ipa: '/keɪk/', vi: 'bánh ngọt' },
           { word: 'rain', ipa: '/reɪn/', vi: 'cơn mưa' },
@@ -197,7 +197,7 @@ export const ENGLISH_ALPHABET_ENTRIES: AlphabetLetterEntry[] = [
       {
         soundIpa: '/ə/',
         labelVi: 'Âm Schwa nhẹ',
-        ruleVi: 'Ở âm tiết không nhận trọng âm',
+        ruleVi: 'Âm tiết không nhấn có thể giảm về /ə/. Trong banana, nghe chữ a đầu và cuối.',
         examples: [
           { word: 'about', ipa: '/əˈbaʊt/', vi: 'về, khoảng' },
           { word: 'banana', ipa: '/bəˈnænə/', vi: 'quả chuối' },
@@ -1275,14 +1275,14 @@ export const LATIN_PHONICS_RULES: LatinPhonicsRuleEntry[] = [
     category: 'latin_root',
     categoryLabelVi: 'Quy tắc Nguyên âm',
     soundsIpa: '/eɪ, iː, aɪ, oʊ, juː/',
-    titleVi: 'Chữ E câm ở cuối gọi đúng "Tên Chữ Cái" của nguyên âm trước nó',
-    explanationVi: 'Khi một từ kết thúc bằng [Nguyên âm + 1 Phụ âm + e], chữ e không đọc nhưng "kích hoạt" nguyên âm đứng trước đọc thành nguyên âm DÀI (đúng bằng tên chữ cái A-E-I-O-U!).',
+    titleVi: 'Khi e cuối làm đổi cách đọc nguyên âm',
+    explanationVi: 'Trong nhiều từ một âm tiết có mẫu nguyên âm + một phụ âm + e, e cuối không đọc và nguyên âm trước thường đọc như tên chữ. So sánh cap với cape. Quy tắc này có ngoại lệ.',
     examples: [
       { word: 'cap / cape', ipa: '/kæp/ → /keɪp/', vi: 'mũ lưỡi trai / áo choàng' },
       { word: 'kit / kite', ipa: '/kɪt/ → /kaɪt/', vi: 'bộ đồ nghề / con diều' },
       { word: 'not / note', ipa: '/nɑːt/ → /noʊt/', vi: 'không / ghi chú' },
     ],
-    tipVi: 'Mẹo nhớ cực nhanh: Có E câm ở cuối => nguyên âm trước tự xưng TÊN của mình trong bảng chữ cái!',
+    tipVi: 'Thử đối chiếu save với have, five với give và home với come. Không áp dụng máy móc cho mọi từ có e câm.',
   },
   {
     id: 'rule-soft-c-g',
@@ -1291,13 +1291,13 @@ export const LATIN_PHONICS_RULES: LatinPhonicsRuleEntry[] = [
     categoryLabelVi: 'Gốc Latinh – Pháp',
     soundsIpa: '/s/ vs /k/  |  /dʒ/ vs /ɡ/',
     titleVi: 'Quy tắc C mềm (/s/) & G mềm (/dʒ/) trước e, i, y',
-    explanationVi: 'Trong hệ chính tả gốc Latinh–Pháp, chữ C và G bị "mềm hóa" khi đứng ngay trước 3 nguyên âm mặt trước là e, i, y; ngược lại đứng trước a, o, u thì giữ âm cứng gốc Latinh /k/ và /ɡ/.',
+    explanationVi: 'Trong hệ chính tả gốc Latinh–Pháp, chữ C và G thường được đọc với âm mềm khi đứng ngay trước 3 nguyên âm mặt trước là e, i, y; ngược lại đứng trước a, o, u thì giữ âm cứng gốc Latinh /k/ và /ɡ/.',
     examples: [
       { word: 'accent', ipa: '/ˈæksent/', vi: 'giọng điệu (c1=/k/, c2=/s/!)' },
       { word: 'cycle', ipa: '/ˈsaɪkl/', vi: 'chu kỳ (c1=/s/, c2=/k/!)' },
       { word: 'garage', ipa: '/ɡəˈrɑːʒ/', vi: 'nhà để xe' },
     ],
-    tipVi: 'Nhìn từ "cycle" và "accent": hai chữ C cạnh nhau đọc khác nhau hoàn toàn vì chữ đứng sau quyết định!',
+    tipVi: 'Cycle có c đầu đọc /s/ và c sau đọc /k/. Riêng g trước e, i vẫn có ngoại lệ như get, give và girl.',
   },
   {
     id: 'rule-ch-3ways',

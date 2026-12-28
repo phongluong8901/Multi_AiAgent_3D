@@ -189,9 +189,10 @@ export const studioModalHtml = `
             </span>
             <div>
               <div class="stg-card-title">Lịch Quét Radar Tự Động</div>
-              <div class="stg-card-sub">Đơn vị tính theo phút · Nhập 0 để tắt mục tương ứng</div>
+              <div class="stg-card-sub">Bấm công tắc từng mục để bật/tắt nhanh · Đơn vị phút (0 = Tắt)</div>
             </div>
           </div>
+          <button id="btn-cfg-radar-toggle-all" class="btn-mini-action" type="button" title="Tắt toàn bộ lịch quét tự động hoặc bật lại mức mặc định">Tắt tất cả</button>
         </div>
 
         <div class="cfg-eng-highlight-box">
@@ -212,23 +213,27 @@ export const studioModalHtml = `
         </div>
 
         <div class="stg-radar-list">
-          <div class="cfg-schedule-row">
+          <div class="cfg-schedule-row has-toggle" data-radar-row="news">
             <span style="font-size: 11.5px; color: #6ee7b7;">Đọc Tin Mới</span>
+            <button class="stg-radar-toggle-btn" type="button" data-radar-toggle="news" aria-pressed="true" title="Bật hoặc tắt tự động đọc tin mới">Bật</button>
             <input id="input-cfg-news-min" class="studio-input" type="number" min="0" max="360" step="1" value="20" />
             <button id="btn-cfg-test-news" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Đọc ngay</button>
           </div>
-          <div class="cfg-schedule-row">
+          <div class="cfg-schedule-row has-toggle" data-radar-row="weather">
             <span style="font-size: 11.5px; color: #7dd3fc;">Thời Tiết &amp; Độ Ẩm</span>
+            <button class="stg-radar-toggle-btn" type="button" data-radar-toggle="weather" aria-pressed="true" title="Bật hoặc tắt tự động quét thời tiết">Bật</button>
             <input id="input-cfg-weather-min" class="studio-input" type="number" min="0" max="360" step="1" value="30" />
             <button id="btn-cfg-test-weather" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Xem ngay</button>
           </div>
-          <div class="cfg-schedule-row">
+          <div class="cfg-schedule-row has-toggle" data-radar-row="app_metrics">
             <span style="font-size: 11.5px; color: #fcd34d;">Hiệu Năng App (CPU/RAM)</span>
+            <button class="stg-radar-toggle-btn" type="button" data-radar-toggle="app_metrics" aria-pressed="true" title="Bật hoặc tắt tự động quét hiệu năng CPU/RAM">Bật</button>
             <input id="input-cfg-app-metrics-min" class="studio-input" type="number" min="0" max="360" step="1" value="25" />
             <button id="btn-cfg-test-app-metrics" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Quét ngay</button>
           </div>
-          <div class="cfg-schedule-row">
+          <div class="cfg-schedule-row has-toggle" data-radar-row="btc">
             <span style="font-size: 11.5px; color: #fda4af;">Giá Bitcoin (BTC)</span>
+            <button class="stg-radar-toggle-btn" type="button" data-radar-toggle="btc" aria-pressed="true" title="Bật hoặc tắt tự động quét giá Bitcoin">Bật</button>
             <input id="input-cfg-btc-min" class="studio-input" type="number" min="0" max="360" step="1" value="30" />
             <button id="btn-cfg-test-btc" class="action-btn" type="button" style="padding: 4px 8px; font-size: 10.5px;">Quét ngay</button>
           </div>

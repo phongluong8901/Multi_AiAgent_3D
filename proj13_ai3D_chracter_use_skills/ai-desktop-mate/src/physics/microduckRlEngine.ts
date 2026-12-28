@@ -188,6 +188,9 @@ let visualGeomCache: MicroDuckVisualGeomDesc[] = [];
 let activePolicy: MicroDuckRlPolicyId = 'stand';
 let autoReturnPolicy: MicroDuckRlPolicyId | null = null;
 let autoReturnTimer = 0;
+let spinElapsedSec = 0;
+let spinAccumYaw = 0;
+let spinPrevYaw = 0;
 let groundPickPhase = 0;
 let sitTargetFlag = 0;
 let sitAutoStandTimer = 0;
@@ -204,6 +207,7 @@ let standupRecoveryUsed = false;
 let fallenHoldTimer = 0;
 let fallenAutoStandup = true;
 let standupStableTimer = 0;
+let freeYawLookAtEnabled = false;
 let hardwareMode: MicroDuckHardwareMode = 'standard';
 let wheelDofIndices: number[] = [];
 let wheelBrakeEngaged = false;
@@ -291,6 +295,20 @@ export function alignMicroDuckYawToFront() {
     rotateTrunkYawWorldZ(-rootYaw);
     mujoco.mj_forward(mjModel, mjData);
   }
+}
+
+export function getRlRootYaw(): number {
+  if (!mjData) return 0;
+  const qw = mjData.qpos[trunkQposAdr + 3];
+  const qx = mjData.qpos[trunkQposAdr + 4];
+  const qy = mjData.qpos[trunkQposAdr + 5];
+  const qz = mjData.qpos[trunkQposAdr + 6];
+  const yaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
+  return Number.isFinite(yaw) ? yaw : 0;
+}
+
+export function setRlFreeYawLookAt(enabled: boolean): void {
+  freeYawLookAtEnabled = enabled;
 }
 
 let simAccumSec = 0;
@@ -1154,6 +1172,10 @@ export function setRlPolicy(
     beakThrowElapsedSec = 0;
     beakThrowReleased = false;
     ballActive = true;
+  } else if (policy === 'spin') {
+    spinElapsedSec = 0;
+    spinAccumYaw = 0;
+    spinPrevYaw = getRlRootYaw();
   }
 
   if (options?.autoReturnPolicy !== undefined) {
@@ -1173,7 +1195,7 @@ export function setRlPolicy(
     autoReturnTimer = options?.durationSec ?? 2.8;
   } else if (policy === 'spin') {
     autoReturnPolicy = 'stand';
-    autoReturnTimer = options?.durationSec ?? 2.4;
+    autoReturnTimer = options?.durationSec ?? 4.2;
   } else if (policy === 'running') {
     autoReturnPolicy = 'stand';
     autoReturnTimer = options?.durationSec ?? 2.8;
@@ -1631,8 +1653,19 @@ function buildObservationVector(): Float32Array {
       obs[48] = commandState.vx > 0.05 ? Math.max(0.42, commandState.vx) : commandState.vx;
       obs[49] = commandState.vy;
       obs[50] = commandState.wz;
+    } else if (activePolicy === 'stand') {
+      obs[48] = 0;
+      obs[49] = 0;
+      obs[50] = Math.max(-0.85, Math.min(0.85, commandState.wz));
     } else if (activePolicy === 'spin') {
-      obs[50] = 1.0;
+      obs[48] = 0;
+      obs[49] = 0;
+      obs[50] = 1.15;
+      obs[51] = 0;
+      obs[52] = 0;
+      obs[53] = 0.22;
+      obs[54] = 0;
+      return obs;
     }
     obs[51] = commandState.neckPitch;
     obs[52] = commandState.headPitch;
@@ -1763,10 +1796,20 @@ function buildObservationVector(): Float32Array {
     obs[48] = commandState.vx;
     obs[49] = commandState.vy;
     obs[50] = commandState.wz;
+  } else if (activePolicy === 'stand') {
+    obs[48] = 0.0;
+    obs[49] = 0.0;
+    obs[50] = commandState.wz;
   } else if (activePolicy === 'spin') {
     obs[48] = 0.0;
     obs[49] = 0.0;
     obs[50] = 1.5;
+    // Keep head cleanly leading into spin and bodyX..bodyYaw strictly 0 so velstand.onnx spins balanced without OOD wobble
+    obs[51] = 0.0;
+    obs[52] = 0.0;
+    obs[53] = 0.22;
+    obs[54] = 0.0;
+    return obs;
   } else if (activePolicy === 'sitstand') {
     obs[48] = sitTargetFlag;
     if (sitTargetFlag === 1) {
@@ -1787,12 +1830,18 @@ function buildObservationVector(): Float32Array {
   obs[53] = commandState.headYaw;
   obs[54] = commandState.headRoll;
 
-  obs[55] = commandState.bodyX;
-  obs[56] = commandState.bodyY;
-  obs[57] = commandState.bodyZ;
-  obs[58] = commandState.bodyRoll;
-  obs[59] = commandState.bodyPitch;
-  obs[60] = commandState.bodyYaw;
+  // Khi đang bước chân quay người (|wz| > 0) hoặc đang đi bộ (velocity), giảm bodyX..bodyYaw về 0 để velstand.onnx giữ thăng bằng;
+  // khi đứng yên (stand, wz = 0), bật 100% xoắn & nghiêng thân ONNX.
+  const standTwistScale =
+    activePolicy === 'stand'
+      ? Math.max(0, Math.min(1, 1 - Math.abs(commandState.wz) / 0.35))
+      : 0;
+  obs[55] = commandState.bodyX * standTwistScale;
+  obs[56] = commandState.bodyY * standTwistScale;
+  obs[57] = commandState.bodyZ * standTwistScale;
+  obs[58] = commandState.bodyRoll * standTwistScale;
+  obs[59] = commandState.bodyPitch * standTwistScale;
+  obs[60] = commandState.bodyYaw * standTwistScale;
 
   return obs;
 }
@@ -2368,6 +2417,26 @@ async function pumpControlCycles(epoch: number) {
     const qz = mjData.qpos[trunkQposAdr + 6];
     const rootYaw = Math.atan2(2 * (qw * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
 
+    if (activePolicy === 'spin') {
+      spinElapsedSec += CONTROL_DT;
+      let dYaw = rootYaw - spinPrevYaw;
+      while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+      while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+      spinAccumYaw += dYaw;
+      spinPrevYaw = rootYaw;
+      if (
+        !arenaModeActive &&
+        spinElapsedSec >= 1.4 &&
+        Math.abs(spinAccumYaw) >= Math.PI * 2 - 0.18 &&
+        autoReturnPolicy !== null
+      ) {
+        const nextPol = autoReturnPolicy;
+        autoReturnPolicy = null;
+        autoReturnTimer = 0;
+        setRlPolicy(nextPol);
+      }
+    }
+
     const dWorldX = curX - prevX;
     const dWorldY = curY - prevY;
     const dxFwd = Math.cos(rootYaw) * dWorldX + Math.sin(rootYaw) * dWorldY;
@@ -2392,22 +2461,31 @@ async function pumpControlCycles(epoch: number) {
     }
     const [, , pgz] = getProjectedGravity();
 
-    // Smoothly keep MicroDuck facing forward (yaw -> 0) in Desktop Mate mode so it never turns its back
-    // to the camera and attack/prop effects stay aligned with its beak & front body.
-    if (
-      !arenaModeActive &&
-      pgz < -0.78 &&
-      (activePolicy === 'stand' ||
-        (activePolicy === 'sitstand' && sitTargetFlag === 0) ||
-        activePolicy === 'velocity' ||
-        activePolicy === 'running' ||
-        activePolicy === 'ground_pick') &&
-      Math.abs(rootYaw) > 0.03
-    ) {
-      const maxTurn = 3.8 * CONTROL_DT;
-      const stepYaw = Math.max(-maxTurn, Math.min(maxTurn, -rootYaw));
-      rotateTrunkYawWorldZ(stepYaw);
-      mujoco.mj_forward(mjModel, mjData);
+    // Smoothly keep MicroDuck facing forward (yaw -> 0) in Desktop Mate mode during walks/skills,
+    // while allowing genuine ONNX physical yaw turning (velstand.onnx wz & bodyYaw) during cursor look-at!
+    if (!arenaModeActive && pgz < -0.78) {
+      if (freeYawLookAtEnabled && activePolicy === 'stand') {
+        const maxLookYaw = 1.18;
+        if (Math.abs(rootYaw) > maxLookYaw) {
+          const targetYaw = Math.sign(rootYaw) * maxLookYaw;
+          const maxTurn = 2.4 * CONTROL_DT;
+          const stepYaw = Math.max(-maxTurn, Math.min(maxTurn, targetYaw - rootYaw));
+          rotateTrunkYawWorldZ(stepYaw);
+          mujoco.mj_forward(mjModel, mjData);
+        }
+      } else if (
+        (activePolicy === 'stand' ||
+          (activePolicy === 'sitstand' && sitTargetFlag === 0) ||
+          activePolicy === 'velocity' ||
+          activePolicy === 'running' ||
+          activePolicy === 'ground_pick') &&
+        Math.abs(rootYaw) > 0.03
+      ) {
+        const maxTurn = 3.8 * CONTROL_DT;
+        const stepYaw = Math.max(-maxTurn, Math.min(maxTurn, -rootYaw));
+        rotateTrunkYawWorldZ(stepYaw);
+        mujoco.mj_forward(mjModel, mjData);
+      }
     }
 
     // Monitor sit-to-stand transition: exit cleanly once upright, or hand off to standup.onnx if reclined on rear battery
@@ -2659,15 +2737,117 @@ export function stepMicroDuckAirSwimPose(
 }
 
 /**
+ * 14-DoF MuJoCo FK forward-leaning rocket-dash pose when the dorsal `back_jetpack`
+ * propels MicroDuck horizontally/diagonally across the screen instead of falling straight down.
+ */
+let smoothJetpackJoints: number[] | null = null;
+let smoothJetpackPitch = 0;
+let smoothJetpackRoll = 0;
+
+export function stepMicroDuckBackJetpackPose(
+  elapsedSec: number,
+  throttle = 1.0,
+  deltaSec = 0.016
+): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  const t = elapsedSec;
+  const dt = Math.min(0.05, Math.max(0.004, deltaSec));
+  const thrust = Math.max(0.15, Math.min(1.4, throttle));
+  const microVib = Math.sin(t * 48.0) * 0.016 * thrust;
+  const kick = Math.sin(t * 14.0) * 0.12;
+
+  // Pitch strongly forward into the dorsal rocket thrust vector while keeping head up looking forward
+  const targetPitch = 0.26 + 0.36 * Math.min(1.1, thrust) + microVib;
+  const targetRoll = Math.sin(t * 7.2) * 0.065;
+  const targetJoints = [
+    -0.05, // left_hip_yaw
+    -0.11, // left_hip_roll
+    0.42 + kick, // left_hip_pitch (legs swept aerodynamically backward)
+    0.26 - kick * 0.6, // left_knee
+    0.44 + kick * 0.5, // left_ankle
+    -0.28 - 0.14 * thrust, // neck_pitch (counter-pitch to look forward)
+    -0.26 - 0.14 * thrust, // head_pitch
+    Math.sin(t * 3.1) * 0.08, // head_yaw
+    targetRoll * 0.4, // head_roll
+    0.05, // right_hip_yaw
+    0.11, // right_hip_roll
+    -0.42 + kick, // right_hip_pitch
+    -0.26 - kick * 0.6, // right_knee
+    -0.44 + kick * 0.5, // right_ankle
+  ];
+
+  const blend = 1 - Math.exp(-15.0 * dt);
+  if (!smoothJetpackJoints) {
+    smoothJetpackJoints = targetJoints.slice();
+    smoothJetpackPitch = targetPitch;
+    smoothJetpackRoll = targetRoll;
+  } else {
+    for (let i = 0; i < 14; i++) {
+      smoothJetpackJoints[i] += (targetJoints[i] - smoothJetpackJoints[i]) * blend;
+    }
+    smoothJetpackPitch += (targetPitch - smoothJetpackPitch) * blend;
+    smoothJetpackRoll += (targetRoll - smoothJetpackRoll) * blend;
+  }
+
+  const cp = Math.cos(smoothJetpackPitch * 0.5);
+  const sp = Math.sin(smoothJetpackPitch * 0.5);
+  const cr = Math.cos(smoothJetpackRoll * 0.5);
+  const sr = Math.sin(smoothJetpackRoll * 0.5);
+
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = 0.162 + Math.sin(t * 22.0) * 0.004 * thrust;
+  mjData.qpos[trunkQposAdr + 3] = cp * cr;
+  mjData.qpos[trunkQposAdr + 4] = cp * sr;
+  mjData.qpos[trunkQposAdr + 5] = sp * cr;
+  mjData.qpos[trunkQposAdr + 6] = -sp * sr;
+
+  for (let i = 0; i < jointQposIdx.length && i < smoothJetpackJoints.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0) {
+      mjData.qpos[adr] = smoothJetpackJoints[i];
+    }
+  }
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}
+
+/**
  * Kinematic 14-DoF mid-air wing-flapping hover pose for Real RL MicroDuck
  * (replaces parachute descent when `mini_wings` accessory is equipped):
  * Gently bobs to the rapid wingbeat while dangling and kicking both little feet happily.
  */
-export function stepMicroDuckWingHoverPose(elapsedSec: number): MicroDuckRlFrame | null {
+export function stepMicroDuckWingHoverPose(elapsedSec: number, wingPhase?: number): MicroDuckRlFrame | null {
   if (!engineReady || !mujoco || !mjModel || !mjData) return null;
 
   const t = elapsedSec;
-  const flutterBob = Math.sin(t * 28.0);
+  const flutterBob = wingPhase === undefined ? Math.sin(t * 8) * 0.28 : Math.sin(wingPhase);
   const kickL = Math.sin(t * 11.5);
   const kickR = -kickL;
 

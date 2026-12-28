@@ -1,3 +1,4 @@
+import { advanceFall, advanceGlide, clamp, floorContact, HZ, launchVelocity, poweredAcceleration } from './desktopDynamics';
 import { invoke } from '@tauri-apps/api/core';
 import { appState, getDesktopFloorY } from '../core/state';
 import {
@@ -511,11 +512,9 @@ export function triggerJumpToWindow() {
   const targetY = targetWin.y;
 
   const flightFrames = 38;
-  appState.velX = (targetX - appState.posX) / flightFrames;
-  appState.velY =
-    (targetY - appState.posY - 0.5 * appState.gravity * flightFrames * flightFrames) / flightFrames;
-  appState.velY = Math.min(-10, Math.max(-28, appState.velY));
-  appState.velX = Math.max(-24, Math.min(24, appState.velX));
+  const launch = launchVelocity(targetX-appState.posX, targetY-appState.posY, flightFrames/HZ, appState);
+  appState.velX = clamp(launch.x, -24, 24);
+  appState.velY = clamp(launch.y, -38, -8);
 
   appState.squashX = 0.86;
   appState.squashY = 1.18;
@@ -525,7 +524,23 @@ export function triggerJumpToWindow() {
   speak(`Chuẩn bị nhảy lên mép "${targetWin.title.slice(0, 24)}"!`);
 }
 
+// Quét đoạn di chuyển để chọn mép đầu tiên, kể cả khi danh sách cửa sổ
+// không xếp theo độ cao hoặc vịt đi qua nhiều mép trong cùng một khung hình.
+function firstLedge(x0: number, y0: number, x1: number, y1: number, margin: number) {
+  if (y1 <= y0) return null;
+  let hit: { win: (typeof appState.openWindows)[number]; x: number } | null = null;
+  for (const win of appState.openWindows) {
+    if (win.is_maximized || win.y < 85 || (win.x <= 10 && win.width >= appState.W - 50)
+        || (win.hwnd === ignoreWindowHwnd && ignoreWindowTimer > 0)
+        || win.y < y0 || win.y > y1 || (hit && win.y >= hit.win.y)) continue;
+    const x = x0 + (x1 - x0) * (win.y - y0) / (y1 - y0);
+    if (x >= win.x + margin && x <= win.x + win.width - margin) hit = {win, x};
+  }
+  return hit;
+}
+
 interface RocketFlightTask {
+  usesBoots: boolean;
   hwnd: number | null;
   targetTitle: string;
   startX: number;
@@ -548,7 +563,67 @@ interface RocketFlightTask {
 
 let activeRocketFlight: RocketFlightTask | null = null;
 
+/**
+ * Kích hoạt Tên Lửa Đẩy Lưng (`back_jetpack`): thay vì rơi thẳng xuống,
+ * động cơ sau lưng đánh lửa đẩy lệch nhân vật bay ngang/chéo mạnh mẽ qua màn hình!
+ */
+export function igniteBackJetpackLateralBoost(preferredDir?: number, fromGroundTest = false) {
+  cancelWindowSwing();
+  activeRocketFlight = null;
+  appState.activeWindowTask = null;
+  appState.attachedWindowHwnd = null;
+  appState.attachedLedgeOffsetY = 0;
+
+  const floorY = getDesktopFloorY();
+  const wallLeft = 60;
+  const wallRight = Math.max(wallLeft + 120, appState.W - 60);
+
+  let dir: number;
+  if (preferredDir !== undefined && Math.abs(preferredDir) > 0.1) {
+    dir = preferredDir > 0 ? 1 : -1;
+  } else if (Math.abs(appState.velX) > 1.2) {
+    dir = appState.velX > 0 ? 1 : -1;
+  } else if (appState.posX < wallLeft + 150) {
+    dir = 1;
+  } else if (appState.posX > wallRight - 150) {
+    dir = -1;
+  } else {
+    dir = appState.walkDir >= 0 ? 1 : -1;
+  }
+
+  appState.walkDir = dir;
+  // Nhún lấy đà tại chỗ, không dịch chuyển nhân vật lên cao trước khi phóng.
+  if (fromGroundTest && floorY - appState.posY < 90) {
+    appState.velY = -6 * Math.sqrt(appState.drivePower / appState.bodyMass);
+  }
+  appState.thrusterThrottle = 1.32;
+  appState.thrusterFlightPhase = 'boost';
+  appState.setState('PARACHUTING');
+  appState.setExpression('happy', 2.8);
+  appState.triggerSquash(1.18, 0.86);
+
+  const sc = appState.modelScale || 1;
+  spawnShockwave(appState.posX - dir * 18 * sc, appState.posY - 58 * sc, 0xf97316);
+  spawnParticles(appState.posX - dir * 20 * sc, appState.posY - 58 * sc, 16, 0xf97316);
+  spawnParticles(appState.posX - dir * 24 * sc, appState.posY - 58 * sc, 8, 0x38bdf8);
+  playWhooshSound(appState.posX);
+  speak(
+    fromGroundTest
+      ? '[TÊN LỬA LƯNG] Đánh lửa tên lửa sau lưng! Phóng đẩy lệch ngang vút qua màn hình!'
+      : '[TÊN LỬA LƯNG] Tên lửa sau lưng đánh lửa! Bị đẩy bay lệch ngang chứ không rơi thẳng xuống đâu!'
+  );
+}
+
 export function triggerClimbWindow(explicitHwnd?: number) {
+  if (appState.hasBackJetpack() && explicitHwnd === undefined) {
+    igniteBackJetpackLateralBoost(undefined, true);
+    return;
+  }
+  // Không tiêu hao năng lượng hoặc rời bệ nếu động cơ không thắng được trọng lực.
+  if (poweredAcceleration(-1, appState).acceleration >= 0) {
+    speak('Chưa đủ lực cất cánh. Hãy tăng công suất hoặc giảm khối lượng trong Vật lý & Tự động.');
+    return;
+  }
   cancelWindowSwing();
   appState.activeWindowTask = null;
   appState.attachedWindowHwnd = null;
@@ -599,6 +674,7 @@ export function triggerClimbWindow(explicitHwnd?: number) {
   }
 
   activeRocketFlight = {
+    usesBoots: appState.hasBootThrusters(),
     hwnd: targetHwnd,
     targetTitle,
     startX: appState.posX,
@@ -638,15 +714,17 @@ export function triggerClimbWindow(explicitHwnd?: number) {
   } else {
     const glide = appState.getAirGlideAccessory();
     speak(
-      glide === 'boot_thrusters'
-        ? '[IRON MAN THRUSTERS] Đốt động cơ 2 bàn chân bay vút lên không trung & chuẩn bị đốt hãm hạ cánh!'
-        : glide === 'both'
-          ? '[JETPACK] Kích hoạt phản lực bay tuần tra & chuẩn bị vỗ cánh + quay chong chóng lượn xuống!'
-          : glide === 'mini_wings'
-            ? '[JETPACK] Kích hoạt phản lực bay tuần tra không trung & chuẩn bị bung cánh robot cam lượn xuống!'
-            : glide === 'bamboo_copter'
-              ? '[JETPACK] Kích hoạt phản lực bay tuần tra & chuẩn bị quay chong chóng tre hạ cánh!'
-              : '[JETPACK] Kích hoạt phản lực bay tuần tra không trung & chuẩn bị bung dù lượn xuống!',
+      glide === 'back_jetpack'
+        ? '[TÊN LỬA LƯNG] Đánh lửa tên lửa sau lưng phóng đẩy lệch ngang qua màn hình!'
+        : glide === 'boot_thrusters'
+          ? '[IRON MAN THRUSTERS] Đốt động cơ 2 bàn chân bay vút lên không trung & chuẩn bị đốt hãm hạ cánh!'
+          : glide === 'both'
+            ? '[JETPACK] Kích hoạt phản lực bay tuần tra & chuẩn bị vỗ cánh + quay chong chóng lượn xuống!'
+            : glide === 'mini_wings'
+              ? '[JETPACK] Kích hoạt phản lực bay tuần tra không trung & chuẩn bị bung cánh robot cam lượn xuống!'
+              : glide === 'bamboo_copter'
+                ? '[JETPACK] Kích hoạt phản lực bay tuần tra & chuẩn bị quay chong chóng tre hạ cánh!'
+                : '[JETPACK] Kích hoạt phản lực bay tuần tra không trung!',
     );
   }
 }
@@ -804,28 +882,43 @@ export function stepPhysicsAndRoam(delta: number) {
     appState.nextRoamDuration = appState.getAutoActionDelay();
     appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
   } else if (appState.state === 'EATING' && appState.stateTimer > 2.4) {
-    if (appState.attachedWindowHwnd === null && appState.posY < floorY - 55) {
-      showParachute(true);
-      appState.velY = 2.0;
-      appState.velX = 0;
-      appState.setState('PARACHUTING');
+    if (appState.attachedWindowHwnd === null && appState.posY < floorY - 5) {
       const glide = appState.getAirGlideAccessory();
-      speak(
-        glide === 'bamboo_copter'
-          ? 'Ăn no rồi, quay chong chóng tre bay nhẹ xuống thôi!'
-          : glide !== null
-            ? 'Ăn no rồi, vỗ cánh nhỏ bay nhẹ xuống thôi!'
-            : 'Ăn no rồi, bung dù nhảy xuống thôi!',
-      );
-    } else if (appState.attachedWindowHwnd === null && appState.posY < floorY - 5) {
-      appState.setState('FALLING');
+      if (glide !== null && appState.posY < floorY - 55) {
+        if (glide === 'back_jetpack') {
+          igniteBackJetpackLateralBoost();
+          return;
+        }
+        appState.velY = 1.8;
+        appState.velX = 0;
+        appState.setState('PARACHUTING');
+        speak(
+          glide === 'boot_thrusters'
+            ? 'Ăn no rồi, đốt hãm tên lửa chân đáp xuống nhẹ nhàng thôi!'
+            : glide === 'bamboo_copter'
+              ? 'Ăn no rồi, quay chong chóng tre bay nhẹ xuống thôi!'
+              : 'Ăn no rồi, vỗ cánh robot bay nhẹ xuống thôi!'
+        );
+      } else {
+        appState.velY = 0.8;
+        appState.velX = 0;
+        appState.setState('FALLING');
+      }
     } else {
       appState.nextRoamDuration = appState.getAutoActionDelay();
       appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
     }
   } else if (
-    (appState.state === 'BACKFLIP' || appState.state === 'SPIN') &&
+    appState.state === 'BACKFLIP' &&
     appState.stateTimer > (isRealMicroDuckMounted() ? 2.45 : 1.55)
+  ) {
+    appState.nextRoamDuration = appState.getAutoActionDelay();
+    appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
+  } else if (
+    appState.state === 'SPIN' &&
+    (isRealMicroDuckMounted()
+      ? appState.stateTimer > 4.35 || (appState.stateTimer > 1.2 && appState.activeRlPolicy !== 'spin')
+      : appState.stateTimer > 1.55)
   ) {
     appState.nextRoamDuration = appState.getAutoActionDelay();
     appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
@@ -1163,28 +1256,38 @@ export function stepPhysicsAndRoam(delta: number) {
       const curAttachedHwnd = appState.attachedWindowHwnd;
       const curWin = appState.openWindows.find((w) => w.hwnd === curAttachedHwnd);
 
-      // Rời cửa sổ và bung dù/nhảy xuống lấy đồ ăn (không còn bắc thang)
+      // Rời cửa sổ: có phụ kiện bay thì lượn xuống lấy đồ ăn, không có thì nhảy rơi tự do!
       if (Math.abs(dx) <= 65) {
         ignoreWindowHwnd = curAttachedHwnd;
         ignoreWindowTimer = 1.6;
         appState.attachedWindowHwnd = null;
         appState.attachedLedgeOffsetY = 0;
-        showParachute(true);
-        appState.velY = 2.2;
-        appState.velX = Math.sign(dx) * 1.4;
-        appState.setState('PARACHUTING');
         const glide = appState.getAirGlideAccessory();
-        speak(
-          glide === 'bamboo_copter'
-            ? 'Quay chong chóng tre bay thẳng xuống lấy đồ ăn nào!'
-            : glide !== null
-              ? 'Vỗ cánh nhỏ bay thẳng xuống lấy đồ ăn nào!'
-              : 'Bung dù nhảy thẳng xuống lấy đồ ăn nào!',
-        );
+        if (glide !== null) {
+          if (glide === 'back_jetpack') {
+            igniteBackJetpackLateralBoost(dx);
+            return;
+          }
+          appState.velY = 2.0;
+          appState.velX = Math.sign(dx) * 1.4;
+          appState.setState('PARACHUTING');
+          speak(
+            glide === 'boot_thrusters'
+              ? 'Kích hoạt tên lửa chân bay xuống lấy đồ ăn nào!'
+              : glide === 'bamboo_copter'
+                ? 'Quay chong chóng tre bay thẳng xuống lấy đồ ăn nào!'
+                : 'Vỗ cánh robot bay thẳng xuống lấy đồ ăn nào!'
+          );
+        } else {
+          appState.velY = 2.2;
+          appState.velX = Math.sign(dx) * 2.2;
+          appState.setState('FALLING');
+          speak('Nhảy xuống lấy đồ ăn nào!');
+        }
         return;
       }
 
-      // Nếu thức ăn ở xa theo phương ngang: đi men tới mép cửa sổ gần thức ăn rồi nhảy/bung dù
+      // Nếu thức ăn ở xa theo phương ngang: đi men tới mép cửa sổ gần thức ăn rồi nhảy/bay xuống
       if (curWin) {
         const targetEdgeX = dx > 0 ? curWin.x + curWin.width - 12 : curWin.x + 12;
         const distToEdge = Math.abs(appState.posX - targetEdgeX);
@@ -1196,24 +1299,27 @@ export function stepPhysicsAndRoam(delta: number) {
           return;
         }
 
-        // Đã tới mép cửa sổ -> rời cửa sổ và nhảy xuống
+        // Đã tới mép cửa sổ -> rời cửa sổ và bay hoặc rơi tự do theo phụ kiện
         ignoreWindowHwnd = curAttachedHwnd;
         ignoreWindowTimer = 1.8;
         appState.attachedWindowHwnd = null;
         appState.attachedLedgeOffsetY = 0;
 
-        if (dy > 110) {
-          showParachute(true);
-          appState.velY = 2.4;
+        const glide = appState.getAirGlideAccessory();
+        if (dy > 110 && glide !== null) {
+          if (glide === 'back_jetpack') {
+            igniteBackJetpackLateralBoost(dx);
+            return;
+          }
+          appState.velY = 2.2;
           appState.velX = Math.sign(dx) * 2.5;
           appState.setState('PARACHUTING');
-          const glide = appState.getAirGlideAccessory();
           speak(
-            glide === 'bamboo_copter'
-              ? 'Quay chong chóng tre từ mép cửa sổ bay xuống lấy đồ ăn!'
-              : glide !== null
-                ? 'Vỗ cánh nhỏ từ mép cửa sổ bay xuống lấy đồ ăn!'
-                : 'Bung dù từ mép cửa sổ bay xuống lấy đồ ăn!',
+            glide === 'boot_thrusters'
+              ? 'Đốt tên lửa chân từ mép cửa sổ hạ cánh lấy đồ ăn!'
+              : glide === 'bamboo_copter'
+                ? 'Quay chong chóng tre từ mép cửa sổ bay xuống lấy đồ ăn!'
+                : 'Vỗ cánh robot từ mép cửa sổ bay xuống lấy đồ ăn!'
           );
         } else {
           appState.velY = 2.6;
@@ -1322,27 +1428,50 @@ export function stepPhysicsAndRoam(delta: number) {
 
   // Xử lý bay phản lực chuẩn vật lý Newton + điều khiển PD (Co gối lấy đà -> Gia tốc đẩy -> Lơ lửng TVC -> Đốt hãm tiếp đất!)
   if (activeRocketFlight !== null && appState.state !== 'DRAGGING') {
+    const lostBoots = activeRocketFlight.usesBoots && !appState.hasBootThrusters();
+    const insufficientLift = poweredAcceleration(-1, appState).acceleration >= 0;
+    if (activeRocketFlight.phase !== 'land_absorb' && (lostBoots || insufficientLift)) {
+      // Đổi phụ kiện hoặc tải trọng giữa chừng. Giữ đà và để phần còn lại hãm rơi.
+      showJetpack(false);
+      activeRocketFlight = null;
+      appState.thrusterThrottle = 0;
+      appState.thrusterFlightPhase = 'idle';
+      if (appState.posY >= floorY && appState.velY >= 0) {
+        appState.posY = floorY;
+        appState.velX = appState.velY = 0;
+        appState.setState('IDLE');
+      } else {
+        appState.setState(appState.getAirGlideAccessory() ? 'PARACHUTING' : 'FALLING');
+      }
+      return;
+    }
     let targetLabel = activeRocketFlight.targetTitle;
     if (activeRocketFlight.hwnd !== null && activeRocketFlight.phase !== 'land_absorb') {
       const curWin = appState.openWindows.find((w) => w.hwnd === activeRocketFlight!.hwnd);
       if (!curWin) {
         showJetpack(false);
         activeRocketFlight = null;
-        appState.thrusterFlightPhase = 'hover';
-        showParachute(true);
-        appState.velX = 0;
-        appState.velY = 1.6;
-        appState.setState('PARACHUTING');
         const glide = appState.getAirGlideAccessory();
-        speak(
-          glide === 'boot_thrusters'
-            ? 'Cửa sổ mục tiêu đã đóng, đốt hãm tên lửa bên chân hạ cánh an toàn!'
-            : glide === 'bamboo_copter'
-              ? 'Cửa sổ mục tiêu đã đóng, quay chong chóng tre hạ cánh an toàn nhé!'
-              : glide !== null
-                ? 'Cửa sổ mục tiêu đã đóng, vỗ cánh hạ cánh an toàn nhé!'
-                : 'Cửa sổ mục tiêu đã đóng, bung dù lượn xuống an toàn nhé!'
-        );
+        if (glide !== null) {
+          if (glide === 'back_jetpack') {
+            igniteBackJetpackLateralBoost();
+            return;
+          }
+          appState.thrusterFlightPhase = 'hover';
+          appState.setState('PARACHUTING');
+          speak(
+            glide === 'boot_thrusters'
+              ? 'Cửa sổ mục tiêu đã đóng, đốt hãm tên lửa bên chân hạ cánh an toàn!'
+              : glide === 'bamboo_copter'
+                ? 'Cửa sổ mục tiêu đã đóng, quay chong chóng tre hạ cánh an toàn nhé!'
+                : 'Cửa sổ mục tiêu đã đóng, vỗ cánh robot hạ cánh an toàn nhé!'
+          );
+        } else {
+          appState.thrusterThrottle = 0;
+          appState.thrusterFlightPhase = 'idle';
+          appState.setState('FALLING');
+          speak('Ối! Cửa sổ mục tiêu đóng mất rồi — rơi tự do xuống đây!');
+        }
         return;
       }
 
@@ -1368,12 +1497,13 @@ export function stepPhysicsAndRoam(delta: number) {
       targetLabel = curWin.title.slice(0, 20);
     }
 
-    const dt = Math.min(0.04, Math.max(0.004, delta));
+    const dt = delta;
     const rf = activeRocketFlight;
     rf.phaseTime += dt;
     const isThruster = appState.hasBootThrusters();
     const sc = appState.modelScale || 1;
-    const G_PX = 880; // Gia tốc trọng trường thực (px/s^2)
+    const resistance = appState.airDrag / appState.bodyMass;
+    const maxSteer = 900 * appState.drivePower / appState.bodyMass;
 
     // Giữ tỉ lệ khối cứng chuẩn robot ONNX (không bóp méo hoạt hình!)
     appState.squashX = 1.0;
@@ -1413,19 +1543,19 @@ export function stepPhysicsAndRoam(delta: number) {
       const ayCmd = Math.max(-1380, Math.min(540, errY * 6.8 - rf.vyPx * 3.8));
       const axCmd = Math.max(-680, Math.min(680, errX * 3.8 - rf.vxPx * 2.8));
 
-      rf.vyPx += ayCmd * dt;
-      rf.vxPx += axCmd * dt;
-      rf.vyPx *= Math.pow(0.92, dt * 60 / 10);
-      rf.vxPx *= Math.pow(0.94, dt * 60 / 10);
+      const motor = poweredAcceleration(ayCmd, appState);
+      rf.vyPx += (motor.acceleration - resistance * rf.vyPx) * dt;
+      rf.vxPx += (clamp(axCmd, -maxSteer, maxSteer) - resistance * rf.vxPx) * dt;
+
 
       appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + rf.vxPx * dt));
       appState.posY = Math.max(48, Math.min(floorY, appState.posY + rf.vyPx * dt));
-      appState.velX = rf.vxPx;
-      appState.velY = rf.vyPx / 60;
+      appState.velX = rf.vxPx / HZ;
+      appState.velY = rf.vyPx / HZ;
       if (Math.abs(rf.vxPx) > 12) appState.walkDir = rf.vxPx >= 0 ? 1 : -1;
 
       // Cường độ ngọn lửa tỷ lệ thuận lực đẩy F_thrust = m*(g - ay)!
-      const thrustRatio = Math.max(0.32, Math.min(1.42, (G_PX - ayCmd) / G_PX));
+      const thrustRatio = motor.throttle;
       appState.thrusterThrottle = thrustRatio;
 
       if (Math.random() < dt * (18 + thrustRatio * 14)) {
@@ -1454,12 +1584,14 @@ export function stepPhysicsAndRoam(delta: number) {
       const hoverTargetY = rf.apexY + Math.sin(rf.phaseTime * 5.2) * 5;
       const ayHover = Math.max(-620, Math.min(540, (hoverTargetY - appState.posY) * 9.5 - rf.vyPx * 5.2));
       const axHover = Math.max(-460, Math.min(460, (rf.apexX - appState.posX) * 4.5 - rf.vxPx * 3.8));
-      rf.vyPx += ayHover * dt;
-      rf.vxPx += axHover * dt;
+      const motor = poweredAcceleration(ayHover, appState);
+      rf.vyPx += (motor.acceleration - resistance * rf.vyPx) * dt;
+      rf.vxPx += (clamp(axHover, -maxSteer, maxSteer) - resistance * rf.vxPx) * dt;
       appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + rf.vxPx * dt));
       appState.posY = Math.max(48, Math.min(floorY, appState.posY + rf.vyPx * dt));
-      appState.velX = rf.vxPx;
-      appState.thrusterThrottle = Math.max(0.65, Math.min(1.18, (G_PX - ayHover) / G_PX));
+      appState.velX = rf.vxPx / HZ;
+      appState.velY = rf.vyPx / HZ;
+      appState.thrusterThrottle = motor.throttle;
 
       if (Math.random() < dt * 20) {
         const footSide = Math.random() < 0.5 ? -20 : 20;
@@ -1482,42 +1614,48 @@ export function stepPhysicsAndRoam(delta: number) {
               : '[IRON MAN THRUSTERS] Đang đốt hãm tên lửa 2 bên chân hạ cánh chuẩn vật lý!'
           );
         } else {
-          // Với Cánh Robot / Chong Chóng Tre / Dù: chuyển mượt sang PARACHUTING
+          // Có Cánh Robot / Chong Chóng Tre thì bay lượn hạ cánh, không có phụ kiện thì rơi tự do theo trọng lực!
           const hadWindowTarget = rf.hwnd !== null;
           const glideMode = appState.getAirGlideAccessory();
           showJetpack(false);
           activeRocketFlight = null;
           appState.thrusterThrottle = 0;
           appState.thrusterFlightPhase = 'idle';
-          showParachute(true);
-          appState.setState('PARACHUTING');
           appState.velX = rf.vxPx / 60;
-          appState.velY = glideMode !== null ? 1.35 : 1.6;
-          const shockColor =
-            glideMode === 'bamboo_copter' ? 0xfde047 : glideMode !== null ? 0xf97316 : 0xf472b6;
-          spawnShockwave(appState.posX, appState.posY, shockColor);
-          if (glideMode === 'both') {
-            speak(
-              hadWindowTarget
-                ? `[BAY ĐÔI] Vừa quay chong chóng tre vừa vỗ cánh robot đáp xuống nóc "${targetLabel}"!`
-                : '[BAY ĐÔI] Vừa quay chong chóng tre vừa vỗ cánh robot lượn êm xuống đất!'
-            );
-          } else if (glideMode === 'mini_wings') {
-            speak(
-              hadWindowTarget
-                ? `[CÁNH ROBOT] Vỗ cánh robot cam lượn êm xuống nóc "${targetLabel}"!`
-                : '[CÁNH ROBOT] Vỗ cánh robot cam hạ cánh nhẹ nhàng!'
-            );
-          } else if (glideMode === 'bamboo_copter') {
-            speak(
-              hadWindowTarget
-                ? `[CHONG CHÓNG TRE] Quay tít chong chóng tre đáp xuống nóc "${targetLabel}"!`
-                : '[CHONG CHÓNG TRE] Chong chóng tre quay vù vù hạ cánh êm ru!'
-            );
-          } else if (hadWindowTarget) {
-            speak(`[PARACHUTE] Bung dù lượn êm ái xuống nóc "${targetLabel}"!`);
+          if (glideMode !== null) {
+            if (glideMode === 'back_jetpack') {
+              igniteBackJetpackLateralBoost();
+              return;
+            }
+            appState.setState('PARACHUTING');
+            const shockColor = glideMode === 'bamboo_copter' ? 0xfde047 : 0xf97316;
+            spawnShockwave(appState.posX, appState.posY, shockColor);
+            if (glideMode === 'both') {
+              speak(
+                hadWindowTarget
+                  ? `[BAY ĐÔI] Vừa quay chong chóng tre vừa vỗ cánh robot đáp xuống nóc "${targetLabel}"!`
+                  : '[BAY ĐÔI] Vừa quay chong chóng tre vừa vỗ cánh robot lượn êm xuống đất!'
+              );
+            } else if (glideMode === 'mini_wings') {
+              speak(
+                hadWindowTarget
+                  ? `[CÁNH ROBOT] Vỗ cánh robot cam lượn êm xuống nóc "${targetLabel}"!`
+                  : '[CÁNH ROBOT] Vỗ cánh robot cam hạ cánh nhẹ nhàng!'
+              );
+            } else {
+              speak(
+                hadWindowTarget
+                  ? `[CHONG CHÓNG TRE] Quay tít chong chóng tre đáp xuống nóc "${targetLabel}"!`
+                  : '[CHONG CHÓNG TRE] Chong chóng tre quay vù vù hạ cánh êm ru!'
+              );
+            }
           } else {
-            speak('[PARACHUTE] Đạt độ cao tuần tra, bung dù lượn êm ru xuống mặt đất!');
+            appState.setState('FALLING');
+            speak(
+              hadWindowTarget
+                ? `Hết lực đẩy phản lực — tiếp đất tự do xuống nóc "${targetLabel}"!`
+                : 'Hết lực đẩy và không đeo cánh/chong chóng — rơi tự do xuống đất đây!'
+            );
           }
         }
       }
@@ -1527,33 +1665,24 @@ export function stepPhysicsAndRoam(delta: number) {
     if (rf.phase === 'descend') {
       // PHA 4: Đốt hãm hạ cánh Iron Man / SpaceX (Retro-burn PD flare sát mặt đất!)
       appState.thrusterFlightPhase = 'hover';
-      const prevY = appState.posY;
-      let targetSurfaceY = floorY;
-      let landingWin: (typeof appState.openWindows)[number] | null = null;
-      for (const win of appState.openWindows) {
-        if (win.is_maximized || win.y < 85 || (win.x <= 10 && win.width >= appState.W - 50)) continue;
-        if (appState.posX >= win.x + 24 && appState.posX <= win.x + win.width - 24 && win.y >= prevY - 6) {
-          if (win.y < targetSurfaceY) {
-            targetSurfaceY = win.y;
-            landingWin = win;
-          }
-        }
-      }
-
+      const prevX = appState.posX, prevY = appState.posY;
+      const targetSurfaceY = firstLedge(prevX, prevY, prevX, floorY, 24)?.win.y ?? floorY;
       const altPx = Math.max(0, targetSurfaceY - appState.posY);
       // Tốc độ hạ cánh mục tiêu giảm dần khi độ cao < 160px (SpaceX hover-slam flare!)
       const desiredVy = Math.max(46, Math.min(230, altPx * 1.35 + 32));
       const ayDesc = Math.max(-920, Math.min(620, (desiredVy - rf.vyPx) * 6.5));
       const axDesc = Math.max(-420, Math.min(420, -rf.vxPx * 4.2));
 
-      rf.vyPx += ayDesc * dt;
-      rf.vxPx += axDesc * dt;
+      const motor = poweredAcceleration(ayDesc, appState);
+      rf.vyPx += (motor.acceleration - resistance * rf.vyPx) * dt;
+      rf.vxPx += (clamp(axDesc, -maxSteer, maxSteer) - resistance * rf.vxPx) * dt;
       appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + rf.vxPx * dt));
       appState.posY += rf.vyPx * dt;
-      appState.velX = rf.vxPx;
+      appState.velX = rf.vxPx / HZ;
+      appState.velY = rf.vyPx / HZ;
 
       const flareBoost = altPx < 130 ? (1 - altPx / 130) * 0.35 : 0;
-      appState.thrusterThrottle = Math.max(0.55, Math.min(1.38, (G_PX - ayDesc) / G_PX + flareBoost));
+      appState.thrusterThrottle = motor.throttle;
 
       if (Math.random() < dt * (20 + flareBoost * 45)) {
         const footSide = Math.random() < 0.5 ? -20 : 20;
@@ -1565,21 +1694,25 @@ export function stepPhysicsAndRoam(delta: number) {
         );
       }
 
-      if (appState.posY >= targetSurfaceY) {
-        appState.posY = targetSurfaceY;
+      const contact = firstLedge(prevX, prevY, appState.posX, Math.min(appState.posY, floorY), 24);
+      if (contact || appState.posY >= floorY) {
+        const landingWin = contact?.win;
+        const touchdownY = landingWin?.y ?? floorY;
+        if (contact) appState.posX = contact.x;
+        appState.posY = touchdownY;
         rf.vyPx = 0;
         rf.vxPx = 0;
         appState.velX = 0;
         appState.velY = 0;
         rf.phase = 'land_absorb';
         rf.phaseTime = 0;
-        rf.landY = targetSurfaceY;
+        rf.landY = touchdownY;
         rf.landTargetHwnd = landingWin ? landingWin.hwnd : null;
         rf.landTargetTitle = landingWin ? landingWin.title : '';
         appState.thrusterThrottle = 0;
         appState.thrusterFlightPhase = 'land_absorb';
-        spawnShockwave(appState.posX, targetSurfaceY, 0x38bdf8);
-        spawnParticles(appState.posX, targetSurfaceY - 6, 12, 0x38bdf8);
+        spawnShockwave(appState.posX, touchdownY, 0x38bdf8);
+        spawnParticles(appState.posX, touchdownY - 6, 12, 0x38bdf8);
       }
       return;
     }
@@ -1598,7 +1731,13 @@ export function stepPhysicsAndRoam(delta: number) {
         activeRocketFlight = null;
         appState.thrusterFlightPhase = 'idle';
         appState.thrusterThrottle = 0;
+        if (rf.landTargetHwnd !== null && (!landedWin || Math.abs(landedWin.y - rf.landY) > 5 ||
+            appState.posX < landedWin.x || appState.posX > landedWin.x + landedWin.width)) {
+          appState.setState(appState.getAirGlideAccessory() ? 'PARACHUTING' : 'FALLING');
+          return;
+        }
         if (landedWin) {
+          appState.posY = landedWin.y;
           appState.attachedWindowHwnd = landedWin.hwnd;
           appState.attachedOffsetX = appState.posX - landedWin.x;
           appState.attachedLedgeOffsetY = 0;
@@ -1618,109 +1757,86 @@ export function stepPhysicsAndRoam(delta: number) {
   if (appState.state === 'PARACHUTING') {
     const prevY = appState.posY;
     const glideMode = appState.getAirGlideAccessory();
-    if (glideMode === 'boot_thrusters') {
-      // Vật lý hạ cánh đốt ngược Iron Man / SpaceX (Retro-burn flare):
-      // Giảm tốc mượt dần khi gần mặt đất nhờ lực đẩy phản lực 2 bàn chân!
-      const altPx = Math.max(0, floorY - appState.posY);
-      const flareRatio = Math.min(1, altPx / 145);
-      const descentStep = 0.85 + flareRatio * 1.55;
-      appState.posY += descentStep;
-      // Triệt tiêu đà ngang chủ động nhờ cổ chân TVC (Thrust Vector Control)
-      if (Math.abs(appState.velX) > 0.06) {
-        appState.posX += appState.velX;
-        appState.velX *= 0.91;
-      }
-      appState.posX += Math.sin(performance.now() * 0.0045) * 0.45;
-      appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
-      if (Math.random() < delta * (18 + (1 - flareRatio) * 18)) {
-        const sc = appState.modelScale || 1;
-        const footSide = Math.random() < 0.5 ? -14 : 14;
-        spawnParticles(
-          appState.posX + footSide * sc,
-          appState.posY - 2 * sc,
-          1,
-          Math.random() < 0.65 ? 0x38bdf8 : Math.random() < 0.6 ? 0xe0f2fe : 0xf97316
-        );
-      }
-    } else if (glideMode !== null) {
-      // Khi đeo Cánh Robot Cam hoặc Chong Chóng Tre: hạ cánh chậm & bồng bềnh theo nhịp bay!
-      const isCopterOnly = glideMode === 'bamboo_copter';
-      const flutter = Math.sin(performance.now() * (isCopterOnly ? 0.016 : 0.022));
-      appState.posY += (isCopterOnly ? 1.75 : 1.85) + flutter * (isCopterOnly ? 0.25 : 0.35);
-      if (Math.abs(appState.velX) > 0.08) {
-        appState.posX += appState.velX;
-        appState.velX *= 0.94;
-      }
-      appState.posX += Math.sin(performance.now() * (isCopterOnly ? 0.005 : 0.0065)) * 1.55;
-      appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
-      if (Math.random() < delta * 8) {
-        const sc = appState.modelScale || 1;
-        if (glideMode === 'bamboo_copter' || (glideMode === 'both' && Math.random() < 0.5)) {
-          const rx = (Math.random() - 0.5) * 34 * sc;
-          spawnParticles(
-            appState.posX + rx,
-            appState.posY - 128 * sc,
-            1,
-            Math.random() < 0.55 ? 0xfde047 : 0xbae6fd
-          );
-        } else {
-          const wingSide = Math.random() < 0.5 ? -28 : 28;
-          spawnParticles(
-            appState.posX + wingSide * sc,
-            appState.posY - 72 * sc,
-            1,
-            Math.random() < 0.55 ? 0xf97316 : 0x7dd3fc
-          );
-        }
-      }
-    } else {
-      appState.posY += 2.1;
-      appState.posX += Math.sin(performance.now() * 0.003) * 1.3;
-      appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
-      if (Math.random() < delta * 4) {
-        spawnParticles(appState.posX, appState.posY - 150, 1, 0xf472b6);
-      }
+    if (glideMode === null) {
+      // Đã bỏ hoàn toàn dù: nếu không còn phụ kiện bay/lượn trên người -> rơi tự do ngay!
+      showParachute(false);
+      appState.thrusterThrottle = 0;
+      appState.thrusterFlightPhase = 'idle';
+      appState.setState('FALLING');
+      return;
+    }
+    const gear = {
+      pack: appState.hasBackJetpack(), boots: appState.hasBootThrusters(),
+      wings: appState.hasMiniWings(), rotor: appState.hasBambooCopter(),
+    };
+    // Hãm theo bề mặt gần nhất bên dưới, kể cả khi có nhiều cửa sổ xếp chồng.
+    const prevX = appState.posX;
+    const surface = firstLedge(prevX, prevY, prevX, floorY, 24)?.win.y ?? floorY;
+    const drive = appState.drive;
+    advanceGlide(appState, drive, gear, appState, appState.walkDir, surface, delta);
+    appState.thrusterThrottle = Math.max(drive.pack, drive.boots);
+    appState.thrusterFlightPhase = gear.pack && drive.time < 2.65 ? 'boost' : 'hover';
+    const sc = appState.modelScale || 1;
+    if (appState.posY < ceilingY) {
+      appState.posY = ceilingY;
+      appState.velY = Math.max(0, appState.velY);
+    }
+    if (appState.posX < wallLeft || appState.posX > wallRight) {
+      appState.walkDir = appState.posX < wallLeft ? 1 : -1;
+      appState.posX = clamp(appState.posX, wallLeft, wallRight);
+      appState.velX = appState.walkDir * Math.abs(appState.velX) * appState.bounceFactor;
+      if (drive.pack > 0.3) spawnShockwave(appState.posX, appState.posY - 56 * sc, 0xf97316);
+    }
+    if (Math.random() < delta * drive.pack * 36) {
+      spawnParticles(appState.posX-appState.walkDir*24*sc, appState.posY-56*sc, 1,
+        Math.random() < 0.5 ? 0xf97316 : 0xfbbf24);
+    }
+    if (Math.random() < delta * drive.boots * 32) {
+      spawnParticles(appState.posX+(Math.random()<0.5 ? -14 : 14)*sc, appState.posY-2*sc, 1, 0x38bdf8);
+    }
+    if ((gear.wings || gear.rotor) && Math.random() < delta * 8) {
+      const rotor = gear.rotor && (!gear.wings || Math.random()<0.5);
+      spawnParticles(appState.posX+(Math.random()-0.5)*52*sc, appState.posY-(rotor?128:72)*sc, 1,
+        rotor ? 0xfde047 : 0x7dd3fc);
     }
     const landColor =
-      glideMode === 'boot_thrusters'
-        ? 0x38bdf8
-        : glideMode === 'bamboo_copter'
-          ? 0xfde047
-          : glideMode !== null
-            ? 0xf97316
-            : 0xf472b6;
-    for (const win of appState.openWindows) {
-      if (
-        win.is_maximized ||
-        win.y < 85 ||
-        (win.x <= 10 && win.width >= appState.W - 50)
-      ) {
-        continue;
-      }
-      const withinX =
-        appState.posX >= win.x + 24 && appState.posX <= win.x + win.width - 24;
-      const crossedTop = prevY <= win.y + 10 && appState.posY >= win.y - 4;
-      if (withinX && crossedTop) {
-        showParachute(false);
-        appState.posY = win.y;
-        appState.velX = 0;
-        appState.attachedWindowHwnd = win.hwnd;
-        appState.attachedOffsetX = appState.posX - win.x;
-        appState.attachedLedgeOffsetY = 0;
-        appState.attachedWinTitle = win.title;
-        spawnShockwave(appState.posX, win.y, landColor);
-        appState.setState('SITTING_WINDOW');
-        speak(
-          glideMode === 'boot_thrusters'
+      glideMode === 'back_jetpack'
+        ? 0xf97316
+        : glideMode === 'boot_thrusters'
+          ? 0x38bdf8
+          : glideMode === 'bamboo_copter'
+            ? 0xfde047
+            : glideMode !== null
+              ? 0xf97316
+              : 0xf472b6;
+    const landing = firstLedge(prevX, prevY, appState.posX, Math.min(appState.posY, floorY), 24);
+    if (landing) {
+      const {win, x} = landing;
+      appState.posX = x;
+      showParachute(false);
+      appState.posY = win.y;
+      appState.velX = 0;
+      appState.velY = 0;
+      appState.thrusterThrottle = 0;
+      appState.thrusterFlightPhase = 'idle';
+      appState.attachedWindowHwnd = win.hwnd;
+      appState.attachedOffsetX = appState.posX - win.x;
+      appState.attachedLedgeOffsetY = 0;
+      appState.attachedWinTitle = win.title;
+      spawnShockwave(appState.posX, win.y, landColor);
+      appState.setState('SITTING_WINDOW');
+      speak(
+        glideMode === 'back_jetpack'
+          ? `[TÊN LỬA LƯNG] Bay lệch phản lực và đáp chuẩn lên "${win.title.slice(0, 22)}"!`
+          : glideMode === 'boot_thrusters'
             ? `[IRON MAN] Đáp tên lửa chân siêu ngầu lên "${win.title.slice(0, 22)}"!`
             : glideMode === 'bamboo_copter'
               ? `Chong chóng tre đáp êm ru lên "${win.title.slice(0, 22)}"!`
               : glideMode !== null
                 ? `Cánh robot cam đáp êm ru lên "${win.title.slice(0, 22)}"!`
-                : `Đã đáp dù an toàn lên "${win.title.slice(0, 22)}"!`
-        );
-        return;
-      }
+                : `Đã đáp an toàn lên "${win.title.slice(0, 22)}"!`
+      );
+      return;
     }
     if (appState.posY >= floorY) {
       showParachute(false);
@@ -1729,18 +1845,24 @@ export function stepPhysicsAndRoam(delta: number) {
       appState.thrusterThrottle = 0;
       appState.thrusterFlightPhase = 'idle';
       spawnShockwave(appState.posX, floorY, landColor);
-      if (glideMode === 'boot_thrusters') {
+      const impact = Math.max(0, appState.velY);
+      appState.velY = 0;
+      const compression = Math.min(0.18, impact * 0.024 * Math.sqrt(appState.bodyMass));
+      appState.triggerSquash(1 + compression, 1 - compression);
+      if (gear.boots) {
         spawnParticles(appState.posX, floorY - 8, 12, 0x38bdf8);
       }
       appState.setState('IDLE');
       speak(
-        glideMode === 'boot_thrusters'
-          ? '[IRON MAN] Đốt hãm tên lửa chân đáp đất hoàn hảo!'
-          : glideMode === 'bamboo_copter'
-            ? 'Chong chóng tre đáp đất nhẹ tênh!'
-            : glideMode !== null
-              ? 'Cánh robot cam gập gọn, đáp đất nhẹ tênh!'
-              : 'Đã đáp dù xuống đất êm ru!'
+        glideMode === 'back_jetpack'
+          ? '[TÊN LỬA LƯNG] Tắt động cơ đẩy lưng, tiếp đất gọn gàng!'
+          : glideMode === 'boot_thrusters'
+            ? '[IRON MAN] Đốt hãm tên lửa chân đáp đất hoàn hảo!'
+            : glideMode === 'bamboo_copter'
+              ? 'Chong chóng tre đáp đất nhẹ tênh!'
+              : glideMode !== null
+                ? 'Cánh robot cam gập gọn, đáp đất nhẹ tênh!'
+                : 'Đã đáp xuống đất êm ru!'
       );
     }
     return;
@@ -1748,17 +1870,27 @@ export function stepPhysicsAndRoam(delta: number) {
 
   if (appState.state === 'FALLING' || appState.state === 'JUMPING') {
     const prevY = appState.posY;
-    // Tự động kích hoạt Tên Lửa Chân / Cánh Robot / Chong Chóng Tre khi rơi tự do từ độ cao lớn!
+    // Tự động kích hoạt Tên Lửa Đẩy Lưng / Tên Lửa Chân / Cánh Robot / Chong Chóng Tre khi rơi tự do!
     const autoGlide = appState.getAirGlideAccessory();
     if (
+      autoGlide === 'back_jetpack' &&
+      appState.state === 'FALLING' &&
+      appState.velY > 4.6 &&
+      floorY - appState.posY > 95
+    ) {
+      fallPeakImpactVy = 0;
+      igniteBackJetpackLateralBoost();
+      return;
+    }
+    if (
       autoGlide !== null &&
+      autoGlide !== 'back_jetpack' &&
       appState.state === 'FALLING' &&
       appState.velY > 7.2 &&
       floorY - appState.posY > 175
     ) {
       showParachute(true);
-      appState.velY = 1.4;
-      appState.velX = Math.max(-3.6, Math.min(3.6, appState.velX * 0.35));
+      // Giữ đà rơi, bộ điều khiển lực nâng sẽ hãm dần.
       fallPeakImpactVy = 0;
       appState.setState('PARACHUTING');
       appState.setExpression('happy', 2.4);
@@ -1791,10 +1923,9 @@ export function stepPhysicsAndRoam(delta: number) {
       spawnParticles(appState.posX, appState.posY - 70, 1, 0xa78bfa);
     }
     velUpdate: {
-      appState.velY += appState.gravity;
-      appState.posX += appState.velX;
-      appState.posY += appState.velY;
-      appState.velX *= 0.992;
+      const prevX = appState.posX;
+      const startVy = appState.velY;
+      advanceFall(appState, appState, delta);
 
       if (appState.posX < wallLeft) {
         appState.posX = wallLeft;
@@ -1809,80 +1940,69 @@ export function stepPhysicsAndRoam(delta: number) {
         if (appState.velY < 0) appState.velY = 0;
       }
 
-      if (appState.velY > 0) {
-        for (const win of appState.openWindows) {
-          if (win.hwnd === ignoreWindowHwnd && ignoreWindowTimer > 0) {
-            continue; // Đang rời khỏi cửa sổ này để xuống lấy đồ ăn, không dính ngược lại
-          }
+      const landing = firstLedge(prevX, prevY, appState.posX, Math.min(appState.posY, floorY), 6);
+      if (landing) {
+        const {win, x} = landing;
+        appState.posX = x;
+        const impactVy = Math.abs(appState.velY);
+        const peakVy = Math.max(impactVy, fallPeakImpactVy);
+        const hitVx = Math.abs(appState.velX) > Math.abs(fallLastVelX) ? appState.velX : fallLastVelX;
+        fallPeakImpactVy = 0;
+        fallLastVelX = 0;
+        appState.posY = win.y;
+        appState.velX = 0;
+        appState.velY = 0;
+        appState.attachedWindowHwnd = win.hwnd;
+        appState.attachedOffsetX = appState.posX - win.x;
+        appState.attachedLedgeOffsetY = 0;
+        appState.attachedWinTitle = win.title;
+        appState.attachedZoneLabel = '';
+        appState.triggerSquash(
+          Math.min(1.28, 1.12 + impactVy * 0.008),
+          Math.max(0.76, 0.88 - impactVy * 0.007)
+        );
+        spawnShockwave(appState.posX, win.y, 0x38bdf8);
+        playLandSound(appState.posX);
+        appState.setState('SITTING_WINDOW');
+        if (peakVy > 9.5) {
           if (
-            win.is_maximized ||
-            win.y < 85 ||
-            (win.x <= 10 && win.width >= appState.W - 50)
+            triggerRealMicroDuckFallImpact(peakVy, hitVx) ||
+            triggerRealOrionFallImpact(peakVy, hitVx)
           ) {
-            continue;
-          }
-          const withinX =
-            appState.posX >= win.x + 6 && appState.posX <= win.x + win.width - 6;
-          const crossedTop =
-            prevY <= win.y + Math.max(16, appState.velY + 4) &&
-            appState.posY >= win.y - 10;
-          if (withinX && crossedTop) {
-            const impactVy = Math.abs(appState.velY);
-            const peakVy = Math.max(impactVy, fallPeakImpactVy);
-            const hitVx = Math.abs(appState.velX) > Math.abs(fallLastVelX) ? appState.velX : fallLastVelX;
-            fallPeakImpactVy = 0;
-            fallLastVelX = 0;
-            appState.posY = win.y;
-            appState.velX = 0;
-            appState.velY = 0;
-            appState.attachedWindowHwnd = win.hwnd;
-            appState.attachedOffsetX = appState.posX - win.x;
-            appState.attachedLedgeOffsetY = 0;
-            appState.attachedWinTitle = win.title;
-            appState.attachedZoneLabel = '';
-            appState.triggerSquash(
-              Math.min(1.28, 1.12 + impactVy * 0.008),
-              Math.max(0.76, 0.88 - impactVy * 0.007)
-            );
-            spawnShockwave(appState.posX, win.y, 0x38bdf8);
-            playLandSound(appState.posX);
-            appState.setState('SITTING_WINDOW');
-            if (peakVy > 9.5) {
-              if (
-                triggerRealMicroDuckFallImpact(peakVy, hitVx) ||
-                triggerRealOrionFallImpact(peakVy, hitVx)
-              ) {
-                appState.setExpression('surprised', 2.2);
-              }
-            }
-            if (impactVy > 13) {
-              fireAnimationTrigger('event', 'duck_land_heavy', 'enter');
-            }
-            if (lastLandedWinHwnd !== win.hwnd || performance.now() - lastLandedTime > 4000) {
-              speak(`Đang ngồi nghỉ trên: ${appState.attachedWinTitle.slice(0, 26)}`);
-              lastLandedWinHwnd = win.hwnd;
-              lastLandedTime = performance.now();
-            }
-            break velUpdate;
+            appState.setExpression('surprised', 2.2);
           }
         }
+        if (impactVy > 13) {
+          fireAnimationTrigger('event', 'duck_land_heavy', 'enter');
+        }
+        if (lastLandedWinHwnd !== win.hwnd || performance.now() - lastLandedTime > 4000) {
+          speak(`Đang ngồi nghỉ trên: ${appState.attachedWinTitle.slice(0, 26)}`);
+          lastLandedWinHwnd = win.hwnd;
+          lastLandedTime = performance.now();
+        }
+        break velUpdate;
       }
 
       if (appState.posY >= floorY) {
-        const impactVy = Math.abs(appState.velY);
+        const contact = floorContact(prevY, startVy, floorY, delta, appState);
+        const impactVy = contact.impact;
         if (impactVy > fallPeakImpactVy) {
           fallPeakImpactVy = impactVy;
           fallLastVelX = appState.velX;
         }
         appState.posY = floorY;
-        if (impactVy > 6.5 && appState.bounceFactor > 0.1) {
+        if (contact.rebound > 0) {
           appState.triggerSquash(
             Math.min(1.30, 1.14 + impactVy * 0.009),
             Math.max(0.74, 0.86 - impactVy * 0.008)
           );
           spawnShockwave(appState.posX, floorY, 0x38bdf8);
           playLandSound(appState.posX);
-          appState.velY = -appState.velY * appState.bounceFactor;
+          appState.velY = -contact.rebound;
+          const after = {posX:0,posY:floorY,velX:0,velY:appState.velY};
+          advanceFall(after, appState, contact.remaining);
+          appState.posY = Math.min(floorY, after.posY);
+          appState.velY = after.velY;
           appState.velX *= 0.72;
         } else {
           if (impactVy > 3.0) {

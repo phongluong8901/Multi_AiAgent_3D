@@ -1,3 +1,6 @@
+import { comparisons, comparisonDrills, vocabularyLessons } from './usageContrasts';
+import { soundChecks } from './soundContrasts';
+import { appliedLessons } from '../englishPaths';
 /**
  * Textbook-Standard English Grammar Curriculum Barrel (50 Modules • A1 -> C2 • 200+ Drills).
  * Strictly zero emojis.
@@ -30,6 +33,8 @@ export const GRAMMAR_CATEGORIES: GrammarCategoryMeta[] = [
 ];
 
 const RAW_GRAMMAR_LESSONS: GrammarLessonItem[] = [
+  ...appliedLessons,
+  ...vocabularyLessons,
   ...TENSES_AND_ROADMAP_LESSONS,
   ...PARTS_OF_SPEECH_LESSONS,
   ...SENTENCES_AND_CLAUSES_LESSONS,
@@ -39,8 +44,15 @@ const RAW_GRAMMAR_LESSONS: GrammarLessonItem[] = [
 ];
 
 export const ENGLISH_GRAMMAR_LESSONS: GrammarLessonItem[] = RAW_GRAMMAR_LESSONS.map((lesson) => {
-  const extra = EXTRA_GRAMMAR_DRILLS[lesson.id];
-  if (!extra || extra.length === 0) return lesson;
+  const extra = [...(EXTRA_GRAMMAR_DRILLS[lesson.id] ?? [])];
+  if (lesson.id==='gr-ipa-pronunciation') {
+    for(const [prompt,correct,wrong,explanationVi] of soundChecks) {
+      extra.push({prompt,options:[correct,wrong],answerIndex:0,explanationVi});
+    }
+  }
+  const pair=comparisons.get(lesson.id);
+  if(pair) extra.push(...comparisonDrills(pair));
+  if (!extra.length) return lesson;
   return {
     ...lesson,
     quickDrills: [...lesson.quickDrills, ...extra],

@@ -27,20 +27,19 @@ export type AccessoryType =
   | 'crown'
   | 'cyber_visor'
   | 'headset'
-  | 'propeller'
   | 'bamboo_copter'
   | 'halo'
   | 'sun_hat_glasses'
   | 'rain_umbrella'
   | 'winter_beanie'
   | 'mini_wings'
+  | 'back_jetpack'
   | 'boot_thrusters'
-  | 'weapon_blaster'
+  | 'weapon_ironman_gauntlet'
   | 'weapon_sword'
   | 'weapon_web_shooter'
   | 'weapon_mjolnir'
   | 'weapon_cap_shield'
-  | 'weapon_ironman_gauntlet'
   | 'weapon_thanos_gauntlet'
   | 'captain_america'
   | 'thor'
@@ -570,14 +569,14 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'special_fx', label: 'Hiệu ứng 3D (9 loại FX)', group: 'basic', defaultEnabled: true },
 
   // Nhóm Kỹ năng 3D & Tương tác Màn hình (10)
-  { key: 'rocket_parachute', label: 'Rocket Bay & Nhảy Dù Nóc', group: 'action', defaultEnabled: true },
+  { key: 'rocket_parachute', label: 'Bay Phản Lực & Đáp Nóc Cửa Sổ', group: 'action', defaultEnabled: true },
   { key: 'black_hole', label: 'Hố Đen Vũ Trụ dịch chuyển', group: 'action', defaultEnabled: true },
   { key: 'jump_window', label: 'Nhảy lên mép cửa sổ', group: 'action', defaultEnabled: true },
   { key: 'window_swing', label: 'Đu Cửa Sổ (Tay dài & Dập mông)', group: 'action', defaultEnabled: true },
   { key: 'window_push_resize', label: 'Đẩy & Co giãn cửa sổ', group: 'action', defaultEnabled: true },
   { key: 'swim_pool', label: 'Hồ Bơi 3D & Đi Bơi Ra Xa', group: 'action', defaultEnabled: true },
   { key: 'air_swim', label: 'Vịt Bơi Không Trung (Đạp Chân Lướt)', group: 'action', defaultEnabled: true },
-  { key: 'territory_defense', label: 'Bảo Vệ Lãnh Thổ (Kiếm / UFO)', group: 'action', defaultEnabled: true },
+  { key: 'territory_defense', label: 'Bảo Vệ Lãnh Thổ (Random Vũ Khí / UFO)', group: 'action', defaultEnabled: true },
   { key: 'beat_dance', label: 'Nhảy theo nhạc & Cổ vũ gõ phím', group: 'action', defaultEnabled: true },
   { key: 'drag_desktop_icon', label: 'Kéo Icon Desktop đi dạo', group: 'action', defaultEnabled: false },
 ];

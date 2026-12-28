@@ -114,3 +114,30 @@ body :is(#studio-panel,#character-studio-panel,#pc-control-modal,#tarot-modal,#l
 body :is(#studio-panel,#character-studio-panel) input[type="checkbox"] {accent-color:#3592ff}
 body :is(#studio-panel,#character-studio-panel) .panel-title {letter-spacing:0;text-transform:none;font-size:14px}
 
+
+/* Lời vịt và bản nháp dùng chung vị trí trong thanh nhắn tin. */
+body #speech-bubble .bubble-dialogue-card:not(:has(#suggestion-actions[style*="display: flex"])) {display:none}
+body #speech-bubble #btn-minimize-bubble {top:0;height:15px}
+#compact-composer {
+  display:grid; grid-template-columns:minmax(0,1fr); flex:1; min-width:0;
+  align-items:center; cursor:text;
+}
+#compact-composer > * {grid-area:1 / 1; min-width:0; box-sizing:border-box}
+body #speech-bubble #compact-composer #bubble-input {width:100%;height:100%}
+body #speech-bubble #compact-composer #bubble-content {
+  padding:5px; min-height:0; max-height:70px; font-size:13.5px; line-height:20px;
+  overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; white-space:pre-wrap;
+  z-index:1; cursor:text;
+}
+body #speech-bubble #compact-composer #bubble-thinking-bar {
+  padding:0 5px; pointer-events:none; z-index:1;
+}
+#compact-composer #bubble-input:not(:placeholder-shown) ~ *,
+#compact-composer #bubble-content:empty,
+#compact-composer #bubble-content:not(:empty) + #bubble-thinking-bar {display:none!important}
+body #speech-bubble:is(.is-thinking, :has(#bubble-content:not(:empty))) #compact-composer #bubble-input:placeholder-shown {
+  caret-color:transparent;
+}
+body #speech-bubble:is(.is-thinking, :has(#bubble-content:not(:empty))) #compact-composer #bubble-input::placeholder {
+  opacity:0;
+}

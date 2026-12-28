@@ -32,6 +32,7 @@ import {
   createJumperCharacter,
   animateBuiltinCharacter,
   isRealMicroDuckMounted,
+  isRealMicroDuckGazeTurning,
   isRealOrionMounted,
   isRealJumperMounted,
   registerAccessorySpeakCallback,
@@ -230,6 +231,7 @@ window.addEventListener(
   'pointermove',
   (e) => {
     if (
+      appState.lookAtEnabled ||
       Math.hypot(
         e.clientX - appState.posX,
         e.clientY - (appState.posY - 85 * appState.modelScale)
@@ -281,7 +283,8 @@ function animate() {
     appState.globalCursorX - appState.posX,
     appState.globalCursorY - (appState.posY - 85 * appState.modelScale)
   );
-  const cursorWake = cursorMoved && cursorDistToDuck < 280;
+  const cursorWake =
+    cursorMoved && (appState.lookAtEnabled || cursorDistToDuck < 280);
 
   const isFastInteractiveMotion =
     appState.state === 'DRAGGING' ||
@@ -324,7 +327,7 @@ function animate() {
     isFullScreenMotion ||
     appState.rlManualOverrideTimer > 0 ||
     appState.orionManualOverrideTimer > 0 ||
-    (isRealMicroDuckMounted() && appState.activeRlPolicy !== 'stand') ||
+    (isRealMicroDuckMounted() && (appState.activeRlPolicy !== 'stand' || isRealMicroDuckGazeTurning())) ||
     (isRealOrionMounted() && appState.activeOrionSkill !== 'stand') ||
     appState.rhythmIntensity > 0.12 ||
     hasActiveActionProps3D() ||
@@ -449,6 +452,7 @@ function animate() {
       appState.state === 'WALKING' ||
       appState.state === 'JUMPING' ||
       appState.state === 'AIR_SWIMMING' ||
+      (appState.state === 'PARACHUTING' && appState.hasBackJetpack()) ||
       (isRealRl &&
         (appState.activeRlPolicy === 'running' ||
           appState.activeRlPolicy === 'backwards_scoot' ||
@@ -472,18 +476,23 @@ function animate() {
       targetFacing = appState.walkDir * 0.42;
     } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
       const dxCursor = appState.globalCursorX - appState.posX;
-      if (isRealRl && !appState.microduckRollersMode && appState.activeRlPolicy === 'stand') {
-        // Real MuJoCo stand.onnx drives physical bodyYaw + neckPitch + headYaw with planted feet (no sliding turntable!).
-        // Only add gentle far-edge assist when cursor reaches extreme corners beyond ±460px.
-        const excess = Math.max(0, Math.abs(dxCursor) - 460);
-        targetFacing = Math.sign(dxCursor) * THREE.MathUtils.clamp(excess / 1500, 0, 0.16);
+      const dyCursor = appState.globalCursorY - (appState.posY - 120 * appState.modelScale);
+      const distCursor = Math.hypot(dxCursor, dyCursor);
+      const s = appState.modelScale || 1;
+      if (isRealRl && (appState.activeRlPolicy === 'stand' || appState.activeRlPolicy === 'spin')) {
+        // Real MuJoCo velstand.onnx / roller.onnx physically steps & twists rootYaw + bodyYaw + neck + head (zero fake turntable slide!)
+        targetFacing = 0;
       } else {
-        targetFacing = THREE.MathUtils.clamp(dxCursor / 820, -0.28, 0.28);
+        // Non-ONNX characters: distance-tiered turn (Near: head only -> Mid: gentle body turn -> Far: full body turn)
+        const nearEnd = 190 * s;
+        const farEnd = 520 * s;
+        const turnFactor = THREE.MathUtils.clamp((distCursor - nearEnd) / Math.max(1, farEnd - nearEnd), 0, 1);
+        targetFacing = THREE.MathUtils.clamp((dxCursor / 760) * (0.18 + 0.82 * turnFactor), -0.48, 0.48);
       }
     }
 
     const facingRate =
-      isRealRl && !appState.microduckRollersMode && appState.activeRlPolicy === 'stand' ? 4.2 : 9.0;
+      isRealRl && appState.activeRlPolicy === 'stand' ? 5.5 : 8.5;
     appState.facingAngle = THREE.MathUtils.lerp(
       appState.facingAngle,
       targetFacing,

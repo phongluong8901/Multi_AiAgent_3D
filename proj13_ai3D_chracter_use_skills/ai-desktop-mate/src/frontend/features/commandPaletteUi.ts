@@ -121,6 +121,13 @@ function buildPaletteEntries(): PaletteEntry[] {
       shortcut: 'Alt+Q',
     },
     {
+      id: 'tool:calendar',
+      btnId: 'dock-btn-calendar',
+      title: 'Lịch Âm Dương & Hẹn Lịch Nhắc Nhở',
+      subtitle: 'Xem lịch vạn niên âm dương, thứ tuần, giờ hoàng đạo & hẹn giờ nhắc liên tục',
+      keywords: 'lich am duong van nien hen lich ghi chu nhac nho bao thuc ngay thang tuan',
+    },
+    {
       id: 'tool:accessories',
       btnId: 'dock-btn-accessories',
       title: 'Tủ Phụ Kiện 3D & Bánh Xe Patin',

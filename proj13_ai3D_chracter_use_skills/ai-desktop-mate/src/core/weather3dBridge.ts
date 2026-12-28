@@ -168,3 +168,59 @@ export function disposeWeather3D() {
     weatherMod.disposeWeather3D();
   }
 }
+
+export function getWeatherSkyHitboxRect(): { x: number; y: number; w: number; h: number } | null {
+  return weatherMod ? weatherMod.getWeatherSkyHitboxRect() : null;
+}
+
+export function getWeatherSkyHitboxSig(): string {
+  return weatherMod ? weatherMod.getWeatherSkyHitboxSig() : '';
+}
+
+export function hitTestWeatherSkyProp(
+  clientX: number,
+  clientY: number,
+  isTouchLike = false
+): { x: number; y: number } | null {
+  return weatherMod ? weatherMod.hitTestWeatherSkyProp(clientX, clientY, isTouchLike) : null;
+}
+
+export function setWeatherSkyHovered(hovered: boolean): void {
+  if (weatherMod) {
+    weatherMod.setWeatherSkyHovered(hovered);
+  }
+}
+
+export function triggerWeatherSkyClickPulse(): void {
+  if (weatherMod) {
+    weatherMod.triggerWeatherSkyClickPulse();
+  }
+}
+
+export function getWeatherMascotHitboxRect(): { x: number; y: number; w: number; h: number } | null {
+  return weatherMod ? weatherMod.getWeatherMascotHitboxRect() : null;
+}
+
+export function getWeatherMascotHitboxSig(): string {
+  return weatherMod ? weatherMod.getWeatherMascotHitboxSig() : '';
+}
+
+export function hitTestWeatherMascotProp(
+  clientX: number,
+  clientY: number,
+  isTouchLike = false
+): { x: number; y: number } | null {
+  return weatherMod ? weatherMod.hitTestWeatherMascotProp(clientX, clientY, isTouchLike) : null;
+}
+
+export function setWeatherMascotHovered(hovered: boolean): void {
+  if (weatherMod) {
+    weatherMod.setWeatherMascotHovered(hovered);
+  }
+}
+
+export function triggerWeatherMascotClickPulse(): void {
+  if (weatherMod) {
+    weatherMod.triggerWeatherMascotClickPulse();
+  }
+}

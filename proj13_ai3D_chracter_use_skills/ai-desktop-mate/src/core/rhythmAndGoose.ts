@@ -7,21 +7,92 @@ import {
   triggerRandomSpecial3DEffect,
 } from './particles';
 import {
+  playAlertBeep,
   playDuckQuackSound,
+  playHeadbuttBonkSound,
   playJumpSound,
+  playLandSound,
+  playStartledSquawkSound,
   playSuccessChimeSound,
   playWhooshSound,
 } from './soundFx';
 import {
+  applyCharredBlackVisual,
+  buildEnemyTacticalParachuteMesh,
+  clearTerritoryWeaponVfx,
+  hasActiveTerritoryWeaponVfx,
+  spawnAirdropPlaneFx,
+  spawnBlackHolePortalFx,
+  spawnCapShieldBoomerangFx,
+  spawnCharredSmokeAndEmbers,
+  spawnCyberSwordSlashFx,
+  spawnHeroChargeAuraFx,
+  spawnIronManChargeFx,
+  spawnIronManRepulsorBeamFx,
+  spawnSpiderWebAttackFx,
+  spawnThanosInfinityStrikeFx,
+  spawnThanosOrbitingStonesFx,
+  spawnThorLightningStrikeFx,
+  spawnThorStormCloudFx,
+  stepTerritoryWeaponVfx,
+} from './territoryWeaponVfx3d';
+import {
+  createRealMicroDuckRivalVisuals,
+  updateRealMicroDuckRivalVisuals,
+  type RealMicroDuckRivalVisuals,
+} from '../characters/microduck/microduckRealModel';
+import {
+  createDetachedOrionRivalVisuals,
+  updateDetachedOrionRivalVisuals,
+  type DetachedOrionRivalVisuals,
+} from '../characters/orion/orionRealModel';
+import {
+  createDetachedJumperRivalVisuals,
+  updateDetachedJumperRivalVisuals,
+  type DetachedJumperRivalVisuals,
+} from '../characters/jumper/jumperRealModel';
+import {
+  getRlRivalFrame,
+  isMicroDuckRlReady,
+  resetRlRivalAtPose,
+  setRlRivalActive,
+  setRlRivalCommand,
+  setRlRivalPolicy,
+  stepMicroDuckRl,
+} from '../physics/microduckRlEngine';
+import {
+  initOrionIkEngine,
+  isOrionIkReady,
+  resetOrionIk,
+  setOrionCommand,
+  setOrionSkill,
+  stepOrionIk,
+} from '../physics/orionIkBridge';
+import {
+  initJumperRlEngine,
+  isJumperRlReady,
+  resetJumperRl,
+  setJumperCommand,
+  stepJumperRl,
+  triggerJumperSkill,
+} from '../physics/jumperRlBridge';
+import {
+  WEAPON_ACCESSORY_IDS,
+  WEAPON_TO_CLIP_MAP,
   clearAccessorySlot3D,
   equipAccessory3D,
+  getAccessoryCatalogItem,
+  getSavedWeaponAccessorySetting,
   isCostumeAccessory,
+  restoreSavedWeaponAccessory,
+  triggerWeaponAction3D,
 } from '../characters/accessories3d';
+import type { AccessoryType } from './types';
 import { createCloneMicroDuckMesh } from '../characters/characterRig';
 import { isDesktopIconTaskActive } from '../physics/desktopIconInteract';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
 import { isP2pSessionActive } from './p2pArenaBridge';
-import { isAnimationOverlayActive, stopAllClips } from './animationBinder';
+import { isAnimationOverlayActive, playClip, stopAllClips } from './animationBinder';
 import { hasActiveActionProps3D } from './props3d';
 import { cancelWindowSwing, isWindowSwingActive } from '../physics/windowSwing';
 import { isRlArena3dActive, stopRlArena3d } from './rlArenaBridge';
@@ -204,13 +275,27 @@ let temporaryHatTimer = 0;
 
 let gooseActiveTimer = 0;
 
+type TerritoryEnemySpecies = 'microduck' | 'orion' | 'jumper';
+type TerritoryEntryMode = 'walk_in' | 'airdrop_parachute' | 'black_hole_portal';
+
 interface TerritoryDefenseState {
   combatMode: 'sword' | 'ufo_gun';
+  enemySpecies: TerritoryEnemySpecies;
+  enemyLabel: string;
+  enemyUsingRealPhysics: boolean;
+  entryMode: TerritoryEntryMode;
+  entryDurationSec: number;
+  weaponId: AccessoryType;
+  previousWeaponId: AccessoryType;
+  isRangedWeapon: boolean;
+  combatClipStarted: boolean;
+  combatDurationSec: number;
+  actionMarks: number[];
   phase:
   | 'intruder_entering'
   | 'hero_charging'
   | 'combat_action'
-  | 'intruder_fleeing'
+  | 'enemy_eliminated'
   | 'winner_celebration';
   timer: number;
   startX: number;
@@ -222,6 +307,13 @@ interface TerritoryDefenseState {
   floorY: number;
   fleeTargetX: number;
   actionsDone: number;
+  hitBounceY: number;
+  hitBounceVy: number;
+  hitRecoilTilt: number;
+  hitShakeTimer: number;
+  elimSmokeTimer: number;
+  elimSlammed: boolean;
+  parachuteDetached: boolean;
 }
 
 interface LaserBoltItem {
@@ -233,14 +325,22 @@ interface LaserBoltItem {
   targetX: number;
   targetY: number;
   isFinisher: boolean;
+  hitColor: number;
+  ringColor: number;
+  spinZ?: number;
 }
 
 let territoryCooldown = 120;
-let nextTerritoryMode: 'sword' | 'ufo' = 'sword';
+let lastEnemySpecies: TerritoryEnemySpecies | null = null;
+let lastEntryMode: TerritoryEntryMode | null = null;
 let territoryState: TerritoryDefenseState | null = null;
 let heroSwordGroup: THREE.Group | null = null;
 let heroGunGroup: THREE.Group | null = null;
 let intruderDuckGroup: THREE.Group | null = null;
+let enemyParachuteMesh: THREE.Group | null = null;
+let enemyMicroDuckVisuals: RealMicroDuckRivalVisuals | null = null;
+let enemyOrionVisuals: DetachedOrionRivalVisuals | null = null;
+let enemyJumperVisuals: DetachedJumperRivalVisuals | null = null;
 const laserBolts: LaserBoltItem[] = [];
 let speakCb: ((msg: string) => void) | null = null;
 
@@ -427,58 +527,182 @@ export function buildHeroGunMesh(): THREE.Group {
   return gun;
 }
 
-function buildIntruderDuckMesh(withUfo: boolean): THREE.Group {
+function buildFallbackVillainOrionMesh(): THREE.Group {
+  const g = new THREE.Group();
   const s = appState.modelScale || 1.0;
-  const heroBody = (appState.duckBodyColor || '').toLowerCase();
-  const palettes: Array<[string, string]> = [
-    ['#312e81', '#f43f5e'],
-    ['#1e293b', '#a855f7'],
-    ['#064e3b', '#facc15'],
-    ['#7f1d1d', '#38bdf8'],
+  g.scale.setScalar(s);
+  const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.45 });
+  const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.35, metalness: 0.35 });
+  const eyeMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(58, 20, 26), bodyMat);
+  body.position.set(0, 46, 0);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(44, 6, 28), redMat);
+  stripe.position.set(0, 56, 0);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(22, 16, 20), bodyMat);
+  head.position.set(30, 56, 0);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(4, 6, 16), eyeMat);
+  visor.position.set(41, 57, 0);
+  g.add(body, stripe, head, visor);
+
+  const legPositions: Array<[string, number, number]> = [
+    ['legFL', 20, 11],
+    ['legFR', 20, -11],
+    ['legBL', -20, 11],
+    ['legBR', -20, -11],
   ];
-  const candidates = palettes.filter(([b]) => b.toLowerCase() !== heroBody);
-  const [bodyHex, accentHex] = candidates[Math.floor(Math.random() * candidates.length)] || palettes[0];
+  for (const [name, lx, lz] of legPositions) {
+    const leg = new THREE.Group();
+    leg.name = name;
+    leg.position.set(lx, 38, lz);
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(8, 22, 7), redMat);
+    upper.position.y = -11;
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(6, 20, 6), bodyMat);
+    lower.position.y = -28;
+    leg.add(upper, lower);
+    g.add(leg);
+  }
+  return g;
+}
 
+function buildFallbackVillainJumperMesh(): THREE.Group {
+  const g = new THREE.Group();
+  const s = appState.modelScale || 1.0;
+  g.scale.setScalar(s);
+  const shellMat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.34, metalness: 0.48 });
+  const crimsonMat = new THREE.MeshStandardMaterial({ color: 0xe11d48, roughness: 0.32, metalness: 0.35 });
+  const visorMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(24, 18, 14), shellMat);
+  dome.scale.set(1.25, 0.65, 1.05);
+  dome.position.set(0, 34, 0);
+  const crest = new THREE.Mesh(new THREE.BoxGeometry(36, 8, 22), crimsonMat);
+  crest.position.set(0, 44, 0);
+  const visor = new THREE.Mesh(new THREE.BoxGeometry(22, 6, 5), visorMat);
+  visor.position.set(0, 36, 23);
+  g.add(dome, crest, visor);
+
+  for (let i = 0; i < 6; i++) {
+    const side = i < 3 ? -1 : 1;
+    const row = (i % 3) - 1;
+    const leg = new THREE.Group();
+    leg.name = `crabLeg${i}`;
+    leg.position.set(side * 24, 30, row * 14);
+    const seg1 = new THREE.Mesh(new THREE.BoxGeometry(22, 5, 5), crimsonMat);
+    seg1.position.set(side * 10, -4, 0);
+    seg1.rotation.z = side * -0.45;
+    const seg2 = new THREE.Mesh(new THREE.BoxGeometry(5, 24, 5), shellMat);
+    seg2.position.set(side * 20, -18, 0);
+    leg.add(seg1, seg2);
+    g.add(leg);
+  }
+  return g;
+}
+
+function buildEnemyVisualRoot(
+  species: TerritoryEnemySpecies,
+  withUfo: boolean
+): { root: THREE.Group; usingRealPhysics: boolean } {
+  const s = appState.modelScale || 1.0;
   const intruderRoot = new THREE.Group();
-  const cloneDuck = createCloneMicroDuckMesh(bodyHex, accentHex);
+  let usingRealPhysics = false;
 
-  if (!withUfo) {
-    intruderRoot.add(cloneDuck);
-    return intruderRoot;
+  if (species === 'microduck') {
+    if (isMicroDuckRlReady()) {
+      const rivalVis = createRealMicroDuckRivalVisuals(true);
+      if (rivalVis) {
+        enemyMicroDuckVisuals = rivalVis;
+        rivalVis.root.scale.setScalar(s);
+        setRlRivalActive(true);
+        resetRlRivalAtPose(0, 0, 0);
+        setRlRivalPolicy('velocity');
+        setRlRivalCommand({ vx: 0.34, vy: 0, wz: 0 });
+        const initFrame = getRlRivalFrame();
+        if (initFrame) updateRealMicroDuckRivalVisuals(rivalVis, initFrame, true);
+        intruderRoot.add(rivalVis.root);
+        usingRealPhysics = true;
+      }
+    }
+    if (!usingRealPhysics) {
+      intruderRoot.add(createCloneMicroDuckMesh('#27272a', '#ef4444'));
+    }
+  } else if (species === 'orion') {
+    if (isOrionIkReady() && appState.builtinModelType !== 'orion') {
+      const orionVis = createDetachedOrionRivalVisuals(true);
+      if (orionVis) {
+        enemyOrionVisuals = orionVis;
+        orionVis.root.scale.setScalar(s);
+        resetOrionIk('stand');
+        setOrionSkill('trot');
+        setOrionCommand({ vx: 0.58, vy: 0, wz: 0 });
+        const initFrame = stepOrionIk(0.016, false, 0);
+        if (initFrame) updateDetachedOrionRivalVisuals(orionVis, initFrame);
+        intruderRoot.add(orionVis.root);
+        usingRealPhysics = true;
+      }
+    } else if (!isOrionIkReady()) {
+      void initOrionIkEngine().catch(() => {});
+    }
+    if (!usingRealPhysics) {
+      intruderRoot.add(buildFallbackVillainOrionMesh());
+    }
+  } else {
+    // jumper crab 22-DoF
+    if (isJumperRlReady() && appState.builtinModelType !== 'jumper') {
+      const jumperVis = createDetachedJumperRivalVisuals(true);
+      if (jumperVis) {
+        enemyJumperVisuals = jumperVis;
+        jumperVis.root.scale.setScalar(s);
+        resetJumperRl();
+        triggerJumperSkill('locomotion');
+        setJumperCommand({ vx: 0.56, vy: 0, wz: 0 });
+        const initFrame = stepJumperRl(0.016);
+        if (initFrame) updateDetachedJumperRivalVisuals(jumperVis, initFrame);
+        intruderRoot.add(jumperVis.root);
+        usingRealPhysics = true;
+      }
+    } else if (!isJumperRlReady()) {
+      void initJumperRlEngine().catch(() => {});
+    }
+    if (!usingRealPhysics) {
+      intruderRoot.add(buildFallbackVillainJumperMesh());
+    }
   }
 
-  cloneDuck.position.y = 2 * s;
-  intruderRoot.add(cloneDuck);
+  // Danger target chevron marker floating above the enemy's head
+  const dangerMarker = new THREE.Mesh(
+    new THREE.ConeGeometry(7 * s, 13 * s, 4),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  );
+  dangerMarker.name = 'enemyDangerMarker';
+  dangerMarker.rotation.x = Math.PI;
+  dangerMarker.position.set(0, (species === 'orion' ? 112 : species === 'jumper' ? 105 : 148) * s, 0);
+  intruderRoot.add(dangerMarker);
 
-  const ufoDisk = new THREE.Group();
-  ufoDisk.name = 'ufoDisk';
-  ufoDisk.scale.setScalar(s);
+  if (withUfo) {
+    const ufoDisk = new THREE.Group();
+    ufoDisk.name = 'ufoDisk';
+    ufoDisk.scale.setScalar(s);
+    const saucerMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.25, metalness: 0.85 });
+    const neonRimMat = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const domeMat = new THREE.MeshStandardMaterial({
+      color: 0x8b5cf6,
+      emissive: 0x6d28d9,
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
+    });
+    const saucerDisc = new THREE.Mesh(new THREE.CylinderGeometry(36, 44, 7, 24), saucerMat);
+    saucerDisc.position.y = -2;
+    const neonRim = new THREE.Mesh(new THREE.TorusGeometry(40, 2.5, 10, 28), neonRimMat);
+    neonRim.rotation.x = Math.PI / 2;
+    neonRim.position.y = -2;
+    const bottomDome = new THREE.Mesh(new THREE.SphereGeometry(14, 14, 10), domeMat);
+    bottomDome.position.y = -8;
+    ufoDisk.add(saucerDisc, neonRim, bottomDome);
+    intruderRoot.add(ufoDisk);
+  }
 
-  const saucerMat = new THREE.MeshStandardMaterial({
-    color: 0x334155,
-    roughness: 0.25,
-    metalness: 0.85,
-  });
-  const neonRimMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
-  const domeMat = new THREE.MeshStandardMaterial({
-    color: 0x8b5cf6,
-    emissive: 0x6d28d9,
-    emissiveIntensity: 0.65,
-    roughness: 0.2,
-  });
-
-  const saucerDisc = new THREE.Mesh(new THREE.CylinderGeometry(36, 44, 7, 24), saucerMat);
-  saucerDisc.position.y = -2;
-  const neonRim = new THREE.Mesh(new THREE.TorusGeometry(40, 2.5, 10, 28), neonRimMat);
-  neonRim.rotation.x = Math.PI / 2;
-  neonRim.position.y = -2;
-  const bottomDome = new THREE.Mesh(new THREE.SphereGeometry(14, 14, 10), domeMat);
-  bottomDome.position.y = -8;
-
-  ufoDisk.add(saucerDisc, neonRim, bottomDome);
-  intruderRoot.add(ufoDisk);
-
-  return intruderRoot;
+  return { root: intruderRoot, usingRealPhysics };
 }
 
 export function showWinnerVictoryBanner(x: number, y: number) {
@@ -528,7 +752,21 @@ function clearAllLaserBolts() {
   }
 }
 
+let lastTerritoryWeapon: AccessoryType | null = null;
+
 function disposeTerritoryDefense() {
+  const prevState = territoryState;
+  if (enemyMicroDuckVisuals) {
+    setRlRivalActive(false);
+    enemyMicroDuckVisuals = null;
+  }
+  enemyOrionVisuals = null;
+  enemyJumperVisuals = null;
+  if (enemyParachuteMesh && intruderDuckGroup) {
+    intruderDuckGroup.remove(enemyParachuteMesh);
+  }
+  disposeThreeGroup(enemyParachuteMesh);
+  enemyParachuteMesh = null;
   disposeThreeGroup(heroSwordGroup);
   heroSwordGroup = null;
   disposeThreeGroup(heroGunGroup);
@@ -536,43 +774,63 @@ function disposeTerritoryDefense() {
   disposeThreeGroup(intruderDuckGroup);
   intruderDuckGroup = null;
   clearAllLaserBolts();
+  clearTerritoryWeaponVfx();
   territoryState = null;
+
+  // Khôi phục đúng cài đặt vũ khí trong Tủ Phụ Kiện của người dùng (biến mất nếu không đeo vũ khí)
+  if (prevState) {
+    restoreSavedWeaponAccessory(false);
+  }
 }
 
-function spawnLaserBolt(
-  startX: number,
-  startY: number,
-  targetX: number,
-  targetY: number,
-  isFinisher: boolean
-) {
-  const s = appState.modelScale || 1.0;
-  const dx = targetX - startX;
-  const dy = targetY - startY;
-  const dist = Math.max(1, Math.hypot(dx, dy));
-  const speed = 940;
-  const vx = (dx / dist) * speed;
-  const vy = (dy / dist) * speed;
+function getWeaponCombatChoreography(weaponId: AccessoryType, isUfo: boolean): {
+  isRanged: boolean;
+  stopDist: number;
+  durationSec: number;
+  actionMarks: number[];
+} {
+  switch (weaponId) {
+    case 'weapon_ironman_gauntlet':
+      return { isRanged: true, stopDist: isUfo ? 245 : 195, durationSec: 2.3, actionMarks: [0.42, 0.98, 1.52] };
+    case 'weapon_web_shooter':
+      return { isRanged: true, stopDist: isUfo ? 235 : 185, durationSec: 2.2, actionMarks: [0.38, 0.92, 1.46] };
+    case 'weapon_mjolnir':
+      return { isRanged: true, stopDist: isUfo ? 240 : 175, durationSec: 2.5, actionMarks: [0.54, 1.16, 1.78] };
+    case 'weapon_cap_shield':
+      return { isRanged: true, stopDist: isUfo ? 230 : 155, durationSec: 2.25, actionMarks: [0.36, 0.94, 1.52] };
+    case 'weapon_thanos_gauntlet':
+      return { isRanged: true, stopDist: isUfo ? 250 : 205, durationSec: 2.6, actionMarks: [0.62, 1.28, 1.92] };
+    default:
+      // weapon_sword: cận chiến lao chém liên hoàn 3 nhát (nếu là UFO thì phóng sóng kiếm năng lượng tầm xa!)
+      return {
+        isRanged: isUfo,
+        stopDist: isUfo ? 225 : 82,
+        durationSec: 2.15,
+        actionMarks: [0.32, 0.86, 1.42],
+      };
+  }
+}
 
-  const boltGeo = new THREE.CylinderGeometry(1.8 * s, 1.8 * s, 22 * s, 8);
-  const boltMat = new THREE.MeshBasicMaterial({
-    color: isFinisher ? 0xfacc15 : 0x22d3ee,
-  });
-  const mesh = new THREE.Mesh(boltGeo, boltMat);
-  mesh.position.set(startX, -startY, 18);
-  mesh.rotation.z = Math.atan2(-vy, vx) - Math.PI / 2;
-  scene.add(mesh);
-
-  laserBolts.push({
-    mesh,
-    x: startX,
-    y: startY,
-    vx,
-    vy,
-    targetX,
-    targetY,
-    isFinisher,
-  });
+function getWeaponVisualTheme(weaponId: AccessoryType): {
+  boltColor: number;
+  finisherColor: number;
+  ringColor: number;
+  verb: string;
+} {
+  switch (weaponId) {
+    case 'weapon_ironman_gauntlet':
+      return { boltColor: 0x38bdf8, finisherColor: 0xfacc15, ringColor: 0x38bdf8, verb: 'bắn xung Repulsor' };
+    case 'weapon_web_shooter':
+      return { boltColor: 0xf8fafc, finisherColor: 0xe2e8f0, ringColor: 0xf8fafc, verb: 'phóng tơ nhện trói' };
+    case 'weapon_mjolnir':
+      return { boltColor: 0x60a5fa, finisherColor: 0xe0f2fe, ringColor: 0x38bdf8, verb: 'triệu hồi sấm sét Mjolnir' };
+    case 'weapon_cap_shield':
+      return { boltColor: 0xef4444, finisherColor: 0x3b82f6, ringColor: 0xef4444, verb: 'ném xoáy Khiên Vibranium' };
+    case 'weapon_thanos_gauntlet':
+      return { boltColor: 0xc084fc, finisherColor: 0xfef08a, ringColor: 0xc084fc, verb: 'búng tay 6 Đá Vô Cực' };
+    default:
+      return { boltColor: 0x22d3ee, finisherColor: 0xfacc15, ringColor: 0x22d3ee, verb: 'chém xoay Kiếm Năng Lượng' };
+  }
 }
 
 function isAnotherEffectBusyForTerritory(): boolean {
@@ -625,9 +883,7 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
 
   territoryCooldown = 190.0;
 
-  const chosenMode = forcedType ?? nextTerritoryMode;
-  nextTerritoryMode = chosenMode === 'sword' ? 'ufo' : 'sword';
-  const isUfo = chosenMode === 'ufo';
+  const isUfo = forcedType === 'ufo';
 
   const w = appState.W || window.innerWidth || 1920;
   const s = appState.modelScale || 1.0;
@@ -635,36 +891,92 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
   const skyHoverY = Math.max(140, floorY - 185 * s);
   const fromRight = Math.random() < 0.5;
 
-  const startX = fromRight ? w + 65 : -65;
-  const startY = isUfo ? skyHoverY : floorY;
   let targetX = fromRight
     ? Math.max(180, Math.min(w - 160, w * 0.72))
     : Math.max(160, Math.min(w - 180, w * 0.28));
   const targetY = isUfo ? skyHoverY : floorY;
   const fleeX = fromRight ? w + 100 : -100;
 
-  const minSep = isUfo ? 220 : 150;
+  const minSep = isUfo ? 220 : 185;
   if (Math.abs(targetX - appState.posX) < minSep) {
     targetX =
       appState.posX > w * 0.5
-        ? Math.max(160, appState.posX - (isUfo ? 260 : 230))
-        : Math.min(w - 160, appState.posX + (isUfo ? 260 : 230));
+        ? Math.max(160, appState.posX - (isUfo ? 260 : 255))
+        : Math.min(w - 160, appState.posX + (isUfo ? 260 : 255));
   }
 
-  if (isUfo) {
-    heroGunGroup = buildHeroGunMesh();
-    appState.avatarGroup.add(heroGunGroup);
-  } else {
-    heroSwordGroup = buildHeroSwordMesh();
-    appState.avatarGroup.add(heroSwordGroup);
-  }
+  // Random 1 trong 3 loài kẻ thù (MicroDuck ONNX / Orion Dog IK / Jumper Crab ONNX)
+  const speciesPool: TerritoryEnemySpecies[] = (['microduck', 'orion', 'jumper'] as TerritoryEnemySpecies[]).filter(
+    (sp) => sp !== lastEnemySpecies
+  );
+  const chosenSpecies = speciesPool[Math.floor(Math.random() * speciesPool.length)] || 'microduck';
+  lastEnemySpecies = chosenSpecies;
+  const enemyLabel =
+    chosenSpecies === 'orion'
+      ? 'Chó Robot Orion Hắc Ám'
+      : chosenSpecies === 'jumper'
+        ? 'Cua Robot Jumper Hắc Ám'
+        : 'Vịt MicroDuck Hắc Ám';
 
-  intruderDuckGroup = buildIntruderDuckMesh(isUfo);
+  // Random 1 trong 3 kiểu đổ bộ: đi bộ vào / nhảy dù từ máy bay / xuất hiện từ lỗ đen
+  const entryPool: TerritoryEntryMode[] = isUfo
+    ? ['walk_in']
+    : (['walk_in', 'airdrop_parachute', 'black_hole_portal'] as TerritoryEntryMode[]).filter(
+        (m) => m !== lastEntryMode
+      );
+  const chosenEntry = entryPool[Math.floor(Math.random() * entryPool.length)] || 'walk_in';
+  if (!isUfo) lastEntryMode = chosenEntry;
+
+  const startX =
+    chosenEntry === 'walk_in' ? (fromRight ? w + 65 : -65) : targetX;
+  const startY =
+    chosenEntry === 'airdrop_parachute'
+      ? Math.max(90, floorY - 410 * s)
+      : chosenEntry === 'black_hole_portal'
+        ? floorY - 58 * s
+        : targetY;
+  const entryDurationSec =
+    chosenEntry === 'airdrop_parachute' ? 2.15 : chosenEntry === 'black_hole_portal' ? 1.55 : 1.5;
+
+  // Random 1 trong 6 vũ khí 3D thật (đeo TẠM THỜI persist=false để không ghi đè cài đặt phụ kiện của người dùng!)
+  const previousWeaponId = getSavedWeaponAccessorySetting();
+  const weaponPool = WEAPON_ACCESSORY_IDS.filter((id) => id !== lastTerritoryWeapon);
+  const chosenWeapon =
+    weaponPool[Math.floor(Math.random() * weaponPool.length)] || WEAPON_ACCESSORY_IDS[0];
+  lastTerritoryWeapon = chosenWeapon;
+  equipAccessory3D(chosenWeapon, false, false);
+  const weaponMeta = getAccessoryCatalogItem(chosenWeapon);
+  const weaponTheme = getWeaponVisualTheme(chosenWeapon);
+  const combatChoreo = getWeaponCombatChoreography(chosenWeapon, isUfo);
+
+  const builtEnemy = buildEnemyVisualRoot(chosenSpecies, isUfo);
+  intruderDuckGroup = builtEnemy.root;
   intruderDuckGroup.position.set(startX, -startY, 12);
+  if (chosenEntry === 'black_hole_portal') {
+    intruderDuckGroup.scale.setScalar(0.05);
+  }
+  if (chosenEntry === 'airdrop_parachute') {
+    enemyParachuteMesh = buildEnemyTacticalParachuteMesh(s);
+    intruderDuckGroup.add(enemyParachuteMesh);
+    spawnAirdropPlaneFx(fromRight, Math.max(76, startY - 26 * s), w, 2.25, s);
+  } else if (chosenEntry === 'black_hole_portal') {
+    spawnBlackHolePortalFx(targetX, floorY - 78 * s, 1.75, s);
+  }
   scene.add(intruderDuckGroup);
 
   territoryState = {
     combatMode: isUfo ? 'ufo_gun' : 'sword',
+    enemySpecies: chosenSpecies,
+    enemyLabel,
+    enemyUsingRealPhysics: builtEnemy.usingRealPhysics,
+    entryMode: chosenEntry,
+    entryDurationSec,
+    weaponId: chosenWeapon,
+    previousWeaponId,
+    isRangedWeapon: combatChoreo.isRanged,
+    combatClipStarted: false,
+    combatDurationSec: combatChoreo.durationSec,
+    actionMarks: combatChoreo.actionMarks,
     phase: 'intruder_entering',
     timer: 0,
     startX,
@@ -676,6 +988,13 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
     floorY,
     fleeTargetX: fleeX,
     actionsDone: 0,
+    hitBounceY: 0,
+    hitBounceVy: 0,
+    hitRecoilTilt: 0,
+    hitShakeTimer: 0,
+    elimSmokeTimer: 0,
+    elimSlammed: false,
+    parachuteDetached: false,
   };
 
   appState.velX = 0;
@@ -684,11 +1003,16 @@ export function triggerTerritoryDefenseMode(manual = true, forcedType?: 'sword' 
   appState.setState('ALERT');
   appState.setExpression('surprised', 2.2);
   playDuckQuackSound(appState.posX);
-  spawnShockwave(appState.posX, appState.posY - 40, 0xef4444);
+  spawnShockwave(appState.posX, appState.posY - 40, weaponTheme.ringColor);
+  const entryText = isUfo
+    ? `cưỡi UFO xâm nhập`
+    : chosenEntry === 'airdrop_parachute'
+      ? `nhảy dù từ máy bay đổ bộ`
+      : chosenEntry === 'black_hole_portal'
+        ? `xé toạc Lỗ Đen bước ra`
+        : `đang đi bộ xâm phạm`;
   speak(
-    isUfo
-      ? '[BÁO ĐỘNG ĐĨA BAY!] Vịt lạ cưỡi UFO bay vào lãnh thổ! Rút Súng Laser bắn hạ ngay!'
-      : '[BÁO ĐỘNG LÃNH THỔ!] Phát hiện vịt lạ xâm nhập màn hình! Rút Kiếm Cyber ra đuổi ngay!'
+    `[BÁO ĐỘNG LÃNH THỔ!] ${enemyLabel} vừa ${entryText}! Rút ngẫu nhiên ${weaponMeta.shortLabel} ra ${weaponTheme.verb} tiêu diệt ngay!`
   );
 }
 
@@ -704,20 +1028,30 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
   const isUfo = st.combatMode === 'ufo_gun';
   st.timer += delta;
 
-  // Cập nhật các tia đạn Laser bay vào UFO
+  // Cập nhật các tia/đòn vũ khí bay vào kẻ địch
   for (let i = laserBolts.length - 1; i >= 0; i--) {
     const b = laserBolts[i];
     b.x += b.vx * delta;
     b.y += b.vy * delta;
     b.mesh.position.set(b.x, -b.y, 18);
+    if (b.spinZ) {
+      b.mesh.rotation.z += b.spinZ * delta;
+      b.mesh.rotation.x += b.spinZ * 0.4 * delta;
+    }
 
-    const hitTargetY = st.intruderY - 20 * s;
-    const distToUfo = Math.hypot(b.x - st.intruderX, b.y - hitTargetY);
-    if (distToUfo <= 38 * s || b.x < -120 || b.x > (appState.W || 1920) + 120 || b.y < -120) {
+    const hitTargetY = isUfo ? st.intruderY - 20 * s : st.intruderY - 58 * s;
+    const distToTarget = Math.hypot(b.x - st.intruderX, b.y - hitTargetY);
+    if (distToTarget <= 40 * s || b.x < -120 || b.x > (appState.W || 1920) + 120 || b.y < -120) {
       const impactDir = st.intruderX >= appState.posX ? 1 : -1;
-      spawnParticles(b.x, b.y, b.isFinisher ? 18 : 11, b.isFinisher ? 0xfacc15 : 0x38bdf8);
-      spawnShockwave(st.intruderX, hitTargetY, b.isFinisher ? 0xf97316 : 0x22d3ee);
-      st.intruderX += impactDir * (b.isFinisher ? 52 : 28);
+      if (st.weaponId === 'weapon_thanos_gauntlet') {
+        [0xc084fc, 0x38bdf8, 0xf87171, 0xfb923c, 0x4ade80, 0xfef08a].forEach((c) =>
+          spawnParticles(b.x, b.y, b.isFinisher ? 4 : 2, c)
+        );
+      } else {
+        spawnParticles(b.x, b.y, b.isFinisher ? 18 : 11, b.hitColor);
+      }
+      spawnShockwave(st.intruderX, hitTargetY, b.ringColor);
+      st.intruderX += impactDir * (b.isFinisher ? 56 : 30);
       scene.remove(b.mesh);
       b.mesh.geometry.dispose();
       (b.mesh.material as THREE.Material).dispose();
@@ -725,18 +1059,114 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
     }
   }
 
+  const applyIntruderImpact = (knockDir: number, heavy: boolean, liftUp = 0) => {
+    st.intruderX += knockDir * (heavy ? 76 : 36);
+    st.hitRecoilTilt = -knockDir * (heavy ? 0.68 : 0.36);
+    st.hitShakeTimer = heavy ? 0.38 : 0.2;
+    if (liftUp > 0) {
+      st.hitBounceVy = Math.max(st.hitBounceVy, liftUp * 7.2);
+    }
+    playHeadbuttBonkSound(st.intruderX, heavy);
+    if (heavy) {
+      playLandSound(st.intruderX);
+      playStartledSquawkSound(st.intruderX);
+    }
+  };
+
+  stepTerritoryWeaponVfx(delta, elapsed, {
+    heroX: appState.posX,
+    heroY: appState.posY,
+    intruderX: st.intruderX,
+    intruderY: st.intruderY,
+    scale: s,
+    onImpact: applyIntruderImpact,
+  });
+
+  // Cập nhật vật lý giật lùi / bật văng trên không của kẻ địch khi trúng đòn Avengers
+  if (st.hitBounceY > 0 || st.hitBounceVy > 0) {
+    st.hitBounceY += st.hitBounceVy * delta;
+    st.hitBounceVy -= 1150 * delta;
+    if (st.hitBounceY <= 0) {
+      st.hitBounceY = 0;
+      st.hitBounceVy = 0;
+    }
+  }
+  st.hitRecoilTilt = THREE.MathUtils.lerp(st.hitRecoilTilt, 0, Math.min(1, delta * 9.5));
+  if (st.hitShakeTimer > 0) {
+    st.hitShakeTimer = Math.max(0, st.hitShakeTimer - delta);
+  }
+
+  // Cập nhật di chuyển ONNX/IK thật cho kẻ thù (MicroDuck / Orion / Jumper)
+  if (st.enemyUsingRealPhysics && st.phase !== 'winner_celebration') {
+    const enemyWalking = st.phase === 'intruder_entering' && st.entryMode === 'walk_in';
+    if (enemyMicroDuckVisuals) {
+      if (appState.builtinModelType !== 'microduck') {
+        stepMicroDuckRl(delta, false);
+      }
+      setRlRivalPolicy(enemyWalking ? 'velocity' : 'stand');
+      setRlRivalCommand({ vx: enemyWalking ? 0.34 : 0, vy: 0, wz: 0 });
+      const rf = getRlRivalFrame();
+      if (rf) updateRealMicroDuckRivalVisuals(enemyMicroDuckVisuals, rf, true);
+    } else if (enemyOrionVisuals && appState.builtinModelType !== 'orion') {
+      setOrionSkill(enemyWalking ? 'trot' : 'stand');
+      setOrionCommand({ vx: enemyWalking ? 0.58 : 0, vy: 0, wz: 0 });
+      const of = stepOrionIk(delta, false, 0);
+      if (of) updateDetachedOrionRivalVisuals(enemyOrionVisuals, of);
+    } else if (enemyJumperVisuals && appState.builtinModelType !== 'jumper') {
+      if (enemyWalking) {
+        triggerJumperSkill('locomotion');
+        setJumperCommand({ vx: 0.56, vy: 0, wz: 0 });
+      } else {
+        setJumperCommand({ vx: 0, vy: 0, wz: 0 });
+      }
+      const jf = stepJumperRl(delta);
+      if (jf) updateDetachedJumperRivalVisuals(enemyJumperVisuals, jf);
+    }
+  }
+
   if (intruderDuckGroup) {
     const hoverBob = isUfo ? Math.sin(elapsed * 5.2) * 8 * s : 0;
-    intruderDuckGroup.position.set(st.intruderX, -(st.intruderY + hoverBob), 12);
-    const legL = intruderDuckGroup.getObjectByName('legL');
-    const legR = intruderDuckGroup.getObjectByName('legR');
-    if (!isUfo && (st.phase === 'intruder_entering' || st.phase === 'intruder_fleeing')) {
-      const stride = Math.sin(elapsed * (st.phase === 'intruder_fleeing' ? 24 : 15)) * 0.58;
+    const shakeX = st.hitShakeTimer > 0 ? Math.sin(elapsed * 95) * 9 * s * (st.hitShakeTimer / 0.35) : 0;
+    intruderDuckGroup.position.set(
+      st.intruderX + shakeX,
+      -(st.intruderY + hoverBob - st.hitBounceY * s),
+      12
+    );
+    if (st.phase !== 'enemy_eliminated') {
+      intruderDuckGroup.rotation.z = st.hitRecoilTilt;
+    }
+
+    // Fallback gait animation when using procedural enemy mesh
+    if (!st.enemyUsingRealPhysics) {
+      const walkingNow = st.phase === 'intruder_entering' && st.entryMode === 'walk_in';
+      const stride = walkingNow ? Math.sin(elapsed * 16) * 0.58 : 0;
+      const legL = intruderDuckGroup.getObjectByName('legL');
+      const legR = intruderDuckGroup.getObjectByName('legR');
       if (legL) legL.rotation.x = stride;
       if (legR) legR.rotation.x = -stride;
-    } else {
-      if (legL) legL.rotation.x = 0;
-      if (legR) legR.rotation.x = 0;
+
+      const legFL = intruderDuckGroup.getObjectByName('legFL');
+      const legFR = intruderDuckGroup.getObjectByName('legFR');
+      const legBL = intruderDuckGroup.getObjectByName('legBL');
+      const legBR = intruderDuckGroup.getObjectByName('legBR');
+      if (legFL) legFL.rotation.z = stride;
+      if (legBR) legBR.rotation.z = stride;
+      if (legFR) legFR.rotation.z = -stride;
+      if (legBL) legBL.rotation.z = -stride;
+
+      for (let ci = 0; ci < 6; ci++) {
+        const cLeg = intruderDuckGroup.getObjectByName(`crabLeg${ci}`);
+        if (cLeg) cLeg.rotation.y = (ci % 2 === 0 ? 1 : -1) * stride * 0.6;
+      }
+    }
+
+    const marker = intruderDuckGroup.getObjectByName('enemyDangerMarker');
+    if (marker) {
+      marker.visible = st.phase !== 'enemy_eliminated';
+      marker.rotation.y += delta * 4.5;
+    }
+    if (enemyParachuteMesh && !st.parachuteDetached) {
+      enemyParachuteMesh.rotation.z = Math.sin(elapsed * 4.5) * 0.16;
     }
     if (isUfo) {
       const ufoDisk = intruderDuckGroup.getObjectByName('ufoDisk');
@@ -745,24 +1175,67 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
   }
 
   if (st.phase === 'intruder_entering') {
-    const p = Math.min(1, st.timer / 1.3);
-    st.intruderX = st.startX + (st.intrudeTargetX - st.startX) * p;
-    st.intruderY = st.startY + (st.intrudeTargetY - st.startY) * p;
-    if (intruderDuckGroup) {
-      intruderDuckGroup.rotation.y = st.intrudeTargetX >= st.startX ? 0.55 : -0.55;
+    const p = Math.min(1, st.timer / st.entryDurationSec);
+    if (st.entryMode === 'airdrop_parachute') {
+      // Nhảy dù lượn từ máy bay xuống đất
+      const easeOut = 1 - Math.pow(1 - p, 1.45);
+      st.intruderX = st.intrudeTargetX + Math.sin(p * Math.PI * 2.5) * 28 * s * (1 - p);
+      st.intruderY = THREE.MathUtils.lerp(st.startY, st.intrudeTargetY, easeOut);
+      if (intruderDuckGroup) {
+        intruderDuckGroup.rotation.y = appState.posX >= st.intruderX ? 0.72 : -0.72;
+      }
+      if (p >= 0.96 && enemyParachuteMesh && !st.parachuteDetached) {
+        st.parachuteDetached = true;
+        intruderDuckGroup?.remove(enemyParachuteMesh);
+        disposeThreeGroup(enemyParachuteMesh);
+        enemyParachuteMesh = null;
+        playLandSound(st.intruderX);
+        spawnShockwave(st.intruderX, st.floorY, 0xef4444);
+        spawnParticles(st.intruderX, st.floorY - 10, 12, 0x94a3b8);
+      }
+    } else if (st.entryMode === 'black_hole_portal') {
+      // Phóng ra từ hố đen không-thời gian 3D rồi đáp sàn
+      const emergeP = Math.min(1, p / 0.72);
+      const jumpArc = Math.sin(emergeP * Math.PI) * 58 * s;
+      st.intruderX = st.intrudeTargetX;
+      st.intruderY = THREE.MathUtils.lerp(st.startY, st.intrudeTargetY, emergeP) - jumpArc;
+      if (intruderDuckGroup) {
+        intruderDuckGroup.scale.setScalar(0.08 + 0.92 * Math.min(1, emergeP * 1.35));
+        intruderDuckGroup.rotation.y = appState.posX >= st.intruderX ? 0.72 : -0.72;
+      }
+      if (emergeP >= 0.98 && st.actionsDone === 0) {
+        st.actionsDone = 1;
+        playLandSound(st.intruderX);
+        spawnShockwave(st.intruderX, st.floorY, 0xa855f7);
+      }
+    } else {
+      // Đi bộ vào từ mép màn hình bằng bước chân ONNX/IK thật
+      st.intruderX = st.startX + (st.intrudeTargetX - st.startX) * p;
+      st.intruderY = st.startY + (st.intrudeTargetY - st.startY) * p;
+      if (intruderDuckGroup) {
+        const moveRight = st.intrudeTargetX >= st.startX;
+        intruderDuckGroup.rotation.y = st.enemySpecies === 'orion' ? (moveRight ? 0 : Math.PI) : moveRight ? 1.15 : -1.15;
+      }
     }
+
     appState.posY += (st.floorY - appState.posY) * Math.min(1, delta * 8);
     appState.walkDir = st.intruderX >= appState.posX ? 1 : -1;
     appState.setState('ALERT');
-    if (heroSwordGroup) {
-      heroSwordGroup.rotation.z = -0.35 + Math.sin(elapsed * 8) * 0.12;
-    }
-    if (heroGunGroup) {
-      heroGunGroup.rotation.x = -0.55;
-    }
-    if (st.timer >= 1.3) {
+
+    if (st.timer >= st.entryDurationSec) {
+      if (enemyParachuteMesh && !st.parachuteDetached) {
+        st.parachuteDetached = true;
+        intruderDuckGroup?.remove(enemyParachuteMesh);
+        disposeThreeGroup(enemyParachuteMesh);
+        enemyParachuteMesh = null;
+      }
+      if (intruderDuckGroup) {
+        intruderDuckGroup.scale.setScalar(1);
+      }
+      st.intruderY = st.intrudeTargetY;
       st.phase = 'hero_charging';
       st.timer = 0;
+      st.actionsDone = 0;
       playWhooshSound(appState.posX);
     }
     return true;
@@ -771,7 +1244,7 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
   if (st.phase === 'hero_charging') {
     const dx = st.intruderX - appState.posX;
     const dist = Math.abs(dx);
-    const stopDist = isUfo ? 240 : 76;
+    const stopDist = getWeaponCombatChoreography(st.weaponId, isUfo).stopDist;
     appState.walkDir = dx >= 0 ? 1 : -1;
     appState.setState('WALKING');
     if (dist > stopDist) {
@@ -781,16 +1254,11 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
     if (intruderDuckGroup) {
       intruderDuckGroup.rotation.y = appState.posX >= st.intruderX ? 0.55 : -0.55;
     }
-    if (heroSwordGroup) {
-      heroSwordGroup.rotation.z = -0.6 + Math.sin(elapsed * 18) * 0.16;
-    }
-    if (heroGunGroup) {
-      heroGunGroup.rotation.x = -0.68;
-    }
     if (dist <= stopDist + 6 || st.timer >= 2.0) {
       st.phase = 'combat_action';
       st.timer = 0;
       st.actionsDone = 0;
+      st.combatClipStarted = false;
     }
     return true;
   }
@@ -798,104 +1266,250 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
   if (st.phase === 'combat_action') {
     const dir = st.intruderX >= appState.posX ? 1 : -1;
     appState.walkDir = dir;
-    appState.setState('PUSHING');
 
-    const actionMarks = [0.15, 0.62, 1.08];
-    if (!isUfo) {
-      if (heroSwordGroup) {
-        heroSwordGroup.rotation.z = 0.7 + Math.sin(st.timer * 18) * 1.1;
-        const arc = heroSwordGroup.getObjectByName('slashArc');
-        if (arc) {
-          arc.visible = true;
-          arc.rotation.z += delta * 22;
-        }
+    const wTheme = getWeaponVisualTheme(st.weaponId);
+    const wMeta = getAccessoryCatalogItem(st.weaponId);
+
+    // Chạy đúng hoạt ảnh chiến đấu toàn thân 3D + khởi động vòng hào quang/tụ lực chuẩn Avengers!
+    if (!st.combatClipStarted) {
+      st.combatClipStarted = true;
+      appState.setState('IDLE');
+      const clipId = WEAPON_TO_CLIP_MAP[st.weaponId];
+      if (clipId) {
+        playClip(clipId, { durationSec: st.combatDurationSec, useClipAudio: true });
       }
+      spawnHeroChargeAuraFx(wTheme.boltColor, wTheme.finisherColor, st.combatDurationSec + 0.15, s);
+      playAlertBeep(appState.posX);
 
+      if (st.weaponId === 'weapon_ironman_gauntlet') {
+        spawnIronManChargeFx(dir, st.actionMarks[0] + 0.08, s);
+      } else if (st.weaponId === 'weapon_mjolnir') {
+        spawnThorStormCloudFx(st.combatDurationSec + 0.35, s);
+      } else if (st.weaponId === 'weapon_thanos_gauntlet') {
+        spawnThanosOrbitingStonesFx(st.combatDurationSec + 0.1, s);
+      }
+    }
+
+    // Quay mặt về phía kẻ địch trong lúc thi triển hoạt ảnh vũ khí
+    appState.facingAngle = THREE.MathUtils.lerp(
+      appState.facingAngle,
+      dir * 0.55,
+      Math.min(1, delta * 12)
+    );
+
+    const actionMarks = st.actionMarks;
+    const muzzleX = appState.posX + dir * 30 * s;
+    const muzzleY = appState.posY - 82 * s;
+    const aimY = isUfo ? st.intruderY - 22 * s : st.intruderY - 62 * s;
+
+    if (!st.isRangedWeapon) {
+      // Cận chiến (Kiếm Năng Lượng): lao chém neon trăng khuyết + Omega X-Slash kết liễu!
       if (st.actionsDone < actionMarks.length && st.timer >= actionMarks[st.actionsDone]) {
+        const strikeIdx = st.actionsDone;
         st.actionsDone++;
-        const isFinisher = st.actionsDone === 3;
-        const hitX = (appState.posX + st.intruderX) * 0.5;
-        const hitY = st.floorY - 72 * s;
+        const isFinisher = st.actionsDone === actionMarks.length;
+        triggerWeaponAction3D(false);
         playWhooshSound(appState.posX);
-        spawnParticles(hitX, hitY, isFinisher ? 18 : 11, isFinisher ? 0xfacc15 : 0x38bdf8);
-        spawnShockwave(st.intruderX, st.floorY - 64 * s, isFinisher ? 0xf97316 : 0x22d3ee);
-        st.intruderX += dir * (isFinisher ? 68 : 36);
-        appState.squashX = 1.18;
-        appState.squashY = 0.86;
+        spawnCyberSwordSlashFx(muzzleX, muzzleY, st.intruderX, aimY, strikeIdx, isFinisher, false, s);
+        applyIntruderImpact(dir, isFinisher, isFinisher ? 52 : 20);
+        appState.squashX = isFinisher ? 1.24 : 1.18;
+        appState.squashY = isFinisher ? 0.80 : 0.86;
       }
 
-      if (st.timer >= 1.08) {
-        const jumpP = Math.min(1, (st.timer - 1.08) / 0.42);
-        appState.posY = st.floorY - Math.sin(jumpP * Math.PI) * 44;
+      const finStart = actionMarks[actionMarks.length - 1] - 0.14;
+      if (st.timer >= finStart && st.timer <= finStart + 0.56) {
+        const jumpP = Math.min(1, (st.timer - finStart) / 0.56);
+        appState.posY = st.floorY - Math.sin(jumpP * Math.PI) * 58;
       } else {
         appState.posY = st.floorY;
       }
     } else {
-      // Bắn 3 phát súng Laser lên đĩa bay UFO
-      appState.posY = st.floorY;
-      const recoil = Math.max(0, Math.sin(st.timer * 14)) * 0.14;
-      if (heroGunGroup) {
-        heroGunGroup.rotation.x = -0.78 - recoil;
+      // Hiệu ứng bay/lơ lửng điện ảnh cho Iron Man, Thor Mjolnir & Thanos
+      if (
+        st.weaponId === 'weapon_ironman_gauntlet' ||
+        st.weaponId === 'weapon_mjolnir' ||
+        st.weaponId === 'weapon_thanos_gauntlet'
+      ) {
+        const hoverEnv = Math.sin(Math.min(1, st.timer / st.combatDurationSec) * Math.PI);
+        const liftPx = st.weaponId === 'weapon_mjolnir' ? 38 : st.weaponId === 'weapon_thanos_gauntlet' ? 28 : 22;
+        appState.posY = st.floorY - hoverEnv * liftPx * s;
+      } else {
+        appState.posY = st.floorY;
       }
 
       if (st.actionsDone < actionMarks.length && st.timer >= actionMarks[st.actionsDone]) {
+        const strikeIdx = st.actionsDone;
         st.actionsDone++;
-        const isFinisher = st.actionsDone === 3;
-        const muzzleX = appState.posX + dir * 24 * s;
-        const muzzleY = appState.posY - 82 * s;
+        const isFinisher = st.actionsDone === actionMarks.length;
+        triggerWeaponAction3D(false);
         playWhooshSound(appState.posX);
-        spawnParticles(muzzleX, muzzleY, 6, isFinisher ? 0xfacc15 : 0x22d3ee);
-        spawnLaserBolt(muzzleX, muzzleY, st.intruderX, st.intruderY - 18 * s, isFinisher);
-        appState.squashX = 0.9;
-        appState.squashY = 1.12;
+
+        if (st.weaponId === 'weapon_ironman_gauntlet') {
+          spawnIronManRepulsorBeamFx(muzzleX, muzzleY, st.intruderX, aimY, isFinisher, s);
+          applyIntruderImpact(dir, isFinisher, isFinisher ? 44 : 16);
+        } else if (st.weaponId === 'weapon_mjolnir') {
+          spawnThorLightningStrikeFx(appState.posX, appState.posY, st.intruderX, aimY, isFinisher, s);
+          applyIntruderImpact(dir, isFinisher, isFinisher ? 60 : 28);
+        } else if (st.weaponId === 'weapon_cap_shield') {
+          spawnCapShieldBoomerangFx(muzzleX, muzzleY, st.intruderX, aimY, isFinisher, s, applyIntruderImpact);
+        } else if (st.weaponId === 'weapon_web_shooter') {
+          spawnSpiderWebAttackFx(muzzleX, muzzleY, st.intruderX, aimY, isFinisher, s);
+          applyIntruderImpact(dir, isFinisher, isFinisher ? 56 : 18);
+        } else if (st.weaponId === 'weapon_thanos_gauntlet') {
+          spawnThanosInfinityStrikeFx(muzzleX, muzzleY, st.intruderX, aimY, isFinisher, s);
+          applyIntruderImpact(dir, isFinisher, isFinisher ? 64 : 24);
+        } else {
+          // Kiếm Năng Lượng đấu UFO: phóng sóng chém trăng khuyết + Omega X-Slash lên trời!
+          spawnCyberSwordSlashFx(muzzleX, muzzleY, st.intruderX, aimY, strikeIdx, isFinisher, true, s);
+          applyIntruderImpact(dir, isFinisher, isFinisher ? 48 : 22);
+        }
+
+        appState.squashX = isFinisher ? 0.84 : 0.9;
+        appState.squashY = isFinisher ? 1.2 : 1.12;
       }
     }
 
-    if (st.timer >= 1.55) {
+    if (st.timer >= st.combatDurationSec) {
       appState.posY = st.floorY;
-      if (heroSwordGroup) {
-        const arc = heroSwordGroup.getObjectByName('slashArc');
-        if (arc) arc.visible = false;
-      }
-      st.phase = 'intruder_fleeing';
+      st.phase = 'enemy_eliminated';
       st.timer = 0;
-      playDuckQuackSound(st.intruderX);
+      st.elimSmokeTimer = 0;
+      st.elimSlammed = false;
+      playStartledSquawkSound(st.intruderX);
+      playLandSound(st.intruderX);
+      const elimLineMap: Partial<Record<AccessoryType, string>> = {
+        weapon_ironman_gauntlet: `Unibeam Iron Man sấy cháy đen thui ${st.enemyLabel} rồi tan thành khói!`,
+        weapon_mjolnir: `Sét Bifrost Mjolnir đánh giật cháy đen thui ${st.enemyLabel} bốc khói!`,
+        weapon_cap_shield: `Khiên Vibranium đập lật nhào ${st.enemyLabel}, cháy đen thui rồi biến mất!`,
+        weapon_web_shooter: `Kén tơ nhện quật sầm ${st.enemyLabel} xuống sàn, đen thui bốc khói tan biến!`,
+        weapon_thanos_gauntlet: `Cú búng tay Vô Cực hóa tro đen thui ${st.enemyLabel} tan biến vào hư không!`,
+        weapon_sword: `Omega X-Slash chém gục ${st.enemyLabel}, bùng lửa cháy đen rồi biến mất!`,
+      };
       speak(
-        isUfo
-          ? 'Bắn trúng 3 phát Laser! Đĩa bay xì khói đang tháo chạy khỏi bầu trời!'
-          : 'Quạc quạc! Vịt xâm phạm trúng 3 nhát kiếm đang hoảng hốt bỏ chạy rồi!'
+        elimLineMap[st.weaponId] ||
+          `${wMeta.shortLabel} đã tiêu diệt cháy đen thui ${st.enemyLabel}!`
       );
     }
     return true;
   }
 
-  if (st.phase === 'intruder_fleeing') {
-    const fleeDir = st.fleeTargetX >= st.intruderX ? 1 : -1;
-    st.intruderX += fleeDir * (isUfo ? 580 : 540) * delta;
-    if (isUfo) {
-      st.intruderY = Math.max(40, st.intruderY - 75 * delta);
-    }
+  if (st.phase === 'enemy_eliminated') {
+    const elimDur = 1.65;
+    const ep = Math.min(1, st.timer / elimDur);
+    const knockDir = st.intruderX >= appState.posX ? 1 : -1;
+    const isSnap = st.weaponId === 'weapon_thanos_gauntlet';
+
+    // Hoạt ảnh tiêu diệt riêng biệt theo từng vũ khí trên chính cơ thể kẻ thù!
+    let electricFlash: number | null = null;
     if (intruderDuckGroup) {
-      intruderDuckGroup.rotation.y += delta * 14;
-    }
-    if (!isUfo && st.timer < 0.7) {
-      appState.walkDir = fleeDir;
-      appState.posX += fleeDir * 170 * delta;
-      appState.setState('WALKING');
-    } else {
-      appState.setState('WAVING');
-    }
-    if (heroSwordGroup) {
-      heroSwordGroup.rotation.z = -0.35 + Math.sin(elapsed * 20) * 0.35;
-    }
-    if (heroGunGroup) {
-      heroGunGroup.rotation.x = -0.45 + Math.sin(elapsed * 12) * 0.1;
+      if (st.weaponId === 'weapon_ironman_gauntlet') {
+        // Sấy Unibeam: quay cuồng đẩy lùi trong khói đen
+        st.intruderX += knockDir * 95 * delta * (1 - ep);
+        intruderDuckGroup.rotation.y += delta * 18;
+        intruderDuckGroup.rotation.z = knockDir * Math.sin(ep * Math.PI) * 0.65;
+      } else if (st.weaponId === 'weapon_mjolnir') {
+        // Sét giật điện: lơ lửng rung cực mạnh + chớp điện xanh-trắng rồi rớt cháy đen
+        if (ep < 0.55) {
+          st.hitBounceY = 34 + Math.sin(elapsed * 65) * 8;
+          st.hitShakeTimer = 0.25;
+          electricFlash = Math.sin(elapsed * 75) > 0 ? 0xe0f2fe : 0x070709;
+        } else {
+          st.hitBounceY = Math.max(0, st.hitBounceY - 190 * delta);
+          intruderDuckGroup.rotation.z = THREE.MathUtils.lerp(intruderDuckGroup.rotation.z, knockDir * 1.45, delta * 9);
+        }
+      } else if (st.weaponId === 'weapon_cap_shield') {
+        // Khiên đập lật nhào 720° rồi đập lưng xuống đất
+        if (ep < 0.55) {
+          const arc = ep / 0.55;
+          st.intruderX += knockDir * 135 * delta;
+          st.hitBounceY = Math.sin(arc * Math.PI) * 95;
+          intruderDuckGroup.rotation.z = -knockDir * arc * Math.PI * 3.5;
+        } else {
+          st.hitBounceY = 0;
+          if (!st.elimSlammed) {
+            st.elimSlammed = true;
+            playHeadbuttBonkSound(st.intruderX, true);
+            spawnShockwave(st.intruderX, st.floorY, 0x18181b);
+          }
+          intruderDuckGroup.rotation.z = knockDir * Math.PI * 0.5;
+        }
+      } else if (st.weaponId === 'weapon_web_shooter') {
+        // Kén tơ kéo bổng quay mòng rồi quật sầm xuống sàn
+        if (ep < 0.45) {
+          const u = ep / 0.45;
+          st.hitBounceY = u * 115;
+          intruderDuckGroup.rotation.y += delta * 24;
+          intruderDuckGroup.rotation.z = Math.sin(elapsed * 20) * 0.45;
+        } else {
+          const u = Math.min(1, (ep - 0.45) / 0.18);
+          st.hitBounceY = (1 - u) * 115;
+          if (u >= 1 && !st.elimSlammed) {
+            st.elimSlammed = true;
+            playLandSound(st.intruderX);
+            playHeadbuttBonkSound(st.intruderX, true);
+            spawnShockwave(st.intruderX, st.floorY, 0xf8fafc);
+          }
+          intruderDuckGroup.scale.set(1.22, Math.max(0.22, 1 - u * 0.65), 1.22);
+        }
+      } else if (st.weaponId === 'weapon_thanos_gauntlet') {
+        // Cú Búng Tay: lơ lửng đông cứng, đen thui rồi kéo giãn tan thành tro bay lên
+        st.hitBounceY = 18 + ep * 52;
+        st.hitShakeTimer = 0.2;
+        intruderDuckGroup.rotation.y += delta * 2.5;
+      } else {
+        // Kiếm X-Slash: khựng anime 0.25s -> lật gục cháy đen
+        if (ep < 0.22) {
+          st.hitShakeTimer = 0.2;
+        } else {
+          const u = (ep - 0.22) / 0.78;
+          st.intruderX += knockDir * 70 * delta * (1 - u);
+          intruderDuckGroup.rotation.z = -knockDir * Math.min(1.5, u * 2.4);
+          intruderDuckGroup.rotation.y += delta * 8 * (1 - u);
+        }
+      }
+
+      // Hiệu ứng cháy ĐEN THUI và mờ dần biến mất!
+      const charFactor = Math.min(1, ep * 2.2);
+      const fadeOpacity = ep < 0.56 ? 1 : Math.max(0, 1 - (ep - 0.56) / 0.44);
+      applyCharredBlackVisual(intruderDuckGroup, charFactor, fadeOpacity, electricFlash);
+
+      if (ep >= 0.58) {
+        const vanishU = (ep - 0.58) / 0.42;
+        const shrink = Math.max(0.04, 1 - vanishU * 0.92);
+        if (st.weaponId === 'weapon_web_shooter' && st.elimSlammed) {
+          intruderDuckGroup.scale.set(1.2 * shrink, 0.32 * shrink, 1.2 * shrink);
+        } else if (isSnap) {
+          intruderDuckGroup.scale.set(shrink * 0.85, shrink * 1.25, shrink * 0.85);
+        } else {
+          intruderDuckGroup.scale.setScalar(shrink);
+        }
+      }
     }
 
-    if (st.timer >= 1.5) {
+    // Khói đen đặc + than hồng / bụi tro Thanos bốc liên tục cho tới khi biến mất
+    st.elimSmokeTimer += delta;
+    if (st.elimSmokeTimer >= 0.14) {
+      st.elimSmokeTimer = 0;
+      spawnCharredSmokeAndEmbers(st.intruderX, st.intruderY - st.hitBounceY * s, s, isSnap);
+    }
+
+    appState.setState('WAVING');
+
+    if (st.timer >= elimDur) {
+      // Màn khói đen cuối cùng khi kẻ thù biến mất hoàn toàn
+      spawnCharredSmokeAndEmbers(st.intruderX, st.intruderY, s * 1.25, isSnap);
+      spawnShockwave(st.intruderX, st.intruderY - 35 * s, 0x18181b);
+      if (enemyMicroDuckVisuals) {
+        setRlRivalActive(false);
+        enemyMicroDuckVisuals = null;
+      }
+      enemyOrionVisuals = null;
+      enemyJumperVisuals = null;
       disposeThreeGroup(intruderDuckGroup);
       intruderDuckGroup = null;
       clearAllLaserBolts();
+      // Tiêu diệt xong -> lập tức cất vũ khí tạm, khôi phục đúng theo cài đặt trong Tủ Phụ Kiện!
+      restoreSavedWeaponAccessory(false);
       st.phase = 'winner_celebration';
       st.timer = 0;
 
@@ -905,7 +1519,8 @@ function stepTerritoryDefense(delta: number, elapsed: number): boolean {
       appState.changeMood(8);
       appState.setExpression('happy', 3.5);
       appState.setState('DANCING');
-      speak('WINNER! Đã đánh đuổi vịt xâm phạm bảo vệ lãnh thổ thành công!');
+      const winWeapon = getAccessoryCatalogItem(st.weaponId);
+      speak(`WINNER! Đã dùng ${winWeapon.shortLabel} tiêu diệt ${st.enemyLabel}, bảo vệ lãnh thổ thành công!`);
     }
     return true;
   }
@@ -936,6 +1551,7 @@ export function isGooseModeActive(): boolean {
 export function hasRhythmGooseVisuals(): boolean {
   return (
     territoryState !== null ||
+    hasActiveTerritoryWeaponVfx() ||
     footprints.length > 0 ||
     laserBolts.length > 0 ||
     intruderDuckGroup !== null ||
@@ -1128,7 +1744,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
     }
   }
 
-  // 6. Điều phối Bảo vệ Lãnh thổ (Đấu kiếm đuổi vịt xâm phạm)
+  // 6. Điều phối Bảo vệ Lãnh thổ (Random vũ khí 3D + hoạt ảnh chiến đấu)
   stepTerritoryDefense(delta, elapsed);
 }
 

@@ -7,7 +7,11 @@ import { playHappyChirpSound } from '../core/soundFx';
 import { camera, getRenderViewport } from '../core/scene';
 import { DragSample, DesktopState } from '../core/types';
 import { spawnParticles, clearLadder, showParachute } from '../core/particles';
-import { triggerBlackHoleTeleport, setIgnoreWindowCollision } from '../physics/physics';
+import {
+  igniteBackJetpackLateralBoost,
+  triggerBlackHoleTeleport,
+  setIgnoreWindowCollision,
+} from '../physics/physics';
 import {
   leftTelemetryPanel,
   rightActionPanel,
@@ -21,9 +25,19 @@ import {
   speakMessage,
   triggerHeadpat,
   toggleBubbleVisibility,
+  openWeatherDashboardFromSkyProp,
+  openRemindersDashboardFromSpirit,
   saveStudioConfigToSqlite,
   syncHitboxToRust,
 } from './ui';
+import {
+  hitTestWeatherMascotProp,
+  hitTestWeatherSkyProp,
+  setWeatherMascotHovered,
+  setWeatherSkyHovered,
+  triggerWeatherMascotClickPulse,
+  triggerWeatherSkyClickPulse,
+} from '../core/weather3dBridge';
 import { loadVrmFromBuffer } from '../characters/vrmManager';
 import { isP2pDuelActive, performP2pSkill } from '../core/p2pArenaBridge';
 import { isClackStandoffActive, skipClackStandoff } from '../core/clackCompanion3d';
@@ -126,6 +140,8 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (target instanceof Element && target.closest('#storage-manager-modal')) return true;
   if (target instanceof Element && target.closest('#head-avatar-studio-modal')) return true;
   if (target instanceof Element && target.closest('#accessories-studio-modal')) return true;
+  if (target instanceof Element && target.closest('#calendar-studio-modal')) return true;
+  if (target instanceof Element && target.closest('#calendar-alarm-banner')) return true;
   if (target instanceof Element && target.closest('#floating-head-avatar-wrap')) return true;
   if (target instanceof Element && target.closest('#command-palette-backdrop')) return true;
   return false;
@@ -358,11 +374,13 @@ export function initInput() {
       appState.triggerSquash(0.90, 1.12);
       const floorY = getDesktopFloorY();
       const glideMode = appState.getAirGlideAccessory();
+      const isBackJetpackDrop = glideMode === 'back_jetpack' && floorY - appState.posY > 95;
       const isHighRelease = appState.posY < floorY * 0.56 || floorY - appState.posY > 235;
-      if (glideMode !== null && isHighRelease && appState.velY < 16) {
+      if (isBackJetpackDrop) {
+        igniteBackJetpackLateralBoost();
+      } else if (glideMode !== null && isHighRelease && appState.velY < 16) {
         showParachute(true);
-        appState.velX = THREE.MathUtils.clamp(appState.velX * 0.35, -3.5, 3.5);
-        appState.velY = 1.35;
+        // Giữ động lượng lúc thả chuột để phụ kiện tự hãm dần.
         appState.setState('PARACHUTING');
         appState.setExpression('happy', 2.8);
         spawnParticles(
@@ -440,6 +458,9 @@ export function initInput() {
       return;
     }
 
+    appState.globalCursorX = e.clientX;
+    appState.globalCursorY = e.clientY;
+
     const headCenterY = appState.posY - 118 * appState.modelScale;
     const inHeadZone =
       Math.abs(e.clientX - appState.posX) < (isTouchLike ? 62 : 48) * appState.modelScale &&
@@ -482,9 +503,27 @@ export function initInput() {
     }
 
     if (!isTouchLike) {
-      if (!isInsideInteractiveUi(e.target) && checkMouseIntersect(e.clientX, e.clientY)) {
-        document.body.style.cursor = 'grab';
+      if (!isInsideInteractiveUi(e.target)) {
+        if (hitTestWeatherSkyProp(e.clientX, e.clientY, false)) {
+          setWeatherSkyHovered(true);
+          setWeatherMascotHovered(false);
+          document.body.style.cursor = 'pointer';
+        } else if (hitTestWeatherMascotProp(e.clientX, e.clientY, false)) {
+          setWeatherSkyHovered(false);
+          setWeatherMascotHovered(true);
+          document.body.style.cursor = 'pointer';
+        } else {
+          setWeatherSkyHovered(false);
+          setWeatherMascotHovered(false);
+          if (checkMouseIntersect(e.clientX, e.clientY)) {
+            document.body.style.cursor = 'grab';
+          } else {
+            document.body.style.cursor = 'default';
+          }
+        }
       } else {
+        setWeatherSkyHovered(false);
+        setWeatherMascotHovered(false);
         document.body.style.cursor = 'default';
       }
     }
@@ -513,6 +552,28 @@ export function initInput() {
     if (isP2pDuelActive()) {
       e.preventDefault();
       performP2pSkill('laser', e.clientX, e.clientY);
+      return;
+    }
+
+    const skyHit = hitTestWeatherSkyProp(e.clientX, e.clientY, isTouchLike);
+    if (skyHit) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerWeatherSkyClickPulse();
+      playHappyChirpSound(skyHit.x);
+      spawnParticles(skyHit.x, skyHit.y, 10, 0x38bdf8);
+      openWeatherDashboardFromSkyProp();
+      return;
+    }
+
+    const mascotHit = hitTestWeatherMascotProp(e.clientX, e.clientY, isTouchLike);
+    if (mascotHit) {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerWeatherMascotClickPulse();
+      playHappyChirpSound(mascotHit.x);
+      spawnParticles(mascotHit.x, mascotHit.y, 10, 0xfbbf24);
+      openRemindersDashboardFromSpirit();
       return;
     }
 
@@ -586,6 +647,8 @@ export function initInput() {
           appState.state === 'DRAGGING' ||
           appState.blackHoleWarpMode ||
           isP2pDuelActive() ||
+          Boolean(hitTestWeatherSkyProp(t.clientX, t.clientY, true)) ||
+          Boolean(hitTestWeatherMascotProp(t.clientX, t.clientY, true)) ||
           checkCharacterIntersect(t.clientX, t.clientY, true)
         ) {
           e.preventDefault();
@@ -671,8 +734,16 @@ export function initInput() {
       const res = await invoke<DesktopState>('get_desktop_state', {
         fastWindowScan,
       });
+      const prevCursorX = appState.globalCursorX;
+      const prevCursorY = appState.globalCursorY;
       appState.globalCursorX = res.cursor_x;
       appState.globalCursorY = res.cursor_y;
+      if (
+        appState.lookAtEnabled &&
+        (Math.abs(res.cursor_x - prevCursorX) > 3 || Math.abs(res.cursor_y - prevCursorY) > 3)
+      ) {
+        window.dispatchEvent(new CustomEvent('duck-wake-loop'));
+      }
       const nextFs = Boolean(res.is_fullscreen_active);
       if (nextFs !== appState.isExternalFullscreenActive) {
         appState.isExternalFullscreenActive = nextFs;

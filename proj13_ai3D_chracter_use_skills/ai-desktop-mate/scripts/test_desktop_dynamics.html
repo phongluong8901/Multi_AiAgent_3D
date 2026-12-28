@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8">
+<title>Kiểm thử động lực học desktop</title>
+<style>
+body{margin:0;background:#122038;color:#e9f3ff;font:14px/1.45 "Segoe UI",sans-serif;padding:14px}
+pre{white-space:pre-wrap;font:13px/1.5 Consolas,monospace}b{color:#7ae2ca}#shots{display:grid;grid-template-columns:repeat(6,1fr)}canvas{width:100%}
+</style>
+<b>MicroDuck · Kiểm thử WebGL</b>
+<div id="shots"></div><pre id="report">Đang nạp mô hình…</pre>
+<script type="module">
+const report = document.querySelector('#report');
+async function checkDesktop() {
+  const {appState:s,getDesktopFloorY}=await import('/src/core/state.ts');
+  const {initScene,renderer,scene,camera}=await import('/src/core/scene.ts');
+  const {createMicroDuckCharacter}=await import('/src/characters/microduck/microduckModel.ts');
+  const {equipAccessory3D,updateAccessoryAnimation}=await import('/src/characters/accessories3d.ts');
+  const {stepPhysicsAndRoam,triggerClimbWindow}=await import('/src/physics/physics.ts');
+  const {defaults}=await import('/src/physics/desktopDynamics.ts');
+  const {previewMotion}=await import('/src/frontend/features/dynamicsUi.ts');
+  const {animateBuiltinCharacter}=await import('/src/characters/builtinRig.ts');
+  const {initMicroDuckRlEngine}=await import('/src/physics/microduckRlEngine.ts');
+  const {isRealMicroDuckMounted}=await import('/src/characters/microduck/microduckRealModel.ts');
+  const failures=[];
+  const verify=(ok,why)=>{if(!ok&&!failures.includes(why))failures.push(why)};
+  initScene(document.createElement('div'));
+  Object.assign(s, defaults, {W:1280,H:720,autoRoamEnabled:false,openWindows:[],microduckRlMode:false,builtinModelType:'microduck'});
+  const floor=getDesktopFloorY();
+  createMicroDuckCharacter();
+  const items=['back_jetpack','boot_thrusters','mini_wings','bamboo_copter'];
+  const parts=['back_jetpack_torso_group','boot_thruster_left','mini_wings_torso_group','bamboo_copter_group'];
+  const equip=mask=>{
+    equipAccessory3D('none',false,false);
+    items.forEach((name,i)=>{if(mask&(1<<i))equipAccessory3D(name,false,false)});
+    const names=[];
+    s.avatarGroup.traverse(n=>names.push(n.name));
+    [...parts,'boot_thruster_right'].forEach((name,i)=>{
+      const expected=!!(mask&(1<<(i===4?1:i)));
+      verify(names.filter(n=>n===name).length===Number(expected),name+' mask '+mask);
+    });
+  };
+  const reset=(mask,h=320)=>{
+    s.setState('IDLE');
+    Object.assign(s,defaults,{posX:600,posY:floor-h,velX:0,velY:0,walkDir:1,attachedWindowHwnd:null,openWindows:[]});
+    equip(mask);
+    s.setState(mask?'PARACHUTING':'FALLING');
+  };
+  const tick=(dt,i)=>{
+    stepPhysicsAndRoam(dt);
+    updateAccessoryAnimation(i*dt,dt);
+    verify([s.posX,s.posY,s.velX,s.velY,s.thrusterThrottle].every(Number.isFinite),'nonfinite');
+    verify(s.posY<=floor+.01&&s.posY>=47&&s.posX>=49&&s.posX<=s.W-49,'bounds '+s.state);
+  };
+  function shot(){
+    animateBuiltinCharacter(0.2,1/60);
+    camera.left=-119;camera.right=119;camera.top=225;camera.bottom=-13;camera.updateProjectionMatrix();
+    s.avatarGroup.position.set(0,0,0);
+    s.avatarGroup.rotation.y=s.hasBackJetpack()?2.25:s.hasBootThrusters()?0.18:0.75;
+    s.avatarGroup.updateMatrixWorld(true);
+    if (s.hasBootThrusters()) {
+      const inverse=s.avatarGroup.matrixWorld.clone().invert();
+      const x=node=>node.getWorldPosition(node.position.clone()).applyMatrix4(inverse).x;
+      for (const foot of ['left','right']){
+        const sole=s.avatarGroup.getObjectByName('boot_thruster_'+foot);
+        const nozzle=s.avatarGroup.getObjectByName('boot_nozzle_'+foot);
+        verify(sole&&nozzle&&Math.abs(x(nozzle))>Math.abs(x(sole))+5,'nozzle '+foot);
+      }
+    }
+    renderer.setSize(192,192,false);
+    renderer.render(scene,camera);
+    const c=document.createElement('canvas');
+    c.width=c.height=192;
+    c.getContext('2d').drawImage(renderer.domElement,0,0,192,192);
+    document.querySelector('#shots').appendChild(c);
+  }
+  let runs=0;
+  const times={};
+  for(let mask=0;mask<16;mask++){
+    // Tên lửa lưng và cánh dùng chung một vị trí.
+    if((mask&5)===5)continue;
+    const mode=({0:'free',1:'pack',2:'boots',4:'wings',8:'rotor',12:'both'})[mask];
+    const series=[];
+    for(const fps of [30,60,144]){
+      reset(mask);
+      let contact=0;
+      for(let i=1;i<=fps*14;i++){
+        const vy=s.velY;
+        tick(1/fps,i);
+        if(mode&&fps===60&&i===12)shot();
+        if(!contact&&(s.state==='IDLE'||(!mask&&vy>0&&s.velY<0)))contact=i/fps;
+        if(s.state==='IDLE')break;
+      }
+      verify(s.state==='IDLE'&&s.velX===0&&s.velY===0&&s.thrusterThrottle===0,'land '+mask);
+      verify(contact>0,'timeout '+mask);
+      series.push(contact);
+      runs++;
+    }
+    verify(Math.max(...series)-Math.min(...series)<.08,'fps '+mask);
+    if(mode){
+      const preview=previewMotion(defaults,mode).hit;
+      times[mode]=series.map(x=>x.toFixed(2)).join(' / ')+'   '+preview.toFixed(2);
+      verify(Math.abs(series[1]-preview)<.06,'preview '+mode);
+    }
+  }
+  reset(12);tick(.016,1);equip(0);tick(.016,2);
+  verify(s.state==='FALLING'&&s.thrusterThrottle===0,'detach');
+  const ledge=(y,hwnd)=>({x:400,width:480,height:100,title:'Test',y,hwnd,is_maximized:false});
+  for(const mask of [0,2,4,8,12]){
+    reset(mask);
+    s.openWindows=[ledge(floor-100,2),ledge(floor-150,1)];
+    for(let i=1;i<500&&s.state!=='SITTING_WINDOW';i++)tick(1/60,i);
+    verify(s.attachedWindowHwnd===1,'ledge '+mask);
+  }
+  for(const mask of [1,2]){
+    reset(mask,0);s.setState('IDLE');triggerClimbWindow();
+    let peak=0;
+    for(let i=1;i<=900;i++){
+      tick(1/60,i);peak=Math.max(peak,floor-s.posY);
+      if(s.state==='IDLE')break;
+    }
+    verify(peak>40&&s.state==='IDLE'&&s.thrusterThrottle===0,'launch '+mask+' peak '+peak);
+  }
+  reset(2,0);s.setState('IDLE');
+  Object.assign(s,{gravity:1.5,bodyMass:2,drivePower:0.5});
+  triggerClimbWindow();
+  for(let i=1;i<=100;i++)tick(1/60,i);
+  verify(s.state==='IDLE'&&s.velY===0,'underpowered '+s.state+' '+s.velY.toFixed(1));
+  for(let i=101;i<=720&&s.state!=='IDLE';i++)tick(1/60,i);
+  reset(0);
+  s.velY=26;s.openWindows=[ledge(s.posY+24,2),ledge(s.posY+12,1)];tick(1/30,1);
+  verify(s.attachedWindowHwnd===1,'fast ledge');
+  reset(0);
+  s.velX=25;s.velY=21;
+  s.openWindows=[{...ledge(s.posY+12,5),x:490,width:140}];
+  tick(1/30,1);
+  verify(s.attachedWindowHwnd===5&&s.posX<630,'diagonal ledge');
+  reset(2,0);s.setState('IDLE');triggerClimbWindow();
+  for(let i=1;i<=60;i++)tick(1/60,i);
+  const vy=s.velY;
+  equip(0);tick(1/60,61);
+  verify(s.state==='FALLING'&&s.velY===vy&&s.thrusterThrottle===0,'boot removal');
+  reset(2,0);s.setState('IDLE');
+  s.openWindows=[ledge(floor-205,99)];
+  triggerClimbWindow(99);
+  for(let i=1;i<=660&&s.thrusterFlightPhase!=='land_absorb';i++)tick(1/60,i);
+  verify(s.thrusterFlightPhase==='land_absorb'&&s.posY===floor-205,'boost to ledge');
+  s.openWindows=[];
+  for(let i=1;i<=440&&s.state!=='IDLE';i++)tick(1/60,i);
+  verify(s.state==='IDLE'&&s.posY===floor,'vanishing ledge');
+  reset(0);
+  report.textContent=runs+' lượt · Đang nạp MuJoCo…';
+  if(await initMicroDuckRlEngine()){
+    s.microduckRlMode=true;
+    createMicroDuckCharacter();
+    verify(isRealMicroDuckMounted(),'MuJoCo mount');
+    for(const mask of [1,2,4,8,12,14]){
+      reset(mask);
+      for(let i=1;i<=16;i++){
+        tick(1/60,i);
+        animateBuiltinCharacter(i/60,1/60);
+      }
+      s.avatarGroup.updateMatrixWorld(true);
+      s.avatarGroup.traverse(n=>verify(n.matrixWorld.elements.every(Number.isFinite),'MuJoCo transform'));
+      shot();
+    }
+  } else failures.push('MuJoCo init');
+  verify(renderer.getContext().getError()===0,'WebGL');
+  const details=Object.entries(times).map(([name,value])=>name.padEnd(8)+value).join('\n');
+  report.textContent=(failures.length?'FAIL '+failures.join(', '):'PASS')+' · '+runs+' lượt · '+(isRealMicroDuckMounted()?'MuJoCo':'Classic')+'\n        30 Hz  60 Hz  144 Hz  Preview\n'+details;
+  document.body.dataset.result=failures.length?'fail':'pass';
+}
+checkDesktop().catch(e=>{report.textContent=String(e)+'\n'+String(e.stack).slice(0,460);document.body.dataset.result='error'});
+</script></html>

@@ -13,8 +13,14 @@ import { invoke } from '@tauri-apps/api/core';
 import {
   CircularHeadAvatarController,
   createCircularHeadAvatar,
+  HEAD_ACTIONS,
+  HEAD_AI_PRESETS,
   HEAD_BG_STYLES,
+  HEAD_CHARACTERS,
   HEAD_EXPRESSIONS,
+  HeadActionId,
+  HeadAiPresetId,
+  HeadCharacterId,
   HeadCircleBgStyle,
   HeadExpressionId,
 } from '../../core/headAvatar3d';
@@ -34,6 +40,8 @@ interface FloatingHeadCfg {
   size: 56 | 74 | 96;
   bg: HeadCircleBgStyle;
   syncAcc: boolean;
+  character: HeadCharacterId;
+  idleLife: boolean;
 }
 
 const FLOAT_CFG_KEY = 'mate_head_float_cfg_v1';
@@ -46,18 +54,24 @@ function loadFloatingCfg(): FloatingHeadCfg {
       const size: 56 | 74 | 96 = p.size === 56 || p.size === 96 ? p.size : 74;
       const bg: HeadCircleBgStyle =
         p.bg && p.bg in HEAD_BG_STYLES ? (p.bg as HeadCircleBgStyle) : 'cyber';
+      const character: HeadCharacterId =
+        p.character === 'microduck' || p.character === 'orion' || p.character === 'jumper'
+          ? p.character
+          : 'auto';
       return {
         left: typeof p.left === 'number' && Number.isFinite(p.left) ? p.left : null,
         top: typeof p.top === 'number' && Number.isFinite(p.top) ? p.top : null,
         size,
         bg,
         syncAcc: p.syncAcc !== false,
+        character,
+        idleLife: p.idleLife !== false,
       };
     }
   } catch {
     // ignore
   }
-  return { left: null, top: null, size: 74, bg: 'cyber', syncAcc: true };
+  return { left: null, top: null, size: 74, bg: 'cyber', syncAcc: true, character: 'auto', idleLife: true };
 }
 
 function saveFloatingCfg(cfg: FloatingHeadCfg): void {
@@ -77,10 +91,10 @@ const HEAD_STUDIO_HTML = `
           <circle cx="11" cy="10" r="2.2"></circle>
           <path d="M7.5 15.2h9"></path>
         </svg>
-        <span>Đầu Vịt Tròn 3D · Lip-Sync &amp; Biểu Cảm</span>
+        <span>Đầu Nhân Vật Tròn 3D · Lip-Sync, Hành Động &amp; AI Widget</span>
       </div>
       <div class="has-head-actions">
-        <button id="btn-has-pin-float" class="btn-tiny" type="button" title="Ghim button tròn đầu vịt sống lên màn hình (nhớ vị trí &amp; cỡ nút)">Ghim Nút Tròn</button>
+        <button id="btn-has-pin-float" class="btn-tiny" type="button" title="Ghim button tròn đầu sống lên màn hình (nhớ vị trí &amp; cỡ nút)">Ghim Nút Tròn</button>
         <button id="btn-has-close" class="icon-btn-tiny" type="button" title="Đóng (Esc)">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
@@ -90,11 +104,11 @@ const HEAD_STUDIO_HTML = `
     <div class="has-body">
       <div class="has-stage-card">
         <div class="has-preview-col">
-          <div id="has-main-circle" class="has-circle-frame has-circle-lg" title="Kéo chuột trực tiếp để xoay góc đầu 3D">
+          <div id="has-main-circle" class="has-circle-frame has-circle-lg" title="Click: gõ kính/phản ứng · Xoa đỉnh đầu: ửng má cười · Kéo: xoay 3D">
             <canvas id="has-main-canvas" width="256" height="256"></canvas>
           </div>
           <div class="has-orbit-bar">
-            <span class="has-orbit-hint">Kéo xoay 3D</span>
+            <span class="has-orbit-hint">Kéo xoay · Click chọc</span>
             <input id="range-has-zoom" type="range" min="75" max="145" step="5" value="100" title="Phóng to / thu nhỏ khung đầu 3D" />
             <button id="btn-has-reset-orbit" class="btn-mini-action" type="button" title="Đặt lại góc quay &amp; zoom mặc định">Reset</button>
           </div>
@@ -109,11 +123,13 @@ const HEAD_STUDIO_HTML = `
         </div>
 
         <div class="has-stage-side">
-          <div class="has-sec-lbl">Nền Button Tròn &amp; Phụ Kiện</div>
+          <div class="has-sec-lbl">Đầu Nhân Vật &amp; Nền Button Tròn</div>
+          <div id="has-char-pills" class="has-bg-pills" style="margin-bottom: 5px;"></div>
           <div id="has-bg-pills" class="has-bg-pills"></div>
 
           <div class="has-float-opts-row">
             <button id="btn-has-sync-acc" class="btn-mini-action active" type="button" title="Đồng bộ mũ, kính, vương miện, mặt nạ đang mặc lên đầu tròn">Mũ/Phụ kiện: BẬT</button>
+            <button id="btn-has-idle-life" class="btn-mini-action active" type="button" title="Tự động chớp mắt đôi, đảo mắt, nghiêng đầu tò mò khi đứng yên">Sống động: BẬT</button>
             <div class="has-float-size-seg" role="group" aria-label="Cỡ nút tròn nổi">
               <span class="has-sample-label">Cỡ ghim:</span>
               <button type="button" class="btn-mini-action" data-has-float-size="56">56px</button>
@@ -122,14 +138,14 @@ const HEAD_STUDIO_HTML = `
             </div>
           </div>
 
-          <div class="has-sec-lbl" style="margin-top: 8px;">Thử Lip-Sync Theo Lời Nói</div>
+          <div class="has-sec-lbl" style="margin-top: 8px;">Thử Lip-Sync Theo Lời Nói (Khớp Âm Thực)</div>
           <div class="has-lip-row">
             <input id="input-has-phrase" class="studio-input" type="text" value="Xin chào! Tớ là MicroDuck, rất vui được trò chuyện cùng bạn!" placeholder="Nhập câu để thử nhép mỏ..." />
             <button id="btn-has-speak" class="studio-btn-primary" type="button">Nhép Mỏ</button>
           </div>
           <div class="has-lip-tools">
-            <button id="btn-has-speak-tts" class="action-btn" type="button" title="Vừa nhép mỏ vừa phát giọng Vịt">Nhép + Giọng Vịt</button>
-            <button id="btn-has-mic" class="action-btn" type="button" title="Bật Micro để đầu vịt nhép môi theo giọng bạn nói trực tiếp">Mic Lip-Sync: TẮT</button>
+            <button id="btn-has-speak-tts" class="action-btn" type="button" title="Vừa nhép mỏ vừa phát giọng thật">Nhép + Giọng Nói</button>
+            <button id="btn-has-mic" class="action-btn" type="button" title="Bật Micro để đầu nhép môi theo giọng bạn nói trực tiếp">Mic Lip-Sync: TẮT</button>
           </div>
 
           <div class="has-slider-wrap">
@@ -143,7 +159,17 @@ const HEAD_STUDIO_HTML = `
       </div>
 
       <div class="has-section">
-        <div class="has-sec-lbl">Biểu Cảm Mặt (10 Chế Độ)</div>
+        <div class="has-sec-lbl">Hoạt Ảnh Đầu Một Nhịp (10 Hành Động Có Cao Trào)</div>
+        <div id="has-action-grid" class="has-action-grid"></div>
+      </div>
+
+      <div class="has-section">
+        <div class="has-sec-lbl">Trạng Thái Chuẩn Nút Trợ Lý AI (6 Preset)</div>
+        <div id="has-ai-grid" class="has-ai-grid"></div>
+      </div>
+
+      <div class="has-section">
+        <div class="has-sec-lbl">Biểu Cảm Mặt Liên Tục (10 Chế Độ)</div>
         <div id="has-expr-grid" class="has-expr-grid"></div>
       </div>
 
@@ -257,14 +283,33 @@ function syncExprButtons(activeId: HeadExpressionId): void {
   });
 }
 
+function syncAiPresetButtons(activeId: HeadAiPresetId | null): void {
+  document.querySelectorAll<HTMLButtonElement>('#has-ai-grid [data-has-ai]').forEach((b) => {
+    b.classList.toggle('active', activeId !== null && b.dataset.hasAi === activeId);
+  });
+}
+
+function syncCharacterButtons(activeId: HeadCharacterId): void {
+  document.querySelectorAll<HTMLButtonElement>('#has-char-pills [data-has-char]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.hasChar === activeId);
+  });
+}
+
 function syncAccessoryToggleUi(): void {
   const btn = $('btn-has-sync-acc');
   if (btn) {
     btn.textContent = floatCfg.syncAcc ? 'Mũ/Phụ kiện: BẬT' : 'Mũ/Phụ kiện: TẮT';
     btn.classList.toggle('active', floatCfg.syncAcc);
   }
+  const idleBtn = $('btn-has-idle-life');
+  if (idleBtn) {
+    idleBtn.textContent = floatCfg.idleLife ? 'Sống động: BẬT' : 'Sống động: TẮT';
+    idleBtn.classList.toggle('active', floatCfg.idleLife);
+  }
   studioCtrl?.setSyncAccessory(floatCfg.syncAcc);
   floatCtrl?.setSyncAccessory(floatCfg.syncAcc);
+  studioCtrl?.setIdleMicroLife(floatCfg.idleLife);
+  floatCtrl?.setIdleMicroLife(floatCfg.idleLife);
 }
 
 function startMiniMirrorLoop(): void {
@@ -321,12 +366,15 @@ export function toggleFloatingHeadButton(force?: boolean): void {
       floatCtrl = createCircularHeadAvatar(canvas, {
         resolution: 192,
         initialExpression: studioCtrl?.getExpression() || 'auto',
+        initialCharacter: floatCfg.character,
         followCursor: true,
       });
     } else {
       floatCtrl.setPaused(false);
     }
+    floatCtrl.setCharacter(floatCfg.character);
     floatCtrl.setSyncAccessory(floatCfg.syncAcc);
+    floatCtrl.setIdleMicroLife(floatCfg.idleLife);
     applyFloatingSizeAndPos();
     applyBgStyle(floatCfg.bg);
   } else if (floatCtrl) {
@@ -355,15 +403,19 @@ export function toggleHeadAvatarStudio(force?: boolean): void {
       studioCtrl = createCircularHeadAvatar(canvas, {
         resolution: 256,
         initialExpression: 'auto',
+        initialCharacter: floatCfg.character,
         followCursor: true,
       });
     } else {
       studioCtrl.setPaused(false);
     }
+    studioCtrl.setCharacter(floatCfg.character);
     syncAccessoryToggleUi();
+    syncCharacterButtons(floatCfg.character);
     applyFloatingSizeAndPos();
     applyBgStyle(floatCfg.bg);
     syncExprButtons(studioCtrl.getExpression());
+    syncAiPresetButtons(studioCtrl.getAiPreset());
     startMiniMirrorLoop();
   } else {
     studioCtrl?.setPaused(true);
@@ -392,6 +444,28 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
     minHeight: 430,
   });
 
+  // Render character head pills
+  const charPillsWrap = $('has-char-pills');
+  if (charPillsWrap) {
+    charPillsWrap.innerHTML = '';
+    HEAD_CHARACTERS.forEach((ch) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `btn-mini-action${ch.id === floatCfg.character ? ' active' : ''}`;
+      btn.dataset.hasChar = ch.id;
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        floatCfg.character = ch.id;
+        saveFloatingCfg(floatCfg);
+        studioCtrl?.setCharacter(ch.id);
+        floatCtrl?.setCharacter(ch.id);
+        syncCharacterButtons(ch.id);
+        setStatus(`Đã chuyển đầu 3D sang chế độ: ${ch.label}`);
+      });
+      charPillsWrap.appendChild(btn);
+    });
+  }
+
   // Render background pills
   const bgPillsWrap = $('has-bg-pills');
   if (bgPillsWrap) {
@@ -404,6 +478,50 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
       btn.textContent = HEAD_BG_STYLES[key].label;
       btn.addEventListener('click', () => applyBgStyle(key));
       bgPillsWrap.appendChild(btn);
+    });
+  }
+
+  // Render 10 One-Shot Head Actions
+  const actionGrid = $('has-action-grid');
+  if (actionGrid) {
+    actionGrid.innerHTML = '';
+    HEAD_ACTIONS.forEach((act) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'action-btn has-action-btn';
+      btn.dataset.hasAction = act.id;
+      btn.title = act.desc;
+      btn.textContent = act.label;
+      btn.addEventListener('click', () => {
+        studioCtrl?.playAction(act.id);
+        floatCtrl?.playAction(act.id);
+        btn.classList.add('is-firing');
+        window.setTimeout(() => btn.classList.remove('is-firing'), 420);
+        setStatus(`Đang diễn hành động: ${act.label} — ${act.desc}`);
+      });
+      actionGrid.appendChild(btn);
+    });
+  }
+
+  // Render 6 AI Widget State Presets
+  const aiGrid = $('has-ai-grid');
+  if (aiGrid) {
+    aiGrid.innerHTML = '';
+    HEAD_AI_PRESETS.forEach((preset) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `action-btn has-ai-btn ai-tone-${preset.id}`;
+      btn.dataset.hasAi = preset.id;
+      btn.title = preset.desc;
+      btn.textContent = preset.label;
+      btn.addEventListener('click', () => {
+        studioCtrl?.setAiPreset(preset.id);
+        floatCtrl?.setAiPreset(preset.id);
+        syncAiPresetButtons(preset.id);
+        if (studioCtrl) syncExprButtons(studioCtrl.getExpression());
+        setStatus(`Trạng thái AI: ${preset.label} — ${preset.desc}`);
+      });
+      aiGrid.appendChild(btn);
     });
   }
 
@@ -422,33 +540,67 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
         studioCtrl?.setExpression(expr.id);
         floatCtrl?.setExpression(expr.id);
         syncExprButtons(expr.id);
+        syncAiPresetButtons(null);
         setStatus(`Biểu cảm: ${expr.label} — ${expr.desc}`);
       });
       exprGrid.appendChild(btn);
     });
   }
 
-  // Orbit Drag rotation directly on #has-main-circle
+  // Orbit Drag + Tap Reaction + Head Petting directly on #has-main-circle
   const mainCircle = $('has-main-circle');
   if (mainCircle) {
     let orbitDrag = false;
+    let movedDist = 0;
     let lastX = 0;
     let lastY = 0;
+    let tapIdx = 0;
+    let petLastX = 0;
+    let petLastDir = 0;
+    let petStrokes = 0;
+    let petLastAt = 0;
+    const tapCycle: HeadActionId[] = ['tap_glass', 'curious_peek', 'laugh', 'nod_yes'];
+
     mainCircle.addEventListener('pointerdown', (ev) => {
       orbitDrag = true;
+      movedDist = 0;
       lastX = ev.clientX;
       lastY = ev.clientY;
       mainCircle.classList.add('is-orbiting');
       mainCircle.setPointerCapture(ev.pointerId);
     });
     mainCircle.addEventListener('pointermove', (ev) => {
-      if (!orbitDrag || !studioCtrl) return;
-      const dx = ev.clientX - lastX;
-      const dy = ev.clientY - lastY;
-      lastX = ev.clientX;
-      lastY = ev.clientY;
-      studioCtrl.adjustUserOrbit(dx * 0.012, dy * 0.01);
-      floatCtrl?.adjustUserOrbit(dx * 0.012, dy * 0.01);
+      if (orbitDrag && studioCtrl) {
+        const dx = ev.clientX - lastX;
+        const dy = ev.clientY - lastY;
+        movedDist += Math.hypot(dx, dy);
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        studioCtrl.adjustUserOrbit(dx * 0.012, dy * 0.01);
+        floatCtrl?.adjustUserOrbit(dx * 0.012, dy * 0.01);
+        return;
+      }
+      // Petting gesture when hovering & rubbing across the upper half of the head
+      const rect = mainCircle.getBoundingClientRect();
+      if (ev.clientY - rect.top < rect.height * 0.48) {
+        const dx = ev.clientX - petLastX;
+        if (Math.abs(dx) > 9) {
+          const dir = dx > 0 ? 1 : -1;
+          const now = performance.now();
+          if (dir !== petLastDir) {
+            petStrokes = now - petLastAt < 850 ? petStrokes + 1 : 1;
+            petLastDir = dir;
+            petLastAt = now;
+            if (petStrokes >= 3) {
+              petStrokes = 0;
+              studioCtrl?.playAction('blush_love');
+              floatCtrl?.playAction('blush_love');
+              setStatus('Bạn vừa xoa đầu nhân vật — ửng má hồng và tỏ ra rất thích!');
+            }
+          }
+          petLastX = ev.clientX;
+        }
+      }
     });
     const endOrbit = (ev: PointerEvent) => {
       if (!orbitDrag) return;
@@ -458,6 +610,14 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
         mainCircle.releasePointerCapture(ev.pointerId);
       } catch {
         // ignore
+      }
+      // Short click without drag triggers a playful one-shot reaction!
+      if (movedDist < 5 && studioCtrl) {
+        const nextAct = tapCycle[tapIdx++ % tapCycle.length];
+        studioCtrl.playAction(nextAct);
+        floatCtrl?.playAction(nextAct);
+        const meta = HEAD_ACTIONS.find((a) => a.id === nextAct);
+        if (meta) setStatus(`Phản ứng chạm: ${meta.label} — ${meta.desc}`);
       }
     };
     mainCircle.addEventListener('pointerup', endOrbit);
@@ -478,12 +638,23 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
     setStatus('Đã đặt lại góc quay 3D và mức zoom mặc định.');
   });
 
-  // Accessory sync toggle & floating button size buttons
+  // Accessory sync & Idle Micro-Life toggles & floating button size buttons
   $('btn-has-sync-acc')?.addEventListener('click', () => {
     floatCfg.syncAcc = !floatCfg.syncAcc;
     saveFloatingCfg(floatCfg);
     syncAccessoryToggleUi();
     setStatus(floatCfg.syncAcc ? 'Đã bật đồng bộ mũ & phụ kiện 3D lên đầu tròn.' : 'Đã tắt phụ kiện trên đầu tròn (đầu nguyên bản).');
+  });
+
+  $('btn-has-idle-life')?.addEventListener('click', () => {
+    floatCfg.idleLife = !floatCfg.idleLife;
+    saveFloatingCfg(floatCfg);
+    syncAccessoryToggleUi();
+    setStatus(
+      floatCfg.idleLife
+        ? 'Đã bật Sống động tự nhiên: đầu sẽ thỉnh thoảng đảo mắt, chớp đôi, nghiêng đầu tò mò hoặc ngáp.'
+        : 'Đã tắt chế độ tự diễn khi đứng yên.'
+    );
   });
 
   document.querySelectorAll<HTMLButtonElement>('[data-has-float-size]').forEach((btn) => {
@@ -701,11 +872,24 @@ export function initHeadAvatarStudioUi(deps: HeadAvatarStudioDeps): void {
     floatBtn.addEventListener('click', () => {
       if (moved) return;
       const cycle: HeadExpressionId[] = ['auto', 'happy', 'talk', 'wink', 'surprised', 'thinking', 'music'];
+      const actMap: Partial<Record<HeadExpressionId, HeadActionId>> = {
+        happy: 'nod_yes',
+        wink: 'blush_love',
+        surprised: 'curious_peek',
+        thinking: 'ai_scan',
+        auto: 'tap_glass',
+      };
       const cur = floatCtrl?.getExpression() || 'auto';
       const next = cycle[(cycle.indexOf(cur) + 1) % cycle.length];
       floatCtrl?.setExpression(next);
       studioCtrl?.setExpression(next);
+      const pairedAct = actMap[next];
+      if (pairedAct) {
+        floatCtrl?.playAction(pairedAct);
+        studioCtrl?.playAction(pairedAct);
+      }
       syncExprButtons(next);
+      syncAiPresetButtons(null);
       if (next === 'talk') {
         floatCtrl?.playLipSyncPhrase('Quạc quạc! Xin chào bạn nhé!');
       }

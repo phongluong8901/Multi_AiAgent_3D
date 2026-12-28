@@ -12,7 +12,12 @@
 import * as THREE from 'three';
 import { appState } from './state';
 import { triggerAirSwim } from './airSwim';
-import type { CharacterState, FaceExpression } from './types';
+import type { AccessoryType, CharacterState, FaceExpression } from './types';
+import {
+  equipAccessory3D,
+  restoreSavedWeaponAccessory,
+  triggerWeaponAction3D,
+} from '../characters/accessories3d';
 import {
   rigHips,
   rigHead,
@@ -448,7 +453,7 @@ export const CLIP_CATALOG: AnimClipDef[] = [
     label: 'MuJoCo: Xoay Vòng Thăng Bằng',
     group: 'motion',
     rlPolicy: 'spin',
-    defaultDuration: 2.5,
+    defaultDuration: 4.0,
     featured: true,
     defaultFx: 'stars',
     description: 'Xoay vòng tròn liên tục bằng bước chân giữ thăng bằng MuJoCo',
@@ -3009,6 +3014,204 @@ export const CLIP_CATALOG: AnimClipDef[] = [
       };
     },
   },
+  {
+    id: 'weapon_ironman_repulsor',
+    label: 'Găng Iron Man: Phóng Tia Repulsor',
+    group: 'special',
+    defaultDuration: 2.8,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Giơ Găng Tay Mark 85, xoay nghiêng người tụ năng lượng rồi phóng chùm Repulsor xanh rực kèm giật lùi vật lý ONNX',
+    phaseNote: 'Vũ Khí 3D | Găng Tay Iron Man Mark 85',
+    soundCues: [
+      { atSec: 0.15, sound: 'chirp' },
+      { atSec: 0.42, sound: 'whoosh' },
+      { atSec: 0.95, sound: 'chime' },
+    ],
+    ledColor: (t) => (t >= 0.4 && t <= 1.35 ? 0x38bdf8 : 0xfacc15),
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.14, (1 - p) / 0.18);
+      const aim = Math.min(1, p / 0.18) * (1 - seg(p, 0.78, 1.0));
+      const blast = p >= 0.16 && p <= 0.56 ? Math.sin(((p - 0.16) / 0.4) * Math.PI) : 0;
+      return {
+        rootRotY: -0.32 * aim,
+        hipsY: (-6 * aim - 5 * blast) * e,
+        torsoX: (0.08 - 0.22 * blast) * e,
+        torsoZ: -0.14 * aim,
+        neckX: (-0.12 - 0.08 * blast) * e,
+        headY: 0.28 * aim,
+        wingRZ: (-0.85 - 0.18 * blast) * aim,
+        wingRX: -0.55 * aim,
+        wingLZ: 0.28 * aim,
+        beak: (0.14 + 0.22 * blast + Math.abs(Math.sin(t * 10)) * 0.06) * e,
+      };
+    },
+  },
+  {
+    id: 'weapon_sword_slash',
+    label: 'Kiếm Cyber: Liên Hoàn Chém 3D',
+    group: 'special',
+    defaultDuration: 2.6,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Vung Kiếm Năng Lượng Cyber chém chéo 2 nhát tốc độ cao kèm xoay hông ONNX và tia lửa xanh ngọc',
+    phaseNote: 'Vũ Khí 3D | Kiếm Ánh Sáng Cyber',
+    soundCues: [
+      { atSec: 0.26, sound: 'whoosh' },
+      { atSec: 0.85, sound: 'whoosh' },
+      { atSec: 1.35, sound: 'land' },
+    ],
+    ledColor: () => 0x22d3ee,
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.12, (1 - p) / 0.16);
+      const slash1 = p >= 0.1 && p <= 0.45 ? Math.sin(((p - 0.1) / 0.35) * Math.PI) : 0;
+      const slash2 = p >= 0.46 && p <= 0.82 ? Math.sin(((p - 0.46) / 0.36) * Math.PI) : 0;
+      const yawSwing = -0.45 * slash1 + 0.48 * slash2;
+      return {
+        rootRotY: yawSwing * e,
+        hipsY: (-10 * Math.max(slash1, slash2) + (slash2 > 0.3 ? 12 * slash2 : 0)) * e,
+        torsoX: (0.18 * slash1 + 0.22 * slash2) * e,
+        torsoZ: (-0.16 * slash1 + 0.18 * slash2) * e,
+        headY: -yawSwing * 0.45,
+        wingRZ: (-0.95 * slash1 - 0.72 * slash2) * e,
+        wingRX: (0.75 * slash1 - 0.55 * slash2) * e,
+        wingLZ: 0.42 * e,
+        beak: (0.24 * Math.max(slash1, slash2) + Math.abs(Math.sin(t * 12)) * 0.08) * e,
+      };
+    },
+  },
+  {
+    id: 'weapon_web_shoot',
+    label: 'Máy Bắn Tơ: Phóng Tơ Kép',
+    group: 'special',
+    defaultDuration: 2.6,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Cúi thấp tư thế Spider-Man phóng đôi tia tơ trắng từ 2 cổ tay kèm động tác kéo giật cực ngầu',
+    phaseNote: 'Vũ Khí 3D | Máy Bắn Tơ Nhện Đôi',
+    soundCues: [
+      { atSec: 0.32, sound: 'whoosh' },
+      { atSec: 0.95, sound: 'chirp' },
+    ],
+    ledColor: () => 0xf8fafc,
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.12, (1 - p) / 0.18);
+      const crouch = Math.min(1, p / 0.16) * (1 - seg(p, 0.78, 1.0));
+      const shot = p >= 0.14 && p <= 0.58 ? Math.sin(((p - 0.14) / 0.44) * Math.PI) : 0;
+      return {
+        hipsY: -15 * crouch,
+        torsoX: (0.28 - 0.14 * shot) * crouch,
+        neckX: (-0.28 - 0.1 * shot) * crouch,
+        headY: Math.sin(t * 5.2) * 0.18 * e,
+        legLX: 0.42 * crouch,
+        legRX: 0.42 * crouch,
+        shinLX: -0.78 * crouch,
+        shinRX: -0.78 * crouch,
+        wingLZ: (0.68 + 0.15 * shot) * crouch,
+        wingRZ: (-0.68 - 0.15 * shot) * crouch,
+        wingLX: -0.45 * shot,
+        wingRX: -0.45 * shot,
+        beak: 0.2 * shot,
+      };
+    },
+  },
+  {
+    id: 'weapon_mjolnir_thunder',
+    label: 'Búa Thor: Giáng Sấm Asgard',
+    group: 'special',
+    defaultDuration: 2.9,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Giơ cao Búa Thần Mjolnir triệu hồi sấm sét Asgard rồi giáng mạnh xuống mặt sàn tạo sóng xung kích xanh',
+    phaseNote: 'Vũ Khí 3D | Búa Thần Mjolnir & Sét Xanh',
+    soundCues: [
+      { atSec: 0.2, sound: 'whoosh' },
+      { atSec: 0.55, sound: 'chime' },
+      { atSec: 1.05, sound: 'land' },
+    ],
+    ledColor: (t) => (Math.sin(t * 28) > 0 ? 0x38bdf8 : 0xe0f2fe),
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.12, (1 - p) / 0.16);
+      const charge = p < 0.42 ? Math.sin((p / 0.42) * Math.PI * 0.5) : 0;
+      const slam = p >= 0.42 && p <= 0.78 ? Math.sin(((p - 0.42) / 0.36) * Math.PI) : 0;
+      return {
+        hipsY: (16 * charge - 14 * slam) * e,
+        torsoX: (-0.22 * charge + 0.34 * slam) * e,
+        torsoZ: (-0.12 * charge + 0.16 * slam) * e,
+        neckX: (-0.24 * charge + 0.18 * slam) * e,
+        rootRotY: (-0.26 * charge + 0.32 * slam) * e,
+        wingRZ: (-1.05 * charge - 0.4 * slam) * e,
+        wingLZ: 0.35 * e,
+        beak: (0.3 * Math.max(charge, slam) + Math.abs(Math.sin(t * 14)) * 0.08) * e,
+      };
+    },
+  },
+  {
+    id: 'weapon_cap_shield_bash',
+    label: 'Khiên Captain: Xoay & Hất Khiên',
+    group: 'special',
+    defaultDuration: 2.6,
+    featured: true,
+    defaultFx: 'shockwave',
+    description: 'Nghiêng vai trái thủ thế sau Khiên Vibranium rồi lao tới hất xoay khiên tạo sóng xung kích Đỏ-Trắng-Xanh',
+    phaseNote: 'Vũ Khí 3D | Khiên Vibranium Captain America',
+    soundCues: [
+      { atSec: 0.34, sound: 'whoosh' },
+      { atSec: 0.72, sound: 'land' },
+    ],
+    ledColor: (t) => (Math.floor(t * 6) % 2 === 0 ? 0x3b82f6 : 0xef4444),
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.12, (1 - p) / 0.16);
+      const guard = p < 0.32 ? Math.sin((p / 0.32) * Math.PI * 0.5) : 0;
+      const bash = p >= 0.32 && p <= 0.76 ? Math.sin(((p - 0.32) / 0.44) * Math.PI) : 0;
+      return {
+        rootRotY: (0.42 * guard - 0.38 * bash) * e,
+        hipsY: (-8 * guard - 4 * bash) * e,
+        torsoX: (0.12 * guard + 0.24 * bash) * e,
+        torsoZ: (0.18 * guard - 0.2 * bash) * e,
+        headY: (-0.28 * guard + 0.24 * bash) * e,
+        wingLZ: (0.85 * guard + 0.55 * bash) * e,
+        wingRZ: -0.25 * e,
+        beak: (0.2 * bash + Math.abs(Math.sin(t * 9)) * 0.06) * e,
+      };
+    },
+  },
+  {
+    id: 'weapon_thanos_snap',
+    label: 'Găng Thanos: Búng Tay Vô Cực',
+    group: 'special',
+    defaultDuration: 3.1,
+    featured: true,
+    defaultFx: 'confetti',
+    description: 'Giơ cao Găng Tay Vô Cực tụ ánh sáng đủ 6 Viên Đá rồi búng tay phát nổ vòng năng lượng vũ trụ 6 màu',
+    phaseNote: 'Vũ Khí 3D | 6 Viên Đá Vô Cực Thanos',
+    soundCues: [
+      { atSec: 0.25, sound: 'chirp' },
+      { atSec: 0.78, sound: 'chime' },
+      { atSec: 1.05, sound: 'whoosh' },
+    ],
+    ledColor: (t) => {
+      const cols = [0xc084fc, 0x38bdf8, 0xf87171, 0xfb923c, 0x4ade80, 0xfef08a];
+      return cols[Math.floor(t * 8) % cols.length];
+    },
+    pose: (t, p) => {
+      const e = Math.min(1, p / 0.14, (1 - p) / 0.18);
+      const lift = Math.min(1, p / 0.24) * (1 - seg(p, 0.8, 1.0));
+      const snap = p >= 0.26 && p <= 0.52 ? Math.sin(((p - 0.26) / 0.26) * Math.PI) : 0;
+      return {
+        rootRotY: 0.34 * lift,
+        hipsY: (6 * lift - 8 * snap) * e,
+        torsoX: (-0.14 * lift - 0.12 * snap) * e,
+        torsoZ: 0.14 * lift,
+        neckX: (-0.18 * lift - 0.1 * snap) * e,
+        headY: -0.22 * lift,
+        wingLZ: (0.98 + 0.18 * snap) * lift,
+        wingLX: -0.42 * lift,
+        wingRZ: -0.24 * lift,
+        beak: (0.16 + 0.26 * snap + Math.abs(Math.sin(t * 8)) * 0.05) * e,
+      };
+    },
+  },
 ];
 
 const CLIP_MAP = new Map(CLIP_CATALOG.map((c) => [c.id, c]));
@@ -3835,6 +4038,238 @@ const CLIP_TO_JUMPER_SKILL_MAP: Record<string, JumperSkillId> = {
   astro_element_sphere: 'dance_maze',
 };
 
+export type CharacterAnimProfile = 'microduck' | 'jumper' | 'orion' | 'idol' | 'custom';
+export type ClipOwnerKind = 'microduck' | 'jumper' | 'orion' | 'shared';
+export type ClipCompatLevel = 'native' | 'mapped' | 'basic' | 'incompatible';
+
+export interface CharacterProfileMeta {
+  id: CharacterAnimProfile;
+  label: string;
+  shortLabel: string;
+  engineLabel: string;
+  accentClass: string;
+}
+
+export interface ClipCharCompatibility {
+  owner: ClipOwnerKind;
+  ownerLabel: string;
+  level: ClipCompatLevel;
+  canRun: boolean;
+  badgeText: string;
+  reason: string;
+}
+
+const CHARACTER_PROFILE_META: Record<CharacterAnimProfile, CharacterProfileMeta> = {
+  microduck: {
+    id: 'microduck',
+    label: 'Vịt MicroDuck (ONNX 14-DoF)',
+    shortLabel: 'MicroDuck',
+    engineLabel: 'MuJoCo RL / ONNX',
+    accentClass: 'char-microduck',
+  },
+  jumper: {
+    id: 'jumper',
+    label: 'Cua Jumper Crab (ONNX 22-DoF)',
+    shortLabel: 'Jumper Crab',
+    engineLabel: 'MuJoCo 6 Chân ONNX',
+    accentClass: 'char-jumper',
+  },
+  orion: {
+    id: 'orion',
+    label: 'Chó Orion Robot Dog (IK 12-DoF)',
+    shortLabel: 'Orion Dog',
+    engineLabel: 'MuJoCo 4 Chân IK',
+    accentClass: 'char-orion',
+  },
+  idol: {
+    id: 'idol',
+    label: 'Nhân Vật Idol 3D',
+    shortLabel: 'Idol 3D',
+    engineLabel: 'Khớp Xương 3D',
+    accentClass: 'char-idol',
+  },
+  custom: {
+    id: 'custom',
+    label: 'Model VRM / GLB Tùy Chỉnh',
+    shortLabel: 'VRM / GLB',
+    engineLabel: 'Overlay 3D / FX',
+    accentClass: 'char-custom',
+  },
+};
+
+export function getCurrentCharacterAnimProfile(): CharacterAnimProfile {
+  if (appState.currentVrm || appState.currentGlbScene) return 'custom';
+  if (appState.builtinModelType === 'jumper') return 'jumper';
+  if (appState.builtinModelType === 'orion') return 'orion';
+  if (appState.builtinModelType === 'idol') return 'idol';
+  return 'microduck';
+}
+
+export function getCharacterProfileMeta(profile: CharacterAnimProfile): CharacterProfileMeta {
+  return CHARACTER_PROFILE_META[profile] || CHARACTER_PROFILE_META.microduck;
+}
+
+export function getClipOwnerKind(clip: AnimClipDef): ClipOwnerKind {
+  if (clip.rlPolicy) return 'microduck';
+  if (clip.jumperSkill) return 'jumper';
+  if (clip.orionSkill) return 'orion';
+  return 'shared';
+}
+
+export function getClipCompatibilityForCharacter(
+  clip: AnimClipDef,
+  profile: CharacterAnimProfile = getCurrentCharacterAnimProfile()
+): ClipCharCompatibility {
+  const owner = getClipOwnerKind(clip);
+
+  if (owner === 'microduck') {
+    if (profile === 'microduck') {
+      return {
+        owner,
+        ownerLabel: 'Riêng MicroDuck',
+        level: 'native',
+        canRun: true,
+        badgeText: 'Chạy gốc ONNX',
+        reason: 'Kỹ năng ONNX vật lý 14-DoF thiết kế riêng cho Vịt MicroDuck',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Riêng MicroDuck',
+      level: 'incompatible',
+      canRun: false,
+      badgeText: 'Không chạy (Của Vịt)',
+      reason: 'Kỹ năng ONNX riêng của MicroDuck — không chạy trên nhân vật hiện tại',
+    };
+  }
+
+  if (owner === 'jumper') {
+    if (profile === 'jumper') {
+      return {
+        owner,
+        ownerLabel: 'Riêng Jumper',
+        level: 'native',
+        canRun: true,
+        badgeText: 'Chạy gốc ONNX',
+        reason: 'Kỹ năng ONNX 6 chân 22-DoF thiết kế riêng cho Cua Jumper Crab',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Riêng Jumper',
+      level: 'incompatible',
+      canRun: false,
+      badgeText: 'Không chạy (Của Jumper)',
+      reason: 'Kỹ năng ONNX 6 chân riêng của Jumper Crab — không chạy trên nhân vật hiện tại',
+    };
+  }
+
+  if (owner === 'orion') {
+    if (profile === 'orion') {
+      return {
+        owner,
+        ownerLabel: 'Riêng Orion',
+        level: 'native',
+        canRun: true,
+        badgeText: 'Chạy gốc IK',
+        reason: 'Kỹ năng IK 4 chân 12-DoF thiết kế riêng cho Chó Orion Robot Dog',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Riêng Orion',
+      level: 'incompatible',
+      canRun: false,
+      badgeText: 'Không chạy (Của Orion)',
+      reason: 'Kỹ năng IK 4 chân riêng của Orion Robot Dog — không chạy trên nhân vật hiện tại',
+    };
+  }
+
+  // Hoạt ảnh dùng chung (Biểu cảm, Vật lý, Vũ khí, Siêu anh hùng, Làm việc)
+  if (profile === 'microduck') {
+    if (CLIP_TO_RL_POLICY_MAP[clip.id]) {
+      return {
+        owner,
+        ownerLabel: 'Dùng chung',
+        level: 'mapped',
+        canRun: true,
+        badgeText: 'Chạy được (Map ONNX)',
+        reason: 'Hoạt ảnh dùng chung được ánh xạ trực tiếp vào ONNX + Hybrid Overlay của MicroDuck',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Dùng chung',
+      level: 'native',
+      canRun: true,
+      badgeText: 'Chạy đầy đủ',
+      reason: 'Chạy đầy đủ đầu, cổ, mỏ, thân, đèn LED và hiệu ứng 3D trên MicroDuck',
+    };
+  }
+
+  if (profile === 'jumper') {
+    if (CLIP_TO_JUMPER_SKILL_MAP[clip.id]) {
+      return {
+        owner,
+        ownerLabel: 'Dùng chung',
+        level: 'mapped',
+        canRun: true,
+        badgeText: 'Chạy được (Map ONNX)',
+        reason: 'Tự động ánh xạ sang động tác 6 chân ONNX tương ứng của Jumper Crab kèm hiệu ứng 3D',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Dùng chung',
+      level: 'basic',
+      canRun: true,
+      badgeText: 'Chạy cơ bản (FX/Thân)',
+      reason: 'Chạy nghiêng/nhảy toàn thân kèm vũ khí, đạo cụ 3D và âm thanh (chưa có policy chân riêng)',
+    };
+  }
+
+  if (profile === 'orion') {
+    if (CLIP_TO_ORION_SKILL_MAP[clip.id]) {
+      return {
+        owner,
+        ownerLabel: 'Dùng chung',
+        level: 'mapped',
+        canRun: true,
+        badgeText: 'Chạy được (Map IK)',
+        reason: 'Tự động ánh xạ sang động tác 4 chân IK tương ứng của Orion Robot Dog kèm hiệu ứng 3D',
+      };
+    }
+    return {
+      owner,
+      ownerLabel: 'Dùng chung',
+      level: 'basic',
+      canRun: true,
+      badgeText: 'Chạy cơ bản (FX/Thân)',
+      reason: 'Chạy nghiêng/nhảy toàn thân kèm vũ khí, đạo cụ 3D và âm thanh (chưa có động tác chân IK riêng)',
+    };
+  }
+
+  if (profile === 'idol') {
+    return {
+      owner,
+      ownerLabel: 'Dùng chung',
+      level: 'native',
+      canRun: true,
+      badgeText: 'Chạy đầy đủ',
+      reason: 'Chạy đầy đủ khớp xương, biểu cảm và hiệu ứng 3D trên Idol 3D',
+    };
+  }
+
+  return {
+    owner,
+    ownerLabel: 'Dùng chung',
+    level: 'basic',
+    canRun: true,
+    badgeText: 'Chạy cơ bản (FX/Thân)',
+    reason: 'Chạy chuyển động thân tổng thể, vũ khí và hiệu ứng 3D trên model VRM/GLB',
+  };
+}
+
 function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
   // 1. Jumper Crab 22-DoF (MuJoCo + WebFsm + 11 ONNX)
   if (clip.jumperSkill && appState.builtinModelType !== 'jumper') {
@@ -4004,9 +4439,10 @@ function dispatchClipToRealRlIfMounted(clip: AnimClipDef, durationSec: number) {
     appState.setState('IDLE');
     setRlPolicy('standup', { autoReturnPolicy: 'stand', durationSec: 3.5 });
   } else if (targetPolicy === 'spin') {
-    appState.rlManualOverrideTimer = Math.max(durationSec, 2.5);
+    const spinDur = Math.max(durationSec, 4.2);
+    appState.rlManualOverrideTimer = spinDur;
     appState.setState('IDLE');
-    setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: 2.4 });
+    setRlPolicy('spin', { autoReturnPolicy: 'stand', durationSec: spinDur });
   }
   appState.activeRlPolicy = targetPolicy;
 }
@@ -4037,6 +4473,48 @@ export interface PlayClipOptions {
   useClipAudio?: boolean;
 }
 
+const WEAPON_CLIP_TO_ACCESSORY: Record<string, { weapon: AccessoryType; fireDelayMs: number }> = {
+  weapon_ironman_repulsor: { weapon: 'weapon_ironman_gauntlet', fireDelayMs: 420 },
+  weapon_sword_slash: { weapon: 'weapon_sword', fireDelayMs: 260 },
+  weapon_web_shoot: { weapon: 'weapon_web_shooter', fireDelayMs: 320 },
+  weapon_mjolnir_thunder: { weapon: 'weapon_mjolnir', fireDelayMs: 520 },
+  weapon_cap_shield_bash: { weapon: 'weapon_cap_shield', fireDelayMs: 340 },
+  weapon_thanos_snap: { weapon: 'weapon_thanos_gauntlet', fireDelayMs: 780 },
+};
+
+let weaponClipFireTimer: number | null = null;
+let weaponClipRestoreTimer: number | null = null;
+let weaponClipTempActive = false;
+
+function activateWeaponForClip(clipId: string, durationSec: number) {
+  const spec = WEAPON_CLIP_TO_ACCESSORY[clipId];
+  if (!spec) return;
+  if (appState.activeWeaponAccessory !== spec.weapon) {
+    equipAccessory3D(spec.weapon, false, false);
+    weaponClipTempActive = true;
+  }
+  if (weaponClipFireTimer !== null) {
+    window.clearTimeout(weaponClipFireTimer);
+  }
+  weaponClipFireTimer = window.setTimeout(() => {
+    weaponClipFireTimer = null;
+    if (appState.activeWeaponAccessory === spec.weapon) {
+      triggerWeaponAction3D(true);
+    }
+  }, spec.fireDelayMs);
+
+  if (weaponClipRestoreTimer !== null) {
+    window.clearTimeout(weaponClipRestoreTimer);
+  }
+  weaponClipRestoreTimer = window.setTimeout(() => {
+    weaponClipRestoreTimer = null;
+    if (weaponClipTempActive) {
+      weaponClipTempActive = false;
+      restoreSavedWeaponAccessory(false);
+    }
+  }, Math.max(900, Math.round(durationSec * 1000) + 180));
+}
+
 export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptions): boolean {
   const clip = getClipById(clipId);
   if (!clip) return false;
@@ -4057,6 +4535,7 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
     existing.useClipAudio = useClipAudio;
     existing.firedCues.clear();
     showHeroShoutBanner(clip.id, Math.round(duration * 850));
+    activateWeaponForClip(clip.id, duration);
     if (clip.id === 'hero_santa_sleigh' && santaSleighRideCb) {
       santaSleighRideCb();
     }
@@ -4081,6 +4560,7 @@ export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptio
     firedCues: new Set<number>(),
   });
   showHeroShoutBanner(clip.id, Math.round(duration * 850));
+  activateWeaponForClip(clip.id, duration);
   if (clip.id === 'hero_santa_sleigh' && santaSleighRideCb) {
     santaSleighRideCb();
   }
@@ -4125,6 +4605,18 @@ export function stopAllClips() {
   if (rlSitRestoreTimer !== null) {
     window.clearTimeout(rlSitRestoreTimer);
     rlSitRestoreTimer = null;
+  }
+  if (weaponClipFireTimer !== null) {
+    window.clearTimeout(weaponClipFireTimer);
+    weaponClipFireTimer = null;
+  }
+  if (weaponClipRestoreTimer !== null) {
+    window.clearTimeout(weaponClipRestoreTimer);
+    weaponClipRestoreTimer = null;
+  }
+  if (weaponClipTempActive) {
+    weaponClipTempActive = false;
+    restoreSavedWeaponAccessory(false);
   }
   if (isRealMicroDuckMounted() && isMicroDuckRlReady()) {
     if (isRlArena3dActive()) {
@@ -4443,6 +4935,10 @@ function refillRandomClipDeck() {
 }
 
 export function playRandomClipFromDeck(filterFn?: (c: AnimClipDef) => boolean): AnimClipDef {
+  const curProfile = getCurrentCharacterAnimProfile();
+  const effectiveFilter =
+    filterFn ||
+    ((c: AnimClipDef) => getClipCompatibilityForCharacter(c, curProfile).canRun);
   let chosen: AnimClipDef | undefined;
   for (let pass = 0; pass < 2 && !chosen; pass++) {
     if (randomClipDeck.length === 0) refillRandomClipDeck();
@@ -4452,7 +4948,7 @@ export function playRandomClipFromDeck(filterFn?: (c: AnimClipDef) => boolean): 
         randomClipDeck.splice(i, 1);
         continue;
       }
-      if (!filterFn || filterFn(candidate)) {
+      if (effectiveFilter(candidate)) {
         randomClipDeck.splice(i, 1);
         chosen = candidate;
         break;
@@ -4460,7 +4956,7 @@ export function playRandomClipFromDeck(filterFn?: (c: AnimClipDef) => boolean): 
     }
     if (!chosen) refillRandomClipDeck();
   }
-  const picked = chosen || CLIP_CATALOG[0];
+  const picked = chosen || CLIP_CATALOG.find(effectiveFilter) || CLIP_CATALOG[0];
   lastRandomClipId = picked.id;
   previewClip(picked.id);
   if (!picked.defaultFx || picked.defaultFx === 'none') {

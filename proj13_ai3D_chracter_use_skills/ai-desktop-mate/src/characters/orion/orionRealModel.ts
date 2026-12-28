@@ -507,3 +507,82 @@ export function updateRealOrionVisuals(
     camLedMat.emissiveIntensity = appState.state === 'SLEEP' ? 0.05 : intensity * 0.85;
   }
 }
+
+export interface DetachedOrionRivalVisuals {
+  root: THREE.Group;
+  entries: Array<{ geomId: number; mesh: THREE.Mesh }>;
+}
+
+/**
+ * Builds a detached villain-tinted real CAD Orion Robot Dog for Territory Defense
+ * driven directly from live MuJoCo 3-DOF Leg IK frames without touching the active player rig.
+ */
+export function createDetachedOrionRivalVisuals(villainTint = true): DetachedOrionRivalVisuals | null {
+  const geoms = getOrionVisualGeoms();
+  if (!geoms || geoms.length === 0) return null;
+
+  const root = new THREE.Group();
+  root.name = 'orion_detached_enemy';
+  const entries: Array<{ geomId: number; mesh: THREE.Mesh }> = [];
+  const matCache = new Map<string, THREE.MeshStandardMaterial>();
+
+  for (const desc of geoms) {
+    const geo = new THREE.BufferGeometry();
+    const verts = permuteVerticesOrionMjToThree(desc.vertices, ORION_METERS_TO_PX);
+    geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+    geo.setIndex(new THREE.BufferAttribute(desc.indices, 1));
+    geo.computeVertexNormals();
+
+    let mat = matCache.get(desc.role);
+    if (!mat) {
+      if (villainTint) {
+        if (desc.role === 'chassis') {
+          mat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.36, metalness: 0.35 });
+        } else if (desc.role === 'hip' || desc.role === 'thigh') {
+          mat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.36, metalness: 0.28 });
+        } else if (desc.role === 'lidar' || desc.role === 'camera') {
+          mat = new THREE.MeshStandardMaterial({
+            color: 0xef4444,
+            emissive: 0xef4444,
+            emissiveIntensity: 0.75,
+            roughness: 0.2,
+            metalness: 0.4,
+          });
+        } else {
+          mat = new THREE.MeshStandardMaterial({ color: 0x18181b, roughness: 0.44, metalness: 0.4 });
+        }
+      } else {
+        mat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.4, metalness: 0.25 });
+      }
+      matCache.set(desc.role, mat);
+    }
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = desc.geomName;
+    root.add(mesh);
+    entries.push({ geomId: desc.geomId, mesh });
+  }
+
+  return { root, entries };
+}
+
+export function updateDetachedOrionRivalVisuals(
+  visuals: DetachedOrionRivalVisuals,
+  frame: OrionPhysicsFrame
+): void {
+  const { rootXMj, rootYMj, geomXpos, geomXmat } = frame;
+  for (let i = 0; i < visuals.entries.length; i++) {
+    const entry = visuals.entries[i];
+    const g = entry.geomId;
+    setOrionTransformFromMj(
+      entry.mesh,
+      geomXpos[g * 3 + 0],
+      geomXpos[g * 3 + 1],
+      geomXpos[g * 3 + 2],
+      geomXmat,
+      g * 9,
+      rootXMj,
+      rootYMj
+    );
+  }
+}

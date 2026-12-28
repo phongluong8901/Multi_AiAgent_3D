@@ -868,8 +868,8 @@ export function spawnBlackHole(
 }
 
 export function showJetpack(visible: boolean) {
-  // Khi đeo Tên Lửa Chân Iron Man ('boot_thrusters'), phản lực bắn trực tiếp từ 2 bàn chân, không gắn ba-lô jetpack xám!
-  if (!visible || appState.hasBootThrusters()) {
+  // Khi đeo Tên Lửa Chân Iron Man ('boot_thrusters') hoặc Tên Lửa Đẩy Lưng ('back_jetpack'), không gắn thêm ba-lô jetpack xám mặc định!
+  if (!visible || appState.hasBootThrusters() || appState.hasBackJetpack()) {
     if (jetpackMesh) {
       scene.remove(jetpackMesh);
       disposeObject3D(jetpackMesh);
@@ -1186,58 +1186,14 @@ export function showFishingRod(
   spawnShockwave(appState.posX + 58 * (appState.modelScale || 1.0), appState.posY + 70 * (appState.modelScale || 1.0), 0x38bdf8);
 }
 
-export function showParachute(visible: boolean) {
-  // Khi đeo phụ kiện Cánh Nhỏ ('mini_wings') hoặc Chong Chóng Tre ('bamboo_copter'/'propeller'),
-  // không bung dù mà vỗ cánh / quay chong chóng liên tục hạ cánh!
-  if (visible && appState.getAirGlideAccessory() !== null) {
-    if (parachuteMesh) {
-      scene.remove(parachuteMesh);
-      disposeObject3D(parachuteMesh);
-      parachuteMesh = null;
-    }
-    return;
+export function showParachute(_visible: boolean) {
+  // Đã bỏ hoàn toàn dù nhảy: hạ cánh từ trên cao phụ thuộc 100% vào phụ kiện bay đang đeo
+  // (Tên lửa chân Iron Man / Cánh Robot / Chong Chóng Tre); nếu không đeo sẽ rơi tự do theo trọng lực.
+  if (parachuteMesh) {
+    scene.remove(parachuteMesh);
+    disposeObject3D(parachuteMesh);
+    parachuteMesh = null;
   }
-  if (!visible) {
-    if (parachuteMesh) {
-      scene.remove(parachuteMesh);
-      disposeObject3D(parachuteMesh);
-      parachuteMesh = null;
-    }
-    return;
-  }
-  if (parachuteMesh) return;
-
-  const group = new THREE.Group();
-  const canopyGeo = new THREE.SphereGeometry(52, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.52);
-  const canopyMat = new THREE.MeshToonMaterial({ color: 0xf472b6, side: THREE.DoubleSide });
-  const canopy = new THREE.Mesh(canopyGeo, canopyMat);
-  canopy.position.set(0, 175, 0);
-  group.add(canopy);
-
-  const ringGeo = new THREE.TorusGeometry(50, 2.2, 8, 24);
-  const ringMat = new THREE.MeshToonMaterial({ color: 0xfbbf24 });
-  const ring = new THREE.Mesh(ringGeo, ringMat);
-  ring.rotation.x = Math.PI / 2;
-  ring.position.set(0, 172, 0);
-  group.add(ring);
-
-  const cordPts = new Float32Array([
-    -44, 172, 0, -16, 115, 0,
-    44, 172, 0, 16, 115, 0,
-    -22, 172, 20, -14, 115, 0,
-    22, 172, -20, 14, 115, 0,
-  ]);
-  const cordGeo = new THREE.BufferGeometry();
-  cordGeo.setAttribute('position', new THREE.BufferAttribute(cordPts, 3));
-  const cordMat = new THREE.LineBasicMaterial({ color: 0xe2e8f0 });
-  const cords = new THREE.LineSegments(cordGeo, cordMat);
-  group.add(cords);
-
-  const paraScale = appState.modelScale || 1.0;
-  group.position.set(appState.posX, -appState.posY, 15 * paraScale);
-  group.scale.setScalar(paraScale);
-  scene.add(group);
-  parachuteMesh = group;
 }
 
 export function setFoodBiteVisual(

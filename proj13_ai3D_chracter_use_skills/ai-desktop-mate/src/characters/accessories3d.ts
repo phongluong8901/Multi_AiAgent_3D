@@ -178,14 +178,6 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0x38bdf8,
   },
   {
-    id: 'propeller',
-    category: 'accessory',
-    slot: 'head',
-    label: 'Mũ Chong Chóng Tre',
-    shortLabel: 'Mũ Chong Chóng',
-    particleColor: 0x34d399,
-  },
-  {
     id: 'halo',
     category: 'accessory',
     slot: 'head',
@@ -227,6 +219,15 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0xf97316,
   },
   {
+    id: 'back_jetpack',
+    category: 'accessory',
+    slot: 'back',
+    label: 'Tên Lửa Đẩy Lưng Phản Lực (Đẩy Bay Lệch Ngang · Không Rơi Thẳng)',
+    shortLabel: 'Tên Lửa Lưng',
+    tag: 'Đẩy Lưng',
+    particleColor: 0xf97316,
+  },
+  {
     id: 'boot_thrusters',
     category: 'accessory',
     slot: 'feet',
@@ -236,12 +237,12 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0x38bdf8,
   },
   {
-    id: 'weapon_blaster',
+    id: 'weapon_ironman_gauntlet',
     category: 'accessory',
     slot: 'weapon',
-    label: 'Súng Plasma Laser 3D (Bắn Tia Năng Lượng Cyan)',
-    shortLabel: 'Súng Plasma',
-    tag: 'Vũ Khí',
+    label: 'Găng Tay Iron Man Mark 85 (Phóng Xung Repulsor Lòng Bàn Tay)',
+    shortLabel: 'Găng Iron Man',
+    tag: 'Stark Tech',
     particleColor: 0x38bdf8,
   },
   {
@@ -281,15 +282,6 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0xef4444,
   },
   {
-    id: 'weapon_ironman_gauntlet',
-    category: 'accessory',
-    slot: 'weapon',
-    label: 'Găng Tay Iron Man Mark 85 (Phóng Xung Repulsor Lòng Bàn Tay)',
-    shortLabel: 'Găng Iron Man',
-    tag: 'Stark Tech',
-    particleColor: 0x38bdf8,
-  },
-  {
     id: 'weapon_thanos_gauntlet',
     category: 'accessory',
     slot: 'weapon',
@@ -311,6 +303,24 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   },
 ];
 
+export const WEAPON_ACCESSORY_IDS: readonly AccessoryType[] = [
+  'weapon_ironman_gauntlet',
+  'weapon_sword',
+  'weapon_web_shooter',
+  'weapon_mjolnir',
+  'weapon_cap_shield',
+  'weapon_thanos_gauntlet',
+];
+
+export const WEAPON_TO_CLIP_MAP: Partial<Record<AccessoryType, string>> = {
+  weapon_ironman_gauntlet: 'weapon_ironman_repulsor',
+  weapon_sword: 'weapon_sword_slash',
+  weapon_web_shooter: 'weapon_web_shoot',
+  weapon_mjolnir: 'weapon_mjolnir_thunder',
+  weapon_cap_shield: 'weapon_cap_shield_bash',
+  weapon_thanos_gauntlet: 'weapon_thanos_snap',
+};
+
 export function getAccessoryCatalogItem(type: AccessoryType): AccessoryCatalogItem {
   return (
     ACCESSORY_CATALOG.find((x) => x.id === type) ||
@@ -331,7 +341,7 @@ let accessoryGroup: THREE.Group | null = null;
 let torsoAccessoryGroup: THREE.Group | null = null;
 let backAccessoryGroup: THREE.Group | null = null;
 let weaponAccessoryGroup: THREE.Group | null = null;
-let propellerBladeGroup: THREE.Group | null = null;
+let umbrellaGroup: THREE.Group | null = null;
 let bambooCopterBladeGroup: THREE.Group | null = null;
 let bambooCopterBlurDisc: THREE.Mesh | null = null;
 let haloGroup: THREE.Group | null = null;
@@ -357,6 +367,17 @@ let bootThrusterFlameGroups: Array<{
   innerFlame: THREE.Mesh;
   coreRingMat: THREE.MeshBasicMaterial;
 }> = [];
+let backJetpackRefs: {
+  leftPod: THREE.Group;
+  rightPod: THREE.Group;
+  flames: Array<{ outerFlame: THREE.Mesh; innerFlame: THREE.Mesh }>;
+  ledMat: THREE.MeshBasicMaterial;
+  shellMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+  tiltProgress: number;
+} | null = null;
+let lastBackJetpackBodyHex = '';
+let lastBackJetpackAccentHex = '';
 let weaponAnimRef: {
   kind: AccessoryType;
   pivot: THREE.Group;
@@ -429,7 +450,7 @@ function disposeAccessoryGroup() {
   weaponAccessoryGroup = null;
   weaponAnimRef = null;
   weaponActionTimer = 0;
-  propellerBladeGroup = null;
+  umbrellaGroup = null;
   bambooCopterBladeGroup = null;
   bambooCopterBlurDisc = null;
   haloGroup = null;
@@ -450,6 +471,9 @@ function disposeAccessoryGroup() {
   lastMiniWingBodyHex = '';
   lastMiniWingAccentHex = '';
   bootThrusterFlameGroups = [];
+  backJetpackRefs = null;
+  lastBackJetpackBodyHex = '';
+  lastBackJetpackAccentHex = '';
 }
 
 function createBambooCopterParts(topPos: THREE.Vector3): {
@@ -704,14 +728,176 @@ function createMiniWingsParts(): {
   };
 }
 
-function createBootThrusterFootPart(side: -1 | 1): {
+function createBackJetpackParts(): {
+  torsoGroup: THREE.Group;
+  leftPod: THREE.Group;
+  rightPod: THREE.Group;
+  flames: Array<{ outerFlame: THREE.Mesh; innerFlame: THREE.Mesh }>;
+  ledMat: THREE.MeshBasicMaterial;
+  shellMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+} {
+  const torsoGroup = new THREE.Group();
+  torsoGroup.name = 'back_jetpack_torso_group';
+
+  const bodyHex = appState.duckBodyColor || '#f4f4f6';
+  const accentHex = appState.duckAccentColor || '#f97316';
+  lastBackJetpackBodyHex = bodyHex;
+  lastBackJetpackAccentHex = accentHex;
+
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(bodyHex),
+    roughness: 0.38,
+    metalness: 0.14,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(accentHex),
+    emissive: new THREE.Color(accentHex),
+    emissiveIntensity: 0.12,
+    roughness: 0.32,
+    metalness: 0.28,
+  });
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2430,
+    roughness: 0.42,
+    metalness: 0.56,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.2,
+    metalness: 0.88,
+  });
+  const ledMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+  });
+
+  // Đai kẹp lưng chắc chắn ôm gọn sau thân MicroDuck + bộ chia áp suất nhiên liệu trung tâm
+  const harnessPlate = new THREE.Mesh(new THREE.BoxGeometry(24, 15.5, 5.2), titaniumMat);
+  harnessPlate.position.set(0, 8.2, -17.5);
+  torsoGroup.add(harnessPlate);
+
+  const coreCover = new THREE.Mesh(new THREE.BoxGeometry(15.5, 11.5, 4.4), shellMat);
+  coreCover.position.set(0, 8.8, -19.8);
+  torsoGroup.add(coreCover);
+
+  // Thanh đèn báo lực đẩy ở giữa lưng
+  const coreLed = new THREE.Mesh(new THREE.BoxGeometry(8.2, 2.2, 1.0), ledMat);
+  coreLed.position.set(0, 9.6, -22.2);
+  torsoGroup.add(coreLed);
+
+  const crossPipe = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 22, 12), chromeMat);
+  crossPipe.rotation.z = Math.PI / 2;
+  crossPipe.position.set(0, 12.2, -20.8);
+  torsoGroup.add(crossPipe);
+
+  const flames: Array<{ outerFlame: THREE.Mesh; innerFlame: THREE.Mesh }> = [];
+
+  const buildRocketPod = (side: -1 | 1): THREE.Group => {
+    const podPivot = new THREE.Group();
+    podPivot.position.set(side * 10.6, 8.6, -21.2);
+    // Nghiêng nhẹ ra sau khi đứng nghỉ, sẽ gập nghiêng sâu hơn khi đánh lửa đẩy ngang
+    podPivot.rotation.x = 0.34;
+    podPivot.rotation.z = side * -0.08;
+
+    // Ống nhiên liệu tên lửa hình trụ + mũi khí động học màu cam
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(4.5, 5.0, 17.5, 18), shellMat);
+    podPivot.add(body);
+
+    const noseCone = new THREE.Mesh(
+      new THREE.SphereGeometry(4.5, 16, 12, 0, Math.PI * 2, 0, Math.PI * 0.52),
+      accentMat
+    );
+    noseCone.position.y = 8.7;
+    podPivot.add(noseCone);
+
+    const upperBand = new THREE.Mesh(new THREE.TorusGeometry(4.75, 0.72, 8, 20), titaniumMat);
+    upperBand.rotation.x = Math.PI / 2;
+    upperBand.position.y = 4.6;
+    podPivot.add(upperBand);
+
+    const lowerBand = new THREE.Mesh(new THREE.TorusGeometry(5.05, 0.72, 8, 20), accentMat);
+    lowerBand.rotation.x = Math.PI / 2;
+    lowerBand.position.y = -4.8;
+    podPivot.add(lowerBand);
+
+    // Vây cánh tản nhiệt nhỏ màu cam hai bên ngoài ống tên lửa
+    const fin = new THREE.Mesh(new THREE.BoxGeometry(1.5, 8.6, 4.4), accentMat);
+    fin.position.set(side * 5.0, -2.5, -1.2);
+    podPivot.add(fin);
+
+    // Đèn LED báo áp suất dọc thân ống
+    const podLed = new THREE.Mesh(new THREE.BoxGeometry(0.9, 6.2, 1.4), ledMat);
+    podLed.position.set(side * 4.5, 1.2, 1.2);
+    podPivot.add(podLed);
+
+    // Loa phụt de Laval mạ chrome ở đáy ống tên lửa
+    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 4.7, 5.4, 16), chromeMat);
+    nozzle.position.y = -11.0;
+    podPivot.add(nozzle);
+
+    const nozzleRing = new THREE.Mesh(new THREE.TorusGeometry(4.3, 0.55, 8, 16), titaniumMat);
+    nozzleRing.rotation.x = Math.PI / 2;
+    nozzleRing.position.y = -13.4;
+    podPivot.add(nozzleRing);
+
+    // Luồng lửa phản lực 2 lớp (ngoài cam vàng rực + lõi Mach trắng xanh) hướng dọc -Y của ống
+    const outerGeo = new THREE.ConeGeometry(4.4, 24.0, 14, 1, true);
+    outerGeo.rotateX(Math.PI);
+    outerGeo.translate(0, -12.0, 0);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: 0xf97316,
+      transparent: true,
+      opacity: 0.86,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const outerFlame = new THREE.Mesh(outerGeo, outerMat);
+    outerFlame.position.set(0, -13.2, 0);
+    outerFlame.visible = false;
+    podPivot.add(outerFlame);
+
+    const innerGeo = new THREE.ConeGeometry(2.3, 15.5, 12, 1, true);
+    innerGeo.rotateX(Math.PI);
+    innerGeo.translate(0, -7.75, 0);
+    const innerMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      transparent: true,
+      opacity: 0.94,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const innerFlame = new THREE.Mesh(innerGeo, innerMat);
+    innerFlame.position.set(0, -13.2, 0);
+    innerFlame.visible = false;
+    podPivot.add(innerFlame);
+
+    flames.push({ outerFlame, innerFlame });
+    return podPivot;
+  };
+
+  const leftPod = buildRocketPod(-1);
+  const rightPod = buildRocketPod(1);
+  torsoGroup.add(leftPod, rightPod);
+
+  return {
+    torsoGroup,
+    leftPod,
+    rightPod,
+    flames,
+    ledMat,
+    shellMat,
+    accentMat,
+  };
+}
+
+function createBootThrusterFootPart(foot: 'left' | 'right', side: -1 | 1): {
   footGroup: THREE.Group;
   outerFlame: THREE.Mesh;
   innerFlame: THREE.Mesh;
   coreRingMat: THREE.MeshBasicMaterial;
 } {
   const footGroup = new THREE.Group();
-  footGroup.name = side < 0 ? 'boot_thruster_left' : 'boot_thruster_right';
+  footGroup.name = 'boot_thruster_' + foot;
 
   const titaniumMat = new THREE.MeshStandardMaterial({
     color: 0x1e2028,
@@ -756,6 +942,7 @@ function createBootThrusterFootPart(side: -1 | 1): {
 
   // Cụm ống tên lửa phụ kiện gắn bên hông ngoài mỗi bàn chân (x = side * 12.6)
   const pod = new THREE.Group();
+  pod.name = 'boot_nozzle_' + foot;
   pod.position.set(side * 12.6, 9.5, -1.8);
 
   // Thân ống phản lực bọc giáp đỏ-titan kiểu Iron Man + đầu nón khí động học phía trên
@@ -1246,7 +1433,7 @@ function createSpiderManParts(eyePos: THREE.Vector3, hideWebShooters = false): {
   return { headGroup, torsoGroup };
 }
 
-/** Xây dựng 7 Vũ Khí 3D độc lập (Slot Vũ Khí — phối song song Đầu / Lưng / Chân / Trang phục) */
+/** Xây dựng 6 Vũ Khí 3D độc lập (Slot Vũ Khí — phối song song Đầu / Lưng / Chân / Trang phục) */
 function createStandaloneWeaponPart(weaponType: AccessoryType): {
   root: THREE.Group;
   pivot: THREE.Group;
@@ -1262,104 +1449,7 @@ function createStandaloneWeaponPart(weaponType: AccessoryType): {
   const spinRings: THREE.Object3D[] = [];
   const pulseMeshes: THREE.Object3D[] = [];
 
-  if (weaponType === 'weapon_blaster') {
-    // 1. Súng Plasma Laser 3D chiến thuật (sườn phải, hướng nòng +Z)
-    const gunMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.3,
-      metalness: 0.78,
-    });
-    const alloyMat = new THREE.MeshStandardMaterial({
-      color: 0x64748b,
-      roughness: 0.25,
-      metalness: 0.85,
-    });
-    const orangeAccentMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      roughness: 0.32,
-      metalness: 0.3,
-    });
-    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
-    const whiteCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
-
-    const receiver = new THREE.Mesh(new THREE.BoxGeometry(7.2, 8.6, 22), gunMetalMat);
-    const upperSlide = new THREE.Mesh(new THREE.BoxGeometry(6.0, 3.2, 20), alloyMat);
-    upperSlide.position.set(0, 5.2, 1.5);
-    const grip = new THREE.Mesh(new THREE.BoxGeometry(5.0, 11.5, 6.4), gunMetalMat);
-    grip.position.set(0, -7.8, -4.5);
-    grip.rotation.x = 0.28;
-    const triggerGuard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.2, 6.0), alloyMat);
-    triggerGuard.position.set(0, -5.8, 1.5);
-
-    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.0, 15, 14), alloyMat);
-    barrel.rotation.x = Math.PI / 2;
-    barrel.position.set(0, 1.8, 17.5);
-    const muzzleRing = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.75, 8, 18), orangeAccentMat);
-    muzzleRing.position.set(0, 1.8, 24.4);
-    const muzzleCore = new THREE.Mesh(new THREE.SphereGeometry(1.7, 10, 10), cyanGlowMat);
-    muzzleCore.position.set(0, 1.8, 24.8);
-    pulseMeshes.push(muzzleCore);
-
-    // Kính ngắm holo & khe năng lượng 2 bên
-    const sightFrame = new THREE.Mesh(new THREE.BoxGeometry(4.6, 4.4, 5.2), gunMetalMat);
-    sightFrame.position.set(0, 8.6, 1.0);
-    const sightGlass = new THREE.Mesh(
-      new THREE.PlaneGeometry(3.2, 2.8),
-      new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
-      })
-    );
-    sightGlass.position.set(0, 8.6, 3.7);
-    [-3.8, 3.8].forEach((sx) => {
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2, 12), cyanGlowMat);
-      strip.position.set(sx, 1.4, 3.5);
-      pivot.add(strip);
-      pulseMeshes.push(strip);
-    });
-
-    // Tia laser plasma khi bấm Thử Vũ Khí
-    const laserOuter = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.6, 2.4, 52, 10),
-      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
-    );
-    laserOuter.rotation.x = Math.PI / 2;
-    laserOuter.position.set(0, 1.8, 51);
-    laserOuter.visible = false;
-    const laserInner = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.75, 1.0, 50, 8),
-      whiteCoreMat
-    );
-    laserInner.rotation.x = Math.PI / 2;
-    laserInner.position.set(0, 1.8, 50);
-    laserInner.visible = false;
-    const muzzleFlash = new THREE.Mesh(
-      new THREE.SphereGeometry(5.2, 10, 10),
-      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.9 })
-    );
-    muzzleFlash.position.set(0, 1.8, 26);
-    muzzleFlash.visible = false;
-    beamMeshes.push(laserOuter, laserInner, muzzleFlash);
-
-    pivot.add(
-      receiver,
-      upperSlide,
-      grip,
-      triggerGuard,
-      barrel,
-      muzzleRing,
-      muzzleCore,
-      sightFrame,
-      sightGlass,
-      laserOuter,
-      laserInner,
-      muzzleFlash
-    );
-    pivot.position.set(32, 16, 13);
-    pivot.rotation.set(0.05, -0.08, -0.05);
-  } else if (weaponType === 'weapon_sword') {
+  if (weaponType === 'weapon_sword') {
     // 2. Kiếm Năng Lượng Cyber 3D (cầm nghiêng oai vệ sườn phải)
     const hiltMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
@@ -2274,6 +2364,9 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
   const type = headType;
   if (type === 'bamboo_copter') {
     const bc = createBambooCopterParts(topPos);
+    if (typeof parentNode.userData.rotorBaseY === 'number') {
+      bc.headGroup.position.y = parentNode.userData.rotorBaseY;
+    }
     group.add(bc.headGroup);
     bambooCopterBladeGroup = bc.blades;
     bambooCopterBlurDisc = bc.blurDisc;
@@ -2409,45 +2502,6 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     headset.add(micTip);
 
     group.add(headset);
-  } else if (type === 'propeller') {
-    const hat = new THREE.Group();
-    hat.position.copy(topPos);
-
-    const capMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      roughness: 0.45,
-      metalness: 0.15,
-    });
-    const brimMat = new THREE.MeshStandardMaterial({
-      color: 0xf97316,
-      roughness: 0.45,
-      metalness: 0.15,
-    });
-
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(17, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5),
-      capMat
-    );
-    hat.add(dome);
-
-    const buttonPin = new THREE.Mesh(
-      new THREE.CylinderGeometry(1.6, 1.6, 7, 10),
-      goldMat
-    );
-    buttonPin.position.y = 18.5;
-    hat.add(buttonPin);
-
-    const blades = new THREE.Group();
-    blades.position.y = 21.8;
-    const bladeGeo = new THREE.BoxGeometry(28, 1.2, 4.2);
-    const blade1 = new THREE.Mesh(bladeGeo, brimMat);
-    const blade2 = new THREE.Mesh(bladeGeo, goldMat);
-    blade2.rotation.y = Math.PI / 2;
-    blades.add(blade1, blade2);
-
-    propellerBladeGroup = blades;
-    hat.add(blades);
-    group.add(hat);
   } else if (type === 'halo') {
     const halo = new THREE.Group();
     haloBaseY = topPos.y + 14;
@@ -2525,42 +2579,152 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     });
     group.add(glasses);
   } else if (type === 'rain_umbrella') {
-    // Ô/Dù che mưa 3D vòm xanh dương - viền vàng trên đầu vịt
+    // Ô Dù 3D 8 nan vòm vỏ sò sọc xanh-trắng thanh lịch + khung nan gập bên dưới + tay cầm gỗ cong
     const umb = new THREE.Group();
-    umb.position.set(topPos.x + 8, topPos.y + 28, topPos.z);
-    umb.rotation.z = -0.14;
+    umb.position.set(topPos.x + 10, topPos.y + 30, topPos.z - 2);
+    umb.rotation.set(0.05, 0, -0.15);
+
+    // Texture 8 múi xen kẽ xanh đại dương & xanh pastel kèm viền kem tinh tế
+    const texCanvas = document.createElement('canvas');
+    texCanvas.width = 512;
+    texCanvas.height = 256;
+    const tctx = texCanvas.getContext('2d');
+    if (tctx) {
+      const panels = 8;
+      const pw = texCanvas.width / panels;
+      for (let i = 0; i < panels; i++) {
+        const grad = tctx.createLinearGradient(0, 0, 0, texCanvas.height);
+        if (i % 2 === 0) {
+          grad.addColorStop(0, '#0284c7');
+          grad.addColorStop(0.7, '#0ea5e9');
+          grad.addColorStop(1, '#38bdf8');
+        } else {
+          grad.addColorStop(0, '#e0f2fe');
+          grad.addColorStop(0.75, '#f8fafc');
+          grad.addColorStop(1, '#ffffff');
+        }
+        tctx.fillStyle = grad;
+        tctx.fillRect(i * pw, 0, pw + 1, texCanvas.height);
+        // Đường gân may dọc mỗi nan ô
+        tctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+        tctx.fillRect(i * pw, 0, 2.5, texCanvas.height);
+      }
+      // Viền bo vàng-kem mảnh dọc mép dưới vòm ô
+      tctx.fillStyle = '#fef3c7';
+      tctx.fillRect(0, texCanvas.height - 16, texCanvas.width, 10);
+      tctx.fillStyle = '#0369a1';
+      tctx.fillRect(0, texCanvas.height - 6, texCanvas.width, 6);
+    }
+    const canopyTex = new THREE.CanvasTexture(texCanvas);
+    canopyTex.wrapS = THREE.RepeatWrapping;
+    canopyTex.needsUpdate = true;
+
     const canopyMat = new THREE.MeshStandardMaterial({
-      color: 0x0284c7,
-      roughness: 0.35,
+      map: canopyTex,
+      roughness: 0.28,
+      metalness: 0.08,
       side: THREE.DoubleSide,
     });
-    const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xfacc15,
-      roughness: 0.4,
+    const ribMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      metalness: 0.8,
+      roughness: 0.28,
     });
-    const shaftMat = new THREE.MeshStandardMaterial({
+    const chromeMat = new THREE.MeshStandardMaterial({
       color: 0xe2e8f0,
-      metalness: 0.75,
-      roughness: 0.25,
+      metalness: 0.88,
+      roughness: 0.18,
     });
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(38, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.46),
-      canopyMat
-    );
-    const rimRing = new THREE.Mesh(new THREE.TorusGeometry(37.5, 1.5, 8, 28), trimMat);
-    rimRing.rotation.x = Math.PI / 2;
-    rimRing.position.y = 4.5;
-    const tip = new THREE.Mesh(new THREE.ConeGeometry(2.5, 8, 10), trimMat);
-    tip.position.y = 40;
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.4, 48, 10), shaftMat);
-    shaft.position.y = 14;
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      metalness: 0.85,
+      roughness: 0.22,
+    });
+    const woodMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      roughness: 0.45,
+      metalness: 0.1,
+    });
+
+    // Vòm ô 8 múi vỏ sò (scalloped canopy) — uốn gợn nhẹ giữa 8 nan thép thật
+    const canopyRadius = 37;
+    const domeGeo = new THREE.SphereGeometry(canopyRadius, 48, 16, 0, Math.PI * 2, 0, Math.PI * 0.44);
+    const posAttr = domeGeo.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const x = posAttr.getX(i);
+      const y = posAttr.getY(i);
+      const z = posAttr.getZ(i);
+      const rHoriz = Math.hypot(x, z);
+      const edgeFrac = Math.min(1, rHoriz / canopyRadius);
+      const theta = Math.atan2(z, x);
+      const lobe = Math.abs(Math.sin(theta * 4)); // 0 tại đúng 8 nan thép, 1 tại giữa mỗi múi vải
+      // Nâng nhẹ mép giữa múi tạo dáng vỏ sò duyên dáng + kéo căng góc ở nan
+      const scallopY = lobe * edgeFrac * edgeFrac * 3.1;
+      const radialPull = 1.0 - lobe * edgeFrac * 0.032;
+      posAttr.setXYZ(i, x * radialPull, y + scallopY, z * radialPull);
+    }
+    domeGeo.computeVertexNormals();
+    const dome = new THREE.Mesh(domeGeo, canopyMat);
+    dome.position.y = -3.5;
+
+    // 8 nan ô + 8 đầu bi đồng + 8 thanh chống khung bên dưới
+    const runnerY = 14.5;
+    const runnerCollar = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.5, 4.2, 12), ribMetalMat);
+    runnerCollar.position.y = runnerY;
+    const rimAngle = Math.PI * 0.44;
+    const rimR = canopyRadius * Math.sin(rimAngle);
+    const rimY = canopyRadius * Math.cos(rimAngle) - 3.5;
+    const midAngle = Math.PI * 0.25;
+    const midR = canopyRadius * Math.sin(midAngle) * 0.96;
+    const midY = canopyRadius * Math.cos(midAngle) - 4.0;
+
+    for (let k = 0; k < 8; k++) {
+      const ang = (k / 8) * Math.PI * 2;
+      const cx = Math.cos(ang);
+      const sz = Math.sin(ang);
+
+      // Đầu bi đồng tinh tế ở 8 góc mép ô
+      const tipBead = new THREE.Mesh(new THREE.SphereGeometry(1.35, 10, 10), brassMat);
+      tipBead.position.set(cx * (rimR + 0.6), rimY - 0.3, sz * (rimR + 0.6));
+      umb.add(tipBead);
+
+      // Thanh chống nan (stretcher) nối ống trượt trục giữa lên giữa vòm ô
+      const p0 = new THREE.Vector3(cx * 2.2, runnerY, sz * 2.2);
+      const p1 = new THREE.Vector3(cx * midR, midY, sz * midR);
+      const strutVec = p1.clone().sub(p0);
+      const strut = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.45, 0.45, strutVec.length(), 6),
+        ribMetalMat
+      );
+      strut.position.copy(p0).add(p1).multiplyScalar(0.5);
+      strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), strutVec.normalize());
+      umb.add(strut);
+    }
+
+    // Chóp đỉnh vòm bằng đồng + mũi chóp bạc thon gọn
+    const apexCap = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.4, 2.2, 16), brassMat);
+    apexCap.position.y = canopyRadius - 3.2;
+    const ferruleTip = new THREE.Mesh(new THREE.ConeGeometry(1.4, 8.8, 12), chromeMat);
+    ferruleTip.position.y = canopyRadius + 2.0;
+
+    // Thân cán inox sáng + cổ đồng + tay cầm gỗ óc chó cong chữ J
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 48, 12), chromeMat);
+    shaft.position.y = 10.5;
+    const handleCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 2.2, 12), brassMat);
+    handleCollar.position.y = -13.0;
+    const handleStem = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.65, 5.5, 12), woodMat);
+    handleStem.position.y = -16.2;
     const hookHandle = new THREE.Mesh(
-      new THREE.TorusGeometry(4.2, 1.4, 8, 16, Math.PI),
-      trimMat
+      new THREE.TorusGeometry(4.4, 1.55, 10, 22, Math.PI),
+      woodMat
     );
-    hookHandle.position.set(-4.2, -10, 0);
+    hookHandle.position.set(-4.4, -18.8, 0);
     hookHandle.rotation.z = Math.PI;
-    umb.add(dome, rimRing, tip, shaft, hookHandle);
+    const hookCap = new THREE.Mesh(new THREE.SphereGeometry(1.55, 10, 10), woodMat);
+    hookCap.position.set(-8.8, -18.8, 0);
+
+    umb.add(dome, runnerCollar, apexCap, ferruleTip, shaft, handleCollar, handleStem, hookHandle, hookCap);
+    umbrellaGroup = umb;
     group.add(umb);
   } else if (type === 'winter_beanie') {
     // Mũ len mùa đông đỏ + viền trắng + quả bông đỉnh
@@ -2684,7 +2848,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     }
   }
 
-  // 3. SLOT LƯNG (Back Accessory — Cánh Robot Cam tự bung rộng khi bay!)
+  // 3. SLOT LƯNG (Back Accessory — Cánh Robot Cam hoặc Tên Lửa Đẩy Lưng Phản Lực!)
   if (backType === 'mini_wings' && torsoParent) {
     const wings = createMiniWingsParts();
     const bGrp = new THREE.Group();
@@ -2699,6 +2863,25 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     miniWingLedMat = wings.ledMat;
     miniWingShellMat = wings.shellMat;
     miniWingAccentMat = wings.accentMat;
+  } else if (backType === 'back_jetpack' && torsoParent) {
+    const jp = createBackJetpackParts();
+    if (torsoParent.userData.packOffset instanceof THREE.Vector3) {
+      jp.torsoGroup.position.copy(torsoParent.userData.packOffset);
+    }
+    const bGrp = new THREE.Group();
+    bGrp.scale.setScalar(overallScale);
+    bGrp.add(jp.torsoGroup);
+    torsoParent.add(bGrp);
+    backAccessoryGroup = bGrp;
+    backJetpackRefs = {
+      leftPod: jp.leftPod,
+      rightPod: jp.rightPod,
+      flames: jp.flames,
+      ledMat: jp.ledMat,
+      shellMat: jp.shellMat,
+      accentMat: jp.accentMat,
+      tiltProgress: 0,
+    };
   }
 
   // 4. SLOT CHÂN (Feet Accessory — Tên Lửa Phản Lực Iron Man gắn trực tiếp 2 bàn chân MuJoCo!)
@@ -2712,7 +2895,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     const footScale = appState.currentVrm ? overallScale : 1.0;
 
     if (leftFootParent) {
-      const leftThruster = createBootThrusterFootPart(-1);
+      const leftThruster = createBootThrusterFootPart('left', leftFootParent.userData.outsideX === 1 ? 1 : -1);
       const wrapL = new THREE.Group();
       wrapL.scale.setScalar(footScale);
       wrapL.add(leftThruster.footGroup);
@@ -2725,7 +2908,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
       });
     }
     if (rightFootParent) {
-      const rightThruster = createBootThrusterFootPart(1);
+      const rightThruster = createBootThrusterFootPart('right', rightFootParent.userData.outsideX === -1 ? -1 : 1);
       const wrapR = new THREE.Group();
       wrapR.scale.setScalar(footScale);
       wrapR.add(rightThruster.footGroup);
@@ -2798,14 +2981,10 @@ export function triggerWeaponAction3D(announce = true): void {
   } else if (kind === 'weapon_sword') {
     spawnParticles(px, py, 18, 0x22d3ee);
     if (announce) speak('[VŨ KHÍ] Chém Kiếm Năng Lượng Cyber!');
-  } else if (kind === 'weapon_blaster') {
-    spawnParticles(px, py, 16, 0x38bdf8);
-    spawnParticles(px, py, 6, 0xf97316);
-    if (announce) speak('[VŨ KHÍ] Khai hỏa Súng Plasma Laser!');
   }
 }
 
-function syncSummaryAccessoryAndPersist() {
+function syncSummaryAccessory(persist = true) {
   const primary: AccessoryType =
     appState.activeCostume !== 'none'
       ? appState.activeCostume
@@ -2817,6 +2996,7 @@ function syncSummaryAccessoryAndPersist() {
             ? appState.activeBackAccessory
             : appState.activeHeadAccessory;
   appState.activeAccessory = primary;
+  if (!persist) return;
   try {
     localStorage.setItem(ACCESSORY_STORAGE_KEY, primary);
     localStorage.setItem(
@@ -2831,6 +3011,44 @@ function syncSummaryAccessoryAndPersist() {
     );
   } catch {
     // ignore storage quota errors
+  }
+}
+
+function syncSummaryAccessoryAndPersist() {
+  syncSummaryAccessory(true);
+}
+
+/** Đọc đúng vũ khí người dùng đang cấu hình lưu trong Tủ Phụ Kiện (không bị ghi đè bởi vũ khí tạm khi chiến đấu). */
+export function getSavedWeaponAccessorySetting(): AccessoryType {
+  try {
+    const raw = localStorage.getItem(ACCESSORY_SLOTS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Record<'weapon', string>>;
+      const rawW = parsed.weapon === 'weapon_blaster' ? 'weapon_ironman_gauntlet' : parsed.weapon;
+      if (
+        typeof rawW === 'string' &&
+        rawW !== 'none' &&
+        ACCESSORY_LIST.includes(rawW as AccessoryType) &&
+        getAccessoryCatalogItem(rawW as AccessoryType).slot === 'weapon'
+      ) {
+        return rawW as AccessoryType;
+      }
+      return 'none';
+    }
+  } catch {
+    // ignore
+  }
+  return 'none';
+}
+
+/** Khôi phục slot vũ khí về đúng cài đặt phụ kiện của người dùng (biến mất nếu chưa chọn đeo vũ khí). */
+export function restoreSavedWeaponAccessory(announce = false): void {
+  const savedWeapon = getSavedWeaponAccessorySetting();
+  if (appState.activeWeaponAccessory === savedWeapon) return;
+  if (savedWeapon === 'none') {
+    clearAccessorySlot3D('weapon', announce, false);
+  } else {
+    equipAccessory3D(savedWeapon, announce, false);
   }
 }
 
@@ -2866,7 +3084,8 @@ export function getActiveAccessorySlots() {
 
 export function clearAccessorySlot3D(
   slot: 'head' | 'back' | 'feet' | 'weapon' | 'costume' | 'all',
-  announce = true
+  announce = true,
+  persist = true
 ) {
   const hadCostume = appState.activeCostume !== 'none';
   if (slot === 'all') {
@@ -2887,7 +3106,7 @@ export function clearAccessorySlot3D(
     appState.activeCostume = 'none';
   }
 
-  syncSummaryAccessoryAndPersist();
+  syncSummaryAccessory(persist);
 
   const defaultColors = getAccessoryCatalogItem('none');
   if (
@@ -2958,7 +3177,8 @@ export function toggleAccessorySlot3D(type: AccessoryType, announce = true): Acc
 
 export function equipAccessory3D(
   type: AccessoryType | 'random' | 'cycle',
-  announce = true
+  announce = true,
+  persist = true
 ): AccessoryType {
   let target: AccessoryType = 'none';
 
@@ -2979,7 +3199,7 @@ export function equipAccessory3D(
   }
 
   if (target === 'none') {
-    clearAccessorySlot3D('all', announce);
+    clearAccessorySlot3D('all', announce, persist);
     return 'none';
   }
 
@@ -3010,7 +3230,11 @@ export function equipAccessory3D(
     appState.activeHeadAccessory = 'none';
   }
 
-  syncSummaryAccessoryAndPersist();
+  if (persist) {
+    syncSummaryAccessoryAndPersist();
+  } else {
+    syncSummaryAccessory(false);
+  }
 
   // Nếu đổi bộ trang phục (hoặc vừa rời bộ trang phục về màu mặc định), đồng bộ màu thân vịt TRƯỚC khi gắn phụ kiện
   const targetColors =
@@ -3074,7 +3298,9 @@ export function restoreSavedAccessory3D() {
         weapon: AccessoryType;
         costume: AccessoryType;
       }>;
-      if (parsed.head && ACCESSORY_LIST.includes(parsed.head)) {
+      if ((parsed.head as string) === 'propeller') {
+        appState.activeHeadAccessory = 'bamboo_copter';
+      } else if (parsed.head && ACCESSORY_LIST.includes(parsed.head)) {
         appState.activeHeadAccessory = parsed.head;
       }
       if (parsed.back && ACCESSORY_LIST.includes(parsed.back)) {
@@ -3083,7 +3309,9 @@ export function restoreSavedAccessory3D() {
       if (parsed.feet && ACCESSORY_LIST.includes(parsed.feet)) {
         appState.activeFeetAccessory = parsed.feet;
       }
-      if (parsed.weapon && ACCESSORY_LIST.includes(parsed.weapon)) {
+      if ((parsed.weapon as string) === 'weapon_blaster') {
+        appState.activeWeaponAccessory = 'weapon_ironman_gauntlet';
+      } else if (parsed.weapon && ACCESSORY_LIST.includes(parsed.weapon)) {
         appState.activeWeaponAccessory = parsed.weapon;
       }
       if (parsed.costume && ACCESSORY_LIST.includes(parsed.costume)) {
@@ -3162,17 +3390,15 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     st === 'FALLING';
   const isActiveGround = st === 'WALKING' || st === 'DANCING';
 
-  if (propellerBladeGroup) {
-    const spinSpeed = isAirborneFlight
-      ? 36.0
-      : isActiveGround
-        ? 16.0
-        : 10.0 + appState.rhythmIntensity * 14;
-    propellerBladeGroup.rotation.y += delta * spinSpeed;
+  if (umbrellaGroup) {
+    const swayAmp = isActiveGround ? 0.065 : 0.032;
+    const swaySpeed = isActiveGround ? 4.8 : 2.1;
+    umbrellaGroup.rotation.z = -0.15 + Math.sin(elapsed * swaySpeed) * swayAmp;
+    umbrellaGroup.rotation.x = 0.05 + Math.cos(elapsed * (swaySpeed * 0.8)) * (swayAmp * 0.55);
   }
   if (bambooCopterBladeGroup) {
     const spinSpeed =
-      st === 'PARACHUTING' || st === 'FLYING_ROCKET'
+      st === 'PARACHUTING' ? 6 + 58 * appState.drive.rpm : st === 'FLYING_ROCKET'
         ? 46.0
         : isAirborneFlight
           ? 32.0
@@ -3183,14 +3409,14 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     if (bambooCopterBlurDisc) {
       const mat = bambooCopterBlurDisc.material as THREE.MeshBasicMaterial;
       const targetOpacity =
-        st === 'PARACHUTING' || st === 'FLYING_ROCKET'
+        st === 'PARACHUTING' ? 0.55 * appState.drive.rpm : st === 'FLYING_ROCKET'
           ? 0.44
           : isAirborneFlight
             ? 0.28
             : isActiveGround
               ? 0.1
               : 0.0;
-      mat.opacity += (targetOpacity - mat.opacity) * Math.min(1, delta * 10);
+      mat.opacity += (targetOpacity - mat.opacity) * -Math.expm1(-delta * 10);
     }
   }
   if (haloGroup) {
@@ -3239,7 +3465,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     // Cánh BDX ôm sát 2 bên sườn thân vịt (trục cánh hướng dọc -Y khi đứng, xòe ngang ra ngoài ±1.35 rad khi bay!)
     const targetDeploy =
       st === 'PARACHUTING' || st === 'FLYING_ROCKET' ? 1.0 : isAirborneFlight ? 0.78 : 0.0;
-    miniWingDeployProgress += (targetDeploy - miniWingDeployProgress) * Math.min(1, delta * 9.5);
+    miniWingDeployProgress += (targetDeploy - miniWingDeployProgress) * -Math.expm1(-delta * 9.5);
 
     // Đốt cánh ngoài ngắn gọn bằng 1 nửa (từ -5.2 khi đứng -> trượt nhẹ ra -8.0 khi bay)
     if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
@@ -3253,11 +3479,14 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
 
     if (st === 'PARACHUTING') {
       // Xòe ngang hai cánh rộng sang hai bên và vỗ lên/xuống mạnh mẽ (trục Z từ cánh ôm sườn -> ngang ~1.35 rad!)
-      const flap = Math.sin(elapsed * 26.0);
-      const sweep = Math.cos(elapsed * 26.0);
-      const outerLag = Math.sin(elapsed * 26.0 - 0.8);
-      miniWingLeftGroup.rotation.z = -(1.32 + flap * 0.52);
-      miniWingRightGroup.rotation.z = 1.32 + flap * 0.52;
+      // Dùng cùng pha với lực nâng, kể cả lúc tốc độ vỗ thay đổi.
+      const { phase, wingLoad } = appState.drive;
+      const flap = Math.sin(phase);
+      const sweep = Math.cos(phase);
+      const outerLag = Math.sin(phase - 0.8);
+      const span = 0.22 + miniWingDeployProgress * (1.1 + flap * (0.26 + 0.37 * wingLoad));
+      miniWingLeftGroup.rotation.z = -span;
+      miniWingRightGroup.rotation.z = span;
       miniWingLeftGroup.rotation.y = sweep * 0.16;
       miniWingRightGroup.rotation.y = -sweep * 0.16;
       miniWingLeftGroup.rotation.x = 0.08 + flap * 0.12;
@@ -3314,21 +3543,61 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     }
   }
 
+  // Hoạt ảnh loa phụt & luồng lửa phản lực cho Tên Lửa Đẩy Lưng ('back_jetpack')
+  if (backJetpackRefs) {
+    const jp = backJetpackRefs;
+    if (appState.duckBodyColor && appState.duckBodyColor !== lastBackJetpackBodyHex) {
+      lastBackJetpackBodyHex = appState.duckBodyColor;
+      jp.shellMat.color.set(appState.duckBodyColor);
+    }
+    if (appState.duckAccentColor && appState.duckAccentColor !== lastBackJetpackAccentHex) {
+      lastBackJetpackAccentHex = appState.duckAccentColor;
+      jp.accentMat.color.set(appState.duckAccentColor);
+      jp.accentMat.emissive.set(appState.duckAccentColor);
+    }
+
+    const isThrusting =
+      st === 'PARACHUTING' ||
+      st === 'FLYING_ROCKET' ||
+      st === 'JUMPING' ||
+      appState.thrusterThrottle > 0.12;
+    const targetTilt = st === 'PARACHUTING' ? Math.min(1, appState.drive.pitch / 0.9) : st === 'FLYING_ROCKET' ? 0.72 : isThrusting ? 0.55 : 0.0;
+    jp.tiltProgress += (targetTilt - jp.tiltProgress) * -Math.expm1(-delta * 10);
+
+    // Gập nghiêng 2 ống tên lửa ra sau khi đánh lửa để phụt đẩy ngang/chéo chuẩn vật lý!
+    const podPitch = 0.12 + jp.tiltProgress * 0.88;
+    const microShake = isThrusting ? Math.sin(elapsed * 52.0) * 0.045 : 0;
+    jp.leftPod.rotation.x = podPitch + microShake;
+    jp.rightPod.rotation.x = podPitch - microShake;
+
+    const thrustLevel = st === 'PARACHUTING' ? appState.drive.pack
+      : st === 'FLYING_ROCKET' ? appState.thrusterThrottle : 0;
+
+    const flkA = 0.85 + Math.sin(elapsed * 62.0) * 0.2 + Math.cos(elapsed * 39.0) * 0.1;
+    const flkB = 0.85 + Math.cos(elapsed * 68.0) * 0.2 + Math.sin(elapsed * 43.0) * 0.1;
+    const active = thrustLevel > 0.06;
+
+    jp.flames.forEach((f, idx) => {
+      const flk = idx === 0 ? flkA : flkB;
+      f.outerFlame.visible = active;
+      f.innerFlame.visible = active;
+      if (active) {
+        const lenScale = thrustLevel * flk;
+        const radScale = 0.84 + thrustLevel * 0.24;
+        f.outerFlame.scale.set(radScale, lenScale, radScale);
+        f.innerFlame.scale.set(radScale * 0.88, lenScale * 0.9, radScale * 0.88);
+        const outerMat = f.outerFlame.material as THREE.MeshBasicMaterial;
+        outerMat.color.setHex(flk > 0.96 ? 0xfbbf24 : 0xf97316);
+      }
+    });
+    jp.ledMat.color.setHex(active ? 0xfbbf24 : isActiveGround ? 0x38bdf8 : 0x0284c7);
+  }
+
   // Hoạt ảnh luồng plasma động cho Tên Lửa Phản Lực 2 Bên Chân — đồng bộ trực tiếp lực đẩy Newton (appState.thrusterThrottle)!
   if (bootThrusterFlameGroups.length > 0) {
-    let thrustLevel = appState.thrusterThrottle;
-    if (thrustLevel <= 0.02) {
-      if (st === 'FLYING_ROCKET') {
-        thrustLevel = 1.25;
-      } else if (st === 'PARACHUTING') {
-        const altRatio = Math.max(0, Math.min(1, (appState.H - appState.posY) / 360));
-        thrustLevel = 0.8 + (1 - altRatio) * 0.45;
-      } else if (st === 'JUMPING' || st === 'AIR_SWIMMING') {
-        thrustLevel = 0.68;
-      } else if (st === 'FALLING') {
-        thrustLevel = 0.38;
-      }
-    }
+    const thrustLevel = st === 'PARACHUTING' ? appState.drive.boots
+      : st === 'FLYING_ROCKET' ? appState.thrusterThrottle
+      : st === 'AIR_SWIMMING' ? 0.68 : 0;
 
     const flickerA = 0.86 + Math.sin(elapsed * 58.0) * 0.18 + Math.cos(elapsed * 37.0) * 0.1;
     const flickerB = 0.86 + Math.cos(elapsed * 64.0) * 0.18 + Math.sin(elapsed * 41.0) * 0.1;
@@ -3403,7 +3672,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     w.beamMeshes.forEach((b) => {
       b.visible = acting;
       if (acting) {
-        if (w.kind === 'weapon_blaster' || w.kind === 'weapon_ironman_gauntlet' || w.kind === 'weapon_web_shooter') {
+        if (w.kind === 'weapon_ironman_gauntlet' || w.kind === 'weapon_web_shooter') {
           b.scale.set(0.85 + actPulse * 0.45, 0.25 + actPulse * 1.05, 0.85 + actPulse * 0.45);
         } else if (w.kind === 'weapon_cap_shield' || w.kind === 'weapon_thanos_gauntlet' || w.kind === 'weapon_mjolnir') {
           b.scale.setScalar(0.65 + actPulse * 0.85);
@@ -3412,10 +3681,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     });
 
     // Chuyển động đặc trưng theo từng loại vũ khí
-    if (w.kind === 'weapon_blaster') {
-      w.pivot.rotation.x += Math.sin(elapsed * 2.5) * 0.04 - actPulse * 0.28;
-      w.pivot.position.z -= actPulse * 5.2;
-    } else if (w.kind === 'weapon_sword') {
+    if (w.kind === 'weapon_sword') {
       w.pivot.rotation.z += Math.sin(elapsed * 3.0) * 0.07;
       if (acting) {
         w.pivot.rotation.x += Math.sin(actNorm * Math.PI * 1.4) * 1.45;

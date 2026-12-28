@@ -1,3 +1,4 @@
+import { orderedChoices } from '../englishPractice';
 /**
  * Bilingual Stories & Interactive Reading Studio UI (40+ Curated Stories + AI Story Generator + Paste-Your-Own Reader).
  * - Clean English-first paragraph reading layout (matching Giao Tiếp UX):
@@ -713,14 +714,13 @@ function renderStage(): void {
               .map((q, qIdx) => {
                 const qKey = `${story.id}:q:${qIdx}`;
                 const picked = quizAnswers.get(qKey);
-                const optsHtml = q.options
-                  .map((opt, oIdx) => {
+                const optsHtml = orderedChoices(q.options, qKey).map(({opt,oIdx}, position) => {
                     let cls = 'eng-gr-opt-btn';
                     if (picked !== undefined) {
                       if (oIdx === q.answerIdx) cls += ' is-correct';
                       else if (oIdx === picked) cls += ' is-wrong';
                     }
-                    return `<button type="button" class="${cls}" data-story-q="${qIdx}" data-story-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`;
+                    return `<button type="button" class="${cls}" data-story-q="${qIdx}" data-story-opt="${oIdx}">${String.fromCharCode(65 + position)}. ${esc(opt)}</button>`;
                   })
                   .join('');
                 const fb =

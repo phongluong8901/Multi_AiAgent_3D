@@ -1,3 +1,4 @@
+import { alignTranscript } from '../englishPractice';
 /**
  * Bilingual Listening & Speaking Conversation Studio UI.
  * Clean English-first conversation view:
@@ -460,75 +461,8 @@ function getActiveScenario(): BilingualDialogueScenario {
   return base;
 }
 
-function normalizeWordsForScore(text: string): string[] {
-  const contractions: Array<[RegExp, string]> = [
-    [/\bdon't\b/gi, 'do not'],
-    [/\bdoesn't\b/gi, 'does not'],
-    [/\bdidn't\b/gi, 'did not'],
-    [/\bcan't\b/gi, 'cannot'],
-    [/\bwon't\b/gi, 'will not'],
-    [/\bi'm\b/gi, 'i am'],
-    [/\bit's\b/gi, 'it is'],
-    [/\bi'll\b/gi, 'i will'],
-    [/\bi'd\b/gi, 'i would'],
-    [/\bi've\b/gi, 'i have'],
-    [/\bwe're\b/gi, 'we are'],
-    [/\byou're\b/gi, 'you are'],
-    [/\bthat's\b/gi, 'that is'],
-    [/\bwhat's\b/gi, 'what is'],
-    [/\blet's\b/gi, 'let us'],
-  ];
-  let clean = text.toLowerCase();
-  for (const [re, rep] of contractions) {
-    clean = clean.replace(re, rep);
-  }
-  return clean
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-}
-
-function levenshtein(a: string, b: string): number {
-  if (a === b) return 0;
-  if (Math.abs(a.length - b.length) > 2) return 3;
-  const dp: number[] = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = i - 1;
-    dp[0] = i;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = dp[j];
-      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
-      prev = tmp;
-    }
-  }
-  return dp[b.length];
-}
-
 function gradeTurnSpeech(targetEn: string, spoken: string): TurnMicResult {
-  const targetWords = normalizeWordsForScore(targetEn);
-  const spokenPool = normalizeWordsForScore(spoken);
-  const used = new Array<boolean>(spokenPool.length).fill(false);
-  let scoreSum = 0;
-
-  const tokens = targetWords.map((tok) => {
-    const exactIdx = spokenPool.findIndex((s, i) => !used[i] && s === tok);
-    if (exactIdx !== -1) {
-      used[exactIdx] = true;
-      scoreSum += 1;
-      return { word: tok, status: 'hit' as const };
-    }
-    if (tok.length >= 4) {
-      const closeIdx = spokenPool.findIndex((s, i) => !used[i] && levenshtein(s, tok) <= 1);
-      if (closeIdx !== -1) {
-        used[closeIdx] = true;
-        scoreSum += 0.65;
-        return { word: tok, status: 'close' as const };
-      }
-    }
-    return { word: tok, status: 'miss' as const };
-  });
-
-  const pct = targetWords.length > 0 ? Math.round((scoreSum / targetWords.length) * 100) : 0;
+  const { pct, tokens } = alignTranscript(targetEn, spoken);
   return { transcript: spoken, pct, tokens };
 }
 
@@ -714,7 +648,7 @@ function toggleInlineMicForTurn(turnIdx: number) {
       if (res) {
         inlineMicStatus =
           res.pct >= 75
-            ? `Đạt ${res.pct}% — Phát âm rất tốt!`
+            ? `Đạt ${res.pct}% — Lời nhận diện khớp tốt với câu mẫu.`
             : `Đạt ${res.pct}% — Nhấn vào từ màu đỏ/vàng để nghe chậm 0.7x và thử lại.`;
       } else if (!inlineMicStatus) {
         inlineMicStatus = 'Đã dừng thu âm.';

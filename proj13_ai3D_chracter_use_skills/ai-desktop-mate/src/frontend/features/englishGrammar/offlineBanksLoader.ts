@@ -1,3 +1,4 @@
+import { normalizePosGroup } from './wordFamilyEngine';
 /**
  * Lazy-loaded Hybrid Offline Data Banks for English Coach Studio:
  *  1. 47,393 Flashcards (/dict/flashcards_bank.tsv) — IPA, POS, CEFR, Topic, Vietnamese meaning & examples
@@ -27,6 +28,7 @@ interface RawFlashcardRow {
   exVi: string;
 }
 
+const byHeadword = new Map<string, RawFlashcardRow>();
 let fcRows: RawFlashcardRow[] | null = null;
 let fcPromise: Promise<number> | null = null;
 let fcDrawCursor = 0;
@@ -70,6 +72,7 @@ export function preloadFlashcardsBank(): Promise<number> {
           exVi: parts[7] || '',
         });
       }
+      for (const row of rows) byHeadword.set(row.word.toLowerCase(),row);
       fcRows = rows;
       // Pick a fresh random cursor in the high-quality example-rich head slice so every session feels new
       const richHead = Math.min(rows.length, 9000);
@@ -87,13 +90,9 @@ export function getFlashcardsBankCount(): number {
   return fcRows ? fcRows.length : 0;
 }
 
-function normalizePosForFilter(pos: string): string {
-  const p = (pos || '').toLowerCase();
-  if (p.includes('verb') || p === 'v') return 'verb';
-  if (p.includes('noun') || p === 'n') return 'noun';
-  if (p.includes('adj')) return 'adjective';
-  if (p.includes('adv')) return 'adverb';
-  return 'other';
+export function findOfflineFlashcard(word:string): EnglishVocabItem | undefined {
+  const row=byHeadword.get(word.trim().toLowerCase());
+  return row ? rowToVocabItem(row) : undefined;
 }
 
 function rowToVocabItem(r: RawFlashcardRow): EnglishVocabItem {
@@ -137,7 +136,7 @@ export function drawHybridOfflineFlashcard(opts: {
       if (r.level.toUpperCase() !== levelF) return false;
     }
     if (posF && posF !== 'all') {
-      if (normalizePosForFilter(r.pos) !== posF) return false;
+      if (normalizePosGroup(r.pos) !== posF) return false;
     }
     return true;
   };

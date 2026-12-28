@@ -13,14 +13,15 @@ export type PosGroup = 'noun' | 'verb' | 'adj' | 'adv' | 'other';
 export function normalizePosGroup(rawPos?: string): PosGroup {
   const low = (rawPos || '').trim().toLowerCase();
   if (!low) return 'other';
-  if (low.startsWith('n') || low.includes('noun')) return 'noun';
+  if (low.startsWith('adv') || low.includes('adverb')) return 'adv';
+  if (low.startsWith('n') || low === 'noun') return 'noun';
   if (low.startsWith('v') || low.includes('verb')) return 'verb';
   if (low.startsWith('adj') || low.includes('adjective')) return 'adj';
-  if (low.startsWith('adv') || low.includes('adverb')) return 'adv';
   return 'other';
 }
 
 export function formatPosLabelVi(rawPos?: string): string {
+  if (rawPos === 'article' || rawPos === 'art') return 'Mạo từ';
   const g = normalizePosGroup(rawPos);
   if (g === 'noun') return 'Danh từ (n)';
   if (g === 'verb') return 'Động từ (v)';

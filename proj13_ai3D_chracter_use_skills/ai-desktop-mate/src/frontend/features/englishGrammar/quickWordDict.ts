@@ -84,8 +84,8 @@ const CORE_QUICK_DICT: Record<string, CompactTuple> = {
   "hasn't": ['/ˈhæznt/', 'contr', 'chưa (has not)'],
   // Articles, prepositions, conjunctions, modals, auxiliaries
   the: ['/ðə/', 'art', 'cái, người, ấy (mạo từ xác định)'],
-  a: ['/ə/', 'art', 'một (mạo từ bất định)'],
-  an: ['/æn/', 'art', 'một (trước nguyên âm)'],
+  a: ['/ə/, /eɪ/', 'art', 'một (trước âm phụ âm)'],
+  an: ['/ən/, /æn/', 'art', 'một (trước âm nguyên âm)'],
   and: ['/ænd/', 'conj', 'và'],
   or: ['/ɔːr/', 'conj', 'hoặc, hay là'],
   but: ['/bʌt/', 'conj', 'nhưng, tuy nhiên'],

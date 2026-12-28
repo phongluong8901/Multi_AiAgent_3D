@@ -27,7 +27,7 @@ Danh sách thẻ:
 - Hồ bơi 3D / Động tác: [TOOL:swim:{"action":"start/stop"}] / [TOOL:character_action:{"action":"dance/backflip/spin/radar/blackhole/feed/switch_duck/switch_idol"}]
 - Dọn RAM / Nhạc: [TOOL:hardware:{"action":"clean_ram"}] / [TOOL:media:{"action":"vol_up/vol_down/play_pause"}]
 - Kéo/xếp icon Desktop: [TOOL:desktop_icon:{"action":"drag/circle/grid/restore","name":"tên_icon"}]
-- Phụ kiện 3D / Chế độ: [TOOL:accessory:{"type":"crown/cyber_visor/headset/propeller/halo/random/none"}] / [TOOL:goose_mode:{"action":"start"}] / [TOOL:beat_dance:{"action":"start"}]
+- Phụ kiện 3D / Chế độ: [TOOL:accessory:{"type":"crown/cyber_visor/headset/bamboo_copter/halo/random/none"}] / [TOOL:goose_mode:{"action":"start"}] / [TOOL:beat_dance:{"action":"start"}]
 - Agent Tự Động Hóa Đa Bước (điều khiển GUI Windows thật / Chrome CDP / điền form / lấy bảng web): [TOOL:agent_task:{"goal":"mô_tả_nhiệm_vụ_chi_tiết"}]
 Đa lệnh: Gắn nhiều thẻ liên tiếp nhau.`;
 
@@ -96,7 +96,7 @@ DANH SÁCH TOOL ĐƯỢC CẤP QUYỀN:
     action hỗ trợ: "drag", "circle", "grid", "restore".
     Cú pháp: [TOOL:desktop_icon:{"action":"drag","name":"Zalo"}] hoặc [TOOL:desktop_icon:{"action":"circle"}]
 
-13. accessory: Trang bị hoặc tháo phụ kiện 3D trên đầu nhân vật ("crown", "cyber_visor", "headset", "propeller", "halo", "random", "none").
+13. accessory: Trang bị hoặc tháo phụ kiện 3D trên đầu nhân vật ("crown", "cyber_visor", "headset", "bamboo_copter", "halo", "random", "none").
     Cú pháp: [TOOL:accessory:{"type":"crown"}]
 
 14. goose_mode & beat_dance:

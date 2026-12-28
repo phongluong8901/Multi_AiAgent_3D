@@ -534,6 +534,8 @@ export function createRealMicroDuckCharacter(): boolean {
 
   const torsoAnchor = new THREE.Group();
   torsoAnchor.name = 'real_torso_anchor';
+  // Mép sau vỏ CAD nằm ở z ≈ -27 px, sâu hơn vỏ MicroDuck thường.
+  torsoAnchor.userData.packOffset = new THREE.Vector3(0, 6, -11);
   root.add(torsoAnchor);
   setRigTorso(torsoAnchor);
 
@@ -569,6 +571,8 @@ export function createRealMicroDuckCharacter(): boolean {
 
   const headAccessoryMount = new THREE.Group();
   headAccessoryMount.name = 'real_head_accessory_mount';
+  // Mặt trên vỏ đầu ở y ≈ 35 px trong hệ tọa độ của giá đỡ.
+  headAccessoryMount.userData.rotorBaseY = 34;
   // jaw_soft local frame: +X=left, +Z=up, -Y=fwd -> rotate X +90deg to get standard (+X=left, +Y=up, +Z=fwd)
   headAccessoryMount.position.set(0, -25.0, -12.8);
   headAccessoryMount.rotation.x = Math.PI / 2;
@@ -676,6 +680,8 @@ export function createRealMicroDuckCharacter(): boolean {
   leftFootAnchor.name = 'real_left_foot_anchor';
   const leftFootHolder = new THREE.Group();
   leftFootHolder.name = 'real_left_sole_frame';
+  // MuJoCo dùng +Y cho bên trái, sau đổi trục tương ứng +X của Three.js.
+  leftFootHolder.userData.outsideX = 1;
   calibrateFootHolder(
     leftFootAnchor,
     leftFootHolder,
@@ -691,6 +697,7 @@ export function createRealMicroDuckCharacter(): boolean {
   rightFootAnchor.name = 'real_right_foot_anchor';
   const rightFootHolder = new THREE.Group();
   rightFootHolder.name = 'real_right_sole_frame';
+  rightFootHolder.userData.outsideX = -1;
   calibrateFootHolder(
     rightFootAnchor,
     rightFootHolder,
@@ -911,7 +918,7 @@ export interface RealMicroDuckRivalVisuals {
  * Builds the exact 70-mesh Real CAD STL MicroDuck for Duck #2 in 1v1 Soccer,
  * driven 1:1 from its own real MuJoCo `rivalMjData` physics transforms (zero fake gait!).
  */
-export function createRealMicroDuckRivalVisuals(): RealMicroDuckRivalVisuals | null {
+export function createRealMicroDuckRivalVisuals(villainTint = false): RealMicroDuckRivalVisuals | null {
   const geoms = getMicroDuckVisualGeoms();
   if (!geoms || geoms.length === 0) return null;
 
@@ -931,6 +938,17 @@ export function createRealMicroDuckRivalVisuals(): RealMicroDuckRivalVisuals | n
     let mat = matCache.get(cacheKey);
     if (!mat) {
       mat = makeMaterialForRoleDetached(desc.role, desc.rgba, desc.matName);
+      if (villainTint) {
+        if (desc.role === 'shell') {
+          mat.color.setHex(0x27272a);
+        } else if (desc.role === 'accent') {
+          mat.color.setHex(0xef4444);
+          if (desc.matName.toLowerCase().includes('noenoeil')) {
+            mat.emissive.setHex(0xef4444);
+            mat.emissiveIntensity = 0.85;
+          }
+        }
+      }
       matCache.set(cacheKey, mat);
     }
 
@@ -944,14 +962,17 @@ export function createRealMicroDuckRivalVisuals(): RealMicroDuckRivalVisuals | n
 }
 
 /**
- * Syncs every CAD STL mesh of Duck #2 directly from its live MuJoCo physics frame
- * in world arena space (rootXMj=0, rootYMj=0 so it sits at its real (xMj, yMj, zMj) on the pitch!).
+ * Syncs every CAD STL mesh of Duck #2 directly from its live MuJoCo physics frame.
+ * Set `centered = true` to anchor the mesh at local (0,0) while keeping full ONNX leg/body articulation.
  */
 export function updateRealMicroDuckRivalVisuals(
   visuals: RealMicroDuckRivalVisuals,
-  rivalFrame: MicroDuckRivalRlFrame
+  rivalFrame: MicroDuckRivalRlFrame,
+  centered = false
 ) {
   const { geomXpos, geomXmat } = rivalFrame;
+  const rx = centered ? rivalFrame.rootXMj : 0;
+  const ry = centered ? rivalFrame.rootYMj : 0;
   for (let i = 0; i < visuals.entries.length; i++) {
     const entry = visuals.entries[i];
     const g = entry.geomId;
@@ -962,8 +983,8 @@ export function updateRealMicroDuckRivalVisuals(
       geomXpos[g * 3 + 2],
       geomXmat,
       g * 9,
-      0,
-      0
+      rx,
+      ry
     );
   }
 }

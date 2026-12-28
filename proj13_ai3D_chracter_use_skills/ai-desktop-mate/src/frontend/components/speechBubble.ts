@@ -10,23 +10,7 @@ export const speechBubbleHtml = `
       </button>
     </div>
 
-    <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
-    <div id="bubble-thinking-bar" class="bubble-thinking-bar" style="display: none;">
-      <span class="thinking-pulse-icon" aria-hidden="true">
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
-        </svg>
-      </span>
-      <span id="bubble-thinking-label" class="thinking-label">Đang suy nghĩ…</span>
-      <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-    </div>
-
-    <!-- KHUNG THOẠI CHÍNH & CẢNH BÁO TÀI NGUYÊN / TƯƠNG TÁC -->
     <div class="bubble-dialogue-card">
-      <div id="bubble-content" class="bubble-text">
-        Bạn muốn mình giúp gì?
-      </div>
-
       <div id="suggestion-actions" style="display: none; gap: 6px; margin-top: 8px;">
         <button id="btn-sug-accept" class="btn-footer" type="button" style="background: rgba(52, 211, 153, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">Đồng ý</button>
         <button id="btn-sug-dismiss" class="btn-footer" type="button" style="background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.3); color: #cbd5e1;">Để sau</button>
@@ -107,7 +91,20 @@ export const speechBubbleHtml = `
 
     <!-- KHUNG NHẬP HỎI ĐÁP & RA LỆNH NHANH -->
     <div class="bubble-input-row">
-      <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn tin…" />
+      <div id="compact-composer">
+        <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn tin…" />
+        <div id="bubble-content" class="bubble-text" role="status" aria-live="off"></div>
+        <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
+        <div id="bubble-thinking-bar" class="bubble-thinking-bar" style="display: none;">
+          <span class="thinking-pulse-icon" aria-hidden="true">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+            </svg>
+          </span>
+          <span id="bubble-thinking-label" class="thinking-label">Đang suy nghĩ…</span>
+          <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+        </div>
+      </div>
       <input id="any-file-input" type="file" multiple accept=".docx,.pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.jsonl,.ndjson,.log,.md" style="display: none;" />
       <button id="btn-feed-file-btn" class="bubble-btn-file" type="button" title="Chọn hoặc kéo thả file vào Vịt để ghim vào thanh chat">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -542,6 +539,16 @@ export const speechBubbleHtml = `
           <path d="M7.5 19.5h9"></path>
         </svg>
         <span id="dock-acc-status-dot" class="dock-acc-status-dot" style="display: none;"></span>
+      </button>
+      <button id="dock-btn-calendar" class="dock-btn dock-btn-calendar" type="button" title="Lịch Âm Dương Vạn Niên &amp; Hẹn Lịch Nhắc Nhở">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="18" rx="2.5"></rect>
+          <line x1="16" y1="2" x2="16" y2="6"></line>
+          <line x1="8" y1="2" x2="8" y2="6"></line>
+          <line x1="3" y1="10" x2="21" y2="10"></line>
+          <circle cx="12" cy="15.5" r="1.4" fill="currentColor"></circle>
+        </svg>
+        <span id="dock-cal-alarm-dot" class="dock-cal-alarm-dot" style="display: none;"></span>
       </button>
       <button id="dock-btn-head-avatar" class="dock-btn dock-btn-head-avatar" type="button" title="Đầu Vịt Tròn 3D · Lip-Sync, Biểu Cảm &amp; Xuất Button App">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">

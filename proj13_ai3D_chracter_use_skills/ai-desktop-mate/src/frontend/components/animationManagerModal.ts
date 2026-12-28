@@ -5,7 +5,9 @@ import {
   AnimTriggerPhase,
   AnimTriggerType,
   CLIP_CATALOG,
+  CharacterAnimProfile,
   ClipGroup,
+  ClipOwnerKind,
   EVENT_TRIGGER_CATALOG,
   EXPRESSION_CATALOG,
   FX_CATALOG,
@@ -14,7 +16,11 @@ import {
   TOOL_TRIGGER_CATALOG,
   exportBindingsJson,
   getBindings,
+  getCharacterProfileMeta,
   getClipById,
+  getClipCompatibilityForCharacter,
+  getClipOwnerKind,
+  getCurrentCharacterAnimProfile,
   importBindingsJson,
   isAnimBinderEnabled,
   onAnimationFired,
@@ -276,6 +282,21 @@ export const animationManagerModalHtml = `
       </div>
 
       <div id="anim-pane-setup" class="anim-pane" style="display: none;">
+        <div id="anim-rnd-char-banner" class="anim-rnd-char-banner">
+          <div class="anim-rnd-char-main">
+            <span id="anim-rnd-char-dot" class="anim-rnd-char-dot"></span>
+            <div class="anim-rnd-char-info">
+              <div class="anim-rnd-char-heading">
+                <span>Nhân vật đang chọn:</span>
+                <strong id="anim-rnd-char-name">Vịt MicroDuck (ONNX 14-DoF)</strong>
+                <span id="anim-rnd-char-engine" class="anim-rnd-char-engine">MuJoCo RL / ONNX</span>
+              </div>
+              <div id="anim-rnd-char-stats" class="anim-rnd-char-stats">Đang kiểm tra khả năng chạy theo nhân vật...</div>
+            </div>
+          </div>
+          <span class="anim-rnd-char-note">Lưu danh sách Random riêng cho từng nhân vật</span>
+        </div>
+
         <div id="anim-rnd-master-card" class="anim-rnd-card">
           <div class="anim-rnd-top">
             <div class="anim-rnd-title-wrap">
@@ -314,40 +335,45 @@ export const animationManagerModalHtml = `
           <div class="anim-rnd-row anim-rnd-opts-row">
             <label class="anim-loop-check">
               <input id="anim-rnd-skip-busy" type="checkbox" checked />
-              <span>Không chen ngang khi đang kéo vịt, bay hoặc bơi</span>
+              <span>Không chen ngang khi đang kéo, bay hoặc bơi</span>
             </label>
             <label class="anim-loop-check">
               <input id="anim-rnd-match-char" type="checkbox" checked />
-              <span>Chỉ chọn kỹ năng hợp nhân vật đang dùng</span>
+              <span>Khóa chỉ random hoạt ảnh chạy được trên nhân vật đang dùng</span>
             </label>
           </div>
         </div>
 
         <div class="anim-rnd-card">
           <div class="anim-rnd-sec-head">
-            <span class="anim-rnd-title">Chọn Kiểu Hoạt Ảnh Đưa Vào Random</span>
+            <span class="anim-rnd-title">Chọn Nhanh Theo Nhân Vật &amp; Chủ Đề</span>
             <div class="anim-rnd-quick-btns">
-              <button id="anim-rnd-sel-featured" class="action-btn" type="button">Chỉ Nổi bật</button>
-              <button id="anim-rnd-sel-all" class="action-btn" type="button">Chọn tất cả</button>
+              <button id="anim-rnd-sel-best" class="action-btn" type="button" title="Chỉ chọn kỹ năng gốc ONNX/IK và clip dùng chung chạy tối ưu cho nhân vật hiện tại">Chạy tốt nhất</button>
+              <button id="anim-rnd-sel-own" class="action-btn" type="button" title="Chỉ chọn bộ hoạt ảnh thiết kế riêng cho nhân vật hiện tại">Chỉ riêng con này</button>
+              <button id="anim-rnd-sel-all" class="action-btn" type="button" title="Chọn toàn bộ hoạt ảnh chạy được trên nhân vật hiện tại">Tất cả chạy được</button>
               <button id="anim-rnd-sel-none" class="action-btn" type="button">Bỏ tất cả</button>
             </div>
           </div>
+          <div class="anim-rnd-group-caption">Bộ kỹ năng riêng từng Robot (chỉ chạy đúng trên robot tương ứng):</div>
+          <div id="anim-rnd-robot-pills" class="anim-rnd-pills"></div>
+          <div class="anim-rnd-group-caption">Nhóm hoạt ảnh dùng chung &amp; vũ khí:</div>
           <div id="anim-rnd-group-pills" class="anim-rnd-pills"></div>
         </div>
 
         <div class="anim-rnd-card anim-rnd-picker-card">
           <div class="anim-rnd-sec-head">
-            <span class="anim-rnd-title">Chọn Chi Tiết Từng Hoạt Ảnh (<span id="anim-rnd-pool-count">0/${CLIP_CATALOG.length}</span>)</span>
+            <span class="anim-rnd-title">Danh Sách Chi Tiết (<span id="anim-rnd-pool-count">0/${CLIP_CATALOG.length}</span> chạy được cho <span id="anim-rnd-pool-char">MicroDuck</span>)</span>
             <div class="anim-rnd-quick-btns">
               <button id="anim-rnd-sel-filtered" class="action-btn" type="button">Chọn đang lọc</button>
               <button id="anim-rnd-unsel-filtered" class="action-btn" type="button">Bỏ đang lọc</button>
             </div>
           </div>
+          <div id="anim-rnd-view-tabs" class="anim-rnd-view-tabs"></div>
           <div class="anim-actions-search-bar" style="margin-bottom: 7px;">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
-            <input id="anim-rnd-search" type="search" placeholder="Tìm tên hoạt ảnh để tích chọn vào vòng Random..." autocomplete="off" />
+            <input id="anim-rnd-search" type="search" placeholder="Tìm theo tên hoạt ảnh, nhân vật (microduck, jumper, orion), vũ khí..." autocomplete="off" />
           </div>
-          <div id="anim-rnd-clip-grid" class="anim-rnd-clip-grid"></div>
+          <div id="anim-rnd-clip-grid" class="anim-rnd-clip-sections"></div>
         </div>
       </div>
 
@@ -376,19 +402,28 @@ let editingId: string | null = null;
 const fireLog: Array<{ at: number; text: string; kind: AnimTriggerType | 'preview' }> = [];
 
 /* ---- Random Animation Setup Config & Scheduler ---- */
-const ANIM_RANDOM_STORAGE_KEY = 'mate_anim_random_cfg_v1';
-type RandomCategoryKey = 'robot' | ClipGroup;
+const ANIM_RANDOM_STORAGE_KEY = 'mate_anim_random_cfg_v2';
+const ANIM_RANDOM_LEGACY_KEY = 'mate_anim_random_cfg_v1';
+type RandomCategoryKey = 'microduck' | 'jumper' | 'orion' | 'weapon_hero' | ClipGroup;
+type RandomViewFilter = 'all_grouped' | 'runnable' | 'microduck' | 'jumper' | 'orion' | 'shared';
 
 interface AnimRandomConfig {
   enabled: boolean;
   intervalSec: number;
   skipWhenBusy: boolean;
   matchCurrentChar: boolean;
-  selectedIds: string[];
+  perCharSelectedIds: Partial<Record<CharacterAnimProfile, string[]>>;
 }
 
 const ALL_CLIP_IDS = CLIP_CATALOG.map((c) => c.id);
 const ALL_CLIP_ID_SET = new Set(ALL_CLIP_IDS);
+
+function getDefaultSelectedIdsForProfile(profile: CharacterAnimProfile): string[] {
+  return CLIP_CATALOG.filter((c) => {
+    const compat = getClipCompatibilityForCharacter(c, profile);
+    return compat.level === 'native' || compat.level === 'mapped';
+  }).map((c) => c.id);
+}
 
 function getDefaultAnimRandomConfig(): AnimRandomConfig {
   return {
@@ -396,29 +431,79 @@ function getDefaultAnimRandomConfig(): AnimRandomConfig {
     intervalSec: 30,
     skipWhenBusy: true,
     matchCurrentChar: true,
-    selectedIds: [...ALL_CLIP_IDS],
+    perCharSelectedIds: {
+      microduck: getDefaultSelectedIdsForProfile('microduck'),
+      jumper: getDefaultSelectedIdsForProfile('jumper'),
+      orion: getDefaultSelectedIdsForProfile('orion'),
+      idol: getDefaultSelectedIdsForProfile('idol'),
+      custom: getDefaultSelectedIdsForProfile('custom'),
+    },
   };
+}
+
+function sanitizeClipIdList(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  return Array.from(
+    new Set(raw.filter((id): id is string => typeof id === 'string' && ALL_CLIP_ID_SET.has(id)))
+  );
 }
 
 function loadAnimRandomConfig(): AnimRandomConfig {
   try {
-    const raw = localStorage.getItem(ANIM_RANDOM_STORAGE_KEY);
-    if (!raw) return getDefaultAnimRandomConfig();
-    const p = JSON.parse(raw) as Partial<AnimRandomConfig>;
-    const intervalSec =
-      typeof p.intervalSec === 'number' && Number.isFinite(p.intervalSec)
-        ? Math.max(5, Math.min(600, Math.round(p.intervalSec)))
-        : 30;
-    const selectedIds = Array.isArray(p.selectedIds)
-      ? Array.from(new Set(p.selectedIds.filter((id) => typeof id === 'string' && ALL_CLIP_ID_SET.has(id))))
-      : [...ALL_CLIP_IDS];
-    return {
-      enabled: Boolean(p.enabled),
-      intervalSec,
-      skipWhenBusy: p.skipWhenBusy !== false,
-      matchCurrentChar: p.matchCurrentChar !== false,
-      selectedIds,
-    };
+    const rawV2 = localStorage.getItem(ANIM_RANDOM_STORAGE_KEY);
+    if (rawV2) {
+      const p = JSON.parse(rawV2) as Partial<AnimRandomConfig>;
+      const intervalSec =
+        typeof p.intervalSec === 'number' && Number.isFinite(p.intervalSec)
+          ? Math.max(5, Math.min(600, Math.round(p.intervalSec)))
+          : 30;
+      const perChar: Partial<Record<CharacterAnimProfile, string[]>> = {};
+      const profiles: CharacterAnimProfile[] = ['microduck', 'jumper', 'orion', 'idol', 'custom'];
+      for (const prof of profiles) {
+        const cleaned = sanitizeClipIdList(p.perCharSelectedIds?.[prof]);
+        perChar[prof] = cleaned ?? getDefaultSelectedIdsForProfile(prof);
+      }
+      return {
+        enabled: Boolean(p.enabled),
+        intervalSec,
+        skipWhenBusy: p.skipWhenBusy !== false,
+        matchCurrentChar: p.matchCurrentChar !== false,
+        perCharSelectedIds: perChar,
+      };
+    }
+
+    // Migrate from v1 config if present
+    const rawV1 = localStorage.getItem(ANIM_RANDOM_LEGACY_KEY);
+    if (rawV1) {
+      const p = JSON.parse(rawV1) as {
+        enabled?: boolean;
+        intervalSec?: number;
+        skipWhenBusy?: boolean;
+        matchCurrentChar?: boolean;
+        selectedIds?: unknown;
+      };
+      const legacyIds = sanitizeClipIdList(p.selectedIds);
+      const base = getDefaultAnimRandomConfig();
+      base.enabled = Boolean(p.enabled);
+      if (typeof p.intervalSec === 'number' && Number.isFinite(p.intervalSec)) {
+        base.intervalSec = Math.max(5, Math.min(600, Math.round(p.intervalSec)));
+      }
+      base.skipWhenBusy = p.skipWhenBusy !== false;
+      base.matchCurrentChar = p.matchCurrentChar !== false;
+      if (legacyIds && legacyIds.length > 0) {
+        const legacySet = new Set(legacyIds);
+        const profiles: CharacterAnimProfile[] = ['microduck', 'jumper', 'orion', 'idol', 'custom'];
+        for (const prof of profiles) {
+          const filtered = CLIP_CATALOG.filter(
+            (c) => legacySet.has(c.id) && getClipCompatibilityForCharacter(c, prof).canRun
+          ).map((c) => c.id);
+          base.perCharSelectedIds[prof] =
+            filtered.length > 0 ? filtered : getDefaultSelectedIdsForProfile(prof);
+        }
+      }
+      return base;
+    }
+    return getDefaultAnimRandomConfig();
   } catch {
     return getDefaultAnimRandomConfig();
   }
@@ -426,9 +511,24 @@ function loadAnimRandomConfig(): AnimRandomConfig {
 
 let animRandomCfg: AnimRandomConfig = loadAnimRandomConfig();
 let animRandomSearchQuery = '';
+let animRandomViewFilter: RandomViewFilter = 'all_grouped';
 let animRandomNextAtMs = animRandomCfg.enabled ? Date.now() + animRandomCfg.intervalSec * 1000 : 0;
 let animRandomLastClipId = '';
 let animRandomTimer: number | null = null;
+
+function getSelectedIdsForProfile(profile: CharacterAnimProfile = getCurrentCharacterAnimProfile()): string[] {
+  const existing = animRandomCfg.perCharSelectedIds[profile];
+  if (Array.isArray(existing)) return existing;
+  const defaults = getDefaultSelectedIdsForProfile(profile);
+  animRandomCfg.perCharSelectedIds[profile] = defaults;
+  return defaults;
+}
+
+function setSelectedIdsForProfile(ids: string[], profile: CharacterAnimProfile = getCurrentCharacterAnimProfile()): void {
+  animRandomCfg.perCharSelectedIds[profile] = Array.from(
+    new Set(ids.filter((id) => ALL_CLIP_ID_SET.has(id)))
+  );
+}
 
 function saveAnimRandomConfig(): void {
   try {
@@ -445,35 +545,33 @@ function formatAnimCountdown(msLeft: number): string {
   return m > 0 ? `${m}p ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 
+function isWeaponOrHeroClip(clip: (typeof CLIP_CATALOG)[number]): boolean {
+  return clip.id.startsWith('weapon_') || clip.id.startsWith('hero_');
+}
+
 function getClipsForRandomCategory(cat: RandomCategoryKey) {
-  if (cat === 'robot') {
-    return CLIP_CATALOG.filter((c) => Boolean(c.rlPolicy || c.orionSkill || c.jumperSkill));
-  }
-  return CLIP_CATALOG.filter((c) => c.group === cat);
+  if (cat === 'microduck') return CLIP_CATALOG.filter((c) => Boolean(c.rlPolicy));
+  if (cat === 'jumper') return CLIP_CATALOG.filter((c) => Boolean(c.jumperSkill));
+  if (cat === 'orion') return CLIP_CATALOG.filter((c) => Boolean(c.orionSkill));
+  if (cat === 'weapon_hero') return CLIP_CATALOG.filter((c) => isWeaponOrHeroClip(c));
+  // Các nhóm cảm xúc/vật lý/làm việc chỉ gom hoạt ảnh dùng chung (không lẫn robot khác)
+  return CLIP_CATALOG.filter((c) => getClipOwnerKind(c) === 'shared' && c.group === cat);
 }
 
-function isClipCompatibleWithCurrentChar(clip: (typeof CLIP_CATALOG)[number]): boolean {
-  if (!clip.rlPolicy && !clip.orionSkill && !clip.jumperSkill) return true;
-  if (appState.currentVrm || appState.currentGlbScene) return false;
-  if (appState.builtinModelType === 'microduck') return Boolean(clip.rlPolicy);
-  if (appState.builtinModelType === 'orion') return Boolean(clip.orionSkill);
-  if (appState.builtinModelType === 'jumper') return Boolean(clip.jumperSkill);
-  return false;
-}
-
-function getEligibleRandomClips() {
-  const selectedSet = new Set(animRandomCfg.selectedIds);
+function getEligibleRandomClips(profile: CharacterAnimProfile = getCurrentCharacterAnimProfile()) {
+  const selectedSet = new Set(getSelectedIdsForProfile(profile));
   const chosen = CLIP_CATALOG.filter((c) => selectedSet.has(c.id));
   if (!animRandomCfg.matchCurrentChar) return chosen;
-  const compatible = chosen.filter(isClipCompatibleWithCurrentChar);
-  return compatible.length > 0 ? compatible : chosen;
+  return chosen.filter((c) => getClipCompatibilityForCharacter(c, profile).canRun);
 }
 
 export function triggerConfiguredRandomAnimation(manual = true): boolean {
-  const pool = getEligibleRandomClips();
+  const profile = getCurrentCharacterAnimProfile();
+  const meta = getCharacterProfileMeta(profile);
+  const pool = getEligibleRandomClips(profile);
   if (pool.length === 0) {
     if (manual) {
-      showToast('[WARN] Chưa chọn hoạt ảnh nào trong tab Setup Random');
+      showToast(`[WARN] Chưa chọn hoạt ảnh chạy được cho ${meta.shortLabel} trong tab Setup Random`);
       setTab('setup');
     }
     return false;
@@ -485,7 +583,7 @@ export function triggerConfiguredRandomAnimation(manual = true): boolean {
   previewClip(pick.id);
   fireLog.unshift({
     at: Date.now(),
-    text: `${manual ? 'Random tay' : 'Random tự động'} -> ${pick.label}`,
+    text: `${manual ? 'Random tay' : 'Random tự động'} [${meta.shortLabel}] -> ${pick.label}`,
     kind: 'preview',
   });
   if (fireLog.length > 40) fireLog.length = 40;
@@ -494,13 +592,39 @@ export function triggerConfiguredRandomAnimation(manual = true): boolean {
     animRandomNextAtMs = Date.now() + animRandomCfg.intervalSec * 1000;
   }
   if (manual) {
-    showToast(`[RANDOM] Đang diễn: ${pick.label}`);
+    showToast(`[RANDOM · ${meta.shortLabel}] Đang diễn: ${pick.label}`);
   }
   updateRandomSetupStatusUi();
   return true;
 }
 
 function updateRandomSetupStatusUi(): void {
+  const profile = getCurrentCharacterAnimProfile();
+  const meta = getCharacterProfileMeta(profile);
+  const selectedIds = getSelectedIdsForProfile(profile);
+  const eligible = getEligibleRandomClips(profile);
+  const totalRunnable = CLIP_CATALOG.filter(
+    (c) => getClipCompatibilityForCharacter(c, profile).canRun
+  ).length;
+  const totalBest = CLIP_CATALOG.filter((c) => {
+    const lv = getClipCompatibilityForCharacter(c, profile).level;
+    return lv === 'native' || lv === 'mapped';
+  }).length;
+  const totalIncompat = CLIP_CATALOG.length - totalRunnable;
+
+  const banner = $('anim-rnd-char-banner');
+  const charNameEl = $('anim-rnd-char-name');
+  const charEngineEl = $('anim-rnd-char-engine');
+  const charStatsEl = $('anim-rnd-char-stats');
+  if (banner) {
+    banner.className = `anim-rnd-char-banner ${meta.accentClass}`;
+  }
+  if (charNameEl) charNameEl.textContent = meta.label;
+  if (charEngineEl) charEngineEl.textContent = meta.engineLabel;
+  if (charStatsEl) {
+    charStatsEl.textContent = `Chạy được: ${totalRunnable}/${CLIP_CATALOG.length} (Tối ưu: ${totalBest}) · Không chạy (robot khác): ${totalIncompat}`;
+  }
+
   const card = $('anim-rnd-master-card');
   const chkEnabled = $('anim-rnd-enabled') as HTMLInputElement | null;
   const chkSkip = $('anim-rnd-skip-busy') as HTMLInputElement | null;
@@ -508,10 +632,11 @@ function updateRandomSetupStatusUi(): void {
   const customInput = $('anim-rnd-custom-sec') as HTMLInputElement | null;
   const statusEl = $('anim-rnd-status');
   const poolCountEl = $('anim-rnd-pool-count');
+  const poolCharEl = $('anim-rnd-pool-char');
   const hdrBtn = $('anim-btn-random-now');
   const hdrLbl = $('anim-btn-random-lbl');
 
-  const selCount = animRandomCfg.selectedIds.length;
+  const activeCount = eligible.length;
   if (card) card.classList.toggle('is-enabled', animRandomCfg.enabled);
   if (chkEnabled) chkEnabled.checked = animRandomCfg.enabled;
   if (chkSkip) chkSkip.checked = animRandomCfg.skipWhenBusy;
@@ -519,7 +644,8 @@ function updateRandomSetupStatusUi(): void {
   if (customInput && document.activeElement !== customInput) {
     customInput.value = String(animRandomCfg.intervalSec);
   }
-  if (poolCountEl) poolCountEl.textContent = `${selCount}/${CLIP_CATALOG.length}`;
+  if (poolCountEl) poolCountEl.textContent = `${activeCount}/${totalRunnable}`;
+  if (poolCharEl) poolCharEl.textContent = meta.shortLabel;
 
   document.querySelectorAll<HTMLButtonElement>('#anim-rnd-intervals [data-rnd-sec]').forEach((b) => {
     b.classList.toggle('active', Number(b.dataset.rndSec) === animRandomCfg.intervalSec);
@@ -530,27 +656,112 @@ function updateRandomSetupStatusUi(): void {
     const cd = formatAnimCountdown(left);
     if (statusEl) {
       statusEl.textContent =
-        selCount === 0
-          ? 'Đang bật nhưng chưa chọn hoạt ảnh nào!'
-          : `Đang bật (${selCount} hoạt ảnh · mỗi ${animRandomCfg.intervalSec}s) · Đổi sau ${cd}`;
+        activeCount === 0
+          ? `Đang bật nhưng chưa có hoạt ảnh chạy được cho ${meta.shortLabel}!`
+          : `Đang bật cho ${meta.shortLabel} (${activeCount} hoạt ảnh · mỗi ${animRandomCfg.intervalSec}s) · Đổi sau ${cd}`;
     }
     if (hdrBtn) hdrBtn.classList.add('is-auto-on');
     if (hdrLbl) hdrLbl.textContent = `Random · ${cd}`;
   } else {
     if (statusEl) {
-      statusEl.textContent = `Đang tắt · Đã chọn ${selCount}/${CLIP_CATALOG.length} hoạt ảnh cho vòng Random`;
+      statusEl.textContent = `Đang tắt · ${meta.shortLabel} đang chọn ${activeCount}/${totalRunnable} hoạt ảnh chạy được (tổng tích ${selectedIds.length})`;
     }
     if (hdrBtn) hdrBtn.classList.remove('is-auto-on');
     if (hdrLbl) hdrLbl.textContent = 'Random';
   }
 }
 
+function clipMatchesRandomSearch(clip: (typeof CLIP_CATALOG)[number], q: string, profile: CharacterAnimProfile): boolean {
+  if (!q) return true;
+  const compat = getClipCompatibilityForCharacter(clip, profile);
+  const hay = normalizeViSearch(
+    `${clip.label} ${clip.description} ${GROUP_LABEL[clip.group]} ${clip.id} ${compat.ownerLabel} ${compat.badgeText}`
+  );
+  return q.split(' ').every((w) => hay.includes(w));
+}
+
+function getVisibleClipsForRandomSetup(profile: CharacterAnimProfile): Array<(typeof CLIP_CATALOG)[number]> {
+  const q = normalizeViSearch(animRandomSearchQuery);
+  return CLIP_CATALOG.filter((c) => {
+    const owner = getClipOwnerKind(c);
+    const compat = getClipCompatibilityForCharacter(c, profile);
+    if (animRandomViewFilter === 'runnable' && !compat.canRun) return false;
+    if (animRandomViewFilter === 'microduck' && owner !== 'microduck') return false;
+    if (animRandomViewFilter === 'jumper' && owner !== 'jumper') return false;
+    if (animRandomViewFilter === 'orion' && owner !== 'orion') return false;
+    if (animRandomViewFilter === 'shared' && owner !== 'shared') return false;
+    return clipMatchesRandomSearch(c, q, profile);
+  });
+}
+
+function renderRandomClipRow(
+  c: (typeof CLIP_CATALOG)[number],
+  profile: CharacterAnimProfile,
+  selectedSet: Set<string>
+): string {
+  const compat = getClipCompatibilityForCharacter(c, profile);
+  const lockedIncompat = animRandomCfg.matchCurrentChar && !compat.canRun;
+  const checked = !lockedIncompat && selectedSet.has(c.id);
+  const compatCls =
+    compat.level === 'native'
+      ? 'compat-native'
+      : compat.level === 'mapped'
+        ? 'compat-mapped'
+        : compat.level === 'basic'
+          ? 'compat-basic'
+          : 'compat-incompat';
+  const ownerCls = `owner-${compat.owner}`;
+  return `<div class="anim-rnd-clip-item${checked ? ' is-checked' : ''}${!compat.canRun ? ' is-incompat' : ''}" data-rnd-clip-id="${esc(c.id)}" title="${esc(compat.reason)}">
+    <label class="anim-rnd-clip-label">
+      <input type="checkbox" data-rnd-clip-chk="${esc(c.id)}"${checked ? ' checked' : ''}${lockedIncompat ? ' disabled' : ''} />
+      <div class="anim-rnd-clip-text">
+        <span class="anim-rnd-clip-name">${esc(c.label)}</span>
+        <div class="anim-rnd-clip-meta">
+          <span class="anim-rnd-owner-tag ${ownerCls}">${esc(compat.ownerLabel)}</span>
+          <span class="anim-rnd-compat-tag ${compatCls}">${esc(compat.badgeText)}</span>
+          <span class="anim-rnd-clip-grp">${esc(GROUP_LABEL[c.group])}</span>
+        </div>
+      </div>
+    </label>
+    <button type="button" class="icon-btn-tiny anim-rnd-clip-play${!compat.canRun ? ' is-blocked' : ''}" data-rnd-clip-play="${esc(c.id)}" title="${compat.canRun ? 'Xem thử hoạt ảnh này' : esc(compat.reason)}">${ICON_PLAY}</button>
+  </div>`;
+}
+
 function renderRandomSetupTab(): void {
-  const selectedSet = new Set(animRandomCfg.selectedIds);
+  const profile = getCurrentCharacterAnimProfile();
+  const meta = getCharacterProfileMeta(profile);
+  const selectedSet = new Set(getSelectedIdsForProfile(profile));
+
+  // 1. Separate Robot Pills (MicroDuck / Jumper / Orion)
+  const robotWrap = $('anim-rnd-robot-pills');
+  if (robotWrap) {
+    const robots: Array<{ key: 'microduck' | 'jumper' | 'orion'; label: string; tint: string }> = [
+      { key: 'microduck', label: 'Vịt MicroDuck RL (ONNX)', tint: 'pill-microduck' },
+      { key: 'jumper', label: 'Cua Jumper Crab (ONNX 6 chân)', tint: 'pill-jumper' },
+      { key: 'orion', label: 'Chó Orion Dog (IK 4 chân)', tint: 'pill-orion' },
+    ];
+    robotWrap.innerHTML = robots
+      .map((r) => {
+        const list = getClipsForRandomCategory(r.key);
+        const compatible = profile === r.key;
+        const locked = animRandomCfg.matchCurrentChar && !compatible;
+        const on = locked ? 0 : list.filter((x) => selectedSet.has(x.id)).length;
+        const activeCls = on > 0 ? ' active' : '';
+        const partialCls = on > 0 && on < list.length ? ' is-partial' : '';
+        const stateTag = compatible ? 'Chạy gốc' : 'Không chạy';
+        return `<button type="button" class="anim-rnd-pill ${r.tint}${activeCls}${partialCls}${!compatible ? ' is-other-char' : ''}" data-rnd-cat="${r.key}"${locked ? ' disabled' : ''} title="${compatible ? 'Đang khớp với nhân vật hiện tại — bấm để bật/tắt cả nhóm' : `Thuộc ${r.label}, không chạy trên ${meta.shortLabel}`}">
+          <span>${esc(r.label)} (${on}/${list.length})</span>
+          <span class="anim-rnd-pill-tag ${compatible ? 'tag-ok' : 'tag-no'}">${stateTag}</span>
+        </button>`;
+      })
+      .join('');
+  }
+
+  // 2. Shared Group Pills (Weapon/Hero + 5 mood/action categories)
   const groupWrap = $('anim-rnd-group-pills');
   if (groupWrap) {
     const cats: Array<{ key: RandomCategoryKey; label: string }> = [
-      { key: 'robot', label: 'Robot Vật Lý (ONNX/IK)' },
+      { key: 'weapon_hero', label: 'Vũ khí & Siêu anh hùng' },
       { key: 'emotion', label: GROUP_LABEL.emotion },
       { key: 'lifelike', label: GROUP_LABEL.lifelike },
       { key: 'motion', label: GROUP_LABEL.motion },
@@ -568,27 +779,152 @@ function renderRandomSetupTab(): void {
       .join('');
   }
 
+  // 3. View filter tabs above the clip sections
+  const viewTabs = $('anim-rnd-view-tabs');
+  if (viewTabs) {
+    const runnableCount = CLIP_CATALOG.filter((c) => getClipCompatibilityForCharacter(c, profile).canRun).length;
+    const sharedCount = CLIP_CATALOG.filter((c) => getClipOwnerKind(c) === 'shared').length;
+    const tabs: Array<{ key: RandomViewFilter; label: string; tone?: string }> = [
+      { key: 'all_grouped', label: `Tất cả theo nhân vật (${CLIP_CATALOG.length})` },
+      { key: 'runnable', label: `Chỉ chạy được (${runnableCount})`, tone: 'tone-ok' },
+      { key: 'microduck', label: `MicroDuck (${MUJOCO_RL_COUNT})`, tone: profile === 'microduck' ? 'tone-ok' : 'tone-dim' },
+      { key: 'jumper', label: `Jumper (${JUMPER_ONNX_COUNT})`, tone: profile === 'jumper' ? 'tone-ok' : 'tone-dim' },
+      { key: 'orion', label: `Orion (${ORION_IK_COUNT})`, tone: profile === 'orion' ? 'tone-ok' : 'tone-dim' },
+      { key: 'shared', label: `Dùng chung (${sharedCount})` },
+    ];
+    viewTabs.innerHTML = tabs
+      .map(
+        (t) =>
+          `<button type="button" class="anim-rnd-vtab${animRandomViewFilter === t.key ? ' active' : ''}${t.tone ? ` ${t.tone}` : ''}" data-rnd-view="${t.key}">${esc(t.label)}</button>`
+      )
+      .join('');
+  }
+
+  // 4. Grouped Clip Sections (always clearly separated by owner + runnable status)
   const grid = $('anim-rnd-clip-grid');
   if (grid) {
-    const q = normalizeViSearch(animRandomSearchQuery);
-    const list = CLIP_CATALOG.filter((c) => {
-      if (!q) return true;
-      const hay = normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`);
-      return q.split(' ').every((w) => hay.includes(w));
-    });
-    if (list.length === 0) {
-      grid.innerHTML = `<div class="dash-sub" style="grid-column: 1 / -1; text-align: center; padding: 14px 6px;">Không tìm thấy hoạt ảnh phù hợp với từ khóa.</div>`;
+    const visible = getVisibleClipsForRandomSetup(profile);
+    if (visible.length === 0) {
+      grid.innerHTML = `<div class="dash-sub" style="text-align: center; padding: 14px 6px;">Không tìm thấy hoạt ảnh phù hợp với bộ lọc hiện tại.</div>`;
     } else {
-      grid.innerHTML = list
-        .map((c) => {
-          const checked = selectedSet.has(c.id);
-          return `<div class="anim-rnd-clip-item${checked ? ' is-checked' : ''}" data-rnd-clip-id="${esc(c.id)}">
-            <label class="anim-rnd-clip-label">
-              <input type="checkbox" data-rnd-clip-chk="${esc(c.id)}"${checked ? ' checked' : ''} />
-              <span class="anim-rnd-clip-name" title="${esc(c.description)}">${esc(c.label)}</span>
-              <span class="anim-rnd-clip-grp">${esc(GROUP_LABEL[c.group])}</span>
-            </label>
-            <button type="button" class="icon-btn-tiny anim-rnd-clip-play" data-rnd-clip-play="${esc(c.id)}" title="Xem thử hoạt ảnh này">${ICON_PLAY}</button>
+      interface ClipSectionDef {
+        key: string;
+        title: string;
+        statusText: string;
+        toneClass: string;
+        clips: Array<(typeof CLIP_CATALOG)[number]>;
+      }
+      const sections: ClipSectionDef[] = [];
+
+      const byOwner = (owner: ClipOwnerKind) => visible.filter((c) => getClipOwnerKind(c) === owner);
+      const duckClips = byOwner('microduck');
+      const jumperClips = byOwner('jumper');
+      const orionClips = byOwner('orion');
+      const sharedClips = byOwner('shared');
+
+      const sharedOptimal = sharedClips.filter((c) => {
+        const lv = getClipCompatibilityForCharacter(c, profile).level;
+        return lv === 'native' || lv === 'mapped';
+      });
+      const sharedBasic = sharedClips.filter(
+        (c) => getClipCompatibilityForCharacter(c, profile).level === 'basic'
+      );
+
+      // Put the active character's dedicated clips FIRST
+      if (profile === 'microduck' && duckClips.length > 0) {
+        sections.push({
+          key: 'sec-microduck',
+          title: 'Riêng Vịt MicroDuck (ONNX 14-DoF)',
+          statusText: 'CHẠY GỐC 100%',
+          toneClass: 'sec-native',
+          clips: duckClips,
+        });
+      } else if (profile === 'jumper' && jumperClips.length > 0) {
+        sections.push({
+          key: 'sec-jumper',
+          title: 'Riêng Cua Jumper Crab (ONNX 22-DoF)',
+          statusText: 'CHẠY GỐC 100%',
+          toneClass: 'sec-native',
+          clips: jumperClips,
+        });
+      } else if (profile === 'orion' && orionClips.length > 0) {
+        sections.push({
+          key: 'sec-orion',
+          title: 'Riêng Chó Orion Robot Dog (IK 12-DoF)',
+          statusText: 'CHẠY GỐC 100%',
+          toneClass: 'sec-native',
+          clips: orionClips,
+        });
+      }
+
+      if (sharedOptimal.length > 0) {
+        sections.push({
+          key: 'sec-shared-opt',
+          title:
+            profile === 'jumper'
+              ? 'Dùng Chung — Tự Map Sang ONNX 6 Chân (Jumper)'
+              : profile === 'orion'
+                ? 'Dùng Chung — Tự Map Sang IK 4 Chân (Orion)'
+                : 'Dùng Chung & Vũ Khí — Chạy Đầy Đủ / Map ONNX',
+          statusText: 'CHẠY TỐT',
+          toneClass: 'sec-mapped',
+          clips: sharedOptimal,
+        });
+      }
+
+      if (sharedBasic.length > 0) {
+        sections.push({
+          key: 'sec-shared-basic',
+          title: 'Dùng Chung & Vũ Khí — Chuyển Động Thân / Hiệu Ứng 3D',
+          statusText: 'CHẠY CƠ BẢN (FX/THÂN)',
+          toneClass: 'sec-basic',
+          clips: sharedBasic,
+        });
+      }
+
+      // Separate incompatible robot sections clearly at the bottom
+      if (profile !== 'microduck' && duckClips.length > 0) {
+        sections.push({
+          key: 'sec-microduck-other',
+          title: 'Riêng Vịt MicroDuck (ONNX 14-DoF)',
+          statusText: `KHÔNG CHẠY TRÊN ${meta.shortLabel.toUpperCase()}`,
+          toneClass: 'sec-incompat',
+          clips: duckClips,
+        });
+      }
+      if (profile !== 'jumper' && jumperClips.length > 0) {
+        sections.push({
+          key: 'sec-jumper-other',
+          title: 'Riêng Cua Jumper Crab (ONNX 22-DoF)',
+          statusText: `KHÔNG CHẠY TRÊN ${meta.shortLabel.toUpperCase()}`,
+          toneClass: 'sec-incompat',
+          clips: jumperClips,
+        });
+      }
+      if (profile !== 'orion' && orionClips.length > 0) {
+        sections.push({
+          key: 'sec-orion-other',
+          title: 'Riêng Chó Orion Robot Dog (IK 12-DoF)',
+          statusText: `KHÔNG CHẠY TRÊN ${meta.shortLabel.toUpperCase()}`,
+          toneClass: 'sec-incompat',
+          clips: orionClips,
+        });
+      }
+
+      grid.innerHTML = sections
+        .map((sec) => {
+          const pickedInSec = sec.clips.filter((c) => {
+            const compat = getClipCompatibilityForCharacter(c, profile);
+            return !(animRandomCfg.matchCurrentChar && !compat.canRun) && selectedSet.has(c.id);
+          }).length;
+          return `<div class="anim-rnd-group-block ${sec.toneClass}">
+            <div class="anim-rnd-group-head">
+              <span class="anim-rnd-group-title">${esc(sec.title)} (${pickedInSec}/${sec.clips.length})</span>
+              <span class="anim-rnd-group-badge">${esc(sec.statusText)}</span>
+            </div>
+            <div class="anim-rnd-clip-grid">
+              ${sec.clips.map((c) => renderRandomClipRow(c, profile, selectedSet)).join('')}
+            </div>
           </div>`;
         })
         .join('');
@@ -1484,66 +1820,102 @@ export function initAnimationManagerUi() {
   ($('anim-rnd-match-char') as HTMLInputElement | null)?.addEventListener('change', (e) => {
     animRandomCfg.matchCurrentChar = (e.target as HTMLInputElement).checked;
     saveAnimRandomConfig();
+    renderRandomSetupTab();
   });
 
-  $('anim-rnd-group-pills')?.addEventListener('click', (e) => {
+  const handleRandomCategoryToggle = (e: Event) => {
     const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-cat]');
     const cat = btn?.dataset.rndCat as RandomCategoryKey | undefined;
-    if (!cat) return;
+    if (!cat || btn?.disabled) return;
+    const profile = getCurrentCharacterAnimProfile();
     const list = getClipsForRandomCategory(cat);
-    const cur = new Set(animRandomCfg.selectedIds);
+    const cur = new Set(getSelectedIdsForProfile(profile));
     const allSelected = list.every((c) => cur.has(c.id));
     if (allSelected) {
       list.forEach((c) => cur.delete(c.id));
     } else {
       list.forEach((c) => cur.add(c.id));
     }
-    animRandomCfg.selectedIds = Array.from(cur);
+    setSelectedIdsForProfile(Array.from(cur), profile);
     saveAnimRandomConfig();
+    renderRandomSetupTab();
+  };
+
+  $('anim-rnd-robot-pills')?.addEventListener('click', handleRandomCategoryToggle);
+  $('anim-rnd-group-pills')?.addEventListener('click', handleRandomCategoryToggle);
+
+  $('anim-rnd-view-tabs')?.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-view]');
+    const view = btn?.dataset.rndView as RandomViewFilter | undefined;
+    if (!view) return;
+    animRandomViewFilter = view;
     renderRandomSetupTab();
   });
 
-  $('anim-rnd-sel-featured')?.addEventListener('click', () => {
-    animRandomCfg.selectedIds = CLIP_CATALOG.filter((c) => c.featured).map((c) => c.id);
+  $('anim-rnd-sel-best')?.addEventListener('click', () => {
+    const profile = getCurrentCharacterAnimProfile();
+    const meta = getCharacterProfileMeta(profile);
+    const bestIds = getDefaultSelectedIdsForProfile(profile);
+    setSelectedIdsForProfile(bestIds, profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
-    showToast(`[RANDOM] Đã chọn ${animRandomCfg.selectedIds.length} hoạt ảnh nổi bật`);
+    showToast(`[RANDOM · ${meta.shortLabel}] Đã chọn ${bestIds.length} hoạt ảnh chạy tốt nhất`);
+  });
+
+  $('anim-rnd-sel-own')?.addEventListener('click', () => {
+    const profile = getCurrentCharacterAnimProfile();
+    const meta = getCharacterProfileMeta(profile);
+    const ownIds = CLIP_CATALOG.filter((c) => {
+      if (profile === 'microduck') return Boolean(c.rlPolicy);
+      if (profile === 'jumper') return Boolean(c.jumperSkill);
+      if (profile === 'orion') return Boolean(c.orionSkill);
+      return getClipCompatibilityForCharacter(c, profile).canRun;
+    }).map((c) => c.id);
+    setSelectedIdsForProfile(ownIds, profile);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+    showToast(`[RANDOM · ${meta.shortLabel}] Đã chọn ${ownIds.length} hoạt ảnh riêng của ${meta.shortLabel}`);
   });
 
   $('anim-rnd-sel-all')?.addEventListener('click', () => {
-    animRandomCfg.selectedIds = [...ALL_CLIP_IDS];
+    const profile = getCurrentCharacterAnimProfile();
+    const meta = getCharacterProfileMeta(profile);
+    const runnableIds = CLIP_CATALOG.filter((c) =>
+      animRandomCfg.matchCurrentChar ? getClipCompatibilityForCharacter(c, profile).canRun : true
+    ).map((c) => c.id);
+    setSelectedIdsForProfile(runnableIds, profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
+    showToast(`[RANDOM · ${meta.shortLabel}] Đã chọn toàn bộ ${runnableIds.length} hoạt ảnh chạy được`);
   });
 
   $('anim-rnd-sel-none')?.addEventListener('click', () => {
-    animRandomCfg.selectedIds = [];
+    const profile = getCurrentCharacterAnimProfile();
+    setSelectedIdsForProfile([], profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
   });
 
   $('anim-rnd-sel-filtered')?.addEventListener('click', () => {
-    const q = normalizeViSearch(animRandomSearchQuery);
-    const cur = new Set(animRandomCfg.selectedIds);
-    CLIP_CATALOG.forEach((c) => {
-      if (!q || q.split(' ').every((w) => normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`).includes(w))) {
+    const profile = getCurrentCharacterAnimProfile();
+    const cur = new Set(getSelectedIdsForProfile(profile));
+    getVisibleClipsForRandomSetup(profile).forEach((c) => {
+      if (!animRandomCfg.matchCurrentChar || getClipCompatibilityForCharacter(c, profile).canRun) {
         cur.add(c.id);
       }
     });
-    animRandomCfg.selectedIds = Array.from(cur);
+    setSelectedIdsForProfile(Array.from(cur), profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
   });
 
   $('anim-rnd-unsel-filtered')?.addEventListener('click', () => {
-    const q = normalizeViSearch(animRandomSearchQuery);
-    const cur = new Set(animRandomCfg.selectedIds);
-    CLIP_CATALOG.forEach((c) => {
-      if (!q || q.split(' ').every((w) => normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`).includes(w))) {
-        cur.delete(c.id);
-      }
+    const profile = getCurrentCharacterAnimProfile();
+    const cur = new Set(getSelectedIdsForProfile(profile));
+    getVisibleClipsForRandomSetup(profile).forEach((c) => {
+      cur.delete(c.id);
     });
-    animRandomCfg.selectedIds = Array.from(cur);
+    setSelectedIdsForProfile(Array.from(cur), profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
   });
@@ -1556,11 +1928,12 @@ export function initAnimationManagerUi() {
   $('anim-rnd-clip-grid')?.addEventListener('change', (e) => {
     const chk = (e.target as HTMLElement).closest<HTMLInputElement>('[data-rnd-clip-chk]');
     const id = chk?.dataset.rndClipChk;
-    if (!id) return;
-    const cur = new Set(animRandomCfg.selectedIds);
+    if (!id || chk?.disabled) return;
+    const profile = getCurrentCharacterAnimProfile();
+    const cur = new Set(getSelectedIdsForProfile(profile));
     if (chk.checked) cur.add(id);
     else cur.delete(id);
-    animRandomCfg.selectedIds = Array.from(cur);
+    setSelectedIdsForProfile(Array.from(cur), profile);
     saveAnimRandomConfig();
     renderRandomSetupTab();
   });
@@ -1569,7 +1942,22 @@ export function initAnimationManagerUi() {
     const playBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-clip-play]');
     const id = playBtn?.dataset.rndClipPlay;
     if (!id) return;
+    const clip = getClipById(id);
+    if (!clip) return;
+    const profile = getCurrentCharacterAnimProfile();
+    const compat = getClipCompatibilityForCharacter(clip, profile);
+    if (!compat.canRun) {
+      showToast(`[WARN] ${compat.reason}`);
+      return;
+    }
     previewClip(id);
+  });
+
+  window.addEventListener('duck-avatar-changed', () => {
+    updateRandomSetupStatusUi();
+    if (isOpen && currentTab === 'setup') {
+      renderRandomSetupTab();
+    }
   });
 
   ensureAnimRandomScheduler();

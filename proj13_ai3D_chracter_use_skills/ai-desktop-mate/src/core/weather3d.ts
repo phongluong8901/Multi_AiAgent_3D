@@ -7,7 +7,7 @@ import {
 } from './snowSpirit';
 
 export { computeSnowmanMeltProgress, getSnowmanMeltSchedule, setSnowmanMeltSchedule };
-import { scene } from './scene';
+import { camera, getRenderViewport, scene } from './scene';
 import { appState } from './state';
 import {
   WeatherPrecipitationKind,
@@ -256,6 +256,55 @@ let weatherFollowY = 0;
 let weatherVelX = 0;
 let weatherVelY = 0;
 let weatherFollowInit = false;
+let skyClickableObjects: THREE.Object3D[] = [];
+let skyLocalBounds: { minX: number; maxX: number; minY: number; maxY: number } = {
+  minX: -28,
+  maxX: 28,
+  minY: -18,
+  maxY: 22,
+};
+let weatherSkyHitRect: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+} | null = null;
+let weatherSkyHovered = false;
+let weatherSkyHoverScale = 1.0;
+let weatherSkyPulseTimer = 0;
+let mascotClickableObjects: THREE.Object3D[] = [];
+let mascotLocalBounds: { minX: number; maxX: number; minY: number; maxY: number } = {
+  minX: -22,
+  maxX: 22,
+  minY: -4,
+  maxY: 46,
+};
+let weatherMascotHitRect: {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cx: number;
+  cy: number;
+  rx: number;
+  ry: number;
+} | null = null;
+let weatherMascotHovered = false;
+let weatherMascotHoverScale = 1.0;
+let weatherMascotPulseTimer = 0;
+let weatherMascotAlarmRinging = false;
+if (typeof window !== 'undefined') {
+  window.addEventListener('calendar-alarm-state-changed', (ev) => {
+    const detail = (ev as CustomEvent<{ ringingCount?: number }>).detail;
+    weatherMascotAlarmRinging = Boolean(detail && (detail.ringingCount || 0) > 0);
+  });
+}
+const skyRaycaster = new THREE.Raycaster();
+const skyMouseNdc = new THREE.Vector2();
 let mascotFollowX = 0;
 let mascotFollowY = 0;
 let mascotVelX = 0;
@@ -342,6 +391,16 @@ export function getSnowPileupSnapshot(): {
 export function disposeWeather3D() {
   weatherFollowInit = false;
   mascotFollowInit = false;
+  skyClickableObjects = [];
+  weatherSkyHitRect = null;
+  weatherSkyHovered = false;
+  weatherSkyHoverScale = 1.0;
+  weatherSkyPulseTimer = 0;
+  mascotClickableObjects = [];
+  weatherMascotHitRect = null;
+  weatherMascotHovered = false;
+  weatherMascotHoverScale = 1.0;
+  weatherMascotPulseTimer = 0;
   if (!weatherPropGroup) return;
   scene.remove(weatherPropGroup);
   const geometries = new Set<THREE.BufferGeometry>();
@@ -1126,6 +1185,60 @@ function ensureWeatherSceneProps(summary: ResolvedWeatherSummary) {
     heatHaze: groundCarpet.getObjectByName('heatHaze') ?? null,
     humidClouds: groundCarpet.getObjectByName('humidClouds') ?? null,
   };
+
+  // Collect clickable cloud / sun / moon meshes (excluding falling raindrops, lightning & wind vortex)
+  const ignoredSkyNames = new Set(['precipDrops', 'lightning', 'windVortex', 'nightStars']);
+  skyClickableObjects = skyAnchor.children.filter((child) => !ignoredSkyNames.has(child.name));
+  skyAnchor.updateMatrixWorld(true);
+  const localBox = new THREE.Box3();
+  const childBox = new THREE.Box3();
+  for (const obj of skyClickableObjects) {
+    childBox.setFromObject(obj);
+    if (!childBox.isEmpty()) {
+      localBox.union(childBox);
+    }
+  }
+  if (!localBox.isEmpty()) {
+    // Convert from world (where group is at posX, -posY, scale initScale) back to unscaled local space of skyAnchor
+    const invS = 1 / Math.max(0.25, initScale);
+    const lxMin = (localBox.min.x - appState.posX) * invS;
+    const lxMax = (localBox.max.x - appState.posX) * invS;
+    const lyMin = (localBox.min.y + appState.posY) * invS;
+    const lyMax = (localBox.max.y + appState.posY) * invS;
+    skyLocalBounds = {
+      minX: THREE.MathUtils.clamp(lxMin, -54, -12),
+      maxX: THREE.MathUtils.clamp(lxMax, 12, 54),
+      minY: THREE.MathUtils.clamp(lyMin, -36, -8),
+      maxY: THREE.MathUtils.clamp(lyMax, 10, 44),
+    };
+  } else {
+    skyLocalBounds = { minX: -28, maxX: 28, minY: -18, maxY: 22 };
+  }
+
+  // Compute clickable bounds for the 3D Spirit / Seasonal Mascot (opens Reminder Dashboard on click!)
+  mascotClickableObjects = mascotAnchor.children.slice();
+  mascotAnchor.updateMatrixWorld(true);
+  const mBox = new THREE.Box3();
+  const mChildBox = new THREE.Box3();
+  for (const obj of mascotClickableObjects) {
+    mChildBox.setFromObject(obj);
+    if (!mChildBox.isEmpty()) mBox.union(mChildBox);
+  }
+  if (!mBox.isEmpty()) {
+    const invS = 1 / Math.max(0.25, initScale);
+    const mxMin = (mBox.min.x - appState.posX) * invS;
+    const mxMax = (mBox.max.x - appState.posX) * invS;
+    const myMin = (mBox.min.y + appState.posY) * invS;
+    const myMax = (mBox.max.y + appState.posY) * invS;
+    mascotLocalBounds = {
+      minX: THREE.MathUtils.clamp(mxMin, -38, -10),
+      maxX: THREE.MathUtils.clamp(mxMax, 10, 38),
+      minY: THREE.MathUtils.clamp(myMin, -12, 4),
+      maxY: THREE.MathUtils.clamp(myMax, 24, 64),
+    };
+  } else {
+    mascotLocalBounds = { minX: -22, maxX: 22, minY: -4, maxY: 46 };
+  }
 }
 
 function animateWeatherMeshes(
@@ -1211,9 +1324,66 @@ function animateWeatherMeshes(
   );
   skyAnchor.rotation.z = THREE.MathUtils.clamp(-weatherVelX * 0.00055, -0.22, 0.22);
 
-  // Position & animate 3D trailing mascot
+  // Subtle hover & click spring feedback on the 3D cloud/sun/moon prop
+  if (weatherSkyHovered && weatherSkyHitRect) {
+    const gx = appState.globalCursorX;
+    const gy = appState.globalCursorY;
+    if (
+      gx < weatherSkyHitRect.x - 14 ||
+      gx > weatherSkyHitRect.x + weatherSkyHitRect.w + 14 ||
+      gy < weatherSkyHitRect.y - 14 ||
+      gy > weatherSkyHitRect.y + weatherSkyHitRect.h + 14
+    ) {
+      weatherSkyHovered = false;
+    }
+  }
+  if (weatherSkyPulseTimer > 0) {
+    weatherSkyPulseTimer = Math.max(0, weatherSkyPulseTimer - dt);
+  }
+  const pulseBoost =
+    weatherSkyPulseTimer > 0 ? Math.sin((weatherSkyPulseTimer / 0.28) * Math.PI) * 0.16 : 0;
+  const targetSkyScale = (weatherSkyHovered ? 1.09 : 1.0) + pulseBoost;
+  weatherSkyHoverScale += (targetSkyScale - weatherSkyHoverScale) * Math.min(1, dt * 14);
+  skyAnchor.scale.setScalar(weatherSkyHoverScale);
+
+  // Update screen-space hitbox rect for Rust click-through + pointer hit-testing
+  if (skyClickableObjects.length > 0 && weatherPropGroup.visible && skyAnchor.visible) {
+    const anchorScreenX = weatherFollowX;
+    const anchorScreenY = weatherFollowY - bobY * s;
+    const pad = 7 * s;
+    const vw = appState.W || window.innerWidth || 1920;
+    const vh = appState.H || window.innerHeight || 1080;
+    const x1 = Math.max(0, Math.round(anchorScreenX + skyLocalBounds.minX * s - pad));
+    const x2 = Math.min(vw, Math.round(anchorScreenX + skyLocalBounds.maxX * s + pad));
+    const y1 = Math.max(0, Math.round(anchorScreenY - skyLocalBounds.maxY * s - pad));
+    const y2 = Math.min(vh, Math.round(anchorScreenY - skyLocalBounds.minY * s + pad));
+    const rw = x2 - x1;
+    const rh = y2 - y1;
+    if (rw >= 12 && rh >= 12) {
+      weatherSkyHitRect = {
+        x: x1,
+        y: y1,
+        w: rw,
+        h: rh,
+        cx: x1 + rw * 0.5,
+        cy: y1 + rh * 0.5,
+        rx: rw * 0.5,
+        ry: rh * 0.5,
+      };
+    } else {
+      weatherSkyHitRect = null;
+    }
+  } else {
+    weatherSkyHitRect = null;
+  }
+
+  // Position & animate 3D trailing mascot (hops excitedly when a calendar reminder alarm is ringing!)
   const mascotSpeed = Math.abs(mascotVelX);
-  const mascotHop = Math.abs(Math.sin(tNow * 8.5)) * Math.min(7.5, mascotSpeed * 0.038);
+  const alarmHop = weatherMascotAlarmRinging ? Math.abs(Math.sin(tNow * 10.5)) * 10.5 : 0;
+  const mascotHop = Math.max(
+    alarmHop,
+    Math.abs(Math.sin(tNow * 8.5)) * Math.min(7.5, mascotSpeed * 0.038)
+  );
   mascotAnchor.position.set(
     (mascotFollowX - appState.posX) / Math.max(0.25, s),
     (appState.posY - mascotFollowY) / Math.max(0.25, s) + mascotHop,
@@ -1222,6 +1392,58 @@ function animateWeatherMeshes(
   mascotAnchor.rotation.z = THREE.MathUtils.clamp(-mascotVelX * 0.0009, -0.18, 0.18);
   const targetYaw = trailDir < 0 ? 0.35 : -0.35;
   mascotAnchor.rotation.y += (targetYaw - mascotAnchor.rotation.y) * Math.min(1, dt * 4.5);
+
+  if (weatherMascotHovered && weatherMascotHitRect) {
+    const gx = appState.globalCursorX;
+    const gy = appState.globalCursorY;
+    if (
+      gx < weatherMascotHitRect.x - 14 ||
+      gx > weatherMascotHitRect.x + weatherMascotHitRect.w + 14 ||
+      gy < weatherMascotHitRect.y - 14 ||
+      gy > weatherMascotHitRect.y + weatherMascotHitRect.h + 14
+    ) {
+      weatherMascotHovered = false;
+    }
+  }
+  if (weatherMascotPulseTimer > 0) {
+    weatherMascotPulseTimer = Math.max(0, weatherMascotPulseTimer - dt);
+  }
+  const mPulseBoost =
+    weatherMascotPulseTimer > 0 ? Math.sin((weatherMascotPulseTimer / 0.28) * Math.PI) * 0.18 : 0;
+  const mAlarmPulse = weatherMascotAlarmRinging ? Math.sin(tNow * 9.0) * 0.06 : 0;
+  const targetMascotScale = (weatherMascotHovered ? 1.11 : 1.0) + mPulseBoost + mAlarmPulse;
+  weatherMascotHoverScale += (targetMascotScale - weatherMascotHoverScale) * Math.min(1, dt * 14);
+  mascotAnchor.scale.setScalar(weatherMascotHoverScale);
+
+  if (mascotClickableObjects.length > 0 && weatherPropGroup.visible && mascotAnchor.visible) {
+    const mScreenX = mascotFollowX;
+    const mScreenY = mascotFollowY - mascotHop * s;
+    const pad = 7 * s;
+    const vw = appState.W || window.innerWidth || 1920;
+    const vh = appState.H || window.innerHeight || 1080;
+    const x1 = Math.max(0, Math.round(mScreenX + mascotLocalBounds.minX * s - pad));
+    const x2 = Math.min(vw, Math.round(mScreenX + mascotLocalBounds.maxX * s + pad));
+    const y1 = Math.max(0, Math.round(mScreenY - mascotLocalBounds.maxY * s - pad));
+    const y2 = Math.min(vh, Math.round(mScreenY - mascotLocalBounds.minY * s + pad));
+    const rw = x2 - x1;
+    const rh = y2 - y1;
+    if (rw >= 12 && rh >= 12) {
+      weatherMascotHitRect = {
+        x: x1,
+        y: y1,
+        w: rw,
+        h: rh,
+        cx: x1 + rw * 0.5,
+        cy: y1 + rh * 0.5,
+        rx: rw * 0.5,
+        ry: rh * 0.5,
+      };
+    } else {
+      weatherMascotHitRect = null;
+    }
+  } else {
+    weatherMascotHitRect = null;
+  }
 
   // Hide grounded carpet when duck is flying/falling/climbing in mid-air
   const isAirborne =
@@ -1655,6 +1877,161 @@ function emitWeatherParticlesAndReactions(
       });
     }
   }
+}
+
+export function getWeatherSkyHitboxRect(): { x: number; y: number; w: number; h: number } | null {
+  if (!weatherSkyHitRect || !weatherPropGroup || !weatherPropGroup.visible) return null;
+  return {
+    x: weatherSkyHitRect.x,
+    y: weatherSkyHitRect.y,
+    w: weatherSkyHitRect.w,
+    h: weatherSkyHitRect.h,
+  };
+}
+
+export function getWeatherSkyHitboxSig(): string {
+  if (!weatherSkyHitRect || !weatherPropGroup || !weatherPropGroup.visible) return '';
+  return `${Math.round(weatherSkyHitRect.x / 6)},${Math.round(weatherSkyHitRect.y / 6)},${Math.round(weatherSkyHitRect.w / 6)},${Math.round(weatherSkyHitRect.h / 6)}`;
+}
+
+export function setWeatherSkyHovered(hovered: boolean): void {
+  weatherSkyHovered = hovered;
+}
+
+export function triggerWeatherSkyClickPulse(): void {
+  weatherSkyPulseTimer = 0.28;
+}
+
+export function hitTestWeatherSkyProp(
+  clientX: number,
+  clientY: number,
+  isTouchLike = false
+): { x: number; y: number } | null {
+  if (
+    !weatherPropGroup ||
+    !weatherPropGroup.visible ||
+    !weatherRefs ||
+    !weatherRefs.skyAnchor.visible ||
+    !weatherSkyHitRect ||
+    skyClickableObjects.length === 0
+  ) {
+    return null;
+  }
+
+  const extra = isTouchLike ? 14 : 4;
+  if (
+    clientX < weatherSkyHitRect.x - extra ||
+    clientX > weatherSkyHitRect.x + weatherSkyHitRect.w + extra ||
+    clientY < weatherSkyHitRect.y - extra ||
+    clientY > weatherSkyHitRect.y + weatherSkyHitRect.h + extra
+  ) {
+    return null;
+  }
+
+  const vp = getRenderViewport();
+  if (
+    vp.width > 0 &&
+    vp.height > 0 &&
+    clientX >= vp.left &&
+    clientX <= vp.left + vp.width &&
+    clientY >= vp.top &&
+    clientY <= vp.top + vp.height
+  ) {
+    skyMouseNdc.x = ((clientX - vp.left) / vp.width) * 2 - 1;
+    skyMouseNdc.y = -((clientY - vp.top) / vp.height) * 2 + 1;
+    skyRaycaster.setFromCamera(skyMouseNdc, camera);
+    const hits = skyRaycaster.intersectObjects(skyClickableObjects, true);
+    if (hits.length > 0) {
+      return { x: weatherSkyHitRect.cx, y: weatherSkyHitRect.cy };
+    }
+  }
+
+  // Soft ellipse fallback so clicking gaps between sun rays or near cloud edges opens cleanly
+  const rx = Math.max(12, weatherSkyHitRect.rx + (isTouchLike ? 12 : 0));
+  const ry = Math.max(12, weatherSkyHitRect.ry + (isTouchLike ? 12 : 0));
+  const nx = (clientX - weatherSkyHitRect.cx) / rx;
+  const ny = (clientY - weatherSkyHitRect.cy) / ry;
+  if (nx * nx + ny * ny <= 1.0) {
+    return { x: weatherSkyHitRect.cx, y: weatherSkyHitRect.cy };
+  }
+  return null;
+}
+
+export function getWeatherMascotHitboxRect(): { x: number; y: number; w: number; h: number } | null {
+  if (!weatherMascotHitRect || !weatherPropGroup || !weatherPropGroup.visible) return null;
+  return {
+    x: weatherMascotHitRect.x,
+    y: weatherMascotHitRect.y,
+    w: weatherMascotHitRect.w,
+    h: weatherMascotHitRect.h,
+  };
+}
+
+export function getWeatherMascotHitboxSig(): string {
+  if (!weatherMascotHitRect || !weatherPropGroup || !weatherPropGroup.visible) return '';
+  return `${Math.round(weatherMascotHitRect.x / 6)},${Math.round(weatherMascotHitRect.y / 6)},${Math.round(weatherMascotHitRect.w / 6)},${Math.round(weatherMascotHitRect.h / 6)}`;
+}
+
+export function setWeatherMascotHovered(hovered: boolean): void {
+  weatherMascotHovered = hovered;
+}
+
+export function triggerWeatherMascotClickPulse(): void {
+  weatherMascotPulseTimer = 0.28;
+}
+
+export function hitTestWeatherMascotProp(
+  clientX: number,
+  clientY: number,
+  isTouchLike = false
+): { x: number; y: number } | null {
+  if (
+    !weatherPropGroup ||
+    !weatherPropGroup.visible ||
+    !weatherRefs ||
+    !weatherRefs.mascotAnchor.visible ||
+    !weatherMascotHitRect ||
+    mascotClickableObjects.length === 0
+  ) {
+    return null;
+  }
+
+  const extra = isTouchLike ? 14 : 4;
+  if (
+    clientX < weatherMascotHitRect.x - extra ||
+    clientX > weatherMascotHitRect.x + weatherMascotHitRect.w + extra ||
+    clientY < weatherMascotHitRect.y - extra ||
+    clientY > weatherMascotHitRect.y + weatherMascotHitRect.h + extra
+  ) {
+    return null;
+  }
+
+  const vp = getRenderViewport();
+  if (
+    vp.width > 0 &&
+    vp.height > 0 &&
+    clientX >= vp.left &&
+    clientX <= vp.left + vp.width &&
+    clientY >= vp.top &&
+    clientY <= vp.top + vp.height
+  ) {
+    skyMouseNdc.x = ((clientX - vp.left) / vp.width) * 2 - 1;
+    skyMouseNdc.y = -((clientY - vp.top) / vp.height) * 2 + 1;
+    skyRaycaster.setFromCamera(skyMouseNdc, camera);
+    const hits = skyRaycaster.intersectObjects(mascotClickableObjects, true);
+    if (hits.length > 0) {
+      return { x: weatherMascotHitRect.cx, y: weatherMascotHitRect.cy };
+    }
+  }
+
+  const rx = Math.max(12, weatherMascotHitRect.rx + (isTouchLike ? 12 : 0));
+  const ry = Math.max(12, weatherMascotHitRect.ry + (isTouchLike ? 12 : 0));
+  const nx = (clientX - weatherMascotHitRect.cx) / rx;
+  const ny = (clientY - weatherMascotHitRect.cy) / ry;
+  if (nx * nx + ny * ny <= 1.0) {
+    return { x: weatherMascotHitRect.cx, y: weatherMascotHitRect.cy };
+  }
+  return null;
 }
 
 export function updateWeather3D(

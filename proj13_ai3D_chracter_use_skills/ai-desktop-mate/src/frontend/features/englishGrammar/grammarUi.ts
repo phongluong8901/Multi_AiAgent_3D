@@ -1,3 +1,5 @@
+import { comparisons } from './usageContrasts';
+import { orderedChoices } from '../englishPractice';
 /**
  * Interactive Textbook English Grammar Tab Controller for Duck English Coach Studio (50 Modules • A1 -> C2).
  * Features:
@@ -394,6 +396,8 @@ function collectExamplesForLesson(lesson: GrammarLessonItem): {
   for (const f of lesson.coreFormulas) {
     addCurated(`Công thức: ${f.label}`, f.exampleEn, f.exampleVi);
   }
+  const pair = comparisons.get(lesson.id);
+  if (pair) for (const side of [pair.left,pair.right]) addCurated('Đối chiếu · '+side.focus,side.en,side.vi);
   for (const r of lesson.usageRules) {
     addCurated('Quy tắc chuẩn', r.exampleEn, r.exampleVi);
   }
@@ -1053,7 +1057,23 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       })
       .join('');
 
+    const pair = comparisons.get(lesson.id);
+    const compareBlock=pair ? `
+      <section class="ec-focus">
+        <div class="ec-focus-title">So sánh trong ngữ cảnh</div>
+        <div class="ec-focus-grid">${[pair.left,pair.right].map(side=>{
+          const at=side.en.indexOf(side.focus);
+          return '<article><strong lang="en">'+esc(side.en.slice(0,at))+'<mark>'+esc(side.focus)+'</mark>'+
+            esc(side.en.slice(at+side.focus.length))+'</strong><p>'+esc(side.vi)+'</p>'+
+            buildAudioGhostActions(side.en,side.vi)+'</article>';
+        }).join('')}</div>
+        <p>${esc(pair.why)}</p>
+        <details><summary>Ngoại lệ và lỗi dễ nhầm</summary><p>${esc(pair.exception)}</p>
+          ${lesson.commonMistakes.slice(0,1).map(m=>'<div class="ec-fix"><del>'+esc(m.wrong)+'</del><b>'+esc(m.right)+'</b><span>'+esc(m.reason)+'</span></div>').join('')}
+        </details>
+      </section>` : '';
     methodPane.innerHTML = `
+      ${compareBlock}
       ${widgetBlockHtml}
       <div class="eng-gr-section">
         <div class="eng-gr-sec-head-row">
@@ -1500,14 +1520,13 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       .map((q, qIdx) => {
         const key = `${lesson.id}:${qIdx}`;
         const picked = drillAnswers[key];
-        const optsHtml = q.options
-          .map((opt, oIdx) => {
+        const optsHtml = orderedChoices(q.options, key).map(({opt,oIdx}, position) => {
             let cls = 'eng-gr-opt-btn';
             if (picked !== undefined) {
               if (oIdx === q.answerIndex) cls += ' is-correct';
               else if (oIdx === picked) cls += ' is-wrong';
             }
-            return `<button class="${cls}" type="button" data-gr-q="${qIdx}" data-gr-opt="${oIdx}">${String.fromCharCode(65 + oIdx)}. ${esc(opt)}</button>`;
+            return `<button class="${cls}" type="button" data-gr-q="${qIdx}" data-gr-opt="${oIdx}">${String.fromCharCode(65 + position)}. ${esc(opt)}</button>`;
           })
           .join('');
         const fbHtml =

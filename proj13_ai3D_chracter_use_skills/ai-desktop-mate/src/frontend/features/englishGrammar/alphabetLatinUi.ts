@@ -1,3 +1,4 @@
+import { mountContrasts } from './soundContrasts';
 /**
  * Interactive English Alphabet (A-Z), Classical Latin Phonetics,
  * NATO Phonetic Speller, 12 Latin-Phonics Rules, and Confusable Letter Listening Drill.
@@ -27,6 +28,7 @@ type AlphabetKindFilter = 'all' | 'vowel' | 'consonant' | AlphabetRhymeGroupId;
 type LatinRuleCategoryFilter = 'all' | 'latin_root' | 'digraph' | 'silent' | 'ending';
 
 interface AlphabetTabHost {
+  onSoundQuiz?: () => void;
   onPracticeSpeaking?: (sentenceEn: string, noteVi: string) => void;
 }
 
@@ -366,6 +368,7 @@ function renderAlphabetGridAndInspector() {
         </div>
       </div>
 
+      <section class="ec-pair" aria-label="Nghe và so sánh cách phát âm"></section>
       <div class="eng-alpha-compare-grid">
         <div class="eng-alpha-info-card">
           <div class="eng-alpha-card-kicker">1. CHUẨN TIẾNG ANH (US &amp; UK)</div>
@@ -434,6 +437,10 @@ function renderAlphabetGridAndInspector() {
     startGridAutoPlay();
   });
 
+  mountContrasts(container.querySelector<HTMLElement>('.ec-pair')!, activeEntry.letter,
+    (text, slow)=>{stopAlphabetAutoPlay(); speakWordOrPhrase(text,slow);},
+    (text,note)=>hostCallbacks.onPracticeSpeaking?.(text,note),
+    ()=>hostCallbacks.onSoundQuiz?.());
   // Bind inspector speech actions
   document.getElementById('btn-eng-alpha-speak-norm')?.addEventListener('click', () => {
     speakLetter(activeEntry, false);

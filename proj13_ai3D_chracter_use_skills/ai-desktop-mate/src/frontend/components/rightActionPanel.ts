@@ -180,7 +180,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-fetch-ball" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1" data-search-tags="tha bong 3d fetch ball ngoam nay lan nhat bong">Thả Bóng 3D (Ngoạm Về)</button>
         <button id="btn-clack-swap-demo" class="action-btn tone-amber anim-btn-bold" type="button" data-featured="1" data-search-tags="clack doi skin huc dau dau mat duoi con cu">Đổi Skin Húc Đầu 3s</button>
         <button id="btn-act-hulk" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1" data-search-tags="hulk xanh khong lo gian du">Hóa HULK Khổng Lồ</button>
-        <button id="btn-act-defend" class="action-btn tone-rose" type="button" data-featured="1" data-search-tags="bao ve lanh tho dau kiem 3d">Đấu Kiếm Lãnh Thổ</button>
+        <button id="btn-act-defend" class="action-btn tone-rose" type="button" data-featured="1" data-search-tags="bao ve lanh tho vu khi 3d chien dau ufo dau kiem">Bảo Vệ Lãnh Thổ</button>
         <button id="btn-act-swim" class="action-btn tone-cyan" type="button" data-featured="1" data-search-tags="ho boi 3d di boi ra xa">Hồ Bơi 3D &amp; Đi Bơi</button>
         <button id="btn-act-air-swim" class="action-btn tone-cyan anim-btn-bold" type="button" data-featured="1" data-search-tags="vit boi khong trung dap chan bay luot swim air">Vịt Bơi Không Trung</button>
         <button id="btn-act-blackhole" class="action-btn tone-violet" type="button" data-featured="1" data-search-tags="ho den vu tru dich chuyen">Hố Đen Vũ Trụ</button>
@@ -222,9 +222,19 @@ export const rightActionControlsInnerHtml = `
       <div class="anim-group-head">
         <div class="section-label anim-lbl-violet">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>
-          <span>Siêu Anh Hùng &amp; Kho Hoạt Ảnh 3D</span>
+          <span>Siêu Anh Hùng, Vũ Khí &amp; Kho Hoạt Ảnh 3D</span>
         </div>
-        <span class="anim-group-tag">24 clip nhanh</span>
+        <span class="anim-group-tag">30 clip nhanh</span>
+      </div>
+
+      <div class="anim-sub-label">Hoạt Ảnh Vũ Khí 3D (Tự Đeo &amp; Xuất Chiêu)</div>
+      <div class="anim-btn-grid anim-btn-grid-3">
+        <button class="action-btn quick-clip-btn tone-cyan anim-btn-bold" type="button" data-play-clip="weapon_ironman_repulsor" data-featured="1" data-search-tags="gang tay ironman repulsor vu khi ban tia">Găng Iron Man: Repulsor</button>
+        <button class="action-btn quick-clip-btn tone-cyan anim-btn-bold" type="button" data-play-clip="weapon_sword_slash" data-featured="1" data-search-tags="kiem cyber chem 3d vu khi">Kiếm Cyber: Liên Hoàn Chém</button>
+        <button class="action-btn quick-clip-btn tone-blue anim-btn-bold" type="button" data-play-clip="weapon_web_shoot" data-featured="1" data-search-tags="may ban to nhen spiderman vu khi">Máy Bắn Tơ: Phóng Tơ Kép</button>
+        <button class="action-btn quick-clip-btn tone-amber anim-btn-bold" type="button" data-play-clip="weapon_mjolnir_thunder" data-featured="1" data-search-tags="bua thor mjolnir sam set vu khi">Búa Thor: Giáng Sấm Sét</button>
+        <button class="action-btn quick-clip-btn tone-rose anim-btn-bold" type="button" data-play-clip="weapon_cap_shield_bash" data-featured="1" data-search-tags="khien captain vibranium vu khi">Khiên Captain: Hất Khiên</button>
+        <button class="action-btn quick-clip-btn tone-violet anim-btn-bold" type="button" data-play-clip="weapon_thanos_snap" data-featured="1" data-search-tags="gang tay thanos vo cuc bung tay 6 da vu khi">Găng Thanos: Búng Tay</button>
       </div>
 
       <div class="anim-sub-label">Siêu Anh Hùng &amp; Vũ Trụ 3D</div>

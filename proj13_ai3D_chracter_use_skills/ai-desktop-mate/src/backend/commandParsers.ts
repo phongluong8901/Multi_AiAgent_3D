@@ -117,8 +117,8 @@ export function parseAccessoryCommand(
   if (lower.includes('tai nghe') || lower.includes('headset') || lower.includes('headphone')) {
     return 'headset';
   }
-  if (lower.includes('chong chóng') || lower.includes('chong chong') || lower.includes('propeller')) {
-    return 'propeller';
+  if (lower.includes('chong chóng') || lower.includes('chong chong') || lower.includes('propeller') || lower.includes('bamboo')) {
+    return 'bamboo_copter';
   }
   if (lower.includes('hào quang') || lower.includes('vòng thiên thần') || lower.includes('halo')) {
     return 'halo';
