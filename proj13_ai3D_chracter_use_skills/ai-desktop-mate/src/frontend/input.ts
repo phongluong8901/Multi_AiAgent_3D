@@ -96,6 +96,7 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (companionDock.contains(node)) return true;
   if (target instanceof Element && target.closest('#lucky-wheel')) return true;
   if (appState.isStudioOpen && studioPanel.contains(node)) return true;
+  if (appState.isCharacterStudioOpen && target instanceof Element && target.closest('#character-studio-panel')) return true;
   if (appState.isLongMemoryOpen && longMemoryPanel.contains(node)) return true;
   if (appState.isNotificationManagerOpen && notificationPanel && notificationPanel.contains(node)) return true;
   if (appState.isOcrSnipMode) return true;
@@ -122,6 +123,11 @@ export function isInsideInteractiveUi(target: EventTarget | null): boolean {
   if (target instanceof Element && target.closest('#map-world-launcher')) return true;
   if (target instanceof Element && target.closest('#slam-training-modal')) return true;
   if (target instanceof Element && target.closest('#master-math-modal')) return true;
+  if (target instanceof Element && target.closest('#storage-manager-modal')) return true;
+  if (target instanceof Element && target.closest('#head-avatar-studio-modal')) return true;
+  if (target instanceof Element && target.closest('#accessories-studio-modal')) return true;
+  if (target instanceof Element && target.closest('#floating-head-avatar-wrap')) return true;
+  if (target instanceof Element && target.closest('#command-palette-backdrop')) return true;
   return false;
 }
 
@@ -350,7 +356,37 @@ export function initInput() {
         appState.velY = 0;
       }
       appState.triggerSquash(0.90, 1.12);
-      appState.setState('FALLING');
+      const floorY = getDesktopFloorY();
+      const glideMode = appState.getAirGlideAccessory();
+      const isHighRelease = appState.posY < floorY * 0.56 || floorY - appState.posY > 235;
+      if (glideMode !== null && isHighRelease && appState.velY < 16) {
+        showParachute(true);
+        appState.velX = THREE.MathUtils.clamp(appState.velX * 0.35, -3.5, 3.5);
+        appState.velY = 1.35;
+        appState.setState('PARACHUTING');
+        appState.setExpression('happy', 2.8);
+        spawnParticles(
+          appState.posX,
+          appState.posY - (glideMode === 'boot_thrusters' ? 12 : 78) * (appState.modelScale || 1),
+          12,
+          glideMode === 'boot_thrusters'
+            ? 0x38bdf8
+            : glideMode === 'bamboo_copter'
+              ? 0xfde047
+              : 0xf97316
+        );
+        speakMessage(
+          glideMode === 'boot_thrusters'
+            ? '[IRON MAN THRUSTERS] Kích hoạt tên lửa 2 bàn chân! Đốt hãm hạ cánh chuẩn xác!'
+            : glideMode === 'both'
+              ? '[BAY ĐÔI] Thả từ trên cao à? Vừa quay chong chóng tre vừa bung cánh robot cam đáp siêu êm!'
+              : glideMode === 'bamboo_copter'
+                ? '[CHONG CHÓNG TRE] Thả từ trên cao? Quay tít chong chóng tre lượn xuống an toàn đây!'
+                : '[CÁNH ROBOT] Thả từ trên cao à? Bung rộng cánh robot cam vỗ vù vù hạ cánh êm ru đây!'
+        );
+      } else {
+        appState.setState('FALLING');
+      }
       fireAnimationTrigger('event', 'duck_drag_end', 'enter');
     }
 
@@ -492,6 +528,8 @@ export function initInput() {
       appState.activeWindowTask = null;
       showParachute(false);
       clearLadder();
+      appState.thrusterThrottle = 0;
+      appState.thrusterFlightPhase = 'idle';
       appState.setState('DRAGGING');
       appState.setExpression('surprised', 2.2);
       appState.triggerSquash(0.86, 1.18);

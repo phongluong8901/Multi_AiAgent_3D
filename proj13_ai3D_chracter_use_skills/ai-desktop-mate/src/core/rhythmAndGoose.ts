@@ -12,7 +12,11 @@ import {
   playSuccessChimeSound,
   playWhooshSound,
 } from './soundFx';
-import { equipAccessory3D, isCostumeAccessory } from '../characters/accessories3d';
+import {
+  clearAccessorySlot3D,
+  equipAccessory3D,
+  isCostumeAccessory,
+} from '../characters/accessories3d';
 import { createCloneMicroDuckMesh } from '../characters/characterRig';
 import { isDesktopIconTaskActive } from '../physics/desktopIconInteract';
 import { isWaterPoolActive, triggerStopSwimming } from './waterPool';
@@ -1007,6 +1011,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
       spawnParticles(appState.posX, appState.posY - 100, 10, 0x34d399);
       if (
         appState.isAutoBehaviorEnabled('accessory_hat') &&
+        appState.activeHeadAccessory === 'none' &&
         !isCostumeAccessory(appState.activeAccessory) &&
         Math.random() < 0.35
       ) {
@@ -1036,6 +1041,7 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
       spawnShockwave(appState.posX, appState.posY - 10, 0xf472b6);
       if (
         appState.isAutoBehaviorEnabled('accessory_hat') &&
+        appState.activeHeadAccessory === 'none' &&
         !isCostumeAccessory(appState.activeAccessory) &&
         Math.random() < 0.35
       ) {
@@ -1061,11 +1067,11 @@ export function updateRhythmAndGoose(delta: number, elapsed: number) {
         temporaryHatTimer = 0;
       } else {
         temporaryHatTimer -= delta;
-        if (temporaryHatTimer <= 0 && appState.activeAccessory !== 'none') {
-          equipAccessory3D('none', false);
+        if (temporaryHatTimer <= 0 && appState.activeHeadAccessory !== 'none') {
+          clearAccessorySlot3D('head', false);
         }
       }
-    } else if (appState.activeAccessory === 'none') {
+    } else if (appState.activeHeadAccessory === 'none' && appState.activeCostume === 'none') {
       ambientRoamHatElapsed += delta;
       if (ambientRoamHatElapsed >= 220.0) {
         ambientRoamHatElapsed = 0;

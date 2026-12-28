@@ -7,6 +7,7 @@ import { leftTelemetryPanelHtml } from './leftTelemetryPanel';
 import { rightActionControlsInnerHtml, rightActionPanelHtml } from './rightActionPanel';
 import { speechBubbleHtml } from './speechBubble';
 import { studioModalHtml } from './studioModal';
+import { characterStudioModalHtml } from './characterStudioModal';
 import { longMemoryModalHtml } from './longMemoryModal';
 import { notificationModalHtml } from './notificationModal';
 import { p2pArenaModalHtml } from './p2pArenaModal';
@@ -25,6 +26,7 @@ export function mountUi() {
     rightActionPanelHtml,
     speechBubbleHtml,
     studioModalHtml,
+    characterStudioModalHtml,
     longMemoryModalHtml,
     notificationModalHtml,
     p2pArenaModalHtml,
@@ -41,6 +43,8 @@ export function mountUi() {
     '<div id="slam-training-modal-host"></div>',
     '<div id="master-math-modal-host"></div>',
     '<div id="book-studio-modal-host"></div>',
+    '<div id="storage-manager-modal-host"></div>',
+    '<div id="head-avatar-studio-host"></div>',
   ].join('\n');
   mounted = true;
 }

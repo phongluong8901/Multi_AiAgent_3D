@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { appState } from './state';
+import { triggerAirSwim } from './airSwim';
 import type { CharacterState, FaceExpression } from './types';
 import {
   rigHips,
@@ -212,6 +213,34 @@ const seg = (t: number, a: number, b: number) => easeInOut((t - a) / Math.max(0.
 const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
 export const CLIP_CATALOG: AnimClipDef[] = [
+  {
+    id: 'air_swim',
+    label: 'Vịt Bơi Không Trung (Đạp Chân)',
+    group: 'motion',
+    defaultDuration: 10.5,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Vịt cất cánh nằm ngang lơ lửng, hai chân đạp liên tục giữa không trung và lượn sóng di chuyển khắp màn hình',
+    phaseNote: 'Bơi không trung 14-DoF + bong bóng khí',
+    soundCues: [
+      { atSec: 0.1, sound: 'whoosh' },
+      { atSec: 2.2, sound: 'chirp' },
+    ],
+    ledColor: () => 0x38bdf8,
+    pose: (t) => {
+      const kick = Math.sin(t * 12.2);
+      return {
+        hipsY: 10 + Math.sin(t * 4.4) * 5,
+        torsoX: 0.72 + Math.sin(t * 4.4) * 0.06,
+        torsoZ: Math.sin(t * 5.0) * 0.11,
+        headX: -0.45,
+        legLX: 0.78 + kick * 0.44,
+        legRX: 0.78 - kick * 0.44,
+        shinLX: -0.95 + Math.sin(t * 12.2 - 0.7) * 0.38,
+        shinRX: -0.95 - Math.sin(t * 12.2 - 0.7) * 0.38,
+      };
+    },
+  },
   /* ===== 7 KỸ NĂNG VẬT LÝ MUJOCO RL (ĐỒNG BỘ TRỰC TIẾP VỚI 7 FILE ONNX) ===== */
   {
     id: 'rl_walk_3d',
@@ -4452,6 +4481,11 @@ export function previewClip(clipId: string, opts?: { respectMaster?: boolean }):
   if (opts?.respectMaster && !masterEnabled) return false;
   const clip = getClipById(clipId);
   if (!clip) return false;
+  if (clipId === 'air_swim') {
+    triggerAirSwim(false, clip.defaultDuration);
+    fireListeners.forEach((fn) => fn(null, clip));
+    return true;
+  }
   playClip(clipId, { useClipAudio: true });
   if (clip.defaultFx && clip.defaultFx !== 'none') {
     spawnFx(clip.defaultFx, clip.defaultDuration);

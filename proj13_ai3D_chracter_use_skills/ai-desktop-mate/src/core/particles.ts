@@ -868,7 +868,8 @@ export function spawnBlackHole(
 }
 
 export function showJetpack(visible: boolean) {
-  if (!visible) {
+  // Khi đeo Tên Lửa Chân Iron Man ('boot_thrusters'), phản lực bắn trực tiếp từ 2 bàn chân, không gắn ba-lô jetpack xám!
+  if (!visible || appState.hasBootThrusters()) {
     if (jetpackMesh) {
       scene.remove(jetpackMesh);
       disposeObject3D(jetpackMesh);
@@ -1186,6 +1187,16 @@ export function showFishingRod(
 }
 
 export function showParachute(visible: boolean) {
+  // Khi đeo phụ kiện Cánh Nhỏ ('mini_wings') hoặc Chong Chóng Tre ('bamboo_copter'/'propeller'),
+  // không bung dù mà vỗ cánh / quay chong chóng liên tục hạ cánh!
+  if (visible && appState.getAirGlideAccessory() !== null) {
+    if (parachuteMesh) {
+      scene.remove(parachuteMesh);
+      disposeObject3D(parachuteMesh);
+      parachuteMesh = null;
+    }
+    return;
+  }
   if (!visible) {
     if (parachuteMesh) {
       scene.remove(parachuteMesh);

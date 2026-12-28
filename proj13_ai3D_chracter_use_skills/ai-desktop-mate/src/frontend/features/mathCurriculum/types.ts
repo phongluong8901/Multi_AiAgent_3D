@@ -12,6 +12,8 @@ export type MathCameraPreset = '3d' | 'front' | 'top';
 export type MathTopicId =
   | 'all'
   | 'school_basics'
+  | 'relations'
+  | 'investigation'
   | 'triangle'
   | 'circle'
   | 'rectangle'

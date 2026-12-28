@@ -58,6 +58,10 @@ export const liveWebAppModalHtml = `
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14L4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
           <span>Hoàn Tác</span>
         </button>
+        <button id="btn-live-app-duck-head" class="btn-tiny accent" type="button" title="Bật / Tắt Đầu Vịt Tròn 3D nhúng thử ngay trong Live Web App">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><circle cx="11" cy="10" r="2"></circle><path d="M8 15h8"></path></svg>
+          <span>Đầu Vịt 3D</span>
+        </button>
         <button id="btn-live-app-qr" class="btn-tiny" type="button" title="Hiện mã QR &amp; PIN để mở nhanh Live Web App trên điện thoại qua LAN">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect><path d="M14 14h3v3h-3z"></path><path d="M20 14v7h-6"></path></svg>
           <span>QR LAN</span>
@@ -134,6 +138,36 @@ export const liveWebAppModalHtml = `
         </div>
       </div>
 
+      <!-- ĐẦU VỊT TRÒN 3D NHÚNG TRỰC TIẾP TRONG LIVE WEB APP (KÉO DI CHUYỂN · LIP-SYNC · NHÚNG VÀO HTML) -->
+      <div id="live-app-duck-head-widget" style="display:none;position:absolute;right:16px;bottom:16px;z-index:26;user-select:none;">
+        <div id="live-app-duck-head-bubble" style="display:none;position:absolute;right:0;bottom:74px;max-width:230px;padding:6px 10px;border-radius:10px;background:rgba(15,23,42,0.95);border:1px solid rgba(56,189,248,0.45);color:#f1f5f9;font-size:11px;line-height:1.4;box-shadow:0 12px 28px rgba(2,6,23,0.55);pointer-events:none;"></div>
+        <div id="live-app-duck-head-popover" style="display:none;position:absolute;right:0;bottom:74px;width:258px;padding:10px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.68);backdrop-filter:blur(10px);color:#f1f5f9;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;">
+            <span style="font-size:11px;font-weight:700;color:#7dd3fc;">Đầu Vịt 3D · Nhúng Live Web</span>
+            <button id="btn-live-duck-head-pop-close" class="icon-btn-tiny" type="button" title="Đóng bảng">x</button>
+          </div>
+          <div id="live-duck-head-exprs" style="display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:7px;">
+            <button type="button" class="btn-tiny" data-live-duck-expr="auto">Tự động</button>
+            <button type="button" class="btn-tiny" data-live-duck-expr="happy">Vui vẻ</button>
+            <button type="button" class="btn-tiny" data-live-duck-expr="wink">Nháy mắt</button>
+            <button type="button" class="btn-tiny" data-live-duck-expr="surprised">Ngạc nhiên</button>
+            <button type="button" class="btn-tiny" data-live-duck-expr="thinking">Suy nghĩ</button>
+            <button type="button" class="btn-tiny" data-live-duck-expr="music">Chill</button>
+          </div>
+          <div style="display:flex;gap:5px;margin-bottom:7px;">
+            <input id="input-live-duck-say" type="text" placeholder="Nhập câu nhép mỏ..." value="Xin chào! Tớ đang chạy nhúng trong Live Web!" style="flex:1;min-width:0;padding:5px 7px;border-radius:7px;border:1px solid rgba(148,163,184,0.3);background:rgba(30,41,59,0.85);color:#f8fafc;font-size:11px;outline:none;" />
+            <button id="btn-live-duck-say" class="btn-tiny accent" type="button">Nói</button>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            <button id="btn-live-duck-bake-html" class="btn-tiny accent" type="button" style="width:100%;justify-content:center;" title="Nhúng trực tiếp thẻ Web Component <microduck-avatar> vào mã nguồn HTML của Live Web App này để chạy cả trên Chrome &amp; Mobile">Nhúng &lt;microduck-avatar&gt; Vào HTML App Này</button>
+            <div id="live-duck-head-status" style="font-size:10px;color:#93c5fd;min-height:13px;"></div>
+          </div>
+        </div>
+        <button id="live-app-duck-head-btn" type="button" title="Đầu Vịt 3D Nhúng (Kéo di chuyển · Click: biểu cảm &amp; nhúng vào HTML App)" style="width:64px;height:64px;padding:0;border-radius:50%;overflow:hidden;border:2px solid rgba(125,211,252,0.75);background:radial-gradient(circle at 30% 25%, #1e293b, #020617);box-shadow:0 10px 26px rgba(2,6,23,0.55), 0 0 0 3px rgba(56,189,248,0.16);cursor:grab;">
+          <canvas id="live-app-duck-head-canvas" width="192" height="192" style="width:100%;height:100%;display:block;pointer-events:none;"></canvas>
+        </button>
+      </div>
+
       <!-- POPOVER QR CODE MỞ NHANH TRÊN ĐIỆN THOẠI QUA LAN HOẶC CLOUD HUB -->
       <div id="live-app-qr-popover" style="display:none;position:absolute;top:14px;right:14px;z-index:25;width:272px;padding:12px;border-radius:12px;background:rgba(15,23,42,0.96);border:1px solid rgba(56,189,248,0.45);box-shadow:0 16px 40px rgba(2,6,23,0.65);backdrop-filter:blur(10px);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -207,6 +241,10 @@ export const liveWebAppModalHtml = `
         <span id="studio-mode-label" class="badge badge-live-app">Tự động</span>
       </div>
       <div class="live-app-actions">
+        <button id="btn-live-studio-toggle-all-eggs" class="btn-tiny" type="button" title="Ẩn hoặc hiện toàn bộ trứng Live Web 3D bay theo Vịt (không xóa app)">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+          <span id="live-studio-toggle-all-eggs-label">Ẩn tất cả trứng</span>
+        </button>
         <button id="btn-live-studio-open-folder" class="btn-tiny" type="button" title="Mở thư mục chứa toàn bộ mã nguồn Live Web App">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
           <span>Thư mục dự án</span>
@@ -385,7 +423,15 @@ export const liveWebAppModalHtml = `
         </button>
       </div>
 
-      <div class="live-studio-section-title">Thư viện ứng dụng (<span id="live-studio-apps-count">0</span>)</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px;">
+        <div class="live-studio-section-title" style="margin:0;">
+          Thư viện ứng dụng (<span id="live-studio-apps-count">0</span> · đang hiện <span id="live-studio-visible-eggs-count">0</span> trứng)
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <button id="btn-live-studio-show-all-eggs" class="btn-tiny" type="button" title="Hiện toàn bộ quả trứng 3D của tất cả Web App">Hiện tất cả</button>
+          <button id="btn-live-studio-hide-all-eggs" class="btn-tiny" type="button" title="Ẩn nhanh toàn bộ quả trứng 3D khỏi màn hình (không xóa app)">Ẩn tất cả</button>
+        </div>
+      </div>
       <div id="live-studio-apps-list" class="live-studio-apps-list"></div>
       <details class="studio-diagnostics">
         <summary>Khả năng kết nối và thống kê</summary>

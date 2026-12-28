@@ -217,6 +217,7 @@ export const masterMathModalHtml = `
             <button type="button" id="mm-recall-now" class="mm-btn-tiny">Ôn công thức</button>
             <button id="mm-current-practice" class="mm-btn-tiny" type="button" hidden>Luyện bài này</button>
             <div id="mm-formula-main" class="mm-formula-box">--</div>
+            <small id="mm-relation-source" hidden></small>
             <div id="mm-formula-sub" class="mm-formula-sub" style="display: none;"></div>
             <div id="mm-related" aria-label="Công thức liên quan"></div>
           </div>

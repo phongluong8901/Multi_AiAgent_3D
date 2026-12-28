@@ -39,6 +39,26 @@ interface SharedEggGeos {
 let sharedGeos: SharedEggGeos | null = null;
 const eggHandles = new Map<string, WebEgg3DHandle>();
 let eggsHiddenFlag = localStorage.getItem('mate_web_eggs_hidden') === '1';
+const hiddenEggIds = new Set<string>();
+
+export function setWebEgg3DHidden(id: string, hidden: boolean): void {
+  if (hidden) hiddenEggIds.add(id);
+  else hiddenEggIds.delete(id);
+  const h = eggHandles.get(id);
+  if (h) {
+    h.root.visible =
+      !eggsHiddenFlag && !hiddenEggIds.has(id) && !appState.isMigratedOut && appState.avatarGroup.visible;
+  }
+}
+
+export function setHiddenWebEggIds3D(ids: Iterable<string>): void {
+  hiddenEggIds.clear();
+  for (const id of ids) hiddenEggIds.add(id);
+  eggHandles.forEach((h, id) => {
+    h.root.visible =
+      !eggsHiddenFlag && !hiddenEggIds.has(id) && !appState.isMigratedOut && appState.avatarGroup.visible;
+  });
+}
 
 function getSharedEggGeos(): SharedEggGeos {
   if (sharedGeos) return sharedGeos;
@@ -222,6 +242,8 @@ export function ensureWebEgg3D(id: string, appAccent = '#38bdf8'): void {
   root.add(hoverRing);
 
   root.visible = !eggsHiddenFlag && !appState.isMigratedOut && appState.avatarGroup.visible;
+  root.visible =
+    !eggsHiddenFlag && !hiddenEggIds.has(id) && !appState.isMigratedOut && appState.avatarGroup.visible;
   scene.add(root);
 
   eggHandles.set(id, {
@@ -271,8 +293,9 @@ export function triggerWebEgg3DPop(id: string): void {
 
 export function hideAllWebEggs3D(hidden: boolean): void {
   eggsHiddenFlag = hidden;
-  eggHandles.forEach((h) => {
-    h.root.visible = !hidden && !appState.isMigratedOut && appState.avatarGroup.visible;
+  eggHandles.forEach((h, id) => {
+    h.root.visible =
+      !hidden && !hiddenEggIds.has(id) && !appState.isMigratedOut && appState.avatarGroup.visible;
   });
 }
 
@@ -294,7 +317,8 @@ export function syncWebEgg3DTransform(
   const handle = eggHandles.get(id);
   if (!handle) return;
 
-  handle.root.visible = !eggsHiddenFlag && !appState.isMigratedOut && appState.avatarGroup.visible;
+  handle.root.visible =
+    !eggsHiddenFlag && !hiddenEggIds.has(id) && !appState.isMigratedOut && appState.avatarGroup.visible;
 
   // Dynamic costume palette sync without material reallocation
   const pal = resolveCostumeEggPalette(handle.appAccent);

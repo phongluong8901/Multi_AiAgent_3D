@@ -61,6 +61,8 @@ import { ESSENTIAL_MISSING_LESSONS } from './mathCurriculum/essentialMissingLess
 import { ADVANCED_STEM_AND_EXAM_LESSONS } from './mathCurriculum/advancedStemAndExamLessons';
 import {focusSpec} from './mathCurriculum/sceneKit';
 import {early} from './mathCurriculum/school/early';
+import {investigations} from './mathCurriculum/school/investigations';
+import {relationLessons} from './mathCurriculum/school/relations';
 import {upperPrimary} from './mathCurriculum/school/upperPrimary';
 import {middle} from './mathCurriculum/school/middle';
 import {high} from './mathCurriculum/school/high';
@@ -186,6 +188,8 @@ export const MASTER_MATH_LESSONS: MathLessonItem[] = [
   ...curriculumAdditions,
   ...contestLessons,
   ...early, ...upperPrimary, ...middle, ...high,
+  ...relationLessons,
+  ...investigations,
 ].map((lesson):MathLessonItem=>{
   const model=focusSpec(lesson.id);
   if(!model||lesson.sandboxVariant===model.sandboxVariant)return lesson;

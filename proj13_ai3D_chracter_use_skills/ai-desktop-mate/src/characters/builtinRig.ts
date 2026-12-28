@@ -64,7 +64,10 @@ import {
   setRlCommand,
   setRlHardwareMode,
   setRlPolicy,
+  stepMicroDuckAirSwimPose,
   stepMicroDuckRl,
+  stepMicroDuckThrusterFlightPose,
+  stepMicroDuckWingHoverPose,
   triggerMicroDuckFallenState,
   type MicroDuckFallPose,
   type MicroDuckRlPolicyId,
@@ -77,6 +80,7 @@ import {
   updateRlArena3d,
 } from '../core/rlArenaBridge';
 import { isWindowSwingActive } from '../physics/windowSwing';
+import { getAirSwimMotionHint } from '../core/airSwim';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
 import { getMapDuckLayerSnapshot } from '../frontend/features/mapWorld/mapDuckBridge';
 
@@ -88,6 +92,7 @@ const NON_GROUND_RL_STATES = new Set([
   'JUMPING',
   'CLIMBING',
   'SWIMMING',
+  'AIR_SWIMMING',
   'PARACHUTING',
   'FLYING_ROCKET',
   'SWINGING_WINDOW',
@@ -1215,7 +1220,31 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         }
       }
       prevDesktopStateForRl = appState.state;
-      const pausedFrame = stepMicroDuckRl(delta, true);
+      const pausedFrame =
+        appState.state === 'AIR_SWIMMING'
+          ? (() => {
+              const hint = getAirSwimMotionHint();
+              return stepMicroDuckAirSwimPose(elapsed, hint.climbPitch, hint.rollBias);
+            })()
+          : appState.hasBootThrusters() &&
+              (appState.state === 'FLYING_ROCKET' ||
+                appState.state === 'PARACHUTING' ||
+                appState.state === 'JUMPING' ||
+                appState.state === 'FALLING')
+            ? stepMicroDuckThrusterFlightPose(
+                elapsed,
+                appState.thrusterFlightPhase !== 'idle'
+                  ? appState.thrusterFlightPhase
+                  : appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING'
+                    ? 'boost'
+                    : 'hover',
+                appState.velX,
+                appState.walkDir,
+                delta
+              )
+            : appState.state === 'PARACHUTING' && appState.getAirGlideAccessory() !== null
+              ? stepMicroDuckWingHoverPose(elapsed)
+              : stepMicroDuckRl(delta, true);
       if (pausedFrame) {
         const rlOv = getAnimationRlOverlayCommand();
         updateRealMicroDuckVisuals(pausedFrame, elapsed, delta, rlOv.active ? rlOv.beakOpen : 0);

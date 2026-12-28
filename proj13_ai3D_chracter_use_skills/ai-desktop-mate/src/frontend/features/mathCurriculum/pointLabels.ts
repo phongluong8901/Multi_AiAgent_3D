@@ -70,10 +70,13 @@ export class PointLabels {
     }
     const busy:Rect[]=[{x:0,y:0,w:165,h:44},{x:w-96,y:0,w:96,h:39},...points.map(p=>({x:p.x-4,y:p.y-4,w:8,h:8}))];
     ctx.font='bold 12px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+    // Khi nhiều đỉnh hình học gần nhau, tìm thêm vị trí trước khi bỏ nhãn.
+    // Giữ bán kính ngắn cho bảng số liệu dày để tránh kéo đường dẫn qua các ô.
+    const radii=points.length<=18?[15,31,48,66,84]:[15,31,48];
     for(const {x,y,name} of points){
       const width=Math.max(22,Math.ceil(ctx.measureText(name).width)+12);
       let box:Rect|undefined;
-      for(const radius of [15,31,48]){
+      for(const radius of radii){
         for(const angle of [-1,-3,1,3,0,4,-2,2]){
           const dx=Math.cos(angle*Math.PI/4),dy=Math.sin(angle*Math.PI/4);
           const candidate={x:x+dx*(radius+width*.35)-width/2,y:y+dy*(radius+5)-10,w:width,h:20};

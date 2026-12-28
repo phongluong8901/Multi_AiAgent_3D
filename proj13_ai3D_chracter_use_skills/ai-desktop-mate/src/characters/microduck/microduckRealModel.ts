@@ -29,6 +29,7 @@ import {
 import { resetFaceCanvas } from '../animeIdol/animeFace';
 import { reattachActiveAccessory } from '../accessories3d';
 import {
+  getMicroDuckNeutralPoseSnapshot,
   getMicroDuckVisualGeoms,
   isMicroDuckRlReady,
   type MicroDuckGeomRole,
@@ -603,12 +604,84 @@ export function createRealMicroDuckCharacter(): boolean {
     duckNodes.cameraRingMat = eyeRingMaterial;
   }
 
-  // Foot anchors for Santa socks and foot accessories
+  // Calibrated upright foot sole anchors (compensates rotated MuJoCo ankle_left / ankle_right body frames
+  // so foot accessories like Iron Man Boot Thrusters & Santa socks point STRAIGHT DOWN along -Y!)
+  const calibrateFootHolder = (
+    anchor: THREE.Group,
+    holder: THREE.Group,
+    footBodyId: number,
+    soleMatHint: 'left' | 'right'
+  ) => {
+    const snap = getMicroDuckNeutralPoseSnapshot();
+    if (!snap || footBodyId < 0) {
+      holder.position.set(0, 0, 0);
+      anchor.add(holder);
+      return;
+    }
+    const tmpObj = new THREE.Object3D();
+    setTransformFromMjBodyQuat(
+      tmpObj,
+      footBodyId,
+      snap.bodyXpos,
+      snap.bodyXquat,
+      snap.rootXMj,
+      snap.rootYMj
+    );
+    const invQ = tmpObj.quaternion.clone().invert();
+    holder.quaternion.copy(invQ);
+
+    // Find exact bottom-center of the real CAD sole/foot mesh in neutral standing pose
+    const footBox = new THREE.Box3();
+    let hasSoleMesh = false;
+    for (const entry of realGeomEntries) {
+      const desc = geoms.find((g) => g.geomId === entry.geomId);
+      if (!desc) continue;
+      const mn = (desc.matName || '').toLowerCase();
+      const isMatch =
+        soleMatHint === 'left'
+          ? mn.includes('sole_left') || mn.includes('foot_left')
+          : mn.includes('sole_right') || mn.includes('foot_right');
+      if (!isMatch) continue;
+      setTransformFromMj(
+        entry.mesh,
+        snap.geomXpos[entry.geomId * 3 + 0],
+        snap.geomXpos[entry.geomId * 3 + 1],
+        snap.geomXpos[entry.geomId * 3 + 2],
+        snap.geomXmat,
+        entry.geomId * 9,
+        snap.rootXMj,
+        snap.rootYMj
+      );
+      entry.mesh.updateMatrixWorld(true);
+      footBox.expandByObject(entry.mesh);
+      hasSoleMesh = true;
+    }
+
+    const soleBottomWorld = hasSoleMesh
+      ? new THREE.Vector3(
+          (footBox.min.x + footBox.max.x) * 0.5,
+          footBox.min.y,
+          (footBox.min.z + footBox.max.z) * 0.5
+        )
+      : new THREE.Vector3(tmpObj.position.x, 1.5, tmpObj.position.z + 6);
+
+    const localOffset = soleBottomWorld.sub(tmpObj.position).applyQuaternion(invQ);
+    holder.position.copy(localOffset);
+    anchor.add(holder);
+  };
+
+  const neutralSnapForFeet = getMicroDuckNeutralPoseSnapshot();
+
   const leftFootAnchor = new THREE.Group();
   leftFootAnchor.name = 'real_left_foot_anchor';
   const leftFootHolder = new THREE.Group();
-  leftFootHolder.position.set(0, 10, 0);
-  leftFootAnchor.add(leftFootHolder);
+  leftFootHolder.name = 'real_left_sole_frame';
+  calibrateFootHolder(
+    leftFootAnchor,
+    leftFootHolder,
+    neutralSnapForFeet ? neutralSnapForFeet.leftFootBodyId : -1,
+    'left'
+  );
   root.add(leftFootAnchor);
   realLeftFootAnchor = leftFootAnchor;
   setRigLeftShin(leftFootAnchor);
@@ -617,8 +690,13 @@ export function createRealMicroDuckCharacter(): boolean {
   const rightFootAnchor = new THREE.Group();
   rightFootAnchor.name = 'real_right_foot_anchor';
   const rightFootHolder = new THREE.Group();
-  rightFootHolder.position.set(0, 10, 0);
-  rightFootAnchor.add(rightFootHolder);
+  rightFootHolder.name = 'real_right_sole_frame';
+  calibrateFootHolder(
+    rightFootAnchor,
+    rightFootHolder,
+    neutralSnapForFeet ? neutralSnapForFeet.rightFootBodyId : -1,
+    'right'
+  );
   root.add(rightFootAnchor);
   realRightFootAnchor = rightFootAnchor;
   setRigRightShin(rightFootAnchor);
@@ -762,7 +840,7 @@ export function updateRealMicroDuckVisuals(
     let targetRingHex = 0xf59e0b;
     if (appState.isChatting) {
       targetRingHex = 0x38bdf8;
-    } else if (appState.state === 'SCANNING' || appState.state === 'RADAR') {
+    } else if (appState.state === 'SCANNING' || appState.state === 'RADAR' || appState.state === 'AIR_SWIMMING') {
       targetRingHex = 0x22d3ee;
     } else if (appState.state === 'ALERT') {
       targetRingHex = 0xef4444;

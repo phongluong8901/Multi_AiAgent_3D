@@ -156,6 +156,7 @@ const ACTIVE_MOTION_STATES = new Set([
   'BACKFLIP',
   'SPIN',
   'SWIMMING',
+  'AIR_SWIMMING',
   'SWINGING_WINDOW',
   'CLIMBING',
   'PARACHUTING',
@@ -302,6 +303,7 @@ function animate() {
     appState.state === 'PARACHUTING' ||
     appState.state === 'CLIMBING' ||
     appState.state === 'SWIMMING' ||
+    appState.state === 'AIR_SWIMMING' ||
     appState.state === 'SWINGING_WINDOW';
 
   const needsFullScreen = isFullScreenMotion || hasWideParticlesOrEffects();
@@ -446,6 +448,7 @@ function animate() {
     } else if (
       appState.state === 'WALKING' ||
       appState.state === 'JUMPING' ||
+      appState.state === 'AIR_SWIMMING' ||
       (isRealRl &&
         (appState.activeRlPolicy === 'running' ||
           appState.activeRlPolicy === 'backwards_scoot' ||

@@ -178,6 +178,7 @@
 
 /* Modal giữa màn hình bật hiệu ứng spring khi mở */
 #studio-panel.ui-pop-in,
+#character-studio-panel.ui-pop-in,
 #long-memory-panel.ui-pop-in,
 #notification-panel.ui-pop-in,
 #p2p-arena-panel.ui-pop-in,

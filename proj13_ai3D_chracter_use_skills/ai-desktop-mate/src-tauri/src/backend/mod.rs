@@ -15,6 +15,7 @@ pub mod p2p_http_helpers;
 pub mod pc_control;
 pub mod skill_evolver_bridge;
 pub mod skill_pack_adapter;
+pub mod storage_manager;
 pub mod tarot;
 pub mod telemetry;
 pub mod tool_forge;

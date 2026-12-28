@@ -20,16 +20,21 @@ export interface FrameZone {
   ledge_offset_y: number;
 }
 
+export type AccessorySlot = 'head' | 'back' | 'feet' | 'costume' | 'none';
+
 export type AccessoryType =
   | 'none'
   | 'crown'
   | 'cyber_visor'
   | 'headset'
   | 'propeller'
+  | 'bamboo_copter'
   | 'halo'
   | 'sun_hat_glasses'
   | 'rain_umbrella'
   | 'winter_beanie'
+  | 'mini_wings'
+  | 'boot_thrusters'
   | 'captain_america'
   | 'thor'
   | 'spiderman'
@@ -75,6 +80,7 @@ export type CharacterState =
   | 'FLYING_ROCKET'
   | 'FISHING'
   | 'SWIMMING'
+  | 'AIR_SWIMMING'
   | 'SWINGING_WINDOW'
   | 'BUTT_PLANT'
   | 'SLEEP';
@@ -385,6 +391,7 @@ export type AutoBehaviorKey =
   | 'window_swing'
   | 'window_push_resize'
   | 'swim_pool'
+  | 'air_swim'
   | 'territory_defense'
   | 'beat_dance'
   | 'drag_desktop_icon'
@@ -562,6 +569,7 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'window_swing', label: 'Đu Cửa Sổ (Tay dài & Dập mông)', group: 'action', defaultEnabled: true },
   { key: 'window_push_resize', label: 'Đẩy & Co giãn cửa sổ', group: 'action', defaultEnabled: true },
   { key: 'swim_pool', label: 'Hồ Bơi 3D & Đi Bơi Ra Xa', group: 'action', defaultEnabled: true },
+  { key: 'air_swim', label: 'Vịt Bơi Không Trung (Đạp Chân Lướt)', group: 'action', defaultEnabled: true },
   { key: 'territory_defense', label: 'Bảo Vệ Lãnh Thổ (Kiếm / UFO)', group: 'action', defaultEnabled: true },
   { key: 'beat_dance', label: 'Nhảy theo nhạc & Cổ vũ gõ phím', group: 'action', defaultEnabled: true },
   { key: 'drag_desktop_icon', label: 'Kéo Icon Desktop đi dạo', group: 'action', defaultEnabled: false },

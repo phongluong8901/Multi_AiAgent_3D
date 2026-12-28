@@ -1,0 +1,311 @@
+/* Command Palette (Ctrl+K / Alt+Space) — Spotlight/Raycast Quick Launcher */
+#command-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 12500;
+  display: none;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: min(13vh, 110px);
+  background: rgba(2, 6, 23, 0.42);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  pointer-events: auto;
+}
+
+#command-palette-modal {
+  width: min(590px, calc(100vw - 28px));
+  max-height: min(520px, calc(100vh - 150px));
+  display: flex;
+  flex-direction: column;
+  border-radius: 16px;
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 24px 64px rgba(2, 6, 23, 0.65), 0 0 0 1px rgba(56, 189, 248, 0.14) inset;
+  color: #f1f5f9;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  animation: cmdPalPop 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes cmdPalPop {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.cmdp-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
+}
+
+.cmdp-search-icon {
+  color: #38bdf8;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+}
+
+#cmdp-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+#cmdp-input::placeholder {
+  color: #94a3b8;
+}
+
+.cmdp-kbd {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  color: #cbd5e1;
+  flex-shrink: 0;
+}
+
+.cmdp-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.cmdp-filter-pill {
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  background: rgba(30, 41, 59, 0.55);
+  color: #cbd5e1;
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.cmdp-filter-pill:hover {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #f8fafc;
+}
+
+.cmdp-filter-pill.active {
+  background: rgba(56, 189, 248, 0.24);
+  border-color: rgba(56, 189, 248, 0.65);
+  color: #e0f2fe;
+}
+
+.cmdp-results {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.cmdp-section-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #94a3b8;
+  padding: 7px 10px 3px;
+}
+
+.cmdp-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+.cmdp-item:hover,
+.cmdp-item.is-selected {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.36);
+}
+
+.cmdp-item-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(148, 163, 184, 0.14);
+  color: #38bdf8;
+}
+
+.cmdp-item-icon.cat-accessory {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.cmdp-item-icon.cat-action {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.cmdp-item-icon.cat-anim {
+  color: #c084fc;
+  background: rgba(168, 85, 247, 0.14);
+}
+
+.cmdp-item-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cmdp-item-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmdp-item-sub {
+  font-size: 11px;
+  color: #94a3b8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmdp-item-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.cmdp-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #cbd5e1;
+}
+
+.cmdp-badge.is-active {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.45);
+}
+
+.cmdp-empty {
+  padding: 26px 14px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #94a3b8;
+}
+
+.cmdp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 12px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.cmdp-footer-hints {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* Light theme overrides */
+body.app-theme-light #command-palette-backdrop {
+  background: rgba(15, 23, 42, 0.24);
+}
+
+body.app-theme-light #command-palette-modal {
+  background: rgba(255, 255, 255, 0.96);
+  color: #0f172a;
+  border-color: rgba(15, 23, 42, 0.14);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+}
+
+body.app-theme-light .cmdp-search-bar,
+body.app-theme-light .cmdp-filter-row,
+body.app-theme-light .cmdp-footer {
+  border-color: rgba(15, 23, 42, 0.1);
+}
+
+body.app-theme-light .cmdp-kbd {
+  background: rgba(15, 23, 42, 0.06);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
+}
+
+body.app-theme-light .cmdp-filter-pill {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #334155;
+}
+
+body.app-theme-light .cmdp-filter-pill.active {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(14, 165, 233, 0.5);
+  color: #0369a1;
+}
+
+body.app-theme-light .cmdp-item:hover,
+body.app-theme-light .cmdp-item.is-selected {
+  background: rgba(14, 165, 233, 0.12);
+  border-color: rgba(14, 165, 233, 0.32);
+}
+
+body.app-theme-light .cmdp-item-sub,
+body.app-theme-light .cmdp-section-label,
+body.app-theme-light .cmdp-footer {
+  color: #64748b;
+}
+
+body.app-theme-light .cmdp-badge {
+  background: rgba(15, 23, 42, 0.07);
+  color: #334155;
+}
+
+body.app-theme-light .cmdp-badge.is-active {
+  background: rgba(16, 185, 129, 0.15);
+  color: #047857;
+  border-color: rgba(16, 185, 129, 0.35);
+}

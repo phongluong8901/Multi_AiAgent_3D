@@ -39,6 +39,8 @@ import {
   triggerSpin,
   triggerStartSwimming,
   triggerStopSwimming,
+  triggerAirSwim,
+  stopAirSwim,
   triggerWindowPaperCrash,
   triggerWindowSwing,
 } from '../physics/physics';
@@ -592,6 +594,35 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       return true;
     }
     if (
+      lower.includes('đầu vịt tròn') ||
+      lower.includes('dau vit tron') ||
+      lower.includes('vùng đầu') ||
+      lower.includes('vung dau') ||
+      lower.includes('lip sync') ||
+      lower.includes('lipsync') ||
+      lower.includes('biểu cảm mặt') ||
+      lower.includes('bieu cam mat')
+    ) {
+      deps.recordLearnedCommand('Đầu Vịt Tròn Lip-Sync');
+      window.dispatchEvent(new CustomEvent('duck-open-head-avatar-studio'));
+      deps.pushChatHistory('assistant', 'Đã mở Studio Đầu Vịt Tròn 3D để thử Lip-Sync, 10 biểu cảm mặt, ghim nút tròn hoặc xuất PNG/Sprite cho app ngoài.');
+      return true;
+    }
+    if (
+      lower.includes('bơi không trung') ||
+      lower.includes('boi khong trung') ||
+      lower.includes('vịt bơi') ||
+      lower.includes('vit boi') ||
+      lower.includes('đạp chân bay') ||
+      lower.includes('dap chan bay') ||
+      lower.includes('air swim')
+    ) {
+      deps.recordLearnedCommand('Vịt Bơi Không Trung');
+      triggerAirSwim(true, 11.5);
+      deps.pushChatHistory('assistant', 'MicroDuck đã cất cánh nằm ngang, đạp hai chân bơi lượn giữa không trung.');
+      return true;
+    }
+    if (
       lower.includes('đi bơi') ||
       lower.includes('di boi') ||
       lower.includes('bơi lội') ||
@@ -621,7 +652,8 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
     ) {
       deps.recordLearnedCommand('Lên bờ dừng bơi');
       triggerStopSwimming(true);
-      deps.pushChatHistory('assistant', 'MicroDuck đã bơi vào bờ và rũ lông khô ráo.');
+      stopAirSwim(false, true);
+      deps.pushChatHistory('assistant', 'MicroDuck đã dừng bơi và hạ cánh an toàn.');
       return true;
     }
     if (

@@ -586,6 +586,10 @@ function compileHardwareScene(mode: MicroDuckHardwareMode) {
       geomXpos: new Float64Array(mjData.geom_xpos as Float64Array),
       geomXmat: new Float64Array(mjData.geom_xmat as Float64Array),
       bodyXpos: new Float64Array(mjData.xpos as Float64Array),
+      bodyXquat: new Float64Array(mjData.xquat as Float64Array),
+      headBodyId,
+      leftFootBodyId,
+      rightFootBodyId,
     };
   }
   if (rivalMjData) {
@@ -814,6 +818,10 @@ export interface MicroDuckNeutralPoseSnapshot {
   geomXpos: Float64Array;
   geomXmat: Float64Array;
   bodyXpos: Float64Array;
+  bodyXquat: Float64Array;
+  headBodyId: number;
+  leftFootBodyId: number;
+  rightFootBodyId: number;
 }
 
 let neutralPoseSnapshot: MicroDuckNeutralPoseSnapshot | null = null;
@@ -2542,6 +2550,373 @@ export function stepMicroDuckRl(deltaSec: number, pausePhysics = false): MicroDu
     sitTargetFlag,
     isStandingUpright: isStandingUprightInternal(),
     ballVisible: ballActive,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}
+
+/**
+ * Kinematic 14-DoF mid-air swimming pose for Real RL MicroDuck:
+ * Pitches the trunk forward into a horizontal swimming posture, counter-pitches
+ * the neck/head to look proudly ahead, and alternates both articulated legs,
+ * knees, and webbed ankles in a smooth aquatic flutter-kick via MuJoCo FK.
+ */
+export function stepMicroDuckAirSwimPose(
+  elapsedSec: number,
+  climbPitchRad = 0,
+  rollBiasRad = 0
+): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  const t = elapsedSec;
+  const kickFreq = 12.2;
+  const pL = t * kickFreq;
+  const pR = pL + Math.PI;
+  const bob = Math.sin(t * 4.4);
+
+  // Trunk horizontal swim orientation: pitch around MuJoCo +Y (positive = lean forward), roll around +X
+  const pitch = 0.78 + climbPitchRad * 0.55 + bob * 0.06;
+  const roll = Math.sin(t * 5.2) * 0.11 + rollBiasRad;
+
+  const cp = Math.cos(pitch * 0.5);
+  const sp = Math.sin(pitch * 0.5);
+  const cr = Math.cos(roll * 0.5);
+  const sr = Math.sin(roll * 0.5);
+
+  // q = q_pitch(Y) * q_roll(X) in MuJoCo [w, x, y, z]
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = 0.165 + bob * 0.014;
+  mjData.qpos[trunkQposAdr + 3] = cp * cr;
+  mjData.qpos[trunkQposAdr + 4] = cp * sr;
+  mjData.qpos[trunkQposAdr + 5] = sp * cr;
+  mjData.qpos[trunkQposAdr + 6] = -sp * sr;
+
+  const sinL = Math.sin(pL);
+  const sinR = Math.sin(pR);
+
+  const swimJoints = [
+    // Left leg: sweep backward & alternating flutter-kick with lagged knee/ankle whip
+    -0.06 + sinL * 0.08, // 0: left_hip_yaw
+    -0.14 - Math.max(0, sinL) * 0.1, // 1: left_hip_roll
+    0.52 + sinL * 0.44, // 2: left_hip_pitch
+    0.34 - Math.sin(pL - 0.65) * 0.36, // 3: left_knee
+    0.62 - Math.sin(pL - 1.25) * 0.42, // 4: left_ankle
+    // Neck & head: lift upward so duck looks forward & slightly sways while gliding
+    -0.38 - climbPitchRad * 0.25 + bob * 0.05, // 5: neck_pitch
+    -0.44 - climbPitchRad * 0.2 + Math.cos(t * 4.4) * 0.05, // 6: head_pitch
+    Math.sin(t * 2.3) * 0.16, // 7: head_yaw
+    Math.sin(t * 5.2) * 0.1, // 8: head_roll
+    // Right leg (mirrored joint axes, 180 deg out of phase)
+    0.06 - sinR * 0.08, // 9: right_hip_yaw
+    0.14 + Math.max(0, sinR) * 0.1, // 10: right_hip_roll
+    -0.52 - sinR * 0.44, // 11: right_hip_pitch
+    -0.34 + Math.sin(pR - 0.65) * 0.36, // 12: right_knee
+    -0.62 + Math.sin(pR - 1.25) * 0.42, // 13: right_ankle
+  ];
+
+  for (let i = 0; i < jointQposIdx.length && i < swimJoints.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0) {
+      mjData.qpos[adr] = swimJoints[i];
+    }
+  }
+
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}
+
+/**
+ * Kinematic 14-DoF mid-air wing-flapping hover pose for Real RL MicroDuck
+ * (replaces parachute descent when `mini_wings` accessory is equipped):
+ * Gently bobs to the rapid wingbeat while dangling and kicking both little feet happily.
+ */
+export function stepMicroDuckWingHoverPose(elapsedSec: number): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  const t = elapsedSec;
+  const flutterBob = Math.sin(t * 28.0);
+  const kickL = Math.sin(t * 11.5);
+  const kickR = -kickL;
+
+  const pitch = 0.14 + flutterBob * 0.04;
+  const roll = Math.sin(t * 6.5) * 0.09;
+  const cp = Math.cos(pitch * 0.5);
+  const sp = Math.sin(pitch * 0.5);
+  const cr = Math.cos(roll * 0.5);
+  const sr = Math.sin(roll * 0.5);
+
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = 0.155 + flutterBob * 0.005;
+  mjData.qpos[trunkQposAdr + 3] = cp * cr;
+  mjData.qpos[trunkQposAdr + 4] = cp * sr;
+  mjData.qpos[trunkQposAdr + 5] = sp * cr;
+  mjData.qpos[trunkQposAdr + 6] = -sp * sr;
+
+  const hoverJoints = [
+    -0.04, // left_hip_yaw
+    -0.12, // left_hip_roll
+    -0.18 + kickL * 0.28, // left_hip_pitch (dangling & lightly kicking)
+    0.26 - kickL * 0.22, // left_knee
+    0.34 + kickL * 0.18, // left_ankle
+    0.18 + flutterBob * 0.03, // neck_pitch (looking slightly down at landing)
+    0.22, // head_pitch
+    Math.sin(t * 3.0) * 0.16, // head_yaw
+    Math.sin(t * 6.5) * 0.08, // head_roll
+    0.04, // right_hip_yaw
+    0.12, // right_hip_roll
+    0.18 - kickR * 0.28, // right_hip_pitch
+    -0.26 + kickR * 0.22, // right_knee
+    -0.34 - kickR * 0.18, // right_ankle
+  ];
+
+  for (let i = 0; i < jointQposIdx.length && i < hoverJoints.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0) {
+      mjData.qpos[adr] = hoverJoints[i];
+    }
+  }
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}
+
+/**
+ * 14-DoF MuJoCo FK Iron Man Boot Thruster flight & retro-burn pose with continuous joint smoothing:
+ * - 'crouch': pre-launch knee/hip compression with soles planted flat on floor while side thrusters spool up.
+ * - 'boost': Newtonian upward acceleration, athletic straight legs, subtle pitch into horizontal velocity.
+ * - 'hover': stabilized Iron Man mid-air stance with active differential TVC ankle micro-gimballing.
+ * - 'land_absorb': shock-absorbing MuJoCo knee crouch upon touchdown, smoothly recovering upright.
+ */
+let smoothThrusterJoints: number[] | null = null;
+let smoothThrusterPitch = 0;
+let smoothThrusterRoll = 0;
+let smoothThrusterZ = 0.155;
+
+export function stepMicroDuckThrusterFlightPose(
+  elapsedSec: number,
+  mode: 'crouch' | 'boost' | 'hover' | 'land_absorb',
+  velX = 0,
+  walkDir = 1,
+  deltaSec = 0.016
+): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  const t = elapsedSec;
+  const dt = Math.min(0.05, Math.max(0.004, deltaSec));
+  const microVib =
+    mode === 'crouch'
+      ? Math.sin(t * 52.0) * 0.008
+      : mode === 'land_absorb'
+        ? 0
+        : Math.sin(t * 42.0) * 0.012;
+  const hoverBob = mode === 'hover' ? Math.sin(t * 4.8) * 0.006 : 0;
+  const forwardDrift = Math.max(-1, Math.min(1, (velX * (walkDir >= 0 ? 1 : -1)) / 260.0));
+  const lateralTvc = Math.max(-0.2, Math.min(0.2, -velX * 0.00085));
+
+  let targetPitch = 0;
+  let targetRoll = 0;
+  let targetZ = 0.155;
+  let targetJoints: number[];
+
+  const tvcAnkleL = Math.sin(t * 15.0) * 0.045 + lateralTvc * 0.42;
+  const tvcAnkleR = Math.cos(t * 16.5) * 0.045 - lateralTvc * 0.42;
+
+  if (mode === 'crouch') {
+    // Co gối chuẩn bị lấy đà cất cánh, 2 bàn chân áp phẳng hoàn toàn xuống mặt sàn!
+    targetPitch = 0.14 + microVib;
+    targetRoll = 0;
+    targetZ = 0.118;
+    targetJoints = [
+      -0.05, // left_hip_yaw
+      -0.14, // left_hip_roll
+      -0.46, // left_hip_pitch
+      0.92, // left_knee
+      -0.46, // left_ankle (cancels hip+knee so sole stays flat!)
+      -0.28, // neck_pitch (ngẩng đầu nhìn lên bầu trời)
+      -0.16, // head_pitch
+      0, // head_yaw
+      0, // head_roll
+      0.05, // right_hip_yaw
+      0.14, // right_hip_roll
+      0.46, // right_hip_pitch
+      -0.92, // right_knee
+      0.46, // right_ankle
+    ];
+  } else if (mode === 'land_absorb') {
+    // Gập gối nhún đàn hồi hấp thụ xung lực tiếp đất kiểu MuJoCo thật!
+    targetPitch = 0.18;
+    targetRoll = 0;
+    targetZ = 0.122;
+    targetJoints = [
+      -0.06,
+      -0.15,
+      -0.4,
+      0.8,
+      -0.4,
+      0.12,
+      0.1,
+      0,
+      0,
+      0.06,
+      0.15,
+      0.4,
+      -0.8,
+      0.4,
+    ];
+  } else if (mode === 'boost') {
+    // Cất cánh phản lực Newton: nghiêng nhẹ theo hướng bay, 2 chân duỗi vững, ống tên lửa bên chân hướng thẳng xuống!
+    targetPitch = -0.14 + forwardDrift * 0.18 + microVib;
+    targetRoll = lateralTvc + Math.sin(t * 6.5) * 0.025;
+    targetZ = 0.168;
+    targetJoints = [
+      -0.02, // left_hip_yaw
+      -0.09, // left_hip_roll
+      -0.08 + forwardDrift * 0.08 + microVib, // left_hip_pitch
+      0.12, // left_knee
+      0.04 + tvcAnkleL, // left_ankle (giữ ống tên lửa bên chân thẳng đứng xuống đất!)
+      -0.18, // neck_pitch
+      -0.12, // head_pitch
+      Math.sin(t * 2.2) * 0.06, // head_yaw
+      targetRoll * 0.45, // head_roll
+      0.02, // right_hip_yaw
+      0.09, // right_hip_roll
+      0.08 - forwardDrift * 0.08 - microVib, // right_hip_pitch
+      -0.12, // right_knee
+      -0.04 - tvcAnkleR, // right_ankle
+    ];
+  } else {
+    // Lơ lửng & đốt hãm hạ cánh Iron Man: dang nhẹ 2 chân cân bằng + vi chỉnh cổ chân TVC!
+    targetPitch = 0.04 + forwardDrift * 0.16 + microVib;
+    targetRoll = lateralTvc + Math.sin(t * 7.2) * 0.03;
+    targetZ = 0.158 + hoverBob;
+    targetJoints = [
+      -0.05, // left_hip_yaw
+      -0.17, // left_hip_roll
+      -0.08 + forwardDrift * 0.07, // left_hip_pitch
+      0.18 + hoverBob * 2.0, // left_knee
+      -0.08 + tvcAnkleL, // left_ankle (TVC chủ động giữ thân thẳng đứng!)
+      0.14, // neck_pitch (nhìn xuống điểm đáp)
+      0.16, // head_pitch
+      Math.sin(t * 2.6) * 0.12, // head_yaw
+      targetRoll * 0.4, // head_roll
+      0.05, // right_hip_yaw
+      0.17, // right_hip_roll
+      0.08 - forwardDrift * 0.07, // right_hip_pitch
+      -0.18 - hoverBob * 2.0, // right_knee
+      0.08 - tvcAnkleR, // right_ankle
+    ];
+  }
+
+  // Nội suy mượt liên tục theo hằng số thời gian vật lý để chuyển pha không bao giờ bị giật khung!
+  const alpha = 1 - Math.exp(-13.5 * dt);
+  if (!smoothThrusterJoints) {
+    smoothThrusterJoints = targetJoints.slice();
+    smoothThrusterPitch = targetPitch;
+    smoothThrusterRoll = targetRoll;
+    smoothThrusterZ = targetZ;
+  } else {
+    for (let i = 0; i < targetJoints.length; i++) {
+      smoothThrusterJoints[i] += (targetJoints[i] - smoothThrusterJoints[i]) * alpha;
+    }
+    smoothThrusterPitch += (targetPitch - smoothThrusterPitch) * alpha;
+    smoothThrusterRoll += (targetRoll - smoothThrusterRoll) * alpha;
+    smoothThrusterZ += (targetZ - smoothThrusterZ) * alpha;
+  }
+
+  const cp = Math.cos(smoothThrusterPitch * 0.5);
+  const sp = Math.sin(smoothThrusterPitch * 0.5);
+  const cr = Math.cos(smoothThrusterRoll * 0.5);
+  const sr = Math.sin(smoothThrusterRoll * 0.5);
+
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = smoothThrusterZ;
+  mjData.qpos[trunkQposAdr + 3] = cp * cr;
+  mjData.qpos[trunkQposAdr + 4] = cp * sr;
+  mjData.qpos[trunkQposAdr + 5] = sp * cr;
+  mjData.qpos[trunkQposAdr + 6] = -sp * sr;
+
+  for (let i = 0; i < jointQposIdx.length && i < smoothThrusterJoints.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0) {
+      mjData.qpos[adr] = smoothThrusterJoints[i];
+    }
+  }
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
     geomXpos: mjData.geom_xpos as Float64Array,
     geomXmat: mjData.geom_xmat as Float64Array,
     bodyXpos: mjData.xpos as Float64Array,

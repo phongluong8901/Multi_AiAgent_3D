@@ -9,6 +9,7 @@
 import '../styles/master-math-studio.css';
 import '../styles/mathWorkbench.css';
 import { showExplorer } from './mathCurriculum/formulaExplorer';
+import { relationSource } from './mathCurriculum/school/sources';
 import { createRecall } from './mathCurriculum/formulaRecall';
 import { initLab } from './mathCurriculum/mathLab';
 import { numericAnswer } from './mathCurriculum/expression';
@@ -1359,6 +1360,19 @@ function renderLessonContent(): void {
 
   const titleEl = document.getElementById('mm-lesson-title');
   if (titleEl) titleEl.textContent = activeLesson.title;
+  const source=relationSource(activeLesson.id);
+  const sourceHost=document.getElementById('mm-relation-source');
+  if(sourceHost){
+    sourceHost.replaceChildren();
+    sourceHost.hidden=!source;
+    if(source){
+      const link=document.createElement('a');
+      link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';
+      link.textContent=source.name;
+      link.style.color='var(--mm-accent)';
+      sourceHost.append('Tham khảo kiến thức nền · ',link);
+    }
+  }
   const quick=document.getElementById('mm-current-practice');
   if(quick) quick.hidden=!activeLesson.id.startsWith('lab-');
   syncMarkDoneBtn();

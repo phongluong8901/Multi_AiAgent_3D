@@ -277,6 +277,7 @@ body.app-theme-light.eco-mode #left-telemetry-panel .panel-header {
 /* Core glass panels in Light Mode */
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #long-memory-panel,
   #notification-panel,
   #pc-control-modal,
@@ -307,6 +308,7 @@ body.app-theme-light :is(
 /* Panel headers & titles */
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #tarot-modal,
   #long-memory-panel,
@@ -328,6 +330,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #tarot-modal,
   #long-memory-panel,
@@ -348,6 +351,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #tarot-modal,
   #long-memory-panel,
@@ -370,6 +374,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #tarot-modal,
   #long-memory-panel,
@@ -411,72 +416,73 @@ body.app-theme-light .studio-theme-choice-btn.active {
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.1);
 }
 
-/* Studio Panel (Settings) Light Mode */
-body.app-theme-light #studio-panel .studio-tabs-bar {
+/* Studio Panel (Settings) & Character Studio Light Mode */
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-tabs-bar {
   background: #e2e8f0 !important;
   border: 1px solid rgba(15, 23, 42, 0.09);
 }
 
-body.app-theme-light #studio-panel .studio-tab-btn {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-tab-btn {
   color: #475569 !important;
   background: transparent;
 }
 
-body.app-theme-light #studio-panel .studio-tab-btn:hover {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-tab-btn:hover {
   color: #0f172a !important;
   background: rgba(255, 255, 255, 0.55);
 }
 
-body.app-theme-light #studio-panel .studio-tab-btn.active {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-tab-btn.active {
   background: #ffffff !important;
   color: #1d4ed8 !important;
   border: 1px solid rgba(37, 99, 235, 0.25) !important;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08) !important;
 }
 
-body.app-theme-light #studio-panel .studio-lookup {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-lookup {
   background: rgba(248, 250, 252, 0.92) !important;
   color: #334155 !important;
 }
 
-body.app-theme-light #studio-panel .studio-lookup input,
-body.app-theme-light #studio-panel .studio-lookup button {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-lookup input,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-lookup button {
   background: #ffffff !important;
   color: #0f172a !important;
   border-color: rgba(15, 23, 42, 0.18) !important;
 }
 
-body.app-theme-light #studio-panel .studio-lookup input::placeholder {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-lookup input::placeholder {
   color: #64748b !important;
 }
 
-body.app-theme-light #studio-panel .studio-section {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-section {
   background: rgba(255, 255, 255, 0.88) !important;
   border: 1px solid rgba(15, 23, 42, 0.1) !important;
   color: #0f172a;
 }
 
-body.app-theme-light #studio-panel .studio-section-title {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-section-title {
   color: #0f172a !important;
 }
 
-body.app-theme-light #studio-panel .studio-subcard {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-subcard {
   background: #f8fafc !important;
   border: 1px solid rgba(15, 23, 42, 0.1) !important;
 }
 
-body.app-theme-light #studio-panel .studio-subcard-title {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .studio-subcard-title {
   color: #1e293b !important;
 }
 
-body.app-theme-light #studio-panel .toggle-row,
-body.app-theme-light #studio-panel .slider-label,
-body.app-theme-light #studio-panel .url-row > span,
-body.app-theme-light #studio-panel .cfg-schedule-row > span {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .toggle-row,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .slider-label,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .url-row > span,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .cfg-schedule-row > span,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .auto-interval-row > span {
   color: #1e293b !important;
 }
 
-body.app-theme-light #studio-panel .slider-val {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .slider-val {
   color: #1d4ed8 !important;
 }
 
@@ -491,25 +497,25 @@ body.app-theme-light #studio-panel #studio-weather-live-preview {
   border-color: rgba(59, 130, 246, 0.28) !important;
 }
 
-body.app-theme-light #studio-panel .badge {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .badge {
   background: rgba(37, 99, 235, 0.1) !important;
   color: #1d4ed8 !important;
   border-color: rgba(37, 99, 235, 0.28) !important;
 }
 
-body.app-theme-light #studio-panel .preset-btn {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .preset-btn {
   background: #f8fafc !important;
   color: #0f172a !important;
   border-color: rgba(15, 23, 42, 0.12) !important;
 }
 
-body.app-theme-light #studio-panel .preset-btn:hover,
-body.app-theme-light #studio-panel .preset-btn.active {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .preset-btn:hover,
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .preset-btn.active {
   background: #eff6ff !important;
   border-color: rgba(37, 99, 235, 0.45) !important;
 }
 
-body.app-theme-light #studio-panel .preset-tag {
+body.app-theme-light :is(#studio-panel, #character-studio-panel) .preset-tag {
   background: rgba(15, 23, 42, 0.07) !important;
   color: #334155 !important;
   border-color: rgba(15, 23, 42, 0.14) !important;
@@ -518,6 +524,7 @@ body.app-theme-light #studio-panel .preset-tag {
 /* Shared form controls & buttons in Light Mode */
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #notification-panel,
   #long-memory-panel,
@@ -537,6 +544,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #notification-panel,
   #long-memory-panel,
@@ -557,6 +565,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #pc-control-modal,
   #notification-panel,
   #long-memory-panel,
@@ -576,6 +585,7 @@ body.app-theme-light :is(
 
 body.app-theme-light :is(
   #studio-panel,
+  #character-studio-panel,
   #right-action-panel,
   #left-telemetry-panel
 ) :is(.action-btn, .btn-mini-action).active {
@@ -982,4 +992,320 @@ body.app-theme-light #anim-actions-search::placeholder {
 body.app-theme-light #btn-anim-actions-search-clear {
   background: rgba(15, 23, 42, 0.08) !important;
   color: #334155 !important;
+}
+
+/* OCR Side-by-Side Popover & Snip Banner (Light Mode) */
+body.app-theme-light #ocr-inline-popover.ocr-inline-popover {
+  background: rgba(255, 255, 255, 0.97) !important;
+  border-color: rgba(14, 165, 233, 0.45) !important;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18) !important;
+}
+
+body.app-theme-light #ocr-inline-popover .ocr-pop-title,
+body.app-theme-light #ocr-inline-popover .ocr-pop-translated {
+  color: #0f172a !important;
+}
+
+body.app-theme-light #ocr-inline-popover .ocr-pop-source {
+  color: #475569 !important;
+  border-top-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light #ocr-inline-popover .ocr-pop-lang,
+body.app-theme-light #ocr-inline-popover .action-btn {
+  background: #f8fafc !important;
+  border-color: rgba(15, 23, 42, 0.15) !important;
+  color: #1e293b !important;
+}
+
+body.app-theme-light #ocr-inline-popover .ocr-pop-btn-primary {
+  background: #e0f2fe !important;
+  border-color: rgba(2, 132, 199, 0.45) !important;
+  color: #0369a1 !important;
+}
+
+/* Studio Dock Button Configurator (Dark & Light) */
+.studio-dock-cfg-card {
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.studio-dock-cfg-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 10px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.studio-dock-cfg-summary::-webkit-details-marker {
+  display: none;
+}
+
+.studio-dock-cfg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.studio-dock-cfg-body {
+  padding: 0 10px 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+
+.studio-dock-cfg-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  margin-bottom: 6px;
+}
+
+.studio-dock-cfg-filters {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.studio-dock-cfg-filters .btn-mini-action,
+#btn-cfg-dock-reset {
+  padding: 3px 8px;
+  font-size: 10px;
+}
+
+.studio-dock-cfg-filters .btn-mini-action.active {
+  background: rgba(56, 189, 248, 0.24) !important;
+  border-color: rgba(56, 189, 248, 0.6) !important;
+  color: #e0f2fe !important;
+}
+
+.studio-dock-cfg-hint {
+  font-size: 10px;
+  line-height: 1.4;
+  color: #94a3b8;
+  margin-bottom: 7px;
+}
+
+.studio-dock-cfg-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 430px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.studio-dock-cfg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.studio-dock-cfg-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.studio-dock-cfg-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: #f1f5f9;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.studio-dock-cfg-meta {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.studio-dock-cfg-pill {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #cbd5e1;
+  background: rgba(30, 41, 59, 0.72);
+}
+
+.studio-dock-cfg-pill.is-main {
+  color: #7dd3fc;
+  border-color: rgba(56, 189, 248, 0.35);
+  background: rgba(14, 165, 233, 0.14);
+}
+
+.studio-dock-cfg-pill.is-child {
+  color: #c4b5fd;
+  border-color: rgba(167, 139, 250, 0.35);
+  background: rgba(139, 92, 246, 0.14);
+}
+
+.studio-dock-cfg-pill.is-parent {
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.35);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.studio-dock-cfg-pill.is-hidden {
+  color: #94a3b8;
+  border-color: rgba(148, 163, 184, 0.24);
+  background: rgba(15, 23, 42, 0.5);
+}
+
+.studio-dock-cfg-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.studio-dock-cfg-select {
+  width: 142px;
+  font-size: 10.5px !important;
+  padding: 4px 6px !important;
+  background: rgba(15, 23, 42, 0.9) !important;
+  color: #f8fafc !important;
+}
+
+.studio-dock-cfg-move {
+  width: 22px !important;
+  height: 22px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+}
+
+.studio-dock-cfg-move:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+.studio-dock-cfg-empty {
+  font-size: 11px;
+  color: #94a3b8;
+  text-align: center;
+  padding: 12px 8px;
+}
+
+body.app-theme-light .studio-dock-cfg-title,
+body.app-theme-light .studio-dock-cfg-name {
+  color: #0f172a !important;
+}
+
+body.app-theme-light .studio-dock-cfg-hint,
+body.app-theme-light .studio-dock-cfg-empty {
+  color: #64748b !important;
+}
+
+body.app-theme-light .studio-dock-cfg-body {
+  border-top-color: rgba(15, 23, 42, 0.1);
+}
+
+body.app-theme-light .studio-dock-cfg-row {
+  background: #ffffff !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+body.app-theme-light .studio-dock-cfg-pill.is-main {
+  color: #0369a1;
+  background: #e0f2fe;
+  border-color: rgba(2, 132, 199, 0.3);
+}
+
+body.app-theme-light .studio-dock-cfg-pill.is-child {
+  color: #6d28d9;
+  background: #ede9fe;
+  border-color: rgba(109, 40, 217, 0.25);
+}
+
+body.app-theme-light .studio-dock-cfg-pill.is-parent {
+  color: #047857;
+  background: #d1fae5;
+  border-color: rgba(4, 120, 87, 0.25);
+}
+
+body.app-theme-light .studio-dock-cfg-pill.is-hidden {
+  color: #475569;
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.15);
+}
+
+body.app-theme-light .studio-dock-cfg-filters .btn-mini-action.active {
+  background: #dbeafe !important;
+  border-color: rgba(37, 99, 235, 0.5) !important;
+  color: #1d4ed8 !important;
+}
+
+.studio-dock-cfg-presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-bottom: 7px;
+}
+
+.studio-dock-cfg-preset-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #94a3b8;
+}
+
+.studio-dock-cfg-presets .btn-mini-action {
+  padding: 3px 8px;
+  font-size: 10px;
+}
+
+.studio-dock-cfg-search-row {
+  margin-bottom: 4px;
+}
+
+.studio-dock-cfg-search-row .studio-input {
+  width: 100%;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+
+body.app-theme-light .studio-dock-cfg-preset-lbl {
+  color: #475569 !important;
+}
+
+/* OCR Continuous Mode, Pin & History Controls */
+#ocr-inline-popover.ocr-inline-popover {
+  z-index: 10075 !important;
+}
+
+#btn-ocr-snip-continuous.active {
+  background: rgba(16, 185, 129, 0.28) !important;
+  border-color: rgba(52, 211, 153, 0.65) !important;
+  color: #d1fae5 !important;
+}
+
+#btn-ocr-pop-pin.active {
+  background: rgba(56, 189, 248, 0.28) !important;
+  border-color: rgba(56, 189, 248, 0.68) !important;
+  color: #7dd3fc !important;
+}
+
+#select-ocr-pop-history.ocr-pop-history {
+  max-width: 108px;
 }

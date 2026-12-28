@@ -8,6 +8,7 @@ let initialized = false;
 
 const MODAL_AND_PANEL_IDS = [
   'studio-panel',
+  'character-studio-panel',
   'long-memory-panel',
   'notification-panel',
   'p2p-arena-panel',

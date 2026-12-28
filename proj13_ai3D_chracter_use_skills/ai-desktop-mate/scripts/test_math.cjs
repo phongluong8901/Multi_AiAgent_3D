@@ -499,6 +499,126 @@ assert(schoolValue('11-projection',4,-1).endsWith('= -4'));
 assert(schoolValue('11-quartile',5,10).endsWith('15'));
 assert(schoolValue('12-variation',3,1).includes('55'));
 assert(schoolValue('12-spread',0,2,0).endsWith('= 0'));
+// Duyệt toàn miền dữ kiện, kiểm tra phép đảo từ dữ kiện đã hiển thị thay vì dữ kiện ẩn.
+{
+  const {relationLessons,relationTasks,compute}=require(math+'school/relations.ts');
+  const {relationSource}=require(math+'school/sources.ts');
+  const {show}=require(math+'school/isolate.ts');
+  assert.equal(relationLessons.length,144);
+  assert.equal(relationTasks.size,432);
+  for(let g=1;g<=12;g++)assert.equal(relationLessons.filter(l=>l.grade===g).length,12);
+  const previous=new Set(deck.filter(d=>!d.lesson.id.startsWith('rel-')).map(d=>d.tex.replace(/\s+/g,'')));
+  for(const item of deck.filter(d=>d.lesson.id.startsWith('rel-'))){
+    const key=item.tex.replace(/\s+/g,'');
+    assert(!previous.has(key),item.name+' trùng biểu thức '+key);
+    previous.add(key);
+    assert(Number.isFinite(numericDrill(item).answer));
+  }
+  const forms=new Set();
+  let total=0;
+  for(const [key,t] of relationTasks){
+    const {target,source:r,expr}=t;
+    assert(focused.has(key),key);
+    assert(relationSource(r.id).url.startsWith('https://'));
+    forms.add(JSON.stringify(expr));
+    const [a,b]=r.axes;
+    const visible=show(expr,{x:'x',y:'y',z:'z'},false);
+    const parsed=parseExpression(visible,'xyz');
+    for(let x=a[1];x<=a[2];x+=a[4])for(let y=b[1];y<=b[2];y+=b[4]){
+      const v=compute(t,x,y),env={x,y,z:v.z};
+      assert(Math.abs(v.answer-env[target])<1e-6,key+' tại '+x+','+y);
+      assert(Math.abs(evaluate(parsed,env)-env[target])<1e-6,key+' lỗi hiển thị '+visible);
+      if(r.grade<4)assert(Number.isInteger(v.answer),key);
+      if(target==='z'){
+        if(r.id==='rel-9-chord')approx((v.z/2)**2+y*y,x*x);
+        if(r.id==='rel-11-log')approx(y**v.z,x);
+        if(r.id==='rel-5-walk')approx((x+2*y)**2-x*x,v.z);
+        if(r.id==='rel-12-area')approx(v.z,y*4*(x*y*y/4)/6);
+        if(r.id==='rel-9-pairs')approx(v.z,(x/20)*(y/19)+(y/20)*(x/19));
+        if(r.id==='rel-10-ellipse')approx(Math.hypot(v.z/2,y),x);
+        if(r.id==='rel-12-disk')approx(v.z,Math.PI*(x*y)*y/2);
+      }
+      total++;
+    }
+  }
+  console.log('[Relations]',{total,expressions:forms.size});
+}
+{
+ const {studyData}=require(math+'school/study.ts');
+ const {curves}=require(math+'school/curveStudies.ts');
+ const {relationSource}=require(math+'school/sources.ts');
+ const {show}=require(math+'school/isolate.ts');
+ const studyDeck=deck.filter(d=>studyData.has(d.lesson.id));
+ const forms=new Set();
+ let count=0;
+ const close=(a,b,msg)=>assert(Math.abs(a-b)<1e-6*Math.max(1,Math.abs(b)),msg+' '+a+' vs '+b);
+ for(let g=1;g<=12;g++)assert(studyDeck.filter(d=>d.lesson.grade===g).length>=10);
+ for(const card of studyDeck){
+  const {lesson:l,idx}=card,key=l.id+(idx<0?'':'|'+card.name),s=studyData.get(l.id);
+  assert(focused.has(key)&&relationSource(l.id).url.startsWith('https://'),key);
+  const q=numericDrill(card);
+  assert(q.task&&q.explanation&&Number.isFinite(q.answer),key);
+  const index=idx+1,[a,b]=s.axes;
+  const tree=parseExpression(s.rules[index][1],'xy');
+  forms.add(JSON.stringify(tree));
+  const visible=parseExpression(show(tree,{x:'x',y:'y',z:'z'},false),'xy');
+  for(let x=a[1];x<=a[2];x+=a[4]??1)for(let y=b[1];y<=b[2];y+=b[4]??1){
+   const v=evaluate(tree,{x,y});
+   close(v,evaluate(visible,{x,y}),key);
+   if(s.grade<=3)assert(v>=0&&Number.isInteger(v),key);
+   if(s.slug==='divisors'){
+    const n=2**x*3**y;
+    let expected=0;
+    for(let j=1;j<=n;j++)if(n%j===0)expected+=[j%2===0,j%6===0,j%6!==0,j%4===0&&j%3!==0,j!==1&&j!==n,j%2?j:0,j][index];
+    close(v,expected,key);
+   }
+   if(s.slug==='segments'){
+    let expected=0;
+    for(let j=1;j<x;j++)for(let k=j+1;k<=x;k++)expected+=[true,k-j>1,(j===1)!==(k===x),j>1&&k<x,j<3&&k>3][index];
+    close(v,expected,key);
+   }
+   if(s.slug==='pascal'||s.slug==='pairsum'){
+    let expected=0;
+    for(let n=s.slug==='pascal'?0:x;n<=x;n++)for(let j=0;j<2**n;j++){
+     const k=j.toString(2).replaceAll('0','').length;
+     expected+=s.slug==='pascal'?[true,k===1,k===2,k===3,n===x&&k%2===0,n===x&&k>=2&&k<=x-2][index]:
+       [k,k*(k-1),k*k,k**3,k*(x-k),2**k,k*2**k][index];
+    }
+    close(v,expected,key);
+   }
+   if(s.slug==='roots'){
+    const d=Math.sqrt(x*x-4*y),a=(x+d)/2,b=(x-d)/2;
+    close(v,[a**3+b**3,a**4+b**4,a**5+b**5,a/b+b/a,a**-3+b**-3,(a*a+1)*(b*b+1),(a-1)**2+(b-1)**2][index],key);
+   }
+   if(s.space){
+    const n=Number(s.slug.at(-1)),r=x/(2*Math.tan(Math.PI/n)),R=Math.hypot(x/2,r),S=n*x*r/2;
+    const k=s.slug.startsWith('prism')?1:s.slug.startsWith('pyramid')?0:.5;
+    const h=Math.hypot(y,r*(1-k)),e=Math.hypot(y,R*(1-k));
+    const side=n*x*(1+k)*h/2,all=side+S*(1+k*k),edges=n*(x*(1+k)+e);
+    const vol=S*y*(1+k+k*k)/3;
+    close(v,(k===1?[all,edges,vol,side,vol/2,Math.hypot(y,R),y*(n===3?R+r:2*R),Math.hypot(y/2,R)]:
+     k===0?[h,e,side/n,side,all,edges,vol,S/4,vol/8]:[vol,h,e,side,all,edges,S*.75**2])[index],key);
+   }
+   count++;
+  }
+ }
+ for(const [id,,...expr] of curves){
+  const [f,d,F,Q]=expr.slice(0,4).map(s=>{const t=parseExpression(s,'x');return x=>evaluate(t,{x});});
+  const diff=(f,x)=>(f(x+.00001)-f(x-.00001))/.00002;
+  for(let i=0;i<=32;i++){
+   const x=1+i/16;
+   close(d(x),diff(f,x),id);close(f(x),diff(F,x),id);close(f(x)**2,diff(Q,x),id);
+  }
+  for(const x of [1.25,1.5,1.75])for(const y of [2,2.5,3]){
+   const sum=g=>{let z=0;for(let j=0;j<2048;j++)z+=g(x+(j+.5)*(y-x)/2048);return z*(y-x)/2048;};
+   const area=sum(f),trap=(y-x)*(f(x)+f(y))/2;
+   const expected=[area,area/(y-x),trap,area-trap,area-(y-x)*f((x+y)/2),Math.PI*sum(t=>f(t)**2)];
+   studyData.get('study-12-area'+id).rules.forEach(([,s],j)=>close(evaluate(parseExpression(s,'xy'),{x,y}),expected[j],id+' '+s));
+  }
+ }
+ console.log('[Studies]',{lessons:studyData.size,cards:studyDeck.length,forms:forms.size,count});
+}
+require('./test_math_core.cjs')({math,c,lessons,focused,deck,numericDrill});
 const drills=deck.map(numericDrill).filter(Boolean);
 assert(drills.length>=190);
 console.log('[Math]',{focus:focused.size,diagrams:diagramCount,proofs:proofBodies.size,outlines,olympiadProofs:proofKeys.size,drills:drills.length,lessons:lessons.length,cards:deck.length,guides,shared,bank:bank.length,

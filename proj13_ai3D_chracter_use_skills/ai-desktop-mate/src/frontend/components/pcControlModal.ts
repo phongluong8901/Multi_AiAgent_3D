@@ -7,7 +7,7 @@ export const pcControlModalHtml = `
           <line x1="8" y1="21" x2="16" y2="21"></line>
           <line x1="12" y1="17" x2="12" y2="21"></line>
         </svg>
-        <span>Điều Khiển Máy Tính, Màn Hình Mini &amp; OCR</span>
+        <span>Điều Khiển Máy Tính &amp; Màn Hình Mini</span>
       </div>
       <button id="btn-close-pc-control" class="icon-btn-tiny" type="button" title="Đóng bảng Điều Khiển Máy Tính (Esc)">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -18,7 +18,7 @@ export const pcControlModalHtml = `
     </div>
 
     <div class="studio-tabs-bar" style="grid-template-columns: repeat(3, 1fr); margin-bottom: 10px;">
-      <button id="tab-btn-pc-main" class="studio-tab-btn active" data-pc-tab="main" type="button">Công Cụ PC &amp; OCR</button>
+      <button id="tab-btn-pc-main" class="studio-tab-btn active" data-pc-tab="main" type="button">Công Cụ PC</button>
       <button id="tab-btn-pc-mini" class="studio-tab-btn" data-pc-tab="mini" type="button">Màn Hình Mini</button>
       <button id="tab-btn-pc-qr" class="studio-tab-btn" data-pc-tab="qr" type="button">Mobile QR Deck</button>
     </div>
@@ -54,14 +54,11 @@ export const pcControlModalHtml = `
       </div>
     </div>
 
-    <!-- PHẦN 2: OCR CẮT VÙNG DỊCH THUẬT & THỊ GIÁC -->
+    <!-- PHẦN 2: AI THỊ GIÁC & QUÉT TOÀN MÀN -->
     <div class="studio-section" style="margin-bottom: 10px;">
-      <div class="studio-section-title">OCR Cắt Vùng Dịch Thuật &amp; AI Thị Giác</div>
-      <button id="btn-pc-ocr-region" class="studio-btn-full" type="button" style="margin-bottom: 6px; background: rgba(14, 165, 233, 0.24); border-color: rgba(56, 189, 248, 0.6); color: #bae6fd;">
-        Cắt Vùng Màn Hình -&gt; OCR &amp; Dịch Thuật
-      </button>
+      <div class="studio-section-title">AI Thị Giác &amp; Quét Toàn Màn</div>
       <div class="action-grid">
-        <button id="btn-pc-ocr" class="action-btn" type="button">OCR &amp; Tóm tắt Toàn Màn</button>
+        <button id="btn-pc-ocr" class="action-btn" type="button">Tóm tắt Toàn Màn</button>
         <button id="btn-pc-vision" class="action-btn" type="button">Gemini Vision Màn hình</button>
       </div>
     </div>

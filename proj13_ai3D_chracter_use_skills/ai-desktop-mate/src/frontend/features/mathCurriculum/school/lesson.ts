@@ -42,7 +42,8 @@ const notation:Record<string,string[]>={
 };
 export function lesson(grade:MathGrade,slug:string,subject:string,topics:MathTopicId[],warning:string,
   main:Card,...more:Card[]):MathLessonItem{
-  const id=`school-${grade}-${slug}`;
+  const series=topics.includes('investigation');
+  const id=`${series?'study':'school'}-${grade}-${slug}`;
   const geometry=subject.startsWith('Hình');
   for(const c of [main,...more]){
     const key=c===main?id:id+'|'+c.name;
@@ -61,9 +62,9 @@ export function lesson(grade:MathGrade,slug:string,subject:string,topics:MathTop
   };
   const first=example(main);
   return {
-    id,grade,branch:geometry?'geometry':'algebra',branchSubLabel:subject,difficulty:'basic',topics:['school_basics',...topics],
+    id,grade,branch:geometry?'geometry':'algebra',branchSubLabel:subject,difficulty:'basic',topics:series?topics:['school_basics',...topics],
     title:main.name,formulaTeX:main.formula,pitfalls:[warning],
-    symbols:[main.a,main.b].map(([meaning],i)=>({symbolTeX:notation[slug]?.[i]??(i?'y':'x'),meaning})).filter(s=>s.meaning),
+    symbols:[main.a,main.b].map(([meaning],i)=>({symbolTeX:(series?undefined:notation[slug]?.[i])??(i?'y':'x'),meaning})).filter(s=>s.meaning),
     proof:{methodName:main.name,steps:[
       {stepTitle:'Quan sát',explanation:main.why},
       {stepTitle:'Lập luận',explanation:main.rule},

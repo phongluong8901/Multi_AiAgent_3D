@@ -183,6 +183,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-hulk" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1" data-search-tags="hulk xanh khong lo gian du">Hóa HULK Khổng Lồ</button>
         <button id="btn-act-defend" class="action-btn tone-rose" type="button" data-featured="1" data-search-tags="bao ve lanh tho dau kiem 3d">Đấu Kiếm Lãnh Thổ</button>
         <button id="btn-act-swim" class="action-btn tone-cyan" type="button" data-featured="1" data-search-tags="ho boi 3d di boi ra xa">Hồ Bơi 3D &amp; Đi Bơi</button>
+        <button id="btn-act-air-swim" class="action-btn tone-cyan anim-btn-bold" type="button" data-featured="1" data-search-tags="vit boi khong trung dap chan bay luot swim air">Vịt Bơi Không Trung</button>
         <button id="btn-act-blackhole" class="action-btn tone-violet" type="button" data-featured="1" data-search-tags="ho den vu tru dich chuyen">Hố Đen Vũ Trụ</button>
         <button id="btn-act-swing" class="action-btn tone-amber" type="button" data-search-tags="du cua so tay dai">Đu Cửa Sổ (Tay Dài)</button>
         <button id="btn-act-paper-crash" class="action-btn tone-cyan" type="button" data-search-tags="dam thung cua so">Đâm Thủng Cửa Sổ</button>

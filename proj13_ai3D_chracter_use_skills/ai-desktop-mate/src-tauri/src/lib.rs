@@ -94,6 +94,9 @@ use crate::backend::skill_pack_adapter::{
     pack_get_mcp_servers, pack_reload_catalog, pack_restart_mcp_pool, pack_route_skills,
     pack_set_profile, pack_update_mcp_server, SkillPackState,
 };
+use crate::backend::storage_manager::{
+    storage_clean_category, storage_delete_file, storage_open_data_folder, storage_scan_disk_usage,
+};
 use crate::backend::tarot::{tarot_draw_card, tarot_get_status, tarot_save_ai_reading};
 use crate::backend::telemetry::{
     check_bitcoin, check_hardware, check_network, check_weather, fetch_english_tts_audio,
@@ -382,7 +385,11 @@ pub fn run() {
             live_app_history_count,
             live_app_rollback,
             live_app_open_folder,
-            update_app_snow_icon
+            update_app_snow_icon,
+            storage_scan_disk_usage,
+            storage_clean_category,
+            storage_delete_file,
+            storage_open_data_folder
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

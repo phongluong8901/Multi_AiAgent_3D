@@ -4,35 +4,65 @@
 
 | Lớp | Bài chính | Mở rộng | Tổng thẻ | Thêm đợt này | Nội dung tiêu biểu |
 |---:|---:|---:|---:|---:|---|
-| 1 | 15 | 42 | 57 | 6 | Giờ đúng, lịch tuần, định hướng và ghép hình |
-| 2 | 15 | 37 | 52 | 6 | Cộng trừ có nhớ, ước lượng, cân và đong nước |
-| 3 | 15 | 43 | 58 | 6 | Số đến 100 000, số La Mã, đọc giờ, bảng số liệu |
-| 4 | 17 | 58 | 75 | 6 | Làm tròn, góc, đường song song và biểu đồ cột |
-| 5 | 18 | 77 | 95 | 6 | Số thập phân, hỗn số và biểu đồ quạt |
-| 6 | 16 | 69 | 85 | 6 | Tập hợp, số thập phân có dấu và kiểm tra dữ liệu |
-| 7 | 17 | 69 | 86 | 6 | Hữu tỉ âm, căn bậc hai, trung trực và trọng tâm |
-| 8 | 21 | 104 | 125 | 6 | Đơn thức, đa thức, chọn mẫu và xu hướng |
-| 9 | 22 | 135 | 157 | 7 | Bất phương trình, phép quay và tần số ghép nhóm |
-| 10 | 34 | 213 | 247 | 6 | Sai số, giá trị ngoại lệ, sơ đồ cây |
-| 11 | 53 | 499 | 552 | 6 | Chiếu song song 3D, mốt, trung bình và tứ phân vị |
-| 12 | 76 | 541 | 617 | 6 | Bảng biến thiên, tiệm cận, so sánh độ phân tán |
-| Tổng | 319 | 1.887 | 2.206 | 73 | |
+| 1 | 31 | 81 | 112 | 4 | Tách số để qua chục |
+| 2 | 31 | 76 | 107 | 4 | Chắc chắn, có thể và không thể |
+| 3 | 36 | 97 | 133 | 25 | Giá trị hàng, làm tròn, góc vuông, đường tròn, bảng số liệu, phép thử |
+| 4 | 37 | 109 | 146 | 19 | Làm tròn, góc, đường vuông góc và song song, cột, kiểm đếm |
+| 5 | 34 | 116 | 150 | 4 | Tỉ lệ thành công qua hai đợt |
+| 6 | 34 | 117 | 151 | 13 | Chia hết, bội số và biểu đồ cột kép |
+| 7 | 34 | 118 | 152 | 4 | Đường trung trực và quỹ tích |
+| 8 | 41 | 170 | 211 | 6 | Biểu đồ và cực trị hình học |
+| 9 | 40 | 191 | 231 | 7 | Tần số tích lũy, dây và phương tích |
+| 10 | 52 | 263 | 315 | 7 | Tam thức bậc hai, đồ thị bắt tay |
+| 11 | 89 | 637 | 726 | 14 | Tứ phân vị, tổng rút gọn, HSG quốc gia |
+| 12 | 107 | 652 | 759 | 10 | Xác suất có điều kiện, lát cắt mặt cầu, IMO 2023 |
+| Tổng | 566 | 2.627 | 3.193 | 117 | |
 
-## Tra cứu phần bổ sung
+## Đối chiếu công thức, mở rộng và chứng minh
 
-Mở **Bộ lọc & Chủ đề → Củng cố kiến thức nền** để xem 36 bài mới theo thứ tự lớp. Có 72 ví dụ chính kèm tham số, 37 thẻ mở rộng kèm ví dụ trong lập luận. Cả 73 thẻ có mô hình tương tác và bài thay số tự chấm trong phần ôn công thức. Các bài sinh khi ôn được tính riêng với kho đề tĩnh.
+[Danh mục kiểm tra](scripts/math_core_sample.json) giữ cố định 10 mục cho mỗi lớp theo [chương trình môn Toán](https://congvienchuc.com/van-ban-phap-luat/chuong-trinh-gdpt-2018-mon-toan/). Mỗi dòng ghi lớp, chủ đề, mã bài và chỉ số thẻ mở rộng tính từ 0. [Bộ kiểm tra](scripts/test_math_core.cjs) tìm bài trong kho đang chạy, kiểm tra công thức, các bước giải và liên kết mô phỏng của cả hai thẻ. Một bài có thể phục vụ nhiều mục.
+
+Đợt này bổ sung 28 bài với 107 thẻ tự chấm và ba chuyên đề thi với 10 thẻ. Trong 117 thẻ có 114 chuỗi công thức mới sau khi bỏ khoảng trắng. Chẳng hạn cùng phép nhân có thể dùng để đếm cặp thẻ và để tính theo đơn vị chia trên trục biểu đồ. Mỗi trường hợp có mô hình và cách giải thích riêng.
+
+Mẫu đã có liên kết cho 120/120 mục. Lần rà trước tìm được 100/120 mục theo tiêu chí bài chính và thẻ mở rộng cùng chủ đề. Tỉ lệ trên mẫu không suy ra phần trăm của toàn bộ chương trình. Kiểm tra tự động không thể xác nhận một lời giải đúng cho mọi trường hợp chỉ từ một số ví dụ.
+
+## Chuyên đề nhiều bài toán
+
+Bộ lọc cùng tên có 100 bài chính và 445 thẻ mở rộng. Riêng đợt trước gồm 72 bài chính và 366 thẻ mở rộng, với 423 cách viết khác nhau trong số 438 thẻ.
+
+Mỗi chuyên đề dùng chung đối tượng hình học hoặc dữ liệu. Chọn công thức để thay phần được đánh dấu, phép đo hoặc phép tính. Mục giải tích dùng 16 họ hàm trên miền dương, với các mốc cách nhau để tránh mẫu bằng 0. Các bài về tâm cầu, mặt cắt, nguyên hàm và đếm hai cách có phần mở rộng ngoài chuẩn lớp.
+
+Phần hình đối chiếu [đa giác đều](https://mathworld.wolfram.com/RegularPolygon.html), [lăng trụ](https://mathworld.wolfram.com/Prism.html), [hình chóp](https://mathworld.wolfram.com/Pyramid.html) và [khối cụt](https://mathworld.wolfram.com/Frustum.html). Phần đếm đối chiếu [hệ số nhị thức](https://mathworld.wolfram.com/BinomialCoefficient.html). Tình huống, ví dụ và tham số được viết riêng cho ứng dụng.
+
+## Công thức thuận và đảo
+
+Chọn **Bộ lọc & Chủ đề → Công thức thuận và đảo** để xem 144 bài ứng dụng, 12 bài mỗi lớp. Mỗi bài có một công thức thuận, hai dạng tìm ngược và hai ví dụ chính. Các biến thể dùng lại hình của cùng tình huống. Mở **Ôn công thức** để làm bài thay số với dữ kiện mới.
+
+Lô này có 432 thẻ, gồm 355 cấu trúc biểu thức sau khi thay tên các đại lượng theo vai trò đầu vào và đầu ra. Riêng 144 bài thuận có 119 cấu trúc. Chưa rút gọn các biểu thức tương đương đại số. Ở tiểu học, công thức có chữ dùng để tóm tắt quy tắc, hai bài đảo cần căn bậc hai ở lớp 5 được xếp nâng cao.
+
+### Đối chiếu tài liệu
+
+Dưới công thức chính có liên kết đến tài liệu về kiến thức nền. Người biên soạn tự chọn tình huống, tham số, lớp và cách minh họa. Các bài toán ứng dụng và phép đảo có thể đi xa hơn ví dụ trong nguồn. Đây là các tài liệu tham khảo theo chủ đề, chưa đối sánh từng yêu cầu cần đạt.
+
+- Số và đo lường theo [Prealgebra 2e, chương 1](https://openstax.org/books/prealgebra-2e/pages/1-key-concepts), [chương 9](https://openstax.org/books/prealgebra-2e/pages/9-key-concepts) và [bảng hình học của Tiểu học Nguyễn Tri Phương](https://c1nguyentriphuong.badinh.edu.vn/UploadFile/Files/2021/12/tong_hop_kien_thuc_toan_5__1__93de7e1459.pdf).
+- Đối chiếu [công thức THCS](https://rdsic.edu.vn/blog/toan/cac-cong-thuc-toan-tu-lop-6-den-lop-9-phuong-phap-de-hieu-va-ap-dung-hieu-qua-vi-cb.html), [chuyển động tròn](https://openstax.org/books/algebra-and-trigonometry-2e/pages/7-key-equations) và [xác suất](https://openstax.org/books/introductory-statistics-2e/pages/3-formula-review).
+- [Calculus Volume 1, chương 3](https://openstax.org/books/calculus-volume-1/pages/3-key-equations) cho thương sai phân và vận tốc. [Chương 6](https://openstax.org/books/calculus-volume-1/pages/6-key-equations) cho khối lượng, công, lực, trọng tâm, đĩa và vỏ trụ.
+
+## Nhóm củng cố kiến thức nền
+
+Mở **Bộ lọc & Chủ đề → Củng cố kiến thức nền** để xem 36 bài theo thứ tự lớp. Có 72 ví dụ chính kèm tham số, 37 thẻ mở rộng kèm ví dụ trong lập luận. Cả 73 thẻ có mô hình tương tác và bài thay số tự chấm trong phần ôn công thức. Các bài sinh khi ôn được tính riêng với kho đề tĩnh.
 
 ## Chuyên đề thi chọn đội tuyển
 
-Trong mục Công thức, chọn lớp và tên chuyên đề. Mở danh sách công thức mở rộng, chọn **2 cách giải** rồi chuyển giữa hai phương pháp để xem cùng một hình. Những ví dụ giới hạn tham số chỉ giúp khảo sát. Mỗi kết luận tổng quát cần lập luận riêng.
+Ở lớp 11 và lớp 12, chọn chuyên đề trong mục Công thức. Bài đầu tiên của mỗi chuyên đề mới có lời giải ở tab Chứng minh. Các bài sau nằm trong danh sách mở rộng. Các thẻ có hai phương pháp hiện nút chuyển cách giải.
 
 | Lớp | Tên tìm kiếm | Nội dung và tài liệu đối chiếu |
 |---|---|---|
-| 11 | HSG quốc gia 2024–2025 | [Đề và đáp án ngày 1](https://cdn.thuvienphapluat.vn/uploads/DanLuat-BanAn/2024/TVBA/HSG_Toan.pdf), câu 1a, 1b, 2a và 2b |
-| 12 | IMO 2023 | [Đề chính thức](https://www.imo-official.org/assets/documents/problems/2023/2023_eng.pdf), P1, P4 và P5 |
-| 12 | IMO Shortlist 2023 | [Shortlist kèm lời giải](https://www.imo-official.org/assets/documents/problems/2023/IMO2023SL.pdf), A1, C1 và G1 |
+| 11 | HSG quốc gia 2024–2025 | [Đề và hướng dẫn chấm](https://cdn.thuvienphapluat.vn/uploads/DanLuat-BanAn/2024/TVBA/HSG_Toan.pdf), [ngày 1](https://gioitoan.org/de-thi/vmo/vmo-2025-ngay-1) và [ngày 2](https://gioitoan.org/de-thi/vmo/vmo-2025-ngay-2). Đã có 1a–b, 2a–b, 3a–b, 4a–b, 5a–b và 6. |
+| 12 | IMO 2023 | [Đề chính thức](https://www.imo-official.org/assets/documents/problems/2023/2023_eng.pdf). P1, P4, P5 nằm trong chuyên đề đầu. P2, P3 và P6 nằm trong chuyên đề mới. |
+| 12 | IMO Shortlist 2023 | [Shortlist kèm lời giải](https://www.imo-official.org/assets/documents/problems/2023/IMO2023SL.pdf). A1, C1, G1 có chuyên đề riêng. N1, G4, A6, A3, C3, G8 tương ứng P1–P6. |
 
-Đề được diễn đạt lại bằng tiếng Việt. Kho có 3 thẻ dẫn nhập và 10 câu hoặc ý thi mới. Hai thẻ Lagrange ở hai chuyên đề đều có cách hạ vô hạn và cách dùng mạng điểm nguyên, với phương pháp mặc định khác nhau.
+Số bài đã có theo các bộ đề này là 6/6 câu HSG quốc gia, 6/6 câu IMO và 9/30 bài Shortlist, tính cả sáu bài được chọn vào đề chính thức. Chưa bao gồm mọi năm hoặc mọi chuyên đề thi. Mười thẻ thi bổ sung có một hướng giải mỗi thẻ.
 
 ## Đọc chứng minh có định lý nền
 
@@ -43,18 +73,22 @@ Trong mục Công thức, chọn lớp và tên chuyên đề. Mở danh sách c
 
 ## Cách đọc số liệu
 
-- Mỗi bài chính có ít nhất một thẻ mở rộng. Có 2.145 chuỗi công thức khác nhau sau khi bỏ khoảng trắng. Các biểu thức khác nhau vẫn có thể tương đương toán học. 186 trường hợp ghép hàm để luyện đạo hàm và nguyên hàm được tính trong tổng số thẻ.
-- Ngoài 32 chuyên đề Olympic trước đây còn có 3 chuyên đề theo đề thi. Số thẻ ghi nhãn Olympic có cả bài nâng cao từng lớp và chưa xác nhận độ phủ toàn bộ đề quốc gia hoặc quốc tế.
-- Bộ kiểm tra so văn bản diễn giải sau khi chuẩn hóa Unicode và bỏ khoảng trắng, tách riêng 319 bài chính và 1.887 thẻ mở rộng. Cách này chưa phát hiện được lập luận tương đương viết lại bằng lời khác hay mọi sai sót logic.
-- Có 1.212 mô hình đăng ký theo khóa bài hoặc thẻ, 671 sơ đồ đang dùng và 323 thẻ dùng các bộ dựng khác. Bảy sơ đồ cũ còn trong kiểm thử hồi quy vì được thay thế bởi các mô hình chuyên biệt. Tổng số sơ đồ được kiểm thử là 678.
+- Mỗi bài chính có ít nhất một thẻ mở rộng. Có 3.114 chuỗi công thức khác nhau sau khi bỏ khoảng trắng. Các biểu thức khác nhau vẫn có thể tương đương toán học. 186 trường hợp ghép hàm để luyện đạo hàm và nguyên hàm được tính trong tổng số thẻ.
+- Ngoài 32 chuyên đề Olympic trước đây còn có 6 chuyên đề theo đề thi. Số thẻ ghi nhãn Olympic có cả bài nâng cao từng lớp và chưa xác nhận độ phủ toàn bộ đề quốc gia hoặc quốc tế.
+- Bộ kiểm tra so văn bản diễn giải sau khi chuẩn hóa Unicode và bỏ khoảng trắng, tách riêng 566 bài chính và 2.627 thẻ mở rộng. Cách này chưa phát hiện được lập luận tương đương viết lại bằng lời khác hay mọi sai sót logic.
+- Có 2.199 mô hình đăng ký theo khóa bài hoặc thẻ, 671 sơ đồ đang dùng và 323 thẻ dùng các bộ dựng khác. Bảy sơ đồ cũ còn trong kiểm thử hồi quy vì được thay thế bởi các mô hình chuyên biệt. Tổng số sơ đồ được kiểm thử là 678.
 
 ## Kiểm thử
 
-- Kiểm tra đủ 3 bài mới mỗi lớp, đối chiếu dữ kiện và kết quả giữa ví dụ với hình, kiểm tra 73 bài thay số và đếm độc lập 49 cấu hình rút bi. Trên Tauri, mở một bài và thẻ mở rộng ở từng lớp, kiểm tra cả bảng dấu khi thay tham số.
+- Đối chiếu 12.118 kết quả thuộc 107 thẻ mới. Kiểm tra độc lập các điều kiện hình học ở câu 3, 4 HSG và P2, P6 IMO. Đếm toàn bộ cách đặt trên bảng 3 × 3 và thử các mẫu ô cấm ở kích thước lớn hơn. Đối chiếu bất đẳng thức câu 6 trên 4.186 bộ ba không âm.
+- Kiểm tra 10.120 bộ tham số của 438 thẻ chuyên đề. Có 422 cây biểu thức khác nhau trước khi rút gọn đại số. Liệt kê ước số, đoạn thẳng và tập con để kiểm tra các tổng. Đối chiếu hình khối bằng bán kính tính từ góc ở tâm, kiểm tra Viète qua hai nghiệm, đạo hàm bằng sai phân và diện tích, thể tích bằng tổng trung điểm 2.048 khoảng.
+- Kiểm tra 38.685 tổ hợp tham số của 432 thẻ thuận và đảo trên các nấc thanh trượt. So khớp cách viết phép tính với cây biểu thức, kiểm tra khôi phục dữ kiện gốc và dùng đối chứng số học riêng cho một số mô hình. Việc khôi phục dữ kiện chưa chứng minh một mô hình đúng về mặt toán học.
+
+- Kiểm tra đủ 3 bài củng cố mỗi lớp, đối chiếu dữ kiện và kết quả giữa ví dụ với hình, kiểm tra 73 bài thay số và đếm độc lập 49 cấu hình rút bi. Trên Tauri, mở một bài và thẻ mở rộng ở từng lớp, kiểm tra cả bảng dấu khi thay tham số.
 
 - Đối chiếu 200 biểu diễn bốn bình phương, các góc và bán kính hỗn tiếp, khoảng cách tới đường Pascal, 310 cấu hình ngũ giác, nghiệm HSG trong miền đã cho, đường đi tam giác, các lượt lật ô và sai số tích phân Fourier.
 - Kiểm tra số học của 63 ví dụ đợt trước tại giá trị mặc định, kết quả bài ứng dụng ở bốn cấu hình biên, tính hữu hạn của tọa độ và các hệ thức hình học Simson, Euler.
-- Trên Tauri debug, kiểm tra thao tác chọn thẻ, chuyển cách giải, sửa tham số và các luồng liên kết Lab. Kết xuất 2.206 thẻ qua WebGL trong WebView2 ở tham số mặc định, kiểm tra nhóm đối tượng khác rỗng và ngữ cảnh đồ họa còn hoạt động. Bước này chưa xác minh nội dung sư phạm hay bố cục của từng khung hình.
+- Trên Tauri debug, kiểm tra thao tác chọn thẻ, chuyển cách giải, sửa tham số và các luồng liên kết Lab. Kết xuất 3.193 thẻ qua WebGL trong WebView2 ở tham số mặc định, kiểm tra nhóm đối tượng khác rỗng và ngữ cảnh đồ họa còn hoạt động. Bước này chưa xác minh nội dung sư phạm hay bố cục của từng khung hình.
 
 ## Kết nối Lab
 

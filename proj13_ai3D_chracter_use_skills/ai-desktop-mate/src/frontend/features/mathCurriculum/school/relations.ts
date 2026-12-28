@@ -3,6 +3,7 @@ import {parseExpression,evaluate,type Expr} from '../expression';
 import {focusSpec,register,type Axis} from '../sceneKit';
 import {digits,isolate,show,values,type Letters,type Variable} from './isolate';
 import {drawRelation,solidViews} from './visuals';
+import {specialInverse} from './specialInverses';
 import {catalog} from './catalog';
 
 type VariableInfo={name:string,label:string};
@@ -38,10 +39,12 @@ export function compute({source:r,target,expr}:Task,x:number,y:number){
   const z=evaluate(r.formula,{x,y});
   const env={x,y,z};
   const input=values(env);
-  const answer=evaluate(expr,{x:Number(input.x.replace(/[()]/g,'')),y:Number(input.y.replace(/[()]/g,'')),z:Number(input.z.replace(/[()]/g,''))});
-  const task=r.title+'. '+known(r,env,target)+'. Tìm '+r.info[target].label+'.';
+  const solved=evaluate(expr,{x,y,z:Number(digits(z))});
+  // Khử sai số biểu diễn khi khôi phục dữ kiện nguyên từ kết quả đã làm tròn.
+  const answer=Math.abs(solved-Math.round(solved))<1e-9?Math.round(solved):solved;
+  const task=r.title+'. '+r.why+' '+r.rule+' '+known(r,env,target)+'. Tìm '+r.info[target].label+'.';
   const label=r.letters[target];
-  const approx=Math.abs(answer-Number(digits(answer)))>0||!Number.isInteger(answer);
+  const approx=!Number.isInteger(answer)||(target!=='z'&&z!==Number(digits(z)));
   const explanation=label+' = '+show(expr,input,false)+(approx?' ≈ ':' = ')+digits(answer);
   return {task,explanation,answer,z};
 }
@@ -55,7 +58,7 @@ export function relationDrill(key:string){
 const geo=new Set(['rect','tri','ring','sector','right','chord','hyp','iso','frame','circle','box','cylinder','cone','pyramid','distance','slope','poly','parallel','ladder','chordPart','trap','arc','similar','vector','rotate','diag','tangent']);
 function build(r:Relation):MathLessonItem{
   const {id,title,grade,axes:[a,b],letters,info,formula,why,rule,view}=r;
-  const geoTopic=geo.has(view);
+  const geoTopic=geo.has(view)||['ellipse','hyperbola','parabola','prism','bend','angle','ring','border'].includes(view);
   const topics:MathTopicId[]=['relations'];
   if(solidViews.has(view))topics.push('space_3d');
   if(['tri','iso','hyp','right','ladder','similar'].includes(view))topics.push('triangle');
@@ -64,7 +67,7 @@ function build(r:Relation):MathLessonItem{
   if(['derivative','area','primitive','slopeAt'].includes(view))topics.push('calculus');
   const formulaTeX=letters.z+'='+show(formula,letters);
   const equation='$'+formulaTeX+'$';
-  const bounds=[a,b].map((p,i)=>p[0]+' từ '+p[1]+' đến '+p[2]+(p[4]!==1?' (bước '+p[4]+')':'')).join(', ');
+  const bounds=[a,b].map(p=>p[0]+' từ '+p[1]+' đến '+p[2]+(p[4]!==1?' (bước '+p[4]+')':'')).join(', ');
   const keys=new Set<string>();
   function wire(key:string,target:Variable,expr:Expr){
     if(keys.has(key))throw Error('Trùng biến thể '+key);
@@ -74,7 +77,7 @@ function build(r:Relation):MathLessonItem{
     register(key,a,b,(g,x,y)=>{
       const result=compute(t,x,y);
       drawRelation(g,r,target,x,y,result.z);
-      return [result.explanation,result.task];
+      return [result.explanation,known(r,{x,y,z:result.z},target)+'. Tìm '+r.info[target].label+'.'];
     },solidViews.has(view));
     return t;
   }
@@ -82,12 +85,13 @@ function build(r:Relation):MathLessonItem{
   const spec=focusSpec(id)!;
   const formulaSheet:MathFormulaEntry[]=[];
   for(const target of ['x','y'] as const){
-    const inverse=isolate(formula,target,letters);
-    if(!inverse)continue;
+    const inverse=isolate(formula,target,letters)??specialInverse(id,target);
+    if(!inverse)throw Error('Thiếu phép đảo '+id+' '+target);
     const name=title+' · Tìm '+info[target].label;
     const t=wire(id+'|'+name,target,inverse.expr);
     const sample=compute(t,a[3],b[3]);
-    formulaSheet.push({name,tex:letters[target]+'='+show(t.expr,letters),note:sample.task,level:'basic',
+    const extended=id==='rel-5-open'&&target==='x'||id==='rel-5-walk'&&target==='y';
+    formulaSheet.push({name,tex:letters[target]+'='+show(t.expr,letters),note:sample.task.slice(title.length+2),level:extended?'advanced':'basic',
       solution:{method:'Tách '+letters[target]+' từ hệ thức đã biết',requires:bounds,
         steps:[why+' '+equation+'.',...inverse.steps,sample.explanation+'. Thay lại vào hệ thức đầu để kiểm tra.']}});
   }
@@ -101,7 +105,7 @@ function build(r:Relation):MathLessonItem{
     examples:[[a[3],b[3]],[a[2],b[1]]].map(([x,y],i)=>{
       const s=compute(main,x,y);
       return {title:i?'Đổi dữ kiện':'Thay vào công thức',problem:s.task,substitutionTeX:s.explanation,
-        resultText:info.z.label+' ≈ '+digits(s.answer),presetParams:{x,y}};
+        resultText:info.z.label+(Number.isInteger(s.answer)?' = ':' ≈ ')+digits(s.answer),presetParams:{x,y}};
     })};
 }
 export const relationLessons=catalog.map(row=>build(read(row)));

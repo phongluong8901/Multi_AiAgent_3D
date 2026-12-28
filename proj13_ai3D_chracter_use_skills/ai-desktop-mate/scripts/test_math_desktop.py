@@ -1,5 +1,6 @@
 """Chạy thử Math qua WebView2 của bản Tauri debug, chỉ dùng máy cục bộ."""
 import os
+import sys
 from pathlib import Path
 import socket
 import subprocess
@@ -9,6 +10,37 @@ from urllib.request import urlopen
 
 from playwright.sync_api import sync_playwright
 
+def render_all(page):
+    tested=page.evaluate("""async()=>{
+      const root='/src/frontend/features/';
+      const {MasterMathSandbox3D}=await import(root+'masterMathSandbox.ts');
+      const {MASTER_MATH_LESSONS:L,getLessonFormulaSheet,resolveSubFormulaSim}=await import(root+'masterMathCurriculum.ts');
+      const wrap=document.createElement('div'),canvas=document.createElement('canvas');
+      wrap.style.cssText='position:fixed;left:-500px;top:0;width:360px;height:240px';
+      wrap.append(canvas);document.body.append(wrap);
+      const engine=new MasterMathSandbox3D(canvas);
+      let n=0;
+      try{
+        engine.resize();
+        for(const l of L){
+          const specs=[l,...getLessonFormulaSheet(l).map((e,i)=>resolveSubFormulaSim(l,e,i))];
+          for(const spec of specs){
+            // Dựng cả thẻ chính, hình rời rạc và các mô hình chuyên biệt.
+            const p=Object.fromEntries(spec.params.map(a=>[a.key,spec.preset?.[a.key]??a.defaultValue]));
+            const result=engine.renderLesson({...l,...spec},p);
+            if(/NaN|Infinity|WebGL|undefined/.test(JSON.stringify(result))||!engine.contentGroup.children.length)
+              throw Error(spec.sandboxVariant+' '+JSON.stringify(result));
+            engine.renderer.render(engine.scene,engine.camera);
+            if(++n%8===0)await new Promise(r=>setTimeout(r,4));
+          }
+        }
+        if(engine.renderer.getContext().isContextLost())throw Error('WebGL context lost');
+        return n;
+      }finally{engine.dispose();wrap.remove();}
+    }""")
+    assert tested>=3193
+    print('[PASS] WebView2 WebGL',tested)
+
 root = Path(__file__).resolve().parents[1]
 exe = root / 'src-tauri/target/debug/ai-desktop-mate.exe'
 assert exe.is_file(), 'Cần build Tauri debug trước'
@@ -16,8 +48,13 @@ with socket.socket() as sock:
     sock.bind(('127.0.0.1', 0))
     port = sock.getsockname()[1]
 endpoint = f'http://127.0.0.1:{port}'
-# Dùng lại Vite nếu đang chạy đúng bản mã trong workspace.
+# Kiểm tra luồng thao tác trên bản build tĩnh để tránh tải lại khi Vite cập nhật.
+dist='--dist-flows' in sys.argv
 try:
+    if dist:
+        assert (root/'dist/index.html').is_file(), 'Cần build trước khi thử bản tĩnh'
+        if '--render-only' in sys.argv:
+            raise ValueError('Kết xuất theo mã nguồn cần máy chủ dev')
     with urlopen('http://localhost:1420/src/frontend/features/mathCurriculum/linearSystem.ts?raw', timeout=3) as response:
         import json
         raw = response.read().decode().split('export default ',1)[1]
@@ -25,9 +62,15 @@ try:
         assert code.replace('\\r','') == (root/'src/frontend/features/mathCurriculum/linearSystem.ts').read_text(encoding='utf-8')
     server = None
 except OSError:
-    server = subprocess.Popen(['node', '--input-type=module', '-e', """
+    js_preview="""
+import {preview} from 'vite';
+const server=await preview({logLevel:'error',preview:{port:1420,strictPort:true,host:'localhost',open:false}});
+console.log('ready');
+process.stdin.resume();process.stdin.on('end',()=>{server.httpServer.close();process.exit()})"""
+    server = subprocess.Popen(['node', '--input-type=module', '-e', js_preview if dist else """
 import {createServer} from 'vite';
-const server=await createServer({logLevel:'error',server:{port:1420,strictPort:true,host:'localhost'}});
+// Giữ nguyên phiên thử khi các tệp khác trong workspace thay đổi.
+const server=await createServer({logLevel:'error',server:{port:1420,strictPort:true,host:'localhost',hmr:false,watch:null}});
 await server.listen();console.log('ready');
 process.stdin.resume();process.stdin.on('end',async()=>{await server.close();process.exit()})"""],
     cwd=root, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -51,13 +94,46 @@ try:
         page = ctx.pages[0] if ctx.pages else ctx.wait_for_event('page')
         print(page.url, browser.version,flush=True)
         page.on('pageerror',lambda e:print('[ERROR]', e))
+        page.on('framenavigated',lambda frame:print('[INFO] WebView2 navigation',frame.url[:60]) if frame==page.main_frame else None)
         page.wait_for_selector('#dock-btn-master-math', state='attached',timeout=60000)
+        if dist and server is None:
+            # Chỉ phục vụ dist cho WebView thử, không thay đổi Vite người dùng đang chạy.
+            from urllib.parse import urlsplit, unquote
+            folder=(root/'dist').resolve()
+            def built_asset(route):
+                name=unquote(urlsplit(route.request.url).path).lstrip('/') or 'index.html'
+                asset=(folder/name).resolve()
+                if not asset.is_relative_to(folder) or not asset.is_file():
+                    route.fulfill(status=404,body='Not found')
+                else:
+                    route.fulfill(path=asset)
+            page.route('http://localhost:1420/**',built_asset)
+            page.reload(wait_until='domcontentloaded',timeout=60000)
+            page.wait_for_selector('#dock-btn-master-math',state='attached',timeout=60000)
         page.wait_for_function('!!window.__TAURI_INTERNALS__')
         print('WebView2',page.url,flush=True)
-        page.wait_for_timeout(2400)
-        page.evaluate("window.dispatchEvent(new Event('duck-open-master-math'))")
+        if '--render-only' in sys.argv:
+            render_all(page)
+            sys.exit(0)
+        # Khi Vite tải lại WebView trong lúc khởi động, sự kiện cũ bị mất.
+        # Chỉ gửi lại khi cửa sổ vẫn đóng, và chỉ thử lại khi chưa thao tác bài học.
         modal = page.locator('#master-math-modal')
-        modal.wait_for(state='visible',timeout=20000)
+        from playwright.sync_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeout
+        deadline=time.monotonic()+60
+        while True:
+            try:
+                page.locator('#dock-btn-master-math').wait_for(state='attached',timeout=5000)
+                page.wait_for_load_state('domcontentloaded',timeout=5000)
+                if not modal.is_visible():
+                    page.evaluate("window.dispatchEvent(new Event('duck-open-master-math'))")
+                modal.wait_for(state='visible',timeout=4000)
+                page.wait_for_timeout(600)
+                if modal.is_visible(): break
+            except PlaywrightError as exc:
+                if not isinstance(exc,PlaywrightTimeout) and 'context was destroyed' not in str(exc):
+                    raise
+            if time.monotonic()>deadline:
+                raise RuntimeError('WebView2 chưa mở được Math sau 60 giây')
         def ck(sel):
             page.locator(sel).first.click(timeout=18000)
             page.wait_for_timeout(250)
@@ -68,6 +144,11 @@ try:
                 modal.wait_for(state='visible',timeout=5000)
                 page.wait_for_timeout(200)
             page.screenshot(path=str(Path(tempfile.gettempdir())/('math-desktop-'+key+'.png')))
+        # Đợi WebView nạp xong các mô-đun trước khi thao tác, kể cả lần khởi động lạnh.
+        page.locator('[data-mm-tier=middle]').first.wait_for(state='attached', timeout=60000)
+        if not modal.is_visible():
+            page.evaluate("window.dispatchEvent(new Event('duck-open-master-math'))")
+            modal.wait_for(state='visible',timeout=20000)
         ck('[data-mm-tier=middle]')
         ck('[data-mm-grade="9"]')
         page.locator('#mm-lesson-select').select_option('g9-alg-cramer')
@@ -110,6 +191,64 @@ try:
             if page.locator('#btn-mm-toggle-sheet').get_attribute('aria-expanded')!='true':
                 ck('#btn-mm-toggle-sheet')
             ck(f'[data-mm-sheet-sim="{index}"]')
+        def check_study(grade):
+            headline=page.locator('#mm-live-headline')
+            subject=['queue','calendar','matches','tiling','midpoints','divisors',
+                     'prism3','pyramid4','tangents','pascal','sloperoot','arearoot'][grade-1]
+            current=f'study-{grade}-{subject}'
+            page.locator('#mm-lesson-select').select_option(current)
+            assert page.locator('#mm-relation-source a').get_attribute('href').startswith('https://')
+            initial=headline.inner_text()
+            show_formula(current,4 if grade==12 else 0)
+            assert initial!=headline.inner_text(), (current,initial)
+            if grade in (1,6,8,10,12): shot('study-'+str(grade))
+            if grade==12:
+                change('y',3)
+                assert '10.6029' in headline.inner_text(), headline.inner_text()
+            slug=['bridge','possibility','nearest','orthogonal','relative','digitsMod',
+                  'equidistant','compare','frequency','discriminant','quartiles','conditional'][grade-1]
+            current=f'study-{grade}-{slug}'
+            page.locator('#mm-lesson-select').select_option(current)
+            main=headline.inner_text()
+            if grade==3:
+                assert main.endswith('300'), main
+                change('y',50)
+                assert headline.inner_text().endswith('400'), headline.inner_text()
+            show_formula(current,0)
+            assert main!=headline.inner_text() and headline.inner_text().strip(), current
+            if grade==11:
+                show_formula('contest-vmo-geometry',0)
+                assert 'TU' in headline.inner_text(),headline.inner_text()
+                show_formula('contest-vmo-algebra',1)
+                assert '9 = 0' in headline.inner_text(),headline.inner_text()
+            if grade==12:
+                assert 'P(A | B)' in main and main.endswith('0.583333'),main
+                assert 'P(B | A)' in headline.inner_text() and headline.inner_text().endswith('0.7')
+                page.locator('#mm-lesson-select').select_option(current)
+                change('y',3)
+                equal=headline.inner_text()
+                assert 'P(A | B)' in equal and equal.endswith('0.7'),equal
+                show_formula('contest-imo-2023',0)
+                assert 'P(2)' in headline.inner_text(),headline.inner_text()
+                show_formula('contest-imo-2023',1)
+                assert 'UV =' in headline.inner_text(),headline.inner_text()
+                shot('imo-six')
+        if '--contest-only' in sys.argv:
+            ck('[data-mm-grade="11"]')
+            check_study(11)
+            ck('[data-mm-grade="12"]')
+            check_study(12)
+            print('[PASS] HSG and IMO on WebView2')
+            sys.exit(0)
+        if '--studies-only' in sys.argv:
+            ck('[data-mm-tier=primary]')
+            for grade in range(1,13):
+                if grade==6: ck('[data-mm-tier=middle]')
+                if grade==10: ck('[data-mm-tier=high]')
+                ck(f'[data-mm-grade="{grade}"]')
+                check_study(grade)
+                print('[PASS] Study',grade)
+            sys.exit(0)
         def show_proof(lesson,index,button,fragment):
             page.locator('#mm-lesson-select').select_option(lesson)
             if page.locator('#btn-mm-toggle-sheet').get_attribute('aria-expanded')!='true':
@@ -127,11 +266,11 @@ try:
             drawer=page.locator('.mm-sheet-proof-drawer:visible').last
             active=drawer.locator('[data-mm-method]:visible')
             first=active.inner_text()
-            drawer.locator('[data-mm-path="1"]').click(timeout=5000)
+            drawer.locator('[data-mm-path="1"]').click(timeout=20000)
             assert active.inner_text()!=first
             assert active.get_attribute('data-mm-method')=='1'
             assert drawer.locator('[data-mm-path="1"]').get_attribute('aria-pressed')=='true'
-            drawer.locator('[data-mm-path="0"]').click(timeout=5000)
+            drawer.locator('[data-mm-path="0"]').click(timeout=20000)
             assert active.inner_text()==first
         ck('[data-mm-grade="10"]')
         show_proof('imo-geo-nine-point-feuerbach',2,'Chứng minh','Heron')
@@ -247,6 +386,7 @@ try:
             ]
             for grade,(slug,primary,extra) in enumerate(examples,1):
                 print('[TEST] School', grade,slug)
+                relation=['line','pack','meter','angle','trap','event','prism','ladder','chord','ellipse','log','disk'][grade-1]
                 if grade==6: ck('[data-mm-tier=middle]')
                 if grade==10: ck('[data-mm-tier=high]')
                 ck(f'[data-mm-grade="{grade}"]')
@@ -263,6 +403,17 @@ try:
                 show_formula(lesson,0)
                 assert extra in headline.inner_text(), (lesson,headline.inner_text())
                 assert page.locator('#mm-variation').is_hidden()
+                link=f'rel-{grade}-{relation}'
+                page.locator('#mm-lesson-select').select_option(link)
+                assert page.locator('#mm-relation-source a').get_attribute('href').startswith('https://')
+                straight=headline.inner_text()
+                show_formula(link,0)
+                first=headline.inner_text()
+                show_formula(link,1)
+                second=headline.inner_text()
+                assert len({straight,first,second})==3,(link,straight,first,second)
+                if grade in (9,12): shot('relation-'+str(grade))
+                check_study(grade)
             print('[PASS] 12 school grades, linked extensions and cubic parameters')
         check_school()
         ck('[data-mm-grade="11"]')
@@ -381,35 +532,8 @@ try:
         assert page.locator('#ml-saved').is_disabled()
         assert entry.input_value()=='2*(x+1)*(x-1)=0'
         print('[PASS] Exact arithmetic and saved entry removal')
-        tested=page.evaluate("""async()=>{
-          const root='/src/frontend/features/';
-          const {MasterMathSandbox3D}=await import(root+'masterMathSandbox.ts');
-          const {MASTER_MATH_LESSONS:L,getLessonFormulaSheet,resolveSubFormulaSim}=await import(root+'masterMathCurriculum.ts');
-          const wrap=document.createElement('div'),canvas=document.createElement('canvas');
-          wrap.style.cssText='position:fixed;left:-500px;top:0;width:360px;height:240px';
-          wrap.append(canvas);document.body.append(wrap);
-          const engine=new MasterMathSandbox3D(canvas);
-          let n=0;
-          try{
-            engine.resize();
-            for(const l of L){
-              const specs=[l,...getLessonFormulaSheet(l).map((e,i)=>resolveSubFormulaSim(l,e,i))];
-              for(const spec of specs){
-                // Dựng cả thẻ chính, hình rời rạc và các mô hình chuyên biệt.
-                const p=Object.fromEntries(spec.params.map(a=>[a.key,spec.preset?.[a.key]??a.defaultValue]));
-                const result=engine.renderLesson({...l,...spec},p);
-                if(/NaN|Infinity|WebGL|undefined/.test(JSON.stringify(result))||!engine.contentGroup.children.length)
-                  throw Error(spec.sandboxVariant+' '+JSON.stringify(result));
-                engine.renderer.render(engine.scene,engine.camera);
-                if(++n%12===0)await new Promise(r=>setTimeout(r,0));
-              }
-            }
-            if(engine.renderer.getContext().isContextLost())throw Error('WebGL context lost');
-            return n;
-          }finally{engine.dispose();wrap.remove();}
-        }""")
-        assert tested>=2206
-        print('[PASS] WebView2 WebGL',tested)
+        if not dist and '--flows-only' not in sys.argv:
+            render_all(page)
         print('[PASS] Tauri WebView2')
 finally:
     if app and app.poll() is not None:

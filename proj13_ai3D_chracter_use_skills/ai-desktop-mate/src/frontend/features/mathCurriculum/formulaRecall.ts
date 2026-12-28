@@ -4,6 +4,7 @@ import { renderMathTeX } from './mathRender';
 import { discreteRow } from './discreteModels';
 import { calculationSpec } from './formulaSimResolver';
 import { evaluate, parseExpression, numericAnswer } from './expression';
+import { relationDrill } from './school/relations';
 import { schoolDrill } from './school/lesson';
 import { recordPractice } from './studyMemory';
 
@@ -22,7 +23,8 @@ export function formulaDeck(lessons:MathLessonItem[]):Item[] {
 // Bài thay số lấy dữ kiện từ chính mô hình, không gửi đề cho dịch vụ bên ngoài.
 export function numericDrill(card:Item){
   const {lesson,idx,name}=card;
-  const custom=schoolDrill(idx===-1?lesson.id:lesson.id+'|'+name);
+  const key=idx===-1?lesson.id:lesson.id+'|'+name;
+  const custom=schoolDrill(key)??relationDrill(key);
   if(custom)return custom;
   if(idx>=0&&getLessonFormulaSheet(lesson)[idx]?.derivation)return null;
   const sim=idx<0?(lesson.exampleModel??lesson):calculationSpec(lesson,getLessonFormulaSheet(lesson)[idx],idx);

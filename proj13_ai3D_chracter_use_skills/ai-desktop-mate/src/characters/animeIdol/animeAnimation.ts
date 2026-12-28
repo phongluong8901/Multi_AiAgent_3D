@@ -203,18 +203,23 @@ export function animateAnimeIdol(elapsed: number, _delta: number, lerpRate: numb
     lerpRot(rigRightArm, 'x', 0.8, lerpRate);
     lerpRot(rigLeftLeg, 'x', -0.5, lerpRate);
     lerpRot(rigRightLeg, 'x', -0.5, lerpRate);
-  } else if (appState.state === 'SWIMMING') {
-    const kick = Math.sin(elapsed * 10);
-    const stroke = Math.sin(elapsed * 4.5);
-    rigHips.position.y = THREE.MathUtils.lerp(rigHips.position.y, 48 + Math.sin(elapsed * 4) * 3, lerpRate);
-    lerpRot(rigTorso, 'x', 0.45, lerpRate);
-    lerpRot(rigTorso, 'z', Math.sin(elapsed * 2) * 0.08, lerpRate);
-    lerpRot(rigLeftArm, 'x', stroke * 0.6 - 0.4, lerpRate);
-    lerpRot(rigRightArm, 'x', -stroke * 0.6 - 0.4, lerpRate);
-    lerpRot(rigLeftArm, 'z', 0.5, lerpRate);
-    lerpRot(rigRightArm, 'z', -0.5, lerpRate);
-    lerpRot(rigLeftLeg, 'x', kick * 0.35 - 0.3, lerpRate);
-    lerpRot(rigRightLeg, 'x', -kick * 0.35 - 0.3, lerpRate);
+  } else if (appState.state === 'SWIMMING' || appState.state === 'AIR_SWIMMING') {
+    const isAir = appState.state === 'AIR_SWIMMING';
+    const kick = Math.sin(elapsed * (isAir ? 12.4 : 10));
+    const stroke = Math.sin(elapsed * (isAir ? 5.6 : 4.5));
+    rigHips.position.y = THREE.MathUtils.lerp(
+      rigHips.position.y,
+      (isAir ? 62 : 48) + Math.sin(elapsed * 4) * (isAir ? 5 : 3),
+      lerpRate
+    );
+    lerpRot(rigTorso, 'x', isAir ? 0.68 : 0.45, lerpRate);
+    lerpRot(rigTorso, 'z', Math.sin(elapsed * (isAir ? 3.5 : 2)) * (isAir ? 0.12 : 0.08), lerpRate);
+    lerpRot(rigLeftArm, 'x', stroke * 0.65 - 0.55, lerpRate);
+    lerpRot(rigRightArm, 'x', -stroke * 0.65 - 0.55, lerpRate);
+    lerpRot(rigLeftArm, 'z', 0.55, lerpRate);
+    lerpRot(rigRightArm, 'z', -0.55, lerpRate);
+    lerpRot(rigLeftLeg, 'x', kick * (isAir ? 0.48 : 0.35) - (isAir ? 0.42 : 0.3), lerpRate);
+    lerpRot(rigRightLeg, 'x', -kick * (isAir ? 0.48 : 0.35) - (isAir ? 0.42 : 0.3), lerpRate);
   } else if (appState.state === 'FISHING') {
     rigHips.position.y = THREE.MathUtils.lerp(rigHips.position.y, 58, lerpRate);
     lerpRot(rigTorso, 'x', -0.2, lerpRate);

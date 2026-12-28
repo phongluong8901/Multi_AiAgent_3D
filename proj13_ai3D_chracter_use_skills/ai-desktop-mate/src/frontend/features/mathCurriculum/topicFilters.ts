@@ -14,6 +14,8 @@ export interface MathTopicFilterSpec {
 
 export const MATH_TOPIC_FILTERS: MathTopicFilterSpec[] = [
   { id: 'all', label: 'Theo Lớp (1-12)', group: 'mode' },
+  { id: 'investigation', label: 'Chuyên đề nhiều bài toán', group: 'method' },
+  { id: 'relations', label: 'Công thức thuận và đảo', group: 'method' },
   { id: 'school_basics', label: 'Củng cố kiến thức nền', group: 'method' },
   { id: 'triangle', label: 'Hình Tam Giác', group: 'shape' },
   { id: 'circle', label: 'Hình Tròn', group: 'shape' },

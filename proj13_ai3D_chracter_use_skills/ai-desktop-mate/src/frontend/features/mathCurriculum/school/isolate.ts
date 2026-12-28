@@ -16,7 +16,10 @@ export function show(t:Expr,names:Letters,tex=true,parent=0):string{
     if(op==='sqrt')return tex?'\\sqrt{'+sub(a)+'}':'√('+sub(a)+')';
     if(op==='neg')body='−'+sub(a,3);
     else return op+'('+sub(a)+')';
-  }else if(op==='/'&&tex)return '\\frac{'+sub(a)+'}{'+sub(b)+'}';
+  }else if(op==='/'&&tex){
+    const fraction='\\frac{'+sub(a)+'}{'+sub(b)+'}';
+    return parent>=4?'('+fraction+')':fraction;
+  }
   else if(op==='^')body=sub(a,5)+(tex?'^{'+sub(b)+'}':'^('+sub(b)+')');
   else body=sub(a,p)+({'*':' × ','/':' ÷ ','-':' − ','+':' + '}[op]??op)+sub(b,p+Number(op==='-'||op==='/'));
   return p<parent?'('+body+')':body;

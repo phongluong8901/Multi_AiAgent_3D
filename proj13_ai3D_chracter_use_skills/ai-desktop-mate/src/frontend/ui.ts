@@ -1,10 +1,21 @@
 import { invoke } from '@tauri-apps/api/core';
 import './styles/desktopUpgrade.css';
 import './styles/app-theme.css';
-import { initAppTheme } from './features/appTheme';
+import { applyAppTheme, getResolvedAppTheme, initAppTheme } from './features/appTheme';
 import { initWindowReader } from './features/windowReader';
 import { initStudioSearch } from './features/studioSearch';
 import { organizeDock } from './features/organizeDock';
+import { initDockConfigUi } from './features/dockConfigUi';
+import {
+  initCommandPaletteUi,
+  isCommandPaletteOpen,
+  toggleCommandPalette,
+} from './features/commandPaletteUi';
+import {
+  initAccessoriesModalUi,
+  isAccessoriesModalOpen,
+  toggleAccessoriesModal,
+} from './features/accessoriesModalUi';
 import { listen } from '@tauri-apps/api/event';
 import { registerHeartbeatTask } from '../core/heartbeat';
 import type { EnglishVocabItem } from '../core/types';
@@ -185,6 +196,57 @@ function isBookStudioModalOpen(): boolean {
 function getBookStudioHitboxRects() {
   return bookStudioUiMod ? bookStudioUiMod.getBookStudioHitboxRects() : [];
 }
+
+let storageManagerUiMod: typeof import('./features/storageManagerUi') | null = null;
+let storageManagerInitPromise: Promise<typeof import('./features/storageManagerUi')> | null = null;
+function ensureStorageManagerUi() {
+  if (storageManagerUiMod) return Promise.resolve(storageManagerUiMod);
+  if (!storageManagerInitPromise) {
+    storageManagerInitPromise = import('./features/storageManagerUi').then((m) => {
+      storageManagerUiMod = m;
+      m.initStorageManagerUi({
+        syncHitboxToRust,
+        speakMessage,
+        onBeforeOpen: () => closeOtherPopupModals('storage'),
+      });
+      return m;
+    });
+  }
+  return storageManagerInitPromise;
+}
+function isStorageManagerModalOpen(): boolean {
+  return storageManagerUiMod ? storageManagerUiMod.isStorageManagerOpen() : false;
+}
+function toggleStorageManagerModal(force?: boolean) {
+  void ensureStorageManagerUi().then((m) => m.toggleStorageManager(force));
+}
+
+let headAvatarUiMod: typeof import('./features/headAvatarStudioUi') | null = null;
+let headAvatarInitPromise: Promise<typeof import('./features/headAvatarStudioUi')> | null = null;
+function ensureHeadAvatarStudioUi() {
+  if (headAvatarUiMod) return Promise.resolve(headAvatarUiMod);
+  if (!headAvatarInitPromise) {
+    headAvatarInitPromise = import('./features/headAvatarStudioUi').then((m) => {
+      headAvatarUiMod = m;
+      m.initHeadAvatarStudioUi({
+        syncHitboxToRust,
+        speakMessage,
+        onBeforeOpen: () => closeOtherPopupModals('head_avatar'),
+      });
+      return m;
+    });
+  }
+  return headAvatarInitPromise;
+}
+function isHeadAvatarStudioModalOpen(): boolean {
+  return headAvatarUiMod ? headAvatarUiMod.isHeadAvatarStudioOpen() : false;
+}
+function isFloatingHeadAvatarOpen(): boolean {
+  return headAvatarUiMod ? headAvatarUiMod.isFloatingHeadButtonVisible() : false;
+}
+function toggleHeadAvatarStudioModal(force?: boolean) {
+  void ensureHeadAvatarStudioUi().then((m) => m.toggleHeadAvatarStudio(force));
+}
 import { appState } from '../core/state';
 import { applyRendererEcoQuality } from '../core/scene';
 import {
@@ -291,6 +353,9 @@ import {
   triggerSpin,
   triggerStartSwimming,
   triggerStopSwimming,
+  isAirSwimActive,
+  stopAirSwim,
+  triggerAirSwim,
   triggerWindowSwing,
   triggerWindowPaperCrash,
   triggerHulkRageMode,
@@ -339,6 +404,9 @@ import {
   triggerRealMicroDuckSkill,
   triggerRealOrionSkill,
   equipAccessory3D,
+  toggleAccessorySlot3D,
+  clearAccessorySlot3D,
+  isAccessoryEquipped,
   restoreSavedAccessory3D,
   rigRoot,
 } from '../characters/characterRig';
@@ -627,6 +695,7 @@ export let speechBubble!: HTMLDivElement;
 export let chatDialogPanel!: HTMLElement;
 export let companionDock!: HTMLDivElement;
 export let studioPanel!: HTMLDivElement;
+export let characterStudioPanel!: HTMLDivElement;
 export let longMemoryPanel!: HTMLElement;
 export let notificationPanel!: HTMLDivElement;
 export let p2pArenaPanel!: HTMLDivElement;
@@ -732,8 +801,10 @@ let dockBtnRight!: HTMLButtonElement;
 let dockBtnPcControl!: HTMLButtonElement;
 let dockBtnMiniScreen!: HTMLButtonElement;
 let dockBtnStudio!: HTMLButtonElement;
+let dockBtnCharacter!: HTMLButtonElement;
 let dockBtnEdgePeek!: HTMLButtonElement;
 let btnCloseStudio!: HTMLButtonElement;
+let btnCloseCharacterStudio!: HTMLButtonElement;
 let presetBuiltin!: HTMLButtonElement;
 let presetMicroduckRl!: HTMLButtonElement;
 let presetOrionIk!: HTMLButtonElement;
@@ -983,10 +1054,13 @@ function bindDomRefs() {
   dockBtnPcControl = document.getElementById('dock-btn-pc-control') as HTMLButtonElement;
   dockBtnMiniScreen = document.getElementById('dock-btn-mini-screen') as HTMLButtonElement;
   dockBtnStudio = document.getElementById('dock-btn-studio') as HTMLButtonElement;
+  dockBtnCharacter = document.getElementById('dock-btn-character') as HTMLButtonElement;
   dockBtnEdgePeek = document.getElementById('dock-btn-edge-peek') as HTMLButtonElement;
 
   studioPanel = document.getElementById('studio-panel') as HTMLDivElement;
+  characterStudioPanel = document.getElementById('character-studio-panel') as HTMLDivElement;
   btnCloseStudio = document.getElementById('btn-close-studio') as HTMLButtonElement;
+  btnCloseCharacterStudio = document.getElementById('btn-close-character-studio') as HTMLButtonElement;
   presetBuiltin = document.getElementById('preset-builtin') as HTMLButtonElement;
   presetMicroduckRl = document.getElementById('preset-microduck-rl') as HTMLButtonElement;
   presetOrionIk = document.getElementById('preset-orion-ik') as HTMLButtonElement;
@@ -1085,13 +1159,17 @@ function bindDomRefs() {
   containerNotifHistory = document.getElementById('container-notif-history') as HTMLDivElement;
 
   tabBtnStudioSystem = document.getElementById('tab-btn-studio-system') as HTMLButtonElement;
+  const tabBtnStudioDock = document.getElementById('tab-btn-studio-dock') as HTMLButtonElement | null;
   tabBtnStudioAvatar = document.getElementById('tab-btn-studio-avatar') as HTMLButtonElement;
   tabBtnStudioPhysics = document.getElementById('tab-btn-studio-physics') as HTMLButtonElement;
   tabBtnStudioLlm = document.getElementById('tab-btn-studio-llm') as HTMLButtonElement;
   studioTabSystem = document.getElementById('studio-tab-system') as HTMLDivElement;
+  const studioTabDock = document.getElementById('studio-tab-dock') as HTMLDivElement | null;
   studioTabAvatar = document.getElementById('studio-tab-avatar') as HTMLDivElement;
   studioTabPhysics = document.getElementById('studio-tab-physics') as HTMLDivElement;
   studioTabLlm = document.getElementById('studio-tab-llm') as HTMLDivElement;
+  void tabBtnStudioDock;
+  void studioTabDock;
   chkCfgVoiceTts = document.getElementById('chk-cfg-voice-tts') as HTMLInputElement;
   chkCfgEnglishVoice = document.getElementById('chk-cfg-english-voice') as HTMLInputElement;
   btnToggleChatSide = document.getElementById('btn-toggle-chat-side') as HTMLButtonElement;
@@ -1303,6 +1381,7 @@ export function speakMessage(msg: string) {
   }
   syncAutoMoodFromReply(msg);
   appState.speechLipSyncTimer = Math.min(2.6, Math.max(0.9, msg.length * 0.032));
+  window.dispatchEvent(new CustomEvent('duck-speech-lipsync', { detail: { text: msg } }));
   updateUiPosition();
 
   if (!isDuckVoiceMuted() && appState.isBubbleVisible) {
@@ -1397,6 +1476,7 @@ export function toggleEdgePeekMode(forceState?: boolean): string {
     toggleChatVisibility(false);
     toggleWorkspaceModal(false);
     toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     toggleLongMemoryModal(false);
     toggleNotificationModal(false);
     toggleP2pArenaModal(false);
@@ -1871,20 +1951,58 @@ function syncStudioAvatarActiveUi() {
 }
 
 function syncStudioCostumeActiveUi() {
-  const cur = appState.activeAccessory || 'none';
-  const curMeta = getAccessoryCatalogItem(cur);
+  const head = appState.activeHeadAccessory || 'none';
+  const back = appState.activeBackAccessory || 'none';
+  const feet = appState.activeFeetAccessory || 'none';
+  const costume = appState.activeCostume || 'none';
+  const parts: string[] = [];
+  if (costume !== 'none') parts.push(getAccessoryCatalogItem(costume).shortLabel);
+  if (head !== 'none') parts.push(getAccessoryCatalogItem(head).shortLabel);
+  if (back !== 'none') parts.push(getAccessoryCatalogItem(back).shortLabel);
+  if (feet !== 'none') parts.push(getAccessoryCatalogItem(feet).shortLabel);
+
   const sysBadge = document.getElementById('studio-sys-costume-badge');
   if (sysBadge) {
-    sysBadge.textContent = cur === 'none' ? '[Mặc định]' : `[${curMeta.shortLabel}]`;
+    sysBadge.textContent = parts.length === 0 ? '[Mặc định]' : `[${parts.join(' + ')}]`;
   }
-  document.getElementById('btn-costume-captain')?.classList.toggle('active', cur === 'captain_america');
-  document.getElementById('btn-costume-thor')?.classList.toggle('active', cur === 'thor');
-  document.getElementById('btn-costume-spiderman')?.classList.toggle('active', cur === 'spiderman');
-  document.getElementById('btn-costume-ironman')?.classList.toggle('active', cur === 'ironman');
-  document.getElementById('btn-costume-santa')?.classList.toggle('active', cur === 'santa_claus');
-  document.getElementById('btn-costume-none')?.classList.toggle('active', cur === 'none');
+
+  const slotHeadEl = document.getElementById('slot-val-head');
+  if (slotHeadEl) {
+    slotHeadEl.textContent =
+      head !== 'none'
+        ? getAccessoryCatalogItem(head).shortLabel
+        : costume !== 'none'
+          ? getAccessoryCatalogItem(costume).shortLabel
+          : 'Trống';
+  }
+  const slotBackEl = document.getElementById('slot-val-back');
+  if (slotBackEl) {
+    slotBackEl.textContent = back !== 'none' ? getAccessoryCatalogItem(back).shortLabel : 'Trống';
+  }
+  const slotFeetEl = document.getElementById('slot-val-feet');
+  if (slotFeetEl) {
+    slotFeetEl.textContent =
+      feet !== 'none'
+        ? getAccessoryCatalogItem(feet).shortLabel
+        : appState.microduckRollersMode
+          ? 'Patin'
+          : 'Phẳng';
+  }
+  document.getElementById('btn-slot-clear-head')?.classList.toggle('active', head !== 'none');
+  document.getElementById('btn-slot-clear-back')?.classList.toggle('active', back !== 'none');
+  document
+    .getElementById('btn-slot-toggle-feet')
+    ?.classList.toggle('active', appState.microduckRollersMode || feet !== 'none');
+
+  document.getElementById('btn-costume-captain')?.classList.toggle('active', costume === 'captain_america');
+  document.getElementById('btn-costume-thor')?.classList.toggle('active', costume === 'thor');
+  document.getElementById('btn-costume-spiderman')?.classList.toggle('active', costume === 'spiderman');
+  document.getElementById('btn-costume-ironman')?.classList.toggle('active', costume === 'ironman');
+  document.getElementById('btn-costume-santa')?.classList.toggle('active', costume === 'santa_claus');
+  document.getElementById('btn-costume-none')?.classList.toggle('active', parts.length === 0);
   document.querySelectorAll<HTMLButtonElement>('.studio-acc-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.equipAccessory === cur);
+    const id = btn.dataset.equipAccessory as AccessoryType | undefined;
+    btn.classList.toggle('active', Boolean(id && isAccessoryEquipped(id)));
   });
 }
 
@@ -2438,6 +2556,7 @@ export async function refreshDesktopIconsSelect() {
 function closeOtherPopupModals(
   except?:
     | 'studio'
+    | 'character'
     | 'memory'
     | 'notif'
     | 'p2p'
@@ -2452,9 +2571,13 @@ function closeOtherPopupModals(
     | 'dropzone'
     | 'mastermath'
     | 'books'
+    | 'storage'
+    | 'head_avatar'
+    | 'accessories'
     | 'wheel'
 ) {
   if (except !== 'wheel' && luckyWheel && !luckyWheel.el.hidden) closeWheel();
+  if (except !== 'accessories' && isAccessoriesModalOpen()) toggleAccessoriesModal(false);
   if (except !== 'workspace' && except !== 'toolforge' && isWorkspaceModalOpen()) {
     toggleWorkspaceModal(false);
   }
@@ -2465,6 +2588,11 @@ function closeOtherPopupModals(
     appState.isStudioOpen = false;
     if (studioPanel) studioPanel.style.display = 'none';
     if (dockBtnStudio) dockBtnStudio.classList.remove('active');
+  }
+  if (except !== 'character') {
+    appState.isCharacterStudioOpen = false;
+    if (characterStudioPanel) characterStudioPanel.style.display = 'none';
+    if (dockBtnCharacter) dockBtnCharacter.classList.remove('active');
   }
   if (except !== 'memory') {
     appState.isLongMemoryOpen = false;
@@ -2513,6 +2641,12 @@ function closeOtherPopupModals(
   if (except !== 'books' && isBookStudioModalOpen()) {
     toggleBookStudioModal(false);
   }
+  if (except !== 'storage' && isStorageManagerModalOpen()) {
+    storageManagerUiMod?.toggleStorageManager(false);
+  }
+  if (except !== 'head_avatar' && isHeadAvatarStudioModalOpen()) {
+    headAvatarUiMod?.toggleHeadAvatarStudio(false);
+  }
 }
 
 export function toggleStudioModal(forceState?: boolean) {
@@ -2520,11 +2654,27 @@ export function toggleStudioModal(forceState?: boolean) {
   if (appState.isStudioOpen) {
     closeOtherPopupModals('studio');
     updateStudioWeatherPreviewUi();
-    syncStudioAvatarActiveUi();
     void refreshStudioLlmUi();
   }
   studioPanel.style.display = appState.isStudioOpen ? 'block' : 'none';
   dockBtnStudio.classList.toggle('active', appState.isStudioOpen);
+  syncHitboxToRust(true);
+}
+
+export function toggleCharacterStudioModal(forceState?: boolean) {
+  appState.isCharacterStudioOpen =
+    forceState !== undefined ? forceState : !appState.isCharacterStudioOpen;
+  if (appState.isCharacterStudioOpen) {
+    closeOtherPopupModals('character');
+    syncStudioAvatarActiveUi();
+    syncStudioCostumeActiveUi();
+  }
+  if (characterStudioPanel) {
+    characterStudioPanel.style.display = appState.isCharacterStudioOpen ? 'block' : 'none';
+  }
+  if (dockBtnCharacter) {
+    dockBtnCharacter.classList.toggle('active', appState.isCharacterStudioOpen);
+  }
   syncHitboxToRust(true);
 }
 
@@ -3808,6 +3958,158 @@ export function toggleTarotModal(forceState?: boolean) {
 }
 
 let ocrTranslateSeq = 0;
+type OcrClickMode = 'word' | 'line' | 'block';
+let ocrClickMode: OcrClickMode =
+  (localStorage.getItem('mate_ocr_click_mode') as OcrClickMode) || 'line';
+if (ocrClickMode !== 'word' && ocrClickMode !== 'line' && ocrClickMode !== 'block') {
+  ocrClickMode = 'line';
+}
+const OCR_CLICK_PRESETS: Record<OcrClickMode, { w: number; h: number; label: string }> = {
+  word: { w: 240, h: 52, label: 'Click dịch Từ' },
+  line: { w: 460, h: 66, label: 'Click dịch Dòng' },
+  block: { w: 520, h: 165, label: 'Click dịch Đoạn' },
+};
+
+let ocrHoverScale = 1.0;
+let ocrContinuousMode = localStorage.getItem('mate_ocr_continuous') === '1';
+let ocrPopoverPinned = false;
+interface OcrHistoryEntry {
+  src: string;
+  dst: string;
+  lang: string;
+  badge: string;
+}
+const ocrTranslationHistory: OcrHistoryEntry[] = [];
+
+function getScaledOcrClickBox() {
+  const base = OCR_CLICK_PRESETS[ocrClickMode];
+  return {
+    w: Math.round(base.w * ocrHoverScale),
+    h: Math.round(base.h * ocrHoverScale),
+    label: `${base.label} · ${Math.round(base.w * ocrHoverScale)}x${Math.round(base.h * ocrHoverScale)} (Cuộn chỉnh cỡ)`,
+  };
+}
+
+function pushOcrHistory(src: string, dst: string, lang: string, badge: string) {
+  const cleanSrc = src.trim();
+  const cleanDst = dst.trim();
+  if (!cleanSrc || !cleanDst || cleanDst.startsWith('[LỖI')) return;
+  const dupIdx = ocrTranslationHistory.findIndex((it) => it.src === cleanSrc && it.lang === lang);
+  if (dupIdx >= 0) ocrTranslationHistory.splice(dupIdx, 1);
+  ocrTranslationHistory.unshift({ src: cleanSrc, dst: cleanDst, lang, badge });
+  if (ocrTranslationHistory.length > 10) ocrTranslationHistory.length = 10;
+  renderOcrHistorySelect();
+}
+
+function renderOcrHistorySelect() {
+  const sel = document.getElementById('select-ocr-pop-history') as HTMLSelectElement | null;
+  if (!sel) return;
+  if (ocrTranslationHistory.length <= 1) {
+    sel.style.display = 'none';
+    return;
+  }
+  sel.style.display = 'inline-block';
+  sel.innerHTML = `<option value="">Lịch sử (${ocrTranslationHistory.length})</option>`;
+  ocrTranslationHistory.forEach((it, idx) => {
+    const opt = document.createElement('option');
+    opt.value = String(idx);
+    const preview = it.dst.replace(/\s+/g, ' ').slice(0, 26);
+    opt.textContent = `${idx + 1}. ${preview}${it.dst.length > 26 ? '…' : ''}`;
+    sel.appendChild(opt);
+  });
+}
+
+function isOcrInlinePopoverOpen(): boolean {
+  const pop = document.getElementById('ocr-inline-popover');
+  return Boolean(pop && pop.style.display !== 'none');
+}
+
+function hideOcrInlinePopover(force = false) {
+  if (!force && ocrPopoverPinned) return;
+  if (force) {
+    ocrPopoverPinned = false;
+    document.getElementById('btn-ocr-pop-pin')?.classList.remove('active');
+  }
+  const pop = document.getElementById('ocr-inline-popover');
+  const hl = document.getElementById('ocr-anchor-highlight');
+  if (pop) pop.style.display = 'none';
+  if (hl) hl.style.display = 'none';
+  syncHitboxToRust(true);
+}
+
+function showOcrInlinePopoverBeside(
+  anchor: { x: number; y: number; w: number; h: number },
+  translatedText: string,
+  sourceText: string,
+  badgeText?: string
+) {
+  const pop = document.getElementById('ocr-inline-popover');
+  const hl = document.getElementById('ocr-anchor-highlight');
+  const popDst = document.getElementById('ocr-pop-translated');
+  const popSrc = document.getElementById('ocr-pop-source');
+  const popBadge = document.getElementById('ocr-pop-badge');
+  const popLang = document.getElementById('select-ocr-pop-lang') as HTMLSelectElement | null;
+  const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
+  if (!pop) return;
+
+  if (popLang && mainLang) popLang.value = mainLang.value;
+  if (popDst) popDst.textContent = translatedText;
+  if (popSrc) {
+    popSrc.textContent = sourceText;
+    popSrc.style.display = sourceText ? 'block' : 'none';
+  }
+  if (popBadge && badgeText !== undefined) popBadge.textContent = badgeText;
+
+  if (hl) {
+    hl.style.left = `${Math.round(anchor.x)}px`;
+    hl.style.top = `${Math.round(anchor.y)}px`;
+    hl.style.width = `${Math.round(anchor.w)}px`;
+    hl.style.height = `${Math.round(anchor.h)}px`;
+    hl.style.display = 'block';
+  }
+
+  const vw = Math.max(360, window.innerWidth || appState.W || 1920);
+  const vh = Math.max(260, window.innerHeight || appState.H || 1080);
+  const popW = Math.min(360, vw - 24);
+  const gap = 12;
+
+  let left = anchor.x + anchor.w + gap;
+  let top = anchor.y - 6;
+  if (left + popW > vw - 12) {
+    // Flip to left side of scanned text
+    const leftSide = anchor.x - popW - gap;
+    if (leftSide >= 12) {
+      left = leftSide;
+    } else {
+      // Place neatly below or above if text spans full screen width
+      left = Math.max(12, Math.min(vw - popW - 12, anchor.x));
+      top = anchor.y + anchor.h + gap;
+      if (top + 220 > vh - 12) {
+        top = Math.max(12, anchor.y - 220 - gap);
+      }
+    }
+  }
+  top = Math.max(12, Math.min(vh - 230, top));
+
+  pop.classList.remove('dialog-dragged');
+  pop.style.left = `${Math.round(left)}px`;
+  pop.style.top = `${Math.round(top)}px`;
+  pop.style.display = 'flex';
+  syncHitboxToRust(true);
+  requestAnimationFrame(() => syncHitboxToRust(true));
+}
+
+function syncOcrInlinePopoverContent(translated: string, source: string, badge: string) {
+  const popDst = document.getElementById('ocr-pop-translated');
+  const popSrc = document.getElementById('ocr-pop-source');
+  const popBadge = document.getElementById('ocr-pop-badge');
+  if (popDst) popDst.textContent = translated;
+  if (popSrc) {
+    popSrc.textContent = source;
+    popSrc.style.display = source ? 'block' : 'none';
+  }
+  if (popBadge) popBadge.textContent = badge;
+}
 
 async function runTranslateOcrModalText(preferAi = false) {
   const srcEl = document.getElementById('ocr-source-text') as HTMLTextAreaElement | null;
@@ -3822,6 +4124,7 @@ async function runTranslateOcrModalText(preferAi = false) {
   if (!text) {
     dstEl.value = '';
     if (badgeEl) badgeEl.textContent = 'Trống';
+    syncOcrInlinePopoverContent('Chưa thấy chữ rõ nét — thử kéo khoanh vùng hoặc chọn cỡ Dòng/Đoạn.', '', 'Trống');
     return;
   }
 
@@ -3838,7 +4141,9 @@ async function runTranslateOcrModalText(preferAi = false) {
   const langLabel = langLabels[targetLang] || 'Tiếng Việt';
 
   dstEl.value = 'Đang dịch...';
-  if (badgeEl) badgeEl.textContent = preferAi ? '[AI...]' : '[Dịch...]';
+  const loadingTag = preferAi ? '[AI...]' : '[Dịch...]';
+  if (badgeEl) badgeEl.textContent = loadingTag;
+  syncOcrInlinePopoverContent('Đang dịch...', text, loadingTag);
   if (btnQuick) btnQuick.disabled = true;
   if (btnAi) btnAi.disabled = true;
   if (langSel) langSel.disabled = true;
@@ -3852,7 +4157,10 @@ async function runTranslateOcrModalText(preferAi = false) {
         });
         if (seq !== ocrTranslateSeq) return;
         dstEl.value = res.translated_text;
-        if (badgeEl) badgeEl.textContent = `${res.engine} (${res.detected_lang}->${targetLang})`;
+        const tag = `${res.engine} (${res.detected_lang}->${targetLang})`;
+        if (badgeEl) badgeEl.textContent = tag;
+        syncOcrInlinePopoverContent(res.translated_text, text, tag);
+        pushOcrHistory(text, res.translated_text, targetLang, tag);
         return;
       } catch {
         // Fallback sang AI neu mang bi chan
@@ -3864,16 +4172,21 @@ async function runTranslateOcrModalText(preferAi = false) {
       if (seq !== ocrTranslateSeq) return;
       dstEl.value = aiRes.translated;
       if (badgeEl) badgeEl.textContent = aiRes.engine;
+      syncOcrInlinePopoverContent(aiRes.translated, text, aiRes.engine);
+      pushOcrHistory(text, aiRes.translated, targetLang, aiRes.engine);
     } catch (err) {
       if (seq !== ocrTranslateSeq) return;
-      dstEl.value = `[LỖI DỊCH] ${String(err)}`;
+      const errText = `[LỖI DỊCH] ${String(err)}`;
+      dstEl.value = errText;
       if (badgeEl) badgeEl.textContent = '[LỖI]';
+      syncOcrInlinePopoverContent(errText, text, '[LỖI]');
     }
   } finally {
     if (seq === ocrTranslateSeq) {
       if (btnQuick) btnQuick.disabled = false;
       if (btnAi) btnAi.disabled = false;
       if (langSel) langSel.disabled = false;
+      requestAnimationFrame(() => syncHitboxToRust(true));
     }
   }
 }
@@ -3883,7 +4196,9 @@ let bubbleHiddenForSnip = false;
 function finishSnipOverlayReset() {
   const overlay = document.getElementById('ocr-snip-overlay');
   const rectEl = document.getElementById('ocr-snip-rect');
+  const hoverBox = document.getElementById('ocr-hover-box');
   if (rectEl) rectEl.style.display = 'none';
+  if (hoverBox) hoverBox.style.display = 'none';
   if (overlay) overlay.style.display = 'none';
   appState.isOcrSnipMode = false;
   if (bubbleHiddenForSnip) {
@@ -3900,16 +4215,25 @@ function finishSnipOverlayReset() {
 export function startOcrRegionSnip() {
   const overlay = document.getElementById('ocr-snip-overlay');
   const rectEl = document.getElementById('ocr-snip-rect');
+  const hoverBox = document.getElementById('ocr-hover-box');
   if (!overlay || !rectEl) return;
 
+  hideOcrInlinePopover();
   closeOtherPopupModals();
   if (speechBubble && speechBubble.style.display !== 'none') {
     bubbleHiddenForSnip = true;
     speechBubble.style.display = 'none';
   }
   if (companionDock) companionDock.style.display = 'none';
+
+  // Sync snip toolbar target lang with main select
+  const snipLang = document.getElementById('select-ocr-snip-lang') as HTMLSelectElement | null;
+  const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
+  if (snipLang && mainLang) snipLang.value = mainLang.value;
+
   appState.isOcrSnipMode = true;
   rectEl.style.display = 'none';
+  if (hoverBox) hoverBox.style.display = 'none';
   overlay.style.display = 'block';
   void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
   syncHitboxToRust(true);
@@ -4305,6 +4629,7 @@ export function syncHitboxToRust(force = false) {
     appState.isChatOpen ? 1 : 0,
     isDockExpanded ? 1 : 0,
     appState.isStudioOpen ? 1 : 0,
+    appState.isCharacterStudioOpen ? 1 : 0,
     appState.isLongMemoryOpen ? 1 : 0,
     appState.isNotificationManagerOpen ? 1 : 0,
     appState.isP2pArenaOpen ? 1 : 0,
@@ -4322,6 +4647,9 @@ export function syncHitboxToRust(force = false) {
     isSlamTrainingModalOpen() ? 1 : 0,
     isMasterMathModalOpen() ? 1 : 0,
     isBookStudioModalOpen() ? 1 : 0,
+    isStorageManagerModalOpen() ? 1 : 0,
+    isHeadAvatarStudioModalOpen() ? 1 : 0,
+    isFloatingHeadAvatarOpen() ? 1 : 0,
     arenaKey,
   ].join('');
 
@@ -4359,6 +4687,7 @@ export function syncHitboxToRust(force = false) {
       pushRect(chatDialogPanel, appState.isChatOpen);
     }
     pushRect(studioPanel, appState.isStudioOpen);
+    pushRect(characterStudioPanel, appState.isCharacterStudioOpen);
     pushRect(longMemoryPanel, appState.isLongMemoryOpen);
     pushRect(notificationPanel, appState.isNotificationManagerOpen);
     pushRect(p2pArenaPanel, appState.isP2pArenaOpen);
@@ -4382,6 +4711,10 @@ export function syncHitboxToRust(force = false) {
     const ocrSnipEl = document.getElementById('ocr-snip-overlay');
     if (ocrSnipEl && appState.isOcrSnipMode) {
       pushRect(ocrSnipEl, true, true);
+    }
+    const ocrInlinePopEl = document.getElementById('ocr-inline-popover');
+    if (ocrInlinePopEl && ocrInlinePopEl.style.display !== 'none') {
+      pushRect(ocrInlinePopEl, true);
     }
     const p2pCtrlEl = document.getElementById('p2p-pk-controller');
     if (p2pCtrlEl && p2pCtrlEl.style.display !== 'none') {
@@ -4414,6 +4747,26 @@ export function syncHitboxToRust(force = false) {
     const animManagerEl = document.getElementById('anim-manager-modal');
     if (animManagerEl && animManagerEl.style.display !== 'none') {
       pushRect(animManagerEl, true);
+    }
+    const storageManagerEl = document.getElementById('storage-manager-modal');
+    if (storageManagerEl && storageManagerEl.style.display !== 'none') {
+      pushRect(storageManagerEl, true);
+    }
+    const headAvatarModalEl = document.getElementById('head-avatar-studio-modal');
+    if (headAvatarModalEl && headAvatarModalEl.style.display !== 'none') {
+      pushRect(headAvatarModalEl, true);
+    }
+    const accessoriesModalEl = document.getElementById('accessories-studio-modal');
+    if (accessoriesModalEl && accessoriesModalEl.style.display !== 'none') {
+      pushRect(accessoriesModalEl, true);
+    }
+    const cmdPalEl = document.getElementById('command-palette-backdrop');
+    if (cmdPalEl && cmdPalEl.style.display !== 'none') {
+      pushRect(cmdPalEl, true);
+    }
+    const floatingHeadWrapEl = document.getElementById('floating-head-avatar-wrap');
+    if (floatingHeadWrapEl && floatingHeadWrapEl.style.display !== 'none') {
+      pushRect(floatingHeadWrapEl, true);
     }
     const rlArenaHud = getRlArenaHudElement();
     if (rlArenaHud && isRlArena3dActive()) {
@@ -4579,9 +4932,9 @@ export function handleSendMessage(overrideImagePaths?: string[] | Event) {
     void chatWithLocalLlm(text, { imagePaths: pastedPaths });
     return;
   }
-  if (lower === 'đổi avatar' || lower === 'mở studio' || lower === 'vrm') {
-    toggleStudioModal(true);
-    speakMessage('Tớ đã mở Studio 3D cho bạn rồi! Hãy chọn Preset Anime hoặc file .vrm nhé.');
+  if (lower === 'đổi avatar' || lower === 'mở studio' || lower === 'vrm' || lower === 'đổi nhân vật') {
+    toggleCharacterStudioModal(true);
+    speakMessage('Tớ đã mở bảng Nhân Vật & Cấu Hình 3D cho bạn rồi! Hãy chọn nhân vật, skin hoặc file .vrm nhé.');
   } else if (lower === 'nhảy' || lower === 'dance') {
     triggerDance();
   } else if (lower === 'leo cửa sổ' || lower === 'jump') {
@@ -4760,6 +5113,17 @@ export function initUi() {
   dockBtnRight?.addEventListener('click', () => toggleRightPanel());
   dockBtnPcControl?.addEventListener('click', () => togglePcControlModal());
   dockBtnStudio.addEventListener('click', () => toggleStudioModal());
+  dockBtnCharacter?.addEventListener('click', () => toggleCharacterStudioModal());
+  document.getElementById('dock-btn-accessories')?.addEventListener('click', () => {
+    toggleAccessoriesModal();
+  });
+  document.getElementById('btn-open-accessories-from-studio')?.addEventListener('click', () => {
+    toggleCharacterStudioModal(false);
+    toggleAccessoriesModal(true);
+  });
+  document.getElementById('dock-btn-head-avatar')?.addEventListener('click', () => {
+    toggleHeadAvatarStudioModal();
+  });
   document.getElementById('dock-btn-master-math')?.addEventListener('click', () => {
     toggleMasterMathModal();
   });
@@ -4774,6 +5138,19 @@ export function initUi() {
   });
   window.addEventListener('duck-open-book-studio', () => {
     toggleBookStudioModal(true);
+  });
+  document.getElementById('dock-btn-storage')?.addEventListener('click', () => {
+    toggleStorageManagerModal();
+  });
+  document.getElementById('dock-btn-ocr')?.addEventListener('click', () => {
+    if (appState.isOcrSnipMode) {
+      finishSnipOverlayReset();
+    } else {
+      startOcrRegionSnip();
+    }
+  });
+  window.addEventListener('duck-open-storage-manager', () => {
+    toggleStorageManagerModal(true);
   });
   document.getElementById('dock-btn-slam')?.addEventListener('click', () => {
     toggleSlamTrainingModal();
@@ -4842,6 +5219,7 @@ export function initUi() {
     toggleChatVisibility(false);
     toggleWorkspaceModal(false);
     toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     toggleLongMemoryModal(false);
     toggleNotificationModal(false);
     toggleP2pArenaModal(false);
@@ -4855,6 +5233,9 @@ export function initUi() {
     toggleMiniScreenPanel(false);
     closeFileAnalyticsDashboard();
     toggleStickyNotesWidget(false);
+    toggleStorageManagerModal(false);
+    toggleHeadAvatarStudioModal(false);
+    hideOcrInlinePopover(true);
     window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
   });
 
@@ -4867,6 +5248,18 @@ export function initUi() {
 
   document.getElementById('btn-cfg-open-notif')?.addEventListener('click', () => {
     toggleNotificationModal(true);
+  });
+  document.getElementById('btn-cfg-open-storage')?.addEventListener('click', () => {
+    toggleStudioModal(false);
+    toggleStorageManagerModal(true);
+  });
+  document.getElementById('btn-cfg-open-character')?.addEventListener('click', () => {
+    toggleStudioModal(false);
+    toggleCharacterStudioModal(true);
+  });
+  document.getElementById('btn-cfg-open-anim-shortcut')?.addEventListener('click', () => {
+    toggleStudioModal(false);
+    window.dispatchEvent(new CustomEvent('duck-open-anim-manager', { detail: { tab: 'actions' } }));
   });
 
   initAppTheme((pref, resolved) => {
@@ -5571,6 +5964,7 @@ export function initUi() {
 
   btnOpenStudio.addEventListener('click', () => toggleStudioModal(true));
   btnCloseStudio.addEventListener('click', () => toggleStudioModal(false));
+  btnCloseCharacterStudio?.addEventListener('click', () => toggleCharacterStudioModal(false));
 
   btnOpenLongMem.addEventListener('click', () => toggleLongMemoryModal(true));
   btnCloseLongMem.addEventListener('click', () => toggleLongMemoryModal(false));
@@ -5751,6 +6145,15 @@ export function initUi() {
           : 'Bật Bánh Xe Patin 3D (Trượt Patin)';
         return;
       }
+      if (btn.dataset.rlToggleRollers === 'acc-slot' || btn.dataset.rlToggleRollers === 'acc-card') {
+        return;
+      }
+      if (btn.dataset.rlToggleRollers === 'slot') {
+        btn.classList.toggle('active', active);
+        const slotVal = document.getElementById('slot-val-feet');
+        if (slotVal) slotVal.textContent = active ? 'Patin' : 'Phẳng';
+        return;
+      }
       btn.textContent = active
         ? 'Bánh Xe Patin: BẬT (Đang Mang Bánh)'
         : 'Bánh Xe Patin: TẮT (Chân Phẳng)';
@@ -5762,10 +6165,19 @@ export function initUi() {
   syncRollersToggleUi();
   window.addEventListener('microduck-rollers-changed', syncRollersToggleUi);
 
+  window.addEventListener('duck-disable-rollers-for-thrusters', () => {
+    if (!appState.microduckRollersMode) return;
+    const rollerBtn = document.querySelector<HTMLButtonElement>('[data-rl-toggle-rollers="1"]');
+    rollerBtn?.click();
+  });
+
   document.addEventListener('click', (ev) => {
     const toggleBtn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-rl-toggle-rollers]');
     if (!toggleBtn) return;
     const nextRollers = !appState.microduckRollersMode;
+    if (nextRollers && appState.hasBootThrusters()) {
+      clearAccessorySlot3D('feet', false);
+    }
     if (appState.builtinModelType !== 'microduck' || appState.currentVrm || appState.currentGlbScene) {
       appState.currentVrm = null;
       appState.currentGlbScene = null;
@@ -6232,6 +6644,25 @@ export function initUi() {
     });
   }
   btnActFeed.addEventListener('click', () => triggerSpawnRandomFood(true));
+  document.getElementById('btn-act-air-swim')?.addEventListener('click', () => {
+    if (isAirSwimActive()) {
+      stopAirSwim(true, true);
+    } else {
+      if (isRlArena3dActive()) {
+        stopRlArena3d(false);
+      }
+      window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+      triggerAirSwim(true, 11.5);
+    }
+  });
+  document.getElementById('btn-act-head-avatar')?.addEventListener('click', () => {
+    window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+    toggleHeadAvatarStudioModal(true);
+  });
+  window.addEventListener('duck-open-head-avatar-studio', () => {
+    window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
+    toggleHeadAvatarStudioModal(true);
+  });
   document.getElementById('btn-act-fetch-ball')?.addEventListener('click', () => {
     window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
     triggerFetchBallDrop(true);
@@ -6699,26 +7130,134 @@ export function initUi() {
     }
   });
 
-  // OCR Region Snip Drag Overlay & Translate Modal Controls
+  // OCR Click-to-Translate & Region Snip Drag Overlay + Side-by-Side Popover Controls
   const ocrSnipOverlay = document.getElementById('ocr-snip-overlay');
+  const ocrSnipBanner = document.getElementById('ocr-snip-banner');
+  const ocrHoverBox = document.getElementById('ocr-hover-box');
+  const ocrHoverLabel = document.getElementById('ocr-hover-label');
   const ocrSnipRect = document.getElementById('ocr-snip-rect');
   const ocrSnipDims = document.getElementById('ocr-snip-dims');
   let snipStart: { x: number; y: number } | null = null;
 
+  const syncOcrClickModeUi = () => {
+    document.querySelectorAll<HTMLButtonElement>('[data-ocr-click-mode]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.ocrClickMode === ocrClickMode);
+    });
+    const scaled = getScaledOcrClickBox();
+    if (ocrHoverLabel) ocrHoverLabel.textContent = scaled.label;
+    const contBtn = document.getElementById('btn-ocr-snip-continuous');
+    if (contBtn) {
+      contBtn.textContent = ocrContinuousMode ? 'Liên tiếp: BẬT' : 'Liên tiếp: TẮT';
+      contBtn.classList.toggle('active', ocrContinuousMode);
+    }
+  };
+  syncOcrClickModeUi();
+
+  ocrSnipBanner?.addEventListener('pointerdown', (e) => e.stopPropagation());
+  ocrSnipBanner?.addEventListener('pointerup', (e) => e.stopPropagation());
+
+  document.querySelectorAll<HTMLButtonElement>('[data-ocr-click-mode]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const mode = btn.dataset.ocrClickMode as OcrClickMode | undefined;
+      if (mode === 'word' || mode === 'line' || mode === 'block') {
+        ocrClickMode = mode;
+        ocrHoverScale = 1.0;
+        localStorage.setItem('mate_ocr_click_mode', mode);
+        syncOcrClickModeUi();
+      }
+    });
+  });
+
+  document.getElementById('btn-ocr-snip-continuous')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    ocrContinuousMode = !ocrContinuousMode;
+    localStorage.setItem('mate_ocr_continuous', ocrContinuousMode ? '1' : '0');
+    syncOcrClickModeUi();
+  });
+
+  // Scroll wheel while hovering adjusts the click-to-translate reticle size live!
+  ocrSnipOverlay?.addEventListener(
+    'wheel',
+    (e) => {
+      if (snipStart) return;
+      e.preventDefault();
+      const step = e.deltaY < 0 ? 0.12 : -0.12;
+      ocrHoverScale = Math.max(0.45, Math.min(2.2, Number((ocrHoverScale + step).toFixed(2))));
+      const scaled = getScaledOcrClickBox();
+      if (ocrHoverLabel) ocrHoverLabel.textContent = scaled.label;
+      if (ocrHoverBox && ocrHoverBox.style.display !== 'none') {
+        const vw = Math.max(1, window.innerWidth || appState.W || 1920);
+        const vh = Math.max(1, window.innerHeight || appState.H || 1080);
+        const left = Math.max(4, Math.min(vw - scaled.w - 4, e.clientX - scaled.w * 0.5));
+        const top = Math.max(4, Math.min(vh - scaled.h - 4, e.clientY - scaled.h * 0.5));
+        ocrHoverBox.style.left = `${Math.round(left)}px`;
+        ocrHoverBox.style.top = `${Math.round(top)}px`;
+        ocrHoverBox.style.width = `${scaled.w}px`;
+        ocrHoverBox.style.height = `${scaled.h}px`;
+      }
+    },
+    { passive: false }
+  );
+
+  document.getElementById('select-ocr-snip-lang')?.addEventListener('change', (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
+    const popLang = document.getElementById('select-ocr-pop-lang') as HTMLSelectElement | null;
+    if (mainLang) mainLang.value = val;
+    if (popLang) popLang.value = val;
+  });
+
+  document.getElementById('btn-ocr-snip-open-modal')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    snipStart = null;
+    finishSnipOverlayReset();
+    toggleOcrTranslateModal(true);
+  });
+
+  document.getElementById('btn-ocr-snip-cancel')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    snipStart = null;
+    finishSnipOverlayReset();
+  });
+
   ocrSnipOverlay?.addEventListener('pointerdown', (e) => {
     if (e.button !== 0 || !ocrSnipRect) return;
+    if ((e.target as HTMLElement | null)?.closest('#ocr-snip-banner')) return;
     e.preventDefault();
     snipStart = { x: e.clientX, y: e.clientY };
+    if (ocrHoverBox) ocrHoverBox.style.display = 'none';
     ocrSnipRect.style.display = 'block';
     ocrSnipRect.style.left = `${e.clientX}px`;
     ocrSnipRect.style.top = `${e.clientY}px`;
     ocrSnipRect.style.width = '0px';
     ocrSnipRect.style.height = '0px';
-    if (ocrSnipDims) ocrSnipDims.textContent = '0 x 0 px';
+    if (ocrSnipDims) ocrSnipDims.textContent = 'Click để dịch ngay hoặc kéo khoanh vùng';
   });
 
   ocrSnipOverlay?.addEventListener('pointermove', (e) => {
-    if (!snipStart || !ocrSnipRect) return;
+    if (!snipStart) {
+      // Live click-to-translate preview reticle following mouse cursor
+      if (ocrHoverBox) {
+        if ((e.target as HTMLElement | null)?.closest('#ocr-snip-banner')) {
+          ocrHoverBox.style.display = 'none';
+          return;
+        }
+        const scaled = getScaledOcrClickBox();
+        const vw = Math.max(1, window.innerWidth || appState.W || 1920);
+        const vh = Math.max(1, window.innerHeight || appState.H || 1080);
+        const left = Math.max(4, Math.min(vw - scaled.w - 4, e.clientX - scaled.w * 0.5));
+        const top = Math.max(4, Math.min(vh - scaled.h - 4, e.clientY - scaled.h * 0.5));
+        ocrHoverBox.style.display = 'block';
+        ocrHoverBox.style.left = `${Math.round(left)}px`;
+        ocrHoverBox.style.top = `${Math.round(top)}px`;
+        ocrHoverBox.style.width = `${scaled.w}px`;
+        ocrHoverBox.style.height = `${scaled.h}px`;
+        if (ocrHoverLabel) ocrHoverLabel.textContent = scaled.label;
+      }
+      return;
+    }
+    if (!ocrSnipRect) return;
     const x1 = Math.min(snipStart.x, e.clientX);
     const y1 = Math.min(snipStart.y, e.clientY);
     const w = Math.abs(e.clientX - snipStart.x);
@@ -6727,37 +7266,55 @@ export function initUi() {
     ocrSnipRect.style.top = `${y1}px`;
     ocrSnipRect.style.width = `${w}px`;
     ocrSnipRect.style.height = `${h}px`;
-    if (ocrSnipDims) ocrSnipDims.textContent = `${Math.round(w)} x ${Math.round(h)} px`;
+    if (ocrSnipDims) {
+      ocrSnipDims.textContent =
+        w < 14 && h < 14
+          ? OCR_CLICK_PRESETS[ocrClickMode].label
+          : `${Math.round(w)} x ${Math.round(h)} px`;
+    }
   });
 
   ocrSnipOverlay?.addEventListener('pointerup', async (e) => {
     if (!snipStart) return;
-    const x1 = Math.min(snipStart.x, e.clientX);
-    const y1 = Math.min(snipStart.y, e.clientY);
-    const w = Math.abs(e.clientX - snipStart.x);
-    const h = Math.abs(e.clientY - snipStart.y);
+    const rawW = Math.abs(e.clientX - snipStart.x);
+    const rawH = Math.abs(e.clientY - snipStart.y);
+    const clickX = e.clientX;
+    const clickY = e.clientY;
+    const dragX1 = Math.min(snipStart.x, e.clientX);
+    const dragY1 = Math.min(snipStart.y, e.clientY);
     snipStart = null;
     finishSnipOverlayReset();
 
-    if (w < 12 || h < 12) {
-      speakMessage('[OCR VÙNG] Vùng cắt quá nhỏ, hãy kéo rộng hơn để quét chữ nhé!');
-      return;
-    }
-
     const screenW = Math.max(1, window.innerWidth || appState.W || 1920);
     const screenH = Math.max(1, window.innerHeight || appState.H || 1080);
+
+    // Click trực tiếp vào chữ -> tự quét vùng thông minh quanh vị trí con trỏ!
+    const isClickMode = rawW < 14 && rawH < 14;
+    let x1 = dragX1;
+    let y1 = dragY1;
+    let w = rawW;
+    let h = rawH;
+
+    if (isClickMode) {
+      const scaled = getScaledOcrClickBox();
+      w = Math.min(scaled.w, screenW - 8);
+      h = Math.min(scaled.h, screenH - 8);
+      x1 = Math.max(2, Math.min(screenW - w - 2, clickX - w * 0.5));
+      y1 = Math.max(2, Math.min(screenH - h - 2, clickY - h * 0.5));
+    }
+
     const xRatio = Math.max(0, Math.min(0.99, x1 / screenW));
     const yRatio = Math.max(0, Math.min(0.99, y1 / screenH));
     const wRatio = Math.max(0.01, Math.min(1 - xRatio, w / screenW));
     const hRatio = Math.max(0.01, Math.min(1 - yRatio, h / screenH));
 
+    // Đợi 90ms để overlay ẩn hẳn trước khi chụp màn hình, rồi mới bật thẻ dịch nổi bên cạnh!
     await new Promise((r) => setTimeout(r, 90));
     fireAnimationTrigger('tool', 'ocr', 'start');
     appState.setState('SCANNING');
     spawnScanEffect(appState.posX, appState.posY);
-    speakMessage('[OCR VÙNG] Đang quét chữ từ vùng vừa cắt và dịch...');
-    let ocrOk = false;
 
+    let ocrOk = false;
     try {
       const res = await invoke<OcrRegionResult>('ocr_screen_region', {
         xRatio,
@@ -6774,27 +7331,38 @@ export function initUi() {
         imgEl.src = `data:image/png;base64,${res.image_base64}`;
       }
       if (metaEl) {
-        metaEl.textContent = `Vùng cắt: ${res.width}x${res.height} px | Đã lưu: ${res.image_path}`;
+        metaEl.textContent = `Vùng quét: ${res.width}x${res.height} px | Đã lưu: ${res.image_path}`;
       }
-      if (srcEl) {
-        srcEl.value = res.raw_text || '';
-      }
-      if (dstEl) {
-        dstEl.value = '';
-      }
-      toggleOcrTranslateModal(true);
+      const cleanRaw = (res.raw_text || '').trim();
+      if (srcEl) srcEl.value = cleanRaw;
+      if (dstEl) dstEl.value = '';
 
-      if (res.raw_text && res.raw_text.trim()) {
+      // Hiển thị bản dịch NGAY BÊN CẠNH chữ vừa chỉ/khoanh (không che chữ gốc!)
+      showOcrInlinePopoverBeside(
+        { x: x1, y: y1, w, h },
+        cleanRaw ? 'Đang dịch...' : 'Chưa nhận diện được chữ rõ nét tại điểm này. Thử kéo khoanh vùng hoặc chọn cỡ Dòng/Đoạn.',
+        cleanRaw,
+        cleanRaw ? '[Dịch...]' : 'Trống'
+      );
+
+      if (cleanRaw) {
         await runTranslateOcrModalText(false);
-        const finalTrans = dstEl?.value.trim() || '';
-        if (finalTrans) {
-          speakMessage(`[DỊCH OCR] ${finalTrans.slice(0, 220)}${finalTrans.length > 220 ? '...' : ''}`);
-        }
-      } else if (dstEl) {
-        dstEl.value = 'Chưa nhận diện được chữ rõ nét ở vùng này. Bạn có thể tự gõ vào ô trái rồi bấm Dịch hoặc Cắt Vùng Khác.';
-        speakMessage('[OCR VÙNG] Đã cắt vùng ảnh, nhưng chưa nhận diện thấy chữ rõ ràng.');
+      }
+
+      // Chế độ Đọc Liên Tiếp: giữ nguyên lớp phủ quét (popover nằm phía trên) để chỉ & ấn dịch tiếp ngay!
+      if (ocrContinuousMode && ocrSnipOverlay) {
+        appState.isOcrSnipMode = true;
+        ocrSnipOverlay.style.display = 'block';
+        void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
+        syncHitboxToRust(true);
       }
     } catch (err) {
+      showOcrInlinePopoverBeside(
+        { x: x1, y: y1, w, h },
+        `[LỖI OCR] ${String(err)}`,
+        '',
+        '[LỖI]'
+      );
       speakMessage(`[LỖI OCR VÙNG] ${String(err)}`);
     } finally {
       fireAnimationTrigger('tool', 'ocr', ocrOk ? 'success' : 'error');
@@ -6804,6 +7372,76 @@ export function initUi() {
         }
       }, 600);
     }
+  });
+
+  // Side-by-side Inline Translation Popover Buttons
+  document.getElementById('btn-ocr-pop-close')?.addEventListener('click', () => {
+    hideOcrInlinePopover(true);
+  });
+  document.getElementById('btn-ocr-pop-pin')?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    ocrPopoverPinned = !ocrPopoverPinned;
+    document.getElementById('btn-ocr-pop-pin')?.classList.toggle('active', ocrPopoverPinned);
+  });
+  document.getElementById('select-ocr-pop-history')?.addEventListener('change', (e) => {
+    const sel = e.target as HTMLSelectElement;
+    const idx = parseInt(sel.value, 10);
+    if (Number.isNaN(idx) || !ocrTranslationHistory[idx]) return;
+    const item = ocrTranslationHistory[idx];
+    const srcEl = document.getElementById('ocr-source-text') as HTMLTextAreaElement | null;
+    const dstEl = document.getElementById('ocr-translated-text') as HTMLTextAreaElement | null;
+    const popLang = document.getElementById('select-ocr-pop-lang') as HTMLSelectElement | null;
+    const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
+    if (srcEl) srcEl.value = item.src;
+    if (dstEl) dstEl.value = item.dst;
+    if (popLang) popLang.value = item.lang;
+    if (mainLang) mainLang.value = item.lang;
+    syncOcrInlinePopoverContent(item.dst, item.src, item.badge);
+    sel.value = '';
+  });
+  document.getElementById('btn-ocr-pop-expand')?.addEventListener('click', () => {
+    hideOcrInlinePopover(true);
+    toggleOcrTranslateModal(true);
+  });
+  document.getElementById('btn-ocr-pop-resnip')?.addEventListener('click', () => {
+    startOcrRegionSnip();
+  });
+  document.getElementById('btn-ocr-pop-ai')?.addEventListener('click', () => {
+    void runTranslateOcrModalText(true);
+  });
+  document.getElementById('select-ocr-pop-lang')?.addEventListener('change', (e) => {
+    const val = (e.target as HTMLSelectElement).value;
+    const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
+    if (mainLang) mainLang.value = val;
+    void runTranslateOcrModalText(false);
+  });
+  document.getElementById('btn-ocr-pop-speak')?.addEventListener('click', () => {
+    const val = (document.getElementById('ocr-translated-text') as HTMLTextAreaElement | null)?.value.trim();
+    const fallback = (document.getElementById('ocr-source-text') as HTMLTextAreaElement | null)?.value.trim();
+    const out = val || fallback;
+    if (out) speakMessage(out);
+  });
+  document.getElementById('btn-ocr-pop-copy')?.addEventListener('click', (ev) => {
+    const val = (document.getElementById('ocr-translated-text') as HTMLTextAreaElement | null)?.value || '';
+    if (!val.trim()) return;
+    const btn = ev.currentTarget as HTMLButtonElement | null;
+    void invoke('set_clipboard_text', { text: val })
+      .catch(() => navigator.clipboard?.writeText(val))
+      .catch(() => { });
+    if (btn) {
+      const old = btn.textContent;
+      btn.textContent = 'Đã copy';
+      window.setTimeout(() => {
+        if (btn) btn.textContent = old || 'Copy';
+      }, 1300);
+    }
+  });
+  document.getElementById('btn-ocr-pop-vocab')?.addEventListener('click', () => {
+    const src = (document.getElementById('ocr-source-text') as HTMLTextAreaElement | null)?.value.trim() || '';
+    const dst = (document.getElementById('ocr-translated-text') as HTMLTextAreaElement | null)?.value.trim() || '';
+    const textForWord = /[a-zA-Z]{2,}/.test(src) ? src : dst;
+    if (!textForWord) return;
+    void loadEnglishCoachModule().then((mod) => mod.openEnglishCoachWithWord(textForWord));
   });
 
   window.addEventListener('blur', () => {
@@ -7157,11 +7795,13 @@ export function initUi() {
   bindDialogDrag(leftTelemetryPanel, '.panel-header', { minWidth: 235, minHeight: 180 });
   bindDialogDrag(rightActionPanel, '.panel-header', { minWidth: 235, minHeight: 200 });
   bindDialogDrag(studioPanel, '.panel-header', { minWidth: 340, minHeight: 260 });
+  bindDialogDrag(characterStudioPanel, '.panel-header', { minWidth: 340, minHeight: 260 });
   bindDialogDrag(longMemoryPanel, '.panel-header', { minWidth: 320, minHeight: 240 });
   bindDialogDrag(notificationPanel, '.panel-header', { minWidth: 340, minHeight: 250 });
   bindDialogDrag(p2pArenaPanel, '.panel-header', { minWidth: 340, minHeight: 260 });
   bindDialogDrag(pcControlModal, '.panel-header', { minWidth: 360, minHeight: 260 });
   bindDialogDrag(ocrTranslateModal, '.panel-header', { minWidth: 380, minHeight: 260 });
+  bindDialogDrag(document.getElementById('ocr-inline-popover'), '.ocr-pop-header', { minWidth: 280, minHeight: 140 });
   bindDialogDrag(toolForgeModal, '.panel-header', { minWidth: 360, minHeight: 260 });
   bindDialogDrag(tarotModal, '.panel-header', { minWidth: 360, minHeight: 280 });
   bindDialogDrag(document.getElementById('english-coach-modal'), '.panel-header', {
@@ -7952,7 +8592,7 @@ export function initUi() {
     await clearCachedVrm();
     createDetailedAnimeCharacter();
     btnActDuck.textContent = 'Đổi Vịt BDX';
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('idol', '');
     syncStudioAvatarActiveUi();
     requestAnimationFrame(() => {
@@ -7970,7 +8610,7 @@ export function initUi() {
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(true);
     btnActDuck.textContent = 'Đổi Cyber Idol';
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('microduck', '');
     syncStudioAvatarActiveUi();
     syncRlToggleLabel();
@@ -7991,7 +8631,7 @@ export function initUi() {
     await clearCachedVrm();
     appState.builtinModelType = 'orion';
     createOrionCharacter();
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('orion', '');
     syncStudioAvatarActiveUi();
     requestAnimationFrame(() => {
@@ -8012,7 +8652,7 @@ export function initUi() {
     appState.builtinModelType = 'jumper';
     localStorage.setItem('mate_active_character_type', 'jumper');
     createJumperCharacter();
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('jumper', '');
     syncStudioAvatarActiveUi();
     requestAnimationFrame(() => {
@@ -8033,7 +8673,7 @@ export function initUi() {
     appState.builtinModelType = 'microduck';
     setMicroDuckRlMode(false);
     btnActDuck.textContent = 'Đổi Cyber Idol';
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('microduck', '');
     syncStudioAvatarActiveUi();
     syncRlToggleLabel();
@@ -8116,24 +8756,43 @@ export function initUi() {
     applyCostumePreset('none');
   });
 
-  const accGrid = document.getElementById('studio-accessories-grid');
-  if (accGrid) {
-    accGrid.innerHTML = '';
-    for (const item of ACCESSORY_CATALOG.filter((x) => x.category === 'accessory')) {
+  const headGrid = document.getElementById('studio-accessories-head-grid');
+  const backGrid = document.getElementById('studio-accessories-back-grid');
+  const mountAccButtons = (container: HTMLElement | null, slot: 'head' | 'back') => {
+    if (!container) return;
+    container.innerHTML = '';
+    for (const item of ACCESSORY_CATALOG.filter((x) => x.category === 'accessory' && x.slot === slot)) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'action-btn studio-acc-btn';
       btn.dataset.equipAccessory = item.id;
-      btn.textContent = item.shortLabel;
-      btn.title = item.label;
+      btn.textContent = item.tag ? `${item.shortLabel} (${item.tag})` : item.shortLabel;
+      btn.title = `${item.label} — Bấm lại để tháo`;
       btn.addEventListener('click', () => {
-        equipAccessory3D(item.id, true);
+        clearTemporaryAccessoryTimer();
+        toggleAccessorySlot3D(item.id, true);
         syncStudioCostumeActiveUi();
         void saveStudioConfigToSqlite();
       });
-      accGrid.appendChild(btn);
+      container.appendChild(btn);
     }
-  }
+  };
+  mountAccButtons(headGrid, 'head');
+  mountAccButtons(backGrid, 'back');
+
+  document.getElementById('btn-slot-clear-head')?.addEventListener('click', () => {
+    clearTemporaryAccessoryTimer();
+    clearAccessorySlot3D('head', true);
+    syncStudioCostumeActiveUi();
+    void saveStudioConfigToSqlite();
+  });
+  document.getElementById('btn-slot-clear-back')?.addEventListener('click', () => {
+    clearTemporaryAccessoryTimer();
+    clearAccessorySlot3D('back', true);
+    syncStudioCostumeActiveUi();
+    void saveStudioConfigToSqlite();
+  });
+
   syncStudioCostumeActiveUi();
 
   window.addEventListener('duck-accessory-changed', () => {
@@ -8142,6 +8801,7 @@ export function initUi() {
 
   document.getElementById('btn-cfg-open-anim-manager')?.addEventListener('click', () => {
     toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     window.dispatchEvent(new CustomEvent('duck-open-anim-manager', { detail: { tab: 'bind' } }));
   });
 
@@ -8153,7 +8813,7 @@ export function initUi() {
   btnLoadUrl.addEventListener('click', () => {
     const url = vrmUrlInput.value.trim();
     if (!url) return;
-    toggleStudioModal(false);
+    toggleCharacterStudioModal(false);
     void saveStudioConfigToSqlite('custom_vrm', url);
     syncStudioAvatarActiveUi();
     void loadVrmFromUrl(url, 'Custom URL 3D Model');
@@ -8314,21 +8974,30 @@ export function initUi() {
     }
   });
 
-  const switchStudioTab = (tab: 'system' | 'avatar' | 'physics' | 'llm') => {
+  const switchStudioTab = (tab: 'system' | 'dock' | 'llm') => {
+    const dockTabBtn = document.getElementById('tab-btn-studio-dock');
+    const dockTabPane = document.getElementById('studio-tab-dock');
     if (tabBtnStudioSystem) tabBtnStudioSystem.classList.toggle('active', tab === 'system');
-    if (tabBtnStudioAvatar) tabBtnStudioAvatar.classList.toggle('active', tab === 'avatar');
-    if (tabBtnStudioPhysics) tabBtnStudioPhysics.classList.toggle('active', tab === 'physics');
+    if (dockTabBtn) dockTabBtn.classList.toggle('active', tab === 'dock');
     if (tabBtnStudioLlm) tabBtnStudioLlm.classList.toggle('active', tab === 'llm');
     if (studioTabSystem) studioTabSystem.style.display = tab === 'system' ? 'block' : 'none';
-    if (studioTabAvatar) studioTabAvatar.style.display = tab === 'avatar' ? 'block' : 'none';
-    if (studioTabPhysics) studioTabPhysics.style.display = tab === 'physics' ? 'block' : 'none';
+    if (dockTabPane) dockTabPane.style.display = tab === 'dock' ? 'block' : 'none';
     if (studioTabLlm) studioTabLlm.style.display = tab === 'llm' ? 'block' : 'none';
     if (tab === 'llm') {
       void refreshStudioLlmUi();
     } else if (tab === 'system') {
       updateStudioWeatherPreviewUi();
-    } else if (tab === 'avatar') {
+    }
+    syncHitboxToRust(true);
+  };
+  const switchCharacterStudioTab = (tab: 'avatar' | 'physics') => {
+    if (tabBtnStudioAvatar) tabBtnStudioAvatar.classList.toggle('active', tab === 'avatar');
+    if (tabBtnStudioPhysics) tabBtnStudioPhysics.classList.toggle('active', tab === 'physics');
+    if (studioTabAvatar) studioTabAvatar.style.display = tab === 'avatar' ? 'block' : 'none';
+    if (studioTabPhysics) studioTabPhysics.style.display = tab === 'physics' ? 'block' : 'none';
+    if (tab === 'avatar') {
       syncStudioAvatarActiveUi();
+      syncStudioCostumeActiveUi();
     }
     syncHitboxToRust(true);
   };
@@ -8341,6 +9010,40 @@ export function initUi() {
     syncHitboxToRust(true);
   });
   initStudioSearch();
+  initDockConfigUi(() => syncHitboxToRust(true));
+  initAccessoriesModalUi({
+    syncHitboxToRust,
+    onBeforeOpen: () => closeOtherPopupModals('accessories'),
+    onAccessoryChanged: () => {
+      syncStudioCostumeActiveUi();
+      void saveStudioConfigToSqlite();
+    },
+  });
+  initCommandPaletteUi({
+    syncHitboxToRust,
+    speakMessage,
+    openDockConfigTab: () => {
+      toggleStudioModal(true);
+      switchStudioTab('dock');
+    },
+    toggleAppTheme: () => {
+      const next = getResolvedAppTheme() === 'light' ? 'dark' : 'light';
+      applyAppTheme(next, { persist: true, syncStudios: true, emitEvent: true });
+    },
+    onAccessoryChanged: () => {
+      syncStudioCostumeActiveUi();
+      void saveStudioConfigToSqlite();
+    },
+    triggerFetchBall: () => {
+      triggerFetchBallDrop(true);
+    },
+  });
+  // Run background storage bloat guard once after startup settles (0 boot lag)
+  window.setTimeout(() => {
+    void import('./features/storageManagerUi')
+      .then((m) => m.runBackgroundStorageGuard({ syncHitboxToRust, speakMessage }))
+      .catch(() => { });
+  }, 14_000);
   initWindowReader(text => {
     const input = document.querySelector<HTMLInputElement>('#bubble-input');
     if (!input) return;
@@ -8351,8 +9054,9 @@ export function initUi() {
     input.dispatchEvent(new Event('input',{bubbles:true}));
   });
   tabBtnStudioSystem?.addEventListener('click', () => switchStudioTab('system'));
-  tabBtnStudioAvatar?.addEventListener('click', () => switchStudioTab('avatar'));
-  tabBtnStudioPhysics?.addEventListener('click', () => switchStudioTab('physics'));
+  document.getElementById('tab-btn-studio-dock')?.addEventListener('click', () => switchStudioTab('dock'));
+  tabBtnStudioAvatar?.addEventListener('click', () => switchCharacterStudioTab('avatar'));
+  tabBtnStudioPhysics?.addEventListener('click', () => switchCharacterStudioTab('physics'));
   tabBtnStudioLlm?.addEventListener('click', () => switchStudioTab('llm'));
 
   btnScanOllamaModels?.addEventListener('click', () => {
@@ -8379,11 +9083,20 @@ export function initUi() {
   });
 
   window.addEventListener('keydown', (e) => {
+    if (e.altKey && (e.key === 'q' || e.key === 'Q')) {
+      e.preventDefault();
+      if (appState.isOcrSnipMode) finishSnipOverlayReset();
+      else startOcrRegionSnip();
+      return;
+    }
     if (e.key === 'Escape') {
       const uvModal = document.getElementById('p2p-ultraview-modal');
       const fileDash = document.getElementById('file-dashboard-modal');
-      if (luckyWheel && !luckyWheel.el.hidden) closeWheel();
+      if (isCommandPaletteOpen()) toggleCommandPalette(false);
+      else if (isAccessoriesModalOpen()) toggleAccessoriesModal(false);
+      else if (luckyWheel && !luckyWheel.el.hidden) closeWheel();
       else if (appState.isOcrSnipMode) finishSnipOverlayReset();
+      else if (isOcrInlinePopoverOpen()) hideOcrInlinePopover();
       else if (uvModal && uvModal.style.display !== 'none') openUltraViewModal(false);
       else if (fileDash && fileDash.style.display !== 'none') closeFileAnalyticsDashboard();
       else if (appState.isSmartDropzoneOpen) {
@@ -8399,6 +9112,7 @@ export function initUi() {
       else if (appState.isP2pArenaOpen) toggleP2pArenaModal(false);
       else if (appState.isNotificationManagerOpen) toggleNotificationModal(false);
       else if (appState.isLongMemoryOpen) toggleLongMemoryModal(false);
+      else if (appState.isCharacterStudioOpen) toggleCharacterStudioModal(false);
       else if (appState.isStudioOpen) toggleStudioModal(false);
       else if (appState.isMiniScreenOpen) toggleMiniScreenPanel(false);
     }
@@ -9735,7 +10449,8 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
         appState.state === 'JUMPING' ||
         appState.state === 'FLYING_ROCKET' ||
         appState.state === 'PARACHUTING' ||
-        appState.state === 'SWIMMING';
+        appState.state === 'SWIMMING' ||
+        appState.state === 'AIR_SWIMMING';
 
       if (!isActivelyMoving && appState.isBubbleVisible && bubbleDockW > 0) {
         sideSign = actualBubbleSide === 'left' ? 1 : -1;

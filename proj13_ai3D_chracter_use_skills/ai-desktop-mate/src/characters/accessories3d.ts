@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { appState } from '../core/state';
-import type { AccessoryType, AutoBehaviorKey, FaceExpression } from '../core/types';
-import { spawnParticles } from '../core/particles';
+import type { AccessorySlot, AccessoryType, AutoBehaviorKey, FaceExpression } from '../core/types';
+import { showParachute, spawnParticles } from '../core/particles';
 import {
   duckNodes,
   rigHead,
@@ -71,12 +71,15 @@ export function getCostumeSignatureByClipId(clipId: string): CostumeSignatureInf
 }
 
 const ACCESSORY_STORAGE_KEY = 'mate_active_accessory_v1';
+const ACCESSORY_SLOTS_STORAGE_KEY = 'mate_accessory_slots_v2';
 
 export type AccessoryCategory = 'costume' | 'accessory' | 'none';
+export type { AccessorySlot };
 
 export interface AccessoryCatalogItem {
   id: AccessoryType;
   category: AccessoryCategory;
+  slot: AccessorySlot;
   label: string;
   shortLabel: string;
   tag?: string;
@@ -89,6 +92,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'captain_america',
     category: 'costume',
+    slot: 'costume',
     label: 'Captain America (Mặt Nạ A & Khiên Vibranium)',
     shortLabel: 'Captain America',
     tag: 'Avenger',
@@ -99,6 +103,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'thor',
     category: 'costume',
+    slot: 'costume',
     label: 'Thần Sấm Thor (Mũ Cánh, Áo Choàng & Búa Mjolnir)',
     shortLabel: 'Thần Sấm Thor',
     tag: 'Asgard',
@@ -109,6 +114,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'spiderman',
     category: 'costume',
+    slot: 'costume',
     label: 'Spider-Man (Mặt Nạ Nhện & Bắn Tơ)',
     shortLabel: 'Spider-Man',
     tag: 'Web-Slinger',
@@ -119,6 +125,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'ironman',
     category: 'costume',
+    slot: 'costume',
     label: 'Iron Man Mark 85 (Mặt Nạ Vàng Đỏ & Lò Phản Ứng)',
     shortLabel: 'Iron Man',
     tag: 'Stark Tech',
@@ -129,6 +136,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'santa_claus',
     category: 'costume',
+    slot: 'costume',
     label: 'Ông Già Noel (Mũ, Râu, Tất Đỏ, Túi Quà & Vịt Xanh)',
     shortLabel: 'Ông Già Noel',
     tag: 'Noel',
@@ -137,8 +145,18 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0xef4444,
   },
   {
+    id: 'bamboo_copter',
+    category: 'accessory',
+    slot: 'head',
+    label: 'Chong Chóng Tre (Quay Bay Trên Đầu · Thay Nhảy Dù)',
+    shortLabel: 'Chong Chóng Tre',
+    tag: 'Bay Đầu',
+    particleColor: 0xfde047,
+  },
+  {
     id: 'crown',
     category: 'accessory',
+    slot: 'head',
     label: 'Vương Miện Hoàng Gia',
     shortLabel: 'Vương Miện',
     particleColor: 0xfacc15,
@@ -146,6 +164,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'cyber_visor',
     category: 'accessory',
+    slot: 'head',
     label: 'Kính Mát Cyber Neon',
     shortLabel: 'Cyber Visor',
     particleColor: 0x22d3ee,
@@ -153,6 +172,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'headset',
     category: 'accessory',
+    slot: 'head',
     label: 'Tai Nghe Gaming LED',
     shortLabel: 'Tai Nghe LED',
     particleColor: 0x38bdf8,
@@ -160,13 +180,15 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'propeller',
     category: 'accessory',
+    slot: 'head',
     label: 'Mũ Chong Chóng Tre',
-    shortLabel: 'Chong Chóng',
+    shortLabel: 'Mũ Chong Chóng',
     particleColor: 0x34d399,
   },
   {
     id: 'halo',
     category: 'accessory',
+    slot: 'head',
     label: 'Vòng Hào Quang Thiên Thần',
     shortLabel: 'Hào Quang',
     particleColor: 0xfde047,
@@ -174,6 +196,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'sun_hat_glasses',
     category: 'accessory',
+    slot: 'head',
     label: 'Nón Rơm Đi Nắng & Kính Râm',
     shortLabel: 'Nón Rơm & Kính',
     particleColor: 0xfbbf24,
@@ -181,6 +204,7 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'rain_umbrella',
     category: 'accessory',
+    slot: 'head',
     label: 'Ô Dù Che Mưa 3D',
     shortLabel: 'Ô Dù 3D',
     particleColor: 0x0ea5e9,
@@ -188,15 +212,35 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
   {
     id: 'winter_beanie',
     category: 'accessory',
+    slot: 'head',
     label: 'Mũ Len Mùa Đông Ấm Áp',
     shortLabel: 'Mũ Len',
     particleColor: 0xf87171,
   },
   {
+    id: 'mini_wings',
+    category: 'accessory',
+    slot: 'back',
+    label: 'Cánh Robot Cam (Tự Bung Rộng Khi Bay · Thay Nhảy Dù)',
+    shortLabel: 'Cánh Robot Cam',
+    tag: 'Bay Lưng',
+    particleColor: 0xf97316,
+  },
+  {
+    id: 'boot_thrusters',
+    category: 'accessory',
+    slot: 'feet',
+    label: 'Tên Lửa Chân Iron Man (Phản Lực ONNX · 2 Bàn Chân)',
+    shortLabel: 'Tên Lửa Chân',
+    tag: 'Bay Chân',
+    particleColor: 0x38bdf8,
+  },
+  {
     id: 'none',
     category: 'none',
+    slot: 'none',
     label: 'Vịt Nguyên Bản (Tháo Trang Phục)',
-    shortLabel: 'Tháo Phụ Kiện',
+    shortLabel: 'Tháo Tất Cả',
     tag: 'Mặc định',
     duckBodyColor: '#f4f4f6',
     duckAccentColor: '#f97316',
@@ -222,7 +266,10 @@ const ACCESSORY_LABELS: Record<AccessoryType, string> = Object.fromEntries(
 
 let accessoryGroup: THREE.Group | null = null;
 let torsoAccessoryGroup: THREE.Group | null = null;
+let backAccessoryGroup: THREE.Group | null = null;
 let propellerBladeGroup: THREE.Group | null = null;
+let bambooCopterBladeGroup: THREE.Group | null = null;
+let bambooCopterBlurDisc: THREE.Mesh | null = null;
 let haloGroup: THREE.Group | null = null;
 let thorCapeMesh: THREE.Mesh | null = null;
 let thorMjolnirGroup: THREE.Group | null = null;
@@ -231,6 +278,21 @@ let ironManArcMesh: THREE.Mesh | null = null;
 let ironManArcRing: THREE.Mesh | null = null;
 let santaElfDuckGroup: THREE.Group | null = null;
 let santaElfBaseY = 0;
+let miniWingLeftGroup: THREE.Group | null = null;
+let miniWingRightGroup: THREE.Group | null = null;
+let miniWingLeftOuterGroup: THREE.Group | null = null;
+let miniWingRightOuterGroup: THREE.Group | null = null;
+let miniWingLedMat: THREE.MeshBasicMaterial | null = null;
+let miniWingShellMat: THREE.MeshStandardMaterial | null = null;
+let miniWingAccentMat: THREE.MeshStandardMaterial | null = null;
+let miniWingDeployProgress = 0;
+let lastMiniWingBodyHex = '';
+let lastMiniWingAccentHex = '';
+let bootThrusterFlameGroups: Array<{
+  outerFlame: THREE.Mesh;
+  innerFlame: THREE.Mesh;
+  coreRingMat: THREE.MeshBasicMaterial;
+}> = [];
 let extraAccessoryGroups: THREE.Group[] = [];
 let haloBaseY = 50;
 let speakCb: ((msg: string) => void) | null = null;
@@ -280,13 +342,17 @@ function disposeTree(group: THREE.Group | null) {
 function disposeAccessoryGroup() {
   disposeTree(accessoryGroup);
   disposeTree(torsoAccessoryGroup);
+  disposeTree(backAccessoryGroup);
   for (const g of extraAccessoryGroups) {
     disposeTree(g);
   }
   extraAccessoryGroups = [];
   accessoryGroup = null;
   torsoAccessoryGroup = null;
+  backAccessoryGroup = null;
   propellerBladeGroup = null;
+  bambooCopterBladeGroup = null;
+  bambooCopterBlurDisc = null;
   haloGroup = null;
   thorCapeMesh = null;
   thorMjolnirGroup = null;
@@ -294,6 +360,400 @@ function disposeAccessoryGroup() {
   ironManArcMesh = null;
   ironManArcRing = null;
   santaElfDuckGroup = null;
+  miniWingLeftGroup = null;
+  miniWingRightGroup = null;
+  miniWingLeftOuterGroup = null;
+  miniWingRightOuterGroup = null;
+  miniWingLedMat = null;
+  miniWingShellMat = null;
+  miniWingAccentMat = null;
+  miniWingDeployProgress = 0;
+  lastMiniWingBodyHex = '';
+  lastMiniWingAccentHex = '';
+  bootThrusterFlameGroups = [];
+}
+
+function createBambooCopterParts(topPos: THREE.Vector3): {
+  headGroup: THREE.Group;
+  blades: THREE.Group;
+  blurDisc: THREE.Mesh;
+} {
+  const headGroup = new THREE.Group();
+  headGroup.name = 'bamboo_copter_group';
+  headGroup.position.set(topPos.x, topPos.y + 1.5, topPos.z);
+
+  const cupGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfacc15,
+    emissive: 0xca8a04,
+    emissiveIntensity: 0.22,
+    roughness: 0.26,
+    metalness: 0.52,
+  });
+  const shaftMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.2,
+    metalness: 0.85,
+  });
+  const bambooBladeMat = new THREE.MeshStandardMaterial({
+    color: 0xfde047,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.2,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+  const tipAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.35,
+    metalness: 0.2,
+  });
+
+  // Đế bán cầu vàng bám đỉnh đầu (Doraemon-style)
+  const suctionBase = new THREE.Mesh(
+    new THREE.SphereGeometry(7.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    cupGoldMat
+  );
+  suctionBase.position.y = 0.2;
+  headGroup.add(suctionBase);
+
+  const baseRim = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.0, 8, 20), tipAccentMat);
+  baseRim.rotation.x = Math.PI / 2;
+  baseRim.position.y = 0.8;
+  headGroup.add(baseRim);
+
+  // Trục kim loại mảnh đứng thẳng
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 13.5, 12), shaftMat);
+  shaft.position.y = 11.5;
+  headGroup.add(shaft);
+
+  // Cụm cánh quay chong chóng tre
+  const blades = new THREE.Group();
+  blades.position.y = 18.2;
+
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(2.3, 12, 10), tipAccentMat);
+  blades.add(hub);
+
+  [-1, 1].forEach((side) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.1, 4.2), bambooBladeMat);
+    arm.position.set(side * 9.2, 0, 0);
+    arm.rotation.x = side * 0.14;
+    blades.add(arm);
+
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 8), tipAccentMat);
+    tip.scale.set(1.1, 0.34, 0.95);
+    tip.position.set(side * 17.8, 0, 0);
+    blades.add(tip);
+  });
+
+  // Đĩa mờ tốc độ cao (hiện dần khi bay / hạ cánh quay tít)
+  const blurMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.0,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(4.2, 19.5, 28), blurMat);
+  blurDisc.rotation.x = -Math.PI / 2;
+  blurDisc.position.y = 0.3;
+  blades.add(blurDisc);
+
+  headGroup.add(blades);
+  return { headGroup, blades, blurDisc };
+}
+
+function createMiniWingsParts(): {
+  torsoGroup: THREE.Group;
+  leftWing: THREE.Group;
+  rightWing: THREE.Group;
+  leftOuter: THREE.Group;
+  rightOuter: THREE.Group;
+  ledMat: THREE.MeshBasicMaterial;
+  shellMat: THREE.MeshStandardMaterial;
+  accentMat: THREE.MeshStandardMaterial;
+} {
+  const torsoGroup = new THREE.Group();
+  torsoGroup.name = 'mini_wings_torso_group';
+
+  // Đồng bộ chính xác phong cách CAD bo cạnh dễ thương của MicroDuck BDX Droid:
+  // Vỏ kem-trắng (duckBodyColor) + khối cam-vàng (duckAccentColor + golden) + khớp servo than chì
+  const bodyHex = appState.duckBodyColor || '#f4f4f6';
+  const accentHex = appState.duckAccentColor || '#f97316';
+  lastMiniWingBodyHex = bodyHex;
+  lastMiniWingAccentHex = accentHex;
+
+  const shellMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(bodyHex),
+    roughness: 0.42,
+    metalness: 0.06,
+  });
+  const accentMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(accentHex),
+    roughness: 0.36,
+    metalness: 0.12,
+  });
+  const warmGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.34,
+    metalness: 0.14,
+  });
+  const servoMat = new THREE.MeshStandardMaterial({
+    color: 0x262c36,
+    roughness: 0.48,
+    metalness: 0.34,
+  });
+  const metalMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.25,
+    metalness: 0.8,
+  });
+  const ledMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+  });
+
+  // Thanh đai kẹp mỏng ôm gọn sau thân nối 2 khớp servo vai hai bên sườn vịt
+  const rearBridge = new THREE.Mesh(new THREE.BoxGeometry(36, 5.2, 3.2), servoMat);
+  rearBridge.position.set(0, 10.5, -17.2);
+  torsoGroup.add(rearBridge);
+
+  const rearCap = new THREE.Mesh(new THREE.BoxGeometry(16, 6.4, 3.8), shellMat);
+  rearCap.position.set(0, 10.5, -18.2);
+  torsoGroup.add(rearCap);
+
+  const rearLed = new THREE.Mesh(new THREE.BoxGeometry(8.5, 1.3, 0.7), ledMat);
+  rearLed.position.set(0, 10.5, -20.3);
+  torsoGroup.add(rearLed);
+
+  // Dựng cánh vịt robot BDX gọn gàng (dài bằng 1 nửa bản trước) gắn ĐÚNG 2 BÊN SƯỜN thân (x = ±22.8)
+  const buildBdxSideWing = (side: -1 | 1): { root: THREE.Group; outer: THREE.Group } => {
+    const pivot = new THREE.Group();
+    pivot.position.set(side * 22.8, 11.0, -1.5);
+
+    // Khớp trụ servo vai nhỏ gọn gắn sát sườn thân vịt
+    const shoulderDrum = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 2.8, 3.8, 14), servoMat);
+    shoulderDrum.rotation.z = Math.PI / 2;
+    pivot.add(shoulderDrum);
+
+    const shoulderCap = new THREE.Mesh(new THREE.CylinderGeometry(1.3, 1.3, 4.3, 10), metalMat);
+    shoulderCap.rotation.z = Math.PI / 2;
+    pivot.add(shoulderCap);
+
+    // Đốt cánh trong ngắn gọn bo tròn kiểu BDX (~9.5px thay vì 18px)
+    const upperShape = new THREE.Shape();
+    upperShape.moveTo(-5.8, 1.6);
+    upperShape.lineTo(5.8, 1.6);
+    upperShape.quadraticCurveTo(7.2, 1.5, 6.8, -1.6);
+    upperShape.lineTo(5.2, -8.6);
+    upperShape.quadraticCurveTo(4.4, -10.2, 1.2, -10.2);
+    upperShape.lineTo(-3.8, -9.8);
+    upperShape.quadraticCurveTo(-6.8, -9.2, -7.2, -6.2);
+    upperShape.lineTo(-7.0, -1.0);
+    upperShape.quadraticCurveTo(-6.8, 1.6, -5.8, 1.6);
+
+    const upperGeo = new THREE.ExtrudeGeometry(upperShape, {
+      depth: 2.8,
+      bevelEnabled: true,
+      bevelThickness: 0.7,
+      bevelSize: 0.6,
+      bevelSegments: 2,
+    });
+    upperGeo.translate(0, 0, -1.4);
+    upperGeo.rotateY(Math.PI / 2);
+    const upperShell = new THREE.Mesh(upperGeo, shellMat);
+    upperShell.position.set(side * 2.4, -0.3, -0.4);
+    pivot.add(upperShell);
+
+    // Ốp viền cam đồng bộ bàn chân trên cánh trong
+    const shoulderTrim = new THREE.Mesh(new THREE.BoxGeometry(1.2, 3.6, 8.6), accentMat);
+    shoulderTrim.position.set(side * 4.1, -3.2, -0.4);
+    pivot.add(shoulderTrim);
+
+    // Đèn khe khí động học LED cyan nhỏ gọn
+    const wingVentLed = new THREE.Mesh(new THREE.BoxGeometry(1.0, 4.4, 1.9), ledMat);
+    wingVentLed.position.set(side * 4.2, -7.0, 1.6);
+    pivot.add(wingVentLed);
+
+    // Đốt cánh ngoài ngắn gọn (~8.5px thay vì 18px) — tổng sải cánh lúc vẫy chỉ bằng đúng 1 nửa!
+    const outerPivot = new THREE.Group();
+    outerPivot.position.set(side * 2.2, -7.8, -0.6);
+
+    const midJoint = new THREE.Mesh(new THREE.BoxGeometry(2.8, 2.2, 7.6), servoMat);
+    outerPivot.add(midJoint);
+
+    const orangeWingShape = new THREE.Shape();
+    orangeWingShape.moveTo(-5.2, 0.3);
+    orangeWingShape.lineTo(4.8, 0.3);
+    orangeWingShape.lineTo(3.4, -7.6);
+    orangeWingShape.quadraticCurveTo(2.4, -9.4, -1.0, -9.2);
+    orangeWingShape.quadraticCurveTo(-5.0, -8.8, -6.0, -6.2);
+    orangeWingShape.lineTo(-5.8, -0.6);
+    orangeWingShape.closePath();
+
+    const orangeWingGeo = new THREE.ExtrudeGeometry(orangeWingShape, {
+      depth: 2.2,
+      bevelEnabled: true,
+      bevelThickness: 0.55,
+      bevelSize: 0.48,
+      bevelSegments: 2,
+    });
+    orangeWingGeo.translate(0, 0, -1.1);
+    orangeWingGeo.rotateY(Math.PI / 2);
+    const orangeBlade = new THREE.Mesh(orangeWingGeo, accentMat);
+    orangeBlade.position.set(side * 0.2, -0.8, 0);
+    outerPivot.add(orangeBlade);
+
+    // Mép cánh vàng ấm đồng bộ 2 tông cam-vàng của chân vịt
+    const goldTip = new THREE.Mesh(new THREE.BoxGeometry(2.3, 3.0, 7.2), warmGoldMat);
+    goldTip.position.set(side * 0.3, -8.0, -0.8);
+    outerPivot.add(goldTip);
+
+    pivot.add(outerPivot);
+    return { root: pivot, outer: outerPivot };
+  };
+
+  const left = buildBdxSideWing(-1);
+  const right = buildBdxSideWing(1);
+  torsoGroup.add(left.root, right.root);
+  return {
+    torsoGroup,
+    leftWing: left.root,
+    rightWing: right.root,
+    leftOuter: left.outer,
+    rightOuter: right.outer,
+    ledMat,
+    shellMat,
+    accentMat,
+  };
+}
+
+function createBootThrusterFootPart(side: -1 | 1): {
+  footGroup: THREE.Group;
+  outerFlame: THREE.Mesh;
+  innerFlame: THREE.Mesh;
+  coreRingMat: THREE.MeshBasicMaterial;
+} {
+  const footGroup = new THREE.Group();
+  footGroup.name = side < 0 ? 'boot_thruster_left' : 'boot_thruster_right';
+
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: 0x1e2028,
+    roughness: 0.38,
+    metalness: 0.58,
+  });
+  const ironRedMat = new THREE.MeshStandardMaterial({
+    color: 0xdc2626,
+    emissive: 0x7f1d1d,
+    emissiveIntensity: 0.2,
+    roughness: 0.28,
+    metalness: 0.62,
+  });
+  const orangeTrimMat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(appState.duckAccentColor || '#f97316'),
+    roughness: 0.34,
+    metalness: 0.38,
+  });
+  const nozzleMetalMat = new THREE.MeshStandardMaterial({
+    color: 0xcbd5e1,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+  const coreRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+  });
+
+  // Gắn cụm tên lửa ở MÁ NGOÀI (2 BÊN CẠNH CHÂN) như phụ kiện gắn ngoài chuẩn vật lý,
+  // KHÔNG lắp dưới đáy chân -> khi đứng dưới đất bàn chân vẫn đặt phẳng 100% trên sàn!
+  const unit = new THREE.Group();
+  unit.position.set(0, 0, 0);
+
+  // Đai kẹp mảnh ôm sát cổ chân (ở độ cao y = +9.5, không chạm đất)
+  const strapBand = new THREE.Mesh(new THREE.BoxGeometry(14.5, 3.0, 9.5), titaniumMat);
+  strapBand.position.set(0, 9.5, -1.5);
+  unit.add(strapBand);
+
+  // Tay gá nhôm vươn ngang ra má ngoài bàn chân (side * 10.5)
+  const sideBracket = new THREE.Mesh(new THREE.BoxGeometry(6.2, 2.8, 6.2), nozzleMetalMat);
+  sideBracket.position.set(side * 8.6, 9.5, -1.8);
+  unit.add(sideBracket);
+
+  // Cụm ống tên lửa phụ kiện gắn bên hông ngoài mỗi bàn chân (x = side * 12.6)
+  const pod = new THREE.Group();
+  pod.position.set(side * 12.6, 9.5, -1.8);
+
+  // Thân ống phản lực bọc giáp đỏ-titan kiểu Iron Man + đầu nón khí động học phía trên
+  const podBody = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.8, 10.5, 16), ironRedMat);
+  podBody.position.y = 0.6;
+  pod.add(podBody);
+
+  const podCap = new THREE.Mesh(new THREE.SphereGeometry(3.5, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.5), orangeTrimMat);
+  podCap.position.y = 5.85;
+  pod.add(podCap);
+
+  const midRing = new THREE.Mesh(new THREE.TorusGeometry(3.85, 0.55, 8, 18), titaniumMat);
+  midRing.rotation.x = Math.PI / 2;
+  midRing.position.y = 1.8;
+  pod.add(midRing);
+
+  // Vây ổn định nhỏ màu cam phía ngoài ống tên lửa + dải LED trạng thái xanh cyan
+  const outerFin = new THREE.Mesh(new THREE.BoxGeometry(1.4, 6.2, 3.2), orangeTrimMat);
+  outerFin.position.set(side * 3.8, 0.5, -0.5);
+  pod.add(outerFin);
+
+  const podLed = new THREE.Mesh(new THREE.BoxGeometry(0.7, 4.4, 1.4), coreRingMat);
+  podLed.position.set(side * 3.6, 1.2, 1.8);
+  pod.add(podLed);
+
+  // Loa phụt de Laval ở đáy ống tên lửa (y = -5.6 -> vẫn cao hơn mặt đáy sàn y=0, hướng THẲNG XUỐNG -Y!)
+  const nozzleBell = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.6, 4.0, 4.4, 16, 1, false),
+    nozzleMetalMat
+  );
+  nozzleBell.position.y = -6.2;
+  pod.add(nozzleBell);
+
+  const nozzleCollar = new THREE.Mesh(new THREE.TorusGeometry(3.9, 0.55, 8, 18), titaniumMat);
+  nozzleCollar.rotation.x = Math.PI / 2;
+  nozzleCollar.position.y = -8.3;
+  pod.add(nozzleCollar);
+
+  // Lõi plasma Repulsor phát sáng xanh cyan ngay miệng loa phụt
+  const repulsorCore = new THREE.Mesh(new THREE.CircleGeometry(3.3, 14), coreRingMat);
+  repulsorCore.rotation.x = Math.PI / 2;
+  repulsorCore.position.y = -8.45;
+  pod.add(repulsorCore);
+
+  // Ngọn lửa phản lực 2 lớp phụt THẲNG XUỐNG DƯỚI (-Y) từ 2 ống tên lửa bên chân
+  const outerFlameGeo = new THREE.ConeGeometry(4.2, 30, 14, 1, true);
+  outerFlameGeo.rotateX(Math.PI);
+  outerFlameGeo.translate(0, -15, 0);
+  const outerFlameMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const outerFlame = new THREE.Mesh(outerFlameGeo, outerFlameMat);
+  outerFlame.position.y = -8.3;
+  outerFlame.visible = false;
+  pod.add(outerFlame);
+
+  const innerFlameGeo = new THREE.ConeGeometry(2.0, 20, 12);
+  innerFlameGeo.rotateX(Math.PI);
+  innerFlameGeo.translate(0, -10, 0);
+  const innerFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xf0f9ff,
+    transparent: true,
+    opacity: 0.96,
+    depthWrite: false,
+  });
+  const innerFlame = new THREE.Mesh(innerFlameGeo, innerFlameMat);
+  innerFlame.position.y = -8.3;
+  innerFlame.visible = false;
+  pod.add(innerFlame);
+
+  unit.add(pod);
+  footGroup.add(unit);
+  return { footGroup, outerFlame, innerFlame, coreRingMat };
 }
 
 function createCapShieldTexture(): THREE.CanvasTexture {
@@ -1062,9 +1522,20 @@ export function buildCostumeAttachmentsForClone(
   }
 }
 
-function buildAccessoryMeshes(type: AccessoryType) {
+function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
   disposeAccessoryGroup();
-  if (type === 'none') return;
+  const headType = appState.activeHeadAccessory;
+  const backType = appState.activeBackAccessory;
+  const feetType = appState.activeFeetAccessory;
+  const costumeType = appState.activeCostume;
+  if (
+    headType === 'none' &&
+    backType === 'none' &&
+    feetType === 'none' &&
+    costumeType === 'none'
+  ) {
+    return;
+  }
 
   let parentNode: THREE.Object3D | null = null;
   let topPos = new THREE.Vector3(0, 39, -3);
@@ -1119,6 +1590,11 @@ function buildAccessoryMeshes(type: AccessoryType) {
 
   if (!parentNode) return;
 
+  const torsoParent = appState.currentVrm
+    ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
+      appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
+    : rigTorso;
+
   const group = new THREE.Group();
   group.scale.setScalar(overallScale);
 
@@ -1130,7 +1606,14 @@ function buildAccessoryMeshes(type: AccessoryType) {
     metalness: 0.78,
   });
 
-  if (type === 'crown') {
+  // 1. SLOT ĐẦU (Head Accessory — độc lập với Lưng & Chân!)
+  const type = headType;
+  if (type === 'bamboo_copter') {
+    const bc = createBambooCopterParts(topPos);
+    group.add(bc.headGroup);
+    bambooCopterBladeGroup = bc.blades;
+    bambooCopterBlurDisc = bc.blurDisc;
+  } else if (type === 'crown') {
     const crown = new THREE.Group();
     crown.position.copy(topPos);
     crown.position.y += 2;
@@ -1438,13 +1921,12 @@ function buildAccessoryMeshes(type: AccessoryType) {
     pom.position.y = 22.5;
     beanie.add(dome, cuff, pom);
     group.add(beanie);
-  } else if (type === 'captain_america') {
+  }
+
+  // 2. SLOT BỘ TRANG PHỤC (Costume — có thể phối cùng Cánh Nhỏ trên lưng!)
+  if (costumeType === 'captain_america') {
     const cap = createCaptainAmericaParts(eyePos);
     group.add(cap.headGroup);
-    const torsoParent = appState.currentVrm
-      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
-        appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
-      : rigTorso;
     if (torsoParent) {
       const tGrp = new THREE.Group();
       tGrp.scale.setScalar(overallScale);
@@ -1452,13 +1934,9 @@ function buildAccessoryMeshes(type: AccessoryType) {
       torsoParent.add(tGrp);
       torsoAccessoryGroup = tGrp;
     }
-  } else if (type === 'thor') {
+  } else if (costumeType === 'thor') {
     const thor = createThorParts(topPos);
     group.add(thor.headGroup);
-    const torsoParent = appState.currentVrm
-      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
-        appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
-      : rigTorso;
     if (torsoParent) {
       const tGrp = new THREE.Group();
       tGrp.scale.setScalar(overallScale);
@@ -1469,13 +1947,9 @@ function buildAccessoryMeshes(type: AccessoryType) {
       thorMjolnirGroup = thor.mjolnirGroup;
       thorLightningRings = thor.lightningRings;
     }
-  } else if (type === 'spiderman') {
+  } else if (costumeType === 'spiderman') {
     const spidey = createSpiderManParts(eyePos);
     group.add(spidey.headGroup);
-    const torsoParent = appState.currentVrm
-      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
-        appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
-      : rigTorso;
     if (torsoParent) {
       const tGrp = new THREE.Group();
       tGrp.scale.setScalar(overallScale);
@@ -1483,13 +1957,9 @@ function buildAccessoryMeshes(type: AccessoryType) {
       torsoParent.add(tGrp);
       torsoAccessoryGroup = tGrp;
     }
-  } else if (type === 'ironman') {
+  } else if (costumeType === 'ironman') {
     const im = createIronManParts(eyePos);
     group.add(im.headGroup);
-    const torsoParent = appState.currentVrm
-      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
-        appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
-      : rigTorso;
     if (torsoParent) {
       const tGrp = new THREE.Group();
       tGrp.scale.setScalar(overallScale);
@@ -1499,13 +1969,9 @@ function buildAccessoryMeshes(type: AccessoryType) {
       ironManArcMesh = im.arcMesh;
       ironManArcRing = im.arcRing;
     }
-  } else if (type === 'santa_claus') {
+  } else if (costumeType === 'santa_claus') {
     const santa = createSantaClausParts(topPos, eyePos);
     group.add(santa.headGroup);
-    const torsoParent = appState.currentVrm
-      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('chest') ||
-        appState.currentVrm.humanoid?.getNormalizedBoneNode('spine')
-      : rigTorso;
     if (torsoParent) {
       const tGrp = new THREE.Group();
       tGrp.scale.setScalar(overallScale);
@@ -1554,8 +2020,201 @@ function buildAccessoryMeshes(type: AccessoryType) {
     }
   }
 
-  parentNode.add(group);
-  accessoryGroup = group;
+  // 3. SLOT LƯNG (Back Accessory — Cánh Robot Cam tự bung rộng khi bay!)
+  if (backType === 'mini_wings' && torsoParent) {
+    const wings = createMiniWingsParts();
+    const bGrp = new THREE.Group();
+    bGrp.scale.setScalar(overallScale);
+    bGrp.add(wings.torsoGroup);
+    torsoParent.add(bGrp);
+    backAccessoryGroup = bGrp;
+    miniWingLeftGroup = wings.leftWing;
+    miniWingRightGroup = wings.rightWing;
+    miniWingLeftOuterGroup = wings.leftOuter;
+    miniWingRightOuterGroup = wings.rightOuter;
+    miniWingLedMat = wings.ledMat;
+    miniWingShellMat = wings.shellMat;
+    miniWingAccentMat = wings.accentMat;
+  }
+
+  // 4. SLOT CHÂN (Feet Accessory — Tên Lửa Phản Lực Iron Man gắn trực tiếp 2 bàn chân MuJoCo!)
+  if (feetType === 'boot_thrusters') {
+    const leftFootParent = appState.currentVrm
+      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('leftFoot')
+      : duckNodes.feet[0] || rigLeftShin;
+    const rightFootParent = appState.currentVrm
+      ? appState.currentVrm.humanoid?.getNormalizedBoneNode('rightFoot')
+      : duckNodes.feet[1] || rigRightShin;
+    const footScale = appState.currentVrm ? overallScale : 1.0;
+
+    if (leftFootParent) {
+      const leftThruster = createBootThrusterFootPart(-1);
+      const wrapL = new THREE.Group();
+      wrapL.scale.setScalar(footScale);
+      wrapL.add(leftThruster.footGroup);
+      leftFootParent.add(wrapL);
+      extraAccessoryGroups.push(wrapL);
+      bootThrusterFlameGroups.push({
+        outerFlame: leftThruster.outerFlame,
+        innerFlame: leftThruster.innerFlame,
+        coreRingMat: leftThruster.coreRingMat,
+      });
+    }
+    if (rightFootParent) {
+      const rightThruster = createBootThrusterFootPart(1);
+      const wrapR = new THREE.Group();
+      wrapR.scale.setScalar(footScale);
+      wrapR.add(rightThruster.footGroup);
+      rightFootParent.add(wrapR);
+      extraAccessoryGroups.push(wrapR);
+      bootThrusterFlameGroups.push({
+        outerFlame: rightThruster.outerFlame,
+        innerFlame: rightThruster.innerFlame,
+        coreRingMat: rightThruster.coreRingMat,
+      });
+    }
+  }
+
+  if (group.children.length > 0) {
+    parentNode.add(group);
+    accessoryGroup = group;
+  }
+}
+
+function syncSummaryAccessoryAndPersist() {
+  const primary: AccessoryType =
+    appState.activeCostume !== 'none'
+      ? appState.activeCostume
+      : appState.activeFeetAccessory !== 'none'
+        ? appState.activeFeetAccessory
+        : appState.activeBackAccessory !== 'none'
+          ? appState.activeBackAccessory
+          : appState.activeHeadAccessory;
+  appState.activeAccessory = primary;
+  try {
+    localStorage.setItem(ACCESSORY_STORAGE_KEY, primary);
+    localStorage.setItem(
+      ACCESSORY_SLOTS_STORAGE_KEY,
+      JSON.stringify({
+        head: appState.activeHeadAccessory,
+        back: appState.activeBackAccessory,
+        feet: appState.activeFeetAccessory,
+        costume: appState.activeCostume,
+      })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+export function isAccessoryEquipped(type: AccessoryType): boolean {
+  if (type === 'none') {
+    return (
+      appState.activeHeadAccessory === 'none' &&
+      appState.activeBackAccessory === 'none' &&
+      appState.activeFeetAccessory === 'none' &&
+      appState.activeCostume === 'none'
+    );
+  }
+  return (
+    appState.activeHeadAccessory === type ||
+    appState.activeBackAccessory === type ||
+    appState.activeFeetAccessory === type ||
+    appState.activeCostume === type
+  );
+}
+
+export function getActiveAccessorySlots() {
+  return {
+    head: appState.activeHeadAccessory,
+    back: appState.activeBackAccessory,
+    feet: appState.activeFeetAccessory,
+    costume: appState.activeCostume,
+    rollers: appState.microduckRollersMode,
+  };
+}
+
+export function clearAccessorySlot3D(
+  slot: 'head' | 'back' | 'feet' | 'costume' | 'all',
+  announce = true
+) {
+  const hadCostume = appState.activeCostume !== 'none';
+  if (slot === 'all') {
+    appState.activeHeadAccessory = 'none';
+    appState.activeBackAccessory = 'none';
+    appState.activeFeetAccessory = 'none';
+    appState.activeCostume = 'none';
+  } else if (slot === 'head') {
+    appState.activeHeadAccessory = 'none';
+  } else if (slot === 'back') {
+    appState.activeBackAccessory = 'none';
+  } else if (slot === 'feet') {
+    appState.activeFeetAccessory = 'none';
+  } else if (slot === 'costume') {
+    appState.activeCostume = 'none';
+  }
+
+  syncSummaryAccessoryAndPersist();
+
+  const defaultColors = getAccessoryCatalogItem('none');
+  if (
+    (slot === 'all' || slot === 'costume') &&
+    hadCostume &&
+    defaultColors.duckBodyColor &&
+    defaultColors.duckAccentColor &&
+    costumeColorSyncCb &&
+    (appState.duckBodyColor !== defaultColors.duckBodyColor ||
+      appState.duckAccentColor !== defaultColors.duckAccentColor)
+  ) {
+    costumeColorSyncCb(defaultColors.duckBodyColor, defaultColors.duckAccentColor);
+  } else {
+    buildAccessoryMeshes();
+  }
+
+  if (announce) {
+    const slotMsg =
+      slot === 'head'
+        ? '[3D SLOT] Đã tháo phụ kiện trên đầu!'
+        : slot === 'back'
+          ? '[3D SLOT] Đã tháo phụ kiện sau lưng!'
+          : slot === 'feet'
+            ? '[3D SLOT] Đã tháo tên lửa gắn chân!'
+            : slot === 'costume'
+              ? '[3D COSTUME] Đã tháo bộ trang phục siêu anh hùng!'
+              : '[3D COSTUME] Đã tháo toàn bộ trang phục & phụ kiện 3D!';
+    speak(slotMsg);
+  }
+
+  window.dispatchEvent(
+    new CustomEvent('duck-accessory-changed', {
+      detail: { type: appState.activeAccessory, slot, announce },
+    })
+  );
+}
+
+export function toggleAccessorySlot3D(type: AccessoryType, announce = true): AccessoryType {
+  if (type === 'none') {
+    clearAccessorySlot3D('all', announce);
+    return 'none';
+  }
+  const meta = getAccessoryCatalogItem(type);
+  if (meta.slot === 'head' && appState.activeHeadAccessory === type) {
+    clearAccessorySlot3D('head', announce);
+    return appState.activeAccessory;
+  }
+  if (meta.slot === 'back' && appState.activeBackAccessory === type) {
+    clearAccessorySlot3D('back', announce);
+    return appState.activeAccessory;
+  }
+  if (meta.slot === 'feet' && appState.activeFeetAccessory === type) {
+    clearAccessorySlot3D('feet', announce);
+    return appState.activeAccessory;
+  }
+  if (meta.slot === 'costume' && appState.activeCostume === type) {
+    clearAccessorySlot3D('costume', announce);
+    return appState.activeAccessory;
+  }
+  return equipAccessory3D(type, announce);
 }
 
 export function equipAccessory3D(
@@ -1568,56 +2227,93 @@ export function equipAccessory3D(
     const idx = ACCESSORY_LIST.indexOf(appState.activeAccessory);
     target = ACCESSORY_LIST[(idx + 1) % ACCESSORY_LIST.length];
   } else if (type === 'random') {
-    const curItem = getAccessoryCatalogItem(appState.activeAccessory);
     // Không tự ý ghi đè trang phục Siêu Anh Hùng khi vịt đang tự dạo chơi
-    if (curItem.category === 'costume') {
-      return appState.activeAccessory;
+    if (appState.activeCostume !== 'none') {
+      return appState.activeCostume;
     }
     const choices = ACCESSORY_CATALOG.filter(
-      (item) => item.category === 'accessory' && item.id !== appState.activeAccessory
+      (item) => item.slot === 'head' && item.id !== appState.activeHeadAccessory
     ).map((item) => item.id);
     target = choices[Math.floor(Math.random() * choices.length)] || 'crown';
   } else {
     target = ACCESSORY_LIST.includes(type) ? type : 'none';
   }
 
-  const meta = getAccessoryCatalogItem(target);
-  appState.activeAccessory = target;
-  try {
-    localStorage.setItem(ACCESSORY_STORAGE_KEY, target);
-  } catch {
-    // ignore storage quota errors
+  if (target === 'none') {
+    clearAccessorySlot3D('all', announce);
+    return 'none';
   }
 
-  // Nếu là trang phục (hoặc tháo trang phục về mặc định), đồng bộ màu thân vịt TRƯỚC khi gắn phụ kiện
-  // để createMicroDuckCharacter() -> reattachActiveAccessory() giữ nguyên đầy đủ khiên/búa/mặt nạ/áo choàng.
+  const meta = getAccessoryCatalogItem(target);
+  const hadCostume = appState.activeCostume !== 'none';
+
+  if (meta.slot === 'head') {
+    appState.activeHeadAccessory = target;
+    // Nếu đang mặc đồ siêu anh hùng che kín mặt thì gỡ bộ đồ nhưng vẫn GIỮ NGUYÊN phụ kiện lưng (Cánh Nhỏ)
+    if (hadCostume) {
+      appState.activeCostume = 'none';
+    }
+  } else if (meta.slot === 'back') {
+    // Slot lưng hoàn toàn độc lập với Đầu, Bộ đồ và Chân!
+    appState.activeBackAccessory = target;
+  } else if (meta.slot === 'feet') {
+    // Slot chân (Tên Lửa Iron Man): tự tháo bánh xe Patin nếu đang bật để không chồng khớp bàn chân
+    appState.activeFeetAccessory = target;
+    if (appState.microduckRollersMode) {
+      window.dispatchEvent(new CustomEvent('duck-disable-rollers-for-thrusters'));
+    }
+  } else if (meta.slot === 'costume') {
+    appState.activeCostume = target;
+    // Gỡ mũ/kính trên đầu tránh đè vào mặt nạ siêu anh hùng, nhưng vẫn GIỮ NGUYÊN Cánh Nhỏ sau lưng
+    appState.activeHeadAccessory = 'none';
+  }
+
+  syncSummaryAccessoryAndPersist();
+
+  // Nếu đổi bộ trang phục (hoặc vừa rời bộ trang phục về màu mặc định), đồng bộ màu thân vịt TRƯỚC khi gắn phụ kiện
+  const targetColors =
+    meta.slot === 'costume'
+      ? meta
+      : hadCostume && meta.slot === 'head'
+        ? getAccessoryCatalogItem('none')
+        : null;
+
   if (
-    meta.duckBodyColor &&
-    meta.duckAccentColor &&
+    targetColors?.duckBodyColor &&
+    targetColors?.duckAccentColor &&
     costumeColorSyncCb &&
-    (appState.duckBodyColor !== meta.duckBodyColor ||
-      appState.duckAccentColor !== meta.duckAccentColor)
+    (appState.duckBodyColor !== targetColors.duckBodyColor ||
+      appState.duckAccentColor !== targetColors.duckAccentColor)
   ) {
-    costumeColorSyncCb(meta.duckBodyColor, meta.duckAccentColor);
+    costumeColorSyncCb(targetColors.duckBodyColor, targetColors.duckAccentColor);
   } else {
-    buildAccessoryMeshes(target);
+    buildAccessoryMeshes();
   }
 
   if (appState.posX > 0 && appState.posY > 0) {
     spawnParticles(appState.posX, appState.posY - 120 * appState.modelScale, 12, meta.particleColor);
   }
 
+  if (appState.getAirGlideAccessory() !== null) {
+    // Nếu đang bung dù thì thu dù ngay và chuyển sang vỗ cánh nhỏ / quay chong chóng tre!
+    showParachute(false);
+  }
+
   if (announce) {
-    if (target === 'none') {
-      speak('[3D COSTUME] Đã tháo trang phục & phụ kiện, trả lại vẻ tự nhiên gọn gàng!');
-    } else {
-      speak(`[3D COSTUME] Đã mặc: ${ACCESSORY_LABELS[target]}!`);
-    }
+    const slotTag =
+      meta.slot === 'feet'
+        ? '[3D CHÂN]'
+        : meta.slot === 'back'
+          ? '[3D LƯNG]'
+          : meta.slot === 'head'
+            ? '[3D ĐẦU]'
+            : '[3D COSTUME]';
+    speak(`${slotTag} Đã đeo: ${ACCESSORY_LABELS[target]}!`);
   }
 
   window.dispatchEvent(
     new CustomEvent('duck-accessory-changed', {
-      detail: { type: target, announce },
+      detail: { type: target, slot: meta.slot, announce },
     })
   );
   return target;
@@ -1625,10 +2321,41 @@ export function equipAccessory3D(
 
 export function restoreSavedAccessory3D() {
   try {
-    const saved = localStorage.getItem(ACCESSORY_STORAGE_KEY) as AccessoryType | null;
-    if (saved && ACCESSORY_LIST.includes(saved) && saved !== 'none') {
-      appState.activeAccessory = saved;
-      const meta = getAccessoryCatalogItem(saved);
+    const slotsRaw = localStorage.getItem(ACCESSORY_SLOTS_STORAGE_KEY);
+    if (slotsRaw) {
+      const parsed = JSON.parse(slotsRaw) as Partial<{
+        head: AccessoryType;
+        back: AccessoryType;
+        feet: AccessoryType;
+        costume: AccessoryType;
+      }>;
+      if (parsed.head && ACCESSORY_LIST.includes(parsed.head)) {
+        appState.activeHeadAccessory = parsed.head;
+      }
+      if (parsed.back && ACCESSORY_LIST.includes(parsed.back)) {
+        appState.activeBackAccessory = parsed.back;
+      }
+      if (parsed.feet && ACCESSORY_LIST.includes(parsed.feet)) {
+        appState.activeFeetAccessory = parsed.feet;
+      }
+      if (parsed.costume && ACCESSORY_LIST.includes(parsed.costume)) {
+        appState.activeCostume = parsed.costume;
+      }
+    } else {
+      const saved = localStorage.getItem(ACCESSORY_STORAGE_KEY) as AccessoryType | null;
+      if (saved && ACCESSORY_LIST.includes(saved) && saved !== 'none') {
+        const meta = getAccessoryCatalogItem(saved);
+        if (meta.slot === 'head') appState.activeHeadAccessory = saved;
+        else if (meta.slot === 'back') appState.activeBackAccessory = saved;
+        else if (meta.slot === 'feet') appState.activeFeetAccessory = saved;
+        else if (meta.slot === 'costume') appState.activeCostume = saved;
+      }
+    }
+
+    syncSummaryAccessoryAndPersist();
+
+    if (appState.activeCostume !== 'none') {
+      const meta = getAccessoryCatalogItem(appState.activeCostume);
       if (
         meta.duckBodyColor &&
         meta.duckAccentColor &&
@@ -1637,28 +2364,83 @@ export function restoreSavedAccessory3D() {
           appState.duckAccentColor !== meta.duckAccentColor)
       ) {
         costumeColorSyncCb(meta.duckBodyColor, meta.duckAccentColor);
-      } else {
-        buildAccessoryMeshes(saved);
+        return;
       }
     }
+    buildAccessoryMeshes();
   } catch {
     // ignore
   }
 }
 
 export function reattachActiveAccessory() {
-  if (appState.activeAccessory !== 'none') {
-    buildAccessoryMeshes(appState.activeAccessory);
+  if (
+    appState.activeHeadAccessory !== 'none' ||
+    appState.activeBackAccessory !== 'none' ||
+    appState.activeFeetAccessory !== 'none' ||
+    appState.activeCostume !== 'none'
+  ) {
+    buildAccessoryMeshes();
   } else {
     disposeAccessoryGroup();
   }
 }
 
+export function cloneActiveHeadAccessoryForPortrait(): THREE.Group | null {
+  if (!accessoryGroup) return null;
+  if (appState.activeHeadAccessory === 'none' && appState.activeCostume === 'none') return null;
+  return accessoryGroup.clone(true);
+}
+
 export function updateAccessoryAnimation(elapsed: number, delta: number) {
-  if (!accessoryGroup && !torsoAccessoryGroup) return;
+  if (
+    !accessoryGroup &&
+    !torsoAccessoryGroup &&
+    !backAccessoryGroup &&
+    bootThrusterFlameGroups.length === 0
+  ) {
+    return;
+  }
+
+  const st = appState.state;
+  const isAirborneFlight =
+    st === 'PARACHUTING' ||
+    st === 'FLYING_ROCKET' ||
+    st === 'AIR_SWIMMING' ||
+    st === 'JUMPING' ||
+    st === 'FALLING';
+  const isActiveGround = st === 'WALKING' || st === 'DANCING';
 
   if (propellerBladeGroup) {
-    propellerBladeGroup.rotation.y += delta * (14 + appState.rhythmIntensity * 14);
+    const spinSpeed = isAirborneFlight
+      ? 36.0
+      : isActiveGround
+        ? 16.0
+        : 10.0 + appState.rhythmIntensity * 14;
+    propellerBladeGroup.rotation.y += delta * spinSpeed;
+  }
+  if (bambooCopterBladeGroup) {
+    const spinSpeed =
+      st === 'PARACHUTING' || st === 'FLYING_ROCKET'
+        ? 46.0
+        : isAirborneFlight
+          ? 32.0
+          : isActiveGround
+            ? 14.0
+            : 4.8 + appState.rhythmIntensity * 12;
+    bambooCopterBladeGroup.rotation.y += delta * spinSpeed;
+    if (bambooCopterBlurDisc) {
+      const mat = bambooCopterBlurDisc.material as THREE.MeshBasicMaterial;
+      const targetOpacity =
+        st === 'PARACHUTING' || st === 'FLYING_ROCKET'
+          ? 0.44
+          : isAirborneFlight
+            ? 0.28
+            : isActiveGround
+              ? 0.1
+              : 0.0;
+      mat.opacity += (targetOpacity - mat.opacity) * Math.min(1, delta * 10);
+    }
   }
   if (haloGroup) {
     haloGroup.position.y = haloBaseY + Math.sin(elapsed * 4.0) * 2.2;
@@ -1691,6 +2473,134 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     santaElfDuckGroup.position.y = santaElfBaseY + Math.abs(Math.sin(elapsed * 5.2)) * 11;
     santaElfDuckGroup.rotation.z = Math.sin(elapsed * 5.2) * 0.11;
     santaElfDuckGroup.rotation.y = Math.sin(elapsed * 2.1) * 0.25;
+  }
+  if (miniWingLeftGroup && miniWingRightGroup) {
+    // Tự đồng bộ màu vỏ trắng & màu cam bàn chân cho cánh BDX nếu người dùng vừa đổi skin MicroDuck
+    if (miniWingShellMat && appState.duckBodyColor && appState.duckBodyColor !== lastMiniWingBodyHex) {
+      lastMiniWingBodyHex = appState.duckBodyColor;
+      miniWingShellMat.color.set(appState.duckBodyColor);
+    }
+    if (miniWingAccentMat && appState.duckAccentColor && appState.duckAccentColor !== lastMiniWingAccentHex) {
+      lastMiniWingAccentHex = appState.duckAccentColor;
+      miniWingAccentMat.color.set(appState.duckAccentColor);
+    }
+
+    // Cánh BDX ôm sát 2 bên sườn thân vịt (trục cánh hướng dọc -Y khi đứng, xòe ngang ra ngoài ±1.35 rad khi bay!)
+    const targetDeploy =
+      st === 'PARACHUTING' || st === 'FLYING_ROCKET' ? 1.0 : isAirborneFlight ? 0.78 : 0.0;
+    miniWingDeployProgress += (targetDeploy - miniWingDeployProgress) * Math.min(1, delta * 9.5);
+
+    // Đốt cánh ngoài ngắn gọn bằng 1 nửa (từ -5.2 khi đứng -> trượt nhẹ ra -8.0 khi bay)
+    if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+      const extY = -5.2 - miniWingDeployProgress * 2.8;
+      const extScaleY = 0.72 + miniWingDeployProgress * 0.28;
+      miniWingLeftOuterGroup.position.y = extY;
+      miniWingRightOuterGroup.position.y = extY;
+      miniWingLeftOuterGroup.scale.set(1.0, extScaleY, 0.94 + miniWingDeployProgress * 0.14);
+      miniWingRightOuterGroup.scale.set(1.0, extScaleY, 0.94 + miniWingDeployProgress * 0.14);
+    }
+
+    if (st === 'PARACHUTING') {
+      // Xòe ngang hai cánh rộng sang hai bên và vỗ lên/xuống mạnh mẽ (trục Z từ cánh ôm sườn -> ngang ~1.35 rad!)
+      const flap = Math.sin(elapsed * 26.0);
+      const sweep = Math.cos(elapsed * 26.0);
+      const outerLag = Math.sin(elapsed * 26.0 - 0.8);
+      miniWingLeftGroup.rotation.z = -(1.32 + flap * 0.52);
+      miniWingRightGroup.rotation.z = 1.32 + flap * 0.52;
+      miniWingLeftGroup.rotation.y = sweep * 0.16;
+      miniWingRightGroup.rotation.y = -sweep * 0.16;
+      miniWingLeftGroup.rotation.x = 0.08 + flap * 0.12;
+      miniWingRightGroup.rotation.x = 0.08 + flap * 0.12;
+      if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.34);
+        miniWingRightOuterGroup.rotation.z = outerLag * 0.34;
+      }
+      if (miniWingLedMat) {
+        miniWingLedMat.color.setHex(flap > 0 ? 0x7dd3fc : 0x38bdf8);
+      }
+    } else if (isAirborneFlight) {
+      const flap = Math.sin(elapsed * 18.0);
+      const outerLag = Math.sin(elapsed * 18.0 - 0.7);
+      miniWingLeftGroup.rotation.z = -(1.1 + flap * 0.42);
+      miniWingRightGroup.rotation.z = 1.1 + flap * 0.42;
+      miniWingLeftGroup.rotation.y = Math.cos(elapsed * 18.0) * 0.12;
+      miniWingRightGroup.rotation.y = -Math.cos(elapsed * 18.0) * 0.12;
+      miniWingLeftGroup.rotation.x = 0.06;
+      miniWingRightGroup.rotation.x = 0.06;
+      if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.24);
+        miniWingRightOuterGroup.rotation.z = outerLag * 0.24;
+      }
+      if (miniWingLedMat) miniWingLedMat.color.setHex(0x38bdf8);
+    } else if (isActiveGround) {
+      // Khi đi bộ/nhảy: vẫy hai cánh vịt sang hai bên hông cực dễ thương
+      const flap = Math.sin(elapsed * 10.5);
+      miniWingLeftGroup.rotation.z = -(0.22 + Math.abs(flap) * 0.24);
+      miniWingRightGroup.rotation.z = 0.22 + Math.abs(flap) * 0.24;
+      miniWingLeftGroup.rotation.y = 0;
+      miniWingRightGroup.rotation.y = 0;
+      miniWingLeftGroup.rotation.x = -0.06 + flap * 0.1;
+      miniWingRightGroup.rotation.x = -0.06 - flap * 0.1;
+      if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+        miniWingLeftOuterGroup.rotation.z = 0.1;
+        miniWingRightOuterGroup.rotation.z = -0.1;
+      }
+      if (miniWingLedMat) miniWingLedMat.color.setHex(0x0ea5e9);
+    } else {
+      // Tư thế đứng nghỉ: ôm xuôi sát 2 bên sườn thân vịt như cánh BDX chuẩn gốc!
+      const breathe = Math.sin(elapsed * 2.6);
+      miniWingLeftGroup.rotation.z = -(0.08 + breathe * 0.03);
+      miniWingRightGroup.rotation.z = 0.08 + breathe * 0.03;
+      miniWingLeftGroup.rotation.y = 0;
+      miniWingRightGroup.rotation.y = 0;
+      miniWingLeftGroup.rotation.x = -0.08;
+      miniWingRightGroup.rotation.x = -0.08;
+      if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+        miniWingLeftOuterGroup.rotation.z = 0.12;
+        miniWingRightOuterGroup.rotation.z = -0.12;
+      }
+      if (miniWingLedMat) miniWingLedMat.color.setHex(0x0284c7);
+    }
+  }
+
+  // Hoạt ảnh luồng plasma động cho Tên Lửa Phản Lực 2 Bên Chân — đồng bộ trực tiếp lực đẩy Newton (appState.thrusterThrottle)!
+  if (bootThrusterFlameGroups.length > 0) {
+    let thrustLevel = appState.thrusterThrottle;
+    if (thrustLevel <= 0.02) {
+      if (st === 'FLYING_ROCKET') {
+        thrustLevel = 1.25;
+      } else if (st === 'PARACHUTING') {
+        const altRatio = Math.max(0, Math.min(1, (appState.H - appState.posY) / 360));
+        thrustLevel = 0.8 + (1 - altRatio) * 0.45;
+      } else if (st === 'JUMPING' || st === 'AIR_SWIMMING') {
+        thrustLevel = 0.68;
+      } else if (st === 'FALLING') {
+        thrustLevel = 0.38;
+      }
+    }
+
+    const flickerA = 0.86 + Math.sin(elapsed * 58.0) * 0.18 + Math.cos(elapsed * 37.0) * 0.1;
+    const flickerB = 0.86 + Math.cos(elapsed * 64.0) * 0.18 + Math.sin(elapsed * 41.0) * 0.1;
+
+    bootThrusterFlameGroups.forEach((f, idx) => {
+      const flk = idx === 0 ? flickerA : flickerB;
+      const active = thrustLevel > 0.05;
+      f.outerFlame.visible = active;
+      f.innerFlame.visible = active;
+      if (active) {
+        const lenScale = thrustLevel * flk;
+        const radScale = 0.82 + thrustLevel * 0.22;
+        f.outerFlame.scale.set(radScale, lenScale, radScale);
+        f.innerFlame.scale.set(radScale * 0.9, lenScale * 0.92, radScale * 0.9);
+        const outerMat = f.outerFlame.material as THREE.MeshBasicMaterial;
+        outerMat.color.setHex(
+          st === 'FLYING_ROCKET' ? (flk > 0.98 ? 0x7dd3fc : 0x38bdf8) : 0x38bdf8
+        );
+        f.coreRingMat.color.setHex(0xe0f2fe);
+      } else {
+        f.coreRingMat.color.setHex(isActiveGround ? 0x38bdf8 : 0x0284c7);
+      }
+    });
   }
 }
 

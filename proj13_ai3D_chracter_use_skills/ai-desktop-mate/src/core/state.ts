@@ -120,6 +120,44 @@ export class AppState {
   cursorIdleMs: number = 0;
   rhythmIntensity: number = 0;
   activeAccessory: AccessoryType = 'none';
+  activeHeadAccessory: AccessoryType = 'none';
+  activeBackAccessory: AccessoryType = 'none';
+  activeFeetAccessory: AccessoryType = 'none';
+  activeCostume: AccessoryType = 'none';
+  /** Real-time normalized thrust output (0..1.4) driven by Newtonian flight controller for boot thrusters */
+  thrusterThrottle: number = 0;
+  /** Current physical flight phase for 14-DoF MuJoCo thruster pose */
+  thrusterFlightPhase: 'idle' | 'crouch' | 'boost' | 'hover' | 'land_absorb' = 'idle';
+
+  hasMiniWings(): boolean {
+    return this.activeBackAccessory === 'mini_wings' || this.activeAccessory === 'mini_wings';
+  }
+
+  hasBootThrusters(): boolean {
+    return (
+      this.activeFeetAccessory === 'boot_thrusters' ||
+      this.activeAccessory === 'boot_thrusters'
+    );
+  }
+
+  hasBambooCopter(): boolean {
+    return (
+      this.activeHeadAccessory === 'bamboo_copter' ||
+      this.activeHeadAccessory === 'propeller' ||
+      this.activeAccessory === 'bamboo_copter' ||
+      this.activeAccessory === 'propeller'
+    );
+  }
+
+  getAirGlideAccessory(): 'boot_thrusters' | 'both' | 'mini_wings' | 'bamboo_copter' | null {
+    if (this.hasBootThrusters()) return 'boot_thrusters';
+    const wings = this.hasMiniWings();
+    const copter = this.hasBambooCopter();
+    if (wings && copter) return 'both';
+    if (wings) return 'mini_wings';
+    if (copter) return 'bamboo_copter';
+    return null;
+  }
   isEdgePeekMode: boolean = false;
   proactiveContextEnabled: boolean =
     localStorage.getItem('mate_proactive_context_enabled') !== 'false';
@@ -231,6 +269,7 @@ export class AppState {
   isLeftPanelOpen: boolean = false;
   isRightPanelOpen: boolean = false;
   isStudioOpen: boolean = false;
+  isCharacterStudioOpen: boolean = false;
   isLongMemoryOpen: boolean = false;
   isNotificationManagerOpen: boolean = false;
   isP2pArenaOpen: boolean = false;

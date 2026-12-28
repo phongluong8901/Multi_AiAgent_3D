@@ -375,16 +375,8 @@ export const speechBubbleHtml = `
           <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
         </svg>
       </button>
-      <button id="dock-btn-voice-siri" class="dock-btn dock-btn-siri" type="button" title="Push-to-Talk Giọng Nói Trực Tiếp kiểu Siri (Ctrl+Space)">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-          <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-          <line x1="12" y1="19" x2="12" y2="23"></line>
-          <line x1="8" y1="23" x2="16" y2="23"></line>
-        </svg>
-      </button>
       <span class="dock-sep" aria-hidden="true"></span>
-      <button id="dock-btn-pc-control" class="dock-btn" type="button" title="Điều Khiển Máy Tính, Màn Hình Mini (PiP) &amp; OCR Cắt Vùng">
+      <button id="dock-btn-pc-control" class="dock-btn" type="button" title="Điều Khiển Máy Tính &amp; Màn Hình Mini (PiP)">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="2" y="3" width="20" height="14" rx="2" ry="2"></rect>
           <line x1="8" y1="21" x2="16" y2="21"></line>
@@ -511,6 +503,52 @@ export const speechBubbleHtml = `
       <button id="dock-btn-anim" class="dock-btn dock-btn-anim" type="button" title="Quản Lý Hoạt Ảnh, Hành Động &amp; Trạng Thái Nhân Vật">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 3l1.9 5.8L20 10l-5 3.6L16.8 20 12 16.6 7.2 20 9 13.6 4 10l6.1-1.2z"></path>
+        </svg>
+      </button>
+      <button id="dock-btn-storage" class="dock-btn" type="button" title="Quản Lý Bộ Nhớ, Kiểm Soát Dung Lượng &amp; Dọn File Phình">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="22" y1="12" x2="2" y2="12"></line>
+          <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+          <line x1="6" y1="16" x2="6.01" y2="16"></line>
+          <line x1="10" y1="16" x2="10.01" y2="16"></line>
+        </svg>
+      </button>
+      <button id="dock-btn-ocr" class="dock-btn dock-btn-ocr" type="button" title="OCR Dịch Nhanh (Chỉ &amp; Ấn vào chữ hoặc Kéo khoanh vùng · Alt+Q)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 7V4h3"></path>
+          <path d="M17 4h3v3"></path>
+          <path d="M4 17v3h3"></path>
+          <path d="M17 20h3v-3"></path>
+          <path d="M8 9h8"></path>
+          <path d="M12 9v6"></path>
+          <path d="M9.5 15h5"></path>
+        </svg>
+      </button>
+      <button id="dock-btn-character" class="dock-btn dock-btn-character" type="button" title="Nhân Vật, Skin &amp; Cấu Hình Vật Lý 3D">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="4" y="6" width="16" height="12" rx="3"></rect>
+          <path d="M12 2v4"></path>
+          <circle cx="9.5" cy="11.5" r="1.1" fill="currentColor"></circle>
+          <circle cx="14.5" cy="11.5" r="1.1" fill="currentColor"></circle>
+          <path d="M9 15h6"></path>
+          <path d="M8 18v3M16 18v3"></path>
+        </svg>
+      </button>
+      <button id="dock-btn-accessories" class="dock-btn dock-btn-accessories" type="button" title="Tủ Phụ Kiện 3D, Bánh Xe Patin &amp; Chế Độ Random Đeo Đồ">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 5a2 2 0 1 0-2-2"></path>
+          <path d="M12 5v2.2"></path>
+          <path d="M12 7.2 3.6 13a1.7 1.7 0 0 0 1 3.1h14.8a1.7 1.7 0 0 0 1-3.1L12 7.2Z"></path>
+          <path d="M7.5 19.5h9"></path>
+        </svg>
+        <span id="dock-acc-status-dot" class="dock-acc-status-dot" style="display: none;"></span>
+      </button>
+      <button id="dock-btn-head-avatar" class="dock-btn dock-btn-head-avatar" type="button" title="Đầu Vịt Tròn 3D · Lip-Sync, Biểu Cảm &amp; Xuất Button App">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="9.5"></circle>
+          <circle cx="11" cy="10" r="2.2"></circle>
+          <path d="M7.5 15.2h9"></path>
+          <path d="M9.5 17.5h5"></path>
         </svg>
       </button>
     </div>
