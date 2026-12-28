@@ -7,6 +7,7 @@ import {
   getAccessoryCatalogItem,
   isAccessoryEquipped,
   toggleAccessorySlot3D,
+  triggerWeaponAction3D,
   type AccessoryType,
 } from '../../characters/characterRig';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
@@ -25,9 +26,10 @@ export interface RandomAccessoryConfig {
   includeBack: boolean;
   includeCostume: boolean;
   includeRollers: boolean;
+  includeWeapon: boolean;
 }
 
-type WardrobeTab = 'all' | 'head' | 'mobility' | 'costume';
+type WardrobeTab = 'all' | 'weapon' | 'head' | 'mobility' | 'costume';
 
 const RANDOM_CFG_STORAGE_KEY = 'mate_random_accessory_cfg_v1';
 const INTERVAL_OPTIONS: ReadonlyArray<{ sec: number; label: string }> = [
@@ -45,11 +47,19 @@ const DEFAULT_RANDOM_CFG: RandomAccessoryConfig = {
   includeBack: true,
   includeCostume: false,
   includeRollers: false,
+  includeWeapon: true,
 };
 
 const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
   mini_wings: 'Màu cam đồng bộ chân · Tự bung rộng khi bay',
   boot_thrusters: 'Phản lực Iron Man 2 bàn chân · Chuẩn ONNX',
+  weapon_blaster: 'Súng năng lượng nòng phát sáng · Khai hỏa tia cyan',
+  weapon_sword: 'Lưỡi ánh sáng Cyber phát sáng · Chém nghiêng 3D',
+  weapon_web_shooter: 'Đôi ống phóng tơ 2 bên · Bắn tia tơ trắng',
+  weapon_mjolnir: 'Búa thép Uru Asgard · 2 vòng sét xanh xoay',
+  weapon_cap_shield: 'Khiên tròn Vibranium sao 5 cánh · Sườn trái',
+  weapon_ironman_gauntlet: 'Giáp tay Mark 85 đỏ-vàng · Phóng xung Repulsor',
+  weapon_thanos_gauntlet: 'Găng vàng Vô Cực · Đủ 6 Viên Đá phát sáng',
   bamboo_copter: 'Quay tít khi bay · Thay nhảy dù',
   crown: 'Vương miện vàng nạm ngọc',
   cyber_visor: 'Kính neon cyberpunk phát sáng',
@@ -71,6 +81,20 @@ const ITEM_SVGS: Partial<Record<AccessoryType, string>> = {
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12L3 6l2 6-2 4 9-1z"></path><path d="M12 12l9-6-2 6 2 4-9-1z"></path><circle cx="12" cy="12" r="2"></circle></svg>',
   boot_thrusters:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h8l-1 8H9L8 4z"></path><path d="M9.5 12h5l1.5 3h-8l1.5-3z"></path><path d="M12 15v6"></path><path d="M9 17.5L12 21l3-3.5"></path></svg>',
+  weapon_blaster:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h14l3 2v3H9l-2 6H4l1.5-6H3V8z"></path><line x1="17" y1="10.5" x2="21.5" y2="10.5"></line><line x1="7" y1="6" x2="12" y2="6"></line></svg>',
+  weapon_sword:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline><line x1="13" y1="19" x2="19" y2="13"></line><line x1="16" y1="16" x2="20" y2="20"></line><line x1="19" y1="21" x2="21" y2="19"></line></svg>',
+  weapon_web_shooter:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="12" cy="12" r="8"></circle><path d="M12 4v16M4 12h16M6.3 6.3l11.4 11.4M17.7 6.3L6.3 17.7"></path><circle cx="12" cy="12" r="3"></circle></svg>',
+  weapon_mjolnir:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="7" rx="1.5"></rect><line x1="12" y1="11" x2="12" y2="21"></line><line x1="9.5" y1="21" x2="14.5" y2="21"></line></svg>',
+  weapon_cap_shield:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5.2"></circle><polygon points="12 8.8 12.9 11 15.2 11.2 13.4 12.7 14 15 12 13.7 10 15 10.6 12.7 8.8 11.2 11.1 11 12 8.8" fill="currentColor" stroke="none"></polygon></svg>',
+  weapon_ironman_gauntlet:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11V5a1.2 1.2 0 0 1 2.4 0v5"></path><path d="M9.4 10V4.5a1.2 1.2 0 0 1 2.4 0V10"></path><path d="M11.8 10V5a1.2 1.2 0 0 1 2.4 0v5"></path><path d="M14.2 10.5V7a1.2 1.2 0 0 1 2.4 0v6.5a6 6 0 0 1-6 6h-1a4.5 4.5 0 0 1-4.5-4.5v-3.5a1.2 1.2 0 0 1 2-1"></path><circle cx="11.5" cy="14.5" r="1.8" fill="currentColor"></circle></svg>',
+  weapon_thanos_gauntlet:
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="7" width="12" height="10" rx="2.5"></rect><path d="M8 17v3h8v-3"></path><circle cx="8.5" cy="9.5" r="0.9" fill="currentColor"></circle><circle cx="10.8" cy="9.5" r="0.9" fill="currentColor"></circle><circle cx="13.2" cy="9.5" r="0.9" fill="currentColor"></circle><circle cx="15.5" cy="9.5" r="0.9" fill="currentColor"></circle><circle cx="12" cy="13.5" r="1.5" fill="currentColor"></circle></svg>',
   bamboo_copter:
     '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="7" x2="21" y2="7"></line><line x1="12" y1="7" x2="12" y2="16"></line><path d="M7 19a5 5 0 0 1 10 0Z"></path></svg>',
   crown:
@@ -129,6 +153,7 @@ function loadRandomCfg(): RandomAccessoryConfig {
       includeBack: parsed.includeBack !== false,
       includeCostume: Boolean(parsed.includeCostume),
       includeRollers: Boolean(parsed.includeRollers),
+      includeWeapon: parsed.includeWeapon !== false,
     };
   } catch {
     return { ...DEFAULT_RANDOM_CFG };
@@ -170,6 +195,12 @@ const MODAL_HTML = `
         </div>
       </div>
       <div class="acc-header-actions">
+        <button id="btn-acc-test-weapon" class="acc-shuffle-hdr-btn" type="button" style="display: none; border-color: rgba(192, 132, 252, 0.6); background: rgba(168, 85, 247, 0.2); color: #f3e8ff;" title="Kích hoạt hiệu ứng chiến đấu của Vũ Khí đang trang bị">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+          </svg>
+          <span>Thử Vũ Khí</span>
+        </button>
         <button id="btn-acc-test-flight" class="acc-shuffle-hdr-btn" type="button" style="display: none; border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.16); color: #fde68a;" title="Cất cánh bay thử Tên Lửa Chân / Cánh Robot / Chong Chóng Tre ngay">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
@@ -197,7 +228,7 @@ const MODAL_HTML = `
     </div>
 
     <div class="acc-top-panel">
-      <!-- 3-Slot Active Loadout -->
+      <!-- 4-Slot Active Loadout -->
       <div class="acc-slots-summary">
         <button id="acc-slot-head-btn" class="acc-slot-chip" type="button" title="Bấm để tháo phụ kiện Đầu">
           <span class="acc-slot-icon" aria-hidden="true">
@@ -224,6 +255,15 @@ const MODAL_HTML = `
           <span class="acc-slot-info">
             <span class="acc-slot-k">Chân</span>
             <span id="acc-slot-feet-val" class="acc-slot-v">Phẳng</span>
+          </span>
+        </button>
+        <button id="acc-slot-weapon-btn" class="acc-slot-chip" type="button" title="Bấm để cất Vũ Khí đang cầm">
+          <span class="acc-slot-icon" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="14.5 17.5 3 6 3 3 6 3 17.5 14.5"></polyline><line x1="13" y1="19" x2="19" y2="13"></line><line x1="16" y1="16" x2="20" y2="20"></line></svg>
+          </span>
+          <span class="acc-slot-info">
+            <span class="acc-slot-k">Vũ khí</span>
+            <span id="acc-slot-weapon-val" class="acc-slot-v">Trống</span>
           </span>
         </button>
       </div>
@@ -258,6 +298,7 @@ const MODAL_HTML = `
             <div class="acc-pill-group">
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeHead">Đầu</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeBack">Lưng (Cánh Cam)</button>
+              <button type="button" class="acc-cfg-pill" data-rnd-scope="includeWeapon">Vũ Khí 3D</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeCostume">Bộ Siêu Anh Hùng</button>
               <button type="button" class="acc-cfg-pill" data-rnd-scope="includeRollers">Chân (Patin / Tên Lửa)</button>
             </div>
@@ -268,6 +309,7 @@ const MODAL_HTML = `
       <!-- Category Tabs -->
       <div id="acc-tabs" class="acc-tabs" role="tablist">
         <button type="button" class="acc-tab-btn active" data-acc-tab="all">Tất cả</button>
+        <button type="button" class="acc-tab-btn" data-acc-tab="weapon">Vũ khí</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="mobility">Lưng &amp; Chân</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="head">Đầu</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="costume">Trang phục</button>
@@ -275,6 +317,13 @@ const MODAL_HTML = `
     </div>
 
     <div class="acc-body">
+      <div id="acc-sec-weapon" class="acc-section">
+        <div class="acc-section-head">
+          <span class="acc-section-title">Vũ Khí 3D (Súng · Kiếm · Búa Thor · Khiên · Găng Tay)</span>
+        </div>
+        <div id="acc-modal-weapon-grid" class="acc-grid"></div>
+      </div>
+
       <div id="acc-sec-mobility" class="acc-section">
         <div class="acc-section-head">
           <span class="acc-section-title">Lưng &amp; Chân (Phối Song Song Với Đầu)</span>
@@ -373,6 +422,16 @@ export function triggerRandomOutfitCombo(announce = true): void {
     }
   }
 
+  if (cfg.includeWeapon) {
+    const weapons = ACCESSORY_CATALOG.filter((x) => x.slot === 'weapon').map((x) => x.id);
+    if (Math.random() < 0.78 && weapons.length > 0) {
+      const pool = weapons.filter((id) => id !== appState.activeWeaponAccessory);
+      equipAccessory3D(pickRandom(pool.length > 0 ? pool : weapons), false);
+    } else if (appState.activeWeaponAccessory !== 'none') {
+      clearAccessorySlot3D('weapon', false);
+    }
+  }
+
   if (randomCfg.enabled) {
     nextRandomAtMs = Date.now() + randomCfg.intervalSec * 1000;
   }
@@ -400,8 +459,9 @@ function updateRandomStatusLine(): void {
       const scopes: string[] = [];
       if (randomCfg.includeHead) scopes.push('Đầu');
       if (randomCfg.includeBack) scopes.push('Lưng');
+      if (randomCfg.includeWeapon) scopes.push('Vũ khí');
       if (randomCfg.includeCostume) scopes.push('Bộ đồ');
-      if (randomCfg.includeRollers) scopes.push('Patin');
+      if (randomCfg.includeRollers) scopes.push('Chân');
       const scopeTxt = scopes.length > 0 ? scopes.join(' + ') : 'Chưa chọn slot';
       st.textContent = `Đang bật (${scopeTxt}) · Đổi sau ${formatCountdown(left)}`;
     }
@@ -413,7 +473,7 @@ function updateRandomStatusLine(): void {
   document.querySelectorAll<HTMLButtonElement>('[data-rnd-scope]').forEach((b) => {
     const key = b.dataset.rndScope as keyof Pick<
       RandomAccessoryConfig,
-      'includeHead' | 'includeBack' | 'includeCostume' | 'includeRollers'
+      'includeHead' | 'includeBack' | 'includeCostume' | 'includeRollers' | 'includeWeapon'
     >;
     if (key) b.classList.toggle('active', Boolean(randomCfg[key]));
   });
@@ -447,9 +507,11 @@ function ensureRandomScheduler(): void {
 }
 
 function applyTabVisibility(): void {
+  const secWeapon = $('acc-sec-weapon');
   const secMob = $('acc-sec-mobility');
   const secHead = $('acc-sec-head');
   const secCostume = $('acc-sec-costume');
+  if (secWeapon) secWeapon.style.display = activeTab === 'all' || activeTab === 'weapon' ? 'flex' : 'none';
   if (secMob) secMob.style.display = activeTab === 'all' || activeTab === 'mobility' ? 'flex' : 'none';
   if (secHead) secHead.style.display = activeTab === 'all' || activeTab === 'head' ? 'flex' : 'none';
   if (secCostume) {
@@ -464,6 +526,7 @@ export function syncAccessoriesModalUi(): void {
   const head = appState.activeHeadAccessory || 'none';
   const back = appState.activeBackAccessory || 'none';
   const feet = appState.activeFeetAccessory || 'none';
+  const weapon = appState.activeWeaponAccessory || 'none';
   const costume = appState.activeCostume || 'none';
   const rollers = appState.microduckRollersMode;
 
@@ -473,6 +536,12 @@ export function syncAccessoriesModalUi(): void {
   if (back !== 'none') activeNames.push(getAccessoryCatalogItem(back).shortLabel);
   if (feet !== 'none') activeNames.push(getAccessoryCatalogItem(feet).shortLabel);
   else if (rollers) activeNames.push('Patin');
+  if (weapon !== 'none') activeNames.push(getAccessoryCatalogItem(weapon).shortLabel);
+
+  const testWeaponBtn = $('btn-acc-test-weapon');
+  if (testWeaponBtn) {
+    testWeaponBtn.style.display = weapon !== 'none' ? 'inline-flex' : 'none';
+  }
 
   const testFlightBtn = $('btn-acc-test-flight');
   if (testFlightBtn) {
@@ -525,10 +594,15 @@ export function syncAccessoriesModalUi(): void {
           ? 'Patin: BẬT'
           : 'Phẳng';
   }
+  const weaponVal = $('acc-slot-weapon-val');
+  if (weaponVal) {
+    weaponVal.textContent = weapon !== 'none' ? getAccessoryCatalogItem(weapon).shortLabel : 'Trống';
+  }
 
   $('acc-slot-head-btn')?.classList.toggle('is-equipped', head !== 'none' || costume !== 'none');
   $('acc-slot-back-btn')?.classList.toggle('is-equipped', back !== 'none');
   $('acc-slot-feet-btn')?.classList.toggle('is-feet-on', rollers || feet !== 'none');
+  $('acc-slot-weapon-btn')?.classList.toggle('is-weapon-on', weapon !== 'none');
 
   // Sync roller card
   const rollerCard = $('acc-btn-toggle-rollers');
@@ -553,6 +627,7 @@ export function syncAccessoriesModalUi(): void {
 }
 
 function buildAccessoryLists(): void {
+  const weaponGrid = $('acc-modal-weapon-grid');
   const mobilityGrid = $('acc-modal-mobility-grid');
   const headGrid = $('acc-modal-head-grid');
   const costumeGrid = $('acc-modal-costume-grid');
@@ -593,6 +668,13 @@ function buildAccessoryLists(): void {
     });
     return btn;
   };
+
+  if (weaponGrid) {
+    weaponGrid.innerHTML = '';
+    ACCESSORY_CATALOG.filter((x) => x.slot === 'weapon').forEach((item) => {
+      weaponGrid.appendChild(createAccCard(item));
+    });
+  }
 
   if (mobilityGrid) {
     mobilityGrid.innerHTML = '';
@@ -722,6 +804,10 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
 
   $('btn-close-accessories-modal')?.addEventListener('click', () => toggleAccessoriesModal(false));
 
+  $('btn-acc-test-weapon')?.addEventListener('click', () => {
+    triggerWeaponAction3D(true);
+  });
+
   $('btn-acc-test-flight')?.addEventListener('click', () => {
     toggleAccessoriesModal(false);
     triggerClimbWindow();
@@ -754,7 +840,7 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
     btn.addEventListener('click', () => {
       const key = btn.dataset.rndScope as keyof Pick<
         RandomAccessoryConfig,
-        'includeHead' | 'includeBack' | 'includeCostume' | 'includeRollers'
+        'includeHead' | 'includeBack' | 'includeCostume' | 'includeRollers' | 'includeWeapon'
       >;
       if (!key) return;
       saveRandomCfg({ ...randomCfg, [key]: !randomCfg[key] });
@@ -796,6 +882,14 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
       depsRef?.onAccessoryChanged?.();
     } else {
       ($('acc-btn-toggle-rollers') as HTMLButtonElement | null)?.click();
+    }
+  });
+
+  $('acc-slot-weapon-btn')?.addEventListener('click', () => {
+    if (appState.activeWeaponAccessory !== 'none') {
+      clearAccessorySlot3D('weapon', true);
+      syncAccessoriesModalUi();
+      depsRef?.onAccessoryChanged?.();
     }
   });
 

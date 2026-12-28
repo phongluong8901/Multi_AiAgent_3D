@@ -1,5 +1,11 @@
 # Rà soát Math Studio theo lớp
 
+**Bản hiện hành** được tạo từ dữ liệu chạy thật tại [Báo cáo kiểm kê](MATH_AUDIT.md), [đối chiếu chi tiết](math_targets.csv) và [toàn bộ thẻ](math_cards.csv). Chạy `npm run test:math -- --report` để cập nhật. Báo cáo phân biệt liên kết nội dung, số bước và mã mô hình. Đây là danh mục được biên soạn cho dự án, có các mục chọn lọc và một số mục gộp.
+
+## Mốc cũ trước khi thay bộ kiểm tra 120 mục
+
+Các bảng và số lượng dưới đây lưu kết quả đợt trước để đối chiếu lịch sử.
+
 Đối chiếu bước đầu theo [Chương trình môn Toán 2018](https://thcsvotruongtoanvc.edu.vn/image/catalog/THONG%20TU%2032%20CTR%20GDPT%202018/3--CT_Toan.pdf). Một bài có một thẻ chính và có thể có nhiều thẻ mở rộng. Bảng tính cả các chuyên đề vượt chương trình. Số lượng thẻ không xác nhận mức bao phủ chương trình.
 
 | Lớp | Bài chính | Mở rộng | Tổng thẻ | Thêm đợt này | Nội dung tiêu biểu |

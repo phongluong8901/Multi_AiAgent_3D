@@ -113,6 +113,22 @@ let wasNonGroundOrion = false;
 let prevDesktopStateForOrion: string = 'IDLE';
 let wasNonGroundJumper = false;
 
+// Biologically-staggered 3-stage gaze tracking state (Head leads -> Neck cranes -> ONNX Body twists on planted feet)
+const rlGazeState = {
+  headYaw: 0,
+  headPitch: 0,
+  headRoll: 0,
+  neckPitch: 0,
+  bodyYaw: 0,
+  bodyPitch: 0,
+  bodyRoll: 0,
+  bodyY: 0,
+  bodyZ: 0,
+  lastCursorX: -9999,
+  lastCursorY: -9999,
+  cursorQuietSec: 0,
+};
+
 /**
  * Called by desktop physics when MicroDuck lands hard from a fall/throw or walks off a window ledge.
  * Knocks MicroDuck into a physical fallen pose in MuJoCo, holds briefly, then runs standup.onnx.
@@ -478,9 +494,12 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
 
   const lerpRate = Math.min(1, 1 - Math.exp(-14 * delta));
 
-  // 1. Tính toán hướng nhìn (Look-At)
+  // 1. Tính toán hướng nhìn (Look-At) theo góc phối cảnh 3D thực (atan2)
   let lookYaw = 0;
   let lookPitch = 0;
+  let gazeActiveForCursor = false;
+  let gazeLocalYaw = 0;
+  let gazeLocalPitch = 0;
   if (appState.state === 'SCANNING') {
     lookYaw = Math.sin(elapsed * 6) * 0.45;
     lookPitch = -0.05;
@@ -491,10 +510,17 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
     appState.state !== 'PUSHING' &&
     appState.state !== 'PULLING'
   ) {
+    const headScreenY = appState.posY - 122 * appState.modelScale;
     const dx = appState.globalCursorX - appState.posX;
-    const dy = appState.globalCursorY - (appState.posY - 115 * appState.modelScale);
-    lookYaw = THREE.MathUtils.clamp(dx / 340, -0.45, 0.45);
-    lookPitch = THREE.MathUtils.clamp(dy / 340, -0.28, 0.28);
+    const dy = appState.globalCursorY - headScreenY;
+    const virtualDepthPx = Math.max(235, 340 * appState.modelScale);
+    const worldYaw = Math.atan2(dx, virtualDepthPx);
+    const worldPitch = Math.atan2(dy, Math.hypot(dx, virtualDepthPx));
+    gazeLocalYaw = THREE.MathUtils.clamp(worldYaw - (appState.facingAngle || 0), -1.18, 1.18);
+    gazeLocalPitch = THREE.MathUtils.clamp(worldPitch, -0.78, 0.78);
+    lookYaw = THREE.MathUtils.clamp(gazeLocalYaw * 0.65, -0.58, 0.58);
+    lookPitch = THREE.MathUtils.clamp(gazeLocalPitch * 0.65, -0.38, 0.38);
+    gazeActiveForCursor = true;
   }
 
   // 2. Hồi tiếp mượt góc xoay tổng khi thoát nhào lộn / xoay tròn (tránh giật cục 1 frame)
@@ -1078,49 +1104,182 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           }
         }
 
-        // Map cursor look-at, desktop states, and AnimationBinder 10D overlay to physical neck/head/body RL commands
-        let cmdHeadYaw = lookYaw;
-        let cmdHeadPitch = lookPitch;
-        let cmdNeckPitch = -lookPitch * 0.35;
-        let cmdHeadRoll = 0;
+        // 3-Stage Coupled Gaze Kinematics (Head leads -> Neck cranes -> ONNX Body twists on planted MuJoCo feet)
+        const curMovedPx = Math.hypot(
+          appState.globalCursorX - rlGazeState.lastCursorX,
+          appState.globalCursorY - rlGazeState.lastCursorY
+        );
+        if (curMovedPx >= 1.5) {
+          rlGazeState.lastCursorX = appState.globalCursorX;
+          rlGazeState.lastCursorY = appState.globalCursorY;
+          rlGazeState.cursorQuietSec = 0;
+        } else {
+          rlGazeState.cursorQuietSec = Math.min(30, rlGazeState.cursorQuietSec + delta);
+        }
+
+        const activePolNow = getActiveRlPolicy();
+        const canTwistBodyOnnx =
+          gazeActiveForCursor &&
+          activePolNow === 'stand' &&
+          !appState.microduckRollersMode &&
+          appState.rlManualOverrideTimer <= 0 &&
+          !isMicroDuckFallenOrRecovering() &&
+          (appState.state === 'IDLE' || appState.state === 'ALERT' || appState.state === 'WAVING');
+        const isMovingGait =
+          appState.state === 'WALKING' ||
+          appState.state === 'PUSHING' ||
+          appState.state === 'PULLING' ||
+          activePolNow === 'velocity' ||
+          activePolNow === 'running' ||
+          activePolNow === 'roller';
+
+        let tgtHeadYaw = 0;
+        let tgtHeadPitch = 0;
+        let tgtHeadRoll = 0;
+        let tgtNeckPitch = 0;
+        let tgtBodyYaw = 0;
+        let tgtBodyPitch = 0;
+        let tgtBodyRoll = 0;
+        let tgtBodyY = 0;
+        let tgtBodyZ = 0;
+
+        if (gazeActiveForCursor) {
+          const absYaw = Math.abs(gazeLocalYaw);
+          const signYaw = gazeLocalYaw >= 0 ? 1 : -1;
+          const microBreathPitch = Math.sin(elapsed * 2.15) * 0.014;
+          const microCuriousRoll = Math.sin(elapsed * 1.45) * 0.016;
+
+          if (canTwistBodyOnnx) {
+            // Small deadzone (0.07 rad) so tiny cursor jitters move head/neck first, larger angles engage ONNX pelvis twist!
+            const yawExcess = Math.max(0, absYaw - 0.07) * signYaw;
+            tgtBodyYaw = THREE.MathUtils.clamp(yawExcess * 0.46, -0.48, 0.48);
+            // Head covers remaining sightline angle so (bodyYaw + headYaw) points naturally at the cursor
+            tgtHeadYaw = THREE.MathUtils.clamp(gazeLocalYaw - tgtBodyYaw * 0.8, -0.66, 0.66);
+            // Neck cranes smoothly in opposite XML sign (-pitch leans forward/down, +pitch arches back/up)
+            tgtNeckPitch = THREE.MathUtils.clamp(
+              -gazeLocalPitch * 0.46 - absYaw * 0.11,
+              -0.44,
+              0.44
+            );
+            tgtHeadPitch = THREE.MathUtils.clamp(
+              gazeLocalPitch * 0.68 + microBreathPitch,
+              -0.44,
+              0.44
+            );
+            // Curious bird-like head tilt toward cursor side
+            tgtHeadRoll = THREE.MathUtils.clamp(
+              gazeLocalYaw * 0.22 - gazeLocalPitch * 0.09 * signYaw + microCuriousRoll,
+              -0.25,
+              0.25
+            );
+            // Real ONNX trunk follow: lean, weight shift onto leading foot, subtle crouch/stretch
+            tgtBodyPitch = THREE.MathUtils.clamp(
+              gazeLocalPitch * 0.24 + absYaw * 0.05,
+              -0.18,
+              0.20
+            );
+            tgtBodyRoll = THREE.MathUtils.clamp(gazeLocalYaw * 0.14, -0.14, 0.14);
+            tgtBodyY = THREE.MathUtils.clamp(gazeLocalYaw * 0.015, -0.014, 0.014);
+            tgtBodyZ = THREE.MathUtils.clamp(
+              -absYaw * 0.008 - Math.max(0, gazeLocalPitch) * 0.014 + Math.max(0, -gazeLocalPitch) * 0.012,
+              -0.018,
+              0.014
+            );
+          } else if (isMovingGait) {
+            // While walking/skating, glance attentively with head + neck without perturbing leg balance
+            tgtHeadYaw = THREE.MathUtils.clamp(gazeLocalYaw * 0.52, -0.46, 0.46);
+            tgtHeadPitch = THREE.MathUtils.clamp(gazeLocalPitch * 0.52, -0.30, 0.30);
+            tgtNeckPitch = THREE.MathUtils.clamp(-gazeLocalPitch * 0.34, -0.28, 0.28);
+            tgtHeadRoll = THREE.MathUtils.clamp(gazeLocalYaw * 0.12, -0.14, 0.14);
+          } else {
+            // Seated or rollers stand: full expressive head + neck follow
+            tgtHeadYaw = THREE.MathUtils.clamp(gazeLocalYaw * 0.72, -0.58, 0.58);
+            tgtHeadPitch = THREE.MathUtils.clamp(gazeLocalPitch * 0.64 + microBreathPitch, -0.40, 0.40);
+            tgtNeckPitch = THREE.MathUtils.clamp(-gazeLocalPitch * 0.42 - absYaw * 0.07, -0.36, 0.36);
+            tgtHeadRoll = THREE.MathUtils.clamp(gazeLocalYaw * 0.18 + microCuriousRoll, -0.22, 0.22);
+          }
+        }
+
+        // Staggered exponential smoothing: Head fastest (14/s) -> Neck medium (8.8/s) -> Body weighty (5.4/s)
+        const kHead = Math.min(1, 1 - Math.exp(-14.0 * delta));
+        const kNeck = Math.min(1, 1 - Math.exp(-8.8 * delta));
+        const kBody = Math.min(1, 1 - Math.exp(-5.4 * delta));
+
+        rlGazeState.headYaw += (tgtHeadYaw - rlGazeState.headYaw) * kHead;
+        rlGazeState.headPitch += (tgtHeadPitch - rlGazeState.headPitch) * kHead;
+        rlGazeState.headRoll += (tgtHeadRoll - rlGazeState.headRoll) * kHead;
+        rlGazeState.neckPitch += (tgtNeckPitch - rlGazeState.neckPitch) * kNeck;
+        rlGazeState.bodyYaw += (tgtBodyYaw - rlGazeState.bodyYaw) * kBody;
+        rlGazeState.bodyPitch += (tgtBodyPitch - rlGazeState.bodyPitch) * kBody;
+        rlGazeState.bodyRoll += (tgtBodyRoll - rlGazeState.bodyRoll) * kBody;
+        rlGazeState.bodyY += (tgtBodyY - rlGazeState.bodyY) * kBody;
+        rlGazeState.bodyZ += (tgtBodyZ - rlGazeState.bodyZ) * kBody;
+
+        // Map smoothed 3-stage gaze, desktop states, and AnimationBinder 10D overlay to physical RL commands
+        let cmdHeadYaw = rlGazeState.headYaw;
+        let cmdHeadPitch = rlGazeState.headPitch;
+        let cmdNeckPitch = rlGazeState.neckPitch;
+        let cmdHeadRoll = rlGazeState.headRoll;
         let cmdBodyX = 0;
-        let cmdBodyY = 0;
-        let cmdBodyZ = 0;
-        let cmdBodyRoll = 0;
-        let cmdBodyPitch = 0;
-        let cmdBodyYaw = 0;
+        let cmdBodyY = rlGazeState.bodyY;
+        let cmdBodyZ = rlGazeState.bodyZ;
+        let cmdBodyRoll = rlGazeState.bodyRoll;
+        let cmdBodyPitch = rlGazeState.bodyPitch;
+        let cmdBodyYaw = rlGazeState.bodyYaw;
 
         if (appState.state === 'SLEEP') {
           cmdHeadYaw = 0;
           cmdHeadPitch = 0.42 + Math.sin(elapsed * 1.4) * 0.03;
           cmdNeckPitch = 0.30;
           cmdHeadRoll = 0.14;
+          cmdBodyYaw = 0;
+          cmdBodyPitch = 0;
+          cmdBodyRoll = 0;
+          cmdBodyY = 0;
+          cmdBodyZ = 0;
         } else if (appState.state === 'TIRED') {
-          cmdHeadYaw = lookYaw * 0.35;
+          cmdHeadYaw = rlGazeState.headYaw * 0.35;
           cmdHeadPitch = 0.28 + Math.sin(elapsed * 2.2) * 0.04;
           cmdNeckPitch = 0.18;
           cmdHeadRoll = Math.sin(elapsed * 1.1) * 0.08;
+          cmdBodyYaw = 0;
+          cmdBodyPitch = 0;
+          cmdBodyRoll = 0;
+          cmdBodyY = 0;
+          cmdBodyZ = 0;
         } else if (appState.state === 'FISHING') {
           cmdHeadYaw = appState.walkDir * 0.18;
           cmdHeadPitch = 0.22 + Math.sin(elapsed * 1.6) * 0.05;
           cmdNeckPitch = 0.08;
+          cmdBodyYaw = 0;
+          cmdBodyPitch = 0;
+          cmdBodyRoll = 0;
+          cmdBodyY = 0;
+          cmdBodyZ = 0;
         } else if (appState.state === 'EATING') {
           const peck = Math.abs(Math.sin(elapsed * 7.5));
           cmdHeadPitch = 0.22 + peck * 0.22;
           cmdNeckPitch = 0.12 + peck * 0.14;
           cmdBodyPitch = 0.16 * peck;
           cmdBodyZ = -0.015 * peck;
+          cmdBodyYaw = 0;
+          cmdBodyRoll = 0;
+          cmdBodyY = 0;
         } else if (appState.state === 'RADAR' || appState.state === 'SCANNING') {
-          cmdHeadYaw = Math.sin(elapsed * 5.2) * 0.45;
+          cmdHeadYaw = Math.sin(elapsed * 5.2) * 0.52;
           cmdHeadPitch = Math.cos(elapsed * 3.0) * 0.22;
+          cmdNeckPitch = -cmdHeadPitch * 0.35;
+          cmdBodyYaw = Math.sin(elapsed * 2.6) * 0.26;
         } else if (appState.state === 'HEADPAT') {
           cmdBodyRoll = Math.sin(elapsed * 7.2) * 0.14;
           cmdHeadPitch = -0.15;
+          cmdNeckPitch = 0.10;
         } else if (appState.state === 'DANCING' || appState.rhythmIntensity > 0.25) {
           const beat = Math.sin(elapsed * 8.5);
           cmdBodyZ = beat * 0.018;
           cmdBodyRoll = Math.cos(elapsed * 4.25) * 0.2;
           cmdHeadPitch = beat * 0.18;
+          cmdBodyYaw = 0;
         }
 
         const animOverlay = getAnimationRlOverlayCommand();
@@ -1150,6 +1309,11 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           bodyYaw: cmdBodyYaw,
         });
 
+        const gazeSettled =
+          rlGazeState.cursorQuietSec >= 2.2 &&
+          Math.abs(tgtHeadYaw - rlGazeState.headYaw) < 0.015 &&
+          Math.abs(tgtBodyYaw - rlGazeState.bodyYaw) < 0.015 &&
+          Math.abs(tgtHeadPitch - rlGazeState.headPitch) < 0.015;
         const canFreezeRlIdle =
           (appState.state === 'IDLE' || appState.state === 'SLEEP' || appState.state === 'TIRED') &&
           !animOverlay.active &&
@@ -1157,7 +1321,9 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           !isMicroDuckFallenOrRecovering() &&
           getActiveRlPolicy() === 'stand' &&
           appState.rhythmIntensity <= 0.1 &&
+          gazeSettled &&
           Math.abs(cmdHeadYaw) < 0.08 &&
+          Math.abs(cmdBodyYaw) < 0.05 &&
           Math.abs(cmdHeadPitch) < 0.08;
         if (canFreezeRlIdle) {
           rlIdleFreezeAccumSec = Math.min(10, rlIdleFreezeAccumSec + delta);

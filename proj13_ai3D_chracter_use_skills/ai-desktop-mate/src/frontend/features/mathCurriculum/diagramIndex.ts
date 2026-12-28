@@ -48,7 +48,7 @@ export const diagramIndex=new Map<string,number>([
   ["Góc giữa 2 tia phân giác",45],
   ["g7-alg-direct-prop|Tỉ lệ thuận y = kx",46],
   ["g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau",47],
-  ["g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau|dãy",48],
+  ["g7-alg-direct-prop|Dãy tỉ số theo hệ số tỉ lệ thuận",48],
   ["g7-alg-direct-prop|Tỉ số hai giá trị tương ứng",49],
   ["g7-alg-direct-prop|Đồ thị tỉ lệ thuận qua gốc tọa độ",50],
   ["g7-alg-inverse-prop|Tỉ lệ nghịch xy = a",51],

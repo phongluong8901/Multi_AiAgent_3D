@@ -14,12 +14,16 @@ const primary={name:'Tiểu học Nguyễn Tri Phương · Hình học',url:'htt
 const middle={name:'RDSIC · Hệ thống công thức THCS',url:'https://rdsic.edu.vn/blog/toan/cac-cong-thuc-toan-tu-lop-6-den-lop-9-phuong-phap-de-hieu-va-ap-dung-hieu-qua-vi-cb.html'};
 const high={name:'Võ Công Trường · Ôn thi tốt nghiệp THPT theo GDPT 2018',url:'https://file.giaitoan.edu.vn/file-pdf/tai-lieu-on-thi-tot-nghiep-thpt-mon-toan-theo-chuong-trinh-gdpt-2018.pdf'};
 export function relationSource(id:string){
+  if(id==='contest-shortlist-2023')return {name:'IMO Shortlist 2023 · Đề và hướng dẫn',url:'https://www.imo-official.org/assets/documents/problems/2023/IMO2023SL.pdf'};
+  if(id.startsWith('review-'))return {name:'Chương trình môn Toán · Đối chiếu theo lớp',url:'https://congvienchuc.com/van-ban-phap-luat/chuong-trinh-gdpt-2018-mon-toan/'};
+  if(id.startsWith('contest-vmo26-'))return {name:'HSG quốc gia 2025–2026 · Đề và đáp án',url:'https://bcp.cdnchinhphu.vn/334894974524682240/2026/1/19/01-toan-1768812781454883908100.pdf'};
+  if(id==='contest-imo-24-25')return {name:'IMO · Kho đề chính thức 2024 và 2025',url:'https://www.imo-official.org/problems.aspx'};
   if(id==='contest-imo-2023')return {name:'IMO 2023 · Đề thi chính thức',url:'https://www.imo-official.org/assets/documents/problems/2023/2023_eng.pdf'};
   if(id.startsWith('contest-vmo-'))return {name:'HSG quốc gia 2024–2025 · Đề và hướng dẫn chấm',url:'https://cdn.thuvienphapluat.vn/uploads/DanLuat-BanAn/2024/TVBA/HSG_Toan.pdf'};
   if(id.startsWith('study-')){
     const [,grade,slug]=id.split('-');
     const mw=(name:string,entry:string)=>({name:'MathWorld · '+name,url:'https://mathworld.wolfram.com/'+entry+'.html'});
-    if(['bridge','digits5','nearest','squareTurn','radius','adjacent','orthogonal','equidistant','table','columns','compare','frequency','quartiles','possibility','outcomes','tallies','relative','paired','digitsMod','discriminant','conditional'].includes(slug))
+    if(['waves','span','neighbors','roman','odd','tenths','negative','median','distribute','excluded','vertex','chasles','bary','bridge','digits5','nearest','squareTurn','radius','adjacent','orthogonal','equidistant','table','columns','compare','frequency','quartiles','possibility','outcomes','tallies','relative','paired','digitsMod','discriminant','conditional'].includes(slug))
       return {name:'Chương trình môn Toán 2018 · Lớp '+grade,url:'https://congvienchuc.com/van-ban-phap-luat/chuong-trinh-gdpt-2018-mon-toan/'};
     if(slug.startsWith('prism'))return mw('Lăng trụ','Prism');
     if(slug.startsWith('pyramid'))return mw('Chóp','Pyramid');

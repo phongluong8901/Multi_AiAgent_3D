@@ -619,6 +619,7 @@ assert(schoolValue('12-spread',0,2,0).endsWith('= 0'));
  console.log('[Studies]',{lessons:studyData.size,cards:studyDeck.length,forms:forms.size,count});
 }
 require('./test_math_core.cjs')({math,c,lessons,focused,deck,numericDrill});
+require('./math_audit.cjs')({lessons,c,deck});
 const drills=deck.map(numericDrill).filter(Boolean);
 assert(drills.length>=190);
 console.log('[Math]',{focus:focused.size,diagrams:diagramCount,proofs:proofBodies.size,outlines,olympiadProofs:proofKeys.size,drills:drills.length,lessons:lessons.length,cards:deck.length,guides,shared,bank:bank.length,

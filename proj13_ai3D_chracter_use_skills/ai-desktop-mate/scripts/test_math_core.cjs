@@ -2,6 +2,15 @@
 const assert=require('node:assert/strict');
 module.exports=function checkCore({math,c,lessons,focused,deck,numericDrill}){
  const rows=require('./math_core_sample.json');
+ const {proofChecks}=require(math+'proofChecks.ts');
+ const extraSteps=new Set(Object.keys(proofChecks));
+ for(const lesson of lessons)for(const entry of c.getLessonFormulaSheet(lesson)){
+  const id=lesson.id+'|'+entry.name;
+  if(!extraSteps.delete(id))continue;
+  const steps=c.resolveSubFormulaProof(lesson,entry).steps;
+  assert(steps.length>=2&&steps.at(-1)===proofChecks[id],id);
+ }
+ assert.equal(extraSteps.size,0,[...extraSteps].join(', '));
  const {coreUnits}=require(math+'school/investigations.ts');
  const {coaxialConfig,tangentConfig}=require(math+'school/internationalFinish.ts');
  const {triangle3,triangle4}=require(math+'school/nationalGeometry.ts');
@@ -11,6 +20,7 @@ module.exports=function checkCore({math,c,lessons,focused,deck,numericDrill}){
  const onLine=(p,a,b,k)=>approx(p.distanceTo(foot(p,a,b)),0,k);
  const perpendicular=(a,b,p,q,k)=>approx(a.clone().sub(b).dot(p.clone().sub(q)),0,k);
  const lById=new Map(lessons.map(l=>[l.id,l]));
+ assert.equal(new Set(rows.map(r=>JSON.stringify(r.slice(2)))).size,rows.length,'Trùng thẻ đối chiếu');
  for(let grade=1;grade<=12;grade++){
   const items=rows.filter(([g])=>g===grade);
   assert.equal(items.length,10);
@@ -47,6 +57,31 @@ module.exports=function checkCore({math,c,lessons,focused,deck,numericDrill}){
    const check=(...ns)=>{assert.equal(ns.length,vs.length,id);ns.forEach((v,i)=>approx(vs[i],v,id+' '+[x,y,i]));};
    const sum=f=>Array.from({length:x},(_,j)=>f(y+j)).reduce((a,b)=>a+b,0);
    switch(u.slug){
+    case 'span':check(x+x,x+y,x+x+y+y);break;
+    case 'neighbors':check(x*100+y-1,x*100+y+1,(x+1)*100-(x*100+y));break;
+    case 'roman':check(x+y,12-y-x);break;
+    case 'odd':check(x&1,(x+y)&1,(x+y)>>1);break;
+    case 'tenths':{
+     const n=10*x+y,rounded=Math.round(n/10);
+     check(rounded/10,Math.round(n/100),Math.abs(10*rounded-n)/100);break;
+    }
+    case 'negative':check(Math.max(-x/10,-y/10),Math.abs(x/10-y/10),x/10);break;
+    case 'median':{const area=3*x*y;check(area/3,area/6,area*2/3);break;}
+    case 'distribute':check((6*x*x*y+4*x*y*y)/(2*x*y),6*x*x*y/(2*x*y),4*x*y*y/(2*x*y));break;
+    case 'excluded':check(-(y-x),-y,x+y);break;
+    case 'vertex':{
+     const f=t=>t*t-2*x*t+y,values=Array.from({length:19},(_,i)=>f(i-9));
+     const m=Math.min(...values);check(values.indexOf(m)-9,m,2*x-1);assert.equal(f(vs[2]),f(1));break;
+    }
+    case 'waves':{
+     const t=x*Math.PI/180;
+     check(Math.sin(t+2*Math.PI),Math.cos(t+2*Math.PI),Math.tan(t+Math.PI),Math.tan(Math.PI/2-t));break;
+    }
+    case 'chasles':{
+     let r=x+y;while(r<0)r+=360;while(r>=360)r-=360;
+     check(x+y,r,Math.acos(Math.cos((x+y)*Math.PI/180))*180/Math.PI);break;
+    }
+    case 'bary':check(Math.sqrt((x*x+y*y)/4),Math.sqrt((x*x+y*y)/9+4),Math.sqrt(36+(x*x+y*y)/4));break;
     case 'bridge':check(10-x,x+y-10,x+y,20-x-y);break;
     case 'digits5':{
      const n=Number(''+x+2+y+0+5);check(n,Math.trunc(n/100),100000-n,Number(''+x+250+y));break;
@@ -116,6 +151,54 @@ module.exports=function checkCore({math,c,lessons,focused,deck,numericDrill}){
    total+=vs.length;
   }
  }
+ const {buildOlympiad,disc,layers,rootAt,canonical}=require(math+'school/vmo26.ts');
+ for(let n=1;n<=16;n++){
+   const t=rootAt(n)**n/2**(n-1);
+   approx(t**3-3*t,1,'VMO 26 1a');
+ }
+ for(let x=10;x<=14;x++)for(let y=17;y<=23;y++){
+   const {A,H,T,K,centers}=buildOlympiad(x/10,y/10);
+   approx(H.distanceTo(A),H.distanceTo(T),'VMO 26 5a');
+   assert(T.distanceTo(K)>1e-6);
+   for(const m of centers)approx(m.distanceTo(K),m.distanceTo(T),'VMO 26 5b');
+ }
+ for(const [t,k] of [[129,12],[6,4]]){
+  const tree=layers(t);
+  assert.equal(tree.findIndex(row=>row.some(triple=>triple[2]===t)),k);
+ }
+ for(let a=1;a<=9;a++)for(let b=1;b<=9;b++)for(let c=1;c<=9;c++)for(let d=1;d<=12-a-b-c;d++)
+   if(disc(a,b,c,d)>0)assert.equal(a+c,b+d,'VMO 26 6b');
+ assert(disc(1,5,6,1)>0);
+ let valid=0;
+ for(let a=2;a<100;a++)for(let b=a+1;b<=100;b++){
+   const dp=[0];let ok=true;
+   for(let n=1;n<=2*b;n++){
+    dp[n]=1+Math.min(dp[n-1],dp[n-a]??Infinity,dp[n-b]??Infinity);
+    if(dp[n]!==Math.floor(n/b)+Math.floor((n%b)/a)+(n%b)%a)ok=false;
+   }
+   assert.equal(canonical(a,b),ok,'VMO 26 7b '+a+','+b);
+   if(ok)valid++;
+ }
+ assert.equal(valid,1086);
+ const {ruler,countFactor}=require(math+'school/shortlistMore.ts');
+ for(let k=1;k<=5;k++){
+  const seq=ruler(k);
+  assert.equal(seq.length,2**(k+1)-1);
+  for(let j=0;j<seq.length;j++){
+   let sums=new Set([0]);
+   for(const a of seq.slice(j)){
+    sums=new Set([...sums].flatMap(x=>[x+a,x-a]));
+    assert(!sums.has(0),'C2');
+   }
+  }
+ }
+ for(let n=1,f=1n;n<=100;n++){
+  f*=BigInt(n);
+  for(const p of [2,3,5]){
+   let v=f,i=0;while(v%BigInt(p)===0n){v/=BigInt(p);i++;}
+   assert.equal(countFactor(n,p),i,'N3');
+  }
+ }
  for(let a=8;a<=10;a++)for(let b=3;b<=6;b++){
   const {vertices,inner,outer,centres,common}=coaxialConfig(a,b);
   assert(common[0].distanceTo(common[1])>.001);
@@ -177,5 +260,5 @@ module.exports=function checkCore({math,c,lessons,focused,deck,numericDrill}){
   approx(t(a,b,c)+t(b,c,a)+t(c,a,b),261-44*q+16*q*q-30*r,'VMO 6');
   assert(radicalSum(a,b,c)>=9-1e-10);
  }
- console.log('[Core sample]',{topics:rows.length,units:coreUnits.length,cards,checks:total,contest:10});
+ console.log('[Core sample]',{topics:rows.length,units:coreUnits.length,cards,checks:total,contest:deck.filter(d=>d.lesson.id.startsWith('contest-')).length});
 };

@@ -12,7 +12,7 @@ export interface Unit {
  grade:MathGrade; slug:string; title:string; given:string; warning:string;
  axes:[Axis,Axis]; rules:[Claim,Claim,...Claim[]];
  draw:(g:Diagram,x:number,y:number,index:number,value:number)=>void;
- geometry?:boolean; topic?:MathTopicId; level?:MathDifficulty;
+ space?:boolean; geometry?:boolean; topic?:MathTopicId; level?:MathDifficulty;
 }
 export function reasoningUnit(u:Unit){
  const [a,b]=u.axes;
@@ -21,7 +21,7 @@ export function reasoningUnit(u:Unit){
   card(u.title+' · '+label,formula,a,b,u.given,argument+' '+conclusion,
    (x,y)=>u.given+' '+inputs(x,y)+'. Tìm '+label[0].toLocaleLowerCase('vi')+label.slice(1)+'.',
    (x,y,v)=>(work?work(x,y):label)+(Number(valueText(v))===v?' = ':' ≈ ')+valueText(v),
-   solve,(g,x,y,v)=>u.draw(g,x,y,i,v)));
+   solve,(g,x,y,v)=>u.draw(g,x,y,i,v),u.space));
  const l=lesson(u.grade,u.slug,u.geometry?'Hình học':'Đại số',
    u.topic?['investigation',u.topic]:['investigation'],u.warning,cards[0],...cards.slice(1));
  const level=u.level??'basic';

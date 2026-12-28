@@ -8,7 +8,7 @@ export const models: Row[] = [
     "Giá trị y khi hệ số là x và đối số là y", (x,y) => x*y],
   ["g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau", ["x",1,6], ["y",1,6],
     "Tỉ số gộp khi a=3x,b=x,c=3y,d=y", (x,y) => (3*x+3*y)/(x+y)],
-  ["g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau|dãy", ["x",1,6], ["y",1,6],
+  ["g7-alg-direct-prop|Dãy tỉ số theo hệ số tỉ lệ thuận", ["x",1,6], ["y",1,6],
     "Tỉ số gộp với hai mẫu x và 2, hệ số y", (x,y) => (x*y+2*y)/(x+2)],
   ["g7-alg-direct-prop|Tỉ số hai giá trị tương ứng", ["x",1,6], ["y",1,6],
     "Tỉ số hai đầu ra khi k=2", (x,y) => (2*x)/(2*y)],
@@ -305,7 +305,7 @@ export const models: Row[] = [
 export const reasoning: Record<string,string> = {
   "g7-alg-direct-prop|Tỉ lệ thuận y = kx": "Viết y₁=kx₁, y₂=kx₂. Chia từng đẳng thức cho xᵢ rồi chia hai đẳng thức cho nhau, chỉ dùng mẫu khác 0.",
   "g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau": "Đặt tỉ số chung k, suy ra a=kb, c=kd. Cộng hoặc trừ được a±c=k(b±d). Chia cho b±d khác 0.",
-  "g7-alg-direct-prop|Tính chất dãy tỉ số bằng nhau|dãy": "Thay từng tử bằng k lần mẫu rồi đặt k ra ngoài tổng. Chia cho tổng mẫu khác 0 thu lại k.",
+  "g7-alg-direct-prop|Dãy tỉ số theo hệ số tỉ lệ thuận": "Thay từng tử bằng k lần mẫu rồi đặt k ra ngoài tổng. Chia cho tổng mẫu khác 0 thu lại k.",
   "g7-alg-direct-prop|Tỉ số hai giá trị tương ứng": "Chia kx₁ cho kx₂ rồi khử k với kx₂ khác 0.",
   "g7-alg-direct-prop|Đồ thị tỉ lệ thuận qua gốc tọa độ": "Thay x=0 và x=1 vào y=kx thu được 0 và k. Hai điểm phân biệt xác định đường thẳng.",
   "g7-alg-inverse-prop|Tỉ lệ nghịch xy = a": "Thế yᵢ=a/xᵢ rồi nhân với xᵢ. Chia hai tích bằng nhau cho x₁y₂ khác 0.",

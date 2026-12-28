@@ -20,7 +20,7 @@ export interface FrameZone {
   ledge_offset_y: number;
 }
 
-export type AccessorySlot = 'head' | 'back' | 'feet' | 'costume' | 'none';
+export type AccessorySlot = 'head' | 'back' | 'feet' | 'weapon' | 'costume' | 'none';
 
 export type AccessoryType =
   | 'none'
@@ -35,6 +35,13 @@ export type AccessoryType =
   | 'winter_beanie'
   | 'mini_wings'
   | 'boot_thrusters'
+  | 'weapon_blaster'
+  | 'weapon_sword'
+  | 'weapon_web_shooter'
+  | 'weapon_mjolnir'
+  | 'weapon_cap_shield'
+  | 'weapon_ironman_gauntlet'
+  | 'weapon_thanos_gauntlet'
   | 'captain_america'
   | 'thor'
   | 'spiderman'

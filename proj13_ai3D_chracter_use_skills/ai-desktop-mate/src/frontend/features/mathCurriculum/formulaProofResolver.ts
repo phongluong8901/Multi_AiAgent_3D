@@ -1,4 +1,5 @@
 import { theoremProofs, type ProofSet } from './theoremProofs';
+import { proofChecks } from './proofChecks';
 import { specificReasoning } from './specificReasoning';
 import { extendedProofs } from './olympiadProofs';
 import { discreteRow, proofFor } from './discreteModels';
@@ -13,7 +14,13 @@ export interface ResolvedFormulaProof extends ProofSet {
   qedTeX: string;
 }
 
-export function resolveSubFormulaProof(
+export function resolveSubFormulaProof(lesson:MathLessonItem,entry:MathFormulaEntry):ResolvedFormulaProof {
+  const proof=baseProof(lesson,entry);
+  const check=proofChecks[lesson.id+'|'+entry.name];
+  return check ? {...proof,steps:[...proof.steps,check]} : proof;
+}
+
+function baseProof(
   lesson: MathLessonItem,
   entry: MathFormulaEntry
 ): ResolvedFormulaProof {

@@ -1,4 +1,4 @@
-export type DockParentGroupId = 'studio' | 'study' | 'games' | 'character-group' | 'character' | 'chat';
+export type DockParentGroupId = 'studio' | 'study' | 'games' | 'character-group' | 'chat';
 export type DockPlacement = 'left' | 'right' | `group:${DockParentGroupId}` | 'hidden';
 
 export interface DockItemMeta {
@@ -22,7 +22,6 @@ export const DOCK_PARENT_OPTIONS: ReadonlyArray<{ id: DockParentGroupId; label: 
   { id: 'character-group', label: 'Nhân vật' },
   { id: 'study', label: 'Học' },
   { id: 'games', label: 'Trò chơi' },
-  { id: 'character', label: 'Skin & Cấu hình 3D' },
   { id: 'chat', label: 'Chat' },
 ];
 
@@ -117,9 +116,8 @@ export const DOCK_ITEMS_CATALOG: ReadonlyArray<DockItemMeta> = [
     id: 'character',
     label: 'Skin & Cấu hình 3D',
     shortCaption: 'Skin & 3D',
-    tooltip: 'Nhân vật, Skin, Phụ kiện & Cấu hình Vật lý 3D',
+    tooltip: 'Chọn Nhân vật 3D, VRM, Màu Skin & Cấu hình Vật lý / Tự động',
     defaultPlacement: 'group:character-group',
-    canBeParent: true,
   },
   {
     id: 'rollers',

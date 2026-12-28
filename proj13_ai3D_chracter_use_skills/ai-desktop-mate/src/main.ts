@@ -471,13 +471,23 @@ function animate() {
     ) {
       targetFacing = appState.walkDir * 0.42;
     } else if (appState.lookAtEnabled && appState.state !== 'DRAGGING') {
-      targetFacing = THREE.MathUtils.clamp((appState.globalCursorX - appState.posX) / 900, -0.25, 0.25);
+      const dxCursor = appState.globalCursorX - appState.posX;
+      if (isRealRl && !appState.microduckRollersMode && appState.activeRlPolicy === 'stand') {
+        // Real MuJoCo stand.onnx drives physical bodyYaw + neckPitch + headYaw with planted feet (no sliding turntable!).
+        // Only add gentle far-edge assist when cursor reaches extreme corners beyond ±460px.
+        const excess = Math.max(0, Math.abs(dxCursor) - 460);
+        targetFacing = Math.sign(dxCursor) * THREE.MathUtils.clamp(excess / 1500, 0, 0.16);
+      } else {
+        targetFacing = THREE.MathUtils.clamp(dxCursor / 820, -0.28, 0.28);
+      }
     }
 
+    const facingRate =
+      isRealRl && !appState.microduckRollersMode && appState.activeRlPolicy === 'stand' ? 4.2 : 9.0;
     appState.facingAngle = THREE.MathUtils.lerp(
       appState.facingAngle,
       targetFacing,
-      Math.min(1, delta * 9)
+      Math.min(1, delta * facingRate)
     );
   }
 

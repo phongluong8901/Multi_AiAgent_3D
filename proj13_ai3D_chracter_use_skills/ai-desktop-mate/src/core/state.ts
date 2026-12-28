@@ -123,11 +123,16 @@ export class AppState {
   activeHeadAccessory: AccessoryType = 'none';
   activeBackAccessory: AccessoryType = 'none';
   activeFeetAccessory: AccessoryType = 'none';
+  activeWeaponAccessory: AccessoryType = 'none';
   activeCostume: AccessoryType = 'none';
   /** Real-time normalized thrust output (0..1.4) driven by Newtonian flight controller for boot thrusters */
   thrusterThrottle: number = 0;
   /** Current physical flight phase for 14-DoF MuJoCo thruster pose */
   thrusterFlightPhase: 'idle' | 'crouch' | 'boost' | 'hover' | 'land_absorb' = 'idle';
+
+  hasWeapon(): boolean {
+    return this.activeWeaponAccessory !== 'none';
+  }
 
   hasMiniWings(): boolean {
     return this.activeBackAccessory === 'mini_wings' || this.activeAccessory === 'mini_wings';

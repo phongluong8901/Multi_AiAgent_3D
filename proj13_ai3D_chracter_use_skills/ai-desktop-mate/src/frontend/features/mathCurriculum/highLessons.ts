@@ -803,53 +803,35 @@ export const HIGH_LESSONS: MathLessonItem[] = [
     branch: 'geometry',
     difficulty: 'olympiad',
     branchSubLabel: 'Hình học Olympiad (IMO)',
-    title: 'Định lý Menelaus (Ba điểm thẳng hàng)',
-    formulaTeX: '\\frac{MB}{MC} \\cdot \\frac{NC}{NA} \\cdot \\frac{PA}{PB} = 1',
+    title: 'Định lý Menelaus và đường cắt tam giác',
+    formulaTeX: '\\frac{DB}{DC}\\cdot\\frac{EC}{EA}\\cdot\\frac{FA}{FB}=1',
     symbols: [
-      { symbolTeX: 'M, N, P', meaning: '3 điểm nằm trên 3 đường thẳng chứa 3 cạnh của ΔABC', colorTag: 'amber' },
-      { symbolTeX: '\\text{Thẳng hàng}', meaning: 'Điều kiện cần và đủ để 3 điểm M, N, P thẳng hàng', colorTag: 'blue' },
+      {symbolTeX:'E,F',meaning:'E nằm trong đoạn AC, F nằm trong đoạn AB',colorTag:'amber'},
+      {symbolTeX:'D',meaning:'D thuộc đường thẳng BC, ở ngoài đoạn BC',colorTag:'blue'}
     ],
     proof: {
-      methodName: 'Hạ 3 đường vuông góc từ A, B, C xuống đường thẳng MNP (hoặc Kẻ đường song song)',
-      steps: [
-        {
-          stepTitle: 'Hạ AA\', BB\', CC\' cùng vuông góc với đường thẳng d qua M, N, P',
-          explanation: 'Dùng các cặp tam giác vuông đồng dạng (theo định lý Thales) trên từng cạnh.',
-          mathTeX: '\\frac{MB}{MC} = \\frac{BB\'}{CC\'},\\quad \\frac{NC}{NA} = \\frac{CC\'}{AA\'},\\quad \\frac{PA}{PB} = \\frac{AA\'}{BB\'}',
-          sandboxPreset: { rBD: 1.5, rCE: 0.6 },
-        },
-        {
-          stepTitle: 'Nhân cả 3 tỉ số lại để triệt tiêu AA\', BB\', CC\'',
-          explanation: 'Tích 3 phân số triệt tiêu hoàn toàn bằng đúng 1.',
-          mathTeX: '\\frac{BB\'}{CC\'}\\cdot\\frac{CC\'}{AA\'}\\cdot\\frac{AA\'}{BB\'} = 1',
-          sandboxPreset: { rBD: 2, rCE: 0.5 },
-        },
+      methodName:'Tỉ số khoảng cách đến cát tuyến',
+      steps:[
+        {stepTitle:'Đặt khoảng cách',explanation:'Gọi hA, hB, hC là khoảng cách từ A, B, C đến đường thẳng EF. Nếu EF cắt BC tại D thì D nằm ngoài đoạn BC vì B và C cùng phía với EF.'},
+        {stepTitle:'So sánh ba cặp tam giác vuông',explanation:'Trên mỗi đường thẳng chứa cạnh, khoảng cách đến EF bằng khoảng cách đến giao điểm nhân sin của cùng một góc. Chia theo cặp để khử sin.',
+          mathTeX:'DB/DC=h_B/h_C,\\quad EC/EA=h_C/h_A,\\quad FA/FB=h_A/h_B'},
+        {stepTitle:'Nhân và xét chiều đảo',explanation:'Nhân ba tỉ số được 1. Ngược lại, nếu tích bằng 1 với D ngoài đoạn BC thì DB/DC khác 1 nên EF không song song BC. Giao điểm của EF với BC có cùng tỉ số ngoài DB/DC, xác định duy nhất một điểm trên phần kéo dài. Do đó giao điểm là D.'}
       ],
-      qedTeX: 'M, N, P \\text{ thẳng hàng} \\iff \\frac{MB}{MC}\\cdot\\frac{NC}{NA}\\cdot\\frac{PA}{PB} = 1',
+      qedTeX:'D,E,F\\text{ thẳng hàng}\\iff\\frac{DB}{DC}\\cdot\\frac{EC}{EA}\\cdot\\frac{FA}{FB}=1'
     },
-    examples: [
-      {
-        title: 'Ví dụ 1',
-        problem: 'Cho tỉ số MB/MC = 1.5 và NC/NA = 2/3. Tính tỉ số PA/PB để M, N, P thẳng hàng.',
-        substitutionTeX: '$1.5 \\times \\frac{2}{3} \\times \\frac{PA}{PB} = 1 \\Rightarrow \\frac{PA}{PB} = 1$',
-        resultText: 'PA / PB = 1',
-        presetParams: { rBD: 1.5, rCE: 0.67 },
-      },
-      {
-        title: 'Ví dụ 2',
-        problem: 'Với tỉ số 2 và 0.5 thì tỉ số thứ ba bằng bao nhiêu?',
-        substitutionTeX: '$2 \\times 0.5 \\times \\frac{PA}{PB} = 1 \\Rightarrow \\frac{PA}{PB} = 1$',
-        resultText: 'PA / PB = 1',
-        presetParams: { rBD: 2, rCE: 0.5 },
-      },
+    examples:[
+      {title:'Cát tuyến',problem:'Cho FA/FB = 2 và EC/EA = 1. Tìm DB/DC.',
+       substitutionTeX:'DB/DC=1/(2\\cdot1)=1/2',resultText:'D nằm ngoài về phía B.',presetParams:{rBD:2,rCE:1}},
+      {title:'Hai đường song song',problem:'Cho FA/FB = 2 và EC/EA = 0,5. Có giao điểm D hữu hạn không?',
+       substitutionTeX:'FA/FB=EA/EC=2',resultText:'Theo Thalès đảo, EF song song BC. Không có giao điểm hữu hạn.',presetParams:{rBD:2,rCE:.5}}
     ],
     sandboxKind: 'circle_3d',
     sandboxVariant: 'menelaus',
     defaultCamera: 'top',
     sandboxHint: 'Cát tuyến vàng cắt AB tại F, AC tại E và kéo dài BC tại D: 3 điểm D, E, F thẳng hàng ⇔ tích 3 tỉ số = 1!',
     params: [
-      { key: 'rBD', label: 'Tỉ số FA/FB', min: 0.35, max: 2.5, step: 0.1, defaultValue: 0.7 },
-      { key: 'rCE', label: 'Tỉ số EC/EA', min: 0.35, max: 2.5, step: 0.1, defaultValue: 1.5 },
+      { key: 'rBD', label: 'Tỉ số FA/FB', min: 0.35, max: 2.5, step: 0.05, defaultValue: 1.5 },
+      { key: 'rCE', label: 'Tỉ số EC/EA', min: 0.35, max: 2.5, step: 0.05, defaultValue: 1.5 },
     ],
   },
 

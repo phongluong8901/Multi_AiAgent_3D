@@ -4435,7 +4435,14 @@ export class MasterMathSandbox3D {
       const F = A.clone().lerp(B, rAF / (1 + rAF));
       // Line EF intersects line BC (z = 1.9) at D
       const dz = E.z - F.z;
-      const tLine = Math.abs(dz) > 1e-4 ? (1.9 - F.z) / dz : 2.0;
+      if (Math.abs(dz) < 1e-10) {
+        this.pointLabels.add({A,B,C,E,F});
+        for (const [a,b] of [[A,B],[B,C],[C,A]]) this.addCylinderRod(a,b,.06,0x3b82f6);
+        this.addCylinderRod(F,E,.055,0xf59e0b);
+        for (const v of [A,B,C,E,F]) this.addPointSphere(v,.11,0x3b82f6);
+        return {headline:'EF song song BC',detail:'FA/FB = EA/EC. Không tồn tại giao điểm D hữu hạn.'};
+      }
+      const tLine = (1.9 - F.z) / dz;
       const D = new THREE.Vector3(F.x + tLine * (E.x - F.x), 0.25, 1.9);
       this.pointLabels.add({A,B,C,D,E,F});
       const dDB = D.distanceTo(B);
@@ -4450,10 +4457,11 @@ export class MasterMathSandbox3D {
       this.addCylinderRod(B, C, 0.06, 0x3b82f6);
       this.addCylinderRod(C, A, 0.06, 0x3b82f6);
       // Extension of BC to D
-      this.addCylinderRod(C, D, 0.04, 0x94a3b8, 0.75);
+      this.addCylinderRod(dDB<dDC?B:C, D, 0.04, 0x94a3b8, 0.75);
       // Menelaus transversal line through F, E, D
       const dir = D.clone().sub(F).normalize();
-      this.addCylinderRod(F.clone().addScaledVector(dir, -0.7), D.clone().addScaledVector(dir, 0.7), 0.055, 0xf59e0b);
+      const start = tLine < 0 ? E : F;
+      this.addCylinderRod(start.clone().addScaledVector(dir, -0.7), D.clone().addScaledVector(dir, 0.7), 0.055, 0xf59e0b);
 
       [A, B, C].forEach((v) => this.addPointSphere(v, 0.11, 0x1d4ed8));
       [D, E, F].forEach((v) => this.addPointSphere(v, 0.14, 0xef4444));

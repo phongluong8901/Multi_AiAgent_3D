@@ -1074,9 +1074,9 @@ export function setRlCommand(partial: Partial<MicroDuckRlCommand>) {
   if (partial.vx !== undefined) commandState.vx = Math.max(-0.3, Math.min(1.4, partial.vx));
   if (partial.vy !== undefined) commandState.vy = Math.max(-0.2, Math.min(0.2, partial.vy));
   if (partial.wz !== undefined) commandState.wz = Math.max(-1.5, Math.min(1.5, partial.wz));
-  if (partial.neckPitch !== undefined) commandState.neckPitch = Math.max(-0.45, Math.min(0.45, partial.neckPitch));
-  if (partial.headPitch !== undefined) commandState.headPitch = Math.max(-0.45, Math.min(0.45, partial.headPitch));
-  if (partial.headYaw !== undefined) commandState.headYaw = Math.max(-0.55, Math.min(0.55, partial.headYaw));
+  if (partial.neckPitch !== undefined) commandState.neckPitch = Math.max(-0.48, Math.min(0.48, partial.neckPitch));
+  if (partial.headPitch !== undefined) commandState.headPitch = Math.max(-0.48, Math.min(0.48, partial.headPitch));
+  if (partial.headYaw !== undefined) commandState.headYaw = Math.max(-0.68, Math.min(0.68, partial.headYaw));
   if (partial.headRoll !== undefined) commandState.headRoll = Math.max(-0.35, Math.min(0.35, partial.headRoll));
   if (partial.bodyX !== undefined) commandState.bodyX = Math.max(-0.02, Math.min(0.02, partial.bodyX));
   if (partial.bodyY !== undefined) commandState.bodyY = Math.max(-0.02, Math.min(0.02, partial.bodyY));
@@ -1770,10 +1770,10 @@ function buildObservationVector(): Float32Array {
   } else if (activePolicy === 'sitstand') {
     obs[48] = sitTargetFlag;
     if (sitTargetFlag === 1) {
-      obs[51] = Math.max(-0.22, Math.min(0.22, commandState.neckPitch));
-      obs[52] = Math.max(-0.22, Math.min(0.22, commandState.headPitch));
-      obs[53] = Math.max(-0.35, Math.min(0.35, commandState.headYaw));
-      obs[54] = Math.max(-0.18, Math.min(0.18, commandState.headRoll));
+      obs[51] = Math.max(-0.30, Math.min(0.30, commandState.neckPitch));
+      obs[52] = Math.max(-0.32, Math.min(0.32, commandState.headPitch));
+      obs[53] = Math.max(-0.50, Math.min(0.50, commandState.headYaw));
+      obs[54] = Math.max(-0.22, Math.min(0.22, commandState.headRoll));
     }
     return obs;
   } else if (activePolicy === 'ground_pick') {

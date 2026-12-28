@@ -29,6 +29,7 @@ import {
   upsertBinding,
 } from '../../core/animationBinder';
 import type { FaceExpression } from '../../core/types';
+import { appState } from '../../core/state';
 import { getCachedCustomSkills, refreshCustomSkills } from '../../backend/toolForgeBridge';
 import { syncHitboxToRust } from '../ui';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
@@ -49,6 +50,7 @@ const ICON_CAM = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" st
 const ICON_EDIT = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>`;
 const ICON_TRASH = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6l-1 14H6L5 6"></path><path d="M10 11v6"></path><path d="M14 11v6"></path></svg>`;
 const ICON_LINK = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"></path><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"></path></svg>`;
+const ICON_SHUFFLE = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"></polyline><line x1="4" y1="20" x2="21" y2="3"></line><polyline points="21 16 21 21 16 21"></polyline><line x1="15" y1="15" x2="21" y2="21"></line><line x1="4" y1="4" x2="9" y2="9"></line></svg>`;
 // Isometric CAD SVG silhouettes matching real MuJoCo ONNX MicroDuck / Orion / Jumper (0 KB GIF overhead, 0% idle CPU)
 const DUCK_GLYPH = `<svg class="anim-duck-glyph" width="60" height="60" viewBox="0 0 44 44" fill="none" aria-hidden="true">
   <!-- Neck & hips (dark slate) -->
@@ -134,7 +136,8 @@ export const animationManagerModalHtml = `
         <span>Trung Tâm Hoạt Ảnh &amp; Hành Động</span>
         <span id="anim-mgr-count" class="badge anim-badge-pink">0 GẮN KẾT</span>
       </div>
-      <div style="display: flex; align-items: center; gap: 8px;">
+      <div style="display: flex; align-items: center; gap: 6px;">
+        <button id="anim-btn-random-now" class="action-btn anim-btn-random" type="button" title="Chạy ngay 1 hoạt ảnh ngẫu nhiên theo danh sách trong tab Setup Random">${ICON_SHUFFLE}<span id="anim-btn-random-lbl">Random</span></button>
         <button id="anim-btn-stop" class="action-btn anim-btn-stop" type="button" title="Dừng ngay mọi hoạt ảnh / vòng lặp đang phát">${ICON_STOP}<span>Dừng ngay</span></button>
         <label class="anim-switch" title="Bật / tắt toàn bộ hệ thống hoạt ảnh tự động gắn kết">
           <input id="anim-mgr-master" type="checkbox" />
@@ -145,9 +148,10 @@ export const animationManagerModalHtml = `
       </div>
     </div>
 
-    <div class="studio-tabs-bar anim-tabs" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 10px;">
+    <div class="studio-tabs-bar anim-tabs" style="grid-template-columns: repeat(5, 1fr); margin-bottom: 10px;">
       <button class="studio-tab-btn active" data-anim-tab="actions" type="button">Diễn Nhanh</button>
       <button class="studio-tab-btn" data-anim-tab="library" type="button">Thư Viện (${CLIP_CATALOG.length})</button>
+      <button class="studio-tab-btn" data-anim-tab="setup" type="button">Setup Random</button>
       <button class="studio-tab-btn" data-anim-tab="bind" type="button">Tự Động Gắn</button>
       <button class="studio-tab-btn" data-anim-tab="log" type="button">Nhật Ký</button>
     </div>
@@ -271,6 +275,82 @@ export const animationManagerModalHtml = `
         <div id="anim-library-grid" class="anim-library-grid"></div>
       </div>
 
+      <div id="anim-pane-setup" class="anim-pane" style="display: none;">
+        <div id="anim-rnd-master-card" class="anim-rnd-card">
+          <div class="anim-rnd-top">
+            <div class="anim-rnd-title-wrap">
+              <span class="anim-rnd-ico">${ICON_SHUFFLE}</span>
+              <div>
+                <div class="anim-rnd-title">Tự Động Random Hoạt Ảnh Theo Chu Kỳ</div>
+                <div id="anim-rnd-status" class="anim-rnd-status">Đang tắt · Bấm nút Random trên tiêu đề để chạy thủ công hoặc bật tự động</div>
+              </div>
+            </div>
+            <div class="anim-rnd-top-actions">
+              <button id="anim-rnd-run-now" class="studio-btn-primary" type="button" style="padding: 5px 10px; font-size: 11px;">Chạy Random Ngay</button>
+              <label class="anim-switch" title="Bật / tắt tự động phát hoạt ảnh ngẫu nhiên định kỳ">
+                <input id="anim-rnd-enabled" type="checkbox" />
+                <span class="anim-switch-track"><span class="anim-switch-thumb"></span></span>
+                <span class="anim-switch-lbl">Bật</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="anim-rnd-row">
+            <span class="anim-rnd-lbl">Tự đổi mỗi (trong bao lâu):</span>
+            <div id="anim-rnd-intervals" class="anim-rnd-pills">
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="10">10 giây</button>
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="20">20 giây</button>
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="30">30 giây</button>
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="60">1 phút</button>
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="120">2 phút</button>
+              <button type="button" class="anim-rnd-pill" data-rnd-sec="300">5 phút</button>
+            </div>
+            <div class="anim-rnd-custom-sec">
+              <input id="anim-rnd-custom-sec" class="studio-input" type="number" min="5" max="600" step="5" value="30" />
+              <span>giây</span>
+            </div>
+          </div>
+
+          <div class="anim-rnd-row anim-rnd-opts-row">
+            <label class="anim-loop-check">
+              <input id="anim-rnd-skip-busy" type="checkbox" checked />
+              <span>Không chen ngang khi đang kéo vịt, bay hoặc bơi</span>
+            </label>
+            <label class="anim-loop-check">
+              <input id="anim-rnd-match-char" type="checkbox" checked />
+              <span>Chỉ chọn kỹ năng hợp nhân vật đang dùng</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="anim-rnd-card">
+          <div class="anim-rnd-sec-head">
+            <span class="anim-rnd-title">Chọn Kiểu Hoạt Ảnh Đưa Vào Random</span>
+            <div class="anim-rnd-quick-btns">
+              <button id="anim-rnd-sel-featured" class="action-btn" type="button">Chỉ Nổi bật</button>
+              <button id="anim-rnd-sel-all" class="action-btn" type="button">Chọn tất cả</button>
+              <button id="anim-rnd-sel-none" class="action-btn" type="button">Bỏ tất cả</button>
+            </div>
+          </div>
+          <div id="anim-rnd-group-pills" class="anim-rnd-pills"></div>
+        </div>
+
+        <div class="anim-rnd-card anim-rnd-picker-card">
+          <div class="anim-rnd-sec-head">
+            <span class="anim-rnd-title">Chọn Chi Tiết Từng Hoạt Ảnh (<span id="anim-rnd-pool-count">0/${CLIP_CATALOG.length}</span>)</span>
+            <div class="anim-rnd-quick-btns">
+              <button id="anim-rnd-sel-filtered" class="action-btn" type="button">Chọn đang lọc</button>
+              <button id="anim-rnd-unsel-filtered" class="action-btn" type="button">Bỏ đang lọc</button>
+            </div>
+          </div>
+          <div class="anim-actions-search-bar" style="margin-bottom: 7px;">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input id="anim-rnd-search" type="search" placeholder="Tìm tên hoạt ảnh để tích chọn vào vòng Random..." autocomplete="off" />
+          </div>
+          <div id="anim-rnd-clip-grid" class="anim-rnd-clip-grid"></div>
+        </div>
+      </div>
+
       <div id="anim-pane-log" class="anim-pane" style="display: none;">
         <div id="anim-log-list" class="anim-log-list">
           <div class="dash-sub">Chưa có hoạt ảnh nào được kích hoạt.</div>
@@ -285,7 +365,7 @@ export const animationManagerModalHtml = `
 /* ------------------------------------------------------------------ */
 
 let isOpen = false;
-let currentTab: 'actions' | 'bind' | 'library' | 'log' = 'actions';
+let currentTab: 'actions' | 'bind' | 'library' | 'setup' | 'log' = 'actions';
 let libFilter: 'all' | 'featured' | 'mujoco' | 'jumper' | 'orion' | ClipGroup = 'all';
 let libSearchQuery = '';
 let batchCapturing = false;
@@ -294,6 +374,257 @@ let activeActionCat: 'all' | 'featured' | 'robot' | 'fun' | 'hero' | 'desktop' |
 let formType: AnimTriggerType = 'tool';
 let editingId: string | null = null;
 const fireLog: Array<{ at: number; text: string; kind: AnimTriggerType | 'preview' }> = [];
+
+/* ---- Random Animation Setup Config & Scheduler ---- */
+const ANIM_RANDOM_STORAGE_KEY = 'mate_anim_random_cfg_v1';
+type RandomCategoryKey = 'robot' | ClipGroup;
+
+interface AnimRandomConfig {
+  enabled: boolean;
+  intervalSec: number;
+  skipWhenBusy: boolean;
+  matchCurrentChar: boolean;
+  selectedIds: string[];
+}
+
+const ALL_CLIP_IDS = CLIP_CATALOG.map((c) => c.id);
+const ALL_CLIP_ID_SET = new Set(ALL_CLIP_IDS);
+
+function getDefaultAnimRandomConfig(): AnimRandomConfig {
+  return {
+    enabled: false,
+    intervalSec: 30,
+    skipWhenBusy: true,
+    matchCurrentChar: true,
+    selectedIds: [...ALL_CLIP_IDS],
+  };
+}
+
+function loadAnimRandomConfig(): AnimRandomConfig {
+  try {
+    const raw = localStorage.getItem(ANIM_RANDOM_STORAGE_KEY);
+    if (!raw) return getDefaultAnimRandomConfig();
+    const p = JSON.parse(raw) as Partial<AnimRandomConfig>;
+    const intervalSec =
+      typeof p.intervalSec === 'number' && Number.isFinite(p.intervalSec)
+        ? Math.max(5, Math.min(600, Math.round(p.intervalSec)))
+        : 30;
+    const selectedIds = Array.isArray(p.selectedIds)
+      ? Array.from(new Set(p.selectedIds.filter((id) => typeof id === 'string' && ALL_CLIP_ID_SET.has(id))))
+      : [...ALL_CLIP_IDS];
+    return {
+      enabled: Boolean(p.enabled),
+      intervalSec,
+      skipWhenBusy: p.skipWhenBusy !== false,
+      matchCurrentChar: p.matchCurrentChar !== false,
+      selectedIds,
+    };
+  } catch {
+    return getDefaultAnimRandomConfig();
+  }
+}
+
+let animRandomCfg: AnimRandomConfig = loadAnimRandomConfig();
+let animRandomSearchQuery = '';
+let animRandomNextAtMs = animRandomCfg.enabled ? Date.now() + animRandomCfg.intervalSec * 1000 : 0;
+let animRandomLastClipId = '';
+let animRandomTimer: number | null = null;
+
+function saveAnimRandomConfig(): void {
+  try {
+    localStorage.setItem(ANIM_RANDOM_STORAGE_KEY, JSON.stringify(animRandomCfg));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function formatAnimCountdown(msLeft: number): string {
+  const sec = Math.max(0, Math.ceil(msLeft / 1000));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return m > 0 ? `${m}p ${String(s).padStart(2, '0')}s` : `${s}s`;
+}
+
+function getClipsForRandomCategory(cat: RandomCategoryKey) {
+  if (cat === 'robot') {
+    return CLIP_CATALOG.filter((c) => Boolean(c.rlPolicy || c.orionSkill || c.jumperSkill));
+  }
+  return CLIP_CATALOG.filter((c) => c.group === cat);
+}
+
+function isClipCompatibleWithCurrentChar(clip: (typeof CLIP_CATALOG)[number]): boolean {
+  if (!clip.rlPolicy && !clip.orionSkill && !clip.jumperSkill) return true;
+  if (appState.currentVrm || appState.currentGlbScene) return false;
+  if (appState.builtinModelType === 'microduck') return Boolean(clip.rlPolicy);
+  if (appState.builtinModelType === 'orion') return Boolean(clip.orionSkill);
+  if (appState.builtinModelType === 'jumper') return Boolean(clip.jumperSkill);
+  return false;
+}
+
+function getEligibleRandomClips() {
+  const selectedSet = new Set(animRandomCfg.selectedIds);
+  const chosen = CLIP_CATALOG.filter((c) => selectedSet.has(c.id));
+  if (!animRandomCfg.matchCurrentChar) return chosen;
+  const compatible = chosen.filter(isClipCompatibleWithCurrentChar);
+  return compatible.length > 0 ? compatible : chosen;
+}
+
+export function triggerConfiguredRandomAnimation(manual = true): boolean {
+  const pool = getEligibleRandomClips();
+  if (pool.length === 0) {
+    if (manual) {
+      showToast('[WARN] Chưa chọn hoạt ảnh nào trong tab Setup Random');
+      setTab('setup');
+    }
+    return false;
+  }
+  const filtered =
+    pool.length > 1 ? pool.filter((c) => c.id !== animRandomLastClipId) : pool;
+  const pick = filtered[Math.floor(Math.random() * filtered.length)] || pool[0];
+  animRandomLastClipId = pick.id;
+  previewClip(pick.id);
+  fireLog.unshift({
+    at: Date.now(),
+    text: `${manual ? 'Random tay' : 'Random tự động'} -> ${pick.label}`,
+    kind: 'preview',
+  });
+  if (fireLog.length > 40) fireLog.length = 40;
+  if (isOpen && currentTab === 'log') renderLog();
+  if (animRandomCfg.enabled) {
+    animRandomNextAtMs = Date.now() + animRandomCfg.intervalSec * 1000;
+  }
+  if (manual) {
+    showToast(`[RANDOM] Đang diễn: ${pick.label}`);
+  }
+  updateRandomSetupStatusUi();
+  return true;
+}
+
+function updateRandomSetupStatusUi(): void {
+  const card = $('anim-rnd-master-card');
+  const chkEnabled = $('anim-rnd-enabled') as HTMLInputElement | null;
+  const chkSkip = $('anim-rnd-skip-busy') as HTMLInputElement | null;
+  const chkMatch = $('anim-rnd-match-char') as HTMLInputElement | null;
+  const customInput = $('anim-rnd-custom-sec') as HTMLInputElement | null;
+  const statusEl = $('anim-rnd-status');
+  const poolCountEl = $('anim-rnd-pool-count');
+  const hdrBtn = $('anim-btn-random-now');
+  const hdrLbl = $('anim-btn-random-lbl');
+
+  const selCount = animRandomCfg.selectedIds.length;
+  if (card) card.classList.toggle('is-enabled', animRandomCfg.enabled);
+  if (chkEnabled) chkEnabled.checked = animRandomCfg.enabled;
+  if (chkSkip) chkSkip.checked = animRandomCfg.skipWhenBusy;
+  if (chkMatch) chkMatch.checked = animRandomCfg.matchCurrentChar;
+  if (customInput && document.activeElement !== customInput) {
+    customInput.value = String(animRandomCfg.intervalSec);
+  }
+  if (poolCountEl) poolCountEl.textContent = `${selCount}/${CLIP_CATALOG.length}`;
+
+  document.querySelectorAll<HTMLButtonElement>('#anim-rnd-intervals [data-rnd-sec]').forEach((b) => {
+    b.classList.toggle('active', Number(b.dataset.rndSec) === animRandomCfg.intervalSec);
+  });
+
+  if (animRandomCfg.enabled) {
+    const left = Math.max(0, animRandomNextAtMs - Date.now());
+    const cd = formatAnimCountdown(left);
+    if (statusEl) {
+      statusEl.textContent =
+        selCount === 0
+          ? 'Đang bật nhưng chưa chọn hoạt ảnh nào!'
+          : `Đang bật (${selCount} hoạt ảnh · mỗi ${animRandomCfg.intervalSec}s) · Đổi sau ${cd}`;
+    }
+    if (hdrBtn) hdrBtn.classList.add('is-auto-on');
+    if (hdrLbl) hdrLbl.textContent = `Random · ${cd}`;
+  } else {
+    if (statusEl) {
+      statusEl.textContent = `Đang tắt · Đã chọn ${selCount}/${CLIP_CATALOG.length} hoạt ảnh cho vòng Random`;
+    }
+    if (hdrBtn) hdrBtn.classList.remove('is-auto-on');
+    if (hdrLbl) hdrLbl.textContent = 'Random';
+  }
+}
+
+function renderRandomSetupTab(): void {
+  const selectedSet = new Set(animRandomCfg.selectedIds);
+  const groupWrap = $('anim-rnd-group-pills');
+  if (groupWrap) {
+    const cats: Array<{ key: RandomCategoryKey; label: string }> = [
+      { key: 'robot', label: 'Robot Vật Lý (ONNX/IK)' },
+      { key: 'emotion', label: GROUP_LABEL.emotion },
+      { key: 'lifelike', label: GROUP_LABEL.lifelike },
+      { key: 'motion', label: GROUP_LABEL.motion },
+      { key: 'work', label: GROUP_LABEL.work },
+      { key: 'special', label: GROUP_LABEL.special },
+    ];
+    groupWrap.innerHTML = cats
+      .map((c) => {
+        const list = getClipsForRandomCategory(c.key);
+        const on = list.filter((x) => selectedSet.has(x.id)).length;
+        const activeCls = on > 0 ? ' active' : '';
+        const partialCls = on > 0 && on < list.length ? ' is-partial' : '';
+        return `<button type="button" class="anim-rnd-pill${activeCls}${partialCls}" data-rnd-cat="${c.key}">${esc(c.label)} (${on}/${list.length})</button>`;
+      })
+      .join('');
+  }
+
+  const grid = $('anim-rnd-clip-grid');
+  if (grid) {
+    const q = normalizeViSearch(animRandomSearchQuery);
+    const list = CLIP_CATALOG.filter((c) => {
+      if (!q) return true;
+      const hay = normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`);
+      return q.split(' ').every((w) => hay.includes(w));
+    });
+    if (list.length === 0) {
+      grid.innerHTML = `<div class="dash-sub" style="grid-column: 1 / -1; text-align: center; padding: 14px 6px;">Không tìm thấy hoạt ảnh phù hợp với từ khóa.</div>`;
+    } else {
+      grid.innerHTML = list
+        .map((c) => {
+          const checked = selectedSet.has(c.id);
+          return `<div class="anim-rnd-clip-item${checked ? ' is-checked' : ''}" data-rnd-clip-id="${esc(c.id)}">
+            <label class="anim-rnd-clip-label">
+              <input type="checkbox" data-rnd-clip-chk="${esc(c.id)}"${checked ? ' checked' : ''} />
+              <span class="anim-rnd-clip-name" title="${esc(c.description)}">${esc(c.label)}</span>
+              <span class="anim-rnd-clip-grp">${esc(GROUP_LABEL[c.group])}</span>
+            </label>
+            <button type="button" class="icon-btn-tiny anim-rnd-clip-play" data-rnd-clip-play="${esc(c.id)}" title="Xem thử hoạt ảnh này">${ICON_PLAY}</button>
+          </div>`;
+        })
+        .join('');
+    }
+  }
+  updateRandomSetupStatusUi();
+}
+
+function ensureAnimRandomScheduler(): void {
+  if (animRandomTimer !== null) return;
+  animRandomTimer = window.setInterval(() => {
+    if (!animRandomCfg.enabled) return;
+    const now = Date.now();
+    if (animRandomNextAtMs <= 0) {
+      animRandomNextAtMs = now + animRandomCfg.intervalSec * 1000;
+    }
+    if (now >= animRandomNextAtMs) {
+      const busy =
+        animRandomCfg.skipWhenBusy &&
+        (appState.state === 'DRAGGING' ||
+          appState.state === 'PARACHUTING' ||
+          appState.state === 'FLYING_ROCKET' ||
+          appState.state === 'SWIMMING' ||
+          appState.state === 'AIR_SWIMMING' ||
+          appState.state === 'SLEEP');
+      if (busy) {
+        animRandomNextAtMs = now + 5000;
+      } else {
+        triggerConfiguredRandomAnimation(false);
+      }
+    }
+    if (isOpen) {
+      updateRandomSetupStatusUi();
+    }
+  }, 1000);
+}
 
 const RECENT_STORAGE_KEY = 'mate_anim_recent_v1';
 interface RecentActionEntry {
@@ -776,6 +1107,7 @@ function setTab(tab: typeof currentTab) {
     actions: 'anim-pane-actions',
     bind: 'anim-pane-bind',
     library: 'anim-pane-library',
+    setup: 'anim-pane-setup',
     log: 'anim-pane-log',
   };
   (Object.keys(panes) as Array<typeof currentTab>).forEach((k) => {
@@ -789,6 +1121,7 @@ function setTab(tab: typeof currentTab) {
       else updateSpriteStatsBar();
     });
   }
+  if (tab === 'setup') renderRandomSetupTab();
   if (tab === 'log') renderLog();
   window.setTimeout(() => syncHitboxToRust(true), 30);
 }
@@ -811,7 +1144,9 @@ export function toggleAnimationManager(force?: boolean, tab?: typeof currentTab)
     const master = $('anim-mgr-master') as HTMLInputElement | null;
     if (master) master.checked = isAnimBinderEnabled();
     renderBindingList();
+    updateRandomSetupStatusUi();
     if (currentTab === 'library') renderLibrary();
+    if (currentTab === 'setup') renderRandomSetupTab();
     void refreshCustomSkills()
       .then(() => {
         if (formType === 'skill') fillKeySelect(($('anim-f-key') as HTMLSelectElement | null)?.value);
@@ -1098,6 +1433,147 @@ export function initAnimationManagerUi() {
       toggleAnimationManager(false);
     }
   }, true);
+
+  $('anim-btn-random-now')?.addEventListener('click', () => {
+    triggerConfiguredRandomAnimation(true);
+  });
+
+  $('anim-rnd-run-now')?.addEventListener('click', () => {
+    triggerConfiguredRandomAnimation(true);
+  });
+
+  ($('anim-rnd-enabled') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    const on = (e.target as HTMLInputElement).checked;
+    animRandomCfg.enabled = on;
+    animRandomNextAtMs = on ? Date.now() + animRandomCfg.intervalSec * 1000 : 0;
+    saveAnimRandomConfig();
+    updateRandomSetupStatusUi();
+    if (on) {
+      showToast(`[RANDOM] Bật tự đổi hoạt ảnh mỗi ${animRandomCfg.intervalSec} giây`);
+      triggerConfiguredRandomAnimation(false);
+    } else {
+      showToast('[RANDOM] Đã tắt tự động random hoạt ảnh');
+    }
+  });
+
+  $('anim-rnd-intervals')?.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-sec]');
+    if (!btn) return;
+    const sec = Math.max(5, Math.min(600, Number(btn.dataset.rndSec) || 30));
+    animRandomCfg.intervalSec = sec;
+    if (animRandomCfg.enabled) animRandomNextAtMs = Date.now() + sec * 1000;
+    saveAnimRandomConfig();
+    updateRandomSetupStatusUi();
+  });
+
+  ($('anim-rnd-custom-sec') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    const raw = Number((e.target as HTMLInputElement).value);
+    const sec = Number.isFinite(raw) ? Math.max(5, Math.min(600, Math.round(raw))) : 30;
+    (e.target as HTMLInputElement).value = String(sec);
+    animRandomCfg.intervalSec = sec;
+    if (animRandomCfg.enabled) animRandomNextAtMs = Date.now() + sec * 1000;
+    saveAnimRandomConfig();
+    updateRandomSetupStatusUi();
+  });
+
+  ($('anim-rnd-skip-busy') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    animRandomCfg.skipWhenBusy = (e.target as HTMLInputElement).checked;
+    saveAnimRandomConfig();
+  });
+
+  ($('anim-rnd-match-char') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    animRandomCfg.matchCurrentChar = (e.target as HTMLInputElement).checked;
+    saveAnimRandomConfig();
+  });
+
+  $('anim-rnd-group-pills')?.addEventListener('click', (e) => {
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-cat]');
+    const cat = btn?.dataset.rndCat as RandomCategoryKey | undefined;
+    if (!cat) return;
+    const list = getClipsForRandomCategory(cat);
+    const cur = new Set(animRandomCfg.selectedIds);
+    const allSelected = list.every((c) => cur.has(c.id));
+    if (allSelected) {
+      list.forEach((c) => cur.delete(c.id));
+    } else {
+      list.forEach((c) => cur.add(c.id));
+    }
+    animRandomCfg.selectedIds = Array.from(cur);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-sel-featured')?.addEventListener('click', () => {
+    animRandomCfg.selectedIds = CLIP_CATALOG.filter((c) => c.featured).map((c) => c.id);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+    showToast(`[RANDOM] Đã chọn ${animRandomCfg.selectedIds.length} hoạt ảnh nổi bật`);
+  });
+
+  $('anim-rnd-sel-all')?.addEventListener('click', () => {
+    animRandomCfg.selectedIds = [...ALL_CLIP_IDS];
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-sel-none')?.addEventListener('click', () => {
+    animRandomCfg.selectedIds = [];
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-sel-filtered')?.addEventListener('click', () => {
+    const q = normalizeViSearch(animRandomSearchQuery);
+    const cur = new Set(animRandomCfg.selectedIds);
+    CLIP_CATALOG.forEach((c) => {
+      if (!q || q.split(' ').every((w) => normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`).includes(w))) {
+        cur.add(c.id);
+      }
+    });
+    animRandomCfg.selectedIds = Array.from(cur);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-unsel-filtered')?.addEventListener('click', () => {
+    const q = normalizeViSearch(animRandomSearchQuery);
+    const cur = new Set(animRandomCfg.selectedIds);
+    CLIP_CATALOG.forEach((c) => {
+      if (!q || q.split(' ').every((w) => normalizeViSearch(`${c.label} ${c.description} ${GROUP_LABEL[c.group]} ${c.id}`).includes(w))) {
+        cur.delete(c.id);
+      }
+    });
+    animRandomCfg.selectedIds = Array.from(cur);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-search')?.addEventListener('input', (e) => {
+    animRandomSearchQuery = (e.target as HTMLInputElement).value || '';
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-clip-grid')?.addEventListener('change', (e) => {
+    const chk = (e.target as HTMLElement).closest<HTMLInputElement>('[data-rnd-clip-chk]');
+    const id = chk?.dataset.rndClipChk;
+    if (!id) return;
+    const cur = new Set(animRandomCfg.selectedIds);
+    if (chk.checked) cur.add(id);
+    else cur.delete(id);
+    animRandomCfg.selectedIds = Array.from(cur);
+    saveAnimRandomConfig();
+    renderRandomSetupTab();
+  });
+
+  $('anim-rnd-clip-grid')?.addEventListener('click', (e) => {
+    const playBtn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-rnd-clip-play]');
+    const id = playBtn?.dataset.rndClipPlay;
+    if (!id) return;
+    previewClip(id);
+  });
+
+  ensureAnimRandomScheduler();
+  updateRandomSetupStatusUi();
 
   $('anim-btn-stop')?.addEventListener('click', () => {
     stopAllClips();

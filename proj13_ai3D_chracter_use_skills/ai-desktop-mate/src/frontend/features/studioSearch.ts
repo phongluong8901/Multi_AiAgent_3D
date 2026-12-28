@@ -55,6 +55,6 @@ function attachPanelSearch(panelId: string, inputId: string, placeholder: string
 }
 
 export function initStudioSearch() {
-  attachPanelSearch('studio-panel', 'studio-search', 'Tìm cài đặt hệ thống, thời tiết, AI…');
-  attachPanelSearch('character-studio-panel', 'character-studio-search', 'Tìm nhân vật, skin, kỹ năng, vật lý…');
+  attachPanelSearch('studio-panel', 'studio-search', 'Tìm cài đặt hệ thống, giao diện, Dock, AI…');
+  attachPanelSearch('character-studio-panel', 'character-studio-search', 'Tìm nhân vật 3D, skin, tuyết, người tuyết, thời tiết, vật lý…');
 }

@@ -93,8 +93,8 @@ const extensions:Row[]=[
   ['imo-comb-graph-ramsey-turan|Các số Ramsey kinh điển',['Cách tô 1–4',1,4],['Màu 0–3 · 0 hiện tất cả',0,3],'Số đỉnh của ví dụ Ramsey theo thứ tự bốn công thức',(x)=>[5,8,17,16][x-1]],
 ];
 for(const row of extensions){index.set(row[0],row);rows.push(row);}
-function caseKey(id:string,name:string,tex:string){
-  return id+'|'+name+(id==='g7-alg-direct-prop'&&name==='Tính chất dãy tỉ số bằng nhau'&&tex.includes('y_1')?'|dãy':'');
+function caseKey(id:string,name:string,_tex:string){
+  return id+'|'+name;
 }
 
 export function proofFor(id:string,name:string,tex:string){

@@ -115,7 +115,7 @@
   [12,"Tích phân","g12-alg-cubic-integral",0],
   [12,"Phương sai","g12-alg-grouped-stats",4],
   [12,"Vectơ","g12-geo-cross-product",2],
-  [12,"Tọa độ không gian","g12-geo-cross-product",2],
+  [12,"Tọa độ không gian","g12-geo-oxyz-complete",12],
   [12,"Mặt cầu","g12-geo-sphere-plane",0],
   [12,"Xác suất có điều kiện","g12-alg-bayes",0],
   [12,"Bayes","g12-alg-bayes",2]

@@ -236,6 +236,69 @@ export const ACCESSORY_CATALOG: AccessoryCatalogItem[] = [
     particleColor: 0x38bdf8,
   },
   {
+    id: 'weapon_blaster',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Súng Plasma Laser 3D (Bắn Tia Năng Lượng Cyan)',
+    shortLabel: 'Súng Plasma',
+    tag: 'Vũ Khí',
+    particleColor: 0x38bdf8,
+  },
+  {
+    id: 'weapon_sword',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Kiếm Năng Lượng Cyber 3D (Lưỡi Ánh Sáng Phát Sáng)',
+    shortLabel: 'Kiếm Cyber',
+    tag: 'Vũ Khí',
+    particleColor: 0x22d3ee,
+  },
+  {
+    id: 'weapon_web_shooter',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Máy Bắn Tơ Nhện Đôi (Phóng Tia Tơ Trắng 2 Bên)',
+    shortLabel: 'Máy Bắn Tơ',
+    tag: 'Vũ Khí',
+    particleColor: 0xf8fafc,
+  },
+  {
+    id: 'weapon_mjolnir',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Búa Thần Thor — Mjolnir (2 Vòng Sét Xanh Asgard)',
+    shortLabel: 'Búa Thor',
+    tag: 'Asgard',
+    particleColor: 0x60a5fa,
+  },
+  {
+    id: 'weapon_cap_shield',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Khiên Captain America (Hợp Kim Vibranium Sao 5 Cánh)',
+    shortLabel: 'Khiên Captain',
+    tag: 'Vibranium',
+    particleColor: 0xef4444,
+  },
+  {
+    id: 'weapon_ironman_gauntlet',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Găng Tay Iron Man Mark 85 (Phóng Xung Repulsor Lòng Bàn Tay)',
+    shortLabel: 'Găng Iron Man',
+    tag: 'Stark Tech',
+    particleColor: 0x38bdf8,
+  },
+  {
+    id: 'weapon_thanos_gauntlet',
+    category: 'accessory',
+    slot: 'weapon',
+    label: 'Găng Tay Thanos — Vô Cực (Đủ 6 Viên Đá Vô Cực Phát Sáng)',
+    shortLabel: 'Găng Thanos',
+    tag: '6 Đá Vô Cực',
+    particleColor: 0xc084fc,
+  },
+  {
     id: 'none',
     category: 'none',
     slot: 'none',
@@ -267,6 +330,7 @@ const ACCESSORY_LABELS: Record<AccessoryType, string> = Object.fromEntries(
 let accessoryGroup: THREE.Group | null = null;
 let torsoAccessoryGroup: THREE.Group | null = null;
 let backAccessoryGroup: THREE.Group | null = null;
+let weaponAccessoryGroup: THREE.Group | null = null;
 let propellerBladeGroup: THREE.Group | null = null;
 let bambooCopterBladeGroup: THREE.Group | null = null;
 let bambooCopterBlurDisc: THREE.Mesh | null = null;
@@ -293,6 +357,17 @@ let bootThrusterFlameGroups: Array<{
   innerFlame: THREE.Mesh;
   coreRingMat: THREE.MeshBasicMaterial;
 }> = [];
+let weaponAnimRef: {
+  kind: AccessoryType;
+  pivot: THREE.Group;
+  basePos: THREE.Vector3;
+  baseRot: THREE.Euler;
+  beamMeshes: THREE.Object3D[];
+  spinRings: THREE.Object3D[];
+  pulseMeshes: THREE.Object3D[];
+} | null = null;
+let weaponActionTimer = 0;
+let weaponActionDuration = 0.85;
 let extraAccessoryGroups: THREE.Group[] = [];
 let haloBaseY = 50;
 let speakCb: ((msg: string) => void) | null = null;
@@ -343,6 +418,7 @@ function disposeAccessoryGroup() {
   disposeTree(accessoryGroup);
   disposeTree(torsoAccessoryGroup);
   disposeTree(backAccessoryGroup);
+  disposeTree(weaponAccessoryGroup);
   for (const g of extraAccessoryGroups) {
     disposeTree(g);
   }
@@ -350,6 +426,9 @@ function disposeAccessoryGroup() {
   accessoryGroup = null;
   torsoAccessoryGroup = null;
   backAccessoryGroup = null;
+  weaponAccessoryGroup = null;
+  weaponAnimRef = null;
+  weaponActionTimer = 0;
   propellerBladeGroup = null;
   bambooCopterBladeGroup = null;
   bambooCopterBlurDisc = null;
@@ -812,7 +891,7 @@ function createCapHelmetBadgeTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createCaptainAmericaParts(eyePos: THREE.Vector3): {
+function createCaptainAmericaParts(eyePos: THREE.Vector3, hideShield = false): {
   headGroup: THREE.Group;
   torsoGroup: THREE.Group;
 } {
@@ -907,15 +986,18 @@ function createCaptainAmericaParts(eyePos: THREE.Vector3): {
   const belt = new THREE.Mesh(new THREE.BoxGeometry(36, 4.2, 34), leatherMat);
   belt.position.set(0, 3, 2);
 
-  torsoGroup.add(shieldGroup, chestPlate, starBadge, stripeL, stripeM, stripeR, belt);
+  if (!hideShield) {
+    torsoGroup.add(shieldGroup);
+  }
+  torsoGroup.add(chestPlate, starBadge, stripeL, stripeM, stripeR, belt);
   return { headGroup, torsoGroup };
 }
 
-function createThorParts(topPos: THREE.Vector3): {
+function createThorParts(topPos: THREE.Vector3, hideMjolnir = false): {
   headGroup: THREE.Group;
   torsoGroup: THREE.Group;
   capeMesh: THREE.Mesh;
-  mjolnirGroup: THREE.Group;
+  mjolnirGroup: THREE.Group | null;
   lightningRings: THREE.Mesh[];
 } {
   const steelMat = new THREE.MeshStandardMaterial({
@@ -1016,14 +1098,16 @@ function createThorParts(topPos: THREE.Vector3): {
   lRing2.position.y = 14;
   lRing2.rotation.x = Math.PI / 2;
   mjolnirGroup.add(lRing1, lRing2);
-  torsoGroup.add(mjolnirGroup);
+  if (!hideMjolnir) {
+    torsoGroup.add(mjolnirGroup);
+  }
 
   return {
     headGroup,
     torsoGroup,
     capeMesh,
-    mjolnirGroup,
-    lightningRings: [lRing1, lRing2],
+    mjolnirGroup: hideMjolnir ? null : mjolnirGroup,
+    lightningRings: hideMjolnir ? [] : [lRing1, lRing2],
   };
 }
 
@@ -1057,7 +1141,7 @@ function createSpiderWebTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createSpiderManParts(eyePos: THREE.Vector3): {
+function createSpiderManParts(eyePos: THREE.Vector3, hideWebShooters = false): {
   headGroup: THREE.Group;
   torsoGroup: THREE.Group;
 } {
@@ -1143,21 +1227,599 @@ function createSpiderManParts(eyePos: THREE.Vector3): {
   belt.position.set(0, 2.5, 0);
   torsoGroup.add(belt);
 
-  [-1, 1].forEach((side) => {
-    const shooter = new THREE.Group();
-    shooter.position.set(side * 25.5, 11.5, 11);
-    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 7.5, 12), blackMat);
-    cuff.rotation.x = Math.PI / 2;
-    const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 7.5, 10), silverMat);
-    nozzle.rotation.x = Math.PI / 2;
-    nozzle.position.z = 5.2;
-    const webGlow = new THREE.Mesh(new THREE.SphereGeometry(1.7, 8, 8), whiteLensMat);
-    webGlow.position.z = 9.0;
-    shooter.add(cuff, nozzle, webGlow);
-    torsoGroup.add(shooter);
-  });
+  if (!hideWebShooters) {
+    [-1, 1].forEach((side) => {
+      const shooter = new THREE.Group();
+      shooter.position.set(side * 25.5, 11.5, 11);
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(4.4, 4.4, 7.5, 12), blackMat);
+      cuff.rotation.x = Math.PI / 2;
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 1.8, 7.5, 10), silverMat);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.z = 5.2;
+      const webGlow = new THREE.Mesh(new THREE.SphereGeometry(1.7, 8, 8), whiteLensMat);
+      webGlow.position.z = 9.0;
+      shooter.add(cuff, nozzle, webGlow);
+      torsoGroup.add(shooter);
+    });
+  }
 
   return { headGroup, torsoGroup };
+}
+
+/** Xây dựng 7 Vũ Khí 3D độc lập (Slot Vũ Khí — phối song song Đầu / Lưng / Chân / Trang phục) */
+function createStandaloneWeaponPart(weaponType: AccessoryType): {
+  root: THREE.Group;
+  pivot: THREE.Group;
+  basePos: THREE.Vector3;
+  baseRot: THREE.Euler;
+  beamMeshes: THREE.Object3D[];
+  spinRings: THREE.Object3D[];
+  pulseMeshes: THREE.Object3D[];
+} | null {
+  const root = new THREE.Group();
+  const pivot = new THREE.Group();
+  const beamMeshes: THREE.Object3D[] = [];
+  const spinRings: THREE.Object3D[] = [];
+  const pulseMeshes: THREE.Object3D[] = [];
+
+  if (weaponType === 'weapon_blaster') {
+    // 1. Súng Plasma Laser 3D chiến thuật (sườn phải, hướng nòng +Z)
+    const gunMetalMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.3,
+      metalness: 0.78,
+    });
+    const alloyMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.25,
+      metalness: 0.85,
+    });
+    const orangeAccentMat = new THREE.MeshStandardMaterial({
+      color: 0xf97316,
+      roughness: 0.32,
+      metalness: 0.3,
+    });
+    const cyanGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const whiteCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+
+    const receiver = new THREE.Mesh(new THREE.BoxGeometry(7.2, 8.6, 22), gunMetalMat);
+    const upperSlide = new THREE.Mesh(new THREE.BoxGeometry(6.0, 3.2, 20), alloyMat);
+    upperSlide.position.set(0, 5.2, 1.5);
+    const grip = new THREE.Mesh(new THREE.BoxGeometry(5.0, 11.5, 6.4), gunMetalMat);
+    grip.position.set(0, -7.8, -4.5);
+    grip.rotation.x = 0.28;
+    const triggerGuard = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.2, 6.0), alloyMat);
+    triggerGuard.position.set(0, -5.8, 1.5);
+
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 3.0, 15, 14), alloyMat);
+    barrel.rotation.x = Math.PI / 2;
+    barrel.position.set(0, 1.8, 17.5);
+    const muzzleRing = new THREE.Mesh(new THREE.TorusGeometry(2.7, 0.75, 8, 18), orangeAccentMat);
+    muzzleRing.position.set(0, 1.8, 24.4);
+    const muzzleCore = new THREE.Mesh(new THREE.SphereGeometry(1.7, 10, 10), cyanGlowMat);
+    muzzleCore.position.set(0, 1.8, 24.8);
+    pulseMeshes.push(muzzleCore);
+
+    // Kính ngắm holo & khe năng lượng 2 bên
+    const sightFrame = new THREE.Mesh(new THREE.BoxGeometry(4.6, 4.4, 5.2), gunMetalMat);
+    sightFrame.position.set(0, 8.6, 1.0);
+    const sightGlass = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.2, 2.8),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide,
+      })
+    );
+    sightGlass.position.set(0, 8.6, 3.7);
+    [-3.8, 3.8].forEach((sx) => {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.2, 12), cyanGlowMat);
+      strip.position.set(sx, 1.4, 3.5);
+      pivot.add(strip);
+      pulseMeshes.push(strip);
+    });
+
+    // Tia laser plasma khi bấm Thử Vũ Khí
+    const laserOuter = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.6, 2.4, 52, 10),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85 })
+    );
+    laserOuter.rotation.x = Math.PI / 2;
+    laserOuter.position.set(0, 1.8, 51);
+    laserOuter.visible = false;
+    const laserInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.75, 1.0, 50, 8),
+      whiteCoreMat
+    );
+    laserInner.rotation.x = Math.PI / 2;
+    laserInner.position.set(0, 1.8, 50);
+    laserInner.visible = false;
+    const muzzleFlash = new THREE.Mesh(
+      new THREE.SphereGeometry(5.2, 10, 10),
+      new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.9 })
+    );
+    muzzleFlash.position.set(0, 1.8, 26);
+    muzzleFlash.visible = false;
+    beamMeshes.push(laserOuter, laserInner, muzzleFlash);
+
+    pivot.add(
+      receiver,
+      upperSlide,
+      grip,
+      triggerGuard,
+      barrel,
+      muzzleRing,
+      muzzleCore,
+      sightFrame,
+      sightGlass,
+      laserOuter,
+      laserInner,
+      muzzleFlash
+    );
+    pivot.position.set(32, 16, 13);
+    pivot.rotation.set(0.05, -0.08, -0.05);
+  } else if (weaponType === 'weapon_sword') {
+    // 2. Kiếm Năng Lượng Cyber 3D (cầm nghiêng oai vệ sườn phải)
+    const hiltMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.35,
+      metalness: 0.72,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.2,
+      metalness: 0.85,
+    });
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.16,
+      metalness: 0.9,
+    });
+    const bladeGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x22d3ee,
+      emissive: 0x06b6d4,
+      emissiveIntensity: 0.85,
+      roughness: 0.12,
+      metalness: 0.4,
+    });
+    const auraMat = new THREE.MeshBasicMaterial({
+      color: 0x67e8f9,
+      transparent: true,
+      opacity: 0.38,
+    });
+
+    const hilt = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.2, 14, 12), hiltMat);
+    hilt.position.y = -7;
+    const gripRing1 = new THREE.Mesh(new THREE.TorusGeometry(2.2, 0.45, 6, 14), goldMat);
+    gripRing1.rotation.x = Math.PI / 2;
+    gripRing1.position.y = -4;
+    const gripRing2 = gripRing1.clone();
+    gripRing2.position.y = -9.5;
+    const pommel = new THREE.Mesh(new THREE.OctahedronGeometry(3.2, 0), goldMat);
+    pommel.position.y = -15.2;
+
+    const guard = new THREE.Mesh(new THREE.BoxGeometry(15.5, 3.0, 4.4), goldMat);
+    guard.position.y = 0.8;
+    const guardGem = new THREE.Mesh(new THREE.OctahedronGeometry(2.2, 0), bladeGlowMat);
+    guardGem.position.set(0, 1.0, 2.3);
+    pulseMeshes.push(guardGem);
+
+    const bladeCore = new THREE.Mesh(new THREE.BoxGeometry(1.8, 36, 4.6), steelMat);
+    bladeCore.position.y = 20;
+    const bladeEdge = new THREE.Mesh(new THREE.BoxGeometry(2.3, 36, 2.2), bladeGlowMat);
+    bladeEdge.position.set(0, 20, 2.2);
+    const bladeTip = new THREE.Mesh(new THREE.ConeGeometry(3.2, 10, 4), bladeGlowMat);
+    bladeTip.rotation.y = Math.PI / 4;
+    bladeTip.position.y = 43;
+
+    const slashAura = new THREE.Mesh(new THREE.BoxGeometry(4.2, 44, 7.6), auraMat);
+    slashAura.position.y = 23;
+    slashAura.visible = false;
+    beamMeshes.push(slashAura);
+    pulseMeshes.push(bladeEdge);
+
+    pivot.add(
+      hilt,
+      gripRing1,
+      gripRing2,
+      pommel,
+      guard,
+      guardGem,
+      bladeCore,
+      bladeEdge,
+      bladeTip,
+      slashAura
+    );
+    pivot.position.set(32, 18, 12);
+    pivot.rotation.set(0.32, -0.18, -0.34);
+  } else if (weaponType === 'weapon_web_shooter') {
+    // 3. Máy Bắn Tơ Nhện Đôi gắn 2 bên hông/cổ tay
+    const blackMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.28,
+      metalness: 0.65,
+    });
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.32,
+      metalness: 0.35,
+    });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.18,
+      metalness: 0.88,
+    });
+    const silkMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.92,
+    });
+
+    [-1, 1].forEach((side) => {
+      const pod = new THREE.Group();
+      pod.position.set(side * 26.2, 12.0, 11.5);
+
+      const cuff = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 8.6, 14), blackMat);
+      cuff.rotation.x = Math.PI / 2;
+      const redBand = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 5.1, 2.8, 14), redMat);
+      redBand.rotation.x = Math.PI / 2;
+      const cartridgeL = new THREE.Mesh(new THREE.CylinderGeometry(1.1, 1.1, 6.2, 10), silverMat);
+      cartridgeL.rotation.x = Math.PI / 2;
+      cartridgeL.position.set(-2.2, 3.8, 0.5);
+      const cartridgeR = cartridgeL.clone();
+      cartridgeR.position.x = 2.2;
+      const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 2.0, 8.2, 12), silverMat);
+      nozzle.rotation.x = Math.PI / 2;
+      nozzle.position.z = 5.8;
+      const emitterDot = new THREE.Mesh(new THREE.SphereGeometry(1.8, 10, 10), silkMat);
+      emitterDot.position.z = 10.0;
+      pulseMeshes.push(emitterDot);
+
+      // Tia tơ bắn vọt về phía trước khi thử vũ khí
+      const webStrand = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.4, 58, 8), silkMat);
+      webStrand.rotation.x = Math.PI / 2;
+      webStrand.position.z = 39;
+      webStrand.visible = false;
+      const webNetRing = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.75, 6, 16), silkMat);
+      webNetRing.position.z = 67;
+      webNetRing.visible = false;
+      beamMeshes.push(webStrand, webNetRing);
+
+      pod.add(cuff, redBand, cartridgeL, cartridgeR, nozzle, emitterDot, webStrand, webNetRing);
+      pivot.add(pod);
+    });
+    pivot.position.set(0, 0, 0);
+    pivot.rotation.set(0, 0, 0);
+  } else if (weaponType === 'weapon_mjolnir') {
+    // 4. Búa Thần Thor — Mjolnir + 2 vòng sét xanh xoay quanh đầu búa
+    const uruSteelMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.18,
+      metalness: 0.88,
+    });
+    const uruTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.25,
+      metalness: 0.82,
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      roughness: 0.65,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.22,
+      metalness: 0.82,
+    });
+    const lightningMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.88,
+    });
+
+    const mHead = new THREE.Mesh(new THREE.BoxGeometry(16, 12.2, 24), uruSteelMat);
+    mHead.position.y = 14;
+    const capF = new THREE.Mesh(new THREE.BoxGeometry(13.5, 9.6, 26.2), uruTrimMat);
+    capF.position.y = 14;
+    const neckCollar = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.0, 3.6, 12), goldMat);
+    neckCollar.position.y = 6.5;
+    const mHandle = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 24, 12), leatherMat);
+    mHandle.position.y = -4;
+    const mPommel = new THREE.Mesh(new THREE.SphereGeometry(3.2, 12, 10), uruSteelMat);
+    mPommel.position.y = -16.5;
+    const strap = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.75, 6, 16), leatherMat);
+    strap.position.y = -20.2;
+
+    const lRing1 = new THREE.Mesh(new THREE.TorusGeometry(15.2, 0.95, 6, 24), lightningMat);
+    lRing1.position.y = 14;
+    const lRing2 = new THREE.Mesh(new THREE.TorusGeometry(18.5, 0.85, 6, 24), lightningMat);
+    lRing2.position.y = 14;
+    lRing2.rotation.x = Math.PI / 2;
+    spinRings.push(lRing1, lRing2);
+
+    const thunderOrb = new THREE.Mesh(
+      new THREE.SphereGeometry(17, 14, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.34,
+        wireframe: true,
+      })
+    );
+    thunderOrb.position.y = 14;
+    thunderOrb.visible = false;
+    beamMeshes.push(thunderOrb);
+
+    pivot.add(mHead, capF, neckCollar, mHandle, mPommel, strap, lRing1, lRing2, thunderOrb);
+    pivot.position.set(34, 22, 14);
+    pivot.rotation.set(0.28, -0.25, -0.35);
+  } else if (weaponType === 'weapon_cap_shield') {
+    // 5. Khiên Captain America (Vibranium sao 5 cánh bên sườn trái)
+    const redMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.28,
+      metalness: 0.45,
+    });
+    const silverMat = new THREE.MeshStandardMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.2,
+      metalness: 0.82,
+    });
+    const leatherMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      roughness: 0.65,
+    });
+
+    const shieldTex = createCapShieldTexture();
+    const shieldFront = new THREE.Mesh(
+      new THREE.CircleGeometry(24, 32),
+      new THREE.MeshStandardMaterial({
+        map: shieldTex,
+        roughness: 0.2,
+        metalness: 0.58,
+      })
+    );
+    const shieldRim = new THREE.Mesh(new THREE.CylinderGeometry(24.5, 24.5, 3.4, 32), redMat);
+    shieldRim.rotation.x = Math.PI / 2;
+    shieldFront.position.z = 1.95;
+    const shieldBack = new THREE.Mesh(new THREE.CircleGeometry(23.6, 28), silverMat);
+    shieldBack.rotation.y = Math.PI;
+    shieldBack.position.z = -1.85;
+
+    [-5.5, 5.5].forEach((sx) => {
+      const strap = new THREE.Mesh(new THREE.BoxGeometry(3.0, 16, 1.8), leatherMat);
+      strap.position.set(sx, 0, -2.8);
+      pivot.add(strap);
+    });
+
+    const vibraniumWave = new THREE.Mesh(
+      new THREE.TorusGeometry(26.5, 1.3, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0x60a5fa, transparent: true, opacity: 0.85 })
+    );
+    vibraniumWave.position.z = 2.6;
+    vibraniumWave.visible = false;
+    beamMeshes.push(vibraniumWave);
+
+    pivot.add(shieldRim, shieldFront, shieldBack, vibraniumWave);
+    pivot.position.set(-30, 16, 13);
+    pivot.rotation.set(-0.1, -0.5, 0.12);
+  } else if (weaponType === 'weapon_ironman_gauntlet') {
+    // 6. Găng Tay Iron Man Mark 85 (đỏ-vàng kim loại + lò Repulsor xanh ở lòng bàn tay)
+    const crimsonMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.2,
+      metalness: 0.82,
+    });
+    const goldMat = new THREE.MeshStandardMaterial({
+      color: 0xfacc15,
+      roughness: 0.18,
+      metalness: 0.88,
+    });
+    const darkJointMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.35,
+      metalness: 0.7,
+    });
+    const arcGlowMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const arcCoreMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+
+    // Cổ tay giáp Mark 85
+    const forearm = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 7.4, 13, 12), crimsonMat);
+    forearm.rotation.x = Math.PI / 2;
+    forearm.position.set(0, -1.5, -7.5);
+    const wristCollar = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.1, 8, 18), goldMat);
+    wristCollar.position.set(0, -1.5, -1.2);
+
+    // Bàn tay mở chĩa lòng bàn tay (+Z) để phóng tia Repulsor
+    const palm = new THREE.Mesh(new THREE.BoxGeometry(11.6, 12.0, 5.2), crimsonMat);
+    palm.position.set(0, 2.0, 2.2);
+    const backArmor = new THREE.Mesh(new THREE.BoxGeometry(9.6, 9.6, 1.6), goldMat);
+    backArmor.position.set(0, 2.4, -0.9);
+
+    // 4 ngón tay giáp đỏ-vàng hướng lên + ngón cái
+    [-3.9, -1.3, 1.3, 3.9].forEach((fx, i) => {
+      const len = i === 1 || i === 2 ? 7.8 : 6.6;
+      const finger = new THREE.Mesh(new THREE.BoxGeometry(2.1, len, 2.6), crimsonMat);
+      finger.position.set(fx, 8.2 + len * 0.35, 2.4);
+      finger.rotation.x = -0.18;
+      const tip = new THREE.Mesh(new THREE.BoxGeometry(2.0, 2.4, 2.5), goldMat);
+      tip.position.set(fx, 8.2 + len * 0.8, 1.7);
+      pivot.add(finger, tip);
+    });
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(2.6, 6.2, 2.8), goldMat);
+    thumb.position.set(-7.2, 2.0, 2.8);
+    thumb.rotation.z = 0.72;
+    const palmSocket = new THREE.Mesh(new THREE.CylinderGeometry(3.8, 4.1, 1.2, 16), darkJointMat);
+    palmSocket.rotation.x = Math.PI / 2;
+    palmSocket.position.set(0, 2.0, 4.9);
+
+    // Lò phát xung Repulsor giữa lòng bàn tay
+    const repulsorRing = new THREE.Mesh(new THREE.TorusGeometry(3.2, 0.75, 8, 20), arcGlowMat);
+    repulsorRing.position.set(0, 2.0, 5.5);
+    const repulsorCore = new THREE.Mesh(new THREE.CircleGeometry(2.4, 16), arcCoreMat);
+    repulsorCore.position.set(0, 2.0, 5.65);
+    spinRings.push(repulsorRing);
+    pulseMeshes.push(repulsorCore);
+
+    // Tia xung Repulsor bắn ra khi bấm Thử Vũ Khí
+    const repulsorBeam = new THREE.Mesh(
+      new THREE.CylinderGeometry(2.6, 4.2, 54, 12),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.82 })
+    );
+    repulsorBeam.rotation.x = Math.PI / 2;
+    repulsorBeam.position.set(0, 2.0, 33);
+    repulsorBeam.visible = false;
+    const repulsorInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.2, 2.0, 52, 10),
+      arcCoreMat
+    );
+    repulsorInner.rotation.x = Math.PI / 2;
+    repulsorInner.position.set(0, 2.0, 32);
+    repulsorInner.visible = false;
+    beamMeshes.push(repulsorBeam, repulsorInner);
+
+    pivot.add(
+      forearm,
+      wristCollar,
+      palm,
+      backArmor,
+      thumb,
+      palmSocket,
+      repulsorRing,
+      repulsorCore,
+      repulsorBeam,
+      repulsorInner
+    );
+    pivot.position.set(31, 15, 16);
+    pivot.rotation.set(0.06, -0.14, -0.08);
+  } else if (weaponType === 'weapon_thanos_gauntlet') {
+    // 7. Găng Tay Thanos (Infinity Gauntlet — vàng cổ điển + đủ 6 Viên Đá Vô Cực phát sáng)
+    const gauntletGoldMat = new THREE.MeshStandardMaterial({
+      color: 0xd99b18,
+      emissive: 0x713f12,
+      emissiveIntensity: 0.16,
+      roughness: 0.22,
+      metalness: 0.88,
+    });
+    const bronzeTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x92400e,
+      roughness: 0.34,
+      metalness: 0.78,
+    });
+
+    // Giáp cẳng tay & cổ tay vàng chạm nổi (tay trái chuẩn phim)
+    const cuff = new THREE.Mesh(new THREE.CylinderGeometry(7.2, 8.8, 15, 12), gauntletGoldMat);
+    cuff.position.set(0, -10.5, 0);
+    const cuffRimTop = new THREE.Mesh(new THREE.TorusGeometry(7.6, 1.2, 8, 16), bronzeTrimMat);
+    cuffRimTop.rotation.x = Math.PI / 2;
+    cuffRimTop.position.set(0, -3.2, 0);
+    const cuffRimBot = new THREE.Mesh(new THREE.TorusGeometry(9.0, 1.2, 8, 16), bronzeTrimMat);
+    cuffRimBot.rotation.x = Math.PI / 2;
+    cuffRimBot.position.set(0, -17.5, 0);
+
+    // Nắm đấm vàng uy lực hướng mu bàn tay ra trước (+Z) để lộ rõ cả 6 Viên Đá Vô Cực
+    const handBody = new THREE.Mesh(new THREE.BoxGeometry(13.6, 13.0, 8.4), gauntletGoldMat);
+    handBody.position.set(0, 3.2, 0.5);
+
+    // 4 ngón tay giáp vàng cong nắm đấm + ngón cái bên phải
+    const knuckleStones: Array<{ x: number; color: number }> = [
+      { x: -4.5, color: 0xc084fc }, // Power (Tím)
+      { x: -1.5, color: 0x38bdf8 }, // Space (Xanh dương)
+      { x: 1.5, color: 0xf87171 },  // Reality (Đỏ)
+      { x: 4.5, color: 0xfb923c },  // Soul (Cam)
+    ];
+    knuckleStones.forEach((ks) => {
+      const finger = new THREE.Mesh(new THREE.BoxGeometry(2.6, 7.6, 4.6), gauntletGoldMat);
+      finger.position.set(ks.x, 12.2, 0.2);
+      finger.rotation.x = 0.36;
+      const bezel = new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.75, 1.2, 10), bronzeTrimMat);
+      bezel.rotation.x = Math.PI / 2;
+      bezel.position.set(ks.x, 8.2, 4.8);
+      const stone = new THREE.Mesh(
+        new THREE.OctahedronGeometry(1.45, 1),
+        new THREE.MeshBasicMaterial({ color: ks.color })
+      );
+      stone.position.set(ks.x, 8.2, 5.4);
+      pulseMeshes.push(stone);
+      pivot.add(finger, bezel, stone);
+    });
+
+    // Ngón cái + Time Stone (Xanh lục)
+    const thumb = new THREE.Mesh(new THREE.BoxGeometry(3.4, 7.4, 4.2), gauntletGoldMat);
+    thumb.position.set(8.2, 2.2, 1.8);
+    thumb.rotation.z = -0.58;
+    const timeBezel = new THREE.Mesh(new THREE.CylinderGeometry(1.65, 1.85, 1.2, 10), bronzeTrimMat);
+    timeBezel.rotation.x = Math.PI / 2;
+    timeBezel.position.set(7.4, 3.0, 4.2);
+    const timeStone = new THREE.Mesh(
+      new THREE.OctahedronGeometry(1.55, 1),
+      new THREE.MeshBasicMaterial({ color: 0x4ade80 })
+    );
+    timeStone.position.set(7.4, 3.0, 4.8);
+    pulseMeshes.push(timeStone);
+
+    // Mind Stone (Vàng rực) kích thước lớn ngay trung tâm mu bàn tay
+    const mindBezel = new THREE.Mesh(new THREE.CylinderGeometry(3.0, 3.3, 1.4, 12), bronzeTrimMat);
+    mindBezel.rotation.x = Math.PI / 2;
+    mindBezel.position.set(0, 2.2, 4.8);
+    const mindStone = new THREE.Mesh(
+      new THREE.OctahedronGeometry(2.55, 1),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    mindStone.position.set(0, 2.2, 5.6);
+    pulseMeshes.push(mindStone);
+
+    // Vầng năng lượng Vô Cực quay quanh nắm đấm + sóng búng tay khi bấm Thử Vũ Khí
+    const cosmicRing = new THREE.Mesh(
+      new THREE.TorusGeometry(13.5, 0.75, 8, 28),
+      new THREE.MeshBasicMaterial({ color: 0xc084fc, transparent: true, opacity: 0.78 })
+    );
+    cosmicRing.position.set(0, 3.2, 2.0);
+    spinRings.push(cosmicRing);
+
+    const snapFlash = new THREE.Mesh(
+      new THREE.SphereGeometry(18, 16, 14),
+      new THREE.MeshBasicMaterial({
+        color: 0xfef08a,
+        transparent: true,
+        opacity: 0.42,
+        wireframe: true,
+      })
+    );
+    snapFlash.position.set(0, 5.0, 4.0);
+    snapFlash.visible = false;
+    beamMeshes.push(snapFlash);
+
+    pivot.add(
+      cuff,
+      cuffRimTop,
+      cuffRimBot,
+      handBody,
+      thumb,
+      timeBezel,
+      timeStone,
+      mindBezel,
+      mindStone,
+      cosmicRing,
+      snapFlash
+    );
+    pivot.position.set(-31, 16, 15);
+    pivot.rotation.set(0.14, 0.22, 0.16);
+  } else {
+    return null;
+  }
+
+  root.add(pivot);
+  return {
+    root,
+    pivot,
+    basePos: pivot.position.clone(),
+    baseRot: pivot.rotation.clone(),
+    beamMeshes,
+    spinRings,
+    pulseMeshes,
+  };
 }
 
 function createIronManParts(eyePos: THREE.Vector3): {
@@ -1527,11 +2189,13 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
   const headType = appState.activeHeadAccessory;
   const backType = appState.activeBackAccessory;
   const feetType = appState.activeFeetAccessory;
+  const weaponType = appState.activeWeaponAccessory;
   const costumeType = appState.activeCostume;
   if (
     headType === 'none' &&
     backType === 'none' &&
     feetType === 'none' &&
+    weaponType === 'none' &&
     costumeType === 'none'
   ) {
     return;
@@ -1923,9 +2587,9 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     group.add(beanie);
   }
 
-  // 2. SLOT BỘ TRANG PHỤC (Costume — có thể phối cùng Cánh Nhỏ trên lưng!)
+  // 2. SLOT BỘ TRANG PHỤC (Costume — có thể phối cùng Cánh Nhỏ, Tên Lửa & Vũ Khí!)
   if (costumeType === 'captain_america') {
-    const cap = createCaptainAmericaParts(eyePos);
+    const cap = createCaptainAmericaParts(eyePos, weaponType === 'weapon_cap_shield');
     group.add(cap.headGroup);
     if (torsoParent) {
       const tGrp = new THREE.Group();
@@ -1935,7 +2599,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
       torsoAccessoryGroup = tGrp;
     }
   } else if (costumeType === 'thor') {
-    const thor = createThorParts(topPos);
+    const thor = createThorParts(topPos, weaponType === 'weapon_mjolnir');
     group.add(thor.headGroup);
     if (torsoParent) {
       const tGrp = new THREE.Group();
@@ -1948,7 +2612,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
       thorLightningRings = thor.lightningRings;
     }
   } else if (costumeType === 'spiderman') {
-    const spidey = createSpiderManParts(eyePos);
+    const spidey = createSpiderManParts(eyePos, weaponType === 'weapon_web_shooter');
     group.add(spidey.headGroup);
     if (torsoParent) {
       const tGrp = new THREE.Group();
@@ -2075,9 +2739,69 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     }
   }
 
+  // 5. SLOT VŨ KHÍ (Weapon Accessory — 7 vũ khí 3D độc lập phối song song với mọi slot!)
+  if (weaponType !== 'none' && torsoParent) {
+    const built = createStandaloneWeaponPart(weaponType);
+    if (built) {
+      const wGrp = new THREE.Group();
+      wGrp.scale.setScalar(overallScale);
+      wGrp.add(built.root);
+      torsoParent.add(wGrp);
+      weaponAccessoryGroup = wGrp;
+      weaponAnimRef = {
+        kind: weaponType,
+        pivot: built.pivot,
+        basePos: built.basePos,
+        baseRot: built.baseRot,
+        beamMeshes: built.beamMeshes,
+        spinRings: built.spinRings,
+        pulseMeshes: built.pulseMeshes,
+      };
+    }
+  }
+
   if (group.children.length > 0) {
     parentNode.add(group);
     accessoryGroup = group;
+  }
+}
+
+export function triggerWeaponAction3D(announce = true): void {
+  const kind = appState.activeWeaponAccessory;
+  if (kind === 'none') return;
+  weaponActionDuration = kind === 'weapon_thanos_gauntlet' ? 1.15 : 0.85;
+  weaponActionTimer = weaponActionDuration;
+
+  const px = appState.posX || window.innerWidth * 0.5;
+  const py = (appState.posY || window.innerHeight * 0.7) - 96 * appState.modelScale;
+
+  if (kind === 'weapon_thanos_gauntlet') {
+    const stoneColors = [0xc084fc, 0x38bdf8, 0xf87171, 0xfb923c, 0x4ade80, 0xfef08a];
+    stoneColors.forEach((c) => spawnParticles(px, py, 5, c));
+    if (announce) speak('[VŨ KHÍ] Búng tay Găng Vô Cực Thanos — 6 Viên Đá bùng sáng!');
+  } else if (kind === 'weapon_mjolnir') {
+    spawnParticles(px, py, 18, 0x38bdf8);
+    spawnParticles(px, py, 8, 0xe0f2fe);
+    if (announce) speak('[VŨ KHÍ] Triệu hồi Sấm Sét Búa Thần Mjolnir!');
+  } else if (kind === 'weapon_ironman_gauntlet') {
+    spawnParticles(px, py, 18, 0x38bdf8);
+    spawnParticles(px, py, 8, 0xfacc15);
+    if (announce) speak('[VŨ KHÍ] Phóng tia Repulsor Găng Tay Iron Man Mark 85!');
+  } else if (kind === 'weapon_cap_shield') {
+    spawnParticles(px, py, 10, 0xef4444);
+    spawnParticles(px, py, 10, 0x3b82f6);
+    spawnParticles(px, py, 6, 0xf8fafc);
+    if (announce) speak('[VŨ KHÍ] Xoay Khiên Vibranium Captain America!');
+  } else if (kind === 'weapon_web_shooter') {
+    spawnParticles(px, py, 16, 0xf8fafc);
+    if (announce) speak('[VŨ KHÍ] Phóng đôi tia tơ nhện!');
+  } else if (kind === 'weapon_sword') {
+    spawnParticles(px, py, 18, 0x22d3ee);
+    if (announce) speak('[VŨ KHÍ] Chém Kiếm Năng Lượng Cyber!');
+  } else if (kind === 'weapon_blaster') {
+    spawnParticles(px, py, 16, 0x38bdf8);
+    spawnParticles(px, py, 6, 0xf97316);
+    if (announce) speak('[VŨ KHÍ] Khai hỏa Súng Plasma Laser!');
   }
 }
 
@@ -2085,11 +2809,13 @@ function syncSummaryAccessoryAndPersist() {
   const primary: AccessoryType =
     appState.activeCostume !== 'none'
       ? appState.activeCostume
-      : appState.activeFeetAccessory !== 'none'
-        ? appState.activeFeetAccessory
-        : appState.activeBackAccessory !== 'none'
-          ? appState.activeBackAccessory
-          : appState.activeHeadAccessory;
+      : appState.activeWeaponAccessory !== 'none'
+        ? appState.activeWeaponAccessory
+        : appState.activeFeetAccessory !== 'none'
+          ? appState.activeFeetAccessory
+          : appState.activeBackAccessory !== 'none'
+            ? appState.activeBackAccessory
+            : appState.activeHeadAccessory;
   appState.activeAccessory = primary;
   try {
     localStorage.setItem(ACCESSORY_STORAGE_KEY, primary);
@@ -2099,6 +2825,7 @@ function syncSummaryAccessoryAndPersist() {
         head: appState.activeHeadAccessory,
         back: appState.activeBackAccessory,
         feet: appState.activeFeetAccessory,
+        weapon: appState.activeWeaponAccessory,
         costume: appState.activeCostume,
       })
     );
@@ -2113,6 +2840,7 @@ export function isAccessoryEquipped(type: AccessoryType): boolean {
       appState.activeHeadAccessory === 'none' &&
       appState.activeBackAccessory === 'none' &&
       appState.activeFeetAccessory === 'none' &&
+      appState.activeWeaponAccessory === 'none' &&
       appState.activeCostume === 'none'
     );
   }
@@ -2120,6 +2848,7 @@ export function isAccessoryEquipped(type: AccessoryType): boolean {
     appState.activeHeadAccessory === type ||
     appState.activeBackAccessory === type ||
     appState.activeFeetAccessory === type ||
+    appState.activeWeaponAccessory === type ||
     appState.activeCostume === type
   );
 }
@@ -2129,13 +2858,14 @@ export function getActiveAccessorySlots() {
     head: appState.activeHeadAccessory,
     back: appState.activeBackAccessory,
     feet: appState.activeFeetAccessory,
+    weapon: appState.activeWeaponAccessory,
     costume: appState.activeCostume,
     rollers: appState.microduckRollersMode,
   };
 }
 
 export function clearAccessorySlot3D(
-  slot: 'head' | 'back' | 'feet' | 'costume' | 'all',
+  slot: 'head' | 'back' | 'feet' | 'weapon' | 'costume' | 'all',
   announce = true
 ) {
   const hadCostume = appState.activeCostume !== 'none';
@@ -2143,6 +2873,7 @@ export function clearAccessorySlot3D(
     appState.activeHeadAccessory = 'none';
     appState.activeBackAccessory = 'none';
     appState.activeFeetAccessory = 'none';
+    appState.activeWeaponAccessory = 'none';
     appState.activeCostume = 'none';
   } else if (slot === 'head') {
     appState.activeHeadAccessory = 'none';
@@ -2150,6 +2881,8 @@ export function clearAccessorySlot3D(
     appState.activeBackAccessory = 'none';
   } else if (slot === 'feet') {
     appState.activeFeetAccessory = 'none';
+  } else if (slot === 'weapon') {
+    appState.activeWeaponAccessory = 'none';
   } else if (slot === 'costume') {
     appState.activeCostume = 'none';
   }
@@ -2179,9 +2912,11 @@ export function clearAccessorySlot3D(
           ? '[3D SLOT] Đã tháo phụ kiện sau lưng!'
           : slot === 'feet'
             ? '[3D SLOT] Đã tháo tên lửa gắn chân!'
-            : slot === 'costume'
-              ? '[3D COSTUME] Đã tháo bộ trang phục siêu anh hùng!'
-              : '[3D COSTUME] Đã tháo toàn bộ trang phục & phụ kiện 3D!';
+            : slot === 'weapon'
+              ? '[3D VŨ KHÍ] Đã cất vũ khí 3D!'
+              : slot === 'costume'
+                ? '[3D COSTUME] Đã tháo bộ trang phục siêu anh hùng!'
+                : '[3D COSTUME] Đã tháo toàn bộ trang phục, vũ khí & phụ kiện 3D!';
     speak(slotMsg);
   }
 
@@ -2208,6 +2943,10 @@ export function toggleAccessorySlot3D(type: AccessoryType, announce = true): Acc
   }
   if (meta.slot === 'feet' && appState.activeFeetAccessory === type) {
     clearAccessorySlot3D('feet', announce);
+    return appState.activeAccessory;
+  }
+  if (meta.slot === 'weapon' && appState.activeWeaponAccessory === type) {
+    clearAccessorySlot3D('weapon', announce);
     return appState.activeAccessory;
   }
   if (meta.slot === 'costume' && appState.activeCostume === type) {
@@ -2262,6 +3001,9 @@ export function equipAccessory3D(
     if (appState.microduckRollersMode) {
       window.dispatchEvent(new CustomEvent('duck-disable-rollers-for-thrusters'));
     }
+  } else if (meta.slot === 'weapon') {
+    // Slot vũ khí hoàn toàn độc lập với Đầu, Lưng, Chân và Bộ trang phục!
+    appState.activeWeaponAccessory = target;
   } else if (meta.slot === 'costume') {
     appState.activeCostume = target;
     // Gỡ mũ/kính trên đầu tránh đè vào mặt nạ siêu anh hùng, nhưng vẫn GIỮ NGUYÊN Cánh Nhỏ sau lưng
@@ -2301,13 +3043,15 @@ export function equipAccessory3D(
 
   if (announce) {
     const slotTag =
-      meta.slot === 'feet'
-        ? '[3D CHÂN]'
-        : meta.slot === 'back'
-          ? '[3D LƯNG]'
-          : meta.slot === 'head'
-            ? '[3D ĐẦU]'
-            : '[3D COSTUME]';
+      meta.slot === 'weapon'
+        ? '[3D VŨ KHÍ]'
+        : meta.slot === 'feet'
+          ? '[3D CHÂN]'
+          : meta.slot === 'back'
+            ? '[3D LƯNG]'
+            : meta.slot === 'head'
+              ? '[3D ĐẦU]'
+              : '[3D COSTUME]';
     speak(`${slotTag} Đã đeo: ${ACCESSORY_LABELS[target]}!`);
   }
 
@@ -2327,6 +3071,7 @@ export function restoreSavedAccessory3D() {
         head: AccessoryType;
         back: AccessoryType;
         feet: AccessoryType;
+        weapon: AccessoryType;
         costume: AccessoryType;
       }>;
       if (parsed.head && ACCESSORY_LIST.includes(parsed.head)) {
@@ -2338,6 +3083,9 @@ export function restoreSavedAccessory3D() {
       if (parsed.feet && ACCESSORY_LIST.includes(parsed.feet)) {
         appState.activeFeetAccessory = parsed.feet;
       }
+      if (parsed.weapon && ACCESSORY_LIST.includes(parsed.weapon)) {
+        appState.activeWeaponAccessory = parsed.weapon;
+      }
       if (parsed.costume && ACCESSORY_LIST.includes(parsed.costume)) {
         appState.activeCostume = parsed.costume;
       }
@@ -2348,6 +3096,7 @@ export function restoreSavedAccessory3D() {
         if (meta.slot === 'head') appState.activeHeadAccessory = saved;
         else if (meta.slot === 'back') appState.activeBackAccessory = saved;
         else if (meta.slot === 'feet') appState.activeFeetAccessory = saved;
+        else if (meta.slot === 'weapon') appState.activeWeaponAccessory = saved;
         else if (meta.slot === 'costume') appState.activeCostume = saved;
       }
     }
@@ -2378,6 +3127,7 @@ export function reattachActiveAccessory() {
     appState.activeHeadAccessory !== 'none' ||
     appState.activeBackAccessory !== 'none' ||
     appState.activeFeetAccessory !== 'none' ||
+    appState.activeWeaponAccessory !== 'none' ||
     appState.activeCostume !== 'none'
   ) {
     buildAccessoryMeshes();
@@ -2397,6 +3147,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     !accessoryGroup &&
     !torsoAccessoryGroup &&
     !backAccessoryGroup &&
+    !weaponAccessoryGroup &&
     bootThrusterFlameGroups.length === 0
   ) {
     return;
@@ -2601,6 +3352,105 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
         f.coreRingMat.color.setHex(isActiveGround ? 0x38bdf8 : 0x0284c7);
       }
     });
+  }
+
+  // Hoạt ảnh động & hiệu ứng thử chiêu cho 7 Vũ Khí 3D độc lập
+  if (weaponAnimRef) {
+    const w = weaponAnimRef;
+    if (weaponActionTimer > 0) {
+      weaponActionTimer = Math.max(0, weaponActionTimer - delta);
+    }
+    const acting = weaponActionTimer > 0;
+    const actNorm = acting ? 1 - weaponActionTimer / Math.max(0.01, weaponActionDuration) : 0;
+    const actPulse = acting ? Math.sin(actNorm * Math.PI) : 0;
+
+    // Nhịp lơ lửng tự nhiên + đồng bộ trạng thái di chuyển
+    const bobAmp = isActiveGround ? 2.8 : 1.8;
+    const bobSpeed = isActiveGround ? 6.5 : 3.2;
+    const bob = Math.sin(elapsed * bobSpeed) * bobAmp;
+
+    w.pivot.position.copy(w.basePos);
+    w.pivot.rotation.copy(w.baseRot);
+    w.pivot.position.y += bob;
+
+    // Xoay vòng năng lượng (Sét Mjolnir, Repulsor Iron Man, Vòng Vô Cực Thanos)
+    if (w.spinRings.length > 0) {
+      const sp = acting ? 14.0 : 4.2;
+      w.spinRings.forEach((ring, i) => {
+        if (w.kind === 'weapon_mjolnir') {
+          if (i === 0) {
+            ring.rotation.z = elapsed * sp;
+            ring.rotation.y = elapsed * (sp * 0.72);
+          } else {
+            ring.rotation.x = Math.PI / 2 + elapsed * (sp * 0.85);
+            ring.rotation.z = -elapsed * (sp * 1.15);
+          }
+        } else {
+          ring.rotation.z = elapsed * sp;
+          const sc = 1 + actPulse * 0.45 + Math.sin(elapsed * 6.0) * 0.08;
+          ring.scale.setScalar(sc);
+        }
+      });
+    }
+
+    // Nhịp sáng cho đá vô cực / lõi plasma / nòng súng
+    w.pulseMeshes.forEach((m, i) => {
+      const sc = 0.92 + Math.sin(elapsed * 6.2 + i * 0.9) * 0.14 + actPulse * 0.35;
+      m.scale.setScalar(sc);
+    });
+
+    // Hiển thị tia/hiệu ứng khi bấm Thử Vũ Khí
+    w.beamMeshes.forEach((b) => {
+      b.visible = acting;
+      if (acting) {
+        if (w.kind === 'weapon_blaster' || w.kind === 'weapon_ironman_gauntlet' || w.kind === 'weapon_web_shooter') {
+          b.scale.set(0.85 + actPulse * 0.45, 0.25 + actPulse * 1.05, 0.85 + actPulse * 0.45);
+        } else if (w.kind === 'weapon_cap_shield' || w.kind === 'weapon_thanos_gauntlet' || w.kind === 'weapon_mjolnir') {
+          b.scale.setScalar(0.65 + actPulse * 0.85);
+        }
+      }
+    });
+
+    // Chuyển động đặc trưng theo từng loại vũ khí
+    if (w.kind === 'weapon_blaster') {
+      w.pivot.rotation.x += Math.sin(elapsed * 2.5) * 0.04 - actPulse * 0.28;
+      w.pivot.position.z -= actPulse * 5.2;
+    } else if (w.kind === 'weapon_sword') {
+      w.pivot.rotation.z += Math.sin(elapsed * 3.0) * 0.07;
+      if (acting) {
+        w.pivot.rotation.x += Math.sin(actNorm * Math.PI * 1.4) * 1.45;
+        w.pivot.rotation.z -= actPulse * 0.65;
+        w.pivot.position.z += actPulse * 9.0;
+      }
+    } else if (w.kind === 'weapon_web_shooter') {
+      if (acting) {
+        w.pivot.position.z += actPulse * 3.0;
+      }
+    } else if (w.kind === 'weapon_mjolnir') {
+      w.pivot.rotation.z += Math.sin(elapsed * 3.2) * 0.09;
+      if (acting) {
+        w.pivot.position.y += actPulse * 12.0;
+        w.pivot.rotation.x += Math.sin(actNorm * Math.PI * 1.35) * 1.35;
+      }
+    } else if (w.kind === 'weapon_cap_shield') {
+      w.pivot.rotation.y += Math.sin(elapsed * 2.4) * 0.06;
+      if (acting) {
+        w.pivot.position.z += actPulse * 14.0;
+        w.pivot.rotation.z += actNorm * Math.PI * 4.0;
+      }
+    } else if (w.kind === 'weapon_ironman_gauntlet') {
+      if (acting) {
+        w.pivot.position.z += actPulse * 6.5;
+        w.pivot.rotation.x -= actPulse * 0.14;
+      }
+    } else if (w.kind === 'weapon_thanos_gauntlet') {
+      w.pivot.rotation.y += Math.sin(elapsed * 2.1) * 0.08;
+      if (acting) {
+        w.pivot.position.y += actPulse * 10.5;
+        w.pivot.position.z += actPulse * 6.0;
+        w.pivot.rotation.z -= actPulse * 0.25;
+      }
+    }
   }
 }
 

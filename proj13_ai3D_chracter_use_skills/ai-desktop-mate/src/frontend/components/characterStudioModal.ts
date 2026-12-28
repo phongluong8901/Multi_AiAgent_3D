@@ -22,9 +22,10 @@ export const characterStudioModalHtml = `
     </div>
 
     <!-- Tab Navigation -->
-    <div class="studio-tabs-bar" style="grid-template-columns: repeat(2, 1fr);">
+    <div class="studio-tabs-bar" style="grid-template-columns: repeat(3, 1fr);">
       <button id="tab-btn-studio-avatar" class="studio-tab-btn active" type="button">Nhân Vật &amp; Skin</button>
-      <button id="tab-btn-studio-physics" class="studio-tab-btn" type="button">Cấu Hình &amp; Vật Lý</button>
+      <button id="tab-btn-studio-effects" class="studio-tab-btn" type="button">Tuyết &amp; Hiệu Ứng</button>
+      <button id="tab-btn-studio-physics" class="studio-tab-btn" type="button">Vật Lý &amp; Tự Động</button>
     </div>
 
     <!-- TAB 1: NHÂN VẬT, SKIN & TRANG PHỤC -->
@@ -63,77 +64,7 @@ export const characterStudioModalHtml = `
           Mở File .VRM / .GLB từ Máy Tính (Hỗ trợ Draco nén)
         </button>
 
-        <div class="studio-subcard" style="margin-top: 8px; border-color: rgba(52, 211, 153, 0.35);">
-          <div class="studio-subcard-title" style="color: #6ee7b7;">Di Chuyển &amp; Kỹ Năng Riêng Cho MicroDuck MuJoCo RL</div>
-          <div style="margin-bottom: 6px;">
-            <button class="action-btn" type="button" data-rl-toggle-rollers="1" style="width: 100%; background: rgba(245, 158, 11, 0.14); border-color: rgba(251, 191, 36, 0.4); color: #fde68a;">Bánh Xe Patin: TẮT (Chân Phẳng)</button>
-          </div>
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-            <button class="action-btn" type="button" data-rl-skill="velocity">Đi Bộ / Lướt</button>
-            <button class="action-btn" type="button" data-rl-skill="running" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
-            <button class="action-btn" type="button" data-rl-skill="stand">Đứng Yên</button>
-            <button class="action-btn" type="button" data-rl-skill="sitstand">Ngồi / Đứng</button>
-            <button class="action-btn" type="button" data-rl-skill="backwards_scoot">Ngồi Lết Lùi</button>
-            <button class="action-btn" type="button" data-rl-skill="spin">Xoay Vòng</button>
-            <button class="action-btn" type="button" data-rl-skill="roulade" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Lăn Trước</button>
-            <button class="action-btn" type="button" data-rl-skill="sideroll" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Lộn Ngang</button>
-            <button class="action-btn" type="button" data-rl-skill="headstand" style="background: rgba(236, 72, 153, 0.22); border-color: rgba(244, 114, 182, 0.48); color: #fbcfe8; font-weight: 600;">Trồng Cây Chuối</button>
-            <button class="action-btn" type="button" data-rl-skill="moonwalk" style="background: rgba(99, 102, 241, 0.2); border-color: rgba(129, 140, 248, 0.45); color: #c7d2fe;">Moonwalk</button>
-            <button class="action-btn" type="button" data-rl-skill="strut" style="background: rgba(245, 158, 11, 0.2); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Khệnh Khạng</button>
-            <button class="action-btn" type="button" data-rl-skill="pecking_around" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Mổ Mồi</button>
-            <button class="action-btn" type="button" data-rl-skill="deep_crouch">Nấp Thấp</button>
-            <button class="action-btn" type="button" data-rl-skill="backflip_circle" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.48); color: #e9d5ff;">Lộn Ngược</button>
-            <button class="action-btn" type="button" data-rl-skill="high_jump" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Nhảy Cao</button>
-            <button class="action-btn" type="button" data-rl-skill="long_jump" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Nhảy Xa</button>
-            <button class="action-btn" type="button" data-rl-skill="beak_throw" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.48); color: #fed7aa;">Hất Bóng</button>
-            <button class="action-btn" type="button" data-rl-skill="ball_kick" style="background: rgba(249, 115, 22, 0.2); border-color: rgba(251, 146, 60, 0.45); color: #fed7aa;">Đá Bóng 3D</button>
-            <button class="action-btn" type="button" data-rl-skill="ball_duel" style="background: rgba(239, 68, 68, 0.2); border-color: rgba(248, 113, 113, 0.5); color: #fecaca; font-weight: 600;">Đá Bóng 1v1</button>
-            <button class="action-btn" type="button" data-rl-skill="ground_pick" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Gắp Đồ Sàn</button>
-            <button class="action-btn" type="button" data-rl-skill="step_up" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Leo Bậc 25mm</button>
-            <button class="action-btn" type="button" data-rl-skill="roller_crouch" style="background: rgba(245, 158, 11, 0.16); border-color: rgba(251, 191, 36, 0.42); color: #fde68a;">Cúi Trượt Patin</button>
-            <button class="action-btn" type="button" data-rl-skill="standup">Tự Đứng Dậy</button>
-            <button class="action-btn" type="button" data-rl-skill="reset">Reset</button>
-          </div>
-        </div>
-
-        <div id="studio-orion-skills-card" class="studio-subcard" style="margin-top: 8px; border-color: rgba(56, 189, 248, 0.38);">
-          <div class="studio-subcard-title" style="color: #7dd3fc;">Dáng Đi &amp; Hoạt Ảnh 3-DOF IK Cho Orion Robot Dog (MuJoCo)</div>
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-            <button class="action-btn" type="button" data-orion-skill="trot" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ (Trot)</button>
-            <button class="action-btn" type="button" data-orion-skill="run" style="background: rgba(59, 130, 246, 0.2); border-color: rgba(96, 165, 250, 0.45); color: #bfdbfe;">Chạy Nhanh</button>
-            <button class="action-btn" type="button" data-orion-skill="stand">Đứng Yên</button>
-            <button class="action-btn" type="button" data-orion-skill="sit">Ngồi Xuống</button>
-            <button class="action-btn" type="button" data-orion-skill="sleep">Nằm Nghỉ</button>
-            <button class="action-btn" type="button" data-orion-skill="wave" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Tay Chào</button>
-            <button class="action-btn" type="button" data-orion-skill="bow" style="background: rgba(245, 158, 11, 0.18); border-color: rgba(251, 191, 36, 0.45); color: #fde68a;">Cúi Chào (Bow)</button>
-            <button class="action-btn" type="button" data-orion-skill="dance" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Theo Nhịp</button>
-            <button class="action-btn" type="button" data-orion-skill="spin">Xoay Vòng</button>
-            <button class="action-btn" type="button" data-orion-skill="hop" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Bật Nhảy (Hop)</button>
-            <button class="action-btn" type="button" data-orion-skill="recover">Ngã &amp; Đứng Dậy</button>
-            <button class="action-btn" type="button" data-orion-skill="reset">Reset Tư Thế</button>
-          </div>
-        </div>
-
-        <div id="studio-jumper-skills-card" class="studio-subcard" style="margin-top: 8px; border-color: rgba(248, 113, 113, 0.38);">
-          <div class="studio-subcard-title" style="color: #fca5a5;">Kỹ Năng ONNX 22-DoF Cho Jumper Crab (MuJoCo + WebFsm)</div>
-          <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px;">
-            <button class="action-btn" type="button" data-jumper-skill="locomotion" style="background: rgba(14, 165, 233, 0.2); border-color: rgba(56, 189, 248, 0.45); color: #bae6fd;">Đi Bộ 6 Chân</button>
-            <button class="action-btn" type="button" data-jumper-skill="jump" style="background: rgba(245, 158, 11, 0.22); border-color: rgba(251, 191, 36, 0.48); color: #fde68a;">Bật Nhảy Cao</button>
-            <button class="action-btn" type="button" data-jumper-skill="claw_left" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Trái</button>
-            <button class="action-btn" type="button" data-jumper-skill="claw_right" style="background: rgba(168, 85, 247, 0.2); border-color: rgba(192, 132, 252, 0.45); color: #e9d5ff;">Giơ Càng Phải</button>
-            <button class="action-btn" type="button" data-jumper-skill="dance_crab" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cua</button>
-            <button class="action-btn" type="button" data-jumper-skill="dance_brazilian" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Brazil</button>
-            <button class="action-btn" type="button" data-jumper-skill="dance_dream_wings" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Cánh Mơ</button>
-            <button class="action-btn" type="button" data-jumper-skill="dance_maze" style="background: rgba(236, 72, 153, 0.2); border-color: rgba(244, 114, 182, 0.45); color: #fbcfe8;">Nhảy Mê Cung</button>
-            <button class="action-btn" type="button" data-jumper-skill="gesture_hello" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Vẫy Chào</button>
-            <button class="action-btn" type="button" data-jumper-skill="gesture_bow" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Cúi Chào</button>
-            <button class="action-btn" type="button" data-jumper-skill="gesture_paw" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Bắt Tay</button>
-            <button class="action-btn" type="button" data-jumper-skill="gesture_salute" style="background: rgba(16, 185, 129, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #a7f3d0;">Chào Kiểu Lính</button>
-            <button class="action-btn" type="button" data-jumper-skill="reset">Reset Tư Thế</button>
-          </div>
-        </div>
-
-        <div class="studio-subcard">
+        <div class="studio-subcard" style="margin-top: 8px;">
           <div class="studio-subcard-title">Skin Tùy Biến MicroDuck, Orion &amp; Jumper</div>
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
             <div>
@@ -148,50 +79,164 @@ export const characterStudioModalHtml = `
         </div>
 
         <div class="studio-subcard" style="margin-top: 8px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px;">
-            <div class="studio-subcard-title" style="margin-bottom: 0;">Trang Phục Siêu Anh Hùng &amp; Phụ Kiện 3D</div>
-            <button id="btn-open-accessories-from-studio" class="btn-mini-action" type="button" title="Mở bảng riêng Tủ Phụ Kiện 3D &amp; Bánh Xe Patin">Mở Bảng Phụ Kiện Riêng</button>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">
+            <div class="studio-subcard-title" style="margin-bottom: 0;">Phụ Kiện &amp; Hoạt Ảnh Đã Tách Riêng</div>
+            <span id="char-studio-acc-summary" style="font-size: 10.5px; color: #94a3b8;">Đang mặc: Mặc định</span>
           </div>
-          <div class="preset-list" style="margin-bottom: 8px;">
-            <button id="btn-costume-captain" class="preset-btn" type="button" data-costume-id="captain_america">
-              <span>Captain America (Mặt Nạ A &amp; Khiên Vibranium)</span>
-              <span class="preset-tag" style="background: rgba(29, 78, 216, 0.25); color: #93c5fd; border-color: rgba(59, 130, 246, 0.45);">Avenger</span>
-            </button>
-            <button id="btn-costume-thor" class="preset-btn" type="button" data-costume-id="thor">
-              <span>Thần Sấm Thor (Mũ Cánh, Áo Choàng &amp; Búa Mjolnir)</span>
-              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.22); color: #fca5a5; border-color: rgba(248, 113, 113, 0.45);">Asgard</span>
-            </button>
-            <button id="btn-costume-spiderman" class="preset-btn" type="button" data-costume-id="spiderman">
-              <span>Spider-Man (Mặt Nạ Nhện &amp; Bắn Tơ)</span>
-              <span class="preset-tag" style="background: rgba(239, 68, 68, 0.22); color: #fecaca; border-color: rgba(248, 113, 113, 0.45);">Web-Slinger</span>
-            </button>
-            <button id="btn-costume-ironman" class="preset-btn" type="button" data-costume-id="ironman">
-              <span>Iron Man Mark 85 (Mặt Nạ Vàng Đỏ &amp; Arc)</span>
-              <span class="preset-tag" style="background: rgba(250, 204, 21, 0.22); color: #fef08a; border-color: rgba(250, 204, 21, 0.45);">Stark Tech</span>
-            </button>
-            <button id="btn-costume-santa" class="preset-btn" type="button" data-costume-id="santa_claus">
-              <span>Ông Già Noel (Mũ, Râu, Tất Đỏ, Túi Quà &amp; Vịt Xanh)</span>
-              <span class="preset-tag" style="background: rgba(220, 38, 38, 0.24); color: #bbf7d0; border-color: rgba(34, 197, 94, 0.52);">Noel</span>
-            </button>
-            <button id="btn-costume-none" class="preset-btn" type="button" data-costume-id="none">
-              <span>Vịt Nguyên Bản (Tháo Tất Cả Phụ Kiện)</span>
-              <span class="preset-tag">Mặc định</span>
-            </button>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
+            <button id="btn-open-accessories-from-studio" class="action-btn" type="button" style="font-size: 11px;" title="Mở Tủ Phụ Kiện 3D (Đầu · Lưng · Chân, Patin, Tên Lửa, Random)">Mở Tủ Phụ Kiện 3D</button>
+            <button id="btn-open-anim-from-char-studio" class="action-btn" type="button" style="font-size: 11px;" title="Mở Trung Tâm Hoạt Ảnh &amp; Kỹ Năng ONNX / IK">Mở Hoạt Ảnh &amp; Kỹ Năng</button>
           </div>
-          <div id="studio-accessory-slots-bar" style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; margin-bottom: 8px; padding: 6px; border-radius: 9px; background: rgba(15, 23, 42, 0.45); border: 1px solid rgba(148, 163, 184, 0.2); font-size: 10.5px;">
-            <button id="btn-slot-clear-head" type="button" class="action-btn" style="padding: 4px 6px; text-align: left; font-size: 10.5px;" title="Bấm để tháo phụ kiện Đầu">Đầu: <strong id="slot-val-head">Trống</strong></button>
-            <button id="btn-slot-clear-back" type="button" class="action-btn" style="padding: 4px 6px; text-align: left; font-size: 10.5px;" title="Bấm để tháo phụ kiện Lưng">Lưng: <strong id="slot-val-back">Trống</strong></button>
-            <button id="btn-slot-toggle-feet" type="button" class="action-btn" data-rl-toggle-rollers="slot" style="padding: 4px 6px; text-align: left; font-size: 10.5px;" title="Bấm để bật / tắt Bánh Xe Patin ở chân">Chân: <strong id="slot-val-feet">Phẳng</strong></button>
-          </div>
-          <div style="font-size: 10.5px; color: #94a3b8; font-weight: 600; margin-bottom: 4px;">Phụ Kiện Đầu (Mũ · Kính · Chong Chóng — bấm lại để tháo)</div>
-          <div id="studio-accessories-head-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 8px;"></div>
-          <div style="font-size: 10.5px; color: #94a3b8; font-weight: 600; margin-bottom: 4px;">Phụ Kiện Lưng (Phối song song với Đầu &amp; Patin)</div>
-          <div id="studio-accessories-back-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;"></div>
         </div>
       </div>
     </div>
 
-    <!-- TAB 2: CẤU HÌNH NHÂN VẬT, VẬT LÝ & HÀNH VI 3D -->
+    <!-- TAB 2: HIỆU ỨNG NHÂN VẬT (TUYẾT, NGƯỜI TUYẾT & THỜI TIẾT 3D 4 MÙA) -->
+    <div id="studio-tab-effects" class="studio-tab-pane" style="display: none;">
+      <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-section-title">Tuyết Bồi &amp; Người Tuyết Quanh Nhân Vật</div>
+
+        <div class="studio-subcard" style="margin-top: 0; margin-bottom: 8px;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Tuyết Bồi Quanh Vịt (Real-time &amp; Setup)</span>
+            <span id="badge-weather-snow-pileup" class="badge" style="font-size: 9px; text-transform: none;">0% · 0/120p</span>
+          </div>
+          <div class="cfg-schedule-row" style="margin-top: 4px; margin-bottom: 6px;">
+            <span style="font-size: 11px;">Thời gian phủ kín (phút):</span>
+            <input id="input-cfg-snow-bury-min" class="studio-input" type="number" min="1" max="360" step="1" value="120" style="width: 68px;" />
+            <div style="display: flex; gap: 3px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snow-duration-min="1" style="padding: 2px 6px; font-size: 10px;">1p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="5" style="padding: 2px 6px; font-size: 10px;">5p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="30" style="padding: 2px 6px; font-size: 10px;">30p</button>
+              <button class="btn-mini-action" type="button" data-snow-duration-min="120" style="padding: 2px 6px; font-size: 10px;">2h</button>
+            </div>
+          </div>
+          <div class="slider-row" style="margin-top: 2px; margin-bottom: 6px;">
+            <div class="slider-label" style="margin-bottom: 3px;">
+              <span>Độ dày tuyết hiện tại (kéo giả lập hoặc xem dày dần real-time)</span>
+            </div>
+            <input id="range-cfg-snow-pileup" type="range" min="0" max="100" step="1" value="0" style="width: 100%; accent-color: #38bdf8;" />
+          </div>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="0" style="padding: 2px 6px; font-size: 10px;">0%</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="50" style="padding: 2px 6px; font-size: 10px;">50% (4/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="63" style="padding: 2px 6px; font-size: 10px;">63% (5/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="75" style="padding: 2px 6px; font-size: 10px;">75% (6/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="88" style="padding: 2px 6px; font-size: 10px;">88% (7/8)</button>
+              <button class="btn-mini-action" type="button" data-snow-preview-pct="100" style="padding: 2px 6px; font-size: 10px;">100%</button>
+            </div>
+            <span style="font-size: 10px; color: var(--text-muted);">Rê chuột vào Vịt để phủi tuyết</span>
+          </div>
+        </div>
+
+        <div class="studio-subcard" style="margin-top: 0; margin-bottom: 0;">
+          <div class="studio-subcard-title" style="display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap;">
+            <span>Người Tuyết Tan Theo Giờ (Mặc định từ 8h sáng)</span>
+            <span id="badge-snowman-melt-status" class="badge" style="font-size: 9px; text-transform: none;">8h → 24h</span>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 4px; margin-bottom: 6px;">
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Giờ bắt đầu tan (0–23h)</span></div>
+              <input id="input-cfg-snowman-start-h" class="studio-input" type="number" min="0" max="23" step="1" value="8" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Giờ tan hoàn toàn (1–24h)</span></div>
+              <input id="input-cfg-snowman-end-h" class="studio-input" type="number" min="1" max="24" step="1" value="24" />
+            </div>
+          </div>
+          <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center; justify-content: space-between;">
+            <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,18" style="padding: 2px 7px; font-size: 10px;">8h–18h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,20" style="padding: 2px 7px; font-size: 10px;">8h–20h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="8,24" style="padding: 2px 7px; font-size: 10px;">8h–24h</button>
+              <button class="btn-mini-action" type="button" data-snowman-melt="6,22" style="padding: 2px 7px; font-size: 10px;">6h–22h</button>
+            </div>
+            <span style="font-size: 10px; color: var(--text-muted);">Trước giờ bắt đầu: nguyên vẹn</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="studio-section" style="margin-bottom: 0;">
+        <div class="studio-section-title">Thời Tiết, Nhiệt Độ &amp; 4 Mùa Việt Nam (3D)</div>
+        <select id="select-cfg-weather-source" class="studio-input" style="width: 100%; margin-bottom: 7px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+          <option value="api">Đồng bộ tự động theo API Thời tiết (wttr / Open-Meteo)</option>
+          <option value="custom">Tự đặt Thời tiết, Nhiệt độ &amp; Độ ẩm (Custom 4 tầng)</option>
+        </select>
+
+        <div id="studio-weather-live-preview" style="font-size: 10.5px; color: #bae6fd; background: rgba(2, 6, 23, 0.55); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 7px; padding: 6px 8px; margin-bottom: 7px;">
+          [WEATHER] Chưa cập nhật dữ liệu thời tiết.
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
+          <select id="select-cfg-weather-season" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Mùa: Tự động theo tháng</option>
+            <option value="spring">Mùa Xuân (Hoa Đào/Mai &amp; Bướm)</option>
+            <option value="summer">Mùa Hạ (Bãi Cát/Phượng &amp; Đom Đóm)</option>
+            <option value="autumn">Mùa Thu (Lá Rơi &amp; Đèn Lồng)</option>
+            <option value="winter">Mùa Đông (Băng Tuyết &amp; Người Tuyết)</option>
+          </select>
+          <select id="select-cfg-weather-time" class="studio-input" style="background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="auto">Khung giờ: Tự động</option>
+            <option value="dawn">Bình minh (5h-8h)</option>
+            <option value="day">Ban ngày (9h-16h)</option>
+            <option value="sunset">Hoàng hôn (17h-18h)</option>
+            <option value="night">Ban đêm (19h-4h)</option>
+          </select>
+        </div>
+
+        <div id="cfg-weather-api-box" class="url-row" style="margin-bottom: 0;">
+          <input id="input-cfg-weather-city" class="studio-input" type="text" value="auto" placeholder="auto hoặc Hanoi, Ho Chi Minh, Da Nang..." />
+          <button id="btn-cfg-sync-weather-api" class="studio-btn-primary" type="button" style="white-space: nowrap;">Lấy API Ngay</button>
+        </div>
+
+        <div id="cfg-weather-custom-box" style="display: none;">
+          <select id="select-cfg-weather-custom-sky" class="studio-input" style="width: 100%; margin-bottom: 6px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+            <option value="clear">Bầu trời: Quang đãng (Nắng / Trăng sao theo giờ)</option>
+            <option value="cloudy">Bầu trời: Nhiều mây / Âm u</option>
+            <option value="rain">Bầu trời: Có Mưa (Tự đổi Đá/Tuyết/Mưa theo °C)</option>
+            <option value="storm">Bầu trời: Giông Bão + Sấm Sét 3D</option>
+            <option value="wind">Bầu trời: Gió Mùa Mạnh (Hạt xiên + Lốc xoáy)</option>
+            <option value="humid_mist">Bầu trời: Nồm Ẩm Miền Bắc (Sương mù thấp)</option>
+          </select>
+          <div style="margin-bottom: 6px;">
+            <div class="slider-label" style="margin-bottom: 3px; justify-content: space-between;">
+              <span>Thanh kéo Nhiệt độ (0°C - 42°C)</span>
+              <span id="badge-weather-temp-tier" style="color: #fbbf24; font-weight: 600;">25-32°C: Ấm áp / Mưa rào</span>
+            </div>
+            <input id="range-cfg-weather-temp" type="range" min="0" max="42" step="1" value="28" style="width: 100%; accent-color: #38bdf8;" />
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; margin-bottom: 6px;">
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Nhiệt độ (°C)</span></div>
+              <input id="input-cfg-weather-temp" class="studio-input" type="number" min="-30" max="55" step="0.5" value="28" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Độ ẩm (%)</span></div>
+              <input id="input-cfg-weather-hum" class="studio-input" type="number" min="0" max="100" step="1" value="68" />
+            </div>
+            <div>
+              <div class="slider-label" style="margin-bottom: 3px;"><span>Gió (km/h)</span></div>
+              <input id="input-cfg-weather-wind" class="studio-input" type="number" min="0" max="120" step="1" value="10" />
+            </div>
+          </div>
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 7px;">
+            <input id="input-cfg-weather-loc" class="studio-input" type="text" value="Tùy chỉnh" placeholder="Khu vực (vd: Hà Nội)" />
+            <input id="input-cfg-weather-desc" class="studio-input" type="text" value="Trời quang đãng" placeholder="Mô tả thời tiết..." />
+          </div>
+          <div style="display: flex; gap: 6px;">
+            <button id="btn-cfg-apply-weather-custom" class="studio-btn-full" type="button" style="flex: 1; margin-bottom: 0;">
+              Áp Dụng Thời Tiết Custom
+            </button>
+            <button id="btn-cfg-trigger-rainbow" class="action-btn" type="button" style="white-space: nowrap; padding: 6px 10px; font-size: 11px;">
+              Cầu Vồng 3D
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- TAB 3: CẤU HÌNH NHÂN VẬT, VẬT LÝ & HÀNH VI 3D -->
     <div id="studio-tab-physics" class="studio-tab-pane" style="display: none;">
       <div class="studio-section" style="margin-bottom: 0;">
         <div class="studio-section-title">Tinh Chỉnh Vật Lý &amp; Hành Vi 3D</div>
@@ -221,14 +266,6 @@ export const characterStudioModalHtml = `
         </div>
 
         <div class="studio-subcard" style="margin-top: 8px;">
-          <div class="studio-subcard-title">Quản Lý Hoạt Ảnh &amp; Sự Kiện Nhân Vật</div>
-          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 6px;">
-            <button id="btn-cfg-open-anim-manager" class="studio-btn-primary" type="button" style="font-size: 11px;">Quản Lý Hoạt Ảnh &amp; Sự Kiện</button>
-            <button id="btn-cfg-reset-anim-bindings" class="action-btn" type="button" style="font-size: 11px;">Khôi Phục Quy Tắc Hoạt Ảnh</button>
-          </div>
-        </div>
-
-        <div class="studio-subcard">
           <div class="studio-subcard-title">Hành Vi Tự Động &amp; Thời Gian Hiển Thị</div>
           <label class="toggle-row">
             <span>Bật Hành Vi Tự Động (Tổng)</span>

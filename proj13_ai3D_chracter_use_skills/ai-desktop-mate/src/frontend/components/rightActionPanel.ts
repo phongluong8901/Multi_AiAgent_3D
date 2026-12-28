@@ -74,7 +74,6 @@ export const rightActionControlsInnerHtml = `
 
       <div class="anim-toggle-row">
         <button id="btn-rl-toggle-mode" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1">Real Physics RL: BẬT (MuJoCo)</button>
-        <button id="btn-rl-toggle-rollers" class="action-btn tone-amber" type="button" data-rl-toggle-rollers="1" data-featured="1">Bánh Xe Patin: TẮT (Chân Phẳng)</button>
         <button id="btn-rl-slam-foraging" class="action-btn tone-emerald" type="button" data-search-tags="slam huan luyen tim do an">SLAM Huấn Luyện</button>
       </div>
 
@@ -200,7 +199,6 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-spin" class="action-btn" type="button">Xoay Tít</button>
         <button id="btn-act-wheel" class="action-btn" type="button">Gập Lướt Xe</button>
         <button id="btn-act-radar" class="action-btn" type="button">Quét Radar</button>
-        <button id="btn-act-hat" class="action-btn tone-violet" type="button">Đổi Phụ Kiện 3D</button>
         <button id="btn-act-duck" class="action-btn tone-cyan" type="button" data-featured="1">Đổi Vịt BDX</button>
         <button id="btn-act-sleep" class="action-btn" type="button">Ngủ Đông</button>
         <button id="btn-act-center" class="action-btn" type="button">Về Giữa Màn</button>

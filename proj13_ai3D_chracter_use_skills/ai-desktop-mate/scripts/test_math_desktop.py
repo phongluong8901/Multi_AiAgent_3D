@@ -31,6 +31,7 @@ def render_all(page):
             if(/NaN|Infinity|WebGL|undefined/.test(JSON.stringify(result))||!engine.contentGroup.children.length)
               throw Error(spec.sandboxVariant+' '+JSON.stringify(result));
             engine.renderer.render(engine.scene,engine.camera);
+            if((n+1)%250===0)console.log('[RENDER]',n+1);
             if(++n%8===0)await new Promise(r=>setTimeout(r,4));
           }
         }
@@ -38,7 +39,7 @@ def render_all(page):
         return n;
       }finally{engine.dispose();wrap.remove();}
     }""")
-    assert tested>=3193
+    assert tested>=3322
     print('[PASS] WebView2 WebGL',tested)
 
 root = Path(__file__).resolve().parents[1]
@@ -93,10 +94,12 @@ try:
         ctx = browser.contexts[0]
         page = ctx.pages[0] if ctx.pages else ctx.wait_for_event('page')
         print(page.url, browser.version,flush=True)
+        page.on('console',lambda m:print(m.text,flush=True) if m.text.startswith('[RENDER]') else None)
         page.on('pageerror',lambda e:print('[ERROR]', e))
         page.on('framenavigated',lambda frame:print('[INFO] WebView2 navigation',frame.url[:60]) if frame==page.main_frame else None)
-        page.wait_for_selector('#dock-btn-master-math', state='attached',timeout=60000)
         if dist and server is None:
+            # Đợi WebView đến đúng origin, không phụ thuộc việc dev server khởi động UI thành công.
+            page.wait_for_url('http://localhost:1420/**',wait_until='commit',timeout=60000)
             # Chỉ phục vụ dist cho WebView thử, không thay đổi Vite người dùng đang chạy.
             from urllib.parse import urlsplit, unquote
             folder=(root/'dist').resolve()
@@ -109,10 +112,17 @@ try:
                     route.fulfill(path=asset)
             page.route('http://localhost:1420/**',built_asset)
             page.reload(wait_until='domcontentloaded',timeout=60000)
-            page.wait_for_selector('#dock-btn-master-math',state='attached',timeout=60000)
+        page.wait_for_selector('#dock-btn-master-math',state='attached',timeout=90000)
         page.wait_for_function('!!window.__TAURI_INTERNALS__')
         print('WebView2',page.url,flush=True)
         if '--render-only' in sys.argv:
+            # Trang thử riêng trên cùng origin, không nạp client HMR và các module UI khác.
+            # Chặn client HMR chỉ trong phiên WebView2 của tiến trình thử.
+            page.route('http://localhost:1420/math-render-check',lambda route:
+                route.fulfill(content_type='text/html',body='<html><body></body></html>'))
+            page.route('**/@vite/client*',lambda route:route.fulfill(content_type='text/javascript',
+                body='export function createHotContext(){return {accept(){},dispose(){},on(){},prune(){}}} export function updateStyle(){} export function removeStyle(){} export const injectQuery=(s)=>s;'))
+            page.goto('http://localhost:1420/math-render-check')
             render_all(page)
             sys.exit(0)
         # Khi Vite tải lại WebView trong lúc khởi động, sự kiện cũ bị mất.
@@ -185,6 +195,13 @@ try:
         ck('#mm-model-compare')
         shot('3d')
         ck('[data-mm-tier=high]')
+        ck('[data-mm-grade="10"]')
+        page.locator('#mm-lesson-select').select_option('g10-geo-menelaus')
+        change('rBD',2)
+        change('rCE',.5)
+        assert 'song song' in page.locator('#mm-live-headline').inner_text()
+        change('rCE',1)
+        assert 'DB/DC' in page.locator('#mm-live-headline').inner_text()
         ck('[data-mm-grade="11"]')
         def show_formula(lesson,index):
             page.locator('#mm-lesson-select').select_option(lesson)
@@ -221,6 +238,12 @@ try:
                 assert 'TU' in headline.inner_text(),headline.inner_text()
                 show_formula('contest-vmo-algebra',1)
                 assert '9 = 0' in headline.inner_text(),headline.inner_text()
+                show_formula('study-11-waves',1)
+                assert 'tan' in headline.inner_text(),headline.inner_text()
+                shot('tangent-branches')
+                show_formula('contest-vmo26-day2',0)
+                assert 'TK =' in headline.inner_text(),headline.inner_text()
+                shot('four-circles')
             if grade==12:
                 assert 'P(A | B)' in main and main.endswith('0.583333'),main
                 assert 'P(B | A)' in headline.inner_text() and headline.inner_text().endswith('0.7')
@@ -233,6 +256,10 @@ try:
                 show_formula('contest-imo-2023',1)
                 assert 'UV =' in headline.inner_text(),headline.inner_text()
                 shot('imo-six')
+                show_formula('contest-imo-24-25',1)
+                assert 'k = 3' in headline.inner_text(),headline.inner_text()
+                show_formula('contest-shortlist-2023',2)
+                assert 'E₁₀' in headline.inner_text(),headline.inner_text()
         if '--contest-only' in sys.argv:
             ck('[data-mm-grade="11"]')
             check_study(11)

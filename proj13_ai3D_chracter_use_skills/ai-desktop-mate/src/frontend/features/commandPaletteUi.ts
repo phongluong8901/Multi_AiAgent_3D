@@ -394,7 +394,7 @@ function buildPaletteEntries(): PaletteEntry[] {
     }
   );
 
-  // 3. All 3D Accessories (Head / Back / Costume)
+  // 3. All 3D Accessories (Head / Back / Feet / Weapon / Costume)
   for (const item of ACCESSORY_CATALOG) {
     if (item.id === 'none') continue;
     const slotText =
@@ -404,7 +404,9 @@ function buildPaletteEntries(): PaletteEntry[] {
           ? 'Slot Lưng'
           : item.slot === 'feet'
             ? 'Slot Chân'
-            : 'Bộ Trang Phục';
+            : item.slot === 'weapon'
+              ? 'Slot Vũ Khí'
+              : 'Bộ Trang Phục';
     entries.push({
       id: `acc:${item.id}`,
       title: `${item.shortLabel} (${slotText})`,

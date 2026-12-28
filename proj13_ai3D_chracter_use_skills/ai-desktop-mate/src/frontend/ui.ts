@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import './styles/desktopUpgrade.css';
 import './styles/app-theme.css';
+import './styles/settings-studio.css';
 import { applyAppTheme, getResolvedAppTheme, initAppTheme } from './features/appTheme';
 import { initWindowReader } from './features/windowReader';
 import { initStudioSearch } from './features/studioSearch';
@@ -256,7 +257,6 @@ import {
   getClipById,
   playRandomClipFromDeck,
   previewClip,
-  resetBindingsToDefault,
   stopLoopingClipById,
 } from '../core/animationBinder';
 import {
@@ -380,8 +380,6 @@ import {
   applyGlbScaleAndOffset,
 } from '../characters/vrmManager';
 import {
-  ACCESSORY_CATALOG,
-  type AccessoryType,
   applyRealMicroDuckColors,
   applyRealOrionColors,
   applyJumperSkinColors,
@@ -403,10 +401,7 @@ import {
   triggerRealMicroDuckBallDuel,
   triggerRealMicroDuckSkill,
   triggerRealOrionSkill,
-  equipAccessory3D,
-  toggleAccessorySlot3D,
   clearAccessorySlot3D,
-  isAccessoryEquipped,
   restoreSavedAccessory3D,
   rigRoot,
 } from '../characters/characterRig';
@@ -435,7 +430,6 @@ import {
   stopRlArena3d,
 } from '../core/rlArenaBridge';
 import {
-  clearTemporaryAccessoryTimer,
   triggerManualBeatDance,
   triggerTerritoryDefenseMode,
 } from '../core/rhythmAndGoose';
@@ -853,7 +847,6 @@ let lmContentInput!: HTMLInputElement;
 let btnAddLongMem!: HTMLButtonElement;
 
 let btnActBlackHole!: HTMLButtonElement;
-let btnActHat!: HTMLButtonElement;
 let btnActBeat!: HTMLButtonElement;
 let btnActSwim!: HTMLButtonElement;
 let btnOpenNotif!: HTMLButtonElement;
@@ -1114,7 +1107,6 @@ function bindDomRefs() {
   fileInput = document.getElementById('vrm-file-input') as HTMLInputElement;
 
   btnActBlackHole = document.getElementById('btn-act-blackhole') as HTMLButtonElement;
-  btnActHat = document.getElementById('btn-act-hat') as HTMLButtonElement;
   btnActBeat = document.getElementById('btn-act-beat') as HTMLButtonElement;
   btnActSwim = document.getElementById('btn-act-swim') as HTMLButtonElement;
   btnOpenNotif = document.getElementById('btn-open-notif') as HTMLButtonElement;
@@ -1954,56 +1946,29 @@ function syncStudioCostumeActiveUi() {
   const head = appState.activeHeadAccessory || 'none';
   const back = appState.activeBackAccessory || 'none';
   const feet = appState.activeFeetAccessory || 'none';
+  const weapon = appState.activeWeaponAccessory || 'none';
   const costume = appState.activeCostume || 'none';
   const parts: string[] = [];
   if (costume !== 'none') parts.push(getAccessoryCatalogItem(costume).shortLabel);
   if (head !== 'none') parts.push(getAccessoryCatalogItem(head).shortLabel);
   if (back !== 'none') parts.push(getAccessoryCatalogItem(back).shortLabel);
   if (feet !== 'none') parts.push(getAccessoryCatalogItem(feet).shortLabel);
+  if (weapon !== 'none') parts.push(getAccessoryCatalogItem(weapon).shortLabel);
 
   const sysBadge = document.getElementById('studio-sys-costume-badge');
   if (sysBadge) {
     sysBadge.textContent = parts.length === 0 ? '[Mặc định]' : `[${parts.join(' + ')}]`;
   }
 
-  const slotHeadEl = document.getElementById('slot-val-head');
-  if (slotHeadEl) {
-    slotHeadEl.textContent =
-      head !== 'none'
-        ? getAccessoryCatalogItem(head).shortLabel
-        : costume !== 'none'
-          ? getAccessoryCatalogItem(costume).shortLabel
-          : 'Trống';
+  const accSummaryEl = document.getElementById('char-studio-acc-summary');
+  if (accSummaryEl) {
+    const summaryParts = [...parts];
+    if (feet === 'none' && appState.microduckRollersMode) {
+      summaryParts.push('Bánh Xe Patin');
+    }
+    accSummaryEl.textContent =
+      summaryParts.length === 0 ? 'Đang mặc: Mặc định' : `Đang mặc: ${summaryParts.join(' + ')}`;
   }
-  const slotBackEl = document.getElementById('slot-val-back');
-  if (slotBackEl) {
-    slotBackEl.textContent = back !== 'none' ? getAccessoryCatalogItem(back).shortLabel : 'Trống';
-  }
-  const slotFeetEl = document.getElementById('slot-val-feet');
-  if (slotFeetEl) {
-    slotFeetEl.textContent =
-      feet !== 'none'
-        ? getAccessoryCatalogItem(feet).shortLabel
-        : appState.microduckRollersMode
-          ? 'Patin'
-          : 'Phẳng';
-  }
-  document.getElementById('btn-slot-clear-head')?.classList.toggle('active', head !== 'none');
-  document.getElementById('btn-slot-clear-back')?.classList.toggle('active', back !== 'none');
-  document
-    .getElementById('btn-slot-toggle-feet')
-    ?.classList.toggle('active', appState.microduckRollersMode || feet !== 'none');
-
-  document.getElementById('btn-costume-captain')?.classList.toggle('active', costume === 'captain_america');
-  document.getElementById('btn-costume-thor')?.classList.toggle('active', costume === 'thor');
-  document.getElementById('btn-costume-spiderman')?.classList.toggle('active', costume === 'spiderman');
-  document.getElementById('btn-costume-ironman')?.classList.toggle('active', costume === 'ironman');
-  document.getElementById('btn-costume-santa')?.classList.toggle('active', costume === 'santa_claus');
-  document.getElementById('btn-costume-none')?.classList.toggle('active', parts.length === 0);
-  document.querySelectorAll<HTMLButtonElement>('.studio-acc-btn').forEach((btn) => {
-    const id = btn.dataset.equipAccessory as AccessoryType | undefined;
-    btn.classList.toggle('active', Boolean(id && isAccessoryEquipped(id)));
-  });
 }
 
 export async function saveStudioConfigToSqlite(
@@ -5121,6 +5086,10 @@ export function initUi() {
     toggleCharacterStudioModal(false);
     toggleAccessoriesModal(true);
   });
+  document.getElementById('btn-open-anim-from-char-studio')?.addEventListener('click', () => {
+    toggleCharacterStudioModal(false);
+    window.dispatchEvent(new CustomEvent('duck-open-anim-manager', { detail: { tab: 'actions' } }));
+  });
   document.getElementById('dock-btn-head-avatar')?.addEventListener('click', () => {
     toggleHeadAvatarStudioModal();
   });
@@ -5234,6 +5203,7 @@ export function initUi() {
     closeFileAnalyticsDashboard();
     toggleStickyNotesWidget(false);
     toggleStorageManagerModal(false);
+    toggleAccessoriesModal(false);
     toggleHeadAvatarStudioModal(false);
     hideOcrInlinePopover(true);
     window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
@@ -5256,6 +5226,12 @@ export function initUi() {
   document.getElementById('btn-cfg-open-character')?.addEventListener('click', () => {
     toggleStudioModal(false);
     toggleCharacterStudioModal(true);
+    document.getElementById('tab-btn-studio-avatar')?.click();
+  });
+  document.getElementById('btn-cfg-open-char-effects')?.addEventListener('click', () => {
+    toggleStudioModal(false);
+    toggleCharacterStudioModal(true);
+    document.getElementById('tab-btn-studio-effects')?.click();
   });
   document.getElementById('btn-cfg-open-anim-shortcut')?.addEventListener('click', () => {
     toggleStudioModal(false);
@@ -6148,12 +6124,6 @@ export function initUi() {
       if (btn.dataset.rlToggleRollers === 'acc-slot' || btn.dataset.rlToggleRollers === 'acc-card') {
         return;
       }
-      if (btn.dataset.rlToggleRollers === 'slot') {
-        btn.classList.toggle('active', active);
-        const slotVal = document.getElementById('slot-val-feet');
-        if (slotVal) slotVal.textContent = active ? 'Patin' : 'Phẳng';
-        return;
-      }
       btn.textContent = active
         ? 'Bánh Xe Patin: BẬT (Đang Mang Bánh)'
         : 'Bánh Xe Patin: TẮT (Chân Phẳng)';
@@ -6161,14 +6131,16 @@ export function initUi() {
       btn.style.borderColor = active ? 'rgba(251, 191, 36, 0.72)' : 'rgba(251, 191, 36, 0.4)';
       btn.style.color = active ? '#fef08a' : '#fde68a';
     });
+    syncStudioCostumeActiveUi();
   };
   syncRollersToggleUi();
   window.addEventListener('microduck-rollers-changed', syncRollersToggleUi);
 
   window.addEventListener('duck-disable-rollers-for-thrusters', () => {
     if (!appState.microduckRollersMode) return;
-    const rollerBtn = document.querySelector<HTMLButtonElement>('[data-rl-toggle-rollers="1"]');
-    rollerBtn?.click();
+    void setMicroDuckRollersMode(false).then(() => {
+      syncRollersToggleUi();
+    });
   });
 
   document.addEventListener('click', (ev) => {
@@ -6613,10 +6585,6 @@ export function initUi() {
       triggerBlackHoleTeleport();
     });
   }
-  btnActHat?.addEventListener('click', () => {
-    clearTemporaryAccessoryTimer();
-    equipAccessory3D('cycle', true);
-  });
   btnActBeat?.addEventListener('click', () => {
     triggerManualBeatDance();
   });
@@ -8722,92 +8690,10 @@ export function initUi() {
     }
   });
 
-  const applyCostumePreset = (accId: AccessoryType) => {
-    clearTemporaryAccessoryTimer();
-    equipAccessory3D(accId, true);
-    syncStudioCostumeActiveUi();
-    void saveStudioConfigToSqlite();
-    if (accId === 'none') {
-      requestAnimationFrame(() => {
-        triggerSkinFlashSpin({
-          label: 'gỡ trang phục',
-          accentHex: appState.duckAccentColor || '#38bdf8',
-        });
-      });
-    }
-  };
-
-  document.getElementById('btn-costume-captain')?.addEventListener('click', () => {
-    applyCostumePreset('captain_america');
-  });
-  document.getElementById('btn-costume-thor')?.addEventListener('click', () => {
-    applyCostumePreset('thor');
-  });
-  document.getElementById('btn-costume-spiderman')?.addEventListener('click', () => {
-    applyCostumePreset('spiderman');
-  });
-  document.getElementById('btn-costume-ironman')?.addEventListener('click', () => {
-    applyCostumePreset('ironman');
-  });
-  document.getElementById('btn-costume-santa')?.addEventListener('click', () => {
-    applyCostumePreset('santa_claus');
-  });
-  document.getElementById('btn-costume-none')?.addEventListener('click', () => {
-    applyCostumePreset('none');
-  });
-
-  const headGrid = document.getElementById('studio-accessories-head-grid');
-  const backGrid = document.getElementById('studio-accessories-back-grid');
-  const mountAccButtons = (container: HTMLElement | null, slot: 'head' | 'back') => {
-    if (!container) return;
-    container.innerHTML = '';
-    for (const item of ACCESSORY_CATALOG.filter((x) => x.category === 'accessory' && x.slot === slot)) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'action-btn studio-acc-btn';
-      btn.dataset.equipAccessory = item.id;
-      btn.textContent = item.tag ? `${item.shortLabel} (${item.tag})` : item.shortLabel;
-      btn.title = `${item.label} — Bấm lại để tháo`;
-      btn.addEventListener('click', () => {
-        clearTemporaryAccessoryTimer();
-        toggleAccessorySlot3D(item.id, true);
-        syncStudioCostumeActiveUi();
-        void saveStudioConfigToSqlite();
-      });
-      container.appendChild(btn);
-    }
-  };
-  mountAccButtons(headGrid, 'head');
-  mountAccButtons(backGrid, 'back');
-
-  document.getElementById('btn-slot-clear-head')?.addEventListener('click', () => {
-    clearTemporaryAccessoryTimer();
-    clearAccessorySlot3D('head', true);
-    syncStudioCostumeActiveUi();
-    void saveStudioConfigToSqlite();
-  });
-  document.getElementById('btn-slot-clear-back')?.addEventListener('click', () => {
-    clearTemporaryAccessoryTimer();
-    clearAccessorySlot3D('back', true);
-    syncStudioCostumeActiveUi();
-    void saveStudioConfigToSqlite();
-  });
-
   syncStudioCostumeActiveUi();
 
   window.addEventListener('duck-accessory-changed', () => {
     syncStudioCostumeActiveUi();
-  });
-
-  document.getElementById('btn-cfg-open-anim-manager')?.addEventListener('click', () => {
-    toggleStudioModal(false);
-    toggleCharacterStudioModal(false);
-    window.dispatchEvent(new CustomEvent('duck-open-anim-manager', { detail: { tab: 'bind' } }));
-  });
-
-  document.getElementById('btn-cfg-reset-anim-bindings')?.addEventListener('click', () => {
-    resetBindingsToDefault();
-    speakMessage('[SYSTEM CONFIG] Đã đồng bộ & khôi phục toàn bộ quy tắc hoạt ảnh 3D mặc định!');
   });
 
   btnLoadUrl.addEventListener('click', () => {
@@ -8985,19 +8871,23 @@ export function initUi() {
     if (studioTabLlm) studioTabLlm.style.display = tab === 'llm' ? 'block' : 'none';
     if (tab === 'llm') {
       void refreshStudioLlmUi();
-    } else if (tab === 'system') {
-      updateStudioWeatherPreviewUi();
     }
     syncHitboxToRust(true);
   };
-  const switchCharacterStudioTab = (tab: 'avatar' | 'physics') => {
+  const switchCharacterStudioTab = (tab: 'avatar' | 'effects' | 'physics') => {
+    const effectsTabBtn = document.getElementById('tab-btn-studio-effects');
+    const effectsTabPane = document.getElementById('studio-tab-effects');
     if (tabBtnStudioAvatar) tabBtnStudioAvatar.classList.toggle('active', tab === 'avatar');
+    if (effectsTabBtn) effectsTabBtn.classList.toggle('active', tab === 'effects');
     if (tabBtnStudioPhysics) tabBtnStudioPhysics.classList.toggle('active', tab === 'physics');
     if (studioTabAvatar) studioTabAvatar.style.display = tab === 'avatar' ? 'block' : 'none';
+    if (effectsTabPane) effectsTabPane.style.display = tab === 'effects' ? 'block' : 'none';
     if (studioTabPhysics) studioTabPhysics.style.display = tab === 'physics' ? 'block' : 'none';
     if (tab === 'avatar') {
       syncStudioAvatarActiveUi();
       syncStudioCostumeActiveUi();
+    } else if (tab === 'effects') {
+      updateStudioWeatherPreviewUi();
     }
     syncHitboxToRust(true);
   };
@@ -9056,6 +8946,7 @@ export function initUi() {
   tabBtnStudioSystem?.addEventListener('click', () => switchStudioTab('system'));
   document.getElementById('tab-btn-studio-dock')?.addEventListener('click', () => switchStudioTab('dock'));
   tabBtnStudioAvatar?.addEventListener('click', () => switchCharacterStudioTab('avatar'));
+  document.getElementById('tab-btn-studio-effects')?.addEventListener('click', () => switchCharacterStudioTab('effects'));
   tabBtnStudioPhysics?.addEventListener('click', () => switchCharacterStudioTab('physics'));
   tabBtnStudioLlm?.addEventListener('click', () => switchStudioTab('llm'));
 

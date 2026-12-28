@@ -1,0 +1,671 @@
+/* ============================================================================
+ * settings-studio.css - Modern UI/UX for #studio-panel (3 tabs: Hệ Thống, Thanh Dock, AI Engine)
+ * Supports both Dark Mode and Light Mode (body.app-theme-light)
+ * ============================================================================ */
+
+#studio-panel {
+  width: min(560px, calc(100vw - 24px)) !important;
+  max-height: min(710px, calc(100vh - 54px)) !important;
+  padding: 12px 14px 14px !important;
+  gap: 8px;
+}
+
+#studio-panel > .panel-header {
+  padding: 10px 12px !important;
+  border-radius: 14px !important;
+  margin-bottom: 0 !important;
+  position: sticky;
+  top: 0;
+  z-index: 16;
+}
+
+#studio-panel .stg-header-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(99, 102, 241, 0.18);
+  border: 1px solid rgba(129, 140, 248, 0.36);
+  color: #a5b4fc;
+  flex-shrink: 0;
+}
+
+#studio-panel .studio-tabs-bar {
+  display: grid !important;
+  grid-template-columns: repeat(3, 1fr) !important;
+  gap: 5px !important;
+  padding: 4px !important;
+  border-radius: 13px !important;
+  margin-bottom: 0 !important;
+  position: static !important;
+}
+
+#studio-panel .studio-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 10px !important;
+  border-radius: 9px !important;
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  border: 1px solid transparent;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+#studio-panel .studio-tab-btn.active {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.24), rgba(99, 102, 241, 0.24)) !important;
+  border-color: rgba(125, 211, 252, 0.45) !important;
+  color: #f8fafc !important;
+  box-shadow: 0 2px 8px rgba(2, 6, 23, 0.28);
+}
+
+#studio-panel .studio-lookup {
+  position: static !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: 6px !important;
+}
+
+#studio-panel .studio-lookup input {
+  padding: 7px 11px !important;
+  font-size: 11.5px !important;
+  border-radius: 10px !important;
+}
+
+#studio-panel .studio-lookup button {
+  padding: 7px 11px !important;
+  font-size: 11px !important;
+  border-radius: 10px !important;
+}
+
+#studio-panel .studio-tab-pane {
+  padding: 2px 2px 4px !important;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* Clean Section Cards */
+#studio-panel .studio-section.stg-card {
+  padding: 13px 14px !important;
+  border-radius: 14px !important;
+  margin-bottom: 10px !important;
+  background: rgba(15, 23, 42, 0.56) !important;
+  border: 1px solid rgba(148, 163, 184, 0.17) !important;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#studio-panel .studio-section.stg-card:last-child {
+  margin-bottom: 0 !important;
+}
+
+.stg-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.stg-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stg-card-ico {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #7dd3fc;
+}
+
+.stg-card-ico.is-amber {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(251, 191, 36, 0.32);
+  color: #fbbf24;
+}
+
+.stg-card-ico.is-emerald {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: rgba(52, 211, 153, 0.32);
+  color: #34d399;
+}
+
+.stg-card-ico.is-violet {
+  background: rgba(139, 92, 246, 0.16);
+  border-color: rgba(167, 139, 250, 0.34);
+  color: #c4b5fd;
+}
+
+.stg-card-ico.is-rose {
+  background: rgba(244, 63, 94, 0.14);
+  border-color: rgba(251, 113, 133, 0.32);
+  color: #fda4af;
+}
+
+.stg-card-title {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #f1f5f9;
+  line-height: 1.25;
+}
+
+.stg-card-sub {
+  font-size: 10.5px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.stg-subblock {
+  padding: 9px 10px;
+  border-radius: 11px;
+  background: rgba(2, 6, 23, 0.36);
+  border: 1px solid rgba(148, 163, 184, 0.13);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* Pure CSS Modern Toggle Switches for all checkboxes in #studio-panel */
+#studio-panel .toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  margin-bottom: 0 !important;
+  cursor: pointer;
+  transition: background 0.14s ease;
+  font-size: 11.5px;
+  color: #e2e8f0;
+}
+
+#studio-panel .toggle-row:hover {
+  background: rgba(148, 163, 184, 0.08);
+}
+
+#studio-panel .toggle-row input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(71, 85, 105, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+
+#studio-panel .toggle-row input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #f8fafc;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#studio-panel .toggle-row input[type='checkbox']:checked {
+  background: linear-gradient(135deg, #0ea5e9, #38bdf8);
+  border-color: rgba(125, 211, 252, 0.85);
+}
+
+#studio-panel .toggle-row input[type='checkbox']:checked::after {
+  transform: translateX(16px);
+}
+
+/* System Tab Grids & Action Chips */
+.stg-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.stg-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.stg-inline-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.32);
+  border: 1px solid rgba(148, 163, 184, 0.12);
+}
+
+.stg-inline-field > span {
+  font-size: 11.5px;
+  color: #cbd5e1;
+  white-space: nowrap;
+}
+
+.stg-inline-field select {
+  max-width: 230px;
+}
+
+.stg-metric-box {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.36);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.stg-metric-lbl {
+  font-size: 11px;
+  font-weight: 600;
+  color: #cbd5e1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.stg-metric-unit {
+  font-size: 10px;
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+/* Radar Schedule Rows */
+.stg-radar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#studio-panel .cfg-schedule-row {
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) 68px 82px !important;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 0 !important;
+  padding: 5px 8px;
+  border-radius: 9px;
+  background: rgba(2, 6, 23, 0.28);
+  border: 1px solid rgba(148, 163, 184, 0.1);
+}
+
+#studio-panel .cfg-eng-highlight-box {
+  padding: 9px 10px !important;
+  border-radius: 11px !important;
+  background: rgba(124, 58, 237, 0.14) !important;
+  border: 1px solid rgba(167, 139, 250, 0.34) !important;
+  margin-bottom: 2px;
+}
+
+#studio-panel .cfg-eng-highlight-box .cfg-schedule-row {
+  padding: 0 !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+#studio-panel .cfg-schedule-row input[type='number'] {
+  text-align: center;
+  padding: 5px 6px !important;
+}
+
+/* ============================================================================
+ * TAB 2: DOCK BUILDER UI/UX (Live Preview + Presets + Grouped Controls)
+ * ============================================================================ */
+.stg-dock-preview-box {
+  padding: 10px 10px 9px;
+  border-radius: 12px;
+  background: linear-gradient(145deg, rgba(15, 23, 42, 0.85), rgba(30, 41, 59, 0.55));
+  border: 1px solid rgba(56, 189, 248, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.stg-dock-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: #94a3b8;
+}
+
+.stg-dock-preview-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 7px 9px;
+  border-radius: 999px;
+  background: rgba(2, 6, 23, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  min-height: 36px;
+}
+
+.stg-dock-wing {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.stg-dock-orb {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #38bdf8, #6366f1);
+  color: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+  flex-shrink: 0;
+}
+
+.stg-dock-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.26);
+  background: rgba(30, 41, 59, 0.85);
+  color: #e2e8f0;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.12s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.stg-dock-chip:hover {
+  transform: translateY(-1px);
+  border-color: rgba(56, 189, 248, 0.68);
+  background: rgba(14, 165, 233, 0.22);
+  color: #ffffff;
+}
+
+.stg-dock-chip.is-folder {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(16, 185, 129, 0.16);
+  color: #a7f3d0;
+}
+
+.stg-dock-chip-cnt {
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.28);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.stg-dock-presets-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.stg-dock-preset-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.56);
+  color: #e2e8f0;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.stg-dock-preset-btn:hover {
+  border-color: rgba(56, 189, 248, 0.55);
+  background: rgba(30, 41, 59, 0.78);
+}
+
+.stg-dock-preset-name {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stg-dock-preset-desc {
+  font-size: 9.5px;
+  color: #94a3b8;
+  line-height: 1.25;
+}
+
+.stg-dock-group-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 2px;
+  margin-top: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #94a3b8;
+}
+
+.stg-dock-group-hdr:first-child {
+  margin-top: 0;
+}
+
+#studio-panel .studio-dock-cfg-list {
+  max-height: 360px !important;
+  gap: 5px !important;
+  padding-right: 3px;
+}
+
+#studio-panel .studio-dock-cfg-row {
+  padding: 7px 9px !important;
+  border-radius: 10px !important;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+#studio-panel .studio-dock-cfg-row:hover {
+  border-color: rgba(56, 189, 248, 0.42) !important;
+  background: rgba(30, 41, 59, 0.65) !important;
+}
+
+#studio-panel .studio-dock-cfg-row.is-flash {
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.25);
+}
+
+#studio-panel .studio-dock-cfg-row.is-hidden-row {
+  opacity: 0.72;
+}
+
+#studio-panel .studio-dock-cfg-select {
+  width: 148px !important;
+  font-size: 11px !important;
+  padding: 5px 7px !important;
+  border-radius: 8px !important;
+}
+
+.studio-dock-cfg-eye {
+  width: 24px !important;
+  height: 24px !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  border-radius: 7px !important;
+  color: #94a3b8;
+}
+
+.studio-dock-cfg-eye.is-visible {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.36) !important;
+  background: rgba(14, 165, 233, 0.12) !important;
+}
+
+.studio-dock-cfg-eye:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* ============================================================================
+ * TAB 3: AI ENGINE FORM POLISH
+ * ============================================================================ */
+.stg-ai-form-row {
+  display: grid;
+  grid-template-columns: 145px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.stg-ai-model-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 130px;
+  gap: 6px;
+}
+
+.stg-ai-strategy-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.stg-ai-strategy-row select {
+  flex: 1;
+  min-width: 180px;
+}
+
+.stg-env-details {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(2, 6, 23, 0.32);
+  border: 1px dashed rgba(148, 163, 184, 0.24);
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+.stg-env-details summary {
+  cursor: pointer;
+  color: #cbd5e1;
+  font-weight: 600;
+  user-select: none;
+}
+
+.stg-env-details[open] summary {
+  margin-bottom: 8px;
+}
+
+/* ============================================================================
+ * LIGHT MODE OVERRIDES FOR #studio-panel
+ * ============================================================================ */
+body.app-theme-light #studio-panel .studio-section.stg-card {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border-color: rgba(15, 23, 42, 0.11) !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+
+body.app-theme-light #studio-panel .studio-tab-btn.active {
+  background: #ffffff !important;
+  border-color: rgba(14, 165, 233, 0.42) !important;
+  color: #0369a1 !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08);
+}
+
+body.app-theme-light #studio-panel .stg-card-title {
+  color: #0f172a;
+}
+
+body.app-theme-light #studio-panel .stg-card-sub,
+body.app-theme-light #studio-panel .stg-metric-unit,
+body.app-theme-light #studio-panel .stg-dock-preset-desc,
+body.app-theme-light #studio-panel .stg-dock-preview-head,
+body.app-theme-light #studio-panel .stg-dock-group-hdr {
+  color: #64748b;
+}
+
+body.app-theme-light #studio-panel .stg-subblock,
+body.app-theme-light #studio-panel .stg-inline-field,
+body.app-theme-light #studio-panel .stg-metric-box,
+body.app-theme-light #studio-panel .cfg-schedule-row,
+body.app-theme-light #studio-panel .stg-env-details {
+  background: rgba(241, 245, 249, 0.85) !important;
+  border-color: rgba(15, 23, 42, 0.09) !important;
+}
+
+body.app-theme-light #studio-panel .toggle-row,
+body.app-theme-light #studio-panel .stg-inline-field > span,
+body.app-theme-light #studio-panel .stg-metric-lbl,
+body.app-theme-light #studio-panel .stg-env-details summary {
+  color: #1e293b !important;
+}
+
+body.app-theme-light #studio-panel .toggle-row input[type='checkbox'] {
+  background: #cbd5e1;
+  border-color: #94a3b8;
+}
+
+body.app-theme-light #studio-panel .cfg-eng-highlight-box {
+  background: rgba(139, 92, 246, 0.09) !important;
+  border-color: rgba(124, 58, 237, 0.28) !important;
+}
+
+body.app-theme-light #studio-panel .stg-dock-preview-box {
+  background: linear-gradient(145deg, #f8fafc, #eef2ff);
+  border-color: rgba(14, 165, 233, 0.25);
+}
+
+body.app-theme-light #studio-panel .stg-dock-preview-bar {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+}
+
+body.app-theme-light #studio-panel .stg-dock-chip {
+  background: #f1f5f9;
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #1e293b;
+}
+
+body.app-theme-light #studio-panel .stg-dock-chip.is-folder {
+  background: #d1fae5;
+  border-color: rgba(5, 150, 105, 0.35);
+  color: #065f46;
+}
+
+body.app-theme-light #studio-panel .stg-dock-preset-btn {
+  background: #f8fafc;
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+body.app-theme-light #studio-panel .stg-dock-preset-btn:hover {
+  background: #eff6ff;
+  border-color: rgba(37, 99, 235, 0.4);
+}

@@ -334,7 +334,7 @@ export const EXTRA_LESSON_FORMULA_COMPENDIUM: Record<string, MathFormulaEntry[]>
     { name: 'Nghịch đảo modulo bằng Fermat nhỏ', tex: 'a^{-1} \\equiv a^{p - 2} \\pmod p \\quad (p \\nmid a)', level: 'olympiad' },
   ],
   'g7-alg-direct-prop': [
-    { name: 'Tính chất dãy tỉ số bằng nhau', tex: '\\frac{y_1}{x_1} = \\frac{y_2}{x_2} = \\cdots = k = \\frac{y_1 + y_2}{x_1 + x_2}' },
+    { name: 'Dãy tỉ số theo hệ số tỉ lệ thuận', tex: '\\frac{y_1}{x_1} = \\frac{y_2}{x_2} = \\cdots = k = \\frac{y_1 + y_2}{x_1 + x_2}' },
     { name: 'Tỉ số hai giá trị tương ứng', tex: '\\frac{y_1}{y_2} = \\frac{x_1}{x_2}' },
     { name: 'Đồ thị tỉ lệ thuận qua gốc tọa độ', tex: 'y = kx \\text{ đi qua } O(0; 0) \\text{ và } A(1; k)' },
   ],
