@@ -1,3 +1,4 @@
+import { everydayContrasts } from './everydayContrasts';
 import type { GrammarLessonItem, GrammarQuizItem } from './types';
 
 type Example = { en:string; vi:string; focus:string };
@@ -105,8 +106,8 @@ live/leave|We [live] near the station.|Chúng tôi sống gần nhà ga.|We [lea
 full/fool|The room is [full].|Phòng đã đầy.|Do not [fool] yourself.|Đừng tự lừa mình.|Full đọc /fʊl/ với nguyên âm lỏng hơn. Fool đọc /fuːl/. Cả hai đều kết thúc bằng /l/.|Fool có thể làm danh từ hoặc động từ. Dùng full of khi mô tả vật chứa đầy thứ gì.|The room is full of peoples.
 ship/sheep|The [ship] reached the port.|Con tàu đã tới cảng.|The [sheep] crossed the field.|Con cừu băng qua cánh đồng.|Ship /ʃɪp/ và sheep /ʃiːp/ khác nguyên âm. So cả vị trí lưỡi lẫn độ dài.|Số nhiều của sheep vẫn là sheep, còn ships có đuôi /s/.|Two sheeps crossed the field.`;
 export const wordPairs = new Map<string,Comparison>();
-export const vocabularyLessons:GrammarLessonItem[]=lexical.split('\n').map((line,index)=>{
-  const [words,...data]=line.split('|');
+const legacyRows = lexical.split('\n').map(line=>line.split('|'));
+export const vocabularyLessons:GrammarLessonItem[]=[...legacyRows,...everydayContrasts].map(([words,...data],index)=>{
   const id='usage-'+words.split('/').join('-');
   const entry=pair(data);
   comparisons.set(id,entry);
@@ -123,8 +124,8 @@ export const vocabularyLessons:GrammarLessonItem[]=lexical.split('\n').map((line
     'I saw an advertisement for a course.','We live near the station.','The room is full of people.',
     'Two sheep crossed the field.'
   ];
-  const correction=repairs[index];
-  const reason=[
+  const correction=data[7] ?? repairs[index];
+  const reason=data[8] ?? [
     'Dùng borrow khi chủ ngữ nhận bút từ người khác.', 'Tell nhận tân ngữ us trực tiếp.',
     'Khi nói về khả năng sử dụng ngôn ngữ, cụm chuẩn là speak English.', 'Sau an cần danh từ effect mang nghĩa tác động.',
     'Economic growth là tăng trưởng kinh tế.', 'Thêm to trước đối tượng lắng nghe.',
@@ -137,7 +138,9 @@ export const vocabularyLessons:GrammarLessonItem[]=lexical.split('\n').map((line
     'Sheep giữ nguyên ở số nhiều.'
   ][index];
   return {
-    id,order:69+index,category:'pronunciation_vocab',level:[0,1,2,5,6,9,12,13,14,18,19,20].includes(index)?'A1-A2':'B1-B2',
+    id,order:69+index,category:'pronunciation_vocab',
+    level:everydayContrasts[index-legacyRows.length]?.[10] ??
+      ([0,1,2,5,6,9,12,13,14,18,19,20].includes(index)?'A1-A2':'B1-B2'),
     title:words.split('/').join(' · '),subtitle:why,textbookRef:'English Studio',
     studyMethod:['Nghe từng câu rồi thử nói lại mà không nhìn chữ.', 'Thay chủ ngữ hoặc thời gian và giải thích vì sao bạn chọn từ đó.'],
     coreFormulas:[left,right].map((s,i)=>({label:i?'Cách dùng thứ hai':'Cách dùng thứ nhất',structure:s.focus,exampleEn:s.en,exampleVi:s.vi})),

@@ -1,0 +1,876 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>skyDuck</title>
+<style>
+  :root {
+    --pill-bg-top: rgba(31, 33, 40, 0.96);
+    --pill-bg-bot: rgba(20, 21, 26, 0.97);
+    --card-bg: rgba(20, 21, 26, 0.95);
+    --rim: rgba(255, 255, 255, 0.11);
+    --rim-soft: rgba(255, 255, 255, 0.07);
+    --text: #f5f7fa;
+    --muted: #a1a8b6;
+    --dim: #6f7787;
+    --accent: #38bdf8;
+    --status-color: #22c55e;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: transparent !important;
+    overflow: hidden;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+  }
+
+  .root {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    padding: 10px 14px 8px;
+    gap: 8px;
+  }
+
+  /* =========================================================
+     Floating Skydive Chat Thread Card
+     ========================================================= */
+  .chat-card {
+    width: 100%;
+    max-width: 668px;
+    background: var(--card-bg);
+    border: 1px solid var(--rim);
+    border-radius: 20px;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: slideUp 0.18s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .chat-card.hidden { display: none; }
+
+  @keyframes slideUp {
+    from { opacity: 0; transform: translateY(8px) scale(0.985); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+
+  .chat-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 14px 8px;
+    border-bottom: 1px solid var(--rim-soft);
+    background: rgba(255, 255, 255, 0.02);
+  }
+  .chat-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .chat-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-color);
+    box-shadow: 0 0 8px var(--status-color);
+  }
+  .head-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #93c5fd;
+    background: rgba(56, 189, 248, 0.12);
+    border: 1px solid rgba(56, 189, 248, 0.24);
+    padding: 1px 7px;
+    border-radius: 999px;
+  }
+  .chat-head-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .tiny-btn {
+    border: none;
+    background: transparent;
+    color: var(--dim);
+    width: 24px;
+    height: 24px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s;
+  }
+  .tiny-btn:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text);
+  }
+
+  .chat-list {
+    padding: 10px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    max-height: 214px;
+    overflow-y: auto;
+    user-select: text;
+  }
+  .chat-list::-webkit-scrollbar { width: 5px; }
+  .chat-list::-webkit-scrollbar-track { background: transparent; }
+  .chat-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); border-radius: 999px; }
+
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg-row.user { align-items: flex-end; }
+  .msg-row.ai   { align-items: flex-start; }
+
+  .msg-bubble {
+    max-width: 88%;
+    font-size: 13px;
+    line-height: 1.48;
+    padding: 8px 12px;
+    border-radius: 14px;
+    word-break: break-word;
+    white-space: pre-wrap;
+    user-select: text;
+  }
+  .msg-row.user .msg-bubble {
+    background: rgba(255, 255, 255, 0.09);
+    color: #f8fafc;
+    border-bottom-right-radius: 5px;
+  }
+  .msg-row.ai .msg-bubble {
+    background: rgba(255, 255, 255, 0.035);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: #eef2f6;
+    border-bottom-left-radius: 5px;
+  }
+  .msg-row.system .msg-bubble {
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.18);
+    color: #bae6fd;
+    font-size: 12px;
+    padding: 6px 11px;
+  }
+
+  .step-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-width: 92%;
+  }
+  .step-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    color: #cbd5e1;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    padding: 2px 8px;
+    border-radius: 999px;
+  }
+  .step-chip .sdot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #38bdf8;
+  }
+
+  /* =========================================================
+     Handoff / Confirmation Floating Glass Pill
+     ========================================================= */
+  .prompt-bar {
+    width: 100%;
+    max-width: 668px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px 9px 16px;
+    border-radius: 999px;
+    background: rgba(18, 28, 42, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48);
+    animation: slideUp 0.16s ease-out;
+  }
+  .prompt-bar.confirm {
+    background: rgba(34, 24, 12, 0.96);
+    border-color: rgba(245, 158, 11, 0.65);
+  }
+  .prompt-bar.hidden { display: none; }
+
+  .prompt-text {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .prompt-btns {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .pill-btn {
+    border: none;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.1s, filter 0.14s;
+  }
+  .pill-btn:active { transform: scale(0.96); }
+  .pill-btn.primary { background: #0284c7; color: #fff; }
+  .pill-btn.primary:hover { filter: brightness(1.14); }
+  .prompt-bar.confirm .pill-btn.primary { background: #16a34a; }
+  .pill-btn.cancel { background: rgba(255, 255, 255, 0.1); color: #e2e8f0; }
+  .pill-btn.cancel:hover { background: rgba(239, 68, 68, 0.78); color: #fff; }
+
+  /* =========================================================
+     Main Floating Skydive Obsidian Pill Bar
+     ========================================================= */
+  .hud-shell {
+    width: 100%;
+    max-width: 668px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .hud-pill {
+    width: 100%;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px 0 14px;
+    border-radius: 999px;
+    background: linear-gradient(180deg, var(--pill-bg-top), var(--pill-bg-bot));
+    border: 1px solid var(--rim);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.56),
+      0 2px 6px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .hud-pill.focused {
+    border-color: rgba(255, 255, 255, 0.22);
+  }
+  .hud-pill.busy {
+    border-color: rgba(56, 189, 248, 0.55);
+    box-shadow:
+      0 14px 36px rgba(0, 0, 0, 0.56),
+      0 0 18px rgba(56, 189, 248, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+
+  .drag-handle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: grab;
+    padding: 6px 4px 6px 0;
+    flex-shrink: 0;
+  }
+  .drag-handle:active { cursor: grabbing; }
+
+  .orb {
+    position: relative;
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .orb::before {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: 50%;
+    background: var(--status-color);
+    opacity: 0.22;
+    animation: orbBreath 2.4s ease-in-out infinite;
+  }
+  .orb-core {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--status-color);
+    box-shadow: 0 0 8px var(--status-color);
+    position: relative;
+  }
+  .hud-pill.busy .orb::before {
+    animation-duration: 0.95s;
+    opacity: 0.38;
+  }
+  @keyframes orbBreath {
+    0%, 100% { transform: scale(0.85); opacity: 0.18; }
+    50%      { transform: scale(1.25); opacity: 0.38; }
+  }
+
+  .status-lbl {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--muted);
+    max-width: 68px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .divider {
+    width: 1px;
+    height: 20px;
+    background: rgba(255, 255, 255, 0.09);
+    flex-shrink: 0;
+  }
+
+  .cmd-input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 13.5px;
+    line-height: 1.3;
+    user-select: text;
+  }
+  .cmd-input::placeholder { color: var(--dim); }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+  }
+
+  .brain-chip {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.06);
+    color: #dbeafe;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: background 0.14s, border-color 0.14s;
+  }
+  .brain-chip:hover {
+    background: rgba(255, 255, 255, 0.12);
+    border-color: rgba(255, 255, 255, 0.2);
+  }
+  .brain-chip.smart {
+    background: rgba(56, 189, 248, 0.14);
+    border-color: rgba(56, 189, 248, 0.34);
+    color: #7dd3fc;
+  }
+  .brain-chip.pro {
+    background: rgba(167, 139, 250, 0.16);
+    border-color: rgba(167, 139, 250, 0.4);
+    color: #ddd6fe;
+  }
+
+  .icon-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: none;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    position: relative;
+    transition: background 0.14s, color 0.14s, transform 0.1s;
+  }
+  .icon-btn:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: var(--text);
+  }
+  .icon-btn:active { transform: scale(0.94); }
+  .icon-btn.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: #7dd3fc;
+  }
+  .icon-btn.warn {
+    background: rgba(245, 158, 11, 0.22);
+    color: #fde047;
+  }
+  .icon-btn.danger:hover {
+    background: rgba(220, 38, 38, 0.85);
+    color: #fff;
+  }
+
+  /* Iconic ChatGPT white circular send button */
+  .send-btn {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: none;
+    background: #f8fafc;
+    color: #0f172a;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s, transform 0.1s;
+  }
+  .send-btn:hover { background: #ffffff; transform: scale(1.04); }
+  .send-btn:active { transform: scale(0.94); }
+  .send-btn.stop {
+    background: #f59e0b;
+    color: #18181b;
+  }
+  .send-btn.stop:hover { background: #fbbf24; }
+
+  .res-text {
+    font-family: "Consolas", monospace;
+    font-size: 9.5px;
+    font-weight: 700;
+  }
+
+  .unread-dot {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #38bdf8;
+    display: none;
+  }
+  .icon-btn.has-unread .unread-dot { display: block; }
+
+  .telemetry {
+    font-family: "Consolas", monospace;
+    font-size: 10.5px;
+    color: var(--dim);
+    background: rgba(16, 18, 23, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    padding: 2px 12px;
+    border-radius: 999px;
+    max-width: 92%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<div class="root" id="root">
+  <!-- Floating Skydive Chat Thread -->
+  <div class="chat-card hidden" id="chatCard">
+    <div class="chat-head">
+      <div class="chat-head-left">
+        <span class="chat-dot"></span>
+        <span>skyDuck</span>
+        <span class="head-badge" id="headBadge">2.5 Flash</span>
+      </div>
+      <div class="chat-head-actions">
+        <button class="tiny-btn" id="btnClearChat" title="Xóa lịch sử chat">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        </button>
+        <button class="tiny-btn" id="btnCollapseChat" title="Thu gọn khung chat">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="chat-list" id="chatList"></div>
+  </div>
+
+  <!-- Handoff / Confirmation Floating Pill -->
+  <div class="prompt-bar hidden" id="promptBar">
+    <div class="prompt-text" id="promptText"></div>
+    <div class="prompt-btns">
+      <button class="pill-btn primary" id="promptYes">Cho phép</button>
+      <button class="pill-btn cancel" id="promptNo">Hủy</button>
+    </div>
+  </div>
+
+  <!-- Main Floating Skydive Pill -->
+  <div class="hud-shell">
+    <div class="hud-pill" id="hudPill">
+      <div class="drag-handle" id="dragHandle" title="Kéo để di chuyển thanh điều khiển">
+        <span class="orb"><span class="orb-core"></span></span>
+        <span class="status-lbl" id="statusLbl">Sẵn sàng</span>
+      </div>
+
+      <span class="divider"></span>
+
+      <input
+        id="cmdInput"
+        class="cmd-input"
+        type="text"
+        autocomplete="off"
+        spellcheck="false"
+        placeholder="Hỏi skyDuck hoặc giao việc..."
+      />
+
+      <div class="controls">
+        <button class="brain-chip smart" id="btnBrain" title="Chuyển bộ não AI: 2.5 Flash (thông minh + nhanh) / 2.5 Pro (suy luận sâu) / Live (stream)">
+          <span id="brainLabel">2.5 Flash</span>
+        </button>
+
+        <button class="icon-btn" id="btnChatToggle" title="Mở / thu gọn khung chat">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+          <span class="unread-dot"></span>
+        </button>
+
+        <button class="icon-btn active" id="btnFocus" title="Tự focus ô chat khi xong lệnh">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/></svg>
+        </button>
+
+        <button class="icon-btn" id="btnRes" title="Đổi độ phân giải chụp: 1280px (HD) / 960px (Nhanh)">
+          <span class="res-text" id="resLabel">HD</span>
+        </button>
+
+        <button class="icon-btn" id="btnPause" title="Tạm dừng / Tiếp tục">
+          <svg id="iconPause" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+          <svg id="iconPlay" style="display:none" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+        </button>
+
+        <button class="send-btn" id="btnPrimary" title="Gửi lệnh (Enter)">
+          <svg id="iconSend" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="19" x2="12" y2="5"/><polyline points="5 12 12 5 19 12"/></svg>
+          <svg id="iconStop" style="display:none" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+        </button>
+
+        <button class="icon-btn danger" id="btnClose" title="Tắt skyDuck (Esc x2)">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="telemetry" id="telemetry">2.5-flash • gdi-dib+simd • Ctrl+Alt+Space: chat • Esc: hủy</div>
+  </div>
+</div>
+
+<script>
+  const sendIpc = (payload) => {
+    try { window.ipc.postMessage(JSON.stringify(payload)); } catch (_) {}
+  };
+
+  const els = {
+    hudPill: document.getElementById('hudPill'),
+    dragHandle: document.getElementById('dragHandle'),
+    statusLbl: document.getElementById('statusLbl'),
+    cmdInput: document.getElementById('cmdInput'),
+    btnBrain: document.getElementById('btnBrain'),
+    brainLabel: document.getElementById('brainLabel'),
+    headBadge: document.getElementById('headBadge'),
+    btnChatToggle: document.getElementById('btnChatToggle'),
+    btnFocus: document.getElementById('btnFocus'),
+    btnRes: document.getElementById('btnRes'),
+    resLabel: document.getElementById('resLabel'),
+    btnPause: document.getElementById('btnPause'),
+    iconPause: document.getElementById('iconPause'),
+    iconPlay: document.getElementById('iconPlay'),
+    btnPrimary: document.getElementById('btnPrimary'),
+    iconSend: document.getElementById('iconSend'),
+    iconStop: document.getElementById('iconStop'),
+    btnClose: document.getElementById('btnClose'),
+    chatCard: document.getElementById('chatCard'),
+    chatList: document.getElementById('chatList'),
+    btnClearChat: document.getElementById('btnClearChat'),
+    btnCollapseChat: document.getElementById('btnCollapseChat'),
+    promptBar: document.getElementById('promptBar'),
+    promptText: document.getElementById('promptText'),
+    promptYes: document.getElementById('promptYes'),
+    promptNo: document.getElementById('promptNo'),
+    telemetry: document.getElementById('telemetry'),
+  };
+
+  const state = {
+    busy: false,
+    paused: false,
+    autoFocus: true,
+    width: 1280,
+    brainIndex: 0, // 0: smart_flash, 1: smart_pro, 2: live
+    chatOpen: false,
+    promptOpen: false,
+    currentAiRow: null,
+    currentAiBubble: null,
+    currentStepChips: null,
+    lastHeight: 0,
+    baseTelemetry: '2.5-flash • gdi-dib+simd • Ctrl+Alt+Space: chat • Esc: hủy',
+  };
+
+  const BRAINS = [
+    { id: 'smart_flash', label: '2.5 Flash', cls: 'smart' },
+    { id: 'smart_pro',   label: '2.5 Pro',   cls: 'pro' },
+    { id: 'live',        label: 'Live',      cls: '' },
+  ];
+
+  function requestResize() {
+    requestAnimationFrame(() => {
+      let h = 92; // compact pill + telemetry + shadow
+      if (state.promptOpen) h += 58;
+      if (state.chatOpen) {
+        const cardH = Math.min(280, Math.max(96, els.chatCard.scrollHeight + 8));
+        h += cardH + 8;
+      }
+      if (h !== state.lastHeight) {
+        state.lastHeight = h;
+        sendIpc({ type: 'resize', height: h });
+      }
+    });
+  }
+
+  function setChatOpen(open) {
+    state.chatOpen = open;
+    els.chatCard.classList.toggle('hidden', !open);
+    els.btnChatToggle.classList.toggle('active', open);
+    if (open) {
+      els.btnChatToggle.classList.remove('has-unread');
+      els.chatList.scrollTop = els.chatList.scrollHeight;
+    }
+    requestResize();
+  }
+
+  function ensureAiMessage() {
+    if (!state.currentAiRow) {
+      const row = document.createElement('div');
+      row.className = 'msg-row ai';
+      const chips = document.createElement('div');
+      chips.className = 'step-chips';
+      const bubble = document.createElement('div');
+      bubble.className = 'msg-bubble';
+      bubble.style.display = 'none';
+      row.appendChild(chips);
+      row.appendChild(bubble);
+      els.chatList.appendChild(row);
+      state.currentAiRow = row;
+      state.currentStepChips = chips;
+      state.currentAiBubble = bubble;
+    }
+  }
+
+  function addUserMessage(text) {
+    state.currentAiRow = null;
+    state.currentAiBubble = null;
+    state.currentStepChips = null;
+    const row = document.createElement('div');
+    row.className = 'msg-row user';
+    const b = document.createElement('div');
+    b.className = 'msg-bubble';
+    b.textContent = text;
+    row.appendChild(b);
+    els.chatList.appendChild(row);
+    setChatOpen(true);
+    els.chatList.scrollTop = els.chatList.scrollHeight;
+    requestResize();
+  }
+
+  function addSystemNote(text) {
+    state.currentAiRow = null;
+    const row = document.createElement('div');
+    row.className = 'msg-row system';
+    const b = document.createElement('div');
+    b.className = 'msg-bubble';
+    b.textContent = text;
+    row.appendChild(b);
+    els.chatList.appendChild(row);
+    while (els.chatList.children.length > 30) els.chatList.removeChild(els.chatList.firstChild);
+    setChatOpen(true);
+    els.chatList.scrollTop = els.chatList.scrollHeight;
+    requestResize();
+  }
+
+  function submitCommand() {
+    const txt = els.cmdInput.value.trim();
+    if (!txt) return;
+    els.cmdInput.value = '';
+    addUserMessage(txt);
+    sendIpc({ type: 'submit', text: txt });
+  }
+
+  // Controls
+  els.cmdInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (!state.busy) submitCommand();
+    }
+  });
+  els.cmdInput.addEventListener('focus', () => els.hudPill.classList.add('focused'));
+  els.cmdInput.addEventListener('blur', () => els.hudPill.classList.remove('focused'));
+
+  els.dragHandle.addEventListener('mousedown', (e) => {
+    if (e.button === 0) sendIpc({ type: 'drag' });
+  });
+
+  els.btnPrimary.addEventListener('click', () => {
+    if (state.busy) sendIpc({ type: 'cancel' });
+    else submitCommand();
+  });
+
+  els.btnBrain.addEventListener('click', () => {
+    if (state.busy) return;
+    state.brainIndex = (state.brainIndex + 1) % BRAINS.length;
+    const b = BRAINS[state.brainIndex];
+    els.brainLabel.textContent = b.label;
+    els.headBadge.textContent = b.label;
+    els.btnBrain.className = 'brain-chip ' + b.cls;
+    sendIpc({ type: 'set_brain', mode: b.id });
+  });
+
+  els.btnChatToggle.addEventListener('click', () => setChatOpen(!state.chatOpen));
+  els.btnCollapseChat.addEventListener('click', () => setChatOpen(false));
+  els.btnClearChat.addEventListener('click', () => {
+    els.chatList.innerHTML = '';
+    state.currentAiRow = null;
+    sendIpc({ type: 'clear_history' });
+    setChatOpen(false);
+  });
+
+  els.btnFocus.addEventListener('click', () => {
+    state.autoFocus = !state.autoFocus;
+    els.btnFocus.classList.toggle('active', state.autoFocus);
+    sendIpc({ type: 'toggle_focus', enabled: state.autoFocus });
+  });
+
+  els.btnRes.addEventListener('click', () => {
+    state.width = state.width > 960 ? 960 : 1280;
+    els.resLabel.textContent = state.width <= 960 ? '960' : 'HD';
+    els.btnRes.classList.toggle('active', state.width <= 960);
+    sendIpc({ type: 'toggle_res', width: state.width });
+  });
+
+  els.btnPause.addEventListener('click', () => {
+    state.paused = !state.paused;
+    els.iconPause.style.display = state.paused ? 'none' : 'block';
+    els.iconPlay.style.display = state.paused ? 'block' : 'none';
+    els.btnPause.classList.toggle('warn', state.paused);
+    sendIpc({ type: 'toggle_pause', paused: state.paused });
+  });
+
+  els.btnClose.addEventListener('click', () => sendIpc({ type: 'exit' }));
+  els.promptYes.addEventListener('click', () => {
+    state.promptOpen = false;
+    els.promptBar.classList.add('hidden');
+    requestResize();
+    sendIpc({ type: 'prompt_decision', approved: true });
+  });
+  els.promptNo.addEventListener('click', () => {
+    state.promptOpen = false;
+    els.promptBar.classList.add('hidden');
+    requestResize();
+    sendIpc({ type: 'prompt_decision', approved: false });
+  });
+
+  // Hover tooltips in bottom micro telemetry bar
+  document.querySelectorAll('[title]').forEach((el) => {
+    const tip = el.getAttribute('title');
+    el.removeAttribute('title');
+    el.addEventListener('mouseenter', () => { els.telemetry.textContent = tip; });
+    el.addEventListener('mouseleave', () => { els.telemetry.textContent = state.baseTelemetry; });
+  });
+
+  // Bridge called from Rust backend
+  window.skyduck = {
+    setStatus(text, color) {
+      els.statusLbl.textContent = text;
+      document.documentElement.style.setProperty('--status-color', color);
+    },
+    setBusy(busy) {
+      state.busy = !!busy;
+      els.hudPill.classList.toggle('busy', state.busy);
+      els.btnPrimary.classList.toggle('stop', state.busy);
+      els.iconSend.style.display = state.busy ? 'none' : 'block';
+      els.iconStop.style.display = state.busy ? 'block' : 'none';
+      if (!state.busy) {
+        state.currentAiRow = null;
+      }
+    },
+    setBrain(mode) {
+      const idx = BRAINS.findIndex((b) => b.id === mode);
+      if (idx >= 0) {
+        state.brainIndex = idx;
+        const b = BRAINS[idx];
+        els.brainLabel.textContent = b.label;
+        els.headBadge.textContent = b.label;
+        els.btnBrain.className = 'brain-chip ' + b.cls;
+      }
+    },
+    setTelemetry(text) {
+      state.baseTelemetry = text;
+      els.telemetry.textContent = text;
+    },
+    pushAction(label) {
+      ensureAiMessage();
+      const chip = document.createElement('span');
+      chip.className = 'step-chip';
+      chip.innerHTML = '<span class="sdot"></span>' + label.replace(/</g, '&lt;');
+      state.currentStepChips.appendChild(chip);
+      if (!state.chatOpen) els.btnChatToggle.classList.add('has-unread');
+      els.chatList.scrollTop = els.chatList.scrollHeight;
+      requestResize();
+    },
+    appendReply(chunk) {
+      ensureAiMessage();
+      state.currentAiBubble.style.display = 'block';
+      state.currentAiBubble.textContent += chunk;
+      if (!state.chatOpen) setChatOpen(true);
+      els.chatList.scrollTop = els.chatList.scrollHeight;
+      requestResize();
+    },
+    showNote(text) {
+      addSystemNote(text);
+    },
+    showPrompt(isHandoff, message) {
+      state.promptOpen = true;
+      els.promptBar.classList.remove('hidden');
+      els.promptBar.classList.toggle('confirm', !isHandoff);
+      els.promptText.textContent = (isHandoff ? 'Cần bạn thao tác: ' : 'Xác nhận: ') + message;
+      els.promptYes.textContent = isHandoff ? 'Đã xong, tiếp tục' : 'Cho phép';
+      els.promptNo.textContent = isHandoff ? 'Hủy' : 'Hủy bỏ';
+      requestResize();
+    },
+    hidePrompt() {
+      state.promptOpen = false;
+      els.promptBar.classList.add('hidden');
+      requestResize();
+    },
+    focusInput() {
+      els.cmdInput.focus();
+      const len = els.cmdInput.value.length;
+      els.cmdInput.setSelectionRange(len, len);
+    },
+  };
+
+  requestResize();
+</script>
+</body>
+</html>

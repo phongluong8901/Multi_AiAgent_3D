@@ -1,0 +1,10 @@
+[package]
+name = "multi_physics_core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rapier3d = "0.22"
+crossbeam = "0.8" # Dùng để nhận sự kiện va chạm & lực tác động từ Rapier
+bevy = "0.14"
+bevy_egui = "0.29"

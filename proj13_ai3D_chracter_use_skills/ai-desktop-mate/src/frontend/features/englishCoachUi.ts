@@ -57,7 +57,7 @@ import {
   preloadExtraDialogues,
   preloadFlashcardsBank,
 } from './englishGrammar/offlineBanksLoader';
-import { buildThreeFlashcardExamples, preloadContexts, showWordNotes } from './englishGrammar/vocabExamplesEngine';
+import { buildThreeFlashcardExamples, contrastLessonId, preloadContexts, showWordNotes, wordPractice } from './englishGrammar/vocabExamplesEngine';
 import {
   formatPosLabelVi,
   normalizePosGroup,
@@ -578,20 +578,13 @@ function escapeHtmlSafe(s: string): string {
 }
 
 function formatExampleWithHighlightHtml(sentence: string, targetWord: string): string {
-  const safe = escapeHtmlSafe(sentence);
-  const w = (targetWord || '').trim();
-  if (!w || w.length < 2) return safe;
-  const escapedW = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const exactRe = new RegExp(`\\b(${escapedW}[a-z]*)\\b`, 'gi');
-  if (exactRe.test(safe)) {
-    return safe.replace(exactRe, '<mark class="eng-word-hl">$1</mark>');
-  }
-  if (w.length >= 5) {
-    const stem = w.slice(0, Math.max(4, w.length - 2)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const stemRe = new RegExp(`\\b(${stem}[a-z]*)\\b`, 'gi');
-    return safe.replace(stemRe, '<mark class="eng-word-hl">$1</mark>');
-  }
-  return safe;
+  const w = targetWord.trim();
+  if (!w) return escapeHtmlSafe(sentence);
+  const pattern = w.replace(/[.*+?^$(){}|[\]\\]/g, '\\$&');
+  const re = new RegExp("(?<![a-z'’\\-])("+pattern+")(?![a-z'’\\-])", 'gi');
+  return sentence.split(re).map((part,i)=>i%2
+    ? '<mark class="eng-word-hl">'+escapeHtmlSafe(part)+'</mark>'
+    : escapeHtmlSafe(part)).join('');
 }
 
 function extractQuickMeaningVi(item: EnglishVocabItem): string {
@@ -1401,11 +1394,28 @@ function renderWordExamples(item:EnglishVocabItem) {
   const examplesListEl = document.getElementById('eng-fc-examples-list');
   if (examplesListEl) {
     const threeEx = buildThreeFlashcardExamples(item);
+    const practice = wordPractice(item, threeEx);
+    const quick = document.getElementById('eng-fc-quick-ex');
+    if (quick) {
+      const example = practice.example;
+      quick.innerHTML = example ? '“' + formatExampleWithHighlightHtml(example.en, practice.gap?.answer || item.word) + '”' : '';
+      quick.style.display = example ? 'block' : 'none';
+    }
+    const single = document.getElementById('eng-practice-this');
+    if (single) single.textContent = practice.gap ? 'Điền từ vào câu' : 'Luyện từ này';
+    const compare = document.getElementById('eng-practice-contrast');
+    if (compare) {
+      const id = contrastLessonId(item.word);
+      const lesson = id && ENGLISH_GRAMMAR_LESSONS.find(l=>l.id===id);
+      compare.hidden = !lesson;
+      if (lesson) compare.textContent = 'Luyện phân biệt · '+lesson.quickDrills.length+' câu';
+    }
+    examplesListEl.classList.toggle('has-contrast', !!contrastLessonId(item.word));
     examplesListEl.innerHTML = '';
     const notes = document.getElementById('eng-word-notes');
     if(notes)showWordNotes(notes,item.word);
     const main=document.getElementById('btn-eng-fc-speak-ex') as HTMLButtonElement | null;
-    if(main)main.disabled=!threeEx.length;
+    if(main)main.disabled=!practice.example;
     if(!threeEx.length) examplesListEl.textContent='Chưa có câu mẫu trong kho. Bạn có thể tạo ví dụ theo nghĩa đang học.';
     threeEx.forEach((ex, idx) => {
       const card = document.createElement('div');
@@ -1452,7 +1462,9 @@ function renderWordExamples(item:EnglishVocabItem) {
 
       const enEl = document.createElement('div');
       enEl.className = 'eng-fc-ex-en';
-      enEl.innerHTML = formatExampleWithHighlightHtml(ex.en, item.word);
+      const focus = ex.tag.startsWith('Đối chiếu · ') ? ex.tag.slice('Đối chiếu · '.length)
+        : cloze(ex.en, item.word, item.part_of_speech)?.answer || item.word;
+      enEl.innerHTML = formatExampleWithHighlightHtml(ex.en, focus);
 
       const viEl = document.createElement('div');
       viEl.className = 'eng-fc-ex-vi';
@@ -1496,20 +1508,11 @@ function renderFlashcard(item: EnglishVocabItem, resetFlip = true, pushHistory =
   syncFrontQuickViUi();
   updateSm2AndMasteryUi(item);
 
-  const quickExEl = document.getElementById('eng-fc-quick-ex');
-  if (quickExEl) {
-    const exText = (item.example_en || '').trim();
-    if (exText) {
-      quickExEl.innerHTML = `&ldquo;${formatExampleWithHighlightHtml(exText, item.word)}&rdquo;`;
-      quickExEl.style.display = 'block';
-    } else {
-      quickExEl.style.display = 'none';
-    }
-  }
-
   setText('eng-fc-back-title', `${item.word} ${item.phonetic || ''}`.trim());
   setText('eng-fc-vi', item.meaning_vi || '(Chưa có nghĩa tiếng Việt — nhấn Dịch AI Sâu)');
-  setText('eng-fc-en', item.definition_en || 'Click AI Translate to inspect full English definition.');
+  setText('eng-fc-en', item.definition_en || '');
+  const definition=document.getElementById('eng-fc-en');
+  if (definition) definition.hidden=!item.definition_en?.trim();
   const feedback=document.getElementById('eng-usage-feedback');
   if(feedback)feedback.textContent='';
   renderWordExamples(item);
@@ -1658,7 +1661,7 @@ function renderSearchResults(items: EnglishVocabItem[], query: string) {
   if (items.length === 0) {
     const empty = document.createElement('div');
     empty.style.cssText = 'font-size: 11.5px; color: var(--eng-text-muted); padding: 6px 8px;';
-    empty.textContent = `Không thấy "${query}" trong MongoDB / Offline Deck. Nhấn "Dịch AI Sâu" hoặc gõ từ tiếng Anh chuẩn hơn.`;
+    empty.textContent = `Chưa có kết quả cho “${query}”. Thử kiểm tra chính tả hoặc bỏ bộ lọc.`;
     box.appendChild(empty);
     return;
   }
@@ -1679,6 +1682,7 @@ function renderSearchResults(items: EnglishVocabItem[], query: string) {
     row.appendChild(left);
     row.appendChild(right);
     row.addEventListener('click', () => {
+      ++searchRequestSeq;
       renderFlashcard(item, true);
       box.style.display = 'none';
       playEnglishVocabAudio(item, { slow: false });
@@ -1770,7 +1774,15 @@ async function handleDrawRandomCard() {
 async function handleSearchVocab(autoOpenFirst = false) {
   const input = document.getElementById('eng-search-input') as HTMLInputElement | null;
   const q = input?.value.trim() || '';
+  if (autoOpenFirst && searchDebounceTimer !== null) {
+    window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = null;
+  }
   const reqId = ++searchRequestSeq;
+  const hideSuggestions = () => {
+    const box = document.getElementById('eng-search-results');
+    if (box) box.style.display = 'none';
+  };
   if (!q) {
     renderSearchResults([], '');
     return;
@@ -1842,6 +1854,7 @@ async function handleSearchVocab(autoOpenFirst = false) {
     setFlashcardSpeedBadge(`[INSTANT • ${localMs}ms • ${localMatches.length} kết quả${dictTag}]`);
     renderSearchResults(localMatches.slice(0, 16), q);
     if (autoOpenFirst && localMatches[0].word.toLowerCase() === qLow) {
+      hideSuggestions();
       renderFlashcard(localMatches[0], true);
       playEnglishVocabAudio(localMatches[0], { slow: false });
       return;
@@ -1849,7 +1862,10 @@ async function handleSearchVocab(autoOpenFirst = false) {
   }
 
   // PHASE 2: Fast Client-Cached / Deduplicated Remote API Query (MongoDB + Dictionary API)
-  if (q.length < 2) return;
+  if (q.length < 2) {
+    if (!localMatches.length) renderSearchResults([],q);
+    return;
+  }
   const cacheKey = `${qLow}|${topicFilter}|${levelFilter}|${posFilter}`;
   let remoteResults: EnglishVocabItem[] = [];
   const cached = clientSearchCache.get(cacheKey);
@@ -1904,6 +1920,7 @@ async function handleSearchVocab(autoOpenFirst = false) {
     if (reqId !== searchRequestSeq) return;
     renderFlashcard(first, true);
     renderSearchResults(results, q);
+    if (first.word.toLowerCase()===qLow) hideSuggestions();
     return;
   }
   renderSearchResults(results, q);
@@ -2103,14 +2120,44 @@ function updateQuizScoreUi() {
       : `Điểm: 0/0 | Chuỗi: 0`;
 }
 
-let soundQueue: string[] = [];
+let practiceQueue: string[] = [];
+let pinnedWord: EnglishVocabItem | null = null;
+let quizExample: ReturnType<typeof wordPractice>['example'];
+function practiceCurrentCard(compare:boolean) {
+  const card = currentCard;
+  if (!card) return;
+  const id = contrastLessonId(card.word);
+  practiceQueue = [];
+  retryTarget = '';
+  quizTarget = null;
+  quizMode = compare ? 'grammar' : 'cloze';
+  if (compare) {
+    const lesson = ENGLISH_GRAMMAR_LESSONS.find(l=>l.id===id);
+    if (!lesson) return;
+    for (const id of ['eng-quiz-gr-level','eng-quiz-gr-cat']) {
+      const select = document.getElementById(id) as HTMLSelectElement | null;
+      if (select) select.value = 'all';
+    }
+    practiceQueue = lesson.quickDrills.map(d=>d.prompt);
+  } else {
+    pinnedWord = card;
+  }
+  document.querySelectorAll<HTMLElement>('#english-coach-modal [data-quiz-mode]').forEach(btn=>
+    btn.classList.toggle('active',btn.dataset.quizMode===quizMode));
+  setCoachTab('quiz');
+}
 let retryTarget = '';
 let questionVersion = 0;
 let clozeSolution = '';
 
 async function buildNextQuizQuestion() {
   const request = ++questionVersion;
-  const retry = retryTarget || (quizMode==='grammar' ? soundQueue.shift() : '') || '';
+  const pinned = pinnedWord;
+  pinnedWord = null;
+  quizExample = undefined;
+  currentQuizImages = [];
+  ++quizImageReqSeq;
+  const retry = retryTarget || (quizMode==='grammar' ? practiceQueue.shift() : '') || '';
   retryTarget = '';
   quizTarget = null;
   clozeSolution = '';
@@ -2230,6 +2277,11 @@ async function buildNextQuizQuestion() {
     pick = dueSrs[Math.floor(Math.random() * dueSrs.length)];
   }
   if (retry) pick = candidates.find(a=>a.word.toLowerCase()===retry.toLowerCase()) ?? pick;
+  if (pinned) pick = pinned;
+  if (quizMode==='cloze') {
+    await Promise.all([preloadContexts(),preloadExamplesBank()]);
+    if (request!==questionVersion) return;
+  }
   if (!pick.meaning_vi || pick.meaning_vi.toLowerCase() === pick.word.toLowerCase()) {
     pick = await translateEnglishItemToVi(pick, false).catch(() => pick);
   }
@@ -2242,8 +2294,14 @@ async function buildNextQuizQuestion() {
     promptEl.textContent = `Từ "${pick.word}" (${pick.phonetic || pick.part_of_speech}) có nghĩa tiếng Việt là gì?`;
     hintEl.textContent = pick.definition_en ? `Gợi ý EN: ${pick.definition_en}` : `Chủ đề: ${pick.topic}`;
 
+    const meanings = new Set([(pick.meaning_vi || pick.definition_en || pick.word).trim().toLowerCase()]);
     const distractors = candidates
-      .filter((c) => c.word.toLowerCase() !== pick.word.toLowerCase() && (c.meaning_vi || c.definition_en))
+      .filter(c=>{
+        const meaning=(c.meaning_vi || c.definition_en || '').trim().toLowerCase();
+        if (!meaning || meanings.has(meaning) || c.word.toLowerCase()===pick.word.toLowerCase()) return false;
+        meanings.add(meaning);
+        return true;
+      })
       .sort(() => Math.random() - 0.5)
       .slice(0, 3);
     const choices = [pick, ...distractors].sort(() => Math.random() - 0.5);
@@ -2330,11 +2388,12 @@ async function buildNextQuizQuestion() {
   } else if (quizMode === 'cloze') {
     optsEl.style.display = 'none';
     inputWrap.style.display = 'flex';
-    const gap = cloze(pick.example_en || '',pick.word,pick.part_of_speech);
+    const {gap,example}=wordPractice(pick);
+    quizExample=example;
     clozeSolution = gap?.answer || pick.word.trim().toLowerCase();
     quizAcceptedAnswers = new Set([clozeSolution]);
     promptEl.textContent = gap?.masked || 'Viết từ tiếng Anh theo nghĩa sau';
-    hintEl.textContent = [pick.meaning_vi || pick.definition_en, pick.part_of_speech,
+    hintEl.textContent = [(gap && example?.vi) || pick.meaning_vi || pick.definition_en, pick.part_of_speech,
       clozeSolution[0].toUpperCase() + '… (' + clozeSolution.length + ' ký tự)'].filter(Boolean).join(' · ');
     if (textInp) {
       textInp.value = '';
@@ -2389,9 +2448,22 @@ function finishQuizAttempt(isCorrect: boolean, target: EnglishVocabItem, clicked
   const fbEl = document.getElementById('eng-quiz-feedback');
   if (fbEl) {
     fbEl.style.display = 'block';
-    fbEl.textContent = isCorrect
-      ? `[CHÍNH XÁC] ${answer} ${target.phonetic || ''} = ${target.meaning_vi}. VD: "${target.example_en}"`
-      : `[CHƯA ĐÚNG] Đáp án là "${answer}" ${target.phonetic || ''} = ${target.meaning_vi}. VD: "${target.example_en}"`;
+    const example = quizExample || wordPractice(target).example;
+    const inflected = answer.toLowerCase() !== target.word.toLowerCase();
+    const base = inflected ? 'Dạng gốc · '+target.word : '';
+    fbEl.textContent = [
+      (isCorrect ? 'Đúng · ' : 'Đáp án · ') + answer + (!inflected && target.phonetic ? ' '+target.phonetic : ''),
+      [base,target.meaning_vi||target.definition_en].filter(Boolean).join(' — '),
+      example?.en, example?.vi, example?.tag
+    ].filter(Boolean).join('\n');
+    if(example) {
+      const listen=document.createElement('button');
+      listen.type='button';
+      listen.className='btn-mini-action';
+      listen.textContent='Nghe cả câu';
+      listen.onclick=()=>void speakEnglishTts(example.en,false);
+      fbEl.append(listen);
+    }
   }
 }
 
@@ -2401,8 +2473,9 @@ function syncSpeakTargetFromCard() {
   if (!targetTextEl || !targetIpaEl) return;
 
   if (!currentCard) return;
-  if (speakSampleMode === 'example' && currentCard.example_en) {
-    targetTextEl.textContent = currentCard.example_en;
+  const example=wordPractice(currentCard).example;
+  if (speakSampleMode === 'example' && example) {
+    targetTextEl.textContent = example.en;
     targetIpaEl.textContent = `Từ trọng tâm: ${currentCard.word} ${currentCard.phonetic || ''} — ${currentCard.meaning_vi || ''}`;
   } else {
     targetTextEl.textContent = currentCard.word;
@@ -3191,7 +3264,7 @@ export function setCoachTab(tab: EngCoachTab) {
   }
   if (tab !== 'learn') stopFlashcardAutoPlay();
   if (activeTab === 'speak' && tab !== 'speak') cancelSpeech();
-  if (tab !== 'quiz') soundQueue=[];
+  if (tab !== 'quiz') { practiceQueue=[]; ++questionVersion; ++quizImageReqSeq; }
   activeTab = tab;
   studioTab(tab);
   document.querySelectorAll('#english-coach-modal [data-eng-tab]').forEach((btn) => {
@@ -3481,7 +3554,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   window.addEventListener('keydown', (ev) => {
     if (!appState.isEnglishCoachOpen) return;
     const tag = (ev.target as HTMLElement | null)?.tagName || '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'SUMMARY') return;
     if (activeTab === 'learn') {
       if (ev.code === 'Space') {
         ev.preventDefault();
@@ -3527,7 +3600,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   document.getElementById('eng-flashcard-inner')?.addEventListener('click', (ev) => {
     if (
       (ev.target as HTMLElement)?.closest(
-        'button, input, label, .eng-fc-img-controls, #eng-fc-word, #eng-fc-ipa, #eng-fc-quick-vi'
+        'button, input, label, details, .eng-fc-ex-card, .eng-fc-img-controls, #eng-fc-word, #eng-fc-ipa, #eng-fc-quick-vi'
       )
     ) {
       return;
@@ -3669,8 +3742,10 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     playEnglishVocabAudio(currentCard, { slow: true });
   });
 
+  document.getElementById('eng-practice-this')?.addEventListener('click',()=>practiceCurrentCard(false));
+  document.getElementById('eng-practice-contrast')?.addEventListener('click',()=>practiceCurrentCard(true));
   document.getElementById('btn-eng-fc-speak-ex')?.addEventListener('click', () => {
-    const example=currentCard && buildThreeFlashcardExamples(currentCard)[0];
+    const example=currentCard && wordPractice(currentCard).example;
     if(example)void speakEnglishTts(example.en,false);
   });
 
@@ -3799,6 +3874,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   });
 
   document.getElementById('eng-search-input')?.addEventListener('input', () => {
+    ++searchRequestSeq;
     if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
     searchDebounceTimer = window.setTimeout(() => {
       searchDebounceTimer = null;
@@ -3845,7 +3921,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
 
   document.querySelectorAll('#english-coach-modal [data-quiz-mode]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      soundQueue=[];
+      practiceQueue=[];
       quizMode = (btn.getAttribute('data-quiz-mode') || 'mc') as QuizMode;
       document.querySelectorAll('#english-coach-modal [data-quiz-mode]').forEach((b) => {
         b.classList.toggle('active', b === btn);
@@ -3860,11 +3936,11 @@ export function initEnglishCoachUi(host: EngCoachHost) {
       .map((c) => `<option value="${c.id}">${c.label}</option>`)
       .join('')}`;
     quizGrCatSel.addEventListener('change', () => {
-      if (quizMode === 'grammar') {soundQueue=[]; void buildNextQuizQuestion();}
+      if (quizMode === 'grammar') {practiceQueue=[]; void buildNextQuizQuestion();}
     });
   }
   document.getElementById('eng-quiz-gr-level')?.addEventListener('change', () => {
-    if (quizMode === 'grammar') {soundQueue=[]; void buildNextQuizQuestion();}
+    if (quizMode === 'grammar') {practiceQueue=[]; void buildNextQuizQuestion();}
   });
 
   document.getElementById('btn-quiz-next')?.addEventListener('click', () => {
@@ -3886,16 +3962,17 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     }
     if (!quizTarget) return;
     const inp = document.getElementById('eng-quiz-text-input') as HTMLInputElement | null;
-    const answer = (inp?.value || '').trim().toLowerCase();
+    const answer = (inp?.value || '').trim().toLowerCase().replace(/’/g,"'").replace(/\s+/g,' ');
     if (!answer) return;
     const ok =
-      quizAcceptedAnswers.has(answer);
+      [...quizAcceptedAnswers].some(value=>value.replace(/’/g,"'").replace(/\s+/g,' ')===answer);
     finishQuizAttempt(ok, quizTarget);
   };
 
   document.getElementById('btn-quiz-submit-text')?.addEventListener('click', submitTextQuiz);
   document.getElementById('eng-quiz-text-input')?.addEventListener('keydown', (ev) => {
-    if ((ev as KeyboardEvent).key === 'Enter') submitTextQuiz();
+    const key = ev as KeyboardEvent;
+    if (key.key === 'Enter' && !key.isComposing && !key.repeat) submitTextQuiz();
   });
 
   document.getElementById('btn-speak-listen-sample')?.addEventListener('click', () => {
@@ -4154,10 +4231,10 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   initReplay();
   initAlphabetLatinTab({
     onSoundQuiz:()=>{
-      soundQueue=[];
+      practiceQueue=[];
       for (const id of ['eng-quiz-gr-level','eng-quiz-gr-cat']) (document.getElementById(id) as HTMLSelectElement).value='all';
       setCoachTab('quiz');
-      soundQueue=soundChecks.map(([prompt])=>prompt);
+      practiceQueue=soundChecks.map(([prompt])=>prompt);
       quizMode='grammar';
       document.querySelectorAll<HTMLElement>('#english-coach-modal [data-quiz-mode]').forEach(btn=>btn.classList.toggle('active',btn.dataset.quizMode==='grammar'));
       void buildNextQuizQuestion();

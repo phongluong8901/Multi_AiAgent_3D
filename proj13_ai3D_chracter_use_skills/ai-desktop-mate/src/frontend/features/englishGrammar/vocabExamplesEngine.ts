@@ -1,6 +1,7 @@
 import type { EnglishVocabItem } from '../../../core/types';
 import { getAuthenticExamplesForWord } from './offlineBanksLoader';
-import { wordPairs } from './usageContrasts';
+import { wordPairs, vocabularyLessons } from './usageContrasts';
+import { cloze } from '../englishPractice';
 
 type Context = {
   s?: [string,string,string];
@@ -34,7 +35,13 @@ export function buildThreeFlashcardExamples(item:EnglishVocabItem):FlashcardExam
     if(!found.has(k)) found.set(k,{tag,en,vi});
   };
   const pair=wordPairs.get(word);
-  if(pair) for(const s of [pair.left,pair.right]) add('Đối chiếu · '+s.focus,s.en,s.vi);
+  if(pair) {
+    const sides=[pair.left,pair.right];
+    // Khi tra từ ở vế sau, phát đúng ví dụ của từ đó trước.
+    if (pair.right.focus.toLowerCase()===word ||
+        (!cloze(pair.left.en,word,'verb') && cloze(pair.right.en,word,'verb'))) sides.reverse();
+    for(const s of sides) add('Đối chiếu · '+s.focus,s.en,s.vi);
+  }
   add('Ví dụ trên thẻ',item.example_en,item.example_vi);
   if(entry?.s){
     const [en,vi,src]=entry.s;
@@ -47,15 +54,32 @@ export function buildThreeFlashcardExamples(item:EnglishVocabItem):FlashcardExam
   return [...found.values()].slice(0,3);
 }
 
+const lessonsByWord = new Map(vocabularyLessons.flatMap(lesson=>
+  lesson.signalWords.map(word=>[word.toLowerCase(),lesson.id] as const)));
+export function contrastLessonId(word:string) {
+  return lessonsByWord.get(word.trim().toLowerCase());
+}
+
+export function wordPractice(item:EnglishVocabItem, examples=buildThreeFlashcardExamples(item)) {
+  // Loại ví dụ đối chiếu không chứa từ cần luyện và câu có nhiều đáp án.
+  for (const example of examples) {
+    const gap=cloze(example.en,item.word,item.part_of_speech);
+    if (gap) return {example,gap};
+  }
+  const example=examples.find(e=>!e.tag.startsWith('Đối chiếu') ||
+    e.tag.slice('Đối chiếu · '.length).toLowerCase()===item.word.trim().toLowerCase());
+  return {example,gap:null};
+}
+
 export function showWordNotes(root:HTMLElement,word:string) {
   const entry=contextFor(word),pair=wordPairs.get(word.trim().toLowerCase());
-  const add=(title:string,body:string)=>{
+  const add=(title:string,body:string,parent:HTMLElement=root)=>{
     if(!body)return;
     const row=document.createElement('p');
     const label=document.createElement('b');
     label.textContent=title+' · ';
     row.append(label,body);
-    root.append(row);
+    parent.append(row);
   };
   root.replaceChildren();
   if(pair){
@@ -64,9 +88,15 @@ export function showWordNotes(root:HTMLElement,word:string) {
   }
   if(entry?.sense){
     const [sense,synonyms,antonyms]=entry.sense;
-    add('Một nghĩa trong WordNet',sense);
-    add('Đồng nghĩa theo nghĩa trên',synonyms.join(', '));
-    add('Trái nghĩa theo nghĩa trên',antonyms.join(', '));
+    const details=document.createElement('details');
+    const summary=document.createElement('summary');
+    summary.textContent='Nghĩa tiếng Anh và từ liên quan · WordNet';
+    details.append(summary);
+    add('Một nghĩa của từ',sense,details);
+    add('Đồng nghĩa theo nghĩa trên',synonyms.join(', '),details);
+    add('Trái nghĩa theo nghĩa trên',antonyms.join(', '),details);
+    details.open=!pair;
+    root.append(details);
   }
   root.hidden=!root.childElementCount;
 }

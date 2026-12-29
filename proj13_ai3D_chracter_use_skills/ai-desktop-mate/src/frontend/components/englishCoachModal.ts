@@ -308,7 +308,11 @@ export const englishCoachModalHtml = `
             <div class="eng-fc-example-box">
               <div class="eng-fc-examples-head">
                 <span>VÍ DỤ VÀ ĐỐI CHIẾU</span>
-                <button id="btn-eng-fc-speak-ex" class="btn-mini-action" type="button" style="height: 24px; min-height: 24px; padding: 0 9px; font-size: 10.5px;">Đọc Ví Dụ Chính</button>
+                <button id="btn-eng-fc-speak-ex" class="btn-mini-action" type="button" style="height: 24px; min-height: 24px; padding: 0 9px; font-size: 10.5px;">Nghe câu mẫu</button>
+              </div>
+              <div class="eng-context-actions">
+                <button id="eng-practice-this" type="button">Luyện từ này</button>
+                <button id="eng-practice-contrast" type="button" hidden>Luyện phân biệt</button>
               </div>
               <div id="eng-word-notes" hidden></div>
               <div id="eng-fc-examples-list" class="eng-fc-examples-list"></div>

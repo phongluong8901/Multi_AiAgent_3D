@@ -76,3 +76,30 @@ for(const lesson of lessons){
   for(const question of comparisonDrills(entry)) assert.ok(lesson.quickDrills.some(d=>d.prompt===question.prompt),lesson.id);
 }
 console.log('[PASS] Lesson contrasts and exceptions',comparisons.size);
+
+const {wordPractice,contrastLessonId}=require('../src/frontend/features/englishGrammar/vocabExamplesEngine.ts');
+const {IRREGULAR_VERBS}=require('../src/frontend/features/englishGrammar/referenceTables.ts');
+const {everydayContrasts}=require('../src/frontend/features/englishGrammar/everydayContrasts.ts');
+for(const [key,expected] of [['an','We waited ______ hour.'],['a','I saw ______ unicorn.'],['late','I arrived ______.'],['lend','Could you ______ me your dictionary?']]){
+  const {gap}=wordPractice({word:key,part_of_speech:'verb'});
+  assert.equal(gap?.masked,expected,key);
+}
+for(const [word,form] of [['meet','met'],['fall','fallen'],['be','were'],['get','getting'],['stop','stopped'],['lie','lying'],['go','goes'],['lend','lent'],['try','tried'],['write','written']]){
+  assert.equal(cloze('I '+form+' something.',word,'verb')?.answer,form);
+}
+assert.equal(wordPractice({word:'xyz',part_of_speech:'noun'}).gap,null);
+assert.equal(cloze('A long-term plan.','term'),null);
+assert.equal(cloze('I have seen it and see it now.','see','verb'),null);
+const contrastsSeen=new Set();
+for(const [keys] of everydayContrasts){
+  for(const key of keys.split('/')){
+    assert.ok(!contrastsSeen.has(key),key);
+    contrastsSeen.add(key);
+    const lesson=lessons.find(l=>l.id===contrastLessonId(key));
+    assert.equal(lesson.id,'usage-'+keys.split('/').join('-'));
+    assert.equal(lesson.quickDrills.length,5);
+    assert.ok(lesson.commonMistakes[0].right && lesson.commonMistakes[0].reason);
+    assert.notEqual(lesson.commonMistakes[0].wrong,lesson.commonMistakes[0].right);
+  }
+}
+console.log('[PASS]',IRREGULAR_VERBS.length,'irregular verb entries,',contrastsSeen.size,'new word links and example selection');

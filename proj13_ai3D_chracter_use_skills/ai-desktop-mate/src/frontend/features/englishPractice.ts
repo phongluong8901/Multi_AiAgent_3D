@@ -1,3 +1,4 @@
+import { IRREGULAR_VERBS } from './englishGrammar/referenceTables';
 import intervals from '../../core/englishIntervals.json';
 
 export function reviewLabel(mastery: number, grade: number) {
@@ -40,29 +41,30 @@ export function alignTranscript(target: string, transcript: string) {
   return { pct: Math.max(0, Math.round(100 * (1 - d[n][m] / n))), tokens, extra, invalid: false };
 }
 
-const forms: Record<string, string[]> = {
-  go: ['goes','went','gone','going'], be: ['is','are','am','was','were','been','being'],
-  have: ['has','had','having'], do: ['does','did','done','doing'], make: ['makes','made','making'], run: ['runs','ran','running'], buy: ['buys','bought','buying'],
-  take: ['took','taken','taking','takes'], write: ['wrote','written','writing','writes'],
-  give: ['gave','given','gives','giving'], see: ['saw','seen','sees','seeing'],
-  teach: ['teaches','taught','teaching'], speak: ['speaks','spoke','spoken','speaking'],
-};
+const irregular = new Map(IRREGULAR_VERBS.map(v=>[v.v1, [v.v2,v.v3].flatMap(t=>t.split('/').map(form=>form.trim()))]));
+const doubled = new Set(['stop','plan','drop','shop','fit','prefer','admit','commit','occur','begin','run','get','swim','sit','win','cut','put','hit','forget','chat','let','set','grab','hug','nod','slip','refer']);
+const modals = new Set(['can','may','must','shall','will','should','would','could','might']);
 
-// Chỉ che dạng từ xác định, không suy đoán theo tiền tố.
+function verbForms(word:string) {
+  if (modals.has(word)) return [];
+  if (word==='be') return ['am','is','are','was','were','being','been'];
+  const y=/[^aeiou]y$/.test(word);
+  const stem=doubled.has(word) ? word+word.slice(-1) : word;
+  const third=word==='have'?'has':y ? word.slice(0,-1)+'ies' : word+(/(s|sh|ch|x|z|go|do)$/.test(word)?'es':'s');
+  const ing=word.endsWith('ie') ? word.slice(0,-2)+'ying' :
+    (/[^eoy]e$/.test(word)&&word!=='be'?word.slice(0,-1):stem)+'ing';
+  const past=word==='lie' ? ['lay','lain','lied'] : irregular.get(word) ?? [y?word.slice(0,-1)+'ied':stem+(word.endsWith('e')?'d':'ed')];
+  return [third,ing,...past];
+}
+
+// Chỉ che một đáp án rõ ràng, giữ nguyên dạng chia xuất hiện trong câu.
 export function cloze(sentence: string, head: string, pos = '') {
   const w = head.toLowerCase().trim();
   if (!w || !sentence) return null;
   const options = [w];
-  if (/^[a-z]+$/.test(w) && /^(verb|v\.?$|động từ)/i.test(pos)) {
-    if (Object.prototype.hasOwnProperty.call(forms,w)) options.push(...forms[w]);
-    else if (!['can','may','must','shall','will','should','would','could','might'].includes(w)) {
-      const y = /[^aeiou]y$/.test(w);
-      options.push(y ? w.slice(0,-1)+'ies' : w+(/(s|sh|ch|x|z|o)$/.test(w)?'es':'s'),
-        y ? w.slice(0,-1)+'ied' : w+(w.endsWith('e')?'d':'ed'), w.replace(/e$/,'')+'ing');
-    }
-  }
+  if (/^[a-z]+$/.test(w) && /^(verb|v\.?$|động từ)/i.test(pos)) options.push(...verbForms(w));
   const escaped = options.map(v=>v.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
-  const pattern = new RegExp("\\b(?:"+escaped.join('|')+")\\b(?!['’][a-z])",'gi');
+  const pattern = new RegExp("(?<![a-z0-9_'’\\-])(?:"+escaped.join('|')+")(?![a-z0-9_'’\\-])",'gi');
   const hits = sentence.match(pattern);
   if (!hits || hits.length !== 1) return null;
   return { masked: sentence.replace(pattern,'______'), answer: hits[0].toLowerCase() };

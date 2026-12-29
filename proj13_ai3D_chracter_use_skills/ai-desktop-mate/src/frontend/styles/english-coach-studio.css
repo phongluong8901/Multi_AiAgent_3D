@@ -6536,3 +6536,30 @@
 #eng-usage-feedback {white-space:pre-wrap;font-size:13px;line-height:1.5;color:var(--eng-text)}
 #english-coach-modal .eng-fc-ex-tag {white-space:normal;overflow-wrap:anywhere}
 @container(max-width: 485px){.ec-focus-grid{grid-template-columns:1fr}}
+
+#english-coach-modal .eng-context-actions {
+  display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px;
+}
+#english-coach-modal .eng-context-actions button {
+  padding:7px 11px;border:1px solid var(--eng-border);border-radius:10px;
+  font-family:inherit;font-size:12px;font-weight:600;line-height:1.35;background:var(--eng-accent-soft);color:var(--eng-accent);cursor:pointer;
+}
+#english-coach-modal .eng-context-actions button[hidden]{display:none}
+#english-coach-modal .eng-context-actions button:hover {border-color:var(--eng-accent)}
+#english-coach-modal .eng-context-actions button:focus-visible {outline:2px solid var(--eng-accent);outline-offset:2px}
+#english-coach-modal #eng-quiz-feedback {white-space:pre-line;overflow-wrap:anywhere;line-height:1.55}
+#english-coach-modal #eng-quiz-feedback button {display:block;margin-top:7px}
+#english-coach-modal .eng-fc-ex-top {flex-wrap:wrap}
+
+#english-coach-modal .eng-fc-example-box {container-type:inline-size}
+#english-coach-modal .eng-fc-ex-meta {margin-right:auto;min-width:0}
+#english-coach-modal .eng-fc-ex-card {min-width:0;overflow-wrap:anywhere}
+#english-coach-modal #eng-word-notes summary {cursor:pointer;font-weight:600;font-size:12px;margin:8px 0;color:var(--eng-text-muted)}
+#english-coach-modal #eng-word-notes details[open] {padding-bottom:6px}
+#english-coach-modal #eng-fc-en:empty {display:none}
+@container (min-width:580px) {
+  #english-coach-modal .eng-fc-examples-list.has-contrast {
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px
+  }
+  #english-coach-modal .eng-fc-examples-list.has-contrast > :nth-child(3) {grid-column:1/-1}
+}
