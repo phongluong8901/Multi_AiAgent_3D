@@ -1,8 +1,5 @@
-use std::env;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::ptr::{copy_nonoverlapping, null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -25,6 +22,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
 use windows_sys::Win32::UI::Shell::ShellExecuteW;
 use windows_sys::Win32::UI::WindowsAndMessaging::{SetCursorPos, SW_SHOWNORMAL};
 
+use crate::app_log::log;
 use crate::screen::{
     get_active_window_title, get_cursor_physical, get_primary_monitor_rect, MonitorRect,
 };
@@ -248,7 +246,111 @@ pub fn clipboard_set_text(text: &str) -> Result<(), String> {
     }
 }
 
-fn shell_open(target: &str) -> bool {
+fn is_url_unreserved(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~')
+}
+
+pub(crate) fn percent_encode_utf8(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() * 2);
+    for &b in s.as_bytes() {
+        if is_url_unreserved(b) {
+            out.push(b as char);
+        } else if b == b' ' {
+            out.push('+');
+        } else {
+            out.push('%');
+            const HEX: &[u8; 16] = b"0123456789ABCDEF";
+            out.push(HEX[(b >> 4) as usize] as char);
+            out.push(HEX[(b & 0x0F) as usize] as char);
+        }
+    }
+    out
+}
+
+/// Safely encodes raw UTF-8 Vietnamese characters & spaces in URL query values (and repairs broken `%XX` escapes)
+/// so browsers NEVER display mojibake like `ThÆ° cÃ³ thá»ƒ`.
+fn sanitize_and_encode_url(raw: &str) -> String {
+    let Some((base, query)) = raw.split_once('?') else {
+        // Encode raw spaces/non-ASCII in path if present
+        let mut out = String::with_capacity(raw.len());
+        for ch in raw.chars() {
+            if ch.is_ascii() && !ch.is_whitespace() {
+                out.push(ch);
+            } else {
+                let mut buf = [0u8; 4];
+                for &b in ch.encode_utf8(&mut buf).as_bytes() {
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    out.push('%');
+                    out.push(HEX[(b >> 4) as usize] as char);
+                    out.push(HEX[(b & 0x0F) as usize] as char);
+                }
+            }
+        }
+        return out;
+    };
+
+    let (query_part, frag) = match query.split_once('#') {
+        Some((q, f)) => (q, Some(f)),
+        None => (query, None),
+    };
+
+    let mut encoded_pairs = Vec::new();
+    for pair in query_part.split('&') {
+        if let Some((k, v)) = pair.split_once('=') {
+            // Decode any valid `%XX` sequences first (if cleanly UTF-8), then re-encode all bytes properly
+            let clean_val = decode_if_valid_utf8_percent(v);
+            encoded_pairs.push(format!("{}={}", k, percent_encode_utf8(&clean_val)));
+        } else if !pair.is_empty() {
+            encoded_pairs.push(percent_encode_utf8(pair));
+        }
+    }
+
+    let mut res = format!("{}?{}", base, encoded_pairs.join("&"));
+    if let Some(f) = frag {
+        res.push('#');
+        res.push_str(f);
+    }
+    res
+}
+
+fn decode_if_valid_utf8_percent(v: &str) -> String {
+    if !v.contains('%') && !v.contains('+') {
+        return v.to_string();
+    }
+    let bytes = v.as_bytes();
+    let mut decoded: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    let mut had_broken = false;
+    while i < bytes.len() {
+        if bytes[i] == b'+' {
+            decoded.push(b' ');
+            i += 1;
+        } else if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let h1 = (bytes[i + 1] as char).to_digit(16);
+            let h2 = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(a), Some(b)) = (h1, h2) {
+                decoded.push(((a << 4) | b) as u8);
+                i += 3;
+            } else {
+                had_broken = true;
+                decoded.push(bytes[i]);
+                i += 1;
+            }
+        } else {
+            decoded.push(bytes[i]);
+            i += 1;
+        }
+    }
+    if !had_broken {
+        if let Ok(s) = String::from_utf8(decoded) {
+            return s;
+        }
+    }
+    // If the LLM produced broken `%` sequences, preserve clean UTF-8 chars via lossy decode
+    v.replace('+', " ")
+}
+
+pub(crate) fn shell_open(target: &str) -> bool {
     let verb = to_wide("open");
     let file = to_wide(target);
     unsafe {
@@ -267,11 +369,38 @@ fn shell_open(target: &str) -> bool {
 #[derive(Clone)]
 pub struct OSController {
     pub killed: Arc<AtomicBool>,
+    pub cancelled: Arc<AtomicBool>,
+    pub paused: Arc<AtomicBool>,
+    pub expected_window: Option<isize>,
+    pub expected_child: Option<isize>,
+    pub(crate) launch_deadline: Option<crate::launch::Deadline>,
 }
 
 impl OSController {
     pub fn new(killed: Arc<AtomicBool>) -> Self {
-        Self { killed }
+        Self {
+            killed,
+            cancelled: Arc::default(),
+            paused: Arc::default(),
+            expected_window: None,
+            expected_child: None,
+            launch_deadline: None,
+        }
+    }
+
+    pub fn stopped(&self) -> bool {
+        self.killed.load(Ordering::Acquire)
+            || self.cancelled.load(Ordering::Acquire)
+            || self.paused.load(Ordering::Acquire)
+            || self.launch_deadline.as_ref().is_some_and(|d| d.expired())
+            || self
+                .expected_window
+                .is_some_and(|w| w == 0 || crate::screen::get_foreground_hwnd() != w)
+            || self.expected_child.is_some_and(|child| {
+                self.expected_window
+                    .and_then(crate::uia_control::focused_child)
+                    != Some(child)
+            })
     }
 
     pub fn norm_to_pixel(&self, x_1000: f64, y_1000: f64) -> (i32, i32) {
@@ -295,7 +424,7 @@ impl OSController {
         [nx, ny]
     }
 
-    fn mouse_event(flags: u32, data: u32) {
+    fn mouse_event(flags: u32, data: u32) -> bool {
         let inp = INPUT {
             r#type: INPUT_MOUSE,
             Anonymous: INPUT_0 {
@@ -309,13 +438,11 @@ impl OSController {
                 },
             },
         };
-        unsafe {
-            SendInput(1, &inp, std::mem::size_of::<INPUT>() as i32);
-        }
+        unsafe { SendInput(1, &inp, std::mem::size_of::<INPUT>() as i32) == 1 }
     }
 
     pub fn move_mouse(&self, x: f64, y: f64) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let (px, py) = self.norm_to_pixel(x, y);
@@ -332,12 +459,12 @@ impl OSController {
     }
 
     pub fn click(&self, x: f64, y: f64, button: &str, clicks: i64) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let (px, py) = self.norm_to_pixel(x, y);
-        unsafe {
-            SetCursorPos(px, py);
+        if unsafe { SetCursorPos(px, py) } == 0 {
+            return json!({"status":"error","error":"SetCursorPos failed"});
         }
         thread::sleep(Duration::from_millis(28));
 
@@ -349,9 +476,23 @@ impl OSController {
 
         let count = clicks.clamp(1, 3);
         for i in 0..count {
-            Self::mouse_event(down, 0);
+            if self.stopped() {
+                return json!({"status":"aborted"});
+            }
+            let mut point = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            if unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut point) } == 0
+                || (point.x, point.y) != (px, py)
+            {
+                return json!({"status":"aborted","error":"Cursor moved before click","cursor_px":[point.x,point.y]});
+            }
+            if !Self::mouse_event(down, 0) {
+                return json!({"status":"error","error":"Mouse down rejected by Windows"});
+            }
             thread::sleep(Duration::from_millis(22));
-            Self::mouse_event(up, 0);
+            if !Self::mouse_event(up, 0) {
+                Self::mouse_event(up, 0);
+                return json!({"status":"error","error":"Mouse up rejected by Windows"});
+            }
             if i + 1 < count {
                 thread::sleep(Duration::from_millis(55));
             }
@@ -362,13 +503,14 @@ impl OSController {
             "action": format!("{}_click x{}", btn_name, count),
             "norm": [x, y],
             "pixel": [px, py],
+            "cursor_px": get_cursor_physical(),
             "cursor_norm": self.get_cursor_norm(),
             "active_window": get_active_window_title(),
         })
     }
 
     pub fn drag(&self, x1: f64, y1: f64, x2: f64, y2: f64, duration_sec: f64) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let (px1, py1) = self.norm_to_pixel(x1, y1);
@@ -383,7 +525,7 @@ impl OSController {
         thread::sleep(Duration::from_millis(28));
         Self::mouse_event(MOUSEEVENTF_LEFTDOWN, 0);
         for i in 1..=steps {
-            if self.killed.load(Ordering::Relaxed) {
+            if self.stopped() {
                 break;
             }
             let t = i as f64 / steps as f64;
@@ -406,7 +548,7 @@ impl OSController {
     }
 
     pub fn scroll(&self, amount: i32, x: Option<f64>, y: Option<f64>) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         if let (Some(nx), Some(ny)) = (x, y) {
@@ -425,8 +567,29 @@ impl OSController {
         })
     }
 
+    fn finish_typing(&self, enter: bool, delay_ms: u64) -> bool {
+        self.finish_with(
+            enter,
+            || thread::sleep(Duration::from_millis(delay_ms)),
+            || send_vk_tap(VK_RETURN),
+        )
+    }
+
+    fn finish_with(&self, enter: bool, wait: impl FnOnce(), submit: impl FnOnce()) -> bool {
+        if enter {
+            wait();
+        }
+        if self.stopped() {
+            return false;
+        }
+        if enter {
+            submit();
+        }
+        true
+    }
+
     pub fn type_text(&self, text: &str, press_enter: bool) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let char_count = text.chars().count();
@@ -436,14 +599,15 @@ impl OSController {
             let prev = clipboard_get_text().ok();
             if clipboard_set_text(text).is_ok() {
                 thread::sleep(Duration::from_millis(20));
-                let _ = self.press_hotkey(&["ctrl".into(), "v".into()]);
+                let pasted = self.press_hotkey(&["ctrl".into(), "v".into()])["status"] == "ok";
                 thread::sleep(Duration::from_millis(45));
-                if press_enter && !self.killed.load(Ordering::Relaxed) {
-                    send_vk_tap(VK_RETURN);
-                }
+                let done = pasted && self.finish_typing(press_enter, 0);
                 if let Some(old) = prev {
                     thread::sleep(Duration::from_millis(30));
                     let _ = clipboard_set_text(&old);
+                }
+                if !done {
+                    return json!({"status":"aborted","reason":"input_interrupted"});
                 }
                 return json!({
                     "status": "ok",
@@ -459,7 +623,7 @@ impl OSController {
         if char_count <= 50 {
             let mut chars = text.chars().peekable();
             while let Some(ch) = chars.next() {
-                if self.killed.load(Ordering::Relaxed) {
+                if self.stopped() {
                     return json!({"status": "aborted", "reason": "kill_switch_active"});
                 }
                 match ch {
@@ -479,9 +643,8 @@ impl OSController {
                 }
                 thread::sleep(Duration::from_millis(6));
             }
-            if press_enter && !self.killed.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(40));
-                send_vk_tap(VK_RETURN);
+            if !self.finish_typing(press_enter, 40) {
+                return json!({"status":"aborted","reason":"input_interrupted"});
             }
             return json!({
                 "status": "ok",
@@ -496,7 +659,7 @@ impl OSController {
         let mut batch: Vec<u16> = Vec::with_capacity(64);
         let mut chars = text.chars().peekable();
         while let Some(ch) = chars.next() {
-            if self.killed.load(Ordering::Relaxed) {
+            if self.stopped() {
                 return json!({"status": "aborted", "reason": "kill_switch_active"});
             }
             match ch {
@@ -529,9 +692,8 @@ impl OSController {
             }
         }
         send_unicode_units(&batch);
-        if press_enter && !self.killed.load(Ordering::Relaxed) {
-            thread::sleep(Duration::from_millis(25));
-            send_vk_tap(VK_RETURN);
+        if !self.finish_typing(press_enter, 25) {
+            return json!({"status":"aborted","reason":"input_interrupted"});
         }
 
         json!({
@@ -544,7 +706,7 @@ impl OSController {
     }
 
     pub fn press_hotkey(&self, keys: &[String]) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let vks: Vec<u16> = keys.iter().filter_map(|k| key_name_to_vk(k)).collect();
@@ -554,7 +716,13 @@ impl OSController {
         if vks.len() == 1 {
             send_vk_tap(vks[0]);
         } else {
-            for &vk in &vks {
+            for (index, &vk) in vks.iter().enumerate() {
+                if self.stopped() {
+                    for &down in vks[..index].iter().rev() {
+                        send_vk_up(down);
+                    }
+                    return json!({"status":"aborted","reason":"input_interrupted"});
+                }
                 send_vk_down(vk);
                 thread::sleep(Duration::from_millis(12));
             }
@@ -573,101 +741,37 @@ impl OSController {
 
     pub fn clean_app_query(raw: &str) -> String {
         let mut s = raw.trim().to_lowercase();
-        for noise in [
-            "ứng dụng",
-            "ung dung",
-            "phần mềm",
-            "phan mem",
-            "trình duyệt",
-            "trinh duyet",
-            " app",
+        for prefix in [
+            "ứng dụng ",
+            "ung dung ",
+            "phần mềm ",
+            "phan mem ",
+            "trình duyệt ",
+            "trinh duyet ",
             "app ",
         ] {
-            s = s.replace(noise, " ");
+            if let Some(rest) = s.strip_prefix(prefix) {
+                s = rest.trim().to_owned();
+                break;
+            }
         }
         s.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
-    fn scan_lnk_recursive(dir: &Path, query: &str, depth: usize, best: &mut Option<(u8, usize, PathBuf)>) {
-        if depth > 4 {
-            return;
-        }
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                Self::scan_lnk_recursive(&path, query, depth + 1, best);
-            } else if path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.eq_ignore_ascii_case("lnk"))
-                .unwrap_or(false)
-            {
-                let stem = path
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("")
-                    .to_lowercase();
-                let score = if stem == query {
-                    3
-                } else if stem.starts_with(query) {
-                    2
-                } else if stem.contains(query) {
-                    1
-                } else {
-                    0
-                };
-                if score > 0 {
-                    let cand = (score, stem.len(), path);
-                    let replace = match best {
-                        None => true,
-                        Some((bs, bl, _)) => cand.0 > *bs || (cand.0 == *bs && cand.1 < *bl),
-                    };
-                    if replace {
-                        *best = Some(cand);
-                    }
-                }
+    fn wait_for_launch(&self, before: isize, timeout_ms: u64) {
+        let until = std::time::Instant::now() + Duration::from_millis(timeout_ms);
+        while !self.stopped() && std::time::Instant::now() < until {
+            let now = crate::screen::get_foreground_hwnd();
+            if now != 0 && now != before {
+                break;
             }
+            thread::sleep(Duration::from_millis(20));
         }
     }
 
-    pub fn find_shortcut(query: &str) -> Option<PathBuf> {
-        let q = query.trim().to_lowercase();
-        if q.is_empty() {
-            return None;
-        }
-        let mut best: Option<(u8, usize, PathBuf)> = None;
-        for (env_key, sub) in [
-            ("APPDATA", r"Microsoft\Windows\Start Menu\Programs"),
-            ("PROGRAMDATA", r"Microsoft\Windows\Start Menu\Programs"),
-            ("USERPROFILE", "Desktop"),
-            ("PUBLIC", "Desktop"),
-        ] {
-            if let Ok(base) = env::var(env_key) {
-                let p = Path::new(&base).join(sub);
-                Self::scan_lnk_recursive(&p, &q, 0, &mut best);
-            }
-        }
-        best.map(|(_, _, p)| p)
-    }
-
-    pub fn find_local_exe(query: &str) -> Option<PathBuf> {
-        let compact = query.to_lowercase().replace(' ', "");
-        let local = env::var("LOCALAPPDATA").ok()?;
-        let base = Path::new(&local);
-        let candidates = [
-            base.join("Programs").join(&compact).join(format!("{}.exe", compact)),
-            base.join("Programs").join(query).join(format!("{}.exe", query)),
-            base.join(format!("{}pc", compact)).join(format!("{}.exe", compact)),
-            base.join(&compact).join(format!("{}.exe", compact)),
-        ];
-        candidates.into_iter().find(|p| p.is_file())
-    }
-
-    pub fn open_app(&self, target: &str) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+    fn open_app(&self, target: &str) -> Value {
+        let before = crate::screen::get_foreground_hwnd();
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         let raw = target.trim();
@@ -678,124 +782,51 @@ impl OSController {
 
         // 1. URL -> open in new browser tab cleanly via ShellExecuteW
         if low.starts_with("http://") || low.starts_with("https://") {
-            let ok = shell_open(raw);
-            thread::sleep(Duration::from_millis(350));
+            let safe_url = sanitize_and_encode_url(raw);
+            log("[LAUNCH] stage=url_open");
+            let ok = !self.stopped() && shell_open(&safe_url);
+            self.wait_for_launch(before, 320);
             return json!({
                 "status": if ok { "ok" } else { "error" },
-                "opened": raw,
+                "opened": safe_url,
                 "kind": "url_new_tab",
                 "active_window": get_active_window_title(),
             });
         }
         if low.starts_with("www.") {
-            let url = format!("https://{}", raw);
-            let ok = shell_open(&url);
-            thread::sleep(Duration::from_millis(350));
+            let safe_url = sanitize_and_encode_url(&format!("https://{}", raw));
+            log("[LAUNCH] stage=url_open");
+            let ok = !self.stopped() && shell_open(&safe_url);
+            self.wait_for_launch(before, 320);
             return json!({
                 "status": if ok { "ok" } else { "error" },
-                "opened": url,
+                "opened": safe_url,
                 "kind": "url_new_tab",
                 "active_window": get_active_window_title(),
             });
         }
 
-        let cleaned = {
-            let c = Self::clean_app_query(raw);
-            if c.is_empty() { low.clone() } else { c }
-        };
-
-        // 2. Built-in / PATH app map
-        let mapped = match cleaned.as_str() {
-            "notepad" | "notetab" => Some("notepad.exe"),
-            "calc" | "calculator" => Some("calc.exe"),
-            "explorer" => Some("explorer.exe"),
-            "cmd" => Some("cmd.exe"),
-            "powershell" => Some("powershell.exe"),
-            "paint" | "mspaint" => Some("mspaint.exe"),
-            "chrome" | "google chrome" => Some("chrome"),
-            "edge" | "microsoft edge" | "msedge" => Some("msedge"),
-            "vscode" | "visual studio code" | "code" => Some("code"),
-            "word" => Some("winword"),
-            "excel" => Some("excel"),
-            _ => None,
-        };
-
-        if let Some(cmd) = mapped {
-            if Command::new(cmd).spawn().is_ok() || shell_open(cmd) {
-                thread::sleep(Duration::from_millis(450));
-                return json!({
-                    "status": "ok",
-                    "opened": cmd,
-                    "kind": "app_map",
-                    "active_window": get_active_window_title(),
-                });
-            }
-        }
-
-        // 3. Start Menu / Desktop shortcut lookup
-        if let Some(lnk) = Self::find_shortcut(&cleaned) {
-            let s = lnk.to_string_lossy().to_string();
-            if shell_open(&s) {
-                thread::sleep(Duration::from_millis(600));
-                return json!({
-                    "status": "ok",
-                    "opened": s,
-                    "kind": "shortcut",
-                    "active_window": get_active_window_title(),
-                });
-            }
-        }
-
-        // 4. Direct LocalAppData executable lookup (e.g. Zalo.exe)
-        if let Some(exe) = Self::find_local_exe(&cleaned) {
-            let s = exe.to_string_lossy().to_string();
-            if Command::new(&exe).spawn().is_ok() {
-                thread::sleep(Duration::from_millis(600));
-                return json!({
-                    "status": "ok",
-                    "opened": s,
-                    "kind": "local_exe",
-                    "active_window": get_active_window_title(),
-                });
-            }
-        }
-
-        // 5. Direct shell open attempt
-        if shell_open(&cleaned) {
-            thread::sleep(Duration::from_millis(500));
-            return json!({
-                "status": "ok",
-                "opened": cleaned,
-                "kind": "shell_open",
-                "active_window": get_active_window_title(),
-            });
-        }
-
-        // 6. Universal Windows Start Search fallback
-        send_vk_tap(VK_LWIN);
-        thread::sleep(Duration::from_millis(380));
-        let _ = self.type_text(&cleaned, false);
-        thread::sleep(Duration::from_millis(420));
-        send_vk_tap(VK_RETURN);
-        thread::sleep(Duration::from_millis(700));
-        json!({
-            "status": "ok",
-            "opened": cleaned,
-            "kind": "start_search_fallback",
-            "active_window": get_active_window_title(),
-        })
+        self.desktop_action(raw, false)
     }
 
     pub fn execute(&self, name: &str, args: &Value) -> Value {
-        if self.killed.load(Ordering::Relaxed) {
+        if self.stopped() {
             return json!({"status": "aborted", "reason": "kill_switch_active"});
         }
         match name {
+            "find_apps" => self.find_apps(args["query"].as_str().unwrap_or("")),
             "open_app" => self.open_app(args.get("target").and_then(|v| v.as_str()).unwrap_or("")),
+            "focus_window" => self.desktop_action(
+                args.get("title").and_then(|v| v.as_str()).unwrap_or(""),
+                true,
+            ),
             "click" => {
                 let x = args.get("x").and_then(|v| v.as_f64()).unwrap_or(500.0);
                 let y = args.get("y").and_then(|v| v.as_f64()).unwrap_or(500.0);
-                let btn = args.get("button").and_then(|v| v.as_str()).unwrap_or("left");
+                let btn = args
+                    .get("button")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("left");
                 let clicks = args.get("clicks").and_then(|v| v.as_i64()).unwrap_or(1);
                 self.click(x, y, btn, clicks)
             }
@@ -809,7 +840,10 @@ impl OSController {
                 let y1 = args.get("y1").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let x2 = args.get("x2").and_then(|v| v.as_f64()).unwrap_or(0.0);
                 let y2 = args.get("y2").and_then(|v| v.as_f64()).unwrap_or(0.0);
-                let dur = args.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.22);
+                let dur = args
+                    .get("duration")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.22);
                 self.drag(x1, y1, x2, y2, dur)
             }
             "type_text" => {
@@ -844,7 +878,13 @@ impl OSController {
                     .and_then(|v| v.as_f64())
                     .unwrap_or(1.0)
                     .clamp(0.1, 5.0);
-                thread::sleep(Duration::from_secs_f64(sec));
+                let until = std::time::Instant::now() + Duration::from_secs_f64(sec);
+                while std::time::Instant::now() < until {
+                    if self.stopped() {
+                        return json!({"status":"aborted"});
+                    }
+                    thread::sleep(Duration::from_millis(25));
+                }
                 json!({"status": "ok", "waited_sec": sec, "active_window": get_active_window_title()})
             }
             "get_clipboard" => match clipboard_get_text() {
@@ -868,4 +908,43 @@ impl OSController {
             }),
         }
     }
+}
+
+#[test]
+fn cancelled_controller_blocks_all_dispatch() {
+    let ctrl = OSController::new(Arc::default());
+    ctrl.cancelled.store(true, Ordering::Release);
+    assert_eq!(ctrl.execute("unknown", &json!({}))["status"], "aborted");
+    ctrl.cancelled.store(false, Ordering::Release);
+    ctrl.paused.store(true, Ordering::Release);
+    assert!(ctrl.stopped());
+    ctrl.paused.store(false, Ordering::Release);
+    let mut invalid = ctrl.clone();
+    invalid.expected_window = Some(0);
+    assert!(invalid.stopped());
+}
+#[test]
+fn operator_takeover_during_delay_cancels_enter() {
+    let ctrl = OSController::new(Arc::default());
+    let mut sent = false;
+    assert!(!ctrl.finish_with(
+        true,
+        || ctrl.paused.store(true, Ordering::Release),
+        || sent = true
+    ));
+    assert!(!sent);
+    ctrl.paused.store(false, Ordering::Release);
+    assert!(ctrl.finish_with(true, || {}, || sent = true));
+    assert!(sent);
+}
+#[test]
+fn strict_query_encoding() {
+    let url = format!(
+        "https://www.google.com/search?q={}",
+        percent_encode_utf8("C++ & Rust")
+    );
+    assert_eq!(
+        sanitize_and_encode_url(&url),
+        "https://www.google.com/search?q=C%2B%2B+%26+Rust"
+    );
 }

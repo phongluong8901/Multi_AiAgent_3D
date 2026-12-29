@@ -1,0 +1,996 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>skyDuck Dialog</title>
+<style>
+  :root {
+    --card-bg: rgba(16, 18, 24, 0.94);
+    --card-surface: rgba(255, 255, 255, 0.038);
+    --rim: rgba(255, 255, 255, 0.13);
+    --rim-soft: rgba(255, 255, 255, 0.07);
+    --text: #f3f6fb;
+    --muted: #a3adbe;
+    --dim: #737d90;
+    --accent: #38bdf8;
+    --status-color: #22c55e;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    color-scheme: dark;
+    background: rgba(0, 0, 0, 0) !important;
+    background-color: rgba(0, 0, 0, 0) !important;
+    overflow: hidden;
+    font-family: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+    color: var(--text);
+  }
+
+  .wrap {
+    width: 100%;
+    height: 100%;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .dialog-card {
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    background: var(--card-bg);
+    border: 1px solid var(--rim);
+    border-radius: 18px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    transition: border-color 0.2s;
+  }
+  .dialog-card.busy {
+    border-color: rgba(56, 189, 248, 0.42);
+  }
+
+  /* Subtle animated top accent bar when AI is working */
+  .busy-bar {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, #38bdf8, #818cf8, transparent);
+    background-size: 200% 100%;
+    opacity: 0;
+    transition: opacity 0.2s;
+    pointer-events: none;
+  }
+  .dialog-card.busy .busy-bar {
+    opacity: 1;
+    animation: shimmer 1.3s linear infinite;
+  }
+  @keyframes shimmer {
+    0%   { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+  }
+
+  .dialog-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px 9px 14px;
+    border-bottom: 1px solid var(--rim-soft);
+    background: rgba(255, 255, 255, 0.025);
+    cursor: grab;
+    flex-shrink: 0;
+  }
+  .dialog-head:active { cursor: grabbing; }
+
+  .head-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    min-width: 0;
+  }
+  .status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--status-color);
+    box-shadow: 0 0 9px var(--status-color);
+    flex-shrink: 0;
+  }
+  .head-badge {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #93c5fd;
+    background: rgba(56, 189, 248, 0.13);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    padding: 1px 7px;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+  .side-badge {
+    font-size: 10.5px;
+    color: var(--dim);
+    background: rgba(255, 255, 255, 0.045);
+    padding: 1px 6px;
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+
+  .head-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+
+  .copy-log-btn {
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.06);
+    color: #d6deea;
+    height: 25px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s, border-color 0.14s;
+  }
+  .copy-log-btn:hover {
+    background: rgba(56, 189, 248, 0.18);
+    border-color: rgba(56, 189, 248, 0.42);
+    color: #e0f2fe;
+  }
+  .copy-log-btn.copied {
+    background: rgba(34, 197, 94, 0.22);
+    border-color: rgba(34, 197, 94, 0.52);
+    color: #86efac;
+  }
+
+  .tiny-btn {
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    width: 25px;
+    height: 25px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s, color 0.14s;
+  }
+  .tiny-btn:hover {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--text);
+  }
+  .tiny-btn.active {
+    background: rgba(56, 189, 248, 0.18);
+    color: #7dd3fc;
+  }
+
+  .chat-body-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .chat-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    padding: 12px 14px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+    overflow-y: auto;
+    user-select: text;
+    scroll-behavior: smooth;
+  }
+  .chat-list::-webkit-scrollbar { width: 6px; }
+  .chat-list::-webkit-scrollbar-track { background: transparent; }
+  .chat-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+  .chat-list::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.28); }
+
+  .empty-hint {
+    font-size: 12.5px;
+    color: var(--dim);
+    text-align: center;
+    padding: 20px 12px;
+    line-height: 1.5;
+  }
+
+  .msg-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    animation: msgIn 0.15s ease-out;
+  }
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(4px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+  .msg-row.user { align-items: flex-end; }
+  .msg-row.ai   { align-items: flex-start; }
+
+  .msg-bubble {
+    max-width: 94%;
+    font-size: 13.5px;
+    line-height: 1.56;
+    padding: 9px 13px;
+    border-radius: 15px;
+    word-break: break-word;
+    user-select: text;
+  }
+  .msg-row.user .msg-bubble {
+    background: linear-gradient(180deg, rgba(56, 189, 248, 0.17), rgba(56, 189, 248, 0.11));
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    color: #f8fafc;
+    border-bottom-right-radius: 5px;
+  }
+  .msg-row.ai .msg-bubble {
+    background: var(--card-surface);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #edf2f8;
+    border-bottom-left-radius: 5px;
+  }
+  .msg-row.system .msg-bubble {
+    background: rgba(56, 189, 248, 0.09);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    color: #bae6fd;
+    font-size: 12px;
+    padding: 7px 11px;
+  }
+
+  /* Clean Markdown Typography inside AI Bubbles */
+  .msg-bubble p { margin: 0 0 6px; }
+  .msg-bubble p:last-child { margin-bottom: 0; }
+  .msg-bubble strong { color: #ffffff; font-weight: 600; }
+  .msg-bubble code {
+    font-family: "Consolas", "Cascadia Code", monospace;
+    font-size: 12px;
+    background: rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    padding: 1px 5px;
+    border-radius: 5px;
+    color: #bae6fd;
+  }
+  .msg-bubble ul, .msg-bubble ol {
+    margin: 4px 0 6px 18px;
+    padding: 0;
+  }
+  .msg-bubble li {
+    margin-bottom: 3px;
+  }
+
+  /* Action step chips with semantic color accents */
+  .step-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    max-width: 98%;
+  }
+  .step-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+    color: #d1dae6;
+    background: rgba(255, 255, 255, 0.055);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    padding: 3px 9px;
+    border-radius: 999px;
+  }
+  .step-chip .sdot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #38bdf8;
+    flex-shrink: 0;
+  }
+  .step-chip.kind-open .sdot   { background: #34d399; }
+  .step-chip.kind-click .sdot  { background: #38bdf8; }
+  .step-chip.kind-input .sdot  { background: #a78bfa; }
+  .step-chip.kind-wait .sdot   { background: #fbbf24; }
+
+  .jump-bottom {
+    position: absolute;
+    right: 14px;
+    bottom: 10px;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    background: rgba(15, 23, 36, 0.94);
+    color: #bae6fd;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 999px;
+    cursor: pointer;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+    display: none;
+  }
+  .jump-bottom.visible { display: inline-flex; align-items: center; gap: 4px; }
+
+  .prompt-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 11px 13px;
+    border-radius: 15px;
+    background: rgba(16, 27, 42, 0.96);
+    border: 1px solid rgba(56, 189, 248, 0.6);
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.52);
+    flex-shrink: 0;
+  }
+  .prompt-bar.confirm {
+    background: rgba(34, 24, 12, 0.96);
+    border-color: rgba(245, 158, 11, 0.68);
+  }
+  .prompt-bar.hidden { display: none; }
+
+  .prompt-text {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f8fafc;
+    line-height: 1.45;
+  }
+  .prompt-btns {
+    display: flex;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .pill-btn {
+    border: none;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: transform 0.1s, filter 0.14s;
+  }
+  .pill-btn:active { transform: scale(0.96); }
+  .pill-btn.primary { background: #0284c7; color: #fff; }
+  .pill-btn.primary:hover { filter: brightness(1.14); }
+  .prompt-bar.confirm .pill-btn.primary { background: #16a34a; }
+  .pill-btn.cancel { background: rgba(255, 255, 255, 0.1); color: #e2e8f0; }
+  .pill-btn.cancel:hover { background: rgba(239, 68, 68, 0.78); color: #fff; }
+
+  .foot-status {
+    padding: 6px 13px 7px;
+    border-top: 1px solid var(--rim-soft);
+    font-family: "Consolas", monospace;
+    font-size: 10.5px;
+    color: var(--dim);
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .foot-status span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  #plan { flex:none; margin:0 10px 5px; padding:9px 11px; background:#95c9ff0d; border:1px solid #96b6ce26; border-radius:12px; color:#b4c1d3; font-size:12px }
+  #plan summary { cursor:pointer; font-weight:600; color:#93e8d4; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  #plan ol { max-height:112px; margin:6px 0 0; padding-left:22px; overflow:auto; line-height:1.65 }
+  #plan [aria-current=step] { color:white; font-weight:600 }
+  #plan progress { display:block; width:100%; height:4px; margin-top:7px; accent-color:#68dec5 }
+
+  [hidden] {display:none!important}
+  .dialog-card {background:linear-gradient(155deg,#182430,#101720 45%,#0f151d);border:1px solid #344452;border-radius:20px}
+  .dialog-head {background:transparent;border:0;padding:13px 14px 9px}
+  .head-left {font-size:14px;letter-spacing:-.25px}
+  .head-badge {color:#91e4d2;background:#133530;border-color:#29675c}
+  .side-badge {display:none}
+  .busy-bar {background:linear-gradient(90deg,transparent,#63e7c7,#6eacf7,transparent);background-size:200% 100%}
+  .views {display:flex;align-items:center;gap:17px;flex:none;border-bottom:1px solid #ffffff14;margin:0 15px 7px}
+  .views button,.reuse {background:none;border:0;color:#a6b4c5;font:600 12px "Segoe UI";cursor:pointer;padding:8px 0}
+  .views button {display:flex;align-items:center;gap:6px;border-bottom:2px solid transparent}
+  .views button.active {border-color:#6ee3ca;color:#99eedc}
+  .views small {color:#a9c2d6;font-size:10px;background:#ffffff0e;padding:1px 6px;border-radius:6px}
+  :focus-visible {outline:2px solid #90e8d6;outline-offset:2px}
+  #archive {display:flex;flex-direction:column;flex:1;min-height:0;padding:5px 14px 8px;gap:9px}
+  #query {width:100%;flex:none;background:#080f18aa;border:1px solid #304051;border-radius:10px;padding:9px 11px;color:#e9f4ff;font:12px "Segoe UI";user-select:text}
+  #historyRows {overflow:auto;flex:1;min-height:0;scrollbar-width:thin;scrollbar-color:#475666 transparent}
+  .task {display:grid;gap:7px;padding:12px 5px;border-bottom:1px solid #ffffff13}
+  .taskTitle {font-size:13px;line-height:1.45;color:#edf5fd;user-select:text;white-space:pre-wrap;overflow-wrap:anywhere;max-height:78px;overflow:auto}
+  .taskMeta,.taskFoot,.saveSetting {display:flex;align-items:center;gap:7px;color:#9aadc1;font-size:11px}
+  .taskMeta time {margin-left:auto;font-variant-numeric:tabular-nums}
+  .taskMeta strong {font-size:11px;font-weight:600;background:#90b7ea12;color:#c0d8f7;padding:2px 6px;border-radius:6px}
+  .taskFoot span {margin-right:auto}
+  .reuse {color:#84dfcd;padding:3px 5px;font-size:11px}
+  .reuse:hover {color:white;background:#20443f;border-radius:6px}
+  .reuse:disabled {opacity:.4;cursor:default}
+  .task[data-status=error] strong,.task[data-status=limit] strong {color:#ffbc99;background:#e889501a}
+  .task[data-status=active] strong {color:#83ead0;background:#1d473e}
+  .saveSetting {padding:5px 0;cursor:pointer;flex:none}
+  #remember {accent-color:#6fe3c7}
+  .empty-hint {font-size:12px;line-height:1.55;color:#9bafc3}
+  .dialog-card.archive #plan,.dialog-card.archive .chat-body-wrap {display:none}
+  .dialog-card .msg-row.user .msg-bubble {background:#173d39;border-color:#286a5e;color:#e1fcf5}
+  .chat-list {scroll-behavior:auto;padding-top:6px}
+  #plan {margin-top:4px}
+  @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap" id="wrap">
+  <div class="dialog-card" id="dialogCard">
+    <div class="busy-bar"></div>
+    <div class="dialog-head" id="dialogHead" title="Kéo tự do hoặc click đúp để đổi Trái / Phải">
+      <div class="head-left">
+        <span class="status-dot"></span>
+        <span>skyDuck</span>
+        <span class="head-badge" id="headBadge">Auto</span>
+        <span class="side-badge" id="sideBadge">Phải</span>
+      </div>
+      <div class="head-actions">
+        <button class="copy-log-btn" id="btnCopyLog" title="Copy toàn bộ log tương tác & lỗi vào clipboard">
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+          <span id="copyLabel">Copy log</span>
+        </button>
+
+        <button class="tiny-btn" id="btnExpand" title="Mở rộng khung đọc lớn / Trở về giãn tự động theo ngữ cảnh">
+          <svg id="iconExpand" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+          <svg id="iconCompress" style="display:none" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+        </button>
+
+        <button class="tiny-btn active" id="btnDodge" title="Linh động Trái/Phải (BẬT): Tự dạt sang mép đối diện chỗ AI thao tác">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="5 9 2 12 5 15"/><polyline points="19 9 22 12 19 15"/><line x1="2" y1="12" x2="22" y2="12"/></svg>
+        </button>
+
+        <button class="tiny-btn" id="btnClear" title="Xóa hội thoại và lịch sử tác vụ">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg>
+        </button>
+
+        <button class="tiny-btn" id="btnHide" title="Ẩn khung báo">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <nav class="views" aria-label="Nội dung">
+      <button class="active" id="conversation" aria-pressed="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9l-5 3V6a2 2 0 0 1 1-2Z"/><path d="M8 9h9M8 13h6"/></svg>Hội thoại</button>
+      <button id="recent" aria-pressed="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2"/></svg>Lịch sử <small id="total">0</small></button>
+    </nav>
+    <section id="archive" hidden>
+      <input id="query" type="search" placeholder="Tìm tác vụ…" aria-label="Tìm tác vụ">
+      <div id="historyRows"></div>
+      <label class="saveSetting" title="Lưu tối đa 50 tiêu đề lệnh và số liệu trên máy. Tắt để xóa bản lưu."><input type="checkbox" id="remember">Lưu tiêu đề và số liệu trên máy</label>
+    </section>
+    <details id="plan" hidden><summary></summary><progress></progress><ol></ol></details>
+    <div class="chat-body-wrap">
+      <div class="chat-list" id="chatList">
+        <div class="empty-hint" id="emptyHint">Nhấn Ctrl+Alt+Space để giao việc. Bạn có thể chỉnh yêu cầu trong khi skyDuck đang làm.</div>
+      </div>
+      <button class="jump-bottom" id="btnJumpBottom">Mới nhất</button>
+    </div>
+
+    <div class="foot-status">
+      <span id="footLeft">Sẵn sàng</span>
+      <span id="footRight">Esc để dừng</span>
+    </div>
+  </div>
+
+  <div class="prompt-bar hidden" id="promptBar">
+    <div class="prompt-text" id="promptText"></div>
+    <div class="prompt-btns">
+      <button class="pill-btn primary" id="promptYes">Cho phép</button>
+      <button class="pill-btn cancel" id="promptNo">Hủy</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const sendIpc = (payload) => {
+    try { window.ipc.postMessage(JSON.stringify(payload)); } catch (_) {}
+  };
+
+  const els = {
+    dialogHead: document.getElementById('dialogHead'),
+    dialogCard: document.getElementById('dialogCard'),
+    headBadge: document.getElementById('headBadge'),
+    sideBadge: document.getElementById('sideBadge'),
+    btnCopyLog: document.getElementById('btnCopyLog'),
+    copyLabel: document.getElementById('copyLabel'),
+    btnExpand: document.getElementById('btnExpand'),
+    iconExpand: document.getElementById('iconExpand'),
+    iconCompress: document.getElementById('iconCompress'),
+    btnDodge: document.getElementById('btnDodge'),
+    btnClear: document.getElementById('btnClear'),
+    btnHide: document.getElementById('btnHide'),
+    chatList: document.getElementById('chatList'),
+    emptyHint: document.getElementById('emptyHint'),
+    btnJumpBottom: document.getElementById('btnJumpBottom'),
+    footLeft: document.getElementById('footLeft'),
+    promptBar: document.getElementById('promptBar'),
+    promptText: document.getElementById('promptText'),
+    promptYes: document.getElementById('promptYes'),
+    promptNo: document.getElementById('promptNo'),
+  };
+
+  const state = {
+    autoDodge: true,
+    expandedManual: false,
+    promptOpen: false,
+    busy: false,
+    userScrolledUp: false,
+    currentAiRow: null,
+    currentAiBubble: null,
+    currentAiRaw: '',
+    currentStepChips: null,
+    lastW: 0,
+    lastH: 0,
+    resizeTimer: null,
+  };
+
+  const recent = document.getElementById('recent');
+  const conversation = document.getElementById('conversation');
+  const archive = document.getElementById('archive');
+  const query = document.getElementById('query');
+  const remember = document.getElementById('remember');
+  const historyRows = document.getElementById('historyRows');
+  const titles = {active:'Đang chạy',ended:'Đã kết thúc',cancelled:'Đã hủy',error:'Gặp lỗi',limit:'Đã dừng'};
+  const tasks = [];
+  let running = null;
+  let pending = null;
+  const node = (tag,cls,text) => {
+    const el=document.createElement(tag);
+    el.className=cls;
+    el.textContent=text;
+    return el;
+  };
+  function saveHistory() {
+    if (!remember.checked) return;
+    const rows = tasks.map(({title,mode,engine,status,started,duration,count})=>
+      ({title:Array.from(title).slice(0,240).join(''),mode,engine,status,started,duration,count}));
+    sendIpc({type:'history_save',rows});
+  }
+  function viewArchive(active) {
+    state.archive=active;
+    archive.hidden=!active;
+    els.dialogCard.classList.toggle('archive',active);
+    for (const [button,selected] of [[recent,active],[conversation,!active]]) {
+      button.classList.toggle('active',selected);
+      button.setAttribute('aria-pressed',String(selected));
+    }
+    drawHistory();
+    scheduleResize();
+  }
+  function drawHistory() {
+    const rows=running?[running,...tasks]:tasks;
+    document.getElementById('total').textContent=String(rows.length);
+    if (!state.archive) return;
+    const filter=query.value.trim().toLowerCase();
+    const cards=rows.filter(t=>t.title.toLowerCase().includes(filter)).map(t=>{
+      const card=node('article','task','');
+      card.dataset.status=t.status;
+      const meta=node('div','taskMeta','');
+      meta.append(node('strong','',titles[t.status]),node('span','',t.mode.toUpperCase()+' · '+t.engine),
+        node('time','',new Date(t.started).toLocaleString('vi-VN',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})));
+      const foot=node('div','taskFoot','');
+      const duration=t===running?'':(t.duration/1000).toFixed(1)+' giây · ';
+      const reuse=node('button','reuse','Dùng lại');
+      reuse.disabled=state.busy;
+      reuse.title='Đưa vào thanh lệnh để chỉnh sửa, không tự chạy';
+      reuse.onclick=()=>{ if(!state.busy)sendIpc({type:'draft',text:t.title,mode:t.mode}); };
+      foot.append(node('span','',duration+t.count+' thao tác'),reuse);
+      card.append(meta,node('div','taskTitle',t.title),foot);
+      return card;
+    });
+    historyRows.replaceChildren(...(cards.length?cards:[node('p','empty-hint',filter?'Không có tác vụ phù hợp.':'Tác vụ sẽ xuất hiện tại đây.')]));
+  }
+  recent.onclick=()=>viewArchive(true);
+  conversation.onclick=()=>viewArchive(false);
+  query.oninput=drawHistory;
+  remember.onchange=()=>{ if(remember.checked)saveHistory(); else sendIpc({type:'history_save',rows:null}); };
+  function beginTask(text,mode) {
+    const title=Array.from(text).slice(0,240).join('');
+    if (running) { running.title=Array.from(running.title+' · '+title).slice(0,240).join(''); drawHistory(); return; }
+    pending={title,mode,engine:els.headBadge.textContent||'Auto',started:Date.now(),duration:0,count:0,status:'active'};
+  }
+  function trackBusy(busy) {
+    if (busy && pending) { running=pending; pending=null; }
+    if (!busy && running) {
+      if (running.status==='active') running.status='ended';
+      running.duration=Math.max(0,Date.now()-running.started);
+      tasks.unshift(running);
+      tasks.length=Math.min(50,tasks.length);
+      running=null;
+      saveHistory();
+    }
+    drawHistory();
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  // Lightweight, XSS-safe Markdown formatter for crisp Skydive readability
+  function renderMarkdown(raw) {
+    const escaped = escapeHtml(raw || '');
+    const lines = escaped.split('\n');
+    let html = '';
+    let inUl = false;
+    let inOl = false;
+
+    const closeLists = () => {
+      if (inUl) { html += '</ul>'; inUl = false; }
+      if (inOl) { html += '</ol>'; inOl = false; }
+    };
+    const inlineFmt = (s) => s
+      .replace(/`([^`]+)`/g, '<code>$1</code>')
+      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const ulMatch = trimmed.match(/^[-*]\s+(.+)$/);
+      const olMatch = trimmed.match(/^\d+\.\s+(.+)$/);
+      if (ulMatch) {
+        if (inOl) { html += '</ol>'; inOl = false; }
+        if (!inUl) { html += '<ul>'; inUl = true; }
+        html += '<li>' + inlineFmt(ulMatch[1]) + '</li>';
+      } else if (olMatch) {
+        if (inUl) { html += '</ul>'; inUl = false; }
+        if (!inOl) { html += '<ol>'; inOl = true; }
+        html += '<li>' + inlineFmt(olMatch[1]) + '</li>';
+      } else if (trimmed === '') {
+        closeLists();
+      } else {
+        closeLists();
+        html += '<p>' + inlineFmt(trimmed) + '</p>';
+      }
+    }
+    closeLists();
+    return html || '<p></p>';
+  }
+
+  function classifyAction(label) {
+    const l = label.toLowerCase();
+    if (l.startsWith('open')) return 'kind-open';
+    if (l.startsWith('click') || l.startsWith('drag') || l.startsWith('scroll')) return 'kind-click';
+    if (l.startsWith('type') || l.startsWith('key')) return 'kind-input';
+    if (l.includes('wait') || l.includes('confirm')) return 'kind-wait';
+    return '';
+  }
+
+  // Context-aware 2D sizing: stays slim during short clicks, expands gracefully for rich responses
+  function computeContextWidth() {
+    if (state.expandedManual) return 620;
+    if (state.archive) return 440;
+    const bubbles = els.chatList.querySelectorAll('.msg-bubble');
+    let maxLen = 0;
+    let totalLen = 0;
+    let hasList = false;
+    bubbles.forEach((b) => {
+      const len = (b.textContent || '').trim().length;
+      if (len > maxLen) maxLen = len;
+      totalLen += len;
+      if (b.querySelector('ul, ol, code')) hasList = true;
+    });
+    if (maxLen > 320 || totalLen > 700 || (hasList && maxLen > 140)) return 560;
+    if (maxLen > 120 || totalLen > 240 || bubbles.length >= 4) return 480;
+    return 410;
+  }
+
+  function scheduleResize() {
+    if (state.resizeTimer) return;
+    state.resizeTimer = requestAnimationFrame(() => {
+      state.resizeTimer = null;
+      const targetW = computeContextWidth();
+      // Compute desired height from actual content height + header + footer + prompt bar
+      const contentH = state.archive ? 330 : els.chatList.scrollHeight;
+      const chromeH = 44 + 28 + 18 + 42 + document.getElementById("plan").offsetHeight; // header + footer + padding
+      const promptH = state.promptOpen ? Math.max(82, els.promptBar.scrollHeight + 8) : 0;
+      const maxH = state.expandedManual ? 610 : 520;
+      const minH = state.expandedManual ? 420 : 152;
+      const targetH = Math.min(maxH, Math.max(minH, contentH + chromeH + promptH));
+
+      if (Math.abs(targetW - state.lastW) > 6 || Math.abs(targetH - state.lastH) > 6) {
+        state.lastW = targetW;
+        state.lastH = targetH;
+        sendIpc({ type: 'dialog_resize', width: targetW, height: targetH });
+      }
+    });
+  }
+
+  function scrollIfFollowing() {
+    if (!state.userScrolledUp) {
+      els.chatList.scrollTop = els.chatList.scrollHeight;
+    } else {
+      els.btnJumpBottom.classList.add('visible');
+    }
+  }
+
+  els.chatList.addEventListener('scroll', () => {
+    const gap = els.chatList.scrollHeight - els.chatList.scrollTop - els.chatList.clientHeight;
+    state.userScrolledUp = gap > 28;
+    if (!state.userScrolledUp) {
+      els.btnJumpBottom.classList.remove('visible');
+    }
+  });
+
+  els.btnJumpBottom.addEventListener('click', () => {
+    state.userScrolledUp = false;
+    els.btnJumpBottom.classList.remove('visible');
+    els.chatList.scrollTop = els.chatList.scrollHeight;
+  });
+
+  function hideEmpty() {
+    if (els.emptyHint) els.emptyHint.style.display = 'none';
+  }
+
+  let pendingPaint = false;
+  function queueReplyPaint() {
+    if(pendingPaint) return;
+    pendingPaint=true;
+    requestAnimationFrame(()=>{
+      pendingPaint=false;
+      if(state.currentAiBubble && state.currentAiRaw) {
+        state.currentAiBubble.innerHTML=renderMarkdown(state.currentAiRaw);
+        scrollIfFollowing();
+        scheduleResize();
+      }
+    });
+  }
+
+  function flushReply() {
+    if(pendingPaint && state.currentAiBubble && state.currentAiRaw){
+      state.currentAiBubble.innerHTML=renderMarkdown(state.currentAiRaw);
+      scrollIfFollowing();
+      scheduleResize();
+    }
+  }
+
+  function ensureAiRow() {
+    hideEmpty();
+    if (!state.currentAiRow) {
+      const row = document.createElement('div');
+      row.className = 'msg-row ai';
+      const chips = document.createElement('div');
+      chips.className = 'step-chips';
+      const bubble = document.createElement('div');
+      bubble.className = 'msg-bubble';
+      bubble.style.display = 'none';
+      row.appendChild(chips);
+      row.appendChild(bubble);
+      els.chatList.appendChild(row);
+      state.currentAiRow = row;
+      state.currentStepChips = chips;
+      state.currentAiBubble = bubble;
+      state.currentAiRaw = '';
+    }
+  }
+
+  els.dialogHead.addEventListener('mousedown', (e) => {
+    if (e.button !== 0 || e.target.closest('button')) return;
+    sendIpc({ type: 'dialog_drag' });
+  });
+  els.dialogHead.addEventListener('dblclick', (e) => {
+    if (e.target.closest('button')) return;
+    sendIpc({ type: 'dialog_flip_side' });
+  });
+
+  els.btnCopyLog.addEventListener('click', () => sendIpc({ type: 'copy_log' }));
+
+  els.btnExpand.addEventListener('click', () => {
+    state.expandedManual = !state.expandedManual;
+    els.btnExpand.classList.toggle('active', state.expandedManual);
+    els.iconExpand.style.display = state.expandedManual ? 'none' : 'block';
+    els.iconCompress.style.display = state.expandedManual ? 'block' : 'none';
+    els.footLeft.textContent = state.expandedManual
+      ? 'Chế độ đọc rộng (620px)'
+      : (state.autoDodge ? 'Sẵn sàng' : 'Giãn tự động • Đang ghim');
+    state.lastW = 0;
+    state.lastH = 0;
+    scheduleResize();
+  });
+
+  els.btnDodge.addEventListener('click', () => {
+    state.autoDodge = !state.autoDodge;
+    els.btnDodge.classList.toggle('active', state.autoDodge);
+    els.footLeft.textContent = state.autoDodge ? 'Sẵn sàng' : 'Đang ghim vị trí dialog';
+    sendIpc({ type: 'toggle_dodge', enabled: state.autoDodge });
+  });
+
+  els.btnClear.addEventListener('click', () => {
+    if(state.busy) return;
+    tasks.length=0;
+    pending=null;
+    query.value='';
+    saveHistory();
+    drawHistory();
+    plan.hidden=true;
+    els.chatList.innerHTML = '';
+    state.currentAiRow = null;
+    state.currentAiBubble = null;
+    state.currentAiRaw = '';
+    state.currentStepChips = null;
+    state.userScrolledUp = false;
+    els.btnJumpBottom.classList.remove('visible');
+    sendIpc({ type: 'clear_history' });
+    state.lastW = 0;
+    state.lastH = 0;
+    scheduleResize();
+  });
+
+  els.btnHide.addEventListener('click', () => sendIpc({ type: 'dialog_hide' }));
+
+  els.promptYes.addEventListener('click', () => {
+    state.promptOpen = false;
+    els.promptBar.classList.add('hidden');
+    scheduleResize();
+    sendIpc({ type: 'prompt_decision', approved: true });
+  });
+  els.promptNo.addEventListener('click', () => {
+    state.promptOpen = false;
+    els.promptBar.classList.add('hidden');
+    scheduleResize();
+    sendIpc({ type: 'prompt_decision', approved: false });
+  });
+
+  const plan = document.getElementById('plan');
+  plan.addEventListener('toggle',scheduleResize);
+  window.skyduckDialog = {
+    loadHistory(rows) {
+      remember.checked=Array.isArray(rows);
+      if (remember.checked) tasks.push(...rows.slice(0,50-tasks.length));
+      drawHistory();
+    },
+    storageError() {
+      els.footLeft.textContent='Không thể đọc hoặc cập nhật lịch sử trên máy';
+      remember.checked=false;
+    },
+    plan({steps=[],current=0,ended=false}) {
+      plan.hidden = !steps.length;
+      const bar = plan.querySelector('progress');
+      bar.max = steps.length || 1;
+      bar.value = Math.max(0,current-1);
+      plan.querySelector('summary').textContent = (ended?'Đã kết thúc lượt • ':'')+current+' / '+steps.length+'   '+(steps[current-1]||'');
+      plan.querySelector('ol').replaceChildren(...steps.map((step,i)=>{
+        const row=document.createElement('li');
+        row.textContent=step;
+        if(i+1===current) row.setAttribute('aria-current','step');
+        return row;
+      }));
+      scheduleResize();
+    },
+    setStatus(text, color) {
+      document.documentElement.style.setProperty('--status-color', color);
+      els.footLeft.textContent = text;
+      if (running && text==='Đã hủy') running.status='cancelled';
+    },
+    setBrainLabel(label) {
+      els.headBadge.textContent = label;
+    },
+    setSide(side) {
+      els.sideBadge.textContent = side === 'left' ? 'Trái' : 'Phải';
+    },
+    setBusy(busy) {
+      state.busy = !!busy;
+      els.btnClear.disabled=state.busy;
+      trackBusy(state.busy);
+      els.dialogCard.classList.toggle('busy', state.busy);
+      if (!state.busy) {
+        flushReply();
+        state.currentAiRow = null;
+        state.currentAiBubble = null;
+        state.currentAiRaw = '';
+        state.currentStepChips = null;
+      }
+    },
+    addUser(text,mode='act') {
+      flushReply();
+      beginTask(text,mode);
+      if(state.archive)viewArchive(false);
+      hideEmpty();
+      state.currentAiRow = null;
+      state.currentAiBubble = null;
+      state.currentAiRaw = '';
+      state.currentStepChips = null;
+      state.userScrolledUp = false;
+      els.btnJumpBottom.classList.remove('visible');
+
+      const row = document.createElement('div');
+      row.className = 'msg-row user';
+      const b = document.createElement('div');
+      b.className = 'msg-bubble';
+      b.textContent = text;
+      row.appendChild(b);
+      els.chatList.appendChild(row);
+      while (els.chatList.children.length > 40) els.chatList.removeChild(els.chatList.firstChild);
+      scrollIfFollowing();
+      scheduleResize();
+    },
+    pushAction(label) {
+      if (running) {running.count++;drawHistory();}
+      ensureAiRow();
+      const chip = document.createElement('span');
+      chip.className = 'step-chip ' + classifyAction(label);
+      chip.innerHTML = '<span class="sdot"></span>' + escapeHtml(label);
+      state.currentStepChips.appendChild(chip);
+      scrollIfFollowing();
+      scheduleResize();
+    },
+    appendReply(chunk) {
+      ensureAiRow();
+      state.currentAiRaw += chunk;
+      state.currentAiBubble.style.display = 'block';
+      queueReplyPaint();
+    },
+    showNote(text,tag) {
+      flushReply();
+      if (running && ['error','limit','cancel','quota'].includes(tag)) running.status=tag==='cancel'?'cancelled':tag==='quota'?'error':tag;
+      hideEmpty();
+      state.currentAiRow = null;
+      const row = document.createElement('div');
+      row.className = 'msg-row system';
+      const b = document.createElement('div');
+      b.className = 'msg-bubble';
+      b.textContent = text;
+      row.appendChild(b);
+      els.chatList.appendChild(row);
+      while (els.chatList.children.length > 40) els.chatList.removeChild(els.chatList.firstChild);
+      scrollIfFollowing();
+      scheduleResize();
+    },
+    showPrompt(isHandoff, message) {
+      state.promptOpen = true;
+      els.promptBar.classList.remove('hidden');
+      els.promptBar.classList.toggle('confirm', !isHandoff);
+      els.promptText.textContent = (isHandoff ? 'Cần bạn thao tác: ' : 'Xác nhận: ') + message;
+      els.promptYes.textContent = isHandoff ? 'Đã xong, tiếp tục' : 'Cho phép';
+      els.promptNo.textContent = isHandoff ? 'Hủy' : 'Hủy bỏ';
+      scheduleResize();
+    },
+    hidePrompt() {
+      state.promptOpen = false;
+      els.promptBar.classList.add('hidden');
+      scheduleResize();
+    },
+    onLogCopied(ok, count) {
+      if (ok) {
+        els.btnCopyLog.classList.add('copied');
+        els.copyLabel.textContent = 'Đã copy (' + count + ')';
+        els.footLeft.textContent = 'Đã copy ' + count + ' dòng vào clipboard';
+        setTimeout(() => {
+          els.btnCopyLog.classList.remove('copied');
+          els.copyLabel.textContent = 'Copy log';
+          els.footLeft.textContent = state.autoDodge ? 'Sẵn sàng' : 'Đang ghim vị trí dialog';
+        }, 2600);
+      } else {
+        els.footLeft.textContent = 'Đã lưu log vào skyduck_last.log';
+      }
+    },
+  };
+
+  sendIpc({type:'history_load'});
+  scheduleResize();
+</script>
+</body>
+</html>

@@ -150,3 +150,145 @@ assert.equal(pool.size,0);
 assert.ok(seenLines.size>100000);
 assert.equal(readAtlas('grammar').length,500);
 console.log('[PASS] '+seenLines.size+' distinct prompts, attribution, 3456 timeline combinations, 1/3/7-day schedule, audio');
+
+const sentenceEngine=require('../src/frontend/features/englishSentence.ts');
+const {inspectSentence,agreement,transformations}=sentenceEngine;
+for(const i of [0,1,2,3,4])assert.equal(inspectSentence(transformations[i][1]).conditional,i);
+assert.equal(inspectSentence('She don’t like coffee.').fixes[0].revised,"She doesn't like coffee.");
+assert.equal(inspectSentence("I did not went home.").fixes[0].revised,'I did not go home.');
+assert.equal(inspectSentence('I read every day.').fixes.length,0);
+assert.equal(inspectSentence('I would have gone if I had known.').conditional,3);
+const subjectTasks=readAtlas('agreement');
+assert.equal(new Set(subjectTasks.map(([s])=>s)).size,subjectTasks.length);
+for(const [line,author] of subjectTasks){
+  const task=agreement(line);
+  assert.ok(task,line);
+  assert.ok(task.options.includes(task.verb));
+  assert.equal(task.prompt.replace('____',task.verb),line);
+  assert.match(author,/^\d+(@[a-zA-Z0-9_-]+)?$/);
+}
+const expressions=readAtlas('expressions');
+assert.equal(new Set(expressions.map(([k,w])=>k+'|'+w)).size,expressions.length);
+assert.ok(expressions.some(([k,w])=>k==='idiom'&&w==='break the ice'));
+assert.ok(readAtlas('wiki-d').dictionary.uk);
+const {pathTo}=require('../src/frontend/features/englishProgress.ts');
+assert.deepEqual(pathTo('tenses'),['roadmap','persons_pronouns','verbs_modals','tenses']);
+const {cleanText}=require('../src/frontend/features/englishDocuments.ts');
+assert.equal(cleanText('1\n00:00:00,000 --> 00:00:00,500\nHello there.\n','srt'),'Hello there.');
+const {missions,conversationPrompt}=require('../src/frontend/features/englishConversation.ts');
+assert.ok(Object.keys(missions).length>=12);
+assert.ok(conversationPrompt('Daily Conversation',3,false).includes('Defer corrections'));
+const values=new Map();
+globalThis.localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
+reviews.setAdaptive(true);
+assert.equal(practice('2028-04-01',false),'2028-04-01');
+const firstDue=practice('2028-04-01',true);
+assert.ok(firstDue>'2028-04-01');
+assert.equal(practice('2028-04-01',true),firstDue);
+const reviewed=JSON.parse(JSON.stringify(reviews.reviewList()[0]));
+assert.ok(reviews.retention(reviewed,'2028-04-01')>reviews.retention(reviewed,'2028-05-01'));
+assert.ok(practice(firstDue,true)>firstDue);
+delete globalThis.localStorage;
+console.log('[PASS] '+subjectTasks.length+' agreement questions, '+expressions.length+' expressions, conditional clauses, documents, missions and FSRS');
+
+for(const name of ['extracts','starters']){
+  const lines=readAtlas(name);
+  assert.ok(lines.length>=1000);
+  assert.equal(new Set(lines.map(([en])=>en.toLowerCase())).size,lines.length);
+  for(const [en,vi,source,target] of lines){
+    assert.equal(en.endsWith('?'),name==='starters');
+    assert.match(source,/^\d+@[\w-]+$/);
+    assert.match(target,/^\d+@[\w-]+$/);
+    assert.ok(vi.length>=12);
+  }
+}
+const combos=readAtlas('collocations');
+assert.equal(new Set(combos.map(r=>r[1].toLowerCase())).size,combos.length);
+assert.ok(combos.every(r=>r[0]==='collocation'&&r[3].length===1));
+const opposites=readAtlas('opposites');
+assert.equal(new Set(opposites.map(([a,b,pos])=>[pos,...[a,b].sort()].join('|'))).size,opposites.length);
+const {referenceCategory,tutorContext}=require('../src/frontend/features/englishProgress.ts');
+for(const row of readAtlas('grammar'))assert.ok(lessons.some(l=>l.category===referenceCategory(row[3])));
+const daily=tutorContext([{skill:'Ngữ pháp',target:lessons[0].quickDrills[0].prompt,day:'2026-12-29',ok:false,answer:''}]);
+assert.equal(daily[0].label,lessons[0].title);
+const {BILINGUAL_DIALOGUE_SCENARIOS}=require('../src/frontend/features/englishGrammar/bilingualDialogueData.ts');
+const dialogues=[...BILINGUAL_DIALOGUE_SCENARIOS,...JSON.parse(fs.readFileSync('public/dict/dialogues_extra.json','utf8'))];
+console.log('[PASS] '+new Set(dialogues.map(d=>d.titleEn)).size+' dialogues, '+combos.length+' collocations, '+opposites.length+' antonym contrasts, bilingual excerpts and grammar links');
+
+assert.equal(new Set(readAtlas('grammar').map(row=>row[4])).size,500);
+assert.equal(new Set(readAtlas('grammar').map(row=>row[5])).size,500);
+assert.ok(readAtlas('grammar').every(row=>/[.?!]$/.test(row[5])));
+assert.deepEqual(sentenceEngine.variations('If I had known the truth, I would have told you.'),[
+  'If I know the truth, I will tell you.',
+  'If I knew the truth, I would tell you.',
+  'If I had known the truth, I would have told you.'
+]);
+assert.deepEqual(sentenceEngine.variations('A sentence outside the supported patterns.'),[]);
+assert.equal(inspectSentence('If I had more time, I would study.').conditional,2);
+console.log('[PASS] 500 distinct reference examples and conditional transformations');
+
+const ws=require('../src/frontend/features/englishWorkshopCore.ts');
+const syntax=require('../src/frontend/features/englishSyntax.ts');
+assert.equal(ws.modes.length,10);
+assert.ok(ws.pairs.length>100);
+assert.ok(ws.sounds.length>=20);
+for(const c of ws.assessment){
+  assert.ok(c.options[c.answer]&&c.why,c.prompt);
+  assert.ok(c.band>=0&&c.band<=2,c.prompt);
+}
+for(let n=0;n<80;n++){
+  const rows=[];
+  for(let j=0;j<12;j++){
+    const index=ws.nextCheck(rows);
+    assert.ok(index>=0);
+    assert.equal(ws.assessment[index].area,j%4);
+    assert.ok(!rows.some(r=>ws.assessment[r.index].prompt===ws.assessment[index].prompt));
+    rows.push({index,correct:n===0||n>1&&Math.random()>.5});
+  }
+  assert.deepEqual(ws.profile(rows).map(x=>x.total),[3,3,3,3]);
+}
+assert.equal(syntax.tokenise('Take it easy.')[2].pos,'ADJ');
+assert.equal(syntax.contextNotes('We ran out of time.')[0].term,'run out of');
+assert.equal(syntax.contextNotes('She looked after us.')[0].term,'look after');
+assert.equal(syntax.chunks('She wrote the letter.')[1].lemma,'write');
+assert.equal(syntax.changeVoice('She wrote the letter.')[0][1],'The letter was written by her.');
+assert.equal(syntax.changeVoice('The letter was written by her.')[0][1],'She wrote the letter.');
+assert.equal(syntax.changeVoice('They build houses.')[0][1],'Houses are built by them.');
+assert.equal(syntax.changeVoice('She visits me.')[0][1],'I am visited by her.');
+assert.equal(syntax.changeVoice('I am visited by her.')[0][1],'She visits me.');
+assert.equal(syntax.changeVoice('They were helped by him.')[0][1],'He helped them.');
+assert.equal(syntax.changeVoice('She helps the children.')[0][1],'The children are helped by her.');
+assert.equal(syntax.changeVoice('They was helped by him.').length,0);
+assert.ok(lessons.every(l=>l.coreFormulas[0]?.exampleEn));
+assert.equal(syntax.changeVoice('We read a book.').length,0);
+assert.equal(syntax.changeVoice('If I knew, I would tell you.').length,0);
+assert.notEqual(inspectSentence('She has children.').clauses[0].kind,'Hiện tại hoàn thành');
+console.log('[PASS] English workshop',ws.assessment.length,'questions',ws.pairs.length,'comparisons',ws.sounds.length,'sound pairs');
+
+const engine=require('../src/frontend/features/englishGrammar/grammarEngine.ts');
+const depth=require('../src/frontend/features/englishGrammar/grammarDepth.ts');
+const uniqueExamples=new Set(),exercises=new Set(),structures=new Set();
+const byName=new Set();
+for(const lesson of lessons){
+  assert.ok(lesson.title&&!byName.has(lesson.title));byName.add(lesson.title);
+  for(const row of lesson.coreFormulas)structures.add(row.structure.trim());
+  const rows=engine.samples(lesson);
+  assert.ok(rows.length,lesson.title);
+  for(const [i,s] of rows.entries()){
+    assert.ok(s.en&&s.vi&&s.why&&s.en.includes(s.focus)&&!s.en.includes('undefined'),lesson.title+' '+i);
+    uniqueExamples.add(s.en);
+    exercises.add('cloze:'+s.en.replace(s.focus,'_____')+'|'+s.focus);
+    exercises.add('order:'+s.en);
+  }
+  for(let mode=0;mode<engine.activities.length;mode++){
+    const task=engine.card(lesson,mode,0);
+    assert.ok(task.cue&&task.target&&task.why,lesson.title+' '+mode);
+  }
+}
+assert.equal(inspectSentence("She don't likes coffee.").fixes.at(-1).revised,"She doesn't like coffee.");
+assert.equal(inspectSentence("She doesn't like coffee.").fixes.length,0);
+assert.equal(syntax.syntaxTree('If I had known, I would have called.').length,2);
+assert.ok(structures.size>=1200&&uniqueExamples.size>=5000&&exercises.size>=10000&&lessons.length>=300&&ws.pairs.length>=500);
+assert.equal(depth.tenseSample(11,2,1,0).en,'Will she have been writing a report for an hour by noon tomorrow?');
+assert.equal(engine.timeline(11).ref,80);
+console.log('[PASS] Grammar',structures.size,'distinct structure strings',uniqueExamples.size,'distinct English examples',exercises.size,'cloze and ordering tasks',engine.activities.length,'modes');

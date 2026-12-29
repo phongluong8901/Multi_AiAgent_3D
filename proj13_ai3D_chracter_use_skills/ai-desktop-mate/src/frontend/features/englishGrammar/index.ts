@@ -1,8 +1,9 @@
+import { extensions } from './grammarDepth';
 import { comparisons, comparisonDrills, vocabularyLessons } from './usageContrasts';
 import { soundChecks } from './soundContrasts';
 import { appliedLessons } from '../englishPaths';
 /**
- * Textbook-Standard English Grammar Curriculum Barrel (50 Modules • A1 -> C2 • 200+ Drills).
+ * Textbook-Standard English Grammar Curriculum Barrel (A1 -> C2).
  * Strictly zero emojis.
  */
 
@@ -33,6 +34,7 @@ export const GRAMMAR_CATEGORIES: GrammarCategoryMeta[] = [
 ];
 
 const RAW_GRAMMAR_LESSONS: GrammarLessonItem[] = [
+  ...extensions,
   ...appliedLessons,
   ...vocabularyLessons,
   ...TENSES_AND_ROADMAP_LESSONS,

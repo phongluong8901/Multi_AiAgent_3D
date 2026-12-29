@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::app_log::{log, log_err};
 use crate::os_control::OSController;
 use crate::screen::{
     get_active_window_title, get_foreground_hwnd, get_window_title, restore_foreground_hwnd,
@@ -162,14 +163,41 @@ fn build_live_tools() -> Value {
 
 fn format_action(name: &str, args: &Value) -> String {
     match name {
-        "open_app" => format!("open(\"{}\")", args.get("target").and_then(|v| v.as_str()).unwrap_or("").chars().take(20).collect::<String>()),
-        "click" => format!("click({}, {})", args.get("x").and_then(|v| v.as_i64()).unwrap_or(0), args.get("y").and_then(|v| v.as_i64()).unwrap_or(0)),
-        "type_text" => format!("type(\"{}\")", args.get("text").and_then(|v| v.as_str()).unwrap_or("").chars().take(16).collect::<String>()),
+        "open_app" => format!(
+            "open(\"{}\")",
+            args.get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(20)
+                .collect::<String>()
+        ),
+        "click" => format!(
+            "click({}, {})",
+            args.get("x").and_then(|v| v.as_i64()).unwrap_or(0),
+            args.get("y").and_then(|v| v.as_i64()).unwrap_or(0)
+        ),
+        "type_text" => format!(
+            "type(\"{}\")",
+            args.get("text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .chars()
+                .take(16)
+                .collect::<String>()
+        ),
         "press_hotkey" => {
-            let ks: Vec<&str> = args.get("keys").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|v| v.as_str()).collect()).unwrap_or_default();
+            let ks: Vec<&str> = args
+                .get("keys")
+                .and_then(|v| v.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
             format!("key({})", ks.join("+"))
         }
-        "scroll" => format!("scroll({})", args.get("amount").and_then(|v| v.as_i64()).unwrap_or(0)),
+        "scroll" => format!(
+            "scroll({})",
+            args.get("amount").and_then(|v| v.as_i64()).unwrap_or(0)
+        ),
         _ => name.to_string(),
     }
 }
@@ -184,10 +212,12 @@ pub async fn run_agent_runtime(
     let api_key = match env::var("GEMINI_API_KEY").or_else(|_| env::var("GOOGLE_API_KEY")) {
         Ok(k) if !k.trim().is_empty() => k.trim().to_string(),
         _ => {
-            eprintln!("[ERROR] Missing GEMINI_API_KEY in .env");
-            ui.set_status("Thiếu Key", "#ef4444");
-            ui.show_chat_bubble("Thiếu GEMINI_API_KEY trong file .env", "error", 15000);
-            return;
+            ui.show_chat_bubble(
+                "Chưa có API key. Auto vẫn mở được các ứng dụng cục bộ.",
+                "config",
+                5000,
+            );
+            String::new()
         }
     };
 
@@ -196,19 +226,29 @@ pub async fn run_agent_runtime(
         if initial_width <= 960 { 64 } else { 72 },
         1.5,
     )));
-    let controller = OSController::new(killed.clone());
+    let mut controller = OSController::new(killed.clone());
+    controller.paused = ui.paused.clone();
+    controller.cancelled = ui.live_stop.clone();
     let last_ext_hwnd = Arc::new(AtomicIsize::new(get_foreground_hwnd()));
     let busy = Arc::new(AtomicBool::new(false));
-    let task_cancelled = Arc::new(AtomicBool::new(false));
+    let task_cancelled = controller.cancelled.clone();
 
-    let mut brain = match env::var("SKYD_BRAIN").unwrap_or_else(|_| "smart_flash".into()).as_str() {
+    let mut brain = match env::var("SKYD_BRAIN")
+        .unwrap_or_else(|_| "auto".into())
+        .as_str()
+    {
         "live" => BrainMode::Live,
         "smart_pro" => BrainMode::SmartPro,
-        _ => BrainMode::SmartFlash,
+        "smart_flash" => BrainMode::SmartFlash,
+        _ => BrainMode::Auto,
     };
 
     let flash_model = env::var("GEMINI_SMART_MODEL").unwrap_or_else(|_| "gemini-2.5-flash".into());
-    let pro_model = env::var("GEMINI_PRO_MODEL").unwrap_or_else(|_| "gemini-2.5-pro".into());
+    let configured_pro = env::var("GEMINI_PRO_MODEL")
+        .ok()
+        .filter(|s| !s.trim().is_empty());
+    let auto_model = configured_pro.as_deref().unwrap_or(&flash_model);
+    let pro_model = configured_pro.as_deref().unwrap_or("gemini-2.5-pro");
     let live_model = env::var("GEMINI_LIVE_MODEL").unwrap_or_else(|_| "gemini-live-1".into());
 
     let mut smart_agent = SmartAgent::new(api_key.clone(), &flash_model);
@@ -218,28 +258,36 @@ pub async fn run_agent_runtime(
     tokio::time::sleep(Duration::from_millis(260)).await;
     ui.set_brain_badge(&brain);
 
-    let update_telemetry = |ui: &UiHandle, brain: &BrainMode, rtt: Option<u128>, fm: &str, pm: &str, lm: &str| {
-        let model_lbl = match brain {
-            BrainMode::SmartFlash => fm.replace("gemini-", ""),
-            BrainMode::SmartPro => pm.replace("gemini-", ""),
-            BrainMode::Live => lm.replace("gemini-", ""),
+    let backend_lbl = capturer.lock().unwrap().backend_label();
+    let update_telemetry =
+        |ui: &UiHandle, brain: &BrainMode, rtt: Option<u128>, fm: &str, pm: &str, lm: &str| {
+            let model_lbl = match brain {
+                BrainMode::Auto => "Auto".into(),
+                BrainMode::SmartFlash => crate::quota::model_key(fm).replace("gemini-", ""),
+                BrainMode::SmartPro => pm.replace("gemini-", ""),
+                BrainMode::Live => lm.replace("gemini-", ""),
+            };
+            let rtt_str = rtt
+                .map(|m| format!("RTT {}ms", m))
+                .unwrap_or_else(|| "RTT --".into());
+            ui.set_telemetry(format!(
+                "{} • {} • UIA • {} • Ctrl+Alt+Space",
+                model_lbl, backend_lbl, rtt_str
+            ));
         };
-        let rtt_str = rtt.map(|m| format!("RTT {}ms", m)).unwrap_or_else(|| "RTT --".into());
-        ui.set_telemetry(format!("{} • gdi-dib+simd • {} • Ctrl+Alt+Space • Esc: hủy", model_lbl, rtt_str));
-    };
 
     // Main outer mode dispatcher loop
     while !killed.load(Ordering::Relaxed) {
         match brain {
-            BrainMode::SmartFlash | BrainMode::SmartPro => {
+            BrainMode::Auto | BrainMode::SmartFlash | BrainMode::SmartPro => {
                 let target_model = if matches!(brain, BrainMode::SmartPro) {
-                    pro_model.as_str()
+                    pro_model
                 } else {
                     flash_model.as_str()
                 };
                 smart_agent.set_model(target_model);
                 ui.set_status("Sẵn sàng", "#22c55e");
-                update_telemetry(&ui, &brain, last_rtt, &flash_model, &pro_model, &live_model);
+                update_telemetry(&ui, &brain, last_rtt, &flash_model, pro_model, &live_model);
                 println!("\n[READY] Smart Agent active -> {}", target_model);
 
                 let mut track_tick = tokio::time::interval(Duration::from_millis(350));
@@ -292,7 +340,7 @@ pub async fn run_agent_runtime(
                                     ui.show_chat_bubble(&format!("Đã chuyển bộ não sang {:?}", brain), "mode", 2500);
                                     break;
                                 }
-                                UiAction::SubmitCommand(cmd) => {
+                                UiAction::SubmitCommand(cmd, mode) => {
                                     if ui.paused.load(Ordering::Relaxed) {
                                         ui.show_chat_bubble("Đang tạm dừng. Bấm Tiếp tục để chạy lệnh.", "paused", 3000);
                                         continue;
@@ -301,24 +349,100 @@ pub async fn run_agent_runtime(
                                     busy.store(true, Ordering::Relaxed);
                                     ui.set_busy(true);
 
-                                    let rtt = smart_agent
-                                        .run_command(
-                                            &cmd,
-                                            &ui,
-                                            &capturer,
-                                            &controller,
-                                            &last_ext_hwnd,
-                                            &task_cancelled,
-                                            &killed,
-                                        )
-                                        .await;
+                                    let auto = matches!(brain, BrainMode::Auto);
+                                    let model = if auto && crate::task::prefer_pro(&cmd) { auto_model } else { target_model };
+                                    smart_agent.set_model(model);
+                                    let mut command = cmd;
+                                    let mut task = crate::task::Task::default();
+                                    ui.plan(task.progress());
+                                    let rtt = loop {
+                                        ui.acting.store(mode==crate::task::Mode::Act,Ordering::Release);
+                                        let mut worker = controller.clone();
+                                        // Never re-arm a previous blocking operation after cancellation.
+                                        worker.cancelled = Arc::default();
+
+                                        let event = {
+                                            let job = smart_agent.run_command(
+                                                &command, mode, &mut task, auto.then_some(auto_model),
+                                                &ui, &capturer, &worker, &last_ext_hwnd,
+                                                &worker.cancelled, &killed,
+                                            );
+                                            tokio::pin!(job);
+                                            loop {
+                                                tokio::select! {
+                                                    biased;
+                                                    event = action_rx.recv() => match event {
+                                                        Some(UiAction::ToggleResolution(_) | UiAction::SetBrain(_) | UiAction::TogglePause(false)) => continue,
+                                                        other => break Ok(other),
+                                                    },
+                                                    result = &mut job => break Err(result),
+                                                }
+                                            }
+                                        };
+                                        ui.acting.store(false,Ordering::Release);
+                                        let mut event = match event {
+                                            Err(_) if ui.paused.load(Ordering::Acquire)=>Some(UiAction::TogglePause(true)),
+                                            Err(result) => break result,
+                                            Ok(e) => e
+                                        };
+                                        worker.cancelled.store(true, Ordering::Release);
+                                        smart_agent.history.clear();
+                                        ui.hide_prompt_bar();
+                                        ui.set_hud_hidden_sync(false);
+                                        ui.clear_annotations();
+                                        if matches!(event, Some(UiAction::TogglePause(true))) {
+                                            log("[PAUSE] Smart task interrupted, waiting for resume");
+                                            ui.sync_pause(true);
+                                            ui.set_status("Bạn điều khiển", "#eab308");
+                                            ui.show_chat_bubble("Đã tạm dừng. Khi sẵn sàng, mở lại cửa sổ cần dùng rồi bấm Tiếp tục.", "paused", 5000);
+                                            let mut track_window=tokio::time::interval(Duration::from_millis(150));
+                                            loop {
+                                                tokio::select!{
+                                                    biased;
+                                                    next=action_rx.recv()=>event=next,
+                                                    _=track_window.tick()=>{
+                                                        let hwnd=get_foreground_hwnd();
+                                                        if hwnd!=0 && !ui.is_own_hwnd(hwnd){
+                                                            last_ext_hwnd.store(hwnd,Ordering::Release);
+                                                        }
+                                                        continue;
+                                                    }
+                                                }
+                                                match event {
+                                                    Some(UiAction::TogglePause(false) | UiAction::ExitApp | UiAction::CancelTask | UiAction::ClearHistory | UiAction::SubmitCommand(_, _)) | None => break,
+                                                    _ => {}
+                                                }
+                                            }
+                                        }
+                                        ui.sync_pause(false);
+                                        match event {
+                                            Some(UiAction::SubmitCommand(edit, scope)) if mode == scope => {
+                                                command.push_str(&format!("\nĐiều chỉnh mới nhất: {edit}"));
+                                            }
+                                            Some(UiAction::TogglePause(false)) => log("[RESUME] Smart task observing again"),
+                                            None | Some(UiAction::ExitApp) => {
+                                                killed.store(true, Ordering::Release);
+                                                ui.close();
+                                                return;
+                                            }
+                                            other => {
+                                                if matches!(other,Some(UiAction::ClearHistory)) { smart_agent.clear_history(); }
+                                                task_cancelled.store(true, Ordering::Release);
+                                                ui.set_status("Đã hủy", "#f59e0b");
+                                                ui.plan(json!({}));
+                                                break None;
+                                            }
+                                        }
+                                        command.push_str("\nQuan sát lại trước khi tiếp tục. Không lặp thao tác đã thực hiện. Hỏi nếu chưa chắc.");
+                                    };
                                     if rtt.is_some() {
                                         last_rtt = rtt;
                                     }
 
+                                    smart_agent.history.clear();
                                     busy.store(false, Ordering::Relaxed);
                                     ui.set_busy(false);
-                                    update_telemetry(&ui, &brain, last_rtt, &flash_model, &pro_model, &live_model);
+                                    update_telemetry(&ui, &brain, last_rtt, &flash_model, pro_model, &live_model);
 
                                     if ui.paused.load(Ordering::Relaxed) {
                                         ui.set_status("Tạm dừng", "#eab308");
@@ -343,6 +467,12 @@ pub async fn run_agent_runtime(
             }
 
             BrainMode::Live => {
+                if api_key.is_empty() {
+                    brain = BrainMode::Auto;
+                    ui.set_brain_badge(&brain);
+                    ui.show_chat_bubble("Live cần API key.", "error", 4000);
+                    continue;
+                }
                 // Real-time Gemini Live WebSocket mode
                 let switched = run_live_session_loop(
                     &api_key,
@@ -384,7 +514,7 @@ async fn run_live_session_loop(
     last_rtt: &mut Option<u128>,
 ) -> Option<BrainMode> {
     ui.set_status("Kết nối...", "#eab308");
-    println!("\n[CONNECTING] Gemini Live WS -> {}", model);
+    log(format!("[CONNECTING] Gemini Live WS -> {}", model));
 
     let url = format!(
         "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent?key={}",
@@ -392,7 +522,11 @@ async fn run_live_session_loop(
     );
     let Ok((mut ws, _)) = tokio_tungstenite::connect_async(&url).await else {
         ui.set_status("Lỗi Live", "#ef4444");
-        ui.show_chat_bubble("Không kết nối được Live WS, chuyển về 2.5 Flash...", "fallback", 4000);
+        ui.show_chat_bubble(
+            "Không kết nối được Live WS, chuyển về Flash...",
+            "fallback",
+            4000,
+        );
         return Some(BrainMode::SmartFlash);
     };
 
@@ -407,7 +541,11 @@ async fn run_live_session_loop(
             "sessionResumption": {}
         }
     });
-    if ws.send(Message::Text(setup.to_string().into())).await.is_err() {
+    if ws
+        .send(Message::Text(setup.to_string().into()))
+        .await
+        .is_err()
+    {
         return None;
     }
 
@@ -433,9 +571,9 @@ async fn run_live_session_loop(
                 }
                 Some(Ok(Message::Close(f))) => {
                     let r = f.map(|x| x.reason.to_string()).unwrap_or_default();
-                    eprintln!("[ERROR] Live setup closed: {}", r);
+                    log_err(format!("[ERROR] Live setup closed: {}", r));
                     if r.to_lowercase().contains("quota") {
-                        ui.show_chat_bubble("Live API hết quota, chuyển về 2.5 Flash...", "quota", 5000);
+                        ui.show_chat_bubble("Live API hết quota, chuyển về Flash...", "quota", 5000);
                         return Some(BrainMode::SmartFlash);
                     }
                     break;
@@ -449,8 +587,11 @@ async fn run_live_session_loop(
     }
 
     ui.set_status("Live", "#22c55e");
-    ui.set_telemetry(format!("{} • gdi-dib+simd • Live Stream • Ctrl+Alt+Space", model.replace("gemini-", "")));
-    println!("[SUCCESS] Connected to Gemini Live WS");
+    ui.set_telemetry(format!(
+        "{} • gdi-dib+simd • Live Stream • Ctrl+Alt+Space",
+        model.replace("gemini-", "")
+    ));
+    log("[SUCCESS] Connected to Gemini Live WS");
 
     let mut first_frame = true;
     let mut last_win = get_window_title(last_ext_hwnd.load(Ordering::Relaxed));
@@ -509,9 +650,9 @@ async fn run_live_session_loop(
                         if busy.load(Ordering::Relaxed) {
                             task_cancelled.store(true, Ordering::Relaxed);
                             busy.store(false, Ordering::Relaxed);
+                            ui.set_status("Đã hủy", "#f59e0b");
                             ui.set_busy(false);
                             ui.hide_prompt_bar();
-                            ui.set_status("Đã hủy", "#f59e0b");
                         }
                     }
                     UiAction::TogglePause(p) => {
@@ -522,9 +663,12 @@ async fn run_live_session_loop(
                     }
                     UiAction::ClearHistory => {
                         let _ = ws.close(None).await;
+                        busy.store(false,Ordering::Release);
+                        ui.set_busy(false);
                         return Some(BrainMode::Live);
                     }
-                    UiAction::SubmitCommand(cmd) => {
+                    UiAction::SubmitCommand(cmd, mode) => {
+                        if mode != crate::task::Mode::Act { ui.show_chat_bubble("Chọn Auto để dùng Ask hoặc Guide.", "mode", 3000); continue; }
                         if ui.paused.load(Ordering::Relaxed) { continue; }
                         task_cancelled.store(false, Ordering::Relaxed);
                         busy.store(true, Ordering::Relaxed);
@@ -590,6 +734,7 @@ async fn run_live_session_loop(
                     }
                 }
 
+                if !busy.load(Ordering::Acquire) || task_cancelled.load(Ordering::Acquire) {continue;}
                 if let Some(calls) = v.get("toolCall").and_then(|tc| tc.get("functionCalls")).and_then(|a| a.as_array()) {
                     if awaiting {
                         *last_rtt = Some(cmd_sent_at.elapsed().as_millis());
@@ -603,6 +748,7 @@ async fn run_live_session_loop(
                     let prev_win = get_active_window_title();
 
                     for fc in calls {
+                        if task_cancelled.load(Ordering::Acquire) || ui.paused.load(Ordering::Acquire) {break;}
                         let id = fc.get("id").and_then(|s| s.as_str()).unwrap_or("");
                         let name = fc.get("name").and_then(|s| s.as_str()).unwrap_or("");
                         let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -614,6 +760,7 @@ async fn run_live_session_loop(
                             let rx = ui.show_prompt_bar(true, reason.to_string());
                             let ok = tokio::time::timeout(Duration::from_secs(300), rx).await.ok().and_then(|r| r.ok()).unwrap_or(false);
                             ui.hide_prompt_bar();
+                            if !ok {task_cancelled.store(true, Ordering::Release); busy.store(false,Ordering::Release);ui.set_busy(false);}
                             if ok {
                                 let cap_arc = capturer.clone();
                                 if let Ok(Ok(Some(j))) = tokio::task::spawn_blocking(move || cap_arc.lock().unwrap().capture_jpeg(true, true, true)).await {
@@ -628,6 +775,7 @@ async fn run_live_session_loop(
                             let rx = ui.show_prompt_bar(false, summary.to_string());
                             let ok = tokio::time::timeout(Duration::from_secs(30), rx).await.ok().and_then(|r| r.ok()).unwrap_or(false);
                             ui.hide_prompt_bar();
+                            if !ok {task_cancelled.store(true, Ordering::Release); busy.store(false,Ordering::Release);ui.set_busy(false);}
                             responses.push(json!({ "id": id, "name": name, "response": { "status": "ok", "approved": ok } }));
                             continue;
                         }
@@ -655,9 +803,6 @@ async fn run_live_session_loop(
                             continue;
                         }
 
-                        let ctrl = controller.clone();
-                        let n_own = name.to_string();
-                        let a_own = args.clone();
                         let mut hud_overlap = false;
                         if matches!(name, "click" | "move_mouse") {
                             if let (Some(x), Some(y)) = (args.get("x").and_then(|v| v.as_f64()), args.get("y").and_then(|v| v.as_f64())) {
@@ -665,6 +810,9 @@ async fn run_live_session_loop(
                                 ui.show_ai_cursor(px, py, "skyDuck", 3200);
                                 if name == "click" {
                                     ui.flash_click(px, py, "left", 420);
+                                    if ui.dodge_point_if_needed(px, py) {
+                                        tokio::time::sleep(Duration::from_millis(195)).await;
+                                    }
                                     if ui.point_hits_hud(px, py) {
                                         hud_overlap = true;
                                         ui.set_hud_hidden_sync(true);
@@ -672,7 +820,17 @@ async fn run_live_session_loop(
                                 }
                             }
                         }
-                        let res = tokio::task::spawn_blocking(move || ctrl.execute(&n_own, &a_own)).await.unwrap_or_else(|e| json!({ "status": "error", "error": e.to_string() }));
+                        log(format!("[ACTION-LIVE] {}", name));
+                        let res = crate::launch::dispatch(&controller,name,&args).await;
+                        log(format!("[RESULT-LIVE] {} {}",name,res["status"]));
+                        if res["no_retry"]==true {
+                            ui.show_chat_bubble(crate::launch::failure_message(&res),"error",6000);
+                            task_cancelled.store(true,Ordering::Release);
+                            busy.store(false,Ordering::Release);
+                            ui.set_busy(false);
+                            responses.push(json!({ "id":id,"name":name,"response":res }));
+                            break;
+                        }
                         if hud_overlap {
                             tokio::time::sleep(Duration::from_millis(30)).await;
                             ui.set_hud_hidden_sync(false);

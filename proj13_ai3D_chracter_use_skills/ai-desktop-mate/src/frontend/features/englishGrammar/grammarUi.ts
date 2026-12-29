@@ -1,3 +1,7 @@
+import { models } from './grammarDepth';
+import { samples } from './grammarEngine';
+import { renderAcademy, prepareAcademy, type AcademyHost } from './grammarAcademy';
+import '../../styles/grammarAcademy.css';
 import { comparisons } from './usageContrasts';
 import { orderedChoices } from '../englishPractice';
 /**
@@ -50,10 +54,11 @@ import {
 } from './formulaVisualizer';
 
 type GrammarInnerTab = 'method' | 'tables' | 'mistakes' | 'examples' | 'drill';
-type GrammarViewMode = 'lessons' | 'roadmaps' | 'diagnostics' | 'reference';
+type GrammarViewMode = 'academy' | 'lessons' | 'roadmaps' | 'diagnostics' | 'reference';
 type LevelFilter = 'all' | GrammarLevel;
 
 export interface GrammarTabDeps {
+  academy?:Omit<AcademyHost,'book'>;
   onAskAi?: (lesson: GrammarLessonItem) => Promise<string>;
   onPracticeSpeaking?: (sentenceEn: string, noteVi: string) => void;
 }
@@ -68,7 +73,7 @@ interface SavedGrammarProgress {
 
 let depsRef: GrammarTabDeps = {};
 let initialized = false;
-let activeViewMode: GrammarViewMode = 'lessons';
+let activeViewMode: GrammarViewMode = 'academy';
 let activeRoadmapTrack: GrammarRoadmapTrackId = 'foundation';
 let activeCategory: GrammarCategoryId = 'all';
 let activeLevel: LevelFilter = 'all';
@@ -245,6 +250,8 @@ function syncViewMode(): void {
     btn.classList.toggle('active', btn.dataset.grView === activeViewMode);
   });
   const navArrows = document.getElementById('eng-gr-nav-arrows');
+  const panel=document.getElementById('eng-gr-academy');
+  if(panel)panel.style.display=activeViewMode==='academy'?'block':'none';
   const lessonsView = document.getElementById('eng-gr-lessons-view');
   const roadmapsView = document.getElementById('eng-gr-roadmaps-view');
   const diagView = document.getElementById('eng-gr-diagnostics-view');
@@ -404,7 +411,9 @@ function collectExamplesForLesson(lesson: GrammarLessonItem): {
   for (const m of lesson.commonMistakes) {
     addCurated('Câu chuẩn tránh sai', m.right, m.reason);
   }
-  if (lesson.category === 'tenses') {
+  if(models.has(lesson.id)){
+    for(const sample of samples(lesson))addCurated(sample.structure,sample.en,sample.vi);
+  }else if (lesson.category === 'tenses') {
     const allowedGroup =
       lesson.id === 'gr-tenses-present'
         ? 'present'
@@ -433,7 +442,7 @@ function collectExamplesForLesson(lesson: GrammarLessonItem): {
     : curated;
 
   const bankLimit = examplesBankLimitByLesson.get(lesson.id) ?? 15;
-  const mined = mineGrammarExamplesFromBank({
+  const mined = models.has(lesson.id)?[]:mineGrammarExamplesFromBank({
     signalWords: lesson.signalWords,
     category: lesson.category,
     lessonId: lesson.id,
@@ -453,7 +462,7 @@ function collectExamplesForLesson(lesson: GrammarLessonItem): {
     items: [...filteredCurated, ...bankItems],
     curatedTotal: curated.length,
     bankLimit,
-    bankLoadedCount: getExamplesBankCount(),
+    bankLoadedCount: models.has(lesson.id)?0:getExamplesBankCount(),
   };
 }
 
@@ -584,7 +593,7 @@ function buildInteractiveWidgetHtml(lesson: GrammarLessonItem): string {
           ${items
             .map(
               (p) => `
-              <button class="eng-ipa-btn ${cls}${p.sym === activePhoneme.sym ? ' active' : ''}" type="button" data-gr-ipa="${esc(p.sym)}" title="${esc(p.sampleWord)} — ${esc(p.tipVi)}">
+              <button class="eng-ipa-btn ${cls}${p.sym === activePhoneme.sym ? ' active' : ''}" type="button" data-gr-ipa="${esc(p.sym)}" title="${esc(p.sampleWord)} — ${esc(p.pairContrast)}">
                 <span class="eng-ipa-sym">/${esc(p.sym)}/</span>
                 <span class="eng-ipa-word">${esc(p.sampleWord)}</span>
               </button>
@@ -602,13 +611,12 @@ function buildInteractiveWidgetHtml(lesson: GrammarLessonItem): string {
 
     return `
       <div class="eng-gr-section eng-gr-widget-card">
-        <div class="eng-gr-sec-title">BẢNG PHIÊN ÂM IPA 44 ÂM TƯƠNG TÁC (BẤM ĐỂ NGHE MẪU &amp; KHẨU HÌNH)</div>
+        <div class="eng-gr-sec-title">BẢNG PHIÊN ÂM IPA 44 ÂM TƯƠNG TÁC (BẤM ĐỂ NGHE MẪU)</div>
         <div class="eng-ipa-inspector">
           <div class="eng-ipa-ins-left">
             <span class="eng-ipa-big-sym">/${esc(activePhoneme.sym)}/</span>
             <div>
               <div class="eng-ipa-ins-pair"><strong>Cặp tối thiểu:</strong> ${esc(activePhoneme.pairContrast)}</div>
-              <div class="eng-ipa-ins-tip"><strong>Khẩu hình:</strong> ${esc(activePhoneme.tipVi)}</div>
             </div>
           </div>
           <div style="display:flex; gap:5px; flex-shrink:0;">
@@ -990,7 +998,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
 
   // 1. STEP 1: CORE FORMULAS (HERO) + INTERACTIVE LAB + COMPACT METHOD & SIGNAL WORDS
   if (methodPane) {
-    const rawWidgetHtml = buildInteractiveWidgetHtml(lesson);
+    const rawWidgetHtml = models.has(lesson.id)?'':buildInteractiveWidgetHtml(lesson);
     const widgetBlockHtml = rawWidgetHtml
       ? `
         <div class="eng-gr-lab-shell">
@@ -1293,7 +1301,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const bankStatText =
       exBundle.bankLoadedCount > 0
         ? `Kho ${exBundle.bankLoadedCount.toLocaleString('en-US')} câu thực tế`
-        : 'Đang nạp kho 19K câu...';
+        : models.has(lesson.id)?'Ví dụ theo đúng cấu trúc':'Đang nạp kho 19K câu...';
 
     const exCardsHtml =
       exBundle.items.length === 0
@@ -1469,10 +1477,11 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
     const drillPct =
       lesson.quickDrills.length > 0 ? Math.round((correctCount / lesson.quickDrills.length) * 100) : 0;
 
-    // Sentence Builder Lab (matched to lesson, or rotated across all 16 challenges)
+    // Luôn dựng câu thuộc đúng bài học đang mở.
     const sbItem =
       SENTENCE_BUILDER_CHALLENGES.find((s) => s.lessonId === lesson.id) ||
-      SENTENCE_BUILDER_CHALLENGES[(lesson.order - 1) % SENTENCE_BUILDER_CHALLENGES.length];
+      {id:'local-'+lesson.id,lessonId:lesson.id,promptVi:lesson.coreFormulas[0].exampleVi,
+        targetTokens:lesson.coreFormulas[0].exampleEn.trim().split(/\s+/),explanationVi:lesson.coreFormulas[0].note||lesson.subtitle};
     initSentenceBuilderFor(sbItem);
 
     const pickedHtml =
@@ -1601,7 +1610,11 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
         const qIdx = Number(btn.dataset.grQ);
         const oIdx = Number(btn.dataset.grOpt);
         if (!Number.isNaN(qIdx) && !Number.isNaN(oIdx)) {
-          drillAnswers[`${lesson.id}:${qIdx}`] = oIdx;
+          const key=lesson.id+':'+qIdx;
+          const drill=lesson.quickDrills[qIdx];
+          if(!drill||!drill.options[oIdx]||drillAnswers[key]===oIdx)return;
+          drillAnswers[key]=oIdx;
+          depsRef.academy?.log('Ngữ pháp',drill.prompt,oIdx===drill.answerIndex,drill.options[drill.answerIndex]);
           const allCorrect = lesson.quickDrills.every(
             (q, i) => drillAnswers[`${lesson.id}:${i}`] === q.answerIndex
           );
@@ -1620,8 +1633,10 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
       lesson.quickDrills.forEach((_, idx) => {
         delete drillAnswers[`${lesson.id}:${idx}`];
       });
+      completedLessonIds.delete(lesson.id);
       saveGrammarProgress();
       updateStatsBadge();
+      renderSidebar(getFilteredLessons());
       renderDetail(lesson);
     });
 
@@ -1665,13 +1680,22 @@ async function handleHeaderAskAi(): Promise<void> {
     );
   } finally {
     if (aiLoadingLessonId === lesson.id) aiLoadingLessonId = '';
-    renderDetail(lesson);
+    if(activeLessonId===lesson.id&&activeViewMode==='lessons')renderDetail(lesson);
   }
 }
 
 function renderAll(): void {
   updateStatsBadge();
   syncViewMode();
+  if(activeViewMode==='academy'&&depsRef.academy){
+    renderAcademy({...depsRef.academy,book:id=>{
+      activeCategory='all';activeLevel='all';onlyUncompleted=false;searchQuery='';
+      const input=document.getElementById('eng-gr-search') as HTMLInputElement;
+      if(input)input.value='';
+      activeViewMode='lessons';selectLessonById(id,true);
+    }});
+    return;
+  }
   if (activeViewMode === 'roadmaps') {
     renderRoadmapsView();
     return;
@@ -1697,20 +1721,39 @@ function renderAll(): void {
   renderDetail(active);
 }
 
+export function showAcademy(id:string,task?:string){
+  activeViewMode='academy';prepareAcademy(id,task);
+}
+// Các bài kiểm tra và giáo trình dùng chung câu hỏi, kể cả khi thứ tự lựa chọn thay đổi.
+export function syncGrammarDrill(prompt:string,ok:boolean){
+  const item=ENGLISH_GRAMMAR_LESSONS.find(l=>l.quickDrills.some(q=>q.prompt===prompt));
+  if(!item)return;
+  const i=item.quickDrills.findIndex(q=>q.prompt===prompt);
+  const key=item.id+':'+i,correct=item.quickDrills[i].answerIndex;
+  if(ok)drillAnswers[key]=correct;
+  else if(drillAnswers[key]===undefined||drillAnswers[key]===correct)drillAnswers[key]=-1;
+  if(item.quickDrills.every((q,j)=>drillAnswers[item.id+':'+j]===q.answerIndex))completedLessonIds.add(item.id);
+  else completedLessonIds.delete(item.id);
+  saveGrammarProgress();
+}
+
 export function refreshEnglishGrammarTab(): void {
   renderAll();
 }
 
 export function initEnglishGrammarTab(deps: GrammarTabDeps = {}): void {
   depsRef = deps;
+  if(!deps.academy)activeViewMode="lessons";
   if (initialized) return;
   initialized = true;
 
   loadGrammarProgress();
+  const label=document.querySelector('[data-gr-view="lessons"]');if(label)label.textContent='Giáo trình · '+ENGLISH_GRAMMAR_LESSONS.length;
   loadFormulaPrefs();
 
   document.querySelectorAll<HTMLButtonElement>('#eng-pane-grammar [data-gr-view]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if(activeViewMode==='lessons'&&btn.dataset.grView==='academy')prepareAcademy(activeLessonId);
       activeViewMode = (btn.dataset.grView as GrammarViewMode) || 'lessons';
       renderAll();
     });

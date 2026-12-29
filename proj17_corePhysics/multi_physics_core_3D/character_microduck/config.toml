@@ -1,0 +1,90 @@
+# ==============================================================================
+# MicroDuck 3D 14-DOF Articulated Bipedal + 4 Rockets (character_microduck/config.toml)
+# ==============================================================================
+# 2 ten lua gan truc tiep tren 2 ban chan (xoay theo 10 khop chan PID!)
+# + 2 ten lua gan sau lung trunk_base + 4 khop co/dau.
+
+[model]
+scale = 1.0
+xml_path = "character_microduck/robot_groundcontact.xml"
+assets_dir = "character_microduck/assets"
+
+[mass]
+robot_dry_mass_kg = 0.737243
+thruster_hardware_mass_kg = 0.085
+fuel_mass_kg = 0.250
+isp_seconds = 140.0
+
+[back_jetpack]
+enabled = true
+fixed_throttle_mode = false
+boot_thrust_share = 0.72
+max_thrust_each_n = 7.5
+tilt_deg = 16.0
+offset_x_m = -0.062
+offset_y_m = -0.008
+half_spacing_z_m = 0.020
+
+[boot_thrusters]
+enabled = true
+max_thrust_each_n = 8.5
+tilt_deg = 0.0
+offset_x_m = 0.004
+offset_y_m = -0.016
+outward_z_m = 0.022
+
+[aerodynamics]
+frontal_area_m2 = 0.028
+side_area_m2 = 0.032
+top_area_m2 = 0.020
+cd_body = 0.88
+
+[control]
+enable_attitude_pid = true
+enable_altitude_hold = true
+enable_position_hold = true
+pilot_speed_mps = 2.5
+spawn_x_m = 0.0
+spawn_y_m = 0.138
+spawn_z_m = 0.0
+target_x_m = 0.0
+target_y_m = 1.2
+target_z_m = 0.0
+target_yaw_deg = 0.0
+kp_alt = 5.5
+ki_alt = 1.4
+kd_alt = 3.6
+kp_pos = 2.4
+ki_pos = 0.45
+kd_pos = 2.2
+kp_att = 1.9
+kd_att = 0.38
+kp_yaw = 1.2
+kd_yaw = 0.26
+
+[joint_pid]
+kp_leg = 3.800
+ki_leg = 1.600
+kd_leg = 0.180
+kp_head = 1.500
+ki_head = 0.600
+kd_head = 0.080
+max_torque_nm = 0.960
+damping = 0.0530
+armature = 0.00180
+
+[balance_pid]
+enabled = true
+kp_pitch = 0.550
+ki_pitch = 0.250
+kd_pitch = 0.080
+kp_roll = 0.500
+ki_roll = 0.200
+kd_roll = 0.070
+
+[gait]
+stand_crouch_rad = 0.220
+walk_freq_hz = 1.350
+walk_stride_rad = 0.200
+walk_roll_rad = 0.090
+walk_lift_rad = 0.240

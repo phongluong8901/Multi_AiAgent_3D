@@ -28,6 +28,11 @@ interface RawFlashcardRow {
   exVi: string;
 }
 
+const verifiedLevels=new Map<string,string>();
+export function atlasLevel(word:string,pos:string){
+  return verifiedLevels.get(word.toLowerCase()+'|'+(pos==='article'?'determiner':pos));
+}
+
 const byHeadword = new Map<string, RawFlashcardRow>();
 let fcRows: RawFlashcardRow[] | null = null;
 let fcPromise: Promise<number> | null = null;
@@ -46,8 +51,12 @@ export function preloadFlashcardsBank(): Promise<number> {
 
   fcPromise = (async () => {
     try {
-      const resp = await fetch('/dict/flashcards_bank.tsv');
-      if (!resp.ok) return 0;
+      const [resp,profile]=await Promise.all([
+        fetch('/dict/flashcards_bank.tsv'),
+        fetch('/dict/atlas/levels.json').then(r=>r.ok?r.json():[]).catch(()=>[])
+      ]);
+      if(Array.isArray(profile))for(const [word,pos,level] of profile)verifiedLevels.set(word+'|'+pos,level);
+      if (!resp.ok) throw Error(String(resp.status));
       const text = await resp.text();
       const rows: RawFlashcardRow[] = [];
       let start = 0;
@@ -65,7 +74,7 @@ export function preloadFlashcardsBank(): Promise<number> {
           word: parts[0],
           ipa: parts[1] || '',
           pos: parts[2] || 'word',
-          level: parts[3] || 'B1',
+          level: atlasLevel(parts[0],parts[2]) || parts[3] || 'B1',
           topic: parts[4] || 'general',
           meaningVi: parts[5] || '',
           exEn: parts[6] || '',
@@ -79,6 +88,7 @@ export function preloadFlashcardsBank(): Promise<number> {
       fcDrawCursor = richHead > 0 ? Math.floor(Math.random() * richHead) : 0;
       return rows.length;
     } catch {
+      fcPromise=null;
       return 0;
     }
   })();

@@ -3849,6 +3849,7 @@ function loadEnglishCoachModule(): Promise<EngCoachModule> {
   if (!englishCoachModulePromise) {
     englishCoachModulePromise = import('./features/englishCoachUi').then((mod) => {
       mod.initEnglishCoachUi({
+        vision:()=>({apiKey:geminiApiKey,model:geminiModel,local:llmRouteMode==='local'}),
         closeOthers: () => closeOtherPopupModals('english'),
         syncHitbox: () => syncHitboxToRust(true),
         dragBind: (el, opts) =>
@@ -10147,6 +10148,9 @@ export function initUi() {
   );
 
   // Lắng nghe Global Hotkeys từ Rust (Alt+Q gọi nhanh khung chat + giải phóng khẩn cấp Remote Control, Alt+W nấp mép màn hình)
+  void listen<string>('desktop-mate://english-selection', event=>{
+    if(typeof event.payload==='string')void loadEnglishCoachModule().then(mod=>mod.openDesktopSelection(event.payload));
+  });
   void listen<string>('desktop-mate://global-hotkey', (event) => {
     const cmd = event.payload;
     if (cmd === 'summon_chat') {

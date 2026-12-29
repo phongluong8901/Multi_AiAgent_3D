@@ -1,6 +1,7 @@
 """Build the offline language lab. Run from the app root with the input directory as argv[1].
 See SOURCES below for the input filenames and attribution. No network access required.
 """
+from english_filter import safe
 import bz2
 import csv
 import json
@@ -47,12 +48,10 @@ for file in ['levels.csv','c12.csv']:
             if w.strip() and level not in entries[w.strip().lower()].setdefault('levels',[]):
                 entries[w.strip().lower()]['levels'].append(level)
 grammar = [[r['ID'],r['Grammatical Item'],r['CEFR-J Level'],r['Shorthand Code'].split('.')[0]] for r in table('grammar.csv') if r['Grammatical Item']]
-emit('grammar',grammar)
+import runpy
+runpy.run_path(str(Path(__file__).with_name('build_english_reference.py')))
+emit('levels',sorted([w,pos,level] for w,d in entries.items() for pos,level in d['levels']))
 vocab = set(cards) | set(entries)
-exclude = re.compile(r'\b(?:porn\w*|sex\w*|rape\w*|pregnan\w*|kill\w*|murder\w*|guns?|death|dead|drug\w*|hate\w*|suicid\w*|cocaine|alcohol\w*|beer|wine|drunk\w*|smok\w*|gamb\w*|casino\w*|slav\w*|naked|nude|god|hell|racis\w*|stupid|bomb\w*|nazi\w*|abus\w*|viol\w*|idiot|weapons?|marihuana|marijuana|cigarette\w*|whisk\w*|vodka|ass|fuck\w*|bitch\w*|shit\w*|damn\w*|bastard\w*|assault\w*|hang\w*|tortur\w*|piss\w*|terror\w*|prostitut\w*|obscene|breast\w*|erotic\w*|homosex\w*|nigger\w*|vulgar|derogatory|offensive|disparaging|slur|pejorative|genital\w*|penis|vagina|anus|urine|feces|excrement|testicle\w*|sperm\w*|pubic|buttock\w*|condom\w*|intercourse|orgasm\w*|seduc\w*|masturb\w*|profanity|scrotum|cock|dick|pussy|suck\w*|bikini\w*|underwear)\b',re.I)
-def safe(s):
-    return not exclude.search(s) and not re.search(r'\b(?:racist|slut|orgies|mutilat\w*|despir\w*|crap|fagg\w*|bloody|knives|knife|blood|bodies|adultery|hooker|injur\w*|threat\w*|loser|dumb|moron|drown\w*|die[ds]?|dying|war|shoot\w*)\b',s,re.I)
-
 for line in (source/'cmu.dict').read_text('utf8').splitlines():
     w, _, pronunciation = line.partition(' ')
     w = w.split('(')[0]

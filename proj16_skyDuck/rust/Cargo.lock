@@ -2251,7 +2251,7 @@ checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "skyduck_rs"
-version = "0.1.0"
+version = "3.4.1"
 dependencies = [
  "base64 0.22.1",
  "dotenvy",
@@ -2263,6 +2263,7 @@ dependencies = [
  "tao",
  "tokio",
  "tokio-tungstenite",
+ "windows",
  "windows-sys 0.59.0",
  "wry",
 ]

@@ -30,7 +30,7 @@ export const frames = [
   ['by noon tomorrow','Nhìn từ trưa mai về kết quả có trước hoặc đúng hạn.','By đặt hạn chót. Until mô tả sự kéo dài tới mốc đó.'],
   ['for an hour by noon tomorrow','Tính thời lượng tích lũy đến mốc trưa mai.','Không nhất thiết kết thúc vào đúng trưa.']
 ];
-export function compose(si:number,ai:number,time:number,form:number) {
+export function compose(si:number,ai:number,time:number,form:number,customObject?:string) {
   const subject=subjects[si], [base,third,past,part,ing,object]=actions[ai];
   const single=[1,2,6].includes(si), tense=Math.floor(time/4), aspect=time%4;
   const be=tense===0?(single||!si?'was':'were'):tense===1?(single?'is':si?'are':'am'):'be';
@@ -41,9 +41,27 @@ export function compose(si:number,ai:number,time:number,form:number) {
   const [aux,...rest]=verb.split(' ');
   const lower=si===0||si===6?subject:subject.toLowerCase();
   const chunks=form===2?[aux[0].toUpperCase()+aux.slice(1),lower,rest.join(' ')]:[subject,form===1?[aux,'not',...rest].join(' '):verb];
-  chunks.push(object,frames[time][0]);
+  chunks.push(customObject||object,frames[time][0]);
   return {chunks, sentence:chunks.join(' ')+(form===2?'?':'.'), verbIndex:form===2?2:1};
 }
 export function matchesSample(input:string,word:string) {
   return input.trim().toLowerCase()===word.toLowerCase();
+}
+
+// Giữ bổ ngữ người học nhập, chỉ thay cụm động từ. Từ chối dạng chưa nhận diện
+// để không ghép mốc thời gian mâu thuẫn hoặc đổi sai trợ động từ.
+export function parseTimeline(raw:string){
+  const clean=raw.trim().replace(/[.]$/,'').replace(/\s+/g,' ');
+  if(!clean||/[?.!,;:]|\b(?:until|since|last|ago|yesterday|tomorrow|today|every|now|already|when|if|before|after|that|and|because|next|by|for|in|at|on)\b/i.test(clean))return;
+  const si=subjects.findIndex(s=>clean.toLowerCase().startsWith(s.toLowerCase()+' '));
+  if(si<0)return;
+  const rest=clean.slice(subjects[si].length+1);
+  for(let ai=0;ai<actions.length;ai++){
+    const values=actions[ai];
+    const candidates=[values[[1,2,6].includes(si)?1:0],values[2]];
+    const first=rest.split(' ')[0].toLowerCase();
+    const object=rest.slice(first.length+1);
+    if(candidates.includes(first)&&/^[a-z]+(?:[ '’-][a-z]+){0,8}$/i.test(object))
+      return {si,ai,object,time:first===values[2]&&first!==values[0]?0:4};
+  }
 }

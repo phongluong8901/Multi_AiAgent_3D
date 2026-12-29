@@ -223,6 +223,7 @@ export function initInput() {
     e.preventDefault();
     domDragDepth = 0;
     setFileDragHoverMode(false);
+    if((e.target as Element|null)?.closest?.('#el-drop'))return;
     const files = Array.from(e.dataTransfer?.files || []).slice(0, 5);
     if (files.length === 0) return;
 
@@ -269,6 +270,17 @@ export function initInput() {
         } else if (payload.type === 'drop') {
           setFileDragHoverMode(false);
           const paths = (payload.paths || []).filter(Boolean).slice(0, 12);
+          const area=document.getElementById('el-drop');
+          if(area && area.getClientRects().length && paths.length===1){
+            const rect=area.getBoundingClientRect();
+            const x=payload.position.x/window.devicePixelRatio;
+            const y=payload.position.y/window.devicePixelRatio;
+            if(x>=rect.left && x<=rect.right && y>=rect.top && y<=rect.bottom){
+              markTauriDropped(paths[0].split(/[\\/]/).pop()||'');
+              area.dispatchEvent(new CustomEvent('english-file',{detail:paths[0]}));
+              return;
+            }
+          }
           if (paths.length > 0) {
             const docPaths: string[] = [];
             for (const droppedPath of paths) {

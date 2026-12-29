@@ -426,14 +426,15 @@ export const englishCoachModalHtml = `
     <div id="eng-pane-grammar" class="eng-coach-pane" style="display: none;">
       <div class="eng-gr-topbar">
         <div class="eng-seg-track" role="tablist" aria-label="Chế độ xem Ngữ pháp">
-          <button class="eng-seg-btn active" type="button" data-gr-view="lessons">50 Bài Học</button>
+          <button class="eng-seg-btn active" type="button" data-gr-view="academy">Học sâu</button>
+          <button class="eng-seg-btn" type="button" data-gr-view="lessons">Giáo trình</button>
           <button class="eng-seg-btn" type="button" data-gr-view="roadmaps">Lộ Trình</button>
           <button class="eng-seg-btn" type="button" data-gr-view="diagnostics">Chẩn Đoán</button>
           <button class="eng-seg-btn" type="button" data-gr-view="reference">Bảng Tra Cứu</button>
         </div>
 
         <div class="eng-gr-topbar-right">
-          <span id="eng-gr-stats" class="eng-gr-stats-clean">0/50 bài</span>
+          <span id="eng-gr-stats" class="eng-gr-stats-clean">Tiến độ</span>
           <div id="eng-gr-nav-arrows" class="eng-gr-nav-arrows">
             <button id="btn-eng-gr-prev" class="eng-ghost-pill eng-gr-icon-pill" type="button" title="Chuyên đề trước" aria-label="Bài trước">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
@@ -445,10 +446,11 @@ export const englishCoachModalHtml = `
         </div>
       </div>
 
+      <div id="eng-gr-academy"></div>
       <div id="eng-gr-lessons-view" class="eng-gr-layout eng-gr-clean-layout">
         <aside class="eng-gr-sidebar">
           <div class="eng-gr-side-toolbar">
-            <input id="eng-gr-search" class="dash-input eng-gr-search-inp" type="text" placeholder="Tìm 50 bài &amp; 500+ cấu trúc..." autocomplete="off" />
+            <input id="eng-gr-search" class="dash-input eng-gr-search-inp" type="text" placeholder="Tìm bài hoặc cấu trúc…" autocomplete="off" />
             <div class="eng-gr-side-filters">
               <select id="eng-gr-cat-select" class="dash-select eng-gr-side-select" aria-label="Lọc chuyên mục ngữ pháp"></select>
               <select id="eng-gr-level-select" class="dash-select eng-gr-side-select eng-gr-lvl-select" aria-label="Lọc cấp độ CEFR">
@@ -627,6 +629,13 @@ export const englishCoachModalHtml = `
             <button id="btn-roleplay-new-prompt" class="btn-mini-action eng-btn-accent" type="button">AI Mở Lời</button>
           </div>
         </div>
+        <div class="ea-coach">
+          <p id="eng-mission"></p>
+          <label>Góp ý <select id="eng-correct-mode"><option value="now">Sau từng lượt</option><option value="end">Cuối hội thoại</option></select></label>
+          <button type="button" class="btn-mini-action" id="eng-end">Tổng kết với AI</button>
+          <button type="button" class="btn-mini-action" id="eng-reset">Bắt đầu lại</button>
+        </div>
+        <div id="eng-recap" role="status"></div>
         <div id="eng-roleplay-history" class="dash-scroll-list eng-roleplay-history"></div>
         <div style="display: flex; gap: 6px; margin-top: 6px;">
           <input id="eng-roleplay-input" class="dash-input" type="text" placeholder="Reply in English (Vịt sẽ sửa ngữ pháp nhẹ nhàng & gợi ý cách nói tự nhiên)..." style="flex: 1;" />

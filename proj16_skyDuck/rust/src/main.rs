@@ -1,9 +1,17 @@
+mod app_log;
+mod chat_focus;
+mod desktop;
+mod history;
+mod launch;
 mod live_client;
 mod os_control;
+mod quota;
 mod screen;
 mod screen_overlay;
 mod smart_agent;
+mod task;
 mod ui_overlay;
+mod uia_control;
 
 use std::env;
 use std::path::Path;
@@ -15,7 +23,6 @@ use tokio::sync::mpsc;
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-use crate::os_control::OSController;
 use crate::screen::{enable_dpi_awareness, ScreenCapturer};
 use crate::ui_overlay::run_webview_ui;
 
@@ -60,20 +67,47 @@ fn run_benchmark() {
     }
     let warm_avg: f64 = warm_times.iter().sum::<f64>() / warm_times.len() as f64;
 
-    let zalo = OSController::find_local_exe("zalo");
-    println!("[BENCH-RUST] monitor={}x{} backend={}", mon.width, mon.height, cap.backend_label());
+    let fg = crate::screen::get_foreground_hwnd();
+    let (uia_elems, uia_ms) = crate::uia_control::scan_window_elements(fg, mon, 55);
     println!(
-        "[BENCH-RUST] clean 1280px cold={:.1}ms ({}B) | warm_avg={:.1}ms ({}B)",
+        "[BENCH-RUST] monitor={}x{} backend={}",
+        mon.width,
+        mon.height,
+        cap.backend_label()
+    );
+    println!(
+        "[BENCH-RUST] clean 1280px cold={:.1}ms ({}B) | warm_avg={:.1}ms ({}B) | uia={}({}ms)",
         cold_ms,
         b_cold.len(),
         warm_avg,
-        warm_size
+        warm_size,
+        uia_elems.len(),
+        uia_ms
     );
+    let marks: Vec<_> = uia_elems.iter().map(|e| (e.id, e.px, e.py)).collect();
+    for width in [960, 1280] {
+        let mut grabs = vec![];
+        let mut renders = vec![];
+        for _ in 0..7 {
+            let now = Instant::now();
+            cap.reset_diff_baseline();
+            grabs.push(now.elapsed().as_micros());
+            let now = Instant::now();
+            cap.render_current_with_som_jpeg(true, false, width, &marks)
+                .unwrap();
+            renders.push(now.elapsed().as_micros());
+        }
+        grabs.sort_unstable();
+        renders.sort_unstable();
+        println!(
+            "[BENCH-RUST] smart width={width} grab_p50={}us render_encode_p50={}us",
+            grabs[3], renders[3]
+        );
+    }
     println!(
-        "[BENCH-RUST] zalo_exe={:?} | RSS={:.1}MB | total={:.1}ms",
-        zalo,
+        "[BENCH-RUST] RSS={:.1}MB total={:.1}ms",
         current_rss_mb(),
-        t_start.elapsed().as_secs_f64() * 1000.0
+        t_start.elapsed().as_secs_f64() * 1000.
     );
 }
 
@@ -103,10 +137,16 @@ fn main() {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(500));
                 ui_t.set_status("Sẵn sàng", "#22c55e");
-                ui_t.set_action("open(\"zalo\")".into());
-                ui_t.append_reply("Giao diện Skydive WebView2 + Smart 2.5 Agent sẵn sàng.", 4000);
+                ui_t.set_brain_badge(&ui_overlay::BrainMode::Auto);
+                ui_t.set_busy(true);
+                ui_t.plan(
+                    serde_json::json!({"steps":["Đọc màn hình","Kiểm tra kết quả"],"current":2}),
+                );
+                ui_t.set_action("Kiểm tra giao diện".into());
+                ui_t.append_reply("SkyDuck 3.3 đã sẵn sàng.", 4000);
                 ui_t.show_ai_cursor(760, 420, "skyDuck", 1200);
-                std::thread::sleep(Duration::from_millis(450));
+                ui_t.flash_click(760, 420, "left", 350);
+                std::thread::sleep(Duration::from_millis(490));
                 ui_t.close();
             });
             return;

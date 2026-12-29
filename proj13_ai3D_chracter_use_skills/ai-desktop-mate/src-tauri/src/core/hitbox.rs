@@ -202,6 +202,8 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
         let mut prev_raw_y: i32 = 0;
         let mut has_prev_raw = false;
         let mut prev_keys_down: u64 = 0;
+        #[cfg(windows)]
+        let mut prev_english = false;
         let mut prev_alt_q = false;
         let mut prev_alt_w = false;
         let mut last_hotkey_at = Instant::now() - Duration::from_secs(2);
@@ -365,6 +367,13 @@ pub fn spawn_cursor_tracker(window: WebviewWindow, hitbox: Arc<HitboxState>) {
                     let alt_down = (GetAsyncKeyState(0x12_i32) as u16 & 0x8000) != 0;
                     let q_down = (GetAsyncKeyState(0x51_i32) as u16 & 0x8000) != 0;
                     let w_down = (GetAsyncKeyState(0x57_i32) as u16 & 0x8000) != 0;
+                    // Ctrl + Shift + F8. Đọc vùng chọn trước khi chuyển tiêu điểm về Duck.
+                    let english = !alt_down && [0x11, 0x10, 0x77].iter().all(|vk| GetAsyncKeyState(*vk) < 0);
+                    if english && !prev_english && last_hotkey_at.elapsed() >= Duration::from_millis(450) {
+                        last_hotkey_at = Instant::now();
+                        crate::english_selection::show(window.clone());
+                    }
+                    prev_english = english;
                     let cur_alt_q = alt_down && q_down;
                     let cur_alt_w = alt_down && w_down;
 

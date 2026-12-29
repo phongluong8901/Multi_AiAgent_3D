@@ -124,6 +124,14 @@ pub fn run() {
     let hitbox_tray = hitbox.clone();
 
     tauri::Builder::default()
+        .manage(english_drop::EnglishDrop::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+                if let [path] = paths.as_slice() {
+                    window.state::<english_drop::EnglishDrop>().remember(path, window.label());
+                }
+            }
+        })
         .manage(hitbox)
         .plugin(tauri_plugin_opener::init())
         .setup(move |app| {
@@ -246,6 +254,7 @@ pub fn run() {
             vocab_list_words,
             vocab_delete_word,
             english_lab_memory,
+            english_drop::english_read_drop,
             english_review_card,
             vocab_record_review,
             vocab_toggle_star,
@@ -396,3 +405,7 @@ pub fn run() {
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
+
+mod english_drop;
+#[cfg(windows)]
+mod english_selection;

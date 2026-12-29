@@ -57,7 +57,7 @@ export function drawAtlas(canvas:HTMLCanvasElement,hint:HTMLElement,opts:Options
     glow(width*.25,height*.2,width*.54,'#2356ab','55');
     glow(width*.7,height*.7,width*.47,'#653ad7','45');
     for(let i=0;i<490;i++){
-      const x=(phase(i)*width+yaw*12+width*4)%width,y=phase(i+867)*height;
+      const x=(phase(i*17+26)*width+yaw*12+width*4)%width,y=phase(i*i+867)*height;
       ctx.fillStyle=i%9?'#b2d6ff4d':'#fff9';ctx.fillRect(x,y,i%9?1:1.6,1.5);
     }
     function labelAt(p:Vector3,key:number,title:string,full:string,color:string,sub:string,maxWidth:number){
@@ -112,7 +112,11 @@ export function drawAtlas(canvas:HTMLCanvasElement,hint:HTMLElement,opts:Options
     }
     if(!hits.length){ctx.textAlign='center';ctx.fillStyle='white';ctx.fillText('Không có bài phù hợp',width/2,height/2);}
   }
+  let frame=0;
   const resize=new ResizeObserver(()=>{
+    if(width===canvas.clientWidth)return;
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{
     width=canvas.clientWidth;
     if(!width)return;
     const nextHeight=cluster<0?(width<620?446:410):Math.max(260,Math.ceil(opts.matches.length/Math.max(1,Math.floor(width/145)))*86);
@@ -120,6 +124,7 @@ export function drawAtlas(canvas:HTMLCanvasElement,hint:HTMLElement,opts:Options
     const ratio=Math.min(devicePixelRatio,2);
     canvas.style.height=height+'px';canvas.width=width*ratio;canvas.height=height*ratio;
     ctx.setTransform(ratio,0,0,ratio,0,0);paint();
+    });
   });
   resize.observe(canvas);
   function hit(ev:PointerEvent){
@@ -151,5 +156,5 @@ export function drawAtlas(canvas:HTMLCanvasElement,hint:HTMLElement,opts:Options
     if(!step){zoom=1;yaw=0;tilt=0;}else zoom=Math.min(1.8,Math.max(.6,zoom+step*.15));
     paint();
   });
-  return ()=>resize.disconnect();
+  return ()=>{cancelAnimationFrame(frame);resize.disconnect();};
 }

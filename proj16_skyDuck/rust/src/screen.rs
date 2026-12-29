@@ -3,12 +3,26 @@ use std::ptr::null_mut;
 use std::time::{Duration, Instant};
 
 use jpeg_encoder::{ColorType, Encoder};
+use windows::core::Interface;
+use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_FEATURE_LEVEL_11_0};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_CPU_ACCESS_READ,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAPPED_SUBRESOURCE, D3D11_MAP_READ, D3D11_SDK_VERSION,
+    D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::{
+    IDXGIDevice, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource, DXGI_ERROR_ACCESS_LOST,
+    DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
+};
 use windows_sys::Win32::Foundation::{HWND, POINT};
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
     SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ,
     SRCCOPY,
 };
+use windows_sys::Win32::System::Threading::AttachThreadInput;
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -19,7 +33,6 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     IsWindow, IsWindowVisible, SetForegroundWindow, ShowWindow, ASFW_ANY, SM_CXSCREEN, SM_CYSCREEN,
     SW_RESTORE,
 };
-use windows_sys::Win32::System::Threading::AttachThreadInput;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MonitorRect {
@@ -157,32 +170,84 @@ pub fn get_cursor_physical() -> (i32, i32) {
 // ============================================================================
 fn glyph_5x7(ch: char) -> [u8; 7] {
     match ch {
-        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
-        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
-        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
-        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
-        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
-        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
-        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
-        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
-        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
-        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100],
-        'C' => [0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110],
-        'U' => [0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'R' => [0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001],
-        'Z' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111],
-        'O' => [0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110],
-        'M' => [0b10001, 0b11011, 0b10101, 0b10001, 0b10001, 0b10001, 0b10001],
-        'X' | 'x' => [0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b01010, 0b10001],
-        'Y' | 'y' => [0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100],
-        '(' => [0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010],
-        ')' => [0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000],
-        ',' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000],
-        ':' => [0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000],
-        '.' => [0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100],
-        '[' => [0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110],
-        ']' => [0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110],
-        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        '0' => [
+            0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+        ],
+        '1' => [
+            0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+        ],
+        '2' => [
+            0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+        ],
+        '3' => [
+            0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110,
+        ],
+        '4' => [
+            0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010,
+        ],
+        '5' => [
+            0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+        ],
+        '6' => [
+            0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        '7' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000,
+        ],
+        '8' => [
+            0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110,
+        ],
+        '9' => [
+            0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00010, 0b01100,
+        ],
+        'C' => [
+            0b01110, 0b10001, 0b10000, 0b10000, 0b10000, 0b10001, 0b01110,
+        ],
+        'U' => [
+            0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'R' => [
+            0b11110, 0b10001, 0b10001, 0b11110, 0b10100, 0b10010, 0b10001,
+        ],
+        'Z' => [
+            0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+        ],
+        'O' => [
+            0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+        ],
+        'M' => [
+            0b10001, 0b11011, 0b10101, 0b10001, 0b10001, 0b10001, 0b10001,
+        ],
+        'X' | 'x' => [
+            0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b01010, 0b10001,
+        ],
+        'Y' | 'y' => [
+            0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+        ],
+        '(' => [
+            0b00010, 0b00100, 0b01000, 0b01000, 0b01000, 0b00100, 0b00010,
+        ],
+        ')' => [
+            0b01000, 0b00100, 0b00010, 0b00010, 0b00010, 0b00100, 0b01000,
+        ],
+        ',' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00100, 0b00100, 0b01000,
+        ],
+        ':' => [
+            0b00000, 0b00100, 0b00100, 0b00000, 0b00100, 0b00100, 0b00000,
+        ],
+        '.' => [
+            0b00000, 0b00000, 0b00000, 0b00000, 0b00000, 0b01100, 0b01100,
+        ],
+        '[' => [
+            0b01110, 0b01000, 0b01000, 0b01000, 0b01000, 0b01000, 0b01110,
+        ],
+        ']' => [
+            0b01110, 0b00010, 0b00010, 0b00010, 0b00010, 0b00010, 0b01110,
+        ],
+        '-' => [
+            0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000,
+        ],
         _ => [0; 7],
     }
 }
@@ -271,12 +336,172 @@ fn draw_circle_outline(
     }
 }
 
-/// Persistent Win32 GDI DIBSection screen capturer + pure Rust SIMD JPEG encoder.
+/// Hardware-accelerated DXGI Desktop Duplication capturer (<10ms GPU frame capture on Windows).
+struct DxgiDuplicator {
+    _device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    dupl: IDXGIOutputDuplication,
+    staging: ID3D11Texture2D,
+    width: usize,
+    height: usize,
+    has_frame: bool,
+}
+
+impl DxgiDuplicator {
+    fn try_new() -> Result<Self, String> {
+        unsafe {
+            let mut device: Option<ID3D11Device> = None;
+            let mut context: Option<ID3D11DeviceContext> = None;
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_HARDWARE,
+                HMODULE(null_mut()),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                Some(&[D3D_FEATURE_LEVEL_11_0]),
+                D3D11_SDK_VERSION,
+                Some(&mut device),
+                None,
+                Some(&mut context),
+            )
+            .map_err(|e| format!("D3D11CreateDevice: {}", e))?;
+
+            let device = device.ok_or_else(|| "D3D11 device null".to_string())?;
+            let context = context.ok_or_else(|| "D3D11 context null".to_string())?;
+
+            let dxgi_dev: IDXGIDevice = device
+                .cast()
+                .map_err(|e| format!("cast IDXGIDevice: {}", e))?;
+            let adapter = dxgi_dev
+                .GetAdapter()
+                .map_err(|e| format!("GetAdapter: {}", e))?;
+            let output = adapter
+                .EnumOutputs(0)
+                .map_err(|e| format!("EnumOutputs(0): {}", e))?;
+            let output1: IDXGIOutput1 = output
+                .cast()
+                .map_err(|e| format!("cast IDXGIOutput1: {}", e))?;
+            let desc = output1.GetDesc().map_err(|e| format!("GetDesc: {}", e))?;
+            let width =
+                (desc.DesktopCoordinates.right - desc.DesktopCoordinates.left).max(1) as usize;
+            let height =
+                (desc.DesktopCoordinates.bottom - desc.DesktopCoordinates.top).max(1) as usize;
+
+            let dupl = output1
+                .DuplicateOutput(&device)
+                .map_err(|e| format!("DuplicateOutput: {}", e))?;
+
+            let tex_desc = D3D11_TEXTURE2D_DESC {
+                Width: width as u32,
+                Height: height as u32,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                SampleDesc: DXGI_SAMPLE_DESC {
+                    Count: 1,
+                    Quality: 0,
+                },
+                Usage: D3D11_USAGE_STAGING,
+                BindFlags: 0,
+                CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                MiscFlags: 0,
+            };
+            let mut staging: Option<ID3D11Texture2D> = None;
+            device
+                .CreateTexture2D(&tex_desc, None, Some(&mut staging))
+                .map_err(|e| format!("CreateTexture2D: {}", e))?;
+            let staging = staging.ok_or_else(|| "staging texture null".to_string())?;
+
+            Ok(Self {
+                _device: device,
+                context,
+                dupl,
+                staging,
+                width,
+                height,
+                has_frame: false,
+            })
+        }
+    }
+
+    /// Captures latest GPU frame into `dst_bgra` (`width * height * 4`).
+    /// Returns `Ok(true)` if a fresh frame was copied, `Ok(false)` if desktop was unchanged (0ms cache hit!).
+    fn grab_into(
+        &mut self,
+        dst_bgra: &mut [u8],
+        expected_w: usize,
+        expected_h: usize,
+    ) -> Result<bool, String> {
+        if self.width != expected_w || self.height != expected_h {
+            return Err("resolution_changed".into());
+        }
+        unsafe {
+            let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
+            let mut resource: Option<IDXGIResource> = None;
+            let timeout_ms = if self.has_frame { 8 } else { 40 };
+            match self
+                .dupl
+                .AcquireNextFrame(timeout_ms, &mut info, &mut resource)
+            {
+                Ok(()) => {
+                    let res = (|| -> Result<bool, String> {
+                        let res_obj = resource.ok_or_else(|| "null dxgi resource".to_string())?;
+                        let tex: ID3D11Texture2D = res_obj
+                            .cast()
+                            .map_err(|e| format!("cast ID3D11Texture2D: {}", e))?;
+                        self.context.CopyResource(&self.staging, &tex);
+
+                        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                        self.context
+                            .Map(&self.staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                            .map_err(|e| format!("Map staging: {}", e))?;
+
+                        let row_bytes = self.width * 4;
+                        let pitch = mapped.RowPitch as usize;
+                        let src_base = mapped.pData as *const u8;
+                        if pitch == row_bytes {
+                            std::ptr::copy_nonoverlapping(
+                                src_base,
+                                dst_bgra.as_mut_ptr(),
+                                row_bytes * self.height,
+                            );
+                        } else {
+                            for y in 0..self.height {
+                                std::ptr::copy_nonoverlapping(
+                                    src_base.add(y * pitch),
+                                    dst_bgra.as_mut_ptr().add(y * row_bytes),
+                                    row_bytes,
+                                );
+                            }
+                        }
+                        self.context.Unmap(&self.staging, 0);
+                        self.has_frame = true;
+                        Ok(true)
+                    })();
+                    let _ = self.dupl.ReleaseFrame();
+                    res
+                }
+                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => {
+                    if self.has_frame {
+                        Ok(false)
+                    } else {
+                        Err("initial_timeout".into())
+                    }
+                }
+                Err(e) if e.code() == DXGI_ERROR_ACCESS_LOST => Err("access_lost".into()),
+                Err(e) => Err(format!("AcquireNextFrame: {}", e)),
+            }
+        }
+    }
+}
+
+/// Persistent GPU (DXGI Desktop Duplication) + GDI DIBSection fallback capturer + pure Rust SIMD JPEG encoder.
 pub struct ScreenCapturer {
     pub max_width: usize,
     pub jpeg_quality: u8,
     pub diff_threshold: f32,
     mon: MonitorRect,
+    dxgi: Option<DxgiDuplicator>,
+    dxgi_disabled: bool,
     mem_dc: HDC,
     bitmap: HBITMAP,
     old_obj: HGDIOBJ,
@@ -284,7 +509,7 @@ pub struct ScreenCapturer {
     raw_w: usize,
     raw_h: usize,
     last_thumb: Option<Vec<u8>>,
-    grid_cache: HashMap<(usize, usize), Vec<u8>>, // RGBA pre-rendered grid
+    grid_cache: HashMap<(usize, usize), Vec<(usize, [u8; 4])>>, // non-transparent grid pixels
     rgb_scratch: Vec<u8>,
 }
 
@@ -295,11 +520,24 @@ impl ScreenCapturer {
     pub fn new(max_width: usize, jpeg_quality: u8, diff_threshold: f32) -> Self {
         enable_dpi_awareness();
         let mon = get_primary_monitor_rect();
+        let force_gdi = std::env::var("SKYD_CAPTURE_BACKEND")
+            .unwrap_or_default()
+            .eq_ignore_ascii_case("gdi");
+        let dxgi = if force_gdi {
+            None
+        } else {
+            match DxgiDuplicator::try_new() {
+                Ok(d) => Some(d),
+                Err(_) => None,
+            }
+        };
         let mut cap = Self {
             max_width,
             jpeg_quality,
             diff_threshold,
             mon,
+            dxgi,
+            dxgi_disabled: force_gdi,
             mem_dc: null_mut(),
             bitmap: null_mut(),
             old_obj: null_mut(),
@@ -315,7 +553,11 @@ impl ScreenCapturer {
     }
 
     pub fn backend_label(&self) -> &'static str {
-        "gdi-dib+simd-jpeg"
+        if self.dxgi.is_some() {
+            "dxgi-gpu+simd"
+        } else {
+            "gdi-dib+simd"
+        }
     }
 
     pub fn monitor_rect(&self) -> MonitorRect {
@@ -388,7 +630,41 @@ impl ScreenCapturer {
     fn grab_raw_bgra(&mut self) -> &[u8] {
         let mon = get_primary_monitor_rect();
         self.mon = mon;
-        self.ensure_dib(mon.width as usize, mon.height as usize);
+        let w = mon.width as usize;
+        let h = mon.height as usize;
+        self.ensure_dib(w, h);
+
+        // Fast path: DXGI Desktop Duplication (GPU DMA, <10ms or 0ms if unchanged!)
+        if let Some(ref mut dxgi) = self.dxgi {
+            let dst = unsafe { std::slice::from_raw_parts_mut(self.bits_ptr, w * h * 4) };
+            match dxgi.grab_into(dst, w, h) {
+                Ok(_) => return unsafe { std::slice::from_raw_parts(self.bits_ptr, w * h * 4) },
+                Err(ref err) if err == "initial_timeout" => {
+                    // Desktop hasn't painted a new frame yet; prime buffer once via GDI and keep DXGI alive!
+                    self.grab_gdi_into_dib(mon);
+                    if let Some(ref mut d) = self.dxgi {
+                        d.has_frame = true;
+                    }
+                    return unsafe { std::slice::from_raw_parts(self.bits_ptr, w * h * 4) };
+                }
+                Err(_) => {
+                    // Access lost (e.g. UAC / mode change): drop and recreate DXGI once
+                    self.dxgi = None;
+                    if !self.dxgi_disabled {
+                        if let Ok(new_d) = DxgiDuplicator::try_new() {
+                            self.dxgi = Some(new_d);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reliable fallback: Win32 GDI DIBSection
+        self.grab_gdi_into_dib(mon);
+        unsafe { std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4) }
+    }
+
+    fn grab_gdi_into_dib(&self, mon: MonitorRect) {
         unsafe {
             let screen_dc = GetDC(null_mut());
             let _ = BitBlt(
@@ -403,14 +679,13 @@ impl ScreenCapturer {
                 SRCCOPY,
             );
             ReleaseDC(null_mut(), screen_dc);
-            std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4)
         }
     }
 
     fn make_thumb(bgra: &[u8], w: usize, h: usize) -> Vec<u8> {
         let step_x = (w / 160).max(1);
         let step_y = (h / 90).max(1);
-        let mut out = Vec::with_capacity(160 * 90 * 3);
+        let mut out = Vec::with_capacity(w.div_ceil(step_x) * h.div_ceil(step_y) * 3);
         let mut y = 0;
         while y < h {
             let row = y * w * 4;
@@ -438,6 +713,34 @@ impl ScreenCapturer {
         sum as f32 / a.len() as f32
     }
 
+    // Local changes such as a menu or a focused field are often invisible
+    // in the whole-screen mean. Ignore isolated pixel/caret noise.
+    fn changed_region(a: &[u8], b: &[u8], stride: usize) -> bool {
+        if a.len() != b.len() || stride == 0 {
+            return true;
+        }
+        for row in a.chunks(stride * 3 * 6).zip(b.chunks(stride * 3 * 6)) {
+            for x in (0..stride).step_by(8) {
+                let mut votes = 0;
+                for (r1, r2) in row.0.chunks(stride * 3).zip(row.1.chunks(stride * 3)) {
+                    for col in x..(x + 8).min(stride) {
+                        let i = col * 3;
+                        if r1[i].abs_diff(r2[i]) > 28
+                            || r1[i + 1].abs_diff(r2[i + 1]) > 28
+                            || r1[i + 2].abs_diff(r2[i + 2]) > 28
+                        {
+                            votes += 1;
+                            if votes >= 12 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// Fast fixed-point bilinear resize from BGRA directly to RGB.
     fn resize_bgra_to_rgb(
         bgra: &[u8],
@@ -448,62 +751,48 @@ impl ScreenCapturer {
         out: &mut Vec<u8>,
     ) {
         out.resize(dw * dh * 3, 0);
-        let x_ratio = ((sw - 1) as u64 * 65536) / (dw.saturating_sub(1).max(1) as u64);
-        let y_ratio = ((sh - 1) as u64 * 65536) / (dh.saturating_sub(1).max(1) as u64);
-
-        for dy in 0..dh {
-            let sy_fp = (dy as u64) * y_ratio;
-            let sy = (sy_fp >> 16) as usize;
-            let fy = (sy_fp & 0xFFFF) as u32;
-            let inv_fy = 65536 - fy;
-            let sy1 = (sy + 1).min(sh - 1);
-
-            let row0 = sy * sw * 4;
-            let row1 = sy1 * sw * 4;
-            let dst_row = dy * dw * 3;
-
-            for dx in 0..dw {
-                let sx_fp = (dx as u64) * x_ratio;
-                let sx = (sx_fp >> 16) as usize;
-                let fx = (sx_fp & 0xFFFF) as u32;
-                let inv_fx = 65536 - fx;
-                let sx1 = (sx + 1).min(sw - 1);
-
-                let p00 = row0 + sx * 4;
-                let p10 = row0 + sx1 * 4;
-                let p01 = row1 + sx * 4;
-                let p11 = row1 + sx1 * 4;
-
-                let w00 = ((inv_fx as u64 * inv_fy as u64) >> 16) as u32;
-                let w10 = ((fx as u64 * inv_fy as u64) >> 16) as u32;
-                let w01 = ((inv_fx as u64 * fy as u64) >> 16) as u32;
-                let w11 = ((fx as u64 * fy as u64) >> 16) as u32;
-
-                let r = (bgra[p00 + 2] as u32 * w00
-                    + bgra[p10 + 2] as u32 * w10
-                    + bgra[p01 + 2] as u32 * w01
-                    + bgra[p11 + 2] as u32 * w11)
-                    >> 16;
-                let g = (bgra[p00 + 1] as u32 * w00
-                    + bgra[p10 + 1] as u32 * w10
-                    + bgra[p01 + 1] as u32 * w01
-                    + bgra[p11 + 1] as u32 * w11)
-                    >> 16;
-                let b = (bgra[p00] as u32 * w00
-                    + bgra[p10] as u32 * w10
-                    + bgra[p01] as u32 * w01
-                    + bgra[p11] as u32 * w11)
-                    >> 16;
-
-                let d = dst_row + dx * 3;
-                out[d] = r as u8;
-                out[d + 1] = g as u8;
-                out[d + 2] = b as u8;
+        if (sw, sh) == (dw, dh) {
+            for (src, dst) in bgra.chunks_exact(4).zip(out.chunks_exact_mut(3)) {
+                dst.copy_from_slice(&[src[2], src[1], src[0]]);
+            }
+            return;
+        }
+        // Precompute horizontal offsets once per frame. Q8 weights keep all
+        // products in u32 and align the outer pixels with norm_to_pixel.
+        let coord = |i: usize, src: usize, dst: usize| {
+            let fp = (i as u64 * (src - 1) as u64 * 256 + (dst - 1) as u64 / 2)
+                / (dst - 1).max(1) as u64;
+            ((fp / 256) as usize, (fp % 256) as u32)
+        };
+        let cols: Vec<_> = (0..dw)
+            .map(|i| {
+                let (x, fx) = coord(i, sw, dw);
+                (x * 4, (x + 1).min(sw - 1) * 4, fx)
+            })
+            .collect();
+        for (j, line) in out.chunks_exact_mut(dw * 3).enumerate() {
+            let (y, fy) = coord(j, sh, dh);
+            let top = &bgra[y * sw * 4..][..sw * 4];
+            let bot = &bgra[(y + 1).min(sh - 1) * sw * 4..][..sw * 4];
+            for (dst, &(a, b, fx)) in line.chunks_exact_mut(3).zip(&cols) {
+                let wa = (256 - fx) * (256 - fy);
+                let wb = fx * (256 - fy);
+                let wc = (256 - fx) * fy;
+                let wd = fx * fy;
+                let mix = |c: usize| {
+                    ((top[a + c] as u32 * wa
+                        + top[b + c] as u32 * wb
+                        + bot[a + c] as u32 * wc
+                        + bot[b + c] as u32 * wd
+                        + 32768)
+                        >> 16) as u8
+                };
+                dst.copy_from_slice(&[mix(2), mix(1), mix(0)]);
             }
         }
     }
 
-    fn build_grid_overlay(w: usize, h: usize) -> Vec<u8> {
+    fn build_grid_overlay(w: usize, h: usize) -> Vec<(usize, [u8; 4])> {
         // Pre-render sparse RGBA overlay (only non-zero alpha pixels get blended)
         let mut rgba = vec![0u8; w * h * 4];
         let mut set_px = |x: i32, y: i32, r: u8, g: u8, b: u8, a: u8| {
@@ -517,8 +806,8 @@ impl ScreenCapturer {
         };
 
         for step in (50..1000).step_by(50) {
-            let gx = ((w as f64) * (step as f64) / 1000.0).round() as i32;
-            let gy = ((h as f64) * (step as f64) / 1000.0).round() as i32;
+            let gx = (((w - 1) as f64) * (step as f64) / 1000.0).round() as i32;
+            let gy = (((h - 1) as f64) * (step as f64) / 1000.0).round() as i32;
             let is_major = step % 100 == 0;
             // Subtle hairlines so icons & text stay crystal clear while giving an exact ruler
             let alpha = if is_major { 42 } else { 16 };
@@ -557,7 +846,11 @@ impl ScreenCapturer {
                 draw_tag(w as i32 - 24, gy + 2);
             }
         }
-        rgba
+        rgba.chunks_exact(4)
+            .enumerate()
+            .filter(|(_, p)| p[3] != 0)
+            .map(|(i, p)| (i * 3, [p[0], p[1], p[2], p[3]]))
+            .collect()
     }
 
     fn apply_cached_grid(&mut self, dw: usize, dh: usize) {
@@ -565,24 +858,15 @@ impl ScreenCapturer {
             .grid_cache
             .entry((dw, dh))
             .or_insert_with(|| Self::build_grid_overlay(dw, dh));
-
-        let rgb = &mut self.rgb_scratch;
-        for i in 0..(dw * dh) {
-            let gi = i * 4;
-            let a = grid[gi + 3] as u16;
-            if a == 0 {
+        for &(offset, [r, g, b, a]) in grid.iter() {
+            let pixel = &mut self.rgb_scratch[offset..offset + 3];
+            if a == 255 {
+                pixel.copy_from_slice(&[r, g, b]);
                 continue;
             }
-            let ri = i * 3;
-            if a == 255 {
-                rgb[ri] = grid[gi];
-                rgb[ri + 1] = grid[gi + 1];
-                rgb[ri + 2] = grid[gi + 2];
-            } else {
-                let inv = 255 - a;
-                rgb[ri] = ((rgb[ri] as u16 * inv + grid[gi] as u16 * a) >> 8) as u8;
-                rgb[ri + 1] = ((rgb[ri + 1] as u16 * inv + grid[gi + 1] as u16 * a) >> 8) as u8;
-                rgb[ri + 2] = ((rgb[ri + 2] as u16 * inv + grid[gi + 2] as u16 * a) >> 8) as u8;
+            let a = u16::from(a);
+            for (channel, value) in pixel.iter_mut().zip([r, g, b]) {
+                *channel = ((u16::from(*channel) * (255 - a) + u16::from(value) * a) >> 8) as u8;
             }
         }
     }
@@ -610,7 +894,19 @@ impl ScreenCapturer {
         let tw = (tag.len() as i32) * 6 + 6;
         let tx = (px + 14).clamp(2, (dw as i32 - tw - 2).max(2));
         let ty = (py - 18).clamp(14, (dh as i32 - 14).max(14));
-        fill_rect_alpha(rgb, dw, dh, tx - 2, ty - 2, tx + tw, ty + 10, 200, 0, 40, 225);
+        fill_rect_alpha(
+            rgb,
+            dw,
+            dh,
+            tx - 2,
+            ty - 2,
+            tx + tw,
+            ty + 10,
+            200,
+            0,
+            40,
+            225,
+        );
         draw_text_5x7(rgb, dw, dh, tx + 1, ty, &tag, 255, 255, 255);
     }
 
@@ -652,6 +948,136 @@ impl ScreenCapturer {
         Self::encode_rgb_jpeg(&self.rgb_scratch, dw, dh, self.jpeg_quality)
     }
 
+    /// Draws crisp Visual Set-of-Mark (`#id`) badges on top of the current captured RGB frame
+    /// for discovered Windows UIA elements, then encodes to JPEG.
+    pub fn render_current_with_som_jpeg(
+        &mut self,
+        draw_grid: bool,
+        draw_cursor: bool,
+        width_limit: usize,
+        som_marks: &[(usize, i32, i32)], // (id, phys_x, phys_y)
+    ) -> Result<Vec<u8>, String> {
+        let width_limit = self.max_width.min(width_limit);
+        let sw = self.raw_w;
+        let sh = self.raw_h;
+        let (dw, dh) = if sw > width_limit {
+            let ratio = width_limit as f64 / sw as f64;
+            (width_limit, (sh as f64 * ratio).round() as usize)
+        } else {
+            (sw, sh)
+        };
+
+        if width_limit == self.max_width && !draw_cursor && !som_marks.is_empty() {
+            crate::app_log::log(format!("[FRAME] raw={sw}x{sh} encoded={dw}x{dh}"));
+        }
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits_ptr, sw * sh * 4) };
+        let mut scratch = std::mem::take(&mut self.rgb_scratch);
+        Self::resize_bgra_to_rgb(bgra, sw, sh, dw, dh, &mut scratch);
+        self.rgb_scratch = scratch;
+
+        if draw_grid {
+            self.apply_cached_grid(dw, dh);
+        }
+
+        // Keep the control center visible. A short leader connects each badge to its target.
+        if !som_marks.is_empty() {
+            let sx = (dw - 1) as f64 / (self.mon.width - 1).max(1) as f64;
+            let sy = (dh - 1) as f64 / (self.mon.height - 1).max(1) as f64;
+            let rgb = &mut self.rgb_scratch;
+            for &(id, px_phys, py_phys) in som_marks {
+                let lx = (((px_phys - self.mon.left) as f64) * sx).round() as i32;
+                let ly = (((py_phys - self.mon.top) as f64) * sy).round() as i32;
+                if lx < 4 || ly < 4 || lx >= dw as i32 - 4 || ly >= dh as i32 - 4 {
+                    continue;
+                }
+                let tag = format!("{}", id);
+                let tw = (tag.len() as i32) * 6 + 4;
+                let bx = (lx - tw / 2).clamp(2, (dw as i32 - tw - 2).max(2));
+                let by = if ly >= 20 { ly - 17 } else { ly + 7 };
+                for dy in 1..7 {
+                    let y = if by < ly { ly - dy } else { ly + dy };
+                    blend_px(rgb, dw, dh, lx, y, 245, 158, 11, 210);
+                }
+                fill_rect_alpha(
+                    rgb,
+                    dw,
+                    dh,
+                    bx - 1,
+                    by - 1,
+                    bx + tw,
+                    by + 10,
+                    245,
+                    158,
+                    11,
+                    210,
+                );
+                draw_text_5x7(rgb, dw, dh, bx + 1, by + 1, &tag, 10, 14, 22);
+            }
+        }
+
+        if draw_cursor {
+            self.draw_cursor_on_scratch(dw, dh);
+        }
+
+        Self::encode_rgb_jpeg(&self.rgb_scratch, dw, dh, self.jpeg_quality)
+    }
+
+    /// Snapshots current screen thumbnail as baseline for `wait_for_screen_change`.
+    pub fn reset_diff_baseline(&mut self) {
+        let _ = self.grab_raw_bgra();
+        let sw = self.raw_w;
+        let sh = self.raw_h;
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits_ptr, sw * sh * 4) };
+        self.last_thumb = Some(Self::make_thumb(bgra, sw, sh));
+    }
+
+    /// Lightweight local check (~3-15ms, 0 API calls) returning mean pixel diff vs baseline thumbnail.
+    pub fn diff_from_baseline(&mut self) -> f32 {
+        self.compare_frame(None).0
+    }
+
+    pub fn compare_frame(&mut self, target: Option<(i32, i32)>) -> (f32, bool) {
+        let _ = self.grab_raw_bgra();
+        let sw = self.raw_w;
+        let sh = self.raw_h;
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits_ptr, sw * sh * 4) };
+        let curr = Self::make_thumb(bgra, sw, sh);
+        let Some(prev) = self.last_thumb.as_deref() else {
+            return (0., false);
+        };
+        let moved = target.is_some_and(|(px, py)| {
+            let dx = (sw / 160).max(1);
+            let dy = (sh / 90).max(1);
+            let x = (px - self.mon.left).max(0) as usize / dx;
+            let y = (py - self.mon.top).max(0) as usize / dy;
+            Self::patch_changed(prev, &curr, sw.div_ceil(dx), x, y)
+        });
+        (Self::thumb_diff(prev, &curr), moved)
+    }
+
+    fn patch_changed(before: &[u8], after: &[u8], cols: usize, x: usize, y: usize) -> bool {
+        if before.len() != after.len() || cols == 0 {
+            return true;
+        }
+        let rows = before.len() / (cols * 3);
+        if x >= cols || y >= rows {
+            return true;
+        }
+        let mut votes = 0;
+        for j in y.saturating_sub(2)..(y + 3).min(rows) {
+            for i in x.saturating_sub(3)..(x + 4).min(cols) {
+                let offset = (j * cols + i) * 3;
+                if (0..3).any(|k| before[offset + k].abs_diff(after[offset + k]) >= 40) {
+                    votes += 1;
+                    if votes >= 6 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     pub fn capture_jpeg(
         &mut self,
         force: bool,
@@ -673,7 +1099,9 @@ impl ScreenCapturer {
             }
         }
         self.last_thumb = Some(thumb);
-        Ok(Some(self.render_current_raw_to_jpeg(draw_grid, draw_cursor)?))
+        Ok(Some(
+            self.render_current_raw_to_jpeg(draw_grid, draw_cursor)?,
+        ))
     }
 
     pub fn wait_and_capture_jpeg(
@@ -685,6 +1113,20 @@ impl ScreenCapturer {
         draw_grid: bool,
         draw_cursor: bool,
     ) -> Result<(String, Vec<u8>), String> {
+        let reason = self.wait_raw(prev_window, timeout, poll_interval, settle_time);
+        Ok((
+            reason,
+            self.render_current_raw_to_jpeg(draw_grid, draw_cursor)?,
+        ))
+    }
+
+    pub fn wait_raw(
+        &mut self,
+        prev_window: &str,
+        timeout: Duration,
+        poll_interval: Duration,
+        settle_time: Duration,
+    ) -> String {
         let start = Instant::now();
         let mut changed = false;
         let mut last_change = start;
@@ -696,30 +1138,37 @@ impl ScreenCapturer {
             let bgra = unsafe { std::slice::from_raw_parts(self.bits_ptr, sw * sh * 4) };
             Self::make_thumb(bgra, sw, sh)
         };
+        let stride = sw.div_ceil((sw / 160).max(1));
+        // A fast app may have finished repainting before the first poll.
+        if self.last_thumb.as_ref().is_some_and(|old| {
+            Self::thumb_diff(old, &prev) >= self.diff_threshold
+                || Self::changed_region(old, &prev, stride)
+        }) {
+            changed = true;
+        }
         std::thread::sleep(Duration::from_millis(35).min(poll_interval));
 
         let mut reason = "timeout";
+        let mut switched = false;
         while start.elapsed() < timeout {
             if !prev_window.is_empty() {
                 let cur_win = get_active_window_title();
                 if !cur_win.is_empty() && cur_win != prev_window {
-                    std::thread::sleep(settle_time);
-                    let _ = self.grab_raw_bgra();
-                    reason = "window_changed";
-                    break;
+                    switched = true;
                 }
             }
 
             let _ = self.grab_raw_bgra();
             let curr = {
-                let bgra =
-                    unsafe { std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4) };
+                let bgra = unsafe {
+                    std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4)
+                };
                 Self::make_thumb(bgra, self.raw_w, self.raw_h)
             };
-            let diff = Self::thumb_diff(&prev, &curr);
+            let differs = Self::thumb_diff(&prev, &curr) >= self.diff_threshold
+                || (self.raw_w == sw && Self::changed_region(&prev, &curr, stride));
             prev = curr;
-
-            if diff >= self.diff_threshold {
+            if differs {
                 changed = true;
                 last_change = Instant::now();
             } else if changed && last_change.elapsed() >= settle_time {
@@ -733,8 +1182,11 @@ impl ScreenCapturer {
             reason = "screen_changed";
         }
         self.last_thumb = Some(prev);
-        let jpg = self.render_current_raw_to_jpeg(draw_grid, draw_cursor)?;
-        Ok((reason.to_string(), jpg))
+        if switched && changed {
+            "window_changed".to_owned()
+        } else {
+            reason.to_string()
+        }
     }
 
     pub fn capture_zoom_jpeg(
@@ -757,10 +1209,8 @@ impl ScreenCapturer {
 
         let px0 = ((x0_n as f64 / 1000.0) * mw as f64).round() as usize;
         let py0 = ((y0_n as f64 / 1000.0) * mh as f64).round() as usize;
-        let px1 = (((x1_n as f64 / 1000.0) * mw as f64).round() as usize)
-            .clamp(px0 + 16, mw);
-        let py1 = (((y1_n as f64 / 1000.0) * mh as f64).round() as usize)
-            .clamp(py0 + 16, mh);
+        let px1 = (((x1_n as f64 / 1000.0) * mw as f64).round() as usize).clamp(px0 + 16, mw);
+        let py1 = (((y1_n as f64 / 1000.0) * mh as f64).round() as usize).clamp(py0 + 16, mh);
 
         let cw = px1 - px0;
         let ch = py1 - py0;
@@ -772,8 +1222,7 @@ impl ScreenCapturer {
         for row in 0..ch {
             let src_off = ((py0 + row) * mw + px0) * 4;
             let dst_off = row * cw * 4;
-            crop_bgra[dst_off..dst_off + cw * 4]
-                .copy_from_slice(&bgra[src_off..src_off + cw * 4]);
+            crop_bgra[dst_off..dst_off + cw * 4].copy_from_slice(&bgra[src_off..src_off + cw * 4]);
         }
 
         let mut zoomed = Vec::new();
@@ -784,8 +1233,10 @@ impl ScreenCapturer {
         let span_y = (y1_n - y0_n).max(1) as f64;
         let step = if x1_n - x0_n <= 220 { 20 } else { 25 };
 
-        let gx_to_px = |gx: f64| -> i32 { (((gx - x0_n as f64) / span_x) * out_w as f64).round() as i32 };
-        let gy_to_px = |gy: f64| -> i32 { (((gy - y0_n as f64) / span_y) * out_h as f64).round() as i32 };
+        let gx_to_px =
+            |gx: f64| -> i32 { (((gx - x0_n as f64) / span_x) * out_w as f64).round() as i32 };
+        let gy_to_px =
+            |gy: f64| -> i32 { (((gy - y0_n as f64) / span_y) * out_h as f64).round() as i32 };
 
         let first_x = ((x0_n + step - 1) / step) * step;
         for gx in (first_x..x1_n).step_by(step as usize) {
@@ -794,10 +1245,44 @@ impl ScreenCapturer {
                 blend_px(&mut zoomed, out_w, out_h, lx, y, 0, 235, 255, 110);
             }
             let lbl = gx.to_string();
-            fill_rect_alpha(&mut zoomed, out_w, out_h, lx + 1, 16, lx + 23, 27, 0, 0, 0, 200);
+            fill_rect_alpha(
+                &mut zoomed,
+                out_w,
+                out_h,
+                lx + 1,
+                16,
+                lx + 23,
+                27,
+                0,
+                0,
+                0,
+                200,
+            );
             draw_text_5x7(&mut zoomed, out_w, out_h, lx + 3, 18, &lbl, 0, 255, 255);
-            fill_rect_alpha(&mut zoomed, out_w, out_h, lx + 1, out_h as i32 - 13, lx + 23, out_h as i32 - 2, 0, 0, 0, 200);
-            draw_text_5x7(&mut zoomed, out_w, out_h, lx + 3, out_h as i32 - 11, &lbl, 0, 255, 255);
+            fill_rect_alpha(
+                &mut zoomed,
+                out_w,
+                out_h,
+                lx + 1,
+                out_h as i32 - 13,
+                lx + 23,
+                out_h as i32 - 2,
+                0,
+                0,
+                0,
+                200,
+            );
+            draw_text_5x7(
+                &mut zoomed,
+                out_w,
+                out_h,
+                lx + 3,
+                out_h as i32 - 11,
+                &lbl,
+                0,
+                255,
+                255,
+            );
         }
 
         let first_y = ((y0_n + step - 1) / step) * step;
@@ -807,14 +1292,60 @@ impl ScreenCapturer {
                 blend_px(&mut zoomed, out_w, out_h, x, ly, 0, 235, 255, 110);
             }
             let lbl = gy.to_string();
-            fill_rect_alpha(&mut zoomed, out_w, out_h, 2, ly + 1, 24, ly + 12, 0, 0, 0, 200);
+            fill_rect_alpha(
+                &mut zoomed,
+                out_w,
+                out_h,
+                2,
+                ly + 1,
+                24,
+                ly + 12,
+                0,
+                0,
+                0,
+                200,
+            );
             draw_text_5x7(&mut zoomed, out_w, out_h, 4, ly + 3, &lbl, 0, 255, 255);
-            fill_rect_alpha(&mut zoomed, out_w, out_h, out_w as i32 - 24, ly + 1, out_w as i32 - 2, ly + 12, 0, 0, 0, 200);
-            draw_text_5x7(&mut zoomed, out_w, out_h, out_w as i32 - 22, ly + 3, &lbl, 0, 255, 255);
+            fill_rect_alpha(
+                &mut zoomed,
+                out_w,
+                out_h,
+                out_w as i32 - 24,
+                ly + 1,
+                out_w as i32 - 2,
+                ly + 12,
+                0,
+                0,
+                0,
+                200,
+            );
+            draw_text_5x7(
+                &mut zoomed,
+                out_w,
+                out_h,
+                out_w as i32 - 22,
+                ly + 3,
+                &lbl,
+                0,
+                255,
+                255,
+            );
         }
 
         // Top banner reminding global coordinates
-        fill_rect_alpha(&mut zoomed, out_w, out_h, 0, 0, out_w as i32, 14, 12, 20, 32, 230);
+        fill_rect_alpha(
+            &mut zoomed,
+            out_w,
+            out_h,
+            0,
+            0,
+            out_w as i32,
+            14,
+            12,
+            20,
+            32,
+            230,
+        );
         let banner = format!("ZOOM X:[{}..{}] Y:[{}..{}]", x0_n, x1_n, y0_n, y1_n);
         draw_text_5x7(&mut zoomed, out_w, out_h, 6, 4, &banner, 56, 189, 248);
 
@@ -828,6 +1359,66 @@ impl ScreenCapturer {
             self.mon.top + py1 as i32,
         ];
         Ok((jpg, crop_norm, crop_px))
+    }
+
+    /// Sample a narrow header strip from the latest native frame. This never
+    /// changes the baseline used to watch for replies or encodes another JPEG.
+    pub fn header_sample(&self, rect: [i32; 4]) -> Option<Vec<u8>> {
+        let [l, t, r, b] = rect;
+        let (x, y) = (l - self.mon.left, t - self.mon.top);
+        let (w, h) = (r - l, b - t);
+        if self.bits_ptr.is_null()
+            || x < 0
+            || y < 0
+            || w < 80
+            || h < 8
+            || x + w > self.raw_w as i32
+            || y + h > self.raw_h as i32
+        {
+            return None;
+        }
+        let pixels =
+            unsafe { std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4) };
+        let mut luma = Vec::with_capacity((w * h) as usize / 4);
+        for row in (y..y + h).step_by(2) {
+            for col in (x..x + w).step_by(2) {
+                let i = (row as usize * self.raw_w + col as usize) * 4;
+                luma.push(
+                    ((pixels[i] as u16 + 2 * pixels[i + 1] as u16 + pixels[i + 2] as u16) / 4)
+                        as u8,
+                );
+            }
+        }
+        Some(luma)
+    }
+
+    // The last raw buffer is the frame used for the clean crop. Compare only
+    // the proposed target so unrelated chat activity cannot invalidate it.
+    pub fn target_still_visible(&mut self, (x, y): (i32, i32)) -> bool {
+        let (w, h) = (self.raw_w, self.raw_h);
+        let (x, y) = (x - self.mon.left, y - self.mon.top);
+        if self.bits_ptr.is_null() || x < 0 || y < 0 || x as usize >= w || y as usize >= h {
+            return false;
+        }
+        let (x, y) = (x as usize, y as usize);
+        let patch = |frame: &[u8]| {
+            let mut pixels = Vec::with_capacity(40 * 28 * 3);
+            for row in y.saturating_sub(14)..(y + 14).min(h) {
+                let start = (row * w + x.saturating_sub(20)) * 4;
+                let end = (row * w + (x + 20).min(w)) * 4;
+                for pixel in frame[start..end].chunks_exact(4) {
+                    pixels.extend_from_slice(&pixel[..3]);
+                }
+            }
+            pixels
+        };
+        let before = patch(unsafe { std::slice::from_raw_parts(self.bits_ptr, w * h * 4) });
+        self.grab_raw_bgra();
+        if (w, h) != (self.raw_w, self.raw_h) {
+            return false;
+        }
+        let after = patch(unsafe { std::slice::from_raw_parts(self.bits_ptr, w * h * 4) });
+        Self::thumb_diff(&before, &after) < 6.0
     }
 
     /// Clean 1:1 zoomed crop WITHOUT grid lines or banner so Gemini's native 0..1000
@@ -853,10 +1444,10 @@ impl ScreenCapturer {
 
         let px0 = ((x0_n / 1000.0) * (mw - 1).max(1) as f64).round() as usize;
         let py0 = ((y0_n / 1000.0) * (mh - 1).max(1) as f64).round() as usize;
-        let px1 = (((x1_n / 1000.0) * (mw - 1).max(1) as f64).round() as usize + 1)
-            .clamp(px0 + 16, mw);
-        let py1 = (((y1_n / 1000.0) * (mh - 1).max(1) as f64).round() as usize + 1)
-            .clamp(py0 + 16, mh);
+        let px1 =
+            (((x1_n / 1000.0) * (mw - 1).max(1) as f64).round() as usize + 1).clamp(px0 + 16, mw);
+        let py1 =
+            (((y1_n / 1000.0) * (mh - 1).max(1) as f64).round() as usize + 1).clamp(py0 + 16, mh);
 
         let cw = px1 - px0;
         let ch = py1 - py0;
@@ -868,8 +1459,7 @@ impl ScreenCapturer {
         for row in 0..ch {
             let src_off = ((py0 + row) * mw + px0) * 4;
             let dst_off = row * cw * 4;
-            crop_bgra[dst_off..dst_off + cw * 4]
-                .copy_from_slice(&bgra[src_off..src_off + cw * 4]);
+            crop_bgra[dst_off..dst_off + cw * 4].copy_from_slice(&bgra[src_off..src_off + cw * 4]);
         }
 
         let mut zoomed = Vec::new();
@@ -896,4 +1486,54 @@ impl Drop for ScreenCapturer {
     fn drop(&mut self) {
         self.release_dib();
     }
+}
+
+#[cfg(test)]
+mod vision_tests {
+    use super::ScreenCapturer as C;
+    #[test]
+    fn local_menu_change() {
+        let before = vec![0; 160 * 90 * 3];
+        let mut after = before.clone();
+        after[..3].fill(255);
+        assert!(!C::changed_region(&before, &after, 160));
+        for i in 0..4 {
+            after[i * 480..i * 480 + 12].fill(255)
+        }
+        assert!(C::thumb_diff(&before, &after) < 1.5);
+        assert!(C::changed_region(&before, &after, 160));
+    }
+    #[test]
+    fn resize_preserves_corner_pixels_and_center() {
+        let mut out = vec![];
+        C::resize_bgra_to_rgb(
+            &[0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255, 0],
+            2,
+            2,
+            3,
+            3,
+            &mut out,
+        );
+        assert_eq!(&out[..3], &[255, 0, 0]);
+        assert_eq!(&out[12..15], &[128, 128, 128]);
+        assert_eq!(&out[24..], &[255, 255, 255]);
+    }
+    #[test]
+    fn sparse_grid() {
+        let pixels = C::build_grid_overlay(1280, 720);
+        assert!(pixels.len() < 1280 * 720 / 10);
+        assert!(pixels.iter().all(|(i, p)| *i < 1280 * 720 * 3 && p[3] > 0));
+    }
+}
+
+#[test]
+fn patch_guard_is_spatial() {
+    let old = vec![0; 160 * 90 * 3];
+    let mut new = old.clone();
+    for row in 0..3 {
+        new[row * 480..row * 480 + 9].fill(255)
+    }
+    assert!(ScreenCapturer::patch_changed(&old, &new, 160, 0, 0));
+    assert!(!ScreenCapturer::patch_changed(&old, &new, 160, 80, 50));
+    assert!(!ScreenCapturer::patch_changed(&old, &new, 160, 159, 89));
 }

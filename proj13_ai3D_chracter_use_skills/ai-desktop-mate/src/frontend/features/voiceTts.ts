@@ -291,7 +291,7 @@ function splitVietnameseTtsChunks(text: string): string[] {
 
 function speakBrowserFallback(
   text: string,
-  lang: 'vi-VN' | 'en-US' | 'en-GB',
+  lang: 'vi-VN' | 'en-US' | 'en-GB' | 'en-AU',
   rate: number,
   sessionId: number,
   channel: VoiceTtsChannel = 'duck'
@@ -506,6 +506,20 @@ export async function speakEnglishTts(
   const mySession = duckVoiceSessionId;
   activeAudioChannel = 'english';
 
+  let accent='',speed=1;
+  try{
+    accent=localStorage.getItem('english.workshop.accent')||'auto';
+    const rate=Number(localStorage.getItem('english.workshop.rate'));
+    if(rate>=0.6&&rate<=1.5)speed=rate;
+  }catch{/* Giữ giọng mặc định khi bộ nhớ bị khóa. */}
+  if((speed!==1||accent!=='auto') && window.speechSynthesis){
+    const lang=accent==='en-GB'||accent==='en-AU'?accent:'en-US';
+    for(const chunk of clean.match(/.{1,180}(?:\s|$)|.{1,180}/g)||[]){
+      if(mySession!==duckVoiceSessionId)return;
+      await speakBrowserFallback(chunk,lang,(slow?0.68:0.94)*speed,mySession,'english');
+    }
+    return;
+  }
   if (!slow && directAudioUrl.trim()) {
     const ok = await playEncodedAudioChunk(directAudioUrl.trim(), mySession, 1.0, 'english');
     if (ok || mySession !== duckVoiceSessionId) return;

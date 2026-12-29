@@ -2,7 +2,7 @@ import { everydayContrasts } from './everydayContrasts';
 import type { GrammarLessonItem, GrammarQuizItem } from './types';
 
 type Example = { en:string; vi:string; focus:string };
-export type Comparison = { left:Example; right:Example; why:string; exception:string };
+export type Comparison = { scope?:string; left:Example; right:Example; why:string; exception:string };
 function sample(raw:string,vi:string):Example {
   const focus=raw.match(/\[([^\]]+)\]/)?.[1];
   if(!focus) throw new Error('Thiếu trọng tâm ví dụ '+raw);
@@ -164,5 +164,6 @@ export function comparisonDrills(entry:Comparison): GrammarQuizItem[] {
     questions.push({prompt:'Khôi phục câu mẫu · '+current.en.replace(current.focus,'______')+' · '+current.vi,
       options:[current.focus,other.focus],answerIndex:0,explanationVi:current.en+' — '+why+' '+exception});
   }
+  if(entry.scope)for(const q of questions)q.prompt=entry.scope+' · '+q.prompt;
   return questions;
 }

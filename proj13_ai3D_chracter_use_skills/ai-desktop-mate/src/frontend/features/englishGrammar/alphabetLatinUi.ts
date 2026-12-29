@@ -387,8 +387,7 @@ function renderAlphabetGridAndInspector() {
         </div>
 
         <div class="eng-alpha-info-card">
-          <div class="eng-alpha-card-kicker">3. KHẨU HÌNH &amp; BẪY LỖI NGƯỜI VIỆT</div>
-          <p class="eng-alpha-card-text"><strong>Khẩu hình:</strong> ${escHtml(activeEntry.mouthTipVi)}</p>
+          <div class="eng-alpha-card-kicker">3. LỖI PHÁT ÂM THƯỜNG GẶP</div>
           <div class="eng-alpha-mistake-box">
             <strong>Lỗi hay gặp:</strong> ${escHtml(activeEntry.commonMistakeVi)}
           </div>
@@ -459,7 +458,7 @@ function renderAlphabetGridAndInspector() {
     const sentence = `${activeEntry.natoWord}: ${sampleWords}`;
     hostCallbacks.onPracticeSpeaking?.(
       sentence,
-      `Luyện chữ ${activeEntry.letter} (${getLetterIpa(activeEntry)}) — ${activeEntry.mouthTipVi}`
+      `Luyện chữ ${activeEntry.letter} (${getLetterIpa(activeEntry)}) — ${activeEntry.latinContrastVi}`
     );
   });
 
@@ -873,7 +872,7 @@ function renderDrillView(feedbackHtml = '') {
       const pickedEntry = getAlphabetEntry(picked);
       const fb = isHit
         ? `<div class="eng-drill-fb-ok">[CHÍNH XÁC] Chữ <strong>${drillTarget.letter}</strong> đọc là <code>${escHtml(getLetterIpa(drillTarget))}</code> (${escHtml(getLetterViet(drillTarget))}) — NATO: <strong>${escHtml(drillTarget.natoWord)}</strong>. ${escHtml(drillTarget.latinContrastVi)}</div>`
-        : `<div class="eng-drill-fb-miss">[CHƯA ĐÚNG] Bạn chọn <strong>${escHtml(picked)}</strong> (${escHtml(pickedEntry ? getLetterIpa(pickedEntry) : '')}), nhưng đáp án là <strong>${drillTarget.letter}</strong> <code>${escHtml(getLetterIpa(drillTarget))}</code> (${escHtml(getLetterViet(drillTarget))}) — NATO: <strong>${escHtml(drillTarget.natoWord)}</strong>. Mẹo: ${escHtml(drillTarget.mouthTipVi)}</div>`;
+        : `<div class="eng-drill-fb-miss">[CHƯA ĐÚNG] Bạn chọn <strong>${escHtml(picked)}</strong> (${escHtml(pickedEntry ? getLetterIpa(pickedEntry) : '')}), nhưng đáp án là <strong>${drillTarget.letter}</strong> <code>${escHtml(getLetterIpa(drillTarget))}</code> (${escHtml(getLetterViet(drillTarget))}) — NATO: <strong>${escHtml(drillTarget.natoWord)}</strong>. Mẹo: ${escHtml(drillTarget.commonMistakeVi)}</div>`;
       renderDrillView(fb);
     });
   });

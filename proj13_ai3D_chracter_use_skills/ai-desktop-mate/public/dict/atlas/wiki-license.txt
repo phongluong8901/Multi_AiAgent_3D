@@ -1,0 +1,9 @@
+Wiktionary contributors. English definitions, etymologies and IPA from English Wiktionary,
+via https://kaikki.org/dictionary/English/kaikki.org-dictionary-English.jsonl.gz
+Wiktextract by Tatu Ylonen et al. https://github.com/tatuylonen/wiktextract
+Adapted: selected first entries and glosses, filtered labels, converted to JSON.
+Source and contributor history per term:
+https://en.wiktionary.org/wiki/TERM#English and https://en.wiktionary.org/w/index.php?title=TERM&action=history
+Replace TERM with the headword, spaces as underscores.
+These data files (wiki-*.json, expressions.json, collocations.json) are distributed under CC BY-SA 4.0.
+https://creativecommons.org/licenses/by-sa/4.0/
