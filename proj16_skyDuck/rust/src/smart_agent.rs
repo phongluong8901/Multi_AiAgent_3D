@@ -327,7 +327,9 @@ impl SmartAgent {
         self.history.clear();
     }
 
-    /// 1:1 native-pixel crop refinement: shrinks coordinate error from ~40px down to ~3-5px!
+    /// Clean 1:1 zoomed crop refinement using Gemini's native 0..1000 image bounding box
+    /// (with explicit named xmin/ymin/xmax/ymax keys so x/y can never swap), projected mathematically
+    /// to exact global 0..1000 screen coordinates (~3-5px accuracy).
     async fn refine_click_point(
         &self,
         target: &str,
@@ -341,7 +343,7 @@ impl SmartAgent {
 
         let cap_arc = capturer.clone();
         let zres = tokio::task::spawn_blocking(move || {
-            cap_arc.lock().unwrap().capture_zoom_jpeg(rough_x, rough_y, 220.0, 640)
+            cap_arc.lock().unwrap().capture_clean_crop_jpeg(rough_x, rough_y, 260.0, 640)
         })
         .await;
 
@@ -350,17 +352,13 @@ impl SmartAgent {
         };
 
         let prompt = format!(
-            "This is a zoomed-in crop of a Windows screen covering global normalized 0..1000 range X=[{}..{}], Y=[{}..{}]. \
-             The cyan grid lines and edge numbers show GLOBAL 0..1000 coordinates.\n\
-             Find the EXACT clickable center of: \"{}\".\n\
-             Return ONLY valid JSON: {{\"found\": true, \"x\": <int in {}..{}>, \"y\": <int in {}..{}>}}. \
-             If the target is not visible in this crop, return {{\"found\": false}}.",
-            crop_norm[0], crop_norm[2], crop_norm[1], crop_norm[3],
-            target,
-            crop_norm[0], crop_norm[2], crop_norm[1], crop_norm[3]
+            "Locate the EXACT clickable UI element in THIS image: \"{}\".\n\
+             Return ONLY JSON using 0..1000 coordinates relative to THIS image (0=left/top edge, 1000=right/bottom edge):\n\
+             {{\"found\": true, \"xmin\": <0..1000>, \"ymin\": <0..1000>, \"xmax\": <0..1000>, \"ymax\": <0..1000>}}\n\
+             If the element is NOT visible in this image, return {{\"found\": false}}.",
+            target
         );
 
-        // Always use fast gemini-2.5-flash with thinkingBudget=0 for sub-400ms precision lock
         let refine_model = env::var("GEMINI_GROUNDING_MODEL").unwrap_or_else(|_| "gemini-2.5-flash".into());
         let url = format!(
             "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
@@ -376,7 +374,7 @@ impl SmartAgent {
             }],
             "generationConfig": {
                 "temperature": 0.0,
-                "maxOutputTokens": 64,
+                "maxOutputTokens": 80,
                 "responseMimeType": "application/json",
                 "thinkingConfig": { "thinkingBudget": 0 }
             }
@@ -397,27 +395,51 @@ impl SmartAgent {
                     {
                         if let Ok(parsed) = serde_json::from_str::<Value>(txt.trim()) {
                             if parsed.get("found").and_then(|b| b.as_bool()).unwrap_or(false) {
-                                if let (Some(rx), Some(ry)) = (
-                                    parsed.get("x").and_then(|v| v.as_f64()),
-                                    parsed.get("y").and_then(|v| v.as_f64()),
+                                let local_xy = match (
+                                    parsed.get("xmin").and_then(|v| v.as_f64()),
+                                    parsed.get("ymin").and_then(|v| v.as_f64()),
+                                    parsed.get("xmax").and_then(|v| v.as_f64()),
+                                    parsed.get("ymax").and_then(|v| v.as_f64()),
                                 ) {
-                                    if rx >= crop_norm[0] as f64
-                                        && rx <= crop_norm[2] as f64
-                                        && ry >= crop_norm[1] as f64
-                                        && ry <= crop_norm[3] as f64
-                                    {
+                                    (Some(x0), Some(y0), Some(x1), Some(y1)) => {
+                                        Some(((x0 + x1) * 0.5, (y0 + y1) * 0.5))
+                                    }
+                                    _ => match (
+                                        parsed.get("x").and_then(|v| v.as_f64()),
+                                        parsed.get("y").and_then(|v| v.as_f64()),
+                                    ) {
+                                        (Some(x), Some(y)) => Some((x, y)),
+                                        _ => None,
+                                    },
+                                };
+                                if let Some((lx, ly)) = local_xy {
+                                    if (0.0..=1000.0).contains(&lx) && (0.0..=1000.0).contains(&ly) {
+                                        let gx = (crop_norm[0] + (lx / 1000.0) * (crop_norm[2] - crop_norm[0]))
+                                            .clamp(0.0, 1000.0);
+                                        let gy = (crop_norm[1] + (ly / 1000.0) * (crop_norm[3] - crop_norm[1]))
+                                            .clamp(0.0, 1000.0);
                                         println!(
-                                            "[REFINE] {:?} ({:.0},{:.0}) -> ({:.0},{:.0}) [{}ms]",
+                                            "[REFINE] {:?} ({:.0},{:.0}) -> ({:.1},{:.1}) [local=({:.0},{:.0}) {}ms]",
                                             target,
                                             rough_x,
                                             rough_y,
-                                            rx,
-                                            ry,
+                                            gx,
+                                            gy,
+                                            lx,
+                                            ly,
                                             t0.elapsed().as_millis()
                                         );
-                                        return (rx, ry, Some(crop_px));
+                                        return (gx, gy, Some(crop_px));
                                     }
                                 }
+                            } else {
+                                println!(
+                                    "[REFINE] {:?} not found in crop around ({:.0},{:.0}), keeping rough [{}ms]",
+                                    target,
+                                    rough_x,
+                                    rough_y,
+                                    t0.elapsed().as_millis()
+                                );
                             }
                         }
                     }
@@ -831,10 +853,19 @@ impl SmartAgent {
                         let pc = controller.norm_to_pixel(fx, fy);
                         ui.show_ai_cursor(pc.0, pc.1, "skyDuck", 3200);
                         ui.flash_click(pc.0, pc.1, &btn, 420);
+                        let hud_overlap = ui.point_hits_hud(pc.0, pc.1);
+                        if hud_overlap {
+                            println!("[HUD] Target ({},{}) is behind skyDuck HUD -> bypassing HUD for click", pc.0, pc.1);
+                            ui.set_hud_hidden_sync(true);
+                        }
                         let ctrl = controller.clone();
                         let mut r = tokio::task::spawn_blocking(move || ctrl.click(fx, fy, &btn, clicks))
                             .await
                             .unwrap_or_else(|e| json!({ "status": "error", "error": e.to_string() }));
+                        if hud_overlap {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            ui.set_hud_hidden_sync(false);
+                        }
                         if let Some(obj) = r.as_object_mut() {
                             obj.insert("target".into(), json!(target));
                             obj.insert("refined".into(), json!(crop_px.is_some()));

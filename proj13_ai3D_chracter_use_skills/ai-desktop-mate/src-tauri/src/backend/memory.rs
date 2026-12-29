@@ -283,6 +283,7 @@ impl MemoryDb {
                 actions_json TEXT NOT NULL,
                 updated_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS english_lab_memory (id INTEGER PRIMARY KEY, payload TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS english_vocab_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 word TEXT NOT NULL UNIQUE,
@@ -2122,6 +2123,47 @@ fn update_review(db: &MemoryDb, clean: &str, quality: i32, card: EnglishVocabIte
     all.into_iter()
         .find(|w| w.word.eq_ignore_ascii_case(&clean))
         .ok_or_else(|| format!("Không tìm thấy từ '{clean}' trong sổ SQLite"))
+}
+
+// Chỉ lưu lịch ôn và đề bài trên máy. Không ghi âm, không chuyển dữ liệu sang đồng bộ cloud.
+#[tauri::command]
+pub fn english_lab_memory(
+    state: tauri::State<'_, MemoryState>,
+    payload: Option<String>,
+) -> Result<String, String> {
+    if let Some(ref json) = payload {
+        if json.len() > 4_000_000 || serde_json::from_str::<Vec<serde_json::Value>>(json)
+            .map_or(true, |rows| rows.len() > 1000)
+        {
+            return Err("Lịch ôn không hợp lệ".into());
+        }
+    }
+    let guard = state.inner.lock().map_err(|e| e.to_string())?;
+    let db = guard.as_ref().ok_or("SQLite chưa sẵn sàng")?;
+    if let Some(json) = payload {
+        let stmt = db.prepare(
+            "INSERT OR REPLACE INTO english_lab_memory(id, payload) VALUES (1, ?1)",
+        )?;
+        db.bind_str(stmt, 1, &json);
+        unsafe {
+            let status = (db.api.step)(stmt);
+            (db.api.finalize)(stmt);
+            if status != 101 {
+                return Err(format!("Không thể lưu lịch ôn ({status})"));
+            }
+        }
+        return Ok(json);
+    }
+    let stmt = db.prepare("SELECT payload FROM english_lab_memory WHERE id=1")?;
+    unsafe {
+        let result = match (db.api.step)(stmt) {
+            SQLITE_ROW => Ok(db.col_str(stmt, 0)),
+            101 => Ok("[]".to_string()),
+            status => Err(format!("Không thể đọc lịch ôn ({status})")),
+        };
+        (db.api.finalize)(stmt);
+        result
+    }
 }
 
 #[tauri::command]

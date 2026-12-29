@@ -658,14 +658,25 @@ async fn run_live_session_loop(
                         let ctrl = controller.clone();
                         let n_own = name.to_string();
                         let a_own = args.clone();
+                        let mut hud_overlap = false;
                         if matches!(name, "click" | "move_mouse") {
                             if let (Some(x), Some(y)) = (args.get("x").and_then(|v| v.as_f64()), args.get("y").and_then(|v| v.as_f64())) {
                                 let (px, py) = controller.norm_to_pixel(x, y);
                                 ui.show_ai_cursor(px, py, "skyDuck", 3200);
-                                if name == "click" { ui.flash_click(px, py, "left", 420); }
+                                if name == "click" {
+                                    ui.flash_click(px, py, "left", 420);
+                                    if ui.point_hits_hud(px, py) {
+                                        hud_overlap = true;
+                                        ui.set_hud_hidden_sync(true);
+                                    }
+                                }
                             }
                         }
                         let res = tokio::task::spawn_blocking(move || ctrl.execute(&n_own, &a_own)).await.unwrap_or_else(|e| json!({ "status": "error", "error": e.to_string() }));
+                        if hud_overlap {
+                            tokio::time::sleep(Duration::from_millis(30)).await;
+                            ui.set_hud_hidden_sync(false);
+                        }
                         if recent.len() >= 6 { recent.pop_front(); }
                         recent.push_back(lbl);
                         needs_cap = true;

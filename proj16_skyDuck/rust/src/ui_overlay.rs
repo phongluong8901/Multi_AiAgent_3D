@@ -9,20 +9,21 @@ use serde_json::Value;
 use tao::dpi::{LogicalPosition, LogicalSize, PhysicalPosition};
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::platform::windows::WindowExtWindows;
+use tao::platform::windows::{WindowBuilderExtWindows, WindowExtWindows};
 use tao::window::WindowBuilder;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
-use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_ALT, MOD_CONTROL, VK_ESCAPE, VK_SPACE,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, GetAncestor, GetMessageW, PostThreadMessageW, SetWindowDisplayAffinity,
-    SetWindowsHookExW, UnhookWindowsHookEx, GA_ROOT, HHOOK, KBDLLHOOKSTRUCT, MSG,
-    WDA_EXCLUDEFROMCAPTURE, WH_KEYBOARD_LL, WM_HOTKEY, WM_KEYDOWN, WM_QUIT,
+    CallNextHookEx, GetAncestor, GetMessageW, GetWindowRect, PostThreadMessageW,
+    SetWindowDisplayAffinity, SetWindowsHookExW, ShowWindow, UnhookWindowsHookEx, GA_ROOT, HHOOK,
+    KBDLLHOOKSTRUCT, MSG, SW_HIDE, SW_SHOWNOACTIVATE, WDA_EXCLUDEFROMCAPTURE, WH_KEYBOARD_LL,
+    WM_HOTKEY, WM_KEYDOWN, WM_QUIT,
 };
-use wry::WebViewBuilder;
+use wry::{WebViewBuilder, WebViewBuilderExtWindows};
 
 use crate::screen::{force_foreground_hwnd, get_primary_monitor_rect};
 use crate::screen_overlay::{OverlayCmd, ScreenOverlayHandle};
@@ -75,6 +76,7 @@ pub enum UiEvent {
     Resize(f64),
     DragWindow,
     PromptDecision(bool),
+    SetHudHidden(bool, std::sync::mpsc::SyncSender<()>),
 }
 
 #[derive(Clone)]
@@ -101,6 +103,33 @@ impl UiHandle {
             return true;
         }
         unsafe { (GetAncestor(hwnd as HWND, GA_ROOT) as isize) == root }
+    }
+
+    /// Returns true if physical screen coordinate (px, py) overlaps the skyDuck HUD window.
+    pub fn point_hits_hud(&self, px: i32, py: i32) -> bool {
+        let root = self.hud_root_hwnd.load(Ordering::Relaxed);
+        if root == 0 {
+            return false;
+        }
+        unsafe {
+            let mut r: RECT = std::mem::zeroed();
+            if GetWindowRect(root as HWND, &mut r) != 0 {
+                return px >= r.left - 4
+                    && px <= r.right + 4
+                    && py >= r.top - 4
+                    && py <= r.bottom + 4;
+            }
+        }
+        false
+    }
+
+    /// Synchronously hides or shows (without activating) the HUD on its owning UI thread
+    /// so clicks aimed behind the capture-excluded HUD pass straight through to the app underneath.
+    pub fn set_hud_hidden_sync(&self, hidden: bool) {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        if self.proxy.send_event(UiEvent::SetHudHidden(hidden, tx)).is_ok() {
+            let _ = rx.recv_timeout(std::time::Duration::from_millis(80));
+        }
     }
 
     pub fn set_status(&self, text: &str, color: &str) {
@@ -324,6 +353,7 @@ where
     let window = WindowBuilder::new()
         .with_title("skyDuck")
         .with_decorations(false)
+        .with_undecorated_shadow(false)
         .with_transparent(true)
         .with_always_on_top(true)
         .with_resizable(false)
@@ -346,6 +376,9 @@ where
     let html = load_ui_html();
     let webview = WebViewBuilder::new()
         .with_transparent(true)
+        // Override wry 0.50's default `--enable-features=RemoveRedirectionBitmap`, which causes
+        // a solid white background on transparent WebView2 windows on Windows 10/11.
+        .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection")
         .with_html(html)
         .with_ipc_handler(move |req| {
             let body = req.body();
@@ -452,6 +485,15 @@ where
                             let _ = tx.send(ok);
                         }
                     }
+                }
+                UiEvent::SetHudHidden(hidden, done) => {
+                    unsafe {
+                        ShowWindow(
+                            hwnd_val as HWND,
+                            if hidden { SW_HIDE } else { SW_SHOWNOACTIVATE },
+                        );
+                    }
+                    let _ = done.send(());
                 }
                 UiEvent::Close => {
                     overlay.send(OverlayCmd::Close);

@@ -2,9 +2,12 @@ import type { EngCoachTab } from './englishCoachUi';
 import { library } from './englishPaths';
 import { alignTranscript } from './englishPractice';
 
-type Attempt = { day:string; skill:string; target:string; ok:boolean; answer:string };
+import { calendar, restoreReviews, reviewList, schedule, type Attempt } from './englishReview';
+import { closeLab, initLab, openLab, resumeSample } from './englishLab';
 type Host = {
   go:(tab:EngCoachTab)=>void;
+  lookup:(w:string)=>void;
+  exercise:(prompts:string[])=>void;
   say:(text:string,slow:boolean)=>void;
   speak:(text:string,note:string)=>void;
   roleplay:(scenario:string)=>void;
@@ -19,6 +22,7 @@ type Host = {
 
 const groups: [string,EngCoachTab[],string][] = [
   ['Hôm nay',['today'],'M3 11 12 3l9 8v10h-6v-7H9v7H3Z'],
+  ['Khám phá',['lab'],'M10 3h4m-3 0v7L4 20h16l-7-10V3M8 15h8'],
   ['Kiến thức',['learn','alphabet','grammar','translate'],'M12 6C8 3 5 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-3-1-6-2-10 1v14'],
   ['Luyện tập',['quiz','dialogue','stories'],'M9 4H5v16h14V4h-4M9 2h6v5H9zM9 13l2 2 4-5'],
   ['Nói & viết',['writing','speak'],'M4 16 16 4l4 4L8 20H4zM14 6l4 4M13 20h8'],
@@ -48,6 +52,7 @@ try {
 
 export function recordPractice(skill:string,target:string,ok:boolean,answer='') {
   history.unshift({day:host.day(),skill,target,ok,answer});
+  schedule(history[0]);
   history.length = Math.min(500,history.length);
   write('history',JSON.stringify(history));
 }
@@ -64,6 +69,8 @@ function weakItems() {
 
 export function initStudio(deps:Host) {
   host = deps;
+  initLab({...deps,recent:()=>history,record:a=>recordPractice(a.skill,a.target,a.ok,a.answer)});
+  void restoreReviews(history);
   $('eng-main-nav').innerHTML = groups.map(([label,tabs,path])=>
     `<button type="button" data-group="${tabs[0]}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${path}"/></svg>${label}</button>`).join('');
   $('eng-main-nav').querySelectorAll<HTMLButtonElement>('button').forEach(b=>{
@@ -72,6 +79,7 @@ export function initStudio(deps:Host) {
 }
 
 export function studioTab(tab:EngCoachTab) {
+  if(tab==='lab') openLab(); else closeLab();
   const group = groups.find(([,items])=>items.includes(tab))!;
   $('eng-main-nav').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.group === group[1][0])));
   const sub = $('eng-sub-nav');
@@ -266,18 +274,20 @@ function renderWriting() {
 
 function renderInsights() {
   leavePane();
-  const weak=weakItems();
+  const planned=reviewList();
+  const due=planned.filter(r=>r.due<=host.day());
+  const weak=[...due,...planned.filter(r=>r.due>host.day())];
   const skills=Array.from(new Set(history.map(a=>a.skill)));
   $('eng-pane-insights').innerHTML=`<div class="es-grid"><article class="es-card"><small>Nhật ký luyện tập</small>
-    <h3>${history.length} lượt gần nhất</h3>
+    <h3>${history.length} lượt gần nhất</h3><small>Hoạt động 35 ngày · hôm nay ở cuối</small>${calendar(history,host.day())}
     <div class="es-count"><b id="es-due"></b><span id="es-saved"></span><span id="es-known"></span></div>
     ${skills.map(skill=>{
       const all=history.filter(a=>a.skill===skill),ok=all.filter(a=>a.ok).length;
       return `<p>${host.escape(skill)} · ${ok}/${all.length} đạt</p><progress value="${ok}" max="${all.length}"></progress>`;
     }).join('') || '<p>Hoàn thành bài đầu tiên để xem kết quả tại đây.</p>'}
     <p class="es-muted">Lưu tối đa 500 lượt trên máy. Điểm nói phản ánh độ khớp lời.</p>
-  </article><article class="es-card"><small>Luyện lại</small><h3>${weak.length} mục cần chú ý</h3>
-    ${weak.slice(0,20).map((a,i)=>`<button class="es-error" data-retry="${i}"><small>${host.escape(a.skill)}</small><br>${host.escape(a.target)}</button>`).join('') || button('start','Vào bài hôm nay',true)}
+  </article><article class="es-card"><small>Luyện lại</small><h3>${due.length} đến hạn · ${weak.length} đang ôn</h3><p>Ôn sau 1, 3 và 7 ngày kể từ mỗi lần nhớ đúng. Ưu tiên các lỗi lặp lại.</p>
+    ${weak.slice(0,20).map((a,i)=>`<button class="es-error" data-retry="${i}"><small>${host.escape(a.skill)} · ${host.escape(a.due)} · ${a.errors} lần sai</small><br>${host.escape(a.target)}</button>`).join('') || button('start','Vào bài hôm nay',true)}
   </article></div>`;
   studioStats();
   if (!weak.length) $('es-start').onclick=()=>host.go('today');
@@ -291,6 +301,7 @@ function renderInsights() {
         if(a.skill==='Nghe') $('es-heard').closest('details')!.open=true;
         return;
       }
+      if(a.skill==='Điền từ') return resumeSample(a.target);
       host.retry(a);
     };
   });

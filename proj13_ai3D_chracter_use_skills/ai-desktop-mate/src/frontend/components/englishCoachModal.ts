@@ -115,6 +115,7 @@ export const englishCoachModalHtml = `
       </button>
     </div>
 
+    <div id="eng-pane-lab" style="display:none"></div>
     <div id="eng-pane-today" class="es-page"></div>
     <div id="eng-pane-writing" class="es-page" style="display:none"></div>
     <div id="eng-pane-insights" class="es-page" style="display:none"></div>
@@ -311,6 +312,7 @@ export const englishCoachModalHtml = `
                 <button id="btn-eng-fc-speak-ex" class="btn-mini-action" type="button" style="height: 24px; min-height: 24px; padding: 0 9px; font-size: 10.5px;">Nghe câu mẫu</button>
               </div>
               <div class="eng-context-actions">
+                <button id="eng-atlas-this" type="button">Khám phá nghĩa</button>
                 <button id="eng-practice-this" type="button">Luyện từ này</button>
                 <button id="eng-practice-contrast" type="button" hidden>Luyện phân biệt</button>
               </div>
@@ -610,7 +612,7 @@ export const englishCoachModalHtml = `
       <div class="es-row es-rec">
         <button type="button" id="es-rec" class="btn-mini-action">Thu để nghe lại</button>
         <span id="es-rec-msg" role="status">Bản thu chỉ ở trên máy trong phiên này.</span>
-        <audio controls id="es-replay" hidden></audio>
+        <audio controls id="es-replay" hidden></audio><div id="el-signal"></div>
       </div>
       <div class="eng-roleplay-box">
         <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">

@@ -2,6 +2,9 @@ import { soundChecks } from './englishGrammar/soundContrasts';
 import { initStudio, recordPractice, studioStats, studioTab } from './englishStudio';
 import { alignTranscript, cloze, reviewLabel, orderedChoices } from './englishPractice';
 import '../styles/english-coach-studio.css';
+import '../styles/english-lab.css';
+import { visitWord } from './englishLab';
+import { analyseRecording } from './englishAcoustics';
 import { invoke } from '@tauri-apps/api/core';
 import { appState } from '../../core/state';
 import { EnglishVocabItem, TranslateResult } from '../../core/types';
@@ -85,7 +88,7 @@ import {
   syncVocabImagePack,
 } from './englishVocabImageService';
 
-export type EngCoachTab = 'today' | 'writing' | 'insights' | 'learn' | 'alphabet' | 'dialogue' | 'stories' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
+export type EngCoachTab = 'lab' | 'today' | 'writing' | 'insights' | 'learn' | 'alphabet' | 'dialogue' | 'stories' | 'grammar' | 'translate' | 'srs' | 'quiz' | 'speak';
 type SrsFilterMode = 'due' | 'starred' | 'all';
 type QuizMode = 'mc' | 'vi2en' | 'image' | 'cloze' | 'dictation' | 'grammar';
 type EngTheme = 'dark' | 'light';
@@ -1499,7 +1502,7 @@ function renderFlashcard(item: EnglishVocabItem, resetFlip = true, pushHistory =
     if (el) el.textContent = value;
   };
 
-  setText('eng-fc-level', item.level || 'B2');
+  setText('eng-fc-level', item.level ? '≈ '+item.level : 'Chưa xếp mức');
   setText('eng-fc-topic', item.topic || 'general');
   setText('eng-fc-pos', formatPosLabelVi(item.part_of_speech));
   setText('eng-fc-word', item.word);
@@ -3199,6 +3202,8 @@ function stopReplay(clear=false) {
   player?.pause();
   if (clear) {
     replaySession++;
+    const plot=document.getElementById('el-signal');
+    if(plot){plot.dataset.tag='';plot.replaceChildren();}
     if (replayUrl) URL.revokeObjectURL(replayUrl);
     replayUrl='';
     if (player) {player.removeAttribute('src');player.hidden=true;}
@@ -3235,7 +3240,9 @@ function initReplay(){
         msg.textContent='Bản thu chỉ lưu trong phiên này.';
         if(session!==replaySession || !parts.length)return;
         if(replayUrl) URL.revokeObjectURL(replayUrl);
-        replayUrl=URL.createObjectURL(new Blob(parts,{type:recorder.mimeType}));
+        const blob=new Blob(parts,{type:recorder.mimeType});
+        replayUrl=URL.createObjectURL(blob);
+        void analyseRecording(blob,document.getElementById('el-signal')!);
         player.src=replayUrl;
         player.hidden=false;
       };
@@ -3271,6 +3278,7 @@ export function setCoachTab(tab: EngCoachTab) {
     btn.classList.toggle('active', btn.getAttribute('data-eng-tab') === tab);
   });
   const paneIds: Record<EngCoachTab, string> = {
+    lab:'eng-pane-lab',
     today:'eng-pane-today',
     writing:'eng-pane-writing',
     insights:'eng-pane-insights',
@@ -3742,6 +3750,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
     playEnglishVocabAudio(currentCard, { slow: true });
   });
 
+  document.getElementById('eng-atlas-this')?.addEventListener('click',ev=>{ev.stopPropagation();if(currentCard)visitWord(currentCard.word);});
   document.getElementById('eng-practice-this')?.addEventListener('click',()=>practiceCurrentCard(false));
   document.getElementById('eng-practice-contrast')?.addEventListener('click',()=>practiceCurrentCard(true));
   document.getElementById('btn-eng-fc-speak-ex')?.addEventListener('click', () => {
@@ -4190,6 +4199,19 @@ export function initEnglishCoachUi(host: EngCoachHost) {
   };
 
   initStudio({
+    lookup:word=>{
+      const input=document.getElementById('eng-search-input') as HTMLInputElement;
+      input.value=word;
+      setCoachTab('learn');
+      void handleSearchVocab(true);
+    },
+    exercise:prompts=>{
+      quizMode='grammar';quizTarget=null;retryTarget='';practiceQueue=prompts.slice();
+      for (const id of ['eng-quiz-gr-level','eng-quiz-gr-cat']) (document.getElementById(id) as HTMLSelectElement).value='all';
+      document.querySelectorAll<HTMLElement>('#english-coach-modal [data-quiz-mode]').forEach(btn=>
+        btn.classList.toggle('active',btn.dataset.quizMode===quizMode));
+      setCoachTab('quiz');
+    },
     go:setCoachTab, say:(text,slow)=>void speakEnglishTts(text,slow), speak:routeToSpeakingMic,
     warn:studyError,escape:escapeHtmlSafe,day:todayIsoDate,award:()=>bumpDailyProgress(1),
     stats:()=>{

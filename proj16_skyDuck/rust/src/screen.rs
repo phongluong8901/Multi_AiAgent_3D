@@ -829,6 +829,67 @@ impl ScreenCapturer {
         ];
         Ok((jpg, crop_norm, crop_px))
     }
+
+    /// Clean 1:1 zoomed crop WITHOUT grid lines or banner so Gemini's native 0..1000
+    /// bounding-box grounding can lock onto small buttons/icons with ~3-5px precision.
+    /// Returns `(jpeg_bytes, exact_global_crop_norm [x0, y0, x1, y1], crop_px [left, top, right, bottom])`.
+    pub fn capture_clean_crop_jpeg(
+        &mut self,
+        cx_1000: f64,
+        cy_1000: f64,
+        span: f64,
+        output_width: usize,
+    ) -> Result<(Vec<u8>, [f64; 4], [i32; 4]), String> {
+        let _ = self.grab_raw_bgra();
+        let mw = self.raw_w;
+        let mh = self.raw_h;
+
+        let half = (span / 2.0).clamp(40.0, 260.0);
+        let width_n = half * 2.0;
+        let x0_n = (cx_1000 - half).clamp(0.0, 1000.0 - width_n);
+        let y0_n = (cy_1000 - half).clamp(0.0, 1000.0 - width_n);
+        let x1_n = (x0_n + width_n).min(1000.0);
+        let y1_n = (y0_n + width_n).min(1000.0);
+
+        let px0 = ((x0_n / 1000.0) * (mw - 1).max(1) as f64).round() as usize;
+        let py0 = ((y0_n / 1000.0) * (mh - 1).max(1) as f64).round() as usize;
+        let px1 = (((x1_n / 1000.0) * (mw - 1).max(1) as f64).round() as usize + 1)
+            .clamp(px0 + 16, mw);
+        let py1 = (((y1_n / 1000.0) * (mh - 1).max(1) as f64).round() as usize + 1)
+            .clamp(py0 + 16, mh);
+
+        let cw = px1 - px0;
+        let ch = py1 - py0;
+        let out_w = output_width.max(320);
+        let out_h = ((ch as f64 * (out_w as f64 / cw as f64)).round() as usize).max(120);
+
+        let bgra = unsafe { std::slice::from_raw_parts(self.bits_ptr, mw * mh * 4) };
+        let mut crop_bgra = vec![0u8; cw * ch * 4];
+        for row in 0..ch {
+            let src_off = ((py0 + row) * mw + px0) * 4;
+            let dst_off = row * cw * 4;
+            crop_bgra[dst_off..dst_off + cw * 4]
+                .copy_from_slice(&bgra[src_off..src_off + cw * 4]);
+        }
+
+        let mut zoomed = Vec::new();
+        Self::resize_bgra_to_rgb(&crop_bgra, cw, ch, out_w, out_h, &mut zoomed);
+
+        let jpg = Self::encode_rgb_jpeg(&zoomed, out_w, out_h, 84)?;
+        let exact_norm = [
+            (px0 as f64 / (mw - 1).max(1) as f64) * 1000.0,
+            (py0 as f64 / (mh - 1).max(1) as f64) * 1000.0,
+            ((px1 - 1) as f64 / (mw - 1).max(1) as f64) * 1000.0,
+            ((py1 - 1) as f64 / (mh - 1).max(1) as f64) * 1000.0,
+        ];
+        let crop_px = [
+            self.mon.left + px0 as i32,
+            self.mon.top + py0 as i32,
+            self.mon.left + px1 as i32,
+            self.mon.top + py1 as i32,
+        ];
+        Ok((jpg, exact_norm, crop_px))
+    }
 }
 
 impl Drop for ScreenCapturer {
