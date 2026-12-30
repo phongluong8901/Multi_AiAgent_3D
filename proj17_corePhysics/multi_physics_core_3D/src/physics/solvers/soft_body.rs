@@ -236,7 +236,9 @@ impl XpbdSoftBody {
         let mut fric_heat = 0.0;
         let mut total_drag = vector![0.0, 0.0, 0.0];
 
-        // 1. Du doan vi tri (semi-implicit) voi trong luc & khi dong hoc
+        // 1. Du doan vi tri (semi-implicit) voi trong luc, khi dong hoc & thuy dong luc san nuoc
+        let surf = env.ground_surface.spec();
+        let vol_node = ((4.0 / 3.0) * PI * self.radius.powi(3)) / n as Real;
         let area_per_node = (PI * self.radius * self.radius) / n as Real;
         for i in 0..n {
             self.prev_positions[i] = self.positions[i];
@@ -245,7 +247,6 @@ impl XpbdSoftBody {
 
             if local_rho > 0.0 {
                 if env.enable_buoyancy {
-                    let vol_node = ((4.0 / 3.0) * PI * self.radius.powi(3)) / n as Real;
                     ext_force += -local_rho * vol_node * eff_g;
                 }
                 if env.enable_drag || env.enable_wind {
@@ -261,6 +262,20 @@ impl XpbdSoftBody {
                         total_drag += fd;
                         aero_work += -fd.dot(&self.velocities[i]) * dt;
                     }
+                }
+            }
+
+            // Thuy dong luc neu dang o dia hinh San Nuoc nong (ShallowWater)
+            if surf.water_depth_m > 0.0 && self.positions[i].y < surf.water_depth_m {
+                let sub = ((surf.water_depth_m - self.positions[i].y) / 0.08).clamp(0.0, 1.0);
+                if env.enable_buoyancy {
+                    ext_force += -surf.water_density_kg_m3 * vol_node * sub * eff_g;
+                }
+                let sp = self.velocities[i].norm();
+                if sp > 1e-4 {
+                    let fw = -0.5 * surf.water_density_kg_m3 * 0.65 * area_per_node * sub * sp * self.velocities[i]
+                        - 2.2 * m * sub * self.velocities[i];
+                    ext_force += fw;
                 }
             }
 
@@ -336,14 +351,16 @@ impl XpbdSoftBody {
                 }
             }
 
-            // 2c. Va cham mat san & tuong chan
+            // 2c. Va cham mat san & tuong chan (ma sat & do mem theo dia hinh mat san)
+            let eff_surf_fric = (self.friction * surf.friction / 0.78).clamp(0.02, 1.0);
             for i in 0..n {
                 if self.positions[i].y < 0.01 {
                     self.positions[i].y = 0.01;
                     if env.enable_friction {
                         let dx = self.positions[i].x - self.prev_positions[i].x;
                         let dz = self.positions[i].z - self.prev_positions[i].z;
-                        let damp = (1.0 - self.friction * 0.25).clamp(0.4, 1.0);
+                        let damp = (1.0 - eff_surf_fric * 0.28 - surf.surface_damping * 0.02)
+                            .clamp(0.25, 0.995);
                         self.positions[i].x = self.prev_positions[i].x + dx * damp;
                         self.positions[i].z = self.prev_positions[i].z + dz * damp;
                     }

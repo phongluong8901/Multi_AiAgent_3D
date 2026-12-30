@@ -14,6 +14,15 @@ robot_dry_mass_kg = 0.737243
 thruster_hardware_mass_kg = 0.085
 fuel_mass_kg = 0.250
 isp_seconds = 140.0
+battery_capacity_wh = 4.5
+
+[parachute]
+enabled = true
+auto_deploy = true
+radius_m = 0.58
+cd = 1.45
+glide_ratio = 1.15
+line_length_m = 0.58
 
 [back_jetpack]
 enabled = true
@@ -32,6 +41,34 @@ tilt_deg = 0.0
 offset_x_m = 0.004
 offset_y_m = -0.016
 outward_z_m = 0.022
+
+[bamboo_copter]
+enabled = false
+coaxial = true
+mass_kg = 0.065
+max_thrust_n = 16.5
+rotor_radius_m = 0.145
+max_rpm = 8500.0
+offset_x_m = 0.016
+offset_y_m = 0.041
+enable_ground_effect = true
+
+[wings]
+enabled = false
+mass_kg = 0.048
+area_each_m2 = 0.026
+chord_m = 0.090
+aspect_ratio = 3.2
+dihedral_deg = 14.0
+incidence_deg = 8.0
+auto_spread = true
+spread_deg = 85.0
+enable_flap = true
+flap_hz = 7.2
+flap_amp_deg = 40.0
+offset_x_m = -0.008
+offset_y_m = 0.014
+half_spacing_z_m = 0.036
 
 [aerodynamics]
 frontal_area_m2 = 0.028

@@ -2046,3 +2046,38 @@ body.app-theme-light #bk-minimized-pill {
     align-items: flex-start;
   }
 }
+
+#book-studio-modal .bk-notes-grid .bk-study-note {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 4.5em;
+  height: auto;
+  resize: vertical;
+  margin: 10px 0;
+  line-height: 1.5;
+}
+#book-studio-modal .bk-quote-text { overflow-wrap: anywhere; }
+
+#book-studio-modal .bk-recall {
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+#book-studio-modal .bk-recall summary { cursor: pointer; color: var(--bk-accent); }
+#book-studio-modal .bk-recall div { white-space: pre-wrap; }
+
+#book-studio-modal .bk-library-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+#book-studio-modal .bk-library-filters .bk-input { min-width: 165px; }
+#book-studio-modal #bk-lib-total { margin: -8px 0; }
+#book-studio-modal .bk-job-label { color: var(--bk-accent); font-size: 12px; margin-top: 6px; }
+
+#book-studio-modal .bk-lib-edit { font-size: 12px; margin-top: 6px; }
+#book-studio-modal .bk-lib-edit summary { cursor: pointer; color: var(--bk-accent); }
+#book-studio-modal .bk-lib-edit form { margin-top: 8px; }

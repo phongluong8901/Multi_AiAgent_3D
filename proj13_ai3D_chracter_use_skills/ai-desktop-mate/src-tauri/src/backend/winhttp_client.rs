@@ -290,7 +290,7 @@ where
             }
             let mut avail: u32 = 0;
             if (client.query_available)(h_req, &mut avail) == 0 {
-                break;
+                return Err("WinHTTP: interrupted response".to_string());
             }
             if avail == 0 {
                 break;
@@ -302,7 +302,7 @@ where
             let mut read: u32 = 0;
             if (client.read_data)(h_req, buf.as_mut_ptr() as *mut c_void, to_read, &mut read) == 0
             {
-                break;
+                return Err("WinHTTP: stream read failed".to_string());
             }
             if read == 0 {
                 break;

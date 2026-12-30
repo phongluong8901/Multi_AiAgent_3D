@@ -145,6 +145,7 @@ mod tests {
                 "get_clipboard",
                 "open_app",
                 "find_apps",
+                "local_sequence",
                 "focus_window",
                 "click",
                 "click_element",

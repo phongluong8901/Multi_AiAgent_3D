@@ -1,4 +1,5 @@
 import { RouterToolDecl } from '../core/types';
+import { argumentKey } from './chatTurn';
 
 interface JsonSchemaProp {
   type?: string;
@@ -147,7 +148,7 @@ export class ToolCircuitBreaker {
       };
     }
 
-    const argSig = `${key}::${JSON.stringify(args || {})}`;
+    const argSig = `${key}::${argumentKey(args)}`;
     if (this.failedArgSigs.has(argSig)) {
       return {
         blocked: true,
@@ -171,7 +172,7 @@ export class ToolCircuitBreaker {
       return;
     }
 
-    const argSig = `${key}::${JSON.stringify(args || {})}`;
+    const argSig = `${key}::${argumentKey(args)}`;
     this.failedArgSigs.add(argSig);
 
     const errSig = normalizeErrorSignature(errorSummary || '');
@@ -191,19 +192,19 @@ export function isParallelSafeTool(toolName: string, riskLevel?: string): boolea
     low === 'weather' ||
     low === 'news' ||
     low === 'bitcoin' ||
-    low === 'hardware' ||
     low === 'network' ||
     low === 'git_status'
   ) {
     return true;
   }
-  if (low === 'pack_skill' || low === 'pack_pipeline' || low.includes('__')) {
+  if (low.includes('__')) {
     const rk = (riskLevel || '').toLowerCase();
     const mutatingName = /(?:delete|remove|kill|send|write|create|update|modify|exec|shell|shutdown|reboot|drop|trash|format_)/i.test(
       low
     );
     if (mutatingName) return false;
-    return rk === 'low' || rk === 'safe' || (rk === '' && low.includes('__') && /(?:get_|list_|read_|search_|check_|fetch_|query_|info|status|stats)/i.test(low));
+    return (rk === 'low' || rk === 'safe' || rk === '') &&
+      /(?:^|__)(?:get_|list_|read_|search_|check_|fetch_|query_|info\b|status\b|stats\b)/i.test(low);
   }
   return false;
 }

@@ -56,10 +56,22 @@ impl OrbitCamera {
                 pitch: 0.22,
             },
             CameraPreset::MicroDuckClose => Self {
-                focus: Vec3::new(0.0, 0.35, 0.0),
-                distance: 1.15,
+                focus: Vec3::new(0.0, 0.45, 0.0),
+                distance: 1.65,
                 yaw: -0.58,
                 pitch: 0.24,
+            },
+            CameraPreset::RoomHvacOverview => Self {
+                focus: Vec3::new(2.4, 1.45, 0.0),
+                distance: 9.2,
+                yaw: 0.55,
+                pitch: 0.46,
+            },
+            CameraPreset::ThermoLabClose => Self {
+                focus: Vec3::new(0.8, 2.0, 0.0),
+                distance: 5.4,
+                yaw: 0.28,
+                pitch: 0.16,
             },
         }
     }
@@ -333,6 +345,9 @@ pub fn orbit_camera_system(
         if keys.just_pressed(KeyCode::KeyF) {
             sim.camera_preset_request = Some(CameraPreset::DefaultOverview);
         }
+        if keys.just_pressed(KeyCode::KeyP) && sim.enable_duck && sim.duck_cfg.parachute_enabled {
+            sim.world.duck.parachute_deployed = !sim.world.duck.parachute_deployed;
+        }
         if keys.just_pressed(KeyCode::Escape) {
             sim.mouse_tool = MouseTool::SelectGizmo;
             sim.place_mode_active = false;
@@ -345,7 +360,7 @@ pub fn orbit_camera_system(
 
         // Dieu khien MicroDuck 14 khop + 4 ten lua:
         // - Khi o che do Bay ten lua: WASD bay ngang, U/J len/xuong do cao, Q/E xoay Yaw
-        // - Khi o che do Mat dat: W/S di bo tien/lui, A/D/Q/E re, U/J dung cao/chung goi
+        // - Khi o che do Mat dat: W/S di bo tien/lui, A/D/Q/E re, giu U de cat canh treo PID!
         if sim.enable_duck
             && ((!sim.enable_drone && !sim.enable_rocket)
                 || sim.selected_object == SelectedObject::MicroDuck)
@@ -368,7 +383,14 @@ pub fn orbit_camera_system(
             };
             sim.world.duck.cmd_forward = (key_fwd + sim.duck_ui_cmd_fwd).clamp(-1.0, 1.0);
 
-            if sim.duck_mode == DuckControlMode::JetpackFlight {
+            if matches!(
+                sim.duck_mode,
+                DuckControlMode::JetpackFlight
+                    | DuckControlMode::BambooCopterFlight
+                    | DuckControlMode::WingFlapFlight
+                    | DuckControlMode::ParachuteGlide
+            ) || sim.world.duck.parachute_deploy_frac > 0.12
+            {
                 let key_right = match (right, left) {
                     (true, false) => 1.0,
                     (false, true) => -1.0,
@@ -389,34 +411,43 @@ pub fn orbit_camera_system(
                 sim.world.duck.cmd_turn = (key_turn + sim.duck_ui_cmd_turn).clamp(-1.0, 1.0);
                 let eff_alt = (key_alt + sim.duck_ui_cmd_alt).clamp(-1.0, 1.0);
 
-                if sim.world.duck.cmd_turn.abs() > 0.05 {
-                    sim.duck_cfg.target_yaw_deg =
-                        (sim.duck_cfg.target_yaw_deg + sim.world.duck.cmd_turn * 75.0 * dt)
-                            .rem_euclid(360.0);
-                    if sim.duck_cfg.target_yaw_deg > 180.0 {
-                        sim.duck_cfg.target_yaw_deg -= 360.0;
+                let in_parachute = sim.duck_mode == DuckControlMode::ParachuteGlide
+                    || sim.world.duck.parachute_deploy_frac > 0.12;
+                if !in_parachute {
+                    if sim.world.duck.cmd_turn.abs() > 0.05 {
+                        sim.duck_cfg.target_yaw_deg =
+                            (sim.duck_cfg.target_yaw_deg + sim.world.duck.cmd_turn * 75.0 * dt)
+                                .rem_euclid(360.0);
+                        if sim.duck_cfg.target_yaw_deg > 180.0 {
+                            sim.duck_cfg.target_yaw_deg -= 360.0;
+                        }
                     }
-                }
-                if sim.duck_cfg.enable_altitude_hold {
-                    if eff_alt.abs() > 0.05 {
-                        sim.duck_cfg.target_y_m =
-                            (sim.duck_cfg.target_y_m + eff_alt * 1.5 * dt).clamp(0.14, 12.0);
+                    if sim.duck_cfg.enable_altitude_hold {
+                        if eff_alt.abs() > 0.05 {
+                            sim.duck_cfg.target_y_m =
+                                (sim.duck_cfg.target_y_m + eff_alt * 1.5 * dt).clamp(0.14, 12.0);
+                        }
+                        sim.world.duck.cmd_alt = 0.0;
+                    } else {
+                        sim.world.duck.cmd_alt = eff_alt;
                     }
-                    sim.world.duck.cmd_alt = 0.0;
+                    if sim.world.duck.cmd_forward.abs() > 0.05
+                        || sim.world.duck.cmd_right.abs() > 0.05
+                    {
+                        let xz = sim
+                            .world
+                            .duck
+                            .handle
+                            .and_then(|dh| sim.world.bodies.get(dh))
+                            .map(|rb| (rb.translation().x, rb.translation().z));
+                        if let Some((dx, dz)) = xz {
+                            sim.duck_cfg.target_x_m = dx;
+                            sim.duck_cfg.target_z_m = dz;
+                        }
+                    }
                 } else {
-                    sim.world.duck.cmd_alt = eff_alt;
-                }
-                if sim.world.duck.cmd_forward.abs() > 0.05 || sim.world.duck.cmd_right.abs() > 0.05 {
-                    let xz = sim
-                        .world
-                        .duck
-                        .handle
-                        .and_then(|dh| sim.world.bodies.get(dh))
-                        .map(|rb| (rb.translation().x, rb.translation().z));
-                    if let Some((dx, dz)) = xz {
-                        sim.duck_cfg.target_x_m = dx;
-                        sim.duck_cfg.target_z_m = dz;
-                    }
+                    // Khi dang nhay du: chi giu lai lenh dieu khien khop chan (WASD / Q-E)
+                    sim.world.duck.cmd_alt = 0.0;
                 }
             } else {
                 sim.world.duck.cmd_right = 0.0;
@@ -432,11 +463,38 @@ pub fn orbit_camera_system(
                     (false, true) => -1.0,
                     _ => 0.0,
                 } + sim.duck_ui_cmd_alt;
-                if eff_alt > 0.05 {
+                // Nhan phim U khi dang dung tren san -> cat canh muot sang che do bay treo PID!
+                if up && sim.duck_mode == DuckControlMode::BalanceStand {
+                    let xz = sim
+                        .world
+                        .duck
+                        .handle
+                        .and_then(|dh| sim.world.bodies.get(dh))
+                        .map(|rb| (rb.translation().x, rb.translation().z));
+                    if let Some((px, pz)) = xz {
+                        sim.duck_cfg.target_x_m = px;
+                        sim.duck_cfg.target_z_m = pz;
+                    }
+                    sim.duck_cfg.target_y_m = sim.duck_cfg.target_y_m.max(0.9);
+                    sim.duck_cfg.enable_altitude_hold = true;
+                    sim.duck_cfg.enable_position_hold = true;
+                    sim.duck_mode = if sim.duck_cfg.bamboo_enabled
+                        && !sim.duck_cfg.boot_enabled
+                        && !sim.duck_cfg.back_enabled
+                    {
+                        DuckControlMode::BambooCopterFlight
+                    } else if sim.duck_cfg.wings_enabled
+                        && !sim.duck_cfg.boot_enabled
+                        && !sim.duck_cfg.back_enabled
+                    {
+                        DuckControlMode::WingFlapFlight
+                    } else {
+                        DuckControlMode::JetpackFlight
+                    };
+                } else if eff_alt > 0.05 {
                     sim.duck_cfg.stand_crouch_rad =
                         (sim.duck_cfg.stand_crouch_rad - 0.55 * dt).clamp(0.0, 0.78);
-                }
-                if eff_alt < -0.05 {
+                } else if eff_alt < -0.05 {
                     sim.duck_cfg.stand_crouch_rad =
                         (sim.duck_cfg.stand_crouch_rad + 0.55 * dt).clamp(0.0, 0.78);
                 }
@@ -788,6 +846,22 @@ pub fn orbit_camera_system(
             // Zoom muot theo ti le khoang cach (cho phep zoom sat 0.35m de soi MicroDuck 1:1!)
             let step = (orbit.distance * 0.12).clamp(0.06, 1.4);
             orbit.distance = (orbit.distance - scroll_y * step).clamp(0.35, 45.0);
+        }
+    }
+
+    // Camera bam theo MicroDuck muot ma khi bat tuy chon (tranh bay ra khoi khung hinh khi cat canh/lai RC)
+    if sim.duck_follow_camera
+        && sim.enable_duck
+        && sim.selected_object == SelectedObject::MicroDuck
+        && !mouse_buttons.pressed(MouseButton::Middle)
+    {
+        if let Some(dh) = sim.world.duck.handle {
+            if let Some(rb) = sim.world.bodies.get(dh) {
+                let t = rb.translation();
+                let desired_focus = Vec3::new(t.x, (t.y + 0.08).max(0.25), t.z);
+                let alpha = (time.delta_seconds() * 6.5).clamp(0.02, 0.35);
+                orbit.focus = orbit.focus.lerp(desired_focus, alpha);
+            }
         }
     }
 

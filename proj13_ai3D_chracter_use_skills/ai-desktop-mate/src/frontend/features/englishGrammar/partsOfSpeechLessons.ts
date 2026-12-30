@@ -137,7 +137,7 @@ export const PARTS_OF_SPEECH_LESSONS: GrammarLessonItem[] = [
     ],
     usageRules: [
       {
-        rule: 'Một số danh từ luôn ở dạng số ít dù kết thúc bằng -s: news, physics, mathematics, economics, politics, measles.',
+        rule: 'News, measles và tên môn học như physics thường đi với động từ số ít. Politics chỉ quan điểm chính trị có thể đi với số nhiều, như Her politics are progressive.',
         exampleEn: 'The news about the scholarship is very encouraging.',
         exampleVi: 'Tin tức về học bổng rất đáng khích lệ.',
       },

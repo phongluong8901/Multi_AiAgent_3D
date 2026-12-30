@@ -670,6 +670,43 @@ export const workspaceChatModalHtml = `
       overflow: hidden;
       min-width: min(420px, 90vw);
     }
+    #duck-workspace-modal { container-type:inline-size; color-scheme:dark; }
+    #duck-workspace-modal .dws-header { gap:10px; flex-wrap:wrap; height:auto; }
+    #duck-workspace-modal .dws-tabs { min-width:0; flex:1 1 420px; }
+    #duck-workspace-modal .dws-tab-btn { white-space:nowrap; flex-shrink:0; padding:8px 11px; }
+    #duck-workspace-modal .dws-tab-btn.active { background:#153c55; box-shadow:inset 0 -2px #64d1fa; color:#e0f7ff; }
+    #dws-view-chat.dws-hide-side .dws-sidebar {display:none;}
+    #dws-view-chat .dws-msg.assistant { width:min(96%, 860px); max-width:96%; padding:15px 17px; line-height:1.65; overflow-wrap:anywhere; }
+    #dws-view-chat .dws-trace-box { background:#0b182870; border:1px solid #263d55; border-radius:10px; margin-top:12px; padding:8px 11px; }
+    #dws-view-chat .dws-trace-box summary {font:500 11.5px/1.6 system-ui; color:#aac9df}
+    .dws-catalog-line,.dws-sources {display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin:6px 0; color:#abc2d9; font-size:11px;}
+    .dws-catalog-line {justify-content:space-between;}
+    .dws-source {font:600 11px/1.5 system-ui; border:1px solid currentColor; padding:2px 8px; border-radius:6px; color:#b8cde1; background:#102333; white-space:nowrap; max-width:100%; overflow:hidden; text-overflow:ellipsis; box-sizing:border-box;}
+    .dws-source[data-source="MCP"] {color:#c5b6ff; background:#282242;}
+    .dws-source[data-source="Skill"] {color:#7de7cd; background:#10332f;}
+    .dws-source[data-result="error"] {color:#fda4af;background:#431e2d;}
+    .dws-source[data-result="slow"] {color:#fed58d;background:#392916;}
+    #duck-workspace-modal .dws-log-button {margin-left:auto; padding:5px 10px; color:#a5dfff; font-size:11px;}
+    #dws-view-studio .studio-input {box-sizing:border-box; width:100%; min-width:0; border-radius:8px; padding:8px 10px;}
+    #dws-view-studio .dws-code-editor {font:13px/1.65 Consolas, monospace; tab-size:4; min-height:180px; padding:14px; border-radius:10px;}
+    #dws-view-studio .dws-terminal {min-height:80px; max-height:22vh; overflow:auto; resize:vertical; line-height:1.55;}
+    #dws-view-studio .dws-studio-left {box-sizing:border-box; gap:13px;}
+    #dws-view-studio .dws-studio-right button {max-width:230px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+    #dws-view-studio .dws-studio-right>div>div {flex-wrap:wrap; min-width:0;}
+    #dws-view-studio .dws-sec-label {letter-spacing:.02em; font-size:11px;}
+    #dws-view-hub .studio-tab-btn {min-height:32px; flex-shrink:0;}
+    #dws-view-mcp #mcp-control-center-modal {position:static!important; width:100%!important; height:auto!important; border:0!important; border-radius:0!important; box-shadow:none!important; min-width:0;}
+    #mcp-control-center-modal>div:first-child,#mcp-control-center-modal>div:first-child>div {flex-wrap:wrap; gap:6px;}
+    #mcp-control-center-modal select {color-scheme:dark;}
+    #mcp-control-center-modal [id^="mcc-pane"] {min-height:0;}
+    @container (max-width: 860px) {
+      #duck-workspace-modal .dws-tabs {order:3; flex-basis:100%;}
+      #duck-workspace-modal .dws-brand {flex:1;}
+      #dws-perf-hud-pill,#dws-tools-pill {display:none!important;}
+      #dws-view-studio .dws-studio-split {display:grid!important; grid-template-columns:1fr; overflow:auto;}
+      #dws-view-studio .dws-studio-left,#dws-view-studio .dws-studio-right {width:100%; overflow:visible; box-sizing:border-box;}
+      #mcc-pane-playground>div[style*="grid-template"] {grid-template-columns:1fr!important;}
+    }
   </style>
 
   <template id="dws-welcome-template">
@@ -735,7 +772,7 @@ export const workspaceChatModalHtml = `
             <line x1="6" y1="6.5" x2="6.01" y2="6.5"></line>
             <line x1="6" y1="17.5" x2="6.01" y2="17.5"></line>
           </svg>
-          <span>MCP &amp; Telemetry</span>
+          <span>MCP &amp; Tools</span>
         </button>
       </div>
 
@@ -815,6 +852,7 @@ export const workspaceChatModalHtml = `
           <div style="font-size: 11px; color: #94a3b8;">Hỗ trợ PDF, Excel, CSV, TSV, JSON, Ảnh (PNG/JPG/WebP), TXT, MD, Log (tối đa 5 tệp ghim đồng bộ)</div>
         </div>
         <div class="dws-ctx-bar" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:4px 10px;border-bottom:1px solid rgba(148,163,184,0.16);font-size:10.5px;color:#94a3b8;flex-shrink:0;">
+          <button id="dws-sidebar-toggle" class="action-btn" type="button" aria-expanded="true" aria-label="Hiện hoặc ẩn lịch sử">Lịch sử</button>
           <span id="dws-token-meter">[~0 tokens | 0 tin]</span>
           <button id="btn-dws-compact-ctx" class="action-btn" type="button" style="padding:2px 8px;font-size:10px;" title="Tóm tắt gọn lịch sử phiên hiện tại để giảm token gửi lên LLM">Tóm tắt gọn ngữ cảnh</button>
         </div>
@@ -870,7 +908,8 @@ export const workspaceChatModalHtml = `
 
             <div id="dws-existing-skill-box" style="display: none;">
               <div class="dws-sec-label">Chọn Skill Cần Sửa / Nâng Cấp</div>
-              <input id="dws-filter-skills" type="search" placeholder="Lọc theo tên skill hoặc pack…" aria-label="Lọc danh sách skill">
+              <div class="dws-catalog-line"><span id="dws-skill-count" aria-live="polite"></span><label><input type="checkbox" id="dws-missing-tests"> Thiếu test</label></div>
+              <input class="studio-input" id="dws-filter-skills" type="search" placeholder="Lọc theo tên skill hoặc pack…" aria-label="Lọc danh sách skill">
               <div id="dws-skill-help" role="status">Chọn skill để xem hướng dẫn. Kiểm tra cả mã nguồn và tệp kiểm thử trước khi lưu.</div>
               <select id="dws-skill-select" class="studio-input" style="background: #0b1120; color: #f8fafc;"></select>
             </div>
@@ -897,7 +936,7 @@ export const workspaceChatModalHtml = `
             </div>
 
             <button id="btn-dws-run-evolve" class="studio-btn-primary" type="button" style="padding: 10px; font-weight: 700; font-size: 12px;">
-              AI Tự Đẻ Code + Pytest + Hot-Reload
+              Tạo mã và chạy kiểm thử
             </button>
           </aside>
 
@@ -924,8 +963,8 @@ export const workspaceChatModalHtml = `
             <textarea id="dws-editor-test" class="dws-code-editor" spellcheck="false" style="display: none;" placeholder="# Mã nguồn unit test pytest (test_skill_*.py) sẽ hiển thị tại đây..."></textarea>
 
             <div>
-              <div class="dws-sec-label">Terminal Kiểm Chứng (Coder / AST / Pytest / Smoke Probe)</div>
-              <div id="dws-studio-log" class="dws-terminal">[READY] Nhập mô tả để AI tự đẻ Skill Python mới vào skills/auto_skills/ hoặc chọn 1 Skill có sẵn để nâng cấp.</div>
+              <div class="dws-catalog-line"><span class="dws-sec-label">Kết quả kiểm thử</span><button class="action-btn" id="dws-copy-studio" type="button" title="Sao chép nội dung terminal. Kiểm tra dữ liệu trước khi chia sẻ.">Copy log xưởng</button></div>
+              <div id="dws-studio-log" class="dws-terminal">[READY] Mô tả đầu vào, đầu ra và ví dụ hoặc chọn một skill để sửa.</div>
             </div>
           </main>
         </div>
@@ -952,7 +991,7 @@ export const workspaceChatModalHtml = `
         <div id="tf-pane-packs" style="display: flex; flex-direction: column; flex: 1; min-height: 0;">
           <div class="studio-section" style="margin-bottom: 8px; flex-shrink: 0;">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-bottom: 6px; flex-wrap: wrap;">
-              <span class="studio-section-title" style="margin: 0;">Kho 6 Pack Skills (BM25 Sub-Goal Router)</span>
+              <span class="studio-section-title" style="margin: 0;">Danh mục Skill và MCP</span>
               <div style="display: flex; gap: 5px; flex-wrap: wrap;">
                 <span id="tf-pack-wm-badge" class="badge" style="font-size: 9px; background: rgba(16, 185, 129, 0.16); color: #6ee7b7;">[$mem: 0]</span>
                 <button id="btn-tf-pack-smoke-safe" class="action-btn" type="button" style="padding: 3px 8px; font-size: 10px; border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7;" title="Kiểm thử nhanh các skill dữ liệu live an toàn (Weather, Forex, Crypto, RSS)">Smoke Test Live</button>
@@ -973,7 +1012,7 @@ export const workspaceChatModalHtml = `
             </div>
             <details id="tf-mcp-servers-details" style="margin-bottom:6px;border:1px solid rgba(56,189,248,0.22);border-radius:8px;padding:6px 8px;background:rgba(15,23,42,0.55);">
               <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:10.5px;font-weight:700;color:#7dd3fc;">
-                <span>Quản Lý 6 MCP Servers (Persistent Stdio Pool)</span>
+                <span>Máy chủ MCP</span>
                 <span style="display:inline-flex;align-items:center;gap:6px;">
                   <span id="tf-mcp-pool-summary" style="font-weight:500;color:#94a3b8;font-size:10px;">[POOL: ...]</span>
                   <button id="btn-tf-mcp-pool-check" class="action-btn" type="button" style="padding:2px 7px;font-size:9.5px;">Kiểm Tra Pool</button>
@@ -1102,6 +1141,7 @@ export const workspaceChatModalHtml = `
         </div>
       </div>
     </div>
+    <div id="dws-view-mcp" class="dws-view"></div>
   </div>
 
   <!-- LIGHTBOX ZOOM MODAL FOR CHARTS, SCREENSHOTS & WIDE TABLES -->

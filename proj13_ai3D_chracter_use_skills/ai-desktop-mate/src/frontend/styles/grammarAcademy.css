@@ -53,3 +53,25 @@
 
 #eng-gr-academy #ga-custom input{flex:1 1 150px}
 #eng-gr-academy [hidden]{display:none!important}
+
+/* Tra cứu EGP có bộ lọc độc lập theo cấp của từng cách dùng. */
+#eng-gr-academy.ga-profile .ga-grid{grid-template-columns:minmax(0,1fr)}
+#eng-gr-academy.ga-profile :is(aside,[data-ga="fold"]){display:none}
+#eng-gr-academy :is(.ga-profile-filters,.ga-profile-nav){display:grid;grid-template-columns:minmax(140px,1fr) 110px minmax(160px,1fr) auto auto;align-items:end;gap:10px;margin:14px 0}
+#eng-gr-academy .ga-profile-nav{grid-template-columns:auto minmax(0,1fr) auto}
+#eng-gr-academy .ga-profile-cue{font-size:18px;font-weight:550;line-height:1.6}
+#eng-gr-academy .ga-profile-note{border-left:3px solid var(--eng-accent);padding:10px 14px;background:var(--eng-accent-soft);border-radius:0 12px 12px 0}
+#eng-gr-academy #ga-egp-feedback{font-weight:600;margin-top:10px}
+#eng-gr-academy .ga-profile-filters label,#eng-gr-academy .ga-profile-nav label{margin:0;min-width:0}
+@container(max-width:740px){
+ #eng-gr-academy .ga-profile-filters{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #eng-gr-academy .ga-profile-filters label:first-child{grid-column:1/-1}
+}
+
+#eng-gr-academy .ga-tracks{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+#eng-gr-academy .ga-tracks button{border-radius:20px;padding:7px 13px}
+#eng-gr-academy .ga-track-card{display:flex;flex-direction:column;height:100%;box-sizing:border-box}
+#eng-gr-academy .ga-track-card .ga-row{margin-top:auto}
+#eng-gr-academy .ga-track-card h3{margin:8px 0 0}
+#eng-gr-academy .ga-track-card small{letter-spacing:.04em;color:var(--eng-accent);font-weight:700}
+#eng-gr-academy :is(.ga-profile-cue,#ga-egp-explain h3){white-space:pre-line}

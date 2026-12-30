@@ -6,16 +6,23 @@ use crate::physics::robotics::duck_loader::{
     DuckCadAssembly, DuckJointSpec, DuckLinkSpec, MicroDuckConfig,
 };
 use crate::physics::robotics::sensors::AvionicsSensorSuite;
+use crate::physics::solvers::aerodynamics::{compute_airfoil_forces, AirfoilProfile};
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 
 pub const DUCK_NUM_JOINTS: usize = 14;
 const G0: Real = 9.80665;
 
-/// Che do dieu khien cho robot 2 chan 14 khop MicroDuck + 4 ten lua (2 chan + 2 lung)
+/// Che do dieu khien cho robot 2 chan 14 khop MicroDuck + 4 ten lua / Chong chong tre / Canh vo Ornithopter
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DuckControlMode {
     /// Bay bang 2 ten lua chan + 2 ten lua lung; cac khop chan/co/dau tu dong xoay bang PID de dieu huong luc day!
     JetpackFlight,
+    /// Bay bang Chong chong tre gan dinh dau `jaw_soft` (luc nang T = Ct*rho*n^2*D^4; bẻ co/dau lai ngang!)
+    BambooCopterFlight,
+    /// Bay vo canh sinh hoc (Ornithopter 100% khi dong hoc Airfoil + canh duoi on dinh + PID tan so/bien do vo!)
+    WingFlapFlight,
+    /// Ha canh bang Du khi dong hoc ram-air (tu bung khi het xang/pin hoac bung thu cong; leo lai bang khop chan!)
+    ParachuteGlide,
     /// Tat ten lua — dung thang bang chu dong bang PID 14 khop + phan hoi IMU (Pitch/Roll)
     BalanceStand,
     /// Tat ten lua — nhun / Squat nhip nhang giu than thang bang
@@ -29,8 +36,11 @@ pub enum DuckControlMode {
 }
 
 impl DuckControlMode {
-    pub const ALL: [DuckControlMode; 6] = [
+    pub const ALL: [DuckControlMode; 9] = [
         DuckControlMode::JetpackFlight,
+        DuckControlMode::BambooCopterFlight,
+        DuckControlMode::WingFlapFlight,
+        DuckControlMode::ParachuteGlide,
         DuckControlMode::BalanceStand,
         DuckControlMode::SquatWave,
         DuckControlMode::BipedalWalk,
@@ -41,6 +51,9 @@ impl DuckControlMode {
     pub fn label(&self) -> &'static str {
         match self {
             DuckControlMode::JetpackFlight => "Bay tên lửa + Khớp chân",
+            DuckControlMode::BambooCopterFlight => "Bay Chong chóng tre",
+            DuckControlMode::WingFlapFlight => "Đập cánh hãm rơi (Lái đáp)",
+            DuckControlMode::ParachuteGlide => "Nhảy dù (Lái bằng khớp)",
             DuckControlMode::BalanceStand => "Đứng thăng bằng",
             DuckControlMode::SquatWave => "Nhún / Squat",
             DuckControlMode::BipedalWalk => "Đi bộ 2 chân",
@@ -172,6 +185,63 @@ pub struct MicroDuckRocket {
     pub thruster_world_force: [Vector<Real>; 4],
     pub thruster_world_exhaust_dir: [Vector<Real>; 4],
 
+    // Chong chong tre (Bamboo Copter) gan dinh dau `jaw_soft` (100% vat ly canh quat thuc T = Ct*rho*n^2*D^4!)
+    pub manual_bamboo_throttle: Real,
+    pub bamboo_throttle: Real,
+    pub bamboo_thrust_n: Real,
+    pub bamboo_max_avail_thrust_n: Real,
+    pub bamboo_power_w: Real,
+    pub bamboo_reaction_torque_nm: Real,
+    pub bamboo_rpm: Real,
+    pub bamboo_angle_rad: Real,
+    pub bamboo_lower_angle_rad: Real,
+    pub bamboo_ground_effect_factor: Real,
+    pub bamboo_world_pos: Vector<Real>,
+    pub bamboo_world_force: Vector<Real>,
+    pub bamboo_world_downwash_dir: Vector<Real>,
+    pub bamboo_head_pitch_cmd_rad: Real,
+    pub bamboo_head_roll_cmd_rad: Real,
+
+    // Pin LiPo thuc te cho Chong chong tre, Canh vo Ornithopter & 14 Servo
+    pub battery_energy_wh: Real,
+    pub initial_battery_wh: Real,
+    pub battery_empty: bool,
+    pub battery_power_w: Real,
+    pub wings_flap_power_w: Real,
+
+    // Du khi dong hoc Ram-Air (tu bung khi het nhien lieu / het pin; leo lai ha canh bang khop chan!)
+    pub parachute_deployed: bool,
+    pub parachute_deploy_frac: Real,
+    pub parachute_world_pos: Vector<Real>,
+    pub parachute_force_vec: Vector<Real>,
+    pub parachute_steer_fwd: Real,
+    pub parachute_steer_right: Real,
+    pub parachute_steer_yaw: Real,
+    pub parachute_flare_active: bool,
+    pub parachute_canopy_bank_rad: Real,
+    pub parachute_canopy_pitch_rad: Real,
+
+    // Canh Robot Cam 2 dot + Canh duoi on dinh (Blade-Element Ornithopter Airfoil Lift + Drag + Stall)
+    pub wings_current_spread_deg: Real,
+    pub wings_flap_angle_rad: Real,
+    pub wings_left_flap_rad: Real,
+    pub wings_right_flap_rad: Real,
+    pub wings_left_pitch_rad: Real,
+    pub wings_right_pitch_rad: Real,
+    pub wings_outer_fold_rad: Real,
+    pub wings_tail_elev_rad: Real,
+    pub wings_tail_rudder_rad: Real,
+    pub wings_flap_throttle: Real,
+    pub wings_live_hz: Real,
+    pub wings_flap_phase_rad: Real,
+    pub wings_lift_vec: Vector<Real>,
+    pub wings_drag_vec: Vector<Real>,
+    pub wings_left_lift_vec: Vector<Real>,
+    pub wings_right_lift_vec: Vector<Real>,
+    pub wings_left_cp_world: Vector<Real>,
+    pub wings_right_cp_world: Vector<Real>,
+    pub wings_aoa_deg: Real,
+
     // Trang thai PID bay + goc dieu huong khop chan khi bay (100% vat ly thuc, khong co luc/mo-men gia!)
     pub alt_integral: Real,
     pub pos_integral_x: Real,
@@ -277,6 +347,12 @@ impl MicroDuckRocket {
 
         let sensors = AvionicsSensorSuite::new(0xD0C1_14DF, true);
         let init_fuel = cfg.fuel_mass_kg.max(0.0);
+        let init_battery_wh = cfg.battery_capacity_wh.max(0.1);
+        let init_wing_spread = if cfg.wings_auto_spread {
+            10.0
+        } else {
+            cfg.wings_spread_deg
+        };
 
         Self {
             enabled,
@@ -309,6 +385,55 @@ impl MicroDuckRocket {
             thruster_world_pos: [vector![0.0, 0.0, 0.0]; 4],
             thruster_world_force: [vector![0.0, 0.0, 0.0]; 4],
             thruster_world_exhaust_dir: [vector![0.0, -1.0, 0.0]; 4],
+            manual_bamboo_throttle: 0.0,
+            bamboo_throttle: 0.0,
+            bamboo_thrust_n: 0.0,
+            bamboo_max_avail_thrust_n: 0.0,
+            bamboo_power_w: 0.0,
+            bamboo_reaction_torque_nm: 0.0,
+            bamboo_rpm: 0.0,
+            bamboo_angle_rad: 0.0,
+            bamboo_lower_angle_rad: 0.0,
+            bamboo_ground_effect_factor: 1.0,
+            bamboo_world_pos: vector![0.0, 0.28, 0.0],
+            bamboo_world_force: vector![0.0, 0.0, 0.0],
+            bamboo_world_downwash_dir: vector![0.0, -1.0, 0.0],
+            bamboo_head_pitch_cmd_rad: 0.0,
+            bamboo_head_roll_cmd_rad: 0.0,
+            battery_energy_wh: init_battery_wh,
+            initial_battery_wh: init_battery_wh,
+            battery_empty: false,
+            battery_power_w: 0.0,
+            wings_flap_power_w: 0.0,
+            parachute_deployed: false,
+            parachute_deploy_frac: 0.0,
+            parachute_world_pos: vector![0.0, 0.8, 0.0],
+            parachute_force_vec: vector![0.0, 0.0, 0.0],
+            parachute_steer_fwd: 0.0,
+            parachute_steer_right: 0.0,
+            parachute_steer_yaw: 0.0,
+            parachute_flare_active: false,
+            parachute_canopy_bank_rad: 0.0,
+            parachute_canopy_pitch_rad: 0.0,
+            wings_current_spread_deg: init_wing_spread,
+            wings_flap_angle_rad: 0.0,
+            wings_left_flap_rad: 0.0,
+            wings_right_flap_rad: 0.0,
+            wings_left_pitch_rad: 0.0,
+            wings_right_pitch_rad: 0.0,
+            wings_outer_fold_rad: 0.0,
+            wings_tail_elev_rad: 0.0,
+            wings_tail_rudder_rad: 0.0,
+            wings_flap_throttle: 0.0,
+            wings_live_hz: 0.0,
+            wings_flap_phase_rad: 0.0,
+            wings_lift_vec: vector![0.0, 0.0, 0.0],
+            wings_drag_vec: vector![0.0, 0.0, 0.0],
+            wings_left_lift_vec: vector![0.0, 0.0, 0.0],
+            wings_right_lift_vec: vector![0.0, 0.0, 0.0],
+            wings_left_cp_world: vector![0.0, 0.14, -0.08],
+            wings_right_cp_world: vector![0.0, 0.14, 0.08],
+            wings_aoa_deg: 0.0,
             alt_integral: 0.0,
             pos_integral_x: 0.0,
             pos_integral_z: 0.0,
@@ -348,15 +473,39 @@ impl MicroDuckRocket {
     }
 
     pub fn dry_mass_total(&self) -> Real {
-        (self.cfg.robot_dry_mass_kg + self.cfg.thruster_hardware_mass_kg).max(0.05)
+        let rocket_hw = if self.cfg.boot_enabled || self.cfg.back_enabled {
+            self.cfg.thruster_hardware_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        let bamboo_m = if self.cfg.bamboo_enabled {
+            self.cfg.bamboo_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        let wings_m = if self.cfg.wings_enabled {
+            self.cfg.wings_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        (self.cfg.robot_dry_mass_kg + rocket_hw + bamboo_m + wings_m).max(0.05)
     }
 
     pub fn total_mass(&self) -> Real {
-        self.dry_mass_total() + self.fuel_mass.max(0.0)
+        let eff_fuel = if self.cfg.boot_enabled || self.cfg.back_enabled {
+            self.fuel_mass.max(0.0)
+        } else {
+            0.0
+        };
+        self.dry_mass_total() + eff_fuel
     }
 
     pub fn fuel_fraction(&self) -> Real {
         (self.fuel_mass / self.initial_fuel_mass.max(0.001)).clamp(0.0, 1.0)
+    }
+
+    pub fn battery_fraction(&self) -> Real {
+        (self.battery_energy_wh / self.initial_battery_wh.max(0.01)).clamp(0.0, 1.0)
     }
 
     pub fn delta_v_remaining(&self) -> Real {
@@ -389,12 +538,32 @@ impl MicroDuckRocket {
         arr
     }
 
+    /// Luc nang khi dong hoc cuc dai THUC TE cua chong chong tre o `max_rpm` va mat do `rho`:
+    /// T = C_T * rho * n^2 * D^4 (nhan 2 * 0.85 cho dong truc 2 tang nguoc chieu!)
+    pub fn bamboo_aerodynamic_max_thrust_n(&self, rho: Real, ge_factor: Real) -> Real {
+        if !self.cfg.bamboo_enabled || rho <= 0.0 {
+            return 0.0;
+        }
+        const CT_PROP: Real = 0.11;
+        const COAX_EFF: Real = 0.85;
+        let s = self.cfg.scale.max(0.25);
+        let d = 2.0 * (self.cfg.bamboo_rotor_radius_m * s).max(0.02);
+        let n_max = self.cfg.bamboo_max_rpm.max(0.0) / 60.0;
+        let single_max = CT_PROP * rho * n_max * n_max * d.powi(4) * ge_factor;
+        if self.cfg.bamboo_coaxial {
+            single_max * 2.0 * COAX_EFF
+        } else {
+            single_max
+        }
+    }
+
     pub fn max_vertical_twr(&self, g_mag: Real) -> Real {
         let max_arr = self.thruster_max_thrusts();
         let boot_v = (max_arr[0] + max_arr[1]) * self.cfg.boot_tilt_deg.to_radians().cos().max(0.0);
         let back_v = (max_arr[2] + max_arr[3]) * self.cfg.back_tilt_deg.to_radians().cos().max(0.0);
+        let bamboo_v = self.bamboo_aerodynamic_max_thrust_n(1.225, 1.0);
         let weight = (self.total_mass() * g_mag).max(0.05);
-        (boot_v + back_v) / weight
+        (boot_v + back_v + bamboo_v) / weight
     }
 
     pub fn half_extents_scaled(&self) -> Vector<Real> {
@@ -457,7 +626,27 @@ impl MicroDuckRocket {
         let s2 = s * s;
         let mass_scale = (self.cfg.robot_dry_mass_kg / self.xml_total_mass_kg).max(0.1);
         let base_trunk_m = (link0.mass_kg * mass_scale).max(0.05);
-        let extra_m = self.cfg.thruster_hardware_mass_kg.max(0.0) + self.fuel_mass.max(0.0);
+        let rocket_hw = if self.cfg.boot_enabled || self.cfg.back_enabled {
+            self.cfg.thruster_hardware_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        let wings_m = if self.cfg.wings_enabled {
+            self.cfg.wings_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        let bamboo_m = if self.cfg.bamboo_enabled {
+            self.cfg.bamboo_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        let eff_fuel = if self.cfg.boot_enabled || self.cfg.back_enabled {
+            self.fuel_mass.max(0.0)
+        } else {
+            0.0
+        };
+        let extra_m = rocket_hw + wings_m + bamboo_m + eff_fuel;
         let total_trunk_m = base_trunk_m + extra_m;
         let armature = self.cfg.joint_armature.max(0.0005) * s2;
         let extra_i = extra_m * (0.045 * s) * (0.045 * s);
@@ -538,7 +727,22 @@ impl MicroDuckRocket {
             ));
 
             let extra_m = if idx == 0 {
-                self.cfg.thruster_hardware_mass_kg.max(0.0) + self.fuel_mass.max(0.0)
+                let rocket_hw = if self.cfg.boot_enabled || self.cfg.back_enabled {
+                    self.cfg.thruster_hardware_mass_kg.max(0.0) + self.fuel_mass.max(0.0)
+                } else {
+                    0.0
+                };
+                let bamboo_m = if self.cfg.bamboo_enabled {
+                    self.cfg.bamboo_mass_kg.max(0.0)
+                } else {
+                    0.0
+                };
+                let wings_m = if self.cfg.wings_enabled {
+                    self.cfg.wings_mass_kg.max(0.0)
+                } else {
+                    0.0
+                };
+                rocket_hw + bamboo_m + wings_m
             } else {
                 0.0
             };
@@ -711,6 +915,48 @@ impl MicroDuckRocket {
         let pitch_rate = self.sensors.est_angvel.dot(&horiz_right);
         let roll_rate = self.sensors.est_angvel.dot(&horiz_fwd);
 
+        // 0. Uu tien cao nhat: HA CANH DU (ParachuteGlide hoac du vua tu bung khi het xang/het pin!):
+        // Dung 10 khop chan (hip_pitch / hip_roll / ankle) doi trong tam & keo day lai du + tu the tiep dat an toan!
+        if self.mode == DuckControlMode::ParachuteGlide || self.parachute_deploy_frac > 0.12 {
+            let ws_pitch = (self.parachute_steer_fwd * 0.48).clamp(-0.50, 0.50);
+            let ws_roll = (self.parachute_steer_right * 0.34).clamp(-0.36, 0.36);
+            let ws_yaw = (self.parachute_steer_yaw * 0.35).clamp(-0.38, 0.38);
+            let flare_tuck = if self.parachute_flare_active { 0.28 } else { 0.0 };
+
+            let l_hip_p = (0.36 + ws_pitch + flare_tuck + ws_yaw * 0.25).clamp(-0.45, 1.05);
+            let r_hip_p = (0.36 + ws_pitch + flare_tuck - ws_yaw * 0.25).clamp(-0.45, 1.05);
+            let knee = (-0.42 - flare_tuck * 0.35).clamp(-0.90, -0.15);
+            let l_ankle = -(l_hip_p + knee);
+            let r_ankle = -(r_hip_p + knee);
+
+            for j in &mut self.joints {
+                let sp = s_pitch(j);
+                let sr = s_roll(j);
+                let sy = s_yaw(j);
+                let raw = match j.name.as_str() {
+                    "left_hip_yaw" => sy * (ws_yaw * 0.45),
+                    "left_hip_roll" => sr * (ws_roll - 0.04),
+                    "left_hip_pitch" => sp * l_hip_p,
+                    "left_knee" => sp * knee,
+                    "left_ankle" => sp * l_ankle,
+
+                    "right_hip_yaw" => sy * (-ws_yaw * 0.45),
+                    "right_hip_roll" => sr * (ws_roll + 0.04),
+                    "right_hip_pitch" => sp * r_hip_p,
+                    "right_knee" => sp * knee,
+                    "right_ankle" => sp * r_ankle,
+
+                    "neck_pitch" => sp * (-est_pitch_rad * 0.30 - 0.12),
+                    "head_pitch" => sp * (self.head_target_pitch_deg.to_radians() - est_pitch_rad * 0.35),
+                    "head_yaw" => sy * (self.head_target_yaw_deg.to_radians() + ws_yaw * 0.75 + ws_roll * 0.6),
+                    "head_roll" => sr * (self.head_target_roll_deg.to_radians() - est_roll_rad * 0.35),
+                    _ => 0.0,
+                };
+                j.target_rad = raw.clamp(j.range_min_rad, j.range_max_rad);
+            }
+            return;
+        }
+
         // 1. Che do BAY TEN LUA (100% VAT LY THUC — KHONG CO LUC GIA HAY MO-MEN GIA!):
         // Giong co che giu thang bang ten lua (Falcon 9 / Iron Man): 2 ong ten lua gan o ban chan (duoi CoM)
         // dung chinh 10 khop chan PID (ankle, hip_pitch, hip_roll, hip_yaw) de bẻ huong luc day & on dinh 6-DOF!
@@ -718,10 +964,20 @@ impl MicroDuckRocket {
             self.balance_pitch_out_rad = self.flight_leg_pitch_cmd_rad;
             self.balance_roll_out_rad = self.flight_leg_roll_cmd_rad;
 
-            // Dua chan hoi ra truoc (+0.42 + hip_trim) de 2 ong chan & 2 ong lung can bang mo-men quanh CoM,
-            // dong thoi co chan bẻ goc `flight_leg_pitch_cmd_rad` de tao mo-men Pitch phan hoi am tuc thoi!
-            let lp_base = (0.60 + self.flight_hip_trim_rad).clamp(-0.20, 1.18);
-            let knee_base = -0.22;
+            // Dua chan ve vi tri can bang mo-men quanh CoM (trong che do khoa ga ong lung, chan co bien do
+            // xoay tu -0.68 rad (ra sau CoM -> cui mui) den +1.15 rad (ra truoc CoM -> ngoc mui) va goi tu co
+            // theo hong de khop co chan LUON con bien do bẻ goc thoai mai khong bi cham cuoi hanh trinh!)
+            let (lp_neutral, lp_min) = if self.cfg.back_fixed_throttle_mode {
+                (0.32_f32, -0.68_f32)
+            } else {
+                (0.58_f32, -0.25_f32)
+            };
+            let lp_base = (lp_neutral + self.flight_hip_trim_rad).clamp(lp_min, 1.18);
+            let knee_base = if self.cfg.back_fixed_throttle_mode {
+                (-0.18 - 0.42 * lp_base.max(0.0)).clamp(-0.68, -0.10)
+            } else {
+                -0.22
+            };
             let scissor = self.flight_leg_yaw_scissor_rad;
             let l_hip = lp_base + scissor * 0.20;
             let r_hip = lp_base - scissor * 0.20;
@@ -751,6 +1007,87 @@ impl MicroDuckRocket {
                     "neck_pitch" => sp * (-est_pitch_rad * 0.35),
                     "head_pitch" => sp * (self.head_target_pitch_deg.to_radians() - est_pitch_rad * 0.45),
                     "head_yaw" => sy * (self.head_target_yaw_deg.to_radians() + self.cmd_turn * 0.35),
+                    "head_roll" => sr * (self.head_target_roll_deg.to_radians() - est_roll_rad * 0.45),
+                    _ => 0.0,
+                };
+                j.target_rad = raw.clamp(j.range_min_rad, j.range_max_rad);
+            }
+            return;
+        }
+
+        // 1b. Che do BAY CHONG CHONG TRE (100% vat ly con lac thuc — KHONG CO cyclic_tau gia!):
+        // Luc nang dat tren dinh dau (+0.14m tren CoM) -> treo tu nhien nhu con lac on dinh;
+        // khop co/dau that (`neck_pitch`, `head_pitch`, `head_roll`) giu truc canh thang dung, giam chan lac & nghieng lai X/Z!
+        if self.mode == DuckControlMode::BambooCopterFlight {
+            self.balance_pitch_out_rad = self.bamboo_head_pitch_cmd_rad;
+            self.balance_roll_out_rad = self.bamboo_head_roll_cmd_rad;
+            let swing = (sim_time * 2.6).sin() * 0.04;
+            let head_stab_pitch = (-est_pitch_rad * 0.95 - pitch_rate * 0.24 + self.bamboo_head_pitch_cmd_rad)
+                .clamp(-0.68, 0.68);
+            let head_stab_roll = (-est_roll_rad * 0.95 - roll_rate * 0.22 + self.bamboo_head_roll_cmd_rad)
+                .clamp(-0.44, 0.44);
+
+            for j in &mut self.joints {
+                let sp = s_pitch(j);
+                let sr = s_roll(j);
+                let sy = s_yaw(j);
+                let raw = match j.name.as_str() {
+                    // 2 chan khe co ve phia truoc nhe de dua CoM nam thang duoi truc chong chong tre tren dau!
+                    "left_hip_yaw" => 0.0,
+                    "left_hip_roll" => sr * (-0.04),
+                    "left_hip_pitch" => sp * (0.34 + swing),
+                    "left_knee" => sp * (-0.36),
+                    "left_ankle" => sp * (0.04),
+
+                    "right_hip_yaw" => 0.0,
+                    "right_hip_roll" => sr * (0.04),
+                    "right_hip_pitch" => sp * (0.34 - swing),
+                    "right_knee" => sp * (-0.36),
+                    "right_ankle" => sp * (0.04),
+
+                    // Co & dau tu can bang truc chong chong tre + nghieng theo lenh lai WASD
+                    "neck_pitch" => sp * (head_stab_pitch * 0.45),
+                    "head_pitch" => sp * (self.head_target_pitch_deg.to_radians() + head_stab_pitch * 0.55),
+                    "head_yaw" => sy * (self.head_target_yaw_deg.to_radians() + self.cmd_turn * 0.30),
+                    "head_roll" => sr * (self.head_target_roll_deg.to_radians() + head_stab_roll),
+                    _ => 0.0,
+                };
+                j.target_rad = raw.clamp(j.range_min_rad, j.range_max_rad);
+            }
+            return;
+        }
+
+        // 1c. Che do DAP CANH HAM ROI & LAI HA CANH (Canh gon, KHONG can duoi!):
+        // Doi trong tam 2 chan theo lenh lai WASD/QE + chuan bi tu the chung goi tiep dat an toan!
+        if self.mode == DuckControlMode::WingFlapFlight {
+            let ws_pitch = (self.cmd_forward * 0.35 - est_pitch_rad * 0.65).clamp(-0.42, 0.42);
+            let ws_roll = (self.cmd_right * 0.28 - est_roll_rad * 0.55).clamp(-0.32, 0.32);
+            let ws_yaw = (self.cmd_turn * 0.30).clamp(-0.32, 0.32);
+            let l_hip = (0.38 + ws_pitch).clamp(-0.35, 0.95);
+            let r_hip = (0.38 + ws_pitch).clamp(-0.35, 0.95);
+            let knee = -0.52_f32;
+            let ankle = -(0.38 + ws_pitch + knee);
+
+            for j in &mut self.joints {
+                let sp = s_pitch(j);
+                let sr = s_roll(j);
+                let sy = s_yaw(j);
+                let raw = match j.name.as_str() {
+                    "left_hip_yaw" => sy * (ws_yaw * 0.35),
+                    "left_hip_roll" => sr * (ws_roll - 0.04),
+                    "left_hip_pitch" => sp * l_hip,
+                    "left_knee" => sp * knee,
+                    "left_ankle" => sp * ankle,
+
+                    "right_hip_yaw" => sy * (-ws_yaw * 0.35),
+                    "right_hip_roll" => sr * (ws_roll + 0.04),
+                    "right_hip_pitch" => sp * r_hip,
+                    "right_knee" => sp * knee,
+                    "right_ankle" => sp * ankle,
+
+                    "neck_pitch" => sp * (-est_pitch_rad * 0.40),
+                    "head_pitch" => sp * (self.head_target_pitch_deg.to_radians() - est_pitch_rad * 0.45),
+                    "head_yaw" => sy * (self.head_target_yaw_deg.to_radians() + self.cmd_turn * 0.55 + ws_roll * 0.6),
                     "head_roll" => sr * (self.head_target_roll_deg.to_radians() - est_roll_rad * 0.45),
                     _ => 0.0,
                 };
@@ -1095,19 +1432,22 @@ impl MicroDuckRocket {
         let (ax_world, az_world) = if self.cmd_forward.abs() > 0.05 || self.cmd_right.abs() > 0.05 {
             let spd = self.cfg.pilot_speed_mps.clamp(0.4, 8.0);
             let v_des = horiz_fwd * (self.cmd_forward * spd) + horiz_right * (self.cmd_right * spd * 0.85);
-            let a = (v_des - vector![est_vel.x, 0.0, est_vel.z]) * 2.2;
-            (a.x.clamp(-5.0, 5.0), a.z.clamp(-5.0, 5.0))
+            let a = (v_des - vector![est_vel.x, 0.0, est_vel.z]) * 2.0;
+            (a.x.clamp(-5.5, 5.5), a.z.clamp(-5.5, 5.5))
         } else if self.cfg.enable_position_hold {
             let ex = self.cfg.target_x_m - est_pos.x;
             let ez = self.cfg.target_z_m - est_pos.z;
-            self.pos_integral_x = (self.pos_integral_x + ex * dt).clamp(-5.0, 5.0);
-            self.pos_integral_z = (self.pos_integral_z + ez * dt).clamp(-5.0, 5.0);
-            // Bo dieu khien vi tri giam chan toi han (zeta > 1) du manh de chong gio ngang & bao toi 35+ m/s!
-            let kp_p = self.cfg.kp_pos * 0.40;
-            let ki_p = self.cfg.ki_pos * 0.72;
-            let kd_p = self.cfg.kd_pos * 0.96;
-            let ax = (kp_p * ex + ki_p * self.pos_integral_x - kd_p * est_vel.x).clamp(-5.2, 5.2);
-            let az = (kp_p * ez + ki_p * self.pos_integral_z - kd_p * est_vel.z).clamp(-5.2, 5.2);
+            self.pos_integral_x = (self.pos_integral_x + ex * dt).clamp(-12.0, 12.0);
+            self.pos_integral_z = (self.pos_integral_z + ez * dt).clamp(-14.0, 14.0);
+            // Bo dieu khien vi tri giam chan toi han du luc tich phan de triet gio ngang & bao toi 35+ m/s!
+            let kp_px = self.cfg.kp_pos * 0.44;
+            let ki_px = self.cfg.ki_pos * 0.85;
+            let kd_px = self.cfg.kd_pos * 0.98;
+            let kp_pz = self.cfg.kp_pos * 0.95;
+            let ki_pz = self.cfg.ki_pos * 2.05;
+            let kd_pz = self.cfg.kd_pos * 1.18;
+            let ax = (kp_px * ex + ki_px * self.pos_integral_x - kd_px * est_vel.x).clamp(-9.5, 9.5);
+            let az = (kp_pz * ez + ki_pz * self.pos_integral_z - kd_pz * est_vel.z).clamp(-9.5, 9.5);
             (ax, az)
         } else {
             self.pos_integral_x *= 0.95;
@@ -1119,15 +1459,14 @@ impl MicroDuckRocket {
         let a_fwd_des = ax_world * horiz_fwd.x + az_world * horiz_fwd.z;
         let a_right_des = ax_world * horiz_right.x + az_world * horiz_right.z;
 
-        // 3. Tinh tong luc day thang dung & ty le chia giua 2 ong chan (boot) va 2 ong lung (back)
-        let tilt_cos = est_up.y.clamp(0.45, 1.0);
-        let f_total_vert_req = (m * (g_mag + ay_cmd) / tilt_cos).max(0.0);
+        // 3. Tinh tong luc day thang dung CHINH XAC (`boot_cap_v` / `back_cap_v` da nhan cos goc `dir_w[i].y`!)
+        let f_total_vert_req = (m * (g_mag + ay_cmd)).max(0.0);
 
         let boot_cap_v = (max_arr[0] * dir_w[0].y.max(0.15)) + (max_arr[1] * dir_w[1].y.max(0.15));
         let back_cap_v = (max_arr[2] * dir_w[2].y.max(0.15)) + (max_arr[3] * dir_w[3].y.max(0.15));
         let total_cap_v = (boot_cap_v + back_cap_v).max(1e-4);
 
-        let (mut base_boot_th, mut base_back_th) = if self.cfg.back_fixed_throttle_mode {
+        let (base_boot_th, base_back_th) = if self.cfg.back_fixed_throttle_mode {
             // Che do khoa ga ong lung co dinh: ong lung chi chay dung `manual_back_throttle`,
             // toan bo nang do cao & can bang do 2 ong chan + 10 khop chan dam nhan!
             let b_back = if back_cap_v > 1e-3 {
@@ -1167,7 +1506,6 @@ impl MicroDuckRocket {
                 (b_back + self.manual_back_throttle).clamp(0.0, 1.0),
             )
         };
-        let _ = (&mut base_boot_th, &mut base_back_th);
 
         // 4. Do goc thai do Pitch/Roll/Yaw THAT tu `est_up` cua Complementary Filter (sensors.rs dat est_fwd.y = 0!)
         let cur_pitch_rad = (-est_up.dot(&horiz_fwd)).atan2(est_up.y);
@@ -1200,17 +1538,19 @@ impl MicroDuckRocket {
         let f_boot_est = (base_boot_th * (max_arr[0] + max_arr[1])).max(2.0);
 
         let f_req_fwd = m * a_fwd_des - f_back_fwd;
-        let desired_pitch_rad = (-f_req_fwd / f_vert_est).clamp(-0.38, 0.38);
-        // Khi co gio ngang (+Z hoac -Z): chia luc chong gio giua nghieng than Roll (55%) + xoay ngang 2 khop hong hip_roll (toi da +-21 deg!)
-        let raw_roll_req = (m * a_right_des / f_vert_est).clamp(-0.55, 0.55);
-        let desired_roll_rad = (raw_roll_req * 0.58).clamp(-0.34, 0.34);
-        let leg_roll_vec_cmd = (m * a_right_des / f_boot_est * 0.78).clamp(-0.36, 0.36);
+        let desired_pitch_rad = (-f_req_fwd / f_vert_est).clamp(-0.46, 0.46);
+        // Khi co gio ngang (+Z hoac -Z): chia luc chong gio giua nghieng than Roll (toi +-28 deg)
+        // va xoay ngang 2 khop hong hip_roll (toi da +-21.5 deg theo gioi han XML +-22 deg!)
+        let raw_roll_req = (m * a_right_des / f_vert_est).clamp(-0.90, 0.90);
+        let desired_roll_rad = (raw_roll_req * 0.62).clamp(-0.48, 0.48);
+        let leg_roll_vec_cmd = (m * a_right_des / f_boot_est * 0.82).clamp(-0.37, 0.37);
 
         let (diff_roll, diff_pitch, diff_yaw) = if self.cfg.enable_attitude_pid {
             let pitch_err = desired_pitch_rad - cur_pitch_rad;
             let roll_err = desired_roll_rad - cur_roll_rad;
-            self.pitch_integral = (self.pitch_integral + pitch_err * dt).clamp(-0.45, 0.45);
-            self.roll_integral = (self.roll_integral + roll_err * dt).clamp(-0.40, 0.40);
+            let pitch_i_lim = if self.cfg.back_fixed_throttle_mode { 0.85 } else { 0.45 };
+            self.pitch_integral = (self.pitch_integral + pitch_err * dt).clamp(-pitch_i_lim, pitch_i_lim);
+            self.roll_integral = (self.roll_integral + roll_err * dt).clamp(-0.85, 0.85);
 
             // Vong trong Pitch/Roll bang thong CAO (dap ung trong ~0.09s, khong bi tre pha gay luon!):
             let kp_p = self.cfg.kp_att * 4.40;
@@ -1218,21 +1558,36 @@ impl MicroDuckRocket {
             let u_pitch_pd = (kp_p * pitch_err - kd_p * pitch_rate).clamp(-0.95, 0.95);
             let u_pitch = (u_pitch_pd + 1.40 * self.pitch_integral).clamp(-1.0, 1.0);
 
-            let u_roll_pd = (self.cfg.kp_att * 2.40 * roll_err - self.cfg.kd_att * 2.20 * roll_rate)
-                .clamp(-0.85, 0.85);
-            let u_roll = (u_roll_pd + 0.75 * self.roll_integral).clamp(-0.90, 0.90);
+            // Vong trong Roll du luc chong mo-men gio ngang tren dau + mo-men phan luc khi 2 chan xoay hip_roll
+            let u_roll_pd = (self.cfg.kp_att * 3.85 * roll_err - self.cfg.kd_att * 2.45 * roll_rate)
+                .clamp(-0.95, 0.95);
+            let u_roll = (u_roll_pd + 1.55 * self.roll_integral).clamp(-1.0, 1.0);
 
             let u_yaw = (self.cfg.kp_yaw * (yaw_err_rad + self.cmd_turn * 0.45)
                 - self.cfg.kd_yaw * 1.65 * yaw_rate)
                 .clamp(-0.60, 0.60);
 
-            let raw_leg_p = (-u_pitch_pd * 0.52).clamp(-0.48, 0.48);
-            // +desired_pitch_rad: gio nguoc (desired_pitch < 0) duoi chan ra sau, tat gio / phanh dua chan ra truoc!
-            let raw_hip_trim =
-                (0.95 * self.pitch_integral + 0.30 * pitch_err + desired_pitch_rad * 0.85)
+            let (raw_leg_p, raw_hip_trim) = if self.cfg.back_fixed_throttle_mode {
+                // Che do khoa ga ong lung: dung doi trong tam chan `hip_trim` (minimum-phase, khong triet luc phanh!)
+                // de giu goc Pitch, con co chan `raw_leg_p` tap trung giam chan toc do goc `pitch_rate`!
+                let lp = (-(kp_p * 0.22 * pitch_err - kd_p * 0.75 * pitch_rate)).clamp(-0.42, 0.42);
+                let ht = (2.15 * self.pitch_integral
+                    + 1.10 * pitch_err
+                    - 0.24 * pitch_rate
+                    + desired_pitch_rad * 0.85)
+                    .clamp(-0.95, 0.82);
+                (lp, ht)
+            } else {
+                let lp = (-u_pitch_pd * 0.52).clamp(-0.48, 0.48);
+                // +desired_pitch_rad: gio nguoc (desired_pitch < 0) duoi chan ra sau, tat gio / phanh dua chan ra truoc!
+                let ht = (0.95 * self.pitch_integral
+                    + 0.30 * pitch_err
+                    + desired_pitch_rad * 0.85)
                     .clamp(-0.42, 0.52);
-            // Xoay ngang 2 khop hong `left_hip_roll / right_hip_roll` toi +-21 deg de bẻ 2 ong ten lua chan chong gio ngang!
-            let raw_leg_r = (leg_roll_vec_cmd - u_roll_pd * 0.22).clamp(-0.36, 0.36);
+                (lp, ht)
+            };
+            // Xoay ngang 2 khop hong `left_hip_roll / right_hip_roll` toi +-21.5 deg de bẻ 2 ong ten lua chan chong gio ngang!
+            let raw_leg_r = (leg_roll_vec_cmd + roll_rate * 0.06).clamp(-0.375, 0.375);
             let raw_scissor = (u_yaw * 0.65).clamp(-0.38, 0.38);
 
             let lp_f = (dt * 48.0).min(1.0);
@@ -1256,22 +1611,36 @@ impl MicroDuckRocket {
         // - Boot Left (z < 0) vs Boot Right (z > 0): tao mo-men Roll lon (+0.086 m tay don!)
         // - Boot (phia truoc CoM) vs Back (phia sau x=-0.062 m): tao mo-men Pitch 2 chieu!
         // - Back Left vs Back Right: vi sai tao mo-men Yaw bo tro cho scissor 2 ong chan!
-        let th_cmd = if self.cfg.back_fixed_throttle_mode {
-            // Che do ga ong lung co dinh: 2 ong lung khong tham gia vi sai PID, toan bo Roll/Pitch do 2 ong chan + 10 khop chan!
+        let mut th_cmd = if self.cfg.back_fixed_throttle_mode {
+            // Che do ga ong lung co dinh: 2 ong lung khoa dung `manual_back_throttle`,
+            // 2 ong chan giu Do cao + Roll, con Pitch do 100% khop co chan + hong (ankle/hip_pitch) bẻ goc!
             [
-                (base_boot_th + diff_roll * 0.58 + diff_pitch * 0.72).clamp(0.0, 1.0),
-                (base_boot_th - diff_roll * 0.58 + diff_pitch * 0.72).clamp(0.0, 1.0),
+                (base_boot_th + diff_roll * 0.65).clamp(0.0, 1.0),
+                (base_boot_th - diff_roll * 0.65).clamp(0.0, 1.0),
                 base_back_th.clamp(0.0, 1.0),
                 base_back_th.clamp(0.0, 1.0),
             ]
         } else {
             [
-                (base_boot_th + diff_roll * 0.52 + diff_pitch * 0.68).clamp(0.0, 1.0),
-                (base_boot_th - diff_roll * 0.52 + diff_pitch * 0.68).clamp(0.0, 1.0),
-                (base_back_th + diff_roll * 0.18 - diff_pitch * 0.85 - diff_yaw * 0.45).clamp(0.0, 1.0),
-                (base_back_th - diff_roll * 0.18 - diff_pitch * 0.85 + diff_yaw * 0.45).clamp(0.0, 1.0),
+                (base_boot_th + diff_roll * 0.68 + diff_pitch * 0.68).clamp(0.0, 1.0),
+                (base_boot_th - diff_roll * 0.68 + diff_pitch * 0.68).clamp(0.0, 1.0),
+                (base_back_th + diff_roll * 0.28 - diff_pitch * 0.85 - diff_yaw * 0.45).clamp(0.0, 1.0),
+                (base_back_th - diff_roll * 0.28 - diff_pitch * 0.85 + diff_yaw * 0.45).clamp(0.0, 1.0),
             ]
         };
+
+        // Chuan hoa luc day thang dung khi bao hoa vi sai (tranh bay vot len cao khi nghieng mui lai RC nhanh!)
+        if !self.cfg.back_fixed_throttle_mode && self.cfg.enable_altitude_hold {
+            let f_vert_cmd: f32 = (0..4)
+                .map(|i| th_cmd[i] * max_arr[i] * dir_w[i].y.max(0.05))
+                .sum();
+            if f_vert_cmd > f_total_vert_req + 0.35 && f_vert_cmd > 1e-3 {
+                let scale = (f_total_vert_req / f_vert_cmd).clamp(0.35, 1.0);
+                for th in &mut th_cmd {
+                    *th *= scale;
+                }
+            }
+        }
 
         // 6. CHI AP DUNG 4 LUC DAY TEN LUA THUC TAI 4 LOA PHUOT — TUYET DOI KHONG CO LUC GIA / MO-MEN GIA!
         let mut total_thrust_mag = 0.0_f32;
@@ -1302,6 +1671,887 @@ impl MicroDuckRocket {
         }
     }
 
+    /// Vat ly CHONG CHONG TRE 100% THUC TE (KHONG CO cyclic_tau gia, KHONG gan cung luc nang!):
+    /// - Luc nang canh quat chuan khi dong hoc: T = C_T * rho * n^2 * D^4 * G_IGE (voi n = RPM/60, D = 2R)
+    /// - Mo-men phan luc Dinh luat III Newton: tau_Q = C_Q * rho * n^2 * D^5:
+    ///     + Che do 1 canh don (`bamboo_coaxial == false`): phan luc xoay nguoc than vit cuc manh khi roi san!
+    ///     + Che do Dong truc 2 tang (`bamboo_coaxial == true`): 2 tang quay nguoc chieu triet xoay + vi sai RPM lai Yaw!
+    /// - Khong bom mo-men gia vao `trunk_base`: moi luc nang va dieu huong X/Z den 100% tu truc quat tren dinh dau + khop co/dau!
+    fn apply_bamboo_copter_physics(
+        &mut self,
+        dt: Real,
+        eff_g: Vector<Real>,
+        env: &Environment,
+        bodies: &mut RigidBodySet,
+    ) {
+        const CT_PROP: Real = 0.11;
+        const CQ_PROP: Real = 0.0115;
+        const COAX_EFF: Real = 0.85;
+
+        let Some(root_handle) = self.handle else {
+            return;
+        };
+        let s = self.cfg.scale.max(0.25);
+        let head_idx = self.head_link_idx.unwrap_or(0);
+        let head_handle = self
+            .link_handles
+            .get(head_idx)
+            .copied()
+            .unwrap_or(root_handle);
+        let q_head_up = self
+            .link_upright_rot(head_idx, bodies)
+            .or_else(|| self.link_upright_rot(0, bodies))
+            .unwrap_or_else(UnitQuaternion::identity);
+        let head_pos = bodies
+            .get(head_handle)
+            .map(|rb| *rb.translation())
+            .unwrap_or_else(|| vector![0.0, 0.25, 0.0]);
+
+        let rotor_offset_local = vector![
+            self.cfg.bamboo_offset_x_m * s,
+            (self.cfg.bamboo_offset_y_m + 0.032) * s,
+            0.0
+        ];
+        let rotor_world_pos = head_pos + q_head_up * rotor_offset_local;
+        let rotor_up = q_head_up * vector![0.0, 1.0, 0.0];
+        self.bamboo_world_pos = rotor_world_pos;
+        self.bamboo_world_downwash_dir = -rotor_up;
+
+        if !self.cfg.bamboo_enabled {
+            self.bamboo_throttle = 0.0;
+            self.bamboo_thrust_n = 0.0;
+            self.bamboo_max_avail_thrust_n = 0.0;
+            self.bamboo_power_w = 0.0;
+            self.bamboo_reaction_torque_nm = 0.0;
+            self.bamboo_rpm *= 1.0 - (dt * 6.0).min(1.0);
+            self.bamboo_ground_effect_factor = 1.0;
+            self.bamboo_world_force = vector![0.0, 0.0, 0.0];
+            self.bamboo_head_pitch_cmd_rad *= 0.9;
+            self.bamboo_head_roll_cmd_rad *= 0.9;
+            return;
+        }
+
+        let local_rho = env.air_density_at(rotor_world_pos.y);
+
+        // Hieu ung mat dat Cheeseman-Bennett cho dia quat chong chong tre
+        let r_eff = (self.cfg.bamboo_rotor_radius_m * s).max(0.02);
+        let d_eff = 2.0 * r_eff;
+        let ge_factor = if self.cfg.bamboo_ground_effect && rotor_world_pos.y < 4.5 * r_eff {
+            let h = rotor_world_pos.y.max(r_eff * 0.65);
+            let denom = (1.0 - (r_eff / (4.0 * h)).powi(2)).clamp(0.72, 1.0);
+            (1.0 / denom).clamp(1.0, 1.38)
+        } else {
+            1.0
+        };
+        self.bamboo_ground_effect_factor = ge_factor;
+
+        // Luc nang cuc dai THUC TE tu T = C_T * rho * n_max^2 * D^4 (chan khong rho=0 -> 0 N!)
+        let max_avail_n = self.bamboo_aerodynamic_max_thrust_n(local_rho, ge_factor);
+        self.bamboo_max_avail_thrust_n = max_avail_n;
+        let m = self.total_mass();
+        let g_mag = (-eff_g.y).max(0.0);
+
+        let mut yaw_diff_frac = 0.0_f32;
+        let rpm_frac_cmd = if self.battery_empty {
+            // Het pin -> dong co chong chong tre ngung cap dien, canh quay cham dan theo quan tinh!
+            self.bamboo_head_pitch_cmd_rad *= 0.92;
+            self.bamboo_head_roll_cmd_rad *= 0.92;
+            0.0
+        } else if self.mode == DuckControlMode::BambooCopterFlight {
+            let est_pos = self.sensors.est_pos;
+            let est_vel = self.sensors.est_vel;
+            let est_fwd = self.sensors.est_fwd;
+            let est_up = self.sensors.est_up;
+
+            let ay_cmd = if self.cfg.enable_altitude_hold {
+                let err_y = self.cfg.target_y_m - est_pos.y;
+                self.alt_integral = (self.alt_integral + err_y * dt).clamp(-2.0, 2.0);
+                (self.cfg.kp_alt * err_y + self.cfg.ki_alt * self.alt_integral
+                    - self.cfg.kd_alt * est_vel.y)
+                    .clamp(-7.5, 12.0)
+            } else {
+                self.alt_integral = 0.0;
+                self.cmd_alt * 7.0
+            };
+
+            // Dieu huong ngang X/Z 100% bang cach bẻ goc khop co/dau mang chong chong tre!
+            let horiz_fwd = {
+                let f = vector![est_fwd.x, 0.0, est_fwd.z];
+                if f.norm_squared() > 1e-6 {
+                    f.normalize()
+                } else {
+                    vector![1.0, 0.0, 0.0]
+                }
+            };
+            let horiz_right = vector![-horiz_fwd.z, 0.0, horiz_fwd.x];
+            let (ax_w, az_w) = if self.cmd_forward.abs() > 0.05 || self.cmd_right.abs() > 0.05 {
+                let spd = self.cfg.pilot_speed_mps.clamp(0.4, 6.0);
+                let v_des = horiz_fwd * (self.cmd_forward * spd)
+                    + horiz_right * (self.cmd_right * spd * 0.85);
+                let a = (v_des - vector![est_vel.x, 0.0, est_vel.z]) * 1.8;
+                (a.x.clamp(-4.5, 4.5), a.z.clamp(-4.5, 4.5))
+            } else if self.cfg.enable_position_hold {
+                let ex = self.cfg.target_x_m - est_pos.x;
+                let ez = self.cfg.target_z_m - est_pos.z;
+                self.pos_integral_x = (self.pos_integral_x + ex * dt).clamp(-8.0, 8.0);
+                self.pos_integral_z = (self.pos_integral_z + ez * dt).clamp(-8.0, 8.0);
+                let ax = (self.cfg.kp_pos * 0.80 * ex + self.cfg.ki_pos * 0.90 * self.pos_integral_x
+                    - self.cfg.kd_pos * 1.05 * est_vel.x)
+                    .clamp(-5.2, 5.2);
+                let az = (self.cfg.kp_pos * 0.80 * ez + self.cfg.ki_pos * 0.90 * self.pos_integral_z
+                    - self.cfg.kd_pos * 1.05 * est_vel.z)
+                    .clamp(-5.2, 5.2);
+                (ax, az)
+            } else {
+                (0.0, 0.0)
+            };
+
+            let a_fwd = ax_w * horiz_fwd.x + az_w * horiz_fwd.z;
+            let a_right = ax_w * horiz_right.x + az_w * horiz_right.z;
+            // Nghieng dau ra truoc (pitch_cmd < 0) de vector luc nang nghieng ve +X; nghieng dau sang phai (roll_cmd > 0) de day +Z
+            let des_hp = (-a_fwd / g_mag.max(2.0)).atan().clamp(-0.36, 0.36);
+            let des_hr = (a_right / g_mag.max(2.0)).atan().clamp(-0.36, 0.36);
+            let lp = (dt * 16.0).min(1.0);
+            self.bamboo_head_pitch_cmd_rad += (des_hp - self.bamboo_head_pitch_cmd_rad) * lp;
+            self.bamboo_head_roll_cmd_rad += (des_hr - self.bamboo_head_roll_cmd_rad) * lp;
+
+            // Vi sai toc do 2 tang dong truc (chi co tac dung khi `bamboo_coaxial == true`) de giu/xoay Yaw thuan vat ly!
+            if self.cfg.bamboo_coaxial && self.cfg.enable_attitude_pid {
+                let cur_yaw_deg = -self.sensors.est_yaw_deg;
+                let mut yaw_err_deg = self.cfg.target_yaw_deg - cur_yaw_deg;
+                while yaw_err_deg > 180.0 {
+                    yaw_err_deg -= 360.0;
+                }
+                while yaw_err_deg < -180.0 {
+                    yaw_err_deg += 360.0;
+                }
+                let yaw_rate = self.sensors.est_angvel.dot(&est_up);
+                yaw_diff_frac = ((yaw_err_deg.to_radians() + self.cmd_turn * 0.55) * 0.55
+                    - yaw_rate * 0.22)
+                    .clamp(-0.22, 0.22);
+            }
+
+            // Nghich dao cong thuc binh phuong T ~ RPM^2 de tinh ga RPM can thiet
+            let req_lift = (m * (g_mag + ay_cmd) / rotor_up.y.max(0.55)).max(0.0);
+            let auto_rpm_frac = if max_avail_n > 1e-4 {
+                (req_lift / max_avail_n).clamp(0.0, 1.0).sqrt()
+            } else {
+                1.0 // Khi chan khong rho=0, dong co van quay het toc do nhung luc nang = 0 N!
+            };
+            (auto_rpm_frac + self.manual_bamboo_throttle).clamp(0.0, 1.0)
+        } else if self.mode == DuckControlMode::JetpackFlight {
+            self.bamboo_head_pitch_cmd_rad *= 0.92;
+            self.bamboo_head_roll_cmd_rad *= 0.92;
+            let rockets_available =
+                !self.fuel_empty && (self.cfg.boot_enabled || self.cfg.back_enabled);
+            if !rockets_available && self.cfg.enable_altitude_hold {
+                let err_y = self.cfg.target_y_m - self.sensors.est_pos.y;
+                let ay = (self.cfg.kp_alt * err_y - self.cfg.kd_alt * self.sensors.est_vel.y)
+                    .clamp(-6.0, 10.0);
+                let req = (m * (g_mag + ay) / rotor_up.y.max(0.45)).max(0.0);
+                if max_avail_n > 1e-4 {
+                    ((req / max_avail_n).clamp(0.0, 1.0).sqrt() + self.manual_bamboo_throttle)
+                        .clamp(0.0, 1.0)
+                } else {
+                    self.manual_bamboo_throttle.clamp(0.0, 1.0)
+                }
+            } else if self.manual_bamboo_throttle > 0.01 {
+                self.manual_bamboo_throttle.clamp(0.0, 1.0)
+            } else {
+                0.35
+            }
+        } else {
+            self.bamboo_head_pitch_cmd_rad *= 0.92;
+            self.bamboo_head_roll_cmd_rad *= 0.92;
+            self.manual_bamboo_throttle.clamp(0.0, 1.0)
+        };
+
+        // Dong luc hoc quay canh bac 1 (RPM tang/giam theo quan tinh dia quat)
+        let target_rpm = rpm_frac_cmd * self.cfg.bamboo_max_rpm;
+        let spin_alpha = (dt * 10.0).min(1.0);
+        self.bamboo_rpm += (target_rpm - self.bamboo_rpm) * spin_alpha;
+
+        let n_avg = self.bamboo_rpm / 60.0;
+        let (n_upper, n_lower) = if self.cfg.bamboo_coaxial {
+            (
+                (n_avg * (1.0 - yaw_diff_frac)).max(0.0),
+                (n_avg * (1.0 + yaw_diff_frac)).max(0.0),
+            )
+        } else {
+            (n_avg.max(0.0), 0.0)
+        };
+
+        self.bamboo_angle_rad =
+            (self.bamboo_angle_rad + n_upper * std::f32::consts::TAU * dt) % std::f32::consts::TAU;
+        self.bamboo_lower_angle_rad = (self.bamboo_lower_angle_rad
+            - n_lower * std::f32::consts::TAU * dt)
+            .rem_euclid(std::f32::consts::TAU);
+
+        let d4 = d_eff.powi(4);
+        let d5 = d4 * d_eff;
+
+        // Tinh luc nang THUC T = C_T * rho * n^2 * D^4 * G_IGE va mo-men phan luc THUC tau_Q = C_Q * rho * n^2 * D^5!
+        let (f_mag, net_yaw_torque_nm, mech_power_w) = if self.cfg.bamboo_coaxial {
+            let t_u = COAX_EFF * CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor;
+            let t_l = COAX_EFF * CT_PROP * local_rho * n_lower * n_lower * d4 * ge_factor;
+            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5;
+            let q_l = CQ_PROP * local_rho * n_lower * n_lower * d5;
+            // Tang tren quay CCW (+Y) -> phan luc CW (-q_u); tang duoi quay CW (-Y) -> phan luc CCW (+q_l)
+            let net_q = q_l - q_u;
+            let p_w = std::f32::consts::TAU * (n_upper * q_u + n_lower * q_l);
+            (t_u + t_l, net_q, p_w)
+        } else {
+            let t_u = CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor;
+            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5;
+            // 1 canh don quay CCW (+Y) -> Dinh luat III Newton sinh phan luc xoay than nguoc chieu (-q_u)!
+            let p_w = std::f32::consts::TAU * n_upper * q_u;
+            (t_u, -q_u, p_w)
+        };
+
+        let f_vec = rotor_up * f_mag;
+        self.bamboo_throttle = if self.cfg.bamboo_max_rpm > 1.0 {
+            (self.bamboo_rpm / self.cfg.bamboo_max_rpm).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.bamboo_thrust_n = f_mag;
+        self.bamboo_power_w = mech_power_w;
+        self.bamboo_reaction_torque_nm = net_yaw_torque_nm;
+        self.bamboo_world_force = f_vec;
+
+        // Dat luc nang THUC tai truc quat tren `head_handle` va mo-men phan luc Dinh luat III Newton
+        // truyen qua truc khop co vao `root_handle` (free-base Featherstone) — TUYET DOI KHONG CO cyclic_tau gia!
+        if f_mag > 1e-4 {
+            if let Some(rb) = bodies.get_mut(head_handle) {
+                rb.add_force_at_point(f_vec, Point::from(rotor_world_pos), true);
+            }
+        }
+        if net_yaw_torque_nm.abs() > 1e-5 {
+            if let Some(rb) = bodies.get_mut(root_handle) {
+                rb.add_torque(rotor_up * net_yaw_torque_nm, true);
+            }
+        }
+    }
+
+    /// Khi dong hoc CANH VIT GON HAM ROI & DIEU HUONG HA CANH (KHONG CAN DUOI, 100% Airfoil Blade-Element THUC!):
+    /// - Bay len dung Ten lua hoac Chong chong tre; khi ha canh / het xang: canh vit gon (~28cm/ben) bung rong
+    ///   va dap nhanh hoat dong nhu mot chiec du sinh hoc + canh luon dieu huong:
+    ///     + Nhip dap xuong (Downstroke): sinh luc can khi dong & xoay mep truoc (LEV) ham toc do roi manh!
+    ///     + Nhip nhac len (Upstroke): gap co tay (0.42x) + xoay luot gio (feathering) de khong keo roi xuong!
+    ///     + Khong can duoi: goc chu V cao (Dihedral) + vi sai bien do dap trai/phai + pronation tien/lui tu giu
+    ///       thang bang va lai vi tri ha canh (WASD / Q-E hoac tu dong ve Target X, Z)!
+    ///     + Chan khong (rho = 0) -> luc canh = 0.0 N (tuyet doi KHONG co luc gia!).
+    fn apply_wings_aerodynamics(
+        &mut self,
+        dt: Real,
+        sim_time: Real,
+        env: &Environment,
+        cfd: &CfdGrid3D,
+        bodies: &mut RigidBodySet,
+    ) {
+        self.wings_lift_vec = vector![0.0, 0.0, 0.0];
+        self.wings_drag_vec = vector![0.0, 0.0, 0.0];
+        self.wings_left_lift_vec = vector![0.0, 0.0, 0.0];
+        self.wings_right_lift_vec = vector![0.0, 0.0, 0.0];
+        self.wings_aoa_deg = 0.0;
+        self.wings_tail_elev_rad = 0.0;
+        self.wings_tail_rudder_rad = 0.0;
+        self.wings_flap_power_w = 0.0;
+
+        let Some(root_handle) = self.handle else {
+            return;
+        };
+        let Some(q_trunk_up) = self.link_upright_rot(0, bodies) else {
+            return;
+        };
+        let Some((trunk_pos, trunk_vel, trunk_omega)) = bodies
+            .get(root_handle)
+            .map(|rb| (*rb.translation(), *rb.linvel(), *rb.angvel()))
+        else {
+            return;
+        };
+        let s = self.cfg.scale.max(0.25);
+
+        if !self.cfg.wings_enabled {
+            self.wings_flap_angle_rad *= 0.9;
+            self.wings_left_flap_rad *= 0.9;
+            self.wings_right_flap_rad *= 0.9;
+            self.wings_outer_fold_rad *= 0.9;
+            self.wings_live_hz = 0.0;
+            self.wings_flap_throttle = 0.0;
+            return;
+        }
+
+        let sole_h = self.sole_height_below_trunk();
+        let agl = (trunk_pos.y - sole_h).max(0.0);
+        let airborne = (!self.left_foot_in_contact && !self.right_foot_in_contact) || agl > 0.08 * s;
+
+        // Kich hoat che do dap canh ham roi khi o che do WingFlapFlight HOAC khi dang roi tu do ma khong bung du
+        let rocket_out_airborne = self.mode == DuckControlMode::JetpackFlight && self.fuel_empty && airborne;
+        let auto_flutter_brake = !self.parachute_deployed
+            && airborne
+            && (self.mode == DuckControlMode::WingFlapFlight
+                || rocket_out_airborne
+                || trunk_vel.y < -0.75);
+
+        // 1. Goc bung canh (tu bung rong khi ha canh / roi / bay gio; xep gon khi dung yen tren san!)
+        let target_spread = if auto_flutter_brake {
+            self.cfg.wings_spread_deg.clamp(68.0, 95.0)
+        } else if self.cfg.wings_auto_spread {
+            if airborne || trunk_vel.norm() > 0.7 {
+                self.cfg.wings_spread_deg.clamp(20.0, 95.0)
+            } else {
+                12.0
+            }
+        } else {
+            self.cfg.wings_spread_deg.clamp(0.0, 95.0)
+        };
+        let spread_alpha = (dt * 10.0).min(1.0);
+        self.wings_current_spread_deg +=
+            (target_spread - self.wings_current_spread_deg) * spread_alpha;
+
+        // 2. Dieu khien dap canh ham roi & lai vi tri ha canh (WASD / Q-E hoac Target X, Z) — KHONG CAN DUOI!
+        let mut flap_throttle = 0.55_f32;
+        let mut roll_diff = 0.0_f32;
+        let mut steer_fwd = 0.0_f32;
+        let mut steer_right = 0.0_f32;
+        let mut steer_yaw = 0.0_f32;
+
+        if auto_flutter_brake {
+            let est_pos = self.sensors.est_pos;
+            let est_vel = self.sensors.est_vel;
+            let est_up = self.sensors.est_up;
+            let est_fwd = self.sensors.est_fwd;
+            let est_omega = self.sensors.est_angvel;
+
+            let horiz_fwd = {
+                let f = vector![est_fwd.x, 0.0, est_fwd.z];
+                if f.norm_squared() > 1e-6 {
+                    f.normalize()
+                } else {
+                    vector![1.0, 0.0, 0.0]
+                }
+            };
+            let horiz_right = vector![-horiz_fwd.z, 0.0, horiz_fwd.x];
+
+            // Toc do dap tang theo toc do roi + FLARE manh hon khi gan cham dat (agl < 0.85m)!
+            let fall_spd = (-est_vel.y).max(0.0);
+            let flare_boost = if agl < 0.85 * s && fall_spd > 0.6 {
+                0.28
+            } else {
+                0.0
+            };
+            flap_throttle = (0.55 + fall_spd * 0.14 + flare_boost).clamp(0.45, 1.25);
+
+            // Lenh lai vi tri dap (RC WASD/QE uu tien; neu khong nhan phim & bat position_hold thi luon ve Target X/Z)
+            if self.cmd_forward.abs() > 0.05
+                || self.cmd_right.abs() > 0.05
+                || self.cmd_turn.abs() > 0.05
+            {
+                steer_fwd = self.cmd_forward.clamp(-1.0, 1.0);
+                steer_right = self.cmd_right.clamp(-1.0, 1.0);
+                steer_yaw = self.cmd_turn.clamp(-1.0, 1.0);
+            } else if self.cfg.enable_position_hold && self.mode == DuckControlMode::WingFlapFlight {
+                let ex = self.cfg.target_x_m - est_pos.x;
+                let ez = self.cfg.target_z_m - est_pos.z;
+                let e_fwd = ex * horiz_fwd.x + ez * horiz_fwd.z;
+                let e_right = ex * horiz_right.x + ez * horiz_right.z;
+                let v_fwd = est_vel.x * horiz_fwd.x + est_vel.z * horiz_fwd.z;
+                let v_right = est_vel.x * horiz_right.x + est_vel.z * horiz_right.z;
+                steer_fwd = (e_fwd * 0.70 - v_fwd * 0.35).clamp(-1.0, 1.0);
+                steer_right = (e_right * 0.70 - v_right * 0.35).clamp(-1.0, 1.0);
+            }
+
+            // On dinh Roll tu nhien bang vi sai bien do dap trai/phai + nghieng lai ngang
+            if self.cfg.enable_attitude_pid {
+                let cur_roll = (est_up.dot(&horiz_right)).atan2(est_up.y);
+                let roll_rate = est_omega.dot(&horiz_fwd);
+                let des_roll = (steer_right * 0.24).clamp(-0.28, 0.28);
+                roll_diff = (1.35 * (des_roll - cur_roll) - 0.55 * roll_rate).clamp(-0.48, 0.48);
+            }
+        }
+        self.wings_flap_throttle = flap_throttle;
+
+        // 3. Dong hoc dap canh theo dung tan so `wings_flap_hz` & bien do `wings_flap_amp_deg`
+        let base_hz = self.cfg.wings_flap_hz.clamp(0.0, 14.0);
+        let base_amp = self.cfg.wings_flap_amp_deg.to_radians().clamp(0.0, 1.05);
+        let eff_hz = if auto_flutter_brake {
+            (base_hz * (0.72 + 0.34 * flap_throttle)).clamp(3.0, 11.5)
+        } else {
+            base_hz
+        };
+        let eff_amp_base = if auto_flutter_brake {
+            (base_amp * (0.78 + 0.24 * flap_throttle)).clamp(0.28, 1.00)
+        } else {
+            base_amp
+        };
+
+        let mut phi_dot_l = 0.0_f32;
+        let mut phi_dot_r = 0.0_f32;
+        let flap_active = !self.battery_empty
+            && self.cfg.wings_enable_flap
+            && eff_hz > 0.05
+            && eff_amp_base > 1e-3
+            && (auto_flutter_brake || (self.mode == DuckControlMode::WingFlapFlight && airborne));
+
+        if flap_active {
+            self.wings_live_hz = eff_hz;
+            self.wings_flap_phase_rad =
+                (self.wings_flap_phase_rad + std::f32::consts::TAU * eff_hz * dt)
+                    % std::f32::consts::TAU;
+            let s_ph = self.wings_flap_phase_rad.sin();
+            let c_ph = self.wings_flap_phase_rad.cos();
+            let omega_ph = std::f32::consts::TAU * eff_hz;
+
+            let amp_l = (eff_amp_base * (1.0 + roll_diff)).clamp(0.18, 1.05);
+            let amp_r = (eff_amp_base * (1.0 - roll_diff)).clamp(0.18, 1.05);
+            self.wings_left_flap_rad = amp_l * s_ph;
+            self.wings_right_flap_rad = amp_r * s_ph;
+            self.wings_flap_angle_rad = 0.5 * (self.wings_left_flap_rad + self.wings_right_flap_rad);
+            phi_dot_l = amp_l * omega_ph * c_ph;
+            phi_dot_r = amp_r * omega_ph * c_ph;
+        } else {
+            self.wings_live_hz = 0.0;
+            let d = 1.0 - (dt * 9.0).min(1.0);
+            self.wings_flap_angle_rad *= d;
+            self.wings_left_flap_rad *= d;
+            self.wings_right_flap_rad *= d;
+        }
+
+        // Gap co tay canh ngoai khi nhac len (upstroke) & duoi thang ban rong khi dap xuong ham roi!
+        let avg_phi_dot = 0.5 * (phi_dot_l + phi_dot_r);
+        let target_fold = if flap_active && avg_phi_dot > 0.0 {
+            ((avg_phi_dot / 14.0).clamp(0.0, 1.0)) * 0.78
+        } else {
+            0.0
+        };
+        self.wings_outer_fold_rad += (target_fold - self.wings_outer_fold_rad) * (dt * 28.0).min(1.0);
+
+        // 4. Tich phan 4 dai Phan tu Canh moi ben (8 Blade-Element Strips) — 100% Airfoil + LEV ham roi THUC!
+        let spread_frac = (self.wings_current_spread_deg.to_radians().sin()).clamp(0.10, 1.0);
+        let local_rho = env.air_density_at(trunk_pos.y);
+        if local_rho <= 0.0 || (!env.enable_drag && !env.enable_wind) {
+            return;
+        }
+
+        let s2 = s * s;
+        let chord_eff = (self.cfg.wings_chord_m * s).max(0.02);
+        let base_inc = self.cfg.wings_incidence_deg.to_radians();
+        // Goc chu V cao hon khi dang ha canh de tu on dinh Roll nhu canh chim luon (khong can duoi!)
+        let dih = (self.cfg.wings_dihedral_deg + if auto_flutter_brake { 8.0 } else { 0.0 })
+            .clamp(-10.0, 32.0)
+            .to_radians();
+        const N_STRIPS: usize = 4;
+
+        let mut total_lift = vector![0.0, 0.0, 0.0];
+        let mut total_drag = vector![0.0, 0.0, 0.0];
+        let mut total_torque = vector![0.0, 0.0, 0.0];
+        let mut aoa_sum = 0.0_f32;
+        let mut strip_count = 0.0_f32;
+        let mut flap_power_sum = 0.0_f32;
+
+        // Pronation tien/lui & vi sai xoay Yaw cho dieu huong ha canh
+        let pronation_bias = (-steer_fwd * 0.42).clamp(-0.46, 0.46);
+        let yaw_pronation_diff = (steer_yaw * 0.30).clamp(-0.32, 0.32);
+
+        for (side_idx, side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let phi_side = if side_idx == 0 {
+                self.wings_left_flap_rad
+            } else {
+                self.wings_right_flap_rad
+            };
+            let phi_dot_side = if side_idx == 0 { phi_dot_l } else { phi_dot_r };
+
+            let stroke_fold = if phi_dot_side > 0.05 { 0.42_f32 } else { 1.0_f32 };
+            let area_wing = self.cfg.wings_area_each_m2 * s2 * spread_frac * stroke_fold;
+            let span_each = (area_wing / chord_eff).clamp(0.06 * s, 0.85 * s);
+            let strip_profile = AirfoilProfile::cambered_wing(
+                area_wing / N_STRIPS as Real,
+                chord_eff,
+                self.cfg.wings_aspect_ratio.max(1.8),
+            );
+
+            let mut side_lift = vector![0.0, 0.0, 0.0];
+            let mut side_cp_mid = trunk_pos;
+            let mut side_mid_inc = base_inc;
+            let side_pron_yaw = if side_idx == 0 {
+                yaw_pronation_diff
+            } else {
+                -yaw_pronation_diff
+            };
+
+            for k in 0..N_STRIPS {
+                let frac = (k as Real + 0.5) / N_STRIPS as Real;
+                let r_k = frac * span_each;
+                let z_arm = self.cfg.wings_half_spacing_z_m * s + r_k * (dih + phi_side).cos();
+                // Nang diem dat luc khi dong len cao nhe (+0.055m tren CoM) de tao hieu ung con lac tu dung thang khi ham roi!
+                let cp_local = vector![
+                    self.cfg.wings_offset_x_m * s,
+                    (self.cfg.wings_offset_y_m + 0.045) * s + r_k * (dih + phi_side).sin(),
+                    side * z_arm
+                ];
+                let cp_world = trunk_pos + q_trunk_up * cp_local;
+                if k == 2 {
+                    side_cp_mid = cp_world;
+                }
+
+                let lw = cfd
+                    .sample_velocity_trilinear(cp_world)
+                    .unwrap_or_else(|| env.sample_wind_at(cp_world, sim_time));
+
+                let v_flap_y = phi_dot_side * r_k;
+                let eff_v = if env.enable_drag {
+                    trunk_vel + (q_trunk_up * vector![0.0, v_flap_y, 0.0])
+                } else {
+                    q_trunk_up * vector![0.0, v_flap_y, 0.0]
+                };
+                let eff_w = if env.enable_drag {
+                    trunk_omega
+                } else {
+                    vector![0.0, 0.0, 0.0]
+                };
+
+                let v_rel_world = eff_v - lw;
+                let v_fwd_rel = (-v_rel_world.dot(&(q_trunk_up * vector![1.0, 0.0, 0.0])))
+                    .abs()
+                    .max(0.6);
+                let feather_twist = if v_flap_y > 0.08 {
+                    v_flap_y.atan2(v_fwd_rel).clamp(0.0, 1.42) * 0.96 - base_inc
+                } else if v_flap_y < -0.08 || auto_flutter_brake {
+                    (pronation_bias + side_pron_yaw) * frac.sqrt()
+                } else {
+                    0.0
+                };
+                let inc = (base_inc + feather_twist).clamp(-0.65, 1.45);
+                if k == 2 {
+                    side_mid_inc = inc;
+                }
+
+                let chord_local = vector![inc.cos(), inc.sin(), 0.0].normalize();
+                let normal_base = vector![-inc.sin(), inc.cos(), 0.0];
+                let eff_dih = dih + phi_side * 0.35;
+                let normal_local =
+                    (normal_base * eff_dih.cos() + vector![0.0, 0.0, -side * eff_dih.sin()])
+                        .normalize();
+
+                let res = compute_airfoil_forces(
+                    &strip_profile,
+                    eff_v,
+                    eff_w,
+                    q_trunk_up,
+                    lw,
+                    chord_local,
+                    normal_local,
+                    cp_local,
+                    local_rho,
+                );
+
+                // Xoay mep truoc LEV (Leading-Edge Vortex) & luc can luong ham roi khi dap xuong trong khong khi
+                // (100% ty le rho * v_down^2 * S — bang 0 khi khong dap hoac trong chan khong rho = 0!)
+                let mut f_strip = res.total_force;
+                let mut tau_strip = res.torque;
+                if auto_flutter_brake && env.enable_drag {
+                    let v_down_rel = (-v_rel_world.y).max(0.0);
+                    let downstroke_w = if flap_active && v_flap_y < 0.0 {
+                        1.0
+                    } else if !flap_active {
+                        0.45
+                    } else {
+                        0.15
+                    };
+                    if v_down_rel > 0.25 {
+                        // Luc ham roi binh phuong van toc (C_d_brake ~ 2.0 khi dap manh, ~0.9 khi luon thu dong)
+                        let s_strip = strip_profile.area;
+                        let f_brake_mag = 0.5 * local_rho * 1.95 * s_strip * v_down_rel * v_down_rel * downstroke_w;
+                        // Vector lai ngang/doc thuan khi dong (nghieng luong day khi tu 2 canh dap!)
+                        let glide_fwd = (steer_fwd * 0.52).clamp(-0.55, 0.55);
+                        let glide_right = (steer_right * 0.52).clamp(-0.55, 0.55);
+                        let dir_w = (q_trunk_up * vector![glide_fwd, 1.0, glide_right]).normalize();
+                        let f_brake = dir_w * f_brake_mag;
+                        f_strip += f_brake;
+                        let r_arm = cp_world - trunk_pos;
+                        tau_strip += r_arm.cross(&f_brake);
+                    }
+                }
+
+                let v_flap_world = q_trunk_up * vector![0.0, v_flap_y, 0.0];
+                flap_power_sum += (-f_strip.dot(&v_flap_world)).max(0.0);
+
+                side_lift += vector![f_strip.x * 0.35, f_strip.y.max(res.lift_force.y), f_strip.z * 0.35];
+                total_lift += res.lift_force;
+                total_drag += f_strip - res.lift_force;
+                total_torque += tau_strip;
+                aoa_sum += res.alpha_rad.to_degrees();
+                strip_count += 1.0;
+            }
+
+            if side_idx == 0 {
+                self.wings_left_cp_world = side_cp_mid;
+                self.wings_left_lift_vec = side_lift;
+                self.wings_left_pitch_rad = side_mid_inc;
+            } else {
+                self.wings_right_cp_world = side_cp_mid;
+                self.wings_right_lift_vec = side_lift;
+                self.wings_right_pitch_rad = side_mid_inc;
+            }
+        }
+
+        // Giam chan quay Pitch/Roll khi dong hoc cua canh phang trong khong khi (ty le rho * S * omega -> 0 trong chan khong!)
+        if auto_flutter_brake && env.enable_drag {
+            let s_total = 2.0 * self.cfg.wings_area_each_m2 * s2 * spread_frac;
+            let aero_damp = -0.35 * local_rho * s_total * trunk_vel.norm().max(1.5) * trunk_omega;
+            total_torque += aero_damp;
+        }
+
+        let total_aero = total_lift + total_drag;
+        self.wings_lift_vec = vector![total_lift.x, total_aero.y.max(total_lift.y), total_lift.z];
+        self.wings_drag_vec = total_drag;
+        self.wings_aoa_deg = if strip_count > 0.0 {
+            aoa_sum / strip_count
+        } else {
+            0.0
+        };
+        self.wings_flap_power_w = flap_power_sum;
+
+        if let Some(rb) = bodies.get_mut(root_handle) {
+            rb.add_force(total_aero, true);
+            rb.add_torque(total_torque, true);
+        }
+    }
+
+    /// Vat ly DU KHI DONG HOC RAM-AIR (100% vat ly thuc — KHONG luc gia!):
+    /// - Tu dong bung du khi het nhien lieu (ten lua) hoac het pin (chong chong / canh vo) luc dang tren khong,
+    ///   hoac khi nguoi dung bam Bung du khan cap / che do `ParachuteGlide`.
+    /// - Bung gian tu tu trong ~0.55s (inflation dynamics), luc can ty le rho * Cd * S * v^2 (chan khong = 0 N!).
+    /// - 2 nua vom du Trai/Phai treo tren cao (+line_len tren lung): on dinh con lac thang dung tu nhien,
+    ///   dong thoi DOC GOC KHOP CHAN THUC (`hip_pitch`, `hip_roll`) de doi trong tam & keo day lai vi tri ha canh!
+    fn apply_parachute_aerodynamics(
+        &mut self,
+        dt: Real,
+        sim_time: Real,
+        env: &Environment,
+        cfd: &CfdGrid3D,
+        bodies: &mut RigidBodySet,
+    ) {
+        self.parachute_force_vec = vector![0.0, 0.0, 0.0];
+        self.parachute_flare_active = false;
+
+        let Some(root_handle) = self.handle else {
+            return;
+        };
+        let Some(q_trunk_up) = self.link_upright_rot(0, bodies) else {
+            return;
+        };
+        let Some((trunk_pos, trunk_vel, trunk_omega)) = bodies
+            .get(root_handle)
+            .map(|rb| (*rb.translation(), *rb.linvel(), *rb.angvel()))
+        else {
+            return;
+        };
+        let s = self.cfg.scale.max(0.25);
+        let sole_h = self.sole_height_below_trunk();
+        let agl = (trunk_pos.y - sole_h).max(0.0);
+        let airborne = agl > 0.25 * s;
+
+        // 1. Kiem tra dieu kien tu dong bung du khi het xang / het pin luc dang bay
+        if self.cfg.parachute_enabled && !self.parachute_deployed {
+            if self.mode == DuckControlMode::ParachuteGlide && agl > 0.10 * s {
+                self.parachute_deployed = true;
+            } else if self.cfg.parachute_auto_deploy && airborne {
+                let rocket_dead = self.mode == DuckControlMode::JetpackFlight && self.fuel_empty;
+                let elec_dead = matches!(
+                    self.mode,
+                    DuckControlMode::BambooCopterFlight | DuckControlMode::WingFlapFlight
+                ) && self.battery_empty;
+                if rocket_dead || elec_dead {
+                    self.parachute_deployed = true;
+                }
+            }
+        }
+
+        // Tu xep du khi da tiep dat an toan & dung han
+        if self.parachute_deployed
+            && agl < 0.05 * s
+            && trunk_vel.norm() < 0.45
+            && self.parachute_deploy_frac > 0.65
+            && self.mode != DuckControlMode::ParachuteGlide
+        {
+            self.parachute_deployed = false;
+        }
+
+        // Cap nhat do phong vom du muot theo thoi gian (~0.55s bung day)
+        if self.parachute_deployed && self.cfg.parachute_enabled {
+            self.parachute_deploy_frac = (self.parachute_deploy_frac + dt / 0.55).min(1.0);
+        } else {
+            self.parachute_deploy_frac = (self.parachute_deploy_frac - dt / 0.40).max(0.0);
+        }
+
+        let line_len = self.cfg.parachute_line_length_m.clamp(0.25, 1.50) * s;
+        let canopy_center_local = vector![-0.02 * s, line_len, 0.0];
+        self.parachute_world_pos = trunk_pos + q_trunk_up * canopy_center_local;
+
+        if self.parachute_deploy_frac <= 0.01 {
+            self.parachute_steer_fwd *= 0.9;
+            self.parachute_steer_right *= 0.9;
+            self.parachute_steer_yaw *= 0.9;
+            self.parachute_canopy_bank_rad *= 0.9;
+            self.parachute_canopy_pitch_rad *= 0.9;
+            return;
+        }
+
+        // 2. Tinh lenh lai bai dap (RC thu cong WASD/QE hoac tu dong dan duong ve target X/Z!)
+        let est_pos = self.sensors.est_pos;
+        let est_vel = self.sensors.est_vel;
+        let est_fwd = self.sensors.est_fwd;
+        let horiz_fwd = {
+            let f = vector![est_fwd.x, 0.0, est_fwd.z];
+            if f.norm_squared() > 1e-6 {
+                f.normalize()
+            } else {
+                vector![1.0, 0.0, 0.0]
+            }
+        };
+        let horiz_right = vector![-horiz_fwd.z, 0.0, horiz_fwd.x];
+
+        let (des_fwd, des_right, des_yaw) = if self.cmd_forward.abs() > 0.05
+            || self.cmd_right.abs() > 0.05
+            || self.cmd_turn.abs() > 0.05
+        {
+            (
+                self.cmd_forward.clamp(-1.0, 1.0),
+                self.cmd_right.clamp(-1.0, 1.0),
+                self.cmd_turn.clamp(-1.0, 1.0),
+            )
+        } else if self.cfg.enable_position_hold {
+            let ex = self.cfg.target_x_m - est_pos.x;
+            let ez = self.cfg.target_z_m - est_pos.z;
+            let e_fwd = ex * horiz_fwd.x + ez * horiz_fwd.z;
+            let e_right = ex * horiz_right.x + ez * horiz_right.z;
+            let v_fwd = est_vel.x * horiz_fwd.x + est_vel.z * horiz_fwd.z;
+            let v_right = est_vel.x * horiz_right.x + est_vel.z * horiz_right.z;
+            (
+                (e_fwd * 0.75 - v_fwd * 0.35).clamp(-1.0, 1.0),
+                (e_right * 0.75 - v_right * 0.35).clamp(-1.0, 1.0),
+                0.0,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+
+        let lp = (dt * 12.0).min(1.0);
+        self.parachute_steer_fwd += (des_fwd - self.parachute_steer_fwd) * lp;
+        self.parachute_steer_right += (des_right - self.parachute_steer_right) * lp;
+        self.parachute_steer_yaw += (des_yaw - self.parachute_steer_yaw) * lp;
+        self.parachute_flare_active = agl < 0.55 * s && trunk_vel.y < -0.45;
+
+        // 3. Doc GOC KHOP CHAN THUC TE tu robot de chuyen thanh doi trong tam & keo day lai vom du!
+        let mut sum_hp = 0.0_f32;
+        let mut sum_hr = 0.0_f32;
+        let mut cnt_hp = 0.0_f32;
+        let mut cnt_hr = 0.0_f32;
+        for j in &self.joints {
+            let sp = if j.rest_axis_bevy[2] >= 0.0 { 1.0 } else { -1.0 };
+            let sr = if j.rest_axis_bevy[0] >= 0.0 { 1.0 } else { -1.0 };
+            match j.name.as_str() {
+                "left_hip_pitch" | "right_hip_pitch" => {
+                    sum_hp += sp * j.angle_rad;
+                    cnt_hp += 1.0;
+                }
+                "left_hip_roll" | "right_hip_roll" => {
+                    sum_hr += sr * j.angle_rad;
+                    cnt_hr += 1.0;
+                }
+                _ => {}
+            }
+        }
+        // Chuan hoa do lech khop chan thuc quanh tu the treo trung tinh (hip_pitch ~ 0.36 rad, hip_roll ~ 0)
+        let joint_fwd_eff = if cnt_hp > 0.0 {
+            ((sum_hp / cnt_hp - 0.36) / 0.45).clamp(-1.0, 1.0)
+        } else {
+            self.parachute_steer_fwd
+        };
+        let joint_right_eff = if cnt_hr > 0.0 {
+            ((sum_hr / cnt_hr) / 0.32).clamp(-1.0, 1.0)
+        } else {
+            self.parachute_steer_right
+        };
+
+        self.parachute_canopy_bank_rad = (joint_right_eff * 0.28).clamp(-0.32, 0.32);
+        self.parachute_canopy_pitch_rad = (-joint_fwd_eff * 0.22).clamp(-0.26, 0.26);
+
+        // 4. Khi dong hoc 2 nua vom du Ram-Air (Trai -Z & Phai +Z) — 100% phu thuoc mat do khi rho!
+        let local_rho = env.air_density_at(self.parachute_world_pos.y);
+        if local_rho <= 0.0 {
+            return;
+        }
+
+        let inflate = self.parachute_deploy_frac.powf(1.65);
+        let r_chute = self.cfg.parachute_radius_m.clamp(0.20, 1.50) * s;
+        let area_total = std::f32::consts::PI * r_chute * r_chute * inflate;
+        let area_half = area_total * 0.5;
+        let cd_base = self.cfg.parachute_cd.clamp(0.5, 2.5);
+        let glide_ld = self.cfg.parachute_glide_ratio.clamp(0.0, 3.0);
+
+        let flare_brake = if self.parachute_flare_active { 0.55 } else { 0.0 };
+        let brake_l = (flare_brake + (-joint_right_eff).max(0.0) * 0.45 + self.parachute_steer_yaw.max(0.0) * 0.55)
+            .clamp(0.0, 1.0);
+        let brake_r = (flare_brake + joint_right_eff.max(0.0) * 0.45 + (-self.parachute_steer_yaw).max(0.0) * 0.55)
+            .clamp(0.0, 1.0);
+
+        let mut total_chute_force = vector![0.0, 0.0, 0.0];
+        let half_span = (r_chute * 0.42).max(0.14 * s);
+
+        for (side_idx, side) in [-1.0_f32, 1.0_f32].iter().enumerate() {
+            let panel_local = vector![-0.02 * s, line_len, side * half_span];
+            let r_panel_w = q_trunk_up * panel_local;
+            let panel_world = trunk_pos + r_panel_w;
+            let v_panel = trunk_vel + trunk_omega.cross(&r_panel_w);
+
+            let lw = cfd
+                .sample_velocity_trilinear(panel_world)
+                .unwrap_or_else(|| env.sample_wind_at(panel_world, sim_time));
+            let v_rel = v_panel - lw;
+            let speed = v_rel.norm();
+            if speed <= 1e-4 {
+                continue;
+            }
+
+            let brake = if side_idx == 0 { brake_l } else { brake_r };
+            let cd_eff = cd_base * (1.0 + 0.55 * brake);
+
+            // Luc can khi dong hoc chuan cua vom du: F_D = -0.5 * rho * Cd * (S/2) * |v_rel| * v_rel
+            let f_drag = -0.5 * local_rho * cd_eff * area_half * speed * v_rel;
+
+            // Luc luot ngang Ram-Air Parafoil dieu huong truc tiep boi goc khop chan thuc (weight-shift)!
+            // Khi dang ha do cao (v_rel.y < 0), ap suat dong khi trong cac khoang du chuyen 1 phan nang luong roi
+            // thanh luc day luot ngang theo huong chan nghieng (joint_fwd_eff, joint_right_eff)!
+            let descent_speed = (-v_rel.y).max(0.0);
+            let f_glide = if descent_speed > 0.15 && glide_ld > 0.01 {
+                let steer_vec = horiz_fwd * joint_fwd_eff + horiz_right * joint_right_eff;
+                let steer_mag = steer_vec.norm().min(1.0);
+                if steer_mag > 0.02 {
+                    let q_desc = 0.5 * local_rho * descent_speed * descent_speed;
+                    // Giam luot ngang khi dang flare phanh sat mat dat
+                    let flare_scale = 1.0 - 0.55 * flare_brake;
+                    (steer_vec / steer_mag) * (q_desc * area_half * glide_ld * steer_mag * flare_scale)
+                } else {
+                    vector![0.0, 0.0, 0.0]
+                }
+            } else {
+                vector![0.0, 0.0, 0.0]
+            };
+
+            let f_panel = f_drag + f_glide;
+            total_chute_force += f_panel;
+
+            if let Some(rb) = bodies.get_mut(root_handle) {
+                rb.add_force_at_point(f_panel, Point::from(panel_world), true);
+            }
+        }
+
+        self.parachute_force_vec = total_chute_force;
+    }
+
     /// Buoc vat ly 500Hz: cap nhat IMU, tinh 4 ten lua + 14 bo PID khop + luc khi dong hoc CFD
     pub fn step(
         &mut self,
@@ -1318,6 +2568,13 @@ impl MicroDuckRocket {
             self.thruster_throttle = [0.0; 4];
             self.thruster_thrust_n = [0.0; 4];
             self.thruster_world_force = [vector![0.0, 0.0, 0.0]; 4];
+            self.bamboo_throttle = 0.0;
+            self.bamboo_thrust_n = 0.0;
+            self.bamboo_world_force = vector![0.0, 0.0, 0.0];
+            self.wings_lift_vec = vector![0.0, 0.0, 0.0];
+            self.wings_drag_vec = vector![0.0, 0.0, 0.0];
+            self.parachute_force_vec = vector![0.0, 0.0, 0.0];
+            self.battery_power_w = 0.0;
             self.total_joint_torque_nm = 0.0;
             self.total_mechanical_power_w = 0.0;
             return;
@@ -1352,6 +2609,10 @@ impl MicroDuckRocket {
         self.pitch_deg = pitch_rad.to_degrees();
         self.yaw_deg = yaw_rad.to_degrees();
         self.is_fallen = self.mode != DuckControlMode::JetpackFlight
+            && self.mode != DuckControlMode::BambooCopterFlight
+            && self.mode != DuckControlMode::WingFlapFlight
+            && self.mode != DuckControlMode::ParachuteGlide
+            && self.parachute_deploy_frac < 0.15
             && (self.roll_deg.abs() > 62.0 || self.pitch_deg.abs() > 62.0);
 
         let q_m2b_inv = UnitQuaternion::from_axis_angle(
@@ -1407,10 +2668,27 @@ impl MicroDuckRocket {
             }
         }
 
-        // 3. Tinh & ap luc day 4 dong co ten lua (2 chan + 2 lung) + lenh bẻ goc khop chan khi bay
+        // 3. Tinh & ap luc day 4 dong co ten lua + Chong chong tre + Canh vo Ornithopter + Du khi dong hoc!
         self.apply_4_rockets_and_flight_pid(dt, eff_g, bodies);
+        self.apply_bamboo_copter_physics(dt, eff_g, env, bodies);
+        self.apply_wings_aerodynamics(dt, sim_time, env, cfd, bodies);
+        self.apply_parachute_aerodynamics(dt, sim_time, env, cfd, bodies);
 
-        // 4. Tinh goc muc tieu cho 14 khop theo Mode (JetpackFlight / BalanceStand / Squat / Walk / Manual)
+        // 3b. Tieu hao pin LiPo thuc te (Wh) tu cong suat chong chong, vo canh va 14 servo
+        let elec_power_w = (self.bamboo_power_w / 0.72)
+            + (self.wings_flap_power_w / 0.68)
+            + (self.total_mechanical_power_w / 0.70);
+        self.battery_power_w = elec_power_w;
+        if elec_power_w > 0.1 && !self.battery_empty {
+            let d_wh = (elec_power_w * dt) / 3600.0;
+            self.battery_energy_wh = (self.battery_energy_wh - d_wh).max(0.0);
+            if self.battery_energy_wh <= 1e-5 {
+                self.battery_energy_wh = 0.0;
+                self.battery_empty = true;
+            }
+        }
+
+        // 4. Tinh goc muc tieu cho 14 khop theo Mode (JetpackFlight / BambooCopterFlight / BalanceStand / Squat / Walk / Manual)
         self.compute_joint_targets(dt, sim_time);
 
         // 5. Chay 14 bo dieu khien PID doc lap tren tung khop Featherstone
@@ -1572,7 +2850,9 @@ impl MicroDuckRocket {
                     }
                 }
             }
-            self.current_drag_vec = total_drag;
+            self.current_drag_vec = total_drag + self.wings_drag_vec;
+        } else {
+            self.current_drag_vec = self.wings_drag_vec;
         }
     }
 }

@@ -4,6 +4,8 @@ mod desktop;
 mod history;
 mod launch;
 mod live_client;
+mod local;
+mod ocr;
 mod os_control;
 mod quota;
 mod screen;

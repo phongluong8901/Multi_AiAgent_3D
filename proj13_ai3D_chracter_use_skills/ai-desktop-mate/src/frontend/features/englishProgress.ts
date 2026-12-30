@@ -1,3 +1,4 @@
+import {stage} from './englishGrammar/grammarCatalog';
 import { ENGLISH_GRAMMAR_LESSONS as lessons, GRAMMAR_CATEGORIES as groups } from './englishGrammar';
 import { reviewList, offsetDay, retention, type Attempt } from './englishReview';
 const route:Record<string,string[]>={
@@ -13,14 +14,38 @@ export function pathTo(category:string){
   return Array.from(visited);
 }
 export function lessonResults(history:Attempt[]){
-  const latest=new Map<string,Attempt>();
-  for(const a of history)if(a.skill==='Ngữ pháp'&&!latest.has(a.target))latest.set(a.target,a);
-  const due=new Set(reviewList().filter(r=>r.skill==='Ngữ pháp').map(r=>r.target));
+  const latest=new Map<string,boolean>();
+  const structured=new Map<string,boolean>();
+  // Bảng câu hỏi cũ và lịch ôn hoạt động độc lập với giới hạn 500 lượt gần đây.
+  let saved:Record<string,number>={};
+  try{saved=JSON.parse(localStorage.getItem('mate_eng_grammar_progress_v1')||'{}').drillAnswers||{};}catch{/* Phiên trình duyệt riêng tư */}
+  const due=new Set<string>(),scheduledPractice=new Set<string>();
+  const titleOf=(target:string)=>target.split(' · ').slice(0,-2).join(' · ');
+  for(const a of history){
+    if(a.skill==='Ngữ pháp'&&!latest.has(a.target))latest.set(a.target,a.ok);
+    if(a.skill==='Luyện cấu trúc'&&!structured.has(a.target))structured.set(a.target,a.ok);
+  }
+  for(const r of reviewList()){
+    if(r.skill==='Ngữ pháp')due.add(r.target);
+    if(r.skill==='Luyện cấu trúc'){
+      scheduledPractice.add(titleOf(r.target));
+      if(!structured.has(r.target))structured.set(r.target,r.ok);
+    }
+  }
+  const practice=new Map<string,boolean[]>();
+  for(const [target,ok] of structured){
+    const title=titleOf(target),rows=practice.get(title)||[];
+    rows.push(ok);practice.set(title,rows);
+  }
   return lessons.map(l=>{
-    const answers=l.quickDrills.map(d=>latest.get(d.prompt)).filter((a):a is Attempt=>!!a);
-    const right=answers.filter(a=>a.ok).length;
-    return {right,tried:answers.length,total:l.quickDrills.length,weak:right<answers.length,
-      scheduled:l.quickDrills.some(d=>due.has(d.prompt))};
+    const answers=l.quickDrills.map((d,i)=>{
+      const value=saved[l.id+':'+i];
+      return latest.get(d.prompt)??(Number.isInteger(value)?value===d.answerIndex:undefined);
+    }).filter((a):a is boolean=>a!==undefined);
+    const right=answers.filter(Boolean).length,extra=practice.get(l.title)||[];
+    return {right,tried:answers.length,total:l.quickDrills.length,weak:right<answers.length||extra.includes(false),
+      practice:extra.length,practiceRight:extra.filter(Boolean).length,
+      scheduled:scheduledPractice.has(l.title)||l.quickDrills.some(d=>due.has(d.prompt))};
   });
 }
 export function renderRoutes(matches:number[],category:string,history:Attempt[],view:string,pick:(cat:string,t:number)=>void,escape:(s:string)=>string){
@@ -38,7 +63,7 @@ export function renderRoutes(matches:number[],category:string,history:Attempt[],
       const title=escape(g.label)+' · '+done+'/'+items.length;
       const children=items.map(i=>{
         const r=results[i];
-        return '<button type="button" data-leaf="'+i+'">'+escape(lessons[i].title)+' <small>'+(r.tried?r.right+'/'+r.total+' đúng':lessons[i].level)+(r.weak?' · Cần ôn':'')+'</small></button>';
+        return '<button type="button" data-leaf="'+i+'">'+escape(lessons[i].title)+' <small>'+(r.tried?r.right+'/'+r.total+' đúng':stage(lessons[i]))+(r.weak?' · Cần ôn':'')+'</small></button>';
       }).join('');
       if(view==='Cây')return '<details '+(category!=='all'?'open':'')+'><summary>'+title+'</summary><div class="ea-branch">'+children+'</div></details>';
       return '<article><button type="button" data-step="'+g.id+'">'+title+'</button><progress max="'+items.length+'" value="'+done+'"></progress><small>'+weak+' bài còn lỗi</small>'+(category!=='all'?'<div class="ea-branch">'+children+'</div>':'')+'</article>';

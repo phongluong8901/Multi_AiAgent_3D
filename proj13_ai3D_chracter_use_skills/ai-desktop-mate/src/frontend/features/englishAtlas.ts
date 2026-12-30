@@ -1,3 +1,4 @@
+import {stage as grammarStage} from './englishGrammar/grammarCatalog';
 import { PerspectiveCamera, Vector3 } from 'three';
 import { ENGLISH_GRAMMAR_LESSONS as lessons, GRAMMAR_CATEGORIES as groups } from './englishGrammar';
 import type { Attempt } from './englishReview';
@@ -107,7 +108,7 @@ export function drawAtlas(canvas:HTMLCanvasElement,hint:HTMLElement,opts:Options
       for(let i=1;i<pos.length;i++)path(pos[i-1],pos[i],'#a8dcff5c');
       items.forEach((key,i)=>{
         const l=lessons[key];
-        labelAt(pos[i],key,l.title.replace(/^\d+[.)]\s*/,''),l.title+' · '+l.level+' · '+l.quickDrills.length+' câu',hue(key),'',width/cols-20);
+        labelAt(pos[i],key,l.title.replace(/^\d+[.)]\s*/,''),l.title+' · '+grammarStage(l)+' · '+l.quickDrills.length+' câu',hue(key),'',width/cols-20);
       });
     }
     if(!hits.length){ctx.textAlign='center';ctx.fillStyle='white';ctx.fillText('Không có bài phù hợp',width/2,height/2);}

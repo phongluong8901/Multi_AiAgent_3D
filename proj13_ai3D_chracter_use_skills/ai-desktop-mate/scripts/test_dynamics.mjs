@@ -14,7 +14,7 @@ const {advanceFall,advanceGlide,floorContact,defaults,newDrive,launchVelocity,po
 const {previewMotion}=require('../src/frontend/features/dynamicsUi.ts');
 const body=()=>({posX:0,posY:0,velX:0,velY:0});
 const near=(a,b,t=1e-5)=>assert.ok(Math.abs(a-b)<t, a+' vs '+b);
-const modes=['free','pack','boots','rotor','wings','both'];
+const modes=['free','pack','boots','rotor','wings','umbrella','both'];
 for(const airDrag of [0,0.48,1.5]){
   const cfg={...defaults,airDrag};
   const {x,y}=launchVelocity(160,-120,1,cfg);
@@ -41,6 +41,14 @@ for(const mode of modes) {
     const v=previewMotion(cfg,mode);
     assert.ok(v.hit>0&&Number.isFinite(v.speed)&&v.speed>0&&v.line.indexOf('NaN')<0,mode);
   }
+}
+for(const key of ['wings','umbrella']){
+  const b=body(), drive=newDrive();
+  for(let i=0;i<120;i++){
+    advanceGlide(b,drive,{[key]:true},defaults,1,1000,1/60);
+    assert.ok(b.velY>=0 && b.posY>=0, key+' must not take off');
+  }
+  assert.ok(b.velY<4,key+' should slow descent');
 }
 for(let mask=1;mask<16;mask++) {
   const gear={pack:!!(mask&1),boots:!!(mask&2),wings:!!(mask&4),rotor:!!(mask&8)};

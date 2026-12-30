@@ -1,6 +1,6 @@
 [package]
 name = "skyduck_rs"
-version = "3.4.1"
+version = "4.0.0"
 edition = "2021"
 description = "High-performance native Windows real-time AI desktop agent in Rust"
 
@@ -26,6 +26,12 @@ windows = { version = "0.60", features = [
     "Win32_System_Variant",
     "Win32_System_Ole",
     "Win32_UI_Accessibility",
+    "Media_Ocr",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "Foundation_Collections",
+    "Globalization",
+    "Win32_System_WinRT",
     "Win32_UI_Shell",
     "Win32_Storage_FileSystem",
 ] }

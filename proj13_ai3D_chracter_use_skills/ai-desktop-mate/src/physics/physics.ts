@@ -615,6 +615,10 @@ export function igniteBackJetpackLateralBoost(preferredDir?: number, fromGroundT
 }
 
 export function triggerClimbWindow(explicitHwnd?: number) {
+  if (!appState.canTakeOff()) {
+    speak('Cần chong chóng hoặc tên lửa để cất cánh. Dù và cánh chỉ giúp hạ xuống khi thả từ trên cao.');
+    return;
+  }
   if (appState.hasBackJetpack() && explicitHwnd === undefined) {
     igniteBackJetpackLateralBoost(undefined, true);
     return;
@@ -695,7 +699,7 @@ export function triggerClimbWindow(explicitHwnd?: number) {
   };
 
   showParachute(false);
-  showJetpack(true);
+  showJetpack(!appState.hasBambooCopter());
   appState.thrusterFlightPhase = 'crouch';
   appState.thrusterThrottle = 0.25;
   appState.setState('FLYING_ROCKET');
@@ -705,7 +709,9 @@ export function triggerClimbWindow(explicitHwnd?: number) {
   spawnShockwave(appState.posX, appState.posY, appState.hasBootThrusters() ? 0x38bdf8 : 0xf97316);
   spawnParticles(appState.posX, appState.posY - 12, 10, appState.hasBootThrusters() ? 0x38bdf8 : 0xf97316);
   playWhooshSound(appState.posX);
-  if (targetHwnd !== null) {
+  if (appState.hasBambooCopter() && !appState.hasBootThrusters() && !appState.hasBackJetpack()) {
+    speak('[CHONG CHÓNG] Đang tăng tốc cánh quạt để cất cánh.');
+  } else if (targetHwnd !== null) {
     speak(
       appState.hasBootThrusters()
         ? `[IRON MAN THRUSTERS] Kích hoạt tên lửa 2 bàn chân! Cất cánh phản lực lên nóc "${targetTitle}"!`
@@ -897,7 +903,7 @@ export function stepPhysicsAndRoam(delta: number) {
             ? 'Ăn no rồi, đốt hãm tên lửa chân đáp xuống nhẹ nhàng thôi!'
             : glide === 'bamboo_copter'
               ? 'Ăn no rồi, quay chong chóng tre bay nhẹ xuống thôi!'
-              : 'Ăn no rồi, vỗ cánh robot bay nhẹ xuống thôi!'
+              : 'Ăn no rồi, hạ nhẹ xuống thôi!'
         );
       } else {
         appState.velY = 0.8;
@@ -1276,7 +1282,7 @@ export function stepPhysicsAndRoam(delta: number) {
               ? 'Kích hoạt tên lửa chân bay xuống lấy đồ ăn nào!'
               : glide === 'bamboo_copter'
                 ? 'Quay chong chóng tre bay thẳng xuống lấy đồ ăn nào!'
-                : 'Vỗ cánh robot bay thẳng xuống lấy đồ ăn nào!'
+                : 'Hạ xuống lấy đồ ăn nào!'
           );
         } else {
           appState.velY = 2.2;
@@ -1319,7 +1325,7 @@ export function stepPhysicsAndRoam(delta: number) {
               ? 'Đốt tên lửa chân từ mép cửa sổ hạ cánh lấy đồ ăn!'
               : glide === 'bamboo_copter'
                 ? 'Quay chong chóng tre từ mép cửa sổ bay xuống lấy đồ ăn!'
-                : 'Vỗ cánh robot từ mép cửa sổ bay xuống lấy đồ ăn!'
+                : 'Hạ từ mép cửa sổ xuống lấy đồ ăn!'
           );
         } else {
           appState.velY = 2.6;
@@ -1430,7 +1436,7 @@ export function stepPhysicsAndRoam(delta: number) {
   if (activeRocketFlight !== null && appState.state !== 'DRAGGING') {
     const lostBoots = activeRocketFlight.usesBoots && !appState.hasBootThrusters();
     const insufficientLift = poweredAcceleration(-1, appState).acceleration >= 0;
-    if (activeRocketFlight.phase !== 'land_absorb' && (lostBoots || insufficientLift)) {
+    if (activeRocketFlight.phase !== 'land_absorb' && (!appState.canTakeOff() || lostBoots || insufficientLift)) {
       // Đổi phụ kiện hoặc tải trọng giữa chừng. Giữ đà và để phần còn lại hãm rơi.
       showJetpack(false);
       activeRocketFlight = null;
@@ -1464,7 +1470,7 @@ export function stepPhysicsAndRoam(delta: number) {
               ? 'Cửa sổ mục tiêu đã đóng, đốt hãm tên lửa bên chân hạ cánh an toàn!'
               : glide === 'bamboo_copter'
                 ? 'Cửa sổ mục tiêu đã đóng, quay chong chóng tre hạ cánh an toàn nhé!'
-                : 'Cửa sổ mục tiêu đã đóng, vỗ cánh robot hạ cánh an toàn nhé!'
+                : 'Cửa sổ mục tiêu đã đóng, hạ cánh an toàn nhé!'
           );
         } else {
           appState.thrusterThrottle = 0;
@@ -1767,7 +1773,7 @@ export function stepPhysicsAndRoam(delta: number) {
     }
     const gear = {
       pack: appState.hasBackJetpack(), boots: appState.hasBootThrusters(),
-      wings: appState.hasMiniWings(), rotor: appState.hasBambooCopter(),
+      wings: appState.hasMiniWings(), rotor: appState.hasBambooCopter(), umbrella: appState.hasLandingUmbrella(),
     };
     // Hãm theo bề mặt gần nhất bên dưới, kể cả khi có nhiều cửa sổ xếp chồng.
     const prevX = appState.posX;
@@ -1910,7 +1916,7 @@ export function stepPhysicsAndRoam(delta: number) {
             ? '[BAY ĐÔI] Tự bung cánh robot & chong chóng tre đỡ rơi êm ru!'
             : autoGlide === 'bamboo_copter'
               ? '[CHONG CHÓNG TRE] Tự kích hoạt chong chóng tre hãm rơi an toàn!'
-              : '[CÁNH ROBOT] Bung rộng cánh robot cam hãm rơi êm ru đây!'
+              : autoGlide === 'rain_umbrella' ? '[DÙ] Đang hãm rơi.' : '[CÁNH ROBOT] Đang hãm rơi.'
       );
       return;
     }
@@ -2399,7 +2405,7 @@ export function triggerAutoBehaviorNow(key: AutoBehaviorKey, interactive = false
       break;
     }
     case 'rocket_parachute':
-      triggerClimbWindow();
+      if (appState.canTakeOff()) triggerClimbWindow();
       break;
     case 'black_hole':
       triggerBlackHoleTeleport();

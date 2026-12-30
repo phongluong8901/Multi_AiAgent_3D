@@ -123,11 +123,55 @@ Nguyen ly bao toan: $E_0 = K + U + W_{\text{air}} + Q_{\text{impact}} + Q_{\text
 
 ---
 
-## 7. Danh sach Can bo sung khi nang cap sang Bai toan Robot
+## 7. Dia hinh Mat san Vat ly (`GroundSurface` trong `environment.rs`, `world.rs`, `wheel.rs`)
 
-Core hien tai da du manh ve **vat ly moi truong** (6-DOF Rapier, `MultibodyJointSet` Featherstone, khi quyen 3D, Hertz/Weibull, XPBD, SPH, Pacejka doc). Khi dua Robot (4 banh, 2 chan, bay) vao, chi can mo rong them 4 module trong `src/physics/robotics/`:
+Moi loai dia hinh tu dong cap nhat dong bo 6 thong so vat ly thuc (ma sat $\mu$, do nay $e$, can lan $C_{rr}$, mo-dun dan hoi san $E$ cho cong thuc Hertz, giam chan nen mem, va thuy dong luc neu ngap nuoc):
 
-1. **Lop 2D cho Xe 4 banh:** Bo sung luc bam ngang Pacejka $F_y(\alpha)$ theo goc truot ngang (*slip angle*) + vong tron ma sat + he thong treo doc lap 4 banh & lai Ackermann.
-2. **Dong luc hoc Rotor cho Drone bay:** Luc day $T_i = k_T \omega_i^2$, mo-men phan luc yaw $\tau_i = \pm k_Q \omega_i^2$, do tre motor va hieu ung dem dat (*ground effect*).
-3. **Khop noi & Dong co Actuator cho Robot 2 chan:** Dung `MultibodyJointSet` (da khai bao san trong `world.rs`) + bo dieu khien PD Torque ($\tau = K_p(q^* - q) - K_d\dot{q}$, gioi han $\tau_{\max}$) + loc tu va cham (`InteractionGroups`).
-4. **Cam bien ao & Vong dieu khien (Sensors + Control Loop):** IMU (gia toc/gyro co nhieu), Encoder khop, cam bien luc ban chan/lop, giao dien `step(actions) -> observations` de ket noi PID/LQR hoac RL.
+| Dia hinh | Ma sat $\mu$ | Do nay $e$ | Can lan $C_{rr}$ | Do cung san $E$ | Grip banh xe | Hieu ung vat ly dac trung |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Be tong chuan** | `0.78` | `0.85` | `0.014` | `30 GPa` | `1.00` | San cung chuan, bong thuy tinh roi manh bi vo theo ung suat Hertz |
+| **San Nuoc (24 cm)** | `0.28` | `0.38` | `0.042` | `15 GPa` | `0.42` | Day Ac-si-met $F_b = \rho_w V_{\text{sub}} g$ (vat nhe noi, vat nang chim) + can thuy dong luc & Stokes |
+| **San Tron (Bang)** | `0.06` | `0.72` | `0.002` | `9 GPa` | `0.14` | Truot dai gan nhu khong ma sat, banh xe quay tron (*wheelspin*), robot de truot chan |
+| **San Co mem** | `0.68` | `0.34` | `0.058` | `18 MPa` | `0.60` | Nen mem giam ung suat dinh Hertz ~15x (bao ve thuy tinh khong vo), can lan tang 4x |
+| **San Cat / Bun** | `0.52` | `0.14` | `0.115` | `8 MPa` | `0.46` | Hap thu gan het dong nang nay, giam chan nhot nen mem manh (`6.4`) |
+| **Nhua uot** | `0.36` | `0.68` | `0.020` | `12 GPa` | `0.52` | Kiem thu truot lop Pacejka va phanh bo cung tren duong mua |
+
+---
+
+## 8. Khi dong hoc & Luu hoc Chat long: Da co gi va Can bo sung gi?
+
+### A. Cac phuong trinh Khi dong hoc & Luu hoc DA CO trong Core
+1. **Navier–Stokes 3D luoi Euler (`src/physics/solvers/cfd_grid.rs`)**: Advection (ban-Lagrange) + Diffuse nhot + Project ap suat Gauss-Seidel ($\nabla \cdot \vec{u} = 0$) + tuong tac 2 chieu voi vat can tao vung chan gio & xoay hau (*wake*).
+2. **Thuy dong luc hat SPH (`src/physics/solvers/fluid.rs`)**: 2.016 hat nuoc da luong (`rayon`), kernel Poly6 / Spiky / Viscosity Laplacian, tuong tac 2 chieu FSI voi vat ran & bong mem.
+3. **Thuy dong luc San Nuoc nong (`src/physics/world.rs`)**: The tich chom cau ngap nuoc chinh xac $V_{\text{sub}} = \frac{\pi h^2 (3R - h)}{3}$, luc day Ac-si-met, can hinh dang $-\frac{1}{2}\rho_w C_d A_{\text{sub}}|\vec{v}|\vec{v}$ va can nhot Stokes $-6\pi\mu_w R f_{\text{sub}}\vec{v}$.
+4. **Khi dong hoc Canh / Vay (`aerodynamics.rs`)**: Goc tan AoA ($\alpha$), luc nang $C_L(\alpha)$ tuyen tinh + suy giam that toc (*post-stall*), luc can cam ung $C_{Di} = \frac{C_L^2}{\pi e AR}$, luc Magnus, he so can Morrison $C_d(Re, k_s/D)$, do nhot Sutherland $\mu(T)$, khi quyen chuan ISA $\rho(y, T)$.
+5. **Hieu ung Mat dat & Ten lua (`drone.rs`, `rocket.rs`, `duck_rocket.rs`)**: Hieu ung dem dat Cheeseman–Bennett $T_{\text{IGE}} = \frac{T_{\text{OGE}}}{1 - (R/4h)^2}$ va phuong trinh ten lua Tsiolkovsky $\dot{m} = T / (I_{sp} g_0)$.
+
+### B. Cac cong thuc Luu hoc / Khi dong hoc CHI CAN THEM khi mo rong chuyen sau
+- **Khoi luong gia tang (*Added Mass*) & Luc nang thuy dong**: Can thiet neu mo phong tau ngam / ROV boi duoi nuoc sau ($\vec{F}_a = -C_a \rho_w V \vec{a}$).
+- **Khi dong hoc nen duoc (*Compressible Flow / Mach > 0.3*)**: Prandtl–Glauert va song xung kich (*Shockwave*) — chi can neu ten lua bay vuot `100 m/s` (`Mach > 0.3`).
+- **Ly thuyet Phan tu Canh quat (*BEMT - Blade Element Momentum Theory*)**: Tinh luc nang/can cho tung lat cat canh quat khi Drone/May bay nghieng toc do cao (thay cho $k_T \omega^2$ don gian).
+- **Song mat thoang 2D Shallow-Water (Saint-Venant)**: Neu muon san nuoc co song ghep lan truyen that khi vat roi xuong thay vi vong song truc quan.
+- **Luu bien Phi-Newton (Bingham Plastic / Herschel-Bulkley)**: Neu muon mo phong bun lay sau, cat lun hoac dung nham co ung suat chay $\tau_0$.
+
+---
+
+## 9. Co can Co hoc Luong tu (Quantum Mechanics) khong?
+
+**Ket luan khoa hoc: KHONG CAN.** Co hoc Truyen thong (*Classical Mechanics*) + Co hoc Moi truong Lien tuc (*Continuum Mechanics*) + Nhiet dong luc hoc la **chinh xac tuyet doi** cho mo phong vat ly vi mo, robot, drone va ten lua.
+
+- **Chung minh dinh luong bang buoc song de Broglie ($\lambda = h / p$)**:
+  - Voi mot qua bong hoac robot nang $m = 1\text{ kg}$ chuyen dong o $v = 1\text{ m/s}$:
+    $$\lambda = \frac{h}{mv} \approx \frac{6.626 \times 10^{-34}}{1} \approx 6.6 \times 10^{-34}\text{ m}$$
+  - So voi kich thuoc robot ($\sim 0.1\text{ m}$), sai so giua Co hoc Luong tu va Co hoc Co dien nho hon **$10^{-32}$** (be hon sai so lam tron so thuc `f64` toi 16 bac do lon!).
+- **Cac hieu ung luong tu o cap nguyen tu da duoc "dong goi" san vao hang so vat lieu vi mo**:
+  - Lien ket hoa hoc / electron quyet dinh Mo-dun Young $E$, gioi han ben keo $\text{UTS}$, nang luong nut vo Griffith $\gamma_s$, he so ma sat $\mu$, va do nhot $\mu(T)$. Engine chi can dung truc tiep cac hang so nay trong phuong trinh Newton–Euler, Featherstone, Hertz, XPBD va Navier–Stokes.
+  - Chi can den Co hoc Luong tu neu ban mo phong **phan tu / hoa hoc luong tu (DFT, gap protein, ban dan nano < 10 nm, laser/quang tu)**.
+
+---
+
+## 10. Trang thai Cac Module Robot da Tich hop trong Core (`src/physics/robotics/`)
+
+1. **Xe / Banh xe Pacejka (`solvers/wheel.rs`)**: Da tich hop luc bam doc Pacejka $F_x(\kappa)$, can lan $C_{rr}$ theo dia hinh san, nhun lop Kelvin-Voigt va tuong tac nuoc. (Co the mo rong them xe 4 banh Ackermann + luc bam ngang $F_y(\alpha)$).
+2. **Drone 4 canh 6-DOF (`robotics/drone.rs`)**: Luc day $T_i = k_T \omega_i^2$, mo-men phan luc yaw, do tre motor, hieu ung mat dat Cheeseman–Bennett, cam bien IMU/Baro/GPS co nhieu (`sensors.rs`).
+3. **Ten lua 6-DOF & Robot 2 chan MicroDuck 14-DOF (`robotics/rocket.rs`, `robotics/duck_rocket.rs`)**: Multibody Featherstone 15 link / 14 khop ban le co gioi han mo-men Dynamixel XL330 (`0.96 N.m`), 4 dong co ten lua thuc (2 chan + 2 lung), dieu khien PID 14 khop + xoay `hip_roll` chong gio ngang + lai RC.

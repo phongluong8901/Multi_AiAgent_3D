@@ -3,6 +3,7 @@ import { toolNote } from './toolNotes';
  * Lazy-loaded MCP Control Center, Tool Playground & LLM Telemetry Dashboard.
  * Strictly zero emojis; uses clean inline SVGs.
  */
+import { toolSource } from '../../core/chatDiagnostics';
 import { invoke } from '@tauri-apps/api/core';
 
 import type { McpServerConfigEntry, PackCatalogSummary, PackExecResult, PackSkillEntry } from '../../core/types';
@@ -30,6 +31,8 @@ interface LlmTelemetrySnapshot {
 
 let modalEl: HTMLDivElement | null = null;
 let cachedTools: PackSkillEntry[] = [];
+let health: NonNullable<PackCatalogSummary['health_stats']> = {};
+let catalogVersion = 0;
 let indexedTools: string[] = [];
 
 function searchText(value: string) {
@@ -82,7 +85,7 @@ function ensureModal(): HTMLDivElement {
         <button id="mcc-tab-servers" type="button" style="padding:5px 10px;border-radius:7px;border:1px solid rgba(56,189,248,0.35);background:#0284c7;color:#fff;font-size:12px;font-weight:600;cursor:pointer;">MCP Servers</button>
         <button id="mcc-tab-playground" type="button" style="padding:5px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.22);background:rgba(30,41,59,0.7);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;">Tool Playground</button>
         <button id="mcc-tab-telemetry" type="button" style="padding:5px 10px;border-radius:7px;border:1px solid rgba(148,163,184,0.22);background:rgba(30,41,59,0.7);color:#cbd5e1;font-size:12px;font-weight:600;cursor:pointer;">LLM Telemetry</button>
-        <button id="mcc-btn-close" type="button" title="Đóng" style="margin-left:6px;width:28px;height:28px;border-radius:7px;border:1px solid rgba(148,163,184,0.25);background:rgba(30,41,59,0.75);color:#cbd5e1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">
+        <button id="mcc-btn-close" type="button" title="Về hội thoại" aria-label="Về hội thoại" style="margin-left:6px;width:28px;height:28px;border-radius:7px;border:1px solid rgba(148,163,184,0.25);background:rgba(30,41,59,0.75);color:#cbd5e1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
         </button>
       </div>
@@ -102,6 +105,8 @@ function ensureModal(): HTMLDivElement {
 
     <div id="mcc-pane-playground" style="flex:1;overflow:auto;padding:14px;display:none;flex-direction:column;gap:10px;">
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <select id="mcc-source" class="studio-input" aria-label="Loại công cụ" style="width:120px"><option value="">Tất cả</option><option>MCP</option><option>Skill</option></select>
+        <select id="mcc-sort" class="studio-input" aria-label="Sắp xếp" style="width:143px"><option value="normal">Theo danh mục</option><option value="slow">Chậm nhất</option><option value="error">Lỗi liên tiếp</option></select>
         <input id="mcc-pg-search" type="text" placeholder="Lọc tool MCP / Skill (vd: mcp_..., weather, finance)..." style="flex:1;min-width:220px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.85);color:#f1f5f9;font-size:12.5px;" />
         <select id="mcc-pg-select" style="flex:1.2;min-width:260px;padding:7px 10px;border-radius:8px;border:1px solid rgba(148,163,184,0.28);background:rgba(15,23,42,0.92);color:#f1f5f9;font-size:12.5px;"></select>
       </div>
@@ -139,11 +144,11 @@ function ensureModal(): HTMLDivElement {
     </div>
   `;
 
-  (document.getElementById('app-ui') || document.body).appendChild(el);
+  document.getElementById('dws-view-mcp')!.appendChild(el);
   modalEl = el;
 
   el.querySelector('#mcc-btn-close')?.addEventListener('click', () => {
-    el.style.display = 'none';
+    document.getElementById('dws-tab-btn-chat')?.click();
   });
   el.querySelector('#mcc-tab-servers')?.addEventListener('click', () => switchTab('servers'));
   el.querySelector('#mcc-tab-playground')?.addEventListener('click', () => switchTab('playground'));
@@ -171,6 +176,8 @@ function ensureModal(): HTMLDivElement {
     }
   });
 
+  el.querySelector('#mcc-sort')?.addEventListener('change', renderPlaygroundOptions);
+  el.querySelector('#mcc-source')?.addEventListener('change', renderPlaygroundOptions);
   el.querySelector('#mcc-pg-search')?.addEventListener('input', () => renderPlaygroundOptions());
   el.querySelector('#mcc-pg-select')?.addEventListener('change', () => updatePlaygroundDesc());
   el.querySelector('#mcc-pg-run')?.addEventListener('click', () => void runPlaygroundTool());
@@ -269,14 +276,18 @@ async function loadServersTab() {
 }
 
 async function loadPlaygroundTab() {
+  const version = ++catalogVersion;
   const status = ensureModal().querySelector('#mcc-pg-status');
   if (status) status.textContent = 'Đang tải danh mục…';
   try {
     const catalog = await invoke<PackCatalogSummary>('pack_get_catalog');
+    if (version !== catalogVersion) return;
+    health = catalog.health_stats ?? {};
     cachedTools = catalog.entries;
     indexedTools = cachedTools.map(t => searchText([t.tool_name, t.pack, t.description, toolNote(t.tool_name, t.pack, t.params)].join(' ')));
     if (status) status.textContent = '';
   } catch (error) {
+    if (version !== catalogVersion) return;
     cachedTools = [];
     indexedTools = [];
     if (status) status.textContent = '[ERROR] ' + String(error);
@@ -290,15 +301,25 @@ function renderPlaygroundOptions() {
   const sel = el.querySelector('#mcc-pg-select') as HTMLSelectElement | null;
   if (!sel) return;
   const words = searchText(q).split(/\s+/).filter(Boolean);
-  const matches = cachedTools.filter((_, index) => words.every(w => indexedTools[index].includes(w)));
+  const source = el.querySelector<HTMLSelectElement>('#mcc-source')?.value;
+  const matches = cachedTools.filter((entry, index) =>
+    (!source || source === toolSource(entry.tool_name, entry.pack)) &&
+    words.every(w => indexedTools[index].includes(w)));
+  const order = el.querySelector<HTMLSelectElement>('#mcc-sort')?.value;
+  if (order === 'slow' || order === 'error') {
+    const key = order === 'slow' ? 'avg_ms' : 'consecutive_failures';
+    matches.sort((a,b) => (health[b.tool_name]?.[key] ?? 0) - (health[a.tool_name]?.[key] ?? 0));
+  }
+  const exact = matches.findIndex(t => t.tool_name.toLowerCase() === q);
+  if (exact > 0) matches.unshift(...matches.splice(exact, 1));
   const filtered = matches.slice(0, 120);
   const count = el.querySelector('#mcc-pg-count');
   if (count) count.textContent = filtered.length < matches.length
     ? `Hiện ${filtered.length} / ${matches.length.toLocaleString('vi-VN')} kết quả · Gõ thêm để lọc`
     : `${matches.length} kết quả`;
-  const selected = sel.value;
+  const selected = order === 'normal' ? sel.value : '';
   sel.innerHTML = filtered
-    .map((t) => `<option value="${esc(t.tool_name)}">${esc(t.tool_name)}</option>`)
+    .map((t) => `<option value="${esc(t.tool_name)}">[${toolSource(t.tool_name, t.pack)}] ${esc(t.tool_name)}</option>`)
     .join('');
   if (filtered.some(item => item.tool_name.toLowerCase() === q)) {
     sel.value = filtered.find(item => item.tool_name.toLowerCase() === q)!.tool_name;
@@ -313,8 +334,12 @@ function updatePlaygroundDesc() {
   if (!sel || !descEl) return;
   const found = cachedTools.find((t) => t.tool_name === sel.value);
   const args = found?.params.map(p => p.name + (p.required ? '*' : '') + ' (' + p.param_type + ')');
+  const stats = found && health[found.tool_name];
+  const history = stats?.runs
+    ? `${stats.successes}/${stats.runs} thành công · TB ${Math.round(stats.avg_ms)} ms · ${stats.consecutive_failures} lỗi liên tiếp`
+    : 'Chưa có dữ liệu thực thi';
   descEl.textContent = found
-    ? `[${found.pack} · ${found.risk_level}] ${found.description}\n${toolNote(found.tool_name, found.pack, found.params)}\n${args?.length ? ' · ' + args.join(', ') : ''}`
+    ? `[${found.pack} · ${found.risk_level}] ${history} · ${found.description}\n${toolNote(found.tool_name, found.pack, found.params)}\n${args?.length ? ' · ' + args.join(', ') : ''}`
     : 'Không có công cụ phù hợp.';
 }
 
@@ -327,6 +352,8 @@ async function runPlaygroundTool() {
   if (!sel || !argsEl || !outEl) return;
   const toolName = sel.value;
   if (!toolName) return;
+  const entry = cachedTools.find(item => item.tool_name === toolName);
+  if (!entry) return;
   const argsJson = argsEl.value.trim() || '{}';
   try {
     const args = JSON.parse(argsJson);
@@ -341,6 +368,7 @@ async function runPlaygroundTool() {
     if (statusEl) statusEl.textContent = `[ERROR] JSON không hợp lệ: ${String(e)}`;
     return;
   }
+  if (entry.risk_level === 'high' && !window.confirm('Chạy công cụ rủi ro cao ' + toolName + ' với tham số đã nhập?')) return;
   const t0 = performance.now();
   const runButton = el.querySelector<HTMLButtonElement>('#mcc-pg-run');
   if (runButton?.disabled) return;
@@ -425,15 +453,19 @@ async function loadTelemetryTab() {
 export function openMcpControlCenter(initialTab: 'servers' | 'playground' | 'telemetry' = 'servers', tool?: string) {
   const el = ensureModal();
   const search = el.querySelector<HTMLInputElement>('#mcc-pg-search');
-  if (search && tool) search.value = tool;
+  if (search && tool) {
+    search.value = tool;
+    const filter = el.querySelector<HTMLSelectElement>('#mcc-source');
+    if (filter) filter.value = '';
+  }
   el.style.display = 'flex';
   switchTab(initialTab);
 }
 
 export function closeMcpControlCenter() {
-  if (modalEl) modalEl.style.display = 'none';
+  if (isMcpControlCenterOpen()) document.getElementById('dws-tab-btn-chat')?.click();
 }
 
 export function isMcpControlCenterOpen(): boolean {
-  return Boolean(modalEl && modalEl.style.display !== 'none');
+  return Boolean(modalEl?.getClientRects().length);
 }

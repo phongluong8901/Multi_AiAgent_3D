@@ -1,5 +1,170 @@
 use rapier3d::prelude::*;
 
+/// Loại bề mặt địa hình mặt sàn (tác động thật đến ma sát μ, độ nảy e, cản lăn C_rr,
+/// mô-đun Hertz E, giảm chấn nền mềm & thủy động lực học khi ngập nước).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GroundSurface {
+    /// Sàn bê tông / đá studio tiêu chuẩn (E = 30 GPa, μ = 0.78)
+    Concrete,
+    /// Sàn ngập nước nông toàn sân (độ sâu 0.24 m, Ác-si-mét + lực cản thủy động lực)
+    ShallowWater,
+    /// Sàn băng / dầu cực trơn (μ = 0.06, cản lăn gần 0)
+    SlipperyIce,
+    /// Sàn cỏ tự nhiên mềm (C_rr cao, hấp thụ nảy mạnh, ứng suất Hertz thấp)
+    GrassTurf,
+    /// Sàn cát / bùn mềm lún (hấp thụ va chạm tối đa, cản lăn & giảm chấn nhớt cao)
+    SandMud,
+    /// Nhựa đường ướt mưa (μ = 0.36, kiểm thử trượt bánh xe Pacejka)
+    WetAsphalt,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct SurfacePhysicsSpec {
+    pub friction: Real,
+    pub restitution: Real,
+    pub rolling_resistance_crr: Real,
+    pub youngs_modulus_pa: Real,
+    pub poisson_ratio: Real,
+    pub surface_damping: Real,
+    pub water_depth_m: Real,
+    pub water_density_kg_m3: Real,
+    pub water_viscosity_pa_s: Real,
+    pub wheel_grip_mu: Real,
+}
+
+impl GroundSurface {
+    pub const ALL: [GroundSurface; 6] = [
+        GroundSurface::Concrete,
+        GroundSurface::ShallowWater,
+        GroundSurface::SlipperyIce,
+        GroundSurface::GrassTurf,
+        GroundSurface::SandMud,
+        GroundSurface::WetAsphalt,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            GroundSurface::Concrete => "Bê tông chuẩn",
+            GroundSurface::ShallowWater => "Sàn Nước (24cm)",
+            GroundSurface::SlipperyIce => "Sàn Trơn (Băng)",
+            GroundSurface::GrassTurf => "Sàn Cỏ mềm",
+            GroundSurface::SandMud => "Sàn Cát / Bùn",
+            GroundSurface::WetAsphalt => "Nhựa ướt",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            GroundSurface::Concrete => "Bê tông",
+            GroundSurface::ShallowWater => "Sàn nước",
+            GroundSurface::SlipperyIce => "Sàn trơn",
+            GroundSurface::GrassTurf => "Sàn cỏ",
+            GroundSurface::SandMud => "Cát/Bùn",
+            GroundSurface::WetAsphalt => "Nhựa ướt",
+        }
+    }
+
+    pub fn desc(&self) -> &'static str {
+        match self {
+            GroundSurface::Concrete => {
+                "Sàn cứng E=30 GPa, ma sát cao μ=0.78 — thủy tinh rơi mạnh sẽ vỡ theo ứng suất Hertz"
+            }
+            GroundSurface::ShallowWater => {
+                "Ngập nước 24 cm toàn sân: lực đẩy Ác-si-mét (vật nhẹ nổi, vật nặng chìm) + cản thủy động lực"
+            }
+            GroundSurface::SlipperyIce => {
+                "Mặt băng trơn μ=0.06, C_rr=0.002 — bóng trượt dài, bánh xe quay trơn, robot dễ trượt chân"
+            }
+            GroundSurface::GrassTurf => {
+                "Thảm cỏ mềm E=18 MPa, C_rr=0.058 — giảm nảy mạnh, bảo vệ thủy tinh giảm ứng suất Hertz"
+            }
+            GroundSurface::SandMud => {
+                "Cát/bùn mềm E=8 MPa, e=0.14, C_rr=0.115 — hấp thụ gần hết động năng nảy và cản lăn rất lớn"
+            }
+            GroundSurface::WetAsphalt => {
+                "Đường nhựa ướt mưa μ=0.36 — kiểm thử độ bám Pacejka & phanh trượt"
+            }
+        }
+    }
+
+    pub fn spec(&self) -> SurfacePhysicsSpec {
+        match self {
+            GroundSurface::Concrete => SurfacePhysicsSpec {
+                friction: 0.78,
+                restitution: 0.85,
+                rolling_resistance_crr: 0.014,
+                youngs_modulus_pa: 30.0e9,
+                poisson_ratio: 0.20,
+                surface_damping: 0.0,
+                water_depth_m: 0.0,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 1.00,
+            },
+            GroundSurface::ShallowWater => SurfacePhysicsSpec {
+                friction: 0.28,
+                restitution: 0.38,
+                rolling_resistance_crr: 0.042,
+                youngs_modulus_pa: 15.0e9,
+                poisson_ratio: 0.25,
+                surface_damping: 0.4,
+                water_depth_m: 0.24,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 0.42,
+            },
+            GroundSurface::SlipperyIce => SurfacePhysicsSpec {
+                friction: 0.06,
+                restitution: 0.72,
+                rolling_resistance_crr: 0.002,
+                youngs_modulus_pa: 9.0e9,
+                poisson_ratio: 0.33,
+                surface_damping: 0.0,
+                water_depth_m: 0.0,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 0.14,
+            },
+            GroundSurface::GrassTurf => SurfacePhysicsSpec {
+                friction: 0.68,
+                restitution: 0.34,
+                rolling_resistance_crr: 0.058,
+                youngs_modulus_pa: 18.0e6,
+                poisson_ratio: 0.40,
+                surface_damping: 2.6,
+                water_depth_m: 0.0,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 0.60,
+            },
+            GroundSurface::SandMud => SurfacePhysicsSpec {
+                friction: 0.52,
+                restitution: 0.14,
+                rolling_resistance_crr: 0.115,
+                youngs_modulus_pa: 8.0e6,
+                poisson_ratio: 0.35,
+                surface_damping: 6.4,
+                water_depth_m: 0.0,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 0.46,
+            },
+            GroundSurface::WetAsphalt => SurfacePhysicsSpec {
+                friction: 0.36,
+                restitution: 0.68,
+                rolling_resistance_crr: 0.020,
+                youngs_modulus_pa: 12.0e9,
+                poisson_ratio: 0.30,
+                surface_damping: 0.15,
+                water_depth_m: 0.0,
+                water_density_kg_m3: 1000.0,
+                water_viscosity_pa_s: 1.002e-3,
+                wheel_grip_mu: 0.52,
+            },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MapPreset {
     FlatGround,
@@ -75,6 +240,7 @@ impl WindFlowMode {
     }
 }
 
+#[derive(Clone)]
 pub struct Environment {
     pub gravity: Vector<Real>,
     /// Mật độ không khí tham chiếu ở 20°C, mực mặt đất (kg/m^3)
@@ -96,7 +262,9 @@ pub struct Environment {
     /// Bán kính lõi xoáy Rankine (m)
     pub vortex_radius: Real,
 
-    /// Tính chất đàn hồi mặt sàn (bê tông mặc định: E = 30 GPa, nu = 0.20)
+    /// Loại địa hình bề mặt sàn hiện tại (Bê tông / Nước / Trơn băng / Cỏ / Cát bùn / Nhựa ướt)
+    pub ground_surface: GroundSurface,
+    /// Tính chất đàn hồi mặt sàn (tự cập nhật theo `ground_surface`; bê tông mặc định: E = 30 GPa, nu = 0.20)
     pub ground_youngs_modulus: Real,
     pub ground_poisson_ratio: Real,
 
@@ -122,6 +290,7 @@ impl Environment {
             vortex_center: vector![2.2, 0.0, 0.0],
             vortex_strength: 11.0,
             vortex_radius: 1.8,
+            ground_surface: GroundSurface::Concrete,
             ground_youngs_modulus: 30.0e9,
             ground_poisson_ratio: 0.20,
             enable_gravity: true,
@@ -131,6 +300,13 @@ impl Environment {
             enable_buoyancy: true,
             enable_friction: true,
         }
+    }
+
+    pub fn apply_surface_material(&mut self, surface: GroundSurface) {
+        let spec = surface.spec();
+        self.ground_surface = surface;
+        self.ground_youngs_modulus = spec.youngs_modulus_pa;
+        self.ground_poisson_ratio = spec.poisson_ratio;
     }
 
     pub fn effective_gravity(&self) -> Vector<Real> {

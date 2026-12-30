@@ -433,7 +433,7 @@ export function computeActivePhysicsSummary(onWindowSurface?: boolean): ActivePh
   const { windMps, windKmh } = getLiveWeatherWindMps();
 
   // Can skating fast generate enough aero/rotor lift to take off from the taskbar?
-  const canRunwayTakeoff = hasRollers && (hasWings || (hasCopter && hasBackJetpack));
+  const canRunwayTakeoff = hasRollers && (hasCopter || hasRocket);
 
   // Classify emergent physics combo cleanly
   let comboId: PhysicsComboId = 'bare_onnx';
@@ -458,8 +458,8 @@ export function computeActivePhysicsSummary(onWindowSurface?: boolean): ActivePh
     comboDesc = 'Cất cánh đứng & đốt hãm hạ cánh chuẩn Newton bằng 2 bàn chân';
   } else if (hasRollers && hasWings) {
     comboId = 'roller_wing_takeoff';
-    comboLabel = 'Đường Băng Patin + Cánh (Trượt Cất Cánh)';
-    comboDesc = 'Trượt nhanh trên taskbar trơn tạo lực nâng khí động học L ~ v² để tách bánh bay lên!';
+    comboLabel = 'Patin và cánh hãm rơi';
+    comboDesc = 'Patin để di chuyển trên mặt đất. Cánh chỉ hỗ trợ hạ cánh.';
   } else if (hasRollers && hasBackJetpack && hasCopter) {
     comboId = 'copter_jet_low_skim';
     comboLabel = 'Patin + Chong Chóng + Tên Lửa Lưng';
@@ -638,11 +638,7 @@ export function stepGroundAccessoryDynamics(
     summary.hasBackJetpack &&
     hasFuel &&
     (dyn.groundBoostActive || (isWalking && (summary.hasRollers || dyn.backJetThrottle > 0.1)));
-  const wantWingRunway =
-    summary.hasWings &&
-    hasBat &&
-    summary.hasRollers &&
-    (dyn.groundBoostActive || isWalking);
+  const wantWingRunway = false;
   const wantCopterAssist =
     summary.hasCopter && hasBat && summary.hasRollers && (dyn.groundBoostActive || isWalking);
 

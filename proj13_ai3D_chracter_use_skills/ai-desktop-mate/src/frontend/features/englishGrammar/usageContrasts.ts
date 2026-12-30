@@ -1,3 +1,4 @@
+import {trackByTitle} from './deepStudy';
 import { everydayContrasts } from './everydayContrasts';
 import type { GrammarLessonItem, GrammarQuizItem } from './types';
 
@@ -153,6 +154,17 @@ export const vocabularyLessons:GrammarLessonItem[]=[...legacyRows,...everydayCon
 // Giữ nguyên các chỉ số cũ để tiến độ đã lưu vẫn trỏ đúng câu.
 export function comparisonDrills(entry:Comparison): GrammarQuizItem[] {
   const {left,right,why,exception}=entry;
+  const unit=trackByTitle.get(entry.scope||'');
+  if(unit){
+    // Hai vế có thể đều đúng. Đối chiếu riêng với lỗi đã biên soạn.
+    const [, , , , , , , ,bad,reason]=unit.pairs[0];
+    return [
+      {prompt:unit.title+' · Sửa câu · '+left.en.replace(left.focus,bad),
+        options:[left.en,left.en.replace(left.focus,bad)],answerIndex:0,explanationVi:reason},
+      {prompt:unit.title+' · Cụm nào xuất hiện trong câu “'+right.en.replace(right.focus,'______')+'” theo mẫu '+unit.pairs[0][3]+'?',
+        options:[bad===right.focus?left.focus:bad,right.focus],answerIndex:1,explanationVi:why+' '+exception}
+    ];
+  }
   const questions:GrammarQuizItem[]=[];
   if(left.vi!==right.vi) {
     for(const [i,current] of [left,right].entries()) {

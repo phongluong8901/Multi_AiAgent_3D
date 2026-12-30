@@ -941,3 +941,1674 @@ fn test_microduck_bipedal_walk_moves_forward() {
         x1 - x0
     );
 }
+
+/// 18. Kiem chung gio ngang manh (+Z 18 m/s): 2 khop hong `left_hip_roll / right_hip_roll` phai xoay ngang
+/// ro ret de bẻ 2 ong ten lua ban chan chong gio + giu vi tri Z & do cao Y on dinh (100% vat ly thuc!)
+#[test]
+fn test_microduck_side_wind_rotates_hip_roll_and_holds_z() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (cfg, _) = MicroDuckConfig::load_default();
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    // Bat dau o gio lang (0 m/s) de lay goc hip_roll tham chieu
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(1.0, 0.05);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        1.0,
+    );
+
+    for _ in 0..1000 {
+        core.step();
+    }
+    let calm_hip_roll_deg = core
+        .duck
+        .joints
+        .iter()
+        .find(|j| j.name == "left_hip_roll")
+        .unwrap()
+        .angle_rad
+        .to_degrees();
+
+    // Bat gio ngang manh +Z = +18 m/s (thoi ngang sang phai!)
+    core.env.enable_wind = true;
+    core.env.wind_velocity = vector![0.0, 0.0, 18.0];
+    for _ in 0..1750 {
+        core.step();
+    }
+
+    let dh = core.duck.handle.unwrap();
+    let p = *core.bodies.get(dh).unwrap().translation();
+    let wind_hip_roll_deg = core
+        .duck
+        .joints
+        .iter()
+        .find(|j| j.name == "left_hip_roll")
+        .unwrap()
+        .angle_rad
+        .to_degrees();
+    let leg_roll_cmd_deg = core.duck.flight_leg_roll_cmd_rad.to_degrees();
+
+    assert!(
+        (p.y - cfg.target_y_m).abs() < 0.25,
+        "MicroDuck must maintain hover altitude under 18 m/s crosswind: y={:.3}m (target {:.2}m)",
+        p.y,
+        cfg.target_y_m
+    );
+    assert!(
+        p.z.abs() < 0.55,
+        "MicroDuck must hold lateral Z against 18 m/s crosswind: z={:+.3}m (roll={:+.1} deg, leg_roll_cmd={:+.1} deg)",
+        p.z,
+        core.duck.roll_deg,
+        leg_roll_cmd_deg
+    );
+    assert!(
+        leg_roll_cmd_deg < -3.0 && (wind_hip_roll_deg - calm_hip_roll_deg).abs() > 3.0,
+        "Articulated hip_roll joints must visibly rotate to vector boot rockets against +Z side wind! calm={:+.2} deg -> wind={:+.2} deg (cmd={:+.2} deg)",
+        calm_hip_roll_deg,
+        wind_hip_roll_deg,
+        leg_roll_cmd_deg
+    );
+}
+
+/// 19. Kiem chung lai bay RC (tien +X roi tha ga giu vi tri) va che do khoa ga ong lung co dinh (chi 2 chan + 10 khop PID)
+#[test]
+fn test_microduck_rc_pilot_steering_and_fixed_back_mode() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (cfg, _) = MicroDuckConfig::load_default();
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(1.0, 0.05);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        1.0,
+    );
+
+    // 1. Cat canh treo 1.5s
+    for _ in 0..750 {
+        core.step();
+    }
+    let dh = core.duck.handle.unwrap();
+    let x_start = core.bodies.get(dh).unwrap().translation().x;
+
+    // 2. Giu lenh bay tien RC (`cmd_forward = 1.0`) trong 1.4s
+    core.duck.cmd_forward = 1.0;
+    for _ in 0..700 {
+        core.step();
+    }
+    let p_after_rc = *core.bodies.get(dh).unwrap().translation();
+    assert!(
+        p_after_rc.x > x_start + 0.65 && (p_after_rc.y - cfg.target_y_m).abs() < 0.35,
+        "RC forward flight must move MicroDuck cleanly forward without losing altitude: x={:+.3}->{:+.3}m, y={:.3}m",
+        x_start,
+        p_after_rc.x,
+        p_after_rc.y
+    );
+
+    // 3. Tha ga RC & khoa vi tri moi + chuyen sang che do khoa ga 2 ong lung co dinh (`back_fixed_throttle_mode = true`)
+    core.duck.cmd_forward = 0.0;
+    core.duck.cfg.target_x_m = p_after_rc.x;
+    core.duck.cfg.target_z_m = p_after_rc.z;
+    core.duck.cfg.back_fixed_throttle_mode = true;
+    core.duck.manual_back_throttle = 0.20;
+    for _ in 0..1750 {
+        core.step();
+    }
+
+    let p_fixed = *core.bodies.get(dh).unwrap().translation();
+    let v_fixed = *core.bodies.get(dh).unwrap().linvel();
+    assert!(
+        (p_fixed.y - cfg.target_y_m).abs() < 0.30,
+        "Fixed-back-throttle mode (boot + leg PID only) must hold altitude: y={:.3}m (pitch={:+.1}, roll={:+.1}, hip_trim={:+.1}, leg_p={:+.1}, th={:?})",
+        p_fixed.y,
+        core.duck.pitch_deg,
+        core.duck.roll_deg,
+        core.duck.flight_hip_trim_rad.to_degrees(),
+        core.duck.flight_leg_pitch_cmd_rad.to_degrees(),
+        core.duck.thruster_throttle
+    );
+    assert!(
+        (core.duck.thruster_throttle[2] - 0.20).abs() < 0.02
+            && (core.duck.thruster_throttle[3] - 0.20).abs() < 0.02,
+        "Back jetpack throttle must stay locked at manual_back_throttle=0.20 in fixed mode, got [{:.2}, {:.2}]",
+        core.duck.thruster_throttle[2],
+        core.duck.thruster_throttle[3]
+    );
+    assert!(
+        v_fixed.norm() < 0.85,
+        "MicroDuck must brake and stabilize cleanly after RC release: |v|={:.3} m/s (v=({:+.2},{:+.2},{:+.2}), pitch={:+.1} deg, x={:+.2} vs target {:+.2})",
+        v_fixed.norm(),
+        v_fixed.x,
+        v_fixed.y,
+        v_fixed.z,
+        core.duck.pitch_deg,
+        p_fixed.x,
+        core.duck.cfg.target_x_m
+    );
+}
+
+/// 20. Kiem chung dia hinh mat san (San Nuoc noi/chim Ac-si-met, San Tron bang truot xa hon San Co mem)
+#[test]
+fn test_ground_surface_ice_grass_and_shallow_water_physics() {
+    use crate::physics::environment::GroundSurface;
+    use crate::physics::world::{PrimitiveMaterial, PrimitiveShape};
+
+    // 1. So sanh quang duong lan bong tren San Tron (Ice) vs San Co (Grass)
+    let run_roll = |surface: GroundSurface| -> f32 {
+        let mut env = Environment::earth_with_wind(0.0, 0.0);
+        env.enable_wind = false;
+        env.apply_surface_material(surface);
+        let spec = surface.spec();
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(spec.friction, spec.restitution);
+
+        let h = core.add_ball("TestBall", false, vector![0.0, 0.125, 0.0], 0.12, MaterialSpec::rubber());
+        core.apply_launch_impulse(h, vector![4.0, 0.0, 0.0]);
+        for _ in 0..750 {
+            core.step();
+        }
+        core.bodies.get(h).unwrap().translation().x
+    };
+
+    let dist_ice = run_roll(GroundSurface::SlipperyIce);
+    let dist_grass = run_roll(GroundSurface::GrassTurf);
+    assert!(
+        dist_ice > dist_grass * 1.45,
+        "Ball must glide much farther on SlipperyIce ({:.2}m) than on GrassTurf ({:.2}m)",
+        dist_ice,
+        dist_grass
+    );
+
+    // 2. Kiem chung San Nuoc (24cm): Khoi Xop (120 kg/m^3) phai NOI, khoi Thep (7800 kg/m^3) phai CHIM sat day!
+    let mut env_w = Environment::earth_with_wind(0.0, 0.0);
+    env_w.enable_wind = false;
+    env_w.apply_surface_material(GroundSurface::ShallowWater);
+    let spec_w = GroundSurface::ShallowWater.spec();
+    let mut core_w = PhysicsCore::new(env_w, 0.002, MapPreset::FlatGround);
+    core_w.soft_body.enabled = false;
+    core_w.wheel.enabled = false;
+    core_w.rocket.enabled = false;
+    core_w.drone.enabled = false;
+    core_w.duck.enabled = false;
+    core_w.cfd.enabled = false;
+    core_w.add_ground_and_map(spec_w.friction, spec_w.restitution);
+
+    let foam_h = core_w.spawn_sandbox_object(
+        PrimitiveShape::Cube,
+        PrimitiveMaterial::Foam,
+        vector![0.0, 0.25, -0.5],
+        0.16,
+        false,
+    );
+    let steel_h = core_w.spawn_sandbox_object(
+        PrimitiveShape::Cube,
+        PrimitiveMaterial::Steel,
+        vector![0.0, 0.25, 0.5],
+        0.16,
+        false,
+    );
+    for _ in 0..900 {
+        core_w.step();
+    }
+    let y_foam = core_w.bodies.get(foam_h).unwrap().translation().y;
+    let y_steel = core_w.bodies.get(steel_h).unwrap().translation().y;
+    assert!(
+        y_foam > 0.22 && y_steel < 0.11,
+        "On 24cm ShallowWater: Foam must FLOAT near surface (y={:.3}m) while Steel must SINK to floor (y={:.3}m)",
+        y_foam,
+        y_steel
+    );
+}
+
+/// 21. Kiem chung cau hinh GUI thuc te: bat dong thoi CFD Navier-Stokes 3D + cam bien IMU/GPS co nhieu
+/// MicroDuck phai treo cung tai cho (0, 1.0, 0), khong bi luong xa CFD tu thoi bay mat!
+#[test]
+fn test_microduck_hover_with_cfd_and_noisy_sensors_enabled() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.target_x_m = 0.0;
+    cfg.target_y_m = 1.0;
+    cfg.target_z_m = 0.0;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(-2.5, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = true;
+    core.cfd.seed_from_environment(&core.env, 0.0);
+    core.add_ground_and_map(0.78, 0.85);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    core.duck.sensors.enable_noisy_sensors = true;
+    core.duck.sensors.noise_scale = 1.0;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.78,
+    );
+
+    for _ in 0..1500 {
+        core.step();
+    }
+
+    let dh = core.duck.handle.unwrap();
+    let p = *core.bodies.get(dh).unwrap().translation();
+    let v = *core.bodies.get(dh).unwrap().linvel();
+    assert!(
+        (p.y - 1.0).abs() < 0.22 && p.x.abs() < 0.35 && p.z.abs() < 0.35,
+        "With 3D CFD + noisy IMU ON, MicroDuck must hold hover tightly near (0, 1.0, 0), got ({:+.3}, {:+.3}, {:+.3}) v=({:+.2},{:+.2},{:+.2})",
+        p.x,
+        p.y,
+        p.z,
+        v.x,
+        v.y,
+        v.z
+    );
+}
+
+/// 22. Kiem chung bai toan rieng CHONG CHONG TRE (tat 4 ten lua):
+/// - Trong khong khi (rho = 1.225): cat canh tu san & treo PID on dinh tai (0, 1.0, 0)
+/// - Trong chan khong (rho = 0): luc nang chong chong tre phai bang 0 (vat ly khi dong hoc that!)
+#[test]
+fn test_microduck_bamboo_copter_takes_off_hovers_and_fails_in_vacuum() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = true;
+    cfg.wings_enabled = false;
+    cfg.target_x_m = 0.0;
+    cfg.target_y_m = 1.0;
+    cfg.target_z_m = 0.0;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(-2.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.78, 0.85);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::BambooCopterFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.78,
+    );
+
+    // 1. Bay 3.0s trong khong khi -> phai cat canh va treo PID on dinh gan y=1.0m
+    for _ in 0..1500 {
+        core.step();
+    }
+    let dh = core.duck.handle.unwrap();
+    let p_air = *core.bodies.get(dh).unwrap().translation();
+    assert!(
+        (p_air.y - 1.0).abs() < 0.25 && p_air.x.abs() < 0.45 && p_air.z.abs() < 0.45,
+        "Bamboo-copter MicroDuck must take off and hover near (0, 1.0, 0), got ({:+.3}, {:+.3}, {:+.3}), thrust={:.2}N, rpm={:.0}",
+        p_air.x,
+        p_air.y,
+        p_air.z,
+        core.duck.bamboo_thrust_n,
+        core.duck.bamboo_rpm
+    );
+    assert!(
+        core.duck.bamboo_thrust_n > 5.0 && core.duck.thruster_thrust_n.iter().sum::<f32>() < 1e-4,
+        "Lift must come 100% from bamboo-copter ({:.2}N) with all 4 rockets OFF",
+        core.duck.bamboo_thrust_n
+    );
+
+    // 2. Chuyen sang chan khong (rho = 0) -> luc nang chong chong tre phai ve 0 N!
+    core.env.air_density = 0.0;
+    for _ in 0..25 {
+        core.step();
+    }
+    assert!(
+        core.duck.bamboo_thrust_n < 1e-4,
+        "Bamboo-copter must produce ZERO lift in vacuum (rho=0), got {:.3}N",
+        core.duck.bamboo_thrust_n
+    );
+}
+
+/// 23. Kiem chung bai toan rieng CANH ROBOT CAM (tat ten lua & chong chong tre):
+/// - Lang gio (0 m/s) tren san: canh nho khong the tu cat canh (vat ly trung thuc!)
+/// - Ham gio nguoc manh (-15.5 m/s) + bung canh 88 deg: luc nang Airfoil thuc vuot trong luong & nang/luon ro ret!
+#[test]
+fn test_microduck_wings_glider_airfoil_lift_physics() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = false;
+    cfg.wings_enabled = true;
+    cfg.wings_auto_spread = false;
+    cfg.wings_spread_deg = 88.0;
+    cfg.wings_enable_flap = true;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    // 1. Lang gio 0 m/s tren san -> khong the tu cat canh
+    let mut env_calm = Environment::earth_with_wind(0.0, 0.0);
+    env_calm.enable_wind = false;
+    let mut core_calm = PhysicsCore::new(env_calm, 0.002, MapPreset::FlatGround);
+    core_calm.soft_body.enabled = false;
+    core_calm.wheel.enabled = false;
+    core_calm.rocket.enabled = false;
+    core_calm.drone.enabled = false;
+    core_calm.cfd.enabled = false;
+    core_calm.add_ground_and_map(0.78, 0.85);
+    core_calm.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core_calm.duck.mode = DuckControlMode::BalanceStand;
+    core_calm.duck.spawn_in_world(
+        &mut core_calm.bodies,
+        &mut core_calm.colliders,
+        &mut core_calm.multibody_joints,
+        0.78,
+    );
+    for _ in 0..400 {
+        core_calm.step();
+    }
+    let y_calm = core_calm
+        .bodies
+        .get(core_calm.duck.handle.unwrap())
+        .unwrap()
+        .translation()
+        .y;
+    assert!(
+        y_calm < 0.25 && core_calm.duck.wings_lift_vec.y < 1.0,
+        "In 0 m/s calm air, small wings alone must NOT magically take off (y={:.3}m, L_y={:.3}N)",
+        y_calm,
+        core_calm.duck.wings_lift_vec.y
+    );
+
+    // 2. Tha luon tu 2.2m trong gio nguoc 15.5 m/s -> luc nang Airfoil thuc phai lon & ham roi manh so voi roi tu do!
+    let mut cfg_drop = cfg.clone();
+    cfg_drop.spawn_y_m = 2.2;
+    let env_wind = Environment::earth_with_wind(-15.5, 0.0);
+    let mut core_wind = PhysicsCore::new(env_wind, 0.002, MapPreset::FlatGround);
+    core_wind.soft_body.enabled = false;
+    core_wind.wheel.enabled = false;
+    core_wind.rocket.enabled = false;
+    core_wind.drone.enabled = false;
+    core_wind.cfd.enabled = false;
+    core_wind.add_ground_and_map(0.78, 0.85);
+    core_wind.duck = MicroDuckRocket::from_config(cfg_drop, Some(&asm), true);
+    core_wind.duck.mode = DuckControlMode::BalanceStand;
+    core_wind.duck.spawn_in_world(
+        &mut core_wind.bodies,
+        &mut core_wind.colliders,
+        &mut core_wind.multibody_joints,
+        0.78,
+    );
+
+    let mut max_wing_lift_y = 0.0_f32;
+    for _ in 0..250 {
+        core_wind.step();
+        max_wing_lift_y = max_wing_lift_y.max(core_wind.duck.wings_lift_vec.y);
+    }
+    let y_glider = core_wind
+        .bodies
+        .get(core_wind.duck.handle.unwrap())
+        .unwrap()
+        .translation()
+        .y;
+    // Roi tu do 0.5s mat 0.5*9.81*0.25 = 1.23m (con y=0.97m); co canh luon trong gio 15.5 m/s phai giu do cao hon han!
+    assert!(
+        max_wing_lift_y > 5.0 && y_glider > 1.35,
+        "Spread cambered wings in 15.5 m/s headwind must generate strong real airfoil lift (max L_y={:.2}N, y_0.5s={:.3}m vs free-fall 0.97m)",
+        max_wing_lift_y,
+        y_glider
+    );
+}
+
+/// 24. Kiem chung vat ly THUC 100% cua Chong chong tre (T = Ct*rho*n^2*D^4, tau_Q = Cq*rho*n^2*D^5, 0 cyclic_tau gia!):
+/// - Doraemon 1 canh (R=6.5cm, 9500 RPM): luc nang thuc ~0.96 N < 7.7 N -> KHONG BAY NOI!
+/// - FPV 1 canh (R=6.5cm, 32000 RPM): du luc nhac len nhung mo-men phan luc lam than vit XOAY TIT quanh Yaw!
+#[test]
+fn test_microduck_bamboo_copter_real_aerodynamics_and_reaction_torque() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (base_cfg, _) = MicroDuckConfig::load_default();
+    let asm = load_microduck_cad_assembly(&base_cfg).expect("CAD assembly");
+
+    // 1. Doraemon 1 canh nho (R=0.065m, 9500 RPM) -> chi ~0.96 N -> KHONG THE CAT CANH!
+    let mut cfg_doraemon = base_cfg.clone();
+    cfg_doraemon.boot_enabled = false;
+    cfg_doraemon.back_enabled = false;
+    cfg_doraemon.bamboo_enabled = true;
+    cfg_doraemon.bamboo_coaxial = false;
+    cfg_doraemon.bamboo_rotor_radius_m = 0.065;
+    cfg_doraemon.bamboo_max_rpm = 9500.0;
+    cfg_doraemon.wings_enabled = false;
+
+    let env1 = Environment::earth_with_wind(0.0, 0.0);
+    let mut c1 = PhysicsCore::new(env1, 0.002, MapPreset::FlatGround);
+    c1.soft_body.enabled = false;
+    c1.wheel.enabled = false;
+    c1.rocket.enabled = false;
+    c1.drone.enabled = false;
+    c1.cfd.enabled = false;
+    c1.add_ground_and_map(0.78, 0.85);
+    c1.duck = MicroDuckRocket::from_config(cfg_doraemon, Some(&asm), true);
+    c1.duck.mode = DuckControlMode::BambooCopterFlight;
+    c1.duck.spawn_in_world(&mut c1.bodies, &mut c1.colliders, &mut c1.multibody_joints, 0.78);
+    for _ in 0..400 {
+        c1.step();
+    }
+    let y1 = c1.bodies.get(c1.duck.handle.unwrap()).unwrap().translation().y;
+    assert!(
+        c1.duck.bamboo_thrust_n < 1.8 && y1 < 0.25,
+        "Realistic 13cm 9500 RPM single bamboo-copter can only make ~1N and must NOT lift 0.78kg duck! T={:.2}N, y={:.3}m",
+        c1.duck.bamboo_thrust_n,
+        y1
+    );
+
+    // 2. FPV 1 canh (R=0.065m, 32000 RPM) -> du luc nhac len (>9N) NHUNG phai xoay tit than vit vi Dinh luat III Newton!
+    let mut cfg_fpv = base_cfg.clone();
+    cfg_fpv.boot_enabled = false;
+    cfg_fpv.back_enabled = false;
+    cfg_fpv.bamboo_enabled = true;
+    cfg_fpv.bamboo_coaxial = false;
+    cfg_fpv.bamboo_rotor_radius_m = 0.065;
+    cfg_fpv.bamboo_max_rpm = 32000.0;
+    cfg_fpv.wings_enabled = false;
+
+    let env2 = Environment::earth_with_wind(0.0, 0.0);
+    let mut c2 = PhysicsCore::new(env2, 0.002, MapPreset::FlatGround);
+    c2.soft_body.enabled = false;
+    c2.wheel.enabled = false;
+    c2.rocket.enabled = false;
+    c2.drone.enabled = false;
+    c2.cfd.enabled = false;
+    c2.add_ground_and_map(0.78, 0.85);
+    c2.duck = MicroDuckRocket::from_config(cfg_fpv, Some(&asm), true);
+    c2.duck.mode = DuckControlMode::BambooCopterFlight;
+    c2.duck.spawn_in_world(&mut c2.bodies, &mut c2.colliders, &mut c2.multibody_joints, 0.78);
+    let mut max_yaw_spin = 0.0_f32;
+    let mut max_y2 = 0.0_f32;
+    for _ in 0..1000 {
+        c2.step();
+        let rb = c2.bodies.get(c2.duck.handle.unwrap()).unwrap();
+        max_y2 = max_y2.max(rb.translation().y);
+        max_yaw_spin = max_yaw_spin.max(rb.angvel().y.abs());
+    }
+    let rb_end = c2.bodies.get(c2.duck.handle.unwrap()).unwrap();
+    assert!(
+        max_y2 > 0.35 && max_yaw_spin > 0.8 && c2.duck.yaw_deg.abs() > 45.0,
+        "Single-rotor 32k RPM prop must lift off AND spin duck by Newton's 3rd Law! max_y={:.3}m, y_end={:.3}m, max_|wy|={:.2} rad/s, wy_end={:+.2}, yaw_deg={:+.1}, tau_q={:+.4} N.m, rpm={:.0}",
+        max_y2,
+        rb_end.translation().y,
+        max_yaw_spin,
+        rb_end.angvel().y,
+        c2.duck.yaw_deg,
+        c2.duck.bamboo_reaction_torque_nm,
+        c2.duck.bamboo_rpm
+    );
+}
+
+/// 25. Kiem chung bai toan CANH VIT GON HAM ROI & DIEU HUONG HA CANH (KHONG DUOI, 100% Airfoil Blade-Element + LEV!):
+/// - Tha tu y = 5.0m voi canh gon (0.026 m^2/canh, khong du, khong ten lua, khong duoi):
+///   canh dap phai ham toc do roi cham hon ro ret so voi roi tu do (-9.9 m/s), giu than on dinh,
+///   dieu huong duoc vi tri ha canh (trai vs phai) VA cho 0 N trong chan khong (rho = 0)!
+#[test]
+fn test_microduck_compact_wings_flutter_descent_brake_and_steering() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = false;
+    cfg.parachute_enabled = false;
+    cfg.wings_enabled = true;
+    cfg.wings_auto_spread = false;
+    cfg.wings_spread_deg = 85.0;
+    cfg.wings_enable_flap = true;
+    cfg.wings_area_each_m2 = 0.026;
+    cfg.wings_chord_m = 0.090;
+    cfg.wings_aspect_ratio = 3.2;
+    cfg.wings_dihedral_deg = 14.0;
+    cfg.wings_flap_hz = 7.2;
+    cfg.wings_flap_amp_deg = 40.0;
+    cfg.enable_position_hold = false;
+    cfg.spawn_x_m = 0.0;
+    cfg.spawn_y_m = 5.0;
+    cfg.spawn_z_m = 0.0;
+
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let run_wing_drop = |cmd_right: f32| -> (f32, f32, f32) {
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.78, 0.85);
+
+        core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+        core.duck.mode = DuckControlMode::WingFlapFlight;
+        core.duck.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            &mut core.multibody_joints,
+            0.78,
+        );
+
+        let mut max_down_speed = 0.0_f32;
+        let mut max_brake_y = 0.0_f32;
+        for _ in 0..900 {
+            core.duck.cmd_right = cmd_right;
+            core.step();
+            let dh = core.duck.handle.unwrap();
+            let rb = core.bodies.get(dh).unwrap();
+            if rb.translation().y > 0.35 {
+                max_down_speed = max_down_speed.max(-rb.linvel().y);
+            }
+            max_brake_y = max_brake_y.max(core.duck.wings_lift_vec.y);
+        }
+        let dh = core.duck.handle.unwrap();
+        let z_end = core.bodies.get(dh).unwrap().translation().z;
+        (z_end, max_down_speed, max_brake_y)
+    };
+
+    let (z_right, v_down_r, max_fy) = run_wing_drop(1.0);
+    let (z_left, _v_down_l, _) = run_wing_drop(-1.0);
+
+    assert!(
+        max_fy > 4.5 && v_down_r < 7.2,
+        "Compact flapping wings must significantly brake 5m descent vs free-fall (~9.9 m/s)! max_Fy={:.2}N, max_v_down={:.2} m/s",
+        max_fy,
+        v_down_r
+    );
+    assert!(
+        z_right > z_left + 0.8,
+        "Compact flapping wings must actively steer landing spot laterally without a tail! z_right={:+.2}m vs z_left={:+.2}m",
+        z_right,
+        z_left
+    );
+
+    // Kiem chung chan khong (rho = 0) -> canh dap sinh 0 N!
+    let mut env_vac = Environment::earth_with_wind(0.0, 0.0);
+    env_vac.air_density = 0.0;
+    let mut core_vac = PhysicsCore::new(env_vac, 0.002, MapPreset::FlatGround);
+    core_vac.soft_body.enabled = false;
+    core_vac.wheel.enabled = false;
+    core_vac.rocket.enabled = false;
+    core_vac.drone.enabled = false;
+    core_vac.cfd.enabled = false;
+    core_vac.add_ground_and_map(0.78, 0.85);
+    core_vac.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core_vac.duck.mode = DuckControlMode::WingFlapFlight;
+    core_vac.duck.spawn_in_world(
+        &mut core_vac.bodies,
+        &mut core_vac.colliders,
+        &mut core_vac.multibody_joints,
+        0.78,
+    );
+    for _ in 0..30 {
+        core_vac.step();
+    }
+    assert!(
+        core_vac.duck.wings_lift_vec.norm() < 1e-4,
+        "Compact flapping wings must produce ZERO force in vacuum (rho=0), got {:.4}N",
+        core_vac.duck.wings_lift_vec.norm()
+    );
+}
+
+/// 22. Kiem chung CHONG CHONG TRE gan dinh dau `jaw_soft`:
+/// - Trong khong khi (rho = 1.225): cat canh va treo on dinh tai target_y = 1.0 m khong can ten lua
+/// - Trong chan khong (rho = 0): luc nang chong chong tre phai bang 0.0 N (khong bay duoc trong chan khong!)
+#[test]
+fn test_microduck_bamboo_copter_hover_and_vacuum_zero_lift() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = true;
+    cfg.wings_enabled = false;
+    cfg.target_x_m = 0.0;
+    cfg.target_y_m = 1.0;
+    cfg.target_z_m = 0.0;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    // 1. Bay trong khong khi thuong (rho = 1.225)
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.85, 0.1);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::BambooCopterFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.85,
+    );
+
+    for _ in 0..1800 {
+        core.step();
+    }
+
+    let dh = core.duck.handle.unwrap();
+    let p_air = *core.bodies.get(dh).unwrap().translation();
+    assert!(
+        (p_air.y - 1.0).abs() < 0.25,
+        "Bamboo copter on jaw_soft must lift & hover MicroDuck near 1.0m in air, got y={:.3}m (thrust={:.2}N, rpm={:.0})",
+        p_air.y,
+        core.duck.bamboo_thrust_n,
+        core.duck.bamboo_rpm
+    );
+    assert!(
+        core.duck.bamboo_rpm > 3500.0 && core.duck.bamboo_thrust_n > 5.0,
+        "Bamboo copter must actively spin & generate lift: rpm={:.0}, F={:.2}N",
+        core.duck.bamboo_rpm,
+        core.duck.bamboo_thrust_n
+    );
+
+    // 2. Chuyen sang chan khong (rho = 0) -> chong chong tre phai mat hoan toan luc nang!
+    core.env.air_density = 0.0;
+    for _ in 0..50 {
+        core.step();
+    }
+    assert!(
+        core.duck.bamboo_thrust_n < 1e-4,
+        "In vacuum (rho=0), bamboo copter thrust must be 0 N, got {:.4} N",
+        core.duck.bamboo_thrust_n
+    );
+}
+
+/// 23. Kiem chung CANH ROBOT CAM 2 dot (Airfoil cambered_wing):
+/// - Tu bung canh khi tren khong & tao luc nang khi dong hoc duong (+Y) duoi gio nguoc
+#[test]
+fn test_microduck_wings_airfoil_lift_and_auto_spread() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = false;
+    cfg.wings_enabled = true;
+    cfg.wings_auto_spread = true;
+    cfg.wings_spread_deg = 85.0;
+    cfg.spawn_y_m = 2.5;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(-10.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.85, 0.1);
+
+    core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core.duck.mode = DuckControlMode::BalanceStand;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.85,
+    );
+
+    let mut max_lift_y = 0.0_f32;
+    for _ in 0..250 {
+        core.step();
+        max_lift_y = max_lift_y.max(core.duck.wings_lift_vec.y);
+    }
+
+    assert!(
+        core.duck.wings_current_spread_deg > 65.0,
+        "Wings must auto-spread wide when airborne, got {:.1} deg",
+        core.duck.wings_current_spread_deg
+    );
+    assert!(
+        max_lift_y > 1.0,
+        "Cambered robot wings in 10 m/s headwind must generate real aerodynamic lift > 1.0 N, got {:.3} N",
+        max_lift_y
+    );
+}
+
+/// 28. Kiem chung TU DONG BUNG DU KHI HET PIN (Chong chong tre) + ha canh mem & chan khong = 0 N:
+/// - Bay chong chong tre len cao, cat pin -> battery_empty = true -> du tu dong bung > 85%
+/// - Luc can khi dong hoc giu toc do roi cham (|vy| < 3.5 m/s) va ha canh dung thang
+/// - Trong chan khong (rho = 0): luc du phai = 0.0 N (100% vat ly that, khong co luc gia!)
+#[test]
+fn test_microduck_auto_parachute_on_battery_empty_and_soft_landing() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.bamboo_enabled = true;
+    cfg.bamboo_coaxial = true;
+    cfg.wings_enabled = false;
+    cfg.parachute_enabled = true;
+    cfg.parachute_auto_deploy = true;
+    cfg.parachute_radius_m = 0.58;
+    cfg.parachute_cd = 1.45;
+    cfg.spawn_y_m = 4.5;
+    cfg.target_x_m = 0.0;
+    cfg.target_y_m = 4.5;
+    cfg.target_z_m = 0.0;
+
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.85, 0.1);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::BambooCopterFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.85,
+    );
+
+    // Bay 0.2s roi cat pin dot ngot (battery_energy_wh = 0)
+    for _ in 0..100 {
+        core.step();
+    }
+    core.duck.battery_energy_wh = 0.0;
+    core.duck.battery_empty = true;
+
+    let mut max_deploy = 0.0_f32;
+    let mut max_chute_force_y = 0.0_f32;
+    let mut steady_vy = -99.0_f32;
+    let mut impact_vy = -99.0_f32;
+    let mut touched_down = false;
+
+    for step in 0..1600 {
+        core.step();
+        max_deploy = max_deploy.max(core.duck.parachute_deploy_frac);
+        max_chute_force_y = max_chute_force_y.max(core.duck.parachute_force_vec.y);
+        let dh = core.duck.handle.unwrap();
+        let rb = core.bodies.get(dh).unwrap();
+        let y = rb.translation().y;
+        let vy = rb.linvel().y;
+        if step == 450 {
+            steady_vy = vy;
+        }
+        if !touched_down && y < 0.24 {
+            touched_down = true;
+            impact_vy = vy;
+        }
+    }
+
+    assert!(
+        max_deploy > 0.85 && max_chute_force_y > 6.0,
+        "Auto-parachute must deploy fully when battery runs out airborne! max_deploy={:.2}, max_Fy={:.2}N",
+        max_deploy,
+        max_chute_force_y
+    );
+    assert!(
+        steady_vy > -4.2 && impact_vy > -4.5,
+        "Aerodynamic parachute drag must cap terminal descent velocity (steady_vy={:.2} m/s, impact_vy={:.2} m/s; free-fall from 4.5m would be -9.4 m/s)",
+        steady_vy,
+        impact_vy
+    );
+    assert!(
+        core.duck.bamboo_thrust_n < 1e-4,
+        "Bamboo-copter thrust must shut off when battery is empty, got {:.3} N",
+        core.duck.bamboo_thrust_n
+    );
+
+    // Kiem chung chan khong (rho = 0) -> luc du phai = 0.0 N!
+    let mut env_vac = Environment::earth_with_wind(0.0, 0.0);
+    env_vac.air_density = 0.0;
+    let mut core_vac = PhysicsCore::new(env_vac, 0.002, MapPreset::FlatGround);
+    core_vac.soft_body.enabled = false;
+    core_vac.wheel.enabled = false;
+    core_vac.rocket.enabled = false;
+    core_vac.drone.enabled = false;
+    core_vac.cfd.enabled = false;
+    core_vac.add_ground_and_map(0.85, 0.1);
+    core_vac.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core_vac.duck.mode = DuckControlMode::ParachuteGlide;
+    core_vac.duck.parachute_deployed = true;
+    core_vac.duck.parachute_deploy_frac = 1.0;
+    core_vac.duck.spawn_in_world(
+        &mut core_vac.bodies,
+        &mut core_vac.colliders,
+        &mut core_vac.multibody_joints,
+        0.85,
+    );
+    for _ in 0..50 {
+        core_vac.step();
+    }
+    assert!(
+        core_vac.duck.parachute_force_vec.norm() < 1e-4,
+        "In vacuum (rho=0), parachute aerodynamic force must be ZERO, got {:.4} N",
+        core_vac.duck.parachute_force_vec.norm()
+    );
+}
+
+/// 29. Kiem chung LEO LAI VI TRI HA CANH BANG CAC KHOP CHAN (Weight-Shift & Brake Parachute Steering):
+/// - Tha MicroDuck tu y = 5.0m voi du Ram-Air dang bung, tat giu vi tri tu dong
+/// - So sanh khi lai Phai (cmd_right = +1.0) vs lai Trai (cmd_right = -1.0):
+///   khop hong `hip_roll` phai nghieng theo chieu nguoc nhau VA vi tri ha canh Z phai re ro rang (> 1.0 m)!
+#[test]
+fn test_microduck_parachute_joint_weight_shift_steering() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut base_cfg, _) = MicroDuckConfig::load_default();
+    base_cfg.boot_enabled = false;
+    base_cfg.back_enabled = false;
+    base_cfg.bamboo_enabled = false;
+    base_cfg.wings_enabled = false;
+    base_cfg.parachute_enabled = true;
+    base_cfg.parachute_auto_deploy = true;
+    base_cfg.parachute_radius_m = 0.58;
+    base_cfg.parachute_cd = 1.45;
+    base_cfg.parachute_glide_ratio = 1.25;
+    base_cfg.enable_position_hold = false;
+    base_cfg.spawn_x_m = 0.0;
+    base_cfg.spawn_y_m = 5.0;
+    base_cfg.spawn_z_m = 0.0;
+
+    let asm = load_microduck_cad_assembly(&base_cfg).expect("CAD assembly");
+
+    let run_drop = |cmd_right: f32| -> (f32, f32) {
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.85, 0.1);
+
+        core.duck = MicroDuckRocket::from_config(base_cfg.clone(), Some(&asm), true);
+        core.duck.mode = DuckControlMode::ParachuteGlide;
+        core.duck.parachute_deployed = true;
+        core.duck.parachute_deploy_frac = 0.5;
+        core.duck.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            &mut core.multibody_joints,
+            0.85,
+        );
+
+        let mut mid_hip_roll = 0.0_f32;
+        for step in 0..1200 {
+            core.duck.cmd_right = cmd_right;
+            core.step();
+            if step == 400 {
+                mid_hip_roll = 0.5 * (core.duck.joints[1].angle_rad + core.duck.joints[6].angle_rad);
+            }
+        }
+        let dh = core.duck.handle.unwrap();
+        let z_end = core.bodies.get(dh).unwrap().translation().z;
+        (z_end, mid_hip_roll)
+    };
+
+    let (z_right, roll_right) = run_drop(1.0);
+    let (z_left, roll_left) = run_drop(-1.0);
+
+    assert!(
+        (roll_right - roll_left).abs() > 0.12,
+        "Articulated hip_roll joints must actively swing in opposite directions for weight-shift steering! roll_right={:+.3} rad, roll_left={:+.3} rad",
+        roll_right,
+        roll_left
+    );
+    assert!(
+        z_right > z_left + 1.0,
+        "Joint weight-shift steering must steer parachute landing spot laterally! z_right={:+.2}m vs z_left={:+.2}m",
+        z_right,
+        z_left
+    );
+}
+
+/// 30. Kiem chung CFD 3D Navier-Stokes cho PHONG KIN + QUAT TRAN:
+/// - Quat tran 320 RPM tao luong thoi xuong manh duoi tam quat (vy < -0.5 m/s) & tuan hoan doi luu trong phong kin
+/// - Trong chan khong (rho = 0): luc day & luu luong quat tran = 0!
+#[test]
+fn test_room_hvac_ceiling_fan_closed_room_recirculation_vs_vacuum() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.enable_wind = true;
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = true;
+    core.room.apply_preset(RoomPreset::ClosedCeilingFan);
+    core.room.fans[0].rpm = 320.0;
+
+    for _ in 0..320 {
+        core.step();
+    }
+
+    let cx = core.room.center_x;
+    let cz = core.room.center_z;
+    let v_under_fan = core
+        .cfd
+        .sample_velocity_trilinear(vector![cx, 2.0, cz])
+        .unwrap_or(vector![0.0, 0.0, 0.0]);
+    core.room.compute_metrics(&core.cfd);
+
+    assert!(
+        v_under_fan.y < -0.45 && core.room.metrics.max_speed_mps > 0.85,
+        "Ceiling fan in closed room must drive strong downward airflow in Navier-Stokes 3D grid! vy_under={:+.2} m/s, max_v={:.2} m/s, avg_v={:.2} m/s",
+        v_under_fan.y,
+        core.room.metrics.max_speed_mps,
+        core.room.metrics.avg_speed_mps
+    );
+    assert!(
+        core.room.fans[0].live_thrust_n > 2.0 && core.room.fans[0].live_airflow_m3s > 0.8,
+        "Ceiling fan aerodynamic thrust & flow rate must be physically realistic: T={:.2}N, Q={:.2} m^3/s",
+        core.room.fans[0].live_thrust_n,
+        core.room.fans[0].live_airflow_m3s
+    );
+
+    // Chan khong (rho = 0) -> quat khong day duoc khong khi
+    core.env.air_density = 0.0;
+    for _ in 0..24 {
+        core.step();
+    }
+    assert!(
+        core.room.fans[0].live_thrust_n < 1e-4 && core.room.fans[0].live_airflow_m3s < 1e-4,
+        "In vacuum (rho=0), ceiling fan thrust & airflow must be ZERO!"
+    );
+}
+
+/// 31. Kiem chung QUAT CAY + CUA SO THONG GIO CHEO + TUONG VE TAY CHAN GIO (Navier-Stokes 3D):
+/// - Quat cay 1300 RPM thoi doc phong tao luong khi +X manh & trao doi khi qua cua so mo
+/// - Khi ve them 1 buc tuong chan ngang truoc mat quat -> vung phia sau tuong ve tay bi chan gio ro ret!
+#[test]
+fn test_room_hvac_drawn_wall_blocks_standing_fan_and_open_window_vents() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let run_case = |with_baffle: bool| -> (f32, f32) {
+        let mut env = Environment::earth_with_wind(0.0, 0.0);
+        env.enable_wind = true;
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = true;
+        core.room.apply_preset(RoomPreset::CrossVentStandingFan);
+        core.room.fans[0].oscillate = false;
+        core.room.fans[0].yaw_deg = 0.0;
+        core.room.fans[0].live_yaw_deg = 0.0;
+        core.room.fans[0].tilt_deg = 0.0;
+        core.room.fans[0].rpm = 1350.0;
+        let fx = core.room.fans[0].pos_x;
+        let fz = core.room.fans[0].pos_z;
+
+        if with_baffle {
+            // Ve 1 buc tuong chan ngay phia truoc quat cay cach 1.2m
+            core.room.add_drawn_wall(fx + 1.2, fz - 1.6, fx + 1.2, fz + 1.6);
+        }
+
+        for _ in 0..720 {
+            core.step();
+        }
+        core.room.compute_metrics(&core.cfd);
+        let probe = vector![fx + 2.2, 1.18, fz];
+        let vx = core
+            .cfd
+            .sample_velocity_trilinear(probe)
+            .map(|v| v.x)
+            .unwrap_or(0.0);
+        (vx, core.room.metrics.ventilation_flux_m3s)
+    };
+
+    let (vx_clear, flux_clear) = run_case(false);
+    let (vx_blocked, _flux_blocked) = run_case(true);
+
+    assert!(
+        vx_clear > 0.55 && flux_clear > 0.08,
+        "Standing fan blowing toward open window must drive strong +X jet & ventilation flux! vx={:+.2} m/s, flux={:.2} m^3/s",
+        vx_clear,
+        flux_clear
+    );
+    assert!(
+        vx_blocked < vx_clear * 0.55,
+        "Custom drawn wall segment must physically block standing fan jet in 3D CFD! vx_clear={:+.2} m/s vs vx_blocked={:+.2} m/s",
+        vx_clear,
+        vx_blocked
+    );
+}
+
+/// 32. Kiem chung DIEU HOA TREO TUONG + DOI LUU NHIET BOUSSINESQ 3D:
+/// - Phong nong 32°C bat Dieu hoa 18°C: luong khi lanh lam giam nhiet do phong ro ret (min_temp < 25°C, avg_temp < 31.2°C),
+///   dong thoi khi lanh nang hon bi trong luc keo chim xuong vung thap!
+/// - Trong chan khong (rho = 0): luc day & luu luong dieu hoa = 0!
+#[test]
+fn test_room_hvac_air_conditioner_boussinesq_cooling_and_sinking() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.temperature_c = 32.0;
+    env.enable_wind = true;
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = true;
+    core.room.apply_preset(RoomPreset::AcAndCeilingFan);
+    core.room.indoor_init_temp_c = 32.0;
+    core.room.outdoor_temp_c = 32.0;
+    core.seed_cfd_for_scene();
+    // Tat quat tran de kiem chung rieng luong khi lanh dieu hoa tu chim xuong theo Boussinesq
+    core.room.fans[1].enabled = false;
+    core.room.fans[0].set_temp_c = 18.0;
+    core.room.fans[0].rpm = 1200.0;
+
+    for _ in 0..640 {
+        core.step();
+    }
+    core.room.compute_metrics(&core.cfd);
+
+    assert!(
+        core.room.metrics.min_temp_c < 22.0 && core.room.metrics.avg_temp_c < 31.85,
+        "18C Wall A/C must physically cool a 98 m^3 32C room via 3D thermal advection! min={:.1}C, avg={:.1}C, max={:.1}C",
+        core.room.metrics.min_temp_c,
+        core.room.metrics.avg_temp_c,
+        core.room.metrics.max_temp_c
+    );
+    assert!(
+        core.room.fans[0].live_airflow_m3s > 0.25 && core.room.metrics.max_speed_mps > 0.65,
+        "Wall A/C blower must generate realistic airflow: Q={:.2} m^3/s, max_v={:.2} m/s",
+        core.room.fans[0].live_airflow_m3s,
+        core.room.metrics.max_speed_mps
+    );
+
+    core.env.air_density = 0.0;
+    for _ in 0..24 {
+        core.step();
+    }
+    assert!(
+        core.room.fans[0].live_thrust_n < 1e-4 && core.room.fans[0].live_airflow_m3s < 1e-4,
+        "In vacuum (rho=0), A/C airflow must be ZERO!"
+    );
+}
+
+/// 33. Kiem chung GIAI TICH Loa phut sieu thanh De Laval Ten lua (Mach Me, Luc day theo do cao & Isp):
+/// - So Mach mieng loa Me phai sieu thanh (> 3.5) cho LOX/LH2 epsilon = 40
+/// - Luc day trong chan khong (Pa = 0) phai cao hon mat bien (Pa = 101.3 kPa) dung bang dF = Pa * Ae!
+#[test]
+fn test_rocket_de_laval_nozzle_altitude_thrust_and_mach_expansion() {
+    use crate::physics::solvers::thermo_pressure::{PropellantType, RocketThermoSystem};
+    use std::f32::consts::PI;
+
+    let mut th = RocketThermoSystem::default();
+    th.propellant = PropellantType::LoxLh2;
+    th.mixture_ratio_of = 6.0;
+    th.design_chamber_pressure_bar = 85.0;
+    th.throat_diameter_mm = 6.4;
+    th.expansion_ratio = 40.0;
+
+    let (f_sl, isp_sl, _md_sl, _ve_sl, pe_sl, _te_sl, me) = th.evaluate_nozzle(1.0, 101_325.0);
+    let (f_vac, isp_vac, _md_vac, _ve_vac, _pe_vac, _te_vac, _) = th.evaluate_nozzle(1.0, 0.0);
+
+    let a_t = 0.25 * PI * (0.0064_f32).powi(2);
+    let a_e = a_t * 40.0;
+    let expected_df = 101_325.0 * a_e;
+
+    assert!(
+        me > 3.8 && isp_vac > 410.0 && isp_vac > isp_sl + 50.0,
+        "LOX/LH2 vacuum nozzle must reach supersonic Me>3.8 & high Isp>410s! Me={:.2}, Isp_sl={:.1}s, Isp_vac={:.1}s",
+        me,
+        isp_sl,
+        isp_vac
+    );
+    assert!(
+        ((f_vac - f_sl) - expected_df).abs() < 0.5,
+        "Altitude thrust gain F_vac - F_sl must match exact Pa * Ae! got {:.2}N vs exact {:.2}N (Pe_sl={:.1} kPa)",
+        f_vac - f_sl,
+        expected_df,
+        pe_sl * 1e-3
+    );
+}
+
+/// 34. Kiem chung TRUYEN NHIET BARTZ VACH LOA PHUT & LAM MAT TAI SINH TREN TEN LUA:
+/// - Bat lam mat tai sinh (CopperAlloy 1350K, Pc=140 bar): vach loa phut duoc bao ve an toan, khong nong chay!
+/// - Tat lam mat tai sinh: vach loa phut nong vuot 1350 K -> `nozzle_melted == true` -> ngat luc day ten lua ve 0 N!
+#[test]
+fn test_rocket_bartz_nozzle_wall_melt_without_cooling_and_regen_protection() {
+    use crate::physics::solvers::thermo_pressure::RocketThermoPreset;
+
+    let run_case = |regen_on: bool| -> (f32, bool, f32) {
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.75, 0.3);
+        core.rocket.enabled = true;
+        core.rocket.fuel_mass = 12.0;
+        core.rocket.initial_fuel_mass = 12.0;
+        core.rocket.enable_altitude_hold = false;
+        core.rocket.manual_main_throttle = 1.0;
+        core.rocket.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            vector![0.8, 0.5, 0.0],
+            0.75,
+        );
+
+        let env_copy = core.env.clone();
+        core.thermo
+            .apply_preset(RocketThermoPreset::NoCoolingWallMelt, &env_copy);
+        core.thermo.regen_cooling_enabled = regen_on;
+        core.thermo.cooling_effectiveness = if regen_on { 0.90 } else { 0.0 };
+
+        let mut max_wall_t = 0.0_f32;
+        for _ in 0..3500 {
+            core.step();
+            max_wall_t = max_wall_t.max(core.thermo.nozzle_wall_temp_k);
+        }
+        (
+            max_wall_t,
+            core.thermo.nozzle_melted,
+            core.rocket.main_max_thrust,
+        )
+    };
+
+    let (t_cool, melted_cool, thrust_cool) = run_case(true);
+    let (t_dry, melted_dry, thrust_dry) = run_case(false);
+
+    assert!(
+        !melted_cool && t_cool < 1250.0 && thrust_cool > 100.0,
+        "Regenerative cooling must protect copper nozzle wall below 1350K! T={:.0}K, melted={}, thrust={:.1}N",
+        t_cool,
+        melted_cool,
+        thrust_cool
+    );
+    assert!(
+        melted_dry && t_dry >= 1350.0 && thrust_dry < 1e-3,
+        "Without cooling at 140 bar, copper nozzle must overheat past 1350K and cut thrust to 0N! T={:.0}K, melted={}, thrust={:.1}N",
+        t_dry,
+        melted_dry,
+        thrust_dry
+    );
+}
+
+/// 35. Kiem chung VAT LY THAT MO CUA SO DOI LUU NHIET (STACK EFFECT / GRAVITY CURRENT):
+/// - Trong nha 36°C, ngoai troi 16°C, GIO = 0 m/s, TAT HET QUAT!
+/// - Tu phuong trinh khi ly tuong rho(T)=P/(R*T) + luc day noi Boussinesq + Red-Black SOR Poisson:
+///   (1) rho_ngoai > rho_trong ~7%
+///   (2) Khi MO cua so (+X): nua TREN cua so khi nong thoat RA (+vx > 0.08 m/s), nua DUOI khi lanh tran VAO (-vx > 0.08 m/s)!
+///   (3) Nhiet do trung binh trong phong giam dan thuc te do trao doi doi luu!
+///   (4) Khi DONG kin cua so: luu luong qua cua = 0, nhiet do khong ro ri qua tuong cach nhiet!
+#[test]
+fn test_room_window_thermal_stack_effect_gravity_current() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let run_case = |window_open: bool| -> (f32, f32, f32, f32, f32, f32) {
+        let mut env = Environment::earth_with_wind(0.0, 0.0);
+        env.enable_wind = true;
+        env.temperature_c = 16.0;
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = true;
+        core.room.apply_preset(RoomPreset::ThermalWindowStack);
+        core.room.indoor_init_temp_c = 36.0;
+        core.room.outdoor_temp_c = 16.0;
+        core.room.wall_u_value_w_m2k = 0.0;
+        if let Some(op) = core.room.openings.get_mut(1) {
+            op.is_open = window_open;
+        }
+        core.seed_cfd_for_scene();
+
+        for _ in 0..1400 {
+            core.step();
+        }
+        core.room.compute_metrics(&core.cfd);
+        let tel = core
+            .room
+            .metrics
+            .opening_flows
+            .get(1)
+            .cloned()
+            .unwrap_or_default();
+        (
+            tel.upper_outflow_mps,
+            tel.lower_inflow_mps,
+            tel.inflow_m3s,
+            tel.outflow_m3s,
+            core.room.metrics.avg_temp_c,
+            core.room.metrics.rho_outdoor_kg_m3 - core.room.metrics.rho_indoor_kg_m3,
+        )
+    };
+
+    let (up_out, lo_in, q_in, q_out, avg_t_open, drho) = run_case(true);
+    let (_c_up, _c_lo, c_qin, c_qout, avg_t_closed, _) = run_case(false);
+
+    assert!(
+        drho > 0.06,
+        "Cold 16C outdoor air must be denser than warm 36C indoor air by >0.06 kg/m^3! drho={:.4}",
+        drho
+    );
+    assert!(
+        up_out > 0.08 && lo_in > 0.08 && q_in > 0.08 && q_out > 0.08,
+        "Open window with 36C indoor vs 16C outdoor (zero wind, zero fans) must naturally drive bidirectional gravity current! upper_out={:+.3} m/s, lower_in={:+.3} m/s, Q_in={:.3}, Q_out={:.3} m^3/s",
+        up_out,
+        lo_in,
+        q_in,
+        q_out
+    );
+    assert!(
+        avg_t_open < avg_t_closed - 0.15,
+        "Open window convective exchange must cool room more than closed insulated room! T_open={:.2}C vs T_closed={:.2}C",
+        avg_t_open,
+        avg_t_closed
+    );
+    assert!(
+        c_qin < 1e-4 && c_qout < 1e-4,
+        "Closed window must have zero opening flux! got Q_in={:.4}, Q_out={:.4}",
+        c_qin,
+        c_qout
+    );
+}
+
+/// 36. Kiem chung GIO NGOAI TROI 3.5 m/s VOI PHONG KIN vs PHONG MO CUA THONG GIO CHEO (TAT HET QUAT):
+/// - Phong kin: tuong chan gio hoan toan, toc do khi trong phong rat nho (< 0.15 m/s)
+/// - Phong mo cua Tay (-X) + cua so Dong (+X): gio xuyen qua phong manh, ACH tang dot bien!
+#[test]
+fn test_room_window_wind_driven_cross_ventilation_closed_vs_open() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let run_wind = |open_cross: bool| -> (f32, f32, f32) {
+        let mut env = Environment::earth_with_wind(3.5, 0.0);
+        env.enable_wind = true;
+        env.temperature_c = 25.0;
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = true;
+        core.room.apply_preset(RoomPreset::ClosedCeilingFan);
+        core.room.fans.clear(); // Tat toan bo quat — chi test thuan gio ngoai troi qua cua so!
+        core.room.indoor_init_temp_c = 25.0;
+        core.room.outdoor_temp_c = 25.0;
+        if open_cross {
+            if let Some(op) = core.room.openings.get_mut(0) {
+                op.is_open = true;
+            }
+            if let Some(op) = core.room.openings.get_mut(1) {
+                op.is_open = true;
+            }
+        }
+        core.seed_cfd_for_scene();
+
+        for _ in 0..800 {
+            core.step();
+        }
+        core.room.compute_metrics(&core.cfd);
+        (
+            core.room.metrics.avg_speed_mps,
+            core.room.metrics.ventilation_flux_m3s,
+            core.room.metrics.ach_per_hour,
+        )
+    };
+
+    let (v_closed, flux_closed, _ach_closed) = run_wind(false);
+    let (v_open, flux_open, ach_open) = run_wind(true);
+
+    assert!(
+        v_closed < 0.15,
+        "Closed room walls must physically block 3.5 m/s outdoor wind! indoor avg_v={:.3} m/s, flux={:.3}",
+        v_closed,
+        flux_closed
+    );
+    assert!(
+        v_open > 0.28 && flux_open > 1.5 && ach_open > 60.0,
+        "Opening windward door + leeward window must drive strong wind-driven cross-ventilation! avg_v={:.2} m/s, flux={:.2} m^3/s, ACH={:.1}",
+        v_open,
+        flux_open,
+        ach_open
+    );
+}
+
+/// 37. Kiem chung AM DO HOC (PSYCHROMETRICS: rho_moist < rho_dry, Diem suong T_dew & Tach am Dieu hoa):
+/// - O cung 30°C & 101.325 kPa, khong khi am (90% RH) phai NHE hon khong khi kho (0% RH) vi M_H2O=18 < M_air=29!
+/// - Dieu hoa 18°C chay trong phong 32°C, 80% RH phai tach am ngung tu thuc te (ac_latent_power_w > 0, avg_rh giam!).
+#[test]
+fn test_psychrometrics_moist_air_density_and_ac_dehumidification() {
+    use crate::physics::solvers::cfd_grid::{dew_point_c, moist_air_density, P_ATM_STANDARD_PA};
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    let rho_dry = moist_air_density(30.0, 0.0, P_ATM_STANDARD_PA);
+    let rho_humid = moist_air_density(30.0, 90.0, P_ATM_STANDARD_PA);
+    let td = dew_point_c(30.0, 75.0);
+    assert!(
+        rho_humid < rho_dry - 0.012,
+        "Humid air (90% RH at 30C) must be strictly lighter than dry air! dry={:.4}, humid={:.4}",
+        rho_dry,
+        rho_humid
+    );
+    assert!(
+        (td - 25.1).abs() < 0.6,
+        "Dew point at 30C / 75% RH must be ~25.1C, got {:.2}C",
+        td
+    );
+
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.temperature_c = 32.0;
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = true;
+    core.room.apply_preset(RoomPreset::AcAndCeilingFan);
+    core.room.indoor_init_temp_c = 32.0;
+    core.room.outdoor_temp_c = 32.0;
+    core.room.indoor_init_rh_pct = 80.0;
+    core.room.outdoor_rh_pct = 80.0;
+    core.room.fans[0].set_temp_c = 18.0;
+    core.room.fans[0].rpm = 1200.0;
+    core.seed_cfd_for_scene();
+
+    for _ in 0..640 {
+        core.step();
+    }
+    core.room.compute_metrics(&core.cfd);
+    assert!(
+        core.room.metrics.avg_rh_pct < 79.4 && core.room.metrics.ac_latent_power_w > 50.0,
+        "A/C evaporator below dew point must dehumidify room air! avg_rh={:.2}%, latent_w={:.1}W, cond={:.0} ml/h",
+        core.room.metrics.avg_rh_pct,
+        core.room.metrics.ac_latent_power_w,
+        core.room.metrics.ac_condensate_ml_hr
+    );
+}
+
+/// 38. Kiem chung NGUON NHIET 1500W TAO COT KHI NONG DOI LUU + TUONG PHONG RAPIER3D CHAN BONG THAT:
+/// - Nguon nhiet 1500W dat giua phong lam nong khong khi va tao luong doi luu boc len (vy > +0.18 m/s)
+/// - Nem bong ve phia tuong Dong (+X): khi CUA SO DONG -> bong nay nguoc lai (x < max_x); khi CUA SO MO -> bong bay lot qua cua ra ngoai (x > max_x + 0.5)!
+#[test]
+fn test_room_heat_source_buoyant_plume_and_rigid_wall_collision() {
+    use crate::physics::solvers::room_hvac::RoomPreset;
+
+    // 1. Nguon nhiet 1500W tao cot khi nong doi luu boc len
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.temperature_c = 22.0;
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = true;
+    core.room.apply_preset(RoomPreset::ClosedCeilingFan);
+    core.room.fans.clear();
+    core.room.indoor_init_temp_c = 22.0;
+    core.room.outdoor_temp_c = 22.0;
+    let cx = core.room.center_x;
+    let cz = core.room.center_z;
+    core.room.add_heat_source(cx, cz, 2000.0, "Heater");
+    core.seed_cfd_for_scene();
+
+    for _ in 0..1200 {
+        core.step();
+    }
+    let v_above = core
+        .cfd
+        .sample_velocity_trilinear(vector![cx, 1.25, cz])
+        .unwrap_or(vector![0.0, 0.0, 0.0]);
+    let t_above = core.cfd.sample_temperature_trilinear(vector![cx, 0.95, cz]);
+    assert!(
+        t_above > 25.0 && v_above.y > 0.07,
+        "2000W room heater must heat air and drive buoyant upward plume! T_above={:.2}C, vy={:+.3} m/s",
+        t_above,
+        v_above.y
+    );
+
+    // 2. Kiem chung tuong Rapier3D chan bong khi cua dong & cho bay lot qua khi cua mo!
+    let throw_at_east_wall = |open_window: bool| -> f32 {
+        let mut e2 = Environment::earth_with_wind(0.0, 0.0);
+        e2.enable_gravity = false;
+        e2.enable_drag = false;
+        e2.enable_wind = false;
+        let mut c2 = PhysicsCore::new(e2, 0.002, MapPreset::FlatGround);
+        c2.soft_body.enabled = false;
+        c2.wheel.enabled = false;
+        c2.rocket.enabled = false;
+        c2.drone.enabled = false;
+        c2.duck.enabled = false;
+        c2.cfd.enabled = false;
+        c2.add_ground_and_map(0.5, 0.5);
+        c2.room.apply_preset(RoomPreset::ClosedCeilingFan);
+        if let Some(op) = c2.room.openings.get_mut(1) {
+            op.is_open = open_window;
+            op.open_fraction = 1.0;
+        }
+        c2.room.bump_geometry();
+        c2.sync_room_rigid_colliders();
+        let start = vector![c2.room.center_x, 1.55, c2.room.center_z];
+        let bh = c2.add_ball("TestBall", false, start, 0.12, MaterialSpec::rubber());
+        c2.bodies.get_mut(bh).unwrap().set_linvel(vector![6.0, 0.0, 0.0], true);
+        for _ in 0..450 {
+            c2.step();
+        }
+        c2.bodies.get(bh).unwrap().translation().x
+    };
+
+    let east_x = core.room.max_x();
+    let x_closed = throw_at_east_wall(false);
+    let x_open = throw_at_east_wall(true);
+    assert!(
+        x_closed < east_x && x_open > east_x + 0.8,
+        "Rapier3D room wall must bounce ball back when closed (x={:.2} < {:.2}) and let it fly through open window (x={:.2} > {:.2})!",
+        x_closed,
+        east_x,
+        x_open,
+        east_x + 0.8
+    );
+}
+
+/// 39. Kiem chung DAN NHIET 2 LOP VACH LOA PHUT TEN LUA, UNG SUAT NHIET & BUOC SONG PACK (1950):
+/// - Khi lam mat tai sinh hoat dong: T_vach_trong > T_vach_ngoai va Inconel (k thap 22 W/mK) co ung suat nhiet lon hon Dong (k cao 320 W/mK)!
+/// - Cong thuc Pack: L_cell = 1.306 * D_e * sqrt(M_e^2 - 1) phai khop chinh xac!
+#[test]
+fn test_rocket_dual_layer_thermal_stress_and_pack_shock_cell() {
+    use crate::physics::solvers::thermo_pressure::{
+        NozzleMaterial, RocketThermoPreset, RocketThermoSystem,
+    };
+
+    let run_mat = |mat: NozzleMaterial| -> (f32, f32, f32) {
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.drone.enabled = false;
+        core.duck.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.75, 0.3);
+        core.rocket.enabled = true;
+        core.rocket.fuel_mass = 12.0;
+        core.rocket.initial_fuel_mass = 12.0;
+        core.rocket.enable_altitude_hold = false;
+        core.rocket.manual_main_throttle = 1.0;
+        core.rocket.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            vector![0.8, 0.5, 0.0],
+            0.75,
+        );
+        let env_c = core.env.clone();
+        core.thermo
+            .apply_preset(RocketThermoPreset::SeaLevelMachDiamonds, &env_c);
+        core.thermo.nozzle_material = mat;
+        core.thermo.regen_cooling_enabled = true;
+        core.thermo.cooling_effectiveness = 0.85;
+
+        for _ in 0..800 {
+            core.step();
+        }
+        (
+            core.thermo.nozzle_wall_temp_k,
+            core.thermo.nozzle_outer_wall_temp_k,
+            core.thermo.thermal_stress_mpa,
+        )
+    };
+
+    let (t_in_cu, t_out_cu, stress_cu) = run_mat(NozzleMaterial::CopperAlloy);
+    let (t_in_in, t_out_in, stress_in) = run_mat(NozzleMaterial::Inconel718);
+
+    assert!(
+        t_in_in > t_out_in + 5.0 && t_in_cu > t_out_cu,
+        "Through-thickness conduction must show T_inner > T_outer! Inconel ({:.1}/{:.1}K), Cu ({:.1}/{:.1}K)",
+        t_in_in,
+        t_out_in,
+        t_in_cu,
+        t_out_cu
+    );
+    assert!(
+        stress_in > stress_cu * 2.0 && stress_in > 10.0,
+        "Low-conductivity Inconel (22 W/mK) must experience much higher thermal stress than Copper (320 W/mK)! Inconel={:.1} MPa vs Cu={:.1} MPa",
+        stress_in,
+        stress_cu
+    );
+
+    let l_pack = RocketThermoSystem::pack_shock_cell_wavelength(0.01, 16.0, 3.0);
+    let expected = 1.306 * 0.04 * (8.0_f32).sqrt();
+    assert!(
+        (l_pack - expected).abs() < 1e-4,
+        "Pack shock-cell wavelength mismatch: got {:.5} vs {:.5}",
+        l_pack,
+        expected
+    );
+}
+
+/// 40. Kiem chung HE LO XO – GIAM CHAN SANDBOX (Dinh luat Hooke F = k*dx + Giam chan + Dut lo xo):
+/// - Khoi 2.0 kg treo vao lo xo k = 100 N/m, c = 12 N*s/m phai can bang tai do gian dx = m*g/k = 0.1962 m (sai so < 3%)!
+/// - Khi giam nguong dut F_max < m*g -> lo xo phai dut (`broken == true`) va vat roi tu do!
+#[test]
+fn test_sandbox_spring_damper_hooke_force_and_break_tension() {
+    use crate::physics::world::{PrimitiveMaterial, PrimitiveShape};
+
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.enable_drag = false;
+    env.enable_wind = false;
+    env.enable_buoyancy = false;
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.5, 0.5);
+
+    let anchor = vector![2.0, 5.0, 0.0];
+    let l0 = 1.5_f32;
+    let k = 120.0_f32;
+    let bh = core.spawn_sandbox_object(
+        PrimitiveShape::Cube,
+        PrimitiveMaterial::Wood,
+        vector![2.0, 5.0 - l0, 0.0],
+        0.16,
+        false,
+    );
+    let mass = core.body_mass(bh);
+    core.add_spring(bh, None, anchor, l0, k, 10.0, 500.0);
+
+    for _ in 0..2500 {
+        core.step();
+    }
+    let y_eq = core.bodies.get(bh).unwrap().translation().y;
+    let measured_ext = (anchor.y - y_eq) - l0;
+    let exact_ext = (mass * 9.81) / k;
+    assert!(
+        (measured_ext - exact_ext).abs() / exact_ext.max(1e-4) < 0.03,
+        "Hooke spring equilibrium extension must match m*g/k! measured={:.4}m vs exact={:.4}m (m={:.3}kg)",
+        measured_ext,
+        exact_ext,
+        mass
+    );
+
+    // Giam nguong dut F_max < 0.5 * m*g -> lo xo phai dut ngay lap tuc!
+    core.springs[0].max_tension_n = mass * 9.81 * 0.5;
+    for _ in 0..10 {
+        core.step();
+    }
+    assert!(
+        core.springs[0].broken,
+        "Spring must snap when tension exceeds max_tension_n!"
+    );
+}

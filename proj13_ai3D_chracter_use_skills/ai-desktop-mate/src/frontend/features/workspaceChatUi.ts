@@ -1,3 +1,5 @@
+import { chatLog, toolSource } from '../../core/chatDiagnostics';
+import { createMarkdownStream } from './streamMarkdown';
 import { toolNote } from './toolNotes';
 import { invoke } from '@tauri-apps/api/core';
 import { hasPendingTurn, queueSessionAction } from '../../core/workspaceSession';
@@ -293,7 +295,24 @@ export function isLightboxModalOpen(): boolean {
   );
 }
 
-export type WorkspaceMainTab = 'chat' | 'studio' | 'hub';
+export type WorkspaceMainTab = 'chat' | 'studio' | 'hub' | 'mcp';
+
+let tabRevision = 0;
+async function copyLog(button: HTMLButtonElement, log: string) {
+  const label = button.textContent;
+  button.disabled = true;
+  try {
+    try {
+      await navigator.clipboard.writeText(log);
+    } catch {
+      await invoke('set_clipboard_text', { text: log });
+    }
+    button.textContent = 'Đã sao chép';
+  } catch {
+    button.textContent = 'Lỗi sao chép';
+  }
+  setTimeout(() => { button.textContent = label; button.disabled = false; }, 1500);
+}
 export type StudioEngineType = 'python' | 'sandbox';
 
 let onOpenBeforeShowCallback: (() => void) | null = null;
@@ -326,20 +345,25 @@ export function toggleWorkspaceModal(
     if (engine) setStudioEngine(engine);
     renderPinnedChatFilesBar();
     void refreshWorkspaceSidebarData();
-    if (editableSkillsCache.length === 0) {
-      void loadEditableSkillsIntoSelect();
-    }
   }
   syncHitboxCallback?.();
 }
 
-export function switchWorkspaceTab(tab: WorkspaceMainTab) {
-  document.getElementById('dws-tab-btn-chat')?.classList.toggle('active', tab === 'chat');
-  document.getElementById('dws-tab-btn-studio')?.classList.toggle('active', tab === 'studio');
-  document.getElementById('dws-tab-btn-hub')?.classList.toggle('active', tab === 'hub');
-  document.getElementById('dws-view-chat')?.classList.toggle('active', tab === 'chat');
-  document.getElementById('dws-view-studio')?.classList.toggle('active', tab === 'studio');
-  document.getElementById('dws-view-hub')?.classList.toggle('active', tab === 'hub');
+export function switchWorkspaceTab(tab: WorkspaceMainTab, tool?: string) {
+  const revision = ++tabRevision;
+  for (const key of ['chat', 'studio', 'hub', 'mcp']) {
+    const btn = document.getElementById(key === 'mcp' ? 'dws-btn-mcp-control' : 'dws-tab-btn-' + key);
+    btn?.classList.toggle('active', key === tab);
+    btn?.setAttribute('aria-pressed', String(key === tab));
+    document.getElementById('dws-view-' + key)?.classList.toggle('active', key === tab);
+  }
+  if (tab === 'mcp') {
+    void import('./mcpControlCenterUi').then(m => {
+      if (revision !== tabRevision) return;
+      m.openMcpControlCenter(tool ? 'playground' : 'servers', tool);
+      syncHitboxCallback?.();
+    }).catch(reportSessionError);
+  }
   if (tab === 'studio' && editableSkillsCache.length === 0) {
     void loadEditableSkillsIntoSelect();
   }
@@ -693,8 +717,7 @@ async function appendWorkspaceMessageDom(
   role: 'user' | 'assistant',
   content: string,
   meta: RichTurnMeta | null,
-  animateReveal = false,
-  startRevealFrom = 0
+  isLiveReply = false
 ) {
   const box = document.getElementById('dws-messages');
   if (!box) return;
@@ -762,41 +785,10 @@ async function appendWorkspaceMessageDom(
   const contentWrap = document.createElement('div');
   contentWrap.className = 'dws-md';
   const { prose, packBlocks } = splitSkillPackBlocks(content);
-  const clampedStart = Math.max(0, Math.min(startRevealFrom, prose.length));
   box.appendChild(div);
-  if (animateReveal && prose.length > clampedStart && prose.length <= 4000) {
-    div.classList.add('dws-streaming');
-    div.appendChild(contentWrap);
-    let idx = clampedStart;
-    let lastTs = performance.now();
-    await new Promise<void>((resolve) => {
-      const tick = (nowTs: number) => {
-        if (!box.contains(div)) return resolve();
-        const dt = Math.min(0.06, Math.max(0.008, (nowTs - lastTs) / 1000));
-        lastTs = nowTs;
-        const remaining = prose.length - idx;
-        const charsPerSec = Math.max(110, Math.min(680, remaining * 6.5));
-        idx = Math.min(prose.length, idx + Math.max(1, Math.round(charsPerSec * dt)));
-        const partial = prose.slice(0, idx);
-        contentWrap.innerHTML =
-          renderRichMarkdownHtml(partial, idx < prose.length) +
-          (idx < prose.length ? '<span class="dws-stream-cursor"></span>' : '');
-        if (followLatest) box.scrollTop = box.scrollHeight;
-        if (idx < prose.length) {
-          requestAnimationFrame(tick);
-        } else {
-          div.classList.remove('dws-streaming');
-          resolve();
-        }
-      };
-      requestAnimationFrame(tick);
-    });
-  } else {
-    if (prose) {
-      contentWrap.innerHTML = renderRichMarkdownHtml(prose);
-    }
-    div.appendChild(contentWrap);
-  }
+  if (prose) contentWrap.innerHTML = renderRichMarkdownHtml(prose);
+  div.appendChild(contentWrap);
+  if (followLatest) box.scrollTop = box.scrollHeight;
   if (packBlocks.length > 0) {
     appendPackDetailsDom(div, packBlocks);
   }
@@ -833,7 +825,7 @@ async function appendWorkspaceMessageDom(
   });
 
   // 1. Inline Images (charts, screenshots from outputs/)
-  if (animateReveal && meta) {
+  if (isLiveReply && meta) {
     const usedNames = (meta.trace || []).map((t) => String(t.tool || '').toLowerCase()).join(' ');
     const promptLower = String(meta.user_prompt || '').toLowerCase();
     if (/đa vũ trụ|multiverse|phân thân|triệu hồi vịt/.test(promptLower)) {
@@ -1089,8 +1081,39 @@ async function appendWorkspaceMessageDom(
     div.appendChild(launchCard);
   }
 
+  if (meta) {
+    const strip = document.createElement('div');
+    strip.className = 'dws-sources';
+    for (const item of meta.trace ?? []) {
+      const pill = document.createElement('span');
+      const source = toolSource(item.tool, item.pack);
+      pill.className = 'dws-source';
+      pill.dataset.source = source;
+      pill.dataset.result = !item.ok ? 'error' : item.elapsed_ms >= 1500 ? 'slow' : 'ok';
+      pill.textContent = `${source} · ${item.tool} · ${item.elapsed_ms} ms` +
+        (item.error?.startsWith('[DENIED]') ? ' · Từ chối' : !item.ok ? ' · Lỗi' : item.elapsed_ms >= 1500 ? ' · Chậm' : '');
+      pill.title = item.tool;
+      strip.append(pill);
+    }
+    if (meta.stream_chunks !== undefined) {
+      const info = document.createElement('span');
+      info.textContent = meta.stream_chunks > 1
+        ? `Stream · token đầu ${meta.first_token_ms ?? '?'} ms`
+        : meta.stream_chunks === 1 ? 'Nhận 1 gói' : 'Không có token stream';
+      strip.append(info);
+    }
+    const copy = document.createElement('button');
+    copy.className = 'action-btn dws-log-button';
+    copy.type = 'button';
+    copy.textContent = 'Copy log';
+    copy.title = 'Sao chép thời gian, nguồn công cụ và loại lỗi. Bỏ nội dung chat và tham số.';
+    copy.addEventListener('click', () => void copyLog(copy, chatLog(meta)));
+    strip.append(copy);
+    div.append(strip);
+  }
+
   // 3. Tool Execution Waterfall Trace + Retry Failed Step + 1-Click Auto-Heal
-  if (meta && (meta.trace.length > 0 || meta.routed_tools.length > 0)) {
+  if (meta && (meta.trace.length > 0 || meta.routed_tools.length > 0 || meta.route_mode)) {
     const details = document.createElement('details');
     details.className = 'dws-trace-box';
     if (meta.trace.some((t) => !t.ok)) details.open = true;
@@ -1099,13 +1122,22 @@ async function appendWorkspaceMessageDom(
     const maxElapsed = Math.max(1, ...meta.trace.map((t) => Number(t.elapsed_ms || 0)));
 
     const summary = document.createElement('summary');
-    summary.textContent = `[WATERFALL TRACE] engine=${meta.engine} | total=${(meta.elapsed_ms / 1000).toFixed(2)}s (tools=${totalToolMs}ms) | routed=${meta.routed_tools.length} | steps=${meta.trace.length}`;
+    summary.textContent = `${meta.engine} · ${(meta.elapsed_ms / 1000).toFixed(2)} s` +
+      (meta.model_steps ? ` · ${meta.model_steps} lượt model` : '') +
+      (meta.trace.length ? ` · ${meta.trace.length} lần gọi công cụ (${totalToolMs} ms)` : '');
     details.appendChild(summary);
+    if (meta.route_mode) {
+      const modes = { casual: 'Trò chuyện ngắn', standard: 'Thông thường', tools: 'Dùng công cụ', deep: 'Phân tích sâu' };
+      const timings = document.createElement('div');
+      timings.textContent = `${modes[meta.route_mode]} · Chuẩn bị ngữ cảnh ${meta.context_ms ?? 0} ms`;
+      timings.textContent += ` · ${meta.transport || 'Nội bộ'} · ${meta.stream_chunks ?? 0} gói · ${meta.attempts ?? 0} lần thử`;
+      details.appendChild(timings);
+    }
 
     if (meta.routed_tools.length > 0) {
       const rLine = document.createElement('div');
       rLine.style.cssText = 'margin-top:5px;color:#94a3b8;font-size:11px;';
-      rLine.textContent = `BM25 Routed: ${meta.routed_tools.join(', ')}`;
+      rLine.textContent = `Công cụ được đề xuất · ${meta.routed_tools.join(', ')}`;
       details.appendChild(rLine);
     }
 
@@ -1123,7 +1155,7 @@ async function appendWorkspaceMessageDom(
       left.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;';
       const stColor = tr.ok ? '#34d399' : '#f87171';
       const memNote = tr.mem_ref ? ` [${tr.mem_ref}]` : '';
-      left.innerHTML = `<code>${escHtml(tr.tool)}</code> <span style="color:#94a3b8;font-size:10.5px;">${escHtml(JSON.stringify(tr.args || {}))}</span> <strong class="dws-trace-status" style="color:${stColor};font-size:11px;">[${tr.ok ? 'OK' : 'ERR'}] ${tr.elapsed_ms}ms${escHtml(memNote)}</strong>`;
+      left.innerHTML = `<code>${toolSource(tr.tool, tr.pack)} · ${escHtml(tr.tool)}</code> <span style="color:#94a3b8;font-size:10.5px;">${escHtml(JSON.stringify(tr.args || {}))}</span> <strong class="dws-trace-status" style="color:${stColor};font-size:11px;">[${tr.ok ? 'OK' : 'ERR'}] ${tr.elapsed_ms}ms${escHtml(memNote)}</strong>`;
 
       const right = document.createElement('div');
       right.style.cssText = 'display:flex;gap:5px;align-items:center;flex-shrink:0;';
@@ -1149,7 +1181,11 @@ async function appendWorkspaceMessageDom(
         errDiv.textContent = tr.error;
       }
 
-      if (isInternalLiveWebTrace(tr)) {
+      if (tr.error?.startsWith('[DENIED]')) {
+        right.textContent = 'Chưa cấp quyền';
+      } else if (tr.pack === 'desktop' || tr.pack === 'custom' || !tr.module_name) {
+        right.textContent = tr.pack === 'desktop' ? 'Tích hợp' : 'Tùy chỉnh';
+      } else if (isInternalLiveWebTrace(tr)) {
         if (!tr.ok && meta.live_web_app) {
           const refineBtn = document.createElement('button');
           refineBtn.type = 'button';
@@ -1180,7 +1216,7 @@ async function appendWorkspaceMessageDom(
         const failSuggestedReq = `Khắc phục lỗi khi thực thi tool \`${tr.tool}\` cho yêu cầu: "${meta.user_prompt || ''}". Đảm bảo xử lý tham số an toàn, trả về JSON chuẩn và pass Pytest.`;
         const upgradeSuggestedReq = `Nâng cấp và tối ưu tool \`${tr.tool}\` (độ ổn định, xử lý ngoại lệ và cấu trúc dữ liệu trả về) cho ngữ cảnh: "${meta.user_prompt || ''}".`;
 
-        if (!tr.ok) {
+        if (!tr.ok && toolSource(tr.tool, tr.pack) !== 'MCP') {
           const retryStepBtn = document.createElement('button');
           retryStepBtn.type = 'button';
           retryStepBtn.className = 'action-btn';
@@ -1233,12 +1269,11 @@ async function appendWorkspaceMessageDom(
           healBtn.type = 'button';
           healBtn.className = 'studio-btn-primary';
           healBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
-          const remote = tr.pack?.startsWith('mcp_');
+          const remote = toolSource(tr.tool, tr.pack) === 'MCP';
           healBtn.textContent = remote ? 'Kiểm tra MCP' : 'Tự vá và thử lại bước này';
           healBtn.addEventListener('click', async () => {
             if (remote) {
-              const m = await import('./mcpControlCenterUi');
-              m.openMcpControlCenter('playground', tr.tool);
+              switchWorkspaceTab('mcp', tr.tool);
               return;
             }
             healBtn.disabled = true;
@@ -1277,10 +1312,10 @@ async function appendWorkspaceMessageDom(
         editBtn.type = 'button';
         editBtn.className = 'action-btn';
         editBtn.style.cssText = 'padding:3px 8px;font-size:10.5px;';
-        editBtn.textContent = tr.pack?.startsWith('mcp_') ? 'Mở MCP' : 'Sửa / Nâng cấp skill';
+        editBtn.textContent = toolSource(tr.tool, tr.pack) === 'MCP' ? 'Mở MCP' : 'Sửa / Nâng cấp skill';
         editBtn.addEventListener('click', () => {
-          if (tr.pack?.startsWith('mcp_')) {
-            void import('./mcpControlCenterUi').then(m => m.openMcpControlCenter('playground', tr.tool));
+          if (toolSource(tr.tool, tr.pack) === 'MCP') {
+            switchWorkspaceTab('mcp', tr.tool);
             return;
           }
           const errCtx = tr.error
@@ -1644,6 +1679,8 @@ export async function refreshWorkspaceSidebarData() {
 
 function setStudioMode(mode: 'create' | 'rewrite') {
   studioMode = mode;
+  const run = document.getElementById('btn-dws-run-evolve');
+  if (run) run.textContent = mode === 'create' ? 'Tạo mã và chạy kiểm thử' : 'Cập nhật và chạy kiểm thử';
   const createBtn = document.getElementById('btn-dws-mode-create');
   const rewriteBtn = document.getElementById('btn-dws-mode-rewrite');
   if (createBtn) {
@@ -1678,16 +1715,25 @@ async function loadEditableSkillsIntoSelect() {
     for (const item of editableSkillsCache) {
       const opt = document.createElement('option');
       opt.value = `${item.pack}/${item.module_name}`;
+      opt.dataset.tested = String(item.has_test);
       const verTag = item.active_version ? ` [${item.active_version}]` : '';
-      opt.textContent = `${item.pack} / ${item.module_name}${verTag}`;
+      opt.textContent = `${item.pack} / ${item.module_name}${verTag}${item.has_test ? '' : ' · Thiếu test'}`;
       sel.appendChild(opt);
     }
     const filter = document.querySelector<HTMLInputElement>('#dws-filter-skills');
     if (filter) {
+      const missing = document.querySelector<HTMLInputElement>('#dws-missing-tests');
+      const count = document.getElementById('dws-skill-count');
       filter.oninput = () => {
-        const words = filter.value.toLowerCase().split(/\s+/);
-        for (const o of Array.from(sel.options)) o.hidden = words.some(w => !o.value.toLowerCase().includes(w));
+        const words = filter.value.toLowerCase().trim().split(/\s+/);
+        let visible = 0;
+        for (const o of Array.from(sel.options)) {
+          o.hidden = Boolean(missing?.checked && o.dataset.tested === 'true') || words.some(w => !o.value.toLowerCase().includes(w));
+          if (!o.hidden) visible++;
+        }
+        if (count) count.textContent = `${visible} / ${sel.options.length} skill`;
       };
+      if (missing) missing.onchange = () => filter.dispatchEvent(new Event('input'));
       filter.dispatchEvent(new Event('input'));
     }
     if (selectedModule) sel.value = selectedPack + '/' + selectedModule;
@@ -1791,7 +1837,16 @@ export function initWorkspaceChatUi(opts: {
     switchWorkspaceTab('hub');
   });
   document.getElementById('dws-btn-mcp-control')?.addEventListener('click', () => {
-    void import('./mcpControlCenterUi').then((m) => m.openMcpControlCenter('servers'));
+    switchWorkspaceTab('mcp');
+  });
+  document.getElementById('dws-sidebar-toggle')?.addEventListener('click', ev => {
+    const hidden = document.getElementById('dws-view-chat')?.classList.toggle('dws-hide-side');
+    (ev.currentTarget as HTMLElement).setAttribute('aria-expanded', String(!hidden));
+    syncHitboxCallback?.();
+  });
+  document.getElementById('dws-copy-studio')?.addEventListener('click', ev => {
+    const log = document.getElementById('dws-studio-log')?.textContent || '';
+    void copyLog(ev.currentTarget as HTMLButtonElement, log.replace(/(?:AIza[\w-]{20,}|sk-[\w-]+|Bearer\s+\S+|(?:api[_-]?key|token|password)\s*[:=]\s*\S+)/gi, '[hidden]'));
   });
   document.getElementById('btn-dws-jump-create-skill')?.addEventListener('click', () => {
     switchWorkspaceTab('studio');
@@ -2016,7 +2071,7 @@ export function initWorkspaceChatUi(opts: {
     reader.readAsDataURL(file);
   });
 
-  let liveStreamReceivedText = false;
+  let renderStream: ReturnType<typeof createMarkdownStream> | undefined;
 
   const ensureLiveStreamBubble = (initialText = 'Duck AI đang suy luận & chạy công cụ...') => {
     const box = document.getElementById('dws-messages');
@@ -2046,9 +2101,7 @@ export function initWorkspaceChatUi(opts: {
   };
 
   let streamTargetText = '';
-  let streamDisplayedLen = 0;
   let streamRafId: number | null = null;
-  let streamLastFrameMs = 0;
   let isWorkspaceTurnActive = false;
   let liveTimerIntervalId: number | null = null;
   let liveTurnStartedAt = 0;
@@ -2181,47 +2234,23 @@ export function initWorkspaceChatUi(opts: {
     box.scrollTop = box.scrollHeight;
   });
 
-  const stopSmoothStream = (resetText = false) => {
-    if (streamRafId !== null) {
-      cancelAnimationFrame(streamRafId);
-      streamRafId = null;
-    }
-    if (resetText) {
-      streamTargetText = '';
-      streamDisplayedLen = 0;
-    }
+  const resetStream = () => {
+    if (streamRafId !== null) cancelAnimationFrame(streamRafId);
+    streamRafId = null;
+    streamTargetText = '';
+    renderStream = undefined;
   };
 
-  const renderSmoothStreamFrame = (nowMs: number) => {
+  const renderStreamFrame = () => {
     streamRafId = null;
-    const liveEl = document.getElementById('dws-live-stream-msg');
-    if (!liveEl) return;
-    const md = liveEl.querySelector('.dws-md');
+    if (!isWorkspaceTurnActive) return;
+    const md = ensureLiveStreamBubble()?.querySelector('.dws-md');
     if (!md) return;
-
-    if (streamLastFrameMs > 0 && nowMs - streamLastFrameMs < 30) {
-      streamRafId = requestAnimationFrame(renderSmoothStreamFrame);
-      return;
-    }
-    const dt = streamLastFrameMs > 0 ? Math.min(0.06, Math.max(0.008, (nowMs - streamLastFrameMs) / 1000)) : 0.016;
-    streamLastFrameMs = nowMs;
-
-    const backlog = streamTargetText.length - streamDisplayedLen;
-    if (backlog > 0) {
-      const charsPerSec = Math.max(95, Math.min(680, backlog * 7.0));
-      const step = Math.max(1, Math.round(charsPerSec * dt));
-      streamDisplayedLen = Math.min(streamTargetText.length, streamDisplayedLen + step);
-      const visible = streamTargetText.slice(0, streamDisplayedLen);
-      md.innerHTML =
-        renderRichMarkdownHtml(visible, true) +
-        '<span class="dws-stream-cursor"></span>';
-      const box = document.getElementById('dws-messages');
-      if (box && followLatest) box.scrollTop = box.scrollHeight;
-    }
-
-    if (streamDisplayedLen < streamTargetText.length) {
-      streamRafId = requestAnimationFrame(renderSmoothStreamFrame);
-    }
+    const { prose } = splitSkillPackBlocks(streamTargetText);
+    renderStream ??= createMarkdownStream(md, renderRichMarkdownHtml);
+    renderStream(prose || streamTargetText);
+    const box = document.getElementById('dws-messages');
+    if (box && followLatest) box.scrollTop = box.scrollHeight;
   };
 
   const setWorkspaceSendBusy = (busy: boolean) => {
@@ -2237,12 +2266,11 @@ export function initWorkspaceChatUi(opts: {
     const detail = (ev as CustomEvent<{ text: string; imagePaths?: string[] }>).detail;
     if (!detail?.text) return;
     // Append user bubble & live stream placeholder immediately BEFORE awaiting SQLite
-    stopSmoothStream(true);
+    resetStream();
     followLatest = true;
     document.querySelector('#dws-messages .dws-welcome')?.remove();
     isWorkspaceTurnActive = true;
     setWorkspaceSendBusy(true);
-    liveStreamReceivedText = false;
     const userMeta: RichTurnMeta | null =
       detail.imagePaths && detail.imagePaths.length > 0
         ? {
@@ -2268,25 +2296,9 @@ export function initWorkspaceChatUi(opts: {
     const rawTxt = detail?.text || '';
     if (!rawTxt.trim()) return;
     const cleanTxt = rawTxt.replace(/^\[(Gemini|Local)\]\s+/i, '');
-    const { prose } = splitSkillPackBlocks(cleanTxt);
-    const nextTarget = prose || cleanTxt;
-    if (!nextTarget.trim()) return;
-
-    const liveEl = document.getElementById('dws-live-stream-msg') || ensureLiveStreamBubble();
-    if (!liveEl) return;
-    liveStreamReceivedText = true;
-
-    if (!nextTarget.startsWith(streamTargetText.slice(0, Math.min(24, streamTargetText.length)))) {
-      streamDisplayedLen = 0;
-    } else if (streamDisplayedLen > nextTarget.length) {
-      streamDisplayedLen = nextTarget.length;
-    }
-    streamTargetText = nextTarget;
-
-    if (streamRafId === null && streamDisplayedLen < streamTargetText.length) {
-      streamLastFrameMs = performance.now();
-      streamRafId = requestAnimationFrame(renderSmoothStreamFrame);
-    }
+    if (!cleanTxt.trim() || cleanTxt === streamTargetText) return;
+    streamTargetText = cleanTxt;
+    streamRafId ??= requestAnimationFrame(renderStreamFrame);
   });
 
   window.addEventListener('duck-ws-assistant-message', async (ev: Event) => {
@@ -2295,20 +2307,12 @@ export function initWorkspaceChatUi(opts: {
     isWorkspaceTurnActive = false;
     setWorkspaceSendBusy(false);
     stopLiveTimer();
-    const prevShownLen = liveStreamReceivedText ? streamDisplayedLen : 0;
-    stopSmoothStream(true);
+    resetStream();
     document.getElementById('dws-live-stream-msg')?.remove();
-    const { prose } = splitSkillPackBlocks(detail.content || '');
-    const shouldAnimate = isWorkspaceModalOpen() && prevShownLen < prose.length;
-    liveStreamReceivedText = false;
-    await saveMessage('assistant', detail.content, detail.meta);
-    await appendWorkspaceMessageDom(
-      'assistant',
-      detail.content,
-      detail.meta,
-      shouldAnimate,
-      prevShownLen
-    );
+    // Queue persistence in session order, but paint the answer before waiting for SQLite.
+    const saved = saveMessage('assistant', detail.content, detail.meta);
+    await appendWorkspaceMessageDom('assistant', detail.content, detail.meta, isWorkspaceModalOpen());
+    await saved;
     if (isWorkspaceModalOpen()) {
       void refreshWorkspaceSidebarData();
     }
@@ -2432,7 +2436,7 @@ export function initWorkspaceChatUi(opts: {
       if (logEl) logEl.textContent = `[ERROR] ${String(err)}`;
     } finally {
       btn.disabled = false;
-      btn.textContent = 'AI Tự Đẻ Code + Pytest + Smoke Probe + Hot-Reload';
+      btn.textContent = studioMode === 'create' ? 'Tạo mã và chạy kiểm thử' : 'Cập nhật và chạy kiểm thử';
     }
   });
 

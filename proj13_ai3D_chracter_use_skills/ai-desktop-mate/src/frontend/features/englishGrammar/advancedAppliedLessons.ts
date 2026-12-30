@@ -861,7 +861,7 @@ export const ADVANCED_APPLIED_GRAMMAR_LESSONS: GrammarLessonItem[] = [
       {
         wrong: 'Would you mind to open the window?',
         right: 'Would you mind opening the window?',
-        reason: '"mind" luôn theo sau bởi V-ing (gerund), không đi với to-V.',
+        reason: 'Khi hỏi ý kiến về một hành động sau mind, dùng V-ing. Cũng có thể dùng mệnh đề như Do you mind if I sit here?',
       },
     ],
     quickDrills: [

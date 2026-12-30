@@ -1,4 +1,32 @@
-# SkyDuck Rust 3.4.1
+# SkyDuck Rust 4.0.0
+
+## Thao tác tại máy trong Smart Act
+
+Auto, Flash và Pro dùng chung bộ thực thi Rust. Ask và Guide không thực thi chuỗi hành động. Live vẫn dùng luồng riêng.
+
+- Với yêu cầu mở ứng dụng rồi làm việc tiếp, SkyDuck có thể tìm và kích hoạt cửa sổ ngay trước lần hỏi Gemini đầu tiên. Ví dụ “Mở Zalo rồi tìm Anh Thư”. Chỉ dẫn sau khi mở vẫn cần model nếu không khớp cú pháp cục bộ.
+- Với lệnh có nhãn và nội dung đầy đủ như bên dưới, Rust thử chạy toàn bộ tại máy. Dùng tên app thật, dấu ngoặc kép thẳng và đúng nhãn Windows UI Automation. Chuỗi tối đa 6 bước sau lệnh mở, nối bằng “ rồi ”. Khi không tìm thấy nhãn hoặc có nhãn trùng, lệnh cục bộ dừng tại bước đó.
+- Khi Gemini điều phối một yêu cầu phức tạp, công cụ local_sequence có thể gom tới 6 bước cùng cửa sổ trong một lần gọi. Rust trả số bước đã thực hiện cùng nguyên nhân dừng để model quan sát tiếp. Cần thêm lượt API khi model lập kế hoạch hoặc kiểm chứng kết quả.
+- Bộ thực thi kiểm tra lại tên, loại, vị trí và cửa sổ. Khi vừa đợi hoặc đặt con trỏ vào một ô có nhãn rõ, bước tiếp theo có thể dùng lại thông tin ô trong chính chuỗi đó. Nếu vị trí cũ mất hiệu lực trước khi thao tác, Rust tìm lại một lần. Không tự lặp thao tác có kết quả chưa rõ.
+- Bước điền chỉ dùng với ô Edit có tên, cho phép ghi, hỗ trợ ValuePattern và không phải mật khẩu. Ô có sẵn nội dung khác sẽ không bị ghi đè. Rust đọc lại giá trị vừa đặt. Chuỗi cục bộ không bấm Enter hay nút gửi. Một số ứng dụng có thể cập nhật ngay khi giá trị thay đổi.
+
+Ví dụ cú pháp cho ứng dụng giả định có ô “Tên” và tab “Hồ sơ”.
+
+~~~text
+Mở Example Studio rồi chọn tab "Hồ sơ" rồi đợi ô "Tên" rồi nhập "An" vào ô "Tên"
+Mở Example Studio rồi chọn mục "Dự án" rồi đợi chữ "Tổng quan"
+Mở Example Studio rồi chọn ô "Tên"
+~~~
+
+Ngoài cú pháp trên, hãy dùng ngôn ngữ tự nhiên như trước. Nếu có khóa API, yêu cầu tự do có thể gửi nội dung và ảnh tới Gemini. Không đưa mật khẩu hoặc thông tin bí mật vào lệnh.
+
+## Nhận diện và chờ tại máy
+
+SkyDuck dùng Windows OCR với ngôn ngữ đã cài trong hồ sơ Windows. Khi model chỉ rõ một nhãn điều hướng gần tọa độ, Rust thử nhận diện dòng chữ khớp duy nhất trong vùng lân cận và kiểm tra lại cửa sổ cùng hình ảnh trước khi bấm. Khi không đọc được, có nhãn trùng, bấm lặp, nút nhỏ hoặc ô soạn, agent có thể cần gửi ảnh cắt cho Gemini. Bước đợi chữ trong chuỗi cục bộ yêu cầu OCR hoạt động. Khi không có gói ngôn ngữ phù hợp, bước này có thể hết thời gian.
+
+Khi có vùng theo dõi hợp lệ, Smart so sánh các điểm ảnh trong vùng. Hai lần phát hiện liên tiếp mới đánh thức agent trước thời hạn. Nếu không xác định vùng, SkyDuck so sánh toàn màn hình. Hết thời gian vẫn cần quan sát lại. Thay đổi giao diện chưa xác nhận được nội dung mới.
+
+Copy log ghi [LOCAL] cho bước cục bộ, [OCR] cho kết quả nhận diện và [USAGE] cho số lần gửi yêu cầu Smart. plan gồm các lần hỏi model chính, crop gồm lần căn vị trí qua ảnh cắt. total là tổng hai loại kể cả thử lại. Đây là số đếm ở phía ứng dụng, không phải số liệu tính phí của Google.
 
 ## Lịch sử tác vụ
 
@@ -26,7 +54,7 @@ Trong Auto, Flash hoặc Pro, chọn Act để giao việc. Khi Smart đang ch�
 - Ctrl+Alt+Space đưa con trỏ vào thanh lệnh. Khi Smart đang chạy, nhập điều chỉnh rồi nhấn Enter để lập kế hoạch lại trên ảnh mới. Pause rồi Resume cũng quan sát lại. Esc hủy, Esc hai lần thoát. Thao tác đã được Windows tiếp nhận có thể vẫn hoàn tất.
 - Nút thanh trượt mở Telex, tự focus, độ phân giải tối đa và thông số kỹ thuật. Nhấn dòng kế hoạch trong hội thoại để xem các bước khi model đã tạo kế hoạch.
 - Smart giới hạn 40 lượt xử lý mỗi việc, tối đa 12 giai đoạn trong một kế hoạch. Số giai đoạn do model đề xuất. Tiến độ không xác nhận kết quả thực tế.
-- Auto + Act nhận lệnh “mở notepad”, “mở chrome”, “/focus tiêu đề” và “/google C++ & Rust” mà không gọi Gemini. Lệnh tìm kiếm gửi truy vấn tới Google qua trình duyệt mặc định.
+- Smart Act nhận lệnh “mở notepad”, “mở chrome”, “/focus tiêu đề” và “/google C++ & Rust” mà không gọi Gemini. Lệnh tìm kiếm gửi truy vấn tới Google qua trình duyệt mặc định.
 - Với lệnh AI, ảnh màn hình chính và ngữ cảnh có thể được gửi đến Gemini. Live gửi ảnh theo thay đổi khi phiên hoạt động. Đóng nội dung riêng tư trước khi dùng. Smart giữ tối đa 5 cặp yêu cầu và phản hồi rút gọn trong RAM. Nút xóa lịch sử không xóa log trên đĩa.
 - Đặt GEMINI_API_KEY hoặc GOOGLE_API_KEY trong môi trường để dùng AI. Kiểm tra GEMINI_SMART_MODEL, GEMINI_PRO_MODEL và GEMINI_LIVE_MODEL nếu tài khoản không có quyền dùng model mặc định.
 
@@ -44,7 +72,7 @@ Trong Copy log, [API] ghi loại yêu cầu, nhóm model và số lượt cục 
 
 ## Mở ứng dụng và chuyển cửa sổ
 
-Trong Auto + Act, SkyDuck thử xử lý lệnh đơn “mở tên ứng dụng” tại máy. Cùng một quy trình áp dụng cho ứng dụng mới và ứng dụng quen thuộc. SkyDuck tìm cửa sổ theo tiến trình đang chạy, đọc đường dẫn ứng dụng do Windows đăng ký, kiểm tra thư mục cài đặt thông dụng và tìm shortcut theo tên. Danh sách shortcut từ Start Menu và Desktop được giữ trong RAM tối đa 60 giây. Một số tên gọi tắt và tiện ích Windows có tên thực thi riêng để tương thích. URL vẫn đi qua trình duyệt mặc định.
+Trong Smart Act, SkyDuck thử xử lý lệnh đơn “mở tên ứng dụng” tại máy. Cùng một quy trình áp dụng cho ứng dụng mới và ứng dụng quen thuộc. SkyDuck tìm cửa sổ theo tiến trình đang chạy, đọc đường dẫn ứng dụng do Windows đăng ký, kiểm tra thư mục cài đặt thông dụng và tìm shortcut theo tên. Danh sách shortcut từ Start Menu và Desktop được giữ trong RAM tối đa 60 giây. Một số tên gọi tắt và tiện ích Windows có tên thực thi riêng để tương thích. URL vẫn đi qua trình duyệt mặc định.
 
 Khi nhiều cửa sổ cùng khớp, SkyDuck ưu tiên cửa sổ đang hoạt động thuộc ứng dụng đích. Nếu vẫn chưa rõ, Smart có thể tìm theo từ khóa và chọn lại bằng tiêu đề đầy đủ hoặc hỏi bạn. Lệnh “/focus tiêu đề” chỉ chuyển cửa sổ đang có. SkyDuck không tự chạy shortcut chỉ vì tên gần giống. Ứng dụng đóng gói qua Store, shortcut khởi chạy qua chương trình trung gian và cửa sổ chạy quyền quản trị có thể không xác minh được.
 

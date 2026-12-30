@@ -17,6 +17,15 @@ pub struct MicroDuckConfig {
     pub thruster_hardware_mass_kg: f32,
     pub fuel_mass_kg: f32,
     pub isp_seconds: f32,
+    pub battery_capacity_wh: f32,
+
+    // [parachute] - Du khi dong hoc ram-air (tu bung khi het xang/het pin, leo lai bang khop chan!)
+    pub parachute_enabled: bool,
+    pub parachute_auto_deploy: bool,
+    pub parachute_radius_m: f32,
+    pub parachute_cd: f32,
+    pub parachute_glide_ratio: f32,
+    pub parachute_line_length_m: f32,
 
     // [back_jetpack] - 2 ong ten lua gan sau lung trunk_base
     pub back_enabled: bool,
@@ -35,6 +44,34 @@ pub struct MicroDuckConfig {
     pub boot_offset_x_m: f32,
     pub boot_offset_y_m: f32,
     pub boot_outward_z_m: f32,
+
+    // [bamboo_copter] - Chong chong tre gan dinh dau `jaw_soft` (100% vat ly thuc: T = Ct*rho*n^2*D^4, tau_Q = Cq*rho*n^2*D^5!)
+    pub bamboo_enabled: bool,
+    pub bamboo_coaxial: bool,
+    pub bamboo_mass_kg: f32,
+    pub bamboo_max_thrust_n: f32,
+    pub bamboo_rotor_radius_m: f32,
+    pub bamboo_max_rpm: f32,
+    pub bamboo_offset_x_m: f32,
+    pub bamboo_offset_y_m: f32,
+    pub bamboo_ground_effect: bool,
+
+    // [wings] - Canh Robot Cam 2 dot gan hai ben suon `trunk_base` (Blade-Element Airfoil Lift/Drag/Stall)
+    pub wings_enabled: bool,
+    pub wings_mass_kg: f32,
+    pub wings_area_each_m2: f32,
+    pub wings_chord_m: f32,
+    pub wings_aspect_ratio: f32,
+    pub wings_dihedral_deg: f32,
+    pub wings_incidence_deg: f32,
+    pub wings_auto_spread: bool,
+    pub wings_spread_deg: f32,
+    pub wings_enable_flap: bool,
+    pub wings_flap_hz: f32,
+    pub wings_flap_amp_deg: f32,
+    pub wings_offset_x_m: f32,
+    pub wings_offset_y_m: f32,
+    pub wings_half_spacing_z_m: f32,
 
     // [aerodynamics]
     pub frontal_area_m2: f32,
@@ -104,6 +141,14 @@ impl Default for MicroDuckConfig {
             thruster_hardware_mass_kg: 0.085,
             fuel_mass_kg: 0.250,
             isp_seconds: 140.0,
+            battery_capacity_wh: 4.5,
+
+            parachute_enabled: true,
+            parachute_auto_deploy: true,
+            parachute_radius_m: 0.58,
+            parachute_cd: 1.45,
+            parachute_glide_ratio: 1.15,
+            parachute_line_length_m: 0.58,
 
             back_enabled: true,
             back_fixed_throttle_mode: false,
@@ -120,6 +165,32 @@ impl Default for MicroDuckConfig {
             boot_offset_x_m: 0.004,
             boot_offset_y_m: -0.016,
             boot_outward_z_m: 0.022,
+
+            bamboo_enabled: false,
+            bamboo_coaxial: true,
+            bamboo_mass_kg: 0.065,
+            bamboo_max_thrust_n: 16.5,
+            bamboo_rotor_radius_m: 0.145,
+            bamboo_max_rpm: 8500.0,
+            bamboo_offset_x_m: 0.016,
+            bamboo_offset_y_m: 0.041,
+            bamboo_ground_effect: true,
+
+            wings_enabled: false,
+            wings_mass_kg: 0.048,
+            wings_area_each_m2: 0.026,
+            wings_chord_m: 0.090,
+            wings_aspect_ratio: 3.2,
+            wings_dihedral_deg: 14.0,
+            wings_incidence_deg: 8.0,
+            wings_auto_spread: true,
+            wings_spread_deg: 85.0,
+            wings_enable_flap: true,
+            wings_flap_hz: 7.2,
+            wings_flap_amp_deg: 40.0,
+            wings_offset_x_m: -0.008,
+            wings_offset_y_m: 0.014,
+            wings_half_spacing_z_m: 0.036,
 
             frontal_area_m2: 0.028,
             side_area_m2: 0.032,
@@ -282,6 +353,42 @@ impl MicroDuckConfig {
                         cfg.isp_seconds = v.max(20.0);
                     }
                 }
+                ("mass", "battery_capacity_wh") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.battery_capacity_wh = v.clamp(0.2, 100.0);
+                    }
+                }
+
+                ("parachute", "enabled") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.parachute_enabled = v;
+                    }
+                }
+                ("parachute", "auto_deploy") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.parachute_auto_deploy = v;
+                    }
+                }
+                ("parachute", "radius_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.parachute_radius_m = v.clamp(0.20, 1.50);
+                    }
+                }
+                ("parachute", "cd") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.parachute_cd = v.clamp(0.5, 2.5);
+                    }
+                }
+                ("parachute", "glide_ratio") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.parachute_glide_ratio = v.clamp(0.0, 3.0);
+                    }
+                }
+                ("parachute", "line_length_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.parachute_line_length_m = v.clamp(0.25, 1.50);
+                    }
+                }
 
                 ("back_jetpack", "enabled") => {
                     if let Some(v) = parse_bool(val) {
@@ -352,6 +459,128 @@ impl MicroDuckConfig {
                 ("boot_thrusters", "outward_z_m") => {
                     if let Some(v) = parse_f32(val) {
                         cfg.boot_outward_z_m = v.abs();
+                    }
+                }
+
+                ("bamboo_copter", "enabled") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.bamboo_enabled = v;
+                    }
+                }
+                ("bamboo_copter", "coaxial") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.bamboo_coaxial = v;
+                    }
+                }
+                ("bamboo_copter", "mass_kg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_mass_kg = v.max(0.0);
+                    }
+                }
+                ("bamboo_copter", "max_thrust_n") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_max_thrust_n = v.max(0.0);
+                    }
+                }
+                ("bamboo_copter", "rotor_radius_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_rotor_radius_m = v.clamp(0.03, 0.45);
+                    }
+                }
+                ("bamboo_copter", "max_rpm") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_max_rpm = v.clamp(500.0, 42000.0);
+                    }
+                }
+                ("bamboo_copter", "offset_x_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_offset_x_m = v;
+                    }
+                }
+                ("bamboo_copter", "offset_y_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.bamboo_offset_y_m = v;
+                    }
+                }
+                ("bamboo_copter", "enable_ground_effect") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.bamboo_ground_effect = v;
+                    }
+                }
+
+                ("wings", "enabled") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.wings_enabled = v;
+                    }
+                }
+                ("wings", "mass_kg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_mass_kg = v.max(0.0);
+                    }
+                }
+                ("wings", "area_each_m2") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_area_each_m2 = v.clamp(0.002, 0.50);
+                    }
+                }
+                ("wings", "chord_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_chord_m = v.clamp(0.02, 0.50);
+                    }
+                }
+                ("wings", "aspect_ratio") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_aspect_ratio = v.clamp(1.0, 16.0);
+                    }
+                }
+                ("wings", "dihedral_deg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_dihedral_deg = v.clamp(-20.0, 35.0);
+                    }
+                }
+                ("wings", "incidence_deg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_incidence_deg = v.clamp(-15.0, 30.0);
+                    }
+                }
+                ("wings", "auto_spread") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.wings_auto_spread = v;
+                    }
+                }
+                ("wings", "spread_deg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_spread_deg = v.clamp(0.0, 95.0);
+                    }
+                }
+                ("wings", "enable_flap") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.wings_enable_flap = v;
+                    }
+                }
+                ("wings", "flap_hz") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_flap_hz = v.clamp(0.0, 12.0);
+                    }
+                }
+                ("wings", "flap_amp_deg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_flap_amp_deg = v.clamp(0.0, 60.0);
+                    }
+                }
+                ("wings", "offset_x_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_offset_x_m = v;
+                    }
+                }
+                ("wings", "offset_y_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_offset_y_m = v;
+                    }
+                }
+                ("wings", "half_spacing_z_m") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.wings_half_spacing_z_m = v.abs();
                     }
                 }
 
@@ -617,7 +846,15 @@ impl MicroDuckConfig {
              robot_dry_mass_kg = {:.6}\n\
              thruster_hardware_mass_kg = {:.4}\n\
              fuel_mass_kg = {:.4}\n\
-             isp_seconds = {:.2}\n\n\
+             isp_seconds = {:.2}\n\
+             battery_capacity_wh = {:.2}\n\n\
+             [parachute]\n\
+             enabled = {}\n\
+             auto_deploy = {}\n\
+             radius_m = {:.3}\n\
+             cd = {:.2}\n\
+             glide_ratio = {:.2}\n\
+             line_length_m = {:.3}\n\n\
              [back_jetpack]\n\
              enabled = {}\n\
              fixed_throttle_mode = {}\n\
@@ -634,6 +871,32 @@ impl MicroDuckConfig {
              offset_x_m = {:.4}\n\
              offset_y_m = {:.4}\n\
              outward_z_m = {:.4}\n\n\
+             [bamboo_copter]\n\
+             enabled = {}\n\
+             coaxial = {}\n\
+             mass_kg = {:.4}\n\
+             max_thrust_n = {:.3}\n\
+             rotor_radius_m = {:.4}\n\
+             max_rpm = {:.1}\n\
+             offset_x_m = {:.4}\n\
+             offset_y_m = {:.4}\n\
+             enable_ground_effect = {}\n\n\
+             [wings]\n\
+             enabled = {}\n\
+             mass_kg = {:.4}\n\
+             area_each_m2 = {:.4}\n\
+             chord_m = {:.4}\n\
+             aspect_ratio = {:.2}\n\
+             dihedral_deg = {:.2}\n\
+             incidence_deg = {:.2}\n\
+             auto_spread = {}\n\
+             spread_deg = {:.2}\n\
+             enable_flap = {}\n\
+             flap_hz = {:.2}\n\
+             flap_amp_deg = {:.1}\n\
+             offset_x_m = {:.4}\n\
+             offset_y_m = {:.4}\n\
+             half_spacing_z_m = {:.4}\n\n\
              [aerodynamics]\n\
              frontal_area_m2 = {:.4}\n\
              side_area_m2 = {:.4}\n\
@@ -691,6 +954,13 @@ impl MicroDuckConfig {
             self.thruster_hardware_mass_kg,
             self.fuel_mass_kg,
             self.isp_seconds,
+            self.battery_capacity_wh,
+            self.parachute_enabled,
+            self.parachute_auto_deploy,
+            self.parachute_radius_m,
+            self.parachute_cd,
+            self.parachute_glide_ratio,
+            self.parachute_line_length_m,
             self.back_enabled,
             self.back_fixed_throttle_mode,
             self.boot_thrust_share,
@@ -705,6 +975,30 @@ impl MicroDuckConfig {
             self.boot_offset_x_m,
             self.boot_offset_y_m,
             self.boot_outward_z_m,
+            self.bamboo_enabled,
+            self.bamboo_coaxial,
+            self.bamboo_mass_kg,
+            self.bamboo_max_thrust_n,
+            self.bamboo_rotor_radius_m,
+            self.bamboo_max_rpm,
+            self.bamboo_offset_x_m,
+            self.bamboo_offset_y_m,
+            self.bamboo_ground_effect,
+            self.wings_enabled,
+            self.wings_mass_kg,
+            self.wings_area_each_m2,
+            self.wings_chord_m,
+            self.wings_aspect_ratio,
+            self.wings_dihedral_deg,
+            self.wings_incidence_deg,
+            self.wings_auto_spread,
+            self.wings_spread_deg,
+            self.wings_enable_flap,
+            self.wings_flap_hz,
+            self.wings_flap_amp_deg,
+            self.wings_offset_x_m,
+            self.wings_offset_y_m,
+            self.wings_half_spacing_z_m,
             self.frontal_area_m2,
             self.side_area_m2,
             self.top_area_m2,

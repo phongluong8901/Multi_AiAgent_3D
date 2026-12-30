@@ -146,7 +146,13 @@ impl RollingWheel {
             self.normal_force_n = 0.0;
         }
 
-        // 2. Luc bam doc Pacejka & ma sat lan tai vet tiep xuc lop-duong
+        // 2. Luc bam doc Pacejka & ma sat lan tai vet tiep xuc lop-duong (theo dia hinh mat san)
+        let surf = env.ground_surface.spec();
+        let eff_crr = if env.ground_surface == crate::physics::environment::GroundSurface::SlipperyIce {
+            self.rolling_resistance_crr.min(surf.rolling_resistance_crr)
+        } else {
+            self.rolling_resistance_crr.max(surf.rolling_resistance_crr)
+        };
         let mut fx_traction = 0.0;
         let mut fx_rolling = 0.0;
         if self.is_on_ground && self.normal_force_n > 0.1 && env.enable_friction {
@@ -157,7 +163,8 @@ impl RollingWheel {
             self.is_slipping = kappa.abs() > 0.16 && (self.vel.x.abs() > 0.2 || v_wheel.abs() > 0.4);
 
             fx_traction = Self::pacejka_longitudinal(kappa, self.tire_grip_mu, self.normal_force_n);
-            fx_rolling = -self.rolling_resistance_crr * self.normal_force_n * (self.vel.x / 0.15).tanh();
+            fx_rolling = -eff_crr * self.normal_force_n * (self.vel.x / 0.15).tanh()
+                - surf.surface_damping * m * 0.55 * self.vel.x;
         } else {
             self.slip_ratio = 0.0;
             self.is_slipping = false;
@@ -229,6 +236,27 @@ impl RollingWheel {
                     f_fluid = f_buoy + f_drag;
                     fluid.fluid_drag_energy_j += (-f_drag.dot(&self.vel) * dt).max(0.0);
                 }
+            }
+        }
+        // 4b. Tuong tac voi San Nuoc nong (ShallowWater) khi banh xe lan qua vung nuoc ngap
+        if surf.water_depth_m > 0.0 {
+            let h_sub = (surf.water_depth_m - (self.pos.y - r)).clamp(0.0, 2.0 * r);
+            if h_sub > 1e-4 {
+                let f_sub = h_sub / (2.0 * r);
+                let vol = PI * r * r * self.width;
+                let f_buoy = if env.enable_buoyancy {
+                    -surf.water_density_kg_m3 * vol * f_sub * eff_g
+                } else {
+                    vector![0.0, 0.0, 0.0]
+                };
+                let sp = self.vel.norm();
+                let area_sub = 2.0 * r * self.width * f_sub;
+                let f_drag = if sp > 1e-4 {
+                    -0.5 * surf.water_density_kg_m3 * 0.85 * area_sub * sp * self.vel
+                } else {
+                    vector![0.0, 0.0, 0.0]
+                };
+                f_fluid += f_buoy + f_drag;
             }
         }
         self.fluid_force = f_fluid;

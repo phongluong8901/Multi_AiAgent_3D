@@ -27,7 +27,7 @@ export const TENSES_AND_ROADMAP_LESSONS: GrammarLessonItem[] = [
         structure: 'S + V (chia theo ngôi & thì) + O + Manner + Place + Time',
         exampleEn: 'She writes reports carefully in the office every morning.',
         exampleVi: 'Cô ấy viết báo cáo cẩn thận tại văn phòng mỗi sáng.',
-        note: 'Thứ tự trạng từ cuối câu luôn là M-P-T (Cách thức -> Nơi chốn -> Thời gian)',
+        note: 'Thứ tự cuối câu thường là cách thức, nơi chốn rồi thời gian. Đích đến thường theo sát động từ di chuyển.',
       },
       {
         label: 'Câu với Động từ nối (Linking Verb)',
@@ -46,7 +46,7 @@ export const TENSES_AND_ROADMAP_LESSONS: GrammarLessonItem[] = [
     ],
     usageRules: [
       {
-        rule: 'Mỗi câu tiếng Anh hoàn chỉnh bắt buộc phải có ít nhất 1 động từ chính đã chia (Finite Verb).',
+        rule: 'Trong mệnh đề trần thuật độc lập thường có một động từ hữu hạn. Ở She has left, has mang thì, còn left là phân từ.',
         exampleEn: 'He is very tired today.',
         exampleVi: 'Hôm nay anh ấy rất mệt. (Không được bỏ "is" như tiếng Việt)',
       },
@@ -71,12 +71,12 @@ export const TENSES_AND_ROADMAP_LESSONS: GrammarLessonItem[] = [
       {
         wrong: 'She very smart and hardworking.',
         right: 'She is very smart and hardworking.',
-        reason: 'Tiếng Việt không cần "là" trước tính từ, nhưng tiếng Anh bắt buộc phải có động từ to be.',
+        reason: 'Khi tính từ mô tả chủ ngữ trong câu này, cần động từ nối. Ngoài be, có thể dùng seem hoặc feel tùy nghĩa.',
       },
       {
-        wrong: 'I go every day to school by bus.',
+        wrong: 'I go to school by bus every days.',
         right: 'I go to school by bus every day.',
-        reason: 'Trạng từ chỉ thời gian (every day) đặt ở cuối câu theo trật tự Nơi chốn -> Cách thức -> Thời gian.',
+        reason: 'Every đi với danh từ đếm được số ít. To school nêu đích đến ngay sau go. Có thể đưa Every day lên đầu câu.',
       },
     ],
     quickDrills: [
@@ -449,7 +449,7 @@ export const TENSES_AND_ROADMAP_LESSONS: GrammarLessonItem[] = [
       {
         wrong: 'I know him since we were children.',
         right: 'I have known him since we were children.',
-        reason: 'Mệnh đề trước "since + Quá khứ đơn" bắt buộc chia Hiện tại hoàn thành.',
+        reason: 'Know diễn tả trạng thái kéo dài từ thời thơ ấu đến nay nên dùng have known. Nếu nhìn từ mốc quá khứ, có thể dùng had known. Since chỉ nguyên nhân lại không áp dụng quy tắc này.',
       },
     ],
     quickDrills: [

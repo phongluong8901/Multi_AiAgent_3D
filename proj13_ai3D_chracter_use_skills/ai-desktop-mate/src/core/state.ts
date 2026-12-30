@@ -161,10 +161,19 @@ export class AppState {
     );
   }
 
+  canTakeOff(): boolean {
+    return this.hasBackJetpack() || this.hasBootThrusters() || this.hasBambooCopter();
+  }
+
+  hasLandingUmbrella(): boolean {
+    return this.activeHeadAccessory === 'rain_umbrella' || this.activeAccessory === 'rain_umbrella';
+  }
+
   getAirGlideAccessory():
     | 'back_jetpack'
     | 'boot_thrusters'
     | 'both'
+    | 'rain_umbrella'
     | 'mini_wings'
     | 'bamboo_copter'
     | null {
@@ -175,6 +184,7 @@ export class AppState {
     if (wings && copter) return 'both';
     if (wings) return 'mini_wings';
     if (copter) return 'bamboo_copter';
+    if (this.hasLandingUmbrella()) return 'rain_umbrella';
     return null;
   }
   isEdgePeekMode: boolean = false;

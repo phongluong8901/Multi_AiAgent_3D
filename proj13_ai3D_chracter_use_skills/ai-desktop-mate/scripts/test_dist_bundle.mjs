@@ -171,6 +171,77 @@ with sync_playwright() as p:
             dockPositioned: Boolean(dock && dock.style.left),
         };
     }""")
+    info["chat"] = page.evaluate("""async () => {
+        const emit = (name, detail) => window.dispatchEvent(new CustomEvent('duck-ws-' + name, { detail }));
+        const modal = document.getElementById('duck-workspace-modal');
+        modal.style.display = 'flex';
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const content = 'z'.repeat(4000);
+        emit('user-message', {text: 'test'});
+        emit('stream-chunk', {text: 'First'});
+        emit('stream-chunk', {text: 'First **block**' + String.fromCharCode(10, 10) + 'tail'});
+        await frame();
+        const bold = document.querySelector('#dws-live-stream-msg strong');
+        const streamed = bold?.textContent === 'block';
+        emit('stream-chunk', {text: 'First **block**' + String.fromCharCode(10, 10) + 'extended'});
+        await frame();
+        const retained = bold && bold === document.querySelector('#dws-live-stream-msg strong');
+        emit('stream-chunk', {text: 'pending frame'});
+        const start = performance.now();
+        emit('assistant-message', {content, meta: {
+            engine: 'test', route_mode: 'standard', context_ms: 1, model_steps: 1,
+            trace: [{tool:'mcp_test__get_demo',pack:'mcp_test',args:{key:'private-data'},ok:true,elapsed_ms:1700,module_name:'demo'},
+              {tool:'demo',pack:'local',args:{},ok:false,error:'timeout private-data',elapsed_ms:10,module_name:'demo'}],
+            routed_tools: [], image_paths: [], user_prompt: 'private-data', elapsed_ms: 1800
+        }});
+        const last = document.querySelector('#dws-messages .dws-msg.assistant:last-child .dws-md');
+        const complete = last?.textContent === content;
+        const domMs = performance.now() - start;
+        await frame();
+        return {streamed, retained, complete, domMs, stale: !!document.getElementById('dws-live-stream-msg')};
+    }""")
+    page.evaluate("""() => {
+        Object.defineProperty(navigator, 'clipboard', {configurable:true, value:{
+          writeText:async text => {window.copiedLog = text;}
+        }});
+        window.__TAURI_INTERNALS__ = {
+          invoke: async (cmd, args) => {
+            if (cmd === 'pack_get_catalog') return {health_stats: {
+              mcp_test__get_demo:{runs:2,successes:1,consecutive_failures:1,avg_ms:100},
+              demo:{runs:1,successes:1,consecutive_failures:0,avg_ms:1800}}, entries: [
+              {tool_name:'mcp_test__get_demo',pack:'mcp_test',description:'Demo',params:[]},
+              {tool_name:'demo',pack:'local',description:'Demo',params:[]}]};
+            if (cmd === 'evolver_list_skills') return [
+              {pack:'local',module_name:'a',has_test:false}, {pack:'local',module_name:'b',has_test:true}];
+            return [];
+          }
+        };
+    }""")
+    assert page.locator('.dws-source[data-source=MCP][data-result=slow]').count() == 1
+    assert page.locator('.dws-source[data-source=Skill][data-result=error]').count() == 1
+    page.locator('.dws-log-button').last.click(timeout=5000)
+    copied = page.evaluate('window.copiedLog')
+    assert 'private-data' not in copied and 'timeout' in copied and 'MCP' in copied and 'Skill' in copied
+    page.locator('#dws-btn-mcp-control').click(timeout=5000)
+    page.locator('#mcc-tab-playground').click(timeout=5000)
+    page.locator('#mcc-pg-select option').first.wait_for(state='attached',timeout=5000)
+    page.locator('#mcc-sort').select_option('slow',timeout=5000)
+    assert page.locator('#mcc-pg-select option').first.get_attribute('value') == 'demo'
+    page.locator('#mcc-sort').select_option('error',timeout=5000)
+    assert page.locator('#mcc-pg-select option').first.get_attribute('value') == 'mcp_test__get_demo'
+    page.locator('#mcc-source').select_option(label='MCP', timeout=5000)
+    assert page.locator('#mcc-pg-select option').count() == 1
+    page.locator('#mcc-btn-close').click(timeout=5000)
+    assert page.locator('#dws-view-chat').is_visible()
+    assert not page.locator('#mcp-control-center-modal').is_visible()
+    page.locator('#dws-tab-btn-studio').click(timeout=5000)
+    page.locator('#btn-dws-mode-rewrite').click(timeout=5000)
+    page.locator('#dws-missing-tests').check(timeout=5000)
+    assert '1 / 2' in page.locator('#dws-skill-count').inner_text()
+    page.locator('#dws-btn-mcp-control').click(timeout=5000)
+    page.keyboard.press('Escape')
+    assert not page.locator('#mcp-control-center-modal').is_visible()
+    assert not page.locator('#duck-workspace-modal').is_visible()
     browser.close()
 print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
 `;
@@ -193,7 +264,11 @@ print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
   console.log(
     `[PASS] #5 Headless Chromium dist/ boot OK (canvas=${parsed.info.canvasCount} @ ${parsed.info.canvasW}x${parsed.info.canvasH}, uiChildren=${parsed.info.uiChildren}, fatalErrors=0)`
   );
-  console.log('\n=== DIST RELEASE GATE: 5/5 PASSED ===');
+  const chat = parsed.info.chat;
+  assert.ok(chat.streamed && chat.retained && chat.complete && !chat.stale, JSON.stringify(chat));
+  console.log(`[PASS] #6 Workspace stream, block reuse and final 4000-character DOM update (${chat.domMs.toFixed(1)} ms)`);
+  console.log('[PASS] #7 Skill editor, MCP source filter, return and Escape');
+  console.log('\n=== DIST RELEASE GATE: 7/7 PASSED ===');
 } finally {
   server.close();
 }

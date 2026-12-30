@@ -112,7 +112,12 @@ unsafe fn scan_window_elements_inner(
     let _ = cache_req.AddProperty(UIA_IsEnabledPropertyId);
 
     let arr = root.FindAllBuildCache(TreeScope_Descendants, &or_cond, &cache_req)?;
-    let total = arr.Length().unwrap_or(0).min(450);
+    let available = arr.Length().unwrap_or(0);
+    // Never claim uniqueness from a truncated tree in a local sequence.
+    if max_items == usize::MAX && available > 450 {
+        return Ok(Vec::new());
+    }
+    let total = available.min(450);
 
     let mon_r = mon.left + mon.width;
     let mon_b = mon.top + mon.height;
@@ -243,6 +248,104 @@ impl Drop for ComGuard {
         if self.0 {
             unsafe { windows::Win32::System::Com::CoUninitialize() }
         }
+    }
+}
+
+/// Resolve a live element again before every operation. Only a lookup failure
+/// before any UI mutation is eligible for an automatic retry.
+pub fn semantic_action(
+    info: &UiElementInfo,
+    ctrl: &crate::os_control::OSController,
+    action: crate::local::Action,
+    text: &str,
+) -> Result<(), &'static str> {
+    use crate::local::Action;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::UI::Accessibility::*;
+    const UNCERTAIN: &str = "unknown_outcome";
+    unsafe {
+        let _com = ComGuard(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
+        let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER)
+            .map_err(|_| "uia_unavailable")?;
+        let el = uia
+            .ElementFromPoint(POINT {
+                x: info.px,
+                y: info.py,
+            })
+            .map_err(|_| "stale")?;
+        let r = el.CurrentBoundingRectangle().map_err(|_| "stale")?;
+        let label = el.CurrentName().map_err(|_| "stale")?.to_string();
+        let kind = el
+            .CurrentControlType()
+            .ok()
+            .and_then(control_type_label)
+            .map(|v| v.0);
+        if kind != Some(info.role)
+            || label.split_whitespace().collect::<Vec<_>>().join(" ") != info.name
+            || [r.left, r.top, r.right, r.bottom] != info.rect
+            || !el.CurrentIsEnabled().is_ok_and(|b| b.as_bool())
+            || !el.CurrentIsOffscreen().is_ok_and(|v| !v.as_bool())
+            || ctrl.stopped()
+        {
+            return Err("stale");
+        }
+        match action {
+            Action::Select => {
+                let p = el
+                    .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                        UIA_SelectionItemPatternId,
+                    )
+                    .map_err(|_| "unsupported_selection")?;
+                if p.CurrentIsSelected().is_ok_and(|v| v.as_bool()) {
+                    return Ok(());
+                }
+                if ctrl.stopped() {
+                    return Err("window_changed");
+                }
+                p.Select().map_err(|_| UNCERTAIN)?;
+                if !p.CurrentIsSelected().is_ok_and(|v| v.as_bool()) {
+                    return Err(UNCERTAIN);
+                }
+            }
+            Action::Focus | Action::Fill => {
+                if info.role != "Edit" || !el.CurrentIsPassword().is_ok_and(|v| !v.as_bool()) {
+                    return Err("protected");
+                }
+                if ctrl.stopped() {
+                    return Err("window_changed");
+                }
+                el.SetFocus().map_err(|_| UNCERTAIN)?;
+                if !el.CurrentHasKeyboardFocus().is_ok_and(|v| v.as_bool()) || ctrl.stopped() {
+                    return Err("focus_lost");
+                }
+                if action == Action::Fill {
+                    let value = el
+                        .GetCurrentPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
+                        .map_err(|_| "unsupported_edit")?;
+                    if !value.CurrentIsReadOnly().is_ok_and(|v| !v.as_bool()) {
+                        return Err("read_only");
+                    }
+                    let old = value.CurrentValue().map_err(|_| "unreadable")?.to_string();
+                    if old == text {
+                        return Ok(());
+                    }
+                    if !old.is_empty() {
+                        return Err("nonempty");
+                    }
+                    if ctrl.stopped() || !el.CurrentHasKeyboardFocus().is_ok_and(|v| v.as_bool()) {
+                        return Err("focus_lost");
+                    }
+                    value
+                        .SetValue(&windows::core::BSTR::from(text))
+                        .map_err(|_| UNCERTAIN)?;
+                    if !value.CurrentValue().is_ok_and(|v| v.to_string() == text) {
+                        return Err(UNCERTAIN);
+                    }
+                }
+            }
+            _ => return Err("invalid_action"),
+        }
+        Ok(())
     }
 }
 

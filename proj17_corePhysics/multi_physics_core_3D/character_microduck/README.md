@@ -4,7 +4,7 @@ Thu muc nay luu tru toan bo file goc va thong so vat ly cua nhan vat MicroDuck d
 
 ## Cau truc thu muc
 
-- `config.toml`: File cau hinh trung tam (ti le 1:1, khoi luong kho, nhien lieu, luc day 2 ten lua lung + 2 ten lua chan, goc nghieng, toa do gan so voi CoM, khi dong hoc, he so PID). Co the sua truc tiep va bam **Nap lai config.toml** hoac chinh trong UI roi bam **Luu config.toml**.
+- `config.toml`: File cau hinh trung tam (ti le 1:1, khoi luong kho, nhien lieu, luc day 2 ten lua lung + 2 ten lua chan, **chong chong tre `[bamboo_copter]`**, **canh robot cam `[wings]`**, khi dong hoc, 14 khop PID & gait). Co the sua truc tiep va bam **Nap lai config.toml** hoac chinh trong UI roi bam **Luu config.toml**.
 - `robot_groundcontact.xml`: File mo ta MuJoCo goc copy nguyen ban tu `proj13_ai3D_chracter_use_skills/ai-desktop-mate/public/microduck_rl/robot_groundcontact.xml`.
 - `assets/*.stl`: Bo 43 file luoi CAD 3D (Binary STL) goc cua MicroDuck (38 mesh duoc tham chieu truc tiep trong `robot_groundcontact.xml`).
 

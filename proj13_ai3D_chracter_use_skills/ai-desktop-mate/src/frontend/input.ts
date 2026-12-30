@@ -412,7 +412,7 @@ export function initInput() {
               ? '[BAY ĐÔI] Thả từ trên cao à? Vừa quay chong chóng tre vừa bung cánh robot cam đáp siêu êm!'
               : glideMode === 'bamboo_copter'
                 ? '[CHONG CHÓNG TRE] Thả từ trên cao? Quay tít chong chóng tre lượn xuống an toàn đây!'
-                : '[CÁNH ROBOT] Thả từ trên cao à? Bung rộng cánh robot cam vỗ vù vù hạ cánh êm ru đây!'
+                : glideMode === 'rain_umbrella' ? '[DÙ] Đang hạ cánh.' : '[CÁNH ROBOT] Đang hạ cánh.'
         );
       } else {
         appState.setState('FALLING');

@@ -1,3 +1,4 @@
+import { toolSource } from '../../core/chatDiagnostics';
 import { toolNote } from './toolNotes';
 import { invoke } from '@tauri-apps/api/core';
 import { syncCognitiveMemoryWithCloud } from '../../backend/cloudHubClient';
@@ -25,13 +26,13 @@ interface ProviderPresetMeta {
 
 const PROVIDER_PRESETS: Record<string, ProviderPresetMeta> = {
   gemini: {
-    defaultModel: 'gemini-3.5-flash',
-    models: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-pro'],
+    defaultModel: 'gemini-3.6-flash',
+    models: ['gemini-3.6-flash', 'gemini-3.5-flash-lite', 'gemini-3.8-flash'],
     placeholder: 'AIzaSy... (1 hoặc nhiều key, ngăn cách dấu phẩy)',
   },
   groq: {
     defaultModel: 'llama-3.3-70b-versatile',
-    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'llama-3.1-8b-instant'],
+    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'],
     placeholder: 'gsk_... (Groq API Key)',
   },
   cloudflare: {
@@ -474,6 +475,10 @@ function renderPackEntriesList(items: RenderableSkillItem[]) {
     title.style.fontWeight = '600';
     title.style.color = '#7dd3fc';
     title.textContent = it.tool_name;
+    const source = document.createElement('span');
+    source.className = 'dws-source';
+    source.dataset.source = toolSource(it.tool_name, it.pack);
+    source.textContent = source.dataset.source;
 
     const rightBadges = document.createElement('div');
     rightBadges.style.cssText = 'display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;';
@@ -483,7 +488,7 @@ function renderPackEntriesList(items: RenderableSkillItem[]) {
     packBadge.style.fontSize = '9px';
     packBadge.textContent =
       typeof it.score === 'number' ? `[${it.pack} | BM25=${it.score}]` : `[${it.pack}]`;
-    rightBadges.append(telemetrySlot, packBadge);
+    rightBadges.append(source, telemetrySlot, packBadge);
 
     header.appendChild(title);
     header.appendChild(rightBadges);

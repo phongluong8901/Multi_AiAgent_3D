@@ -798,7 +798,7 @@ fn is_supported_provider(prov: &str) -> bool {
 
 fn default_model_for_provider(prov: &str) -> &'static str {
     match prov {
-        "gemini" => "gemini-3.5-flash",
+        "gemini" => "gemini-3.6-flash",
         "groq" => "llama-3.3-70b-versatile",
         "cloudflare" => "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "openai" => "gpt-4o-mini",
@@ -845,13 +845,13 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
     }
 
     let gemini_models = [
-        ("gemini-3.5-flash", 10),
-        ("gemini-2.5-flash", 28),
-        ("gemini-2.0-flash", 46),
+        ("gemini-3.6-flash", 10),
+        ("gemini-3.5-flash-lite", 22),
+        ("gemini-3.8-flash", 36),
     ];
     for (idx, (gkey, custom_model)) in gemini_entries.iter().enumerate() {
         let key_num = idx + 1;
-        if !custom_model.is_empty() {
+        if !custom_model.is_empty() && !matches!(custom_model.as_str(), "gemini-3.5-flash" | "gemini-2.0-flash") {
             endpoints.push(ProviderEndpoint {
                 endpoint_id: format!("gemini#{key_num}:{custom_model}"),
                 provider: "gemini".to_string(),
@@ -920,6 +920,7 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
     let groq_models = [
         ("llama-3.3-70b-versatile", 18),
         ("openai/gpt-oss-120b", 24),
+        ("openai/gpt-oss-20b", 26),
         ("llama-3.1-8b-instant", 38),
     ];
     for (idx, (grkey, custom_model)) in groq_entries.iter().enumerate() {
@@ -1212,9 +1213,9 @@ impl RouterState {
                 avail.insert(
                     0,
                     ProviderEndpoint {
-                        endpoint_id: "gemini#override:gemini-3.5-flash".to_string(),
+                        endpoint_id: "gemini#override:gemini-3.6-flash".to_string(),
                         provider: "gemini".to_string(),
-                        model: "gemini-3.5-flash".to_string(),
+                        model: "gemini-3.6-flash".to_string(),
                         api_key: trimmed.to_string(),
                         account_id: String::new(),
                         base_url: String::new(),
@@ -1513,6 +1514,16 @@ fn post_http_json_with_headers(
     post_http_json_with_headers_cancellable(url, headers, payload_str, timeout_secs, None)
 }
 
+fn gemini_thinking(model: &str, budget: u32) -> serde_json::Value {
+    if model.starts_with("gemini-3") || model.starts_with("gemini-4") || model == "gemini-helium" {
+        let minimal = model == "gemini-3.6-flash" || model == "gemini-3.5-flash-lite";
+        let level = if budget == 0 && minimal { "minimal" } else if budget >= 1024 { "medium" } else { "low" };
+        serde_json::json!({ "thinkingLevel": level })
+    } else {
+        serde_json::json!({ "thinkingBudget": budget })
+    }
+}
+
 fn call_gemini_endpoint(
     ep: &ProviderEndpoint,
     system_prompt: &str,
@@ -1554,7 +1565,7 @@ fn call_gemini_endpoint(
     if let Some(tb) = thinking_budget {
         gen_map.insert(
             "thinkingConfig".to_string(),
-            serde_json::json!({ "thinkingBudget": tb }),
+            gemini_thinking(&ep.model, tb),
         );
     }
 
@@ -2367,6 +2378,14 @@ fn build_openai_tools_payload(tools: &[RouterToolDecl]) -> serde_json::Value {
     serde_json::Value::Array(arr)
 }
 
+// A transport chunk may end inside a Vietnamese UTF-8 code point.
+fn next_sse_line(buffer: &mut Vec<u8>) -> Option<String> {
+    let end = buffer.iter().position(|&byte| byte == b'\n')?;
+    let line = String::from_utf8_lossy(&buffer[..end]).trim().to_owned();
+    buffer.drain(..=end);
+    Some(line)
+}
+
 fn parse_gemini_parts_from_value(
     v: &serde_json::Value,
     out_text: &mut String,
@@ -2466,7 +2485,7 @@ fn call_gemini_agent_endpoint(
     if let Some(tb) = thinking_budget {
         gen_map.insert(
             "thinkingConfig".to_string(),
-            serde_json::json!({ "thinkingBudget": tb }),
+            gemini_thinking(&ep.model, tb),
         );
     }
 
@@ -2494,7 +2513,7 @@ fn call_gemini_agent_endpoint(
         );
         let mut full_text = String::new();
         let mut tool_calls: Vec<RouterToolCall> = Vec::new();
-        let mut line_buf = String::new();
+        let mut line_buf = Vec::<u8>::new();
         let mut raw_all = String::new();
         let mut sse_err: Option<String> = None;
 
@@ -2505,14 +2524,11 @@ fn call_gemini_agent_endpoint(
             timeout_ms,
             || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
             |chunk| {
-                let s = String::from_utf8_lossy(chunk);
                 if raw_all.len() < 4096 {
-                    raw_all.push_str(&s);
+                    raw_all.push_str(&String::from_utf8_lossy(chunk));
                 }
-                line_buf.push_str(&s);
-                while let Some(nl) = line_buf.find('\n') {
-                    let line = line_buf[..nl].trim().to_string();
-                    line_buf.drain(..=nl);
+                line_buf.extend_from_slice(chunk);
+                while let Some(line) = next_sse_line(&mut line_buf) {
                     if let Some(data_str) = line.strip_prefix("data:") {
                         let json_str = data_str.trim();
                         if json_str.is_empty() || json_str == "[DONE]" {
@@ -2713,7 +2729,7 @@ fn call_openai_compat_agent_endpoint(
 
         let mut full_text = String::new();
         let mut tc_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
-        let mut line_buf = String::new();
+        let mut line_buf = Vec::<u8>::new();
         let mut raw_all = String::new();
 
         let stream_res = winhttp_native::post_streaming_cancellable(
@@ -2723,14 +2739,11 @@ fn call_openai_compat_agent_endpoint(
             timeout_ms,
             || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
             |chunk| {
-                let s = String::from_utf8_lossy(chunk);
                 if raw_all.len() < 4096 {
-                    raw_all.push_str(&s);
+                    raw_all.push_str(&String::from_utf8_lossy(chunk));
                 }
-                line_buf.push_str(&s);
-                while let Some(nl) = line_buf.find('\n') {
-                    let line = line_buf[..nl].trim().to_string();
-                    line_buf.drain(..=nl);
+                line_buf.extend_from_slice(chunk);
+                while let Some(line) = next_sse_line(&mut line_buf) {
                     if let Some(data_str) = line.strip_prefix("data:") {
                         let json_str = data_str.trim();
                         if json_str.is_empty() || json_str == "[DONE]" {
@@ -2791,8 +2804,15 @@ fn call_openai_compat_agent_endpoint(
                     });
                 }
             }
-            Err(e) if e == "USER_ABORTED" => return Err(e),
-            Err(_) => {}
+            Err(e) => return Err(e),
+        }
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw_all.trim()) {
+            if let Some(msg) = value["error"]["message"].as_str() {
+                let low = msg.to_ascii_lowercase();
+                if !low.contains("stream") && !low.contains("tool") {
+                    return Err(format!("HTTP {}: {}", value["error"]["code"], msg));
+                }
+            }
         }
     }
 
@@ -3520,7 +3540,7 @@ fn transcribe_with_gemini_audio(
         .unwrap_or("audio/webm")
         .trim();
     let use_model = if model.trim().is_empty() {
-        "gemini-2.5-flash"
+        "gemini-3.6-flash"
     } else {
         model.trim()
     };
@@ -3633,7 +3653,7 @@ pub async fn transcribe_audio_9router(
             let gem_model = if model.contains("2.5-flash") || model.contains("2.0-flash") {
                 model.as_str()
             } else {
-                "gemini-2.5-flash"
+                "gemini-3.6-flash"
             };
             match transcribe_with_gemini_audio(key, gem_model, &b64_clean, &mime_type, &lang_str)
                 .or_else(|_| transcribe_with_gemini_audio(key, model, &b64_clean, &mime_type, &lang_str))
@@ -3665,6 +3685,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_chat_stream_and_model_config() {
+        let input = "data: tiếng Việt\r\ndata: done\n".as_bytes();
+        let mut pending = Vec::new();
+        let mut lines = Vec::new();
+        for byte in input {
+            pending.push(*byte);
+            if let Some(line) = next_sse_line(&mut pending) { lines.push(line); }
+        }
+        assert_eq!(lines, ["data: tiếng Việt", "data: done"]);
+        assert_eq!(gemini_thinking("gemini-3.6-flash", 0)["thinkingLevel"], "minimal");
+        assert_eq!(gemini_thinking("gemini-3.8-flash", 0)["thinkingLevel"], "low");
+        assert_eq!(gemini_thinking("gemini-2.5-flash", 0)["thinkingBudget"], 0);
+    }
+
+    #[test]
     fn test_dpapi_encrypt_decrypt_roundtrip() {
         let secret = "AIzaSy_Test_Secret_Key_9876543210_ Việt_Nam";
         let enc = dpapi_encrypt(secret).expect("DPAPI encrypt should succeed on Windows");
@@ -3683,9 +3718,9 @@ mod tests {
                 vault_dir: std::env::temp_dir(),
                 endpoints: vec![
                     ProviderEndpoint {
-                        endpoint_id: "gemini#1:gemini-3.5-flash".to_string(),
+                        endpoint_id: "gemini#1:gemini-3.6-flash".to_string(),
                         provider: "gemini".to_string(),
-                        model: "gemini-3.5-flash".to_string(),
+                        model: "gemini-3.6-flash".to_string(),
                         api_key: "key_one_1234567890".to_string(),
                         account_id: String::new(),
                         base_url: String::new(),
@@ -3721,10 +3756,10 @@ mod tests {
         };
 
         let initial = state.select_candidates(None, None);
-        assert_eq!(initial[0].endpoint_id, "gemini#1:gemini-3.5-flash");
+        assert_eq!(initial[0].endpoint_id, "gemini#1:gemini-3.6-flash");
 
         // Trigger 429 rate limit on gemini#1 -> should rotate to groq#1!
-        state.record_failure("gemini#1:gemini-3.5-flash", "HTTP 429: RESOURCE_EXHAUSTED");
+        state.record_failure("gemini#1:gemini-3.6-flash", "HTTP 429: RESOURCE_EXHAUSTED");
         let after_429 = state.select_candidates(None, None);
         assert_eq!(after_429.len(), 1);
         assert_eq!(after_429[0].endpoint_id, "groq#1:llama-3.3-70b-versatile");

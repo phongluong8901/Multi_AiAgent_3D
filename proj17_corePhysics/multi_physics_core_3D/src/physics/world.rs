@@ -11,7 +11,9 @@ use crate::physics::robotics::rocket::RocketHopper;
 use crate::physics::solvers;
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 use crate::physics::solvers::fluid::SphFluid;
+use crate::physics::solvers::room_hvac::RoomHvacSystem;
 use crate::physics::solvers::soft_body::XpbdSoftBody;
+use crate::physics::solvers::thermo_pressure::RocketThermoSystem;
 use crate::physics::solvers::wheel::RollingWheel;
 
 pub struct BodyMeta {
@@ -123,6 +125,22 @@ pub struct SandboxBodyInfo {
     pub is_static: bool,
 }
 
+/// He lo xo – giam chan (Hooke + Kelvin–Voigt) noi 2 vat the hoac treo 1 vat vao diem neo co dinh trong khong gian:
+///   F = k * (L - L0) + c * dL/dt
+/// Co nguong dut day / gay lo xo that (`max_tension_n`)!
+#[derive(Clone, Debug)]
+pub struct SandboxSpring {
+    pub body_a: RigidBodyHandle,
+    pub body_b: Option<RigidBodyHandle>,
+    pub anchor_world: Vector<Real>,
+    pub rest_length_m: Real,
+    pub stiffness_k: Real,
+    pub damping_c: Real,
+    pub max_tension_n: Real,
+    pub broken: bool,
+    pub current_force_n: Real,
+}
+
 #[derive(Clone, Debug)]
 pub struct ShardSpawn {
     pub handle: RigidBodyHandle,
@@ -207,6 +225,9 @@ pub struct PhysicsCore {
     pub bodies: RigidBodySet,
     pub colliders: ColliderSet,
     ground_collider: Option<ColliderHandle>,
+    room_collider_handles: Vec<ColliderHandle>,
+    last_room_collider_ver: u64,
+    last_room_collider_enabled: bool,
     pub impulse_joints: ImpulseJointSet,
     pub multibody_joints: MultibodyJointSet,
     ccd_solver: CCDSolver,
@@ -215,6 +236,7 @@ pub struct PhysicsCore {
     pub meta: HashMap<RigidBodyHandle, BodyMeta>,
     pub sandbox_bodies: Vec<SandboxBodyInfo>,
     pub pending_sandbox_spawns: Vec<SandboxSpawn>,
+    pub springs: Vec<SandboxSpring>,
     pub shard_handles: Vec<RigidBodyHandle>,
     pub pending_shards: Vec<ShardSpawn>,
     pub impacts: Vec<ImpactRecord>,
@@ -222,6 +244,8 @@ pub struct PhysicsCore {
     pub soft_body: XpbdSoftBody,
     pub fluid: SphFluid,
     pub cfd: CfdGrid3D,
+    pub room: RoomHvacSystem,
+    pub thermo: RocketThermoSystem,
     pub wheel: RollingWheel,
     pub rocket: RocketHopper,
     pub drone: QuadcopterDrone,
@@ -286,6 +310,9 @@ impl PhysicsCore {
             bodies: RigidBodySet::new(),
             colliders: ColliderSet::new(),
             ground_collider: None,
+            room_collider_handles: Vec::new(),
+            last_room_collider_ver: 0,
+            last_room_collider_enabled: false,
             impulse_joints: ImpulseJointSet::new(),
             multibody_joints: MultibodyJointSet::new(),
             ccd_solver: CCDSolver::new(),
@@ -294,6 +321,7 @@ impl PhysicsCore {
             meta: HashMap::new(),
             sandbox_bodies: Vec::new(),
             pending_sandbox_spawns: Vec::new(),
+            springs: Vec::new(),
             shard_handles: Vec::new(),
             pending_shards: Vec::new(),
             impacts: Vec::new(),
@@ -301,6 +329,8 @@ impl PhysicsCore {
             soft_body,
             fluid,
             cfd,
+            room: RoomHvacSystem::default(),
+            thermo: RocketThermoSystem::default(),
             wheel,
             rocket,
             drone,
@@ -703,10 +733,14 @@ impl PhysicsCore {
         }
     }
 
-    /// Ma sat lan & phan luc tinh khi cham san, tra ve nhiet ma sat Q_fric (J)
+    /// Ma sat lan, giam chan nen mem (co/cat) & phan luc tinh khi cham san, tra ve nhiet ma sat Q_fric (J)
     fn apply_ground_rolling_resistance(&mut self, dt: Real) -> Real {
+        use crate::physics::environment::GroundSurface;
+
         let eff_g = self.env.effective_gravity();
         let g_mag = (-eff_g.y).max(0.0);
+        let surf = self.env.ground_surface.spec();
+        let is_ice = self.env.ground_surface == GroundSurface::SlipperyIce;
         let mut fric_heat_j: Real = 0.0;
 
         for (handle, meta) in self.meta.iter_mut() {
@@ -732,12 +766,24 @@ impl PhysicsCore {
                 meta.normal_force = vector![0.0, normal_mag, 0.0];
 
                 if self.env.enable_friction {
-                    let c_rr = meta.material.rolling_resistance;
+                    let c_rr = if is_ice {
+                        meta.material
+                            .rolling_resistance
+                            .min(surf.rolling_resistance_crr)
+                    } else {
+                        meta.material
+                            .rolling_resistance
+                            .max(surf.rolling_resistance_crr)
+                    };
                     let horiz_vel = vector![vel.x, 0.0, vel.z];
                     let horiz_speed = horiz_vel.norm();
                     if horiz_speed > 1e-4 {
                         let scale = (horiz_speed / 0.08).min(1.0);
-                        let f_rr = -(c_rr * normal_mag * scale) * (horiz_vel / horiz_speed);
+                        let mut f_rr = -(c_rr * normal_mag * scale) * (horiz_vel / horiz_speed);
+                        // Giam chan nen mem (san co, cat, bun) khi lan tren be mat
+                        if surf.surface_damping > 0.0 {
+                            f_rr += -surf.surface_damping * rb.mass() * horiz_vel;
+                        }
                         rb.add_force(f_rr, true);
                         meta.friction_force = f_rr;
                         fric_heat_j += (-f_rr.dot(&horiz_vel) * dt).max(0.0);
@@ -756,7 +802,368 @@ impl PhysicsCore {
             }
         }
 
+        // Giam chan nen mem (co/cat) cho cac khoi Sandbox dong dang cham dat
+        if self.env.enable_friction && surf.surface_damping > 0.0 {
+            for sb in &self.sandbox_bodies {
+                if sb.is_static {
+                    continue;
+                }
+                let Some(rb) = self.bodies.get_mut(sb.handle) else {
+                    continue;
+                };
+                if rb.translation().y <= sb.size * 0.5 + 0.025 {
+                    let v = *rb.linvel();
+                    let hv = vector![v.x, 0.0, v.z];
+                    let f_damp = -surf.surface_damping * rb.mass() * 0.85 * hv;
+                    rb.add_force(f_damp, true);
+                    fric_heat_j += (-f_damp.dot(&hv) * dt).max(0.0);
+                }
+            }
+        }
+
         fric_heat_j
+    }
+
+    /// Thuy dong luc hoc san nuoc nong (ShallowWater): day Ac-si-met theo the tich chiem cho thuc +
+    /// luc can thuy dong luc (Form Drag + Stokes Viscosity) + mo-men can quay cho moi vat the ngap nuoc.
+    fn apply_shallow_water_hydrodynamics(&mut self, dt: Real) -> Real {
+        use std::f32::consts::PI;
+
+        let surf = self.env.ground_surface.spec();
+        let depth = surf.water_depth_m;
+        if depth <= 0.0 {
+            return 0.0;
+        }
+        let eff_g = self.env.effective_gravity();
+        let rho_w = surf.water_density_kg_m3;
+        let mu_w = surf.water_viscosity_pa_s;
+        let mut diss_j: Real = 0.0;
+
+        // 1. Hai qua bong chuan (tinh chinh xac the tich chom cau ngap nuoc V = pi*h^2*(3R - h)/3)
+        for (handle, meta) in self.meta.iter_mut() {
+            if meta.is_broken {
+                continue;
+            }
+            let Some(rb) = self.bodies.get_mut(*handle) else {
+                continue;
+            };
+            if !rb.is_enabled() {
+                continue;
+            }
+            let r = meta.radius.max(0.01);
+            let y = rb.translation().y;
+            let h_sub = (depth - (y - r)).clamp(0.0, 2.0 * r);
+            if h_sub <= 1e-5 {
+                continue;
+            }
+            let f_sub = h_sub / (2.0 * r);
+            let v_sub = (PI * h_sub * h_sub * (3.0 * r - h_sub)) / 3.0;
+            let area_sub = PI * r * r * f_sub;
+            let vel = *rb.linvel();
+            let sp = vel.norm();
+
+            let f_buoy = if self.env.enable_buoyancy {
+                -rho_w * v_sub * eff_g
+            } else {
+                vector![0.0, 0.0, 0.0]
+            };
+            let f_drag = if sp > 1e-4 {
+                let cd_w = 0.47;
+                let form = -0.5 * rho_w * cd_w * area_sub * sp * vel;
+                let stokes = -(6.0 * PI * mu_w * r * f_sub) * vel;
+                // Giam chan song mat thoang theo phuong dung khi dap mat nuoc
+                let wave_y = vector![0.0, -3.2 * rho_w * area_sub * vel.y * (1.0 - f_sub * 0.5), 0.0];
+                form + stokes + wave_y
+            } else {
+                vector![0.0, 0.0, 0.0]
+            };
+            let f_total = f_buoy + f_drag;
+            rb.add_force(f_total, true);
+
+            let omega = *rb.angvel();
+            let w_mag = omega.norm();
+            if w_mag > 1e-4 {
+                let tau_w = -(8.0 * PI * mu_w * r.powi(3) * f_sub + 0.12 * rho_w * r.powi(5) * f_sub * w_mag)
+                    * omega;
+                rb.add_torque(tau_w, true);
+                diss_j += (-tau_w.dot(&omega) * dt).max(0.0);
+            }
+
+            meta.fluid_force += f_total;
+            diss_j += (-f_drag.dot(&vel) * dt).max(0.0);
+        }
+
+        // 2. Cac khoi Sandbox dong (Xop & Go se noi len mat nuoc 24cm, Thep & Thuy tinh se chim!)
+        for sb in &self.sandbox_bodies {
+            if sb.is_static {
+                continue;
+            }
+            let Some(rb) = self.bodies.get_mut(sb.handle) else {
+                continue;
+            };
+            let s = sb.size.max(0.05);
+            let half = s * 0.5;
+            let y = rb.translation().y;
+            let h_sub = (depth - (y - half)).clamp(0.0, s);
+            if h_sub <= 1e-5 {
+                continue;
+            }
+            let f_sub = h_sub / s;
+            let full_vol = s * s * s
+                * match sb.shape {
+                    PrimitiveShape::Sphere => 0.5236,
+                    PrimitiveShape::TrianglePrism => 0.5,
+                    PrimitiveShape::Cylinder => 0.7854,
+                    PrimitiveShape::Cube => 1.0,
+                };
+            let v_sub = full_vol * f_sub;
+            let area_sub = s * s * f_sub;
+            let vel = *rb.linvel();
+            let sp = vel.norm();
+
+            if self.env.enable_buoyancy {
+                rb.add_force(-rho_w * v_sub * eff_g, true);
+            }
+            if sp > 1e-4 {
+                let cd_w = match sb.shape {
+                    PrimitiveShape::Sphere => 0.47,
+                    PrimitiveShape::Cylinder => 0.82,
+                    PrimitiveShape::TrianglePrism => 0.95,
+                    PrimitiveShape::Cube => 1.05,
+                };
+                let f_drag = -0.5 * rho_w * cd_w * area_sub * sp * vel
+                    + vector![0.0, -2.6 * rho_w * area_sub * vel.y, 0.0];
+                rb.add_force(f_drag, true);
+                diss_j += (-f_drag.dot(&vel) * dt).max(0.0);
+            }
+            let omega = *rb.angvel();
+            if omega.norm_squared() > 1e-6 {
+                rb.add_torque(-0.18 * rho_w * s.powi(5) * f_sub * omega, true);
+            }
+        }
+
+        // 3. Manh vo thuy tinh & Robot/Drone/Ten lua khi cham mat nuoc
+        let mut extra_handles: Vec<(RigidBodyHandle, Real, Real)> = Vec::new();
+        for &sh in &self.shard_handles {
+            extra_handles.push((sh, 0.03, 0.00008));
+        }
+        if self.duck.enabled {
+            for &lh in &self.duck.link_handles {
+                extra_handles.push((lh, 0.035, 0.00018));
+            }
+        }
+        if self.rocket.enabled {
+            if let Some(rh) = self.rocket.handle {
+                extra_handles.push((rh, 0.35, 0.14));
+            }
+        }
+        if self.drone.enabled {
+            if let Some(dh) = self.drone.handle {
+                extra_handles.push((dh, 0.14, 0.012));
+            }
+        }
+        for (h, r_eff, full_vol) in extra_handles {
+            let Some(rb) = self.bodies.get_mut(h) else {
+                continue;
+            };
+            if !rb.is_enabled() {
+                continue;
+            }
+            let y = rb.translation().y;
+            let h_sub = (depth - (y - r_eff)).clamp(0.0, 2.0 * r_eff);
+            if h_sub <= 1e-5 {
+                continue;
+            }
+            let f_sub = h_sub / (2.0 * r_eff);
+            if self.env.enable_buoyancy {
+                rb.add_force(-rho_w * full_vol * f_sub * eff_g, true);
+            }
+            let vel = *rb.linvel();
+            let sp = vel.norm();
+            if sp > 1e-4 {
+                let area_sub = PI * r_eff * r_eff * f_sub;
+                let f_drag = -0.5 * rho_w * 0.90 * area_sub * sp * vel
+                    + vector![0.0, -2.0 * rho_w * area_sub * vel.y, 0.0];
+                rb.add_force(f_drag, true);
+            }
+        }
+
+        diss_j
+    }
+
+    /// Dong bo he Collider cung Rapier3D cho 4 tuong phong (da khoet dung cua so/cua di!), tran nha va vach ve tay
+    /// -> Bong, khoi Sandbox, Drone & MicroDuck va cham cung THAT voi tuong phong va bay xuyen qua cua mo!
+    pub fn sync_room_rigid_colliders(&mut self) {
+        let ver = self.room.geometry_version;
+        let en = self.room.enabled;
+        if ver == self.last_room_collider_ver && en == self.last_room_collider_enabled {
+            return;
+        }
+        self.last_room_collider_ver = ver;
+        self.last_room_collider_enabled = en;
+
+        // Xoa cac collider tuong phong cu
+        for ch in self.room_collider_handles.drain(..) {
+            self.colliders
+                .remove(ch, &mut self.island_manager, &mut self.bodies, false);
+        }
+        if !en {
+            return;
+        }
+
+        // 1. 4 tuong bao (da khoet cua so / cua di) + tran
+        for (center, half) in self.room.solid_wall_boxes() {
+            let col = ColliderBuilder::cuboid(half.x.max(0.03), half.y.max(0.03), half.z.max(0.03))
+                .translation(center)
+                .friction(0.65)
+                .restitution(0.35)
+                .build();
+            let h = self.colliders.insert(col);
+            self.room_collider_handles.push(h);
+        }
+
+        // 2. Cac vach ngan ve tay tuy goc & chieu cao
+        for w in &self.room.drawn_walls {
+            let dx = w.x1 - w.x0;
+            let dz = w.z1 - w.z0;
+            let len = (dx * dx + dz * dz).sqrt();
+            if len < 0.15 {
+                continue;
+            }
+            let cx = 0.5 * (w.x0 + w.x1);
+            let cz = 0.5 * (w.z0 + w.z1);
+            let cy = w.bottom_y_m + w.height_m * 0.5;
+            let yaw = (-dz).atan2(dx);
+            let iso = Isometry::from_parts(
+                Translation::from(vector![cx, cy, cz]),
+                nalgebra::UnitQuaternion::from_axis_angle(&Vector::y_axis(), yaw),
+            );
+            let col = ColliderBuilder::cuboid(
+                (len * 0.5).max(0.05),
+                (w.height_m * 0.5).max(0.05),
+                (w.thickness_m * 0.5).max(0.04),
+            )
+            .position(iso)
+            .friction(0.65)
+            .restitution(0.35)
+            .build();
+            let h = self.colliders.insert(col);
+            self.room_collider_handles.push(h);
+        }
+    }
+
+    /// Them 1 lo xo – giam chan (Hooke + Kelvin-Voigt) trong Sandbox
+    pub fn add_spring(
+        &mut self,
+        body_a: RigidBodyHandle,
+        body_b: Option<RigidBodyHandle>,
+        anchor_world: Vector<Real>,
+        rest_length_m: Real,
+        stiffness_k: Real,
+        damping_c: Real,
+        max_tension_n: Real,
+    ) {
+        self.springs.push(SandboxSpring {
+            body_a,
+            body_b,
+            anchor_world,
+            rest_length_m: rest_length_m.max(0.05),
+            stiffness_k: stiffness_k.max(1.0),
+            damping_c: damping_c.max(0.0),
+            max_tension_n: max_tension_n.max(10.0),
+            broken: false,
+            current_force_n: 0.0,
+        });
+    }
+
+    /// Tinh & ap luc lo xo – giam chan (Hooke + Kelvin-Voigt) cho moi SandboxSpring, kiem tra dut lo xo!
+    fn apply_sandbox_springs(&mut self) {
+        for sp in &mut self.springs {
+            if sp.broken {
+                sp.current_force_n = 0.0;
+                continue;
+            }
+            let Some((pa, va)) = self
+                .bodies
+                .get(sp.body_a)
+                .map(|rb| (*rb.translation(), *rb.linvel()))
+            else {
+                sp.current_force_n = 0.0;
+                continue;
+            };
+            let (pb, vb) = if let Some(hb) = sp.body_b {
+                let Some(rb) = self.bodies.get(hb) else {
+                    sp.current_force_n = 0.0;
+                    continue;
+                };
+                (*rb.translation(), *rb.linvel())
+            } else {
+                (sp.anchor_world, vector![0.0, 0.0, 0.0])
+            };
+
+            let d = pb - pa;
+            let len = d.norm();
+            if len < 1e-5 {
+                sp.current_force_n = 0.0;
+                continue;
+            }
+            let dir = d / len;
+            let ext = len - sp.rest_length_m;
+            let rel_v = (vb - va).dot(&dir);
+            let f_mag = sp.stiffness_k * ext + sp.damping_c * rel_v;
+
+            if f_mag.abs() > sp.max_tension_n {
+                sp.broken = true;
+                sp.current_force_n = 0.0;
+                continue;
+            }
+            sp.current_force_n = f_mag;
+            let f_vec = dir * f_mag;
+            if let Some(ra) = self.bodies.get_mut(sp.body_a) {
+                ra.add_force(f_vec, true);
+            }
+            if let Some(hb) = sp.body_b {
+                if let Some(rb) = self.bodies.get_mut(hb) {
+                    rb.add_force(-f_vec, true);
+                }
+            }
+        }
+    }
+
+    /// Khoi tao luoi CFD 3D dung vat ly cho ca ngoai troi va khong gian trong phong:
+    /// khi Phong dang bat, khoi khi BEN TRONG phong bat dau o trang thai tinh (v=0) voi `indoor_init_temp_c` & `indoor_init_rh_pct`,
+    /// con BEN NGOAI phong giu gio, nhiet do & do am ngoai troi!
+    pub fn seed_cfd_for_scene(&mut self) {
+        self.sync_room_rigid_colliders();
+        if self.room.enabled {
+            self.env.temperature_c = self.room.outdoor_temp_c;
+            let rmin = vector![self.room.min_x(), 0.0, self.room.min_z()];
+            let rmax = vector![self.room.max_x(), self.room.height_y, self.room.max_z()];
+            self.cfd.seed_room_indoor_outdoor(
+                rmin,
+                rmax,
+                self.room.indoor_init_temp_c,
+                self.room.outdoor_temp_c,
+                self.room.indoor_init_rh_pct,
+                self.room.outdoor_rh_pct,
+                &self.env,
+                self.time,
+            );
+            let rho_room = if self.env.air_density <= 1e-6 {
+                0.0
+            } else {
+                crate::physics::solvers::cfd_grid::moist_air_density(
+                    self.room.outdoor_temp_c,
+                    self.room.outdoor_rh_pct,
+                    crate::physics::solvers::cfd_grid::P_ATM_STANDARD_PA,
+                )
+            };
+            self.cfd.clear_obstacles_and_forces();
+            self.room.apply_to_cfd(&mut self.cfd, rho_room);
+            self.room.compute_metrics(&self.cfd);
+        } else {
+            self.cfd.seed_from_environment(&self.env, self.time);
+        }
     }
 
     pub fn snapshot_initial_energy(&mut self) {
@@ -895,6 +1302,10 @@ impl PhysicsCore {
             }
         }
 
+        // 1c. Dong bo tuong cung Rapier3D cua phong (chi rebuild khi sua tuong/cua) + Luc lo xo giam chan Sandbox!
+        self.sync_room_rigid_colliders();
+        self.apply_sandbox_springs();
+
         // 2. Ma sat lan & phan luc tinh khi cham san
         let fric_heat = self.apply_ground_rolling_resistance(dt);
 
@@ -933,7 +1344,10 @@ impl PhysicsCore {
                 self.fluid.step(dt * 2.0, &self.env);
             }
         }
-        let step_fluid_diss = (self.fluid.fluid_drag_energy_j - prev_fluid_e).max(0.0);
+        // 4b. Thuy dong luc hoc san nuoc nong (khi chon dia hinh San Nuoc toan san)
+        let shallow_water_diss = self.apply_shallow_water_hydrodynamics(dt);
+        let step_fluid_diss =
+            (self.fluid.fluid_drag_energy_j - prev_fluid_e).max(0.0) + shallow_water_diss;
 
         // 5. Bong mem XPBD, Banh xe Pacejka & Robot Ten lua 6-DOF
         let (soft_aero, soft_fric) = self
@@ -965,6 +1379,8 @@ impl PhysicsCore {
             &mut self.bodies,
             &mut self.multibody_joints,
         );
+        self.room.step_kinematics(dt);
+        self.thermo.step(dt, &self.env, &mut self.rocket, &self.bodies);
 
         // 5b. Giai luoi CFD 3D Navier-Stokes (62.5 Hz) voi tat ca vat can ran + bom dong luong canh quat/ten lua!
         if self.cfd.enabled && self.step_counter % 8 == 0 {
@@ -1074,7 +1490,8 @@ impl PhysicsCore {
                     }
                 }
             }
-            // Than MicroDuck 14 khop + bom dong luong 4 ong ten lua (2 chan xoay theo khop + 2 lung) vao luoi CFD!
+            // Than MicroDuck 14 khop + bom dong luong 4 ong ten lua XUONG VUNG KHONG KHI PHIA DUOI loa phuot
+            // (cach 0.48m ben duoi ban chan de luong xa khong tu thoi nguoc vao chinh o CFD cua than/dau vit!)
             if self.duck.enabled {
                 if let Some(dh) = self.duck.handle {
                     if let Some(rb) = self.bodies.get(dh) {
@@ -1090,10 +1507,27 @@ impl PhysicsCore {
                         for i in 0..4 {
                             if self.duck.thruster_thrust_n[i] > 0.25 {
                                 let ex_dir = self.duck.thruster_world_exhaust_dir[i];
+                                let inject_pos =
+                                    self.duck.thruster_world_pos[i] + ex_dir * (0.48 * s);
+                                if inject_pos.y > 0.05 {
+                                    self.cfd.inject_momentum_force(
+                                        inject_pos,
+                                        -self.duck.thruster_world_force[i] * 0.35,
+                                        (0.24 * s).max(0.18),
+                                        local_rho,
+                                    );
+                                }
+                            }
+                        }
+                        // Bom dong luong luong gio xuong (Downwash) cua Chong chong tre vao luoi CFD!
+                        if self.duck.cfg.bamboo_enabled && self.duck.bamboo_thrust_n > 0.25 {
+                            let dw_pos = self.duck.bamboo_world_pos
+                                + self.duck.bamboo_world_downwash_dir * (0.42 * s);
+                            if dw_pos.y > 0.05 {
                                 self.cfd.inject_momentum_force(
-                                    self.duck.thruster_world_pos[i] + ex_dir * (0.14 * s),
-                                    -self.duck.thruster_world_force[i] * 0.80,
-                                    (0.24 * s).max(0.18),
+                                    dw_pos,
+                                    -self.duck.bamboo_world_force * 0.45,
+                                    (0.26 * s).max(0.18),
                                     local_rho,
                                 );
                             }
@@ -1102,7 +1536,27 @@ impl PhysicsCore {
                 }
             }
 
+            // Phong Kin/Ho + Tuong ve tay + Quat tran & Quat cay bom dong luong khi dong vao luoi CFD 3D!
+            if self.room.enabled {
+                self.env.temperature_c = self.room.outdoor_temp_c;
+                let rho_room = if self.env.air_density <= 1e-6 {
+                    0.0
+                } else {
+                    crate::physics::solvers::cfd_grid::moist_air_density(
+                        self.room.outdoor_temp_c,
+                        self.room.outdoor_rh_pct,
+                        crate::physics::solvers::cfd_grid::P_ATM_STANDARD_PA,
+                    )
+                };
+                self.room.apply_to_cfd(&mut self.cfd, rho_room);
+                self.room.apply_wall_thermal_conduction(&mut self.cfd, dt * 8.0);
+            }
+
             self.cfd.step(dt * 8.0, self.time, &self.env);
+
+            if self.room.enabled && self.step_counter % 24 == 0 {
+                self.room.compute_metrics(&self.cfd);
+            }
         }
 
         // Tuong tac nuoc SPH voi Khoi Ten lua & Drone 4 canh

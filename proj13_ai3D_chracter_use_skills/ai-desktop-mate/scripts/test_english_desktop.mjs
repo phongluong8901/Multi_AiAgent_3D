@@ -62,6 +62,40 @@ async function check(id){
     const fill=async(sel,value)=>{
       const t=await find(sel);t.value=value;t.dispatchEvent(new Event('input',{bubbles:true}));
     };
+    for(const band of ['A1','A2','B1','B2','C1','C2']){
+      await change('#ga-level',band);
+      const matches=[...document.querySelectorAll('#ga-tree [data-pick]')];
+      if(!matches.length||matches.some(t=>!t.querySelector('small').textContent.startsWith(band)))throw Error('Invalid filter '+band);
+    }
+    await click('[data-pick="core-counterweight"]');
+    await click('[data-ga="view4"]');
+    if(!(await find('#ga-main')).textContent.includes('Were it not for'))throw Error('Missing C2 family');
+    await click('[data-ga="train"]');
+    if(!(await find('#ga-solution')).textContent.includes('Were it not for'))throw Error('Wrong C2 exercise');
+    await change('#ga-level','A1');
+    await click('[data-pick="core-ability"]');
+    await change('#ga-structure',3);
+    await click('[data-ga="view1"]');
+    if(!(await find('#ga-main')).textContent.includes("couldn't drive"))throw Error('Wrong pair after variant change');
+    await click('[data-ga="view4"]');
+    await fill('#ga-search','zzznomatchxyz');
+    await click('[data-ga="reset"]');
+    await click('[data-pick="time-4"]');
+    await click('[data-ga="view4"]');
+    if((await find('#ga-context')).options.length<2)throw Error('Missing tense variants');
+    await change('#ga-context',1);
+    if((await find('#ga-form')).options.length!==3)throw Error('Missing polarity');
+    await change('#ga-form',2);
+    await click('[data-ga="train"]');
+    if((await find('#ga-structure')).value!=='2')throw Error('Wrong catalog destination');
+    await click('[data-pick="core-offer"]');
+    await click('[data-pick="time-4"]');
+    if((await find('#ga-structure')).value!=='2')throw Error('Lost saved progress');
+    await change('#ga-structure',0);
+    if(!(await find('#ga-solution')).hidden)throw Error('Sample not hidden');
+    await click('[data-ga="reveal"]');
+    if((await find('#ga-solution')).hidden)throw Error('Missing sample');
+    await click('[data-ga="reveal"]');
     await fill('#ga-answer','write');
     await click('[data-ga="check"]');
     if(!(await find('#ga-result')).textContent.includes('Chưa khớp'))throw Error('Cloze error');
@@ -71,6 +105,98 @@ async function check(id){
     await fill('#ga-answer','writes');
     await click('[data-ga="check"]');
     if(!(await find('#ga-result')).textContent.includes('Khớp mẫu'))throw Error('Retry from FSRS');
+    await click('[data-ga="view5"]');
+    for(const lv of ['A1','A2','B1','B2','C1','C2']){
+      await change('#ga-egp-level',lv);
+      if(!(await find('#ga-egp-ref')).textContent.includes(lv))throw Error('EGP level '+lv);
+    }
+    await fill('#ga-egp-find','EGP 1239');
+    if((await find('#ga-point')).options.length!==1||!(await find('#ga-egp-ref')).textContent.includes('1238'))throw Error('EGP duplicate pair');
+    await click('[data-ga="hint-egp"]');
+    await fill('#ga-egp-answer','could be');
+    await click('#ga-egp-form button[type="submit"]');
+    if(!(await find('#ga-egp-feedback')).textContent.includes('Chưa khớp')||(await find('#ga-egp-explain')).hidden)throw Error('Missing EGP feedback');
+    await click('[data-group="insights"]');
+    await click('[data-retry="0"]');
+    if(!(await find('#ga-egp-ref')).textContent.includes('1238'))throw Error('EGP review routing');
+    await fill('#ga-egp-answer',"couldn’t have been");
+    await click('#ga-egp-form button[type="submit"]');
+    if(!(await find('#ga-egp-feedback')).textContent.includes('Khớp mẫu'))throw Error('EGP answer normalization');
+    await click('[data-ga="reset-egp"]');
+    await click('[data-ga="weak"]');
+    if(document.querySelector('#ga-point'))throw Error('EGP completed still weak');
+    await click('[data-ga="reset-egp"]');
+    for(const n of [735,895]){
+      await fill('#ga-egp-find',String(n));
+      await click('[data-ga="see-related"]');
+      await find('#ga-egp-answer');
+    }
+    await change('#ga-egp-topic','Could');
+    const before=(await find('#ga-egp-ref')).textContent;
+    await click('[data-ga="next-egp"]');
+    if((await find('#ga-egp-ref')).textContent===before)throw Error('EGP cursor stuck');
+    await click('[data-ga="prev-egp"]');
+    if((await find('#ga-egp-ref')).textContent!==before)throw Error('EGP back');
+    await click('[data-ga="show-egp"]');
+    await click('[data-ga="read-egp"]');
+    await click('[data-pick="time-4"]');
+    await click('[data-ga="view6"]');
+    for(let t=0;t<10;t++){
+      await click('[data-ga="track'+t+'"]');
+      const cards=[...document.querySelectorAll('#ga-main .ga-track-card')];
+      if(cards.length!==6||!cards[0].textContent.includes('A1')||!cards[5].textContent.includes('C2'))throw Error('Incomplete track '+t);
+    }
+    await click('[data-ga="study-core-deep-permission"]');
+    await fill('#ga-answer','do not have to park');
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Chưa khớp'))throw Error('Accepted opposite meaning');
+    await fill('#ga-answer',"You mustn't park here.");
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Đúng'))throw Error('Contraction in context');
+    await fill('#ga-answer','are not allowed to park');
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Đúng'))throw Error('Missing equivalent answer');
+    await click('[data-ga="view6"]');
+    await click('[data-ga="track8"]');
+    await click('[data-ga="apply-core-deep-voice"]');
+    if((await find('#ga-kind')).value!=='6')throw Error('Wrong transformation mode');
+    await fill('#ga-answer','A local artist painted the sign.');
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Tham khảo'))throw Error('Accepted unchanged source');
+    await fill('#ga-answer','The sign was painted by a local artist.');
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Khớp mẫu'))throw Error('Rewrite lost');
+    await click('[data-ga="view5"]');
+    await fill('#ga-egp-find','170');
+    if((await find('#ga-egp-topic')).value)throw Error('Hidden topic filter');
+    if(!(await find('.ga-profile-cue')).textContent.includes('I waved'))throw Error('EGP ellipsis');
+    await fill('#ga-egp-answer','and took a seat');
+    await click('#ga-egp-form button[type="submit"]');
+    if(!(await find('#ga-egp-feedback')).textContent.includes('Đúng'))throw Error('EGP alternative');
+    await fill('#ga-egp-find','1168');
+    await click('[data-ga="show-egp"]');
+    if(!(await find('#ga-egp-explain')).textContent.includes('tiêu đề'))throw Error('EGP title');
+    await click('[data-ga="view0"]');
+    await click('[data-pick="gr-articles"]');
+    await change('#ga-structure',0);
+    await click('[data-ga="view1"]');
+    if(!(await find('#ga-main')).textContent.includes('European'))throw Error('Article comparison');
+    await click('[data-ga="try1"]');
+    if(!(await find('#ga-solution')).textContent.includes('European'))throw Error('Wrong context exercise');
+    await click('[data-pick="time-4"]');
+    await change('#ga-structure',1);
+    await change('#ga-variant',6);
+    await click('[data-ga="view1"]');
+    if(!(await find('#ga-main')).textContent.includes('She does not take photos'))throw Error('Comparison lost the chosen verb');
+    await click('[data-ga="try1"]');
+    if((await find('#ga-variant')).value!=='6')throw Error('Variant lost on return');
+    await change('#ga-kind',5);
+    if(!(await find('#ga-main')).textContent.includes('does not takes photos'))throw Error('Wrong correction target');
+    await fill('#ga-answer',"She doesn't take photos every weekend.");
+    await click('[data-ga="check"]');
+    if(!(await find('#ga-result')).textContent.includes('Đúng'))throw Error('Correction contraction');
+    await change('#ga-structure',0);
+    await change('#ga-variant',0);
     for(let i=0;i<16;i++){
       await change('#ga-kind',i);
       await fill('#ga-answer','She writes a report every weekend.');
@@ -81,10 +207,14 @@ async function check(id){
     await change('#ga-pair',1);
     await find('#ga-main mark');
     await click('[data-ga="view2"]');
+    await fill('#ga-custom input','She wrote a letter.');
+    (await find('#ga-custom')).requestSubmit();
+    if(!(await find('#ga-main h3')).textContent.includes('wrote a letter yesterday'))throw Error('Custom timeline sentence');
     await change('#ga-time',11);await change('#ga-form',2);
     if(!(await find('#ga-main h3')).textContent.includes('Will she have been writing'))throw Error('Future perfect continuous');
     await change('#ga-range',0);
     if(!(await find('#ga-main h3')).textContent.includes('Had she been writing'))throw Error('Past continuous');
+    if(!(await find('#ga-main h3')).textContent.includes('a letter'))throw Error('Custom object lost');
     await click('[data-ga="view3"]');
     await click('[data-ga="wrong"]');
     await find('#ga-parse .ga-branch');
@@ -232,7 +362,7 @@ async function check(id){
     await click('[data-ew="parseText"]');
     await find('[data-convert="0"]');
     if(document.querySelector('.ew-pocket'))throw Error('Popup cleanup');
-    await send('[PASS] grammar academy, 16 modes, FSRS retry, timeline, debugger, workshop, 10 drills, assessment, contrast, syntax, desktop selection UI, bilingual, collocation, opposites, reference lessons, drop validation, 3D/2D/tree, sentence, documents, agreement, expressions, progress, conversation, search, Tauri WebView2, SQLite read, grammar, explorer, dictation, sorting, reading, map');
+    await send('[PASS] 10 tracks, corrections, alternatives, context, EGP filters, notes, answers, FSRS, A1-C2, grouped formulas, cursor, grammar academy, 16 modes, FSRS retry, timeline, debugger, workshop, 10 drills, assessment, contrast, syntax, desktop selection UI, bilingual, collocation, opposites, reference lessons, drop validation, 3D/2D/tree, sentence, documents, agreement, expressions, progress, conversation, search, Tauri WebView2, SQLite read, grammar, explorer, dictation, sorting, reading, map');
   }catch(err){await send('[FAIL] '+String(err));}
 }
 let child,timer;

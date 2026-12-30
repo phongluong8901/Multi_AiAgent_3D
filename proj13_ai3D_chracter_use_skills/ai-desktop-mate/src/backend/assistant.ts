@@ -1,4 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
+import { approvalTargets, localAgentMessages, mergeToolCalls, planChatTurn, toolTarget, TurnEvidence } from './chatTurn';
+import { classifyIssue, toolSource } from '../core/chatDiagnostics';
 import { hasPendingTurn, runWorkspaceTurn } from '../core/workspaceSession';
 import { listen } from '@tauri-apps/api/event';
 import {
@@ -386,11 +388,11 @@ export let geminiApiKey = '';
 localStorage.removeItem('mate_gemini_api_key');
 const rawGeminiModel = localStorage.getItem('mate_gemini_model') || '';
 export let geminiModel =
-  !rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash'
-    ? 'gemini-3.5-flash'
+  !rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash' || rawGeminiModel === 'gemini-3.5-flash'
+    ? 'gemini-3.6-flash'
     : rawGeminiModel;
-if (!rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash') {
-  localStorage.setItem('mate_gemini_model', 'gemini-3.5-flash');
+if (!rawGeminiModel || rawGeminiModel === 'gemini-2.5-flash' || rawGeminiModel === 'gemini-2.0-flash' || rawGeminiModel === 'gemini-3.5-flash') {
+  localStorage.setItem('mate_gemini_model', 'gemini-3.6-flash');
 }
 const savedLlmRoute = localStorage.getItem('mate_llm_route_mode');
 export let llmRouteMode: LlmRouteMode =
@@ -573,7 +575,7 @@ export function setGeminiApiKey(key: string, persistToEnv = false) {
 }
 
 export function setGeminiModel(model: string) {
-  const cleaned = model.trim() || 'gemini-3.5-flash';
+  const cleaned = model.trim() || 'gemini-3.6-flash';
   geminiModel = cleaned;
   localStorage.setItem('mate_gemini_model', cleaned);
   updateLlmBadge(isOllamaOnline);
@@ -676,14 +678,16 @@ async function askHybridAgentLlm(
   thinkingBudget = 0,
   maxOutputTokens = 2048,
   preferredOverride?: string,
-  jsonMode = false
+  jsonMode = false,
+  requestIndex?: number
 ): Promise<{
   reply: string;
   nativeToolCalls: RouterToolCall[];
+  attempts?: number;
   engine: 'Gemini' | 'Local';
   transport?: string;
 }> {
-  const localMessages = messages.slice(-6);
+  const localMessages = localAgentMessages(messages, requestIndex);
   const hasCloudPool = Boolean(geminiApiKey.trim()) || routerHealthyCount > 0;
 
   if (preferGemini && hasCloudPool) {
@@ -709,6 +713,7 @@ async function askHybridAgentLlm(
       return {
         reply: rRes.reply,
         nativeToolCalls: rRes.tool_calls || [],
+        attempts: (rRes.rotated_attempts || 0) + 1,
         engine: 'Gemini',
         transport: rRes.transport,
       };
@@ -758,6 +763,7 @@ async function askHybridAgentLlm(
       return {
         reply: rRes.reply,
         nativeToolCalls: rRes.tool_calls || [],
+        attempts: (rRes.rotated_attempts || 0) + 1,
         engine: 'Gemini',
         transport: rRes.transport,
       };
@@ -1153,10 +1159,11 @@ export async function saveLongMemoryEntry(category: string, title: string, conte
   }
 }
 
-async function buildLongMemoryPromptBlock(): Promise<string> {
+async function buildLongMemoryPromptBlock(preferencesOnly = false): Promise<string> {
   try {
     const entries = await invoke<LongMemoryEntry[]>('long_memory_list');
-    const active = entries.filter((e) => e.enabled);
+    const active = entries.filter((e) => e.enabled &&
+      (!preferencesOnly || e.category === 'persona' || e.category === 'rule'));
     if (active.length === 0) return '';
 
     const personas = active.filter((e) => e.category === 'persona').map((e) => e.content);
@@ -1391,68 +1398,41 @@ async function extractAndSaveUserFacts(userText: string): Promise<string | null>
   return ruleConfirmation;
 }
 
-export async function runPcOpen(target: string, label: string) {
-  await runWithToolAnim('open_app', async () => {
+// Execute independently of the animation. A paused render loop must never
+// postpone the command or report its completion before the OS replies.
+async function openDesktopTarget(target: string, label: string, file = false) {
+  const tool = file ? 'open_file' : 'open_app';
+  return runWithToolAnim(tool, async () => {
     try {
       appState.setState('FISHING');
       appState.setExpression('happy', 3.0);
       playCastRodSound(appState.posX);
-      speak(`[CÂU CÁ APP] Quăng cần câu ứng dụng "${label}"...`);
-
-      showFishingRod(true, label, async () => {
-        try {
-          await invoke<string>('open_web_or_app', { target });
-          appState.squashX = 0.88;
-          appState.squashY = 1.15;
-          appState.velY = -10;
-          appState.setState('JUMPING');
-          spawnParticles(appState.posX, appState.posY - 90, 14, 0x38bdf8);
-          spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
-          playSuccessChimeSound(appState.posX);
-          appState.changeMood(3);
-          speak(`Câu trúng rồi! Đã giật cần mở ứng dụng "${label}" lên cho bạn nhé!`);
-        } catch (err) {
-          speak(`[LỖI MỞ ỨNG DỤNG] ${String(err)}`);
-        }
-      });
-      return true;
+      showFishingRod(true, label);
+      const result = file
+        ? await invoke<string>('open_local_file_or_search', { query: target })
+        : await invoke<string>('open_web_or_app', { target });
+      appState.squashX = 0.88;
+      appState.squashY = 1.15;
+      appState.velY = -10;
+      appState.setState('JUMPING');
+      spawnParticles(appState.posX, appState.posY - 90, 14, 0x38bdf8);
+      spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
+      playSuccessChimeSound(appState.posX);
+      appState.changeMood(file ? 5 : 3);
+      const summary = file ? `Đã mở tệp "${label}" (${result}).` : `Đã gửi lệnh mở "${label}" tới Windows.`;
+      return { ok: true, summary };
     } catch (err) {
-      speak(`[LỖI MỞ ỨNG DỤNG] ${String(err)}`);
-      return false;
+      return { ok: false, summary: `[LỖI] Không mở được "${label}". ${String(err)}` };
     }
-  }, (ok) => ok);
+  }, result => result.ok);
+}
+
+export async function runPcOpen(target: string, label: string) {
+  speak((await openDesktopTarget(target, label)).summary);
 }
 
 export async function runPcOpenFile(fileTarget: string) {
-  await runWithToolAnim('open_file', async () => {
-    try {
-      appState.setState('FISHING');
-      appState.setExpression('happy', 3.0);
-      playCastRodSound(appState.posX);
-      speak(`[CÂU CÁ FILE] Đang tìm kiếm và quăng cần mở file "${fileTarget}"...`);
-
-      showFishingRod(true, fileTarget, async () => {
-        try {
-          const fullPath = await invoke<string>('open_local_file_or_search', { query: fileTarget });
-          appState.squashX = 0.88;
-          appState.squashY = 1.15;
-          appState.velY = -10;
-          appState.setState('JUMPING');
-          spawnParticles(appState.posX, appState.posY - 90, 14, 0x38bdf8);
-          spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
-          playSuccessChimeSound(appState.posX);
-          appState.changeMood(5);
-          speak(`[THÀNH CÔNG] Đã mở file "${fileTarget}" (${fullPath}) bằng ứng dụng mặc định cho bạn rồi nhé!`);
-        } catch (err) {
-          speak(`[LỖI MỞ FILE] ${String(err)}`);
-        }
-      });
-      return true;
-    } catch (err) {
-      speak(`[LỖI MỞ FILE] ${String(err)}`);
-      return false;
-    }
-  }, (ok) => ok);
+  speak((await openDesktopTarget(fileTarget, fileTarget, true)).summary);
 }
 
 export async function runPcMedia(
@@ -2830,7 +2810,7 @@ export async function dispatchAiToolCallWithSummary(
   let ok = false;
   try {
     executed = await dispatchAiToolCallInner(toolCall, capture);
-    ok = capture.okOverride !== undefined ? capture.okOverride : executed;
+    ok = executed && (capture.okOverride ?? !/^\[[^\]]*(?:LỖI|ERROR|FAILED|STOPPED)\b/i.test(capture.summary));
   } finally {
     activeToolAnimDepth = Math.max(0, activeToolAnimDepth - 1);
     fireAnimationTrigger('tool', toolName, ok ? 'success' : 'error');
@@ -2865,7 +2845,8 @@ async function dispatchAiToolCallInner(
       case 'open_file': {
         const filePath = String(params.path || params.file || params.target || '').trim();
         if (filePath) {
-          await runPcOpenFile(filePath);
+          const result = await openDesktopTarget(filePath, filePath, true);
+          setSummary(result.summary, result.ok);
           return true;
         }
         break;
@@ -2876,7 +2857,8 @@ async function dispatchAiToolCallInner(
           const { resolveToolTarget } = await loadHeuristicRouterModule();
           const resolved = resolveToolTarget(rawTarget);
           const label = params.label || resolved.label;
-          await runPcOpen(resolved.target, label);
+          const result = await openDesktopTarget(resolved.target, label);
+          setSummary(result.summary, result.ok);
           return true;
         }
         break;
@@ -2895,7 +2877,8 @@ async function dispatchAiToolCallInner(
           target = '%USERPROFILE%\\Documents';
           label = 'Documents';
         }
-        await runPcOpen(target, label);
+        const result = await openDesktopTarget(target, label);
+        setSummary(result.summary, result.ok);
         return true;
       }
       case 'control_window': {
@@ -3438,7 +3421,7 @@ async function dispatchAiToolCallInner(
               targetTool
             );
           setStreamSpeechText(`[PACK SKILL] Đang thực thi ${targetTool}...`);
-          emitTurnStatus('TOOL', `Đang chạy skill: ${targetTool}...`);
+          emitTurnStatus('TOOL', `${toolSource(targetTool)} · ${targetTool}...`);
           if (needsClearScreen) {
             window.dispatchEvent(new CustomEvent('duck-overlay-temp-hide', { detail: { hide: true } }));
             await new Promise((r) => setTimeout(r, 120));
@@ -3464,7 +3447,7 @@ async function dispatchAiToolCallInner(
             'TOOL_DONE',
             `${res.ok ? 'Xong' : 'Lỗi'} ${res.tool_name} (${res.duration_ms}ms)`
           );
-          executedToolsThisTurn.push(res.tool_name);
+          if (res.ok) executedToolsThisTurn.push(res.tool_name);
           const basePrefix = res.tool_name.split('__')[0] || res.tool_name;
           richTraceThisTurn.push({
             tool: res.tool_name,
@@ -3522,7 +3505,7 @@ async function dispatchAiToolCallInner(
             }
           }
           for (const r of results) {
-            executedToolsThisTurn.push(r.tool_name);
+            if (r.ok) executedToolsThisTurn.push(r.tool_name);
             const basePrefix = r.tool_name.split('__')[0] || r.tool_name;
             richTraceThisTurn.push({
               tool: r.tool_name,
@@ -3577,7 +3560,7 @@ async function dispatchAiToolCallInner(
             if (strongMatches.length > 0) {
               capture.summary = `[SKILL DA CO SAN - KHONG CAN TAO MOI] He thong da co san skill phu hop: ${strongMatches
                 .map((t) => `${t.tool_name} (${t.pack}) — ${t.description}`)
-                .join('; ')}. Hay goi truc tiep tool nay bang [TOOL:pack_exec:{"tool":"${strongMatches[0].tool_name}","args":{...}}] ngay bay gio thay vi goi forge_tool!\n${routed.prompt_block || ''}`;
+                .join('; ')}. Hay goi truc tiep tool nay bang [TOOL:pack_skill:{"tool":"${strongMatches[0].tool_name}","args":{...}}] ngay bay gio thay vi goi forge_tool!\n${routed.prompt_block || ''}`;
               return true;
             }
           } catch {
@@ -3597,6 +3580,7 @@ async function dispatchAiToolCallInner(
         const goalText = String(params.goal || params.task || params.request || '').trim();
         if (goalText) {
           capture.summary = await runDesktopAgentGoal(goalText);
+          capture.okOverride = capture.summary.startsWith('[AGENT DONE');
           speak(capture.summary);
           return true;
         }
@@ -3701,6 +3685,13 @@ export async function executeChainedHeuristicCommands(userText: string): Promise
 
 let isStreamingActive = false;
 let streamingBuffer = '';
+let streamMetrics: { started: number; first_token_ms?: number; stream_chunks: number; attempts: number; transport?: string } | undefined;
+
+function turnDiagnostics() {
+  if (!streamMetrics) return {};
+  const { first_token_ms, stream_chunks, attempts, transport } = streamMetrics;
+  return { first_token_ms, stream_chunks, attempts, transport };
+}
 let activeStreamEngine = 'Local';
 let streamEmotionApplied = false;
 
@@ -3747,7 +3738,6 @@ function sanitizeStreamingText(raw: string): string {
     .replace(/\[EMOTION:[^\]]*\]/gi, '')
     .replace(/(?:\[|\*\*)\s*(?:T(?:O(?:O(?:L(?:_CALL)?)?)?)?|A(?:C(?:T(?:I(?:O(?:N)?)?)?)?)?|E(?:M(?:O(?:T(?:I(?:O(?:N)?)?)?)?)?)?)(?::[\s\S]*)?$/i, '')
     .replace(/\b(?:TOOL|TOOL_CALL|EMOTION):[\s\S]*$/i, '')
-    .replace(/```[\s\S]*$/g, '')
     .replace(/(?:Hãy|Bạn hãy|Vui lòng)?\s*(?:chèn|nhập|gửi|cung cấp)\s*thẻ[\s\S]*$/i, '')
     .trim();
   return clean;
@@ -3832,8 +3822,7 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
       primaryPinned.filePath
     ) {
       pushChatHistory('user', `${historyTag}${text}`);
-      void runPcOpenFile(primaryPinned.filePath);
-      const reply = `[FAST-PATH] Đang mở file đang ghim "${primaryPinned.fileName}" cho bạn!`;
+      const { summary: reply } = await openDesktopTarget(primaryPinned.filePath, primaryPinned.fileName, true);
       speak(reply);
       pushChatHistory('assistant', reply);
       return true;
@@ -4047,7 +4036,8 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
     lower === 'ocr'
   ) {
     pushChatHistory('user', text);
-    await runOcrAndSummarize(true);
+    const summary = await runOcrAndSummarize(true);
+    if (chatHistory[chatHistory.length - 1]?.role === 'user') pushChatHistory('assistant', summary);
     return true;
   }
   if (
@@ -4063,6 +4053,8 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
 
   const matchedSkill = matchSavedSkillForUserText(text, pinnedAnalyses);
   if (matchedSkill) {
+    const started = performance.now();
+    let failure: string | undefined;
     isBusy = true;
     let pushedUserMsg = false;
     try {
@@ -4086,6 +4078,7 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
           pushChatHistory('user', `${historyTag}${text}`);
           pushedUserMsg = true;
           const blockedMsg = `[AN TOÀN] ${unsafeReason}`;
+          failure = '[DENIED] ' + unsafeReason;
           speak(blockedMsg);
           pushChatHistory('assistant', blockedMsg);
           return true;
@@ -4100,9 +4093,11 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
         cleanArgs,
         (line) => setStreamSpeechText(line)
       );
+      if (/^\[[^\]]*(?:LỖI|ERROR|FAILED|STOPPED)/i.test(outMsg)) failure = outMsg;
       speak(outMsg);
       pushChatHistory('assistant', outMsg);
     } catch (err) {
+      failure = String(err);
       if (!pushedUserMsg) {
         pushChatHistory('user', `${historyTag}${text}`);
       }
@@ -4110,6 +4105,12 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
       speak(errMsg);
       pushChatHistory('assistant', errMsg);
     } finally {
+      if (pushedUserMsg || failure !== undefined) {
+        richTraceThisTurn.push({
+          tool: matchedSkill.skill.id, pack: 'custom', module_name: '', args: {},
+          ok: failure === undefined, error: failure, elapsed_ms: Math.round(performance.now() - started),
+        });
+      }
       isBusy = false;
     }
     return true;
@@ -4328,14 +4329,10 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
   );
   if (fileMatch?.[1]) {
     const filename = fileMatch[1].trim();
-    void runPcOpenFile(filename);
     pushChatHistory('user', text);
-    const reply = `Tớ mở file ${filename} cho bạn ngay đây nhé!`;
+    const { summary: reply } = await openDesktopTarget(filename, filename, true);
     pushChatHistory('assistant', reply);
-    speak(`[FAST-PATH] ${reply}`);
-    appState.velY = -5;
-    appState.setState('JUMPING');
-    appState.setExpression('happy', 2.5);
+    speak(reply);
     return true;
   }
 
@@ -4499,27 +4496,10 @@ async function tryZeroLatencyFastPath(userText: string): Promise<boolean> {
           : app === 'edge' ? 'msedge'
             : app === 'word' ? 'winword'
               : app;
-    void runPcOpen(target, app);
     pushChatHistory('user', text);
-    const reply = `Đã mở ${app} cho bạn ngay!`;
+    const { summary: reply } = await openDesktopTarget(target, app);
     pushChatHistory('assistant', reply);
-    speak(`[FAST-PATH] ${reply}`);
-    window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text } }));
-    window.dispatchEvent(
-      new CustomEvent('duck-ws-assistant-message', {
-        detail: {
-          content: reply,
-          meta: {
-            engine: 'Fast-Path',
-            elapsed_ms: 5,
-            routed_tools: [`open_web_or_app(${target})`],
-            trace: [],
-            image_paths: [],
-            user_prompt: text,
-          },
-        },
-      })
-    );
+    speak(reply);
     return true;
   }
 
@@ -4700,31 +4680,55 @@ async function processChatTurn(
     userText: string,
     opts?: { fromWeb?: boolean; confirmedLiveWebApp?: boolean; imagePaths?: string[] }
   ) {
-    appState.isChatting = true;
-    if (isBusy) {
-      speak('[CHỜ CHÚT] Tớ đang suy nghĩ câu trước, đợi xíu nhé...');
-      return;
-    }
-    lastToolOutputSummary = '';
-    activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    skipNextCloudUserPush = Boolean(opts?.fromWeb);
-    hideSuggestionButtons();
-
-    const initialImagePaths = Array.isArray(opts?.imagePaths)
-      ? opts!.imagePaths.filter((p) => typeof p === 'string' && p.trim().length > 0)
-      : [];
-    const hasUserImages = initialImagePaths.length > 0;
-
-    if (!hasUserImages) {
-      const lwb = await getLiveWebBuilder();
-      if (await lwb.tryHandleChatTurn(userText, opts)) {
+      if (isBusy) {
+        speak('[CHỜ CHÚT] Tớ đang suy nghĩ câu trước, đợi xíu nhé...');
         return;
       }
-    }
+      appState.isChatting = true;
+      const turnStartMs = performance.now();
+      lastToolOutputSummary = '';
+      activeCloudStreamId = `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      skipNextCloudUserPush = Boolean(opts?.fromWeb);
+      hideSuggestionButtons();
 
-    // Zero-Latency Fast Path: Xử lý tức thì các thao tác máy tính trong 5ms không cần đợi LLM
-      const fastHandled = hasUserImages ? false : await tryZeroLatencyFastPath(userText);
+      const initialImagePaths = Array.isArray(opts?.imagePaths)
+        ? opts!.imagePaths.filter((p) => typeof p === 'string' && p.trim().length > 0)
+        : [];
+      const hasUserImages = initialImagePaths.length > 0;
+
+      richTraceThisTurn.length = 0;
+      executedToolsThisTurn.length = 0;
+      createdImagesThisTurn.length = 0;
+      const greeting = (isOllamaOnline || Boolean(geminiApiKey.trim()) || routerHealthyCount > 0) &&
+        planChatTurn(userText, {
+          hasPinnedFiles: getPinnedChatFiles().length > 0, hasUserImages,
+          wantLiveWebApp: Boolean(opts?.confirmedLiveWebApp),
+        }).casual;
+      if (!hasUserImages && !greeting) {
+        const lwb = await getLiveWebBuilder();
+        if (await lwb.tryHandleChatTurn(userText, opts)) {
+          return;
+        }
+      }
+
+      // All direct commands share one Workspace completion path, including
+      // helpers that write their own assistant message (OCR and pinned files).
+      const previousMessage = chatHistory[chatHistory.length - 1];
+      const fastHandled = hasUserImages || greeting ? false : await tryZeroLatencyFastPath(userText);
       if (fastHandled) {
+        const [request, reply] = chatHistory.slice(-2);
+        if (request && request !== previousMessage && request.role === 'user' && reply?.role === 'assistant') {
+          window.dispatchEvent(new CustomEvent('duck-ws-user-message', { detail: { text: request.content } }));
+          window.dispatchEvent(new CustomEvent('duck-ws-assistant-message', {
+            detail: {
+              content: reply.content,
+              meta: {
+                engine: 'Fast-Path', elapsed_ms: Math.round(performance.now() - turnStartMs),
+                routed_tools: [], trace: [...richTraceThisTurn], image_paths: [], suggested_skill: null, user_prompt: userText,
+              } satisfies RichTurnMeta,
+            },
+          }));
+        }
         skipNextCloudUserPush = false;
         appState.isChatting = false;
         return;
@@ -4736,10 +4740,6 @@ async function processChatTurn(
       const hasPinnedFiles = pinnedFiles.length > 0;
       const historyTag = formatPinnedFilesChatTag();
       pushChatHistory('user', `${historyTag}${userText}`);
-      executedToolsThisTurn.length = 0;
-      richTraceThisTurn.length = 0;
-      createdImagesThisTurn.length = 0;
-      const turnStartMs = performance.now();
       window.dispatchEvent(
         new CustomEvent('duck-ws-user-message', {
           detail: { text: `${historyTag}${userText}`, imagePaths: initialImagePaths },
@@ -4775,12 +4775,22 @@ async function processChatTurn(
           return;
         }
         if (hasPinnedFiles) {
-          await summarizeLastIngestedFile(pinnedFiles[pinnedFiles.length - 1].analysis);
+          const content = await summarizeLastIngestedFile(pinnedFiles[pinnedFiles.length - 1].analysis);
+          window.dispatchEvent(new CustomEvent('duck-ws-assistant-message', {
+            detail: {
+              content,
+              meta: {
+                engine: 'Offline', elapsed_ms: Math.round(performance.now() - turnStartMs),
+                routed_tools: [], trace: [], image_paths: [], suggested_skill: null, user_prompt: userText,
+              } satisfies RichTurnMeta,
+            },
+          }));
           appState.isChatting = false;
           return;
         }
         const offlineMsg =
           '[LLM OFFLINE] Hãy bật Ollama ("ollama serve") hoặc nhập Gemini API Key trong Studio 3D để trò chuyện tự do nhé!';
+        appState.isChatting = false;
         speak(offlineMsg);
         window.dispatchEvent(
           new CustomEvent('duck-ws-assistant-message', {
@@ -4802,13 +4812,14 @@ async function processChatTurn(
 
       isBusy = true;
       const myTurnId = ++activeTurnSeq;
+      streamMetrics = { started: turnStartMs, stream_chunks: 0, attempts: 0 };
       activeTurnAbortReject = null;
       const useGemini = shouldRouteToGemini(userText, hasPinnedFiles) || hasUserImages;
       emitTurnStatus('ROUTE', 'Đang chuẩn bị ngữ cảnh & định tuyến công cụ...');
 
       // Bật chế độ nhận Token Stream thời gian thực
       activeStreamEngine = useGemini ? geminiModel : ollamaModel;
-      isStreamingActive = true;
+      isStreamingActive = false;
       streamingBuffer = '';
       streamEmotionApplied = false;
       clearSpeechMessage();
@@ -4822,99 +4833,89 @@ async function processChatTurn(
       const timeStr = now.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
       const temporalStr = `Hôm nay là ${dayOfWeek}, ${timeStr}.`;
 
-      const withTimeout = <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
-        Promise.race([p.catch(() => fallback), new Promise<T>((r) => setTimeout(() => r(fallback), ms))]);
+      const evidence = new TurnEvidence();
+      try {
+        const contextStart = performance.now();
+        const withTimeout = async <T>(p: Promise<T>, ms: number, fallback: T): Promise<T> => {
+          let timer: number | undefined;
+          try {
+            return await Promise.race([p, new Promise<T>(resolve => {
+              timer = window.setTimeout(() => resolve(fallback), ms);
+            })]);
+          } catch {
+            return fallback;
+          } finally {
+            window.clearTimeout(timer);
+          }
+        };
 
-      const wantLiveWebApp = Boolean(opts?.confirmedLiveWebApp);
-      const looksLikeToolTask =
-        hasPinnedFiles ||
-        wantLiveWebApp ||
-        /vẽ|ve |chart|biểu đồ|bieu do|file|tệp|desktop|phân tích|phan tich|doanh thu|tìm|tim |mở|mo |gửi|gui |đọc|doc |tạo|tao |xuất|xuat |zalo|mail|excel|csv|pdf|code|git|ram|cpu|port|xổ số|xo so|nhạc|nhac|thời tiết|thoi tiet|giá|gia |mấy giờ|may gio|hôm nay|hom nay|ngày mấy|ngay may/i.test(
-          userText
-        );
-      const isCasualChat =
-        !looksLikeToolTask &&
-        !hasPinnedFiles &&
-        !hasUserImages &&
-        /^(?:xin chào|xin chao|chào|chao|hello|hi|hey|cảm ơn|cam on|thank you|thanks|tạm biệt|bye|bạn khỏe không|bạn khoẻ không|bạn là ai)(?: (?:duck|vịt|bạn|nhé|nha|ơi|ai))*[.!?,\s]*$/i.test(userText.trim());
-      const routeTopK = isCasualChat ? 0 : looksLikeToolTask || userText.trim().length >= 48 ? 6 : 3;
-      const [insights, longMemoryBlock, schedules, ollamaSemHits, hybridHits, cogContext, packRoute,
-        contextualDesktopPrompt, ctxCompactor, { COMPACT_LOCAL_TOOLSET_PROMPT }] =
-        await Promise.all([
-          withTimeout(runMemoryCheck(false), 500, null),
-          withTimeout(buildLongMemoryPromptBlock(), 500, ''),
-          withTimeout(
-            invoke<ScheduledNoteEntry[]>('schedule_note_list').catch(() => [] as ScheduledNoteEntry[]),
-            500,
-            [] as ScheduledNoteEntry[]
-          ),
-          // Dùng Ollama embedding khi chạy tuyến Local; tuyến Cloud dùng SQLite Hybrid Search 0ms bên cạnh
-          !useGemini && isOllamaOnline
-            ? withTimeout(searchSemanticMemory(userText), 600, [] as string[])
-            : Promise.resolve([] as string[]),
-          withTimeout(
-            invoke<string[]>('memory_search_hybrid', { query: userText, topK: 4 }).catch(
-              () => [] as string[]
-            ),
-            500,
-            [] as string[]
-          ),
-          withTimeout(invoke<CognitiveContextBundle>('cog_build_context', { query: userText }), 700, null),
-          routeTopK > 0
-            ? withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK: routeTopK }), 1000, null)
-            : Promise.resolve(null),
-          buildContextualDesktopPrompt(userText),
-          loadContextCompactor(),
-          import('./assistantPromptTexts'),
-        ]);
-      const semanticHits = Array.from(new Set([...hybridHits, ...ollamaSemHits])).slice(0, 5);
+        const wantLiveWebApp = Boolean(opts?.confirmedLiveWebApp);
+        const plan = planChatTurn(userText, { hasPinnedFiles, hasUserImages, wantLiveWebApp });
+        const { casual, topK, deep: isComplexPrompt, maxSteps: MAX_REACT_STEPS } = plan;
+        const [insights, longMemoryBlock, schedules, ollamaSemHits, hybridHits, cogContext, packRoute,
+          contextualDesktopPrompt, ctxCompactor, { COMPACT_LOCAL_TOOLSET_PROMPT }] =
+          await Promise.all([
+            casual ? null : withTimeout(runMemoryCheck(false), 500, null),
+            withTimeout(buildLongMemoryPromptBlock(casual), 500, ''),
+            casual ? [] : withTimeout(invoke<ScheduledNoteEntry[]>('schedule_note_list'), 500, []),
+            !casual && !useGemini && isOllamaOnline
+              ? withTimeout(searchSemanticMemory(userText), 600, []) : [],
+            casual ? [] : withTimeout(invoke<string[]>('memory_search_hybrid', { query: userText, topK: 4 }), 500, []),
+            casual ? null : withTimeout(invoke<CognitiveContextBundle>('cog_build_context', { query: userText }), 700, null),
+            topK ? withTimeout(invoke<PackRouteResult>('pack_route_skills', { query: userText, topK }), 1000, null) : null,
+            casual ? '' : buildContextualDesktopPrompt(userText),
+            loadContextCompactor(),
+            casual ? { COMPACT_LOCAL_TOOLSET_PROMPT: '' } : import('./assistantPromptTexts'),
+          ]);
+        const semanticHits = Array.from(new Set([...hybridHits, ...ollamaSemHits])).slice(0, 5);
 
-      const memoryLines: string[] = [];
-      if (insights && insights.profile_facts.length > 0) {
-        memoryLines.push(
-          `Hồ sơ/Quy tắc: ${insights.profile_facts.slice(0, 6).map((f) => `${f.key}=${f.value}`).join(', ')}`
-        );
-      }
-      const pendingSchedules = schedules.filter((s) => !s.is_done).slice(0, 4);
-      if (pendingSchedules.length > 0) {
-        memoryLines.push(
-          `Lịch hẹn & Ghi chú đang có: ${pendingSchedules
-            .map((s) => `${s.schedule_time ? `[${s.schedule_time}${s.repeat_daily ? ' hằng ngày' : ''}] ` : ''}${s.content.slice(0, 40)}`)
-            .join(' | ')}`
-        );
-      }
-      if (insights?.habit_for_hour) {
-        memoryLines.push(
-          `Thói quen giờ ${now.getHours()}h: hay dùng ${insights.habit_for_hour.app_title}`
-        );
-      } else if (insights?.top_apps_today && insights.top_apps_today.length > 0) {
-        memoryLines.push(
-          `App dùng nhiều hôm nay: ${insights.top_apps_today.slice(0, 3).map((a) => a.app_title).join(', ')}`
-        );
-      }
-      if (appState.openWindows.length > 0) {
-        memoryLines.push(
-          `Cửa sổ đang mở: ${appState.openWindows.slice(0, 3).map((w) => w.process_name || w.title.slice(0, 20)).join(', ')}`
-        );
-      }
-      if (semanticHits.length > 0) {
-        memoryLines.push(`Ký ức liên quan: ${semanticHits.join(' ; ').slice(0, 260)}`);
-      }
-      if (cogContext?.prompt_block) {
-        memoryLines.push(cogContext.prompt_block);
-      }
+        const memoryLines: string[] = [];
+        if (insights && insights.profile_facts.length > 0) {
+          memoryLines.push(
+            `Hồ sơ/Quy tắc: ${insights.profile_facts.slice(0, 6).map((f) => `${f.key}=${f.value}`).join(', ')}`
+          );
+        }
+        const pendingSchedules = schedules.filter((s) => !s.is_done).slice(0, 4);
+        if (pendingSchedules.length > 0) {
+          memoryLines.push(
+            `Lịch hẹn & Ghi chú đang có: ${pendingSchedules
+              .map((s) => `${s.schedule_time ? `[${s.schedule_time}${s.repeat_daily ? ' hằng ngày' : ''}] ` : ''}${s.content.slice(0, 40)}`)
+              .join(' | ')}`
+          );
+        }
+        if (insights?.habit_for_hour) {
+          memoryLines.push(
+            `Thói quen giờ ${now.getHours()}h: hay dùng ${insights.habit_for_hour.app_title}`
+          );
+        } else if (insights?.top_apps_today && insights.top_apps_today.length > 0) {
+          memoryLines.push(
+            `App dùng nhiều hôm nay: ${insights.top_apps_today.slice(0, 3).map((a) => a.app_title).join(', ')}`
+          );
+        }
+        if (!casual && appState.openWindows.length > 0) {
+          memoryLines.push(
+            `Cửa sổ đang mở: ${appState.openWindows.slice(0, 3).map((w) => w.process_name || w.title.slice(0, 20)).join(', ')}`
+          );
+        }
+        if (semanticHits.length > 0) {
+          memoryLines.push(`Ký ức liên quan: ${semanticHits.join(' ; ').slice(0, 260)}`);
+        }
+        if (cogContext?.prompt_block) {
+          memoryLines.push(cogContext.prompt_block);
+        }
 
-      const memoryBlock = memoryLines.length > 0 ? `\n${memoryLines.join('\n')}` : '';
-      const compactLongBlock = longMemoryBlock ? `\n${longMemoryBlock.trim().slice(0, 420)}` : '';
-      const packSkillsBlock = packRoute?.prompt_block || '';
-      const customSkillsBlock = `${buildCustomSkillsPromptBlock()}${packSkillsBlock}`;
-      const pinnedLocalBlock = buildPinnedFilesPromptContext(false);
-      const pinnedRichBlock = buildPinnedFilesPromptContext(true);
-      const lengthRule = hasPinnedFiles
-        ? 'trả lời đầy đủ, rõ ràng, có cấu trúc dựa trên dữ liệu file đang ghim'
-        : '2-4 câu ngắn gọn, trọn vẹn ý, tiếng Việt';
+        const memoryBlock = memoryLines.length > 0 ? `\n${memoryLines.join('\n')}` : '';
+        const compactLongBlock = longMemoryBlock ? `\n${longMemoryBlock.trim().slice(0, 420)}` : '';
+        const packSkillsBlock = packRoute?.prompt_block || '';
+        const customSkillsBlock = casual ? '' : buildCustomSkillsPromptBlock() + packSkillsBlock;
+        const pinnedLocalBlock = hasPinnedFiles ? buildPinnedFilesPromptContext(false) : '';
+        const pinnedRichBlock = hasPinnedFiles ? buildPinnedFilesPromptContext(true) : '';
+        const casualPrompt = `Bạn là Duck AI Manager, trợ lý 3D trên Windows. Trò chuyện ngắn gọn bằng tiếng Việt, không dùng emoji, không gọi công cụ.${longMemoryBlock}`;
+        const lengthRule = hasPinnedFiles
+          ? 'trả lời đầy đủ, rõ ràng, có cấu trúc dựa trên dữ liệu file đang ghim'
+          : '2-4 câu ngắn gọn, trọn vẹn ý, tiếng Việt';
 
-      const localSystemPrompt = `Bạn là Duck AI Manager - trợ lý 3D đồng hành trên Windows.
+        const localSystemPrompt = casual ? casualPrompt : `Bạn là Duck AI Manager - trợ lý 3D đồng hành trên Windows.
 ${COMPACT_LOCAL_TOOLSET_PROMPT}${customSkillsBlock}${compactLongBlock}
 ${temporalStr}${memoryBlock}${pinnedLocalBlock}
 YÊU CẦU:
@@ -4923,7 +4924,7 @@ YÊU CẦU:
 - Khi cần thực hiện thao tác máy tính, xử lý file hoặc dùng công cụ trong danh mục, CHÍNH BẠN gắn thẻ [TOOL:tên_tool:{...}] ở cuối câu.
 - Nếu người dùng yêu cầu một tác vụ chuyên biệt mà kho công cụ hiện tại CHƯA CÓ skill phù hợp (ví dụ lấy dữ liệu API đặc thù mới), hãy giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const geminiSystemPrompt = `Bạn là Duck AI Manager - trợ lý AI đồng hành thông minh trên Windows (hỗ trợ Multi-Step ReAct Tool Calling).
+        const geminiSystemPrompt = casual ? casualPrompt : `Bạn là Duck AI Manager - trợ lý AI đồng hành thông minh trên Windows (hỗ trợ Multi-Step ReAct Tool Calling).
 ${contextualDesktopPrompt}${customSkillsBlock}${longMemoryBlock}
 ${temporalStr}${memoryBlock}${pinnedRichBlock}
 YÊU CẦU:
@@ -4937,24 +4938,18 @@ YÊU CẦU:
 - Nếu chưa thấy tool phù hợp trong danh sách hiện tại, hãy gọi \`discover_tools\` trước để tìm trong danh mục hiện tại.
 - Nếu kho công cụ thực sự CHƯA CÓ skill chuyên biệt phù hợp, giải thích ngắn gọn và gắn thẻ [[SUGGEST_SKILL: skill_<ten_tieng_anh> | <mô tả chi tiết yêu cầu kỹ thuật để SkillEvolver tự đẻ code Python + Pytest>]] ở cuối câu.`;
 
-      const messagesToSend = ctxCompactor.buildCompactedHistoryWindow(
-        chatHistory,
-        userText,
-        useGemini ? 14 : 6,
-        useGemini ? 5 : 2,
-        sessionRollingSummary
-      );
-      try {
-        const isComplexPrompt =
-          hasPinnedFiles ||
-          wantLiveWebApp ||
-          userText.length > 180 ||
-          /phân tích sâu|tạo skill|viết code|refactor|kiến trúc|so sánh chi tiết|báo cáo tổng hợp|pipeline/i.test(userText);
-
-        const MAX_REACT_STEPS = 5;
+        const messagesToSend = casual ? chatHistory.slice(-1) : ctxCompactor.buildCompactedHistoryWindow(
+          chatHistory,
+          userText,
+          useGemini ? 14 : 6,
+          useGemini ? 5 : 2,
+          sessionRollingSummary
+        );
+        const contextMs = Math.round(performance.now() - contextStart);
+        let modelSteps = 0;
         const loopMessages: OllamaMessage[] = [...messagesToSend];
-        let activeToolDecls: RouterToolDecl[] =
-          useGemini && !isCasualChat ? buildNativeToolDecls(packRoute?.routed, wantLiveWebApp) : [];
+        const activeToolDecls: RouterToolDecl[] =
+          useGemini && !casual ? buildNativeToolDecls(packRoute?.routed, wantLiveWebApp) : [];
         const activeToolNames = new Set(activeToolDecls.map((t) => t.name));
         const packToolNameSet = new Set((packRoute?.routed || []).map((r) => r.tool_name));
         const routedRiskMap = new Map<string, string>();
@@ -4964,7 +4959,6 @@ YÊU CẦU:
 
         let engine: 'Gemini' | 'Local' = useGemini ? 'Gemini' : 'Local';
         let finalCleanText = '';
-        let executedTool = false;
         let consecutiveToolFailures = 0;
         let didSelfVerifyRetry = false;
         let escalatedModelOverride: string | undefined;
@@ -4978,6 +4972,7 @@ YÊU CẦU:
         };
         for (let step = 1; step <= MAX_REACT_STEPS; step++) {
           checkTurn();
+          modelSteps = step;
           isStreamingActive = true;
           streamingBuffer = '';
           if (step > 1) {
@@ -5000,14 +4995,18 @@ YÊU CẦU:
               activeToolDecls,
               pendingVisionPaths,
               isComplexPrompt && step === 1 ? 512 : 0,
-              wantLiveWebApp ? 8192 : isComplexPrompt ? 4096 : 2048,
-              escalatedModelOverride
+              plan.maxTokens,
+              escalatedModelOverride,
+              false,
+              messagesToSend.length - 1
             ),
             55000,
             `gọi LLM ${escalatedModelOverride || activeStreamEngine} (Bước ${step})`,
             myTurnId
           );
           engine = stepRes.engine;
+          streamMetrics.transport = stepRes.transport;
+          streamMetrics.attempts += stepRes.attempts ?? 1;
           updateLlmBadge(isOllamaOnline, engine);
           isStreamingActive = false;
           pendingVisionPaths = [];
@@ -5015,47 +5014,27 @@ YÊU CẦU:
           const parsed = parseAiToolCalls(stepRes.reply || '');
           const stepCleanText = parsed.cleanText ? applyAutoEmotionFromText(parsed.cleanText) : '';
 
-          // Gộp Native Function Calling (A2) + Text-tag [TOOL:...] fallback
-          const stepToolCalls: ToolCallItem[] = [];
-          for (const ntc of stepRes.nativeToolCalls || []) {
-            if (ntc.name === 'discover_tools' || ntc.name === 'pack_pipeline' || ntc.name === 'pack_skill') {
-              stepToolCalls.push({ tool: ntc.name, params: ntc.args || {} });
-            } else if (packToolNameSet.has(ntc.name) || ntc.name.includes('__')) {
-              stepToolCalls.push({
-                tool: 'pack_skill',
-                params: { tool: ntc.name, args: ntc.args || {} },
-              });
-            } else {
-              stepToolCalls.push({ tool: ntc.name, params: ntc.args || {} });
-            }
-          }
-          for (const ttc of parsed.toolCalls) {
-            const dup = stepToolCalls.some(
-              (x) =>
-                x.tool === ttc.tool &&
-                JSON.stringify(x.params || {}) === JSON.stringify(ttc.params || {})
-            );
-            if (!dup) stepToolCalls.push(ttc);
-          }
+          const stepToolCalls = casual ? [] : mergeToolCalls(
+            stepRes.nativeToolCalls || [], parsed.toolCalls, packToolNameSet
+          );
 
           // Không có tool call -> kiểm tra Self-Verification Retry (A3) trước khi kết thúc
           if (stepToolCalls.length === 0) {
-            const honestyCheck = ctxCompactor.verifyActionHonesty(userText, stepCleanText, executedTool);
+            const honestyCheck = ctxCompactor.verifyActionHonesty(userText, stepCleanText, evidence.canConfirm);
             if (
               honestyCheck.spoofDetected &&
+              evidence.canRetryMissingAction &&
+              !isQuestionOrMetaDiscussion(userText) &&
+              !/\b(?:khong|dung|chua|huy|cach)\s/.test(ctxCompactor.stripViAccents(userText)) &&
               !didSelfVerifyRetry &&
               step < MAX_REACT_STEPS &&
-              packRoute &&
-              packRoute.routed.length > 0
+              packToolNameSet.size > 0
             ) {
               didSelfVerifyRetry = true;
               loopMessages.push({ role: 'assistant', content: stepRes.reply || stepCleanText });
               loopMessages.push({
                 role: 'user',
-                content: `[SYSTEM SELF-VERIFY] Bạn vừa trả lời như thể đã thực hiện tác vụ nhưng CHƯA gọi bất kỳ công cụ nào. Hãy thực sự gọi công cụ phù hợp (gợi ý: ${packRoute.routed
-                  .slice(0, 3)
-                  .map((r) => r.tool_name)
-                  .join(', ')}) để lấy dữ liệu thật ngay bây giờ.`,
+                content: `[SYSTEM SELF-VERIFY] Bạn vừa trả lời như thể đã thực hiện tác vụ nhưng CHƯA gọi bất kỳ công cụ nào. Hãy thực sự gọi công cụ phù hợp (gợi ý: ${[...packToolNameSet].slice(0, 3).join(', ')}) để lấy dữ liệu thật ngay bây giờ.`,
               });
               continue;
             }
@@ -5063,6 +5042,8 @@ YÊU CẦU:
             break;
           }
 
+          // Even a failed/denied call must prevent replay by the offline fallback.
+          evidence.started = true;
           const stepObservations: string[] = [];
           const outcomes: string[] = [];
           let stepHadFailure = false;
@@ -5086,7 +5067,6 @@ YÊU CẦU:
                     unlockedNames.push(sk.tool_name);
                   }
                 }
-                executedTool = true;
                 stepHadSuccess ||= disc.routed.length > 0;
                 stepHadFailure ||= disc.routed.length === 0;
                 stepObservations[index] = (
@@ -5100,10 +5080,7 @@ YÊU CẦU:
               return;
             }
 
-            const targetToolName =
-              tc.tool === 'pack_skill'
-                ? String(tc.params.tool || tc.params.name || tc.params.id || '').trim()
-                : tc.tool;
+            const targetToolName = toolTarget(tc);
             const decl = activeToolDecls.find((d) => d.name === targetToolName);
             const rawInnerArgs =
               tc.tool === 'pack_skill'
@@ -5123,6 +5100,7 @@ YÊU CẦU:
               decl
             );
             if (guardCheck.blocked) {
+              evidence.record(targetToolName, false, step);
               stepHadFailure = true;
               stepObservations[index] = (
                 `[TOOL_RESULT ${targetToolName || tc.tool} ok=false] ${guardCheck.reason}`
@@ -5130,25 +5108,27 @@ YÊU CẦU:
               return;
             }
 
-            const resolvedRisk = routedRiskMap.get(targetToolName || tc.tool) || '';
-            const toolLabelForGate = targetToolName || tc.tool;
-            if (isHighRiskToolCall(toolLabelForGate, resolvedRisk)) {
+            for (const target of approvalTargets(targetToolName || tc.tool, repairedArgs)) {
+              const toolLabelForGate = target.name;
+              const resolvedRisk = routedRiskMap.get(toolLabelForGate) || '';
+              if (!isHighRiskToolCall(toolLabelForGate, resolvedRisk)) continue;
               emitTurnStatus('APPROVAL', `Đang chờ xác nhận quyền thực thi ${toolLabelForGate}...`);
               const decision = await requestHighRiskToolApproval(
                 toolLabelForGate,
-                repairedArgs,
+                target.args,
                 resolvedRisk || 'high'
               );
               checkTurn();
               if (decision === 'session') {
                 approvedHighRiskToolsSession.add(toolLabelForGate);
               } else if (decision === 'deny') {
+                evidence.denied = true;
                 stepHadFailure = true;
                 richTraceThisTurn.push({
                   tool: toolLabelForGate,
                   pack: '',
                   module_name: '',
-                  args: repairedArgs,
+                  args: target.args,
                   ok: false,
                   elapsed_ms: 0,
                   error: '[DENIED] Người dùng từ chối cấp quyền thực thi công cụ rủi ro cao.',
@@ -5161,8 +5141,19 @@ YÊU CẦU:
             }
 
             checkTurn();
+            const toolStart = performance.now();
             const callRes = await dispatchAiToolCallWithSummary(repairedTc);
-            executedTool = callRes.executed || executedTool;
+            const packed = tc.tool === 'pack_skill' || tc.tool === 'pack_pipeline';
+            if (!packed || !callRes.executed) {
+              const custom = tc.tool === 'custom_skill';
+              richTraceThisTurn.push({
+                tool: custom ? String(repairedArgs.id || repairedArgs.skill_id || tc.tool) : targetToolName || tc.tool,
+                pack: packed ? 'unresolved' : custom ? 'custom' : 'desktop', module_name: '', args: {}, ok: callRes.ok,
+                elapsed_ms: Math.round(performance.now() - toolStart),
+                error: callRes.ok ? undefined : callRes.summary,
+              });
+            }
+            evidence.record(targetToolName, callRes.executed && callRes.ok, step);
 
             checkTurn();
             outcomes[index] = callRes.summary;
@@ -5189,9 +5180,8 @@ YÊU CẦU:
           // Preserve dependencies across mutations. Only adjacent reads may run together.
           const reads: Promise<void>[] = [];
           for (const [index, call] of stepToolCalls.entries()) {
-            const name = call.tool === 'pack_skill'
-              ? String(call.params.tool || call.params.name || call.params.id || '').trim()
-              : call.tool;
+            if (evidence.denied) break;
+            const name = toolTarget(call);
             const risk = routedRiskMap.get(name);
             const parallel = isParallelSafeTool(name, risk) && !isHighRiskToolCall(name, risk)
               && !JSON.stringify(call.params).includes('$mem_');
@@ -5205,6 +5195,11 @@ YÊU CẦU:
           await Promise.all(reads);
           checkTurn();
           lastToolOutputSummary = outcomes.filter(Boolean).join('\n');
+          if (evidence.denied) {
+            finalCleanText = 'Đã dừng theo yêu cầu. Công cụ bị từ chối chưa được chạy.';
+            if (lastToolOutputSummary) finalCleanText += '\n' + lastToolOutputSummary;
+            break;
+          }
 
           if (stepHadFailure && !stepHadSuccess) {
             consecutiveToolFailures += 1;
@@ -5215,7 +5210,7 @@ YÊU CẦU:
           // Mid-Turn Escalation & Fail-to-Backup (A4): lỗi liên tiếp >= 2 -> nâng model + tìm tool dự phòng
           let escalationHint = '';
           if (consecutiveToolFailures >= 2 && step < MAX_REACT_STEPS) {
-            escalatedModelOverride = 'gemini-2.5-flash';
+            escalatedModelOverride = useGemini ? geminiModel : undefined;
             try {
               const backupRoute = await invoke<PackRouteResult>('pack_route_skills', {
                 query: `${userText} backup alternative`,
@@ -5233,7 +5228,7 @@ YÊU CẦU:
                 }
               }
               if (backupAdded.length > 0) {
-                escalationHint = `\n[AUTO-ESCALATION] Đã nâng cấp model ưu tiên lên gemini-2.5-flash và nạp thêm tool dự phòng: ${backupAdded.join(', ')}. Hãy thử cách tiếp cận khác.`;
+                escalationHint = `\n[AUTO-ESCALATION] Đã nạp thêm công cụ dự phòng: ${backupAdded.join(', ')}. Hãy thử cách tiếp cận khác.`;
               }
             } catch {
               // ignore backup routing error
@@ -5281,7 +5276,7 @@ YÊU CẦU:
         }
 
         // Auto-Detect HTML Fallback: nếu model trả nguyên code HTML thay vì gọi create_live_web_app -> tự publish & đẻ trứng chạy thật
-        if (!executedTool && wantLiveWebApp) {
+        if (!evidence.started && wantLiveWebApp) {
           const { extractHtmlBlockFromReply } = await import('./liveWebBuilder');
           const detectedHtml = extractHtmlBlockFromReply(finalCleanText);
           if (detectedHtml) {
@@ -5290,6 +5285,7 @@ YÊU CẦU:
                 .replace(/^(?:hãy|giúp tớ|tạo|làm|viết|build|create)\s+/i, '')
                 .trim()
                 .slice(0, 46) || 'Duck Live Web App';
+            evidence.started = true;
             const autoRes = await dispatchAiToolCallWithSummary({
               tool: 'create_live_web_app',
               params: {
@@ -5298,53 +5294,50 @@ YÊU CẦU:
                 html: detectedHtml,
               },
             });
-            if (autoRes.executed && autoRes.ok) {
-              executedTool = true;
-              finalCleanText = autoRes.summary;
-            }
+            evidence.record('create_live_web_app', autoRes.ok, modelSteps);
+            finalCleanText = autoRes.summary;
           }
         }
 
         // Safety fallback: Chỉ kích hoạt nếu không phải câu hỏi/than phiền và có mục đích gửi tin rõ ràng hoặc không ghim file
-        if (!executedTool && !isQuestionOrMetaDiscussion(userText)) {
-          if (extractChatContactAndMessage(userText)) {
-            executedTool = await dispatchAiToolCall({ tool: 'agent_task', params: { goal: userText } });
-            if (executedTool && lastToolOutputSummary) {
-              finalCleanText = `${finalCleanText}\n${lastToolOutputSummary}`.trim();
-            }
-          }
+        if (!casual && !evidence.started && !isQuestionOrMetaDiscussion(userText) && extractChatContactAndMessage(userText)) {
+          evidence.started = true;
+          const result = await dispatchAiToolCallWithSummary({ tool: 'agent_task', params: { goal: userText } });
+          evidence.record('agent_task', result.ok, modelSteps);
+          finalCleanText = result.summary;
         }
-        if (!executedTool && !isQuestionOrMetaDiscussion(userText) && !hasPinnedFiles) {
+        if (!casual && !evidence.started && !isQuestionOrMetaDiscussion(userText) && !hasPinnedFiles) {
           const chainedHandled = await executeChainedHeuristicCommands(userText);
           if (chainedHandled) {
-            executedTool = true;
+            evidence.started = true;
           } else {
             const lower = userText.toLowerCase().trim();
             const explicitFileMatch = userText.match(
               /^(?:hãy\s+|hay\s+|giúp\s+tớ\s+|giup\s+to\s+|nhờ\s+|nho\s+)?(?:mở|mo|bật|bat|chạy|chay|open)\s+(?:t\s+|tớ\s+|cho tớ\s+|cho t\s+|giúp\s+|hộ\s+)?(?:file|tệp|tep|tập tin|tap tin)?\s*["']?([a-zA-Z0-9_.\-\\/: ]+\.[a-zA-Z0-9]{1,8})["']?$/i
             );
             if (explicitFileMatch?.[1]) {
-              void runPcOpenFile(explicitFileMatch[1].trim());
-              executedTool = true;
+              evidence.started = true;
+              const file = explicitFileMatch[1].trim();
+              const result = await openDesktopTarget(file, file, true);
+              evidence.record('open_file', result.ok, modelSteps);
+              finalCleanText = result.summary;
             } else if (/\b(?:đi bơi|bơi đi|xuống hồ)\b/.test(lower) || lower === 'swim') {
               triggerStartSwimming(true);
-              executedTool = true;
+              evidence.record('swim', true, modelSteps);
             } else if (lower.includes('lên bờ') || lower.includes('dừng bơi')) {
               triggerStopSwimming(true);
-              executedTool = true;
+              evidence.record('swim', true, modelSteps);
             }
           }
         }
 
-        const honesty = ctxCompactor.verifyActionHonesty(userText, finalCleanText, executedTool);
-        finalCleanText = honesty.cleanedReply;
-        if (honesty.spoofDetected && packRoute && packRoute.routed.length > 0) {
-          finalCleanText = `[SELF-VERIFY] Phát hiện câu trả lời chưa gọi tool thật; gợi ý chạy tool \`${packRoute.routed[0].tool_name}\`.\n${finalCleanText}`;
-        }
+        const honesty = ctxCompactor.verifyActionHonesty(userText, finalCleanText, evidence.canConfirm);
+        finalCleanText = honesty.spoofDetected
+          ? 'Chưa có kết quả xác nhận tác vụ đã hoàn tất.' +
+            (lastToolOutputSummary ? '\n' + lastToolOutputSummary : '')
+          : honesty.cleanedReply;
 
-        const hasAnyOkTool =
-          executedTool && (richTraceThisTurn.length === 0 || richTraceThisTurn.some((t) => t.ok));
-        const sugParsed = ctxCompactor.extractSuggestedSkillFromTurn(finalCleanText, userText, hasAnyOkTool);
+        const sugParsed = ctxCompactor.extractSuggestedSkillFromTurn(finalCleanText, userText, evidence.hasSuccess);
         finalCleanText = sugParsed.cleanedAnswer;
 
         // Detect any image paths mentioned directly in text as well
@@ -5356,7 +5349,11 @@ YÊU CẦU:
         const richMeta: RichTurnMeta = {
           engine: engine === 'Gemini' ? (lastRouterEndpointLabel || geminiModel) : engine,
           elapsed_ms: Math.round(performance.now() - turnStartMs),
-          routed_tools: (packRoute?.routed || []).map((r) => r.tool_name),
+          ...turnDiagnostics(),
+          route_mode: plan.mode,
+          context_ms: contextMs,
+          model_steps: modelSteps,
+          routed_tools: [...packToolNameSet],
           trace: [...richTraceThisTurn],
           image_paths: [...createdImagesThisTurn],
           suggested_skill: sugParsed.suggested,
@@ -5370,8 +5367,8 @@ YÊU CẦU:
           })
         );
         const sensitive = /mật khẩu|password|passcode|api[_ ]?key|bearer |access_token|mã otp|private key/i;
-        if (!sensitive.test(userText + ' ' + finalCleanText)) void saveSemanticMemory(`Chủ nhân: ${userText} -> Trợ lý: ${finalCleanText}`);
-        void invoke('cog_learn_from_turn', {
+        if (!casual && !sensitive.test(userText + ' ' + finalCleanText)) void saveSemanticMemory(`Chủ nhân: ${userText} -> Trợ lý: ${finalCleanText}`);
+        if (!casual) void invoke('cog_learn_from_turn', {
           userPrompt: userText,
           prevUserPrompt: prevUserTurn,
           assistantReply: finalCleanText,
@@ -5400,11 +5397,12 @@ YÊU CẦU:
           speak(errReply);
         } else {
           updateLlmBadge(false);
-          // Nếu LLM lỗi mạng/offline, tự động chạy heuristic handler dự phòng
-          const handled = await fallbackHeuristicCommandHandler(userText);
+          // Never replay work after a tool, denial, or a partial pipeline.
+          const handled = !evidence.started && await fallbackHeuristicCommandHandler(userText);
           errReply = handled
             ? lastToolOutputSummary || 'Đã xử lý bằng chế độ dự phòng offline.'
-            : `[LLM LỖI] ${err instanceof Error ? err.message : String(err)}`;
+            : [`[LLM LỖI] ${err instanceof Error ? err.message : String(err)}`,
+              evidence.started ? lastToolOutputSummary : ''].filter(Boolean).join('\n');
           if (!handled) {
             speak(errReply);
           }
@@ -5414,6 +5412,8 @@ YÊU CẦU:
             detail: {
               content: errReply,
               meta: {
+                ...turnDiagnostics(),
+                failure_kind: classifyIssue(String(err)),
                 engine: isUserAbort ? 'Cancelled' : 'Error',
                 elapsed_ms: Math.round(performance.now() - turnStartMs),
                 routed_tools: [],
@@ -5425,6 +5425,7 @@ YÊU CẦU:
           })
         );
       } finally {
+        streamMetrics = undefined;
         activeTurnAbortReject = null;
         skipNextCloudUserPush = false;
         if (webStreamTimerRef !== null) {
@@ -5904,8 +5905,7 @@ YÊU CẦU:
       });
       void refreshCustomSkills();
 
-      setTimeout(() => {
-        void refreshLlmStatus();
+      void refreshLlmStatus();
 
         // Lắng nghe Token Stream thời gian thực từ Local LLM / Rust và lọc sạch thẻ [TOOL:...] + đồng bộ cảm xúc câu đầu
         let lastWebFullSent = '';
@@ -5923,18 +5923,30 @@ YÊU CẦU:
           if (!isBusy) return;
           const msg = (event.payload || '').trim();
           if (msg) {
+            if (/^Thử \d+\//.test(msg)) streamingBuffer = '';
             emitTurnStatus('9ROUTER', msg);
             liveWebBuilderInstance?.handleRouterStatus(msg);
           }
         });
 
+        // A burst of tokens needs one parse and layout, not one per token.
+        let pendingPaint: number | undefined;
         void listen<string>('llm_stream_token', (event) => {
           if (!isStreamingActive) return;
-          const token = event.payload;
-          streamingBuffer += token;
+          if (streamMetrics && event.payload) {
+            streamMetrics.first_token_ms ??= Math.round(performance.now() - streamMetrics.started);
+            streamMetrics.stream_chunks++;
+          }
+          streamingBuffer += event.payload;
           if (liveWebBuilderInstance?.handleRawHtmlStreamChunk(streamingBuffer.length)) {
+            window.clearTimeout(pendingPaint);
+            pendingPaint = undefined;
             return;
           }
+          if (pendingPaint !== undefined) return;
+          const paint = () => {
+            pendingPaint = undefined;
+            if (!isStreamingActive || !streamingBuffer) return;
             const cleanPartial = sanitizeStreamingText(streamingBuffer);
             if (cleanPartial) {
               stopAllThinkingClips();
@@ -5948,8 +5960,12 @@ YÊU CẦU:
                 webStreamTimerRef = window.setTimeout(flushWebStreamChunk, 140);
               }
             }
-          });
+          };
+          if (streamingBuffer.length === event.payload.length) paint();
+          else pendingPaint = window.setTimeout(paint, 32);
+        });
 
+      setTimeout(() => {
         // Khởi tạo lười liveWebBuilder sau khi UI chính đã lên để nhận sự kiện từ Live Web Studio
         window.setTimeout(() => {
           void getLiveWebBuilder();

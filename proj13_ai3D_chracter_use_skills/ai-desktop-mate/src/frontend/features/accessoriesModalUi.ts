@@ -53,7 +53,7 @@ const DEFAULT_RANDOM_CFG: RandomAccessoryConfig = {
 };
 
 const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
-  mini_wings: 'Màu cam đồng bộ chân · Tự bung rộng khi bay',
+  mini_wings: 'Hãm rơi khi thả từ trên cao',
   back_jetpack: 'Động cơ đẩy đôi sau lưng · Phóng lệch ngang, không rơi thẳng',
   boot_thrusters: 'Phản lực Iron Man 2 bàn chân · Chuẩn ONNX',
   weapon_ironman_gauntlet: 'Giáp tay Mark 85 đỏ-vàng · Phóng xung Repulsor',
@@ -62,13 +62,13 @@ const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
   weapon_mjolnir: 'Búa thép Uru Asgard · 2 vòng sét xanh xoay',
   weapon_cap_shield: 'Khiên tròn Vibranium sao 5 cánh · Sườn trái',
   weapon_thanos_gauntlet: 'Găng vàng Vô Cực · Đủ 6 Viên Đá phát sáng',
-  bamboo_copter: 'Quay tít khi bay · Thay nhảy dù',
+  bamboo_copter: 'Cất cánh bằng cánh quạt trên đầu',
   crown: 'Vương miện vàng nạm ngọc',
   cyber_visor: 'Kính neon cyberpunk phát sáng',
   headset: 'Tai nghe chụp tai LED cyan',
   halo: 'Vòng sáng lơ lửng trên đầu',
   sun_hat_glasses: 'Nón rơm đi nắng kèm kính râm',
-  rain_umbrella: 'Ô dù 8 nan sọc xanh-trắng, tay gỗ cong',
+  rain_umbrella: 'Tăng lực cản để hạ xuống nhẹ hơn',
   winter_beanie: 'Mũ len đỏ giữ ấm mùa đông',
   captain_america: 'Mặt nạ A & khiên Vibranium',
   thor: 'Mũ cánh, áo choàng & búa Mjolnir',
@@ -200,12 +200,12 @@ const MODAL_HTML = `
           </svg>
           <span>Thử Vũ Khí</span>
         </button>
-        <button id="btn-acc-test-flight" class="acc-shuffle-hdr-btn" type="button" style="display: none; border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.16); color: #fde68a;" title="Cất cánh bay thử Tên Lửa Chân / Cánh Robot / Chong Chóng Tre ngay">
+        <button id="btn-acc-test-flight" class="acc-shuffle-hdr-btn" type="button" style="display: none; border-color: rgba(251, 191, 36, 0.55); background: rgba(245, 158, 11, 0.16); color: #fde68a;" title="Cất cánh bay thử Tên Lửa Chân / Chong Chóng Tre ngay">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
             <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
             <path d="M12 15l-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path>
           </svg>
-          <span>Bay Thử</span>
+          <span>Bay thử</span>
         </button>
         <button id="btn-acc-shuffle-now" class="acc-shuffle-hdr-btn" type="button" title="Phối ngẫu nhiên phụ kiện ngay lập tức theo cấu hình đã chọn">
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -309,7 +309,7 @@ const MODAL_HTML = `
       <div id="acc-tabs" class="acc-tabs" role="tablist">
         <button type="button" class="acc-tab-btn active" data-acc-tab="all">Tất cả</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="weapon">Vũ khí</button>
-        <button type="button" class="acc-tab-btn" data-acc-tab="mobility">Lưng &amp; Chân</button>
+        <button type="button" class="acc-tab-btn" data-acc-tab="mobility">Di chuyển</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="head">Đầu</button>
         <button type="button" class="acc-tab-btn" data-acc-tab="costume">Trang phục</button>
       </div>
@@ -325,14 +325,14 @@ const MODAL_HTML = `
 
       <div id="acc-sec-mobility" class="acc-section">
         <div class="acc-section-head">
-          <span class="acc-section-title">Lưng &amp; Chân (Phối Song Song Với Đầu)</span>
+          <span class="acc-section-title">Thiết bị di chuyển</span>
         </div>
         <div id="acc-modal-mobility-grid" class="acc-grid"></div>
       </div>
 
       <div id="acc-sec-head" class="acc-section">
         <div class="acc-section-head">
-          <span class="acc-section-title">Phụ Kiện Đầu (Mũ · Kính · Chong Chóng Tre)</span>
+          <span class="acc-section-title">Phụ Kiện Đầu (Mũ · Kính)</span>
         </div>
         <div id="acc-modal-head-grid" class="acc-grid"></div>
       </div>
@@ -546,24 +546,25 @@ export function syncAccessoriesModalUi(): void {
 
   const testFlightBtn = $('btn-acc-test-flight');
   if (testFlightBtn) {
-    const glide = appState.getAirGlideAccessory();
+    const glide = appState.canTakeOff() ? appState.getAirGlideAccessory() : null;
     testFlightBtn.style.display = glide !== null ? 'inline-flex' : 'none';
     const labelSpan = testFlightBtn.querySelector('span');
     if (labelSpan) {
-      labelSpan.textContent = glide === 'back_jetpack' ? 'Đẩy Thử' : 'Bay Thử';
+      labelSpan.textContent = 'Bay thử';
     }
     testFlightBtn.title =
       glide === 'back_jetpack'
         ? 'Đánh lửa Tên Lửa Lưng phóng đẩy lệch ngang qua màn hình ngay'
-        : 'Cất cánh bay thử Tên Lửa Chân / Cánh Robot / Chong Chóng Tre ngay';
+        : 'Cất cánh bay thử Tên Lửa Chân / Chong Chóng Tre ngay';
   }
 
   const badge = $('acc-modal-active-badge');
   if (badge) {
-    badge.textContent =
+    const mode = appState.canTakeOff() ? 'Bay' : appState.getAirGlideAccessory() ? 'Hạ cánh' : 'Mặt đất';
+    badge.textContent = mode + ' · ' + (
       activeNames.length === 0
         ? 'Chưa đeo phụ kiện nào'
-        : `Đang đeo: ${activeNames.join(' · ')}`;
+        : `Đang đeo: ${activeNames.join(' · ')}`);
   }
 
   const footerCount = $('acc-footer-count');
@@ -622,6 +623,7 @@ export function syncAccessoriesModalUi(): void {
     if (pill) pill.textContent = rollers ? 'BẬT' : 'TẮT';
   }
 
+  $('acc-btn-ground')?.classList.toggle('active', !rollers && !appState.getAirGlideAccessory());
   // Sync all accessory cards
   document
     .querySelectorAll<HTMLButtonElement>('#accessories-studio-modal [data-acc-modal-id]')
@@ -688,15 +690,14 @@ function buildAccessoryLists(): void {
 
   if (mobilityGrid) {
     mobilityGrid.innerHTML = '';
-    // 1. Back accessories (Cánh Robot Cam)
-    ACCESSORY_CATALOG.filter((x) => x.slot === 'back').forEach((item) => {
-      mobilityGrid.appendChild(createAccCard(item));
-    });
-
-    // 2. Feet Rocket Thrusters (Tên Lửa Chân Iron Man)
-    ACCESSORY_CATALOG.filter((x) => x.slot === 'feet').forEach((item) => {
-      mobilityGrid.appendChild(createAccCard(item));
-    });
+    const group = (title: string, ids: AccessoryType[]) => {
+      const label = document.createElement('strong');
+      label.style.cssText = 'grid-column:1/-1;color:#93c5fd;font-size:12px;padding-top:6px';
+      label.textContent = title;
+      mobilityGrid.append(label, ...ids.map(id => createAccCard(getAccessoryCatalogItem(id))));
+    };
+    group('Thiết bị bay', ['bamboo_copter','boot_thrusters','back_jetpack']);
+    group('Mặt đất', []);
 
     // 3. Roller Skates card (Feet slot — handled via global data-rl-toggle-rollers)
     const rollerBtn = document.createElement('button');
@@ -714,12 +715,27 @@ function buildAccessoryLists(): void {
       </span>
       <span class="acc-item-state">TẮT</span>
     `;
-    mobilityGrid.appendChild(rollerBtn);
+    rollerBtn.classList.remove('is-full-row');
+    const walk = document.createElement('button');
+    walk.type = 'button';
+    walk.id = 'acc-btn-ground';
+    walk.className = 'acc-item-card';
+    walk.textContent = 'Đi bộ · Tháo thiết bị di chuyển';
+    walk.onclick = () => {
+      if (appState.hasBambooCopter() || appState.hasLandingUmbrella()) clearAccessorySlot3D('head', false);
+      if (appState.hasMiniWings() || appState.hasBackJetpack()) clearAccessorySlot3D('back', false);
+      if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false);
+      if (appState.microduckRollersMode) rollerBtn.click();
+      syncAccessoriesModalUi();
+      depsRef?.onAccessoryChanged?.();
+    };
+    mobilityGrid.append(rollerBtn, walk);
+    group('Hạ cánh · Thả từ trên cao để thử', ['rain_umbrella','mini_wings']);
   }
 
   if (headGrid) {
     headGrid.innerHTML = '';
-    ACCESSORY_CATALOG.filter((x) => x.slot === 'head').forEach((item) => {
+    ACCESSORY_CATALOG.filter((x) => x.slot === 'head' && x.id !== 'bamboo_copter' && x.id !== 'rain_umbrella').forEach((item) => {
       headGrid.appendChild(createAccCard(item));
     });
   }

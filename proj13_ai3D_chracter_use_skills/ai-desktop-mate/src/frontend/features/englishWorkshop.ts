@@ -1,3 +1,4 @@
+import {stage as grammarStage} from './englishGrammar/grammarCatalog';
 import { invoke } from '@tauri-apps/api/core';
 import { alignTranscript } from './englishPractice';
 import { modes,assessment,areas,bands,concepts,forms,nextCheck,pairs,profile,sounds,type Result } from './englishWorkshopCore';
@@ -151,7 +152,7 @@ function curriculum(pane:HTMLElement){
     ${scale===0?'<div class="ew-tree">'+groups.map(g=>drawNode(g.id)).join('')+'</div>':
     '<h3>'+e(focus.label)+'</h3>'+note('Thứ tự ôn gợi ý')+'<div class="ew-path">'+names.map(g=>drawNode(g.id)).join('')+'</div>'+
     (scale===1?line(b('Xem '+list.length+' bài','zoom|2',true))+(children.length?note('Các nhánh có dùng kiến thức này')+line(children.map(g=>b(g.label,'group|'+g.id)).join('')):''):
-      list.map(({l,i})=>`<div class="ew-branch">${b(l.title,'lesson|'+i)} ${note(l.level+' · '+progress[i].right+'/'+progress[i].total+(progress[i].weak?' · Có lỗi cần ôn':''))}${line(b('Đối chiếu','diff|'+i)+b('Phân tích ví dụ','parse|'+l.coreFormulas[0].exampleEn))}</div>`).join(''))}</article>`;
+      list.map(({l,i})=>`<div class="ew-branch">${b(l.title,'lesson|'+i)} ${note(grammarStage(l)+' · '+progress[i].right+'/'+progress[i].total+(progress[i].weak?' · Có lỗi cần ôn':''))}${line(b('Đối chiếu','diff|'+i)+b('Phân tích ví dụ','parse|'+l.coreFormulas[0].exampleEn))}</div>`).join(''))}</article>`;
   const select=el<HTMLSelectElement>('category');
   select.onchange=()=>{chosenGroup=select.value;scale=Math.max(1,scale);curriculum(pane);};
   pane.querySelectorAll<HTMLButtonElement>('[data-ew^="zoom|"]').forEach((button,i)=>button.onclick=()=>{scale=i;curriculum(pane);});

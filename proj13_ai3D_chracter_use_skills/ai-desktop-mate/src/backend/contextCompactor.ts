@@ -261,13 +261,13 @@ export function buildCompactedHistoryWindow(
 export function verifyActionHonesty(
   userPrompt: string,
   assistantReply: string,
-  executedRealTool: boolean
+  confirmed: boolean
 ): { spoofDetected: boolean; cleanedReply: string } {
   const cleanedReply = (assistantReply || '')
     .replace(/\[Tool trace:[^\]]*\]/gi, '')
     .trim();
 
-  if (executedRealTool) {
+  if (confirmed) {
     return { spoofDetected: false, cleanedReply };
   }
 
@@ -275,11 +275,11 @@ export function verifyActionHonesty(
   const normReply = stripViAccents(cleanedReply);
 
   const isActionRequest =
-    /\b(gui mail|doc mail|tao google sheet|tao google doc|ve bieu do|quet docker|nhan zalo|xuat file|tao file excel|chup cua so)\b/.test(
+    /\b(?:gui (?:e?mail|tin nhan)|doc (?:e?mail|file|tep)|tao google (?:sheet|doc)|ve bieu do|quet docker|nhan (?:tin )?zalo|(?:xuat|tao|luu|xoa|mo) (?:file|tep|excel|pdf|csv)|chup (?:cua so|man hinh))\b/.test(
       normUser
     );
   const claimsDoneWithoutTool =
-    /\b(da thuc hien|da gui|da tao xong|da luu file|da cap nhat tren google|da quet xong)\b/.test(
+    /\b(?:da (?:thuc hien|gui|tao|luu|xuat|mo|xoa|doc|chup|ve|cap nhat|quet|hoan tat|hoan thanh)|(?:gui|tao|luu|xuat|mo|xoa|doc|chup|ve|quet) (?:xong|thanh cong))\b/.test(
       normReply
     );
 

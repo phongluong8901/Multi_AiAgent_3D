@@ -911,8 +911,12 @@ pub async fn translate_text_quick(
             }
         }
 
-        let short_mm: String = cleaned.chars().take(480).collect();
-        let mm_q = format!("q={short_mm}");
+        // Never return a partial translation as a complete one. MyMemory
+        // limits the UTF-8 query size and can return errors in translatedText.
+        if cleaned.len() > 480 {
+            return Err("TRANSLATION_SPLIT_REQUIRED".to_string());
+        }
+        let mm_q = format!("q={cleaned}");
         let mm_pair = format!("langpair=en|{tl}");
         let mut m_cmd = Command::new("curl.exe");
         m_cmd.args([
@@ -932,8 +936,19 @@ pub async fn translate_text_quick(
             if out.status.success() {
                 let raw = String::from_utf8_lossy(&out.stdout);
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw.trim()) {
+                    if v["quotaFinished"].as_bool() == Some(true)
+                        || v["responseStatus"].as_u64() == Some(429)
+                    {
+                        return Err("TRANSLATION_QUOTA".to_string());
+                    }
+                    if v["responseStatus"].as_u64() != Some(200) {
+                        return Err("Dịch vụ dự phòng chưa dịch được văn bản.".to_string());
+                    }
                     if let Some(txt) = v["responseData"]["translatedText"].as_str() {
                         let clean_res = txt.trim().to_string();
+                        if clean_res.to_ascii_uppercase().starts_with("MYMEMORY WARNING") {
+                            return Err("TRANSLATION_QUOTA".to_string());
+                        }
                         if !clean_res.is_empty() {
                             return Ok(TranslateResult {
                                 translated_text: clean_res,

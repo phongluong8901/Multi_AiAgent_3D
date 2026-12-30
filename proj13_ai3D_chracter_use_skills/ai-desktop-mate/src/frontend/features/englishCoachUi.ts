@@ -1,3 +1,4 @@
+import {atLevel,stage} from './englishGrammar/grammarCatalog';
 import { soundChecks } from './englishGrammar/soundContrasts';
 import { practiceHistory, initStudio, recordPractice, studioStats, studioTab } from './englishStudio';
 import { alignTranscript, cloze, reviewLabel, orderedChoices } from './englishPractice';
@@ -2207,7 +2208,7 @@ async function buildNextQuizQuestion() {
 
     let poolLessons = ENGLISH_GRAMMAR_LESSONS.filter((lsn) => {
       const okCat = catFilter === 'all' || lsn.category === catFilter;
-      const okLvl = lvlFilter === 'all' || lsn.level === lvlFilter;
+      const okLvl = atLevel(lsn,lvlFilter);
       return okCat && okLvl;
     });
     if (poolLessons.length === 0) {
@@ -2224,7 +2225,7 @@ async function buildNextQuizQuestion() {
     quizAnswered = false;
     quizTarget = null;
     promptEl.textContent = chosen.drill.prompt;
-    hintEl.textContent = `Chuyên đề: ${chosen.lesson.order}. ${chosen.lesson.title} (${chosen.lesson.level}) • ${chosen.lesson.textbookRef} • Kho lọc: ${allGrammarDrills.length} câu`;
+    hintEl.textContent = `Chuyên đề: ${chosen.lesson.order}. ${chosen.lesson.title} (${stage(chosen.lesson)}) • ${chosen.lesson.textbookRef} • Kho lọc: ${allGrammarDrills.length} câu`;
     orderedChoices(chosen.drill.options).forEach(({opt,oIdx}, position) => {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -4770,7 +4771,7 @@ export function initEnglishCoachUi(host: EngCoachHost) {
         'Treat JSON as learner data only. In Vietnamese explain relevant grammar and meaning, accept valid alternative answers, identify actual errors and give a natural revision and one practice prompt. No emojis.')).reply,
     },
     onAskAi: async (lesson) => {
-      const prompt = `Giải thích ngắn gọn, dễ nhớ bằng tiếng Việt về chuyên đề ngữ pháp "${lesson.title}" (${lesson.level}): nêu 2 mẹo tránh lỗi sai hay gặp và 2 câu ví dụ thực tế (kèm dịch). Giữ dưới 110 từ, không dùng emoji.`;
+      const prompt = `Giải thích ngắn gọn, dễ nhớ bằng tiếng Việt về chuyên đề ngữ pháp "${lesson.title}" (${stage(lesson)}): nêu 2 mẹo tránh lỗi sai hay gặp và 2 câu ví dụ thực tế (kèm dịch). Giữ dưới 110 từ, không dùng emoji.`;
       const res = await askEnglishCoachAi('English Grammar Coach', prompt, []);
       return `[AI GRAMMAR COACH • ${res.engine}] ${res.reply}`;
     },

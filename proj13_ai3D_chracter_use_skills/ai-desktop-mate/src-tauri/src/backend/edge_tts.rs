@@ -1044,6 +1044,41 @@ pub async fn install_piper_offline_tts(app: tauri::AppHandle) -> Result<PiperTts
     .map_err(|e| format!("Lỗi tác vụ cài đặt Piper: {e}"))?
 }
 
+struct PiperTempFile(PathBuf);
+
+impl Drop for PiperTempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+// Piper 2023 accepts one Unicode scalar per phoneme key. The Vietnamese
+// vais1000 model also lists five English diphthongs. Keep the model intact.
+fn piper_compatible_config(path: &Path, temp: PathBuf) -> Result<Option<PiperTempFile>, String> {
+    let data = std::fs::read(path).map_err(|e| format!("Không đọc được cấu hình Piper: {e}"))?;
+    let mut config: serde_json::Value = serde_json::from_slice(&data)
+        .map_err(|e| format!("Cấu hình Piper không hợp lệ: {e}"))?;
+    let map = config["phoneme_id_map"]
+        .as_object_mut()
+        .ok_or_else(|| "Thiếu bảng âm vị Piper".to_string())?;
+    let count = map.len();
+    for key in ["aɪ", "aʊ", "ɔɪ", "eɪ", "oʊ"] {
+        map.remove(key);
+    }
+    if count == map.len() {
+        return Ok(None);
+    }
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp)
+        .map_err(|e| format!("Không tạo được cấu hình tạm Piper: {e}"))?;
+    let guard = PiperTempFile(temp);
+    serde_json::to_writer(file, &config)
+        .map_err(|e| format!("Không ghi được cấu hình tạm Piper: {e}"))?;
+    Ok(Some(guard))
+}
+
 #[tauri::command]
 pub async fn synthesize_piper_local_tts(
     app: tauri::AppHandle,
@@ -1067,6 +1102,8 @@ pub async fn synthesize_piper_local_tts(
     tauri::async_runtime::spawn_blocking(move || {
         let seq = NONCE_COUNTER.fetch_add(1, Ordering::Relaxed);
         let wav_path = base_dir.join(format!("tmp_piper_{}_{seq}.wav", std::process::id()));
+        let compat = piper_compatible_config(&json_path, wav_path.with_extension("json"))?;
+        let config_path = compat.as_ref().map_or(&json_path, |tmp| &tmp.0);
 
         let mut cmd = Command::new(&bin_path);
         if let Some(bin_dir) = bin_path.parent() {
@@ -1075,7 +1112,7 @@ pub async fn synthesize_piper_local_tts(
         cmd.arg("--model")
             .arg(&onnx_path)
             .arg("--config")
-            .arg(&json_path)
+            .arg(config_path)
             .arg("--output_file")
             .arg(&wav_path)
             .arg("--length_scale")

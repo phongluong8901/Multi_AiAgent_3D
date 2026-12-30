@@ -31,7 +31,8 @@ export const dynamicsHtml = `
           <option value="free">Rơi tự do</option>
           <option value="pack">Tên lửa lưng</option>
           <option value="boots">Tên lửa chân</option>
-          <option value="wings">Cánh robot</option>
+          <option value="wings">Hạ cánh · Cánh robot</option>
+          <option value="umbrella">Hạ cánh · Dù</option>
           <option value="rotor">Chong chóng</option>
           <option value="both">Cánh và chong chóng</option>
         </select>
@@ -55,7 +56,7 @@ function display(key:keyof Dynamics, v:number) {
 export function previewMotion(settings:Dynamics, mode:string) {
   const body={posX:0,posY:0,velX:0,velY:0};
   const drive=newDrive();
-  const gear:Gear={ pack:mode==='pack', boots:mode==='boots', wings:mode==='wings'||mode==='both', rotor:mode==='rotor'||mode==='both' };
+  const gear:Gear={ umbrella:mode==='umbrella', pack:mode==='pack', boots:mode==='boots', wings:mode==='wings'||mode==='both', rotor:mode==='rotor'||mode==='both' };
   const samples=[0], dt=1/120, floor=320;
   let hit=0, speed=0, height=0;
   for(let i=1;i<=1200;i++){

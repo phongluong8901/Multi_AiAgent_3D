@@ -354,6 +354,7 @@ pub async fn run_agent_runtime(
                                     smart_agent.set_model(model);
                                     let mut command = cmd;
                                     let mut task = crate::task::Task::default();
+                                    smart_agent.api_counts=[0;2];
                                     ui.plan(task.progress());
                                     let rtt = loop {
                                         ui.acting.store(mode==crate::task::Mode::Act,Ordering::Release);
@@ -435,6 +436,8 @@ pub async fn run_agent_runtime(
                                         }
                                         command.push_str("\nQuan sát lại trước khi tiếp tục. Không lặp thao tác đã thực hiện. Hỏi nếu chưa chắc.");
                                     };
+                                    let [plans,crops]=smart_agent.api_counts;
+                                    log(format!("[USAGE] plan={plans} crop={crops} total={}",plans+crops));
                                     if rtt.is_some() {
                                         last_rtt = rtt;
                                     }

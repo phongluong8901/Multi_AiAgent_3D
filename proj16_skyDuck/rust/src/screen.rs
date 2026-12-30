@@ -1031,9 +1031,42 @@ impl ScreenCapturer {
         self.last_thumb = Some(Self::make_thumb(bgra, sw, sh));
     }
 
-    /// Lightweight local check (~3-15ms, 0 API calls) returning mean pixel diff vs baseline thumbnail.
-    pub fn diff_from_baseline(&mut self) -> f32 {
-        self.compare_frame(None).0
+    // Compare only a requested area of the thumbnail. A blinking caret or
+    // unrelated animation outside the area should not wake the planner.
+    pub fn watched_change(&mut self, area: Option<[usize; 4]>) -> bool {
+        let _ = self.grab_raw_bgra();
+        let (w, h) = (self.raw_w, self.raw_h);
+        let pixels = unsafe { std::slice::from_raw_parts(self.bits_ptr, w * h * 4) };
+        let current = Self::make_thumb(pixels, w, h);
+        let Some(base) = self.last_thumb.as_deref() else {
+            return false;
+        };
+        Self::watch_diff(base, &current, w.div_ceil((w / 160).max(1)), area)
+    }
+
+    fn watch_diff(a: &[u8], b: &[u8], stride: usize, area: Option<[usize; 4]>) -> bool {
+        if stride == 0 || a.len() != b.len() || a.is_empty() {
+            return true;
+        }
+        let Some([x0, y0, x1, y1]) = area else {
+            return Self::thumb_diff(a, b) >= 0.85;
+        };
+        let rows = a.len() / (stride * 3);
+        let l = stride * x0 / 1000;
+        let r = (stride * x1).div_ceil(1000).min(stride);
+        let mut votes = 0;
+        for row in (rows * y0 / 1000)..(rows * y1).div_ceil(1000).min(rows) {
+            for col in l..r {
+                let i = (row * stride + col) * 3;
+                if (0..3).any(|c| a[i + c].abs_diff(b[i + c]) >= 36) {
+                    votes += 1;
+                    if votes >= 7 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     pub fn compare_frame(&mut self, target: Option<(i32, i32)>) -> (f32, bool) {
@@ -1361,6 +1394,33 @@ impl ScreenCapturer {
         Ok((jpg, crop_norm, crop_px))
     }
 
+    /// Copy a bounded native BGRA region for offline recognition. The worker
+    /// never keeps a reference to the DIB or holds the capture lock during OCR.
+    pub fn ocr_crop(&mut self, rect: [i32; 4]) -> Option<Vec<u8>> {
+        let _ = self.grab_raw_bgra();
+        let [l, t, r, b] = rect;
+        let (x, y, w, h) = (l - self.mon.left, t - self.mon.top, r - l, b - t);
+        if self.bits_ptr.is_null()
+            || x < 0
+            || y < 0
+            || w < 16
+            || h < 16
+            || x + w > self.raw_w as i32
+            || y + h > self.raw_h as i32
+            || w as i64 * h as i64 > 9_000_000
+        {
+            return None;
+        }
+        let source =
+            unsafe { std::slice::from_raw_parts(self.bits_ptr, self.raw_w * self.raw_h * 4) };
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for row in y..y + h {
+            let start = (row as usize * self.raw_w + x as usize) * 4;
+            out.extend_from_slice(&source[start..start + (w * 4) as usize]);
+        }
+        Some(out)
+    }
+
     /// Sample a narrow header strip from the latest native frame. This never
     /// changes the baseline used to watch for replies or encodes another JPEG.
     pub fn header_sample(&self, rect: [i32; 4]) -> Option<Vec<u8>> {
@@ -1536,4 +1596,16 @@ fn patch_guard_is_spatial() {
     assert!(ScreenCapturer::patch_changed(&old, &new, 160, 0, 0));
     assert!(!ScreenCapturer::patch_changed(&old, &new, 160, 80, 50));
     assert!(!ScreenCapturer::patch_changed(&old, &new, 160, 159, 89));
+}
+
+#[test]
+fn watch_region_filters_caret_and_outside_motion() {
+    let base = vec![0; 160 * 90 * 3];
+    let mut frame = base.clone();
+    let area = Some([500, 500, 1000, 1000]);
+    frame[..3000].fill(255);
+    frame[(160 * 60 + 90) * 3] = 255;
+    assert!(!ScreenCapturer::watch_diff(&base, &frame, 160, area));
+    frame[(160 * 60 + 90) * 3..(160 * 60 + 110) * 3].fill(255);
+    assert!(ScreenCapturer::watch_diff(&base, &frame, 160, area));
 }

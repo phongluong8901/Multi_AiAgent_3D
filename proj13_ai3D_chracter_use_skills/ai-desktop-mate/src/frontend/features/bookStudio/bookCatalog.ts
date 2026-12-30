@@ -45,6 +45,7 @@ export interface BookItem {
   year?: string;
   language: BookLanguage;
   category: Exclude<BookCategory, 'all'>;
+  libraryGenre?: string;
   source: 'curated' | 'gutenberg' | 'librivox' | 'wikisource' | 'wikibooks' | 'voer' | 'archive' | 'archive_vi' | 'local';
   coverAccent: string;
   summaryVi: string;
@@ -66,6 +67,8 @@ export interface BookHighlight {
   bookId: string;
   bookTitle: string;
   chapterTitle: string;
+  chapterIdx?: number;
+  paragraphIdx?: number;
   text: string;
   note: string;
   createdAt: number;
@@ -128,8 +131,8 @@ export function splitRawTextIntoChapters(rawText: string, fallbackTitle = 'Nội
 
   for (const line of lines) {
     const trimmed = line.trim();
-    if (trimmed.length > 0 && trimmed.length <= 96 && chapterHeadingRe.test(trimmed)) {
-      if (current.lines.join('').trim().length > 80) {
+    if (trimmed.length > 0 && (trimmed.length <= 96 || /^CHAPTER \d+:/.test(trimmed)) && chapterHeadingRe.test(trimmed)) {
+      if (current.lines.join('').trim().length > 0) {
         rawChapters.push(current);
       }
       current = { title: trimmed, lines: [] };
@@ -157,9 +160,9 @@ export function splitRawTextIntoChapters(rawText: string, fallbackTitle = 'Nội
     }))
     .filter((ch) => ch.paragraphs.length > 0);
 
-  // If no headings detected or only 1-2 giant chapters (>30 paragraphs), split into comfortable ~20-paragraph sections
+  // Split long unstructured text while retaining explicit chapter boundaries.
   const totalParas = chapters.reduce((acc, c) => acc + c.paragraphs.length, 0);
-  if (chapters.length <= 2 && totalParas > 28) {
+  if (chapters.length === 1 && chapters[0].title === 'Mở đầu' && totalParas > 28) {
     const allParas = chapters.flatMap((c) => c.paragraphs);
     const chunkSize = 20;
     chapters = [];
@@ -175,8 +178,7 @@ export function splitRawTextIntoChapters(rawText: string, fallbackTitle = 'Nội
     chapters = [{ id: 'ch-1', title: fallbackTitle, paragraphs: toParagraphs(lines) }];
   }
 
-  // Cap extreme chapter count for smooth rendering (still keeps hundreds of chapters!)
-  return chapters.slice(0, 180);
+  return chapters;
 }
 
 // ============================================================================
@@ -331,24 +333,64 @@ export function isLikelyVietnameseText(sampleText: string): boolean {
     /[ăâđêôơưáàảãạấầẩẫậắằẳẵặéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]/gi
   );
   const ratio = (viChars ? viChars.length : 0) / Math.max(1, sample.replace(/\s+/g, '').length);
+  if (sample.length < 100 && /[đăơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉĩịọỏốồổỗộớờởỡợủũụứừửữựỳỷỹỵ]/i.test(sample)) return true;
   return (viChars !== null && viChars.length >= 6 && ratio >= 0.03) || (viChars !== null && viChars.length >= 16);
 }
 
+let retryTranslationAfter = 0;
+
+function invalidTranslation(text: string): boolean {
+  return !text.trim() || /MYMEMORY WARNING|YOU USED ALL AVAILABLE FREE TRANSLATIONS|QUERY LENGTH LIMIT EXCEEDED|NEXT AVAILABLE IN\s+\d+\s+HOURS/i.test(text);
+}
+
+export function translationQuotaReached(): boolean {
+  return Date.now() < retryTranslationAfter;
+}
+
 export async function translateTextToVietnamese(rawText: string): Promise<string> {
-  const cleaned = (rawText || '').trim();
-  if (!cleaned) return '';
-  if (isLikelyVietnameseText(cleaned)) return cleaned;
-  try {
-    const res = await invoke<string | { translated_text?: string }>('translate_text_quick', {
-      text: cleaned.slice(0, 3200),
-      targetLang: 'vi',
-    });
-    const out = typeof res === 'string' ? res : res?.translated_text || '';
-    if (out.trim()) return out.trim();
-  } catch {
-    // fallback below
+  const cleaned = rawText.trim();
+  if (!cleaned || isLikelyVietnameseText(cleaned)) return cleaned;
+  const translations: string[] = [];
+  let remaining = cleaned;
+  let limit = 1600;
+  while (remaining) {
+    if (translationQuotaReached()) return '';
+    let end = Math.min(limit, remaining.length);
+    if (end < remaining.length) {
+      const prefix = remaining.slice(0, end);
+      const sentence = Math.max(prefix.lastIndexOf('. '), prefix.lastIndexOf('\n'));
+      const boundary = sentence > limit / 2 ? sentence : prefix.lastIndexOf(' ');
+      if (boundary > 0) end = boundary + 1;
+      else if (/[\uD800-\uDBFF]/.test(prefix[end - 1])) end--;
+    }
+    try {
+      const res = await invoke<string | { translated_text?: string; engine?: string }>('translate_text_quick', {
+        text: remaining.slice(0, end),
+        targetLang: 'vi',
+      });
+      const out = (typeof res === 'string' ? res : res?.translated_text || '').trim();
+      if (!out) return '';
+      if (invalidTranslation(out)) {
+        retryTranslationAfter = Date.now() + 60000;
+        return '';
+      }
+      // Older desktop builds silently truncated the fallback request.
+      if (typeof res !== 'string' && res?.engine === 'MyMemory' && end > 480) {
+        limit = 450;
+        continue;
+      }
+      translations.push(out);
+      remaining = remaining.slice(end).trimStart();
+    } catch (error) {
+      if (String(error).includes('TRANSLATION_SPLIT_REQUIRED') && end > 1) {
+        limit = Math.max(1, Math.floor(end / 2));
+        continue;
+      }
+      if (String(error).includes('TRANSLATION_QUOTA')) retryTranslationAfter = Date.now() + 60000;
+      return '';
+    }
   }
-  return '';
+  return translations.join(' ');
 }
 
 export async function searchGutenbergBooks(query: string, topic = ''): Promise<OnlineSearchResult[]> {
@@ -539,10 +581,16 @@ function parseMediaWikiHtmlToCleanText(html: string): string {
     .forEach((el) => el.remove());
 
   const blocks: string[] = [];
-  const els = doc.querySelectorAll('h2, h3, h4, p, blockquote, li');
+  doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+  const els = doc.querySelectorAll('h2, h3, h4, p, blockquote, li, .poem');
   els.forEach((el) => {
     // Skip nested li/p already captured or tiny nav links
-    if (el.closest('table.navbox, .toc')) return;
+    if (el.closest('table.navbox, .toc') || el.parentElement?.closest('blockquote, li, .poem')) return;
+    if (el.matches('.poem') || (el.textContent?.match(/\n/g)?.length || 0) >= 8) {
+      const lines = (el.textContent || '').split(/\n/).map(line => line.trim()).filter(Boolean);
+      for (let i = 0; i < lines.length; i += 8) blocks.push(lines.slice(i, i + 8).join(' '));
+      return;
+    }
     const raw = (el.textContent || '').replace(/\[\d+\]/g, '').replace(/\s+/g, ' ').trim();
     if (!raw || raw.length < 3) return;
     if (/^(mục lục|xem thêm|tham khảo|liên kết ngoài|chú thích|nguồn|thể loại)$/i.test(raw)) return;
@@ -644,108 +692,95 @@ async function fetchMediaWikiBookRecursive(
     speedBps: 0,
   });
 
-  const rootTitle = pageTitle.includes('/') ? pageTitle.split('/')[0].trim() : pageTitle.trim();
-  const mainPage = await fetchMediaWikiPageParsed(host, pageTitle, signal);
+  const requestedRoot = pageTitle.split('/')[0].trim();
+  const mainPage = await fetchMediaWikiPageParsed(host, requestedRoot, signal);
+  const rootTitle = mainPage.resolvedTitle || requestedRoot;
 
-  // If the user clicked a short subpage (e.g. "Book/13"), also inspect the root page for its full TOC!
-  let rootPage = mainPage;
-  if (rootTitle !== pageTitle && mainPage.text.length < 2200) {
-    const candidateRoot = await fetchMediaWikiPageParsed(host, rootTitle, signal);
-    if (candidateRoot.links.length > mainPage.links.length || candidateRoot.text.length > mainPage.text.length) {
-      rootPage = candidateRoot;
-    }
-  }
-
-  // Collect chapter pages from BOTH prefixsearch (Title/Subpage) AND real internal TOC links!
   const candidateTitles: string[] = [];
   const seen = new Set<string>();
   const addCandidate = (t: string) => {
     const clean = t.trim();
-    if (!clean || seen.has(clean)) return;
-    if (/\/(Mục lục|Bìa|Giới thiệu ngắn|Thảo luận)$/i.test(clean)) return;
+    if (!clean || clean === rootTitle || seen.has(clean)) return;
+    if (/\/(Mục lục|Bìa|Thảo luận)$/i.test(clean)) return;
     seen.add(clean);
     candidateTitles.push(clean);
   };
 
-  // 1. Subpages via prefixsearch (sorted naturally so /1, /2 ... /10, /13 stay in order!)
-  try {
-    onProgress?.({
-      stage: `Đang quét danh sách các chương con trên ${sourceLabel}...`,
-      loadedBytes: mainPage.text.length,
-      totalBytes: null,
-      percent: 24,
-      elapsedMs: Date.now() - startedAt,
-      etaSec: null,
-      speedBps: 0,
-    });
-    const subUrl = `https://${host}/w/api.php?action=query&list=prefixsearch&pslimit=40&format=json&origin=*&pssearch=${encodeURIComponent(rootTitle + '/')}`;
-    const subJson =
-      (await fetchUrlTextViaRust(subUrl, signal)) ||
-      (await fetchWithTimeout(subUrl, 7500, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
-    if (subJson) {
-      const subData = JSON.parse(subJson) as {
-        query?: { prefixsearch?: Array<{ title: string }> };
-      };
-      const subs = (subData.query?.prefixsearch || [])
-        .map((s) => s.title)
-        .filter((t) => t !== rootTitle)
-        .sort(naturalChapterSort);
-      subs.forEach(addCandidate);
+  // Enumerate actual subpages, following every continuation from MediaWiki.
+  const params = new URLSearchParams({
+    action: 'query', list: 'allpages', apprefix: rootTitle + '/',
+    apnamespace: '0', aplimit: 'max', format: 'json', origin: '*',
+  });
+  const cursors = new Set<string>();
+  for (;;) {
+    const url = `https://${host}/w/api.php?${params}`;
+    const raw = (await fetchUrlTextViaRust(url, signal)) ||
+      await fetchWithTimeout(url, 10000, signal).then(r => r.ok ? r.text() : '');
+    const data = JSON.parse(raw || '{}') as {
+      query?: { allpages?: { title: string }[] };
+      continue?: Record<string, string>;
+    };
+    if (!data.query?.allpages) throw new Error('Không kiểm tra được mục lục. Vui lòng thử tải lại.');
+    for (const page of data.query.allpages) {
+      if (page.title.startsWith(rootTitle + '/')) addCandidate(page.title);
     }
-  } catch (err) {
-    if (signal?.aborted) throw err;
+    if (!data.continue) break;
+    const cursor = JSON.stringify(data.continue);
+    if (cursors.has(cursor)) throw new Error('Máy chủ trả về mục lục lặp. Hãy thử lại sau.');
+    cursors.add(cursor);
+    for (const [name, value] of Object.entries(data.continue)) params.set(name, value);
   }
-
-  // 2. Internal links from the TOC page (crucial for Wikibooks VI where chapters are linked by name like "Hiến pháp của các tiểu bang"!)
-  const looksLikeToc =
-    mainPage.text.length < 2400 ||
-    /mục lục|nội dung chính|danh sách chương|table of contents/i.test(mainPage.text.slice(0, 600));
-  if (looksLikeToc) {
-    // First prioritize links belonging to the book prefix, then direct TOC chapter links
-    const allTocLinks = [...mainPage.links, ...rootPage.links];
-    const prefixedLinks = allTocLinks.filter((l) => l.startsWith(rootTitle + '/'));
-    prefixedLinks.forEach(addCandidate);
-    if (candidateTitles.length < 4) {
-      allTocLinks.forEach(addCandidate);
-    }
+  mainPage.links.filter(title => title.startsWith(rootTitle + '/')).forEach(addCandidate);
+  if (pageTitle !== rootTitle) addCandidate(pageTitle);
+  const chaptersToFetch = candidateTitles.sort(naturalChapterSort);
+  if (!mainPage.text.trim() && !mainPage.links.length && !chaptersToFetch.length) {
+    throw new Error('Không tìm thấy văn bản hoặc mục lục để tải.');
   }
-
-  const chaptersToFetch = candidateTitles.slice(0, 28);
   let text = mainPage.text;
 
-  if (chaptersToFetch.length > 0 && (looksLikeToc || !pageTitle.includes('/'))) {
+  if (chaptersToFetch.length) {
     const sections: string[] = [];
-    // Keep intro text only if it's substantial and not purely a short TOC stub
-    if (mainPage.text.length > 350 && !looksLikeToc) {
+    if (mainPage.text.trim()) {
       sections.push(`CHAPTER 1: ${mainPage.resolvedTitle}\n\n${mainPage.text}`);
     }
     let totalBytes = 0;
-    for (let i = 0; i < chaptersToFetch.length; i++) {
-      if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
-      const chTitle = chaptersToFetch[i];
-      const pct = Math.round(28 + ((i + 1) / chaptersToFetch.length) * 68);
-      onProgress?.({
-        stage: `Đang tải chương ${i + 1}/${chaptersToFetch.length} từ ${sourceLabel}...`,
-        loadedBytes: totalBytes,
-        totalBytes: null,
-        percent: pct,
-        elapsedMs: Date.now() - startedAt,
-        etaSec: null,
-        speedBps: 0,
-      });
-      const chData = await fetchMediaWikiPageParsed(host, chTitle, signal).catch(() => ({
-        text: '',
-        links: [],
-        resolvedTitle: chTitle,
-      }));
-      // Skip tiny TOC-only or stub pages (< 120 chars)
-      if (chData.text.length >= 120) {
-        totalBytes += chData.text.length;
-        const shortHeading = chTitle.includes('/')
-          ? chTitle.split('/').slice(1).join(' — ')
-          : chData.resolvedTitle || chTitle;
-        sections.push(`CHAPTER ${sections.length + 1}: ${shortHeading}\n\n${chData.text}`);
+    let cursor = 0;
+    let completed = 0;
+    const pages: string[] = [];
+    const download = async () => {
+      while (cursor < chaptersToFetch.length) {
+        const i = cursor++;
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        const chTitle = chaptersToFetch[i];
+        const pct = Math.round(28 + (completed / chaptersToFetch.length) * 68);
+        onProgress?.({
+          stage: `Đang tải chương ${i + 1}/${chaptersToFetch.length} từ ${sourceLabel}...`,
+          loadedBytes: totalBytes,
+          totalBytes: null,
+          percent: pct,
+          elapsedMs: Date.now() - startedAt,
+          etaSec: null,
+          speedBps: 0,
+        });
+        const chData = await fetchMediaWikiPageParsed(host, chTitle, signal);
+        if (!chData.text.trim() && !chData.links.length) {
+          throw new Error(`Không tải được “${chTitle}”. Chưa lưu sách vì thiếu nội dung.`);
+        }
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+        completed++;
+        if (chData.text.trim()) {
+          totalBytes += chData.text.length;
+          const shortHeading = chTitle.includes('/')
+            ? chTitle.split('/').slice(1).join(' — ')
+            : chData.resolvedTitle || chTitle;
+          pages[i] = `${shortHeading}\n\n${chData.text}`;
+        }
       }
+    };
+    const outcomes = await Promise.allSettled([download(), download()]);
+    for (const result of outcomes) if (result.status === 'rejected') throw result.reason;
+    for (const page of pages) {
+      if (page) sections.push(`CHAPTER ${sections.length + 1}: ${page}`);
     }
     const combined = sections.join('\n\n');
     if (combined.length > text.length) {
@@ -1350,7 +1385,7 @@ export async function fetchWikibooksViContent(
 // VOER — THƯ VIỆN HỌC LIỆU MỞ VIỆT NAM (voer.edu.vn · Giấy phép CC-BY)
 // ============================================================================
 
-export async function searchVoerVi(query: string): Promise<OnlineSearchResult[]> {
+export async function searchVoerVi(query: string, fallback = true): Promise<OnlineSearchResult[]> {
   const q = query.trim() || 'Kinh tế';
   const urls = [
     `https://voer.edu.vn/tim-kiem?q=${encodeURIComponent(q)}`,
@@ -1400,7 +1435,7 @@ export async function searchVoerVi(query: string): Promise<OnlineSearchResult[]>
   }
 
   // Graceful fallback if VOER portal is slow/offline: supplement with Wikibooks VI open textbooks
-  if (results.length === 0) {
+  if (fallback && results.length === 0) {
     const wbFallback = await searchWikibooksVi(q).catch(() => []);
     return wbFallback.map((item) => ({
       ...item,
@@ -1473,10 +1508,11 @@ export async function fetchVoerViContent(
 
   const parsed = extractMainVoerText(html);
   const isCollection = /\/c\//i.test(voerUrl);
+  if (isCollection && !parsed.moduleUrls.length) throw new Error('Chưa tải được mục lục giáo trình VOER.');
 
-  // If it's a VOER Collection (/c/...) containing multiple modules (/m/...), crawl up to 14 modules!
+  // Preserve the collection order and reject incomplete downloads.
   if (isCollection && parsed.moduleUrls.length > 0) {
-    const targets = parsed.moduleUrls.slice(0, 14);
+    const targets = parsed.moduleUrls;
     const sections: string[] = [];
     if (parsed.paragraphs.length >= 2) {
       sections.push(`CHAPTER 1: Tổng quan — ${parsed.title}\n\n${parsed.paragraphs.join('\n\n')}`);
@@ -1497,8 +1533,9 @@ export async function fetchVoerViContent(
       const modHtml =
         (await fetchUrlTextViaRust(targets[i], signal)) ||
         (await fetchWithTimeout(targets[i], 8000, signal).then((r) => (r.ok ? r.text() : '')).catch(() => ''));
-      if (!modHtml) continue;
+      if (!modHtml) throw new Error(`Thiếu bài ${i + 1} của giáo trình VOER.`);
       const modParsed = extractMainVoerText(modHtml);
+      if (!modParsed.paragraphs.length) throw new Error(`Bài ${i + 1} của giáo trình VOER không có văn bản.`);
       if (modParsed.paragraphs.length > 0) {
         const body = modParsed.paragraphs.join('\n\n');
         totalBytes += body.length;
@@ -1545,12 +1582,8 @@ async function inflateRawBytes(compressed: Uint8Array): Promise<Uint8Array> {
     throw new Error('Trình duyệt WebView chưa hỗ trợ DecompressionStream để giải nén EPUB.');
   }
   const ds = new DecompressionStream('deflate-raw');
-  const writer = ds.writable.getWriter();
-  const safeCopy = new Uint8Array(compressed.byteLength);
-  safeCopy.set(compressed);
-  await writer.write(safeCopy);
-  await writer.close();
-  const out = await new Response(ds.readable).arrayBuffer();
+  const input = new Blob([new Uint8Array(compressed)]).stream();
+  const out = await new Response(input.pipeThrough(ds)).arrayBuffer();
   return new Uint8Array(out);
 }
 
@@ -1588,7 +1621,7 @@ async function unzipEntriesFromArrayBuffer(buf: ArrayBuffer): Promise<Map<string
     const name = decoder.decode(bytes.subarray(cdOffset + 46, cdOffset + 46 + nameLen));
     cdOffset += 46 + nameLen + extraLen + commentLen;
 
-    if (name.endsWith('/') || localHeaderOffset + 30 > bytes.length) continue;
+    if (!/\.(?:opf|xml|x?html?|htm)$/i.test(name) || localHeaderOffset + 30 > bytes.length) continue;
     if (view.getUint32(localHeaderOffset, true) !== 0x04034b50) continue;
 
     const lNameLen = view.getUint16(localHeaderOffset + 26, true);
@@ -1731,7 +1764,7 @@ export async function parseImportedBookFile(file: File): Promise<BookItem> {
       coverAccent: '#2563eb',
       summaryVi: `Sách cá nhân định dạng EPUB (${chapters.length} chương). Có thể đọc trực tiếp, nghe Sách Nói TTS hoặc nhờ Vịt AI tóm tắt từng chương.`,
       keyTakeawaysVi: [],
-      chapters: chapters.slice(0, 220),
+      chapters,
       addedAt: Date.now(),
     };
   }
@@ -1798,6 +1831,7 @@ export interface CachedChapterTranslation {
   chapterIdx: number;
   engine: BookTranslateEngine;
   paragraphs: string[];
+  original?: string[];
   updatedAt: number;
 }
 
@@ -1821,7 +1855,19 @@ export interface OfflineChapterAudioRecord {
   updatedAt: number;
 }
 
+let bookConnection: Promise<IDBDatabase> | undefined;
+
 function openBookDb(): Promise<IDBDatabase> {
+  if (!bookConnection) {
+    bookConnection = connectBookDb().catch(error => {
+      bookConnection = undefined;
+      throw error;
+    });
+  }
+  return bookConnection;
+}
+
+function connectBookDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
       reject(new Error('IndexedDB unavailable'));
@@ -1843,7 +1889,12 @@ function openBookDb(): Promise<IDBDatabase> {
         db.createObjectStore(IDB_STORE_CHAPTER_AUDIO, { keyPath: 'key' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => { db.close(); bookConnection = undefined; };
+      db.onclose = () => { bookConnection = undefined; };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error || new Error('Failed to open book DB'));
   });
 }
@@ -1985,7 +2036,8 @@ export async function saveOfflineChapterAudio(record: OfflineChapterAudioRecord)
 export async function loadCachedChapterTranslation(
   bookId: string,
   chapterIdx: number,
-  preferredEngine: BookTranslateEngine
+  preferredEngine: BookTranslateEngine,
+  original?: string[]
 ): Promise<CachedChapterTranslation | null> {
   try {
     const db = await openBookDb();
@@ -2001,12 +2053,17 @@ export async function loadCachedChapterTranslation(
         }
       });
 
-    // Always prefer 'ai' cache if available, or match preferredEngine
+    const valid = (record: CachedChapterTranslation | null) => {
+      if (!record?.paragraphs?.length || record.paragraphs.some(invalidTranslation)) return false;
+      if (!original) return true;
+      return original.length === record.paragraphs.length &&
+        (!record.original || original.every((line, i) => record.original?.[i] === line));
+    };
     const exact = await readOne(preferredEngine);
-    if (exact && Array.isArray(exact.paragraphs) && exact.paragraphs.length > 0) return exact;
+    if (valid(exact)) return exact;
     if (preferredEngine === 'fast') {
       const aiUpgrade = await readOne('ai');
-      if (aiUpgrade && Array.isArray(aiUpgrade.paragraphs) && aiUpgrade.paragraphs.length > 0) {
+      if (valid(aiUpgrade)) {
         return aiUpgrade;
       }
     }
@@ -2020,16 +2077,19 @@ export async function saveCachedChapterTranslation(
   bookId: string,
   chapterIdx: number,
   engine: BookTranslateEngine,
-  paragraphs: string[]
-): Promise<void> {
+  paragraphs: string[],
+  original?: string[]
+): Promise<boolean> {
   try {
     const db = await openBookDb();
+    if (!paragraphs.length || paragraphs.some(invalidTranslation)) return false;
     const record: CachedChapterTranslation = {
       key: `${bookId}::${chapterIdx}::${engine}`,
       bookId,
       chapterIdx,
       engine,
       paragraphs,
+      original,
       updatedAt: Date.now(),
     };
     await new Promise<void>((resolve, reject) => {
@@ -2038,8 +2098,9 @@ export async function saveCachedChapterTranslation(
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
+    return true;
   } catch {
-    // ignore IDB write error
+    return false;
   }
 }
 
@@ -2062,17 +2123,13 @@ export async function loadSavedUserBooks(): Promise<BookItem[]> {
 }
 
 export async function saveUserBook(book: BookItem): Promise<void> {
-  try {
-    const db = await openBookDb();
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(IDB_STORE_BOOKS, 'readwrite');
-      tx.objectStore(IDB_STORE_BOOKS).put({ ...book, addedAt: book.addedAt || Date.now() });
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
-  } catch {
-    // ignore IDB write error
-  }
+  const db = await openBookDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE_BOOKS, 'readwrite');
+    tx.objectStore(IDB_STORE_BOOKS).put({ ...book, addedAt: book.addedAt || Date.now() });
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
 }
 
 export async function deleteUserBook(bookId: string): Promise<void> {
@@ -2100,11 +2157,12 @@ export function loadBookHighlights(): BookHighlight[] {
   }
 }
 
-export function saveBookHighlights(items: BookHighlight[]): void {
+export function saveBookHighlights(items: BookHighlight[]): boolean {
   try {
-    localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(items.slice(0, 300)));
+    localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(items));
+    return true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -2127,4 +2185,35 @@ export function saveBookProgress(rec: BookProgressRecord): void {
   } catch {
     // ignore
   }
+}
+
+interface TranslationDraft {
+  key: string;
+  original: string[];
+  paragraphs: string[];
+  engine: BookTranslateEngine;
+}
+
+export async function loadTranslationDraft(key: string, original: string[]): Promise<TranslationDraft | null> {
+  const db = await openBookDb();
+  const draft = await new Promise<TranslationDraft | undefined>((resolve, reject) => {
+    const req = db.transaction(IDB_STORE_TRANSLATIONS).objectStore(IDB_STORE_TRANSLATIONS).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  if (!draft || draft.original.length !== original.length || draft.paragraphs.length > original.length ||
+      draft.paragraphs.some(invalidTranslation) || original.some((line, i) => draft.original[i] !== line)) return null;
+  return draft;
+}
+
+export async function writeTranslationDraft(key: string, value?: Omit<TranslationDraft, 'key'>): Promise<void> {
+  const db = await openBookDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(IDB_STORE_TRANSLATIONS, 'readwrite');
+    const store = tx.objectStore(IDB_STORE_TRANSLATIONS);
+    if (value) store.put({ ...value, key });
+    else store.delete(key);
+    tx.oncomplete = () => resolve();
+    tx.onabort = () => reject(tx.error);
+  });
 }

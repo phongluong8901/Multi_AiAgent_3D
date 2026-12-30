@@ -1,3 +1,5 @@
+import {atLevel,stage} from './grammarCatalog';
+import type {Stage} from './grammarExpansion';
 import { models } from './grammarDepth';
 import { samples } from './grammarEngine';
 import { renderAcademy, prepareAcademy, type AcademyHost } from './grammarAcademy';
@@ -55,7 +57,7 @@ import {
 
 type GrammarInnerTab = 'method' | 'tables' | 'mistakes' | 'examples' | 'drill';
 type GrammarViewMode = 'academy' | 'lessons' | 'roadmaps' | 'diagnostics' | 'reference';
-type LevelFilter = 'all' | GrammarLevel;
+type LevelFilter = 'all' | GrammarLevel | Stage;
 
 export interface GrammarTabDeps {
   academy?:Omit<AcademyHost,'book'>;
@@ -198,7 +200,7 @@ function getFilteredLessons(): GrammarLessonItem[] {
   const q = searchQuery.trim().toLowerCase();
   return ENGLISH_GRAMMAR_LESSONS.filter((item) => {
     if (activeCategory !== 'all' && item.category !== activeCategory) return false;
-    if (activeLevel !== 'all' && item.level !== activeLevel) return false;
+    if (!atLevel(item,activeLevel)) return false;
     if (onlyUncompleted && completedLessonIds.has(item.id)) return false;
     if (!q) return true;
     const hay = [
@@ -702,7 +704,7 @@ function renderSidebar(filtered: GrammarLessonItem[]): void {
             (h) => `
           <button class="eng-gr-lesson-btn eng-gr-formula-hit" type="button" data-gr-jump="${h.lesson.id}">
             <div class="eng-gr-lesson-meta">
-              <span class="eng-gr-order">Bài ${h.lesson.order} • ${esc(h.lesson.level)}</span>
+              <span class="eng-gr-order">Bài ${h.lesson.order} • ${esc(stage(h.lesson))}</span>
               <span class="eng-gr-done-pill">Mở CT</span>
             </div>
             <div class="eng-gr-lesson-name">${esc(h.label)}</div>
@@ -734,7 +736,7 @@ function renderSidebar(filtered: GrammarLessonItem[]): void {
               <span class="eng-gr-order">Bài ${item.order}</span>
               <span style="display:inline-flex; gap:4px; align-items:center;">
                 ${doneTag}
-                <span class="eng-gr-lvl lvl-${item.level.toLowerCase()}">${esc(item.level)}</span>
+                <span class="eng-gr-lvl lvl-${item.level.toLowerCase()}">${esc(stage(item))}</span>
               </span>
             </div>
             <div class="eng-gr-lesson-name">${esc(item.title)}</div>
@@ -788,7 +790,7 @@ function renderRoadmapsView(): void {
           <span class="eng-gr-step-idx">${idx + 1}</span>
           <div style="flex:1; min-width:0;">
             <div style="font-weight:700; font-size:12.5px;">${esc(lsn.title)}</div>
-            <div style="font-size:11px; opacity:0.75;">Bài ${lsn.order} • ${esc(lsn.level)} • ${lsn.coreFormulas.length} công thức • ${lsn.quickDrills.length} bài tập</div>
+            <div style="font-size:11px; opacity:0.75;">Bài ${lsn.order} • ${esc(stage(lsn))} • ${lsn.coreFormulas.length} công thức • ${lsn.quickDrills.length} bài tập</div>
           </div>
           <button class="btn-mini-action${isDone ? ' eng-gr-mark-btn active' : ''}" type="button" data-gr-rm-toggle="${lid}">${isDone ? 'Đã Xong' : 'Đánh Dấu'}</button>
           <button class="btn-mini-action eng-btn-accent" type="button" data-gr-rm-open="${lid}">Học Ngay</button>
@@ -952,7 +954,7 @@ function renderDetail(lesson: GrammarLessonItem | null): void {
   if (subEl) subEl.textContent = lesson.subtitle;
   if (refEl) refEl.textContent = lesson.textbookRef;
   if (lvlEl) {
-    lvlEl.textContent = lesson.level;
+    lvlEl.textContent = stage(lesson);
     lvlEl.className = `eng-gr-lvl lvl-${lesson.level.toLowerCase()}`;
   }
   if (markBtn) {

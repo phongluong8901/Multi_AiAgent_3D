@@ -1,3 +1,4 @@
+import {stage as grammarStage} from './englishGrammar/grammarCatalog';
 import { endWorkshop, mountWorkshop, repeatDictation, receiveSelection, retryCheck, setNetwork, useWorkshopText } from './englishWorkshop';
 import { WORD_FORMATION_AFFIXES, PHRASAL_VERBS_REF } from './englishGrammar/referenceTables';
 import { variations, inspectSentence, agreement, transformations } from './englishSentence';
@@ -256,7 +257,7 @@ async function map(id:number){
     $('list').querySelectorAll('button').forEach(b=>b.onclick=()=>{topic=Number(b.dataset.topic);render();});
     const l=lessons[topic];
     if(!l){$('lesson').textContent='Không tìm thấy bài học.';return;}
-    $('lesson').innerHTML=`<small>${e(l.level)} · ${l.quickDrills.length} câu luyện</small><h3>${e(l.title)}</h3><p>${e(l.subtitle)}</p>
+    $('lesson').innerHTML=`<small>${e(grammarStage(l))} · ${l.quickDrills.length} câu luyện</small><h3>${e(l.title)}</h3><p>${e(l.subtitle)}</p>
     <div class="el-line">${l.quickDrills.length?btn('Luyện bài này','id="el-quiz"',true):''}${btn('Thử đổi thì','data-section="2"')}</div>
     ${l.coreFormulas.map(f=>`<div class="el-rule"><b>${e(f.structure)}</b><p>${e(f.exampleEn)}</p>${e(f.exampleVi)}<div class="el-line">${speak(f.exampleEn)}</div></div>`).join('')}
     ${l.commonMistakes.map(m=>`<details><summary>Dễ nhầm · <s>${e(m.wrong)}</s></summary><b>${e(m.right)}</b><p>${e(m.reason)}</p></details>`).join('')}`;
@@ -740,7 +741,7 @@ function initFinder(){
       const results=lessons.filter(l=>plain(l.title+' '+l.subtitle).includes(q)).slice(0,7);
       $('found').innerHTML=`${s?`<p id="el-brief"></p>${btn('Tra từ hoặc cụm · '+s,'id="el-lookup"')}${btn('Phân tích câu','id="el-parse"')}`:''}
       ${sections.map((name,i)=>plain(name).includes(q)?btn(name,'data-jump="'+i+'"'):'').join('')}
-      ${results.map(l=>btn(l.level+' · '+l.title,'data-id="'+e(l.id)+'"')).join('')}`;
+      ${results.map(l=>btn(grammarStage(l)+' · '+l.title,'data-id="'+e(l.id)+'"')).join('')}`;
       if(s){
         $('lookup').onclick=()=>{close();visitWord(s);};
         $('parse').onclick=()=>{close();openSentence(s);};

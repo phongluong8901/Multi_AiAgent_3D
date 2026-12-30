@@ -527,7 +527,7 @@ pub async fn ask_gemini(
     thinking_budget: Option<u32>,
 ) -> Result<String, String> {
     let requested_model = if model.trim().is_empty() {
-        "gemini-3.5-flash".to_string()
+        "gemini-3.6-flash".to_string()
     } else {
         model.trim().to_string()
     };
@@ -635,9 +635,9 @@ pub async fn ask_gemini(
             "45"
         };
 
-        // Danh sách dự phòng: requested_model -> gemini-3.5-flash -> gemini-2.5-flash -> gemini-2.0-flash
+        // Danh sách dự phòng: requested_model -> gemini-3.6-flash -> gemini-3.5-flash-lite -> gemini-3.8-flash
         let mut models_to_try = vec![requested_model.clone()];
-        for candidate in ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"] {
+        for candidate in ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"] {
             if !models_to_try.contains(&candidate.to_string()) {
                 models_to_try.push(candidate.to_string());
             }
@@ -721,7 +721,7 @@ pub async fn ask_gemini_vision(
         return Err("Chưa cấu hình GEMINI_API_KEY trong file .env (hoặc trong Studio 3D -> AI & Cảnh Báo).".to_string());
     }
     let requested_model = if model.trim().is_empty() {
-        "gemini-3.5-flash".to_string()
+        "gemini-3.6-flash".to_string()
     } else {
         model.trim().to_string()
     };
@@ -750,7 +750,7 @@ pub async fn ask_gemini_vision(
         });
 
         let mut models_to_try = vec![requested_model.clone()];
-        for candidate in ["gemini-3.5-flash", "gemini-2.5-flash", "gemini-2.0-flash"] {
+        for candidate in ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash"] {
             if !models_to_try.contains(&candidate.to_string()) {
                 models_to_try.push(candidate.to_string());
             }

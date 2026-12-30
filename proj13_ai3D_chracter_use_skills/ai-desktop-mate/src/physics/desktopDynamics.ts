@@ -2,7 +2,7 @@
 export const HZ = 60;
 export const defaults = { gravity: 0.68, bounceFactor: 0.42, bodyMass: 1, airDrag: 0.48, drivePower: 1 };
 export type Dynamics = typeof defaults;
-export type Gear = { pack: boolean; boots: boolean; wings: boolean; rotor: boolean };
+export type Gear = { pack: boolean; boots: boolean; wings: boolean; rotor: boolean; umbrella?: boolean };
 export type Motion = { posX:number; posY:number; velX:number; velY:number };
 
 export function clamp(v:number, low:number, high:number) {
@@ -74,6 +74,7 @@ export function advanceGlide(body:Motion, drive:Drive, gear:Gear, settings:Dynam
   const bootCap=gear.boots ? 5400*strength : 0;
   const rotorCap=gear.rotor ? 3900*strength : 0;
   const wingCap=gear.wings ? 3700*strength : 0;
+  const passive = !gear.rotor && !gear.pack && !gear.boots;
   const total=packCap+bootCap+rotorCap+wingCap;
   for (let i=0;i<count;i++) {
     drive.time+=dt;
@@ -100,7 +101,10 @@ export function advanceGlide(body:Motion, drive:Drive, gear:Gear, settings:Dynam
     drive.boots=gear.boots ? 1.4*demand : 0;
     const steer=gear.pack ? 0 : gear.boots ? -vx*5*demand : -vx*(gear.wings ? 1.6 : 2.2);
     const ax=horizontal+steer-k*vx;
-    const ay=g-lift-vertical-bootCap*demand-k*vy;
+    // Landing gear dissipates downward momentum and cannot propel a takeoff.
+    const drag = gear.umbrella && vy > 0 ? (vy / 110) ** 2 * g / settings.bodyMass : 0;
+    const rawAy = g-lift-vertical-bootCap*demand-k*vy-drag;
+    const ay = passive || drag > 0 ? Math.max(rawAy, -Math.max(0, vy)/Math.max(dt, 1e-6)) : rawAy;
     body.posX+=(vx+ax*dt*0.5)*dt;
     body.posY+=(vy+ay*dt*0.5)*dt;
     body.velX=(vx+ax*dt)/HZ;

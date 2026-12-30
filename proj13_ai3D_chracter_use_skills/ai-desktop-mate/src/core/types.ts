@@ -902,6 +902,14 @@ export interface SuggestedSkillHint {
 export interface RichTurnMeta {
   engine: string;
   elapsed_ms: number;
+  route_mode?: 'casual' | 'standard' | 'tools' | 'deep';
+  context_ms?: number;
+  model_steps?: number;
+  first_token_ms?: number;
+  stream_chunks?: number;
+  transport?: string;
+  attempts?: number;
+  failure_kind?: string;
   routed_tools: string[];
   trace: RichToolTraceItem[];
   image_paths: string[];

@@ -1,24 +1,33 @@
 use bevy::core_pipeline::bloom::BloomSettings;
 use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
-use bevy::render::mesh::PrimitiveTopology;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::render::render_asset::RenderAssetUsages;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::texture::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
 use rapier3d::prelude::{nalgebra, vector};
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_3, PI, TAU};
 
-use crate::physics::environment::WindFlowMode;
+use crate::physics::environment::{GroundSurface, WindFlowMode};
 use crate::physics::solvers::aerodynamics::sphere_drag_coeff;
+use crate::physics::solvers::room_hvac::{FanKind, RoomWallSide};
 use crate::physics::solvers::soft_body::XpbdSoftBody;
+use crate::physics::solvers::thermo_pressure::NozzleExpansionState;
 use crate::physics::world::{PrimitiveMaterial, PrimitiveShape};
 use crate::ui::camera::{OrbitCamera, GIZMO_AXIS_LEN};
 use crate::ui::state::{
     DroneRootEntity, DroneRotorEntity, FluidParticleEntity, FxParticle, FxParticleEntity,
-    GizmoAxis, MapPropEntity, MicroDuckBackPodEntity, MicroDuckBootPodEntity,
-    MicroDuckFlameEntity, MicroDuckLinkEntity, PhysicsBodyLink, RocketMainFlameEntity,
-    RocketRootEntity, RocketSideLeftFlameEntity, RocketSideRightFlameEntity, SandboxBodyEntity,
-    SelectedObject, ShardLink, SimState, SoftBodyMeshMarker, WheelRootEntity, BALL_RADIUS,
+    GizmoAxis, GroundFloorEntity, MapPropEntity, MicroDuckBackGroupEntity, MicroDuckBackPodEntity,
+    MicroDuckBambooBladeEntity, MicroDuckBambooBlurDiscEntity, MicroDuckBambooLowerBladeEntity,
+    MicroDuckBambooRootEntity, MicroDuckBootGroupEntity, MicroDuckBootPodEntity,
+    MicroDuckFlameEntity, MicroDuckLinkEntity, MicroDuckParachuteRootEntity,
+    MicroDuckWingInnerEntity, MicroDuckWingOuterEntity, MicroDuckWingsRootEntity, PhysicsBodyLink,
+    RocketMainFlameEntity, RocketRootEntity, RocketSideLeftFlameEntity,
+    RocketSideRightFlameEntity, RoomFanBladesEntity, RoomFanHeadEntity, RoomFanVisualEntity,
+    RoomFloorStyle, RoomHeatmapPlaneEntity, RoomWallVisualEntity, SandboxBodyEntity,
+    SelectedObject, ShallowWaterSurfaceEntity, ShardLink, SimState, SoftBodyMeshMarker,
+    RocketNoseThermalEntity, RocketNozzleThermalEntity, WheelRootEntity, AirTracer,
+    CfdHeatmapField, BALL_RADIUS,
 };
 
 const MAX_FX_PARTICLES: usize = 192;
@@ -45,6 +54,14 @@ pub struct SceneAssets {
     pub mat_glass: Handle<StandardMaterial>,
     pub mat_foam: Handle<StandardMaterial>,
     pub mat_static_block: Handle<StandardMaterial>,
+    pub floor_concrete_mat: Handle<StandardMaterial>,
+    pub floor_water_bed_mat: Handle<StandardMaterial>,
+    pub floor_ice_mat: Handle<StandardMaterial>,
+    pub floor_grass_mat: Handle<StandardMaterial>,
+    pub floor_sand_mat: Handle<StandardMaterial>,
+    pub floor_wet_asphalt_mat: Handle<StandardMaterial>,
+    pub heatmap_image: Handle<Image>,
+    pub last_ground_surface: GroundSurface,
     pub last_reset_generation: u64,
 }
 
@@ -87,6 +104,135 @@ fn create_studio_grid_texture(images: &mut Assets<Image>) -> Handle<Image> {
             r += (98.0 - r) * major_a;
             g += (124.0 - g) * major_a;
             b += (156.0 - b) * major_a;
+
+            let idx = (y * size + x) * 4;
+            data[idx] = r.clamp(0.0, 255.0) as u8;
+            data[idx + 1] = g.clamp(0.0, 255.0) as u8;
+            data[idx + 2] = b.clamp(0.0, 255.0) as u8;
+            data[idx + 3] = 255;
+        }
+    }
+
+    let mut image = Image::new(
+        Extent3d {
+            width: size as u32,
+            height: size as u32,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::Repeat,
+        address_mode_v: ImageAddressMode::Repeat,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        mipmap_filter: ImageFilterMode::Linear,
+        anisotropy_clamp: 16,
+        ..default()
+    });
+    images.add(image)
+}
+
+/// Tao texture be mat san theo dia hinh (procedural 256x256/512x512 RGBA8, lap 1m x 1m co luoi nhe)
+fn create_surface_texture(images: &mut Assets<Image>, surface: GroundSurface) -> Handle<Image> {
+    if surface == GroundSurface::Concrete {
+        return create_studio_grid_texture(images);
+    }
+
+    let size = 256usize;
+    let mut data = vec![0u8; size * size * 4];
+
+    for y in 0..size {
+        for x in 0..size {
+            let u = x as f32 / size as f32;
+            let v = y as f32 / size as f32;
+
+            let d_major_x = u.min(1.0 - u) * size as f32;
+            let d_major_y = v.min(1.0 - v) * size as f32;
+            let d_major = d_major_x.min(d_major_y);
+            let major_a = (1.0 - ((d_major - 0.8) / 1.8).clamp(0.0, 1.0)) * 0.42;
+
+            // Nhieu hat xac dinh (khong lap nham chan, khong phu thuoc RNG)
+            let h1 = ((x.wrapping_mul(374761393) ^ y.wrapping_mul(668265263))
+                .wrapping_mul(1274126177)
+                >> 24) as f32
+                / 255.0;
+            let wave1 = (u * TAU * 3.0 + (v * TAU * 2.0).sin() * 0.7).sin() * 0.5 + 0.5;
+            let wave2 = ((u + v) * TAU * 4.0).cos() * 0.5 + 0.5;
+            let checker = (((u * 2.0).floor() as i32 + (v * 2.0).floor() as i32) & 1) == 0;
+
+            let (mut r, mut g, mut b, gr, gg, gb) = match surface {
+                GroundSurface::ShallowWater => {
+                    // Day ho xanh ngoc co van caustics nhe
+                    let c = wave1 * 0.55 + wave2 * 0.45;
+                    (
+                        24.0 + c * 22.0 + h1 * 8.0,
+                        72.0 + c * 36.0 + h1 * 10.0,
+                        96.0 + c * 38.0 + h1 * 12.0,
+                        96.0,
+                        178.0,
+                        204.0,
+                    )
+                }
+                GroundSurface::SlipperyIce => {
+                    // Mat bang sang trong co vet xuoc bang mong
+                    let streak = ((u * TAU * 2.0 - v * TAU * 5.0).sin() * 0.5 + 0.5).powf(3.0);
+                    let base = if checker { 174.0 } else { 182.0 };
+                    (
+                        base + streak * 28.0 + h1 * 6.0,
+                        base + 28.0 + streak * 22.0 + h1 * 6.0,
+                        base + 54.0 + streak * 14.0 + h1 * 6.0,
+                        226.0,
+                        244.0,
+                        255.0,
+                    )
+                }
+                GroundSurface::GrassTurf => {
+                    // Tham co tu nhien co van luong cat & soi co min
+                    let stripe = if checker { 1.0 } else { 0.90 };
+                    let blade = h1 * 24.0 + wave1 * 10.0;
+                    (
+                        (44.0 + blade * 0.75) * stripe,
+                        (104.0 + blade * 1.15) * stripe,
+                        (46.0 + blade * 0.55) * stripe,
+                        126.0,
+                        178.0,
+                        112.0,
+                    )
+                }
+                GroundSurface::SandMud => {
+                    // Cat / bun go song gio
+                    let ripple = (v * TAU * 5.0 + (u * TAU * 2.0).sin() * 0.6).sin() * 0.5 + 0.5;
+                    (
+                        148.0 + ripple * 24.0 + h1 * 16.0,
+                        122.0 + ripple * 20.0 + h1 * 14.0,
+                        82.0 + ripple * 14.0 + h1 * 10.0,
+                        196.0,
+                        170.0,
+                        126.0,
+                    )
+                }
+                GroundSurface::WetAsphalt => {
+                    // Nhua duong uot sam mau co hat da & vung phan chieu
+                    let puddle = (wave1 * wave2).powf(1.5);
+                    (
+                        24.0 + h1 * 14.0 + puddle * 12.0,
+                        28.0 + h1 * 14.0 + puddle * 16.0,
+                        34.0 + h1 * 16.0 + puddle * 22.0,
+                        78.0,
+                        96.0,
+                        120.0,
+                    )
+                }
+                GroundSurface::Concrete => (30.0, 34.0, 44.0, 98.0, 124.0, 156.0),
+            };
+
+            r += (gr - r) * major_a;
+            g += (gg - g) * major_a;
+            b += (gb - b) * major_a;
 
             let idx = (y * size + x) * 4;
             data[idx] = r.clamp(0.0, 255.0) as u8;
@@ -390,20 +536,100 @@ pub fn setup_scene(
         ..default()
     });
 
-    // San luoi chong rang cua + phan xa nhe
-    let grid_tex = create_studio_grid_texture(&mut images);
-    commands.spawn(PbrBundle {
-        mesh: meshes.add(build_tiled_floor_mesh(120.0)),
-        material: materials.add(StandardMaterial {
-            base_color: Color::WHITE,
-            base_color_texture: Some(grid_tex),
-            perceptual_roughness: 0.42,
-            metallic: 0.08,
-            reflectance: 0.55,
-            ..default()
-        }),
+    // Vat lieu cho 6 loai dia hinh be mat san (Be tong / San nuoc / Bang tron / Co mem / Cat bun / Nhua uot)
+    let floor_mesh = meshes.add(build_tiled_floor_mesh(120.0));
+    let floor_concrete_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(&mut images, GroundSurface::Concrete)),
+        perceptual_roughness: 0.42,
+        metallic: 0.08,
+        reflectance: 0.55,
         ..default()
     });
+    let floor_water_bed_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(
+            &mut images,
+            GroundSurface::ShallowWater,
+        )),
+        perceptual_roughness: 0.55,
+        metallic: 0.05,
+        reflectance: 0.45,
+        ..default()
+    });
+    let floor_ice_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(
+            &mut images,
+            GroundSurface::SlipperyIce,
+        )),
+        perceptual_roughness: 0.07,
+        metallic: 0.14,
+        reflectance: 0.94,
+        ..default()
+    });
+    let floor_grass_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(&mut images, GroundSurface::GrassTurf)),
+        perceptual_roughness: 0.90,
+        metallic: 0.0,
+        reflectance: 0.18,
+        ..default()
+    });
+    let floor_sand_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(&mut images, GroundSurface::SandMud)),
+        perceptual_roughness: 0.95,
+        metallic: 0.0,
+        reflectance: 0.12,
+        ..default()
+    });
+    let floor_wet_asphalt_mat = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(create_surface_texture(
+            &mut images,
+            GroundSurface::WetAsphalt,
+        )),
+        perceptual_roughness: 0.16,
+        metallic: 0.12,
+        reflectance: 0.86,
+        ..default()
+    });
+
+    // San chinh (tu dong doi vat lieu khi nguoi dung chon dia hinh)
+    commands.spawn((
+        PbrBundle {
+            mesh: floor_mesh.clone(),
+            material: floor_concrete_mat.clone(),
+            ..default()
+        },
+        GroundFloorEntity,
+    ));
+
+    // Mat nuoc trong suot phan chieu (chi hien thi khi chon dia hinh San Nuoc nong 24cm)
+    let shallow_water_surface_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.08, 0.56, 0.82, 0.46),
+        alpha_mode: AlphaMode::Blend,
+        perceptual_roughness: 0.06,
+        metallic: 0.15,
+        reflectance: 0.92,
+        ..default()
+    });
+    let water_depth_init = sim.ground_surface.spec().water_depth_m;
+    commands.spawn((
+        PbrBundle {
+            mesh: floor_mesh,
+            material: shallow_water_surface_mat,
+            transform: Transform::from_xyz(0.0, water_depth_init.max(0.24), 0.0),
+            visibility: if water_depth_init > 0.0 {
+                Visibility::Visible
+            } else {
+                Visibility::Hidden
+            },
+            ..default()
+        },
+        ShallowWaterSurfaceEntity,
+    ));
 
     // Anh sang 3 diem: Key light am co do bong mem + Cool Rim/Fill light
     commands.spawn(DirectionalLightBundle {
@@ -774,13 +1000,43 @@ pub fn setup_scene(
                 transform: Transform::from_xyz(0.0, 0.20, 0.0),
                 ..default()
             });
-            // Ong xa ten lua duoi
-            parent.spawn(PbrBundle {
-                mesh: rk_main_nozzle_mesh,
-                material: rk_nozzle_mat.clone(),
-                transform: Transform::from_xyz(0.0, -0.52, 0.0),
+            // Mui chop khi dong hoc tren dinh ten lua (phat sang nhiet khi Max-Q / toc do cao!)
+            let rk_nose_thermal_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.86, 0.88, 0.92),
+                metallic: 0.35,
+                perceptual_roughness: 0.30,
+                emissive: LinearRgba::BLACK,
                 ..default()
             });
+            parent.spawn((
+                PbrBundle {
+                    mesh: meshes.add(Cone {
+                        radius: 0.28,
+                        height: 0.38,
+                    }),
+                    material: rk_nose_thermal_mat,
+                    transform: Transform::from_xyz(0.0, 0.64, 0.0),
+                    ..default()
+                },
+                RocketNoseThermalEntity,
+            ));
+            // Loa phut De Laval chinh (phat sang do/cam/vang trang theo nhiet do vach Bartz `nozzle_wall_temp_k`!)
+            let rk_nozzle_thermal_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.22, 0.24, 0.28),
+                metallic: 0.82,
+                perceptual_roughness: 0.32,
+                emissive: LinearRgba::BLACK,
+                ..default()
+            });
+            parent.spawn((
+                PbrBundle {
+                    mesh: rk_main_nozzle_mesh,
+                    material: rk_nozzle_thermal_mat,
+                    transform: Transform::from_xyz(0.0, -0.52, 0.0),
+                    ..default()
+                },
+                RocketNozzleThermalEntity,
+            ));
             // 2 ong xa ten lua ngang (-X va +X)
             parent.spawn(PbrBundle {
                 mesh: rk_side_nozzle_mesh.clone(),
@@ -1093,6 +1349,56 @@ pub fn setup_scene(
         height: 0.036,
     });
 
+    // Vat lieu & mesh cho CHONG CHONG TRE (Doraemon-style gan dinh dau `jaw_soft`, ti le 1:1 met)
+    let dk_bamboo_gold_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.98, 0.80, 0.08),
+        emissive: LinearRgba::rgb(0.32, 0.22, 0.01),
+        perceptual_roughness: 0.26,
+        metallic: 0.45,
+        ..default()
+    });
+    let dk_bamboo_blade_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.99, 0.88, 0.28),
+        emissive: LinearRgba::rgb(0.36, 0.24, 0.02),
+        perceptual_roughness: 0.30,
+        metallic: 0.32,
+        ..default()
+    });
+    let dk_bamboo_blur_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(1.0, 0.94, 0.54, 0.26),
+        emissive: LinearRgba::rgb(0.45, 0.38, 0.12),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        ..default()
+    });
+    let dk_wing_gold_mat = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.98, 0.75, 0.14),
+        perceptual_roughness: 0.34,
+        metallic: 0.16,
+        ..default()
+    });
+
+    let bamboo_cup_mesh = meshes.add(Sphere::new(0.0124));
+    let bamboo_rim_mesh = meshes.add(Cylinder::new(0.0126, 0.0026));
+    let bamboo_shaft_mesh = meshes.add(Cylinder::new(0.0021, 0.024));
+    let bamboo_hub_mesh = meshes.add(Sphere::new(0.0042));
+    let bamboo_arm_mesh = meshes.add(Cuboid::new(0.031, 0.0022, 0.0076));
+    let bamboo_tip_mesh = meshes.add(Sphere::new(0.0038));
+    let bamboo_blur_mesh = meshes.add(Cylinder::new(0.035, 0.0014));
+
+    // Mesh cho CANH ROBOT CAM 2 dot (BDX Side Wings gan 2 ben suon `trunk_base`, ti le 1:1 met)
+    let wing_bridge_mesh = meshes.add(Cuboid::new(0.0056, 0.0092, 0.064));
+    let wing_bridge_cap_mesh = meshes.add(Cuboid::new(0.0068, 0.0112, 0.028));
+    let wing_bridge_led_mesh = meshes.add(Cuboid::new(0.0020, 0.0026, 0.015));
+    let wing_shoulder_drum_mesh = meshes.add(Cylinder::new(0.0052, 0.0072));
+    let wing_shoulder_cap_mesh = meshes.add(Cylinder::new(0.0025, 0.0080));
+    let wing_inner_shell_mesh = meshes.add(Cuboid::new(0.026, 0.024, 0.0062));
+    let wing_inner_trim_mesh = meshes.add(Cuboid::new(0.017, 0.0072, 0.0026));
+    let wing_inner_led_mesh = meshes.add(Cuboid::new(0.0042, 0.0084, 0.0022));
+    let wing_mid_joint_mesh = meshes.add(Cuboid::new(0.014, 0.0044, 0.0054));
+    let wing_outer_blade_mesh = meshes.add(Cuboid::new(0.022, 0.022, 0.0046));
+    let wing_outer_gold_mesh = meshes.add(Cuboid::new(0.016, 0.0062, 0.0048));
+
     if let Some(ref cad) = sim.duck_cad {
         for (link_idx, link) in cad.links.iter().enumerate() {
             let (pos, rot) = sim
@@ -1164,17 +1470,25 @@ pub fn setup_scene(
                         });
                     }
 
-                    // 2. Neu la `trunk_base` (link 0): gan cum 2 ten lua doi sau lung (Back Jetpack)
+                    // 2. Neu la `trunk_base` (link 0): gan cum 2 ten lua doi sau lung (Back Jetpack) + Canh Robot Cam 2 ben suon
                     if link_idx == 0 {
                         let bx = sim.duck_cfg.back_offset_x_m;
                         let by = sim.duck_cfg.back_offset_y_m;
                         let bz = sim.duck_cfg.back_half_spacing_z_m;
                         let tilt_rad = sim.duck_cfg.back_tilt_deg.to_radians();
                         parent
-                            .spawn(SpatialBundle {
-                                transform: Transform::from_rotation(q_rest_inv),
-                                ..default()
-                            })
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_rotation(q_rest_inv),
+                                    visibility: if sim.duck_cfg.back_enabled {
+                                        Visibility::Inherited
+                                    } else {
+                                        Visibility::Hidden
+                                    },
+                                    ..default()
+                                },
+                                MicroDuckBackGroupEntity,
+                            ))
                             .with_children(|up| {
                                 up.spawn(PbrBundle {
                                     mesh: back_harness_mesh.clone(),
@@ -1279,6 +1593,274 @@ pub fn setup_scene(
                                     });
                                 }
                             });
+
+                        // 2b. Cum CANH ROBOT CAM 2 dot (BDX Side Wings) gan 2 ben suon `trunk_base`
+                        let wx = sim.duck_cfg.wings_offset_x_m;
+                        let wy = sim.duck_cfg.wings_offset_y_m;
+                        let wz = sim.duck_cfg.wings_half_spacing_z_m;
+                        parent
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_rotation(q_rest_inv),
+                                    visibility: if sim.duck_cfg.wings_enabled {
+                                        Visibility::Inherited
+                                    } else {
+                                        Visibility::Hidden
+                                    },
+                                    ..default()
+                                },
+                                MicroDuckWingsRootEntity,
+                            ))
+                            .with_children(|up| {
+                                // Dai cau noi sau lung om sat 2 khop vai
+                                up.spawn(PbrBundle {
+                                    mesh: wing_bridge_mesh.clone(),
+                                    material: dk_titanium_mat.clone(),
+                                    transform: Transform::from_xyz(-0.047, wy, 0.0),
+                                    ..default()
+                                });
+                                up.spawn(PbrBundle {
+                                    mesh: wing_bridge_cap_mesh.clone(),
+                                    material: dk_shell_mat.clone(),
+                                    transform: Transform::from_xyz(-0.050, wy, 0.0),
+                                    ..default()
+                                });
+                                up.spawn(PbrBundle {
+                                    mesh: wing_bridge_led_mesh.clone(),
+                                    material: dk_led_cyan_mat.clone(),
+                                    transform: Transform::from_xyz(-0.054, wy, 0.0),
+                                    ..default()
+                                });
+
+                                // 2 ben canh Trai (-1 -> -Z) va Phai (+1 -> +Z) — gon dep, KHONG co duoi!
+                                for side in [-1_i8, 1_i8] {
+                                    let sf = side as f32;
+                                    up.spawn((
+                                        SpatialBundle {
+                                            transform: Transform::from_xyz(wx, wy, sf * wz),
+                                            ..default()
+                                        },
+                                        MicroDuckWingInnerEntity { side },
+                                    ))
+                                    .with_children(|w_in| {
+                                        w_in.spawn(PbrBundle {
+                                            mesh: wing_shoulder_drum_mesh.clone(),
+                                            material: dk_titanium_mat.clone(),
+                                            transform: Transform::from_rotation(
+                                                Quat::from_rotation_x(FRAC_PI_2),
+                                            ),
+                                            ..default()
+                                        });
+                                        w_in.spawn(PbrBundle {
+                                            mesh: wing_shoulder_cap_mesh.clone(),
+                                            material: dk_chrome_mat.clone(),
+                                            transform: Transform::from_rotation(
+                                                Quat::from_rotation_x(FRAC_PI_2),
+                                            ),
+                                            ..default()
+                                        });
+                                        w_in.spawn(PbrBundle {
+                                            mesh: wing_inner_shell_mesh.clone(),
+                                            material: dk_shell_mat.clone(),
+                                            transform: Transform::from_xyz(
+                                                -0.002,
+                                                -0.012,
+                                                sf * 0.0042,
+                                            ),
+                                            ..default()
+                                        });
+                                        w_in.spawn(PbrBundle {
+                                            mesh: wing_inner_trim_mesh.clone(),
+                                            material: dk_accent_mat.clone(),
+                                            transform: Transform::from_xyz(
+                                                -0.001,
+                                                -0.007,
+                                                sf * 0.0076,
+                                            ),
+                                            ..default()
+                                        });
+                                        w_in.spawn(PbrBundle {
+                                            mesh: wing_inner_led_mesh.clone(),
+                                            material: dk_led_cyan_mat.clone(),
+                                            transform: Transform::from_xyz(
+                                                0.004,
+                                                -0.015,
+                                                sf * 0.0078,
+                                            ),
+                                            ..default()
+                                        });
+
+                                        w_in.spawn((
+                                            SpatialBundle {
+                                                transform: Transform::from_xyz(
+                                                    -0.002,
+                                                    -0.024,
+                                                    sf * 0.004,
+                                                ),
+                                                ..default()
+                                            },
+                                            MicroDuckWingOuterEntity { side },
+                                        ))
+                                        .with_children(|w_out| {
+                                            w_out.spawn(PbrBundle {
+                                                mesh: wing_mid_joint_mesh.clone(),
+                                                material: dk_titanium_mat.clone(),
+                                                ..default()
+                                            });
+                                            w_out.spawn(PbrBundle {
+                                                mesh: wing_outer_blade_mesh.clone(),
+                                                material: dk_accent_mat.clone(),
+                                                transform: Transform::from_xyz(0.0, -0.012, 0.0),
+                                                ..default()
+                                            });
+                                            w_out.spawn(PbrBundle {
+                                                mesh: wing_outer_gold_mesh.clone(),
+                                                material: dk_wing_gold_mat.clone(),
+                                                transform: Transform::from_xyz(-0.002, -0.024, 0.0),
+                                                ..default()
+                                            });
+                                        });
+                                    });
+                                }
+                            });
+                    }
+
+                    // 2c. Neu la dau `jaw_soft`: gan CHONG CHONG TRE (Doraemon-style) TRUC TIEP len dinh dau!
+                    if link.name == "jaw_soft" {
+                        let cx = sim.duck_cfg.bamboo_offset_x_m;
+                        let cy = sim.duck_cfg.bamboo_offset_y_m;
+                        parent
+                            .spawn(SpatialBundle {
+                                transform: Transform::from_rotation(q_rest_inv),
+                                ..default()
+                            })
+                            .with_children(|up| {
+                                up.spawn((
+                                    SpatialBundle {
+                                        transform: Transform::from_xyz(cx, cy, 0.0),
+                                        visibility: if sim.duck_cfg.bamboo_enabled {
+                                            Visibility::Inherited
+                                        } else {
+                                            Visibility::Hidden
+                                        },
+                                        ..default()
+                                    },
+                                    MicroDuckBambooRootEntity,
+                                ))
+                                .with_children(|bc| {
+                                    bc.spawn(PbrBundle {
+                                        mesh: bamboo_cup_mesh.clone(),
+                                        material: dk_bamboo_gold_mat.clone(),
+                                        transform: Transform::from_xyz(0.0, 0.001, 0.0)
+                                            .with_scale(Vec3::new(1.0, 0.56, 1.0)),
+                                        ..default()
+                                    });
+                                    bc.spawn(PbrBundle {
+                                        mesh: bamboo_rim_mesh.clone(),
+                                        material: dk_accent_mat.clone(),
+                                        transform: Transform::from_xyz(0.0, 0.0012, 0.0),
+                                        ..default()
+                                    });
+                                    bc.spawn(PbrBundle {
+                                        mesh: bamboo_shaft_mesh.clone(),
+                                        material: dk_chrome_mat.clone(),
+                                        transform: Transform::from_xyz(0.0, 0.019, 0.0),
+                                        ..default()
+                                    });
+                                    bc.spawn((
+                                        SpatialBundle {
+                                            transform: Transform::from_xyz(0.0, 0.032, 0.0),
+                                            ..default()
+                                        },
+                                        MicroDuckBambooBladeEntity,
+                                    ))
+                                    .with_children(|blades| {
+                                        blades.spawn(PbrBundle {
+                                            mesh: bamboo_hub_mesh.clone(),
+                                            material: dk_accent_mat.clone(),
+                                            ..default()
+                                        });
+                                        for side in [-1.0_f32, 1.0_f32] {
+                                            blades.spawn(PbrBundle {
+                                                mesh: bamboo_arm_mesh.clone(),
+                                                material: dk_bamboo_blade_mat.clone(),
+                                                transform: Transform::from_xyz(
+                                                    side * 0.016,
+                                                    0.0,
+                                                    0.0,
+                                                )
+                                                .with_rotation(Quat::from_rotation_x(side * 0.16)),
+                                                ..default()
+                                            });
+                                            blades.spawn(PbrBundle {
+                                                mesh: bamboo_tip_mesh.clone(),
+                                                material: dk_accent_mat.clone(),
+                                                transform: Transform::from_xyz(
+                                                    side * 0.0315,
+                                                    0.0,
+                                                    0.0,
+                                                )
+                                                .with_scale(Vec3::new(1.1, 0.35, 0.95)),
+                                                ..default()
+                                            });
+                                        }
+                                        blades.spawn((
+                                            PbrBundle {
+                                                mesh: bamboo_blur_mesh.clone(),
+                                                material: dk_bamboo_blur_mat.clone(),
+                                                transform: Transform::from_xyz(0.0, 0.0005, 0.0),
+                                                visibility: Visibility::Hidden,
+                                                ..default()
+                                            },
+                                            MicroDuckBambooBlurDiscEntity,
+                                        ));
+                                    });
+                                    // Tang canh dong truc thu 2 (quay nguoc chieu triet mo-men phan luc Yaw!)
+                                    bc.spawn((
+                                        SpatialBundle {
+                                            transform: Transform::from_xyz(0.0, 0.022, 0.0),
+                                            visibility: if sim.duck_cfg.bamboo_coaxial {
+                                                Visibility::Inherited
+                                            } else {
+                                                Visibility::Hidden
+                                            },
+                                            ..default()
+                                        },
+                                        MicroDuckBambooLowerBladeEntity,
+                                    ))
+                                    .with_children(|blades| {
+                                        blades.spawn(PbrBundle {
+                                            mesh: bamboo_hub_mesh.clone(),
+                                            material: dk_titanium_mat.clone(),
+                                            ..default()
+                                        });
+                                        for side in [-1.0_f32, 1.0_f32] {
+                                            blades.spawn(PbrBundle {
+                                                mesh: bamboo_arm_mesh.clone(),
+                                                material: dk_bamboo_blade_mat.clone(),
+                                                transform: Transform::from_xyz(
+                                                    side * 0.016,
+                                                    0.0,
+                                                    0.0,
+                                                )
+                                                .with_rotation(Quat::from_rotation_x(-side * 0.16)),
+                                                ..default()
+                                            });
+                                            blades.spawn(PbrBundle {
+                                                mesh: bamboo_tip_mesh.clone(),
+                                                material: dk_wing_gold_mat.clone(),
+                                                transform: Transform::from_xyz(
+                                                    side * 0.0315,
+                                                    0.0,
+                                                    0.0,
+                                                )
+                                                .with_scale(Vec3::new(1.1, 0.35, 0.95)),
+                                                ..default()
+                                            });
+                                        }
+                                    });
+                                });
+                            });
                     }
 
                     // 3. Neu la `ankle_left` hoac `ankle_right`: gan ong ten lua chan TRUC TIEP vao ban chan!
@@ -1295,10 +1877,18 @@ pub fn setup_scene(
                         let tilt_rad = sim.duck_cfg.boot_tilt_deg.to_radians();
 
                         parent
-                            .spawn(SpatialBundle {
-                                transform: Transform::from_rotation(q_rest_inv),
-                                ..default()
-                            })
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_rotation(q_rest_inv),
+                                    visibility: if sim.duck_cfg.boot_enabled {
+                                        Visibility::Inherited
+                                    } else {
+                                        Visibility::Hidden
+                                    },
+                                    ..default()
+                                },
+                                MicroDuckBootGroupEntity,
+                            ))
                             .with_children(|up| {
                                 up.spawn(PbrBundle {
                                     mesh: boot_strap_mesh.clone(),
@@ -1407,6 +1997,112 @@ pub fn setup_scene(
         ));
     }
 
+    // DU CUU HO 3D CHUAN HANG KHONG (12 mui vom cong phong mem + cua thong khi dinh + 12 day Kevlar manh):
+    // Tach rieng thanh top-level entity de vom du luon huong thang theo truc thang dung / gio (khong bi cung do theo lung vit!)
+    {
+        let chute_orange_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.95, 0.28, 0.08),
+            perceptual_roughness: 0.34,
+            metallic: 0.04,
+            ..default()
+        });
+        let chute_white_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.97, 0.98, 1.0),
+            perceptual_roughness: 0.32,
+            metallic: 0.03,
+            ..default()
+        });
+        let chute_trim_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.14, 0.16, 0.21),
+            perceptual_roughness: 0.48,
+            metallic: 0.30,
+            ..default()
+        });
+        let chute_cord_mat = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.84, 0.86, 0.90),
+            perceptual_roughness: 0.55,
+            metallic: 0.10,
+            ..default()
+        });
+
+        let chute_even_mesh = meshes.add(build_parachute_dome_mesh(true, 12));
+        let chute_odd_mesh = meshes.add(build_parachute_dome_mesh(false, 12));
+        let vent_ring_mesh = meshes.add(Torus::new(0.011, 0.082));
+        let harness_ring_mesh = meshes.add(Torus::new(0.004, 0.012));
+        let base_r = 0.58_f32;
+        let y_skirt = 0.58_f32;
+        let h_dome = 0.27_f32;
+
+        commands
+            .spawn((
+                SpatialBundle {
+                    visibility: Visibility::Hidden,
+                    ..default()
+                },
+                MicroDuckParachuteRootEntity,
+            ))
+            .with_children(|ch| {
+                // 6 mui cam + 6 mui trang xen ke (2 mat trong/ngoai bong muot)
+                ch.spawn(PbrBundle {
+                    mesh: chute_even_mesh,
+                    material: chute_orange_mat,
+                    ..default()
+                });
+                ch.spawn(PbrBundle {
+                    mesh: chute_odd_mesh,
+                    material: chute_white_mat,
+                    ..default()
+                });
+
+                // Vanh thong khi dinh vom du (Apex Vent)
+                ch.spawn(PbrBundle {
+                    mesh: vent_ring_mesh,
+                    material: chute_trim_mat.clone(),
+                    transform: Transform::from_xyz(0.0, y_skirt + h_dome * 0.985, 0.0),
+                    ..default()
+                });
+
+                // 2 dai riser ngan noi tu lung vit len 2 vong gom day trai/phai
+                for side in [-1.0_f32, 1.0_f32] {
+                    let p0 = Vec3::new(0.0, 0.0, side * 0.018);
+                    let p1 = Vec3::new(0.0, 0.068, side * 0.026);
+                    let diff = p1 - p0;
+                    let len = diff.length();
+                    ch.spawn(PbrBundle {
+                        mesh: meshes.add(Cylinder::new(0.0028, len)),
+                        material: chute_trim_mat.clone(),
+                        transform: Transform::from_translation((p0 + p1) * 0.5)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Y, diff / len)),
+                        ..default()
+                    });
+                    ch.spawn(PbrBundle {
+                        mesh: harness_ring_mesh.clone(),
+                        material: chute_trim_mat.clone(),
+                        transform: Transform::from_translation(p1)
+                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                        ..default()
+                    });
+                }
+
+                // 12 soi day treo Kevlar manh tu 2 vong gom day len 12 duong may mep du
+                for g in 0..12 {
+                    let phi = g as f32 * TAU / 12.0;
+                    let top = Vec3::new(base_r * phi.cos(), y_skirt + 0.004, base_r * phi.sin());
+                    let side = if top.z >= 0.0 { 1.0_f32 } else { -1.0_f32 };
+                    let bot = Vec3::new(0.0, 0.068, side * 0.026);
+                    let diff = top - bot;
+                    let len = diff.length().max(0.05);
+                    ch.spawn(PbrBundle {
+                        mesh: meshes.add(Cylinder::new(0.0014, len)),
+                        material: chute_cord_mat.clone(),
+                        transform: Transform::from_translation((bot + top) * 0.5)
+                            .with_rotation(Quat::from_rotation_arc(Vec3::Y, diff / len)),
+                        ..default()
+                    });
+                }
+            });
+    }
+
     // Pool 192 hat hieu ung 3D (khoi dong co ten lua, tia lua va cham / dot lop)
     for slot in 0..MAX_FX_PARTICLES {
         commands.spawn((
@@ -1419,6 +2115,47 @@ pub fn setup_scene(
             FxParticleEntity { slot },
         ));
     }
+
+    // Tao texture Heatmap CFD 2D dong (64x48 RGBA8) + mat phang cat 3D hien thi lien tuc trong phong
+    let hm_w = 64u32;
+    let hm_h = 48u32;
+    let mut hm_img = Image::new(
+        Extent3d {
+            width: hm_w,
+            height: hm_h,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        vec![0u8; (hm_w * hm_h * 4) as usize],
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+    );
+    hm_img.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
+        address_mode_u: ImageAddressMode::ClampToEdge,
+        address_mode_v: ImageAddressMode::ClampToEdge,
+        mag_filter: ImageFilterMode::Linear,
+        min_filter: ImageFilterMode::Linear,
+        ..default()
+    });
+    let heatmap_image = images.add(hm_img);
+    let heatmap_mat = materials.add(StandardMaterial {
+        base_color: Color::srgba(1.0, 1.0, 1.0, 0.78),
+        base_color_texture: Some(heatmap_image.clone()),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let hm_mesh = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
+    commands.spawn((
+        PbrBundle {
+            mesh: hm_mesh,
+            material: heatmap_mat,
+            visibility: Visibility::Hidden,
+            ..default()
+        },
+        RoomHeatmapPlaneEntity,
+    ));
 
     let assets = SceneAssets {
         glass_shard_mesh: shard_mesh,
@@ -1441,6 +2178,14 @@ pub fn setup_scene(
         mat_glass,
         mat_foam,
         mat_static_block,
+        floor_concrete_mat,
+        floor_water_bed_mat,
+        floor_ice_mat,
+        floor_grass_mat,
+        floor_sand_mat,
+        floor_wet_asphalt_mat,
+        heatmap_image,
+        last_ground_surface: sim.ground_surface,
         last_reset_generation: sim.reset_generation,
     };
 
@@ -2017,6 +2762,7 @@ fn predict_custom_trajectory(
         vortex_center: sim.world.env.vortex_center,
         vortex_strength: sim.vortex_strength,
         vortex_radius: sim.vortex_radius,
+        ground_surface: sim.ground_surface,
         ground_youngs_modulus: sim.world.env.ground_youngs_modulus,
         ground_poisson_ratio: sim.world.env.ground_poisson_ratio,
         enable_gravity: use_gravity,
@@ -2938,16 +3684,23 @@ pub fn draw_gizmos_system(mut gizmos: Gizmos, sim: NonSend<SimState>) {
             );
         }
 
-        // Vong muc tieu bay khi dang o che do Bay ten lua
-        if dk.mode == crate::physics::robotics::duck_rocket::DuckControlMode::JetpackFlight
-            && (dk.cfg.enable_altitude_hold || dk.cfg.enable_position_hold)
+        // Vong muc tieu bay khi dang o che do Bay ten lua, Chong chong tre, Vo canh hoac Nhay du
+        if matches!(
+            dk.mode,
+            crate::physics::robotics::duck_rocket::DuckControlMode::JetpackFlight
+                | crate::physics::robotics::duck_rocket::DuckControlMode::BambooCopterFlight
+                | crate::physics::robotics::duck_rocket::DuckControlMode::WingFlapFlight
+                | crate::physics::robotics::duck_rocket::DuckControlMode::ParachuteGlide
+        ) && (dk.cfg.enable_altitude_hold || dk.cfg.enable_position_hold)
         {
             let tx = if dk.cfg.enable_position_hold {
                 dk.cfg.target_x_m
             } else {
                 com.x
             };
-            let ty = if dk.cfg.enable_altitude_hold {
+            let ty = if dk.mode == crate::physics::robotics::duck_rocket::DuckControlMode::ParachuteGlide {
+                0.02
+            } else if dk.cfg.enable_altitude_hold {
                 dk.cfg.target_y_m
             } else {
                 com.y
@@ -2960,8 +3713,8 @@ pub fn draw_gizmos_system(mut gizmos: Gizmos, sim: NonSend<SimState>) {
             draw_ground_ring(
                 &mut gizmos,
                 Vec3::new(tx, ty, tz),
-                (0.18 * s).max(0.12),
-                Color::srgba(1.0, 0.72, 0.22, 0.62),
+                (0.22 * s).max(0.14),
+                Color::srgba(1.0, 0.56, 0.16, 0.72),
             );
         }
 
@@ -2988,6 +3741,75 @@ pub fn draw_gizmos_system(mut gizmos: Gizmos, sim: NonSend<SimState>) {
                     };
                     let arrow = scale_force_vis(fv, 0.12 * s, 0.45 * s);
                     gizmos.arrow(p, p + arrow, col);
+                }
+            }
+
+            // Vector luc nang CHONG CHONG TRE + vong downwash duoi canh quat
+            if dk.cfg.bamboo_enabled && dk.bamboo_thrust_n > 0.08 {
+                let bp = Vec3::new(
+                    dk.bamboo_world_pos.x,
+                    dk.bamboo_world_pos.y,
+                    dk.bamboo_world_pos.z,
+                );
+                let bf = Vec3::new(
+                    dk.bamboo_world_force.x,
+                    dk.bamboo_world_force.y,
+                    dk.bamboo_world_force.z,
+                );
+                let arrow = scale_force_vis(bf, 0.14 * s, 0.52 * s);
+                gizmos.arrow(bp, bp + arrow, Color::srgb(0.99, 0.86, 0.22));
+
+                let dw = Vec3::new(
+                    dk.bamboo_world_downwash_dir.x,
+                    dk.bamboo_world_downwash_dir.y,
+                    dk.bamboo_world_downwash_dir.z,
+                )
+                .normalize_or_zero();
+                let r_eff = (dk.cfg.bamboo_rotor_radius_m * s).max(0.03);
+                for ring in 0..2 {
+                    let ph = ((sim.world.time * 4.5 + ring as f32 * 0.5) % 1.0).clamp(0.0, 1.0);
+                    let rpos = bp + dw * (0.04 * s + ph * 0.26 * s);
+                    let alpha = (1.0 - ph) * 0.48 * dk.bamboo_throttle.clamp(0.2, 1.0);
+                    draw_surface_ring(
+                        &mut gizmos,
+                        rpos,
+                        dw,
+                        r_eff * (0.8 + ph * 0.55),
+                        Color::srgba(1.0, 0.90, 0.35, alpha),
+                    );
+                }
+            }
+
+            // 2 vector luc nang khi dong hoc Airfoil cua CANH ROBOT CAM (xanh la ngoc)
+            if dk.cfg.wings_enabled {
+                for (cp, lf) in [
+                    (dk.wings_left_cp_world, dk.wings_left_lift_vec),
+                    (dk.wings_right_cp_world, dk.wings_right_lift_vec),
+                ] {
+                    let fv = Vec3::new(lf.x, lf.y, lf.z);
+                    if fv.length() > 0.04 {
+                        let p = Vec3::new(cp.x, cp.y, cp.z);
+                        let arrow = scale_force_vis(fv, 0.10 * s, 0.42 * s);
+                        gizmos.arrow(p, p + arrow, Color::srgb(0.22, 0.95, 0.56));
+                    }
+                }
+            }
+
+            // Vector luc can & luon cua DU KHI DONG HOC (F_du - mau cam cuu ho ruc ro)
+            if dk.parachute_deploy_frac > 0.05 {
+                let pf = Vec3::new(
+                    dk.parachute_force_vec.x,
+                    dk.parachute_force_vec.y,
+                    dk.parachute_force_vec.z,
+                );
+                if pf.length() > 0.05 {
+                    let pp = Vec3::new(
+                        dk.parachute_world_pos.x,
+                        dk.parachute_world_pos.y,
+                        dk.parachute_world_pos.z,
+                    );
+                    let arrow = scale_force_vis(pf, 0.14 * s, 0.58 * s);
+                    gizmos.arrow(pp, pp + arrow, Color::srgb(1.0, 0.42, 0.10));
                 }
             }
 
@@ -3469,46 +4291,22 @@ pub fn sync_drone_visuals_system(
     }
 }
 
-/// Dong bo vi tri & goc xoay thuc te cua 15 link MicroDuck + 2 ong ten lua lung + 2 ong ten lua chan + 4 ngon lua 2 lop
+/// Dong bo vi tri & goc xoay thuc te cua 15 link MicroDuck + 4 ong ten lua
 pub fn sync_duck_visuals_system(
     sim: NonSend<SimState>,
-    mut link_q: Query<
-        (&MicroDuckLinkEntity, &mut Transform, &mut Visibility),
-        (
-            Without<MicroDuckBackPodEntity>,
-            Without<MicroDuckBootPodEntity>,
-            Without<MicroDuckFlameEntity>,
-        ),
-    >,
-    mut back_pod_q: Query<
-        (&MicroDuckBackPodEntity, &mut Transform),
-        (
-            Without<MicroDuckLinkEntity>,
-            Without<MicroDuckBootPodEntity>,
-            Without<MicroDuckFlameEntity>,
-        ),
-    >,
-    mut boot_pod_q: Query<
-        (&MicroDuckBootPodEntity, &mut Transform),
-        (
-            Without<MicroDuckLinkEntity>,
-            Without<MicroDuckBackPodEntity>,
-            Without<MicroDuckFlameEntity>,
-        ),
-    >,
-    mut flame_q: Query<
-        (&MicroDuckFlameEntity, &mut Transform, &mut Visibility),
-        (
-            Without<MicroDuckLinkEntity>,
-            Without<MicroDuckBackPodEntity>,
-            Without<MicroDuckBootPodEntity>,
-        ),
-    >,
+    mut group_queries: ParamSet<(
+        Query<(&MicroDuckLinkEntity, &mut Transform, &mut Visibility)>,
+        Query<(&MicroDuckBackPodEntity, &mut Transform)>,
+        Query<(&MicroDuckBootPodEntity, &mut Transform)>,
+        Query<(&MicroDuckFlameEntity, &mut Transform, &mut Visibility)>,
+        Query<&mut Visibility, With<MicroDuckBackGroupEntity>>,
+        Query<&mut Visibility, With<MicroDuckBootGroupEntity>>,
+    )>,
 ) {
     let dk = &sim.world.duck;
     let s = dk.cfg.scale.max(0.25);
 
-    for (link_ent, mut tf, mut vis) in link_q.iter_mut() {
+    for (link_ent, mut tf, mut vis) in group_queries.p0().iter_mut() {
         *vis = if dk.enabled {
             Visibility::Visible
         } else {
@@ -3526,7 +4324,7 @@ pub fn sync_duck_visuals_system(
     }
 
     let back_tilt = dk.cfg.back_tilt_deg.to_radians();
-    for (pod, mut tf) in back_pod_q.iter_mut() {
+    for (pod, mut tf) in group_queries.p1().iter_mut() {
         tf.translation = Vec3::new(
             dk.cfg.back_offset_x_m,
             dk.cfg.back_offset_y_m,
@@ -3536,7 +4334,7 @@ pub fn sync_duck_visuals_system(
     }
 
     let boot_tilt = dk.cfg.boot_tilt_deg.to_radians();
-    for (pod, mut tf) in boot_pod_q.iter_mut() {
+    for (pod, mut tf) in group_queries.p2().iter_mut() {
         tf.translation = Vec3::new(
             dk.cfg.boot_offset_x_m,
             dk.cfg.boot_offset_y_m,
@@ -3547,7 +4345,7 @@ pub fn sync_duck_visuals_system(
 
     let flicker_a = 0.86 + 0.28 * (sim.world.time * 58.0).sin().abs();
     let flicker_b = 0.88 + 0.24 * (sim.world.time * 73.0 + 1.3).cos().abs();
-    for (fl, mut tf, mut vis) in flame_q.iter_mut() {
+    for (fl, mut tf, mut vis) in group_queries.p3().iter_mut() {
         let th = if dk.enabled && !dk.fuel_empty && fl.index < 4 {
             dk.thruster_throttle[fl.index]
         } else {
@@ -3572,6 +4370,267 @@ pub fn sync_duck_visuals_system(
             }
         } else {
             *vis = Visibility::Hidden;
+        }
+    }
+
+    // Bat/tat hien thi cum 2 ten lua lung & 2 ten lua chan theo cong tac config
+    for mut vis in group_queries.p4().iter_mut() {
+        *vis = if dk.cfg.back_enabled {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    for mut vis in group_queries.p5().iter_mut() {
+        *vis = if dk.cfg.boot_enabled {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+}
+
+/// Dong bo hien thi & chuyen dong Chong chong tre (1 canh / dong truc 2 tang) + Canh vit gon (KHONG duoi!)
+pub fn sync_duck_accessories_visuals_system(
+    sim: NonSend<SimState>,
+    mut acc_queries: ParamSet<(
+        Query<(&mut Transform, &mut Visibility), With<MicroDuckBambooRootEntity>>,
+        Query<(&mut Transform, &mut Visibility), With<MicroDuckBambooBladeEntity>>,
+        Query<(&mut Transform, &mut Visibility), With<MicroDuckBambooLowerBladeEntity>>,
+        Query<&mut Visibility, With<MicroDuckBambooBlurDiscEntity>>,
+        Query<&mut Visibility, With<MicroDuckWingsRootEntity>>,
+        Query<(&MicroDuckWingInnerEntity, &mut Transform)>,
+        Query<(&MicroDuckWingOuterEntity, &mut Transform)>,
+    )>,
+) {
+    let dk = &sim.world.duck;
+
+    // Dong bo CHONG CHONG TRE (vi tri dinh dau + goc quay 1 hoac 2 tang dong truc + ti le sai canh that!)
+    for (mut tf, mut vis) in acc_queries.p0().iter_mut() {
+        *vis = if dk.cfg.bamboo_enabled {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        tf.translation = Vec3::new(dk.cfg.bamboo_offset_x_m, dk.cfg.bamboo_offset_y_m, 0.0);
+    }
+    let rotor_vis_scale = (dk.cfg.bamboo_rotor_radius_m / 0.035).clamp(0.75, 4.8);
+    for (mut tf, _vis) in acc_queries.p1().iter_mut() {
+        tf.rotation = Quat::from_rotation_y(dk.bamboo_angle_rad);
+        tf.scale = Vec3::new(rotor_vis_scale, 1.0, rotor_vis_scale);
+    }
+    for (mut tf, mut vis) in acc_queries.p2().iter_mut() {
+        *vis = if dk.cfg.bamboo_enabled && dk.cfg.bamboo_coaxial {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+        tf.rotation = Quat::from_rotation_y(dk.bamboo_lower_angle_rad);
+        tf.scale = Vec3::new(rotor_vis_scale, 1.0, rotor_vis_scale);
+    }
+    for mut vis in acc_queries.p3().iter_mut() {
+        *vis = if dk.cfg.bamboo_enabled && dk.bamboo_rpm > 1200.0 {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    // Dong bo CANH VIT GON (ty le gon dep khop voi than MicroDuck, dap ham roi & gap co tay nhip nang!)
+    for mut vis in acc_queries.p4().iter_mut() {
+        *vis = if dk.cfg.wings_enabled {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
+    let spread_rad = dk.wings_current_spread_deg.to_radians();
+    let dihedral_rad = dk.cfg.wings_dihedral_deg.to_radians();
+    let spread_frac = (dk.wings_current_spread_deg / 85.0).clamp(0.0, 1.0);
+    let phys_span_each =
+        (dk.cfg.wings_area_each_m2 / dk.cfg.wings_chord_m.max(0.04)).clamp(0.08, 0.55);
+    let wing_len_scale = (phys_span_each / 0.072).clamp(1.0, 5.2);
+    let wing_chord_scale = (dk.cfg.wings_chord_m / 0.036).clamp(1.0, 3.6);
+
+    for (w_in, mut tf) in acc_queries.p5().iter_mut() {
+        let sf = w_in.side as f32;
+        let flap_side = if w_in.side < 0 {
+            dk.wings_left_flap_rad
+        } else {
+            dk.wings_right_flap_rad
+        };
+        let pitch_side = if w_in.side < 0 {
+            dk.wings_left_pitch_rad
+        } else {
+            dk.wings_right_pitch_rad
+        };
+        tf.translation = Vec3::new(
+            dk.cfg.wings_offset_x_m,
+            dk.cfg.wings_offset_y_m,
+            sf * dk.cfg.wings_half_spacing_z_m,
+        );
+        let roll_open = -sf * (spread_rad + dihedral_rad * spread_frac + flap_side);
+        let pitch_inc = (pitch_side * spread_frac).clamp(-0.65, 1.10);
+        tf.rotation = Quat::from_rotation_x(roll_open) * Quat::from_rotation_z(pitch_inc);
+        tf.scale = Vec3::new(wing_chord_scale, wing_len_scale, 1.0);
+    }
+    for (w_out, mut tf) in acc_queries.p6().iter_mut() {
+        let sf = w_out.side as f32;
+        let outer_fold = sf * ((1.0 - spread_frac) * 0.28 + dk.wings_outer_fold_rad);
+        tf.rotation = Quat::from_rotation_x(outer_fold);
+    }
+}
+
+/// Tao luoi 3D vom du 12 mui cong phong mem tu nhien (2 mat trong/ngoai, mep du uon luon & cua thong khi dinh)
+fn build_parachute_dome_mesh(even_gores: bool, num_gores: usize) -> Mesh {
+    let base_r = 0.58_f32;
+    let y_skirt = 0.58_f32;
+    let h_dome = 0.27_f32;
+    let u_steps: usize = 10;
+    let v_steps: usize = 6;
+
+    let mut positions: Vec<[f32; 3]> = Vec::new();
+    let mut normals: Vec<[f32; 3]> = Vec::new();
+    let mut uvs: Vec<[f32; 2]> = Vec::new();
+    let mut indices: Vec<u32> = Vec::new();
+
+    let eval_pt = |phi0: f32, dphi: f32, u: f32, v: f32| -> Vec3 {
+        let theta = 0.145 + u * (FRAC_PI_2 - 0.145);
+        let r_base = base_r * theta.sin();
+        let y_base = y_skirt + h_dome * theta.cos();
+        let pillow = (PI * v).sin() * (PI * u).sin().powf(0.70);
+        let r = r_base * (1.0 + 0.058 * pillow);
+        let skirt_arch = 0.022 * (PI * v).sin() * u.powf(1.6);
+        let y = y_base + skirt_arch + 0.018 * pillow;
+        let phi = phi0 + v * dphi;
+        Vec3::new(r * phi.cos(), y, r * phi.sin())
+    };
+
+    let dphi = TAU / num_gores as f32;
+    for g in 0..num_gores {
+        if (g % 2 == 0) != even_gores {
+            continue;
+        }
+        let phi0 = g as f32 * dphi;
+        let mut grid_p = vec![vec![Vec3::ZERO; v_steps + 1]; u_steps + 1];
+        let mut grid_n = vec![vec![Vec3::Y; v_steps + 1]; u_steps + 1];
+
+        for iu in 0..=u_steps {
+            let u = iu as f32 / u_steps as f32;
+            for iv in 0..=v_steps {
+                let v = iv as f32 / v_steps as f32;
+                grid_p[iu][iv] = eval_pt(phi0, dphi, u, v);
+            }
+        }
+        for iu in 0..=u_steps {
+            for iv in 0..=v_steps {
+                let p_u0 = grid_p[iu.saturating_sub(1)][iv];
+                let p_u1 = grid_p[(iu + 1).min(u_steps)][iv];
+                let p_v0 = grid_p[iu][iv.saturating_sub(1)];
+                let p_v1 = grid_p[iu][(iv + 1).min(v_steps)];
+                let du = p_u1 - p_u0;
+                let dv = p_v1 - p_v0;
+                let mut n = dv.cross(du).normalize_or_zero();
+                let p = grid_p[iu][iv];
+                let radial_out = Vec3::new(p.x, (p.y - y_skirt + 0.08).max(0.05), p.z);
+                if n.dot(radial_out) < 0.0 {
+                    n = -n;
+                }
+                grid_n[iu][iv] = if n.length_squared() > 0.1 { n } else { Vec3::Y };
+            }
+        }
+
+        // 1. Mat ngoai (Outer shell) + 2. Mat trong (Inner shell lech vao trong 2.5mm de sang dep tu ben duoi!)
+        for shell in 0..2 {
+            let base_idx = positions.len() as u32;
+            let flip = shell == 1;
+            let offset = if flip { -0.0025 } else { 0.0 };
+            for iu in 0..=u_steps {
+                let u = iu as f32 / u_steps as f32;
+                for iv in 0..=v_steps {
+                    let v = iv as f32 / v_steps as f32;
+                    let n_out = grid_n[iu][iv];
+                    let p = grid_p[iu][iv] + n_out * offset;
+                    let n = if flip { -n_out } else { n_out };
+                    positions.push([p.x, p.y, p.z]);
+                    normals.push([n.x, n.y, n.z]);
+                    uvs.push([v, u]);
+                }
+            }
+            let row = (v_steps + 1) as u32;
+            for iu in 0..u_steps as u32 {
+                for iv in 0..v_steps as u32 {
+                    let i00 = base_idx + iu * row + iv;
+                    let i10 = base_idx + (iu + 1) * row + iv;
+                    let i01 = base_idx + iu * row + (iv + 1);
+                    let i11 = base_idx + (iu + 1) * row + (iv + 1);
+                    if !flip {
+                        indices.extend_from_slice(&[i00, i01, i11, i00, i11, i10]);
+                    } else {
+                        indices.extend_from_slice(&[i00, i11, i01, i00, i10, i11]);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut mesh = Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::default());
+    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
+    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
+    mesh.insert_indices(Indices::U32(indices));
+    mesh
+}
+
+/// Dong bo hien thi, vi tri neo lung trong world-space, do phong vom du va goc nghieng lai mem mai (KHONG gan cung theo lung vit!)
+pub fn sync_duck_parachute_visuals_system(
+    sim: NonSend<SimState>,
+    mut chute_q: Query<(&mut Transform, &mut Visibility), With<MicroDuckParachuteRootEntity>>,
+) {
+    let dk = &sim.world.duck;
+    let frac = dk.parachute_deploy_frac.clamp(0.0, 1.0);
+    let show = dk.enabled && dk.cfg.parachute_enabled && frac > 0.02;
+
+    let Some(dh) = dk.handle else {
+        for (_, mut vis) in chute_q.iter_mut() {
+            *vis = Visibility::Hidden;
+        }
+        return;
+    };
+    let Some(rb) = sim.world.bodies.get(dh) else {
+        return;
+    };
+
+    let s = dk.cfg.scale.max(0.25);
+    let tp = rb.translation();
+    let tr = rb.rotation();
+    let q_body = Quat::from_xyzw(tr.i, tr.j, tr.k, tr.w);
+    let q_up = q_body * Quat::from_rotation_x(FRAC_PI_2);
+    let harness_world = Vec3::new(tp.x, tp.y, tp.z) + q_up * Vec3::new(-0.02 * s, 0.038 * s, 0.0);
+
+    // Huong ngang Yaw cua vit trong khong gian the gioi
+    let fwd_w = q_up * Vec3::X;
+    let yaw = (-fwd_w.z).atan2(fwd_w.x);
+    let breath = 1.0 + 0.018 * (sim.world.time * 4.5).sin() * frac;
+    let sway_bank = 0.025 * (sim.world.time * 2.1).sin() * frac;
+    let sway_pitch = 0.020 * (sim.world.time * 1.7 + 0.8).cos() * frac;
+
+    for (mut tf, mut vis) in chute_q.iter_mut() {
+        *vis = if show {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        if show {
+            let r_scale = (dk.cfg.parachute_radius_m / 0.58).clamp(0.40, 2.40) * s;
+            let l_scale = (dk.cfg.parachute_line_length_m / 0.58).clamp(0.45, 2.40) * s;
+            let inflate_y = (frac * 1.45).clamp(0.14, 1.0);
+            let inflate_xz = (0.14 + 0.86 * frac.powf(0.85)).clamp(0.14, 1.0) * breath;
+            tf.translation = harness_world;
+            tf.scale = Vec3::new(r_scale * inflate_xz, l_scale * inflate_y, r_scale * inflate_xz);
+            tf.rotation = Quat::from_rotation_y(yaw)
+                * Quat::from_rotation_x(dk.parachute_canopy_bank_rad * 0.75 + sway_bank)
+                * Quat::from_rotation_z(dk.parachute_canopy_pitch_rad * 0.75 + sway_pitch);
         }
     }
 }
@@ -3955,6 +5014,1597 @@ fn draw_cfd_flow_fusion(gizmos: &mut Gizmos, sim: &SimState) {
                     }
                 }
             }
+        }
+    }
+
+    // Vong song nuoc lan toa quanh cac vat the dang cham mat San Nuoc nong (24cm)
+    let water_depth = sim.ground_surface.spec().water_depth_m;
+    if water_depth > 0.0 {
+        let mut ripple_sources: Vec<(Vec3, f32)> = Vec::new();
+        for (h, meta) in &sim.world.meta {
+            if !meta.is_broken {
+                if let Some(rb) = sim.world.bodies.get(*h) {
+                    if rb.is_enabled() {
+                        let p = rb.translation();
+                        if p.y - meta.radius < water_depth {
+                            ripple_sources.push((Vec3::new(p.x, water_depth + 0.008, p.z), meta.radius));
+                        }
+                    }
+                }
+            }
+        }
+        for sb in &sim.world.sandbox_bodies {
+            if let Some(rb) = sim.world.bodies.get(sb.handle) {
+                let p = rb.translation();
+                if p.y - sb.size * 0.5 < water_depth {
+                    ripple_sources.push((Vec3::new(p.x, water_depth + 0.008, p.z), sb.size * 0.5));
+                }
+            }
+        }
+        if sim.world.wheel.enabled && sim.world.wheel.pos.y - sim.world.wheel.radius < water_depth {
+            let p = sim.world.wheel.pos;
+            ripple_sources.push((Vec3::new(p.x, water_depth + 0.008, p.z), sim.world.wheel.radius));
+        }
+        for (src, r) in ripple_sources {
+            for ring in 0..2 {
+                let ph = ((sim.world.time * 1.4 + ring as f32 * 0.5) % 1.0).clamp(0.0, 1.0);
+                let rad = r * (0.95 + ph * 2.2);
+                let alpha = (1.0 - ph) * 0.65;
+                draw_surface_ring(gizmos, src, Vec3::Y, rad, Color::srgba(0.65, 0.94, 1.0, alpha));
+            }
+        }
+    }
+
+    // Truc quan hoa Lo xo - Giam chan Sandbox (Hooke + Kelvin-Voigt)
+    draw_sandbox_spring_gizmos(gizmos, sim);
+    // Truc quan hoa CFD 3D cho Phong Kin/Ho + Quat tran & Quat cay + Dau do 3D + Nguon nhiet
+    draw_room_hvac_cfd_gizmos(gizmos, sim);
+    // Truc quan hoa Ap suat, Nhiet do, Van xa & Dau do 3D
+    draw_thermo_pressure_gizmos(gizmos, sim);
+}
+
+fn draw_sandbox_spring_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
+    for sp in &sim.world.springs {
+        if sp.broken {
+            continue;
+        }
+        let Some(pa) = sim
+            .world
+            .bodies
+            .get(sp.body_a)
+            .map(|rb| *rb.translation())
+        else {
+            continue;
+        };
+        let pb = if let Some(hb) = sp.body_b {
+            let Some(rb) = sim.world.bodies.get(hb) else {
+                continue;
+            };
+            *rb.translation()
+        } else {
+            sp.anchor_world
+        };
+        let a = Vec3::new(pa.x, pa.y, pa.z);
+        let b = Vec3::new(pb.x, pb.y, pb.z);
+        let diff = b - a;
+        let len = diff.length();
+        if len < 1e-4 {
+            continue;
+        }
+        let dir = diff / len;
+        let ref_u = if dir.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
+        let u = dir.cross(ref_u).normalize();
+        let v = dir.cross(u).normalize();
+
+        let load_frac = (sp.current_force_n.abs() / sp.max_tension_n.max(10.0)).clamp(0.0, 1.0);
+        let col = if load_frac < 0.35 {
+            Color::srgb(0.28, 0.88, 0.96)
+        } else if load_frac < 0.72 {
+            Color::srgb(0.96, 0.82, 0.24)
+        } else {
+            Color::srgb(1.0, 0.28, 0.18)
+        };
+
+        // Ve lo xo xoan oc 3D 10 vong
+        let turns = 10usize;
+        let segs = turns * 6;
+        let radius = 0.065_f32;
+        let mut prev = a;
+        for i in 1..=segs {
+            let frac = i as f32 / segs as f32;
+            let env = (frac * 8.0).min(1.0) * ((1.0 - frac) * 8.0).min(1.0);
+            let ang = frac * turns as f32 * TAU;
+            let pt = a + dir * (frac * len) + (u * ang.cos() + v * ang.sin()) * (radius * env);
+            gizmos.line(prev, pt, col);
+            prev = pt;
+        }
+        // Ve diem neo co dinh neu khong noi voi body B
+        if sp.body_b.is_none() {
+            draw_surface_ring(gizmos, b, Vec3::Y, 0.08, Color::srgb(0.92, 0.94, 0.98));
+        }
+    }
+}
+
+fn draw_thermo_pressure_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
+    let th = &sim.world.thermo;
+    let rk = &sim.world.rocket;
+    if !th.enabled || !rk.enabled {
+        return;
+    }
+    let Some(rh) = rk.handle else {
+        return;
+    };
+    let Some(rb) = sim.world.bodies.get(rh) else {
+        return;
+    };
+    let tp = rb.translation();
+    let tr = rb.rotation();
+    let pos = Vec3::new(tp.x, tp.y, tp.z);
+    let rot = Quat::from_xyzw(tr.i, tr.j, tr.k, tr.w);
+    let up = rot * Vec3::Y;
+    let down = -up;
+    let nozzle_exit = pos + down * 0.62;
+
+    // 1. Truc quan luong phuot sieu thanh De Laval (Mach Diamonds khi Pe < Pa hoac Xoe chuong chan khong khi Pe > Pa!)
+    if th.show_mach_diamonds && th.live_throttle > 0.05 {
+        let th_s = th.live_throttle.clamp(0.15, 1.0);
+        match th.expansion_state {
+            NozzleExpansionState::OverExpanded | NozzleExpansionState::FlowSeparation => {
+                // Mach Diamonds: 5 nut song xung kich kim cuong theo buoc song Pack L_cell = 1.306*De*sqrt(Me^2-1)!
+                let pack_scaled = (th.shock_cell_wavelength_m * 3.8).clamp(0.24, 0.62);
+                let shock_spacing = pack_scaled * (0.72 + 0.35 * th_s);
+                let shimmer = 1.0 + 0.08 * (sim.world.time * 42.0).sin();
+                for k in 0..5 {
+                    let dist = 0.22 + k as f32 * shock_spacing;
+                    let p_center = nozzle_exit + down * dist;
+                    let fade = 1.0 - k as f32 * 0.16;
+                    let rad = (0.14 - k as f32 * 0.015).max(0.05) * shimmer;
+                    let col = if th.expansion_state == NozzleExpansionState::FlowSeparation {
+                        Color::srgba(1.0, 0.35, 0.18, 0.85 * fade)
+                    } else {
+                        Color::srgba(1.0, 0.82, 0.42, 0.92 * fade)
+                    };
+                    draw_surface_ring(gizmos, p_center, down, rad, col);
+                    // Hinh thoi kim cuong (2 vong hep kep giua nut song xung kich)
+                    let p_prev = nozzle_exit + down * (dist - shock_spacing * 0.45);
+                    let p_next = nozzle_exit + down * (dist + shock_spacing * 0.45);
+                    let side1 = (rot * Vec3::X) * rad;
+                    let side2 = (rot * Vec3::Z) * rad;
+                    let d_col = Color::srgba(0.98, 0.92, 0.72, 0.65 * fade);
+                    gizmos.line(p_prev, p_center + side1, d_col);
+                    gizmos.line(p_prev, p_center - side1, d_col);
+                    gizmos.line(p_center + side1, p_next, d_col);
+                    gizmos.line(p_center - side1, p_next, d_col);
+                    gizmos.line(p_prev, p_center + side2, d_col);
+                    gizmos.line(p_prev, p_center - side2, d_col);
+                    gizmos.line(p_center + side2, p_next, d_col);
+                    gizmos.line(p_center - side2, p_next, d_col);
+                }
+            }
+            NozzleExpansionState::UnderExpanded => {
+                // Gian no chan khong / tang cao (Pe >> Pa): luong lua xoe hinh chuong rong tim-xanh-cam!
+                let flare_factor = (th.pe_over_pa.ln().max(0.3) * 0.35).clamp(0.25, 1.45);
+                for k in 0..6 {
+                    let ph = ((sim.world.time * 3.8 + k as f32 / 6.0) % 1.0).clamp(0.0, 1.0);
+                    let dist = 0.14 + ph * (2.2 * th_s);
+                    let rad = 0.16 + ph.powf(0.85) * flare_factor;
+                    let col = Color::srgba(
+                        0.72 + 0.25 * (1.0 - ph),
+                        0.58 * (1.0 - ph * 0.5),
+                        0.98,
+                        (1.0 - ph) * 0.72,
+                    );
+                    draw_surface_ring(gizmos, nozzle_exit + down * dist, down, rad, col);
+                }
+            }
+            NozzleExpansionState::IdealExpanded => {
+                for k in 0..4 {
+                    let ph = ((sim.world.time * 4.2 + k as f32 * 0.25) % 1.0).clamp(0.0, 1.0);
+                    let p_c = nozzle_exit + down * (0.18 + ph * 1.7 * th_s);
+                    draw_surface_ring(
+                        gizmos,
+                        p_c,
+                        down,
+                        0.18 + ph * 0.06,
+                        Color::srgba(0.38, 0.92, 1.0, (1.0 - ph) * 0.72),
+                    );
+                }
+            }
+            NozzleExpansionState::Off => {}
+        }
+    }
+
+    // 2. Canh bao nong chay thung loa phut
+    if th.nozzle_melted {
+        draw_surface_ring(
+            gizmos,
+            nozzle_exit,
+            down,
+            0.34 + 0.05 * (sim.world.time * 14.0).sin().abs(),
+            Color::srgb(1.0, 0.22, 0.12),
+        );
+    }
+
+    // 3. Song nen & nhiet khi dong hoc quanh mui ten lua khi bay nhanh (Max-Q / Stagnation)
+    if th.nose_temp_k > 340.0 || th.dynamic_pressure_kpa > 1.5 {
+        let nose_tip = pos + up * 0.85;
+        let intensity = ((th.nose_temp_k - 320.0) / 700.0).clamp(0.15, 1.0);
+        for k in 0..3 {
+            let d = 0.06 + k as f32 * 0.14;
+            let rad = 0.10 + k as f32 * 0.16;
+            draw_surface_ring(
+                gizmos,
+                nose_tip - up * d,
+                up,
+                rad,
+                Color::srgba(1.0, 0.55 - 0.35 * intensity, 0.15, 0.72 * intensity),
+            );
+        }
+    }
+}
+
+/// Bang mau CFD 5 nac chuan khoa hoc (Deep Blue -> Cyan -> Emerald -> Yellow -> Orange-Red)
+/// theo thang van toc thuc te cua luong khi trong phong (0 .. max_ref m/s)
+fn room_speed_color(speed: f32, max_ref: f32, alpha: f32) -> Color {
+    let t = (speed / max_ref.max(1.2)).clamp(0.0, 1.0);
+    if t < 0.25 {
+        let u = t / 0.25;
+        Color::srgba(0.10 + 0.04 * u, 0.36 + 0.50 * u, 0.98, alpha)
+    } else if t < 0.50 {
+        let u = (t - 0.25) / 0.25;
+        Color::srgba(0.14 + 0.06 * u, 0.86 + 0.08 * u, 0.98 - 0.46 * u, alpha)
+    } else if t < 0.75 {
+        let u = (t - 0.50) / 0.25;
+        Color::srgba(0.20 + 0.78 * u, 0.94 - 0.04 * u, 0.52 - 0.38 * u, alpha)
+    } else {
+        let u = (t - 0.75) / 0.25;
+        Color::srgba(0.98 + 0.02 * u, 0.90 - 0.64 * u, 0.14 - 0.06 * u, alpha)
+    }
+}
+
+/// Bang mau nhiet do CFD 5 nac (Xanh bang -> Cyan -> Xanh la -> Vang cam -> Do nong)
+/// tu dong co gian theo khoang nhiet thuc te `[t_lo .. t_hi]` trong phong & ngoai troi!
+fn room_thermal_color_range(temp_c: f32, t_lo: f32, t_hi: f32, alpha: f32) -> Color {
+    let span = (t_hi - t_lo).max(4.0);
+    let t = ((temp_c - t_lo) / span).clamp(0.0, 1.0);
+    if t < 0.25 {
+        let u = t / 0.25;
+        Color::srgba(0.08 + 0.06 * u, 0.34 + 0.54 * u, 0.99, alpha)
+    } else if t < 0.50 {
+        let u = (t - 0.25) / 0.25;
+        Color::srgba(0.14 + 0.12 * u, 0.88 + 0.06 * u, 0.99 - 0.55 * u, alpha)
+    } else if t < 0.75 {
+        let u = (t - 0.50) / 0.25;
+        Color::srgba(0.26 + 0.72 * u, 0.94 - 0.10 * u, 0.44 - 0.30 * u, alpha)
+    } else {
+        let u = (t - 0.75) / 0.25;
+        Color::srgba(0.98 + 0.02 * u, 0.84 - 0.62 * u, 0.14 - 0.06 * u, alpha)
+    }
+}
+
+fn room_thermal_color(temp_c: f32, alpha: f32) -> Color {
+    room_thermal_color_range(temp_c, 17.0, 34.0, alpha)
+}
+
+fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
+    let rm = &sim.world.room;
+    if !rm.enabled {
+        return;
+    }
+    let x0 = rm.min_x();
+    let x1 = rm.max_x();
+    let z0 = rm.min_z();
+    let z1 = rm.max_z();
+    let h = rm.height_y;
+
+    // Thang chuan hoa mau dong theo gia tri CFD thuc trong phong de phan tach ro vung manh/yeu & nong/lanh!
+    let speed_ref = (rm.metrics.max_speed_mps * 0.85).clamp(1.6, 3.6);
+    let mut t_lo = rm.outdoor_temp_c.min(rm.indoor_init_temp_c).min(rm.metrics.min_temp_c);
+    let mut t_hi = rm.outdoor_temp_c.max(rm.indoor_init_temp_c).max(rm.metrics.max_temp_c);
+    for f in &rm.fans {
+        if f.enabled && f.kind == FanKind::AirConditioner {
+            t_lo = t_lo.min(f.set_temp_c);
+            t_hi = t_hi.max(f.set_temp_c);
+        }
+    }
+    if t_hi - t_lo < 6.0 {
+        let mid = 0.5 * (t_lo + t_hi);
+        t_lo = mid - 3.0;
+        t_hi = mid + 3.0;
+    }
+
+    // 1. Khung kien truc phong (Net dam voi tuong kin, mo voi bien ho)
+    let closed_col = Color::srgba(0.45, 0.74, 0.96, 0.55);
+    let open_col = Color::srgba(0.35, 0.52, 0.68, 0.22);
+    let corners_bot = [
+        Vec3::new(x0, 0.015, z0),
+        Vec3::new(x1, 0.015, z0),
+        Vec3::new(x1, 0.015, z1),
+        Vec3::new(x0, 0.015, z1),
+    ];
+    let corners_top = [
+        Vec3::new(x0, h, z0),
+        Vec3::new(x1, h, z0),
+        Vec3::new(x1, h, z1),
+        Vec3::new(x0, h, z1),
+    ];
+    let edge_closed = [rm.wall_north, rm.wall_east, rm.wall_south, rm.wall_west];
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let col = if edge_closed[i] { closed_col } else { open_col };
+        gizmos.line(corners_bot[i], corners_bot[j], col);
+        gizmos.line(
+            corners_top[i],
+            corners_top[j],
+            if edge_closed[i] || rm.has_ceiling {
+                closed_col
+            } else {
+                open_col
+            },
+        );
+        gizmos.line(corners_bot[i], corners_top[i], col);
+    }
+
+    // Khung cua so / cua di dang mo (mau xanh ngoc sang de de nhin luong thong gio)
+    let open_frame_col = Color::srgba(0.22, 0.96, 0.78, 0.90);
+    for op in &rm.openings {
+        if !op.is_open {
+            continue;
+        }
+        let wall_on = match op.side {
+            RoomWallSide::West => rm.wall_west,
+            RoomWallSide::East => rm.wall_east,
+            RoomWallSide::North => rm.wall_north,
+            RoomWallSide::South => rm.wall_south,
+        };
+        if !wall_on {
+            continue;
+        }
+        let (p0, p1, p2, p3) = match op.side {
+            RoomWallSide::West | RoomWallSide::East => {
+                let fx = if op.side == RoomWallSide::West { x0 } else { x1 };
+                let cz = z0 + op.u_center.clamp(0.1, 0.9) * (z1 - z0);
+                let hw = (op.width_m * 0.5).clamp(0.15, (z1 - z0) * 0.42);
+                let za = (cz - hw).max(z0 + 0.05);
+                let zb = (cz + hw).min(z1 - 0.05);
+                let ya = op.bottom_y_m.clamp(0.0, h - 0.2);
+                let yb = op.top_y_m.clamp(ya + 0.2, h);
+                (
+                    Vec3::new(fx, ya, za),
+                    Vec3::new(fx, ya, zb),
+                    Vec3::new(fx, yb, zb),
+                    Vec3::new(fx, yb, za),
+                )
+            }
+            RoomWallSide::North | RoomWallSide::South => {
+                let fz = if op.side == RoomWallSide::North { z0 } else { z1 };
+                let cx = x0 + op.u_center.clamp(0.1, 0.9) * (x1 - x0);
+                let hw = (op.width_m * 0.5).clamp(0.15, (x1 - x0) * 0.42);
+                let xa = (cx - hw).max(x0 + 0.05);
+                let xb = (cx + hw).min(x1 - 0.05);
+                let ya = op.bottom_y_m.clamp(0.0, h - 0.2);
+                let yb = op.top_y_m.clamp(ya + 0.2, h);
+                (
+                    Vec3::new(xa, ya, fz),
+                    Vec3::new(xb, ya, fz),
+                    Vec3::new(xb, yb, fz),
+                    Vec3::new(xa, yb, fz),
+                )
+            }
+        };
+        gizmos.line(p0, p1, open_frame_col);
+        gizmos.line(p1, p2, open_frame_col);
+        gizmos.line(p2, p3, open_frame_col);
+        gizmos.line(p3, p0, open_frame_col);
+    }
+
+    // Vong luong thoi phia truoc moi Quat & Dieu hoa (truc quan vung hut/thoi)
+    for fan in &rm.fans {
+        if !fan.enabled || fan.rpm <= 1.0 {
+            continue;
+        }
+        let c = fan.rotor_center(h, rm.has_ceiling);
+        let d = fan.blow_direction();
+        let c3 = Vec3::new(c.x, c.y, c.z);
+        let d3 = Vec3::new(d.x, d.y, d.z);
+        match fan.kind {
+            FanKind::Ceiling | FanKind::Standing => {
+                let col = if fan.kind == FanKind::Ceiling {
+                    Color::srgba(0.28, 0.88, 1.0, 0.42)
+                } else {
+                    Color::srgba(0.25, 0.98, 0.68, 0.45)
+                };
+                for k in 0..2 {
+                    let ph = ((sim.world.time * 2.2 + k as f32 * 0.5) % 1.0).clamp(0.0, 1.0);
+                    let ring_p = c3 + d3 * (0.12 + ph * 0.95);
+                    let rad = fan.radius_m * (0.85 + ph * 0.35);
+                    draw_surface_ring(gizmos, ring_p, d3, rad, col.with_alpha((1.0 - ph) * 0.45));
+                }
+            }
+            FanKind::AirConditioner => {
+                let yaw = fan.yaw_deg.to_radians();
+                let lat = Vec3::new(-yaw.sin(), 0.0, yaw.cos());
+                let ac_col = room_thermal_color(fan.set_temp_c, 0.72);
+                for k in 0..3 {
+                    let ph = ((sim.world.time * 1.9 + k as f32 * 0.33) % 1.0).clamp(0.0, 1.0);
+                    let base_p = c3 + d3 * (0.14 + ph * 1.15);
+                    let hw = fan.radius_m * (0.85 + ph * 0.25);
+                    gizmos.line(
+                        base_p - lat * hw,
+                        base_p + lat * hw,
+                        ac_col.with_alpha((1.0 - ph) * 0.68),
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Duong dong 3D lien tuc (Streamlines) xuat phat truc tiep tu tung Quat tran, Quat cay & Dieu hoa!
+    if sim.room_show_fan_streamlines && !sim.is_vacuum {
+        let dmin = sim.world.cfd.domain_min();
+        let dmax = sim.world.cfd.domain_max();
+        let step_len = 0.22_f32;
+        for fan in &rm.fans {
+            if !fan.enabled || fan.rpm <= 1.0 {
+                continue;
+            }
+            let c = fan.rotor_center(h, rm.has_ceiling);
+            let d = fan.blow_direction();
+            let ref_u = if d.y.abs() > 0.9 {
+                vector![1.0, 0.0, 0.0]
+            } else {
+                vector![0.0, 1.0, 0.0]
+            };
+            let ua = d.cross(&ref_u).normalize();
+            let va = d.cross(&ua).normalize();
+
+            let mut seeds: Vec<Vec3> = Vec::with_capacity(18);
+            match fan.kind {
+                FanKind::Ceiling => {
+                    for ring in 0..2 {
+                        let n_ring = if ring == 0 { 12 } else { 6 };
+                        let r_ring = fan.radius_m * if ring == 0 { 0.72 } else { 0.34 };
+                        for k in 0..n_ring {
+                            let ang = k as f32 * TAU / n_ring as f32 + ring as f32 * 0.26;
+                            let sp = c + (ua * ang.cos() + va * ang.sin()) * r_ring + d * 0.12;
+                            seeds.push(Vec3::new(sp.x, sp.y.max(0.08), sp.z));
+                        }
+                    }
+                }
+                FanKind::Standing => {
+                    for k in 0..10 {
+                        let ang = k as f32 * TAU / 10.0;
+                        let r_ring = fan.radius_m * 0.65;
+                        let sp = c + (ua * ang.cos() + va * ang.sin()) * r_ring + d * 0.16;
+                        seeds.push(Vec3::new(sp.x, sp.y.max(0.08), sp.z));
+                    }
+                    let center_seed = c + d * 0.16;
+                    seeds.push(Vec3::new(center_seed.x, center_seed.y.max(0.08), center_seed.z));
+                }
+                FanKind::AirConditioner => {
+                    let yaw = fan.yaw_deg.to_radians();
+                    let lat = vector![-yaw.sin(), 0.0, yaw.cos()];
+                    for s_idx in 0..6 {
+                        let frac = -0.82 + (s_idx as f32 / 5.0) * 1.64;
+                        for dy in [-0.05_f32, 0.05] {
+                            let sp = c + lat * (frac * fan.radius_m) + vector![0.0, dy, 0.0] + d * 0.18;
+                            seeds.push(Vec3::new(sp.x, sp.y.max(0.08), sp.z));
+                        }
+                    }
+                }
+            }
+
+            for seed in seeds {
+                let mut p = seed;
+                for seg in 0..28 {
+                    let pv = vector![p.x, p.y, p.z];
+                    let Some(v1) = sim.world.cfd.sample_velocity_trilinear(pv) else {
+                        break;
+                    };
+                    let sp1 = v1.norm();
+                    if sp1 < 0.10 {
+                        break;
+                    }
+                    let dt_s = step_len / sp1.max(0.5);
+                    let p_mid = pv + v1 * (dt_s * 0.5);
+                    let v2 = sim.world.cfd.sample_velocity_trilinear(p_mid).unwrap_or(v1);
+                    let sp2 = v2.norm();
+                    if sp2 < 0.10 {
+                        break;
+                    }
+                    let p_next = p + Vec3::new(v2.x, v2.y, v2.z) * dt_s;
+                    if p_next.x < dmin.x + 0.08
+                        || p_next.x > dmax.x - 0.08
+                        || p_next.y < 0.03
+                        || p_next.y > dmax.y - 0.08
+                        || p_next.z < dmin.z + 0.08
+                        || p_next.z > dmax.z - 0.08
+                    {
+                        break;
+                    }
+                    let pulse = (seg as f32 * 0.45 - sim.world.time * 7.5).sin() * 0.5 + 0.5;
+                    let fade = 1.0 - (seg as f32 / 28.0) * 0.55;
+                    let alpha = (0.24 + 0.58 * pulse) * fade;
+                    let col = if sim.room_color_by_temp {
+                        let tc = sim.world.cfd.sample_temperature_trilinear(p_mid);
+                        room_thermal_color_range(tc, t_lo, t_hi, alpha)
+                    } else {
+                        room_speed_color(sp2, speed_ref, alpha)
+                    };
+                    if seg == 7 || seg == 17 || seg == 25 {
+                        gizmos.arrow(p, p_next, col);
+                    } else {
+                        gizmos.line(p, p_next, col);
+                    }
+                    p = p_next;
+                }
+            }
+        }
+    }
+
+    // 2b. Duong dong 3D qua CUA SO & CUA DI dang mo (truc quan dong doi luu nhiet 2 chieu: tren ra / duoi vao & thong gio cheo!)
+    if sim.room_show_window_streamlines && !sim.is_vacuum {
+        let dmin = sim.world.cfd.domain_min();
+        let dmax = sim.world.cfd.domain_max();
+        let step_len = 0.18_f32;
+        for op in &rm.openings {
+            let Some((pmin, pmax, n_out)) = rm.opening_world_bounds(op) else {
+                continue;
+            };
+            let along_z = n_out.x.abs() > 0.5;
+            let span_u = if along_z { pmax.z - pmin.z } else { pmax.x - pmin.x };
+            let span_y = (pmax.y - pmin.y).max(0.2);
+
+            for iu in 0..3usize {
+                let fu = (iu as f32 + 0.5) / 3.0;
+                for iy in 0..4usize {
+                    let fy = (iy as f32 + 0.5) / 4.0;
+                    let py = pmin.y + fy * span_y;
+                    let seed = if along_z {
+                        Vec3::new(pmin.x, py, pmin.z + fu * span_u)
+                    } else {
+                        Vec3::new(pmin.x + fu * span_u, py, pmin.z)
+                    };
+                    for dir_sign in [1.0_f32, -1.0_f32] {
+                        let mut p = seed;
+                        for seg in 0..16 {
+                            let pv = vector![p.x, p.y, p.z];
+                            if sim.world.cfd.is_solid_at(pv) {
+                                break;
+                            }
+                            let Some(v1) = sim.world.cfd.sample_velocity_trilinear(pv) else {
+                                break;
+                            };
+                            let sp1 = v1.norm();
+                            if sp1 < 0.06 {
+                                break;
+                            }
+                            let dt_s = step_len / sp1.max(0.35);
+                            let p_mid = pv + v1 * (dir_sign * dt_s * 0.5);
+                            let v2 = sim.world.cfd.sample_velocity_trilinear(p_mid).unwrap_or(v1);
+                            let sp2 = v2.norm();
+                            if sp2 < 0.06 {
+                                break;
+                            }
+                            let p_next = p + Vec3::new(v2.x, v2.y, v2.z) * (dir_sign * dt_s);
+                            let next_v = vector![p_next.x, p_next.y, p_next.z];
+                            if sim.world.cfd.is_solid_at(next_v)
+                                || p_next.x < dmin.x + 0.08
+                                || p_next.x > dmax.x - 0.08
+                                || p_next.y < 0.03
+                                || p_next.y > dmax.y - 0.08
+                                || p_next.z < dmin.z + 0.08
+                                || p_next.z > dmax.z - 0.08
+                            {
+                                break;
+                            }
+                            let fade = 1.0 - (seg as f32 / 16.0) * 0.58;
+                            let pulse =
+                                (seg as f32 * 0.55 - dir_sign * sim.world.time * 6.5).sin() * 0.5
+                                    + 0.5;
+                            let alpha = (0.30 + 0.55 * pulse) * fade;
+                            let col = if sim.room_color_by_temp {
+                                let tc = sim.world.cfd.sample_temperature_trilinear(p_mid);
+                                room_thermal_color_range(tc, t_lo, t_hi, alpha)
+                            } else {
+                                room_speed_color(sp2, speed_ref, alpha)
+                            };
+                            if seg == 5 || seg == 12 {
+                                if dir_sign > 0.0 {
+                                    gizmos.arrow(p, p_next, col);
+                                } else {
+                                    gizmos.arrow(p_next, p, col);
+                                }
+                            } else {
+                                gizmos.line(p, p_next, col);
+                            }
+                            p = p_next;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Dai hat dong khi 3D mem mai (multi-point ribbon trails troi thuc theo Navier-Stokes 3D!)
+    if sim.room_show_tracers && !sim.is_vacuum {
+        for tr in &sim.room_tracers {
+            let life = (tr.age / tr.max_age.max(0.1)).clamp(0.0, 1.0);
+            let fade = (life * 5.0).min(1.0) * ((1.0 - life) * 2.8).min(1.0);
+            if tr.speed < 0.06 {
+                continue;
+            }
+            for s_idx in 0..4 {
+                let a = tr.trail[s_idx];
+                let b = tr.trail[s_idx + 1];
+                let seg_len = a.distance(b);
+                if seg_len > 0.002 && seg_len < 0.85 {
+                    let tail_w = (s_idx + 1) as f32 / 4.0;
+                    let alpha = (0.22 + 0.68 * fade * tail_w).clamp(0.08, 0.94);
+                    let col = if sim.room_color_by_temp {
+                        room_thermal_color_range(tr.temp_c, t_lo, t_hi, alpha)
+                    } else {
+                        room_speed_color(tr.speed, speed_ref, alpha)
+                    };
+                    if s_idx == 3 && tr.speed > 1.4 {
+                        gizmos.arrow(a, b, col);
+                    } else {
+                        gizmos.line(a, b, col);
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. Lat cat ngang vector truong gio CFD thuc tai do cao `room_slice_y_m` (mat do cao hon!)
+    if sim.room_show_slice_vectors && !sim.is_vacuum {
+        let sy = sim.room_slice_y_m.clamp(0.15, (h - 0.15).max(0.4));
+        let sc = Color::srgba(0.95, 0.78, 0.32, 0.25);
+        gizmos.line(Vec3::new(x0, sy, z0), Vec3::new(x1, sy, z0), sc);
+        gizmos.line(Vec3::new(x1, sy, z0), Vec3::new(x1, sy, z1), sc);
+        gizmos.line(Vec3::new(x1, sy, z1), Vec3::new(x0, sy, z1), sc);
+        gizmos.line(Vec3::new(x0, sy, z1), Vec3::new(x0, sy, z0), sc);
+
+        let nx_s = ((rm.length_x / 0.44).round() as usize).clamp(7, 20);
+        let nz_s = ((rm.width_z / 0.44).round() as usize).clamp(5, 14);
+        for ix in 0..nx_s {
+            let px = x0 + (ix as f32 + 0.5) / nx_s as f32 * rm.length_x;
+            for iz in 0..nz_s {
+                let pz = z0 + (iz as f32 + 0.5) / nz_s as f32 * rm.width_z;
+                let pv = vector![px, sy, pz];
+                if let Some(v) = sim.world.cfd.sample_velocity_trilinear(pv) {
+                    let sp = v.norm();
+                    if sp > 0.10 {
+                        let p0 = Vec3::new(px, sy, pz);
+                        let dir = Vec3::new(v.x, v.y, v.z) / sp;
+                        let arrow_len = (sp * 0.14).clamp(0.09, 0.46);
+                        let col = if sim.room_color_by_temp {
+                            let tc = sim.world.cfd.sample_temperature_trilinear(pv);
+                            room_thermal_color_range(tc, t_lo, t_hi, 0.84)
+                        } else {
+                            room_speed_color(sp, speed_ref, 0.78)
+                        };
+                        gizmos.arrow(p0, p0 + dir * arrow_len, col);
+                    }
+                }
+            }
+        }
+    }
+
+    // 5. Lat cat DUNG X-Y qua truc giua phong (soi ro vong tuan hoan doi luu: tran -> san -> cuon len tuong!)
+    if sim.room_show_vertical_slice && !sim.is_vacuum {
+        let sz = rm.center_z;
+        let nx_v = ((rm.length_x / 0.48).round() as usize).clamp(7, 18);
+        let ny_v = ((h / 0.42).round() as usize).clamp(5, 10);
+        for ix in 0..nx_v {
+            let px = x0 + (ix as f32 + 0.5) / nx_v as f32 * rm.length_x;
+            for iy in 0..ny_v {
+                let py = 0.18 + (iy as f32 + 0.5) / ny_v as f32 * (h - 0.30).max(0.5);
+                let pv = vector![px, py, sz];
+                if let Some(v) = sim.world.cfd.sample_velocity_trilinear(pv) {
+                    let sp = v.norm();
+                    if sp > 0.10 {
+                        let p0 = Vec3::new(px, py, sz);
+                        let dir = Vec3::new(v.x, v.y, v.z) / sp;
+                        let arrow_len = (sp * 0.14).clamp(0.09, 0.44);
+                        let col = if sim.room_color_by_temp {
+                            let tc = sim.world.cfd.sample_temperature_trilinear(pv);
+                            room_thermal_color_range(tc, t_lo, t_hi, 0.80)
+                        } else {
+                            room_speed_color(sp, speed_ref, 0.72)
+                        };
+                        gizmos.arrow(p0, p0 + dir * arrow_len, col);
+                    }
+                }
+            }
+        }
+    }
+
+    // 6. Ve Nguon nhiet (Bep / May suoi / Cua nang) voi vong nhiet doi luu boc len trong 3D!
+    for hs in &rm.heat_sources {
+        if !hs.enabled {
+            continue;
+        }
+        let base_p = Vec3::new(hs.pos_x, hs.height_y.clamp(0.15, h - 0.2), hs.pos_z);
+        let intensity = (hs.power_watts / 2000.0).clamp(0.3, 1.2);
+        draw_surface_ring(
+            gizmos,
+            base_p,
+            Vec3::Y,
+            hs.radius_m * 0.72,
+            Color::srgba(1.0, 0.36, 0.12, 0.92),
+        );
+        for k in 0..3 {
+            let ph = ((sim.world.time * 1.6 + k as f32 * 0.33) % 1.0).clamp(0.0, 1.0);
+            let rp = base_p + Vec3::Y * (ph * 1.35 * intensity);
+            let rad = hs.radius_m * (0.55 + ph * 0.55);
+            draw_surface_ring(
+                gizmos,
+                rp,
+                Vec3::Y,
+                rad,
+                Color::srgba(1.0, 0.58 - 0.32 * ph, 0.14, (1.0 - ph) * 0.78),
+            );
+        }
+    }
+
+    // 7. Ve Dau do diem 3D (Virtual Anemometer / Pitot / Thermocouple Probes)
+    for pr in &sim.air_probes {
+        if !pr.enabled {
+            continue;
+        }
+        let p = pr.pos;
+        let col = Color::srgb(0.98, 0.88, 0.28);
+        let s = 0.12_f32;
+        gizmos.line(p - Vec3::X * s, p + Vec3::X * s, col);
+        gizmos.line(p - Vec3::Y * s, p + Vec3::Y * s, col);
+        gizmos.line(p - Vec3::Z * s, p + Vec3::Z * s, col);
+        draw_surface_ring(gizmos, p, Vec3::Y, 0.14, Color::srgba(1.0, 0.92, 0.38, 0.85));
+        if pr.live_speed_mps > 0.05 {
+            let dir = pr.live_vel / pr.live_speed_mps;
+            let len = (pr.live_speed_mps * 0.22).clamp(0.16, 0.85);
+            gizmos.arrow(p, p + dir * len, Color::srgb(0.24, 0.96, 1.0));
+        }
+    }
+}
+
+/// Dong bo hinh khoi 3D cua Phong Kin/Ho, Tuong ve tay, Quat tran/Quat cay & hat dong khi CFD 3D
+pub fn sync_room_hvac_visuals_system(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut sim: NonSendMut<SimState>,
+    time: Res<Time>,
+    wall_q: Query<Entity, With<RoomWallVisualEntity>>,
+    fan_root_q: Query<Entity, With<RoomFanVisualEntity>>,
+    mut fan_q: ParamSet<(
+        Query<(&RoomFanBladesEntity, &mut Transform)>,
+        Query<(&RoomFanHeadEntity, &mut Transform)>,
+    )>,
+) {
+    // 1. Dung lai tuong phong, san phong & vach ngan ve tay chi khi cau hinh thay doi (0ms/frame khi chay!)
+    let geo_ver = sim.world.room.geometry_version;
+    let xray = sim.room_xray_walls;
+    let fl_style = sim.room_floor_style;
+    let fl_surf = sim.ground_surface;
+    if geo_ver != sim.last_room_geo_version
+        || xray != sim.last_room_xray_walls
+        || fl_style != sim.last_room_floor_style
+        || fl_surf != sim.last_room_floor_surface
+    {
+        sim.last_room_geo_version = geo_ver;
+        sim.last_room_xray_walls = xray;
+        sim.last_room_floor_style = fl_style;
+        sim.last_room_floor_surface = fl_surf;
+        for e in wall_q.iter() {
+            commands.entity(e).despawn_recursive();
+        }
+        if sim.world.room.enabled {
+            let wall_alpha = if xray { 0.20 } else { 0.82 };
+            let ceil_alpha = if xray { 0.11 } else { 0.55 };
+            let wall_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.62, 0.74, 0.88, wall_alpha),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.45,
+                metallic: 0.08,
+                ..default()
+            });
+            let ceil_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.76, 0.84, 0.94, ceil_alpha),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.55,
+                metallic: 0.05,
+                ..default()
+            });
+            let drawn_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.92, 0.66, 0.34, if xray { 0.36 } else { 0.86 }),
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: 0.48,
+                metallic: 0.08,
+                ..default()
+            });
+            // Mau san phong dong bo sac net theo tab Dia hinh (MT) hoac vat lieu noi that da chon!
+            let (floor_col, floor_rough, floor_metal) = match fl_style {
+                RoomFloorStyle::MatchGroundSurface => match fl_surf {
+                    GroundSurface::Concrete => (Color::srgba(0.30, 0.37, 0.47, 0.26), 0.48, 0.06),
+                    GroundSurface::ShallowWater => (Color::srgba(0.16, 0.66, 0.84, 0.24), 0.14, 0.10),
+                    GroundSurface::SlipperyIce => (Color::srgba(0.72, 0.88, 0.98, 0.32), 0.08, 0.12),
+                    GroundSurface::GrassTurf => (Color::srgba(0.28, 0.62, 0.34, 0.26), 0.88, 0.0),
+                    GroundSurface::SandMud => (Color::srgba(0.74, 0.60, 0.38, 0.30), 0.92, 0.0),
+                    GroundSurface::WetAsphalt => (Color::srgba(0.24, 0.30, 0.40, 0.30), 0.20, 0.10),
+                },
+                RoomFloorStyle::WarmOakWood => (Color::srgba(0.58, 0.43, 0.28, 0.88), 0.56, 0.02),
+                RoomFloorStyle::LightCeramicTile => (Color::srgba(0.78, 0.82, 0.87, 0.84), 0.28, 0.04),
+                RoomFloorStyle::StudioSlate => (Color::srgba(0.22, 0.27, 0.35, 0.72), 0.50, 0.06),
+            };
+            let floor_mat = materials.add(StandardMaterial {
+                base_color: floor_col,
+                alpha_mode: AlphaMode::Blend,
+                perceptual_roughness: floor_rough,
+                metallic: floor_metal,
+                ..default()
+            });
+
+            let rm = &sim.world.room;
+            // Tam san phong danh dau dien tich dong bo mau voi tab
+            commands.spawn((
+                PbrBundle {
+                    mesh: meshes.add(Cuboid::new(rm.length_x, 0.008, rm.width_z)),
+                    material: floor_mat,
+                    transform: Transform::from_xyz(rm.center_x, 0.004, rm.center_z),
+                    ..default()
+                },
+                RoomWallVisualEntity,
+            ));
+
+            // 4 tuong bao (da khoet cua so/cua di) + Tran nha
+            let boxes = rm.solid_wall_boxes();
+            let ceil_y_thresh = rm.height_y - 0.02;
+            for (c, half) in boxes {
+                let is_ceil = c.y >= ceil_y_thresh;
+                commands.spawn((
+                    PbrBundle {
+                        mesh: meshes.add(Cuboid::new(half.x * 2.0, half.y * 2.0, half.z * 2.0)),
+                        material: if is_ceil {
+                            ceil_mat.clone()
+                        } else {
+                            wall_mat.clone()
+                        },
+                        transform: Transform::from_xyz(c.x, c.y, c.z),
+                        ..default()
+                    },
+                    RoomWallVisualEntity,
+                ));
+            }
+
+            // Vach ngan ve tay tuy y goc, tuy chinh chieu cao `height_m` & cao do chan `bottom_y_m`
+            for w in &rm.drawn_walls {
+                let dx = w.x1 - w.x0;
+                let dz = w.z1 - w.z0;
+                let len = (dx * dx + dz * dz).sqrt().max(0.1);
+                let cx = 0.5 * (w.x0 + w.x1);
+                let cz = 0.5 * (w.z0 + w.z1);
+                let yaw = (-dz).atan2(dx);
+                let y_mid = w.bottom_y_m + w.height_m * 0.5;
+                commands.spawn((
+                    PbrBundle {
+                        mesh: meshes.add(Cuboid::new(len, w.height_m, w.thickness_m.max(0.08))),
+                        material: drawn_mat.clone(),
+                        transform: Transform::from_xyz(cx, y_mid, cz)
+                            .with_rotation(Quat::from_rotation_y(yaw)),
+                        ..default()
+                    },
+                    RoomWallVisualEntity,
+                ));
+            }
+        }
+    }
+
+    // 2. Dung lai 3D Quat tran & Quat cay khi them/xoa/doi vi tri quat
+    let fan_ver = sim.world.room.fan_layout_version;
+    if fan_ver != sim.last_room_fan_version {
+        sim.last_room_fan_version = fan_ver;
+        for e in fan_root_q.iter() {
+            commands.entity(e).despawn_recursive();
+        }
+        if sim.world.room.enabled {
+            let body_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.22, 0.25, 0.31),
+                metallic: 0.65,
+                perceptual_roughness: 0.28,
+                ..default()
+            });
+            let chrome_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.84, 0.87, 0.92),
+                metallic: 0.88,
+                perceptual_roughness: 0.16,
+                ..default()
+            });
+            let ceil_blade_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.88, 0.72, 0.48),
+                metallic: 0.18,
+                perceptual_roughness: 0.35,
+                ..default()
+            });
+            let stand_blade_mat = materials.add(StandardMaterial {
+                base_color: Color::srgb(0.18, 0.78, 0.92),
+                metallic: 0.15,
+                perceptual_roughness: 0.28,
+                ..default()
+            });
+            let cage_mat = materials.add(StandardMaterial {
+                base_color: Color::srgba(0.75, 0.80, 0.88, 0.75),
+                alpha_mode: AlphaMode::Blend,
+                metallic: 0.75,
+                perceptual_roughness: 0.25,
+                ..default()
+            });
+
+            let rm = &sim.world.room;
+            let room_h = rm.height_y;
+            let has_ceil = rm.has_ceiling;
+
+            for fan in &rm.fans {
+                let c = fan.rotor_center(room_h, has_ceil);
+                let r = fan.radius_m.clamp(0.12, 1.20);
+                match fan.kind {
+                    FanKind::Ceiling => {
+                        let rod_top = if has_ceil { room_h } else { c.y + 0.36 };
+                        let rod_len = (rod_top - c.y).max(0.12);
+                        commands
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_xyz(c.x, c.y, c.z),
+                                    ..default()
+                                },
+                                RoomFanVisualEntity,
+                            ))
+                            .with_children(|p| {
+                                // Ty treo tran + de chup tran
+                                p.spawn(PbrBundle {
+                                    mesh: meshes.add(Cylinder::new(0.018, rod_len)),
+                                    material: chrome_mat.clone(),
+                                    transform: Transform::from_xyz(0.0, rod_len * 0.5, 0.0),
+                                    ..default()
+                                });
+                                p.spawn(PbrBundle {
+                                    mesh: meshes.add(Cylinder::new(0.075, 0.045)),
+                                    material: body_mat.clone(),
+                                    transform: Transform::from_xyz(0.0, rod_len - 0.02, 0.0),
+                                    ..default()
+                                });
+                                // Bau dong co quat tran
+                                p.spawn(PbrBundle {
+                                    mesh: meshes.add(Cylinder::new(0.12, 0.075)),
+                                    material: body_mat.clone(),
+                                    ..default()
+                                });
+                                // 4 canh quat tran xoay quanh truc Y
+                                p.spawn((
+                                    SpatialBundle::default(),
+                                    RoomFanBladesEntity { fan_id: fan.id },
+                                ))
+                                .with_children(|b| {
+                                    let blade_mesh = meshes.add(Cuboid::new(r * 0.88, 0.010, r * 0.22));
+                                    for k in 0..4 {
+                                        let ang = k as f32 * FRAC_PI_2;
+                                        let rot = Quat::from_rotation_y(ang)
+                                            * Quat::from_rotation_x(0.20);
+                                        let pos = Quat::from_rotation_y(ang)
+                                            * Vec3::new(r * 0.54, 0.0, 0.0);
+                                        b.spawn(PbrBundle {
+                                            mesh: blade_mesh.clone(),
+                                            material: ceil_blade_mat.clone(),
+                                            transform: Transform::from_translation(pos)
+                                                .with_rotation(rot),
+                                            ..default()
+                                        });
+                                    }
+                                });
+                            });
+                    }
+                    FanKind::Standing => {
+                        let pole_h = c.y.max(0.55);
+                        commands
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_xyz(c.x, 0.0, c.z),
+                                    ..default()
+                                },
+                                RoomFanVisualEntity,
+                            ))
+                            .with_children(|p| {
+                                // De quat tron + than tru
+                                p.spawn(PbrBundle {
+                                    mesh: meshes.add(Cylinder::new(0.22, 0.036)),
+                                    material: body_mat.clone(),
+                                    transform: Transform::from_xyz(0.0, 0.018, 0.0),
+                                    ..default()
+                                });
+                                p.spawn(PbrBundle {
+                                    mesh: meshes.add(Cylinder::new(0.022, pole_h)),
+                                    material: chrome_mat.clone(),
+                                    transform: Transform::from_xyz(0.0, pole_h * 0.5, 0.0),
+                                    ..default()
+                                });
+
+                                // Dau quat cay xoay theo tuoc nang `live_yaw_deg` & goc ngang `tilt_deg`
+                                p.spawn((
+                                    SpatialBundle {
+                                        transform: Transform::from_xyz(0.0, pole_h, 0.0),
+                                        ..default()
+                                    },
+                                    RoomFanHeadEntity { fan_id: fan.id },
+                                ))
+                                .with_children(|hd| {
+                                    // Bau motor phia sau
+                                    hd.spawn(PbrBundle {
+                                        mesh: meshes.add(Cylinder::new(0.068, 0.14)),
+                                        material: body_mat.clone(),
+                                        transform: Transform::from_xyz(-0.075, 0.0, 0.0)
+                                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                                        ..default()
+                                    });
+                                    // Vanh long bao ve (Torus vuong goc truc +X)
+                                    hd.spawn(PbrBundle {
+                                        mesh: meshes.add(Torus::new(0.008, r + 0.03)),
+                                        material: cage_mat.clone(),
+                                        transform: Transform::from_xyz(0.03, 0.0, 0.0)
+                                            .with_rotation(Quat::from_rotation_z(FRAC_PI_2)),
+                                        ..default()
+                                    });
+                                    // 3 canh quat cay xoay quanh truc X (thoi theo +X local)
+                                    hd.spawn((
+                                        SpatialBundle {
+                                            transform: Transform::from_xyz(0.03, 0.0, 0.0),
+                                            ..default()
+                                        },
+                                        RoomFanBladesEntity { fan_id: fan.id },
+                                    ))
+                                    .with_children(|b| {
+                                        b.spawn(PbrBundle {
+                                            mesh: meshes.add(Sphere::new(0.038)),
+                                            material: body_mat.clone(),
+                                            ..default()
+                                        });
+                                        let blade_mesh =
+                                            meshes.add(Cuboid::new(0.009, r * 0.86, r * 0.44));
+                                        for k in 0..3 {
+                                            let ang = k as f32 * TAU / 3.0;
+                                            let rot = Quat::from_rotation_x(ang)
+                                                * Quat::from_rotation_y(0.36);
+                                            let pos = Quat::from_rotation_x(ang)
+                                                * Vec3::new(0.0, r * 0.50, 0.0);
+                                            b.spawn(PbrBundle {
+                                                mesh: blade_mesh.clone(),
+                                                material: stand_blade_mat.clone(),
+                                                transform: Transform::from_translation(pos)
+                                                    .with_rotation(rot),
+                                                ..default()
+                                            });
+                                        }
+                                    });
+                                });
+                            });
+                    }
+                    FanKind::AirConditioner => {
+                        let ac_white_mat = materials.add(StandardMaterial {
+                            base_color: Color::srgb(0.94, 0.96, 0.98),
+                            perceptual_roughness: 0.24,
+                            metallic: 0.08,
+                            ..default()
+                        });
+                        let ac_led_mat = materials.add(StandardMaterial {
+                            base_color: if fan.set_temp_c <= sim.temperature_c {
+                                Color::srgb(0.18, 0.85, 1.0)
+                            } else {
+                                Color::srgb(1.0, 0.48, 0.18)
+                            },
+                            emissive: if fan.set_temp_c <= sim.temperature_c {
+                                LinearRgba::new(0.2, 1.4, 2.2, 1.0)
+                            } else {
+                                LinearRgba::new(2.0, 0.7, 0.15, 1.0)
+                            },
+                            ..default()
+                        });
+                        let width = (r * 2.0).clamp(0.65, 1.35);
+                        let yaw_q = Quat::from_rotation_y(-fan.yaw_deg.to_radians());
+                        commands
+                            .spawn((
+                                SpatialBundle {
+                                    transform: Transform::from_xyz(c.x, c.y, c.z)
+                                        .with_rotation(yaw_q),
+                                    ..default()
+                                },
+                                RoomFanVisualEntity,
+                            ))
+                            .with_children(|ac| {
+                                // Than dan lanh treo tuong mau trang bong (thoi ve +X local)
+                                ac.spawn(PbrBundle {
+                                    mesh: meshes.add(Cuboid::new(0.22, 0.28, width)),
+                                    material: ac_white_mat.clone(),
+                                    ..default()
+                                });
+                                // Luoi hut khi mat tren
+                                ac.spawn(PbrBundle {
+                                    mesh: meshes.add(Cuboid::new(0.14, 0.015, width * 0.86)),
+                                    material: body_mat.clone(),
+                                    transform: Transform::from_xyz(-0.01, 0.142, 0.0),
+                                    ..default()
+                                });
+                                // Khe den LED nhiet do mat truoc
+                                ac.spawn(PbrBundle {
+                                    mesh: meshes.add(Cuboid::new(0.010, 0.022, 0.14)),
+                                    material: ac_led_mat,
+                                    transform: Transform::from_xyz(0.112, 0.04, width * 0.28),
+                                    ..default()
+                                });
+                                // Khe thoi gio phia duoi + Canh vay dao gio len/xuong (`RoomFanHeadEntity`)
+                                ac.spawn(PbrBundle {
+                                    mesh: meshes.add(Cuboid::new(0.04, 0.055, width * 0.88)),
+                                    material: body_mat.clone(),
+                                    transform: Transform::from_xyz(0.095, -0.105, 0.0),
+                                    ..default()
+                                });
+                                ac.spawn((
+                                    SpatialBundle {
+                                        transform: Transform::from_xyz(0.112, -0.125, 0.0),
+                                        ..default()
+                                    },
+                                    RoomFanHeadEntity { fan_id: fan.id },
+                                ))
+                                .with_children(|vane| {
+                                    vane.spawn(PbrBundle {
+                                        mesh: meshes.add(Cuboid::new(0.075, 0.010, width * 0.86)),
+                                        material: ac_white_mat,
+                                        transform: Transform::from_xyz(0.032, 0.0, 0.0),
+                                        ..default()
+                                    });
+                                });
+                            });
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Dong bo goc quay canh quat, tuoc nang quat cay & canh vay dao gio dieu hoa moi frame
+    if sim.world.room.enabled {
+        let rm = &sim.world.room;
+        for (bl, mut tf) in fan_q.p0().iter_mut() {
+            if let Some(fan) = rm.fans.iter().find(|f| f.id == bl.fan_id) {
+                tf.rotation = match fan.kind {
+                    FanKind::Ceiling => Quat::from_rotation_y(fan.blade_angle_rad),
+                    FanKind::Standing => Quat::from_rotation_x(fan.blade_angle_rad),
+                    FanKind::AirConditioner => Quat::IDENTITY,
+                };
+            }
+        }
+        for (hd, mut tf) in fan_q.p1().iter_mut() {
+            if let Some(fan) = rm.fans.iter().find(|f| f.id == hd.fan_id) {
+                match fan.kind {
+                    FanKind::Standing => {
+                        let yaw = -fan.live_yaw_deg.to_radians();
+                        let tilt = fan.tilt_deg.to_radians();
+                        tf.rotation = Quat::from_rotation_y(yaw) * Quat::from_rotation_z(tilt);
+                    }
+                    FanKind::AirConditioner => {
+                        tf.rotation = Quat::from_rotation_z(fan.live_tilt_deg.to_radians());
+                    }
+                    FanKind::Ceiling => {}
+                }
+            }
+        }
+
+        // 4. Cap nhat cac dai hat dong khi 3D (Air Tracers voi 5 diem đuôi uon luon theo Navier-Stokes 3D!)
+        let target_count = sim.room_tracer_count.clamp(120, 1400);
+        if sim.room_tracers.len() > target_count {
+            sim.room_tracers.truncate(target_count);
+        }
+        let next_rand = |state: &mut u64| -> f32 {
+            *state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((*state >> 40) as f32) / ((1u32 << 24) as f32)
+        };
+
+        let spawn_tracer = |rng: &mut u64, rm: &crate::physics::solvers::room_hvac::RoomHvacSystem| -> AirTracer {
+            let active_fans: Vec<&crate::physics::solvers::room_hvac::FanUnit> = rm
+                .fans
+                .iter()
+                .filter(|f| f.enabled && f.rpm > 1.0)
+                .collect();
+            let open_bounds: Vec<(
+                rapier3d::prelude::Vector<f32>,
+                rapier3d::prelude::Vector<f32>,
+                rapier3d::prelude::Vector<f32>,
+            )> = rm
+                .openings
+                .iter()
+                .filter_map(|op| rm.opening_world_bounds(op))
+                .collect();
+            let pick = next_rand(rng);
+            let fan_share = if active_fans.is_empty() {
+                0.0
+            } else if open_bounds.is_empty() {
+                0.62
+            } else {
+                0.44
+            };
+            let win_share = if open_bounds.is_empty() {
+                0.0
+            } else if active_fans.is_empty() {
+                0.65
+            } else {
+                0.32
+            };
+
+            let pos = if pick < fan_share {
+                let fi = ((next_rand(rng) * active_fans.len() as f32) as usize)
+                    .min(active_fans.len() - 1);
+                let fan = active_fans[fi];
+                let c = fan.rotor_center(rm.height_y, rm.has_ceiling);
+                let d = fan.blow_direction();
+                let r = fan.radius_m * (0.20 + 0.78 * next_rand(rng).sqrt());
+                let ang = next_rand(rng) * TAU;
+                let ref_u = if d.y.abs() > 0.9 {
+                    vector![1.0, 0.0, 0.0]
+                } else {
+                    vector![0.0, 1.0, 0.0]
+                };
+                let ua = d.cross(&ref_u).normalize();
+                let va = d.cross(&ua).normalize();
+                let p = if fan.kind == FanKind::AirConditioner {
+                    let yaw = fan.yaw_deg.to_radians();
+                    let lat = vector![-yaw.sin(), 0.0, yaw.cos()];
+                    let s_lat = (next_rand(rng) * 2.0 - 1.0) * fan.radius_m * 0.85;
+                    c + lat * s_lat + d * (0.14 + 0.18 * next_rand(rng))
+                } else {
+                    c + (ua * ang.cos() + va * ang.sin()) * r + d * (0.10 + 0.22 * next_rand(rng))
+                };
+                Vec3::new(p.x, p.y.max(0.08), p.z)
+            } else if pick < fan_share + win_share {
+                let oi = ((next_rand(rng) * open_bounds.len() as f32) as usize)
+                    .min(open_bounds.len() - 1);
+                let (pmin, pmax, n_out) = open_bounds[oi];
+                let fu = next_rand(rng);
+                let fy = next_rand(rng);
+                let offset_n = (next_rand(rng) * 2.0 - 1.0) * 0.55;
+                let p = vector![
+                    pmin.x + fu * (pmax.x - pmin.x),
+                    pmin.y + fy * (pmax.y - pmin.y),
+                    pmin.z + fu * (pmax.z - pmin.z)
+                ] + n_out * offset_n;
+                Vec3::new(p.x, p.y.max(0.08), p.z)
+            } else {
+                let x = rm.min_x() + 0.18 + next_rand(rng) * (rm.length_x - 0.36).max(0.5);
+                let y = 0.18 + next_rand(rng) * (rm.height_y - 0.35).max(0.5);
+                let z = rm.min_z() + 0.18 + next_rand(rng) * (rm.width_z - 0.36).max(0.5);
+                Vec3::new(x, y, z)
+            };
+            AirTracer {
+                pos,
+                trail: [pos; 5],
+                age: 0.0,
+                max_age: 1.6 + next_rand(rng) * 2.4,
+                speed: 0.0,
+                temp_c: rm.indoor_init_temp_c,
+            }
+        };
+
+        let dt_vis = (time.delta_seconds() * sim.time_scale).min(0.04);
+        if sim.room_tracers.len() < target_count {
+            let mut rng = sim.tracer_rng;
+            let need = target_count - sim.room_tracers.len();
+            let mut added = Vec::with_capacity(need);
+            for _ in 0..need {
+                let mut t = spawn_tracer(&mut rng, &sim.world.room);
+                t.age = next_rand(&mut rng) * t.max_age;
+                added.push(t);
+            }
+            sim.tracer_rng = rng;
+            sim.room_tracers.extend(added);
+        }
+
+        if sim.is_running && !sim.is_vacuum {
+            let mut rng = sim.tracer_rng;
+            let dmin = sim.world.cfd.domain_min();
+            let dmax = sim.world.cfd.domain_max();
+            let mut tracers = std::mem::take(&mut sim.room_tracers);
+            for tr in &mut tracers {
+                tr.age += dt_vis;
+                let p = vector![tr.pos.x, tr.pos.y, tr.pos.z];
+                let v1 = sim
+                    .world
+                    .cfd
+                    .sample_velocity_trilinear(p)
+                    .unwrap_or_else(|| vector![0.0, 0.0, 0.0]);
+                let p_mid = p + v1 * (dt_vis * 0.5);
+                let v2 = sim
+                    .world
+                    .cfd
+                    .sample_velocity_trilinear(p_mid)
+                    .unwrap_or(v1);
+                let sp = v2.norm();
+                tr.speed = sp;
+                tr.temp_c = sim.world.cfd.sample_temperature_trilinear(p_mid);
+                tr.pos += Vec3::new(v2.x, v2.y, v2.z) * dt_vis;
+                tr.pos.y = tr.pos.y.max(0.06);
+
+                // Cap nhat mang 5 diem đuôi uon cong muot
+                for k in 0..4 {
+                    tr.trail[k] = tr.trail[k + 1];
+                }
+                tr.trail[4] = tr.pos;
+
+                let hit_wall = sim
+                    .world
+                    .cfd
+                    .is_solid_at(vector![tr.pos.x, tr.pos.y, tr.pos.z]);
+                let out = hit_wall
+                    || tr.pos.x < dmin.x + 0.1
+                    || tr.pos.x > dmax.x - 0.1
+                    || tr.pos.y > dmax.y - 0.1
+                    || tr.pos.z < dmin.z + 0.1
+                    || tr.pos.z > dmax.z - 0.1;
+                if tr.age >= tr.max_age || out {
+                    *tr = spawn_tracer(&mut rng, &sim.world.room);
+                }
+            }
+            sim.room_tracers = tracers;
+            sim.tracer_rng = rng;
+        }
+    }
+}
+
+/// Dong bo vat lieu san 3D va mat nuoc trong suot ngay lap tuc khi nguoi dung doi loai dia hinh
+pub fn sync_ground_surface_visuals_system(
+    sim: NonSend<SimState>,
+    mut assets: ResMut<SceneAssets>,
+    mut floor_q: Query<&mut Handle<StandardMaterial>, With<GroundFloorEntity>>,
+    mut water_q: Query<
+        (&mut Transform, &mut Visibility),
+        (With<ShallowWaterSurfaceEntity>, Without<GroundFloorEntity>),
+    >,
+) {
+    if sim.ground_surface != assets.last_ground_surface {
+        let new_mat = match sim.ground_surface {
+            GroundSurface::Concrete => assets.floor_concrete_mat.clone(),
+            GroundSurface::ShallowWater => assets.floor_water_bed_mat.clone(),
+            GroundSurface::SlipperyIce => assets.floor_ice_mat.clone(),
+            GroundSurface::GrassTurf => assets.floor_grass_mat.clone(),
+            GroundSurface::SandMud => assets.floor_sand_mat.clone(),
+            GroundSurface::WetAsphalt => assets.floor_wet_asphalt_mat.clone(),
+        };
+        for mut mat_handle in floor_q.iter_mut() {
+            *mat_handle = new_mat.clone();
+        }
+        assets.last_ground_surface = sim.ground_surface;
+    }
+
+    let depth = sim.ground_surface.spec().water_depth_m;
+    for (mut tf, mut vis) in water_q.iter_mut() {
+        if depth > 0.0 {
+            *vis = Visibility::Visible;
+            let bob = (sim.world.time * 2.6).sin() * 0.004;
+            tf.translation.y = depth + bob;
+        } else {
+            *vis = Visibility::Hidden;
+        }
+    }
+}
+
+/// Chuyen nhiet do kim loai (K) sang mau phat sang vat den (Blackbody Glow: 650K do tham -> 1100K cam -> 1600K vang trang!)
+fn blackbody_emissive(temp_k: f32) -> (Color, LinearRgba) {
+    let t = ((temp_k - 550.0) / 1150.0).clamp(0.0, 1.0);
+    if t <= 0.01 {
+        return (Color::srgb(0.22, 0.24, 0.28), LinearRgba::BLACK);
+    }
+    let r = (0.35 + 0.65 * t.powf(0.5)).clamp(0.0, 1.0);
+    let g = (0.12 + 0.82 * t.powf(1.35)).clamp(0.0, 1.0);
+    let b = (0.08 + 0.70 * t.powf(2.6)).clamp(0.0, 1.0);
+    let intensity = 4.2 * t * t;
+    (
+        Color::srgb(r, g, b),
+        LinearRgba::new(r * intensity, g * intensity * 0.72, b * intensity * 0.40, 1.0),
+    )
+}
+
+/// Dong bo phat sang nhiet vat den (Blackbody Glow) tren Loa phut De Laval & Mui chop Ten lua!
+pub fn sync_thermo_visuals_system(
+    sim: NonSend<SimState>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    nozzle_q: Query<&Handle<StandardMaterial>, With<RocketNozzleThermalEntity>>,
+    nose_q: Query<
+        &Handle<StandardMaterial>,
+        (With<RocketNoseThermalEntity>, Without<RocketNozzleThermalEntity>),
+    >,
+) {
+    let th = &sim.world.thermo;
+    let glow_on = th.enabled && th.show_thermal_glow;
+
+    for mat_h in nozzle_q.iter() {
+        if let Some(mat) = materials.get_mut(mat_h) {
+            if glow_on {
+                let (base, em) = blackbody_emissive(th.nozzle_wall_temp_k);
+                mat.base_color = base;
+                mat.emissive = em;
+            } else {
+                mat.base_color = Color::srgb(0.22, 0.24, 0.28);
+                mat.emissive = LinearRgba::BLACK;
+            }
+        }
+    }
+
+    for mat_h in nose_q.iter() {
+        if let Some(mat) = materials.get_mut(mat_h) {
+            if glow_on && th.nose_temp_k > 420.0 {
+                let (base, em) = blackbody_emissive(th.nose_temp_k);
+                mat.base_color = base;
+                mat.emissive = em;
+            } else {
+                mat.base_color = Color::srgb(0.86, 0.88, 0.92);
+                mat.emissive = LinearRgba::BLACK;
+            }
+        }
+    }
+}
+
+/// Bang mau 5 nac khoa hoc (0..1 -> [R, G, B, A] u8) cho Mat cat Heatmap CFD 2D lien tuc
+fn heatmap_5stop_rgba(t_in: f32, alpha_u8: u8) -> [u8; 4] {
+    let t = t_in.clamp(0.0, 1.0);
+    let (r, g, b) = if t < 0.25 {
+        let u = t / 0.25;
+        (0.07 + 0.05 * u, 0.22 + 0.56 * u, 0.95)
+    } else if t < 0.50 {
+        let u = (t - 0.25) / 0.25;
+        (0.12 + 0.14 * u, 0.78 + 0.16 * u, 0.95 - 0.55 * u)
+    } else if t < 0.75 {
+        let u = (t - 0.50) / 0.25;
+        (0.26 + 0.72 * u, 0.94 - 0.12 * u, 0.40 - 0.28 * u)
+    } else {
+        let u = (t - 0.75) / 0.25;
+        (0.98, 0.82 - 0.64 * u, 0.12 - 0.06 * u)
+    };
+    [
+        (r * 255.0).clamp(0.0, 255.0) as u8,
+        (g * 255.0).clamp(0.0, 255.0) as u8,
+        (b * 255.0).clamp(0.0, 255.0) as u8,
+        alpha_u8,
+    ]
+}
+
+/// Cap nhat Mat cat Heatmap CFD 2D lien tuc (Texture 64x48 RGBA8) & doc gia tri Dau do diem 3D moi frame!
+pub fn sync_room_heatmap_and_probes_system(
+    mut sim: NonSendMut<SimState>,
+    assets: Res<SceneAssets>,
+    mut images: ResMut<Assets<Image>>,
+    mut hm_q: Query<(&mut Transform, &mut Visibility), With<RoomHeatmapPlaneEntity>>,
+) {
+    // 1. Cap nhat Dau do diem 3D tu luoi CFD
+    sim.update_air_probes();
+
+    // 2. Cap nhat Mat cat Heatmap 2D lien tuc trong Phong
+    let show = sim.world.room.enabled
+        && sim.world.cfd.enabled
+        && !sim.is_vacuum
+        && sim.room_heatmap_field != CfdHeatmapField::Off;
+
+    for (mut tf, mut vis) in hm_q.iter_mut() {
+        if !show {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Visible;
+        let rm = &sim.world.room;
+        if sim.room_heatmap_vertical {
+            // Mat cat DUNG X-Y qua giua phong (z = center_z)
+            tf.translation = Vec3::new(rm.center_x, rm.height_y * 0.5, rm.center_z);
+            tf.rotation = Quat::from_rotation_x(FRAC_PI_2);
+            tf.scale = Vec3::new(rm.length_x, 1.0, rm.height_y);
+        } else {
+            // Mat cat NGANG X-Z tai do cao room_slice_y_m
+            let sy = sim.room_slice_y_m.clamp(0.15, (rm.height_y - 0.12).max(0.4));
+            tf.translation = Vec3::new(rm.center_x, sy, rm.center_z);
+            tf.rotation = Quat::IDENTITY;
+            tf.scale = Vec3::new(rm.length_x, 1.0, rm.width_z);
+        }
+    }
+
+    if !show {
+        return;
+    }
+
+    let Some(img) = images.get_mut(&assets.heatmap_image) else {
+        return;
+    };
+    let w = img.width() as usize;
+    let h = img.height() as usize;
+    if img.data.len() != w * h * 4 {
+        return;
+    }
+
+    let rm = &sim.world.room;
+    let x0 = rm.min_x();
+    let z0 = rm.min_z();
+    let lx = rm.length_x;
+    let wz = rm.width_z;
+    let hy = rm.height_y;
+    let sy = sim.room_slice_y_m.clamp(0.15, (hy - 0.12).max(0.4));
+    let field = sim.room_heatmap_field;
+    let vertical = sim.room_heatmap_vertical;
+
+    let speed_ref = (rm.metrics.max_speed_mps * 0.85).clamp(1.6, 3.6);
+    let mut t_lo = rm.outdoor_temp_c.min(rm.indoor_init_temp_c).min(rm.metrics.min_temp_c);
+    let mut t_hi = rm.outdoor_temp_c.max(rm.indoor_init_temp_c).max(rm.metrics.max_temp_c);
+    for f in &rm.fans {
+        if f.enabled && f.kind == FanKind::AirConditioner {
+            t_lo = t_lo.min(f.set_temp_c);
+            t_hi = t_hi.max(f.set_temp_c);
+        }
+    }
+    if t_hi - t_lo < 6.0 {
+        let mid = 0.5 * (t_lo + t_hi);
+        t_lo = mid - 3.0;
+        t_hi = mid + 3.0;
+    }
+    let rho_ref = crate::physics::solvers::cfd_grid::moist_air_density(
+        rm.outdoor_temp_c,
+        rm.outdoor_rh_pct,
+        crate::physics::solvers::cfd_grid::P_ATM_STANDARD_PA,
+    );
+
+    for py in 0..h {
+        let v_frac = (py as f32 + 0.5) / h as f32;
+        for px in 0..w {
+            let u_frac = (px as f32 + 0.5) / w as f32;
+            let pos = if vertical {
+                vector![x0 + u_frac * lx, (1.0 - v_frac) * hy, rm.center_z]
+            } else {
+                vector![x0 + u_frac * lx, sy, z0 + v_frac * wz]
+            };
+            let idx = (py * w + px) * 4;
+            if sim.world.cfd.is_solid_at(pos) {
+                img.data[idx] = 28;
+                img.data[idx + 1] = 34;
+                img.data[idx + 2] = 44;
+                img.data[idx + 3] = 90;
+                continue;
+            }
+            let norm = match field {
+                CfdHeatmapField::Temperature => {
+                    let tc = sim.world.cfd.sample_temperature_trilinear(pos);
+                    (tc - t_lo) / (t_hi - t_lo).max(4.0)
+                }
+                CfdHeatmapField::Speed => {
+                    let sp = sim
+                        .world
+                        .cfd
+                        .sample_velocity_trilinear(pos)
+                        .map(|v| v.norm())
+                        .unwrap_or(0.0);
+                    sp / speed_ref
+                }
+                CfdHeatmapField::Pressure => {
+                    let dp = sim.world.cfd.sample_gauge_pressure_pa(pos, rho_ref);
+                    // -4 Pa (ap am xanh) .. 0 Pa (xanh la) .. +4 Pa (ap duong do)
+                    (dp + 4.0) / 8.0
+                }
+                CfdHeatmapField::Humidity => {
+                    let rh = sim.world.cfd.sample_humidity_trilinear(pos);
+                    (rh - 25.0) / 65.0
+                }
+                CfdHeatmapField::Vorticity => {
+                    let vor = sim.world.cfd.sample_vorticity_mag(pos);
+                    vor / 8.0
+                }
+                CfdHeatmapField::Off => 0.0,
+            };
+            let rgba = heatmap_5stop_rgba(norm, 185);
+            img.data[idx] = rgba[0];
+            img.data[idx + 1] = rgba[1];
+            img.data[idx + 2] = rgba[2];
+            img.data[idx + 3] = rgba[3];
         }
     }
 }

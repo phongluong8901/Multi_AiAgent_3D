@@ -455,9 +455,7 @@ export const englishCoachModalHtml = `
               <select id="eng-gr-cat-select" class="dash-select eng-gr-side-select" aria-label="Lọc chuyên mục ngữ pháp"></select>
               <select id="eng-gr-level-select" class="dash-select eng-gr-side-select eng-gr-lvl-select" aria-label="Lọc cấp độ CEFR">
                 <option value="all">Mọi cấp</option>
-                <option value="A1-A2">A1–A2</option>
-                <option value="B1-B2">B1–B2</option>
-                <option value="C1-C2">C1–C2</option>
+                <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option><option value="A1-A2">A1–A2</option><option value="B1-B2">B1–B2</option><option value="C1-C2">C1–C2</option>
               </select>
             </div>
             <div class="eng-gr-side-meta">
@@ -552,9 +550,7 @@ export const englishCoachModalHtml = `
         <span style="font-size: 11px; font-weight: 700; opacity: 0.75;">Lọc đề Ngữ pháp:</span>
         <select id="eng-quiz-gr-level" class="dash-select" title="Lọc cấp độ CEFR">
           <option value="all">Mọi cấp (A1-C2)</option>
-          <option value="A1-A2">A1-A2 Cơ bản</option>
-          <option value="B1-B2">B1-B2 Trung cấp / THPT QG</option>
-          <option value="C1-C2">C1-C2 Nâng cao / IELTS</option>
+          <option>A1</option><option>A2</option><option>B1</option><option>B2</option><option>C1</option><option>C2</option><option value="A1-A2">A1–A2</option><option value="B1-B2">B1–B2</option><option value="C1-C2">C1–C2</option>
         </select>
         <select id="eng-quiz-gr-cat" class="dash-select" title="Lọc chuyên mục ngữ pháp">
           <option value="all">Tất cả 12 chuyên mục</option>

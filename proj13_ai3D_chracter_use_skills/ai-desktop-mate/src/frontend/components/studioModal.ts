@@ -352,7 +352,7 @@ export const studioModalHtml = `
           </div>
 
           <div class="stg-ai-model-row">
-            <input id="input-9router-model" class="studio-input" type="text" value="gemini-3.5-flash" placeholder="Tên model ưu tiên cho key này..." />
+            <input id="input-9router-model" class="studio-input" type="text" value="gemini-3.6-flash" placeholder="Tên model ưu tiên cho key này..." />
             <input id="input-9router-label" class="studio-input" type="text" placeholder="Nhãn (tùy chọn)" />
           </div>
 
@@ -423,12 +423,12 @@ export const studioModalHtml = `
           <div class="url-row" style="margin-bottom: 6px;">
             <input id="input-gemini-key" class="studio-input" type="password" placeholder="Gemini API Key (đọc &amp; lưu trực tiếp tại file .env)" />
             <button id="btn-toggle-gemini-key" class="action-btn" type="button" style="padding: 5px 8px; font-size: 10.5px; flex-shrink: 0;">Hiện Key</button>
-            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.5-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.5-flash)" />
+            <input id="input-gemini-model" class="studio-input" type="text" value="gemini-3.6-flash" style="max-width: 125px;" title="Tên model Gemini (vd: gemini-3.6-flash)" />
           </div>
           <div class="studio-chip-group">
-            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash">gemini-3.5-flash</button>
-            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-flash">gemini-2.5-flash</button>
-            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-2.5-pro">gemini-2.5-pro</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.6-flash">gemini-3.6-flash</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.5-flash-lite">gemini-3.5-flash-lite</button>
+            <button class="chat-chip gemini-preset-chip" type="button" data-model="gemini-3.8-flash">gemini-3.8-flash</button>
           </div>
         </details>
       </div>

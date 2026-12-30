@@ -1,4 +1,5 @@
-import { extensions } from './grammarDepth';
+import {registerContexts} from './rowContexts';
+import { extensions, furtherPairs } from './grammarDepth';
 import { comparisons, comparisonDrills, vocabularyLessons } from './usageContrasts';
 import { soundChecks } from './soundContrasts';
 import { appliedLessons } from '../englishPaths';
@@ -52,8 +53,14 @@ export const ENGLISH_GRAMMAR_LESSONS: GrammarLessonItem[] = RAW_GRAMMAR_LESSONS.
       extra.push({prompt,options:[correct,wrong],answerIndex:0,explanationVi});
     }
   }
+  for(const pair of registerContexts(lesson)){
+    furtherPairs.push({...pair,id:lesson.id,category:lesson.category,name:pair.scope});
+  }
   const pair=comparisons.get(lesson.id);
   if(pair) extra.push(...comparisonDrills(pair));
+  if (lesson.id.startsWith('core-')) {
+    for(const item of furtherPairs.filter(p=>p.id===lesson.id))extra.push(...comparisonDrills({...item,scope:item.name}));
+  }
   if (!extra.length) return lesson;
   return {
     ...lesson,

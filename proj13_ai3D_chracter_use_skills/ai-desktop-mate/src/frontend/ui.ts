@@ -1408,13 +1408,12 @@ export function appendStreamMessage(token: string) {
 }
 
 export function setStreamSpeechText(text: string, compactText = text) {
+  // The provider already streams text. Reserve the typewriter for local speech.
   typewriterTarget = compactText;
-  if (typewriterIndex > compactText.length) {
-    typewriterIndex = compactText.length;
-    typewriterAcc = typewriterIndex;
-  }
+  typewriterIndex = compactText.length;
+  typewriterAcc = typewriterIndex;
   if (bubbleContent) {
-    updateCompactReply(bubbleContent, typewriterTarget.slice(0, typewriterIndex));
+    updateCompactReply(bubbleContent, compactText);
   }
   window.dispatchEvent(
     new CustomEvent('duck-ws-stream-chunk', { detail: { text } })
@@ -2343,7 +2342,7 @@ async function loadStudioConfigFromSqlite() {
     }
     if (cfg.gemini_model) {
       setGeminiModel(cfg.gemini_model);
-      if (inputGeminiModel) inputGeminiModel.value = cfg.gemini_model;
+      if (inputGeminiModel) inputGeminiModel.value = geminiModel;
     }
     if (cfg.llm_route_mode) {
       setLlmRouteMode(cfg.llm_route_mode as LlmRouteMode);
@@ -7971,6 +7970,12 @@ export function initUi() {
     makeDialogDraggable,
   };
 
+  // Keep the reader lazy unless a previously requested translation needs to resume.
+  if (Object.keys(localStorage).some(key => key.startsWith('mate_book_job_v1:') &&
+      localStorage.getItem(key)?.endsWith(':running'))) {
+    void ensureBookStudioUi();
+  }
+
   const bindDialogDrag = (
     el: HTMLElement | null,
     handleSelector = '.panel-header',
@@ -10764,3 +10769,4 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     setPosIfChanged(rightActionPanel, rightX, rightY);
   }
 }
+     

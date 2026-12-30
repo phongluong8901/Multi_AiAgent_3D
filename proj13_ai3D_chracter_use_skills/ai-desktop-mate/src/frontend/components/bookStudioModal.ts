@@ -195,7 +195,8 @@ export const bookStudioModalHtml = `
             <h2 class="bk-panel-title">Kho Sách Mở Trực Tuyến (Giáo Trình VN &amp; Quốc Tế Tự Dịch)</h2>
             <p class="bk-panel-sub">Kho học liệu &amp; sách mở Tiếng Việt từ Wikibooks VI, VOER (Giáo trình đại học mở VN), Wikisource VI và Internet Archive Việt — cộng thêm 70.000+ sách kinh điển Gutenberg tự động dịch Tiếng Việt và lưu offline vào máy.</p>
             <div class="bk-provider-row" role="group" aria-label="Chọn thư viện trực tuyến">
-              <button class="bk-chip active" type="button" data-bk-provider="wikibooks">Wikibooks Tiếng Việt</button>
+              <button class="bk-chip active" type="button" data-bk-provider="vi">Tất cả nguồn Việt</button>
+              <button class="bk-chip" type="button" data-bk-provider="wikibooks">Wikibooks Tiếng Việt</button>
               <button class="bk-chip" type="button" data-bk-provider="voer">VOER Giáo Trình VN</button>
               <button class="bk-chip" type="button" data-bk-provider="wikisource">Wikisource Tiếng Việt</button>
               <button class="bk-chip" type="button" data-bk-provider="archive_vi">Sách &amp; Audio Việt (Archive)</button>
@@ -207,6 +208,9 @@ export const bookStudioModalHtml = `
               <button id="btn-bk-online-search" class="bk-btn-primary" type="button">Tìm Sách</button>
             </div>
             <div class="bk-provider-row" style="margin-top: 8px;" aria-label="Gợi ý tìm nhanh sách Tiếng Việt">
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Truyện Kiều">Truyện Kiều</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Truyện cổ tích">Cổ tích</button>
+              <button class="bk-pill-btn" type="button" data-bk-quick-q="Văn học Việt Nam">Văn học Việt</button>
               <button class="bk-pill-btn" type="button" data-bk-quick-q="Kinh tế học">Kinh tế học</button>
               <button class="bk-pill-btn" type="button" data-bk-quick-q="Quản trị kinh doanh">Quản trị kinh doanh</button>
               <button class="bk-pill-btn" type="button" data-bk-quick-q="Marketing">Marketing</button>
@@ -242,6 +246,19 @@ export const bookStudioModalHtml = `
             <button id="btn-bk-pick-file" class="bk-btn-primary" type="button">Chọn File Sách</button>
           </div>
           <div id="bk-import-status" class="bk-status-line"></div>
+          <div class="bk-library-filters">
+            <select id="bk-lib-lang" class="bk-select" aria-label="Ngôn ngữ">
+              <option value="">Mọi ngôn ngữ</option><option value="vi">Tiếng Việt</option><option value="en">Tiếng Anh</option>
+            </select>
+            <select id="bk-lib-genre" class="bk-select" aria-label="Thể loại"><option value="">Mọi thể loại</option></select>
+            <input id="bk-lib-author" class="bk-input" type="search" aria-label="Tên tác giả" placeholder="Tìm tác giả, tên sách…" />
+            <select id="bk-lib-length" class="bk-select" aria-label="Độ dài">
+              <option value="">Mọi độ dài</option><option value="short">Dưới 5.000 từ</option>
+              <option value="medium">5.000 đến dưới 30.000 từ</option><option value="long">Từ 30.000 từ</option>
+            </select>
+            <button type="button" class="bk-btn-subtle" id="bk-lib-clear">Xóa lọc</button>
+          </div>
+          <div class="bk-status-line" id="bk-lib-total" aria-live="polite"></div>
           <div id="bk-library-list" class="bk-cards-grid"></div>
         </div>
 
@@ -253,6 +270,10 @@ export const bookStudioModalHtml = `
               <p id="bk-notes-count" class="bk-panel-sub">0 trích dẫn đã lưu</p>
             </div>
             <button id="btn-bk-export-notes" class="bk-btn-subtle" type="button" title="Sao chép toàn bộ trích dẫn ra Clipboard">Sao chép tất cả</button>
+          </div>
+          <div class="bk-search-row">
+            <input class="bk-input" id="bk-note-search" type="search" placeholder="Tìm sách, chương, trích dẫn, ghi chú..." aria-label="Tìm trong trích dẫn và ghi chú" />
+            <button type="button" class="bk-btn-subtle" id="bk-review-notes" aria-pressed="false">Tự ôn</button>
           </div>
           <div id="bk-notes-list" class="bk-notes-grid"></div>
         </div>
@@ -300,6 +321,7 @@ export const bookStudioModalHtml = `
                   <option value="ai">Văn Phong Sách (AI)</option>
                 </select>
                 <button id="btn-bk-translate-ch" class="bk-btn-subtle" type="button" title="Dịch ngay toàn bộ chương hiện tại theo chế độ đang chọn và lưu offline">Dịch Chương</button>
+                <button id="btn-bk-export-epub" class="bk-btn-subtle" type="button" title="Xuất bản gốc và bản dịch Việt theo từng đoạn">EPUB song ngữ</button>
                 <button id="btn-bk-translate-book" class="bk-btn-subtle" type="button" style="display: none;" title="Dịch sẵn &amp; lưu offline cả cuốn sách sang Tiếng Việt vào máy để đọc tức thì">Dịch Cả Sách</button>
                 <button id="btn-bk-build-chapter-mp3" class="bk-btn-subtle" type="button" title="Ghép cả chương thành 1 file MP3 lưu offline trong máy — phát 0ms, tua mượt không khựng giữa đoạn">Tạo MP3 Chương</button>
                 <button id="btn-bk-piper-setup" class="bk-btn-subtle" type="button" title="Cài bộ đọc dự phòng Piper ONNX chạy thẳng trên CPU (0ms, không cần mạng, ~85MB)">Cài Piper 0ms</button>
