@@ -1,3 +1,4 @@
+import { PACK_TILT } from '../physics/flightResponse';
 import * as THREE from 'three';
 import { appState } from '../core/state';
 import type { AccessorySlot, AccessoryType, AutoBehaviorKey, FaceExpression } from '../core/types';
@@ -2758,6 +2759,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
   } else if (type === 'rain_umbrella') {
     // Dù Cứu Hộ Hàng Không 12 Múi chuẩn vật lý mô phỏng từ physics_core_3d (radius_m = 0.58m, 12 dây Kevlar)
     const chute = createPhysicsCoreParachuteParts(topPos);
+    chute.visible = false;
     umbrellaGroup = chute;
     group.add(chute);
   } else if (type === 'winter_beanie') {
@@ -3433,15 +3435,19 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     const targetDeploy =
       st === 'PARACHUTING'
         ? Math.max(0.18, liveDyn.parachuteDeployFrac)
-        : st === 'FALLING'
+        : st === 'FALLING' && !appState.throwLandingPending
           ? Math.max(0.12, liveDyn.parachuteDeployFrac)
-          : 0.48;
-    parachuteDeployProgress += (targetDeploy - parachuteDeployProgress) * -Math.expm1(-delta * 8.5);
+          : 0;
+    const retracting = targetDeploy === 0;
+    parachuteDeployProgress += (targetDeploy - parachuteDeployProgress) *
+      -Math.expm1(-delta * (retracting ? 24 : 12));
+    umbrellaGroup.visible = !retracting || parachuteDeployProgress > 0.015;
     const rScale = Math.max(0.45, Math.min(1.85, physTuning.parachuteRadiusM / 0.58));
     const breath = 1.0 + 0.022 * Math.sin(elapsed * 4.5) * parachuteDeployProgress;
     const inflateXZ = (0.22 + 0.78 * Math.pow(parachuteDeployProgress, 0.85)) * rScale * breath;
     const inflateY = (0.36 + 0.64 * Math.min(1, parachuteDeployProgress * 1.35)) * rScale;
-    umbrellaGroup.scale.set(inflateXZ, inflateY, inflateXZ);
+    const fold = retracting ? Math.min(1, parachuteDeployProgress * 3) : 1;
+    umbrellaGroup.scale.set(inflateXZ * fold, inflateY * fold, inflateXZ * fold);
 
     const windTiltZ =
       st === 'PARACHUTING'
@@ -3455,18 +3461,8 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       Math.cos(elapsed * (swaySpeed * 0.82)) * (swayAmp * 0.65);
   }
   if (bambooCopterBladeGroup) {
-    const activeRpm = Math.max(appState.drive.rpm, st === 'FLYING_ROCKET' ? 0.78 : 0);
-    const rpmRatio = physTuning.copterMaxRpm / 8500;
-    const spinSpeed =
-      (st === 'PARACHUTING'
-        ? 4 + 60 * appState.drive.rpm
-        : activeRpm > 0.08
-          ? 6 + 52 * activeRpm
-          : isAirborneFlight
-            ? 30.0
-            : isActiveGround
-              ? 14.0
-              : 4.5 + appState.rhythmIntensity * 12) * rpmRatio;
+    const rpm = appState.throwLandingPending ? 0 : liveDyn.copterRpm;
+    const spinSpeed = rpm * Math.PI / 30;
     bambooCopterBladeGroup.rotation.y += delta * spinSpeed;
     // Tỷ lệ bán kính cánh quạt thực từ physics_core_3d (rotor_radius_m = 0.145m -> sải cánh chuẩn vật lý!)
     const rotorVisScale = Math.max(0.85, Math.min(3.5, physTuning.copterRotorRadiusM / 0.045));
@@ -3478,16 +3474,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     }
     if (bambooCopterBlurDisc) {
       const mat = bambooCopterBlurDisc.material as THREE.MeshBasicMaterial;
-      const targetOpacity =
-        st === 'PARACHUTING'
-          ? 0.55 * appState.drive.rpm
-          : activeRpm > 0.08
-            ? 0.45 * activeRpm
-            : isAirborneFlight
-              ? 0.28
-              : isActiveGround
-                ? 0.1
-                : 0.0;
+      const targetOpacity = rpm > 1200 ? Math.min(0.55, 0.55 * rpm / physTuning.copterMaxRpm) : 0;
       mat.opacity += (targetOpacity - mat.opacity) * -Math.expm1(-delta * 10);
     }
   }
@@ -3536,7 +3523,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
 
     // Cánh BDX ôm sát 2 bên sườn thân vịt (trục cánh hướng dọc -Y khi đứng, xòe ngang ra ngoài ±1.35 rad khi bay hoặc chạy đà patin!)
     const groundWingDeploy = appState.drive.wingLoad > 0.15 ? Math.min(0.92, appState.drive.wingLoad) : 0;
-    const targetDeploy =
+    const targetDeploy = appState.throwLandingPending ? 0 :
       st === 'PARACHUTING' || st === 'FLYING_ROCKET'
         ? 1.0
         : isAirborneFlight
@@ -3562,14 +3549,16 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       miniWingRightOuterGroup.scale.set(1.0, extScaleY, 0.96 + miniWingDeployProgress * 0.16);
     }
 
-    if (st === 'PARACHUTING' || groundWingDeploy > 0.15) {
+    if (!appState.throwLandingPending && (st === 'PARACHUTING' || groundWingDeploy > 0.15)) {
       // Xòe ngang hai cánh rộng sang hai bên và vỗ lên/xuống mạnh mẽ (trục Z từ cánh ôm sườn -> ngang ~1.35 rad!)
       // Dùng cùng pha với lực nâng, kể cả lúc chạy đà patin chuẩn bị cất cánh!
       const { phase, wingLoad } = appState.drive;
       const flap = Math.sin(phase);
       const sweep = Math.cos(phase);
-      const outerLag = Math.sin(phase - 0.8);
-      const span = 0.22 + miniWingDeployProgress * (1.1 + flap * (0.26 + 0.37 * wingLoad));
+
+      // Studio wing angles: 85 degrees open, 14 degrees dihedral, 40 degrees stroke.
+      const span = THREE.MathUtils.degToRad(12 + miniWingDeployProgress *
+        (87 + flap * 40 * Math.min(1, wingLoad)));
       miniWingLeftGroup.rotation.z = -span;
       miniWingRightGroup.rotation.z = span;
       miniWingLeftGroup.rotation.y = sweep * 0.16;
@@ -3577,14 +3566,14 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       miniWingLeftGroup.rotation.x = 0.08 + flap * 0.12;
       miniWingRightGroup.rotation.x = 0.08 + flap * 0.12;
       if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
-        const foldWrist = liveDyn.wingOuterFoldRad > 0.02 ? liveDyn.wingOuterFoldRad : Math.abs(outerLag) * 0.28;
-        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.26 + foldWrist * 0.45);
-        miniWingRightOuterGroup.rotation.z = outerLag * 0.26 + foldWrist * 0.45;
+        const foldWrist = (1 - miniWingDeployProgress) * 0.28 + liveDyn.wingOuterFoldRad;
+        miniWingLeftOuterGroup.rotation.z = -foldWrist;
+        miniWingRightOuterGroup.rotation.z = foldWrist;
       }
       if (miniWingLedMat) {
         miniWingLedMat.color.setHex(flap > 0 ? 0x7dd3fc : 0x38bdf8);
       }
-    } else if (isAirborneFlight) {
+    } else if (isAirborneFlight && !appState.throwLandingPending) {
       const flap = Math.sin(elapsed * 18.0);
       const outerLag = Math.sin(elapsed * 18.0 - 0.7);
       miniWingLeftGroup.rotation.z = -(1.1 + flap * 0.42);
@@ -3648,7 +3637,8 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
         : st === 'FLYING_ROCKET'
           ? appState.thrusterThrottle
           : 0;
-    const isThrusting = thrustLevel > 0.06 || st === 'PARACHUTING' || st === 'FLYING_ROCKET';
+    const exhaust = st === 'PARACHUTING'
+      ? Math.max(liveDyn.thrusterThrottles[2], liveDyn.thrusterThrottles[3]) : thrustLevel;
     const targetTilt =
       thrustLevel > 0.06
         ? Math.min(1, Math.max(0.52, appState.drive.pitch / 0.85))
@@ -3658,14 +3648,15 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     jp.tiltProgress += (targetTilt - jp.tiltProgress) * -Math.expm1(-delta * 10);
 
     // Gập nghiêng 2 ống tên lửa ra sau khi đánh lửa để phụt đẩy ngang/chéo chuẩn vật lý!
-    const podPitch = 0.12 + jp.tiltProgress * 0.88;
-    const microShake = isThrusting ? Math.sin(elapsed * 52.0) * 0.045 : 0;
+    const podPitch = st === 'PARACHUTING' && appState.hasBootThrusters()
+      ? PACK_TILT : 0.12 + jp.tiltProgress * 0.88;
+    const microShake = Math.sin(elapsed * 52.0) * 0.025 * Math.min(1, exhaust);
     jp.leftPod.rotation.x = podPitch + microShake;
     jp.rightPod.rotation.x = podPitch - microShake;
 
     const flkA = 0.85 + Math.sin(elapsed * 62.0) * 0.2 + Math.cos(elapsed * 39.0) * 0.1;
     const flkB = 0.85 + Math.cos(elapsed * 68.0) * 0.2 + Math.sin(elapsed * 43.0) * 0.1;
-    const active = thrustLevel > 0.06;
+    const active = exhaust > 0.06;
 
     jp.flames.forEach((f, idx) => {
       const flk = idx === 0 ? flkA : flkB;
@@ -3683,7 +3674,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
         f.outerFlame.scale.set(radScale, lenScale, radScale);
         f.innerFlame.scale.set(radScale * 0.88, lenScale * 0.9, radScale * 0.88);
         const outerMat = f.outerFlame.material as THREE.MeshBasicMaterial;
-        outerMat.color.setHex(flk > 0.96 ? 0xfbbf24 : 0xf97316);
+        outerMat.color.setHex(0xf97316).lerp((f.innerFlame.material as THREE.MeshBasicMaterial).color, Math.min(0.65, nozzleTh * flk * 0.45));
       }
     });
     jp.ledMat.color.setHex(active ? 0xfbbf24 : isActiveGround ? 0x38bdf8 : 0x0284c7);

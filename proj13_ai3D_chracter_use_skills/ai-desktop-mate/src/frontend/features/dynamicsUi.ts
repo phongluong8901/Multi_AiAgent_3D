@@ -64,7 +64,7 @@ const FORCE_ENV_PRESETS: ReadonlyArray<ForcePresetDef> = [
 
 type NumericTuningKey = Exclude<
   keyof AccessoryPhysicsTuning,
-  'windDirOverride' | 'finiteResources' | 'pidBalanceEnabled'
+  'windDirOverride' | 'flightDynamics' | 'finiteResources' | 'pidBalanceEnabled'
 >;
 
 interface ForceSliderDef {
@@ -304,6 +304,8 @@ export const dynamicsHtml = `
         <span id="cf-pid-status-badge" class="cf-wind-badge">PID: BẬT</span>
       </div>
       <div class="cf-presets-row">
+        <button type="button" class="cf-pill-btn" data-cf-mission="slow_random">Bay chậm · Tên lửa / Dừng</button>
+        <button type="button" class="cf-pill-btn" data-cf-mission="slow_copter">Bay chậm · Chong chóng / Dừng</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="test_4rockets_pid" title="2 Tên Lửa Chân + 2 Tên Lửa Lưng + PID giữ thăng bằng — thử kéo vịt lệch ra rồi thả để xem tự bay quay về!">Bay 4 Tên Lửa (PID)</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="test_copter_pid" title="Chong chóng đồng trục 2 tầng 8500 RPM + PID giữ thăng bằng — kéo lệch sẽ tự chỉnh quay về!">Bay Chong Chóng (PID)</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="glide_parachute" title="Phóng cao, rơi tự do rồi bung phồng liên tục Dù Hàng Không 12 múi lượn đáp">Thả Dù 12 Múi</button>
@@ -314,6 +316,10 @@ export const dynamicsHtml = `
 
     <div class="cf-res-foot">
       <div style="display: flex; flex-direction: column; gap: 4px;">
+        <label class="cf-check-row">
+          <input id="chk-cf-flight" type="checkbox" checked />
+          <span>MuJoCo &middot; Ph&#7843;n &#7913;ng th&#226;n v&#224; ch&#226;n khi bay (th&#7917; nghi&#7879;m)</span>
+        </label>
         <label class="cf-check-row">
           <input id="chk-cf-pid" type="checkbox" checked />
           <span>PID Cân Bằng &amp; Tự Bay Quay Về Khi Kéo (Attitude + Position PID)</span>
@@ -443,6 +449,8 @@ export function syncCharacterForcesUi(): void {
   const chkFinite = document.getElementById('chk-cf-finite') as HTMLInputElement | null;
   if (chkFinite) chkFinite.checked = t.finiteResources;
 
+  const flight = document.querySelector<HTMLInputElement>('#chk-cf-flight');
+  if (flight) flight.checked = t.flightDynamics;
   const chkPid = document.getElementById('chk-cf-pid') as HTMLInputElement | null;
   if (chkPid) chkPid.checked = t.pidBalanceEnabled;
 
@@ -554,6 +562,9 @@ export function bindDynamics(settings: Dynamics, save: () => void) {
     save();
   });
 
+  document.querySelector<HTMLInputElement>('#chk-cf-flight')?.addEventListener('change', (e) => {
+    updateAccessoryPhysicsTuning({ flightDynamics: (e.target as HTMLInputElement).checked });
+  });
   (document.getElementById('chk-cf-pid') as HTMLInputElement | null)?.addEventListener('change', (e) => {
     updateAccessoryPhysicsTuning({ pidBalanceEnabled: (e.target as HTMLInputElement).checked });
     syncCharacterForcesUi();

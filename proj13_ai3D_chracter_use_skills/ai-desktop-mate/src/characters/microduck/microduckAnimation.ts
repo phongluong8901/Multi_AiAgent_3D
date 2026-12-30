@@ -1,3 +1,5 @@
+import { getFlightPoseInput } from '../../physics/accessoryPhysicsEngine';
+import { flightTargets } from '../../physics/flightResponse';
 import * as THREE from 'three';
 import { appState } from '../../core/state';
 import {
@@ -115,6 +117,23 @@ export function animateMicroDuck(elapsed: number, delta: number, lerpRate: numbe
     wingFlapR = 0.78 + flutter * 0.38;
     tailWagY = Math.sin(elapsed * 20) * 0.32;
     earTwitch = Math.sin(elapsed * 22) * 0.12;
+  } else if (appState.state === 'PARACHUTING') {
+    // Same flight controller as the CAD rig. The lightweight skeleton has mirrored leg axes.
+    const pose = flightTargets(getFlightPoseInput(elapsed, delta));
+    rigHips.position.y = THREE.MathUtils.lerp(rigHips.position.y, 65, smoothMed);
+    lerpRot(rigTorso, 'x', pose.targetPitch, smoothMed);
+    lerpRot(rigTorso, 'z', pose.targetRoll, smoothMed);
+    lerpRot(rigLeftLeg, 'x', -pose.lHipP, smoothFast);
+    lerpRot(rigRightLeg, 'x', pose.rHipP, smoothFast);
+    lerpRot(rigLeftLeg, 'z', pose.lHipRoll, smoothMed);
+    lerpRot(rigRightLeg, 'z', pose.rHipRoll, smoothMed);
+    lerpRot(rigLeftShin, 'x', pose.knee, smoothFast);
+    lerpRot(rigRightShin, 'x', pose.knee, smoothFast);
+    if (duckNodes.feet.length === 2) {
+      lerpRot(duckNodes.feet[0], 'x', -pose.lAnkle, smoothFast);
+      lerpRot(duckNodes.feet[1], 'x', -pose.rAnkle, smoothFast);
+    }
+    targetNeckPitch = -pose.targetPitch * 0.35;
   } else if (appState.state === 'JUMPING' || appState.state === 'FALLING') {
     // Tư thế trên không trung theo vận tốc rơi thực tế (velY < 0: bay lên, velY > 0: rơi xuống)
     const vy = THREE.MathUtils.clamp(appState.velY, -22, 22);

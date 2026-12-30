@@ -1,3 +1,4 @@
+import { PACK_MAX_N, PACK_TILT, type PhysicsCoreFlightPoseInput } from './flightResponse';
 import { appState } from '../core/state';
 import type { AccessoryType } from '../core/types';
 
@@ -227,6 +228,7 @@ export interface AccessoryPhysicsTuning {
   surfaceMu: number; // 0.15 (ice) .. 1.40 (rubber), default 0.85
   windScale: number; // 0.0 .. 2.5 (default 1.0)
   windDirOverride: WindDirectionOverride; // auto (weather API) or 4 screen compass directions
+  flightDynamics: boolean;
   finiteResources: boolean; // Fuel (kg / Isp) & Battery (Wh)
   pidBalanceEnabled: boolean; // Attitude & Position PID balance + return-to-target after drag
 }
@@ -250,6 +252,7 @@ export const DEFAULT_ACCESSORY_PHYSICS_TUNING: AccessoryPhysicsTuning = {
   surfaceMu: 0.85,
   windScale: 1.0,
   windDirOverride: 'auto',
+  flightDynamics: true,
   finiteResources: true,
   pidBalanceEnabled: true,
 };
@@ -287,6 +290,7 @@ function loadTuning(): AccessoryPhysicsTuning {
       windScale: clampNum(p.windScale, 0.0, 2.5, 1.0),
       windDirOverride:
         p.windDirOverride && validDir.has(p.windDirOverride) ? p.windDirOverride : 'auto',
+      flightDynamics: p.flightDynamics !== false,
       finiteResources: p.finiteResources !== false,
       pidBalanceEnabled: p.pidBalanceEnabled !== false,
     };
@@ -364,6 +368,7 @@ export function updateAccessoryPhysicsTuning(
         ? clampNum(partial.windScale, 0.0, 2.5, tuning.windScale)
         : tuning.windScale,
     windDirOverride: partial.windDirOverride ?? tuning.windDirOverride,
+    flightDynamics: partial.flightDynamics ?? tuning.flightDynamics,
     finiteResources:
       partial.finiteResources !== undefined ? Boolean(partial.finiteResources) : tuning.finiteResources,
     pidBalanceEnabled:
@@ -524,6 +529,9 @@ export interface ActivePhysicsSummary {
 
 export type PhysicsFlightMissionId =
   | 'none'
+  | 'slow_random'
+  | 'slow_copter'
+  | 'rescue'
   | 'test_4rockets_pid'
   | 'test_copter_pid'
   | 'glide_parachute'
@@ -539,6 +547,10 @@ export type PhysicsMissionPhase =
   | 'retroburn';
 
 export interface LiveAccessoryDynamicsState {
+  bootLiftN: number;
+  backLiftN: number;
+  rotorLiftN: number;
+  wingLiftN: number;
   backJetThrottle: number;
   bootJetThrottle: number;
   /** Real differential 4-nozzle throttles [bootLeft, bootRight, backLeft, backRight] from PID attitude mixer */
@@ -563,6 +575,7 @@ export interface LiveAccessoryDynamicsState {
   flightLegPitchRad: number;
   flightHipTrimRad: number;
   flightLegRollRad: number;
+  wingPhaseRad: number;
   wingOuterFoldRad: number;
   parachuteDeployFrac: number;
   parachuteCanopyBankRad: number;
@@ -603,6 +616,7 @@ export interface LiveAccessoryDynamicsState {
 const dyn: LiveAccessoryDynamicsState = {
   backJetThrottle: 0,
   bootJetThrottle: 0,
+  bootLiftN: 0, backLiftN: 0, rotorLiftN: 0, wingLiftN: 0,
   thrusterThrottles: [0, 0, 0, 0],
   wingThrottle: 0,
   copterThrottle: 0,
@@ -623,6 +637,7 @@ const dyn: LiveAccessoryDynamicsState = {
   flightLegPitchRad: 0,
   flightHipTrimRad: 0,
   flightLegRollRad: 0,
+  wingPhaseRad: 0,
   wingOuterFoldRad: 0,
   parachuteDeployFrac: 0,
   parachuteCanopyBankRad: 0,
@@ -671,7 +686,7 @@ let pidAltIntegral = 0;
 let pidPosIntegralX = 0;
 let pidPitchIntegral = 0;
 let pidRollIntegral = 0;
-let wingFlapPhaseRad = 0;
+
 let dragSavedAnchorX: number | null = null;
 let dragSavedAnchorY: number | null = null;
 let dragStartedFromPidHover = false;
@@ -697,16 +712,22 @@ export function startAccessoryPhysicsMission(
   dyn.pidErrX = 0;
   dyn.pidErrY = 0;
   dyn.parachuteDeployFrac = 0;
+  dyn.wingPhaseRad = 0;
+  if (mission === 'rescue') {
+    dyn.backJetThrottle = dyn.bootJetThrottle = dyn.copterThrottle = dyn.copterRpm = 0;
+    dyn.thrusterThrottles = [0, 0, 0, 0];
+    dyn.bootLiftN = dyn.backLiftN = dyn.rotorLiftN = dyn.wingLiftN = 0;
+  }
   dyn.fuelDepletedNotified = false;
   dyn.batteryDepletedNotified = false;
 
-  if (mission === 'test_4rockets_pid' || mission === 'test_copter_pid') {
+  if (mission === 'slow_random' || mission === 'slow_copter' || mission === 'test_4rockets_pid' || mission === 'test_copter_pid') {
     dyn.missionPhase = 'takeoff';
     dyn.pidHoldActive = true;
   } else if (mission === 'landing_retroburn') {
     dyn.missionPhase = 'freefall_arm';
     dyn.pidHoldActive = false;
-  } else if (mission === 'glide_parachute' || mission === 'glide_wings') {
+  } else if (mission === 'rescue' || mission === 'glide_parachute' || mission === 'glide_wings') {
     dyn.missionPhase = 'glide';
     dyn.pidHoldActive = false;
   } else {
@@ -717,12 +738,14 @@ export function startAccessoryPhysicsMission(
 }
 
 export function cancelAccessoryPhysicsMission(): void {
+  dyn.parachuteDeployFrac = 0;
   dyn.activeMission = 'none';
   dyn.missionPhase = 'idle';
   dyn.pidHoldActive = false;
   dyn.missionElapsedSec = 0;
   dyn.hoverHoldTimerSec = 0;
   dyn.thrusterThrottles = [0, 0, 0, 0];
+  dragStartedFromPidHover = false;
   resetPidIntegrators();
 }
 
@@ -813,6 +836,21 @@ let lastHudEmitMs = 0;
 
 export function getLiveAccessoryDynamics(): Readonly<LiveAccessoryDynamicsState> {
   return dyn;
+}
+
+export function getFlightPoseInput(elapsedSec: number, deltaSec: number): PhysicsCoreFlightPoseInput {
+  const mode = appState.hasLandingUmbrella() && (dyn.activeMission === 'rescue' || dyn.parachuteDeployFrac > 0.1)
+    ? 'parachute_glide'
+    : appState.hasBootThrusters() || appState.hasBackJetpack()
+      ? 'rocket_pid' : appState.hasBambooCopter() ? 'copter_pid' : 'wing_glide';
+  return {
+    mode, elapsedSec, deltaSec,
+    loads: tuning.flightDynamics ? dyn : undefined,
+    pitchRad: dyn.pitchRad, rollRad: dyn.rollRad,
+    flightLegPitchRad: dyn.flightLegPitchRad, flightHipTrimRad: dyn.flightHipTrimRad,
+    flightLegRollRad: dyn.flightLegRollRad, vxMps: dyn.vxMps, vyMps: dyn.vyMps,
+    parachuteDeployFrac: dyn.parachuteDeployFrac,
+  };
 }
 
 export function refillAccessoryResources(): void {
@@ -1494,6 +1532,13 @@ export function stepGroundAccessoryDynamics(
   };
 }
 
+export function thrownLandingAid(vyPxPerFrame: number, clearancePx: number): 'wings' | 'parachute' | undefined {
+  if (vyPxPerFrame < 0 || clearancePx <= 0) return;
+  if (appState.hasLandingUmbrella() || (tuning.finiteResources && dyn.batteryWh <= 1e-4)) return 'parachute';
+  // A steep or low throw needs a canopy, a shallow throw can glide on the battery.
+  return vyPxPerFrame > 8 || clearancePx < 150 ? 'parachute' : 'wings';
+}
+
 export interface AirborneDynamicsResult {
   vxPxPerFrame: number;
   vyPxPerFrame: number;
@@ -1504,6 +1549,7 @@ export interface AirborneDynamicsResult {
   copterSpinActive: boolean;
   fuelEmpty: boolean;
   batteryEmpty: boolean;
+  landingAid?: 'wings' | 'parachute';
   shouldExitToFreeFall: boolean;
   statusMessage?: string;
 }
@@ -1522,7 +1568,8 @@ export function stepAirborneAccessoryDynamics(
   curVelYPxPerFrame: number,
   altAboveFloorPx: number,
   wallLeft: number,
-  wallRight: number
+  wallRight: number,
+  floorY = appState.posY + altAboveFloorPx
 ): AirborneDynamicsResult {
   const safeDt = Math.min(0.05, Math.max(0.001, dt));
   const altM = Math.max(0.04, altAboveFloorPx / PX_PER_METER);
@@ -1537,8 +1584,10 @@ export function stepAirborneAccessoryDynamics(
   const hasBat = !tuning.finiteResources || dyn.batteryWh > 1e-4;
   const hasParachute = appState.activeHeadAccessory === 'rain_umbrella';
   const bootTotalZ = tuning.bootThrustEachN * 2.0;
-  const backFxMax = ACCESSORY_PHYSICS_SPECS.back_jetpack.thrustXN * tuning.backJetpackScale;
-  const backFzMax = ACCESSORY_PHYSICS_SPECS.back_jetpack.thrustZN * tuning.backJetpackScale;
+  const fourJets = summary.hasBootThrusters && summary.hasBackJetpack;
+  const pack = ACCESSORY_PHYSICS_SPECS.back_jetpack;
+  const backFxMax = (fourJets ? PACK_MAX_N * Math.sin(PACK_TILT) : pack.thrustXN) * tuning.backJetpackScale;
+  const backFzMax = (fourJets ? PACK_MAX_N * Math.cos(PACK_TILT) : pack.thrustZN) * tuning.backJetpackScale;
 
   if (dyn.activeMission !== 'none') {
     dyn.missionElapsedSec += safeDt;
@@ -1555,8 +1604,20 @@ export function stepAirborneAccessoryDynamics(
   let statusMessage: string | undefined;
 
   // 1. REAL PID ALTITUDE + POSITION + ATTITUDE FLIGHT CONTROLLER (exact duck_rocket.rs!)
+  const slow = dyn.activeMission === 'slow_random' || dyn.activeMission === 'slow_copter';
+  const rescue = dyn.activeMission === 'rescue';
+  const waypointPeriod = 2.6;
+  if (slow && Math.floor(dyn.missionElapsedSec / waypointPeriod) >
+      Math.floor((dyn.missionElapsedSec - safeDt) / waypointPeriod)) {
+    const margin = Math.min(100, (wallRight - wallLeft) * 0.25);
+    const direction = appState.posX < (wallLeft + wallRight) / 2 ? 1 : -1;
+    dyn.pidTargetX = Math.max(wallLeft + margin, Math.min(wallRight - margin,
+      appState.posX + direction * (120 + Math.random() * 190)));
+    dyn.pidTargetY = Math.max(160, floorY * (0.33 + Math.random() * 0.38));
+    pidAltIntegral = pidPosIntegralX = 0;
+  }
   const isPidFlight =
-    tuning.pidBalanceEnabled &&
+    (slow || tuning.pidBalanceEnabled) &&
     (dyn.pidHoldActive ||
       dyn.missionPhase === 'takeoff' ||
       dyn.missionPhase === 'hover_pid') &&
@@ -1578,7 +1639,7 @@ export function stepAirborneAccessoryDynamics(
       dyn.hoverHoldTimerSec = 0;
     }
 
-    if (dyn.missionPhase === 'hover_pid') {
+    if (!slow && dyn.missionPhase === 'hover_pid') {
       const distErr = Math.hypot(errXM, errYUpM);
       if (distErr < 0.22) {
         dyn.hoverHoldTimerSec += safeDt;
@@ -1586,8 +1647,8 @@ export function stepAirborneAccessoryDynamics(
         // User just dragged/perturbed it -> let PID fully recover before counting down to landing!
         dyn.hoverHoldTimerSec = Math.max(0, dyn.hoverHoldTimerSec - safeDt * 0.5);
       }
-      // After 11s of stable hover (if undisturbed), transition smoothly into real PID Retro-Burn Landing!
-      if (dyn.activeMission !== 'none' && dyn.hoverHoldTimerSec >= 11.0) {
+      // Unlimited-resource hover tests still need a timed landing.
+      if (!tuning.finiteResources && dyn.activeMission !== 'none' && dyn.hoverHoldTimerSec >= 11.0) {
         dyn.missionPhase = 'retroburn';
         dyn.pidHoldActive = false;
         statusMessage = '[PID HẠ CÁNH] Hoàn tất giữ thăng bằng — chuyển sang đốt hãm hạ cánh êm!';
@@ -1608,21 +1669,24 @@ export function stepAirborneAccessoryDynamics(
       Math.min(7.5, PID_KP_POS * errXM + PID_KI_POS * pidPosIntegralX - PID_KD_POS * vx)
     );
 
+    if (slow) {
+      pidAxDes = 3 * (Math.max(-0.32, Math.min(0.32, errXM)) - vx);
+      pidAyUpDes = 4 * (Math.max(-0.26, Math.min(0.26, errYUpM)) - velYUpMps);
+    }
     // Required total vertical thrust F_z = m * (g + ay_des)
     const fVertReq = Math.max(0, summary.totalMassKg * (tuning.gravityMps2 + pidAyUpDes));
 
     if (summary.hasBootThrusters && hasFuel) {
       // Exact duck_rocket.rs split: boot_thrust_share = 0.72, back_share = 0.28
       const hasBackActive = summary.hasBackJetpack && hasFuel;
-      const bootShare = hasBackActive ? 0.72 : 1.0;
-      const backShare = hasBackActive ? 0.28 : 0.0;
+      // Route any demand above the pack's vertical capacity to the boots.
+      const backShare = hasBackActive ? Math.min(0.28, backFzMax / Math.max(0.001, fVertReq)) : 0;
+      const bootShare = 1 - backShare;
       wantBoot = Math.max(0.08, Math.min(1.0, (fVertReq * bootShare) / Math.max(1.0, bootTotalZ)));
       if (hasBackActive) {
-        // Back thrusters also help push horizontally when target is in facing direction
-        const horizAssist = Math.max(0, Math.min(0.45, (pidAxDes * dir) / Math.max(2.0, backFxMax)));
         wantBack = Math.max(
           0.12,
-          Math.min(1.0, (fVertReq * backShare) / Math.max(1.0, backFzMax) + horizAssist * 0.45)
+          Math.min(1.0, (fVertReq * backShare) / Math.max(1.0, backFzMax))
         );
       }
       // Face toward large horizontal PID target when recovering from a big drag!
@@ -1707,16 +1771,26 @@ export function stepAirborneAccessoryDynamics(
     }
   }
 
+  if (rescue) {
+    wantBoot = wantBack = wantCopter = 0;
+    wantWing = summary.hasWings && hasBat && !hasParachute ? Math.max(0.15, Math.min(1, 0.55 + vy * 0.6)) : 0;
+  }
   // Smooth spool-up lag for all actuators (finite physical inertia!)
   dyn.backJetThrottle = spoolTowards(dyn.backJetThrottle, wantBack, 0.22, safeDt);
   dyn.bootJetThrottle = spoolTowards(dyn.bootJetThrottle, wantBoot, 0.15, safeDt);
   dyn.wingThrottle = spoolTowards(dyn.wingThrottle, wantWing, 0.16, safeDt);
   dyn.copterThrottle = spoolTowards(dyn.copterThrottle, wantCopter, 0.28, safeDt);
-  dyn.copterRpm = dyn.copterThrottle * tuning.copterMaxRpm;
+  if (rescue || !hasFuel || !summary.hasBootThrusters) dyn.bootJetThrottle = 0;
+  if (rescue || !hasFuel || !summary.hasBackJetpack) dyn.backJetThrottle = 0;
+  if (rescue || !hasBat || !summary.hasCopter) dyn.copterThrottle = 0;
+  if (!summary.hasWings || !hasBat || (rescue && hasParachute)) dyn.wingThrottle = 0;
+  // Throttle is the requested fraction of maximum lift. Rotor thrust varies with RPM squared.
+  dyn.copterThrottle = Math.min(1, dyn.copterThrottle);
+  dyn.copterRpm = Math.sqrt(dyn.copterThrottle) * tuning.copterMaxRpm;
 
   // Continuous Parachute Canopy Inflation (0 -> 1 over 0.65s — ZERO fake instant pop!)
-  if (hasParachute && (vy > 0.35 || dyn.activeMission === 'glide_parachute')) {
-    const deployRate = 1.0 / 0.65;
+  if (hasParachute && (rescue || vy > 0.35 || dyn.activeMission === 'glide_parachute')) {
+    const deployRate = 1 / (rescue ? 0.16 : 0.65);
     dyn.parachuteDeployFrac = Math.min(1.0, dyn.parachuteDeployFrac + deployRate * safeDt);
   } else if (!hasParachute) {
     dyn.parachuteDeployFrac = Math.max(0, dyn.parachuteDeployFrac - 3.0 * safeDt);
@@ -1735,10 +1809,7 @@ export function stepAirborneAccessoryDynamics(
     if (emptyNow && !dyn.fuelDepletedNotified) {
       dyn.fuelDepletedNotified = true;
       dyn.pidHoldActive = false;
-      statusMessage =
-        summary.hasElectricLift && hasBat
-          ? '[HẾT XĂNG 250g] Tên lửa ngắt — chuyển sang Cánh / Chong Chóng lượn đáp!'
-          : '[HẾT XĂNG 250g] Tên lửa cạn nhiên liệu — rơi xuống theo trọng lực!';
+      statusMessage = hasBat ? '[HẾT NHIÊN LIỆU] Vỗ cánh hạ cánh.' : '[HẾT PIN] Bung dù hạ cánh.';
     }
   }
 
@@ -1750,15 +1821,13 @@ export function stepAirborneAccessoryDynamics(
       ? Math.max(20, 2 * PI * CQ_PROP * summary.airDensityKgM3 * Math.pow(nRev, 3) * Math.pow(dRotor, 5) * 0.45)
       : 0;
   const wingPowerW = summary.hasWings && dyn.wingThrottle > 0.04 ? 82.0 * Math.pow(dyn.wingThrottle, 1.8) : 0;
-  if (copterPowerW + wingPowerW > 0.5) {
+  dyn.powerWatts = copterPowerW + wingPowerW;
+  if (dyn.powerWatts > 0.5) {
     const batOut = consumeBatteryWh(copterPowerW + wingPowerW, safeDt);
     if (batOut && !dyn.batteryDepletedNotified) {
       dyn.batteryDepletedNotified = true;
       dyn.pidHoldActive = false;
-      statusMessage =
-        summary.hasRocket && hasFuel
-          ? '[CẠN PIN 4.5Wh] Cánh / Chong Chóng hết pin — dùng tên lửa dự phòng!'
-          : '[CẠN PIN 4.5Wh] Hết pin cánh / chong chóng — hạ xuống đất tự sạc!';
+      statusMessage = '[HẾT PIN] Bung dù hạ cánh.';
     }
   }
 
@@ -1779,8 +1848,11 @@ export function stepAirborneAccessoryDynamics(
     : Math.max(-0.26, Math.min(0.44, ((fxBackMag * dir) / fVertEst) * 0.58 + Math.min(0.22, Math.abs(vx) * 0.12) * dir));
 
   // Body pitch (leaning forward into velocity / thrust) & roll (lateral banking)
-  const desiredPitch = Math.max(-0.42, Math.min(0.52, desiredTiltX * dir));
-  const desiredRoll = Math.max(-0.38, Math.min(0.38, -desiredTiltX * 0.58));
+  // MJ pitch is nose-down positive, opposite to Bevy. Counter the pack's forward component at hover.
+  const desiredPitch = fourJets && isPidFlight
+    ? Math.max(-0.46, Math.min(0.46, desiredTiltX * dir - fxBackMag / fVertEst))
+    : Math.max(-0.42, Math.min(0.52, desiredTiltX * dir));
+  const desiredRoll = fourJets || summary.hasCopter ? 0 : Math.max(-0.38, Math.min(0.38, -desiredTiltX * 0.58));
 
   const pitchErr = desiredPitch - dyn.pitchRad;
   const rollErr = desiredRoll - dyn.rollRad;
@@ -1816,7 +1888,10 @@ export function stepAirborneAccessoryDynamics(
   const backR = summary.hasBackJetpack
     ? Math.max(0, Math.min(1.15, dyn.backJetThrottle - diffRollCmd * 0.22 + diffPitchCmd * 0.32))
     : 0;
-  dyn.thrusterThrottles = [bootL, bootR, backL, backR];
+  dyn.thrusterThrottles = [
+    fzBoot > 0 ? bootL : 0, fzBoot > 0 ? bootR : 0,
+    fzBack > 0 ? backL : 0, fzBack > 0 ? backR : 0,
+  ];
 
   // Exact 10-DOF Leg TVC & Parachute Steering Joint Targets from duck_rocket.rs!
   const targetLegPitch =
@@ -1825,9 +1900,11 @@ export function stepAirborneAccessoryDynamics(
       : 0;
   const targetHipTrim = hasParachute && dyn.parachuteDeployFrac > 0.12
     ? Math.max(-0.35, Math.min(0.65, 0.34 + Math.min(0.28, Math.abs(vx) * 0.18) + (altM < 0.45 ? 0.24 : 0)))
-    : Math.max(-0.42, Math.min(0.52, 0.38 + desiredPitch * 0.78 + 0.55 * pidPitchIntegral));
+    : fourJets
+      ? Math.max(-0.42, Math.min(0.52, -0.95 * pidPitchIntegral - 0.30 * pitchErr - 0.85 * desiredPitch))
+      : Math.max(-0.42, Math.min(0.52, 0.38 + desiredPitch * 0.78 + 0.55 * pidPitchIntegral));
   const targetLegRoll = Math.max(-0.36, Math.min(0.36, uRoll * 0.36));
-  const lpJoint = Math.min(1, safeDt * 18.0);
+  const lpJoint = Math.min(1, safeDt * (fourJets ? 48 : 18));
   dyn.flightLegPitchRad += (targetLegPitch - dyn.flightLegPitchRad) * lpJoint;
   dyn.flightHipTrimRad += (targetHipTrim - dyn.flightHipTrimRad) * lpJoint;
   dyn.flightLegRollRad += (targetLegRoll - dyn.flightLegRollRad) * lpJoint;
@@ -1839,11 +1916,14 @@ export function stepAirborneAccessoryDynamics(
         Math.sin(desiredTiltX)
       : 0;
 
-  const fxBack = isPidFlight
+  const fxBack = !summary.hasBackJetpack ? 0 : fourJets && isPidFlight
+    ? dir * (fxBackMag * Math.cos(dyn.pitchRad) + fzBack * Math.sin(dyn.pitchRad))
+    : isPidFlight
     ? Math.max(-backFxMax, Math.min(backFxMax, summary.totalMassKg * pidAxDes * 0.45))
     : dir * fxBackMag;
-  const fxBoot =
-    isPidFlight || dyn.missionPhase === 'retroburn'
+  const fxBoot = fourJets && isPidFlight
+    ? dir * fzBoot * Math.sin(dyn.pitchRad - dyn.flightLegPitchRad)
+    : isPidFlight || dyn.missionPhase === 'retroburn'
       ? thrustHorizFromTilt
       : summary.hasBootThrusters && !summary.hasBackJetpack
         ? -vx * 3.4 * dyn.bootJetThrottle
@@ -1865,8 +1945,10 @@ export function stepAirborneAccessoryDynamics(
   // 7. VERTICAL FORCES (Upward Lift N vs Weight W = m(t) * g)
   // Authentic 7.2 Hz ornithopter flapping with upstroke wrist-folding (`wingOuterFoldRad`) from duck_rocket.rs!
   const wingHz = 7.2;
-  wingFlapPhaseRad = (wingFlapPhaseRad + safeDt * 2 * PI * wingHz * Math.max(0.35, dyn.wingThrottle)) % (2 * PI);
-  const sinFlap = Math.sin(wingFlapPhaseRad);
+  if (dyn.wingThrottle > 0) {
+    dyn.wingPhaseRad = (dyn.wingPhaseRad + safeDt * 2 * PI * wingHz) % (2 * PI);
+  }
+  const sinFlap = Math.sin(dyn.wingPhaseRad);
   // Upstroke folds outer wing wrist to cut negative drag; downstroke extends straight for peak lift!
   dyn.wingOuterFoldRad = summary.hasWings && dyn.wingThrottle > 0.08 ? Math.max(0, -sinFlap) * 0.58 : 0;
   const flapAsym = sinFlap >= 0 ? 1.0 + 0.34 * sinFlap : 1.0 + 0.1 * sinFlap;
@@ -1917,7 +1999,7 @@ export function stepAirborneAccessoryDynamics(
   // Aviation 12-gore Parachute canopy drag scaled by smooth deployFrac^2 (exact duck_rocket.rs!)
   const chuteDeploySq = dyn.parachuteDeployFrac * dyn.parachuteDeployFrac;
   const chuteFlare = hasParachute && altM < 0.45 && vy > 0.3 ? 1.32 : 1.0;
-  const parachuteDragArea = hasParachute ? getParachuteEffectiveDragArea() * 0.48 * chuteDeploySq * chuteFlare : 0;
+  const parachuteDragArea = hasParachute ? getParachuteEffectiveDragArea() * (rescue ? 1 : 0.48) * chuteDeploySq * chuteFlare : 0;
   dyn.parachuteCanopyBankRad = Math.max(-0.36, Math.min(0.36, -vRelX * 0.14 + Math.sin(tNow * 2.1) * 0.04));
   dyn.parachuteCanopyPitchRad = Math.max(-0.28, Math.min(0.28, Math.cos(tNow * 1.7) * 0.035));
 
@@ -1931,7 +2013,11 @@ export function stepAirborneAccessoryDynamics(
     0.5 * summary.airDensityKgM3 * vertDragArea * vRelY * Math.abs(vRelY) * 4.4 * tuning.airDragScale +
     vRelY * (hasParachute && dyn.parachuteDeployFrac > 0.2 ? 4.8 * dyn.parachuteDeployFrac : 2.2) * tuning.airDragScale;
 
-  const totalUpwardN = fzBack + fzBoot * Math.cos(dyn.pitchRad * 0.6) + fzWingFlap + fzWingAero + fzCopter + fzAirDrag;
+  // Braking wings reduce descent. They cannot sustain a climb or pin the duck in a hover.
+  const wingLift = rescue && summary.hasWings
+    ? Math.min(fzWingFlap + fzWingAero, summary.weightN * Math.min(1.1, 0.88 + Math.max(0, vy) * 0.24))
+    : fzWingFlap + fzWingAero;
+  const totalUpwardN = fzBack + fzBoot * Math.cos(dyn.pitchRad * 0.6) + wingLift + fzCopter + fzAirDrag;
   const netFyDown = summary.weightN - totalUpwardN;
 
   // 8. Integrate Newtonian accelerations using real-time total mass m(t) = dry + equip + fuel(t)!
@@ -1940,9 +2026,9 @@ export function stepAirborneAccessoryDynamics(
   vx += ax * safeDt;
   vy += ay * safeDt;
 
-  const maxHorizMps = summary.hasBootThrusters && summary.hasBackJetpack ? 2.85 : 2.15;
+  const maxHorizMps = rescue ? Math.max(2.15, Math.abs(curVelXPxPerFrame * 60 / PX_PER_METER)) : slow ? 0.36 : summary.hasBootThrusters && summary.hasBackJetpack ? 2.85 : 2.15;
   vx = Math.max(-maxHorizMps, Math.min(maxHorizMps, vx));
-  vy = Math.max(-2.6, Math.min(4.2, vy));
+  vy = slow ? Math.max(-0.3, Math.min(0.3, vy)) : Math.max(-2.6, Math.min(rescue ? 6 : 4.2, vy));
 
   if (summary.hasBackJetpack && dyn.backJetThrottle > 0.2 && !isPidFlight) {
     const nextX = appState.posX + vx * PX_PER_METER * safeDt;
@@ -1960,12 +2046,16 @@ export function stepAirborneAccessoryDynamics(
   dyn.axMps2 = ax;
   dyn.ayMps2 = ay;
   dyn.aeroLiftN = fzWingAero;
+  dyn.bootLiftN = fzBoot * Math.cos(dyn.pitchRad * 0.6);
+  dyn.backLiftN = fzBack;
+  dyn.rotorLiftN = fzCopter;
+  dyn.wingLiftN = wingLift;
   dyn.netLiftN = totalUpwardN;
   dyn.netThrustXN = fxBack + fxWing;
   dyn.forceGravityN = summary.weightN;
   dyn.forceThrustXN = fxBack + fxBoot + fxWing;
   dyn.forceThrustZN = fzBack + fzBoot;
-  dyn.forceLiftN = fzWingFlap + fzWingAero + fzCopter;
+  dyn.forceLiftN = wingLift + fzCopter;
   dyn.forceDragXN = fxDrag;
   dyn.forceDragZN = fzAirDrag;
   dyn.forceWindXN =
@@ -1984,8 +2074,14 @@ export function stepAirborneAccessoryDynamics(
 
   emitResourcesTelemetry(false);
 
-  const shouldExitToFreeFall =
-    !anyPoweredActive && !summary.hasWings && !hasParachute && dyn.missionPhase !== 'freefall_arm';
+  const fuelEmpty = summary.hasRocket && tuning.finiteResources && dyn.fuelMassKg <= 1e-4;
+  const batteryEmpty = summary.hasElectricLift && tuning.finiteResources && dyn.batteryWh <= 1e-4;
+  let landingAid: AirborneDynamicsResult['landingAid'];
+  if (batteryEmpty && !hasParachute && (!summary.hasRocket || fuelEmpty)) {
+    landingAid = 'parachute';
+  } else if (fuelEmpty && !rescue) {
+    landingAid = dyn.batteryWh > 1e-4 ? 'wings' : 'parachute';
+  }
 
   return {
     vxPxPerFrame: (vx * PX_PER_METER) / 60,
@@ -1995,9 +2091,10 @@ export function stepAirborneAccessoryDynamics(
     rocketExhaustActive: dyn.backJetThrottle > 0.08 || dyn.bootJetThrottle > 0.08,
     wingFlapActive: summary.hasWings && dyn.wingThrottle > 0.08,
     copterSpinActive: summary.hasCopter && dyn.copterThrottle > 0.08,
-    fuelEmpty: summary.hasRocket && tuning.finiteResources && dyn.fuelMassKg <= 1e-4,
-    batteryEmpty: summary.hasElectricLift && tuning.finiteResources && dyn.batteryWh <= 1e-4,
-    shouldExitToFreeFall,
+    fuelEmpty,
+    batteryEmpty,
+    landingAid,
+    shouldExitToFreeFall: !landingAid && !anyPoweredActive && !summary.hasWings && !hasParachute && dyn.missionPhase !== 'freefall_arm',
     statusMessage,
   };
 }

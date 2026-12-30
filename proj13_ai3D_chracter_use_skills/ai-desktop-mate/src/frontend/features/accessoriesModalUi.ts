@@ -373,6 +373,8 @@ const MODAL_HTML = `
           <div class="acc-random-row">
             <span class="acc-random-row-lbl">Thử Bay / Lượn (Vật Lý):</span>
             <div class="acc-pill-group">
+              <button type="button" class="acc-cfg-pill" data-acc-mission="slow_random">Bay chậm · Tên lửa / Dừng</button>
+              <button type="button" class="acc-cfg-pill" data-acc-mission="slow_copter">Bay chậm · Chong chóng / Dừng</button>
               <button type="button" class="acc-cfg-pill" data-acc-mission="test_4rockets_pid">Bay 4 Tên Lửa (PID)</button>
               <button type="button" class="acc-cfg-pill" data-acc-mission="test_copter_pid">Bay Chong Chóng</button>
               <button type="button" class="acc-cfg-pill" data-acc-mission="glide_parachute">Thả Dù 12 Múi</button>

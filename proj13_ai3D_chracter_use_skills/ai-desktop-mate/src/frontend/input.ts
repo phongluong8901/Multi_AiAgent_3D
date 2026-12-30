@@ -12,6 +12,7 @@ import {
   setIgnoreWindowCollision,
 } from '../physics/physics';
 import {
+  cancelAccessoryPhysicsMission,
   capturePidAnchorBeforeDrag,
   evaluatePidReturnOnDragRelease,
 } from '../physics/accessoryPhysicsEngine';
@@ -388,10 +389,14 @@ export function initInput() {
       }
       appState.triggerSquash(0.90, 1.12);
       const floorY = getDesktopFloorY();
-      // Hủy mọi hiệu ứng thả-hạ-cánh giả tạo:
-      // 1. Nếu PID Cân Bằng đang bật & kéo vịt lệch khỏi điểm lơ lửng -> PID điều chỉnh góc nghiêng + ga vi sai bay quay về thật!
-      // 2. Ngược lại luôn thả vào FALLING thuần Newton (giữ đúng vận tốc ném velX, velY; dù/cánh/retro-burn tự kích hoạt liên tục theo vật lý thật).
-      if (evaluatePidReturnOnDragRelease(appState.posX, appState.posY, floorY)) {
+      // A throw keeps its momentum through the apex. A gentle reposition can still return to PID hover.
+      const thrown = Math.hypot(appState.velX, appState.velY) >= 3;
+      const duck = appState.builtinModelType === 'microduck' && !appState.currentVrm && !appState.currentGlbScene;
+      if (duck && (thrown || (!appState.canTakeOff() && floorY - appState.posY > 60))) {
+        cancelAccessoryPhysicsMission();
+        appState.setState('FALLING');
+        appState.throwLandingPending = true;
+      } else if (evaluatePidReturnOnDragRelease(appState.posX, appState.posY, floorY)) {
         appState.setState('PARACHUTING');
         appState.setExpression('happy', 2.2);
         speakMessage('[PID CÂN BẰNG] Đang nghiêng thân & điều chỉnh lực đẩy tự bay quay về điểm cân bằng!');

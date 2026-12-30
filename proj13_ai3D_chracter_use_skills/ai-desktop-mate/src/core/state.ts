@@ -431,7 +431,10 @@ export class AppState {
     this.squashVelY = 0;
   }
 
+  throwLandingPending = false;
+
   setState(next: CharacterState) {
+    if (next !== 'FALLING') this.throwLandingPending = false;
     if (this.state !== next) {
       if (this.state === 'PARACHUTING' || next === 'PARACHUTING') this.drive = newDrive();
       if (next !== 'PARACHUTING' && next !== 'FLYING_ROCKET') {

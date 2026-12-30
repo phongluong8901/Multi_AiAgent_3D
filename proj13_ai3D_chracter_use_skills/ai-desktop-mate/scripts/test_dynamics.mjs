@@ -1,10 +1,39 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import path from 'node:path';
 import ts from 'typescript';
+
+if (typeof globalThis.window === 'undefined') {
+  globalThis.window = {
+    innerWidth: 1920,
+    innerHeight: 1080,
+    screen: { availHeight: 1040, height: 1080 },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => true,
+  };
+}
+if (typeof globalThis.localStorage === 'undefined') {
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+    clear: () => { store.clear(); },
+  };
+}
 
 const require = createRequire(import.meta.url);
 require.extensions['.ts'] = (mod, file) => {
+  const norm = path.normalize(file).replace(/\\/g, '/');
+  if (norm.endsWith('/src/physics/physics.ts')) {
+    mod.exports = {
+      startPhysicsFlightMission: () => {},
+      triggerAccessoryComboTest: () => {},
+    };
+    return;
+  }
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}
   });

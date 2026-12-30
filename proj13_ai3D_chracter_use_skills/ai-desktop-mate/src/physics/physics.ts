@@ -5,7 +5,7 @@ import {
   computeAmbientScreenWindDrift,
   getAccessoryPhysicsTuning,
   getLiveAccessoryDynamics,
-  refillAccessoryResources,
+  thrownLandingAid,
   startAccessoryPhysicsMission,
   stepAccessoryResourcesIdle,
   stepAirborneAccessoryDynamics,
@@ -633,11 +633,35 @@ export function igniteBackJetpackLateralBoost(preferredDir?: number, fromGroundT
   );
 }
 
-/**
- * Khởi chạy các bài mô phỏng bay, lượn & hạ cánh chuẩn vật lý (port từ physics_core_3d/duck_rocket.rs):
- * KHÔNG dùng hoạt ảnh giả — lắp đúng phần cứng thật, nạp đầy nhiên liệu/pin và để bộ giải Newton + PID 6-DOF tự điều khiển 100%!
- */
+// Keep position, velocity and remaining resources during an emergency handoff.
+function startRescueLanding(useWings: boolean) {
+  if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+  if (appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+  if (appState.hasBackJetpack()) clearAccessorySlot3D('back', false, false);
+  if (useWings) {
+    if (appState.hasLandingUmbrella()) clearAccessorySlot3D('head', false, false);
+    if (!appState.hasMiniWings()) equipAccessory3D('mini_wings', false, false);
+  } else {
+    if (appState.hasMiniWings()) clearAccessorySlot3D('back', false, false);
+    if (!appState.hasLandingUmbrella()) equipAccessory3D('rain_umbrella', false, false);
+  }
+  if (Math.abs(appState.velX) > 0.1) appState.walkDir = Math.sign(appState.velX);
+  startAccessoryPhysicsMission('rescue', appState.posX, getDesktopFloorY());
+  appState.setState('PARACHUTING');
+  appState.thrusterThrottle = 0;
+  appState.drive.boots = appState.drive.pack = appState.drive.rpm = 0;
+  appState.thrusterFlightPhase = 'idle';
+}
+
+// Launch with the current tank and battery. Only the refill control or ground recharge replenishes them.
 export function startPhysicsFlightMission(mission: PhysicsFlightMissionId) {
+  const slow = mission === 'slow_random' || mission === 'slow_copter';
+  const rotor = mission === 'test_copter_pid' || mission === 'slow_copter';
+  const live = getLiveAccessoryDynamics();
+  if (slow && appState.state === 'PARACHUTING' && live.activeMission === mission) {
+    startRescueLanding(!rotor && (!getAccessoryPhysicsTuning().finiteResources || live.batteryWh > 1e-4));
+    return;
+  }
   if (mission === 'none') {
     cancelAccessoryPhysicsMission();
     return;
@@ -654,43 +678,22 @@ export function startPhysicsFlightMission(mission: PhysicsFlightMissionId) {
   const wallRight = Math.max(wallLeft + 180, appState.W - 90);
   const safeTargetX = Math.max(wallLeft + 40, Math.min(wallRight - 40, appState.posX));
 
-  refillAccessoryResources();
-
-  if (mission === 'test_4rockets_pid') {
-    // 2 Tên Lửa Chân + 2 Tên Lửa Lưng + PID Giữ Độ Cao & Vị Trí (kéo lệch là PID nghiêng thân bay quay về!)
-    if (appState.activeHeadAccessory === 'rain_umbrella') {
-      clearAccessorySlot3D('head', true);
+  if (slow || mission === 'test_4rockets_pid' || rotor) {
+    if (rotor) {
+      if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+      if (appState.hasBackJetpack() || appState.hasMiniWings()) clearAccessorySlot3D('back', false, false);
+      if (!appState.hasBambooCopter()) equipAccessory3D('bamboo_copter', false, false);
+    } else {
+      if (appState.hasLandingUmbrella() || appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+      if (!appState.hasBootThrusters()) equipAccessory3D('boot_thrusters', false, false);
+      if (!appState.hasBackJetpack()) equipAccessory3D('back_jetpack', false, false);
     }
-    equipAccessory3D('boot_thrusters', true);
-    equipAccessory3D('back_jetpack', true);
-    const hoverY = Math.max(155, Math.min(floorY - 250, floorY * 0.44));
-    startAccessoryPhysicsMission('test_4rockets_pid', safeTargetX, hoverY);
-    appState.velX = 0;
-    appState.velY = -1.8;
+    const hoverY = slow ? Math.max(160, floorY - 220) : Math.max(155, floorY * (rotor ? 0.48 : 0.44));
+    startAccessoryPhysicsMission(mission, safeTargetX, hoverY);
+    if (appState.posY >= floorY - 1) appState.velX = appState.velY = 0;
     appState.setState('PARACHUTING');
-    appState.setExpression('happy', 3.0);
+    appState.setExpression('happy', 3);
     playWhooshSound(appState.posX);
-    speak(
-      '[THỬ BAY 4 TÊN LỬA · PID] 2 Tên Lửa Chân (72%) + 2 Tên Lửa Lưng (28%) cất cánh giữ độ cao! Thử kéo vịt lệch ra chỗ khác rồi thả để xem PID tự chỉnh quay về!'
-    );
-    return;
-  }
-
-  if (mission === 'test_copter_pid') {
-    // Chong Chóng Tre Đồng Trục 2 Tầng 8500 RPM + Hiệu Ứng Mặt Đất + PID Hover!
-    clearAccessorySlot3D('feet', true);
-    clearAccessorySlot3D('back', true);
-    equipAccessory3D('bamboo_copter', true);
-    const hoverY = Math.max(165, Math.min(floorY - 230, floorY * 0.48));
-    startAccessoryPhysicsMission('test_copter_pid', safeTargetX, hoverY);
-    appState.velX = 0;
-    appState.velY = -1.6;
-    appState.setState('PARACHUTING');
-    appState.setExpression('happy', 3.0);
-    playWhooshSound(appState.posX);
-    speak(
-      '[CHONG CHÓNG ĐỒNG TRỤC · PID] Quay 2 tầng cánh ngược chiều 8500 RPM giữ thăng bằng! Kéo vịt sang chỗ khác rồi thả để xem PID nghiêng đầu bay quay về!'
-    );
     return;
   }
 
@@ -771,22 +774,7 @@ export function triggerAccessoryComboTest() {
     return;
   }
 
-  // Tổ hợp bay có Tên Lửa Lưng (Chong Chóng + Lưng, Cánh + Lưng, Tên Lửa Chân + Lưng, hoặc chỉ Lưng)
-  if (summary.hasBackJetpack) {
-    igniteBackJetpackLateralBoost(undefined, true);
-    return;
-  }
-
-  // Tổ hợp Tên Lửa Chân hoặc Chong Chóng Tre -> cất cánh PID thật chuẩn physics_core_3d!
-  if (summary.hasCopter && !summary.hasBootThrusters && !summary.hasBackJetpack) {
-    startPhysicsFlightMission('test_copter_pid');
-    return;
-  }
   if (appState.canTakeOff()) {
-    if (summary.hasBootThrusters && summary.hasBackJetpack) {
-      startPhysicsFlightMission('test_4rockets_pid');
-      return;
-    }
     triggerClimbWindow();
     return;
   }
@@ -808,8 +796,8 @@ export function triggerClimbWindow(explicitHwnd?: number) {
     speak('Cần chong chóng hoặc tên lửa để cất cánh. Dù và cánh chỉ giúp hạ xuống khi thả từ trên cao.');
     return;
   }
-  if (appState.hasBackJetpack() && explicitHwnd === undefined) {
-    igniteBackJetpackLateralBoost(undefined, true);
+  if (explicitHwnd === undefined) {
+    startPhysicsFlightMission(appState.hasBambooCopter() ? 'slow_copter' : 'slow_random');
     return;
   }
   // Không tiêu hao năng lượng hoặc rời bệ nếu động cơ không thắng được trọng lực.
@@ -1998,22 +1986,24 @@ export function stepPhysicsAndRoam(delta: number) {
       appState.velY,
       altAboveSurface,
       wallLeft,
-      wallRight
+      wallRight,
+      floorY
     );
 
-    if (aRes.statusMessage) {
-      speak(aRes.statusMessage);
-    }
-
     const ld = getLiveAccessoryDynamics();
+    if (aRes.landingAid) {
+      startRescueLanding(aRes.landingAid === 'wings');
+      return;
+    }
+    if (aRes.statusMessage) speak(aRes.statusMessage);
     const drive = appState.drive;
     drive.time += delta;
     drive.pack = ld.backJetThrottle * 1.25;
     drive.boots = ld.bootJetThrottle * 1.25;
-    drive.rpm = ld.copterThrottle;
+    drive.rpm = ld.copterRpm / getAccessoryPhysicsTuning().copterMaxRpm;
     drive.wingLoad = ld.wingThrottle;
     drive.pitch = Math.max(0, aRes.pitchRad) * 1.45;
-    drive.phase = (drive.phase + delta * (12 + 18 * ld.wingThrottle)) % (2 * Math.PI);
+    drive.phase = ld.wingPhaseRad;
 
     appState.velX = aRes.vxPxPerFrame;
     appState.velY = aRes.vyPxPerFrame;
@@ -2060,6 +2050,7 @@ export function stepPhysicsAndRoam(delta: number) {
       const impact = Math.max(0, appState.velY);
       appState.posX = x;
       showParachute(false);
+      if (ld.activeMission === 'rescue' && gear.umbrella) clearAccessorySlot3D('head', false, false);
       cancelAccessoryPhysicsMission();
       appState.posY = win.y;
       appState.velX = 0;
@@ -2101,6 +2092,7 @@ export function stepPhysicsAndRoam(delta: number) {
         return;
       }
       showParachute(false);
+      if (ld.activeMission === 'rescue' && gear.umbrella) clearAccessorySlot3D('head', false, false);
       cancelAccessoryPhysicsMission();
       appState.posY = floorY;
       appState.velX = 0;
@@ -2133,7 +2125,14 @@ export function stepPhysicsAndRoam(delta: number) {
     const autoGlide = appState.getAirGlideAccessory();
     const physTuning = getAccessoryPhysicsTuning();
     const altBelow = floorY - appState.posY;
-    if (appState.state === 'FALLING' && autoGlide !== null && altBelow > 75) {
+    if (appState.state === 'FALLING' && appState.throwLandingPending) {
+      const surface = firstLedge(appState.posX, appState.posY, appState.posX, floorY, 24)?.win.y ?? floorY;
+      const aid = thrownLandingAid(appState.velY, surface - appState.posY);
+      if (aid) {
+        startRescueLanding(aid === 'wings');
+        return;
+      }
+    } else if (appState.state === 'FALLING' && autoGlide !== null && altBelow > 75) {
       const hasChute = appState.hasLandingUmbrella();
       const hasWing = appState.hasMiniWings();
       const hasPowered = appState.hasBootThrusters() || appState.hasBambooCopter() || appState.hasBackJetpack();

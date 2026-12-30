@@ -51,7 +51,7 @@ import {
   isRealMicroDuckMounted,
   updateRealMicroDuckVisuals,
 } from './microduck/microduckRealModel';
-import { getLiveAccessoryDynamics } from '../physics/accessoryPhysicsEngine';
+import { getFlightPoseInput, getLiveAccessoryDynamics } from '../physics/accessoryPhysicsEngine';
 import {
   getActiveRlPolicy,
   getRlBeakThrowJawRad,
@@ -67,6 +67,7 @@ import {
   setRlFreeYawLookAt,
   setRlHardwareMode,
   setRlPolicy,
+  endFlightResponse,
   stepMicroDuckAirSwimPose,
   stepMicroDuckBackJetpackPose,
   stepMicroDuckPhysicsCoreFlightPose,
@@ -1463,6 +1464,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         }
         const pauseIdleRl = rlIdleFreezeAccumSec >= 1.8;
 
+        endFlightResponse();
         const frame = stepMicroDuckRl(delta, pauseIdleRl);
         if (frame) {
           appState.activeRlPolicy = frame.activePolicy;
@@ -1520,7 +1522,6 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         }
       }
       prevDesktopStateForRl = appState.state;
-      const liveAirDyn = getLiveAccessoryDynamics();
       const usePhysicsCoreAirPose =
         appState.state === 'PARACHUTING' &&
         (appState.hasBootThrusters() ||
@@ -1529,6 +1530,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           appState.hasMiniWings() ||
           appState.hasLandingUmbrella());
 
+      if (!usePhysicsCoreAirPose) endFlightResponse();
       const pausedFrame =
         appState.state === 'AIR_SWIMMING'
           ? (() => {
@@ -1536,31 +1538,12 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
               return stepMicroDuckAirSwimPose(elapsed, hint.climbPitch, hint.rollBias);
             })()
           : usePhysicsCoreAirPose
-            ? stepMicroDuckPhysicsCoreFlightPose({
-                mode:
-                  appState.hasLandingUmbrella() && liveAirDyn.parachuteDeployFrac > 0.1
-                    ? 'parachute_glide'
-                    : appState.hasBootThrusters() || appState.hasBackJetpack()
-                      ? 'rocket_pid'
-                      : appState.hasBambooCopter()
-                        ? 'copter_pid'
-                        : 'wing_glide',
-                pitchRad: liveAirDyn.pitchRad,
-                rollRad: liveAirDyn.rollRad,
-                flightLegPitchRad: liveAirDyn.flightLegPitchRad,
-                flightHipTrimRad: liveAirDyn.flightHipTrimRad,
-                flightLegRollRad: liveAirDyn.flightLegRollRad,
-                vxMps: liveAirDyn.vxMps,
-                vyMps: liveAirDyn.vyMps,
-                parachuteDeployFrac: liveAirDyn.parachuteDeployFrac,
-                wingPhase: appState.drive.phase,
-                elapsedSec: elapsed,
-                deltaSec: delta,
-              })
+            ? stepMicroDuckPhysicsCoreFlightPose(getFlightPoseInput(elapsed, delta))
             : appState.hasBackJetpack() &&
                 (appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING')
               ? stepMicroDuckBackJetpackPose(elapsed, appState.thrusterThrottle, delta)
               : appState.hasBootThrusters() &&
+                  !appState.throwLandingPending &&
                   (appState.state === 'FLYING_ROCKET' ||
                     appState.state === 'JUMPING' ||
                     appState.state === 'FALLING')
