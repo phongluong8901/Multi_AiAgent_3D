@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { askRouterJson } from './routerJson';
 import { CdpTabInfo, UiaElementInfo, WinRect } from '../core/types';
 import {
   executeSavedSkillWithSelfHeal,
@@ -72,24 +73,8 @@ function extractJsonLoose(raw: string): AgentActionStep | null {
 async function askAgentBrain(prompt: string, ctx: AgentLoopContext): Promise<string> {
   const sys =
     'You are an autonomous Windows & Chrome CDP Desktop Agent. Output strictly ONE valid JSON object for the next action.';
-  const msg = [{ role: 'user', content: prompt }];
-
-  if (ctx.getGeminiKey().trim()) {
-    return invoke<string>('ask_gemini', {
-      apiKey: ctx.getGeminiKey(),
-      model: ctx.getGeminiModel(),
-      systemPrompt: sys,
-      messages: msg,
-      jsonMode: true,
-    });
-  }
-  if (ctx.isOllamaOnline()) {
-    return invoke<string>('ask_ollama', {
-      model: ctx.getOllamaModel(),
-      messages: [{ role: 'system', content: sys }, ...msg],
-    });
-  }
-  throw new Error('Chưa có LLM nào khả dụng (Gemini / Local Ollama) để chạy Agent đa bước.');
+  return askRouterJson(sys, prompt, ctx.getGeminiKey(), ctx.getGeminiModel(),
+    () => ctx.isOllamaOnline() ? ctx.getOllamaModel() : null);
 }
 
 export interface AgentTraceStep {

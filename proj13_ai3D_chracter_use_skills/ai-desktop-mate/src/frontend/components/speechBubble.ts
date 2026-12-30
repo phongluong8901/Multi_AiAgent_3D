@@ -1,3 +1,5 @@
+import { chatIcon } from './chatVisuals';
+
 export const speechBubbleHtml = `
   <!-- CỤM THOẠI & CHAT GỌN DUCK AI MATE -->
   <div id="speech-bubble" class="glass-panel duck-speech-balloon">
@@ -20,13 +22,11 @@ export const speechBubbleHtml = `
     <!-- KHUNG LỊCH SỬ CHAT MỞ RỘNG (Mặc định ẩn, mở khi bấm 'Lịch sử +' hoặc Dock Chat) -->
     <div id="chat-dialog-panel" style="display: none;">
       <div class="chat-history-toolbar">
-        <span style="font-size: 10px; font-weight: 700; color: #a5b4fc; letter-spacing: 0.4px;">LỊCH SỬ HỘI THOẠI [SQLITE]</span>
+        <strong>${chatIcon('chat', 15)} Hội thoại</strong>
         <div style="display: flex; align-items: center; gap: 4px;">
-          <button id="btn-open-rich-workspace-sub" class="btn-expand-history" type="button" title="Mở rộng toàn màn hình xem Ảnh, Bảng CSV, Trace &amp; Tự Đẻ Skill" style="padding: 2px 6px; font-size: 9.5px; border-color: rgba(56, 189, 248, 0.5); color: #7dd3fc;">
-            Mở Rộng Studio
+          <button id="btn-open-rich-workspace-sub" class="btn-expand-history" type="button" title="Mở Duck Chat">${chatIcon('expand', 13)} Mở rộng
           </button>
-          <button id="btn-open-web-chat-bubble" class="btn-expand-history" type="button" title="Mở Web Chat đồng bộ với Local" style="padding: 2px 6px; font-size: 9.5px;">
-            Web Chat
+          <button id="btn-open-web-chat-bubble" class="btn-expand-history" type="button" title="Mở Web Chat đồng bộ">${chatIcon('globe', 13)} Web Chat
           </button>
           <button id="btn-clear-chat" class="icon-btn-tiny" type="button" title="Xóa toàn bộ lịch sử chat">
             <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
@@ -44,9 +44,9 @@ export const speechBubbleHtml = `
 
       <div id="chat-history-list" class="chat-history-container">
         <div class="chat-msg msg-assistant">
-          <div class="msg-author-tag">[AI MATE]</div>
+          <div class="msg-author-tag">Duck AI</div>
           <div class="msg-bubble">
-            Xin chào Chủ nhân! Tớ là trợ lý Duck AI. Bạn có thể hỏi đáp nhanh ở ô dưới hoặc mở rộng để xem lại lịch sử.
+            Bạn muốn hỏi gì hôm nay? Chọn Mở rộng để xem lịch sử và đính kèm tệp.
           </div>
         </div>
       </div>
@@ -92,7 +92,7 @@ export const speechBubbleHtml = `
     <!-- KHUNG NHẬP HỎI ĐÁP & RA LỆNH NHANH -->
     <div class="bubble-input-row">
       <div id="compact-composer">
-        <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn tin…" />
+        <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn Duck AI…" />
         <div id="bubble-content" class="bubble-text" role="status" aria-live="off"></div>
         <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
         <div id="bubble-thinking-bar" class="bubble-thinking-bar" style="display: none;">
@@ -124,10 +124,8 @@ export const speechBubbleHtml = `
           <line x1="8" y1="23" x2="16" y2="23"></line>
         </svg>
       </button>
-      <button id="btn-send-msg" class="bubble-btn-send" type="button" title="Gửi tin nhắn">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M12 20V4m-7 7 7-7 7 7"/>
-        </svg>
+      <button id="btn-send-msg" class="bubble-btn-send" type="button" title="Gửi tin nhắn" aria-label="Gửi tin nhắn">
+        ${chatIcon('send', 17)}
       </button>
     </div>
   </div>
@@ -367,10 +365,8 @@ export const speechBubbleHtml = `
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
         </svg>
       </button>
-      <button id="dock-btn-chat" class="dock-btn" type="button" title="Trung Tâm Hội Thoại, Lịch Sử &amp; Xưởng Skill AI">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-        </svg>
+      <button id="dock-btn-chat" class="dock-btn" type="button" title="Duck Chat · Hội thoại và Xưởng Skill" aria-label="Duck Chat">
+        ${chatIcon('chat', 18)}
       </button>
       <span class="dock-sep" aria-hidden="true"></span>
       <button id="dock-btn-pc-control" class="dock-btn" type="button" title="Điều Khiển Máy Tính &amp; Màn Hình Mini (PiP)">
@@ -431,6 +427,14 @@ export const speechBubbleHtml = `
           <circle cx="12" cy="12" r="4.5"></circle>
           <path d="M12 12l5.8-5.8"></path>
           <circle cx="12" cy="12" r="1.4" fill="currentColor"></circle>
+        </svg>
+      </button>
+      <button id="dock-btn-rocket-sim" class="dock-btn dock-btn-rocket-sim" type="button" title="Mô phỏng tên lửa — Multi-Physics 3D Core (Rapier3D + Bevy)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"></path>
+          <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"></path>
+          <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"></path>
+          <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path>
         </svg>
       </button>
       <button id="dock-btn-live-web" class="dock-btn" type="button" title="Live Web Studio — Tạo Nhanh &amp; Quản Lý Web App Độc Lập">

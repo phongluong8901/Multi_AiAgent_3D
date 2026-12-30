@@ -1,0 +1,17 @@
+[package]
+name = "multi_physics_core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+rapier3d = "0.22"
+crossbeam = "0.8" # Dùng để nhận sự kiện va chạm & lực tác động từ Rapier
+rayon = "1.12" # Tăng tốc đa luồng cho bộ giải chất lỏng SPH
+bevy = "0.14"
+bevy_egui = "0.29"
+
+[profile.dev.package.rapier3d]
+opt-level = 3
+
+[profile.dev.package.nalgebra]
+opt-level = 3

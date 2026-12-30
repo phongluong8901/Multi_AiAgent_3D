@@ -13,7 +13,16 @@ import {
 } from '../../characters/characterRig';
 import { previewClip } from '../../core/animationBinder';
 import { makeDialogDraggable } from '../dialogs/dragHelper';
-import { triggerClimbWindow } from '../../physics/physics';
+import { startPhysicsFlightMission, triggerAccessoryComboTest } from '../../physics/physics';
+import {
+  computeActivePhysicsSummary,
+  getAccessoryPhysicsTuning,
+  refillAccessoryResources,
+  resetAccessoryPhysicsTuning,
+  updateAccessoryPhysicsTuning,
+  type PhysicsFlightMissionId,
+  type WindDirectionOverride,
+} from '../../physics/accessoryPhysicsEngine';
 
 export interface AccessoriesModalDeps {
   syncHitboxToRust: (immediate?: boolean) => void;
@@ -53,22 +62,22 @@ const DEFAULT_RANDOM_CFG: RandomAccessoryConfig = {
 };
 
 const ITEM_SUBTITLES: Partial<Record<AccessoryType, string>> = {
-  mini_wings: 'Hãm rơi khi thả từ trên cao',
-  back_jetpack: 'Động cơ đẩy đôi sau lưng · Phóng lệch ngang, không rơi thẳng',
-  boot_thrusters: 'Phản lực Iron Man 2 bàn chân · Chuẩn ONNX',
+  mini_wings: 'Cánh Robot BDX 2 đốt chuẩn physics_core_3d (S=260 cm² · Airfoil NACA)',
+  back_jetpack: 'Động cơ đẩy đôi sau lưng · Phóng lệch ngang cân bằng (5.2 N)',
+  boot_thrusters: 'Phản lực Iron Man 2 bàn chân (17 N) · Chuẩn ONNX',
   weapon_ironman_gauntlet: 'Giáp tay Mark 85 đỏ-vàng · Phóng xung Repulsor',
   weapon_sword: 'Lưỡi ánh sáng Cyber phát sáng · Chém nghiêng 3D',
   weapon_web_shooter: 'Đôi ống phóng tơ 2 bên · Bắn tia tơ trắng',
   weapon_mjolnir: 'Búa thép Uru Asgard · 2 vòng sét xanh xoay',
   weapon_cap_shield: 'Khiên tròn Vibranium sao 5 cánh · Sườn trái',
   weapon_thanos_gauntlet: 'Găng vàng Vô Cực · Đủ 6 Viên Đá phát sáng',
-  bamboo_copter: 'Cất cánh bằng cánh quạt trên đầu',
+  bamboo_copter: 'Chong Chóng Tre Đồng Trục 2 tầng (R=14.5 cm · 8500 RPM)',
   crown: 'Vương miện vàng nạm ngọc',
   cyber_visor: 'Kính neon cyberpunk phát sáng',
   headset: 'Tai nghe chụp tai LED cyan',
   halo: 'Vòng sáng lơ lửng trên đầu',
   sun_hat_glasses: 'Nón rơm đi nắng kèm kính râm',
-  rain_umbrella: 'Tăng lực cản để hạ xuống nhẹ hơn',
+  rain_umbrella: 'Dù Cứu Hộ 12 múi chuẩn physics_core_3d (R=58 cm · Cd=1.45)',
   winter_beanie: 'Mũ len đỏ giữ ấm mùa đông',
   captain_america: 'Mặt nạ A & khiên Vibranium',
   thor: 'Mũ cánh, áo choàng & búa Mjolnir',
@@ -131,6 +140,7 @@ let initialized = false;
 let isOpen = false;
 let activeTab: WardrobeTab = 'all';
 let randomCfgExpanded = false;
+let physTunerExpanded = false;
 let depsRef: AccessoriesModalDeps | null = null;
 let randomCfg: RandomAccessoryConfig = { ...DEFAULT_RANDOM_CFG };
 let nextRandomAtMs = 0;
@@ -265,6 +275,126 @@ const MODAL_HTML = `
             <span id="acc-slot-weapon-val" class="acc-slot-v">Trống</span>
           </span>
         </button>
+      </div>
+
+      <!-- Composable Rigid-Body Physics Telemetry & Tuner (physics_core_3d) -->
+      <div id="acc-physics-card" class="acc-physics-card">
+        <div class="acc-phys-top">
+          <div class="acc-phys-title-wrap">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="9"></circle>
+              <path d="M12 7v5l3 2"></path>
+            </svg>
+            <div class="acc-phys-head-text">
+              <div id="acc-phys-combo-name" class="acc-phys-combo-name">ONNX Nguyên Bản</div>
+              <div id="acc-phys-combo-desc" class="acc-phys-combo-desc">Không đeo thiết bị bay/trượt · Giữ nguyên 100% policy MuJoCo ONNX</div>
+            </div>
+          </div>
+          <div class="acc-phys-actions">
+            <button id="btn-acc-phys-refill" class="acc-cfg-pill" type="button" title="Nạp đầy 100% nhiên liệu tên lửa (250g) và pin cánh/chong chóng (4.5 Wh)">Nạp Đầy</button>
+            <button id="btn-acc-phys-tuner-toggle" class="acc-cfg-pill" type="button" title="Mở bộ tinh chỉnh khối lượng, ma sát, gió 4 hướng và lực đẩy">Vật Lý</button>
+          </div>
+        </div>
+
+        <div id="acc-phys-metrics" class="acc-phys-metrics"></div>
+
+        <div class="acc-phys-bars">
+          <div class="acc-phys-bar-item">
+            <div class="acc-phys-bar-lbl">
+              <span>Nhiên Liệu Tên Lửa</span>
+              <span id="acc-phys-fuel-txt">100% · 250g</span>
+            </div>
+            <div class="acc-phys-bar-track">
+              <div id="acc-phys-fuel-fill" class="acc-phys-bar-fill is-fuel" style="width: 100%;"></div>
+            </div>
+          </div>
+          <div class="acc-phys-bar-item">
+            <div class="acc-phys-bar-lbl">
+              <span>Pin Cánh / Chong Chóng</span>
+              <span id="acc-phys-bat-txt">100% · 4.5 Wh</span>
+            </div>
+            <div class="acc-phys-bar-track">
+              <div id="acc-phys-bat-fill" class="acc-phys-bar-fill is-bat" style="width: 100%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div id="acc-phys-tuner-body" class="acc-phys-tuner-body" style="display: none;">
+          <div class="acc-random-row">
+            <span class="acc-random-row-lbl">Hướng Gió (4 hướng):</span>
+            <div class="acc-pill-group">
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="auto">Theo Thời Tiết</button>
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="north">Bắc → Nam</button>
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="northeast">Đông Bắc → Tây Nam</button>
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="east">Đông → Tây</button>
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="south">Nam → Bắc</button>
+              <button type="button" class="acc-cfg-pill" data-phys-wind-dir="west">Tây → Đông</button>
+            </div>
+          </div>
+
+          <div class="acc-phys-slider-grid">
+            <label class="acc-phys-slider-item">
+              <div class="acc-phys-slider-head">
+                <span>Lực đẩy Tên Lửa Lưng</span>
+                <span id="val-phys-backjet">1.00x</span>
+              </div>
+              <input id="rng-phys-backjet" type="range" min="0.4" max="1.6" step="0.05" value="1.0" />
+            </label>
+            <label class="acc-phys-slider-item">
+              <div class="acc-phys-slider-head">
+                <span>Lực nâng Cánh / Quạt</span>
+                <span id="val-phys-winglift">1.00x</span>
+              </div>
+              <input id="rng-phys-winglift" type="range" min="0.6" max="1.5" step="0.05" value="1.0" />
+            </label>
+            <label class="acc-phys-slider-item">
+              <div class="acc-phys-slider-head">
+                <span>Ma sát Máy tính (C_rr)</span>
+                <span id="val-phys-desktop-crr">0.010</span>
+              </div>
+              <input id="rng-phys-desktop-crr" type="range" min="0.004" max="0.06" step="0.002" value="0.01" />
+            </label>
+            <label class="acc-phys-slider-item">
+              <div class="acc-phys-slider-head">
+                <span>Ma sát Cửa sổ (C_rr)</span>
+                <span id="val-phys-window-crr">0.055</span>
+              </div>
+              <input id="rng-phys-window-crr" type="range" min="0.03" max="0.18" step="0.005" value="0.055" />
+            </label>
+            <label class="acc-phys-slider-item">
+              <div class="acc-phys-slider-head">
+                <span>Hệ số Gió Thời Tiết</span>
+                <span id="val-phys-windscale">1.00x</span>
+              </div>
+              <input id="rng-phys-windscale" type="range" min="0" max="2.0" step="0.1" value="1.0" />
+            </label>
+          </div>
+
+          <div class="acc-random-row">
+            <span class="acc-random-row-lbl">Thử Bay / Lượn (Vật Lý):</span>
+            <div class="acc-pill-group">
+              <button type="button" class="acc-cfg-pill" data-acc-mission="test_4rockets_pid">Bay 4 Tên Lửa (PID)</button>
+              <button type="button" class="acc-cfg-pill" data-acc-mission="test_copter_pid">Bay Chong Chóng</button>
+              <button type="button" class="acc-cfg-pill" data-acc-mission="glide_parachute">Thả Dù 12 Múi</button>
+              <button type="button" class="acc-cfg-pill" data-acc-mission="glide_wings">Lượn Đập Cánh</button>
+              <button type="button" class="acc-cfg-pill" data-acc-mission="landing_retroburn">Đốt Hãm Hạ Cánh</button>
+            </div>
+          </div>
+
+          <div class="acc-phys-tuner-foot">
+            <div style="display: flex; flex-direction: column; gap: 3px;">
+              <label class="acc-phys-check">
+                <input id="chk-phys-pid" type="checkbox" checked />
+                <span>PID Cân Bằng &amp; Tự Bay Về Khi Kéo</span>
+              </label>
+              <label class="acc-phys-check">
+                <input id="chk-phys-finite" type="checkbox" checked />
+                <span>Tiêu hao nhiên liệu tên lửa &amp; pin cánh (tự hồi khi nghỉ trên sàn)</span>
+              </label>
+            </div>
+            <button id="btn-acc-phys-reset" class="acc-cfg-pill" type="button">Mặc định</button>
+          </div>
+        </div>
       </div>
 
       <!-- Configurable Auto-Random Outfit Mode -->
@@ -507,6 +637,83 @@ function ensureRandomScheduler(): void {
   }, 1000);
 }
 
+function syncPhysicsCardUi(): void {
+  const s = computeActivePhysicsSummary();
+  const t = getAccessoryPhysicsTuning();
+
+  const nameEl = $('acc-phys-combo-name');
+  if (nameEl) nameEl.textContent = s.comboLabel;
+
+  const descEl = $('acc-phys-combo-desc');
+  if (descEl) descEl.textContent = s.comboDesc;
+
+  const metricsEl = $('acc-phys-metrics');
+  if (metricsEl) {
+    const twCls = s.twRatio >= 1.0 ? 'is-good' : s.twRatio > 0.35 ? 'is-warn' : '';
+    const chips: string[] = [
+      `<span class="acc-phys-chip" title="Tổng khối lượng: Khung Vịt (0.737 kg) + Phụ kiện + Nhiên liệu">KL: <strong>${s.totalMassKg.toFixed(2)} kg</strong></span>`,
+      `<span class="acc-phys-chip ${twCls}" title="Tỷ lệ Lực nâng-đẩy / Trọng lượng (T/W >= 1.0: cất cánh thẳng đứng)">T/W: <strong>${s.twRatio.toFixed(2)}</strong></span>`,
+      `<span class="acc-phys-chip" title="Hệ số ma sát lăn bề mặt hiện tại (${s.surfaceLabel})">${s.surfaceLabel}: <strong>${s.surfaceCrr.toFixed(3)}</strong></span>`,
+      `<span class="acc-phys-chip" title="Gió thời tiết 4 hướng (hệ số ${t.windScale.toFixed(1)}x)">Gió ${s.wind.dirLabelVi.split(' ')[0]}: <strong>${Math.round(s.wind.windKmh)} km/h</strong></span>`,
+    ];
+    if (s.hasRocket) {
+      chips.push(
+        `<span class="acc-phys-chip" title="Tsiolkovsky Delta-V còn lại (Isp = 140s)">Δv: <strong>${s.deltaVRemainingMps.toFixed(0)} m/s</strong></span>`
+      );
+    }
+    metricsEl.innerHTML = chips.join('');
+  }
+
+  const fuelPct = Math.round(s.rocketFuelPct);
+  const batPct = Math.round(s.wingBatteryPct);
+  const fuelTxt = $('acc-phys-fuel-txt');
+  if (fuelTxt) {
+    fuelTxt.textContent = `${fuelPct}% · ${Math.round(s.fuelMassKg * 1000)}g`;
+  }
+  const fuelFill = $('acc-phys-fuel-fill') as HTMLElement | null;
+  if (fuelFill) {
+    fuelFill.style.width = `${Math.max(0, Math.min(100, fuelPct))}%`;
+    fuelFill.classList.toggle('is-low', fuelPct < 20);
+  }
+
+  const batTxt = $('acc-phys-bat-txt');
+  if (batTxt) {
+    batTxt.textContent = `${batPct}% · ${s.batteryWh.toFixed(2)} Wh`;
+  }
+  const batFill = $('acc-phys-bat-fill') as HTMLElement | null;
+  if (batFill) {
+    batFill.style.width = `${Math.max(0, Math.min(100, batPct))}%`;
+    batFill.classList.toggle('is-low', batPct < 20);
+  }
+
+  const tunerBody = $('acc-phys-tuner-body');
+  if (tunerBody) {
+    tunerBody.style.display = physTunerExpanded ? 'flex' : 'none';
+  }
+  $('btn-acc-phys-tuner-toggle')?.classList.toggle('active', physTunerExpanded);
+
+  document.querySelectorAll<HTMLButtonElement>('[data-phys-wind-dir]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.physWindDir === t.windDirOverride);
+  });
+
+  const setRng = (id: string, valId: string, val: number, fmt: string) => {
+    const inp = $(id) as HTMLInputElement | null;
+    if (inp && document.activeElement !== inp) inp.value = String(val);
+    const out = $(valId);
+    if (out) out.textContent = fmt;
+  };
+  setRng('rng-phys-backjet', 'val-phys-backjet', t.backJetpackScale, `${t.backJetpackScale.toFixed(2)}x`);
+  setRng('rng-phys-winglift', 'val-phys-winglift', t.wingLiftScale, `${t.wingLiftScale.toFixed(2)}x`);
+  setRng('rng-phys-desktop-crr', 'val-phys-desktop-crr', t.desktopCrr, t.desktopCrr.toFixed(3));
+  setRng('rng-phys-window-crr', 'val-phys-window-crr', t.windowCrr, t.windowCrr.toFixed(3));
+  setRng('rng-phys-windscale', 'val-phys-windscale', t.windScale, `${t.windScale.toFixed(2)}x`);
+
+  const chkFinite = $('chk-phys-finite') as HTMLInputElement | null;
+  if (chkFinite) chkFinite.checked = t.finiteResources;
+  const chkPid = $('chk-phys-pid') as HTMLInputElement | null;
+  if (chkPid) chkPid.checked = t.pidBalanceEnabled;
+}
+
 function applyTabVisibility(): void {
   const secWeapon = $('acc-sec-weapon');
   const secMob = $('acc-sec-mobility');
@@ -544,19 +751,33 @@ export function syncAccessoriesModalUi(): void {
     testWeaponBtn.style.display = weapon !== 'none' ? 'inline-flex' : 'none';
   }
 
+  const physSummary = computeActivePhysicsSummary();
+
   const testFlightBtn = $('btn-acc-test-flight');
   if (testFlightBtn) {
-    const glide = appState.canTakeOff() ? appState.getAirGlideAccessory() : null;
-    testFlightBtn.style.display = glide !== null ? 'inline-flex' : 'none';
+    const canTest = physSummary.comboId !== 'bare_onnx';
+    testFlightBtn.style.display = canTest ? 'inline-flex' : 'none';
     const labelSpan = testFlightBtn.querySelector('span');
     if (labelSpan) {
-      labelSpan.textContent = 'Bay thử';
+      if (physSummary.canRunwayTakeoff) {
+        labelSpan.textContent = 'Trượt cất cánh';
+      } else if (physSummary.hasRollers && !physSummary.hasBootThrusters) {
+        labelSpan.textContent = 'Trượt thử';
+      } else if (
+        physSummary.hasBackJetpack &&
+        !physSummary.hasBootThrusters &&
+        !physSummary.hasCopter &&
+        !physSummary.hasWings
+      ) {
+        labelSpan.textContent = 'Đẩy thử';
+      } else {
+        labelSpan.textContent = 'Bay thử';
+      }
     }
-    testFlightBtn.title =
-      glide === 'back_jetpack'
-        ? 'Đánh lửa Tên Lửa Lưng phóng đẩy lệch ngang qua màn hình ngay'
-        : 'Cất cánh bay thử Tên Lửa Chân / Chong Chóng Tre ngay';
+    testFlightBtn.title = `Thử nghiệm tổ hợp vật lý: ${physSummary.comboLabel}`;
   }
+
+  syncPhysicsCardUi();
 
   const badge = $('acc-modal-active-badge');
   if (badge) {
@@ -842,7 +1063,76 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
 
   $('btn-acc-test-flight')?.addEventListener('click', () => {
     toggleAccessoriesModal(false);
-    triggerClimbWindow();
+    triggerAccessoryComboTest();
+  });
+
+  $('btn-acc-phys-refill')?.addEventListener('click', () => {
+    refillAccessoryResources();
+    syncPhysicsCardUi();
+  });
+
+  $('btn-acc-phys-tuner-toggle')?.addEventListener('click', () => {
+    physTunerExpanded = !physTunerExpanded;
+    syncPhysicsCardUi();
+    window.setTimeout(() => depsRef?.syncHitboxToRust(true), 20);
+  });
+
+  document.querySelectorAll<HTMLButtonElement>('[data-phys-wind-dir]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const dir = btn.dataset.physWindDir as WindDirectionOverride | undefined;
+      if (!dir) return;
+      updateAccessoryPhysicsTuning({ windDirOverride: dir });
+      syncPhysicsCardUi();
+    });
+  });
+
+  ($('rng-phys-backjet') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    updateAccessoryPhysicsTuning({ backJetpackScale: val });
+    syncPhysicsCardUi();
+  });
+  ($('rng-phys-winglift') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    updateAccessoryPhysicsTuning({ wingLiftScale: val });
+    syncPhysicsCardUi();
+  });
+  ($('rng-phys-desktop-crr') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    updateAccessoryPhysicsTuning({ desktopCrr: val });
+    syncPhysicsCardUi();
+  });
+  ($('rng-phys-window-crr') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    updateAccessoryPhysicsTuning({ windowCrr: val });
+    syncPhysicsCardUi();
+  });
+  ($('rng-phys-windscale') as HTMLInputElement | null)?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    updateAccessoryPhysicsTuning({ windScale: val });
+    syncPhysicsCardUi();
+  });
+  ($('chk-phys-finite') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    updateAccessoryPhysicsTuning({ finiteResources: checked });
+    syncPhysicsCardUi();
+  });
+  ($('chk-phys-pid') as HTMLInputElement | null)?.addEventListener('change', (e) => {
+    const checked = (e.target as HTMLInputElement).checked;
+    updateAccessoryPhysicsTuning({ pidBalanceEnabled: checked });
+    syncPhysicsCardUi();
+  });
+  document.querySelectorAll<HTMLButtonElement>('[data-acc-mission]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const m = btn.dataset.accMission as PhysicsFlightMissionId | undefined;
+      if (!m) return;
+      toggleAccessoriesModal(false);
+      startPhysicsFlightMission(m);
+    });
+  });
+  $('btn-acc-phys-reset')?.addEventListener('click', () => {
+    resetAccessoryPhysicsTuning();
+    refillAccessoryResources();
+    syncPhysicsCardUi();
   });
 
   $('btn-acc-shuffle-now')?.addEventListener('click', () => {
@@ -936,6 +1226,12 @@ export function initAccessoriesModalUi(deps: AccessoriesModalDeps): void {
 
   window.addEventListener('duck-accessory-changed', syncAccessoriesModalUi);
   window.addEventListener('microduck-rollers-changed', syncAccessoriesModalUi);
+  window.addEventListener('accessory-physics-telemetry', () => {
+    if (isOpen) syncPhysicsCardUi();
+  });
+  window.addEventListener('accessory-physics-tuning-changed', () => {
+    if (isOpen) syncPhysicsCardUi();
+  });
 
   window.addEventListener('duck-close-other-modals', (ev) => {
     const except = (ev as CustomEvent<{ except?: string }>)?.detail?.except;

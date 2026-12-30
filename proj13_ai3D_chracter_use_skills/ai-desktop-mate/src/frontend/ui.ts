@@ -9,6 +9,7 @@ import { initWindowReader } from './features/windowReader';
 import { initStudioSearch } from './features/studioSearch';
 import { organizeDock } from './features/organizeDock';
 import { initDockConfigUi } from './features/dockConfigUi';
+import { initRocketSimUi } from './features/rocketSimUi';
 import {
   initCommandPaletteUi,
   isCommandPaletteOpen,
@@ -2346,7 +2347,7 @@ async function loadStudioConfigFromSqlite() {
     }
     if (cfg.llm_route_mode) {
       setLlmRouteMode(cfg.llm_route_mode as LlmRouteMode);
-      if (selectLlmRoute) selectLlmRoute.value = cfg.llm_route_mode;
+      if (selectLlmRoute) selectLlmRoute.value = llmRouteMode;
     }
     if (cfg.auto_check_enabled !== undefined) {
       setAutoCheckEnabled(cfg.auto_check_enabled);
@@ -4213,9 +4214,21 @@ async function runTranslateOcrModalText(preferAi = false) {
   }
 }
 
-let bubbleHiddenForSnip = false;
+let snipStart: { x: number; y: number } | null = null;
+let snipRevision = 0;
+
+// OCR temporarily masks the dock and bubble without changing either panel's own visibility.
+function showSnipOverlay(overlay: HTMLElement) {
+  appState.isOcrSnipMode = true;
+  document.body.classList.add('ocr-selecting');
+  overlay.style.display = 'block';
+  void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
+  syncHitboxToRust(true);
+}
 
 function finishSnipOverlayReset() {
+  snipStart = null;
+  snipRevision++;
   const overlay = document.getElementById('ocr-snip-overlay');
   const rectEl = document.getElementById('ocr-snip-rect');
   const hoverBox = document.getElementById('ocr-hover-box');
@@ -4223,11 +4236,7 @@ function finishSnipOverlayReset() {
   if (hoverBox) hoverBox.style.display = 'none';
   if (overlay) overlay.style.display = 'none';
   appState.isOcrSnipMode = false;
-  if (bubbleHiddenForSnip) {
-    bubbleHiddenForSnip = false;
-    if (speechBubble && appState.isBubbleVisible) speechBubble.style.display = 'flex';
-    if (companionDock) companionDock.style.display = 'flex';
-  }
+  document.body.classList.remove('ocr-selecting');
   if (!appState.blackHoleWarpMode) {
     void invoke('set_manual_interactive', { interactive: false }).catch(() => { });
   }
@@ -4242,23 +4251,17 @@ export function startOcrRegionSnip() {
 
   hideOcrInlinePopover();
   closeOtherPopupModals();
-  if (speechBubble && speechBubble.style.display !== 'none') {
-    bubbleHiddenForSnip = true;
-    speechBubble.style.display = 'none';
-  }
-  if (companionDock) companionDock.style.display = 'none';
+  snipRevision++;
+  snipStart = null;
 
   // Sync snip toolbar target lang with main select
   const snipLang = document.getElementById('select-ocr-snip-lang') as HTMLSelectElement | null;
   const mainLang = document.getElementById('select-ocr-target-lang') as HTMLSelectElement | null;
   if (snipLang && mainLang) snipLang.value = mainLang.value;
 
-  appState.isOcrSnipMode = true;
   rectEl.style.display = 'none';
   if (hoverBox) hoverBox.style.display = 'none';
-  overlay.style.display = 'block';
-  void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
-  syncHitboxToRust(true);
+  showSnipOverlay(overlay);
 }
 
 export function renderP2pArenaUi() {
@@ -5209,6 +5212,7 @@ export function initUi() {
   document.getElementById('btn-rl-slam-foraging')?.addEventListener('click', () => {
     toggleSlamTrainingModal();
   });
+  initRocketSimUi(speakMessage);
   registerMapDuckSpeakCallback(speakMessage);
   const dispatchMapWorld = (action: 'toggle' | 'map2d' | 'map3d' | 'globe' | 'all' | 'close') => {
     void import('./features/mapWorld/MapWorldManager')
@@ -5956,6 +5960,96 @@ export function initUi() {
     triggerWeatherRainbow3D(20);
     updateStudioWeatherPreviewUi();
   });
+
+  // Unified Ẩn / Hiện Hiệu Ứng Quanh Vịt & Trứng (Tab Tuyết & Hiệu Ứng)
+  const getEggsVisNow = (): boolean => {
+    if (liveWebEggMod) return liveWebEggMod.areLiveWebEggsVisible();
+    return localStorage.getItem('mate_web_eggs_hidden') !== '1';
+  };
+
+  const syncFxVisibilityUi = () => {
+    const map: Record<string, boolean> = {
+      weather: appState.showWeatherProps,
+      wind: appState.showWindStreams,
+      particles: appState.showWeatherParticles,
+      spirit: appState.showWeatherSpirit,
+      eggs: getEggsVisNow(),
+    };
+    document.querySelectorAll<HTMLButtonElement>('[data-fx-vis]').forEach((btn) => {
+      const k = btn.dataset.fxVis;
+      if (!k || !(k in map)) return;
+      const on = map[k];
+      btn.classList.toggle('active', on);
+      const st = btn.querySelector('.fx-vis-state');
+      if (st) st.textContent = on ? 'HIỆN' : 'ẨN';
+    });
+  };
+
+  const setFxVisFlag = (key: 'weather' | 'wind' | 'particles' | 'spirit' | 'eggs', on: boolean) => {
+    try {
+      if (key === 'weather') {
+        appState.showWeatherProps = on;
+        localStorage.setItem('mate_vis_weather_props', on ? '1' : '0');
+      } else if (key === 'wind') {
+        appState.showWindStreams = on;
+        localStorage.setItem('mate_vis_wind_streams', on ? '1' : '0');
+      } else if (key === 'particles') {
+        appState.showWeatherParticles = on;
+        localStorage.setItem('mate_vis_weather_particles', on ? '1' : '0');
+      } else if (key === 'spirit') {
+        appState.showWeatherSpirit = on;
+        localStorage.setItem('mate_vis_weather_spirit', on ? '1' : '0');
+      } else if (key === 'eggs') {
+        localStorage.setItem('mate_web_eggs_hidden', on ? '0' : '1');
+        void ensureLiveWebEggUi().then((m) => {
+          m.setAllLiveWebEggsVisible(on, true);
+          syncFxVisibilityUi();
+        });
+      }
+    } catch {
+      // ignore storage errors
+    }
+    syncFxVisibilityUi();
+    syncHitboxToRust(true);
+    window.dispatchEvent(new CustomEvent('duck-wake-loop'));
+  };
+
+  document.querySelectorAll<HTMLButtonElement>('[data-fx-vis]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.fxVis as 'weather' | 'wind' | 'particles' | 'spirit' | 'eggs' | undefined;
+      if (!k) return;
+      const cur =
+        k === 'weather'
+          ? appState.showWeatherProps
+          : k === 'wind'
+            ? appState.showWindStreams
+            : k === 'particles'
+              ? appState.showWeatherParticles
+              : k === 'spirit'
+                ? appState.showWeatherSpirit
+                : getEggsVisNow();
+      setFxVisFlag(k, !cur);
+    });
+  });
+
+  document.getElementById('btn-fx-vis-all-on')?.addEventListener('click', () => {
+    setFxVisFlag('weather', true);
+    setFxVisFlag('wind', true);
+    setFxVisFlag('particles', true);
+    setFxVisFlag('spirit', true);
+    setFxVisFlag('eggs', true);
+  });
+
+  document.getElementById('btn-fx-vis-all-off')?.addEventListener('click', () => {
+    setFxVisFlag('weather', false);
+    setFxVisFlag('wind', false);
+    setFxVisFlag('particles', false);
+    setFxVisFlag('spirit', false);
+    setFxVisFlag('eggs', false);
+  });
+
+  window.addEventListener('duck-eggs-visibility-changed', syncFxVisibilityUi);
+  syncFxVisibilityUi();
 
   const rangeCfgSnowPileup = document.getElementById(
     'range-cfg-snow-pileup'
@@ -7326,7 +7420,6 @@ export function initUi() {
   const ocrHoverLabel = document.getElementById('ocr-hover-label');
   const ocrSnipRect = document.getElementById('ocr-snip-rect');
   const ocrSnipDims = document.getElementById('ocr-snip-dims');
-  let snipStart: { x: number; y: number } | null = null;
 
   const syncOcrClickModeUi = () => {
     document.querySelectorAll<HTMLButtonElement>('[data-ocr-click-mode]').forEach((btn) => {
@@ -7399,21 +7492,20 @@ export function initUi() {
 
   document.getElementById('btn-ocr-snip-open-modal')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    snipStart = null;
     finishSnipOverlayReset();
     toggleOcrTranslateModal(true);
   });
 
   document.getElementById('btn-ocr-snip-cancel')?.addEventListener('click', (e) => {
     e.stopPropagation();
-    snipStart = null;
     finishSnipOverlayReset();
   });
 
   ocrSnipOverlay?.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || !ocrSnipRect) return;
+    if (e.button !== 0 || !ocrSnipRect || !appState.isOcrSnipMode) return;
     if ((e.target as HTMLElement | null)?.closest('#ocr-snip-banner')) return;
     e.preventDefault();
+    if (e.isTrusted) ocrSnipOverlay.setPointerCapture(e.pointerId);
     snipStart = { x: e.clientX, y: e.clientY };
     if (ocrHoverBox) ocrHoverBox.style.display = 'none';
     ocrSnipRect.style.display = 'block';
@@ -7463,6 +7555,10 @@ export function initUi() {
     }
   });
 
+  ocrSnipOverlay?.addEventListener('pointercancel', () => {
+    if (snipStart) finishSnipOverlayReset();
+  });
+
   ocrSnipOverlay?.addEventListener('pointerup', async (e) => {
     if (!snipStart) return;
     const rawW = Math.abs(e.clientX - snipStart.x);
@@ -7471,8 +7567,8 @@ export function initUi() {
     const clickY = e.clientY;
     const dragX1 = Math.min(snipStart.x, e.clientX);
     const dragY1 = Math.min(snipStart.y, e.clientY);
-    snipStart = null;
     finishSnipOverlayReset();
+    const revision = snipRevision;
 
     const screenW = Math.max(1, window.innerWidth || appState.W || 1920);
     const screenH = Math.max(1, window.innerHeight || appState.H || 1080);
@@ -7539,11 +7635,8 @@ export function initUi() {
       }
 
       // Chế độ Đọc Liên Tiếp: giữ nguyên lớp phủ quét (popover nằm phía trên) để chỉ & ấn dịch tiếp ngay!
-      if (ocrContinuousMode && ocrSnipOverlay) {
-        appState.isOcrSnipMode = true;
-        ocrSnipOverlay.style.display = 'block';
-        void invoke('set_manual_interactive', { interactive: true }).catch(() => { });
-        syncHitboxToRust(true);
+      if (ocrContinuousMode && ocrSnipOverlay && revision === snipRevision) {
+        showSnipOverlay(ocrSnipOverlay);
       }
     } catch (err) {
       showOcrInlinePopoverBeside(
@@ -7635,7 +7728,6 @@ export function initUi() {
 
   window.addEventListener('blur', () => {
     if (appState.isOcrSnipMode) {
-      snipStart = null;
       finishSnipOverlayReset();
     }
   });
@@ -8115,9 +8207,8 @@ export function initUi() {
       void handleOpenWebChat();
     },
   };
-  window.setTimeout(() => {
-    void ensureWorkspaceChatUi();
-  }, 900);
+  // Bind stream and completion listeners as soon as chat dependencies exist.
+  void ensureWorkspaceChatUi();
   bubbleInput?.addEventListener('paste', (ev: ClipboardEvent) => {
     const items = Array.from(ev.clipboardData?.items || []);
     const imgItem = items.find((it) => it.type.startsWith('image/'));
@@ -10769,4 +10860,3 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     setPosIfChanged(rightActionPanel, rightX, rightY);
   }
 }
-     

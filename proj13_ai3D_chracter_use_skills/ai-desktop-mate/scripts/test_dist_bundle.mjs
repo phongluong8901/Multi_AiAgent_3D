@@ -150,7 +150,7 @@ with sync_playwright() as p:
         msg = str(err)
         if "transformCallback" in msg or "__TAURI_INTERNALS__" in msg:
             return
-        fatal_errs.append(msg)
+        fatal_errs.append(getattr(err, 'stack', None) or msg)
     def on_console(cmsg):
         txt = cmsg.text or ""
         if "[INIT ERROR] initUi failed" in txt:
@@ -162,7 +162,7 @@ with sync_playwright() as p:
     info = page.evaluate("""() => {
         const c = document.querySelector('canvas');
         const r = c ? c.getBoundingClientRect() : null;
-        const dock = document.getElementById('duck-companion-dock');
+        const dock = document.getElementById('companion-dock');
         return {
             canvasCount: document.querySelectorAll('canvas').length,
             canvasW: r ? Math.round(r.width) : 0,
@@ -206,6 +206,11 @@ with sync_playwright() as p:
         }});
         window.__TAURI_INTERNALS__ = {
           invoke: async (cmd, args) => {
+            if (cmd === 'check_weather') throw new Error('Offline test');
+            if (cmd === 'ocr_screen_region') {
+              window.ocrScans = (window.ocrScans || 0) + 1;
+              return {raw_text:'',width:160,height:60,image_path:'test.png'};
+            }
             if (cmd === 'pack_get_catalog') return {health_stats: {
               mcp_test__get_demo:{runs:2,successes:1,consecutive_failures:1,avg_ms:100},
               demo:{runs:1,successes:1,consecutive_failures:0,avg_ms:1800}}, entries: [
@@ -222,6 +227,36 @@ with sync_playwright() as p:
     page.locator('.dws-log-button').last.click(timeout=5000)
     copied = page.evaluate('window.copiedLog')
     assert 'private-data' not in copied and 'timeout' in copied and 'MCP' in copied and 'Skill' in copied
+    page.locator('#dws-chat-input').fill('hôm nay là thứ mấy', timeout=5000)
+    page.locator('#btn-dws-send').click(timeout=5000)
+    page.get_by_text('Đồng hồ máy',exact=False).first.wait_for(timeout=5000)
+    answer = page.locator('#dws-messages .dws-msg.assistant .dws-md').last.inner_text().strip()
+    expected = page.evaluate("() => ['Chủ Nhật','Thứ Hai','Thứ Ba','Thứ Tư','Thứ Năm','Thứ Sáu','Thứ Bảy'][new Date().getDay()]")
+    assert answer == 'Hôm nay là ' + expected + '.', answer
+    page.locator('.dws-log-button').last.click(timeout=5000)
+    clock = json.loads(page.evaluate('window.copiedLog'))
+    assert clock['mode'] == 'clock' and clock['attempts'] == 0 and clock['model_steps'] == 0 and not clock['tools']
+    info['clock_ms'] = clock['total_ms']
+    # Copying an answer and copying its diagnostic log are separate actions.
+    page.locator('.dws-response-actions').last.get_by_role('button', name='Sao chép', exact=True).click(timeout=5000)
+    assert page.evaluate('window.copiedLog') == answer
+    assert page.locator('#btn-dws-send svg').count() == 1
+    workspace = page.locator('#duck-workspace-modal')
+    scheme = workspace.evaluate('el => getComputedStyle(el).colorScheme')
+    page.locator('#dws-theme').click(timeout=5000)
+    assert workspace.evaluate('el => getComputedStyle(el).colorScheme') != scheme
+    page.locator('#dws-theme').click(timeout=5000)
+    old_width = workspace.evaluate('el => el.style.width')
+    workspace.evaluate("el => el.style.width = '610px'")
+    history = page.locator('#dws-history')
+    history.wait_for(state='hidden', timeout=5000)
+    page.locator('#dws-sidebar-toggle').click(timeout=5000)
+    assert history.is_visible() and page.locator('#dws-chat-main-pane').evaluate('el => el.inert')
+    page.keyboard.press('Escape')
+    assert not history.is_visible() and workspace.is_visible()
+    assert not page.locator('#dws-chat-main-pane').evaluate('el => el.inert')
+    workspace.evaluate('(el, width) => el.style.width = width', old_width)
+    history.wait_for(state='visible', timeout=5000)
     page.locator('#dws-btn-mcp-control').click(timeout=5000)
     page.locator('#mcc-tab-playground').click(timeout=5000)
     page.locator('#mcc-pg-select option').first.wait_for(state='attached',timeout=5000)
@@ -242,6 +277,21 @@ with sync_playwright() as p:
     page.keyboard.press('Escape')
     assert not page.locator('#mcp-control-center-modal').is_visible()
     assert not page.locator('#duck-workspace-modal').is_visible()
+
+    # Closing the compact chat before OCR used to leave the launcher permanently hidden.
+    orb = page.locator('#dock-btn-toggle')
+    bubble = page.locator('#speech-bubble')
+    page.evaluate("document.querySelector('#btn-minimize-bubble').click()")
+    for cancel in (True, False):
+        assert orb.is_visible() and not bubble.is_visible()
+        page.evaluate("window.dispatchEvent(new Event('duck-start-ocr-snip'))")
+        assert page.locator('#ocr-snip-overlay').is_visible() and not orb.is_visible()
+        if cancel:
+            page.locator('#btn-ocr-snip-cancel').click(timeout=5000)
+        else:
+            page.mouse.click(360, 310)
+            page.wait_for_function("window.ocrScans === 1", timeout=5000)
+        assert orb.is_visible() and not bubble.is_visible()
     browser.close()
 print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
 `;
@@ -268,7 +318,9 @@ print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
   assert.ok(chat.streamed && chat.retained && chat.complete && !chat.stale, JSON.stringify(chat));
   console.log(`[PASS] #6 Workspace stream, block reuse and final 4000-character DOM update (${chat.domMs.toFixed(1)} ms)`);
   console.log('[PASS] #7 Skill editor, MCP source filter, return and Escape');
-  console.log('\n=== DIST RELEASE GATE: 7/7 PASSED ===');
+  console.log('[PASS] #8 Local weekday answer and Copy log, 0 model calls, handler ms:', parsed.info.clock_ms);
+  console.log('[PASS] #9 OCR cancellation and scan restore the launcher with compact chat closed');
+  console.log('\n=== DIST RELEASE GATE: 9/9 PASSED ===');
 } finally {
   server.close();
 }

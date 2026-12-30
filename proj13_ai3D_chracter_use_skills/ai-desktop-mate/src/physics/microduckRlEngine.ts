@@ -2736,6 +2736,175 @@ export function stepMicroDuckAirSwimPose(
   };
 }
 
+
+/**
+ * 100% Physics-Driven 14-DoF MuJoCo Airborne Pose (ported directly from physics_core_3d/duck_rocket.rs):
+ * ZERO fake loops — trunk pitch/roll, 10-DOF leg TVC / parachute steering / aerodynamic sweep,
+ * and horizon-stabilized neck/head are computed directly from the live Newtonian & PID solver!
+ */
+export interface PhysicsCoreFlightPoseInput {
+  mode: 'rocket_pid' | 'copter_pid' | 'parachute_glide' | 'wing_glide';
+  pitchRad: number;
+  rollRad: number;
+  flightLegPitchRad: number;
+  flightHipTrimRad: number;
+  flightLegRollRad: number;
+  vxMps: number;
+  vyMps: number;
+  parachuteDeployFrac: number;
+  wingPhase: number;
+  elapsedSec: number;
+  deltaSec: number;
+}
+
+export function stepMicroDuckPhysicsCoreFlightPose(
+  inp: PhysicsCoreFlightPoseInput
+): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+
+  const dt = Math.min(0.05, Math.max(0.004, inp.deltaSec));
+  const targetPitch = Math.max(-0.55, Math.min(0.55, inp.pitchRad));
+  const targetRoll = Math.max(-0.48, Math.min(0.48, inp.rollRad));
+  const airspeed = Math.hypot(inp.vxMps, inp.vyMps);
+
+  // Horizon-stabilized neck & head (exact duck_rocket.rs: neck=-0.35*pitch, head=-0.45*pitch, headRoll=-0.45*roll)
+  const neckPitch = Math.max(-0.42, Math.min(0.42, -targetPitch * 0.35 + (inp.vyMps > 0.6 ? 0.12 : -0.06)));
+  const headPitch = Math.max(-0.42, Math.min(0.42, -targetPitch * 0.45 + (inp.vyMps > 0.8 ? 0.14 : -0.04)));
+  const headRoll = Math.max(-0.38, Math.min(0.38, -targetRoll * 0.45));
+  const headYaw = Math.max(-0.32, Math.min(0.32, inp.vxMps * 0.12));
+
+  let lHipP = 0;
+  let rHipP = 0;
+  let knee = 0.22;
+  let lAnkle = 0;
+  let rAnkle = 0;
+  let lHipRoll = -0.1;
+  let rHipRoll = 0.1;
+  let targetZ = 0.158;
+
+  if (inp.mode === 'parachute_glide') {
+    const flareTuck = inp.vyMps > 0.2 && inp.parachuteDeployFrac > 0.5 ? 0.18 : 0;
+    const baseHip = Math.max(-0.42, Math.min(0.85, 0.28 + inp.flightHipTrimRad * 0.45 + flareTuck));
+    knee = 0.38 + flareTuck * 0.35;
+    lHipP = -baseHip;
+    rHipP = baseHip;
+    lAnkle = -(lHipP + knee);
+    rAnkle = -(rHipP - knee);
+    lHipRoll = -0.12 + inp.flightLegRollRad * 0.5;
+    rHipRoll = 0.12 + inp.flightLegRollRad * 0.5;
+  } else if (inp.mode === 'wing_glide') {
+    const sweep = Math.min(0.55, airspeed * 0.22);
+    const flapCoupling = Math.sin(inp.wingPhase) * 0.08;
+    lHipP = -0.12 + sweep + flapCoupling;
+    rHipP = 0.12 - sweep - flapCoupling;
+    knee = 0.28 + sweep * 0.35;
+    lAnkle = 0.24 - flapCoupling * 0.5;
+    rAnkle = -0.24 + flapCoupling * 0.5;
+    lHipRoll = -0.09 + inp.flightLegRollRad * 0.35;
+    rHipRoll = 0.09 + inp.flightLegRollRad * 0.35;
+    targetZ = 0.158 + Math.sin(inp.wingPhase) * 0.005;
+  } else if (inp.mode === 'copter_pid') {
+    const sway = Math.max(-0.28, Math.min(0.28, -inp.vxMps * 0.14));
+    lHipP = -0.14 + sway;
+    rHipP = 0.14 - sway;
+    knee = 0.24;
+    lAnkle = -0.1 - sway * 0.4;
+    rAnkle = 0.1 + sway * 0.4;
+    lHipRoll = -0.11 + inp.flightLegRollRad * 0.4;
+    rHipRoll = 0.11 + inp.flightLegRollRad * 0.4;
+  } else {
+    // Exact duck_rocket.rs JetpackFlight: 10-DOF Leg TVC gimballing (ankle & hip_pitch counter-vector thrust!)
+    const lpBase = Math.max(-0.32, Math.min(0.65, 0.18 + inp.flightHipTrimRad * 0.55));
+    knee = 0.18 + Math.max(0, lpBase) * 0.28;
+    lHipP = -lpBase;
+    rHipP = lpBase;
+    lAnkle = -(lHipP + knee) + inp.flightLegPitchRad * 0.85;
+    rAnkle = -(rHipP - knee) - inp.flightLegPitchRad * 0.85;
+    lHipRoll = -0.12 + inp.flightLegRollRad;
+    rHipRoll = 0.12 + inp.flightLegRollRad;
+    targetZ = 0.164;
+  }
+
+  const targetJoints = [
+    -0.03,
+    lHipRoll,
+    lHipP,
+    knee,
+    lAnkle,
+    neckPitch,
+    headPitch,
+    headYaw,
+    headRoll,
+    0.03,
+    rHipRoll,
+    rHipP,
+    -knee,
+    rAnkle,
+  ];
+
+  const alpha = 1 - Math.exp(-16.0 * dt);
+  if (!smoothThrusterJoints) {
+    smoothThrusterJoints = targetJoints.slice();
+    smoothThrusterPitch = targetPitch;
+    smoothThrusterRoll = targetRoll;
+    smoothThrusterZ = targetZ;
+  } else {
+    for (let i = 0; i < targetJoints.length; i++) {
+      smoothThrusterJoints[i] += (targetJoints[i] - smoothThrusterJoints[i]) * alpha;
+    }
+    smoothThrusterPitch += (targetPitch - smoothThrusterPitch) * alpha;
+    smoothThrusterRoll += (targetRoll - smoothThrusterRoll) * alpha;
+    smoothThrusterZ += (targetZ - smoothThrusterZ) * alpha;
+  }
+
+  const cp = Math.cos(smoothThrusterPitch * 0.5);
+  const sp = Math.sin(smoothThrusterPitch * 0.5);
+  const cr = Math.cos(smoothThrusterRoll * 0.5);
+  const sr = Math.sin(smoothThrusterRoll * 0.5);
+
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = smoothThrusterZ;
+  mjData.qpos[trunkQposAdr + 3] = cp * cr;
+  mjData.qpos[trunkQposAdr + 4] = cp * sr;
+  mjData.qpos[trunkQposAdr + 5] = sp * cr;
+  mjData.qpos[trunkQposAdr + 6] = -sp * sr;
+
+  for (let i = 0; i < jointQposIdx.length && i < smoothThrusterJoints.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0) {
+      mjData.qpos[adr] = smoothThrusterJoints[i];
+    }
+  }
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
+}
+
 /**
  * 14-DoF MuJoCo FK forward-leaning rocket-dash pose when the dorsal `back_jetpack`
  * propels MicroDuck horizontally/diagonally across the screen instead of falling straight down.
@@ -2838,6 +3007,7 @@ export function stepMicroDuckBackJetpackPose(
   };
 }
 
+
 /**
  * Kinematic 14-DoF mid-air wing-flapping hover pose for Real RL MicroDuck
  * (replaces parachute descent when `mini_wings` accessory is equipped):
@@ -2917,6 +3087,7 @@ export function stepMicroDuckWingHoverPose(elapsedSec: number, wingPhase?: numbe
     ballBodyId,
   };
 }
+
 
 /**
  * 14-DoF MuJoCo FK Iron Man Boot Thruster flight & retro-burn pose with continuous joint smoothing:
@@ -3108,6 +3279,7 @@ export function stepMicroDuckThrusterFlightPose(
     ballBodyId,
   };
 }
+
 
 // ============================================================================
 // REAL 2ND MUJOCO + ONNX RL MICRODUCK (1v1 SOCCER TWIN AGENT)

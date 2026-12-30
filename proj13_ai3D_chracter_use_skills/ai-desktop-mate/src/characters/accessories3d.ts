@@ -3,6 +3,11 @@ import { appState } from '../core/state';
 import type { AccessorySlot, AccessoryType, AutoBehaviorKey, FaceExpression } from '../core/types';
 import { showParachute, spawnParticles } from '../core/particles';
 import {
+  getAccessoryPhysicsTuning,
+  getLiveAccessoryDynamics,
+  sampleScreenWeatherWind,
+} from '../physics/accessoryPhysicsEngine';
+import {
   duckNodes,
   rigHead,
   rigLeftShin,
@@ -342,7 +347,9 @@ let torsoAccessoryGroup: THREE.Group | null = null;
 let backAccessoryGroup: THREE.Group | null = null;
 let weaponAccessoryGroup: THREE.Group | null = null;
 let umbrellaGroup: THREE.Group | null = null;
+let parachuteDeployProgress = 0;
 let bambooCopterBladeGroup: THREE.Group | null = null;
+let bambooCopterLowerBladeGroup: THREE.Group | null = null;
 let bambooCopterBlurDisc: THREE.Mesh | null = null;
 let haloGroup: THREE.Group | null = null;
 let thorCapeMesh: THREE.Mesh | null = null;
@@ -451,7 +458,9 @@ function disposeAccessoryGroup() {
   weaponAnimRef = null;
   weaponActionTimer = 0;
   umbrellaGroup = null;
+  parachuteDeployProgress = 0;
   bambooCopterBladeGroup = null;
+  bambooCopterLowerBladeGroup = null;
   bambooCopterBlurDisc = null;
   haloGroup = null;
   thorCapeMesh = null;
@@ -479,6 +488,7 @@ function disposeAccessoryGroup() {
 function createBambooCopterParts(topPos: THREE.Vector3): {
   headGroup: THREE.Group;
   blades: THREE.Group;
+  lowerBlades: THREE.Group;
   blurDisc: THREE.Mesh;
 } {
   const headGroup = new THREE.Group();
@@ -488,66 +498,76 @@ function createBambooCopterParts(topPos: THREE.Vector3): {
   const cupGoldMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
     emissive: 0xca8a04,
-    emissiveIntensity: 0.22,
+    emissiveIntensity: 0.24,
     roughness: 0.26,
-    metalness: 0.52,
+    metalness: 0.48,
   });
   const shaftMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
     roughness: 0.2,
     metalness: 0.85,
   });
+  const titaniumMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    roughness: 0.4,
+    metalness: 0.65,
+  });
   const bambooBladeMat = new THREE.MeshStandardMaterial({
     color: 0xfde047,
     emissive: 0xf59e0b,
-    emissiveIntensity: 0.2,
+    emissiveIntensity: 0.22,
     roughness: 0.3,
-    metalness: 0.35,
+    metalness: 0.34,
   });
   const tipAccentMat = new THREE.MeshStandardMaterial({
     color: 0xf97316,
-    roughness: 0.35,
+    roughness: 0.34,
     metalness: 0.2,
   });
+  const lowerTipGoldMat = new THREE.MeshStandardMaterial({
+    color: 0xfbbf24,
+    roughness: 0.32,
+    metalness: 0.28,
+  });
 
-  // Đế bán cầu vàng bám đỉnh đầu (Doraemon-style)
+  // Đế bán cầu vàng bám đỉnh đầu chuẩn physics_core_3d (r = 0.0124m * 560)
   const suctionBase = new THREE.Mesh(
-    new THREE.SphereGeometry(7.2, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
+    new THREE.SphereGeometry(7.0, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.56),
     cupGoldMat
   );
   suctionBase.position.y = 0.2;
   headGroup.add(suctionBase);
 
-  const baseRim = new THREE.Mesh(new THREE.TorusGeometry(6.8, 1.0, 8, 20), tipAccentMat);
+  const baseRim = new THREE.Mesh(new THREE.TorusGeometry(6.9, 1.0, 8, 20), tipAccentMat);
   baseRim.rotation.x = Math.PI / 2;
   baseRim.position.y = 0.8;
   headGroup.add(baseRim);
 
-  // Trục kim loại mảnh đứng thẳng
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.35, 13.5, 12), shaftMat);
-  shaft.position.y = 11.5;
+  // Trục kim loại mảnh đứng thẳng (chứa 2 tầng đồng trục coaxial)
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.18, 1.38, 15.0, 12), shaftMat);
+  shaft.position.y = 11.2;
   headGroup.add(shaft);
 
-  // Cụm cánh quay chong chóng tre
+  // Tầng cánh quạt trên (quay thuận) — chuẩn physics_core_3d
   const blades = new THREE.Group();
   blades.position.y = 18.2;
 
-  const hub = new THREE.Mesh(new THREE.SphereGeometry(2.3, 12, 10), tipAccentMat);
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(2.4, 12, 10), tipAccentMat);
   blades.add(hub);
 
   [-1, 1].forEach((side) => {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(17.5, 1.1, 4.2), bambooBladeMat);
-    arm.position.set(side * 9.2, 0, 0);
-    arm.rotation.x = side * 0.14;
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(17.4, 1.25, 4.3), bambooBladeMat);
+    arm.position.set(side * 9.0, 0, 0);
+    arm.rotation.x = side * 0.16;
     blades.add(arm);
 
-    const tip = new THREE.Mesh(new THREE.SphereGeometry(2.1, 10, 8), tipAccentMat);
-    tip.scale.set(1.1, 0.34, 0.95);
-    tip.position.set(side * 17.8, 0, 0);
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(2.15, 10, 8), tipAccentMat);
+    tip.scale.set(1.1, 0.35, 0.95);
+    tip.position.set(side * 17.6, 0, 0);
     blades.add(tip);
   });
 
-  // Đĩa mờ tốc độ cao (hiện dần khi bay / hạ cánh quay tít)
+  // Đĩa mờ tốc độ cao (hiện dần khi quay > 1200 RPM)
   const blurMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
@@ -555,13 +575,169 @@ function createBambooCopterParts(topPos: THREE.Vector3): {
     side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(4.2, 19.5, 28), blurMat);
+  const blurDisc = new THREE.Mesh(new THREE.RingGeometry(4.2, 19.6, 32), blurMat);
   blurDisc.rotation.x = -Math.PI / 2;
-  blurDisc.position.y = 0.3;
+  blurDisc.position.y = 0.35;
   blades.add(blurDisc);
 
-  headGroup.add(blades);
-  return { headGroup, blades, blurDisc };
+  // Tầng cánh quạt dưới đồng trục (Coaxial counter-rotating: quay ngược chiều triệt mô-men Yaw!)
+  const lowerBlades = new THREE.Group();
+  lowerBlades.position.y = 12.6;
+  const lowerHub = new THREE.Mesh(new THREE.SphereGeometry(2.3, 12, 10), titaniumMat);
+  lowerBlades.add(lowerHub);
+  [-1, 1].forEach((side) => {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(17.4, 1.25, 4.3), bambooBladeMat);
+    arm.position.set(side * 9.0, 0, 0);
+    arm.rotation.x = -side * 0.16;
+    lowerBlades.add(arm);
+
+    const tip = new THREE.Mesh(new THREE.SphereGeometry(2.15, 10, 8), lowerTipGoldMat);
+    tip.scale.set(1.1, 0.35, 0.95);
+    tip.position.set(side * 17.6, 0, 0);
+    lowerBlades.add(tip);
+  });
+
+  headGroup.add(blades, lowerBlades);
+  return { headGroup, blades, lowerBlades, blurDisc };
+}
+
+/**
+ * Port chính xác hình học 3D Dù Cứu Hộ Hàng Không 12 múi phồng cong từ `physics_core_3d/src/ui/scene.rs`
+ * (`build_parachute_dome_mesh`): 6 múi cam + 6 múi trắng xen kẽ, lỗ thông khí đỉnh (Apex Vent),
+ * 2 đai riser nối lưng và 12 dây treo Kevlar mảnh.
+ * Tỷ lệ quy chuẩn MicroDuck: 0.58 m bán kính -> ~102 đơn vị cục bộ (phồng to chuẩn vật lý khi bung trên không!).
+ */
+function buildParachuteDomeGeometry(evenGores: boolean, numGores = 12): THREE.BufferGeometry {
+  const baseR = 96; // chuẩn physics_core_3d radius_m = 0.58m quy chiếu thân MicroDuck
+  const ySkirt = 94; // line_length_m = 0.58m
+  const hDome = 45; // h_dome = 0.27m
+  const uSteps = 10;
+  const vSteps = 6;
+  const dphi = (Math.PI * 2) / numGores;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  const evalPt = (phi0: number, u: number, v: number): [number, number, number] => {
+    const theta = 0.145 + u * (Math.PI * 0.5 - 0.145);
+    const rBase = baseR * Math.sin(theta);
+    const yBase = ySkirt + hDome * Math.cos(theta);
+    const pillow = Math.sin(Math.PI * v) * Math.pow(Math.sin(Math.PI * u), 0.7);
+    const r = rBase * (1.0 + 0.058 * pillow);
+    const skirtArch = 3.6 * Math.sin(Math.PI * v) * Math.pow(u, 1.6);
+    const y = yBase + skirtArch + 3.0 * pillow;
+    const phi = phi0 + v * dphi;
+    return [r * Math.cos(phi), y, r * Math.sin(phi)];
+  };
+
+  for (let g = 0; g < numGores; g++) {
+    if ((g % 2 === 0) !== evenGores) continue;
+    const phi0 = g * dphi;
+    const baseIdx = positions.length / 3;
+    for (let iu = 0; iu <= uSteps; iu++) {
+      const u = iu / uSteps;
+      for (let iv = 0; iv <= vSteps; iv++) {
+        const v = iv / vSteps;
+        const [px, py, pz] = evalPt(phi0, u, v);
+        positions.push(px, py, pz);
+        uvs.push(v, u);
+      }
+    }
+    const row = vSteps + 1;
+    for (let iu = 0; iu < uSteps; iu++) {
+      for (let iv = 0; iv < vSteps; iv++) {
+        const i00 = baseIdx + iu * row + iv;
+        const i10 = baseIdx + (iu + 1) * row + iv;
+        const i01 = baseIdx + iu * row + (iv + 1);
+        const i11 = baseIdx + (iu + 1) * row + (iv + 1);
+        indices.push(i00, i01, i11, i00, i11, i10);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createPhysicsCoreParachuteParts(topPos: THREE.Vector3): THREE.Group {
+  const chute = new THREE.Group();
+  chute.name = 'physics_core_parachute_group';
+  chute.position.set(topPos.x, topPos.y - 4, topPos.z - 4);
+
+  const orangeMat = new THREE.MeshStandardMaterial({
+    color: 0xf24714,
+    roughness: 0.34,
+    metalness: 0.04,
+    side: THREE.DoubleSide,
+  });
+  const whiteMat = new THREE.MeshStandardMaterial({
+    color: 0xf7faff,
+    roughness: 0.32,
+    metalness: 0.03,
+    side: THREE.DoubleSide,
+  });
+  const trimMat = new THREE.MeshStandardMaterial({
+    color: 0x242936,
+    roughness: 0.48,
+    metalness: 0.3,
+  });
+  const cordMat = new THREE.MeshStandardMaterial({
+    color: 0xd6dbe6,
+    roughness: 0.55,
+    metalness: 0.1,
+  });
+
+  // 6 múi cam + 6 múi trắng phồng cong chuẩn physics_core_3d
+  const evenMesh = new THREE.Mesh(buildParachuteDomeGeometry(true, 12), orangeMat);
+  const oddMesh = new THREE.Mesh(buildParachuteDomeGeometry(false, 12), whiteMat);
+  chute.add(evenMesh, oddMesh);
+
+  // Vành lỗ thông khí đỉnh vòm dù (Apex Vent)
+  const ventRing = new THREE.Mesh(new THREE.TorusGeometry(13.6, 1.85, 10, 24), trimMat);
+  ventRing.rotation.x = Math.PI / 2;
+  ventRing.position.y = 94 + 45 * 0.985;
+  chute.add(ventRing);
+
+  // 2 đai riser nối lên 2 vòng gom dây trái/phải
+  const upVec = new THREE.Vector3(0, 1, 0);
+  [-1, 1].forEach((side) => {
+    const p0 = new THREE.Vector3(side * 4.5, 0, 0);
+    const p1 = new THREE.Vector3(side * 7.2, 13.5, 0);
+    const diff = p1.clone().sub(p0);
+    const len = diff.length();
+    const riser = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, len, 6), trimMat);
+    riser.position.copy(p0).add(p1).multiplyScalar(0.5);
+    riser.quaternion.setFromUnitVectors(upVec, diff.normalize());
+    chute.add(riser);
+
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(2.4, 0.75, 8, 16), trimMat);
+    ring.position.copy(p1);
+    ring.rotation.y = Math.PI / 2;
+    chute.add(ring);
+  });
+
+  // 12 sợi dây Kevlar mảnh nối từ 2 vòng gom dây lên 12 đường may mép dù
+  const baseR = 96;
+  const ySkirt = 94.6;
+  for (let g = 0; g < 12; g++) {
+    const phi = (g * Math.PI * 2) / 12;
+    const top = new THREE.Vector3(baseR * Math.cos(phi), ySkirt, baseR * Math.sin(phi));
+    const side = top.x >= 0 ? 1 : -1;
+    const bot = new THREE.Vector3(side * 7.2, 13.5, 0);
+    const diff = top.clone().sub(bot);
+    const len = Math.max(8, diff.length());
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, len, 5), cordMat);
+    cord.position.copy(bot).add(top).multiplyScalar(0.5);
+    cord.quaternion.setFromUnitVectors(upVec, diff.normalize());
+    chute.add(cord);
+  }
+
+  return chute;
 }
 
 function createMiniWingsParts(): {
@@ -2369,6 +2545,7 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     }
     group.add(bc.headGroup);
     bambooCopterBladeGroup = bc.blades;
+    bambooCopterLowerBladeGroup = bc.lowerBlades;
     bambooCopterBlurDisc = bc.blurDisc;
   } else if (type === 'crown') {
     const crown = new THREE.Group();
@@ -2579,153 +2756,10 @@ function buildAccessoryMeshes(_unusedPrimary?: AccessoryType) {
     });
     group.add(glasses);
   } else if (type === 'rain_umbrella') {
-    // Ô Dù 3D 8 nan vòm vỏ sò sọc xanh-trắng thanh lịch + khung nan gập bên dưới + tay cầm gỗ cong
-    const umb = new THREE.Group();
-    umb.position.set(topPos.x + 10, topPos.y + 30, topPos.z - 2);
-    umb.rotation.set(0.05, 0, -0.15);
-
-    // Texture 8 múi xen kẽ xanh đại dương & xanh pastel kèm viền kem tinh tế
-    const texCanvas = document.createElement('canvas');
-    texCanvas.width = 512;
-    texCanvas.height = 256;
-    const tctx = texCanvas.getContext('2d');
-    if (tctx) {
-      const panels = 8;
-      const pw = texCanvas.width / panels;
-      for (let i = 0; i < panels; i++) {
-        const grad = tctx.createLinearGradient(0, 0, 0, texCanvas.height);
-        if (i % 2 === 0) {
-          grad.addColorStop(0, '#0284c7');
-          grad.addColorStop(0.7, '#0ea5e9');
-          grad.addColorStop(1, '#38bdf8');
-        } else {
-          grad.addColorStop(0, '#e0f2fe');
-          grad.addColorStop(0.75, '#f8fafc');
-          grad.addColorStop(1, '#ffffff');
-        }
-        tctx.fillStyle = grad;
-        tctx.fillRect(i * pw, 0, pw + 1, texCanvas.height);
-        // Đường gân may dọc mỗi nan ô
-        tctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
-        tctx.fillRect(i * pw, 0, 2.5, texCanvas.height);
-      }
-      // Viền bo vàng-kem mảnh dọc mép dưới vòm ô
-      tctx.fillStyle = '#fef3c7';
-      tctx.fillRect(0, texCanvas.height - 16, texCanvas.width, 10);
-      tctx.fillStyle = '#0369a1';
-      tctx.fillRect(0, texCanvas.height - 6, texCanvas.width, 6);
-    }
-    const canopyTex = new THREE.CanvasTexture(texCanvas);
-    canopyTex.wrapS = THREE.RepeatWrapping;
-    canopyTex.needsUpdate = true;
-
-    const canopyMat = new THREE.MeshStandardMaterial({
-      map: canopyTex,
-      roughness: 0.28,
-      metalness: 0.08,
-      side: THREE.DoubleSide,
-    });
-    const ribMetalMat = new THREE.MeshStandardMaterial({
-      color: 0x334155,
-      metalness: 0.8,
-      roughness: 0.28,
-    });
-    const chromeMat = new THREE.MeshStandardMaterial({
-      color: 0xe2e8f0,
-      metalness: 0.88,
-      roughness: 0.18,
-    });
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xf59e0b,
-      metalness: 0.85,
-      roughness: 0.22,
-    });
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: 0x78350f,
-      roughness: 0.45,
-      metalness: 0.1,
-    });
-
-    // Vòm ô 8 múi vỏ sò (scalloped canopy) — uốn gợn nhẹ giữa 8 nan thép thật
-    const canopyRadius = 37;
-    const domeGeo = new THREE.SphereGeometry(canopyRadius, 48, 16, 0, Math.PI * 2, 0, Math.PI * 0.44);
-    const posAttr = domeGeo.attributes.position;
-    for (let i = 0; i < posAttr.count; i++) {
-      const x = posAttr.getX(i);
-      const y = posAttr.getY(i);
-      const z = posAttr.getZ(i);
-      const rHoriz = Math.hypot(x, z);
-      const edgeFrac = Math.min(1, rHoriz / canopyRadius);
-      const theta = Math.atan2(z, x);
-      const lobe = Math.abs(Math.sin(theta * 4)); // 0 tại đúng 8 nan thép, 1 tại giữa mỗi múi vải
-      // Nâng nhẹ mép giữa múi tạo dáng vỏ sò duyên dáng + kéo căng góc ở nan
-      const scallopY = lobe * edgeFrac * edgeFrac * 3.1;
-      const radialPull = 1.0 - lobe * edgeFrac * 0.032;
-      posAttr.setXYZ(i, x * radialPull, y + scallopY, z * radialPull);
-    }
-    domeGeo.computeVertexNormals();
-    const dome = new THREE.Mesh(domeGeo, canopyMat);
-    dome.position.y = -3.5;
-
-    // 8 nan ô + 8 đầu bi đồng + 8 thanh chống khung bên dưới
-    const runnerY = 14.5;
-    const runnerCollar = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.5, 4.2, 12), ribMetalMat);
-    runnerCollar.position.y = runnerY;
-    const rimAngle = Math.PI * 0.44;
-    const rimR = canopyRadius * Math.sin(rimAngle);
-    const rimY = canopyRadius * Math.cos(rimAngle) - 3.5;
-    const midAngle = Math.PI * 0.25;
-    const midR = canopyRadius * Math.sin(midAngle) * 0.96;
-    const midY = canopyRadius * Math.cos(midAngle) - 4.0;
-
-    for (let k = 0; k < 8; k++) {
-      const ang = (k / 8) * Math.PI * 2;
-      const cx = Math.cos(ang);
-      const sz = Math.sin(ang);
-
-      // Đầu bi đồng tinh tế ở 8 góc mép ô
-      const tipBead = new THREE.Mesh(new THREE.SphereGeometry(1.35, 10, 10), brassMat);
-      tipBead.position.set(cx * (rimR + 0.6), rimY - 0.3, sz * (rimR + 0.6));
-      umb.add(tipBead);
-
-      // Thanh chống nan (stretcher) nối ống trượt trục giữa lên giữa vòm ô
-      const p0 = new THREE.Vector3(cx * 2.2, runnerY, sz * 2.2);
-      const p1 = new THREE.Vector3(cx * midR, midY, sz * midR);
-      const strutVec = p1.clone().sub(p0);
-      const strut = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.45, 0.45, strutVec.length(), 6),
-        ribMetalMat
-      );
-      strut.position.copy(p0).add(p1).multiplyScalar(0.5);
-      strut.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), strutVec.normalize());
-      umb.add(strut);
-    }
-
-    // Chóp đỉnh vòm bằng đồng + mũi chóp bạc thon gọn
-    const apexCap = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 5.4, 2.2, 16), brassMat);
-    apexCap.position.y = canopyRadius - 3.2;
-    const ferruleTip = new THREE.Mesh(new THREE.ConeGeometry(1.4, 8.8, 12), chromeMat);
-    ferruleTip.position.y = canopyRadius + 2.0;
-
-    // Thân cán inox sáng + cổ đồng + tay cầm gỗ óc chó cong chữ J
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 48, 12), chromeMat);
-    shaft.position.y = 10.5;
-    const handleCollar = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 1.85, 2.2, 12), brassMat);
-    handleCollar.position.y = -13.0;
-    const handleStem = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.65, 5.5, 12), woodMat);
-    handleStem.position.y = -16.2;
-    const hookHandle = new THREE.Mesh(
-      new THREE.TorusGeometry(4.4, 1.55, 10, 22, Math.PI),
-      woodMat
-    );
-    hookHandle.position.set(-4.4, -18.8, 0);
-    hookHandle.rotation.z = Math.PI;
-    const hookCap = new THREE.Mesh(new THREE.SphereGeometry(1.55, 10, 10), woodMat);
-    hookCap.position.set(-8.8, -18.8, 0);
-
-    umb.add(dome, runnerCollar, apexCap, ferruleTip, shaft, handleCollar, handleStem, hookHandle, hookCap);
-    umbrellaGroup = umb;
-    group.add(umb);
+    // Dù Cứu Hộ Hàng Không 12 Múi chuẩn vật lý mô phỏng từ physics_core_3d (radius_m = 0.58m, 12 dây Kevlar)
+    const chute = createPhysicsCoreParachuteParts(topPos);
+    umbrellaGroup = chute;
+    group.add(chute);
   } else if (type === 'winter_beanie') {
     // Mũ len mùa đông đỏ + viền trắng + quả bông đỉnh
     const beanie = new THREE.Group();
@@ -3390,32 +3424,70 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     st === 'FALLING';
   const isActiveGround = st === 'WALKING' || st === 'DANCING';
 
+  const physTuning = getAccessoryPhysicsTuning();
+  const liveDyn = getLiveAccessoryDynamics();
+  const windSample = sampleScreenWeatherWind(isAirborneFlight ? 0.8 : 0.35);
+
   if (umbrellaGroup) {
-    const swayAmp = isActiveGround ? 0.065 : 0.032;
-    const swaySpeed = isActiveGround ? 4.8 : 2.1;
-    umbrellaGroup.rotation.z = -0.15 + Math.sin(elapsed * swaySpeed) * swayAmp;
-    umbrellaGroup.rotation.x = 0.05 + Math.cos(elapsed * (swaySpeed * 0.8)) * (swayAmp * 0.55);
+    // Dù Cứu Hộ 12 Múi chuẩn physics_core_3d: bung căng phồng liên tục 0 -> 1 theo liveDyn.parachuteDeployFrac (KHÔNG bật đột ngột!)
+    const targetDeploy =
+      st === 'PARACHUTING'
+        ? Math.max(0.18, liveDyn.parachuteDeployFrac)
+        : st === 'FALLING'
+          ? Math.max(0.12, liveDyn.parachuteDeployFrac)
+          : 0.48;
+    parachuteDeployProgress += (targetDeploy - parachuteDeployProgress) * -Math.expm1(-delta * 8.5);
+    const rScale = Math.max(0.45, Math.min(1.85, physTuning.parachuteRadiusM / 0.58));
+    const breath = 1.0 + 0.022 * Math.sin(elapsed * 4.5) * parachuteDeployProgress;
+    const inflateXZ = (0.22 + 0.78 * Math.pow(parachuteDeployProgress, 0.85)) * rScale * breath;
+    const inflateY = (0.36 + 0.64 * Math.min(1, parachuteDeployProgress * 1.35)) * rScale;
+    umbrellaGroup.scale.set(inflateXZ, inflateY, inflateXZ);
+
+    const windTiltZ =
+      st === 'PARACHUTING'
+        ? liveDyn.parachuteCanopyBankRad
+        : Math.max(-0.34, Math.min(0.34, -windSample.windVxMps * 0.055));
+    const swayAmp = st === 'PARACHUTING' ? 0.032 : isActiveGround ? 0.04 : 0.02;
+    const swaySpeed = st === 'PARACHUTING' ? 2.4 : 2.0;
+    umbrellaGroup.rotation.z = windTiltZ + Math.sin(elapsed * swaySpeed) * swayAmp;
+    umbrellaGroup.rotation.x =
+      (st === 'PARACHUTING' ? liveDyn.parachuteCanopyPitchRad : 0) +
+      Math.cos(elapsed * (swaySpeed * 0.82)) * (swayAmp * 0.65);
   }
   if (bambooCopterBladeGroup) {
+    const activeRpm = Math.max(appState.drive.rpm, st === 'FLYING_ROCKET' ? 0.78 : 0);
+    const rpmRatio = physTuning.copterMaxRpm / 8500;
     const spinSpeed =
-      st === 'PARACHUTING' ? 6 + 58 * appState.drive.rpm : st === 'FLYING_ROCKET'
-        ? 46.0
-        : isAirborneFlight
-          ? 32.0
-          : isActiveGround
-            ? 14.0
-            : 4.8 + appState.rhythmIntensity * 12;
+      (st === 'PARACHUTING'
+        ? 4 + 60 * appState.drive.rpm
+        : activeRpm > 0.08
+          ? 6 + 52 * activeRpm
+          : isAirborneFlight
+            ? 30.0
+            : isActiveGround
+              ? 14.0
+              : 4.5 + appState.rhythmIntensity * 12) * rpmRatio;
     bambooCopterBladeGroup.rotation.y += delta * spinSpeed;
+    // Tỷ lệ bán kính cánh quạt thực từ physics_core_3d (rotor_radius_m = 0.145m -> sải cánh chuẩn vật lý!)
+    const rotorVisScale = Math.max(0.85, Math.min(3.5, physTuning.copterRotorRadiusM / 0.045));
+    bambooCopterBladeGroup.scale.set(rotorVisScale, 1.0, rotorVisScale);
+    if (bambooCopterLowerBladeGroup) {
+      // Tầng dưới quay ngược chiều (coaxial counter-rotating) triệt mô-men phản lực Yaw!
+      bambooCopterLowerBladeGroup.rotation.y -= delta * spinSpeed;
+      bambooCopterLowerBladeGroup.scale.set(rotorVisScale, 1.0, rotorVisScale);
+    }
     if (bambooCopterBlurDisc) {
       const mat = bambooCopterBlurDisc.material as THREE.MeshBasicMaterial;
       const targetOpacity =
-        st === 'PARACHUTING' ? 0.55 * appState.drive.rpm : st === 'FLYING_ROCKET'
-          ? 0.44
-          : isAirborneFlight
-            ? 0.28
-            : isActiveGround
-              ? 0.1
-              : 0.0;
+        st === 'PARACHUTING'
+          ? 0.55 * appState.drive.rpm
+          : activeRpm > 0.08
+            ? 0.45 * activeRpm
+            : isAirborneFlight
+              ? 0.28
+              : isActiveGround
+                ? 0.1
+                : 0.0;
       mat.opacity += (targetOpacity - mat.opacity) * -Math.expm1(-delta * 10);
     }
   }
@@ -3462,24 +3534,37 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       miniWingAccentMat.color.set(appState.duckAccentColor);
     }
 
-    // Cánh BDX ôm sát 2 bên sườn thân vịt (trục cánh hướng dọc -Y khi đứng, xòe ngang ra ngoài ±1.35 rad khi bay!)
+    // Cánh BDX ôm sát 2 bên sườn thân vịt (trục cánh hướng dọc -Y khi đứng, xòe ngang ra ngoài ±1.35 rad khi bay hoặc chạy đà patin!)
+    const groundWingDeploy = appState.drive.wingLoad > 0.15 ? Math.min(0.92, appState.drive.wingLoad) : 0;
     const targetDeploy =
-      st === 'PARACHUTING' || st === 'FLYING_ROCKET' ? 1.0 : isAirborneFlight ? 0.78 : 0.0;
+      st === 'PARACHUTING' || st === 'FLYING_ROCKET'
+        ? 1.0
+        : isAirborneFlight
+          ? 0.78
+          : groundWingDeploy;
     miniWingDeployProgress += (targetDeploy - miniWingDeployProgress) * -Math.expm1(-delta * 9.5);
 
-    // Đốt cánh ngoài ngắn gọn bằng 1 nửa (từ -5.2 khi đứng -> trượt nhẹ ra -8.0 khi bay)
+    // Đốt cánh mở rộng đúng tỷ lệ sải cánh vật lý physics_core_3d (`area_each_m2 = 0.026`, `chord = 0.090m` -> span = 0.289m!)
+    // Khi đứng trên sàn: gấp gọn ôm sườn BDX (~1.0x); khi bung bay/chạy đà patin: xòe to chuẩn kích thước khí động học!
+    const physSpanEachM = Math.max(0.1, physTuning.wingAreaEachM2 / 0.09);
+    const deployedSpanMult = Math.max(1.25, Math.min(3.4, physSpanEachM / 0.115));
+    const curWingLenScale = 1.0 + miniWingDeployProgress * (deployedSpanMult - 1.0);
+    const curWingChordScale = 1.0 + miniWingDeployProgress * Math.min(0.85, (deployedSpanMult - 1.0) * 0.42);
+    miniWingLeftGroup.scale.set(1.0, curWingLenScale, curWingChordScale);
+    miniWingRightGroup.scale.set(1.0, curWingLenScale, curWingChordScale);
+
     if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
-      const extY = -5.2 - miniWingDeployProgress * 2.8;
-      const extScaleY = 0.72 + miniWingDeployProgress * 0.28;
+      const extY = -6.2 - miniWingDeployProgress * 3.2;
+      const extScaleY = 0.85 + miniWingDeployProgress * 0.35;
       miniWingLeftOuterGroup.position.y = extY;
       miniWingRightOuterGroup.position.y = extY;
-      miniWingLeftOuterGroup.scale.set(1.0, extScaleY, 0.94 + miniWingDeployProgress * 0.14);
-      miniWingRightOuterGroup.scale.set(1.0, extScaleY, 0.94 + miniWingDeployProgress * 0.14);
+      miniWingLeftOuterGroup.scale.set(1.0, extScaleY, 0.96 + miniWingDeployProgress * 0.16);
+      miniWingRightOuterGroup.scale.set(1.0, extScaleY, 0.96 + miniWingDeployProgress * 0.16);
     }
 
-    if (st === 'PARACHUTING') {
+    if (st === 'PARACHUTING' || groundWingDeploy > 0.15) {
       // Xòe ngang hai cánh rộng sang hai bên và vỗ lên/xuống mạnh mẽ (trục Z từ cánh ôm sườn -> ngang ~1.35 rad!)
-      // Dùng cùng pha với lực nâng, kể cả lúc tốc độ vỗ thay đổi.
+      // Dùng cùng pha với lực nâng, kể cả lúc chạy đà patin chuẩn bị cất cánh!
       const { phase, wingLoad } = appState.drive;
       const flap = Math.sin(phase);
       const sweep = Math.cos(phase);
@@ -3492,8 +3577,9 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       miniWingLeftGroup.rotation.x = 0.08 + flap * 0.12;
       miniWingRightGroup.rotation.x = 0.08 + flap * 0.12;
       if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
-        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.34);
-        miniWingRightOuterGroup.rotation.z = outerLag * 0.34;
+        const foldWrist = liveDyn.wingOuterFoldRad > 0.02 ? liveDyn.wingOuterFoldRad : Math.abs(outerLag) * 0.28;
+        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.26 + foldWrist * 0.45);
+        miniWingRightOuterGroup.rotation.z = outerLag * 0.26 + foldWrist * 0.45;
       }
       if (miniWingLedMat) {
         miniWingLedMat.color.setHex(flap > 0 ? 0x7dd3fc : 0x38bdf8);
@@ -3556,12 +3642,19 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
       jp.accentMat.emissive.set(appState.duckAccentColor);
     }
 
-    const isThrusting =
-      st === 'PARACHUTING' ||
-      st === 'FLYING_ROCKET' ||
-      st === 'JUMPING' ||
-      appState.thrusterThrottle > 0.12;
-    const targetTilt = st === 'PARACHUTING' ? Math.min(1, appState.drive.pitch / 0.9) : st === 'FLYING_ROCKET' ? 0.72 : isThrusting ? 0.55 : 0.0;
+    const thrustLevel =
+      appState.drive.pack > 0.05
+        ? appState.drive.pack
+        : st === 'FLYING_ROCKET'
+          ? appState.thrusterThrottle
+          : 0;
+    const isThrusting = thrustLevel > 0.06 || st === 'PARACHUTING' || st === 'FLYING_ROCKET';
+    const targetTilt =
+      thrustLevel > 0.06
+        ? Math.min(1, Math.max(0.52, appState.drive.pitch / 0.85))
+        : st === 'FLYING_ROCKET'
+          ? 0.72
+          : 0.0;
     jp.tiltProgress += (targetTilt - jp.tiltProgress) * -Math.expm1(-delta * 10);
 
     // Gập nghiêng 2 ống tên lửa ra sau khi đánh lửa để phụt đẩy ngang/chéo chuẩn vật lý!
@@ -3570,20 +3663,23 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     jp.leftPod.rotation.x = podPitch + microShake;
     jp.rightPod.rotation.x = podPitch - microShake;
 
-    const thrustLevel = st === 'PARACHUTING' ? appState.drive.pack
-      : st === 'FLYING_ROCKET' ? appState.thrusterThrottle : 0;
-
     const flkA = 0.85 + Math.sin(elapsed * 62.0) * 0.2 + Math.cos(elapsed * 39.0) * 0.1;
     const flkB = 0.85 + Math.cos(elapsed * 68.0) * 0.2 + Math.sin(elapsed * 43.0) * 0.1;
     const active = thrustLevel > 0.06;
 
     jp.flames.forEach((f, idx) => {
       const flk = idx === 0 ? flkA : flkB;
-      f.outerFlame.visible = active;
-      f.innerFlame.visible = active;
-      if (active) {
-        const lenScale = thrustLevel * flk;
-        const radScale = 0.84 + thrustLevel * 0.24;
+      // Ga vi sai 2 ống lưng [backL, backR] từ bộ trộn PID Attitude của physics_core_3d!
+      const nozzleTh =
+        st === 'PARACHUTING'
+          ? liveDyn.thrusterThrottles[idx === 0 ? 2 : 3] * 1.2
+          : thrustLevel;
+      const nozzleActive = nozzleTh > 0.06;
+      f.outerFlame.visible = nozzleActive;
+      f.innerFlame.visible = nozzleActive;
+      if (nozzleActive) {
+        const lenScale = nozzleTh * flk;
+        const radScale = 0.84 + nozzleTh * 0.24;
         f.outerFlame.scale.set(radScale, lenScale, radScale);
         f.innerFlame.scale.set(radScale * 0.88, lenScale * 0.9, radScale * 0.88);
         const outerMat = f.outerFlame.material as THREE.MeshBasicMaterial;
@@ -3593,7 +3689,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     jp.ledMat.color.setHex(active ? 0xfbbf24 : isActiveGround ? 0x38bdf8 : 0x0284c7);
   }
 
-  // Hoạt ảnh luồng plasma động cho Tên Lửa Phản Lực 2 Bên Chân — đồng bộ trực tiếp lực đẩy Newton (appState.thrusterThrottle)!
+  // Hoạt ảnh luồng plasma động cho Tên Lửa Phản Lực 2 Bên Chân — ga vi sai từng chân [bootL, bootR] từ PID!
   if (bootThrusterFlameGroups.length > 0) {
     const thrustLevel = st === 'PARACHUTING' ? appState.drive.boots
       : st === 'FLYING_ROCKET' ? appState.thrusterThrottle
@@ -3604,12 +3700,16 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
 
     bootThrusterFlameGroups.forEach((f, idx) => {
       const flk = idx === 0 ? flickerA : flickerB;
-      const active = thrustLevel > 0.05;
+      const nozzleTh =
+        st === 'PARACHUTING'
+          ? liveDyn.thrusterThrottles[idx === 0 ? 0 : 1] * 1.25
+          : thrustLevel;
+      const active = nozzleTh > 0.05;
       f.outerFlame.visible = active;
       f.innerFlame.visible = active;
       if (active) {
-        const lenScale = thrustLevel * flk;
-        const radScale = 0.82 + thrustLevel * 0.22;
+        const lenScale = nozzleTh * flk;
+        const radScale = 0.82 + nozzleTh * 0.22;
         f.outerFlame.scale.set(radScale, lenScale, radScale);
         f.innerFlame.scale.set(radScale * 0.9, lenScale * 0.92, radScale * 0.9);
         const outerMat = f.outerFlame.material as THREE.MeshBasicMaterial;

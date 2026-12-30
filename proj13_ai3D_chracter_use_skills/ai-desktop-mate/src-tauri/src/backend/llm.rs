@@ -526,7 +526,7 @@ pub async fn ask_gemini(
     max_output_tokens: Option<u32>,
     thinking_budget: Option<u32>,
 ) -> Result<String, String> {
-    let requested_model = if model.trim().is_empty() {
+    let requested_model = if matches!(model.trim(), "" | "gemini-3.5-flash" | "gemini-2.0-flash") {
         "gemini-3.6-flash".to_string()
     } else {
         model.trim().to_string()
@@ -602,15 +602,9 @@ pub async fn ask_gemini(
                 serde_json::json!("application/json"),
             );
         }
-        if let Some(tb) = effective_thinking {
-            gen_map.insert(
-                "thinkingConfig".to_string(),
-                serde_json::json!({ "thinkingBudget": tb }),
-            );
-        }
         let gen_config = serde_json::Value::Object(gen_map);
 
-        let payload = serde_json::json!({
+        let mut payload = serde_json::json!({
             "system_instruction": {
                 "parts": [{ "text": system_prompt }]
             },
@@ -649,6 +643,9 @@ pub async fn ask_gemini(
                 "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
                 m, clean_key
             );
+            if let Some(tb) = effective_thinking {
+                payload["generationConfig"]["thinkingConfig"] = super::llm_router::gemini_thinking(&m, tb);
+            }
             match post_ollama_json(&url, payload.to_string(), timeout_str) {
                 Ok(v) => {
                     if let Some((text, finish_reason)) = parse_gemini_candidate_text(&v) {
@@ -720,7 +717,7 @@ pub async fn ask_gemini_vision(
     if clean_key.is_empty() {
         return Err("Chưa cấu hình GEMINI_API_KEY trong file .env (hoặc trong Studio 3D -> AI & Cảnh Báo).".to_string());
     }
-    let requested_model = if model.trim().is_empty() {
+    let requested_model = if matches!(model.trim(), "" | "gemini-3.5-flash" | "gemini-2.0-flash") {
         "gemini-3.6-flash".to_string()
     } else {
         model.trim().to_string()

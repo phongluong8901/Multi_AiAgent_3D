@@ -95,6 +95,46 @@ export const characterStudioModalHtml = `
     <!-- TAB 2: HIỆU ỨNG NHÂN VẬT (TUYẾT, NGƯỜI TUYẾT & THỜI TIẾT 3D 4 MÙA) -->
     <div id="studio-tab-effects" class="studio-tab-pane" style="display: none;">
       <div class="studio-section" style="margin-bottom: 10px;">
+        <div class="studio-subcard fx-vis-card" style="margin-top: 0; margin-bottom: 10px;">
+          <div class="fx-vis-head">
+            <div>
+              <div class="studio-subcard-title" style="margin-bottom: 1px;">Ẩn / Hiện Hiệu Ứng Quanh Vịt &amp; Trứng</div>
+              <div class="fx-vis-sub">Bật hoặc tắt nhanh toàn bộ lớp hiển thị 3D quanh nhân vật ở cùng một chỗ</div>
+            </div>
+            <div class="fx-vis-quick">
+              <button id="btn-fx-vis-all-on" class="btn-mini-action" type="button">Hiện tất cả</button>
+              <button id="btn-fx-vis-all-off" class="btn-mini-action" type="button">Ẩn tất cả</button>
+            </div>
+          </div>
+          <div class="fx-vis-grid">
+            <button id="btn-fx-vis-weather" class="fx-vis-btn active" type="button" data-fx-vis="weather">
+              <span class="fx-vis-name">Thời Tiết 3D</span>
+              <span class="fx-vis-desc">Mây · Trời · Cầu vồng · Nền mùa</span>
+              <span class="fx-vis-state">HIỆN</span>
+            </button>
+            <button id="btn-fx-vis-wind" class="fx-vis-btn active" type="button" data-fx-vis="wind">
+              <span class="fx-vis-name">Gió (6 Dòng Khí)</span>
+              <span class="fx-vis-desc">6 dòng khí 3D chỉ hướng &amp; lực gió</span>
+              <span class="fx-vis-state">HIỆN</span>
+            </button>
+            <button id="btn-fx-vis-particles" class="fx-vis-btn active" type="button" data-fx-vis="particles">
+              <span class="fx-vis-name">Hạt Quanh Vịt</span>
+              <span class="fx-vis-desc">Mưa · Tuyết · Cánh hoa · Lá · Sương</span>
+              <span class="fx-vis-state">HIỆN</span>
+            </button>
+            <button id="btn-fx-vis-spirit" class="fx-vis-btn active" type="button" data-fx-vis="spirit">
+              <span class="fx-vis-name">Tinh Linh 3D</span>
+              <span class="fx-vis-desc">Linh vật 4 mùa &amp; nhắc lịch hẹn</span>
+              <span class="fx-vis-state">HIỆN</span>
+            </button>
+            <button id="btn-fx-vis-eggs" class="fx-vis-btn active" type="button" data-fx-vis="eggs">
+              <span class="fx-vis-name">Trứng 3D (Web)</span>
+              <span class="fx-vis-desc">Tất cả trứng Live Web quanh vịt</span>
+              <span class="fx-vis-state">HIỆN</span>
+            </button>
+          </div>
+        </div>
+
         <div class="studio-section-title">Tuyết Bồi &amp; Người Tuyết Quanh Nhân Vật</div>
 
         <div class="studio-subcard" style="margin-top: 0; margin-bottom: 8px;">

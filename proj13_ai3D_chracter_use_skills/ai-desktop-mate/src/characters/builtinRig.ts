@@ -51,6 +51,7 @@ import {
   isRealMicroDuckMounted,
   updateRealMicroDuckVisuals,
 } from './microduck/microduckRealModel';
+import { getLiveAccessoryDynamics } from '../physics/accessoryPhysicsEngine';
 import {
   getActiveRlPolicy,
   getRlBeakThrowJawRad,
@@ -68,9 +69,9 @@ import {
   setRlPolicy,
   stepMicroDuckAirSwimPose,
   stepMicroDuckBackJetpackPose,
+  stepMicroDuckPhysicsCoreFlightPose,
   stepMicroDuckRl,
   stepMicroDuckThrusterFlightPose,
-  stepMicroDuckWingHoverPose,
   triggerMicroDuckFallenState,
   type MicroDuckFallPose,
   type MicroDuckRlPolicyId,
@@ -1407,6 +1408,19 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           cmdBodyPitch = animOverlay.bodyPitch;
           cmdBodyYaw = animOverlay.bodyYaw;
           cmdWz = 0;
+        } else {
+          // Cộng hưởng mô-men động lực học phụ kiện & gió 4 hướng vào ONNX khi đang đứng/trượt trên sàn
+          const liveDyn = getLiveAccessoryDynamics();
+          if (Math.abs(liveDyn.pitchRad) > 0.015 && (appState.microduckRollersMode || appState.hasBackJetpack())) {
+            cmdBodyPitch = THREE.MathUtils.clamp(cmdBodyPitch + liveDyn.pitchRad * 0.72, -0.42, 0.44);
+            cmdNeckPitch = THREE.MathUtils.clamp(cmdNeckPitch - liveDyn.pitchRad * 0.42, -0.42, 0.42);
+            cmdHeadPitch = THREE.MathUtils.clamp(cmdHeadPitch - liveDyn.pitchRad * 0.35, -0.4, 0.4);
+          }
+          if (Math.abs(liveDyn.windLeanRad) > 0.012) {
+            const windRoll = liveDyn.windLeanRad * (appState.walkDir >= 0 ? 1 : -1);
+            cmdBodyRoll = THREE.MathUtils.clamp(cmdBodyRoll + windRoll * 0.75, -0.42, 0.42);
+            cmdHeadRoll = THREE.MathUtils.clamp(cmdHeadRoll + windRoll * 0.45, -0.35, 0.35);
+          }
         }
 
         setRlCommand({
@@ -1506,39 +1520,61 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         }
       }
       prevDesktopStateForRl = appState.state;
+      const liveAirDyn = getLiveAccessoryDynamics();
+      const usePhysicsCoreAirPose =
+        appState.state === 'PARACHUTING' &&
+        (appState.hasBootThrusters() ||
+          appState.hasBackJetpack() ||
+          appState.hasBambooCopter() ||
+          appState.hasMiniWings() ||
+          appState.hasLandingUmbrella());
+
       const pausedFrame =
         appState.state === 'AIR_SWIMMING'
           ? (() => {
               const hint = getAirSwimMotionHint();
               return stepMicroDuckAirSwimPose(elapsed, hint.climbPitch, hint.rollBias);
             })()
-          : appState.hasBackJetpack() &&
-              (appState.state === 'PARACHUTING' ||
-                appState.state === 'FLYING_ROCKET' ||
-                appState.state === 'JUMPING')
-            ? stepMicroDuckBackJetpackPose(
-                elapsed,
-                appState.state === 'PARACHUTING' ? appState.drive.pack : appState.thrusterThrottle,
-                delta
-              )
-            : appState.hasBootThrusters() &&
-                (appState.state === 'FLYING_ROCKET' ||
-                  appState.state === 'PARACHUTING' ||
-                  appState.state === 'JUMPING' ||
-                  appState.state === 'FALLING')
-              ? stepMicroDuckThrusterFlightPose(
-                  elapsed,
-                  appState.thrusterFlightPhase !== 'idle'
-                    ? appState.thrusterFlightPhase
-                    : appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING'
-                      ? 'boost'
-                      : 'hover',
-                  appState.velX * 60, // Tư thế dùng px/s, trạng thái desktop dùng px/nhịp.
-                  appState.walkDir,
-                  delta
-                )
-              : appState.state === 'PARACHUTING' && appState.getAirGlideAccessory() !== null
-                ? stepMicroDuckWingHoverPose(elapsed, appState.hasMiniWings() ? appState.drive.phase : undefined)
+          : usePhysicsCoreAirPose
+            ? stepMicroDuckPhysicsCoreFlightPose({
+                mode:
+                  appState.hasLandingUmbrella() && liveAirDyn.parachuteDeployFrac > 0.1
+                    ? 'parachute_glide'
+                    : appState.hasBootThrusters() || appState.hasBackJetpack()
+                      ? 'rocket_pid'
+                      : appState.hasBambooCopter()
+                        ? 'copter_pid'
+                        : 'wing_glide',
+                pitchRad: liveAirDyn.pitchRad,
+                rollRad: liveAirDyn.rollRad,
+                flightLegPitchRad: liveAirDyn.flightLegPitchRad,
+                flightHipTrimRad: liveAirDyn.flightHipTrimRad,
+                flightLegRollRad: liveAirDyn.flightLegRollRad,
+                vxMps: liveAirDyn.vxMps,
+                vyMps: liveAirDyn.vyMps,
+                parachuteDeployFrac: liveAirDyn.parachuteDeployFrac,
+                wingPhase: appState.drive.phase,
+                elapsedSec: elapsed,
+                deltaSec: delta,
+              })
+            : appState.hasBackJetpack() &&
+                (appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING')
+              ? stepMicroDuckBackJetpackPose(elapsed, appState.thrusterThrottle, delta)
+              : appState.hasBootThrusters() &&
+                  (appState.state === 'FLYING_ROCKET' ||
+                    appState.state === 'JUMPING' ||
+                    appState.state === 'FALLING')
+                ? stepMicroDuckThrusterFlightPose(
+                    elapsed,
+                    appState.thrusterFlightPhase !== 'idle'
+                      ? appState.thrusterFlightPhase
+                      : appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING'
+                        ? 'boost'
+                        : 'hover',
+                    appState.velX * 60,
+                    appState.walkDir,
+                    delta
+                  )
                 : stepMicroDuckRl(delta, true);
       if (pausedFrame) {
         const rlOv = getAnimationRlOverlayCommand();

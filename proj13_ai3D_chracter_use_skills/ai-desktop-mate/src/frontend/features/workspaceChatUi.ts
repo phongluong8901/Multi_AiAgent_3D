@@ -1,3 +1,4 @@
+import { chatIcon } from '../components/chatVisuals';
 import { chatLog, toolSource } from '../../core/chatDiagnostics';
 import { createMarkdownStream } from './streamMarkdown';
 import { toolNote } from './toolNotes';
@@ -74,8 +75,9 @@ function updateWorkspaceTokenMeter(compactedTag = false) {
   const el = document.getElementById('dws-token-meter');
   if (!el) return;
   const estTokens = Math.max(0, Math.ceil(sessionCharCount / 3.8));
-  const prefix = compactedTag ? '[ĐÃ NÉN: ' : '[';
-  el.textContent = `${prefix}~${estTokens.toLocaleString('en-US')} tokens | ${sessionMsgCount} tin]`;
+  el.textContent = sessionMsgCount
+    ? `${compactedTag ? 'Đã nén · ' : ''}${sessionMsgCount} tin nhắn · ~${estTokens.toLocaleString('vi-VN')} token`
+    : 'Hội thoại mới';
 }
 
 let sendChatCallback: ((text: string, imagePaths?: string[]) => void) | null = null;
@@ -115,6 +117,19 @@ function switchDraft(nextId: string) {
 
 function normalizedTitle(text: string) {
   return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+}
+
+function setHistoryVisible(visible: boolean) {
+  document.getElementById('dws-view-chat')?.classList.toggle('dws-hide-side', !visible);
+  document.getElementById('dws-sidebar-toggle')?.setAttribute('aria-expanded', String(visible));
+  const drawerOpen = visible && document.getElementById('duck-workspace-modal')?.classList.contains('dws-drawer');
+  document.getElementById('dws-chat-main-pane')?.toggleAttribute('inert', !!drawerOpen);
+}
+
+function closeHistoryDrawer() {
+  if (document.getElementById('duck-workspace-modal')?.classList.contains('dws-drawer')) {
+    setHistoryVisible(false);
+  }
 }
 
 function filterSessions() {
@@ -298,8 +313,8 @@ export function isLightboxModalOpen(): boolean {
 export type WorkspaceMainTab = 'chat' | 'studio' | 'hub' | 'mcp';
 
 let tabRevision = 0;
-async function copyLog(button: HTMLButtonElement, log: string) {
-  const label = button.textContent;
+async function copyWorkspaceText(button: HTMLButtonElement, log: string) {
+  const label = Array.from(button.childNodes);
   button.disabled = true;
   try {
     try {
@@ -311,7 +326,7 @@ async function copyLog(button: HTMLButtonElement, log: string) {
   } catch {
     button.textContent = 'Lỗi sao chép';
   }
-  setTimeout(() => { button.textContent = label; button.disabled = false; }, 1500);
+  setTimeout(() => { button.replaceChildren(...label); button.disabled = false; }, 1500);
 }
 export type StudioEngineType = 'python' | 'sandbox';
 
@@ -335,6 +350,7 @@ export function toggleWorkspaceModal(
   if (next) {
     onOpenBeforeShowCallback?.();
   }
+  if (!next) closeHistoryDrawer();
   el.style.display = next ? 'flex' : 'none';
   // Khi mở hội thoại to -> tắt alwaysOnTop để hành xử như cửa sổ Windows bình thường (kích hoạt Zalo là Zalo lên trên);
   // khi thu nhỏ/đóng -> bật lại alwaysOnTop cho con Vịt pet.
@@ -350,6 +366,7 @@ export function toggleWorkspaceModal(
 }
 
 export function switchWorkspaceTab(tab: WorkspaceMainTab, tool?: string) {
+  if (tab !== 'chat') closeHistoryDrawer();
   const revision = ++tabRevision;
   for (const key of ['chat', 'studio', 'hub', 'mcp']) {
     const btn = document.getElementById(key === 'mcp' ? 'dws-btn-mcp-control' : 'dws-tab-btn-' + key);
@@ -757,9 +774,8 @@ async function appendWorkspaceMessageDom(
     actRow.style.cssText = 'display:flex;justify-content:flex-end;margin-top:4px;';
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.className = 'action-btn';
-    editBtn.style.cssText = 'padding:1px 6px;font-size:9.5px;background:rgba(15,23,42,0.35);color:#e0e7ff;border-color:rgba(255,255,255,0.22);';
-    editBtn.textContent = 'Sửa & gửi lại';
+    editBtn.className = 'dws-edit';
+    editBtn.innerHTML = chatIcon('edit', 13) + 'Sửa &amp; gửi lại';
     editBtn.title = 'Đưa câu hỏi này xuống ô nhập liệu để chỉnh sửa';
     editBtn.addEventListener('click', () => {
       const inp = document.getElementById('dws-chat-input') as HTMLTextAreaElement | null;
@@ -785,6 +801,7 @@ async function appendWorkspaceMessageDom(
   const contentWrap = document.createElement('div');
   contentWrap.className = 'dws-md';
   const { prose, packBlocks } = splitSkillPackBlocks(content);
+  div.insertAdjacentHTML('afterbegin', '<div class="dws-author">' + chatIcon('chat', 17) + 'Duck AI</div>');
   box.appendChild(div);
   if (prose) contentWrap.innerHTML = renderRichMarkdownHtml(prose);
   div.appendChild(contentWrap);
@@ -1095,7 +1112,11 @@ async function appendWorkspaceMessageDom(
       pill.title = item.tool;
       strip.append(pill);
     }
-    if (meta.stream_chunks !== undefined) {
+    if (meta.route_mode === 'clock') {
+      const local = document.createElement('span');
+      local.textContent = 'Đồng hồ máy · ' + meta.elapsed_ms + ' ms · Không gọi model';
+      strip.append(local);
+    } else if (meta.stream_chunks !== undefined) {
       const info = document.createElement('span');
       info.textContent = meta.stream_chunks > 1
         ? `Stream · token đầu ${meta.first_token_ms ?? '?'} ms`
@@ -1103,17 +1124,17 @@ async function appendWorkspaceMessageDom(
       strip.append(info);
     }
     const copy = document.createElement('button');
-    copy.className = 'action-btn dws-log-button';
+    copy.className = 'dws-log-button';
     copy.type = 'button';
-    copy.textContent = 'Copy log';
+    copy.innerHTML = chatIcon('log', 14) + 'Copy log';
     copy.title = 'Sao chép thời gian, nguồn công cụ và loại lỗi. Bỏ nội dung chat và tham số.';
-    copy.addEventListener('click', () => void copyLog(copy, chatLog(meta)));
+    copy.addEventListener('click', () => void copyWorkspaceText(copy, chatLog(meta)));
     strip.append(copy);
     div.append(strip);
   }
 
   // 3. Tool Execution Waterfall Trace + Retry Failed Step + 1-Click Auto-Heal
-  if (meta && (meta.trace.length > 0 || meta.routed_tools.length > 0 || meta.route_mode)) {
+  if (meta && meta.route_mode !== 'clock' && (meta.trace.length > 0 || meta.routed_tools.length > 0 || meta.route_mode)) {
     const details = document.createElement('details');
     details.className = 'dws-trace-box';
     if (meta.trace.some((t) => !t.ok)) details.open = true;
@@ -1127,11 +1148,18 @@ async function appendWorkspaceMessageDom(
       (meta.trace.length ? ` · ${meta.trace.length} lần gọi công cụ (${totalToolMs} ms)` : '');
     details.appendChild(summary);
     if (meta.route_mode) {
-      const modes = { casual: 'Trò chuyện ngắn', standard: 'Thông thường', tools: 'Dùng công cụ', deep: 'Phân tích sâu' };
+      const modes = { answer: 'Trả lời trực tiếp', casual: 'Trò chuyện ngắn', standard: 'Thông thường', tools: meta.trace.length ? 'Dùng công cụ' : 'Không chạy công cụ', deep: 'Phân tích sâu' };
       const timings = document.createElement('div');
       timings.textContent = `${modes[meta.route_mode]} · Chuẩn bị ngữ cảnh ${meta.context_ms ?? 0} ms`;
-      timings.textContent += ` · ${meta.transport || 'Nội bộ'} · ${meta.stream_chunks ?? 0} gói · ${meta.attempts ?? 0} lần thử`;
+      timings.textContent += ` · ${meta.transport || (meta.failure_kind ? 'Lỗi kết nối model' : 'Nội bộ')} · ${meta.stream_chunks ?? 0} gói · ${meta.attempts ?? 0} lần thử`;
       details.appendChild(timings);
+      if (meta.router_attempts?.length && (meta.router_attempts.length > 1 || meta.router_attempts[0].error)) {
+        for (const attempt of meta.router_attempts) {
+          const line = document.createElement('div');
+          line.textContent = attempt.endpoint + ' · ' + attempt.ms + ' ms · ' + (attempt.error || 'Thành công');
+          details.appendChild(line);
+        }
+      }
     }
 
     if (meta.routed_tools.length > 0) {
@@ -1347,14 +1375,17 @@ async function appendWorkspaceMessageDom(
   const fbWrap = document.createElement('div');
   fbWrap.style.cssText = 'margin-top:7px;display:flex;flex-direction:column;gap:5px;';
   const fbToggleRow = document.createElement('div');
-  fbToggleRow.style.cssText = 'display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;';
+  fbToggleRow.className = 'dws-response-actions';
+  const copyReply = document.createElement('button');
+  copyReply.type = 'button';
+  copyReply.innerHTML = chatIcon('copy', 14) + 'Sao chép';
+  copyReply.addEventListener('click', () => void copyWorkspaceText(copyReply, content));
+  fbToggleRow.append(copyReply);
   if (meta?.user_prompt && meta.user_prompt.trim()) {
     const retryPrompt = meta.user_prompt.trim();
     const regenBtn = document.createElement('button');
     regenBtn.type = 'button';
-    regenBtn.className = 'action-btn';
-    regenBtn.style.cssText = 'padding:2px 8px;font-size:10px;color:#7dd3fc;';
-    regenBtn.textContent = 'Thử lại';
+    regenBtn.innerHTML = chatIcon('retry', 14) + 'Thử lại';
     regenBtn.title = 'Gửi lại câu hỏi này để AI tạo câu trả lời mới';
     regenBtn.addEventListener('click', () => {
       sendChatCallback?.(retryPrompt);
@@ -1363,53 +1394,62 @@ async function appendWorkspaceMessageDom(
 
     const altBtn = document.createElement('button');
     altBtn.type = 'button';
-    altBtn.className = 'action-btn';
-    altBtn.style.cssText = 'padding:2px 8px;font-size:10px;color:#c4b5fd;border-color:rgba(167,139,250,0.4);';
-    altBtn.textContent = 'Đổi Model & Thử lại';
-    altBtn.title = 'Đổi tạm tuyến Cloud <-> Local để trả lời lại câu hỏi này';
+    altBtn.innerHTML = chatIcon('swap', 14) + 'Đổi model';
+    altBtn.title = 'Ưu tiên API khác, chỉ dùng Ollama khi hết API';
     altBtn.addEventListener('click', () => {
       window.dispatchEvent(
-        new CustomEvent('duck-ws-retry-alt-route', { detail: { prompt: retryPrompt } })
+        new CustomEvent('duck-ws-retry-alt-route', {
+          detail: { prompt: retryPrompt, previousEndpoint: meta?.engine?.split(' (')[0] },
+        })
       );
     });
     fbToggleRow.appendChild(altBtn);
   }
   const fbBtn = document.createElement('button');
   fbBtn.type = 'button';
-  fbBtn.className = 'action-btn';
-  fbBtn.style.cssText = 'padding:2px 8px;font-size:10px;color:#94a3b8;';
-  fbBtn.textContent = 'Góp ý / Dạy thói quen';
+  fbBtn.innerHTML = chatIcon('feedback', 14) + 'Góp ý';
+  fbBtn.title = 'Góp ý và dạy thói quen';
 
   const fbInputRow = document.createElement('div');
   fbInputRow.style.cssText = 'display:none;gap:6px;align-items:center;';
   const fbInp = document.createElement('input');
   fbInp.type = 'text';
   fbInp.className = 'studio-input';
-  fbInp.style.fontSize = '11px';
+  fbInputRow.className = 'dws-feedback';
+  fbInp.setAttribute('aria-label', 'Quy tắc trả lời');
   fbInp.placeholder = 'Nhập quy tắc cho lần sau (vd: Luôn trả lời kèm bảng Markdown và đổi sang VND)...';
   const fbSave = document.createElement('button');
   fbSave.type = 'button';
   fbSave.className = 'studio-btn-primary';
   fbSave.style.cssText = 'padding:4px 10px;font-size:11px;white-space:nowrap;';
-  fbSave.textContent = 'Lưu Quy Tắc';
+  fbSave.textContent = 'Lưu quy tắc';
 
   fbBtn.addEventListener('click', () => {
-    fbInputRow.style.display = fbInputRow.style.display === 'none' ? 'flex' : 'none';
+    const show = fbInputRow.style.display === 'none';
+    fbInputRow.style.display = show ? 'flex' : 'none';
+    fbBtn.setAttribute('aria-expanded', String(show));
+    if (show) fbInp.focus();
   });
   fbSave.addEventListener('click', async () => {
     const val = fbInp.value.trim();
     if (!val) return;
-    await invoke('cog_upsert_rule', {
-      ruleKey: '',
-      ruleText: val,
-      source: 'workspace_feedback',
-    }).catch(() => { });
-    fbInp.value = '';
-    fbInputRow.style.display = 'none';
-    fbBtn.textContent = 'Đã lưu vào Cognitive Memory';
+    fbSave.disabled = true;
+    try {
+      await invoke('cog_upsert_rule', { ruleKey: '', ruleText: val, source: 'workspace_feedback' });
+      fbInp.value = '';
+      fbInputRow.style.display = 'none';
+      fbBtn.setAttribute('aria-expanded', 'false');
+      fbBtn.innerHTML = chatIcon('feedback', 14) + 'Đã lưu góp ý';
+    } catch {
+      fbBtn.textContent = 'Lưu thất bại, hãy thử lại';
+    } finally {
+      fbSave.disabled = false;
+    }
   });
 
   fbToggleRow.appendChild(fbBtn);
+  const logButton = div.querySelector('.dws-log-button');
+  if (logButton) fbToggleRow.append(logButton);
   fbInputRow.appendChild(fbInp);
   fbInputRow.appendChild(fbSave);
   fbWrap.appendChild(fbToggleRow);
@@ -1589,9 +1629,13 @@ export async function refreshWorkspaceSidebarData() {
         const row = document.createElement('div');
         row.dataset.search = normalizedTitle(s.title || '');
         row.className = `dws-list-item${s.session_id === activeSessionId ? ' active' : ''}`;
-        const titleSpan = document.createElement('span');
-        titleSpan.style.cssText = 'overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;';
+        row.innerHTML = chatIcon('chat', 15);
+        const titleSpan = document.createElement('button');
+        titleSpan.type = 'button';
+        titleSpan.className = 'dws-session-title';
         titleSpan.textContent = s.title;
+        titleSpan.title = s.title;
+        if (s.session_id === activeSessionId) titleSpan.setAttribute('aria-current', 'true');
 
         const rightWrap = document.createElement('div');
         rightWrap.style.cssText = 'display:flex;align-items:center;gap:5px;flex-shrink:0;';
@@ -1601,10 +1645,10 @@ export async function refreshWorkspaceSidebarData() {
 
         const delBtn = document.createElement('button');
         delBtn.type = 'button';
-        delBtn.style.cssText =
-          'border:none;background:transparent;color:#94a3b8;cursor:pointer;font-size:11px;padding:0 2px;';
-        delBtn.textContent = 'x';
-        delBtn.title = 'Xóa phiên này';
+        delBtn.innerHTML = chatIcon('close', 14);
+        delBtn.className = 'dws-delete';
+        delBtn.title = 'Xóa hội thoại';
+        delBtn.setAttribute('aria-label', 'Xóa hội thoại ' + s.title);
         delBtn.addEventListener('click', async (ev) => {
           ev.stopPropagation();
           await changeSession(async () => {
@@ -1624,6 +1668,7 @@ export async function refreshWorkspaceSidebarData() {
         row.appendChild(titleSpan);
         row.appendChild(rightWrap);
         row.addEventListener('click', async () => {
+          closeHistoryDrawer();
           await changeSession(() => loadSessionMessages(s.session_id));
           await refreshWorkspaceSidebarData();
         });
@@ -1632,6 +1677,12 @@ export async function refreshWorkspaceSidebarData() {
       filterSessions();
     }
 
+    const outputCount = document.getElementById('dws-output-count');
+    if (outputCount) outputCount.textContent = String(outputs.length);
+    const apiCount = document.getElementById('dws-api-count');
+    if (apiCount) apiCount.textContent = rStatus
+      ? rStatus.endpoints.filter(ep => ep.status === 'healthy').length + '/' + rStatus.endpoints.length
+      : '—';
     const outBox = document.getElementById('dws-output-list');
     if (outBox) {
       outBox.innerHTML = '';
@@ -1812,11 +1863,31 @@ export function initWorkspaceChatUi(opts: {
   attachFilesCallback = opts.onAttachFiles || null;
 
   const modalEl = document.getElementById('duck-workspace-modal');
+  if (modalEl) {
+    const theme = localStorage.getItem('duckChatTheme');
+    if (theme === 'light' || theme === 'dark') modalEl.dataset.chatTheme = theme;
+    document.getElementById('dws-theme')?.addEventListener('click', () => {
+      const next = getComputedStyle(modalEl).colorScheme === 'light' ? 'dark' : 'light';
+      modalEl.dataset.chatTheme = next;
+      localStorage.setItem('duckChatTheme', next);
+    });
+    new ResizeObserver(([entry]) => {
+      const width = entry.contentRect.width;
+      if (width && (width < 780) !== modalEl.classList.contains('dws-drawer')) {
+        modalEl.classList.toggle('dws-drawer', width < 780);
+        setHistoryVisible(width >= 780);
+      }
+    }).observe(modalEl);
+  }
   const toggleWorkspaceMaximize = () => {
     if (!modalEl) return;
     const isMax = modalEl.classList.toggle('dws-maximized');
     const maxBtn = document.getElementById('btn-dws-maximize') as HTMLButtonElement | null;
-    if (maxBtn) maxBtn.textContent = isMax ? 'Thu Vừa' : 'Phóng To';
+    if (maxBtn) {
+      maxBtn.innerHTML = chatIcon(isMax ? 'restore' : 'expand');
+      maxBtn.title = isMax ? 'Thu về kích thước cũ' : 'Phóng to';
+      maxBtn.setAttribute('aria-label', maxBtn.title);
+    }
     syncHitboxCallback?.();
     requestAnimationFrame(() => syncHitboxCallback?.());
   };
@@ -1840,13 +1911,23 @@ export function initWorkspaceChatUi(opts: {
     switchWorkspaceTab('mcp');
   });
   document.getElementById('dws-sidebar-toggle')?.addEventListener('click', ev => {
-    const hidden = document.getElementById('dws-view-chat')?.classList.toggle('dws-hide-side');
-    (ev.currentTarget as HTMLElement).setAttribute('aria-expanded', String(!hidden));
+    const show = (ev.currentTarget as HTMLElement).getAttribute('aria-expanded') !== 'true';
+    setHistoryVisible(show);
+    if (show && modalEl?.classList.contains('dws-drawer')) document.getElementById('dws-hide-history')?.focus();
     syncHitboxCallback?.();
   });
+  document.getElementById('dws-new-shortcut')?.addEventListener('click', () => {
+    document.getElementById('btn-dws-new-session')?.click();
+  });
+  const dismissHistory = () => {
+    closeHistoryDrawer();
+    document.getElementById('dws-sidebar-toggle')?.focus();
+  };
+  document.getElementById('dws-hide-history')?.addEventListener('click', dismissHistory);
+  modalEl?.querySelector('.dws-history-shade')?.addEventListener('click', dismissHistory);
   document.getElementById('dws-copy-studio')?.addEventListener('click', ev => {
     const log = document.getElementById('dws-studio-log')?.textContent || '';
-    void copyLog(ev.currentTarget as HTMLButtonElement, log.replace(/(?:AIza[\w-]{20,}|sk-[\w-]+|Bearer\s+\S+|(?:api[_-]?key|token|password)\s*[:=]\s*\S+)/gi, '[hidden]'));
+    void copyWorkspaceText(ev.currentTarget as HTMLButtonElement, log.replace(/(?:AIza[\w-]{20,}|sk-[\w-]+|Bearer\s+\S+|(?:api[_-]?key|token|password)\s*[:=]\s*\S+)/gi, '[hidden]'));
   });
   document.getElementById('btn-dws-jump-create-skill')?.addEventListener('click', () => {
     switchWorkspaceTab('studio');
@@ -1885,19 +1966,22 @@ export function initWorkspaceChatUi(opts: {
       if (isLightboxModalOpen()) {
         closeLightbox();
       } else if (isWorkspaceModalOpen()) {
-        toggleWorkspaceModal(false);
+        if (modalEl?.querySelector('#dws-view-chat.active #dws-chat-main-pane[inert]')) dismissHistory();
+        else toggleWorkspaceModal(false);
       }
     }
   });
 
   // Session & Outputs controls
   document.getElementById('btn-dws-new-session')?.addEventListener('click', async () => {
+    closeHistoryDrawer();
     await changeSession(async () => {
       const created = await invoke<WsChatSessionSummary>('ws_session_create', {
         title: 'Phiên mới',
       });
       await loadSessionMessages(created.session_id);
     });
+    document.getElementById('dws-chat-input')?.focus();
     await refreshWorkspaceSidebarData();
   });
   document.getElementById('btn-dws-refresh-outputs')?.addEventListener('click', () => {
@@ -2257,7 +2341,9 @@ export function initWorkspaceChatUi(opts: {
     const sendBtn = document.getElementById('btn-dws-send') as HTMLButtonElement | null;
     if (sendBtn) {
       sendBtn.disabled = busy;
-      sendBtn.textContent = busy ? 'Đang xử lý' : 'Gửi';
+      const label = sendBtn.querySelector('span');
+      if (label) label.textContent = busy ? 'Đang xử lý' : 'Gửi';
+      sendBtn.setAttribute('aria-busy', String(busy));
     }
   };
 

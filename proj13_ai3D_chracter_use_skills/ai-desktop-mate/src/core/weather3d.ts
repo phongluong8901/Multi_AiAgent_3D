@@ -9,6 +9,7 @@ import {
 export { computeSnowmanMeltProgress, getSnowmanMeltSchedule, setSnowmanMeltSchedule };
 import { camera, getRenderViewport, scene } from './scene';
 import { appState } from './state';
+import { sampleScreenWeatherWind } from '../physics/accessoryPhysicsEngine';
 import {
   WeatherPrecipitationKind,
   WeatherSeason,
@@ -417,6 +418,7 @@ export function disposeWeather3D() {
   });
   geometries.forEach((g) => g.dispose());
   materials.forEach((m) => m.dispose());
+  disposeWindStreamField3D();
   weatherPropGroup = null;
   weatherRefs = null;
   builtWeatherSignature = '';
@@ -1316,6 +1318,36 @@ function animateWeatherMeshes(
     humidClouds,
   } = weatherRefs;
 
+  // Áp dụng các cờ Ẩn / Hiện từ tab Tuyết & Hiệu Ứng (Nhân Vật)
+  const showWeather = appState.showWeatherProps;
+  const showSpirit = appState.showWeatherSpirit;
+  const showParticles = appState.showWeatherParticles;
+  skyAnchor.visible = showWeather;
+  groundCarpet.visible = showWeather;
+  mascotAnchor.visible = showSpirit;
+  if (!showWeather) {
+    rainbowGroup.visible = false;
+    snowPileup.root.visible = false;
+    if (vortex) vortex.visible = false;
+    if (stars) stars.visible = false;
+    if (heatHaze) heatHaze.visible = false;
+    if (humidClouds) humidClouds.visible = false;
+    if (butterflies) butterflies.visible = false;
+    if (fireflies) fireflies.visible = false;
+    if (lanterns) lanterns.visible = false;
+  } else {
+    if (vortex) vortex.visible = true;
+    if (stars) stars.visible = true;
+    if (heatHaze) heatHaze.visible = true;
+    if (humidClouds) humidClouds.visible = true;
+    if (butterflies) butterflies.visible = true;
+    if (fireflies) fireflies.visible = true;
+    if (lanterns) lanterns.visible = true;
+  }
+  if (precipDrops) {
+    precipDrops.visible = showWeather && showParticles;
+  }
+
   const bobY = Math.sin(tNow * 2.4) * 5.0;
   skyAnchor.position.set(
     (weatherFollowX - appState.posX) / Math.max(0.25, s),
@@ -1535,6 +1567,7 @@ function animateWeatherMeshes(
   const stage4 = THREE.MathUtils.clamp((rawSnowProgress - 0.875) / 0.125, 0, 1);
 
   const showSnowPile =
+    showWeather &&
     !isAirborne &&
     appState.state !== 'SWIMMING' &&
     rawSnowProgress > 0.5;
@@ -1568,7 +1601,7 @@ function animateWeatherMeshes(
   }
 
   // 7-color Rainbow after rain
-  const rainbowVisible = appState.weatherRainbowTimer > 0 && summary.timeOfDay !== 'night';
+  const rainbowVisible = showWeather && appState.weatherRainbowTimer > 0 && summary.timeOfDay !== 'night';
   rainbowGroup.visible = rainbowVisible;
   if (rainbowVisible) {
     const elapsed = Math.max(0, 20 - appState.weatherRainbowTimer);
@@ -1592,7 +1625,8 @@ function animateWeatherMeshes(
   if (precipDrops) {
     const kind = precipDrops.userData.kind as WeatherPrecipitationKind;
     const speed = kind === 'hail' ? 7.2 : kind === 'snow' ? 1.8 : 4.6;
-    const windSkew = summary.isMonsoonWind ? 8.5 : 1.8;
+    const curW = sampleScreenWeatherWind(0.5);
+    const windSkew = Math.max(-10, Math.min(10, curW.windVxMps * 4.2));
     precipDrops.children.forEach((drop) => {
       const ph = (tNow * speed + (drop.userData.phase || 0)) % 1;
       const baseX = drop.userData.baseX ?? 0;
@@ -1685,25 +1719,35 @@ function emitWeatherParticlesAndReactions(
   emitParticle: WeatherParticleEmitter,
   emitRipple: WeatherRippleEmitter
 ) {
+  if (!appState.showWeatherParticles) {
+    return;
+  }
   const anchorX = weatherFollowInit ? weatherFollowX : appState.posX;
   const anchorY = weatherFollowInit ? weatherFollowY : appState.posY - 168 * s;
-  const { precip, season, timeOfDay, isMonsoonWind, windKmh, isHumidMist, isBlazingHot, tempC } = summary;
-  const windVx = isMonsoonWind ? 3.2 + Math.min(3.0, windKmh * 0.07) : windKmh >= 12 ? 0.9 : -0.35;
+  const { precip, season, timeOfDay, isHumidMist, isBlazingHot, tempC } = summary;
+  // 4-Direction Weather Wind from physics_core_3d (North->Down, East->Left, South->Up, West->Right)
+  const screenWind = sampleScreenWeatherWind(0.5);
+  const windVx = screenWind.windVxMps * 2.1;
+  // Particle system uses +vy = UP, while screenWind.windVyMps uses +Y = DOWN
+  const windVyParticle = -screenWind.windVyMps * 1.65;
+  // Dịch điểm sinh hạt về phía đón gió để hạt rơi/bay quét chuẩn ngang qua vịt thay vì rơi lệch!
+  const upwindShiftX = -windVx * 9.5 * s;
+  const upwindShiftY = windVyParticle * 5.0 * s;
 
-  // 1. Precipitation Particles (Hail / Snow / Rain / Drizzle) — giữ nguyên hiệu ứng tuyết rơi gốc
+  // 1. Precipitation Particles (Hail / Snow / Rain / Drizzle) — đồng bộ 100% với vector gió 4 hướng!
   if (precip !== 'none') {
     const rate = precip === 'rain' ? 22 : precip === 'hail' ? 18 : precip === 'drizzle' ? 14 : 9;
     if (Math.random() < delta * rate) {
-      const px = anchorX + (Math.random() - 0.5) * 62 * s;
-      const py = anchorY + 12 * s;
+      const px = anchorX + upwindShiftX + (Math.random() - 0.5) * 68 * s;
+      const py = anchorY + 12 * s + upwindShiftY;
 
       if (precip === 'hail') {
         emitParticle({
           x: px,
           y: py,
           z: 22,
-          vx: windVx * 0.85,
-          vy: -9.5,
+          vx: windVx * 0.75,
+          vy: -9.5 + windVyParticle * 0.45,
           colorHex: Math.random() < 0.5 ? 0xe0f2fe : 0x7dd3fc,
           opacity: 0.94,
           scale: 0.92,
@@ -1717,8 +1761,8 @@ function emitWeatherParticlesAndReactions(
           x: px,
           y: py,
           z: 22,
-          vx: windVx * 0.6 + Math.sin(tNow * 4 + px) * 0.8,
-          vy: -1.9 - Math.random() * 0.7,
+          vx: windVx * 0.9 + Math.sin(tNow * 3.5 + px) * 0.45,
+          vy: -1.9 - Math.random() * 0.6 + windVyParticle * 0.75,
           colorHex: Math.random() < 0.6 ? 0xf8fafc : 0xe0f2fe,
           opacity: 0.9,
           scale: 0.82,
@@ -1730,8 +1774,8 @@ function emitWeatherParticlesAndReactions(
           x: px,
           y: py,
           z: 22,
-          vx: windVx,
-          vy: heavy ? -7.2 : -5.6,
+          vx: windVx * 0.95,
+          vy: (heavy ? -7.2 : -5.6) + windVyParticle * 0.6,
           colorHex: heavy ? 0x38bdf8 : 0x7dd3fc,
           opacity: heavy ? 0.88 : 0.74,
           scale: heavy ? 0.62 : 0.48,
@@ -1744,29 +1788,14 @@ function emitWeatherParticlesAndReactions(
     }
   }
 
-  // 2. Monsoon Gust Wind Streaks
-  if (isMonsoonWind && Math.random() < delta * 10) {
-    emitParticle({
-      x: appState.posX - 65 * s,
-      y: appState.posY - (20 + Math.random() * 115) * s,
-      z: 20,
-      vx: 5.5 + Math.random() * 2.2,
-      vy: Math.sin(tNow * 9) * 0.9,
-      colorHex: 0xbae6fd,
-      opacity: 0.72,
-      scale: 0.56,
-      maxLife: 0.55,
-    });
-  }
-
   // 3. Northern Humid Mist ("Nồm ẩm") low motes
   if (isHumidMist && Math.random() < delta * 6.5) {
     emitParticle({
-      x: appState.posX + (Math.random() - 0.5) * 86 * s,
+      x: appState.posX + upwindShiftX * 0.5 + (Math.random() - 0.5) * 86 * s,
       y: appState.posY - (8 + Math.random() * 44) * s,
       z: 18,
-      vx: (Math.random() - 0.5) * 0.45,
-      vy: 0.35 + Math.random() * 0.35,
+      vx: windVx * 0.45 + (Math.random() - 0.5) * 0.35,
+      vy: 0.35 + Math.random() * 0.35 + windVyParticle * 0.35,
       colorHex: 0xcbd5e1,
       opacity: 0.52,
       scale: 0.85,
@@ -1774,16 +1803,16 @@ function emitWeatherParticlesAndReactions(
     });
   }
 
-  // 4. Seasonal Ambient Particles (petals, heat sparks/fireflies, autumn leaves, frost)
+  // 4. Seasonal Ambient Particles (đồng bộ hoàn toàn cùng hướng gió 4 hướng!)
   const ambientProb = isBlazingHot ? delta * 8.5 : delta * 4.8;
   if (Math.random() < ambientProb) {
     if (season === 'spring') {
       emitParticle({
-        x: appState.posX + (Math.random() - 0.5) * 110 * s,
-        y: appState.posY - (125 + Math.random() * 45) * s,
+        x: appState.posX + upwindShiftX + (Math.random() - 0.5) * 110 * s,
+        y: appState.posY - (125 + Math.random() * 45) * s + upwindShiftY,
         z: 24,
-        vx: windVx * 0.6 + (Math.random() - 0.5) * 0.8,
-        vy: -1.1 - Math.random() * 0.6,
+        vx: windVx * 0.9 + (Math.random() - 0.5) * 0.5,
+        vy: -1.1 - Math.random() * 0.5 + windVyParticle * 0.75,
         colorHex: Math.random() < 0.6 ? 0xf9a8d4 : 0xfde047,
         opacity: 0.88,
         scale: 0.66,
@@ -1795,8 +1824,8 @@ function emitWeatherParticlesAndReactions(
           x: appState.posX + (Math.random() - 0.5) * 105 * s,
           y: appState.posY - (25 + Math.random() * 110) * s,
           z: 24,
-          vx: (Math.random() - 0.5) * 0.9,
-          vy: 0.4 + Math.random() * 0.5,
+          vx: windVx * 0.35 + (Math.random() - 0.5) * 0.6,
+          vy: 0.4 + Math.random() * 0.5 + windVyParticle * 0.25,
           colorHex: 0xbef264,
           opacity: 0.92,
           scale: 0.58,
@@ -1807,8 +1836,8 @@ function emitWeatherParticlesAndReactions(
           x: appState.posX + (Math.random() - 0.5) * 72 * s,
           y: appState.posY - (12 + Math.random() * 68) * s,
           z: 22,
-          vx: (Math.random() - 0.5) * 0.7,
-          vy: 1.5 + Math.random() * 1.2,
+          vx: windVx * 0.4 + (Math.random() - 0.5) * 0.5,
+          vy: 1.5 + Math.random() * 1.2 + windVyParticle * 0.35,
           colorHex: Math.random() < 0.5 ? 0xf97316 : 0xfacc15,
           opacity: 0.78,
           scale: 0.56,
@@ -1818,11 +1847,11 @@ function emitWeatherParticlesAndReactions(
     } else if (season === 'autumn') {
       const leafCols = [0xef4444, 0xf97316, 0xfacc15];
       emitParticle({
-        x: appState.posX + (Math.random() - 0.5) * 115 * s,
-        y: appState.posY - (125 + Math.random() * 45) * s,
+        x: appState.posX + upwindShiftX + (Math.random() - 0.5) * 115 * s,
+        y: appState.posY - (125 + Math.random() * 45) * s + upwindShiftY,
         z: 24,
-        vx: windVx * 0.85 + Math.sin(tNow * 3) * 0.7,
-        vy: -1.4 - Math.random() * 0.6,
+        vx: windVx * 0.95 + Math.sin(tNow * 3) * 0.5,
+        vy: -1.4 - Math.random() * 0.5 + windVyParticle * 0.75,
         colorHex: leafCols[Math.floor(Math.random() * leafCols.length)],
         opacity: 0.9,
         scale: 0.74,
@@ -1830,11 +1859,11 @@ function emitWeatherParticlesAndReactions(
       });
     } else if (season === 'winter') {
       emitParticle({
-        x: appState.posX + (Math.random() - 0.5) * 95 * s,
-        y: appState.posY - (30 + Math.random() * 115) * s,
+        x: appState.posX + upwindShiftX + (Math.random() - 0.5) * 95 * s,
+        y: appState.posY - (35 + Math.random() * 115) * s + upwindShiftY,
         z: 22,
-        vx: windVx * 0.4,
-        vy: -0.9 - Math.random() * 0.5,
+        vx: windVx * 0.85,
+        vy: -0.9 - Math.random() * 0.45 + windVyParticle * 0.75,
         colorHex: 0xbae6fd,
         opacity: 0.82,
         scale: 0.58,
@@ -2034,6 +2063,240 @@ export function hitTestWeatherMascotProp(
   return null;
 }
 
+// ============================================================================
+// 6 Clean 3D Airflow Streamlines Around the Duck (minimal, crisp wind indicator)
+// ============================================================================
+const WIND_STREAM_COUNT = 6;
+const WIND_STREAM_SEGS = 5; // 5 smooth curved segments + 2 tiny arrowhead wings per streamline
+
+interface WindStreamLane {
+  progress: number;
+  lateral: number; // fixed symmetric lanes so lines never overlap or look cluttered
+  depthZ: number;
+  speedMul: number;
+  phase: number;
+}
+
+const WIND_LANE_LAYOUT: ReadonlyArray<{ lat: number; z: number; initP: number; spd: number }> = [
+  { lat: -0.88, z: 0.35, initP: -0.95, spd: 1.0 },
+  { lat: -0.52, z: -0.45, initP: -0.25, spd: 0.94 },
+  { lat: -0.18, z: 0.72, initP: 0.42, spd: 1.06 },
+  { lat: 0.18, z: -0.68, initP: -0.58, spd: 0.96 },
+  { lat: 0.52, z: 0.48, initP: 0.12, spd: 1.04 },
+  { lat: 0.88, z: -0.32, initP: 0.76, spd: 0.98 },
+];
+
+let windStreamLines: THREE.LineSegments | null = null;
+let windStreamLanes: WindStreamLane[] = [];
+
+function disposeWindStreamField3D() {
+  if (!windStreamLines) return;
+  scene.remove(windStreamLines);
+  windStreamLines.geometry.dispose();
+  (windStreamLines.material as THREE.Material).dispose();
+  windStreamLines = null;
+  windStreamLanes = [];
+}
+
+function ensureWindStreamField3D() {
+  if (windStreamLines) return;
+  // Each streamline: WIND_STREAM_SEGS body segments + 2 arrowhead segments = 7 segments = 14 vertices
+  const segsPerLine = WIND_STREAM_SEGS + 2;
+  const totalVerts = WIND_STREAM_COUNT * segsPerLine * 2;
+  const positions = new Float32Array(totalVerts * 3);
+  const colors = new Float32Array(totalVerts * 3);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+
+  const mat = new THREE.LineBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.82,
+    depthWrite: false,
+  });
+
+  windStreamLines = new THREE.LineSegments(geo, mat);
+  windStreamLines.frustumCulled = false;
+  windStreamLines.renderOrder = 22;
+  scene.add(windStreamLines);
+
+  windStreamLanes = WIND_LANE_LAYOUT.map((cfg, idx) => ({
+    progress: cfg.initP,
+    lateral: cfg.lat,
+    depthZ: cfg.z,
+    speedMul: cfg.spd,
+    phase: idx * 1.05,
+  }));
+}
+
+function updateWindStreamField3D(delta: number, s: number, tNow: number) {
+  if (!appState.showWindStreams) {
+    if (windStreamLines) windStreamLines.visible = false;
+    return;
+  }
+  const w = sampleScreenWeatherWind(0.5);
+  const speed = w.speedMps;
+
+  if (speed < 0.08) {
+    if (windStreamLines) windStreamLines.visible = false;
+    return;
+  }
+
+  ensureWindStreamField3D();
+  if (!windStreamLines) return;
+  windStreamLines.visible = true;
+
+  // Pure 3D compass vector (no cross-axis skew so 45° NE -> SW, 135° SE -> NW, etc. keep exact horizontal-oblique angle!):
+  const rawVx = w.windVxMps;
+  const rawVy = -w.windVyMps; // Three.js +Y = UP, screen +Y = DOWN
+  const rawVz = w.windVzMps;
+  const mag = Math.max(0.05, Math.hypot(rawVx, rawVy, rawVz));
+  const ux = rawVx / mag;
+  const uy = rawVy / mag;
+  const uz = rawVz / mag;
+
+  // Orthonormal 3D basis (u, p1, p2) around the slanted 3D wind axis so 6 lanes wrap cleanly around the 3D duck
+  const p1Len = Math.max(0.001, Math.hypot(-uy, ux));
+  const p1x = -uy / p1Len;
+  const p1y = ux / p1Len;
+  const p1z = 0;
+  // Cross product p2 = u x p1 (perpendicular depth lane)
+  const p2x = uy * p1z - uz * p1y;
+  const p2y = uz * p1x - ux * p1z;
+  const p2z = ux * p1y - uy * p1x;
+
+  const centerX = appState.posX;
+  const centerY = -appState.posY + 66 * s;
+  const centerZ = 18 * s;
+  const fieldHalfLen = (118 + Math.min(54, speed * 18)) * s;
+  const fieldHalfLat = 76 * s;
+  const fieldHalfDepth = 52 * s;
+  const duckRadius = 42 * s;
+  const streakLen = (36 + Math.min(56, speed * 18)) * s;
+  const arrowSize = (5.5 + Math.min(3.5, speed * 1.1)) * s;
+
+  // Clean strength color: sky blue (nhẹ) -> cyan (vừa) -> warm amber (mạnh)
+  const spNorm = Math.min(1, speed / 3.2);
+  const rHead = spNorm < 0.55 ? 0.34 : 0.34 + ((spNorm - 0.55) / 0.45) * 0.64;
+  const gHead = spNorm < 0.55 ? 0.8 + (spNorm / 0.55) * 0.14 : 0.94 - ((spNorm - 0.55) / 0.45) * 0.22;
+  const bHead = spNorm < 0.55 ? 0.98 : 0.98 - ((spNorm - 0.55) / 0.45) * 0.72;
+
+  const mat = windStreamLines.material as THREE.LineBasicMaterial;
+  mat.opacity = Math.min(0.86, 0.34 + spNorm * 0.52);
+
+  const posAttr = windStreamLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+  const colAttr = windStreamLines.geometry.getAttribute('color') as THREE.BufferAttribute;
+  const posArr = posAttr.array as Float32Array;
+  const colArr = colAttr.array as Float32Array;
+
+  const advanceRate = (0.45 + Math.min(1.85, speed * 0.58)) * delta;
+
+  const evalPoint = (lane: WindStreamLane, along: number, out: [number, number, number]): number => {
+    const baseLat = lane.lateral * fieldHalfLat;
+    const baseD = lane.depthZ * fieldHalfDepth;
+    let dx = ux * along + p1x * baseLat + p2x * baseD;
+    let dy = uy * along + p1y * baseLat + p2y * baseD;
+    let dz = uz * along + p1z * baseLat + p2z * baseD;
+
+    // Uốn nhẹ qua thân vịt 3D (bluff-body potential deflection) + gợn sóng êm
+    const distSq = dx * dx + dy * dy + dz * dz;
+    if (distSq < (duckRadius * 2.5) * (duckRadius * 2.5) && distSq > 4) {
+      const dist = Math.sqrt(distSq);
+      const deflect = Math.pow(duckRadius / Math.max(duckRadius * 0.95, dist), 2.2) * 0.48;
+      const latSign = baseLat >= 0 ? 1 : -1;
+      dx += p1x * latSign * duckRadius * deflect;
+      dy += p1y * latSign * duckRadius * deflect;
+      dz += p2z * (baseD >= 0 ? 1 : -1) * duckRadius * deflect * 0.45;
+    }
+    const wave = Math.sin(along * 0.045 - tNow * (4.2 + speed * 2.2) + lane.phase) * 4.2 * s;
+    dx += p1x * wave;
+    dy += p1y * wave;
+
+    out[0] = centerX + dx;
+    out[1] = centerY + dy;
+    out[2] = centerZ + dz;
+    // Depth brightness: dòng ở phía trước vịt (+Z) sáng rõ hơn, dòng đi sau lưng vịt (-Z) dịu lại tạo chiều sâu 3D thật!
+    return Math.max(0.45, Math.min(1.0, 0.76 + (dz / (110 * s)) * 0.28));
+  };
+
+  let vIdx = 0;
+  const pA: [number, number, number] = [0, 0, 0];
+  const pB: [number, number, number] = [0, 0, 0];
+  const headPt: [number, number, number] = [0, 0, 0];
+  let headDepthBright = 1.0;
+
+  for (let i = 0; i < WIND_STREAM_COUNT; i++) {
+    const lane = windStreamLanes[i];
+    lane.progress += advanceRate * lane.speedMul;
+    if (lane.progress > 1.15) lane.progress -= 2.3;
+
+    const headAlong = lane.progress * fieldHalfLen;
+    const edgeFade = Math.max(0, 1.0 - Math.pow(Math.abs(lane.progress) / 1.12, 2.2));
+
+    for (let seg = 0; seg < WIND_STREAM_SEGS; seg++) {
+      const t0 = seg / WIND_STREAM_SEGS;
+      const t1 = (seg + 1) / WIND_STREAM_SEGS;
+      const d0 = evalPoint(lane, headAlong - t0 * streakLen, pA);
+      const d1 = evalPoint(lane, headAlong - t1 * streakLen, pB);
+      if (seg === 0) {
+        headPt[0] = pA[0];
+        headPt[1] = pA[1];
+        headPt[2] = pA[2];
+        headDepthBright = d0;
+      }
+
+      const fade0 = (1.0 - t0 * 0.88) * edgeFade * d0;
+      const fade1 = (1.0 - t1 * 0.88) * edgeFade * d1;
+
+      posArr[vIdx * 3] = pA[0];
+      posArr[vIdx * 3 + 1] = pA[1];
+      posArr[vIdx * 3 + 2] = pA[2];
+      colArr[vIdx * 3] = rHead * fade0;
+      colArr[vIdx * 3 + 1] = gHead * fade0;
+      colArr[vIdx * 3 + 2] = bHead * fade0;
+      vIdx++;
+
+      posArr[vIdx * 3] = pB[0];
+      posArr[vIdx * 3 + 1] = pB[1];
+      posArr[vIdx * 3 + 2] = pB[2];
+      colArr[vIdx * 3] = rHead * fade1;
+      colArr[vIdx * 3 + 1] = gHead * fade1;
+      colArr[vIdx * 3 + 2] = bHead * fade1;
+      vIdx++;
+    }
+
+    // Mũi tên 3D sắc nét ở đầu mỗi dòng khí hướng đúng theo vector xiên 3D (ux, uy, uz)!
+    const xyMag = Math.max(0.15, Math.hypot(ux, uy));
+    const ux2 = ux / xyMag;
+    const uy2 = uy / xyMag;
+    for (const side of [-1, 1]) {
+      const tipBackX = headPt[0] - ux2 * arrowSize + p1x * side * arrowSize * 0.56;
+      const tipBackY = headPt[1] - uy2 * arrowSize + p1y * side * arrowSize * 0.56;
+      const tipBackZ = headPt[2] - uz * arrowSize * 0.5;
+
+      posArr[vIdx * 3] = headPt[0];
+      posArr[vIdx * 3 + 1] = headPt[1];
+      posArr[vIdx * 3 + 2] = headPt[2];
+      colArr[vIdx * 3] = rHead * edgeFade * headDepthBright;
+      colArr[vIdx * 3 + 1] = gHead * edgeFade * headDepthBright;
+      colArr[vIdx * 3 + 2] = bHead * edgeFade * headDepthBright;
+      vIdx++;
+
+      posArr[vIdx * 3] = tipBackX;
+      posArr[vIdx * 3 + 1] = tipBackY;
+      posArr[vIdx * 3 + 2] = tipBackZ;
+      colArr[vIdx * 3] = rHead * edgeFade * headDepthBright * 0.65;
+      colArr[vIdx * 3 + 1] = gHead * edgeFade * headDepthBright * 0.65;
+      colArr[vIdx * 3 + 2] = bHead * edgeFade * headDepthBright * 0.65;
+      vIdx++;
+    }
+  }
+
+  posAttr.needsUpdate = true;
+  colAttr.needsUpdate = true;
+}
+
 export function updateWeather3D(
   delta: number,
   s: number,
@@ -2049,4 +2312,5 @@ export function updateWeather3D(
   const tNow = performance.now() * 0.001;
   animateWeatherMeshes(summary, delta, s, tNow, emitParticle);
   emitWeatherParticlesAndReactions(summary, delta, s, tNow, emitParticle, emitRipple);
+  updateWindStreamField3D(delta, s, tNow);
 }

@@ -82,6 +82,8 @@ pub struct WeatherInfo {
     pub feels_like_c: f64,
     pub humidity_pct: u64,
     pub wind_kmh: f64,
+    #[serde(default)]
+    pub wind_dir_deg: Option<f64>,
     pub description: String,
     #[serde(default)]
     pub weather_code: Option<i64>,
@@ -382,6 +384,9 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
                             .as_str()
                             .and_then(|s| s.parse::<f64>().ok())
                             .unwrap_or(0.0);
+                        let wind_dir_deg = cond["winddirDegree"]
+                            .as_str()
+                            .and_then(|s| s.parse::<f64>().ok());
                         let weather_code = cond["weatherCode"]
                             .as_str()
                             .and_then(|s| s.parse::<i64>().ok())
@@ -426,6 +431,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
                             feels_like_c,
                             humidity_pct,
                             wind_kmh,
+                            wind_dir_deg,
                             description: desc,
                             weather_code,
                             is_day: None,
@@ -463,9 +469,9 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
             }
         }
 
-        // Nguồn dự phòng Open-Meteo REST API (lấy cả weather_code & is_day theo giờ địa phương)
+        // Nguồn dự phòng Open-Meteo REST API (lấy cả weather_code, wind_direction_10m & is_day theo giờ địa phương)
         let om_url = format!(
-            "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,weather_code,is_day"
+            "https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}&current=temperature_2m,relative_humidity_2m,apparent_temperature,wind_speed_10m,wind_direction_10m,weather_code,is_day"
         );
         let mut om_cmd = Command::new("curl.exe");
         om_cmd.args(["-s", "-m", "4", &om_url]);
@@ -480,6 +486,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
                         let feels_like_c = cur["apparent_temperature"].as_f64().unwrap_or(temp_c);
                         let humidity_pct = cur["relative_humidity_2m"].as_u64().unwrap_or(60);
                         let wind_kmh = cur["wind_speed_10m"].as_f64().unwrap_or(5.0);
+                        let wind_dir_deg = cur["wind_direction_10m"].as_f64();
                         let code = cur["weather_code"].as_i64().unwrap_or(-1);
                         let is_day = cur["is_day"].as_i64().map(|d| d == 1);
 
@@ -489,6 +496,7 @@ pub async fn check_weather(city: Option<String>) -> Result<WeatherInfo, String> 
                             feels_like_c,
                             humidity_pct,
                             wind_kmh,
+                            wind_dir_deg,
                             description: wmo_code_to_vi(code).to_string(),
                             weather_code: if code >= 0 { Some(code) } else { None },
                             is_day,

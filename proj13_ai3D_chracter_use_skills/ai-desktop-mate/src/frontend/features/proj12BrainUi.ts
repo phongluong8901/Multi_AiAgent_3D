@@ -31,8 +31,8 @@ const PROVIDER_PRESETS: Record<string, ProviderPresetMeta> = {
     placeholder: 'AIzaSy... (1 hoặc nhiều key, ngăn cách dấu phẩy)',
   },
   groq: {
-    defaultModel: 'llama-3.3-70b-versatile',
-    models: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'llama-3.1-8b-instant'],
+    defaultModel: 'openai/gpt-oss-120b',
+    models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
     placeholder: 'gsk_... (Groq API Key)',
   },
   cloudflare: {

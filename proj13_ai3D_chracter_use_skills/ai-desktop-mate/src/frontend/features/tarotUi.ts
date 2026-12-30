@@ -461,7 +461,7 @@ export function initTarotUi(deps: TarotUiDeps) {
     try {
       const creds = savedDeps?.getLlmCreds() ?? {
         geminiApiKey: '',
-        geminiModel: 'gemini-3.5-flash',
+        geminiModel: 'gemini-3.6-flash',
         ollamaModel: 'qwen2.5:1.5b',
       };
       let aiReply = '';

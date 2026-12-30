@@ -13,6 +13,7 @@ pub mod notification;
 pub mod p2p;
 pub mod p2p_http_helpers;
 pub mod pc_control;
+pub mod rocket_sim;
 pub mod skill_evolver_bridge;
 pub mod skill_pack_adapter;
 pub mod storage_manager;

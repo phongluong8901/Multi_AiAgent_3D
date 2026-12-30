@@ -246,6 +246,72 @@ export const CLIP_CATALOG: AnimClipDef[] = [
       };
     },
   },
+  /* ===== 5 MÔ PHỎNG BAY, LƯỢN & HẠ CÁNH CHUẨN VẬT LÝ (PHYSICS_CORE_3D + PID THẬT) ===== */
+  {
+    id: 'phys_flight_4rockets',
+    label: 'Vật Lý 3D: Thử Bay 4 Tên Lửa (PID Hover)',
+    group: 'motion',
+    defaultDuration: 12.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: '2 Tên Lửa Chân + 2 Tên Lửa Lưng đốt thật (Tsiolkovsky Isp 140s) + PID giữ độ cao & vị trí — kéo lệch vịt sẽ tự chỉnh góc bay quay về!',
+    phaseNote: 'physics_core_3d · 4 Rockets + PID 6-DOF',
+    soundCues: [{ atSec: 0.05, sound: 'whoosh' }],
+    ledColor: () => 0x38bdf8,
+    pose: () => ({}),
+  },
+  {
+    id: 'phys_flight_copter_pid',
+    label: 'Vật Lý 3D: Bay Chong Chóng Đồng Trục (PID)',
+    group: 'motion',
+    defaultDuration: 12.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Chong chóng tre đồng trục 2 tầng 8500 RPM + hiệu ứng mặt đất Cheeseman-Bennett + PID giữ thăng bằng — kéo lệch sẽ tự nghiêng bay về!',
+    phaseNote: 'physics_core_3d · Coaxial Rotor + PID',
+    soundCues: [{ atSec: 0.05, sound: 'whoosh' }],
+    ledColor: () => 0xfacc15,
+    pose: () => ({}),
+  },
+  {
+    id: 'phys_glide_parachute',
+    label: 'Vật Lý 3D: Thả Dù 12 Múi & Lượn Đáp',
+    group: 'motion',
+    defaultDuration: 9.0,
+    featured: true,
+    defaultFx: 'none',
+    description: 'Phóng lên cao, rơi tự do rồi bung phồng liên tục Dù Hàng Không 12 múi (R=58cm, Cd=1.45) lượn đáp theo gió 4 hướng!',
+    phaseNote: 'physics_core_3d · 12-Gore Parachute',
+    soundCues: [{ atSec: 0.05, sound: 'whoosh' }],
+    ledColor: () => 0xf97316,
+    pose: () => ({}),
+  },
+  {
+    id: 'phys_glide_wings',
+    label: 'Vật Lý 3D: Lượn Đập Cánh Khí Động Học',
+    group: 'motion',
+    defaultDuration: 9.0,
+    featured: true,
+    defaultFx: 'none',
+    description: 'Xòe Cánh Robot 2 đốt 85° (dihedral 14°), đập 7.2Hz gập cổ tay nhịp nâng + lực nâng Prandtl C_L(α) lượn êm xuống đất!',
+    phaseNote: 'physics_core_3d · Prandtl Airfoil Wings',
+    soundCues: [{ atSec: 0.05, sound: 'whoosh' }],
+    ledColor: () => 0x38bdf8,
+    pose: () => ({}),
+  },
+  {
+    id: 'phys_landing_retroburn',
+    label: 'Vật Lý 3D: Hạ Cánh Đốt Hãm (Retro-Burn)',
+    group: 'motion',
+    defaultDuration: 8.0,
+    featured: true,
+    defaultFx: 'sparkle',
+    description: 'Rơi tự do tắt động cơ từ trên cao, tự tính quãng đường phanh h_stop = v²/(2a) rồi đánh lửa đốt hãm SpaceX-style tiếp đất êm!',
+    phaseNote: 'physics_core_3d · Suicide-Burn Landing',
+    soundCues: [{ atSec: 0.05, sound: 'whoosh' }],
+    ledColor: () => 0xf97316,
+    pose: () => ({}),
+  },
   /* ===== 7 KỸ NĂNG VẬT LÝ MUJOCO RL (ĐỒNG BỘ TRỰC TIẾP VỚI 7 FILE ONNX) ===== */
   {
     id: 'rl_walk_3d',
@@ -4515,9 +4581,24 @@ function activateWeaponForClip(clipId: string, durationSec: number) {
   }, Math.max(900, Math.round(durationSec * 1000) + 180));
 }
 
+const PHYSICS_CLIP_TO_MISSION: Record<string, string> = {
+  phys_flight_4rockets: 'test_4rockets_pid',
+  phys_flight_copter_pid: 'test_copter_pid',
+  phys_glide_parachute: 'glide_parachute',
+  phys_glide_wings: 'glide_wings',
+  phys_landing_retroburn: 'landing_retroburn',
+};
+
 export function playClip(clipId: string, durationOrOpts?: number | PlayClipOptions): boolean {
   const clip = getClipById(clipId);
   if (!clip) return false;
+  // Các clip mô phỏng bay/lượn/hạ cánh vật lý thật: giao toàn quyền cho engine physics_core_3d (KHÔNG chồng keyframe giả!)
+  const physMission = PHYSICS_CLIP_TO_MISSION[clip.id];
+  if (physMission && physicsMissionTriggerCb) {
+    stopAllClips();
+    physicsMissionTriggerCb(physMission);
+    return true;
+  }
   const opts: PlayClipOptions =
     typeof durationOrOpts === 'number' ? { durationSec: durationOrOpts } : durationOrOpts || {};
   const duration = THREE.MathUtils.clamp(opts.durationSec ?? clip.defaultDuration, 0.4, 24);
@@ -4794,6 +4875,11 @@ const HERO_SHOUT_TEXT_VN: Record<string, string> = {
 let santaSleighRideCb: (() => void) | null = null;
 export function registerSantaSleighRideTrigger(cb: () => void) {
   santaSleighRideCb = cb;
+}
+
+let physicsMissionTriggerCb: ((missionId: string) => void) | null = null;
+export function registerPhysicsMissionTrigger(cb: (missionId: string) => void) {
+  physicsMissionTriggerCb = cb;
 }
 
 let heroShoutTimer: number | null = null;

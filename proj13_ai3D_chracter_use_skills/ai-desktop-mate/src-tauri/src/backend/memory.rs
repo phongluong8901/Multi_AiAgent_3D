@@ -1418,7 +1418,7 @@ impl Default for AvatarStudioConfig {
             window_interact_enabled: true,
             ollama_model: "qwen2.5:1.5b".to_string(),
             gemini_api_key: String::new(),
-            gemini_model: "gemini-3.5-flash".to_string(),
+            gemini_model: "gemini-3.6-flash".to_string(),
             llm_route_mode: "auto".to_string(),
             auto_check_enabled: true,
             cpu_alert_pct: 85.0,

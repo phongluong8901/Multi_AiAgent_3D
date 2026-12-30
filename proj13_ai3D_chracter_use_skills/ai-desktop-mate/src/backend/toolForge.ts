@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { askRouterJson } from './routerJson';
 import {
   CustomSkillRecord,
   IngestedFileAnalysis,
@@ -835,79 +836,24 @@ QUY TẮC BẮT BUỘC:
 5. FILE ĐANG GHIM: Nếu người dùng đang yêu cầu đọc/chỉnh sửa/thêm dòng/xóa dòng/lọc/chuyển đổi file đang ghim ở trên, BẮT BUỘC dùng chính xác đường dẫn thật trên đĩa của file đó làm tham số đường dẫn/file (không tự đổi tên file khác trừ khi người dùng yêu cầu xuất file mới), và giữ đúng tên cột hiện có.
 6. AN TOÀN GỬI TIN NHẮN: Với skill gửi tin nhắn (Zalo/Telegram/Discord/Messenger), TUYỆT ĐỐI KHÔNG tự bịa tên người nhận mặc định ("Bạn bè", "Duck AI") hoặc nội dung mặc định ("Xin chào!") nếu người dùng không nêu rõ trong câu yêu cầu — hãy để chuỗi rỗng "" hoặc trả về {"_should_execute": false}.`;
 
-  if (needsSmartPlanner) {
-    try {
-      const geminiTask = invoke<string>('ask_gemini', {
-        apiKey: ctxProvider.getGeminiApiKey(),
-        model: ctxProvider.getGeminiModel(),
-        systemPrompt:
-          'You are an intelligent intent verifier, argument planner, and synthetic data generator. Return strictly one valid JSON object matching the script parameter schema and include "_should_execute".',
-        messages: [{ role: 'user', content: smartPrompt }],
-        jsonMode: true,
-        maxOutputTokens: 2048,
-        thinkingBudget: 0,
-      });
-      const timeout = new Promise<string>((resolve) => setTimeout(() => resolve(''), 14000));
-      const raw = await Promise.race([geminiTask, timeout]);
-      const parsed = raw ? parseJsonObjectLoose(raw) : null;
-      if (parsed && typeof parsed === 'object') {
-        return { ...heuristicArgs, ...parsed };
-      }
-    } catch {
-      // Fall back to Ollama or heuristic extraction below
-    }
-
-    if (ctxProvider.isOllamaOnline()) {
-      try {
-        const task = invoke<string>('ask_ollama', {
-          model: ctxProvider.getOllamaModel(),
-          messages: [
-            { role: 'system', content: 'Return strictly one valid JSON object only.' },
-            { role: 'user', content: smartPrompt },
-          ],
-        });
-        const timeout = new Promise<string>((resolve) => setTimeout(() => resolve(''), 10000));
-        const raw = await Promise.race([task, timeout]);
-        const parsed = raw ? parseJsonObjectLoose(raw) : null;
-        if (parsed && typeof parsed === 'object') {
-          return { ...heuristicArgs, ...parsed };
-        }
-      } catch {
-        // Fall back cleanly to heuristic extraction
-      }
-    }
-    return heuristicArgs;
-  }
-
   const quickPrompt = `Trích xuất JSON tham số cho skill "${skill.id}" (${skill.description}) từ câu người dùng.
 Schema tham số: ${JSON.stringify(params)}
 Câu người dùng: "${userText}"
 Nếu câu người dùng KHÔNG thực sự yêu cầu chạy skill này (chỉ hỏi đáp, giải thích, kiểm tra khác mục đích), hãy trả về {"_should_execute": false}.
 Chỉ trả về DUY NHẤT 1 JSON object hợp lệ (không giải thích, không markdown). Gợi ý mặc định: ${JSON.stringify(heuristicArgs)}`;
 
-  if (ctxProvider.isOllamaOnline()) {
-    try {
-      const task = invoke<string>('ask_ollama', {
-        model: ctxProvider.getOllamaModel(),
-        messages: [
-          { role: 'system', content: 'Return strictly one valid JSON object only.' },
-          { role: 'user', content: quickPrompt },
-        ],
-      });
-      const timeout = new Promise<string>((resolve) => setTimeout(() => resolve(''), 3800));
-      const raw = await Promise.race([task, timeout]);
-      const match = raw.match(/\{[\s\S]*\}/);
-      if (match?.[0]) {
-        const parsed = JSON.parse(match[0]) as Record<string, unknown>;
-        if (parsed && typeof parsed === 'object') {
-          return { ...heuristicArgs, ...parsed };
-        }
-      }
-    } catch {
-      // Fallback cleanly to heuristic extraction
-    }
+  try {
+    const raw = await askRouterJson(
+      'Verify the user intent and return one JSON object matching the parameter schema, including "_should_execute".',
+      needsSmartPlanner ? smartPrompt : quickPrompt,
+      ctxProvider.getGeminiApiKey(), ctxProvider.getGeminiModel(),
+      () => ctxProvider.isOllamaOnline() ? ctxProvider.getOllamaModel() : null,
+    );
+    const parsed = parseJsonObjectLoose(raw);
+    if (parsed && typeof parsed === 'object') return { ...heuristicArgs, ...parsed };
+  } catch (err) {
+    if (/USER_ABORTED|ROUTER_REJECTED/.test(String(err))) throw err;
   }
-
   return heuristicArgs;
 }
 

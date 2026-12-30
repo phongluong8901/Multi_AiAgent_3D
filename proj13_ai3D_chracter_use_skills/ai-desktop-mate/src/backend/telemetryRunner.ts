@@ -520,13 +520,18 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
     const routerTag = deps.getLastRouterEndpointLabel() || `9Router(${routerHealthyCount || 1})`;
     const routerDisplay = /9router/i.test(routerTag) ? `[${routerTag}]` : `[9ROUTER: ${routerTag}]`;
     const routeMode = deps.getLlmRouteMode();
-    if (activeEngine === 'Gemini' && hasGemini) {
+    if (activeEngine === 'Local' && online) {
+      badge.textContent = '[Dự phòng: ' + deps.getOllamaModel() + ']';
+      badge.style.color = '#fcd34d';
+      badge.style.borderColor = 'rgba(245, 158, 11, 0.45)';
+      badge.style.background = 'rgba(245, 158, 11, 0.12)';
+    } else if (activeEngine === 'Gemini' && hasGemini) {
       badge.textContent = routerDisplay;
       badge.style.color = '#93c5fd';
       badge.style.borderColor = 'rgba(59, 130, 246, 0.45)';
       badge.style.background = 'rgba(59, 130, 246, 0.16)';
     } else if (hasGemini && online && routeMode === 'auto') {
-      badge.textContent = `[AUTO: 9Router(${routerHealthyCount || 1}) + Local]`;
+      badge.textContent = `[AUTO: 9Router(${routerHealthyCount || 1}) → Ollama dự phòng]`;
       badge.style.color = '#a7f3d0';
       badge.style.borderColor = 'rgba(52, 211, 153, 0.45)';
       badge.style.background = 'rgba(52, 211, 153, 0.16)';

@@ -647,3 +647,235 @@ body.app-theme-light .acc-footer {
 body.app-theme-light .acc-random-card.is-enabled .acc-random-status {
   color: #b45309;
 }
+
+/* ============================================================================
+ * Composable Rigid-Body Physics Telemetry & Tuner Card (physics_core_3d)
+ * ========================================================================== */
+.acc-physics-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.1), rgba(15, 23, 42, 0.65));
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.acc-phys-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.acc-phys-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.acc-phys-head-text {
+  min-width: 0;
+}
+
+.acc-phys-combo-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #e0f2fe;
+  line-height: 1.25;
+}
+
+.acc-phys-combo-desc {
+  font-size: 10.5px;
+  color: #94a3b8;
+  line-height: 1.3;
+  margin-top: 1px;
+}
+
+.acc-phys-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.acc-phys-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.acc-phys-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: #cbd5e1;
+}
+
+.acc-phys-chip strong {
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.acc-phys-chip.is-good {
+  border-color: rgba(16, 185, 129, 0.48);
+  background: rgba(16, 185, 129, 0.14);
+}
+
+.acc-phys-chip.is-good strong {
+  color: #6ee7b7;
+}
+
+.acc-phys-chip.is-warn {
+  border-color: rgba(245, 158, 11, 0.48);
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.acc-phys-chip.is-warn strong {
+  color: #fcd34d;
+}
+
+.acc-phys-bars {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.acc-phys-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.acc-phys-bar-lbl {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: #cbd5e1;
+}
+
+.acc-phys-bar-track {
+  height: 5px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.2);
+  overflow: hidden;
+}
+
+.acc-phys-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+.acc-phys-bar-fill.is-fuel {
+  background: linear-gradient(90deg, #f97316, #fbbf24);
+}
+
+.acc-phys-bar-fill.is-bat {
+  background: linear-gradient(90deg, #06b6d4, #34d399);
+}
+
+.acc-phys-bar-fill.is-low {
+  background: linear-gradient(90deg, #ef4444, #f97316);
+}
+
+.acc-phys-tuner-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.22);
+}
+
+.acc-phys-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 12px;
+}
+
+.acc-phys-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.acc-phys-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.acc-phys-slider-head span:last-child {
+  font-weight: 700;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+}
+
+.acc-phys-slider-item input[type='range'] {
+  width: 100%;
+  accent-color: #38bdf8;
+  cursor: pointer;
+  height: 4px;
+}
+
+.acc-phys-tuner-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.acc-phys-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.acc-phys-check input[type='checkbox'] {
+  accent-color: #38bdf8;
+}
+
+body.app-theme-light .acc-physics-card {
+  background: linear-gradient(135deg, rgba(14, 165, 233, 0.08), rgba(248, 250, 252, 0.96));
+  border-color: rgba(14, 165, 233, 0.3);
+}
+
+body.app-theme-light .acc-phys-combo-name {
+  color: #0369a1;
+}
+
+body.app-theme-light .acc-phys-combo-desc,
+body.app-theme-light .acc-phys-bar-lbl,
+body.app-theme-light .acc-phys-slider-item,
+body.app-theme-light .acc-phys-check {
+  color: #475569;
+}
+
+body.app-theme-light .acc-phys-chip {
+  background: rgba(255, 255, 255, 0.9);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #475569;
+}
+
+body.app-theme-light .acc-phys-chip strong {
+  color: #0f172a;
+}
+
+body.app-theme-light .acc-phys-slider-head span:last-child {
+  color: #0284c7;
+}

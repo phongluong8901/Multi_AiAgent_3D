@@ -8,10 +8,13 @@ import { camera, getRenderViewport } from '../core/scene';
 import { DragSample, DesktopState } from '../core/types';
 import { spawnParticles, clearLadder, showParachute } from '../core/particles';
 import {
-  igniteBackJetpackLateralBoost,
   triggerBlackHoleTeleport,
   setIgnoreWindowCollision,
 } from '../physics/physics';
+import {
+  capturePidAnchorBeforeDrag,
+  evaluatePidReturnOnDragRelease,
+} from '../physics/accessoryPhysicsEngine';
 import {
   leftTelemetryPanel,
   rightActionPanel,
@@ -385,35 +388,13 @@ export function initInput() {
       }
       appState.triggerSquash(0.90, 1.12);
       const floorY = getDesktopFloorY();
-      const glideMode = appState.getAirGlideAccessory();
-      const isBackJetpackDrop = glideMode === 'back_jetpack' && floorY - appState.posY > 95;
-      const isHighRelease = appState.posY < floorY * 0.56 || floorY - appState.posY > 235;
-      if (isBackJetpackDrop) {
-        igniteBackJetpackLateralBoost();
-      } else if (glideMode !== null && isHighRelease && appState.velY < 16) {
-        showParachute(true);
-        // Giữ động lượng lúc thả chuột để phụ kiện tự hãm dần.
+      // Hủy mọi hiệu ứng thả-hạ-cánh giả tạo:
+      // 1. Nếu PID Cân Bằng đang bật & kéo vịt lệch khỏi điểm lơ lửng -> PID điều chỉnh góc nghiêng + ga vi sai bay quay về thật!
+      // 2. Ngược lại luôn thả vào FALLING thuần Newton (giữ đúng vận tốc ném velX, velY; dù/cánh/retro-burn tự kích hoạt liên tục theo vật lý thật).
+      if (evaluatePidReturnOnDragRelease(appState.posX, appState.posY, floorY)) {
         appState.setState('PARACHUTING');
-        appState.setExpression('happy', 2.8);
-        spawnParticles(
-          appState.posX,
-          appState.posY - (glideMode === 'boot_thrusters' ? 12 : 78) * (appState.modelScale || 1),
-          12,
-          glideMode === 'boot_thrusters'
-            ? 0x38bdf8
-            : glideMode === 'bamboo_copter'
-              ? 0xfde047
-              : 0xf97316
-        );
-        speakMessage(
-          glideMode === 'boot_thrusters'
-            ? '[IRON MAN THRUSTERS] Kích hoạt tên lửa 2 bàn chân! Đốt hãm hạ cánh chuẩn xác!'
-            : glideMode === 'both'
-              ? '[BAY ĐÔI] Thả từ trên cao à? Vừa quay chong chóng tre vừa bung cánh robot cam đáp siêu êm!'
-              : glideMode === 'bamboo_copter'
-                ? '[CHONG CHÓNG TRE] Thả từ trên cao? Quay tít chong chóng tre lượn xuống an toàn đây!'
-                : glideMode === 'rain_umbrella' ? '[DÙ] Đang hạ cánh.' : '[CÁNH ROBOT] Đang hạ cánh.'
-        );
+        appState.setExpression('happy', 2.2);
+        speakMessage('[PID CÂN BẰNG] Đang nghiêng thân & điều chỉnh lực đẩy tự bay quay về điểm cân bằng!');
       } else {
         appState.setState('FALLING');
       }
@@ -599,6 +580,7 @@ export function initInput() {
         e.preventDefault();
       }
       appState.activeWindowTask = null;
+      capturePidAnchorBeforeDrag(appState.posX, appState.posY);
       showParachute(false);
       clearLadder();
       appState.thrusterThrottle = 0;

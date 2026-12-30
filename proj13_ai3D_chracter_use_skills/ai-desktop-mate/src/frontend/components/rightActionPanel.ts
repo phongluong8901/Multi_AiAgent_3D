@@ -75,6 +75,7 @@ export const rightActionControlsInnerHtml = `
       <div class="anim-toggle-row">
         <button id="btn-rl-toggle-mode" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1">Real Physics RL: BẬT (MuJoCo)</button>
         <button id="btn-rl-slam-foraging" class="action-btn tone-emerald" type="button" data-search-tags="slam huan luyen tim do an">SLAM Huấn Luyện</button>
+        <button id="btn-rl-rocket-sim" class="action-btn tone-amber anim-btn-bold" type="button" data-featured="1" data-search-tags="mo phong ten lua rocket physics core rapier bevy vit bay">Mô Phỏng Tên Lửa</button>
       </div>
 
       <div class="anim-sub-label">Di chuyển &amp; Tư thế</div>

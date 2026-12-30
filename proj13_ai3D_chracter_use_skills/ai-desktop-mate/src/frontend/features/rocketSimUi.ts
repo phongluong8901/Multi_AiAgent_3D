@@ -1,0 +1,139 @@
+import { invoke } from '@tauri-apps/api/core';
+
+export interface RocketSimStatus {
+  running: boolean;
+  pid: number | null;
+  preset: string;
+  binary_path: string | null;
+  working_dir: string | null;
+  message: string;
+}
+
+let speakRef: ((msg: string) => void) | null = null;
+let pollTimerId: number | null = null;
+let launching = false;
+let initialized = false;
+
+function isTauriRuntime(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    Boolean((window as unknown as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__)
+  );
+}
+
+function setRocketSimActiveUi(running: boolean): void {
+  const dockBtn = document.getElementById('dock-btn-rocket-sim');
+  if (dockBtn) {
+    dockBtn.classList.toggle('active', running);
+    dockBtn.setAttribute('aria-pressed', String(running));
+  }
+  const actionBtn = document.getElementById('btn-rl-rocket-sim');
+  if (actionBtn) {
+    actionBtn.classList.toggle('active', running);
+  }
+}
+
+function stopStatusPolling(): void {
+  if (pollTimerId !== null) {
+    window.clearInterval(pollTimerId);
+    pollTimerId = null;
+  }
+}
+
+function startStatusPolling(): void {
+  stopStatusPolling();
+  pollTimerId = window.setInterval(() => {
+    if (!isTauriRuntime()) {
+      stopStatusPolling();
+      return;
+    }
+    void invoke<RocketSimStatus>('rocket_sim_status')
+      .then((status) => {
+        setRocketSimActiveUi(status.running);
+        if (!status.running) {
+          stopStatusPolling();
+        }
+      })
+      .catch(() => {
+        stopStatusPolling();
+      });
+  }, 4000);
+}
+
+export async function launchRocketSim(preset = 'microduck-jetpack'): Promise<void> {
+  if (launching) return;
+  if (!isTauriRuntime()) {
+    speakRef?.(
+      '[PHYSICS CORE] Tính năng Mô phỏng tên lửa (Rapier3D + Bevy) cần chạy trong app desktop Tauri.'
+    );
+    return;
+  }
+
+  launching = true;
+  try {
+    const status = await invoke<RocketSimStatus>('rocket_sim_launch', { preset });
+    setRocketSimActiveUi(status.running);
+    if (status.running) {
+      startStatusPolling();
+    }
+    if (status.message.includes('dua cua so len truoc')) {
+      speakRef?.(
+        '[PHYSICS CORE] Cửa sổ Mô phỏng tên lửa (Multi-Physics 3D Core) đang mở — đã đưa lên phía trước.'
+      );
+    } else {
+      speakRef?.(
+        '[PHYSICS CORE] Đã mở Mô phỏng tên lửa 3D (MicroDuck 4 Tên lửa · Rapier3D + Bevy). Bạn có thể chuyển đủ 16 bài toán vật lý ngay trong studio!'
+      );
+    }
+  } catch (err) {
+    setRocketSimActiveUi(false);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error('[PHYSICS CORE] Launch failed:', errMsg);
+    speakRef?.(`[PHYSICS CORE] Không thể mở Mô phỏng tên lửa: ${errMsg}`);
+  } finally {
+    launching = false;
+  }
+}
+
+export async function stopRocketSim(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke<RocketSimStatus>('rocket_sim_stop');
+    setRocketSimActiveUi(false);
+    stopStatusPolling();
+  } catch (err) {
+    console.error('[PHYSICS CORE] Stop failed:', err);
+  }
+}
+
+export function initRocketSimUi(speakMessage: (msg: string) => void): void {
+  speakRef = speakMessage;
+  if (initialized) return;
+  initialized = true;
+
+  document.getElementById('dock-btn-rocket-sim')?.addEventListener('click', () => {
+    void launchRocketSim('microduck-jetpack');
+  });
+
+  document.getElementById('btn-rl-rocket-sim')?.addEventListener('click', () => {
+    void launchRocketSim('microduck-jetpack');
+  });
+
+  window.addEventListener('duck-open-rocket-sim', (evt: Event) => {
+    const detail = (evt as CustomEvent<{ preset?: string }>).detail;
+    void launchRocketSim(detail?.preset || 'microduck-jetpack');
+  });
+
+  if (isTauriRuntime()) {
+    void invoke<RocketSimStatus>('rocket_sim_status')
+      .then((status) => {
+        setRocketSimActiveUi(status.running);
+        if (status.running) {
+          startStatusPolling();
+        }
+      })
+      .catch(() => {
+        // ignore startup probe errors
+      });
+  }
+}

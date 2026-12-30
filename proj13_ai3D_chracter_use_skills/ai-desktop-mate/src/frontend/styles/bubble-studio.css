@@ -4521,6 +4521,10 @@ body.pbi-is-dragging * {
 }
 
 /* OCR CLICK-TO-TRANSLATE & REGION SNIP OVERLAY + SIDE POPOVER */
+body.ocr-selecting :is(#companion-dock, #speech-bubble) {
+  display: none !important;
+}
+
 #ocr-snip-overlay {
   position: fixed;
   inset: 0;
@@ -7745,6 +7749,24 @@ button.eng-kpi-pill:hover {
   background: linear-gradient(135deg, #10b981, #0284c7);
   border-color: rgba(167, 243, 208, 0.85);
   box-shadow: 0 0 12px rgba(16, 185, 129, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  color: #ffffff;
+}
+
+.dock-btn-rocket-sim {
+  color: #fb923c;
+  border-color: rgba(249, 115, 22, 0.34);
+}
+
+.dock-btn-rocket-sim:hover {
+  background: rgba(249, 115, 22, 0.28);
+  border-color: rgba(253, 186, 116, 0.78);
+  color: #fff7ed;
+}
+
+.dock-btn-rocket-sim.active {
+  background: linear-gradient(135deg, #f97316, #ea580c);
+  border-color: rgba(254, 215, 170, 0.9);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.25);
   color: #ffffff;
 }
 

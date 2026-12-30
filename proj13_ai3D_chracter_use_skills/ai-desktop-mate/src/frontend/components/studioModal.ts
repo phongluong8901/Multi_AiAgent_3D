@@ -397,7 +397,7 @@ export const studioModalHtml = `
             </span>
             <div>
               <div class="stg-card-title">Phân Luồng AI, Local Ollama &amp; Dự Phòng</div>
-              <div class="stg-card-sub">Chọn ưu tiên Cloud hoặc chạy 100% Offline bằng Ollama</div>
+              <div class="stg-card-sub">Chat thử lần lượt các API khả dụng. Ollama chỉ dự phòng khi hết API.</div>
             </div>
           </div>
           <div style="display: flex; gap: 4px;">
@@ -407,9 +407,8 @@ export const studioModalHtml = `
         </div>
 
         <select id="select-llm-route" class="studio-input" style="width: 100%; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
-          <option value="auto">Phân luồng Tự động (9Router Multi-API + Local Ollama)</option>
-          <option value="gemini">Ưu tiên 9Router Cloud Pool (Gemini / Groq / Cloudflare / OpenAI)</option>
-          <option value="local">Chỉ dùng Local Ollama (Offline 100%)</option>
+          <option value="auto">Tự động · 9Router trước, Ollama cuối cùng</option>
+          <option value="gemini">Ưu tiên model đã chọn · các API khác · Ollama</option>
         </select>
 
         <div class="url-row" style="margin: 0;">

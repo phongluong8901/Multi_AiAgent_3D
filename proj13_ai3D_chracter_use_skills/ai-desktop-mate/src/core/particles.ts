@@ -5,6 +5,7 @@ import { ParticleItem } from './types';
 import { isP2pSessionActive } from './p2pArenaBridge';
 import { disposeWeather3D, updateWeather3D, WeatherParticlePayload } from './weather3dBridge';
 import { disposeObject3D } from './threeDispose';
+import { sampleScreenWeatherWind } from '../physics/accessoryPhysicsEngine';
 
 interface ShockwaveItem {
   mesh: THREE.Mesh;
@@ -1660,6 +1661,11 @@ export function triggerRandomSpecial3DEffect(
 export function updateParticles(delta: number) {
   const s = appState.modelScale || 1.0;
   const step = delta * 60;
+  // Gió 3D xiên góc vật lý tác động đồng bộ lên mọi hạt 3D quanh vịt (X, Y, Z)
+  const envWind = sampleScreenWeatherWind(0.5);
+  const windAccelX = envWind.windVxMps * 0.62 * delta;
+  const windAccelY = -envWind.windVyMps * 0.35 * delta; // Three.js +Y = UP, giữ hạt rơi xiên góc tự nhiên
+  const windAccelZ = envWind.windVzMps * 0.55 * delta;
 
   for (let i = particles.length - 1; i >= 0; i--) {
     const p = particles[i];
@@ -1670,6 +1676,9 @@ export function updateParticles(delta: number) {
       continue;
     }
     const progress = p.life / p.maxLife;
+    p.vx += windAccelX;
+    p.vy += windAccelY;
+    p.vz += windAccelZ;
     p.mesh.position.x += p.vx * step;
     p.mesh.position.y += p.vy * step;
     p.mesh.position.z += p.vz * step;

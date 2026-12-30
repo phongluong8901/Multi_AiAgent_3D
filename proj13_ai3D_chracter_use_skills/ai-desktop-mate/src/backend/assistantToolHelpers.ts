@@ -25,6 +25,8 @@ export function buildNativeToolDecls(
         type: pType,
         description: (p.description || p.name).slice(0, 140),
       };
+      // The pack schema exposes only the outer type. Arrays need an item schema.
+      if (pType === 'array') propObj.items = { type: 'string' };
       if (p.enum_values && p.enum_values.length > 0) {
         propObj.enum = p.enum_values.slice(0, 12);
       }

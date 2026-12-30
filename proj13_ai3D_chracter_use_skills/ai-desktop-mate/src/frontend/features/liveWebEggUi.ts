@@ -169,6 +169,12 @@ function isEggVisible(id: string): boolean {
   return !eggsHidden && !hiddenEggIds.has(id);
 }
 
+export function areLiveWebEggsVisible(): boolean {
+  if (eggsHidden) return false;
+  if (eggs.length === 0) return true;
+  return eggs.some((e) => isEggVisible(e.app.id));
+}
+
 export function setAllLiveWebEggsVisible(visible: boolean, syncRust = true): void {
   eggsHidden = !visible;
   if (visible) {
@@ -479,6 +485,9 @@ function applyEggsVisibilityState(syncRust = true) {
   if (syncRust) {
     savedDeps?.syncHitboxToRust(true);
   }
+  window.dispatchEvent(
+    new CustomEvent('duck-eggs-visibility-changed', { detail: { visible: !eggsHidden && (eggs.length === 0 || anyVisible) } })
+  );
 }
 
 function getFlockLayer(): HTMLDivElement | null {

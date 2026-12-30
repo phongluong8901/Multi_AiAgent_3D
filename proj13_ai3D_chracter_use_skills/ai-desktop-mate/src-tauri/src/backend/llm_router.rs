@@ -799,7 +799,7 @@ fn is_supported_provider(prov: &str) -> bool {
 fn default_model_for_provider(prov: &str) -> &'static str {
     match prov {
         "gemini" => "gemini-3.6-flash",
-        "groq" => "llama-3.3-70b-versatile",
+        "groq" => "openai/gpt-oss-120b",
         "cloudflare" => "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
         "openai" => "gpt-4o-mini",
         "openrouter" => "google/gemini-2.5-flash",
@@ -918,13 +918,13 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
     }
 
     let groq_models = [
-        ("llama-3.3-70b-versatile", 18),
-        ("openai/gpt-oss-120b", 24),
+        ("openai/gpt-oss-120b", 18),
         ("openai/gpt-oss-20b", 26),
-        ("llama-3.1-8b-instant", 38),
     ];
     for (idx, (grkey, custom_model)) in groq_entries.iter().enumerate() {
         let key_num = idx + 1;
+        // Preserve explicit enterprise deployments, but don't probe them on
+        // every standard account. Never duplicate the configured model.
         if !custom_model.is_empty() {
             endpoints.push(ProviderEndpoint {
                 endpoint_id: format!("groq#{key_num}:{custom_model}"),
@@ -933,7 +933,9 @@ fn build_endpoints_from_sources(vault: &ApiKeyVaultFile) -> Vec<ProviderEndpoint
                 api_key: grkey.clone(),
                 account_id: String::new(),
                 base_url: String::new(),
-                priority: 15 + ((idx as i32) * 2),
+                priority: if matches!(custom_model.as_str(), "llama-3.3-70b-versatile" | "llama-3.1-8b-instant") {
+                    60 + idx as i32
+                } else { 15 + (idx as i32) * 2 },
                 status: "healthy".to_string(),
                 cooldown_until: 0,
                 requests: 0,
@@ -1273,6 +1275,12 @@ impl RouterState {
     }
 
     pub fn record_success(&self, endpoint_id: &str, latency_ms: u64) {
+        self.record_response(endpoint_id, latency_ms, latency_ms);
+    }
+
+    // Score interactive endpoints by time to first output. Full reply length
+    // should not push a responsive model to the back of the next chat.
+    fn record_response(&self, endpoint_id: &str, latency_ms: u64, first_output_ms: u64) {
         let Ok(mut guard) = self.inner.lock() else {
             return;
         };
@@ -1281,9 +1289,9 @@ impl RouterState {
             ep.successes += 1;
             ep.last_latency_ms = latency_ms;
             ep.ewma_latency_ms = if ep.ewma_latency_ms <= 0.0 {
-                latency_ms as f64
+                first_output_ms as f64
             } else {
-                0.7 * ep.ewma_latency_ms + 0.3 * (latency_ms as f64)
+                0.7 * ep.ewma_latency_ms + 0.3 * (first_output_ms as f64)
             };
             ep.status = "healthy".to_string();
             ep.cooldown_until = 0;
@@ -1369,11 +1377,14 @@ fn parse_http_json_response(raw_text: &str) -> Result<serde_json::Value, String>
         )
     })?;
 
-    if let Some(err_msg) = v["error"]["message"].as_str() {
-        let code = v["error"]["code"]
-            .as_i64()
+    let error = v.get("error").or_else(|| v.get(0)?.get("error"));
+    if let Some(error) = error {
+        let err_msg = error["message"].as_str().or_else(|| error.as_str()).unwrap_or("API error");
+        let code = error["code"].as_i64()
             .map(|c| c.to_string())
-            .or_else(|| v["error"]["status"].as_str().map(|s| s.to_string()))
+            .or_else(|| error["code"].as_str().map(str::to_owned))
+            .or_else(|| error["type"].as_str().map(str::to_owned))
+            .or_else(|| error["status"].as_str().map(str::to_owned))
             .unwrap_or_default();
         return Err(format!("HTTP {code}: {err_msg}"));
     }
@@ -1514,7 +1525,7 @@ fn post_http_json_with_headers(
     post_http_json_with_headers_cancellable(url, headers, payload_str, timeout_secs, None)
 }
 
-fn gemini_thinking(model: &str, budget: u32) -> serde_json::Value {
+pub(super) fn gemini_thinking(model: &str, budget: u32) -> serde_json::Value {
     if model.starts_with("gemini-3") || model.starts_with("gemini-4") || model == "gemini-helium" {
         let minimal = model == "gemini-3.6-flash" || model == "gemini-3.5-flash-lite";
         let level = if budget == 0 && minimal { "minimal" } else if budget >= 1024 { "medium" } else { "low" };
@@ -2211,7 +2222,8 @@ pub async fn ask_9router(
 
     // Clone Arc-like snapshot via unsafe-free scoped execution using tauri State
     // Note: execute_9router_sync only locks Mutex briefly to select & record metrics
-    let candidates = router.select_candidates(preferred.as_deref(), api_key.as_deref());
+    let candidates: Vec<_> = router.select_candidates(preferred.as_deref(), api_key.as_deref())
+        .into_iter().filter(|ep| ep.status == "healthy").collect();
     if candidates.is_empty() {
         return Err(
             "Chưa có API Key nào khả dụng trong 9Router (.env hoặc DPAPI Vault). Hãy thêm GEMINI_API_KEY / GROQ_API_KEY trong Studio 3D -> AI.".to_string(),
@@ -2269,6 +2281,9 @@ pub async fn ask_9router(
                     return Err("USER_ABORTED".to_string());
                 }
                 record_llm_telemetry_event(&ep.provider, false, elapsed_ms, input_chars, 0);
+                if request_rejected(&err.to_ascii_lowercase()) {
+                    return Err(format!("[ROUTER_REJECTED] {err}"));
+                }
                 router.record_failure(&ep.endpoint_id, &err);
                 last_err = format!("[{}] {}", ep.endpoint_id, err);
             }
@@ -2432,6 +2447,66 @@ struct AgentCallOutcome {
     transport: String,
 }
 
+// A single attempt owns a single HTTP request. Some compatible servers return
+// ordinary JSON even with stream=true. Decode that response without reposting.
+#[derive(Default)]
+struct AgentStream {
+    pending: Vec<u8>,
+    raw: Vec<u8>,
+    saw_data: bool,
+}
+
+impl AgentStream {
+    fn feed(&mut self, bytes: &[u8], emit: &mut impl FnMut(serde_json::Value)) -> Result<(), String> {
+        if !self.saw_data {
+            self.raw.extend_from_slice(bytes);
+        }
+        self.pending.extend_from_slice(bytes);
+        while let Some(line) = next_sse_line(&mut self.pending) {
+            let Some(data) = line.strip_prefix("data:") else { continue };
+            self.saw_data = true;
+            self.raw.clear();
+            let data = data.trim();
+            if data.is_empty() || data == "[DONE]" { continue; }
+            emit(parse_http_json_response(data)?);
+        }
+        Ok(())
+    }
+
+    fn finish(mut self, emit: &mut impl FnMut(serde_json::Value)) -> Result<Option<serde_json::Value>, String> {
+        if !self.pending.is_empty() {
+            self.feed(b"\n", emit)?;
+        }
+        if self.saw_data { return Ok(None); }
+        parse_http_json_response(&String::from_utf8_lossy(&self.raw)).map(Some)
+    }
+}
+
+fn agent_request(
+    url: &str, headers: &[(&str, String)], payload: String, timeout: &str,
+    stream: bool, attempt: &AgentAttempt, mut emit: impl FnMut(serde_json::Value),
+) -> Result<Option<serde_json::Value>, String> {
+    #[cfg(windows)]
+    if winhttp_native::is_available() {
+        let mut decoder = AgentStream::default();
+        let mut result = Ok(());
+        winhttp_native::post_streaming_cancellable(
+            url, headers, payload.as_bytes(), timeout.parse::<i32>().unwrap_or(20) * 1000,
+            || attempt.cancelled(),
+            |bytes| {
+                if !stream {
+                    decoder.raw.extend_from_slice(bytes);
+                } else if result.is_ok() {
+                    result = decoder.feed(bytes, &mut emit);
+                }
+            },
+        )?;
+        result?;
+        return decoder.finish(&mut emit);
+    }
+    post_http_json_with_headers_cancellable(url, headers, &payload, timeout, Some(attempt.generation)).map(Some)
+}
+
 fn call_gemini_agent_endpoint(
     ep: &ProviderEndpoint,
     system_prompt: &str,
@@ -2443,7 +2518,7 @@ fn call_gemini_agent_endpoint(
     json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
-    cancel_gen: Option<u64>,
+    cancel_gen: &AgentAttempt,
     mut on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     let mut contents: Vec<serde_json::Value> = Vec::new();
@@ -2495,163 +2570,39 @@ fn call_gemini_agent_endpoint(
         "system_instruction".to_string(),
         serde_json::json!({ "parts": [{ "text": system_prompt }] }),
     );
-    body.insert("contents".to_string(), serde_json::Value::Array(contents.clone()));
+    body.insert("contents".to_string(), serde_json::Value::Array(contents));
     body.insert("generationConfig".to_string(), serde_json::Value::Object(gen_map));
     if has_tools {
         body.insert("tools".to_string(), build_gemini_tools_payload(tools));
     }
 
-    let payload_str = serde_json::Value::Object(body).to_string();
-    let timeout_ms = timeout_str.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
-
-    // 1. Real-Time SSE Streaming over Native WinHTTP Keep-Alive
-    #[cfg(windows)]
-    if stream_tokens && winhttp_native::is_available() {
-        let sse_url = format!(
-            "https://generativelanguage.googleapis.com/v1beta/models/{}:streamGenerateContent?alt=sse&key={}",
-            ep.model, ep.api_key
-        );
-        let mut full_text = String::new();
-        let mut tool_calls: Vec<RouterToolCall> = Vec::new();
-        let mut line_buf = Vec::<u8>::new();
-        let mut raw_all = String::new();
-        let mut sse_err: Option<String> = None;
-
-        let stream_res = winhttp_native::post_streaming_cancellable(
-            &sse_url,
-            &[],
-            payload_str.as_bytes(),
-            timeout_ms,
-            || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
-            |chunk| {
-                if raw_all.len() < 4096 {
-                    raw_all.push_str(&String::from_utf8_lossy(chunk));
-                }
-                line_buf.extend_from_slice(chunk);
-                while let Some(line) = next_sse_line(&mut line_buf) {
-                    if let Some(data_str) = line.strip_prefix("data:") {
-                        let json_str = data_str.trim();
-                        if json_str.is_empty() || json_str == "[DONE]" {
-                            continue;
-                        }
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
-                            if let Some(em) = v["error"]["message"].as_str() {
-                                sse_err = Some(format!("HTTP {}: {}", v["error"]["code"], em));
-                            } else {
-                                parse_gemini_parts_from_value(
-                                    &v,
-                                    &mut full_text,
-                                    &mut tool_calls,
-                                    &mut on_token,
-                                );
-                            }
-                        }
-                    }
-                }
-            },
-        );
-
-        match stream_res {
-            Ok(()) => {
-                if let Some(err) = sse_err {
-                    // Retry below if unsupported field (thinking/tools/responseMimeType)
-                    let low = err.to_ascii_lowercase();
-                    if !low.contains("thinking")
-                        && !low.contains("unknown name")
-                        && !low.contains("function_declarations")
-                        && !low.contains("responsemimetype")
-                    {
-                        return Err(err);
-                    }
-                } else if !full_text.is_empty() || !tool_calls.is_empty() {
-                    return Ok(AgentCallOutcome {
-                        reply: full_text.trim().to_string(),
-                        tool_calls,
-                        used_native_tools: has_tools,
-                        streamed: true,
-                        transport: "winhttp-sse".to_string(),
-                    });
-                } else if let Ok(err_v) = serde_json::from_str::<serde_json::Value>(raw_all.trim()) {
-                    if let Some(em) = err_v["error"]["message"].as_str() {
-                        let low = em.to_ascii_lowercase();
-                        if !low.contains("thinking")
-                            && !low.contains("unknown name")
-                            && !low.contains("function_declarations")
-                            && !low.contains("responsemimetype")
-                        {
-                            return Err(format!("HTTP {}: {}", err_v["error"]["code"], em));
-                        }
-                    }
-                }
-            }
-            Err(net_err) => {
-                // Fail fast on network/timeout errors so 9Router rotates immediately instead of double-waiting
-                return Err(net_err);
-            }
-        }
-    }
-
-    // 2. Non-streaming WinHTTP Keep-Alive (with curl fallback)
+    let stream = stream_tokens && is_winhttp_keepalive_active();
+    let method = if stream { "streamGenerateContent?alt=sse&" } else { "generateContent?" };
     let url = format!(
-        "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent?key={}",
-        ep.model, ep.api_key
+        "https://generativelanguage.googleapis.com/v1beta/models/{}:{}key={}",
+        ep.model, method, ep.api_key
     );
-    let transport = if is_winhttp_keepalive_active() {
-        "winhttp-keepalive"
-    } else {
-        "curl"
+    let mut full_text = String::new();
+    let mut tool_calls = Vec::new();
+    let mut decode = |v: serde_json::Value| {
+        parse_gemini_parts_from_value(&v, &mut full_text, &mut tool_calls, &mut on_token);
     };
-    match post_http_json_with_headers_cancellable(&url, &[], &payload_str, timeout_str, cancel_gen) {
-        Ok(v) => {
-            let mut full_text = String::new();
-            let mut tool_calls = Vec::new();
-            parse_gemini_parts_from_value(&v, &mut full_text, &mut tool_calls, &mut on_token);
-            if !full_text.is_empty() || !tool_calls.is_empty() {
-                return Ok(AgentCallOutcome {
-                    reply: full_text.trim().to_string(),
-                    tool_calls,
-                    used_native_tools: has_tools,
-                    streamed: false,
-                    transport: transport.to_string(),
-                });
-            }
-            Err(format!("Gemini ({}) không trả về nội dung.", ep.model))
-        }
-        Err(e) => {
-            if e == "USER_ABORTED" {
-                return Err(e);
-            }
-            let low = e.to_ascii_lowercase();
-            if low.contains("thinking")
-                || low.contains("unknown name")
-                || low.contains("function_declarations")
-                || low.contains("responsemimetype")
-            {
-                let simple_payload = serde_json::json!({
-                    "system_instruction": { "parts": [{ "text": system_prompt }] },
-                    "contents": contents,
-                    "generationConfig": {
-                        "temperature": 0.45,
-                        "maxOutputTokens": max_output_tokens.min(8192)
-                    }
-                });
-                let v2 = post_http_json_with_headers_cancellable(&url, &[], &simple_payload.to_string(), timeout_str, cancel_gen)?;
-                let mut full_text = String::new();
-                let mut tool_calls = Vec::new();
-                parse_gemini_parts_from_value(&v2, &mut full_text, &mut tool_calls, &mut on_token);
-                if !full_text.is_empty() {
-                    return Ok(AgentCallOutcome {
-                        reply: full_text.trim().to_string(),
-                        tool_calls,
-                        used_native_tools: false,
-                        streamed: false,
-                        transport: transport.to_string(),
-                    });
-                }
-            }
-            Err(e)
-        }
+    let json = agent_request(
+        &url, &[], serde_json::Value::Object(body).to_string(), timeout_str, stream, cancel_gen, &mut decode,
+    )?;
+    let streamed = json.is_none();
+    if let Some(v) = json { decode(v); }
+    if full_text.trim().is_empty() && tool_calls.is_empty() {
+        return Err(format!("Gemini ({}) không trả về nội dung.", ep.model));
     }
+    Ok(AgentCallOutcome {
+        reply: full_text.trim().to_string(), tool_calls, used_native_tools: has_tools, streamed,
+        transport: agent_transport(streamed).to_string(),
+    })
+}
+
+fn agent_transport(streamed: bool) -> &'static str {
+    if streamed { "winhttp-sse" } else if is_winhttp_keepalive_active() { "winhttp-keepalive" } else { "curl" }
 }
 
 fn call_openai_compat_agent_endpoint(
@@ -2665,7 +2616,7 @@ fn call_openai_compat_agent_endpoint(
     json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
-    cancel_gen: Option<u64>,
+    cancel_gen: &AgentAttempt,
     mut on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     let mut oai_msgs: Vec<serde_json::Value> = Vec::new();
@@ -2717,137 +2668,56 @@ fn call_openai_compat_agent_endpoint(
         );
     }
 
-    let headers = [("Authorization", format!("Bearer {}", ep.api_key))];
-    let timeout_ms = timeout_str.parse::<i32>().unwrap_or(45).clamp(5, 180) * 1000;
-
-    // 1. Real-Time SSE Streaming over Native WinHTTP Keep-Alive
-    #[cfg(windows)]
-    if stream_tokens && winhttp_native::is_available() {
-        let mut stream_body = body.clone();
-        stream_body.insert("stream".to_string(), serde_json::json!(true));
-        let payload_str = serde_json::Value::Object(stream_body).to_string();
-
-        let mut full_text = String::new();
-        let mut tc_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
-        let mut line_buf = Vec::<u8>::new();
-        let mut raw_all = String::new();
-
-        let stream_res = winhttp_native::post_streaming_cancellable(
-            base_url,
-            &headers,
-            payload_str.as_bytes(),
-            timeout_ms,
-            || cancel_gen.map(is_turn_cancelled).unwrap_or(false),
-            |chunk| {
-                if raw_all.len() < 4096 {
-                    raw_all.push_str(&String::from_utf8_lossy(chunk));
-                }
-                line_buf.extend_from_slice(chunk);
-                while let Some(line) = next_sse_line(&mut line_buf) {
-                    if let Some(data_str) = line.strip_prefix("data:") {
-                        let json_str = data_str.trim();
-                        if json_str.is_empty() || json_str == "[DONE]" {
-                            continue;
-                        }
-                        if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str) {
-                            let delta = &v["choices"][0]["delta"];
-                            if let Some(txt) = delta["content"].as_str() {
-                                if !txt.is_empty() {
-                                    full_text.push_str(txt);
-                                    if let Some(cb) = on_token.as_mut() {
-                                        cb(txt);
-                                    }
-                                }
-                            }
-                            if let Some(tcs) = delta["tool_calls"].as_array() {
-                                for tc in tcs {
-                                    let idx = tc["index"].as_u64().unwrap_or(0) as usize;
-                                    let entry = tc_acc.entry(idx).or_insert_with(|| {
-                                        (format!("tc_{idx}"), String::new(), String::new())
-                                    });
-                                    if let Some(id) = tc["id"].as_str() {
-                                        if !id.is_empty() {
-                                            entry.0 = id.to_string();
-                                        }
-                                    }
-                                    if let Some(name) = tc["function"]["name"].as_str() {
-                                        entry.1.push_str(name);
-                                    }
-                                    if let Some(args) = tc["function"]["arguments"].as_str() {
-                                        entry.2.push_str(args);
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-        );
-
-        match stream_res {
-            Ok(()) => {
-                let tool_calls: Vec<RouterToolCall> = tc_acc
-                    .into_values()
-                    .filter(|(_, name, _)| !name.is_empty())
-                    .map(|(id, name, args_str)| {
-                        let args = serde_json::from_str(&args_str).unwrap_or_else(|_| serde_json::json!({}));
-                        RouterToolCall { id, name, args }
-                    })
-                    .collect();
-                if !full_text.is_empty() || !tool_calls.is_empty() {
-                    return Ok(AgentCallOutcome {
-                        reply: full_text.trim().to_string(),
-                        tool_calls,
-                        used_native_tools: has_tools,
-                        streamed: true,
-                        transport: "winhttp-sse".to_string(),
-                    });
-                }
-            }
-            Err(e) => return Err(e),
-        }
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(raw_all.trim()) {
-            if let Some(msg) = value["error"]["message"].as_str() {
-                let low = msg.to_ascii_lowercase();
-                if !low.contains("stream") && !low.contains("tool") {
-                    return Err(format!("HTTP {}: {}", value["error"]["code"], msg));
-                }
-            }
+    if ep.provider == "groq" && ep.model.starts_with("openai/gpt-oss-") {
+        body.insert("include_reasoning".into(), serde_json::json!(false));
+        if max_output_tokens <= 2048 {
+            body.insert("reasoning_effort".into(), serde_json::json!("low"));
         }
     }
-
-    // 2. Non-streaming WinHTTP Keep-Alive
-    let transport = if is_winhttp_keepalive_active() {
-        "winhttp-keepalive"
-    } else {
-        "curl"
-    };
-    let v = match post_http_json_with_headers_cancellable(
-        base_url,
-        &headers,
-        &serde_json::Value::Object(body.clone()).to_string(),
-        timeout_str,
-        cancel_gen,
-    ) {
-        Ok(val) => val,
-        Err(e) if e == "USER_ABORTED" => return Err(e),
-        Err(e) if has_tools || (json_mode && e.to_ascii_lowercase().contains("response_format")) => {
-            // Retry without native tools / response_format if provider rejects schema
-            body.remove("tools");
-            body.remove("tool_choice");
-            body.remove("response_format");
-            post_http_json_with_headers_cancellable(
-                base_url,
-                &headers,
-                &serde_json::Value::Object(body).to_string(),
-                timeout_str,
-                cancel_gen,
-            )
-            .map_err(|_| e)?
+    let headers = [("Authorization", format!("Bearer {}", ep.api_key))];
+    let stream = stream_tokens && is_winhttp_keepalive_active();
+    if stream { body.insert("stream".to_string(), serde_json::json!(true)); }
+    let mut full_text = String::new();
+    let mut tc_acc: BTreeMap<usize, (String, String, String)> = BTreeMap::new();
+    let json = agent_request(
+        base_url, &headers, serde_json::Value::Object(body).to_string(), timeout_str, stream, cancel_gen,
+        |v| {
+            let delta = &v["choices"][0]["delta"];
+            if let Some(txt) = delta["content"].as_str().filter(|t| !t.is_empty()) {
+                full_text.push_str(txt);
+                if let Some(cb) = on_token.as_mut() { cb(txt); }
+            }
+            if let Some(calls) = delta["tool_calls"].as_array() {
+                for tc in calls {
+                    let idx = tc["index"].as_u64().unwrap_or(0) as usize;
+                    let entry = tc_acc.entry(idx).or_insert_with(|| {
+                        (format!("tc_{idx}"), String::new(), String::new())
+                    });
+                    if let Some(id) = tc["id"].as_str().filter(|id| !id.is_empty()) { entry.0 = id.to_string(); }
+                    if let Some(name) = tc["function"]["name"].as_str() { entry.1.push_str(name); }
+                    if let Some(args) = tc["function"]["arguments"].as_str() { entry.2.push_str(args); }
+                }
+            }
+        },
+    )?;
+    let Some(v) = json else {
+        let mut tool_calls = Vec::new();
+        for (id, name, args) in tc_acc.into_values() {
+            if name.is_empty() { return Err("Incomplete tool call".into()); }
+            let args = if args.is_empty() { serde_json::json!({}) } else {
+                serde_json::from_str(&args).map_err(|_| "Invalid tool arguments".to_string())?
+            };
+            tool_calls.push(RouterToolCall { id, name, args });
         }
-        Err(e) => return Err(e),
+        if full_text.trim().is_empty() && tool_calls.is_empty() {
+            return Err(format!("{} ({}) trả về chuỗi rỗng.", ep.provider, ep.model));
+        }
+        return Ok(AgentCallOutcome {
+            reply: full_text.trim().to_string(), tool_calls, used_native_tools: has_tools,
+            streamed: true, transport: agent_transport(true).to_string(),
+        });
     };
-
+    let transport = agent_transport(false);
     let msg = &v["choices"][0]["message"];
     let reply = msg["content"]
         .as_str()
@@ -2864,9 +2734,9 @@ fn call_openai_compat_agent_endpoint(
                     .map(|s| s.to_string())
                     .unwrap_or_else(|| format!("tc_{i}"));
                 let args = match &tc["function"]["arguments"] {
-                    serde_json::Value::String(s) => {
-                        serde_json::from_str(s).unwrap_or_else(|_| serde_json::json!({}))
-                    }
+                    serde_json::Value::String(s) if s.is_empty() => serde_json::json!({}),
+                    serde_json::Value::String(s) => serde_json::from_str(s)
+                        .map_err(|_| "Invalid tool arguments".to_string())?,
                     other => other.clone(),
                 };
                 tool_calls.push(RouterToolCall {
@@ -2900,7 +2770,7 @@ fn call_provider_agent_endpoint(
     json_mode: bool,
     timeout_str: &str,
     stream_tokens: bool,
-    cancel_gen: Option<u64>,
+    cancel_gen: &AgentAttempt,
     on_token: Option<&mut dyn FnMut(&str)>,
 ) -> Result<AgentCallOutcome, String> {
     match ep.provider.as_str() {
@@ -3023,6 +2893,73 @@ fn call_provider_agent_endpoint(
     }
 }
 
+// Only a waiting request may expire. The same atomic transition guards the
+// first emitted token so that a stalled worker cannot write into its successor.
+#[derive(Default)]
+struct AttemptGate(AtomicU64);
+
+impl AttemptGate {
+    fn begin_stream(&self) -> bool {
+        matches!(self.0.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire), Ok(_) | Err(1))
+    }
+    fn expire(&self) -> bool {
+        self.0.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+    fn expired(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 2
+    }
+    fn streaming(&self) -> bool {
+        self.0.load(Ordering::Acquire) == 1
+    }
+}
+
+struct AgentAttempt {
+    generation: u64,
+    gate: std::sync::Arc<AttemptGate>,
+}
+
+impl AgentAttempt {
+    fn cancelled(&self) -> bool {
+        self.gate.expired() || is_turn_cancelled(self.generation)
+    }
+}
+
+fn first_response_budget(tokens: u32, tools: bool, heavy: bool, has_backup: bool) -> u64 {
+    if tokens > 6144 { 35 }
+    else if heavy || tokens > 2048 { 20 }
+    else if !has_backup { 14 }
+    else if tools { 12 }
+    else { 10 }
+}
+
+fn request_rejected(low: &str) -> bool {
+    // A provider-specific 400 (model, context window, unsupported parameter)
+    // can succeed elsewhere. Do not retry a safety refusal on another model.
+    low.contains("content_filter") || low.contains("safety") || low.contains("content_policy_violation")
+}
+
+fn select_backup(pool: &mut Vec<ProviderEndpoint>, failed: &ProviderEndpoint, error: &str) {
+    let low = error.to_ascii_lowercase();
+    if request_rejected(&low) {
+        pool.clear();
+        return;
+    }
+    let auth = ["http 401", "invalid api key", "api key not valid", "api_key_invalid", "invalid_api_key"]
+        .iter().any(|s| low.contains(s));
+    let quota = low.contains("429") || low.contains("quota") || low.contains("resource_exhausted");
+    let same_service = |ep: &ProviderEndpoint| {
+        ep.provider == failed.provider && ep.base_url == failed.base_url && ep.account_id == failed.account_id
+    };
+    // Discard duplicates and known-invalid credentials, but never discard
+    // another key solely because its model timed out on the previous key.
+    pool.retain(|ep| !(same_service(ep) && ep.api_key == failed.api_key && (auth || ep.model == failed.model)));
+    pool.sort_by_key(|ep| same_service(ep) && if quota {
+        ep.api_key == failed.api_key
+    } else {
+        ep.model == failed.model
+    });
+}
+
 #[tauri::command]
 pub async fn ask_9router_agent(
     window: tauri::Window,
@@ -3037,6 +2974,7 @@ pub async fn ask_9router_agent(
     thinking_budget: Option<u32>,
     stream_tokens: Option<bool>,
     json_mode: Option<bool>,
+    avoid_endpoint: Option<String>,
 ) -> Result<RouterAgentResponse, String> {
     let out_toks = max_output_tokens.unwrap_or(4096).clamp(512, 32768);
     let do_stream = stream_tokens.unwrap_or(true);
@@ -3056,7 +2994,7 @@ pub async fn ask_9router_agent(
     let mut candidates = router.select_candidates(preferred.as_deref(), api_key.as_deref());
     if candidates.is_empty() {
         return Err(
-            "Chưa có API Key nào khả dụng trong 9Router (.env hoặc DPAPI Vault). Hãy thêm GEMINI_API_KEY / GROQ_API_KEY trong Studio 3D -> AI.".to_string(),
+            "[ROUTER_EXHAUSTED:0] Không có API khả dụng trong 9Router.".to_string(),
         );
     }
     // Khi có ảnh đính kèm (Vision), ưu tiên tuyệt đối các endpoint hỗ trợ Vision (Gemini / multimodal) lên đầu
@@ -3083,18 +3021,28 @@ pub async fn ask_9router_agent(
         }
     }
 
-    let timeout_str = if out_toks >= 12000 {
-        "45"
-    } else if !tool_list.is_empty() || out_toks > 2048 {
-        "28"
-    } else {
-        "14"
-    };
+    // select_candidates also serves background jobs which may probe recovering
+    // endpoints. Interactive turns respect cooldown even when the pool is empty.
+    candidates.retain(|ep| ep.status == "healthy");
+    if candidates.is_empty() {
+        return Err("[ROUTER_EXHAUSTED:0] Các API đang tạm nghỉ sau lỗi. Vui lòng thử lại sau.".into());
+    }
+    if let Some(previous) = avoid_endpoint.as_deref() {
+        candidates.sort_by_key(|ep| ep.endpoint_id == previous);
+    }
+    let total_candidates = candidates.len();
+    let heavy = !vision_parts.is_empty() || use_json_mode || effective_thinking.unwrap_or(0) > 0;
     let my_gen = ACTIVE_LLM_CANCEL_GEN.load(Ordering::Relaxed);
     let mut last_err = String::new();
-    let total_candidates = candidates.len();
-
-    for (idx, ep) in candidates.into_iter().enumerate() {
+    let mut attempted = 0;
+    let agent_in_chars = system_prompt.len() + messages.iter().map(|m| m.content.len()).sum::<usize>();
+    let shared = std::sync::Arc::new((system_prompt, messages, tool_list, vision_parts));
+    for idx in 0..total_candidates {
+        if candidates.is_empty() { break; }
+        let ep = candidates.remove(0);
+        attempted += 1;
+        let seconds = first_response_budget(out_toks, !shared.2.is_empty(), heavy, !candidates.is_empty());
+        let timeout_str = seconds.to_string();
         if is_turn_cancelled(my_gen) {
             return Err("USER_ABORTED".to_string());
         }
@@ -3103,43 +3051,38 @@ pub async fn ask_9router_agent(
             format!("Thử {}/{}: {}...", idx + 1, total_candidates, ep.endpoint_id),
         );
         let ep_clone = ep.clone();
-        let sys_clone = system_prompt.clone();
-        let msgs_clone = messages.clone();
-        let tools_clone = tool_list.clone();
-        let vision_clone = vision_parts.clone();
+        let input = shared.clone();
         let win_clone = window.clone();
+        let gate = std::sync::Arc::new(AttemptGate::default());
+        let attempt = AgentAttempt { generation: my_gen, gate: gate.clone() };
         let t0 = Instant::now();
-
-        let call_res = tauri::async_runtime::spawn_blocking(move || {
+        let first_output = std::sync::Arc::new(OnceLock::new());
+        let observed = first_output.clone();
+        let mut worker = tauri::async_runtime::spawn_blocking(move || {
+            if attempt.cancelled() { return Err("USER_ABORTED".to_string()); }
             let mut emit_cb = |delta: &str| {
-                if !delta.is_empty() && !is_turn_cancelled(my_gen) {
+                if !delta.is_empty() && !attempt.cancelled() && attempt.gate.begin_stream() {
+                    observed.get_or_init(|| t0.elapsed().as_millis() as u64);
                     let _ = win_clone.emit("llm_stream_token", delta);
                 }
             };
             call_provider_agent_endpoint(
-                &ep_clone,
-                &sys_clone,
-                &msgs_clone,
-                &tools_clone,
-                &vision_clone,
-                out_toks,
-                effective_thinking,
-                use_json_mode,
-                timeout_str,
-                do_stream,
-                Some(my_gen),
+                &ep_clone, &input.0, &input.1, &input.2, &input.3, out_toks, effective_thinking,
+                use_json_mode, &timeout_str, do_stream, &attempt,
                 if do_stream { Some(&mut emit_cb) } else { None },
             )
-        })
-        .await
-        .map_err(|e| format!("Lỗi luồng 9Router Agent: {e}"))?;
-
+        });
+        let call_res = match tokio::time::timeout(Duration::from_secs(seconds), &mut worker).await {
+            Ok(result) => result,
+            Err(_) if gate.expire() => Ok(Err(format!("First token timeout ({seconds}s)"))),
+            // Once streaming has started, allow the normal turn deadline to govern completion.
+            Err(_) => worker.await,
+        }.map_err(|e| format!("Lỗi luồng 9Router Agent: {e}"))?;
+        if is_turn_cancelled(my_gen) { return Err("USER_ABORTED".to_string()); }
         let elapsed_ms = t0.elapsed().as_millis() as u64;
-        let agent_in_chars = system_prompt.len()
-            + messages.iter().map(|m| m.content.len()).sum::<usize>();
         match call_res {
             Ok(outcome) => {
-                router.record_success(&ep.endpoint_id, elapsed_ms);
+                router.record_response(&ep.endpoint_id, elapsed_ms, *first_output.get().unwrap_or(&elapsed_ms));
                 record_llm_telemetry_event(
                     &ep.provider,
                     true,
@@ -3164,26 +3107,35 @@ pub async fn ask_9router_agent(
                 if err == "USER_ABORTED" || is_turn_cancelled(my_gen) {
                     return Err("USER_ABORTED".to_string());
                 }
-                router.record_failure(&ep.endpoint_id, &err);
+                // A rejected prompt should not disable an otherwise healthy endpoint.
+                if !request_rejected(&err.to_ascii_lowercase()) {
+                    router.record_failure(&ep.endpoint_id, &err);
+                }
                 record_llm_telemetry_event(&ep.provider, false, elapsed_ms, agent_in_chars, 0);
-                let short_err: String = err.chars().take(64).collect();
+                if gate.streaming() {
+                    candidates.clear();
+                } else {
+                    select_backup(&mut candidates, &ep, &err);
+                }
+                let retry = !candidates.is_empty() && attempted < total_candidates;
+                let short_err: String = err.chars().take(100).collect();
+                let action = if retry { "xoay endpoint" } else { "dừng" };
                 let _ = window.emit(
                     "llm_router_status",
-                    format!(
-                        "{} lỗi ({:.1}s: {}) -> xoay endpoint...",
-                        ep.endpoint_id,
-                        elapsed_ms as f64 / 1000.0,
-                        short_err
-                    ),
+                    format!("{} lỗi ({:.3}s: {}) -> {action}...", ep.endpoint_id,
+                        elapsed_ms as f64 / 1000.0, short_err),
                 );
                 last_err = format!("[{}] {}", ep.endpoint_id, err);
+                if gate.streaming() {
+                    return Err(format!("[STREAM_INTERRUPTED] {last_err}"));
+                }
+                if request_rejected(&err.to_ascii_lowercase()) {
+                    return Err(format!("[ROUTER_REJECTED] {last_err}"));
+                }
             }
         }
     }
-
-    Err(format!(
-        "9Router Agent đã thử xoay vòng tất cả endpoint nhưng đều lỗi: {last_err}"
-    ))
+    Err(format!("[ROUTER_EXHAUSTED:{attempted}] {last_err}"))
 }
 
 pub async fn ask_9router_ref(
@@ -3709,6 +3661,79 @@ mod tests {
         assert_eq!(dec, secret);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn chat_single_http_request_accepts_plain_json_or_stream() {
+        use std::io::Read;
+        use std::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/chat", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for body in [
+                "data: {\"text\":\"Một\"}\n\ndata: {\"text\":\"Hai\"}\n\ndata: [DONE]\n\n",
+                "{\"reply\":\"JSON\"}",
+                "{\"error\":{\"code\":429,\"message\":\"quota\"}}",
+            ] {
+                let (mut client, _) = listener.accept().unwrap();
+                client.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0u8; 2048];
+                while !request.ends_with(b"{}") {
+                    let n = client.read(&mut buf).unwrap();
+                    assert!(n > 0);
+                    request.extend_from_slice(&buf[..n]);
+                }
+                write!(client, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            }
+        });
+        let attempt = AgentAttempt {
+            generation: ACTIVE_LLM_CANCEL_GEN.load(Ordering::Relaxed),
+            gate: Default::default(),
+        };
+        let mut chunks = Vec::new();
+        let result = agent_request(&url, &[], "{}".into(), "4", true, &attempt, |v| chunks.push(v));
+        assert!(result.unwrap().is_none());
+        assert_eq!(chunks.len(), 2);
+        assert_eq!(chunks[0]["text"], "Một");
+        let json = agent_request(&url, &[], "{}".into(), "4", true, &attempt, |_| {}).unwrap();
+        assert_eq!(json.unwrap()["reply"], "JSON");
+        let err = agent_request(&url, &[], "{}".into(), "4", true, &attempt, |_| {}).unwrap_err();
+        assert!(err.contains("429"));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn chat_deadline_is_only_for_the_first_token() {
+        assert_eq!(first_response_budget(2048, false, false, true), 10);
+        assert!(first_response_budget(4096, false, true, true) > 10);
+        let slow = AttemptGate::default();
+        assert!(slow.expire());
+        assert!(!slow.begin_stream());
+        let live = AttemptGate::default();
+        assert!(live.begin_stream());
+        assert!(!live.expire());
+        assert!(live.begin_stream());
+    }
+
+    #[test]
+    fn chat_stream_handles_split_json_errors_and_terminal_lines() {
+        let mut lines = Vec::new();
+        let mut emit = |v| lines.push(v);
+        let mut decoder = AgentStream::default();
+        for chunk in "data: {\"text\":\"Tiếng Việt\"}\r\n\ndata: {\"text\":\"x\"}".as_bytes().chunks(1) {
+            decoder.feed(chunk, &mut emit).unwrap();
+        }
+        assert!(decoder.finish(&mut emit).unwrap().is_none());
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0]["text"], "Tiếng Việt");
+        let mut decoder = AgentStream::default();
+        decoder.feed(br#"{"reply":"ok"}"#, &mut |_| {}).unwrap();
+        assert_eq!(decoder.finish(&mut |_| {}).unwrap().unwrap()["reply"], "ok");
+        let mut decoder = AgentStream::default();
+        decoder.feed(br#"{"error":{"code":429,"message":"quota"}}"#, &mut |_| {}).unwrap();
+        assert!(decoder.finish(&mut |_| {}).unwrap_err().contains("429"));
+    }
+
     #[test]
     fn test_adaptive_ewma_and_cooldown_rotation() {
         let state = RouterState {
@@ -3735,9 +3760,9 @@ mod tests {
                         ewma_latency_ms: 0.0,
                     },
                     ProviderEndpoint {
-                        endpoint_id: "groq#1:llama-3.3-70b-versatile".to_string(),
+                        endpoint_id: "groq#1:openai/gpt-oss-120b".to_string(),
                         provider: "groq".to_string(),
-                        model: "llama-3.3-70b-versatile".to_string(),
+                        model: "openai/gpt-oss-120b".to_string(),
                         api_key: "gsk_two_1234567890".to_string(),
                         account_id: String::new(),
                         base_url: String::new(),
@@ -3758,14 +3783,49 @@ mod tests {
         let initial = state.select_candidates(None, None);
         assert_eq!(initial[0].endpoint_id, "gemini#1:gemini-3.6-flash");
 
+        let first = &initial[0];
+        let mut another_key = first.clone();
+        another_key.api_key = "other".into();
+        let mut another_model = first.clone();
+        another_model.model = "lite".into();
+        let pool = vec![another_key, another_model];
+        for (error, expected) in [
+            ("First token timeout", vec!["lite", "gemini-3.6-flash"]),
+            ("HTTP 404", vec!["lite", "gemini-3.6-flash"]),
+            ("HTTP 401", vec!["gemini-3.6-flash"]),
+            ("HTTP 429", vec!["gemini-3.6-flash", "lite"]),
+            ("HTTP 400: unsupported model", vec!["lite", "gemini-3.6-flash"]),
+            ("HTTP 400: content_filter", vec![]),
+        ] {
+            let mut pending = pool.clone();
+            select_backup(&mut pending, first, error);
+            assert_eq!(pending.iter().map(|e| e.model.as_str()).collect::<Vec<_>>(), expected);
+        }
+        let mut pending = pool.clone();
+        pending.push(initial[1].clone());
+        select_backup(&mut pending, first, "timeout");
+        let second = pending.remove(0);
+        select_backup(&mut pending, &second, "HTTP model_decommissioned");
+        assert_eq!(pending.len(), 2);
+        assert!(parse_http_json_response(r#"{"error":{"code":"model_decommissioned","message":"retired"}}"#)
+            .unwrap_err().contains("model_decommissioned"));
+
+        state.record_response(&first.endpoint_id, 25_000, 200);
+        let ranked = state.select_candidates(None, None);
+        assert_eq!(ranked[0].last_latency_ms, 25_000);
+        assert_eq!(ranked[0].ewma_latency_ms, 200.0);
+        state.record_success(&first.endpoint_id, 9000);
+        assert_eq!(state.select_candidates(None, None)[0].provider, "groq");
+        assert_eq!(state.select_candidates(Some(&first.model), None)[0].provider, "gemini");
+
         // Trigger 429 rate limit on gemini#1 -> should rotate to groq#1!
         state.record_failure("gemini#1:gemini-3.6-flash", "HTTP 429: RESOURCE_EXHAUSTED");
         let after_429 = state.select_candidates(None, None);
         assert_eq!(after_429.len(), 1);
-        assert_eq!(after_429[0].endpoint_id, "groq#1:llama-3.3-70b-versatile");
+        assert_eq!(after_429[0].endpoint_id, "groq#1:openai/gpt-oss-120b");
 
         // Record fast latency on groq#1
-        state.record_success("groq#1:llama-3.3-70b-versatile", 420);
+        state.record_success("groq#1:openai/gpt-oss-120b", 420);
         let guard = state.inner.lock().unwrap_or_else(|e| e.into_inner());
         let groq_ep = guard.endpoints.iter().find(|e| e.provider == "groq").unwrap();
         assert_eq!(groq_ep.successes, 1);

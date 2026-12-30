@@ -250,6 +250,13 @@ function buildPaletteEntries(): PaletteEntry[] {
       keywords: 'slam huan luyen ban do tim do an',
     },
     {
+      id: 'tool:rocket-sim',
+      btnId: 'dock-btn-rocket-sim',
+      title: 'Mô Phỏng Tên Lửa (Multi-Physics 3D Core)',
+      subtitle: 'Mở studio mô phỏng vật lý chuẩn Rapier3D + Bevy (MicroDuck 4 Tên lửa, CFD, SPH, De Laval)',
+      keywords: 'mo phong ten lua rocket physics core rapier bevy vit bay jetpack cfd sph',
+    },
+    {
       id: 'tool:tarot',
       btnId: 'dock-btn-tarot',
       title: 'Bói Tarot & Tử Vi',

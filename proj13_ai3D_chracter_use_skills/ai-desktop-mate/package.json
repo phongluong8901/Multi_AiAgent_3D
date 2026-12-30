@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "build:physics-core": "cargo build --release --manifest-path ../physics_core_3d/Cargo.toml",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev:stable": "tauri dev --no-watch",

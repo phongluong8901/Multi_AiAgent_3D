@@ -733,3 +733,351 @@ body.app-theme-light #studio-panel .stg-dock-preset-btn:hover {
 .dyn-card svg {display:block;width:100%;height:78px;color:#54c7f8;margin:5px 0}
 body.app-theme-light .dyn-card svg {color:#176bcc}
 .dyn-card small {display:block;opacity:.8;line-height:1.5;font-size:11px;margin-top:5px}
+
+/* ============================================================================
+ * Character Studio Force-Constituting Physics Deck (physics_core_3d)
+ * ========================================================================== */
+#studio-tab-physics .cf-card {
+  margin-top: 8px;
+  padding: 11px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.1), rgba(15, 23, 42, 0.62));
+  border: 1px solid rgba(56, 189, 248, 0.28);
+}
+
+.cf-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cf-subtitle {
+  font-size: 10.5px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.cf-head-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.cf-force-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.cf-force-cell {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.cf-force-cell strong {
+  color: #38bdf8;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-presets-row,
+.cf-wind-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.cf-pill-btn {
+  font: inherit;
+  font-size: 10.5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  background: rgba(15, 23, 42, 0.55);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.cf-pill-btn:hover {
+  border-color: rgba(56, 189, 248, 0.6);
+  background: rgba(14, 165, 233, 0.18);
+  color: #f8fafc;
+}
+
+.cf-pill-btn.active {
+  border-color: rgba(56, 189, 248, 0.85);
+  background: rgba(14, 165, 233, 0.28);
+  color: #e0f2fe;
+  font-weight: 600;
+}
+
+.cf-subblock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.2);
+}
+
+.cf-subblock-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.cf-wind-badge {
+  font-size: 10px;
+  font-weight: 600;
+  color: #7dd3fc;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+}
+
+.cf-slider-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 10px;
+}
+
+.cf-slider-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+}
+
+.cf-slider-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.cf-slider-head output {
+  font-weight: 700;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cf-slider-item input[type='range'] {
+  width: 100%;
+  accent-color: #38bdf8;
+  cursor: pointer;
+  height: 4px;
+}
+
+.cf-res-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(148, 163, 184, 0.2);
+}
+
+.cf-check-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #cbd5e1;
+  cursor: pointer;
+}
+
+.cf-check-row input[type='checkbox'] {
+  accent-color: #38bdf8;
+}
+
+.cf-res-status {
+  font-size: 10px;
+  font-weight: 600;
+  color: #fbbf24;
+  font-variant-numeric: tabular-nums;
+}
+
+body.app-theme-light #studio-tab-physics .cf-card {
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.08), rgba(248, 250, 252, 0.96));
+  border-color: rgba(14, 165, 233, 0.3);
+}
+
+body.app-theme-light .cf-subblock-title {
+  color: #0f172a;
+}
+
+body.app-theme-light .cf-subtitle,
+body.app-theme-light .cf-slider-item,
+body.app-theme-light .cf-check-row,
+body.app-theme-light .cf-force-cell {
+  color: #475569;
+}
+
+body.app-theme-light .cf-force-cell,
+body.app-theme-light .cf-pill-btn {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
+}
+
+body.app-theme-light .cf-pill-btn.active {
+  background: rgba(14, 165, 233, 0.18);
+  border-color: rgba(2, 132, 199, 0.6);
+  color: #0369a1;
+}
+
+body.app-theme-light .cf-force-cell strong,
+body.app-theme-light .cf-slider-head output,
+body.app-theme-light .cf-wind-badge {
+  color: #0284c7;
+}
+
+body.app-theme-light .cf-res-status {
+  color: #b45309;
+}
+
+/* ============================================================================
+ * Unified Visibility Controls Card (Nhân Vật -> Tab Tuyết & Hiệu Ứng)
+ * ========================================================================== */
+.fx-vis-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px !important;
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.08), rgba(15, 23, 42, 0.62));
+  border: 1px solid rgba(52, 211, 153, 0.25);
+}
+
+.fx-vis-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.fx-vis-sub {
+  font-size: 10.5px;
+  color: #94a3b8;
+  line-height: 1.3;
+}
+
+.fx-vis-quick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.fx-vis-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.fx-vis-btn {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.52);
+  color: #94a3b8;
+  cursor: pointer;
+  text-align: left;
+  font: inherit;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.fx-vis-btn:hover {
+  border-color: rgba(56, 189, 248, 0.5);
+  background: rgba(30, 41, 59, 0.72);
+}
+
+.fx-vis-btn.active {
+  border-color: rgba(16, 185, 129, 0.55);
+  background: rgba(16, 185, 129, 0.14);
+  color: #e2e8f0;
+}
+
+.fx-vis-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: inherit;
+  padding-right: 40px;
+}
+
+.fx-vis-desc {
+  font-size: 9.8px;
+  color: #94a3b8;
+  line-height: 1.25;
+}
+
+.fx-vis-state {
+  position: absolute;
+  top: 7px;
+  right: 8px;
+  font-size: 9px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: #94a3b8;
+}
+
+.fx-vis-btn.active .fx-vis-state {
+  background: rgba(16, 185, 129, 0.28);
+  color: #6ee7b7;
+}
+
+body.app-theme-light .fx-vis-card {
+  background: linear-gradient(145deg, rgba(16, 185, 129, 0.08), rgba(248, 250, 252, 0.96));
+  border-color: rgba(16, 185, 129, 0.3);
+}
+
+body.app-theme-light .fx-vis-btn {
+  background: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 23, 42, 0.12);
+  color: #475569;
+}
+
+body.app-theme-light .fx-vis-btn.active {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(5, 150, 105, 0.45);
+  color: #065f46;
+}
+
+body.app-theme-light .fx-vis-btn.active .fx-vis-state {
+  background: rgba(16, 185, 129, 0.22);
+  color: #065f46;
+}
+
+body.app-theme-light .fx-vis-sub,
+body.app-theme-light .fx-vis-desc {
+  color: #64748b;
+}

@@ -197,6 +197,8 @@ export class AppState {
   weatherFeelsLikeC: number = 27;
   weatherHumidity: number = 68;
   weatherWindKmh: number = 10;
+  /** Meteorological wind direction in degrees (0=North/down, 90=East/left, 180=South/up, 270=West/right) */
+  weatherWindDirDeg: number = 90;
   weatherDesc: string = 'Chưa cập nhật';
   weatherLocation: string = 'Hà Nội';
   weatherCityQuery: string = 'auto';
@@ -232,6 +234,11 @@ export class AppState {
   })();
   weatherSourceMode: 'api' | 'custom' =
     localStorage.getItem('mate_weather_source_mode') === 'custom' ? 'custom' : 'api';
+  // Unified Visibility Controls (Nhân Vật -> Tab Tuyết & Hiệu Ứng)
+  showWeatherProps: boolean = localStorage.getItem('mate_vis_weather_props') !== '0';
+  showWindStreams: boolean = localStorage.getItem('mate_vis_wind_streams') !== '0';
+  showWeatherParticles: boolean = localStorage.getItem('mate_vis_weather_particles') !== '0';
+  showWeatherSpirit: boolean = localStorage.getItem('mate_vis_weather_spirit') !== '0';
   weatherCustomMode: WeatherEffectMode =
     (['clear', 'rain', 'hot', 'cold', 'wind', 'night'].includes(
       localStorage.getItem('mate_weather_custom_mode') || ''

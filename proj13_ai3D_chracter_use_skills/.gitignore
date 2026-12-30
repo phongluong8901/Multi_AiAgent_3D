@@ -10,3 +10,4 @@ __pycache__/
 resources/
 target_check/
 target_*/
+target/

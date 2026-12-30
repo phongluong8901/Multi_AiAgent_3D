@@ -152,6 +152,7 @@ export interface WeatherInfo {
   feels_like_c: number;
   humidity_pct: number;
   wind_kmh: number;
+  wind_dir_deg?: number;
   description: string;
   weather_code?: number;
   is_day?: boolean;
@@ -902,13 +903,14 @@ export interface SuggestedSkillHint {
 export interface RichTurnMeta {
   engine: string;
   elapsed_ms: number;
-  route_mode?: 'casual' | 'standard' | 'tools' | 'deep';
+  route_mode?: 'clock' | 'answer' | 'casual' | 'standard' | 'tools' | 'deep';
   context_ms?: number;
   model_steps?: number;
   first_token_ms?: number;
   stream_chunks?: number;
   transport?: string;
   attempts?: number;
+  router_attempts?: { endpoint: string; ms: number; error?: string }[];
   failure_kind?: string;
   routed_tools: string[];
   trace: RichToolTraceItem[];
