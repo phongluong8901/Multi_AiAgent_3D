@@ -5,21 +5,24 @@
   width: 64px;
   height: 64px;
   border-radius: 50%;
-  background: radial-gradient(circle at 45% 35%, #406371, #132d39 76%);
-  box-shadow: 0 0 0 1px #78dbca99, 0 0 0 4px #102029, inset 0 0 12px #72dcca25;
+  background: radial-gradient(circle at 48% 30%, #456979, #163744 72%, #142936);
+  box-shadow: 0 0 0 1px #78dbca99, 0 0 0 3px #102029, inset 0 0 12px #72dcca25;
+  overflow: hidden;
+  transition: box-shadow .2s ease;
   position: relative;
 }
 .duck-face.live-portrait::before {display: none}
 .duck-face canvas {
   position: absolute;
-  width: 134%;
-  height: 134%;
-  inset: -17%;
+  width: 122%;
+  height: 122%;
+  inset: -11%;
   pointer-events: none;
   border-radius: 50%;
 }
 .duck-face:not(.live-portrait) canvas {display: none}
-.busy .duck-face {box-shadow: 0 0 0 2px #8fc6fc, 0 0 12px #609ee866}
+.hud-pill.busy {box-shadow: 0 0 0 1px #6cdbbc55, inset 0 0 9px #60d1b516}
+.hud-pill.busy .status-lbl {color: #bce2f1}
 .duck-face[data-state="talk"] {box-shadow: 0 0 0 2px #7be8cf, 0 0 14px #4aded580}
 .duck-face[data-state="waiting"] {box-shadow: 0 0 0 2px #f3c680}
 .duck-face::before {
@@ -31,48 +34,80 @@
 .duck-face::after {
   content: "";
   position: absolute;
-  bottom: 3px;
-  right: 3px;
-  width: 10px;
-  height: 10px;
-  border: 2px solid #14252e;
+  bottom: 7%;
+  right: 17%;
+  width: 7px;
+  height: 7px;
+  box-shadow: 0 0 0 2px #14252e;
   border-radius: 50%;
   background: var(--status-color);
 }
 #duckSupport {
-  /* Grow left into the transparent window margin, preserving the input width. */
-  margin: -16px 0 -16px -32px;
+  /* Center in the native 80 px cutout below the 78 px toolbar. */
+  position: fixed;
+  left: calc(50% - 32px);
+  top: 86px;
+  width: 64px;
+  height: 64px;
   border: 0;
   padding: 0;
   background: none;
   cursor: pointer;
   border-radius: 50%;
 }
+#duckSupport[hidden] {display: none}
+#duckSupport:not([hidden]) {animation: duckEnter .18s ease-out}
+@keyframes duckEnter {from {opacity: 0; transform: translateY(-4px) scale(.91)}}
 #duckSupport:focus-visible {outline: 2px solid #8cd9ff; outline-offset: 2px}
-#duckSupport:hover .duck-face::before, .focused .duck-face::before {background-position-x: 71.42857%}
-.root {padding-block: 12px 0; gap: 2px}
-.hud-pill {padding-left: 7px; border-color: #344b5c; background: linear-gradient(100deg,#152e35,#131f2e 55%,#111c2a)}
-.hud-pill + .telemetry {max-width: calc(100% - 145px)}
+#duckSupport:hover .duck-face::before {background-position-x: 71.42857%}
+.task-dot {width: 8px; height: 8px; border-radius: 50%; background: var(--status-color); box-shadow: 0 0 8px var(--status-color)}
+.root {height: 78px; padding-block: 12px 0; gap: 1px}
+.hud-pill:not(.advanced) {max-width: 488px}
+.hud-pill:not(.advanced):is(.busy,.focused) {max-width: 549px}
+.hud-pill {
+  padding-left: 15px;
+  border-color: #395467;
+  background: linear-gradient(100deg,#14323a,#131f2e 48%,#121c29);
+  box-shadow: inset 0 1px 0 #ffffff08, 0 4px 10px #02070c40;
+}
+.hud-pill.focused {border-color: #60c5b4; box-shadow: 0 0 8px #5adebe32}
+.hud-pill .cmd-input {caret-color: #87edd7}
+.hud-pill .cmd-input::placeholder {color: #acbece}
+.hud-pill .icon-btn {color: #c2d0de; border-radius: 10px}
+.hud-pill .icon-btn:hover, .hud-pill #more[aria-expanded="true"] {background: #32445a; color: white}
+.hud-pill .icon-btn.active {background: #1d4245; color: #8de8d5}
+.hud-pill .send-btn:hover {background: #b1ffed}
+.hud-pill .send-btn.stop:hover {background: #ffd0c3}
+.hud-pill + .telemetry {max-width: calc(100% - 145px); line-height: 14px}
+.hud-pill:not(.advanced) + .telemetry {font-size: 11px; line-height: 14px}
+#duckSupport:hover .duck-face {box-shadow: 0 0 0 2px #9deedb, inset 0 0 10px #74edd147}
 .hud-pill .drag-handle {gap: 9px}
-/* The expanded toolbar already takes the whole window. Recover the other
-   20px from four outer gaps and eight spaces between controls. */
-.hud-pill.advanced #duckSupport {margin-left: -12px}
-.hud-pill.advanced {gap: 5px}
-.hud-pill.advanced .controls {gap: 2px}
-/* Let the portrait span the heading and the tab strip, keeping chat height. */
-.dialog-head .head-left {height: 27px; gap: 8px; padding-left: 65px}
-.dialog-head .duck-face {width: 54px; height: 54px; position: absolute; top: 12px; left: 14px}
-.dialog-card .views {padding-left: 64px; gap: 16px}
+.dialog-head .head-left {height: 27px; gap: 8px; font: 600 15px "Segoe UI", sans-serif}
+.dialog-card .views {gap: 16px}
+.dialog-card .views button {font-weight: 500; color: #afbecd}
+.dialog-card .views button:hover {color: #edf7ff}
+.dialog-card .views button.active {color: #99eedc}
 .dialog-card .head-actions {gap: 4px}
-.dialog-card .head-actions button {height: 26px; border-radius: 9px}
-.dialog-card .copy-log-btn {width: 26px; padding: 0; justify-content: center}
+.dialog-card .head-actions button {width: 26px; height: 26px; border-radius: 8px; transition: background .15s}
+.dialog-card .head-actions button:not(.active,.copied) {background: transparent; border-color: transparent; color: #b7c7d8}
+.dialog-card .head-actions button:not(:disabled):hover {background: #314258; color: white}
+.dialog-card .head-actions #btnClear:not(:disabled):hover {background: #522f38; color: #ffb9ad}
+.dialog-card .head-actions button:disabled {opacity: .4; cursor: default}
+.dialog-card .copy-log-btn {padding: 0; justify-content: center}
 .dialog-card .copy-log-btn svg {width: 14px; height: 14px}
 .dialog-card #copyLabel {position:absolute; width:1px; height:1px; overflow:hidden; clip-path: inset(50%)}
-.dialog-card {background:linear-gradient(125deg,#152c35 0,#131f2e 36%,#101924 100%)}
-.busy .duck-face::before {background-position-x: 100%; animation: duckTilt 1.7s ease-in-out infinite}
-.paused .duck-face::before, .duck-face[data-state="waiting"]::before {animation: none; background-position-x: 42.85714%}
-.duck-face[data-state="done"]::before {background-position-x: 28.57143%}
-.duck-face[data-state="error"]::before {background-position-x: 57.14286%; animation: none}
+.dialog-card {background: radial-gradient(ellipse 265px 155px at 0 0,#193b44,transparent),linear-gradient(125deg,#142230,#101924 80%); border-color: #344e62}
+.dialog-card .foot-status {font: 11px/13px "Segoe UI",sans-serif; color: #98acbf; padding-inline: 15px}
+.dialog-card #footLeft {color: #bcd0df}
+.dialog-card .msg-row.ai .msg-bubble {background: #1e2c3d; color: #e9f0f7}
+.dialog-card .msg-row.user .msg-bubble {background: #17413e}
+.dialog-card .msg-row.system[data-tag="error"] .msg-bubble {background: #412e37; color: #ffcabf; border-color: #644150}
+.dialog-card .chat-list {scrollbar-width: thin; scrollbar-color: #41586c transparent}
+.dialog-card .taskTitle {font-weight: 500}
+.dialog-card .task {padding: 10px 5px}
+.dialog-card .reuse:hover {color: #c7fff2}
+.duck-face::before {background-position-x: 100%; animation: duckTilt 1.7s ease-in-out infinite}
+.duck-face[data-state="waiting"]::before {animation: none; background-position-x: 42.85714%}
 .duck-face[data-state="talk"]::before {
   background-image: url("__DUCK_speech__");
   animation: duckTalk .62s steps(8, end) infinite;
@@ -80,22 +115,28 @@
 @keyframes duckTalk {from {background-position-x: 0} to {background-position-x: 114.28571%}}
 @keyframes duckTilt {50% {transform: rotate(-6deg) translateY(-1px)}}
 #emptyHint {padding: 0 3px; margin: auto 0}
-#emptyHint strong {display: block; color: #e6eff7; font-size: 14px; margin-bottom: 6px}
-.duck-suggestions {display: flex; flex-wrap: wrap; gap: 6px; justify-content: center}
+#emptyHint strong {display: block; color: #eef5fa; font: 600 14px/20px "Segoe UI", sans-serif; margin-bottom: 6px}
+.duck-suggestions {display: flex; flex-wrap: wrap; gap: 8px; justify-content: center}
 .duck-suggestions button {
-  padding: 7px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 11px;
   font: 500 12px "Segoe UI", sans-serif;
   color: #adf2df;
   background: #163337;
   border: 1px solid #32605c;
-  border-radius: 12px;
+  border-radius: 10px;
   cursor: pointer;
 }
-.duck-suggestions button:hover {background: #21484b}
+.duck-suggestions [data-draft="guide"] {background: #1d2d44; color: #bbd9ff; border-color: #354e70}
+.duck-suggestions button:hover {filter: brightness(1.2)}
+.duck-suggestions button:disabled {opacity: .5; cursor: default}
 @media (max-height: 215px) {
   .dialog-head {padding-block: 8px 5px}
   .chat-list:has(#emptyHint:only-child) {padding-block: 2px 6px}
 }
 @media (prefers-reduced-motion: reduce) {
-  .duck-face::before {animation: none !important}
+  #duckSupport, .duck-face, .duck-face::before, .dialog-card *, .hud-pill * {animation: none !important; transition: none !important}
 }

@@ -1,5 +1,6 @@
 import { bindDynamics, syncDynamics } from './features/dynamicsUi';
 import { updateCompactReply } from './features/compactThread';
+import { createResourceNotice, type ResourceReading } from './components/speechBubble';
 import { invoke } from '@tauri-apps/api/core';
 import './styles/desktopUpgrade.css';
 import './styles/app-theme.css';
@@ -433,12 +434,14 @@ import {
   type JumperSkillId,
 } from '../physics/jumperRlBridge';
 import {
+  clearMicroDuckAmbientWind,
   getRlHardwareMode,
   getSitTargetFlag,
   isMicroDuckRlReady,
   resetMicroDuckRl,
   type MicroDuckRlPolicyId,
 } from '../physics/microduckRlEngine';
+import { clearAmbientWindForces } from '../physics/accessoryPhysicsEngine';
 import {
   getRlArenaHudElement,
   isRlArena3dActive,
@@ -1378,10 +1381,14 @@ export function speakMessage(msg: string) {
       msg.startsWith('[ĐÁP ÁN]');
     bubbleContent.classList.toggle('is-english-tip', isEngTip);
   }
+  playSpeechEffects(msg);
+  updateUiPosition();
+}
+
+function playSpeechEffects(msg: string) {
   syncAutoMoodFromReply(msg);
   appState.speechLipSyncTimer = Math.min(2.6, Math.max(0.9, msg.length * 0.032));
   window.dispatchEvent(new CustomEvent('duck-speech-lipsync', { detail: { text: msg } }));
-  updateUiPosition();
 
   if (!isDuckVoiceMuted() && appState.isBubbleVisible) {
     if (
@@ -1721,17 +1728,31 @@ export function openRemindersDashboardFromSpirit() {
 let activeSugAccept: (() => void) | null = null;
 let activeSugDismiss: (() => void) | null = null;
 
+export function showResourceAlert(readings: readonly ResourceReading[], speech: string) {
+  // Keep alerts out of the typewriter so an incoming alert cannot replace a chat reply.
+  showSuggestionButtons(
+    () => showTelemetrySection('alert'), () => {}, 'Chi tiết', 'Đóng',
+    createResourceNotice(readings)
+  );
+  playSpeechEffects(speech);
+}
+
 export function showSuggestionButtons(
   onAccept: () => void,
   onDismiss: () => void,
   acceptLabel = 'Đồng ý',
-  dismissLabel = 'Để sau'
+  dismissLabel = 'Để sau',
+  notice?: HTMLElement
 ) {
   activeSugAccept = onAccept;
   activeSugDismiss = onDismiss;
   if (btnSugAccept) btnSugAccept.textContent = acceptLabel;
   if (btnSugDismiss) btnSugDismiss.textContent = dismissLabel;
-  if (suggestionActions) suggestionActions.style.display = 'flex';
+  if (suggestionActions) {
+    suggestionActions.querySelector('.resource-notice')?.remove();
+    if (notice) suggestionActions.prepend(notice);
+    suggestionActions.style.display = 'flex';
+  }
   updateUiPosition();
   syncHitboxToRust(true);
 }
@@ -1741,7 +1762,10 @@ export function hideSuggestionButtons() {
   activeSugDismiss = null;
   if (btnSugAccept) btnSugAccept.textContent = 'Đồng ý';
   if (btnSugDismiss) btnSugDismiss.textContent = 'Để sau';
-  if (suggestionActions) suggestionActions.style.display = 'none';
+  if (suggestionActions) {
+    suggestionActions.style.display = 'none';
+    suggestionActions.querySelector('.resource-notice')?.remove();
+  }
   updateUiPosition();
   syncHitboxToRust(true);
 }
@@ -5981,7 +6005,8 @@ export function initUi() {
       const on = map[k];
       btn.classList.toggle('active', on);
       const st = btn.querySelector('.fx-vis-state');
-      if (st) st.textContent = on ? 'HIỆN' : 'ẨN';
+      btn.setAttribute('aria-pressed', String(on));
+      if (st) st.textContent = k === 'wind' ? (on ? 'BẬT' : 'TẮT') : (on ? 'HIỆN' : 'ẨN');
     });
   };
 
@@ -5992,6 +6017,11 @@ export function initUi() {
         localStorage.setItem('mate_vis_weather_props', on ? '1' : '0');
       } else if (key === 'wind') {
         appState.showWindStreams = on;
+        if (!on) {
+          clearAmbientWindForces();
+          clearMicroDuckAmbientWind();
+        }
+        window.dispatchEvent(new CustomEvent('accessory-physics-tuning-changed'));
         localStorage.setItem('mate_vis_wind_streams', on ? '1' : '0');
       } else if (key === 'particles') {
         appState.showWeatherParticles = on;

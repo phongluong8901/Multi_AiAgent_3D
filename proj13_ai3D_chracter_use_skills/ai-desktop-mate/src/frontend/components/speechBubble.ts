@@ -1,5 +1,35 @@
 import { chatIcon } from './chatVisuals';
 
+export interface ResourceReading {
+  name: 'CPU' | 'RAM';
+  value: string;
+  limit: string;
+}
+
+export function createResourceNotice(readings: readonly ResourceReading[]): HTMLElement {
+  const notice = document.createElement('div');
+  notice.className = 'resource-notice';
+  notice.setAttribute('role', 'alert');
+  notice.innerHTML = `
+    <strong>
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M10.3 4a2 2 0 0 1 3.4 0l8 14a2 2 0 0 1-1.7 3H4a2 2 0 0 1-1.7-3Z"/>
+        <path d="M12 9v4m0 4h.01"/>
+      </svg>
+      Cảnh báo tài nguyên
+    </strong>`;
+  for (const { name, value, limit } of readings) {
+    const row = document.createElement('div');
+    const current = document.createElement('b');
+    const threshold = document.createElement('span');
+    current.textContent = `${name}  ${value}`;
+    threshold.textContent = `Ngưỡng ${limit}`;
+    row.append(current, threshold);
+    notice.append(row);
+  }
+  return notice;
+}
+
 const headAvatarIcon = `
   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="9.5"></circle>

@@ -5,6 +5,8 @@ import {
   computeAmbientScreenWindDrift,
   getAccessoryPhysicsTuning,
   getLiveAccessoryDynamics,
+  refillAccessoryResources,
+  setAccessoryFlightTarget,
   thrownLandingAid,
   startAccessoryPhysicsMission,
   stepAccessoryResourcesIdle,
@@ -19,7 +21,6 @@ import {
   fireAnimationTrigger,
   getClipById,
   isAnimationOverlayActive,
-  playClip,
   previewClip,
   registerPhysicsMissionTrigger,
   registerSantaSleighRideTrigger,
@@ -39,8 +40,10 @@ import { isJumperRlReady } from './jumperRlBridge';
 import {
   isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
+  setMicroDuckAmbientWind,
   type MicroDuckRlPolicyId,
 } from './microduckRlEngine';
+import { isPhysicsFlightClipPlaying } from './nativeFlightBridge';
 import {
   isOrionFallenOrRecovering,
   isOrionIkReady,
@@ -58,12 +61,10 @@ import {
   clearFoodItem,
   clearLadder,
   getCurrentFoodLabel,
-  refreshNearestEnergyStep,
   setFoodBiteVisual,
   show3DRadar,
   showJetpack,
   showParachute,
-  spawnEnergyStep,
   spawnFoodItem,
   spawnFrameHighlight,
   spawnParticles,
@@ -244,26 +245,25 @@ interface SantaSleighRideState {
 
 let activeSantaSleighRide: SantaSleighRideState | null = null;
 
-interface FoodStepPlan {
-  foodX: number;
-  foodY: number;
-  phase: 'THINKING' | 'RECHARGING' | 'SUMMON_PAUSE' | 'HOPPING' | 'LAND_PAUSE' | 'WALK_TO_FOOD';
+/**
+ * Smart OS Window Physical Trajectory Launch (Jump -> Ignite Wings/Copter/Rockets -> Land on Target Window Ledge).
+ * Completely replaces the legacy fake floating energy-steps.
+ */
+interface SmartWindowLaunchPlan {
+  targetHwnd: number | null;
+  targetTitle: string;
+  targetX: number;
+  targetY: number;
+  forFood: boolean;
+  phase: 'crouch' | 'jump_takeoff';
   timer: number;
-  steps: Array<{ x: number; y: number; isFinalRunway?: boolean; padCenterX?: number }>;
-  currentIdx: number;
-  hopStartX: number;
-  hopStartY: number;
-  hopTargetX: number;
-  hopTargetY: number;
-  hopProgress: number;
-  hopDuration: number;
+  leavingHwnd: number | null;
 }
 
-const MAX_ENERGY_STEP_CHARGES = 5;
-const ENERGY_STEP_RECHARGE_SEC = 2.4;
-let energyStepCharges = MAX_ENERGY_STEP_CHARGES;
-let energyStepRechargeAccum = 0;
-let activeFoodStepPlan: FoodStepPlan | null = null;
+let activeSmartLaunch: SmartWindowLaunchPlan | null = null;
+let flyToWindowLastRect: { hwnd: number; x: number; y: number } | null = null;
+let flyToWindowForFood = false;
+let lastFoodSpawnSurface: 'window' | 'floor' | null = null;
 
 interface ActiveFoodBiteSeq {
   elapsed: number;
@@ -272,6 +272,157 @@ interface ActiveFoodBiteSeq {
   foodLabel: string;
 }
 let activeFoodBite: ActiveFoodBiteSeq | null = null;
+
+/**
+ * Quét tất cả cửa sổ Windows đang mở hợp lệ (không phóng to kín trần, nằm trong màn hình, đủ rộng để vịt đậu & đi bộ).
+ * Sắp xếp từ cao xuống thấp theo cao độ mép trên (y nhỏ -> cao hơn).
+ */
+export function scanReachableOsWindows() {
+  const floorY = getDesktopFloorY();
+  return appState.openWindows
+    .filter(
+      (w) =>
+        !w.is_maximized &&
+        w.y >= 88 &&
+        w.y < floorY - 68 &&
+        w.width >= 150 &&
+        w.width < appState.W - 35
+    )
+    .sort((a, b) => a.y - b.y);
+}
+
+/**
+ * Tính tọa độ tiếp cận phía trên mép cửa sổ mục tiêu, tự né mép cửa sổ khác nếu bị che phía trên đầu.
+ */
+function computeSmartWindowApproach(
+  win: { hwnd: number; x: number; y: number; width: number },
+  preferredX: number | undefined,
+  wallLeft: number,
+  wallRight: number
+): { tx: number; ty: number } {
+  const edgePad = Math.min(54, Math.max(28, win.width * 0.22));
+  const minWinX = Math.max(wallLeft + 18, win.x + edgePad);
+  const maxWinX = Math.min(wallRight - 18, Math.max(minWinX, win.x + win.width - edgePad));
+  let tx =
+    preferredX !== undefined
+      ? clamp(preferredX, minWinX, maxWinX)
+      : clamp(win.x + win.width * 0.5, minWinX, maxWinX);
+  const ty = Math.max(92, win.y - 48);
+
+  // Kiểm tra xem có cửa sổ nào khác nằm chắn ngay phía trên giữa vị trí hiện tại và đích hay không
+  const blocking = appState.openWindows.find(
+    (other) =>
+      other.hwnd !== win.hwnd &&
+      !other.is_maximized &&
+      other.y < appState.posY - 25 &&
+      other.y + other.height > win.y + 10 &&
+      appState.posX >= other.x - 16 &&
+      appState.posX <= other.x + other.width + 16
+  );
+  if (blocking) {
+    const leftClear = blocking.x - 36;
+    const rightClear = blocking.x + blocking.width + 36;
+    const pickLeft = Math.abs(appState.posX - leftClear) <= Math.abs(appState.posX - rightClear);
+    const bypassX = pickLeft ? leftClear : rightClear;
+    if (bypassX >= wallLeft + 16 && bypassX <= wallRight - 16) {
+      tx = clamp((tx + bypassX) * 0.5, wallLeft + 24, wallRight - 24);
+    }
+  }
+  return { tx, ty };
+}
+
+/**
+ * Trang bị động cơ bay vật lý thực (ưu tiên phụ kiện đang đeo nếu còn nhiên liệu/pin;
+ * nếu chưa đeo gì sẽ tự chọn Cánh Robot / Chong Chóng / Tên Lửa để cất cánh thật).
+ */
+function ensurePropulsionForSmartWindowFlight(): 'rockets' | 'copter' | 'wings' {
+  const tuning = getAccessoryPhysicsTuning();
+  const live = getLiveAccessoryDynamics();
+  const unlimited = !tuning.finiteResources;
+  let hasFuel = unlimited || live.fuelMassKg > 1e-4;
+  let hasBat = unlimited || live.batteryWh > 1e-4;
+
+  // Nếu đang ở mặt đất/mép cửa sổ mà cạn sạch cả xăng lẫn pin -> nạp nhanh lại để thực hiện bay lấy đồ ăn
+  if (!hasFuel && !hasBat) {
+    refillAccessoryResources();
+    hasFuel = true;
+    hasBat = true;
+  }
+
+  // 1. Tôn trọng phụ kiện bay người dùng đang đeo sẵn
+  if ((appState.hasBootThrusters() || appState.hasBackJetpack()) && hasFuel) {
+    if (appState.hasLandingUmbrella()) clearAccessorySlot3D('head', false, false);
+    if (!appState.hasBootThrusters()) equipAccessory3D('boot_thrusters', false, false);
+    return 'rockets';
+  }
+  if (appState.hasBambooCopter() && hasBat) {
+    if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+    if (appState.hasBackJetpack() || appState.hasMiniWings()) clearAccessorySlot3D('back', false, false);
+    return 'copter';
+  }
+  if (appState.hasMiniWings() && hasBat) {
+    if (appState.hasLandingUmbrella() || appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+    if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+    return 'wings';
+  }
+
+  // 2. Nếu chưa đeo phụ kiện bay nào -> tự trang bị Cánh Robot (ưu tiên pin) hoặc Tên lửa (nếu còn xăng)
+  if (hasFuel) {
+    if (appState.hasLandingUmbrella() || appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+    equipAccessory3D('boot_thrusters', false, false);
+    equipAccessory3D('back_jetpack', false, false);
+    return 'rockets';
+  }
+  if (appState.hasLandingUmbrella() || appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+  if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+  equipAccessory3D('mini_wings', false, false);
+  return 'wings';
+}
+
+/**
+ * Khởi chạy chuỗi điều hướng bay vật lý tới mép trên của cửa sổ mục tiêu:
+ * Nhún gối -> Nhảy bật đà thật -> Kích hoạt Cánh / Chong chóng / Tên lửa giữa không trung -> Hạ cánh êm lên mép cửa sổ!
+ */
+function beginSmartWindowFlight(
+  targetWin: { hwnd: number; title: string; x: number; y: number; width: number },
+  preferredX: number | undefined,
+  forFood: boolean,
+  announce = true
+) {
+  cancelWindowSwing();
+  activeRocketFlight = null;
+  appState.activeWindowTask = null;
+
+  const wallLeft = 65;
+  const wallRight = Math.max(wallLeft + 140, appState.W - 65);
+  const { tx, ty } = computeSmartWindowApproach(targetWin, preferredX, wallLeft, wallRight);
+  const leavingHwnd = appState.attachedWindowHwnd;
+
+  appState.walkDir = tx >= appState.posX ? 1 : -1;
+  appState.velX = 0;
+  appState.velY = 0;
+  appState.setState('IDLE');
+  appState.setExpression('happy', 3.0);
+
+  activeSmartLaunch = {
+    targetHwnd: targetWin.hwnd,
+    targetTitle: targetWin.title,
+    targetX: tx,
+    targetY: ty,
+    forFood,
+    phase: 'crouch',
+    timer: 0.16,
+    leavingHwnd,
+  };
+
+  spawnFrameHighlight(targetWin.x, targetWin.y, targetWin.width, 28);
+  if (announce) {
+    const label = forFood ? `lấy ${getCurrentFoodLabel()} trên` : 'đậu lên';
+    speak(
+      `[ĐIỀU HƯỚNG CỬA SỔ] Đã quét độ cao "${targetWin.title.slice(0, 22)}" (y=${Math.round(targetWin.y)}px) — chuẩn bị nhảy & bật động cơ bay lên ${label} mép cửa sổ!`
+    );
+  }
+}
 
 export function triggerSantaSleighRide(interactive = false) {
   if (activeSantaSleighRide || appState.isEdgePeekMode || appState.isMigratedOut || isP2pSessionActive()) {
@@ -335,27 +486,123 @@ function speak(msg: string) {
 }
 
 export function triggerSpawnRandomFood(announce = true) {
+  activeSmartLaunch = null;
   const minX = 95;
   const maxX = Math.max(minX + 60, appState.W - 95);
   const floorY = getDesktopFloorY();
-  const minY = 120;
-  const maxY = Math.max(minY + 60, floorY - 40);
-  // Random toàn bản đồ màn hình (cả góc cao, giữa màn hình lẫn vùng thấp)
-  let foodX = minX + Math.random() * (maxX - minX);
-  let foodY = minY + Math.random() * (maxY - minY);
 
-  if (appState.openWindows.length > 0 && Math.random() < 0.3) {
-    const w = appState.openWindows[Math.floor(Math.random() * appState.openWindows.length)];
-    const innerMinX = Math.max(minX, w.x + 50);
-    const innerMaxX = Math.min(maxX, Math.max(innerMinX + 20, w.x + w.width - 50));
-    foodX = innerMinX + Math.random() * (innerMaxX - innerMinX);
-    foodY = Math.random() < 0.5 ? Math.max(120, w.y) : Math.min(maxY, w.y + w.height * 0.45);
+  const reachableWindows = scanReachableOsWindows();
+  // Cân bằng ngẫu nhiên giữa mặt sàn Taskbar (~45%), thả rơi tự do toàn màn hình (~25%) và nóc cửa sổ OS (~30%)
+  const floorChance =
+    reachableWindows.length === 0
+      ? 1.0
+      : lastFoodSpawnSurface === 'window'
+        ? 0.58
+        : lastFoodSpawnSurface === 'floor'
+          ? 0.30
+          : 0.45;
+  const roll = Math.random();
+
+  if (reachableWindows.length > 0 && roll >= floorChance) {
+    // 50% trong nhánh này: thả rơi tự do từ trên trời ở tọa độ X hoàn toàn ngẫu nhiên -> rơi trúng cửa sổ nào đậu cửa sổ đó, hụt thì rơi xuống sàn!
+    if (Math.random() < 0.48) {
+      let dropX = minX + Math.random() * (maxX - minX);
+      if (Math.abs(dropX - appState.posX) < 110) {
+        dropX =
+          appState.posX < (minX + maxX) * 0.5
+            ? Math.min(maxX, appState.posX + 210)
+            : Math.max(minX, appState.posX - 210);
+      }
+      const dropStartY = 84;
+      const landingWin = firstLedge(dropX, dropStartY, dropX, floorY, 20)?.win ?? null;
+      lastFoodSpawnSurface = landingWin ? 'window' : 'floor';
+      const spawned = spawnFoodItem(dropX, dropStartY, {
+        hwnd: null,
+        winOffsetX: 0,
+        winTitle: landingWin ? landingWin.title : 'Taskbar',
+      });
+      if (appState.foodTarget) {
+        appState.foodTarget.velY = 2.2;
+      }
+      if (landingWin) {
+        spawnFrameHighlight(landingWin.x, landingWin.y, landingWin.width, 28);
+      }
+      fireAnimationTrigger('event', 'food_spawn', 'enter');
+      if (announce) {
+        speak(
+          landingWin
+            ? `[THẢ ĐỒ ĂN] ${spawned.label} đang rơi xuống nóc "${landingWin.title.slice(0, 22)}" — chuẩn bị lập đường bay tới lấy!`
+            : `[THẢ ĐỒ ĂN] ${spawned.label} đang rơi xuống mặt sàn Taskbar — tớ chạy ra đón ngay!`
+        );
+      }
+      return;
+    }
+
+    // 50% còn lại: đặt trực tiếp lên mép trên một cửa sổ Windows ngẫu nhiên (ưu tiên cửa sổ vịt chưa đứng)
+    const otherWindows = reachableWindows.filter((w) => w.hwnd !== appState.attachedWindowHwnd);
+    const pool = otherWindows.length > 0 ? otherWindows : reachableWindows;
+    const pickedWin = pool[Math.floor(Math.random() * pool.length)];
+
+    const pad = Math.min(58, Math.max(32, pickedWin.width * 0.2));
+    const innerMinX = Math.max(minX, pickedWin.x + pad);
+    const innerMaxX = Math.min(maxX, Math.max(innerMinX + 12, pickedWin.x + pickedWin.width - pad));
+    let foodX = innerMinX + Math.random() * Math.max(1, innerMaxX - innerMinX);
+
+    if (pickedWin.hwnd === appState.attachedWindowHwnd && Math.abs(foodX - appState.posX) < 85) {
+      foodX = appState.posX < pickedWin.x + pickedWin.width * 0.5 ? innerMaxX : innerMinX;
+    }
+
+    lastFoodSpawnSurface = 'window';
+    const spawned = spawnFoodItem(foodX, pickedWin.y, {
+      hwnd: pickedWin.hwnd,
+      winOffsetX: foodX - pickedWin.x,
+      winTitle: pickedWin.title,
+    });
+    spawnFrameHighlight(pickedWin.x, pickedWin.y, pickedWin.width, 28);
+    fireAnimationTrigger('event', 'food_spawn', 'enter');
+    if (announce) {
+      speak(
+        `[ĐỒ ĂN TRÊN CỬA SỔ] Phát hiện ${spawned.label} trên mép "${pickedWin.title.slice(0, 22)}" — đang lập đường bay vật lý tới lấy!`
+      );
+    }
+    return;
   }
 
-  const spawned = spawnFoodItem(foodX, foodY);
+  // Nhánh mặt sàn Taskbar: chọn ngẫu nhiên vị trí X khắp màn hình (ưu tiên khoảng trống không bị cửa sổ che) và thả rơi nhẹ xuống sàn!
+  let foodX = minX + Math.random() * (maxX - minX);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candX = minX + Math.random() * (maxX - minX);
+    const farEnough = Math.abs(candX - appState.posX) >= 140;
+    const blockedByWin = reachableWindows.some((w) => candX >= w.x - 12 && candX <= w.x + w.width + 12);
+    if (farEnough && !blockedByWin) {
+      foodX = candX;
+      break;
+    }
+    if (farEnough) foodX = candX;
+  }
+  if (Math.abs(foodX - appState.posX) < 130) {
+    foodX =
+      appState.posX < (minX + maxX) * 0.5
+        ? Math.min(maxX, appState.posX + 220)
+        : Math.max(minX, appState.posX - 220);
+  }
+  const hasCoveringWin = reachableWindows.some((w) => foodX >= w.x - 12 && foodX <= w.x + w.width + 12);
+  // Nếu không bị cửa sổ nào che ở cột X đó -> thả rơi từ trên cao (~200px) theo trọng lực; nếu có cửa sổ ở trên -> rơi sát dưới sàn để không xuyên qua cửa sổ
+  const startFloorDropY = hasCoveringWin ? Math.max(120, floorY - 42) : Math.max(120, floorY - 190);
+  lastFoodSpawnSurface = 'floor';
+  const spawned = spawnFoodItem(foodX, startFloorDropY, {
+    hwnd: null,
+    winOffsetX: 0,
+    winTitle: 'Taskbar',
+  });
+  if (appState.foodTarget) {
+    appState.foodTarget.velY = 2.0;
+  }
   fireAnimationTrigger('event', 'food_spawn', 'enter');
   if (announce) {
-    speak(`Ồ! Có ${spawned.label} vừa xuất hiện kìa, để tớ tính bậc năng lượng nhảy lên ăn nhé!`);
+    speak(
+      `[ĐỒ ĂN TRÊN SÀN] Có ${spawned.label} rơi xuống mặt sàn Taskbar — tớ tới lấy ngay đây!`
+    );
   }
 }
 
@@ -366,7 +613,8 @@ function startFoodBiteSequence() {
   if (Math.abs(dx) > 2) {
     appState.walkDir = dx >= 0 ? 1 : -1;
   }
-  activeFoodStepPlan = null;
+  activeSmartLaunch = null;
+  flyToWindowForFood = false;
   clearLadder();
   showParachute(false);
   appState.velX = 0;
@@ -493,44 +741,53 @@ export async function triggerInteractInsideWindow() {
 
 export function triggerJumpToWindow() {
   appState.activeWindowTask = null;
-  appState.attachedWindowHwnd = null;
-  appState.changeEnergy(-7);
-  appState.changeHunger(-4);
-  const candidates = appState.openWindows.filter(
-    (w) =>
-      !w.is_maximized &&
-      w.y > 120 &&
-      w.y < appState.H - 120 &&
-      w.width > 240 &&
-      w.width < appState.W - 60
-  );
+  appState.changeEnergy(-6);
+  appState.changeHunger(-3);
+  const candidates = scanReachableOsWindows();
 
   if (candidates.length === 0) {
+    appState.attachedWindowHwnd = null;
     appState.velX = (Math.random() - 0.5) * 10;
     appState.velY = -16;
     appState.setState('JUMPING');
     spawnParticles(appState.posX, appState.posY - 10, 6, 0x38bdf8);
-    speak('Không thấy cửa sổ nào thuận tiện, tớ nhảy tại chỗ đây!');
+    speak('Không thấy cửa sổ nào đang mở trong tầm bay, tớ nhảy thử tại chỗ đây!');
     return;
   }
 
-  const activeWin = candidates.find((w) => w.hwnd === appState.activeWindowHwnd);
+  const otherWins = candidates.filter((w) => w.hwnd !== appState.attachedWindowHwnd);
+  const activeWin = otherWins.find((w) => w.hwnd === appState.activeWindowHwnd);
   const targetWin =
-    activeWin ?? candidates[Math.floor(Math.random() * candidates.length)];
-  const targetX = targetWin.x + Math.min(targetWin.width - 60, Math.max(60, targetWin.width * 0.5));
-  const targetY = targetWin.y;
+    activeWin ??
+    (otherWins.length > 0
+      ? otherWins[Math.floor(Math.random() * otherWins.length)]
+      : candidates[0]);
 
-  const flightFrames = 38;
-  const launch = launchVelocity(targetX-appState.posX, targetY-appState.posY, flightFrames/HZ, appState);
-  appState.velX = clamp(launch.x, -24, 24);
-  appState.velY = clamp(launch.y, -38, -8);
+  const targetX = targetWin.x + Math.min(targetWin.width - 56, Math.max(56, targetWin.width * 0.5));
+  const dy = targetWin.y - appState.posY;
+  const dx = targetX - appState.posX;
 
-  appState.squashX = 0.86;
-  appState.squashY = 1.18;
-  appState.setState('JUMPING');
-  spawnParticles(appState.posX, appState.posY - 10, 8, 0x818cf8);
-  spawnShockwave(appState.posX, appState.posY, 0x818cf8);
-  speak(`Chuẩn bị nhảy lên mép "${targetWin.title.slice(0, 24)}"!`);
+  // Nếu cửa sổ mục tiêu gần và thấp (< 130px) -> nhảy parabol vật lý trực tiếp; cao/xa hơn -> bật điều hướng bay thông minh!
+  if (dy >= -130 && dy <= 40 && Math.abs(dx) <= 210) {
+    if (appState.attachedWindowHwnd !== null) {
+      setIgnoreWindowCollision(appState.attachedWindowHwnd, 0.55);
+    }
+    appState.attachedWindowHwnd = null;
+    const flightFrames = 36;
+    const launch = launchVelocity(dx, dy, flightFrames / HZ, appState);
+    appState.velX = clamp(launch.x, -22, 22);
+    appState.velY = clamp(launch.y, -34, -8);
+    appState.walkDir = dx >= 0 ? 1 : -1;
+    appState.squashX = 0.86;
+    appState.squashY = 1.18;
+    appState.setState('JUMPING');
+    spawnParticles(appState.posX, appState.posY - 10, 8, 0x818cf8);
+    spawnShockwave(appState.posX, appState.posY, 0x818cf8);
+    speak(`Bật nhảy thẳng lên mép "${targetWin.title.slice(0, 24)}"!`);
+    return;
+  }
+
+  beginSmartWindowFlight(targetWin, targetX, false, true);
 }
 
 // Quét đoạn di chuyển để chọn mép đầu tiên, kể cả khi danh sách cửa sổ
@@ -645,10 +902,89 @@ function startRescueLanding(useWings: boolean) {
 
 // Keep the existing saved clip ID, but use only the force integrator for motion.
 let timedFlight = false;
+let flyToWindowTargetHwnd: number | null = null;
+
+export function triggerWindowEdgeSlip(
+  targetWin: { hwnd: number; title: string } | null,
+  slipVx: number,
+  reason: 'walk' | 'wind' | 'moved' | 'closed' | 'shaken',
+  initialVy = 1.6
+): void {
+  if (targetWin) {
+    setIgnoreWindowCollision(targetWin.hwnd, reason === 'moved' ? 0.45 : 1.45);
+  }
+  activeSmartLaunch = null;
+  activeFoodBite = null;
+  setFoodBiteVisual(null);
+  appState.attachedWindowHwnd = null;
+  appState.attachedLedgeOffsetY = 0;
+  appState.velX = clamp(slipVx, -10, 10);
+  appState.velY = Math.max(1.4, initialVy);
+  // Arm physical mid-air recovery so MicroDuck automatically opens Mini Wings or 12-gore Parachute
+  // using real battery/altitude physics instead of falling helplessly when a window is dragged/closed!
+  appState.throwLandingPending = true;
+  appState.setState('FALLING');
+  appState.setExpression('surprised', 2.6);
+  spawnParticles(appState.posX, appState.posY - 32, 10, 0xf87171);
+  const titleShort = targetWin ? targetWin.title.slice(0, 18) : 'cửa sổ';
+  if (reason === 'wind') {
+    speak(`[TRƯỢT MÉP CỬA SỔ] Gió mạnh thổi trượt khỏi nóc "${titleShort}" — kích hoạt cánh / dù đáp êm!`);
+  } else if (reason === 'walk') {
+    speak(`[TRƯỢT MÉP CỬA SỔ] Bước hụt khỏi mép "${titleShort}" — tự động vẫy cánh / bung dù hạ cánh!`);
+  } else if (reason === 'closed') {
+    speak(`[CỬA SỔ ĐÓNG ĐỘT NGỘT] Mất bệ đỡ "${titleShort}" — tự phản xạ vẫy cánh / bung dù cứu hộ!`);
+  } else if (reason === 'shaken') {
+    speak(`[TRƯỢT QUÁN TÍNH] Cửa sổ "${titleShort}" bị giật mạnh làm trượt chân — bung cánh / dù giữ thăng bằng!`);
+  } else {
+    speak(`[HỤT CHÂN] Cửa sổ "${titleShort}" vừa tụt xuống — tự phản xạ bung cánh / dù hạ cánh an toàn!`);
+  }
+}
+
+export function triggerWindowEdgeSlipTest(): void {
+  cancelWindowSwing();
+  activeRocketFlight = null;
+  appState.activeWindowTask = null;
+  const floorY = getDesktopFloorY();
+  if (appState.attachedWindowHwnd !== null) {
+    const win = appState.openWindows.find((w) => w.hwnd === appState.attachedWindowHwnd) ?? null;
+    if (win) {
+      const goRight = appState.posX >= win.x + win.width * 0.5;
+      appState.walkDir = goRight ? 1 : -1;
+      appState.posX = goRight ? win.x + win.width + 8 : win.x - 8;
+      triggerWindowEdgeSlip(win, appState.walkDir * 3.4, 'walk');
+      return;
+    }
+  }
+  const win = appState.openWindows.find(
+    (w) => !w.is_maximized && w.y >= 80 && w.y < floorY - 120 && w.width > 140
+  );
+  if (win) {
+    const goRight = appState.posX <= win.x + win.width * 0.5;
+    appState.walkDir = goRight ? 1 : -1;
+    appState.posX = goRight ? win.x + win.width + 8 : win.x - 8;
+    appState.posY = win.y;
+    triggerWindowEdgeSlip(win, appState.walkDir * 3.4, 'walk');
+    return;
+  }
+  // No elevated window open: launch to safe drop height and arm real wing/parachute recovery
+  appState.posY = Math.max(110, floorY - 320);
+  appState.velX = (appState.walkDir >= 0 ? 1 : -1) * 3.2;
+  appState.velY = 2.0;
+  appState.throwLandingPending = true;
+  appState.setState('FALLING');
+  appState.setExpression('surprised', 2.4);
+  speak('[THỬ HỤT CHÂN] Đang rơi từ trên cao — tự động bung cánh vẫy hoặc mở dù 12 múi đáp êm!');
+}
 
 export function isDesktopFlightActive(): boolean {
   const mission = getLiveAccessoryDynamics().activeMission;
-  return appState.state === 'PARACHUTING' && (mission === 'slow_random' || mission === 'slow_copter');
+  return (
+    appState.state === 'PARACHUTING' &&
+    (mission === 'slow_random' ||
+      mission === 'slow_copter' ||
+      mission === 'fly_to_window' ||
+      mission === 'free_roam_flight')
+  );
 }
 
 export function landDesktopFlight(): void {
@@ -682,13 +1018,17 @@ export function triggerDesktopFlight(announce = true): boolean {
 }
 
 // Launch with the current tank and battery. Only the refill control or ground recharge replenishes them.
-export function startPhysicsFlightMission(mission: PhysicsFlightMissionId) {
+export function startPhysicsFlightMission(mission: PhysicsFlightMissionId, explicitHwnd?: number) {
   timedFlight = false;
+  flyToWindowTargetHwnd = null;
   const slow = mission === 'slow_random' || mission === 'slow_copter';
+  const freeRoam = mission === 'free_roam_flight';
+  const flyToWin = mission === 'fly_to_window';
   const rotor = mission === 'test_copter_pid' || mission === 'slow_copter';
   const live = getLiveAccessoryDynamics();
-  if (slow && appState.state === 'PARACHUTING' && live.activeMission === mission) {
-    startRescueLanding(!rotor && (!getAccessoryPhysicsTuning().finiteResources || live.batteryWh > 1e-4));
+  if ((slow || freeRoam) && appState.state === 'PARACHUTING' && live.activeMission === mission) {
+    const usingRotorNow = appState.hasBambooCopter() && !appState.hasBootThrusters() && !appState.hasBackJetpack();
+    startRescueLanding(!usingRotorNow && (!getAccessoryPhysicsTuning().finiteResources || live.batteryWh > 1e-4));
     return;
   }
   if (mission === 'none') {
@@ -706,6 +1046,83 @@ export function startPhysicsFlightMission(mission: PhysicsFlightMissionId) {
   const wallLeft = 90;
   const wallRight = Math.max(wallLeft + 180, appState.W - 90);
   const safeTargetX = Math.max(wallLeft + 40, Math.min(wallRight - 40, appState.posX));
+
+  if (flyToWin || freeRoam) {
+    const unlimited = !getAccessoryPhysicsTuning().finiteResources;
+    const hasFuel = unlimited || live.fuelMassKg > 1e-4;
+    const hasBat = unlimited || live.batteryWh > 1e-4;
+    if (!hasFuel && !hasBat) {
+      speak('[VẬT LÝ BAY] Hết cả xăng lẫn pin — hãy bấm Nạp Đầy trước khi cất cánh.');
+      return;
+    }
+    const useRotor =
+      hasBat &&
+      (!hasFuel ||
+        (appState.hasBambooCopter() && !appState.hasBootThrusters() && !appState.hasBackJetpack()));
+    if (useRotor) {
+      if (appState.hasBootThrusters()) clearAccessorySlot3D('feet', false, false);
+      if (appState.hasBackJetpack() || appState.hasMiniWings()) clearAccessorySlot3D('back', false, false);
+      if (!appState.hasBambooCopter()) equipAccessory3D('bamboo_copter', false, false);
+    } else {
+      if (appState.hasLandingUmbrella() || appState.hasBambooCopter()) clearAccessorySlot3D('head', false, false);
+      if (!appState.hasBootThrusters()) equipAccessory3D('boot_thrusters', false, false);
+      if (!appState.hasBackJetpack()) equipAccessory3D('back_jetpack', false, false);
+    }
+
+    if (flyToWin) {
+      const candidates = appState.openWindows.filter(
+        (w) =>
+          !w.is_maximized &&
+          w.y >= 75 &&
+          w.y < floorY - 70 &&
+          w.width > 140 &&
+          w.width < appState.W - 40
+      );
+      const picked =
+        (explicitHwnd !== undefined
+          ? candidates.find((w) => w.hwnd === explicitHwnd)
+          : undefined) ||
+        candidates.find((w) => w.hwnd === appState.activeWindowHwnd) ||
+        candidates[0];
+
+      if (picked) {
+        flyToWindowTargetHwnd = picked.hwnd;
+        const tx = Math.max(wallLeft + 24, Math.min(wallRight - 24, picked.x + picked.width * 0.5));
+        const ty = Math.max(92, picked.y - 52);
+        appState.walkDir = tx >= appState.posX ? 1 : -1;
+        startAccessoryPhysicsMission('fly_to_window', tx, ty);
+        if (appState.posY >= floorY - 1) appState.velX = appState.velY = 0;
+        appState.setState('PARACHUTING');
+        appState.setExpression('happy', 3.0);
+        playWhooshSound(appState.posX);
+        speak(
+          useRotor
+            ? `[BAY LÊN CỬA SỔ · RAPIER3D] Cất cánh bằng chong chóng hướng tới nóc "${picked.title.slice(0, 22)}"!`
+            : `[BAY LÊN CỬA SỔ · RAPIER3D] Kích hoạt 4 tên lửa PID bay lên nóc "${picked.title.slice(0, 22)}"!`
+        );
+        return;
+      }
+      // Không có cửa sổ mở -> chuyển sang bay lượn tự do trên không
+    }
+
+    const roamX =
+      appState.posX < (wallLeft + wallRight) * 0.5
+        ? Math.min(wallRight - 40, appState.posX + 260)
+        : Math.max(wallLeft + 40, appState.posX - 260);
+    const roamY = Math.max(135, floorY * 0.36);
+    appState.walkDir = roamX >= appState.posX ? 1 : -1;
+    startAccessoryPhysicsMission('free_roam_flight', roamX, roamY);
+    if (appState.posY >= floorY - 1) appState.velX = appState.velY = 0;
+    appState.setState('PARACHUTING');
+    appState.setExpression('happy', 3.2);
+    playWhooshSound(appState.posX);
+    speak(
+      useRotor
+        ? '[BAY LƯỢN TỰ DO · RAPIER3D] Cất cánh chong chóng bay tuần tra tự do — hết pin sẽ tự bung dù đáp cánh!'
+        : '[BAY LƯỢN TỰ DO · RAPIER3D] Cất cánh 4 tên lửa bay lượn tự do — hết xăng sẽ tự vẫy cánh / bung dù hạ cánh!'
+    );
+    return;
+  }
 
   if (slow || mission === 'test_4rockets_pid' || rotor) {
     if (rotor) {
@@ -823,6 +1240,10 @@ export function triggerAccessoryComboTest() {
 export function triggerClimbWindow(explicitHwnd?: number) {
   if (!appState.canTakeOff()) {
     speak('Cần chong chóng hoặc tên lửa để cất cánh. Dù và cánh chỉ giúp hạ xuống khi thả từ trên cao.');
+    return;
+  }
+  if (getAccessoryPhysicsTuning().flightDynamics) {
+    startPhysicsFlightMission('fly_to_window', explicitHwnd);
     return;
   }
   if (explicitHwnd === undefined) {
@@ -1232,15 +1653,52 @@ export function stepPhysicsAndRoam(delta: number) {
     spawnParticles(appState.posX + (Math.random() - 0.5) * 16, appState.posY - 105, 1, 0x60a5fa);
   }
 
-  // Hồi năng lượng cho 5 bậc nhảy theo thời gian (2.4s / bậc)
-  if (energyStepCharges < MAX_ENERGY_STEP_CHARGES) {
-    energyStepRechargeAccum += delta;
-    if (energyStepRechargeAccum >= ENERGY_STEP_RECHARGE_SEC) {
-      energyStepRechargeAccum -= ENERGY_STEP_RECHARGE_SEC;
-      energyStepCharges = Math.min(MAX_ENERGY_STEP_CHARGES, energyStepCharges + 1);
+  // Đồng bộ vật lý vị trí đồ ăn với cửa sổ OS thật:
+  // - Kéo cửa sổ -> đồ ăn trượt theo mép cửa sổ
+  // - Đóng/thu nhỏ/phóng to cửa sổ -> đồ ăn rơi thật theo trọng lực xuống cửa sổ bên dưới hoặc mặt sàn Taskbar!
+  if (appState.foodTarget && !activeFoodBite) {
+    const ft = appState.foodTarget;
+    if (ft.hwnd != null) {
+      const hostWin = appState.openWindows.find((w) => w.hwnd === ft.hwnd);
+      const validHost =
+        hostWin &&
+        !hostWin.is_maximized &&
+        hostWin.y >= 70 &&
+        hostWin.width >= 120 &&
+        hostWin.width < appState.W - 35;
+      if (validHost && hostWin) {
+        const pad = Math.min(48, Math.max(24, hostWin.width * 0.16));
+        const off = clamp(ft.winOffsetX ?? hostWin.width * 0.5, pad, Math.max(pad, hostWin.width - pad));
+        ft.winOffsetX = off;
+        ft.x = clamp(hostWin.x + off, wallLeft + 18, wallRight - 18);
+        ft.y = hostWin.y;
+        ft.velY = 0;
+      } else {
+        ft.hwnd = null;
+        ft.velY = Math.max(1.8, ft.velY ?? 0);
+      }
     }
-  } else {
-    energyStepRechargeAccum = 0;
+    if (ft.hwnd == null && ft.y < floorY) {
+      const prevFoodY = ft.y;
+      const nextVy = Math.min(22, (ft.velY ?? 0) + appState.gravity * HZ * delta * 0.85);
+      ft.velY = nextVy;
+      const nextFoodY = Math.min(floorY, prevFoodY + nextVy * HZ * delta);
+      const foodLedge = firstLedge(ft.x, prevFoodY, ft.x, nextFoodY, 20);
+      if (foodLedge) {
+        ft.x = foodLedge.x;
+        ft.y = foodLedge.win.y;
+        ft.hwnd = foodLedge.win.hwnd;
+        ft.winOffsetX = ft.x - foodLedge.win.x;
+        ft.winTitle = foodLedge.win.title;
+        ft.velY = 0;
+      } else {
+        ft.y = nextFoodY;
+        if (ft.y >= floorY) {
+          ft.y = floorY;
+          ft.velY = 0;
+        }
+      }
+    }
   }
 
   // Tiến trình ngoạm & nhai đồ ăn 3 nhịp chân thực ngay tại đầu mỏ (không biến mất từ xa!)
@@ -1250,7 +1708,6 @@ export function stepPhysicsAndRoam(delta: number) {
       setFoodBiteVisual(null);
     } else {
       activeFoodBite.elapsed += delta;
-      refreshNearestEnergyStep(appState.posX, appState.posY);
       const s = appState.modelScale || 1.0;
       const t = activeFoodBite.elapsed;
       const beakX = appState.posX + appState.walkDir * 22 * s;
@@ -1297,362 +1754,195 @@ export function stepPhysicsAndRoam(delta: number) {
     }
   }
 
-  // Chỉ bắt đầu ngoạm khi mỏ Vịt thực sự đã đi sát tới cạnh đồ ăn (không ngoạm từ xa!)
-  if (appState.foodTarget && appState.state !== 'DRAGGING' && appState.state !== 'EATING') {
+  // Chỉ bắt đầu ngoạm khi mỏ Vịt thực sự đã đứng sát đồ ăn trên cùng bề mặt (không ngoạm từ xa!)
+  if (
+    appState.foodTarget &&
+    appState.state !== 'DRAGGING' &&
+    appState.state !== 'EATING' &&
+    appState.state !== 'PARACHUTING' &&
+    appState.state !== 'FALLING'
+  ) {
     const s = appState.modelScale || 1.0;
     const dx = appState.foodTarget.x - appState.posX;
     const dy = appState.foodTarget.y - appState.posY;
-    const closeX = activeFoodStepPlan && activeFoodStepPlan.phase !== 'WALK_TO_FOOD' ? 18 * s : 24 * s;
-    const closeY = 20 * s;
-    if (Math.abs(dx) <= closeX && Math.abs(dy) <= closeY) {
+    if (Math.abs(dx) <= 28 * s && Math.abs(dy) <= 22 * s) {
       startFoodBiteSequence();
       return;
     }
   }
 
-  // Nếu không còn thức ăn hoặc đang kéo thả -> hủy kế hoạch bậc nhảy
-  if (!appState.foodTarget || appState.state === 'DRAGGING' || appState.state === 'TIRED') {
-    activeFoodStepPlan = null;
+  // Hủy kế hoạch cất cánh điều hướng cửa sổ nếu đang kéo thả hoặc kiệt sức
+  if (appState.state === 'DRAGGING' || appState.state === 'TIRED') {
+    activeSmartLaunch = null;
   }
 
-  // Thực thi kế hoạch: Tư duy tính bậc -> Hồi năng lượng nếu hết 5 bậc -> Tạo bậc (10s) -> Nhảy quay ngang -> Lên bệ đi bộ một đoạn rồi ăn
-  if (
-    activeFoodStepPlan &&
-    appState.foodTarget &&
-    appState.state !== 'DRAGGING' &&
-    appState.state !== 'EATING' &&
-    appState.state !== 'PARACHUTING'
-  ) {
-    if (
-      Math.hypot(
-        activeFoodStepPlan.foodX - appState.foodTarget.x,
-        activeFoodStepPlan.foodY - appState.foodTarget.y
-      ) > 24
-    ) {
-      activeFoodStepPlan = null;
+  // Thực thi Pha Khởi Hành Vật Lý Điều Hướng Cửa Sổ OS:
+  // Nhún gối lấy đà (crouch) -> Nhảy bật thật (jump_takeoff) -> Kích hoạt Cánh / Chong chóng / Tên lửa giữa không trung!
+  if (activeSmartLaunch && appState.state !== 'DRAGGING') {
+    const plan = activeSmartLaunch;
+    if (plan.forFood && !appState.foodTarget) {
+      activeSmartLaunch = null;
     } else {
-      const plan = activeFoodStepPlan;
-      appState.velX = 0;
-      appState.velY = 0;
-
-      const trySummonCurrentStep = () => {
-        const st = plan.steps[plan.currentIdx];
-        if (energyStepCharges <= 0) {
-          plan.phase = 'RECHARGING';
-          plan.timer = ENERGY_STEP_RECHARGE_SEC;
+      const liveWin =
+        plan.targetHwnd !== null
+          ? appState.openWindows.find((w) => w.hwnd === plan.targetHwnd && !w.is_maximized)
+          : null;
+      if (plan.targetHwnd !== null && !liveWin) {
+        // Cửa sổ mục tiêu vừa đóng ngay lúc chuẩn bị nhảy!
+        activeSmartLaunch = null;
+        if (appState.posY < floorY - 30) {
+          triggerWindowEdgeSlip(null, appState.walkDir * 1.4, 'closed');
+        } else {
           appState.setState('IDLE');
-          refreshNearestEnergyStep(appState.posX, appState.posY);
-          speak('[STEP-CHARGE] Đã dùng hết 5/5 bậc! Đang hồi năng lượng tạo bậc tiếp theo...');
-          return;
-        }
-        energyStepCharges -= 1;
-        const padX = st.padCenterX ?? st.x;
-        spawnEnergyStep(padX, st.y, 10.0, st.isFinalRunway ? 1.85 : 1.0);
-        playWhooshSound(padX);
-        plan.phase = 'SUMMON_PAUSE';
-        plan.timer = 0.22;
-        appState.squashX = 1.18;
-        appState.squashY = 0.80;
-        appState.walkDir = st.x >= appState.posX ? 1 : -1;
-      };
-
-      if (plan.phase === 'THINKING') {
-        plan.timer -= delta;
-        if (Math.random() < delta * 5) {
-          spawnParticles(appState.posX, appState.posY - 115, 1, 0x38bdf8);
-        }
-        if (plan.timer <= 0) {
-          trySummonCurrentStep();
+          speak('[ĐIỀU HƯỚNG CỬA SỔ] Cửa sổ mục tiêu vừa đóng trước lúc cất cánh — hủy đường bay!');
         }
         return;
       }
 
-      if (plan.phase === 'RECHARGING') {
-        refreshNearestEnergyStep(appState.posX, appState.posY);
-        if (Math.random() < delta * 7) {
-          spawnParticles(appState.posX, appState.posY - 45, 1, 0x34d399);
-        }
-        if (energyStepCharges > 0) {
-          trySummonCurrentStep();
-        }
-        return;
+      if (liveWin) {
+        const prefX = plan.forFood && appState.foodTarget ? appState.foodTarget.x : undefined;
+        const ap = computeSmartWindowApproach(liveWin, prefX, wallLeft, wallRight);
+        plan.targetX = ap.tx;
+        plan.targetY = ap.ty;
       }
 
-      if (plan.phase === 'SUMMON_PAUSE') {
-        plan.timer -= delta;
-        // Nhún sâu lấy đà + quay ngang người theo hướng sắp nhảy
-        appState.squashX = 1.18;
-        appState.squashY = 0.80;
+      plan.timer -= delta;
+      if (plan.phase === 'crouch') {
+        appState.velX = 0;
+        appState.velY = 0;
+        appState.walkDir = plan.targetX >= appState.posX ? 1 : -1;
+        appState.squashX = 1.14;
+        appState.squashY = 0.86;
         if (plan.timer <= 0) {
-          const targetStep = plan.steps[plan.currentIdx];
+          // Pha 2: Bật nhảy vật lý thật rời sàn / mép cửa sổ cũ
+          if (plan.leavingHwnd !== null) {
+            setIgnoreWindowCollision(plan.leavingHwnd, 0.75);
+          }
           appState.attachedWindowHwnd = null;
           appState.attachedLedgeOffsetY = 0;
-          plan.hopStartX = appState.posX;
-          plan.hopStartY = appState.posY;
-          plan.hopTargetX = targetStep.x;
-          plan.hopTargetY = targetStep.y;
-          plan.hopProgress = 0;
-          const hopDist = Math.hypot(targetStep.x - appState.posX, targetStep.y - appState.posY);
-          plan.hopDuration = Math.max(0.42, Math.min(0.62, 0.34 + hopDist * 0.0012));
-          plan.phase = 'HOPPING';
-          appState.walkDir = targetStep.x >= appState.posX ? 1 : -1;
+          const dxLaunch = plan.targetX - appState.posX;
+          appState.velX = clamp(dxLaunch * 0.015, -5.2, 5.2);
+          appState.velY = -11.4;
+          appState.squashX = 0.88;
+          appState.squashY = 1.16;
           appState.setState('JUMPING');
           playJumpSound(appState.posX);
-        }
-        return;
-      }
-
-      if (plan.phase === 'HOPPING') {
-        plan.hopProgress += delta / plan.hopDuration;
-        const u = Math.min(1, plan.hopProgress);
-        // Đường nhảy parabol vật lý thực tế (lên nhanh -> lơ lửng đỉnh -> rơi có gia tốc)
-        const easeHoriz = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-        const arcH = 48 + Math.abs(plan.hopTargetY - plan.hopStartY) * 0.28;
-        const gravityArc = 4 * u * (1 - u);
-        appState.posX = plan.hopStartX + (plan.hopTargetX - plan.hopStartX) * easeHoriz;
-        appState.posY =
-          plan.hopStartY + (plan.hopTargetY - plan.hopStartY) * u - gravityArc * arcH;
-        // Duỗi thân lúc bật & giữ form gọn ở đỉnh
-        appState.squashX = 0.86 + 0.14 * Math.abs(u - 0.5) * 2;
-        appState.squashY = 1.18 - 0.18 * Math.abs(u - 0.5) * 2;
-        if (Math.random() < delta * 10) {
-          spawnParticles(appState.posX, appState.posY - 12, 1, 0x7dd3fc);
-        }
-        if (u >= 1) {
-          appState.posX = plan.hopTargetX;
-          appState.posY = plan.hopTargetY;
-          appState.squashX = 1.22;
-          appState.squashY = 0.78;
-          playLandSound(appState.posX);
           spawnShockwave(appState.posX, appState.posY, 0x38bdf8);
-
-          if (plan.currentIdx >= plan.steps.length - 1) {
-            // Đã lên tới bệ đích -> chuyển sang đi bộ một đoạn về phía mồi rồi mới ăn
-            plan.phase = 'WALK_TO_FOOD';
-            appState.walkDir = appState.foodTarget.x >= appState.posX ? 1 : -1;
-            appState.setState('WALKING');
-          } else {
-            appState.setState('IDLE');
-            plan.currentIdx += 1;
-            plan.phase = 'LAND_PAUSE';
-            plan.timer = 0.18;
-          }
+          plan.phase = 'jump_takeoff';
+          plan.timer = 0.15;
         }
         return;
       }
 
-      if (plan.phase === 'LAND_PAUSE') {
-        plan.timer -= delta;
+      if (plan.phase === 'jump_takeoff') {
+        // Bay tự do ngắn theo quỹ đạo nhảy trước khi đánh lửa tên lửa / bung cánh giữa không trung
+        advanceFall(appState, appState, delta);
+        appState.posX = clamp(appState.posX, wallLeft, wallRight);
+        appState.posY = Math.max(ceilingY, Math.min(floorY, appState.posY));
+
         if (plan.timer <= 0) {
-          trySummonCurrentStep();
-        }
-        return;
-      }
+          const propMode = ensurePropulsionForSmartWindowFlight();
+          flyToWindowTargetHwnd = plan.targetHwnd;
+          flyToWindowForFood = plan.forFood;
+          flyToWindowLastRect = liveWin
+            ? { hwnd: liveWin.hwnd, x: liveWin.x, y: liveWin.y }
+            : null;
+          activeSmartLaunch = null;
 
-      if (plan.phase === 'WALK_TO_FOOD') {
-        const s = appState.modelScale || 1.0;
-        const standOffset = 18 * s;
-        const targetX =
-          appState.foodTarget.x - Math.sign(appState.foodTarget.x - appState.posX || 1) * standOffset;
-        const remDx = targetX - appState.posX;
-        appState.walkDir = appState.foodTarget.x >= appState.posX ? 1 : -1;
-        appState.setState('WALKING');
-        refreshNearestEnergyStep(appState.posX, appState.posY);
-        const stepWalk = Math.min(Math.abs(remDx), 135 * delta);
-        appState.posX += Math.sign(remDx) * stepWalk;
-        appState.posY = appState.foodTarget.y;
-        if (Math.abs(appState.foodTarget.x - appState.posX) <= 22 * s) {
-          startFoodBiteSequence();
+          startAccessoryPhysicsMission('fly_to_window', plan.targetX, plan.targetY);
+          appState.setState('PARACHUTING');
+          appState.setExpression('happy', 3.2);
+          playWhooshSound(appState.posX);
+          const scL = appState.modelScale || 1;
+          spawnParticles(
+            appState.posX,
+            appState.posY - 26 * scL,
+            10,
+            propMode === 'rockets' ? 0xf97316 : propMode === 'copter' ? 0xfde047 : 0x38bdf8
+          );
+          const propLabel =
+            propMode === 'rockets'
+              ? 'tên lửa phản lực PID'
+              : propMode === 'copter'
+                ? 'chong chóng tre'
+                : 'cánh robot đập nâng';
+          speak(
+            `[BAY LÊN CỬA SỔ] Kích hoạt ${propLabel} bay tới mép "${plan.targetTitle.slice(0, 20)}"!`
+          );
         }
         return;
       }
     }
   }
 
-  // Tự tư duy tính bậc năng lượng & tìm tới đồ ăn xuất hiện trên màn hình
-  // Nếu đang TIRED cạn pin, không bật dậy chạy đi tìm đồ ăn ở xa (chỉ ăn nếu thức ăn rơi sát cạnh < 48px)
+  // Điều hướng tự động tới đồ ăn bằng Vật lý Cửa sổ OS thật (KHÔNG còn bậc năng lượng ảo!)
   if (
     appState.foodTarget &&
+    !activeSmartLaunch &&
     appState.state !== 'DRAGGING' &&
     appState.state !== 'FALLING' &&
     appState.state !== 'JUMPING' &&
     appState.state !== 'EATING' &&
     appState.state !== 'PARACHUTING' &&
+    appState.state !== 'FLYING_ROCKET' &&
     appState.state !== 'TIRED'
   ) {
-    const dx = appState.foodTarget.x - appState.posX;
-    const dy = appState.foodTarget.y - appState.posY;
+    const ft = appState.foodTarget;
+    const dx = ft.x - appState.posX;
+    const dy = ft.y - appState.posY;
+    const sameSurface =
+      (ft.hwnd != null && ft.hwnd === appState.attachedWindowHwnd) ||
+      (ft.hwnd == null && appState.attachedWindowHwnd === null && Math.abs(dy) <= 32);
 
-    if (dy > 55 && appState.attachedWindowHwnd !== null) {
+    if (sameSurface) {
+      // Đang ở cùng mặt sàn Taskbar hoặc cùng mép cửa sổ với đồ ăn -> dùng chế độ WALKING (ONNX thật!) tiến thẳng tới ăn
+      appState.walkDir = dx >= 0 ? 1 : -1;
+      if (appState.state !== 'WALKING') {
+        appState.setState('WALKING');
+      }
+      // Không return sớm -> để nhánh WALKING bên dưới chạy bước chân ONNX & kiểm tra trượt mép cửa sổ thật!
+    } else if (dy > 38 && appState.attachedWindowHwnd !== null) {
+      // Đồ ăn ở THẤP hơn (trên sàn hoặc cửa sổ thấp hơn) -> đi tới mép cửa sổ gần đồ ăn rồi nhảy xuống & bung cánh/dù đáp êm!
       const curAttachedHwnd = appState.attachedWindowHwnd;
       const curWin = appState.openWindows.find((w) => w.hwnd === curAttachedHwnd);
-
-      // Rời cửa sổ: có phụ kiện bay thì lượn xuống lấy đồ ăn, không có thì nhảy rơi tự do!
-      if (Math.abs(dx) <= 65) {
-        ignoreWindowHwnd = curAttachedHwnd;
-        ignoreWindowTimer = 1.6;
-        appState.attachedWindowHwnd = null;
-        appState.attachedLedgeOffsetY = 0;
-        const glide = appState.getAirGlideAccessory();
-        if (glide !== null) {
-          if (glide === 'back_jetpack') {
-            igniteBackJetpackLateralBoost(dx);
-            return;
-          }
-          appState.velY = 2.0;
-          appState.velX = Math.sign(dx) * 1.4;
-          appState.setState('PARACHUTING');
-          speak(
-            glide === 'boot_thrusters'
-              ? 'Kích hoạt tên lửa chân bay xuống lấy đồ ăn nào!'
-              : glide === 'bamboo_copter'
-                ? 'Quay chong chóng tre bay thẳng xuống lấy đồ ăn nào!'
-                : 'Hạ xuống lấy đồ ăn nào!'
-          );
-        } else {
-          appState.velY = 2.2;
-          appState.velX = Math.sign(dx) * 2.2;
-          appState.setState('FALLING');
-          speak('Nhảy xuống lấy đồ ăn nào!');
-        }
-        return;
-      }
-
-      // Nếu thức ăn ở xa theo phương ngang: đi men tới mép cửa sổ gần thức ăn rồi nhảy/bay xuống
       if (curWin) {
-        const targetEdgeX = dx > 0 ? curWin.x + curWin.width - 12 : curWin.x + 12;
+        const edgeMargin = 14;
+        const targetEdgeX = dx > 0 ? curWin.x + curWin.width - edgeMargin : curWin.x + edgeMargin;
         const distToEdge = Math.abs(appState.posX - targetEdgeX);
-
-        if (distToEdge > 22) {
-          appState.walkDir = dx > 0 ? 1 : -1;
-          appState.setState('WALKING');
-          appState.posX += appState.walkDir * 2.8;
+        if (distToEdge > 24) {
+          appState.walkDir = targetEdgeX >= appState.posX ? 1 : -1;
+          if (appState.state !== 'WALKING') appState.setState('WALKING');
+        } else {
+          // Tới mép cửa sổ -> rời mép & bật cánh / dù lượn xuống hướng về đồ ăn!
+          setIgnoreWindowCollision(curAttachedHwnd, 1.5);
+          appState.attachedWindowHwnd = null;
+          appState.attachedLedgeOffsetY = 0;
+          appState.walkDir = dx >= 0 ? 1 : -1;
+          appState.velX = clamp(dx * 0.012, -4.5, 4.5);
+          appState.velY = 2.0;
+          appState.throwLandingPending = true;
+          appState.setState('FALLING');
+          speak('[HẠ CÁNH LẤY ĐỒ ĂN] Rời mép cửa sổ — bung cánh / dù lượn xuống lấy đồ ăn!');
           return;
         }
-
-        // Đã tới mép cửa sổ -> rời cửa sổ và bay hoặc rơi tự do theo phụ kiện
-        ignoreWindowHwnd = curAttachedHwnd;
-        ignoreWindowTimer = 1.8;
-        appState.attachedWindowHwnd = null;
-        appState.attachedLedgeOffsetY = 0;
-
-        const glide = appState.getAirGlideAccessory();
-        if (dy > 110 && glide !== null) {
-          if (glide === 'back_jetpack') {
-            igniteBackJetpackLateralBoost(dx);
-            return;
-          }
-          appState.velY = 2.2;
-          appState.velX = Math.sign(dx) * 2.5;
-          appState.setState('PARACHUTING');
-          speak(
-            glide === 'boot_thrusters'
-              ? 'Đốt tên lửa chân từ mép cửa sổ hạ cánh lấy đồ ăn!'
-              : glide === 'bamboo_copter'
-                ? 'Quay chong chóng tre từ mép cửa sổ bay xuống lấy đồ ăn!'
-                : 'Hạ từ mép cửa sổ xuống lấy đồ ăn!'
-          );
-        } else {
-          appState.velY = 2.6;
-          appState.velX = Math.sign(dx) * 3.8;
-          appState.setState('FALLING');
-          speak('Nhảy từ mép cửa sổ xuống lấy đồ ăn!');
-        }
-        return;
       } else {
-        // Cửa sổ không còn -> rơi xuống
-        ignoreWindowHwnd = curAttachedHwnd;
-        ignoreWindowTimer = 1.5;
-        appState.attachedWindowHwnd = null;
-        appState.velY = 2.5;
-        appState.velX = Math.sign(dx) * 3.5;
-        appState.setState('FALLING');
+        triggerWindowEdgeSlip(null, clamp(dx * 0.01, -3.5, 3.5), 'closed');
         return;
       }
-    }
-
-    // Thức ăn ở trên cao -> Vịt tư duy tính toán số bậc (hỗ trợ hồi năng lượng nếu vượt quá 5 bậc) rồi nhảy lên bệ đích và đi bộ tới ăn mồi
-    if (dy < -65) {
-      if (Math.abs(dx) > 260) {
-        appState.walkDir = dx >= 0 ? 1 : -1;
-        appState.setState('WALKING');
-        appState.posX += appState.walkDir * 2.9;
-        appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
+    } else if (ft.hwnd != null) {
+      // Đồ ăn đang nằm trên mép một cửa sổ OS khác (cao hơn hoặc ngang tầng khác) -> Quét & lập đường bay vật lý!
+      const targetWin = appState.openWindows.find((w) => w.hwnd === ft.hwnd && !w.is_maximized);
+      if (targetWin) {
+        beginSmartWindowFlight(targetWin, ft.x, true, false);
         return;
       }
-      const heightDiff = Math.abs(dy);
-      const minStepX = wallLeft + 52;
-      const maxStepX = Math.max(minStepX + 40, wallRight - 52);
-      // Chọn hướng tiếp cận sao cho bệ đích rộng nằm cách mồi ~82px để vịt đáp xuống rồi đi bộ tới ăn
-      const preferFromLeft = appState.foodTarget.x - 90 >= minStepX;
-      const preferFromRight = appState.foodTarget.x + 90 <= maxStepX;
-      let approachSign = dx >= 0 ? -1 : 1; // -1: đáp bên trái mồi rồi đi sang phải
-      if (approachSign < 0 && !preferFromLeft) approachSign = 1;
-      if (approachSign > 0 && !preferFromRight) approachSign = -1;
-
-      const finalLandX = Math.max(
-        minStepX,
-        Math.min(maxStepX, appState.foodTarget.x + approachSign * 82)
-      );
-      const finalPadCenterX = (finalLandX + appState.foodTarget.x) * 0.5;
-      const totalDxToLand = finalLandX - appState.posX;
-      const stepCount = Math.max(
-        1,
-        Math.min(7, Math.max(Math.ceil(heightDiff / 110), Math.ceil(Math.abs(totalDxToLand) / 145)))
-      );
-
-      const steps: Array<{ x: number; y: number; isFinalRunway?: boolean; padCenterX?: number }> = [];
-      const zigSign = totalDxToLand >= 0 ? 1 : -1;
-
-      for (let i = 1; i <= stepCount; i++) {
-        const frac = i / stepCount;
-        const isLast = i === stepCount;
-        let sx = isLast ? finalLandX : appState.posX + totalDxToLand * frac;
-        if (!isLast && Math.abs(totalDxToLand) < 85) {
-          sx += (i % 2 === 1 ? 1 : -1) * zigSign * 42;
-        }
-        sx = Math.max(minStepX, Math.min(maxStepX, sx));
-        const sy = appState.posY + dy * frac;
-        steps.push({
-          x: sx,
-          y: sy,
-          isFinalRunway: isLast,
-          padCenterX: isLast ? finalPadCenterX : sx,
-        });
-      }
-
-      activeFoodStepPlan = {
-        foodX: appState.foodTarget.x,
-        foodY: appState.foodTarget.y,
-        phase: 'THINKING',
-        timer: 0.78,
-        steps,
-        currentIdx: 0,
-        hopStartX: appState.posX,
-        hopStartY: appState.posY,
-        hopTargetX: steps[0].x,
-        hopTargetY: steps[0].y,
-        hopProgress: 0,
-        hopDuration: 0.48,
-      };
+    } else if (dy < -32) {
+      // Đồ ăn đang rơi dở trên không -> đứng nhìn & tiến theo trục ngang đón ở sàn
       appState.walkDir = dx >= 0 ? 1 : -1;
-      appState.setState('IDLE');
-      appState.setExpression('surprised', 1.2);
-      playClip('think', { durationSec: 0.85 });
-      const needRechargeNote =
-        stepCount > energyStepCharges ? ' (sẽ nghỉ hồi thêm năng lượng giữa đường)' : '';
-      speak(
-        `[STEP-PLAN] Đã tính xong đường lên gồm ${stepCount} bậc tới ${getCurrentFoodLabel()}${needRechargeNote}!`
-      );
-      return;
+      if (Math.abs(dx) > 40 && appState.state !== 'WALKING') {
+        appState.setState('WALKING');
+      }
     }
-
-    appState.walkDir = dx >= 0 ? 1 : -1;
-    appState.setState('WALKING');
-    appState.posX += appState.walkDir * 2.6;
-    appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX));
-    appState.posY += Math.sign(dy) * Math.min(Math.abs(dy), 1.8);
-    return;
   }
 
   checkProximityWindowPush();
@@ -1986,6 +2276,9 @@ export function stepPhysicsAndRoam(delta: number) {
   }
 
   if (appState.state === 'PARACHUTING') {
+    if (isPhysicsFlightClipPlaying()) {
+      return;
+    }
     if (timedFlight && isDesktopFlightActive() && getLiveAccessoryDynamics().missionElapsedSec >= 10.5) {
       landDesktopFlight();
     }
@@ -2005,6 +2298,52 @@ export function stepPhysicsAndRoam(delta: number) {
     };
     // Động lực học 6-DOF từ physics_core_3d: Tsiolkovsky Fuel + LiPo Wh + Prandtl Airfoil + Coaxial Rotor + 4-Way Wind!
     const prevX = appState.posX;
+    const ldPre = getLiveAccessoryDynamics();
+    if (ldPre.activeMission === 'fly_to_window' && flyToWindowTargetHwnd !== null) {
+      const targetWin = appState.openWindows.find((w) => w.hwnd === flyToWindowTargetHwnd);
+      if (targetWin && !targetWin.is_maximized && targetWin.y >= 70) {
+        const jumpDx =
+          flyToWindowLastRect && flyToWindowLastRect.hwnd === targetWin.hwnd
+            ? Math.abs(targetWin.x - flyToWindowLastRect.x)
+            : 0;
+        const jumpDy =
+          flyToWindowLastRect && flyToWindowLastRect.hwnd === targetWin.hwnd
+            ? Math.abs(targetWin.y - flyToWindowLastRect.y)
+            : 0;
+        flyToWindowLastRect = { hwnd: targetWin.hwnd, x: targetWin.x, y: targetWin.y };
+
+        // Nếu người dùng giật mạnh cửa sổ đúng lúc vịt đang hãm hạ cánh sát mép -> bật phản xạ cứu hộ cánh/dù!
+        if (ldPre.missionPhase === 'retroburn' && (jumpDx > 42 || jumpDy > 36)) {
+          flyToWindowTargetHwnd = null;
+          flyToWindowLastRect = null;
+          flyToWindowForFood = false;
+          const useWings = !getAccessoryPhysicsTuning().finiteResources || ldPre.batteryWh > 1e-4;
+          speak(
+            `[PHẢN XẠ CỨU HỘ] Cửa sổ "${targetWin.title.slice(0, 18)}" bị kéo đột ngột khi đang hạ cánh — bật ${useWings ? 'cánh vẫy' : 'dù'} cứu hộ!`
+          );
+          startRescueLanding(useWings);
+          return;
+        }
+
+        const prefX =
+          flyToWindowForFood && appState.foodTarget && appState.foodTarget.hwnd === targetWin.hwnd
+            ? appState.foodTarget.x
+            : undefined;
+        const { tx, ty } = computeSmartWindowApproach(targetWin, prefX, wallLeft, wallRight);
+        setAccessoryFlightTarget(tx, ty);
+      } else {
+        // Cửa sổ mục tiêu vừa bị đóng / thu nhỏ / phóng to giữa lúc vịt đang bay lên!
+        flyToWindowTargetHwnd = null;
+        flyToWindowLastRect = null;
+        flyToWindowForFood = false;
+        const useWings = !getAccessoryPhysicsTuning().finiteResources || ldPre.batteryWh > 1e-4;
+        speak(
+          `[PHẢN XẠ CỨU HỘ] Cửa sổ mục tiêu vừa đóng giữa chuyến bay — tự bật ${useWings ? 'vẫy cánh' : 'bung dù'} đáp cánh an toàn!`
+        );
+        startRescueLanding(useWings);
+        return;
+      }
+    }
     const surface = firstLedge(prevX, prevY, prevX, floorY, 24)?.win.y ?? floorY;
     const altAboveSurface = Math.max(0, surface - appState.posY);
     const aRes = stepAirborneAccessoryDynamics(
@@ -2155,10 +2494,14 @@ export function stepPhysicsAndRoam(delta: number) {
     const altBelow = floorY - appState.posY;
     if (appState.state === 'FALLING' && appState.throwLandingPending) {
       const surface = firstLedge(appState.posX, appState.posY, appState.posX, floorY, 24)?.win.y ?? floorY;
-      const aid = thrownLandingAid(appState.velY, surface - appState.posY);
-      if (aid) {
-        startRescueLanding(aid === 'wings');
-        return;
+      const clearance = surface - appState.posY;
+      if (appState.velY > 2.4 && clearance > 60) {
+        const aid = thrownLandingAid(appState.velY, clearance);
+        if (aid) {
+          appState.throwLandingPending = false;
+          startRescueLanding(aid === 'wings');
+          return;
+        }
       }
     } else if (appState.state === 'FALLING' && autoGlide !== null && altBelow > 75) {
       const hasChute = appState.hasLandingUmbrella();
@@ -2323,6 +2666,20 @@ export function stepPhysicsAndRoam(delta: number) {
       isRealJumperMounted() &&
       isJumperRlReady();
 
+    const onWinWalk = appState.attachedWindowHwnd !== null;
+    const groundWind = computeAmbientScreenWindDrift(delta, false, onWinWalk);
+    {
+      const summary = computeActivePhysicsSummary(onWinWalk);
+      const ldWind = getLiveAccessoryDynamics();
+      const dirSign = appState.walkDir >= 0 ? 1 : -1;
+      setMicroDuckAmbientWind({
+        forceForwardN: ldWind.forceWindXN * dirSign,
+        forceLateralN: 0,
+        forceVerticalN: ldWind.forceWindZN * 0.35,
+        surfaceMu: summary.surfaceMu,
+        windTier: groundWind.windTier,
+      });
+    }
     if (!isRealRlWalking && !isRealOrionWalking && !isRealJumperWalking) {
       const isExhausted = appState.energy <= 25;
       const isMicroDuckFast =
@@ -2331,7 +2688,7 @@ export function stepPhysicsAndRoam(delta: number) {
         !appState.currentGlbScene &&
         !isExhausted &&
         (appState.duckCrouchRoll || appState.foodTarget !== null || appState.stateTimer > 1.8);
-      const speed = isExhausted ? 0.75 : (isMicroDuckFast ? 4.3 : 1.65);
+      const speed = (isExhausted ? 0.75 : (isMicroDuckFast ? 4.3 : 1.65)) * groundWind.walkSpeedScale;
       appState.posX += appState.walkDir * speed;
 
       if (isMicroDuckFast && Math.random() < 0.38) {
@@ -2361,12 +2718,15 @@ export function stepPhysicsAndRoam(delta: number) {
       // Nếu đang chạy ONNX thật thì cộng thêm phần trượt quán tính/tên lửa ngoài bước chân roller.onnx!
       const boostBlend = isRealRlWalking ? 0.68 : 1.0;
       appState.posX += gRes.dxPx * boostBlend;
-    } else {
-      // Gió mạnh trên sàn trơn cũng có thể đẩy trượt nhẹ khi đi bộ
-      const groundWind = computeAmbientScreenWindDrift(delta, false, appState.attachedWindowHwnd !== null);
-      if (Math.abs(groundWind.groundSlideDxPx) > 0.02) {
-        appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + groundWind.groundSlideDxPx));
-      }
+    }
+    // Tầng 1-2: Trượt gió trên sàn trơn / Patin + hiệu ứng cản/đẩy ngược-xuôi chiều đi khi ONNX đang bước!
+    if (Math.abs(groundWind.groundSlideDxPx) > 0.02) {
+      appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + groundWind.groundSlideDxPx));
+    } else if (isRealRlWalking && Math.abs(groundWind.walkSpeedScale - 1.0) > 0.04) {
+      appState.posX = Math.max(
+        wallLeft,
+        Math.min(wallRight, appState.posX + appState.walkDir * (groundWind.walkSpeedScale - 1.0) * 1.45)
+      );
     }
     const gSc = appState.modelScale || 1;
     if (gRes.exhaustActive && Math.random() < delta * 28) {
@@ -2405,34 +2765,21 @@ export function stepPhysicsAndRoam(delta: number) {
         const leftLedge = targetWin.x;
         const rightLedge = targetWin.x + targetWin.width;
 
-        // Đi hết thanh ngang (ra khỏi phạm vi vật lý mép cửa sổ) -> bước hụt và rơi tự do
-        if (appState.posX < leftLedge - 6 || appState.posX > rightLedge + 6) {
-          setIgnoreWindowCollision(targetWin.hwnd, 1.5);
-          appState.attachedWindowHwnd = null;
-          appState.attachedLedgeOffsetY = 0;
-          appState.velX = appState.walkDir * 3.2;
-          appState.velY = 1.2;
-          appState.setState('FALLING');
-          appState.setExpression('surprised', 2.8);
-          spawnParticles(appState.posX, appState.posY - 35, 10, 0xf87171);
-          speak(`Úi úi! Đi hết thanh ngang cửa sổ "${targetWin.title.slice(0, 18)}" bị hụt chân rơi xuống rồi!`);
+        // Đi hết thanh ngang (ra khỏi phạm vi vật lý mép cửa sổ) -> trượt chân & tự vẫy cánh / bung dù đáp êm!
+        if (appState.posX < leftLedge - 4 || appState.posX > rightLedge + 4) {
+          triggerWindowEdgeSlip(targetWin, appState.walkDir * 3.2, 'walk');
         } else {
           const expectedY = targetWin.y + appState.attachedLedgeOffsetY;
-          if (expectedY > appState.posY + 3) {
-            // Cửa sổ bị kéo tụt xuống dưới -> hụt chân rơi tự do xuống cửa sổ bên dưới
-            appState.attachedWindowHwnd = null;
-            appState.attachedLedgeOffsetY = 0;
-            appState.velY = 1.6;
-            appState.setState('FALLING');
-            appState.setExpression('surprised', 1.8);
+          if (expectedY > appState.posY + 4) {
+            // Cửa sổ bị kéo tụt xuống dưới -> hụt chân & tự bung cánh / dù đáp êm
+            triggerWindowEdgeSlip(targetWin, appState.walkDir * 1.4, 'moved');
           } else {
             appState.attachedOffsetX = appState.posX - targetWin.x;
             appState.posY = expectedY;
           }
         }
       } else {
-        appState.attachedWindowHwnd = null;
-        appState.setState('FALLING');
+        triggerWindowEdgeSlip(null, appState.walkDir * 1.2, 'moved');
       }
     } else {
       if (appState.posX <= wallLeft) {
@@ -2450,14 +2797,50 @@ export function stepPhysicsAndRoam(delta: number) {
       appState.setState(appState.attachedWindowHwnd !== null ? 'SITTING_WINDOW' : 'IDLE');
     }
   } else if (appState.state === 'IDLE' || appState.state === 'SITTING_WINDOW') {
-    // Gió 4 hướng vật lý tác động ngay cả khi đứng yên: gió mạnh thắng ma sát sàn trơn / patin sẽ đẩy trượt nhẹ
-    const idleWind = computeAmbientScreenWindDrift(delta, false, appState.attachedWindowHwnd !== null);
+    // Gió 3 tầng đã kiểm nghiệm từ physics_core_3d:
+    // - Tầng 2: gió thắng ma sát sàn trơn / patin sẽ đẩy trượt thật
+    // - Tầng 3: đang bung Dù/Cánh gặp gió giật bão có thể nhấc nhẹ khỏi sàn lướt theo gió!
+    const onWinIdle = appState.attachedWindowHwnd !== null;
+    const idleWind = computeAmbientScreenWindDrift(delta, false, onWinIdle);
+    {
+      const summary = computeActivePhysicsSummary(onWinIdle);
+      const ldWind = getLiveAccessoryDynamics();
+      const dirSign = appState.walkDir >= 0 ? 1 : -1;
+      setMicroDuckAmbientWind({
+        forceForwardN: ldWind.forceWindXN * dirSign,
+        forceLateralN: 0,
+        forceVerticalN: ldWind.forceWindZN * 0.35,
+        surfaceMu: summary.surfaceMu,
+        windTier: idleWind.windTier,
+      });
+    }
+    if (idleWind.gustLiftOffVyPxPerFrame < -1.2 && appState.getAirGlideAccessory() !== null) {
+      appState.attachedWindowHwnd = null;
+      appState.attachedLedgeOffsetY = 0;
+      appState.velY = idleWind.gustLiftOffVyPxPerFrame;
+      appState.velX = Math.sign(getLiveAccessoryDynamics().forceWindXN || 1) * 2.8;
+      appState.setState('PARACHUTING');
+      appState.setExpression('surprised', 2.4);
+      speak('[GIÓ BÃO TẦNG 3] Gió giật mạnh thổi bung dù/cánh nhấc bổng khỏi sàn rồi!');
+      return;
+    }
     if (Math.abs(idleWind.groundSlideDxPx) > 0.02) {
       if (appState.attachedWindowHwnd !== null) {
         const win = appState.openWindows.find((w) => w.hwnd === appState.attachedWindowHwnd);
         if (win) {
-          appState.posX = Math.max(win.x + 18, Math.min(win.x + win.width - 18, appState.posX + idleWind.groundSlideDxPx));
+          const nextWinX = appState.posX + idleWind.groundSlideDxPx;
+          if (nextWinX < win.x - 2 || nextWinX > win.x + win.width + 2) {
+            appState.posX = nextWinX;
+            const slideVx = Math.max(-5.5, Math.min(5.5, (idleWind.groundSlideDxPx / Math.max(0.008, delta)) / 60));
+            appState.walkDir = slideVx >= 0 ? 1 : -1;
+            triggerWindowEdgeSlip(win, slideVx, 'wind');
+            return;
+          }
+          appState.posX = nextWinX;
           appState.attachedOffsetX = appState.posX - win.x;
+        } else {
+          triggerWindowEdgeSlip(null, 0, 'moved');
+          return;
         }
       } else {
         appState.posX = Math.max(wallLeft, Math.min(wallRight, appState.posX + idleWind.groundSlideDxPx));

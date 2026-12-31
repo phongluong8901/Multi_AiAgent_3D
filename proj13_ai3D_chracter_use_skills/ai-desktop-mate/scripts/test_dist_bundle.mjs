@@ -206,6 +206,7 @@ with sync_playwright() as p:
         }});
         window.__TAURI_INTERNALS__ = {
           invoke: async (cmd, args) => {
+            if (cmd === 'check_hardware' && window.testHardware) return window.testHardware;
             if (cmd === 'skyduck_launch') {
               window.skyDuckLaunches = (window.skyDuckLaunches || 0) + 1;
               return 'SkyDuck test';
@@ -315,6 +316,51 @@ with sync_playwright() as p:
     page.wait_for_function("document.querySelector('#btn-act-air-swim').textContent === 'Hạ cánh'", timeout=5000)
     page.evaluate("document.querySelector('#btn-act-air-swim').click()")
     page.wait_for_function("document.querySelector('#btn-act-air-swim').textContent === 'Bay chậm tự động'", timeout=5000)
+    wind = page.locator('#btn-fx-vis-wind')
+    assert wind.count() == 1
+    for enabled in (False, True):
+        wind.evaluate("el => el.click()")
+        assert wind.get_attribute('aria-pressed') == str(enabled).lower()
+        assert page.evaluate("localStorage.getItem('mate_vis_wind_streams')") == ('1' if enabled else '0')
+        assert wind.locator('.fx-vis-state').text_content() == ('BẬT' if enabled else 'TẮT')
+        if page.locator('#cf-wind-live-badge').count():
+            expected = 'Lực gió 25%' if enabled else 'Đã tắt lực gió'
+            assert expected in page.locator('#cf-wind-live-badge').text_content()
+    # Trigger a real threshold check in the compact chat without accessing host telemetry.
+    notice = bubble.locator('.resource-notice')
+    draft = page.locator('#bubble-input')
+    for both in (False, True):
+        page.evaluate("""both => {
+            window.testHardware = {cpu_name:'CPU', gpu_name:'GPU', cpu_load_pct:both ? 100 : 2,
+              ram_used_gb:15, ram_total_gb:16, ram_used_pct:93.75, disk_free_gb:24, disk_total_gb:128};
+            document.body.classList.toggle('app-theme-dark', !both);
+            document.body.classList.toggle('app-theme-light', both);
+            const draft = document.querySelector('#bubble-input');
+            draft.value = both ? 'Tin đang soạn' : '';
+            draft.dispatchEvent(new Event('input'));
+            const limit = document.querySelector('#input-alert-ram');
+            limit.value = '15';
+            limit.dispatchEvent(new Event('change'));
+        }""", both)
+        notice.wait_for(state='visible', timeout=5000)
+        assert notice.locator('div').count() == (2 if both else 1)
+        assert '15.0 GB' in notice.inner_text() and 'Ngưỡng 15 GB' in notice.inner_text()
+        assert 'Cảnh báo tài nguyên' not in page.locator('#bubble-content').inner_text()
+        assert draft.input_value() == ('Tin đang soạn' if both else '')
+        assert bubble.evaluate("""el => {
+            const card = el.querySelector('.bubble-dialogue-card');
+            const actions = el.querySelector('#suggestion-actions');
+            const buttons = el.querySelector('#btn-sug-accept').getBoundingClientRect();
+            return card.scrollHeight <= card.clientHeight + 1 && actions.scrollWidth <= actions.clientWidth + 1 &&
+              el.querySelector('.resource-notice').getBoundingClientRect().bottom <= buttons.top &&
+              buttons.bottom <= el.querySelector('.bubble-input-row').getBoundingClientRect().top;
+        }""")
+        if os.environ.get('NOTICE_SCREENSHOT'):
+            bubble.screenshot(path=os.environ['NOTICE_SCREENSHOT'] + ('-both.png' if both else '-ram.png'), animations='disabled', timeout=5000)
+        page.locator('#btn-sug-accept' if both else '#btn-sug-dismiss').click(timeout=5000)
+        assert not notice.count() and not page.locator('#suggestion-actions').is_visible()
+        assert draft.input_value() == ('Tin đang soạn' if both else '')
+    assert page.locator('#card-alerts').is_visible()
     browser.close()
 print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
 `;
@@ -343,8 +389,9 @@ print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
   console.log('[PASS] #7 Skill editor, MCP source filter, return and Escape');
   console.log('[PASS] #8 Local weekday answer and Copy log, 0 model calls, handler ms:', parsed.info.clock_ms);
   console.log('[PASS] #9 OCR cancellation and scan restore the launcher with compact chat closed');
-  console.log('[PASS] #10 SkyDuck beside rocket on main dock, both launch buttons and desktop flight controls');
-  console.log('\n=== DIST RELEASE GATE: 10/10 PASSED ===');
+  console.log('[PASS] #10 SkyDuck beside rocket, both launch buttons, desktop flight and wind toggle');
+  console.log('[PASS] #11 RAM and CPU alert layout, draft preservation, dismiss and details');
+  console.log('\n=== DIST RELEASE GATE: 11/11 PASSED ===');
 } finally {
   server.close();
 }

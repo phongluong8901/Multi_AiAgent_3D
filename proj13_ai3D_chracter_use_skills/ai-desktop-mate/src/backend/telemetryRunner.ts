@@ -28,9 +28,11 @@ import {
 } from '../characters/accessories3d';
 import {
   hideSuggestionButtons,
+  showResourceAlert,
   showSuggestionButtons,
   showTelemetrySection,
 } from '../frontend/ui';
+import type { ResourceReading } from '../frontend/components/speechBubble';
 
 export interface TelemetryRunnerDeps {
   speak: (msg: string) => void;
@@ -399,16 +401,16 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
   function triggerHardwareAlertUi(hw: HardwareInfo) {
     const cpuLimit = deps.getCpuAlertPct();
     const ramLimit = deps.getRamAlertGb();
-    const reasons: string[] = [];
+    const readings: ResourceReading[] = [];
     if (hw.cpu_load_pct >= cpuLimit) {
-      reasons.push(`CPU ${hw.cpu_load_pct.toFixed(0)}% (ngưỡng >${cpuLimit}%)`);
+      readings.push({ name: 'CPU', value: `${hw.cpu_load_pct.toFixed(0)}%`, limit: `${cpuLimit}%` });
     }
     if (hw.ram_used_gb >= ramLimit) {
-      reasons.push(`RAM ${hw.ram_used_gb.toFixed(1)} GB (ngưỡng >${ramLimit} GB)`);
+      readings.push({ name: 'RAM', value: `${hw.ram_used_gb.toFixed(1)} GB`, limit: `${ramLimit} GB` });
     }
-    if (reasons.length === 0) return;
+    if (readings.length === 0) return;
 
-    const alertText = reasons.join(', ');
+    const alertText = readings.map(({ name, value, limit }) => `${name} ${value} (ngưỡng ${limit})`).join(', ');
     const bubbleEl = document.getElementById('speech-bubble');
     if (bubbleEl && !appState.isBubbleVisible) {
       bubbleEl.style.display = 'flex';
@@ -423,8 +425,7 @@ export function createTelemetryRunner(deps: TelemetryRunnerDeps) {
     fireAnimationTrigger('event', 'hw_high_alert', 'enter');
     playAlertBeep(appState.posX);
     pushDashboardAlert(`CẢNH BÁO: ${alertText}`);
-    deps.speak(`[CẢNH BÁO TÀI NGUYÊN] ${alertText}! Bấm "Chi tiết" để mở bảng theo dõi.`);
-    offerDashboardDetail('alert');
+    showResourceAlert(readings, `Cảnh báo tài nguyên. ${alertText}. Bấm Chi tiết để mở bảng theo dõi.`);
   }
 
   async function checkHardwareAlertNow() {

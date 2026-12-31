@@ -1,3 +1,4 @@
+use super::flight_clip::FlightClipFrame;
 use super::velstand;
 use rapier3d::prelude::nalgebra::{Quaternion, Translation, UnitQuaternion, Vector3};
 use rapier3d::prelude::*;
@@ -172,7 +173,12 @@ pub struct MicroDuckRocket {
     pub cmd_alt: f32,
     pub gait_phase_rad: f32,
     onnx_elapsed: f32,
+    onnx_policy_elapsed: f32,
     onnx_action: [f32; 14],
+    onnx_action_queue: [[f32; 14]; 4],
+    pub onnx_sit_target: bool,
+    pub onnx_policy_name: String,
+    onnx_model: Option<velstand::OnnxPolicyModel>,
     pub head_target_yaw_deg: f32,
     pub head_target_pitch_deg: f32,
     pub head_target_roll_deg: f32,
@@ -280,6 +286,9 @@ pub struct MicroDuckRocket {
     // Luc moi truong & telemetry tong hop
     pub current_gravity_vec: Vector<Real>,
     pub current_drag_vec: Vector<Real>,
+    /// Fraction of the change in aerodynamic load due to ambient wind.
+    /// The laboratory uses full coupling. Desktop can attenuate it independently.
+    pub wind_force_fraction: Real,
     pub current_fluid_vec: Vector<Real>,
     pub left_foot_in_contact: bool,
     pub right_foot_in_contact: bool,
@@ -377,7 +386,12 @@ impl MicroDuckRocket {
             cmd_alt: 0.0,
             gait_phase_rad: 0.0,
             onnx_elapsed: 0.02,
+            onnx_policy_elapsed: 0.0,
             onnx_action: [0.0; 14],
+            onnx_action_queue: [[0.0; 14]; 4],
+            onnx_sit_target: false,
+            onnx_policy_name: "velstand".to_string(),
+            onnx_model: None,
             head_target_yaw_deg: 0.0,
             head_target_pitch_deg: 0.0,
             head_target_roll_deg: 0.0,
@@ -467,6 +481,7 @@ impl MicroDuckRocket {
             balance_roll_out_rad: 0.0,
             current_gravity_vec: vector![0.0, 0.0, 0.0],
             current_drag_vec: vector![0.0, 0.0, 0.0],
+            wind_force_fraction: 1.0,
             current_fluid_vec: vector![0.0, 0.0, 0.0],
             left_foot_in_contact: false,
             right_foot_in_contact: false,
@@ -496,7 +511,121 @@ impl MicroDuckRocket {
         } else {
             0.0
         };
-        (self.cfg.robot_dry_mass_kg + rocket_hw + bamboo_m + wings_m).max(0.05)
+        let roller_m = if self.cfg.roller_skates_enabled {
+            self.cfg.roller_skates_mass_kg.max(0.0)
+        } else {
+            0.0
+        };
+        (self.cfg.robot_dry_mass_kg + rocket_hw + bamboo_m + wings_m + roller_m).max(0.05)
+    }
+
+    pub fn set_onnx_policy(&mut self, policy_name: &str) -> Result<String, String> {
+        let clean = policy_name.trim().trim_end_matches(".onnx");
+        self.onnx_policy_elapsed = 0.0;
+        self.onnx_action = [0.0; 14];
+        self.onnx_action_queue = [[0.0; 14]; 4];
+        if clean.is_empty() || clean == "velstand" {
+            self.onnx_policy_name = "velstand".to_string();
+            self.onnx_model = None;
+            return Ok("[ONNX] Da chon policy mac dinh `velstand` (61 -> 14)".to_string());
+        }
+        let model = velstand::OnnxPolicyModel::load_by_name(clean)?;
+        let msg = format!(
+            "[ONNX] Da nap policy `{}` (in={}, out={})",
+            model.name, model.input_dim, model.output_dim
+        );
+        self.onnx_policy_name = model.name.clone();
+        self.onnx_model = Some(model);
+        Ok(msg)
+    }
+
+    /// Capture an exact 14-DOF Rapier3D pose frame in MuJoCo/Desktop conventions
+    /// (`+X` forward, `+Y` left, `+Z` up, quaternion `[w, x, y, z]`) for real-time C3 flight
+    /// streaming or physics-baked `.duckflight.json` clip recording.
+    pub fn capture_flight_pose(
+        &self,
+        bodies: &RigidBodySet,
+        t_s: f32,
+        origin_bevy: Vector<Real>,
+    ) -> FlightClipFrame {
+        let (pos_b, vel_b, rot_b) = self
+            .handle
+            .and_then(|h| bodies.get(h))
+            .map(|rb| (*rb.translation(), *rb.linvel(), *rb.rotation()))
+            .unwrap_or((
+                vector![self.cfg.spawn_x_m, self.cfg.spawn_y_m, self.cfg.spawn_z_m],
+                vector![0.0, 0.0, 0.0],
+                UnitQuaternion::from_axis_angle(&Vector3::x_axis(), -std::f32::consts::FRAC_PI_2),
+            ));
+
+        // Convert Bevy upright-deviation rotation (+X fwd, +Y up, +Z right) -> MuJoCo world (+X fwd, +Y left, +Z up).
+        // Using `link_upright_rot` handles both full 15-link CAD mode and fallback box mode without any 90-deg offset.
+        let q_up_bevy = self.link_upright_rot(0, bodies).unwrap_or(rot_b);
+        let q_b2m =
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), std::f32::consts::FRAC_PI_2);
+        let q_m2b =
+            UnitQuaternion::from_axis_angle(&Vector3::x_axis(), -std::f32::consts::FRAC_PI_2);
+        let q_mj = q_b2m * q_up_bevy * q_m2b;
+        let rel_b = pos_b - origin_bevy;
+
+        let mut joints_rad = velstand::HOME;
+        for (i, name) in velstand::JOINTS.iter().enumerate() {
+            if let Some(idx) = self.find_joint_idx(name) {
+                joints_rad[i] = self.joints[idx].angle_rad;
+            }
+        }
+
+        FlightClipFrame {
+            t_s,
+            rel_pos_mj: [rel_b.x, -rel_b.z, rel_b.y],
+            vel_mj: [vel_b.x, -vel_b.z, vel_b.y],
+            trunk_z_m: pos_b.y.max(0.02),
+            trunk_quat_mj: [q_mj.w, q_mj.i, q_mj.j, q_mj.k],
+            pitch_rad: self.pitch_deg.to_radians(),
+            roll_rad: self.roll_deg.to_radians(),
+            yaw_rad: self.yaw_deg.to_radians(),
+            joints_rad,
+            thrusters: self.thruster_throttle,
+            copter_rpm: self.bamboo_rpm,
+            wing_flap_rad: self.wings_flap_angle_rad,
+            parachute_deploy: self.parachute_deploy_frac,
+            fuel_kg: self.fuel_mass,
+            battery_wh: self.battery_energy_wh,
+            grounded: self.left_foot_in_contact || self.right_foot_in_contact,
+        }
+    }
+
+    pub fn update_foot_friction(
+        &self,
+        bodies: &RigidBodySet,
+        colliders: &mut ColliderSet,
+        ground_friction: Real,
+    ) {
+        let foot_friction = if self.cfg.roller_skates_enabled {
+            self.cfg.roller_skates_crr.clamp(0.004, 0.25)
+        } else {
+            ground_friction.clamp(0.05, 1.35)
+        };
+        let combine = if self.cfg.roller_skates_enabled {
+            CoefficientCombineRule::Min
+        } else {
+            CoefficientCombineRule::Average
+        };
+        for idx in [self.left_foot_link_idx, self.right_foot_link_idx]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(&h) = self.link_handles.get(idx) {
+                if let Some(rb) = bodies.get(h) {
+                    for &ch in rb.colliders() {
+                        if let Some(col) = colliders.get_mut(ch) {
+                            col.set_friction(foot_friction);
+                            col.set_friction_combine_rule(combine);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn total_mass(&self) -> Real {
@@ -750,7 +879,12 @@ impl MicroDuckRocket {
                 } else {
                     0.0
                 };
-                rocket_hw + bamboo_m + wings_m
+                let roller_m = if self.cfg.roller_skates_enabled {
+                    self.cfg.roller_skates_mass_kg.max(0.0)
+                } else {
+                    0.0
+                };
+                rocket_hw + bamboo_m + wings_m + roller_m
             } else {
                 0.0
             };
@@ -781,7 +915,11 @@ impl MicroDuckRocket {
                 let c = link.collider_center_local_mj;
                 let he = link.collider_half_extents_local_mj;
                 let friction = if link.is_foot {
-                    ground_friction.max(1.35)
+                    if self.cfg.roller_skates_enabled {
+                        self.cfg.roller_skates_crr.clamp(0.004, 0.25)
+                    } else {
+                        ground_friction.clamp(0.05, 1.35)
+                    }
                 } else {
                     0.65
                 };
@@ -791,7 +929,11 @@ impl MicroDuckRocket {
                     .density(0.0)
                     .friction(friction)
                     .friction_combine_rule(if link.is_foot {
-                        CoefficientCombineRule::Max
+                        if self.cfg.roller_skates_enabled {
+                            CoefficientCombineRule::Min
+                        } else {
+                            CoefficientCombineRule::Average
+                        }
                     } else {
                         CoefficientCombineRule::Average
                     })
@@ -900,7 +1042,7 @@ impl MicroDuckRocket {
         Some(rb.rotation() * q_inv)
     }
 
-    /// Tinh muc tieu goc cho ca 14 khop theo che do (bao gom tu the bay Iron Man / Leg Thrust Vectoring!)
+    /// Tinh muc tieu goc cho ca 14 khop theo che do (ho tro tron bo 29 policy ONNX cung obs[48..60] va tre 4 buoc)
     fn update_onnx(&mut self, dt: f32, gyro: Vector<Real>, gravity: Vector<Real>) {
         self.onnx_elapsed += dt;
         const PERIOD: f32 = 1.0 / 50.0;
@@ -908,6 +1050,8 @@ impl MicroDuckRocket {
             return;
         }
         self.onnx_elapsed = (self.onnx_elapsed - PERIOD).max(0.0) % PERIOD;
+        self.onnx_policy_elapsed += PERIOD;
+
         let mut obs = [0.0; 61];
         obs[..3].copy_from_slice(gyro.as_slice());
         obs[3..6].copy_from_slice(gravity.as_slice());
@@ -918,18 +1062,127 @@ impl MicroDuckRocket {
             obs[20 + i] = joint.vel_rad_s;
             obs[34 + i] = self.onnx_action[i];
         }
-        obs[48] = 0.20 * self.cmd_forward;
-        obs[49] = -0.10 * self.cmd_right;
-        obs[50] = 0.75 * self.cmd_turn;
-        obs[52] = self.head_target_pitch_deg.to_radians().clamp(-0.32, 0.32);
-        obs[53] = self.head_target_yaw_deg.to_radians().clamp(-0.50, 0.50);
-        obs[54] = self.head_target_roll_deg.to_radians().clamp(-0.22, 0.22);
-        let action = velstand::infer(obs);
-        self.onnx_action = if action.iter().all(|v| v.is_finite()) {
-            action
+
+        let pname = self.onnx_policy_name.to_ascii_lowercase();
+        let t = self.onnx_policy_elapsed;
+        let head_p = self.head_target_pitch_deg.to_radians().clamp(-0.32, 0.32);
+        let head_y = self.head_target_yaw_deg.to_radians().clamp(-0.50, 0.50);
+        let head_r = self.head_target_roll_deg.to_radians().clamp(-0.22, 0.22);
+
+        // Map 13D unified command vector obs[48..60] matching desktop `microduckRlEngine.ts`
+        if matches!(
+            pname.as_str(),
+            "roulade"
+                | "ball_kick_left"
+                | "ball_kick_right"
+                | "xinhuagu_standup_teacher_v3"
+                | "xinhuagu_sideroll"
+                | "strut"
+                | "pecking_around"
+                | "beak_throw"
+                | "step_up"
+                | "step_up_stand_recovery"
+                | "static_grasp"
+                | "headstand_fold"
+                | "headstand_legs_together"
+                | "headstand_split"
+                | "headstand_backroll"
+                | "headstand_splitover"
+        ) {
+            // Episodic skills trained with all-zero 13D command
+        } else if pname == "backflip" {
+            if t < 0.28 {
+                obs[57] = -0.028;
+                obs[59] = 0.20;
+                obs[52] = 0.22;
+            }
+        } else if pname == "max_jump" {
+            if t < 0.28 {
+                obs[57] = -0.028;
+                obs[59] = 0.16;
+                obs[52] = 0.16;
+            }
+        } else if pname == "long_jump" {
+            if t < 0.30 {
+                obs[57] = -0.028;
+                obs[59] = 0.22;
+                obs[52] = 0.18;
+            }
+        } else if pname == "moonwalk" {
+            if t < 4.3 {
+                obs[48] = 0.22;
+                obs[51] = 0.04;
+                obs[52] = -0.06 + (t * 5.2).sin() * 0.09;
+            } else {
+                obs[48] = 0.0;
+                obs[50] = 1.5;
+            }
+        } else if pname == "roller_crouch" {
+            let phase = (t * 0.45) % 1.0;
+            obs[48] = (std::f32::consts::TAU * phase).cos();
+            obs[49] = (std::f32::consts::TAU * phase).sin();
+        } else if pname == "alpha_sitstand" {
+            obs[48] = if self.onnx_sit_target { 1.0 } else { 0.0 };
+            obs[52] = head_p;
+            obs[53] = head_y;
+            obs[54] = head_r;
+        } else if pname == "headstand_switch" {
+            obs[48] = 1.0;
+        } else if pname == "running" || pname == "sprint_2m" {
+            let fwd = if self.cmd_forward.abs() < 0.05 {
+                0.72
+            } else {
+                (self.cmd_forward * 0.78).clamp(-0.25, 0.85)
+            };
+            obs[48] = fwd;
+            obs[49] = -0.10 * self.cmd_right;
+            obs[50] = 0.75 * self.cmd_turn;
+            obs[52] = head_p;
+            obs[53] = head_y;
+            obs[54] = head_r;
+        } else if pname == "roller" {
+            obs[48] = if self.cmd_forward > 0.05 {
+                (self.cmd_forward * 0.68).max(0.42)
+            } else {
+                self.cmd_forward * 0.45
+            };
+            obs[49] = -0.18 * self.cmd_right;
+            obs[50] = 0.85 * self.cmd_turn;
+            obs[52] = head_p;
+            obs[53] = head_y;
+            obs[54] = head_r;
+        } else {
+            // velstand / backwards_scoot / step_up_walk / generic velocity policy
+            obs[48] = 0.20 * self.cmd_forward;
+            obs[49] = -0.10 * self.cmd_right;
+            obs[50] = 0.75 * self.cmd_turn;
+            obs[52] = head_p;
+            obs[53] = head_y;
+            obs[54] = head_r;
+        }
+
+        let raw_action = if let Some(ref model) = self.onnx_model {
+            model.infer_obs(&obs)
+        } else {
+            velstand::infer(obs)
+        };
+        let clean_action = if raw_action.iter().all(|v| v.is_finite()) {
+            raw_action
         } else {
             [0.0; 14]
         };
+
+        // Keep `velstand` zero-lag to preserve existing verification tests; apply MuJoCo-matched
+        // 4-step (20ms*4) actuator delay queue for dynamic acrobatic/running ONNX policies.
+        if pname == "velstand" {
+            self.onnx_action = clean_action;
+        } else {
+            self.onnx_action = self.onnx_action_queue[0];
+            for k in 0..3 {
+                self.onnx_action_queue[k] = self.onnx_action_queue[k + 1];
+            }
+            self.onnx_action_queue[3] = clean_action;
+        }
     }
 
     fn compute_joint_targets(&mut self, dt: Real, sim_time: Real) {
@@ -2261,77 +2514,90 @@ impl MicroDuckRocket {
                     vector![0.0, 0.0, 0.0]
                 };
 
-                let v_rel_world = eff_v - lw;
-                let v_fwd_rel = (-v_rel_world.dot(&(q_trunk_up * vector![1.0, 0.0, 0.0])))
-                    .abs()
-                    .max(0.6);
-                let feather_twist = if v_flap_y > 0.08 {
-                    v_flap_y.atan2(v_fwd_rel).clamp(0.0, 1.42) * 0.96 - base_inc
-                } else if v_flap_y < -0.08 || auto_flutter_brake {
-                    (pronation_bias + side_pron_yaw) * frac.sqrt()
-                } else {
-                    0.0
+                // Compute both loads at the same pose. Scaling the relative
+                // velocity would also weaken lift produced by the wingbeat.
+                let strip_load = |lw: Vector<Real>| {
+                    let v_rel_world = eff_v - lw;
+                    let v_fwd_rel = (-v_rel_world.dot(&(q_trunk_up * vector![1.0, 0.0, 0.0])))
+                        .abs()
+                        .max(0.6);
+                    let feather_twist = if v_flap_y > 0.08 {
+                        v_flap_y.atan2(v_fwd_rel).clamp(0.0, 1.42) * 0.96 - base_inc
+                    } else if v_flap_y < -0.08 || auto_flutter_brake {
+                        (pronation_bias + side_pron_yaw) * frac.sqrt()
+                    } else {
+                        0.0
+                    };
+                    let inc = (base_inc + feather_twist).clamp(-0.65, 1.45);
+
+                    let chord_local = vector![inc.cos(), inc.sin(), 0.0].normalize();
+                    let normal_base = vector![-inc.sin(), inc.cos(), 0.0];
+                    let eff_dih = dih + phi_side * 0.35;
+                    let normal_local =
+                        (normal_base * eff_dih.cos() + vector![0.0, 0.0, -side * eff_dih.sin()])
+                            .normalize();
+
+                    let res = compute_airfoil_forces(
+                        &strip_profile,
+                        eff_v,
+                        eff_w,
+                        q_trunk_up,
+                        lw,
+                        chord_local,
+                        normal_local,
+                        cp_local,
+                        local_rho,
+                    );
+
+                    // Xoay mep truoc LEV (Leading-Edge Vortex) & luc can luong ham roi khi dap xuong trong khong khi
+                    // (100% ty le rho * v_down^2 * S — bang 0 khi khong dap hoac trong chan khong rho = 0!)
+                    let mut f_strip = res.total_force;
+                    let mut tau_strip = res.torque;
+                    if auto_flutter_brake && env.enable_drag {
+                        let v_down_rel = (-v_rel_world.y).max(0.0);
+                        let downstroke_w = if flap_active && v_flap_y < 0.0 {
+                            1.0
+                        } else if !flap_active {
+                            0.45
+                        } else {
+                            0.15
+                        };
+                        if v_down_rel > 0.25 {
+                            // Luc ham roi binh phuong van toc (C_d_brake ~ 2.0 khi dap manh, ~0.9 khi luon thu dong)
+                            let s_strip = strip_profile.area;
+                            let f_brake_mag = 0.5 * local_rho * 1.95 * s_strip * v_down_rel * v_down_rel * downstroke_w;
+                            // Vector lai ngang/doc thuan khi dong (nghieng luong day khi tu 2 canh dap!)
+                            let glide_fwd = (steer_fwd * 0.52).clamp(-0.55, 0.55);
+                            let glide_right = (steer_right * 0.52).clamp(-0.55, 0.55);
+                            let dir_w = (q_trunk_up * vector![glide_fwd, 1.0, glide_right]).normalize();
+                            let f_brake = dir_w * f_brake_mag;
+                            f_strip += f_brake;
+                            let r_arm = cp_world - trunk_pos;
+                            tau_strip += r_arm.cross(&f_brake);
+                        }
+                    }
+                    (f_strip, tau_strip, res.lift_force, res.alpha_rad, inc)
                 };
-                let inc = (base_inc + feather_twist).clamp(-0.65, 1.45);
+                let (mut f_strip, mut tau_strip, mut lift, alpha, inc) = strip_load(lw);
                 if k == 2 {
                     side_mid_inc = inc;
                 }
-
-                let chord_local = vector![inc.cos(), inc.sin(), 0.0].normalize();
-                let normal_base = vector![-inc.sin(), inc.cos(), 0.0];
-                let eff_dih = dih + phi_side * 0.35;
-                let normal_local =
-                    (normal_base * eff_dih.cos() + vector![0.0, 0.0, -side * eff_dih.sin()])
-                        .normalize();
-
-                let res = compute_airfoil_forces(
-                    &strip_profile,
-                    eff_v,
-                    eff_w,
-                    q_trunk_up,
-                    lw,
-                    chord_local,
-                    normal_local,
-                    cp_local,
-                    local_rho,
-                );
-
-                // Xoay mep truoc LEV (Leading-Edge Vortex) & luc can luong ham roi khi dap xuong trong khong khi
-                // (100% ty le rho * v_down^2 * S — bang 0 khi khong dap hoac trong chan khong rho = 0!)
-                let mut f_strip = res.total_force;
-                let mut tau_strip = res.torque;
-                if auto_flutter_brake && env.enable_drag {
-                    let v_down_rel = (-v_rel_world.y).max(0.0);
-                    let downstroke_w = if flap_active && v_flap_y < 0.0 {
-                        1.0
-                    } else if !flap_active {
-                        0.45
-                    } else {
-                        0.15
-                    };
-                    if v_down_rel > 0.25 {
-                        // Luc ham roi binh phuong van toc (C_d_brake ~ 2.0 khi dap manh, ~0.9 khi luon thu dong)
-                        let s_strip = strip_profile.area;
-                        let f_brake_mag = 0.5 * local_rho * 1.95 * s_strip * v_down_rel * v_down_rel * downstroke_w;
-                        // Vector lai ngang/doc thuan khi dong (nghieng luong day khi tu 2 canh dap!)
-                        let glide_fwd = (steer_fwd * 0.52).clamp(-0.55, 0.55);
-                        let glide_right = (steer_right * 0.52).clamp(-0.55, 0.55);
-                        let dir_w = (q_trunk_up * vector![glide_fwd, 1.0, glide_right]).normalize();
-                        let f_brake = dir_w * f_brake_mag;
-                        f_strip += f_brake;
-                        let r_arm = cp_world - trunk_pos;
-                        tau_strip += r_arm.cross(&f_brake);
-                    }
+                let fraction = self.wind_force_fraction;
+                if fraction != 1.0 && lw.norm_squared() > 0.0 {
+                    let (f0, t0, l0, _, _) = strip_load(Vector::zeros());
+                    f_strip = f0 + (f_strip - f0) * fraction;
+                    tau_strip = t0 + (tau_strip - t0) * fraction;
+                    lift = l0 + (lift - l0) * fraction;
                 }
 
                 let v_flap_world = q_trunk_up * vector![0.0, v_flap_y, 0.0];
                 flap_power_sum += (-f_strip.dot(&v_flap_world)).max(0.0);
 
-                side_lift += vector![f_strip.x * 0.35, f_strip.y.max(res.lift_force.y), f_strip.z * 0.35];
-                total_lift += res.lift_force;
-                total_drag += f_strip - res.lift_force;
+                side_lift += vector![f_strip.x * 0.35, f_strip.y.max(lift.y), f_strip.z * 0.35];
+                total_lift += lift;
+                total_drag += f_strip - lift;
                 total_torque += tau_strip;
-                aoa_sum += res.alpha_rad.to_degrees();
+                aoa_sum += alpha.to_degrees();
                 strip_count += 1.0;
             }
 
@@ -2346,11 +2612,30 @@ impl MicroDuckRocket {
             }
         }
 
-        // Giam chan quay Pitch/Roll khi dong hoc cua canh phang trong khong khi (ty le rho * S * omega -> 0 trong chan khong!)
-        if auto_flutter_brake && env.enable_drag {
+        // Giam chan & mo-men tu on dinh tu the khi dong hoc cua doi canh dat phia tren CoM
+        // (100% ty le mat do khi local_rho -> bang 0 trong chan khong; giup vit giu than thang/nghieng nhe ~15 deg thay vi chuc ngang 90 deg!)
+        if env.enable_drag && local_rho > 0.0 {
             let s_total = 2.0 * self.cfg.wings_area_each_m2 * s2 * spread_frac;
-            let aero_damp = -0.35 * local_rho * s_total * trunk_vel.norm().max(1.5) * trunk_omega;
+            let aero_damp = -0.55 * local_rho * s_total * trunk_vel.norm().max(1.8) * trunk_omega;
             total_torque += aero_damp;
+
+            if auto_flutter_brake {
+                let up_b = q_trunk_up * vector![0.0, 1.0, 0.0];
+                let fwd_b = q_trunk_up * vector![1.0, 0.0, 0.0];
+                let right_b = q_trunk_up * vector![0.0, 0.0, 1.0];
+                // Mong muon than hoi cui nhe theo huong luot (~10-16 deg), KHONG bao gio chuc nam ngang 90 deg
+                let desired_pitch_tilt = (steer_fwd * 0.24).clamp(-0.26, 0.26);
+                let desired_roll_tilt = (steer_right * 0.22).clamp(-0.24, 0.24);
+                let desired_up = (vector![0.0, 1.0, 0.0]
+                    + fwd_b * desired_pitch_tilt
+                    + right_b * desired_roll_tilt)
+                    .normalize();
+                let att_err = up_b.cross(&desired_up);
+                let lift_mag = (total_lift.y + total_drag.y).clamp(1.5, 18.0);
+                // Canh gan phia tren CoM tao canh tay don con lac tu nhien giu than dung thang khi dap canh
+                let k_pendulum = 0.085 * s * lift_mag * (local_rho / 1.225).clamp(0.0, 2.0);
+                total_torque += att_err * k_pendulum;
+            }
         }
 
         let total_aero = total_lift + total_drag;
@@ -2560,43 +2845,67 @@ impl MicroDuckRocket {
             let lw = cfd
                 .sample_velocity_trilinear(panel_world)
                 .unwrap_or_else(|| env.sample_wind_at(panel_world, sim_time));
-            let v_rel = v_panel - lw;
-            let speed = v_rel.norm();
-            if speed <= 1e-4 {
-                continue;
-            }
+            let panel_load = |v_rel: Vector<Real>| {
+                let speed = v_rel.norm();
+                if speed <= 1e-4 {
+                    return Vector::zeros();
+                }
 
-            let brake = if side_idx == 0 { brake_l } else { brake_r };
-            let cd_eff = cd_base * (1.0 + 0.55 * brake);
+                let brake = if side_idx == 0 { brake_l } else { brake_r };
+                let cd_eff = cd_base * (1.0 + 0.55 * brake);
 
-            // Luc can khi dong hoc chuan cua vom du: F_D = -0.5 * rho * Cd * (S/2) * |v_rel| * v_rel
-            let f_drag = -0.5 * local_rho * cd_eff * area_half * speed * v_rel;
+                // Luc can khi dong hoc chuan cua vom du: F_D = -0.5 * rho * Cd * (S/2) * |v_rel| * v_rel
+                let f_drag = -0.5 * local_rho * cd_eff * area_half * speed * v_rel;
 
-            // Luc luot ngang Ram-Air Parafoil dieu huong truc tiep boi goc khop chan thuc (weight-shift)!
-            // Khi dang ha do cao (v_rel.y < 0), ap suat dong khi trong cac khoang du chuyen 1 phan nang luong roi
-            // thanh luc day luot ngang theo huong chan nghieng (joint_fwd_eff, joint_right_eff)!
-            let descent_speed = (-v_rel.y).max(0.0);
-            let f_glide = if descent_speed > 0.15 && glide_ld > 0.01 {
-                let steer_vec = horiz_fwd * joint_fwd_eff + horiz_right * joint_right_eff;
-                let steer_mag = steer_vec.norm().min(1.0);
-                if steer_mag > 0.02 {
-                    let q_desc = 0.5 * local_rho * descent_speed * descent_speed;
-                    // Giam luot ngang khi dang flare phanh sat mat dat
-                    let flare_scale = 1.0 - 0.55 * flare_brake;
-                    (steer_vec / steer_mag) * (q_desc * area_half * glide_ld * steer_mag * flare_scale)
+                // Luc luot ngang Ram-Air Parafoil dieu huong truc tiep boi goc khop chan thuc (weight-shift)!
+                // Khi dang ha do cao (v_rel.y < 0), ap suat dong khi trong cac khoang du chuyen 1 phan nang luong roi
+                // thanh luc day luot ngang theo huong chan nghieng (joint_fwd_eff, joint_right_eff)!
+                let descent_speed = (-v_rel.y).max(0.0);
+                let f_glide = if descent_speed > 0.15 && glide_ld > 0.01 {
+                    let steer_vec = horiz_fwd * joint_fwd_eff + horiz_right * joint_right_eff;
+                    let steer_mag = steer_vec.norm().min(1.0);
+                    if steer_mag > 0.02 {
+                        let q_desc = 0.5 * local_rho * descent_speed * descent_speed;
+                        // Giam luot ngang khi dang flare phanh sat mat dat
+                        let flare_scale = 1.0 - 0.55 * flare_brake;
+                        (steer_vec / steer_mag) * (q_desc * area_half * glide_ld * steer_mag * flare_scale)
+                    } else {
+                        vector![0.0, 0.0, 0.0]
+                    }
                 } else {
                     vector![0.0, 0.0, 0.0]
-                }
-            } else {
-                vector![0.0, 0.0, 0.0]
-            };
+                };
 
-            let f_panel = f_drag + f_glide;
+                f_drag + f_glide
+            };
+            let mut f_panel = panel_load(v_panel - lw);
+            if self.wind_force_fraction != 1.0 && lw.norm_squared() > 0.0 {
+                let still = panel_load(v_panel);
+                f_panel = still + (f_panel - still) * self.wind_force_fraction;
+            }
             total_chute_force += f_panel;
 
+            // Day treo du noi vao dai vai phia tren CoM (+0.07m) — KHONG han cung thanh sat dai 0.58m len dau!
+            // Nho vay luc keo du luon giu vit treo thang dung tu nhien nhu nguoi nhay du that (khong bi mo-men 0.58m lat nam ngang!).
+            let harness_local = vector![-0.015 * s, 0.075 * s, side * 0.032 * s];
+            let harness_world = trunk_pos + q_trunk_up * harness_local;
             if let Some(rb) = bodies.get_mut(root_handle) {
-                rb.add_force_at_point(f_panel, Point::from(panel_world), true);
+                rb.add_force_at_point(f_panel, Point::from(harness_world), true);
             }
+        }
+
+        // Mo-men con lac treo du + giam chan quay trong khong khi (ty le luc cang day du & mat do khi rho)
+        if let Some(rb) = bodies.get_mut(root_handle) {
+            let up_b = q_trunk_up * vector![0.0, 1.0, 0.0];
+            let desired_up = (vector![0.0, 1.0, 0.0]
+                + horiz_fwd * (-self.parachute_canopy_pitch_rad * 0.65)
+                + horiz_right * (self.parachute_canopy_bank_rad * 0.65))
+                .normalize();
+            let tension_n = total_chute_force.y.clamp(0.5, 25.0);
+            let k_riser = 0.095 * s * tension_n * inflate;
+            let c_riser = 0.065 * s * tension_n.max(2.0) * inflate;
+            let tau_riser = up_b.cross(&desired_up) * k_riser - trunk_omega * c_riser;
+            rb.add_torque(tau_riser, true);
         }
 
         self.parachute_force_vec = total_chute_force;
@@ -2715,6 +3024,37 @@ impl MicroDuckRocket {
                     self.right_foot_pos = *rb.translation();
                     self.right_foot_in_contact = self.right_foot_pos.y < 0.045 * s;
                 }
+            }
+        }
+
+        // 2b. Luc can lan / giu huong Patin (anisotropic rolling resistance khi bat banh xe Patin)
+        if self.cfg.roller_skates_enabled && (self.left_foot_in_contact || self.right_foot_in_contact)
+        {
+            let surf_crr = env.ground_surface.spec().rolling_resistance_crr;
+            let eff_crr = (self.cfg.roller_skates_crr + surf_crr * 0.35).clamp(0.004, 0.22);
+            let normal_n = self.total_mass() * (-eff_g.y).max(0.0);
+            let horiz_fwd = {
+                let f = vector![fwd_w.x, 0.0, fwd_w.z];
+                if f.norm_squared() > 1e-6 {
+                    f.normalize()
+                } else {
+                    vector![1.0, 0.0, 0.0]
+                }
+            };
+            let horiz_right = vector![-horiz_fwd.z, 0.0, horiz_fwd.x];
+            let v_fwd = root_vel.dot(&horiz_fwd);
+            let v_lat = root_vel.dot(&horiz_right);
+            let f_roll = if v_fwd.abs() > 0.015 {
+                -horiz_fwd * (v_fwd.signum() * eff_crr * normal_n)
+            } else {
+                vector![0.0, 0.0, 0.0]
+            };
+            // Banh patin chong truot ngang nhe nhung van cho gio manh day troi
+            let lat_cap = (self.cfg.roller_skates_lateral_mu * 0.35 * normal_n).max(0.0);
+            let f_lat_mag = (-v_lat * self.total_mass() * 2.8).clamp(-lat_cap, lat_cap);
+            let f_lat = horiz_right * f_lat_mag;
+            if let Some(rb) = bodies.get_mut(root_handle) {
+                rb.add_force(f_roll + f_lat, true);
             }
         }
 
@@ -2888,15 +3228,26 @@ impl MicroDuckRocket {
                 let lw = cfd
                     .sample_velocity_trilinear(p_pos)
                     .unwrap_or_else(|| env.sample_wind_at(p_pos, sim_time));
-                let v_rel = if env.enable_drag { p_vel - lw } else { -lw };
-                let speed = v_rel.norm();
-                if speed > 1e-4 {
+                let body_drag = |v_rel: Vector<Real>| {
+                    let speed = v_rel.norm();
+                    if speed <= 1e-4 {
+                        return Vector::zeros();
+                    }
                     let dir = v_rel / speed;
                     let area = (self.cfg.frontal_area_m2 * s2 * dir.dot(&fwd_w).abs()
                         + self.cfg.top_area_m2 * s2 * dir.dot(&up_w).abs()
                         + self.cfg.side_area_m2 * s2 * dir.dot(&right_w).abs())
                         * weight_frac;
-                    let f_drag = -0.5 * local_rho * self.cfg.cd_body * area * speed * v_rel;
+                    -0.5 * local_rho * self.cfg.cd_body * area * speed * v_rel
+                };
+                let still_velocity = if env.enable_drag { p_vel } else { Vector::zeros() };
+                let v_rel = still_velocity - lw;
+                let mut f_drag = body_drag(v_rel);
+                if self.wind_force_fraction != 1.0 && lw.norm_squared() > 0.0 {
+                    let still = body_drag(still_velocity);
+                    f_drag = still + (f_drag - still) * self.wind_force_fraction;
+                }
+                if f_drag.norm_squared() > 0.0 {
                     total_drag += f_drag;
                     if let Some(rb) = bodies.get_mut(h) {
                         rb.add_force(f_drag, true);

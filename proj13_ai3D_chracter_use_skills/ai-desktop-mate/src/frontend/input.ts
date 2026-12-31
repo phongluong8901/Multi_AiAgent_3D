@@ -9,7 +9,7 @@ import { DragSample, DesktopState } from '../core/types';
 import { spawnParticles, clearLadder, showParachute } from '../core/particles';
 import {
   triggerBlackHoleTeleport,
-  setIgnoreWindowCollision,
+  triggerWindowEdgeSlip,
 } from '../physics/physics';
 import {
   cancelAccessoryPhysicsMission,
@@ -786,16 +786,13 @@ export function initInput() {
             (targetWin.x <= 10 && targetWin.width >= appState.W - 60));
 
         if (!targetWin || topEdgeInvalid) {
-          // Cửa sổ bị đóng, thu nhỏ, hoặc mép ngoài bị phóng to sát trần
-          const leavingHwnd = appState.attachedWindowHwnd;
-          appState.attachedWindowHwnd = null;
-          appState.attachedLedgeOffsetY = 0;
+          // Cửa sổ bị đóng, thu nhỏ, hoặc phóng to sát trần -> phản xạ trượt chân & tự bung dù / vẫy cánh cứu hộ thật!
+          const leavingWin = targetWin
+            ? { hwnd: targetWin.hwnd, title: targetWin.title }
+            : { hwnd: appState.attachedWindowHwnd, title: appState.attachedWinTitle || 'cửa sổ' };
           lastAttachedWinPos = null;
-          appState.setState('FALLING');
-          appState.setExpression('surprised', 2.8);
-          spawnParticles(appState.posX, appState.posY - 35, 10, 0xf87171);
-          if (leavingHwnd) setIgnoreWindowCollision(leavingHwnd, 1.5);
-          speakMessage('Cửa sổ thay đổi kích thước hoặc đóng mất rồi, tớ nhảy xuống mặt sàn nhé!');
+          triggerWindowEdgeSlip(leavingWin, appState.walkDir * 1.8, 'closed', 1.8);
+          return;
         } else {
           const deltaX =
             lastAttachedWinPos && lastAttachedWinPos.hwnd === targetWin.hwnd
@@ -807,21 +804,16 @@ export function initInput() {
               : 0;
           lastAttachedWinPos = { hwnd: targetWin.hwnd, x: targetWin.x, y: targetWin.y };
 
-          // XỬ LÝ MÔ PHỎNG VẬT LÝ NHƯ THẬT KHI KÉO CỬA SỔ:
-          // 1. Khi người dùng kéo cửa sổ dịch xuống (deltaY > 1.5 hoặc mép cửa sổ tụt xuống dưới chân vịt):
-          // Không ghim cứng chân vịt vào cửa sổ. Giá đỡ tụt xuống -> vịt lập tức rơi tự do theo trọng lực (FALLING),
-          // và sẽ rơi thẳng xuống bề mặt cửa sổ đang bị kéo xuống đó!
-          if (deltaY > 1.5 || actualLedgeY > appState.posY + 3) {
-            appState.attachedWindowHwnd = null;
-            appState.attachedLedgeOffsetY = 0;
+          // XỬ LÝ MÔ PHỎNG VẬT LÝ NHƯ THẬT KHI KÉO / GIẬT CỬA SỔ:
+          // 1. Kéo cửa sổ dịch xuống đột ngột -> hụt chân & tự bung cánh / dù cứu hộ nếu đủ độ cao!
+          if (deltaY > 2.0 || actualLedgeY > appState.posY + 3.5) {
             lastAttachedWinPos = null;
-            appState.setState('FALLING');
-            appState.setExpression('surprised', 1.8);
-            // Vận tốc rơi ban đầu tự nhiên theo độ giật kéo cửa sổ
-            appState.velY = Math.max(1.8, deltaY * 0.22);
-            if (Math.abs(deltaX) > 1) {
-              appState.velX = Math.max(-10, Math.min(10, deltaX * 0.35));
-            }
+            const slipVx =
+              Math.abs(deltaX) > 1
+                ? Math.max(-9, Math.min(9, deltaX * 0.35))
+                : appState.walkDir * 1.2;
+            const initVy = Math.max(1.8, deltaY * 0.24);
+            triggerWindowEdgeSlip(targetWin, slipVx, 'moved', initVy);
             return;
           }
 
@@ -837,32 +829,32 @@ export function initInput() {
             appState.posY = actualLedgeY;
           }
 
-          // 3. Khi kéo ngang: Di chuyển tự nhiên cùng cửa sổ theo ma sát bề mặt
-          if (Math.abs(deltaX) > 0.5) {
+          // 3. Khi kéo ngang: kiểm tra ma sát tĩnh so với gia tốc kéo cửa sổ (quán tính thật!)
+          if (Math.abs(deltaX) > 52) {
+            // Giật cửa sổ ngang cực mạnh -> thắng ma sát chân, văng trượt quán tính & bật cánh/dù cứu hộ!
+            lastAttachedWinPos = null;
+            const inertialVx = -Math.sign(deltaX) * Math.min(6.5, Math.abs(deltaX) * 0.12);
+            appState.walkDir = inertialVx >= 0 ? 1 : -1;
+            triggerWindowEdgeSlip(targetWin, inertialVx, 'shaken', 2.0);
+            return;
+          } else if (Math.abs(deltaX) > 26) {
+            // Kéo ngang nhanh hơn ngưỡng ma sát -> chân trượt nhẹ ngược chiều quán tính trên nóc cửa sổ
+            appState.posX += deltaX * 0.38;
+          } else if (Math.abs(deltaX) > 0.5) {
             appState.posX += deltaX;
           }
 
           const leftLedge = targetWin.x;
           const rightLedge = targetWin.x + targetWin.width;
 
-          // 4. Chỉ rơi xuống khỏi cửa sổ khi chân vịt ra khỏi phạm vi vật lý mép ngang (hết thanh ngang)
+          // 4. Trượt ra khỏi phạm vi vật lý mép ngang (hết thanh ngang) -> hụt chân & bung cánh / dù cứu hộ thật!
           if (appState.posX < leftLedge - 6 || appState.posX > rightLedge + 6) {
-            const leavingHwnd = appState.attachedWindowHwnd;
-            appState.attachedWindowHwnd = null;
-            appState.attachedLedgeOffsetY = 0;
             lastAttachedWinPos = null;
-            appState.velX =
+            const edgeVx =
               Math.abs(deltaX) > 2
-                ? Math.max(-10, Math.min(10, deltaX * 0.45))
+                ? Math.max(-9, Math.min(9, -Math.sign(deltaX) * Math.min(5.5, Math.abs(deltaX) * 0.25)))
                 : appState.walkDir * 3.2;
-            appState.velY = 2.0;
-            appState.setState('FALLING');
-            appState.setExpression('surprised', 3.0);
-            spawnParticles(appState.posX, appState.posY - 35, 12, 0xf87171);
-            setIgnoreWindowCollision(leavingHwnd, 1.6);
-            speakMessage(
-              `Úi úi! Hết thanh ngang của "${targetWin.title.slice(0, 18)}" làm tớ hụt chân rơi xuống rồi!`
-            );
+            triggerWindowEdgeSlip(targetWin, edgeVx, 'walk', 2.0);
             return;
           }
 

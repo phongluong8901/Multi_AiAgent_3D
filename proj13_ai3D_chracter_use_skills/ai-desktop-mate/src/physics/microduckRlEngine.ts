@@ -218,6 +218,84 @@ let stepPlatformPos: [number, number, number] = [0, 0.38, 0.0125];
 let arenaBoundHalfX = 0.34;
 let arenaBoundHalfY = 0.56;
 let rollerCrouchPhase = 0;
+
+// Calibrated ambient 3D wind & floor friction injected from physics_core_3d profile
+let ambientWindFwdN = 0;
+let ambientWindLatN = 0;
+let ambientWindVertN = 0;
+let ambientSurfaceMu = 0.65;
+let ambientWindTier = 0;
+let lastAppliedFloorMu = -1;
+
+export function setMicroDuckAmbientWind(cfg: {
+  forceForwardN: number;
+  forceLateralN: number;
+  forceVerticalN?: number;
+  surfaceMu: number;
+  windTier: number;
+}): void {
+  ambientWindFwdN = Number.isFinite(cfg.forceForwardN)
+    ? Math.max(-4.5, Math.min(4.5, cfg.forceForwardN))
+    : 0;
+  ambientWindLatN = Number.isFinite(cfg.forceLateralN)
+    ? Math.max(-4.5, Math.min(4.5, cfg.forceLateralN))
+    : 0;
+  ambientWindVertN = Number.isFinite(cfg.forceVerticalN)
+    ? Math.max(-3.5, Math.min(3.5, cfg.forceVerticalN ?? 0))
+    : 0;
+  ambientSurfaceMu = Number.isFinite(cfg.surfaceMu)
+    ? Math.max(0.06, Math.min(1.35, cfg.surfaceMu))
+    : 0.65;
+  ambientWindTier = cfg.windTier | 0;
+}
+
+export function clearMicroDuckAmbientWind(): void {
+  ambientWindFwdN = ambientWindLatN = ambientWindVertN = ambientWindTier = 0;
+  applyAmbientWindToMjData();
+}
+
+export function hasActiveMicroDuckAmbientWind(): boolean {
+  return (
+    ambientWindTier > 0 ||
+    Math.hypot(ambientWindFwdN, ambientWindLatN) > 0.12
+  );
+}
+
+function applyAmbientWindToMjData(): void {
+  if (!mjModel || !mjData) return;
+  const k = trunkBodyId * 6;
+  const forces = mjData.xfrc_applied as Float64Array | undefined;
+  if (forces && k + 5 < forces.length) {
+    const hasWind =
+      Math.abs(ambientWindFwdN) > 1e-4 ||
+      Math.abs(ambientWindLatN) > 1e-4 ||
+      Math.abs(ambientWindVertN) > 1e-4;
+    if (hasWind) {
+      // Apply world-frame wind drag force + center-of-pressure tilt moment (~4.5 cm above CoM)
+      // so the ONNX policy's IMU (gyro + projected gravity) genuinely feels wind gusts & counter-steps.
+      forces[k + 0] = ambientWindFwdN;
+      forces[k + 1] = ambientWindLatN;
+      forces[k + 2] = ambientWindVertN;
+      forces[k + 3] = -0.045 * ambientWindLatN;
+      forces[k + 4] = 0.045 * ambientWindFwdN;
+      forces[k + 5] = 0;
+    } else {
+      forces[k + 0] = 0;
+      forces[k + 1] = 0;
+      forces[k + 2] = 0;
+      forces[k + 3] = 0;
+      forces[k + 4] = 0;
+      forces[k + 5] = 0;
+    }
+  }
+  // Sync ground plane sliding friction to calibrated surfaceMu (preserve low rolling friction in roller mode)
+  if (hardwareMode !== 'rollers' && mjModel.geom_friction && mjModel.geom_friction.length >= 3) {
+    if (Math.abs(ambientSurfaceMu - lastAppliedFloorMu) > 0.01) {
+      mjModel.geom_friction[0] = ambientSurfaceMu;
+      lastAppliedFloorMu = ambientSurfaceMu;
+    }
+  }
+}
 let backflipElapsedSec = 0;
 let backflipLaunched = false;
 let backflipPeakInverted = false;
@@ -2023,6 +2101,7 @@ async function pumpControlCycles(epoch: number) {
         for (let i = 0; i < 14; i++) {
           mjData.ctrl[i] = delayed[i];
         }
+        applyAmbientWindToMjData();
         mujoco.mj_step(mjModel, mjData);
       }
       if (fallenHoldTimer <= 0) {
@@ -2402,6 +2481,7 @@ async function pumpControlCycles(epoch: number) {
       for (let i = 0; i < 14; i++) {
         mjData.ctrl[i] = delayed[i];
       }
+      applyAmbientWindToMjData();
       mujoco.mj_step(mjModel, mjData);
     }
 
@@ -2647,6 +2727,70 @@ let flightResponse: FlightResponse | undefined;
 export function endFlightResponse(): void {
   flightResponse?.data.delete();
   flightResponse = undefined;
+}
+
+/**
+ * Pure Forward-Kinematics pose application (~0.01 ms, zero MuJoCo physics step) for real 14-DOF
+ * frames streamed from the embedded Rust Rapier3D Flight Core (`multi_physics_core`) or replayed
+ * from physics-baked `.duckflight.json` clips recorded in the Bevy Physics Studio.
+ */
+export function applyNativeRapierFlightPose(
+  trunkQuatMj: readonly [number, number, number, number],
+  trunkZM: number,
+  jointsRad: readonly number[]
+): MicroDuckRlFrame | null {
+  if (!engineReady || !mujoco || !mjModel || !mjData) return null;
+  endFlightResponse();
+
+  const qw = Number.isFinite(trunkQuatMj[0]) ? trunkQuatMj[0] : 1;
+  const qx = Number.isFinite(trunkQuatMj[1]) ? trunkQuatMj[1] : 0;
+  const qy = Number.isFinite(trunkQuatMj[2]) ? trunkQuatMj[2] : 0;
+  const qz = Number.isFinite(trunkQuatMj[3]) ? trunkQuatMj[3] : 0;
+  const qLen = Math.hypot(qw, qx, qy, qz) || 1;
+
+  mjData.qpos[trunkQposAdr + 0] = 0;
+  mjData.qpos[trunkQposAdr + 1] = 0;
+  mjData.qpos[trunkQposAdr + 2] = Number.isFinite(trunkZM)
+    ? Math.max(0.08, Math.min(0.42, trunkZM))
+    : 0.164;
+  mjData.qpos[trunkQposAdr + 3] = qw / qLen;
+  mjData.qpos[trunkQposAdr + 4] = qx / qLen;
+  mjData.qpos[trunkQposAdr + 5] = qy / qLen;
+  mjData.qpos[trunkQposAdr + 6] = qz / qLen;
+
+  for (let i = 0; i < jointQposIdx.length && i < jointsRad.length; i++) {
+    const adr = jointQposIdx[i];
+    if (adr >= 0 && Number.isFinite(jointsRad[i])) {
+      mjData.qpos[adr] = jointsRad[i];
+    }
+  }
+  for (let i = 0; i < mjData.qvel.length; i++) {
+    mjData.qvel[i] = 0;
+  }
+
+  mujoco.mj_forward(mjModel, mjData);
+
+  return {
+    rootXMj: mjData.qpos[trunkQposAdr + 0],
+    rootYMj: mjData.qpos[trunkQposAdr + 1],
+    rootZMj: mjData.qpos[trunkQposAdr + 2],
+    rootYawMj: 0,
+    dxForwardMeters: 0,
+    dyLateralMeters: 0,
+    activePolicy,
+    sitTargetFlag,
+    isStandingUpright: true,
+    ballVisible: false,
+    geomXpos: mjData.geom_xpos as Float64Array,
+    geomXmat: mjData.geom_xmat as Float64Array,
+    bodyXpos: mjData.xpos as Float64Array,
+    bodyXquat: mjData.xquat as Float64Array,
+    trunkBodyId,
+    headBodyId,
+    leftFootBodyId,
+    rightFootBodyId,
+    ballBodyId,
+  };
 }
 
 export function stepMicroDuckPhysicsCoreFlightPose(

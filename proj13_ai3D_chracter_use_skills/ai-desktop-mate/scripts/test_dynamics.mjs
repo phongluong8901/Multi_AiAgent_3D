@@ -93,3 +93,117 @@ for(let mask=1;mask<16;mask++) {
   }
 }
 console.log('[PASS] 15 accessory combinations, launch, drag, bounce, 30/60/144 Hz');
+
+const {appState}=require('../src/core/state.ts');
+const weather=require('../src/physics/accessoryPhysicsEngine.ts');
+Object.assign(appState, {
+  weatherMode:'rain', weatherWindKmh:95, weatherWindDirDeg:90,
+  weatherCustomWindKmh:110, weatherCustomMode:'wind', activeHeadAccessory:'rain_umbrella',
+});
+for (const source of ['auto','custom']) {
+  appState.weatherSourceMode=source;
+  appState.showWindStreams=true;
+  const expected=source==='custom'?110:95;
+  assert.equal(weather.sampleScreenWeatherWind().windKmh,expected);
+  assert.ok(weather.computeAmbientScreenWindDrift(1/60,false,false).windTier>0);
+  appState.showWindStreams=false;
+  weather.clearAmbientWindForces();
+  assert.equal(weather.computeActivePhysicsSummary().wind.windKmh,0);
+  for (const airborne of [false,true]) {
+    const wind=weather.computeAmbientScreenWindDrift(1/60,airborne,true);
+    for (const [name,value] of Object.entries(wind)) near(value,name==='walkSpeedScale'?1:0);
+    const dyn=weather.getLiveAccessoryDynamics();
+    for(const name of ['forceWindXN','forceWindZN','windAeroLiftN','windLeanRad','windCrouchBiasM']) near(dyn[name],0);
+  }
+  appState.showWindStreams=true;
+  assert.equal(weather.sampleScreenWeatherWind().windKmh,expected);
+}
+console.log('[PASS] Storm and rain wind toggle, ground, window, air, parachute and restored settings');
+
+// Freeze gust phase so measured loads are compared at the exact same velocity.
+const clock = globalThis.performance;
+globalThis.performance = { now: () => 1250 };
+try {
+  assert.equal(weather.DESKTOP_WIND_FORCE_FRACTION, 0.25);
+  for (const rollers of [false, true]) {
+    Object.assign(appState, {
+      microduckRollersMode: rollers, activeHeadAccessory: 'none', activeBackAccessory: 'none',
+      activeFeetAccessory: 'none', weatherCustomMode: 'clear', weatherCustomWindKmh: 20,
+      weatherWindDirDeg: 45, showWindStreams: true,
+    });
+    const summary = weather.computeActivePhysicsSummary(false);
+    assert.equal(summary.hasRollers, rollers);
+    const area = Math.max(summary.dragAreaM2, weather.getWindCalibrationProfile().windDragAreaEffM2);
+    for (const air of [false, true]) {
+      const w = weather.sampleScreenWeatherWind(air ? .85 : .25);
+      assert.equal(w.windKmh, 20);
+      const fullLoad = (v, linear) =>
+        .5 * summary.airDensityKgM3 * 1.15 * area * v * Math.abs(v) * 4.5 + v * area * linear;
+      weather.computeAmbientScreenWindDrift(1/60, air, false);
+      const dyn = weather.getLiveAccessoryDynamics();
+      near(dyn.forceWindXN, fullLoad(w.windVxMps, 4.2) / 4);
+      near(dyn.forceWindZN, -fullLoad(w.windVyMps, 3.8) / 4);
+      assert.ok(Math.abs(dyn.forceWindXN) > 0);
+    }
+    // Ordinary footsteps are driven by ONNX. Only rollers integrate ground drag here.
+    if (!rollers) {
+      const drift = weather.computeAmbientScreenWindDrift(1/60, false, false);
+      near(drift.groundSlideDxPx, 0);
+      assert.ok(drift.windTier < 3);
+      continue;
+    }
+    const live = weather.getLiveAccessoryDynamics();
+    const v = 0.9;
+    live.vxMps = v;
+    weather.stepGroundAccessoryDynamics(1/60, true, false, 0, 1920);
+    const drag = speed => -.5 * summary.airDensityKgM3 * .88 * summary.dragAreaM2 * speed * Math.abs(speed) * 3;
+    near(live.forceDragXN, drag(v) + (drag(v - summary.wind.windVxMps) - drag(v)) / 4);
+    appState.showWindStreams = false;
+    live.vxMps = v;
+    weather.stepGroundAccessoryDynamics(1/60, true, false, 0, 1920);
+    near(live.forceDragXN, drag(v));
+    near(live.forceWindXN, 0);
+  }
+  Object.assign(appState, { microduckRollersMode: false, showWindStreams: true, weatherWindDirDeg: 90 });
+  const driftAt = kmh => {
+    appState.weatherCustomWindKmh = kmh;
+    return weather.computeAmbientScreenWindDrift(1/60, false, false);
+  };
+  near(driftAt(39).groundSlideDxPx, 0);
+  assert.ok(Math.abs(driftAt(40).groundSlideDxPx) > 0);
+  assert.ok(driftAt(97).windTier < 3);
+  assert.equal(driftAt(98).windTier, 3);
+  appState.microduckRollersMode = true;
+  near(driftAt(15).groundSlideDxPx, 0);
+  assert.ok(Math.abs(driftAt(16).groundSlideDxPx) > 0);
+  console.log('[PASS] Default lateral wind thresholds for foot slip, skate drift and crouching');
+} finally {
+  globalThis.performance = clock;
+  Object.assign(appState, {microduckRollersMode:false, weatherCustomWindKmh:110});
+}
+console.log('[PASS] 20 km/h preserved, 25% X/Z wind loads, standard feet and rollers, still-air drag unchanged');
+
+// Exercise the real flight request builder, but intercept Tauri IPC.
+const requests=[];
+const bridge={};
+const bridgeCode=ts.transpileModule(fs.readFileSync(new URL('../src/physics/nativeFlightBridge.ts',import.meta.url),'utf8'), {
+  compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
+}).outputText;
+new Function('exports','require',bridgeCode)(bridge, id=>{
+  if(id==='@tauri-apps/api/core') return {invoke:async(command,{req})=>{
+    if (command === 'flight_core_start') assert.equal(req.windForceFraction, .25);
+    requests.push([command,req.windKmh]);
+    return null;
+  }};
+  if(id==='../core/state') return {appState,getDesktopFloorY:()=>1000};
+  if(id==='./accessoryPhysicsEngine') return weather;
+  return {};
+});
+window.__TAURI_INTERNALS__={};
+for(const enabled of [false,true,false]) {
+  appState.showWindStreams=enabled;
+  bridge.sampleNativeFlightPoseFrame(1/60);
+  await new Promise(resolve=>setImmediate(resolve));
+}
+assert.deepEqual(requests,[['flight_core_start',0],['flight_core_step',110],['flight_core_step',0]]);
+console.log('[PASS] Native flight wind at launch and mid-flight toggles');

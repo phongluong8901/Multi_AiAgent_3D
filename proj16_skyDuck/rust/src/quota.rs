@@ -121,6 +121,29 @@ impl Limiter {
         }
     }
 
+    // Service errors are transient, not an instruction to lower the RPM limit.
+    // Reuse reserve() so waits remain cancellable and every retry consumes a slot.
+    pub fn service_delay(
+        &mut self,
+        model: &str,
+        now: Instant,
+        attempt: u32,
+        header: Option<&str>,
+        body: &str,
+    ) -> Option<u64> {
+        if attempt >= 2 {
+            return None;
+        }
+        let delay = parse_hint(header, body).0.unwrap_or(0).max(2 << attempt);
+        if delay > MAX_WAIT {
+            return None;
+        }
+        let until = now.checked_add(Duration::from_secs(delay))?;
+        let bucket = self.buckets.entry(model_key(model).to_owned()).or_default();
+        bucket.blocked_until = Some(bucket.blocked_until.unwrap_or(now).max(until));
+        Some(delay)
+    }
+
     pub fn reject(
         &mut self,
         model: &str,
@@ -162,6 +185,24 @@ impl Limiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn transient_errors_back_off_without_replaying_actions_or_resetting_quota() {
+        let mut q = Limiter::new(15);
+        let t = Instant::now();
+        let name = "gemini-3.6-flash";
+        assert!(matches!(q.reserve(name, t), Slot::Ready { used: 1, .. }));
+        assert_eq!(q.service_delay(name, t, 0, None, ""), Some(2));
+        assert_eq!(q.reserve(name, t), Slot::Wait(Duration::from_secs(2)));
+        let t = t + Duration::from_secs(2);
+        assert!(matches!(q.reserve(name, t), Slot::Ready { used: 2, .. }));
+        assert_eq!(q.service_delay(name, t, 1, None, ""), Some(4));
+        assert_eq!(q.service_delay(name, t, 2, None, ""), None);
+        let body = r#"{"error":{"details":[{"retryDelay":"7s"}]}}"#;
+        assert_eq!(q.service_delay(name, t, 0, Some("6"), body), Some(7));
+        assert_eq!(q.service_delay(name, t, 0, Some("150"), body), None);
+        assert_eq!(q.reserve(name, t), Slot::Wait(Duration::from_secs(7)));
+    }
+
     #[test]
     fn shared_across_aliases_crops_and_turns() {
         let mut q = Limiter::new(15);

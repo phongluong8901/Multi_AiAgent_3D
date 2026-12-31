@@ -1,0 +1,23 @@
+{
+  "windKmh": 14,
+  "windDirDeg": 43,
+  "gravityMps2": 9.8066,
+  "duckDryMassKg": 0.737243,
+  "desktopCrr": 0.01,
+  "surfaceMu": 0.85,
+  "backJetpack": false,
+  "bootThrusters": true,
+  "bambooCopter": true,
+  "miniWings": true,
+  "parachute": false,
+  "rollerSkates": false,
+  "backJetThrustEachN": 10.125,
+  "bootJetThrustEachN": 11.5,
+  "copterRotorRadiusM": 0.145,
+  "copterMaxRpm": 8500,
+  "wingAreaEachM2": 0.026,
+  "parachuteRadiusM": 0.58,
+  "parachuteCd": 1.45,
+  "onnxPolicy": "velstand",
+  "startInOnnx": false
+}

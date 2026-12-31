@@ -1,4 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
+import {
+  buildDesktopInboundSyncPayload,
+  computeActivePhysicsSummary,
+} from '../../physics/accessoryPhysicsEngine';
 
 export interface RocketSimStatus {
   running: boolean;
@@ -71,7 +75,20 @@ export async function launchRocketSim(preset = 'microduck-jetpack'): Promise<voi
 
   launching = true;
   try {
-    const status = await invoke<RocketSimStatus>('rocket_sim_launch', { preset });
+    const summary = computeActivePhysicsSummary();
+    const resolvedPreset =
+      preset === 'microduck-jetpack'
+        ? summary.hasCopter && !summary.hasRocket
+          ? 'microduck-bamboo'
+          : summary.hasWings && !summary.hasRocket
+            ? 'microduck-wings'
+            : preset
+        : preset;
+    const syncJson = JSON.stringify(buildDesktopInboundSyncPayload(), null, 2);
+    const status = await invoke<RocketSimStatus>('rocket_sim_launch', {
+      preset: resolvedPreset,
+      syncJson,
+    });
     setRocketSimActiveUi(status.running);
     if (status.running) {
       startStatusPolling();
@@ -139,6 +156,14 @@ export function initRocketSimUi(speakMessage: (msg: string) => void): void {
   window.addEventListener('duck-open-rocket-sim', (evt: Event) => {
     const detail = (evt as CustomEvent<{ preset?: string }>).detail;
     void launchRocketSim(detail?.preset || 'microduck-jetpack');
+  });
+
+  window.addEventListener('duck-flight-clips-updated', (evt: Event) => {
+    const detail = (evt as CustomEvent<{ clips?: unknown[]; syncMessage?: string }>).detail;
+    const clipCount = Array.isArray(detail?.clips) ? detail.clips.length : 0;
+    if (detail?.syncMessage && detail.syncMessage.startsWith('[SYNC]')) {
+      speakRef?.(`${detail.syncMessage} (${clipCount} clip bay thật sẵn sàng)`);
+    }
   });
 
   if (isTauriRuntime()) {

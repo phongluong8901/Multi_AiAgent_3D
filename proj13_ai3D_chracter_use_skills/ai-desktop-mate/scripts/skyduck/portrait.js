@@ -36,19 +36,35 @@ async function mount() {
   renderer.toneMappingExposure = 1.12;
   const canvas = renderer.domElement;
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  const container = face.closest('.hud-pill, .dialog-card');
+  const support = face.closest('button');
   let last = 0, nextBlink = 2.4, x = 0, y = 0, mouth = 0, previous = '';
+  let nodAt = -1000, tilt = 0;
+  support.addEventListener('click', () => { nodAt = performance.now(); });
+  reduced.addEventListener('change', () => { previous = ''; });
+  canvas.addEventListener('webglcontextlost', () => face.classList.remove('live-portrait'));
+  canvas.addEventListener('webglcontextrestored', () => {
+    previous = '';
+    face.classList.add('live-portrait');
+  });
+  let pending;
+  function syncFrames() {
+    cancelAnimationFrame(pending);
+    previous = '';
+    if (!support.hidden && !document.hidden) pending = requestAnimationFrame(frame);
+  }
   function frame(ms) {
-    requestAnimationFrame(frame);
-    if (document.hidden || renderer.getContext().isContextLost()) return;
-    const state = face.dataset.state || (container.classList.contains('paused') ? 'waiting'
-      : container.classList.contains('busy') ? 'busy' : 'idle');
+    if (support.hidden || document.hidden) return;
+    pending = requestAnimationFrame(frame);
+    if (renderer.getContext().isContextLost()) return;
+    const state = face.dataset.state || 'busy';
     const still = reduced.matches;
     const t = still ? 0 : ms / 1000;
     const moving = Math.abs(gaze.x - x) + Math.abs(gaze.y - y) > .01;
-    if (previous === state && (still || ms - last < (moving || state === 'talk' || t >= nextBlink ? 30 : 88))) return;
+    const nod = still ? 0 : Math.sin(Math.PI * Math.min(1, Math.max(0, (ms - nodAt) / 360)));
+    const active = moving || state === 'talk' || t >= nextBlink || nod > 0;
+    if (previous === state && (still || ms - last < (active ? 30 : 80))) return;
     previous = state;
-    const k = 1 - Math.exp(-Math.min(.12, (ms - last) / 1000) * 13);
+    const k = still ? 1 : 1 - Math.exp(-Math.min(.12, (ms - last) / 1000) * 13);
     last = ms;
     x += ((still ? 0 : gaze.x) - x) * k;
     y += ((still ? 0 : gaze.y) - y) * k;
@@ -57,10 +73,14 @@ async function mount() {
       state === 'waiting' ? .38 : done ? .16 : 0;
     mouth += (open - mouth) * k;
     jaw.rotation.x = mouth * rig.jawMaxRad;
-    root.rotation.set(.04 + y * .18 + Math.sin(t * 2) * .03,
-      -.16 + x * .32 + Math.sin(t * 1.35) * .055,
-      Math.sin(t * 1.65) * .035 + (busy ? -.12 : done ? .1 : 0));
-    root.position.y = Math.sin(t * 2.5) * 1.2;
+    const pitch = .04 + y * .18 + Math.sin(t * 2) * .03 + nod * .16;
+    const yaw = -.035 + x * .32 + Math.sin(t * 1.35) * .04;
+    tilt += ((busy ? -.12 : done || face.matches(':hover') ? .1 : 0) - tilt) * k;
+    root.rotation.set(pitch, yaw, Math.sin(t * 1.65) * .035 + tilt);
+    // The CAD pivot is behind the lens. Counter its arc so the bill stays
+    // inside the circular portrait even at the limits of the gaze.
+    root.position.x = -19 * Math.sin(yaw);
+    root.position.y = 18 * Math.sin(pitch) - 2 + Math.sin(t * 2.5);
     iris.position.x = x * 1.35;
     iris.position.y = -y * 1.15;
     iris.scale.setScalar(1 + mouth * .18);
@@ -74,12 +94,10 @@ async function mount() {
       face.classList.add('live-portrait');
     }
   }
-  canvas.addEventListener('webglcontextlost', () => face.classList.remove('live-portrait'));
-  canvas.addEventListener('webglcontextrestored', () => {
-    previous = '';
-    face.classList.add('live-portrait');
-  });
-  requestAnimationFrame(frame);
+  window.addEventListener('skyduck:activate', syncFrames);
+  window.addEventListener('skyduck:rest', syncFrames);
+  document.addEventListener('visibilitychange', syncFrames);
+  syncFrames();
 }
 
 mount().catch(() => console.warn('[WARN] Using SkyDuck expression sprites.'));

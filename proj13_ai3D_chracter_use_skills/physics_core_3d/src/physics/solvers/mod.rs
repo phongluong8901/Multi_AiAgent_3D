@@ -1,6 +1,7 @@
 pub mod aerodynamics;
 pub mod cfd_grid;
 pub mod contact_hertz;
+pub mod fem_structure;
 pub mod fluid;
 pub mod fracture;
 pub mod room_hvac;

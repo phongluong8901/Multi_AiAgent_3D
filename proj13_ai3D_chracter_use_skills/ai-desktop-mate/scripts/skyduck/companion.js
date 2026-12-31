@@ -2,22 +2,68 @@
   const face = document.querySelector('.duck-face');
   const support = document.getElementById('duckSupport');
   const dialog = window.skyduckDialog;
-  const gaze = { x: 0, y: 0 };
-  const clamp = n => Math.min(1, Math.max(-1, n));
-  function lookAt(x, y) {
-    const rect = face.getBoundingClientRect();
-    gaze.x = clamp((x - rect.left - rect.width / 2) / 480);
-    gaze.y = clamp((y - rect.top - rect.height / 2) / 360);
+  function after(api, method, fn) {
+    const original = api[method];
+    if (typeof original !== 'function') return;
+    api[method] = function (...args) {
+      const result = original.apply(this, args);
+      fn(...args);
+      return result;
+    };
   }
-  // Win32 reports physical pixels relative to the client area of each window.
-  window.skyduckGaze = (x, y) => lookAt(x / devicePixelRatio, y / devicePixelRatio);
-  window.addEventListener('pointermove', e => lookAt(e.clientX, e.clientY));
-  window.skyduckPortrait = { face, gaze };
   if (support) {
+    const gaze = { x: 0, y: 0 };
+    const clamp = n => Math.min(1, Math.max(-1, n));
+    window.skyduckPortrait = { face, gaze };
+    window.skyduckGaze = (x, y) => {
+      if (support.hidden) return;
+      const rect = face.getBoundingClientRect();
+      gaze.x = clamp((x / devicePixelRatio - rect.left - rect.width / 2) / 480);
+      gaze.y = clamp((y / devicePixelRatio - rect.top - rect.height / 2) / 360);
+    };
+    let timer;
+    window.skyduckReact = name => {
+      clearTimeout(timer);
+      face.dataset.state = support.hidden ? '' : name;
+      if (name === 'talk') timer = setTimeout(() => { face.dataset.state = ''; }, 800);
+    };
+    function syncCompanion() {
+      const visible = state.busy && !state.paused;
+      if (support.hidden === !visible) return;
+      support.hidden = !visible;
+      sendIpc({ type: 'companion_visible', visible });
+      if (!visible) {
+        window.skyduckReact('');
+        gaze.x = gaze.y = 0;
+      }
+      window.dispatchEvent(new Event(visible ? 'skyduck:activate' : 'skyduck:rest'));
+    }
+    // Both the hotkey and the local pause button update this same class.
+    new MutationObserver(syncCompanion).observe(els.hudPill, { attributes: true, attributeFilter: ['class'] });
+    syncCompanion();
     support.addEventListener('click', () => document.getElementById('btnDialogToggle').click());
     support.addEventListener('dblclick', event => event.stopPropagation());
+    support.setAttribute('aria-expanded', 'false');
+    els.cmdInput.setAttribute('aria-label', 'Yêu cầu cho SkyDuck');
+    after(window.skyduckPill, 'setDialogVisible', visible => {
+      support.setAttribute('aria-expanded', String(visible));
+      support.setAttribute('aria-label', visible ? 'Ẩn hội thoại SkyDuck' : 'Mở hội thoại SkyDuck');
+      els.btnDialogToggle.setAttribute('aria-pressed', String(visible));
+    });
+    support.addEventListener('mouseenter', () => { els.telemetry.textContent = support.getAttribute('aria-label'); });
+    support.addEventListener('mouseleave', showHint);
+    els.statusLbl.setAttribute('role', 'status');
+    els.statusLbl.addEventListener('mouseenter', () => { els.telemetry.textContent = els.statusLbl.textContent; });
+    els.statusLbl.addEventListener('mouseleave', showHint);
   }
   if (!dialog) return;
+  els.footLeft.setAttribute('role', 'status');
+  const footRight = document.getElementById('footRight');
+  footRight.textContent = 'Ctrl+Alt+Space để nhập';
+  els.btnCopyLog.setAttribute('aria-label', 'Sao chép nhật ký');
+  document.querySelectorAll('.head-actions button[title]').forEach(button => {
+    if (!button.hasAttribute('aria-label')) button.setAttribute('aria-label', button.title);
+  });
 
   // Use SkyDuck's draft IPC. The user reviews and submits the request.
   const drafts = {
@@ -35,33 +81,15 @@
     if (state.busy || els.chatList.childElementCount) return;
     els.emptyHint.style.display = '';
     els.chatList.append(els.emptyHint);
-    react('');
   });
 
-  let timer;
-  function react(name, duration = 0) {
-    clearTimeout(timer);
-    face.dataset.state = name;
-    if (duration) timer = setTimeout(() => { face.dataset.state = ''; }, duration);
-  }
-  function after(method, fn) {
-    const original = dialog[method];
-    if (typeof original !== 'function') return;
-    dialog[method] = function (...args) {
-      const result = original.apply(this, args);
-      fn(...args);
-      return result;
-    };
-  }
-  after('addUser', () => react(''));
-  after('appendReply', chunk => react('talk', Math.min(2400, 500 + chunk.length * 22)));
-  after('showPrompt', () => react('waiting'));
-  after('hidePrompt', () => react(''));
-  after('showNote', (_, tag) => {
-    if (['error', 'quota', 'limit'].includes(tag)) react('error', 3000);
+  after(dialog, 'showNote', (_, tag) => {
+    if (['error', 'quota', 'limit'].includes(tag)) {
+      els.chatList.lastElementChild.dataset.tag = 'error';
+    }
   });
-  after('setBusy', busy => {
-    if (busy) react('');
-    else if (face.dataset.state === 'talk') react('done', 1500);
+  after(dialog, 'setBusy', busy => {
+    footRight.textContent = busy ? 'Esc để dừng' : 'Ctrl+Alt+Space để nhập';
+    els.emptyHint.querySelectorAll('button').forEach(button => { button.disabled = busy; });
   });
 })();

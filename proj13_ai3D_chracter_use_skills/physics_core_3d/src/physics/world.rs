@@ -10,6 +10,7 @@ use crate::physics::robotics::duck_rocket::MicroDuckRocket;
 use crate::physics::robotics::rocket::RocketHopper;
 use crate::physics::solvers;
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
+use crate::physics::solvers::fem_structure::FemStructureSystem;
 use crate::physics::solvers::fluid::SphFluid;
 use crate::physics::solvers::room_hvac::RoomHvacSystem;
 use crate::physics::solvers::soft_body::XpbdSoftBody;
@@ -246,6 +247,7 @@ pub struct PhysicsCore {
     pub cfd: CfdGrid3D,
     pub room: RoomHvacSystem,
     pub thermo: RocketThermoSystem,
+    pub fem: FemStructureSystem,
     pub wheel: RollingWheel,
     pub rocket: RocketHopper,
     pub drone: QuadcopterDrone,
@@ -331,6 +333,7 @@ impl PhysicsCore {
             cfd,
             room: RoomHvacSystem::default(),
             thermo: RocketThermoSystem::default(),
+            fem: FemStructureSystem::new(false),
             wheel,
             rocket,
             drone,
@@ -1050,6 +1053,59 @@ impl PhysicsCore {
             let h = self.colliders.insert(col);
             self.room_collider_handles.push(h);
         }
+
+        // 3. Do noi that can gio (giuong, tu quan ao, ban lam viec, vach lung) — collider vat ly that cho MicroDuck!
+        for item in &self.room.furniture {
+            if !item.enabled {
+                continue;
+            }
+            let hy = (item.size_y * 0.5).clamp(0.06, self.room.height_y * 0.5);
+            let iso = Isometry::from_parts(
+                Translation::from(vector![item.pos_x, hy, item.pos_z]),
+                nalgebra::UnitQuaternion::from_axis_angle(
+                    &Vector::y_axis(),
+                    -item.yaw_deg.to_radians(),
+                ),
+            );
+            let col = ColliderBuilder::cuboid(
+                (item.size_x * 0.5).max(0.05),
+                hy,
+                (item.size_z * 0.5).max(0.05),
+            )
+            .position(iso)
+            .friction(0.65)
+            .restitution(0.20)
+            .build();
+            let h = self.colliders.insert(col);
+            self.room_collider_handles.push(h);
+        }
+    }
+
+    /// Khôi phục tức thời tư thế tất cả vật thể 3D & nút kết cấu FEM từ 1 khung hình Replay (Scrubbing Timeline)
+    pub fn apply_replay_frame(&mut self, frame: &crate::physics::lab_suite::ReplayFrame) {
+        self.time = frame.time_s;
+        for &(id, p) in &frame.bodies {
+            if let Some(rb) = self.bodies.get_mut(id) {
+                let q = nalgebra::UnitQuaternion::from_quaternion(nalgebra::Quaternion::new(
+                    p.rot[3], p.rot[0], p.rot[1], p.rot[2],
+                ));
+                rb.set_position(
+                    Isometry::from_parts(Translation::from(vector![p.pos[0], p.pos[1], p.pos[2]]), q),
+                    false,
+                );
+            }
+        }
+        if self.wheel.enabled {
+            self.wheel.pos = vector![frame.wheel_pos[0], frame.wheel_pos[1], frame.wheel_pos[2]];
+            self.wheel.angle_rad = frame.wheel_angle_rad;
+        }
+        if self.fem.enabled && frame.fem_node_disp.len() == self.fem.nodes.len() {
+            for (n, d) in self.fem.nodes.iter_mut().zip(frame.fem_node_disp.iter()) {
+                n.ux = d[0];
+                n.uy = d[1];
+                n.rz = d[2];
+            }
+        }
     }
 
     /// Them 1 lo xo – giam chan (Hooke + Kelvin-Voigt) trong Sandbox
@@ -1382,8 +1438,14 @@ impl PhysicsCore {
         self.room.step_kinematics(dt);
         self.thermo.step(dt, &self.env, &mut self.rocket, &self.bodies);
 
-        // 5b. Giai luoi CFD 3D Navier-Stokes (62.5 Hz) voi tat ca vat can ran + bom dong luong canh quat/ten lua!
-        if self.cfd.enabled && self.step_counter % 8 == 0 {
+        // 5b. Giai luoi CFD 3D Navier-Stokes (25 Hz — muot 60+ FPS, khong giat chuot, van chuan on dinh Semi-Lagrangian RK2!)
+        let cfd_needed = self.room.enabled
+            || self.rocket.enabled
+            || self.drone.enabled
+            || (self.fem.enabled && self.fem.couple_cfd_wind)
+            || !self.sandbox_bodies.is_empty()
+            || self.env.wind_velocity.norm_squared() > 0.04;
+        if self.cfd.enabled && cfd_needed && self.step_counter % 20 == 0 {
             self.cfd.clear_obstacles_and_forces();
 
             // Tuong chan be tong
@@ -1549,14 +1611,23 @@ impl PhysicsCore {
                     )
                 };
                 self.room.apply_to_cfd(&mut self.cfd, rho_room);
-                self.room.apply_wall_thermal_conduction(&mut self.cfd, dt * 8.0);
+                self.room.apply_wall_thermal_conduction(&mut self.cfd, dt * 20.0);
             }
 
-            self.cfd.step(dt * 8.0, self.time, &self.env);
+            self.cfd.step(dt * 20.0, self.time, &self.env);
 
-            if self.room.enabled && self.step_counter % 24 == 0 {
+            if self.room.enabled && self.step_counter % 60 == 0 {
                 self.room.compute_metrics(&self.cfd);
             }
+            if self.fem.enabled && self.fem.couple_cfd_wind {
+                let g_abs = self.env.effective_gravity().y.abs() as f64;
+                self.fem
+                    .update_coupled_cfd_wind(&self.cfd, &self.env, self.time, g_abs);
+            }
+        } else if self.fem.enabled && self.fem.couple_cfd_wind && self.step_counter % 20 == 0 {
+            let g_abs = self.env.effective_gravity().y.abs() as f64;
+            self.fem
+                .update_coupled_cfd_wind(&self.cfd, &self.env, self.time, g_abs);
         }
 
         // Tuong tac nuoc SPH voi Khoi Ten lua & Drone 4 canh

@@ -3,12 +3,22 @@ name = "multi_physics_core"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["viewer"]
+viewer = ["dep:bevy", "dep:bevy_egui"]
+
+[[bin]]
+name = "multi_physics_core"
+path = "src/main.rs"
+required-features = ["viewer"]
+
 [dependencies]
 rapier3d = "0.22"
 crossbeam = "0.8" # Dùng để nhận sự kiện va chạm & lực tác động từ Rapier
 rayon = "1.12" # Tăng tốc đa luồng cho bộ giải chất lỏng SPH
-bevy = "0.14"
-bevy_egui = "0.29"
+bevy = { version = "0.14", optional = true }
+bevy_egui = { version = "0.29", optional = true }
+prost = { version = "0.13.5", default-features = false, features = ["std"] }
 
 [build-dependencies]
 prost = { version = "0.13.5", default-features = false, features = ["std"] }

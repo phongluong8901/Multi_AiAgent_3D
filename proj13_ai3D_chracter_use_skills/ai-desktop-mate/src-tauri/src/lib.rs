@@ -85,8 +85,14 @@ use crate::backend::mini_screen::{
     mini_screen_restore_all_stealth, mini_screen_set_stealth, MiniScreenState,
 };
 use crate::backend::skyduck::{skyduck_launch, SkyDuckState};
+use crate::backend::desktop_flight_core::{
+    flight_core_list_clips, flight_core_load_clip, flight_core_reload_config,
+    flight_core_run_calibration, flight_core_start, flight_core_step, flight_core_stop,
+    DesktopFlightCoreState,
+};
 use crate::backend::rocket_sim::{
-    rocket_sim_launch, rocket_sim_status, rocket_sim_stop, RocketSimState,
+    rocket_sim_launch, rocket_sim_read_desktop_profile, rocket_sim_status, rocket_sim_stop,
+    RocketSimState,
 };
 use crate::backend::skill_evolver_bridge::{
     evolver_activate_version, evolver_delete_skill, evolver_evolve_skill, evolver_get_skill_source,
@@ -150,6 +156,7 @@ pub fn run() {
             app.manage(ToolForgeState::new());
             app.manage(MiniScreenState::new());
             app.manage(RocketSimState::new());
+            app.manage(DesktopFlightCoreState::new());
             app.manage(SkyDuckState::default());
             let _ = crate::core::tray::setup_system_tray(app, hitbox_tray);
             if let Some(window) = app.get_webview_window("main") {
@@ -409,8 +416,16 @@ pub fn run() {
             storage_open_data_folder,
             skyduck_launch,
             rocket_sim_launch,
+            rocket_sim_read_desktop_profile,
             rocket_sim_status,
-            rocket_sim_stop
+            rocket_sim_stop,
+            flight_core_start,
+            flight_core_step,
+            flight_core_stop,
+            flight_core_reload_config,
+            flight_core_list_clips,
+            flight_core_load_clip,
+            flight_core_run_calibration
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

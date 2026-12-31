@@ -37,6 +37,7 @@ const WEBVIEW_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreen
 
 const PILL_W: f64 = 644.0;
 const PILL_H: f64 = 78.0;
+const COMPANION_H: f64 = 80.0;
 const DIALOG_INIT_W: f64 = 420.0;
 const DIALOG_INIT_H: f64 = 200.0;
 
@@ -95,6 +96,7 @@ pub enum UiEvent {
     FocusInput,
     PillDrag,
     PillCenterTop,
+    Companion(bool),
     DialogDrag,
     DialogFlipSide,
     DialogToggle,
@@ -122,6 +124,47 @@ pub struct UiHandle {
     pub acting: Arc<AtomicBool>,
 }
 
+// Only the round companion below the command bar receives mouse events.
+// The rest of this extra row must stay available to the desktop.
+fn shape_companion(window: &tao::window::Window, visible: bool) {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CombineRgn, CreateEllipticRgn, CreateRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+    };
+    let hwnd = window.hwnd() as HWND;
+    let height = if visible {
+        PILL_H + COMPANION_H
+    } else {
+        PILL_H
+    };
+    window.set_inner_size(LogicalSize::new(PILL_W, height));
+    unsafe {
+        if !visible {
+            SetWindowRgn(hwnd, std::ptr::null_mut(), 1);
+            return;
+        }
+        let scale = window.scale_factor();
+        let px = |v: f64| (v * scale).round() as i32;
+        let bar = CreateRectRgn(0, 0, px(PILL_W), px(PILL_H));
+        let head = CreateEllipticRgn(
+            px((PILL_W - COMPANION_H) / 2.0),
+            px(PILL_H),
+            px((PILL_W + COMPANION_H) / 2.0),
+            px(height),
+        );
+        // Windows owns the combined region only after SetWindowRgn succeeds.
+        if !bar.is_null()
+            && (head.is_null()
+                || CombineRgn(bar, bar, head, RGN_OR) == 0
+                || SetWindowRgn(hwnd, bar, 1) == 0)
+        {
+            DeleteObject(bar);
+        }
+        if !head.is_null() {
+            DeleteObject(head);
+        }
+    }
+}
+
 fn hwnd_contains_point(hwnd: isize, px: i32, py: i32, pad: i32) -> bool {
     if hwnd == 0 {
         return false;
@@ -132,10 +175,23 @@ fn hwnd_contains_point(hwnd: isize, px: i32, py: i32, pad: i32) -> bool {
         }
         let mut r: RECT = std::mem::zeroed();
         if GetWindowRect(hwnd as HWND, &mut r) != 0 {
-            return px >= r.left - pad
-                && px <= r.right + pad
-                && py >= r.top - pad
-                && py <= r.bottom + pad;
+            if px < r.left - pad || px > r.right + pad || py < r.top - pad || py > r.bottom + pad {
+                return false;
+            }
+            // Respect the same cutout when deciding if a desktop action hits us.
+            use windows_sys::Win32::Graphics::Gdi::{
+                CreateRectRgn, DeleteObject, GetWindowRgn, PtInRegion, COMPLEXREGION,
+            };
+            if pad == 4 {
+                let region = CreateRectRgn(0, 0, 0, 0);
+                if !region.is_null() {
+                    let hit = GetWindowRgn(hwnd as HWND, region) != COMPLEXREGION
+                        || PtInRegion(region, px - r.left, py - r.top) != 0;
+                    DeleteObject(region);
+                    return hit;
+                }
+            }
+            return true;
         }
     }
     false
@@ -288,6 +344,7 @@ impl UiHandle {
     }
 
     pub fn append_reply(&self, chunk: &str, _fade_ms: u32) {
+        self.eval_pill("window.skyduckReact?.('talk');".into());
         let t = serde_json::to_string(chunk).unwrap_or_else(|_| "\"\"".into());
         self.eval_dialog(
             format!(
@@ -374,6 +431,7 @@ impl UiHandle {
     }
 
     pub fn show_prompt_bar(&self, is_handoff: bool, message: String) -> oneshot::Receiver<bool> {
+        self.eval_pill("window.skyduckReact?.('waiting');".into());
         let (tx, rx) = oneshot::channel();
         if let Ok(mut slot) = self.prompt_tx.lock() {
             if let Some(old) = slot.take() {
@@ -393,6 +451,7 @@ impl UiHandle {
     }
 
     pub fn hide_prompt_bar(&self) {
+        self.eval_pill("window.skyduckReact?.('');".into());
         if let Ok(mut slot) = self.prompt_tx.lock() {
             if let Some(old) = slot.take() {
                 let _ = old.send(false);
@@ -764,7 +823,7 @@ where
     let p_paused = paused.clone();
     let pill_html =
         load_html_or_embedded(&["rust/ui/index.html", "ui/index.html"], EMBEDDED_PILL_HTML);
-    let track_gaze = pill_html.contains("window.skyduckGaze");
+    let has_companion = pill_html.contains("id=\"duckSupport\"");
     let pill_webview = WebViewBuilder::new()
         .with_transparent(true)
         .with_additional_browser_args(WEBVIEW_ARGS)
@@ -788,6 +847,11 @@ where
                             txt.to_string(),
                             crate::task::Mode::parse(v["mode"].as_str().unwrap_or("ask")),
                         ));
+                    }
+                }
+                "companion_visible" if has_companion => {
+                    if let Some(visible) = v["visible"].as_bool() {
+                        let _ = p_proxy.send_event(UiEvent::Companion(visible));
                     }
                 }
                 "pill_drag" => {
@@ -1008,40 +1072,30 @@ where
             }
         };
 
-    // Only the MicroDuck UI opts in. Keep cursor positions local to the two
-    // WebViews, including when the pointer moves outside their bounds.
+    // No polling or WebView traffic for the avatar between tasks.
+    let mut companion_visible = false;
     let mut next_gaze = Instant::now();
-    let mut previous_gaze = [None; 2];
+    let mut previous_gaze = None;
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = if track_gaze {
+        *control_flow = if companion_visible {
             let now = Instant::now();
             if now >= next_gaze {
-                let (x, y) = crate::screen::get_cursor_physical();
                 let mut moved = false;
-                for (index, (window, view)) in [
-                    (&pill_window, &pill_webview),
-                    (&dialog_window, &dialog_webview),
-                ]
-                .into_iter()
-                .enumerate()
-                {
-                    if unsafe { IsWindowVisible(window.hwnd() as HWND) } == 0 {
-                        previous_gaze[index] = None;
-                        continue;
-                    }
-                    if let Ok(origin) = window.inner_position() {
+                if unsafe { IsWindowVisible(pill_hwnd_val as HWND) } != 0 {
+                    if let Ok(origin) = pill_window.inner_position() {
+                        let (x, y) = crate::screen::get_cursor_physical();
                         let point = (x - origin.x, y - origin.y);
-                        if previous_gaze[index] != Some(point) {
-                            previous_gaze[index] = Some(point);
+                        if previous_gaze != Some(point) {
+                            previous_gaze = Some(point);
                             moved = true;
-                            let _ = view.evaluate_script(&format!(
+                            let _ = pill_webview.evaluate_script(&format!(
                                 "window.skyduckGaze?.({},{});",
                                 point.0, point.1
                             ));
                         }
                     }
                 }
-                next_gaze = now + Duration::from_millis(if moved { 32 } else { 80 });
+                next_gaze = now + Duration::from_millis(if moved { 32 } else { 100 });
             }
             ControlFlow::WaitUntil(next_gaze)
         } else {
@@ -1049,6 +1103,19 @@ where
         };
         match event {
             Event::UserEvent(ue) => match ue {
+                UiEvent::Companion(visible) => {
+                    if companion_visible != visible {
+                        companion_visible = visible;
+                        previous_gaze = None;
+                        next_gaze = Instant::now();
+                        shape_companion(&pill_window, visible);
+                        *control_flow = if visible {
+                            ControlFlow::WaitUntil(next_gaze)
+                        } else {
+                            ControlFlow::Wait
+                        };
+                    }
+                }
                 UiEvent::EvalPill(js) => {
                     let _ = pill_webview.evaluate_script(&js);
                 }
@@ -1218,6 +1285,13 @@ where
                 if window_id == pill_id {
                     let _ = pill_webview.focus();
                 }
+            }
+            Event::WindowEvent {
+                window_id,
+                event: WindowEvent::ScaleFactorChanged { .. },
+                ..
+            } if window_id == pill_id && companion_visible => {
+                shape_companion(&pill_window, true);
             }
             Event::WindowEvent {
                 window_id,

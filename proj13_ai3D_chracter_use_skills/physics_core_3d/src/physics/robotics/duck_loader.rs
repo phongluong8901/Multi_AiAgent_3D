@@ -128,6 +128,13 @@ pub struct MicroDuckConfig {
     pub walk_stride_rad: f32,
     pub walk_roll_rad: f32,
     pub walk_lift_rad: f32,
+
+    // [roller_skates] - Banh xe Patin & ket hop ONNX song song phu kien
+    pub roller_skates_enabled: bool,
+    pub roller_skates_mass_kg: f32,
+    pub roller_skates_crr: f32,
+    pub roller_skates_lateral_mu: f32,
+    pub allow_onnx_with_accessories: bool,
 }
 
 impl Default for MicroDuckConfig {
@@ -242,6 +249,12 @@ impl Default for MicroDuckConfig {
             walk_stride_rad: 0.20,
             walk_roll_rad: 0.09,
             walk_lift_rad: 0.24,
+
+            roller_skates_enabled: false,
+            roller_skates_mass_kg: 0.055,
+            roller_skates_crr: 0.012,
+            roller_skates_lateral_mu: 0.78,
+            allow_onnx_with_accessories: true,
         }
     }
 }
@@ -818,6 +831,31 @@ impl MicroDuckConfig {
                         cfg.walk_lift_rad = v.clamp(0.0, 0.8);
                     }
                 }
+                ("roller_skates", "enabled") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.roller_skates_enabled = v;
+                    }
+                }
+                ("roller_skates", "mass_kg") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.roller_skates_mass_kg = v.clamp(0.0, 0.5);
+                    }
+                }
+                ("roller_skates", "crr") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.roller_skates_crr = v.clamp(0.002, 0.25);
+                    }
+                }
+                ("roller_skates", "lateral_mu") => {
+                    if let Some(v) = parse_f32(val) {
+                        cfg.roller_skates_lateral_mu = v.clamp(0.05, 1.5);
+                    }
+                }
+                ("roller_skates", "allow_onnx_with_accessories") => {
+                    if let Some(v) = parse_bool(val) {
+                        cfg.allow_onnx_with_accessories = v;
+                    }
+                }
                 _ => {}
             }
         }
@@ -946,7 +984,13 @@ impl MicroDuckConfig {
              walk_freq_hz = {:.3}\n\
              walk_stride_rad = {:.3}\n\
              walk_roll_rad = {:.3}\n\
-             walk_lift_rad = {:.3}\n",
+             walk_lift_rad = {:.3}\n\n\
+             [roller_skates]\n\
+             enabled = {}\n\
+             mass_kg = {:.4}\n\
+             crr = {:.4}\n\
+             lateral_mu = {:.3}\n\
+             allow_onnx_with_accessories = {}\n",
             self.scale,
             self.xml_path,
             self.assets_dir,
@@ -1044,6 +1088,11 @@ impl MicroDuckConfig {
             self.walk_stride_rad,
             self.walk_roll_rad,
             self.walk_lift_rad,
+            self.roller_skates_enabled,
+            self.roller_skates_mass_kg,
+            self.roller_skates_crr,
+            self.roller_skates_lateral_mu,
+            self.allow_onnx_with_accessories,
         );
         fs::write(path, body)
             .map_err(|e| format!("Khong ghi duoc {}: {}", path.display(), e))

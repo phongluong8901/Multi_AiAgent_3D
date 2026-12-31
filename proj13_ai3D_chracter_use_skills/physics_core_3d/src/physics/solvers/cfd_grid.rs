@@ -33,9 +33,9 @@ impl CfdGridQuality {
 
     pub fn sor_iterations(&self) -> usize {
         match self {
-            CfdGridQuality::Standard => 24,
-            CfdGridQuality::High => 32,
-            CfdGridQuality::Ultra => 36,
+            CfdGridQuality::Standard => 10,
+            CfdGridQuality::High => 14,
+            CfdGridQuality::Ultra => 20,
         }
     }
 }
@@ -133,9 +133,18 @@ pub struct CfdGrid3D {
     humidity_tmp: Vec<Real>,
     rh_target_acc: Vec<Real>,
     rh_weight_acc: Vec<Real>,
-    /// Nhiệt độ & độ ẩm khí quyển bên ngoài (tham chiếu cột áp suất thủy tĩnh ngoài trời T_out, RH_out)
+    // Trường chất lượng không khí 3D (IAQ): nồng độ CO2 / khói (ppm) & Tuổi không khí (Age of Air, giây)
+    pub co2_ppm: Vec<Real>,
+    co2_tmp: Vec<Real>,
+    co2_rate_ppm_s: Vec<Real>,
+    co2_target_acc: Vec<Real>,
+    co2_weight_acc: Vec<Real>,
+    pub age_of_air_s: Vec<Real>,
+    age_tmp: Vec<Real>,
+    /// Nhiệt độ, độ ẩm & CO2 khí quyển bên ngoài (tham chiếu ngoài trời T_out, RH_out, CO2_out = 420 ppm)
     pub ambient_temp_c: Real,
     pub ambient_rh_pct: Real,
+    pub ambient_co2_ppm: Real,
     /// Bước thời gian CFD gần nhất (dùng quy đổi chính xác thế áp suất phi -> ΔP [Pa])
     pub last_dt_cfd: Real,
     /// Sai số phân kỳ RMS |∇·u| sau chiếu áp suất (1/s) để kiểm chứng bảo toàn khối lượng trực tiếp
@@ -182,8 +191,16 @@ impl CfdGrid3D {
             humidity_tmp: vec![55.0; total],
             rh_target_acc: vec![0.0; total],
             rh_weight_acc: vec![0.0; total],
+            co2_ppm: vec![420.0; total],
+            co2_tmp: vec![420.0; total],
+            co2_rate_ppm_s: vec![0.0; total],
+            co2_target_acc: vec![0.0; total],
+            co2_weight_acc: vec![0.0; total],
+            age_of_air_s: vec![0.0; total],
+            age_tmp: vec![0.0; total],
             ambient_temp_c: 26.0,
             ambient_rh_pct: 55.0,
+            ambient_co2_ppm: 420.0,
             last_dt_cfd: 0.016,
             last_divergence_rms: 0.0,
         }
@@ -260,6 +277,13 @@ impl CfdGrid3D {
         self.humidity_tmp.fill(self.ambient_rh_pct);
         self.rh_target_acc.fill(0.0);
         self.rh_weight_acc.fill(0.0);
+        self.co2_ppm.fill(self.ambient_co2_ppm);
+        self.co2_tmp.fill(self.ambient_co2_ppm);
+        self.co2_rate_ppm_s.fill(0.0);
+        self.co2_target_acc.fill(0.0);
+        self.co2_weight_acc.fill(0.0);
+        self.age_of_air_s.fill(0.0);
+        self.age_tmp.fill(0.0);
     }
 
     /// Khởi tạo riêng khối khí BÊN TRONG PHÒNG (nhiệt độ & độ ẩm trong nhà, vận tốc tĩnh = 0)
@@ -316,6 +340,28 @@ impl CfdGrid3D {
             });
         self.temp_tmp.copy_from_slice(&self.temp_c);
         self.humidity_tmp.copy_from_slice(&self.humidity_rh);
+        let co2_out = self.ambient_co2_ppm.clamp(350.0, 600.0);
+        self.co2_ppm.par_iter_mut().zip(self.age_of_air_s.par_iter_mut()).enumerate().for_each(|(flat, (c, age))| {
+            let iz = flat % nz;
+            let rem = flat / nz;
+            let iy = rem % ny;
+            let ix = rem / ny;
+            let p = vector![
+                origin.x + (ix as Real + 0.5) * dx,
+                origin.y + (iy as Real + 0.5) * dx,
+                origin.z + (iz as Real + 0.5) * dx
+            ];
+            let inside = p.x >= room_min.x
+                && p.x <= room_max.x
+                && p.y >= room_min.y
+                && p.y <= room_max.y
+                && p.z >= room_min.z
+                && p.z <= room_max.z;
+            *c = if inside { (co2_out + 180.0).min(1200.0) } else { co2_out };
+            *age = if inside { 15.0 } else { 0.0 };
+        });
+        self.co2_tmp.copy_from_slice(&self.co2_ppm);
+        self.age_tmp.copy_from_slice(&self.age_of_air_s);
         self.pressure.fill(0.0);
         self.body_force.fill(vector![0.0, 0.0, 0.0]);
         self.temp_target_acc.fill(0.0);
@@ -323,6 +369,9 @@ impl CfdGrid3D {
         self.heat_rate_k_s.fill(0.0);
         self.rh_target_acc.fill(0.0);
         self.rh_weight_acc.fill(0.0);
+        self.co2_rate_ppm_s.fill(0.0);
+        self.co2_target_acc.fill(0.0);
+        self.co2_weight_acc.fill(0.0);
     }
 
     /// Cập nhật ngay nhiệt độ khối khí bên trong phòng (khi người dùng kéo thanh Nhiệt độ trong nhà)
@@ -430,6 +479,44 @@ impl CfdGrid3D {
         });
     }
 
+    /// Cập nhật ngay nồng độ CO2 ban đầu trong phòng (ppm)
+    pub fn set_region_co2(
+        &mut self,
+        region_min: Vector<Real>,
+        region_max: Vector<Real>,
+        co2_ppm_val: Real,
+        inside_flag: bool,
+    ) {
+        let clamped = co2_ppm_val.clamp(350.0, 5000.0);
+        if !inside_flag {
+            self.ambient_co2_ppm = clamped;
+        }
+        let ny = self.ny;
+        let nz = self.nz;
+        let dx = self.dx;
+        let origin = self.origin;
+        self.co2_ppm.par_iter_mut().enumerate().for_each(|(flat, c)| {
+            let iz = flat % nz;
+            let rem = flat / nz;
+            let iy = rem % ny;
+            let ix = rem / ny;
+            let p = vector![
+                origin.x + (ix as Real + 0.5) * dx,
+                origin.y + (iy as Real + 0.5) * dx,
+                origin.z + (iz as Real + 0.5) * dx
+            ];
+            let inside = p.x >= region_min.x
+                && p.x <= region_max.x
+                && p.y >= region_min.y
+                && p.y <= region_max.y
+                && p.z >= region_min.z
+                && p.z <= region_max.z;
+            if inside == inside_flag {
+                *c = clamped;
+            }
+        });
+    }
+
     /// Xóa mặt nạ vật cản & lực bơm trước mỗi bước cập nhật CFD
     pub fn clear_obstacles_and_forces(&mut self) {
         self.solid.fill(false);
@@ -440,6 +527,70 @@ impl CfdGrid3D {
         self.heat_rate_k_s.fill(0.0);
         self.rh_target_acc.fill(0.0);
         self.rh_weight_acc.fill(0.0);
+        self.co2_rate_ppm_s.fill(0.0);
+        self.co2_target_acc.fill(0.0);
+        self.co2_weight_acc.fill(0.0);
+    }
+
+    /// Ghi nhận 1 khối hộp nội thất xoay tự do quanh trục Y (`yaw_rad`) vào lưới CFD (giường, tủ, bàn, vách)
+    pub fn rasterize_oriented_box_obstacle(
+        &mut self,
+        center: Vector<Real>,
+        half_extents: Vector<Real>,
+        yaw_rad: Real,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let c = yaw_rad.cos();
+        let s = yaw_rad.sin();
+        let bound_hx = half_extents.x * c.abs() + half_extents.z * s.abs() + self.dx * 0.25;
+        let bound_hz = half_extents.x * s.abs() + half_extents.z * c.abs() + self.dx * 0.25;
+        let bound_hy = half_extents.y + self.dx * 0.2;
+        let min_p = center - vector![bound_hx, bound_hy, bound_hz];
+        let max_p = center + vector![bound_hx, bound_hy, bound_hz];
+        let inv_dx = 1.0 / self.dx;
+
+        if max_p.x < self.origin.x
+            || min_p.x > self.origin.x + self.nx as Real * self.dx
+            || max_p.z < self.origin.z
+            || min_p.z > self.origin.z + self.nz as Real * self.dx
+            || min_p.y > self.origin.y + self.ny as Real * self.dx
+        {
+            return;
+        }
+
+        let ix0 = (((min_p.x - self.origin.x) * inv_dx).floor() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let ix1 = (((max_p.x - self.origin.x) * inv_dx).floor() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let iy0 = (((min_p.y - self.origin.y) * inv_dx).floor() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iy1 = (((max_p.y - self.origin.y) * inv_dx).floor() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iz0 = (((min_p.z - self.origin.z) * inv_dx).floor() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+        let iz1 = (((max_p.z - self.origin.z) * inv_dx).floor() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+
+        let pad = self.dx * 0.12;
+        for ix in ix0..=ix1 {
+            for iy in iy0..=iy1 {
+                for iz in iz0..=iz1 {
+                    let p = self.cell_center(ix, iy, iz) - center;
+                    let lx = p.x * c - p.z * s;
+                    let lz = p.x * s + p.z * c;
+                    if lx.abs() <= half_extents.x + pad
+                        && p.y.abs() <= half_extents.y + pad
+                        && lz.abs() <= half_extents.z + pad
+                    {
+                        let id = self.idx(ix, iy, iz);
+                        self.solid[id] = true;
+                        self.solid_vel[id] = vector![0.0, 0.0, 0.0];
+                    }
+                }
+            }
+        }
     }
 
     /// Ghi nhận 1 vật cản hình hộp (tường chắn, khối Sandbox, thân Tên lửa/Drone) vào lưới CFD
@@ -883,6 +1034,163 @@ impl CfdGrid3D {
         }
     }
 
+    /// Bơm nguồn phát thải CO2 / khói thực tế (lít/phút -> quy đổi chính xác thành ppm/s theo thể tích ô dx^3!)
+    /// Ví dụ: 1 người ngồi thở ~0.30 L/phút CO2; bếp nấu / khói mạnh ~1.2–3.0 L/phút.
+    pub fn inject_co2_emission_lpm(&mut self, pos: Vector<Real>, emission_lpm: Real, radius: Real) {
+        if !self.enabled || emission_lpm.abs() < 1e-4 {
+            return;
+        }
+        let r_eff = radius.max(self.dx * 1.15);
+        let r2 = r_eff * r_eff;
+        let inv_dx = 1.0 / self.dx;
+        let cell_vol_liters = (self.dx * self.dx * self.dx * 1000.0).max(0.5);
+        // 1 L/phút = (1/60) L/s -> chia cho thể tích ô (L) * 1e6 = ppm/s
+        let total_ppm_s = (emission_lpm / 60.0) * 1.0e6 / cell_vol_liters;
+
+        let ix0 = (((pos.x - r_eff - self.origin.x) * inv_dx).floor() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let ix1 = (((pos.x + r_eff - self.origin.x) * inv_dx).ceil() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let iy0 = (((pos.y - r_eff - self.origin.y) * inv_dx).floor() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iy1 = (((pos.y + r_eff - self.origin.y) * inv_dx).ceil() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iz0 = (((pos.z - r_eff - self.origin.z) * inv_dx).floor() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+        let iz1 = (((pos.z + r_eff - self.origin.z) * inv_dx).ceil() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+
+        let mut w_sum = 0.0_f32;
+        let mut cells: Vec<(usize, Real)> = Vec::new();
+        for ix in ix0..=ix1 {
+            for iy in iy0..=iy1 {
+                for iz in iz0..=iz1 {
+                    let id = self.idx(ix, iy, iz);
+                    if self.solid[id] {
+                        continue;
+                    }
+                    let d2 = (self.cell_center(ix, iy, iz) - pos).norm_squared();
+                    if d2 <= r2 {
+                        let w = (1.0 - d2 / r2).max(0.05);
+                        w_sum += w;
+                        cells.push((id, w));
+                    }
+                }
+            }
+        }
+        if w_sum <= 1e-5 {
+            return;
+        }
+        for (id, w) in cells {
+            self.co2_rate_ppm_s[id] += (total_ppm_s * (w / w_sum)).clamp(-800.0, 800.0);
+        }
+    }
+
+    /// Bộ lọc / máy hút mùi kéo nồng độ CO2/khói về mức khí tươi `target_ppm`
+    pub fn inject_co2_sink_target(
+        &mut self,
+        pos: Vector<Real>,
+        target_ppm: Real,
+        strength: Real,
+        radius: Real,
+    ) {
+        if !self.enabled || strength <= 1e-4 {
+            return;
+        }
+        let r_eff = radius.max(self.dx * 1.15);
+        let r2 = r_eff * r_eff;
+        let inv_dx = 1.0 / self.dx;
+        let ix0 = (((pos.x - r_eff - self.origin.x) * inv_dx).floor() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let ix1 = (((pos.x + r_eff - self.origin.x) * inv_dx).ceil() as isize)
+            .clamp(1, (self.nx - 2) as isize) as usize;
+        let iy0 = (((pos.y - r_eff - self.origin.y) * inv_dx).floor() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iy1 = (((pos.y + r_eff - self.origin.y) * inv_dx).ceil() as isize)
+            .clamp(0, (self.ny - 2) as isize) as usize;
+        let iz0 = (((pos.z - r_eff - self.origin.z) * inv_dx).floor() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+        let iz1 = (((pos.z + r_eff - self.origin.z) * inv_dx).ceil() as isize)
+            .clamp(1, (self.nz - 2) as isize) as usize;
+        for ix in ix0..=ix1 {
+            for iy in iy0..=iy1 {
+                for iz in iz0..=iz1 {
+                    let id = self.idx(ix, iy, iz);
+                    if self.solid[id] {
+                        continue;
+                    }
+                    let d2 = (self.cell_center(ix, iy, iz) - pos).norm_squared();
+                    if d2 <= r2 {
+                        let w = (1.0 - d2 / r2) * strength;
+                        self.co2_target_acc[id] += target_ppm * w;
+                        self.co2_weight_acc[id] += w;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Nội suy tam tuyến tính nồng độ CO2 / khói (ppm) không xuyên tường rắn
+    pub fn sample_co2_trilinear(&self, pos: Vector<Real>) -> Real {
+        self.sample_scalar_trilinear(&self.co2_ppm, pos, self.ambient_co2_ppm)
+    }
+
+    /// Nội suy tam tuyến tính Tuổi không khí (Age of Air, giây) không xuyên tường rắn
+    pub fn sample_age_of_air_trilinear(&self, pos: Vector<Real>) -> Real {
+        self.sample_scalar_trilinear(&self.age_of_air_s, pos, 0.0)
+    }
+
+    fn sample_scalar_trilinear(&self, field: &[Real], pos: Vector<Real>, fallback: Real) -> Real {
+        if !self.enabled {
+            return fallback;
+        }
+        let fx = (pos.x - self.origin.x) / self.dx - 0.5;
+        let fy = (pos.y - self.origin.y) / self.dx - 0.5;
+        let fz = (pos.z - self.origin.z) / self.dx - 0.5;
+        if fx < 0.0
+            || fy < -0.5
+            || fz < 0.0
+            || fx > (self.nx as Real - 1.0)
+            || fy > (self.ny as Real - 1.0)
+            || fz > (self.nz as Real - 1.0)
+        {
+            return fallback;
+        }
+        let fx = fx.clamp(0.0, self.nx as Real - 1.001);
+        let fy = fy.clamp(0.0, self.ny as Real - 1.001);
+        let fz = fz.clamp(0.0, self.nz as Real - 1.001);
+        let x0 = fx.floor() as usize;
+        let y0 = fy.floor() as usize;
+        let z0 = fz.floor() as usize;
+        let x1 = (x0 + 1).min(self.nx - 1);
+        let y1 = (y0 + 1).min(self.ny - 1);
+        let z1 = (z0 + 1).min(self.nz - 1);
+        let tx = fx - x0 as Real;
+        let ty = fy - y0 as Real;
+        let tz = fz - z0 as Real;
+
+        let corners = [
+            (x0, y0, z0, (1.0 - tx) * (1.0 - ty) * (1.0 - tz)),
+            (x1, y0, z0, tx * (1.0 - ty) * (1.0 - tz)),
+            (x0, y1, z0, (1.0 - tx) * ty * (1.0 - tz)),
+            (x1, y1, z0, tx * ty * (1.0 - tz)),
+            (x0, y0, z1, (1.0 - tx) * (1.0 - ty) * tz),
+            (x1, y0, z1, tx * (1.0 - ty) * tz),
+            (x0, y1, z1, (1.0 - tx) * ty * tz),
+            (x1, y1, z1, tx * ty * tz),
+        ];
+        let mut s = 0.0_f32;
+        let mut ws = 0.0_f32;
+        for (a, b, c, w) in corners {
+            let id = (a * self.ny + b) * self.nz + c;
+            if !self.solid[id] {
+                s += field[id] * w;
+                ws += w;
+            }
+        }
+        if ws > 1e-5 { s / ws } else { fallback }
+    }
+
     /// Nội suy tam tuyến tính độ ẩm tương đối RH (%) có bảo vệ không xuyên tường rắn
     pub fn sample_humidity_trilinear(&self, pos: Vector<Real>) -> Real {
         if !self.enabled {
@@ -1159,12 +1467,16 @@ impl CfdGrid3D {
             let q_rate = &self.heat_rate_k_s;
             let rh_acc = &self.rh_target_acc;
             let rh_w = &self.rh_weight_acc;
+            let co2_rate = &self.co2_rate_ppm_s;
+            let co2_acc = &self.co2_target_acc;
+            let co2_w = &self.co2_weight_acc;
 
             self.temp_c
                 .par_iter_mut()
                 .zip(self.humidity_rh.par_iter_mut())
+                .zip(self.co2_ppm.par_iter_mut())
                 .enumerate()
-                .for_each(|(id, (tc, rh))| {
+                .for_each(|(id, ((tc, rh), co2))| {
                     if !solid[id] {
                         if t_w[id] > 1e-4 {
                             let target = t_acc[id] / t_w[id];
@@ -1178,6 +1490,14 @@ impl CfdGrid3D {
                             let target_rh = rh_acc[id] / rh_w[id];
                             let alpha = (rh_w[id] * dt * 6.0).clamp(0.0, 0.80);
                             *rh = (*rh + (target_rh - *rh) * alpha).clamp(5.0, 100.0);
+                        }
+                        if co2_rate[id].abs() > 1e-4 {
+                            *co2 = (*co2 + co2_rate[id] * dt).clamp(350.0, 5000.0);
+                        }
+                        if co2_w[id] > 1e-4 {
+                            let target_c = co2_acc[id] / co2_w[id];
+                            let alpha = (co2_w[id] * dt * 6.0).clamp(0.0, 0.82);
+                            *co2 = (*co2 + (target_c - *co2) * alpha).clamp(350.0, 5000.0);
                         }
                     }
                 });
@@ -1403,20 +1723,32 @@ impl CfdGrid3D {
             std::mem::swap(&mut self.vel, &mut self.vel_tmp);
         }
 
-        // 3b. Truyền dòng & khuếch tán trường nhiệt độ 3D RK2 (chống rò nhiệt xuyên tường rắn!)
+        // 3b. Gộp 1 lượt truyền dòng & khuếch tán song song (Fused 4-Scalar Pass: T, RH, CO2, Age of Air)
+        //     Tính điểm truy ngược & 8 trọng số tam tuyến tính DUY NHẤT 1 lần/ô -> tăng tốc gấp ~3 lần!
         {
             let vel_src = &self.vel;
             let temp_src = &self.temp_c;
+            let rh_src = &self.humidity_rh;
+            let co2_src = &self.co2_ppm;
+            let age_src = &self.age_of_air_s;
             let solid = &self.solid;
             let t_out_c = env.temperature_c;
+            let rh_out = self.ambient_rh_pct;
+            let co2_out = self.ambient_co2_ppm;
             let alpha_t = (0.015 * dt * inv_dx * inv_dx).min(0.10);
+            let alpha_s = (0.018 * dt * inv_dx * inv_dx).min(0.10);
 
             self.temp_tmp
                 .par_iter_mut()
+                .zip(self.humidity_tmp.par_iter_mut())
+                .zip(self.co2_tmp.par_iter_mut().zip(self.age_tmp.par_iter_mut()))
                 .enumerate()
-                .for_each(|(flat, t_out)| {
+                .for_each(|(flat, ((t_out, r_out), (c_out, a_out)))| {
                     if solid[flat] {
                         *t_out = temp_src[flat];
+                        *r_out = rh_src[flat];
+                        *c_out = co2_src[flat];
+                        *a_out = age_src[flat];
                         return;
                     }
                     let iz = flat % nz;
@@ -1424,7 +1756,6 @@ impl CfdGrid3D {
                     let iy = rem % ny;
                     let ix = rem / ny;
 
-                    // Biên ngoài trời miền tính: giữ nhiệt độ khí quyển ngoài trời T_out khi khí đi vào
                     if ix == 0 || ix == nx - 1 || iy == ny - 1 || iz == 0 || iz == nz - 1 {
                         let v_b = vel_src[flat];
                         let inward = (ix == 0 && v_b.x > 0.02)
@@ -1434,16 +1765,22 @@ impl CfdGrid3D {
                             || (iz == nz - 1 && v_b.z < -0.02);
                         if inward {
                             *t_out = t_out_c;
+                            *r_out = rh_out;
                         } else {
-                            // Dòng đi ra ngoài miền: thoát nhiệt tự nhiên rồi hòa dần vào khí quyển ngoài trời
                             *t_out = temp_src[flat] * 0.88 + t_out_c * 0.12;
+                            *r_out = rh_src[flat] * 0.88 + rh_out * 0.12;
                         }
+                        *c_out = co2_out;
+                        *a_out = 0.0;
                         return;
                     }
 
                     let cur_v = vel_src[flat];
                     let cur_t = temp_src[flat];
-                    // Truy ngược RK2 có kiểm tra tường rắn
+                    let cur_r = rh_src[flat];
+                    let cur_c = co2_src[flat];
+                    let cur_a = age_src[flat];
+
                     let mx = (ix as Real + 0.5) - cur_v.x * (0.5 * dt) * inv_dx;
                     let my = (iy as Real + 0.5) - cur_v.y * (0.5 * dt) * inv_dx;
                     let mz = (iz as Real + 0.5) - cur_v.z * (0.5 * dt) * inv_dx;
@@ -1463,144 +1800,109 @@ impl CfdGrid3D {
                     let pyi = (py.floor() as isize).clamp(0, (ny - 1) as isize) as usize;
                     let pzi = (pz.floor() as isize).clamp(0, (nz - 1) as isize) as usize;
 
-                    let mut adv = if solid[(pxi * ny + pyi) * nz + pzi] {
-                        cur_t
-                    } else {
-                        let fx = (px - 0.5).clamp(0.0, nx as Real - 1.001);
-                        let fy = (py - 0.5).clamp(0.0, ny as Real - 1.001);
-                        let fz = (pz - 0.5).clamp(0.0, nz as Real - 1.001);
-
-                        let x0 = fx.floor() as usize;
-                        let y0 = fy.floor() as usize;
-                        let z0 = fz.floor() as usize;
-                        let x1 = (x0 + 1).min(nx - 1);
-                        let y1 = (y0 + 1).min(ny - 1);
-                        let z1 = (z0 + 1).min(nz - 1);
-
-                        let tx = fx - x0 as Real;
-                        let ty = fy - y0 as Real;
-                        let tz = fz - z0 as Real;
-
-                        let st = |a: usize, b: usize, c: usize| -> Real {
-                            let id = (a * ny + b) * nz + c;
-                            if solid[id] { cur_t } else { temp_src[id] }
-                        };
-                        let c00 = st(x0, y0, z0) * (1.0 - tx) + st(x1, y0, z0) * tx;
-                        let c10 = st(x0, y1, z0) * (1.0 - tx) + st(x1, y1, z0) * tx;
-                        let c01 = st(x0, y0, z1) * (1.0 - tx) + st(x1, y0, z1) * tx;
-                        let c11 = st(x0, y1, z1) * (1.0 - tx) + st(x1, y1, z1) * tx;
-                        let c0 = c00 * (1.0 - ty) + c10 * ty;
-                        let c1 = c01 * (1.0 - ty) + c11 * ty;
-                        c0 * (1.0 - tz) + c1 * tz
-                    };
-
-                    // Khuếch tán nhiệt phân tử & rối (điều kiện biên tường cách nhiệt Neumann)
-                    if iy > 0 {
-                        let st = |a: usize, b: usize, c: usize| -> Real {
-                            let id = (a * ny + b) * nz + c;
-                            if solid[id] { cur_t } else { temp_src[id] }
-                        };
-                        let lap = st(ix + 1, iy, iz)
-                            + st(ix - 1, iy, iz)
-                            + st(ix, iy + 1, iz)
-                            + st(ix, iy - 1, iz)
-                            + st(ix, iy, iz + 1)
-                            + st(ix, iy, iz - 1)
-                            - cur_t * 6.0;
-                        adv += lap * alpha_t;
-                    }
-                    *t_out = adv.clamp(-20.0, 85.0);
-                });
-            std::mem::swap(&mut self.temp_c, &mut self.temp_tmp);
-        }
-
-        // 3c. Truyền dòng & khuếch tán trường độ ẩm tương đối 3D RH% (chống rò ẩm xuyên tường rắn!)
-        {
-            let vel_src = &self.vel;
-            let rh_src = &self.humidity_rh;
-            let solid = &self.solid;
-            let rh_out = self.ambient_rh_pct;
-            let alpha_rh = (0.015 * dt * inv_dx * inv_dx).min(0.10);
-
-            self.humidity_tmp
-                .par_iter_mut()
-                .enumerate()
-                .for_each(|(flat, r_out)| {
-                    if solid[flat] {
-                        *r_out = rh_src[flat];
-                        return;
-                    }
-                    let iz = flat % nz;
-                    let rem = flat / nz;
-                    let iy = rem % ny;
-                    let ix = rem / ny;
-                    if ix == 0 || ix == nx - 1 || iy == ny - 1 || iz == 0 || iz == nz - 1 {
-                        let v_b = vel_src[flat];
-                        let inward = (ix == 0 && v_b.x > 0.02)
-                            || (ix == nx - 1 && v_b.x < -0.02)
-                            || (iy == ny - 1 && v_b.y < -0.02)
-                            || (iz == 0 && v_b.z > 0.02)
-                            || (iz == nz - 1 && v_b.z < -0.02);
-                        *r_out = if inward {
-                            rh_out
+                    let (mut adv_t, mut adv_r, mut adv_c, mut adv_a) =
+                        if solid[(pxi * ny + pyi) * nz + pzi] {
+                            (cur_t, cur_r, cur_c, cur_a)
                         } else {
-                            rh_src[flat] * 0.88 + rh_out * 0.12
-                        };
-                        return;
-                    }
-                    let cur_v = vel_src[flat];
-                    let cur_r = rh_src[flat];
-                    let px = (ix as Real + 0.5) - cur_v.x * dt * inv_dx;
-                    let py = (iy as Real + 0.5) - cur_v.y * dt * inv_dx;
-                    let pz = (iz as Real + 0.5) - cur_v.z * dt * inv_dx;
-                    let pxi = (px.floor() as isize).clamp(0, (nx - 1) as isize) as usize;
-                    let pyi = (py.floor() as isize).clamp(0, (ny - 1) as isize) as usize;
-                    let pzi = (pz.floor() as isize).clamp(0, (nz - 1) as isize) as usize;
+                            let fx = (px - 0.5).clamp(0.0, nx as Real - 1.001);
+                            let fy = (py - 0.5).clamp(0.0, ny as Real - 1.001);
+                            let fz = (pz - 0.5).clamp(0.0, nz as Real - 1.001);
+                            let x0 = fx.floor() as usize;
+                            let y0 = fy.floor() as usize;
+                            let z0 = fz.floor() as usize;
+                            let x1 = (x0 + 1).min(nx - 1);
+                            let y1 = (y0 + 1).min(ny - 1);
+                            let z1 = (z0 + 1).min(nz - 1);
+                            let tx = fx - x0 as Real;
+                            let ty = fy - y0 as Real;
+                            let tz = fz - z0 as Real;
+                            let omx = 1.0 - tx;
+                            let omy = 1.0 - ty;
+                            let omz = 1.0 - tz;
 
-                    let mut adv = if solid[(pxi * ny + pyi) * nz + pzi] {
-                        cur_r
-                    } else {
-                        let fx = (px - 0.5).clamp(0.0, nx as Real - 1.001);
-                        let fy = (py - 0.5).clamp(0.0, ny as Real - 1.001);
-                        let fz = (pz - 0.5).clamp(0.0, nz as Real - 1.001);
-                        let x0 = fx.floor() as usize;
-                        let y0 = fy.floor() as usize;
-                        let z0 = fz.floor() as usize;
-                        let x1 = (x0 + 1).min(nx - 1);
-                        let y1 = (y0 + 1).min(ny - 1);
-                        let z1 = (z0 + 1).min(nz - 1);
-                        let tx = fx - x0 as Real;
-                        let ty = fy - y0 as Real;
-                        let tz = fz - z0 as Real;
-                        let sr = |a: usize, b: usize, c: usize| -> Real {
-                            let id = (a * ny + b) * nz + c;
-                            if solid[id] { cur_r } else { rh_src[id] }
+                            let ids = [
+                                (x0 * ny + y0) * nz + z0,
+                                (x1 * ny + y0) * nz + z0,
+                                (x0 * ny + y1) * nz + z0,
+                                (x1 * ny + y1) * nz + z0,
+                                (x0 * ny + y0) * nz + z1,
+                                (x1 * ny + y0) * nz + z1,
+                                (x0 * ny + y1) * nz + z1,
+                                (x1 * ny + y1) * nz + z1,
+                            ];
+                            let ws = [
+                                omx * omy * omz,
+                                tx * omy * omz,
+                                omx * ty * omz,
+                                tx * ty * omz,
+                                omx * omy * tz,
+                                tx * omy * tz,
+                                omx * ty * tz,
+                                tx * ty * tz,
+                            ];
+                            let (mut st, mut sr, mut sc, mut sa) = (0.0, 0.0, 0.0, 0.0);
+                            for k in 0..8 {
+                                let id = ids[k];
+                                let w = ws[k];
+                                if solid[id] {
+                                    st += cur_t * w;
+                                    sr += cur_r * w;
+                                    sc += cur_c * w;
+                                    sa += cur_a * w;
+                                } else {
+                                    st += temp_src[id] * w;
+                                    sr += rh_src[id] * w;
+                                    sc += co2_src[id] * w;
+                                    sa += age_src[id] * w;
+                                }
+                            }
+                            (st, sr, sc, sa)
                         };
-                        let c00 = sr(x0, y0, z0) * (1.0 - tx) + sr(x1, y0, z0) * tx;
-                        let c10 = sr(x0, y1, z0) * (1.0 - tx) + sr(x1, y1, z0) * tx;
-                        let c01 = sr(x0, y0, z1) * (1.0 - tx) + sr(x1, y0, z1) * tx;
-                        let c11 = sr(x0, y1, z1) * (1.0 - tx) + sr(x1, y1, z1) * tx;
-                        let c0 = c00 * (1.0 - ty) + c10 * ty;
-                        let c1 = c01 * (1.0 - ty) + c11 * ty;
-                        c0 * (1.0 - tz) + c1 * tz
-                    };
+
                     if iy > 0 {
-                        let sr = |a: usize, b: usize, c: usize| -> Real {
-                            let id = (a * ny + b) * nz + c;
-                            if solid[id] { cur_r } else { rh_src[id] }
-                        };
-                        let lap = sr(ix + 1, iy, iz)
-                            + sr(ix - 1, iy, iz)
-                            + sr(ix, iy + 1, iz)
-                            + sr(ix, iy - 1, iz)
-                            + sr(ix, iy, iz + 1)
-                            + sr(ix, iy, iz - 1)
-                            - cur_r * 6.0;
-                        adv += lap * alpha_rh;
+                        let nb = [
+                            ((ix + 1) * ny + iy) * nz + iz,
+                            ((ix - 1) * ny + iy) * nz + iz,
+                            (ix * ny + (iy + 1)) * nz + iz,
+                            (ix * ny + (iy - 1)) * nz + iz,
+                            (ix * ny + iy) * nz + (iz + 1),
+                            (ix * ny + iy) * nz + (iz - 1),
+                        ];
+                        let (mut lt, mut lr, mut lc, mut la) = (
+                            -cur_t * 6.0,
+                            -cur_r * 6.0,
+                            -cur_c * 6.0,
+                            -cur_a * 6.0,
+                        );
+                        for id in nb {
+                            if solid[id] {
+                                lt += cur_t;
+                                lr += cur_r;
+                                lc += cur_c;
+                                la += cur_a;
+                            } else {
+                                lt += temp_src[id];
+                                lr += rh_src[id];
+                                lc += co2_src[id];
+                                la += age_src[id];
+                            }
+                        }
+                        adv_t += lt * alpha_t;
+                        adv_r += lr * alpha_t;
+                        adv_c += lc * alpha_s;
+                        adv_a += la * alpha_s;
                     }
-                    *r_out = adv.clamp(5.0, 100.0);
+
+                    *t_out = adv_t.clamp(-20.0, 85.0);
+                    *r_out = adv_r.clamp(5.0, 100.0);
+                    *c_out = adv_c.clamp(350.0, 5000.0);
+                    *a_out = (adv_a + dt).clamp(0.0, 3600.0);
                 });
+
+            std::mem::swap(&mut self.temp_c, &mut self.temp_tmp);
             std::mem::swap(&mut self.humidity_rh, &mut self.humidity_tmp);
+            std::mem::swap(&mut self.co2_ppm, &mut self.co2_tmp);
+            std::mem::swap(&mut self.age_of_air_s, &mut self.age_tmp);
         }
 
         // 4. Điều kiện biên mở ngoài trời thực tế (OPEN BOUNDARY):

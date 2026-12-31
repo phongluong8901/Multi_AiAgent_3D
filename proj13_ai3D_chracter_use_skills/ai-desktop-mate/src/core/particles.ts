@@ -1247,7 +1247,11 @@ export function getCurrentFoodLabel(): string {
   return currentFoodLabel;
 }
 
-export function spawnFoodItem(x: number, y: number): { kind: FoodKind; label: string } {
+export function spawnFoodItem(
+  x: number,
+  y: number,
+  meta?: { hwnd?: number | null; winOffsetX?: number; winTitle?: string }
+): { kind: FoodKind; label: string } {
   clearFoodItem();
   const pick = FOOD_CATALOG[Math.floor(Math.random() * FOOD_CATALOG.length)];
   currentFoodLabel = pick.label;
@@ -1401,7 +1405,14 @@ export function spawnFoodItem(x: number, y: number): { kind: FoodKind; label: st
   scene.add(group);
 
   foodMesh = group;
-  appState.foodTarget = { x, y };
+  appState.foodTarget = {
+    x,
+    y,
+    hwnd: meta?.hwnd ?? null,
+    winOffsetX: meta?.winOffsetX ?? 0,
+    winTitle: meta?.winTitle ?? '',
+    velY: 0,
+  };
   spawnShockwave(x, y, pick.glowHex);
   return { kind: pick.kind, label: pick.label };
 }

@@ -2673,3 +2673,903 @@ fn test_onnx_walk() {
     assert!(turn > 5.);
     assert!(air.y > 0.25);
 }
+
+#[test]
+fn test_microduck_desktop_window_flight_joints_and_reach() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = true;
+    cfg.back_enabled = true;
+    cfg.bamboo_enabled = false;
+    cfg.wings_enabled = false;
+    cfg.spawn_x_m = 0.0;
+    cfg.spawn_y_m = 0.138;
+    cfg.spawn_z_m = 0.0;
+    cfg.target_x_m = 0.65;
+    cfg.target_y_m = 0.85;
+    cfg.target_z_m = 0.0;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(0.0, 2.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.75, 0.05);
+
+    core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.75,
+    );
+
+    let handle = core.duck.handle.unwrap();
+    let mut max_y = 0.0_f32;
+    let mut max_x = 0.0_f32;
+    let mut max_leg_deflection = 0.0_f32;
+    for _ in 0..1100 {
+        core.step();
+        let p = *core.bodies[handle].translation();
+        max_y = max_y.max(p.y);
+        max_x = max_x.max(p.x);
+        for j in &core.duck.joints {
+            assert!(j.angle_rad.is_finite());
+            if !j.is_head {
+                max_leg_deflection = max_leg_deflection.max(j.angle_rad.abs());
+            }
+        }
+    }
+
+    let snap = core
+        .duck
+        .capture_flight_pose(&core.bodies, 2.2, vector![0.0, 0.138, 0.0]);
+    assert!(snap.trunk_quat_mj.iter().all(|v| v.is_finite()));
+    assert!(snap.joints_rad.iter().all(|v| v.is_finite()));
+    assert!(
+        max_y > 0.48 && max_x > 0.18,
+        "Expected duck to fly up and forward toward window target (max_x={max_x:.2}, max_y={max_y:.2})"
+    );
+    assert!(
+        max_leg_deflection > 0.05,
+        "Expected real 14-DOF leg joint thrust vectoring (max_leg_deflection={max_leg_deflection:.3} rad)"
+    );
+}
+
+#[test]
+fn test_microduck_desktop_fuel_empty_wing_brake_then_parachute() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = true;
+    cfg.back_enabled = true;
+    cfg.wings_enabled = true;
+    cfg.parachute_enabled = true;
+    cfg.parachute_auto_deploy = true;
+    cfg.fuel_mass_kg = 0.008;
+    cfg.battery_capacity_wh = 0.015;
+    cfg.spawn_y_m = 1.65;
+    cfg.target_y_m = 1.85;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(0.0, 1.5);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.75, 0.05);
+
+    core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.75,
+    );
+
+    let handle = core.duck.handle.unwrap();
+    let mut saw_fuel_empty = false;
+    let mut saw_wing_lift = false;
+    let mut saw_parachute_open = false;
+
+    for _ in 0..1600 {
+        core.step();
+        if core.duck.fuel_empty && !saw_fuel_empty {
+            saw_fuel_empty = true;
+            // Mirror desktop rescue transition: fuel empty + battery remaining -> wing flap brake
+            if !core.duck.battery_empty {
+                core.duck.mode = DuckControlMode::WingFlapFlight;
+            }
+        }
+        if core.duck.mode == DuckControlMode::WingFlapFlight && core.duck.wings_lift_vec.y > 0.2 {
+            saw_wing_lift = true;
+        }
+        if core.duck.battery_empty && core.duck.mode == DuckControlMode::WingFlapFlight {
+            core.duck.mode = DuckControlMode::ParachuteGlide;
+            core.duck.parachute_deployed = true;
+        }
+        if core.duck.parachute_deploy_frac > 0.75 {
+            saw_parachute_open = true;
+        }
+        assert!(core.duck.joints.iter().all(|j| j.angle_rad.is_finite()));
+    }
+
+    let final_vy = core.bodies[handle].linvel().y;
+    assert!(saw_fuel_empty, "Expected rocket fuel to deplete during flight");
+    assert!(
+        saw_wing_lift || saw_parachute_open,
+        "Expected wing-flap brake or parachute canopy to engage after fuel depletion"
+    );
+    assert!(
+        saw_parachute_open,
+        "Expected parachute to deploy once battery also depleted (deploy={:.2})",
+        core.duck.parachute_deploy_frac
+    );
+    assert!(
+        final_vy.abs() < 2.6,
+        "Expected controlled descent speed under parachute (final_vy={final_vy:.2} m/s)"
+    );
+}
+
+#[test]
+fn test_microduck_desktop_window_ledge_slip_and_parachute_recovery() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = false;
+    cfg.back_enabled = false;
+    cfg.wings_enabled = true;
+    cfg.parachute_enabled = true;
+    cfg.parachute_auto_deploy = true;
+    cfg.roller_skates_enabled = true;
+    cfg.spawn_x_m = 0.22; // right near the +X edge of the elevated window ledge
+    cfg.spawn_y_m = 1.34;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let mut env = Environment::earth_with_wind(0.0, 12.0);
+    env.wind_velocity = vector![12.0, 0.0, 0.0]; // strong wind pushing duck off +X window ledge
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.75, 0.05);
+
+    // Elevated window titlebar collider at y = 1.20m, spanning x in [-0.30, +0.26]
+    let ledge = ColliderBuilder::cuboid(0.28, 0.03, 0.25)
+        .translation(vector![-0.02, 1.17, 0.0])
+        .friction(0.12)
+        .build();
+    core.colliders.insert(ledge);
+
+    core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+    core.duck.mode = DuckControlMode::BalanceStand;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        0.12,
+    );
+
+    let handle = core.duck.handle.unwrap();
+    // Gentle lateral push mimicking stepping/sliding over window edge
+    for &lh in &core.duck.link_handles {
+        if let Some(rb) = core.bodies.get_mut(lh) {
+            rb.set_linvel(vector![0.75, 0.0, 0.0], true);
+        }
+    }
+
+    let mut slipped_off_ledge = false;
+    let mut deployed_recovery = false;
+    for _ in 0..1400 {
+        core.step();
+        let p = *core.bodies[handle].translation();
+        let v = *core.bodies[handle].linvel();
+        if !slipped_off_ledge && p.y < 1.05 && v.y < -0.45 {
+            slipped_off_ledge = true;
+            core.duck.mode = DuckControlMode::ParachuteGlide;
+            core.duck.parachute_deployed = true;
+        }
+        if core.duck.parachute_deploy_frac > 0.75 {
+            deployed_recovery = true;
+        }
+        assert!(core.duck.joints.iter().all(|j| j.angle_rad.is_finite()));
+    }
+
+    let final_vy = core.bodies[handle].linvel().y;
+    assert!(slipped_off_ledge, "Expected MicroDuck to slip off elevated window ledge");
+    assert!(deployed_recovery, "Expected parachute recovery to deploy after ledge slip");
+    assert!(
+        final_vy.abs() < 2.6,
+        "Expected soft recovery descent speed (final_vy={final_vy:.2} m/s)"
+    );
+}
+
+#[test]
+fn test_fem_cantilever_timoshenko_matches_analytical_and_fractures() {
+    use crate::physics::solvers::fem_structure::{
+        FemMaterial, FemSectionKind, FemStructurePreset, FemStructureSystem,
+    };
+
+    let mut fem = FemStructureSystem::new(true);
+    fem.preset = FemStructurePreset::CantileverBeam;
+    fem.material = FemMaterial::StructuralSteelA36;
+    fem.section_kind = FemSectionKind::Rectangular;
+    fem.span_length_m = 4.0;
+    fem.section_width_m = 0.12;
+    fem.section_height_m = 0.20;
+    fem.point_load_kn = 15.0;
+    fem.lateral_load_kn = 0.0;
+    fem.include_self_weight = false;
+    fem.enable_fracture = true;
+    fem.rebuild_mesh_and_solve(9.80665);
+
+    let err_pct = ((fem.max_deflection_mm - fem.analytical_deflection_mm).abs()
+        / fem.analytical_deflection_mm.max(1e-5))
+        * 100.0;
+    assert!(
+        err_pct < 0.5,
+        "FEM cantilever deflection ({:.4} mm) must match analytical Timoshenko ({:.4} mm), err={:.3}%",
+        fem.max_deflection_mm,
+        fem.analytical_deflection_mm,
+        err_pct
+    );
+    assert!(
+        fem.min_safety_factor > 2.0 && fem.fractured_count == 0,
+        "15 kN steel cantilever must be safe (FoS={:.2})",
+        fem.min_safety_factor
+    );
+
+    // Overload beyond ultimate stress -> verify real progressive yielding/fracture!
+    fem.point_load_kn = 140.0;
+    fem.solve(9.80665);
+    assert!(
+        fem.fractured_count > 0 || fem.yielding_count > 0,
+        "Expected yielding/fracture under 140 kN overload (vm={:.1} MPa)",
+        fem.max_von_mises_mpa
+    );
+}
+
+#[test]
+fn test_fem_simply_supported_and_pratt_truss_stiffness() {
+    use crate::physics::solvers::fem_structure::{
+        FemMaterial, FemSectionKind, FemStructurePreset, FemStructureSystem,
+    };
+
+    let mut beam = FemStructureSystem::new(true);
+    beam.preset = FemStructurePreset::SimplySupportedBeam;
+    beam.material = FemMaterial::StructuralSteelA36;
+    beam.section_kind = FemSectionKind::IBeam;
+    beam.span_length_m = 6.0;
+    beam.point_load_kn = 30.0;
+    beam.include_self_weight = false;
+    beam.rebuild_mesh_and_solve(9.80665);
+
+    let err_pct = ((beam.max_deflection_mm - beam.analytical_deflection_mm).abs()
+        / beam.analytical_deflection_mm.max(1e-5))
+        * 100.0;
+    assert!(
+        err_pct < 0.5,
+        "Simply supported FEM ({:.4} mm) must match analytical ({:.4} mm), err={:.3}%",
+        beam.max_deflection_mm,
+        beam.analytical_deflection_mm,
+        err_pct
+    );
+
+    let mut truss = beam.clone();
+    truss.preset = FemStructurePreset::PrattTrussBridge;
+    truss.rebuild_mesh_and_solve(9.80665);
+    assert!(
+        truss.max_deflection_mm < beam.max_deflection_mm * 0.35,
+        "Pratt truss ({:.3} mm) must be significantly stiffer than unbraced beam ({:.3} mm)",
+        truss.max_deflection_mm,
+        beam.max_deflection_mm
+    );
+}
+
+#[test]
+fn test_dfsph_incompressible_stability_and_buoyancy() {
+    use crate::physics::solvers::fluid::{SphFluid, SphSolverMode};
+
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut fluid = SphFluid::with_grid(true, 10, 6, 8);
+    assert_eq!(fluid.solver_mode, SphSolverMode::Dfsph);
+
+    let mut rb = RigidBodyBuilder::dynamic()
+        .translation(vector![4.5, 0.45, 0.0])
+        .additional_mass(0.5)
+        .build();
+
+    let mut saw_buoyancy = false;
+    for _ in 0..70 {
+        fluid.step(0.004, &env);
+        let f_fsi = fluid.couple_rigid_body(&mut rb, 0.14, 0.004, &env);
+        if f_fsi.y > 0.5 {
+            saw_buoyancy = true;
+        }
+    }
+
+    assert!(fluid.last_density_iters >= 1 && fluid.last_div_iters >= 1);
+    assert!(
+        fluid
+            .particles
+            .iter()
+            .all(|p| p.pos.iter().all(|v| v.is_finite()) && p.vel.iter().all(|v| v.is_finite()))
+    );
+    assert!(
+        fluid.avg_density_err_pct < 12.0,
+        "DFSPH density error too high: {:.2}%",
+        fluid.avg_density_err_pct
+    );
+    assert!(saw_buoyancy, "Expected positive upward FSI buoyancy in DFSPH pool");
+}
+
+#[test]
+fn test_microduck_parachute_and_wing_flap_upright_attitude_under_crosswind() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (base_cfg, _) = MicroDuckConfig::load_default();
+    let asm = load_microduck_cad_assembly(&base_cfg).expect("CAD assembly");
+
+    // Helper: check world-Z up projection of captured MuJoCo quaternion [w, x, y, z]
+    let mj_up_z = |q: [f32; 4]| -> f32 { 1.0 - 2.0 * (q[1] * q[1] + q[2] * q[2]) };
+
+    // Case 1: ParachuteGlide launched mid-air with initial horizontal speed + 6 m/s crosswind
+    {
+        let mut cfg = base_cfg.clone();
+        cfg.boot_enabled = false;
+        cfg.back_enabled = false;
+        cfg.wings_enabled = false;
+        cfg.parachute_enabled = true;
+        cfg.parachute_auto_deploy = true;
+        cfg.spawn_x_m = 0.0;
+        cfg.spawn_y_m = 5.0;
+        cfg.spawn_z_m = 0.0;
+
+        let mut env = Environment::earth_with_wind(0.0, 0.0);
+        env.wind_velocity = vector![3.5, 0.0, 5.0];
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.75, 0.05);
+
+        core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+        core.duck.mode = DuckControlMode::ParachuteGlide;
+        core.duck.parachute_deployed = true;
+        core.duck.parachute_deploy_frac = 0.55;
+        core.duck.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            &mut core.multibody_joints,
+            0.75,
+        );
+        for &lh in &core.duck.link_handles {
+            if let Some(rb) = core.bodies.get_mut(lh) {
+                rb.set_linvel(vector![2.2, 1.5, 0.0], true);
+            }
+        }
+
+        let handle = core.duck.handle.unwrap();
+        let mut max_pitch_deg = 0.0_f32;
+        let mut max_roll_deg = 0.0_f32;
+        let mut min_up_z = 1.0_f32;
+        let mut airborne_samples = 0usize;
+
+        for step in 0..1000 {
+            core.step();
+            let pos = *core.bodies[handle].translation();
+            if step >= 150 && pos.y > 0.65 {
+                let pose = core
+                    .duck
+                    .capture_flight_pose(&core.bodies, step as f32 * 0.002, vector![0.0, 5.0, 0.0]);
+                max_pitch_deg = max_pitch_deg.max(core.duck.pitch_deg.abs());
+                max_roll_deg = max_roll_deg.max(core.duck.roll_deg.abs());
+                min_up_z = min_up_z.min(mj_up_z(pose.trunk_quat_mj));
+                airborne_samples += 1;
+            }
+        }
+
+        assert!(airborne_samples > 100, "Expected airborne parachute samples");
+        assert!(
+            max_pitch_deg < 32.0 && max_roll_deg < 32.0 && min_up_z > 0.80,
+            "ParachuteGlide must stay upright (max_pitch={max_pitch_deg:.1} deg, max_roll={max_roll_deg:.1} deg, min_up_z={min_up_z:.3})"
+        );
+    }
+
+    // Case 2: WingFlapFlight launched mid-air with initial horizontal speed + 5 m/s crosswind
+    {
+        let mut cfg = base_cfg.clone();
+        cfg.boot_enabled = false;
+        cfg.back_enabled = false;
+        cfg.wings_enabled = true;
+        cfg.parachute_enabled = false;
+        cfg.spawn_x_m = 0.0;
+        cfg.spawn_y_m = 5.0;
+        cfg.spawn_z_m = 0.0;
+
+        let mut env = Environment::earth_with_wind(0.0, 0.0);
+        env.wind_velocity = vector![2.5, 0.0, 4.0];
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.soft_body.enabled = false;
+        core.wheel.enabled = false;
+        core.rocket.enabled = false;
+        core.drone.enabled = false;
+        core.cfd.enabled = false;
+        core.add_ground_and_map(0.75, 0.05);
+
+        core.duck = MicroDuckRocket::from_config(cfg, Some(&asm), true);
+        core.duck.mode = DuckControlMode::WingFlapFlight;
+        core.duck.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            &mut core.multibody_joints,
+            0.75,
+        );
+        for &lh in &core.duck.link_handles {
+            if let Some(rb) = core.bodies.get_mut(lh) {
+                rb.set_linvel(vector![2.4, 1.2, 0.0], true);
+            }
+        }
+
+        let handle = core.duck.handle.unwrap();
+        let mut max_pitch_deg = 0.0_f32;
+        let mut max_roll_deg = 0.0_f32;
+        let mut min_up_z = 1.0_f32;
+        let mut airborne_samples = 0usize;
+
+        for step in 0..900 {
+            core.step();
+            let pos = *core.bodies[handle].translation();
+            if step >= 150 && pos.y > 0.65 {
+                let pose = core
+                    .duck
+                    .capture_flight_pose(&core.bodies, step as f32 * 0.002, vector![0.0, 5.0, 0.0]);
+                max_pitch_deg = max_pitch_deg.max(core.duck.pitch_deg.abs());
+                max_roll_deg = max_roll_deg.max(core.duck.roll_deg.abs());
+                min_up_z = min_up_z.min(mj_up_z(pose.trunk_quat_mj));
+                airborne_samples += 1;
+            }
+        }
+
+        assert!(airborne_samples > 100, "Expected airborne wing-flap samples");
+        assert!(
+            max_pitch_deg < 35.0 && max_roll_deg < 35.0 && min_up_z > 0.78,
+            "WingFlapFlight must stay upright (max_pitch={max_pitch_deg:.1} deg, max_roll={max_roll_deg:.1} deg, min_up_z={min_up_z:.3})"
+        );
+    }
+
+    // Case 3: Fallback (no CAD assembly) capture_flight_pose must STILL be upright (never 90-deg rotated!)
+    {
+        let mut cfg = base_cfg;
+        cfg.spawn_y_m = 3.0;
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+        core.duck = MicroDuckRocket::from_config(cfg, None, true);
+        core.duck.spawn_in_world(
+            &mut core.bodies,
+            &mut core.colliders,
+            &mut core.multibody_joints,
+            0.75,
+        );
+        let pose = core
+            .duck
+            .capture_flight_pose(&core.bodies, 0.0, vector![0.0, 3.0, 0.0]);
+        let up_z = mj_up_z(pose.trunk_quat_mj);
+        assert!(
+            up_z > 0.99,
+            "Fallback capture_flight_pose must be upright (up_z={up_z:.3}, q={:?})",
+            pose.trunk_quat_mj
+        );
+    }
+}
+
+#[test]
+fn test_room_ashrae_pmv_ppd_and_draft_rating_physics() {
+    use crate::physics::solvers::room_hvac::{compute_draft_rating, compute_pmv_ppd};
+
+    // Neutral seated office (24 C, 50% RH, 0.15 m/s, 1.1 met, 0.55 clo)
+    let (pmv_ok, ppd_ok) = compute_pmv_ppd(24.5, 24.5, 0.15, 50.0, 1.1, 0.55);
+    assert!(
+        pmv_ok.abs() < 0.45 && ppd_ok < 12.0,
+        "Neutral room must be comfortable (PMV={pmv_ok:.2}, PPD={ppd_ok:.1}%)"
+    );
+
+    // Hot room (34 C, 75% RH)
+    let (pmv_hot, ppd_hot) = compute_pmv_ppd(34.0, 35.0, 0.10, 75.0, 1.1, 0.55);
+    assert!(
+        pmv_hot > 2.0 && ppd_hot > 75.0,
+        "Hot room must yield strong warm PMV (PMV={pmv_hot:.2}, PPD={ppd_hot:.1}%)"
+    );
+
+    // Cold room (16 C, 50% RH)
+    let (pmv_cold, _) = compute_pmv_ppd(16.0, 16.0, 0.25, 50.0, 1.1, 0.55);
+    assert!(
+        pmv_cold < -1.5,
+        "Cold room must yield negative PMV (PMV={pmv_cold:.2})"
+    );
+
+    // Draft rating: still air -> 0%, cold AC blast (18 C, 0.85 m/s) -> high draft risk
+    assert_eq!(compute_draft_rating(24.0, 0.03, 30.0), 0.0);
+    let dr_cold_blast = compute_draft_rating(18.0, 0.85, 35.0);
+    assert!(
+        dr_cold_blast > 25.0,
+        "Cold AC jet must trigger significant ISO 7730 draft risk (DR={dr_cold_blast:.1}%)"
+    );
+}
+
+#[test]
+fn test_room_iaq_co2_solar_furniture_optimizer_and_exports() {
+    use crate::physics::solvers::cfd_grid::CfdGridQuality;
+    use crate::physics::solvers::room_hvac::{FurnitureKind, RoomPreset, RoomWallSide};
+
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.004, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = true;
+    core.cfd
+        .set_quality(CfdGridQuality::Standard, &core.env, 0.0);
+
+    core.room.apply_preset(RoomPreset::AcAndCeilingFan);
+    core.room.indoor_init_temp_c = 31.0;
+    core.room.outdoor_temp_c = 35.0;
+    core.room.wall_u_value_w_m2k = 2.60;
+    core.room.solar_enabled = true;
+    core.room.solar_wall = RoomWallSide::East;
+    core.room.solar_hour = 10.5;
+    core.room.window_shgc = 0.72;
+
+    // Add furniture obstacle + kitchen CO2/heat source + exhaust hood
+    let cx = core.room.center_x;
+    let cz = core.room.center_z;
+    core.room.add_furniture(FurnitureKind::Wardrobe, cx - 1.4, cz + 1.1, 0.0);
+    core.room
+        .add_heat_and_co2_source(cx + 1.2, cz - 0.8, 1600.0, 2.4, "Bếp CO2");
+    core.room.add_exhaust_hood(cx + 1.2, cz - 0.8);
+    core.seed_cfd_for_scene();
+
+    // Verify furniture is rasterized solid in CFD grid & creates a Rapier3D collider
+    assert!(
+        core.cfd.is_solid_at(vector![cx - 1.4, 0.8, cz + 1.1]),
+        "Wardrobe furniture must block CFD grid cells"
+    );
+
+    // Step simulation so CFD advects temperature, CO2, Age of Air & solar floor heat
+    for _ in 0..80 {
+        core.step();
+    }
+
+    let m = &core.room.metrics;
+    assert!(
+        m.solar_gain_load_w > 150.0,
+        "Solar heat gain through East window must be positive ({:.1} W)",
+        m.solar_gain_load_w
+    );
+    assert!(
+        m.recommended_ac_btu_hr > 3000.0,
+        "Cooling load BTU/h must include wall + solar + internal loads ({:.0} BTU/h)",
+        m.recommended_ac_btu_hr
+    );
+    assert!(
+        m.max_co2_ppm > 450.0 && m.avg_age_of_air_s > 0.0,
+        "CO2/Age-of-Air scalar fields must evolve (max_co2={:.0} ppm, age={:.1} s)",
+        m.max_co2_ppm,
+        m.avg_age_of_air_s
+    );
+    assert!(
+        m.layout_score > 0.0 && m.layout_score <= 100.0 && m.total_electric_power_w > 100.0,
+        "Layout score and electric power must be computed cleanly (score={:.1}, pwr={:.0} W)",
+        m.layout_score,
+        m.total_electric_power_w
+    );
+
+    // Snapshot A/B + Auto-Optimize + CSV/VTK export
+    let snap_a = core.room.capture_layout_snapshot("A");
+    let opt_msg = core.room.auto_optimize_layout(&core.cfd);
+    assert!(opt_msg.contains("[OPTIMIZE]"), "Unexpected optimizer output: {opt_msg}");
+    assert!(snap_a.score >= 0.0);
+
+    let tmp_dir = std::env::temp_dir().join("mpc_room_hvac_test");
+    let csv_path = tmp_dir.join("room_test.csv");
+    let vtk_path = tmp_dir.join("room_test.vtk");
+    core.room
+        .export_csv_report(&core.cfd, 1.1, &csv_path)
+        .expect("CSV export");
+    core.room
+        .export_vtk_grid(&core.cfd, &vtk_path)
+        .expect("VTK export");
+    let csv_txt = std::fs::read_to_string(&csv_path).expect("read CSV");
+    let vtk_txt = std::fs::read_to_string(&vtk_path).expect("read VTK");
+    assert!(csv_txt.contains("recommended_ac") && csv_txt.contains("pmv,ppd_pct,dr_pct"));
+    assert!(vtk_txt.contains("DATASET STRUCTURED_POINTS") && vtk_txt.contains("SCALARS co2_ppm"));
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}
+
+#[test]
+fn test_fem_modal_analysis_buckling_thermal_and_cfd_wind_coupling() {
+    use crate::physics::solvers::cfd_grid::CfdGrid3D;
+    use crate::physics::solvers::fem_structure::{
+        FemMaterial, FemSectionKind, FemStructurePreset, FemStructureSystem,
+    };
+
+    // 1. Modal analysis on Cantilever Steel beam: f1 < f2 < f3 and f1 matches analytical < 4%
+    let mut fem = FemStructureSystem::new(true);
+    fem.preset = FemStructurePreset::CantileverBeam;
+    fem.material = FemMaterial::StructuralSteelA36;
+    fem.section_kind = FemSectionKind::Rectangular;
+    fem.span_length_m = 4.0;
+    fem.section_width_m = 0.12;
+    fem.section_height_m = 0.20;
+    fem.point_load_kn = 0.0;
+    fem.include_self_weight = false;
+    fem.rebuild_mesh_and_solve(9.80665);
+
+    assert_eq!(fem.mode_shapes.len(), 3, "Expected 3 lowest eigenmodes");
+    let f1 = fem.mode_shapes[0].freq_hz;
+    let f2 = fem.mode_shapes[1].freq_hz;
+    let f3 = fem.mode_shapes[2].freq_hz;
+    assert!(f1 > 1.0 && f1 < f2 && f2 < f3, "Expected strictly increasing modes: {f1:.2}, {f2:.2}, {f3:.2}");
+    let f1_err_pct = ((f1 - fem.modal_analytical_f1_hz).abs() / fem.modal_analytical_f1_hz.max(1e-4)) * 100.0;
+    assert!(
+        f1_err_pct < 4.0,
+        "Mode 1 FEM ({f1:.2} Hz) must match Euler-Bernoulli ({:.2} Hz), err={f1_err_pct:.2}%",
+        fem.modal_analytical_f1_hz
+    );
+
+    // 2. Thermal gradient bows free cantilever beam without external force
+    fem.enable_thermal_load = true;
+    fem.delta_temp_c = 0.0;
+    fem.thermal_gradient_c = 80.0;
+    fem.solve(9.80665);
+    assert!(
+        fem.max_deflection_mm > 1.5,
+        "Thermal gradient must bow cantilever beam (deflection={:.2} mm)",
+        fem.max_deflection_mm
+    );
+
+    // 3. Coupled CFD Wind drags PortalFrame laterally and computes Strouhal vortex frequency
+    let mut frame = FemStructureSystem::new(true);
+    frame.preset = FemStructurePreset::PortalFrame;
+    frame.point_load_kn = 20.0;
+    frame.lateral_load_kn = 0.0;
+    frame.couple_cfd_wind = true;
+    frame.rebuild_mesh_and_solve(9.80665);
+    let env = Environment::earth_with_wind(0.0, 25.0);
+    let cfd = CfdGrid3D::new(false);
+    frame.update_coupled_cfd_wind(&cfd, &env, 0.0, 9.80665);
+    assert!(
+        frame.coupled_wind_force_kn > 0.25 && frame.vortex_shedding_hz > 5.0 && frame.buckling_critical_kn > 10.0,
+        "Expected coupled wind force ({:.2} kN), Strouhal ({:.1} Hz), and Euler P_cr ({:.1} kN)",
+        frame.coupled_wind_force_kn,
+        frame.vortex_shedding_hz,
+        frame.buckling_critical_kn
+    );
+}
+
+#[test]
+fn test_lab_suite_parameter_sweeps_benchmarks_and_replay_buffer() {
+    use crate::physics::lab_suite::{
+        run_analytical_benchmark_suite, run_parameter_sweep, ParameterSweepKind, ReplayBuffer,
+    };
+    use crate::physics::solvers::fem_structure::FemStructureSystem;
+
+    // 1. All 10 analytical benchmarks must PASS
+    let bench = run_analytical_benchmark_suite();
+    assert_eq!(bench.total_count, 10);
+    for r in &bench.rows {
+        assert!(
+            r.passed,
+            "Benchmark '{}' FAILED: sim={:.4}, ana={:.4}, err={:.2}%",
+            r.name, r.sim_value, r.analytical_value, r.error_pct
+        );
+    }
+
+    // 2. All 5 Parameter Sweeps execute cleanly with finite outputs
+    let fem = FemStructureSystem::new(true);
+    for kind in ParameterSweepKind::ALL {
+        let (s, e, n) = kind.default_range();
+        let res = run_parameter_sweep(kind, s, e, n, &fem, 55.0, 0.20, 1.1, 0.55);
+        assert_eq!(res.points.len(), n);
+        assert!(res
+            .points
+            .iter()
+            .all(|pt| pt.x.is_finite() && pt.y1.is_finite() && pt.y2.is_finite() && pt.y3.is_finite()));
+    }
+
+    // 3. ReplayBuffer captures & restores exact body poses cleanly
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.duck.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(0.5, 0.2);
+    let rb = RigidBodyBuilder::dynamic()
+        .translation(vector![0.0, 5.0, 0.0])
+        .additional_mass(1.0)
+        .build();
+    let h = core.bodies.insert(rb);
+
+    let mut replay = ReplayBuffer::default();
+    replay.capture_if_due(&core, 0.01);
+    for _ in 0..100 {
+        core.step();
+        replay.capture_if_due(&core, 0.02);
+    }
+    assert!(replay.frames.len() >= 5, "Expected multiple replay frames");
+    let first_frame = replay.frames.front().unwrap().clone();
+    let y_now = core.bodies[h].translation().y;
+    assert!(y_now < 4.95);
+    core.apply_replay_frame(&first_frame);
+    let y_restored = core.bodies[h].translation().y;
+    assert!(
+        (y_restored - 5.0).abs() < 1e-4,
+        "Replay scrubbing must restore exact pose (y_restored={y_restored:.4})"
+    );
+}
+
+#[test]
+fn test_room_mep_pro_presets_and_diagnostic_advisor() {
+    use crate::physics::solvers::cfd_grid::{CfdGrid3D, CfdGridQuality};
+    use crate::physics::solvers::room_hvac::{RoomHvacSystem, RoomPreset};
+
+    let presets = [
+        RoomPreset::BedroomAcComfort,
+        RoomPreset::KitchenSmokeHood,
+        RoomPreset::OfficeWestSolar,
+        RoomPreset::ServerDataCenter,
+        RoomPreset::CleanroomNegPressure,
+    ];
+
+    for preset in presets {
+        let mut room = RoomHvacSystem::default();
+        room.apply_preset(preset);
+        let env = Environment::earth_with_wind(0.0, 0.0);
+        let mut cfd = CfdGrid3D::new_with_quality(true, CfdGridQuality::Standard);
+        for k in 0..8 {
+            room.apply_to_cfd(&mut cfd, 1.2);
+            cfd.step(0.032, k as f32 * 0.032, &env);
+        }
+        room.compute_metrics(&cfd);
+        assert!(room.metrics.avg_temp_c.is_finite());
+        assert!(room.metrics.avg_co2_ppm.is_finite());
+        assert!(room.metrics.total_cooling_load_w.is_finite());
+        let (std_btu, kwh) = room.commercial_ac_recommendation();
+        assert!(std_btu >= 9_000, "Commercial AC sizing must be >= 9000 BTU/h");
+        assert!(kwh >= 0.0 && kwh.is_finite());
+        let diags = room.diagnose_engineering_issues();
+        assert!(!diags.is_empty(), "Diagnostic advisor must always return at least 1 status item");
+    }
+
+    // Verify 1-click Auto-Fix mutates room settings properly
+    let mut office = RoomHvacSystem::default();
+    office.apply_preset(RoomPreset::OfficeWestSolar);
+    office.window_shgc = 0.75;
+    office.wall_u_value_w_m2k = 2.4;
+    let msg_solar = office.apply_diagnostic_fix("fix_solar");
+    assert!(msg_solar.contains("[MEP FIX]"));
+    assert!(office.window_shgc <= 0.40);
+    let msg_ins = office.apply_diagnostic_fix("fix_insulation");
+    assert!(msg_ins.contains("[MEP FIX]"));
+    assert!(office.wall_u_value_w_m2k <= 0.50);
+    let msg_iaq = office.apply_diagnostic_fix("fix_iaq");
+    assert!(msg_iaq.contains("[MEP FIX]"));
+}
+
+#[test]
+fn test_fem_8_topologies_custom_material_matrix_and_section_optimizer() {
+    use crate::physics::solvers::fem_structure::{
+        FemMaterial, FemStructurePreset, FemStructureSystem,
+    };
+
+    // 1. FixedFixedBeam analytical verification (point + distributed load)
+    {
+        let mut fem = FemStructureSystem::new(true);
+        fem.preset = FemStructurePreset::FixedFixedBeam;
+        fem.material = FemMaterial::StructuralSteelA36;
+        fem.span_length_m = 6.0;
+        fem.section_width_m = 0.14;
+        fem.section_height_m = 0.24;
+        fem.point_load_kn = 60.0;
+        fem.distributed_load_kn_m = 12.0;
+        fem.include_self_weight = false;
+        fem.enable_fracture = false;
+        fem.rebuild_mesh_and_solve(9.80665);
+        let err_pct = ((fem.max_deflection_mm - fem.analytical_deflection_mm).abs()
+            / fem.analytical_deflection_mm.max(1e-6))
+            * 100.0;
+        assert!(
+            err_pct < 1.5,
+            "FixedFixedBeam FEM={:.4}mm vs Analytical={:.4}mm (err={:.2}%)",
+            fem.max_deflection_mm,
+            fem.analytical_deflection_mm,
+            err_pct
+        );
+    }
+
+    // 2. All 8 topologies solve & produce finite modal frequencies
+    for preset in FemStructurePreset::ALL {
+        let mut fem = FemStructureSystem::new(true);
+        fem.preset = preset;
+        fem.point_load_kn = 25.0;
+        fem.lateral_load_kn = 8.0;
+        fem.distributed_load_kn_m = 4.0;
+        fem.rebuild_mesh_and_solve(9.80665);
+        assert!(fem.max_deflection_mm.is_finite() && fem.max_deflection_mm > 0.0);
+        assert!(!fem.mode_shapes.is_empty(), "Preset {:?} missing modal shapes", preset);
+        assert!(fem.mode_shapes[0].freq_hz > 0.1);
+    }
+
+    // 3. Custom material scales deflection inversely with Young's modulus E
+    {
+        let mut fem = FemStructureSystem::new(true);
+        fem.preset = FemStructurePreset::CantileverBeam;
+        fem.material = FemMaterial::Custom;
+        fem.include_self_weight = false;
+        fem.enable_fracture = false;
+        fem.point_load_kn = 20.0;
+        fem.custom_youngs_gpa = 200.0;
+        fem.custom_yield_mpa = 500.0;
+        fem.custom_ultimate_mpa = 650.0;
+        fem.rebuild_mesh_and_solve(9.80665);
+        let d_200 = fem.max_deflection_mm;
+
+        fem.custom_youngs_gpa = 50.0;
+        fem.solve(9.80665);
+        let d_50 = fem.max_deflection_mm;
+        let ratio = d_50 / d_200.max(1e-6);
+        assert!(
+            (ratio - 4.0).abs() < 0.08,
+            "Custom material E=50 vs 200 GPa should give ~4x deflection (ratio={ratio:.3})"
+        );
+    }
+
+    // 4. 6-Material Comparison Matrix & 1-click Auto Section Optimizer
+    {
+        let mut fem = FemStructureSystem::new(true);
+        fem.preset = FemStructurePreset::SimplySupportedBeam;
+        fem.material = FemMaterial::StructuralSteelA36;
+        fem.span_length_m = 6.0;
+        fem.section_width_m = 0.05;
+        fem.section_height_m = 0.08;
+        fem.point_load_kn = 45.0;
+        fem.distributed_load_kn_m = 6.0;
+        fem.rebuild_mesh_and_solve(9.80665);
+
+        fem.compare_all_materials(9.80665);
+        assert_eq!(fem.material_comparison.len(), 6);
+        assert!(fem.material_comparison.iter().all(|r| r.mass_kg > 0.0 && r.max_deflection_mm.is_finite()));
+
+        let msg = fem.auto_optimize_section(9.80665);
+        assert!(msg.contains("[OPT"), "Unexpected optimizer output: {msg}");
+        let limit_l300 = (fem.span_length_m * 1000.0) / 300.0;
+        assert!(
+            fem.min_safety_factor >= 2.0 && fem.max_deflection_mm <= limit_l300 + 0.05,
+            "Auto-optimized section must pass code (FoS={:.2}, defl={:.2}mm <= {:.2}mm)",
+            fem.min_safety_factor,
+            fem.max_deflection_mm,
+            limit_l300
+        );
+    }
+}

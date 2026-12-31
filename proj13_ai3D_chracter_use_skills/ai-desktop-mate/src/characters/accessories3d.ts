@@ -3549,46 +3549,56 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     }
 
     if (!appState.throwLandingPending && (st === 'PARACHUTING' || groundWingDeploy > 0.15)) {
-      // Xòe ngang hai cánh rộng sang hai bên và vỗ lên/xuống mạnh mẽ (trục Z từ cánh ôm sườn -> ngang ~1.35 rad!)
-      // Dùng cùng pha với lực nâng, kể cả lúc chạy đà patin chuẩn bị cất cánh!
+      // Trình tự Euler 'ZXY' (Ry trước -> Rx -> Rz):
+      // - Ry (trục dọc sải cánh): xoay góc đón gió / feathering thật (ngửa mép trước khi nhấc lên, phẳng khi đập xuống)
+      // - Rx: quét nhẹ cánh về sau đối xứng 2 bên như cánh chim/ornithopter
+      // - Rz: khớp vai vỗ lên/xuống chuẩn ngang (64° đập xuống .. 116° nhấc lên, không đập ngược vào đầu!)
       const { phase, wingLoad } = appState.drive;
-      const flap = Math.sin(phase);
-      const sweep = Math.cos(phase);
+      const flap = Math.sin(phase); // -1 = đáy nhịp đập xuống, +1 = đỉnh nhịp nhấc lên
+      const upstrokeVel = Math.cos(phase); // >0 = đang nhấc cánh lên, <0 = đang đập cánh xuống đẩy khí
+      const activeAmp = Math.min(1, Math.max(0, wingLoad));
 
-      // Studio wing angles: 85 degrees open, 14 degrees dihedral, 40 degrees stroke.
-      const span = THREE.MathUtils.degToRad(12 + miniWingDeployProgress *
-        (87 + flap * 40 * Math.min(1, wingLoad)));
-      miniWingLeftGroup.rotation.z = -span;
-      miniWingRightGroup.rotation.z = span;
-      miniWingLeftGroup.rotation.y = sweep * 0.16;
-      miniWingRightGroup.rotation.y = -sweep * 0.16;
-      miniWingLeftGroup.rotation.x = 0.08 + flap * 0.12;
-      miniWingRightGroup.rotation.x = 0.08 + flap * 0.12;
+      const spanDeg = 10 + miniWingDeployProgress * (82 + flap * 26 * activeAmp);
+      const span = THREE.MathUtils.degToRad(spanDeg);
+      // Feathering theo vận tốc nhịp (lệch pha 90° so với vị trí): đập xuống phẳng (-0.10 rad), nhấc lên lật nghiêng cắt gió (+0.36 rad)
+      const pitchUpRad = (upstrokeVel > 0 ? upstrokeVel * 0.36 : upstrokeVel * 0.10) * activeAmp * miniWingDeployProgress;
+      const sweepBackRad = (0.08 + 0.08 * miniWingDeployProgress) - flap * 0.05 * activeAmp;
+
+      miniWingLeftGroup.rotation.order = 'ZXY';
+      miniWingRightGroup.rotation.order = 'ZXY';
+      miniWingLeftGroup.rotation.set(sweepBackRad, pitchUpRad, -span);
+      miniWingRightGroup.rotation.set(sweepBackRad, -pitchUpRad, span);
+
       if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
+        // Đốt cánh ngoài gập XUỐNG (ngược dấu vai!) khi nhấc cánh lên (upstroke) và duỗi THẲNG (0 rad) khi đập xuống!
         const foldWrist = (1 - miniWingDeployProgress) * 0.28 + liveDyn.wingOuterFoldRad;
-        miniWingLeftOuterGroup.rotation.z = -foldWrist;
-        miniWingRightOuterGroup.rotation.z = foldWrist;
+        miniWingLeftOuterGroup.rotation.z = foldWrist;
+        miniWingRightOuterGroup.rotation.z = -foldWrist;
       }
       if (miniWingLedMat) {
-        miniWingLedMat.color.setHex(flap > 0 ? 0x7dd3fc : 0x38bdf8);
+        miniWingLedMat.color.setHex(upstrokeVel < 0 ? 0x7dd3fc : 0x38bdf8);
       }
     } else if (isAirborneFlight && !appState.throwLandingPending) {
-      const flap = Math.sin(elapsed * 18.0);
-      const outerLag = Math.sin(elapsed * 18.0 - 0.7);
-      miniWingLeftGroup.rotation.z = -(1.1 + flap * 0.42);
-      miniWingRightGroup.rotation.z = 1.1 + flap * 0.42;
-      miniWingLeftGroup.rotation.y = Math.cos(elapsed * 18.0) * 0.12;
-      miniWingRightGroup.rotation.y = -Math.cos(elapsed * 18.0) * 0.12;
-      miniWingLeftGroup.rotation.x = 0.06;
-      miniWingRightGroup.rotation.x = 0.06;
+      const airPhase = elapsed * 2 * Math.PI * 4.6;
+      const flap = Math.sin(airPhase);
+      const upstrokeVel = Math.cos(airPhase);
+      const span = THREE.MathUtils.degToRad(86 + flap * 24);
+      const pitchUpRad = upstrokeVel > 0 ? upstrokeVel * 0.32 : upstrokeVel * 0.08;
+      miniWingLeftGroup.rotation.order = 'ZXY';
+      miniWingRightGroup.rotation.order = 'ZXY';
+      miniWingLeftGroup.rotation.set(0.14, pitchUpRad, -span);
+      miniWingRightGroup.rotation.set(0.14, -pitchUpRad, span);
       if (miniWingLeftOuterGroup && miniWingRightOuterGroup) {
-        miniWingLeftOuterGroup.rotation.z = -(outerLag * 0.24);
-        miniWingRightOuterGroup.rotation.z = outerLag * 0.24;
+        const foldWrist = Math.max(0, upstrokeVel) * 0.42;
+        miniWingLeftOuterGroup.rotation.z = foldWrist;
+        miniWingRightOuterGroup.rotation.z = -foldWrist;
       }
       if (miniWingLedMat) miniWingLedMat.color.setHex(0x38bdf8);
     } else if (isActiveGround) {
       // Khi đi bộ/nhảy: vẫy hai cánh vịt sang hai bên hông cực dễ thương
       const flap = Math.sin(elapsed * 10.5);
+      miniWingLeftGroup.rotation.order = 'XYZ';
+      miniWingRightGroup.rotation.order = 'XYZ';
       miniWingLeftGroup.rotation.z = -(0.22 + Math.abs(flap) * 0.24);
       miniWingRightGroup.rotation.z = 0.22 + Math.abs(flap) * 0.24;
       miniWingLeftGroup.rotation.y = 0;
@@ -3603,6 +3613,8 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
     } else {
       // Tư thế đứng nghỉ: ôm xuôi sát 2 bên sườn thân vịt như cánh BDX chuẩn gốc!
       const breathe = Math.sin(elapsed * 2.6);
+      miniWingLeftGroup.rotation.order = 'XYZ';
+      miniWingRightGroup.rotation.order = 'XYZ';
       miniWingLeftGroup.rotation.z = -(0.08 + breathe * 0.03);
       miniWingRightGroup.rotation.z = 0.08 + breathe * 0.03;
       miniWingLeftGroup.rotation.y = 0;

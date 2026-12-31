@@ -4,7 +4,11 @@ use rapier3d::prelude::RigidBodyHandle;
 
 use crate::physics::environment::{GroundSurface, MapPreset, WindFlowMode};
 use crate::physics::solvers::cfd_grid::CfdGridQuality;
-use crate::physics::solvers::room_hvac::{FanKind, RoomPreset, RoomWallSide};
+use crate::physics::robotics::duck_rocket::DuckControlMode;
+use crate::physics::solvers::room_hvac::{
+    FanKind, FurnitureKind, RoomPreset, RoomWallSide, WallInsulationPreset,
+};
+use rapier3d::prelude::Vector;
 use crate::physics::solvers::thermo_pressure::{
     NozzleMaterial, PropellantType, RocketThermoPreset,
 };
@@ -108,6 +112,8 @@ enum StudioIcon {
     WindEnv,
     RoomPlan,
     RocketThermo,
+    BeamFem,
+    LabBench,
     Sliders,
     Streamlines,
     Play,
@@ -221,6 +227,33 @@ fn paint_studio_icon(painter: &egui::Painter, rect: egui::Rect, icon: StudioIcon
                 [egui::pos2(c.x + r * 0.25, c.y + r * 0.45), egui::pos2(c.x, c.y + r * 1.05)],
                 thin,
             );
+        }
+        StudioIcon::BeamFem => {
+            // Dàn tam giác / Dầm cầu kết cấu FEM
+            let bl = egui::pos2(c.x - r * 1.0, c.y + r * 0.55);
+            let br = egui::pos2(c.x + r * 1.0, c.y + r * 0.55);
+            let tl = egui::pos2(c.x - r * 0.5, c.y - r * 0.55);
+            let tr = egui::pos2(c.x + r * 0.5, c.y - r * 0.55);
+            let bm = egui::pos2(c.x, c.y + r * 0.55);
+            painter.add(egui::Shape::closed_line(vec![bl, tl, tr, br], stroke));
+            painter.line_segment([tl, bm], thin);
+            painter.line_segment([tr, bm], thin);
+        }
+        StudioIcon::LabBench => {
+            // Trục tọa độ đồ thị + đường cong kiểm nghiệm (Sweep / Benchmark)
+            let bl = egui::pos2(c.x - r * 0.9, c.y + r * 0.8);
+            let tl = egui::pos2(c.x - r * 0.9, c.y - r * 0.85);
+            let br = egui::pos2(c.x + r * 0.95, c.y + r * 0.8);
+            painter.line_segment([tl, bl], stroke);
+            painter.line_segment([bl, br], stroke);
+            let curve = vec![
+                egui::pos2(c.x - r * 0.72, c.y + r * 0.55),
+                egui::pos2(c.x - r * 0.25, c.y + r * 0.15),
+                egui::pos2(c.x + r * 0.22, c.y - r * 0.52),
+                egui::pos2(c.x + r * 0.82, c.y - r * 0.22),
+            ];
+            painter.add(egui::Shape::line(curve, stroke));
+            painter.circle_filled(egui::pos2(c.x + r * 0.22, c.y - r * 0.52), 2.1, color);
         }
         StudioIcon::Sliders => {
             // 3 thanh tinh chỉnh ngang có nút tròn
@@ -981,6 +1014,7 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                             run_fill,
                             "Chạy / Tạm dừng (Space)",
                         ) {
+                            sim.replay.scrubbing = false;
                             sim.is_running = !sim.is_running;
                         }
 
@@ -1083,6 +1117,23 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                         egui::Color32::from_rgb(34, 114, 206),
                     ) {
                         sim.right_panel_open = !sim.right_panel_open;
+                    }
+
+                    if pill_btn(
+                        ui,
+                        sim.enable_duck && sim.selected_object == SelectedObject::MicroDuck,
+                        "MicroDuck",
+                        egui::Color32::from_rgb(232, 136, 36),
+                    ) {
+                        sim.enable_duck = true;
+                        sim.world.duck.enabled = true;
+                        sim.selected_object = SelectedObject::MicroDuck;
+                        sim.right_panel_open = true;
+                        sim.right_panel_mode = RightPanelMode::Inspector;
+                        if sim.world.duck.handle.is_none() {
+                            sim.reset();
+                        }
+                        sim.camera_preset_request = Some(CameraPreset::MicroDuckClose);
                     }
 
                     ui.menu_button(egui::RichText::new("Camera").size(11.2), |ui| {
@@ -1201,6 +1252,23 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                 ui.label(egui::RichText::new(hint).size(10.8).color(TEXT_MUTED));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let fps = sim.live_fps;
+                    let fps_col = if fps >= 45.0 {
+                        ACCENT_GREEN
+                    } else if fps >= 25.0 {
+                        ACCENT_AMBER
+                    } else {
+                        egui::Color32::from_rgb(245, 96, 78)
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("{:.0} FPS ({:.1}ms)", fps, sim.live_frame_ms))
+                            .monospace()
+                            .strong()
+                            .size(10.2)
+                            .color(fps_col),
+                    );
+                    ui.separator();
+
                     let cfd_tag = if sim.world.cfd.enabled && !sim.is_vacuum {
                         format!(
                             "CFD {}×{}×{} ({:.2}m)",
@@ -1209,16 +1277,34 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                     } else {
                         "CFD TẮT".to_string()
                     };
-                    ui.label(
-                        egui::RichText::new(cfd_tag)
-                            .monospace()
-                            .size(10.2)
-                            .color(if sim.world.cfd.enabled && !sim.is_vacuum {
-                                ACCENT_GREEN
-                            } else {
-                                TEXT_MUTED
-                            }),
-                    );
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(cfd_tag)
+                                    .monospace()
+                                    .size(10.0)
+                                    .color(if sim.world.cfd.enabled && !sim.is_vacuum {
+                                        ACCENT_GREEN
+                                    } else {
+                                        TEXT_MUTED
+                                    }),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_text("Click để đổi nhanh độ mịn lưới CFD (Chuẩn 19k <-> Cao 65k <-> Siêu mịn 154k)")
+                        .clicked()
+                    {
+                        let next_q = match sim.room_cfd_quality {
+                            CfdGridQuality::Standard => CfdGridQuality::High,
+                            CfdGridQuality::High => CfdGridQuality::Ultra,
+                            CfdGridQuality::Ultra => CfdGridQuality::Standard,
+                        };
+                        sim.room_cfd_quality = next_q;
+                        let env_copy = sim.world.env.clone();
+                        let t_now = sim.world.time;
+                        sim.world.cfd.set_quality(next_q, &env_copy, t_now);
+                        sim.world.seed_cfd_for_scene();
+                    }
                     ui.separator();
 
                     let temp_tag = if sim.world.room.enabled {
@@ -1254,6 +1340,97 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
             });
         });
 
+    // 2b. Gói 8 — THANH TUA THỜI GIAN & CHUYỂN ĐỘNG CHẬM (REPLAY SCRUBBING TIMELINE)
+    if sim.show_replay_bar && !sim.replay.frames.is_empty() {
+        egui::TopBottomPanel::bottom("studio_replay_bar")
+            .exact_height(30.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgb(16, 22, 34))
+                    .inner_margin(egui::Margin::symmetric(10.0, 3.0))
+                    .stroke(egui::Stroke::new(1.0, BORDER_SUBTLE)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    let rec_col = if sim.replay.scrubbing {
+                        ACCENT_AMBER
+                    } else if sim.replay.enabled {
+                        egui::Color32::from_rgb(236, 72, 86)
+                    } else {
+                        TEXT_MUTED
+                    };
+                    let tag = if sim.replay.scrubbing { "REPLAY" } else { "REC" };
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new(tag).monospace().strong().size(9.8).color(rec_col),
+                            )
+                            .min_size(egui::vec2(48.0, 20.0)),
+                        )
+                        .clicked()
+                    {
+                        if sim.replay.scrubbing {
+                            sim.replay.scrubbing = false;
+                        } else {
+                            sim.replay.enabled = !sim.replay.enabled;
+                        }
+                    }
+
+                    let max_idx = sim.replay.frames.len().saturating_sub(1);
+                    if ui.small_button("< -1f").clicked() {
+                        sim.replay.scrubbing = true;
+                        sim.is_running = false;
+                        sim.replay.cursor_idx = sim.replay.cursor_idx.saturating_sub(1);
+                    }
+                    if ui.small_button("+1f >").clicked() {
+                        sim.replay.scrubbing = true;
+                        sim.is_running = false;
+                        sim.replay.cursor_idx = (sim.replay.cursor_idx + 1).min(max_idx);
+                    }
+
+                    let cur_t = sim.replay.current_frame().map(|f| f.time_s).unwrap_or(sim.world.time);
+                    let max_t = sim.replay.frames.back().map(|f| f.time_s).unwrap_or(0.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{:05.2}s / {:05.2}s ({}f)",
+                            cur_t,
+                            max_t,
+                            sim.replay.frames.len()
+                        ))
+                        .monospace()
+                        .size(10.0)
+                        .color(ACCENT_CYAN),
+                    );
+
+                    let prev_idx = sim.replay.cursor_idx;
+                    let slider_w = (ui.available_width() - 250.0).max(110.0);
+                    let prev_sw = ui.spacing().slider_width;
+                    ui.spacing_mut().slider_width = slider_w;
+                    let resp = ui.add(
+                        egui::Slider::new(&mut sim.replay.cursor_idx, 0..=max_idx).show_value(false),
+                    );
+                    ui.spacing_mut().slider_width = prev_sw;
+                    if resp.dragged() || sim.replay.cursor_idx != prev_idx {
+                        sim.replay.scrubbing = true;
+                        sim.is_running = false;
+                    }
+
+                    for &(spd, lbl) in &[(0.1, "0.1x"), (0.25, "0.25x"), (0.5, "0.5x"), (1.0, "1x")] {
+                        if pill_btn(ui, (sim.time_scale - spd).abs() < 0.03, lbl, ACCENT_BLUE) {
+                            sim.time_scale = spd;
+                        }
+                    }
+
+                    if sim.replay.scrubbing {
+                        if ui.small_button("Quay lại Live").clicked() {
+                            sim.replay.scrubbing = false;
+                            sim.replay.cursor_idx = max_idx;
+                        }
+                    }
+                });
+            });
+    }
+
     // -------------------------------------------------------------------------
     // 3. LEFT ACTIVITY RAIL (74px — VECTOR ICON SẮC NÉT KIỂU BLENDER / ISAAC SIM)
     // -------------------------------------------------------------------------
@@ -1273,6 +1450,8 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                 (WorkspaceSection::Environment, StudioIcon::WindEnv, "Môi trường"),
                 (WorkspaceSection::RoomVentilation, StudioIcon::RoomPlan, "Phòng"),
                 (WorkspaceSection::ThermoPressure, StudioIcon::RocketThermo, "Tên lửa"),
+                (WorkspaceSection::FemStructure, StudioIcon::BeamFem, "Kết cấu"),
+                (WorkspaceSection::LabSuite, StudioIcon::LabBench, "Kiểm nghiệm"),
                 (WorkspaceSection::Settings, StudioIcon::Sliders, "Hiển thị"),
             ];
             for (sec, icon, label) in items {
@@ -1282,6 +1461,39 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                         sim.active_section = None;
                     } else {
                         sim.active_section = Some(sec);
+                        // Smart Setup theo Tab: tu bat mo hinh & dua camera den dung khu vuc thi nghiem!
+                        match sec {
+                            WorkspaceSection::RoomVentilation => {
+                                if !sim.world.room.enabled {
+                                    sim.world.room.enabled = true;
+                                    sim.enable_cfd_solver = true;
+                                    sim.is_vacuum = false;
+                                    sim.world.fem.enabled = false;
+                                    sim.reset();
+                                    sim.is_running = true;
+                                }
+                                sim.camera_preset_request = Some(CameraPreset::RoomHvacOverview);
+                            }
+                            WorkspaceSection::FemStructure => {
+                                if !sim.world.fem.enabled {
+                                    sim.world.fem.enabled = true;
+                                    sim.world.room.enabled = false;
+                                    let gravity = sim.gravity_y.abs() as f64;
+                                    sim.world.fem.rebuild_mesh_and_solve(gravity);
+                                }
+                                sim.camera_preset_request = Some(CameraPreset::FemLabClose);
+                            }
+                            WorkspaceSection::ThermoPressure => {
+                                if !sim.world.thermo.enabled {
+                                    sim.world.thermo.enabled = true;
+                                    sim.enable_rocket = true;
+                                    sim.world.room.enabled = false;
+                                    sim.reset();
+                                }
+                                sim.camera_preset_request = Some(CameraPreset::ThermoLabClose);
+                            }
+                            _ => {}
+                        }
                     }
                 }
                 ui.add_space(4.0);
@@ -1324,12 +1536,14 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                         WorkspaceSection::ThermoPressure => {
                             render_section_thermo_pressure(ui, &mut sim)
                         }
+                        WorkspaceSection::FemStructure => {
+                            render_section_fem_structure(ui, &mut sim)
+                        }
+                        WorkspaceSection::LabSuite => render_section_lab_suite(ui, &mut sim),
                         WorkspaceSection::Settings => render_section_settings(ui, &mut sim),
                     });
             });
     }
-
-    sim.sync_live_params();
 
     // -------------------------------------------------------------------------
     // 5. RIGHT CONTEXTUAL PANEL (THUỘC TÍNH VẬT | PHÂN TÍCH & ĐỒ THỊ)
@@ -1376,6 +1590,9 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
                     });
             });
     }
+
+    // QUAN TRỌNG: Gọi sync_live_params() SAU CẢ Left Drawer lẫn Right Panel để MỌI nút bấm & nút giữ RC (W/A/S/D/U/J/Q/E) trong MicroDuck nhận lệnh ngay trong cùng frame!
+    sim.sync_live_params();
 }
 
 fn surface_swatch_color(surf: GroundSurface) -> egui::Color32 {
@@ -1555,8 +1772,11 @@ fn render_section_scenarios(ui: &mut egui::Ui, sim: &mut SimState) {
         ),
         (
             "scen_grp_thermo",
-            "Tên lửa Siêu thanh & Nhiệt–Áp suất",
-            &[ExperimentPreset::ThermoPressureLab],
+            "Tên lửa Siêu thanh & Kết cấu FEM",
+            &[
+                ExperimentPreset::ThermoPressureLab,
+                ExperimentPreset::FemStructureLab,
+            ],
         ),
         (
             "scen_grp_full",
@@ -2871,6 +3091,27 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
     });
 
     ui.add_space(6.0);
+    let ensure_duck_active = |sim: &mut SimState, refill: bool| {
+        sim.enable_duck = true;
+        sim.world.duck.enabled = true;
+        sim.replay.scrubbing = false;
+        if sim.world.duck.handle.is_none() {
+            sim.reset();
+        }
+        if refill {
+            if sim.world.duck.fuel_mass < 0.02 {
+                sim.world.duck.fuel_mass = sim.duck_cfg.fuel_mass_kg.max(0.15);
+                sim.world.duck.initial_fuel_mass = sim.world.duck.fuel_mass;
+                sim.world.duck.fuel_empty = false;
+            }
+            if sim.world.duck.battery_energy_wh < 0.2 {
+                sim.world.duck.battery_energy_wh = sim.duck_cfg.battery_capacity_wh.max(2.0);
+                sim.world.duck.initial_battery_wh = sim.world.duck.battery_energy_wh;
+                sim.world.duck.battery_empty = false;
+            }
+        }
+        sim.is_running = true;
+    };
     section_card().show(ui, |ui| {
         ui.strong("Phụ kiện gắn trên MicroDuck (Lưu tại config.toml)");
         ui.add_space(3.0);
@@ -2880,7 +3121,11 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_cfg.back_enabled = true;
                 sim.duck_cfg.bamboo_enabled = false;
                 sim.duck_cfg.wings_enabled = false;
+                sim.duck_cfg.enable_altitude_hold = true;
+                sim.duck_cfg.enable_position_hold = true;
+                sim.duck_cfg.target_y_m = sim.duck_cfg.target_y_m.max(1.0);
                 sim.duck_mode = DuckControlMode::JetpackFlight;
+                ensure_duck_active(sim, true);
             }
             if ui.small_button("Chỉ Chong chóng").clicked() {
                 sim.duck_cfg.boot_enabled = false;
@@ -2890,6 +3135,8 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_mode = DuckControlMode::BambooCopterFlight;
                 sim.duck_cfg.enable_altitude_hold = true;
                 sim.duck_cfg.enable_position_hold = true;
+                sim.duck_cfg.target_y_m = sim.duck_cfg.target_y_m.max(1.0);
+                ensure_duck_active(sim, true);
             }
             if ui.small_button("Chỉ Cánh Robot").clicked() {
                 sim.duck_cfg.boot_enabled = false;
@@ -2899,6 +3146,7 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_cfg.wings_auto_spread = false;
                 sim.duck_cfg.wings_spread_deg = 88.0;
                 sim.duck_mode = DuckControlMode::BalanceStand;
+                ensure_duck_active(sim, false);
             }
             if ui.small_button("Chong chóng + Cánh").clicked() {
                 sim.duck_cfg.boot_enabled = false;
@@ -2908,19 +3156,25 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_mode = DuckControlMode::BambooCopterFlight;
                 sim.duck_cfg.enable_altitude_hold = true;
                 sim.duck_cfg.enable_position_hold = true;
+                sim.duck_cfg.target_y_m = sim.duck_cfg.target_y_m.max(1.0);
+                ensure_duck_active(sim, true);
             }
             if ui.small_button("Tên lửa + Cánh lượn").clicked() {
                 sim.duck_cfg.boot_enabled = true;
                 sim.duck_cfg.back_enabled = true;
                 sim.duck_cfg.bamboo_enabled = false;
                 sim.duck_cfg.wings_enabled = true;
+                sim.duck_cfg.enable_altitude_hold = true;
+                sim.duck_cfg.target_y_m = sim.duck_cfg.target_y_m.max(1.0);
                 sim.duck_mode = DuckControlMode::JetpackFlight;
+                ensure_duck_active(sim, true);
             }
             if ui.small_button("Đủ 4 phụ kiện").clicked() {
                 sim.duck_cfg.boot_enabled = true;
                 sim.duck_cfg.back_enabled = true;
                 sim.duck_cfg.bamboo_enabled = true;
                 sim.duck_cfg.wings_enabled = true;
+                ensure_duck_active(sim, true);
             }
         });
         ui.add_space(3.0);
@@ -2945,16 +3199,22 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                     sim.duck_cfg.bamboo_coaxial = false;
                     sim.duck_cfg.bamboo_rotor_radius_m = 0.065;
                     sim.duck_cfg.bamboo_max_rpm = 9500.0;
+                    sim.duck_mode = DuckControlMode::BambooCopterFlight;
+                    ensure_duck_active(sim, true);
                 }
                 if ui.small_button("FPV 1 cánh 32k RPM (Xoay tít!)").clicked() {
                     sim.duck_cfg.bamboo_coaxial = false;
                     sim.duck_cfg.bamboo_rotor_radius_m = 0.065;
                     sim.duck_cfg.bamboo_max_rpm = 32000.0;
+                    sim.duck_mode = DuckControlMode::BambooCopterFlight;
+                    ensure_duck_active(sim, true);
                 }
                 if ui.small_button("Đồng trục 29cm (Bay ổn định)").clicked() {
                     sim.duck_cfg.bamboo_coaxial = true;
                     sim.duck_cfg.bamboo_rotor_radius_m = 0.145;
                     sim.duck_cfg.bamboo_max_rpm = 8500.0;
+                    sim.duck_mode = DuckControlMode::BambooCopterFlight;
+                    ensure_duck_active(sim, true);
                 }
             });
             ui.checkbox(
@@ -3280,9 +3540,30 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
             for mode in DuckControlMode::ALL {
                 if pill_btn(ui, sim.duck_mode == mode, mode.label(), accent) {
                     if mode == DuckControlMode::OnnxWalk {
+                        sim.enable_duck = true;
+                        sim.world.duck.enabled = true;
                         sim.start_onnx_walk();
                     } else {
                         sim.duck_mode = mode;
+                        let need_power = matches!(
+                            mode,
+                            DuckControlMode::JetpackFlight
+                                | DuckControlMode::BambooCopterFlight
+                                | DuckControlMode::WingFlapFlight
+                        );
+                        if mode == DuckControlMode::JetpackFlight && !sim.duck_cfg.boot_enabled && !sim.duck_cfg.back_enabled {
+                            sim.duck_cfg.boot_enabled = true;
+                            sim.duck_cfg.back_enabled = true;
+                        } else if mode == DuckControlMode::BambooCopterFlight {
+                            sim.duck_cfg.bamboo_enabled = true;
+                        } else if mode == DuckControlMode::WingFlapFlight {
+                            sim.duck_cfg.wings_enabled = true;
+                            sim.duck_cfg.wings_enable_flap = true;
+                        } else if mode == DuckControlMode::ParachuteGlide {
+                            sim.duck_cfg.parachute_enabled = true;
+                            sim.world.duck.parachute_deployed = true;
+                        }
+                        ensure_duck_active(sim, need_power);
                     }
                 }
             }
@@ -3324,6 +3605,14 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                     sim.duck_cfg.target_x_m = px;
                     sim.duck_cfg.target_z_m = pz;
                 }
+                if !sim.duck_cfg.boot_enabled
+                    && !sim.duck_cfg.back_enabled
+                    && !sim.duck_cfg.bamboo_enabled
+                    && !sim.duck_cfg.wings_enabled
+                {
+                    sim.duck_cfg.boot_enabled = true;
+                    sim.duck_cfg.back_enabled = true;
+                }
                 sim.duck_mode = if sim.duck_cfg.bamboo_enabled
                     && !sim.duck_cfg.boot_enabled
                     && !sim.duck_cfg.back_enabled
@@ -3343,6 +3632,7 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_cfg.enable_altitude_hold = true;
                 sim.duck_cfg.enable_position_hold = true;
                 sim.duck_cfg.target_y_m = 1.0;
+                ensure_duck_active(sim, true);
             }
             if cols[1]
                 .add_sized(
@@ -3366,6 +3656,7 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.duck_manual_boot = 0.0;
                 sim.duck_manual_back = 0.0;
                 sim.duck_manual_bamboo = 0.0;
+                ensure_duck_active(sim, false);
             }
         });
         ui.add_space(4.0);
@@ -3731,6 +4022,200 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
                 ui.add_space(2.0);
             }
         });
+    });
+
+    ui.add_space(6.0);
+    section_card().show(ui, |ui| {
+        ui.strong("Đồng bộ Desktop & Kiểm Nghiệm Gió (Sim-to-Desktop)");
+        ui.label(
+            egui::RichText::new(&sim.duck_sync_banner)
+                .size(10.5)
+                .color(egui::Color32::from_rgb(138, 220, 184)),
+        );
+        ui.add_space(4.0);
+
+        // 1. Đa Policy ONNX + Bánh xe Patin + ONNX song song phụ kiện
+        ui.horizontal(|ui| {
+            ui.label("Policy ONNX:");
+            let mut picked_policy = sim.duck_onnx_policy.clone();
+            egui::ComboBox::from_id_source("duck_onnx_policy_combo")
+                .selected_text(&picked_policy)
+                .width(145.0)
+                .show_ui(ui, |ui| {
+                    for p in &sim.duck_onnx_policies {
+                        ui.selectable_value(&mut picked_policy, p.clone(), p);
+                    }
+                });
+            if picked_policy != sim.duck_onnx_policy {
+                sim.select_duck_onnx_policy(&picked_policy);
+            }
+            if ui.small_button("Quét .onnx").clicked() {
+                sim.refresh_onnx_policies();
+            }
+            if ui.small_button("Chạy lại").clicked() {
+                sim.replay_duck_onnx_policy();
+            }
+        });
+        if sim.duck_onnx_policy.eq_ignore_ascii_case("alpha_sitstand") {
+            ui.checkbox(&mut sim.world.duck.onnx_sit_target, "Ngồi xuống (Sit Target)");
+        }
+
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(
+                &mut sim.duck_cfg.roller_skates_enabled,
+                "Gắn Bánh Patin (ma sát lăn thấp)",
+            );
+            ui.checkbox(
+                &mut sim.duck_cfg.allow_onnx_with_accessories,
+                "ONNX + Phụ kiện song song",
+            );
+        });
+        if sim.duck_cfg.roller_skates_enabled {
+            slider_f32(
+                ui,
+                "Cản lăn Patin C_rr",
+                &mut sim.duck_cfg.roller_skates_crr,
+                0.004..=0.080,
+                3,
+                "",
+            );
+        }
+
+        // 2. Chọn nhanh gió theo km/h + La bàn 8 hướng (khớp 1:1 Desktop)
+        ui.add_space(3.0);
+        let cur_kmh = sim.wind_speed * 3.6;
+        let cur_compass =
+            crate::physics::robotics::desktop_sync::sim_azimuth_deg_to_compass_deg(
+                sim.wind_azimuth_deg,
+            );
+        ui.label(
+            egui::RichText::new(format!(
+                "Gió chuẩn Desktop: {:.0} km/h ({:.1} m/s) · La bàn {:.0}°",
+                cur_kmh, sim.wind_speed, cur_compass
+            ))
+            .size(10.5)
+            .color(egui::Color32::from_rgb(164, 198, 232)),
+        );
+        ui.horizontal_wrapped(|ui| {
+            for (lbl, deg) in [
+                ("Bắc 0°", 0.0_f32),
+                ("ĐB 45°", 45.0),
+                ("Đông 90°", 90.0),
+                ("ĐN 135°", 135.0),
+                ("Nam 180°", 180.0),
+                ("TN 225°", 225.0),
+                ("Tây 270°", 270.0),
+                ("TB 315°", 315.0),
+            ] {
+                if ui.small_button(lbl).clicked() {
+                    let target_kmh = if cur_kmh < 2.0 { 22.0 } else { cur_kmh };
+                    sim.apply_wind_compass_kmh(target_kmh, deg);
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (lbl, kmh) in [
+                ("0 km/h", 0.0_f32),
+                ("12 km/h", 12.0),
+                ("25 km/h", 25.0),
+                ("45 km/h", 45.0),
+                ("65 km/h", 65.0),
+            ] {
+                if ui.small_button(lbl).clicked() {
+                    sim.apply_wind_compass_kmh(kmh, cur_compass);
+                }
+            }
+        });
+
+        // 3. Đo ngưỡng gió thực bằng Rapier3D & Xuất Profile ra Desktop
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            if cols[0]
+                .add_sized(
+                    [cols[0].available_width(), 28.0],
+                    egui::Button::new(
+                        egui::RichText::new("Quét Gió & Xuất Desktop")
+                            .strong()
+                            .size(11.0)
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(24, 134, 96))
+                    .rounding(5.0),
+                )
+                .clicked()
+            {
+                sim.run_wind_calibration_and_export_desktop();
+            }
+            if cols[1]
+                .add_sized(
+                    [cols[1].available_width(), 28.0],
+                    egui::Button::new(
+                        egui::RichText::new("Xuất Nhanh Profile")
+                            .size(11.0)
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(42, 102, 178))
+                    .rounding(5.0),
+                )
+                .clicked()
+            {
+                sim.export_desktop_profile_quick();
+            }
+        });
+        ui.add_space(3.0);
+        ui.label(
+            egui::RichText::new(&sim.duck_last_wind_cal.calibration_notes)
+                .size(10.0)
+                .color(egui::Color32::from_rgb(174, 192, 214)),
+        );
+
+        // 4. Ghi Clip Bay That 50 Hz (Rapier3D 14-DOF) -> Xuat ra Desktop khong fake data
+        ui.add_space(5.0);
+        ui.separator();
+        ui.strong("Ghi Clip Bay Thật (50 Hz Rapier3D -> Desktop)");
+        ui.horizontal(|ui| {
+            ui.label("Tên clip:");
+            ui.add(
+                egui::TextEdit::singleline(&mut sim.flight_clip_name)
+                    .desired_width(120.0)
+                    .hint_text("maneuver_01"),
+            );
+            if !sim.flight_clip_recording {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Ghi 50Hz")
+                                .size(11.0)
+                                .color(egui::Color32::WHITE),
+                        )
+                        .fill(egui::Color32::from_rgb(184, 52, 52)),
+                    )
+                    .clicked()
+                {
+                    sim.start_flight_clip_recording();
+                }
+            } else if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new(format!(
+                            "Dừng & Lưu ({}f)",
+                            sim.flight_clip_frames.len()
+                        ))
+                        .size(11.0)
+                        .color(egui::Color32::WHITE),
+                    )
+                    .fill(egui::Color32::from_rgb(28, 146, 98)),
+                )
+                .clicked()
+            {
+                sim.stop_and_save_flight_clip();
+            }
+        });
+        ui.label(
+            egui::RichText::new(&sim.flight_clip_status)
+                .size(10.0)
+                .color(egui::Color32::from_rgb(174, 210, 190)),
+        );
     });
 
     ui.add_space(6.0);
@@ -4811,6 +5296,30 @@ pub fn draw_force_labels_system(
                         "4.0".to_string(),
                         "8.0".to_string(),
                     ),
+                    CfdHeatmapField::PmvComfort => (
+                        "Heatmap: Tiện nghi ASHRAE PMV",
+                        "-3 Lạnh".to_string(),
+                        "0 Êm ái".to_string(),
+                        "+3 Nóng".to_string(),
+                    ),
+                    CfdHeatmapField::DraftRisk => (
+                        "Heatmap: Gió lùa ISO Draft DR (%)",
+                        "0%".to_string(),
+                        "22%".to_string(),
+                        "45%+".to_string(),
+                    ),
+                    CfdHeatmapField::Co2Ppm => (
+                        "Heatmap: Nồng độ CO₂ / Khói (ppm)",
+                        "400".to_string(),
+                        "1200".to_string(),
+                        "2000+".to_string(),
+                    ),
+                    CfdHeatmapField::AgeOfAir => (
+                        "Heatmap: Tuổi không khí (giây)",
+                        "0s Tươi".to_string(),
+                        "90s".to_string(),
+                        "180s+ Tù".to_string(),
+                    ),
                     CfdHeatmapField::Off => ("", String::new(), String::new(), String::new()),
                 }
             } else if sim.room_color_by_temp {
@@ -5479,6 +5988,90 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.room_show_thermal_panel = !sim.room_show_thermal_panel;
             }
         });
+
+        ui.add_space(6.0);
+        ui.separator();
+        ui.label(
+            egui::RichText::new("Kịch bản Kỹ sư MEP / HVAC thực tế (1-click):")
+                .size(11.0)
+                .strong()
+                .color(ACCENT_CYAN),
+        );
+        ui.add_space(2.0);
+        ui.columns(2, |cols| {
+            if cols[0]
+                .add_sized(
+                    [cols[0].available_width(), 26.0],
+                    egui::Button::new("Phòng ngủ (ĐH + Giường)"),
+                )
+                .on_hover_text("Kiểm tra gió lùa buốt gáy (DR%) & tiện nghi PMV quanh giường và tủ")
+                .clicked()
+            {
+                sim.room_color_by_temp = true;
+                sim.room_heatmap_field = CfdHeatmapField::DraftRisk;
+                sim.room_show_thermal_panel = true;
+                apply_room_sample(sim, RoomPreset::BedroomAcComfort, 0.0);
+                sim.temperature_c = sim.world.room.outdoor_temp_c;
+            }
+            if cols[1]
+                .add_sized(
+                    [cols[1].available_width(), 26.0],
+                    egui::Button::new("Bếp nấu + Hút mùi CO₂"),
+                )
+                .on_hover_text("Bếp 2.4kW phát khói/CO₂ + Máy hút mùi trên bếp & cửa sổ cấp khí tươi")
+                .clicked()
+            {
+                sim.room_color_by_temp = true;
+                sim.room_heatmap_field = CfdHeatmapField::Co2Ppm;
+                apply_room_sample(sim, RoomPreset::KitchenSmokeHood, 0.3);
+                sim.temperature_c = sim.world.room.outdoor_temp_c;
+            }
+        });
+        ui.add_space(2.0);
+        ui.columns(2, |cols| {
+            if cols[0]
+                .add_sized(
+                    [cols[0].available_width(), 26.0],
+                    egui::Button::new("Văn phòng Nắng Tây"),
+                )
+                .on_hover_text("Tính tải lạnh BTU/h dưới nắng chiều 15h chiếu qua kính hướng Tây + 4 người")
+                .clicked()
+            {
+                sim.room_color_by_temp = true;
+                sim.room_heatmap_field = CfdHeatmapField::Temperature;
+                sim.room_show_thermal_panel = true;
+                apply_room_sample(sim, RoomPreset::OfficeWestSolar, 0.0);
+                sim.temperature_c = sim.world.room.outdoor_temp_c;
+            }
+            if cols[1]
+                .add_sized(
+                    [cols[1].available_width(), 26.0],
+                    egui::Button::new("Server Data Center"),
+                )
+                .on_hover_text("Hành lang nóng/lạnh (Hot/Cold Aisle), 2 tủ Rack 4.6kW + 2 CRAC đối lưu")
+                .clicked()
+            {
+                sim.room_color_by_temp = true;
+                sim.room_heatmap_field = CfdHeatmapField::Temperature;
+                sim.room_show_thermal_panel = true;
+                apply_room_sample(sim, RoomPreset::ServerDataCenter, 0.0);
+                sim.temperature_c = sim.world.room.outdoor_temp_c;
+            }
+        });
+        ui.add_space(2.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 25.0],
+                egui::Button::new("Phòng sạch Áp suất âm (Cleanroom · HEPA + Hút khí)"),
+            )
+            .on_hover_text("Kiểm nghiệm áp suất âm ΔP_in < 0 Pa ngăn phát tán khí/bụi ra hành lang")
+            .clicked()
+        {
+            sim.room_color_by_temp = false;
+            sim.room_heatmap_field = CfdHeatmapField::Pressure;
+            apply_room_sample(sim, RoomPreset::CleanroomNegPressure, 0.0);
+            sim.temperature_c = sim.world.room.outdoor_temp_c;
+        }
     });
 
     if !sim.world.room.enabled {
@@ -5517,6 +6110,101 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 ACCENT_GREEN,
             );
         });
+    }
+
+    // =========================================================================
+    // CHẨN ĐOÁN KỸ SƯ MEP TỰ ĐỘNG (SMART ADVISOR + 1-CLICK FIX + CHỌN MÁY LẠNH)
+    // =========================================================================
+    ui.add_space(6.0);
+    {
+        let diags = sim.world.room.diagnose_engineering_issues();
+        let (std_btu, kwh_month) = sim.world.room.commercial_ac_recommendation();
+        let crit_cnt = diags.iter().filter(|d| d.severity == "CRITICAL").count();
+        let warn_cnt = diags.iter().filter(|d| d.severity == "WARN").count();
+        let diag_badge = if crit_cnt > 0 {
+            format!("{} Lỗi nặng", crit_cnt)
+        } else if warn_cnt > 0 {
+            format!("{} Cảnh báo", warn_cnt)
+        } else {
+            "Đạt chuẩn".to_string()
+        };
+        collapsible_section_card(
+            ui,
+            "room_smart_mep_advisor_card",
+            "Chẩn đoán Kỹ sư MEP Tự động",
+            &diag_badge,
+            true,
+            |ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Máy lạnh khuyên dùng: {} BTU/h (tải thực {:.0} W) · Điện ~{:.0} kWh/tháng",
+                        std_btu, sim.world.room.metrics.total_cooling_load_w, kwh_month
+                    ))
+                    .monospace()
+                    .size(10.3)
+                    .color(ACCENT_CYAN),
+                );
+                ui.add_space(4.0);
+
+                let mut pending_fix: Option<&'static str> = None;
+                for item in &diags {
+                    let (tag_col, border_col) = match item.severity {
+                        "CRITICAL" => (
+                            egui::Color32::from_rgb(248, 102, 92),
+                            egui::Color32::from_rgb(138, 44, 42),
+                        ),
+                        "WARN" => (
+                            egui::Color32::from_rgb(248, 194, 62),
+                            egui::Color32::from_rgb(122, 92, 34),
+                        ),
+                        _ => (
+                            egui::Color32::from_rgb(56, 214, 132),
+                            egui::Color32::from_rgb(36, 104, 68),
+                        ),
+                    };
+                    egui::Frame::none()
+                        .fill(BG_RECESSED)
+                        .stroke(egui::Stroke::new(1.0, border_col))
+                        .rounding(5.0)
+                        .inner_margin(egui::Margin::symmetric(7.0, 5.0))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("[{}]", item.severity))
+                                        .monospace()
+                                        .strong()
+                                        .size(9.8)
+                                        .color(tag_col),
+                                );
+                                ui.label(
+                                    egui::RichText::new(&item.title)
+                                        .strong()
+                                        .size(10.4)
+                                        .color(TEXT_PRIMARY),
+                                );
+                            });
+                            ui.label(
+                                egui::RichText::new(&item.detail)
+                                    .size(9.9)
+                                    .color(TEXT_MUTED),
+                            );
+                            if let (Some(fid), Some(flbl)) = (item.fix_id, item.fix_label) {
+                                ui.add_space(2.0);
+                                if ui.small_button(flbl).clicked() {
+                                    pending_fix = Some(fid);
+                                }
+                            }
+                        });
+                    ui.add_space(3.0);
+                }
+                if let Some(fid) = pending_fix {
+                    sim.push_room_undo();
+                    let msg = sim.world.room.apply_diagnostic_fix(fid);
+                    sim.io_status_msg = msg;
+                }
+            },
+        );
     }
 
     // =========================================================================
@@ -5809,6 +6497,45 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
             });
         });
 
+        // Thanh chon nhanh Huong nang & Gio nang ngay tren ban ve 2D!
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Hướng nắng:").size(10.0).color(ACCENT_AMBER));
+            if pill_btn(ui, !sim.world.room.solar_enabled, "Tắt", TEXT_MUTED) {
+                sim.world.room.solar_enabled = false;
+            }
+            for side in [
+                RoomWallSide::East,
+                RoomWallSide::West,
+                RoomWallSide::South,
+                RoomWallSide::North,
+            ] {
+                let active = sim.world.room.solar_enabled && sim.world.room.solar_wall == side;
+                if pill_btn(ui, active, side.label(), egui::Color32::from_rgb(245, 168, 42)) {
+                    sim.world.room.solar_enabled = true;
+                    sim.world.room.solar_wall = side;
+                    sim.room_color_by_temp = true;
+                }
+            }
+        });
+        if sim.world.room.solar_enabled {
+            let irr_now = sim.world.room.current_solar_irradiance_w_m2();
+            let floor_sun_c = sim.world.room.metrics.avg_temp_c + (irr_now * sim.world.room.window_shgc / 55.0).clamp(0.0, 18.0);
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::Slider::new(&mut sim.world.room.solar_hour, 6.0..=18.0)
+                        .fixed_decimals(1)
+                        .suffix("h"),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{:.0} W/m² · Sàn ~{:.1}°C", irr_now, floor_sun_c))
+                        .monospace()
+                        .size(9.8)
+                        .color(egui::Color32::from_rgb(255, 206, 74)),
+                );
+            });
+        }
+
         ui.add_space(4.0);
         let canvas_w = ui.available_width().max(220.0);
         let canvas_h = (canvas_w * 0.68).clamp(165.0, 230.0);
@@ -5934,11 +6661,18 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                             let u = (t - 0.66) / 0.34;
                             (250.0, 220.0 - 155.0 * u, 40.0 - 20.0 * u)
                         };
-                        let col = egui::Color32::from_rgba_unmultiplied(r as u8, g as u8, b as u8, 195);
-                        painter.line_segment(
-                            [p0, egui::pos2(p0.x + dx, p0.y + dz)],
-                            egui::Stroke::new(1.5, col),
-                        );
+                        let col = egui::Color32::from_rgba_unmultiplied(r as u8, g as u8, b as u8, 205);
+                        let p1 = egui::pos2(p0.x + dx, p0.y + dz);
+                        painter.line_segment([p0, p1], egui::Stroke::new(1.5, col));
+                        // Đầu mũi tên nhỏ 2D để nhìn rõ hướng luồng gió khắp bản vẽ!
+                        let inv_len = 1.0 / (dx * dx + dz * dz).sqrt().max(1e-3);
+                        let ux = dx * inv_len;
+                        let uz = dz * inv_len;
+                        let head = 3.2_f32;
+                        let h1 = egui::pos2(p1.x - ux * head - uz * head * 0.55, p1.y - uz * head + ux * head * 0.55);
+                        let h2 = egui::pos2(p1.x - ux * head + uz * head * 0.55, p1.y - uz * head - ux * head * 0.55);
+                        painter.line_segment([p1, h1], egui::Stroke::new(1.2, col));
+                        painter.line_segment([p1, h2], egui::Stroke::new(1.2, col));
                     }
                 }
             }
@@ -5988,6 +6722,37 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 [a, b],
                 egui::Stroke::new(4.2, egui::Color32::from_rgb(42, 240, 185)),
             );
+            // Mũi tên 2D chỉ rõ khí VÀO (xanh cyan) / RA (cam đỏ) ngay tại cửa sổ!
+            if let Some((bmin, bmax, n_out)) = rm.opening_world_bounds(op) {
+                let mid_w = 0.5 * (bmin + bmax);
+                if let Some(v) = sim.world.cfd.sample_velocity_trilinear(mid_w) {
+                    let vn = v.dot(&n_out);
+                    if vn.abs() > 0.03 {
+                        let c2 = egui::pos2(0.5 * (a.x + b.x), 0.5 * (a.y + b.y));
+                        let nx = n_out.x;
+                        let nz = n_out.z;
+                        let sgn = if vn > 0.0 { 1.0_f32 } else { -1.0_f32 }; // +1 ra ngoài, -1 vào phòng
+                        let col_io = if vn > 0.0 {
+                            egui::Color32::from_rgb(255, 112, 48)
+                        } else {
+                            egui::Color32::from_rgb(46, 224, 255)
+                        };
+                        let p_a = egui::pos2(c2.x - nx * sgn * 8.0, c2.y - nz * sgn * 8.0);
+                        let p_b = egui::pos2(c2.x + nx * sgn * 10.0, c2.y + nz * sgn * 10.0);
+                        painter.line_segment([p_a, p_b], egui::Stroke::new(2.2, col_io));
+                        let ux = nx * sgn;
+                        let uz = nz * sgn;
+                        painter.line_segment(
+                            [p_b, egui::pos2(p_b.x - ux * 4.5 - uz * 3.0, p_b.y - uz * 4.5 + ux * 3.0)],
+                            egui::Stroke::new(1.8, col_io),
+                        );
+                        painter.line_segment(
+                            [p_b, egui::pos2(p_b.x - ux * 4.5 + uz * 3.0, p_b.y - uz * 4.5 - ux * 3.0)],
+                            egui::Stroke::new(1.8, col_io),
+                        );
+                    }
+                }
+            }
         }
 
         // Ve cac vach ngan ve tay (cam)
@@ -5995,6 +6760,80 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
             painter.line_segment(
                 [w_to_s(w.x0, w.z0), w_to_s(w.x1, w.z1)],
                 egui::Stroke::new(3.0, egui::Color32::from_rgb(245, 162, 62)),
+            );
+        }
+
+        // Ve do noi that can gio & vung nang mat troi tren ban ve 2D
+        for it in &rm.furniture {
+            if !it.enabled {
+                continue;
+            }
+            let c = w_to_s(it.pos_x, it.pos_z);
+            let pw = (it.size_x / (wx_max - wx_min) * rect.width()).max(6.0);
+            let ph = (it.size_z / (wz_max - wz_min) * rect.height()).max(6.0);
+            let fr = egui::Rect::from_center_size(c, egui::vec2(pw, ph));
+            let fill = egui::Color32::from_rgba_unmultiplied(
+                (it.color_rgb[0] * 255.0) as u8,
+                (it.color_rgb[1] * 255.0) as u8,
+                (it.color_rgb[2] * 255.0) as u8,
+                130,
+            );
+            painter.rect_filled(fr, 2.0, fill);
+            painter.rect_stroke(fr, 2.0, egui::Stroke::new(1.0, egui::Color32::from_rgb(200, 212, 228)));
+        }
+        if rm.solar_enabled {
+            let irr_2d = rm.current_solar_irradiance_w_m2();
+            let sun_col = egui::Color32::from_rgb(255, 206, 62);
+            // Tia nắng mũi tên chiếu từ hướng Mặt trời vào phòng trên bản vẽ 2D
+            let (ray_dx, ray_dz) = match rm.solar_wall {
+                RoomWallSide::West => (1.0_f32, 0.0_f32),
+                RoomWallSide::East => (-1.0_f32, 0.0_f32),
+                RoomWallSide::North => (0.0_f32, 1.0_f32),
+                RoomWallSide::South => (0.0_f32, -1.0_f32),
+            };
+            for k in -1..=1 {
+                let off = k as f32 * 0.95;
+                let (sx, sz) = match rm.solar_wall {
+                    RoomWallSide::West => (rx0 - 0.85, rm.center_z + off),
+                    RoomWallSide::East => (rx1 + 0.85, rm.center_z + off),
+                    RoomWallSide::North => (rm.center_x + off, rz0 - 0.75),
+                    RoomWallSide::South => (rm.center_x + off, rz1 + 0.75),
+                };
+                let p_s = w_to_s(sx, sz);
+                let p_e = w_to_s(sx + ray_dx * 1.35, sz + ray_dz * 1.35);
+                painter.line_segment([p_s, p_e], egui::Stroke::new(1.8, sun_col));
+                painter.line_segment(
+                    [p_e, egui::pos2(p_e.x - ray_dx * 5.0 - ray_dz * 3.0, p_e.y - ray_dz * 5.0 + ray_dx * 3.0)],
+                    egui::Stroke::new(1.5, sun_col),
+                );
+                painter.line_segment(
+                    [p_e, egui::pos2(p_e.x - ray_dx * 5.0 + ray_dz * 3.0, p_e.y - ray_dz * 5.0 - ray_dx * 3.0)],
+                    egui::Stroke::new(1.5, sun_col),
+                );
+            }
+            for (pp, pr, sw) in rm.solar_floor_patches() {
+                if sw > 5.0 {
+                    let c = w_to_s(pp.x, pp.z);
+                    let r_px = (pr / (wx_max - wx_min) * rect.width()).clamp(8.0, 30.0);
+                    painter.circle_filled(
+                        c,
+                        r_px,
+                        egui::Color32::from_rgba_unmultiplied(255, 186, 38, 76),
+                    );
+                    painter.circle_stroke(
+                        c,
+                        r_px,
+                        egui::Stroke::new(1.4, egui::Color32::from_rgb(255, 214, 72)),
+                    );
+                }
+            }
+            let sun_floor_c = rm.metrics.avg_temp_c + (irr_2d * rm.window_shgc / 55.0).clamp(0.0, 18.0);
+            painter.text(
+                egui::pos2(rect.right() - 7.0, rect.top() + 9.0),
+                egui::Align2::RIGHT_CENTER,
+                format!("Nắng {} {:.0}h · {:.0}W/m² (~{:.0}°C)", rm.solar_wall.label(), rm.solar_hour, irr_2d, sun_floor_c),
+                egui::FontId::monospace(8.4),
+                sun_col,
             );
         }
 
@@ -6044,6 +6883,16 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                     painter.line_segment([a, b], egui::Stroke::new(5.0, col));
                     let tip = egui::pos2(p.x + 18.0 * yaw.cos(), p.y + 18.0 * yaw.sin());
                     painter.line_segment([p, tip], egui::Stroke::new(2.0, col));
+                }
+                FanKind::ExhaustHood => {
+                    let col = if fan.enabled {
+                        egui::Color32::from_rgb(248, 186, 58)
+                    } else {
+                        egui::Color32::from_rgb(110, 120, 136)
+                    };
+                    let hr = egui::Rect::from_center_size(p, egui::vec2(14.0, 10.0));
+                    painter.rect_stroke(hr, 2.0, egui::Stroke::new(1.8, col));
+                    painter.circle_filled(p, 3.0, col);
                 }
             }
         }
@@ -6496,6 +7345,10 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 sim.world.room.add_ac_unit_auto();
                 sim.room_color_by_temp = true;
             }
+            if ui.small_button("+ Máy hút mùi").clicked() {
+                sim.push_room_undo();
+                sim.world.room.add_exhaust_hood_auto();
+            }
         });
 
         let mut remove_id: Option<u32> = None;
@@ -6510,6 +7363,7 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 FanKind::Ceiling => format!("Quạt trần #{}", idx + 1),
                 FanKind::Standing => format!("Quạt cây #{}", idx + 1),
                 FanKind::AirConditioner => format!("Điều hòa #{}", idx + 1),
+                FanKind::ExhaustHood => format!("Máy hút mùi #{}", idx + 1),
             };
             ui.horizontal(|ui| {
                 ui.checkbox(&mut fan.enabled, title);
@@ -6519,6 +7373,8 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                     }
                     let info = if fan.kind == FanKind::AirConditioner {
                         format!("{:.0}°C · {:.2} m³/s", fan.set_temp_c, fan.live_airflow_m3s)
+                    } else if fan.kind == FanKind::ExhaustHood {
+                        format!("Hút {:.2} m³/s · {:.0}W", fan.live_airflow_m3s, fan.electric_power_watts())
                     } else {
                         format!("Q={:.2} m³/s · {:.1}N", fan.live_airflow_m3s, fan.live_thrust_n)
                     };
@@ -6566,6 +7422,11 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                         fan.live_tilt_deg = fan.tilt_deg;
                     }
                 }
+                FanKind::ExhaustHood => {
+                    slider_f32(ui, "Tốc độ hút", &mut fan.rpm, 0.0..=1800.0, 0, "RPM");
+                    slider_f32(ui, "Độ cao chụp hút", &mut fan.mount_height_m, 1.40..=room_h_max, 2, "m");
+                    slider_f32(ui, "Bán kính chụp", &mut fan.radius_m, 0.22..=0.58, 2, "m");
+                }
             }
             slider_f32(ui, "Vị trí X", &mut fan.pos_x, room_x_range.clone(), 2, "m");
             slider_f32(ui, "Vị trí Z", &mut fan.pos_z, room_z_range.clone(), 2, "m");
@@ -6610,11 +7471,18 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                     sim.world.room.add_heat_source(cx, cz, 1500.0, "Máy sưởi");
                     sim.room_color_by_temp = true;
                 }
-                if ui.small_button("+ Người 100W").clicked() {
+                if ui.small_button("+ Người (100W · CO₂)").clicked() {
                     sim.push_room_undo();
                     let cx = sim.world.room.center_x + 0.8;
                     let cz = sim.world.room.center_z;
-                    sim.world.room.add_heat_source(cx, cz, 100.0, "Người (100W)");
+                    sim.world.room.add_heat_and_co2_source(cx, cz, 100.0, 0.35, "Người ngồi");
+                }
+                if ui.small_button("+ Bếp/Khói (1800W · CO₂)").clicked() {
+                    sim.push_room_undo();
+                    let cx = sim.world.room.max_x() - 0.85;
+                    let cz = sim.world.room.min_z() + 0.85;
+                    sim.world.room.add_heat_and_co2_source(cx, cz, 1800.0, 2.20, "Bếp / Khói");
+                    sim.room_heatmap_field = CfdHeatmapField::Co2Ppm;
                 }
                 if ui.small_button("+ Đầu dò 3D").clicked() && sim.air_probes.len() < 3 {
                     let n = sim.air_probes.len() + 1;
@@ -6628,11 +7496,18 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                         live_rh_pct: 60.0,
                         live_dp_pa: 0.0,
                         live_vorticity: 0.0,
+                        live_pmv: 0.0,
+                        live_ppd_pct: 5.0,
+                        live_dr_pct: 0.0,
+                        live_co2_ppm: 420.0,
+                        live_age_s: 0.0,
                     });
                 }
             });
 
             let mut del_h: Option<u32> = None;
+            let hs_x_rng = (sim.world.room.min_x() + 0.25)..=(sim.world.room.max_x() - 0.25);
+            let hs_z_rng = (sim.world.room.min_z() + 0.25)..=(sim.world.room.max_z() - 0.25);
             for hs in &mut sim.world.room.heat_sources {
                 ui.separator();
                 ui.horizontal(|ui| {
@@ -6643,7 +7518,10 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                         }
                     });
                 });
-                slider_f32(ui, "Công suất nhiệt", &mut hs.power_watts, 50.0..=4000.0, 0, "W");
+                slider_f32(ui, "Công suất nhiệt", &mut hs.power_watts, 0.0..=4000.0, 0, "W");
+                slider_f32(ui, "Phát thải CO₂ / Khói", &mut hs.co2_emission_lpm, 0.0..=6.0, 2, "L/ph");
+                slider_f32(ui, "  Vị trí X", &mut hs.pos_x, hs_x_rng.clone(), 2, "m");
+                slider_f32(ui, "  Vị trí Z", &mut hs.pos_z, hs_z_rng.clone(), 2, "m");
             }
             if let Some(id) = del_h {
                 sim.world.room.remove_heat_source(id);
@@ -6667,6 +7545,10 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                     ui.monospace(format!(
                         "|v|={:.2}m/s | T={:.1}°C | ΔP={:+.2}Pa | RH={:.0}%",
                         pr.live_speed_mps, pr.live_temp_c, pr.live_dp_pa, pr.live_rh_pct
+                    ));
+                    ui.monospace(format!(
+                        "PMV={:+.2} (PPD {:.0}%) | DR={:.0}% | CO₂={:.0}ppm | Age={:.0}s",
+                        pr.live_pmv, pr.live_ppd_pct, pr.live_dr_pct, pr.live_co2_ppm, pr.live_age_s
                     ));
                     slider_f32(ui, "  X đầu dò", &mut pr.pos.x, rx_rng.clone(), 2, "m");
                     slider_f32(ui, "  Y đầu dò", &mut pr.pos.y, ry_rng.clone(), 2, "m");
@@ -6712,6 +7594,14 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
                 cols[0].checkbox(&mut sim.room_heatmap_vertical, "Mặt cắt Đứng (X–Y)");
                 cols[1].checkbox(&mut sim.room_show_colorbar, "Thước màu Colorbar");
             });
+            slider_f32(
+                ui,
+                "Độ mờ nền Heatmap (tránh lẫn gió)",
+                &mut sim.room_heatmap_alpha,
+                0.15..=0.80,
+                2,
+                "",
+            );
         } else {
             ui.checkbox(&mut sim.room_show_colorbar, "Hiện thước màu Colorbar 3D");
         }
@@ -6779,6 +7669,405 @@ fn render_section_room_ventilation(ui: &mut egui::Ui, sim: &mut SimState) {
             &format!("Độ thoáng lưu thông phòng: {:.0}%", air_frac * 100.0),
         );
     });
+
+    // 7. Chi so Tien nghi Nhiet ASHRAE 55 / ISO 7730 (PMV, PPD, Draft Risk) & IAQ (CO2, Tuoi khi)
+    ui.add_space(6.0);
+    let comfort_badge = format!(
+        "PMV {:+.2} · CO₂ {:.0}",
+        sim.world.room.metrics.avg_pmv, sim.world.room.metrics.avg_co2_ppm
+    );
+    collapsible_section_card(
+        ui,
+        "room_ashrae_iaq_card",
+        "Tiện nghi ASHRAE 55 (PMV/PPD/DR) & IAQ (CO₂)",
+        &comfort_badge,
+        true,
+        |ui| {
+            let m = &sim.world.room.metrics;
+            let pmv_col = if m.avg_pmv.abs() <= 0.5 {
+                egui::Color32::from_rgb(56, 214, 132)
+            } else if m.avg_pmv.abs() <= 1.2 {
+                egui::Color32::from_rgb(245, 190, 56)
+            } else {
+                egui::Color32::from_rgb(245, 88, 72)
+            };
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "PMV: {:+.2} | PPD: {:.0}% | Max Draft DR: {:.0}%",
+                        m.avg_pmv, m.avg_ppd_pct, m.max_draft_risk_pct
+                    ))
+                    .monospace()
+                    .size(11.0)
+                    .color(pmv_col),
+                );
+            });
+            ui.monospace(format!(
+                "Độ lệch nhiệt σ_T: {:.2}°C | Gió vùng ngồi (0.1–1.2m): {:.2} m/s",
+                m.temp_std_dev_c, m.occupied_avg_speed_mps
+            ));
+            ui.monospace(format!(
+                "CO₂ TB: {:.0} ppm (Max {:.0}) | Tuổi khí: {:.0}s (Max {:.0}s)",
+                m.avg_co2_ppm, m.max_co2_ppm, m.avg_age_of_air_s, m.max_age_of_air_s
+            ));
+            ui.add_space(3.0);
+            slider_f32(
+                ui,
+                "Hoạt động cơ thể (Met: 1.0 nghỉ · 1.2 việc)",
+                &mut sim.world.room.occupant_met,
+                0.8..=2.4,
+                2,
+                "met",
+            );
+            slider_f32(
+                ui,
+                "Độ dày quần áo (Clo: 0.5 hè · 1.0 vest)",
+                &mut sim.world.room.occupant_clo,
+                0.25..=1.50,
+                2,
+                "clo",
+            );
+            let prev_co2 = sim.world.room.indoor_init_co2_ppm;
+            slider_f32(
+                ui,
+                "CO₂ ban đầu trong phòng",
+                &mut sim.world.room.indoor_init_co2_ppm,
+                420.0..=2500.0,
+                0,
+                "ppm",
+            );
+            if (sim.world.room.indoor_init_co2_ppm - prev_co2).abs() > 5.0 {
+                let rmin = Vector::new(sim.world.room.min_x(), 0.0, sim.world.room.min_z());
+                let rmax = Vector::new(
+                    sim.world.room.max_x(),
+                    sim.world.room.height_y,
+                    sim.world.room.max_z(),
+                );
+                let c_in = sim.world.room.indoor_init_co2_ppm;
+                sim.world.cfd.set_region_co2(rmin, rmax, c_in, true);
+            }
+            ui.horizontal_wrapped(|ui| {
+                if ui.small_button("Soi Heatmap PMV").clicked() {
+                    sim.room_heatmap_field = CfdHeatmapField::PmvComfort;
+                }
+                if ui.small_button("Soi Gió lùa DR%").clicked() {
+                    sim.room_heatmap_field = CfdHeatmapField::DraftRisk;
+                }
+                if ui.small_button("Soi CO₂/Khói").clicked() {
+                    sim.room_heatmap_field = CfdHeatmapField::Co2Ppm;
+                }
+                if ui.small_button("Soi Tuổi khí").clicked() {
+                    sim.room_heatmap_field = CfdHeatmapField::AgeOfAir;
+                }
+            });
+        },
+    );
+
+    // 8. Buc xa Mat troi qua cua so kinh & Cach nhiet tuong (U-value -> Tai lanh BTU/h)
+    ui.add_space(6.0);
+    let solar_badge = format!("{:.0} BTU/h", sim.world.room.metrics.recommended_ac_btu_hr);
+    collapsible_section_card(
+        ui,
+        "room_solar_insulation_card",
+        "Bức xạ Mặt trời & Cách nhiệt Tường (BTU/h)",
+        &solar_badge,
+        false,
+        |ui| {
+            ui.checkbox(
+                &mut sim.world.room.solar_enabled,
+                "Bật nắng chiếu qua cửa sổ kính (Solar Heat Gain xuống sàn)",
+            );
+            if sim.world.room.solar_enabled {
+                ui.horizontal_wrapped(|ui| {
+                    for side in [
+                        RoomWallSide::East,
+                        RoomWallSide::West,
+                        RoomWallSide::South,
+                        RoomWallSide::North,
+                    ] {
+                        if pill_btn(
+                            ui,
+                            sim.world.room.solar_wall == side,
+                            side.label(),
+                            egui::Color32::from_rgb(240, 152, 42),
+                        ) {
+                            sim.world.room.solar_wall = side;
+                        }
+                    }
+                });
+                slider_f32(ui, "Giờ nắng trong ngày", &mut sim.world.room.solar_hour, 6.0..=18.0, 1, "h");
+                slider_f32(
+                    ui,
+                    "Hệ số truyền nắng kính (SHGC)",
+                    &mut sim.world.room.window_shgc,
+                    0.15..=0.88,
+                    2,
+                    "",
+                );
+                slider_f32(
+                    ui,
+                    "Cường độ nắng đỉnh",
+                    &mut sim.world.room.solar_peak_irradiance_w_m2,
+                    200.0..=1100.0,
+                    0,
+                    "W/m²",
+                );
+            }
+            ui.separator();
+            ui.label(
+                egui::RichText::new("Cách nhiệt tường bao (chọn mẫu nhanh hoặc kéo U-value):")
+                    .size(10.5)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for p in WallInsulationPreset::ALL {
+                    let sel = (sim.world.room.wall_u_value_w_m2k - p.u_value()).abs() < 0.08;
+                    if pill_btn(ui, sel, p.label(), ACCENT_BLUE) {
+                        sim.world.room.wall_u_value_w_m2k = p.u_value();
+                    }
+                }
+            });
+            slider_f32(
+                ui,
+                "Hệ số truyền nhiệt tường U",
+                &mut sim.world.room.wall_u_value_w_m2k,
+                0.0..=6.0,
+                2,
+                "W/m²K",
+            );
+            let m = &sim.world.room.metrics;
+            ui.separator();
+            ui.monospace(format!(
+                "Tải nắng: {:.0}W | Tường: {:.0}W | Nội nhiệt: {:.0}W | Gió tươi: {:.0}W",
+                m.solar_gain_load_w, m.wall_conduction_load_w, m.internal_heat_load_w, m.ventilation_load_w
+            ));
+            ui.label(
+                egui::RichText::new(format!(
+                    "Tổng tải lạnh thực tế: {:.0} W ≈ {:.0} BTU/h",
+                    m.total_cooling_load_w, m.recommended_ac_btu_hr
+                ))
+                .monospace()
+                .size(11.0)
+                .color(ACCENT_CYAN),
+            );
+        },
+    );
+
+    // 9. Do Noi that can gio (CFD + Collider 3D) & Tuong tac truc tiep voi MicroDuck!
+    ui.add_space(6.0);
+    let furn_badge = format!("{} đồ nội thất", sim.world.room.furniture.len());
+    collapsible_section_card(
+        ui,
+        "room_furniture_duck_card",
+        "Đồ Nội thất Cản gió & Thả MicroDuck vào Phòng",
+        &furn_badge,
+        false,
+        |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for fk in FurnitureKind::ALL {
+                    if ui.small_button(format!("+ {}", fk.label())).clicked() {
+                        sim.push_room_undo();
+                        sim.world.room.add_furniture_auto(fk);
+                    }
+                }
+            });
+            let mut del_f: Option<u32> = None;
+            let mut furn_dirty = false;
+            let fx_rng = (sim.world.room.min_x() + 0.2)..=(sim.world.room.max_x() - 0.2);
+            let fz_rng = (sim.world.room.min_z() + 0.2)..=(sim.world.room.max_z() - 0.2);
+            let fh_max = (sim.world.room.height_y - 0.15).max(0.5);
+            for item in &mut sim.world.room.furniture {
+                ui.separator();
+                let prev = (
+                    item.enabled,
+                    item.pos_x,
+                    item.pos_z,
+                    item.size_x,
+                    item.size_y,
+                    item.size_z,
+                    item.yaw_deg,
+                );
+                ui.horizontal(|ui| {
+                    ui.checkbox(&mut item.enabled, &item.label);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Xóa").clicked() {
+                            del_f = Some(item.id);
+                        }
+                    });
+                });
+                slider_f32(ui, "  Vị trí X", &mut item.pos_x, fx_rng.clone(), 2, "m");
+                slider_f32(ui, "  Vị trí Z", &mut item.pos_z, fz_rng.clone(), 2, "m");
+                slider_f32(ui, "  Dài X", &mut item.size_x, 0.15..=3.2, 2, "m");
+                slider_f32(ui, "  Cao Y", &mut item.size_y, 0.20..=fh_max, 2, "m");
+                slider_f32(ui, "  Rộng Z", &mut item.size_z, 0.15..=2.8, 2, "m");
+                slider_f32(ui, "  Xoay Yaw", &mut item.yaw_deg, -180.0..=180.0, 0, "°");
+                let cur = (
+                    item.enabled,
+                    item.pos_x,
+                    item.pos_z,
+                    item.size_x,
+                    item.size_y,
+                    item.size_z,
+                    item.yaw_deg,
+                );
+                if cur != prev {
+                    furn_dirty = true;
+                }
+            }
+            if let Some(id) = del_f {
+                sim.world.room.remove_furniture(id);
+            } else if furn_dirty {
+                sim.world.room.bump_geometry();
+            }
+
+            ui.separator();
+            ui.label(
+                egui::RichText::new("Thử nghiệm MicroDuck 14-DOF trực tiếp trong luồng quạt/điều hòa phòng:")
+                    .size(10.5)
+                    .color(TEXT_SECONDARY),
+            );
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Thả MicroDuck vào Phòng").clicked() {
+                    let cx = sim.world.room.center_x;
+                    let cz = sim.world.room.center_z;
+                    sim.enable_duck = true;
+                    sim.world.duck.enabled = true;
+                    sim.world.duck.cfg.spawn_x_m = cx;
+                    sim.world.duck.cfg.spawn_y_m = 0.14;
+                    sim.world.duck.cfg.spawn_z_m = cz;
+                    sim.world.duck.cfg.target_x_m = cx;
+                    sim.world.duck.cfg.target_y_m = 1.25;
+                    sim.world.duck.cfg.target_z_m = cz;
+                    sim.world.duck.mode = DuckControlMode::BalanceStand;
+                    sim.duck_mode = DuckControlMode::BalanceStand;
+                    sim.reset();
+                    sim.selected_object = SelectedObject::MicroDuck;
+                    sim.is_running = true;
+                    sim.io_status_msg = "[ROOM] Da tha MicroDuck vao giua phong CFD 3D!".to_string();
+                }
+                if sim.enable_duck {
+                    if ui.small_button("Đi bộ ONNX").clicked() {
+                        sim.duck_mode = DuckControlMode::OnnxWalk;
+                        sim.world.duck.mode = DuckControlMode::OnnxWalk;
+                    }
+                    if ui.small_button("Bay tên lửa").clicked() {
+                        sim.duck_mode = DuckControlMode::JetpackFlight;
+                        sim.world.duck.mode = DuckControlMode::JetpackFlight;
+                    }
+                    if ui.small_button("Vẫy cánh").clicked() {
+                        sim.duck_mode = DuckControlMode::WingFlapFlight;
+                        sim.world.duck.cfg.wings_enabled = true;
+                        sim.world.duck.mode = DuckControlMode::WingFlapFlight;
+                    }
+                }
+            });
+        },
+    );
+
+    // 10. Toi uu tu dong (Auto-Optimize), So sanh A vs B & Xuat bao cao CSV / VTK
+    ui.add_space(6.0);
+    let score_badge = format!("{:.0}/100 điểm", sim.world.room.metrics.layout_score);
+    collapsible_section_card(
+        ui,
+        "room_optimize_export_card",
+        "Tối ưu Bố cục (A/B) & Xuất CSV / VTK",
+        &score_badge,
+        true,
+        |ui| {
+            let m = &sim.world.room.metrics;
+            let score_col = if m.layout_score >= 78.0 {
+                egui::Color32::from_rgb(56, 214, 132)
+            } else if m.layout_score >= 58.0 {
+                egui::Color32::from_rgb(245, 190, 56)
+            } else {
+                egui::Color32::from_rgb(245, 96, 78)
+            };
+            draw_progress_bar(
+                ui,
+                (m.layout_score / 100.0).clamp(0.0, 1.0),
+                score_col,
+                &format!(
+                    "Điểm bố cục HVAC: {:.1}/100 · Điện tiêu thụ: {:.0} W",
+                    m.layout_score, m.total_electric_power_w
+                ),
+            );
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Tự động tối ưu vị trí Quạt/ĐH").clicked() {
+                    sim.push_room_undo();
+                    let msg = sim.world.room.auto_optimize_layout(&sim.world.cfd);
+                    sim.io_status_msg = msg;
+                }
+                if ui.button("Lưu Phương án A").clicked() {
+                    let snap = sim.world.room.capture_layout_snapshot("Phương án A");
+                    sim.world.room.saved_snapshot_a = Some(snap);
+                    sim.io_status_msg = "[A/B] Da luu chi so Phuong an A de so sanh!".to_string();
+                }
+            });
+
+            if let Some(a) = &sim.world.room.saved_snapshot_a {
+                ui.add_space(3.0);
+                let cur = &sim.world.room.metrics;
+                ui.label(
+                    egui::RichText::new("So sánh Hiện tại (B) vs Phương án A:")
+                        .size(10.5)
+                        .color(ACCENT_CYAN),
+                );
+                ui.monospace(format!(
+                    "Điểm: {:.1} vs {:.1} ({:+.1})",
+                    cur.layout_score,
+                    a.score,
+                    cur.layout_score - a.score
+                ));
+                ui.monospace(format!(
+                    "σ_T: {:.2}°C vs {:.2}°C ({:+.2}) | PPD: {:.0}% vs {:.0}%",
+                    cur.temp_std_dev_c,
+                    a.temp_std_dev_c,
+                    cur.temp_std_dev_c - a.temp_std_dev_c,
+                    cur.avg_ppd_pct,
+                    a.avg_ppd_pct
+                ));
+                ui.monospace(format!(
+                    "CO₂: {:.0} vs {:.0} ppm | ACH: {:.1} vs {:.1} | Điện: {:.0} vs {:.0}W",
+                    cur.avg_co2_ppm,
+                    a.avg_co2_ppm,
+                    cur.ach_per_hour,
+                    a.ach_per_hour,
+                    cur.total_electric_power_w,
+                    a.total_electric_power_w
+                ));
+            }
+
+            ui.separator();
+            ui.horizontal_wrapped(|ui| {
+                if ui.button("Xuất báo cáo CSV").clicked() {
+                    let path = std::path::Path::new("exports").join("room_hvac_report.csv");
+                    match sim
+                        .world
+                        .room
+                        .export_csv_report(&sim.world.cfd, sim.room_slice_y_m, &path)
+                    {
+                        Ok(msg) => sim.io_status_msg = msg,
+                        Err(e) => sim.io_status_msg = format!("[ERROR] {}", e),
+                    }
+                }
+                if ui.button("Xuất lưới 3D VTK (ParaView)").clicked() {
+                    let path = std::path::Path::new("exports").join("room_cfd_3d.vtk");
+                    match sim.world.room.export_vtk_grid(&sim.world.cfd, &path) {
+                        Ok(msg) => sim.io_status_msg = msg,
+                        Err(e) => sim.io_status_msg = format!("[ERROR] {}", e),
+                    }
+                }
+            });
+            if !sim.io_status_msg.is_empty() {
+                ui.label(
+                    egui::RichText::new(&sim.io_status_msg)
+                        .size(10.0)
+                        .color(ACCENT_CYAN),
+                );
+            }
+        },
+    );
 }
 
 /// Tab rieng "Ap suat & Nhiet Ten lua" (NH): Buong dot Pc/Tc, Loa phut sieu thanh De Laval, Bartz Wall Heating & Max-Q!
@@ -7293,6 +8582,985 @@ fn render_section_thermo_pressure(ui: &mut egui::Ui, sim: &mut SimState) {
         {
             let tv = th_m.live_throttle.max(0.5);
             th_m.rebuild_profile(tv);
+        }
+    });
+}
+
+fn render_section_fem_structure(ui: &mut egui::Ui, sim: &mut SimState) {
+    use crate::physics::solvers::fem_structure::{
+        FemMaterial, FemSectionKind, FemStructurePreset,
+    };
+    use crate::physics::solvers::fluid::SphSolverMode;
+
+    ui.label(
+        egui::RichText::new("VẬT LIỆU & KẾT CẤU FEM PRO")
+            .size(12.0)
+            .strong()
+            .color(ACCENT_BLUE),
+    );
+    ui.label(
+        egui::RichText::new(
+            "8 mô hình kết cấu CAE f64 (vật liệu tùy chỉnh, so sánh ma trận 6 vật liệu, tối ưu tiết diện tự động, biểu đồ V/M & σ–ε, Modal + Gió CFD + DFSPH).",
+        )
+        .size(10.5)
+        .color(TEXT_MUTED),
+    );
+    ui.add_space(5.0);
+
+    // 1. Khối FEM Dầm / Khung / Cầu dàn / Vòm / Tháp
+    section_card().show(ui, |ui| {
+        ui.horizontal(|ui| {
+            let was_en = sim.world.fem.enabled;
+            ui.checkbox(&mut sim.world.fem.enabled, "Bật mô hình Kết cấu FEM 3D");
+            if !was_en && sim.world.fem.enabled {
+                sim.world.fem.rebuild_mesh_and_solve(sim.gravity_y.abs() as f64);
+                sim.camera_preset_request = Some(CameraPreset::FemLabClose);
+            }
+        });
+
+        let mut rebuild_needed = false;
+        let mut resolve_needed = false;
+
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.label("Kết cấu:");
+            let prev_preset = sim.world.fem.preset;
+            egui::ComboBox::from_id_source("fem_preset_combo")
+                .selected_text(sim.world.fem.preset.label())
+                .width(195.0)
+                .show_ui(ui, |ui| {
+                    for p in FemStructurePreset::ALL {
+                        ui.selectable_value(&mut sim.world.fem.preset, p, p.label());
+                    }
+                });
+            if sim.world.fem.preset != prev_preset {
+                rebuild_needed = true;
+            }
+        });
+
+        // Nút mở nhanh 4 mô hình kỹ sư nổi bật + 4 bài thử nghiệm kiểm nghiệm 1-click!
+        ui.horizontal_wrapped(|ui| {
+            for (preset, short_lbl) in [
+                (FemStructurePreset::FixedFixedBeam, "Ngàm 2 đầu"),
+                (FemStructurePreset::TwoStoryFrame, "Nhà 2 tầng"),
+                (FemStructurePreset::ParabolicArchBridge, "Cầu vòm Parabol"),
+                (FemStructurePreset::TrussTower, "Tháp Anten"),
+            ] {
+                if pill_btn(ui, sim.world.fem.preset == preset, short_lbl, ACCENT_CYAN) {
+                    sim.world.fem.preset = preset;
+                    sim.world.fem.load_pos_override = None;
+                    rebuild_needed = true;
+                }
+            }
+        });
+        ui.add_space(3.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(egui::RichText::new("Thử nhanh:").size(10.0).color(ACCENT_AMBER));
+            if ui.small_button("Quá tải Đứt gãy").clicked() {
+                sim.world.fem.preset = FemStructurePreset::CantileverBeam;
+                sim.world.fem.material = FemMaterial::PineWood;
+                sim.world.fem.section_width_m = 0.08;
+                sim.world.fem.section_height_m = 0.12;
+                sim.world.fem.point_load_kn = 65.0;
+                sim.world.fem.distributed_load_kn_m = 10.0;
+                sim.world.fem.enable_fracture = true;
+                sim.world.fem.load_pos_override = None;
+                rebuild_needed = true;
+            }
+            if ui.small_button("Tải đều 28 kN/m").clicked() {
+                sim.world.fem.preset = FemStructurePreset::SimplySupportedBeam;
+                sim.world.fem.material = FemMaterial::StructuralSteelA36;
+                sim.world.fem.point_load_kn = 35.0;
+                sim.world.fem.distributed_load_kn_m = 28.0;
+                sim.world.fem.load_pos_override = None;
+                rebuild_needed = true;
+            }
+            if ui.small_button("Nhiệt +150°C Ngàm").clicked() {
+                sim.world.fem.preset = FemStructurePreset::FixedFixedBeam;
+                sim.world.fem.material = FemMaterial::Aluminum6061T6;
+                sim.world.fem.enable_thermal_load = true;
+                sim.world.fem.delta_temp_c = 150.0;
+                sim.world.fem.thermal_gradient_c = 60.0;
+                sim.world.fem.point_load_kn = 20.0;
+                sim.world.fem.load_pos_override = None;
+                rebuild_needed = true;
+            }
+            if ui.small_button("Nhà 2 tầng Gió bão").clicked() {
+                sim.world.fem.preset = FemStructurePreset::TwoStoryFrame;
+                sim.world.fem.material = FemMaterial::StructuralSteelA36;
+                sim.world.fem.point_load_kn = 40.0;
+                sim.world.fem.lateral_load_kn = 55.0;
+                sim.world.fem.couple_cfd_wind = true;
+                sim.enable_wind = true;
+                sim.is_vacuum = false;
+                sim.wind_speed = 24.0;
+                sim.is_running = true;
+                rebuild_needed = true;
+            }
+        });
+
+        ui.add_space(2.0);
+        ui.horizontal(|ui| {
+            ui.label("Vật liệu:");
+            let prev_mat = sim.world.fem.material;
+            egui::ComboBox::from_id_source("fem_mat_combo")
+                .selected_text(sim.world.fem.material.label())
+                .width(195.0)
+                .show_ui(ui, |ui| {
+                    for m in FemMaterial::ALL {
+                        ui.selectable_value(&mut sim.world.fem.material, m, m.label());
+                    }
+                });
+            if sim.world.fem.material != prev_mat {
+                resolve_needed = true;
+            }
+        });
+
+        // Cho phép kỹ sư tùy chỉnh toàn bộ thông số cơ lý khi chọn Vật liệu Tùy chỉnh (Custom)
+        if sim.world.fem.material == FemMaterial::Custom {
+            let prev_c = (
+                sim.world.fem.custom_youngs_gpa,
+                sim.world.fem.custom_yield_mpa,
+                sim.world.fem.custom_ultimate_mpa,
+                sim.world.fem.custom_density_kg_m3,
+                sim.world.fem.custom_alpha_um_mk,
+            );
+            egui::Frame::none()
+                .fill(BG_RECESSED)
+                .stroke(egui::Stroke::new(1.0, BORDER_CARD))
+                .rounding(5.0)
+                .inner_margin(egui::Margin::symmetric(6.0, 4.0))
+                .show(ui, |ui| {
+                    ui.label(
+                        egui::RichText::new("Thông số Vật liệu Tùy chỉnh (Custom Material Lab):")
+                            .size(10.0)
+                            .strong()
+                            .color(ACCENT_AMBER),
+                    );
+                    slider_f32(ui, "Mô-đun đàn hồi E", &mut sim.world.fem.custom_youngs_gpa, 2.0..=450.0, 0, "GPa");
+                    slider_f32(ui, "Giới hạn chảy σ_y", &mut sim.world.fem.custom_yield_mpa, 15.0..=1400.0, 0, "MPa");
+                    slider_f32(ui, "Giới hạn bền đứt σ_u", &mut sim.world.fem.custom_ultimate_mpa, 25.0..=1800.0, 0, "MPa");
+                    if sim.world.fem.custom_ultimate_mpa < sim.world.fem.custom_yield_mpa + 10.0 {
+                        sim.world.fem.custom_ultimate_mpa = sim.world.fem.custom_yield_mpa + 10.0;
+                    }
+                    slider_f32(ui, "Khối lượng riêng ρ", &mut sim.world.fem.custom_density_kg_m3, 300.0..=12000.0, 0, "kg/m³");
+                    slider_f32(ui, "Giãn nở nhiệt α", &mut sim.world.fem.custom_alpha_um_mk, 0.2..=35.0, 1, "µm/m·K");
+                });
+            let cur_c = (
+                sim.world.fem.custom_youngs_gpa,
+                sim.world.fem.custom_yield_mpa,
+                sim.world.fem.custom_ultimate_mpa,
+                sim.world.fem.custom_density_kg_m3,
+                sim.world.fem.custom_alpha_um_mk,
+            );
+            if cur_c != prev_c {
+                resolve_needed = true;
+            }
+        }
+
+        ui.horizontal(|ui| {
+            ui.label("Tiết diện:");
+            let prev_sec = sim.world.fem.section_kind;
+            egui::ComboBox::from_id_source("fem_sec_combo")
+                .selected_text(sim.world.fem.section_kind.label())
+                .width(195.0)
+                .show_ui(ui, |ui| {
+                    for s in FemSectionKind::ALL {
+                        ui.selectable_value(&mut sim.world.fem.section_kind, s, s.label());
+                    }
+                });
+            if sim.world.fem.section_kind != prev_sec {
+                resolve_needed = true;
+            }
+        });
+
+        ui.add_space(4.0);
+        let prev_span = sim.world.fem.span_length_m;
+        let prev_b = sim.world.fem.section_width_m;
+        let prev_h = sim.world.fem.section_height_m;
+        let prev_p = sim.world.fem.point_load_kn;
+        let prev_w = sim.world.fem.distributed_load_kn_m;
+        let prev_fx = sim.world.fem.lateral_load_kn;
+        let prev_sw = sim.world.fem.include_self_weight;
+        let prev_fr = sim.world.fem.enable_fracture;
+
+        slider_f32(ui, "Nhịp dầm / cầu L", &mut sim.world.fem.span_length_m, 2.0..=10.0, 1, "m");
+        slider_f32(ui, "Chiều rộng tiết diện b", &mut sim.world.fem.section_width_m, 0.04..=0.45, 2, "m");
+        slider_f32(ui, "Chiều cao tiết diện h", &mut sim.world.fem.section_height_m, 0.06..=0.60, 2, "m");
+        slider_f32(ui, "Tải tập trung đứng P", &mut sim.world.fem.point_load_kn, 0.0..=320.0, 1, "kN");
+        let default_pos_pct = match sim.world.fem.preset {
+            FemStructurePreset::CantileverBeam => 100.0_f32,
+            _ => 50.0_f32,
+        };
+        let mut pos_pct = sim.world.fem.load_pos_override.map(|v| v * 100.0).unwrap_or(default_pos_pct);
+        let prev_pos_pct = pos_pct;
+        slider_f32(ui, "Vị trí đặt lực P dọc nhịp", &mut pos_pct, 10.0..=100.0, 0, "%");
+        if (pos_pct - prev_pos_pct).abs() > 0.5 {
+            sim.world.fem.load_pos_override = Some((pos_pct * 0.01).clamp(0.1, 1.0));
+            resolve_needed = true;
+        }
+        slider_f32(ui, "Tải phân bố đều w", &mut sim.world.fem.distributed_load_kn_m, 0.0..=80.0, 1, "kN/m");
+        slider_f32(ui, "Tải gió / ngang Fx", &mut sim.world.fem.lateral_load_kn, -120.0..=120.0, 1, "kN");
+        slider_f32(ui, "Phóng đại độ võng 3D", &mut sim.world.fem.visual_deflection_scale, 1.0..=60.0, 0, "x");
+
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut sim.world.fem.include_self_weight, "Tự trọng kết cấu");
+            ui.checkbox(&mut sim.world.fem.enable_fracture, "Phá hủy dần (Yield/Fracture)");
+            ui.checkbox(&mut sim.fem_show_moment_3d, "Hiện dải Mô-men M(x) 3D");
+        });
+
+        if (sim.world.fem.span_length_m - prev_span).abs() > 1e-4 {
+            rebuild_needed = true;
+        }
+        if (sim.world.fem.section_width_m - prev_b).abs() > 1e-4
+            || (sim.world.fem.section_height_m - prev_h).abs() > 1e-4
+            || (sim.world.fem.point_load_kn - prev_p).abs() > 1e-3
+            || (sim.world.fem.distributed_load_kn_m - prev_w).abs() > 1e-3
+            || (sim.world.fem.lateral_load_kn - prev_fx).abs() > 1e-3
+            || sim.world.fem.include_self_weight != prev_sw
+            || sim.world.fem.enable_fracture != prev_fr
+        {
+            resolve_needed = true;
+        }
+
+        ui.add_space(4.0);
+        ui.columns(2, |cols| {
+            if cols[0].button("Hàn lại & Giải mới").clicked() {
+                rebuild_needed = true;
+            }
+            if cols[1].button("Tăng tải +25%").clicked() {
+                sim.world.fem.point_load_kn = (sim.world.fem.point_load_kn * 1.25 + 5.0).min(320.0);
+                resolve_needed = true;
+            }
+        });
+        ui.add_space(2.0);
+        if ui
+            .add_sized(
+                [ui.available_width(), 24.0],
+                egui::Button::new("Tối ưu Tiết diện Tự động (Đạt chuẩn L/300 & FoS≥2)"),
+            )
+            .on_hover_text("Tìm nhanh cặp (b, h) nhẹ nhất thỏa chuẩn độ võng L/300, bền Von Mises FoS>=2.0 và ổn định oằn Euler")
+            .clicked()
+        {
+            sim.world.fem.enabled = true;
+            let msg = sim.world.fem.auto_optimize_section(sim.gravity_y.abs() as f64);
+            sim.io_status_msg = msg;
+        }
+
+        if rebuild_needed {
+            sim.world.fem.enabled = true;
+            sim.world.fem.rebuild_mesh_and_solve(sim.gravity_y.abs() as f64);
+        } else if resolve_needed {
+            sim.world.fem.solve(sim.gravity_y.abs() as f64);
+            sim.world.fem.compute_modal_analysis();
+        }
+
+        // Bảng chỉ số CAE trực tiếp + Kiểm tra Tiêu chuẩn Eurocode / TCVN
+        ui.add_space(6.0);
+        ui.separator();
+        let f = &sim.world.fem;
+        let mat_p = f.active_material_props();
+        let status_col = if f.fractured_count > 0 || f.buckling_warning || f.resonance_risk {
+            egui::Color32::from_rgb(248, 113, 113)
+        } else if f.yielding_count > 0 {
+            egui::Color32::from_rgb(251, 191, 36)
+        } else {
+            egui::Color32::from_rgb(52, 211, 153)
+        };
+        ui.label(egui::RichText::new(&f.status_summary).size(10.5).strong().color(status_col));
+        ui.add_space(3.0);
+
+        let l_mm = f.span_length_m * 1000.0;
+        let limit_l300_mm = l_mm / 300.0;
+        let defl_ratio = if f.max_deflection_mm > 1e-3 {
+            (l_mm / f.max_deflection_mm).min(99999.0)
+        } else {
+            99999.0
+        };
+        let code_pass = f.fractured_count == 0
+            && f.min_safety_factor >= 1.5
+            && f.max_deflection_mm <= limit_l300_mm
+            && f.min_buckling_fos >= 1.5;
+        ui.label(
+            egui::RichText::new(format!(
+                "Tiêu chuẩn Eurocode/TCVN: {} (Võng L/{:.0} vs L/300 = {:.1} mm)",
+                if code_pass { "[ĐẠT CHUẨN]" } else { "[CHƯA ĐẠT]" },
+                defl_ratio,
+                limit_l300_mm
+            ))
+            .monospace()
+            .size(10.0)
+            .color(if code_pass {
+                ACCENT_GREEN
+            } else {
+                egui::Color32::from_rgb(248, 142, 82)
+            }),
+        );
+
+        let err_pct = if f.analytical_deflection_mm > 1e-4 {
+            ((f.max_deflection_mm - f.analytical_deflection_mm).abs() / f.analytical_deflection_mm)
+                * 100.0
+        } else {
+            0.0
+        };
+        ui.label(
+            egui::RichText::new(format!(
+                "• Võng max FEM: {:.3} mm (Giải tích: {:.3} mm · lệch {:.2}%)\n• Ứng suất Von Mises max: {:.1} MPa (Chảy {:.0} / Đứt {:.0} MPa)\n• Hệ số an toàn (FoS): {:.2}  |  Mô-men max: {:.1} kN·m\n• Oằn Euler P_cr: {:.1} kN (FoS_buckling: {:.2})\n• Khối lượng: {:.1} kg  |  Chảy dẻo: {}  |  Đứt gãy: {}",
+                f.max_deflection_mm,
+                f.analytical_deflection_mm,
+                err_pct,
+                f.max_von_mises_mpa,
+                mat_p.yield_pa * 1e-6,
+                mat_p.ultimate_pa * 1e-6,
+                f.min_safety_factor,
+                f.max_bending_moment_knm,
+                f.buckling_critical_kn,
+                f.min_buckling_fos,
+                f.total_mass_kg,
+                f.yielding_count,
+                f.fractured_count,
+            ))
+            .size(10.5)
+            .color(TEXT_SECONDARY),
+        );
+        if !f.support_reactions.is_empty() {
+            let mut r_str = String::from("Phản lực gối đỡ:");
+            for (k, &(_ni, rx, ry, mz)) in f.support_reactions.iter().enumerate() {
+                r_str.push_str(&format!(
+                    " G{}[Rx={:+.1}, Ry={:+.1}kN{}]",
+                    k + 1,
+                    rx,
+                    ry,
+                    if mz.abs() > 0.2 {
+                        format!(", M={:+.1}kN·m", mz)
+                    } else {
+                        String::new()
+                    }
+                ));
+            }
+            ui.label(egui::RichText::new(r_str).monospace().size(9.6).color(ACCENT_GREEN));
+        }
+        ui.label(
+            egui::RichText::new(
+                "Mũi tên 3D: Đỏ = Tải P | Vàng = Tải đều w | Cam = Tải ngang Fx | Cyan = Gió CFD | Xanh lá = Phản lực gối đỡ",
+            )
+            .size(9.4)
+            .color(TEXT_MUTED),
+        );
+        ui.label(
+            egui::RichText::new("Ứng suất thanh: Xanh lam (0%) -> Lục (50%) -> Vàng (75%) -> Đỏ (Chảy) -> Tím (Đứt)")
+                .size(9.4)
+                .color(TEXT_MUTED),
+        );
+    });
+
+    // 1a. So sánh Ma trận 6 Vật liệu + Biểu đồ Nội lực (V/M) & Đường cong Ứng suất – Biến dạng (σ–ε)
+    ui.add_space(6.0);
+    collapsible_section_card(
+        ui,
+        "fem_material_matrix_and_diagrams_card",
+        "So sánh 6 Vật liệu & Biểu đồ V/M + σ–ε",
+        &format!("{} p.tử", sim.world.fem.elements.len()),
+        true,
+        |ui| {
+            if ui
+                .add_sized(
+                    [ui.available_width(), 24.0],
+                    egui::Button::new("Chạy So sánh 6 Vật liệu (Material Selection Matrix)"),
+                )
+                .clicked()
+            {
+                sim.world.fem.enabled = true;
+                sim.world.fem.compare_all_materials(sim.gravity_y.abs() as f64);
+                sim.io_status_msg = "[MATERIAL] Da quet ma tran so sanh 6 vat lieu cho ket cau hien tai.".to_string();
+            }
+
+            if !sim.world.fem.material_comparison.is_empty() {
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Click 1 dòng để áp dụng ngay vật liệu đó (xếp theo hiệu quả bền/nhẹ):")
+                        .size(9.6)
+                        .color(TEXT_MUTED),
+                );
+                let mut pick_mat: Option<FemMaterial> = None;
+                for row in &sim.world.fem.material_comparison {
+                    let is_cur = sim.world.fem.material == row.material;
+                    let badge = if row.passes_code { "[ĐẠT]" } else { "[KHÔNG]" };
+                    let col = if row.passes_code {
+                        ACCENT_GREEN
+                    } else {
+                        egui::Color32::from_rgb(245, 112, 92)
+                    };
+                    let txt = format!(
+                        "{} {:11} | FoS {:4.2} | {:5.1}mm | {:5.0}kg",
+                        badge,
+                        row.material.short_name(),
+                        row.safety_factor,
+                        row.max_deflection_mm,
+                        row.mass_kg
+                    );
+                    if ui
+                        .add(
+                            egui::SelectableLabel::new(
+                                is_cur,
+                                egui::RichText::new(txt).monospace().size(9.6).color(col),
+                            ),
+                        )
+                        .clicked()
+                    {
+                        pick_mat = Some(row.material);
+                    }
+                }
+                if let Some(m) = pick_mat {
+                    sim.world.fem.material = m;
+                    sim.world.fem.solve(sim.gravity_y.abs() as f64);
+                    sim.world.fem.compute_modal_analysis();
+                }
+            }
+
+            ui.add_space(6.0);
+            ui.separator();
+
+            // Biểu đồ 1: Nội lực Lực cắt V (xanh cyan) & Mô-men uốn M (cam vàng) dọc theo các phần tử
+            let elems = &sim.world.fem.elements;
+            if !elems.is_empty() {
+                ui.label(
+                    egui::RichText::new("Biểu đồ Nội lực dọc phần tử — Mô-men M (cam) & Lực cắt V (xanh):")
+                        .size(10.0)
+                        .strong()
+                        .color(TEXT_SECONDARY),
+                );
+                let desired = egui::vec2((ui.available_width() - 2.0).max(200.0), 86.0);
+                let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, 4.0, egui::Color32::from_rgb(12, 17, 26));
+                p.rect_stroke(rect, 4.0, egui::Stroke::new(1.0, BORDER_CARD));
+
+                let inner = rect.shrink2(egui::vec2(8.0, 12.0));
+                let max_m = elems
+                    .iter()
+                    .map(|e| e.moment_nm.abs())
+                    .fold(1.0_f64, f64::max);
+                let max_v = elems
+                    .iter()
+                    .map(|e| e.shear_n.abs())
+                    .fold(1.0_f64, f64::max);
+                let n_el = elems.len().max(1);
+                let dx_bar = inner.width() / n_el as f32;
+                let base_y = inner.bottom();
+
+                for (i, e) in elems.iter().enumerate() {
+                    let x0 = inner.left() + i as f32 * dx_bar + 1.0;
+                    let x1 = (inner.left() + (i + 1) as f32 * dx_bar - 1.0).max(x0 + 1.0);
+                    let hm = ((e.moment_nm.abs() / max_m) as f32).clamp(0.0, 1.0) * inner.height();
+                    let hv = ((e.shear_n.abs() / max_v) as f32).clamp(0.0, 1.0) * inner.height();
+                    p.rect_filled(
+                        egui::Rect::from_min_max(egui::pos2(x0, base_y - hm), egui::pos2(x1, base_y)),
+                        1.5,
+                        egui::Color32::from_rgba_unmultiplied(245, 168, 56, 150),
+                    );
+                    let xm = 0.5 * (x0 + x1);
+                    p.circle_filled(
+                        egui::pos2(xm, base_y - hv),
+                        2.5,
+                        egui::Color32::from_rgb(56, 218, 245),
+                    );
+                }
+                p.text(
+                    egui::pos2(rect.left() + 6.0, rect.top() + 7.0),
+                    egui::Align2::LEFT_CENTER,
+                    format!("M_max={:.1} kN·m  |  V_max={:.1} kN", max_m * 1e-3, max_v * 1e-3),
+                    egui::FontId::monospace(8.8),
+                    TEXT_SECONDARY,
+                );
+            }
+
+            // Biểu đồ 2: Đường cong Ứng suất – Biến dạng (σ–ε) của vật liệu đang chọn + điểm làm việc live!
+            ui.add_space(4.0);
+            let mat_p = sim.world.fem.active_material_props();
+            let sy_mpa = (mat_p.yield_pa * 1e-6) as f32;
+            let su_mpa = ((mat_p.ultimate_pa * 1e-6) as f32).max(sy_mpa * 1.05);
+            let vm_cur = sim.world.fem.max_von_mises_mpa;
+            ui.label(
+                egui::RichText::new(format!(
+                    "Đường cong Ứng suất–Biến dạng σ–ε ({}) · Điểm làm việc: {:.1} MPa:",
+                    sim.world.fem.material.short_name(),
+                    vm_cur
+                ))
+                .size(10.0)
+                .strong()
+                .color(TEXT_SECONDARY),
+            );
+            let desired2 = egui::vec2((ui.available_width() - 2.0).max(200.0), 82.0);
+            let (rect2, _) = ui.allocate_exact_size(desired2, egui::Sense::hover());
+            let p2 = ui.painter();
+            p2.rect_filled(rect2, 4.0, egui::Color32::from_rgb(12, 17, 26));
+            p2.rect_stroke(rect2, 4.0, egui::Stroke::new(1.0, BORDER_CARD));
+
+            let inn = rect2.shrink2(egui::vec2(10.0, 13.0));
+            let s_top = (su_mpa * 1.15).max(10.0);
+            let to_pt = |u_x: f32, sigma_mpa: f32| -> egui::Pos2 {
+                let x = inn.left() + u_x.clamp(0.0, 1.0) * inn.width();
+                let y = inn.bottom() - (sigma_mpa / s_top).clamp(0.0, 1.0) * inn.height();
+                egui::pos2(x, y)
+            };
+            // Đường ngang giới hạn chảy σ_y
+            let y_yield = to_pt(0.0, sy_mpa).y;
+            p2.line_segment(
+                [egui::pos2(inn.left(), y_yield), egui::pos2(inn.right(), y_yield)],
+                egui::Stroke::new(0.8, egui::Color32::from_rgba_unmultiplied(248, 190, 62, 120)),
+            );
+            // Đường cong đàn hồi (0 -> 0.35) -> chảy dẻo/củng cố biến dạng (0.35 -> 0.78) -> thắt cổ đứt (0.78 -> 0.96)
+            let curve = [
+                to_pt(0.0, 0.0),
+                to_pt(0.35, sy_mpa),
+                to_pt(0.55, sy_mpa + (su_mpa - sy_mpa) * 0.65),
+                to_pt(0.78, su_mpa),
+                to_pt(0.95, su_mpa * 0.88),
+            ];
+            p2.add(egui::Shape::line(
+                curve.to_vec(),
+                egui::Stroke::new(2.0, egui::Color32::from_rgb(84, 178, 255)),
+            ));
+            // Điểm làm việc hiện tại của kết cấu trên đường cong σ–ε
+            let op_u = if vm_cur <= sy_mpa {
+                0.35 * (vm_cur / sy_mpa.max(1.0))
+            } else if vm_cur <= su_mpa {
+                0.35 + 0.43 * ((vm_cur - sy_mpa) / (su_mpa - sy_mpa).max(1.0))
+            } else {
+                0.95
+            };
+            let op_col = if vm_cur >= su_mpa {
+                egui::Color32::from_rgb(232, 72, 224)
+            } else if vm_cur >= sy_mpa {
+                egui::Color32::from_rgb(248, 96, 86)
+            } else {
+                ACCENT_GREEN
+            };
+            p2.circle_filled(to_pt(op_u, vm_cur.min(su_mpa)), 4.5, op_col);
+            p2.text(
+                egui::pos2(rect2.left() + 6.0, rect2.top() + 7.0),
+                egui::Align2::LEFT_CENTER,
+                format!("σ_y={:.0} MPa | σ_u={:.0} MPa | E={:.0} GPa", sy_mpa, su_mpa, mat_p.youngs_pa * 1e-9),
+                egui::FontId::monospace(8.8),
+                TEXT_SECONDARY,
+            );
+        },
+    );
+
+    ui.add_space(6.0);
+
+    // 1b. Gói 6: Phân tích Dao động riêng (Modal Analysis) & Ghép Gió CFD 3D + Ứng suất Nhiệt
+    section_card().show(ui, |ui| {
+        ui.strong("Gói 6 — Modal Analysis & Ghép Gió CFD / Nhiệt");
+        ui.add_space(3.0);
+
+        if sim.world.fem.mode_shapes.is_empty() {
+            sim.world.fem.compute_modal_analysis();
+        }
+        ui.horizontal_wrapped(|ui| {
+            for (idx, ms) in sim.world.fem.mode_shapes.iter().enumerate() {
+                if pill_btn(
+                    ui,
+                    sim.world.fem.modal_anim_enabled && sim.world.fem.modal_active_mode == idx,
+                    &format!("Mode {}: {:.1} Hz", ms.mode_index, ms.freq_hz),
+                    ACCENT_BLUE,
+                ) {
+                    sim.world.fem.modal_active_mode = idx;
+                    sim.world.fem.modal_anim_enabled = true;
+                    sim.world.fem.enabled = true;
+                }
+            }
+        });
+        ui.checkbox(
+            &mut sim.world.fem.modal_anim_enabled,
+            "Bật hoạt ảnh Dao động riêng 3D (Mode Shape)",
+        );
+        if sim.world.fem.modal_anim_enabled {
+            slider_f32(
+                ui,
+                "Biên độ rung hiển thị",
+                &mut sim.world.fem.modal_anim_amp_m,
+                0.04..=0.55,
+                2,
+                "m",
+            );
+        }
+        if let Some(m1) = sim.world.fem.mode_shapes.first() {
+            let f1_ana = sim.world.fem.modal_analytical_f1_hz;
+            let f1_err = if f1_ana > 1e-3 {
+                ((m1.freq_hz - f1_ana).abs() / f1_ana) * 100.0
+            } else {
+                0.0
+            };
+            ui.monospace(format!(
+                "f1 FEM = {:.2} Hz | Giải tích = {:.2} Hz (lệch {:.2}%)",
+                m1.freq_hz, f1_ana, f1_err
+            ));
+        }
+
+        ui.separator();
+        let prev_wind = sim.world.fem.couple_cfd_wind;
+        let prev_cd = sim.world.fem.wind_drag_cd;
+        ui.checkbox(
+            &mut sim.world.fem.couple_cfd_wind,
+            "Ghép tải Gió CFD 3D trực tiếp vào Kết cấu (mũi tên cyan)",
+        );
+        if sim.world.fem.couple_cfd_wind {
+            slider_f32(ui, "Hệ số cản gió C_d", &mut sim.world.fem.wind_drag_cd, 0.5..=2.2, 2, "");
+            if sim.wind_speed < 1.0 {
+                if ui.small_button("Bật gió bão 22 m/s thử kết cấu").clicked() {
+                    sim.enable_wind = true;
+                    sim.is_vacuum = false;
+                    sim.wind_speed = 22.0;
+                    sim.is_running = true;
+                }
+            }
+            ui.monospace(format!(
+                "Lực gió CFD ghép: {:.2} kN | Tách xoáy Strouhal: {:.1} Hz {}",
+                sim.world.fem.coupled_wind_force_kn,
+                sim.world.fem.vortex_shedding_hz,
+                if sim.world.fem.resonance_risk {
+                    "[CỘNG HƯỞNG!]"
+                } else {
+                    "[Ổn định]"
+                }
+            ));
+        }
+        if sim.world.fem.couple_cfd_wind != prev_wind || (sim.world.fem.wind_drag_cd - prev_cd).abs() > 1e-3 {
+            let g_abs = sim.gravity_y.abs() as f64;
+            sim.world
+                .fem
+                .update_coupled_cfd_wind(&sim.world.cfd, &sim.world.env, sim.world.time, g_abs);
+        }
+
+        ui.separator();
+        let prev_th = sim.world.fem.enable_thermal_load;
+        let prev_dt = sim.world.fem.delta_temp_c;
+        let prev_gr = sim.world.fem.thermal_gradient_c;
+        ui.checkbox(
+            &mut sim.world.fem.enable_thermal_load,
+            "Bật Ứng suất Nhiệt & Uốn cong nhiệt (ε_th = α·ΔT)",
+        );
+        if sim.world.fem.enable_thermal_load {
+            slider_f32(
+                ui,
+                "Tăng/giảm nhiệt đồng đều ΔT",
+                &mut sim.world.fem.delta_temp_c,
+                -60.0..=250.0,
+                0,
+                "°C",
+            );
+            slider_f32(
+                ui,
+                "Chênh nhiệt mặt trên–dưới",
+                &mut sim.world.fem.thermal_gradient_c,
+                -100.0..=150.0,
+                0,
+                "°C",
+            );
+            let alpha = sim.world.fem.active_material_props().alpha_thermal_per_k * 1e6;
+            ui.monospace(format!("Hệ số giãn nở nhiệt vật liệu α = {:.1} µm/(m·K)", alpha));
+        }
+        if sim.world.fem.enable_thermal_load != prev_th
+            || (sim.world.fem.delta_temp_c - prev_dt).abs() > 0.1
+            || (sim.world.fem.thermal_gradient_c - prev_gr).abs() > 0.1
+        {
+            sim.world.fem.solve(sim.gravity_y.abs() as f64);
+        }
+    });
+
+    ui.add_space(6.0);
+
+    // 2. Khối nâng cấp Chất lỏng DFSPH (Divergence-Free SPH)
+    section_card().show(ui, |ui| {
+        ui.strong("Bộ Giải Chất Lỏng Bất Nén DFSPH vs WCSPH");
+        ui.add_space(3.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(
+                &mut sim.world.fluid.solver_mode,
+                SphSolverMode::Dfsph,
+                SphSolverMode::Dfsph.label(),
+            );
+            ui.selectable_value(
+                &mut sim.world.fluid.solver_mode,
+                SphSolverMode::Wcsph,
+                SphSolverMode::Wcsph.label(),
+            );
+        });
+        ui.add_space(3.0);
+        let mut d_it = sim.world.fluid.max_density_iters as f32;
+        let mut v_it = sim.world.fluid.max_div_iters as f32;
+        slider_f32(ui, "Lặp mật độ DFSPH", &mut d_it, 1.0..=12.0, 0, "vòng");
+        slider_f32(ui, "Lặp bất phân kỳ DFSPH", &mut v_it, 1.0..=10.0, 0, "vòng");
+        sim.world.fluid.max_density_iters = d_it.round() as usize;
+        sim.world.fluid.max_div_iters = v_it.round() as usize;
+        slider_f32(
+            ui,
+            "Sức căng bề mặt (Cohesion)",
+            &mut sim.world.fluid.surface_tension,
+            0.0..=0.8,
+            2,
+            "",
+        );
+
+        if ui.button("Mở nhanh Bể nước DFSPH (2.016 hạt)").clicked() {
+            sim.apply_experiment(ExperimentPreset::SphWaterPool);
+            sim.active_section = Some(WorkspaceSection::FemStructure);
+        }
+
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(format!(
+                "• Chế độ: {}  |  Hạt: {}\n• Sai số mật độ TB: {:.2}%  |  Phân kỳ max: {:.3}\n• Áp suất RMS: {:.1} Pa  |  Vòng lặp thực tế: ρ={} · div={}",
+                sim.world.fluid.solver_mode.label(),
+                sim.world.fluid.particles.len(),
+                sim.world.fluid.avg_density_err_pct,
+                sim.world.fluid.max_div_v,
+                sim.world.fluid.pressure_rms_pa,
+                sim.world.fluid.last_density_iters,
+                sim.world.fluid.last_div_iters,
+            ))
+            .size(10.5)
+            .color(TEXT_SECONDARY),
+        );
+    });
+}
+
+/// Gói 8 — Tab "Kiểm nghiệm": Quét tham số tự động, Bảng kiểm chuẩn Giải tích (10 bài) & Tua thời gian Replay
+fn render_section_lab_suite(ui: &mut egui::Ui, sim: &mut SimState) {
+    use crate::physics::lab_suite::{
+        run_analytical_benchmark_suite, run_parameter_sweep, ParameterSweepKind,
+    };
+
+    section_header(
+        ui,
+        "Phòng Thí Nghiệm & Kiểm Nghiệm",
+        "Quét tham số tự động (Batch Sweep), Kiểm chuẩn Giải tích trực tiếp trong app & Thanh tua thời gian Replay",
+    );
+
+    // 1. QUÉT THAM SỐ TỰ ĐỘNG (BATCH PARAMETER SWEEP)
+    section_card().show(ui, |ui| {
+        ui.strong("1. Quét Tham Số Tự Động (Đường cong đặc tính)");
+        ui.add_space(3.0);
+
+        let prev_kind = sim.sweep_kind;
+        egui::ComboBox::from_id_source("lab_sweep_kind")
+            .selected_text(sim.sweep_kind.label())
+            .width((ui.available_width() - 6.0).max(200.0))
+            .show_ui(ui, |ui| {
+                for k in ParameterSweepKind::ALL {
+                    ui.selectable_value(&mut sim.sweep_kind, k, k.label());
+                }
+            });
+        if sim.sweep_kind != prev_kind {
+            let (s, e, n) = sim.sweep_kind.default_range();
+            sim.sweep_start = s;
+            sim.sweep_end = e;
+            sim.sweep_steps = n;
+        }
+
+        ui.add_space(3.0);
+        let (x_lbl, _, _, _) = sim.sweep_kind.axis_labels();
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("{}:", x_lbl)).size(10.5).color(TEXT_SECONDARY));
+            ui.add(egui::DragValue::new(&mut sim.sweep_start).speed(0.5).prefix("Từ "));
+            ui.add(egui::DragValue::new(&mut sim.sweep_end).speed(0.5).prefix("Đến "));
+            ui.add(egui::DragValue::new(&mut sim.sweep_steps).range(5..=40).suffix(" điểm"));
+        });
+
+        ui.add_space(4.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui.button("Chạy Quét Tham Số").clicked() {
+                let res = run_parameter_sweep(
+                    sim.sweep_kind,
+                    sim.sweep_start,
+                    sim.sweep_end,
+                    sim.sweep_steps,
+                    &sim.world.fem,
+                    sim.world.room.metrics.avg_rh_pct.max(40.0),
+                    sim.world.room.metrics.occupied_avg_speed_mps.max(0.20),
+                    sim.world.room.occupant_met,
+                    sim.world.room.occupant_clo,
+                );
+                sim.io_status_msg = format!("[SWEEP] {}", res.summary);
+                sim.sweep_result = Some(res);
+            }
+            if let Some(ref res) = sim.sweep_result {
+                if ui.small_button("Xuất CSV").clicked() {
+                    let path = std::path::Path::new("exports").join("parameter_sweep.csv");
+                    match res.export_csv(&path) {
+                        Ok(msg) => sim.io_status_msg = msg,
+                        Err(e) => sim.io_status_msg = format!("[ERROR] {}", e),
+                    }
+                }
+            }
+        });
+
+        if let Some(ref res) = sim.sweep_result {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new(&res.summary).size(10.5).strong().color(ACCENT_CYAN));
+            if res.points.len() >= 2 {
+                // Vẽ biểu đồ 2D trực tiếp bằng egui::Painter (y1 xanh cyan, y2 cam vàng)
+                let desired = egui::vec2((ui.available_width() - 4.0).max(220.0), 125.0);
+                let (rect, _) = ui.allocate_exact_size(desired, egui::Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(rect, 5.0, egui::Color32::from_rgb(13, 18, 28));
+                p.rect_stroke(rect, 5.0, egui::Stroke::new(1.0, BORDER_CARD));
+
+                let pad_l = 30.0_f32;
+                let pad_r = 10.0_f32;
+                let pad_t = 14.0_f32;
+                let pad_b = 18.0_f32;
+                let inner = egui::Rect::from_min_max(
+                    egui::pos2(rect.left() + pad_l, rect.top() + pad_t),
+                    egui::pos2(rect.right() - pad_r, rect.bottom() - pad_b),
+                );
+                let x_min = res.points.iter().map(|pt| pt.x).fold(f32::INFINITY, f32::min);
+                let x_max = res.points.iter().map(|pt| pt.x).fold(f32::NEG_INFINITY, f32::max);
+                let y1_min = res.points.iter().map(|pt| pt.y1).fold(f32::INFINITY, f32::min);
+                let y1_max = res.points.iter().map(|pt| pt.y1).fold(f32::NEG_INFINITY, f32::max);
+                let y2_min = res.points.iter().map(|pt| pt.y2).fold(f32::INFINITY, f32::min);
+                let y2_max = res.points.iter().map(|pt| pt.y2).fold(f32::NEG_INFINITY, f32::max);
+                let dx = (x_max - x_min).max(1e-4);
+                let dy1 = (y1_max - y1_min).max(1e-4);
+                let dy2 = (y2_max - y2_min).max(1e-4);
+
+                // Đường lưới ngang
+                for g in 0..=3 {
+                    let fy = g as f32 / 3.0;
+                    let yy = inner.bottom() - fy * inner.height();
+                    p.line_segment(
+                        [egui::pos2(inner.left(), yy), egui::pos2(inner.right(), yy)],
+                        egui::Stroke::new(0.6, egui::Color32::from_rgb(30, 42, 60)),
+                    );
+                }
+
+                let mut pts1 = Vec::with_capacity(res.points.len());
+                let mut pts2 = Vec::with_capacity(res.points.len());
+                for pt in &res.points {
+                    let ux = (pt.x - x_min) / dx;
+                    let sx = inner.left() + ux * inner.width();
+                    let sy1 = inner.bottom() - ((pt.y1 - y1_min) / dy1) * inner.height();
+                    let sy2 = inner.bottom() - ((pt.y2 - y2_min) / dy2) * inner.height();
+                    pts1.push(egui::pos2(sx, sy1));
+                    pts2.push(egui::pos2(sx, sy2));
+                }
+                p.add(egui::Shape::line(pts1.clone(), egui::Stroke::new(2.0, ACCENT_CYAN)));
+                p.add(egui::Shape::line(pts2, egui::Stroke::new(1.5, ACCENT_AMBER)));
+                for pt in pts1 {
+                    p.circle_filled(pt, 2.2, ACCENT_CYAN);
+                }
+
+                p.text(
+                    egui::pos2(rect.left() + 4.0, inner.top()),
+                    egui::Align2::LEFT_TOP,
+                    format!("{:.1}", y1_max),
+                    egui::FontId::monospace(8.5),
+                    ACCENT_CYAN,
+                );
+                p.text(
+                    egui::pos2(rect.left() + 4.0, inner.bottom()),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{:.1}", y1_min),
+                    egui::FontId::monospace(8.5),
+                    ACCENT_CYAN,
+                );
+                p.text(
+                    egui::pos2(inner.left(), rect.bottom() - 2.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{:.1}", x_min),
+                    egui::FontId::monospace(8.5),
+                    TEXT_MUTED,
+                );
+                p.text(
+                    egui::pos2(inner.right(), rect.bottom() - 2.0),
+                    egui::Align2::RIGHT_BOTTOM,
+                    format!("{:.1} ({})", x_max, res.x_label),
+                    egui::FontId::monospace(8.5),
+                    TEXT_MUTED,
+                );
+                ui.label(
+                    egui::RichText::new(format!("Xanh: {}  |  Vàng: {}", res.y1_label, res.y2_label))
+                        .size(9.5)
+                        .color(TEXT_MUTED),
+                );
+            }
+        }
+    });
+
+    ui.add_space(6.0);
+
+    // 2. BẢNG KIỂM NGHIỆM GIẢI TÍCH TRONG APP (10 BÀI CHUẨN VẬT LÝ)
+    section_card().show(ui, |ui| {
+        ui.strong("2. Bộ Kiểm Nghiệm Giải Tích (Sim vs Lý Thuyết)");
+        ui.add_space(3.0);
+        if ui.button("Chạy 10 Bài Kiểm Nghiệm Vật Lý").clicked() {
+            let res = run_analytical_benchmark_suite();
+            sim.io_status_msg = format!(
+                "[BENCHMARK] Dat {}/{} bai kiem nghiem trong {:.0} ms!",
+                res.passed_count, res.total_count, res.elapsed_ms
+            );
+            sim.benchmark_result = Some(res);
+        }
+
+        if let Some(ref br) = sim.benchmark_result {
+            ui.add_space(4.0);
+            let all_ok = br.passed_count == br.total_count;
+            let hdr_col = if all_ok { ACCENT_GREEN } else { ACCENT_AMBER };
+            ui.label(
+                egui::RichText::new(format!(
+                    "Kết quả: {}/{} ĐẠT CHUẨN ({:.0} ms)",
+                    br.passed_count, br.total_count, br.elapsed_ms
+                ))
+                .strong()
+                .size(11.0)
+                .color(hdr_col),
+            );
+            ui.add_space(3.0);
+            for row in &br.rows {
+                ui.separator();
+                let tag = if row.passed { "[PASS]" } else { "[FAIL]" };
+                let col = if row.passed { ACCENT_GREEN } else { egui::Color32::from_rgb(248, 96, 96) };
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(tag).monospace().strong().size(9.8).color(col));
+                    ui.label(egui::RichText::new(&row.name).size(10.5).strong().color(TEXT_PRIMARY));
+                });
+                ui.monospace(format!(
+                    "Sim: {:.3} {} | Giải tích: {:.3} {} | Lệch: {:.2}%",
+                    row.sim_value, row.unit, row.analytical_value, row.unit, row.error_pct
+                ));
+                ui.label(
+                    egui::RichText::new(format!("{} · {}", row.domain, row.formula))
+                        .size(9.2)
+                        .color(TEXT_MUTED),
+                );
+            }
+        }
+    });
+
+    ui.add_space(6.0);
+
+    // 3. QUẢN LÝ BỘ ĐỆM TUA THỜI GIAN (REPLAY TIMELINE)
+    section_card().show(ui, |ui| {
+        ui.strong("3. Tua Thời Gian & Chuyển Động Chậm (Replay)");
+        ui.add_space(3.0);
+        ui.checkbox(&mut sim.replay.enabled, "Tự động ghi bộ đệm Replay (40 Hz)");
+        ui.checkbox(&mut sim.show_replay_bar, "Hiện thanh Tua ở đáy màn hình");
+        ui.monospace(format!(
+            "Đã lưu: {} / {} frame ({:.2}s)",
+            sim.replay.frames.len(),
+            sim.replay.max_frames,
+            sim.replay.duration_s()
+        ));
+        if let Some(f) = sim.replay.current_frame() {
+            ui.monospace(format!(
+                "Frame hiện tại t={:.2}s | Duck y={:.2}m | FEM σ={:.1}MPa",
+                f.time_s, f.duck_alt_m, f.fem_vm_mpa
+            ));
+        }
+        if ui.small_button("Xóa bộ đệm Replay").clicked() {
+            sim.replay.clear();
         }
     });
 }

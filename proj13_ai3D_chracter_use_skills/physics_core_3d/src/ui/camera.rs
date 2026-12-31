@@ -73,6 +73,12 @@ impl OrbitCamera {
                 yaw: 0.28,
                 pitch: 0.16,
             },
+            CameraPreset::FemLabClose => Self {
+                focus: Vec3::new(0.0, 1.35, 0.0),
+                distance: 6.2,
+                yaw: 0.08,
+                pitch: 0.14,
+            },
         }
     }
 }

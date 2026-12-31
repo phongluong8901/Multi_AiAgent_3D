@@ -5,6 +5,23 @@ use std::f32::consts::PI;
 use crate::physics::environment::Environment;
 use crate::physics::solvers::soft_body::XpbdSoftBody;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SphSolverMode {
+    /// Divergence-Free SPH (Bender & Koschier): 2-stage Constant Density + Divergence-Free projection
+    Dfsph,
+    /// Weakly Compressible SPH (classic Tait/linear EoS) for side-by-side comparison
+    Wcsph,
+}
+
+impl SphSolverMode {
+    pub fn label(&self) -> &'static str {
+        match self {
+            SphSolverMode::Dfsph => "DFSPH (Bất nén · Chuẩn)",
+            SphSolverMode::Wcsph => "WCSPH (Cổ điển)",
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FluidParticle {
     pub pos: Vector<Real>,
@@ -13,11 +30,12 @@ pub struct FluidParticle {
     pub pressure: Real,
 }
 
-/// Bo giai chat long 3D SPH (Smoothed Particle Hydrodynamics) tang toc da luong bang Rayon
-/// + Flat Uniform Spatial Grid (khong cap phat HashMap moi frame), ho tro 2.000+ hat nuoc muot
-/// va tuong tac 2 chieu FSI voi vat ran (Rapier) & bong mem (XPBD).
+/// Bo giai chat long 3D DFSPH / WCSPH (Smoothed Particle Hydrodynamics) tang toc da luong Rayon
+/// + Flat Uniform Spatial Grid O(N) (khong cap phat HashMap moi frame), ho tro 2.000+ hat nuoc
+/// va tuong tac 2 chieu FSI on dinh voi vat ran (Rapier) & bong mem (XPBD).
 pub struct SphFluid {
     pub enabled: bool,
+    pub solver_mode: SphSolverMode,
     pub particles: Vec<FluidParticle>,
     pub pool_min: Vector<Real>,
     pub pool_max: Vector<Real>,
@@ -27,7 +45,17 @@ pub struct SphFluid {
     pub particle_spacing: Real,
     pub stiffness: Real,
     pub viscosity: Real,
+    pub surface_tension: Real,
+    pub max_density_iters: usize,
+    pub max_div_iters: usize,
     pub fluid_drag_energy_j: Real,
+
+    // Telemetry chuan ky su cho DFSPH / WCSPH
+    pub last_density_iters: usize,
+    pub last_div_iters: usize,
+    pub avg_density_err_pct: Real,
+    pub max_div_v: Real,
+    pub pressure_rms_pa: Real,
 
     // Bo nho tai su dung cho Flat Uniform Grid (O(N), khong cap phat moi frame)
     grid_origin: Vector<Real>,
@@ -38,6 +66,9 @@ pub struct SphFluid {
     sorted_indices: Vec<usize>,
     densities_buf: Vec<(Real, Real)>,
     accels_buf: Vec<Vector<Real>>,
+    alpha_buf: Vec<Real>,
+    kappa_buf: Vec<Real>,
+    delta_v_buf: Vec<Vector<Real>>,
 }
 
 impl SphFluid {
@@ -109,6 +140,7 @@ impl SphFluid {
 
         Self {
             enabled,
+            solver_mode: SphSolverMode::Dfsph,
             particles,
             pool_min,
             pool_max,
@@ -118,7 +150,15 @@ impl SphFluid {
             particle_spacing: spacing,
             stiffness: 26.0,
             viscosity: 2.2,
+            surface_tension: 0.18,
+            max_density_iters: 6,
+            max_div_iters: 4,
             fluid_drag_energy_j: 0.0,
+            last_density_iters: 0,
+            last_div_iters: 0,
+            avg_density_err_pct: 0.0,
+            max_div_v: 0.0,
+            pressure_rms_pa: 0.0,
             grid_origin,
             grid_dims: [gx, gy, gz],
             cell_counts: vec![0; total_cells],
@@ -127,6 +167,9 @@ impl SphFluid {
             sorted_indices: vec![0; n],
             densities_buf: vec![(rest_density, 0.0); n],
             accels_buf: vec![vector![0.0, 0.0, 0.0]; n],
+            alpha_buf: vec![0.0; n],
+            kappa_buf: vec![0.0; n],
+            delta_v_buf: vec![vector![0.0, 0.0, 0.0]; n],
         }
     }
 
@@ -178,11 +221,511 @@ impl SphFluid {
         }
     }
 
-    /// Cap nhat 1 buoc SPH da luong (Rayon): Poly6 density + Spiky pressure + Viscosity Laplacian
+    /// Cap nhat 1 buoc SPH da luong (Rayon): chon giua DFSPH (Bender & Koschier) hoac WCSPH co dien.
     pub fn step(&mut self, dt: Real, env: &Environment) {
         if !self.enabled || self.particles.is_empty() {
             return;
         }
+        match self.solver_mode {
+            SphSolverMode::Dfsph => self.step_dfsph(dt, env),
+            SphSolverMode::Wcsph => self.step_wcsph(dt, env),
+        }
+    }
+
+    fn compute_density_and_alpha(&mut self) {
+        let h = self.smoothing_h;
+        let h2 = h * h;
+        let poly6_coeff = 315.0 / (64.0 * PI * h.powi(9));
+        let spiky_grad_coeff = -45.0 / (PI * h.powi(6));
+        let dims = self.grid_dims;
+        let origin = self.grid_origin;
+        let inv_h = 1.0 / h;
+        let pmass = self.particle_mass;
+        let rho0 = self.rest_density;
+        let n = self.particles.len();
+
+        if self.densities_buf.len() != n {
+            self.densities_buf.resize(n, (rho0, 0.0));
+        }
+        if self.alpha_buf.len() != n {
+            self.alpha_buf.resize(n, 0.0);
+        }
+
+        let particles = &self.particles;
+        let offsets = &self.cell_offsets;
+        let sorted = &self.sorted_indices;
+
+        self.densities_buf
+            .par_iter_mut()
+            .zip(self.alpha_buf.par_iter_mut())
+            .enumerate()
+            .for_each(|(i, (dens_out, alpha_out))| {
+                let pi = particles[i].pos;
+                let cx = (((pi.x - origin.x) * inv_h).floor() as isize)
+                    .clamp(0, (dims[0] - 1) as isize) as usize;
+                let cy = (((pi.y - origin.y) * inv_h).floor() as isize)
+                    .clamp(0, (dims[1] - 1) as isize) as usize;
+                let cz = (((pi.z - origin.z) * inv_h).floor() as isize)
+                    .clamp(0, (dims[2] - 1) as isize) as usize;
+
+                let x0 = cx.saturating_sub(1);
+                let x1 = (cx + 1).min(dims[0] - 1);
+                let y0 = cy.saturating_sub(1);
+                let y1 = (cy + 1).min(dims[1] - 1);
+                let z0 = cz.saturating_sub(1);
+                let z1 = (cz + 1).min(dims[2] - 1);
+
+                let mut rho = 0.0_f32;
+                let mut sum_grad = vector![0.0, 0.0, 0.0];
+                let mut sum_grad_sq = 0.0_f32;
+
+                for nx in x0..=x1 {
+                    for ny in y0..=y1 {
+                        for nz in z0..=z1 {
+                            let cid = (nx * dims[1] + ny) * dims[2] + nz;
+                            let start = offsets[cid];
+                            let end = offsets[cid + 1];
+                            for &j in &sorted[start..end] {
+                                let r_vec = pi - particles[j].pos;
+                                let r2 = r_vec.norm_squared();
+                                if r2 < h2 {
+                                    let diff = h2 - r2;
+                                    rho += pmass * poly6_coeff * diff * diff * diff;
+                                    if i != j && r2 > 1e-8 {
+                                        let r = r2.sqrt();
+                                        let hr = h - r;
+                                        let g_w = (r_vec / r) * (pmass * spiky_grad_coeff * hr * hr);
+                                        sum_grad += g_w;
+                                        sum_grad_sq += g_w.norm_squared();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                let rho_clamped = rho.max(rho0 * 0.65);
+                let denom = (sum_grad.norm_squared() + sum_grad_sq).max(1e4);
+                *dens_out = (rho_clamped, 0.0);
+                *alpha_out = (rho_clamped / denom).min(1.0e-3);
+            });
+
+        for i in 0..n {
+            self.particles[i].density = self.densities_buf[i].0;
+        }
+    }
+
+    fn apply_dfsph_pressure_impulse(&mut self, dt: Real) {
+        let h = self.smoothing_h;
+        let h2 = h * h;
+        let spiky_grad_coeff = -45.0 / (PI * h.powi(6));
+        let dims = self.grid_dims;
+        let origin = self.grid_origin;
+        let inv_h = 1.0 / h;
+        let pmass = self.particle_mass;
+        let n = self.particles.len();
+
+        if self.delta_v_buf.len() != n {
+            self.delta_v_buf.resize(n, vector![0.0, 0.0, 0.0]);
+        }
+
+        {
+            let particles = &self.particles;
+            let offsets = &self.cell_offsets;
+            let sorted = &self.sorted_indices;
+            let kappa = &self.kappa_buf;
+
+            self.delta_v_buf
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(i, dv_out)| {
+                    let pi = particles[i].pos;
+                    let ki = kappa[i] / particles[i].density.max(100.0);
+                    let cx = (((pi.x - origin.x) * inv_h).floor() as isize)
+                        .clamp(0, (dims[0] - 1) as isize) as usize;
+                    let cy = (((pi.y - origin.y) * inv_h).floor() as isize)
+                        .clamp(0, (dims[1] - 1) as isize) as usize;
+                    let cz = (((pi.z - origin.z) * inv_h).floor() as isize)
+                        .clamp(0, (dims[2] - 1) as isize) as usize;
+
+                    let x0 = cx.saturating_sub(1);
+                    let x1 = (cx + 1).min(dims[0] - 1);
+                    let y0 = cy.saturating_sub(1);
+                    let y1 = (cy + 1).min(dims[1] - 1);
+                    let z0 = cz.saturating_sub(1);
+                    let z1 = (cz + 1).min(dims[2] - 1);
+
+                    let mut sum = vector![0.0, 0.0, 0.0];
+                    for nx in x0..=x1 {
+                        for ny in y0..=y1 {
+                            for nz in z0..=z1 {
+                                let cid = (nx * dims[1] + ny) * dims[2] + nz;
+                                let start = offsets[cid];
+                                let end = offsets[cid + 1];
+                                for &j in &sorted[start..end] {
+                                    if i == j {
+                                        continue;
+                                    }
+                                    let kj = kappa[j] / particles[j].density.max(100.0);
+                                    let k_sum = ki + kj;
+                                    if k_sum <= 1e-12 {
+                                        continue;
+                                    }
+                                    let r_vec = pi - particles[j].pos;
+                                    let r2 = r_vec.norm_squared();
+                                    if r2 > 1e-8 && r2 < h2 {
+                                        let r = r2.sqrt();
+                                        let hr = h - r;
+                                        let grad_w = (r_vec / r) * (spiky_grad_coeff * hr * hr);
+                                        sum += grad_w * (pmass * k_sum);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    let mut dv = -sum * dt;
+                    let max_dv = 1.6_f32;
+                    let nrm = dv.norm();
+                    if nrm > max_dv {
+                        dv *= max_dv / nrm;
+                    }
+                    *dv_out = dv;
+                });
+        }
+
+        self.particles
+            .par_iter_mut()
+            .zip(self.delta_v_buf.par_iter())
+            .for_each(|(p, &dv)| {
+                p.vel += dv;
+                let sp = p.vel.norm();
+                if sp > 12.0 {
+                    p.vel *= 12.0 / sp;
+                }
+            });
+    }
+
+    /// Divergence-Free SPH (Bender & Koschier 2015/2017):
+    /// 1) Non-pressure forces (gravity + viscosity + cohesion surface tension)
+    /// 2) Constant Density projection (`rho* -> rho0`)
+    /// 3) Position advection + boundary reflection
+    /// 4) Divergence-Free velocity projection (`Drho/Dt -> 0`)
+    fn step_dfsph(&mut self, dt: Real, env: &Environment) {
+        let safe_dt = dt.clamp(1e-4, 0.012);
+        self.rebuild_spatial_grid();
+        self.compute_density_and_alpha();
+
+        let h = self.smoothing_h;
+        let h2 = h * h;
+        let spiky_grad_coeff = -45.0 / (PI * h.powi(6));
+        let visc_lap_coeff = 45.0 / (PI * h.powi(6));
+        let dims = self.grid_dims;
+        let origin = self.grid_origin;
+        let inv_h = 1.0 / h;
+        let pmass = self.particle_mass;
+        let rho0 = self.rest_density;
+        let visc = self.viscosity;
+        let tension = self.surface_tension;
+        let eff_g = env.effective_gravity();
+        let n = self.particles.len();
+
+        if self.accels_buf.len() != n {
+            self.accels_buf.resize(n, vector![0.0, 0.0, 0.0]);
+        }
+        if self.kappa_buf.len() != n {
+            self.kappa_buf.resize(n, 0.0);
+        }
+
+        // 1. Non-pressure accelerations: gravity + viscosity + gentle cohesion surface tension
+        {
+            let particles = &self.particles;
+            let offsets = &self.cell_offsets;
+            let sorted = &self.sorted_indices;
+
+            self.accels_buf
+                .par_iter_mut()
+                .enumerate()
+                .for_each(|(i, acc_out)| {
+                    let pi = particles[i].pos;
+                    let vi = particles[i].vel;
+                    let rho_i = particles[i].density;
+
+                    let cx = (((pi.x - origin.x) * inv_h).floor() as isize)
+                        .clamp(0, (dims[0] - 1) as isize) as usize;
+                    let cy = (((pi.y - origin.y) * inv_h).floor() as isize)
+                        .clamp(0, (dims[1] - 1) as isize) as usize;
+                    let cz = (((pi.z - origin.z) * inv_h).floor() as isize)
+                        .clamp(0, (dims[2] - 1) as isize) as usize;
+
+                    let x0 = cx.saturating_sub(1);
+                    let x1 = (cx + 1).min(dims[0] - 1);
+                    let y0 = cy.saturating_sub(1);
+                    let y1 = (cy + 1).min(dims[1] - 1);
+                    let z0 = cz.saturating_sub(1);
+                    let z1 = (cz + 1).min(dims[2] - 1);
+
+                    let mut f_visc = vector![0.0, 0.0, 0.0];
+                    let mut f_cohesion = vector![0.0, 0.0, 0.0];
+
+                    for nx in x0..=x1 {
+                        for ny in y0..=y1 {
+                            for nz in z0..=z1 {
+                                let cid = (nx * dims[1] + ny) * dims[2] + nz;
+                                let start = offsets[cid];
+                                let end = offsets[cid + 1];
+                                for &j in &sorted[start..end] {
+                                    if i == j {
+                                        continue;
+                                    }
+                                    let r_vec = pi - particles[j].pos;
+                                    let r2 = r_vec.norm_squared();
+                                    if r2 > 1e-8 && r2 < h2 {
+                                        let r = r2.sqrt();
+                                        let hr = h - r;
+                                        let lap_w = visc_lap_coeff * hr;
+                                        f_visc += (particles[j].vel - vi)
+                                            * (visc * pmass / particles[j].density * lap_w);
+                                        if tension > 1e-4 && r > h * 0.45 {
+                                            let w_coh = (h - r) / h;
+                                            f_cohesion -= (r_vec / r) * (tension * w_coh * w_coh);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    *acc_out = eff_g + f_visc / rho_i + f_cohesion;
+                });
+        }
+
+        // Predict intermediate velocities v* = v + dt * a_non_p
+        self.particles
+            .par_iter_mut()
+            .zip(self.accels_buf.par_iter())
+            .for_each(|(p, &acc)| {
+                p.vel += acc * safe_dt;
+                p.pressure = 0.0;
+            });
+
+        // 2. Constant Density Solver (DFSPH Loop 1: enforce rho* <= rho0)
+        let mut dens_iters = 0usize;
+        let mut avg_err_pct = 0.0_f32;
+        let mut p_sq_sum = 0.0_f32;
+        let inv_dt2 = 1.0 / (safe_dt * safe_dt);
+        let max_d_iters = self.max_density_iters.clamp(1, 16);
+
+        for iter in 0..max_d_iters {
+            dens_iters = iter + 1;
+            {
+                let particles = &self.particles;
+                let offsets = &self.cell_offsets;
+                let sorted = &self.sorted_indices;
+                let alphas = &self.alpha_buf;
+
+                self.kappa_buf
+                    .par_iter_mut()
+                    .enumerate()
+                    .for_each(|(i, k_out)| {
+                        let pi = particles[i].pos;
+                        let vi = particles[i].vel;
+                        let cx = (((pi.x - origin.x) * inv_h).floor() as isize)
+                            .clamp(0, (dims[0] - 1) as isize) as usize;
+                        let cy = (((pi.y - origin.y) * inv_h).floor() as isize)
+                            .clamp(0, (dims[1] - 1) as isize) as usize;
+                        let cz = (((pi.z - origin.z) * inv_h).floor() as isize)
+                            .clamp(0, (dims[2] - 1) as isize) as usize;
+
+                        let x0 = cx.saturating_sub(1);
+                        let x1 = (cx + 1).min(dims[0] - 1);
+                        let y0 = cy.saturating_sub(1);
+                        let y1 = (cy + 1).min(dims[1] - 1);
+                        let z0 = cz.saturating_sub(1);
+                        let z1 = (cz + 1).min(dims[2] - 1);
+
+                        let mut drho_dt = 0.0_f32;
+                        for nx in x0..=x1 {
+                            for ny in y0..=y1 {
+                                for nz in z0..=z1 {
+                                    let cid = (nx * dims[1] + ny) * dims[2] + nz;
+                                    let start = offsets[cid];
+                                    let end = offsets[cid + 1];
+                                    for &j in &sorted[start..end] {
+                                        if i == j {
+                                            continue;
+                                        }
+                                        let r_vec = pi - particles[j].pos;
+                                        let r2 = r_vec.norm_squared();
+                                        if r2 > 1e-8 && r2 < h2 {
+                                            let r = r2.sqrt();
+                                            let hr = h - r;
+                                            let grad_w = (r_vec / r) * (spiky_grad_coeff * hr * hr);
+                                            drho_dt += pmass * (vi - particles[j].vel).dot(&grad_w);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        let rho_star = particles[i].density + safe_dt * drho_dt;
+                        let excess = (rho_star - rho0).max(0.0);
+                        // Relaxation factor 0.55 keeps Jacobi DFSPH rock-stable across dt
+                        *k_out = (0.55 * excess * alphas[i] * inv_dt2).min(45_000.0);
+                    });
+            }
+
+            let mut err_sum = 0.0_f32;
+            p_sq_sum = 0.0;
+            for i in 0..n {
+                let k = self.kappa_buf[i];
+                self.particles[i].pressure += k;
+                p_sq_sum += k * k;
+                let excess = (self.particles[i].density - rho0).max(0.0);
+                err_sum += excess / rho0;
+            }
+            avg_err_pct = (err_sum / n.max(1) as f32) * 100.0;
+
+            self.apply_dfsph_pressure_impulse(safe_dt);
+            if iter >= 1 && avg_err_pct < 0.25 {
+                break;
+            }
+        }
+
+        // 3. Advect positions + tank walls
+        let pool_min = self.pool_min;
+        let pool_max = self.pool_max;
+        let wall_bounce = 0.18_f32;
+        let pad = 0.055_f32;
+
+        self.particles.par_iter_mut().for_each(|p| {
+            p.pos += p.vel * safe_dt;
+            if p.pos.y < pool_min.y + pad {
+                p.pos.y = pool_min.y + pad;
+                if p.vel.y < 0.0 {
+                    p.vel.y = -p.vel.y * wall_bounce;
+                }
+                p.vel.x *= 0.985;
+                p.vel.z *= 0.985;
+            }
+            if p.pos.x < pool_min.x + pad {
+                p.pos.x = pool_min.x + pad;
+                if p.vel.x < 0.0 {
+                    p.vel.x = -p.vel.x * wall_bounce;
+                }
+            } else if p.pos.x > pool_max.x - pad {
+                p.pos.x = pool_max.x - pad;
+                if p.vel.x > 0.0 {
+                    p.vel.x = -p.vel.x * wall_bounce;
+                }
+            }
+            if p.pos.z < pool_min.z + pad {
+                p.pos.z = pool_min.z + pad;
+                if p.vel.z < 0.0 {
+                    p.vel.z = -p.vel.z * wall_bounce;
+                }
+            } else if p.pos.z > pool_max.z - pad {
+                p.pos.z = pool_max.z - pad;
+                if p.vel.z > 0.0 {
+                    p.vel.z = -p.vel.z * wall_bounce;
+                }
+            }
+        });
+
+        // 4. Divergence-Free Velocity Solver (DFSPH Loop 2: enforce Drho/Dt = 0 at new positions!)
+        self.rebuild_spatial_grid();
+        self.compute_density_and_alpha();
+
+        let mut div_iters = 0usize;
+        let mut max_div_v = 0.0_f32;
+        let inv_dt = 1.0 / safe_dt;
+        let max_v_iters = self.max_div_iters.clamp(1, 12);
+
+        for iter in 0..max_v_iters {
+            div_iters = iter + 1;
+            {
+                let particles = &self.particles;
+                let offsets = &self.cell_offsets;
+                let sorted = &self.sorted_indices;
+                let alphas = &self.alpha_buf;
+
+                self.kappa_buf
+                    .par_iter_mut()
+                    .enumerate()
+                    .for_each(|(i, kv_out)| {
+                        // Only enforce divergence-free on compressed/interior particles to keep free surface smooth
+                        if particles[i].density < rho0 * 0.90 {
+                            *kv_out = 0.0;
+                            return;
+                        }
+                        let pi = particles[i].pos;
+                        let vi = particles[i].vel;
+                        let cx = (((pi.x - origin.x) * inv_h).floor() as isize)
+                            .clamp(0, (dims[0] - 1) as isize) as usize;
+                        let cy = (((pi.y - origin.y) * inv_h).floor() as isize)
+                            .clamp(0, (dims[1] - 1) as isize) as usize;
+                        let cz = (((pi.z - origin.z) * inv_h).floor() as isize)
+                            .clamp(0, (dims[2] - 1) as isize) as usize;
+
+                        let x0 = cx.saturating_sub(1);
+                        let x1 = (cx + 1).min(dims[0] - 1);
+                        let y0 = cy.saturating_sub(1);
+                        let y1 = (cy + 1).min(dims[1] - 1);
+                        let z0 = cz.saturating_sub(1);
+                        let z1 = (cz + 1).min(dims[2] - 1);
+
+                        let mut drho_dt = 0.0_f32;
+                        for nx in x0..=x1 {
+                            for ny in y0..=y1 {
+                                for nz in z0..=z1 {
+                                    let cid = (nx * dims[1] + ny) * dims[2] + nz;
+                                    let start = offsets[cid];
+                                    let end = offsets[cid + 1];
+                                    for &j in &sorted[start..end] {
+                                        if i == j {
+                                            continue;
+                                        }
+                                        let r_vec = pi - particles[j].pos;
+                                        let r2 = r_vec.norm_squared();
+                                        if r2 > 1e-8 && r2 < h2 {
+                                            let r = r2.sqrt();
+                                            let hr = h - r;
+                                            let grad_w = (r_vec / r) * (spiky_grad_coeff * hr * hr);
+                                            drho_dt += pmass * (vi - particles[j].vel).dot(&grad_w);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        let pos_div = drho_dt.max(0.0);
+                        *kv_out = (0.50 * pos_div * alphas[i] * inv_dt).min(30_000.0);
+                    });
+            }
+
+            let mut sum_kv = 0.0_f32;
+            max_div_v = 0.0;
+            for &kv in &self.kappa_buf {
+                sum_kv += kv;
+                if kv > max_div_v {
+                    max_div_v = kv;
+                }
+            }
+            self.apply_dfsph_pressure_impulse(safe_dt);
+            if sum_kv / (n.max(1) as f32) < 0.08 {
+                break;
+            }
+        }
+
+        self.last_density_iters = dens_iters;
+        self.last_div_iters = div_iters;
+        self.avg_density_err_pct = avg_err_pct;
+        self.max_div_v = max_div_v / rho0;
+        self.pressure_rms_pa = (p_sq_sum / n.max(1) as f32).sqrt();
+    }
+
+    /// Cap nhat 1 buoc WCSPH co dien (Poly6 density + linear EoS + Spiky pressure + Viscosity Laplacian)
+    fn step_wcsph(&mut self, dt: Real, env: &Environment) {
 
         self.rebuild_spatial_grid();
 
@@ -257,10 +800,19 @@ impl SphFluid {
                 });
         }
 
+        let mut err_sum = 0.0_f32;
+        let mut p_sq_sum = 0.0_f32;
         for i in 0..n {
             self.particles[i].density = self.densities_buf[i].0;
             self.particles[i].pressure = self.densities_buf[i].1;
+            err_sum += (self.particles[i].density - rho0).max(0.0) / rho0;
+            p_sq_sum += self.particles[i].pressure * self.particles[i].pressure;
         }
+        self.last_density_iters = 1;
+        self.last_div_iters = 0;
+        self.avg_density_err_pct = (err_sum / n.max(1) as f32) * 100.0;
+        self.max_div_v = 0.0;
+        self.pressure_rms_pa = (p_sq_sum / n.max(1) as f32).sqrt();
 
         // 2. Song song (Rayon): tinh luc ap suat + do nhot + trong luc
         let eff_g = env.effective_gravity();

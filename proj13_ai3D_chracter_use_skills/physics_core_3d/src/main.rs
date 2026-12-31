@@ -34,6 +34,7 @@ fn parse_preset_arg(val: &str) -> Option<ExperimentPreset> {
         "wings" | "microduck-wings" => Some(ExperimentPreset::MicroDuckWingsGlider),
         "room" | "room-cfd" | "hvac" => Some(ExperimentPreset::RoomFansCfd),
         "thermo" | "delaval" | "thermo-pressure" => Some(ExperimentPreset::ThermoPressureLab),
+        "fem" | "structure" | "beam" | "truss" => Some(ExperimentPreset::FemStructureLab),
         "full" | "all" => Some(ExperimentPreset::FullSandbox),
         _ => None,
     }
@@ -43,6 +44,7 @@ fn build_initial_sim_state() -> (SimState, String) {
     let mut sim_state = SimState::new();
     let args: Vec<String> = std::env::args().collect();
     let mut preset_opt: Option<ExperimentPreset> = None;
+    let mut desktop_sync_path: Option<String> = None;
     let mut auto_start = false;
 
     let mut i = 1;
@@ -54,11 +56,23 @@ fn build_initial_sim_state() -> (SimState, String) {
                     i += 1;
                 }
             }
+            "--desktop-sync" | "--config" => {
+                if let Some(val) = args.get(i + 1) {
+                    desktop_sync_path = Some(val.clone());
+                    i += 1;
+                }
+            }
             "--autostart" => {
                 auto_start = true;
             }
             other if other.starts_with("--preset=") => {
                 preset_opt = parse_preset_arg(&other["--preset=".len()..]);
+            }
+            other if other.starts_with("--desktop-sync=") => {
+                desktop_sync_path = Some(other["--desktop-sync=".len()..].to_string());
+            }
+            other if other.starts_with("--config=") => {
+                desktop_sync_path = Some(other["--config=".len()..].to_string());
             }
             _ => {}
         }
@@ -78,6 +92,13 @@ fn build_initial_sim_state() -> (SimState, String) {
         "Multi-Physics 3D Studio".to_string()
     };
 
+    if let Some(sync_path) = desktop_sync_path {
+        sim_state.apply_desktop_inbound_sync(std::path::Path::new(&sync_path));
+        if auto_start {
+            sim_state.is_running = true;
+        }
+    }
+
     (sim_state, title)
 }
 
@@ -85,10 +106,12 @@ fn main() {
     let (sim_state, window_title) = build_initial_sim_state();
 
     App::new()
+        .insert_resource(Msaa::Sample2)
         .add_plugins(DefaultPlugins.set(WindowPlugin {
             primary_window: Some(Window {
                 title: window_title,
                 resolution: (1440.0, 860.0).into(),
+                present_mode: bevy::window::PresentMode::AutoNoVsync,
                 ..default()
             }),
             ..default()

@@ -2,16 +2,35 @@ import { advanceFall, advanceGlide, clamp, defaults, floorContact, HZ, newDrive,
 import {
   computeActivePhysicsSummary,
   DEFAULT_ACCESSORY_PHYSICS_TUNING,
+  DESKTOP_WIND_FORCE_FRACTION,
+  WIND_PRESSURE_SPEED_FACTOR,
   getAccessoryPhysicsTuning,
   getLiveAccessoryDynamics,
+  getWindCalibrationProfile,
   refillAccessoryResources,
   resetAccessoryPhysicsTuning,
+  syncPhysicsProfileFromSimBackend,
   updateAccessoryPhysicsTuning,
   type AccessoryPhysicsTuning,
   type PhysicsFlightMissionId,
   type WindDirectionOverride,
 } from '../../physics/accessoryPhysicsEngine';
-import { startPhysicsFlightMission, triggerAccessoryComboTest } from '../../physics/physics';
+import {
+  getCachedFlightClips,
+  isNativeFlightCoreEnabled,
+  listPhysicsFlightClips,
+  playPhysicsFlightClip,
+  runHeadlessCalibrationFromDesktop,
+  setNativeFlightCoreEnabled,
+  stopPhysicsFlightClip,
+} from '../../physics/nativeFlightBridge';
+import { appState } from '../../core/state';
+import {
+  startPhysicsFlightMission,
+  triggerAccessoryComboTest,
+  triggerWindowEdgeSlipTest,
+} from '../../physics/physics';
+import { launchRocketSim } from './rocketSimUi';
 
 const fields = [
   ['gravity', 'gravity', 'Trọng lực màn hình', 0.2, 1.5, 0.01],
@@ -304,6 +323,9 @@ export const dynamicsHtml = `
         <span id="cf-pid-status-badge" class="cf-wind-badge">PID: BẬT</span>
       </div>
       <div class="cf-presets-row">
+        <button type="button" class="cf-pill-btn" data-cf-mission="fly_to_window" title="Cất cánh bằng Rapier3D PID bay lên bám nóc cửa sổ đang mở; hết xăng/pin sẽ tự vẫy cánh hoặc bung dù">Bay Lên Cửa Sổ</button>
+        <button type="button" class="cf-pill-btn" data-cf-mission="free_roam_flight" title="Bay lượn tuần tra tự do khắp màn hình và giữa các cửa sổ; hết xăng/pin tự vẫy cánh hoặc bung dù hạ cánh">Bay Lượn Tự Do</button>
+        <button type="button" class="cf-pill-btn" id="btn-cf-edge-slip" title="Mô phỏng trượt chân khỏi mép cửa sổ rồi tự động vẫy cánh hoặc mở dù 12 múi đáp êm">Trượt Mép Cửa Sổ</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="slow_random">Bay chậm · Tên lửa / Dừng</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="slow_copter">Bay chậm · Chong chóng / Dừng</button>
         <button type="button" class="cf-pill-btn" data-cf-mission="test_4rockets_pid" title="2 Tên Lửa Chân + 2 Tên Lửa Lưng + PID giữ thăng bằng — thử kéo vịt lệch ra rồi thả để xem tự bay quay về!">Bay 4 Tên Lửa (PID)</button>
@@ -314,11 +336,39 @@ export const dynamicsHtml = `
       </div>
     </div>
 
+    <!-- 4. Đồng Bộ Lab Rapier3D (physics_core_3d) & Phát Clip Bay Thật 50Hz -->
+    <div class="cf-subblock">
+      <div class="cf-subblock-title">
+        <span>4. Đồng Bộ Engine Rapier3D &amp; Clip Bay Thật (50 Hz)</span>
+        <span id="cf-surface-badge" class="cf-wind-badge">Bề mặt: Taskbar</span>
+      </div>
+      <div id="cf-rapier-sync-status" class="cf-subtitle" style="margin-bottom: 6px;">
+        [SYNC] Đang chờ đồng bộ hồ sơ hiệu chuẩn gió &amp; bay từ physics_core_3d
+      </div>
+      <div class="cf-presets-row" style="margin-bottom: 6px;">
+        <button id="btn-cf-headless-cal" type="button" class="cf-pill-btn" title="Chạy quét gió Rapier3D trực tiếp trong Rust (không cần mở Bevy) và bơm ngay vào MuJoCo ONNX">Hiệu Chuẩn Rapier3D</button>
+        <button id="btn-cf-open-lab" type="button" class="cf-pill-btn" title="Mở phòng Lab Bevy 3D kèm gió, phụ kiện và thông số hiện tại của vịt ngoài desktop">Mở Lab 3D (Đồng Bộ)</button>
+        <button id="btn-cf-import-profile" type="button" class="cf-pill-btn" title="Đọc lại desktop_physics_profile.json mới nhất từ phòng Lab">Nạp Profile Lab</button>
+      </div>
+      <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap;">
+        <select id="select-cf-flight-clip" class="studio-input" style="flex: 1; min-width: 130px; font-size: 11px; background: rgba(15, 23, 42, 0.88); color: #f8fafc;">
+          <option value="">-- Chọn clip bay thật (.duckflight.json) --</option>
+        </select>
+        <button id="btn-cf-clip-refresh" type="button" class="btn-mini-action">Quét</button>
+        <button id="btn-cf-clip-play" type="button" class="btn-mini-action">Phát Clip</button>
+        <button id="btn-cf-clip-stop" type="button" class="btn-mini-action">Dừng</button>
+      </div>
+    </div>
+
     <div class="cf-res-foot">
       <div style="display: flex; flex-direction: column; gap: 4px;">
         <label class="cf-check-row">
+          <input id="chk-cf-native-rapier" type="checkbox" checked />
+          <span>Native Rapier3D Flight Core (chạy đúng engine 14-DOF khi bay, 0% CPU lúc đi bộ)</span>
+        </label>
+        <label class="cf-check-row">
           <input id="chk-cf-flight" type="checkbox" checked />
-          <span>MuJoCo &middot; Ph&#7843;n &#7913;ng th&#226;n v&#224; ch&#226;n khi bay (th&#7917; nghi&#7879;m)</span>
+          <span>Bay lên cửa sổ &amp; phản ứng thân/chân 14 khớp theo vật lý thật</span>
         </label>
         <label class="cf-check-row">
           <input id="chk-cf-pid" type="checkbox" checked />
@@ -408,14 +458,34 @@ export function previewMotion(settings: Dynamics, mode: string) {
 }
 
 export function syncCharacterForcesUi(): void {
+  const onWin = appState.attachedWindowHwnd !== null;
   const t = getAccessoryPhysicsTuning();
-  const s = computeActivePhysicsSummary();
+  const s = computeActivePhysicsSummary(onWin);
   const d = getLiveAccessoryDynamics();
+  const wc = getWindCalibrationProfile();
 
   const sub = document.getElementById('cf-combo-subtitle');
   if (sub) {
     sub.textContent = `${s.comboLabel} · Tổng KL ${s.totalMassKg.toFixed(2)} kg · T/W ${s.twRatio.toFixed(2)}`;
   }
+
+  const surfBadge = document.getElementById('cf-surface-badge');
+  if (surfBadge) {
+    surfBadge.textContent = onWin
+      ? `Nóc cửa sổ: ${(appState.attachedWinTitle || 'Window').slice(0, 14)} (μ=${s.surfaceMu.toFixed(2)})`
+      : `Mặt đất: Taskbar (μ=${s.surfaceMu.toFixed(2)})`;
+  }
+
+  const syncStatus = document.getElementById('cf-rapier-sync-status');
+  if (syncStatus && !syncStatus.dataset.busy) {
+    const threshold = (speed: number) => (speed * 3.6 / (WIND_PRESSURE_SPEED_FACTOR * t.windScale)).toFixed(1);
+    syncStatus.textContent = appState.showWindStreams && t.windScale > 0
+      ? `Ngưỡng tham khảo (km/h) · Trượt sàn ${threshold(wc.windSlipThresholdMpsDesktop)} · Cửa sổ ${threshold(wc.windSlipThresholdMpsWindow)} · Patin ${threshold(wc.windSlipThresholdMpsRoller)} · Chống lật ${threshold(wc.windTipThresholdMps)}`
+      : 'Đã tắt lực gió trên desktop';
+  }
+
+  const chkNative = document.getElementById('chk-cf-native-rapier') as HTMLInputElement | null;
+  if (chkNative) chkNative.checked = isNativeFlightCoreEnabled();
 
   const grid = document.getElementById('cf-force-readout');
   if (grid) {
@@ -424,14 +494,17 @@ export function syncCharacterForcesUi(): void {
     grid.innerHTML = [
       `<div class="cf-force-cell"><span>Trọng lực Fg</span><strong>${s.weightN.toFixed(2)} N</strong></div>`,
       `<div class="cf-force-cell"><span>Lực nâng / đẩy</span><strong>${(d.forceLiftN + fThrust).toFixed(2)} N</strong></div>`,
-      `<div class="cf-force-cell"><span>Gió &amp; Cản</span><strong>${fWind.toFixed(2)} N</strong></div>`,
+      `<div class="cf-force-cell"><span>Lực gió</span><strong>${fWind.toFixed(2)} N</strong></div>`,
       `<div class="cf-force-cell"><span>Ma sát (C_rr ${s.surfaceCrr.toFixed(3)})</span><strong>${d.forceFrictionN.toFixed(2)} N</strong></div>`,
     ].join('');
   }
 
   const windBadge = document.getElementById('cf-wind-live-badge');
   if (windBadge) {
-    windBadge.textContent = `${s.wind.dirLabelVi} · ${Math.round(s.wind.windKmh)} km/h (${s.wind.speedMps.toFixed(1)} m/s)`;
+    const measured = appState.weatherSourceMode === 'custom' ? appState.weatherCustomWindKmh : appState.weatherWindKmh;
+    const applied = appState.showWindStreams && t.windScale > 0
+      ? `Lực gió ${DESKTOP_WIND_FORCE_FRACTION * 100}%` : 'Đã tắt lực gió';
+    windBadge.textContent = `${s.wind.dirLabelVi} · ${measured.toFixed(1)} km/h · ${applied}`;
   }
 
   document.querySelectorAll<HTMLButtonElement>('[data-cf-wind]').forEach((btn) => {
@@ -562,6 +635,11 @@ export function bindDynamics(settings: Dynamics, save: () => void) {
     save();
   });
 
+  document.querySelector<HTMLInputElement>('#chk-cf-native-rapier')?.addEventListener('change', (e) => {
+    setNativeFlightCoreEnabled((e.target as HTMLInputElement).checked);
+    syncCharacterForcesUi();
+  });
+
   document.querySelector<HTMLInputElement>('#chk-cf-flight')?.addEventListener('change', (e) => {
     updateAccessoryPhysicsTuning({ flightDynamics: (e.target as HTMLInputElement).checked });
   });
@@ -579,6 +657,88 @@ export function bindDynamics(settings: Dynamics, save: () => void) {
       syncCharacterForcesUi();
     });
   });
+
+  document.getElementById('btn-cf-edge-slip')?.addEventListener('click', () => {
+    triggerWindowEdgeSlipTest();
+    syncCharacterForcesUi();
+  });
+
+  const refreshFlightClipSelect = async () => {
+    const sel = document.getElementById('select-cf-flight-clip') as HTMLSelectElement | null;
+    if (!sel) return;
+    const prev = sel.value;
+    const clips = await listPhysicsFlightClips();
+    const list = clips.length > 0 ? clips : getCachedFlightClips();
+    sel.innerHTML =
+      '<option value="">-- Chọn clip bay thật (.duckflight.json) --</option>' +
+      list
+        .map(
+          (c) =>
+            `<option value="${c.name}">${c.name} (${c.mode} · ${c.durationS.toFixed(1)}s · ${c.frameCount}f)</option>`
+        )
+        .join('');
+    if (prev && list.some((c) => c.name === prev)) {
+      sel.value = prev;
+    } else if (list.length > 0) {
+      sel.value = list[0].name;
+    }
+  };
+
+  document.getElementById('btn-cf-headless-cal')?.addEventListener('click', async () => {
+    const statusEl = document.getElementById('cf-rapier-sync-status');
+    if (statusEl) {
+      statusEl.dataset.busy = '1';
+      statusEl.textContent = '[RAPIER3D] Đang chạy quét gió & hiệu chuẩn vật lý headless...';
+    }
+    const res = await runHeadlessCalibrationFromDesktop();
+    if (statusEl) {
+      delete statusEl.dataset.busy;
+      statusEl.textContent = res.message;
+    }
+    syncDynamics(settings);
+    save();
+  });
+
+  document.getElementById('btn-cf-open-lab')?.addEventListener('click', () => {
+    void launchRocketSim('microduck-jetpack');
+  });
+
+  document.getElementById('btn-cf-import-profile')?.addEventListener('click', async () => {
+    const statusEl = document.getElementById('cf-rapier-sync-status');
+    const res = await syncPhysicsProfileFromSimBackend();
+    if (statusEl) statusEl.textContent = res.message;
+    await refreshFlightClipSelect();
+    syncDynamics(settings);
+    save();
+  });
+
+  document.getElementById('btn-cf-clip-refresh')?.addEventListener('click', () => {
+    void refreshFlightClipSelect();
+  });
+
+  document.getElementById('btn-cf-clip-play')?.addEventListener('click', async () => {
+    const sel = document.getElementById('select-cf-flight-clip') as HTMLSelectElement | null;
+    const statusEl = document.getElementById('cf-rapier-sync-status');
+    const name = sel?.value?.trim();
+    if (!name) {
+      if (statusEl) statusEl.textContent = '[FLIGHT CLIP] Chưa có clip nào — hãy ghi 50Hz trong phòng Lab 3D trước.';
+      return;
+    }
+    const res = await playPhysicsFlightClip(name);
+    if (statusEl) statusEl.textContent = res.message;
+  });
+
+  document.getElementById('btn-cf-clip-stop')?.addEventListener('click', () => {
+    stopPhysicsFlightClip();
+    const statusEl = document.getElementById('cf-rapier-sync-status');
+    if (statusEl) statusEl.textContent = '[FLIGHT CLIP] Đã dừng phát clip bay.';
+  });
+
+  window.addEventListener('duck-flight-clips-updated', () => {
+    void refreshFlightClipSelect();
+    syncCharacterForcesUi();
+  });
+  void refreshFlightClipSelect();
 
   document.getElementById('btn-cf-refill')?.addEventListener('click', () => {
     refillAccessoryResources();

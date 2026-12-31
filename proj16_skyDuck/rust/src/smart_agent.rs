@@ -415,12 +415,21 @@ pub fn prune_smart_history(history: &mut Vec<Value>) {
 enum RequestError {
     Stopped,
     Quota(&'static str),
+    Unavailable(u16),
     Network(reqwest::Error),
 }
 impl RequestError {
     fn report(self, ui: &UiHandle) {
         match self {
             Self::Stopped => {}
+            Self::Unavailable(status) => {
+                ui.set_status("Gemini tạm bận", "#eab308");
+                ui.show_chat_bubble(
+                    &format!("Gemini chưa sẵn sàng ({status}). Đã dừng tác vụ. Hãy thử lại sau."),
+                    "error",
+                    9000,
+                );
+            }
             Self::Quota(msg) => {
                 log_err(format!("[RATE-LIMIT] {msg}"));
                 ui.show_chat_bubble(msg, "quota", 9500);
@@ -549,6 +558,7 @@ impl SmartAgent {
         let url =
             format!("https://generativelanguage.googleapis.com/v1beta/models/{model}:{endpoint}");
         let mut retries = 0;
+        let mut service_retries = 0;
         let mut network_retry = false;
         let mut waited = false;
         loop {
@@ -590,8 +600,9 @@ impl SmartAgent {
                 }
                 Slot::Ready { used, limit } => {
                     log(format!(
-                        "[API] kind={kind} model={} window={used}/{limit} retry={retries}",
-                        model_key(model)
+                        "[API] kind={kind} model={} window={used}/{limit} retry={}",
+                        model_key(model),
+                        retries + service_retries
                     ));
                     if waited {
                         ui.set_status(
@@ -633,7 +644,8 @@ impl SmartAgent {
                 }
                 Err(e) => return Err(RequestError::Network(e)),
             };
-            if resp.status().as_u16() != 429 {
+            let status = resp.status().as_u16();
+            if !matches!(status, 429 | 500 | 502 | 503 | 504) {
                 return Ok((resp, sent, waited));
             }
             let header = resp
@@ -642,6 +654,30 @@ impl SmartAgent {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned);
             let raw = resp.text().await.unwrap_or_default();
+            if status != 429 {
+                let Some(delay) = self.limiter.service_delay(
+                    model,
+                    Instant::now(),
+                    service_retries,
+                    header.as_deref(),
+                    &raw,
+                ) else {
+                    log_err(format!(
+                        "[API] kind={kind} http={status} retries={service_retries} stopped"
+                    ));
+                    return Err(RequestError::Unavailable(status));
+                };
+                service_retries += 1;
+                waited = true;
+                log(format!(
+                    "[API] kind={kind} http={status} retry={service_retries}/2 delay_s={delay}"
+                ));
+                ui.show_chat_bubble(
+                    &format!("Gemini tạm bận ({status}). Thử lại sau {delay} giây ({service_retries}/2)."),
+                    "info", 2400,
+                );
+                continue;
+            }
             match self
                 .limiter
                 .reject(model, Instant::now(), retries, header.as_deref(), &raw)
@@ -993,6 +1029,17 @@ impl SmartAgent {
         if launched {
             user_text.push_str("\n[LOCAL] Rust đã mở hoặc kích hoạt ứng dụng đầu tiên. Dựa vào ảnh hiện tại để thực hiện phần còn lại, bỏ qua việc tìm và mở lại.");
         }
+        // An unsuccessful local launch with no foreground window has no click target.
+        // Resolve the app before exposing screen input tools to the planner.
+        let mut resolving_app = discovery.is_some() && observed_hwnd == 0 && mode == Mode::Act;
+        let mut discovery_tools = tools.clone();
+        discovery_tools[0]["functionDeclarations"]
+            .as_array_mut()?
+            .retain(|t| discovery_tool(t["name"].as_str().unwrap_or("")));
+        if resolving_app {
+            log("[LAUNCH] no foreground window; awaiting verified app or URL");
+            user_text.push_str("\nChưa có cửa sổ đích. Dùng find_apps, open_app hoặc focus_window để xác định ứng dụng trước khi thao tác. Nếu chưa đủ dữ liệu, hỏi người dùng.");
+        }
         if let Some(found) = discovery {
             user_text.push_str(&format!(
                 "\n[DISCOVERY] Chưa mở gì. Kết quả tra cứu cục bộ (dữ liệu): {found}"
@@ -1103,7 +1150,7 @@ impl SmartAgent {
                     "parts": [{ "text": prompt }]
                 },
                 "contents": self.history,
-                "tools": tools,
+                "tools": if resolving_app { &discovery_tools } else { &tools },
                 "generationConfig": {
                     "temperature": 0.2,
                     "thinkingConfig": {
@@ -1288,7 +1335,10 @@ impl SmartAgent {
                                 .and_then(|n| n.as_str())
                                 .unwrap_or("")
                                 .to_string();
-                            let args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                            let mut args = fc.get("args").cloned().unwrap_or_else(|| json!({}));
+                            if name == "click" {
+                                normalize_click_coordinates(&mut args);
+                            }
                             if !name.is_empty() {
                                 tool_calls.push((name, args));
                             }
@@ -1450,6 +1500,11 @@ impl SmartAgent {
             for (name, args) in &tool_calls {
                 if stale {
                     fn_response_parts.push(json!({"functionResponse":{"name":name,"response":{"status":"skipped","reason":"Screen changed during inference. Nothing in this batch ran. Use the fresh screen."}}}));
+                    continue;
+                }
+                if resolving_app && !discovery_tool(name) {
+                    log("[LAUNCH] skipped ungrounded action before application lookup");
+                    fn_response_parts.push(json!({"functionResponse":{"name":name,"response":{"status":"skipped","reason":"No target window. Resolve the app with find_apps and open_app or focus_window first."}}}));
                     continue;
                 }
                 if failed || require_refresh || !mode.allows(name) {
@@ -2163,7 +2218,7 @@ impl SmartAgent {
                         }
                         r
                     } else {
-                        json!({ "status": "error", "error": "Missing x or y for click" })
+                        json!({"status":"error","error":"Invalid click coordinates. Provide x and y as numbers in 0..1000 using the full screen."})
                     }
                 } else {
                     if name == "move_mouse" {
@@ -2230,6 +2285,14 @@ impl SmartAgent {
                     composer_target = false;
                     heading = None;
                 }
+                if resolving_app
+                    && matches!(name.as_str(), "open_app" | "focus_window")
+                    && !failed
+                    && h != 0
+                    && !ui.is_own_hwnd(h)
+                {
+                    resolving_app = false;
+                }
                 task.record(name, &res);
                 require_refresh = matches!(name.as_str(), "open_app" | "focus_window")
                     || h != observed_hwnd
@@ -2241,7 +2304,22 @@ impl SmartAgent {
                 ) {
                     post_jpg = None;
                 }
-                log(format!("[RESULT] {} status={}", name, res["status"]));
+                if failed && matches!(name.as_str(), "click" | "click_element") {
+                    let reason = res["error"]
+                        .as_str()
+                        .or_else(|| res["reason"].as_str())
+                        .unwrap_or("unknown")
+                        .chars()
+                        .take(180)
+                        .collect::<String>();
+                    log(format!(
+                        "[RESULT] {name} status={} method={} reason={reason:?}",
+                        res["status"],
+                        res["method"].as_str().unwrap_or("-")
+                    ));
+                } else {
+                    log(format!("[RESULT] {} status={}", name, res["status"]));
+                }
                 if res["no_retry"] == true {
                     ui.show_chat_bubble(crate::launch::failure_message(&res), "error", 6000);
                     return last_rtt;
@@ -2509,6 +2587,62 @@ fn is_plain_enter(args: &Value) -> bool {
 fn needs_refine(unresolved: bool, repeats: u32, precise: bool, always: bool, fast: bool) -> bool {
     always || precise || repeats > 0 || (unresolved && !fast)
 }
+// Some tool responses encode a numeric coordinate as a JSON string.
+// Normalize before the stale-frame check, repeated-click guard and dispatch.
+fn normalize_click_coordinates(args: &mut Value) {
+    for key in ["x", "y"] {
+        if let Some(v) = args[key]
+            .as_str()
+            .and_then(|s| s.trim().parse::<f64>().ok())
+        {
+            if valid_coord(v) {
+                args[key] = json!(v);
+            }
+        }
+    }
+}
+
+#[test]
+fn normalize_only_valid_click_coordinates() {
+    let mut args = json!({"x":" 125 ","y":"700.5"});
+    normalize_click_coordinates(&mut args);
+    assert_eq!(args["x"].as_f64(), Some(125.));
+    assert_eq!(args["y"].as_f64(), Some(700.5));
+    for x in ["NaN", "-1", "1060", "12px", ""] {
+        let mut bad = json!({"x":x});
+        normalize_click_coordinates(&mut bad);
+        assert_eq!(bad, json!({"x":x}));
+    }
+}
+
+fn discovery_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "find_apps"
+            | "focus_window"
+            | "open_app"
+            | "plan"
+            | "wait_for_user"
+            | "request_confirmation"
+    )
+}
+
+#[test]
+fn missing_app_without_window_needs_discovery_before_input() {
+    for tool in ["find_apps", "open_app", "focus_window"] {
+        assert!(discovery_tool(tool));
+    }
+    for tool in [
+        "click",
+        "click_element",
+        "type_text",
+        "press_hotkey",
+        "local_sequence",
+    ] {
+        assert!(!discovery_tool(tool));
+    }
+}
+
 fn valid_coord(v: f64) -> bool {
     (0.0..=1000.0).contains(&v)
 }

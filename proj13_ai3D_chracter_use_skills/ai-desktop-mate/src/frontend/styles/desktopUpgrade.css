@@ -118,6 +118,41 @@ body :is(#studio-panel,#character-studio-panel) .panel-title {letter-spacing:0;t
 
 /* Lời vịt và bản nháp dùng chung vị trí trong thanh nhắn tin. */
 body #speech-bubble .bubble-dialogue-card:not(:has(#suggestion-actions[style*="display: flex"])) {display:none}
+body #speech-bubble .bubble-dialogue-card:has(.resource-notice) {
+  padding: 2px 0 8px;
+  flex: 0 0 auto;
+}
+body #speech-bubble #suggestion-actions:has(.resource-notice) {
+  flex-wrap: wrap;
+  margin-top: 0 !important;
+  padding: 10px;
+  border: 1px solid #94a3b833;
+  border-radius: 15px;
+}
+#speech-bubble .resource-notice {
+  flex: 0 0 100%;
+  min-width: 0;
+  padding: 0 2px 3px;
+  box-sizing: border-box;
+  font: 13px/1.45 var(--mate-font);
+  font-variant-numeric: tabular-nums;
+}
+#speech-bubble .resource-notice strong,
+#speech-bubble .resource-notice > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+#speech-bubble .resource-notice strong {margin-bottom: 6px; font-size: 14px}
+#speech-bubble .resource-notice svg {color: #fbbf24}
+#speech-bubble .resource-notice > div {justify-content: space-between; flex-wrap: wrap; row-gap: 0}
+#speech-bubble .resource-notice b {font-weight: 600}
+#speech-bubble .resource-notice span {font-size: 12px; color: #cbd5e1}
+#speech-bubble .resource-notice ~ button {flex: 1 1 0; min-height: 30px; font-size: 12px}
+body.app-theme-light #speech-bubble .resource-notice svg {color: #b45309}
+body.app-theme-light #speech-bubble .resource-notice span {color: #475569}
+body.app-theme-light #speech-bubble .resource-notice ~ #btn-sug-accept {color: #065f46 !important}
+body.app-theme-light #speech-bubble .resource-notice ~ #btn-sug-dismiss {color: #334155 !important}
 body #speech-bubble #btn-minimize-bubble {top:0;height:15px}
 #compact-composer {
   display:grid; grid-template-columns:minmax(0,1fr); flex:1; min-width:0;

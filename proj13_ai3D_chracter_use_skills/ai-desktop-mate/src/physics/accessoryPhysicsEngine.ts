@@ -402,6 +402,14 @@ export function resetAccessoryPhysicsTuning(): AccessoryPhysicsTuning {
  * - South (180°, gió Nam): sweeps obliquely from front-left toward back-right (-Z, +X, gentle oblique slant)
  * - West  (270°, gió Tây): sweeps horizontally Left -> Right (+X, slight downward slant)
  */
+export const DESKTOP_WIND_FORCE_FRACTION = 0.25;
+// Calibration thresholds use speeds measured under full wind pressure.
+export const WIND_PRESSURE_SPEED_FACTOR = Math.sqrt(DESKTOP_WIND_FORCE_FRACTION);
+
+function windAdjustedForce(still: number, windy: number): number {
+  return still + (windy - still) * DESKTOP_WIND_FORCE_FRACTION;
+}
+
 export interface ScreenWindSample {
   windVxMps: number; // +right, -left
   windVyMps: number; // +down, -up (gentle screen slant, never vertical anti-gravity)
@@ -431,8 +439,11 @@ export function sampleScreenWeatherWind(altitudeM = 0.4): ScreenWindSample {
       : appState.weatherWindKmh;
   const mode =
     appState.weatherSourceMode === 'custom' ? appState.weatherCustomMode : appState.weatherMode;
-  const windKmh =
-    mode === 'wind' ? Math.max(rawKmh, 28) : mode === 'rain' ? Math.max(rawKmh, 14) : rawKmh;
+  // Gate the weather minimums as well as the velocity. Ground slip and
+  // parachute lift use the meteorological value directly.
+  const windKmh = !appState.showWindStreams || tuning.windScale === 0
+    ? 0
+    : mode === 'wind' ? Math.max(rawKmh, 28) : mode === 'rain' ? Math.max(rawKmh, 14) : rawKmh;
 
   let dirDeg = appState.weatherWindDirDeg;
   if (tuning.windDirOverride === 'north') dirDeg = 0;
@@ -531,6 +542,8 @@ export type PhysicsFlightMissionId =
   | 'none'
   | 'slow_random'
   | 'slow_copter'
+  | 'fly_to_window'
+  | 'free_roam_flight'
   | 'rescue'
   | 'test_4rockets_pid'
   | 'test_copter_pid'
@@ -611,6 +624,10 @@ export interface LiveAccessoryDynamicsState {
   forceWindZN: number;
   forceFrictionN: number;
   windLeanRad: number;
+  windCrouchBiasM: number;
+  windWalkSpeedScale: number;
+  windTier: 0 | 1 | 2 | 3;
+  windAeroLiftN: number;
 }
 
 const dyn: LiveAccessoryDynamicsState = {
@@ -670,17 +687,244 @@ const dyn: LiveAccessoryDynamicsState = {
   forceWindZN: 0,
   forceFrictionN: 0,
   windLeanRad: 0,
+  windCrouchBiasM: 0,
+  windWalkSpeedScale: 1.0,
+  windTier: 0,
+  windAeroLiftN: 0,
 };
 
 // Exact PID integrators ported from physics_core_3d/character_microduck/config.toml & duck_rocket.rs
-const PID_KP_ALT = 5.5;
-const PID_KI_ALT = 1.4;
-const PID_KD_ALT = 3.6;
-const PID_KP_POS = 2.4;
-const PID_KI_POS = 0.45;
-const PID_KD_POS = 2.2;
-const PID_KP_ATT = 1.9;
-const PID_KD_ATT = 0.38;
+// Dynamically updated when importing `desktop_physics_profile.json` from physics_core_3d!
+let PID_KP_ALT = 5.5;
+let PID_KI_ALT = 1.4;
+let PID_KD_ALT = 3.6;
+let PID_KP_POS = 2.4;
+let PID_KI_POS = 0.45;
+let PID_KD_POS = 2.2;
+let PID_KP_ATT = 1.9;
+let PID_KD_ATT = 0.38;
+
+export interface WindCalibrationProfile {
+  exportedAtUnixS: number;
+  sourceSurface: string;
+  sourcePolicy: string;
+  windSlipThresholdMpsDesktop: number;
+  windSlipThresholdMpsWindow: number;
+  windSlipThresholdMpsRoller: number;
+  windTipThresholdMps: number;
+  windLeanRadPerN: number;
+  windDragAreaEffM2: number;
+  airWindDriftGain: number;
+  retroburnBrakeMarginM: number;
+  measuredWindSpeedMps: number;
+  measuredWindCompassDeg: number;
+  measuredWindFlowMode: string;
+  calibrationNotes: string;
+}
+
+const WIND_CAL_STORAGE_KEY = 'mate_sim_wind_calibration_v1';
+
+export const DEFAULT_WIND_CALIBRATION: WindCalibrationProfile = {
+  exportedAtUnixS: 0,
+  sourceSurface: 'Mặc định physics_core_3d',
+  sourcePolicy: 'velstand',
+  windSlipThresholdMpsDesktop: 5.5,
+  windSlipThresholdMpsWindow: 10.5,
+  windSlipThresholdMpsRoller: 2.2,
+  windTipThresholdMps: 13.5,
+  windLeanRadPerN: 0.145,
+  windDragAreaEffM2: 0.032,
+  airWindDriftGain: 1.0,
+  retroburnBrakeMarginM: 0.28,
+  measuredWindSpeedMps: 0,
+  measuredWindCompassDeg: 90,
+  measuredWindFlowMode: 'Dryden',
+  calibrationNotes: 'Mặc định chuẩn physics_core_3d (chưa nạp file đo từ Lab 3D)',
+};
+
+let windCalibration: WindCalibrationProfile = loadWindCalibration();
+
+function loadWindCalibration(): WindCalibrationProfile {
+  try {
+    const raw = localStorage.getItem(WIND_CAL_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_WIND_CALIBRATION };
+    const p = JSON.parse(raw) as Partial<WindCalibrationProfile>;
+    return {
+      exportedAtUnixS: clampNum(p.exportedAtUnixS, 0, 9e12, 0),
+      sourceSurface: typeof p.sourceSurface === 'string' ? p.sourceSurface : DEFAULT_WIND_CALIBRATION.sourceSurface,
+      sourcePolicy: typeof p.sourcePolicy === 'string' ? p.sourcePolicy : DEFAULT_WIND_CALIBRATION.sourcePolicy,
+      windSlipThresholdMpsDesktop: clampNum(p.windSlipThresholdMpsDesktop, 0.8, 30, 5.5),
+      windSlipThresholdMpsWindow: clampNum(p.windSlipThresholdMpsWindow, 1.5, 40, 10.5),
+      windSlipThresholdMpsRoller: clampNum(p.windSlipThresholdMpsRoller, 0.4, 20, 2.2),
+      windTipThresholdMps: clampNum(p.windTipThresholdMps, 4.0, 40, 13.5),
+      windLeanRadPerN: clampNum(p.windLeanRadPerN, 0.03, 0.45, 0.145),
+      windDragAreaEffM2: clampNum(p.windDragAreaEffM2, 0.01, 0.5, 0.032),
+      airWindDriftGain: clampNum(p.airWindDriftGain, 0.4, 3.0, 1.0),
+      retroburnBrakeMarginM: clampNum(p.retroburnBrakeMarginM, 0.1, 1.0, 0.28),
+      measuredWindSpeedMps: clampNum(p.measuredWindSpeedMps, 0, 60, 0),
+      measuredWindCompassDeg: clampNum(p.measuredWindCompassDeg, 0, 360, 90),
+      measuredWindFlowMode: typeof p.measuredWindFlowMode === 'string' ? p.measuredWindFlowMode : 'Dryden',
+      calibrationNotes:
+        typeof p.calibrationNotes === 'string' && p.calibrationNotes.trim()
+          ? p.calibrationNotes
+          : DEFAULT_WIND_CALIBRATION.calibrationNotes,
+    };
+  } catch {
+    return { ...DEFAULT_WIND_CALIBRATION };
+  }
+}
+
+export function getWindCalibrationProfile(): WindCalibrationProfile {
+  return { ...windCalibration };
+}
+
+export function applyDesktopPhysicsProfileFromSim(jsonText: string): {
+  ok: boolean;
+  message: string;
+  profile?: WindCalibrationProfile;
+} {
+  try {
+    const parsed = JSON.parse(jsonText) as {
+      exportedAtUnixS?: number;
+      sourceSurface?: string;
+      sourcePolicy?: string;
+      tuning?: Record<string, number>;
+      pid?: Record<string, number>;
+      windCalibration?: Partial<WindCalibrationProfile>;
+    };
+    if (parsed.tuning && typeof parsed.tuning === 'object') {
+      const t = parsed.tuning;
+      const next: Partial<AccessoryPhysicsTuning> = {};
+      if (Number.isFinite(t.gravityMps2)) next.gravityMps2 = t.gravityMps2;
+      if (Number.isFinite(t.duckDryMassKg)) next.duckDryMassKg = t.duckDryMassKg;
+      if (Number.isFinite(t.desktopCrr)) next.desktopCrr = t.desktopCrr;
+      if (Number.isFinite(t.windowCrr)) next.windowCrr = t.windowCrr;
+      if (Number.isFinite(t.surfaceMu)) next.surfaceMu = t.surfaceMu;
+      if (Number.isFinite(t.airDragScale)) next.airDragScale = t.airDragScale;
+      if (Number.isFinite(t.windScale)) next.windScale = t.windScale;
+      if (Number.isFinite(t.backJetThrustEachN)) {
+        next.backJetpackScale = clampNum(t.backJetThrustEachN / 7.5, 0.4, 1.6, 1.0);
+      }
+      if (Number.isFinite(t.bootJetThrustEachN)) next.bootThrustEachN = t.bootJetThrustEachN;
+      if (Number.isFinite(t.copterRotorRadiusM)) next.copterRotorRadiusM = t.copterRotorRadiusM;
+      if (Number.isFinite(t.copterMaxRpm)) next.copterMaxRpm = t.copterMaxRpm;
+      if (Number.isFinite(t.wingAreaEachM2)) next.wingAreaEachM2 = t.wingAreaEachM2;
+      if (Number.isFinite(t.wingLiftScale)) next.wingLiftScale = t.wingLiftScale;
+      if (Number.isFinite(t.parachuteRadiusM)) next.parachuteRadiusM = t.parachuteRadiusM;
+      if (Number.isFinite(t.parachuteCd)) next.parachuteCd = t.parachuteCd;
+      updateAccessoryPhysicsTuning(next);
+    }
+    if (parsed.pid && typeof parsed.pid === 'object') {
+      const p = parsed.pid;
+      if (Number.isFinite(p.kpAlt)) PID_KP_ALT = clampNum(p.kpAlt, 1.0, 15.0, 5.5);
+      if (Number.isFinite(p.kiAlt)) PID_KI_ALT = clampNum(p.kiAlt, 0.0, 6.0, 1.4);
+      if (Number.isFinite(p.kdAlt)) PID_KD_ALT = clampNum(p.kdAlt, 0.5, 10.0, 3.6);
+      if (Number.isFinite(p.kpPos)) PID_KP_POS = clampNum(p.kpPos, 0.4, 10.0, 2.4);
+      if (Number.isFinite(p.kiPos)) PID_KI_POS = clampNum(p.kiPos, 0.0, 4.0, 0.45);
+      if (Number.isFinite(p.kdPos)) PID_KD_POS = clampNum(p.kdPos, 0.3, 8.0, 2.2);
+      if (Number.isFinite(p.kpAtt)) PID_KP_ATT = clampNum(p.kpAtt, 0.4, 8.0, 1.9);
+      if (Number.isFinite(p.kdAtt)) PID_KD_ATT = clampNum(p.kdAtt, 0.05, 3.0, 0.38);
+    }
+    if (parsed.windCalibration && typeof parsed.windCalibration === 'object') {
+      const wc = parsed.windCalibration;
+      windCalibration = {
+        exportedAtUnixS: clampNum(parsed.exportedAtUnixS, 0, 9e12, Math.floor(Date.now() / 1000)),
+        sourceSurface: parsed.sourceSurface || 'physics_core_3d',
+        sourcePolicy: parsed.sourcePolicy || 'velstand',
+        windSlipThresholdMpsDesktop: clampNum(wc.windSlipThresholdMpsDesktop, 0.8, 30, 5.5),
+        windSlipThresholdMpsWindow: clampNum(wc.windSlipThresholdMpsWindow, 1.5, 40, 10.5),
+        windSlipThresholdMpsRoller: clampNum(wc.windSlipThresholdMpsRoller, 0.4, 20, 2.2),
+        windTipThresholdMps: clampNum(wc.windTipThresholdMps, 4.0, 40, 13.5),
+        windLeanRadPerN: clampNum(wc.windLeanRadPerN, 0.03, 0.45, 0.145),
+        windDragAreaEffM2: clampNum(wc.windDragAreaEffM2, 0.01, 0.5, 0.032),
+        airWindDriftGain: clampNum(wc.airWindDriftGain, 0.4, 3.0, 1.0),
+        retroburnBrakeMarginM: clampNum(wc.retroburnBrakeMarginM, 0.1, 1.0, 0.28),
+        measuredWindSpeedMps: clampNum(wc.measuredWindSpeedMps, 0, 60, 0),
+        measuredWindCompassDeg: clampNum(wc.measuredWindCompassDeg, 0, 360, 90),
+        measuredWindFlowMode: wc.measuredWindFlowMode || 'Dryden',
+        calibrationNotes: wc.calibrationNotes || 'Đã nạp profile đo từ physics_core_3d',
+      };
+      try {
+        localStorage.setItem(WIND_CAL_STORAGE_KEY, JSON.stringify(windCalibration));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('accessory-physics-tuning-changed', { detail: { ...tuning } }));
+    }
+    return {
+      ok: true,
+      message: `[SYNC] Đã nạp profile từ physics_core_3d (${windCalibration.sourceSurface} · ${windCalibration.sourcePolicy})`,
+      profile: { ...windCalibration },
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      message: `[ERROR] Lỗi đọc desktop_physics_profile.json: ${String(err)}`,
+    };
+  }
+}
+
+export function buildDesktopInboundSyncPayload(): Record<string, unknown> {
+  const w = sampleScreenWeatherWind(0.5);
+  const summary = computeActivePhysicsSummary();
+  return {
+    windKmh: Number(w.windKmh.toFixed(1)),
+    windDirDeg: Number(w.dirDeg.toFixed(1)),
+    gravityMps2: Number(tuning.gravityMps2.toFixed(4)),
+    duckDryMassKg: Number(tuning.duckDryMassKg.toFixed(6)),
+    desktopCrr: Number(tuning.desktopCrr.toFixed(4)),
+    surfaceMu: Number(tuning.surfaceMu.toFixed(3)),
+    backJetpack: summary.hasBackJetpack,
+    bootThrusters: summary.hasBootThrusters,
+    bambooCopter: summary.hasCopter,
+    miniWings: summary.hasWings,
+    parachute: appState.activeHeadAccessory === 'rain_umbrella',
+    rollerSkates: summary.hasRollers,
+    backJetThrustEachN: Number((7.5 * tuning.backJetpackScale).toFixed(3)),
+    bootJetThrustEachN: Number(tuning.bootThrustEachN.toFixed(3)),
+    copterRotorRadiusM: Number(tuning.copterRotorRadiusM.toFixed(4)),
+    copterMaxRpm: Number(tuning.copterMaxRpm.toFixed(1)),
+    wingAreaEachM2: Number(tuning.wingAreaEachM2.toFixed(4)),
+    parachuteRadiusM: Number(tuning.parachuteRadiusM.toFixed(3)),
+    parachuteCd: Number(tuning.parachuteCd.toFixed(3)),
+    onnxPolicy: summary.hasRollers ? 'roller' : 'velstand',
+    startInOnnx: !summary.hasRocket && !summary.hasCopter && !summary.hasWings,
+  };
+}
+
+export async function syncPhysicsProfileFromSimBackend(): Promise<{
+  ok: boolean;
+  message: string;
+}> {
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const jsonText = await invoke<string>('rocket_sim_read_desktop_profile');
+    const res = applyDesktopPhysicsProfileFromSim(jsonText);
+    return { ok: res.ok, message: res.message };
+  } catch (err) {
+    return { ok: false, message: String(err) };
+  }
+}
+
+export async function launchPhysicsCoreWithDesktopSync(preset?: string): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  const summary = computeActivePhysicsSummary();
+  const autoPreset =
+    preset ||
+    (summary.hasCopter && !summary.hasRocket
+      ? 'microduck-bamboo'
+      : summary.hasWings && !summary.hasRocket
+        ? 'microduck-wings'
+        : 'microduck-jetpack');
+  const syncJson = JSON.stringify(buildDesktopInboundSyncPayload(), null, 2);
+  const res = await invoke<{ message: string }>('rocket_sim_launch', {
+    preset: autoPreset,
+    syncJson,
+  });
+  return res.message;
+}
 
 let pidAltIntegral = 0;
 let pidPosIntegralX = 0;
@@ -721,7 +965,14 @@ export function startAccessoryPhysicsMission(
   dyn.fuelDepletedNotified = false;
   dyn.batteryDepletedNotified = false;
 
-  if (mission === 'slow_random' || mission === 'slow_copter' || mission === 'test_4rockets_pid' || mission === 'test_copter_pid') {
+  if (
+    mission === 'slow_random' ||
+    mission === 'slow_copter' ||
+    mission === 'fly_to_window' ||
+    mission === 'free_roam_flight' ||
+    mission === 'test_4rockets_pid' ||
+    mission === 'test_copter_pid'
+  ) {
     dyn.missionPhase = 'takeoff';
     dyn.pidHoldActive = true;
   } else if (mission === 'landing_retroburn') {
@@ -735,6 +986,19 @@ export function startAccessoryPhysicsMission(
     dyn.pidHoldActive = false;
   }
   emitResourcesTelemetry(true);
+}
+
+export function setAccessoryFlightTarget(
+  targetX: number,
+  targetY: number,
+  phase?: PhysicsMissionPhase
+): void {
+  dyn.pidTargetX = targetX;
+  dyn.pidTargetY = targetY;
+  if (phase) {
+    dyn.missionPhase = phase;
+    dyn.pidHoldActive = phase === 'takeoff' || phase === 'hover_pid';
+  }
 }
 
 export function cancelAccessoryPhysicsMission(): void {
@@ -836,6 +1100,46 @@ let lastHudEmitMs = 0;
 
 export function getLiveAccessoryDynamics(): Readonly<LiveAccessoryDynamicsState> {
   return dyn;
+}
+
+/** Drop ambient wind only. Preserve velocity, gravity, thrust and still-air drag. */
+export function clearAmbientWindForces(): void {
+  dyn.forceWindXN = dyn.forceWindZN = 0;
+  dyn.windLeanRad = dyn.windCrouchBiasM = dyn.windAeroLiftN = 0;
+  dyn.windTier = 0;
+  dyn.windWalkSpeedScale = 1;
+}
+
+/** Sync exact Rapier3D actuator telemetry from Native C3 Flight Core or `.duckflight.json` clips into live VFX state. */
+export function applyNativeFlightTelemetryToLiveDynamics(tel: {
+  thrusters?: readonly [number, number, number, number];
+  pitchRad?: number;
+  rollRad?: number;
+  copterRpm?: number;
+  parachuteDeployFrac?: number;
+  fuelMassKg?: number;
+  batteryWh?: number;
+}): void {
+  if (tel.thrusters) {
+    dyn.thrusterThrottles[0] = tel.thrusters[0];
+    dyn.thrusterThrottles[1] = tel.thrusters[1];
+    dyn.thrusterThrottles[2] = tel.thrusters[2];
+    dyn.thrusterThrottles[3] = tel.thrusters[3];
+  }
+  if (tel.pitchRad !== undefined && Number.isFinite(tel.pitchRad)) dyn.pitchRad = tel.pitchRad;
+  if (tel.rollRad !== undefined && Number.isFinite(tel.rollRad)) dyn.rollRad = tel.rollRad;
+  if (tel.copterRpm !== undefined && Number.isFinite(tel.copterRpm)) dyn.copterRpm = tel.copterRpm;
+  if (tel.parachuteDeployFrac !== undefined && Number.isFinite(tel.parachuteDeployFrac)) {
+    dyn.parachuteDeployFrac = tel.parachuteDeployFrac;
+  }
+  if (tel.fuelMassKg !== undefined && Number.isFinite(tel.fuelMassKg)) {
+    dyn.fuelMassKg = Math.max(0, Math.min(INITIAL_FUEL_MASS_KG, tel.fuelMassKg));
+    dyn.rocketFuelPct = (dyn.fuelMassKg / INITIAL_FUEL_MASS_KG) * 100;
+  }
+  if (tel.batteryWh !== undefined && Number.isFinite(tel.batteryWh)) {
+    dyn.batteryWh = Math.max(0, Math.min(INITIAL_BATTERY_WH, tel.batteryWh));
+    dyn.wingBatteryPct = (dyn.batteryWh / INITIAL_BATTERY_WH) * 100;
+  }
 }
 
 export function getFlightPoseInput(elapsedSec: number, deltaSec: number): PhysicsCoreFlightPoseInput {
@@ -1184,13 +1488,14 @@ export function stepAccessoryResourcesIdle(dt: number, isGrounded: boolean): voi
   dyn.forceDragXN = 0;
   dyn.forceDragZN = 0;
   const wind = summary.wind;
-  const fWindX = 0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * wind.windVxMps * Math.abs(wind.windVxMps) * 3.2;
-  const fWindZ = -0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * wind.windVyMps * Math.abs(wind.windVyMps) * 3.2;
+  const pressure = 0.5 * summary.airDensityKgM3 * 0.88 * Math.max(summary.dragAreaM2, windCalibration.windDragAreaEffM2) * 3.2 * DESKTOP_WIND_FORCE_FRACTION;
+  const fWindX = pressure * wind.windVxMps * Math.abs(wind.windVxMps);
+  const fWindZ = -pressure * wind.windVyMps * Math.abs(wind.windVyMps);
   dyn.forceWindXN = fWindX;
   dyn.forceWindZN = fWindZ;
   dyn.forceFrictionN = isGrounded ? Math.min(Math.abs(fWindX), summary.surfaceMu * summary.weightN) : 0;
-  // Subtle physical aerodynamic lean into/with strong wind!
-  const targetLean = Math.max(-0.26, Math.min(0.26, (wind.windVxMps * Math.abs(wind.windVxMps)) * 0.018));
+  // Tầng 1: Nghiêng thân + cổ theo đúng hệ số windLeanRadPerN đo từ physics_core_3d
+  const targetLean = Math.max(-0.32, Math.min(0.32, fWindX * windCalibration.windLeanRadPerN));
   dyn.windLeanRad += (targetLean - dyn.windLeanRad) * Math.min(1, safeDt * 5.0);
   dyn.pitchRad += (0 - dyn.pitchRad) * Math.min(1, safeDt * 7.5);
   dyn.rollRad += (dyn.windLeanRad - dyn.rollRad) * Math.min(1, safeDt * 7.5);
@@ -1214,62 +1519,148 @@ export function stepAccessoryResourcesIdle(dt: number, isGrounded: boolean): voi
 }
 
 /**
- * Ambient Screen-Space Wind Physics ("gần như physic tại màn hình"):
- * Applies real 4-direction weather wind drag to the duck during IDLE, WALKING, and FALLING/JUMPING!
- * - Airborne (FALLING/JUMPING): wind directly accelerates vx & vy based on dragArea / totalMass.
- * - Grounded (IDLE/WALKING): strong gusts push the duck along slippery taskbar / rollers if F_wind > mu_s * N!
+ * Calibrated 3-Tier Screen-Space Wind Physics (Sim-to-Desktop from physics_core_3d):
+ * - Tier 1 (Nhẹ -> Vừa): Vịt nghiêng thân + cổ theo `windLeanRadPerN` ngược chiều gió; bước đi ONNX ngược gió chậm lại, xuôi gió nhanh hơn.
+ * - Tier 2 (> windSlipThreshold theo bề mặt Patin / Taskbar / Cửa sổ): Gió thắng ma sát đẩy trượt thật trên màn hình.
+ * - Tier 3 (> windTipThreshold hoặc đang bung Dù/Cánh): Vịt tự hạ trọng tâm (`windCrouchBiasM`) chống gió, hoặc dù/cánh bị gió nhấc bổng & thổi dạt ngang!
  */
 export function computeAmbientScreenWindDrift(
   dt: number,
   isAirborne: boolean,
   onWindowSurface: boolean
-): { dvxPxPerFrame: number; dvyPxPerFrame: number; groundSlideDxPx: number; windLeanRad: number } {
+): {
+  dvxPxPerFrame: number;
+  dvyPxPerFrame: number;
+  groundSlideDxPx: number;
+  windLeanRad: number;
+  walkSpeedScale: number;
+  crouchBiasM: number;
+  windTier: 0 | 1 | 2 | 3;
+  gustLiftOffVyPxPerFrame: number;
+} {
   const safeDt = Math.min(0.05, Math.max(0.001, dt));
   const summary = computeActivePhysicsSummary(onWindowSurface);
   const wind = sampleScreenWeatherWind(isAirborne ? 0.85 : 0.25);
+  const cal = windCalibration;
 
+  // Convert desktop windKmh to full meteorological speed (m/s) for threshold comparison against Rapier3D calibration
+  const meteoSpeedMps = (wind.windKmh / 3.6) * tuning.windScale * WIND_PRESSURE_SPEED_FACTOR;
+  const hasParachute = appState.activeHeadAccessory === 'rain_umbrella';
   const areaScale =
-    summary.dragAreaM2 +
-    (appState.activeHeadAccessory === 'rain_umbrella' ? getParachuteEffectiveDragArea() * 0.22 : 0) +
-    (summary.hasWings ? tuning.wingAreaEachM2 * 1.8 : 0);
+    Math.max(summary.dragAreaM2, cal.windDragAreaEffM2) +
+    (hasParachute ? getParachuteEffectiveDragArea() * 0.24 : 0) +
+    (summary.hasWings ? tuning.wingAreaEachM2 * 1.9 : 0);
 
-  const fWindX =
+  const fWindX = DESKTOP_WIND_FORCE_FRACTION * (
     0.5 * summary.airDensityKgM3 * 1.15 * areaScale * wind.windVxMps * Math.abs(wind.windVxMps) * 4.5 +
-    wind.windVxMps * areaScale * 4.2;
-  const fWindYDown =
+    wind.windVxMps * areaScale * 4.2);
+  const fWindYDown = DESKTOP_WIND_FORCE_FRACTION * (
     0.5 * summary.airDensityKgM3 * 1.15 * areaScale * wind.windVyMps * Math.abs(wind.windVyMps) * 4.5 +
-    wind.windVyMps * areaScale * 3.8;
+    wind.windVyMps * areaScale * 3.8);
 
   dyn.forceGravityN = summary.weightN;
   dyn.forceWindXN = fWindX;
   dyn.forceWindZN = -fWindYDown;
 
-  const targetLean = Math.max(-0.28, Math.min(0.28, (fWindX / Math.max(2.0, summary.weightN)) * 0.42));
+  // Tầng 1: Nghiêng thân + cổ theo hệ số đo từ Rapier3D + ảnh hưởng tốc độ bước đi ngược/xuôi gió
+  const targetLean = Math.max(-0.34, Math.min(0.34, fWindX * cal.windLeanRadPerN));
   dyn.windLeanRad += (targetLean - dyn.windLeanRad) * Math.min(1, safeDt * 6.0);
 
+  const walkDir = appState.walkDir >= 0 ? 1 : -1;
+  const tailwindRatio = (walkDir * wind.windVxMps * DESKTOP_WIND_FORCE_FRACTION) / Math.max(2.5, cal.windSlipThresholdMpsDesktop);
+  const walkSpeedScale = Math.max(0.55, Math.min(1.48, 1.0 + tailwindRatio * 0.36));
+  dyn.windWalkSpeedScale = walkSpeedScale;
+
   if (isAirborne) {
-    const axMps2 = fWindX / summary.totalMassKg;
-    const ayMps2 = fWindYDown / summary.totalMassKg;
+    const gain = cal.airWindDriftGain;
+    const axMps2 = (fWindX * gain) / summary.totalMassKg;
+    const ayMps2 = (fWindYDown * gain) / summary.totalMassKg;
+    const tier: 0 | 1 | 2 | 3 =
+      meteoSpeedMps >= cal.windTipThresholdMps ? 3 : meteoSpeedMps >= 3.0 ? 2 : meteoSpeedMps >= 0.8 ? 1 : 0;
+    dyn.windTier = tier;
+    dyn.windCrouchBiasM = 0;
+    dyn.windAeroLiftN = 0;
     return {
       dvxPxPerFrame: (axMps2 * PX_PER_METER * safeDt) / 60,
       dvyPxPerFrame: (ayMps2 * PX_PER_METER * safeDt) / 60,
       groundSlideDxPx: 0,
       windLeanRad: dyn.windLeanRad,
+      walkSpeedScale,
+      crouchBiasM: 0,
+      windTier: tier,
+      gustLiftOffVyPxPerFrame: 0,
     };
   }
 
-  // Grounded: wind slides duck if F_wind overcomes static friction (easy on rollers / slippery taskbar, harder on grippy window!)
+  // Tầng 2: Ngưỡng trượt thực nghiệm từ Rapier3D theo bề mặt (Patin / Taskbar trơn / Cửa sổ nhám)
+  const slipThreshMps = summary.hasRollers
+    ? cal.windSlipThresholdMpsRoller
+    : onWindowSurface
+      ? cal.windSlipThresholdMpsWindow
+      : cal.windSlipThresholdMpsDesktop;
+  const horizSpeedMps = Math.abs(wind.windVxMps) * 2.6 * WIND_PRESSURE_SPEED_FACTOR;
+  const effectiveWindMps = Math.max(meteoSpeedMps, horizSpeedMps);
+
+  let groundSlideDxPx = 0;
   const staticThreshN = summary.hasRollers
-    ? summary.surfaceCrr * summary.weightN * 1.1
-    : summary.surfaceMu * summary.weightN * 0.45;
-  const excessFx = Math.max(0, Math.abs(fWindX) - staticThreshN) * Math.sign(fWindX);
-  dyn.forceFrictionN = Math.min(Math.abs(fWindX), staticThreshN);
-  const slideVelMps = Math.max(-1.35, Math.min(1.35, (excessFx / Math.max(0.4, summary.totalMassKg)) * 0.32));
+    ? summary.surfaceCrr * summary.weightN * 0.95
+    : summary.surfaceMu * summary.weightN * (onWindowSurface ? 0.55 : 0.36);
+
+  if (effectiveWindMps > slipThreshMps || Math.abs(fWindX) > staticThreshN) {
+    const excessRatio = Math.max(0, (effectiveWindMps - slipThreshMps) / Math.max(1.0, slipThreshMps));
+    const excessFx =
+      (Math.max(0, Math.abs(fWindX) - staticThreshN) + excessRatio * (summary.hasRollers ? 1.45 : 0.85)) *
+      Math.sign(wind.windVxMps || fWindX);
+    dyn.forceFrictionN = Math.min(Math.abs(fWindX), staticThreshN);
+    const slideCap = summary.hasRollers ? 1.85 : onWindowSurface ? 0.72 : 1.15;
+    const slideVelMps = Math.max(
+      -slideCap,
+      Math.min(slideCap, (excessFx / Math.max(0.4, summary.totalMassKg)) * (summary.hasRollers ? 0.52 : 0.34))
+    );
+    groundSlideDxPx = slideVelMps * PX_PER_METER * safeDt;
+  } else {
+    dyn.forceFrictionN = Math.abs(fWindX);
+  }
+
+  // Tầng 3: Chống gió mạnh (> windTipThresholdMps) -> hạ trọng tâm (crouch); nếu đang bung Dù/Cánh -> gió nhấc bổng!
+  const overTip = effectiveWindMps >= cal.windTipThresholdMps;
+  const targetCrouch = overTip
+    ? -Math.min(0.026, 0.012 + ((effectiveWindMps - cal.windTipThresholdMps) / 12.0) * 0.014)
+    : effectiveWindMps >= slipThreshMps
+      ? -0.006
+      : 0;
+  dyn.windCrouchBiasM += (targetCrouch - dyn.windCrouchBiasM) * Math.min(1, safeDt * 6.0);
+
+  let gustLiftOffVyPxPerFrame = 0;
+  let aeroLiftN = 0;
+  if (hasParachute || summary.hasWings) {
+    const sailArea = hasParachute ? getParachuteEffectiveDragArea() * 0.36 : tuning.wingAreaEachM2 * 2.1;
+    aeroLiftN = 0.5 * summary.airDensityKgM3 * sailArea * effectiveWindMps * effectiveWindMps * 0.45;
+    if (aeroLiftN > summary.weightN * 0.92 && effectiveWindMps >= Math.max(7.0, cal.windTipThresholdMps * 0.72)) {
+      gustLiftOffVyPxPerFrame = -Math.min(6.2, 2.2 + ((aeroLiftN - summary.weightN * 0.92) / summary.totalMassKg) * 0.65);
+    }
+  }
+  dyn.windAeroLiftN = aeroLiftN;
+
+  const tier: 0 | 1 | 2 | 3 =
+    overTip || gustLiftOffVyPxPerFrame < -0.5
+      ? 3
+      : Math.abs(groundSlideDxPx) > 0.03
+        ? 2
+        : effectiveWindMps >= 1.2
+          ? 1
+          : 0;
+  dyn.windTier = tier;
+
   return {
     dvxPxPerFrame: 0,
     dvyPxPerFrame: 0,
-    groundSlideDxPx: slideVelMps * PX_PER_METER * safeDt,
+    groundSlideDxPx,
     windLeanRad: dyn.windLeanRad,
+    walkSpeedScale,
+    crouchBiasM: dyn.windCrouchBiasM,
+    windTier: tier,
+    gustLiftOffVyPxPerFrame,
   };
 }
 
@@ -1405,12 +1796,13 @@ export function stepGroundAccessoryDynamics(
   const activeWingProfile = getActiveWingAirfoil();
   if (summary.hasWings && hasBat) {
     const incidenceRad = (8.0 * PI) / 180; // config.toml incidence_deg = 8
-    const speedAir = Math.hypot(vRelX, vRelYUp);
     const alpha = incidenceRad + Math.atan2(vRelYUp, Math.max(0.25, Math.abs(vRelX)));
     const { cl } = computeAirfoilCoeffs(activeWingProfile, alpha);
-    aeroLiftN = Math.max(
-      0,
-      0.5 * summary.airDensityKgM3 * activeWingProfile.area * cl * speedAir * speedAir * 3.8 * tuning.wingLiftScale
+    const liftFactor = 0.5 * summary.airDensityKgM3 * activeWingProfile.area * 3.8 * tuning.wingLiftScale;
+    const stillCl = computeAirfoilCoeffs(activeWingProfile, incidenceRad).cl;
+    aeroLiftN = windAdjustedForce(
+      Math.max(0, liftFactor * stillCl * dyn.vxMps ** 2),
+      Math.max(0, liftFactor * cl * (vRelX ** 2 + vRelYUp ** 2))
     );
     dyn.aoaDeg = (alpha * 180) / PI;
   }
@@ -1429,7 +1821,7 @@ export function stepGroundAccessoryDynamics(
       ? computeBambooCopterMaxThrustN(summary.airDensityKgM3, geFactor) * dyn.copterThrottle
       : 0;
   // South wind updraft or North wind downdraft directly affects normal force!
-  const windVerticalPushN = -summary.wind.windVyMps * summary.dragAreaM2 * 6.5;
+  const windVerticalPushN = -summary.wind.windVyMps * summary.dragAreaM2 * 6.5 * DESKTOP_WIND_FORCE_FRACTION;
 
   const totalLiftN = aeroLiftN + flapLiftN + rotorLiftN + backFzMag + windVerticalPushN;
   const normalForceN = Math.max(0, summary.weightN - totalLiftN);
@@ -1450,8 +1842,9 @@ export function stepGroundAccessoryDynamics(
     (onWindowSurface ? 0.55 : 0.08) * summary.totalMassKg * dyn.vxMps * 0.35;
 
   // Quadratic aerodynamic drag from 4-direction wind
-  const fxDrag =
-    -0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * vRelX * Math.abs(vRelX) * 3.0;
+  const dragFactor = -0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * 3.0;
+  const stillAirDrag = dragFactor * dyn.vxMps * Math.abs(dyn.vxMps);
+  const fxDrag = windAdjustedForce(stillAirDrag, dragFactor * vRelX * Math.abs(vRelX));
 
   let netFx = backJetFx + wingFx + legPushFx + fxRolling + fxDrag;
   if (!summary.hasRollers && Math.abs(backJetFx) <= summary.surfaceMu * normalForceN * 0.85) {
@@ -1501,7 +1894,8 @@ export function stepGroundAccessoryDynamics(
   dyn.forceLiftN = aeroLiftN + flapLiftN + rotorLiftN;
   dyn.forceDragXN = fxDrag;
   dyn.forceDragZN = 0;
-  dyn.forceWindXN = fxDrag;
+  // Only report the aerodynamic contribution above still-air resistance.
+  dyn.forceWindXN = fxDrag - stillAirDrag;
   dyn.forceWindZN = windVerticalPushN;
   dyn.forceFrictionN = Math.abs(fxRolling);
   appState.thrusterThrottle = Math.max(dyn.backJetThrottle, dyn.bootJetThrottle);
@@ -1605,25 +1999,39 @@ export function stepAirborneAccessoryDynamics(
 
   // 1. REAL PID ALTITUDE + POSITION + ATTITUDE FLIGHT CONTROLLER (exact duck_rocket.rs!)
   const slow = dyn.activeMission === 'slow_random' || dyn.activeMission === 'slow_copter';
+  const freeRoam = dyn.activeMission === 'free_roam_flight';
+  const flyToWin = dyn.activeMission === 'fly_to_window';
   const rescue = dyn.activeMission === 'rescue';
-  const waypointPeriod = 2.6;
-  if (slow && Math.floor(dyn.missionElapsedSec / waypointPeriod) >
+  const waypointPeriod = freeRoam ? 2.9 : 2.6;
+  if ((slow || freeRoam) && Math.floor(dyn.missionElapsedSec / waypointPeriod) >
       Math.floor((dyn.missionElapsedSec - safeDt) / waypointPeriod)) {
     const margin = Math.min(100, (wallRight - wallLeft) * 0.25);
-    const direction = appState.posX < (wallLeft + wallRight) / 2 ? 1 : -1;
-    dyn.pidTargetX = Math.max(wallLeft + margin, Math.min(wallRight - margin,
-      appState.posX + direction * (120 + Math.random() * 190)));
-    dyn.pidTargetY = Math.max(160, floorY * (0.33 + Math.random() * 0.38));
+    if (freeRoam) {
+      // Dynamic patrol across full desktop sky and open window airspaces
+      const spanX = Math.max(120, wallRight - wallLeft - margin * 2);
+      const nextX = wallLeft + margin + Math.random() * spanX;
+      const nextY = Math.max(120, floorY * (0.18 + Math.random() * 0.52));
+      dyn.pidTargetX = Math.abs(nextX - appState.posX) < 120
+        ? Math.max(wallLeft + margin, Math.min(wallRight - margin, appState.posX + (appState.posX < (wallLeft + wallRight) * 0.5 ? 240 : -240)))
+        : nextX;
+      dyn.pidTargetY = nextY;
+    } else {
+      const direction = appState.posX < (wallLeft + wallRight) / 2 ? 1 : -1;
+      dyn.pidTargetX = Math.max(wallLeft + margin, Math.min(wallRight - margin,
+        appState.posX + direction * (120 + Math.random() * 190)));
+      dyn.pidTargetY = Math.max(160, floorY * (0.33 + Math.random() * 0.38));
+    }
     pidAltIntegral = pidPosIntegralX = 0;
   }
   const isPidFlight =
-    (slow || tuning.pidBalanceEnabled) &&
+    (slow || freeRoam || flyToWin || tuning.pidBalanceEnabled) &&
     (dyn.pidHoldActive ||
       dyn.missionPhase === 'takeoff' ||
       dyn.missionPhase === 'hover_pid') &&
     ((summary.hasBootThrusters && hasFuel) ||
       (summary.hasBackJetpack && hasFuel) ||
-      (summary.hasCopter && hasBat));
+      (summary.hasCopter && hasBat) ||
+      (flyToWin && summary.hasWings && hasBat));
 
   if (isPidFlight) {
     // Error in meters (+Y UP for altitude, +X RIGHT for horizontal position)
@@ -1639,7 +2047,7 @@ export function stepAirborneAccessoryDynamics(
       dyn.hoverHoldTimerSec = 0;
     }
 
-    if (!slow && dyn.missionPhase === 'hover_pid') {
+    if (!slow && !freeRoam && !flyToWin && dyn.missionPhase === 'hover_pid') {
       const distErr = Math.hypot(errXM, errYUpM);
       if (distErr < 0.22) {
         dyn.hoverHoldTimerSec += safeDt;
@@ -1653,6 +2061,13 @@ export function stepAirborneAccessoryDynamics(
         dyn.pidHoldActive = false;
         statusMessage = '[PID HẠ CÁNH] Hoàn tất giữ thăng bằng — chuyển sang đốt hãm hạ cánh êm!';
       }
+    }
+
+    if (flyToWin && Math.abs(errXM) < 0.16 && Math.abs(errYUpM) < 0.20) {
+      // Reached airspace right over target window ledge -> flare gently down onto window!
+      dyn.missionPhase = 'retroburn';
+      dyn.pidHoldActive = false;
+      statusMessage = '[BAY LÊN CỬA SỔ] Đã tới vị trí nóc cửa sổ — chuyển sang đốt hãm tiếp đất êm!';
     }
 
     // Outer-loop Altitude PID (exact duck_rocket.rs gains: kp=5.5, ki=1.4, kd=3.6)
@@ -1705,6 +2120,17 @@ export function stepAirborneAccessoryDynamics(
       if (Math.abs(errXM) > 0.22) {
         appState.walkDir = errXM >= 0 ? 1 : -1;
       }
+    } else if (flyToWin && summary.hasWings && hasBat) {
+      // Powered ornithopter climb & horizontal steering onto elevated OS window ledge
+      const wingAreaScalePid = tuning.wingAreaEachM2 / 0.026;
+      const maxWingClimbN = Math.max(
+        4.0,
+        ACCESSORY_PHYSICS_SPECS.mini_wings.flapLiftN * tuning.wingLiftScale * wingAreaScalePid * 1.15
+      );
+      wantWing = Math.max(0.32, Math.min(1.32, fVertReq / maxWingClimbN));
+      if (Math.abs(errXM) > 0.14) {
+        appState.walkDir = errXM >= 0 ? 1 : -1;
+      }
     }
   } else if (dyn.missionPhase === 'freefall_arm') {
     // 2. RETRO-BURN FREE-FALL PHASE: engines strictly OFF until exact physics stopping distance h_stop = v^2 / (2*a_max)!
@@ -1740,6 +2166,13 @@ export function stepAirborneAccessoryDynamics(
       const geNow = computeCheesemanGroundEffect(altM, tuning.copterRotorRadiusM);
       const maxCopN = Math.max(1.5, computeBambooCopterMaxThrustN(summary.airDensityKgM3, geNow));
       wantCopter = Math.max(0.15, Math.min(1.12, fReq / maxCopN));
+    } else if (summary.hasWings && hasBat) {
+      const wingAreaScaleFlare = tuning.wingAreaEachM2 / 0.026;
+      const maxWingFlareN = Math.max(
+        4.0,
+        ACCESSORY_PHYSICS_SPECS.mini_wings.flapLiftN * tuning.wingLiftScale * wingAreaScaleFlare * 1.12
+      );
+      wantWing = Math.max(0.28, Math.min(1.15, fReq / maxWingFlareN));
     }
     pidAxDes = Math.max(-4.5, Math.min(4.5, -vx * 3.8));
   } else {
@@ -1928,30 +2361,42 @@ export function stepAirborneAccessoryDynamics(
       : summary.hasBootThrusters && !summary.hasBackJetpack
         ? -vx * 3.4 * dyn.bootJetThrottle
         : dir * fxBootMag;
+  // During rescue wing-braking, damp horizontal speed cleanly instead of accelerating sideways;
+  // during fly_to_window PID steering, modulate horizontal wing thrust via pidAxDes to land squarely on target window ledge;
+  // during explicit glide_wings, generate gentle forward ornithopter glide thrust.
   const fxWing = summary.hasWings
-    ? dir * ACCESSORY_PHYSICS_SPECS.mini_wings.thrustXN * tuning.wingLiftScale * dyn.wingThrottle
+    ? rescue
+      ? -vx * 1.45 * dyn.wingThrottle
+      : flyToWin && (isPidFlight || dyn.missionPhase === 'retroburn')
+        ? Math.max(
+            -5.2,
+            Math.min(5.2, summary.totalMassKg * pidAxDes * 0.85 * Math.max(0.35, dyn.wingThrottle))
+          )
+        : dir * ACCESSORY_PHYSICS_SPECS.mini_wings.thrustXN * tuning.wingLiftScale * dyn.wingThrottle
     : 0;
   // Parachute forward glide (exact config.toml glide_ratio = 1.15 -> gentle forward glide!)
   const fxChuteGlide =
     hasParachute && dyn.parachuteDeployFrac > 0.15
       ? dir * 1.15 * dyn.parachuteDeployFrac * Math.min(1.8, Math.max(0.25, vy * 0.8))
       : 0;
-  const fxDrag =
-    -0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * vRelX * Math.abs(vRelX) * 3.0 * tuning.airDragScale -
-    vRelX * 1.1 * tuning.airDragScale;
+  const dragX = (v: number) =>
+    -(0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * v * Math.abs(v) * 3.0 + v * 1.1) * tuning.airDragScale;
+  const stillDragX = dragX(vx);
+  const fxDrag = windAdjustedForce(stillDragX, dragX(vRelX));
 
   const netFx = fxBack + fxBoot + fxWing + fxChuteGlide + fxDrag;
 
   // 7. VERTICAL FORCES (Upward Lift N vs Weight W = m(t) * g)
-  // Authentic 7.2 Hz ornithopter flapping with upstroke wrist-folding (`wingOuterFoldRad`) from duck_rocket.rs!
-  const wingHz = 7.2;
+  // Smooth 4.8 Hz ornithopter wingbeat (avoids 60 FPS temporal aliasing) with true UPSTROKE wrist-folding (cos > 0)
+  const wingHz = 4.8;
   if (dyn.wingThrottle > 0) {
     dyn.wingPhaseRad = (dyn.wingPhaseRad + safeDt * 2 * PI * wingHz) % (2 * PI);
   }
-  const sinFlap = Math.sin(dyn.wingPhaseRad);
-  // Upstroke folds outer wing wrist to cut negative drag; downstroke extends straight for peak lift!
-  dyn.wingOuterFoldRad = summary.hasWings && dyn.wingThrottle > 0.08 ? Math.max(0, -sinFlap) * 0.58 : 0;
-  const flapAsym = sinFlap >= 0 ? 1.0 + 0.34 * sinFlap : 1.0 + 0.1 * sinFlap;
+  const cosUpstroke = Math.cos(dyn.wingPhaseRad); // >0 = moving UP (upstroke), <0 = sweeping DOWN (downstroke!)
+  // Upstroke folds outer wing wrist downward to cut negative drag; downstroke extends straight for peak lift!
+  dyn.wingOuterFoldRad = summary.hasWings && dyn.wingThrottle > 0.08 ? Math.max(0, cosUpstroke) * 0.48 : 0;
+  const downstrokeFrac = Math.max(0, -cosUpstroke);
+  const flapAsym = 0.86 + 0.48 * downstrokeFrac;
 
   const wingAreaScale = tuning.wingAreaEachM2 / 0.026;
   const activeWingProfileAir = getActiveWingAirfoil();
@@ -1967,22 +2412,15 @@ export function stepAirborneAccessoryDynamics(
   let fzWingAero = 0;
   if (summary.hasWings) {
     const incidenceRad = (8.0 * PI) / 180;
-    const airSpeed = Math.hypot(vRelX, vRelY);
     const alpha = incidenceRad + Math.atan2(vRelY, Math.max(0.3, Math.abs(vRelX)));
-    const { cl } = computeAirfoilCoeffs(activeWingProfileAir, alpha);
-    fzWingAero = Math.max(
-      0,
-      Math.min(
-        14.0,
-        0.5 *
-          summary.airDensityKgM3 *
-          activeWingProfileAir.area *
-          cl *
-          airSpeed *
-          airSpeed *
-          (hasBat ? 3.8 : 2.2) *
-          tuning.wingLiftScale
-      )
+    const stillAlpha = incidenceRad + Math.atan2(vy, Math.max(0.3, Math.abs(vx)));
+    const liftFactor = 0.5 * summary.airDensityKgM3 * activeWingProfileAir.area *
+      (hasBat ? 3.8 : 2.2) * tuning.wingLiftScale;
+    const lift = (angle: number, speedSquared: number) =>
+      Math.max(0, Math.min(14, liftFactor * computeAirfoilCoeffs(activeWingProfileAir, angle).cl * speedSquared));
+    fzWingAero = windAdjustedForce(
+      lift(stillAlpha, vx ** 2 + vy ** 2),
+      lift(alpha, vRelX ** 2 + vRelY ** 2)
     );
     dyn.aoaDeg = (alpha * 180) / PI;
   }
@@ -2009,9 +2447,11 @@ export function stepAirborneAccessoryDynamics(
     parachuteDragArea +
     (summary.hasWings ? activeWingProfileAir.area * 2.2 : 0) +
     (summary.hasCopter ? 0.07 : 0);
-  const fzAirDrag =
-    0.5 * summary.airDensityKgM3 * vertDragArea * vRelY * Math.abs(vRelY) * 4.4 * tuning.airDragScale +
-    vRelY * (hasParachute && dyn.parachuteDeployFrac > 0.2 ? 4.8 * dyn.parachuteDeployFrac : 2.2) * tuning.airDragScale;
+  const linearDrag = hasParachute && dyn.parachuteDeployFrac > 0.2 ? 4.8 * dyn.parachuteDeployFrac : 2.2;
+  const dragZ = (v: number) =>
+    (0.5 * summary.airDensityKgM3 * vertDragArea * v * Math.abs(v) * 4.4 + v * linearDrag) * tuning.airDragScale;
+  const stillDragZ = dragZ(vy);
+  const fzAirDrag = windAdjustedForce(stillDragZ, dragZ(vRelY));
 
   // Braking wings reduce descent. They cannot sustain a climb or pin the duck in a hover.
   const wingLift = rescue && summary.hasWings
@@ -2058,10 +2498,8 @@ export function stepAirborneAccessoryDynamics(
   dyn.forceLiftN = wingLift + fzCopter;
   dyn.forceDragXN = fxDrag;
   dyn.forceDragZN = fzAirDrag;
-  dyn.forceWindXN =
-    0.5 * summary.airDensityKgM3 * 0.88 * summary.dragAreaM2 * wind.windVxMps * Math.abs(wind.windVxMps) * 3.0;
-  dyn.forceWindZN =
-    -0.5 * summary.airDensityKgM3 * vertDragArea * wind.windVyMps * Math.abs(wind.windVyMps) * 3.0;
+  dyn.forceWindXN = fxDrag - stillDragX;
+  dyn.forceWindZN = fzAirDrag - stillDragZ;
   dyn.forceFrictionN = 0;
 
   appState.thrusterThrottle = Math.max(dyn.backJetThrottle, dyn.bootJetThrottle);

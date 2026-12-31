@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use std::time::{Duration, SystemTime};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -270,10 +271,40 @@ pub fn rocket_sim_status(app: AppHandle, state: State<'_, RocketSimState>) -> Ro
 }
 
 #[tauri::command]
+pub fn rocket_sim_read_desktop_profile(app: AppHandle) -> Result<String, String> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(resources) = app.path().resource_dir() {
+        candidates.push(
+            resources
+                .join("physics_core_3d")
+                .join("character_microduck")
+                .join("desktop_physics_profile.json"),
+        );
+    }
+    for root in candidate_physics_roots() {
+        candidates.push(
+            root.join("character_microduck")
+                .join("desktop_physics_profile.json"),
+        );
+    }
+    for p in candidates {
+        if p.is_file() {
+            return std::fs::read_to_string(&p)
+                .map_err(|e| format!("[PHYSICS CORE] Lỗi đọc {}: {}", p.display(), e));
+        }
+    }
+    Err(
+        "[PHYSICS CORE] Chưa tìm thấy character_microduck/desktop_physics_profile.json. Hãy bấm \"Quét Gió & Xuất Desktop\" trong mô phỏng 3D trước."
+            .to_string(),
+    )
+}
+
+#[tauri::command]
 pub fn rocket_sim_launch(
     app: AppHandle,
     state: State<'_, RocketSimState>,
     preset: Option<String>,
+    sync_json: Option<String>,
 ) -> Result<RocketSimStatus, String> {
     let chosen_preset = preset
         .map(|s| s.trim().to_string())
@@ -311,13 +342,33 @@ pub fn rocket_sim_launch(
 
     let (bin_opt, working_dir) = resolve_physics_binary_and_cwd(&app)?;
 
+    let sync_file_opt: Option<PathBuf> = if let Some(payload) = sync_json.as_ref().filter(|s| !s.trim().is_empty()) {
+        let target = working_dir
+            .join("character_microduck")
+            .join("desktop_inbound_sync.json");
+        if let Some(parent) = target.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(&target, payload)
+            .map_err(|e| format!("[PHYSICS CORE] Không ghi được file đồng bộ {}: {}", target.display(), e))?;
+        Some(target)
+    } else {
+        None
+    };
+
     let (mut cmd, display_bin) = if let Some(bin_path) = bin_opt {
         let mut c = Command::new(&bin_path);
         c.arg("--preset").arg(&chosen_preset);
+        if let Some(ref sp) = sync_file_opt {
+            c.arg("--desktop-sync").arg(sp);
+        }
         (c, bin_path.display().to_string())
     } else {
         let mut c = Command::new("cargo");
         c.args(["run", "--release", "--", "--preset", &chosen_preset]);
+        if let Some(ref sp) = sync_file_opt {
+            c.arg("--desktop-sync").arg(sp);
+        }
         (c, "cargo run --release".to_string())
     };
 
@@ -348,6 +399,11 @@ pub fn rocket_sim_launch(
         binary_path: display_bin.clone(),
         working_dir: wd_str.clone(),
     });
+    drop(guard);
+
+    // Watch profile & flight_clips while physics_core_3d is open, then auto-emit sync event
+    // whenever files change or the lab window closes (zero polling when lab is closed).
+    spawn_profile_sync_watcher(app.clone(), working_dir.clone(), pid);
 
     Ok(RocketSimStatus {
         running: true,
@@ -360,6 +416,62 @@ pub fn rocket_sim_launch(
             pid
         ),
     })
+}
+
+fn dir_latest_mtime(path: &Path) -> Option<SystemTime> {
+    let mut latest = std::fs::metadata(path).ok()?.modified().ok();
+    if path.is_dir() {
+        if let Ok(entries) = std::fs::read_dir(path) {
+            for e in entries.flatten() {
+                if let Ok(m) = e.metadata().and_then(|md| md.modified()) {
+                    if latest.map(|cur| m > cur).unwrap_or(true) {
+                        latest = Some(m);
+                    }
+                }
+            }
+        }
+    }
+    latest
+}
+
+fn spawn_profile_sync_watcher(app: AppHandle, working_dir: PathBuf, watched_pid: u32) {
+    std::thread::spawn(move || {
+        let char_dir = working_dir.join("character_microduck");
+        let profile_path = char_dir.join("desktop_physics_profile.json");
+        let cfg_path = char_dir.join("config.toml");
+        let clips_dir = char_dir.join("flight_clips");
+
+        let mut last_profile_m = dir_latest_mtime(&profile_path);
+        let mut last_cfg_m = dir_latest_mtime(&cfg_path);
+        let mut last_clips_m = dir_latest_mtime(&clips_dir);
+
+        loop {
+            std::thread::sleep(Duration::from_millis(1200));
+
+            let p_m = dir_latest_mtime(&profile_path);
+            let c_m = dir_latest_mtime(&cfg_path);
+            let cl_m = dir_latest_mtime(&clips_dir);
+            if p_m != last_profile_m || c_m != last_cfg_m || cl_m != last_clips_m {
+                last_profile_m = p_m;
+                last_cfg_m = c_m;
+                last_clips_m = cl_m;
+                let _ = app.emit("physics-core-profile-updated", "live-export");
+            }
+
+            let still_running = {
+                let state = app.state::<RocketSimState>();
+                let mut g = state
+                    .process
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                check_alive(&mut g) && g.as_ref().map(|p| p.pid == watched_pid).unwrap_or(false)
+            };
+            if !still_running {
+                let _ = app.emit("physics-core-profile-updated", "sim-closed");
+                break;
+            }
+        }
+    });
 }
 
 #[tauri::command]

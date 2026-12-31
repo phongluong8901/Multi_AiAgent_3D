@@ -16,11 +16,17 @@ function included(name) {
   return src;
 }
 included('WebView2Loader.dll');
-included('skyduck/skyduck_rs.exe');
+const skyduck = readFileSync(included('skyduck/skyduck_rs.exe'));
+assert.ok(skyduck.includes('window.skyduckGaze') && skyduck.includes('companion_visible'),
+  'Rebuild SkyDuck with the detachable companion window');
 included('skyduck/WebView2Loader.dll');
 for (const html of ['index', 'dialog']) {
   const ui = readFileSync(included('skyduck/ui/' + html + '.html'), 'utf8');
-  assert.ok(ui.includes('duck-face') && ui.includes('data:image/png;base64,'));
+  if (html === 'index') {
+    assert.ok(ui.includes('id="duckSupport"') && ui.includes('companion_visible') && ui.includes('data:image/png;base64,'));
+  } else {
+    assert.ok(ui.includes('data-draft="guide"') && !ui.includes('id="duckSupport"'));
+  }
 }
 const core = 'physics_core_3d/';
 for (const file of ['multi_physics_core.exe', 'dxil.dll', 'dxcompiler.dll', 'LICENSE-MS.txt']) {

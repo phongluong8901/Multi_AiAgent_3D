@@ -98,7 +98,14 @@ export class AppState {
   mood: number = 80;
   energy: number = 90;
   hunger: number = 85;
-  foodTarget: { x: number; y: number } | null = null;
+  foodTarget: {
+    x: number;
+    y: number;
+    hwnd?: number | null;
+    winOffsetX?: number;
+    winTitle?: string;
+    velY?: number;
+  } | null = null;
   speechLipSyncTimer: number = 0;
   speechAudioLevel: number = 0;
   speechFormantSharpness: number = 0;

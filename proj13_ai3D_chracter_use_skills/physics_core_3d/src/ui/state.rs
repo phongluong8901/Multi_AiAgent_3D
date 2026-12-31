@@ -3,6 +3,11 @@ use rapier3d::prelude::*;
 
 use crate::physics::environment::{Environment, GroundSurface, MapPreset, WindFlowMode};
 use crate::physics::material::MaterialSpec;
+use crate::physics::robotics::desktop_sync::{
+    compass_deg_to_sim_azimuth_deg, export_desktop_physics_profile, load_desktop_inbound_sync,
+    run_wind_calibration_sweep, sim_azimuth_deg_to_compass_deg, DesktopPhysicsProfile,
+    WindCalibrationMetrics,
+};
 use crate::physics::robotics::drone::QuadcopterDrone;
 use crate::physics::robotics::duck_loader::{
     load_microduck_cad_assembly, DuckCadAssembly, MicroDuckConfig,
@@ -10,7 +15,9 @@ use crate::physics::robotics::duck_loader::{
 use crate::physics::robotics::duck_rocket::{
     DuckControlMode, MicroDuckRocket, DUCK_NUM_JOINTS,
 };
+use crate::physics::robotics::flight_clip::{save_flight_clip, FlightClip, FlightClipFrame};
 use crate::physics::robotics::rocket::RocketHopper;
+use crate::physics::robotics::velstand::discover_onnx_policies;
 use crate::physics::solvers::cfd_grid::CfdGridQuality;
 use crate::physics::solvers::room_hvac::RoomPreset;
 use crate::physics::solvers::soft_body::XpbdSoftBody;
@@ -160,16 +167,24 @@ pub enum CfdHeatmapField {
     Pressure,
     Humidity,
     Vorticity,
+    PmvComfort,
+    DraftRisk,
+    Co2Ppm,
+    AgeOfAir,
 }
 
 impl CfdHeatmapField {
-    pub const ALL: [CfdHeatmapField; 6] = [
+    pub const ALL: [CfdHeatmapField; 10] = [
         CfdHeatmapField::Off,
         CfdHeatmapField::Temperature,
         CfdHeatmapField::Speed,
         CfdHeatmapField::Pressure,
         CfdHeatmapField::Humidity,
         CfdHeatmapField::Vorticity,
+        CfdHeatmapField::PmvComfort,
+        CfdHeatmapField::DraftRisk,
+        CfdHeatmapField::Co2Ppm,
+        CfdHeatmapField::AgeOfAir,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -180,11 +195,15 @@ impl CfdHeatmapField {
             CfdHeatmapField::Pressure => "Áp suất ΔP (Pa)",
             CfdHeatmapField::Humidity => "Độ ẩm RH (%)",
             CfdHeatmapField::Vorticity => "Độ xoáy (1/s)",
+            CfdHeatmapField::PmvComfort => "Tiện nghi PMV",
+            CfdHeatmapField::DraftRisk => "Gió lùa DR%",
+            CfdHeatmapField::Co2Ppm => "CO₂ / Khói (ppm)",
+            CfdHeatmapField::AgeOfAir => "Tuổi khí (s)",
         }
     }
 }
 
-/// Đầu dò điểm 3D ảo (Virtual Anemometer / Pitot Tube / Thermocouple / Hygrometer)
+/// Đầu dò điểm 3D ảo (Virtual Anemometer / Pitot Tube / Thermocouple / Hygrometer / IAQ / ASHRAE PMV)
 #[derive(Clone, Debug)]
 pub struct AirProbe {
     pub name: String,
@@ -196,6 +215,11 @@ pub struct AirProbe {
     pub live_rh_pct: f32,
     pub live_dp_pa: f32,
     pub live_vorticity: f32,
+    pub live_pmv: f32,
+    pub live_ppd_pct: f32,
+    pub live_dr_pct: f32,
+    pub live_co2_ppm: f32,
+    pub live_age_s: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,6 +305,8 @@ pub enum WorkspaceSection {
     Environment,
     RoomVentilation,
     ThermoPressure,
+    FemStructure,
+    LabSuite,
     Settings,
 }
 
@@ -344,6 +370,7 @@ pub enum CameraPreset {
     MicroDuckClose,
     RoomHvacOverview,
     ThermoLabClose,
+    FemLabClose,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,11 +390,12 @@ pub enum ExperimentPreset {
     MicroDuckWingsGlider,
     RoomFansCfd,
     ThermoPressureLab,
+    FemStructureLab,
     FullSandbox,
 }
 
 impl ExperimentPreset {
-    pub const ALL: [ExperimentPreset; 16] = [
+    pub const ALL: [ExperimentPreset; 17] = [
         ExperimentPreset::EmptySandbox,
         ExperimentPreset::ProjectileWind,
         ExperimentPreset::VacuumGalileo,
@@ -383,6 +411,7 @@ impl ExperimentPreset {
         ExperimentPreset::MicroDuckWingsGlider,
         ExperimentPreset::RoomFansCfd,
         ExperimentPreset::ThermoPressureLab,
+        ExperimentPreset::FemStructureLab,
         ExperimentPreset::FullSandbox,
     ];
 
@@ -394,7 +423,7 @@ impl ExperimentPreset {
             ExperimentPreset::HertzGlassFracture => "3. Vỡ Thủy tinh & Mỏi",
             ExperimentPreset::MagnusCurve => "4. Xoáy bóng Magnus",
             ExperimentPreset::XpbdSoftBodyLab => "5. Bóng mềm XPBD",
-            ExperimentPreset::SphWaterPool => "6. Hồ nước SPH (2.016 hạt)",
+            ExperimentPreset::SphWaterPool => "6. Hồ nước DFSPH (2.016 hạt)",
             ExperimentPreset::PacejkaWheelLab => "7. Bánh xe Pacejka",
             ExperimentPreset::RocketHopper => "8. Khối Tên lửa (Bay & AoA)",
             ExperimentPreset::QuadcopterWindLab => "9. Drone 4 cánh (Hầm gió CFD)",
@@ -403,7 +432,8 @@ impl ExperimentPreset {
             ExperimentPreset::MicroDuckWingsGlider => "12. MicroDuck · Cánh Robot Cam",
             ExperimentPreset::RoomFansCfd => "13. Phòng & Quạt (CFD Kín/Hở)",
             ExperimentPreset::ThermoPressureLab => "14. Tên lửa · Áp suất & Nhiệt De Laval",
-            ExperimentPreset::FullSandbox => "15. Tổng hợp (Tất cả)",
+            ExperimentPreset::FemStructureLab => "15. Kết cấu FEM · Dầm/Khung & Von Mises",
+            ExperimentPreset::FullSandbox => "16. Tổng hợp (Tất cả)",
         }
     }
 
@@ -453,6 +483,9 @@ impl ExperimentPreset {
             }
             ExperimentPreset::ThermoPressureLab => {
                 "Mô phỏng áp suất buồng đốt Pc, loa phụt siêu thanh De Laval (Mach Diamonds / Xòe chuông), truyền nhiệt vách Bartz, làm mát tái sinh & Max-Q trên Tên lửa"
+            }
+            ExperimentPreset::FemStructureLab => {
+                "Phân tích phần tử hữu hạn (FEM Timoshenko f64) cho Dầm công-xôn, Dầm gối đơn, Khung cổng & Cầu dàn Pratt: độ võng, bản đồ ứng suất Von Mises, hệ số an toàn & phá hủy vật liệu"
             }
             ExperimentPreset::FullSandbox => {
                 "Bật toàn bộ: Drone, Tên lửa, 2 bóng cứng, XPBD, bánh xe, hồ nước SPH & tường chắn"
@@ -693,6 +726,17 @@ pub struct SimState {
     pub duck_ui_cmd_turn: f32,
     pub duck_ui_cmd_alt: f32,
     pub duck_follow_camera: bool,
+    pub duck_onnx_policies: Vec<String>,
+    pub duck_onnx_policy: String,
+    pub duck_last_wind_cal: WindCalibrationMetrics,
+    pub duck_sync_banner: String,
+    pub flight_clip_recording: bool,
+    pub flight_clip_name: String,
+    pub flight_clip_frames: Vec<FlightClipFrame>,
+    pub flight_clip_origin_bevy: Vector<f32>,
+    pub flight_clip_elapsed_s: f32,
+    pub flight_clip_sample_acc_s: f32,
+    pub flight_clip_status: String,
 
     // Gazebo Sandbox: Chon khoi, dat khoi, cam keo & nem bang chuot trai
     pub spawn_shape: PrimitiveShape,
@@ -715,8 +759,24 @@ pub struct SimState {
     pub room_floor_style: RoomFloorStyle,
     pub room_cfd_quality: CfdGridQuality,
     pub room_heatmap_field: CfdHeatmapField,
+
+    // Gói 8 — Phòng thí nghiệm Tự động (Quét tham số, Bảng kiểm nghiệm giải tích & Tua thời gian Replay)
+    pub sweep_kind: crate::physics::lab_suite::ParameterSweepKind,
+    pub sweep_start: f32,
+    pub sweep_end: f32,
+    pub sweep_steps: usize,
+    pub sweep_result: Option<crate::physics::lab_suite::ParameterSweepResult>,
+    pub benchmark_result: Option<crate::physics::lab_suite::BenchmarkSuiteResult>,
+    pub replay: crate::physics::lab_suite::ReplayBuffer,
+    pub show_replay_bar: bool,
+    // Giam sat hieu nang thoi gian thuc (FPS / frame ms) & tiet luu heatmap tranh lag
+    pub live_fps: f32,
+    pub live_frame_ms: f32,
+    pub heatmap_frame_div: u32,
     pub room_heatmap_vertical: bool,
+    pub room_heatmap_alpha: f32,
     pub room_show_colorbar: bool,
+    pub fem_show_moment_3d: bool,
     pub air_probes: Vec<AirProbe>,
     pub room_undo_stack: Vec<crate::physics::solvers::room_hvac::RoomHvacSystem>,
     pub room_redo_stack: Vec<crate::physics::solvers::room_hvac::RoomHvacSystem>,
@@ -937,6 +997,18 @@ impl SimState {
             duck_ui_cmd_turn: 0.0,
             duck_ui_cmd_alt: 0.0,
             duck_follow_camera: true,
+            duck_onnx_policies: discover_onnx_policies(),
+            duck_onnx_policy: "velstand".to_string(),
+            duck_last_wind_cal: WindCalibrationMetrics::default(),
+            duck_sync_banner: "Sẵn sàng kiểm nghiệm gió & xuất desktop_physics_profile.json"
+                .to_string(),
+            flight_clip_recording: false,
+            flight_clip_name: "maneuver_01".to_string(),
+            flight_clip_frames: Vec::new(),
+            flight_clip_origin_bevy: vector![0.0, 0.138, 0.0],
+            flight_clip_elapsed_s: 0.0,
+            flight_clip_sample_acc_s: 0.0,
+            flight_clip_status: "Chưa ghi clip bay thật (50 Hz Rapier3D)".to_string(),
 
             spawn_shape: PrimitiveShape::Cube,
             spawn_material: PrimitiveMaterial::Wood,
@@ -954,10 +1026,24 @@ impl SimState {
 
             room_show_thermal_panel: true,
             room_floor_style: RoomFloorStyle::MatchGroundSurface,
-            room_cfd_quality: CfdGridQuality::High,
-            room_heatmap_field: CfdHeatmapField::Temperature,
+            room_cfd_quality: CfdGridQuality::Standard,
+            room_heatmap_field: CfdHeatmapField::Off,
+
+            sweep_kind: crate::physics::lab_suite::ParameterSweepKind::FemLoadVsDeflection,
+            sweep_start: 0.0,
+            sweep_end: 160.0,
+            sweep_steps: 17,
+            sweep_result: None,
+            benchmark_result: None,
+            replay: crate::physics::lab_suite::ReplayBuffer::default(),
+            show_replay_bar: true,
+            live_fps: 60.0,
+            live_frame_ms: 16.6,
+            heatmap_frame_div: 0,
             room_heatmap_vertical: false,
+            room_heatmap_alpha: 0.36,
             room_show_colorbar: true,
+            fem_show_moment_3d: true,
             air_probes: vec![AirProbe {
                 name: "Đầu dò #1 (Giữa phòng)".to_string(),
                 enabled: true,
@@ -968,6 +1054,11 @@ impl SimState {
                 live_rh_pct: 60.0,
                 live_dp_pa: 0.0,
                 live_vorticity: 0.0,
+                live_pmv: 0.0,
+                live_ppd_pct: 5.0,
+                live_dr_pct: 0.0,
+                live_co2_ppm: 420.0,
+                live_age_s: 0.0,
             }],
             room_undo_stack: Vec::new(),
             room_redo_stack: Vec::new(),
@@ -982,11 +1073,11 @@ impl SimState {
             room_draw_wall_height_m: 2.0,
             room_xray_walls: true,
             room_show_tracers: true,
-            room_tracer_count: 720,
+            room_tracer_count: 320,
             room_show_fan_streamlines: true,
             room_show_window_streamlines: true,
             room_show_slice_vectors: true,
-            room_show_vertical_slice: true,
+            room_show_vertical_slice: false,
             room_color_by_temp: false,
             room_slice_y_m: 1.15,
             room_tracers: Vec::with_capacity(800),
@@ -1004,6 +1095,9 @@ impl SimState {
     pub fn start_onnx_walk(&mut self) {
         self.duck_mode = DuckControlMode::OnnxWalk;
         self.world.duck.mode = self.duck_mode;
+        if self.duck_onnx_policy != "velstand" {
+            let _ = self.world.duck.set_onnx_policy(&self.duck_onnx_policy);
+        }
         self.duck_manual_boot = 0.0;
         self.duck_manual_back = 0.0;
         self.duck_manual_bamboo = 0.0;
@@ -1555,6 +1649,32 @@ impl SimState {
                 self.right_panel_open = false;
                 self.camera_preset_request = Some(CameraPreset::ThermoLabClose);
             }
+            ExperimentPreset::FemStructureLab => {
+                self.map_preset = MapPreset::FlatGround;
+                self.is_vacuum = false;
+                self.enable_rubber = false;
+                self.enable_glass = false;
+                self.enable_soft_body = false;
+                self.enable_wheel = false;
+                self.enable_rocket = false;
+                self.enable_drone = false;
+                self.enable_duck = false;
+                self.enable_cfd_solver = false;
+                self.world.room.enabled = false;
+                self.world.thermo.enabled = false;
+                self.world.fem.enabled = true;
+                self.world.fem.rebuild_mesh_and_solve(self.gravity_y.abs() as f64);
+                self.show_wind_mask = false;
+                self.show_cfd_streamlines = false;
+                self.show_rotor_downwash = false;
+                self.show_no_force_line = false;
+                self.show_custom_trajectory = false;
+                self.show_throw_vector = false;
+                self.active_section = Some(WorkspaceSection::FemStructure);
+                self.selected_object = SelectedObject::None;
+                self.right_panel_open = false;
+                self.camera_preset_request = Some(CameraPreset::FemLabClose);
+            }
             ExperimentPreset::FullSandbox => {
                 self.map_preset = MapPreset::CombinedArena;
                 self.is_vacuum = false;
@@ -1750,6 +1870,9 @@ impl SimState {
         // Dong bo thong so MicroDuck 14 khop PID + 4 ten lua (2 chan + 2 lung)
         self.world.duck.cfg = self.duck_cfg.clone();
         self.world.duck.mode = self.duck_mode;
+        if self.duck_onnx_policy != "velstand" {
+            let _ = self.world.duck.set_onnx_policy(&self.duck_onnx_policy);
+        }
         self.world.duck.manual_boot_throttle = self.duck_manual_boot;
         self.world.duck.manual_back_throttle = self.duck_manual_back;
         self.world.duck.manual_bamboo_throttle = self.duck_manual_bamboo;
@@ -1766,6 +1889,11 @@ impl SimState {
         self.world
             .duck
             .set_enabled_in_world(&mut self.world.bodies, self.enable_duck);
+        self.world.duck.update_foot_friction(
+            &self.world.bodies,
+            &mut self.world.colliders,
+            self.ground_friction,
+        );
 
         if !self.is_running && self.world.time == 0.0 {
             self.world.rocket.fuel_mass = self.rocket_fuel_mass;
@@ -2063,9 +2191,15 @@ impl SimState {
 
     pub fn reset(&mut self) {
         self.duck_walk_until = 0.0;
+        self.replay.clear();
         let env = self.build_env();
         let saved_room = self.world.room.clone();
         let saved_thermo = self.world.thermo.clone();
+        let saved_fem = self.world.fem.clone();
+        let saved_sph_mode = self.world.fluid.solver_mode;
+        let saved_sph_tension = self.world.fluid.surface_tension;
+        let saved_sph_d_iters = self.world.fluid.max_density_iters;
+        let saved_sph_v_iters = self.world.fluid.max_div_iters;
 
         self.world = PhysicsCore::new(env, 0.002, self.map_preset);
         self.world.room = saved_room;
@@ -2073,6 +2207,14 @@ impl SimState {
         self.world.room.bump_fans();
         self.world.thermo = saved_thermo;
         self.world.thermo.reset_thermal_state(&self.world.env);
+        self.world.fem = saved_fem;
+        if self.world.fem.enabled {
+            self.world.fem.rebuild_mesh_and_solve(self.gravity_y.abs() as f64);
+        }
+        self.world.fluid.solver_mode = saved_sph_mode;
+        self.world.fluid.surface_tension = saved_sph_tension;
+        self.world.fluid.max_density_iters = saved_sph_d_iters;
+        self.world.fluid.max_div_iters = saved_sph_v_iters;
         self.room_tracers.clear();
         self.world
             .add_ground_and_map(self.ground_friction, self.ground_restitution);
@@ -2194,6 +2336,9 @@ impl SimState {
             self.enable_duck,
         );
         self.world.duck.mode = self.duck_mode;
+        if self.duck_onnx_policy != "velstand" {
+            let _ = self.world.duck.set_onnx_policy(&self.duck_onnx_policy);
+        }
         if self.duck_mode == DuckControlMode::ParachuteGlide && self.duck_cfg.parachute_enabled {
             self.world.duck.parachute_deployed = true;
             self.world.duck.parachute_deploy_frac = 0.35;
@@ -2467,6 +2612,311 @@ impl SimState {
         }
     }
 
+    pub fn select_duck_onnx_policy(&mut self, policy_name: &str) {
+        let lower = policy_name.trim().to_ascii_lowercase();
+        if lower == "roller" || lower == "roller_crouch" {
+            self.duck_cfg.roller_skates_enabled = true;
+            self.world.duck.cfg.roller_skates_enabled = true;
+            self.world.duck.update_foot_friction(
+                &self.world.bodies,
+                &mut self.world.colliders,
+                self.ground_friction,
+            );
+        }
+        match self.world.duck.set_onnx_policy(policy_name) {
+            Ok(msg) => {
+                self.duck_onnx_policy = self.world.duck.onnx_policy_name.clone();
+                self.duck_status_msg = msg;
+            }
+            Err(err) => {
+                self.duck_status_msg = format!("[ERROR] {err}");
+            }
+        }
+    }
+
+    pub fn replay_duck_onnx_policy(&mut self) {
+        let pol = self.duck_onnx_policy.clone();
+        self.duck_mode = DuckControlMode::OnnxWalk;
+        self.reset();
+        self.select_duck_onnx_policy(&pol);
+        self.is_running = true;
+    }
+
+    pub fn start_flight_clip_recording(&mut self) {
+        self.flight_clip_frames.clear();
+        self.flight_clip_elapsed_s = 0.0;
+        self.flight_clip_sample_acc_s = 0.0;
+        self.flight_clip_origin_bevy = self
+            .world
+            .duck
+            .handle
+            .and_then(|h| self.world.bodies.get(h))
+            .map(|rb| *rb.translation())
+            .unwrap_or(vector![
+                self.duck_cfg.spawn_x_m,
+                self.duck_cfg.spawn_y_m,
+                self.duck_cfg.spawn_z_m
+            ]);
+        self.flight_clip_recording = true;
+        self.is_running = true;
+        let first = self.world.duck.capture_flight_pose(
+            &self.world.bodies,
+            0.0,
+            self.flight_clip_origin_bevy,
+        );
+        self.flight_clip_frames.push(first);
+        self.flight_clip_status = format!(
+            "[REC] Đang ghi clip `{}` (50 Hz Rapier3D)...",
+            self.flight_clip_name
+        );
+    }
+
+    pub fn sample_flight_clip_step(&mut self, dt: f32) {
+        if !self.flight_clip_recording || !self.enable_duck {
+            return;
+        }
+        const SAMPLE_DT: f32 = 1.0 / 50.0;
+        const MAX_FRAMES: usize = 50 * 45; // tối đa 45 giây
+        self.flight_clip_elapsed_s += dt;
+        self.flight_clip_sample_acc_s += dt;
+        while self.flight_clip_sample_acc_s >= SAMPLE_DT {
+            self.flight_clip_sample_acc_s -= SAMPLE_DT;
+            let frame = self.world.duck.capture_flight_pose(
+                &self.world.bodies,
+                self.flight_clip_elapsed_s,
+                self.flight_clip_origin_bevy,
+            );
+            self.flight_clip_frames.push(frame);
+            if self.flight_clip_frames.len() >= MAX_FRAMES {
+                self.stop_and_save_flight_clip();
+                break;
+            }
+        }
+    }
+
+    pub fn stop_and_save_flight_clip(&mut self) {
+        self.flight_clip_recording = false;
+        if self.flight_clip_frames.len() < 2 {
+            self.flight_clip_status =
+                "[WARN] Clip quá ngắn (< 2 frame), chưa lưu.".to_string();
+            return;
+        }
+        let clip = FlightClip {
+            name: self.flight_clip_name.clone(),
+            mode: format!("{:?}", self.duck_mode),
+            exported_at_unix_s: 0,
+            sample_hz: 50.0,
+            gravity_mps2: self.gravity_y.abs().clamp(0.5, 25.0),
+            wind_mps: self.wind_speed,
+            wind_compass_deg: sim_azimuth_deg_to_compass_deg(self.wind_azimuth_deg),
+            back_jetpack: self.duck_cfg.back_enabled,
+            boot_thrusters: self.duck_cfg.boot_enabled,
+            bamboo_copter: self.duck_cfg.bamboo_enabled,
+            mini_wings: self.duck_cfg.wings_enabled,
+            parachute: self.duck_cfg.parachute_enabled,
+            frames: self.flight_clip_frames.clone(),
+        };
+        let n = clip.frames.len();
+        let dur = clip.frames.last().map(|f| f.t_s).unwrap_or(0.0);
+        match save_flight_clip(&clip, None) {
+            Ok(path) => {
+                self.flight_clip_status = format!(
+                    "[SUCCESS] Đã xuất {} frame ({:.1}s) -> {}",
+                    n,
+                    dur,
+                    path.file_name()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("clip.duckflight.json")
+                );
+                self.duck_sync_banner = self.flight_clip_status.clone();
+            }
+            Err(e) => {
+                self.flight_clip_status = format!("[ERROR] {e}");
+            }
+        }
+    }
+
+    pub fn refresh_onnx_policies(&mut self) {
+        self.duck_onnx_policies = discover_onnx_policies();
+        self.duck_status_msg = format!(
+            "[ONNX] Tim thay {} policy tu desktop",
+            self.duck_onnx_policies.len()
+        );
+    }
+
+    /// Dat gio trong phong lab theo dung don vi Desktop (km/h + la ban 8 huong 0=Bac, 90=Dong, 180=Nam, 270=Tay)
+    pub fn apply_wind_compass_kmh(&mut self, kmh: f32, compass_deg: f32) {
+        self.is_vacuum = false;
+        self.enable_wind = true;
+        self.enable_drag = true;
+        self.wind_speed = (kmh.max(0.0) / 3.6).clamp(0.0, 45.0);
+        self.wind_azimuth_deg = compass_deg_to_sim_azimuth_deg(compass_deg);
+        self.wind_elevation_deg = 0.0;
+        self.duck_sync_banner = format!(
+            "[WIND] Da dat gio {:.0} km/h ({:.1} m/s) · La ban {:.0}° -> Azimuth {:.0}°",
+            kmh, self.wind_speed, compass_deg, self.wind_azimuth_deg
+        );
+    }
+
+    /// Nap trang thai gio, phu kien va thong so truyen tu Desktop (`--desktop-sync <json>`)
+    pub fn apply_desktop_inbound_sync(&mut self, path: &std::path::Path) {
+        let Ok(sync) = load_desktop_inbound_sync(path) else {
+            self.duck_sync_banner = format!(
+                "[WARN] Khong doc duoc file dong bo desktop: {}",
+                path.display()
+            );
+            return;
+        };
+
+        if let Some(g) = sync.gravity_mps2 {
+            self.gravity_y = -g.abs().clamp(0.5, 25.0);
+        }
+        if let Some(m) = sync.duck_dry_mass_kg {
+            self.duck_cfg.robot_dry_mass_kg = m.clamp(0.2, 5.0);
+        }
+        if let Some(mu) = sync.surface_mu {
+            self.ground_friction = mu.clamp(0.04, 1.4);
+        }
+        if let Some(crr) = sync.desktop_crr {
+            self.duck_cfg.roller_skates_crr = crr.clamp(0.004, 0.2);
+        }
+        if let Some(v) = sync.back_jetpack {
+            self.duck_cfg.back_enabled = v;
+        }
+        if let Some(v) = sync.boot_thrusters {
+            self.duck_cfg.boot_enabled = v;
+        }
+        if let Some(v) = sync.bamboo_copter {
+            self.duck_cfg.bamboo_enabled = v;
+        }
+        if let Some(v) = sync.mini_wings {
+            self.duck_cfg.wings_enabled = v;
+        }
+        if let Some(v) = sync.parachute {
+            self.duck_cfg.parachute_enabled = v;
+        }
+        if let Some(v) = sync.roller_skates {
+            self.duck_cfg.roller_skates_enabled = v;
+        }
+        if let Some(v) = sync.back_jet_thrust_each_n {
+            self.duck_cfg.back_max_thrust_each_n = v.clamp(0.5, 25.0);
+        }
+        if let Some(v) = sync.boot_jet_thrust_each_n {
+            self.duck_cfg.boot_max_thrust_each_n = v.clamp(0.5, 25.0);
+        }
+        if let Some(v) = sync.copter_rotor_radius_m {
+            self.duck_cfg.bamboo_rotor_radius_m = v.clamp(0.06, 0.35);
+        }
+        if let Some(v) = sync.copter_max_rpm {
+            self.duck_cfg.bamboo_max_rpm = v.clamp(2500.0, 14000.0);
+        }
+        if let Some(v) = sync.wing_area_each_m2 {
+            self.duck_cfg.wings_area_each_m2 = v.clamp(0.006, 0.12);
+        }
+        if let Some(v) = sync.parachute_radius_m {
+            self.duck_cfg.parachute_radius_m = v.clamp(0.20, 1.30);
+        }
+        if let Some(v) = sync.parachute_cd {
+            self.duck_cfg.parachute_cd = v.clamp(0.5, 2.5);
+        }
+        if let Some(kmh) = sync.wind_kmh {
+            let dir = sync.wind_dir_deg.unwrap_or(90.0);
+            self.apply_wind_compass_kmh(kmh, dir);
+            self.wind_flow_mode = WindFlowMode::TurbulentDryden;
+            self.turbulence_intensity = 0.25;
+        }
+
+        if let Some(pol) = sync.onnx_policy {
+            self.duck_onnx_policy = pol;
+        }
+        if sync.start_in_onnx == Some(true) {
+            self.duck_mode = DuckControlMode::OnnxWalk;
+        }
+        self.enable_duck = true;
+        self.selected_object = SelectedObject::MicroDuck;
+        self.reset();
+        if self.duck_mode == DuckControlMode::OnnxWalk {
+            let pol = self.duck_onnx_policy.clone();
+            self.select_duck_onnx_policy(&pol);
+        }
+        self.duck_sync_banner = format!(
+            "[SYNC] Da nhan boi canh tu Desktop (Gio {:.1} m/s · Patin={} · Policy={})",
+            self.wind_speed, self.duck_cfg.roller_skates_enabled, self.duck_onnx_policy
+        );
+    }
+
+    fn build_desktop_profile(&self) -> DesktopPhysicsProfile {
+        let surf_spec = self.ground_surface.spec();
+        DesktopPhysicsProfile {
+            exported_at_unix_s: 0,
+            source_surface: self.ground_surface.label().to_string(),
+            source_policy: self.duck_onnx_policy.clone(),
+            gravity_mps2: self.gravity_y.abs().clamp(0.5, 25.0),
+            desktop_crr: if self.duck_cfg.roller_skates_enabled {
+                self.duck_cfg.roller_skates_crr
+            } else {
+                surf_spec.rolling_resistance_crr.clamp(0.004, 0.12)
+            },
+            window_crr: (surf_spec.rolling_resistance_crr * 2.2).clamp(0.018, 0.16),
+            surface_mu: self.ground_friction.clamp(0.06, 1.40),
+            air_drag_scale: if self.enable_drag && !self.is_vacuum {
+                1.0
+            } else {
+                0.0
+            },
+            wind_scale: if self.enable_wind && !self.is_vacuum {
+                1.0
+            } else {
+                0.0
+            },
+            duck_cfg: self.duck_cfg.clone(),
+            wind_cal: self.duck_last_wind_cal.clone(),
+        }
+    }
+
+    /// Chay quet gio Rapier3D that (Patin / Taskbar / Cua so / Chong gio) va xuat ra `desktop_physics_profile.json`
+    pub fn run_wind_calibration_and_export_desktop(&mut self) {
+        let cal = run_wind_calibration_sweep(
+            &self.duck_cfg,
+            self.duck_cad.as_ref(),
+            self.gravity_y,
+            self.wind_speed,
+            self.wind_azimuth_deg,
+            self.wind_flow_mode,
+        );
+        self.duck_last_wind_cal = cal;
+        let _ = self.duck_cfg.save_default();
+        let profile = self.build_desktop_profile();
+        match export_desktop_physics_profile(&profile) {
+            Ok(p) => {
+                self.duck_sync_banner = format!(
+                    "[SUCCESS] Da quet gio & xuat profile -> {}",
+                    p.display()
+                );
+                self.duck_status_msg = self.duck_last_wind_cal.calibration_notes.clone();
+            }
+            Err(e) => {
+                self.duck_sync_banner = format!("[ERROR] {e}");
+            }
+        }
+    }
+
+    /// Xuat nhanh profile hien tai (giu ket qua do gio gan nhat) ra `desktop_physics_profile.json`
+    pub fn export_desktop_profile_quick(&mut self) {
+        self.duck_last_wind_cal.measured_wind_speed_mps = self.wind_speed;
+        self.duck_last_wind_cal.measured_wind_azimuth_deg = self.wind_azimuth_deg;
+        let _ = self.duck_cfg.save_default();
+        let profile = self.build_desktop_profile();
+        match export_desktop_physics_profile(&profile) {
+            Ok(p) => {
+                self.duck_sync_banner = format!("[SUCCESS] Da xuat nhanh -> {}", p.display());
+            }
+            Err(e) => {
+                self.duck_sync_banner = format!("[ERROR] {e}");
+            }
+        }
+    }
+
     /// Sinh 1 hat hieu ung (khoi dong co ten lua hoac tia lua va cham)
     pub fn emit_fx_particle(&mut self, p: FxParticle) {
         if self.fx_particles.len() >= 192 {
@@ -2712,6 +3162,24 @@ impl SimState {
             pr.live_rh_pct = self.world.cfd.sample_humidity_trilinear(p);
             pr.live_dp_pa = self.world.cfd.sample_gauge_pressure_pa(p, rho_ref);
             pr.live_vorticity = self.world.cfd.sample_vorticity_mag(p);
+            pr.live_co2_ppm = self.world.cfd.sample_co2_trilinear(p);
+            pr.live_age_s = self.world.cfd.sample_age_of_air_trilinear(p);
+            let (pmv, ppd) = crate::physics::solvers::room_hvac::compute_pmv_ppd(
+                pr.live_temp_c,
+                pr.live_temp_c,
+                pr.live_speed_mps,
+                pr.live_rh_pct,
+                self.world.room.occupant_met,
+                self.world.room.occupant_clo,
+            );
+            let tu_est = (25.0 + pr.live_vorticity * 4.5).clamp(15.0, 55.0);
+            pr.live_pmv = pmv;
+            pr.live_ppd_pct = ppd;
+            pr.live_dr_pct = crate::physics::solvers::room_hvac::compute_draft_rating(
+                pr.live_temp_c,
+                pr.live_speed_mps,
+                tu_est,
+            );
         }
     }
 
@@ -2820,6 +3288,7 @@ impl SimState {
                 crate::physics::solvers::room_hvac::FanKind::Ceiling => 0,
                 crate::physics::solvers::room_hvac::FanKind::Standing => 1,
                 crate::physics::solvers::room_hvac::FanKind::AirConditioner => 2,
+                crate::physics::solvers::room_hvac::FanKind::ExhaustHood => 3,
             };
             s.push_str(&format!(
                 "FAN {} {} {:.3} {:.3} {:.3} {:.3} {:.1} {} {:.2} {:.1} {:.1} {}\n",
@@ -2839,8 +3308,34 @@ impl SimState {
         }
         for hs in &rm.heat_sources {
             s.push_str(&format!(
-                "HEAT {} {:.3} {:.3} {:.3} {:.1} {:.3}\n",
-                hs.enabled as u8, hs.pos_x, hs.pos_z, hs.height_y, hs.power_watts, hs.radius_m
+                "HEAT {} {:.3} {:.3} {:.3} {:.1} {:.3} {:.2}\n",
+                hs.enabled as u8,
+                hs.pos_x,
+                hs.pos_z,
+                hs.height_y,
+                hs.power_watts,
+                hs.radius_m,
+                hs.co2_emission_lpm
+            ));
+        }
+        for it in &rm.furniture {
+            let kind_id = match it.kind {
+                crate::physics::solvers::room_hvac::FurnitureKind::Bed => 0,
+                crate::physics::solvers::room_hvac::FurnitureKind::Wardrobe => 1,
+                crate::physics::solvers::room_hvac::FurnitureKind::Desk => 2,
+                crate::physics::solvers::room_hvac::FurnitureKind::Partition => 3,
+                crate::physics::solvers::room_hvac::FurnitureKind::CustomBox => 4,
+            };
+            s.push_str(&format!(
+                "FURNITURE {} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.1}\n",
+                kind_id,
+                it.enabled as u8,
+                it.pos_x,
+                it.pos_z,
+                it.size_x,
+                it.size_y,
+                it.size_z,
+                it.yaw_deg
             ));
         }
         match std::fs::write(&path, s) {
@@ -2860,6 +3355,7 @@ impl SimState {
         self.world.room.enabled = true;
         self.world.room.openings.clear();
         self.world.room.drawn_walls.clear();
+        self.world.room.furniture.clear();
         self.world.room.fans.clear();
         self.world.room.heat_sources.clear();
 
@@ -2932,7 +3428,8 @@ impl SimState {
                     let id = match k {
                         0 => self.world.room.add_ceiling_fan(x, z),
                         1 => self.world.room.add_standing_fan(x, z, yaw),
-                        _ => self.world.room.add_ac_unit(x, z, yaw),
+                        2 => self.world.room.add_ac_unit(x, z, yaw),
+                        _ => self.world.room.add_exhaust_hood(x, z),
                     };
                     if let Some(f) = self.world.room.fans.iter_mut().find(|f| f.id == id) {
                         f.enabled = pu(2, 1) != 0;
@@ -2946,14 +3443,36 @@ impl SimState {
                     }
                 }
                 "HEAT" => {
-                    let id = self
-                        .world
-                        .room
-                        .add_heat_source(pf(2, 2.4), pf(3, 0.0), pf(5, 1500.0), "Nguồn nhiệt");
+                    let id = self.world.room.add_heat_and_co2_source(
+                        pf(2, 2.4),
+                        pf(3, 0.0),
+                        pf(5, 1500.0),
+                        pf(7, 0.0),
+                        "Nguồn nhiệt",
+                    );
                     if let Some(hs) = self.world.room.heat_sources.iter_mut().find(|h| h.id == id) {
                         hs.enabled = pu(1, 1) != 0;
                         hs.height_y = pf(4, 0.65);
                         hs.radius_m = pf(6, 0.36);
+                    }
+                }
+                "FURNITURE" => {
+                    let kind = match pu(1, 4) {
+                        0 => crate::physics::solvers::room_hvac::FurnitureKind::Bed,
+                        1 => crate::physics::solvers::room_hvac::FurnitureKind::Wardrobe,
+                        2 => crate::physics::solvers::room_hvac::FurnitureKind::Desk,
+                        3 => crate::physics::solvers::room_hvac::FurnitureKind::Partition,
+                        _ => crate::physics::solvers::room_hvac::FurnitureKind::CustomBox,
+                    };
+                    let id = self
+                        .world
+                        .room
+                        .add_furniture(kind, pf(3, 2.4), pf(4, 0.0), pf(8, 0.0));
+                    if let Some(it) = self.world.room.furniture.iter_mut().find(|f| f.id == id) {
+                        it.enabled = pu(2, 1) != 0;
+                        it.size_x = pf(5, it.size_x);
+                        it.size_y = pf(6, it.size_y);
+                        it.size_z = pf(7, it.size_z);
                     }
                 }
                 _ => {}

@@ -120,6 +120,11 @@ fn executable(name: &str) -> &str {
         .find_map(|&(a, b)| (name == a).then_some(b))
         .unwrap_or(name)
 }
+// Use only registered aliases for the second pass. Never open a substring match.
+fn shortcut_matches(query: &str, title: &str) -> bool {
+    executable(query) == executable(&canonical(title))
+}
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 180
@@ -465,7 +470,14 @@ impl OSController {
         let local = registered_binary(exe).or_else(|| local_binary(exe));
         log("[LAUNCH] stage=shortcut_lookup");
         let catalog = shortcuts(self);
-        let mut exact = catalog.iter().filter(|item| canonical(&item.name) == q);
+        let exact_title = catalog.iter().any(|item| canonical(&item.name) == q);
+        let mut exact = catalog.iter().filter(|item| {
+            if exact_title {
+                canonical(&item.name) == q
+            } else {
+                shortcut_matches(&q, &item.name)
+            }
+        });
         let link = exact.next();
         if exact.next().is_some() {
             return json!({"status":"ambiguous","reason":"Multiple shortcuts with this exact name. Ask which installation to use."});
@@ -566,6 +578,14 @@ mod tests {
             OSController::clean_app_query("Ứng dụng Apple Notes"),
             "apple notes"
         );
+    }
+    #[test]
+    fn launch_uses_only_explicit_shortcut_aliases() {
+        assert!(shortcut_matches("vscode", "Visual Studio Code"));
+        assert!(shortcut_matches("edge", "Microsoft Edge"));
+        assert!(shortcut_matches("chrome", "Google Chrome"));
+        assert!(!shortcut_matches("chrome", "Google Chrome Beta"));
+        assert!(!shortcut_matches("code", "Code Editor"));
     }
     #[test]
     fn exact_title_disambiguates_documents() {

@@ -1,6 +1,7 @@
 pub mod automation_desktop;
 pub mod cloud_hub;
 pub mod cognitive_memory;
+pub mod desktop_flight_core;
 pub mod desktop_icons;
 pub mod edge_tts;
 pub mod english_offline_deck;

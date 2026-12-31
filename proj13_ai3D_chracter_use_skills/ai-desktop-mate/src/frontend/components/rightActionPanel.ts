@@ -196,7 +196,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-dance" class="action-btn" type="button">Nhảy Idol</button>
         <button id="btn-act-beat" class="action-btn tone-rose" type="button" data-featured="1">Nhảy Theo Nhạc</button>
         <button id="btn-act-pat" class="action-btn" type="button">Xoa Đầu</button>
-        <button id="btn-act-feed" class="action-btn" type="button" data-featured="1">Thả Đồ Ăn</button>
+        <button id="btn-act-feed" class="action-btn" type="button" data-featured="1" title="Thả đồ ăn ngẫu nhiên (rơi tự do xuống sàn Taskbar hoặc đáp lên mép cửa sổ Windows): vịt tự đi bộ ONNX hoặc nhảy &amp; bay vật lý tới lấy">Thả Đồ Ăn</button>
         <button id="btn-act-flip" class="action-btn" type="button">Lộn Nhào</button>
         <button id="btn-act-spin" class="action-btn" type="button">Xoay Tít</button>
         <button id="btn-act-wheel" class="action-btn" type="button">Gập Lướt Xe</button>

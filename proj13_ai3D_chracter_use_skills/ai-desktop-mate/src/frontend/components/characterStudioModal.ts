@@ -113,9 +113,9 @@ export const characterStudioModalHtml = `
               <span class="fx-vis-state">HIỆN</span>
             </button>
             <button id="btn-fx-vis-wind" class="fx-vis-btn active" type="button" data-fx-vis="wind">
-              <span class="fx-vis-name">Gió (6 Dòng Khí)</span>
-              <span class="fx-vis-desc">6 dòng khí 3D chỉ hướng &amp; lực gió</span>
-              <span class="fx-vis-state">HIỆN</span>
+              <span class="fx-vis-name">Gió và lực gió</span>
+              <span class="fx-vis-desc">Bật hoặc tắt 6 dòng khí và lực gió lên vịt, cánh, dù</span>
+              <span class="fx-vis-state">BẬT</span>
             </button>
             <button id="btn-fx-vis-particles" class="fx-vis-btn active" type="button" data-fx-vis="particles">
               <span class="fx-vis-name">Hạt Quanh Vịt</span>

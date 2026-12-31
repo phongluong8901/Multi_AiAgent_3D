@@ -46,6 +46,7 @@ import {
   animateGlbCharacter,
 } from './characters/vrmManager';
 import { registerPhysicsSpeakCallback, stepPhysicsAndRoam } from './physics/physics';
+import { initPhysicsCoreAutoSync } from './physics/nativeFlightBridge';
 import { getMapDuckPose3D } from './frontend/features/mapWorld/mapDuckBridge';
 import { registerWindowSpeakCallback } from './physics/windowInteract';
 import { isWindowSwingActive, registerWindowSwingSpeakCallback } from './physics/windowSwing';
@@ -137,6 +138,7 @@ try {
     }
   });
   initUiMotion();
+  initPhysicsCoreAutoSync();
   window.setTimeout(() => {
     void import('./frontend/components/animationManagerModal').then((m) =>
       m.initAnimationManagerUi()

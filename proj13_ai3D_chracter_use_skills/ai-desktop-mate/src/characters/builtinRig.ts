@@ -53,11 +53,18 @@ import {
 } from './microduck/microduckRealModel';
 import { getFlightPoseInput, getLiveAccessoryDynamics } from '../physics/accessoryPhysicsEngine';
 import {
+  isPhysicsFlightClipPlaying,
+  sampleNativeFlightPoseFrame,
+  stepPhysicsFlightClipFrame,
+  stopNativeFlightCore,
+} from '../physics/nativeFlightBridge';
+import {
   getActiveRlPolicy,
   getRlBeakThrowJawRad,
   getRlHardwareMode,
   getRlRootYaw,
   getSitTargetFlag,
+  hasActiveMicroDuckAmbientWind,
   isMicroDuckFallenOrRecovering,
   isMicroDuckRlReady,
   isRlPolicyLoaded,
@@ -1416,8 +1423,14 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           }
           if (Math.abs(liveDyn.windLeanRad) > 0.012) {
             const windRoll = liveDyn.windLeanRad * (appState.walkDir >= 0 ? 1 : -1);
-            cmdBodyRoll = THREE.MathUtils.clamp(cmdBodyRoll + windRoll * 0.75, -0.42, 0.42);
-            cmdHeadRoll = THREE.MathUtils.clamp(cmdHeadRoll + windRoll * 0.45, -0.35, 0.35);
+            cmdBodyRoll = THREE.MathUtils.clamp(cmdBodyRoll + windRoll * 0.85, -0.44, 0.44);
+            cmdHeadRoll = THREE.MathUtils.clamp(cmdHeadRoll + windRoll * 0.52, -0.38, 0.38);
+            cmdNeckPitch = THREE.MathUtils.clamp(cmdNeckPitch + Math.abs(liveDyn.windLeanRad) * 0.45, -0.42, 0.42);
+          }
+          // Tầng 3: Khi gió vượt ngưỡng chống gió (`windTipThresholdMps`), tự hạ trọng tâm (crouch) giữ thăng bằng!
+          if (liveDyn.windCrouchBiasM < -0.002) {
+            cmdBodyZ = THREE.MathUtils.clamp(cmdBodyZ + liveDyn.windCrouchBiasM, -0.036, 0.03);
+            cmdBodyPitch = THREE.MathUtils.clamp(cmdBodyPitch + Math.abs(liveDyn.windCrouchBiasM) * 7.5, -0.42, 0.44);
           }
         }
 
@@ -1447,6 +1460,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
           !animOverlay.active &&
           appState.rlManualOverrideTimer <= 0 &&
           !isMicroDuckFallenOrRecovering() &&
+          !hasActiveMicroDuckAmbientWind() &&
           getActiveRlPolicy() === 'stand' &&
           appState.rhythmIntensity <= 0.1 &&
           gazeSettled &&
@@ -1462,6 +1476,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         const pauseIdleRl = rlIdleFreezeAccumSec >= 1.8;
 
         endFlightResponse();
+        stopNativeFlightCore();
         const frame = stepMicroDuckRl(delta, pauseIdleRl);
         if (frame) {
           appState.activeRlPolicy = frame.activePolicy;
@@ -1519,18 +1534,31 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
         }
       }
       prevDesktopStateForRl = appState.state;
+      if (isPhysicsFlightClipPlaying()) {
+        const clipFrame = stepPhysicsFlightClipFrame(delta);
+        if (clipFrame) {
+          const rlOv = getAnimationRlOverlayCommand();
+          updateRealMicroDuckVisuals(clipFrame, elapsed, delta, rlOv.active ? rlOv.beakOpen : 0);
+          return;
+        }
+      }
+
       const usePhysicsCoreAirPose =
-        appState.state === 'PARACHUTING' &&
+        (appState.state === 'PARACHUTING' || appState.state === 'FLYING_ROCKET') &&
         (appState.hasBootThrusters() ||
           appState.hasBackJetpack() ||
           appState.hasBambooCopter() ||
           appState.hasMiniWings() ||
           appState.hasLandingUmbrella());
 
-      if (!usePhysicsCoreAirPose) endFlightResponse();
+      if (!usePhysicsCoreAirPose) {
+        endFlightResponse();
+        stopNativeFlightCore();
+      }
       const pausedFrame =
         usePhysicsCoreAirPose
-            ? stepMicroDuckPhysicsCoreFlightPose(getFlightPoseInput(elapsed, delta))
+            ? (sampleNativeFlightPoseFrame(delta) ??
+                stepMicroDuckPhysicsCoreFlightPose(getFlightPoseInput(elapsed, delta)))
             : appState.hasBackJetpack() &&
                 (appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING')
               ? stepMicroDuckBackJetpackPose(elapsed, appState.thrusterThrottle, delta)
