@@ -368,9 +368,9 @@ import {
   triggerSpin,
   triggerStartSwimming,
   triggerStopSwimming,
-  isAirSwimActive,
-  stopAirSwim,
-  triggerAirSwim,
+  isDesktopFlightActive,
+  landDesktopFlight,
+  triggerDesktopFlight,
   triggerWindowSwing,
   triggerWindowPaperCrash,
   triggerHulkRageMode,
@@ -6928,14 +6928,14 @@ export function initUi() {
   }
   btnActFeed.addEventListener('click', () => triggerSpawnRandomFood(true));
   document.getElementById('btn-act-air-swim')?.addEventListener('click', () => {
-    if (isAirSwimActive()) {
-      stopAirSwim(true, true);
+    if (isDesktopFlightActive()) {
+      landDesktopFlight();
     } else {
       if (isRlArena3dActive()) {
         stopRlArena3d(false);
       }
       window.dispatchEvent(new CustomEvent('duck-close-anim-manager'));
-      triggerAirSwim(true, 11.5);
+      triggerDesktopFlight();
     }
   });
   document.getElementById('btn-act-head-avatar')?.addEventListener('click', () => {
@@ -10435,6 +10435,10 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
     }
     refreshMiniMirrorWindowsIfOpen();
 
+    const flightButton = document.getElementById('btn-act-air-swim');
+    const flightLabel = isDesktopFlightActive() ? 'Hạ cánh' : 'Bay chậm tự động';
+    if (flightButton && flightButton.textContent !== flightLabel) flightButton.textContent = flightLabel;
+
     // Đồng bộ nhãn nút Hồ bơi theo trạng thái thực tế
     if (btnActSwim) {
       const swimmingNow = isWaterPoolActive();
@@ -10656,8 +10660,7 @@ export function updateUiPosition(fromAnimLoop = false, delta = 1 / 60) {
         appState.state === 'JUMPING' ||
         appState.state === 'FLYING_ROCKET' ||
         appState.state === 'PARACHUTING' ||
-        appState.state === 'SWIMMING' ||
-        appState.state === 'AIR_SWIMMING';
+        appState.state === 'SWIMMING';
 
       if (!isActivelyMoving && appState.isBubbleVisible && bubbleDockW > 0) {
         sideSign = actualBubbleSide === 'left' ? 1 : -1;

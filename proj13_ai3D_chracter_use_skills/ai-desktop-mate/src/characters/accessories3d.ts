@@ -3421,7 +3421,6 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
   const isAirborneFlight =
     st === 'PARACHUTING' ||
     st === 'FLYING_ROCKET' ||
-    st === 'AIR_SWIMMING' ||
     st === 'JUMPING' ||
     st === 'FALLING';
   const isActiveGround = st === 'WALKING' || st === 'DANCING';
@@ -3684,7 +3683,7 @@ export function updateAccessoryAnimation(elapsed: number, delta: number) {
   if (bootThrusterFlameGroups.length > 0) {
     const thrustLevel = st === 'PARACHUTING' ? appState.drive.boots
       : st === 'FLYING_ROCKET' ? appState.thrusterThrottle
-      : st === 'AIR_SWIMMING' ? 0.68 : 0;
+      : 0;
 
     const flickerA = 0.86 + Math.sin(elapsed * 58.0) * 0.18 + Math.cos(elapsed * 37.0) * 0.1;
     const flickerB = 0.86 + Math.cos(elapsed * 64.0) * 0.18 + Math.sin(elapsed * 41.0) * 0.1;

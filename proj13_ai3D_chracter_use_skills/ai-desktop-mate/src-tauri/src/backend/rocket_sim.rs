@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use tauri::State;
+use tauri::{AppHandle, Manager, State};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -120,7 +120,28 @@ fn find_prebuilt_binary_in(root: &Path) -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn resolve_physics_binary_and_cwd() -> Result<(Option<PathBuf>, PathBuf), String> {
+fn packaged_physics(root: PathBuf) -> Result<(Option<PathBuf>, PathBuf), String> {
+    let binary = root.join(exe_file_name());
+    for file in [
+        binary.clone(),
+        root.join("character_microduck/config.toml"),
+        root.join("character_microduck/robot_groundcontact.xml"),
+        root.join("character_microduck/assets/leg.stl"),
+    ] {
+        if !file.is_file() {
+            return Err(format!("[PHYSICS CORE] Thiếu tệp trong bộ cài: {}", file.display()));
+        }
+    }
+    Ok((Some(binary), root))
+}
+
+fn resolve_physics_binary_and_cwd(app: &AppHandle) -> Result<(Option<PathBuf>, PathBuf), String> {
+    if !cfg!(debug_assertions) {
+        // Linux packages install resources under /usr/lib or inside the AppImage mount.
+        // Never execute an unrelated binary from the caller's working directory.
+        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
+        return packaged_physics(resources.join("physics_core_3d"));
+    }
     let roots = candidate_physics_roots();
 
     // Prefer a prebuilt binary in any discovered physics_core_3d root
@@ -144,7 +165,7 @@ fn resolve_physics_binary_and_cwd() -> Result<(Option<PathBuf>, PathBuf), String
 }
 
 #[cfg(target_os = "windows")]
-fn focus_process_window(target_pid: u32) -> bool {
+pub(super) fn focus_process_window(target_pid: u32) -> bool {
     use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
     use windows::Win32::UI::WindowsAndMessaging::{
         EnumWindows, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow, ShowWindow,
@@ -186,7 +207,7 @@ fn focus_process_window(target_pid: u32) -> bool {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn focus_process_window(_target_pid: u32) -> bool {
+pub(super) fn focus_process_window(_target_pid: u32) -> bool {
     false
 }
 
@@ -209,7 +230,7 @@ fn check_alive(guard: &mut Option<RunningRocketSim>) -> bool {
 }
 
 #[tauri::command]
-pub fn rocket_sim_status(state: State<'_, RocketSimState>) -> RocketSimStatus {
+pub fn rocket_sim_status(app: AppHandle, state: State<'_, RocketSimState>) -> RocketSimStatus {
     let mut guard = state
         .process
         .lock()
@@ -230,7 +251,12 @@ pub fn rocket_sim_status(state: State<'_, RocketSimState>) -> RocketSimStatus {
         }
     }
 
-    let resolved = resolve_physics_binary_and_cwd().ok();
+    let resolution = resolve_physics_binary_and_cwd(&app);
+    let message = match &resolution {
+        Ok(_) => "[PHYSICS CORE] Sẵn sàng mô phỏng.".to_string(),
+        Err(err) => err.clone(),
+    };
+    let resolved = resolution.ok();
     RocketSimStatus {
         running: false,
         pid: None,
@@ -239,12 +265,13 @@ pub fn rocket_sim_status(state: State<'_, RocketSimState>) -> RocketSimStatus {
             .as_ref()
             .and_then(|(b, _)| b.as_ref().map(|p| p.display().to_string())),
         working_dir: resolved.map(|(_, d)| d.display().to_string()),
-        message: "[PHYSICS CORE] San sang khoi chay Mo phong ten lua 3D.".to_string(),
+        message,
     }
 }
 
 #[tauri::command]
 pub fn rocket_sim_launch(
+    app: AppHandle,
     state: State<'_, RocketSimState>,
     preset: Option<String>,
 ) -> Result<RocketSimStatus, String> {
@@ -282,7 +309,7 @@ pub fn rocket_sim_launch(
         }
     }
 
-    let (bin_opt, working_dir) = resolve_physics_binary_and_cwd()?;
+    let (bin_opt, working_dir) = resolve_physics_binary_and_cwd(&app)?;
 
     let (mut cmd, display_bin) = if let Some(bin_path) = bin_opt {
         let mut c = Command::new(&bin_path);

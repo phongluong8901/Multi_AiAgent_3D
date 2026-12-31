@@ -625,8 +625,7 @@ function ensureRandomScheduler(): void {
         appState.state === 'DRAGGING' ||
         appState.state === 'PARACHUTING' ||
         appState.state === 'FLYING_ROCKET' ||
-        appState.state === 'SWIMMING' ||
-        appState.state === 'AIR_SWIMMING';
+        appState.state === 'SWIMMING';
       if (!busy) {
         triggerRandomOutfitCombo(false);
       } else {

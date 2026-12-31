@@ -15,6 +15,10 @@ ai-desktop-mate/node_modules
 ai-desktop-mate/dist
 ai-desktop-mate/data
 ai-desktop-mate/src-tauri/target
+ai-desktop-mate/src-tauri/target_*
+ai-desktop-mate/src-tauri/resources/physics_core_3d/multi_physics_core*
+physics_core_3d/target
+physics_core_3d/exports
 ai-desktop-mate/src-tauri/resources/python_embed
 **/__pycache__
 **/*.log

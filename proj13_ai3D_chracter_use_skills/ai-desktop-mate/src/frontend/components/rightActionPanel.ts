@@ -76,6 +76,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-rl-toggle-mode" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1">Real Physics RL: BẬT (MuJoCo)</button>
         <button id="btn-rl-slam-foraging" class="action-btn tone-emerald" type="button" data-search-tags="slam huan luyen tim do an">SLAM Huấn Luyện</button>
         <button id="btn-rl-rocket-sim" class="action-btn tone-amber anim-btn-bold" type="button" data-featured="1" data-search-tags="mo phong ten lua rocket physics core rapier bevy vit bay">Mô Phỏng Tên Lửa</button>
+        <button id="btn-rl-skyduck" class="action-btn tone-cyan anim-btn-bold" type="button" title="Mở trợ lý màn hình SkyDuck trên Windows" data-featured="1" data-search-tags="skyduck sky duck tro ly man hinh windows">SkyDuck</button>
       </div>
 
       <div class="anim-sub-label">Di chuyển &amp; Tư thế</div>
@@ -183,7 +184,7 @@ export const rightActionControlsInnerHtml = `
         <button id="btn-act-hulk" class="action-btn tone-emerald anim-btn-bold" type="button" data-featured="1" data-search-tags="hulk xanh khong lo gian du">Hóa HULK Khổng Lồ</button>
         <button id="btn-act-defend" class="action-btn tone-rose" type="button" data-featured="1" data-search-tags="bao ve lanh tho vu khi 3d chien dau ufo dau kiem">Bảo Vệ Lãnh Thổ</button>
         <button id="btn-act-swim" class="action-btn tone-cyan" type="button" data-featured="1" data-search-tags="ho boi 3d di boi ra xa">Hồ Bơi 3D &amp; Đi Bơi</button>
-        <button id="btn-act-air-swim" class="action-btn tone-cyan anim-btn-bold" type="button" data-featured="1" data-search-tags="vit boi khong trung dap chan bay luot swim air">Vịt Bơi Không Trung</button>
+        <button id="btn-act-air-swim" class="action-btn tone-cyan anim-btn-bold" type="button" data-featured="1" data-search-tags="bay cham ten lua chong chong flight">Bay chậm tự động</button>
         <button id="btn-act-blackhole" class="action-btn tone-violet" type="button" data-featured="1" data-search-tags="ho den vu tru dich chuyen">Hố Đen Vũ Trụ</button>
         <button id="btn-act-swing" class="action-btn tone-amber" type="button" data-search-tags="du cua so tay dai">Đu Cửa Sổ (Tay Dài)</button>
         <button id="btn-act-paper-crash" class="action-btn tone-cyan" type="button" data-search-tags="dam thung cua so">Đâm Thủng Cửa Sổ</button>

@@ -68,7 +68,6 @@ import {
   setRlHardwareMode,
   setRlPolicy,
   endFlightResponse,
-  stepMicroDuckAirSwimPose,
   stepMicroDuckBackJetpackPose,
   stepMicroDuckPhysicsCoreFlightPose,
   stepMicroDuckRl,
@@ -85,7 +84,6 @@ import {
   updateRlArena3d,
 } from '../core/rlArenaBridge';
 import { isWindowSwingActive } from '../physics/windowSwing';
-import { getAirSwimMotionHint } from '../core/airSwim';
 import { getAnimationRlOverlayCommand } from '../core/animationBinder';
 import { getMapDuckLayerSnapshot } from '../frontend/features/mapWorld/mapDuckBridge';
 
@@ -97,7 +95,6 @@ const NON_GROUND_RL_STATES = new Set([
   'JUMPING',
   'CLIMBING',
   'SWIMMING',
-  'AIR_SWIMMING',
   'PARACHUTING',
   'FLYING_ROCKET',
   'SWINGING_WINDOW',
@@ -1532,12 +1529,7 @@ export function animateBuiltinCharacter(elapsed: number, delta: number) {
 
       if (!usePhysicsCoreAirPose) endFlightResponse();
       const pausedFrame =
-        appState.state === 'AIR_SWIMMING'
-          ? (() => {
-              const hint = getAirSwimMotionHint();
-              return stepMicroDuckAirSwimPose(elapsed, hint.climbPitch, hint.rollBias);
-            })()
-          : usePhysicsCoreAirPose
+        usePhysicsCoreAirPose
             ? stepMicroDuckPhysicsCoreFlightPose(getFlightPoseInput(elapsed, delta))
             : appState.hasBackJetpack() &&
                 (appState.state === 'FLYING_ROCKET' || appState.state === 'JUMPING')

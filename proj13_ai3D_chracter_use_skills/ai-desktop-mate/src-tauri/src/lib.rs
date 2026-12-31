@@ -84,6 +84,7 @@ use crate::backend::mini_screen::{
     mini_screen_focus_window, mini_screen_list_windows, mini_screen_open_web,
     mini_screen_restore_all_stealth, mini_screen_set_stealth, MiniScreenState,
 };
+use crate::backend::skyduck::{skyduck_launch, SkyDuckState};
 use crate::backend::rocket_sim::{
     rocket_sim_launch, rocket_sim_status, rocket_sim_stop, RocketSimState,
 };
@@ -149,6 +150,7 @@ pub fn run() {
             app.manage(ToolForgeState::new());
             app.manage(MiniScreenState::new());
             app.manage(RocketSimState::new());
+            app.manage(SkyDuckState::default());
             let _ = crate::core::tray::setup_system_tray(app, hitbox_tray);
             if let Some(window) = app.get_webview_window("main") {
                 #[cfg(target_os = "linux")]
@@ -405,6 +407,7 @@ pub fn run() {
             storage_clean_category,
             storage_delete_file,
             storage_open_data_folder,
+            skyduck_launch,
             rocket_sim_launch,
             rocket_sim_status,
             rocket_sim_stop

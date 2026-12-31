@@ -10,8 +10,7 @@ import { CLIP_CATALOG, playClip } from '../../core/animationBinder';
 import { isFloatingHeadButtonVisible, toggleFloatingHeadButton } from './headAvatarStudioUi';
 import { triggerRandomOutfitCombo } from './accessoriesModalUi';
 import { toggleAllLiveWebEggsVisibility } from './liveWebEggUi';
-import { triggerAirSwim } from '../../core/airSwim';
-import { triggerClimbWindow } from '../../physics/physics';
+import { triggerDesktopFlight, triggerClimbWindow } from '../../physics/physics';
 
 export type CommandCategory = 'tool' | 'accessory' | 'action' | 'anim';
 
@@ -257,6 +256,13 @@ function buildPaletteEntries(): PaletteEntry[] {
       keywords: 'mo phong ten lua rocket physics core rapier bevy vit bay jetpack cfd sph',
     },
     {
+      id: 'tool:skyduck',
+      btnId: 'dock-btn-skyduck',
+      title: 'SkyDuck',
+      subtitle: 'Mở trợ lý màn hình SkyDuck trên Windows',
+      keywords: 'skyduck sky duck tro ly man hinh windows',
+    },
+    {
       id: 'tool:tarot',
       btnId: 'dock-btn-tarot',
       title: 'Bói Tarot & Tử Vi',
@@ -319,12 +325,12 @@ function buildPaletteEntries(): PaletteEntry[] {
     },
     {
       id: 'act:air-swim',
-      title: 'Vịt Bơi Không Trung (Air Swim 3D)',
-      subtitle: 'Vịt đạp chân bơi lượn giữa màn hình kèm vòng gợn sóng khí',
+      title: 'Bay chậm tự động',
+      subtitle: 'Bay bằng chong chóng hoặc bốn tên lửa rồi hạ cánh',
       category: 'action',
-      keywords: 'boi khong trung air swim dap chan bay luon',
+      keywords: 'bay cham ten lua chong chong flight',
       run: () => {
-        triggerAirSwim(true);
+        triggerDesktopFlight(true);
       },
     },
     {

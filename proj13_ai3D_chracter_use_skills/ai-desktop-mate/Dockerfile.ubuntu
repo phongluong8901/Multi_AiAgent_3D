@@ -1,7 +1,7 @@
 # Reproducible Ubuntu 24.04 builder for Duck ai Manager (.deb)
 # Run from workspace root (d:\A_Self_Proj\learn_mlflow\proj13_ai3D_chracter_use_skills):
 #   docker build -f ai-desktop-mate/Dockerfile.ubuntu -o type=local,dest=ai-desktop-mate/src-tauri/target/release/bundle/deb .
-FROM ubuntu:24.04 AS builder
+FROM ubuntu:24.04 AS toolchain
 
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -17,6 +17,11 @@ RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
 ENV PATH="/root/.cargo/bin:${PATH}"
 
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libvulkan1 libegl1 \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM toolchain AS builder
 WORKDIR /workspace
 COPY ai-desktop-mate/package.json ai-desktop-mate/package-lock.json ./ai-desktop-mate/
 WORKDIR /workspace/ai-desktop-mate
@@ -25,10 +30,12 @@ RUN npm ci || npm install
 WORKDIR /workspace
 COPY skills ./skills
 COPY mcp-tools ./mcp-tools
+COPY physics_core_3d ./physics_core_3d
 COPY ai-desktop-mate ./ai-desktop-mate
 
 WORKDIR /workspace/ai-desktop-mate
 RUN npx tauri build --config src-tauri/tauri.linux.conf.json --bundles deb
+RUN bash scripts/check_physics_deb.sh src-tauri/target/release/bundle/deb/*.deb
 
 FROM scratch AS export
 COPY --from=builder /workspace/ai-desktop-mate/src-tauri/target/release/bundle/deb/*.deb /

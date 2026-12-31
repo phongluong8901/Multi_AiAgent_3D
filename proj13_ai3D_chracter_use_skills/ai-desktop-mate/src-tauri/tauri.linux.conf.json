@@ -8,6 +8,12 @@
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",
           "libayatana-appindicator3-1",
+          "libasound2t64 | libasound2",
+          "libudev1",
+          "libx11-6",
+          "libxkbcommon0",
+          "libvulkan1",
+          "libegl1",
           "python3"
         ],
         "section": "utility",
@@ -18,6 +24,8 @@
       }
     },
     "resources": {
+      "resources/physics_core_3d": "physics_core_3d",
+      "../../physics_core_3d/character_microduck": "physics_core_3d/character_microduck",
       "../../skills": "skills",
       "../../mcp-tools/mcp_servers.json": "mcp-tools/mcp_servers.json",
       "../../mcp-tools/servers/browser/*.py": "mcp-tools/servers/browser/",

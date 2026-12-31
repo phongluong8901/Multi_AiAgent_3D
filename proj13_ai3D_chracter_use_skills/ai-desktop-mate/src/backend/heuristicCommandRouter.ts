@@ -39,8 +39,8 @@ import {
   triggerSpin,
   triggerStartSwimming,
   triggerStopSwimming,
-  triggerAirSwim,
-  stopAirSwim,
+  triggerDesktopFlight,
+  landDesktopFlight,
   triggerWindowPaperCrash,
   triggerWindowSwing,
 } from '../physics/physics';
@@ -609,6 +609,13 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       return true;
     }
     if (
+      lower.includes('hạ cánh') || lower.includes('dừng bay') || lower.includes('ha canh')
+    ) {
+      landDesktopFlight();
+      return true;
+    }
+    if (
+      lower.includes('bay chậm') || lower.includes('bay cham') || lower.includes('cất cánh') ||
       lower.includes('bơi không trung') ||
       lower.includes('boi khong trung') ||
       lower.includes('vịt bơi') ||
@@ -617,9 +624,9 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
       lower.includes('dap chan bay') ||
       lower.includes('air swim')
     ) {
-      deps.recordLearnedCommand('Vịt Bơi Không Trung');
-      triggerAirSwim(true, 11.5);
-      deps.pushChatHistory('assistant', 'MicroDuck đã cất cánh nằm ngang, đạp hai chân bơi lượn giữa không trung.');
+      deps.recordLearnedCommand('Bay chậm tự động');
+      const started = triggerDesktopFlight(true);
+      deps.pushChatHistory('assistant', started ? 'MicroDuck đang bay chậm.' : 'Chưa thể cất cánh. Kiểm tra trạng thái, pin và nhiên liệu.');
       return true;
     }
     if (
@@ -652,8 +659,7 @@ export function createHeuristicCommandRouter(deps: HeuristicCommandRouterDeps) {
     ) {
       deps.recordLearnedCommand('Lên bờ dừng bơi');
       triggerStopSwimming(true);
-      stopAirSwim(false, true);
-      deps.pushChatHistory('assistant', 'MicroDuck đã dừng bơi và hạ cánh an toàn.');
+      deps.pushChatHistory('assistant', 'MicroDuck đã dừng bơi.');
       return true;
     }
     if (

@@ -948,7 +948,6 @@ function ensureAnimRandomScheduler(): void {
           appState.state === 'PARACHUTING' ||
           appState.state === 'FLYING_ROCKET' ||
           appState.state === 'SWIMMING' ||
-          appState.state === 'AIR_SWIMMING' ||
           appState.state === 'SLEEP');
       if (busy) {
         animRandomNextAtMs = now + 5000;

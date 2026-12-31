@@ -331,23 +331,6 @@ export function animateMicroDuck(elapsed: number, delta: number, lerpRate: numbe
       wingFlapL = -0.45 - Math.sin(elapsed * 5.5) * 0.15;
       wingFlapR = 0.45 + Math.sin(elapsed * 5.5) * 0.15;
       tailWagY = paddle * 0.22;
-    } else if (appState.state === 'AIR_SWIMMING') {
-      const kickL = Math.sin(elapsed * 12.6);
-      const kickR = -kickL;
-      const rollWave = Math.sin(elapsed * 4.8);
-      rigHips.position.y = THREE.MathUtils.lerp(rigHips.position.y, 64 + Math.sin(elapsed * 4.4) * 5.5, lerpRate);
-      lerpRot(rigTorso, 'x', 0.74 + Math.sin(elapsed * 4.4) * 0.06, lerpRate);
-      lerpRot(rigTorso, 'z', rollWave * 0.13, lerpRate);
-      lerpRot(rigLeftLeg, 'x', 0.84 + kickL * 0.48, lerpRate);
-      lerpRot(rigRightLeg, 'x', 0.84 + kickR * 0.48, lerpRate);
-      lerpRot(rigLeftLeg, 'z', -0.14 - Math.max(0, kickL) * 0.1, lerpRate);
-      lerpRot(rigRightLeg, 'z', 0.14 + Math.max(0, kickR) * 0.1, lerpRate);
-      lerpRot(rigLeftShin, 'x', -1.05 + Math.sin(elapsed * 12.6 - 0.7) * 0.42, lerpRate);
-      lerpRot(rigRightShin, 'x', -1.05 + Math.sin(elapsed * 12.6 + Math.PI - 0.7) * 0.42, lerpRate);
-      targetNeckPitch = -0.52 + Math.sin(elapsed * 4.4) * 0.06;
-      wingFlapL = -0.68 - Math.sin(elapsed * 7.2) * 0.24;
-      wingFlapR = 0.68 + Math.sin(elapsed * 7.2) * 0.24;
-      tailWagY = kickL * 0.28;
     } else if (appState.state === 'SWINGING_WINDOW') {
       const kick = Math.sin(elapsed * 11);
       rigHips.position.y = THREE.MathUtils.lerp(rigHips.position.y, 64, lerpRate);
@@ -435,10 +418,9 @@ export function animateMicroDuck(elapsed: number, delta: number, lerpRate: numbe
       targetNeckPitch = -0.34 + Math.sin(elapsed * 8) * 0.05;
     }
 
-    if ((appState.state === 'SWIMMING' || appState.state === 'AIR_SWIMMING') && duckNodes.feet.length === 2) {
-      const freq = appState.state === 'AIR_SWIMMING' ? 12.6 : 11;
-      const paddle = Math.sin(elapsed * freq - (appState.state === 'AIR_SWIMMING' ? 1.1 : 0));
-      const amp = appState.state === 'AIR_SWIMMING' ? 0.42 : 0.28;
+    if ((appState.state === 'SWIMMING') && duckNodes.feet.length === 2) {
+      const paddle = Math.sin(elapsed * 11);
+      const amp = 0.28;
       duckNodes.feet[0].rotation.x = 0.44 + paddle * amp;
       duckNodes.feet[1].rotation.x = 0.44 - paddle * amp;
     } else if (duckNodes.feet.length === 2 && rigLeftLeg && rigLeftShin && rigRightLeg && rigRightShin) {
@@ -655,7 +637,7 @@ export function animateMicroDuck(elapsed: number, delta: number, lerpRate: numbe
       ringColor = 0x38bdf8;
     } else if (appState.state === 'FLYING_ROCKET') {
       ringColor = 0xf97316;
-    } else if (appState.state === 'SWIMMING' || appState.state === 'AIR_SWIMMING') {
+    } else if (appState.state === 'SWIMMING') {
       ringColor = Math.sin(elapsed * 5.5) > 0 ? 0x06b6d4 : 0x38bdf8;
     } else if (appState.state === 'SLEEP') {
       ringColor = 0x1e293b; // Powered down slate

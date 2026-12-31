@@ -119,6 +119,23 @@ export function initRocketSimUi(speakMessage: (msg: string) => void): void {
     void launchRocketSim('microduck-jetpack');
   });
 
+  const skyDuckButtons = document.querySelectorAll<HTMLButtonElement>('#dock-btn-skyduck, #btn-rl-skyduck');
+  const launchSkyDuck = async () => {
+    if (!isTauriRuntime()) {
+      speakRef?.('SkyDuck cần ứng dụng desktop trên Windows.');
+      return;
+    }
+    skyDuckButtons.forEach(button => { button.disabled = true; });
+    try {
+      speakRef?.(await invoke<string>('skyduck_launch'));
+    } catch (error) {
+      speakRef?.('Không thể mở SkyDuck. ' + String(error));
+    } finally {
+      skyDuckButtons.forEach(button => { button.disabled = false; });
+    }
+  };
+  skyDuckButtons.forEach(button => button.addEventListener('click', launchSkyDuck));
+
   window.addEventListener('duck-open-rocket-sim', (evt: Event) => {
     const detail = (evt as CustomEvent<{ preset?: string }>).detail;
     void launchRocketSim(detail?.preset || 'microduck-jetpack');

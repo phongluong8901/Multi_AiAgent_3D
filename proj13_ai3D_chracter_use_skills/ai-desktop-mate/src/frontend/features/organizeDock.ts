@@ -90,6 +90,13 @@ export const DOCK_ITEMS_CATALOG: ReadonlyArray<DockItemMeta> = [
     defaultPlacement: 'right',
   },
   {
+    id: 'skyduck',
+    label: 'SkyDuck',
+    shortCaption: 'SkyDuck',
+    tooltip: 'SkyDuck — Trợ lý màn hình',
+    defaultPlacement: 'right',
+  },
+  {
     id: 'edge-peek',
     label: 'Nép mép màn hình',
     shortCaption: 'Nép mép',
@@ -296,10 +303,21 @@ export function sanitizeDockLayoutConfig(raw?: Partial<DockLayoutConfig> | null)
       }
     }
   }
+  const addSkyDuck = !seen.has('skyduck') && !isValidPlacement(raw?.placements?.skyduck);
   for (const item of DOCK_ITEMS_CATALOG) {
     if (!seen.has(item.id)) {
       seen.add(item.id);
       order.push(item.id);
+    }
+  }
+
+  // Older layouts append new buttons at the end. Keep the existing order around the rocket.
+  if (addSkyDuck) {
+    const side = placements['rocket-sim'];
+    if (side === 'left' || side === 'right') {
+      placements.skyduck = side;
+      order.splice(order.indexOf('skyduck'), 1);
+      order.splice(order.indexOf('rocket-sim') + 1, 0, 'skyduck');
     }
   }
 

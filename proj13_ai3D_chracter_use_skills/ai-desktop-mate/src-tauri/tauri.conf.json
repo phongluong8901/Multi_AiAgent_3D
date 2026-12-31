@@ -6,7 +6,7 @@
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "npm run build:physics-core && npm run build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -37,6 +37,8 @@
       }
     },
     "resources": {
+      "resources/physics_core_3d": "physics_core_3d",
+      "../../physics_core_3d/character_microduck": "physics_core_3d/character_microduck",
       "../../skills": "skills",
       "../../mcp-tools/mcp_servers.json": "mcp-tools/mcp_servers.json",
       "../../mcp-tools/servers/browser/*.py": "mcp-tools/servers/browser/",

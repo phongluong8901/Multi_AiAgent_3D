@@ -8,7 +8,7 @@ cd "${APP_DIR}"
 
 echo "[BUILD-UBUNTU] Checking required GTK3 / WebKitGTK 4.1 development libraries..."
 MISSING_PKGS=()
-for pkg in libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf; do
+for pkg in libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf libasound2-dev libudev-dev libx11-dev libxkbcommon-dev libvulkan1 libegl1; do
   if ! dpkg -s "${pkg}" >/dev/null 2>&1; then
     MISSING_PKGS+=("${pkg}")
   fi
@@ -26,11 +26,9 @@ if [ ! -d node_modules ]; then
   npm ci || npm install
 fi
 
-echo "[BUILD-UBUNTU] Building frontend bundle (dist/)..."
-npm run build
-
 echo "[BUILD-UBUNTU] Building Ubuntu .deb package (with native GTK3/Cairo click-through & drag fix)..."
 npx tauri build --config src-tauri/tauri.linux.conf.json --bundles deb
+bash scripts/check_physics_deb.sh src-tauri/target/release/bundle/deb/*.deb
 
 echo "[BUILD-UBUNTU] Building Ubuntu .AppImage package (optional)..."
 if npx tauri build --config src-tauri/tauri.linux.conf.json --bundles appimage; then

@@ -1,5 +1,13 @@
 import { chatIcon } from './chatVisuals';
 
+const headAvatarIcon = `
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="9.5"></circle>
+    <circle cx="11" cy="10" r="2.2"></circle>
+    <path d="M7.5 15.2h9"></path>
+    <path d="M9.5 17.5h5"></path>
+  </svg>`;
+
 export const speechBubbleHtml = `
   <!-- CỤM THOẠI & CHAT GỌN DUCK AI MATE -->
   <div id="speech-bubble" class="glass-panel duck-speech-balloon">
@@ -437,6 +445,9 @@ export const speechBubbleHtml = `
           <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"></path>
         </svg>
       </button>
+      <button id="dock-btn-skyduck" class="dock-btn" type="button" title="SkyDuck" aria-label="SkyDuck">
+        ${headAvatarIcon}
+      </button>
       <button id="dock-btn-live-web" class="dock-btn" type="button" title="Live Web Studio — Tạo Nhanh &amp; Quản Lý Web App Độc Lập">
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <rect x="3" y="3" width="18" height="18" rx="3"></rect>
@@ -555,12 +566,7 @@ export const speechBubbleHtml = `
         <span id="dock-cal-alarm-dot" class="dock-cal-alarm-dot" style="display: none;"></span>
       </button>
       <button id="dock-btn-head-avatar" class="dock-btn dock-btn-head-avatar" type="button" title="Đầu Vịt Tròn 3D · Lip-Sync, Biểu Cảm &amp; Xuất Button App">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="9.5"></circle>
-          <circle cx="11" cy="10" r="2.2"></circle>
-          <path d="M7.5 15.2h9"></path>
-          <path d="M9.5 17.5h5"></path>
-        </svg>
+        ${headAvatarIcon}
       </button>
     </div>
   </div>

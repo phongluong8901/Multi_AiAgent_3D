@@ -74,6 +74,7 @@ body #speech-bubble .bubble-thinking-bar .thinking-label {color:inherit}
 body #companion-dock.is-expanded {border-radius:26px;padding:6px 8px;gap:6px}
 body #companion-dock.is-expanded .dock-wing {gap:4px}
 body #companion-dock.is-expanded .dock-btn {color:#293549;border-radius:50%;width:35px;height:35px}
+body #companion-dock.is-expanded #dock-btn-skyduck svg {color:#1166d5;width:21px;height:21px}
 body #companion-dock.is-expanded .dock-btn:hover {background:#ffffffc2;color:#1166d5;transform:translateY(-2px);box-shadow:0 3px 9px #23345d1f}
 body #companion-dock.is-expanded .dock-btn.active,
 body #companion-dock.is-expanded .dock-btn[aria-controls][aria-expanded=true] {background:#ffffffcd;color:var(--mate-blue);box-shadow:0 2px 5px #263e6917,inset 0 1px 0 white}

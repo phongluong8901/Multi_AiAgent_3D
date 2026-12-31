@@ -314,7 +314,9 @@ pub fn orbit_camera_system(
         return;
     };
 
-    let egui_ctx = contexts.ctx_mut();
+    let Some(egui_ctx) = contexts.try_ctx_mut() else {
+        return;
+    };
 
     // Dong bo place_mode_active voi mouse_tool
     sim.place_mode_active = sim.mouse_tool == MouseTool::PlaceBlock;
@@ -458,13 +460,16 @@ pub fn orbit_camera_system(
                     _ => 0.0,
                 };
                 sim.world.duck.cmd_turn = (key_turn + sim.duck_ui_cmd_turn).clamp(-1.0, 1.0);
+                if sim.duck_mode == DuckControlMode::OnnxWalk {
+                    sim.onnx_walk_input(key_fwd, key_turn);
+                }
                 let eff_alt = match (up, dn) {
                     (true, false) => 1.0,
                     (false, true) => -1.0,
                     _ => 0.0,
                 } + sim.duck_ui_cmd_alt;
                 // Nhan phim U khi dang dung tren san -> cat canh muot sang che do bay treo PID!
-                if up && sim.duck_mode == DuckControlMode::BalanceStand {
+                if up && matches!(sim.duck_mode, DuckControlMode::BalanceStand | DuckControlMode::OnnxWalk) {
                     let xz = sim
                         .world
                         .duck

@@ -7,18 +7,18 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "build:physics-core": "cargo build --release --manifest-path ../physics_core_3d/Cargo.toml",
+    "build:physics-core": "node scripts/prepare_physics_core.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "tauri:dev:stable": "tauri dev --no-watch",
     "test:live-web": "node scripts/test_live_web_gate.mjs",
     "test:chat": "node scripts/test_chat.mjs",
     "test:dist": "node scripts/test_dist_bundle.mjs",
-    "test:dynamics": "node scripts/test_dynamics.mjs",
+    "test:dynamics": "node scripts/test_dynamics.mjs && node scripts/test_slow_flight.mjs && node scripts/test_flight_response.mjs",
     "test:english": "node scripts/test_english.mjs",
     "test:math": "node scripts/test_math.cjs",
     "verify:release": "npm run build && npm run test:chat && npm run test:english && npm run test:dynamics && npm run test:math && npm run test:live-web && npm run test:dist",
-    "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis",
+    "build:nsis": "npm run verify:release && npm run tauri -- build --bundles nsis && node scripts/check_physics_nsis.mjs",
     "build:ubuntu": "bash scripts/build_ubuntu.sh"
   },
   "dependencies": {

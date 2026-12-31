@@ -687,6 +687,7 @@ pub struct SimState {
     pub duck_head_pitch_deg: f32,
     pub duck_head_roll_deg: f32,
     /// Lenh giu nut tu Bo dieu khien RC tren man hinh (cong hop voi ban phim WASD/U-J/Q-E)
+    pub duck_walk_until: f32,
     pub duck_ui_cmd_fwd: f32,
     pub duck_ui_cmd_right: f32,
     pub duck_ui_cmd_turn: f32,
@@ -930,6 +931,7 @@ impl SimState {
             duck_head_yaw_deg: 0.0,
             duck_head_pitch_deg: 0.0,
             duck_head_roll_deg: 0.0,
+            duck_walk_until: 0.0,
             duck_ui_cmd_fwd: 0.0,
             duck_ui_cmd_right: 0.0,
             duck_ui_cmd_turn: 0.0,
@@ -997,6 +999,33 @@ impl SimState {
         };
         state.reset();
         state
+    }
+
+    pub fn start_onnx_walk(&mut self) {
+        self.duck_mode = DuckControlMode::OnnxWalk;
+        self.world.duck.mode = self.duck_mode;
+        self.duck_manual_boot = 0.0;
+        self.duck_manual_back = 0.0;
+        self.duck_manual_bamboo = 0.0;
+        self.world.duck.manual_boot_throttle = 0.0;
+        self.world.duck.manual_back_throttle = 0.0;
+        self.world.duck.manual_bamboo_throttle = 0.0;
+        self.selected_object = SelectedObject::MicroDuck;
+        self.is_running = true;
+        self.duck_walk_until = self.world.time + 2.0;
+        self.world.duck.cmd_forward = 1.0;
+        self.world.duck.cmd_right = 0.0;
+        self.world.duck.cmd_turn = 0.0;
+    }
+
+    pub fn onnx_walk_input(&mut self, forward: f32, turn: f32) {
+        let fwd = (forward + self.duck_ui_cmd_fwd).clamp(-1.0, 1.0);
+        let yaw = (turn + self.duck_ui_cmd_turn).clamp(-1.0, 1.0);
+        if fwd != 0.0 || yaw != 0.0 || self.world.time >= self.duck_walk_until {
+            self.duck_walk_until = 0.0;
+        }
+        self.world.duck.cmd_forward = if self.duck_walk_until > 0.0 { 1.0 } else { fwd };
+        self.world.duck.cmd_turn = yaw;
     }
 
     /// Nap cau hinh chuan cho tung bai toan vat ly chi voi 1 click
@@ -2033,6 +2062,7 @@ impl SimState {
     }
 
     pub fn reset(&mut self) {
+        self.duck_walk_until = 0.0;
         let env = self.build_env();
         let saved_room = self.world.room.clone();
         let saved_thermo = self.world.thermo.clone();
@@ -2934,4 +2964,37 @@ impl SimState {
         self.world.seed_cfd_for_scene();
         self.io_status_msg = format!("[SUCCESS] Da nap phong tu {}", path.display());
     }
+}
+
+#[test]
+fn onnx_walk_in_jetpack_scene() {
+    let mut sim = SimState::new();
+    sim.apply_experiment(ExperimentPreset::MicroDuckJetpack);
+    assert!(!sim.is_running);
+    assert!(sim.duck_cfg.boot_enabled && sim.duck_cfg.back_enabled);
+    let handle = sim.world.duck.handle.unwrap();
+    let start = sim.world.bodies[handle].translation().x;
+    sim.start_onnx_walk();
+    assert!(sim.is_running);
+    for _ in 0..155 {
+        sim.sync_live_params();
+        sim.onnx_walk_input(0., 0.);
+        sim.world.begin_render_frame();
+        for _ in 0..8 {
+            sim.world.step();
+            assert!(!sim.world.duck.is_fallen);
+        }
+    }
+    let distance = sim.world.bodies[handle].translation().x - start;
+    eprintln!("Jetpack ONNX demo: {distance:.3} m, wind {:.1} m/s", sim.wind_speed);
+    assert!(distance > 0.05);
+    assert_eq!(sim.world.duck.cmd_forward, 0.);
+    sim.start_onnx_walk();
+    sim.onnx_walk_input(-1., 0.);
+    assert_eq!(sim.world.duck.cmd_forward, -1.);
+    sim.onnx_walk_input(0., 0.);
+    assert_eq!(sim.world.duck.cmd_forward, 0.);
+    sim.duck_ui_cmd_turn = 1.;
+    sim.onnx_walk_input(0., 0.);
+    assert_eq!(sim.world.duck.cmd_turn, 1.);
 }

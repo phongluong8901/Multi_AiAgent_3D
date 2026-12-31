@@ -86,7 +86,6 @@ export type CharacterState =
   | 'FLYING_ROCKET'
   | 'FISHING'
   | 'SWIMMING'
-  | 'AIR_SWIMMING'
   | 'SWINGING_WINDOW'
   | 'BUTT_PLANT'
   | 'SLEEP';
@@ -576,7 +575,7 @@ export const AUTO_BEHAVIOR_CATALOG: AutoBehaviorMeta[] = [
   { key: 'window_swing', label: 'Đu Cửa Sổ (Tay dài & Dập mông)', group: 'action', defaultEnabled: true },
   { key: 'window_push_resize', label: 'Đẩy & Co giãn cửa sổ', group: 'action', defaultEnabled: true },
   { key: 'swim_pool', label: 'Hồ Bơi 3D & Đi Bơi Ra Xa', group: 'action', defaultEnabled: true },
-  { key: 'air_swim', label: 'Vịt Bơi Không Trung (Đạp Chân Lướt)', group: 'action', defaultEnabled: true },
+  { key: 'air_swim', label: 'Bay chậm tự động', group: 'action', defaultEnabled: true },
   { key: 'territory_defense', label: 'Bảo Vệ Lãnh Thổ (Random Vũ Khí / UFO)', group: 'action', defaultEnabled: true },
   { key: 'beat_dance', label: 'Nhảy theo nhạc & Cổ vũ gõ phím', group: 'action', defaultEnabled: true },
   { key: 'drag_desktop_icon', label: 'Kéo Icon Desktop đi dạo', group: 'action', defaultEnabled: false },

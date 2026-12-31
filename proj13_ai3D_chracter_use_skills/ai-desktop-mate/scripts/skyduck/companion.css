@@ -1,0 +1,101 @@
+/* The eight frames in each row come from CircularHeadAvatarController. */
+.duck-face {
+  flex: none;
+  display: block;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 45% 35%, #406371, #132d39 76%);
+  box-shadow: 0 0 0 1px #78dbca99, 0 0 0 4px #102029, inset 0 0 12px #72dcca25;
+  position: relative;
+}
+.duck-face.live-portrait::before {display: none}
+.duck-face canvas {
+  position: absolute;
+  width: 134%;
+  height: 134%;
+  inset: -17%;
+  pointer-events: none;
+  border-radius: 50%;
+}
+.duck-face:not(.live-portrait) canvas {display: none}
+.busy .duck-face {box-shadow: 0 0 0 2px #8fc6fc, 0 0 12px #609ee866}
+.duck-face[data-state="talk"] {box-shadow: 0 0 0 2px #7be8cf, 0 0 14px #4aded580}
+.duck-face[data-state="waiting"] {box-shadow: 0 0 0 2px #f3c680}
+.duck-face::before {
+  content: "";
+  position: absolute;
+  inset: -16%;
+  background: url("__DUCK_expressions__") 0 center / 800% 100% no-repeat;
+}
+.duck-face::after {
+  content: "";
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #14252e;
+  border-radius: 50%;
+  background: var(--status-color);
+}
+#duckSupport {
+  /* Grow left into the transparent window margin, preserving the input width. */
+  margin: -16px 0 -16px -32px;
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  border-radius: 50%;
+}
+#duckSupport:focus-visible {outline: 2px solid #8cd9ff; outline-offset: 2px}
+#duckSupport:hover .duck-face::before, .focused .duck-face::before {background-position-x: 71.42857%}
+.root {padding-block: 12px 0; gap: 2px}
+.hud-pill {padding-left: 7px; border-color: #344b5c; background: linear-gradient(100deg,#152e35,#131f2e 55%,#111c2a)}
+.hud-pill + .telemetry {max-width: calc(100% - 145px)}
+.hud-pill .drag-handle {gap: 9px}
+/* The expanded toolbar already takes the whole window. Recover the other
+   20px from four outer gaps and eight spaces between controls. */
+.hud-pill.advanced #duckSupport {margin-left: -12px}
+.hud-pill.advanced {gap: 5px}
+.hud-pill.advanced .controls {gap: 2px}
+/* Let the portrait span the heading and the tab strip, keeping chat height. */
+.dialog-head .head-left {height: 27px; gap: 8px; padding-left: 65px}
+.dialog-head .duck-face {width: 54px; height: 54px; position: absolute; top: 12px; left: 14px}
+.dialog-card .views {padding-left: 64px; gap: 16px}
+.dialog-card .head-actions {gap: 4px}
+.dialog-card .head-actions button {height: 26px; border-radius: 9px}
+.dialog-card .copy-log-btn {width: 26px; padding: 0; justify-content: center}
+.dialog-card .copy-log-btn svg {width: 14px; height: 14px}
+.dialog-card #copyLabel {position:absolute; width:1px; height:1px; overflow:hidden; clip-path: inset(50%)}
+.dialog-card {background:linear-gradient(125deg,#152c35 0,#131f2e 36%,#101924 100%)}
+.busy .duck-face::before {background-position-x: 100%; animation: duckTilt 1.7s ease-in-out infinite}
+.paused .duck-face::before, .duck-face[data-state="waiting"]::before {animation: none; background-position-x: 42.85714%}
+.duck-face[data-state="done"]::before {background-position-x: 28.57143%}
+.duck-face[data-state="error"]::before {background-position-x: 57.14286%; animation: none}
+.duck-face[data-state="talk"]::before {
+  background-image: url("__DUCK_speech__");
+  animation: duckTalk .62s steps(8, end) infinite;
+}
+@keyframes duckTalk {from {background-position-x: 0} to {background-position-x: 114.28571%}}
+@keyframes duckTilt {50% {transform: rotate(-6deg) translateY(-1px)}}
+#emptyHint {padding: 0 3px; margin: auto 0}
+#emptyHint strong {display: block; color: #e6eff7; font-size: 14px; margin-bottom: 6px}
+.duck-suggestions {display: flex; flex-wrap: wrap; gap: 6px; justify-content: center}
+.duck-suggestions button {
+  padding: 7px 10px;
+  font: 500 12px "Segoe UI", sans-serif;
+  color: #adf2df;
+  background: #163337;
+  border: 1px solid #32605c;
+  border-radius: 12px;
+  cursor: pointer;
+}
+.duck-suggestions button:hover {background: #21484b}
+@media (max-height: 215px) {
+  .dialog-head {padding-block: 8px 5px}
+  .chat-list:has(#emptyHint:only-child) {padding-block: 2px 6px}
+}
+@media (prefers-reduced-motion: reduce) {
+  .duck-face::before {animation: none !important}
+}

@@ -10,6 +10,9 @@ rayon = "1.12" # Tăng tốc đa luồng cho bộ giải chất lỏng SPH
 bevy = "0.14"
 bevy_egui = "0.29"
 
+[build-dependencies]
+prost = { version = "0.13.5", default-features = false, features = ["std"] }
+
 [profile.dev.package.rapier3d]
 opt-level = 3
 

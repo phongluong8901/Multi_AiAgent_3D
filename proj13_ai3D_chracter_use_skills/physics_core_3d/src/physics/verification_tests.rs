@@ -2612,3 +2612,64 @@ fn test_sandbox_spring_damper_hooke_force_and_break_tension() {
         "Spring must snap when tension exceeds max_tension_n!"
     );
 }
+
+#[test]
+fn test_onnx_walk() {
+    use crate::physics::robotics::duck_loader::{load_microduck_cad_assembly, MicroDuckConfig};
+    use crate::physics::robotics::duck_rocket::{DuckControlMode, MicroDuckRocket};
+
+    let (mut cfg, _) = MicroDuckConfig::load_default();
+    cfg.boot_enabled = true;
+    cfg.back_enabled = true;
+    cfg.bamboo_enabled = false;
+    cfg.wings_enabled = false;
+    cfg.spawn_y_m = 0.138;
+    cfg.target_y_m = 1.0;
+    let asm = load_microduck_cad_assembly(&cfg).expect("CAD assembly");
+
+    let env = Environment::earth_with_wind(0.0, 0.0);
+    let mut core = PhysicsCore::new(env, 0.002, MapPreset::FlatGround);
+    core.soft_body.enabled = false;
+    core.wheel.enabled = false;
+    core.rocket.enabled = false;
+    core.drone.enabled = false;
+    core.cfd.enabled = false;
+    core.add_ground_and_map(1.2, 0.02);
+
+    core.duck = MicroDuckRocket::from_config(cfg.clone(), Some(&asm), true);
+    core.duck.mode = DuckControlMode::OnnxWalk;
+    core.duck.spawn_in_world(
+        &mut core.bodies,
+        &mut core.colliders,
+        &mut core.multibody_joints,
+        1.2,
+    );
+
+    let handle = core.duck.handle.unwrap();
+    let run = |core: &mut PhysicsCore, steps, forward, turn| {
+        core.duck.cmd_forward = forward;
+        core.duck.cmd_turn = turn;
+        for _ in 0..steps {
+            core.step();
+            assert!(!core.duck.is_fallen);
+            assert!(core.duck.joints.iter().all(|j| j.angle_rad.is_finite()));
+        }
+        *core.bodies[handle].translation()
+    };
+    let start = run(&mut core, 500, 0., 0.);
+    let forward = run(&mut core, 1000, 1., 0.);
+    let stop = run(&mut core, 500, 0., 0.);
+    let back = run(&mut core, 1000, -1., 0.);
+    run(&mut core, 250, 0., 0.);
+    let yaw = core.duck.yaw_deg;
+    run(&mut core, 750, 0., 1.);
+    let turn = core.duck.yaw_deg - yaw;
+    run(&mut core, 250, 0., 0.);
+    core.duck.mode = DuckControlMode::JetpackFlight;
+    let air = run(&mut core, 750, 0., 0.);
+    assert!(forward.x - start.x > 0.06);
+    assert!((stop - forward).norm() < 0.06);
+    assert!(back.x < stop.x - 0.02);
+    assert!(turn > 5.);
+    assert!(air.y > 0.25);
+}

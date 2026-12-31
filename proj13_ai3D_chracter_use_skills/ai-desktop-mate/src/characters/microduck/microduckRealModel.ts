@@ -847,7 +847,7 @@ export function updateRealMicroDuckVisuals(
     let targetRingHex = 0xf59e0b;
     if (appState.isChatting) {
       targetRingHex = 0x38bdf8;
-    } else if (appState.state === 'SCANNING' || appState.state === 'RADAR' || appState.state === 'AIR_SWIMMING') {
+    } else if (appState.state === 'SCANNING' || appState.state === 'RADAR') {
       targetRingHex = 0x22d3ee;
     } else if (appState.state === 'ALERT') {
       targetRingHex = 0xef4444;

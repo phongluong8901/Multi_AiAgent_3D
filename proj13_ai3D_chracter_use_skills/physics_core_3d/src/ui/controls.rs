@@ -879,7 +879,9 @@ fn draw_live_plot(ui: &mut egui::Ui, title: &str, unit: &str, series: &[PlotSeri
 // =============================================================================
 
 pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return;
+    };
     if !sim.ui_theme_applied {
         apply_studio_theme(ctx);
         sim.ui_theme_applied = true;
@@ -887,6 +889,13 @@ pub fn ui_controls(mut contexts: EguiContexts, mut sim: NonSendMut<SimState>) {
 
     // Reset nút giữ tên lửa ngang mỗi frame để không bao giờ bị kẹt
     sim.world.rocket.ui_side_hold_input = 0.0;
+    sim.duck_ui_cmd_fwd = 0.0;
+    sim.duck_ui_cmd_right = 0.0;
+    sim.duck_ui_cmd_turn = 0.0;
+    sim.duck_ui_cmd_alt = 0.0;
+    if sim.duck_mode != crate::physics::robotics::duck_rocket::DuckControlMode::OnnxWalk {
+        sim.duck_walk_until = 0.0;
+    }
 
     // -------------------------------------------------------------------------
     // 1. TOP STUDIO TOOLBAR (46px — CHIA 3 CỤM RÕ RÀNG: CẢNH | TRANSPORT | CÔNG CỤ)
@@ -3270,7 +3279,11 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
         ui.horizontal_wrapped(|ui| {
             for mode in DuckControlMode::ALL {
                 if pill_btn(ui, sim.duck_mode == mode, mode.label(), accent) {
-                    sim.duck_mode = mode;
+                    if mode == DuckControlMode::OnnxWalk {
+                        sim.start_onnx_walk();
+                    } else {
+                        sim.duck_mode = mode;
+                    }
                 }
             }
         });
@@ -3390,12 +3403,6 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
             };
             ui.strong(rc_title);
             ui.add_space(3.0);
-
-            // Reset lenh UI moi frame; giu nut chuot de lai lien tuc
-            sim.duck_ui_cmd_fwd = 0.0;
-            sim.duck_ui_cmd_right = 0.0;
-            sim.duck_ui_cmd_turn = 0.0;
-            sim.duck_ui_cmd_alt = 0.0;
 
             let hold_btn = |ui: &mut egui::Ui, label: &str, active: bool| -> bool {
                 let fill = if active {
@@ -3545,7 +3552,38 @@ fn render_duck_inspector(ui: &mut egui::Ui, sim: &mut SimState) {
             slider_f32(ui, "Ga thủ công chân (thử phản lực)", &mut sim.duck_manual_boot, 0.0..=1.0, 2, "");
             slider_f32(ui, "Ga thủ công lưng (thử phản lực)", &mut sim.duck_manual_back, 0.0..=1.0, 2, "");
             if sim.duck_mode != DuckControlMode::ManualJoints {
-                slider_f32(ui, "Độ chùng gối đứng", &mut sim.duck_cfg.stand_crouch_rad, 0.0..=0.78, 2, "rad");
+                if sim.duck_mode == DuckControlMode::OnnxWalk {
+                    let speed = sim.world.duck.handle
+                        .and_then(|h| sim.world.bodies.get(h))
+                        .map(|body| body.linvel().x.hypot(body.linvel().z))
+                        .unwrap_or_default();
+                    ui.label(format!("ONNX 50 Hz · {:.2} m/s · U cất cánh", speed));
+                    ui.label("Giữ nút hoặc phím để lái. Thả để đứng.");
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Đi thử 2 giây").clicked() {
+                            sim.start_onnx_walk();
+                        }
+                        if ui.button("Đứng lại").clicked() {
+                            sim.duck_walk_until = 0.0;
+                            sim.world.duck.cmd_forward = 0.0;
+                            sim.world.duck.cmd_turn = 0.0;
+                        }
+                    });
+                    ui.horizontal_wrapped(|ui| {
+                        for (label, fwd, turn) in [
+                            ("W Tiến", 1., 0.), ("S Lùi", -1., 0.),
+                            ("A Trái", 0., 1.), ("D Phải", 0., -1.),
+                        ] {
+                            if ui.button(label).is_pointer_button_down_on() {
+                                sim.is_running = true;
+                                sim.duck_ui_cmd_fwd = fwd;
+                                sim.duck_ui_cmd_turn = turn;
+                            }
+                        }
+                    });
+                } else {
+                    slider_f32(ui, "Độ chùng gối đứng", &mut sim.duck_cfg.stand_crouch_rad, 0.0..=0.78, 2, "rad");
+                }
                 if sim.duck_mode == DuckControlMode::BipedalWalk {
                     slider_f32(ui, "Tần số bước đi", &mut sim.duck_cfg.walk_freq_hz, 0.4..=3.0, 2, "Hz");
                     slider_f32(ui, "Sải chân (Hip Pitch)", &mut sim.duck_cfg.walk_stride_rad, 0.0..=0.55, 2, "rad");
@@ -4690,7 +4728,9 @@ pub fn draw_force_labels_system(
         return;
     };
 
-    let ctx = contexts.ctx_mut();
+    let Some(ctx) = contexts.try_ctx_mut() else {
+        return;
+    };
     let vp_rect = ctx.available_rect().shrink(6.0);
     if vp_rect.width() < 40.0 || vp_rect.height() < 40.0 {
         return;

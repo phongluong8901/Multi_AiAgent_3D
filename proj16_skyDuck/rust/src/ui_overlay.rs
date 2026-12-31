@@ -764,6 +764,7 @@ where
     let p_paused = paused.clone();
     let pill_html =
         load_html_or_embedded(&["rust/ui/index.html", "ui/index.html"], EMBEDDED_PILL_HTML);
+    let track_gaze = pill_html.contains("window.skyduckGaze");
     let pill_webview = WebViewBuilder::new()
         .with_transparent(true)
         .with_additional_browser_args(WEBVIEW_ARGS)
@@ -1007,8 +1008,45 @@ where
             }
         };
 
+    // Only the MicroDuck UI opts in. Keep cursor positions local to the two
+    // WebViews, including when the pointer moves outside their bounds.
+    let mut next_gaze = Instant::now();
+    let mut previous_gaze = [None; 2];
     event_loop.run(move |event, _, control_flow| {
-        *control_flow = ControlFlow::Wait;
+        *control_flow = if track_gaze {
+            let now = Instant::now();
+            if now >= next_gaze {
+                let (x, y) = crate::screen::get_cursor_physical();
+                let mut moved = false;
+                for (index, (window, view)) in [
+                    (&pill_window, &pill_webview),
+                    (&dialog_window, &dialog_webview),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    if unsafe { IsWindowVisible(window.hwnd() as HWND) } == 0 {
+                        previous_gaze[index] = None;
+                        continue;
+                    }
+                    if let Ok(origin) = window.inner_position() {
+                        let point = (x - origin.x, y - origin.y);
+                        if previous_gaze[index] != Some(point) {
+                            previous_gaze[index] = Some(point);
+                            moved = true;
+                            let _ = view.evaluate_script(&format!(
+                                "window.skyduckGaze?.({},{});",
+                                point.0, point.1
+                            ));
+                        }
+                    }
+                }
+                next_gaze = now + Duration::from_millis(if moved { 32 } else { 80 });
+            }
+            ControlFlow::WaitUntil(next_gaze)
+        } else {
+            ControlFlow::Wait
+        };
         match event {
             Event::UserEvent(ue) => match ue {
                 UiEvent::EvalPill(js) => {

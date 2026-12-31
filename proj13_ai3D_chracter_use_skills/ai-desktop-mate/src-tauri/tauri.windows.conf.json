@@ -1,0 +1,14 @@
+{
+  "build": {
+    "beforeDevCommand": "node scripts/prepare_skyduck.mjs && npm run dev",
+    "beforeBuildCommand": "node scripts/prepare_skyduck.mjs && npm run build:physics-core && npm run build"
+  },
+  "bundle": {
+    "resources": {
+      "resources/skyduck/skyduck_rs.exe": "skyduck/skyduck_rs.exe",
+      "resources/skyduck/WebView2Loader.dll": "skyduck/WebView2Loader.dll",
+      "resources/skyduck/ui/index.html": "skyduck/ui/index.html",
+      "resources/skyduck/ui/dialog.html": "skyduck/ui/dialog.html"
+    }
+  }
+}

@@ -138,7 +138,7 @@ const { port } = server.address();
 
 try {
   const pyProbe = `
-import json, sys
+import json, os, sys
 from playwright.sync_api import sync_playwright
 
 url = sys.argv[1]
@@ -206,6 +206,10 @@ with sync_playwright() as p:
         }});
         window.__TAURI_INTERNALS__ = {
           invoke: async (cmd, args) => {
+            if (cmd === 'skyduck_launch') {
+              window.skyDuckLaunches = (window.skyDuckLaunches || 0) + 1;
+              return 'SkyDuck test';
+            }
             if (cmd === 'check_weather') throw new Error('Offline test');
             if (cmd === 'ocr_screen_region') {
               window.ocrScans = (window.ocrScans || 0) + 1;
@@ -292,6 +296,25 @@ with sync_playwright() as p:
             page.mouse.click(360, 310)
             page.wait_for_function("window.ocrScans === 1", timeout=5000)
         assert orb.is_visible() and not bubble.is_visible()
+    assert page.locator('#btn-rl-skyduck').count() == 1
+    assert not page.evaluate('Boolean(window.skyDuckLaunches)')
+    if not page.locator('#companion-dock.is-expanded').count():
+        orb.evaluate("button => button.click()")
+    sky = page.locator('#companion-dock-right > #dock-btn-rocket-sim + #dock-btn-skyduck')
+    sky.wait_for(state='visible', timeout=5000)
+    assert sky.get_attribute('aria-label').startswith('SkyDuck')
+    assert sky.locator("svg").inner_html() == page.locator("#dock-btn-head-avatar svg").inner_html()
+    if os.environ.get("DOCK_SCREENSHOT"):
+        page.locator('#companion-dock').screenshot(path=os.environ["DOCK_SCREENSHOT"], animations="disabled")
+    sky.click(timeout=5000)
+    page.wait_for_function("window.skyDuckLaunches === 1 && !document.querySelector('#dock-btn-skyduck').disabled", timeout=5000)
+    page.evaluate("document.querySelector('#btn-rl-skyduck').click()")
+    page.wait_for_function("window.skyDuckLaunches === 2 && !document.querySelector('#btn-rl-skyduck').disabled", timeout=5000)
+    assert page.locator('#btn-act-air-swim').text_content() == 'Bay chậm tự động'
+    page.evaluate("document.querySelector('#btn-act-air-swim').click()")
+    page.wait_for_function("document.querySelector('#btn-act-air-swim').textContent === 'Hạ cánh'", timeout=5000)
+    page.evaluate("document.querySelector('#btn-act-air-swim').click()")
+    page.wait_for_function("document.querySelector('#btn-act-air-swim').textContent === 'Bay chậm tự động'", timeout=5000)
     browser.close()
 print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
 `;
@@ -320,7 +343,8 @@ print(json.dumps({"fatal_errs": fatal_errs, "info": info}))
   console.log('[PASS] #7 Skill editor, MCP source filter, return and Escape');
   console.log('[PASS] #8 Local weekday answer and Copy log, 0 model calls, handler ms:', parsed.info.clock_ms);
   console.log('[PASS] #9 OCR cancellation and scan restore the launcher with compact chat closed');
-  console.log('\n=== DIST RELEASE GATE: 9/9 PASSED ===');
+  console.log('[PASS] #10 SkyDuck beside rocket on main dock, both launch buttons and desktop flight controls');
+  console.log('\n=== DIST RELEASE GATE: 10/10 PASSED ===');
 } finally {
   server.close();
 }

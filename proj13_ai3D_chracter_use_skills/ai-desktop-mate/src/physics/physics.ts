@@ -94,13 +94,6 @@ import {
   isWaterPoolActive,
 } from '../core/waterPool';
 import {
-  isAirSwimActive,
-  registerAirSwimSpeakCallback,
-  stepAirSwim,
-  stopAirSwim,
-  triggerAirSwim,
-} from '../core/airSwim';
-import {
   isRlArena3dActive,
   registerRlArenaSpeakCallback,
   startRlArena3d,
@@ -135,9 +128,6 @@ export {
   triggerStartSwimming,
   triggerStopSwimming,
   isWaterPoolActive,
-  triggerAirSwim,
-  stopAirSwim,
-  isAirSwimActive,
   triggerWindowSwing,
   triggerWindowPaperCrash,
   triggerHulkRageMode,
@@ -329,12 +319,12 @@ export function triggerSantaSleighRide(interactive = false) {
 export function registerPhysicsSpeakCallback(cb: (msg: string) => void) {
   uiSpeakCallback = cb;
   registerWaterPoolSpeakCallback(cb);
-  registerAirSwimSpeakCallback(cb);
   registerRlArenaSpeakCallback(cb);
   registerDesktopIconSpeakCallback(cb);
   registerSantaSleighRideTrigger(() => triggerSantaSleighRide(false));
   registerPhysicsMissionTrigger((missionId) => {
-    startPhysicsFlightMission(missionId as PhysicsFlightMissionId);
+    if (missionId === 'desktop_flight') triggerDesktopFlight(false);
+    else startPhysicsFlightMission(missionId as PhysicsFlightMissionId);
   });
 }
 
@@ -653,8 +643,47 @@ function startRescueLanding(useWings: boolean) {
   appState.thrusterFlightPhase = 'idle';
 }
 
+// Keep the existing saved clip ID, but use only the force integrator for motion.
+let timedFlight = false;
+
+export function isDesktopFlightActive(): boolean {
+  const mission = getLiveAccessoryDynamics().activeMission;
+  return appState.state === 'PARACHUTING' && (mission === 'slow_random' || mission === 'slow_copter');
+}
+
+export function landDesktopFlight(): void {
+  if (!isDesktopFlightActive()) return;
+  timedFlight = false;
+  const live = getLiveAccessoryDynamics();
+  startRescueLanding(live.activeMission === 'slow_random' &&
+    (!getAccessoryPhysicsTuning().finiteResources || live.batteryWh > 1e-4));
+}
+
+export function triggerDesktopFlight(announce = true): boolean {
+  if (isDesktopFlightActive()) return true;
+  if (appState.state === 'DRAGGING' || appState.state === 'PARACHUTING') return false;
+  const live = getLiveAccessoryDynamics();
+  const unlimited = !getAccessoryPhysicsTuning().finiteResources;
+  const fuel = unlimited || live.fuelMassKg > 1e-4;
+  const battery = unlimited || live.batteryWh > 1e-4;
+  if (!fuel && !battery) {
+    if (announce) speak('Cần nạp pin hoặc nhiên liệu trước khi cất cánh.');
+    return false;
+  }
+  if (isWaterPoolActive()) triggerStopSwimming(false);
+  if (isRlArena3dActive()) stopRlArena3d(false);
+  appState.foodTarget = null;
+  const rotor = battery && (!fuel || appState.hasBambooCopter() ||
+    (!appState.hasBootThrusters() && !appState.hasBackJetpack() && Math.random() < 0.5));
+  startPhysicsFlightMission(rotor ? 'slow_copter' : 'slow_random');
+  timedFlight = true;
+  if (announce) speak(rotor ? 'Cất cánh bằng chong chóng.' : 'Cất cánh bằng bốn tên lửa.');
+  return true;
+}
+
 // Launch with the current tank and battery. Only the refill control or ground recharge replenishes them.
 export function startPhysicsFlightMission(mission: PhysicsFlightMissionId) {
+  timedFlight = false;
   const slow = mission === 'slow_random' || mission === 'slow_copter';
   const rotor = mission === 'test_copter_pid' || mission === 'slow_copter';
   const live = getLiveAccessoryDynamics();
@@ -974,7 +1003,7 @@ export function stepPhysicsAndRoam(delta: number) {
   if (appState.state === 'DRAGGING') {
     cancelFetchBall3D();
     cancelClackStandoff();
-    if (isAirSwimActive()) stopAirSwim(false, false);
+    if (timedFlight) { timedFlight = false; cancelAccessoryPhysicsMission(); }
   } else if (isFetchBallActive() || isClackStandoffActive()) {
     cancelWindowSwing();
     return;
@@ -997,17 +1026,13 @@ export function stepPhysicsAndRoam(delta: number) {
     return;
   }
 
-  if (stepAirSwim(delta)) {
-    return;
-  }
-
   if (stepDuckMapInfiltration(delta)) {
     return;
   }
 
   // Chế độ Nấp Mép Màn Hình (Screen Edge Peek / Focus Mode)
   if (appState.isEdgePeekMode && appState.state !== 'DRAGGING') {
-    if (isAirSwimActive()) stopAirSwim(false, false);
+    if (timedFlight) { timedFlight = false; cancelAccessoryPhysicsMission(); }
     cancelWindowSwing();
     showParachute(false);
     showJetpack(false);
@@ -1961,6 +1986,9 @@ export function stepPhysicsAndRoam(delta: number) {
   }
 
   if (appState.state === 'PARACHUTING') {
+    if (timedFlight && isDesktopFlightActive() && getLiveAccessoryDynamics().missionElapsedSec >= 10.5) {
+      landDesktopFlight();
+    }
     const prevY = appState.posY;
     const glideMode = appState.getAirGlideAccessory();
     if (glideMode === null) {
@@ -2733,7 +2761,7 @@ export function triggerAutoBehaviorNow(key: AutoBehaviorKey, interactive = false
       triggerStartSwimming(interactive, 11);
       break;
     case 'air_swim':
-      triggerAirSwim(interactive, 10.5);
+      triggerDesktopFlight(interactive);
       break;
     case 'territory_defense':
       triggerTerritoryDefenseMode(interactive);

@@ -1,3 +1,4 @@
+use super::velstand;
 use rapier3d::prelude::nalgebra::{Quaternion, Translation, UnitQuaternion, Vector3};
 use rapier3d::prelude::*;
 
@@ -29,6 +30,7 @@ pub enum DuckControlMode {
     SquatWave,
     /// Tat ten lua — di bo 2 chan (CPG doi trong tam hip_roll + buoc chan + IMU PID)
     BipedalWalk,
+    OnnxWalk,
     /// Tat ten lua — dung thang bang + xoay dau / co quan sat 4 bac tu do
     HeadLook,
     /// Chinh tay tung goc cua ca 14 khop (co the dot them ga ten lua thu cong de xem huong phan luc xoay theo chan!)
@@ -36,7 +38,7 @@ pub enum DuckControlMode {
 }
 
 impl DuckControlMode {
-    pub const ALL: [DuckControlMode; 9] = [
+    pub const ALL: [DuckControlMode; 10] = [
         DuckControlMode::JetpackFlight,
         DuckControlMode::BambooCopterFlight,
         DuckControlMode::WingFlapFlight,
@@ -44,6 +46,7 @@ impl DuckControlMode {
         DuckControlMode::BalanceStand,
         DuckControlMode::SquatWave,
         DuckControlMode::BipedalWalk,
+        DuckControlMode::OnnxWalk,
         DuckControlMode::HeadLook,
         DuckControlMode::ManualJoints,
     ];
@@ -57,6 +60,7 @@ impl DuckControlMode {
             DuckControlMode::BalanceStand => "Đứng thăng bằng",
             DuckControlMode::SquatWave => "Nhún / Squat",
             DuckControlMode::BipedalWalk => "Đi bộ 2 chân",
+            DuckControlMode::OnnxWalk => "Đi bộ ONNX",
             DuckControlMode::HeadLook => "Xoay đầu",
             DuckControlMode::ManualJoints => "Chỉnh tay 14 khớp",
         }
@@ -167,6 +171,8 @@ pub struct MicroDuckRocket {
     pub cmd_turn: f32,
     pub cmd_alt: f32,
     pub gait_phase_rad: f32,
+    onnx_elapsed: f32,
+    onnx_action: [f32; 14],
     pub head_target_yaw_deg: f32,
     pub head_target_pitch_deg: f32,
     pub head_target_roll_deg: f32,
@@ -370,6 +376,8 @@ impl MicroDuckRocket {
             cmd_turn: 0.0,
             cmd_alt: 0.0,
             gait_phase_rad: 0.0,
+            onnx_elapsed: 0.02,
+            onnx_action: [0.0; 14],
             head_target_yaw_deg: 0.0,
             head_target_pitch_deg: 0.0,
             head_target_roll_deg: 0.0,
@@ -893,6 +901,37 @@ impl MicroDuckRocket {
     }
 
     /// Tinh muc tieu goc cho ca 14 khop theo che do (bao gom tu the bay Iron Man / Leg Thrust Vectoring!)
+    fn update_onnx(&mut self, dt: f32, gyro: Vector<Real>, gravity: Vector<Real>) {
+        self.onnx_elapsed += dt;
+        const PERIOD: f32 = 1.0 / 50.0;
+        if self.onnx_elapsed + 1e-7 < PERIOD {
+            return;
+        }
+        self.onnx_elapsed = (self.onnx_elapsed - PERIOD).max(0.0) % PERIOD;
+        let mut obs = [0.0; 61];
+        obs[..3].copy_from_slice(gyro.as_slice());
+        obs[3..6].copy_from_slice(gravity.as_slice());
+        for (i, name) in velstand::JOINTS.iter().enumerate() {
+            let Some(idx) = self.find_joint_idx(name) else { return; };
+            let joint = &self.joints[idx];
+            obs[6 + i] = joint.angle_rad - velstand::HOME[i];
+            obs[20 + i] = joint.vel_rad_s;
+            obs[34 + i] = self.onnx_action[i];
+        }
+        obs[48] = 0.20 * self.cmd_forward;
+        obs[49] = -0.10 * self.cmd_right;
+        obs[50] = 0.75 * self.cmd_turn;
+        obs[52] = self.head_target_pitch_deg.to_radians().clamp(-0.32, 0.32);
+        obs[53] = self.head_target_yaw_deg.to_radians().clamp(-0.50, 0.50);
+        obs[54] = self.head_target_roll_deg.to_radians().clamp(-0.22, 0.22);
+        let action = velstand::infer(obs);
+        self.onnx_action = if action.iter().all(|v| v.is_finite()) {
+            action
+        } else {
+            [0.0; 14]
+        };
+    }
+
     fn compute_joint_targets(&mut self, dt: Real, sim_time: Real) {
         let s_pitch = |j: &DuckJointState| if j.rest_axis_bevy[2] >= 0.0 { 1.0_f32 } else { -1.0_f32 };
         let s_roll = |j: &DuckJointState| if j.rest_axis_bevy[0] >= 0.0 { 1.0_f32 } else { -1.0_f32 };
@@ -1117,6 +1156,17 @@ impl MicroDuckRocket {
         };
         self.balance_pitch_out_rad = bal_pitch;
         self.balance_roll_out_rad = bal_roll;
+
+        if self.mode == DuckControlMode::OnnxWalk && !self.is_fallen {
+            for (i, name) in velstand::JOINTS.iter().enumerate() {
+                if let Some(idx) = self.find_joint_idx(name) {
+                    let joint = &mut self.joints[idx];
+                    joint.target_rad = (velstand::HOME[i] + self.onnx_action[i])
+                        .clamp(joint.range_min_rad, joint.range_max_rad);
+                }
+            }
+            return;
+        }
 
         // 3. Che do Chinh tay 14 khop
         if self.mode == DuckControlMode::ManualJoints {
@@ -2689,6 +2739,14 @@ impl MicroDuckRocket {
         }
 
         // 4. Tinh goc muc tieu cho 14 khop theo Mode (JetpackFlight / BambooCopterFlight / BalanceStand / Squat / Walk / Manual)
+        if self.mode == DuckControlMode::OnnxWalk && !self.is_fallen && self.parachute_deploy_frac <= 0.12 {
+            // Rapier world Y-up -> trunk-local MuJoCo coordinates (Z-up, +Y left).
+            self.update_onnx(dt, root_rot.inverse_transform_vector(&root_omega),
+                root_rot.inverse_transform_vector(&eff_g.try_normalize(1e-6).unwrap_or_default()));
+        } else {
+            self.onnx_action = [0.0; 14];
+            self.onnx_elapsed = 0.02;
+        }
         self.compute_joint_targets(dt, sim_time);
 
         // 5. Chay 14 bo dieu khien PID doc lap tren tung khop Featherstone
