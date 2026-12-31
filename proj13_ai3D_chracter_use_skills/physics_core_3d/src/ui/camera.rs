@@ -389,7 +389,10 @@ pub fn orbit_camera_system(
                 (false, true) => -1.0,
                 _ => 0.0,
             };
-            sim.world.duck.cmd_forward = (key_fwd + sim.duck_ui_cmd_fwd).clamp(-1.0, 1.0);
+            let trim_p = if sim.uses_custom_aircraft_mesh() { sim.flight_pitch_trim } else { 0.0 };
+            let trim_r = if sim.uses_custom_aircraft_mesh() { sim.flight_roll_trim } else { 0.0 };
+            let trim_y = if sim.uses_custom_aircraft_mesh() { sim.flight_yaw_trim } else { 0.0 };
+            sim.world.duck.cmd_forward = (key_fwd + sim.duck_ui_cmd_fwd + trim_p).clamp(-1.0, 1.0);
 
             if matches!(
                 sim.duck_mode,
@@ -415,9 +418,16 @@ pub fn orbit_camera_system(
                     _ => 0.0,
                 };
 
-                sim.world.duck.cmd_right = (key_right + sim.duck_ui_cmd_right).clamp(-1.0, 1.0);
-                sim.world.duck.cmd_turn = (key_turn + sim.duck_ui_cmd_turn).clamp(-1.0, 1.0);
+                sim.world.duck.cmd_right = (key_right + sim.duck_ui_cmd_right + trim_r).clamp(-1.0, 1.0);
+                sim.world.duck.cmd_turn = (key_turn + sim.duck_ui_cmd_turn + trim_y).clamp(-1.0, 1.0);
                 let eff_alt = (key_alt + sim.duck_ui_cmd_alt).clamp(-1.0, 1.0);
+                if sim.uses_custom_aircraft_mesh()
+                    && sim.flying_vehicle == crate::ui::state::FlyingVehicleKind::FixedWingUav
+                    && sim.duck_cfg.back_enabled
+                {
+                    sim.duck_manual_back = (sim.flight_throttle_trim + eff_alt * 0.35).clamp(0.0, 1.0);
+                    sim.world.duck.manual_back_throttle = sim.duck_manual_back;
+                }
 
                 let in_parachute = sim.duck_mode == DuckControlMode::ParachuteGlide
                     || sim.world.duck.parachute_deploy_frac > 0.12;
@@ -646,6 +656,12 @@ pub fn orbit_camera_system(
 
     if let Some(preset) = sim.camera_preset_request.take() {
         *orbit = OrbitCamera::from_preset(preset);
+        if preset == CameraPreset::RoomHvacOverview && sim.world.room.enabled {
+            let rm = &sim.world.room;
+            let span = rm.length_x.max(rm.width_z).max(4.5);
+            orbit.focus = Vec3::new(rm.center_x, (rm.height_y * 0.45).clamp(1.2, 3.2), rm.center_z);
+            orbit.distance = (span * 1.48).clamp(8.5, 24.5);
+        }
     }
 
     let pointer_on_ui = egui_ctx.wants_pointer_input() || egui_ctx.is_pointer_over_area();

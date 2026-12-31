@@ -51,7 +51,18 @@ export const speechBubbleHtml = `
     </div>
 
     <div class="bubble-dialogue-card">
-      <div id="suggestion-actions" style="display: none; gap: 6px; margin-top: 8px;">
+      <div id="bubble-content" class="bubble-text" role="status" aria-live="off"></div>
+      <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
+      <div id="bubble-thinking-bar" class="bubble-thinking-bar" style="display: none;">
+        <span class="thinking-pulse-icon" aria-hidden="true">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
+          </svg>
+        </span>
+        <span id="bubble-thinking-label" class="thinking-label">Đang suy nghĩ…</span>
+        <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
+      </div>
+      <div id="suggestion-actions" style="display: none; gap: 6px; margin-top: 6px;">
         <button id="btn-sug-accept" class="btn-footer" type="button" style="background: rgba(52, 211, 153, 0.2); border-color: rgba(52, 211, 153, 0.45); color: #6ee7b7;">Đồng ý</button>
         <button id="btn-sug-dismiss" class="btn-footer" type="button" style="background: rgba(148, 163, 184, 0.14); border-color: rgba(148, 163, 184, 0.3); color: #cbd5e1;">Để sau</button>
       </div>
@@ -129,33 +140,22 @@ export const speechBubbleHtml = `
 
     <!-- KHUNG NHẬP HỎI ĐÁP & RA LỆNH NHANH -->
     <div class="bubble-input-row">
-      <div id="compact-composer">
-        <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn Duck AI…" />
-        <div id="bubble-content" class="bubble-text" role="status" aria-live="off"></div>
-        <!-- TRẠNG THÁI SUY LUẬN / ĐANG CHẠY CÔNG CỤ ĐỘNG -->
-        <div id="bubble-thinking-bar" class="bubble-thinking-bar" style="display: none;">
-          <span class="thinking-pulse-icon" aria-hidden="true">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"></path>
-            </svg>
-          </span>
-          <span id="bubble-thinking-label" class="thinking-label">Đang suy nghĩ…</span>
-          <span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-        </div>
-      </div>
-      <input id="any-file-input" type="file" multiple accept=".docx,.pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.jsonl,.ndjson,.log,.md" style="display: none;" />
       <button id="btn-feed-file-btn" class="bubble-btn-file" type="button" title="Chọn hoặc kéo thả file vào Vịt để ghim vào thanh chat">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
           <path d="m20 11-9 9a6 6 0 1 1-8-9l9-9a4 4 0 1 1 6 6l-9 9a2 2 0 1 1-3-3l8-8"/>
         </svg>
       </button>
+      <div id="compact-composer">
+        <input id="bubble-input" class="bubble-input" type="text" aria-label="Tin nhắn" placeholder="Nhắn Duck AI…" />
+      </div>
+      <input id="any-file-input" type="file" multiple accept=".docx,.pdf,.csv,.tsv,.xlsx,.xls,.png,.jpg,.jpeg,.webp,.bmp,.txt,.json,.jsonl,.ndjson,.log,.md" style="display: none;" />
       <button id="btn-open-rich-workspace" type="button" title="Mở rộng trò chuyện" aria-label="Mở rộng trò chuyện">
-        <svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none">
+        <svg width="15" height="15" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" fill="none">
           <path d="M14 4h6v6m0-6-7 7m-3 9H4v-6m0 6 7-7"/>
         </svg>
       </button>
-      <button id="btn-voice-ptt" class="bubble-btn-file" type="button" title="Push-to-Talk kiểu Siri: Nói chuyện trực tiếp với Vịt AI (Ctrl+Space)">
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+      <button id="btn-voice-ptt" class="bubble-btn-file" type="button" title="Push-to-Talk: Nói chuyện trực tiếp với Vịt AI (Ctrl+Space)">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
           <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
           <line x1="12" y1="19" x2="12" y2="23"></line>
@@ -163,7 +163,7 @@ export const speechBubbleHtml = `
         </svg>
       </button>
       <button id="btn-send-msg" class="bubble-btn-send" type="button" title="Gửi tin nhắn" aria-label="Gửi tin nhắn">
-        ${chatIcon('send', 17)}
+        ${chatIcon('send', 16)}
       </button>
     </div>
   </div>

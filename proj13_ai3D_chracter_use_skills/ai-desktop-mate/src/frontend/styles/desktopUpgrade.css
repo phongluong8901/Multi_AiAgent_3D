@@ -116,25 +116,66 @@ body :is(#studio-panel,#character-studio-panel) input[type="checkbox"] {accent-c
 body :is(#studio-panel,#character-studio-panel) .panel-title {letter-spacing:0;text-transform:none;font-size:14px}
 
 
-/* Lời vịt và bản nháp dùng chung vị trí trong thanh nhắn tin. */
-body #speech-bubble .bubble-dialogue-card:not(:has(#suggestion-actions[style*="display: flex"])) {display:none}
+/* Tách biệt rõ ràng khung hiển thị hội thoại, thanh file ghim gọn và thanh nhập tin nhắn — không bao giờ đè chữ! */
+body #speech-bubble.duck-speech-balloon {
+  width: 390px;
+  max-width: min(420px, calc(100vw - 24px));
+  border-radius: 18px;
+  padding: 6px 10px 10px;
+  gap: 6px;
+}
+body #speech-bubble .bubble-header {
+  min-height: 16px;
+  padding: 0 2px;
+}
+body #speech-bubble .bubble-dialogue-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-left: 3px solid #6366f1;
+}
+body.app-theme-light #speech-bubble .bubble-dialogue-card {
+  background: rgba(255, 255, 255, 0.72);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+body #speech-bubble .bubble-dialogue-card:not(:has(#bubble-content:not(:empty))):not(:has(#bubble-thinking-bar[style*="display: flex"])):not(:has(#suggestion-actions[style*="display: flex"])) {
+  display: none;
+}
+body #speech-bubble .bubble-dialogue-card #bubble-content {
+  font-size: 12.6px;
+  line-height: 1.48;
+  max-height: 128px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  padding-right: 2px;
+}
+body #speech-bubble .bubble-dialogue-card #bubble-content:empty {
+  display: none;
+}
 body #speech-bubble .bubble-dialogue-card:has(.resource-notice) {
-  padding: 2px 0 8px;
+  padding: 4px 6px 8px;
   flex: 0 0 auto;
 }
 body #speech-bubble #suggestion-actions:has(.resource-notice) {
   flex-wrap: wrap;
   margin-top: 0 !important;
-  padding: 10px;
+  padding: 8px;
   border: 1px solid #94a3b833;
-  border-radius: 15px;
+  border-radius: 12px;
 }
 #speech-bubble .resource-notice {
   flex: 0 0 100%;
   min-width: 0;
   padding: 0 2px 3px;
   box-sizing: border-box;
-  font: 13px/1.45 var(--mate-font);
+  font: 12.5px/1.42 var(--mate-font);
   font-variant-numeric: tabular-nums;
 }
 #speech-bubble .resource-notice strong,
@@ -143,37 +184,68 @@ body #speech-bubble #suggestion-actions:has(.resource-notice) {
   align-items: center;
   gap: 6px;
 }
-#speech-bubble .resource-notice strong {margin-bottom: 6px; font-size: 14px}
+#speech-bubble .resource-notice strong {margin-bottom: 5px; font-size: 13px}
 #speech-bubble .resource-notice svg {color: #fbbf24}
 #speech-bubble .resource-notice > div {justify-content: space-between; flex-wrap: wrap; row-gap: 0}
 #speech-bubble .resource-notice b {font-weight: 600}
-#speech-bubble .resource-notice span {font-size: 12px; color: #cbd5e1}
-#speech-bubble .resource-notice ~ button {flex: 1 1 0; min-height: 30px; font-size: 12px}
+#speech-bubble .resource-notice span {font-size: 11.5px; color: #cbd5e1}
+#speech-bubble .resource-notice ~ button {flex: 1 1 0; min-height: 28px; font-size: 11.5px}
 body.app-theme-light #speech-bubble .resource-notice svg {color: #b45309}
 body.app-theme-light #speech-bubble .resource-notice span {color: #475569}
 body.app-theme-light #speech-bubble .resource-notice ~ #btn-sug-accept {color: #065f46 !important}
 body.app-theme-light #speech-bubble .resource-notice ~ #btn-sug-dismiss {color: #334155 !important}
-body #speech-bubble #btn-minimize-bubble {top:0;height:15px}
+body #speech-bubble #btn-minimize-bubble {top: 0; height: 18px; width: 22px; border-radius: 6px;}
+
+/* Thanh file ghim siêu gọn 1 dải, không chiếm nửa khung chat */
+#speech-bubble #chat-pinned-files-bar:not([style*="display: none"]) {
+  padding: 5px 8px !important;
+  gap: 4px !important;
+  border-radius: 10px !important;
+}
+#speech-bubble #chat-pinned-files-bar .pinned-files-header {
+  gap: 4px;
+}
+#speech-bubble #chat-pinned-files-bar .pinned-files-chips {
+  max-height: 44px;
+  gap: 4px;
+}
+#speech-bubble #chat-pinned-files-bar .pinned-file-chip {
+  padding: 2px 6px;
+  font-size: 10px;
+}
+
+/* Khung nhập tin nhắn 1 hàng sắc nét, luôn thấy rõ ô gõ chữ */
+body #speech-bubble .bubble-input-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 4px 5px;
+  border-radius: 13px;
+}
 #compact-composer {
-  display:grid; grid-template-columns:minmax(0,1fr); flex:1; min-width:0;
-  align-items:center; cursor:text;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  align-items: center;
 }
-#compact-composer > * {grid-area:1 / 1; min-width:0; box-sizing:border-box}
-body #speech-bubble #compact-composer #bubble-input {width:100%;height:100%}
-body #speech-bubble #compact-composer #bubble-content {
-  padding:5px; min-height:0; max-height:70px; font-size:13.5px; line-height:20px;
-  overflow:auto; overscroll-behavior:contain; overflow-wrap:anywhere; white-space:pre-wrap;
-  z-index:1; cursor:text;
+body #speech-bubble #compact-composer #bubble-input {
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 6px;
+  font-size: 12.8px;
+  line-height: 28px;
+  background: transparent;
+  border: none;
+  outline: none;
 }
-body #speech-bubble #compact-composer #bubble-thinking-bar {
-  padding:0 5px; pointer-events:none; z-index:1;
-}
-#compact-composer #bubble-input:not(:placeholder-shown) ~ *,
-#compact-composer #bubble-content:empty,
-#compact-composer #bubble-content:not(:empty) + #bubble-thinking-bar {display:none!important}
-body #speech-bubble:is(.is-thinking, :has(#bubble-content:not(:empty))) #compact-composer #bubble-input:placeholder-shown {
-  caret-color:transparent;
-}
-body #speech-bubble:is(.is-thinking, :has(#bubble-content:not(:empty))) #compact-composer #bubble-input::placeholder {
-  opacity:0;
+body #speech-bubble .bubble-input-row button {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
 }

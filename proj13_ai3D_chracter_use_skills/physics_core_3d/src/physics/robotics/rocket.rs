@@ -4,7 +4,7 @@ use std::f32::consts::PI;
 
 use crate::physics::environment::Environment;
 use crate::physics::robotics::sensors::AvionicsSensorSuite;
-use crate::physics::solvers::aerodynamics::{compute_airfoil_forces, AirfoilProfile};
+use crate::physics::solvers::aerodynamics::{compute_airfoil_forces_env, AirfoilProfile};
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 
 const G0: Real = 9.80665;
@@ -263,12 +263,13 @@ impl RocketHopper {
             (*rb.translation(), *rb.rotation(), *rb.linvel(), *rb.angvel())
         };
 
-        let eff_g = env.effective_gravity();
+        let env_s = env.sample(pos, linvel, time);
+        let eff_g = env_s.gravity;
         let m = self.total_mass();
         self.current_gravity_vec = m * eff_g;
 
-        // 1. Khi dong hoc 3D da hinh dang (Than ten lua + 2 cap vay on dinh theo goc tan AoA)
-        let local_rho = env.air_density_at(pos.y);
+        // 1. Khi dong hoc 3D da hinh dang (Than ten lua + 2 cap vay on dinh theo goc tan AoA + Re/Mach thuc)
+        let local_rho = env_s.rho;
         let mut f_aero = vector![0.0, 0.0, 0.0];
         let mut tau_aero = vector![0.0, 0.0, 0.0];
         if local_rho > 0.0 {
@@ -305,7 +306,7 @@ impl RocketHopper {
                     oswald_e: 0.72,
                     cd_perp: 1.15, // Can ngang than tru vuong goc dong khi
                 };
-                let body_x = compute_airfoil_forces(
+                let body_x = compute_airfoil_forces_env(
                     &body_profile,
                     eff_linvel,
                     eff_angvel,
@@ -314,9 +315,9 @@ impl RocketHopper {
                     vector![0.0, 1.0, 0.0],
                     vector![1.0, 0.0, 0.0],
                     vector![0.0, -0.05, 0.0],
-                    local_rho,
+                    &env_s,
                 );
-                let body_z = compute_airfoil_forces(
+                let body_z = compute_airfoil_forces_env(
                     &body_profile,
                     eff_linvel,
                     eff_angvel,
@@ -325,13 +326,13 @@ impl RocketHopper {
                     vector![0.0, 1.0, 0.0],
                     vector![0.0, 0.0, 1.0],
                     vector![0.0, -0.05, 0.0],
-                    local_rho,
+                    &env_s,
                 );
 
                 // (b) 2 cap vay on dinh duoi (Airfoil doi xung dat phia sau CoM -> tao mo-men on dinh thoi tiet)
                 let fin_profile = AirfoilProfile::rocket_fin(0.14, 0.28);
                 let fin_cp = vector![0.0, -self.half_extents.y * 0.78, 0.0];
-                let fin_x = compute_airfoil_forces(
+                let fin_x = compute_airfoil_forces_env(
                     &fin_profile,
                     eff_linvel,
                     eff_angvel,
@@ -340,9 +341,9 @@ impl RocketHopper {
                     vector![0.0, 1.0, 0.0],
                     vector![1.0, 0.0, 0.0],
                     fin_cp,
-                    local_rho,
+                    &env_s,
                 );
-                let fin_z = compute_airfoil_forces(
+                let fin_z = compute_airfoil_forces_env(
                     &fin_profile,
                     eff_linvel,
                     eff_angvel,
@@ -351,7 +352,7 @@ impl RocketHopper {
                     vector![0.0, 1.0, 0.0],
                     vector![0.0, 0.0, 1.0],
                     fin_cp,
-                    local_rho,
+                    &env_s,
                 );
 
                 let total_drag = body_x.drag_force + body_z.drag_force * 0.5 + fin_x.drag_force + fin_z.drag_force;

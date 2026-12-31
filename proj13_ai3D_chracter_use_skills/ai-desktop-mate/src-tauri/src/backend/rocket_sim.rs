@@ -138,10 +138,28 @@ fn packaged_physics(root: PathBuf) -> Result<(Option<PathBuf>, PathBuf), String>
 
 fn resolve_physics_binary_and_cwd(app: &AppHandle) -> Result<(Option<PathBuf>, PathBuf), String> {
     if !cfg!(debug_assertions) {
-        // Linux packages install resources under /usr/lib or inside the AppImage mount.
-        // Never execute an unrelated binary from the caller's working directory.
-        let resources = app.path().resource_dir().map_err(|e| e.to_string())?;
-        return packaged_physics(resources.join("physics_core_3d"));
+        let mut candidates = Vec::new();
+        if let Ok(resources) = app.path().resource_dir() {
+            candidates.push(resources.join("physics_core_3d"));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("physics_core_3d"));
+                candidates.push(dir.join("resources").join("physics_core_3d"));
+            }
+        }
+        let mut last_err = String::new();
+        for root in candidates {
+            match packaged_physics(root) {
+                Ok(found) => return Ok(found),
+                Err(e) => last_err = e,
+            }
+        }
+        return Err(if last_err.is_empty() {
+            "[PHYSICS CORE] Không tìm thấy thư mục physics_core_3d trong bộ cài.".to_string()
+        } else {
+            last_err
+        });
     }
     let roots = candidate_physics_roots();
 
@@ -273,6 +291,13 @@ pub fn rocket_sim_status(app: AppHandle, state: State<'_, RocketSimState>) -> Ro
 #[tauri::command]
 pub fn rocket_sim_read_desktop_profile(app: AppHandle) -> Result<String, String> {
     let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(data_dir) = app.path().app_local_data_dir() {
+        candidates.push(
+            data_dir
+                .join("physics_core_3d")
+                .join("desktop_physics_profile.json"),
+        );
+    }
     if let Ok(resources) = app.path().resource_dir() {
         candidates.push(
             resources
@@ -342,13 +367,16 @@ pub fn rocket_sim_launch(
 
     let (bin_opt, working_dir) = resolve_physics_binary_and_cwd(&app)?;
 
+    // Luôn dùng thư mục ghi được trong AppLocalData (tránh lỗi Access Denied khi cài vào C:\Program Files!)
+    let writable_data_dir = app
+        .path()
+        .app_local_data_dir()
+        .unwrap_or_else(|_| std::env::temp_dir().join("duck-ai-manager"))
+        .join("physics_core_3d");
+    let _ = std::fs::create_dir_all(&writable_data_dir);
+
     let sync_file_opt: Option<PathBuf> = if let Some(payload) = sync_json.as_ref().filter(|s| !s.trim().is_empty()) {
-        let target = working_dir
-            .join("character_microduck")
-            .join("desktop_inbound_sync.json");
-        if let Some(parent) = target.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
+        let target = writable_data_dir.join("desktop_inbound_sync.json");
         std::fs::write(&target, payload)
             .map_err(|e| format!("[PHYSICS CORE] Không ghi được file đồng bộ {}: {}", target.display(), e))?;
         Some(target)
@@ -372,22 +400,71 @@ pub fn rocket_sim_launch(
         (c, "cargo run --release".to_string())
     };
 
+    let stderr_log_path = writable_data_dir.join("physics_core_stderr.log");
+    let stderr_stdio = std::fs::File::create(&stderr_log_path)
+        .map(Stdio::from)
+        .unwrap_or_else(|_| Stdio::null());
+
     cmd.current_dir(&working_dir)
+        .env("PHYSICS_CORE_DATA_DIR", &writable_data_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(stderr_stdio);
 
     #[cfg(target_os = "windows")]
     {
+        // Đưa thư mục chứa binary & DLL đi kèm (dxcompiler.dll, dxil.dll, d3dcompiler_47.dll, vcruntime140.dll) lên đầu PATH
+        let cur_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path_entries: Vec<PathBuf> = vec![working_dir.clone()];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                path_entries.push(dir.to_path_buf());
+            }
+        }
+        path_entries.extend(std::env::split_paths(&cur_path));
+        if let Ok(joined) = std::env::join_paths(path_entries) {
+            cmd.env("PATH", joined);
+        }
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let child = cmd.spawn().map_err(|e| {
+    let mut child = cmd.spawn().map_err(|e| {
         format!(
-            "[ERROR] Khong the khoi chay Mo phong ten lua ({}): {}",
+            "[ERROR] Không thể khởi chạy Mô phỏng 3D ({}): {}",
             display_bin, e
         )
     })?;
+
+    // Kiểm tra nhanh 180ms xem tiến trình có bị chết ngay lập tức (thiếu DLL / lỗi GPU driver) hay không
+    std::thread::sleep(Duration::from_millis(180));
+    if let Ok(Some(exit_status)) = child.try_wait() {
+        let log_tail = std::fs::read_to_string(&stderr_log_path)
+            .unwrap_or_default()
+            .lines()
+            .rev()
+            .take(5)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let code_hint = match exit_status.code() {
+            Some(c) if c == -1073741515 => {
+                "Thiếu thư viện DLL hệ thống (0xC0000135 - cài Visual C++ Redistributable x64 hoặc cập nhật bộ cài)".to_string()
+            }
+            Some(c) => format!("mã thoát {} (0x{:08X})", c, c as u32),
+            None => "bị dừng bất thường".to_string(),
+        };
+        return Err(format!(
+            "[ERROR] Mô phỏng 3D vừa đóng ngay khi mở ({}). {}",
+            code_hint,
+            if log_tail.is_empty() {
+                format!("Xem log: {}", stderr_log_path.display())
+            } else {
+                log_tail
+            }
+        ));
+    }
 
     let pid = child.id();
     let wd_str = working_dir.display().to_string();
@@ -403,7 +480,7 @@ pub fn rocket_sim_launch(
 
     // Watch profile & flight_clips while physics_core_3d is open, then auto-emit sync event
     // whenever files change or the lab window closes (zero polling when lab is closed).
-    spawn_profile_sync_watcher(app.clone(), working_dir.clone(), pid);
+    spawn_profile_sync_watcher(app.clone(), working_dir.clone(), writable_data_dir, pid);
 
     Ok(RocketSimStatus {
         running: true,
@@ -434,14 +511,21 @@ fn dir_latest_mtime(path: &Path) -> Option<SystemTime> {
     latest
 }
 
-fn spawn_profile_sync_watcher(app: AppHandle, working_dir: PathBuf, watched_pid: u32) {
+fn spawn_profile_sync_watcher(
+    app: AppHandle,
+    working_dir: PathBuf,
+    writable_data_dir: PathBuf,
+    watched_pid: u32,
+) {
     std::thread::spawn(move || {
         let char_dir = working_dir.join("character_microduck");
         let profile_path = char_dir.join("desktop_physics_profile.json");
+        let data_profile_path = writable_data_dir.join("desktop_physics_profile.json");
         let cfg_path = char_dir.join("config.toml");
         let clips_dir = char_dir.join("flight_clips");
 
         let mut last_profile_m = dir_latest_mtime(&profile_path);
+        let mut last_data_profile_m = dir_latest_mtime(&data_profile_path);
         let mut last_cfg_m = dir_latest_mtime(&cfg_path);
         let mut last_clips_m = dir_latest_mtime(&clips_dir);
 
@@ -449,10 +533,16 @@ fn spawn_profile_sync_watcher(app: AppHandle, working_dir: PathBuf, watched_pid:
             std::thread::sleep(Duration::from_millis(1200));
 
             let p_m = dir_latest_mtime(&profile_path);
+            let dp_m = dir_latest_mtime(&data_profile_path);
             let c_m = dir_latest_mtime(&cfg_path);
             let cl_m = dir_latest_mtime(&clips_dir);
-            if p_m != last_profile_m || c_m != last_cfg_m || cl_m != last_clips_m {
+            if p_m != last_profile_m
+                || dp_m != last_data_profile_m
+                || c_m != last_cfg_m
+                || cl_m != last_clips_m
+            {
                 last_profile_m = p_m;
+                last_data_profile_m = dp_m;
                 last_cfg_m = c_m;
                 last_clips_m = cl_m;
                 let _ = app.emit("physics-core-profile-updated", "live-export");

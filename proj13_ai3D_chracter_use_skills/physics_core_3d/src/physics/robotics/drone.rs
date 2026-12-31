@@ -4,7 +4,7 @@ use std::f32::consts::{FRAC_PI_4, PI};
 
 use crate::physics::environment::Environment;
 use crate::physics::robotics::sensors::AvionicsSensorSuite;
-use crate::physics::solvers::aerodynamics::{compute_airfoil_forces, AirfoilProfile};
+use crate::physics::solvers::aerodynamics::{compute_airfoil_forces_env, AirfoilProfile};
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 
 /// Drone 4 cánh quạt chữ X (Quadcopter 6-DOF) chuẩn khí động học hàng không chạy trên Rapier3D:
@@ -284,12 +284,13 @@ impl QuadcopterDrone {
 
         self.sync_motor_positions(pos, rot);
 
-        let eff_g = env.effective_gravity();
+        let env_s = env.sample(pos, linvel, time);
+        let eff_g = env_s.gravity;
         let g_mag = (-eff_g.y).max(0.0);
         let m = self.mass.max(0.4);
         self.current_gravity_vec = m * eff_g;
 
-        let local_rho = env.air_density_at(pos.y);
+        let local_rho = env_s.rho;
         let local_up = rot * vector![0.0, 1.0, 0.0];
         let local_fwd = rot * vector![1.0, 0.0, 0.0];
         let local_right = rot * vector![0.0, 0.0, 1.0];
@@ -299,7 +300,7 @@ impl QuadcopterDrone {
         self.roll_deg = (-local_right.y).clamp(-1.0, 1.0).asin().to_degrees();
         self.yaw_deg = local_fwd.z.atan2(local_fwd.x).to_degrees();
 
-        self.ground_effect_factor = self.compute_ground_effect(pos.y);
+        self.ground_effect_factor = self.compute_ground_effect(env_s.altitude_agl);
         self.local_vorticity = if cfd.enabled {
             cfd.sample_vorticity_mag(pos)
         } else {
@@ -350,7 +351,7 @@ impl QuadcopterDrone {
                     oswald_e: 0.70,
                     cd_perp: 1.25,
                 };
-                let res_x = compute_airfoil_forces(
+                let res_x = compute_airfoil_forces_env(
                     &body_profile,
                     eff_v,
                     eff_w,
@@ -359,9 +360,9 @@ impl QuadcopterDrone {
                     vector![1.0, 0.0, 0.0],
                     vector![0.0, 1.0, 0.0],
                     vector![0.0, 0.02, 0.0],
-                    local_rho,
+                    &env_s,
                 );
-                let res_z = compute_airfoil_forces(
+                let res_z = compute_airfoil_forces_env(
                     &body_profile,
                     eff_v,
                     eff_w,
@@ -370,7 +371,7 @@ impl QuadcopterDrone {
                     vector![0.0, 0.0, 1.0],
                     vector![0.0, 1.0, 0.0],
                     vector![0.0, 0.02, 0.0],
-                    local_rho,
+                    &env_s,
                 );
                 f_aero += res_x.total_force + res_z.drag_force * 0.5 + res_z.lift_force * 0.5;
                 tau_aero += res_x.torque + res_z.torque * 0.5;

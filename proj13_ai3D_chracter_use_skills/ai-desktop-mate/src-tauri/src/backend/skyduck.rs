@@ -50,11 +50,26 @@ pub fn skyduck_launch(
                 return Ok("SkyDuck đang mở. Nếu vừa đổi cấu hình AI, hãy thoát SkyDuck rồi mở lại để áp dụng.".into());
             }
         }
-        let root = app
-            .path()
-            .resource_dir()
-            .map_err(|e| e.to_string())?
-            .join("skyduck");
+        let mut root_candidates: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(res_dir) = app.path().resource_dir() {
+            root_candidates.push(res_dir.join("skyduck"));
+        }
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                root_candidates.push(dir.join("skyduck"));
+                root_candidates.push(dir.join("resources").join("skyduck"));
+            }
+        }
+        let root = root_candidates
+            .iter()
+            .find(|cand| cand.join("skyduck_rs.exe").is_file())
+            .cloned()
+            .unwrap_or_else(|| {
+                root_candidates
+                    .into_iter()
+                    .next()
+                    .unwrap_or_else(|| std::path::PathBuf::from("skyduck"))
+            });
         for file in [
             "skyduck_rs.exe",
             "WebView2Loader.dll",
@@ -100,32 +115,80 @@ pub fn skyduck_launch(
                 .map(|ep| ep.api_key.as_str())
                 .unwrap_or_default()
         };
-        let model = if preferred.is_empty() || matches!(preferred, "auto" | "9router") {
+        let raw_model = if preferred.is_empty() || matches!(preferred, "auto" | "9router") {
             selected
                 .as_ref()
                 .map(|ep| ep.model.as_str())
-                .unwrap_or("gemini-3.6-flash")
+                .unwrap_or("gemini-2.5-flash")
         } else {
             preferred
         };
-        if !model.starts_with("gemini-")
-            || !model
+        // Không chặn mở SkyDuck nếu người dùng đang chọn model ngoài Gemini (Ollama/OpenAI) ở app chính
+        let model = if raw_model.starts_with("gemini-")
+            && raw_model
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-._".contains(&b))
         {
-            return Err("Kiểm tra tên model Gemini trong Cài đặt hệ thống.".into());
-        }
+            raw_model
+        } else {
+            "gemini-2.5-flash"
+        };
+        let stderr_log = data.join("skyduck_stderr.log");
+        let stderr_stdio = std::fs::File::create(&stderr_log)
+            .map(Stdio::from)
+            .unwrap_or_else(|_| Stdio::null());
         let mut cmd = Command::new(root.join("skyduck_rs.exe"));
         configure_gemini(&mut cmd, key, model);
-        let proc = cmd
+        // Đưa thư mục skyduck và thư mục exe lên đầu PATH để tìm WebView2Loader.dll & VC++ runtime DLL chắc chắn
+        let cur_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut path_entries = vec![root.clone()];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                path_entries.push(dir.to_path_buf());
+            }
+        }
+        path_entries.extend(std::env::split_paths(&cur_path));
+        if let Ok(joined) = std::env::join_paths(path_entries) {
+            cmd.env("PATH", joined);
+        }
+        let mut proc = cmd
             .current_dir(&root)
             .env("WEBVIEW2_USER_DATA_FOLDER", data.join("WebView2"))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(stderr_stdio)
             .creation_flags(0x0800_0000)
             .spawn()
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("Không thể khởi chạy SkyDuck: {e}"))?;
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        if let Ok(Some(exit_status)) = proc.try_wait() {
+            let log_tail = std::fs::read_to_string(&stderr_log)
+                .unwrap_or_default()
+                .lines()
+                .rev()
+                .take(4)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect::<Vec<_>>()
+                .join(" | ");
+            let hint = match exit_status.code() {
+                Some(c) if c == -1073741515 => {
+                    "Thiếu thư viện DLL hệ thống (0xC0000135 - thiếu WebView2 Runtime hoặc Visual C++ Redistributable x64)".to_string()
+                }
+                Some(c) => format!("mã thoát {} (0x{:08X})", c, c as u32),
+                None => "bị dừng bất thường".to_string(),
+            };
+            return Err(format!(
+                "SkyDuck vừa đóng ngay khi mở ({}). {}",
+                hint,
+                if log_tail.is_empty() {
+                    format!("Xem log: {}", stderr_log.display())
+                } else {
+                    log_tail
+                }
+            ));
+        }
         *child = Some(proc);
         Ok(if local {
             "SkyDuck đang dùng các tính năng cục bộ.".into()

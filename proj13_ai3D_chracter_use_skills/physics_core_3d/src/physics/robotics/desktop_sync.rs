@@ -385,6 +385,14 @@ fn json_escape(s: &str) -> String {
 }
 
 pub fn export_desktop_physics_profile(profile: &DesktopPhysicsProfile) -> Result<PathBuf, String> {
+    if let Ok(data_dir) = std::env::var("PHYSICS_CORE_DATA_DIR") {
+        let p = PathBuf::from(data_dir).join("desktop_physics_profile.json");
+        export_desktop_physics_profile_to(&p, profile)?;
+        // Cố gắng ghi thêm vào character_microduck nếu thư mục ghi được (bỏ qua nếu đang ở Program Files chỉ đọc)
+        let local = resolve_character_path(DEFAULT_DESKTOP_PROFILE_REL_PATH);
+        let _ = export_desktop_physics_profile_to(&local, profile);
+        return Ok(p);
+    }
     let path = resolve_character_path(DEFAULT_DESKTOP_PROFILE_REL_PATH);
     export_desktop_physics_profile_to(&path, profile)?;
     Ok(path)

@@ -42,6 +42,13 @@ if (process.platform === 'win32') {
     if (!entries[name]?.length) throw new Error('Missing Microsoft DXC component: ' + name);
     writeFileSync(join(dest, name.split('/').pop()), entries[name]);
   }
+  // Stage MSVC CRT & D3D shader compiler DLLs so fresh Windows PCs without VC++ Redist can open multi_physics_core.exe!
+  const sys32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const pyEmbed = join(app, 'src-tauri', 'resources', 'python_embed');
+  for (const dll of ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll', 'd3dcompiler_47.dll']) {
+    const src = [join(sys32, dll), join(pyEmbed, dll)].find(p => existsSync(p));
+    if (src) copyFileSync(src, join(dest, dll));
+  }
 }
 const binary = 'multi_physics_core' + (process.platform === 'win32' ? '.exe' : '');
 const target = join(core, 'target');

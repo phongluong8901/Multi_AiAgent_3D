@@ -206,6 +206,33 @@ impl CfdGrid3D {
         }
     }
 
+    /// Tự động co giãn bước lưới `dx` & tâm `origin` để bao phủ trọn không gian phòng/xưởng lớn (vd xưởng 15m × 9.6m × 6.6m)
+    /// mà vẫn giữ nguyên số ô `nx × ny × nz` (KHÔNG tăng tải CPU!)
+    pub fn fit_to_room(&mut self, min_x: Real, max_x: Real, max_y: Real, min_z: Real, max_z: Real) {
+        let (_, _, _, base_dx) = self.quality.dims();
+        let req_lx = (max_x - min_x).max(3.0) + 3.2;
+        let req_hy = max_y.max(3.0) + 1.4;
+        let req_wz = (max_z - min_z).max(3.0) + 3.2;
+        let dx_x = req_lx / self.nx as Real;
+        let dx_y = req_hy / self.ny as Real;
+        let dx_z = req_wz / self.nz as Real;
+        let new_dx = base_dx.max(dx_x).max(dx_y).max(dx_z).clamp(0.15, 0.55);
+        self.dx = new_dx;
+        let cx = 0.5 * (min_x + max_x);
+        let cz = 0.5 * (min_z + max_z);
+        self.origin = vector![
+            cx - 0.5 * self.nx as Real * new_dx,
+            0.0,
+            cz - 0.5 * self.nz as Real * new_dx
+        ];
+    }
+
+    pub fn reset_default_bounds(&mut self) {
+        let (_, _, _, base_dx) = self.quality.dims();
+        self.dx = base_dx;
+        self.origin = vector![-3.0, 0.0, -3.6];
+    }
+
     /// Đổi mật độ lưới CFD (Standard / High / Ultra) theo yêu cầu người dùng mà vẫn giữ vùng miền [-3..9, 0..6, -3.6..3.6]
     pub fn set_quality(&mut self, quality: CfdGridQuality, env: &Environment, time: Real) {
         if self.quality == quality {

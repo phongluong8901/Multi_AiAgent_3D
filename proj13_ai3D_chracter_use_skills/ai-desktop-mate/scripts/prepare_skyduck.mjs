@@ -29,6 +29,13 @@ if (process.platform === 'win32') {
     if (!existsSync(source)) throw new Error('Build SkyDuck or set SKYDUCK_RELEASE_DIR. Missing ' + source);
     copyFileSync(source, join(skyDest, file));
   }
+  // Stage MSVC runtime DLLs beside skyduck_rs.exe so fresh Windows machines without VC++ Redist still launch SkyDuck cleanly
+  const sys32 = join(process.env.SystemRoot || 'C:\\Windows', 'System32');
+  const pyEmbed = join(app, 'src-tauri', 'resources', 'python_embed');
+  for (const dll of ['vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll']) {
+    const src = [join(sys32, dll), join(pyEmbed, dll)].find(p => existsSync(p));
+    if (src) copyFileSync(src, join(skyDest, dll));
+  }
 
   // SkyDuck supports ui/*.html relative to its working directory. Keep its
   // existing command/approval handlers. The local CAD rig falls back to sprites.

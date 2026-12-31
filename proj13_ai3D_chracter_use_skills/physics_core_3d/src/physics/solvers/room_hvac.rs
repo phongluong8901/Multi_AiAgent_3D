@@ -241,6 +241,11 @@ pub enum RoomPreset {
     OfficeWestSolar,
     ServerDataCenter,
     CleanroomNegPressure,
+    // 4 Công trình kiến trúc & công nghiệp nâng cao:
+    TwoStoryHouseStairs,
+    PitchedRoofHouse,
+    FactoryWorkshop,
+    MeetingRoomCo2,
 }
 
 #[derive(Clone, Debug)]
@@ -602,6 +607,11 @@ pub struct RoomHvacSystem {
     pub wall_north: bool,
     pub wall_south: bool,
     pub has_ceiling: bool,
+    /// Nhà 2 tầng có sàn ngăn tầng 2 & giếng cầu thang thông tầng cho khí nóng/CO2 bốc lên tầng trên
+    pub has_second_floor: bool,
+    /// Mái nhà dốc tam giác (Gable Roof) phía trên chiều cao tường
+    pub has_pitched_roof: bool,
+    pub roof_ridge_height_m: Real,
 
     pub openings: Vec<RoomOpening>,
     pub drawn_walls: Vec<DrawnWallSegment>,
@@ -648,6 +658,9 @@ impl Default for RoomHvacSystem {
             wall_north: true,
             wall_south: true,
             has_ceiling: true,
+            has_second_floor: false,
+            has_pitched_roof: false,
+            roof_ridge_height_m: 1.15,
             openings: Vec::new(),
             drawn_walls: Vec::new(),
             furniture: Vec::new(),
@@ -1539,6 +1552,10 @@ impl RoomHvacSystem {
             },
         ];
 
+        self.has_second_floor = false;
+        self.has_pitched_roof = false;
+        self.roof_ridge_height_m = 1.15;
+
         match preset {
             RoomPreset::ClosedCeilingFan => {
                 self.wall_west = true;
@@ -1787,6 +1804,147 @@ impl RoomHvacSystem {
                     f.rpm = 1750.0;
                 }
             }
+            RoomPreset::TwoStoryHouseStairs => {
+                // Nhà 2 tầng có sàn ngăn tầng 2 + giếng cầu thang thông tầng + mái nhà dốc!
+                self.length_x = 6.6;
+                self.width_z = 4.6;
+                self.height_y = 4.4;
+                self.wall_west = true;
+                self.wall_east = true;
+                self.wall_north = true;
+                self.wall_south = true;
+                self.has_ceiling = false;
+                self.has_second_floor = true;
+                self.has_pitched_roof = true;
+                self.roof_ridge_height_m = 1.05;
+                self.indoor_init_temp_c = 29.0;
+                self.outdoor_temp_c = 25.0;
+                self.indoor_init_co2_ppm = 580.0;
+                if let Some(op) = self.openings.get_mut(0) {
+                    op.is_open = true;
+                    op.bottom_y_m = 0.6;
+                    op.top_y_m = 1.85;
+                    op.open_fraction = 1.0;
+                }
+                if let Some(op) = self.openings.get_mut(1) {
+                    op.is_open = true;
+                    op.bottom_y_m = 2.65;
+                    op.top_y_m = 3.95;
+                    op.open_fraction = 1.0;
+                }
+                self.add_furniture(FurnitureKind::Desk, self.center_x - 1.2, self.center_z - 0.4, 0.0);
+                self.add_heat_and_co2_source(self.center_x - 1.2, self.center_z - 0.4, 1650.0, 1.25, "Bếp & Sinh hoạt Tầng 1");
+                self.add_standing_fan(self.min_x() + 0.75, self.center_z + 0.5, -15.0);
+                self.add_ac_unit(self.center_x - 0.5, self.min_z() + 0.22, 90.0);
+            }
+            RoomPreset::PitchedRoofHouse => {
+                // Nhà mái dốc tam giác chịu nắng Tây: theo dõi túi khí nóng tích tụ sát đỉnh mái
+                self.length_x = 6.2;
+                self.width_z = 4.6;
+                self.height_y = 3.0;
+                self.wall_west = true;
+                self.wall_east = true;
+                self.wall_north = true;
+                self.wall_south = true;
+                self.has_ceiling = false;
+                self.has_second_floor = false;
+                self.has_pitched_roof = true;
+                self.roof_ridge_height_m = 1.25;
+                self.indoor_init_temp_c = 31.5;
+                self.outdoor_temp_c = 35.5;
+                self.solar_enabled = true;
+                self.solar_wall = RoomWallSide::West;
+                self.solar_hour = 14.5;
+                self.window_shgc = 0.75;
+                if let Some(op) = self.openings.get_mut(0) {
+                    op.is_open = true;
+                    op.open_fraction = 0.65;
+                }
+                if let Some(op) = self.openings.get_mut(1) {
+                    op.is_open = true;
+                    op.open_fraction = 0.65;
+                }
+                self.add_furniture(FurnitureKind::Bed, self.center_x + 0.5, self.center_z + 0.7, 0.0);
+                self.add_heat_and_co2_source(self.center_x, self.center_z, 320.0, 0.55, "Người trong nhà");
+                self.add_ceiling_fan(self.center_x, self.center_z);
+            }
+            RoomPreset::FactoryWorkshop => {
+                // Xưởng sản xuất công nghiệp không gian rộng 15m × 9.6m × 5.0m (+ mái dốc 1.6m = đỉnh 6.6m):
+                // Máy phay CNC 3.2kW + Máy tiện 2.6kW + Trạm Hàn/Laser 4.2kW + Phòng PC điều khiển + 3 chụp hút + 2 quạt công nghiệp!
+                self.center_x = 2.4;
+                self.center_z = 0.0;
+                self.length_x = 15.0;
+                self.width_z = 9.6;
+                self.height_y = 5.0;
+                self.wall_west = true;
+                self.wall_east = true;
+                self.wall_north = true;
+                self.wall_south = true;
+                self.has_ceiling = false;
+                self.has_pitched_roof = true;
+                self.roof_ridge_height_m = 1.6;
+                self.indoor_init_temp_c = 30.5;
+                self.outdoor_temp_c = 32.0;
+                self.indoor_init_co2_ppm = 720.0;
+                self.wall_u_value_w_m2k = 2.4;
+                if let Some(op) = self.openings.get_mut(0) {
+                    op.is_open = true;
+                    op.width_m = 3.4;
+                    op.bottom_y_m = 0.0;
+                    op.top_y_m = 3.5;
+                    op.is_door = true;
+                    op.open_fraction = 1.0;
+                }
+                if let Some(op) = self.openings.get_mut(1) {
+                    op.is_open = true;
+                    op.width_m = 3.2;
+                    op.bottom_y_m = 0.0;
+                    op.top_y_m = 3.2;
+                    op.is_door = true;
+                    op.open_fraction = 1.0;
+                }
+                // Cụm máy gia công bố trí dọc 2 dãy có lối đi rộng ở giữa
+                self.add_furniture(FurnitureKind::Wardrobe, self.center_x - 4.2, self.center_z - 2.6, 0.0);
+                self.add_furniture(FurnitureKind::Wardrobe, self.center_x, self.center_z - 2.6, 0.0);
+                self.add_furniture(FurnitureKind::Wardrobe, self.center_x + 4.2, self.center_z - 2.6, 0.0);
+                self.add_furniture(FurnitureKind::Desk, self.center_x - 3.0, self.center_z + 2.8, 0.0);
+                self.add_furniture(FurnitureKind::Desk, self.center_x + 2.8, self.center_z + 2.8, 0.0);
+
+                self.add_heat_and_co2_source(self.center_x - 4.2, self.center_z - 2.6, 3200.0, 1.4, "Máy phay CNC 3.2kW");
+                self.add_heat_and_co2_source(self.center_x, self.center_z - 2.6, 2600.0, 1.2, "Máy tiện kim loại 2.6kW");
+                self.add_heat_and_co2_source(self.center_x + 4.2, self.center_z - 2.6, 4200.0, 2.2, "Trạm Hàn & Laser 4.2kW");
+                self.add_heat_and_co2_source(self.center_x - 3.0, self.center_z + 2.8, 920.0, 0.55, "Khu Máy tính CAD/CAM");
+
+                let h1 = self.add_exhaust_hood(self.center_x - 4.2, self.center_z - 2.6);
+                let h2 = self.add_exhaust_hood(self.center_x, self.center_z - 2.6);
+                let h3 = self.add_exhaust_hood(self.center_x + 4.2, self.center_z - 2.6);
+                for f in &mut self.fans {
+                    if f.id == h1 || f.id == h2 || f.id == h3 {
+                        f.rpm = 1850.0;
+                    }
+                }
+                self.add_standing_fan(self.min_x() + 1.4, self.center_z + 1.6, -10.0);
+                self.add_standing_fan(self.center_x + 1.0, self.center_z + 3.4, -40.0);
+            }
+            RoomPreset::MeetingRoomCo2 => {
+                // Phòng họp 8 người: tải CO2 & nội nhiệt cao -> kiểm nghiệm cấp khí tươi ACH & điều hòa
+                self.length_x = 5.8;
+                self.width_z = 4.4;
+                self.height_y = 3.0;
+                self.wall_west = true;
+                self.wall_east = true;
+                self.wall_north = true;
+                self.wall_south = true;
+                self.has_ceiling = true;
+                self.indoor_init_temp_c = 27.5;
+                self.outdoor_temp_c = 33.0;
+                self.indoor_init_co2_ppm = 1050.0;
+                self.add_furniture(FurnitureKind::Desk, self.center_x, self.center_z, 0.0);
+                self.add_heat_and_co2_source(self.center_x - 0.8, self.center_z, 520.0, 1.8, "Nhóm họp Trái (4 người)");
+                self.add_heat_and_co2_source(self.center_x + 0.8, self.center_z, 520.0, 1.8, "Nhóm họp Phải (4 người)");
+                self.add_ac_unit(self.center_x, self.min_z() + 0.22, 90.0);
+                self.add_ceiling_fan(self.center_x, self.center_z);
+            }
         }
         self.bump_geometry();
         self.bump_fans();
@@ -1915,7 +2073,59 @@ impl RoomHvacSystem {
         build_wall(RoomWallSide::North, self.wall_north, min_x, max_x, min_z, true, &mut boxes);
         build_wall(RoomWallSide::South, self.wall_south, min_x, max_x, max_z, true, &mut boxes);
 
-        if self.has_ceiling {
+        if self.has_second_floor && h >= 3.2 {
+            // Sàn ngăn Tầng 2 ở giữa chiều cao (y_floor2 = 0.50 * h) có chừa GIẾNG CẦU THANG mở bên góc Đông-Nam!
+            let y_f2 = h * 0.50;
+            let slab_ht = 0.08;
+            let stair_len = (self.length_x * 0.30).clamp(1.2, 2.2);
+            let stair_w = (self.width_z * 0.42).clamp(1.1, 2.0);
+            let main_len = (self.length_x - stair_len).max(1.0);
+            boxes.push((
+                vector![min_x + main_len * 0.5, y_f2, self.center_z],
+                vector![main_len * 0.5, slab_ht, self.width_z * 0.5],
+            ));
+            let north_w = (self.width_z - stair_w).max(0.6);
+            boxes.push((
+                vector![max_x - stair_len * 0.5, y_f2, min_z + north_w * 0.5],
+                vector![stair_len * 0.5, slab_ht, north_w * 0.5],
+            ));
+            // 6 bậc cầu thang vật lý nối Tầng 1 lên Tầng 2 trong giếng thang (cản gió thực trong CFD!)
+            let n_steps = 6usize;
+            let step_dx = stair_len / n_steps as Real;
+            let step_dy = y_f2 / n_steps as Real;
+            let stair_z_c = max_z - stair_w * 0.5;
+            for k in 0..n_steps {
+                let sx = (max_x - stair_len) + (k as Real + 0.5) * step_dx;
+                let sy = (k as Real + 0.5) * step_dy;
+                boxes.push((
+                    vector![sx, sy, stair_z_c],
+                    vector![step_dx * 0.52, 0.055, stair_w * 0.46],
+                ));
+            }
+        }
+
+        if self.has_pitched_roof {
+            // Mái nhà dốc tam giác 2 mái (Gable Roof) ghép từ 4 cặp dải mái bậc thang -> vừa kín CFD vừa rõ trong 3D!
+            let ridge_h = self.roof_ridge_height_m.clamp(0.5, 1.8);
+            let n_tiers = 4usize;
+            let half_z = self.width_z * 0.5 + ht;
+            let half_x = self.length_x * 0.5 + ht;
+            for t in 0..n_tiers {
+                let f0 = t as Real / n_tiers as Real;
+                let f1 = (t + 1) as Real / n_tiers as Real;
+                let y_t = h + 0.5 * (f0 + f1) * ridge_h;
+                let z_span = (f1 - f0) * half_z;
+                let z_mid = (1.0 - 0.5 * (f0 + f1)) * half_z;
+                boxes.push((
+                    vector![self.center_x, y_t, self.center_z - z_mid],
+                    vector![half_x, ht * 0.85, z_span * 0.58],
+                ));
+                boxes.push((
+                    vector![self.center_x, y_t, self.center_z + z_mid],
+                    vector![half_x, ht * 0.85, z_span * 0.58],
+                ));
+            }
+        } else if self.has_ceiling {
             boxes.push((
                 vector![self.center_x, h + ht, self.center_z],
                 vector![self.length_x * 0.5 + ht, ht, self.width_z * 0.5 + ht],

@@ -7,11 +7,11 @@ use bevy_egui::EguiPlugin;
 use crate::ui::camera::orbit_camera_system;
 use crate::ui::controls::{draw_force_labels_system, ui_controls};
 use crate::ui::scene::{
-    draw_gizmos_system, setup_scene, step_and_sync_physics, sync_drone_visuals_system,
-    sync_duck_accessories_visuals_system, sync_duck_parachute_visuals_system,
-    sync_duck_visuals_system, sync_ground_surface_visuals_system,
-    sync_room_heatmap_and_probes_system, sync_room_hvac_visuals_system,
-    sync_thermo_visuals_system, update_fx_particles_system,
+    draw_gizmos_system, setup_scene, step_and_sync_physics, sync_custom_aircraft_visuals_system,
+    sync_drone_visuals_system, sync_duck_accessories_visuals_system,
+    sync_duck_parachute_visuals_system, sync_duck_visuals_system,
+    sync_ground_surface_visuals_system, sync_room_heatmap_and_probes_system,
+    sync_room_hvac_visuals_system, sync_thermo_visuals_system, update_fx_particles_system,
 };
 use crate::ui::state::{ExperimentPreset, SimState};
 
@@ -106,16 +106,29 @@ fn main() {
     let (sim_state, window_title) = build_initial_sim_state();
 
     App::new()
-        .insert_resource(Msaa::Sample2)
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: window_title,
-                resolution: (1440.0, 860.0).into(),
-                present_mode: bevy::window::PresentMode::AutoNoVsync,
-                ..default()
-            }),
-            ..default()
-        }))
+        .insert_resource(Msaa::Off)
+        .insert_resource(bevy::pbr::DirectionalLightShadowMap { size: 1024 })
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: window_title,
+                        resolution: (1440.0, 860.0).into(),
+                        present_mode: bevy::window::PresentMode::Fifo,
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(bevy::render::RenderPlugin {
+                    render_creation: bevy::render::settings::RenderCreation::Automatic(
+                        bevy::render::settings::WgpuSettings {
+                            backends: Some(bevy::render::settings::Backends::all()),
+                            ..default()
+                        },
+                    ),
+                    ..default()
+                }),
+        )
         .add_plugins(EguiPlugin)
         .insert_non_send_resource(sim_state)
         .add_systems(Startup, setup_scene)
@@ -128,6 +141,7 @@ fn main() {
                 sync_drone_visuals_system,
                 sync_duck_visuals_system,
                 sync_duck_accessories_visuals_system,
+                sync_custom_aircraft_visuals_system,
                 sync_duck_parachute_visuals_system,
                 sync_room_hvac_visuals_system,
                 sync_room_heatmap_and_probes_system,

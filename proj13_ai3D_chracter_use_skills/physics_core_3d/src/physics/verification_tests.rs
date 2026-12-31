@@ -3573,3 +3573,94 @@ fn test_fem_8_topologies_custom_material_matrix_and_section_optimizer() {
         );
     }
 }
+
+#[test]
+fn test_unified_env_sample_isa_planets_gust_curl_thermal_re_mach_and_j2() {
+    use crate::physics::environment::PlanetAtmosphere;
+    use crate::physics::solvers::aerodynamics::{airfoil_coeffs_re_mach, AirfoilProfile};
+
+    // 1. Earth 2-layer ISA Atmosphere (Sea Level, 11km Tropopause, 18km Stratosphere)
+    let mut env = Environment::earth_with_wind(0.0, 0.0);
+    env.set_planet(PlanetAtmosphere::Earth);
+    let s0 = env.sample(vector![0.0, 0.0, 0.0], vector![0.0, 0.0, 0.0], 0.0);
+    assert!((s0.temp_k - 288.15).abs() < 0.2, "Earth T0={:.2}K", s0.temp_k);
+    assert!((s0.speed_of_sound - 340.3).abs() < 1.0, "Earth a0={:.2}m/s", s0.speed_of_sound);
+    assert!((s0.viscosity - 1.789e-5).abs() < 0.08e-5, "Earth mu0={:.3e}", s0.viscosity);
+
+    let (p11, t11, rho11, _, _) = env.atmosphere_at(11_000.0);
+    let (p18, t18, rho18, _, _) = env.atmosphere_at(18_000.0);
+    assert!((t11 - 216.65).abs() < 0.5 && (t18 - 216.65).abs() < 0.5);
+    assert!(p11 > 20_000.0 && p11 < 25_000.0 && p18 < p11 * 0.40);
+    assert!(rho18 < rho11);
+
+    // 2. Mars CO2 Atmosphere (gamma=1.29, R=188.92 -> a ~ 229 m/s at 215K, rho ~ 0.015 kg/m3)
+    let mut mars = Environment::earth_with_wind(0.0, 0.0);
+    mars.set_planet(PlanetAtmosphere::Mars);
+    let sm = mars.sample(vector![0.0, 2.0, 0.0], vector![0.0, 0.0, 0.0], 0.0);
+    assert!((sm.gravity.y - (-3.72076)).abs() < 0.01);
+    assert!(sm.rho > 0.012 && sm.rho < 0.022, "Mars rho={:.5}", sm.rho);
+    assert!(sm.speed_of_sound > 220.0 && sm.speed_of_sound < 245.0, "Mars a={:.2} m/s", sm.speed_of_sound);
+
+    // 3. 3D Curl Noise is mathematically divergence-free: |div(u)| < 1e-3 everywhere
+    let eps = 1e-3_f32;
+    for pt in [
+        vector![1.2, 2.4, -0.8],
+        vector![-2.5, 0.7, 3.1],
+        vector![0.3, 4.2, 1.9],
+    ] {
+        let ux_p = Environment::curl_noise_3d(pt + vector![eps, 0.0, 0.0], 1.7).x;
+        let ux_m = Environment::curl_noise_3d(pt - vector![eps, 0.0, 0.0], 1.7).x;
+        let uy_p = Environment::curl_noise_3d(pt + vector![0.0, eps, 0.0], 1.7).y;
+        let uy_m = Environment::curl_noise_3d(pt - vector![0.0, eps, 0.0], 1.7).y;
+        let uz_p = Environment::curl_noise_3d(pt + vector![0.0, 0.0, eps], 1.7).z;
+        let uz_m = Environment::curl_noise_3d(pt - vector![0.0, 0.0, eps], 1.7).z;
+        let div = ((ux_p - ux_m) + (uy_p - uy_m) + (uz_p - uz_m)) / (2.0 * eps);
+        assert!(div.abs() < 2e-3, "3D Curl noise must be divergence-free, got div={div:.6}");
+    }
+
+    // 4. Discrete 1-Cosine Aviation Gust peaks exactly at V_m at s = d_m and 0 outside [0, 2*d_m]
+    env.gust_enabled = true;
+    env.gust_amplitude_mps = 14.0;
+    env.gust_length_m = 5.0;
+    env.gust_azimuth_deg = 0.0; // +X
+    env.gust_wave_speed_mps = 10.0;
+    env.gust_trigger_time = 0.0;
+    // At t = 0.5s, wave front moved 5m -> at x=0, s = 5.0 = d_m -> exact peak V_m = 14.0!
+    let g_peak = env.sample_discrete_gust(vector![0.0, 2.0, 0.0], 0.5);
+    assert!((g_peak.x - 14.0).abs() < 1e-3, "1-Cosine Gust peak={:.3}", g_peak.x);
+    let g_zero = env.sample_discrete_gust(vector![0.0, 2.0, 0.0], 1.5);
+    assert!(g_zero.norm() < 1e-5, "1-Cosine Gust must vanish after 2*d_m");
+
+    // 5. Thermal Gaussian Updraft Column
+    env.gust_enabled = false;
+    env.thermal_enabled = true;
+    env.thermal_center = vector![2.0, 0.0, 1.0];
+    env.thermal_max_updraft_mps = 5.0;
+    env.thermal_radius_m = 3.0;
+    let th_core = env.sample_thermal_updraft(vector![2.0, 3.0, 1.0]);
+    let th_edge = env.sample_thermal_updraft(vector![5.0, 3.0, 1.0]); // r = R_t -> 1/e
+    assert!(th_core.y > 4.5, "Thermal core updraft={:.2}", th_core.y);
+    assert!(((th_edge.y / th_core.y) - (-1.0_f32).exp()).abs() < 0.02);
+
+    // 6. Low-Reynolds & Prandtl-Glauert Mach Airfoil Physics
+    let wing = AirfoilProfile::cambered_wing(0.05, 0.10, 6.0);
+    let alpha = 6.0_f32.to_radians();
+    let (_, cd_hi_re, _) = airfoil_coeffs_re_mach(&wing, alpha, 500_000.0, 0.05);
+    let (_, cd_lo_re, _) = airfoil_coeffs_re_mach(&wing, alpha, 15_000.0, 0.05);
+    assert!(cd_lo_re > cd_hi_re * 1.15, "Low-Re must increase profile drag (lo={cd_lo_re:.4}, hi={cd_hi_re:.4})");
+    let (cl_m0, _, _) = airfoil_coeffs_re_mach(&wing, alpha, 500_000.0, 0.0);
+    let (cl_m6, cd_m6, _) = airfoil_coeffs_re_mach(&wing, alpha, 500_000.0, 0.6);
+    let (_, cd_m82, _) = airfoil_coeffs_re_mach(&wing, alpha, 500_000.0, 0.82);
+    // Prandtl-Glauert at M=0.6: 1/sqrt(1 - 0.36) = 1.25x
+    assert!(((cl_m6 / cl_m0) - 1.25).abs() < 0.03, "Prandtl-Glauert ratio={:.3}", cl_m6 / cl_m0);
+    assert!(cd_m82 > cd_m6 + 0.02, "Transonic wave drag must rise above M=0.72");
+
+    // 7. Spherical Gravity + J2 + Coriolis at 400 km LEO altitude
+    env.enable_orbital_gravity = true;
+    env.orbital_latitude_deg = 45.0;
+    env.orbital_altitude_offset_m = 400_000.0;
+    let g_leo = env.gravity_at(vector![0.0, 0.0, 0.0], vector![7500.0, 0.0, 0.0]);
+    // At 400 km altitude, g_spherical ~ 8.68 m/s^2; eastward 7500 m/s adds upward Coriolis!
+    assert!(g_leo.y.abs() < 9.2 && g_leo.y.abs() > 7.5, "LEO gravity={:?}", g_leo);
+    assert!(g_leo.z.abs() > 0.01, "Coriolis/J2 meridional term must be non-zero at 45 deg lat");
+}

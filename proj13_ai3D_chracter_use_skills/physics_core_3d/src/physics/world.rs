@@ -1193,8 +1193,21 @@ impl PhysicsCore {
         self.sync_room_rigid_colliders();
         if self.room.enabled {
             self.env.temperature_c = self.room.outdoor_temp_c;
+            let peak_y = self.room.height_y
+                + if self.room.has_pitched_roof {
+                    self.room.roof_ridge_height_m
+                } else {
+                    0.0
+                };
+            self.cfd.fit_to_room(
+                self.room.min_x(),
+                self.room.max_x(),
+                peak_y,
+                self.room.min_z(),
+                self.room.max_z(),
+            );
             let rmin = vector![self.room.min_x(), 0.0, self.room.min_z()];
-            let rmax = vector![self.room.max_x(), self.room.height_y, self.room.max_z()];
+            let rmax = vector![self.room.max_x(), peak_y, self.room.max_z()];
             self.cfd.seed_room_indoor_outdoor(
                 rmin,
                 rmax,
@@ -1660,22 +1673,28 @@ impl PhysicsCore {
             }
         }
 
-        // 6. Vat ran (Rapier3D)
-        self.pipeline.step(
-            &eff_g,
-            &self.integration_params,
-            &mut self.island_manager,
-            &mut self.broad_phase,
-            &mut self.narrow_phase,
-            &mut self.bodies,
-            &mut self.colliders,
-            &mut self.impulse_joints,
-            &mut self.multibody_joints,
-            &mut self.ccd_solver,
-            None,
-            &(),
-            &self.event_handler,
-        );
+        // 6. Vat ran (Rapier3D) — chi chay khi thuc su co vat the dong dang bat de giam lag toi da cho Phong CFD & FEM!
+        let has_dynamic_rigid = self
+            .bodies
+            .iter()
+            .any(|(_, rb)| rb.is_dynamic() && rb.is_enabled());
+        if has_dynamic_rigid {
+            self.pipeline.step(
+                &eff_g,
+                &self.integration_params,
+                &mut self.island_manager,
+                &mut self.broad_phase,
+                &mut self.narrow_phase,
+                &mut self.bodies,
+                &mut self.colliders,
+                &mut self.impulse_joints,
+                &mut self.multibody_joints,
+                &mut self.ccd_solver,
+                None,
+                &(),
+                &self.event_handler,
+            );
+        }
 
         self.time += dt;
 

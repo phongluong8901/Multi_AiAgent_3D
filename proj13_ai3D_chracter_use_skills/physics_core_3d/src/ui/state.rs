@@ -1,7 +1,9 @@
 use bevy::prelude::*;
 use rapier3d::prelude::*;
 
-use crate::physics::environment::{Environment, GroundSurface, MapPreset, WindFlowMode};
+use crate::physics::environment::{
+    Environment, GroundSurface, MapPreset, PlanetAtmosphere, WindFlowMode,
+};
 use crate::physics::material::MaterialSpec;
 use crate::physics::robotics::desktop_sync::{
     compass_deg_to_sim_azimuth_deg, export_desktop_physics_profile, load_desktop_inbound_sync,
@@ -135,6 +137,30 @@ pub struct MicroDuckWingOuterEntity {
 pub struct MicroDuckParachuteRootEntity;
 
 #[derive(Component)]
+pub struct NasaIngenuityRootEntity;
+
+#[derive(Component)]
+pub struct NasaIngenuityUpperRotorEntity;
+
+#[derive(Component)]
+pub struct NasaIngenuityLowerRotorEntity;
+
+#[derive(Component)]
+pub struct SingleHeliRootEntity;
+
+#[derive(Component)]
+pub struct SingleHeliMainRotorEntity;
+
+#[derive(Component)]
+pub struct SingleHeliTailRotorEntity;
+
+#[derive(Component)]
+pub struct FixedWingUavRootEntity;
+
+#[derive(Component)]
+pub struct FixedWingUavPropEntity;
+
+#[derive(Component)]
 pub struct RoomWallVisualEntity;
 
 #[derive(Component)]
@@ -158,6 +184,9 @@ pub struct RocketNoseThermalEntity;
 
 #[derive(Component)]
 pub struct RoomHeatmapPlaneEntity;
+
+#[derive(Component)]
+pub struct RoomHeatmapVerticalEntity;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CfdHeatmapField {
@@ -304,10 +333,70 @@ pub enum WorkspaceSection {
     Objects,
     Environment,
     RoomVentilation,
-    ThermoPressure,
+    ThermoPressure, // Tab "Vật thể bay" (8 thiết bị bay có tham số vật lý riêng)
+    MicroDuck,      // Tab riêng cho MicroDuck 14-DOF Research Lab
     FemStructure,
     LabSuite,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FlyingVehicleKind {
+    RocketHopper,
+    QuadcopterDrone,
+    NasaIngenuityCoaxial,
+    SingleRotorHelicopter,
+    FixedWingUav,
+    MicroDuckJetpack,
+    MicroDuckWings,
+    MicroDuckCopter,
+}
+
+impl FlyingVehicleKind {
+    pub const ALL: [FlyingVehicleKind; 8] = [
+        FlyingVehicleKind::RocketHopper,
+        FlyingVehicleKind::QuadcopterDrone,
+        FlyingVehicleKind::NasaIngenuityCoaxial,
+        FlyingVehicleKind::SingleRotorHelicopter,
+        FlyingVehicleKind::FixedWingUav,
+        FlyingVehicleKind::MicroDuckJetpack,
+        FlyingVehicleKind::MicroDuckWings,
+        FlyingVehicleKind::MicroDuckCopter,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            FlyingVehicleKind::RocketHopper => "1. Tên lửa Hopper + De Laval",
+            FlyingVehicleKind::QuadcopterDrone => "2. Drone 4 cánh (Quadcopter)",
+            FlyingVehicleKind::NasaIngenuityCoaxial => "3. Trực thăng NASA Đồng trục",
+            FlyingVehicleKind::SingleRotorHelicopter => "4. Trực thăng 1 cánh + Đuôi",
+            FlyingVehicleKind::FixedWingUav => "5. UAV Cánh bằng (Prandtl)",
+            FlyingVehicleKind::MicroDuckJetpack => "6. MicroDuck Tên lửa (4 TVC)",
+            FlyingVehicleKind::MicroDuckWings => "7. MicroDuck Vỗ cánh",
+            FlyingVehicleKind::MicroDuckCopter => "8. MicroDuck Chong chóng",
+        }
+    }
+
+    pub fn short_label(&self) -> &'static str {
+        match self {
+            FlyingVehicleKind::RocketHopper => "Tên lửa",
+            FlyingVehicleKind::QuadcopterDrone => "Drone 4 cánh",
+            FlyingVehicleKind::NasaIngenuityCoaxial => "NASA Đồng trục",
+            FlyingVehicleKind::SingleRotorHelicopter => "Trực thăng",
+            FlyingVehicleKind::FixedWingUav => "UAV Cánh bằng",
+            FlyingVehicleKind::MicroDuckJetpack => "Duck Tên lửa",
+            FlyingVehicleKind::MicroDuckWings => "Duck Vỗ cánh",
+            FlyingVehicleKind::MicroDuckCopter => "Duck Chong chóng",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FemSubTab {
+    GeometryMaterial,
+    LoadsCoupling,
+    DiagramsModal,
+    OptimizeDfsph,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -624,7 +713,8 @@ pub struct SimState {
     pub show_rotor_downwash: bool,
     pub show_impacts: bool,
 
-    // Khí quyển & trường gió CFD 3D (Thẳng / Nhiễu Dryden / Xoáy Rankine / Cắt tầng)
+    // Khí quyển đa hành tinh ISA & trường gió 3D (Shear, 3D Curl, 1-Cosine Gust, Thermals, Orbital J2)
+    pub planet: PlanetAtmosphere,
     pub gravity_y: f32,
     pub temperature_c: f32,
     pub air_density: f32,
@@ -636,6 +726,20 @@ pub struct SimState {
     pub turbulence_intensity: f32,
     pub vortex_strength: f32,
     pub vortex_radius: f32,
+    pub gust_enabled: bool,
+    pub gust_amplitude_mps: f32,
+    pub gust_length_m: f32,
+    pub gust_trigger_time: f32,
+    pub gust_azimuth_deg: f32,
+    pub gust_wave_speed_mps: f32,
+    pub thermal_enabled: bool,
+    pub thermal_center_x: f32,
+    pub thermal_center_z: f32,
+    pub thermal_max_updraft_mps: f32,
+    pub thermal_radius_m: f32,
+    pub enable_orbital_gravity: bool,
+    pub orbital_latitude_deg: f32,
+    pub orbital_altitude_offset_km: f32,
     /// Bật bộ giải lưới 3D Navier–Stokes CFD thực (tương tác 2 chiều tường chắn gió & xoáy Kármán)
     pub enable_cfd_solver: bool,
     /// Bật cảm biến hàng không có nhiễu thật (IMU + Baro + GPS 12.5Hz + Bộ lọc) cho Drone & Tên lửa
@@ -725,6 +829,11 @@ pub struct SimState {
     pub duck_ui_cmd_right: f32,
     pub duck_ui_cmd_turn: f32,
     pub duck_ui_cmd_alt: f32,
+    /// Trim điều khiển bay 2 chiều thực cho UAV Cánh bằng / Trực thăng 1 cánh / NASA Ingenuity
+    pub flight_pitch_trim: f32,
+    pub flight_roll_trim: f32,
+    pub flight_yaw_trim: f32,
+    pub flight_throttle_trim: f32,
     pub duck_follow_camera: bool,
     pub duck_onnx_policies: Vec<String>,
     pub duck_onnx_policy: String,
@@ -759,6 +868,9 @@ pub struct SimState {
     pub room_floor_style: RoomFloorStyle,
     pub room_cfd_quality: CfdGridQuality,
     pub room_heatmap_field: CfdHeatmapField,
+    pub room_heatmap_dual: bool,
+    pub flying_vehicle: FlyingVehicleKind,
+    pub fem_sub_tab: FemSubTab,
 
     // Gói 8 — Phòng thí nghiệm Tự động (Quét tham số, Bảng kiểm nghiệm giải tích & Tua thời gian Replay)
     pub sweep_kind: crate::physics::lab_suite::ParameterSweepKind,
@@ -901,11 +1013,12 @@ impl SimState {
             show_vectors: true,
             show_force_labels: true,
             show_throw_vector: true,
-            show_wind_mask: true,
-            show_cfd_streamlines: true,
+            show_wind_mask: false,
+            show_cfd_streamlines: false,
             show_rotor_downwash: true,
             show_impacts: true,
 
+            planet: PlanetAtmosphere::Earth,
             gravity_y: -9.81,
             temperature_c: 20.0,
             air_density: 1.225,
@@ -917,6 +1030,20 @@ impl SimState {
             turbulence_intensity: 0.0,
             vortex_strength: 10.5,
             vortex_radius: 1.8,
+            gust_enabled: false,
+            gust_amplitude_mps: 12.0,
+            gust_length_m: 4.5,
+            gust_trigger_time: -100.0,
+            gust_azimuth_deg: 90.0,
+            gust_wave_speed_mps: 8.0,
+            thermal_enabled: false,
+            thermal_center_x: 1.5,
+            thermal_center_z: 0.0,
+            thermal_max_updraft_mps: 4.5,
+            thermal_radius_m: 2.8,
+            enable_orbital_gravity: false,
+            orbital_latitude_deg: 21.0,
+            orbital_altitude_offset_km: 0.0,
             enable_cfd_solver: true,
             enable_noisy_sensors: true,
             sensor_noise_scale: 1.0,
@@ -996,6 +1123,10 @@ impl SimState {
             duck_ui_cmd_right: 0.0,
             duck_ui_cmd_turn: 0.0,
             duck_ui_cmd_alt: 0.0,
+            flight_pitch_trim: 0.0,
+            flight_roll_trim: 0.0,
+            flight_yaw_trim: 0.0,
+            flight_throttle_trim: 0.55,
             duck_follow_camera: true,
             duck_onnx_policies: discover_onnx_policies(),
             duck_onnx_policy: "velstand".to_string(),
@@ -1028,6 +1159,9 @@ impl SimState {
             room_floor_style: RoomFloorStyle::MatchGroundSurface,
             room_cfd_quality: CfdGridQuality::Standard,
             room_heatmap_field: CfdHeatmapField::Off,
+            room_heatmap_dual: false,
+            flying_vehicle: FlyingVehicleKind::RocketHopper,
+            fem_sub_tab: FemSubTab::GeometryMaterial,
 
             sweep_kind: crate::physics::lab_suite::ParameterSweepKind::FemLoadVsDeflection,
             sweep_start: 0.0,
@@ -1041,7 +1175,7 @@ impl SimState {
             live_frame_ms: 16.6,
             heatmap_frame_div: 0,
             room_heatmap_vertical: false,
-            room_heatmap_alpha: 0.36,
+            room_heatmap_alpha: 0.58,
             room_show_colorbar: true,
             fem_show_moment_3d: true,
             air_probes: vec![AirProbe {
@@ -1088,8 +1222,186 @@ impl SimState {
             last_room_floor_surface: GroundSurface::Concrete,
             tracer_rng: 0x9E37_79B9_7F4A_7C15,
         };
-        state.reset();
+        // Mặc định khởi động vào Trang trống (sạch sẽ, nhẹ FPS, không chồng chất vật thể!)
+        state.apply_experiment(ExperimentPreset::EmptySandbox);
+        state.active_section = Some(WorkspaceSection::Scenarios);
         state
+    }
+
+    /// Xóa sạch các mô-đun đối tượng cũ trước khi mở tab/bài toán mới để KHÔNG BAO GIỜ bị lưu hình chồng chéo giữa các tab!
+    pub fn clear_all_scene_modules(&mut self) {
+        self.is_running = false;
+        self.replay.scrubbing = false;
+        self.enable_rubber = false;
+        self.enable_glass = false;
+        self.enable_soft_body = false;
+        self.enable_wheel = false;
+        self.enable_rocket = false;
+        self.enable_drone = false;
+        self.enable_duck = false;
+        self.world.fluid.enabled = false;
+        self.world.room.enabled = false;
+        self.world.room.bump_geometry();
+        self.world.room.bump_fans();
+        self.world.thermo.enabled = false;
+        self.world.fem.enabled = false;
+        self.map_preset = MapPreset::FlatGround;
+        self.selected_object = SelectedObject::None;
+        self.active_gizmo_axis = None;
+    }
+
+    /// Kích hoạt 1 trong 8 Thiết bị bay với thông số vật lý thực riêng biệt (xóa sạch vật thể cũ)
+    pub fn apply_flying_vehicle(&mut self, kind: FlyingVehicleKind) {
+        self.clear_all_scene_modules();
+        self.flying_vehicle = kind;
+        self.flight_pitch_trim = 0.0;
+        self.flight_roll_trim = 0.0;
+        self.flight_yaw_trim = 0.0;
+        self.flight_throttle_trim = 0.55;
+        self.is_vacuum = false;
+        self.gravity_y = -9.81;
+        self.air_density = 1.225;
+        self.enable_gravity = true;
+        self.enable_drag = true;
+        self.enable_wind = true;
+        self.show_vectors = true;
+        self.show_trails = true;
+        self.show_rotor_downwash = true;
+
+        match kind {
+            FlyingVehicleKind::RocketHopper => {
+                self.enable_rocket = true;
+                self.world.thermo.enabled = true;
+                self.world.thermo.couple_to_rocket_thrust = true;
+                self.rocket_dry_mass = 8.0;
+                self.rocket_fuel_mass = 6.0;
+                self.rocket_target_alt = 4.2;
+                self.rocket_target_x = 1.5;
+                self.selected_object = SelectedObject::Rocket;
+                self.camera_preset_request = Some(CameraPreset::ThermoLabClose);
+            }
+            FlyingVehicleKind::QuadcopterDrone => {
+                self.enable_drone = true;
+                self.drone_mass = 2.4;
+                self.drone_alt_hold = true;
+                self.drone_pos_hold = true;
+                self.drone_ground_effect = true;
+                self.drone_target_x = 1.5;
+                self.drone_target_y = 2.6;
+                self.drone_target_z = 0.0;
+                self.selected_object = SelectedObject::Drone;
+                self.camera_preset_request = Some(CameraPreset::DefaultOverview);
+            }
+            FlyingVehicleKind::NasaIngenuityCoaxial => {
+                // Trực thăng đồng trục NASA Ingenuity (m=1.8 kg, 2 tầng cánh 1.2m ngược chiều, g_Mars hoặc Trái đất!)
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = false;
+                self.duck_cfg.back_enabled = false;
+                self.duck_cfg.wings_enabled = false;
+                self.duck_cfg.bamboo_enabled = true;
+                self.duck_cfg.bamboo_coaxial = true;
+                self.duck_cfg.bamboo_rotor_radius_m = 0.24;
+                self.duck_cfg.bamboo_max_rpm = 12500.0;
+                self.duck_cfg.bamboo_ground_effect = true;
+                self.duck_cfg.enable_altitude_hold = true;
+                self.duck_cfg.enable_position_hold = true;
+                self.duck_cfg.spawn_y_m = 0.20;
+                self.duck_cfg.target_y_m = 2.4;
+                self.duck_mode = DuckControlMode::BambooCopterFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+            FlyingVehicleKind::SingleRotorHelicopter => {
+                // Trực thăng đơn cánh: mô-men phản lực xoay Yaw rõ rệt từ cánh quạt đơn!
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = false;
+                self.duck_cfg.back_enabled = false;
+                self.duck_cfg.wings_enabled = false;
+                self.duck_cfg.bamboo_enabled = true;
+                self.duck_cfg.bamboo_coaxial = false;
+                self.duck_cfg.bamboo_rotor_radius_m = 0.21;
+                self.duck_cfg.bamboo_max_rpm = 14000.0;
+                self.duck_cfg.bamboo_ground_effect = true;
+                self.duck_cfg.enable_altitude_hold = true;
+                self.duck_cfg.enable_position_hold = true;
+                self.duck_cfg.spawn_y_m = 0.20;
+                self.duck_cfg.target_y_m = 2.0;
+                self.duck_mode = DuckControlMode::BambooCopterFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+            FlyingVehicleKind::FixedWingUav => {
+                // UAV Cánh bằng Prandtl Airfoil: cần tốc độ gió đối lưu / lực đẩy ngang để sinh lực nâng C_L(α)
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = false;
+                self.duck_cfg.back_enabled = true;
+                self.duck_cfg.bamboo_enabled = false;
+                self.duck_cfg.wings_enabled = true;
+                self.duck_cfg.wings_auto_spread = false;
+                self.duck_cfg.wings_spread_deg = 90.0;
+                self.duck_cfg.wings_enable_flap = false;
+                self.duck_cfg.wings_area_each_m2 = 0.055;
+                self.duck_cfg.wings_chord_m = 0.11;
+                self.duck_cfg.wings_aspect_ratio = 5.2;
+                self.duck_cfg.wings_incidence_deg = 10.0;
+                self.duck_cfg.wings_dihedral_deg = 8.0;
+                self.duck_cfg.spawn_y_m = 3.2;
+                self.wind_speed = 11.0;
+                self.wind_azimuth_deg = 180.0;
+                self.duck_mode = DuckControlMode::WingFlapFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+            FlyingVehicleKind::MicroDuckJetpack => {
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = true;
+                self.duck_cfg.back_enabled = true;
+                self.duck_cfg.bamboo_enabled = false;
+                self.duck_cfg.wings_enabled = false;
+                self.duck_cfg.enable_altitude_hold = true;
+                self.duck_cfg.enable_position_hold = true;
+                self.duck_cfg.spawn_y_m = 0.16;
+                self.duck_cfg.target_y_m = 1.6;
+                self.duck_mode = DuckControlMode::JetpackFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+            FlyingVehicleKind::MicroDuckWings => {
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = false;
+                self.duck_cfg.back_enabled = false;
+                self.duck_cfg.bamboo_enabled = false;
+                self.duck_cfg.wings_enabled = true;
+                self.duck_cfg.wings_auto_spread = false;
+                self.duck_cfg.wings_spread_deg = 85.0;
+                self.duck_cfg.wings_enable_flap = true;
+                self.duck_cfg.wings_flap_hz = 7.2;
+                self.duck_cfg.wings_flap_amp_deg = 40.0;
+                self.duck_cfg.spawn_y_m = 4.2;
+                self.duck_mode = DuckControlMode::WingFlapFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+            FlyingVehicleKind::MicroDuckCopter => {
+                self.enable_duck = true;
+                self.duck_cfg.boot_enabled = false;
+                self.duck_cfg.back_enabled = false;
+                self.duck_cfg.wings_enabled = false;
+                self.duck_cfg.bamboo_enabled = true;
+                self.duck_cfg.bamboo_coaxial = true;
+                self.duck_cfg.bamboo_rotor_radius_m = 0.145;
+                self.duck_cfg.bamboo_max_rpm = 8500.0;
+                self.duck_cfg.enable_altitude_hold = true;
+                self.duck_cfg.enable_position_hold = true;
+                self.duck_cfg.spawn_y_m = 0.16;
+                self.duck_cfg.target_y_m = 1.4;
+                self.duck_mode = DuckControlMode::BambooCopterFlight;
+                self.selected_object = SelectedObject::MicroDuck;
+                self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
+            }
+        }
+        self.reset();
+        self.is_running = true;
     }
 
     pub fn start_onnx_walk(&mut self) {
@@ -1149,6 +1461,8 @@ impl SimState {
         self.world.room.bump_geometry();
         self.world.room.bump_fans();
         self.world.thermo.enabled = false;
+        self.world.fem.enabled = false;
+        self.world.fluid.enabled = false;
         self.wind_flow_mode = WindFlowMode::Laminar;
         self.enable_wind_shear = false;
         self.turbulence_intensity = 0.0;
@@ -1169,10 +1483,10 @@ impl SimState {
                 self.enable_rocket = false;
                 self.wind_speed = 0.0;
                 self.turbulence_intensity = 0.0;
-                self.show_wind_mask = false;
-                self.show_no_force_line = false;
-                self.show_custom_trajectory = false;
-                self.show_throw_vector = false;
+                self.show_wind_mask = true;
+                self.show_no_force_line = true;
+                self.show_custom_trajectory = true;
+                self.show_throw_vector = true;
                 self.show_trails = true;
                 self.show_vectors = true;
                 self.show_impacts = true;
@@ -1396,6 +1710,7 @@ impl SimState {
                 self.camera_preset_request = Some(CameraPreset::DefaultOverview);
             }
             ExperimentPreset::MicroDuckJetpack => {
+                self.flying_vehicle = FlyingVehicleKind::MicroDuckJetpack;
                 self.map_preset = MapPreset::FlatGround;
                 self.is_vacuum = false;
                 self.enable_rubber = false;
@@ -1457,6 +1772,7 @@ impl SimState {
                 self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
             }
             ExperimentPreset::MicroDuckBambooCopter => {
+                self.flying_vehicle = FlyingVehicleKind::MicroDuckCopter;
                 self.map_preset = MapPreset::FlatGround;
                 self.is_vacuum = false;
                 self.enable_rubber = false;
@@ -1515,6 +1831,7 @@ impl SimState {
                 self.camera_preset_request = Some(CameraPreset::MicroDuckClose);
             }
             ExperimentPreset::MicroDuckWingsGlider => {
+                self.flying_vehicle = FlyingVehicleKind::MicroDuckWings;
                 self.map_preset = MapPreset::FlatGround;
                 self.is_vacuum = false;
                 self.enable_rubber = false;
@@ -1736,11 +2053,33 @@ impl SimState {
         self.sync_live_params();
     }
 
+    /// Trả về true khi phương tiện bay hiện tại là UAV / Trực thăng riêng (ẩn CAD MicroDuck, hiện mô hình 3D máy bay thật!)
+    pub fn uses_custom_aircraft_mesh(&self) -> bool {
+        self.enable_duck
+            && matches!(
+                self.flying_vehicle,
+                FlyingVehicleKind::NasaIngenuityCoaxial
+                    | FlyingVehicleKind::SingleRotorHelicopter
+                    | FlyingVehicleKind::FixedWingUav
+            )
+    }
+
+    pub fn apply_planet(&mut self, planet: PlanetAtmosphere) {
+        self.planet = planet;
+        let sp = planet.spec();
+        self.enable_gravity = true;
+        self.gravity_y = -sp.g0;
+        self.temperature_c = sp.t0_ref_k - 273.15;
+        self.air_density = sp.rho0_ref;
+        self.is_vacuum = planet == PlanetAtmosphere::Moon;
+    }
+
     fn build_env(&self) -> Environment {
         let raw_w =
             Self::dir_from_angles(self.wind_azimuth_deg, self.wind_elevation_deg) * self.wind_speed;
         let surf_spec = self.ground_surface.spec();
         Environment {
+            planet: self.planet,
             gravity: vector![0.0, self.gravity_y, 0.0],
             air_density: if self.is_vacuum {
                 0.0
@@ -1755,6 +2094,20 @@ impl SimState {
             vortex_center: vector![2.2, 0.0, 0.0],
             vortex_strength: self.vortex_strength,
             vortex_radius: self.vortex_radius,
+            gust_enabled: self.gust_enabled,
+            gust_amplitude_mps: self.gust_amplitude_mps,
+            gust_length_m: self.gust_length_m,
+            gust_trigger_time: self.gust_trigger_time,
+            gust_azimuth_deg: self.gust_azimuth_deg,
+            gust_wave_speed_mps: self.gust_wave_speed_mps,
+            thermal_enabled: self.thermal_enabled,
+            thermal_center: vector![self.thermal_center_x, 0.0, self.thermal_center_z],
+            thermal_max_updraft_mps: self.thermal_max_updraft_mps,
+            thermal_radius_m: self.thermal_radius_m,
+            thermal_ceiling_m: 35.0,
+            enable_orbital_gravity: self.enable_orbital_gravity,
+            orbital_latitude_deg: self.orbital_latitude_deg,
+            orbital_altitude_offset_m: self.orbital_altitude_offset_km.max(0.0) * 1000.0,
             ground_surface: self.ground_surface,
             ground_youngs_modulus: surf_spec.youngs_modulus_pa,
             ground_poisson_ratio: surf_spec.poisson_ratio,
@@ -1779,24 +2132,28 @@ impl SimState {
         self.world
             .update_ground(self.ground_friction, self.ground_restitution);
 
-        self.world.update_body_material(
-            self.rubber_handle,
-            self.rubber_mass,
-            self.is_hollow_balls,
-            self.rubber_restitution,
-            self.rubber_friction,
-            self.surface_roughness,
-            25.0e6,
-        );
-        self.world.update_body_material(
-            self.glass_handle,
-            self.glass_mass,
-            self.is_hollow_balls,
-            self.glass_restitution,
-            self.glass_friction,
-            self.surface_roughness,
-            self.glass_uts_mpa * 1.0e6,
-        );
+        if self.enable_rubber {
+            self.world.update_body_material(
+                self.rubber_handle,
+                self.rubber_mass,
+                self.is_hollow_balls,
+                self.rubber_restitution,
+                self.rubber_friction,
+                self.surface_roughness,
+                25.0e6,
+            );
+        }
+        if self.enable_glass {
+            self.world.update_body_material(
+                self.glass_handle,
+                self.glass_mass,
+                self.is_hollow_balls,
+                self.glass_restitution,
+                self.glass_friction,
+                self.surface_roughness,
+                self.glass_uts_mpa * 1.0e6,
+            );
+        }
 
         // Bat/tat truc tiep RigidBody cua 2 qua bong (khi chua vo)
         if let Some(rb) = self.world.bodies.get_mut(self.rubber_handle) {

@@ -3,7 +3,7 @@ use rapier3d::prelude::*;
 use std::collections::HashMap;
 use std::f32::consts::PI;
 
-use crate::physics::environment::Environment;
+use crate::physics::environment::{EnvSample, Environment};
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 use crate::physics::world::BodyMeta;
 
@@ -74,6 +74,68 @@ pub struct AirfoilResult {
     pub alpha_rad: Real,
     pub cl: Real,
     pub cd: Real,
+    pub reynolds: Real,
+    pub mach: Real,
+}
+
+/// Tinh he so nang C_L, he so can C_D va mo-men chui C_M co xet THUC TE:
+/// - Hieu ung so Reynolds thap (Re < 2e5: tang can ma sat nho lop bien tang & giam goc stall — rat quan trong cho Chim / MicroDuck / Mars Ingenuity)
+/// - Hieu ung nen khi can am Prandtl-Glauert 1/sqrt(1-M^2) & tang can song transonic (M > 0.72)
+pub fn airfoil_coeffs_re_mach(
+    profile: &AirfoilProfile,
+    alpha_rad: Real,
+    reynolds: Real,
+    mach: Real,
+) -> (Real, Real, Real) {
+    let alpha = alpha_rad.sin().atan2(alpha_rad.cos());
+    let abs_a = alpha.abs();
+
+    // 1. Hieu chinh theo so Reynolds (Blasius/Schlichting cho canh nho Re ~ 1e4..2e5)
+    let (cd0_eff, stall_eff) = if reynolds > 50.0 && reynolds < 250_000.0 {
+        let ratio = (250_000.0 / reynolds.max(500.0)).powf(0.32);
+        let cd0_mul = (1.0 + 0.55 * (ratio - 1.0)).clamp(1.0, 3.2);
+        let low_re_frac = (1.0 - (reynolds / 150_000.0).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+        let stall_mul = 1.0 - 0.14 * low_re_frac;
+        (profile.cd0 * cd0_mul, profile.stall_angle_rad * stall_mul)
+    } else {
+        (profile.cd0, profile.stall_angle_rad)
+    };
+
+    // 2. Hieu chinh nen khi Mach (Prandtl-Glauert & Korn transonic drag divergence)
+    let m = mach.clamp(0.0, 3.5);
+    let pg_factor = if m < 0.78 {
+        1.0 / (1.0 - m * m).max(0.35).sqrt()
+    } else if m <= 1.15 {
+        // Vung can am - xuyen am: giu muot tranh suy bien tai M=1
+        1.56 - 0.40 * ((m - 0.78) / 0.37)
+    } else {
+        // Sieu thanh Ackeret: 1/sqrt(M^2 - 1)
+        (1.0 / (m * m - 1.0).max(0.35).sqrt()).clamp(0.35, 1.35)
+    };
+    let cd_wave = if m > 0.72 {
+        let dm = (m - 0.72).min(0.65);
+        2.6 * dm * dm
+    } else {
+        0.0
+    };
+
+    // Do doc nang huu han canh Prandtl + hieu chinh nen khi:
+    let cl_slope = ((2.0 * PI) / (1.0 + 2.0 / profile.aspect_ratio.max(0.5))) * pg_factor;
+    let cl_attached = profile.cl_zero * pg_factor + cl_slope * alpha.sin();
+    let cl_stalled = 0.82 * (2.0 * alpha).sin();
+
+    let stall_width = 0.035_f32;
+    let blend = 1.0 / (1.0 + (-(abs_a - stall_eff) / stall_width).exp());
+    let cl = (1.0 - blend) * cl_attached + blend * cl_stalled;
+
+    let cd_induced = (cl * cl) / (PI * profile.aspect_ratio.max(0.5) * profile.oswald_e.max(0.2));
+    let sin_a = alpha.sin();
+    let cd_attached = cd0_eff + cd_induced + cd_wave;
+    let cd_stalled = cd0_eff + profile.cd_perp * sin_a * sin_a + cd_wave;
+    let cd = ((1.0 - blend) * cd_attached + blend * cd_stalled).max(cd0_eff);
+    let cm = -0.25 * cl * (0.15 + 0.85 * blend);
+
+    (cl, cd, cm)
 }
 
 /// Tinh he so nang C_L(alpha), he so can C_D(alpha) va he so mo-men chui C_M(alpha)
@@ -185,6 +247,78 @@ pub fn compute_airfoil_forces(
         alpha_rad,
         cl,
         cd,
+        reynolds: 0.0,
+        mach: 0.0,
+    }
+}
+
+/// Phien ban day du nhan truc tiep `EnvSample` (tinh dung so Reynolds Re & so Mach M cuc bo)
+pub fn compute_airfoil_forces_env(
+    profile: &AirfoilProfile,
+    body_linvel: Vector<Real>,
+    body_angvel: Vector<Real>,
+    body_rot: UnitQuaternion<Real>,
+    local_wind: Vector<Real>,
+    local_chord_dir: Vector<Real>,
+    local_normal_dir: Vector<Real>,
+    local_cp_offset: Vector<Real>,
+    env_sample: &EnvSample,
+) -> AirfoilResult {
+    if env_sample.rho <= 1e-6 {
+        return AirfoilResult::default();
+    }
+
+    let chord_w = (body_rot * local_chord_dir)
+        .try_normalize(1e-5)
+        .unwrap_or(vector![0.0, 1.0, 0.0]);
+    let normal_w = (body_rot * local_normal_dir)
+        .try_normalize(1e-5)
+        .unwrap_or(vector![1.0, 0.0, 0.0]);
+    let r_cp_w = body_rot * local_cp_offset;
+
+    let v_cp = body_linvel + body_angvel.cross(&r_cp_w);
+    let v_flow = local_wind - v_cp;
+
+    let v_chord = v_flow.dot(&chord_w);
+    let v_norm = v_flow.dot(&normal_w);
+    let v_in_plane = chord_w * v_chord + normal_w * v_norm;
+    let speed_sq = v_in_plane.norm_squared();
+    if speed_sq < 1e-6 {
+        return AirfoilResult::default();
+    }
+    let speed = speed_sq.sqrt();
+    let re = env_sample.reynolds(speed, profile.chord);
+    let mach = env_sample.mach(speed);
+
+    let alpha_rad = v_norm.atan2(-v_chord);
+    let (cl, cd, cm) = airfoil_coeffs_re_mach(profile, alpha_rad, re, mach);
+
+    let q_bar = 0.5 * env_sample.rho * speed_sq;
+    let drag_dir = v_in_plane / speed;
+
+    let span_axis = chord_w.cross(&normal_w);
+    let lift_dir = drag_dir
+        .cross(&span_axis)
+        .try_normalize(1e-5)
+        .unwrap_or(normal_w);
+
+    let drag_force = drag_dir * (q_bar * profile.area * cd);
+    let lift_force = lift_dir * (q_bar * profile.area * cl);
+    let total_force = lift_force + drag_force;
+
+    let pitch_moment = span_axis * (q_bar * profile.area * profile.chord * cm);
+    let torque = r_cp_w.cross(&total_force) + pitch_moment;
+
+    AirfoilResult {
+        lift_force,
+        drag_force,
+        total_force,
+        torque,
+        alpha_rad,
+        cl,
+        cd,
+        reynolds: re,
+        mach,
     }
 }
 

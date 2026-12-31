@@ -16,18 +16,21 @@ use crate::physics::solvers::thermo_pressure::NozzleExpansionState;
 use crate::physics::world::{PrimitiveMaterial, PrimitiveShape};
 use crate::ui::camera::{OrbitCamera, GIZMO_AXIS_LEN};
 use crate::ui::state::{
-    DroneRootEntity, DroneRotorEntity, FluidParticleEntity, FxParticle, FxParticleEntity,
+    AirTracer, CfdHeatmapField, DroneRootEntity, DroneRotorEntity, FixedWingUavPropEntity,
+    FixedWingUavRootEntity, FluidParticleEntity, FlyingVehicleKind, FxParticle, FxParticleEntity,
     GizmoAxis, GroundFloorEntity, MapPropEntity, MicroDuckBackGroupEntity, MicroDuckBackPodEntity,
     MicroDuckBambooBladeEntity, MicroDuckBambooBlurDiscEntity, MicroDuckBambooLowerBladeEntity,
     MicroDuckBambooRootEntity, MicroDuckBootGroupEntity, MicroDuckBootPodEntity,
     MicroDuckFlameEntity, MicroDuckLinkEntity, MicroDuckParachuteRootEntity,
-    MicroDuckWingInnerEntity, MicroDuckWingOuterEntity, MicroDuckWingsRootEntity, PhysicsBodyLink,
-    RocketMainFlameEntity, RocketRootEntity, RocketSideLeftFlameEntity,
-    RocketSideRightFlameEntity, RoomFanBladesEntity, RoomFanHeadEntity, RoomFanVisualEntity,
-    RoomFloorStyle, RoomHeatmapPlaneEntity, RoomWallVisualEntity, SandboxBodyEntity,
-    SelectedObject, ShallowWaterSurfaceEntity, ShardLink, SimState, SoftBodyMeshMarker,
-    RocketNoseThermalEntity, RocketNozzleThermalEntity, WheelRootEntity, AirTracer,
-    CfdHeatmapField, BALL_RADIUS,
+    MicroDuckWingInnerEntity, MicroDuckWingOuterEntity, MicroDuckWingsRootEntity,
+    NasaIngenuityLowerRotorEntity, NasaIngenuityRootEntity, NasaIngenuityUpperRotorEntity,
+    PhysicsBodyLink, RocketMainFlameEntity, RocketNoseThermalEntity, RocketNozzleThermalEntity,
+    RocketRootEntity, RocketSideLeftFlameEntity, RocketSideRightFlameEntity, RoomFanBladesEntity,
+    RoomFanHeadEntity, RoomFanVisualEntity, RoomFloorStyle, RoomHeatmapPlaneEntity,
+    RoomHeatmapVerticalEntity, RoomWallVisualEntity, SandboxBodyEntity, SelectedObject,
+    ShallowWaterSurfaceEntity, ShardLink, SimState, SingleHeliMainRotorEntity,
+    SingleHeliRootEntity, SingleHeliTailRotorEntity, SoftBodyMeshMarker, WheelRootEntity,
+    BALL_RADIUS,
 };
 
 const MAX_FX_PARTICLES: usize = 192;
@@ -61,6 +64,7 @@ pub struct SceneAssets {
     pub floor_sand_mat: Handle<StandardMaterial>,
     pub floor_wet_asphalt_mat: Handle<StandardMaterial>,
     pub heatmap_image: Handle<Image>,
+    pub heatmap_image_v: Handle<Image>,
     pub last_ground_surface: GroundSurface,
     pub last_reset_generation: u64,
 }
@@ -166,68 +170,68 @@ fn create_surface_texture(images: &mut Assets<Image>, surface: GroundSurface) ->
 
             let (mut r, mut g, mut b, gr, gg, gb) = match surface {
                 GroundSurface::ShallowWater => {
-                    // Day ho xanh ngoc co van caustics nhe
+                    // Đáy hồ xanh ngọc sáng rõ có vân khúc xạ ánh sáng (caustics)
                     let c = wave1 * 0.55 + wave2 * 0.45;
                     (
-                        24.0 + c * 22.0 + h1 * 8.0,
-                        72.0 + c * 36.0 + h1 * 10.0,
-                        96.0 + c * 38.0 + h1 * 12.0,
-                        96.0,
-                        178.0,
-                        204.0,
+                        20.0 + c * 30.0 + h1 * 8.0,
+                        115.0 + c * 48.0 + h1 * 12.0,
+                        162.0 + c * 46.0 + h1 * 14.0,
+                        110.0,
+                        206.0,
+                        236.0,
                     )
                 }
                 GroundSurface::SlipperyIce => {
-                    // Mat bang sang trong co vet xuoc bang mong
+                    // Mặt băng xanh trắng sáng trong có vết trượt băng
                     let streak = ((u * TAU * 2.0 - v * TAU * 5.0).sin() * 0.5 + 0.5).powf(3.0);
-                    let base = if checker { 174.0 } else { 182.0 };
+                    let base = if checker { 196.0 } else { 208.0 };
                     (
-                        base + streak * 28.0 + h1 * 6.0,
-                        base + 28.0 + streak * 22.0 + h1 * 6.0,
-                        base + 54.0 + streak * 14.0 + h1 * 6.0,
-                        226.0,
-                        244.0,
+                        base + streak * 26.0 + h1 * 6.0,
+                        (base + 32.0 + streak * 18.0).min(252.0),
+                        (base + 48.0 + streak * 10.0).min(255.0),
+                        235.0,
+                        248.0,
                         255.0,
                     )
                 }
                 GroundSurface::GrassTurf => {
-                    // Tham co tu nhien co van luong cat & soi co min
-                    let stripe = if checker { 1.0 } else { 0.90 };
-                    let blade = h1 * 24.0 + wave1 * 10.0;
+                    // Thảm cỏ xanh lục đậm tươi tự nhiên với sọc cắt cỏ rõ rệt
+                    let stripe = if checker { 1.0 } else { 0.88 };
+                    let blade = h1 * 26.0 + wave1 * 12.0;
                     (
-                        (44.0 + blade * 0.75) * stripe,
-                        (104.0 + blade * 1.15) * stripe,
-                        (46.0 + blade * 0.55) * stripe,
-                        126.0,
-                        178.0,
-                        112.0,
+                        (38.0 + blade * 0.60) * stripe,
+                        (142.0 + blade * 1.25) * stripe,
+                        (52.0 + blade * 0.50) * stripe,
+                        92.0,
+                        196.0,
+                        96.0,
                     )
                 }
                 GroundSurface::SandMud => {
-                    // Cat / bun go song gio
+                    // Cát vàng óng gợn sóng gió sa mạc
                     let ripple = (v * TAU * 5.0 + (u * TAU * 2.0).sin() * 0.6).sin() * 0.5 + 0.5;
                     (
-                        148.0 + ripple * 24.0 + h1 * 16.0,
-                        122.0 + ripple * 20.0 + h1 * 14.0,
-                        82.0 + ripple * 14.0 + h1 * 10.0,
+                        198.0 + ripple * 26.0 + h1 * 14.0,
+                        162.0 + ripple * 22.0 + h1 * 12.0,
+                        96.0 + ripple * 16.0 + h1 * 10.0,
+                        228.0,
                         196.0,
-                        170.0,
-                        126.0,
+                        136.0,
                     )
                 }
                 GroundSurface::WetAsphalt => {
-                    // Nhua duong uot sam mau co hat da & vung phan chieu
+                    // Nhựa đường ướt xanh đen có vệt vũng nước phản chiếu
                     let puddle = (wave1 * wave2).powf(1.5);
                     (
-                        24.0 + h1 * 14.0 + puddle * 12.0,
-                        28.0 + h1 * 14.0 + puddle * 16.0,
-                        34.0 + h1 * 16.0 + puddle * 22.0,
-                        78.0,
-                        96.0,
-                        120.0,
+                        22.0 + h1 * 10.0 + puddle * 14.0,
+                        28.0 + h1 * 12.0 + puddle * 22.0,
+                        38.0 + h1 * 14.0 + puddle * 36.0,
+                        72.0,
+                        98.0,
+                        128.0,
                     )
                 }
-                GroundSurface::Concrete => (30.0, 34.0, 44.0, 98.0, 124.0, 156.0),
+                GroundSurface::Concrete => (36.0, 42.0, 52.0, 98.0, 124.0, 156.0),
             };
 
             r += (gr - r) * major_a;
@@ -631,7 +635,7 @@ pub fn setup_scene(
         ShallowWaterSurfaceEntity,
     ));
 
-    // Anh sang 3 diem: Key light am co do bong mem + Cool Rim/Fill light
+    // Anh sang 3 diem: Key light dung 1-Cascade Shadow (giam 4x GPU shadow pass -> muot hon han!) + Cool Rim/Fill light
     commands.spawn(DirectionalLightBundle {
         directional_light: DirectionalLight {
             color: Color::srgb(1.0, 0.96, 0.90),
@@ -639,6 +643,12 @@ pub fn setup_scene(
             shadows_enabled: true,
             ..default()
         },
+        cascade_shadow_config: bevy::pbr::CascadeShadowConfigBuilder {
+            num_cascades: 1,
+            maximum_distance: 34.0,
+            ..default()
+        }
+        .into(),
         transform: Transform::from_xyz(11.0, 19.0, 11.0)
             .looking_at(Vec3::new(3.5, 0.0, 0.0), Vec3::Y),
         ..default()
@@ -2137,10 +2147,19 @@ pub fn setup_scene(
         min_filter: ImageFilterMode::Linear,
         ..default()
     });
-    let heatmap_image = images.add(hm_img);
+    let heatmap_image = images.add(hm_img.clone());
+    let heatmap_image_v = images.add(hm_img);
     let heatmap_mat = materials.add(StandardMaterial {
-        base_color: Color::srgba(1.0, 1.0, 1.0, 0.78),
+        base_color: Color::WHITE,
         base_color_texture: Some(heatmap_image.clone()),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        cull_mode: None,
+        ..default()
+    });
+    let heatmap_mat_v = materials.add(StandardMaterial {
+        base_color: Color::WHITE,
+        base_color_texture: Some(heatmap_image_v.clone()),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         cull_mode: None,
@@ -2149,13 +2168,310 @@ pub fn setup_scene(
     let hm_mesh = meshes.add(Plane3d::default().mesh().size(1.0, 1.0));
     commands.spawn((
         PbrBundle {
-            mesh: hm_mesh,
+            mesh: hm_mesh.clone(),
             material: heatmap_mat,
             visibility: Visibility::Hidden,
             ..default()
         },
         RoomHeatmapPlaneEntity,
     ));
+    commands.spawn((
+        PbrBundle {
+            mesh: hm_mesh,
+            material: heatmap_mat_v,
+            visibility: Visibility::Hidden,
+            ..default()
+        },
+        RoomHeatmapVerticalEntity,
+    ));
+
+    // =========================================================================
+    // 3 MÔ HÌNH 3D CHUYÊN BIỆT CHO TAB "VẬT THỂ BAY":
+    // 1. Trực thăng Sao Hỏa NASA Ingenuity (Đồng trục 2 tầng + Tấm pin mặt trời + 4 chân carbon)
+    // 2. Trực thăng 1 cánh + Đuôi chống mô-men (Thân khí động + Càng trượt + Cần đuôi + Quạt đuôi)
+    // 3. UAV Cánh bằng Prandtl (Thân composite + Cánh chính sải dài + Đuôi chữ T + Cánh quạt đẩy)
+    // =========================================================================
+    let mat_gold_foil = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.72, 0.22),
+        metallic: 0.85,
+        perceptual_roughness: 0.28,
+        ..default()
+    });
+    let mat_solar_panel = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.08, 0.16, 0.36),
+        metallic: 0.65,
+        perceptual_roughness: 0.18,
+        ..default()
+    });
+    let mat_carbon = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.14, 0.16, 0.20),
+        metallic: 0.35,
+        perceptual_roughness: 0.42,
+        ..default()
+    });
+    let mat_heli_body = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.26, 0.12),
+        metallic: 0.35,
+        perceptual_roughness: 0.32,
+        ..default()
+    });
+    let mat_heli_glass = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.14, 0.32, 0.48, 0.82),
+        metallic: 0.2,
+        perceptual_roughness: 0.08,
+        alpha_mode: AlphaMode::Blend,
+        ..default()
+    });
+    let mat_uav_white = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.92, 0.94, 0.97),
+        metallic: 0.15,
+        perceptual_roughness: 0.30,
+        ..default()
+    });
+    let mat_uav_accent = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.62, 0.92),
+        metallic: 0.25,
+        perceptual_roughness: 0.28,
+        ..default()
+    });
+
+    // 1. NASA Ingenuity Coaxial Helicopter
+    commands
+        .spawn((
+            SpatialBundle {
+                visibility: Visibility::Hidden,
+                ..default()
+            },
+            NasaIngenuityRootEntity,
+        ))
+        .with_children(|parent| {
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.18, 0.16, 0.18)),
+                material: mat_gold_foil.clone(),
+                transform: Transform::from_xyz(0.0, 0.04, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cylinder::new(0.015, 0.34)),
+                material: mat_carbon.clone(),
+                transform: Transform::from_xyz(0.0, 0.22, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.42, 0.014, 0.18)),
+                material: mat_solar_panel.clone(),
+                transform: Transform::from_xyz(0.0, 0.40, 0.0),
+                ..default()
+            });
+            for i in 0..4 {
+                let ang = (i as f32 + 0.5) * std::f32::consts::FRAC_PI_2;
+                let dir = Vec3::new(ang.cos(), 0.0, ang.sin());
+                let rot_leg = Quat::from_rotation_y(-ang) * Quat::from_rotation_z(0.55);
+                parent.spawn(PbrBundle {
+                    mesh: meshes.add(Cylinder::new(0.009, 0.32)),
+                    material: mat_carbon.clone(),
+                    transform: Transform {
+                        translation: dir * 0.13 + Vec3::new(0.0, -0.06, 0.0),
+                        rotation: rot_leg,
+                        ..default()
+                    },
+                    ..default()
+                });
+                parent.spawn(PbrBundle {
+                    mesh: meshes.add(Cylinder::new(0.026, 0.012)),
+                    material: mat_gold_foil.clone(),
+                    transform: Transform::from_xyz(dir.x * 0.21, -0.18, dir.z * 0.21),
+                    ..default()
+                });
+            }
+            parent
+                .spawn((
+                    SpatialBundle {
+                        transform: Transform::from_xyz(0.0, 0.33, 0.0),
+                        ..default()
+                    },
+                    NasaIngenuityUpperRotorEntity,
+                ))
+                .with_children(|r| {
+                    r.spawn(PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.68, 0.009, 0.048)),
+                        material: mat_carbon.clone(),
+                        ..default()
+                    });
+                });
+            parent
+                .spawn((
+                    SpatialBundle {
+                        transform: Transform::from_xyz(0.0, 0.25, 0.0),
+                        ..default()
+                    },
+                    NasaIngenuityLowerRotorEntity,
+                ))
+                .with_children(|r| {
+                    r.spawn(PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.68, 0.009, 0.048)),
+                        material: mat_carbon.clone(),
+                        ..default()
+                    });
+                });
+        });
+
+    // 2. Single-Rotor Helicopter (1 cánh chính + Cần đuôi + Quạt đuôi)
+    commands
+        .spawn((
+            SpatialBundle {
+                visibility: Visibility::Hidden,
+                ..default()
+            },
+            SingleHeliRootEntity,
+        ))
+        .with_children(|parent| {
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.46, 0.22, 0.22)),
+                material: mat_heli_body.clone(),
+                transform: Transform::from_xyz(0.02, 0.06, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Sphere::new(0.12)),
+                material: mat_heli_glass.clone(),
+                transform: Transform::from_xyz(0.24, 0.08, 0.0).with_scale(Vec3::new(1.15, 0.88, 0.86)),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.58, 0.055, 0.055)),
+                material: mat_heli_body.clone(),
+                transform: Transform::from_xyz(-0.46, 0.10, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.10, 0.22, 0.024)),
+                material: mat_heli_body.clone(),
+                transform: Transform::from_xyz(-0.74, 0.16, 0.0),
+                ..default()
+            });
+            for side in [-1.0_f32, 1.0] {
+                parent.spawn(PbrBundle {
+                    mesh: meshes.add(Cuboid::new(0.54, 0.018, 0.018)),
+                    material: mat_carbon.clone(),
+                    transform: Transform::from_xyz(0.04, -0.14, side * 0.14),
+                    ..default()
+                });
+                for x_st in [-0.10_f32, 0.14] {
+                    parent.spawn(PbrBundle {
+                        mesh: meshes.add(Cylinder::new(0.009, 0.14)),
+                        material: mat_carbon.clone(),
+                        transform: Transform::from_xyz(x_st, -0.07, side * 0.12),
+                        ..default()
+                    });
+                }
+            }
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cylinder::new(0.018, 0.16)),
+                material: mat_carbon.clone(),
+                transform: Transform::from_xyz(0.0, 0.22, 0.0),
+                ..default()
+            });
+            parent
+                .spawn((
+                    SpatialBundle {
+                        transform: Transform::from_xyz(0.0, 0.30, 0.0),
+                        ..default()
+                    },
+                    SingleHeliMainRotorEntity,
+                ))
+                .with_children(|r| {
+                    r.spawn(PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.76, 0.010, 0.052)),
+                        material: mat_carbon.clone(),
+                        ..default()
+                    });
+                });
+            parent
+                .spawn((
+                    SpatialBundle {
+                        transform: Transform::from_xyz(-0.75, 0.18, 0.045),
+                        ..default()
+                    },
+                    SingleHeliTailRotorEntity,
+                ))
+                .with_children(|r| {
+                    r.spawn(PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.022, 0.20, 0.010)),
+                        material: mat_gold_foil.clone(),
+                        ..default()
+                    });
+                });
+        });
+
+    // 3. Fixed-Wing UAV (Máy bay cánh bằng sải rộng + Đuôi chữ T + Quạt đẩy)
+    commands
+        .spawn((
+            SpatialBundle {
+                visibility: Visibility::Hidden,
+                ..default()
+            },
+            FixedWingUavRootEntity,
+        ))
+        .with_children(|parent| {
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.78, 0.11, 0.12)),
+                material: mat_uav_white.clone(),
+                transform: Transform::from_xyz(0.0, 0.02, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Sphere::new(0.068)),
+                material: mat_uav_accent.clone(),
+                transform: Transform::from_xyz(0.41, 0.02, 0.0).with_scale(Vec3::new(1.3, 0.85, 0.85)),
+                ..default()
+            });
+            for side in [-1.0_f32, 1.0] {
+                parent.spawn(PbrBundle {
+                    mesh: meshes.add(Cuboid::new(0.18, 0.016, 0.62)),
+                    material: mat_uav_white.clone(),
+                    transform: Transform {
+                        translation: Vec3::new(0.06, 0.075, side * 0.34),
+                        rotation: Quat::from_rotation_x(-side * 0.08),
+                        ..default()
+                    },
+                    ..default()
+                });
+                parent.spawn(PbrBundle {
+                    mesh: meshes.add(Cuboid::new(0.14, 0.07, 0.016)),
+                    material: mat_uav_accent.clone(),
+                    transform: Transform::from_xyz(0.05, 0.12, side * 0.64),
+                    ..default()
+                });
+            }
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.11, 0.014, 0.38)),
+                material: mat_uav_accent.clone(),
+                transform: Transform::from_xyz(-0.37, 0.14, 0.0),
+                ..default()
+            });
+            parent.spawn(PbrBundle {
+                mesh: meshes.add(Cuboid::new(0.13, 0.16, 0.016)),
+                material: mat_uav_white.clone(),
+                transform: Transform::from_xyz(-0.36, 0.10, 0.0),
+                ..default()
+            });
+            parent
+                .spawn((
+                    SpatialBundle {
+                        transform: Transform::from_xyz(-0.42, 0.02, 0.0),
+                        ..default()
+                    },
+                    FixedWingUavPropEntity,
+                ))
+                .with_children(|r| {
+                    r.spawn(PbrBundle {
+                        mesh: meshes.add(Cuboid::new(0.012, 0.24, 0.026)),
+                        material: mat_carbon.clone(),
+                        ..default()
+                    });
+                });
+        });
 
     let assets = SceneAssets {
         glass_shard_mesh: shard_mesh,
@@ -2185,6 +2501,7 @@ pub fn setup_scene(
         floor_sand_mat,
         floor_wet_asphalt_mat,
         heatmap_image,
+        heatmap_image_v,
         last_ground_surface: sim.ground_surface,
         last_reset_generation: sim.reset_generation,
     };
@@ -2644,11 +2961,18 @@ fn draw_wind_field_mask(gizmos: &mut Gizmos, sim: &SimState) {
     if !sim.show_wind_mask || sim.is_vacuum || !sim.enable_wind {
         return;
     }
+    if sim.wind_speed < 0.25
+        && !sim.gust_enabled
+        && !sim.thermal_enabled
+        && sim.wind_flow_mode != WindFlowMode::VortexSwirl
+    {
+        return;
+    }
 
     let t = sim.world.time;
-    let xs = [-2.0_f32, 0.0, 2.0, 4.0, 6.0, 8.0, 10.0];
-    let ys = [0.4_f32, 1.6, 3.0, 4.5];
-    let zs = [-2.2_f32, 0.0, 2.2];
+    let xs = [-2.0_f32, 1.0, 4.0, 7.0, 10.0];
+    let ys = [0.45_f32, 2.0, 4.0];
+    let zs = [-2.0_f32, 0.0, 2.0];
 
     for &x in &xs {
         for &y in &ys {
@@ -2792,13 +3116,14 @@ fn predict_custom_trajectory(
         enable_magnus: use_magnus,
         enable_buoyancy: use_buoyancy,
         enable_friction: use_friction,
+        ..sim.world.env.clone()
     };
     if !use_wind {
         sample_env.enable_wind = false;
     }
 
-    let dt = 0.008_f32;
-    let max_steps = 800usize; // ~6.4 giay de ve nhieu nhip nay
+    let dt = 0.014_f32;
+    let max_steps = 400usize; // ~5.6 giay, 2x nhanh hon moi frame ma giu nguyen do chinh xac!
     let max_bounces = sim.custom_traj_max_bounces.max(1);
     let mu_contact = (ball_friction + sim.ground_friction) * 0.5;
 
@@ -4330,9 +4655,10 @@ pub fn sync_duck_visuals_system(
 ) {
     let dk = &sim.world.duck;
     let s = dk.cfg.scale.max(0.25);
+    let show_duck_mesh = dk.enabled && !sim.uses_custom_aircraft_mesh();
 
     for (link_ent, mut tf, mut vis) in group_queries.p0().iter_mut() {
-        *vis = if dk.enabled {
+        *vis = if show_duck_mesh {
             Visibility::Visible
         } else {
             Visibility::Hidden
@@ -4371,7 +4697,7 @@ pub fn sync_duck_visuals_system(
     let flicker_a = 0.86 + 0.28 * (sim.world.time * 58.0).sin().abs();
     let flicker_b = 0.88 + 0.24 * (sim.world.time * 73.0 + 1.3).cos().abs();
     for (fl, mut tf, mut vis) in group_queries.p3().iter_mut() {
-        let th = if dk.enabled && !dk.fuel_empty && fl.index < 4 {
+        let th = if show_duck_mesh && !dk.fuel_empty && fl.index < 4 {
             dk.thruster_throttle[fl.index]
         } else {
             0.0
@@ -4400,18 +4726,94 @@ pub fn sync_duck_visuals_system(
 
     // Bat/tat hien thi cum 2 ten lua lung & 2 ten lua chan theo cong tac config
     for mut vis in group_queries.p4().iter_mut() {
-        *vis = if dk.cfg.back_enabled {
+        *vis = if show_duck_mesh && dk.cfg.back_enabled {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
     }
     for mut vis in group_queries.p5().iter_mut() {
-        *vis = if dk.cfg.boot_enabled {
+        *vis = if show_duck_mesh && dk.cfg.boot_enabled {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+    }
+}
+
+/// Đồng bộ 3 mô hình 3D chuyên biệt (Trực thăng NASA Đồng trục, Trực thăng 1 cánh, UAV Cánh bằng) theo đúng trạng thái vật lý 6-DOF thật!
+pub fn sync_custom_aircraft_visuals_system(
+    sim: NonSend<SimState>,
+    mut queries: ParamSet<(
+        Query<(&mut Transform, &mut Visibility), With<NasaIngenuityRootEntity>>,
+        Query<&mut Transform, With<NasaIngenuityUpperRotorEntity>>,
+        Query<&mut Transform, With<NasaIngenuityLowerRotorEntity>>,
+        Query<(&mut Transform, &mut Visibility), With<SingleHeliRootEntity>>,
+        Query<&mut Transform, With<SingleHeliMainRotorEntity>>,
+        Query<&mut Transform, With<SingleHeliTailRotorEntity>>,
+        Query<(&mut Transform, &mut Visibility), With<FixedWingUavRootEntity>>,
+        Query<&mut Transform, With<FixedWingUavPropEntity>>,
+    )>,
+) {
+    let dk = &sim.world.duck;
+    let custom_active = sim.uses_custom_aircraft_mesh();
+    let pos = dk
+        .handle
+        .and_then(|h| sim.world.bodies.get(h))
+        .map(|rb| {
+            let t = rb.translation();
+            Vec3::new(t.x, t.y, t.z)
+        })
+        .unwrap_or(Vec3::new(0.0, 0.25, 0.0));
+    // QUAN TRỌNG: Dùng link_upright_rot(0) để khử góc xoay rest của trunk_base (MuJoCo Z-up -> Bevy +X mũi, +Y lên, +Z phải)!
+    let rot = dk
+        .link_upright_rot(0, &sim.world.bodies)
+        .map(|q| Quat::from_xyzw(q.i, q.j, q.k, q.w))
+        .unwrap_or(Quat::IDENTITY);
+
+    let show_nasa = custom_active && sim.flying_vehicle == FlyingVehicleKind::NasaIngenuityCoaxial;
+    let show_heli = custom_active && sim.flying_vehicle == FlyingVehicleKind::SingleRotorHelicopter;
+    let show_uav = custom_active && sim.flying_vehicle == FlyingVehicleKind::FixedWingUav;
+
+    for (mut tf, mut vis) in queries.p0().iter_mut() {
+        *vis = if show_nasa { Visibility::Visible } else { Visibility::Hidden };
+        tf.translation = pos;
+        tf.rotation = rot;
+    }
+    let nasa_r_scale = (dk.cfg.bamboo_rotor_radius_m / 0.34).clamp(0.45, 2.2);
+    for mut tf in queries.p1().iter_mut() {
+        tf.rotation = Quat::from_rotation_y(dk.bamboo_angle_rad);
+        tf.scale = Vec3::new(nasa_r_scale, 1.0, 1.0);
+    }
+    for mut tf in queries.p2().iter_mut() {
+        tf.rotation = Quat::from_rotation_y(dk.bamboo_lower_angle_rad);
+        tf.scale = Vec3::new(nasa_r_scale, 1.0, 1.0);
+    }
+
+    for (mut tf, mut vis) in queries.p3().iter_mut() {
+        *vis = if show_heli { Visibility::Visible } else { Visibility::Hidden };
+        tf.translation = pos;
+        tf.rotation = rot;
+    }
+    let heli_r_scale = (dk.cfg.bamboo_rotor_radius_m / 0.38).clamp(0.50, 2.2);
+    for mut tf in queries.p4().iter_mut() {
+        tf.rotation = Quat::from_rotation_y(dk.bamboo_angle_rad);
+        tf.scale = Vec3::new(heli_r_scale, 1.0, 1.0);
+    }
+    for mut tf in queries.p5().iter_mut() {
+        tf.rotation = Quat::from_rotation_z(dk.bamboo_angle_rad * 4.5);
+    }
+
+    for (mut tf, mut vis) in queries.p6().iter_mut() {
+        *vis = if show_uav { Visibility::Visible } else { Visibility::Hidden };
+        tf.translation = pos;
+        tf.rotation = rot;
+        let span_s = (dk.cfg.wings_aspect_ratio / 5.2).clamp(0.65, 1.85);
+        tf.scale = Vec3::new(1.0, 1.0, span_s);
+    }
+    for mut tf in queries.p7().iter_mut() {
+        let spin = sim.world.time * if dk.cfg.back_enabled { 48.0 } else { 14.0 };
+        tf.rotation = Quat::from_rotation_x(spin);
     }
 }
 
@@ -4429,10 +4831,11 @@ pub fn sync_duck_accessories_visuals_system(
     )>,
 ) {
     let dk = &sim.world.duck;
+    let show_duck_acc = dk.enabled && !sim.uses_custom_aircraft_mesh();
 
     // Dong bo CHONG CHONG TRE (vi tri dinh dau + goc quay 1 hoac 2 tang dong truc + ti le sai canh that!)
     for (mut tf, mut vis) in acc_queries.p0().iter_mut() {
-        *vis = if dk.cfg.bamboo_enabled {
+        *vis = if show_duck_acc && dk.cfg.bamboo_enabled {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -4463,7 +4866,7 @@ pub fn sync_duck_accessories_visuals_system(
 
     // Dong bo CANH VIT GON (ty le gon dep khop voi than MicroDuck, dap ham roi & gap co tay nhip nang!)
     for mut vis in acc_queries.p4().iter_mut() {
-        *vis = if dk.cfg.wings_enabled {
+        *vis = if show_duck_acc && dk.cfg.wings_enabled {
             Visibility::Inherited
         } else {
             Visibility::Hidden
@@ -4937,6 +5340,53 @@ fn draw_cfd_flow_fusion(gizmos: &mut Gizmos, sim: &SimState) {
             }
         }
 
+        // Hiển thị 3D Cột khí nóng bốc lên (Thermal Updraft Column — vòng xoắn cam ấm đi lên)
+        if sim.thermal_enabled && sim.enable_wind && !sim.is_vacuum {
+            let tc = Vec3::new(sim.thermal_center_x, 0.0, sim.thermal_center_z);
+            let rt = sim.thermal_radius_m.max(0.5);
+            let phase = (sim.world.time * 0.85).fract();
+            for k in 0..5 {
+                let y = 0.3 + ((k as f32 + phase) / 5.0) * 6.0;
+                let alpha = (1.0 - y / 6.8).clamp(0.12, 0.55);
+                draw_ground_ring(
+                    gizmos,
+                    Vec3::new(tc.x, y, tc.z),
+                    rt * (0.75 + 0.04 * y),
+                    Color::srgba(1.0, 0.58, 0.16, alpha),
+                );
+            }
+            for s in 0..4 {
+                let ang = s as f32 * std::f32::consts::FRAC_PI_2 + sim.world.time * 0.7;
+                let base = Vec3::new(tc.x + ang.cos() * rt * 0.45, 0.4, tc.z + ang.sin() * rt * 0.45);
+                gizmos.arrow(base, base + Vec3::Y * 2.2, Color::srgba(1.0, 0.65, 0.20, 0.55));
+            }
+        }
+
+        // Hiển thị 3D Mặt sóng Gió giật 1-Cosine (Discrete Aviation Gust Wavefront)
+        if sim.gust_enabled && sim.enable_wind && !sim.is_vacuum {
+            let dt_g = sim.world.time - sim.gust_trigger_time;
+            let dm = sim.gust_length_m.max(0.5);
+            let wv = sim.gust_wave_speed_mps.max(1.0);
+            let front_d = dt_g * wv;
+            if front_d >= -8.0 && front_d - 2.0 * dm <= 12.0 {
+                let az = sim.gust_azimuth_deg.to_radians();
+                let dir = Vec3::new(az.cos(), 0.0, az.sin());
+                let perp = Vec3::new(-dir.z, 0.0, dir.x);
+                let peak_center = dir * (front_d - dm);
+                let gust_col = Color::srgba(0.25, 0.92, 1.0, 0.68);
+                for h_i in 0..4 {
+                    let y = 0.6 + h_i as f32 * 1.15;
+                    let p_l = Vec3::new(peak_center.x, y, peak_center.z) - perp * 5.0;
+                    let p_r = Vec3::new(peak_center.x, y, peak_center.z) + perp * 5.0;
+                    gizmos.line(p_l, p_r, gust_col);
+                    for a_i in -2..=2 {
+                        let org = Vec3::new(peak_center.x, y, peak_center.z) + perp * (a_i as f32 * 2.0);
+                        gizmos.arrow(org - dir * 0.8, org + dir * 0.9, gust_col);
+                    }
+                }
+            }
+        }
+
         // Hướng đón gió 1 chiều sạch sẽ (ngược vector gió môi trường)
         let w_ref = sim.wind_vector();
         let upwind_dir = if w_ref.length() > 0.35 {
@@ -4949,25 +5399,34 @@ fn draw_cfd_flow_fusion(gizmos: &mut Gizmos, sim: &SimState) {
             .try_normalize()
             .unwrap_or(Vec3::Z);
 
-        // Lưới vòi phun khói hầm gió (Wind-Tunnel Smoke Rake) đặt thẳng hàng phía đón gió
-        // -> dòng đi vào thẳng song song 1 hướng, đập vào vật mới tách dòng & cuộn xoáy phía sau!
-        let mut seeds: Vec<Vec3> = Vec::with_capacity(30);
-        let offsets_y = [-0.85_f32, -0.42, 0.0, 0.42, 0.85];
-        let offsets_s = [-1.05_f32, -0.52, 0.0, 0.52, 1.05];
+        // Chỉ vẽ lưới khói hầm gió khi có vật thể khí động hoặc đang chạy mô phỏng (tránh 1500 lệnh CFD/frame khi cảnh trống!)
+        let has_aero_subject = sim.world.duck.enabled
+            || sim.world.drone.enabled
+            || sim.world.rocket.enabled
+            || sim.enable_rubber
+            || sim.enable_glass
+            || !sim.world.sandbox_bodies.is_empty();
+        if !has_aero_subject && !sim.is_running {
+            return;
+        }
+
+        // Lưới vòi phun khói hầm gió (Wind-Tunnel Smoke Rake) gọn nhẹ: 3x4 = 12 dòng x 16 đoạn (4x mượt hơn!)
+        let mut seeds: Vec<Vec3> = Vec::with_capacity(16);
+        let offsets_y = [-0.65_f32, 0.0, 0.65];
+        let offsets_s = [-0.90_f32, -0.30, 0.30, 0.90];
         for &dy in &offsets_y {
             for &ds in &offsets_s {
-                let p = center + upwind_dir * 3.0 + side_dir * ds + Vec3::Y * dy;
+                let p = center + upwind_dir * 2.8 + side_dir * ds + Vec3::Y * dy;
                 if p.y > 0.12 {
                     seeds.push(p);
                 }
             }
         }
 
-        // Tích phân RK2 cho mỗi đường khói hầm gió (30 đoạn x 0.24m = ~7.2m từ trước vật -> qua vật -> đuôi xoáy sau vật)
-        let step_len = 0.24_f32;
+        let step_len = 0.36_f32;
         for seed in seeds {
             let mut p = seed;
-            for seg in 0..30 {
+            for seg in 0..16 {
                 let (v1, _w1) = sample_fused_cfd_velocity(sim, p);
                 let sp1 = v1.length();
                 if sp1 < 0.20 {
@@ -4984,10 +5443,10 @@ fn draw_cfd_flow_fusion(gizmos: &mut Gizmos, sim: &SimState) {
                 if p_next.y < 0.04 {
                     p_next.y = 0.04;
                 }
-                let wave = (seg as f32 * 0.38 - sim.world.time * 6.0).sin() * 0.5 + 0.5;
+                let wave = (seg as f32 * 0.45 - sim.world.time * 6.0).sin() * 0.5 + 0.5;
                 let alpha = 0.28 + 0.56 * wave;
                 let col = cfd_fusion_color(sp2, w2, alpha);
-                if seg == 5 || seg == 24 {
+                if seg == 3 || seg == 12 {
                     gizmos.arrow(p, p_next, col);
                 } else {
                     gizmos.line(p, p_next, col);
@@ -5422,55 +5881,6 @@ fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
         gizmos.line(p1, p2, open_frame_col);
         gizmos.line(p2, p3, open_frame_col);
         gizmos.line(p3, p0, open_frame_col);
-
-        // Mui ten 3D LON, RO NET ngay tai cua so: Xanh lam = KHI VAO, Cam do = KHI THOAT RA (hien ro doi luu tren ra / duoi vao!)
-        if !sim.is_vacuum {
-            if let Some((bmin, bmax, n_out)) = rm.opening_world_bounds(op) {
-                let along_z = n_out.x.abs() > 0.5;
-                let span_u = if along_z { bmax.z - bmin.z } else { bmax.x - bmin.x };
-                let span_y = (bmax.y - bmin.y).max(0.2);
-                let n3 = Vec3::new(n_out.x, n_out.y, n_out.z);
-                let tang = if along_z { Vec3::Z } else { Vec3::X };
-                for iu in 0..2usize {
-                    let fu = (iu as f32 + 0.5) / 2.0;
-                    for iy in 0..2usize {
-                        let fy = if iy == 0 { 0.28 } else { 0.72 };
-                        let py = bmin.y + fy * span_y;
-                        let center = if along_z {
-                            Vec3::new(bmin.x, py, bmin.z + fu * span_u)
-                        } else {
-                            Vec3::new(bmin.x + fu * span_u, py, bmin.z)
-                        };
-                        let pv = vector![center.x, center.y, center.z];
-                        if let Some(v) = sim.world.cfd.sample_velocity_trilinear(pv) {
-                            let vn = v.dot(&n_out); // > 0 = thoat ra ngoai, < 0 = hut vao trong phong
-                            let sp = vn.abs();
-                            if sp > 0.03 {
-                                let len = (0.28 + sp * 0.28).clamp(0.32, 0.92);
-                                let (a_start, a_end, col) = if vn > 0.0 {
-                                    // Khi THOAT RA NGOAI (Cam do ruc)
-                                    (
-                                        center - n3 * (len * 0.42),
-                                        center + n3 * (len * 0.58),
-                                        Color::srgba(1.0, 0.42, 0.16, 0.96),
-                                    )
-                                } else {
-                                    // Khi HUT VAO PHONG (Xanh cyan sang)
-                                    (
-                                        center + n3 * (len * 0.48),
-                                        center - n3 * (len * 0.52),
-                                        Color::srgba(0.14, 0.88, 1.0, 0.96),
-                                    )
-                                };
-                                gizmos.arrow(a_start, a_end, col);
-                                // Ve them 1 mui ten song song sat canh de net day va de nhin tu xa!
-                                gizmos.arrow(a_start + tang * 0.025, a_end + tang * 0.025, col);
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     // Vong luong thoi phia truoc moi Quat & Dieu hoa (truc quan vung hut/thoi)
@@ -5524,26 +5934,55 @@ fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
         }
     }
 
-    // 1b. Hien thi vung Nang chieu qua cua so kinh xuong san phong (Solar Heat Gain)
+    // 1b. Chùm ánh nắng hình nón qua cửa sổ kính + Bản đồ nhiệt tỏa tròn trên sàn (Lõi Đỏ-Cam cực nóng -> Vàng -> Nhạt dần!)
     if rm.solar_enabled {
-        let sun_col = Color::srgba(1.0, 0.78, 0.18, 0.72);
-        let sun_ray = Color::srgba(1.0, 0.88, 0.32, 0.34);
+        let irr_w = rm.current_solar_irradiance_w_m2();
+        let heat_intensity = (irr_w / 750.0).clamp(0.25, 1.0);
         for (patch_p, patch_r, solar_w) in rm.solar_floor_patches() {
             if solar_w < 5.0 {
                 continue;
             }
-            let p3 = Vec3::new(patch_p.x, 0.03, patch_p.z);
-            draw_surface_ring(gizmos, p3, Vec3::Y, patch_r, sun_col);
-            draw_surface_ring(gizmos, p3, Vec3::Y, patch_r * 0.55, sun_col.with_alpha(0.45));
-            let win_origin = match rm.solar_wall {
-                RoomWallSide::East => Vec3::new(rm.max_x(), 1.65, patch_p.z),
-                RoomWallSide::West => Vec3::new(rm.min_x(), 1.65, patch_p.z),
-                RoomWallSide::North => Vec3::new(patch_p.x, 1.65, rm.min_z()),
-                RoomWallSide::South => Vec3::new(patch_p.x, 1.65, rm.max_z()),
+            let p3 = Vec3::new(patch_p.x, 0.035, patch_p.z);
+            // 4 vòng nhiệt đồng tâm trên mặt sàn thể hiện rõ gradient nhiệt vùng chiếu nắng (Lõi nóng đỏ cam -> Viền vàng ấm)
+            let rings = [
+                (0.28, Color::srgba(1.0, 0.24, 0.08, 0.88 * heat_intensity)),
+                (0.55, Color::srgba(1.0, 0.52, 0.12, 0.78 * heat_intensity)),
+                (0.82, Color::srgba(1.0, 0.76, 0.20, 0.62 * heat_intensity)),
+                (1.05, Color::srgba(1.0, 0.90, 0.42, 0.36 * heat_intensity)),
+            ];
+            for (frac, col) in rings {
+                draw_surface_ring(gizmos, p3, Vec3::Y, patch_r * frac, col);
+            }
+            // Vẽ chùm tia nắng 4 cạnh hình lăng trụ xiên từ khung cửa sổ đón nắng chiếu xuống đúng tâm vùng nóng trên sàn
+            let (w_c, w_u, w_v) = match rm.solar_wall {
+                RoomWallSide::East => (Vec3::new(rm.max_x(), 1.65, patch_p.z), Vec3::Z * 0.55, Vec3::Y * 0.55),
+                RoomWallSide::West => (Vec3::new(rm.min_x(), 1.65, patch_p.z), Vec3::Z * 0.55, Vec3::Y * 0.55),
+                RoomWallSide::North => (Vec3::new(patch_p.x, 1.65, rm.min_z()), Vec3::X * 0.55, Vec3::Y * 0.55),
+                RoomWallSide::South => (Vec3::new(patch_p.x, 1.65, rm.max_z()), Vec3::X * 0.55, Vec3::Y * 0.55),
             };
-            gizmos.line(win_origin, p3, sun_ray);
-            gizmos.line(win_origin + Vec3::Y * 0.35, p3 + Vec3::new(0.25, 0.0, 0.25), sun_ray);
-            gizmos.line(win_origin - Vec3::Y * 0.35, p3 - Vec3::new(0.25, 0.0, 0.25), sun_ray);
+            let f_u = if w_u.x.abs() > 0.1 { Vec3::X } else { Vec3::Z } * (patch_r * 0.65);
+            let f_v = if w_u.x.abs() > 0.1 { Vec3::Z } else { Vec3::X } * (patch_r * 0.65);
+            let ray_col = Color::srgba(1.0, 0.84, 0.30, 0.38 * heat_intensity);
+            let win_corners = [
+                w_c - w_u + w_v,
+                w_c + w_u + w_v,
+                w_c + w_u - w_v,
+                w_c - w_u - w_v,
+            ];
+            let floor_corners = [
+                p3 - f_u - f_v,
+                p3 + f_u - f_v,
+                p3 + f_u + f_v,
+                p3 - f_u + f_v,
+            ];
+            for k in 0..4 {
+                gizmos.line(win_corners[k], win_corners[(k + 1) % 4], Color::srgba(1.0, 0.88, 0.36, 0.72));
+                gizmos.line(win_corners[k], floor_corners[k], ray_col);
+            }
+            // Mũi tên hướng chiếu nắng ở trục giữa chùm tia
+            let mid_ray = w_c.lerp(p3, 0.55);
+            let ray_dir = (p3 - w_c).normalize_or_zero();
+            gizmos.arrow(mid_ray - ray_dir * 0.35, mid_ray + ray_dir * 0.35, Color::srgba(1.0, 0.86, 0.24, 0.88));
         }
     }
 
@@ -5681,9 +6120,12 @@ fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
                     } else {
                         Vec3::new(pmin.x + fu * span_u, py, pmin.z)
                     };
+                    let seed_v = sim.world.cfd.sample_velocity_trilinear(vector![seed.x, seed.y, seed.z]);
+                    let seed_vn = seed_v.map(|v| v.dot(&n_out)).unwrap_or(0.0);
+                    let is_outflow = seed_vn > 0.0;
                     for dir_sign in [1.0_f32, -1.0_f32] {
                         let mut p = seed;
-                        for seg in 0..12 {
+                        for seg in 0..14 {
                             let pv = vector![p.x, p.y, p.z];
                             if sim.world.cfd.is_solid_at(pv) {
                                 break;
@@ -5692,14 +6134,14 @@ fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
                                 break;
                             };
                             let sp1 = v1.norm();
-                            if sp1 < 0.06 {
+                            if sp1 < 0.04 {
                                 break;
                             }
-                            let dt_s = step_len / sp1.max(0.35);
+                            let dt_s = step_len / sp1.max(0.32);
                             let p_mid = pv + v1 * (dir_sign * dt_s * 0.5);
                             let v2 = sim.world.cfd.sample_velocity_trilinear(p_mid).unwrap_or(v1);
                             let sp2 = v2.norm();
-                            if sp2 < 0.06 {
+                            if sp2 < 0.04 {
                                 break;
                             }
                             let p_next = p + Vec3::new(v2.x, v2.y, v2.z) * (dir_sign * dt_s);
@@ -5714,18 +6156,22 @@ fn draw_room_hvac_cfd_gizmos(gizmos: &mut Gizmos, sim: &SimState) {
                             {
                                 break;
                             }
-                            let fade = 1.0 - (seg as f32 / 16.0) * 0.58;
+                            let fade = 1.0 - (seg as f32 / 14.0) * 0.52;
                             let pulse =
                                 (seg as f32 * 0.55 - dir_sign * sim.world.time * 6.5).sin() * 0.5
                                     + 0.5;
-                            let alpha = (0.30 + 0.55 * pulse) * fade;
+                            let alpha = (0.38 + 0.56 * pulse) * fade;
+                            // Dòng khí liền mạch xuyên qua cửa sổ có gắn mũi tên trực tiếp:
+                            // Xanh Cyan = Khí đi VÀO phòng | Cam Đỏ = Khí thoát RA ngoài!
                             let col = if sim.room_color_by_temp {
                                 let tc = sim.world.cfd.sample_temperature_trilinear(p_mid);
                                 room_thermal_color_range(tc, t_lo, t_hi, alpha)
+                            } else if is_outflow {
+                                Color::srgba(1.0, 0.42, 0.16, alpha)
                             } else {
-                                room_speed_color(sp2, speed_ref, alpha)
+                                Color::srgba(0.14, 0.88, 1.0, alpha)
                             };
-                            if seg == 5 || seg == 12 {
+                            if seg % 3 == 1 {
                                 if dir_sign > 0.0 {
                                     gizmos.arrow(p, p_next, col);
                                 } else {
@@ -6715,16 +7161,31 @@ pub fn sync_room_heatmap_and_probes_system(
     mut sim: NonSendMut<SimState>,
     assets: Res<SceneAssets>,
     mut images: ResMut<Assets<Image>>,
-    mut hm_q: Query<(&mut Transform, &mut Visibility), With<RoomHeatmapPlaneEntity>>,
+    mut hm_q: Query<
+        (&mut Transform, &mut Visibility),
+        (With<RoomHeatmapPlaneEntity>, Without<RoomHeatmapVerticalEntity>),
+    >,
+    mut hm_v_q: Query<
+        (&mut Transform, &mut Visibility),
+        (With<RoomHeatmapVerticalEntity>, Without<RoomHeatmapPlaneEntity>),
+    >,
 ) {
     // 1. Cap nhat Dau do diem 3D tu luoi CFD
     sim.update_air_probes();
 
-    // 2. Cap nhat Mat cat Heatmap 2D lien tuc trong Phong
+    // 2. Cap nhat Mat cat Heatmap 2D lien tuc trong Phong (ho tro 1 hoac 2 mat cat dong thoi!)
     let show = sim.world.room.enabled
         && sim.world.cfd.enabled
         && !sim.is_vacuum
         && sim.room_heatmap_field != CfdHeatmapField::Off;
+    let dual = show && sim.room_heatmap_dual;
+
+    let rm_cx = sim.world.room.center_x;
+    let rm_cz = sim.world.room.center_z;
+    let rm_lx = sim.world.room.length_x;
+    let rm_wz = sim.world.room.width_z;
+    let rm_hy = sim.world.room.height_y;
+    let sy_clamped = sim.room_slice_y_m.clamp(0.15, (rm_hy - 0.12).max(0.4));
 
     for (mut tf, mut vis) in hm_q.iter_mut() {
         if !show {
@@ -6732,19 +7193,28 @@ pub fn sync_room_heatmap_and_probes_system(
             continue;
         }
         *vis = Visibility::Visible;
-        let rm = &sim.world.room;
-        if sim.room_heatmap_vertical {
+        if sim.room_heatmap_vertical && !dual {
             // Mat cat DUNG X-Y qua giua phong (z = center_z)
-            tf.translation = Vec3::new(rm.center_x, rm.height_y * 0.5, rm.center_z);
+            tf.translation = Vec3::new(rm_cx, rm_hy * 0.5, rm_cz);
             tf.rotation = Quat::from_rotation_x(FRAC_PI_2);
-            tf.scale = Vec3::new(rm.length_x, 1.0, rm.height_y);
+            tf.scale = Vec3::new(rm_lx, 1.0, rm_hy);
         } else {
             // Mat cat NGANG X-Z tai do cao room_slice_y_m
-            let sy = sim.room_slice_y_m.clamp(0.15, (rm.height_y - 0.12).max(0.4));
-            tf.translation = Vec3::new(rm.center_x, sy, rm.center_z);
+            tf.translation = Vec3::new(rm_cx, sy_clamped, rm_cz);
             tf.rotation = Quat::IDENTITY;
-            tf.scale = Vec3::new(rm.length_x, 1.0, rm.width_z);
+            tf.scale = Vec3::new(rm_lx, 1.0, rm_wz);
         }
+    }
+
+    for (mut tf, mut vis) in hm_v_q.iter_mut() {
+        if !dual {
+            *vis = Visibility::Hidden;
+            continue;
+        }
+        *vis = Visibility::Visible;
+        tf.translation = Vec3::new(rm_cx, rm_hy * 0.5, rm_cz);
+        tf.rotation = Quat::from_rotation_x(FRAC_PI_2);
+        tf.scale = Vec3::new(rm_lx, 1.0, rm_hy);
     }
 
     if !show {
@@ -6757,24 +7227,15 @@ pub fn sync_room_heatmap_and_probes_system(
         return;
     }
 
-    let Some(img) = images.get_mut(&assets.heatmap_image) else {
-        return;
-    };
-    let w = img.width() as usize;
-    let h = img.height() as usize;
-    if img.data.len() != w * h * 4 {
-        return;
-    }
-
     let rm = &sim.world.room;
     let x0 = rm.min_x();
     let z0 = rm.min_z();
     let lx = rm.length_x;
     let wz = rm.width_z;
     let hy = rm.height_y;
-    let sy = sim.room_slice_y_m.clamp(0.15, (hy - 0.12).max(0.4));
+    let sy = sy_clamped;
     let field = sim.room_heatmap_field;
-    let vertical = sim.room_heatmap_vertical;
+    let hm_alpha = (sim.room_heatmap_alpha.clamp(0.15, 0.88) * 255.0) as u8;
 
     let speed_ref = (rm.metrics.max_speed_mps * 0.85).clamp(1.6, 3.6);
     let mut t_lo = rm.outdoor_temp_c.min(rm.indoor_init_temp_c).min(rm.metrics.min_temp_c);
@@ -6796,106 +7257,125 @@ pub fn sync_room_heatmap_and_probes_system(
         crate::physics::solvers::cfd_grid::P_ATM_STANDARD_PA,
     );
 
-    for py in 0..h {
-        let v_frac = (py as f32 + 0.5) / h as f32;
-        for px in 0..w {
-            let u_frac = (px as f32 + 0.5) / w as f32;
-            let pos = if vertical {
-                vector![x0 + u_frac * lx, (1.0 - v_frac) * hy, rm.center_z]
-            } else {
-                vector![x0 + u_frac * lx, sy, z0 + v_frac * wz]
-            };
-            let idx = (py * w + px) * 4;
-            if sim.world.cfd.is_solid_at(pos) {
-                img.data[idx] = 28;
-                img.data[idx + 1] = 34;
-                img.data[idx + 2] = 44;
-                img.data[idx + 3] = 90;
-                continue;
+    let fill_slice = |img: &mut Image, is_vertical: bool| {
+        let w = img.width() as usize;
+        let h = img.height() as usize;
+        if img.data.len() != w * h * 4 {
+            return;
+        }
+        for py in 0..h {
+            let v_frac = (py as f32 + 0.5) / h as f32;
+            for px in 0..w {
+                let u_frac = (px as f32 + 0.5) / w as f32;
+                let pos = if is_vertical {
+                    vector![x0 + u_frac * lx, (1.0 - v_frac) * hy, rm.center_z]
+                } else {
+                    vector![x0 + u_frac * lx, sy, z0 + v_frac * wz]
+                };
+                let idx = (py * w + px) * 4;
+                if sim.world.cfd.is_solid_at(pos) {
+                    img.data[idx] = 28;
+                    img.data[idx + 1] = 34;
+                    img.data[idx + 2] = 44;
+                    img.data[idx + 3] = 110;
+                    continue;
+                }
+                let norm = match field {
+                    CfdHeatmapField::Temperature => {
+                        let tc = sim.world.cfd.sample_temperature_trilinear(pos);
+                        (tc - t_lo) / (t_hi - t_lo).max(4.0)
+                    }
+                    CfdHeatmapField::Speed => {
+                        let sp = sim
+                            .world
+                            .cfd
+                            .sample_velocity_trilinear(pos)
+                            .map(|v| v.norm())
+                            .unwrap_or(0.0);
+                        sp / speed_ref
+                    }
+                    CfdHeatmapField::Pressure => {
+                        let dp = sim.world.cfd.sample_gauge_pressure_pa(pos, rho_ref);
+                        (dp + 4.0) / 8.0
+                    }
+                    CfdHeatmapField::Humidity => {
+                        let rh = sim.world.cfd.sample_humidity_trilinear(pos);
+                        (rh - 25.0) / 65.0
+                    }
+                    CfdHeatmapField::Vorticity => {
+                        let vor = sim.world.cfd.sample_vorticity_mag(pos);
+                        vor / 8.0
+                    }
+                    CfdHeatmapField::PmvComfort => {
+                        let tc = sim.world.cfd.sample_temperature_trilinear(pos);
+                        let rh = sim.world.cfd.sample_humidity_trilinear(pos);
+                        let sp = sim
+                            .world
+                            .cfd
+                            .sample_velocity_trilinear(pos)
+                            .map(|v| v.norm())
+                            .unwrap_or(0.0);
+                        let (pmv, _) = crate::physics::solvers::room_hvac::compute_pmv_ppd(
+                            tc,
+                            tc,
+                            sp,
+                            rh,
+                            rm.occupant_met,
+                            rm.occupant_clo,
+                        );
+                        (pmv + 3.0) / 6.0
+                    }
+                    CfdHeatmapField::DraftRisk => {
+                        let tc = sim.world.cfd.sample_temperature_trilinear(pos);
+                        let sp = sim
+                            .world
+                            .cfd
+                            .sample_velocity_trilinear(pos)
+                            .map(|v| v.norm())
+                            .unwrap_or(0.0);
+                        let tu =
+                            (25.0 + sim.world.cfd.sample_vorticity_mag(pos) * 4.5).clamp(15.0, 55.0);
+                        let dr = crate::physics::solvers::room_hvac::compute_draft_rating(tc, sp, tu);
+                        dr / 45.0
+                    }
+                    CfdHeatmapField::Co2Ppm => {
+                        let co2 = sim.world.cfd.sample_co2_trilinear(pos);
+                        (co2 - 400.0) / 1600.0
+                    }
+                    CfdHeatmapField::AgeOfAir => {
+                        let age = sim.world.cfd.sample_age_of_air_trilinear(pos);
+                        age / 180.0
+                    }
+                    CfdHeatmapField::Off => 0.0,
+                };
+                let mut rgba = heatmap_5stop_rgba(norm, hm_alpha);
+                // Duong dong muc (contour isolines) nhe moi 20% + vien mong de mat cat Heatmap sac net nhu Ansys!
+                let is_border = px == 0 || px + 1 == w || py == 0 || py + 1 == h;
+                if is_border {
+                    rgba = [220, 236, 255, 210];
+                } else {
+                    let band = (norm.clamp(0.0, 1.0) * 5.0).fract();
+                    if band < 0.045 || band > 0.955 {
+                        rgba[0] = (rgba[0] as f32 * 0.62) as u8;
+                        rgba[1] = (rgba[1] as f32 * 0.62) as u8;
+                        rgba[2] = (rgba[2] as f32 * 0.62) as u8;
+                        rgba[3] = (hm_alpha as u16 + 40).min(235) as u8;
+                    }
+                }
+                img.data[idx] = rgba[0];
+                img.data[idx + 1] = rgba[1];
+                img.data[idx + 2] = rgba[2];
+                img.data[idx + 3] = rgba[3];
             }
-            let norm = match field {
-                CfdHeatmapField::Temperature => {
-                    let tc = sim.world.cfd.sample_temperature_trilinear(pos);
-                    (tc - t_lo) / (t_hi - t_lo).max(4.0)
-                }
-                CfdHeatmapField::Speed => {
-                    let sp = sim
-                        .world
-                        .cfd
-                        .sample_velocity_trilinear(pos)
-                        .map(|v| v.norm())
-                        .unwrap_or(0.0);
-                    sp / speed_ref
-                }
-                CfdHeatmapField::Pressure => {
-                    let dp = sim.world.cfd.sample_gauge_pressure_pa(pos, rho_ref);
-                    // -4 Pa (ap am xanh) .. 0 Pa (xanh la) .. +4 Pa (ap duong do)
-                    (dp + 4.0) / 8.0
-                }
-                CfdHeatmapField::Humidity => {
-                    let rh = sim.world.cfd.sample_humidity_trilinear(pos);
-                    (rh - 25.0) / 65.0
-                }
-                CfdHeatmapField::Vorticity => {
-                    let vor = sim.world.cfd.sample_vorticity_mag(pos);
-                    vor / 8.0
-                }
-                CfdHeatmapField::PmvComfort => {
-                    let tc = sim.world.cfd.sample_temperature_trilinear(pos);
-                    let rh = sim.world.cfd.sample_humidity_trilinear(pos);
-                    let sp = sim
-                        .world
-                        .cfd
-                        .sample_velocity_trilinear(pos)
-                        .map(|v| v.norm())
-                        .unwrap_or(0.0);
-                    let (pmv, _) = crate::physics::solvers::room_hvac::compute_pmv_ppd(
-                        tc,
-                        tc,
-                        sp,
-                        rh,
-                        rm.occupant_met,
-                        rm.occupant_clo,
-                    );
-                    // -3 (Lanh xanh) -> 0 (De chiu xanh la) -> +3 (Nong do)
-                    (pmv + 3.0) / 6.0
-                }
-                CfdHeatmapField::DraftRisk => {
-                    let tc = sim.world.cfd.sample_temperature_trilinear(pos);
-                    let sp = sim
-                        .world
-                        .cfd
-                        .sample_velocity_trilinear(pos)
-                        .map(|v| v.norm())
-                        .unwrap_or(0.0);
-                    let tu = (25.0 + sim.world.cfd.sample_vorticity_mag(pos) * 4.5).clamp(15.0, 55.0);
-                    let dr = crate::physics::solvers::room_hvac::compute_draft_rating(tc, sp, tu);
-                    dr / 45.0
-                }
-                CfdHeatmapField::Co2Ppm => {
-                    let co2 = sim.world.cfd.sample_co2_trilinear(pos);
-                    (co2 - 400.0) / 1600.0
-                }
-                CfdHeatmapField::AgeOfAir => {
-                    let age = sim.world.cfd.sample_age_of_air_trilinear(pos);
-                    age / 180.0
-                }
-                CfdHeatmapField::Off => 0.0,
-            };
-            let hm_alpha = (sim.room_heatmap_alpha.clamp(0.12, 0.85) * 255.0) as u8;
-            let mut rgba = heatmap_5stop_rgba(norm, hm_alpha);
-            // Duong dong muc (contour isolines) nhe moi 20% giup mat cat Heatmap phan biet han voi mui ten gio 3D!
-            let band = (norm.clamp(0.0, 1.0) * 5.0).fract();
-            if band < 0.045 || band > 0.955 {
-                rgba[0] = (rgba[0] as f32 * 0.62) as u8;
-                rgba[1] = (rgba[1] as f32 * 0.62) as u8;
-                rgba[2] = (rgba[2] as f32 * 0.62) as u8;
-                rgba[3] = (hm_alpha as u16 + 40).min(210) as u8;
-            }
-            img.data[idx] = rgba[0];
-            img.data[idx + 1] = rgba[1];
-            img.data[idx + 2] = rgba[2];
-            img.data[idx + 3] = rgba[3];
+        }
+    };
+
+    if let Some(img) = images.get_mut(&assets.heatmap_image) {
+        fill_slice(img, sim.room_heatmap_vertical && !dual);
+    }
+    if dual {
+        if let Some(img_v) = images.get_mut(&assets.heatmap_image_v) {
+            fill_slice(img_v, true);
         }
     }
 }

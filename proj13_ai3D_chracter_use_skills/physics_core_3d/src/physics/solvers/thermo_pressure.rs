@@ -305,28 +305,10 @@ impl RocketThermoSystem {
         (peak_tc * (1.0 - 0.55 * rel_err * rel_err)).clamp(1400.0, 3850.0)
     }
 
-    /// Tinh ap suat (Pa) & nhiet do (K) khi quyen tieu chuan ISA theo do cao tong (m)
+    /// Tinh ap suat (Pa), nhiet do (K) & mat do khi (kg/m^3) theo khi quyen chuan ISA 2 tang dung chung tu Core `Environment`
     pub fn isa_atmosphere(alt_m: Real, env: &Environment) -> (Real, Real, Real) {
-        if env.air_density <= 0.0 {
-            return (0.0, 180.0, 0.0);
-        }
-        let h = alt_m.max(0.0);
-        let t0 = (env.temperature_c + 273.15).max(200.0);
-        let p0 = 101_325.0 * (env.air_density / 1.225).clamp(0.0, 5.0);
-        // Tang doi luu (<11km): giam 6.5 K/km; tang binh luu (11..50km): dang nhiet/giam ham mu
-        let t_a = if h < 11_000.0 {
-            (t0 - 0.0065 * h).max(216.65)
-        } else {
-            216.65
-        };
-        let p_a = if h < 11_000.0 {
-            p0 * (t_a / t0).powf(5.2558)
-        } else {
-            let p11 = p0 * (216.65 / t0).powf(5.2558);
-            p11 * (-(h - 11_000.0) / 6341.6).exp()
-        };
-        let rho_a = (p_a * 0.0289647) / (R_UNIVERSAL * t_a);
-        (p_a.max(0.0), t_a, rho_a.max(0.0))
+        let (p_a, t_a, rho_a, _, _) = env.atmosphere_at(alt_m);
+        (p_a, t_a, rho_a)
     }
 
     /// Tinh toan bo thong so dong co De Laval tai muc ga `throttle` (0..1) va ap suat moi truong `p_a_pa`

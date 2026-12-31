@@ -8,7 +8,9 @@ use crate::physics::robotics::duck_loader::{
     DuckCadAssembly, DuckJointSpec, DuckLinkSpec, MicroDuckConfig,
 };
 use crate::physics::robotics::sensors::AvionicsSensorSuite;
-use crate::physics::solvers::aerodynamics::{compute_airfoil_forces, AirfoilProfile};
+use crate::physics::solvers::aerodynamics::{
+    compute_airfoil_forces_env, AirfoilProfile,
+};
 use crate::physics::solvers::cfd_grid::CfdGrid3D;
 
 pub const DUCK_NUM_JOINTS: usize = 14;
@@ -298,6 +300,8 @@ pub struct MicroDuckRocket {
     pub joint_rms_error_deg: Real,
     pub total_joint_torque_nm: Real,
     pub total_mechanical_power_w: Real,
+    pub last_reynolds: Real,
+    pub last_mach: Real,
     pub is_fallen: bool,
 }
 
@@ -491,6 +495,8 @@ impl MicroDuckRocket {
             joint_rms_error_deg: 0.0,
             total_joint_torque_nm: 0.0,
             total_mechanical_power_w: 0.0,
+            last_reynolds: 0.0,
+            last_mach: 0.0,
             is_fallen: false,
         }
     }
@@ -1035,7 +1041,7 @@ impl MicroDuckRocket {
     }
 
     /// Lay huong thang dung he Bevy (+X tien, +Y len, +Z phai) cua 1 link bat ky tai thoi diem hien tai
-    fn link_upright_rot(&self, link_idx: usize, bodies: &RigidBodySet) -> Option<UnitQuaternion<Real>> {
+    pub fn link_upright_rot(&self, link_idx: usize, bodies: &RigidBodySet) -> Option<UnitQuaternion<Real>> {
         let h = *self.link_handles.get(link_idx)?;
         let rb = bodies.get(h)?;
         let q_inv = *self.link_rest_quat_inv.get(link_idx)?;
@@ -2034,13 +2040,14 @@ impl MicroDuckRocket {
             return;
         }
 
-        let local_rho = env.air_density_at(rotor_world_pos.y);
+        let env_s = env.sample(rotor_world_pos, vector![0.0, 0.0, 0.0], 0.0);
+        let local_rho = env_s.rho;
 
-        // Hieu ung mat dat Cheeseman-Bennett cho dia quat chong chong tre
+        // Hieu ung mat dat Cheeseman-Bennett cho dia quat chong chong tre (dung z_AGL tu EnvSample!)
         let r_eff = (self.cfg.bamboo_rotor_radius_m * s).max(0.02);
         let d_eff = 2.0 * r_eff;
-        let ge_factor = if self.cfg.bamboo_ground_effect && rotor_world_pos.y < 4.5 * r_eff {
-            let h = rotor_world_pos.y.max(r_eff * 0.65);
+        let ge_factor = if self.cfg.bamboo_ground_effect && env_s.altitude_agl < 4.5 * r_eff {
+            let h = env_s.altitude_agl.max(r_eff * 0.65);
             let denom = (1.0 - (r_eff / (4.0 * h)).powi(2)).clamp(0.72, 1.0);
             (1.0 / denom).clamp(1.0, 1.38)
         } else {
@@ -2193,19 +2200,43 @@ impl MicroDuckRocket {
         let d4 = d_eff.powi(4);
         let d5 = d4 * d_eff;
 
-        // Tinh luc nang THUC T = C_T * rho * n^2 * D^4 * G_IGE va mo-men phan luc THUC tau_Q = C_Q * rho * n^2 * D^5!
+        // Tinh so Mach dau canh M_tip = omega*R / a(h) & so Reynolds canh Re_tip (quan trong cho Ingenuity Sao Hoa!)
+        let v_tip = std::f32::consts::TAU * n_upper.max(n_lower) * r_eff;
+        let tip_mach = env_s.mach(v_tip);
+        let tip_re = env_s.reynolds(v_tip, (0.14 * r_eff).max(0.012));
+        self.last_mach = tip_mach;
+        self.last_reynolds = tip_re;
+        // Ton hao nen khi xuyen am khi M_tip > 0.72 & tang can ma sat khi Re_tip thap (< 5e4)
+        let mach_thrust_eff = if tip_mach > 0.72 {
+            (1.0 - 0.55 * (tip_mach - 0.72).min(0.45)).clamp(0.62, 1.0)
+        } else {
+            1.0
+        };
+        let mach_torque_mul = if tip_mach > 0.72 {
+            1.0 + 1.8 * (tip_mach - 0.72).powi(2)
+        } else {
+            1.0
+        };
+        let re_torque_mul = if tip_re > 100.0 && tip_re < 60_000.0 {
+            (1.0 + 0.35 * ((60_000.0 / tip_re).powf(0.28) - 1.0)).clamp(1.0, 1.85)
+        } else {
+            1.0
+        };
+        let q_mult = mach_torque_mul * re_torque_mul;
+
+        // Tinh luc nang THUC T = C_T * rho * n^2 * D^4 * G_IGE * eta_M va mo-men phan luc THUC tau_Q!
         let (f_mag, net_yaw_torque_nm, mech_power_w) = if self.cfg.bamboo_coaxial {
-            let t_u = COAX_EFF * CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor;
-            let t_l = COAX_EFF * CT_PROP * local_rho * n_lower * n_lower * d4 * ge_factor;
-            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5;
-            let q_l = CQ_PROP * local_rho * n_lower * n_lower * d5;
+            let t_u = COAX_EFF * CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor * mach_thrust_eff;
+            let t_l = COAX_EFF * CT_PROP * local_rho * n_lower * n_lower * d4 * ge_factor * mach_thrust_eff;
+            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5 * q_mult;
+            let q_l = CQ_PROP * local_rho * n_lower * n_lower * d5 * q_mult;
             // Tang tren quay CCW (+Y) -> phan luc CW (-q_u); tang duoi quay CW (-Y) -> phan luc CCW (+q_l)
             let net_q = q_l - q_u;
             let p_w = std::f32::consts::TAU * (n_upper * q_u + n_lower * q_l);
             (t_u + t_l, net_q, p_w)
         } else {
-            let t_u = CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor;
-            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5;
+            let t_u = CT_PROP * local_rho * n_upper * n_upper * d4 * ge_factor * mach_thrust_eff;
+            let q_u = CQ_PROP * local_rho * n_upper * n_upper * d5 * q_mult;
             // 1 canh don quay CCW (+Y) -> Dinh luat III Newton sinh phan luc xoay than nguoc chieu (-q_u)!
             let p_w = std::f32::consts::TAU * n_upper * q_u;
             (t_u, -q_u, p_w)
@@ -2537,7 +2568,8 @@ impl MicroDuckRocket {
                         (normal_base * eff_dih.cos() + vector![0.0, 0.0, -side * eff_dih.sin()])
                             .normalize();
 
-                    let res = compute_airfoil_forces(
+                    let env_strip = env.sample(cp_world, eff_v, 0.0);
+                    let res = compute_airfoil_forces_env(
                         &strip_profile,
                         eff_v,
                         eff_w,
@@ -2546,7 +2578,7 @@ impl MicroDuckRocket {
                         chord_local,
                         normal_local,
                         cp_local,
-                        local_rho,
+                        &env_strip,
                     );
 
                     // Xoay mep truoc LEV (Leading-Edge Vortex) & luc can luong ham roi khi dap xuong trong khong khi
@@ -3225,9 +3257,24 @@ impl MicroDuckRocket {
                 let Some((p_pos, p_vel)) = bodies.get(h).map(|rb| (*rb.translation(), *rb.linvel())) else {
                     continue;
                 };
-                let lw = cfd
-                    .sample_velocity_trilinear(p_pos)
-                    .unwrap_or_else(|| env.sample_wind_at(p_pos, sim_time));
+                let env_wind = env.sample_wind_at(p_pos, sim_time);
+                let lw = match cfd.sample_velocity_trilinear(p_pos) {
+                    Some(v_cfd) => {
+                        // Khac phuc sai so so hoc o o luoi sat san (iy == 0, y < dx) khi MicroDuck thap 0.14-0.30m trong khong gian thoang:
+                        // Neu CFD bi suy hao manh hon lop bien logarit thuc ma khong co tuong chan ngay phia truoc -> dung van toc gio bien chuan!
+                        if p_pos.y < cfd.dx * 1.15 && env_wind.norm_squared() > 0.25 {
+                            let up_probe = p_pos - env_wind.normalize() * (cfd.dx * 1.2);
+                            if !cfd.is_solid_at(up_probe) && v_cfd.norm_squared() < env_wind.norm_squared() * 0.45 {
+                                env_wind
+                            } else {
+                                v_cfd
+                            }
+                        } else {
+                            v_cfd
+                        }
+                    }
+                    None => env_wind,
+                };
                 let body_drag = |v_rel: Vector<Real>| {
                     let speed = v_rel.norm();
                     if speed <= 1e-4 {
